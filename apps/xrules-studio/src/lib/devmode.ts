@@ -12,7 +12,8 @@ export function useDevMode(): [boolean, (v: boolean) => void] {
     const read = () => { try { const s = localStorage.getItem(KEY); setV(s === null ? null : s === '1'); } catch { setV(null); } };
     read(); window.addEventListener('xr-devmode', read); return () => window.removeEventListener('xr-devmode', read);
   }, []);
-  const on = v ?? perms.integrate;
+  // only integrators and admins have a developer view; everyone else always sees the business menu
+  const on = perms.integrate ? (v ?? true) : false;
   const set = (n: boolean) => { try { localStorage.setItem(KEY, n ? '1' : '0'); } catch {} setV(n); window.dispatchEvent(new Event('xr-devmode')); };
   return [on, set];
 }

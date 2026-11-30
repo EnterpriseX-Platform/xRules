@@ -94,7 +94,7 @@ export function Topbar() {
               <div className="text-[14px] truncate">{name}</div>
               <div className="text-[12px] text-[#a8a8a8] truncate">{user?.email}</div>
             </div>
-            <div role="group" aria-label="View" className="py-1 border-b border-[#393939]">
+            <div role="group" aria-label="View" hidden={!perms.integrate} className="py-1 border-b border-[#393939]">
               <div className="px-3 pt-1 pb-1 text-[12px] text-[#a8a8a8]">View</div>
               {([['Business', false], ['Developer', true]] as const).map(([l, v]) => (
                 <button key={l} role="menuitemradio" aria-checked={dev === v} type="button" onClick={() => { setDev(v); setMenu(false); }}

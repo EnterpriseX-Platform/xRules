@@ -56,6 +56,7 @@ r.post('/members', h(async (req, res) => {
   if (exists) throw new ValidationError(`${email} is already a member`);
   if (!tempPassword) await (await import('../services/admin.service.js')).assertNoOtherOrg(user.id, email);
   const m = await prisma.workspaceMember.create({ data: { workspaceId: req.tenant!.id, userId: user.id, role } });
+  await (await import('../services/governance.service.js')).auditWorkspace(req.tenant!.id, req.user!.userId, 'member.add', user.id, { email: user.email, role });
   res.status(201).json({ success: true, data: { userId: user.id, name: user.name, email: user.email, role: m.role, tempPassword } });
 }));
 
@@ -75,6 +76,8 @@ r.put('/members/:userId', h(async (req, res) => {
   if (req.body?.canApprove !== undefined) data.canApprove = !!req.body.canApprove;
   if (req.body?.canTune !== undefined) data.canTune = !!req.body.canTune;
   const u = await prisma.workspaceMember.update({ where: { id: m.id }, data });
+  const who = await prisma.user.findUnique({ where: { id: m.userId }, select: { email: true } });
+  await (await import('../services/governance.service.js')).auditWorkspace(t.id, req.user!.userId, 'member.update', m.userId, { email: who?.email, from: { role: m.role, canApprove: m.canApprove, canTune: (m as any).canTune }, to: data });
   res.json({ success: true, data: { userId: u.userId, role: u.role, canApprove: u.canApprove, canTune: (u as any).canTune } });
 }));
 
@@ -93,6 +96,7 @@ r.delete('/members/:userId', h(async (req, res) => {
     prisma.projectMember.deleteMany({ where: { userId: m.userId, project: { workspaceId: t.id } } }),
     prisma.workspaceMember.delete({ where: { id: m.id } }),
   ]);
+  await (await import('../services/governance.service.js')).auditWorkspace(t.id, req.user!.userId, 'member.remove', m.userId, { email: u?.email, role: m.role });
   res.json({ success: true, data: { removed: m.userId } });
 }));
 

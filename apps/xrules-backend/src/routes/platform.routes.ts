@@ -99,6 +99,7 @@ r.get('/reviews', authMiddleware, h(req => gov.list(String(req.query.project_id)
 r.post('/reviews', authMiddleware, h(req => gov.submit(req.body, req.user), 201));
 r.post('/reviews/:id/approve', authMiddleware, h(req => gov.decide(req.params.id, 'APPROVED', req.body?.note, req.user)));
 r.post('/reviews/:id/reject', authMiddleware, h(req => gov.decide(req.params.id, 'REJECTED', req.body?.note, req.user)));
+r.get('/audit', authMiddleware, h(req => gov.trail(String(req.query.project_id), req.user, { take: Number(req.query.take) || undefined, before: req.query.before as string | undefined })));
 
 // ---- Execution + Rule Trace
 r.get('/executions/:id/trace', authMiddleware, h(async req => {

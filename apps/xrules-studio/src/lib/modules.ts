@@ -41,7 +41,8 @@ export const MODULES: ModuleDef[] = [
     { path: 'releases', label: 'Releases', icon: 'ScrollText' },
     { path: 'live-parameters', label: 'Live settings', icon: 'Gauge' },
     { path: 'bundles', label: 'Export / Import', icon: 'GitBranch', audience: 'developer' },
-    { path: 'environments', label: 'Environments', icon: 'Network', audience: 'developer' },
+    { path: 'environments', label: 'Environments', icon: 'Network', audience: 'developer', perm: 'admin' },
+    { path: 'audit-trail', label: 'Audit trail', icon: 'History' },
   ] },
   { id: 'monitor', label: 'Monitor', audience: 'business', component: 'api', api: ['/platform/monitor', '/executions'], items: [
     { path: 'monitor', label: 'Overview', icon: 'Gauge' },
@@ -60,4 +61,5 @@ export const BUSINESS_MENU: { path: string; label: string; icon: string; org?: b
   { path: 'vocabulary', label: 'Data', icon: 'BookA' },
   { path: 'approvals', label: 'Approvals', icon: 'BadgeCheck' },
   { path: 'monitor/decisions', label: 'How decisions are going', icon: 'PieChart' },
+  { path: 'audit-trail', label: 'Audit trail', icon: 'History' },
 ];

@@ -90,6 +90,7 @@ export function Sidebar() {
     areas = !seeDev ? [{ id: 'biz', label: '', items: BUSINESS_MENU.map(it => ({ href: it.org ? it.path : `${projBase}/${it.path}`, label: it.label, icon: ICONS[it.icon] || FileText })) }] : MODULES.map(m => ({ id: m.id, label: m.label, items: m.items
         .filter(it => seeDev || (it.audience || m.audience) === 'business')
         .filter(() => m.id !== 'monitor' || seeDev || perms.admin)
+        .filter(it => !it.perm || (it.perm === 'admin' ? perms.admin : perms.integrate))
         .map(it => ({ href: `${projBase}/${it.path}`, label: it.label, icon: ICONS[it.icon] || FileText })) }))
       .filter(a => a.items.length);
     areas = [

@@ -88,5 +88,23 @@ export async function audit(projectId: string, user: AuthUser, action: string, e
   if (!p) return;
   // audit_logs columns are resource / resourceId / details, and a user is required
   if (!user.userId || user.userId === '__system__') return;
-  await prisma.auditLog.create({ data: { workspaceId: p.workspaceId, userId: user.userId, action, resource: entityType, resourceId: entityId, details: meta ?? {} } }).catch(() => {});
+  await prisma.auditLog.create({ data: { workspaceId: p.workspaceId, userId: user.userId, action, resource: entityType, resourceId: entityId, details: { projectId, ...(meta ?? {}) } } }).catch(() => {});
+}
+
+/** Who did what in a project: approvals, edits, releases, promotions, live parameters, rollbacks, member changes. Any member who can see the project may read it. */
+export async function trail(projectIdOrSlug: string, user: AuthUser, q: { take?: number; before?: string } = {}) {
+  const p = await assertProjectAccess(projectIdOrSlug, user, 'read');
+  const take = Math.min(Math.max(Number(q.take) || 100, 1), 500);
+  const rows = await prisma.auditLog.findMany({
+    where: { workspaceId: p.workspaceId, ...(q.before ? { createdAt: { lt: new Date(q.before) } } : {}),
+      OR: [{ details: { path: ['projectId'], equals: p.id } }, { resourceId: p.id }, { resource: 'member' }] },
+    orderBy: { createdAt: 'desc' }, take, include: { user: { select: { email: true, name: true } } },
+  });
+  return rows.map(a => ({ id: a.id, at: a.createdAt, by: a.user?.email || a.user?.name || null, action: a.action, resource: a.resource, resourceId: a.resourceId, details: a.details ?? null }));
+}
+
+/** Organization-level entries (member and role changes). */
+export async function auditWorkspace(workspaceId: string, userId: string, action: string, resourceId: string, meta?: any) {
+  if (!userId || userId === '__system__') return;
+  await prisma.auditLog.create({ data: { workspaceId, userId, action, resource: 'member', resourceId, details: meta ?? {} } }).catch(() => {});
 }

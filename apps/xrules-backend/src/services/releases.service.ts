@@ -58,6 +58,7 @@ export async function create(
       projectId: data.projectId, createdById: user.userId,
     },
   });
+  await (await import('./governance.service.js')).audit(data.projectId, user, data.rolledBackFrom ? 'release.rollback' : 'release.create', 'release', r.id, { name: r.name, rolledBackFrom: data.rolledBackFrom || null });
   return fmt(r);
 }
 
@@ -65,5 +66,7 @@ export async function revoke(id: string, user: AuthUser) {
   const r = await prisma.release.findUnique({ where: { id } });
   if (!r) throw new NotFoundError('Release');
   await assertProjectAccess(r.projectId, user, 'admin');
-  return fmt(await prisma.release.update({ where: { id }, data: { status: 'REVOKED' } }));
+  const out = fmt(await prisma.release.update({ where: { id }, data: { status: 'REVOKED' } }));
+  await (await import('./governance.service.js')).audit(r.projectId, user, 'release.revoke', 'release', id, { name: r.name });
+  return out;
 }

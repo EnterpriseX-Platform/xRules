@@ -42,9 +42,11 @@ export async function pinRelease(id: string, releaseId: string, user: AuthUser) 
   await assertProjectAccess(env.projectId, user, 'admin');
   const release = await prisma.release.findUnique({ where: { id: releaseId } });
   if (!release || release.projectId !== env.projectId) throw new ValidationError('Release does not belong to project');
-  return fmt(await prisma.environment.update({
+  const out = fmt(await prisma.environment.update({
     where: { id }, data: { releaseId }, include: { release: true },
   }));
+  await (await import('./governance.service.js')).audit(env.projectId, user, 'environment.pin', 'environment', id, { environment: env.name, release: release.name, releaseId });
+  return out;
 }
 
 export async function remove(id: string, user: AuthUser) {

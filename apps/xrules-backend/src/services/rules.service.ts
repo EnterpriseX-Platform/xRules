@@ -306,6 +306,7 @@ export async function updateRule(
     data: updateData,
     include: { createdBy: true },
   });
+  await (await import('./governance.service.js')).audit(rule.projectId, user, 'rule.update', 'rule', id, { version: updated.version, fields: Object.keys(updateData) });
   // a step that uses a library item keeps only its difference from the library
   if (data.definition && (rule as any).libraryRef) {
     await (await import('../platform/library.js')).onLocalEdit(id);
@@ -327,6 +328,7 @@ export async function deleteRule(id: string, user: AuthUser) {
 
   await checkMembership(rule.project.workspaceId, user.userId, ['OWNER', 'ADMIN']);
   await prisma.rule.delete({ where: { id } });
+  await (await import('./governance.service.js')).audit(rule.projectId, user, 'rule.delete', 'rule', id, { name: rule.name });
 }
 
 export async function publishRule(id: string, user: AuthUser) {
