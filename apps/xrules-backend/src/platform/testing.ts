@@ -192,6 +192,12 @@ function checkExpectations(list: any) {
   });
 }
 
+/** Cases belong to the team that owns their artifact: only those who may edit the artifact edit its cases. */
+async function caseOwner(targetType: string, targetId: string, user: AuthUser) {
+  const ac = await import('../services/access.service.js');
+  const ar = targetType === 'operation' ? { area: 'integration' as const, product: null } : await ac.areaOf(targetType, targetId);
+  await ac.assertCan(user, ar.area, 'edit', { projectId: (ar as any).projectId, product: ar.product, workspaceId: (user as any).tenant?.id });
+}
 export async function createCase(data: { projectId?: string; name: string; targetType: string; targetId: string; input: any; expectations: Expectation[]; suiteIds?: string[] }, user: AuthUser) {
   checkExpectations(data.expectations);
   if (!['rule', 'decision_flow', 'operation'].includes(data.targetType)) throw new ValidationError('targetType must be rule, decision_flow or operation');
@@ -203,6 +209,7 @@ export async function createCase(data: { projectId?: string; name: string; targe
   if (data.targetType === 'rule') { const r = await prisma.rule.findFirst({ where: { ...inTenant, OR: [{ id: targetId }, { slug: targetId }] } }); if (!r) throw new NotFoundError('Rule'); targetId = r.id; owner = r.projectId; }
   if (data.targetType === 'operation') { const o = await prisma.apiOperation.findUnique({ where: { id: targetId }, include: { spec: { select: { projectId: true } } } }); if (!o) throw new NotFoundError('Operation'); owner = o.spec.projectId; }
   const p = await assertProjectAccess(owner!, user, 'write');
+  await caseOwner(data.targetType, targetId, user);
   return prisma.testCase.create({ data: { name: data.name, projectId: p.id, targetType: data.targetType, targetId, ruleId: data.targetType === 'rule' ? targetId : null, input: data.input ?? {}, expectations: data.expectations as any, suiteIds: data.suiteIds || [] } });
 }
 export async function listCases(projectIdOrSlug: string, user: AuthUser, f: { targetType?: string; targetId?: string; suiteId?: string }) {
@@ -212,6 +219,7 @@ export async function listCases(projectIdOrSlug: string, user: AuthUser, f: { ta
 export async function updateCase(id: string, data: any, user: AuthUser) {
   const c = await prisma.testCase.findUnique({ where: { id } }); if (!c?.projectId) throw new NotFoundError('Test case');
   await assertProjectAccess(c.projectId, user, 'write');
+  if (c.targetType && c.targetId) await caseOwner(c.targetType, c.targetId, user);
   if (data.expectations !== undefined) checkExpectations(data.expectations);
   const u: any = {}; for (const k of ['name', 'input', 'expectations', 'suiteIds']) if (data[k] !== undefined) u[k] = data[k];
   return prisma.testCase.update({ where: { id }, data: u });

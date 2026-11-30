@@ -8,6 +8,7 @@ const TABS = [
   { key: 'General',  href: '/settings' },
   { key: 'Members',  href: '/settings/members' },
   { key: 'Roles',    href: '/settings/roles' },
+  { key: 'Teams',    href: '/settings/teams' },
   { key: 'API Keys', href: '/settings/api-keys' },
   { key: 'Webhooks', href: '/settings/webhooks' },
   { key: 'Audit',    href: '/settings/audit' },

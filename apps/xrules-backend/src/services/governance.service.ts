@@ -44,6 +44,9 @@ async function snapshotOf(targetType: string, targetId: string): Promise<{ proje
 export async function submit(data: { targetType: string; targetId: string; note?: string; evidence?: any }, user: AuthUser) {
   const t = await snapshotOf(data.targetType, data.targetId);
   await assertProjectAccess(t.projectId, user, 'write');
+  const { areaOf, assertCan } = await import('./access.service.js');
+  const ar = await areaOf(data.targetType, data.targetId);
+  await assertCan(user, ar.area, 'submit', { projectId: t.projectId, product: ar.product });
   await prisma.reviewRequest.updateMany({ where: { targetType: data.targetType, targetId: data.targetId, status: 'PENDING' }, data: { status: 'WITHDRAWN', decidedAt: new Date() } });
   const r = await prisma.reviewRequest.create({ data: { projectId: t.projectId, targetType: data.targetType, targetId: data.targetId, title: t.title, submittedBy: user.email || user.userId, note: data.note, evidence: data.evidence, snapshot: t.snapshot } });
   await setState(data.targetType, data.targetId, 'PENDING');
@@ -57,22 +60,31 @@ export async function decide(id: string, decision: 'APPROVED' | 'REJECTED', note
   // approvers: tenant owners/admins, or members marked "can approve" who can see the project
   await assertProjectAccess(r.projectId, user, 'read');
   const p = await prisma.project.findUnique({ where: { id: r.projectId }, select: { workspaceId: true } });
-  const m = await prisma.workspaceMember.findFirst({ where: { workspaceId: p!.workspaceId, userId: user.userId } });
-  if (!m || !(m.role === 'OWNER' || m.role === 'ADMIN' || m.canApprove)) throw new ForbiddenError('You are not an approver in this tenant');
+  // who may approve comes from the organization's teams and permissions (or the tenant role when none are set)
+  const { areaOf, can } = await import('./access.service.js');
+  const ar = await areaOf(r.targetType, r.targetId);
+  const ok = await can(user, ar.area, 'approve', { workspaceId: p!.workspaceId, projectId: r.projectId, product: ar.product });
+  if (!ok.allowed) throw new ForbiddenError(`You are not an approver here: ${ok.reason}`);
   if (r.status !== 'PENDING') throw new ValidationError(`review is ${r.status.toLowerCase()}`);
   if (r.submittedBy === (user.email || user.userId)) throw new ForbiddenError('You cannot approve your own submission');
+  // the person who created the object cannot approve it either
+  const creator = r.targetType === 'rule' ? (await prisma.rule.findUnique({ where: { id: r.targetId }, select: { createdById: true } }))?.createdById : undefined;
+  if (creator && creator === user.userId) throw new ForbiddenError('You created this, so someone else must approve it');
   const out = await prisma.reviewRequest.update({ where: { id }, data: { status: decision, reviewedBy: user.email || user.userId, decisionNote: note, decidedAt: new Date() } });
   await setState(r.targetType, r.targetId, decision);
   await audit(r.projectId, user, `review.${decision.toLowerCase()}`, r.targetType, r.targetId);
   // champion / challenger: split, promotion and rollback apply when approved
   if (r.targetType === 'experiment') return { ...out, experiment: await (await import('../platform/experiments.js')).onDecision(r, decision === 'APPROVED', user) };
-  // approving puts the change live; the approver is the one who publishes
+  // approving puts the change live. The approval is the authority: publish on behalf of the submitter, whose
+  // edit rights cover the object (an approver may be read-only everywhere else); the audit names the approver.
   if (decision === 'APPROVED') {
+    const sub = await prisma.user.findFirst({ where: { OR: [{ email: r.submittedBy }, { id: r.submittedBy }] }, select: { id: true, email: true } });
+    const actor: AuthUser = sub ? { userId: sub.id, email: sub.email } : user;
     try {
-      if (r.targetType === 'rule') await (await import('./rules.service.js')).publishRule(r.targetId, user);
-      if (r.targetType === 'decision_flow') await (await import('./flows.service.js')).publishFlow(r.targetId, `Approved by ${user.email || user.userId}`, user);
-      if (r.targetType === 'api_spec') await (await import('./apispecs.service.js')).publish(r.targetId, user, `Approved by ${user.email || user.userId}`);
-      if (r.targetType === 'rollback') return { ...out, rollback: await (await import('../platform/ops.js')).performRollback(r.targetId, user) };
+      if (r.targetType === 'rule') await (await import('./rules.service.js')).publishRule(r.targetId, actor);
+      if (r.targetType === 'decision_flow') await (await import('./flows.service.js')).publishFlow(r.targetId, `Approved by ${user.email || user.userId}`, actor);
+      if (r.targetType === 'api_spec') await (await import('./apispecs.service.js')).publish(r.targetId, actor, `Approved by ${user.email || user.userId}`);
+      if (r.targetType === 'rollback') return { ...out, rollback: await (await import('../platform/ops.js')).performRollback(r.targetId, actor) };
       if (r.targetType === 'param_change') return { ...out, applied: await (await import('../platform/ops.js')).applyDueChanges(r.id) };
     } catch (e: any) { return { ...out, publishError: e?.message || String(e) }; }
   }
@@ -90,7 +102,8 @@ export async function audit(projectId: string, user: AuthUser, action: string, e
   if (!p) return;
   // audit_logs columns are resource / resourceId / details, and a user is required
   if (!user.userId || user.userId === '__system__') return;
-  await prisma.auditLog.create({ data: { workspaceId: p.workspaceId, userId: user.userId, action, resource: entityType, resourceId: entityId, details: { projectId, ...(meta ?? {}) } } }).catch(() => {});
+  const teams = await (await import('./access.service.js')).teamNames(p.workspaceId, user).catch(() => []);
+  await prisma.auditLog.create({ data: { workspaceId: p.workspaceId, userId: user.userId, action, resource: entityType, resourceId: entityId, details: { projectId, ...(teams.length ? { teams } : {}), ...(meta ?? {}) } } }).catch(() => {});
 }
 
 /** Who did what in a project: approvals, edits, releases, promotions, live parameters, rollbacks, member changes. Any member who can see the project may read it. */

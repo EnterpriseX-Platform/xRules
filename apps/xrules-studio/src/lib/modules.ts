@@ -55,6 +55,25 @@ export const MODULES: ModuleDef[] = [
   ] },
 ];
 
+/** Menu for users in a team: each item shows when the team has one of the listed rights in that area. */
+export const TEAM_MENU: { path: string; label: string; icon: string; org?: boolean; need?: [string, string[]][] }[] = [
+  { path: '/', label: 'Home', icon: 'LayoutDashboard', org: true },
+  { path: 'topics', label: 'Products', icon: 'FolderKanban', need: [['products', ['edit', 'approve']], ['shared_rules', ['edit', 'approve']]] },
+  { path: 'vocabulary', label: 'Data', icon: 'BookA', need: [['products', ['edit', 'approve']]] },
+  { path: 'models', label: 'Models & scorecards', icon: 'Box', need: [['models', ['edit', 'approve']]] },
+  { path: 'tests', label: 'Case sets', icon: 'FlaskConical', need: [['models', ['edit', 'approve']], ['products', ['edit']], ['integration', ['edit']]] },
+  { path: 'apis', label: 'REST APIs', icon: 'Zap', need: [['integration', ['edit', 'approve']]] },
+  { path: 'flows?kind=DECISION', label: 'Decision flows', icon: 'Workflow', need: [['integration', ['edit', 'approve']]] },
+  { path: 'connections', label: 'Connections', icon: 'Database', need: [['integration', ['edit']]] },
+  { path: 'approvals', label: 'Approvals', icon: 'BadgeCheck', need: [['models', ['submit', 'approve']], ['products', ['submit', 'approve']], ['shared_rules', ['submit', 'approve']], ['integration', ['submit', 'approve']], ['live_params', ['propose', 'approve']], ['audit', ['view']]] },
+  { path: 'releases', label: 'Releases', icon: 'ScrollText', need: [['release', ['release']], ['audit', ['view']]] },
+  { path: 'environments', label: 'Environments', icon: 'Network', need: [['release', ['release']]] },
+  { path: 'live-parameters', label: 'Live settings', icon: 'Gauge', need: [['live_params', ['propose', 'approve']], ['release', ['release']]] },
+  { path: 'monitor', label: 'Monitor', icon: 'Gauge', need: [['models', ['edit', 'approve']], ['release', ['release']], ['integration', ['edit']]] },
+  { path: 'monitor/decisions', label: 'How decisions are going', icon: 'PieChart', need: [['products', ['edit', 'approve']], ['audit', ['view']]] },
+  { path: 'audit-trail', label: 'Audit trail', icon: 'History', need: [['audit', ['view']], ['release', ['release']]] },
+];
+
 /** The business view's whole menu: five places, in the nine words (Product, Step, Rule, Data, Reason, Outcome, Setting, Case, Approval). */
 export const BUSINESS_MENU: { path: string; label: string; icon: string; org?: boolean }[] = [
   { path: '/', label: 'Home', icon: 'LayoutDashboard', org: true },

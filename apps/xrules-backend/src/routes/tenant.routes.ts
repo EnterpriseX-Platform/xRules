@@ -15,8 +15,16 @@ r.use(authMiddleware);
 r.get('/', h(async (req, res) => {
   const t = req.tenant!;
   const w = await prisma.workspace.findUnique({ where: { id: t.id }, include: { _count: { select: { projects: true, members: true, apiKeys: true } } } });
-  const perms = { admin: t.role === 'OWNER' || t.role === 'ADMIN', integrate: ['OWNER', 'ADMIN', 'INTEGRATOR'].includes(t.role), write: t.role !== 'VIEWER', approve: !!t.canApprove || t.role === 'OWNER' || t.role === 'ADMIN', tune: !!t.canTune || t.role === 'OWNER' || t.role === 'ADMIN' };
-  res.json({ success: true, data: { id: w!.id, slug: w!.slug, name: w!.name, description: w!.description, plan: w!.plan.toLowerCase(), role: t.role, perms, environment: (process.env.XRULES_ENV || 'UAT').toUpperCase(),
+  const perms: any = { admin: t.role === 'OWNER' || t.role === 'ADMIN', integrate: ['OWNER', 'ADMIN', 'INTEGRATOR'].includes(t.role), write: t.role !== 'VIEWER', approve: !!t.canApprove || t.role === 'OWNER' || t.role === 'ADMIN', tune: !!t.canTune || t.role === 'OWNER' || t.role === 'ADMIN' };
+  // teams and permissions (Organization settings > Teams): when the user is in a team, the team rights decide
+  const access = await (await import('../services/access.service.js')).mine(t.id, req.user!);
+  if (access.teams.length) {
+    const has = (a: string, x: string) => (access.rights as any)[a]?.includes(x);
+    perms.integrate = has('integration', 'edit'); perms.write = Object.values(access.rights).some((l: any) => l.includes('edit'));
+    perms.approve = Object.values(access.rights).some((l: any) => l.includes('approve')); perms.tune = has('live_params', 'propose');
+    perms.release = has('release', 'release'); perms.models = has('models', 'edit'); perms.audit = has('audit', 'view');
+  } else { perms.release = perms.admin; perms.models = perms.integrate; perms.audit = true; }
+  res.json({ success: true, data: { id: w!.id, slug: w!.slug, name: w!.name, description: w!.description, plan: w!.plan.toLowerCase(), role: t.role, perms, access, environment: (process.env.XRULES_ENV || 'UAT').toUpperCase(),
     requireApproval: (w!.settings as any)?.requireApproval !== false, projectCount: w!._count.projects, memberCount: w!._count.members, apiKeyCount: w!._count.apiKeys, createdAt: w!.createdAt.toISOString() } });
 }));
 
@@ -28,6 +36,18 @@ r.put('/', h(async (req, res) => {
   const settings = requireApproval === undefined ? undefined : { ...((cur?.settings as any) || {}), requireApproval: !!requireApproval };
   const w = await prisma.workspace.update({ where: { id: req.tenant!.id }, data: { ...(name !== undefined && { name: String(name).trim() }), ...(description !== undefined && { description }), ...(settings && { settings }) } });
   res.json({ success: true, data: { id: w.id, slug: w.slug, name: w.name, description: w.description, requireApproval: (w.settings as any)?.requireApproval !== false } });
+}));
+
+// ---- teams and permissions (stable: GET /tenant/access/can?area=&action=&projectId=&product=&resourceType=&resourceId=)
+const ACC = () => import('../services/access.service.js');
+r.get('/access', h(async (req, res) => { const a = await ACC(); res.json({ success: true, data: { ...(await a.getConfig(req.tenant!.id)), areas: a.AREAS, actions: a.ACTIONS, defaults: a.defaultTeams() } }); }));
+const saveAccess = h(async (req, res) => { needAdmin(req); res.json({ success: true, data: await (await ACC()).saveConfig(req.tenant!.id, req.body, req.user!) }); });
+r.put('/access', saveAccess);
+r.post('/access', saveAccess);
+r.get('/access/mine', h(async (req, res) => { res.json({ success: true, data: await (await ACC()).mine(req.tenant!.id, req.user!) }); }));
+r.get('/access/can', h(async (req, res) => {
+  const q = req.query as any;
+  res.json({ success: true, data: await (await ACC()).can(req.user!, q.area, q.action, { workspaceId: req.tenant!.id, projectId: q.projectId || undefined, product: q.product || undefined, resourceType: q.resourceType || undefined, resourceId: q.resourceId || undefined }) });
 }));
 
 r.get('/members', h(async (req, res) => {

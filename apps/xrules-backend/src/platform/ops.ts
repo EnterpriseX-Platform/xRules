@@ -323,7 +323,8 @@ export async function compareReleases(aId: string, bId: string, user: AuthUser) 
 /** Ask to roll back: an approver must agree; approving restores the old release and makes a new release equal to it. */
 export async function requestRollback(releaseId: string, note: string | undefined, user: AuthUser) {
   const rel = await prisma.release.findUnique({ where: { id: releaseId } }); if (!rel) throw new NotFoundError('Release');
-  await assertProjectAccess(rel.projectId, user, 'write');
+  await assertProjectAccess(rel.projectId, user, 'read');
+  await (await import('../services/access.service.js')).assertCan(user, 'release', 'release', { projectId: rel.projectId });
   if (!(rel.manifest as any)?.bundle) throw new ValidationError(`Release ${rel.name} lists versions only, so it cannot be restored`);
   await prisma.reviewRequest.updateMany({ where: { targetType: 'rollback', projectId: rel.projectId, status: 'PENDING' }, data: { status: 'WITHDRAWN', decidedAt: new Date() } });
   const r = await prisma.reviewRequest.create({ data: { projectId: rel.projectId, targetType: 'rollback', targetId: rel.id, title: `Roll back to ${rel.name}`, submittedBy: user.email || user.userId, note, snapshot: { releaseId: rel.id, release: rel.name, environment: currentEnvironment() } } });
@@ -347,8 +348,8 @@ export async function performRollback(releaseId: string, user: AuthUser) {
 // ---------------------------------------------------------------------------------------------- live parameters
 const tuner = async (projectId: string, user: AuthUser) => {
   const p = await assertProjectAccess(projectId, user);
-  const m = await prisma.workspaceMember.findFirst({ where: { workspaceId: p.workspaceId, userId: user.userId } });
-  if (!m || !(m.role === 'OWNER' || m.role === 'ADMIN' || (m as any).canTune)) throw new ForbiddenError('You cannot tune live parameters in this organization');
+  const r = await (await import('../services/access.service.js')).can(user, 'live_params', 'propose', { workspaceId: p.workspaceId, projectId: p.id });
+  if (!r.allowed) throw new ForbiddenError(`You cannot propose live parameter changes: ${r.reason}`);
   return p;
 };
 
@@ -475,11 +476,12 @@ const ORDER = ['QA', 'UAT', 'PROD'];
  */
 export async function promote(data: { releaseId: string; to: string }, user: AuthUser) {
   const rel = await prisma.release.findUnique({ where: { id: data.releaseId } }); if (!rel) throw new NotFoundError('Release');
-  await assertProjectAccess(rel.projectId, user, 'admin');
+  await assertProjectAccess(rel.projectId, user, 'read');
+  await (await import('../services/access.service.js')).assertCan(user, 'release', 'release', { projectId: rel.projectId });
   const to = String(data.to || '').toUpperCase(); if (!ORDER.includes(to)) throw new ValidationError(`Promote to ${ORDER.join(', ')}`);
   const envs = await prisma.environment.findMany({ where: { projectId: rel.projectId } });
   const prev = ORDER[ORDER.indexOf(to) - 1];
-  if (prev) { const pe = envs.find(e => e.slug.toUpperCase() === prev); if (pe && pe.releaseId !== rel.id) throw new ValidationError(`${rel.name} is not live in ${prev} yet: promote it there first`); }
+  if (prev) { const pe = envs.find(e => e.slug.toUpperCase() === prev); if (!pe || pe.releaseId !== rel.id) throw new ValidationError(`${rel.name} is not live in ${prev} yet: promote it there first`); }
   const tests = await runSuites(rel.projectId, user, 'regressions');
   if (!tests.ok) throw new ValidationError(`Tests regressed: ${tests.regressions} case${tests.regressions === 1 ? '' : 's'} that passed before fail now`);
   let env = envs.find(e => e.slug.toUpperCase() === to);

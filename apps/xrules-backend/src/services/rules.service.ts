@@ -277,6 +277,7 @@ export async function updateRule(
   }
 
   await checkMembership(rule.project.workspaceId, user.userId, ['OWNER', 'ADMIN', 'INTEGRATOR', 'MEMBER']);
+  { const ac = await import('./access.service.js'); const ar = await ac.areaOf('rule', id); await ac.assertCan(user, ar.area, 'edit', { projectId: rule.projectId, product: ar.product }); }
 
   const updateData: any = {};
   if (data.name) updateData.name = data.name;

@@ -118,6 +118,7 @@ export async function updateModel(
   const model = await prisma.model.findUnique({ where: { id } });
   if (!model) throw new NotFoundError('Model');
   await assertProjectAccess(model.projectId, user, true);
+  await (await import('./access.service.js')).assertCan(user, 'models', 'edit', { projectId: model.projectId });
 
   const updateData: any = {};
   if (data.name) updateData.name = data.name;

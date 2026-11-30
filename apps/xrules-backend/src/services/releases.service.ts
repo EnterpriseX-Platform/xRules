@@ -33,7 +33,7 @@ export async function create(
   opts: { skipAccess?: boolean } = {},
 ) {
   if (!data.projectId || !data.name) throw new ValidationError('projectId, name required');
-  if (!opts.skipAccess) await assertProjectAccess(data.projectId, user, 'admin');
+  if (!opts.skipAccess) { await assertProjectAccess(data.projectId, user, 'read'); await (await import('./access.service.js')).assertCan(user, 'release', 'release', { projectId: data.projectId }); }
 
   // Snapshot rules: pick named or all PUBLISHED
   const ruleWhere: any = { projectId: data.projectId };

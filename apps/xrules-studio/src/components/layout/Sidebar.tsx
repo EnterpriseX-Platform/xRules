@@ -10,7 +10,7 @@ import {
   Database, Layers, Network, BookA, Rows3, GitCompare, BadgeCheck, Timer, ListChecks, Gauge, PieChart, HeartPulse, Bell, History,
   UserCog, Lock, Box, Building2, Shield, ChevronLeft, Library, Table2, GitBranch, Search,
 } from 'lucide-react';
-import { MODULES, BUSINESS_MENU } from '@/lib/modules';
+import { MODULES, BUSINESS_MENU, TEAM_MENU } from '@/lib/modules';
 import { Logo } from '@/components/ui/Logo';
 import { useProject } from '@/lib/store';
 import { useQuery } from '@tanstack/react-query';
@@ -86,8 +86,11 @@ export function Sidebar() {
     // business users see Decisions, Data & vocabulary, Testing, Release & governance (and Monitor when permitted);
     // developer items show in developer view or for integrators
     // developer view is the user's switch (on by default for integrators); business view is five places
-    const seeDev = dev;
-    areas = !seeDev ? [{ id: 'biz', label: '', items: BUSINESS_MENU.map(it => ({ href: it.org ? it.path : `${projBase}/${it.path}`, label: it.label, icon: ICONS[it.icon] || FileText })) }] : MODULES.map(m => ({ id: m.id, label: m.label, items: m.items
+    const seeDev = dev && !perms.teams?.length;
+    const inTeam = !!perms.teams?.length;
+    areas = inTeam ? [{ id: 'team', label: perms.teams!.map(t => t.name).join(' · '), items: TEAM_MENU
+        .filter(it => !it.need || it.need.some(([area, acts]) => acts.some(a => perms.rights?.[area]?.includes(a))))
+        .map(it => ({ href: it.org ? it.path : `${projBase}/${it.path}`, label: it.label, icon: ICONS[it.icon] || FileText })) }] : !seeDev ? [{ id: 'biz', label: '', items: BUSINESS_MENU.map(it => ({ href: it.org ? it.path : `${projBase}/${it.path}`, label: it.label, icon: ICONS[it.icon] || FileText })) }] : MODULES.map(m => ({ id: m.id, label: m.label, items: m.items
         .filter(it => seeDev || (it.audience || m.audience) === 'business')
         .filter(() => m.id !== 'monitor' || seeDev || perms.admin)
         .filter(it => !it.perm || (it.perm === 'admin' ? perms.admin : perms.integrate))
