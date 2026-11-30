@@ -27,9 +27,11 @@ interface AICallContext {
 const cache = new Map<string, any>();   // process-local in-memory cache
 
 export async function callAIAgent(def: AIAgentDefinition, ctx: AICallContext): Promise<any> {
+  // the in-house OpenAI-compatible model server (vLLM) is the default when configured and no Connection key is attached
+  const local = !ctx.apiKey && !ctx.provider && !!process.env.LLM_BASE_URL;
   const provider = pickProvider(def.model, ctx.provider);
-  const apiKey   = pickApiKey(provider, ctx.apiKey);
-  if (!apiKey) {
+  const apiKey   = local ? (process.env.LLM_API_KEY || '') : pickApiKey(provider, ctx.apiKey);
+  if (!local && !apiKey) {
     throw new Error(`No API key for ${provider}. Either set ${provider === 'openai' ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY'} env or attach a Connection on the rule.`);
   }
 
@@ -43,7 +45,9 @@ export async function callAIAgent(def: AIAgentDefinition, ctx: AICallContext): P
   }
 
   let result: any;
-  if (provider === 'anthropic') {
+  if (local) {
+    result = await callOpenAI(apiKey, def.model || process.env.LLM_MODEL || 'default', renderedPrompt, expectedShape, String(process.env.LLM_BASE_URL));
+  } else if (provider === 'anthropic') {
     result = await callAnthropic(apiKey, def.model, renderedPrompt, expectedShape);
   } else {
     result = await callOpenAI(apiKey, def.model, renderedPrompt, expectedShape);
@@ -110,9 +114,9 @@ function describeOutputShape(annotations?: any[], schema?: any, explainable?: bo
   return lines.join('\n');
 }
 
-async function callOpenAI(apiKey: string, model: string, prompt: string, shape: string): Promise<any> {
+async function callOpenAI(apiKey: string, model: string, prompt: string, shape: string, base = 'https://api.openai.com/v1'): Promise<any> {
   const resp = await axios.post(
-    'https://api.openai.com/v1/chat/completions',
+    `${base.replace(/\/$/, '')}/chat/completions`,
     {
       model,
       messages: [
@@ -122,10 +126,10 @@ async function callOpenAI(apiKey: string, model: string, prompt: string, shape: 
       response_format: { type: 'json_object' },
       temperature: 0,
     },
-    { headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' }, timeout: 60_000 },
+    { headers: { ...(apiKey && { Authorization: `Bearer ${apiKey}` }), 'Content-Type': 'application/json' }, timeout: 60_000 },
   );
-  const content = resp.data?.choices?.[0]?.message?.content;
-  if (!content) throw new Error('OpenAI returned no content');
+  const content = String(resp.data?.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').replace(/^```(json)?\s*|```\s*$/g, '').trim();
+  if (!content) throw new Error('The model returned no content');
   return JSON.parse(content);
 }
 

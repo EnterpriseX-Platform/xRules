@@ -37,25 +37,141 @@ export async function chat(
   projectId: string,
   messages: ChatMessage[],
   user: AuthUser,
-  opts: { provider?: 'anthropic' | 'openai'; model?: string } = {},
+  opts: { provider?: 'anthropic' | 'openai' | 'local'; model?: string; topicId?: string } = {},
 ) {
   if (!projectId) throw new ValidationError('projectId required');
   await assertProjectAccess(projectId, user);
   if (!Array.isArray(messages) || messages.length === 0) throw new ValidationError('messages required');
 
-  const provider = opts.provider || (process.env.ANTHROPIC_API_KEY ? 'anthropic' : 'openai');
-  const apiKey = provider === 'anthropic' ? process.env.ANTHROPIC_API_KEY : process.env.OPENAI_API_KEY;
-  if (!apiKey) {
-    throw new ForbiddenError(`No API key configured. Set ${provider === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'OPENAI_API_KEY'}.`);
-  }
-
-  const ctx = await buildProjectContext(projectId);
+  let ctx = await buildProjectContext(projectId);
+  if (opts.topicId) ctx += '\n\n' + await topicContext(opts.topicId, projectId);
   const systemPrompt = SYSTEM_PROMPT_TEMPLATE.replace('{{PROJECT_CONTEXT}}', ctx);
+  return complete(systemPrompt, messages, projectId, user, opts);
+}
 
-  if (provider === 'anthropic') {
-    return chatAnthropic(apiKey, opts.model || 'claude-haiku-4-5', systemPrompt, messages, projectId, user);
+// The approved model path is the in-house OpenAI-compatible server (vLLM): LLM_BASE_URL + LLM_MODEL (+ LLM_API_KEY).
+// Hosted providers stay as a fallback for installs without one.
+export function llmProvider(override?: string): 'local' | 'anthropic' | 'openai' | null {
+  if (override === 'local' || override === 'anthropic' || override === 'openai') return override;
+  if (process.env.LLM_BASE_URL) return 'local';
+  if (process.env.ANTHROPIC_API_KEY) return 'anthropic';
+  if (process.env.OPENAI_API_KEY) return 'openai';
+  return null;
+}
+
+async function complete(system: string, messages: ChatMessage[], projectId: string, user: AuthUser, opts: { provider?: string; model?: string } = {}) {
+  const provider = llmProvider(opts.provider);
+  if (!provider) throw new ForbiddenError('The assistant has no model configured. Set LLM_BASE_URL and LLM_MODEL (in-house model server).');
+  if (provider === 'local') {
+    return chatOpenAICompatible(String(process.env.LLM_BASE_URL), process.env.LLM_API_KEY || '', opts.model || process.env.LLM_MODEL || 'default', system, messages, 'local');
   }
-  return chatOpenAI(apiKey, opts.model || 'gpt-4o-mini', systemPrompt, messages);
+  const apiKey = provider === 'anthropic' ? process.env.ANTHROPIC_API_KEY : process.env.OPENAI_API_KEY;
+  if (!apiKey) throw new ForbiddenError(`No API key configured for ${provider}.`);
+  if (provider === 'anthropic') return chatAnthropic(apiKey, opts.model || 'claude-haiku-4-5', system, messages, projectId, user);
+  return chatOpenAICompatible('https://api.openai.com/v1', apiKey, opts.model || 'gpt-4o-mini', system, messages, 'openai');
+}
+
+// ---- Gen AI tasks on a topic: explain one case, draft a decision line from a policy sentence, summarise failing tests
+const TASK_SYSTEM = `You help business users (credit risk analysts) who build decisions in xRules without code.
+Write plain business English. No code, no JSON unless asked. Use the words and reason codes exactly as given.
+Never invent numbers, codes or rules that are not in the context; say what is missing instead.
+
+Context:
+{{CTX}}`;
+
+export async function task(
+  data: { projectId: string; topicId: string; task: 'explain_case' | 'draft_rule' | 'summarise_failures'; text?: string; provider?: string; model?: string },
+  user: AuthUser,
+) {
+  const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } });
+  if (!t) throw new ValidationError('Topic not found');
+  await assertProjectAccess(t.projectId, user);
+  let ctx = await topicContext(t.id, t.projectId);
+  let ask = '';
+  if (data.task === 'explain_case') {
+    const q = String(data.text || '').trim();
+    if (!q) throw new ValidationError('Type the case name, for example New12');
+    const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: t.id }, select: { id: true, name: true, input: true, lastResult: true } });
+    const c = cases.find(x => x.name.toLowerCase() === q.toLowerCase()) || cases.find(x => x.name.toLowerCase().includes(q.toLowerCase()));
+    if (!c) throw new ValidationError(`No case named '${q}' in this topic`);
+    const { runTopic } = await import('../platform/topic-run.js');
+    const r = await runTopic(t.id, c.input || {});
+    const failed = (((c.lastResult as any)?.checks) || []).filter((x: any) => !x.ok).map((x: any) => x.message);
+    const steps = r.trace.map((s: any) => {
+      const bits = [s.name];
+      if (s.error) bits.push(`error: ${s.error}`);
+      if (s.added?.length) bits.push(`raised ${s.added.join(', ')}`);
+      if (s.cleared?.length) bits.push(`cleared ${s.cleared.join(', ')}`);
+      if (s.decision) bits.push(`set decision ${s.decision}`);
+      const vals = s.output && typeof s.output === 'object' ? Object.entries(s.output).filter(([k, v]) => !['reasons', 'lines', '_match', 'clear', '_errors'].includes(k) && (typeof v !== 'object' || v === null)).slice(0, 12).map(([k, v]) => `${k}=${v}`) : [];
+      if (vals.length) bits.push(vals.join(', '));
+      return '- ' + bits.join(' · ');
+    }).join('\n');
+    const reasons = await prisma.reasonCode.findMany({ where: { projectId: t.projectId, code: { in: r.output.reasons || [] }, deletedAt: null }, select: { code: true, text: true } });
+    ctx += `\n\nCase ${c.name}\nResult: outcome ${r.output.outcome}; top reason ${r.output.reason ?? 'none'} ${r.output.reasonText ?? ''}; all reasons ${(r.output.reasons || []).join(', ') || 'none'}\n`
+      + `Reason texts: ${reasons.map(x => `${x.code} ${x.text}`).join('; ') || 'none'}\nSteps in order:\n${steps}`
+      + (failed.length ? `\nDifferences from the expected result in the last test run: ${failed.join('; ')}` : '');
+    ask = `Explain in plain words, for an applicant file note, why case ${c.name} got this result. Start with the decision and the main reason in one sentence, then up to five short bullet points naming the step and the value that mattered. If the case differs from its expected result, add one line saying which field differs.`;
+  } else if (data.task === 'draft_rule') {
+    const policy = String(data.text || '').trim();
+    if (!policy) throw new ValidationError('Type the policy sentence');
+    ask = `Policy sentence: "${policy}"\n\nDraft the decision lines a business user would add to this topic. Reply in three parts:\n1. Step: which existing step it belongs in.\n2. Lines: one line per rule as "If <word> <is|is at least|is below|contains> <value> [and ...] then <action>", where action is "raise <reason code>", "clear <reason code>" or "<word> = <formula>". Use existing words and reason codes; if a word or code does not exist yet, list it under "New words" or "New reason codes" with a one-line meaning.\n3. Cases: two or three test cases (input values and expected outcome) that prove the lines.`;
+  } else if (data.task === 'summarise_failures') {
+    ask = `Summarise the last test run of this topic for the risk team: one sentence with the pass count, then group the failing cases by the field that differs and the likely cause (for example the same step or reason code), largest group first, with the case names. End with the two changes that would fix the most cases. Only use the run results given.`;
+  } else throw new ValidationError('Unknown task');
+  const system = TASK_SYSTEM.replace('{{CTX}}', ctx);
+  const out = await complete(system, [{ role: 'user', content: ask }], t.projectId, user, { provider: data.provider, model: data.model });
+  return { ...out, task: data.task };
+}
+
+/** Steps, decisions (with their lines in short form), reason codes and the last test run of a topic. */
+async function topicContext(topicId: string, projectId: string): Promise<string> {
+  const t = await prisma.topic.findFirst({ where: { id: topicId, projectId, deletedAt: null } });
+  if (!t) return '';
+  const rules = await prisma.rule.findMany({ where: { topicId, status: { not: 'ARCHIVED' as any } }, select: { id: true, name: true, type: true, definition: true } });
+  const stages: any[] = Array.isArray(t.stages) ? (t.stages as any[]) : [];
+  const byId = new Map(rules.map(r => [r.id, r]));
+  const lines: string[] = [`Topic: ${t.name}${t.goal ? ` (goal: ${t.goal})` : ''}`];
+  const shown = new Set<string>();
+  const describe = (r: any) => { shown.add(r.id); return `  - ${r.name} [${String(r.type).toLowerCase()}]: ${shortDefinition(r.definition).slice(0, 2000)}`; };
+  for (const s of stages) {
+    lines.push(`Step ${s.name}:`);
+    for (const id of s.items || []) { const r = byId.get(String(id)); if (r) lines.push(describe(r)); }
+  }
+  const rest = rules.filter(r => !shown.has(r.id));
+  if (rest.length) { lines.push('Not in a step:'); rest.forEach(r => lines.push(describe(r))); }
+  const reasons = await prisma.reasonCode.findMany({ where: { projectId, deletedAt: null }, select: { code: true, text: true, outcome: true }, orderBy: { priority: 'asc' }, take: 120 });
+  if (reasons.length) lines.push('Reason codes: ' + reasons.map(r => `${r.code} ${r.text} (${r.outcome})`).join('; '));
+  const run = await prisma.auditLog.findFirst({ where: { action: 'topic.cases.run', resourceId: topicId }, orderBy: { createdAt: 'desc' } });
+  const d: any = run?.details;
+  if (d) {
+    lines.push(`Last test run ${d.finishedAt || run!.createdAt}: ${d.passed} of ${d.total} cases pass.`);
+    if (d.fields) lines.push('Fields matched: ' + Object.entries(d.fields).map(([k, v]: any) => `${k} ${v[0]}/${v[1]}`).join(', '));
+    const fails = (d.results || []).filter((x: any) => !x.pass).slice(0, 40);
+    if (fails.length) lines.push('Failing cases:\n' + fails.map((x: any) => `  - ${x.name}: ${(x.checks || []).join('; ').slice(0, 300)}`).join('\n'));
+  }
+  return lines.join('\n');
+}
+
+function shortDefinition(def: any): string {
+  if (!def || typeof def !== 'object') return '';
+  if (Array.isArray(def.rules)) {
+    const cols: any[] = Array.isArray(def.inputs) ? def.inputs : def.columns || [];
+    const outCols: any[] = Array.isArray(def.outputs) ? def.outputs : [];
+    return def.rules.slice(0, 30).map((row: any, i: number) => {
+      const cell = (c: any) => (typeof c === 'string' ? c : c?.value !== undefined ? `${c.op || '='} ${c.value}` : '');
+      const ins = (row.inputs || []).map((c: any, j: number) => { const v = cell(c).trim(); return v && v !== '-' ? `${cols[j]?.label || cols[j]?.name || 'col' + j} ${v}` : null; }).filter(Boolean).join(' and ');
+      const acts: string[] = [];
+      (row.outputs || []).forEach((v: any, j: number) => { if (v !== '' && v !== null && v !== undefined && v !== '-') acts.push(`${outCols[j]?.label || outCols[j]?.name || 'out' + j} = ${typeof v === 'object' ? JSON.stringify(v) : v}`); });
+      if (row.reasons?.length) acts.push(`raise ${row.reasons.join(', ')}`);
+      if (row.clear?.length) acts.push(`clear ${row.clear.join(', ')}`);
+      if (row.setDecision) acts.push(`decision ${row.setDecision}`);
+      return `line ${i + 1}: if ${ins || 'always'} then ${acts.join('; ') || 'nothing'}`;
+    }).join(' | ');
+  }
+  if (Array.isArray(def.lines)) return def.lines.slice(0, 40).map((l: any) => `${l.name ?? ''} = ${String(l.expr ?? l.formula ?? '').slice(0, 160)}`).join(' | ');
+  if (typeof def.source === 'string') return def.source;
+  return JSON.stringify(def).slice(0, 700);
 }
 
 async function buildProjectContext(projectId: string): Promise<string> {
@@ -211,19 +327,20 @@ async function chatAnthropic(apiKey: string, model: string, system: string, mess
   return { reply: '(stopped after 4 tool-use turns)', provider: 'anthropic', model, trace };
 }
 
-async function chatOpenAI(apiKey: string, model: string, system: string, messages: ChatMessage[]) {
+async function chatOpenAICompatible(base: string, apiKey: string, model: string, system: string, messages: ChatMessage[], provider: string) {
   const resp = await axios.post(
-    'https://api.openai.com/v1/chat/completions',
+    `${base.replace(/\/$/, '')}/chat/completions`,
     {
       model,
       messages: [
         { role: 'system', content: system },
         ...messages.filter(m => m.role !== 'system'),
       ],
-      temperature: 0.4,
+      temperature: provider === 'local' ? 0 : 0.4,
+      max_tokens: 1500,
     },
-    { headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' }, timeout: 60_000 },
+    { headers: { ...(apiKey && { Authorization: `Bearer ${apiKey}` }), 'Content-Type': 'application/json' }, timeout: 90_000 },
   );
-  const text = resp.data?.choices?.[0]?.message?.content || '';
-  return { reply: text, provider: 'openai', model };
+  const text = String(resp.data?.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+  return { reply: text, provider, model };
 }

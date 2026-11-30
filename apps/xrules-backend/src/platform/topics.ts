@@ -220,3 +220,48 @@ export async function simulate(id: string, data: { decisionId: string; dataset?:
   }
   return result;
 }
+
+// ---- Change impact: the topic as it was at a baseline (champion) vs the drafts now (challenger), on the topic's cases
+const EMPTY_DEF: Record<string, any> = { DECISION_TABLE: { inputs: [], outputs: [], rules: [] }, FORMULA: { lines: [] } };
+
+/** Keep the topic's decisions as they are now as the baseline the next change is compared with. */
+export async function takeBaseline(id: string, data: { note?: string }, user: AuthUser) {
+  const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
+  await assertProjectAccess(t.projectId, user, 'write');
+  const rules = await prisma.rule.findMany({ where: { topicId: id, status: { not: 'ARCHIVED' as any } }, select: { id: true, name: true, definition: true } });
+  const baseline = { at: new Date().toISOString(), by: user.email || user.userId, note: data?.note || null, stages: t.stages, rules: Object.fromEntries(rules.map(r => [r.id, { name: r.name, definition: r.definition }])) };
+  await prisma.topic.update({ where: { id }, data: { settings: { ...((t.settings as any) || {}), baseline } as any } });
+  return { at: baseline.at, decisions: rules.length };
+}
+
+export async function impact(id: string, data: { lineWord?: string; approveOutcome?: string }, user: AuthUser) {
+  const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
+  await assertProjectAccess(t.projectId, user);
+  const base = (t.settings as any)?.baseline;
+  if (!base?.rules) throw new ValidationError('Keep a baseline first, then make the change');
+  const rules = await prisma.rule.findMany({ where: { topicId: id, status: { not: 'ARCHIVED' as any } }, select: { id: true, name: true, type: true, definition: true } });
+  // before: each decision as it was at the baseline; a decision added since then does nothing
+  const over: Record<string, any> = {}; const changedDecisions: { name: string; change: 'added' | 'edited' }[] = [];
+  for (const r of rules) {
+    const b = base.rules[r.id];
+    if (!b) { over[r.id] = EMPTY_DEF[String(r.type)] || { rules: [] }; changedDecisions.push({ name: r.name, change: 'added' }); }
+    else if (JSON.stringify(b.definition) !== JSON.stringify(r.definition)) { over[r.id] = b.definition; changedDecisions.push({ name: r.name, change: 'edited' }); }
+  }
+  const { runTopic } = await import('./topic-run.js');
+  const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: id }, orderBy: { createdAt: 'asc' } });
+  const lineWord = data?.lineWord || 'FinalCreditLine'; const ok = String(data?.approveOutcome || 'Approve').toLowerCase();
+  const pick = (o: any) => ({ outcome: o?.outcome ?? null, line: typeof o?.[lineWord] === 'number' ? o[lineWord] : null, reasons: (o?.reasons || []).join(':') });
+  const rows: any[] = [];
+  for (const c of cases) {
+    const [b, a] = await Promise.all([runTopic(id, c.input, { overrides: over }).then(x => pick(x.output)).catch(e => ({ error: String(e?.message || e) })),
+      runTopic(id, c.input).then(x => pick(x.output)).catch(e => ({ error: String(e?.message || e) }))]);
+    rows.push({ name: c.name, before: b, after: a, changed: JSON.stringify(b) !== JSON.stringify(a) });
+  }
+  const sideStats = (k: 'before' | 'after') => {
+    const xs = rows.map(r => r[k]); const approved = xs.filter((x: any) => String(x.outcome || '').toLowerCase() === ok);
+    const lines = approved.map((x: any) => x.line).filter((v: any) => typeof v === 'number');
+    const mix: Record<string, number> = {}; xs.forEach((x: any) => { const o = String(x.outcome ?? 'error'); mix[o] = (mix[o] || 0) + 1; });
+    return { cases: xs.length, approved: approved.length, approvalRate: xs.length ? approved.length / xs.length : 0, avgApprovedLine: lines.length ? lines.reduce((s: number, v: number) => s + v, 0) / lines.length : null, totalApprovedLine: lines.reduce((s: number, v: number) => s + v, 0), outcomes: mix };
+  };
+  return { baselineAt: base.at, baselineBy: base.by, changedDecisions, before: sideStats('before'), after: sideStats('after'), changed: rows.filter(r => r.changed), lineWord };
+}

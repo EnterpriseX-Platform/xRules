@@ -23,6 +23,7 @@ export function AssistantPanel() {
   const [draft, setDraft] = useState('');
   const [messages, setMessages] = useState<Msg[]>([]);
   const projectId = useProject((s) => s.currentProjectId);
+  const topicId = (pathname.match(/\/topics\/([a-z0-9]{20,})/) || [])[1] || null;
   const scrollRef = useRef<HTMLDivElement>(null);
 
   // Global hotkey: cmd/ctrl + ; toggles panel
@@ -46,7 +47,7 @@ export function AssistantPanel() {
   const mut = useMutation({
     mutationFn: async (next: Msg[]) => {
       const res = await api.post<{ reply: string; provider: string; model: string; trace?: any[] }>('/assistant/chat', {
-        projectId,
+        projectId, topicId,
         messages: next.map(m => ({ role: m.role, content: m.content })),
       });
       return res;
@@ -57,15 +58,35 @@ export function AssistantPanel() {
     onError: (err: any) => {
       setMessages(prev => [...prev, {
         role: 'assistant',
-        content: `Error: ${err.message || err}.\n\nTip: set ANTHROPIC_API_KEY or OPENAI_API_KEY in the backend .env to enable the assistant.`,
+        content: `Error: ${err.message || err}`,
         ts: Date.now(),
       }]);
     },
   });
 
+  // topic tasks: the typed text is the case name or the policy sentence
+  const TASKS: { id: 'explain_case' | 'draft_rule' | 'summarise_failures'; label: string; needsText: boolean }[] = [
+    { id: 'explain_case', label: 'Explain case', needsText: true },
+    { id: 'draft_rule', label: 'Draft rule from policy', needsText: true },
+    { id: 'summarise_failures', label: 'Summarise failing tests', needsText: false },
+  ];
+  const taskMut = useMutation({
+    mutationFn: (t: { id: string; text: string }) => api.post<{ reply: string }>('/assistant/task', { projectId, topicId, task: t.id, text: t.text }),
+    onSuccess: (res) => setMessages(prev => [...prev, { role: 'assistant', content: res.reply, ts: Date.now() }]),
+    onError: (err: any) => setMessages(prev => [...prev, { role: 'assistant', content: `Error: ${err.message || err}`, ts: Date.now() }]),
+  });
+  function runTask(t: typeof TASKS[number]) {
+    const text = draft.trim();
+    if (!topicId || busy || (t.needsText && !text)) return;
+    setMessages(prev => [...prev, { role: 'user', content: t.needsText ? `${t.label}: ${text}` : t.label, ts: Date.now() }]);
+    setDraft('');
+    taskMut.mutate({ id: t.id, text });
+  }
+  const busy = mut.isPending || taskMut.isPending;
+
   function send() {
     const text = draft.trim();
-    if (!text || !projectId || mut.isPending) return;
+    if (!text || !projectId || busy) return;
     const next: Msg[] = [...messages, { role: 'user', content: text, ts: Date.now() }];
     setMessages(next);
     setDraft('');
@@ -90,45 +111,43 @@ export function AssistantPanel() {
           </div>
 
           <div ref={scrollRef} className="flex-1 overflow-y-auto p-3 space-y-3 min-h-[260px]">
-            {messages.length === 0 && (
-              <div className="text-center py-6 text-xs text-subtle">
-                <Bot className="h-8 w-8 mx-auto mb-2 text-subtle/50" />
-                <div>Ask anything about your project.</div>
-                <div className="font-mono text-[10px] text-subtle/70 mt-2 space-y-0.5">
-                  <div>"Generate a decision table for loan approval."</div>
-                  <div>"What rules call my fraud-score rule?"</div>
-                  <div>"Explain hit policy FIRST vs UNIQUE."</div>
-                </div>
-              </div>
-            )}
             {messages.map((m, i) => (
               <Bubble key={i} m={m} />
             ))}
-            {mut.isPending && (
+            {busy && (
               <div className="flex items-start gap-2">
                 <div className="h-6 w-6 rounded-full bg-accent/15 flex items-center justify-center text-accent flex-shrink-0">
                   <Bot className="h-3 w-3" />
                 </div>
-                <div className="text-xs text-subtle font-mono pt-1.5">thinking…</div>
+                <div className="text-xs text-subtle pt-1.5">Working…</div>
               </div>
             )}
           </div>
 
           <div className="border-t border-border p-2">
+            {topicId && (
+              <div className="flex flex-wrap gap-1 px-1 pb-1.5">
+                {TASKS.map(t => (
+                  <button key={t.id} className="btn-ghost text-[11px] border border-border disabled:opacity-50"
+                    disabled={busy || (t.needsText && !draft.trim())}
+                    title={t.needsText ? (t.id === 'explain_case' ? 'Type a case name, e.g. New12' : 'Type the policy sentence') : undefined}
+                    onClick={() => runTask(t)}>{t.label}</button>
+                ))}
+              </div>
+            )}
             <textarea
               className="w-full resize-none bg-transparent border-0 outline-none px-2 py-1.5 text-xs"
               rows={2}
-              placeholder={projectId ? 'Ask anything…' : 'Pick a project first'}
+              placeholder={!projectId ? 'Pick a project first' : topicId ? 'Ask, or type a case name / policy sentence' : 'Ask anything'}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={onKeyDown}
-              disabled={!projectId || mut.isPending}
+              disabled={!projectId || busy}
             />
-            <div className="flex items-center justify-between px-1 pt-1">
-              <span className="font-mono text-[9px] text-subtle">enter to send · shift+enter for newline</span>
+            <div className="flex items-center justify-end px-1 pt-1">
               <button
                 className="btn-primary text-xs disabled:opacity-50"
-                disabled={!draft.trim() || !projectId || mut.isPending}
+                disabled={!draft.trim() || !projectId || busy}
                 onClick={send}
               >
                 <Send className="h-3 w-3" /> Send

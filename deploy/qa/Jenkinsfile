@@ -22,6 +22,9 @@ pipeline {
         string(name: 'IMAGE_REPO',               defaultValue: 'avalantoneweb',       description: 'Docker Hub namespace; images become <repo>/xrules-<part>:<tag>')
         string(name: 'KUBE_NAMESPACE',           defaultValue: 'xrules',              description: 'Kubernetes namespace')
         string(name: 'KUBECONFIG_CREDENTIAL_ID', defaultValue: 'kubeconfig-kt1-qa',   description: 'Jenkins secret-file credential with the kubeconfig')
+        string(name: 'LLM_HOST',                 defaultValue: 'neb-vllm.bb.local',   description: 'In-house model server host (OpenAI-compatible)')
+        string(name: 'LLM_HOST_IP',              defaultValue: '202.94.169.80',       description: 'Address the model server host resolves to inside the pod')
+        string(name: 'LLM_MODEL',                defaultValue: 'Qwen/Qwen3-30B-A3B-Instruct-2507', description: 'Model name on the model server')
         string(name: 'PUBLIC_URL',               defaultValue: 'https://xrules.oneweb.tech', description: 'Checked after the rollout')
     }
 
@@ -59,6 +62,28 @@ pipeline {
         stage('Deploy') {
             when { expression { params.DEPLOY } }
             steps {
+                script {
+                    // In-house model server for the assistant and AI rules (OpenAI-compatible vLLM). Optional: the
+                    // secret-text credential xrules-qa-llm holds its key; without it the assistant says no model is set.
+                    try {
+                        withCredentials([file(credentialsId: params.KUBECONFIG_CREDENTIAL_ID, variable: 'KUBECONFIG'),
+                                         string(credentialsId: 'xrules-qa-llm', variable: 'LLM_API_KEY')]) {
+                            sh '''
+                            set +x
+                            NS="$KUBE_NAMESPACE"
+                            kubectl -n "$NS" create secret generic xrules-llm --from-literal=LLM_API_KEY="$LLM_API_KEY" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+                            kubectl -n "$NS" get deployment xrules-api >/dev/null 2>&1 && {
+                              kubectl -n "$NS" patch deployment xrules-api --type merge -p "{\\"spec\\":{\\"template\\":{\\"spec\\":{\\"hostAliases\\":[{\\"ip\\":\\"$LLM_HOST_IP\\",\\"hostnames\\":[\\"$LLM_HOST\\"]}]}}}}" >/dev/null
+                              kubectl -n "$NS" set env deployment/xrules-api --from=secret/xrules-llm >/dev/null
+                              kubectl -n "$NS" set env deployment/xrules-api LLM_BASE_URL="http://$LLM_HOST/v1" LLM_MODEL="$LLM_MODEL" >/dev/null
+                              echo "Assistant model server set"
+                            } || true
+                            '''
+                        }
+                    } catch (e) {
+                        echo "No xrules-qa-llm credential: assistant model server not set"
+                    }
+                }
                 withCredentials([file(credentialsId: params.KUBECONFIG_CREDENTIAL_ID, variable: 'KUBECONFIG'),
                                  usernamePassword(credentialsId: 'xrules-qa-admin', usernameVariable: 'ADMIN_EMAIL', passwordVariable: 'ADMIN_PASSWORD')]) {
                     sh '''
