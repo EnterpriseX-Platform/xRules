@@ -11,6 +11,7 @@ export const MODULES: ModuleDef[] = [
     { path: 'topics', label: 'Topics', icon: 'FolderKanban' },
     { path: 'rules', label: 'Rules', icon: 'FileText', audience: 'developer' },
     { path: 'library', label: 'Library', icon: 'Library' },
+    { path: 'compare', label: 'Compare products', icon: 'GitCompare' },
     { path: 'product-settings', label: 'Product settings', icon: 'Table2' },
   ] },
   { id: 'data', label: 'Data & vocabulary', audience: 'business', component: 'api', api: ['/platform/vocabulary', '/platform/value-sets', '/platform/reasons', '/platform/datasets'], items: [
