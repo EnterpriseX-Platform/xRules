@@ -140,7 +140,11 @@ export const TEXT_FUNCS = {
   // reasons raised so far in the run ("has reason M005", "has a Reject reason"); outcomes compare without case
   __has: (list: any, ...xs: any[]) => { const have = (Array.isArray(list) ? list : []).map(x => txt(x).trim().toLowerCase()); return xs.flat().some(x => have.includes(txt(x).trim().toLowerCase())); },
   CONTAINS: (list: any, v: any) => (Array.isArray(list) ? list.map(x => txt(x).trim()).includes(txt(v).trim()) : /[:,]/.test(txt(list)) ? txt(list).split(/[:,]/).map(s => s.trim()).includes(txt(v).trim()) : txt(list).includes(txt(v))),
+  // a history written one digit a month, latest first ("1113211…"): the worst digit and how many reach a level
+  WORST: (t: any, n?: any) => histDigits(t, n).reduce((m, d) => Math.max(m, d), 0),
+  COUNT_AT_LEAST: (t: any, level: any, n?: any) => histDigits(t, n).filter(d => d >= Number(level)).length,
 };
+function histDigits(t: any, n?: any): number[] { const s = txt(t); const k = n === undefined || n === null || n === '' ? s.length : cnt(n, s.length); return s.slice(0, k).split('').filter(c => /\d/.test(c)).map(Number); }
 /** Functions a calculation or a line's value can use. */
 export const DATE_FUNCS = {
   TODAY: () => today(),

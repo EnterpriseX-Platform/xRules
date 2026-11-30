@@ -31,6 +31,8 @@ const FUNCS: { name: string; insert: string; label: string; help?: string }[] = 
   { name: 'SPLIT', insert: 'SPLIT(', label: 'Split list', help: 'SPLIT(text, ":"): a list; the separator is ":" unless given' }, { name: 'CONTAINS', insert: 'CONTAINS(', label: 'Contains', help: 'CONTAINS(list or text, value): a list (or text with ":" or ",") has the item, else the text has the part' },
   { name: 'ITEM', insert: 'ITEM(', label: 'Item no.', help: 'ITEM(list, n, ":"): item n of a list or of text split by ":" (or the separator given); -1 is the last' },
   { name: 'HAS_REASON', insert: 'has reason ', label: 'Has reason', help: 'has reason M005 · has a Reject reason · no Reject reason: reasons raised by earlier steps' },
+  { name: 'WORST', insert: 'WORST(', label: 'Worst in history', help: 'WORST(history, n): highest digit in the first n months of a history like "1113211" (latest month first)' },
+  { name: 'COUNT_AT_LEAST', insert: 'COUNT_AT_LEAST(', label: 'Count months at least', help: 'COUNT_AT_LEAST(history, level, n): months among the first n whose digit is level or more' },
   { name: 'ANY_PAIR', insert: 'ANY_PAIR(', label: 'Any pair' }, { name: 'COUNT_PAIRS', insert: 'COUNT_PAIRS(', label: 'Count pairs' }, { name: 'ZIP', insert: 'ZIP(', label: 'Pair lists' },
 ];
 const OPS = ['+', '−', '×', '÷', '(', ')', '≥', '≤', '='];
@@ -71,7 +73,10 @@ const F: Record<string, any> = {
   ZIP: (a: any, b: any, na = 'code', nb = 'date') => { const x = asList(a), y = asList(b); return x.map((v: any, i: number) => ({ [na]: v, [nb]: y[i] ?? null })); },
   ANY_PAIR: (c: any, d: any, w: any, n?: any) => pairHits(c, d, w, n) > 0,
   COUNT_PAIRS: (c: any, d: any, w: any, n?: any) => pairHits(c, d, w, n),
+  WORST: (t: any, n?: any) => histDigits(t, n).reduce((m: number, d: number) => Math.max(m, d), 0),
+  COUNT_AT_LEAST: (t: any, level: any, n?: any) => histDigits(t, n).filter((d: number) => d >= Number(level)).length,
 };
+function histDigits(t: any, n?: any): number[] { const s = txt(t); const k = n === undefined || n === null || n === '' ? s.length : cnt(n, s.length); return s.slice(0, k).split('').filter((c: string) => /\d/.test(c)).map(Number); }
 Object.assign(F, { AVERAGE: F.AVG, LOWEST: F.MIN, HIGHEST: F.MAX, MINIMUM: F.MIN, MAXIMUM: F.MAX });
 const asList = (v: any): any[] => (Array.isArray(v) ? v : String(v ?? '').split(':').map((s: string) => s.trim()).filter((s: string) => s !== ''));
 function pairHits(codes: any, dates: any, which: any, days?: any): number {
