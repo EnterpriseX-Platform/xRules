@@ -28,7 +28,9 @@ export function LookupTable({ expr, label, result, onChange, lookup }: {
         const o = r.conds[0]; const first = (o?.value.start ?? -2) !== prevOuter; prevOuter = o?.value.start ?? -2;
         return (
           <tr key={i} className="border-t border-[#e0e0e0]">
-            {r.conds.map((c, j) => <td key={j} className="px-3 py-1 align-middle">{j === 0 && lk.words.length > 1 && !first ? '' : c ? cell(c.value, `${opWord(c.op)} `, `c${i}${j}`) : <span className="text-[#525252]">Otherwise</span>}</td>)}
+            {r.conds.map((c, j) => <td key={j} className="px-3 py-1 align-middle">{c ? (j === 0 && !lk.first && lk.words.length > 1 && !first ? '' : cell(c.value, `${opWord(c.op)} `, `c${i}${j}`))
+              : lk.first ? (r.conds.every(x => !x) && j === 0 ? <span className="text-[#525252]">Otherwise</span> : '')
+              : j === 0 && lk.words.length > 1 && !first ? '' : <span className="text-[#525252]">Otherwise</span>}</td>)}
             <td className="px-3 py-1 align-middle">{cell(r.result, '', `r${i}`)}</td>
           </tr>);
       })}</tbody>

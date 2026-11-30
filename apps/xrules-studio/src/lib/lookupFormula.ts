@@ -5,7 +5,7 @@
 export type Spot = { text: string; start: number; end: number };
 export type Cond = { op: string; value: Spot };
 export type LookupRow = { conds: (Cond | null)[]; result: Spot };
-export type Lookup = { words: string[]; rows: LookupRow[] };
+export type Lookup = { words: string[]; rows: LookupRow[]; first?: boolean };
 
 type Node = { kind: 'if'; word: string; op: string; value: Spot; then: Node; else: Node } | { kind: 'const'; v: Spot };
 
@@ -51,6 +51,22 @@ export function asLookup(expr: string): Lookup | null {
   const src = String(expr ?? '');
   const root = parse(src, 0, src.length);
   const top = root && chain(root); if (!top) return null;
+  return nested(top) || firstMatch(root!);
+}
+
+const isFlag = (rows: LookupRow[]) => rows.length === 2 && new Set(rows.map(r => r.result.text)).size === 2 && rows.every(r => r.result.text === '1' || r.result.text === '0');
+
+/** IF chains whose conditions may move from word to word (first matching line wins): one column per word. */
+function firstMatch(root: Node): Lookup | null {
+  const steps: { word: string; cond: Cond; to: Spot }[] = []; let cur: Node = root;
+  while (cur.kind === 'if') { if (cur.then.kind !== 'const') return null; steps.push({ word: cur.word, cond: { op: cur.op, value: cur.value }, to: cur.then.v }); cur = cur.else; }
+  const words = Array.from(new Set(steps.map(x => x.word)));
+  if (words.length > 3 || steps.length + 1 < 3) return null;
+  const rows: LookupRow[] = [...steps.map(x => ({ conds: words.map(w => (w === x.word ? x.cond : null)), result: x.to })), { conds: words.map(() => null), result: (cur as any).v }];
+  return { words, rows, first: true };
+}
+
+function nested(top: NonNullable<ReturnType<typeof chain>>): Lookup | null {
   const outer = [...top.steps.map(s => ({ cond: s.cond as Cond | null, to: s.to })), { cond: null, to: top.rest }];
   let inner: string | null = null;
   const rows: LookupRow[] = [];
@@ -61,7 +77,7 @@ export function asLookup(expr: string): Lookup | null {
     c.steps.forEach(x => rows.push({ conds: [o.cond, x.cond], result: (x.to as any).v }));
     rows.push({ conds: [o.cond, null], result: c.rest.v });
   }
-  if (rows.length < 3 && !inner) return null; // one IF is a plain condition, not a lookup
+  if (!inner && (rows.length < 2 || isFlag(rows))) return null; // a yes/no flag is a plain condition, not a lookup
   return { words: inner ? [top.word, inner] : [top.word], rows: inner ? rows : rows.map(r => ({ conds: [r.conds[0]], result: r.result })) };
 }
 
