@@ -23,8 +23,17 @@ export function TopicTests({ projectId, topicId, runKey, focusId, canWrite = tru
   const toggle = (id: string) => setOpenSet(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const [importing, setImporting] = useState(false);
   const { data: cases = [] } = useQuery({ queryKey: ['topic-tests', topicId], queryFn: () => api.get<any[]>(`/platform/tests/target/topic/${topicId}`) });
-  const run = useMutation({ meta: { failLabel: "Couldn't run" }, mutationFn: () => api.post<any>(`/platform/topics/${topicId}/tests/run`),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['topic-tests', topicId] }); qc.invalidateQueries({ queryKey: ['topics', projectId] }); } });
+  // the run goes on on the server; the panel asks for its state until it has finished, then shows the results
+  const run = useMutation({ meta: { failLabel: "Couldn't run" }, mutationFn: async () => {
+      let st = await api.post<any>(`/platform/topics/${topicId}/tests/run`);
+      const until = Date.now() + 10 * 60_000;
+      while (st?.running && Date.now() < until) {
+        await new Promise(r => setTimeout(r, 1000));
+        st = await api.get<any>(`/platform/topics/${topicId}/tests/run`);
+      }
+      return st;
+    },
+    onSettled: () => { qc.invalidateQueries({ queryKey: ['topic-tests', topicId] }); qc.invalidateQueries({ queryKey: ['topics', projectId] }); } });
   // run again a moment after each save
   const first = useRef(true);
   useEffect(() => { if (first.current) { first.current = false; return; } if (!(cases as any[]).length) return; const t = setTimeout(() => run.mutate(), 900); return () => clearTimeout(t); }, [runKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -60,7 +69,7 @@ export function TopicTests({ projectId, topicId, runKey, focusId, canWrite = tru
     <section className="bg-white border border-[#e0e0e0] min-w-0 max-w-full overflow-hidden">
       <div className="flex items-center gap-2 px-4 h-12 border-b border-[#e0e0e0]">
         <h2 className="m-0 flex-1 text-[14px] font-semibold text-[#161616]">Test cases</h2>
-        {list.length > 0 && <span className="text-[13px] tabular-nums text-[#525252]">{run.isPending ? 'Running…' : <><span className="text-[#198038]">{pass} pass</span>{fail ? <> · <span className="text-[#da1e28]">{fail} fail</span></> : null}</>}</span>}
+        {list.length > 0 && <span className="min-w-[150px] text-right text-[13px] tabular-nums text-[#525252]">{run.isPending ? 'Running…' : <><span className="text-[#198038]">{pass} pass</span>{fail ? <> · <span className="text-[#da1e28]">{fail} fail</span></> : null}</>}</span>}
         {list.length > 0 && <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" disabled={run.isPending} onClick={() => run.mutate()}>Run</button>}
         {canWrite && <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setImporting(true)}>Import</button>}
       </div>

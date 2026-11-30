@@ -119,6 +119,36 @@ export async function runForTarget(targetType: string, targetId: string) {
   return { total: results.length, passed: results.filter(r => r.pass).length, results };
 }
 
+/** Runs of a target started from the studio: the request returns at once and the page asks for the state, so a long run
+ *  (many cases, a proxy that cuts slow requests) never leaves the page waiting on a request that will not answer. */
+type RunState = { id: number; running: boolean; startedAt: string; finishedAt?: string; total: number; done: number; passed: number; error?: string; again?: boolean };
+const runs = new Map<string, RunState>();
+let runSeq = 0;
+export function runState(targetType: string, targetId: string): RunState | { running: false; id: 0 } {
+  return runs.get(`${targetType}:${targetId}`) || { running: false, id: 0 };
+}
+export async function startRun(targetType: string, targetId: string) {
+  const key = `${targetType}:${targetId}`;
+  const cur = runs.get(key);
+  // a run asked for while one is going is done once more after it (it would read the old version otherwise)
+  if (cur?.running) { cur.again = true; return cur; }
+  const cases = await casesFor(targetType, targetId);
+  const st: RunState = { id: ++runSeq, running: true, startedAt: new Date().toISOString(), total: cases.length, done: 0, passed: 0 };
+  runs.set(key, st);
+  (async () => {
+    try {
+      for (const c of cases) {
+        try { const r = await runCase(c.id); if (r.pass) st.passed++; } catch (e: any) { st.error = String(e?.message || e); }
+        st.done++;
+      }
+    } finally {
+      st.running = false; st.finishedAt = new Date().toISOString();
+      if (st.again) { st.again = false; startRun(targetType, targetId).catch(() => {}); }
+    }
+  })();
+  return st;
+}
+
 /** Publish gate: every test case of the target must pass. */
 export async function assertTestsPass(targetType: string, targetId: string) {
   if (process.env.XRULES_TEST_GATE === 'off') return;
