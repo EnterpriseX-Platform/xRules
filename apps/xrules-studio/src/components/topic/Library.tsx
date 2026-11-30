@@ -12,6 +12,7 @@ import { wordsInline } from '@/lib/formulaWords';
 import { FormulaWords } from '@/components/rule/FormulaWords';
 import { LookupTable } from '@/components/rule/LookupTable';
 import { asLookup } from '@/lib/lookupFormula';
+import { useDevMode } from '@/lib/devmode';
 import { useTerms } from '@/lib/terms';
 import { MoreHorizontal } from 'lucide-react';
 
@@ -91,6 +92,7 @@ export function LibrarySection({ projectId, d, label, canWrite }: { projectId: s
   const [caseId, setCaseId] = useState<string>('');
   const cur = ran.find(c => c.id === caseId) || ran[0];
   const [menu, setMenu] = useState<number | null>(null);
+  const [dev] = useDevMode();
   const H = ({ children }: { children: React.ReactNode }) => <h3 className="m-0 mb-2 text-[12px] font-semibold tracking-[.4px] text-[#525252]">{children}</h3>;
   if (d.kind !== 'rule' || !info) return null;
   const sharable = d.type === 'DECISION_TABLE' || d.type === 'FORMULA';
@@ -101,7 +103,7 @@ export function LibrarySection({ projectId, d, label, canWrite }: { projectId: s
   const isCalc = String(d.type).toUpperCase() === 'FORMULA';
   // the line in words; a calculation line with its numbers to click and the value for the chosen case
   const lineView = (l: any, i: number) => isCalc
-    ? !canWrite && asLookup(String(l.line?.expr ?? '')) ? <span className="block"><b className="font-semibold">{label(l.line?.name || '')}</b><LookupTable expr={String(l.line?.expr ?? '')} label={label} result={l.line?.name || ''} /></span> : <span className="block"><b className="font-semibold">{label(l.line?.name || '')}</b> =<FormulaWords className="block pl-4" expr={String(l.line?.expr ?? '')} label={label} paths={paths} onNumber={canWrite ? (v, nth) => setSetting(i, { value: v, nth }) : undefined} /></span>
+    ? !dev && asLookup(String(l.line?.expr ?? '')) ? <span className="block"><b className="font-semibold">{label(l.line?.name || '')}</b><LookupTable expr={String(l.line?.expr ?? '')} label={label} result={l.line?.name || ''} /></span> : <span className="block"><b className="font-semibold">{label(l.line?.name || '')}</b> =<FormulaWords className="block pl-4" expr={String(l.line?.expr ?? '')} label={label} paths={paths} onNumber={canWrite ? (v, nth) => setSetting(i, { value: v, nth }) : undefined} /></span>
     : <span>{lineText(d.type, l.line, cols, label)}</span>;
   const worked = (l: any, i: number) => {
     if (!cur) return null;
