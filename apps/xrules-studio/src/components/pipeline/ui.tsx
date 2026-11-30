@@ -58,7 +58,10 @@ export function Input({ label, id, value, onChange, mono, placeholder, type = 't
   return (
     <div className={className}>
       {label && <label htmlFor={id} className="block text-[12px] text-[#525252] mb-1.5">{label}</label>}
-      <input id={id} type={type} className={`input w-full ${mono ? 'font-mono text-[13px]' : ''}`} value={value ?? ''} placeholder={placeholder} onChange={e => onChange(e.target.value)} />
+      {/* cmd+A / ctrl+A selects the whole box; tabbing in selects what is there, so typing replaces it */}
+      <input id={id} type={type} className={`input w-full ${mono ? 'font-mono text-[13px]' : ''}`} value={value ?? ''} placeholder={placeholder} onChange={e => onChange(e.target.value)}
+        onFocus={e => { const el = e.currentTarget; if (el.value) requestAnimationFrame(() => { if (document.activeElement === el && el.selectionStart === el.selectionEnd) el.select(); }); }}
+        onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); e.stopPropagation(); e.currentTarget.select(); } }} />
     </div>
   );
 }
