@@ -20,6 +20,7 @@ import { AddStep, StagePanel, useStages } from './TopicStages';
 import { FromLibrary, LibrarySection, originListsLines, originOf } from './Library';
 import { FormulaWords } from '@/components/rule/FormulaWords';
 import { LookupTable } from '@/components/rule/LookupTable';
+import { TableLine } from '@/components/rule/TableLine';
 import { asLookup } from '@/lib/lookupFormula';
 
 export type AddKind = { type: 'DECISION_TABLE' | 'FORMULA' | 'STRATEGY'; question?: string; stageId?: string };
@@ -254,7 +255,7 @@ function BoxPanel({ usedHere = [], topicId, projectId, box, links, label, numOf,
             {lines.length > 8 && <Link href={href(projectId, d)} className="inline-block mt-2 text-[14px]">and {(lines.length - 8).toLocaleString()} more lines</Link>}
             {!lines.length && <div className="text-[14px] text-[#6f6f6f]">No lines yet</div>}
           </>)}
-          {!d.libraryRef?.itemId && !own && d.type === 'FORMULA' && <div className="space-y-1 text-[15px] leading-[26px]">{(d.definition?.lines || []).map((l: any, i: number) => !dev && asLookup(String(l.expr || '')) ? <div key={i}><b className="font-semibold">{label(l.name)}</b><LookupTable expr={String(l.expr)} label={label} result={l.name} /></div> : <div key={i}><b className="font-semibold">{label(l.name)}</b> =<FormulaWords className="block pl-4" expr={String(l.expr || '')} label={label} /></div>)}</div>}
+          {!d.libraryRef?.itemId && !own && d.type === 'FORMULA' && <div className="space-y-1 text-[15px] leading-[26px]">{(d.definition?.lines || []).map((l: any, i: number) => l.table ? <div key={i}><b className="font-semibold">{label(l.name)}</b><TableLine readOnly table={l.table} name={l.name} label={label} /></div> : !dev && asLookup(String(l.expr || '')) ? <div key={i}><b className="font-semibold">{label(l.name)}</b><LookupTable expr={String(l.expr)} label={label} result={l.name} /></div> : <div key={i}><b className="font-semibold">{label(l.name)}</b> =<FormulaWords className="block pl-4" expr={String(l.expr || '')} label={label} /></div>)}</div>}
           {d.kind === 'flow' && <StrategySteps graph={d.graph} label={label} ruleChip={ruleChip} />}
           {d.type !== 'DECISION_TABLE' && d.type !== 'FORMULA' && d.kind !== 'flow' && <div className="text-[14px] text-[#6f6f6f]">{kindName(d.type)}; open it to read</div>}
           <LibrarySection projectId={projectId} d={d} label={label} canWrite={!!stage?.canWrite || !!canWriteBox} />

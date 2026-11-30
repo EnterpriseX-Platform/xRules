@@ -8,6 +8,7 @@ import { useTerms } from '@/lib/terms';
 import { tableSentences } from '@/components/review/sentences';
 import { Chip, type LinkItem } from '@/components/links/Links';
 import { StrategySteps } from './StrategySteps';
+import { tableSummary } from '@/lib/ruleTables';
 
 const SERIF = "'IBM Plex Serif', Georgia, 'Times New Roman', serif";
 const H2 = ({ n, children }: { n: number; children: React.ReactNode }) => (
@@ -62,7 +63,7 @@ export function TopicDoc({ projectId, topic, onTab }: { projectId: string; topic
             <div key={d.id} className="mt-4 bg-white shadow-[0_0_0_1px_#e2ddd2,0_8px_24px_rgba(60,50,30,.05)] px-6 py-5">
               <div className="flex items-baseline gap-4 flex-wrap"><Chip item={ruleItem(d)} /><State d={d} /><Checks t={d.tests} /><span className="flex-1" /><Link href={`/p/${projectId}/rules/${d.id}`} className="text-[13px]">Edit formula</Link></div>
               <div className="mt-3 font-mono text-[16px] leading-[28px]">
-                {(d.definition?.lines || []).map((l: any, i: number) => <div key={i}><b className="font-semibold">{label(l.name)}</b> = {String(l.expr || '').replace(/[A-Za-z_][\w]*/g, (w: string) => (/^(SUM|AVG|COUNT|MIN|MAX|ROUND|ROUNDDOWN|ROUNDUP|IF)$/.test(w) ? w : label(w))).replace(/\*/g, '×').replace(/\//g, '÷')}</div>)}
+                {(d.definition?.lines || []).map((l: any, i: number) => <div key={i}><b className="font-semibold">{label(l.name)}</b> = {l.table ? tableSummary(l.table, label) : String(l.expr || '').replace(/[A-Za-z_][\w]*/g, (w: string) => (/^(SUM|AVG|COUNT|MIN|MAX|ROUND|ROUNDDOWN|ROUNDUP|IF)$/.test(w) ? w : label(w))).replace(/\*/g, '×').replace(/\//g, '÷')}</div>)}
                 {!(d.definition?.lines || []).length && <span className="text-[#6f6f6f] font-sans text-[14px]">Written as code; open it to read</span>}
               </div>
             </div>

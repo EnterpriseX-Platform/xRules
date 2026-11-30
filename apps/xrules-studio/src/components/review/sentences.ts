@@ -1,20 +1,25 @@
 // Read a decision-table row back as an English sentence (for review diffs and explanations).
-import { parseCellExpression } from '../rule/operators';
+import { parseCellExpression, listCondWords } from '../rule/operators';
 
-const OP: Record<string, string> = { '=': 'is', '!=': 'is not', '<': 'is less than', '<=': 'is at most', '>': 'is more than', '>=': 'is at least', 'IN': 'is one of', '!IN': 'is not one of', 'NULL': 'is empty', '!NULL': 'has a value', 'C IN': 'contains', '!C IN': 'does not contain', 'C TXT': 'contains', '!C TXT': 'does not contain', 'STARTS': 'starts with' };
+const OP: Record<string, string> = { '=': 'is', '!=': 'is not', '<': 'is less than', '<=': 'is at most', '>': 'is more than', '>=': 'is at least', 'IN': 'is any of', '!IN': 'is none of', 'WITHIN DAYS': 'is within the last', 'WITHIN MONTHS': 'is within the last (months)', 'SINCE DAYS >': 'is more than (days ago)', 'SINCE DAYS <': 'is less than (days ago)', 'SINCE MONTHS >=': 'is at least (months ago)', 'SINCE MONTHS <': 'is less than (months ago)', 'NULL': 'is empty', '!NULL': 'has a value', 'C IN': 'contains', '!C IN': 'does not contain', 'C TXT': 'contains', '!C TXT': 'does not contain', 'STARTS': 'starts with' };
 const num = (v: any) => (v !== '' && v !== null && v !== undefined && /^-?\d+(\.\d+)?$/.test(String(v).trim()) ? Number(v).toLocaleString('en-US') : String(v ?? ''));
 
 export function rowSentence(def: any, row: any, label: (p: string) => string, last: boolean): string {
   const ins: any[] = def?.inputs || []; const outs: any[] = def?.outputs || [];
   const conds = ins.map((c, i) => {
+    const lw = listCondWords(c.name, row?.inputs?.[i], label, (n, x) => one(n, x)); if (lw && !/^\s*(-|any)?\s*$/i.test(String(row?.inputs?.[i] ?? ''))) return lw;
+    if (/^\s*(WITHIN|SINCE)\b/i.test(String(row?.inputs?.[i] ?? ''))) return one(c.name, row?.inputs?.[i]);
     const { operator, args } = parseCellExpression(row?.inputs?.[i]);
     if (operator === 'ANY' || operator === 'ELSE') return '';
     if (operator.startsWith('BTW')) return `${label(c.name)} is between ${num(args[0])} and ${num(args[1])}`;
     const o = OP[operator] || operator;
     return `${label(c.name)} ${o}${args.length && args[0] !== '' ? ' ' + num(args[0]) : ''}`;
   }).filter(Boolean);
-  const one = (name: string, cell: any) => {
+  function one(name: string, cell: any): string {
+    const lw = listCondWords(name, cell, label, one); if (lw) return lw;
     const { operator, args } = parseCellExpression(cell);
+    const unit = /^WITHIN DAYS/.test(operator) ? ' days' : /^SINCE DAYS/.test(operator) ? ' days ago' : /^SINCE MONTHS/.test(operator) ? ' months ago' : '';
+    if (unit) return `${label(name)} ${(OP[operator] || operator).replace(/ \(.*\)$/, '')} ${num(args[0])}${unit}`;
     if (operator.startsWith('BTW')) return `${label(name)} is between ${num(args[0])} and ${num(args[1])}`;
     return `${label(name)} ${OP[operator] || operator}${args.length && args[0] !== '' ? ' ' + num(args[0]) : ''}`;
   };

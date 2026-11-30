@@ -1,6 +1,7 @@
 pub mod context;
 pub mod executor;
 pub mod nodes;
+pub mod tables;
 
 use crate::engines::rules::executor::RulesExecutor;
 use crate::engines::rules::nodes::NodeRegistry;

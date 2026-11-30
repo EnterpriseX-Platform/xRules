@@ -246,6 +246,19 @@ export function matchCell(cell: any, actual: any, scope?: any): boolean {
     const has = !want ? false : items ? items.some(x => String(x ?? '').trim().toLowerCase() === want) : String(actual ?? '').toLowerCase().includes(want);
     return neg ? !has : has;
   }
+  // dates in policy words: "is within the last 365 days", "days since … is more than 30" (counted to the decision date)
+  const within = s.match(/^WITHIN\s+(?:(DAY|MONTH|YEAR)S?\s+)?(-?\d+(?:\.\d+)?)\s*(?:(DAY|MONTH|YEAR)S?)?$/i);
+  if (within && !Array.isArray(actual)) {
+    const unit = String(within[1] || within[3] || 'DAY').toUpperCase(); const n = Number(within[2]);
+    const ago = unit === 'DAY' ? DATE_FUNCS.DAYS(actual) : unit === 'MONTH' ? DATE_FUNCS.MONTHS(actual) : DATE_FUNCS.YEARS(actual);
+    return ago !== null && ago >= 0 && ago <= n;
+  }
+  const since = s.match(/^SINCE\s+(DAY|MONTH|YEAR)S?\s*(>=|<=|!=|>|<|=)\s*(-?\d+(?:\.\d+)?)$/i);
+  if (since && !Array.isArray(actual)) {
+    const unit = since[1].toUpperCase();
+    const ago = unit === 'DAY' ? DATE_FUNCS.DAYS(actual) : unit === 'MONTH' ? DATE_FUNCS.MONTHS(actual) : DATE_FUNCS.YEARS(actual);
+    return ago !== null && matchCell(`${since[2]} ${since[3]}`, ago, scope);
+  }
   const sw = s.match(/^STARTS\s*(.*)$/i);
   if (sw) { const want = sw[1].trim().replace(/^"(.*)"$|^'(.*)'$/, '$1$2').toLowerCase(); return !!want && String(actual ?? '').toLowerCase().startsWith(want); }
   // a list (such as the reasons so far): "is" / "is one of" hold when any item does, "is not" when none does
@@ -299,13 +312,55 @@ export function groupsOf(def: any, row: any): Group[] {
 
 /** One condition: a plain word, or a word over a list ("any:" / "all:", or a list path read as any). */
 function cellHolds(name: string, cell: any, input: any): boolean {
-  const q = String(name).match(/^(any|all):(.*)$/); const path = q ? q[2] : String(name);
+  const q = String(name).match(/^(any|all|count):(.*)$/); const path = q ? q[2] : String(name);
+  // policy words over a list: "count of rejects where code is any of 001, 002 and date is within the last 365 days is more than 0"
+  if (q && (q[1] === 'count' || /^\s*WHERE\b/i.test(String(cell ?? '')) || path.includes('+'))) return listWhere(q[1] as any, path, String(cell ?? ''), input);
   if (!q && !hasList(path)) return matchCell(cell, get(input, path), input);
   if (!q && FRAMES.length && !hasList(path.slice(FRAMES[FRAMES.length - 1].list.length + 1)) && path.startsWith(FRAMES[FRAMES.length - 1].list + '.')) return matchCell(cell, get(input, path), input);
   const es = resolveAll(path);
   if (q?.[1] === 'all') return es.length > 0 && es.every(e => matchCell(cell, e.v, input));
   const hit = es.find(e => matchCell(cell, e.v, input)); if (hit && hit.at.length) FIRED.push(hit.at);
   return !!hit;
+}
+/** The items of a list word: a list, text listing items with ":" (or ","), or two such words read side by side
+ *  ("InternalRecord.EverRejectCode+InternalRecord.EverRejectDate": item k is { EverRejectCode, EverRejectDate }). */
+export function listItems(path: string, input: any): any[] {
+  const asItems = (v: any): any[] => (Array.isArray(v) ? v : v === undefined || v === null || v === '' ? [] : typeof v === 'string' ? v.split(/[:,]/).map(x => x.trim()).filter(x => x !== '') : [v]);
+  if (path.includes('+')) {
+    const ps = path.split('+').map(p => p.trim()); const cols = ps.map(p => asItems(get(input, p)));
+    const keys = ps.map(p => p.split('.').pop() as string);
+    return Array.from({ length: Math.max(0, ...cols.map(c => c.length)) }, (_, i) => Object.fromEntries(keys.map((k, j) => [k, cols[j][i] ?? null])));
+  }
+  if (hasList(path) && !/\[\]$/.test(path)) return resolveAll(path).map(e => e.v);
+  return asItems(get(input, path.replace(/\[\]$/, '')));
+}
+/** "WHERE code IN 001, 002; date WITHIN 365 DAYS; COUNT > 0": what each item must meet, then (count:) how many. */
+export function whereParts(cell: string): { conds: { field: string; cell: string }[]; count: string } {
+  const body = String(cell ?? '').trim().replace(/^WHERE\b\s*/i, '');
+  const conds: { field: string; cell: string }[] = []; let count = '';
+  for (const part of body.split(';').map(x => x.trim()).filter(Boolean)) {
+    const c = part.match(/^COUNT\s*(.*)$/i); if (c) { count = c[1].trim(); continue; }
+    const m = part.match(/^"([^"]+)"\s*(.*)$/) || part.match(/^(\S+)\s*(.*)$/);
+    if (m) conds.push({ field: m[1], cell: m[2] });
+  }
+  return { conds, count };
+}
+function listWhere(kind: 'any' | 'all' | 'count', path: string, cell: string, input: any): boolean {
+  const items = listItems(path, input);
+  const isWhere = /^\s*WHERE\b/i.test(cell);
+  const { conds, count } = isWhere ? whereParts(cell) : { conds: [], count: kind === 'count' ? cell : '' };
+  const field = (item: any, f: string) => {
+    if (item === null || typeof item !== 'object') return item;
+    if (f in item) return item[f];
+    const last = f.split('.').pop() as string; if (last in item) return item[last];
+    const rel = f.replace(/^.*\[\]\./, ''); return plainGet(item, rel);
+  };
+  const ok = (item: any) => conds.every(c => matchCell(c.cell, field(item, c.field), input));
+  const plain = !isWhere && kind !== 'count' ? (item: any) => matchCell(cell, item, input) : ok;
+  if (kind === 'all') return items.length > 0 && items.every(plain);
+  if (kind === 'any') return items.some(plain);
+  const n = items.filter(ok).length;
+  return matchCell(count || '> 0', n, input);
 }
 export function rowMatches(def: any, row: any, input: any): boolean {
   const gs = groupsOf(def, row);
@@ -317,13 +372,14 @@ const cellUsesFormula = (c: any) => { if (typeof c !== 'string') return false; c
 /** A line value that is a formula or a date only this evaluator understands. */
 export const usesFormulas = (def: any) => (def?.rules || []).some((r: any) => (r?.inputs || []).some(cellUsesFormula) || (Array.isArray(r?.or) && r.or.some((g: any) => Object.values(g?.when || {}).some(cellUsesFormula))));
 /** Lists, aggregates, per-item tables and value-set groups run only in this evaluator. */
-export const usesLists = (def: any) => !!def?.perItem?.list || (def?.inputs || []).some((c: any) => /\[\]|^@|^(any|all):/.test(String(c?.name || ''))) || /GROUP:|@[A-Za-z_]| of [A-Za-z_]/.test(JSON.stringify(def?.rules || []));
+export const usesLists = (def: any) => !!def?.perItem?.list || (def?.inputs || []).some((c: any) => /\[\]|^@|^(any|all|count):/.test(String(c?.name || ''))) || /GROUP:|@[A-Za-z_]| of [A-Za-z_]/.test(JSON.stringify(def?.rules || []));
 /** A result cell that is a word or formula rather than a plain value (or quoted text). */
 export const usesResultFormulas = (def: any) => (def?.rules || []).some((r: any) => (r?.outputs || []).some((c: any) => typeof c === 'string' && isNaN(num(c)) && !/^"[^"]*"$/.test(c.trim()) && (/[*/+×÷()−]|\s-\s|^if\b/i.test(c) || /\s|[._]/.test(c.trim()))));
 /** Comparisons only this evaluator knows (contains / starts with), and empty result cells (they set nothing here). */
-const usesOwnOps = (def: any) => (def?.rules || []).some((r: any) => (r?.inputs || []).some((c: any) => typeof c === 'string' && /^\s*(!?C IN|!?C TXT|STARTS)\b/i.test(c))
+const usesOwnOps = (def: any) => (def?.rules || []).some((r: any) => (r?.inputs || []).some((c: any) => typeof c === 'string' && /^\s*(!?C IN|!?C TXT|STARTS|WITHIN|SINCE|WHERE)\b/i.test(c))
   || ((def?.outputs || []).length > 0 && (def.outputs as any[]).some((_: any, i: number) => { const c = r?.outputs?.[i]; return c === null || c === undefined || (typeof c === 'string' && !c.trim()); }) && !(r?.inputs || []).some((c: any) => typeof c === 'string' && /^\s*else\s*$/i.test(c)))
-  || Object.values(r?.or || {}).some((g: any) => Object.values(g?.when || {}).some((c: any) => typeof c === 'string' && /^\s*(!?C IN|!?C TXT|STARTS)\b/i.test(c))));
+  || Object.values(r?.or || {}).some((g: any) => Object.values(g?.when || {}).some((c: any) => typeof c === 'string' && /^\s*(!?C IN|!?C TXT|STARTS|WITHIN|SINCE|WHERE)\b/i.test(c)) || Object.keys(g?.when || {}).some(k => /^(any|all|count):/.test(k))))
+  || (Array.isArray(r?.more) && r.more.some((m: any) => /^(any|all|count):/.test(String(m?.name || '')) || /^\s*(WITHIN|SINCE|WHERE)\b/i.test(String(m?.cell || ''))));
 export const usesGroupsOrReasons = (def: any) => usesOwnOps(def) || usesFormulas(def) || usesResultFormulas(def) || usesLists(def) || (def?.rules || []).some((r: any) => (Array.isArray(r?.or) && r.or.length) || r?.match === 'any' || (Array.isArray(r?.reasons) && r.reasons.length) || (Array.isArray(r?.more) && r.more.length)) || usesReasons(def);
 export const usesReasons = (def: any) => (def?.rules || []).some((r: any) => (Array.isArray(r?.reasons) && r.reasons.length) || (Array.isArray(r?.clear) && r.clear.length) || (typeof r?.decision === 'string' && r.decision.trim()));
 

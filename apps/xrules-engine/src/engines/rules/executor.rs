@@ -73,6 +73,11 @@ impl<'a> RulesExecutor<'a> {
     pub async fn execute(&self, rule: &Rule, input: Value) -> Result<Value> {
         info!("RulesEngine executing rule: {}", rule.id);
 
+        // a table line (points, lookup, grid) sent on its own: { table, name }
+        if let Some(out) = crate::engines::rules::tables::execute_table_rule(&rule.definition, &input) {
+            return Ok(out);
+        }
+
         let definition: RuleDefinition = serde_json::from_value(rule.definition.clone())
             .map_err(|e| EngineError::Validation(format!("Invalid rule definition: {}", e)))?;
 

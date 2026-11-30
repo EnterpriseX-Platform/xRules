@@ -37,6 +37,33 @@ export const HIT_POLICIES = [
   { code: 'EVALUATE_ALL', label: 'Evaluate All', description: 'returns all rows + _match flag' },
 ];
 
+export const LIST_KIND: Record<string, string> = { count: 'count of', any: 'any of', all: 'every one of' };
+export const COUNT_OPS = [{ op: '>', label: 'is more than' }, { op: '>=', label: 'is at least' }, { op: '<', label: 'is less than' }, { op: '<=', label: 'is at most' }, { op: '=', label: 'is' }];
+/** "WHERE code IN 001, 002; date WITHIN DAYS 365; COUNT > 0" read into its parts (the API reads it the same way). */
+export function whereParts(cell: any): { conds: { field: string; cell: string }[]; count: string } {
+  const s = String(cell ?? '').trim();
+  if (!/^WHERE\b/i.test(s)) return { conds: [], count: /^(>=|<=|>|<|=)\s*\d/.test(s) ? s : '> 0' };
+  const conds: { field: string; cell: string }[] = []; let count = '> 0';
+  for (const part of s.replace(/^WHERE\b\s*/i, '').split(';').map(x => x.trim()).filter(Boolean)) {
+    const c = part.match(/^COUNT\s*(.*)$/i); if (c) { count = c[1].trim() || '> 0'; continue; }
+    const m = part.match(/^"([^"]+)"\s*(.*)$/) || part.match(/^(\S+)\s*(.*)$/); if (m) conds.push({ field: m[1], cell: m[2] });
+  }
+  return { conds, count };
+}
+export const whereCell = (kind: string, conds: { field: string; cell: string }[], count: string) =>
+  `WHERE ${[...conds.map(c => `${/\s/.test(c.field) ? `"${c.field}"` : c.field} ${c.cell}`), ...(kind === 'count' ? [`COUNT ${count || '> 0'}`] : [])].join('; ')}`;
+/** The data word of an item's field: "EverRejectCode" in a code-and-date pair, "Loans[].amount" in a list. */
+export const fieldWord = (list: string, field: string) => (list.includes('+') ? list.split('+').find(p => p.split('.').pop() === field) || field : `${list.replace(/\[\]$/, '')}[].${field}`);
+/** A list condition in words: "count of reject code with reject date where reject code is any of 001, 002 … is more than 0". */
+export function listCondWords(name: string, cell: any, label: (p: string) => string, one: (name: string, cell: any) => string): string | null {
+  const q = String(name).match(/^(any|all|count):(.*)$/); if (!q) return null;
+  const list = q[2]; const items = list.includes('+') ? list.split('+').map(label).join(' with ') : label(list.replace(/\[\]$/, ''));
+  const { conds, count } = whereParts(cell);
+  const where = conds.map(c => one(fieldWord(list, c.field), c.cell)).join(' and ');
+  const cm = count.match(/^(>=|<=|>|<|=)\s*(.*)$/); const cw = cm ? `${COUNT_OPS.find(o => o.op === cm[1])?.label || cm[1]} ${cm[2]}` : count;
+  return `${LIST_KIND[q[1]]} ${items}${where ? ` where ${where}` : ''}${q[1] === 'count' ? ` ${cw}` : ''}`;
+}
+
 // Compact pretty-print — used inside cells: "BTW 1000 AND 5000"
 export function formatCellExpression(operator: string, args: any[]): string {
   if (operator === 'ANY' || operator === 'ELSE' || operator === 'NULL' || operator === '!NULL') return operator.toLowerCase();
@@ -61,6 +88,9 @@ export function parseCellExpression(raw: any): { operator: string; args: any[] }
   if (btw) return { operator: btw[1].toUpperCase().replace(/\s+/g, ' '), args: [(btw[2] ?? '').trim(), (btw[3] ?? '').trim()] };
 
   // operator with or without its value yet ("> " while the user is still typing the number)
+  // dates in policy words: "WITHIN DAYS 365", "SINCE DAYS > 30", "SINCE MONTHS < 6"
+  const dt = s.match(/^(WITHIN (?:DAY|MONTH|YEAR)S|SINCE (?:DAY|MONTH|YEAR)S (?:>=|<=|>|<))(?:\s+(.*))?$/i);
+  if (dt) return { operator: dt[1].toUpperCase(), args: [(dt[2] ?? '').trim()] };
   const cmp = s.match(/^(>=|<=|!=|>|<|=|!IN|IN|!C TXT|C TXT|!C IN|C IN|STARTS|EQ ARR)(?:\s+(.*))?$/i);
   if (cmp) return { operator: cmp[1].toUpperCase(), args: [(cmp[2] ?? '').trim()] };
 

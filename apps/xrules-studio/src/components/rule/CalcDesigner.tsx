@@ -16,8 +16,10 @@ import { Fragment } from 'react';
 import { useDevMode } from '@/lib/devmode';
 import { asLookup } from '@/lib/lookupFormula';
 import { LookupTable } from '@/components/rule/LookupTable';
+import { TableLine, KIND_NAME } from '@/components/rule/TableLine';
+import { evalTable, formulaAsTable, newTable, tableSummary, tableWords, valText, type RuleTable } from '@/lib/ruleTables';
 
-type Line = { name: string; expr: string; label?: string; id?: string };
+type Line = { name: string; expr: string; label?: string; id?: string; table?: RuleTable; formula?: string };
 const lid = () => `l${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 const FUNCS: { name: string; insert: string; label: string; help?: string }[] = [
   { name: 'SUM', insert: 'SUM(', label: 'Sum' }, { name: 'AVERAGE', insert: 'AVERAGE(', label: 'Average' }, { name: 'COUNT', insert: 'COUNT(', label: 'Count' },
@@ -157,9 +159,19 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
   const [focusResult, setFocusResult] = useState<number | null>(null);
   useEffect(() => { if (focusResult === null) return; const el = resultRefs.current[focusResult]; if (el) { el.focus(); setFocusResult(null); } }, [focusResult, lines.length]);
   const addLine = () => { emit(ls => [...ls, { name: '', expr: '' }]); setFocusResult(latest.current.length - 1); };
+  // a table line starts with a name of its own, so it can be renamed like any result
+  const addTable = (kind: RuleTable['kind']) => {
+    const taken = (p: string) => terms.some(x => x.path === p) || latest.current.some(l => l.name === p);
+    const base = kind === 'points' ? 'score' : kind === 'grid' ? 'grid_value' : 'looked_up'; let path = base; let n = 2; while (taken(path)) path = `${base}_${n++}`;
+    emit(ls => [...ls, { id: lid(), name: path, label: path.replace(/_/g, ' '), expr: '', table: newTable(kind, path) }]); setFocusResult(latest.current.length - 1);
+  };
+  /** "Turn into a table": the IF chain becomes the table it is; the formula is kept to go back to. */
+  const toTable = (i: number) => emit(ls => ls.map((l, j) => { if (j !== i) return l; const t = formulaAsTable(l.expr, l.name); return t ? { ...l, table: t, formula: l.expr, expr: '' } : l; }));
+  const toFormula = (i: number) => emit(ls => ls.map((l, j) => { if (j !== i || !l.formula) return l; const { table, formula, ...rest } = l; return { ...rest, expr: formula }; }));
   const produced = lines.map(l => l.name).filter(Boolean);
   const used = useMemo(() => {
     const set = new Set<string>();
+    lines.forEach(l => l.table && tableWords(l.table).forEach(w => { if (!produced.includes(w)) set.add(w); }));
     lines.forEach(l => (l.expr.match(/[A-Za-z_][\w.]*/g) || []).forEach(w => { const root = w.split('.')[0]; if (!F[root] && !produced.includes(w) && !produced.includes(root) && root !== 'true' && root !== 'false') set.add(w); }));
     return Array.from(set);
   }, [lines]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -185,7 +197,7 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
   }
   const removeLine = (i: number) => {
     const withIds = latest.current.map(l => (l.id ? l : { ...l, id: lid() }));
-    const l = withIds[i]; const text = `${nameOf(l) || 'Result'} = ${toLabels(l.expr, terms)}`;
+    const l = withIds[i]; const text = `${nameOf(l) || 'Result'} = ${l.table ? tableSummary(l.table, label) : toLabels(l.expr, terms)}`;
     emit(gone.remove(withIds, i, text));
   };
   const undoLine = (key: string) => emit(ls => gone.restore(ls, key));
@@ -204,7 +216,14 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
   // work the sample through the lines
   const scope: Record<string, any> = { ...nest(sample), ...sample };
   const failed = new Set<string>();
+  const tableGet = (w: string) => { const v = getPath(scope, w); return v === undefined || v === '' ? undefined : asWordValue(v, term(w)?.type); };
   const results = lines.map(l => {
+    if (l.table && l.name) {
+      const ws = tableWords(l.table);
+      if (!ws.length || ws.some(w => getPath(scope, w) === undefined || getPath(scope, w) === '')) return { ok: true, value: undefined as any };
+      try { const r = evalTable(l.table, tableGet, l.name); Object.assign(scope, r.outputs); return { ok: true, value: r.value }; }
+      catch (e: any) { failed.add(l.name); return { ok: false, error: String(e?.message || e) }; }
+    }
     if (!l.name || !l.expr.trim()) return { ok: true, value: undefined as any };
     const dep = Array.from(failed).find(b => new RegExp(`(?<![\\w.])${esc(b)}(?![\\w])`).test(l.expr));
     if (dep) { failed.add(l.name); return { ok: false, error: `depends on ${nameOf(lines.find(x => x.name === dep)!)} (error)` }; }
@@ -225,7 +244,8 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
             <div data-calc-line={i} className="flex flex-wrap items-center gap-2 px-4 py-3 border-b border-[#e0e0e0] last:border-b-0">
               <ResultName key={i} index={i} inputRef={el => { resultRefs.current[i] = el; }} missing={!l.name && !!l.expr.trim()} name={nameOf(l)} onDone={t => nameLine(i, t)} />
               <span className="text-[18px] text-[#525252]">=</span>
-              {!dev && draft?.i !== i && asLookup(l.expr) ? <div className="flex-1 basis-[420px] min-w-[260px]"><LookupTable expr={l.expr} label={label} result={l.name}
+              {l.table ? <span className="text-[15px] text-[#525252] flex-1 basis-[200px]">{KIND_NAME[l.table.kind]}</span> :
+              !dev && draft?.i !== i && asLookup(l.expr) ? <div className="flex-1 basis-[420px] min-w-[260px]"><LookupTable expr={l.expr} label={label} result={l.name}
                 onChange={x => emit(ls => ls.map((y, j) => (j === i ? { ...y, expr: x } : y)))} /></div> :
               <input ref={el => { refs.current[i] = el; }} aria-label={`Formula ${i + 1}`}
                 onFocus={() => { setFocus(i); setDraft({ i, text: toLabels(latest.current[i]?.expr || '', terms) }); }}
@@ -242,10 +262,13 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
               {/* what is wrong with the line, on the line: one row kept on every line so nothing moves when it appears */}
               {(() => {
                 const also = l.name ? tm.alsoSetBy(l.name) : null;
-                const msg = results[i] && !results[i].ok ? (results[i] as any).error : l.name && !l.expr.trim() ? 'No formula' : !l.name && l.expr.trim() ? 'No result name' : '';
+                const msg = results[i] && !results[i].ok ? (results[i] as any).error : l.name && !l.expr.trim() && !l.table ? 'No formula' : !l.name && (l.expr.trim() || l.table) ? 'No result name' : '';
+                const convertible = !l.table && !dev && !!l.expr.trim() && !!formulaAsTable(l.expr, l.name);
                 return (
                   <div role="status" className="basis-full h-6 flex items-center gap-3 text-[13px] min-w-0 overflow-hidden whitespace-nowrap">
                     {msg && <span className="text-[#da1e28] truncate" title={msg}>{msg}</span>}
+                    {convertible && <button type="button" tabIndex={-1} className="h-6 px-2 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => toTable(i)}>Turn into a table</button>}
+                    {l.table && l.formula && <button type="button" tabIndex={-1} className="h-6 px-2 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => toFormula(i)}>Back to the formula</button>}
                     {!msg && also && <span className="text-[#8e6a00] truncate">Also set by {also.names.join(', ')} · the later step wins ({also.wins})</span>}
                     {!msg && !also && l.name && !isWord(l.name) && <>
                       <span className="text-[#525252] truncate">“{nameOf(l)}” is not a word yet</span>
@@ -255,12 +278,17 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
                   </div>
                 );
               })()}
+              {l.table && <div className="basis-full"><TableLine table={l.table} name={l.name} label={label} words={terms.map(t => ({ path: t.path, term: t.term }))}
+                get={used.length > 0 && Object.keys(sample).length > 0 ? tableGet : undefined} onChange={t => emit(ls => ls.map((y, j) => (j === i ? { ...y, table: t } : y)))} /></div>}
             </div>
             {gone.after(l.id || '').map(g => <RemovedRow key={`gone-${g.key}`} text={g.text} onUndo={() => undoLine(g.key)} />)}
             </Fragment>
           ))}
           {gone.orphans(lines).map(g => <RemovedRow key={`gone-${g.key}`} text={g.text} onUndo={() => undoLine(g.key)} />)}
-          <button type="button" className="h-10 px-4 w-full text-left text-[14px] text-[#0f62fe] hover:bg-[#f4f4f4] flex items-center gap-1" onClick={addLine}><Plus className="h-4 w-4" /> Add line</button>
+          <div className="flex flex-wrap">
+            <button type="button" className="h-10 px-4 text-left text-[14px] text-[#0f62fe] hover:bg-[#f4f4f4] flex items-center gap-1" onClick={addLine}><Plus className="h-4 w-4" /> Add line</button>
+            {(['points', 'lookup', 'grid'] as const).map(k => <button key={k} type="button" className="h-10 px-4 text-left text-[14px] text-[#0f62fe] hover:bg-[#f4f4f4] flex items-center gap-1" onClick={() => addTable(k)}><Plus className="h-4 w-4" /> Add {KIND_NAME[k].toLowerCase()}</button>)}
+          </div>
         </div>
         <div className="space-y-2">
           <div className="flex flex-wrap gap-1">
@@ -279,7 +307,9 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
         <div className="text-[14px] text-[#161616] mb-3">Try with</div>
         <InputFields title="" label={label} fields={used.map(name => ({ name, type: term(name)?.type === 'text' ? 'string' : 'number' }))} value={sample} onChange={setSample} />
         <div className="mt-4 border-t border-[#e0e0e0] pt-3 space-y-2 text-[14px]">
-          {lines.map((l, i) => l.name && l.expr.trim() && results[i]?.ok && results[i].value !== undefined ? (
+          {lines.map((l, i) => l.table && l.name && results[i]?.ok && results[i].value !== undefined ? (
+            <div key={i}><span className="text-[#525252]">{label(l.name)}</span> = <span className="text-[#525252]">{tableSummary(l.table, label)}</span> = <b className="font-semibold tabular-nums">{valText(results[i].value)}</b></div>
+          ) : l.name && l.expr.trim() && results[i]?.ok && results[i].value !== undefined ? (
             <div key={i}><span className="text-[#525252]">{label(l.name)}</span> = <span className="text-[#525252]">{wordsInline(l.expr, label, terms.map(t => t.path))}</span> = <b className="font-semibold tabular-nums">{showValue(typeof results[i].value === 'number' ? Math.round(results[i].value * 1e6) / 1e6 : results[i].value, term(l.name))}</b></div>
           ) : null)}
         </div>

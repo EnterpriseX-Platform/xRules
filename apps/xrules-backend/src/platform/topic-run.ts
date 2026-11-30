@@ -3,6 +3,7 @@
 // best priority in the project's catalogue. Used by topic test cases and by the test strip beside an editor.
 import { prisma } from '../config/database.js';
 import { NotFoundError } from '../utils/errors.js';
+import { tableWords } from '../services/rule-tables.js';
 
 const SYSTEM = { userId: '__system__', email: 'test@xrules', tenantId: '*', roles: ['OWNER'] } as any;
 const REASON_KEYS = new Set(['reasons', 'reason', 'reasonText', 'outcome', 'decisionResult', 'clear', 'setDecision', '_errors', '_trace', '_unknown']);
@@ -191,10 +192,10 @@ export async function adoptProjectCases(projectId: string, topicId: string) {
 /** Words a rule works out, and the text it reads them from. */
 function makes(r: any): string[] {
   const d: any = r?.definition || {};
-  if (Array.isArray(d.lines)) return d.lines.map((l: any) => String(l?.name || '')).filter(Boolean);
+  if (Array.isArray(d.lines)) return d.lines.flatMap((l: any) => [String(l?.name || ''), ...(l?.table?.kind === 'lookup' ? (l.table.outputs || []).map(String) : [])]).filter(Boolean);
   return (d.outputs || []).map((o: any) => String(o?.name || '')).filter(Boolean);
 }
-function reads(r: any): string { const d: any = r?.definition || {}; return JSON.stringify({ i: d.inputs, r: d.rules, l: (d.lines || []).map((l: any) => l?.expr) }); }
+function reads(r: any): string { const d: any = r?.definition || {}; return JSON.stringify({ i: d.inputs, r: d.rules, l: (d.lines || []).map((l: any) => (l?.table ? tableWords(l.table).join(' ') : l?.expr)) }); }
 export function byDependency(ids: string[], rules: any[]): string[] {
   const of = new Map(ids.map(id => [id, rules.find(r => r.id === id)]));
   const needs = new Map<string, Set<string>>();

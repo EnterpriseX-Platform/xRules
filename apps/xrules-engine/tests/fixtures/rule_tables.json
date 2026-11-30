@@ -1,0 +1,54 @@
+{
+  "tables": {
+    "points": { "kind": "points", "base": 10, "attrs": [
+      { "word": "job_long", "bins": [
+        { "when": { "hi": 11, "hiInc": true }, "points": -6, "reason": "Short time in job" },
+        { "when": { "lo": 11, "loInc": false, "hi": 13, "hiInc": true }, "points": -4 },
+        { "when": { "lo": 13, "loInc": false, "hi": 96 }, "points": 2 },
+        { "when": {}, "points": 6 } ] },
+      { "word": "Application.Gender", "bins": [
+        { "when": { "in": ["Female"] }, "points": 14 },
+        { "when": { "in": ["Male"] }, "points": -17 },
+        { "when": {}, "points": 0 } ] },
+      { "word": "FinalIncome", "bins": [
+        { "when": { "hi": 5200, "hiInc": true }, "points": -54 },
+        { "when": { "lo": 5200, "loInc": false }, "points": 3.5 } ] } ] },
+    "lookup_first": { "kind": "lookup", "inputs": ["pc", "final_score"], "outputs": ["app_band", "band_text"], "policy": "first", "rows": [
+      { "when": [{ "in": [1] }, { "lo": 683 }], "then": [10, "A"] },
+      { "when": [{ "in": [1] }, { "lo": 627 }], "then": [22, "B"] },
+      { "when": [{ "in": [2, 3] }, { "lo": 694 }], "then": [21, "B"] },
+      { "when": [{}, { "lo": 500, "hi": 600 }], "then": [40, "D"] } ],
+      "otherwise": [50, "E"] },
+    "lookup_best": { "kind": "lookup", "inputs": ["ApplicantType", "Nationality"], "policy": "best", "rows": [
+      { "when": [{}, {}], "then": [1] },
+      { "when": [{ "in": ["Employee"] }, {}], "then": [2] },
+      { "when": [{ "in": ["Employee"] }, { "in": ["Thai"] }], "then": [3] },
+      { "when": [{ "in": ["Deposit Fixed", "Deposit Saving"], "not": true }, { "in": ["Thai"] }], "then": [4] } ] },
+    "grid": { "kind": "grid", "row": "yrs", "col": "FinalIncome",
+      "rows": [ { "hi": 2 }, { "lo": 2, "hi": 7 }, { "lo": 7, "hi": 10 }, { "lo": 10 } ],
+      "cols": [ { "hi": 15000 }, { "lo": 15000, "hi": 30000 }, { "lo": 30000, "hi": 50000 }, { "lo": 50000, "hi": 200000 }, { "lo": 200000 } ],
+      "values": [ [5, 6, 7, 8, 9], [5, 7, 8, 8, 10], [6, 7, 9, 9, 12], [6, 8, 9, 10, 15] ],
+      "otherwise": null }
+  },
+  "cases": [
+    { "table": "points", "name": "app_points", "input": { "job_long": 5, "Application": { "Gender": "Female" }, "FinalIncome": 5200 }, "value": -36, "outputs": { "app_points": -36 }, "reasons": ["Short time in job"] },
+    { "table": "points", "name": "app_points", "input": { "job_long": 12, "Application": { "Gender": "Male" }, "FinalIncome": "6,000" }, "value": -7.5, "outputs": { "app_points": -7.5 } },
+    { "table": "points", "name": "app_points", "input": { "job_long": 200, "FinalIncome": null }, "value": 16, "outputs": { "app_points": 16 } },
+    { "table": "points", "name": "app_points", "input": { "job_long": "abc", "Application.Gender": "Female", "FinalIncome": 9000 }, "value": 33.5, "outputs": { "app_points": 33.5 } },
+    { "table": "lookup_first", "name": "app_band", "input": { "pc": 1, "final_score": 700 }, "value": 10, "outputs": { "app_band": 10, "band_text": "A" } },
+    { "table": "lookup_first", "name": "app_band", "input": { "pc": "1", "final_score": 650 }, "value": 22, "outputs": { "app_band": 22, "band_text": "B" } },
+    { "table": "lookup_first", "name": "app_band", "input": { "pc": 3, "final_score": 694 }, "value": 21, "outputs": { "app_band": 21, "band_text": "B" } },
+    { "table": "lookup_first", "name": "app_band", "input": { "pc": 1, "final_score": 550 }, "value": 40, "outputs": { "app_band": 40, "band_text": "D" } },
+    { "table": "lookup_first", "name": "app_band", "input": { "pc": 2, "final_score": 600 }, "value": 50, "outputs": { "app_band": 50, "band_text": "E" } },
+    { "table": "lookup_first", "name": "app_band", "input": {}, "value": 50, "outputs": { "app_band": 50, "band_text": "E" } },
+    { "table": "lookup_best", "name": "kind", "input": { "ApplicantType": "Employee", "Nationality": "Thai" }, "value": 3, "outputs": { "kind": 3 } },
+    { "table": "lookup_best", "name": "kind", "input": { "ApplicantType": "Employee", "Nationality": "Lao" }, "value": 2, "outputs": { "kind": 2 } },
+    { "table": "lookup_best", "name": "kind", "input": { "ApplicantType": "Self-employed", "Nationality": "Thai" }, "value": 4, "outputs": { "kind": 4 } },
+    { "table": "lookup_best", "name": "kind", "input": { "Nationality": "Thai" }, "value": 4, "outputs": { "kind": 4 } },
+    { "table": "lookup_best", "name": "kind", "input": { "ApplicantType": "Deposit Fixed", "Nationality": "Thai" }, "value": 1, "outputs": { "kind": 1 } },
+    { "table": "grid", "name": "mue", "input": { "yrs": 0, "FinalIncome": 14999.99 }, "value": 5, "outputs": { "mue": 5 } },
+    { "table": "grid", "name": "mue", "input": { "yrs": 7, "FinalIncome": 50000 }, "value": 9, "outputs": { "mue": 9 } },
+    { "table": "grid", "name": "mue", "input": { "yrs": 12, "FinalIncome": 250000 }, "value": 15, "outputs": { "mue": 15 } },
+    { "table": "grid", "name": "mue", "input": { "yrs": 3 }, "value": null, "outputs": { "mue": null } }
+  ]
+}

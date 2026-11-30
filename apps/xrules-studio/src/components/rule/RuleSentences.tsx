@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { ValueCombo } from './ValueCombo';
-import { parseCellExpression, formatCellExpression } from './operators';
+import { parseCellExpression, formatCellExpression, LIST_KIND, COUNT_OPS, whereParts, whereCell, fieldWord } from './operators';
 import { tableChecks } from './tableChecks';
 import { showValue, valueLabel, type Term } from '@/lib/terms';
 import { FmtInput } from '@/components/ui/FmtInput';
@@ -30,8 +30,8 @@ export const OP_TH: { value: string; label: string; args: 0 | 1 | 2 }[] = [
   { value: '>', label: 'is more than', args: 1 },
   { value: '>=', label: 'is at least', args: 1 },
   { value: 'BTW', label: 'is between', args: 2 },
-  { value: 'IN', label: 'is one of', args: 1 },
-  { value: '!IN', label: 'is not one of', args: 1 },
+  { value: 'IN', label: 'is any of', args: 1 },
+  { value: '!IN', label: 'is none of', args: 1 },
   { value: 'NULL', label: 'is empty', args: 0 },
   { value: '!NULL', label: 'has a value', args: 0 },
   { value: 'C IN', label: 'contains', args: 1 },
@@ -39,7 +39,25 @@ export const OP_TH: { value: string; label: string; args: 0 | 1 | 2 }[] = [
   { value: 'C TXT', label: 'contains', args: 1 },
   { value: '!C TXT', label: 'does not contain', args: 1 },
   { value: 'STARTS', label: 'starts with', args: 1 },
+  { value: 'WITHIN DAYS', label: 'is within the last … days', args: 1 },
+  { value: 'SINCE DAYS >', label: 'is more than … days ago', args: 1 },
+  { value: 'SINCE DAYS <', label: 'is less than … days ago', args: 1 },
+  { value: 'SINCE MONTHS >=', label: 'is at least … months ago', args: 1 },
+  { value: 'SINCE MONTHS <', label: 'is less than … months ago', args: 1 },
 ];
+/** Comparisons for dates, counted back from the decision date. */
+const DATE_OPS = ['WITHIN DAYS', 'SINCE DAYS >', 'SINCE DAYS <', 'SINCE MONTHS >=', 'SINCE MONTHS <'];
+const isDateWord = (name: string, t?: Term) => String(t?.type || '').toLowerCase() === 'date' || /date|day$|\bdob\b/i.test(String(name).split('.').pop() || '');
+/** Lists the conditions can count or look through: lists of items ("Loans[]"), and code and date words that go together
+ *  ("EverRejectCode" with "EverRejectDate": item k of one goes with item k of the other). */
+export function listWords(terms: Term[]): { path: string; label: (l: (p: string) => string) => string }[] {
+  const out: { path: string; label: (l: (p: string) => string) => string }[] = [];
+  const roots = Array.from(new Set(terms.map(t => t.path).filter(p => p.includes('[]')).map(p => p.slice(0, p.indexOf('[]') + 2))));
+  roots.forEach(r => out.push({ path: r, label: l => l(r.replace(/\[\]$/, '')) || r }));
+  terms.forEach(t => { const m = t.path.match(/^(.*?)(Code|Codes)$/); if (!m) return; const d = terms.find(x => x.path === `${m[1]}Date` || x.path === `${m[1]}Dates`); if (d) out.push({ path: `${t.path}+${d.path}`, label: l => `${l(t.path)} with ${l(d.path)}` }); });
+  return out;
+}
+
 const TEXT_OPS = ['C TXT', '!C TXT', 'STARTS'];
 /** Words that hold a list: compared with "contains / does not contain" (and "is empty"). */
 export const LIST_WORDS = ['reasons so far', 'outcomes so far'];
@@ -256,11 +274,40 @@ export function RuleSentences({ def, onChange, label, term, terms, onAddTerm, re
     setRow(ri, { or: or.filter(g => Object.keys(g.when || {}).length) });
   };
 
-  const condEditor = (key: string, name: string, cell: any, set: (v: any) => void, ri = -1) => {
+  // "count of rejects where code is any of 001, 002 and date is within the last 365 days is more than 0"
+  const listEditor = (key: string, kind: string, list: string, cell: any, set: (v: any) => void, ri: number) => {
+    const { conds, count } = whereParts(cell);
+    const put = (cs: typeof conds, c = count) => set(whereCell(kind, cs, c));
+    const fields = list.includes('+') ? list.split('+').map(p => ({ field: p.split('.').pop() as string, word: p }))
+      : terms.filter(t => t.path.startsWith(list.replace(/\[\]$/, '') + '[].')).map(t => ({ field: t.path.slice(list.replace(/\[\]$/, '').length + 3), word: t.path }));
+    const items = list.includes('+') ? list.split('+').map(label).join(' with ') : label(list.replace(/\[\]$/, ''));
+    const cm = count.match(/^(>=|<=|>|<|=)\s*(.*)$/) || ['', '>', '0'];
+    return (
+      <span key={key} data-cond={key} className="inline-flex flex-wrap items-center gap-x-1.5">
+        <Chip title={list}>{LIST_KIND[kind]} {items}</Chip>
+        {conds.length > 0 && <span>where</span>}
+        {conds.map((c, k) => <span key={`${c.field}${k}`} className="inline-flex flex-wrap items-center gap-x-1.5">{k > 0 && <span>and</span>}
+          {condEditor(`${key}w${k}`, fieldWord(list, c.field), c.cell, v => put(v === '-' ? conds.filter((_, j) => j !== k) : conds.map((x, j) => (j === k ? { ...x, cell: v } : x))), ri)}</span>)}
+        {fields.filter(f => !conds.some(c => c.field === f.field)).length > 0 && <ValueCombo clearOnPick className={`${plain} min-w-[90px]`} value="" placeholder={conds.length ? 'and where' : 'where'} ariaLabel={`${items} where`}
+          values={fields.filter(f => !conds.some(c => c.field === f.field)).map(f => label(f.word))}
+          onChange={v => { const f = fields.find(x => label(x.word) === v); if (f) put([...conds, { field: f.field, cell: '= ' }]); }} />}
+        {kind === 'count' && <>
+          <ValueCombo className={`${plain} w-[110px]`} value={COUNT_OPS.find(o => o.op === cm[1])?.label || 'is more than'} values={COUNT_OPS.map(o => o.label)} ariaLabel={`${items} count comparison`}
+            onChange={l => { const o = COUNT_OPS.find(x => x.label === l); if (o) put(conds, `${o.op} ${cm[2] || '0'}`); }} />
+          <FmtInput className={`${plain} text-right w-[60px]`} value={cm[2] ?? '0'} aria-label={`${items} count`} onKeyDown={leaveOnEnter} onChange={v => put(conds, `${cm[1] || '>'} ${v}`)} />
+        </>}
+        <button type="button" aria-label="Remove condition" className="h-6 w-6 text-[#8d8d8d] hover:text-[#da1e28] opacity-0 group-hover:opacity-100" onClick={() => set('-')}>×</button>
+      </span>
+    );
+  };
+  const condEditor = (key: string, name: string, cell: any, set: (v: any) => void, ri = -1): React.ReactNode => {
+    const lq = String(name).match(/^(any|all|count):(.*)$/);
+    if (lq && (lq[1] === 'count' || /^\s*WHERE\b/i.test(String(cell ?? '')) || lq[2].includes('+') || /^\s*=\s*$/.test(String(cell ?? '')))) return listEditor(key, lq[1], lq[2], cell, set, ri);
     const { operator, args } = parseCellExpression(cell);
     const isList = LIST_WORDS.includes(name);
     const isText = ['text', 'string', 'enum'].includes(String(term(name)?.type || ''));
-    const ops = OP_TH.filter(o => (isList ? LIST_OPS.includes(o.value) : !o.value.includes('C IN') && (isText || !TEXT_OPS.includes(o.value))));
+    const isDate = !isList && isDateWord(name, term(name));
+    const ops = OP_TH.filter(o => (isList ? LIST_OPS.includes(o.value) : !o.value.includes('C IN') && (isText || !TEXT_OPS.includes(o.value)) && (isDate || !DATE_OPS.includes(o.value))));
     const spec = OP_TH.find(o => o.value === operator) || ops[0];
     const t0 = term(name);
     // the reasons so far take reason codes, the outcomes so far take outcomes
@@ -309,7 +356,9 @@ export function RuleSentences({ def, onChange, label, term, terms, onAddTerm, re
     <TermPicker onClose={() => setAdding(null)} onCreate={onAddTerm}
       onPick={async p => { if (!p) return; const m = madeLabel(p); if (m && onLinkMade) await onLinkMade(p, m).catch(() => null); addCondition(ri, p, to); }}
       options={[...made.map(m => m.path).filter((p, i, a) => a.indexOf(p) === i && !exclude.includes(p) && !outputs.some(o => o.name === p)).map(p => { const m = made.find(x => x.path === p)!; return { value: p, label: `${madeLabel(p) || label(p)} · worked out by ${m.by}` }; }),
-        ...[...inputs.map(c => c.name), ...terms.map(t => t.path), ...RUN_WORDS].filter(p => !made.some(m => m.path === p)).filter((p, i, a) => a.indexOf(p) === i && !exclude.includes(p) && !outputs.some(o => o.name === p)).map(p => ({ value: p, label: label(p) }))]} />
+        ...[...inputs.map(c => c.name).filter(n => !/^(any|all|count):/.test(n)), ...terms.map(t => t.path), ...RUN_WORDS].filter(p => !made.some(m => m.path === p)).filter((p, i, a) => a.indexOf(p) === i && !exclude.includes(p) && !outputs.some(o => o.name === p)).map(p => ({ value: p, label: label(p) })),
+        // policy words over lists: no helper words needed
+        ...listWords(terms).flatMap(l => (['count', 'any', 'all'] as const).map(k => ({ value: `${k}:${l.path}`, label: `${LIST_KIND[k]} ${l.label(label)} where …` }))).filter(o => !exclude.includes(o.value))]} />
   );
 
   return (

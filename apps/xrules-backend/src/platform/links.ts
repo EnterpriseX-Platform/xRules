@@ -4,6 +4,7 @@ import { NotFoundError } from '../utils/errors.js';
 import { assertProjectAccess } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { flowUses, usedBy } from './scope.js';
+import { tableWords } from '../services/rule-tables.js';
 
 const KIND: Record<string, string> = { DECISION_TABLE: 'qualify', DECISION_TREE: 'qualify', FORMULA: 'amount', SCORECARD: 'amount', LOOKUP: 'qualify', SCRIPT: 'qualify', MODEL_CALL: 'model', AI_AGENT: 'model' };
 
@@ -14,7 +15,7 @@ function fieldsOf(def: any, graph: any): string[] {
   const words = (s: any) => (String(s ?? '').replace(/"[^"]*"|'[^']*'/g, ' ').match(/[A-Za-z_][\w]*(?:\[\])?(?:\.[A-Za-z_][\w]*(?:\[\])?)*/g) || [])
     .forEach(w => { const parts = w.split('.'); for (let i = 1; i <= parts.length; i++) out.add(parts.slice(0, i).join('.')); parts.forEach(x => out.add(x)); });
   (def?.inputs || []).forEach((c: any) => c?.name && out.add(String(c.name).replace(/^(any|all):/, '')));
-  (def?.lines || []).forEach((l: any) => words(l?.expr));
+  (def?.lines || []).forEach((l: any) => (l?.table ? tableWords(l.table).forEach(w => words(w)) : words(l?.expr)));
   // a decision line can compare with another word ("income > Application.MinIncome")
   for (const row of def?.rules || []) for (const v of Object.values(row?.when || row?.conditions || row || {})) if (typeof v === 'string' && /[A-Za-z_]\w*\.[A-Za-z_]/.test(v)) words(v);
   for (const n of graph?.nodes || []) {
