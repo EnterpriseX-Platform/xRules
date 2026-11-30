@@ -23,6 +23,7 @@ export const MODULES: ModuleDef[] = [
     { path: 'models', label: 'Models', icon: 'Box' },
   ] },
   { id: 'testing', label: 'Testing & simulation', audience: 'business', component: 'api', api: ['/test-suites', '/platform/tests', '/platform/bulk', '/simulations'], items: [
+    { path: 'why', label: 'Why this result', icon: 'Search' },
     { path: 'tests', label: 'Test suites', icon: 'FlaskConical' },
     { path: 'test-runs', label: 'Test runs', icon: 'ListChecks' },
     { path: 'bulk', label: 'Bulk runs', icon: 'Rows3', audience: 'developer' },

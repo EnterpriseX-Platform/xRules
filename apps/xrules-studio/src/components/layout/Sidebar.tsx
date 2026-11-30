@@ -8,7 +8,7 @@ import {
   Activity, KeyRound, Plug, Webhook, ScrollText, Settings,
   ChevronDown, Workflow, Briefcase, ListTree, Zap,
   Database, Layers, Network, BookA, Rows3, GitCompare, BadgeCheck, Timer, ListChecks, Gauge, PieChart, HeartPulse, Bell, History,
-  UserCog, Lock, Box, Building2, Shield, ChevronLeft, Library, Table2, GitBranch,
+  UserCog, Lock, Box, Building2, Shield, ChevronLeft, Library, Table2, GitBranch, Search,
 } from 'lucide-react';
 import { MODULES } from '@/lib/modules';
 import { Logo } from '@/components/ui/Logo';
@@ -19,7 +19,7 @@ import { cn } from '@/lib/cn';
 import { usePerms } from '@/lib/perms';
 import { useDevMode } from '@/lib/devmode';
 
-const ICONS: Record<string, any> = { FolderKanban, FileText, Library, Table2, BookA, ListTree, ListChecks, Layers, Box, FlaskConical, Rows3, GitCompare, Zap, Workflow, Database, Timer, BadgeCheck, ScrollText, Gauge, GitBranch, Network, Activity, PieChart, HeartPulse, Bell, History };
+const ICONS: Record<string, any> = { FolderKanban, FileText, Library, Table2, BookA, ListTree, ListChecks, Layers, Box, FlaskConical, Rows3, GitCompare, Zap, Workflow, Database, Timer, BadgeCheck, ScrollText, Gauge, GitBranch, Network, Activity, PieChart, HeartPulse, Bell, History, Search };
 
 interface NavItem { href: string; label: string; icon: any }
 

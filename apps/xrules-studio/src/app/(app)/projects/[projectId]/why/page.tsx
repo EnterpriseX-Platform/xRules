@@ -1,0 +1,143 @@
+'use client';
+// Why a case got its result: pick a case (by name or by pasting the application data), then read the run in plain
+// words: the data used, one line per step (what fired, reasons added or cleared, values worked out), outcome vs expected.
+import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { api } from '@/lib/api';
+import { useTerms } from '@/lib/terms';
+import { PageHead } from '@/components/pipeline/ui';
+import { Dropdown } from '@/components/pipeline/Dropdown';
+import { useReasons } from '@/components/vocab/ReasonCodes';
+import { topicWords, useTopicLinks } from '@/components/topic/TopicJourney';
+
+const show = (v: any) => v === null || v === undefined || v === '' ? '—' : Array.isArray(v) ? (v.length ? v.join(', ') : '—') : typeof v === 'number' ? (Math.round(v * 1e4) / 1e4).toLocaleString('en-US') : typeof v === 'object' ? JSON.stringify(v) : String(v);
+const flat = (o: any, pre = ''): [string, any][] => !o || typeof o !== 'object' || Array.isArray(o) ? [[pre, o]] : Object.entries(o).flatMap(([k, v]) => v && typeof v === 'object' && !Array.isArray(v) ? flat(v, pre ? `${pre}.${k}` : k) : [[pre ? `${pre}.${k}` : k, v] as [string, any]]);
+const box = 'h-10 w-full bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2';
+
+export default function WhyPage() {
+  const { projectId } = useParams<{ projectId: string }>();
+  const sp = useSearchParams(); const router = useRouter();
+  const { data: topics = [] } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
+  const topicId = sp?.get('topic') || (topics as any[])[0]?.id || '';
+  const caseId = sp?.get('case') || '';
+  const go = (q: Record<string, string>) => router.replace(`/p/${projectId}/why?${new URLSearchParams({ topic: topicId, ...q }).toString()}`, { scroll: false });
+  const { data: topic } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`), enabled: !!topicId });
+  const { data: cases = [] } = useQuery({ queryKey: ['topic-tests', topicId], queryFn: () => api.get<any[]>(`/platform/tests/target/topic/${topicId}`), enabled: !!topicId });
+  const [q, setQ] = useState(''); const [mode, setMode] = useState<'case' | 'paste'>('case'); const [paste, setPaste] = useState(''); const [pasteErr, setPasteErr] = useState<string | null>(null);
+  const picked = (cases as any[]).find(c => c.id === caseId);
+  const run = useMutation({ meta: { silent: true }, mutationFn: (input: any) => api.post<any>(`/platform/topics/${topicId}/run`, { input }) });
+  const [input, setInput] = useState<any>(null);
+  useEffect(() => { if (picked) { setInput(picked.input || {}); run.mutate(picked.input || {}); } }, [picked?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const found = (cases as any[]).filter(c => !c._removed && (!q.trim() || String(c.name).toLowerCase().includes(q.trim().toLowerCase()) || String(c.id) === q.trim()));
+  const tryPaste = () => { try { const v = JSON.parse(paste); setPasteErr(null); setInput(v); go({}); run.mutate(v); } catch { setPasteErr('This is not application data in JSON'); } };
+
+  return (
+    <div className="px-8 py-6 max-w-[1200px]">
+      <PageHead title="Why this result" />
+      <div className="grid gap-8 lg:grid-cols-[320px_minmax(0,1fr)]">
+        <section className="min-w-0 space-y-3">
+          <div><div className="text-[12px] text-[#525252] mb-1">Product decision</div>
+            <Dropdown value={topicId} options={(topics as any[]).map(t => ({ value: t.id, label: t.name, hint: t.product || undefined }))} onChange={v => router.replace(`/p/${projectId}/why?topic=${v}`, { scroll: false })} /></div>
+          <div className="flex border-b border-[#e0e0e0] text-[14px]">
+            {(['case', 'paste'] as const).map(m => <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)} className={`h-10 px-3 -mb-px border-b-2 ${mode === m ? 'border-[#0f62fe] text-[#161616] font-semibold' : 'border-transparent text-[#525252] hover:text-[#161616]'}`}>{m === 'case' ? 'Find a case' : 'Paste application data'}</button>)}
+          </div>
+          {mode === 'case' ? (<>
+            <input aria-label="Case name or ID" placeholder="Case name or ID" className={box} value={q} onChange={e => setQ(e.target.value)} />
+            <div className="bg-white border border-[#e0e0e0] max-h-[420px] overflow-y-auto">
+              {found.slice(0, 50).map(c => (
+                <button key={c.id} type="button" onClick={() => go({ case: c.id })} className={`w-full text-left flex items-center gap-3 px-3 h-10 border-b border-[#e0e0e0] last:border-b-0 text-[14px] ${c.id === caseId ? 'bg-[#edf5ff]' : 'hover:bg-[#f4f4f4]'}`}>
+                  <span className="flex-1 truncate">{c.name}</span>
+                  <span className={`text-[13px] ${c.lastStatus === 'PASS' ? 'text-[#198038]' : c.lastStatus === 'FAIL' || c.lastStatus === 'ERROR' ? 'text-[#da1e28]' : 'text-[#6f6f6f]'}`}>{c.lastStatus === 'PASS' ? 'Pass' : c.lastStatus === 'FAIL' ? 'Fail' : c.lastStatus === 'ERROR' ? 'Error' : 'Not run'}</span>
+                </button>))}
+              {!found.length && <div className="px-3 py-3 text-[14px] text-[#6f6f6f]">{(cases as any[]).length ? 'No case matches' : 'No cases in this decision'}</div>}
+              {found.length > 50 && <div className="px-3 py-2 text-[13px] text-[#525252]">First 50 of {found.length}; type to narrow</div>}
+            </div>
+          </>) : (<>
+            <textarea aria-label="Application data" rows={12} value={paste} onChange={e => setPaste(e.target.value)} placeholder='{ "Application": { "AgeInYear": 35 } }'
+              className="w-full px-3 py-2 bg-[#f4f4f4] border-b border-[#8d8d8d] text-[13px] font-mono outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" />
+            {pasteErr && <div className="text-[14px] text-[#da1e28]">{pasteErr}</div>}
+            <button type="button" disabled={!paste.trim() || !topicId} className="h-10 pl-4 pr-8 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:opacity-40" onClick={tryPaste}>Run</button>
+          </>)}
+        </section>
+        <section className="min-w-0">
+          {!input && <div className="bg-white border border-[#e0e0e0] px-5 py-6 text-[14px] text-[#525252]">Pick a case or paste application data</div>}
+          {input && topic && <Trace projectId={projectId} topic={topic} input={input} res={run.data} running={run.isPending} error={run.error ? String((run.error as any).message) : null} expected={picked?.expectations} name={picked?.name} />}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function Trace({ projectId, topic, input, res, running, error, expected, name }: { projectId: string; topic: any; input: any; res: any; running: boolean; error: string | null; expected?: any[]; name?: string }) {
+  const { label, terms } = useTerms(projectId);
+  const { data: reasons = [] } = useReasons(projectId);
+  const { data: links } = useTopicLinks(topic);
+  const [allIn, setAllIn] = useState(false);
+  const rtext = (c: string) => { const r = (reasons as any[]).find(x => x.code === c); return r ? `${c} ${r.text}` : c; };
+  // the data the decision reads, in the case's values
+  const used = useMemo(() => {
+    const names = new Set(topicWords(topic, links).map(w => w.name));
+    const paths = new Set(terms.filter(t => names.has(t.term)).map(t => t.path.toLowerCase()));
+    const all = flat(input).filter(([k]) => k);
+    const hit = all.filter(([k]) => paths.has(k.toLowerCase()) || paths.has(k.split('.').pop()!.toLowerCase()));
+    return { hit: hit.length ? hit : all, total: all.length };
+  }, [topic, links, terms, input]);
+  const ds: any[] = topic.decisions || [];
+  const stages: any[] = topic.shape === 'steps' ? topic.stages || [] : [];
+  const trace: any[] = res?.trace || [];
+  const stepOf = (id: string) => stages.find(s => s.items.includes(id))?.name;
+  const out = res?.output || {};
+  const href = (id: string) => { const d = ds.find(x => x.id === id); return d?.kind === 'flow' ? `/p/${projectId}/flows/${id}` : `/p/${projectId}/rules/${id}`; };
+  const valuesOf = (o: any) => !o || typeof o !== 'object' || Array.isArray(o) ? [] : Object.entries(o).filter(([k]) => !k.startsWith('_') && !['reasons', 'reason', 'clear', 'setDecision', 'lines', 'reasonText', 'outcome', 'decisionResult'].includes(k));
+  const exp = (expected || []).filter((e: any) => e?.path);
+  const got = (p: string) => String(p).replace(/^\$\.?/, '').split('.').filter(Boolean).reduce((a: any, k) => a?.[k], out);
+  const same = (a: any, b: any) => JSON.stringify(Array.isArray(a) ? [...a].map(String).sort() : String(a ?? '')) === JSON.stringify(Array.isArray(b) ? [...b].map(String).sort() : String(b ?? ''));
+  const H = ({ children }: { children: React.ReactNode }) => <h2 className="m-0 mb-2 text-[16px] text-[#161616]">{children}</h2>;
+  const shownIn = allIn ? used.hit : used.hit.slice(0, 8);
+  return (
+    <div className="space-y-6">
+      {name && <div className="text-[14px] text-[#525252]">Case {name}</div>}
+      <div>
+        <H>Data used · {used.hit.length}</H>
+        <div className="bg-white border border-[#e0e0e0] grid sm:grid-cols-2">
+          {shownIn.map(([k, v]) => <div key={k} className="flex gap-3 px-4 h-10 items-center border-b border-[#e0e0e0] text-[14px]"><span className="flex-1 truncate text-[#525252]">{label(k.split('.').pop()!)}</span><span className="tabular-nums">{show(v)}</span></div>)}
+        </div>
+        {used.hit.length > 8 && <button type="button" className="mt-1 h-8 text-[14px] text-[#0f62fe] hover:underline" onClick={() => setAllIn(x => !x)}>{allIn ? 'Show fewer' : `Show all ${used.hit.length}`}</button>}
+      </div>
+      <div>
+        <H>Step by step</H>
+        {running && <div className="text-[14px] text-[#525252]">Running…</div>}
+        {error && <div className="text-[14px] text-[#da1e28]">{error}</div>}
+        <ol className="m-0 p-0 list-none bg-white border border-[#e0e0e0]">
+          {trace.map((t, i) => { const vals = valuesOf(t.output); return (
+            <li key={t.id + i} className="px-4 py-2 border-b border-[#e0e0e0] last:border-b-0 text-[14px] leading-6">
+              <div className="flex flex-wrap gap-x-2"><span className="text-[#525252] tabular-nums w-6">{i + 1}</span>
+                {stepOf(t.id) && <span className="text-[#525252]">{stepOf(t.id)} ·</span>}
+                <Link href={href(t.id)} className="font-semibold">{t.name}</Link>
+                <span className="text-[#525252]">{t.error ? '' : t.lines ? (t.lines.length ? `line ${t.lines.join(', ')} applied` : 'no line applied') : ''}</span></div>
+              <div className="pl-8">
+                {t.error && <div className="text-[#da1e28]">Stopped: {t.error}</div>}
+                {t.added?.length > 0 && <div>Added {t.added.map(rtext).join(' · ')}</div>}
+                {t.cleared?.length > 0 && <div>Cleared {t.cleared.map(rtext).join(' · ')}</div>}
+                {t.decision && <div>Set the outcome to {t.decision}</div>}
+                {vals.length > 0 && <div className="text-[#525252]">{vals.slice(0, 6).map(([k, v]) => `${label(k)} ${show(v)}`).join(' · ')}{vals.length > 6 ? ` · and ${vals.length - 6} more` : ''}</div>}
+              </div>
+            </li>); })}
+          {res && !trace.length && <li className="px-4 py-3 text-[14px] text-[#6f6f6f]">No rule ran</li>}
+        </ol>
+      </div>
+      {res && <div>
+        <H>Outcome</H>
+        <div className="bg-white border border-[#e0e0e0] text-[14px]">
+          <div className="flex gap-3 px-4 h-10 items-center border-b border-[#e0e0e0]"><span className="w-[140px] text-[#525252]">Outcome</span><span className="font-semibold">{show(out.outcome)}</span></div>
+          <div className="flex gap-3 px-4 py-2 border-b border-[#e0e0e0]"><span className="w-[140px] shrink-0 text-[#525252]">Reasons</span><span>{(out.reasons || []).length ? (out.reasons as string[]).map(rtext).join(' · ') : 'None'}</span></div>
+          {exp.map((e: any, i: number) => { const g = got(e.path); const ok = same(g, e.value); const miss = Array.isArray(e.value) && Array.isArray(g) ? (e.value as any[]).filter(x => !g.map(String).includes(String(x))) : []; const extra = Array.isArray(e.value) && Array.isArray(g) ? g.filter((x: any) => !(e.value as any[]).map(String).includes(String(x))) : [];
+            return <div key={i} className="flex gap-3 px-4 py-2 border-b border-[#e0e0e0] last:border-b-0"><span className="w-[140px] shrink-0 text-[#525252]">Expected {label(String(e.path).replace(/^\$\.?/, ''))}</span>
+              <span className={ok ? 'text-[#198038]' : 'text-[#da1e28]'}>{ok ? `${show(e.value)} · matches` : <>{show(e.value)} · got {show(g)}{miss.length ? <div>Missing {miss.map(String).map(rtext).join(' · ')}</div> : null}{extra.length ? <div>Not expected {extra.map(String).map(rtext).join(' · ')}</div> : null}</>}</span></div>; })}
+        </div>
+      </div>}
+    </div>
+  );
+}
