@@ -200,6 +200,12 @@ r.post('/cowork/draft', authMiddleware, h(async req => (await import('../platfor
 r.post('/cowork/apply', authMiddleware, h(async req => (await import('../platform/cowork.js')).apply(req.body, req.user), 201));
 
 // ---- Monitor
+// ---- Explore: decisions and simulation rows like a log stream (the source is chosen on the server)
+r.get('/explore/sources', authMiddleware, h(async () => (await import('../platform/explore.js')).listSources()));
+r.post('/explore/query', authMiddleware, h(async req => (await import('../platform/explore.js')).query(req.body || {}, req.user)));
+r.post('/explore/labels', authMiddleware, h(async req => (await import('../platform/explore.js')).labels(req.body || {}, req.user)));
+r.get('/explore/event/:kind/:id', authMiddleware, h(async req => (await import('../platform/explore.js')).event(req.params.kind, req.params.id, req.user)));
+r.get('/explore/compare', authMiddleware, h(async req => (await import('../platform/explore.js')).compare(String(req.query.project_id), String(req.query.a), String(req.query.b), req.user)));
 r.get('/monitor/overview', authMiddleware, h(async req => (await import('../platform/monitor.js')).overview(String(req.query.project_id), req.user)));
 r.get('/monitor/traffic', authMiddleware, h(async req => (await import('../platform/monitor.js')).traffic(String(req.query.project_id), req.user, Number(req.query.hours) || 24)));
 r.get('/monitor/decisions', authMiddleware, h(async req => (await import('../platform/monitor.js')).decisions(String(req.query.project_id), req.user, Number(req.query.hours) || 168)));

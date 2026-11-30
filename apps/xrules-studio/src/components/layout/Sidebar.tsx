@@ -119,6 +119,7 @@ export function Sidebar() {
       ...((!perms.integrate && !perms.admin) || !dev ? [] : [{ id: 'monitor', label: 'Monitor', items: [
         { href: '/monitor',             label: 'Overview',    icon: Gauge },
         { href: '/monitor/traffic',     label: 'API Traffic', icon: Activity },
+        { href: '/monitor/explore',     label: 'Explore',     icon: Search },
         { href: '/monitor/decisions',   label: 'Decisions',   icon: PieChart },
         { href: '/monitor/data-health', label: 'Data Health', icon: HeartPulse },
         { href: '/monitor/alerts',      label: 'Alerts',      icon: Bell },

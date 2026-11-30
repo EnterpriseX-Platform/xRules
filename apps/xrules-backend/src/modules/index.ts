@@ -11,7 +11,7 @@ export const API_MODULES: ApiModule[] = [
   { id: 'testing', editableInProduction: true, prefixes: ['/test-suites', '/scenarios', '/simulations', '/platform/tests', '/platform/bulk'] },
   { id: 'integration', editableInProduction: false, prefixes: ['/platform/specs', '/platform/operations', '/flows', '/connections', '/platform/triggers', '/jobs', '/tools'] },
   { id: 'release', editableInProduction: true, prefixes: ['/platform/reviews', '/releases', '/environments', '/platform/ops', '/platform/live-params'] },
-  { id: 'monitor', editableInProduction: true, prefixes: ['/platform/monitor', '/executions', '/analytics', '/bi'] },
+  { id: 'monitor', editableInProduction: true, prefixes: ['/platform/monitor', '/platform/explore', '/executions', '/analytics', '/bi'] },
 ];
 
 export const currentEnvironment = () => (process.env.XRULES_ENV || 'UAT').toUpperCase();

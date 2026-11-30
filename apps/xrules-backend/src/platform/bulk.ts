@@ -46,11 +46,15 @@ async function loadRows(projectId: string, source: any): Promise<any[]> {
   throw new ValidationError('source.kind must be rows, file, dataset or sql');
 }
 
-export async function createBulkRun(data: { projectId: string; name?: string; targetType: 'decision_flow' | 'rule' | 'operation'; target: string; source: any; mapping?: any; concurrency?: number; compareToId?: string }, user: AuthUser) {
+export async function createBulkRun(data: { projectId: string; name?: string; targetType: 'decision_flow' | 'rule' | 'operation' | 'topic'; target: string; source: any; mapping?: any; concurrency?: number; compareToId?: string }, user: AuthUser) {
   const p = await assertProjectAccess(data.projectId, user, 'write');
-  if (!['decision_flow', 'rule', 'operation'].includes(data.targetType)) throw new ValidationError('targetType must be decision_flow, rule or operation');
+  if (!['decision_flow', 'rule', 'operation', 'topic'].includes(data.targetType)) throw new ValidationError('targetType must be decision_flow, rule, operation or topic');
   let targetId = data.target; let targetVersion: number | undefined;
-  if (data.targetType === 'rule') {
+  if (data.targetType === 'topic') {
+    // a whole product: every step in order, the final outcome and reason per row
+    const t = await prisma.topic.findFirst({ where: { projectId: p.id, deletedAt: null, OR: [{ id: data.target }, { name: data.target }] } });
+    if (!t) throw new NotFoundError('Product'); targetId = t.id;
+  } else if (data.targetType === 'rule') {
     const r = await prisma.rule.findFirst({ where: { projectId: p.id, OR: [{ id: data.target }, { slug: data.target }] } });
     if (!r) throw new NotFoundError('Rule'); targetId = r.id; targetVersion = r.version;
   } else {
@@ -77,7 +81,13 @@ async function runOne(run: any, input: any): Promise<{ output: any; status: stri
   const t0 = Date.now();
   try {
     let output: any;
-    if (run.targetType === 'rule') {
+    if (run.targetType === 'topic') {
+      const { runTopic } = await import('./topic-run.js');
+      const r: any = await runTopic(run.targetId, input);
+      // the steps are kept with the row so the dashboard can show why without running it again
+      output = { ...r.output, _why: (r.trace || []).map((s: any) => ({ name: s.name, added: s.added, cleared: s.cleared, decision: s.decision, error: s.error, lines: s.lines })) };
+      return { output, status: 'PASSED', ms: Date.now() - t0 };
+    } else if (run.targetType === 'rule') {
       const { executeRule } = await import('../services/execute.service.js');
       output = (await executeRule(run.targetId, input, {}, { userId: '__system__', email: 'bulk@xrules', tenantId: '*', roles: ['OWNER'] } as any) as any).output;
     } else {

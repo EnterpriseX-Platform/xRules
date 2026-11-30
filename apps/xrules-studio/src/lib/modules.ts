@@ -44,9 +44,10 @@ export const MODULES: ModuleDef[] = [
     { path: 'environments', label: 'Environments', icon: 'Network', audience: 'developer', perm: 'admin' },
     { path: 'audit-trail', label: 'Audit trail', icon: 'History' },
   ] },
-  { id: 'monitor', label: 'Monitor', audience: 'business', component: 'api', api: ['/platform/monitor', '/executions'], items: [
+  { id: 'monitor', label: 'Monitor', audience: 'business', component: 'api', api: ['/platform/monitor', '/platform/explore', '/executions'], items: [
     { path: 'monitor', label: 'Overview', icon: 'Gauge' },
     { path: 'monitor/traffic', label: 'API traffic', icon: 'Activity' },
+    { path: 'monitor/explore', label: 'Explore', icon: 'Search' },
     { path: 'monitor/decisions', label: 'Decisions', icon: 'PieChart' },
     { path: 'monitor/data-health', label: 'Data health', icon: 'HeartPulse' },
     { path: 'monitor/alerts', label: 'Alerts', icon: 'Bell' },
@@ -61,5 +62,6 @@ export const BUSINESS_MENU: { path: string; label: string; icon: string; org?: b
   { path: 'vocabulary', label: 'Data', icon: 'BookA' },
   { path: 'approvals', label: 'Approvals', icon: 'BadgeCheck' },
   { path: 'monitor/decisions', label: 'How decisions are going', icon: 'PieChart' },
+  { path: 'monitor/explore', label: 'Decision log', icon: 'Search' },
   { path: 'audit-trail', label: 'Audit trail', icon: 'History' },
 ];

@@ -57,7 +57,7 @@ import('./platform/ops.js').then(m => m.startLiveParamScheduler()).catch(() => {
 
 app.listen(env.port, () => {
   // XRULES_BACKGROUND=off: serve the API only (no schedules, no queue workers) — for debug copies and read replicas
-  if (process.env.XRULES_BACKGROUND !== 'off') { startScheduler(); startWorkers(); }
+  if (process.env.XRULES_BACKGROUND !== 'off') { startScheduler(); startWorkers(); import('./platform/explore.js').then(m => m.startLokiShipper()).catch(() => {}); }
   startTriggerScheduler();
   console.log(`[xrules-backend] Running on http://localhost:${env.port}`);
   console.log(`[xrules-backend] Engine Hub: ${env.engineHubUrl}`);

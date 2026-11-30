@@ -21,6 +21,12 @@ export default function SimulationsPage() {
   const backtest = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/platform/simulations/backtest', { projectId, flow, limit: Number(limit) || 1000 }), onSuccess: () => qc.invalidateQueries({ queryKey: ['bulk', projectId] }) });
   const setCh = useMutation({ mutationFn: (off: boolean) => api.put(`/platform/flows/${flow}/challenger`, off ? { off: true } : { sampleRate: (Number(rate) || 20) / 100, until: until || null }), onSuccess: () => qc.invalidateQueries({ queryKey: ['challenger', flow] }) });
   const s = ch?.summary;
+  const { data: topics = [] } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
+  const { data: sets = [] } = useQuery({ queryKey: ['datasets', projectId], queryFn: () => api.get<any[]>(`/datasets?project_id=${projectId}`) });
+  const [topic, setTopic] = useState(''); const [set, setSet] = useState('');
+  const simTopic = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/platform/bulk', { projectId, name: `Simulation: ${(topics as any[]).find(t => t.id === topic)?.name || 'product'} on ${set}`, targetType: 'topic', target: topic, source: { kind: 'dataset', dataset: set } }), onSuccess: () => qc.invalidateQueries({ queryKey: ['bulk', projectId] }) });
+  const productRuns = (runs as any[]).filter(r => r.targetType === 'topic');
+  const explore = (q: Record<string, string>) => `/p/${projectId}/monitor/explore?${new URLSearchParams({ from: 'now-30d', to: 'now', ...q })}`;
   return (
     <div className="px-8 py-6">
       <PageHead title="What if" />
@@ -46,11 +52,26 @@ export default function SimulationsPage() {
           {s && s.total > 0 && <div className="mt-4 text-[14px] tabular-nums">Compared {s.total.toLocaleString()} requests · same result <b>{pct(s.same, s.total)}%</b> · different <b>{s.different.toLocaleString()}</b></div>}
         </Panel>
       </div>
+      <div className="mt-4"><Panel title="Simulate a product over a data set">
+        <div className="grid grid-cols-2 gap-4">
+          <div><div className="text-[12px] text-[#525252] mb-1.5">Product</div><Dropdown value={topic} onChange={setTopic} options={(topics as any[]).map(t => ({ value: t.id, label: t.name, hint: t.product || undefined }))} /></div>
+          <div><div className="text-[12px] text-[#525252] mb-1.5">Data set</div><Dropdown value={set} onChange={setSet} options={(sets as any[]).map(d => ({ value: d.slug || d.id, label: d.name || d.slug, hint: d.rowCount ? `${d.rowCount} rows` : undefined }))} /></div>
+        </div>
+        <div className="mt-4">{perms.write && <Btn onClick={() => simTopic.mutate()} disabled={!topic || !set || simTopic.isPending}>Start simulation</Btn>}</div>
+        {simTopic.error && <div className="mt-3"><Notice kind="error">{String((simTopic.error as any).message)}</Notice></div>}
+      </Panel></div>
+      <h2 className="text-[20px] mt-8 mb-3">Product simulations</h2>
+      <Table head={['Run', 'Status', 'Progress', '']} empty={!productRuns.length ? <div className="px-4 py-6 text-[14px] text-[#525252]">None yet</div> : null}>
+        {productRuns.map((r: any) => (
+          <tr key={r.id}><Td>{r.name}</Td><Td><Tag tone={r.status === 'COMPLETED' ? 'green' : 'blue'}>{r.status === 'COMPLETED' ? 'Completed' : r.status === 'FAILED' ? 'Failed' : 'Running'}</Tag></Td>
+            <Td mono>{r.processed}/{r.total}</Td><Td><Link className="text-[#0f62fe] hover:underline" href={explore({ f: JSON.stringify({ run: [r.id] }) })}>Open in Explore</Link></Td></tr>
+        ))}
+      </Table>
       <h2 className="text-[20px] mt-8 mb-3">Backtest results</h2>
       <Table head={['Run', 'Status', 'Progress', '']} empty={!pairs.length ? <div className="px-4 py-6 text-[14px] text-[#525252]">None yet</div> : null}>
         {pairs.map((r: any) => (
           <tr key={r.id}><Td>{r.name}</Td><Td><Tag tone={r.status === 'COMPLETED' ? 'green' : 'blue'}>{r.status === 'COMPLETED' ? 'Completed' : 'Running'}</Tag></Td>
-            <Td mono>{r.processed}/{r.total}</Td><Td><Link className="text-[#0f62fe] hover:underline" href={`/p/${projectId}/bulk/${r.id}`}>View differences</Link></Td></tr>
+            <Td mono>{r.processed}/{r.total}</Td><Td><span className="flex gap-6"><Link className="text-[#0f62fe] hover:underline" href={`/p/${projectId}/bulk/${r.id}`}>View differences</Link><Link className="text-[#0f62fe] hover:underline" href={explore({ f: JSON.stringify({ run: [r.compareToId, r.id] }), a: r.compareToId, b: r.id })}>Compare in Explore</Link></span></Td></tr>
         ))}
       </Table>
     </div>
