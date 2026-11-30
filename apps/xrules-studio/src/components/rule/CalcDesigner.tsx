@@ -233,7 +233,7 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
                     {!msg && also && <span className="text-[#8e6a00] truncate">Also set by {also.names.join(', ')} · the later step wins ({also.wins})</span>}
                     {!msg && !also && l.name && !isWord(l.name) && <>
                       <span className="text-[#525252] truncate">“{nameOf(l)}” is not a word yet</span>
-                      <button type="button" tabIndex={-1} disabled={adding?.i === i && !adding.error} className="h-6 px-2 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" onClick={() => addWord(i)}>{adding?.i === i && !adding.error ? 'Adding' : 'Add word'}</button>
+                      <button type="button" tabIndex={-1} disabled={adding?.i === i && !adding.error} className="h-6 px-2 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" onMouseDown={e => e.preventDefault()} onClick={() => addWord(i)}>{adding?.i === i && !adding.error ? 'Adding' : 'Add word'}</button>
                       {adding?.i === i && adding.error && <span className="text-[#da1e28] truncate">Couldn&apos;t add — {adding.error}</span>}
                     </>}
                   </div>

@@ -61,7 +61,7 @@ export function parseCellExpression(raw: any): { operator: string; args: any[] }
   if (btw) return { operator: btw[1].toUpperCase().replace(/\s+/g, ' '), args: [(btw[2] ?? '').trim(), (btw[3] ?? '').trim()] };
 
   // operator with or without its value yet ("> " while the user is still typing the number)
-  const cmp = s.match(/^(>=|<=|!=|>|<|=|!IN|IN|C TXT|C IN|!C IN|EQ ARR)(?:\s+(.*))?$/i);
+  const cmp = s.match(/^(>=|<=|!=|>|<|=|!IN|IN|!C TXT|C TXT|!C IN|C IN|STARTS|EQ ARR)(?:\s+(.*))?$/i);
   if (cmp) return { operator: cmp[1].toUpperCase(), args: [(cmp[2] ?? '').trim()] };
 
   // Bare value — treat as equality

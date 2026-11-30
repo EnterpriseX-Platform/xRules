@@ -13,6 +13,9 @@ test('contains / does not contain on lists and text (116)', () => {
   assert.equal(matchCell('C IN M005', 'M001:M005'), true);
   assert.equal(matchCell('C TXT bank', 'Big Bank Ltd'), true);
   assert.equal(matchCell('!C TXT bank', 'Shop'), true);
+  assert.equal(matchCell('C TXT D001', 'D003:D001'), true);
+  assert.equal(matchCell('STARTS D0', 'D003'), true);
+  assert.equal(matchCell('STARTS D1', 'D003'), false);
   const def = { hitPolicy: 'FIRST_MATCH', inputs: [{ name: 'outcomes so far' }], outputs: [{ name: 'ok' }], rules: [{ inputs: ['!C IN Reject'], outputs: [1] }, { inputs: ['-'], outputs: [0] }] };
   assert.deepEqual(evaluateTable(def, { 'outcomes so far': ['Refer'] }), { ok: 1 });
   assert.deepEqual(evaluateTable(def, { 'outcomes so far': ['Reject'] }), { ok: 0 });

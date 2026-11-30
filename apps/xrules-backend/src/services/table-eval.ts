@@ -242,6 +242,8 @@ export function matchCell(cell: any, actual: any, scope?: any): boolean {
     const has = !want ? false : items ? items.some(x => String(x ?? '').trim().toLowerCase() === want) : String(actual ?? '').toLowerCase().includes(want);
     return neg ? !has : has;
   }
+  const sw = s.match(/^STARTS\s*(.*)$/i);
+  if (sw) { const want = sw[1].trim().replace(/^"(.*)"$|^'(.*)'$/, '$1$2').toLowerCase(); return !!want && String(actual ?? '').toLowerCase().startsWith(want); }
   // a list (such as the reasons so far): "is" / "is one of" hold when any item does, "is not" when none does
   if (Array.isArray(actual) && !/^!?NULL$|^NOT NULL$/.test(u)) {
     const neg = /^(!=|!IN)/i.test(s);
@@ -314,7 +316,11 @@ export const usesFormulas = (def: any) => (def?.rules || []).some((r: any) => (r
 export const usesLists = (def: any) => !!def?.perItem?.list || (def?.inputs || []).some((c: any) => /\[\]|^@|^(any|all):/.test(String(c?.name || ''))) || /GROUP:|@[A-Za-z_]| of [A-Za-z_]/.test(JSON.stringify(def?.rules || []));
 /** A result cell that is a word or formula rather than a plain value (or quoted text). */
 export const usesResultFormulas = (def: any) => (def?.rules || []).some((r: any) => (r?.outputs || []).some((c: any) => typeof c === 'string' && isNaN(num(c)) && !/^"[^"]*"$/.test(c.trim()) && (/[*/+×÷()−]|\s-\s|^if\b/i.test(c) || /\s|[._]/.test(c.trim()))));
-export const usesGroupsOrReasons = (def: any) => usesFormulas(def) || usesResultFormulas(def) || usesLists(def) || (def?.rules || []).some((r: any) => (Array.isArray(r?.or) && r.or.length) || r?.match === 'any' || (Array.isArray(r?.reasons) && r.reasons.length) || (Array.isArray(r?.more) && r.more.length)) || usesReasons(def);
+/** Comparisons only this evaluator knows (contains / starts with), and empty result cells (they set nothing here). */
+const usesOwnOps = (def: any) => (def?.rules || []).some((r: any) => (r?.inputs || []).some((c: any) => typeof c === 'string' && /^\s*(!?C IN|!?C TXT|STARTS)\b/i.test(c))
+  || ((def?.outputs || []).length > 0 && (def.outputs as any[]).some((_: any, i: number) => { const c = r?.outputs?.[i]; return c === null || c === undefined || (typeof c === 'string' && !c.trim()); }) && !(r?.inputs || []).some((c: any) => typeof c === 'string' && /^\s*else\s*$/i.test(c)))
+  || Object.values(r?.or || {}).some((g: any) => Object.values(g?.when || {}).some((c: any) => typeof c === 'string' && /^\s*(!?C IN|!?C TXT|STARTS)\b/i.test(c))));
+export const usesGroupsOrReasons = (def: any) => usesOwnOps(def) || usesFormulas(def) || usesResultFormulas(def) || usesLists(def) || (def?.rules || []).some((r: any) => (Array.isArray(r?.or) && r.or.length) || r?.match === 'any' || (Array.isArray(r?.reasons) && r.reasons.length) || (Array.isArray(r?.more) && r.more.length)) || usesReasons(def);
 export const usesReasons = (def: any) => (def?.rules || []).some((r: any) => (Array.isArray(r?.reasons) && r.reasons.length) || (Array.isArray(r?.clear) && r.clear.length) || (typeof r?.decision === 'string' && r.decision.trim()));
 
 /** Lines with "or" groups as plain rows for an engine that only knows AND rows (one row per alternative). */

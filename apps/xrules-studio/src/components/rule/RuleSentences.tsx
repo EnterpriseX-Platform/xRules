@@ -35,7 +35,11 @@ export const OP_TH: { value: string; label: string; args: 0 | 1 | 2 }[] = [
   { value: '!NULL', label: 'has a value', args: 0 },
   { value: 'C IN', label: 'contains', args: 1 },
   { value: '!C IN', label: 'does not contain', args: 1 },
+  { value: 'C TXT', label: 'contains', args: 1 },
+  { value: '!C TXT', label: 'does not contain', args: 1 },
+  { value: 'STARTS', label: 'starts with', args: 1 },
 ];
+const TEXT_OPS = ['C TXT', '!C TXT', 'STARTS'];
 /** Words that hold a list: compared with "contains / does not contain" (and "is empty"). */
 export const LIST_WORDS = ['reasons so far', 'outcomes so far'];
 const LIST_OPS = ['C IN', '!C IN', 'NULL', '!NULL'];
@@ -83,8 +87,8 @@ function TermPicker({ options, onPick, onCreate, placeholder = 'Choose data', on
           if (e.key === 'ArrowUp') { e.preventDefault(); setHi(h => Math.max(0, h - 1)); }
           if (e.key === 'Enter') { e.preventDefault(); if (hi >= 0 && shown[hi]) onPick(shown[hi].o.value); } }}
         onBlur={() => setTimeout(() => { if (!busy) onClose(); }, 150)} />
-      <span ref={list} role="listbox" className="absolute left-0 top-full z-20 mt-px w-[280px] max-h-[280px] overflow-auto bg-white shadow-[0_2px_6px_rgba(0,0,0,.3)] text-[14px] text-[#161616] leading-normal">
-        {shown.map(({ o }, k) => <button key={o.value} id={`tp-${k}`} role="option" aria-selected={k === hi} tabIndex={-1} type="button" className={`block w-full text-left px-3 h-9 hover:bg-[#e8e8e8] truncate ${k === hi ? 'bg-[#e0e0e0]' : ''}`} onMouseEnter={() => setHi(k)} onMouseDown={e => e.preventDefault()} onClick={() => onPick(o.value)}>{o.label}</button>)}
+      <span ref={list} role="listbox" className="absolute left-0 top-full z-50 mt-px w-[320px] max-h-[280px] overflow-auto bg-white shadow-[0_2px_6px_rgba(0,0,0,.3)] text-[14px] text-[#161616] leading-normal">
+        {shown.map(({ o }, k) => <button key={o.value} id={`tp-${k}`} role="option" aria-selected={k === hi} tabIndex={-1} type="button" className={`block w-full text-left px-3 min-h-9 py-2 leading-5 hover:bg-[#e8e8e8] whitespace-normal break-words ${k === hi ? 'bg-[#e0e0e0]' : ''}`} onMouseEnter={() => setHi(k)} onMouseDown={e => { e.preventDefault(); e.stopPropagation(); if (e.button === 0) onPick(o.value); }}>{o.label}</button>)}
         {onCreate && q.trim() && !exact && (
           <button type="button" tabIndex={-1} className="block w-full text-left px-3 h-9 text-[#0f62fe] hover:bg-[#e8e8e8] border-t border-[#e0e0e0] truncate" disabled={busy} onMouseDown={e => e.preventDefault()}
             onClick={async () => { setBusy(true); const p = await onCreate(q.trim()).catch(() => null); setBusy(false); if (p) onPick(p); }}>Add term &ldquo;{q.trim()}&rdquo;</button>
@@ -213,7 +217,8 @@ export function RuleSentences({ def, onChange, label, term, terms, onAddTerm, re
     const { nextInputs, nextRules, ci } = withColumn(path);
     // the new condition's comparison takes the focus next (always the same order: word → comparison → value)
     const again = to === 'and' && !isAny(nextRules[ri]?.inputs?.[ci]);
-    setFocusAt({ ri, key: again ? `x${(nextRules[ri]?.more || []).length}` : to === 'and' ? `m${ci}` : `g${to === 'or' ? (rules[ri]?.or || []).length : to}${path}`, part: 0 });
+    // the value takes the focus (the comparison starts as "is"); typing never lands in the comparison box
+    setFocusAt({ ri, key: again ? `x${(nextRules[ri]?.more || []).length}` : to === 'and' ? `m${ci}` : `g${to === 'or' ? (rules[ri]?.or || []).length : to}${path}`, part: 1 });
     const rows = nextRules.map((r, i) => {
       if (i !== ri) return r;
       // a word that already has a condition here is never overwritten: it becomes its own "or" condition
@@ -253,7 +258,8 @@ export function RuleSentences({ def, onChange, label, term, terms, onAddTerm, re
   const condEditor = (key: string, name: string, cell: any, set: (v: any) => void, ri = -1) => {
     const { operator, args } = parseCellExpression(cell);
     const isList = LIST_WORDS.includes(name);
-    const ops = OP_TH.filter(o => (isList ? LIST_OPS.includes(o.value) : !o.value.includes('C IN')));
+    const isText = ['text', 'string', 'enum'].includes(String(term(name)?.type || ''));
+    const ops = OP_TH.filter(o => (isList ? LIST_OPS.includes(o.value) : !o.value.includes('C IN') && (isText || !TEXT_OPS.includes(o.value))));
     const spec = OP_TH.find(o => o.value === operator) || ops[0];
     const t0 = term(name);
     // the reasons so far take reason codes, the outcomes so far take outcomes
@@ -392,7 +398,7 @@ export function RuleSentences({ def, onChange, label, term, terms, onAddTerm, re
                   return (
                     <span key={code} className="inline-flex items-center gap-x-1.5">
                       {(k > 0 || outputs.length > 0) && <span>,</span>}<span>add reason</span>
-                      <Chip><span className="font-mono text-[13px] mr-1.5">{code}</span>{rc?.text || ''}</Chip>
+                      <Chip className="!inline-block !h-auto min-h-8 py-1 leading-5 whitespace-normal break-words max-w-[520px]"><span className="font-mono text-[13px] mr-1.5">{code}</span>{rc?.text || ''}</Chip>
                       <button type="button" aria-label={`Remove reason ${code}`} className="h-6 w-6 text-[#8d8d8d] hover:text-[#da1e28] opacity-0 group-hover:opacity-100" onClick={() => setRow(ri, { reasons: rowReasons.filter(x => x !== code) })}>×</button>
                     </span>
                   );
