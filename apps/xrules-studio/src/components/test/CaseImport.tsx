@@ -9,8 +9,9 @@ import { DropZone, Modal } from '@/components/pipeline/ui';
 import { readTable } from '@/lib/termImport';
 import { useTerms } from '@/lib/terms';
 
-type Col = { head: string; role: 'input' | 'expected' | 'name' | 'skip'; path: string; create?: boolean };
-const RESULTS = [{ path: 'outcome', name: 'Final decision' }, { path: 'decisionResult', name: 'Decision result' }, { path: 'reason', name: 'Final reason' }, { path: 'reasons', name: 'All reasons' }, { path: 'reasonText', name: 'Reason text' }];
+type Conf = 'sure' | 'likely' | 'guess' | '';
+type Col = { head: string; role: 'input' | 'expected' | 'name' | 'skip'; path: string; create?: boolean; conf?: Conf };
+const RESULTS = [{ path: 'outcome', name: 'Outcome' }, { path: 'decisionResult', name: 'Outcome sent as' }, { path: 'reason', name: 'Top reason' }, { path: 'reasons', name: 'Reasons' }, { path: 'reasonText', name: 'Reason text' }];
 const NON = new RegExp('[^\\p{L}\\p{N}]+', 'gu');
 const norm = (s: string) => String(s ?? '').toLowerCase().replace(NON, '');
 
@@ -75,11 +76,16 @@ export function CaseImport({ projectId, topicId, outputs = [], onClose }: { proj
     if (!m.has(DATE_IN.path)) m.set(DATE_IN.path, DATE_IN.name);
     return m;
   }, [terms, outputs]);
-  const match = (h: string) => {
-    const n = norm(h.replace(/^(expected|exp)[\s_:.-]*/i, ''));
-    for (const [p, name] of Array.from(targets)) if (norm(p) === n || norm(name) === n || norm(p.split('.').pop() || '') === n) return p;
-    return '';
+  // a column matches data by its path or name (sure), by the last part of the path (likely) or by one containing the other (guess)
+  const matchOf = (h: string): { path: string; conf: Conf } => {
+    const n = norm(h.replace(/^(expected|exp)[\s_:.-]*/i, '')); if (!n) return { path: '', conf: '' };
+    const all = Array.from(targets);
+    for (const [p, name] of all) if (norm(p) === n || norm(name) === n) return { path: p, conf: 'sure' };
+    for (const [p] of all) if (norm(p.split('.').pop() || '') === n) return { path: p, conf: 'likely' };
+    if (n.length >= 4) { const hit = all.filter(([p, name]) => { const a = norm(p.split('.').pop() || ''); const b = norm(name); return (a.length >= 4 && (a.includes(n) || n.includes(a))) || (b.length >= 4 && (b.includes(n) || n.includes(b))); }); if (hit.length === 1) return { path: hit[0][0], conf: 'guess' }; }
+    return { path: '', conf: '' };
   };
+  const match = (h: string) => matchOf(h).path;
   // words the topic's cases already expect, and the words the topic hands its answer to, come in as Expected again
   const { data: had = [] } = useQuery({ queryKey: ['topic-tests', topicId], enabled: !!topicId, queryFn: () => api.get<any[]>(`/platform/tests/target/topic/${topicId}`) });
   const { data: topic } = useQuery({ queryKey: ['topic-outputs', topicId], enabled: !!topicId, queryFn: () => api.get<any>(`/platform/topics/${topicId}`) });
@@ -91,9 +97,11 @@ export function CaseImport({ projectId, topicId, outputs = [], onClose }: { proj
     setTable(t);
     setCols((t[0] || []).map((h: any) => {
       const head = String(h ?? '').trim(); const bare = norm(head.replace(/^(expected|exp)[\s_:.-]*/i, ''));
-      const path = match(head) || Array.from(outputSet).find(p => norm(p) === bare || norm(p.split('.').pop() || '') === bare) || '';
-      const role: Col['role'] = /^(name|case|case ?(id|name|no\.?)|test ?case|scenario( ?(id|name))?|id|no\.?)$/i.test(head.trim()) ? 'name' : /^(expected|exp)\b/i.test(head) || outputSet.has(path) ? 'expected' : path ? 'input' : 'skip';
-      return { head, role, path };
+      const m = matchOf(head); const out = Array.from(outputSet).find(p => norm(p) === bare || norm(p.split('.').pop() || '') === bare);
+      const path = m.path || out || ''; const conf: Conf = m.path ? m.conf : out ? 'sure' : '';
+      const isName = /^(name|case|case ?(id|name|no\.?)|test ?case|scenario( ?(id|name))?|id|no\.?)$/i.test(head.trim());
+      const role: Col['role'] = isName ? 'name' : /^(expected|exp)\b/i.test(head) || outputSet.has(path) ? 'expected' : path ? 'input' : 'skip';
+      return { head, role, path, conf: isName ? 'sure' : conf };
     }));
   };
   const read = async (x: File | string) => {
@@ -134,11 +142,14 @@ export function CaseImport({ projectId, topicId, outputs = [], onClose }: { proj
   const pasteIn = async () => { try { const t = await navigator.clipboard.readText(); if (t) setPaste(t); } catch { setErr('The browser did not allow reading the clipboard; use ⌘V / Ctrl+V in the box'); } };
   const set = (i: number, p: Partial<Col>) => setCols(cs => cs.map((c, k) => (k === i ? { ...c, ...p } : c)));
   const nExp = used.filter(c => c.role === 'expected').length;
+  // only the columns that did not match surely are asked about; "Change" opens every column
+  const [allCols, setAllCols] = useState(false);
+  const ask = cols.filter(c => c.role !== 'name' && (c.conf !== 'sure' || !c.path));
   const th = 'h-10 px-3 text-left text-[12px] font-semibold bg-[#e0e0e0] whitespace-nowrap';
   const td = 'px-3 h-11 border-b border-[#e0e0e0] align-middle';
 
   return (
-    <Modal title="Import test cases" wide="xl" onClose={close} onSubmit={table ? () => go.mutate() : () => read(paste)}
+    <Modal title="Import cases" wide="xl" onClose={close} onSubmit={table ? () => go.mutate() : () => read(paste)}
       submitLabel={go.isPending ? 'Importing…' : table ? `Add ${rows.length} case${rows.length === 1 ? '' : 's'}` : 'Read rows'}
       submitDisabled={go.isPending || (table ? !rows.length || !nExp : !paste.trim())} error={go.error ? String((go.error as any).message) : err}>
       {!table ? (
@@ -153,13 +164,15 @@ export function CaseImport({ projectId, topicId, outputs = [], onClose }: { proj
         </div>
       ) : (
         <div className="grid gap-3">
-          <div className="text-[14px] text-[#161616]">{rows.length} row{rows.length === 1 ? '' : 's'} · {used.filter(c => c.role === 'input').length} input{used.filter(c => c.role === 'input').length === 1 ? '' : 's'} · {nExp} expected result{nExp === 1 ? '' : 's'}</div>
+          <div className="text-[14px] text-[#161616]">{rows.length} case{rows.length === 1 ? '' : 's'} · {used.filter(c => c.role === 'input').length} data · {nExp} expected · {cols.filter(c => c.role === 'name').length} name · {cols.filter(c => c.role === 'skip').length} left out
+            {' · '}<button type="button" className="text-[#0f62fe] hover:underline" onClick={() => setAllCols(a => !a)}>{allCols ? 'Show only the ones to check' : 'Change'}</button></div>
+          {!allCols && <div className="text-[14px] text-[#525252]">{ask.length ? `${cols.length - ask.length} of ${cols.length} columns matched by name. Check these ${ask.length}:` : `All ${cols.length} columns matched by name.`}</div>}
           <div className="max-h-[52vh] overflow-auto border border-[#e0e0e0]">
             <table className="w-full text-[14px]">
               <thead className="sticky top-0"><tr><th className={th}>Column</th><th className={th}>Example</th><th className={th}>Is</th><th className={th}>Word</th></tr></thead>
-              <tbody>{cols.map((c, i) => (
+              <tbody>{cols.map((c, i) => (allCols || ask.includes(c)) && (
                 <tr key={i} className={c.role === 'skip' ? 'text-[#8d8d8d]' : ''}>
-                  <td className={td}>{c.head || `Column ${i + 1}`}</td>
+                  <td className={td}>{c.head || `Column ${i + 1}`}{c.conf && c.conf !== 'sure' && c.path ? <div className="text-[12px] text-[#525252]">{c.conf === 'likely' ? 'Likely match' : 'Best guess'}</div> : !c.path && c.role !== 'name' ? <div className="text-[12px] text-[#525252]">No match</div> : null}</td>
                   <td className={`${td} text-[#525252] truncate max-w-[180px]`}>{String(rows[0]?.[i] ?? '')}</td>
                   <td className={`${td} whitespace-nowrap`}><div role="radiogroup" aria-label={`${c.head} is`} className="inline-flex border border-[#8d8d8d]">{ROLES.map(o => (
                     <button key={o.value} type="button" role="radio" aria-checked={c.role === o.value} onClick={() => set(i, { role: o.value, ...((o.value === 'input' || o.value === 'expected') && !c.path ? { path: pathFor(c.head), create: true } : {}) })}

@@ -209,3 +209,22 @@ export async function saveRule(data: { projectId: string; name: string; sentence
   if (existing) return prisma.rule.update({ where: { id: existing.id }, data: { definition: definition as any, description: data.description, status: 'DRAFT' } });
   return prisma.rule.create({ data: { projectId: p.id, name: data.name, slug, type: 'SCRIPT', definition: definition as any, description: data.description, createdById: user.userId } as any });
 }
+
+/** A value typed in a rule that the word's list does not have yet: add it to the word's value set, else to its allowed values. */
+export async function addValue(data: { projectId: string; path: string; value: string }, user: AuthUser) {
+  const p = await assertProjectAccess(data.projectId, user, 'write');
+  const value = String(data.value ?? '').trim();
+  if (!value) throw new ValidationError('A value is needed');
+  if (value.length > 200) throw new ValidationError('A value is at most 200 characters');
+  const t = await prisma.vocabularyTerm.findFirst({ where: { projectId: p.id, path: String(data.path || ''), deletedAt: null } });
+  if (!t) throw new NotFoundError('Data');
+  if (t.valueSetId) {
+    const vs = await prisma.valueSet.findFirst({ where: { id: t.valueSetId, projectId: p.id, deletedAt: null } });
+    if (!vs) throw new NotFoundError('List of values');
+    const rows = ((vs.rows as any[]) || []);
+    if (!rows.some(r => String(r.code) === value)) await prisma.valueSet.update({ where: { id: vs.id }, data: { rows: [...rows, { code: value, label: value, extra: Object.fromEntries((vs.columns || []).map(c => [c, null])) }] as any, version: vs.version + 1 } });
+    return { added: value, list: vs.name, word: t.term };
+  }
+  if (!t.values.includes(value)) await prisma.vocabularyTerm.update({ where: { id: t.id }, data: { values: [...t.values, value] } });
+  return { added: value, list: t.term, word: t.term };
+}

@@ -189,6 +189,7 @@ r.post('/reasons/bulk', authMiddleware, h(async req => (await import('../platfor
 r.post('/reasons/:id/remove', authMiddleware, h(async req => (await import('../platform/reasons.js')).remove(req.params.id, req.user)));
 r.post('/topics/:id/stages', authMiddleware, h(async req => (await import('../platform/topics.js')).setStages(req.params.id, req.body, req.user)));
 r.post('/vocabulary/ensure', authMiddleware, h(async req => (await import('../platform/vocabulary.js')).ensureTerms(req.body, req.user)));
+r.post('/vocabulary/add-value', authMiddleware, h(async req => (await import('../platform/vocabulary.js')).addValue(req.body, req.user)));
 r.post('/vocabulary', authMiddleware, h(async req => (await import('../platform/vocabulary.js')).upsertTerm(req.body, req.user), 201));
 r.delete('/vocabulary/:id', authMiddleware, h(async req => { await (await import('../platform/vocabulary.js')).deleteTerm(req.params.id, req.user); return null; }));
 r.post('/vocabulary/check', authMiddleware, h(async req => (await import('../platform/vocabulary.js')).check(req.body.projectId, req.body.sentence, req.user)));

@@ -10,6 +10,7 @@ import { parseCellExpression, formatCellExpression } from './operators';
 import { tableChecks } from './tableChecks';
 import { showValue, valueLabel, type Term } from '@/lib/terms';
 import { FmtInput } from '@/components/ui/FmtInput';
+import { AddToList, isNewValue } from './AddToList';
 import { DropZone } from '@/components/pipeline/ui';
 import { tableSentences } from '@/components/review/sentences';
 import { readTable } from '@/lib/termImport';
@@ -284,12 +285,14 @@ export function RuleSentences({ def, onChange, label, term, terms, onAddTerm, re
             {vals.map((v, k) => <span key={v} className="inline-flex items-center"><Chip className={notKnown(v) ? '!text-[#da1e28] !border-[#da1e28]' : ''} title={notKnown(v) ? `${v} is not one of the values of ${label(name)}` : undefined}>{valueLabel(v)}</Chip><button type="button" aria-label={`Remove ${v}`} className="h-6 w-5 text-[#8d8d8d] hover:text-[#da1e28]" onClick={() => put(operator, [vals.filter((_, i) => i !== k).join(', ')])}>×</button></span>)}
             <ValueCombo clearOnPick className={`${plain} min-w-[90px]`} value="" placeholder={vals.length ? 'another' : 'value'} values={(t?.values || []).filter(x => !vals.includes(x))} ariaLabel={`${label(name)} value`}
               onChange={v => { const add = v.split(',').map(x => x.trim()).filter(Boolean); if (add.length) put(operator, [Array.from(new Set([...vals, ...add])).join(', ')]); }} />
+            {t0 && vals.filter(v => isNewValue(v, t0, terms)).map(v => <AddToList key={`add-${v}`} value={v} term={t0} />)}
           </>;
         })()
         : spec.args >= 1 && ((t?.type === 'enum' || t?.type === 'text' || t?.type === 'string' || t?.values?.length) && spec.args === 1
           ? <><ValueCombo className={`${plain} min-w-[90px] ${notKnown(args[0]) ? '!text-[#da1e28] !border-[#da1e28]' : ''}`} value={toWords(args[0] ?? '')} values={t?.values || []} ariaLabel={`${label(name)} value`} onChange={v => put(operator, [toPaths(v)])} />
               {/* said in the box's tip and to screen readers, so the line does not move */}
-              {notKnown(args[0]) && <span role="status" className="sr-only">not a value of {label(name)}</span>}</>
+              {notKnown(args[0]) && <span role="status" className="sr-only">not a value of {label(name)}</span>}
+              {t0 && isNewValue(args[0], t0, terms) && <AddToList value={String(args[0]).trim()} term={t0} />}</>
           : spec.args >= 1 && <FmtInput className={`${plain} text-right`} value={toWords(args[0] ?? '')} aria-label={`${label(name)} value`} onKeyDown={leaveOnEnter} onChange={v => put(operator, spec.args === 2 ? [toPaths(v), args[1] ?? ''] : [toPaths(v)])} />)}
         {spec.args === 2 && <><span>and</span><FmtInput className={`${plain} text-right`} value={args[1] ?? ''} aria-label={`${label(name)} to`} onKeyDown={leaveOnEnter} onChange={v => put(operator, [args[0] ?? '', v])} /></>}
         {spec.args >= 1 && t?.unit && <span className="text-[#525252]">{t.unit}</span>}
