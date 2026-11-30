@@ -46,9 +46,12 @@ async function loadRows(projectId: string, source: any): Promise<any[]> {
   throw new ValidationError('source.kind must be rows, file, dataset or sql');
 }
 
-export async function createBulkRun(data: { projectId: string; name?: string; targetType: 'decision_flow' | 'rule' | 'operation' | 'topic'; target: string; source: any; mapping?: any; concurrency?: number; compareToId?: string }, user: AuthUser) {
+export async function createBulkRun(data: { projectId: string; name?: string; targetType: 'decision_flow' | 'rule' | 'operation' | 'topic'; target: string; source: any; mapping?: any; concurrency?: number; compareToId?: string; writeBack?: any }, user: AuthUser) {
   const p = await assertProjectAccess(data.projectId, user, 'write');
   if (!['decision_flow', 'rule', 'operation', 'topic'].includes(data.targetType)) throw new ValidationError('targetType must be decision_flow, rule, operation or topic');
+  const { checkWriteBack } = await import('./integration.js');
+  const writeBack = checkWriteBack(data.writeBack);
+  if (writeBack) { const { assertWritable } = await import('../data/writers.js'); assertWritable(await resolveBySlug(p.id, writeBack.connection), writeBack.table); }
   let targetId = data.target; let targetVersion: number | undefined;
   if (data.targetType === 'topic') {
     // a whole product: every step in order, the final outcome and reason per row
@@ -65,7 +68,9 @@ export async function createBulkRun(data: { projectId: string; name?: string; ta
   const rows = await loadRows(p.id, data.source);
   if (!rows.length) throw new ValidationError('No rows to run');
   if (rows.length > MAX_ROWS) throw new ValidationError(`At most ${MAX_ROWS} rows per run`);
-  const { contentBase64: _drop, rows: _r, ...sourceMeta } = data.source || {};
+  const { contentBase64: _drop, rows: _r, ...rest } = data.source || {};
+  // write-back settings travel with the run (no extra columns): source.writeBack
+  const sourceMeta = writeBack ? { ...rest, writeBack } : rest;
   const run = await prisma.bulkRun.create({ data: {
     projectId: p.id, name: data.name, targetType: data.targetType, targetId, targetVersion, source: sourceMeta, mapping: data.mapping,
     total: rows.length, concurrency: Math.min(Math.max(data.concurrency || 8, 1), 32), createdBy: user.email || user.userId, compareToId: data.compareToId,
@@ -117,11 +122,30 @@ async function processRun(runId: string) {
     await Promise.all(Array.from({ length: run.concurrency }, async () => {
       for (;;) { const k = i++; if (k >= rows.length) return; results[k] = await runOne(run, rows[k].input); }
     }));
+    const wb = (run.source as any)?.writeBack;
+    if (wb) await writeBackChunk(run, wb, rows, results);
     await prisma.$transaction(rows.map((r, k) => prisma.bulkRunRow.update({ where: { id: r.id }, data: { output: results[k].output ?? undefined, status: results[k].status, error: results[k].error, ms: results[k].ms } })));
     await refreshCounts(runId);
   }
-  const summary = await summarize(runId);
+  const summary: any = await summarize(runId);
+  const cur = await prisma.bulkRun.findUnique({ where: { id: runId }, select: { summary: true } });
+  if ((cur?.summary as any)?.writeBack) summary.writeBack = (cur!.summary as any).writeBack;
   await prisma.bulkRun.update({ where: { id: runId }, data: { status: 'COMPLETED', finishedAt: new Date(), summary } });
+}
+
+/** Write the decisions of one chunk to the results table; counts are kept on the run summary. */
+async function writeBackChunk(run: any, wb: any, rows: any[], results: any[]) {
+  const { writeDecisions, newTraceId, liveVersion } = await import('./integration.js');
+  const version = await liveVersion(run.projectId);
+  const decidedAt = new Date().toISOString();
+  const ctxs = rows.map((r, k) => ({ input: r.input, output: results[k].output, trace: results[k].output?._why, traceId: newTraceId(), runId: run.id,
+    version, decidedAt, status: results[k].status, error: results[k].error })).filter(c => c.status !== 'ERROR');
+  let written = 0; let error: string | undefined;
+  try { written = await writeDecisions(run.projectId, wb, ctxs); } catch (e: any) { error = e?.message || String(e); }
+  const cur = await prisma.bulkRun.findUnique({ where: { id: run.id }, select: { summary: true } });
+  const prev = (cur?.summary as any)?.writeBack || { written: 0, failed: 0 };
+  const next = { table: wb.table, connection: wb.connection, written: prev.written + written, failed: prev.failed + (error ? ctxs.length : 0), lastError: error || prev.lastError };
+  await prisma.bulkRun.update({ where: { id: run.id }, data: { summary: { ...((cur?.summary as any) || {}), writeBack: next } } });
 }
 
 async function refreshCounts(runId: string) {

@@ -1,0 +1,121 @@
+# Demo database on QA for the database-integration demo (read inputs, write decisions, publish rule bundles).
+# Synthetic rows only. Two accounts: xr_reader (SELECT on the input tables) and xr_writer (INSERT/UPDATE on the
+# results and bundle tables). Their passwords live in Secret xrules-demo-db, created by the Jenkins job; the API
+# reads them as XRULES_CONN_DEMO_READER_PASSWORD / XRULES_CONN_DEMO_WRITER_PASSWORD (connection config "passwordEnv").
+# Not exposed outside the namespace. Applied by deploy/qa/Jenkinsfile on every run (idempotent).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: xrules-demo-db-pvc, namespace: xrules, labels: { app: xrules-demo-db } }
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: nfs-openedx
+  resources: { requests: { storage: 2Gi } }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: xrules-demo-db-init, namespace: xrules }
+data:
+  init.sh: |
+    #!/bin/sh
+    set -e
+    psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+      -v rpw="$XRULES_CONN_DEMO_READER_PASSWORD" -v wpw="$XRULES_CONN_DEMO_WRITER_PASSWORD" -f /docker-entrypoint-initdb.d/seed.sql.in
+  seed.sql.in: |
+    CREATE ROLE xr_reader LOGIN PASSWORD :'rpw';
+    CREATE ROLE xr_writer LOGIN PASSWORD :'wpw';
+    REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+    CREATE SCHEMA demo;
+    GRANT USAGE ON SCHEMA demo TO xr_reader, xr_writer;
+
+    -- applications waiting for a decision (one row per application)
+    CREATE TABLE demo.applicants (
+      application_id text PRIMARY KEY, received_at timestamptz NOT NULL DEFAULT now(), batch_date date NOT NULL DEFAULT current_date,
+      product_type text, card_type text, channel text, age_in_year int, nationality text, gender text,
+      current_zip int, office_zip int, applicant_type text, job_type text, business_type text, position int,
+      current_job_months int, basic_salary numeric(14,2), fixed_income numeric(14,2), verified_gross_income numeric(14,2),
+      verified_other_income numeric(14,2), external_debt numeric(14,2), sso_result text, payslip_result text,
+      phone_result text, employment_result text, bank_statement_result text,
+      current_address_match text, office_address_match text, bankruptcy_flag text
+    );
+    -- credit bureau report per application
+    CREATE TABLE demo.bureau (
+      application_id text PRIMARY KEY REFERENCES demo.applicants, bureau_score int, bureau_band text, bureau_gbi text,
+      bureau_debts numeric(14,2), enquiries_3m int, loan_issuers int, hit_type text
+    );
+    -- written by xRules: one row per application (re-running replaces it)
+    CREATE TABLE demo.decision_results (
+      application_id text PRIMARY KEY, trace_id text NOT NULL, outcome text, decision text, credit_line numeric(14,2),
+      reasons jsonb, rules_version text, run_id text, decided_at timestamptz, trace jsonb
+    );
+    -- written by xRules: released rule bundles the core system pulls (latest per project = max published_at)
+    CREATE TABLE demo.rule_bundles (
+      bundle_id text PRIMARY KEY, project text NOT NULL, version text NOT NULL, release_id text, parts text,
+      checksum text NOT NULL, object_counts jsonb, published_by text, published_at timestamptz NOT NULL, bundle jsonb NOT NULL
+    );
+    CREATE VIEW demo.latest_rule_bundle AS
+      SELECT DISTINCT ON (project) project, version, checksum, published_at, bundle FROM demo.rule_bundles ORDER BY project, published_at DESC;
+
+    GRANT SELECT ON demo.applicants, demo.bureau TO xr_reader;
+    GRANT SELECT, INSERT, UPDATE ON demo.decision_results, demo.rule_bundles TO xr_writer;
+
+    -- 2,000 synthetic applications (fixed seed, so every install has the same rows)
+    SELECT setseed(0.42);
+    INSERT INTO demo.applicants
+    SELECT 'APP' || lpad(g::text, 6, '0'), now(), current_date,
+      (ARRAY['1: CreditCard','3: 3in1','3: 3in1'])[1 + floor(random()*3)::int],
+      NULL, (ARRAY['Self-Service','Scan','Tablet'])[1 + floor(random()*3)::int],
+      20 + floor(random()*40)::int, CASE WHEN random() < 0.95 THEN 'Thai' ELSE 'Japanese' END,
+      CASE WHEN random() < 0.5 THEN 'Male' ELSE 'Female' END,
+      (ARRAY[10100,10120,10160,10260,11000])[1 + floor(random()*5)::int], (ARRAY[10110,10330,10500,11000,13000])[1 + floor(random()*5)::int],
+      t.applicant_type, CASE t.applicant_type WHEN 'Employee' THEN 'SA' ELSE 'SE' END,
+      (ARRAY['O002','C003','I004'])[1 + floor(random()*3)::int], (ARRAY[1,1,4,5])[1 + floor(random()*4)::int],
+      1 + floor(random()*60)::int, s.salary, (ARRAY[0,1000,2000,5000])[1 + floor(random()*4)::int],
+      s.salary, (ARRAY[0,2000,3000])[1 + floor(random()*3)::int], (ARRAY[0,1500,2000,3000,5000])[1 + floor(random()*5)::int],
+      'Pass', 'Pass', CASE WHEN random() < 0.97 THEN 'Pass' ELSE 'Fail' END, 'Pass', 'Pass',
+      CASE WHEN random() < 0.6 THEN 'Match' ELSE 'Not Match' END, CASE WHEN random() < 0.6 THEN 'Match' ELSE 'Not Match' END,
+      CASE WHEN random() < 0.03 THEN 'Y' ELSE 'N' END
+    FROM generate_series(1, 2000) g
+    CROSS JOIN LATERAL (SELECT CASE WHEN random() + 0 * g < 0.8 THEN 'Employee' ELSE 'Self-employed' END AS applicant_type) t
+    CROSS JOIN LATERAL (SELECT (12000 + floor(random()*28 + 0 * g)::int * 2500)::numeric AS salary) s;
+    UPDATE demo.applicants SET card_type = CASE product_type WHEN '3: 3in1' THEN '3in1: 3in1' ELSE 'CP: Credit Card-Master Platinum' END;
+    INSERT INTO demo.bureau
+    SELECT application_id, sc.score,
+      CASE WHEN sc.score >= 900 THEN 'A' WHEN sc.score >= 800 THEN 'B' WHEN sc.score >= 700 THEN 'C' WHEN sc.score >= 600 THEN 'D' ELSE 'G' END,
+      (ARRAY['G','G','I','B'])[1 + floor(random()*4)::int], (ARRAY[0,2000,5000,20000])[1 + floor(random()*4)::int],
+      floor(random()*9)::int, floor(random()*3)::int, 'HITTHICK--'
+    FROM demo.applicants CROSS JOIN LATERAL (SELECT 450 + floor(random()*500 + 0 * length(application_id))::int AS score) sc;
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: xrules-demo-db, namespace: xrules, labels: { app: xrules-demo-db } }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: xrules-demo-db } }
+  template:
+    metadata: { labels: { app: xrules-demo-db } }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports: [{ containerPort: 5432 }]
+          env:
+            - { name: POSTGRES_DB, value: decision_demo }
+            - { name: POSTGRES_USER, value: demo_admin }
+            - { name: POSTGRES_PASSWORD, valueFrom: { secretKeyRef: { name: xrules-demo-db, key: DEMO_ADMIN_PASSWORD } } }
+            - { name: XRULES_CONN_DEMO_READER_PASSWORD, valueFrom: { secretKeyRef: { name: xrules-demo-db, key: XRULES_CONN_DEMO_READER_PASSWORD } } }
+            - { name: XRULES_CONN_DEMO_WRITER_PASSWORD, valueFrom: { secretKeyRef: { name: xrules-demo-db, key: XRULES_CONN_DEMO_WRITER_PASSWORD } } }
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+          readinessProbe: { exec: { command: ["pg_isready", "-U", "demo_admin", "-d", "decision_demo"] }, periodSeconds: 10 }
+          resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { cpu: 500m, memory: 512Mi } }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+            - { name: init, mountPath: /docker-entrypoint-initdb.d }
+      volumes:
+        - { name: data, persistentVolumeClaim: { claimName: xrules-demo-db-pvc } }
+        - { name: init, configMap: { name: xrules-demo-db-init, defaultMode: 0555 } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: xrules-demo-db-svc, namespace: xrules }
+spec: { selector: { app: xrules-demo-db }, ports: [{ port: 5432, targetPort: 5432 }] }

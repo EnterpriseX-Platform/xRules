@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, downloadFile, releasesApi } from '@/lib/api';
-import { PageHead, Panel, Btn, DropZone, fileToBase64, fmtTime } from '@/components/pipeline/ui';
+import { PageHead, Panel, Btn, DropZone, Input, fileToBase64, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { usePerms, useEnvironment } from '@/lib/perms';
 
@@ -31,6 +31,12 @@ export default function BundlesPage() {
 
   const { data: live } = useQuery({ queryKey: ['live-params', projectId], queryFn: () => api.get<any>(`/platform/live-params?project_id=${projectId}`) });
   const { data: releases = [] } = useQuery({ queryKey: ['releases', projectId], queryFn: () => releasesApi.list(projectId) });
+
+  const { data: conns = [] } = useQuery({ queryKey: ['connections', projectId], queryFn: () => api.get<any[]>(`/connections?project_id=${projectId}`) });
+  const [pubConn, setPubConn] = useState('');
+  const [pubTable, setPubTable] = useState('');
+  const publish = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/platform/ops/publish', {
+    projectId, connection: pubConn, table: pubTable, releaseId: scope === 'release' ? release : undefined, product: scope === 'product' ? product : undefined, parts: parts || undefined }) });
 
   const exportNow = () => {
     setErr(null);
@@ -73,6 +79,18 @@ export default function BundlesPage() {
         </div>
         <Btn onClick={exportNow} disabled={(scope === 'product' && !product) || (scope === 'release' && !release)}>Export</Btn>
       </Panel>
+
+      {(perms.admin || perms.integrate) && (
+        <Panel title="Publish to a database" className="mb-4">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 mb-4">
+            <div><div className="text-[12px] text-[#525252] mb-1.5">Connection</div><Dropdown value={pubConn} onChange={setPubConn} options={(conns as any[]).map((c: any) => ({ value: c.slug, label: c.name, hint: c.type }))} /></div>
+            <Input id="pub-table" label="Table" mono value={pubTable} onChange={setPubTable} placeholder="demo.rule_bundles" />
+          </div>
+          {publish.error && <div className="mb-3 text-[14px] text-[#da1e28]">{String((publish.error as any).message)}</div>}
+          {publish.data && <div className="mb-3 text-[14px]">Published version <span className="font-semibold">{publish.data.version}</span> to {publish.data.table} · checksum <span className="font-mono text-[13px]">{String(publish.data.checksum).slice(0, 16)}</span> · {Object.entries(publish.data.objectCounts || {}).map(([k, n]) => `${n} ${(KIND_LABEL[k] || k).toLowerCase()}`).join(', ')}</div>}
+          <Btn onClick={() => publish.mutate()} disabled={!pubConn || !pubTable || publish.isPending || (scope === 'product' && !product) || (scope === 'release' && !release)}>{publish.isPending ? 'Publishing' : 'Publish'}</Btn>
+        </Panel>
+      )}
 
       {canImport && (
         <Panel title="Import">

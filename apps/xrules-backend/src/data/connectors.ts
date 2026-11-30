@@ -17,6 +17,8 @@ export interface ResolvedConfig {
   type: ConnType;
   cfg: Record<string, any>;
   allowedObjects: string[];
+  /** tables this connection may write to (decision results, published rule bundles); empty = read-only */
+  writeTargets: string[];
 }
 
 export const currentEnv = () => (process.env.XRULES_ENV || 'UAT').toUpperCase();
@@ -29,7 +31,16 @@ export function resolveConfig(type: string, raw: any, env = currentEnv()): Resol
     cfg = raw.envs[env] ?? raw.envs[env.toLowerCase()];
     if (!cfg) throw new Error(`Connection has no settings for environment ${env}`);
   }
-  return { env, type: t, cfg: cfg || {}, allowedObjects };
+  const writeTargets: string[] = (raw?.writeTargets || []).map((s: string) => String(s).trim().toUpperCase()).filter(Boolean);
+  cfg = { ...(cfg || {}) };
+  // a password can be held in the API's environment instead of the stored config (only XRULES_CONN_* names)
+  if (cfg.passwordEnv) {
+    const n = String(cfg.passwordEnv);
+    if (!/^XRULES_CONN_[A-Z0-9_]+$/.test(n)) throw new Error('passwordEnv must name an XRULES_CONN_* variable');
+    if (process.env[n] === undefined) throw new Error(`Environment variable ${n} is not set on this server`);
+    cfg.password = process.env[n];
+  }
+  return { env, type: t, cfg, allowedObjects, writeTargets };
 }
 
 // ---------------------------------------------------------------- SQL guard
@@ -150,7 +161,8 @@ export async function test(rc: ResolvedConfig): Promise<TestResult> {
         if (su.rows[0]?.rolsuper) problems.push('account is a superuser');
         const w = await c.query(`SELECT table_schema || '.' || table_name AS obj, privilege_type FROM information_schema.role_table_grants
           WHERE grantee = current_user AND privilege_type IN ('INSERT','UPDATE','DELETE','TRUNCATE') LIMIT 20`);
-        for (const r of w.rows) problems.push(`${r.privilege_type} on ${r.obj}`);
+        const isTarget = (o: string) => rc.writeTargets.some(t => t === String(o).toUpperCase());
+        for (const r of w.rows) if (!isTarget(r.obj)) problems.push(`${r.privilege_type} on ${r.obj}`);
         const cs = await c.query(`SELECT nspname FROM pg_namespace WHERE has_schema_privilege(current_user, nspname, 'CREATE') AND nspname NOT LIKE 'pg_%' AND nspname <> 'information_schema'`);
         for (const r of cs.rows) problems.push(`CREATE on schema ${r.nspname}`);
         return { ok: true, env: rc.env, ms: Date.now() - t0, readOnly: { verified: problems.length === 0, problems } };

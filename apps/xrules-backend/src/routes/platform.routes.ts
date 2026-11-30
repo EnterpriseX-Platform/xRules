@@ -46,6 +46,7 @@ r.post('/ops/import', authMiddleware, h(async req => { const o = await OPS(); re
 r.post('/ops/validate', authMiddleware, h(async req => { const o = await OPS(); return o.validate(req.body.projectId, await o.readBundle(req.body), req.user); }));
 r.post('/ops/test', authMiddleware, async (req: any, res: any, next: any) => { try { const out = await (await OPS()).runSuites(String(req.body.projectId), req.user, req.body.failOn === 'regressions' ? 'regressions' : 'any'); res.status(out.ok ? 200 : 422).json({ success: out.ok, data: out }); } catch (e) { next(e); } });
 r.post('/ops/promote', authMiddleware, h(async req => (await OPS()).promote(req.body, req.user)));
+r.post('/ops/publish', authMiddleware, h(async req => (await import('../platform/integration.js')).publishToDb(req.body, req.user), 201));
 r.get('/ops/compare', authMiddleware, h(async req => (await OPS()).compareReleases(String(req.query.from), String(req.query.to), req.user)));
 r.post('/ops/rollback', authMiddleware, h(async req => (await OPS()).requestRollback(String(req.body.releaseId), req.body.note, req.user), 201));
 r.get('/live-params', authMiddleware, h(async req => (await OPS()).liveParams(String(req.query.project_id), req.user)));
@@ -95,6 +96,7 @@ r.post('/tests/remove', authMiddleware, h(async req => (await import('../platfor
 r.post('/tests/restore', authMiddleware, h(async req => (await import('../platform/topic-run.js')).stampCases(req.body?.ids, req.user, false)));
 r.post('/tests/import', authMiddleware, h(async req => (await import('../platform/topic-run.js')).importCases(req.body, req.user), 201));
 r.post('/topics/:id/api', authMiddleware, h(async req => (await import('../platform/topic-api.js')).exposeTopic(req.params.id, req.body || {}, req.user)));
+r.post('/topics/:id/decide', authMiddleware, h(async req => (await import('../platform/integration.js')).decide(req.params.id, req.body || {}, req.user)));
 r.post('/topics/:id/simulate', authMiddleware, h(async req => (await import('../platform/topics.js')).simulate(req.params.id, req.body, req.user)));
 r.get('/reviews', authMiddleware, h(req => gov.list(String(req.query.project_id), req.user, req.query.status as string | undefined)));
 r.post('/reviews', authMiddleware, h(req => gov.submit(req.body, req.user), 201));
