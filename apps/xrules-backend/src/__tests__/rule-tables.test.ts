@@ -3,10 +3,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { evalTable, rangeProblems, tableProblems, condText } from '../services/rule-tables.js';
 import { getter } from '../services/expr.js';
 
-const fx = JSON.parse(readFileSync(new URL('../../../xrules-engine/tests/fixtures/rule_tables.json', import.meta.url), 'utf8'));
+const fx = JSON.parse(readFileSync(resolve(process.cwd(), '../xrules-engine/tests/fixtures/rule_tables.json'), 'utf8'));
 
 test('shared fixture: every case works out as the Rust engine does', () => {
   for (const c of fx.cases) {

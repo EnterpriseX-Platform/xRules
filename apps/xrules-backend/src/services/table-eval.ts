@@ -378,8 +378,8 @@ export const usesResultFormulas = (def: any) => (def?.rules || []).some((r: any)
 /** Comparisons only this evaluator knows (contains / starts with), and empty result cells (they set nothing here). */
 const usesOwnOps = (def: any) => (def?.rules || []).some((r: any) => (r?.inputs || []).some((c: any) => typeof c === 'string' && /^\s*(!?C IN|!?C TXT|STARTS|WITHIN|SINCE|WHERE)\b/i.test(c))
   || ((def?.outputs || []).length > 0 && (def.outputs as any[]).some((_: any, i: number) => { const c = r?.outputs?.[i]; return c === null || c === undefined || (typeof c === 'string' && !c.trim()); }) && !(r?.inputs || []).some((c: any) => typeof c === 'string' && /^\s*else\s*$/i.test(c)))
-  || Object.values(r?.or || {}).some((g: any) => Object.values(g?.when || {}).some((c: any) => typeof c === 'string' && /^\s*(!?C IN|!?C TXT|STARTS|WITHIN|SINCE|WHERE)\b/i.test(c)) || Object.keys(g?.when || {}).some(k => /^(any|all|count):/.test(k))))
-  || (Array.isArray(r?.more) && r.more.some((m: any) => /^(any|all|count):/.test(String(m?.name || '')) || /^\s*(WITHIN|SINCE|WHERE)\b/i.test(String(m?.cell || ''))));
+  || Object.values(r?.or || {}).some((g: any) => Object.values(g?.when || {}).some((c: any) => typeof c === 'string' && /^\s*(!?C IN|!?C TXT|STARTS|WITHIN|SINCE|WHERE)\b/i.test(c)) || Object.keys(g?.when || {}).some(k => /^(any|all|count):/.test(k)))
+  || (Array.isArray(r?.more) && r.more.some((m: any) => /^(any|all|count):/.test(String(m?.name || '')) || /^\s*(WITHIN|SINCE|WHERE)\b/i.test(String(m?.cell || '')))));
 export const usesGroupsOrReasons = (def: any) => usesOwnOps(def) || usesFormulas(def) || usesResultFormulas(def) || usesLists(def) || (def?.rules || []).some((r: any) => (Array.isArray(r?.or) && r.or.length) || r?.match === 'any' || (Array.isArray(r?.reasons) && r.reasons.length) || (Array.isArray(r?.more) && r.more.length)) || usesReasons(def);
 export const usesReasons = (def: any) => (def?.rules || []).some((r: any) => (Array.isArray(r?.reasons) && r.reasons.length) || (Array.isArray(r?.clear) && r.clear.length) || (typeof r?.decision === 'string' && r.decision.trim()));
 
