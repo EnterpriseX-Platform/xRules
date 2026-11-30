@@ -16,8 +16,9 @@ const show = (v: any) => (v === null || v === undefined || v === '' ? '—' : Ar
  *  is followed until it has finished, then the results are shown (no reload). */
 export function useTopicRun(projectId: string, topicId: string) {
   const qc = useQueryClient();
-  const run = useMutation({ mutationKey: ['topic-run', topicId], meta: { failLabel: "Couldn't run" }, mutationFn: async () => {
-      let st = await api.post<any>(`/platform/topics/${topicId}/tests/run`);
+  const run = useMutation({ mutationKey: ['topic-run', topicId], meta: { failLabel: "Couldn't run" }, mutationFn: async (follow?: boolean) => {
+      // follow: a run already going on the server (the page was opened or reloaded mid-run) is waited for, not started again
+      let st = follow ? await api.get<any>(`/platform/topics/${topicId}/tests/run`) : await api.post<any>(`/platform/topics/${topicId}/tests/run`);
       const until = Date.now() + 10 * 60_000;
       while (st?.running && Date.now() < until) {
         await new Promise(r => setTimeout(r, 1000));
@@ -27,7 +28,7 @@ export function useTopicRun(projectId: string, topicId: string) {
     },
     onSettled: () => { qc.invalidateQueries({ queryKey: ['topic-tests', topicId] }); qc.invalidateQueries({ queryKey: ['topics', projectId] }); qc.invalidateQueries({ queryKey: ['topic', topicId] }); } });
   const running = useIsMutating({ mutationKey: ['topic-run', topicId] }) > 0;
-  return { run: () => { if (!running) run.mutate(); }, running };
+  return { run: () => { if (!running) run.mutate(false); }, follow: () => { if (!running) run.mutate(true); }, running };
 }
 
 /** The topic's tests as one line ("Tests 24 of 47 pass · Run"); the results open in a drawer on the right that can stay
@@ -37,8 +38,9 @@ export function TopicTestsLine({ projectId, topicId, runKey, staleSince, canWrit
   focus?: { id: string; name: string; fields: string[] };
 }) {
   const { data: cases = [] } = useQuery({ queryKey: ['topic-tests', topicId], queryFn: () => api.get<any[]>(`/platform/tests/target/topic/${topicId}`) });
-  const { run, running } = useTopicRun(projectId, topicId);
+  const { run, running, follow } = useTopicRun(projectId, topicId);
   const [open, setOpen] = useState(false);
+  useEffect(() => { follow(); }, [topicId]); // eslint-disable-line react-hooks/exhaustive-deps
   const [onlyBox, setOnlyBox] = useState(false);
   const first = useRef(true);
   useEffect(() => { if (first.current) { first.current = false; return; } if (!(cases as any[]).length) return; const t = setTimeout(run, 900); return () => clearTimeout(t); }, [runKey]); // eslint-disable-line react-hooks/exhaustive-deps
