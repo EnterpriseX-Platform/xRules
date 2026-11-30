@@ -120,8 +120,8 @@ function TopicSettingsForm({ parts, projectId, topic, canWrite, products, onProd
   const nr = settings.noReason || {}; const o = settings.outputs || {};
   const box = 'h-10 w-full bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 text-[14px] text-[#161616] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2';
   const commit = () => { if (d === null) return; if (d.trim() !== (settings.decisionDate || '')) onSave({ decisionDate: d.trim() }); setD(null); };
-  const words = terms.map(t => t.term);
-  const pathOf = (v: string) => { const x = v.trim(); if (!x) return ''; return terms.find(t => t.term === x || t.path === x)?.path || x; };
+  const words = terms.map(t => label(t.path));
+  const pathOf = (v: string) => { const x = v.trim(); if (!x) return ''; return terms.find(t => label(t.path) === x || t.term === x || t.path === x)?.path || x; };
   const field = (id: string, title: string, children: React.ReactNode) => (
     <div className="space-y-1"><label htmlFor={id} className="block text-[12px] text-[#525252]">{title}</label>{children}</div>
   );

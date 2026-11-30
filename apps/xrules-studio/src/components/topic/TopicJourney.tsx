@@ -84,7 +84,7 @@ const PAGE = 25;
 /** 1 · The data the decision reads, and asking IT for data that is missing. */
 export function DataStep({ projectId, topic, canWrite }: { projectId: string; topic: any; canWrite: boolean }) {
   const { data: links } = useTopicLinks(topic);
-  const { terms } = useTerms(projectId);
+  const { terms, label } = useTerms(projectId);
   const words = useMemo(() => topicWords(topic, links), [topic, links]);
   const [q, setQ] = useState(''); const [page, setPage] = useState(0);
   const shown = words.filter(w => !q.trim() || w.name.toLowerCase().includes(q.trim().toLowerCase()));
@@ -99,7 +99,7 @@ export function DataStep({ projectId, topic, canWrite }: { projectId: string; to
           <thead><tr className="bg-[#e0e0e0]"><th className="text-left font-semibold px-4 h-10">Data</th><th className="text-left font-semibold px-4 h-10 w-[140px]">Type</th><th className="text-left font-semibold px-4 h-10">Read by</th></tr></thead>
           <tbody>{shown.slice(page * PAGE, page * PAGE + PAGE).map(w => { const t = term(w.name); return (
             <tr key={w.id} className="border-b border-[#e0e0e0]">
-              <td className="px-4 py-2">{w.name}{w.requested && <span className="text-[13px] text-[#6f6f6f]"> · asked from IT</span>}</td>
+              <td className="px-4 py-2" title={t?.path}>{t ? label(t.path) : label(w.name)}{w.requested && <span className="text-[13px] text-[#6f6f6f]"> · asked from IT</span>}</td>
               <td className="px-4 py-2 text-[#525252]">{w.dataset ? 'Data set' : t?.type === 'number' ? 'Number' : t?.values?.length ? 'List of values' : t?.type ? t.type[0].toUpperCase() + t.type.slice(1) : '—'}</td>
               <td className="px-4 py-2 text-[#525252]">{w.by.join(', ')}</td>
             </tr>); })}</tbody>

@@ -64,14 +64,20 @@ export function useTerms(projectId?: string, ensure?: { path: string; type?: str
     const terms: Term[] = [...own.map(t => (t.groups?.length ? { ...t, values: [...t.values, ...t.groups.map(g => `GROUP:${g}`)] } : t)), ...derive(own)];
     const byPath = new Map(terms.map(t => [t.path, t]));
     const label = (path: string) => {
-      if (byPath.has(path)) return byPath.get(path)!.term;
+      if (byPath.has(path)) return wordName(byPath.get(path)!.term);
       // a.b.c → label of the last known prefix + rest (flow outputs like loan.limit)
       const parts = path.split('.');
-      for (let i = parts.length - 1; i > 0; i--) { const tail = parts.slice(i).join('.'); if (byPath.has(tail)) return byPath.get(tail)!.term; }
+      for (let i = parts.length - 1; i > 0; i--) { const tail = parts.slice(i).join('.'); if (byPath.has(tail)) return wordName(byPath.get(tail)!.term); }
       return plainName(path);
     };
     return { terms, byPath, label, term: (path: string) => byPath.get(path) || byPath.get(path.split('.').pop() || '') };
   }, [raw]);
+}
+
+/** A word's name as shown: a name left as a system name (MCPDecisionResult, loan_amount) reads as words. */
+export function wordName(term: string): string {
+  const t = String(term || '');
+  return !/\s/.test(t) && /[a-z][A-Z]|_|^[A-Z]{2,}[a-z]/.test(t) ? nameToWords(t) : t;
 }
 
 /** A name read as words: FinalCreditLine → final credit line, MCPDecisionResult → MCP decision result, loan_amount → loan amount. */

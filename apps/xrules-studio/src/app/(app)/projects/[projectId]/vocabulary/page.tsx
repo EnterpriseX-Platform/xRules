@@ -6,6 +6,7 @@ const TYPE_NAME: Record<string, string> = { text: 'Text', number: 'Number', mone
 import { useEffect, useState } from 'react';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import { ImportTerms } from '@/components/vocab/ImportTerms';
+import { wordName } from '@/lib/terms';
 import { ReasonCodes } from '@/components/vocab/ReasonCodes';
 import { ValueSets } from '@/components/vocab/ValueSets';
 import { AggregateWord } from '@/components/vocab/AggregateWord';
@@ -149,7 +150,7 @@ function Terms({ projectId }: { projectId: string }) {
           const requested = String(t.description || '').startsWith('Requested');
           return (
             <tr key={t.id} className={del.isRemoved(t) ? 'text-[#8d8d8d] [&>td:not(:last-child)]:line-through' : 'cursor-pointer hover:bg-[#f4f4f4]'} onClick={() => !del.isBusy(t) && edit(t)}>
-              <Td><div style={{ paddingLeft: depth(t.path) * 20 }} className={depth(t.path) ? 'border-l border-[#c6c6c6] ml-1' : ''}><span className={`text-[#161616] ${depth(t.path) ? 'pl-2' : ''}`}>{t.term}</span>{t.valueSet ? <div className={`text-[12px] text-[#525252] whitespace-normal ${depth(t.path) ? 'pl-2' : ''}`}>Values from {t.valueSet.name}</div> : t.values?.length > 0 && <div className={`text-[12px] text-[#525252] whitespace-normal ${depth(t.path) ? 'pl-2' : ''}`}>{t.values.slice(0, 6).join(', ')}{t.values.length > 6 ? ` and ${t.values.length - 6} more` : ''}</div>}</div></Td>
+              <Td><div style={{ paddingLeft: depth(t.path) * 20 }} className={depth(t.path) ? 'border-l border-[#c6c6c6] ml-1' : ''}><span title={dev ? undefined : t.path} className={`text-[#161616] ${depth(t.path) ? 'pl-2' : ''}`}>{wordName(t.term)}</span>{t.valueSet ? <div className={`text-[12px] text-[#525252] whitespace-normal ${depth(t.path) ? 'pl-2' : ''}`}>Values from {t.valueSet.name}</div> : t.values?.length > 0 && <div className={`text-[12px] text-[#525252] whitespace-normal ${depth(t.path) ? 'pl-2' : ''}`}>{t.values.slice(0, 6).join(', ')}{t.values.length > 6 ? ` and ${t.values.length - 6} more` : ''}</div>}</div></Td>
               {dev && <Td mono>{t.path}</Td>}
               <Td>{t.aggregate ? 'Total over a list' : String(t.path).endsWith('[]') ? 'List' : TYPE_NAME[t.type] || t.type}{t.unit ? ` · ${t.unit}` : ''}</Td>
               <Td className="!whitespace-normal">{requested ? <span className="text-[#8a3800]">Asked from IT</span> : <span className="text-[#525252]">{t.description || ''}</span>}</Td>
