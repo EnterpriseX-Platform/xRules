@@ -1,5 +1,7 @@
 'use client';
 import { TopicTestsLine } from './TopicTests';
+import { EditableName } from '@/components/ui/EditableName';
+import { useQueryClient } from '@tanstack/react-query';
 // A topic opens on its map: what comes in (words) → what is decided here (numbered boxes) → what goes out.
 // Clicking a box opens it beside the shrunken map: what it does in words, Uses / Used by / Checked by, and actions.
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -208,7 +210,7 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
 
 type StageOps = { canWrite: boolean; stages: { id: string; name: string; items: string[] }[]; place: (stageId: string, id: string) => void; takeOut: (id: string) => void; open: (id: string) => void };
 function BoxPanel({ topicId, projectId, box, links, label, numOf, onPick, onClose, onSimulate, ds, stage, canWriteBox }: { topicId?: string; canWriteBox?: boolean; projectId: string; box: Box; links: any; label: (p: string) => string; numOf: (id: string) => number | undefined; onPick: (id: string) => void; onClose: () => void; onSimulate: () => void; ds: any[]; stage?: StageOps }) {
-  const d = box.d; const [dev] = useDevMode();
+  const d = box.d; const [dev] = useDevMode(); const qc = useQueryClient();
   const lines = d.type === 'DECISION_TABLE' ? tableSentences(d.definition, label) : [];
   const ruleChip = (slug: string) => { const r = ds.find(x => x.kind === 'rule' && (x.slug === slug || x.id === slug)); return r ? { kind: r.question === 'amount' ? 'amount' : 'qualify', id: r.id, name: r.name, href: href(projectId, r) } as LinkItem : null; };
   const item = (it: LinkItem) => numOf(it.id) ? <button className="text-[#0f62fe] underline underline-offset-[3px]" onClick={() => onPick(it.id)}>{it.name}</button> : <Chip item={it} />;
@@ -219,7 +221,9 @@ function BoxPanel({ topicId, projectId, box, links, label, numOf, onPick, onClos
       <div className="px-6 pt-5 pb-4 flex items-start gap-3 border-b border-[#e0e0e0]">
         <div className="flex-1 min-w-0">
           <div className="text-[13px] text-[#525252]">{box.n} · {box.group || kindName(d.type)}</div>
-          <h2 className="m-0 text-[22px] leading-8 text-[#161616]">{d.name}</h2>
+          <h2 className="m-0 text-[22px] leading-8 text-[#161616]">{d.kind === 'rule'
+            ? <EditableName name={d.name} canEdit={!!canWriteBox} label="Decision name" className="text-[22px] leading-8" onSave={async n => { await api.put(`/rules/${d.id}`, { name: n }); qc.invalidateQueries({ queryKey: ['topic', topicId] }); }} />
+            : d.name}</h2>
           <div className="text-[13px] text-[#525252] mt-1">{[kindName(d.type), originOf(d), state(d)].filter(Boolean).join(' · ')}</div>
         </div>
         <button aria-label="Back to map" onClick={onClose} className="h-8 px-2 flex items-center gap-1 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]"><X className="h-4 w-4" />Back to map</button>

@@ -24,6 +24,7 @@ import { TreeDesigner } from '@/components/rule/TreeDesigner';
 import { ScriptingDesigner } from '@/components/rule/ScriptingDesigner';
 import { CalcDesigner } from '@/components/rule/CalcDesigner';
 import { TopicTestsLine } from '@/components/topic/TopicTests';
+import { EditableName } from '@/components/ui/EditableName';
 import { LookupDesigner } from '@/components/rule/LookupDesigner';
 import { AIAgentDesigner } from '@/components/rule/AIAgentDesigner';
 import { ScorecardDesigner } from '@/components/rule/ScorecardDesigner';
@@ -717,7 +718,8 @@ function RuleHead({ rule, projectId, onTests, publish, publishing }: { rule: any
       </div>
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div className="flex-1 min-w-[min(100%,320px)]">
-          <h1 className="text-[28px] leading-9 font-normal text-[#161616] break-words">{rule.name}</h1>
+          <h1 className="m-0 text-[28px] leading-9 font-normal text-[#161616] break-words"><EditableName name={rule.name} label="Decision name" className="text-[28px] leading-9"
+            onSave={async n => { await rulesApi.update(rule.id, { name: n }); qc.invalidateQueries({ queryKey: ['rule', rule.id] }); if (rule.topicId) qc.invalidateQueries({ queryKey: ['topic', rule.topicId] }); }} /></h1>
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-[#525252]">
             <span>{kindName(rule.type)}</span><span className="text-[#c6c6c6]">|</span>
             <DraftLine ruleId={rule.id} status={st} version={rule.version} />
