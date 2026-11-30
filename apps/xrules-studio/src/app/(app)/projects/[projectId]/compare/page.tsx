@@ -26,7 +26,6 @@ export default function ComparePage() {
   const [cloneFrom, setCloneFrom] = useState<any>(null);
   const [onlyDiff, setOnlyDiff] = useState(false);
   const setMode = useMutation({ meta: { failLabel: "Couldn't change" }, mutationFn: ({ id, mode }: { id: string; mode: Mode }) => api.post(`/platform/library/ref/${id}`, { mode }), onSuccess: () => ids.forEach(id => qc.invalidateQueries({ queryKey: ['topic', id] })) });
-  const share = useMutation({ meta: { failLabel: "Couldn't share" }, mutationFn: (id: string) => api.post('/platform/library/move', { ruleIds: [id] }), onSuccess: () => ids.forEach(id => qc.invalidateQueries({ queryKey: ['topic', id] })) });
 
   // rows: step → rule name, a cell per product
   const groups = useMemo(() => {
@@ -71,7 +70,7 @@ export default function ComparePage() {
               ...rows.map(r => (
                 <tr key={g.step + r.key} className="border-b border-[#e0e0e0] align-top">
                   <td className="px-4 py-2">{r.name}</td>
-                  <td className={`px-4 py-2 ${r.state === 'changed' ? 'text-[#8a3800]' : 'text-[#525252]'}`}>{STATE[r.state]}</td>
+                  <td className={`px-4 py-2 ${r.state === 'changed' ? 'text-[#8a3800]' : 'text-[#525252]'}`}>{cols.length > 1 ? STATE[r.state] : '—'}</td>
                   {cols.map(t => { const d = r.cells[t.id]; if (!d) return <td key={t.id} className="px-4 py-2 text-[#6f6f6f]">—</td>;
                     const mode: Mode | undefined = d.libraryRef?.itemId ? d.libraryRef.mode || 'use' : undefined;
                     return <td key={t.id} className="px-4 py-2">
@@ -79,8 +78,7 @@ export default function ComparePage() {
                       {mode ? <span className="inline-flex mt-1 border border-[#8d8d8d]" role="group" aria-label={`How ${t.product} takes ${d.name}`}>
                           {MODES.map(m => <button key={m} type="button" aria-pressed={mode === m} disabled={setMode.isPending} onClick={() => mode !== m && setMode.mutate({ id: d.id, mode: m })}
                             className={`h-8 px-3 text-[13px] ${mode === m ? 'bg-[#161616] text-white' : 'text-[#161616] hover:bg-[#e8e8e8]'}`}>{ML[m]}</button>)}</span>
-                        : d.library ? <span className="block text-[13px] text-[#525252]">Library item</span>
-                        : <button type="button" className="mt-1 h-8 text-[13px] text-[#0f62fe] hover:underline" disabled={share.isPending} onClick={() => share.mutate(d.id)}>Share to other products</button>}
+                        : d.library ? <span className="block text-[13px] text-[#525252]">Library item</span> : null}
                     </td>; })}
                 </tr>)),
             ]; })}</tbody>

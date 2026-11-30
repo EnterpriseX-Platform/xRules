@@ -157,15 +157,15 @@ export function StepsStep({ topic, canWrite, settings, onOpenRules }: { topic: a
         {topic.shape !== 'steps' ? <div className="bg-white border border-[#e0e0e0] px-4 py-4 text-[14px] text-[#525252]">This decision is grouped by question (who qualifies, how much, which one)</div> : (
           <div className="bg-white border border-[#e0e0e0]">
             {s.stages.map((st, i) => (
-              <div key={st.id} className="flex flex-wrap items-center gap-x-4 px-4 min-h-12 border-b border-[#e0e0e0]">
+              <div key={st.id} className="flex items-center gap-x-4 px-4 min-h-12 border-b border-[#e0e0e0]">
                 <span className="w-6 text-[#525252] tabular-nums">{i + 1}</span>
                 {ren?.id === st.id
                   ? <form className="flex-1 flex items-center gap-2 py-1" onSubmit={e => { e.preventDefault(); if (ren.name.trim()) s.rename(st.id, ren.name.trim()); setRen(null); }}>
                       <input autoFocus aria-label="Step name" value={ren.name} onChange={e => setRen({ id: st.id, name: e.target.value })} onKeyDown={e => { if (e.key === 'Escape') setRen(null); }}
                         className="h-10 flex-1 bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" />
                       <button type="submit" className="h-10 px-4 text-[14px] bg-[#0f62fe] text-white">Save</button></form>
-                  : <button type="button" className="flex-1 min-w-[160px] text-left text-[15px] text-[#161616] hover:underline" disabled={!canWrite} onClick={() => setRen({ id: st.id, name: st.name })}>{st.name}</button>}
-                <span className="text-[13px] text-[#525252] w-[200px]">{stageCounts(st, ds)}</span>
+                  : <button type="button" className="flex-1 min-w-0 text-left text-[15px] text-[#161616] hover:underline" disabled={!canWrite} onClick={() => setRen({ id: st.id, name: st.name })}>{st.name}</button>}
+                <span className="text-[13px] text-[#525252] whitespace-nowrap">{stageCounts(st, ds)}</span>
                 {canWrite && <span className="inline-flex">
                   <button type="button" aria-label={`Move ${st.name} up`} disabled={i === 0} className="h-8 w-8 text-[#525252] hover:bg-[#e8e8e8] disabled:text-[#c6c6c6]" onClick={() => s.move(i, -1)}>↑</button>
                   <button type="button" aria-label={`Move ${st.name} down`} disabled={i === s.stages.length - 1} className="h-8 w-8 text-[#525252] hover:bg-[#e8e8e8] disabled:text-[#c6c6c6]" onClick={() => s.move(i, 1)}>↓</button></span>}
