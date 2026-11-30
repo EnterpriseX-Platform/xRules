@@ -68,3 +68,19 @@ test('text functions (107)', () => {
   assert.equal(t('COUNT(SPLIT(s))'), 3); assert.equal(t('COUNT(SPLIT(p, ","))'), 2);
   assert.equal(t('CONTAINS(s, "0939")'), true); assert.equal(t('CONTAINS("abcdef", "cd")'), true); assert.equal(t('CONTAINS(SPLIT(p, ","), "ab")'), true);
 });
+
+test('an outcome table derived from the reasons sends out the same codes as before', async () => {
+  const { deriveOutcomes, sentAs } = await import('../platform/topic-run.js');
+  const reasons = [
+    { code: 'M030', outcome: 'Reject', result: 'Decline', priority: 1 }, { code: 'E003', outcome: 'Cancel', result: 'Decline', priority: 10 },
+    { code: 'M005', outcome: 'Reject', result: 'Decline', priority: 15 }, { code: 'M027', outcome: 'Pending', result: 'Decline', priority: 39 },
+    { code: 'R001', outcome: 'Pending', result: 'Recommend Decline', priority: 41 }, { code: 'RF00', outcome: 'Approve', result: 'Refer', priority: 999 },
+  ];
+  const settings = { noReason: { outcome: 'Approve', result: 'Refer' } };
+  const table = deriveOutcomes(settings, reasons);
+  assert.deepEqual(table.map(o => o.name), ['Reject', 'Cancel', 'Pending', 'Approve']);
+  assert.equal(sentAs(table, 'Approve'), 'Refer');
+  // a reason with its own code keeps it; every other one is sent as before
+  for (const r of reasons) assert.equal(r.result || sentAs(table, r.outcome), r.result);
+  for (const r of reasons.filter(x => x.code !== 'R001')) assert.equal(sentAs(table, r.outcome), r.result);
+});

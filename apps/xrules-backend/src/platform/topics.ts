@@ -49,7 +49,11 @@ export async function get(id: string, user: AuthUser) {
   ];
   const ids = new Set(decisions.map(d => d.id));
   const stages = stagesOf(t).map(st => ({ ...st, items: st.items.filter(i => ids.has(i)) }));
-  return { id: t.id, projectId: t.projectId, name: t.name, description: t.description, goal: t.goal, product: t.product, settings: t.settings || {}, shape: t.shape, stages, createdAt: t.createdAt, updatedAt: t.updatedAt, lastSimulation: t.lastSimulation, decisions };
+  // the topic's outcome table; a topic without one shows the table its reasons already imply
+  const { deriveOutcomes } = await import('./topic-run.js');
+  const saved = Array.isArray((t.settings as any)?.outcomes) && (t.settings as any).outcomes.length > 0;
+  const outcomes = saved ? (t.settings as any).outcomes : deriveOutcomes(t.settings, await prisma.reasonCode.findMany({ where: { projectId: t.projectId, deletedAt: null }, select: { code: true, outcome: true, result: true, priority: true } }));
+  return { id: t.id, projectId: t.projectId, name: t.name, description: t.description, goal: t.goal, product: t.product, settings: t.settings || {}, shape: t.shape, stages, createdAt: t.createdAt, updatedAt: t.updatedAt, lastSimulation: t.lastSimulation, decisions, outcomes, outcomesSaved: saved };
 }
 
 // a "steps" topic: an ordered list of named stages, each holding decisions and calculations
@@ -103,6 +107,12 @@ function settingsOf(v: any, prev: any) {
   }
   if (v && v.outputs && typeof v.outputs === 'object') { const o: any = { ...(s.outputs || {}) }; for (const k of ['result', 'decision', 'reasons']) if (k in v.outputs) o[k] = String(v.outputs[k] ?? '').trim().slice(0, 200) || null; s.outputs = o; }
   if (v && v.noReason && typeof v.noReason === 'object') { const nr: any = { ...(s.noReason || {}) }; for (const k of ['outcome', 'result']) if (k in v.noReason) nr[k] = String(v.noReason[k] ?? '').trim().slice(0, 40) || null; s.noReason = nr; }
+  // one outcome set per topic: name, the code other systems receive (sent as) and its order (1 = most severe)
+  if (v && Array.isArray(v.outcomes)) {
+    const seen = new Set<string>();
+    s.outcomes = v.outcomes.map((o: any, i: number) => ({ name: String(o?.name ?? '').trim().slice(0, 40), sentAs: String(o?.sentAs ?? '').trim().slice(0, 40) || null, priority: Number.isFinite(Number(o?.priority)) ? Math.round(Number(o.priority)) : i + 1 }))
+      .filter((o: any) => { const k = o.name.toLowerCase(); if (!o.name || seen.has(k)) return false; seen.add(k); return true; });
+  }
   return s;
 }
 

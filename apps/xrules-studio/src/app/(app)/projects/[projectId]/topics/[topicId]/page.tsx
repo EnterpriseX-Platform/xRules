@@ -17,6 +17,7 @@ import { useReasons } from '@/components/vocab/ReasonCodes';
 import { EditableName } from '@/components/ui/EditableName';
 import { ValueCombo } from '@/components/rule/ValueCombo';
 import { useTerms } from '@/lib/terms';
+import { useDevMode } from '@/lib/devmode';
 import { NewProductFrom } from '@/components/topic/Library';
 
 // Old tab URLs (/qualify, /tests, /steps, …) land on the map; /simulate and /approval open that view.
@@ -60,7 +61,7 @@ export default function TopicPage() {
     onSuccess: ({ kind, r }: any) => { qc.invalidateQueries({ queryKey: ['topic', topicId] }); setCreating(null); router.push(kind === 'flow' ? `/p/${projectId}/flows/${r.id}` : `/p/${projectId}/rules/${r.id}`); } });
   if (!t) return null;
   const ds: any[] = t.decisions || [];
-  const NEW_LABEL = { DECISION_TABLE: 'New decision', FORMULA: 'New calculation', STRATEGY: 'New strategy' };
+  const NEW_LABEL = { DECISION_TABLE: 'New rule · check and give reasons', FORMULA: 'New rule · work out a value', STRATEGY: 'New rule · choose' };
   const step: JourneyStep = (JOURNEY.some(j => j.id === sp?.get('step')) ? sp!.get('step') : view === 'approval' ? 'approval' : ds.length ? 'rules' : 'data') as JourneyStep;
   const pick = (s: JourneyStep) => router.replace(`${base}?step=${s}`, { scroll: false });
   const products = Array.from(new Set(((allTopics as any[]) || []).map((x: any) => x.product).filter(Boolean))) as string[];
@@ -72,8 +73,8 @@ export default function TopicPage() {
 
   return (
     <div className="px-8 py-6">
-      <div className="text-[13px] mb-1"><Link href={`/p/${projectId}/topics`} className="text-[#0f62fe] hover:underline">Topics</Link></div>
-      <h1 className="text-[28px] leading-9 text-[#161616]"><EditableName name={t.name} canEdit={!!perms.write} label="Topic name" className="text-[28px] leading-9" onSave={async n => { await api.post(`/platform/topics/${topicId}/update`, { name: n }); qc.invalidateQueries({ queryKey: ['topic', topicId] }); }} /></h1>
+      <div className="text-[13px] mb-1"><Link href={`/p/${projectId}/topics`} className="text-[#0f62fe] hover:underline">Products</Link></div>
+      <h1 className="text-[28px] leading-9 text-[#161616]"><EditableName name={t.name} canEdit={!!perms.write} label="Product name" className="text-[28px] leading-9" onSave={async n => { await api.post(`/platform/topics/${topicId}/update`, { name: n }); qc.invalidateQueries({ queryKey: ['topic', topicId] }); }} /></h1>
       <div className="flex flex-wrap items-center gap-2 mt-1 mb-4 text-[14px] text-[#161616]">
         <span>{settingsSummary(t)}</span>
         <span className="text-[#c6c6c6]">|</span><span className="text-[#525252]"><EnvLine projectId={projectId} /></span>
@@ -83,7 +84,7 @@ export default function TopicPage() {
       <StepBar current={step} done={done} onPick={pick} />
 
       {step === 'data' && <DataStep projectId={projectId} topic={t} canWrite={!!perms.write} />}
-      {step === 'reasons' && <ReasonsStep projectId={projectId} topic={t} settings={form(['noReason', 'outputs'])} />}
+      {step === 'reasons' && <ReasonsStep projectId={projectId} topic={t} canWrite={!!perms.write} settings={form(['noReason', 'outputs'])} />}
       {step === 'steps' && <StepsStep topic={t} canWrite={!!perms.write} settings={form(['product', 'date'])} onOpenRules={() => pick('rules')} />}
       {step === 'rules' && (view === 'simulate'
         ? <><button className="text-[14px] text-[#0f62fe] hover:underline mb-4" onClick={() => show('map')}>Back to rules</button><TopicSimulate projectId={projectId} topicId={topicId} decisions={ds} last={t.lastSimulation} /></>
@@ -93,7 +94,7 @@ export default function TopicPage() {
         ? <div className="bg-white border border-[#e0e0e0] px-5 py-4 text-[14px]"><span className="text-[#da1e28]">{cs.fail} of {cs.total} cases fail.</span> Fix them before asking for approval. <button type="button" className="text-[#0f62fe] hover:underline" onClick={() => pick('cases')}>Open cases</button>
             <div className="mt-3"><button type="button" className="text-[13px] text-[#525252] hover:underline" onClick={() => setForce(true)}>Ask anyway</button></div>{force && <div className="mt-4"><TopicRipple projectId={projectId} topic={t} /></div>}</div>
         : <TopicRipple projectId={projectId} topic={t} />)}
-      <NextBar step={step} onPick={pick} extra={step === 'cases' ? <button type="button" className="h-10 px-4 text-[14px] border border-[#8d8d8d] text-[#161616] hover:bg-[#e8e8e8]" onClick={() => router.replace(`${base}?step=rules&view=simulate`, { scroll: false })}>Try on real data</button> : undefined} />
+      <NextBar step={step} onPick={pick} extra={step === 'cases' ? <button type="button" className="h-10 px-4 text-[14px] border border-[#8d8d8d] text-[#161616] hover:bg-[#e8e8e8]" onClick={() => router.replace(`${base}?step=rules&view=simulate`, { scroll: false })}>What if</button> : undefined} />
 
       {cloning && <NewProductFrom topic={t} onClose={() => setCloning(false)} onMade={id => { setCloning(false); qc.invalidateQueries({ queryKey: ['topics', projectId] }); router.push(`/p/${projectId}/topics/${id}`); }} />}
       {creating && (
@@ -119,6 +120,7 @@ function TopicSettingsForm({ parts, projectId, topic, canWrite, products, onProd
   const { terms, label } = useTerms(projectId);
   const [d, setD] = useState<string | null>(null);
   const nr = settings.noReason || {}; const o = settings.outputs || {};
+  const [dev] = useDevMode();
   const box = 'h-10 w-full bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 text-[14px] text-[#161616] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2';
   const commit = () => { if (d === null) return; if (d.trim() !== (settings.decisionDate || '')) onSave({ decisionDate: d.trim() }); setD(null); };
   const words = terms.map(t => label(t.path));
@@ -142,14 +144,11 @@ function TopicSettingsForm({ parts, projectId, topic, canWrite, products, onProd
               ? <input id="tp-asof" className={`${box} tabular-nums`} placeholder="Today" value={d ?? (settings.decisionDate || '')} onChange={e => setD(e.target.value)} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commit(); } if (e.key === 'Escape') { e.stopPropagation(); setD(null); } }} />
               : show(settings.decisionDate && fmtDate(settings.decisionDate), 'Today')}</>)}
           </section>}
-          {parts.includes('noReason') && <section className="space-y-3"><h3 className="text-[14px] font-semibold text-[#161616]">When no reason fires</h3>
-            <div className="grid grid-cols-2 gap-3">
-              {field("tp-nr-outcome", "Outcome", <>{canWrite ? <ValueCombo id="tp-nr-outcome" className={box} value={nr.outcome || ''} placeholder="Approve" ariaLabel="Outcome when no reason fires" values={OUTS} onChange={v => onSave({ noReason: { outcome: v } })} /> : show(nr.outcome, 'Approve')}</>)}
-              {field("tp-nr-result", "Result", <>{canWrite ? <ValueCombo id="tp-nr-result" className={box} value={nr.result || ''} placeholder={nr.outcome || 'Approve'} ariaLabel="Result when no reason fires" values={OUTS} onChange={v => onSave({ noReason: { result: v } })} /> : show(nr.result || nr.outcome, 'Approve')}</>)}
-            </div>
+          {parts.includes('noReason') && <section className="space-y-3">
+            {field("tp-nr-outcome", "Outcome", <>{canWrite ? <ValueCombo id="tp-nr-outcome" className={box} value={nr.outcome || ''} placeholder="Approve" ariaLabel="Outcome when no reason is given" values={(topic.outcomes || []).map((x: any) => x.name).concat(OUTS.filter(x => !(topic.outcomes || []).some((y: any) => y.name === x)))} onChange={v => onSave({ noReason: { outcome: v } })} /> : show(nr.outcome, 'Approve')}</>)}
           </section>}
-          {parts.includes('outputs') && <section className="space-y-3"><h3 className="text-[14px] font-semibold text-[#161616]">Results are handed back as</h3>
-            {out('decision', 'Outcome')}{out('result', 'Top reason outcome')}{out('reasons', 'Reasons')}
+          {parts.includes('outputs') && dev && <section className="space-y-3"><h3 className="text-[14px] font-semibold text-[#161616]">Field names in the answer</h3>
+            {out('decision', 'Outcome')}{out('result', 'Outcome sent as')}{out('reasons', 'Reasons')}
           </section>}
           {error && <div className="text-[#da1e28]">{error}</div>}
     </div>

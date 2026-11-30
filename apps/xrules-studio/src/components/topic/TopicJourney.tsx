@@ -3,7 +3,8 @@
 // One screen per step with only what it needs, and one "Next" button at the foot.
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ValueCombo } from '@/components/rule/ValueCombo';
 import { api } from '@/lib/api';
 import { useTerms } from '@/lib/terms';
 import { kindName } from '@/lib/kinds';
@@ -12,8 +13,8 @@ import { RequestData } from './RequestData';
 import { AddStep, stageCounts, useStages } from './TopicStages';
 
 export const JOURNEY = [
-  { id: 'data', label: 'Bring in data' },
-  { id: 'reasons', label: 'Reasons & outcomes' },
+  { id: 'data', label: 'Data' },
+  { id: 'reasons', label: 'Outcomes & reasons' },
   { id: 'steps', label: 'Steps' },
   { id: 'rules', label: 'Rules' },
   { id: 'cases', label: 'Cases' },
@@ -91,12 +92,12 @@ export function DataStep({ projectId, topic, canWrite }: { projectId: string; to
   const term = (name: string) => terms.find(t => t.term === name || t.path === name);
   return (
     <section>
-      <H right={canWrite && <RequestData projectId={projectId} topicId={topic.id} className="h-10 px-4 text-[14px]" />}>Data this decision reads · {words.length}</H>
+      <H right={canWrite && <RequestData projectId={projectId} topicId={topic.id} className="h-10 px-4 text-[14px]" />}>Data the rules read · {words.length}</H>
       <div className="bg-white border border-[#e0e0e0]">
         <div className="px-4 py-2 border-b border-[#e0e0e0]"><input aria-label="Find data" placeholder="Find data" value={q} onChange={e => { setQ(e.target.value); setPage(0); }}
           className="h-10 w-full max-w-[360px] bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2" /></div>
         <table className="w-full text-[14px]">
-          <thead><tr className="bg-[#e0e0e0]"><th className="text-left font-semibold px-4 h-10">Data</th><th className="text-left font-semibold px-4 h-10 w-[140px]">Type</th><th className="text-left font-semibold px-4 h-10">Read by</th></tr></thead>
+          <thead><tr className="bg-[#e0e0e0]"><th className="text-left font-semibold px-4 h-10">Data</th><th className="text-left font-semibold px-4 h-10 w-[140px]">Type</th><th className="text-left font-semibold px-4 h-10">Read by rules</th></tr></thead>
           <tbody>{shown.slice(page * PAGE, page * PAGE + PAGE).map(w => { const t = term(w.name); return (
             <tr key={w.id} className="border-b border-[#e0e0e0]">
               <td className="px-4 py-2" title={t?.path}>{t ? label(t.path) : label(w.name)}{w.requested && <span className="text-[13px] text-[#6f6f6f]"> · asked from IT</span>}</td>
@@ -109,13 +110,13 @@ export function DataStep({ projectId, topic, canWrite }: { projectId: string; to
           <button type="button" disabled={!page} className="h-8 px-2 text-[#0f62fe] disabled:text-[#c6c6c6]" onClick={() => setPage(p => p - 1)}>Previous</button>
           <button type="button" disabled={(page + 1) * PAGE >= shown.length} className="h-8 px-2 text-[#0f62fe] disabled:text-[#c6c6c6]" onClick={() => setPage(p => p + 1)}>Next page</button></div>}
       </div>
-      <div className="mt-2 text-[14px]"><Link href={`/p/${projectId}/vocabulary`}>All data in this project</Link></div>
+      <div className="mt-2 text-[14px]"><Link href={`/p/${projectId}/vocabulary`}>All data</Link></div>
     </section>
   );
 }
 
-/** 2 · The reasons the decision can give and the outcome each leads to. */
-export function ReasonsStep({ projectId, topic, settings }: { projectId: string; topic: any; settings: React.ReactNode }) {
+/** 2 · The outcomes the product gives (one set: sent as, which reasons lead to it, order) and the reasons. */
+export function ReasonsStep({ projectId, topic, settings, canWrite }: { projectId: string; topic: any; settings: React.ReactNode; canWrite?: boolean }) {
   const { data: reasons = [] } = useReasons(projectId);
   const [all, setAll] = useState(false);
   const raised = useMemo(() => {
@@ -126,23 +127,74 @@ export function ReasonsStep({ projectId, topic, settings }: { projectId: string;
   const shown = all ? list : list.slice(0, 10);
   return (
     <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px]">
-      <section className="min-w-0">
-        <H right={<Link href={`/p/${projectId}/vocabulary/reasons`} className="text-[14px]">Edit reasons</Link>}>Reasons · {list.length}</H>
-        <div className="bg-white border border-[#e0e0e0]">
-          <table className="w-full text-[14px]">
-            <thead><tr className="bg-[#e0e0e0]"><th className="text-left font-semibold px-4 h-10 w-[90px]">Reason</th><th className="text-left font-semibold px-4 h-10">Text</th><th className="text-left font-semibold px-4 h-10 w-[110px]">Outcome</th><th className="text-left font-semibold px-4 h-10 w-[150px]">In this decision</th></tr></thead>
-            <tbody>{shown.map(r => (
-              <tr key={r.id || r.code} className="border-b border-[#e0e0e0]">
-                <td className="px-4 py-2 tabular-nums">{r.code}</td><td className="px-4 py-2">{r.text}</td><td className="px-4 py-2">{r.outcome}</td>
-                <td className="px-4 py-2 text-[#525252]">{raised.has(r.code) ? 'Raised by a rule' : '—'}</td>
-              </tr>))}</tbody>
-          </table>
-          {!list.length && <div className="px-4 py-4 text-[14px] text-[#6f6f6f]">No reasons yet</div>}
-          {list.length > 10 && <button type="button" className="w-full text-left px-4 h-10 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setAll(a => !a)}>{all ? 'Show first 10' : `Show all ${list.length}`}</button>}
-        </div>
-      </section>
-      <aside className="min-w-0"><H>Outcome</H>{settings}</aside>
+      <div className="min-w-0 space-y-8">
+        <OutcomesTable topic={topic} reasons={list} canWrite={!!canWrite} />
+        <section className="min-w-0">
+          <H right={<Link href={`/p/${projectId}/vocabulary/reasons`} className="text-[14px]">Edit reasons</Link>}>Reasons · {list.length}</H>
+          <div className="bg-white border border-[#e0e0e0]">
+            <table className="w-full text-[14px]">
+              <thead><tr className="bg-[#e0e0e0]"><th className="text-left font-semibold px-4 h-10 w-[90px]">Reason</th><th className="text-left font-semibold px-4 h-10">Text</th><th className="text-left font-semibold px-4 h-10 w-[110px]">Outcome</th><th className="text-left font-semibold px-4 h-10 w-[150px]">In this product</th></tr></thead>
+              <tbody>{shown.map(r => (
+                <tr key={r.id || r.code} className="border-b border-[#e0e0e0]">
+                  <td className="px-4 py-2 tabular-nums">{r.code}</td><td className="px-4 py-2">{r.text}</td><td className="px-4 py-2">{r.outcome}</td>
+                  <td className="px-4 py-2 text-[#525252]">{raised.has(r.code) ? 'Given by a rule' : '—'}</td>
+                </tr>))}</tbody>
+            </table>
+            {!list.length && <div className="px-4 py-4 text-[14px] text-[#6f6f6f]">No reasons yet</div>}
+            {list.length > 10 && <button type="button" className="w-full text-left px-4 h-10 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setAll(a => !a)}>{all ? 'Show first 10' : `Show all ${list.length}`}</button>}
+          </div>
+        </section>
+      </div>
+      <aside className="min-w-0"><H>When no reason is given</H>{settings}</aside>
     </div>
+  );
+}
+
+type ORow = { name: string; sentAs: string | null; priority: number; _removed?: boolean };
+const OUTCOME_NAMES = ['Approve', 'Refer', 'Decline', 'Reject', 'Cancel', 'Pending'];
+/** One outcome set per product: Outcome · Sent as (the code other systems receive) · Reasons that lead to it · Order. */
+export function OutcomesTable({ topic, reasons, canWrite }: { topic: any; reasons: any[]; canWrite: boolean }) {
+  const qc = useQueryClient();
+  const base: ORow[] = useMemo(() => [...(topic.outcomes || [])].sort((a: any, b: any) => a.priority - b.priority), [topic.outcomes]);
+  const [rows, setRows] = useState<ORow[] | null>(null);
+  const cur = rows || base;
+  const dirty = !!rows || !topic.outcomesSaved;
+  const save = useMutation({ meta: { failLabel: "Couldn't save the outcomes" },
+    mutationFn: () => api.post(`/platform/topics/${topic.id}/update`, { settings: { outcomes: cur.filter(r => !r._removed && r.name.trim()).map((r, i) => ({ name: r.name.trim(), sentAs: r.sentAs?.trim() || null, priority: i + 1 })) } }),
+    onSuccess: () => { setRows(null); qc.invalidateQueries({ queryKey: ['topic', topic.id] }); } });
+  const set = (i: number, p: Partial<ORow>) => setRows(cur.map((r, k) => (k === i ? { ...r, ...p } : r)));
+  const move = (i: number, d: -1 | 1) => { const n = [...cur]; const j = i + d; if (j < 0 || j >= n.length) return; [n[i], n[j]] = [n[j], n[i]]; setRows(n); };
+  const leadsTo = (o: string) => reasons.filter(r => String(r.outcome).toLowerCase() === o.toLowerCase());
+  const cell = 'h-10 w-full bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2';
+  return (
+    <section className="min-w-0">
+      <H>Outcomes · {cur.filter(r => !r._removed).length}</H>
+      <div className="bg-white border border-[#e0e0e0]">
+        <table className="w-full text-[14px]">
+          <thead><tr className="bg-[#e0e0e0]"><th className="text-left font-semibold px-4 h-10 w-[64px]">Order</th><th className="text-left font-semibold px-4 h-10 w-[170px]">Outcome</th><th className="text-left font-semibold px-4 h-10 w-[190px]">Sent as</th><th className="text-left font-semibold px-4 h-10">Reasons that lead to it</th>{canWrite && <th className="w-[150px]" />}</tr></thead>
+          <tbody>{cur.map((r, i) => { const rs = leadsTo(r.name); const own = rs.filter(x => x.result && x.result !== (r.sentAs || r.name));
+            return (
+              <tr key={i} className={`border-b border-[#e0e0e0] align-top ${r._removed ? 'text-[#8d8d8d] [&>td:not(:last-child)]:line-through' : ''}`}>
+                <td className="px-4 py-2 tabular-nums">{i + 1}</td>
+                <td className="px-4 py-1">{canWrite && !r._removed ? <ValueCombo className={cell} value={r.name} values={OUTCOME_NAMES} ariaLabel={`Outcome ${i + 1}`} onChange={v => set(i, { name: v })} /> : <div className="py-1">{r.name}</div>}</td>
+                <td className="px-4 py-1">{canWrite && !r._removed ? <ValueCombo className={cell} value={r.sentAs || ''} placeholder={r.name} values={OUTCOME_NAMES} ariaLabel={`${r.name} sent as`} onChange={v => set(i, { sentAs: v || null })} /> : <div className="py-1">{r.sentAs || r.name}</div>}</td>
+                <td className="px-4 py-2">{rs.length ? rs.map(x => x.code).join(', ') : String(topic.settings?.noReason?.outcome || 'Approve').toLowerCase() === r.name.toLowerCase() ? 'When no reason is given' : '—'}
+                  {own.length > 0 && <div className="text-[13px] text-[#525252]">{own.map(x => `${x.code} sent as ${x.result}`).join(' · ')}</div>}</td>
+                {canWrite && <td className="px-2 py-1 whitespace-nowrap text-right">{r._removed
+                  ? <button type="button" className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => set(i, { _removed: false })}>Undo</button>
+                  : <><button type="button" aria-label={`Move ${r.name} up`} disabled={!i} className="h-8 w-8 text-[#525252] hover:bg-[#e8e8e8] disabled:text-[#c6c6c6]" onClick={() => move(i, -1)}>↑</button>
+                    <button type="button" aria-label={`Move ${r.name} down`} disabled={i === cur.length - 1} className="h-8 w-8 text-[#525252] hover:bg-[#e8e8e8] disabled:text-[#c6c6c6]" onClick={() => move(i, 1)}>↓</button>
+                    <button type="button" className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1]" onClick={() => set(i, { _removed: true })}>Remove</button></>}</td>}
+              </tr>); })}</tbody>
+        </table>
+        {canWrite && <div className="flex items-center gap-2 px-4 py-2">
+          <button type="button" className="h-8 text-[14px] text-[#0f62fe] hover:underline" onClick={() => setRows([...cur, { name: '', sentAs: null, priority: cur.length + 1 }])}>Add outcome</button>
+          <span className="flex-1" />
+          {dirty && <button type="button" disabled={save.isPending} className="h-10 pl-4 pr-8 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:opacity-40" onClick={() => save.mutate()}>{save.isPending ? 'Saving' : 'Save outcomes'}</button>}
+          {rows && <button type="button" className="h-10 px-4 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setRows(null)}>Cancel</button>}
+        </div>}
+      </div>
+    </section>
   );
 }
 
@@ -154,7 +206,7 @@ export function StepsStep({ topic, canWrite, settings, onOpenRules }: { topic: a
     <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px]">
       <section className="min-w-0">
         <H>Steps · {s.stages.length}</H>
-        {topic.shape !== 'steps' ? <div className="bg-white border border-[#e0e0e0] px-4 py-4 text-[14px] text-[#525252]">This decision is grouped by question (who qualifies, how much, which one)</div> : (
+        {topic.shape !== 'steps' ? <div className="bg-white border border-[#e0e0e0] px-4 py-4 text-[14px] text-[#525252]">Rules are grouped by question (who qualifies, how much, which one)</div> : (
           <div className="bg-white border border-[#e0e0e0]">
             {s.stages.map((st, i) => (
               <div key={st.id} className="flex items-center gap-x-4 px-4 min-h-12 border-b border-[#e0e0e0]">

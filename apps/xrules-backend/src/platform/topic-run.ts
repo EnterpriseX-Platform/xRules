@@ -10,7 +10,32 @@ const REASON_KEYS = new Set(['reasons', 'reason', 'reasonText', 'outcome', 'deci
 export const RUN_WORDS = ['reasons so far', 'outcomes so far', 'top reason so far', 'top outcome so far'];
 
 /** What a topic answers when no reason fires, and its decision date. */
-export const topicSettings = (t: any) => { const s = t?.settings && typeof t.settings === 'object' ? t.settings : {}; return { decisionDate: s.decisionDate || null, outputs: { result: s.outputs?.result || null, decision: s.outputs?.decision || null, reasons: s.outputs?.reasons || null } as Record<'result' | 'decision' | 'reasons', string | null>, noReason: { outcome: s.noReason?.outcome || 'Approve', result: s.noReason?.result || s.noReason?.outcome || 'Approve' } }; };
+export type OutcomeRow = { name: string; sentAs: string | null; priority: number };
+export const topicSettings = (t: any) => {
+  const s = t?.settings && typeof t.settings === 'object' ? t.settings : {};
+  const outcomes: OutcomeRow[] | null = Array.isArray(s.outcomes) && s.outcomes.length ? s.outcomes : null;
+  const nrOutcome = s.noReason?.outcome || 'Approve';
+  const row = outcomes?.find(o => String(o.name).toLowerCase() === String(nrOutcome).toLowerCase());
+  return { decisionDate: s.decisionDate || null, outputs: { result: s.outputs?.result || null, decision: s.outputs?.decision || null, reasons: s.outputs?.reasons || null } as Record<'result' | 'decision' | 'reasons', string | null>,
+    outcomes, noReason: { outcome: nrOutcome, result: row ? row.sentAs || row.name : s.noReason?.result || nrOutcome } };
+};
+/** The code other systems receive for an outcome: the topic's outcome table, else the outcome itself. */
+export const sentAs = (outcomes: OutcomeRow[] | null, outcome: any) => { const r = outcomes?.find(o => String(o.name).toLowerCase() === String(outcome ?? '').toLowerCase()); return r ? r.sentAs || r.name : outcome; };
+
+/** A topic's outcomes before it has its own table: each outcome its reasons lead to (most severe reason first), sent as the
+ *  code most of its reasons carry, then the outcome when no reason fires. Running with this table gives the same answers. */
+export function deriveOutcomes(settings: any, reasons: { code: string; outcome: string; result?: string | null; priority: number }[]): OutcomeRow[] {
+  const by = new Map<string, { name: string; first: number; codes: Map<string, number> }>();
+  for (const r of [...reasons].sort((a, b) => a.priority - b.priority)) {
+    const k = String(r.outcome || 'Decline'); const x = by.get(k.toLowerCase()) || { name: k, first: r.priority, codes: new Map() };
+    const code = r.result || k; x.codes.set(code, (x.codes.get(code) || 0) + 1); by.set(k.toLowerCase(), x);
+  }
+  const nr = settings?.noReason || {}; const nrName = nr.outcome || 'Approve';
+  const rows = Array.from(by.values()).filter(x => x.name.toLowerCase() !== nrName.toLowerCase()).sort((a, b) => a.first - b.first)
+    .map(x => ({ name: x.name, sentAs: Array.from(x.codes.entries()).sort((a, b) => b[1] - a[1])[0][0] }));
+  rows.push({ name: nrName, sentAs: nr.result || by.get(nrName.toLowerCase()) && Array.from(by.get(nrName.toLowerCase())!.codes.keys())[0] || nrName });
+  return rows.map((r, i) => ({ name: r.name, sentAs: r.sentAs === r.name ? null : r.sentAs, priority: i + 1 }));
+}
 
 /** Take reasons out of the running list: codes, "outcome:Reject" (every code of that outcome) or "all". */
 export function clearReasons(codes: string[], specs: string[], info: (c: string) => { outcome?: any }): string[] {
@@ -111,7 +136,8 @@ async function runSteps(t: any, input: any, set: ReturnType<typeof topicSettings
   const top = topOf(codes);
   const d = decision as { value: string; step: string } | null;
   const final: any = { ...out, reasons: codes, reason: top?.code ?? null, reasonText: top?.text ?? null, outcome: d ? d.value : top ? top.outcome : set.noReason.outcome,
-    decisionResult: d ? d.value : top ? top.result || top.outcome : set.noReason.result };
+    // the code sent out: a reason that names its own code keeps it; else the outcome table's "sent as"
+    decisionResult: d ? (set.outcomes ? sentAs(set.outcomes, d.value) : d.value) : top ? top.result || sentAs(set.outcomes, top.outcome) : set.noReason.result };
   // the topic names the words that receive the top reason's result, the final decision and the reasons list
   if (set.outputs.result) final[set.outputs.result] = final.decisionResult;
   if (set.outputs.decision) final[set.outputs.decision] = final.outcome;
