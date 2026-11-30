@@ -13,7 +13,7 @@ import { tableSentences } from '@/components/review/sentences';
 import { SimResult } from '@/components/topic/TopicSimulate';
 import { rulesApi, projectsApi } from '@/lib/api';
 
-const TYPE: Record<string, string> = { rule: 'Rule', decision_flow: 'Decision flow', api_spec: 'REST API', release: 'Release' };
+const TYPE: Record<string, string> = { rule: 'Rule', decision_flow: 'Decision flow', api_spec: 'REST API', release: 'Release', rollback: 'Roll back', topic: 'Topic' };
 const ST: Record<string, [any, string]> = { PENDING: ['blue', 'In review'], APPROVED: ['green', 'Approved'], REJECTED: ['red', 'Sent back'], WITHDRAWN: ['gray', 'Withdrawn'] };
 
 export default function ApprovalsPage() {
