@@ -120,7 +120,7 @@ function matchBand(value: any, m: any): boolean {
 // Formula: { source: '<expression>' } — single expression returning a value.
 // Distinguished from SCRIPT in that the source is an EXPRESSION (no braces, no return).
 // Business calculations: lines "result term = expression over terms", worked out in order; each result can be
-// used by the lines after it. Functions business users pick: SUM AVG MIN MAX COUNT ROUND ROUNDDOWN ROUNDUP IF.
+// used by the lines after it. Functions business users pick: SUM AVG MIN MAX COUNT ROUND ROUNDDOWN ROUNDUP LN EXP IF.
 const num = (x: any) => (typeof x === 'number' ? x : x === '' || x == null || typeof x === 'boolean' ? NaN : Number(String(x).replace(/,/g, '').trim()));
 /** SUM(a, b, c) adds the values; SUM(list, "field") adds a field of each item in a list. */
 const values = (args: any[]): any[] => (Array.isArray(args[0]) && args.length === 2 && typeof args[1] === 'string' && isNaN(num(args[1])) ? args[0].map((x: any) => x?.[args[1]]) : args.flat(Infinity));
@@ -135,6 +135,8 @@ export const CALC_FUNCS = {
   ROUNDDOWN: (x: any, d = 0) => { const f = Math.pow(10, d); return Math.floor((num(x) || 0) * f) / f; },
   ROUNDUP: (x: any, d = 0) => { const f = Math.pow(10, d); return Math.ceil((num(x) || 0) * f) / f; },
   OR: (...a: any[]) => a.some(Boolean),
+  LN: (x: any) => { const n = num(x); return n > 0 ? Math.log(n) : null; },
+  EXP: (x: any) => { const n = num(x); return isNaN(n) ? null : Math.exp(n); },
   AND: (...a: any[]) => a.every(Boolean),
   NOT: (x: any) => !x,
   IF: (c: any, a: any, b: any) => (c ? a : b),
@@ -160,6 +162,7 @@ export function plainCalcError(e: any, expr: string, line: number): { error: str
   return { error, line, detail };
 }
 export function runCalc(def: any, input: any, words: string[] = []): any {
+import { assignFn } from './split.js';
   const ctx: Record<string, any> = { ...(input || {}) };
   const out: Record<string, any> = {};
   const names = (def.lines || []).map((l: any) => String(l?.name || '')).filter(Boolean);
@@ -173,14 +176,26 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
   (def.lines || []).forEach((line: any, i: number) => {
     const name = String(line?.name || '').trim(); const expr = String(line?.expr || '').trim();
     if (!name && !expr) return;
+    // a table line (points, lookup, grid) works its value out from the table
+    if (line?.table && typeof line.table === 'object') {
+      if (!name) { errors[`line ${i + 1}`] = { error: 'has a table but no result name', line: i + 1 }; return; }
+      const dep = tableWords(line.table).find(w => bad.has(w));
+      if (dep) { errors[name] = { error: `depends on ${dep} (error)`, line: i + 1, dependsOn: dep }; bad.add(name); return; }
+      try {
+        const r = evalTable(line.table, get, name);
+        for (const [k, v] of Object.entries(r.outputs)) { made.add(k); ctx[k] = v; out[k] = v; }
+        if (r.reasons) { made.add(`${name}_reasons`); ctx[`${name}_reasons`] = r.reasons; out[`${name}_reasons`] = r.reasons; }
+      } catch (e: any) { errors[name] = { error: "the table can't be worked out", line: i + 1, detail: String(e?.message || e) }; bad.add(name); }
+      return;
+    }
     if (!name) { errors[`line ${i + 1}`] = { error: 'has a formula but no result name', line: i + 1 }; return; }
     if (!expr) { errors[name] = { error: 'has no formula', line: i + 1 }; bad.add(name); return; }
     let code: string;
-    try { code = compileExpr(expr, paths, Object.keys(CALC_FUNCS)); } catch (e: any) { errors[name] = plainCalcError(e, expr, i + 1); bad.add(name); return; }
+    try { code = compileExpr(expr, paths, [...Object.keys(CALC_FUNCS), 'ASSIGN']); } catch (e: any) { errors[name] = plainCalcError(e, expr, i + 1); bad.add(name); return; }
     const dep = Array.from(bad).find(b => code.includes(`__get(${JSON.stringify(b)})`));
     if (dep) { errors[name] = { error: `depends on ${dep} (error)`, line: i + 1, dependsOn: dep }; bad.add(name); return; }
     try {
-      const v = evalExpression(code, { __get: get, ...CALC_FUNCS, Math });
+      const v = evalExpression(code, { __get: get, ...CALC_FUNCS, ASSIGN: assignFn(ctx), Math });
       made.add(name); ctx[name] = v; out[name] = v;
     } catch (e: any) { errors[name] = plainCalcError(e, expr, i + 1); bad.add(name); }
   });

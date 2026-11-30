@@ -1,7 +1,7 @@
 // A calculation formula read in plain words: word names instead of data paths, × ÷ ≥ ≤, "x * 1" dropped,
 // IF(a, b, c) as "if a / then b / else c" on lines of their own. Quoted text is kept as it is.
 const FN: Record<string, string> = {
-  SUM: 'sum of', AVG: 'average of', AVERAGE: 'average of', MIN: 'lowest of', MAX: 'highest of', COUNT: 'count of', ROUND: 'round', ROUNDDOWN: 'round down', ROUNDUP: 'round up',
+  SUM: 'sum of', AVG: 'average of', AVERAGE: 'average of', MIN: 'lowest of', MAX: 'highest of', COUNT: 'count of', ROUND: 'round', ROUNDDOWN: 'round down', ROUNDUP: 'round up', LN: 'natural log of', EXP: 'e to the power',
   OR: 'any of', AND: 'all of', NOT: 'not', DAYS: 'days since', MONTHS: 'months since', YEARS: 'years since', TODAY: 'today', ITEM: 'item', SPLIT: 'split', CONTAINS: 'contains',
   LEFT: 'left', RIGHT: 'right', MID: 'middle', LEN: 'length of', UPPER: 'upper', LOWER: 'lower', TRIM: 'trim', STARTSWITH: 'starts with', ENDSWITH: 'ends with',
   COUNT_PAIRS: 'count pairs', WORST: 'worst in', COUNT_AT_LEAST: 'count at least', ANY_PAIR: 'any pair', ZIP: 'pair lists', ADD_DAYS: 'add days', DATE: 'date', TEXT: 'text',

@@ -54,6 +54,8 @@ router.post('/versions/:vid/publish', authMiddleware, h(async req => (await ml()
 router.post('/versions/:vid/predict', authMiddleware, h(async req => (await ml()).tryPredict(req.params.vid, req.body?.rows || [], req.user!)));
 router.get('/:id/versions', authMiddleware, h(async req => (await ml()).listVersions(req.params.id, req.user!)));
 router.post('/:id/train', authMiddleware, h(async req => (await ml()).train(req.params.id, req.body || {}, req.user!), 201));
+router.post('/:id/import', authMiddleware, h(async req => (await ml()).importArtifact(req.params.id, req.body || {}, req.user!), 201));
+router.post('/:id/input-map', authMiddleware, h(async req => (await ml()).setInputMap(req.params.id, req.body?.inputMap || {}, req.user!)));
 router.put('/:id/gate', authMiddleware, h(async req => (await ml()).setGate(req.params.id, req.body || {}, req.user!)));
 
 export default router;

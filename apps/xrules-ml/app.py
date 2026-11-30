@@ -7,7 +7,8 @@ by version id, so the API sends the artifact only when the service asks for it (
   POST /profile   column stats, outliers (IQR / z), correlation matrix, feature relevance to a target
   POST /prepare   apply steps (minmax, standard, robust, center, outliers, drop, keep, derive) → rows + fitted params
   POST /train     preprocessing + algorithm in one sklearn Pipeline, split, optional grid/random search → metrics, artifact
-  POST /predict   rows → predictions (+ probabilities / cluster) using a cached artifact
+  POST /predict   rows → predictions (+ probabilities / cluster) using a cached artifact (joblib or PMML)
+  POST /pmml/inspect  describe an imported PMML file (see pmml.py)
 """
 from __future__ import annotations
 
@@ -35,6 +36,8 @@ from sklearn.model_selection import GridSearchCV, RandomizedSearchCV, train_test
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import MinMaxScaler, OneHotEncoder, RobustScaler, StandardScaler
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
+
+from pmml import PmmlError, PmmlModel
 
 app = FastAPI(title="xrules-ml", version="1.0.0")
 
@@ -341,10 +344,22 @@ def predict(body: PredictIn):
     if m is None:
         if not body.artifact:
             return JSONResponse({"error": "need_artifact"}, status_code=409)
-        m = joblib.load(io.BytesIO(base64.b64decode(body.artifact)))
+        raw = base64.b64decode(body.artifact)
+        if raw.lstrip()[:1] == b"<":
+            try:
+                m = {"pmml": PmmlModel(raw.decode("utf-8"))}
+            except PmmlError as e:
+                raise HTTPException(400, str(e))
+        else:
+            m = _wrap(joblib.load(io.BytesIO(raw)))
         if len(_cache) > 50:
             _cache.pop(next(iter(_cache)))
         _cache[body.versionId] = m
+    if "pmml" in m:
+        try:
+            return _clean({"results": [m["pmml"].score(r) for r in body.rows]})
+        except PmmlError as e:
+            raise HTTPException(400, str(e))
     df = _frame(body.rows)
     missing = [c for c in m["features"] if c not in df.columns]
     if missing:
@@ -360,3 +375,49 @@ def predict(body: PredictIn):
             r["probability"] = float(max(proba[i])); r["probabilities"] = {str(c): float(v) for c, v in zip(classes, proba[i])}
         out.append(r)
     return _clean({"results": out})
+
+
+class PmmlIn(BaseModel):
+    pmml: str
+
+
+@app.post("/pmml/inspect")
+def pmml_inspect(body: PmmlIn):
+    """Read an uploaded PMML file: model type, PMML version, inputs, outputs, coefficients."""
+    try:
+        return _clean(PmmlModel(body.pmml).describe())
+    except PmmlError as e:
+        raise HTTPException(400, str(e))
+
+
+def _wrap(obj: Any) -> dict:
+    """A trained-in-xRules artifact is {pipeline, features, task}; a plain scikit-learn pickle is wrapped the same way."""
+    if isinstance(obj, dict) and "pipeline" in obj:
+        return obj
+    if not hasattr(obj, "predict"):
+        raise HTTPException(400, "The file is not a model (no predict method)")
+    feats = [str(f) for f in getattr(obj, "feature_names_in_", [])] or [f"x{i + 1}" for i in range(int(getattr(obj, "n_features_in_", 0) or 0))]
+    task = "classification" if hasattr(obj, "predict_proba") and hasattr(obj, "classes_") else "regression"
+    return {"pipeline": obj, "features": feats, "task": task}
+
+
+class PickleIn(BaseModel):
+    artifact: str
+
+
+@app.post("/pickle/inspect")
+def pickle_inspect(body: PickleIn):
+    """Read an uploaded scikit-learn pickle / joblib file: estimator, inputs, task, classes."""
+    try:
+        m = _wrap(joblib.load(io.BytesIO(base64.b64decode(body.artifact))))
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, f"Not a readable scikit-learn model file ({type(e).__name__}: {e})")
+    est = m["pipeline"]
+    final = est.steps[-1][1] if hasattr(est, "steps") else est
+    return _clean({"modelType": type(final).__name__, "algorithm": f"{type(final).__module__}.{type(final).__name__}", "function": m["task"],
+                   "inputs": [{"name": f, "type": "double"} for f in m["features"]],
+                   "target": {"name": "prediction", "values": [str(c) for c in getattr(est, "classes_", [])]} if m["task"] == "classification" else None,
+                   "outputs": ([{"name": f"probability({c})", "feature": "probability", "value": str(c)} for c in getattr(est, "classes_", [])] if m["task"] == "classification" else [])
+                   + [{"name": "prediction", "feature": "predictedValue"}], "supported": True})

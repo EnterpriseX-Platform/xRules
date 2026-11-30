@@ -152,9 +152,42 @@ export async function predict(projectId: string, modelRef: string, rows: any[], 
   if (!v) throw new ValidationError(o.version ? `Model ${m.slug} has no version ${o.version}` : `Model ${m.slug} has no published version`);
   // a pinned version must have been published (it may since have been retired by a newer one)
   if (o.version && !['PUBLISHED', 'RETIRED'].includes(v.status)) throw new ValidationError(`Model ${m.slug} version ${o.version} is ${v.status.toLowerCase()}, not published`);
+  // imported files (PMML / pickle): model input name ← word or field name, from model.config.inputMap
+  const map: Record<string, string> = (m.config as any)?.inputMap || {};
+  if ((v.config as any)?.kind && Object.keys(map).length) rows = rows.map(r => ({ ...r, ...Object.fromEntries(Object.entries(map).filter(([, f]) => f).map(([k, f]) => [k, pathGet(r, f)])) }));
   let r = await ml<any>('/predict', { versionId: v.id, rows }, 60_000);
   if (r.status === 409) r = await ml<any>('/predict', { versionId: v.id, rows, artifact: Buffer.from(v.artifact as any).toString('base64') }, 60_000);
   return { model: m.slug, version: v.version, results: r.data.results };
+}
+
+const pathGet = (o: any, p: string) => (p in (o || {}) ? o[p] : String(p).split('.').reduce((x: any, k: string) => x?.[k], o));
+
+/** Import a model file as a new version: PMML (text) or a scikit-learn pickle / joblib. Ready to publish; no training. */
+export async function importArtifact(modelId: string, body: { fileName?: string; contentBase64?: string; note?: string }, user: AuthUser) {
+  const m = await modelFor(modelId, user, 'write');
+  if (!body.contentBase64) throw new ValidationError('Choose a model file');
+  const buf = Buffer.from(body.contentBase64, 'base64');
+  if (buf.length > 20 * 1024 * 1024) throw new ValidationError('The file is larger than 20 MB');
+  const isPmml = buf.subarray(0, 512).toString('utf8').replace(/^\uFEFF/, '').trimStart().startsWith('<');
+  const info: any = isPmml ? (await ml<any>('/pmml/inspect', { pmml: buf.toString('utf8') }, 30_000)).data
+                           : (await ml<any>('/pickle/inspect', { artifact: body.contentBase64 }, 60_000)).data;
+  if (!info.supported) throw new ValidationError(info.reason || 'This model type is not supported');
+  const { createHash } = await import('node:crypto');
+  const last = await prisma.modelVersion.findFirst({ where: { modelId: m.id }, orderBy: { version: 'desc' } });
+  const kind = isPmml ? 'pmml' : 'pickle';
+  const config = { kind, fileName: body.fileName || (isPmml ? 'model.pmml' : 'model.pkl'), algorithm: info.algorithm || info.modelType, features: (info.inputs || []).map((i: any) => i.name), note: body.note || null };
+  const report = { kind, task: info.function, ...info, bytes: buf.length, sha256: createHash('sha256').update(buf).digest('hex'), importedBy: user.email };
+  const v = await prisma.modelVersion.create({ data: { modelId: m.id, version: (last?.version ?? 0) + 1, status: 'READY', config, report, artifact: buf, trainedAt: new Date(), createdById: user.userId } });
+  if (m.type !== 'PMML' && isPmml) await prisma.model.update({ where: { id: m.id }, data: { type: 'PMML' } }).catch(() => {});
+  return getVersion(v.id, user);
+}
+
+/** Which word / input field feeds each model input (imported models). Empty = same name. */
+export async function setInputMap(modelId: string, map: Record<string, string>, user: AuthUser) {
+  const m = await modelFor(modelId, user, 'write');
+  const clean = Object.fromEntries(Object.entries(map || {}).filter(([k, v]) => k && typeof v === 'string' && v.trim()).map(([k, v]) => [k, v.trim()]));
+  await prisma.model.update({ where: { id: m.id }, data: { config: { ...(m.config as any || {}), inputMap: clean } } });
+  return { inputMap: clean };
 }
 
 export async function tryPredict(versionId: string, rows: any[], user: AuthUser) {

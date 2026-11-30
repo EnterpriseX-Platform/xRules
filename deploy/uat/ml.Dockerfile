@@ -5,7 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends tini tzdata && 
 WORKDIR /app
 COPY apps/xrules-ml/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY apps/xrules-ml/app.py .
+COPY apps/xrules-ml/*.py ./
 USER app
 EXPOSE 4600
 ENTRYPOINT ["/usr/bin/tini", "--"]
