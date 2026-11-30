@@ -37,13 +37,6 @@ const FLOW: [string, string][] = [
   ['Promote', 'QA, then UAT, then PROD'],
 ];
 
-const PEGA: [string, string, string][] = [
-  ['Decision Strategy canvas', 'A strategy is written as numbered steps: start with, keep, score, rank by, fund down the ranking until a ceiling. Each step can be tried on cases before release.', 'Available'],
-  ['Next-best-action designer', 'Not built. The strategy steps above cover "who gets what, within a budget"; a question-by-question designer that writes those steps is planned.', 'Planned'],
-  ['Prediction studio', 'Import PMML or train an ML model, see its health in one line, and use the score as a word in any rule. Adaptive (self-learning) models are not built.', 'Partly available'],
-  ['Simulation', 'Backtest a decision flow on recent requests, run champion/challenger on a share of live traffic, and attach the "what changed" result to the approval request.', 'Available'],
-];
-
 const DEV: [string, string][] = [
   ['REST APIs and OpenAPI', 'Every published decision is an endpoint. Download its OpenAPI 3 document and generate a client.'],
   ['Low-code decision flows', 'Chain rules, models, connections and triggers in a flow without writing a service.'],
@@ -191,31 +184,6 @@ export function Welcome() {
             ))}
           </ol>
           <p className={`mt-4 text-[15px] leading-6 ${ink}`}>Any release can be rolled back to an earlier one in one step.</p>
-        </section>
-
-        {/* Pega comparison */}
-        <section className="py-10 border-t border-[#e0e0e0]">
-          <h2 className={`text-[28px] leading-9 font-light ${ink}`}>Against the four Pega tools</h2>
-          <div className="mt-6 border border-[#e0e0e0] overflow-x-auto">
-            <table className="w-full min-w-[560px] border-collapse text-[14px]">
-              <thead>
-                <tr className="bg-[#f4f4f4] text-left text-[12px] font-semibold text-[#525252]">
-                  <th className="px-4 h-10 w-[24%] font-semibold">Pega</th>
-                  <th className="px-4 h-10 font-semibold">xRules</th>
-                  <th className="px-4 h-10 w-[16%] font-semibold">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {PEGA.map(([p, x, s]) => (
-                  <tr key={p} className="border-t border-[#e0e0e0] align-top">
-                    <td className={`px-4 py-3 ${ink}`}>{p}</td>
-                    <td className={`px-4 py-3 leading-6 ${sub}`}>{x}</td>
-                    <td className={`px-4 py-3 ${s === 'Planned' ? 'text-[#6f6f6f]' : ink}`}>{s}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
         </section>
 
         {/* Developers */}
