@@ -10,8 +10,12 @@ import { useQueryClient } from '@tanstack/react-query';
 import { RequestData } from '@/components/topic/RequestData';
 import { compileExpr, getter, pathsOf, asWordValue } from '@/lib/expr';
 import { wordsInline } from '@/lib/formulaWords';
+import { useLocalRemove, RemovedRow } from '@/lib/listRemove';
+import { useTopicMakes } from '@/lib/topicMakes';
+import { Fragment } from 'react';
 
-type Line = { name: string; expr: string; label?: string };
+type Line = { name: string; expr: string; label?: string; id?: string };
+const lid = () => `l${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 const FUNCS: { name: string; insert: string; label: string; help?: string }[] = [
   { name: 'SUM', insert: 'SUM(', label: 'Sum' }, { name: 'AVERAGE', insert: 'AVERAGE(', label: 'Average' }, { name: 'COUNT', insert: 'COUNT(', label: 'Count' },
   { name: 'MIN', insert: 'MIN(', label: 'Lowest' }, { name: 'MAX', insert: 'MAX(', label: 'Highest' }, { name: 'OR', insert: 'OR(', label: 'Any of' }, { name: 'AND', insert: 'AND(', label: 'All of' },
@@ -116,7 +120,14 @@ const slug = (s: string, i: number) => { const a = s.toLowerCase().replace(/[^a-
 export function CalcDesigner({ rule, projectId, onChange }: { rule: any; projectId: string; onChange: (def: any) => void }) {
   const qc = useQueryClient();
   const [lines, setLines] = useState<Line[]>(() => (Array.isArray(rule.definition?.lines) && rule.definition.lines.length ? rule.definition.lines : [{ name: '', expr: '' }]));
-  const { terms, label, term } = useTerms(projectId);
+  const { terms: vocab, label, term } = useTerms(projectId);
+  // result names that are not words yet ("line total") read the same in every formula as words do: written with
+  // their name, kept as their data name, so another line using them never breaks
+  const terms = useMemo<Term[]>(() => [...vocab, ...lines.filter(l => l.name && l.label && l.label !== l.name && !vocab.some(t => t.path === l.name))
+    .map(l => ({ id: `line:${l.name}`, term: l.label!, path: l.name, type: 'number', values: [] } as any))], [vocab, lines]);
+  const tm = useTopicMakes(rule.topicId, rule.id);
+  const gone = useLocalRemove<Line>(l => l.id || '');
+  const [adding, setAddingWord] = useState<{ i: number; error?: string } | null>(null);
   const [focus, setFocus] = useState(0);
   const refs = useRef<(HTMLInputElement | null)[]>([]);
   const [sample, setSample] = useState<Record<string, any>>({});
@@ -126,7 +137,7 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
   const [draft, setDraft] = useState<{ i: number; text: string } | null>(null);
   // a result name that is not a word yet is kept on the line right away (nothing typed is lost) and waits for
   // "Add word" before it becomes a project word, so text glued by mistake never becomes a word
-  const isWord = (p: string) => terms.some(x => x.path === p);
+  const isWord = (p: string) => vocab.some(x => x.path === p);
   const nameOf = (l: Line) => (!l.name ? '' : isWord(l.name) ? label(l.name) : l.label || l.name);
   const resultRefs = useRef<(HTMLInputElement | null)[]>([]);
   const [focusResult, setFocusResult] = useState<number | null>(null);
@@ -143,7 +154,7 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
     const t = text.trim(); if (!t) return;
     const cur = latest.current[i];
     if (cur?.name && (t === nameOf(cur) || t === cur.name)) return;
-    const existing = terms.find(x => x.term.toLowerCase() === t.toLowerCase() || x.path === t);
+    const existing = vocab.find(x => x.term.toLowerCase() === t.toLowerCase() || x.path === t);
     if (existing) { emit(ls => ls.map((l, j) => (j === i ? { name: existing.path, expr: l.expr } : l))); return; }
     // not a word yet: kept on the line under a name of its own
     const taken = (p: string) => terms.some(x => x.path === p) || latest.current.some((l, j) => j !== i && l.name === p);
@@ -152,9 +163,18 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
   }
   async function addWord(i: number) {
     const l = latest.current[i]; if (!l?.name) return;
-    await api.post('/platform/vocabulary', { projectId, term: l.label || l.name, path: l.name, type: 'number' }).catch(() => {});
-    await qc.invalidateQueries({ queryKey: ['vocab', projectId] });
+    setAddingWord({ i });
+    try {
+      await api.post('/platform/vocabulary', { projectId, term: l.label || l.name, path: l.name, type: 'number' });
+      await qc.invalidateQueries({ queryKey: ['vocab', projectId] }); setAddingWord(null);
+    } catch (e: any) { setAddingWord({ i, error: String(e?.message || 'request failed') }); }
   }
+  const removeLine = (i: number) => {
+    const withIds = latest.current.map(l => (l.id ? l : { ...l, id: lid() }));
+    const l = withIds[i]; const text = `${nameOf(l) || 'Result'} = ${toLabels(l.expr, terms)}`;
+    emit(gone.remove(withIds, i, text));
+  };
+  const undoLine = (key: string) => emit(ls => gone.restore(ls, key));
   const insert = (text: string) => {
     const el = refs.current[focus]; const cur = draft?.i === focus ? draft.text : toLabels(lines[focus]?.expr || '', terms);
     const at = el && document.activeElement === el ? el.selectionStart ?? cur.length : cur.length;
@@ -185,8 +205,10 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
     <div className="grid gap-6 2xl:grid-cols-[minmax(0,1fr)_320px]">
       <div className="space-y-3">
         <div className="bg-white border border-[#e0e0e0]">
+          {gone.after(null).map(g => <RemovedRow key={`gone-${g.key}`} text={g.text} onUndo={() => undoLine(g.key)} />)}
           {lines.map((l, i) => (
-            <div key={i} data-calc-line={i} className="flex flex-wrap items-center gap-2 px-4 py-3 border-b border-[#e0e0e0] last:border-b-0">
+            <Fragment key={l.id || i}>
+            <div data-calc-line={i} className="flex flex-wrap items-center gap-2 px-4 py-3 border-b border-[#e0e0e0] last:border-b-0">
               <ResultName key={i} index={i} inputRef={el => { resultRefs.current[i] = el; }} missing={!l.name && !!l.expr.trim()} name={nameOf(l)} onDone={t => nameLine(i, t)} />
               <span className="text-[18px] text-[#525252]">=</span>
               <input ref={el => { refs.current[i] = el; }} aria-label={`Formula ${i + 1}`}
@@ -199,20 +221,29 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
               <span className="w-[150px] text-right text-[14px] tabular-nums text-[#161616]">
                 {results[i]?.ok && results[i].value !== undefined ? showValue(typeof results[i].value === 'number' ? Math.round(results[i].value * 1e6) / 1e6 : results[i].value, term(l.name)) : ''}
               </span>
-              <button type="button" tabIndex={-1} aria-label={`Remove line ${i + 1}`} disabled={lines.length === 1} onClick={() => emit(ls => ls.filter((_, j) => j !== i))}
+              <button type="button" tabIndex={-1} aria-label={`Remove line ${i + 1}`} disabled={lines.length === 1} onClick={() => removeLine(i)}
                 className="h-10 w-10 flex items-center justify-center text-[#525252] hover:bg-[#e8e8e8] disabled:opacity-30"><Trash2 className="h-4 w-4" /></button>
-              {/* what is wrong with the line, on the line */}
-              {results[i] && !results[i].ok && <div role="status" className="basis-full text-[13px] text-[#da1e28]">{(results[i] as any).error}</div>}
-              {l.name && !l.expr.trim() && <div role="status" className="basis-full text-[13px] text-[#da1e28]">No formula</div>}
-              {!l.name && l.expr.trim() && <div role="status" className="basis-full text-[13px] text-[#da1e28]">No result name</div>}
-              {l.name && !isWord(l.name) && (
-                <div className="basis-full flex items-center gap-3 text-[13px]">
-                  <span className="text-[#525252]">“{nameOf(l)}” is not a word yet</span>
-                  <button type="button" tabIndex={-1} className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => addWord(i)}>Add word</button>
-                </div>
-              )}
+              {/* what is wrong with the line, on the line: one row kept on every line so nothing moves when it appears */}
+              {(() => {
+                const also = l.name ? tm.alsoSetBy(l.name) : null;
+                const msg = results[i] && !results[i].ok ? (results[i] as any).error : l.name && !l.expr.trim() ? 'No formula' : !l.name && l.expr.trim() ? 'No result name' : '';
+                return (
+                  <div role="status" className="basis-full h-6 flex items-center gap-3 text-[13px] min-w-0 overflow-hidden whitespace-nowrap">
+                    {msg && <span className="text-[#da1e28] truncate" title={msg}>{msg}</span>}
+                    {!msg && also && <span className="text-[#8e6a00] truncate">Also set by {also.names.join(', ')} · the later step wins ({also.wins})</span>}
+                    {!msg && !also && l.name && !isWord(l.name) && <>
+                      <span className="text-[#525252] truncate">“{nameOf(l)}” is not a word yet</span>
+                      <button type="button" tabIndex={-1} disabled={adding?.i === i && !adding.error} className="h-6 px-2 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" onClick={() => addWord(i)}>{adding?.i === i && !adding.error ? 'Adding' : 'Add word'}</button>
+                      {adding?.i === i && adding.error && <span className="text-[#da1e28] truncate">Couldn&apos;t add — {adding.error}</span>}
+                    </>}
+                  </div>
+                );
+              })()}
             </div>
+            {gone.after(l.id || '').map(g => <RemovedRow key={`gone-${g.key}`} text={g.text} onUndo={() => undoLine(g.key)} />)}
+            </Fragment>
           ))}
+          {gone.orphans(lines).map(g => <RemovedRow key={`gone-${g.key}`} text={g.text} onUndo={() => undoLine(g.key)} />)}
           <button type="button" className="h-10 px-4 w-full text-left text-[14px] text-[#0f62fe] hover:bg-[#f4f4f4] flex items-center gap-1" onClick={addLine}><Plus className="h-4 w-4" /> Add line</button>
         </div>
         <div className="space-y-2">
