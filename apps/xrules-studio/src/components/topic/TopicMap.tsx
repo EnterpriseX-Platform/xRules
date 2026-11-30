@@ -19,6 +19,8 @@ import { StrategySteps } from './StrategySteps';
 import { AddStep, StagePanel, useStages } from './TopicStages';
 import { FromLibrary, LibrarySection, originOf } from './Library';
 import { FormulaWords } from '@/components/rule/FormulaWords';
+import { LookupTable } from '@/components/rule/LookupTable';
+import { asLookup } from '@/lib/lookupFormula';
 
 export type AddKind = { type: 'DECISION_TABLE' | 'FORMULA' | 'STRATEGY'; question?: string; stageId?: string };
 
@@ -42,6 +44,7 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
   const pickStage = (id: string) => { setOpenBox(null); setOpenStage(id); };
   const st = useStages(topic);
   const [hover, setHover] = useState<string | null>(null);
+  const [allWords, setAllWords] = useState(false);
 
   // numbered boxes, grouped by question or by step
   const groups = useMemo(() => {
@@ -111,11 +114,11 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
       const out: { d: string; on: string[] }[] = [];
       words.forEach(wd => wd.by.forEach(id => { const a = at(`w:${wd.id}`), b = at(`b:${id}`); if (a && b) out.push({ d: curve(a, b), on: [id] }); }));
       outs.forEach(ot => ot.from.forEach(id => { const a = at(`b:${id}`), b = at(`o:${ot.id}`); if (a && b) out.push({ d: curve(a, b), on: [id] }); }));
-      inner.forEach(([from, to]) => { const a = at(`b:${from}`), b = at(`b:${to}`); if (a && b) { const x = a.r + 14; out.push({ d: `M${a.r},${a.y} C${x},${a.y} ${x},${b.y} ${b.r},${b.y}`, on: [from, to] }); } });
+      inner.forEach(([from, to]) => { const a = at(`b:${from}`), b = at(`b:${to}`); if (a && b && b.l > a.r) out.push({ d: curve(a, b), on: [from, to] }); else if (a && b) { const x = a.r + 14; out.push({ d: `M${a.r},${a.y} C${x},${a.y} ${x},${b.y} ${b.r},${b.y}`, on: [from, to] }); } });
       const sig = JSON.stringify(out); if (sig !== last.current) { last.current = sig; setPaths(out); }
     };
     draw(); const ro = new ResizeObserver(draw); ro.observe(el); return () => ro.disconnect();
-  }, [words, outs, inner, open, openStage]);
+  }, [words, outs, inner, open, openStage, allWords]);
 
   const sel = boxes.find(b => b.d.id === open);
   const lit = (ids: string[]) => !!hover && ids.includes(hover);
@@ -123,7 +126,7 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
   const addFor = (g: Group) => g.stageId ? [{ label: '+ Decision', k: { type: 'DECISION_TABLE', stageId: g.stageId } }, { label: '+ Calculation', k: { type: 'FORMULA', stageId: g.stageId } }]
     : g.q === 'qualify' ? [{ label: '+ Decision', k: { type: 'DECISION_TABLE', question: 'qualify' } }] : g.q === 'amount' ? [{ label: '+ Calculation', k: { type: 'FORMULA', question: 'amount' } }] : g.q === 'choose' ? [{ label: '+ Strategy', k: { type: 'STRATEGY', question: 'choose' } }] : [];
   const [fromLib, setFromLib] = useState<string | null | undefined>(undefined);
-  const adds = (g: Group) => canWrite && addFor(g).length > 0 && <div className="flex gap-3">{addFor(g).map(a => <button key={a.label} type="button" className="h-8 text-[14px] text-[#0f62fe] hover:underline" onClick={() => onAdd(a.k as AddKind)}>{a.label}</button>)}
+  const adds = (g: Group) => canWrite && addFor(g).length > 0 && <div className="flex flex-wrap gap-x-3">{addFor(g).map(a => <button key={a.label} type="button" className="h-8 text-[14px] text-[#0f62fe] hover:underline" onClick={() => onAdd(a.k as AddKind)}>{a.label}</button>)}
     {(g.stageId || g.q !== 'choose') && <button type="button" className="h-8 text-[14px] text-[#0f62fe] hover:underline" onClick={() => setFromLib(g.stageId || null)}>+ From library</button>}</div>;
   const libModal = fromLib !== undefined && <FromLibrary projectId={projectId} topicId={topic.id} stageId={fromLib || undefined} onClose={() => setFromLib(undefined)} />;
   const groupTitle = (g: Group, cls: string) => g.stageId ? <button type="button" className={`${cls} text-left hover:text-[#0f62fe] hover:underline`} onClick={() => pickStage(g.stageId!)}>{g.title}</button> : <div className={cls}>{g.title}</div>;
@@ -148,38 +151,39 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
   );
 
   return (
-    <div ref={wrap} className="relative grid gap-x-16 gap-y-6 lg:grid-cols-[220px_minmax(0,1fr)_240px]">
+    <div ref={wrap} className="relative grid gap-x-10 gap-y-4 lg:grid-cols-[180px_minmax(0,1fr)_200px]">
       <svg className="absolute inset-0 w-full h-full pointer-events-none hidden lg:block" aria-hidden>
         {paths.map((p, i) => <path key={i} d={p.d} fill="none" stroke={lit(p.on) ? '#0f62fe' : '#c6c6c6'} strokeWidth={lit(p.on) ? 2 : 1} />)}
       </svg>
       <section className="min-w-0">
-        <h2 className="m-0 mb-3 text-[12px] font-semibold tracking-[.4px] text-[#525252]">COMES IN · words</h2>
-        <div className="space-y-2">
-          {words.map(w => (
-            <div key={w.id} data-node={`w:${w.id}`} className={`relative min-w-0 overflow-hidden break-words text-left [&_button]:!whitespace-normal [&_button]:text-left bg-white px-3 py-2 border ${w.requested ? 'border-dashed border-[#8d8d8d]' : 'border-[#e0e0e0]'}`}>
+        <h2 className="m-0 mb-2 text-[12px] font-semibold tracking-[.4px] text-[#525252]">COMES IN · {words.length} word{words.length === 1 ? '' : 's'}</h2>
+        {words.length > 0 && <button type="button" aria-expanded={allWords} className="h-8 mb-1 text-[14px] text-[#0f62fe] hover:underline" onClick={() => setAllWords(x => !x)}>{allWords ? 'Hide words' : 'Show all'}</button>}
+        <div className="space-y-1">
+          {allWords && words.map(w => (
+            <div key={w.id} data-node={`w:${w.id}`} className={`relative min-w-0 overflow-hidden break-words text-left text-[13px] [&_button]:!whitespace-normal [&_button]:text-left bg-white px-2 py-1 border ${w.requested ? 'border-dashed border-[#8d8d8d]' : 'border-[#e0e0e0]'}`}>
               <Chip item={{ kind: w.note === 'data set' ? 'data' : 'word', id: w.id, name: w.name, note: w.requested ? 'requested' : undefined, href: w.href }} />
-              {(w.requested || w.note) && <div className="text-[12px] text-[#6f6f6f] mt-0.5">{w.requested ? 'asked from IT' : w.note}</div>}
+              {(w.requested || w.note) && <div className="text-[12px] text-[#6f6f6f]">{w.requested ? 'asked from IT' : w.note}</div>}
             </div>
           ))}
           {links && !words.length && <div className="text-[14px] text-[#6f6f6f]">No words used yet</div>}
         </div>
       </section>
       <section className="min-w-0">
-        <h2 className="m-0 mb-3 text-[12px] font-semibold tracking-[.4px] text-[#525252]">IS DECIDED · in this topic</h2>
-        <div className="space-y-5">
+        <h2 className="m-0 mb-2 text-[12px] font-semibold tracking-[.4px] text-[#525252]">IS DECIDED · in this topic</h2>
+        <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(210px,1fr))]">
           {groups.map(g => (
-            <div key={g.title}>
-              {groupTitle(g, 'block text-[13px] text-[#525252] mb-1.5')}
-              <div className="space-y-2">
+            <div key={g.title} className="min-w-0">
+              {groupTitle(g, 'block w-full truncate text-[13px] text-[#525252] mb-1')}
+              <div className="space-y-1">
                 {g.boxes.map(b => {
                   const n = linesOf(b.d); const uses = inner.filter(([, to]) => to === b.d.id).map(([f]) => numOf(f)).filter(Boolean);
                   const meta = [originOf(b.d), n != null ? `${n.toLocaleString()} line${n === 1 ? '' : 's'}` : kindName(b.d.type), uses.length ? `uses ${uses.join(' and ')}` : '', tests(b.d), state(b.d)].filter(Boolean).join(' · ');
                   const bad = (b.d.tests?.fail || 0) > 0;
                   return (
                     <button key={b.d.id} data-node={`b:${b.d.id}`} onClick={() => setOpen(b.d.id)} onMouseEnter={() => setHover(b.d.id)} onMouseLeave={() => setHover(null)}
-                      className={`relative w-full text-left bg-white border px-4 py-3 grid grid-cols-[28px_minmax(0,1fr)] hover:border-[#0f62fe] ${hover === b.d.id ? 'border-[#0f62fe]' : 'border-[#8d8d8d]'}`}>
-                      <span className="text-[14px] text-[#525252] tabular-nums">{b.n}</span>
-                      <span><span className="block text-[16px] text-[#161616]">{b.d.name}</span><span className={`block text-[13px] mt-0.5 ${bad ? 'text-[#da1e28]' : 'text-[#525252]'}`}>{meta}</span></span>
+                      title={meta} className={`relative w-full text-left bg-white border px-2 py-1.5 grid grid-cols-[22px_minmax(0,1fr)] hover:border-[#0f62fe] ${hover === b.d.id ? 'border-[#0f62fe]' : 'border-[#8d8d8d]'}`}>
+                      <span className="text-[13px] text-[#525252] tabular-nums">{b.n}</span>
+                      <span className="min-w-0"><span className="block text-[14px] leading-5 text-[#161616] truncate">{b.d.name}</span><span className={`block text-[12px] leading-4 truncate ${bad ? 'text-[#da1e28]' : 'text-[#525252]'}`}>{meta}</span></span>
                     </button>
                   );
                 })}
@@ -193,12 +197,12 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
         </div>
       </section>
       <section className="min-w-0">
-        <h2 className="m-0 mb-3 text-[12px] font-semibold tracking-[.4px] text-[#525252]">GOES OUT</h2>
-        <div className="space-y-2">
+        <h2 className="m-0 mb-2 text-[12px] font-semibold tracking-[.4px] text-[#525252]">GOES OUT</h2>
+        <div className="space-y-1">
           {outs.map(o => (
-            <div key={o.id} data-node={`o:${o.id}`} className="relative min-w-0 overflow-hidden break-words [&_button]:!whitespace-normal [&_button]:text-left bg-white border border-[#e0e0e0] px-3 py-2">
+            <div key={o.id} data-node={`o:${o.id}`} className="relative min-w-0 overflow-hidden break-words [&_button]:!whitespace-normal [&_button]:text-left text-[13px] bg-white border border-[#e0e0e0] px-2 py-1">
               {o.item ? <Chip item={o.item} /> : <span className="text-[14px] text-[#161616]">{o.name}</span>}
-              <div className="text-[12px] text-[#6f6f6f] mt-0.5">{o.sub}</div>
+              <div className="text-[12px] text-[#6f6f6f]">{o.sub}</div>
             </div>
           ))}
           {links && !outs.length && <div className="text-[14px] text-[#6f6f6f]">Nothing goes out yet</div>}
@@ -236,7 +240,7 @@ function BoxPanel({ usedHere = [], topicId, projectId, box, links, label, numOf,
             {lines.length > 8 && <Link href={href(projectId, d)} className="inline-block mt-2 text-[14px]">and {(lines.length - 8).toLocaleString()} more lines</Link>}
             {!lines.length && <div className="text-[14px] text-[#6f6f6f]">No lines yet</div>}
           </>)}
-          {!d.libraryRef?.itemId && d.type === 'FORMULA' && <div className="space-y-1 text-[15px] leading-[26px]">{(d.definition?.lines || []).map((l: any, i: number) => <div key={i}><b className="font-semibold">{label(l.name)}</b> =<FormulaWords className="block pl-4" expr={String(l.expr || '')} label={label} /></div>)}</div>}
+          {!d.libraryRef?.itemId && d.type === 'FORMULA' && <div className="space-y-1 text-[15px] leading-[26px]">{(d.definition?.lines || []).map((l: any, i: number) => !dev && asLookup(String(l.expr || '')) ? <div key={i}><b className="font-semibold">{label(l.name)}</b><LookupTable expr={String(l.expr)} label={label} result={l.name} /></div> : <div key={i}><b className="font-semibold">{label(l.name)}</b> =<FormulaWords className="block pl-4" expr={String(l.expr || '')} label={label} /></div>)}</div>}
           {d.kind === 'flow' && <StrategySteps graph={d.graph} label={label} ruleChip={ruleChip} />}
           {d.type !== 'DECISION_TABLE' && d.type !== 'FORMULA' && d.kind !== 'flow' && <div className="text-[14px] text-[#6f6f6f]">{kindName(d.type)}; open it to read</div>}
           <LibrarySection projectId={projectId} d={d} label={label} canWrite={!!stage?.canWrite || !!canWriteBox} />
