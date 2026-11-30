@@ -256,7 +256,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         const picked = !everything && Array.isArray(data.fields) && data.fields.some((f: any) => f?.name && f?.from)
           ? Object.fromEntries(data.fields.filter((f: any) => f?.name && f?.from).map((f: any) => [f.name, readPath(ctx, String(f.from))]))
           : undefined;
-        const body = picked ?? (!everything && data.body !== undefined && data.body !== '' ? renderObject(data.body, ctx) : (ctx.__data ? findingsOutput(ctx) : (() => { const { input: _i, ...rest } = ctx; return rest; })()));
+        const body = data.from ? readPath(ctx, String(data.from)) : picked ?? (!everything && data.body !== undefined && data.body !== '' ? renderObject(data.body, ctx) : (ctx.__data ? findingsOutput(ctx) : (() => { const { input: _i, ...rest } = ctx; return rest; })()));
         const resp: ApiResponse = { __apiResponse: true, status: Number(data.status || 200), body, headers: data.headers };
         pushTrace(opts, cur, kind, t0, 'ok', { output: { status: resp.status } });
         return resp;
@@ -272,6 +272,20 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         ctx[data.outputAs || 'decision'] = out;
         stepOut = { passed: out?.passed, summary: out?.summary };
         if (sub.length) stepNote = `${sub.length} steps`;
+        break;
+      }
+
+      case 'topiccall': {
+        // run a topic (all its steps) on the request body; the answer lands in ctx[outputAs]
+        const topicId = data.topicId || data.topic;
+        if (!topicId) throw new Error(`topicCall node '${cur.id}' needs data.topicId`);
+        const mapped = data.inputMap ? renderObject(data.inputMap, ctx) : ctx.input?.body ?? ctx.input;
+        const { runTopic } = await import('../platform/topic-run.js');
+        const r = await runTopic(String(topicId), mapped, { cacheMs: Number(data.cacheMs ?? 10_000) });
+        ctx[data.outputAs || 'decision'] = r.output;
+        const failed = (r.trace || []).filter((x: any) => x.error);
+        if (failed.length) { stepStatus = 'error'; stepNote = failed.map((x: any) => `${x.name}: ${x.error}`).join('; '); }
+        stepOut = { outcome: r.output?.outcome, reason: r.output?.reason };
         break;
       }
 

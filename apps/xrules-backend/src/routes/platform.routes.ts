@@ -94,6 +94,7 @@ r.get('/topics/:id/tests/run', authMiddleware, h(async req => { const t = await 
 r.post('/tests/remove', authMiddleware, h(async req => (await import('../platform/topic-run.js')).stampCases(req.body?.ids, req.user, true)));
 r.post('/tests/restore', authMiddleware, h(async req => (await import('../platform/topic-run.js')).stampCases(req.body?.ids, req.user, false)));
 r.post('/tests/import', authMiddleware, h(async req => (await import('../platform/topic-run.js')).importCases(req.body, req.user), 201));
+r.post('/topics/:id/api', authMiddleware, h(async req => (await import('../platform/topic-api.js')).exposeTopic(req.params.id, req.body || {}, req.user)));
 r.post('/topics/:id/simulate', authMiddleware, h(async req => (await import('../platform/topics.js')).simulate(req.params.id, req.body, req.user)));
 r.get('/reviews', authMiddleware, h(req => gov.list(String(req.query.project_id), req.user, req.query.status as string | undefined)));
 r.post('/reviews', authMiddleware, h(req => gov.submit(req.body, req.user), 201));

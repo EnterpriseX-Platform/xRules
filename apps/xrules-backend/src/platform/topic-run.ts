@@ -43,16 +43,27 @@ export function clearReasons(codes: string[], specs: string[], info: (c: string)
   gone.forEach(c => codes.splice(codes.indexOf(c), 1)); return gone;
 }
 
-export async function runTopic(topicId: string, input: any, opts: { overrides?: Record<string, any> } = {}) {
-  const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
+export async function runTopic(topicId: string, input: any, opts: { overrides?: Record<string, any>; cacheMs?: number } = {}) {
+  const t = opts.cacheMs ? await cached(`t|${topicId}`, opts.cacheMs, () => prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }))
+    : await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
   if (!t) throw new NotFoundError('Topic');
   const { withDecisionDate, decisionDateIn } = await import('../services/table-eval.js');
   const set = topicSettings(t);
   // a case's own decision date wins over the topic's
-  return withDecisionDate(decisionDateIn(input) || set.decisionDate, () => runSteps(t, input, set, opts.overrides || {}));
+  return withDecisionDate(decisionDateIn(input) || set.decisionDate, () => runSteps(t, input, set, opts.overrides || {}, opts.cacheMs || 0));
 }
 
-async function runSteps(t: any, input: any, set: ReturnType<typeof topicSettings>, overrides: Record<string, any>) {
+// API calls (topicCall node) read the topic's decisions, settings and reason list through a short cache:
+// an edit reaches the API within cacheMs; Test runs and Studio runs never use it.
+const hot = new Map<string, { at: number; v: Promise<any> }>();
+function cached<T>(key: string, ms: number, load: () => Promise<T>): Promise<T> {
+  const c = hot.get(key);
+  if (c && Date.now() - c.at < ms) return c.v;
+  const v = load(); hot.set(key, { at: Date.now(), v }); v.catch(() => hot.delete(key));
+  return v;
+}
+
+async function runSteps(t: any, input: any, set: ReturnType<typeof topicSettings>, overrides: Record<string, any>, cacheMs = 0) {
   const topicId = t.id;
   const { withSettings } = await import('./product-settings.js');
   const product = typeof input?.product === 'string' && input.product.trim() ? input.product.trim() : t.product || null;
@@ -60,10 +71,14 @@ async function runSteps(t: any, input: any, set: ReturnType<typeof topicSettings
   const stages: any[] = Array.isArray(t.stages) ? (t.stages as any[]) : [];
   // an archived decision never runs; once the topic has steps, a decision taken out of every step does not run either
   const staged = new Set(stages.flatMap((s: any) => (s?.items || []).map(String)));
-  const rules = await Promise.all((await prisma.rule.findMany({ where: { topicId, status: { not: 'ARCHIVED' as any } }, orderBy: { createdAt: 'asc' } }))
+  const loadRules = async () => Promise.all((await prisma.rule.findMany({ where: { topicId, status: { not: 'ARCHIVED' as any } }, orderBy: { createdAt: 'asc' } }))
     .filter(r => t.shape !== 'steps' || !stages.length || staged.has(r.id))
     .map(r => { const x = overrides[r.id] ? { ...r, definition: overrides[r.id], libraryRef: null } : r; return withSettings(x, input, product).catch((e: any) => ({ ...x, settingError: String(e?.message || e) })); }));
-  const flows = await prisma.flow.findMany({ where: { topicId, status: { not: 'ARCHIVED' as any } }, orderBy: { createdAt: 'asc' } });
+  const loadFlows = () => prisma.flow.findMany({ where: { topicId, status: { not: 'ARCHIVED' as any } }, orderBy: { createdAt: 'asc' } });
+  const useCache = cacheMs > 0 && !Object.keys(overrides).length;
+  const [rules, flows] = useCache
+    ? await Promise.all([cached(`r|${topicId}|${product ?? ''}`, cacheMs, loadRules), cached(`f|${topicId}`, cacheMs, loadFlows)])
+    : await Promise.all([loadRules(), loadFlows()]);
   const order: string[] = [];
   // within a step, a rule that works out a word runs before the rules that use it; else the step's own order
   for (const s of stages) for (const i of byDependency((s?.items || []).map(String), rules)) if (!order.includes(i)) order.push(i);
@@ -72,7 +87,9 @@ async function runSteps(t: any, input: any, set: ReturnType<typeof topicSettings
 
   const { executeRule, reasonCatalogue } = await import('../services/execute.service.js');
   const { evaluateTable, rowMatches, usesGroupsOrReasons } = await import('../services/table-eval.js');
-  const catalogue = Object.assign(await reasonCatalogue(t.projectId), { noReason: set.noReason });
+  const base: any = useCache ? await cached(`c|${t.projectId}`, cacheMs, () => reasonCatalogue(t.projectId)) : await reasonCatalogue(t.projectId);
+  // a cached list is shared between calls: each run gets its own copy to hang noReason on
+  const catalogue = Object.assign(useCache ? Object.assign([...base], { project: base.project }) : base, { noReason: set.noReason });
   const ctx: any = JSON.parse(JSON.stringify(input || {}));
   const out: Record<string, any> = {}; const codes: string[] = []; const trace: any[] = [];
   const info = (c: string) => catalogue.find((x: any) => x.code === c) || { code: c, text: c, outcome: 'Decline', result: null, priority: Number.MAX_SAFE_INTEGER };

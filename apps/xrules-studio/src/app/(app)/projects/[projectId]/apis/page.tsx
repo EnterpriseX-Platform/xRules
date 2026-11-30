@@ -5,6 +5,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { PageHead, Table, Td, Tag, Btn, Input, Panel, Notice, Modal } from '@/components/pipeline/ui';
 import { usePerms } from '@/lib/perms';
+import { Dropdown } from '@/components/pipeline/Dropdown';
 
 export default function ApisPage() {
   const perms = usePerms();
@@ -16,10 +17,18 @@ export default function ApisPage() {
   const { data: traffic } = useQuery({ queryKey: ['traffic', projectId, 24], queryFn: () => api.get<any>(`/platform/monitor/traffic?project_id=${projectId}&hours=24`) });
   const callsBySpec: Record<string, number> = {};
   for (const o of traffic?.operations || []) callsBySpec[`${o.basePath}/v${o.version}`] = (callsBySpec[`${o.basePath}/v${o.version}`] || 0) + o.calls;
+  const [topicOpen, setTopicOpen] = useState(false); const [topicId, setTopicId] = useState('');
+  const { data: topics = [] } = useQuery({ queryKey: ['topics', projectId], enabled: topicOpen, queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
+  const fromTopic = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/platform/topics/${topicId}/api`, {}), onSuccess: r => router.push(`/p/${projectId}/apis/${r.spec.id}`) });
   const create = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/platform/specs', { projectId, name: f.name, basePath: f.basePath || undefined, version: Number(f.version) || 1, description: f.description }), onSuccess: s => router.push(`/p/${projectId}/apis/${s.id}`) });
   return (
     <div className="px-8 py-6">
-      <PageHead title="REST APIs" sub={`${specs.length} API${specs.length === 1 ? '' : 's'}`} actions={perms.integrate ? (<Btn onClick={() => setOpen(true)}>New API</Btn>) : undefined} />
+      <PageHead title="REST APIs" sub={`${specs.length} API${specs.length === 1 ? '' : 's'}`} actions={perms.integrate ? (<><Btn kind="tertiary" onClick={() => setTopicOpen(true)}>API from a topic</Btn><Btn onClick={() => setOpen(true)}>New API</Btn></>) : undefined} />
+      {topicOpen && (
+        <Modal title="API from a topic" onClose={() => setTopicOpen(false)} onSubmit={() => fromTopic.mutate()} submitLabel={fromTopic.isPending ? 'Publishing…' : 'Create and publish'} submitDisabled={!topicId || fromTopic.isPending} error={fromTopic.error ? String((fromTopic.error as any).message) : null}>
+          <div><div className="text-[12px] text-[#525252] mb-1.5">Topic</div><Dropdown value={topicId} onChange={setTopicId} options={(topics as any[]).map((t: any) => ({ value: t.id, label: t.name }))} /></div>
+        </Modal>
+      )}
       {open && (
         <Modal title="New API" onClose={() => setOpen(false)} wide onSubmit={() => create.mutate()} submitLabel={create.isPending ? 'Creating…' : 'Create'} submitDisabled={!f.name || create.isPending} error={create.error ? String((create.error as any).message) : null}>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

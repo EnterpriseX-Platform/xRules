@@ -108,6 +108,7 @@ const handler = async (req: Request, res: Response, next: any) => {
     const result = await runArtifact(route.projectId, route.flowId, { params, query: req.query, body: req.body ?? {}, headers: { 'x-request-id': requestId } }, {
       record: { targetType: 'operation', operationId: route.opId, requestId, apiKeyId: key.keyId, ip: req.ip, ua: req.headers['user-agent'] as string },
     });
+    res.setHeader('Server-Timing', `app;dur=${result.ms}`);
     let status = 200; let body: any = result.output;
     if (result.error) { status = 500; body = { error: { code: 'FLOW_ERROR', message: result.error, requestId } }; }
     else if (result.output?.__apiResponse) { status = result.output.status; body = result.output.body; for (const [h, v] of Object.entries(result.output.headers || {})) res.setHeader(h, String(v)); }
