@@ -13,6 +13,26 @@ import { useBulkRemove, RemovedCell } from '@/lib/listRemove';
 
 const show = (v: any) => (v === null || v === undefined || v === '' ? '—' : Array.isArray(v) ? (v.length ? v.join(' ') : '—') : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
+/** Lines that errored in the last run, across all cases: one erroring line fails every case, so the count of
+ *  failing cases says nothing; these are what to fix. */
+export function brokenLines(cases: any[]): { ruleId: string; name: string; line?: number; error: string }[] {
+  const out = new Map<string, { ruleId: string; name: string; line?: number; error: string }>();
+  for (const c of cases) for (const t of c?.lastResult?.output?._trace || []) {
+    if (!t?.id) continue;
+    if (t.lineErrors) for (const e of Object.values(t.lineErrors) as any[]) { if (e?.dependsOn) continue; const k = `${t.id}:${e?.line}`; if (!out.has(k)) out.set(k, { ruleId: t.id, name: t.name, line: e?.line, error: String(e?.error || '') }); }
+    else if (t.error && !out.has(`${t.id}:`)) out.set(`${t.id}:`, { ruleId: t.id, name: t.name, error: String(t.error) });
+  }
+  return Array.from(out.values());
+}
+
+/** "1 line has an error · tests can't run", linking to the first broken line. */
+function BrokenNote({ projectId, broken }: { projectId: string; broken: ReturnType<typeof brokenLines> }) {
+  const b = broken[0];
+  return (
+    <span className="text-[#da1e28]">{broken.length} line{broken.length === 1 ? ' has' : 's have'} an error · tests can't run · <Link href={`/p/${projectId}/rules/${b.ruleId}`} title={b.error} className="text-[#0f62fe]">{b.name}{b.line ? ` line ${b.line}` : ''}</Link></span>
+  );
+}
+
 /** Whether a rule did anything for a case in its last topic run: matched lines, added or cleared reasons, set the
  *  outcome, or worked out a value. */
 export function appliedIn(c: any, ruleId: string): boolean {
@@ -70,13 +90,15 @@ export function TopicTestsLine({ projectId, topicId, runKey, staleSince, canWrit
   const failing = mine.filter(c => c.lastStatus === 'FAIL' || c.lastStatus === 'ERROR').length;
   const pass = list.filter(c => c.lastStatus === 'PASS').length;
   const of = list.length;
+  const broken = brokenLines(list);
   return (
     <>
       <span className="inline-flex items-center gap-1 text-[14px] text-[#161616] whitespace-nowrap">
         <button type="button" className="h-8 px-2 hover:bg-[#e8e8e8] text-left tabular-nums" aria-expanded={open} onClick={() => { setOnlyBox(!!focus); setOpen(true); }}>
           {!list.length ? 'No cases yet' : focus ? (list.every(c => !c.lastResult) ? `${list.length} cases, not run yet` : <>{mine.length} case{mine.length === 1 ? '' : 's'} where this rule applied{mine.length > 0 && <> · <span className={failing ? 'text-[#da1e28]' : 'text-[#198038]'}>{failing ? `${failing} of them fail` : 'all pass'}</span></>}</>)
-                : <>Cases <span className={pass < of ? 'text-[#da1e28]' : 'text-[#198038]'}>{pass} of {of}</span> pass</>}
+                : broken.length ? null : <>Cases <span className={pass < of ? 'text-[#da1e28]' : 'text-[#198038]'}>{pass} of {of}</span> pass</>}
         </button>
+        {!focus && list.length > 0 && broken.length > 0 && <span className="px-2"><BrokenNote projectId={projectId} broken={broken} /></span>}
         {list.length > 0 && <button type="button" disabled={running} className="h-8 min-w-[76px] px-2 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#525252] text-left" onClick={run}>{running ? 'Running…' : 'Run'}</button>}
       </span>
       {open && (
@@ -133,12 +155,13 @@ export function TopicTests({ projectId, topicId, focusId, canWrite = true, outpu
     });
   }
   const pass = list.filter(c => c.lastStatus === 'PASS').length; const fail = list.filter(c => c.lastStatus === 'FAIL' || c.lastStatus === 'ERROR').length;
+  const broken = brokenLines(list);
 
   return (
     <section className={bare ? 'min-w-0 max-w-full' : 'bg-white border border-[#e0e0e0] min-w-0 max-w-full overflow-hidden'}>
       <div className="flex items-center gap-2 px-4 h-12 border-b border-[#e0e0e0]">
         <h2 className="m-0 flex-1 text-[14px] font-semibold text-[#161616]">Cases</h2>
-        {list.length > 0 && <span className="min-w-[150px] text-right text-[13px] tabular-nums text-[#525252]">{run.isPending ? 'Running…' : <><span className="text-[#198038]">{pass} pass</span>{fail ? <> · <span className="text-[#da1e28]">{fail} fail</span></> : null}</>}</span>}
+        {list.length > 0 && <span className="min-w-[150px] text-right text-[13px] tabular-nums text-[#525252]">{run.isPending ? 'Running…' : broken.length ? <BrokenNote projectId={projectId} broken={broken} /> : <><span className="text-[#198038]">{pass} pass</span>{fail ? <> · <span className="text-[#da1e28]">{fail} fail</span></> : null}</>}</span>}
         {list.length > 0 && <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" disabled={run.isPending} onClick={() => run.mutate()}>Run</button>}
         {canWrite && <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setImporting(true)}>Import</button>}
       </div>

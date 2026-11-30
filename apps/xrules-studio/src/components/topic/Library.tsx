@@ -71,6 +71,13 @@ export function MakeSetting({ ruleId, type, line, index, label, columns, onClose
   );
 }
 
+/** True when the box panel's ORIGIN part lists the lines itself (with their numbers to click), so WHAT IT DOES must not list them too. */
+export function originListsLines(d: any, canWrite: boolean) {
+  if (d?.kind !== 'rule' || d.libraryRef?.itemId || !canWrite) return false;
+  const lines: any[] = d.type === 'FORMULA' ? d.definition?.lines || [] : d.type === 'DECISION_TABLE' ? d.definition?.rules || [] : [];
+  return lines.some(l => numbersIn(d.type, l).length > 0);
+}
+
 /** The library part of a box panel: how this step uses the item, which version, every line and where it came from. */
 export function LibrarySection({ projectId, d, label, canWrite }: { projectId: string; d: any; label: (p: string) => string; canWrite: boolean }) {
   const qc = useQueryClient();
@@ -131,13 +138,13 @@ export function LibrarySection({ projectId, d, label, canWrite }: { projectId: s
   );
 
   if (info.kind === 'none' || info.kind === 'item') return (
-    <div className="mt-6">
+    <div>
+      {canWrite && sharable && lines.some((_, i) => numbersIn(d.type, lines[i].line).length) && (
+        <>{casePick && <div className="mb-3">{casePick}</div>}<ol className="m-0 mb-6 pl-0 list-none space-y-1 text-[14px]">{lines.map((l, i) => <li key={i} className="group flex gap-3 items-baseline"><span className="text-[#6f6f6f] tabular-nums w-6 shrink-0">{i + 1}</span><span className="flex-1 min-w-0">{lineView(l, i)}</span>{worked(l, i)}{lineMenu(l, i)}</li>)}</ol></>)}
       <H>ORIGIN</H>
       <div className="flex flex-wrap items-center gap-3 text-[14px]"><span>{info.kind === 'item' ? 'Library item' : 'Made here'}</span>
         {info.kind === 'none' && canWrite && sharable && <button type="button" className="h-8 px-3 text-[14px] border border-[#8d8d8d] hover:bg-[#e8e8e8]" disabled={move.isPending} onClick={() => move.mutate()}>Move to library</button>}
         {info.kind === 'item' && <Link href={`/p/${projectId}/library?item=${d.id}`}>See who uses it</Link>}</div>
-      {canWrite && sharable && lines.some((_, i) => numbersIn(d.type, lines[i].line).length) && (
-        <>{casePick && <div className="mt-3">{casePick}</div>}<ol className="m-0 mt-3 pl-0 list-none space-y-1 text-[14px]">{lines.map((l, i) => <li key={i} className="group flex gap-3 items-baseline"><span className="text-[#6f6f6f] tabular-nums w-6 shrink-0">{i + 1}</span><span className="flex-1 min-w-0">{lineView(l, i)}</span>{worked(l, i)}{lineMenu(l, i)}</li>)}</ol></>)}
       {mk}
     </div>
   );

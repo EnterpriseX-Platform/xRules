@@ -17,7 +17,7 @@ import { Chip, type LinkItem } from '@/components/links/Links';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { StrategySteps } from './StrategySteps';
 import { AddStep, StagePanel, useStages } from './TopicStages';
-import { FromLibrary, LibrarySection, originOf } from './Library';
+import { FromLibrary, LibrarySection, originListsLines, originOf } from './Library';
 import { FormulaWords } from '@/components/rule/FormulaWords';
 import { LookupTable } from '@/components/rule/LookupTable';
 import { asLookup } from '@/lib/lookupFormula';
@@ -83,7 +83,7 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
         } else if (inTopic.has(u.id) && !inner.some(([a, b]) => a === u.id && b === d.id)) { inner.push([u.id, d.id]); usedInside.add(u.id); }
       }
       for (const u of l.usedBy) {
-        if (inTopic.has(u.id)) continue;
+        if (inTopic.has(u.id)) { if (u.kind === 'decision' && !inner.some(([a, b]) => a === d.id && b === u.id)) { inner.push([d.id, u.id]); usedInside.add(d.id); } continue; }
         const x = o.get(u.id) || { id: u.id, name: u.name, sub: u.kind === 'api' ? `API${u.note ? ` · ${u.note}` : ''}` : 'used by flow', item: u, from: [] as string[] };
         x.from.push(d.id); o.set(u.id, x);
       }
@@ -228,6 +228,7 @@ type StageOps = { canWrite: boolean; stages: { id: string; name: string; items: 
 function BoxPanel({ usedHere = [], topicId, projectId, box, links, label, numOf, onPick, onClose, onSimulate, ds, stage, canWriteBox }: { topicId?: string; canWriteBox?: boolean; projectId: string; box: Box; links: any; label: (p: string) => string; numOf: (id: string) => number | undefined; onPick: (id: string) => void; onClose: () => void; onSimulate: () => void; ds: any[]; stage?: StageOps; usedHere?: any[] }) {
   const d = box.d; const [dev] = useDevMode(); const qc = useQueryClient(); const [allUses, setAllUses] = useState(false);
   const lines = d.type === 'DECISION_TABLE' ? tableSentences(d.definition, label) : [];
+  const own = originListsLines(d, !!stage?.canWrite || !!canWriteBox);
   const ruleChip = (slug: string) => { const r = ds.find(x => x.kind === 'rule' && (x.slug === slug || x.id === slug)); return r ? { kind: r.question === 'amount' ? 'amount' : 'qualify', id: r.id, name: r.name, href: href(projectId, r) } as LinkItem : null; };
   const item = (it: LinkItem) => numOf(it.id) ? <button className="text-[#0f62fe] underline underline-offset-[3px]" onClick={() => onPick(it.id)}>{it.name}</button> : <Chip item={it} />;
   const H = ({ children }: { children: React.ReactNode }) => <h3 className="m-0 mb-2 text-[12px] font-semibold tracking-[.4px] text-[#525252]">{children}</h3>;
@@ -247,19 +248,19 @@ function BoxPanel({ usedHere = [], topicId, projectId, box, links, label, numOf,
       <div className="grid gap-8 px-6 py-5 xl:grid-cols-[minmax(0,1fr)_280px]">
         <div className="min-w-0">
           <div className="flex items-baseline gap-4"><H>WHAT IT DOES</H><span className="flex-1" /><Link href={href(projectId, d)} className="text-[13px]">Edit</Link></div>
-          {d.libraryRef?.itemId ? null : d.type === 'DECISION_TABLE' && (<>
+          {d.libraryRef?.itemId || own ? null : d.type === 'DECISION_TABLE' && (<>
             <ol className="m-0 pl-0 list-none space-y-1.5 text-[15px] leading-[24px]">{lines.slice(0, 8).map((s, i) => <li key={i} className="flex gap-3"><span className="text-[#6f6f6f] tabular-nums w-6 shrink-0">{i + 1}</span><span>{s}</span></li>)}</ol>
             {lines.length > 8 && <Link href={href(projectId, d)} className="inline-block mt-2 text-[14px]">and {(lines.length - 8).toLocaleString()} more lines</Link>}
             {!lines.length && <div className="text-[14px] text-[#6f6f6f]">No lines yet</div>}
           </>)}
-          {!d.libraryRef?.itemId && d.type === 'FORMULA' && <div className="space-y-1 text-[15px] leading-[26px]">{(d.definition?.lines || []).map((l: any, i: number) => !dev && asLookup(String(l.expr || '')) ? <div key={i}><b className="font-semibold">{label(l.name)}</b><LookupTable expr={String(l.expr)} label={label} result={l.name} /></div> : <div key={i}><b className="font-semibold">{label(l.name)}</b> =<FormulaWords className="block pl-4" expr={String(l.expr || '')} label={label} /></div>)}</div>}
+          {!d.libraryRef?.itemId && !own && d.type === 'FORMULA' && <div className="space-y-1 text-[15px] leading-[26px]">{(d.definition?.lines || []).map((l: any, i: number) => !dev && asLookup(String(l.expr || '')) ? <div key={i}><b className="font-semibold">{label(l.name)}</b><LookupTable expr={String(l.expr)} label={label} result={l.name} /></div> : <div key={i}><b className="font-semibold">{label(l.name)}</b> =<FormulaWords className="block pl-4" expr={String(l.expr || '')} label={label} /></div>)}</div>}
           {d.kind === 'flow' && <StrategySteps graph={d.graph} label={label} ruleChip={ruleChip} />}
           {d.type !== 'DECISION_TABLE' && d.type !== 'FORMULA' && d.kind !== 'flow' && <div className="text-[14px] text-[#6f6f6f]">{kindName(d.type)}; open it to read</div>}
           <LibrarySection projectId={projectId} d={d} label={label} canWrite={!!stage?.canWrite || !!canWriteBox} />
         </div>
         <aside className="space-y-5 text-[14px] xl:border-l xl:border-[#e0e0e0] xl:pl-6">
           <div><H>USES{links?.uses?.length ? ` · ${links.uses.length}` : ''}</H>{links?.uses?.length ? <ul className="m-0 p-0 list-none space-y-1.5">{(allUses ? links.uses : links.uses.slice(0, 6)).map((u: LinkItem) => <li key={u.kind + u.id}>{item(u)} {u.kind !== 'word' && <span className="text-[#6f6f6f]">{u.kind === 'data' ? 'data set' : 'rule'}</span>}</li>)}{links.uses.length > 6 && <li><button type="button" className="text-[13px] text-[#0f62fe] hover:underline" onClick={() => setAllUses(x => !x)}>{allUses ? 'Show fewer' : `Show all ${links.uses.length}`}</button></li>}</ul> : <div className="text-[#6f6f6f]">Nothing</div>}</div>
-          <div><H>USED BY</H>{(links?.usedBy?.length || usedHere.length) ? <ul className="m-0 p-0 list-none space-y-1.5">{usedHere.map((u: any) => <li key={u.id}><button className="text-[#0f62fe] underline underline-offset-[3px]" onClick={() => onPick(u.id)}>{u.name}</button> <span className="text-[#6f6f6f]">rule in this topic</span></li>)}{(links?.usedBy || []).map((u: LinkItem) => <li key={u.kind + u.id}>{item(u)} <span className="text-[#6f6f6f]">{u.kind === 'api' ? `API${u.note ? ` · ${u.note}` : ''}` : 'flow'}</span></li>)}</ul> : <div className="text-[#6f6f6f]">Gives the topic's result</div>}</div>
+          <div><H>USED BY</H>{(links?.usedBy?.length || usedHere.length) ? <ul className="m-0 p-0 list-none space-y-1.5">{usedHere.map((u: any) => <li key={u.id}><button className="text-[#0f62fe] underline underline-offset-[3px]" onClick={() => onPick(u.id)}>{u.name}</button> <span className="text-[#6f6f6f]">rule in this topic</span></li>)}{(links?.usedBy || []).filter((u: LinkItem) => !usedHere.some((h: any) => h.id === u.id)).map((u: LinkItem) => <li key={u.kind + u.id}>{item(u)} <span className="text-[#6f6f6f]">{u.kind === 'api' ? `API${u.note ? ` · ${u.note}` : ''}` : u.kind === 'decision' ? 'rule in this topic' : 'flow'}</span></li>)}</ul> : <div className="text-[#6f6f6f]">Gives the topic's result</div>}</div>
           <div><H>CHECKED BY</H>{links?.checks?.total ? <div className={links.checks.fail ? 'text-[#da1e28]' : 'text-[#198038]'}>{links.checks.total} case{links.checks.total === 1 ? '' : 's'} of its own · {links.checks.fail ? `${links.checks.fail} fail` : links.checks.pass === links.checks.total ? 'all pass' : `${links.checks.pass} pass`}</div> : !topicId ? <div className="text-[#6f6f6f]">No cases yet</div> : null}
             {topicId && d.kind === 'rule' && <div className="-ml-2 mt-1"><TopicTestsLine projectId={projectId} topicId={topicId}
               focus={{ id: d.id, name: d.name, fields: [...(d.definition?.outputs || []), ...(d.definition?.lines || [])].map((o: any) => String(o?.name || '')).filter(Boolean) }} /></div>}</div>

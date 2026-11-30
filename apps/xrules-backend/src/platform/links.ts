@@ -46,7 +46,14 @@ export async function links(kind: 'rule' | 'flow', id: string, user: AuthUser) {
     uses.push({ kind: 'word', id: t.path, name: t.term, note: t.description?.startsWith('Requested') ? 'requested' : t.type, href: `/p/${row.projectId}/vocabulary` });
   }
   const ub = await usedBy(kind, id);
+  // decisions and calculations in the same topic that read a word this one works out
+  const readers: any[] = [];
+  if (kind === 'rule' && row.topicId && produced.size) {
+    const sibs = await prisma.rule.findMany({ where: { topicId: row.topicId, id: { not: id }, status: { not: 'ARCHIVED' as any } }, select: { id: true, name: true, type: true, definition: true } });
+    for (const r of sibs as any[]) if (fieldsOf(r.definition, null).some(f => produced.has(f))) readers.push({ kind: 'decision', id: r.id, name: r.name, note: 'reads its result', href: `/p/${row.projectId}/rules/${r.id}` });
+  }
   const usedByList = [
+    ...readers,
     ...ub.flows.map((f: any) => ({ kind: 'flow', id: f.id, name: f.name, href: `/p/${row.projectId}/flows/${f.id}` })),
     ...ub.operations.map((o: any) => ({ kind: 'api', id: o.id, name: `${o.method} ${o.path}`, note: o.spec?.name, href: `/apis/${o.spec?.id}` })),
   ];

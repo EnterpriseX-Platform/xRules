@@ -21,6 +21,9 @@ const useToasts = create<{ list: Toast[]; push: (t: Omit<Toast, 'id'>) => void; 
   drop: id => set(s => ({ list: s.list.filter(x => x.id !== id) })),
 }));
 
+/** The same "Removed … · Undo" toast for a removal that is not a list row (a step of a topic). */
+export function toastRemoved(message: string, undo?: () => Promise<unknown>) { useToasts.getState().push({ message, undo }); }
+
 /** Rendered once (Providers): "Removed reason code M021 · Undo". */
 export function RemoveToasts() {
   const { list, drop, push } = useToasts();

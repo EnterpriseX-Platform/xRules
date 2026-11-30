@@ -9,6 +9,7 @@ import { api } from '@/lib/api';
 import { kindName } from '@/lib/kinds';
 import { Btn, Input, Modal } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
+import { toastRemoved } from '@/lib/listRemove';
 
 export type Stage = { id: string; name: string; items: string[] };
 const isCalc = (d: any) => d.question === 'amount';
@@ -32,7 +33,17 @@ export function useStages(topic: any) {
     moveItem: (stageId: string, id: string, by: number) => put(stages.map(s => { if (s.id !== stageId) return s; const n = [...s.items]; const i = n.indexOf(id); const j = i + by; if (i < 0 || j < 0 || j >= n.length) return s; n.splice(i, 1); n.splice(j, 0, id); return { ...s, items: n }; })),
     takeOut: (id: string) => put(stages.map(s => ({ ...s, items: s.items.filter(x => x !== id) }))),
     rename: (stageId: string, name: string) => put(stages.map(s => (s.id === stageId ? { ...s, name } : s))),
-    remove: (stageId: string) => put(stages.filter(s => s.id !== stageId)),
+    // removed at once; the toast's Undo puts the step back where it was, with what it held that is not in another step now
+    remove: async (stageId: string) => {
+      const at = stages.findIndex(s => s.id === stageId); const gone = stages[at]; if (!gone) return;
+      await save.mutateAsync(stages.filter(s => s.id !== stageId));
+      toastRemoved(`Removed step ${gone.name}`, async () => {
+        const now: Stage[] = (qc.getQueryData<any>(['topic', topic.id])?.stages as Stage[]) || stages.filter(s => s.id !== stageId);
+        const held = new Set(now.flatMap(s => s.items));
+        const back = [...now]; back.splice(Math.min(at, back.length), 0, { ...gone, items: gone.items.filter(x => !held.has(x)) });
+        await save.mutateAsync(back);
+      });
+    },
     add: (name: string) => put([...stages, { id: '', name, items: [] }]),
   };
 }
@@ -56,7 +67,6 @@ export function StagePanel({ projectId, topic, stageId, canWrite, onPick, onClos
   const s = useStages(topic); const ds: any[] = topic.decisions || [];
   const i = s.stages.findIndex(x => x.id === stageId); const st = s.stages[i];
   const [name, setName] = useState<string | null>(null);
-  const [removing, setRemoving] = useState(false);
   if (!st) return null;
   const items = st.items.map(id => ds.find(d => d.id === id)).filter(Boolean) as any[];
   const act = 'h-10 px-4 inline-flex items-center gap-1 text-[14px] border border-[#8d8d8d] text-[#161616] hover:bg-[#e8e8e8] disabled:opacity-30';
@@ -104,13 +114,8 @@ export function StagePanel({ projectId, topic, stageId, canWrite, onPick, onClos
           <button className={act} disabled={i === 0} onClick={() => s.move(i, -1)}><ArrowUp className="h-4 w-4" />Move up</button>
           <button className={act} disabled={i === s.stages.length - 1} onClick={() => s.move(i, 1)}><ArrowDown className="h-4 w-4" />Move down</button>
           <span className="flex-1" />
-          <button className={`${act} text-[#da1e28] border-[#da1e28] hover:bg-[#fff1f1]`} onClick={() => setRemoving(true)}>Remove step</button>
+          <button className={`${act} text-[#da1e28] border-[#da1e28] hover:bg-[#fff1f1]`} disabled={s.save.isPending} onClick={() => { s.remove(st.id).catch(() => {}); onClose(); }}>Remove step</button>
         </div>
-      )}
-      {removing && (
-        <Modal title={`Remove step "${st.name}"`} danger submitLabel="Remove" onClose={() => setRemoving(false)} onSubmit={() => { s.remove(st.id); setRemoving(false); onClose(); }}>
-          <div className="text-[14px]">{items.length ? `${items.length} decision${items.length === 1 ? '' : 's'} in it stay in the topic under Not in a step.` : 'The step is empty.'}</div>
-        </Modal>
       )}
     </section>
   );
