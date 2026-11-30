@@ -61,7 +61,15 @@ const eventsSql = (all = false) => `
       LEFT JOIN topics tt ON b."targetType" = 'topic' AND tt.id = b."targetId"
       LEFT JOIN topics t ON t.id = COALESCE(r."topicId", f."topicId")
     WHERE ${all ? 'TRUE' : 'b."projectId" = ANY($1)'} AND br.status <> 'PENDING' AND b."createdAt" < $3 AND COALESCE(b."finishedAt", now() AT TIME ZONE 'UTC') >= $2
-  ) s WHERE s.at >= $2 AND s.at < $3`;
+  ) s WHERE s.at >= $2 AND s.at < $3
+  UNION ALL
+  -- live product decisions taken while a champion / challenger experiment ran, with the arm that answered
+  SELECT d.id, 'decision'::text, d."createdAt", COALESCE(x.name, '${NONE}'), COALESCE(t.name, '${NONE}'), COALESCE(t.product, '${NONE}'),
+    d.arm, 'experiment'::text, '${NONE}'::text, NULL::text,
+    CASE WHEN d.error IS NULL THEN 'SUCCESS' ELSE 'FAILED' END, d.error IS NOT NULL, d.ms,
+    COALESCE(d.outcome, CASE WHEN d.error IS NOT NULL THEN 'error' ELSE 'ok' END), COALESCE(d.result, '${NONE}'), x."projectId"
+  FROM experiment_decisions d JOIN experiments x ON x.id = d."experimentId" LEFT JOIN topics t ON t.id = x."topicId"
+  WHERE ${all ? 'TRUE' : 'x."projectId" = ANY($1)'} AND d."createdAt" >= $2 AND d."createdAt" < $3`;
 
 function where(q: ExploreQuery, params: any[]) {
   const parts: string[] = [];
@@ -210,9 +218,16 @@ export const listSources = () => sources().map(s => ({ name: s.name, label: s.na
 export async function event(kind: string, id: string, user: AuthUser) {
   if (kind === 'decision') {
     const e = await prisma.execution.findUnique({ where: { id }, include: { rule: { select: { projectId: true, slug: true, name: true } }, flow: { select: { projectId: true, slug: true, name: true } } } });
-    if (!e) throw new NotFoundError('Decision');
+    if (e) {
     await projectScope(e.rule?.projectId || e.flow?.projectId || '', user);
     return { kind, id, at: e.createdAt, name: e.rule?.name || e.flow?.name, input: e.input, output: e.output, error: e.error, ms: e.duration, trace: e.trace, findings: e.findings, executionPage: true };
+    }
+  }
+  if (kind === 'decision') {
+    const d = await (prisma as any).experimentDecision.findUnique({ where: { id } });
+    if (d) { const x = await (prisma as any).experiment.findUnique({ where: { id: d.experimentId } }); await projectScope(x.projectId, user);
+      return { kind, id, at: d.createdAt, name: `${x.name} (${d.arm})`, input: null, output: { outcome: d.outcome, decisionResult: d.result, line: d.line, arm: d.arm, key: d.key }, error: d.error, ms: d.ms }; }
+    throw new NotFoundError('Decision');
   }
   if (kind === 'simulation') {
     const r = await prisma.bulkRunRow.findUnique({ where: { id }, include: { run: true } });
