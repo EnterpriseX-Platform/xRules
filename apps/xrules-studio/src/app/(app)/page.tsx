@@ -21,7 +21,6 @@ function Section({ title, count, children, empty }: { title: string; count?: num
 const Row = ({ href, children }: { href: string; children: React.ReactNode }) => (
   <Link href={href} className="flex flex-wrap items-center gap-x-6 gap-y-1 px-5 py-3.5 border-b border-[#e0e0e0] last:border-b-0 hover:bg-[#f4f4f4]">{children}</Link>
 );
-const REVIEW: Record<string, [string, any]> = { PENDING: ['In review', 'blue'], APPROVED: ['Approved', 'green'], REJECTED: ['Sent back', 'red'], WITHDRAWN: ['Withdrawn', 'gray'] };
 
 export default function HomePage() {
   const perms = usePerms();
@@ -38,9 +37,9 @@ export default function HomePage() {
   const STATE: Record<string, string> = { live: 'Live', draft: 'Draft', review: 'Waiting for approval', empty: 'Empty' };
   const needs: { key: string; title: string; sub?: string; href: string; act: string; bad?: boolean }[] = [
     ...(perms.write ? h.failingTests.map((c: any) => ({ key: `f${c.id}`, title: 'A test case fails', sub: `${c.target} · ${c.name}`, href: c.targetType === 'rule' ? `/p/${c.projectId}/rules/${c.targetId}/tests` : `/p/${c.projectId}/flows/${c.targetId}`, act: 'Open', bad: true })) : []),
-    ...(perms.approve ? h.toApprove.map((r: any) => ({ key: `a${r.id}`, title: r.title, sub: `asked by ${r.submittedBy}`, href: `/p/${r.projectId}/approvals`, act: 'Review' })) : []),
+    ...(perms.approve && h.toApprove.length ? [{ key: 'approve', title: `${h.toApprove.length} waiting for you`, href: '/approvals', act: 'Open inbox' }] : []),
     ...(h.dataReady || []).map((d: any) => ({ key: `d${d.id}`, title: `"${d.term}" is ready from IT`, sub: `You asked for it on ${fmtTime(d.createdAt)}`, href: `/p/${d.projectId}/vocabulary`, act: 'Use it' })),
-    ...(h.myRequests as any[]).filter(r => r.status === 'APPROVED' || r.status === 'REJECTED').slice(0, 3).map(r => ({ key: `m${r.id}`, title: `${r.title} ${r.status === 'APPROVED' ? 'approved' : 'sent back'}`, sub: r.decisionNote || undefined, href: `/p/${r.projectId}/approvals`, act: 'Open', bad: r.status === 'REJECTED' })),
+    ...(h.myRequests as any[]).filter(r => r.status === 'APPROVED' || r.status === 'REJECTED').slice(0, 3).map(r => ({ key: `m${r.id}`, title: `${r.title} ${r.status === 'APPROVED' ? 'approved' : 'sent back'}`, sub: r.decisionNote || undefined, href: '/approvals', act: 'Open', bad: r.status === 'REJECTED' })),
   ];
   const current = (h.topics as any[]).find(t => t.state === 'draft' || t.state === 'empty') || null;
 
@@ -83,12 +82,6 @@ export default function HomePage() {
         </section>
       </div>
       <div className="grid gap-8 lg:grid-cols-2 mt-8">
-        <Section title="Your approval requests" count={h.myRequests.length} empty="You have not asked for any approval">
-          {h.myRequests.map((r: any) => (
-            <Row key={r.id} href={`/p/${r.projectId}/approvals`}>
-              <span className="flex-1 min-w-[200px] text-[15px]">{r.title}</span>{REVIEW[r.status] && <span className={`text-[13px] ${r.status === 'REJECTED' ? 'text-[#da1e28]' : r.status === 'APPROVED' ? 'text-[#198038]' : 'text-[#0043ce]'}`}>{REVIEW[r.status][0]}</span>}<span className="text-[12px] text-[#6f6f6f] w-[140px]">{fmtTime(r.createdAt)}</span>
-            </Row>))}
-        </Section>
         {(dev || myData.length > 0) && (
           <Section title={dev ? 'Data requests' : 'Your data requests'} count={dataRows.length} empty="No open data requests">
             {dataRows.map((d: any) => (

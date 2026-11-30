@@ -5,13 +5,13 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { PageHead, Table, Td, Tag, Tabs, Notice, fmtTime } from '@/components/pipeline/ui';
+import { PageHead, Table, Td, Tabs, Notice, fmtTime } from '@/components/pipeline/ui';
 import { usePerms } from '@/lib/perms';
 import { useAuth } from '@/lib/store';
 import { useTerms } from '@/lib/terms';
 import { tableSentences } from '@/components/review/sentences';
 import { SimResult } from '@/components/topic/TopicSimulate';
-import { rulesApi } from '@/lib/api';
+import { rulesApi, projectsApi } from '@/lib/api';
 
 const TYPE: Record<string, string> = { rule: 'Rule', decision_flow: 'Decision flow', api_spec: 'REST API', release: 'Release' };
 const ST: Record<string, [any, string]> = { PENDING: ['blue', 'In review'], APPROVED: ['green', 'Approved'], REJECTED: ['red', 'Sent back'], WITHDRAWN: ['gray', 'Withdrawn'] };
@@ -21,19 +21,26 @@ export default function ApprovalsPage() {
   const [tab, setTab] = useState('In review');
   const [open, setOpen] = useState<any>(null);
   const { data: rows = [] } = useQuery({ queryKey: ['reviews', projectId], queryFn: () => api.get<any[]>(`/platform/reviews?project_id=${projectId}`) });
-  const list = (rows as any[]).filter(r => tab === 'In review' ? r.status === 'PENDING' : r.status !== 'PENDING');
+  const org = projectId === '_all';
+  const { data: projects = [] } = useQuery({ queryKey: ['projects'], queryFn: projectsApi.list, enabled: org });
+  const pname = (id: string) => (projects as any[]).find(p => p.id === id)?.name || '';
+  // one row per request: asking again for the same change replaces the older request in the list
+  const seen = new Set<string>();
+  const list = (rows as any[]).filter(r => tab === 'In review' ? r.status === 'PENDING' : r.status !== 'PENDING')
+    .filter(r => { const k = `${r.status === 'PENDING' ? 'p' : r.id}:${r.targetType}:${r.targetId}`; if (seen.has(k)) return false; seen.add(k); return true; });
   if (open) return <div className="px-8 py-6"><Review r={open} onClose={() => setOpen(null)} /></div>;
   return (
     <div className="px-8 py-6">
-      <PageHead title="Approvals" sub={`${(rows as any[]).filter(r => r.status === 'PENDING').length} in review`} />
+      <PageHead title={org ? 'Approvals inbox' : 'Approvals'} />
       <Tabs tabs={['In review', 'History']} value={tab} onChange={setTab} />
-      <Table head={['Change', 'Type', 'Requested by', 'When', 'Status', 'Decided by']} empty={!list.length ? <div className="px-4 py-6 text-[14px] text-[#525252]">{tab === 'In review' ? 'No changes waiting' : 'No decisions yet'}</div> : null}>
+      <Table head={['Change', ...(org ? ['Project'] : []), 'Type', 'Requested by', 'When', 'Status', 'Decided by']} empty={!list.length ? <div className="px-4 py-6 text-[14px] text-[#525252]">{tab === 'In review' ? 'No changes waiting' : 'No decisions yet'}</div> : null}>
         {list.map((r: any) => (
           <tr key={r.id} className="cursor-pointer hover:bg-[#e8e8e8]" onClick={() => setOpen(r)}>
             <Td><span className="font-semibold text-[#0f62fe]">{r.title}</span></Td>
+            {org && <Td>{pname(r.projectId)}</Td>}
             <Td>{TYPE[r.targetType] || r.targetType}</Td>
             <Td>{r.submittedBy}</Td><Td>{fmtTime(r.createdAt)}</Td>
-            <Td><Tag tone={ST[r.status]?.[0] || 'gray'}>{ST[r.status]?.[1] || r.status}</Tag></Td>
+            <Td><span className={r.status === 'REJECTED' ? 'text-[#da1e28]' : r.status === 'APPROVED' ? 'text-[#198038]' : r.status === 'PENDING' ? 'text-[#0043ce]' : 'text-[#525252]'}>{ST[r.status]?.[1] || r.status}</span></Td>
             <Td>{r.reviewedBy ? <span>{r.reviewedBy}{r.decisionNote && <span className="text-[12px] text-[#525252]"> · {r.decisionNote}</span>}</span> : '—'}</Td>
           </tr>
         ))}
