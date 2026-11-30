@@ -8,18 +8,13 @@ const DEMO_MAILTO = 'mailto:[YOUR CONTACT]?subject=xRules%20demo';
 const ink = 'text-[#161616]';
 const sub = 'text-[#525252]';
 
-function Shot({ src, alt, caption }: { src: string; alt: string; caption: string }) {
-  return (
-    <figure className="m-0">
-      <img src={src} alt={alt} width={800} height={500} loading="lazy" decoding="async" className="block w-full h-auto border border-[#c6c6c6] bg-white" />
-      <figcaption className={`mt-2 text-[13px] leading-5 ${sub}`}>{caption}</figcaption>
-    </figure>
-  );
+function Shot(_: { src: string; alt: string; caption: string }) {
+  return null;
 }
 
 function Journey({ n, title, body, shot }: { n: string; title: string; body: string; shot: { src: string; alt: string; caption: string } }) {
   return (
-    <div className="grid gap-6 md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] items-start py-10 border-t border-[#e0e0e0]">
+    <div className="grid gap-6 md:grid-cols-1 items-start py-10 border-t border-[#e0e0e0]">
       <div>
         <div className={`text-[13px] tabular-nums ${sub}`}>{n}</div>
         <h3 className={`mt-1 text-[22px] leading-7 font-normal ${ink}`}>{title}</h3>
@@ -58,7 +53,7 @@ export function Welcome() {
       </header>
 
       <main className="max-w-[1200px] mx-auto px-4 md:px-8">
-        <section className="grid gap-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] items-center py-10 md:py-16">
+        <section className="grid gap-8 lg:grid-cols-1 items-center py-10 md:py-16">
           <div>
             <h1 className={`text-[32px] md:text-[42px] leading-[1.15] font-light ${ink}`}>Credit and policy decisions your business team can change, test and release.</h1>
             <p className={`mt-5 text-[16px] leading-6 ${sub}`}>
@@ -69,10 +64,6 @@ export function Welcome() {
               <a href={DEMO_MAILTO} className="inline-flex items-center h-12 px-4 min-w-[160px] border border-[#0f62fe] text-[#0f62fe] text-[14px] hover:bg-[#edf5ff] hover:no-underline">Request a demo</a>
             </div>
           </div>
-          <figure className="m-0">
-            <img src="/welcome/topic.webp" alt="A topic in xRules: data coming in, three decision steps, and the results going out" width={800} height={500} fetchPriority="high" className="block w-full h-auto border border-[#c6c6c6]" />
-            <figcaption className={`mt-2 text-[13px] leading-5 ${sub}`}>A topic on QA: what comes in, who qualifies, how much, which one, and what goes out.</figcaption>
-          </figure>
         </section>
 
         <section className="pb-6">
@@ -119,7 +110,7 @@ export function Welcome() {
           </div>
         </section>
 
-        <section className="py-10 border-t border-[#e0e0e0] grid gap-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+        <section className="py-10 border-t border-[#e0e0e0] grid gap-10 lg:grid-cols-1">
           <div>
             <h2 className={`text-[28px] leading-9 font-light ${ink}`}>Also in the box</h2>
             <dl className="mt-4">
