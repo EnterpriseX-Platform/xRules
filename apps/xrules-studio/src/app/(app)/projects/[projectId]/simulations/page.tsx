@@ -23,7 +23,7 @@ export default function SimulationsPage() {
   const s = ch?.summary;
   return (
     <div className="px-8 py-6">
-      <PageHead title="Simulations" />
+      <PageHead title="What if" />
       <div className="w-96 mb-4"><div className="text-[12px] text-[#525252] mb-1.5">Decision Flow</div><Dropdown value={flow} onChange={setFlow} options={decision.map(f => ({ value: f.id, label: f.name, hint: `v${f.version}` }))} /></div>
       <div className="grid gap-4 items-start lg:grid-cols-2">
         <Panel title="Backtest">

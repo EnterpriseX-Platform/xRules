@@ -7,28 +7,28 @@ export interface ModuleItem { path: string; label: string; icon: string; audienc
 export interface ModuleDef { id: ModuleId; label: string; audience: Audience; component: string; api: string[]; items: ModuleItem[] }
 
 export const MODULES: ModuleDef[] = [
-  { id: 'decisions', label: 'Decisions', audience: 'business', component: 'api', api: ['/platform/topics', '/rules', '/platform/library', '/platform/product-settings'], items: [
-    { path: 'topics', label: 'Topics', icon: 'FolderKanban' },
+  { id: 'decisions', label: 'Products', audience: 'business', component: 'api', api: ['/platform/topics', '/rules', '/platform/library', '/platform/product-settings'], items: [
+    { path: 'topics', label: 'Products', icon: 'FolderKanban' },
     { path: 'rules', label: 'Rules', icon: 'FileText', audience: 'developer' },
-    { path: 'library', label: 'Library', icon: 'Library' },
+    { path: 'library', label: 'Shared rules', icon: 'Library' },
     { path: 'compare', label: 'Compare products', icon: 'GitCompare' },
-    { path: 'product-settings', label: 'Product settings', icon: 'Table2' },
+    { path: 'product-settings', label: 'Settings', icon: 'Table2' },
   ] },
-  { id: 'data', label: 'Data & vocabulary', audience: 'business', component: 'api', api: ['/platform/vocabulary', '/platform/value-sets', '/platform/reasons', '/platform/datasets'], items: [
-    { path: 'vocabulary', label: 'Words', icon: 'BookA' },
-    { path: 'vocabulary/values', label: 'Value sets', icon: 'ListTree' },
-    { path: 'vocabulary/reasons', label: 'Reason codes', icon: 'ListChecks' },
+  { id: 'data', label: 'Data', audience: 'business', component: 'api', api: ['/platform/vocabulary', '/platform/value-sets', '/platform/reasons', '/platform/datasets'], items: [
+    { path: 'vocabulary', label: 'Data', icon: 'BookA' },
+    { path: 'vocabulary/values', label: 'Lists of values', icon: 'ListTree' },
+    { path: 'vocabulary/reasons', label: 'Reasons', icon: 'ListChecks' },
     { path: 'data-sets', label: 'Data sets', icon: 'Layers', audience: 'developer' },
   ] },
   { id: 'models', label: 'Models', audience: 'developer', component: 'ml', api: ['/models', '/platform/ml'], items: [
     { path: 'models', label: 'Models', icon: 'Box' },
   ] },
-  { id: 'testing', label: 'Testing & simulation', audience: 'business', component: 'api', api: ['/test-suites', '/platform/tests', '/platform/bulk', '/simulations'], items: [
+  { id: 'testing', label: 'Cases', audience: 'business', component: 'api', api: ['/test-suites', '/platform/tests', '/platform/bulk', '/simulations'], items: [
     { path: 'why', label: 'Why this result', icon: 'Search' },
-    { path: 'tests', label: 'Test suites', icon: 'FlaskConical' },
-    { path: 'test-runs', label: 'Test runs', icon: 'ListChecks' },
+    { path: 'tests', label: 'Case sets', icon: 'FlaskConical' },
+    { path: 'test-runs', label: 'Case runs', icon: 'ListChecks' },
     { path: 'bulk', label: 'Bulk runs', icon: 'Rows3', audience: 'developer' },
-    { path: 'simulations', label: 'Simulations', icon: 'GitCompare' },
+    { path: 'simulations', label: 'What if', icon: 'GitCompare' },
   ] },
   { id: 'integration', label: 'Integration', audience: 'developer', component: 'api', api: ['/platform/specs', '/flows', '/connections', '/platform/triggers', '/api'], items: [
     { path: 'apis', label: 'REST APIs', icon: 'Zap' },
@@ -36,10 +36,10 @@ export const MODULES: ModuleDef[] = [
     { path: 'connections', label: 'Connections', icon: 'Database' },
     { path: 'triggers', label: 'Triggers', icon: 'Timer' },
   ] },
-  { id: 'release', label: 'Release & governance', audience: 'business', component: 'api', api: ['/platform/reviews', '/releases', '/environments', '/platform/ops'], items: [
+  { id: 'release', label: 'Approval', audience: 'business', component: 'api', api: ['/platform/reviews', '/releases', '/environments', '/platform/ops'], items: [
     { path: 'approvals', label: 'Approvals', icon: 'BadgeCheck' },
     { path: 'releases', label: 'Releases', icon: 'ScrollText' },
-    { path: 'live-parameters', label: 'Live parameters', icon: 'Gauge' },
+    { path: 'live-parameters', label: 'Live settings', icon: 'Gauge' },
     { path: 'bundles', label: 'Export / Import', icon: 'GitBranch', audience: 'developer' },
     { path: 'environments', label: 'Environments', icon: 'Network', audience: 'developer' },
   ] },
@@ -51,4 +51,13 @@ export const MODULES: ModuleDef[] = [
     { path: 'monitor/alerts', label: 'Alerts', icon: 'Bell' },
     { path: 'executions', label: 'Executions', icon: 'History' },
   ] },
+];
+
+/** The business view's whole menu: five places, in the nine words (Product, Step, Rule, Data, Reason, Outcome, Setting, Case, Approval). */
+export const BUSINESS_MENU: { path: string; label: string; icon: string; org?: boolean }[] = [
+  { path: '/', label: 'Home', icon: 'LayoutDashboard', org: true },
+  { path: 'topics', label: 'Products', icon: 'FolderKanban' },
+  { path: 'vocabulary', label: 'Data', icon: 'BookA' },
+  { path: 'approvals', label: 'Approvals', icon: 'BadgeCheck' },
+  { path: 'monitor/decisions', label: 'How decisions are going', icon: 'PieChart' },
 ];

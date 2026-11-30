@@ -42,7 +42,7 @@ export default function TestsPage() {
   const passed = (cases as any[]).filter(c => c.lastStatus === 'PASS').length;
   return (
     <div className="px-8 py-6">
-      <PageHead title="Test Suites" sub={`${cases.length} case${cases.length === 1 ? "" : "s"} · ${passed} passed`} actions={<>
+      <PageHead title="Case sets" sub={`${cases.length} case${cases.length === 1 ? "" : "s"} · ${passed} passed`} actions={<>
         {suite && perms.write && <Btn kind="ghost" onClick={() => setConfirmRemove(true)}>Remove suite</Btn>}
         {suite && <Btn kind="tertiary" onClick={() => runSuite.mutate()} disabled={runSuite.isPending}>Run suite</Btn>}
         {perms.write && <Btn onClick={() => setOpen(true)}>New Test Case</Btn>}</>} />

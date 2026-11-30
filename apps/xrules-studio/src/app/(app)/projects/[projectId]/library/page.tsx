@@ -30,7 +30,7 @@ export default function LibraryPage() {
 
   return (
     <div className="px-8 py-6 max-w-[1300px]">
-      <PageHead title="Library" sub={<EnvLine projectId={projectId} />} />
+      <PageHead title="Shared rules" sub={<EnvLine projectId={projectId} />} />
       {perms.write && sug && (sug.moves.length > 0 || sug.settings.length > 0) && (
         <section className="mb-8">
           <h2 className="text-[16px] text-[#161616] mb-2">Suggestions</h2>

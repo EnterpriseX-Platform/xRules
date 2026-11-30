@@ -16,17 +16,18 @@ import { PageHead, Table, Td, Tag, Btn, Input, TextArea, Panel, Notice, Tabs, Dr
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useListRemove, RemovedCell } from '@/lib/listRemove';
 
-const TABS = [{ key: '', label: 'Vocabulary' }, { key: 'values', label: 'Value sets' }, { key: 'reasons', label: 'Reason codes' }, { key: 'write', label: 'Write rules' }, { key: 'cowork', label: 'Rule Cowork' }];
+const TABS = [{ key: '', label: 'Data' }, { key: 'values', label: 'Lists of values' }, { key: 'reasons', label: 'Reasons' }, { key: 'write', label: 'Write rules', dev: true }, { key: 'cowork', label: 'Rule Cowork', dev: true }];
 
 export default function VocabularyPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const pathname = usePathname() || ''; const router = useRouter();
   const seg = pathname.split('/')[4] || '';
   const tab = TABS.find(t => t.key === seg) || TABS[0];
+  const [devView] = useDevMode();
   return (
     <div className="px-8 py-6">
-      <PageHead title="Words" />
-      <Tabs tabs={TABS.map(t => t.label)} value={tab.label} onChange={l => { const k = TABS.find(t => t.label === l)!.key; router.replace(`/p/${projectId}/vocabulary${k ? `/${k}` : ''}`, { scroll: false }); }} />
+      <PageHead title="Data" />
+      <Tabs tabs={TABS.filter(t => devView || !t.dev || t.key === seg).map(t => t.label)} value={tab.label} onChange={l => { const k = TABS.find(t => t.label === l)!.key; router.replace(`/p/${projectId}/vocabulary${k ? `/${k}` : ''}`, { scroll: false }); }} />
       {tab.key === '' && <Terms projectId={projectId} />}
       {tab.key === 'values' && <ValueSets projectId={projectId} />}
       {tab.key === 'reasons' && <ReasonCodes projectId={projectId} />}
@@ -127,12 +128,12 @@ function Terms({ projectId }: { projectId: string }) {
   const edit = (t: any) => { if (t.aggregate) { setAggOpen(t); return; } save.reset(); setF({ id: t.id, term: t.term, path: t.path, type: t.type, unit: t.unit || '', values: t.labels ? '' : (t.values || []).join(', '), description: t.description, valueSetId: t.valueSetId || '' }); setAddOpen(true); };
   return (
     <div className="space-y-4">
-      <div className="flex gap-2"><Btn onClick={() => { setF(blankT); setAddOpen(true); }}>Add term</Btn><Btn kind="tertiary" onClick={() => setImportOpen(true)}>Import</Btn><Btn kind="tertiary" onClick={() => setAggOpen({})}>Add a total over a list</Btn></div>
+      <div className="flex gap-2"><Btn onClick={() => { setF(blankT); setAddOpen(true); }}>Add data</Btn><Btn kind="tertiary" onClick={() => setImportOpen(true)}>Import</Btn><Btn kind="tertiary" onClick={() => setAggOpen({})}>Add a total over a list</Btn></div>
       {aggOpen && <AggregateWord projectId={projectId} word={aggOpen.id ? aggOpen : undefined} onClose={() => setAggOpen(null)} />}
       {importOpen && <ImportTerms projectId={projectId} known={terms as any[]} onClose={() => setImportOpen(false)} />}
-      {addOpen && <Modal title={f.id ? 'Edit term' : 'Add term'} onClose={() => setAddOpen(false)} wide onSubmit={() => save.mutate({ id: f.id || undefined, term: f.term, path: f.path, type: f.type, unit: f.unit, description: f.description, values: f.valueSetId ? [] : String(f.values || '').split(',').map((s: string) => s.trim()).filter(Boolean), valueSetId: f.valueSetId || null, ...(f.valueSetId ? { type: 'enum' } : {}) })} submitLabel={f.id ? 'Save' : 'Add'} submitDisabled={!f.term || !f.path} error={save.error ? String((save.error as any).message) : null}>
+      {addOpen && <Modal title={f.id ? 'Edit data' : 'Add data'} onClose={() => setAddOpen(false)} wide onSubmit={() => save.mutate({ id: f.id || undefined, term: f.term, path: f.path, type: f.type, unit: f.unit, description: f.description, values: f.valueSetId ? [] : String(f.values || '').split(',').map((s: string) => s.trim()).filter(Boolean), valueSetId: f.valueSetId || null, ...(f.valueSetId ? { type: 'enum' } : {}) })} submitLabel={f.id ? 'Save' : 'Add'} submitDisabled={!f.term || !f.path} error={save.error ? String((save.error as any).message) : null}>
         <div className="grid gap-4">
-          <Input id="t-term" label="Term" value={f.term} onChange={(v: string) => setF({ ...f, term: v })} />
+          <Input id="t-term" label="Name" value={f.term} onChange={(v: string) => setF({ ...f, term: v })} />
           <Input id="t-path" label="Data path" mono value={f.path} onChange={(v: string) => setF({ ...f, path: v })} placeholder="item.unitPrice" />
           <div><div className="text-[12px] text-[#525252] mb-1.5">Type</div><Dropdown value={f.type} onChange={v => setF({ ...f, type: v })} options={[{ value: 'text', label: 'Text' }, { value: 'number', label: 'Number' }, { value: 'money', label: 'Money' }, { value: 'date', label: 'Date' }, { value: 'enum', label: 'List of values' }, { value: 'boolean', label: 'Yes / no' }]} /></div>
           <Input id="t-unit" label="Unit" value={f.unit} onChange={(v: string) => setF({ ...f, unit: v })} placeholder="THB" />
@@ -141,10 +142,10 @@ function Terms({ projectId }: { projectId: string }) {
         </div>
       </Modal>}
       <div className="flex items-center gap-3">
-        <input value={q} onChange={e => setQ(e.target.value)} placeholder="Find words" aria-label="Find words" className="h-10 w-[280px] px-4 bg-white border-b border-[#8d8d8d] text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" />
-        <span className="text-[13px] text-[#525252] tabular-nums">{shown.length.toLocaleString()} word{shown.length === 1 ? '' : 's'}</span>
+        <input value={q} onChange={e => setQ(e.target.value)} placeholder="Find data" aria-label="Find data" className="h-10 w-[280px] px-4 bg-white border-b border-[#8d8d8d] text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" />
+        <span className="text-[13px] text-[#525252] tabular-nums">{shown.length.toLocaleString()} data</span>
       </div>
-      <Table head={['Word', ...(dev ? ['Data path'] : []), 'Type', 'Comes from', 'Used in', '']}>
+      <Table head={['Data', ...(dev ? ['Data path'] : []), 'Type', 'Comes from', 'Used by', '']}>
         {shown.map(t => {
           const by = (usage as any)?.[t.path] || [];
           const requested = String(t.description || '').startsWith('Requested');
@@ -154,14 +155,14 @@ function Terms({ projectId }: { projectId: string }) {
               {dev && <Td mono>{t.path}</Td>}
               <Td>{t.aggregate ? 'Total over a list' : String(t.path).endsWith('[]') ? 'List' : TYPE_NAME[t.type] || t.type}{t.unit ? ` · ${t.unit}` : ''}</Td>
               <Td className="!whitespace-normal">{requested ? <span className="text-[#8a3800]">Asked from IT</span> : <span className="text-[#525252]">{t.description || ''}</span>}</Td>
-              <Td className="!whitespace-normal">{by.length ? <span className="flex flex-wrap gap-x-3 gap-y-1" onClick={e => e.stopPropagation()}>{by.slice(0, 4).map((u: any) => <Chip key={u.id} item={{ kind: u.kind, id: u.id, name: u.name, href: u.href }} />)}{by.length > 4 && <span className="text-[#525252]">and {by.length - 4} more</span>}</span> : <span className="text-[#6f6f6f]">Not used yet</span>}</Td>
+              <Td className="!whitespace-normal">{by.length ? <span className="flex flex-wrap gap-x-3 gap-y-1" onClick={e => e.stopPropagation()}>{by.slice(0, 4).map((u: any) => <Chip key={u.id} item={{ kind: u.kind, id: u.id, name: u.name, href: u.href }} />)}{by.length > 4 && <span className="text-[#525252]">and {by.length - 4} more</span>}</span> : <span className="text-[#6f6f6f]">Not used by any rule</span>}</Td>
               <Td className="whitespace-nowrap">{del.isRemoved(t) ? <RemovedCell onUndo={() => del.undo(t)} /> : <><button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" disabled={del.isBusy(t)} onClick={e => { e.stopPropagation(); edit(t); }}>Edit</button><button className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1] disabled:text-[#8d8d8d]" disabled={del.isBusy(t)} onClick={e => { e.stopPropagation(); del.request(t); }}>Remove</button></>}</Td>
             </tr>
           );
         })}
       </Table>
       {(sug as any[]).length > 0 && <>
-        <h2 className="text-[16px] mt-6">Fields seen in real requests that have no term yet</h2>
+        <h2 className="text-[16px] mt-6">Fields seen in real requests that have no name yet</h2>
         <Table head={['Field', 'Example', '']}>{(sug as any[]).slice(0, 30).map(s => <tr key={s.path}><Td mono>{s.path}</Td><Td mono>{String(s.example)}</Td><Td><button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => { setF({ ...blankT, path: s.path, type: s.type }); setAddOpen(true); }}>Name it</button></Td></tr>)}</Table>
       </>}
     </div>

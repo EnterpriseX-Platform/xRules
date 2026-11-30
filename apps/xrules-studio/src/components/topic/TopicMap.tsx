@@ -135,18 +135,18 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
   const sel = boxes.find(b => b.d.id === open);
   const lit = (ids: string[]) => !!hover && ids.includes(hover);
 
-  const addFor = (g: Group) => g.stageId ? [{ label: '+ Decision', k: { type: 'DECISION_TABLE', stageId: g.stageId } }, { label: '+ Calculation', k: { type: 'FORMULA', stageId: g.stageId } }]
+  const addFor = (g: Group) => g.stageId ? [{ label: '+ Check and give reasons', k: { type: 'DECISION_TABLE', stageId: g.stageId } }, { label: '+ Work out a value', k: { type: 'FORMULA', stageId: g.stageId } }]
     : g.q === 'qualify' ? [{ label: '+ Decision', k: { type: 'DECISION_TABLE', question: 'qualify' } }] : g.q === 'amount' ? [{ label: '+ Calculation', k: { type: 'FORMULA', question: 'amount' } }] : g.q === 'choose' ? [{ label: '+ Strategy', k: { type: 'STRATEGY', question: 'choose' } }] : [];
   const [fromLib, setFromLib] = useState<string | null | undefined>(undefined);
   const adds = (g: Group) => canWrite && addFor(g).length > 0 && <div className="flex flex-wrap gap-x-3">{addFor(g).map(a => <button key={a.label} type="button" className="h-8 text-[14px] text-[#0f62fe] hover:underline" onClick={() => onAdd(a.k as AddKind)}>{a.label}</button>)}
-    {(g.stageId || g.q !== 'choose') && <button type="button" className="h-8 text-[14px] text-[#0f62fe] hover:underline" onClick={() => setFromLib(g.stageId || null)}>+ From library</button>}</div>;
+    {(g.stageId || g.q !== 'choose') && <button type="button" className="h-8 text-[14px] text-[#0f62fe] hover:underline" onClick={() => setFromLib(g.stageId || null)}>+ Use a shared rule</button>}</div>;
   const libModal = fromLib !== undefined && <FromLibrary projectId={projectId} topicId={topic.id} stageId={fromLib || undefined} onClose={() => setFromLib(undefined)} />;
   const groupTitle = (g: Group, cls: string) => g.stageId ? <button type="button" className={`${cls} text-left hover:text-[#0f62fe] hover:underline`} onClick={() => pickStage(g.stageId!)}>{g.title}</button> : <div className={cls}>{g.title}</div>;
 
   if (sel || openStage) return (
     <div className="grid gap-6 lg:grid-cols-[280px_minmax(0,1fr)]">
       <nav aria-label="Map" className="bg-white border border-[#e0e0e0] text-[14px] self-start">
-        <button className="w-full text-left px-4 py-3 border-b border-[#e0e0e0] text-[#525252] hover:bg-[#f4f4f4]" onClick={() => setOpen(null)}>Words in · {words.length}</button>
+        <button className="w-full text-left px-4 py-3 border-b border-[#e0e0e0] text-[#525252] hover:bg-[#f4f4f4]" onClick={() => setOpen(null)}>Data in · {words.length}</button>
         {groups.map(g => (
           <div key={g.title} className="border-b border-[#e0e0e0]">
             {g.stageId ? <button className={`w-full text-left px-4 pt-3 pb-1 text-[12px] border-l-2 ${openStage === g.stageId ? 'border-[#0f62fe] text-[#161616]' : 'border-transparent text-[#6f6f6f] hover:text-[#0f62fe]'}`} onClick={() => pickStage(g.stageId!)}>{g.title}</button> : <div className="px-4 pt-3 pb-1 text-[12px] text-[#6f6f6f]">{g.title}</div>}
@@ -154,7 +154,7 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
             {!g.boxes.length && <div className="px-4 pb-2 text-[#6f6f6f]">Nothing yet</div>}
           </div>
         ))}
-        <button className="w-full text-left px-4 py-3 text-[#525252] hover:bg-[#f4f4f4]" onClick={() => setOpen(null)}>Goes out · {outs.length}</button>
+        <button className="w-full text-left px-4 py-3 text-[#525252] hover:bg-[#f4f4f4]" onClick={() => setOpen(null)}>Answer · {outs.length}</button>
       </nav>
       {sel ? <BoxPanel usedHere={inner.filter(([a]) => a === sel.d.id).map(([, b]) => ds.find(x => x.id === b)).filter(Boolean)} topicId={topic.id} canWriteBox={canWrite} projectId={projectId} box={sel} links={links?.[sel.d.id]} label={label} numOf={numOf} onPick={setOpen} onClose={() => setOpen(null)} onSimulate={onSimulate} ds={ds}
           stage={topic.shape === 'steps' ? { canWrite, stages: st.stages, place: st.place, takeOut: st.takeOut, open: pickStage } : undefined} />
@@ -168,8 +168,8 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
         {paths.map((p, i) => <path key={i} d={p.d} fill="none" stroke={lit(p.on) ? '#0f62fe' : '#c6c6c6'} strokeWidth={lit(p.on) ? 2 : 1} />)}
       </svg>
       <section className="min-w-0">
-        <h2 className="m-0 mb-2 text-[12px] font-semibold tracking-[.4px] text-[#525252]">COMES IN · {words.length} word{words.length === 1 ? '' : 's'}</h2>
-        {words.length > 0 && <button type="button" aria-expanded={allWords} className="h-8 mb-1 text-[14px] text-[#0f62fe] hover:underline" onClick={() => setAllWords(x => !x)}>{allWords ? 'Hide words' : 'Show all'}</button>}
+        <h2 className="m-0 mb-2 text-[12px] font-semibold tracking-[.4px] text-[#525252]">DATA IN · {words.length}</h2>
+        {words.length > 0 && <button type="button" aria-expanded={allWords} className="h-8 mb-1 text-[14px] text-[#0f62fe] hover:underline" onClick={() => setAllWords(x => !x)}>{allWords ? 'Hide data' : 'Show all'}</button>}
         <div className="space-y-1">
           {allWords && words.map(w => (
             <div key={w.id} data-node={`w:${w.id}`} className={`relative min-w-0 overflow-hidden break-words text-left text-[13px] [&_button]:!whitespace-normal [&_button]:text-left bg-white px-2 py-1 border ${w.requested ? 'border-dashed border-[#8d8d8d]' : 'border-[#e0e0e0]'}`}>
@@ -177,11 +177,11 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
               {(w.requested || w.note) && <div className="text-[12px] text-[#6f6f6f]">{w.requested ? 'asked from IT' : w.note}</div>}
             </div>
           ))}
-          {links && !words.length && <div className="text-[14px] text-[#6f6f6f]">No words used yet</div>}
+          {links && !words.length && <div className="text-[14px] text-[#6f6f6f]">No data read yet</div>}
         </div>
       </section>
       <section className="min-w-0">
-        <h2 className="m-0 mb-2 text-[12px] font-semibold tracking-[.4px] text-[#525252]">IS DECIDED · in this topic</h2>
+        <h2 className="m-0 mb-2 text-[12px] font-semibold tracking-[.4px] text-[#525252]">RULES</h2>
         <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(210px,1fr))]">
           {groups.map(g => (
             <div key={g.title} className="min-w-0">
@@ -209,7 +209,7 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
         </div>
       </section>
       <section className="min-w-0">
-        <h2 className="m-0 mb-2 text-[12px] font-semibold tracking-[.4px] text-[#525252]">GOES OUT</h2>
+        <h2 className="m-0 mb-2 text-[12px] font-semibold tracking-[.4px] text-[#525252]">ANSWER</h2>
         <div className="space-y-1">
           {outs.map(o => (
             <div key={o.id} data-node={`o:${o.id}`} className="relative min-w-0 overflow-hidden break-words [&_button]:!whitespace-normal [&_button]:text-left text-[13px] bg-white border border-[#e0e0e0] px-2 py-1">
@@ -217,7 +217,7 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
               <div className="text-[12px] text-[#6f6f6f]">{o.sub}</div>
             </div>
           ))}
-          {links && !outs.length && <div className="text-[14px] text-[#6f6f6f]">Nothing goes out yet</div>}
+          {links && !outs.length && <div className="text-[14px] text-[#6f6f6f]">No answer yet</div>}
         </div>
       </section>
     </div>
