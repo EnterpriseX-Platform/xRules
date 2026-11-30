@@ -23,7 +23,7 @@ import { GoLive } from '@/components/GoLive';
 import { TreeDesigner } from '@/components/rule/TreeDesigner';
 import { ScriptingDesigner } from '@/components/rule/ScriptingDesigner';
 import { CalcDesigner } from '@/components/rule/CalcDesigner';
-import { TopicTests } from '@/components/topic/TopicTests';
+import { TopicTestsLine } from '@/components/topic/TopicTests';
 import { LookupDesigner } from '@/components/rule/LookupDesigner';
 import { AIAgentDesigner } from '@/components/rule/AIAgentDesigner';
 import { ScorecardDesigner } from '@/components/rule/ScorecardDesigner';
@@ -114,7 +114,11 @@ function DefinitionTab({ rule, projectId }: { rule: any; projectId: string }) {
   const [saves, setSaves] = useState(0);
   // beside a topic's decision or calculation: the topic's test cases, run again after each save
   const withTests = (el: React.ReactNode) => rule.topicId
-    ? <BesideTests editor={el} tests={<TopicTests projectId={projectId} topicId={rule.topicId} focusId={rule.id} runKey={saves} staleSince={rule.updatedAt} />} />
+    ? <div>
+        <div className="flex justify-end mb-2"><TopicTestsLine projectId={projectId} topicId={rule.topicId} runKey={saves} staleSince={rule.updatedAt}
+          focus={{ id: rule.id, name: rule.name, fields: [...(rule.definition?.outputs || []), ...(rule.definition?.lines || [])].map((o: any) => String(o?.name || '')).filter(Boolean) }} /></div>
+        {el}
+      </div>
     : el;
   // every keystroke used to PUT straight away; replies could land out of order and leave an older definition saved
   const pending = useRef<any>({});
@@ -748,23 +752,3 @@ function UsedIn({ ruleId, home }: { ruleId: string; home?: string }) {
 
 /** Editor with the test strip beside it (wide) or below it (narrow). The layout only switches while nothing in the
  *  editor has the focus, so a pane resize never moves the boxes under the caret mid-typing. */
-function BesideTests({ editor, tests }: { editor: React.ReactNode; tests: React.ReactNode }) {
-  const box = useRef<HTMLDivElement>(null);
-  const [wide, setWide] = useState(true);
-  useEffect(() => {
-    const el = box.current; if (!el) return;
-    const decide = () => {
-      if (el.contains(document.activeElement) && document.activeElement !== document.body) return;
-      const w = el.clientWidth; setWide(x => (x ? w >= 1000 : w >= 1080));   // a little slack so it does not flip back and forth
-    };
-    decide();
-    const ro = new ResizeObserver(decide); ro.observe(el);
-    el.addEventListener('focusout', decide);
-    return () => { ro.disconnect(); el.removeEventListener('focusout', decide); };
-  }, []);
-  return (
-    <div ref={box} className={`grid gap-4 items-start ${wide ? 'grid-cols-[minmax(0,1fr)_340px]' : 'grid-cols-1'}`}>
-      <div className="min-w-0">{editor}</div><div className={`min-w-0 ${wide ? 'sticky top-4' : ''}`}>{tests}</div>
-    </div>
-  );
-}

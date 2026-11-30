@@ -2,7 +2,8 @@
 // The topic's test cases beside the editor: run the whole topic for each case after every save and show pass / fail,
 // what came out against what was expected, and which lines of which decision fired.
 import { useEffect, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { X } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Tick } from '@/lib/tick';
 import { useTerms } from '@/lib/terms';
@@ -11,8 +12,72 @@ import { useBulkRemove, RemovedCell } from '@/lib/listRemove';
 
 const show = (v: any) => (v === null || v === undefined || v === '' ? '—' : Array.isArray(v) ? (v.length ? v.join(' ') : '—') : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
-export function TopicTests({ projectId, topicId, runKey, focusId, canWrite = true, outputs, staleSince }: {
-  projectId: string; topicId: string; runKey?: any; focusId?: string; canWrite?: boolean; outputs?: { path: string; name: string }[]; staleSince?: string;
+/** One run of the topic's cases at a time, shared by the header line and the drawer: the run goes on on the server and
+ *  is followed until it has finished, then the results are shown (no reload). */
+export function useTopicRun(projectId: string, topicId: string) {
+  const qc = useQueryClient();
+  const run = useMutation({ mutationKey: ['topic-run', topicId], meta: { failLabel: "Couldn't run" }, mutationFn: async () => {
+      let st = await api.post<any>(`/platform/topics/${topicId}/tests/run`);
+      const until = Date.now() + 10 * 60_000;
+      while (st?.running && Date.now() < until) {
+        await new Promise(r => setTimeout(r, 1000));
+        st = await api.get<any>(`/platform/topics/${topicId}/tests/run`);
+      }
+      return st;
+    },
+    onSettled: () => { qc.invalidateQueries({ queryKey: ['topic-tests', topicId] }); qc.invalidateQueries({ queryKey: ['topics', projectId] }); qc.invalidateQueries({ queryKey: ['topic', topicId] }); } });
+  const running = useIsMutating({ mutationKey: ['topic-run', topicId] }) > 0;
+  return { run: () => { if (!running) run.mutate(); }, running };
+}
+
+/** The topic's tests as one line ("Tests 24 of 47 pass · Run"); the results open in a drawer on the right that can stay
+ *  open beside the map or an editor. Runs again a moment after each save. focus: a box, to open the drawer on its fields. */
+export function TopicTestsLine({ projectId, topicId, runKey, staleSince, canWrite = true, outputs, focus }: {
+  projectId: string; topicId: string; runKey?: any; staleSince?: string; canWrite?: boolean; outputs?: { path: string; name: string }[];
+  focus?: { id: string; name: string; fields: string[] };
+}) {
+  const { data: cases = [] } = useQuery({ queryKey: ['topic-tests', topicId], queryFn: () => api.get<any[]>(`/platform/tests/target/topic/${topicId}`) });
+  const { run, running } = useTopicRun(projectId, topicId);
+  const [open, setOpen] = useState(false);
+  const [onlyBox, setOnlyBox] = useState(false);
+  const first = useRef(true);
+  useEffect(() => { if (first.current) { first.current = false; return; } if (!(cases as any[]).length) return; const t = setTimeout(run, 900); return () => clearTimeout(t); }, [runKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const staleRun = useRef<string | null>(null);
+  useEffect(() => {
+    const all = cases as any[]; if (!staleSince || !all.length || running || staleRun.current === staleSince) return;
+    if (all.some(c => !c.updatedAt || c.updatedAt < staleSince)) { staleRun.current = staleSince; const t = setTimeout(run, 900); return () => clearTimeout(t); }
+  }, [staleSince, cases]); // eslint-disable-line react-hooks/exhaustive-deps
+  const list = (cases as any[]).filter(c => !c._removed);
+  const fails = (c: any, f: string[]) => (c.expectations || []).some((e: any, i: number) => f.includes(String(e?.path || '').replace(/^\$\.?/, '')) && c.lastResult?.checks?.[i] && !c.lastResult.checks[i].ok);
+  const mine = focus ? list.filter(c => (c.expectations || []).some((e: any) => focus.fields.includes(String(e?.path || '').replace(/^\$\.?/, '')))) : list;
+  const pass = focus ? mine.filter(c => !fails(c, focus.fields) && c.lastStatus !== 'PENDING').length : list.filter(c => c.lastStatus === 'PASS').length;
+  const of = focus ? mine.length : list.length;
+  return (
+    <>
+      <span className="inline-flex items-center gap-1 text-[14px] text-[#161616] whitespace-nowrap">
+        <button type="button" className="h-8 px-2 hover:bg-[#e8e8e8] text-left tabular-nums" aria-expanded={open} onClick={() => { setOnlyBox(!!focus); setOpen(true); }}>
+          {!list.length ? 'No tests yet' : <>{focus ? `Tests of ${focus.name}` : 'Tests'} <span className={pass < of ? 'text-[#da1e28]' : 'text-[#198038]'}>{pass} of {of}</span> pass</>}
+        </button>
+        {list.length > 0 && <button type="button" disabled={running} className="h-8 min-w-[76px] px-2 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#525252] text-left" onClick={run}>{running ? 'Running…' : 'Run'}</button>}
+      </span>
+      {open && (
+        <div role="dialog" aria-label="Test results" className="fixed top-12 right-0 bottom-0 z-40 w-[480px] max-w-full bg-white border-l border-[#e0e0e0] shadow-[-2px_0_6px_rgba(0,0,0,.15)] flex flex-col">
+          <div className="flex items-center gap-2 pl-4 pr-1 h-12 border-b border-[#e0e0e0] shrink-0">
+            <h2 className="m-0 flex-1 text-[16px] text-[#161616]">Test results</h2>
+            {focus && <button type="button" aria-pressed={onlyBox} className={`h-8 px-2 text-[13px] ${onlyBox ? 'bg-[#161616] text-white' : 'text-[#0f62fe] hover:bg-[#e8e8e8]'}`} onClick={() => setOnlyBox(x => !x)}>Only {focus.name}</button>}
+            <button type="button" aria-label="Close test results" className="h-10 w-10 flex items-center justify-center text-[#525252] hover:bg-[#e8e8e8]" onClick={() => setOpen(false)}><X className="h-4 w-4" /></button>
+          </div>
+          <div className="flex-1 overflow-y-auto">
+            <TopicTests projectId={projectId} topicId={topicId} canWrite={canWrite} outputs={outputs} focusId={focus?.id} onlyFields={onlyBox ? focus?.fields : undefined} bare />
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function TopicTests({ projectId, topicId, focusId, canWrite = true, outputs, onlyFields, bare }: {
+  projectId: string; topicId: string; focusId?: string; canWrite?: boolean; outputs?: { path: string; name: string }[]; onlyFields?: string[]; bare?: boolean;
 }) {
   const qc = useQueryClient();
   const { label } = useTerms(projectId);
@@ -23,31 +88,16 @@ export function TopicTests({ projectId, topicId, runKey, focusId, canWrite = tru
   const toggle = (id: string) => setOpenSet(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const [importing, setImporting] = useState(false);
   const { data: cases = [] } = useQuery({ queryKey: ['topic-tests', topicId], queryFn: () => api.get<any[]>(`/platform/tests/target/topic/${topicId}`) });
-  // the run goes on on the server; the panel asks for its state until it has finished, then shows the results
-  const run = useMutation({ meta: { failLabel: "Couldn't run" }, mutationFn: async () => {
-      let st = await api.post<any>(`/platform/topics/${topicId}/tests/run`);
-      const until = Date.now() + 10 * 60_000;
-      while (st?.running && Date.now() < until) {
-        await new Promise(r => setTimeout(r, 1000));
-        st = await api.get<any>(`/platform/topics/${topicId}/tests/run`);
-      }
-      return st;
-    },
-    onSettled: () => { qc.invalidateQueries({ queryKey: ['topic-tests', topicId] }); qc.invalidateQueries({ queryKey: ['topics', projectId] }); } });
-  // run again a moment after each save
-  const first = useRef(true);
-  useEffect(() => { if (first.current) { first.current = false; return; } if (!(cases as any[]).length) return; const t = setTimeout(() => run.mutate(), 900); return () => clearTimeout(t); }, [runKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  // the decision or calculation changed after the cases last ran (also when this panel was just opened again)
-  const staleRun = useRef<string | null>(null);
-  useEffect(() => {
-    const all = cases as any[]; if (!staleSince || !all.length || run.isPending || staleRun.current === staleSince) return;
-    if (all.some(c => !c.updatedAt || c.updatedAt < staleSince)) { staleRun.current = staleSince; const t = setTimeout(() => run.mutate(), 900); return () => clearTimeout(t); }
-  }, [staleSince, cases]); // eslint-disable-line react-hooks/exhaustive-deps
+  const tr = useTopicRun(projectId, topicId);
+  const run = { isPending: tr.running, mutate: tr.run };
+  void qc;
   const [failingOnly, setFailingOnly] = useState(false);
   const [byField, setByField] = useState<string | null>(null);
   const failsField = (c: any, path: string) => (c.expectations || []).some((e: any, i: number) => e?.path === path && c.lastResult?.checks?.[i] && !c.lastResult.checks[i].ok);
   const allCases = cases as any[];
-  const shownCases = allCases.filter(c => c._removed || ((!failingOnly || c.lastStatus === 'FAIL' || c.lastStatus === 'ERROR') && (!byField || failsField(c, byField))));
+  const inBox = (c: any) => !onlyFields || (c.expectations || []).some((e: any) => onlyFields.includes(String(e?.path || '').replace(/^\$\.?/, '')));
+  const boxFails = (c: any) => (onlyFields || []).some(f => failsField(c, f) || failsField(c, `$.${f}`));
+  const shownCases = allCases.filter(c => c._removed || (inBox(c) && (!failingOnly || (onlyFields ? boxFails(c) : c.lastStatus === 'FAIL' || c.lastStatus === 'ERROR')) && (!byField || failsField(c, byField))));
   const list = allCases.filter(c => !c._removed);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const bulk = useBulkRemove<any>({ queryKey: ['topic-tests', topicId], also: [['topics', projectId]], noun: 'test case',
@@ -59,6 +109,7 @@ export function TopicTests({ projectId, topicId, runKey, focusId, canWrite = tru
     const checks: any[] = c.lastResult?.checks || [];
     (c.expectations || []).forEach((e: any, i: number) => {
       if (!e?.path || !checks[i]) return;
+      if (onlyFields && !onlyFields.includes(String(e.path).replace(/^\$\.?/, ''))) return;
       let f = fields.find(x => x.path === e.path); if (!f) fields.push(f = { path: e.path, ok: 0, of: 0 });
       f.of++; if (checks[i].ok) f.ok++;
     });
@@ -66,7 +117,7 @@ export function TopicTests({ projectId, topicId, runKey, focusId, canWrite = tru
   const pass = list.filter(c => c.lastStatus === 'PASS').length; const fail = list.filter(c => c.lastStatus === 'FAIL' || c.lastStatus === 'ERROR').length;
 
   return (
-    <section className="bg-white border border-[#e0e0e0] min-w-0 max-w-full overflow-hidden">
+    <section className={bare ? 'min-w-0 max-w-full' : 'bg-white border border-[#e0e0e0] min-w-0 max-w-full overflow-hidden'}>
       <div className="flex items-center gap-2 px-4 h-12 border-b border-[#e0e0e0]">
         <h2 className="m-0 flex-1 text-[14px] font-semibold text-[#161616]">Test cases</h2>
         {list.length > 0 && <span className="min-w-[150px] text-right text-[13px] tabular-nums text-[#525252]">{run.isPending ? 'Running…' : <><span className="text-[#198038]">{pass} pass</span>{fail ? <> · <span className="text-[#da1e28]">{fail} fail</span></> : null}</>}</span>}
@@ -112,7 +163,7 @@ export function TopicTests({ projectId, topicId, runKey, focusId, canWrite = tru
           </table>
         </div>
       )}
-      {!asTable && <div className="max-h-[70vh] overflow-auto">
+      {!asTable && <div className={bare ? '' : 'max-h-[70vh] overflow-auto'}>
         {shownCases.map(c => {
           if (c._removed) return <div key={c.id} className="flex items-center gap-3 px-4 h-10 border-b border-[#e0e0e0] text-[14px] text-[#8d8d8d]"><span className="flex-1 truncate line-through">{c.name}</span><RemovedCell onUndo={() => bulk.undoOne(c)} /></div>;
           const r = c.lastResult || {}; const bad = c.lastStatus === 'FAIL' || c.lastStatus === 'ERROR';
@@ -147,6 +198,7 @@ export function TopicTests({ projectId, topicId, runKey, focusId, canWrite = tru
                     {t.added?.length ? <span> · added {t.added.join(' ')}</span> : null}
                     {t.cleared?.length ? <span> · cleared {t.cleared.join(' ')}</span> : null}
                     {t.decision ? <span> · decision set to {t.decision}</span> : null}
+                    {t.overrides?.length ? <span className="text-[#8e6a00]"> · {t.overrides.map((o: any) => `${label(o.word)} replaces the value from ${o.earlier}`).join(' · ')}</span> : null}
                     {t.lineErrors && Object.entries(t.lineErrors).map(([w, e]: [string, any]) => <div key={w} className="text-[#da1e28]">line {e?.line} {/^line \d+$/.test(w) ? '' : label(w)}: {e?.dependsOn ? `depends on ${label(e.dependsOn)} (error)` : e?.error}</div>)}
                   </div>)}</div>}
                 </div>

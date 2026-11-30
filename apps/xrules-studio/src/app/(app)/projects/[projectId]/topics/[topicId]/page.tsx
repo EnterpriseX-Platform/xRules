@@ -12,7 +12,7 @@ import { TopicSimulate } from '@/components/topic/TopicSimulate';
 import { RequestData } from '@/components/topic/RequestData';
 import { TopicMap, type AddKind } from '@/components/topic/TopicMap';
 import { TopicRipple } from '@/components/topic/TopicRipple';
-import { TopicTests } from '@/components/topic/TopicTests';
+import { TopicTestsLine } from '@/components/topic/TopicTests';
 import { ValueCombo } from '@/components/rule/ValueCombo';
 import { useTerms } from '@/lib/terms';
 import { NewProductFrom } from '@/components/topic/Library';
@@ -36,7 +36,6 @@ export default function TopicPage() {
   const qc = useQueryClient(); const perms = usePerms();
   const { data: t } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`) });
   const [creating, setCreating] = useState<AddKind | null>(null);
-  const { data: topicCases = [] } = useQuery({ queryKey: ['topic-tests', topicId], queryFn: () => api.get<any[]>(`/platform/tests/target/topic/${topicId}`) });
   const { data: allTopics = [] } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
   const setProduct = useMutation({ mutationFn: (product: string) => api.post(`/platform/topics/${topicId}/update`, { product }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['topic', topicId] }); qc.invalidateQueries({ queryKey: ['topics', projectId] }); } });
   const setSettings = useMutation({ meta: { failLabel: "Couldn't save" }, mutationFn: (settings: any) => api.post(`/platform/topics/${topicId}/update`, { settings }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['topic', topicId] }); } });
@@ -55,9 +54,6 @@ export default function TopicPage() {
     onSuccess: ({ kind, r }: any) => { qc.invalidateQueries({ queryKey: ['topic', topicId] }); setCreating(null); router.push(kind === 'flow' ? `/p/${projectId}/flows/${r.id}` : `/p/${projectId}/rules/${r.id}`); } });
   if (!t) return null;
   const ds: any[] = t.decisions || [];
-  const tests0 = ds.reduce((a, d) => ({ total: a.total + (d.tests?.total || 0), pass: a.pass + (d.tests?.pass || 0), fail: a.fail + (d.tests?.fail || 0) }), { total: 0, pass: 0, fail: 0 });
-  const tc = (topicCases as any[]);
-  const tests = { total: tests0.total + tc.length, pass: tests0.pass + tc.filter(c => c.lastStatus === 'PASS').length, fail: tests0.fail + tc.filter(c => c.lastStatus === 'FAIL' || c.lastStatus === 'ERROR').length };
   const NEW_LABEL = { DECISION_TABLE: 'New decision', FORMULA: 'New calculation', STRATEGY: 'New strategy' };
   const back = <button className="text-[14px] text-[#0f62fe] hover:underline mb-4" onClick={() => show('map')}>Back to map</button>;
 
@@ -70,17 +66,16 @@ export default function TopicPage() {
       <div className="flex flex-wrap items-center gap-2 mt-2 text-[14px] text-[#161616]">
         <span>{settingsSummary(t)}</span>
         <span className="text-[#c6c6c6]">|</span><span className="text-[#525252]"><EnvLine projectId={projectId} /></span>
+        <span className="text-[#c6c6c6]">|</span>
+        <TopicTestsLine projectId={projectId} topicId={topicId} canWrite={!!perms.write} runKey={t.updatedAt}
+          outputs={ds.flatMap((d: any) => [...(d.definition?.outputs || []), ...(d.type === 'FORMULA' ? d.definition?.lines || [] : [])]).map((o: any) => o?.name).filter(Boolean).map((n: string) => ({ path: n, name: n }))} />
         <button type="button" className="h-8 px-2 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(true)}>Settings</button>
       </div>
       {settingsOpen && <TopicSettingsPanel projectId={projectId} topic={t} canWrite={!!perms.write} products={Array.from(new Set(((allTopics as any[]) || []).map((x: any) => x.product).filter(Boolean)))}
         onProduct={v => setProduct.mutate(v)} onSave={v => setSettings.mutate(v)} error={setSettings.error ? String((setSettings.error as any).message) : null} onClose={() => setSettingsOpen(false)} />}
-      <div className="text-[13px] text-[#525252] mt-2 mb-6 border-b border-[#e0e0e0] pb-3">{ds.length} decision{ds.length === 1 ? '' : 's'}{t.shape === 'steps' ? ` in ${(t.stages || []).length} step${(t.stages || []).length === 1 ? '' : 's'}` : ''} · <span className={tests.fail ? 'text-[#da1e28]' : ''}>{tests.total ? `tests ${tests.pass}/${tests.total} pass${tests.fail ? ` · ${tests.fail} fail` : ''}` : 'no tests yet'}</span></div>
+      <div className="text-[13px] text-[#525252] mt-2 mb-6 border-b border-[#e0e0e0] pb-3">{ds.length} decision{ds.length === 1 ? '' : 's'}{t.shape === 'steps' ? ` in ${(t.stages || []).length} step${(t.stages || []).length === 1 ? '' : 's'}` : ''}</div>
 
-      {view === 'map' && <div className="grid grid-cols-1 gap-6 2xl:grid-cols-[minmax(0,1fr)_360px] items-start">
-        <TopicMap projectId={projectId} topic={t} canWrite={!!perms.write} onAdd={k => { setName(''); setCreating(k); }} onSimulate={() => show('simulate')} />
-        <TopicTests projectId={projectId} topicId={topicId} canWrite={!!perms.write} runKey={t.updatedAt}
-          outputs={ds.flatMap((d: any) => [...(d.definition?.outputs || []), ...(d.type === 'FORMULA' ? d.definition?.lines || [] : [])]).map((o: any) => o?.name).filter(Boolean).map((n: string) => ({ path: n, name: n }))} />
-      </div>}
+      {view === 'map' && <TopicMap projectId={projectId} topic={t} canWrite={!!perms.write} onAdd={k => { setName(''); setCreating(k); }} onSimulate={() => show('simulate')} />}
       {view === 'simulate' && <>{back}<TopicSimulate projectId={projectId} topicId={topicId} decisions={ds} last={t.lastSimulation} /></>}
       {view === 'approval' && <>{back}<TopicRipple projectId={projectId} topic={t} /></>}
 

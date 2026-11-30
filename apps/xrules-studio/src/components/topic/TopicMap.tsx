@@ -1,4 +1,5 @@
 'use client';
+import { TopicTestsLine } from './TopicTests';
 // A topic opens on its map: what comes in (words) → what is decided here (numbered boxes) → what goes out.
 // Clicking a box opens it beside the shrunken map: what it does in words, Uses / Used by / Checked by, and actions.
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -138,7 +139,7 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
         ))}
         <button className="w-full text-left px-4 py-3 text-[#525252] hover:bg-[#f4f4f4]" onClick={() => setOpen(null)}>Goes out · {outs.length}</button>
       </nav>
-      {sel ? <BoxPanel canWriteBox={canWrite} projectId={projectId} box={sel} links={links?.[sel.d.id]} label={label} numOf={numOf} onPick={setOpen} onClose={() => setOpen(null)} onSimulate={onSimulate} ds={ds}
+      {sel ? <BoxPanel topicId={topic.id} canWriteBox={canWrite} projectId={projectId} box={sel} links={links?.[sel.d.id]} label={label} numOf={numOf} onPick={setOpen} onClose={() => setOpen(null)} onSimulate={onSimulate} ds={ds}
           stage={topic.shape === 'steps' ? { canWrite, stages: st.stages, place: st.place, takeOut: st.takeOut, open: pickStage } : undefined} />
         : <StagePanel projectId={projectId} topic={topic} stageId={openStage!} canWrite={canWrite} onPick={setOpen} onClose={() => setOpenStage(null)} onAdd={(type, stageId) => onAdd({ type, stageId })} />}
     </div>
@@ -206,7 +207,7 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
 }
 
 type StageOps = { canWrite: boolean; stages: { id: string; name: string; items: string[] }[]; place: (stageId: string, id: string) => void; takeOut: (id: string) => void; open: (id: string) => void };
-function BoxPanel({ projectId, box, links, label, numOf, onPick, onClose, onSimulate, ds, stage, canWriteBox }: { canWriteBox?: boolean; projectId: string; box: Box; links: any; label: (p: string) => string; numOf: (id: string) => number | undefined; onPick: (id: string) => void; onClose: () => void; onSimulate: () => void; ds: any[]; stage?: StageOps }) {
+function BoxPanel({ topicId, projectId, box, links, label, numOf, onPick, onClose, onSimulate, ds, stage, canWriteBox }: { topicId?: string; canWriteBox?: boolean; projectId: string; box: Box; links: any; label: (p: string) => string; numOf: (id: string) => number | undefined; onPick: (id: string) => void; onClose: () => void; onSimulate: () => void; ds: any[]; stage?: StageOps }) {
   const d = box.d; const [dev] = useDevMode();
   const lines = d.type === 'DECISION_TABLE' ? tableSentences(d.definition, label) : [];
   const ruleChip = (slug: string) => { const r = ds.find(x => x.kind === 'rule' && (x.slug === slug || x.id === slug)); return r ? { kind: r.question === 'amount' ? 'amount' : 'qualify', id: r.id, name: r.name, href: href(projectId, r) } as LinkItem : null; };
@@ -239,7 +240,9 @@ function BoxPanel({ projectId, box, links, label, numOf, onPick, onClose, onSimu
         <aside className="space-y-5 text-[14px] xl:border-l xl:border-[#e0e0e0] xl:pl-6">
           <div><H>USES</H>{links?.uses?.length ? <ul className="m-0 p-0 list-none space-y-1.5">{links.uses.map((u: LinkItem) => <li key={u.kind + u.id}>{item(u)} <span className="text-[#6f6f6f]">{u.kind === 'word' ? 'word' : u.kind === 'data' ? 'data set' : 'decision'}</span></li>)}</ul> : <div className="text-[#6f6f6f]">Nothing</div>}</div>
           <div><H>USED BY</H>{links?.usedBy?.length ? <ul className="m-0 p-0 list-none space-y-1.5">{links.usedBy.map((u: LinkItem) => <li key={u.kind + u.id}>{item(u)} <span className="text-[#6f6f6f]">{u.kind === 'api' ? `API${u.note ? ` · ${u.note}` : ''}` : 'flow'}</span></li>)}</ul> : <div className="text-[#6f6f6f]">Not used anywhere yet</div>}</div>
-          <div><H>CHECKED BY</H>{links?.checks?.total ? <div className={links.checks.fail ? 'text-[#da1e28]' : 'text-[#198038]'}>{links.checks.total} test case{links.checks.total === 1 ? '' : 's'} · {links.checks.fail ? `${links.checks.fail} fail` : links.checks.pass === links.checks.total ? 'all pass' : `${links.checks.pass} pass`}</div> : <div className="text-[#6f6f6f]">No test cases yet</div>}</div>
+          <div><H>CHECKED BY</H>{links?.checks?.total ? <div className={links.checks.fail ? 'text-[#da1e28]' : 'text-[#198038]'}>{links.checks.total} test case{links.checks.total === 1 ? '' : 's'} · {links.checks.fail ? `${links.checks.fail} fail` : links.checks.pass === links.checks.total ? 'all pass' : `${links.checks.pass} pass`}</div> : <div className="text-[#6f6f6f]">No test cases yet</div>}
+            {topicId && d.kind === 'rule' && <div className="-ml-2 mt-1"><TopicTestsLine projectId={projectId} topicId={topicId}
+              focus={{ id: d.id, name: d.name, fields: [...(d.definition?.outputs || []), ...(d.definition?.lines || [])].map((o: any) => String(o?.name || '')).filter(Boolean) }} /></div>}</div>
         </aside>
       </div>
       <div className="px-6 py-4 border-t border-[#e0e0e0] flex flex-wrap gap-2">
