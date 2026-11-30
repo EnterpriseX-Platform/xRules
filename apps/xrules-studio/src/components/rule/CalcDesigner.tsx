@@ -13,6 +13,9 @@ import { wordsInline } from '@/lib/formulaWords';
 import { useLocalRemove, RemovedRow } from '@/lib/listRemove';
 import { useTopicMakes } from '@/lib/topicMakes';
 import { Fragment } from 'react';
+import { useDevMode } from '@/lib/devmode';
+import { asLookup } from '@/lib/lookupFormula';
+import { LookupTable } from '@/components/rule/LookupTable';
 
 type Line = { name: string; expr: string; label?: string; id?: string };
 const lid = () => `l${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
@@ -119,6 +122,7 @@ const slug = (s: string, i: number) => { const a = s.toLowerCase().replace(/[^a-
 
 export function CalcDesigner({ rule, projectId, onChange }: { rule: any; projectId: string; onChange: (def: any) => void }) {
   const qc = useQueryClient();
+  const [dev] = useDevMode();
   const [lines, setLines] = useState<Line[]>(() => (Array.isArray(rule.definition?.lines) && rule.definition.lines.length ? rule.definition.lines : [{ name: '', expr: '' }]));
   const { terms: vocab, label, term } = useTerms(projectId);
   // result names that are not words yet ("line total") read the same in every formula as words do: written with
@@ -211,13 +215,15 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
             <div data-calc-line={i} className="flex flex-wrap items-center gap-2 px-4 py-3 border-b border-[#e0e0e0] last:border-b-0">
               <ResultName key={i} index={i} inputRef={el => { resultRefs.current[i] = el; }} missing={!l.name && !!l.expr.trim()} name={nameOf(l)} onDone={t => nameLine(i, t)} />
               <span className="text-[18px] text-[#525252]">=</span>
+              {!dev && draft?.i !== i && asLookup(l.expr) ? <div className="flex-1 basis-[420px] min-w-[260px]"><LookupTable expr={l.expr} label={label} result={l.name}
+                onChange={x => emit(ls => ls.map((y, j) => (j === i ? { ...y, expr: x } : y)))} /></div> :
               <input ref={el => { refs.current[i] = el; }} aria-label={`Formula ${i + 1}`}
                 onFocus={() => { setFocus(i); setDraft({ i, text: toLabels(latest.current[i]?.expr || '', terms) }); }}
                 onBlur={() => setDraft(d => (d?.i === i ? null : d))}
                 onKeyDown={e => { if (selectAllKey(e)) return; if (e.key === 'Enter') { e.preventDefault(); if (i === latest.current.length - 1) addLine(); else setFocusResult(i + 1); } }}
                 className={`h-10 flex-1 basis-[420px] min-w-[260px] px-3 bg-[#f4f4f4] border-b ${l.name && !l.expr.trim() ? 'border-[#da1e28] border-b-2' : 'border-[#8d8d8d]'} text-[15px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2`}
                 value={draft?.i === i ? draft.text : toLabels(l.expr, terms)} placeholder="monthly payment ÷ monthly income × 100"
-                onChange={e => { const v = e.target.value; setDraft({ i, text: v }); emit(ls => ls.map((x, j) => (j === i ? { ...x, expr: toPaths(v, terms) } : x))); }} />
+                onChange={e => { const v = e.target.value; setDraft({ i, text: v }); emit(ls => ls.map((x, j) => (j === i ? { ...x, expr: toPaths(v, terms) } : x))); }} />}
               <span className="w-[150px] text-right text-[14px] tabular-nums text-[#161616]">
                 {results[i]?.ok && results[i].value !== undefined ? showValue(typeof results[i].value === 'number' ? Math.round(results[i].value * 1e6) / 1e6 : results[i].value, term(l.name)) : ''}
               </span>

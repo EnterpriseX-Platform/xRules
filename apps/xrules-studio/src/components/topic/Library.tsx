@@ -10,6 +10,8 @@ import { Dropdown } from '@/components/pipeline/Dropdown';
 import { tableSentences } from '@/components/review/sentences';
 import { wordsInline } from '@/lib/formulaWords';
 import { FormulaWords } from '@/components/rule/FormulaWords';
+import { LookupTable } from '@/components/rule/LookupTable';
+import { asLookup } from '@/lib/lookupFormula';
 import { useTerms } from '@/lib/terms';
 import { MoreHorizontal } from 'lucide-react';
 
@@ -99,7 +101,7 @@ export function LibrarySection({ projectId, d, label, canWrite }: { projectId: s
   const isCalc = String(d.type).toUpperCase() === 'FORMULA';
   // the line in words; a calculation line with its numbers to click and the value for the chosen case
   const lineView = (l: any, i: number) => isCalc
-    ? <span className="block"><b className="font-semibold">{label(l.line?.name || '')}</b> =<FormulaWords className="block pl-4" expr={String(l.line?.expr ?? '')} label={label} paths={paths} onNumber={canWrite ? (v, nth) => setSetting(i, { value: v, nth }) : undefined} /></span>
+    ? !canWrite && asLookup(String(l.line?.expr ?? '')) ? <span className="block"><b className="font-semibold">{label(l.line?.name || '')}</b><LookupTable expr={String(l.line?.expr ?? '')} label={label} result={l.line?.name || ''} /></span> : <span className="block"><b className="font-semibold">{label(l.line?.name || '')}</b> =<FormulaWords className="block pl-4" expr={String(l.line?.expr ?? '')} label={label} paths={paths} onNumber={canWrite ? (v, nth) => setSetting(i, { value: v, nth }) : undefined} /></span>
     : <span>{lineText(d.type, l.line, cols, label)}</span>;
   const worked = (l: any, i: number) => {
     if (!cur) return null;
