@@ -37,6 +37,7 @@ export default function TopicPage() {
   const show = (v: 'map' | 'simulate' | 'approval') => router.replace(v === 'map' ? base : `${base}?view=${v}`, { scroll: false });
   const qc = useQueryClient(); const perms = usePerms();
   const { data: t } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`) });
+  useEffect(() => { try { localStorage.setItem(`xr-last-topic:${projectId}`, topicId); } catch {} }, [projectId, topicId]);
   const [creating, setCreating] = useState<AddKind | null>(null);
   const { data: allTopics = [] } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
   const setProduct = useMutation({ mutationFn: (product: string) => api.post(`/platform/topics/${topicId}/update`, { product }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['topic', topicId] }); qc.invalidateQueries({ queryKey: ['topics', projectId] }); } });

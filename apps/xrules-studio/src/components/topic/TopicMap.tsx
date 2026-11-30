@@ -61,6 +61,7 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
   const boxes = groups.flatMap(g => g.boxes);
   const numOf = (id: string) => boxes.find(b => b.d.id === id)?.n;
 
+  const { data: cases = [] } = useQuery({ queryKey: ['topic-tests', topic.id], queryFn: () => api.get<any[]>(`/platform/tests/target/topic/${topic.id}`) });
   const { data: links } = useQuery({ queryKey: ['topic-links', topic.id, ds.map(d => d.id).join()],
     queryFn: async () => { const m: Record<string, any> = {}; await Promise.all(ds.map(async d => { m[d.id] = await api.get<any>(`/platform/links/${d.kind === 'flow' ? 'flow' : 'rule'}/${d.id}`).catch(() => null); })); return m; } });
 
@@ -98,8 +99,19 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
       const same = name && Array.from(o.values()).find(x => x.sub === 'result' && x.name === name);
       if (same) same.from.push(d.id); else if (res.length) o.set(`r:${d.id}`, { id: `r:${d.id}`, name, sub: 'result', from: [d.id] });
     }
-    return { words: Array.from(w.values()), outs: Array.from(o.values()), inner };
-  }, [ds, links, label]);
+    // what the product answers: its outcome, the code sent to other systems, the reasons, and every value its cases check
+    const so = topic.settings?.outputs || {};
+    const answer: Out[] = [
+      { id: 'a:outcome', name: so.decision ? label(so.decision) : 'Outcome', sub: 'outcome', from: [] },
+      ...(so.result ? [{ id: 'a:sent', name: label(so.result), sub: 'outcome sent as', from: [] }] : []),
+      { id: 'a:reasons', name: so.reasons ? label(so.reasons) : 'Reasons', sub: 'reasons', from: [] },
+    ];
+    const taken = new Set(['outcome', 'decisionResult', 'reasons', 'reason', 'reasonText', ...Object.values(so).filter(Boolean).map(String)].map(x => x.toLowerCase()));
+    const shown = new Set(Array.from(o.values()).flatMap(x => x.name.split(' · ').map(n => n.toLowerCase())));
+    const checked = Array.from(new Set((cases as any[]).filter(c => !c._removed).flatMap(c => (c.expectations || []).map((e: any) => String(e?.path || '').replace(/^\$\.?/, ''))).filter(Boolean)));
+    for (const p of checked) if (!taken.has(p.toLowerCase()) && !shown.has(label(p).toLowerCase())) answer.push({ id: `c:${p}`, name: label(p), sub: 'checked by cases', from: [] });
+    return { words: Array.from(w.values()), outs: [...answer, ...Array.from(o.values())], inner };
+  }, [ds, links, label, topic.settings, cases]);
 
   // connecting lines, measured from the drawn boxes
   const wrap = useRef<HTMLDivElement>(null);

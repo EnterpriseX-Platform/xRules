@@ -10,9 +10,13 @@ const KIND: Record<string, string> = { DECISION_TABLE: 'qualify', DECISION_TREE:
 /** Field paths a rule or flow reads, found in its definition. */
 function fieldsOf(def: any, graph: any): string[] {
   const out = new Set<string>();
-  const words = (s: any) => (String(s ?? '').match(/[A-Za-z_][\w]*/g) || []).forEach(w => out.add(w));
+  // a word is read by its data path: "Application.BasicSalary" counts as a whole (and as each part), quoted text is not a word
+  const words = (s: any) => (String(s ?? '').replace(/"[^"]*"|'[^']*'/g, ' ').match(/[A-Za-z_][\w]*(?:\[\])?(?:\.[A-Za-z_][\w]*(?:\[\])?)*/g) || [])
+    .forEach(w => { const parts = w.split('.'); for (let i = 1; i <= parts.length; i++) out.add(parts.slice(0, i).join('.')); parts.forEach(x => out.add(x)); });
   (def?.inputs || []).forEach((c: any) => c?.name && out.add(String(c.name).replace(/^(any|all):/, '')));
   (def?.lines || []).forEach((l: any) => words(l?.expr));
+  // a decision line can compare with another word ("income > Application.MinIncome")
+  for (const row of def?.rules || []) for (const v of Object.values(row?.when || row?.conditions || row || {})) if (typeof v === 'string' && /[A-Za-z_]\w*\.[A-Za-z_]/.test(v)) words(v);
   for (const n of graph?.nodes || []) {
     const d = n.data || {};
     words(d.condition); words(d.expression);
@@ -58,7 +62,7 @@ export async function links(kind: 'rule' | 'flow', id: string, user: AuthUser) {
 export async function termUsage(projectIdOrSlug: string, user: AuthUser) {
   const p = await assertProjectAccess(projectIdOrSlug, user);
   const [rules, flows] = await Promise.all([
-    prisma.rule.findMany({ where: { projectId: p.id }, select: { id: true, name: true, topicId: true, definition: true } }),
+    prisma.rule.findMany({ where: { projectId: p.id, status: { not: 'ARCHIVED' as any } }, select: { id: true, name: true, topicId: true, definition: true } }),
     prisma.flow.findMany({ where: { projectId: p.id, status: { not: 'ARCHIVED' as any } }, select: { id: true, name: true, topicId: true, graph: true } }),
   ]);
   const out: Record<string, { kind: string; id: string; name: string; topicId: string | null; href: string }[]> = {};

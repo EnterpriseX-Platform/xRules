@@ -112,10 +112,11 @@ async function casesFor(targetType: string, targetId: string) {
   return prisma.testCase.findMany({ where: { deletedAt: null, targetType, targetId } });
 }
 
-export async function runForTarget(targetType: string, targetId: string) {
+export async function runForTarget(targetType: string, targetId: string, userId?: string) {
   const cases = await casesFor(targetType, targetId);
-  const results = [];
+  const results = []; const startedAt = new Date().toISOString();
   for (const c of cases) results.push(await runCase(c.id));
+  await recordRun(targetType, targetId, userId, startedAt, results);
   return { total: results.length, passed: results.filter(r => r.pass).length, results };
 }
 
@@ -127,7 +128,27 @@ let runSeq = 0;
 export function runState(targetType: string, targetId: string): RunState | { running: false; id: 0 } {
   return runs.get(`${targetType}:${targetId}`) || { running: false, id: 0 };
 }
-export async function startRun(targetType: string, targetId: string) {
+/** A finished run of a topic's cases is kept in the history (Test runs) with what passed per expected value. */
+async function recordRun(targetType: string, targetId: string, userId: string | undefined, startedAt: string, results: { id: string; name: string; pass: boolean; checks?: { ok: boolean; message: string }[] }[]) {
+  if (targetType !== 'topic' || !userId || !results.length) return;
+  const t = await prisma.topic.findFirst({ where: { id: targetId }, select: { id: true, name: true, projectId: true } });
+  const proj = t && await prisma.project.findFirst({ where: { id: t.projectId }, select: { id: true, workspaceId: true } });
+  if (!t || !proj) return;
+  const fields: Record<string, [number, number]> = {};
+  for (const r of results) for (const c of r.checks || []) { const f = String(c.message).split(' ')[0]; const x = (fields[f] ||= [0, 0]); x[1]++; if (c.ok) x[0]++; }
+  const passed = results.filter(r => r.pass).length;
+  await prisma.auditLog.create({ data: { workspaceId: proj.workspaceId, userId, action: 'topic.cases.run', resource: 'topic', resourceId: t.id,
+    details: { projectId: proj.id, topic: t.name, startedAt, finishedAt: new Date().toISOString(), total: results.length, passed, failed: results.length - passed, fields,
+      results: results.map(r => ({ id: r.id, name: r.name, pass: r.pass, checks: (r.checks || []).filter(c => !c.ok).map(c => c.message) })) } as any } }).catch(() => {});
+}
+
+/** Topic case runs kept in the history, newest first. */
+export async function topicRuns(projectIds: string[], take = 100) {
+  const rows = await prisma.auditLog.findMany({ where: { action: 'topic.cases.run', resource: 'topic' }, orderBy: { createdAt: 'desc' }, take: 500 });
+  return rows.filter(r => projectIds.includes(String((r.details as any)?.projectId))).slice(0, take).map(r => ({ id: r.id, topicId: r.resourceId, createdAt: r.createdAt, ...(r.details as any) }));
+}
+
+export async function startRun(targetType: string, targetId: string, userId?: string) {
   const key = `${targetType}:${targetId}`;
   const cur = runs.get(key);
   // a run asked for while one is going is done once more after it (it would read the old version otherwise)
@@ -136,14 +157,16 @@ export async function startRun(targetType: string, targetId: string) {
   const st: RunState = { id: ++runSeq, running: true, startedAt: new Date().toISOString(), total: cases.length, done: 0, passed: 0 };
   runs.set(key, st);
   (async () => {
+    const results: any[] = [];
     try {
       for (const c of cases) {
-        try { const r = await runCase(c.id); if (r.pass) st.passed++; } catch (e: any) { st.error = String(e?.message || e); }
+        try { const r = await runCase(c.id); results.push(r); if (r.pass) st.passed++; } catch (e: any) { st.error = String(e?.message || e); results.push({ id: c.id, name: c.name, pass: false, checks: [{ ok: false, message: `error ${st.error}` }] }); }
         st.done++;
       }
     } finally {
       st.running = false; st.finishedAt = new Date().toISOString();
-      if (st.again) { st.again = false; startRun(targetType, targetId).catch(() => {}); }
+      await recordRun(targetType, targetId, userId, st.startedAt, results);
+      if (st.again) { st.again = false; startRun(targetType, targetId, userId).catch(() => {}); }
     }
   })();
   return st;

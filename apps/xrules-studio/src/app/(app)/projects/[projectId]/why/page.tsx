@@ -20,7 +20,12 @@ export default function WhyPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const sp = useSearchParams(); const router = useRouter();
   const { data: topics = [] } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
-  const topicId = sp?.get('topic') || (topics as any[])[0]?.id || '';
+  // the product last worked on, else the one with cases changed most recently
+  const lastKey = `xr-last-topic:${projectId}`;
+  const remembered = (() => { try { return typeof window !== 'undefined' ? localStorage.getItem(lastKey) || '' : ''; } catch { return ''; } })();
+  const withCases = [...(topics as any[])].filter(t => (t.tests?.total || 0) > 0).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+  const topicId = sp?.get('topic') || (topics as any[]).find(t => t.id === remembered)?.id || withCases[0]?.id || (topics as any[])[0]?.id || '';
+  useEffect(() => { if (topicId) try { localStorage.setItem(lastKey, topicId); } catch {} }, [topicId, lastKey]);
   const caseId = sp?.get('case') || '';
   const go = (q: Record<string, string>) => router.replace(`/p/${projectId}/why?${new URLSearchParams({ topic: topicId, ...q }).toString()}`, { scroll: false });
   const { data: topic } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`), enabled: !!topicId });

@@ -89,7 +89,7 @@ r.post('/topics/:id/update', authMiddleware, h(async req => (await import('../pl
 r.post('/topics/:id/remove', authMiddleware, h(async req => (await import('../platform/topics.js')).remove(req.params.id, req.user)));
 r.post('/topics/assign', authMiddleware, h(async req => (await import('../platform/topics.js')).assign(req.body, req.user)));
 r.post('/topics/:id/run', authMiddleware, h(async req => { const t = await prisma.topic.findFirst({ where: { id: req.params.id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic'); await assertProjectAccess(t.projectId, req.user); return (await import('../platform/topic-run.js')).runTopic(t.id, req.body?.input || {}); }));
-r.post('/topics/:id/tests/run', authMiddleware, h(async req => { const t = await prisma.topic.findFirst({ where: { id: req.params.id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic'); await assertProjectAccess(t.projectId, req.user); const m = await import('../platform/testing.js'); return req.query.wait === '1' ? m.runForTarget('topic', t.id) : m.startRun('topic', t.id); }));
+r.post('/topics/:id/tests/run', authMiddleware, h(async req => { const t = await prisma.topic.findFirst({ where: { id: req.params.id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic'); await assertProjectAccess(t.projectId, req.user); const m = await import('../platform/testing.js'); return req.query.wait === '1' ? m.runForTarget('topic', t.id, req.user?.userId) : m.startRun('topic', t.id, req.user?.userId); }));
 r.get('/topics/:id/tests/run', authMiddleware, h(async req => { const t = await prisma.topic.findFirst({ where: { id: req.params.id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic'); await assertProjectAccess(t.projectId, req.user); return (await import('../platform/testing.js')).runState('topic', t.id); }));
 r.post('/tests/remove', authMiddleware, h(async req => (await import('../platform/topic-run.js')).stampCases(req.body?.ids, req.user, true)));
 r.post('/tests/restore', authMiddleware, h(async req => (await import('../platform/topic-run.js')).stampCases(req.body?.ids, req.user, false)));
@@ -151,6 +151,7 @@ r.post('/tests/:id/run', authMiddleware, h(async req => (await import('../platfo
 r.post('/tests/target/:type/:id/run', authMiddleware, h(async req => (await import('../platform/testing.js')).runForTarget(req.params.type, req.params.id)));
 r.get('/test-runs', authMiddleware, h(async req => {
   const ids = await projectScope(req.query.project_id as string, req.user);
+  if (req.query.kind === 'topic') return (await import('../platform/testing.js')).topicRuns(ids);
   return prisma.testRun.findMany({ where: { testSuite: { projectId: { in: ids } } }, include: { testSuite: { select: { name: true } } }, orderBy: { createdAt: 'desc' }, take: 100 });
 }));
 r.get('/suites', authMiddleware, h(async req => {
