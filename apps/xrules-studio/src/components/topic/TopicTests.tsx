@@ -13,6 +13,18 @@ import { useBulkRemove, RemovedCell } from '@/lib/listRemove';
 
 const show = (v: any) => (v === null || v === undefined || v === '' ? '—' : Array.isArray(v) ? (v.length ? v.join(' ') : '—') : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
+/** Whether a rule did anything for a case in its last topic run: matched lines, added or cleared reasons, set the
+ *  outcome, or worked out a value. */
+export function appliedIn(c: any, ruleId: string): boolean {
+  const tr: any[] = c?.lastResult?.output?._trace || [];
+  const t = tr.find(x => x?.id === ruleId);
+  if (!t || t.error) return false;
+  if (t.lines) return t.lines.length > 0 || !!t.added?.length || !!t.cleared?.length || t.decision !== undefined;
+  if (t.added?.length || t.cleared?.length || t.decision !== undefined) return true;
+  const o = t.output;
+  return !!o && typeof o === 'object' && Object.values(o).some(v => v !== null && v !== undefined && v !== '' && !(Array.isArray(v) && !v.length));
+}
+
 /** One run of the topic's cases at a time, shared by the header line and the drawer: the run goes on on the server and
  *  is followed until it has finished, then the results are shown (no reload). */
 export function useTopicRun(projectId: string, topicId: string) {
@@ -51,27 +63,31 @@ export function TopicTestsLine({ projectId, topicId, runKey, staleSince, canWrit
     if (all.some(c => !c.updatedAt || c.updatedAt < staleSince)) { staleRun.current = staleSince; const t = setTimeout(run, 900); return () => clearTimeout(t); }
   }, [staleSince, cases]); // eslint-disable-line react-hooks/exhaustive-deps
   const list = (cases as any[]).filter(c => !c._removed);
-  const fails = (c: any, f: string[]) => (c.expectations || []).some((e: any, i: number) => f.includes(String(e?.path || '').replace(/^\$\.?/, '')) && c.lastResult?.checks?.[i] && !c.lastResult.checks[i].ok);
-  const mine = focus ? list.filter(c => (c.expectations || []).some((e: any) => focus.fields.includes(String(e?.path || '').replace(/^\$\.?/, '')))) : list;
-  const pass = focus ? mine.filter(c => !fails(c, focus.fields) && c.lastStatus !== 'PENDING').length : list.filter(c => c.lastStatus === 'PASS').length;
-  const of = focus ? mine.length : list.length;
+  // a case belongs to a rule when the rule did something for it in the last topic run (lines matched, reasons added
+  // or cleared, outcome set, values worked out), whatever fields the case checks
+  const applied = (c: any) => !!focus && appliedIn(c, focus.id);
+  const mine = focus ? list.filter(applied) : list;
+  const failing = mine.filter(c => c.lastStatus === 'FAIL' || c.lastStatus === 'ERROR').length;
+  const pass = list.filter(c => c.lastStatus === 'PASS').length;
+  const of = list.length;
   return (
     <>
       <span className="inline-flex items-center gap-1 text-[14px] text-[#161616] whitespace-nowrap">
         <button type="button" className="h-8 px-2 hover:bg-[#e8e8e8] text-left tabular-nums" aria-expanded={open} onClick={() => { setOnlyBox(!!focus); setOpen(true); }}>
-          {!list.length ? 'No cases yet' : <>{focus ? 'Cases affected' : 'Cases'} <span className={pass < of ? 'text-[#da1e28]' : 'text-[#198038]'}>{pass} of {of}</span> pass</>}
+          {!list.length ? 'No cases yet' : focus ? (list.every(c => !c.lastResult) ? `${list.length} cases, not run yet` : <>{mine.length} case{mine.length === 1 ? '' : 's'} where this rule applied{mine.length > 0 && <> · <span className={failing ? 'text-[#da1e28]' : 'text-[#198038]'}>{failing ? `${failing} of them fail` : 'all pass'}</span></>}</>)
+                : <>Cases <span className={pass < of ? 'text-[#da1e28]' : 'text-[#198038]'}>{pass} of {of}</span> pass</>}
         </button>
         {list.length > 0 && <button type="button" disabled={running} className="h-8 min-w-[76px] px-2 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#525252] text-left" onClick={run}>{running ? 'Running…' : 'Run'}</button>}
       </span>
       {open && (
         <div role="dialog" aria-label="Case results" className="fixed top-12 right-0 bottom-0 z-40 w-[480px] max-w-full bg-white border-l border-[#e0e0e0] shadow-[-2px_0_6px_rgba(0,0,0,.15)] flex flex-col">
           <div className="flex items-center gap-2 pl-4 pr-1 h-12 border-b border-[#e0e0e0] shrink-0">
-            <h2 className="m-0 flex-1 text-[16px] text-[#161616]">{focus && onlyBox ? `Cases affected by ${focus.name}` : 'Case results'}</h2>
+            <h2 className="m-0 flex-1 text-[16px] text-[#161616]">{focus && onlyBox ? `Cases where ${focus.name} applied` : 'Case results'}</h2>
             {focus && <button type="button" aria-pressed={onlyBox} className={`h-8 px-2 text-[13px] ${onlyBox ? 'bg-[#161616] text-white' : 'text-[#0f62fe] hover:bg-[#e8e8e8]'}`} onClick={() => setOnlyBox(x => !x)}>Only {focus.name}</button>}
             <button type="button" aria-label="Close case results" className="h-10 w-10 flex items-center justify-center text-[#525252] hover:bg-[#e8e8e8]" onClick={() => setOpen(false)}><X className="h-4 w-4" /></button>
           </div>
           <div className="flex-1 overflow-y-auto">
-            <TopicTests projectId={projectId} topicId={topicId} canWrite={canWrite} outputs={outputs} focusId={focus?.id} onlyFields={onlyBox ? focus?.fields : undefined} bare />
+            <TopicTests projectId={projectId} topicId={topicId} canWrite={canWrite} outputs={outputs} focusId={focus?.id} onlyRule={onlyBox ? focus?.id : undefined} bare />
           </div>
         </div>
       )}
@@ -79,8 +95,8 @@ export function TopicTestsLine({ projectId, topicId, runKey, staleSince, canWrit
   );
 }
 
-export function TopicTests({ projectId, topicId, focusId, canWrite = true, outputs, onlyFields, bare }: {
-  projectId: string; topicId: string; focusId?: string; canWrite?: boolean; outputs?: { path: string; name: string }[]; onlyFields?: string[]; bare?: boolean;
+export function TopicTests({ projectId, topicId, focusId, canWrite = true, outputs, onlyRule, bare }: {
+  projectId: string; topicId: string; focusId?: string; canWrite?: boolean; outputs?: { path: string; name: string }[]; onlyRule?: string; bare?: boolean;
 }) {
   const qc = useQueryClient();
   const { label } = useTerms(projectId);
@@ -98,9 +114,8 @@ export function TopicTests({ projectId, topicId, focusId, canWrite = true, outpu
   const [byField, setByField] = useState<string | null>(null);
   const failsField = (c: any, path: string) => (c.expectations || []).some((e: any, i: number) => e?.path === path && c.lastResult?.checks?.[i] && !c.lastResult.checks[i].ok);
   const allCases = cases as any[];
-  const inBox = (c: any) => !onlyFields || (c.expectations || []).some((e: any) => onlyFields.includes(String(e?.path || '').replace(/^\$\.?/, '')));
-  const boxFails = (c: any) => (onlyFields || []).some(f => failsField(c, f) || failsField(c, `$.${f}`));
-  const shownCases = allCases.filter(c => c._removed || (inBox(c) && (!failingOnly || (onlyFields ? boxFails(c) : c.lastStatus === 'FAIL' || c.lastStatus === 'ERROR')) && (!byField || failsField(c, byField))));
+  const inBox = (c: any) => !onlyRule || appliedIn(c, onlyRule);
+  const shownCases = allCases.filter(c => c._removed || (inBox(c) && (!failingOnly || c.lastStatus === 'FAIL' || c.lastStatus === 'ERROR') && (!byField || failsField(c, byField))));
   const list = allCases.filter(c => !c._removed);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const bulk = useBulkRemove<any>({ queryKey: ['topic-tests', topicId], also: [['topics', projectId]], noun: 'test case',
@@ -112,7 +127,7 @@ export function TopicTests({ projectId, topicId, focusId, canWrite = true, outpu
     const checks: any[] = c.lastResult?.checks || [];
     (c.expectations || []).forEach((e: any, i: number) => {
       if (!e?.path || !checks[i]) return;
-      if (onlyFields && !onlyFields.includes(String(e.path).replace(/^\$\.?/, ''))) return;
+      if (onlyRule && !appliedIn(c, onlyRule)) return;
       let f = fields.find(x => x.path === e.path); if (!f) fields.push(f = { path: e.path, ok: 0, of: 0 });
       f.of++; if (checks[i].ok) f.ok++;
     });
