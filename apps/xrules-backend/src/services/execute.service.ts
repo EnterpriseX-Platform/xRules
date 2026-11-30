@@ -192,11 +192,13 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
     if (!name) { errors[`line ${i + 1}`] = { error: 'has a formula but no result name', line: i + 1 }; return; }
     if (!expr) { errors[name] = { error: 'has no formula', line: i + 1 }; bad.add(name); return; }
     let code: string;
-    try { code = compileExpr(expr, paths, [...Object.keys(CALC_FUNCS), 'ASSIGN']); } catch (e: any) { errors[name] = plainCalcError(e, expr, i + 1); bad.add(name); return; }
+    // ISBLANK(word): the word was not sent (or sent empty); a number word otherwise reads as 0
+    const blankExpr = expr.replace(/\bISBLANK\(\s*([A-Za-z_][\w.\- ]*?)\s*\)/g, (_m, w) => `__blank(${JSON.stringify(w)})`);
+    try { code = compileExpr(blankExpr, paths, [...Object.keys(CALC_FUNCS), 'ASSIGN', '__blank']); } catch (e: any) { errors[name] = plainCalcError(e, expr, i + 1); bad.add(name); return; }
     const dep = Array.from(bad).find(b => code.includes(`__get(${JSON.stringify(b)})`));
     if (dep) { errors[name] = { error: `depends on ${dep} (error)`, line: i + 1, dependsOn: dep }; bad.add(name); return; }
     try {
-      const v = evalExpression(code, { __get: get, ...CALC_FUNCS, ASSIGN: assignFn(ctx), Math });
+      const v = evalExpression(code, { __get: get, ...CALC_FUNCS, ASSIGN: assignFn(ctx), Math, __blank: (w: string) => { const x = raw(w); return x === null || x === undefined || x === ''; } });
       made.add(name); ctx[name] = v; out[name] = v;
     } catch (e: any) { errors[name] = plainCalcError(e, expr, i + 1); bad.add(name); }
   });

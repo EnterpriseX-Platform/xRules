@@ -32,6 +32,7 @@ const FUNCS: { name: string; insert: string; label: string; help?: string }[] = 
   { name: 'SPLIT', insert: 'SPLIT(', label: 'Split list', help: 'SPLIT(text, ":"): a list; the separator is ":" unless given' }, { name: 'CONTAINS', insert: 'CONTAINS(', label: 'Contains', help: 'CONTAINS(list or text, value): a list (or text with ":" or ",") has the item, else the text has the part' },
   { name: 'ITEM', insert: 'ITEM(', label: 'Item no.', help: 'ITEM(list, n, ":"): item n of a list or of text split by ":" (or the separator given); -1 is the last' },
   { name: 'HAS_REASON', insert: 'has reason ', label: 'Has reason', help: 'has reason M005 · has a Reject reason · no Reject reason: reasons raised by earlier steps' },
+  { name: 'ISBLANK', insert: 'ISBLANK(', label: 'Is blank', help: 'ISBLANK(word): yes when the word was not sent or is empty (a number word otherwise reads as 0)' },
   { name: 'WORST', insert: 'WORST(', label: 'Worst in history', help: 'WORST(history, n): highest digit in the first n months of a history like "1113211" (latest month first)' },
   { name: 'COUNT_AT_LEAST', insert: 'COUNT_AT_LEAST(', label: 'Count months at least', help: 'COUNT_AT_LEAST(history, level, n): months among the first n whose digit is level or more' },
   { name: 'ANY_PAIR', insert: 'ANY_PAIR(', label: 'Any pair' }, { name: 'COUNT_PAIRS', insert: 'COUNT_PAIRS(', label: 'Count pairs' }, { name: 'ZIP', insert: 'ZIP(', label: 'Pair lists' },
@@ -76,6 +77,7 @@ const F: Record<string, any> = {
   ZIP: (a: any, b: any, na = 'code', nb = 'date') => { const x = asList(a), y = asList(b); return x.map((v: any, i: number) => ({ [na]: v, [nb]: y[i] ?? null })); },
   ANY_PAIR: (c: any, d: any, w: any, n?: any) => pairHits(c, d, w, n) > 0,
   COUNT_PAIRS: (c: any, d: any, w: any, n?: any) => pairHits(c, d, w, n),
+  ISBLANK: (v: any) => v === null || v === undefined || v === '',
   WORST: (t: any, n?: any) => histDigits(t, n).reduce((m: number, d: number) => Math.max(m, d), 0),
   COUNT_AT_LEAST: (t: any, level: any, n?: any) => histDigits(t, n).filter((d: number) => d >= Number(level)).length,
 };
