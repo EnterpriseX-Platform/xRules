@@ -80,6 +80,7 @@ export default function TopicPage() {
         <span className="text-[#c6c6c6]">|</span><span className="text-[#525252]"><EnvLine projectId={projectId} /></span>
         <span className="text-[#c6c6c6]">|</span>
         <TopicTestsLine projectId={projectId} topicId={topicId} canWrite={!!perms.write} runKey={t.updatedAt} outputs={outputs} />
+        <span className="text-[#c6c6c6]">|</span><Link href={`/p/${projectId}/topics/${topicId}/challengers`} className="text-[#0f62fe] hover:underline">Champion and challenger</Link>
       </div>
       <StepBar current={step} done={done} onPick={pick} />
 

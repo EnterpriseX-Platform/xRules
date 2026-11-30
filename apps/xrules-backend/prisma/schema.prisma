@@ -1318,3 +1318,54 @@ model ProductSetting {
   @@index([projectId])
   @@map("product_settings")
 }
+
+// Champion / challenger on a topic: the challenger is a copy of some of the topic's decisions with changes.
+// The champion (the decisions themselves) is never touched until a promotion is approved.
+model Experiment {
+  id          String    @id @default(cuid())
+  projectId   String
+  topicId     String
+  name        String
+  // DRAFT | RUNNING | PAUSED | PROMOTION_PENDING | PROMOTED | ROLLED_BACK | STOPPED
+  status      String    @default("DRAFT")
+  // { [ruleId]: { name, type, champion: definition when copied, challenger: definition } }
+  changes     Json      @default("{}")
+  // share of live calls answered by the challenger, 0–100
+  percent     Float     @default(10)
+  // data path whose value keeps an applicant on the same side (empty = the request's key, else the whole input)
+  stickyBy    String?
+  salt        String
+  // { line?: word holding the credit line, arm?: word that receives Champion / Challenger in the answer }
+  settings    Json?
+  lastBacktest Json?
+  // definitions the decisions had right before the promotion, for rollback
+  before      Json?
+  createdBy   String?
+  promotedBy  String?
+  approvedBy  String?
+  promotedAt  DateTime?
+  rolledBackAt DateTime?
+  deletedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([topicId])
+  @@map("experiments")
+}
+
+// One live decision taken while an experiment ran, with the side that answered.
+model ExperimentDecision {
+  id           String   @id @default(cuid())
+  experimentId String
+  arm          String   // champion | challenger
+  key          String?
+  outcome      String?
+  result       String?
+  line         Float?
+  ms           Int?
+  error        String?
+  createdAt    DateTime @default(now())
+
+  @@index([experimentId, createdAt])
+  @@map("experiment_decisions")
+}

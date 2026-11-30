@@ -9,6 +9,7 @@ import { dispatch as dispatchWebhook } from './webhooks.service.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { evaluateTable, expandForEngine, usesGroupsOrReasons, DATE_FUNCS, withTopicDate } from './table-eval.js';
 import { compileExpr, getter, pathsOf, asWordValue } from './expr.js';
+import { evalTable, tableWords } from './rule-tables.js';
 export { asWordValue };
 
 /** The project's reason codes, for tables whose lines add reasons. */
@@ -134,9 +135,9 @@ export const CALC_FUNCS = {
   ROUND: (x: any, d = 0) => { const f = Math.pow(10, d); return Math.round((num(x) || 0) * f) / f; },
   ROUNDDOWN: (x: any, d = 0) => { const f = Math.pow(10, d); return Math.floor((num(x) || 0) * f) / f; },
   ROUNDUP: (x: any, d = 0) => { const f = Math.pow(10, d); return Math.ceil((num(x) || 0) * f) / f; },
-  OR: (...a: any[]) => a.some(Boolean),
   LN: (x: any) => { const n = num(x); return n > 0 ? Math.log(n) : null; },
   EXP: (x: any) => { const n = num(x); return isNaN(n) ? null : Math.exp(n); },
+  OR: (...a: any[]) => a.some(Boolean),
   AND: (...a: any[]) => a.every(Boolean),
   NOT: (x: any) => !x,
   IF: (c: any, a: any, b: any) => (c ? a : b),
@@ -161,8 +162,8 @@ export function plainCalcError(e: any, expr: string, line: number): { error: str
   else error = "the formula can't be read here";
   return { error, line, detail };
 }
-export function runCalc(def: any, input: any, words: string[] = []): any {
 import { assignFn } from './split.js';
+export function runCalc(def: any, input: any, words: string[] = []): any {
   const ctx: Record<string, any> = { ...(input || {}) };
   const out: Record<string, any> = {};
   const names = (def.lines || []).map((l: any) => String(l?.name || '')).filter(Boolean);
@@ -175,7 +176,6 @@ import { assignFn } from './split.js';
   const errors: Record<string, { error: string; line: number; dependsOn?: string; detail?: string }> = {}; const bad = new Set<string>();
   (def.lines || []).forEach((line: any, i: number) => {
     const name = String(line?.name || '').trim(); const expr = String(line?.expr || '').trim();
-    if (!name && !expr) return;
     // a table line (points, lookup, grid) works its value out from the table
     if (line?.table && typeof line.table === 'object') {
       if (!name) { errors[`line ${i + 1}`] = { error: 'has a table but no result name', line: i + 1 }; return; }
@@ -188,6 +188,7 @@ import { assignFn } from './split.js';
       } catch (e: any) { errors[name] = { error: "the table can't be worked out", line: i + 1, detail: String(e?.message || e) }; bad.add(name); }
       return;
     }
+    if (!name && !expr) return;
     if (!name) { errors[`line ${i + 1}`] = { error: 'has a formula but no result name', line: i + 1 }; return; }
     if (!expr) { errors[name] = { error: 'has no formula', line: i + 1 }; bad.add(name); return; }
     let code: string;

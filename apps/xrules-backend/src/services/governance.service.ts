@@ -64,6 +64,8 @@ export async function decide(id: string, decision: 'APPROVED' | 'REJECTED', note
   const out = await prisma.reviewRequest.update({ where: { id }, data: { status: decision, reviewedBy: user.email || user.userId, decisionNote: note, decidedAt: new Date() } });
   await setState(r.targetType, r.targetId, decision);
   await audit(r.projectId, user, `review.${decision.toLowerCase()}`, r.targetType, r.targetId);
+  // champion / challenger: split, promotion and rollback apply when approved
+  if (r.targetType === 'experiment') return { ...out, experiment: await (await import('../platform/experiments.js')).onDecision(r, decision === 'APPROVED', user) };
   // approving puts the change live; the approver is the one who publishes
   if (decision === 'APPROVED') {
     try {
