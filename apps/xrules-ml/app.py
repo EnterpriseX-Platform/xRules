@@ -373,6 +373,7 @@ def predict(body: PredictIn):
         r: dict[str, Any] = {"prediction": p.item() if hasattr(p, "item") else p}
         if proba is not None:
             r["probability"] = float(max(proba[i])); r["probabilities"] = {str(c): float(v) for c, v in zip(classes, proba[i])}
+            r.update({f"probability_{c}": float(v) for c, v in zip(classes, proba[i])})
         out.append(r)
     return _clean({"results": out})
 

@@ -169,4 +169,6 @@ class PmmlModel:
             pred = int(best) if self.target and self.target.get("dataType") == "integer" else best
         except ValueError:
             pass
-        return {"prediction": pred, "probability": probs[best], "probabilities": probs, "outputs": outs}
+        res = {"prediction": pred, "probability": probs[best], "probabilities": probs, "outputs": outs}
+        res.update({f"probability_{c}": v for c, v in probs.items()})   # flat names a calculation can read
+        return res

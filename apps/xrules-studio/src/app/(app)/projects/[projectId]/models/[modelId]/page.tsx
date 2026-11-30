@@ -239,7 +239,7 @@ function IoTab({ model, versions }: { model: any; versions: any[] }) {
       </Panel>
       <Panel title="What the model returns">
         <Table head={['Output', 'Meaning']}>
-          {(r.outputs || []).map((o: any) => <tr key={o.name}><Td mono>{o.feature === 'probability' ? `probabilities.${o.value}` : 'prediction'}</Td>
+          {(r.outputs || []).map((o: any) => <tr key={o.name}><Td mono>{o.feature === 'probability' ? `probability_${o.value}` : 'prediction'}</Td>
             <Td>{o.feature === 'probability' ? `Chance that ${r.target?.name || 'the target'} is ${o.value} (0 to 1)` : `Predicted ${r.target?.name || 'value'}`}</Td></tr>)}
           <tr><Td mono>prediction</Td><Td>{r.function === 'classification' ? `The most likely ${r.target?.name || 'class'} (${(r.target?.values || []).join(' or ')})` : 'Predicted value'}</Td></tr>
         </Table>
