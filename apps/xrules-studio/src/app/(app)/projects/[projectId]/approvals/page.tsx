@@ -11,6 +11,7 @@ import { useAuth } from '@/lib/store';
 import { useTerms } from '@/lib/terms';
 import { tableSentences } from '@/components/review/sentences';
 import { SimResult } from '@/components/topic/TopicSimulate';
+import { rulesApi } from '@/lib/api';
 
 const TYPE: Record<string, string> = { rule: 'Rule', decision_flow: 'Decision flow', api_spec: 'REST API', release: 'Release' };
 const ST: Record<string, [any, string]> = { PENDING: ['blue', 'In review'], APPROVED: ['green', 'Approved'], REJECTED: ['red', 'Sent back'], WITHDRAWN: ['gray', 'Withdrawn'] };
@@ -102,6 +103,7 @@ function Review({ r, onClose }: { r: any; onClose: () => void }) {
           ) : (
             <div className="text-[14px] text-[#525252]">{r.targetType === 'api_spec' ? `${(snap.operations || []).length} operations` : `${(snap.graph?.nodes || []).length} steps`} in this change</div>
           )}
+          {r.targetType === 'rule' && <Impact r={r} />}
           {sim && <div><div className="text-[12px] font-semibold tracking-[.4px] text-[#525252] mb-2">TRIED ON REAL DATA · {fmtTime(sim.at)}{sim.dataset ? ` · ${sim.dataset}` : ''}</div><SimResult r={sim} label={label} /></div>}
         </div>
         <aside className="space-y-5 text-[14px] lg:border-l lg:border-[#e0e0e0] lg:pl-6">
@@ -115,6 +117,38 @@ function Review({ r, onClose }: { r: any; onClose: () => void }) {
           {!pending && <div>{ST[r.status]?.[1]} by {r.reviewedBy || '—'}{r.decisionNote ? ` · ${r.decisionNote}` : ''}</div>}
         </aside>
       </div>
+    </div>
+  );
+}
+
+/** Who else the change reaches: the cases of every product decision that runs this rule (its own topic, and the topics
+ *  that take the same library item), and what in its own topic is not part of the change. */
+function Impact({ r }: { r: any }) {
+  const { data: rule } = useQuery({ queryKey: ['rule', r.targetId], queryFn: () => rulesApi.get(r.targetId) });
+  const { data: topics = [] } = useQuery({ queryKey: ['topics', r.projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${r.projectId}`) });
+  const itemId = rule?.library ? rule.id : rule?.libraryRef?.itemId;
+  const { data: full = [] } = useQuery({ queryKey: ['impact-topics', r.projectId, (topics as any[]).map(t => t.id).join()], enabled: !!rule && (topics as any[]).length > 0,
+    queryFn: () => Promise.all((topics as any[]).map(t => api.get<any>(`/platform/topics/${t.id}`).catch(() => null))) });
+  if (!rule) return null;
+  const reach = (full as any[]).filter(Boolean).filter(t => (t.decisions || []).some((d: any) => d.id === rule.id || (itemId && (d.libraryRef?.itemId === itemId || d.id === itemId))));
+  const own = (full as any[]).find(t => t?.id === rule.topicId);
+  const notChanged = (own?.decisions || []).filter((d: any) => d.id !== rule.id);
+  const sum = (t: any) => (topics as any[]).find(x => x.id === t.id)?.tests || { pass: 0, total: 0 };
+  const H = ({ children }: { children: React.ReactNode }) => <div className="text-[12px] font-semibold tracking-[.4px] text-[#525252] mb-2">{children}</div>;
+  return (
+    <div className="space-y-6">
+      <div><H>CASES PER PRODUCT</H>
+        <div className="bg-white border border-[#e0e0e0]">
+          {reach.map(t => { const s = sum(t); const sim = t.lastSimulation; return (
+            <div key={t.id} className="flex flex-wrap items-center gap-x-6 px-4 min-h-10 py-2 border-b border-[#e0e0e0] last:border-b-0 text-[14px]">
+              <span className="flex-1 min-w-[200px]">{t.product || 'No product'} <span className="text-[#6f6f6f]">· {t.name}</span></span>
+              <span className={`tabular-nums ${!s.total ? 'text-[#6f6f6f]' : s.pass === s.total ? 'text-[#198038]' : 'text-[#da1e28]'}`}>{s.total ? `${s.pass} of ${s.total} cases pass` : 'No cases'}</span>
+              <span className="text-[13px] text-[#525252] w-[200px]">{sim?.at ? `Tried on real data · ${fmtTime(sim.at)}` : 'Not tried on real data'}</span>
+            </div>); })}
+          {!reach.length && <div className="px-4 py-3 text-[14px] text-[#6f6f6f]">No product decision runs this rule</div>}
+        </div></div>
+      {own && <div><H>NOT CHANGED IN {String(own.name).toUpperCase()}</H>
+        <div className="text-[14px] text-[#161616]">{notChanged.length ? notChanged.map((d: any) => d.name).join(' · ') : 'Nothing else in this decision'}</div></div>}
     </div>
   );
 }
