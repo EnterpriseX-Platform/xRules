@@ -1,0 +1,192 @@
+'use client';
+// Setting up a product decision in order: Data → Reasons & outcomes → Steps → Rules → Cases → Approval.
+// One screen per step with only what it needs, and one "Next" button at the foot.
+import { useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useQuery } from '@tanstack/react-query';
+import { api } from '@/lib/api';
+import { useTerms } from '@/lib/terms';
+import { kindName } from '@/lib/kinds';
+import { useReasons } from '@/components/vocab/ReasonCodes';
+import { RequestData } from './RequestData';
+import { AddStep, stageCounts, useStages } from './TopicStages';
+
+export const JOURNEY = [
+  { id: 'data', label: 'Bring in data' },
+  { id: 'reasons', label: 'Reasons & outcomes' },
+  { id: 'steps', label: 'Steps' },
+  { id: 'rules', label: 'Rules' },
+  { id: 'cases', label: 'Cases' },
+  { id: 'approval', label: 'Approval' },
+] as const;
+export type JourneyStep = typeof JOURNEY[number]['id'];
+
+/** What each step has, to mark it done in the bar. */
+export function journeyDone(t: any, words: number, reasons: number, cases: number): Record<JourneyStep, boolean> {
+  const ds: any[] = t.decisions || [];
+  return {
+    data: words > 0, reasons: reasons > 0, steps: t.shape !== 'steps' || (t.stages || []).length > 0, rules: ds.length > 0, cases: cases > 0,
+    approval: ds.length > 0 && ds.every(d => d.status === 'published' || d.reviewState === 'PENDING'),
+  };
+}
+
+/** Plain numbered text: current step bold, done steps marked. */
+export function StepBar({ current, done, onPick }: { current: JourneyStep; done: Record<JourneyStep, boolean>; onPick: (s: JourneyStep) => void }) {
+  return (
+    <nav aria-label="Steps" className="flex flex-wrap items-center gap-x-1 gap-y-1 text-[14px] border-b border-[#e0e0e0] pb-3 mb-6">
+      {JOURNEY.map((s, i) => (
+        <span key={s.id} className="inline-flex items-center">
+          {i > 0 && <span className="px-2 text-[#c6c6c6]" aria-hidden>›</span>}
+          <button type="button" aria-current={current === s.id ? 'step' : undefined} onClick={() => onPick(s.id)}
+            className={`h-8 px-1 hover:underline ${current === s.id ? 'font-semibold text-[#161616] underline underline-offset-[6px] decoration-2' : 'text-[#0f62fe]'}`}>
+            {i + 1} {s.label}{done[s.id] && current !== s.id ? <span className="text-[#198038]"> ✓</span> : null}
+          </button>
+        </span>
+      ))}
+    </nav>
+  );
+}
+
+export function NextBar({ step, onPick, extra }: { step: JourneyStep; onPick: (s: JourneyStep) => void; extra?: React.ReactNode }) {
+  const i = JOURNEY.findIndex(s => s.id === step); const next = JOURNEY[i + 1]; const prev = JOURNEY[i - 1];
+  return (
+    <div className="flex flex-wrap items-center gap-2 mt-6 pt-4 border-t border-[#e0e0e0]">
+      {prev && <button type="button" className="h-10 px-4 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => onPick(prev.id)}>Back: {prev.label}</button>}
+      <span className="flex-1" />{extra}
+      {next && <button type="button" className="h-10 pl-4 pr-8 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9]" onClick={() => onPick(next.id)}>Next: {next.label}</button>}
+    </div>
+  );
+}
+
+/** The links of every rule in the topic (what it uses, what uses it). */
+export function useTopicLinks(topic: any) {
+  const ds: any[] = topic?.decisions || [];
+  return useQuery({ queryKey: ['topic-links', topic?.id, ds.map(d => d.id).join()], enabled: !!topic,
+    queryFn: async () => { const m: Record<string, any> = {}; await Promise.all(ds.map(async d => { m[d.id] = await api.get<any>(`/platform/links/${d.kind === 'flow' ? 'flow' : 'rule'}/${d.id}`).catch(() => null); })); return m; } });
+}
+
+/** Data the topic reads, i.e. not worked out by one of its own rules. */
+export function topicWords(topic: any, links: Record<string, any> | undefined) {
+  const ds: any[] = topic?.decisions || [];
+  const made = new Set<string>(ds.flatMap(d => [...(d.definition?.outputs || []).map((x: any) => x?.name), ...(d.type === 'FORMULA' ? (d.definition?.lines || []).map((x: any) => x?.name) : [])]).filter(Boolean));
+  const w = new Map<string, { id: string; name: string; requested: boolean; dataset: boolean; by: string[] }>();
+  for (const d of ds) for (const u of links?.[d.id]?.uses || []) {
+    if ((u.kind !== 'word' && u.kind !== 'data') || made.has(u.id)) continue;
+    const x = w.get(u.id) || { id: u.id, name: u.name, requested: u.note === 'requested', dataset: u.kind === 'data', by: [] as string[] };
+    if (!x.by.includes(d.name)) x.by.push(d.name); w.set(u.id, x);
+  }
+  return Array.from(w.values()).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+const H = ({ children, right }: { children: React.ReactNode; right?: React.ReactNode }) => <div className="flex items-center gap-4 mb-2"><h2 className="m-0 flex-1 text-[16px] text-[#161616]">{children}</h2>{right}</div>;
+const PAGE = 25;
+
+/** 1 · The data the decision reads, and asking IT for data that is missing. */
+export function DataStep({ projectId, topic, canWrite }: { projectId: string; topic: any; canWrite: boolean }) {
+  const { data: links } = useTopicLinks(topic);
+  const { terms } = useTerms(projectId);
+  const words = useMemo(() => topicWords(topic, links), [topic, links]);
+  const [q, setQ] = useState(''); const [page, setPage] = useState(0);
+  const shown = words.filter(w => !q.trim() || w.name.toLowerCase().includes(q.trim().toLowerCase()));
+  const term = (name: string) => terms.find(t => t.term === name || t.path === name);
+  return (
+    <section>
+      <H right={canWrite && <RequestData projectId={projectId} topicId={topic.id} className="h-10 px-4 text-[14px]" />}>Data this decision reads · {words.length}</H>
+      <div className="bg-white border border-[#e0e0e0]">
+        <div className="px-4 py-2 border-b border-[#e0e0e0]"><input aria-label="Find data" placeholder="Find data" value={q} onChange={e => { setQ(e.target.value); setPage(0); }}
+          className="h-10 w-full max-w-[360px] bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2" /></div>
+        <table className="w-full text-[14px]">
+          <thead><tr className="bg-[#e0e0e0]"><th className="text-left font-semibold px-4 h-10">Data</th><th className="text-left font-semibold px-4 h-10 w-[140px]">Type</th><th className="text-left font-semibold px-4 h-10">Read by</th></tr></thead>
+          <tbody>{shown.slice(page * PAGE, page * PAGE + PAGE).map(w => { const t = term(w.name); return (
+            <tr key={w.id} className="border-b border-[#e0e0e0]">
+              <td className="px-4 py-2">{w.name}{w.requested && <span className="text-[13px] text-[#6f6f6f]"> · asked from IT</span>}</td>
+              <td className="px-4 py-2 text-[#525252]">{w.dataset ? 'Data set' : t?.type === 'number' ? 'Number' : t?.values?.length ? 'List of values' : t?.type ? t.type[0].toUpperCase() + t.type.slice(1) : '—'}</td>
+              <td className="px-4 py-2 text-[#525252]">{w.by.join(', ')}</td>
+            </tr>); })}</tbody>
+        </table>
+        {links && !words.length && <div className="px-4 py-4 text-[14px] text-[#6f6f6f]">No rule reads any data yet</div>}
+        {shown.length > PAGE && <div className="flex items-center gap-2 px-4 h-10 text-[13px] text-[#525252]"><span className="flex-1">{page * PAGE + 1}–{Math.min(shown.length, page * PAGE + PAGE)} of {shown.length}</span>
+          <button type="button" disabled={!page} className="h-8 px-2 text-[#0f62fe] disabled:text-[#c6c6c6]" onClick={() => setPage(p => p - 1)}>Previous</button>
+          <button type="button" disabled={(page + 1) * PAGE >= shown.length} className="h-8 px-2 text-[#0f62fe] disabled:text-[#c6c6c6]" onClick={() => setPage(p => p + 1)}>Next page</button></div>}
+      </div>
+      <div className="mt-2 text-[14px]"><Link href={`/p/${projectId}/vocabulary`}>All data in this project</Link></div>
+    </section>
+  );
+}
+
+/** 2 · The reasons the decision can give and the outcome each leads to. */
+export function ReasonsStep({ projectId, topic, settings }: { projectId: string; topic: any; settings: React.ReactNode }) {
+  const { data: reasons = [] } = useReasons(projectId);
+  const [all, setAll] = useState(false);
+  const raised = useMemo(() => {
+    const s = new Set<string>(); const txt = JSON.stringify((topic.decisions || []).map((d: any) => d.definition || {}));
+    (reasons as any[]).forEach(r => { if (r.code && txt.includes(`"${r.code}"`)) s.add(r.code); }); return s;
+  }, [topic, reasons]);
+  const list = (reasons as any[]).filter(r => !r._removed).sort((a, b) => (a.priority ?? 1e9) - (b.priority ?? 1e9));
+  const shown = all ? list : list.slice(0, 10);
+  return (
+    <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px]">
+      <section className="min-w-0">
+        <H right={<Link href={`/p/${projectId}/vocabulary/reasons`} className="text-[14px]">Edit reasons</Link>}>Reasons · {list.length}</H>
+        <div className="bg-white border border-[#e0e0e0]">
+          <table className="w-full text-[14px]">
+            <thead><tr className="bg-[#e0e0e0]"><th className="text-left font-semibold px-4 h-10 w-[90px]">Reason</th><th className="text-left font-semibold px-4 h-10">Text</th><th className="text-left font-semibold px-4 h-10 w-[110px]">Outcome</th><th className="text-left font-semibold px-4 h-10 w-[150px]">In this decision</th></tr></thead>
+            <tbody>{shown.map(r => (
+              <tr key={r.id || r.code} className="border-b border-[#e0e0e0]">
+                <td className="px-4 py-2 tabular-nums">{r.code}</td><td className="px-4 py-2">{r.text}</td><td className="px-4 py-2">{r.outcome}</td>
+                <td className="px-4 py-2 text-[#525252]">{raised.has(r.code) ? 'Raised by a rule' : '—'}</td>
+              </tr>))}</tbody>
+          </table>
+          {!list.length && <div className="px-4 py-4 text-[14px] text-[#6f6f6f]">No reasons yet</div>}
+          {list.length > 10 && <button type="button" className="w-full text-left px-4 h-10 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setAll(a => !a)}>{all ? 'Show first 10' : `Show all ${list.length}`}</button>}
+        </div>
+      </section>
+      <aside className="min-w-0"><H>Outcome</H>{settings}</aside>
+    </div>
+  );
+}
+
+/** 3 · The ordered steps (Policy, Income, …) and what product and date they run for. */
+export function StepsStep({ topic, canWrite, settings, onOpenRules }: { topic: any; canWrite: boolean; settings: React.ReactNode; onOpenRules: () => void }) {
+  const s = useStages(topic); const ds: any[] = topic.decisions || [];
+  const [ren, setRen] = useState<{ id: string; name: string } | null>(null);
+  return (
+    <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px]">
+      <section className="min-w-0">
+        <H>Steps · {s.stages.length}</H>
+        {topic.shape !== 'steps' ? <div className="bg-white border border-[#e0e0e0] px-4 py-4 text-[14px] text-[#525252]">This decision is grouped by question (who qualifies, how much, which one)</div> : (
+          <div className="bg-white border border-[#e0e0e0]">
+            {s.stages.map((st, i) => (
+              <div key={st.id} className="flex flex-wrap items-center gap-x-4 px-4 min-h-12 border-b border-[#e0e0e0]">
+                <span className="w-6 text-[#525252] tabular-nums">{i + 1}</span>
+                {ren?.id === st.id
+                  ? <form className="flex-1 flex items-center gap-2 py-1" onSubmit={e => { e.preventDefault(); if (ren.name.trim()) s.rename(st.id, ren.name.trim()); setRen(null); }}>
+                      <input autoFocus aria-label="Step name" value={ren.name} onChange={e => setRen({ id: st.id, name: e.target.value })} onKeyDown={e => { if (e.key === 'Escape') setRen(null); }}
+                        className="h-10 flex-1 bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" />
+                      <button type="submit" className="h-10 px-4 text-[14px] bg-[#0f62fe] text-white">Save</button></form>
+                  : <button type="button" className="flex-1 min-w-[160px] text-left text-[15px] text-[#161616] hover:underline" disabled={!canWrite} onClick={() => setRen({ id: st.id, name: st.name })}>{st.name}</button>}
+                <span className="text-[13px] text-[#525252] w-[200px]">{stageCounts(st, ds)}</span>
+                {canWrite && <span className="inline-flex">
+                  <button type="button" aria-label={`Move ${st.name} up`} disabled={i === 0} className="h-8 w-8 text-[#525252] hover:bg-[#e8e8e8] disabled:text-[#c6c6c6]" onClick={() => s.move(i, -1)}>↑</button>
+                  <button type="button" aria-label={`Move ${st.name} down`} disabled={i === s.stages.length - 1} className="h-8 w-8 text-[#525252] hover:bg-[#e8e8e8] disabled:text-[#c6c6c6]" onClick={() => s.move(i, 1)}>↓</button></span>}
+              </div>
+            ))}
+            {!s.stages.length && <div className="px-4 py-4 text-[14px] text-[#6f6f6f]">No steps yet</div>}
+            {canWrite && <div className="px-4 py-3"><AddStep topic={topic} /></div>}
+          </div>
+        )}
+        {ds.length > 0 && <button type="button" className="mt-2 h-8 text-[14px] text-[#0f62fe] hover:underline" onClick={onOpenRules}>Rules in each step</button>}
+      </section>
+      <aside className="min-w-0"><H>Product</H>{settings}</aside>
+    </div>
+  );
+}
+
+/** Approval is only offered once the cases pass; until then the step says what fails. */
+export function caseSummary(cases: any[]) {
+  const list = cases.filter(c => !c._removed);
+  const run = list.filter(c => c.lastStatus && c.lastStatus !== 'PENDING');
+  return { total: list.length, run: run.length, pass: list.filter(c => c.lastStatus === 'PASS').length, fail: list.filter(c => c.lastStatus === 'FAIL' || c.lastStatus === 'ERROR').length };
+}
+
+export const ruleKind = (d: any) => kindName(d.type);

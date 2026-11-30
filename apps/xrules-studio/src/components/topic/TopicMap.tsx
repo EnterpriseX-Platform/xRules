@@ -141,7 +141,7 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
         ))}
         <button className="w-full text-left px-4 py-3 text-[#525252] hover:bg-[#f4f4f4]" onClick={() => setOpen(null)}>Goes out · {outs.length}</button>
       </nav>
-      {sel ? <BoxPanel topicId={topic.id} canWriteBox={canWrite} projectId={projectId} box={sel} links={links?.[sel.d.id]} label={label} numOf={numOf} onPick={setOpen} onClose={() => setOpen(null)} onSimulate={onSimulate} ds={ds}
+      {sel ? <BoxPanel usedHere={inner.filter(([a]) => a === sel.d.id).map(([, b]) => ds.find(x => x.id === b)).filter(Boolean)} topicId={topic.id} canWriteBox={canWrite} projectId={projectId} box={sel} links={links?.[sel.d.id]} label={label} numOf={numOf} onPick={setOpen} onClose={() => setOpen(null)} onSimulate={onSimulate} ds={ds}
           stage={topic.shape === 'steps' ? { canWrite, stages: st.stages, place: st.place, takeOut: st.takeOut, open: pickStage } : undefined} />
         : <StagePanel projectId={projectId} topic={topic} stageId={openStage!} canWrite={canWrite} onPick={setOpen} onClose={() => setOpenStage(null)} onAdd={(type, stageId) => onAdd({ type, stageId })} />}
     </div>
@@ -209,8 +209,8 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
 }
 
 type StageOps = { canWrite: boolean; stages: { id: string; name: string; items: string[] }[]; place: (stageId: string, id: string) => void; takeOut: (id: string) => void; open: (id: string) => void };
-function BoxPanel({ topicId, projectId, box, links, label, numOf, onPick, onClose, onSimulate, ds, stage, canWriteBox }: { topicId?: string; canWriteBox?: boolean; projectId: string; box: Box; links: any; label: (p: string) => string; numOf: (id: string) => number | undefined; onPick: (id: string) => void; onClose: () => void; onSimulate: () => void; ds: any[]; stage?: StageOps }) {
-  const d = box.d; const [dev] = useDevMode(); const qc = useQueryClient();
+function BoxPanel({ usedHere = [], topicId, projectId, box, links, label, numOf, onPick, onClose, onSimulate, ds, stage, canWriteBox }: { topicId?: string; canWriteBox?: boolean; projectId: string; box: Box; links: any; label: (p: string) => string; numOf: (id: string) => number | undefined; onPick: (id: string) => void; onClose: () => void; onSimulate: () => void; ds: any[]; stage?: StageOps; usedHere?: any[] }) {
+  const d = box.d; const [dev] = useDevMode(); const qc = useQueryClient(); const [allUses, setAllUses] = useState(false);
   const lines = d.type === 'DECISION_TABLE' ? tableSentences(d.definition, label) : [];
   const ruleChip = (slug: string) => { const r = ds.find(x => x.kind === 'rule' && (x.slug === slug || x.id === slug)); return r ? { kind: r.question === 'amount' ? 'amount' : 'qualify', id: r.id, name: r.name, href: href(projectId, r) } as LinkItem : null; };
   const item = (it: LinkItem) => numOf(it.id) ? <button className="text-[#0f62fe] underline underline-offset-[3px]" onClick={() => onPick(it.id)}>{it.name}</button> : <Chip item={it} />;
@@ -242,9 +242,9 @@ function BoxPanel({ topicId, projectId, box, links, label, numOf, onPick, onClos
           <LibrarySection projectId={projectId} d={d} label={label} canWrite={!!stage?.canWrite || !!canWriteBox} />
         </div>
         <aside className="space-y-5 text-[14px] xl:border-l xl:border-[#e0e0e0] xl:pl-6">
-          <div><H>USES</H>{links?.uses?.length ? <ul className="m-0 p-0 list-none space-y-1.5">{links.uses.map((u: LinkItem) => <li key={u.kind + u.id}>{item(u)} <span className="text-[#6f6f6f]">{u.kind === 'word' ? 'word' : u.kind === 'data' ? 'data set' : 'decision'}</span></li>)}</ul> : <div className="text-[#6f6f6f]">Nothing</div>}</div>
-          <div><H>USED BY</H>{links?.usedBy?.length ? <ul className="m-0 p-0 list-none space-y-1.5">{links.usedBy.map((u: LinkItem) => <li key={u.kind + u.id}>{item(u)} <span className="text-[#6f6f6f]">{u.kind === 'api' ? `API${u.note ? ` · ${u.note}` : ''}` : 'flow'}</span></li>)}</ul> : <div className="text-[#6f6f6f]">Not used anywhere yet</div>}</div>
-          <div><H>CHECKED BY</H>{links?.checks?.total ? <div className={links.checks.fail ? 'text-[#da1e28]' : 'text-[#198038]'}>{links.checks.total} test case{links.checks.total === 1 ? '' : 's'} · {links.checks.fail ? `${links.checks.fail} fail` : links.checks.pass === links.checks.total ? 'all pass' : `${links.checks.pass} pass`}</div> : <div className="text-[#6f6f6f]">No test cases yet</div>}
+          <div><H>USES{links?.uses?.length ? ` · ${links.uses.length}` : ''}</H>{links?.uses?.length ? <ul className="m-0 p-0 list-none space-y-1.5">{(allUses ? links.uses : links.uses.slice(0, 6)).map((u: LinkItem) => <li key={u.kind + u.id}>{item(u)} {u.kind !== 'word' && <span className="text-[#6f6f6f]">{u.kind === 'data' ? 'data set' : 'rule'}</span>}</li>)}{links.uses.length > 6 && <li><button type="button" className="text-[13px] text-[#0f62fe] hover:underline" onClick={() => setAllUses(x => !x)}>{allUses ? 'Show fewer' : `Show all ${links.uses.length}`}</button></li>}</ul> : <div className="text-[#6f6f6f]">Nothing</div>}</div>
+          <div><H>USED BY</H>{(links?.usedBy?.length || usedHere.length) ? <ul className="m-0 p-0 list-none space-y-1.5">{usedHere.map((u: any) => <li key={u.id}><button className="text-[#0f62fe] underline underline-offset-[3px]" onClick={() => onPick(u.id)}>{u.name}</button> <span className="text-[#6f6f6f]">rule in this topic</span></li>)}{(links?.usedBy || []).map((u: LinkItem) => <li key={u.kind + u.id}>{item(u)} <span className="text-[#6f6f6f]">{u.kind === 'api' ? `API${u.note ? ` · ${u.note}` : ''}` : 'flow'}</span></li>)}</ul> : <div className="text-[#6f6f6f]">Gives the topic's result</div>}</div>
+          <div><H>CHECKED BY</H>{links?.checks?.total ? <div className={links.checks.fail ? 'text-[#da1e28]' : 'text-[#198038]'}>{links.checks.total} case{links.checks.total === 1 ? '' : 's'} of its own · {links.checks.fail ? `${links.checks.fail} fail` : links.checks.pass === links.checks.total ? 'all pass' : `${links.checks.pass} pass`}</div> : !topicId ? <div className="text-[#6f6f6f]">No cases yet</div> : null}
             {topicId && d.kind === 'rule' && <div className="-ml-2 mt-1"><TopicTestsLine projectId={projectId} topicId={topicId}
               focus={{ id: d.id, name: d.name, fields: [...(d.definition?.outputs || []), ...(d.definition?.lines || [])].map((o: any) => String(o?.name || '')).filter(Boolean) }} /></div>}</div>
         </aside>

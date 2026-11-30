@@ -1,6 +1,6 @@
 'use client';
 import { EnvLine } from '@/components/DraftLine';
-// One topic: the map is the topic. Boxes and steps open beside it; Try on real data and Request approval come from the header.
+// One topic, set up in order: a step bar (Data → Reasons & outcomes → Steps → Rules → Cases → Approval), one screen per step.
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -9,10 +9,12 @@ import { api, rulesApi, flowsApi } from '@/lib/api';
 import { Btn, Input, Modal } from '@/components/pipeline/ui';
 import { usePerms } from '@/lib/perms';
 import { TopicSimulate } from '@/components/topic/TopicSimulate';
-import { RequestData } from '@/components/topic/RequestData';
 import { TopicMap, type AddKind } from '@/components/topic/TopicMap';
 import { TopicRipple } from '@/components/topic/TopicRipple';
-import { TopicTestsLine } from '@/components/topic/TopicTests';
+import { TopicTests, TopicTestsLine } from '@/components/topic/TopicTests';
+import { JOURNEY, type JourneyStep, StepBar, NextBar, DataStep, ReasonsStep, StepsStep, caseSummary, journeyDone, topicWords, useTopicLinks } from '@/components/topic/TopicJourney';
+import { useReasons } from '@/components/vocab/ReasonCodes';
+import { EditableName } from '@/components/ui/EditableName';
 import { ValueCombo } from '@/components/rule/ValueCombo';
 import { useTerms } from '@/lib/terms';
 import { NewProductFrom } from '@/components/topic/Library';
@@ -41,7 +43,10 @@ export default function TopicPage() {
   const setSettings = useMutation({ meta: { failLabel: "Couldn't save" }, mutationFn: (settings: any) => api.post(`/platform/topics/${topicId}/update`, { settings }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['topic', topicId] }); } });
   const [name, setName] = useState('');
   const [cloning, setCloning] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [force, setForce] = useState(false);
+  const { data: links } = useTopicLinks(t);
+  const { data: reasons = [] } = useReasons(projectId);
+  const { data: cases = [] } = useQuery({ queryKey: ['topic-tests', topicId], queryFn: () => api.get<any[]>(`/platform/tests/target/topic/${topicId}`) });
   // the name box takes the typing straight away
   useEffect(() => { if (creating) { const h = setTimeout(() => document.getElementById('tp-new')?.focus(), 60); return () => clearTimeout(h); } }, [creating]);
   const create = useMutation({ meta: { silent: true },
@@ -55,29 +60,39 @@ export default function TopicPage() {
   if (!t) return null;
   const ds: any[] = t.decisions || [];
   const NEW_LABEL = { DECISION_TABLE: 'New decision', FORMULA: 'New calculation', STRATEGY: 'New strategy' };
-  const back = <button className="text-[14px] text-[#0f62fe] hover:underline mb-4" onClick={() => show('map')}>Back to map</button>;
+  const step: JourneyStep = (JOURNEY.some(j => j.id === sp?.get('step')) ? sp!.get('step') : view === 'approval' ? 'approval' : ds.length ? 'rules' : 'data') as JourneyStep;
+  const pick = (s: JourneyStep) => router.replace(`${base}?step=${s}`, { scroll: false });
+  const products = Array.from(new Set(((allTopics as any[]) || []).map((x: any) => x.product).filter(Boolean))) as string[];
+  const form = (parts: Part[]) => <TopicSettingsForm parts={parts} projectId={projectId} topic={t} canWrite={!!perms.write} products={products}
+    onProduct={v => setProduct.mutate(v)} onSave={v => setSettings.mutate(v)} error={setSettings.error ? String((setSettings.error as any).message) : null} />;
+  const cs = caseSummary(cases as any[]);
+  const done = journeyDone(t, (topicWords(t, links)).length, (reasons as any[]).length, cs.total);
+  const outputs = ds.flatMap((d: any) => [...(d.definition?.outputs || []), ...(d.type === 'FORMULA' ? d.definition?.lines || [] : [])]).map((o: any) => o?.name).filter(Boolean).map((n: string) => ({ path: n, name: n }));
 
   return (
     <div className="px-8 py-6">
       <div className="text-[13px] mb-1"><Link href={`/p/${projectId}/topics`} className="text-[#0f62fe] hover:underline">Topics</Link></div>
-      <div className="flex items-start gap-4"><h1 className="flex-1 text-[28px] leading-9 text-[#161616]">{t.name}</h1><div className="flex gap-2 shrink-0 whitespace-nowrap">{perms.write && <RequestData projectId={projectId} topicId={topicId} />}{perms.write && t?.product && <Btn kind="tertiary" onClick={() => setCloning(true)}>New product from {t.product}</Btn>}<Btn kind="secondary" onClick={() => show('simulate')}>Try on real data</Btn>{perms.write && <Btn onClick={() => show('approval')}>Request approval</Btn>}</div></div>
-      {t.goal && <div className="text-[15px] text-[#525252] mt-1">{t.goal}</div>}
-      {/* one plain line; everything the topic is set to lives in its Settings panel */}
-      <div className="flex flex-wrap items-center gap-2 mt-2 text-[14px] text-[#161616]">
+      <h1 className="text-[28px] leading-9 text-[#161616]"><EditableName name={t.name} canEdit={!!perms.write} label="Topic name" className="text-[28px] leading-9" onSave={async n => { await api.post(`/platform/topics/${topicId}/update`, { name: n }); qc.invalidateQueries({ queryKey: ['topic', topicId] }); }} /></h1>
+      <div className="flex flex-wrap items-center gap-2 mt-1 mb-4 text-[14px] text-[#161616]">
         <span>{settingsSummary(t)}</span>
         <span className="text-[#c6c6c6]">|</span><span className="text-[#525252]"><EnvLine projectId={projectId} /></span>
         <span className="text-[#c6c6c6]">|</span>
-        <TopicTestsLine projectId={projectId} topicId={topicId} canWrite={!!perms.write} runKey={t.updatedAt}
-          outputs={ds.flatMap((d: any) => [...(d.definition?.outputs || []), ...(d.type === 'FORMULA' ? d.definition?.lines || [] : [])]).map((o: any) => o?.name).filter(Boolean).map((n: string) => ({ path: n, name: n }))} />
-        <button type="button" className="h-8 px-2 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(true)}>Settings</button>
+        <TopicTestsLine projectId={projectId} topicId={topicId} canWrite={!!perms.write} runKey={t.updatedAt} outputs={outputs} />
       </div>
-      {settingsOpen && <TopicSettingsPanel projectId={projectId} topic={t} canWrite={!!perms.write} products={Array.from(new Set(((allTopics as any[]) || []).map((x: any) => x.product).filter(Boolean)))}
-        onProduct={v => setProduct.mutate(v)} onSave={v => setSettings.mutate(v)} error={setSettings.error ? String((setSettings.error as any).message) : null} onClose={() => setSettingsOpen(false)} />}
-      <div className="text-[13px] text-[#525252] mt-2 mb-6 border-b border-[#e0e0e0] pb-3">{ds.length} decision{ds.length === 1 ? '' : 's'}{t.shape === 'steps' ? ` in ${(t.stages || []).length} step${(t.stages || []).length === 1 ? '' : 's'}` : ''}</div>
+      <StepBar current={step} done={done} onPick={pick} />
 
-      {view === 'map' && <TopicMap projectId={projectId} topic={t} canWrite={!!perms.write} onAdd={k => { setName(''); setCreating(k); }} onSimulate={() => show('simulate')} />}
-      {view === 'simulate' && <>{back}<TopicSimulate projectId={projectId} topicId={topicId} decisions={ds} last={t.lastSimulation} /></>}
-      {view === 'approval' && <>{back}<TopicRipple projectId={projectId} topic={t} /></>}
+      {step === 'data' && <DataStep projectId={projectId} topic={t} canWrite={!!perms.write} />}
+      {step === 'reasons' && <ReasonsStep projectId={projectId} topic={t} settings={form(['noReason', 'outputs'])} />}
+      {step === 'steps' && <StepsStep topic={t} canWrite={!!perms.write} settings={form(['product', 'date'])} onOpenRules={() => pick('rules')} />}
+      {step === 'rules' && (view === 'simulate'
+        ? <><button className="text-[14px] text-[#0f62fe] hover:underline mb-4" onClick={() => show('map')}>Back to rules</button><TopicSimulate projectId={projectId} topicId={topicId} decisions={ds} last={t.lastSimulation} /></>
+        : <TopicMap projectId={projectId} topic={t} canWrite={!!perms.write} onAdd={k => { setName(''); setCreating(k); }} onSimulate={() => router.replace(`${base}?step=rules&view=simulate`, { scroll: false })} />)}
+      {step === 'cases' && <TopicTests projectId={projectId} topicId={topicId} canWrite={!!perms.write} outputs={outputs} />}
+      {step === 'approval' && (cs.fail > 0
+        ? <div className="bg-white border border-[#e0e0e0] px-5 py-4 text-[14px]"><span className="text-[#da1e28]">{cs.fail} of {cs.total} cases fail.</span> Fix them before asking for approval. <button type="button" className="text-[#0f62fe] hover:underline" onClick={() => pick('cases')}>Open cases</button>
+            <div className="mt-3"><button type="button" className="text-[13px] text-[#525252] hover:underline" onClick={() => setForce(true)}>Ask anyway</button></div>{force && <div className="mt-4"><TopicRipple projectId={projectId} topic={t} /></div>}</div>
+        : <TopicRipple projectId={projectId} topic={t} />)}
+      <NextBar step={step} onPick={pick} extra={step === 'cases' ? <button type="button" className="h-10 px-4 text-[14px] border border-[#8d8d8d] text-[#161616] hover:bg-[#e8e8e8]" onClick={() => router.replace(`${base}?step=rules&view=simulate`, { scroll: false })}>Try on real data</button> : undefined} />
 
       {cloning && <NewProductFrom topic={t} onClose={() => setCloning(false)} onMade={id => { setCloning(false); qc.invalidateQueries({ queryKey: ['topics', projectId] }); router.push(`/p/${projectId}/topics/${id}`); }} />}
       {creating && (
@@ -89,14 +104,15 @@ export default function TopicPage() {
   );
 }
 
+type Part = 'product' | 'date' | 'noReason' | 'outputs';
 const OUTS = ['Approve', 'Refer', 'Decline', 'Reject', 'Cancel', 'Pending'];
 const fmtDate = (v: string) => { const m = String(v || '').match(/^(\d{4})-?(\d{2})-?(\d{2})$/); if (!m) return v; return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }); };
 /** "New Acquisition · as of 26 Nov 2025" */
 function settingsSummary(t: any) { const s = t.settings || {}; return [t.product || 'No product', s.decisionDate ? `as of ${fmtDate(s.decisionDate)}` : 'as of today'].join(' · '); }
 
-/** Everything the topic is set to, in one side panel with a label on every box. */
-function TopicSettingsPanel({ projectId, topic, canWrite, products, onProduct, onSave, error, onClose }: {
-  projectId: string; topic: any; canWrite: boolean; products: string[]; onProduct: (v: string) => void; onSave: (v: any) => void; error: string | null; onClose: () => void;
+/** What the topic is set to, shown in the step it belongs to (product and date with the steps, outcome with the reasons). */
+function TopicSettingsForm({ parts, projectId, topic, canWrite, products, onProduct, onSave, error }: {
+  parts: Part[]; projectId: string; topic: any; canWrite: boolean; products: string[]; onProduct: (v: string) => void; onSave: (v: any) => void; error: string | null;
 }) {
   const settings = topic.settings || {};
   const { terms, label } = useTerms(projectId);
@@ -106,7 +122,6 @@ function TopicSettingsPanel({ projectId, topic, canWrite, products, onProduct, o
   const commit = () => { if (d === null) return; if (d.trim() !== (settings.decisionDate || '')) onSave({ decisionDate: d.trim() }); setD(null); };
   const words = terms.map(t => t.term);
   const pathOf = (v: string) => { const x = v.trim(); if (!x) return ''; return terms.find(t => t.term === x || t.path === x)?.path || x; };
-  useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [onClose]);
   const field = (id: string, title: string, children: React.ReactNode) => (
     <div className="space-y-1"><label htmlFor={id} className="block text-[12px] text-[#525252]">{title}</label>{children}</div>
   );
@@ -117,32 +132,25 @@ function TopicSettingsPanel({ projectId, topic, canWrite, products, onProduct, o
     </>)
   );
   return (
-    <div className="fixed inset-0 z-40" role="dialog" aria-modal="true" aria-label="Topic settings">
-      <div className="absolute inset-0 bg-[rgba(22,22,22,.5)]" onClick={onClose} />
-      <aside className="absolute right-0 top-0 h-full w-full max-w-[420px] bg-white border-l border-[#e0e0e0] flex flex-col">
-        <div className="flex items-center h-12 px-4 border-b border-[#e0e0e0]"><h2 className="flex-1 text-[16px] font-semibold text-[#161616]">Settings</h2>
-          <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={onClose}>Close</button></div>
-        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-6 text-[14px]">
-          <section className="space-y-3"><h3 className="text-[14px] font-semibold text-[#161616]">Product</h3>
+    <div className="bg-white border border-[#e0e0e0] px-4 py-4 space-y-6 text-[14px]">
+          {parts.includes('product') && <section className="space-y-3">
             {field("tp-product", "Product", <>{canWrite ? <ValueCombo id="tp-product" className={box} value={topic.product || ''} placeholder="None" ariaLabel="Product" values={products} onChange={onProduct} /> : show(topic.product, 'None')}</>)}
-          </section>
-          <section className="space-y-3"><h3 className="text-[14px] font-semibold text-[#161616]">Decision date</h3>
+          </section>}
+          {parts.includes('date') && <section className="space-y-3">
             {field("tp-asof", "Decision date (blank = today)", <>{canWrite
               ? <input id="tp-asof" className={`${box} tabular-nums`} placeholder="Today" value={d ?? (settings.decisionDate || '')} onChange={e => setD(e.target.value)} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commit(); } if (e.key === 'Escape') { e.stopPropagation(); setD(null); } }} />
               : show(settings.decisionDate && fmtDate(settings.decisionDate), 'Today')}</>)}
-          </section>
-          <section className="space-y-3"><h3 className="text-[14px] font-semibold text-[#161616]">When no reason fires</h3>
+          </section>}
+          {parts.includes('noReason') && <section className="space-y-3"><h3 className="text-[14px] font-semibold text-[#161616]">When no reason fires</h3>
             <div className="grid grid-cols-2 gap-3">
-              {field("tp-nr-outcome", "Decision", <>{canWrite ? <ValueCombo id="tp-nr-outcome" className={box} value={nr.outcome || ''} placeholder="Approve" ariaLabel="Decision when no reason fires" values={OUTS} onChange={v => onSave({ noReason: { outcome: v } })} /> : show(nr.outcome, 'Approve')}</>)}
+              {field("tp-nr-outcome", "Outcome", <>{canWrite ? <ValueCombo id="tp-nr-outcome" className={box} value={nr.outcome || ''} placeholder="Approve" ariaLabel="Outcome when no reason fires" values={OUTS} onChange={v => onSave({ noReason: { outcome: v } })} /> : show(nr.outcome, 'Approve')}</>)}
               {field("tp-nr-result", "Result", <>{canWrite ? <ValueCombo id="tp-nr-result" className={box} value={nr.result || ''} placeholder={nr.outcome || 'Approve'} ariaLabel="Result when no reason fires" values={OUTS} onChange={v => onSave({ noReason: { result: v } })} /> : show(nr.result || nr.outcome, 'Approve')}</>)}
             </div>
-          </section>
-          <section className="space-y-3"><h3 className="text-[14px] font-semibold text-[#161616]">Outputs</h3>
-            {out('decision', 'Final decision goes to')}{out('result', 'Top reason result goes to')}{out('reasons', 'Reasons list goes to')}
-          </section>
+          </section>}
+          {parts.includes('outputs') && <section className="space-y-3"><h3 className="text-[14px] font-semibold text-[#161616]">Results are handed back as</h3>
+            {out('decision', 'Outcome')}{out('result', 'Top reason outcome')}{out('reasons', 'Reasons')}
+          </section>}
           {error && <div className="text-[#da1e28]">{error}</div>}
-        </div>
-      </aside>
     </div>
   );
 }
