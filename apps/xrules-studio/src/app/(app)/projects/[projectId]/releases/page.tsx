@@ -38,7 +38,7 @@ export default function ReleasesPage() {
 
   const liveIn = (id: string) => (envs as any[]).filter(e => e.releaseId === id).map(e => e.name).join(', ');
   const opts = (rows as any[]).map(r => ({ value: r.id, label: r.name }));
-  const canRelease = !env.production && (perms.admin || perms.integrate);
+  const canRelease = !env.production && perms.admin;
   const nextEnvs = ['QA', 'UAT', 'PROD'].map(v => ({ value: v, label: v === 'PROD' ? 'PRODUCTION' : v }));
 
   const [tab, setTab] = useState('Releases');
@@ -105,7 +105,7 @@ export default function ReleasesPage() {
           </>)}
           {pStep === 2 && (<>
             <div className={prevOk ? 'text-[#198038]' : 'text-[#da1e28]'}>{prevEnv ? (prevOk ? `${pr?.name} is live in ${prevEnv}` : `${pr?.name} is not live in ${prevEnv} yet: promote it there first`) : `${to} is the first environment`}</div>
-            <div className="text-[#161616]">Promoted by an administrator of this project{perms.admin || perms.integrate ? ' · you can promote' : ''}</div>
+            <div className="text-[#161616]">Promoted by an administrator of this project{perms.admin ? ' · you can promote' : ''}</div>
           </>)}
           {pStep === 3 && (<>
             <div>Put <b className="font-semibold">{pr?.name}</b> live in <b className="font-semibold">{to === 'PROD' ? 'PRODUCTION' : to}</b></div>
