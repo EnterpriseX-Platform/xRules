@@ -14,8 +14,8 @@ export const QUESTION: Record<string, 'qualify' | 'amount' | 'choose'> = {
 export async function testsFor(targetType: string, ids: string[]) {
   if (!ids.length) return new Map<string, { total: number; pass: number }>();
   const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType, targetId: { in: ids } }, select: { targetId: true, lastStatus: true } });
-  const m = new Map<string, { total: number; pass: number; fail?: number }>();
-  for (const c of cases) { const k = c.targetId!; const v = m.get(k) || { total: 0, pass: 0, fail: 0 }; v.total++; if (c.lastStatus === 'PASS') v.pass++; else if (c.lastStatus) v.fail = (v.fail || 0) + 1; m.set(k, v); }
+  const m = new Map<string, { total: number; pass: number; fail?: number; run?: number }>();
+  for (const c of cases) { const k = c.targetId!; const v = m.get(k) || { total: 0, pass: 0, fail: 0, run: 0 }; v.total++; if (c.lastStatus && c.lastStatus !== 'PENDING') v.run = (v.run || 0) + 1; if (c.lastStatus === 'PASS') v.pass++; else if (c.lastStatus) v.fail = (v.fail || 0) + 1; m.set(k, v); }
   return m;
 }
 
@@ -27,12 +27,12 @@ export async function list(projectIdOrSlug: string, user: AuthUser) {
   const rt = await testsFor('rule', rules.map(r => r.id)); const ft = await testsFor('decision_flow', flows.map(f => f.id)); const tt = await testsFor('topic', topics.map(t => t.id));
   return topics.map(t => {
     const rs = rules.filter(r => r.topicId === t.id), fs = flows.filter(f => f.topicId === t.id);
-    const tests = [...rs.map(r => rt.get(r.id)), ...fs.map(f => ft.get(f.id)), tt.get(t.id)].filter(Boolean) as { total: number; pass: number }[];
+    const tests = [...rs.map(r => rt.get(r.id)), ...fs.map(f => ft.get(f.id)), tt.get(t.id)].filter(Boolean) as { total: number; pass: number; run?: number }[];
     const items = [...rs, ...fs];
     return { id: t.id, name: t.name, description: t.description, goal: t.goal, product: t.product, updatedAt: t.updatedAt, shape: t.shape, stages: t.shape === 'steps' ? stagesOf(t).length : 0,
       decisions: items.length, live: items.filter(i => String(i.status).toUpperCase() === 'PUBLISHED').length,
       inReview: items.filter(i => i.reviewState === 'PENDING').length,
-      tests: { total: tests.reduce((a, b) => a + b.total, 0), pass: tests.reduce((a, b) => a + b.pass, 0) } };
+      tests: { total: tests.reduce((a, b) => a + b.total, 0), pass: tests.reduce((a, b) => a + b.pass, 0), run: tests.reduce((a, b) => a + (b.run || 0), 0) } };
   });
 }
 
