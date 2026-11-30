@@ -104,9 +104,10 @@ const NUMERIC = new Set(['number', 'money', 'integer', 'decimal', 'percent']);
 const PLAIN_NUMBER = /^-?(?:0|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*)(?:\.\d+)?$|^-?0?\.\d+$/;
 /** A word's value as the formula should see it: numbers typed in test cases and imports come in as text.
  *  Number words become numbers (blank = 0); words of unknown type become numbers only when they plainly are one
- *  (no leading zero, so codes like "001" stay text); text words stay text. */
+ *  (no leading zero, so codes like "001" stay text; more than 15 digits stays text, since a number would lose digits,
+ *  e.g. a 24-month history "111111111211111111111111"); text words stay text. */
 export function asWordValue(v: any, type?: string): any {
   if (type && NUMERIC.has(type)) { if (v == null || v === '') return 0; if (typeof v === 'string') { const n = toNum(v); return isNaN(n) ? v : n; } return v; }
   if ((type && type !== 'text') || typeof v !== 'string') return v;
-  const t = v.trim(); return PLAIN_NUMBER.test(t) ? Number(t.replace(/,/g, '')) : v;
+  const t = v.trim(); return PLAIN_NUMBER.test(t) && t.replace(/\D/g, '').length <= 15 ? Number(t.replace(/,/g, '')) : v;
 }
