@@ -106,7 +106,7 @@ function settingsOf(v: any, prev: any) {
     s.decisionDate = d ? d.replace(/^(\d{4})-?(\d{2})-?(\d{2})$/, '$1-$2-$3') : null;
   }
   if (v && v.outputs && typeof v.outputs === 'object') { const o: any = { ...(s.outputs || {}) }; for (const k of ['result', 'decision', 'reasons']) if (k in v.outputs) o[k] = String(v.outputs[k] ?? '').trim().slice(0, 200) || null; s.outputs = o; }
-  if (v && v.noReason && typeof v.noReason === 'object') { const nr: any = { ...(s.noReason || {}) }; for (const k of ['outcome', 'result']) if (k in v.noReason) nr[k] = String(v.noReason[k] ?? '').trim().slice(0, 40) || null; s.noReason = nr; }
+  if (v && v.noReason && typeof v.noReason === 'object') { const nr: any = { ...(s.noReason || {}) }; for (const k of ['outcome', 'result', 'code']) if (k in v.noReason) nr[k] = String(v.noReason[k] ?? '').trim().slice(0, 40) || null; s.noReason = nr; }
   // one outcome set per topic: name, the code other systems receive (sent as) and its order (1 = most severe)
   if (v && Array.isArray(v.outcomes)) {
     const seen = new Set<string>();

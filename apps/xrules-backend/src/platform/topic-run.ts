@@ -17,7 +17,7 @@ export const topicSettings = (t: any) => {
   const nrOutcome = s.noReason?.outcome || 'Approve';
   const row = outcomes?.find(o => String(o.name).toLowerCase() === String(nrOutcome).toLowerCase());
   return { decisionDate: s.decisionDate || null, outputs: { result: s.outputs?.result || null, decision: s.outputs?.decision || null, reasons: s.outputs?.reasons || null } as Record<'result' | 'decision' | 'reasons', string | null>,
-    outcomes, noReason: { outcome: nrOutcome, result: row ? row.sentAs || row.name : s.noReason?.result || nrOutcome } };
+    outcomes, noReason: { outcome: nrOutcome, result: row ? row.sentAs || row.name : s.noReason?.result || nrOutcome, code: (s.noReason?.code as string) || null } };
 };
 /** The code other systems receive for an outcome: the topic's outcome table, else the outcome itself. */
 export const sentAs = (outcomes: OutcomeRow[] | null, outcome: any) => { const r = outcomes?.find(o => String(o.name).toLowerCase() === String(outcome ?? '').toLowerCase()); return r ? r.sentAs || r.name : outcome; };
@@ -152,7 +152,8 @@ async function runSteps(t: any, input: any, set: ReturnType<typeof topicSettings
   }
   const top = topOf(codes);
   const d = decision as { value: string; step: string } | null;
-  const final: any = { ...out, reasons: codes, reason: top?.code ?? null, reasonText: top?.text ?? null, outcome: d ? d.value : top ? top.outcome : set.noReason.outcome,
+  const final: any = { ...out, reasons: codes, reason: top?.code ?? null, // no reason raised: the catalogue's default entry (e.g. RF00 "Approve") gives the final reason text
+    reasonText: top?.text ?? (set.noReason.code ? (catalogue.find((x: any) => x.code === set.noReason.code) as any)?.text ?? null : null), outcome: d ? d.value : top ? top.outcome : set.noReason.outcome,
     // the code sent out: a reason that names its own code keeps it; else the outcome table's "sent as"
     decisionResult: d ? (set.outcomes ? sentAs(set.outcomes, d.value) : d.value) : top ? top.result || sentAs(set.outcomes, top.outcome) : set.noReason.result };
   // the topic names the words that receive the top reason's result, the final decision and the reasons list

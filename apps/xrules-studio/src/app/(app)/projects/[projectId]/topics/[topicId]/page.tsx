@@ -119,6 +119,7 @@ function TopicSettingsForm({ parts, projectId, topic, canWrite, products, onProd
   const settings = topic.settings || {};
   const { terms, label } = useTerms(projectId);
   const [d, setD] = useState<string | null>(null);
+  const { data: catalogue = [] } = useReasons(projectId);
   const nr = settings.noReason || {}; const o = settings.outputs || {};
   const [dev] = useDevMode();
   const box = 'h-10 w-full bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 text-[14px] text-[#161616] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2';
@@ -146,6 +147,7 @@ function TopicSettingsForm({ parts, projectId, topic, canWrite, products, onProd
           </section>}
           {parts.includes('noReason') && <section className="space-y-3">
             {field("tp-nr-outcome", "Outcome", <>{canWrite ? <ValueCombo id="tp-nr-outcome" className={box} value={nr.outcome || ''} placeholder="Approve" ariaLabel="Outcome when no reason is given" values={(topic.outcomes || []).map((x: any) => x.name).concat(OUTS.filter(x => !(topic.outcomes || []).some((y: any) => y.name === x)))} onChange={v => onSave({ noReason: { outcome: v } })} /> : show(nr.outcome, 'Approve')}</>)}
+            {field("tp-nr-code", "Final reason", <>{canWrite ? <ValueCombo id="tp-nr-code" className={box} value={nr.code || ''} placeholder="None" ariaLabel="Reason given when no reason is raised" values={(catalogue as any[]).map((x: any) => x.code)} onChange={v => onSave({ noReason: { code: v } })} /> : show(nr.code && `${nr.code} · ${(catalogue as any[]).find((x: any) => x.code === nr.code)?.text || ''}`, 'None')}</>)}
           </section>}
           {parts.includes('outputs') && dev && <section className="space-y-3"><h3 className="text-[14px] font-semibold text-[#161616]">Field names in the answer</h3>
             {out('decision', 'Outcome')}{out('result', 'Outcome sent as')}{out('reasons', 'Reasons')}
