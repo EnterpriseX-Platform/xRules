@@ -727,10 +727,12 @@ function RuleHead({ rule, projectId, onTests, publish, publishing }: { rule: any
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <TestBadge targetType="rule" targetId={rule.id} onOpen={onTests} changedAt={rule.updatedAt} />
+          {!rule.topicId && <TestBadge targetType="rule" targetId={rule.id} onOpen={onTests} changedAt={rule.updatedAt} />}
           <button className="h-10 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => window.dispatchEvent(new CustomEvent('xrules:open-compare', { detail: { ruleId: rule.id } }))}>Compare versions</button>
           <button className="h-10 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={async () => { await api.patch(rule.locked ? `/rules/${rule.id}/unlock` : `/rules/${rule.id}/lock`); qc.invalidateQueries({ queryKey: ['rule', rule.id] }); }}>{rule.locked ? 'Unlock' : 'Lock'}</button>
-          <GoLive targetType="rule" targetId={rule.id} reviewState={rule.reviewState} onPublish={publish} publishing={publishing} disabled={rule.locked} invalidate={[['rule', rule.id]]} />
+          {rule.topicId && st !== 'published' && rule.reviewState !== 'PENDING'
+            ? <Link href={`/p/${projectId}/topics/${rule.topicId}?step=approval`} className="h-10 pl-4 pr-8 inline-flex items-center text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] hover:no-underline">Request approval</Link>
+            : <GoLive targetType="rule" targetId={rule.id} reviewState={rule.reviewState} onPublish={publish} publishing={publishing} disabled={rule.locked} invalidate={[['rule', rule.id]]} />}
         </div>
       </div>
       {rule.description && <p className="text-[14px] text-[#525252] mt-2">{rule.description}</p>}

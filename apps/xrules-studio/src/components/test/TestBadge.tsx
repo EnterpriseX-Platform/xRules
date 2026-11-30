@@ -9,11 +9,11 @@ export function TestBadge({ targetType, targetId, onOpen, changedAt }: { targetT
   const ran = cases.some((c: any) => c.lastStatus && c.lastStatus !== 'PENDING');
   // a result from before the last edit says nothing about the draft
   const stale = !!changedAt && cases.some((c: any) => !c.lastResult?.at || new Date(c.lastResult.at) < new Date(changedAt));
-  if (total && stale) return <button type="button" onClick={onOpen} className="h-8 px-3 text-[13px] text-[#525252] hover:bg-[#e8e8e8]">Tests not run on this draft</button>;
+  if (total && stale) return <button type="button" onClick={onOpen} className="h-8 px-3 text-[13px] text-[#525252] hover:bg-[#e8e8e8]">Cases not run on this draft</button>;
   const tone = !total ? 'text-[#525252]' : pass === total ? 'text-[#198038]' : ran ? 'text-[#da1e28]' : 'text-[#525252]';
   return (
     <button type="button" onClick={onOpen} className={`h-8 px-3 text-[13px] hover:bg-[#e8e8e8] tabular-nums ${tone}`}>
-      {!total ? 'No test cases' : `Tests ${pass}/${total} passed`}
+      {!total ? 'No cases' : `Cases ${pass}/${total} pass`}
     </button>
   );
 }

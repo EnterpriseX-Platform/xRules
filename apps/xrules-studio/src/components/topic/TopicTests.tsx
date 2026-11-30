@@ -2,6 +2,7 @@
 // The topic's test cases beside the editor: run the whole topic for each case after every save and show pass / fail,
 // what came out against what was expected, and which lines of which decision fired.
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import { api } from '@/lib/api';
@@ -58,16 +59,16 @@ export function TopicTestsLine({ projectId, topicId, runKey, staleSince, canWrit
     <>
       <span className="inline-flex items-center gap-1 text-[14px] text-[#161616] whitespace-nowrap">
         <button type="button" className="h-8 px-2 hover:bg-[#e8e8e8] text-left tabular-nums" aria-expanded={open} onClick={() => { setOnlyBox(!!focus); setOpen(true); }}>
-          {!list.length ? 'No tests yet' : <>{focus ? `Tests of ${focus.name}` : 'Tests'} <span className={pass < of ? 'text-[#da1e28]' : 'text-[#198038]'}>{pass} of {of}</span> pass</>}
+          {!list.length ? 'No cases yet' : <>{focus ? 'Cases affected' : 'Cases'} <span className={pass < of ? 'text-[#da1e28]' : 'text-[#198038]'}>{pass} of {of}</span> pass</>}
         </button>
         {list.length > 0 && <button type="button" disabled={running} className="h-8 min-w-[76px] px-2 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#525252] text-left" onClick={run}>{running ? 'Running…' : 'Run'}</button>}
       </span>
       {open && (
-        <div role="dialog" aria-label="Test results" className="fixed top-12 right-0 bottom-0 z-40 w-[480px] max-w-full bg-white border-l border-[#e0e0e0] shadow-[-2px_0_6px_rgba(0,0,0,.15)] flex flex-col">
+        <div role="dialog" aria-label="Case results" className="fixed top-12 right-0 bottom-0 z-40 w-[480px] max-w-full bg-white border-l border-[#e0e0e0] shadow-[-2px_0_6px_rgba(0,0,0,.15)] flex flex-col">
           <div className="flex items-center gap-2 pl-4 pr-1 h-12 border-b border-[#e0e0e0] shrink-0">
-            <h2 className="m-0 flex-1 text-[16px] text-[#161616]">Test results</h2>
+            <h2 className="m-0 flex-1 text-[16px] text-[#161616]">{focus && onlyBox ? `Cases affected by ${focus.name}` : 'Case results'}</h2>
             {focus && <button type="button" aria-pressed={onlyBox} className={`h-8 px-2 text-[13px] ${onlyBox ? 'bg-[#161616] text-white' : 'text-[#0f62fe] hover:bg-[#e8e8e8]'}`} onClick={() => setOnlyBox(x => !x)}>Only {focus.name}</button>}
-            <button type="button" aria-label="Close test results" className="h-10 w-10 flex items-center justify-center text-[#525252] hover:bg-[#e8e8e8]" onClick={() => setOpen(false)}><X className="h-4 w-4" /></button>
+            <button type="button" aria-label="Close case results" className="h-10 w-10 flex items-center justify-center text-[#525252] hover:bg-[#e8e8e8]" onClick={() => setOpen(false)}><X className="h-4 w-4" /></button>
           </div>
           <div className="flex-1 overflow-y-auto">
             <TopicTests projectId={projectId} topicId={topicId} canWrite={canWrite} outputs={outputs} focusId={focus?.id} onlyFields={onlyBox ? focus?.fields : undefined} bare />
@@ -121,7 +122,7 @@ export function TopicTests({ projectId, topicId, focusId, canWrite = true, outpu
   return (
     <section className={bare ? 'min-w-0 max-w-full' : 'bg-white border border-[#e0e0e0] min-w-0 max-w-full overflow-hidden'}>
       <div className="flex items-center gap-2 px-4 h-12 border-b border-[#e0e0e0]">
-        <h2 className="m-0 flex-1 text-[14px] font-semibold text-[#161616]">Test cases</h2>
+        <h2 className="m-0 flex-1 text-[14px] font-semibold text-[#161616]">Cases</h2>
         {list.length > 0 && <span className="min-w-[150px] text-right text-[13px] tabular-nums text-[#525252]">{run.isPending ? 'Running…' : <><span className="text-[#198038]">{pass} pass</span>{fail ? <> · <span className="text-[#da1e28]">{fail} fail</span></> : null}</>}</span>}
         {list.length > 0 && <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" disabled={run.isPending} onClick={() => run.mutate()}>Run</button>}
         {canWrite && <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setImporting(true)}>Import</button>}
@@ -134,7 +135,7 @@ export function TopicTests({ projectId, topicId, focusId, canWrite = true, outpu
           {pickedLive.length > 0 && <button type="button" disabled={bulk.busy} className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1] disabled:text-[#8d8d8d]" onClick={() => { bulk.removeMany(pickedLive); setPicked(new Set()); }}>Remove {pickedLive.length}</button>}
         </div>
       )}
-      {!list.length && <div className="px-4 py-4 text-[14px] text-[#6f6f6f]">No test cases yet</div>}
+      {!list.length && <div className="px-4 py-4 text-[14px] text-[#6f6f6f]">No cases yet</div>}
       {fields.length > 0 && (
         <div className="px-4 py-2 border-b border-[#e0e0e0] text-[13px]">
           {/* each expected word: how many cases match; click to see only the cases that miss it */}
@@ -186,6 +187,7 @@ export function TopicTests({ projectId, topicId, focusId, canWrite = true, outpu
               </div>
               {isOpen(c.id) && (
                 <div className="px-4 pb-3 text-[13px] space-y-2">
+                  <Link href={`/p/${projectId}/why?topic=${topicId}&case=${c.id}`} className="inline-block text-[13px]">Why this result</Link>
                   {(r.checks || []).map((k: any, i: number) => {
                     const e = (c.expectations || [])[i];
                     return e?.path ? (
