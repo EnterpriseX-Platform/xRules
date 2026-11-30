@@ -357,7 +357,7 @@ def predict(body: PredictIn):
         _cache[body.versionId] = m
     if "pmml" in m:
         try:
-            return _clean({"results": [m["pmml"].score(r) for r in body.rows]})
+            return {"results": [m["pmml"].score(r) for r in body.rows]}  # full precision: scores are compared with the reference scorer
         except PmmlError as e:
             raise HTTPException(400, str(e))
     df = _frame(body.rows)
