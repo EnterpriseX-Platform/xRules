@@ -30,7 +30,7 @@ export async function callAIAgent(def: AIAgentDefinition, ctx: AICallContext): P
   // the in-house OpenAI-compatible model server (vLLM) is the default when configured and no Connection key is attached
   const local = !ctx.apiKey && !ctx.provider && !!process.env.LLM_BASE_URL;
   const provider = pickProvider(def.model, ctx.provider);
-  const apiKey   = local ? (process.env.LLM_API_KEY || '') : pickApiKey(provider, ctx.apiKey);
+  const apiKey   = (local ? process.env.LLM_API_KEY : pickApiKey(provider, ctx.apiKey)) || '';
   if (!local && !apiKey) {
     throw new Error(`No API key for ${provider}. Either set ${provider === 'openai' ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY'} env or attach a Connection on the rule.`);
   }
