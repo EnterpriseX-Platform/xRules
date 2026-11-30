@@ -9,6 +9,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useReasons } from '@/components/vocab/ReasonCodes';
 import { AggregateWord, listsOf } from '@/components/vocab/AggregateWord';
+import { useTopicMakes } from '@/lib/topicMakes';
 
 const VIEW_KEY = 'xrules:table-view';
 const POLICY_TH = [
@@ -30,11 +31,20 @@ export function DecisionTableView({ rule, projectId, onChange }: { rule: any; pr
   const { data: versions } = useQuery({ queryKey: ['rule-versions', rule.id], queryFn: () => api.get<any[]>(`/rules/${rule.id}/versions`), enabled: !!rule.id });
   const live = (versions as any[] | undefined)?.find(v => String(v.status).toUpperCase() === 'PUBLISHED')?.definition || null;
   // a new term typed in "Choose data": its path is the name in snake case
+  const tm = useTopicMakes(rule.topicId, rule.id);
   const addTerm = async (name: string) => {
+    // a name another calculation or decision of the topic works out links to that result (a worked-out word, not an input)
+    const lc = name.trim().toLowerCase();
+    const hit = tm.made.find(m => m.label.toLowerCase() === lc || m.path.toLowerCase() === lc);
+    if (hit) { return linkMade(hit.path, hit.label); }
     const path = name.trim().toLowerCase().replace(new RegExp('[^\\p{L}\\p{N}]+', 'gu'), '_').replace(/^_|_$/g, '') || `field_${Date.now().toString(36)}`;
     const t = await api.post<any>('/platform/vocabulary', { projectId, term: name.trim(), path, type: 'text' });
     await qc.invalidateQueries({ queryKey: ['vocab', projectId] });
     return t?.path || path;
+  };
+  const linkMade = async (path: string, name: string) => {
+    if (!terms.some(t => t.path === path)) { await api.post<any>('/platform/vocabulary', { projectId, term: name, path, type: 'number' }); await qc.invalidateQueries({ queryKey: ['vocab', projectId] }); }
+    return path;
   };
   const [aggOpen, setAggOpen] = useState(false);
   const lists = listsOf(terms.filter(t => !t.derived && !t.path.startsWith('@')));
@@ -66,7 +76,7 @@ export function DecisionTableView({ rule, projectId, onChange }: { rule: any; pr
         </div>
       </div>
       {view === 'sentence'
-        ? <RuleSentences def={def} onChange={change} label={label} term={term} terms={terms} onAddTerm={addTerm} reasons={reasons} live={live} />
+        ? <RuleSentences def={def} onChange={change} label={label} term={term} terms={terms} onAddTerm={addTerm} reasons={reasons} live={live} made={tm.made} alsoSetBy={tm.alsoSetBy} onLinkMade={linkMade} />
         : <TableDesigner key={gen} definition={def} inputSchema={rule.inputSchema} outputSchema={rule.outputSchema} onChange={change} hidePolicy label={label} reasons={reasons} valuesOf={(n: string) => term(n)?.values || []} />}
     </div>
   );

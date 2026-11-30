@@ -115,3 +115,47 @@ export function useBulkRemove<T extends { id: string }>({ queryKey, also = [], n
   const undoOne = async (row: T) => { await restore([row]); mark(new Set([row.id]), false); also.forEach(k => qc.invalidateQueries({ queryKey: k })); };
   return { removeMany, undoOne, busy, isRemoved: (row: T) => !!(row as any)._removed };
 }
+
+/** Remove an item from a list kept in the page (lines of a decision, lines of a calculation): the item leaves the saved
+ *  list at once, but a greyed "Removed · Undo" row keeps its place, so nothing moves under the pointer and a click that
+ *  landed on the bin by mistake is one click to take back. The rows go when the page is left. */
+export function useLocalRemove<T>(keyOf: (item: T) => string) {
+  const [gone, setGone] = useState<{ key: string; item: T; prev: string | null; text: string }[]>([]);
+  /** The list without item i; remembers where it was. */
+  const remove = (list: T[], i: number, text = '') => {
+    const item = list[i]; if (item === undefined) return list;
+    const key = keyOf(item); const prev = i > 0 ? keyOf(list[i - 1]) : null;
+    setGone(g => [...g.filter(x => x.key !== key), { key, item, prev, text }]);
+    return list.filter((_, k) => k !== i);
+  };
+  /** The list with the removed item back where it was. */
+  const restore = (list: T[], key: string) => {
+    const g = gone.find(x => x.key === key); if (!g) return list;
+    setGone(all => all.filter(x => x.key !== key));
+    const p = g.prev === null ? -1 : list.findIndex(x => keyOf(x) === g.prev);
+    const at = g.prev === null ? 0 : p < 0 ? list.length : p + 1;
+    return [...list.slice(0, at), g.item, ...list.slice(at)];
+  };
+  /** Removed rows to draw right after the item with this key (null: before the first item). */
+  const after = (key: string | null) => {
+    const out: typeof gone = []; let k: string | null = key;
+    // a run of removed rows in a row: each one remembers the one before it
+    for (;;) { const nx = gone.find(x => x.prev === k && !out.includes(x)); if (!nx) break; out.push(nx); k = nx.key; }
+    return out;
+  };
+  /** Removed rows whose neighbour is no longer in the list are drawn at the end. */
+  const orphans = (list: T[]) => { const keys = new Set(list.map(keyOf)); const shown = new Set<string>(); [null, ...Array.from(keys)].forEach(k => after(k).forEach(x => shown.add(x.key))); return gone.filter(x => !shown.has(x.key) && !keys.has(x.key)); };
+  return { remove, restore, after, orphans, count: gone.length };
+}
+
+/** The greyed row left where a removed item was. */
+export function RemovedRow({ text, onUndo, className = '' }: { text: string; onUndo: () => void; className?: string }) {
+  return (
+    <div className={`flex items-center gap-3 px-4 min-h-[48px] border-b border-[#e0e0e0] bg-[#f4f4f4] text-[14px] text-[#8d8d8d] ${className}`}>
+      <span className="w-6 shrink-0" />
+      <span className="flex-1 min-w-0 truncate line-through">{text}</span>
+      <span className="text-[#6f6f6f]">Removed</span>
+      <button type="button" className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={onUndo}>Undo</button>
+    </div>
+  );
+}
