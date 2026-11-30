@@ -37,7 +37,8 @@ const href = (pid: string, d: any) => d.kind === 'flow' ? `/p/${pid}/flows/${d.i
 
 export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { projectId: string; topic: any; canWrite: boolean; onAdd: (k: AddKind) => void; onSimulate: () => void }) {
   const { label } = useTerms(projectId);
-  const ds: any[] = topic.decisions || [];
+  // an archived decision does not run, so it is not on the map (Settings › Restore brings it back where it was)
+  const ds: any[] = useMemo(() => (topic.decisions || []).filter((d: any) => String(d.status).toLowerCase() !== 'archived'), [topic.decisions]);
   const [open, setOpenBox] = useState<string | null>(null);
   const [openStage, setOpenStage] = useState<string | null>(null);
   const setOpen = (id: string | null) => { setOpenStage(null); setOpenBox(id); };

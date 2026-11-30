@@ -144,6 +144,21 @@ export const CALC_FUNCS = {
 Object.assign(CALC_FUNCS, { AVERAGE: CALC_FUNCS.AVG, MINIMUM: CALC_FUNCS.MIN, LOWEST: CALC_FUNCS.MIN, MAXIMUM: CALC_FUNCS.MAX, HIGHEST: CALC_FUNCS.MAX, ROUND_DOWN: CALC_FUNCS.ROUNDDOWN, ROUND_UP: CALC_FUNCS.ROUNDUP });
 
 export function calcExpr(e: string) { return String(e).replace(/×/g, '*').replace(/÷/g, '/').replace(/≥/g, '>=').replace(/≤/g, '<=').replace(/≠/g, '!=').replace(/(^|[^=!<>])=(?!=)/g, '$1=='); }
+/** A formula error in words a business user reads; the parser's own text stays in `detail` for developers. */
+export function plainCalcError(e: any, expr: string, line: number): { error: string; line: number; detail: string } {
+  const detail = String(e?.message || e).replace(/^.*?:\s*(?=\S+ is not defined)/, '');
+  const opens = (expr.match(/\(/g) || []).length, closes = (expr.match(/\)/g) || []).length;
+  const unknown = detail.match(/^(\S+) is not defined/);
+  let error: string;
+  if (unknown) error = `uses "${unknown[1]}" which is not a word yet`;
+  else if (opens > closes) error = 'the formula is not finished (a bracket is open)';
+  else if (closes > opens) error = 'the formula has a closing bracket with no opening one';
+  else if (/Unexpected end of input/i.test(detail) || /[+\-*/×÷=<>,]\s*$/.test(expr)) error = 'the formula is not finished';
+  else if (/Unterminated string|Invalid or unexpected token/i.test(detail) && /["“']/.test(expr)) error = 'the formula has a quote that is not closed';
+  else if (/is not a function/i.test(detail)) error = 'uses a name as a function that is not one';
+  else error = "the formula can't be read here";
+  return { error, line, detail };
+}
 export function runCalc(def: any, input: any, words: string[] = []): any {
   const ctx: Record<string, any> = { ...(input || {}) };
   const out: Record<string, any> = {};
@@ -154,20 +169,20 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
   const get = (p: string) => (made.has(p) ? raw(p) : asWordValue(raw(p), types[p]));
   // each line on its own: a line that fails, or has no name or formula, is reported with its message; a line that
   // uses a failed word says which, and the lines that do not depend on it still work out
-  const errors: Record<string, { error: string; line: number; dependsOn?: string }> = {}; const bad = new Set<string>();
+  const errors: Record<string, { error: string; line: number; dependsOn?: string; detail?: string }> = {}; const bad = new Set<string>();
   (def.lines || []).forEach((line: any, i: number) => {
     const name = String(line?.name || '').trim(); const expr = String(line?.expr || '').trim();
     if (!name && !expr) return;
     if (!name) { errors[`line ${i + 1}`] = { error: 'has a formula but no result name', line: i + 1 }; return; }
     if (!expr) { errors[name] = { error: 'has no formula', line: i + 1 }; bad.add(name); return; }
     let code: string;
-    try { code = compileExpr(expr, paths, Object.keys(CALC_FUNCS)); } catch (e: any) { errors[name] = { error: String(e?.message || e), line: i + 1 }; bad.add(name); return; }
+    try { code = compileExpr(expr, paths, Object.keys(CALC_FUNCS)); } catch (e: any) { errors[name] = plainCalcError(e, expr, i + 1); bad.add(name); return; }
     const dep = Array.from(bad).find(b => code.includes(`__get(${JSON.stringify(b)})`));
     if (dep) { errors[name] = { error: `depends on ${dep} (error)`, line: i + 1, dependsOn: dep }; bad.add(name); return; }
     try {
       const v = evalExpression(code, { __get: get, ...CALC_FUNCS, Math });
       made.add(name); ctx[name] = v; out[name] = v;
-    } catch (e: any) { errors[name] = { error: String(e?.message || e).replace(/^.*?:\s*(?=[A-Z_]+ is not defined)/, ''), line: i + 1 }; bad.add(name); }
+    } catch (e: any) { errors[name] = plainCalcError(e, expr, i + 1); bad.add(name); }
   });
   if (Object.keys(errors).length) Object.defineProperty(out, '_errors', { value: errors, enumerable: true });
   return out;

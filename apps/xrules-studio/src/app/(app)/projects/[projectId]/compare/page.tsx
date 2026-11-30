@@ -31,7 +31,7 @@ export default function ComparePage() {
   const groups = useMemo(() => {
     const order: string[] = []; const m = new Map<string, Map<string, Record<string, any>>>();
     for (const t of cols) {
-      const ds: any[] = t.decisions || []; const stages: any[] = t.shape === 'steps' ? t.stages || [] : [];
+      const ds: any[] = (t.decisions || []).filter((d: any) => String(d.status).toLowerCase() !== 'archived'); const stages: any[] = t.shape === 'steps' ? t.stages || [] : [];
       for (const d of ds) {
         const step = stages.find(s => s.items.includes(d.id))?.name || 'Not in a step';
         if (!m.has(step)) { m.set(step, new Map()); order.push(step); }

@@ -10,16 +10,17 @@ import { Tick } from '@/lib/tick';
 import { useTerms } from '@/lib/terms';
 import { CaseImport } from '@/components/test/CaseImport';
 import { useBulkRemove, RemovedCell } from '@/lib/listRemove';
+import { useDevMode } from '@/lib/devmode';
 
 const show = (v: any) => (v === null || v === undefined || v === '' ? '—' : Array.isArray(v) ? (v.length ? v.join(' ') : '—') : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
 /** Lines that errored in the last run, across all cases: one erroring line fails every case, so the count of
  *  failing cases says nothing; these are what to fix. */
-export function brokenLines(cases: any[]): { ruleId: string; name: string; line?: number; error: string }[] {
-  const out = new Map<string, { ruleId: string; name: string; line?: number; error: string }>();
+export function brokenLines(cases: any[]): { ruleId: string; name: string; line?: number; error: string; detail?: string }[] {
+  const out = new Map<string, { ruleId: string; name: string; line?: number; error: string; detail?: string }>();
   for (const c of cases) for (const t of c?.lastResult?.output?._trace || []) {
     if (!t?.id) continue;
-    if (t.lineErrors) for (const e of Object.values(t.lineErrors) as any[]) { if (e?.dependsOn) continue; const k = `${t.id}:${e?.line}`; if (!out.has(k)) out.set(k, { ruleId: t.id, name: t.name, line: e?.line, error: String(e?.error || '') }); }
+    if (t.lineErrors) for (const e of Object.values(t.lineErrors) as any[]) { if (e?.dependsOn) continue; const k = `${t.id}:${e?.line}`; if (!out.has(k)) out.set(k, { ruleId: t.id, name: t.name, line: e?.line, error: String(e?.error || ''), detail: e?.detail }); }
     else if (t.error && !out.has(`${t.id}:`)) out.set(`${t.id}:`, { ruleId: t.id, name: t.name, error: String(t.error) });
   }
   return Array.from(out.values());
@@ -27,9 +28,9 @@ export function brokenLines(cases: any[]): { ruleId: string; name: string; line?
 
 /** "1 line has an error · tests can't run", linking to the first broken line. */
 function BrokenNote({ projectId, broken }: { projectId: string; broken: ReturnType<typeof brokenLines> }) {
-  const b = broken[0];
+  const b = broken[0]; const [dev] = useDevMode();
   return (
-    <span className="text-[#da1e28]">{broken.length} line{broken.length === 1 ? ' has' : 's have'} an error · tests can't run · <Link href={`/p/${projectId}/rules/${b.ruleId}`} title={b.error} className="text-[#0f62fe]">{b.name}{b.line ? ` line ${b.line}` : ''}</Link></span>
+    <span className="text-[#da1e28]">{broken.length} line{broken.length === 1 ? ' has' : 's have'} an error · tests can't run · <Link href={`/p/${projectId}/rules/${b.ruleId}`} title={dev && b.detail ? `${b.error} (${b.detail})` : b.error} className="text-[#0f62fe]">{b.name}{b.line ? ` line ${b.line}` : ''}</Link></span>
   );
 }
 
@@ -121,7 +122,7 @@ export function TopicTests({ projectId, topicId, focusId, canWrite = true, outpu
   projectId: string; topicId: string; focusId?: string; canWrite?: boolean; outputs?: { path: string; name: string }[]; onlyRule?: string; bare?: boolean;
 }) {
   const qc = useQueryClient();
-  const { label } = useTerms(projectId);
+  const { label } = useTerms(projectId); const [dev] = useDevMode();
   const [openSet, setOpenSet] = useState<Set<string>>(new Set());
   const [all, setAll] = useState(false);
   const [asTable, setAsTable] = useState(false);
@@ -241,7 +242,7 @@ export function TopicTests({ projectId, topicId, focusId, canWrite = true, outpu
                     {t.cleared?.length ? <span> · cleared {t.cleared.join(' ')}</span> : null}
                     {t.decision ? <span> · decision set to {t.decision}</span> : null}
                     {t.overrides?.length ? <span className="text-[#8e6a00]"> · {t.overrides.map((o: any) => `${label(o.word)} replaces the value from ${o.earlier}`).join(' · ')}</span> : null}
-                    {t.lineErrors && Object.entries(t.lineErrors).map(([w, e]: [string, any]) => <div key={w} className="text-[#da1e28]">line {e?.line} {/^line \d+$/.test(w) ? '' : label(w)}: {e?.dependsOn ? `depends on ${label(e.dependsOn)} (error)` : e?.error}</div>)}
+                    {t.lineErrors && Object.entries(t.lineErrors).map(([w, e]: [string, any]) => <div key={w} className="text-[#da1e28]">line {e?.line} {/^line \d+$/.test(w) ? '' : label(w)}: {e?.dependsOn ? `depends on ${label(e.dependsOn)} (error)` : e?.error}{dev && e?.detail ? ` (${e.detail})` : ''}</div>)}
                   </div>)}</div>}
                 </div>
               )}

@@ -49,7 +49,7 @@ test('a second condition on the same word is AND (more)', () => {
 test('calculation lines fail one by one; dependents say so; empty lines are reported (108/109)', () => {
   const o = runCalc({ lines: [{ name: 'a', expr: '1 + 1' }, { name: 'b', expr: 'NOPE(1)' }, { name: 'c', expr: 'b + 1' }, { name: 'd', expr: 'a * 2' }, { name: 'e', expr: '' }, { name: '', expr: 'a' }, { name: '', expr: '' }] }, {});
   assert.equal(o.a, 2); assert.equal(o.d, 4);
-  assert.match(o._errors.b.error, /NOPE is not defined/);
+  assert.match(o._errors.b.error, /uses "NOPE" which is not a word yet/); assert.match(o._errors.b.detail, /NOPE is not defined/);
   assert.equal(o._errors.c.error, 'depends on b (error)'); assert.equal(o._errors.c.dependsOn, 'b');
   assert.equal(o._errors.e.error, 'has no formula');
   assert.equal(o._errors['line 6'].error, 'has a formula but no result name');
