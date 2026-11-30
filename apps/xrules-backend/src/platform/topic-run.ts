@@ -58,7 +58,9 @@ async function runSteps(t: any, input: any, set: ReturnType<typeof topicSettings
   let decision: { value: string; step: string } | null = null;
   // a step's lines clear what earlier steps raised first ("M005", "outcome:Reject", "all"), then add their own
   const clearing = (specs: string[]) => clearReasons(codes, specs, info);
-  let step: { added: string[]; cleared: string[]; errors?: any } = { added: [], cleared: [] };
+  let step: { added: string[]; cleared: string[]; errors?: any; overrides?: { word: string; earlier: string }[] } = { added: [], cleared: [] };
+  // which step last set each word: a later step that sets it again wins, and the trace says whose value it replaced
+  const setBy = new Map<string, string>(); let stepName = '';
   const take = (o: any) => {
     if (!o || typeof o !== 'object') return;
     if (Array.isArray(o)) { o.forEach(take); return; }
@@ -68,6 +70,9 @@ async function runSteps(t: any, input: any, set: ReturnType<typeof topicSettings
       if (k === 'reasons' && Array.isArray(v)) { v.forEach(c => { if (!codes.includes(String(c))) { codes.push(String(c)); step.added.push(String(c)); } }); continue; }
       if (k === 'setDecision' && typeof v === 'string' && v.trim()) { decision = { value: v.trim(), step: '' }; continue; }
       if (REASON_KEYS.has(k) || k === 'lines' || k === '_match') { if (k === 'lines') take(v); continue; }
+      const was = setBy.get(k);
+      if (was !== undefined && was !== stepName && !(step.overrides || []).some(x => x.word === k)) (step.overrides ||= []).push({ word: k, earlier: was });
+      setBy.set(k, stepName);
       ctx[k] = v; out[k] = v;
     }
   };
@@ -75,7 +80,7 @@ async function runSteps(t: any, input: any, set: ReturnType<typeof topicSettings
     const r = rules.find(x => x.id === id);
     const f = r ? null : flows.find(x => x.id === id);
     if (!r && !f) continue;
-    step = { added: [], cleared: [] }; const before = decision;
+    step = { added: [], cleared: [] }; const before = decision; stepName = r?.name || f?.name || id;
     try {
       let o: any; let lines: number[] | undefined;
       if ((r as any)?.settingError) throw new Error((r as any).settingError);
@@ -97,7 +102,7 @@ async function runSteps(t: any, input: any, set: ReturnType<typeof topicSettings
       const from = origins && lines ? lines.map(n => origins[n - 1] || '') : origins && r?.type === 'FORMULA' ? origins : undefined;
       trace.push({ id, name: r?.name || f?.name, lines, output: o, ...(from && { from }), ...((r as any)?.libraryRef?.itemId && { origin: (r as any).libraryRef.mode }),
         ...(step.added.length && { added: step.added }), ...(step.cleared.length && { cleared: step.cleared }), ...(decision && decision !== before ? { decision: (decision as any).value } : {}),
-        ...(step.errors && { lineErrors: step.errors }) });
+        ...(step.errors && { lineErrors: step.errors }), ...(step.overrides && { overrides: step.overrides }) });
     } catch (e: any) {
       soFar();
       trace.push({ id, name: r?.name || f?.name, error: String(e?.response?.data?.error?.message || e?.message || e) });

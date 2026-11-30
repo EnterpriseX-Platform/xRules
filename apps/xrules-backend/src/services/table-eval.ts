@@ -234,6 +234,14 @@ export function matchCell(cell: any, actual: any, scope?: any): boolean {
   if (typeof cell !== 'string') return actual === cell || String(actual) === String(cell);
   const s = cell.trim(); const u = s.toUpperCase();
   const empty = actual === undefined || actual === null || actual === '' || (Array.isArray(actual) && !actual.length);
+  // "contains" / "does not contain": a list (or text listing items with ":" or ",") has the value; plain text has the part
+  const ci = s.match(/^(!?C IN|!?C TXT)\s*(.*)$/i);
+  if (ci) {
+    const neg = ci[1].startsWith('!'); const want = ci[2].trim().replace(/^"(.*)"$|^'(.*)'$/, '$1$2').toLowerCase();
+    const items = Array.isArray(actual) ? actual : typeof actual === 'string' && /[:,]/.test(actual) ? actual.split(/[:,]/) : null;
+    const has = !want ? false : items ? items.some(x => String(x ?? '').trim().toLowerCase() === want) : String(actual ?? '').toLowerCase().includes(want);
+    return neg ? !has : has;
+  }
   // a list (such as the reasons so far): "is" / "is one of" hold when any item does, "is not" when none does
   if (Array.isArray(actual) && !/^!?NULL$|^NOT NULL$/.test(u)) {
     const neg = /^(!=|!IN)/i.test(s);
@@ -336,7 +344,8 @@ function evaluateIn(def: any, input: any, catalogue: Reason[]): any {
   const first = policy === 'FIRST' || policy === 'FIRST_MATCH' || policy === 'UNIQUE' || policy === 'ANY';
   const rows: any[] = def?.rules || [];
   const elseRow = rows.find(r => Array.isArray(r?.inputs) && r.inputs.some(isElseCell));
-  const value = (r: any) => { const o: Record<string, any> = {}; outs.forEach((n, i) => { o[n] = resultValue(r?.outputs?.[i] ?? null, { ...(input || {}), ...frameScope() }); }); return o; };
+  // an empty result cell sets nothing: the word keeps what it had (a line that only adds a reason leaves the results alone)
+  const value = (r: any) => { const o: Record<string, any> = {}; outs.forEach((n, i) => { const c = r?.outputs?.[i]; if (c === null || c === undefined || (typeof c === 'string' && !c.trim())) return; o[n] = resultValue(c, { ...(input || {}), ...frameScope() }); }); return o; };
   const frameScope = () => (FRAMES.length ? { [FRAMES[FRAMES.length - 1].list.replace(/\[\]$/, '')]: FRAMES[FRAMES.length - 1].item } : {});
   const hits: any[] = []; const all: any[] = []; const trace: string[] = [];
   const tag = (r: any) => (Array.isArray(r?.reasons) && r.reasons.length ? r.reasons.join(', ') : outs.length ? outs.map((n, i) => `${n} ${r?.outputs?.[i] ?? ''}`).join(', ') : `line ${rows.indexOf(r) + 1}`);
