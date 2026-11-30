@@ -43,7 +43,7 @@ export default function WhyPage() {
       <PageHead title="Why this result" />
       <div className="grid gap-8 lg:grid-cols-[320px_minmax(0,1fr)]">
         <section className="min-w-0 space-y-3">
-          <div><div className="text-[12px] text-[#525252] mb-1">Product decision</div>
+          <div><div className="text-[12px] text-[#525252] mb-1">Product</div>
             <Dropdown value={topicId} options={(topics as any[]).map(t => ({ value: t.id, label: t.name, hint: t.product || undefined }))} onChange={v => router.replace(`/p/${projectId}/why?topic=${v}`, { scroll: false })} /></div>
           <div className="flex border-b border-[#e0e0e0] text-[14px]">
             {(['case', 'paste'] as const).map(m => <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)} className={`h-10 px-3 -mb-px border-b-2 ${mode === m ? 'border-[#0f62fe] text-[#161616] font-semibold' : 'border-transparent text-[#525252] hover:text-[#161616]'}`}>{m === 'case' ? 'Find a case' : 'Paste application data'}</button>)}
@@ -56,7 +56,7 @@ export default function WhyPage() {
                   <span className="flex-1 truncate">{c.name}</span>
                   <span className={`text-[13px] ${c.lastStatus === 'PASS' ? 'text-[#198038]' : c.lastStatus === 'FAIL' || c.lastStatus === 'ERROR' ? 'text-[#da1e28]' : 'text-[#6f6f6f]'}`}>{c.lastStatus === 'PASS' ? 'Pass' : c.lastStatus === 'FAIL' ? 'Fail' : c.lastStatus === 'ERROR' ? 'Error' : 'Not run'}</span>
                 </button>))}
-              {!found.length && <div className="px-3 py-3 text-[14px] text-[#6f6f6f]">{(cases as any[]).length ? 'No case matches' : 'No cases in this decision'}</div>}
+              {!found.length && <div className="px-3 py-3 text-[14px] text-[#6f6f6f]">{(cases as any[]).length ? 'No case matches' : 'No cases for this product'}</div>}
               {found.length > 50 && <div className="px-3 py-2 text-[13px] text-[#525252]">First 50 of {found.length}; type to narrow</div>}
             </div>
           </>) : (<>
@@ -87,7 +87,7 @@ function Trace({ projectId, topic, input, res, running, error, expected, name }:
     const paths = new Set(terms.filter(t => names.has(t.term)).map(t => t.path.toLowerCase()));
     const all = flat(input).filter(([k]) => k);
     const hit = all.filter(([k]) => paths.has(k.toLowerCase()) || paths.has(k.split('.').pop()!.toLowerCase()));
-    return { hit: hit.length ? hit : all, total: all.length };
+    return { hit, total: all.length };
   }, [topic, links, terms, input]);
   const ds: any[] = topic.decisions || [];
   const stages: any[] = topic.shape === 'steps' ? topic.stages || [] : [];
@@ -100,43 +100,64 @@ function Trace({ projectId, topic, input, res, running, error, expected, name }:
   const got = (p: string) => String(p).replace(/^\$\.?/, '').split('.').filter(Boolean).reduce((a: any, k) => a?.[k], out);
   const same = (a: any, b: any) => JSON.stringify(Array.isArray(a) ? [...a].map(String).sort() : String(a ?? '')) === JSON.stringify(Array.isArray(b) ? [...b].map(String).sort() : String(b ?? ''));
   const H = ({ children }: { children: React.ReactNode }) => <h2 className="m-0 mb-2 text-[16px] text-[#161616]">{children}</h2>;
-  const shownIn = allIn ? used.hit : used.hit.slice(0, 8);
+  const shownIn = allIn ? used.hit : used.hit.slice(0, 10);
+  const [detail, setDetail] = useState(false);
+  // one line per step: reasons given or taken back, the outcome set, and the named values it worked out (not helpers)
+  const named = (k: string) => terms.some(x => x.path === k || x.term === k) || exp.some((e: any) => String(e.path).replace(/^\$\.?/, '') === k);
+  const lines = useMemo(() => {
+    const groups: { name: string; items: any[] }[] = [];
+    for (const t of trace) { const g = stepOf(t.id) || t.name; const last = groups[groups.length - 1]; if (last && last.name === g) last.items.push(t); else groups.push({ name: g, items: [t] }); }
+    return groups.map(g => {
+      const err = g.items.find(t => t.error);
+      const added = g.items.flatMap(t => t.added || []); const cleared = g.items.flatMap(t => t.cleared || []); const dec = g.items.map(t => t.decision).filter(Boolean).pop();
+      const vals = g.items.flatMap(t => valuesOf(t.output)).filter(([k]) => named(k));
+      const parts = [
+        ...(err ? [`stopped in ${err.name}: ${err.error}`] : []),
+        ...(added.length ? [`gave ${added.map(rtext).join(', ')}`] : []),
+        ...(cleared.length ? [`took back ${cleared.join(', ')}`] : []),
+        ...(dec ? [`set the outcome to ${dec}`] : []),
+        ...vals.slice(0, 3).map(([k, v]) => `${label(k)} ${show(v)}`),
+      ];
+      return { name: g.name, error: !!err, text: parts.length ? parts.join(' · ') : 'no reason given' };
+    });
+  }, [trace, terms, reasons]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="space-y-6">
       {name && <div className="text-[14px] text-[#525252]">Case {name}</div>}
       <div>
-        <H>Data used · {used.hit.length}</H>
+        <H>What came in · {used.hit.length} of {used.total} values used</H>
         <div className="bg-white border border-[#e0e0e0] grid sm:grid-cols-2">
           {shownIn.map(([k, v]) => <div key={k} className="flex gap-3 px-4 h-10 items-center border-b border-[#e0e0e0] text-[14px]"><span className="flex-1 truncate text-[#525252]">{label(k.split('.').pop()!)}</span><span className="tabular-nums">{show(v)}</span></div>)}
         </div>
-        {used.hit.length > 8 && <button type="button" className="mt-1 h-8 text-[14px] text-[#0f62fe] hover:underline" onClick={() => setAllIn(x => !x)}>{allIn ? 'Show fewer' : `Show all ${used.hit.length}`}</button>}
+        {!used.hit.length && <div className="bg-white border border-[#e0e0e0] px-4 py-3 text-[14px] text-[#6f6f6f]">The rules read none of this data</div>}
+        {used.hit.length > 10 && <button type="button" className="mt-1 h-8 text-[14px] text-[#0f62fe] hover:underline" onClick={() => setAllIn(x => !x)}>{allIn ? 'Show fewer' : `Show all ${used.hit.length}`}</button>}
       </div>
       <div>
-        <H>Step by step</H>
+        <H>What happened · {lines.length} step{lines.length === 1 ? '' : 's'}</H>
         {running && <div className="text-[14px] text-[#525252]">Running…</div>}
         {error && <div className="text-[14px] text-[#da1e28]">{error}</div>}
         <ol className="m-0 p-0 list-none bg-white border border-[#e0e0e0]">
-          {trace.map((t, i) => { const vals = valuesOf(t.output); return (
-            <li key={t.id + i} className="px-4 py-2 border-b border-[#e0e0e0] last:border-b-0 text-[14px] leading-6">
-              <div className="flex flex-wrap gap-x-2"><span className="text-[#525252] tabular-nums w-6">{i + 1}</span>
-                {stepOf(t.id) && <span className="text-[#525252]">{stepOf(t.id)} ·</span>}
-                <Link href={href(t.id)} className="font-semibold">{t.name}</Link>
-                <span className="text-[#525252]">{t.error ? '' : t.lines ? (t.lines.length ? `line ${t.lines.join(', ')} applied` : 'no line applied') : ''}</span></div>
-              <div className="pl-8">
-                {t.error && <div className="text-[#da1e28]">Stopped: {t.error}</div>}
-                {t.added?.length > 0 && <div>Added {t.added.map(rtext).join(' · ')}</div>}
-                {t.cleared?.length > 0 && <div>Cleared {t.cleared.map(rtext).join(' · ')}</div>}
-                {t.decision && <div>Set the outcome to {t.decision}</div>}
-                {vals.length > 0 && <div className="text-[#525252]">{vals.slice(0, 6).map(([k, v]) => `${label(k)} ${show(v)}`).join(' · ')}{vals.length > 6 ? ` · and ${vals.length - 6} more` : ''}</div>}
-              </div>
-            </li>); })}
+          {lines.map((l, i) => (
+            <li key={l.name + i} className="flex gap-3 px-4 py-2 border-b border-[#e0e0e0] last:border-b-0 text-[14px] leading-6">
+              <span className="text-[#525252] tabular-nums w-5 shrink-0">{i + 1}</span>
+              <span className="font-semibold w-[120px] shrink-0 truncate" title={l.name}>{l.name}</span>
+              <span className={`min-w-0 ${l.error ? 'text-[#da1e28]' : ''}`}>{l.text}</span>
+            </li>))}
           {res && !trace.length && <li className="px-4 py-3 text-[14px] text-[#6f6f6f]">No rule ran</li>}
         </ol>
+        {trace.length > 0 && <button type="button" aria-expanded={detail} className="mt-1 h-8 text-[14px] text-[#0f62fe] hover:underline" onClick={() => setDetail(x => !x)}>{detail ? 'Hide each rule' : `Show each rule · ${trace.length}`}</button>}
+        {detail && <ol className="m-0 p-0 list-none bg-white border border-[#e0e0e0]">
+          {trace.map((t, i) => { const vals = valuesOf(t.output); return (
+            <li key={t.id + i} className="px-4 py-2 border-b border-[#e0e0e0] last:border-b-0 text-[13px] leading-5">
+              <Link href={href(t.id)} className="font-semibold">{t.name}</Link> <span className="text-[#525252]">{t.error ? `stopped: ${t.error}` : t.lines ? (t.lines.length ? `line ${t.lines.join(', ')}` : 'no line applied') : ''}</span>
+              {vals.length > 0 && <div className="text-[#525252]">{vals.map(([k, v]) => `${label(k)} ${show(v)}`).join(' · ')}</div>}
+            </li>); })}
+        </ol>}
       </div>
       {res && <div>
-        <H>Outcome</H>
+        <H>Outcome against expected</H>
         <div className="bg-white border border-[#e0e0e0] text-[14px]">
-          <div className="flex gap-3 px-4 h-10 items-center border-b border-[#e0e0e0]"><span className="w-[140px] text-[#525252]">Outcome</span><span className="font-semibold">{show(out.outcome)}</span></div>
+          <div className="flex gap-3 px-4 h-10 items-center border-b border-[#e0e0e0]"><span className="w-[140px] text-[#525252]">Outcome</span><span className="font-semibold">{show(out.outcome)}</span>{out.decisionResult && out.decisionResult !== out.outcome && <span className="text-[#525252]">sent as {show(out.decisionResult)}</span>}</div>
           <div className="flex gap-3 px-4 py-2 border-b border-[#e0e0e0]"><span className="w-[140px] shrink-0 text-[#525252]">Reasons</span><span>{(out.reasons || []).length ? (out.reasons as string[]).map(rtext).join(' · ') : 'None'}</span></div>
           {exp.map((e: any, i: number) => { const g = got(e.path); const ok = same(g, e.value); const miss = Array.isArray(e.value) && Array.isArray(g) ? (e.value as any[]).filter(x => !g.map(String).includes(String(x))) : []; const extra = Array.isArray(e.value) && Array.isArray(g) ? g.filter((x: any) => !(e.value as any[]).map(String).includes(String(x))) : [];
             return <div key={i} className="flex gap-3 px-4 py-2 border-b border-[#e0e0e0] last:border-b-0"><span className="w-[140px] shrink-0 text-[#525252]">Expected {label(String(e.path).replace(/^\$\.?/, ''))}</span>
