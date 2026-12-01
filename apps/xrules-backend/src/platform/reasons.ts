@@ -20,11 +20,13 @@ export async function list(projectIdOrSlug: string, user: AuthUser) {
   return prisma.reasonCode.findMany({ where: { projectId: p.id, deletedAt: null }, orderBy: [{ priority: 'asc' }, { code: 'asc' }] });
 }
 
-export async function save(data: { id?: string; projectId: string; code: string; text: string; outcome?: string; result?: string | null; priority?: number }, user: AuthUser) {
+export async function save(data: { id?: string; projectId: string; code: string; text: string; outcome?: string; result?: string | null; priority?: number; noFinal?: boolean }, user: AuthUser) {
   const p = await assertProjectAccess(data.projectId, user, 'write');
   const code = String(data.code || '').trim(); const text = String(data.text || '').trim();
-  if (!code || !text) throw new ValidationError('A reason needs a code and a text');
-  const outcome = outcomeOf(data.outcome);
+  // noFinal: the reason sends its result but leaves the final decision and final reason empty (e.g. "N/A" in a client's sheet)
+  const noFinal = data.noFinal === true;
+  if (!code || (!text && !noFinal)) throw new ValidationError('A reason needs a code and a text');
+  const outcome = noFinal ? '' : outcomeOf(data.outcome);
   const priority = priorityOf(data.priority);
   const clash = await prisma.reasonCode.findFirst({ where: { projectId: p.id, code, deletedAt: null, ...(data.id ? { NOT: { id: data.id } } : {}) } });
   if (clash) throw new ValidationError(`${code} is already in the catalogue`);
