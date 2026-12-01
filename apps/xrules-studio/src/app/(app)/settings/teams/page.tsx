@@ -1,91 +1,267 @@
 'use client';
-// Organization settings > Teams: user groups (assigned here or from directory/SSO groups), the products each team
-// works on, and what each team may do per area. Saved in the organization; the API enforces the same matrix.
-import { Suspense, useEffect, useState } from 'react';
+// Organization settings > Teams: pick a team on the left, then its name / description / directory (AD, SSO) groups,
+// members, products and what it may do per area. Changes stay local until Save; Undo changes goes back to the saved
+// version. Saved in the organization; the API (access.service can()) enforces the same matrix.
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { X } from 'lucide-react';
 import { PageContent } from '@/components/layout/AppShell';
 import { Panel, Btn, Input, Notice } from '@/components/pipeline/ui';
+import { Dropdown } from '@/components/pipeline/Dropdown';
 import { OrgTabs } from '@/components/layout/OrgTabs';
 import { api, tenantApi } from '@/lib/api';
 
 const AREA_LABEL: Record<string, string> = { models: 'Models & scorecards', shared_rules: 'Shared rules', products: 'Products', integration: 'Integration', release: 'Release', live_params: 'Live parameters', audit: 'Audit trail' };
 const ACTION_LABEL: Record<string, string> = { view: 'View', use: 'Use', edit: 'Edit draft', submit: 'Submit', approve: 'Approve', release: 'Release / roll back', propose: 'Propose live change' };
-const list = (s: string) => s.split(',').map(x => x.trim()).filter(Boolean);
+const VERB: Record<string, string> = { view: 'view', use: 'use', edit: 'edit drafts of', submit: 'submit', approve: 'approve', release: 'release or roll back', propose: 'propose live changes to' };
+
+type Team = { id: string; name: string; description?: string; ssoGroups: string[]; members: string[]; products: string[]; rights: Record<string, string[]>; _removed?: boolean; _key: string };
+let seq = 0;
+const withKey = (t: any): Team => ({ description: '', ...t, rights: { ...(t.rights || {}) }, _key: `t${++seq}` });
+const strip = (cfg: { enabled: boolean; teams: Team[] }) => ({ enabled: cfg.enabled, teams: cfg.teams.filter(t => !t._removed).map(({ _key, _removed, ...t }) => t) });
+const toggle = (arr: string[], v: string) => arr.includes(v) ? arr.filter(x => x !== v) : [...arr, v];
+const joinWords = (w: string[]) => w.length < 2 ? (w[0] || '') : `${w.slice(0, -1).join(', ')} and ${w[w.length - 1]}`;
+
+/** "Can view Models, Shared rules … · Can edit drafts of, submit and approve Integration." */
+function summary(t: Team, areas: string[], actions: string[]): string[] {
+  const groups = new Map<string, string[]>();
+  for (const ar of areas) {
+    const acts = actions.filter(a => (t.rights[ar] || []).includes(a));
+    if (!acts.length) continue;
+    const k = acts.join(',');
+    groups.set(k, [...(groups.get(k) || []), AREA_LABEL[ar] || ar]);
+  }
+  const out = [...groups.entries()].sort((a, b) => b[0].split(',').length - a[0].split(',').length)
+    .map(([k, ars]) => `Can ${joinWords(k.split(',').map(a => VERB[a] || a))} ${joinWords(ars)}.`);
+  const none = areas.filter(ar => !(t.rights[ar] || []).length).map(ar => AREA_LABEL[ar] || ar);
+  if (none.length) out.push(`No access to ${joinWords(none)}.`);
+  if (t.products.length) out.push(`Products limited to ${joinWords(t.products)}.`);
+  return out;
+}
+const selfApproval = (t: Team, areas: string[]) => areas.filter(ar => (t.rights[ar] || []).includes('submit') && (t.rights[ar] || []).includes('approve'));
 
 export default function TeamsPageWrapper() { return <Suspense><TeamsPage /></Suspense>; }
 
 function TeamsPage() {
   const qc = useQueryClient();
   const { data: t } = useQuery({ queryKey: ['tenant'], queryFn: tenantApi.current });
-  const admin = t && (t.role === 'OWNER' || t.role === 'ADMIN');
+  const admin = !!t && (t.role === 'OWNER' || t.role === 'ADMIN');
   const { data } = useQuery({ queryKey: ['access'], queryFn: () => api.get<any>('/tenant/access') });
   const { data: members = [] } = useQuery({ queryKey: ['tenant-members'], queryFn: tenantApi.members });
-  const [cfg, setCfg] = useState<any>(null);
-  useEffect(() => { if (data && !cfg) setCfg({ enabled: data.enabled, teams: data.teams }); }, [data, cfg]);
-  const save = useMutation({ mutationFn: (b: any) => api.post<any>('/tenant/access', b), onSuccess: () => { qc.invalidateQueries({ queryKey: ['access'] }); qc.invalidateQueries({ queryKey: ['tenant'] }); } });
+  const [cfg, setCfg] = useState<{ enabled: boolean; teams: Team[] } | null>(null);
+  const [saved, setSaved] = useState<string>('');
+  const [sel, setSel] = useState<string>('');
+  const [view, setView] = useState<'team' | 'compare'>('team');
+  const [group, setGroup] = useState('');
+  const [removedMember, setRemovedMember] = useState<{ team: string; userId: string } | null>(null);
+  const load = (d: any) => { const c = { enabled: !!d.enabled, teams: (d.teams || []).map(withKey) }; setCfg(c); setSaved(JSON.stringify(strip(c))); setSel(s => c.teams.some((x: Team) => x._key === s) ? s : c.teams[0]?._key || ''); };
+  useEffect(() => { if (data && !cfg) load(data); }, [data, cfg]);
+  const save = useMutation({ mutationFn: (b: any) => api.post<any>('/tenant/access', b),
+    onSuccess: (out: any) => { qc.invalidateQueries({ queryKey: ['access'] }); qc.invalidateQueries({ queryKey: ['tenant'] });
+      const keep = sel; const c = { enabled: !!out.enabled, teams: (out.teams || []).map(withKey) };
+      const idx = cfg ? cfg.teams.filter(x => !x._removed).findIndex(x => x._key === keep) : 0;
+      setCfg(c); setSaved(JSON.stringify(strip(c))); setSel(c.teams[Math.max(0, idx)]?._key || ''); setRemovedMember(null); } });
+  const dirty = !!cfg && JSON.stringify(strip(cfg)) !== saved;
+  const email = useMemo(() => Object.fromEntries((members as any[]).map(m => [m.userId, m.email])), [members]);
   if (!data || !cfg) return <PageContent><OrgTabs title={t?.name} /></PageContent>;
-  const setTeam = (i: number, patch: any) => setCfg({ ...cfg, teams: cfg.teams.map((x: any, j: number) => j === i ? { ...x, ...patch } : x) });
-  const toggle = (arr: string[], v: string) => arr.includes(v) ? arr.filter(x => x !== v) : [...arr, v];
+
+  const areas: string[] = data.areas, actions: string[] = data.actions;
+  const team = cfg.teams.find(x => x._key === sel && !x._removed);
+  const patch = (key: string, p: Partial<Team>) => setCfg({ ...cfg, teams: cfg.teams.map(x => x._key === key ? { ...x, ...p } : x) });
+  const live = cfg.teams.filter(x => !x._removed);
+  const addTeam = () => { const n = withKey({ id: '', name: `New team ${live.length + 1}`, ssoGroups: [], members: [], products: [], rights: {} }); setCfg({ ...cfg, teams: [...cfg.teams, n] }); setSel(n._key); setView('team'); };
+  const addGroup = () => { const g = group.trim(); if (!team || !g || team.ssoGroups.some(x => x.toLowerCase() === g.toLowerCase())) { setGroup(''); return; } patch(team._key, { ssoGroups: [...team.ssoGroups, g] }); setGroup(''); };
+  const ro = !admin;
+
   return (
     <PageContent>
       <OrgTabs title={t?.name}>
-      <div className="flex items-center gap-3 mb-4">
-        <label className="flex items-center gap-2 text-[14px]"><input type="checkbox" disabled={!admin} checked={cfg.enabled} onChange={e => setCfg({ ...cfg, enabled: e.target.checked })} />Use teams for permissions</label>
+      <div className="flex flex-wrap items-center gap-3 mb-4">
+        <label className="flex items-center gap-3 text-[14px]">
+          <button type="button" role="switch" aria-checked={cfg.enabled} aria-label="Use teams for permissions" disabled={ro}
+            onClick={() => setCfg({ ...cfg, enabled: !cfg.enabled })}
+            className={`h-6 w-11 relative shrink-0 ${cfg.enabled ? 'bg-[#0f62fe]' : 'bg-[#8d8d8d]'} disabled:opacity-50`}>
+            <span className={`absolute top-1 h-4 w-4 bg-white ${cfg.enabled ? 'left-6' : 'left-1'}`} />
+          </button>
+          Use teams for permissions
+        </label>
         <div className="flex-1" />
-        {admin && !cfg.teams.length && <Btn kind="tertiary" onClick={() => setCfg({ ...cfg, teams: data.defaults })}>Start from the standard teams</Btn>}
-        {admin && <Btn kind="tertiary" onClick={() => setCfg({ ...cfg, teams: [...cfg.teams, { id: '', name: 'New team', ssoGroups: [], members: [], products: [], rights: {} }] })}>Add team</Btn>}
-        {admin && <Btn onClick={() => save.mutate(cfg)} disabled={save.isPending}>Save</Btn>}
+        <div className="flex border border-[#8d8d8d]" role="tablist">
+          {(['team', 'compare'] as const).map(v => (
+            <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}
+              className={`h-8 px-3 text-[14px] ${view === v ? 'bg-[#161616] text-white' : 'text-[#161616] hover:bg-[#e8e8e8]'}`}>{v === 'team' ? 'Edit team' : 'Compare teams'}</button>
+          ))}
+        </div>
+        {admin && dirty && <span className="text-[14px] text-[#525252]">Unsaved changes</span>}
+        {admin && <Btn kind="tertiary" disabled={!dirty || save.isPending} onClick={() => { save.reset(); setRemovedMember(null); load(JSON.parse(saved)); }}>Undo changes</Btn>}
+        {admin && <Btn onClick={() => save.mutate(strip(cfg))} disabled={!dirty || save.isPending}>{save.isPending ? 'Saving' : 'Save'}</Btn>}
       </div>
-      {save.isError && <Notice kind="error">{(save.error as any)?.message || 'Not saved'}</Notice>}
-      {save.isSuccess && <Notice kind="success">Saved</Notice>}
-      <div className="space-y-4">
-        {cfg.teams.map((tm: any, i: number) => (
-          <Panel key={i} title={tm.name} actions={admin ? <Btn kind="ghost" onClick={() => setCfg({ ...cfg, teams: cfg.teams.filter((_: any, j: number) => j !== i) })}>Remove</Btn> : undefined}>
-            <div className="grid md:grid-cols-2 gap-3 mb-3">
-              <Input label="Name" id={`tn-${i}`} value={tm.name} onChange={(v: string) => setTeam(i, { name: v })} />
-              <Input label="Directory / SSO groups (comma separated)" id={`tg-${i}`} value={tm.ssoGroups.join(', ')} onChange={(v: string) => setTeam(i, { ssoGroups: list(v) })} />
+      {save.isError && <div className="mb-3"><Notice kind="error">{(save.error as any)?.message || 'Not saved'}</Notice></div>}
+      {save.isSuccess && !dirty && <div className="mb-3"><Notice kind="success">Saved</Notice></div>}
+
+      {view === 'compare' ? <Compare teams={live} areas={areas} actions={actions} onOpen={k => { setSel(k); setView('team'); }} /> : (
+      <div className="grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)] items-start">
+        <div className="bg-white">
+          <div className="h-12 px-4 flex items-center border-b border-[#e0e0e0] text-[16px]">Teams</div>
+          <ul>
+            {cfg.teams.map(x => (
+              <li key={x._key} className="border-b border-[#f4f4f4]">
+                {x._removed ? (
+                  <div className="h-10 pl-4 flex items-center justify-between text-[14px]">
+                    <span className="text-[#6f6f6f] line-through truncate">{x.name}</span>
+                    <button type="button" className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => { patch(x._key, { _removed: false }); setSel(x._key); }}>Undo</button>
+                  </div>
+                ) : (
+                  <button type="button" onClick={() => setSel(x._key)} aria-current={x._key === sel}
+                    className={`w-full h-10 px-4 text-left text-[14px] truncate border-l-[3px] ${x._key === sel ? 'border-[#0f62fe] bg-[#e8e8e8] text-[#161616]' : 'border-transparent text-[#525252] hover:bg-[#e8e8e8]'}`}>{x.name || 'Untitled team'}</button>
+                )}
+              </li>
+            ))}
+          </ul>
+          {admin && (
+            <div className="p-2 flex flex-wrap gap-2">
+              <Btn kind="ghost" onClick={addTeam}>Add team</Btn>
+              {!live.length && <Btn kind="ghost" onClick={() => { const c = (data.defaults || []).map(withKey); setCfg({ ...cfg, teams: c }); setSel(c[0]?._key || ''); }}>Start from the standard teams</Btn>}
             </div>
-            <div className="text-[12px] text-[#525252] mb-1.5">Products {tm.products.length ? '' : '(all)'}</div>
-            <div className="flex flex-wrap gap-2 mb-3">
-              {(data.products || []).map((p: any) => (
-                <label key={p.name} className="flex items-start gap-1.5 text-[13px] border border-[#e0e0e0] px-2 py-1.5 min-w-[180px]">
-                  <input type="checkbox" className="mt-0.5" disabled={!admin} checked={tm.products.includes(p.name)} onChange={() => setTeam(i, { products: toggle(tm.products, p.name) })} aria-label={`${tm.name} product ${p.name}`} />
-                  <span><span className="text-[#161616]">{p.name}</span><span className="block text-[12px] text-[#6f6f6f]">{p.topics.join(' · ')}</span></span>
-                </label>
-              ))}
-              {tm.products.filter((x: string) => !(data.products || []).some((p: any) => p.name === x)).map((x: string) => (
-                <label key={x} className="flex items-center gap-1.5 text-[13px] border border-[#da1e28] text-[#da1e28] px-2 h-8">
-                  <input type="checkbox" checked disabled={!admin} onChange={() => setTeam(i, { products: toggle(tm.products, x) })} aria-label={`${tm.name} unknown product ${x}`} />{x} (not a product)
-                </label>
-              ))}
+          )}
+        </div>
+
+        {!team ? <div className="bg-white p-4 text-[14px] text-[#6f6f6f]">No team selected</div> : (
+        <div className="space-y-4 min-w-0">
+          <Panel title={team.name || 'Untitled team'} actions={admin ? <Btn kind="ghost" onClick={() => { patch(team._key, { _removed: true }); const next = live.find(x => x._key !== team._key); setSel(next?._key || ''); }}>Remove team</Btn> : undefined}>
+            <div className="grid md:grid-cols-2 gap-3">
+              <Input label="Name" id="tm-name" value={team.name} onChange={(v: string) => patch(team._key, { name: v })} />
+              <Input label="Description" id="tm-desc" value={team.description || ''} onChange={(v: string) => patch(team._key, { description: v })} />
             </div>
-            <div className="text-[12px] text-[#525252] mb-1.5">Members</div>
-            <div className="flex flex-wrap gap-2 mb-3">
-              {members.map((m: any) => (
-                <label key={m.userId} className="flex items-center gap-1.5 text-[13px] border border-[#e0e0e0] px-2 h-8">
-                  <input type="checkbox" disabled={!admin} checked={tm.members.includes(m.userId)} onChange={() => setTeam(i, { members: toggle(tm.members, m.userId) })} aria-label={`${tm.name} ${m.email}`} />{m.email}
-                </label>
-              ))}
+            <div className="mt-3">
+              <div className="text-[12px] text-[#525252] mb-1.5">Directory / AD / SSO groups</div>
+              <div className="flex flex-wrap items-center gap-2">
+                {team.ssoGroups.map(g => (
+                  <span key={g} className="h-8 pl-3 flex items-center gap-1 border border-[#e0e0e0] text-[14px] font-mono">
+                    {g}
+                    {admin && <button type="button" aria-label={`Remove group ${g}`} className="h-8 w-8 flex items-center justify-center hover:bg-[#e8e8e8]" onClick={() => patch(team._key, { ssoGroups: team.ssoGroups.filter(x => x !== g) })}><X className="h-4 w-4" /></button>}
+                  </span>
+                ))}
+                {!team.ssoGroups.length && <span className="text-[14px] text-[#6f6f6f]">None</span>}
+              </div>
+              {admin && (
+                <div className="flex items-end gap-2 mt-2 max-w-[480px]" onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addGroup(); } }}>
+                  <Input label="Group name" id="tm-group" mono value={group} onChange={setGroup} className="flex-1" />
+                  <Btn kind="tertiary" disabled={!group.trim()} onClick={addGroup}>Add group</Btn>
+                </div>
+              )}
             </div>
+          </Panel>
+
+          <Panel title={`Members (${team.members.length})`}>
+            {admin && (
+              <div className="max-w-[360px] mb-3">
+                <Dropdown id="tm-add-member" placeholder="Add person" value=""
+                  options={(members as any[]).filter(m => !team.members.includes(m.userId)).map(m => ({ value: m.userId, label: m.email, hint: m.role }))}
+                  onChange={v => { patch(team._key, { members: [...team.members, v] }); if (removedMember?.userId === v) setRemovedMember(null); }} />
+              </div>
+            )}
+            <table className="w-full text-[14px]">
+              <tbody>
+                {team.members.map(u => (
+                  <tr key={u} className="h-10 border-b border-[#f4f4f4]">
+                    <td className="px-2">{email[u] || u}</td>
+                    <td className="text-right w-32">{admin && <button type="button" className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => { patch(team._key, { members: team.members.filter(x => x !== u) }); setRemovedMember({ team: team._key, userId: u }); }}>Remove</button>}</td>
+                  </tr>
+                ))}
+                {removedMember?.team === team._key && !team.members.includes(removedMember.userId) && (
+                  <tr className="h-10 border-b border-[#f4f4f4]">
+                    <td className="px-2 text-[#6f6f6f] line-through">{email[removedMember.userId] || removedMember.userId}</td>
+                    <td className="text-right"><span className="px-3 text-[#6f6f6f]">Removed</span><button type="button" className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => { patch(team._key, { members: [...team.members, removedMember.userId] }); setRemovedMember(null); }}>Undo</button></td>
+                  </tr>
+                )}
+                {!team.members.length && removedMember?.team !== team._key && <tr><td className="px-2 h-10 text-[#6f6f6f]">{team.ssoGroups.length ? 'Members come from the directory groups only' : 'No members'}</td></tr>}
+              </tbody>
+            </table>
+          </Panel>
+
+          <Panel title="Permissions">
+            {selfApproval(team, areas).length > 0 && (
+              <div className="mb-3"><Notice kind="warning">{team.name} can both submit and approve {joinWords(selfApproval(team, areas).map(a => AREA_LABEL[a] || a))}. One person in this team could approve their own change.</Notice></div>
+            )}
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[720px] text-[13px]">
-                <thead><tr className="h-9 border-b border-[#e0e0e0] text-left text-[12px] text-[#525252]"><th className="px-2 font-normal">Area</th>{data.actions.map((a: string) => <th key={a} className="px-2 font-normal text-center">{ACTION_LABEL[a]}</th>)}</tr></thead>
+              <table className="w-full min-w-[640px] text-[13px]">
+                <thead><tr className="h-10 border-b border-[#e0e0e0] text-left text-[12px] text-[#525252]"><th className="px-2 font-normal w-[180px]">Area</th>{actions.map(a => <th key={a} className="px-1 font-normal text-center leading-tight">{ACTION_LABEL[a]}</th>)}</tr></thead>
                 <tbody>
-                  {data.areas.map((ar: string) => (
-                    <tr key={ar} className="h-9 border-b border-[#f4f4f4]">
-                      <td className="px-2">{AREA_LABEL[ar] || ar}</td>
-                      {data.actions.map((a: string) => (
-                        <td key={a} className="text-center"><input type="checkbox" disabled={!admin} aria-label={`${tm.name} ${ar} ${a}`} checked={(tm.rights[ar] || []).includes(a)} onChange={() => setTeam(i, { rights: { ...tm.rights, [ar]: toggle(tm.rights[ar] || [], a) } })} /></td>
-                      ))}
-                    </tr>
-                  ))}
+                  {areas.map(ar => {
+                    const both = (team.rights[ar] || []).includes('submit') && (team.rights[ar] || []).includes('approve');
+                    return (
+                      <tr key={ar} className={`h-10 border-b border-[#f4f4f4] ${both ? 'bg-[#fcf4d6]' : ''}`}>
+                        <td className="px-2">{AREA_LABEL[ar] || ar}</td>
+                        {actions.map(a => (
+                          <td key={a} className="text-center"><input type="checkbox" disabled={ro} aria-label={`${team.name} ${ar} ${a}`} checked={(team.rights[ar] || []).includes(a)} onChange={() => patch(team._key, { rights: { ...team.rights, [ar]: toggle(team.rights[ar] || [], a) } })} /></td>
+                        ))}
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
+            <div className="mt-4 border-t border-[#e0e0e0] pt-3">
+              <div className="text-[14px] text-[#161616] mb-1">What can this team do?</div>
+              <ul className="text-[14px] text-[#525252] space-y-0.5" data-testid="team-summary">
+                {summary(team, areas, actions).map(s => <li key={s}>{s}</li>)}
+              </ul>
+            </div>
           </Panel>
-        ))}
+
+          <Panel title={`Products${team.products.length ? '' : ' (all)'}`}>
+            <div className="flex flex-wrap gap-2">
+              {(data.products || []).map((p: any) => (
+                <label key={p.name} className="flex items-start gap-1.5 text-[13px] border border-[#e0e0e0] px-2 py-1.5 min-w-[180px]">
+                  <input type="checkbox" className="mt-0.5" disabled={ro} checked={team.products.includes(p.name)} onChange={() => patch(team._key, { products: toggle(team.products, p.name) })} aria-label={`${team.name} product ${p.name}`} />
+                  <span><span className="text-[#161616]">{p.name}</span><span className="block text-[12px] text-[#6f6f6f]">{p.topics.join(' · ')}</span></span>
+                </label>
+              ))}
+              {team.products.filter(x => !(data.products || []).some((p: any) => p.name === x)).map(x => (
+                <label key={x} className="flex items-center gap-1.5 text-[13px] border border-[#da1e28] text-[#da1e28] px-2 h-8">
+                  <input type="checkbox" checked disabled={ro} onChange={() => patch(team._key, { products: toggle(team.products, x) })} aria-label={`${team.name} unknown product ${x}`} />{x} (not a product)
+                </label>
+              ))}
+            </div>
+          </Panel>
+        </div>
+        )}
       </div>
+      )}
       </OrgTabs>
     </PageContent>
+  );
+}
+
+const SHORT: Record<string, string> = { view: 'View', use: 'Use', edit: 'Edit', submit: 'Submit', approve: 'Approve', release: 'Release', propose: 'Propose' };
+function Compare({ teams, areas, actions, onOpen }: { teams: Team[]; areas: string[]; actions: string[]; onOpen: (k: string) => void }) {
+  return (
+    <div className="bg-white overflow-x-auto">
+      <table className="w-full min-w-[900px] text-[13px]">
+        <thead>
+          <tr className="h-10 border-b border-[#e0e0e0] text-left text-[12px] text-[#525252]">
+            <th className="px-3 font-normal w-[170px]">Area</th>
+            {teams.map(t => <th key={t._key} className="px-2 font-normal"><button type="button" className="text-[#0f62fe] hover:underline text-left" onClick={() => onOpen(t._key)}>{t.name}</button></th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {areas.map(ar => (
+            <tr key={ar} className="border-b border-[#f4f4f4] align-top">
+              <td className="px-3 py-2">{AREA_LABEL[ar] || ar}</td>
+              {teams.map(t => {
+                const acts = actions.filter(a => (t.rights[ar] || []).includes(a));
+                const both = acts.includes('submit') && acts.includes('approve');
+                return <td key={t._key} className={`px-2 py-2 ${both ? 'bg-[#fcf4d6]' : ''} ${acts.length ? 'text-[#161616]' : 'text-[#a8a8a8]'}`}>{acts.length ? acts.map(a => SHORT[a]).join(', ') : '—'}</td>;
+              })}
+            </tr>
+          ))}
+          <tr className="align-top">
+            <td className="px-3 py-2 text-[#525252]">Members</td>
+            {teams.map(t => <td key={t._key} className="px-2 py-2 text-[#525252]">{t.members.length}{t.ssoGroups.length ? ` + ${t.ssoGroups.join(', ')}` : ''}</td>)}
+          </tr>
+        </tbody>
+      </table>
+    </div>
   );
 }

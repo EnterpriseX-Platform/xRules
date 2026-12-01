@@ -21,6 +21,7 @@ export type Action = typeof ACTIONS[number];
 
 export interface Team {
   id: string; name: string;
+  description?: string;           // what the team is for (shown on the Teams page)
   ssoGroups: string[];            // directory / SSO group names that put a user in this team
   members: string[];              // user ids assigned by an admin
   products: string[];             // empty = all products; otherwise only these (products area, live params)
@@ -56,7 +57,7 @@ function clean(t: any): Team {
   const rights: Team['rights'] = {};
   for (const a of AREAS) rights[a] = (Array.isArray(t.rights?.[a]) ? t.rights[a] : []).filter((x: any) => (ACTIONS as readonly string[]).includes(x));
   const list = (v: any) => (Array.isArray(v) ? v : []).map((x: any) => String(x).trim()).filter(Boolean);
-  return { id, name: String(t.name).trim(), ssoGroups: list(t.ssoGroups), members: list(t.members), products: list(t.products), rights };
+  return { id, name: String(t.name).trim(), description: String(t.description || '').trim().slice(0, 300), ssoGroups: list(t.ssoGroups), members: list(t.members), products: list(t.products), rights };
 }
 
 /** Products in the organization (from topics), each with its topics: what a team's product scope can name. */
