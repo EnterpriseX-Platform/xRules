@@ -13,6 +13,8 @@ import { usePerms } from '@/lib/perms';
 // execute = call rules and flows · read = list published rules, their versions and input/output schema
 const SCOPES = [{ id: 'execute', label: 'Execute' }, { id: 'read', label: 'Read rule catalogue' }];
 
+const fmtDay = (s: string) => new Date(s).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+
 export default function ApiKeysPage() {
   const perms = usePerms();
   const { projectId } = useParams<{ projectId: string }>();
@@ -56,18 +58,18 @@ export default function ApiKeysPage() {
             <div className="space-y-1">{(specs as any[]).map(s => <label key={s.id} className="flex items-center gap-2 text-[14px]"><input type="checkbox" checked={f.specIds.includes(s.id)} onChange={() => toggleSpec(s.id)} />{s.name} <span className="font-mono text-[12px] text-[#525252]">{s.url}</span></label>)}</div>
           </Modal>
         )}
-        <Table head={['Key', 'System', 'Scopes', 'May call', 'Per minute', 'Expires', 'Last used', 'Active']} empty={!keys.length ? <div className="px-4 py-6 text-[14px] text-[#525252]">No keys yet</div> : null}>
+        <Table head={['Key', 'System', 'Scopes', 'May call', 'Per min', 'Expires', 'Last used', 'On']} empty={!keys.length ? <div className="px-4 py-6 text-[14px] text-[#525252]">No keys yet</div> : null}>
           {(keys as any[]).map(k => {
             const expiring = k.expiresAt && new Date(k.expiresAt).getTime() - Date.now() < 14 * 86400_000;
             return (
               <tr key={k.id}>
                 <Td><div className="font-semibold">{k.name}</div><div className="font-mono text-[12px] text-[#525252]">{k.prefix}</div></Td>
                 <Td>{k.systemName || '—'}</Td>
-                <Td mono className="text-[12px]">{(k.scopes || []).join(', ')}</Td>
+                <Td className="!whitespace-normal text-[13px]">{(k.scopes || []).join(', ')}</Td>
                 <Td className="!whitespace-normal text-[13px]">{(k.specIds || []).map((id: string) => specName[id] || 'Removed API').join(', ') || <span className="whitespace-nowrap text-[#525252]">None yet</span>}</Td>
                 <Td mono>{k.rateLimitPerMin}</Td>
-                <Td>{k.expiresAt ? (expiring ? <Tag tone="orange">{fmtTime(k.expiresAt)}</Tag> : fmtTime(k.expiresAt)) : 'Never'}</Td>
-                <Td className="whitespace-nowrap">{k.lastUsedAt ? fmtTime(k.lastUsedAt) : '—'}</Td>
+                <Td className="whitespace-nowrap">{k.expiresAt ? <span className={expiring ? 'text-[#8a3800]' : ''}>{fmtDay(k.expiresAt)}</span> : 'Never'}</Td>
+                <Td className="whitespace-nowrap">{k.lastUsedAt ? fmtDay(k.lastUsedAt) : '—'}</Td>
                 <Td><input type="checkbox" checked={k.active !== false} onChange={e => upd.mutate({ id: k.id, body: { active: e.target.checked } })} /></Td>
               </tr>
             );

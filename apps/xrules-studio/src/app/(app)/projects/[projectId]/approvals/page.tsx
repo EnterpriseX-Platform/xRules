@@ -39,12 +39,12 @@ export default function ApprovalsPage() {
       <Table head={['Change', ...(org ? ['Project'] : []), 'Type', 'Requested by', 'When', 'Status', 'Decided by']} empty={!list.length ? <div className="px-4 py-6 text-[14px] text-[#525252]">{tab === 'In review' ? 'No changes waiting' : 'No decisions yet'}</div> : null}>
         {list.map((r: any) => (
           <tr key={r.id} className="cursor-pointer hover:bg-[#e8e8e8]" onClick={() => setOpen(r)}>
-            <Td><span className="font-semibold text-[#0f62fe]">{r.title}</span></Td>
+            <Td className="!whitespace-normal min-w-[220px]"><span className="font-semibold text-[#0f62fe]">{r.title}</span></Td>
             {org && <Td>{pname(r.projectId)}</Td>}
             <Td>{typeName(r.targetType)}</Td>
-            <Td>{r.submittedBy}</Td><Td>{fmtTime(r.createdAt)}</Td>
+            <Td className="!whitespace-normal break-all">{r.submittedBy}</Td><Td>{fmtTime(r.createdAt)}</Td>
             <Td><span className={r.status === 'REJECTED' ? 'text-[#da1e28]' : r.status === 'APPROVED' ? 'text-[#198038]' : 'text-[#161616]'}>{ST[r.status]?.[1] || r.status}</span></Td>
-            <Td>{r.reviewedBy ? <span>{r.reviewedBy}{r.decisionNote && <span className="text-[12px] text-[#525252]"> · {r.decisionNote}</span>}</span> : '—'}</Td>
+            <Td className="!whitespace-normal break-all">{r.reviewedBy ? <span>{r.reviewedBy}{r.decisionNote && <span className="text-[12px] text-[#525252]"> · {r.decisionNote}</span>}</span> : '—'}</Td>
           </tr>
         ))}
       </Table>
@@ -106,11 +106,11 @@ function Review({ r, onClose }: { r: any; onClose: () => void }) {
         <div className="min-w-0 space-y-6">
           {isTable ? (
             <div className="grid gap-px bg-[#e0e0e0] border border-[#e0e0e0] md:grid-cols-2">
-              <div className="bg-white p-4"><div className="text-[12px] font-semibold tracking-[.4px] text-[#525252] mb-2">{before.length ? 'LIVE NOW' : 'NOT LIVE YET'}</div>
+              <div className="bg-white p-4"><div className="text-[14px] font-semibold text-[#161616] mb-2">{before.length ? 'Live now' : 'Not live yet'}</div>
                 {removed.map((t, i) => <div key={i} className="text-[14px] leading-7 bg-[#fff1f1] text-[#a2191f] line-through px-1">{before.indexOf(t) + 1} · {t}</div>)}
                 {!removed.length && <div className="text-[14px] text-[#6f6f6f]">Nothing removed or changed</div>}
               </div>
-              <div className="bg-white p-4"><div className="text-[12px] font-semibold tracking-[.4px] text-[#525252] mb-2">AFTER APPROVAL</div>
+              <div className="bg-white p-4"><div className="text-[14px] font-semibold text-[#161616] mb-2">After approval</div>
                 {added.map((t, i) => <div key={i} className="text-[14px] leading-7 bg-[#defbe6] text-[#044317] px-1">{after.indexOf(t) + 1} · {t}</div>)}
                 {!added.length && <div className="text-[14px] text-[#6f6f6f]">No new lines</div>}
               </div>
@@ -118,21 +118,21 @@ function Review({ r, onClose }: { r: any; onClose: () => void }) {
             </div>
           ) : (
             evDiff || evCases ? <EvidenceView diff={evDiff} cases={evCases} />
-            : <div className="text-[14px] text-[#525252]">{r.targetType === 'api_spec' ? `${(snap.operations || []).length} operations` : `${(snap.graph?.nodes || []).length} steps`} in this change</div>
+            : <div className="text-[14px] text-[#525252]">{r.targetType === 'api_spec' ? `${(snap.operations || []).length} operation${(snap.operations || []).length === 1 ? '' : 's'} in this change` : snap.graph ? `${(snap.graph.nodes || []).length} steps in this change` : `${(snap.definition?.lines || snap.definition?.rules || []).length} lines in this version`}</div>
           )}
           {r.targetType === 'rule' && <Impact r={r} />}
-          {sim && <div><div className="text-[12px] font-semibold tracking-[.4px] text-[#525252] mb-2">TRIED ON REAL DATA · {fmtTime(sim.at)}{sim.dataset ? ` · ${sim.dataset}` : ''}</div><SimResult r={sim} label={label} /></div>}
+          {sim && <div><div className="text-[14px] font-semibold text-[#161616] mb-2">Tried on real data · {fmtTime(sim.at)}{sim.dataset ? ` · ${sim.dataset}` : ''}</div><SimResult r={sim} label={label} /></div>}
         </div>
         <aside className="space-y-5 text-[14px] lg:border-l lg:border-[#e0e0e0] lg:pl-6">
-          {r.targetType !== 'api_spec' && <div><div className="text-[12px] font-semibold tracking-[.4px] text-[#525252] mb-2">CHECKED</div>
+          {r.targetType !== 'api_spec' && <div><div className="text-[14px] font-semibold text-[#161616] mb-2">Checked</div>
             {!cases.length && evCases?.some((c: any) => c.total != null) ? (() => { const t = evCases.reduce((n: number, c: any) => n + (c.total || 0), 0); const ok = evCases.reduce((n: number, c: any) => n + (c.passed ?? c.passedAfter ?? 0), 0); return <div className={ok === t ? 'text-[#198038]' : 'text-[#da1e28]'}>{ok} of {t} product cases pass</div>; })()
             : <div className={!fresh || !cases.length ? 'text-[#525252]' : passed === cases.length ? 'text-[#198038]' : 'text-[#da1e28]'}>{!fresh ? 'Running test cases on this change' : !cases.length ? 'No test cases' : `${passed} of ${cases.length} test cases pass`}</div>}
             {fresh && passed < cases.length && <div className="mt-1 text-[13px] text-[#da1e28]">{(cases as any[]).filter(c => c.lastStatus !== 'PASS').map(c => c.name).join(', ')}</div>}</div>}
-          {r.targetType === 'rule' && <div><div className="text-[12px] font-semibold tracking-[.4px] text-[#525252] mb-2">EVIDENCE</div>
+          {r.targetType === 'rule' && <div><div className="text-[14px] font-semibold text-[#161616] mb-2">Evidence</div>
             <Link href={`/p/${r.projectId}/rules/${r.targetId}/tests?compare=live`} className="text-[#0f62fe] hover:underline">Draft against Live, case by case</Link></div>}
           {pending && (own && !selfOk ? <div className="text-[#525252]">You requested this change, so someone else approves it.</div>
             : !perms.approve && !selfOk ? <div className="text-[#525252]">Only approvers can decide.</div>
-            : <div><label htmlFor="rv-note" className="block text-[12px] font-semibold tracking-[.4px] text-[#525252] mb-2">REASON, SENT WITH YOUR DECISION</label>
+            : <div><label htmlFor="rv-note" className="block text-[14px] font-semibold text-[#161616] mb-2">Reason, sent with your decision</label>
                 <textarea id="rv-note" rows={4} className="w-full px-3 py-2 bg-[#f4f4f4] border-b border-[#8d8d8d] text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" value={note} onChange={e => setNote(e.target.value)} /></div>)}
           {!pending && <div>{ST[r.status]?.[1]} by {r.reviewedBy || '—'}{r.decisionNote ? ` · ${r.decisionNote}` : ''}</div>}
         </aside>
@@ -154,10 +154,10 @@ function Impact({ r }: { r: any }) {
   const own = (full as any[]).find(t => t?.id === rule.topicId);
   const notChanged = (own?.decisions || []).filter((d: any) => d.id !== rule.id);
   const sum = (t: any) => (topics as any[]).find(x => x.id === t.id)?.tests || { pass: 0, total: 0 };
-  const H = ({ children }: { children: React.ReactNode }) => <div className="text-[12px] font-semibold tracking-[.4px] text-[#525252] mb-2">{children}</div>;
+  const H = ({ children }: { children: React.ReactNode }) => <div className="text-[14px] font-semibold text-[#161616] mb-2">{children}</div>;
   return (
     <div className="space-y-6">
-      <div><H>CASES PER PRODUCT</H>
+      <div><H>Cases per product</H>
         <div className="bg-white border border-[#e0e0e0]">
           {reach.map(t => { const s = sum(t); const sim = t.lastSimulation; return (
             <div key={t.id} className="flex flex-wrap items-center gap-x-6 px-4 min-h-10 py-2 border-b border-[#e0e0e0] last:border-b-0 text-[14px]">
@@ -167,8 +167,8 @@ function Impact({ r }: { r: any }) {
             </div>); })}
           {!reach.length && <div className="px-4 py-3 text-[14px] text-[#6f6f6f]">No product decision runs this rule</div>}
         </div></div>
-      {own && <div><H>NOT CHANGED IN {String(own.name).toUpperCase()}</H>
-        <div className="text-[14px] text-[#161616]">{notChanged.length ? notChanged.map((d: any) => d.name).join(' · ') : 'Nothing else in this decision'}</div></div>}
+      {own && <div><H>Not changed in {own.name} · {notChanged.length}</H>
+        {notChanged.length ? <ul className="m-0 p-0 list-none grid sm:grid-cols-2 gap-x-6 text-[14px] text-[#161616]">{notChanged.map((d: any) => <li key={d.id} className="py-1 border-b border-[#e0e0e0]">{d.name}</li>)}</ul> : <div className="text-[14px]">Nothing else in this decision</div>}</div>}
     </div>
   );
 }
@@ -176,17 +176,17 @@ function Impact({ r }: { r: any }) {
 const showVal = (v: any) => (v === undefined || v === null || v === '' ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v));
 /** What a release / live change holds: each change in words and every product's cases before and after. */
 function EvidenceView({ diff, cases }: { diff: any[] | null; cases: any[] | null }) {
-  const H = ({ children }: { children: React.ReactNode }) => <div className="text-[12px] font-semibold tracking-[.4px] text-[#525252] mb-2">{children}</div>;
+  const H = ({ children }: { children: React.ReactNode }) => <div className="text-[14px] font-semibold text-[#161616] mb-2">{children}</div>;
   return (
     <div className="space-y-5 text-[14px]">
-      {diff && <div><H>WHAT CHANGES · {diff.length}</H>
+      {diff && <div><H>What changes · {diff.length}</H>
         {!diff.length ? <div className="text-[#525252]">Nothing against what is live</div> : diff.map((d: any, i: number) => (
           <div key={i} className="py-1 border-b border-[#e0e0e0]">
             <div>{d.object ? `${d.object} ${d.name}${d.line ? `, line ${d.line}` : ''}: ${d.change}` : d.name ? `${d.name}${d.product ? ` · ${d.product}` : ''}: ${showVal(d.from)} → ${showVal(d.to)}` : showVal(d)}</div>
             {d.object && d.from !== undefined && <div className="text-[12px] text-[#525252] break-all">{showVal(d.from)} → {showVal(d.to)}</div>}
           </div>))}
       </div>}
-      {cases && <div><H>PRODUCT CASES</H>
+      {cases && <div><H>Product cases</H>
         {!cases.length ? <div className="text-[#525252]">No product cases</div> : cases.map((c: any, i: number) => (
           <div key={i} className="mb-2">
             <div>{c.topic || c.product || c.name}{c.total != null ? `: ${c.passed ?? c.passedAfter} of ${c.total} pass${c.passedBefore != null ? ` (before ${c.passedBefore})` : ''} · ${(c.changed || []).length} changed result` : ''}</div>

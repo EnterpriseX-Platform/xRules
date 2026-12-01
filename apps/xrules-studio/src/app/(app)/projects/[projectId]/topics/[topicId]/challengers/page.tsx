@@ -120,7 +120,7 @@ function RuleEdit({ c, canEdit, onSave, onRemove }: { c: any; canEdit: boolean; 
       {Array.isArray(d?.lines) ? (
         <Table head={['Result', 'Champion', 'Challenger']}>
           {d.lines.map((l: any, i: number) => { const was = champ.lines?.[i]?.expr; return (
-            <tr key={i}><Td mono>{l.name}</Td><Td mono className="!whitespace-normal break-all text-[13px]">{was}</Td>
+            <tr key={i}><Td mono>{l.name}</Td><Td mono className="!whitespace-normal break-all text-[13px] w-[40%]">{was}</Td>
               <Td className="w-[45%]">{canEdit ? <input aria-label={`${l.name} challenger`} className={`w-full h-9 px-2 font-mono text-[13px] border-b ${was !== l.expr ? 'border-[#0f62fe] bg-[#edf5ff]' : 'border-[#8d8d8d] bg-[#f4f4f4]'}`} value={l.expr}
                 onChange={ev => setD({ ...d, lines: d.lines.map((x: any, j: number) => (j === i ? { ...x, expr: ev.target.value } : x)) })} /> : <span className="font-mono text-[13px]">{l.expr}</span>}</Td></tr>); })}
         </Table>

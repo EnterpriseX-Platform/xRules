@@ -22,7 +22,7 @@ export function EnvLine({ projectId }: { projectId: string }) {
   const here = (envs as any[]).find(e => String(e.slug).toUpperCase() === env.name || (env.production && /^prod/i.test(e.slug)));
   const rel = here?.release;
   // automatic release names (T-<timestamp>) say nothing: name it by its date
-  const live = rel ? (/^T-\d{10,}$/.test(String(rel.name)) ? `the release of ${new Date(rel.createdAt || Number(String(rel.name).slice(2))).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}` : rel.name) : null;
+  const live = rel ? String(rel.name).replace(/^T-(\d{12,13})\b/, (_: string, ms: string) => `release of ${new Date(Number(ms)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`) : null;
   if (env.production) return <span>Read-only in production{live ? ` · live is ${live}` : ''}</span>;
   return <span>Draft{live ? ` · live is ${live}` : ' · not released yet'}</span>;
 }

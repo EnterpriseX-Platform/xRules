@@ -107,7 +107,7 @@ export default function GoLivePage() {
                   </tr>,
                   isOpen && <tr key={k + ':lines'}><td></td><td colSpan={4} className="px-4 pb-3">
                     {s.lines.map((l: any, i: number) => (
-                      <div key={i} className="flex gap-2 py-1 text-[13px]"><Mark ok={l.ok} blocking={s.blocking} /><div><div>{l.name}</div>{l.detail && <ul className="m-0 pl-4 list-disc text-[#525252] break-words whitespace-normal">{String(l.detail).split(/(?<=[.;])\s+(?=[A-Z0-9])/).filter(Boolean).map((x: string, j: number) => <li key={j}>{x}</li>)}</ul>}</div></div>
+                      <div key={i} className="flex gap-2 py-1 text-[13px]"><Mark ok={l.ok} blocking={s.blocking} /><div><div>{l.name}</div>{l.detail && <Detail text={String(l.detail)} />}</div></div>
                     ))}
                   </td></tr>,
                 ];
@@ -137,4 +137,15 @@ export default function GoLivePage() {
       {g && !results.length && !run.isPending && <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">Nothing checked yet for {product}</div>}
     </div>
   );
+}
+
+// a long check result: the first lines, the rest on demand
+function Detail({ text }: { text: string }) {
+  const [all, setAll] = useState(false);
+  const parts = text.split(/(?<=[.;])\s+(?=[A-Z0-9])/).filter(Boolean);
+  const long = parts.length > 3 || text.length > 320;
+  return <div className="text-[#525252] break-words whitespace-normal">
+    <ul className={`m-0 pl-4 list-disc ${!all && long ? 'line-clamp-3' : ''}`}>{parts.map((x, j) => <li key={j}>{x}</li>)}</ul>
+    {long && <button type="button" className="text-[#0f62fe] hover:underline" onClick={() => setAll(a => !a)}>{all ? 'Show less' : 'Show all'}</button>}
+  </div>;
 }

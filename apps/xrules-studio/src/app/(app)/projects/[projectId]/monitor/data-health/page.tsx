@@ -10,8 +10,8 @@ export default function DataHealthPage() {
   if (!h) return <div className="page-pad" />;
   return (
     <div className="page-pad">
-      <PageHead title="Data Health" />
-      <Table head={['Data Set', 'Rows', 'Active snapshot', 'Age', 'Latest run', 'Rejected']}>
+      <PageHead title="Data health" />
+      <Table head={['Data set', 'Rows', 'Active snapshot', 'Age', 'Latest run', 'Rejected']}>
         {h.datasets.map((d: any) => <tr key={d.id}><Td>{d.name || d.slug}</Td><Td mono>{d.rows.toLocaleString()}</Td><Td>{fmtTime(d.activeAt)}</Td>
           <Td>{d.ageHours == null ? '—' : d.ageHours > 36 ? <Tag tone="orange">{d.ageHours} h</Tag> : `${d.ageHours} h`}</Td>
           <Td>{d.lastStatus ? <span className="flex items-center gap-2">{d.lastStatus === 'REJECTED' ? <Tag tone="red">Rejected</Tag> : <Tag tone="green">Passed</Tag>}{d.stale && <Tag tone="orange">stale</Tag>}<span className="text-[12px] text-[#525252]">{fmtTime(d.lastAt)}</span></span> : '—'}</Td>
