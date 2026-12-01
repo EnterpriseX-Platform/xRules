@@ -185,16 +185,16 @@ function TeamsPage() {
               <div className="mb-3"><Notice kind="warning">{team.name} can both submit and approve {joinWords(selfApproval(team, areas).map(a => AREA_LABEL[a] || a))}. One person in this team could approve their own change.</Notice></div>
             )}
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[640px] text-[13px]">
-                <thead><tr className="h-10 border-b border-[#e0e0e0] text-left text-[12px] text-[#525252]"><th className="px-2 font-normal w-[180px]">Area</th>{actions.map(a => <th key={a} className="px-1 font-normal text-center leading-tight">{ACTION_LABEL[a]}</th>)}</tr></thead>
+              <table className="w-full min-w-[560px] table-fixed text-[13px]">
+                <thead><tr className="h-10 border-b border-[#e0e0e0] text-left text-[12px] text-[#525252]"><th className="px-2 font-normal w-[150px] sticky left-0 bg-white z-10">Area</th>{actions.map(a => <th key={a} title={ACTION_LABEL[a]} className="px-0.5 font-normal text-center">{SHORT[a]}</th>)}</tr></thead>
                 <tbody>
                   {areas.map(ar => {
                     const both = (team.rights[ar] || []).includes('submit') && (team.rights[ar] || []).includes('approve');
                     return (
                       <tr key={ar} className={`h-10 border-b border-[#f4f4f4] ${both ? 'bg-[#fcf4d6]' : ''}`}>
-                        <td className="px-2">{AREA_LABEL[ar] || ar}</td>
+                        <td className={`px-2 sticky left-0 z-10 ${both ? 'bg-[#fcf4d6]' : 'bg-white'}`}>{AREA_LABEL[ar] || ar}</td>
                         {actions.map(a => (
-                          <td key={a} className="text-center"><input type="checkbox" disabled={ro} aria-label={`${team.name} ${ar} ${a}`} checked={(team.rights[ar] || []).includes(a)} onChange={() => patch(team._key, { rights: { ...team.rights, [ar]: toggle(team.rights[ar] || [], a) } })} /></td>
+                          <td key={a} title={`${AREA_LABEL[ar] || ar}: ${ACTION_LABEL[a]}`} className="text-center"><input type="checkbox" disabled={ro} aria-label={`${team.name} ${ar} ${a}`} checked={(team.rights[ar] || []).includes(a)} onChange={() => patch(team._key, { rights: { ...team.rights, [ar]: toggle(team.rights[ar] || [], a) } })} /></td>
                         ))}
                       </tr>
                     );
