@@ -27,7 +27,7 @@ r.get('/', h(async (req, res) => {
     perms.release = has('release', 'release'); perms.models = has('models', 'edit'); perms.audit = has('audit', 'view');
   } else { perms.release = perms.admin; perms.models = perms.integrate; perms.audit = true; }
   res.json({ success: true, data: { id: w!.id, slug: w!.slug, name: w!.name, description: w!.description, plan: w!.plan.toLowerCase(), role: t.role, perms, access, environment: (process.env.XRULES_ENV || 'UAT').toUpperCase(),
-    requireApproval: (w!.settings as any)?.requireApproval !== false, apps: (w!.settings as any)?.apps || null, testing: await (await import('../services/testmode.service.js')).flags(w!.id), actor: (req.user as any)?.actor || null, projectCount: w!._count.projects, memberCount: w!._count.members, apiKeyCount: w!._count.apiKeys, createdAt: w!.createdAt.toISOString() } });
+    requireApproval: (w!.settings as any)?.requireApproval !== false, apps: (w!.settings as any)?.apps || null, promotionPath: (w!.settings as any)?.promotionPath || null, promotionPathByProject: (w!.settings as any)?.promotionPathByProject || {}, testing: await (await import('../services/testmode.service.js')).flags(w!.id), actor: (req.user as any)?.actor || null, projectCount: w!._count.projects, memberCount: w!._count.members, apiKeyCount: w!._count.apiKeys, createdAt: w!.createdAt.toISOString() } });
 }));
 
 r.put('/', h(async (req, res) => {
@@ -51,6 +51,23 @@ r.post('/deleted/restore', h(async (req, res) => {
     if (!d || d.deletedBy !== ((req.user as any)?.email || req.user!.userId)) throw new ForbiddenError('Only an admin, or the person who deleted it, can restore it');
   }
   res.json({ success: true, data: await (await import('../services/trash.service.js')).restore(req.tenant!.id, ref, req.user!) });
+}));
+
+// ---- Promotion path: the stages a release moves through (any number, names, order, rules); per-project override
+r.put('/promotion-path', h(async (req, res) => {
+  needAdmin(req);
+  const stages = Array.isArray(req.body?.stages) ? req.body.stages : null;
+  if (!stages) throw new ValidationError('stages must be a list');
+  const clean = stages.map((s: any) => ({ name: String(s?.name || '').trim(), approval: !!s?.approval, gateTests: s?.gateTests !== false, promoters: String(s?.promoters || '').trim(), freeze: String(s?.freeze || '').trim() })).filter((s: any) => s.name);
+  if (new Set(clean.map((s: any) => s.name.toUpperCase())).size !== clean.length) throw new ValidationError('Stage names must be different');
+  const cur = await prisma.workspace.findUnique({ where: { id: req.tenant!.id }, select: { settings: true } });
+  const st: any = { ...((cur?.settings as any) || {}) };
+  const projectId = req.body?.projectId ? String(req.body.projectId) : '';
+  if (projectId) st.promotionPathByProject = { ...(st.promotionPathByProject || {}), [projectId]: clean.length ? clean : undefined };
+  else st.promotionPath = clean;
+  await prisma.workspace.update({ where: { id: req.tenant!.id }, data: { settings: st } });
+  await prisma.auditLog.create({ data: { workspaceId: req.tenant!.id, userId: req.user!.userId, action: 'tenant.promotion_path.update', resource: 'member', resourceId: req.tenant!.id, details: { projectId: projectId || null, stages: clean } } });
+  res.json({ success: true, data: clean });
 }));
 
 // ---- Apps (Organization settings › Apps): which apps the launcher offers and the rights each needs (overrides the default mapping)

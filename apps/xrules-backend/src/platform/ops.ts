@@ -482,7 +482,12 @@ export async function runSuites(projectId: string, user: AuthUser, failOn: 'any'
   return { total: results.length, passed: results.length - failed.length, failed: failed.length, regressions: regressions.length, ok: failOn === 'regressions' ? !regressions.length : !failed.length, results: results.filter(r => !r.pass) };
 }
 
-const ORDER = ['QA', 'UAT', 'PROD'];
+/** The project's promotion path: its own override, else the tenant's (Organization settings), else none. */
+async function pathOf(projectId: string): Promise<{ name: string; gateTests?: boolean; approval?: boolean; freeze?: string }[]> {
+  const p = await prisma.project.findUnique({ where: { id: projectId }, select: { workspace: { select: { settings: true } } } });
+  const st: any = p?.workspace?.settings || {};
+  return st.promotionPathByProject?.[projectId] || st.promotionPath || [];
+}
 /**
  * Promote a release to the next environment of this installation's chain. In this environment: tests must pass and
  * the release is pinned to the environment named `to`. The target installation imports the same bundle
@@ -493,14 +498,19 @@ export async function promote(data: { releaseId: string; to: string }, user: Aut
   await assertProjectAccess(rel.projectId, user, 'read');
   await (await import('../services/access.service.js')).assertCan(user, 'release', 'release', { projectId: rel.projectId });
   if (rel.status === 'REVOKED') throw new ValidationError(`${rel.name} is revoked: undo the revoke first`);
-  const to = String(data.to || '').toUpperCase(); if (!ORDER.includes(to)) throw new ValidationError(`Promote to ${ORDER.join(', ')}`);
+  const path = await pathOf(rel.projectId);
+  if (!path.length) throw new ValidationError('Set up the promotion path first (Release Center)');
+  const ORDER = path.map(s => s.name.toUpperCase());
+  const to = String(data.to || '').toUpperCase(); if (!ORDER.includes(to)) throw new ValidationError(`Promote to ${path.map(s => s.name).join(', ')}`);
+  const stage = path[ORDER.indexOf(to)];
+  if (stage.freeze && new RegExp(`\\b${new Date().toISOString().slice(0, 10)}\\b`).test(stage.freeze)) throw new ValidationError(`${stage.name} is frozen today (${stage.freeze})`);
   const envs = await prisma.environment.findMany({ where: { projectId: rel.projectId } });
   const prev = ORDER[ORDER.indexOf(to) - 1];
   if (prev) { const pe = envs.find(e => e.slug.toUpperCase() === prev); if (!pe || pe.releaseId !== rel.id) throw new ValidationError(`${rel.name} is not live in ${prev} yet: promote it there first`); }
-  const tests = await runSuites(rel.projectId, user, 'regressions');
+  const tests = stage.gateTests === false ? { ok: true, total: 0, passed: 0, regressions: 0 } as any : await runSuites(rel.projectId, user, 'regressions');
   if (!tests.ok) throw new ValidationError(`Tests regressed: ${tests.regressions} case${tests.regressions === 1 ? '' : 's'} that passed before fail now`);
   let env = envs.find(e => e.slug.toUpperCase() === to);
-  if (!env) env = await prisma.environment.create({ data: { projectId: rel.projectId, name: to, slug: to.toLowerCase() } });
+  if (!env) env = await prisma.environment.create({ data: { projectId: rel.projectId, name: stage.name, slug: to.toLowerCase() } });
   await prisma.environment.update({ where: { id: env.id }, data: { releaseId: rel.id } });
   const { audit } = await import('../services/governance.service.js');
   await audit(rel.projectId, user, 'release.promote', 'release', rel.id, { to });

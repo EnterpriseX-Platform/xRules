@@ -6,6 +6,7 @@ import { GitBranch, Plus } from 'lucide-react';
 import { PageContent, PageHeader } from '@/components/layout/AppShell';
 import { usePerms, effectiveRights } from '@/lib/perms';
 import { environmentsApi, releasesApi } from '@/lib/api';
+import { tenantApi } from '@/lib/api';
 import { Select } from '@/components/ui/Select';
 import { Modal, Input } from '@/components/pipeline/ui';
 
@@ -29,7 +30,9 @@ export default function EnvironmentsPage() {
   const add = useMutation({ meta: { silent: true }, mutationFn: (n: string) => environmentsApi.create({ projectId, name: n.trim() }),
     onSuccess: () => { setAdding(false); setName(''); qc.invalidateQueries({ queryKey: ['environments', projectId] }); } });
   // the usual lanes not made yet, one click each
-  const lanes = ['QA', 'UAT', 'PROD'].filter(l => !(envs as any[]).some(e => String(e.name).toUpperCase() === l));
+  const { data: tenantT } = useQuery({ queryKey: ['tenant'], queryFn: tenantApi.current, staleTime: 60_000 });
+  // the stages of the promotion path (configuration), not a fixed list
+  const lanes = ((((tenantT as any)?.promotionPathByProject?.[projectId] || (tenantT as any)?.promotionPath || []) as any[]).map((x: any) => String(x.name))).filter(l => !(envs as any[]).some(e => String(e.name).toUpperCase() === l));
 
   return (
     <PageContent>
