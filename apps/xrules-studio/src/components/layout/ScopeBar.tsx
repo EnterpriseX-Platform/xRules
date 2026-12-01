@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { projectsApi } from '@/lib/api';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 
-const SECTIONS = /^\/projects\/([^/]+)\/(tests|test-runs|approvals|monitor|executions|audit)(\/|$)/;
+const SECTIONS = /^\/projects\/([^/]+)\/(test-results|approvals|monitor|executions|audit)(\/|$)/;
 
 export function ScopeBar() {
   const pathname = usePathname();
@@ -17,7 +17,7 @@ export function ScopeBar() {
   const options = [
     { value: '_all', label: 'All projects' },
     ...(projects as any[]).map(p => ({ value: p.id, label: p.name })),
-    ...(m[2].startsWith('monitor') || m[2] === 'approvals' || m[2] === 'tests' || m[2] === 'test-runs' ? [{ value: '_integration', label: 'Integration' }] : []),
+    ...(m[2].startsWith('monitor') || m[2] === 'approvals' || m[2] === 'test-results' ? [{ value: '_integration', label: 'Integration' }] : []),
   ];
   return (
     <div className="px-8 pt-5 -mb-2 flex items-center gap-3">

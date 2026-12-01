@@ -8,10 +8,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, rulesApi, flowsApi } from '@/lib/api';
 import { Btn, Input, Modal } from '@/components/pipeline/ui';
 import { usePerms } from '@/lib/perms';
-import { TopicSimulate } from '@/components/topic/TopicSimulate';
+import { TestPanel } from '@/components/test/TestPanel';
 import { TopicMap, type AddKind } from '@/components/topic/TopicMap';
 import { TopicRipple } from '@/components/topic/TopicRipple';
-import { TopicTests, TopicTestsLine } from '@/components/topic/TopicTests';
+import { TopicTestsLine } from '@/components/topic/TopicTests';
 import { JOURNEY, type JourneyStep, StepBar, NextBar, DataStep, ReasonsStep, StepsStep, caseSummary, journeyDone, topicWords, useTopicLinks } from '@/components/topic/TopicJourney';
 import { useReasons } from '@/components/vocab/ReasonCodes';
 import { EditableName } from '@/components/ui/EditableName';
@@ -20,8 +20,8 @@ import { useTerms } from '@/lib/terms';
 import { useDevMode } from '@/lib/devmode';
 import { NewProductFrom } from '@/components/topic/Library';
 
-// Old tab URLs (/qualify, /tests, /steps, …) land on the map; /simulate and /approval open that view.
-const OLD_VIEW: Record<string, string> = { simulate: 'simulate', approval: 'approval' };
+// Old tab URLs (/qualify, /tests, /steps, …) land on the map; /approval opens that view; /simulate (now part of Test) opens Test.
+const OLD_VIEW: Record<string, string> = { approval: 'approval' };
 function strategyGraph() {
   const steps: [string, string, any][] = [['in', 'input', { label: 'Request' }], ['items', 'items', { label: 'Requests', from: 'input.items' }], ['filter', 'screen', { label: 'Who qualifies' }],
     ['score', 'score', { label: 'Score', expression: '' }], ['rank', 'rank', { label: 'Rank', weights: [{ term: 'score', weight: 1 }] }], ['pick', 'pick', { label: 'Allocate', mode: 'budget', budget: 'budget', cost: '' }], ['out', 'output', { label: 'Result' }]];
@@ -33,9 +33,9 @@ export default function TopicPage() {
   const pathname = usePathname() || ''; const router = useRouter(); const sp = useSearchParams();
   const base = `/p/${projectId}/topics/${topicId}`;
   const seg = pathname.split('/')[5];
-  useEffect(() => { if (seg) router.replace(OLD_VIEW[seg] ? `${base}?view=${OLD_VIEW[seg]}` : base, { scroll: false }); }, [seg, base, router]);
-  const view = (OLD_VIEW[seg || ''] || sp?.get('view') || 'map') as 'map' | 'simulate' | 'approval';
-  const show = (v: 'map' | 'simulate' | 'approval') => router.replace(v === 'map' ? base : `${base}?view=${v}`, { scroll: false });
+  const toTest = seg === 'simulate' || seg === 'tests' || sp?.get('view') === 'simulate';
+  useEffect(() => { if (toTest) router.replace(`${base}?step=cases`, { scroll: false }); else if (seg) router.replace(OLD_VIEW[seg] ? `${base}?view=${OLD_VIEW[seg]}` : base, { scroll: false }); }, [seg, base, router, toTest]);
+  const view = (OLD_VIEW[seg || ''] || sp?.get('view') || 'map') as 'map' | 'approval';
   const qc = useQueryClient(); const perms = usePerms();
   const { data: t } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`) });
   useEffect(() => { try { localStorage.setItem(`xr-last-topic:${projectId}`, topicId); } catch {} }, [projectId, topicId]);
@@ -89,15 +89,13 @@ export default function TopicPage() {
       {step === 'data' && <DataStep projectId={projectId} topic={t} canWrite={!!perms.write} />}
       {step === 'reasons' && <ReasonsStep projectId={projectId} topic={t} canWrite={!!perms.write} settings={form(['noReason', 'outputs'])} />}
       {step === 'steps' && <StepsStep topic={t} canWrite={!!perms.write} settings={form(['product', 'date'])} onOpenRules={() => pick('rules')} />}
-      {step === 'rules' && (view === 'simulate'
-        ? <><button className="text-[14px] text-[#0f62fe] hover:underline mb-4" onClick={() => show('map')}>Back to rules</button><TopicSimulate projectId={projectId} topicId={topicId} decisions={ds} last={t.lastSimulation} /></>
-        : <TopicMap projectId={projectId} topic={t} canWrite={!!perms.write} onAdd={k => { setName(''); setCreating(k); }} onSimulate={() => router.replace(`${base}?step=rules&view=simulate`, { scroll: false })} />)}
-      {step === 'cases' && <TopicTests projectId={projectId} topicId={topicId} canWrite={!!perms.write} outputs={outputs} />}
+      {step === 'rules' && <TopicMap projectId={projectId} topic={t} canWrite={!!perms.write} onAdd={k => { setName(''); setCreating(k); }} onSimulate={() => pick('cases')} />}
+      {step === 'cases' && <TestPanel projectId={projectId} topic={t} />}
       {step === 'approval' && (cs.fail > 0
         ? <div className="bg-white border border-[#e0e0e0] px-5 py-4 text-[14px]"><span className="text-[#da1e28]">{cs.fail} of {cs.total} cases fail.</span> Fix them before asking for approval. <button type="button" className="text-[#0f62fe] hover:underline" onClick={() => pick('cases')}>Open cases</button>
             <div className="mt-3"><button type="button" className="text-[13px] text-[#525252] hover:underline" onClick={() => setForce(true)}>Ask anyway</button></div>{force && <div className="mt-4"><TopicRipple projectId={projectId} topic={t} /></div>}</div>
         : <TopicRipple projectId={projectId} topic={t} />)}
-      <NextBar step={step} onPick={pick} extra={step === 'cases' ? <button type="button" className="h-10 px-4 text-[14px] border border-[#8d8d8d] text-[#161616] hover:bg-[#e8e8e8]" onClick={() => router.replace(`${base}?step=rules&view=simulate`, { scroll: false })}>What if</button> : undefined} />
+      <NextBar step={step} onPick={pick} />
 
       {cloning && <NewProductFrom topic={t} onClose={() => setCloning(false)} onMade={id => { setCloning(false); qc.invalidateQueries({ queryKey: ['topics', projectId] }); router.push(`/p/${projectId}/topics/${id}`); }} />}
       {creating && (

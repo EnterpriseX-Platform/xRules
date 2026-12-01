@@ -270,7 +270,7 @@ function BoxPanel({ usedHere = [], topicId, projectId, box, links, label, numOf,
       </div>
       <div className="px-6 py-4 border-t border-[#e0e0e0] flex flex-wrap gap-2">
         <Link className={act} href={d.kind === 'flow' ? href(projectId, d) : `/p/${projectId}/rules/${d.id}/tests`}>Test cases</Link>
-        <button className={act} onClick={onSimulate}>Try on real data</button>
+        <button className={act} onClick={onSimulate}>Test</button>
         {d.kind === 'rule' && <Link className={act} href={`/p/${projectId}/rules/${d.id}/versions`}>History</Link>}
         {dev && <Link className={act} href={href(projectId, d)}>{d.kind === 'flow' ? 'Open as flow (developers)' : 'Open editor (developers)'}</Link>}
         {stage && (() => { const cur = stage.stages.find(s => s.items.includes(d.id)); return (<>

@@ -180,7 +180,7 @@ r.post('/tests/sheet', authMiddleware, h(async req => (await import('../platform
 r.get('/tests/target/:type/:id', authMiddleware, h(async req => (await import('../platform/testing.js')).listForTarget(req.params.type, req.params.id, req.user)));
 r.put('/tests/:id', authMiddleware, h(async req => (await import('../platform/testing.js')).updateCase(req.params.id, req.body, req.user)));
 r.post('/tests/:id/run', authMiddleware, h(async req => (await import('../platform/testing.js')).runCase(req.params.id)));
-r.post('/tests/target/:type/:id/run', authMiddleware, h(async req => (await import('../platform/testing.js')).runForTarget(req.params.type, req.params.id)));
+r.post('/tests/target/:type/:id/run', authMiddleware, h(async req => (await import('../platform/testing.js')).runForTarget(req.params.type, req.params.id, req.user?.userId)));
 r.get('/test-runs', authMiddleware, h(async req => {
   const ids = await projectScope(req.query.project_id as string, req.user);
   if (req.query.kind === 'topic') return (await import('../platform/testing.js')).topicRuns(ids);

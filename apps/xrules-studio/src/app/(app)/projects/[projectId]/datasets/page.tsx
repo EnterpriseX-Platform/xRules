@@ -5,7 +5,6 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Database, Plus, Trash2 } from 'lucide-react';
 import { PageContent, PageHeader } from '@/components/layout/AppShell';
-import { TestNav } from '@/components/layout/TestNav';
 import { EntityTable, Pill } from '@/components/EntityList';
 import { datasetsApi, api } from '@/lib/api';
 import { Select } from '@/components/ui/Select';
@@ -27,12 +26,10 @@ export default function DatasetsPage() {
   return (
     <PageContent>
       <PageHeader
-        title="Test"
-        description="Validate rules before they ship — assertion suites, sample data, version diff and replay, and latency benchmarks"
+        title="Datasets"
         stats={[{ label: 'Datasets', value: rows.length }]}
         actions={<button className="btn-primary" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />Upload data set</button>}
       />
-      <TestNav />
       <EntityTable
         rows={rows}
         isLoading={isLoading}

@@ -22,8 +22,7 @@ const nextConfig = {
         { source: '/data-sets/syncs/:id', destination: `${HUB}/data-flows/:id` },
         { source: '/data-sets', destination: `${HUB}/data-sets` },
         { source: '/data-sets/:id', destination: `${HUB}/data-sets/:id` },
-        { source: '/tests', destination: `${ALL}/tests` },
-        { source: '/test-runs', destination: `${ALL}/test-runs` },
+        { source: '/test-results', destination: `${ALL}/test-results` },
         { source: '/approvals', destination: `${ALL}/approvals` },
         { source: '/monitor', destination: `${ALL}/monitor` },
         { source: '/monitor/:sub', destination: `${ALL}/monitor/:sub` },
@@ -48,6 +47,11 @@ const nextConfig = {
   async redirects() {
     const r = (source, destination) => ({ source, destination, permanent: false });
     return [
+      // cases live in each rule's and product's Test tab; every run of them is on Test results
+      r('/:p(tests|test-runs|test-suites|simulations)', '/test-results'),
+      r('/p/:project/:p(tests|test-runs|test-suites|simulations)', '/p/:project/test-results'),
+      r('/projects/:project((?!_)[^/]+)/:p(tests|test-runs|test-suites|simulations)', '/p/:project/test-results'),
+      r('/p/:project/rules/:rule/simulate', '/p/:project/rules/:rule/tests'),
       r('/p/:id(_integration|_all)/:path*', '/projects/:id/:path*'),
       r('/projects/_integration/integrations/connections', '/connections'),
       r('/projects/_integration/integrations/api-keys', '/settings/api-keys'),

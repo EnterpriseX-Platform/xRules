@@ -129,24 +129,29 @@ let runSeq = 0;
 export function runState(targetType: string, targetId: string): RunState | { running: false; id: 0 } {
   return runs.get(`${targetType}:${targetId}`) || { running: false, id: 0 };
 }
-/** A finished run of a topic's cases is kept in the history (Test runs) with what passed per expected value. */
+/** A finished run of a topic's or a rule's cases is kept in the history (Test results) with what passed per expected value. */
 async function recordRun(targetType: string, targetId: string, userId: string | undefined, startedAt: string, results: { id: string; name: string; pass: boolean; checks?: { ok: boolean; message: string }[] }[]) {
-  if (targetType !== 'topic' || !userId || !results.length) return;
-  const t = await prisma.topic.findFirst({ where: { id: targetId }, select: { id: true, name: true, projectId: true } });
+  if (!['topic', 'rule'].includes(targetType) || !userId || !results.length) return;
+  const t = targetType === 'topic'
+    ? await prisma.topic.findFirst({ where: { id: targetId }, select: { id: true, name: true, projectId: true } })
+    : await prisma.rule.findFirst({ where: { id: targetId }, select: { id: true, name: true, projectId: true } });
   const proj = t && await prisma.project.findFirst({ where: { id: t.projectId }, select: { id: true, workspaceId: true } });
   if (!t || !proj) return;
   const fields: Record<string, [number, number]> = {};
   for (const r of results) for (const c of r.checks || []) { const f = String(c.message).split(' ')[0]; const x = (fields[f] ||= [0, 0]); x[1]++; if (c.ok) x[0]++; }
   const passed = results.filter(r => r.pass).length;
-  await prisma.auditLog.create({ data: { workspaceId: proj.workspaceId, userId, action: 'topic.cases.run', resource: 'topic', resourceId: t.id,
-    details: { projectId: proj.id, topic: t.name, startedAt, finishedAt: new Date().toISOString(), total: results.length, passed, failed: results.length - passed, fields,
+  await prisma.auditLog.create({ data: { workspaceId: proj.workspaceId, userId, action: `${targetType}.cases.run`, resource: targetType, resourceId: t.id,
+    details: { projectId: proj.id, [targetType]: t.name, startedAt, finishedAt: new Date().toISOString(), total: results.length, passed, failed: results.length - passed, fields,
       results: results.map(r => ({ id: r.id, name: r.name, pass: r.pass, checks: (r.checks || []).filter(c => !c.ok).map(c => c.message) })) } as any } }).catch(() => {});
 }
 
-/** Topic case runs kept in the history, newest first. */
-export async function topicRuns(projectIds: string[], take = 100) {
-  const rows = await prisma.auditLog.findMany({ where: { action: 'topic.cases.run', resource: 'topic' }, orderBy: { createdAt: 'desc' }, take: 500 });
-  return rows.filter(r => projectIds.includes(String((r.details as any)?.projectId))).slice(0, take).map(r => ({ id: r.id, topicId: r.resourceId, createdAt: r.createdAt, ...(r.details as any) }));
+/** Case runs kept in the history (products and rules), newest first. */
+export async function topicRuns(projectIds: string[], take = 200) {
+  const rows = await prisma.auditLog.findMany({ where: { OR: [{ action: 'topic.cases.run', resource: 'topic' }, { action: 'rule.cases.run', resource: 'rule' }] }, orderBy: { createdAt: 'desc' }, take: 1000 });
+  return rows.filter(r => projectIds.includes(String((r.details as any)?.projectId))).slice(0, take).map(r => {
+    const d: any = r.details || {};
+    return { id: r.id, targetType: r.resource, targetId: r.resourceId, ...(r.resource === 'topic' ? { topicId: r.resourceId } : {}), name: d.topic || d.rule, createdAt: r.createdAt, by: r.userId, ...d };
+  });
 }
 
 export async function startRun(targetType: string, targetId: string, userId?: string) {

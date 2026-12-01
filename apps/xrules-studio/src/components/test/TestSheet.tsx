@@ -30,7 +30,7 @@ export function useTestCases(targetType: 'rule' | 'decision_flow' | 'topic', tar
     queryFn: () => api.get<any[]>(`/platform/tests/target/${targetType}/${targetId}`), enabled: !!targetId });
 }
 
-export function TestSheet({ targetType, targetId, inputs, outputs, projectId }: { targetType: 'rule' | 'decision_flow'; targetId: string; inputs: Field[]; outputs: string[]; projectId?: string }) {
+export function TestSheet({ targetType, targetId, inputs, outputs, projectId, hideRun }: { targetType: 'rule' | 'decision_flow'; targetId: string; inputs: Field[]; outputs: string[]; projectId?: string; hideRun?: boolean }) {
   const { label } = useTerms(projectId);
   const qc = useQueryClient();
   const qk = ['test-sheet', targetType, targetId];
@@ -171,7 +171,7 @@ export function TestSheet({ targetType, targetId, inputs, outputs, projectId }: 
         <button type="button" onClick={() => setImporting(true)} className="h-9 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] flex items-center gap-1.5"><Upload className="h-4 w-4" />Import .xlsx</button>
         <button type="button" onClick={exportXlsx} className="h-9 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] flex items-center gap-1.5"><Download className="h-4 w-4" />Download .xlsx</button>
         <button type="button" onClick={save} disabled={!dirty || !!busy} className="h-9 px-4 text-[14px] border border-[#0f62fe] text-[#0f62fe] hover:bg-[#edf5ff] disabled:border-[#c6c6c6] disabled:text-[#a8a8a8] disabled:hover:bg-transparent">Save</button>
-        <button type="button" onClick={runAll} disabled={!!busy || !rows.length} className="h-9 px-4 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:bg-[#c6c6c6] flex items-center gap-1.5"><Play className="h-4 w-4" />{busy === 'run' ? 'Running' : 'Run all'}</button>
+        {!hideRun && <button type="button" onClick={runAll} disabled={!!busy || !rows.length} className="h-9 px-4 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:bg-[#c6c6c6] flex items-center gap-1.5"><Play className="h-4 w-4" />{busy === 'run' ? 'Running' : 'Run all'}</button>}
       </div>
       {err && <div className="mb-3 border-l-4 border-[#da1e28] bg-[#fff1f1] px-4 py-2.5 text-[14px]">{err}</div>}
       <div className="overflow-auto border-l border-t border-[#e0e0e0] bg-white max-h-[60vh]">

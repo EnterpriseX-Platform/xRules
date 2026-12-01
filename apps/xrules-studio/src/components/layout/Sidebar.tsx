@@ -21,7 +21,7 @@ import { useDevMode } from '@/lib/devmode';
 
 const ICONS: Record<string, any> = { LayoutDashboard, FolderKanban, FileText, Library, Table2, BookA, ListTree, ListChecks, Layers, Box, FlaskConical, Rows3, GitCompare, Zap, Workflow, Database, Timer, BadgeCheck, ScrollText, Gauge, GitBranch, Network, Activity, PieChart, HeartPulse, Bell, History, Search };
 
-interface NavItem { href: string; label: string; icon: any }
+interface NavItem { href: string; label: string; icon: any; count?: number }
 
 // Persisted collapse state — survives reloads.
 const COLLAPSE_KEY = 'xrules:sidebar:collapsed';
@@ -69,6 +69,10 @@ export function Sidebar() {
   // Which level the page belongs to: system (/admin), project (/p/<cuid>) or organization (everything else)
   const level: 'system' | 'project' | 'org' = pathname.startsWith('/admin') ? 'system' : pathname.startsWith('/p/') ? 'project' : 'org';
   const { data: me } = useQuery({ queryKey: ['me'], queryFn: () => api.get<any>('/auth/me'), staleTime: 60_000 });
+  // approvals waiting, as a plain number beside the menu item (one per change, like the Approvals page counts them)
+  const reviewScope = level === 'project' ? (currentProject?.id || project) : '_all';
+  const { data: reviews = [] } = useQuery({ queryKey: ['reviews', reviewScope], queryFn: () => api.get<any[]>(`/platform/reviews?project_id=${reviewScope}`), enabled: level !== 'system' && !!reviewScope, staleTime: 30_000, refetchInterval: 60_000, retry: false });
+  const pending = new Set((reviews as any[]).filter(r => r.status === 'PENDING').map(r => `${r.targetType}:${r.targetId}`)).size;
 
   let areas: { id: string; label: string; items: NavItem[] }[] = [];
   let title = '';
@@ -115,9 +119,10 @@ export function Sidebar() {
         { href: '/connections', label: 'Connections', icon: Database },
       ] }]),
       { id: 'testing', label: 'Testing', items: [
-        { href: '/tests',     label: 'Test Suites', icon: FlaskConical },
-        { href: '/test-runs', label: 'Test Runs',   icon: ListChecks },
-        { href: '/approvals', label: 'Approvals',   icon: BadgeCheck },
+        { href: '/test-results', label: 'Test results', icon: ListChecks },
+      ] },
+      { id: 'approvals', label: '', items: [
+        { href: '/approvals', label: 'Approvals', icon: BadgeCheck },
       ] },
       ...((!perms.integrate && !perms.admin) || !dev ? [] : [{ id: 'monitor', label: 'Monitor', items: [
         { href: '/monitor',             label: 'Overview',    icon: Gauge },
@@ -131,6 +136,7 @@ export function Sidebar() {
     ];
     if (perms.admin) foot = { href: '/settings', label: 'Organization settings', icon: Settings };
   }
+  areas.forEach(a => a.items.forEach(it => { if (/\/approvals$/.test(it.href)) it.count = pending; }));
   ALL_ITEMS = [];
   areas.forEach(a => a.items.forEach(it => ALL_ITEMS.push(it)));
   if (foot) ALL_ITEMS.push(foot);
@@ -216,6 +222,7 @@ function NavRow({ item, pathname }: { item: NavItem; pathname: string }) {
     <Link href={item.href} title={item.label} className={cn('nav-row', active && 'nav-row-active')}>
       <Icon className="h-4 w-4 shrink-0" />
       <span className="flex-1 truncate">{item.label}</span>
+      {!!item.count && <span className="text-[12px] tabular-nums" aria-label={`${item.count} waiting`}>{item.count}</span>}
     </Link>
   );
 }

@@ -7,7 +7,6 @@ import { useParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { Gauge, Play, AlertCircle } from 'lucide-react';
 import { PageContent, PageHeader } from '@/components/layout/AppShell';
-import { TestNav } from '@/components/layout/TestNav';
 import { rulesApi, executeApi } from '@/lib/api';
 import { Select } from '@/components/ui/Select';
 
@@ -65,14 +64,12 @@ export default function BenchPage() {
   return (
     <PageContent>
       <PageHeader
-        title="Test"
-        description="Validate rules before they ship — assertion suites, sample data, version diff and replay, and latency benchmarks"
+        title="Bench"
         stats={[
           { label: 'Rules',    value: rules.length },
           { label: 'Last run', value: results.length },
         ]}
       />
-      <TestNav />
 
       <div className="grid gap-3 lg:grid-cols-[360px_1fr]">
         {/* SETTINGS */}

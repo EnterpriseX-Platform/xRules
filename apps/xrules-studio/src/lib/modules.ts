@@ -1,6 +1,6 @@
 // The product's modules. One entry per module: the project menu section, the backend route prefixes it owns and
 // the image/Jenkins COMPONENT it ships in. The menu, the backend module registry and the build docs read this list.
-export type ModuleId = 'decisions' | 'data' | 'models' | 'testing' | 'integration' | 'release' | 'monitor';
+export type ModuleId = 'decisions' | 'data' | 'models' | 'testing' | 'approvals' | 'integration' | 'release' | 'monitor';
 export type Audience = 'business' | 'developer';
 
 export interface ModuleItem { path: string; label: string; icon: string; audience?: Audience; perm?: 'integrate' | 'admin' }
@@ -20,16 +20,17 @@ export const MODULES: ModuleDef[] = [
     { path: 'vocabulary/values', label: 'Lists of values', icon: 'ListTree' },
     { path: 'vocabulary/reasons', label: 'Reasons', icon: 'ListChecks' },
     { path: 'data-sets', label: 'Data sets', icon: 'Layers', audience: 'developer' },
+    { path: 'datasets', label: 'Datasets', icon: 'Database', audience: 'developer' },
   ] },
   { id: 'models', label: 'Models', audience: 'developer', component: 'ml', api: ['/models', '/platform/ml'], items: [
     { path: 'models', label: 'Models', icon: 'Box' },
   ] },
-  { id: 'testing', label: 'Cases', audience: 'business', component: 'api', api: ['/test-suites', '/platform/tests', '/platform/bulk', '/simulations'], items: [
-    { path: 'why', label: 'Why this result', icon: 'Search' },
-    { path: 'tests', label: 'Case sets', icon: 'FlaskConical' },
-    { path: 'test-runs', label: 'Case runs', icon: 'ListChecks' },
-    { path: 'bulk', label: 'Bulk runs', icon: 'Rows3', audience: 'developer' },
-    { path: 'simulations', label: 'What if', icon: 'GitCompare' },
+  // cases live in each rule's and product's Test tab; this is every run of them and each team's go-live status
+  { id: 'testing', label: 'Testing', audience: 'business', component: 'api', api: ['/test-suites', '/platform/tests', '/platform/bulk', '/simulations'], items: [
+    { path: 'test-results', label: 'Test results', icon: 'ListChecks' },
+  ] },
+  { id: 'approvals', label: '', audience: 'business', component: 'api', api: [], items: [
+    { path: 'approvals', label: 'Approvals', icon: 'BadgeCheck' },
   ] },
   { id: 'integration', label: 'Integration', audience: 'developer', component: 'api', api: ['/platform/specs', '/flows', '/connections', '/platform/triggers', '/api'], items: [
     { path: 'apis', label: 'REST APIs', icon: 'Zap' },
@@ -39,7 +40,6 @@ export const MODULES: ModuleDef[] = [
   ] },
   { id: 'release', label: 'Approval', audience: 'business', component: 'api', api: ['/platform/reviews', '/releases', '/environments', '/platform/ops', '/platform/units'], items: [
     { path: 'go-live', label: 'Ready to go live?', icon: 'ListChecks' },
-    { path: 'approvals', label: 'Approvals', icon: 'BadgeCheck' },
     { path: 'releases', label: 'Releases', icon: 'ScrollText' },
     { path: 'units', label: 'Release units', icon: 'GitBranch', perm: 'admin' },
     { path: 'live-parameters', label: 'Live settings', icon: 'Gauge' },
@@ -55,6 +55,9 @@ export const MODULES: ModuleDef[] = [
     { path: 'monitor/data-health', label: 'Data health', icon: 'HeartPulse' },
     { path: 'monitor/alerts', label: 'Alerts', icon: 'Bell' },
     { path: 'executions', label: 'Executions', icon: 'History' },
+    { path: 'why', label: 'Why this result', icon: 'Search' },
+    { path: 'bulk', label: 'Bulk runs', icon: 'Rows3', audience: 'developer' },
+    { path: 'bench', label: 'Bench', icon: 'Gauge', audience: 'developer' },
   ] },
 ];
 
@@ -64,7 +67,7 @@ export const TEAM_MENU: { path: string; label: string; icon: string; org?: boole
   { path: 'topics', label: 'Products', icon: 'FolderKanban', need: [['products', ['edit', 'approve']], ['shared_rules', ['edit', 'approve']]] },
   { path: 'vocabulary', label: 'Data', icon: 'BookA', need: [['products', ['edit', 'approve']]] },
   { path: 'models', label: 'Models & scorecards', icon: 'Box', need: [['models', ['edit', 'approve']]] },
-  { path: 'tests', label: 'Case sets', icon: 'FlaskConical', need: [['models', ['edit', 'approve']], ['products', ['edit']], ['integration', ['edit']]] },
+  { path: 'test-results', label: 'Test results', icon: 'ListChecks', need: [['models', ['edit', 'approve']], ['products', ['edit', 'approve']], ['integration', ['edit']]] },
   { path: 'apis', label: 'REST APIs', icon: 'Zap', need: [['integration', ['edit', 'approve']]] },
   { path: 'flows?kind=DECISION', label: 'Decision flows', icon: 'Workflow', need: [['integration', ['edit', 'approve']]] },
   { path: 'connections', label: 'Connections', icon: 'Database', need: [['integration', ['edit']]] },
@@ -83,6 +86,7 @@ export const BUSINESS_MENU: { path: string; label: string; icon: string; org?: b
   { path: 'topics', label: 'Products', icon: 'FolderKanban' },
   { path: 'vocabulary', label: 'Data', icon: 'BookA' },
   { path: 'approvals', label: 'Approvals', icon: 'BadgeCheck' },
+  { path: 'test-results', label: 'Test results', icon: 'ListChecks' },
   { path: 'monitor/decisions', label: 'How decisions are going', icon: 'PieChart' },
   { path: 'monitor/explore', label: 'Decision log', icon: 'Search' },
   { path: 'audit-trail', label: 'Audit trail', icon: 'History' },

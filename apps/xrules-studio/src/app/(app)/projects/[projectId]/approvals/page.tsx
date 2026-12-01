@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 // Changes waiting to go live. A reviewer opens one, sees what changes as sentences (live vs draft)
 // and the test result, then approves (which puts it live) or sends it back with a reason.
 import { useEffect, useState } from 'react';
@@ -127,6 +128,8 @@ function Review({ r, onClose }: { r: any; onClose: () => void }) {
             {!cases.length && evCases?.some((c: any) => c.total != null) ? (() => { const t = evCases.reduce((n: number, c: any) => n + (c.total || 0), 0); const ok = evCases.reduce((n: number, c: any) => n + (c.passed ?? c.passedAfter ?? 0), 0); return <div className={ok === t ? 'text-[#198038]' : 'text-[#da1e28]'}>{ok} of {t} product cases pass</div>; })()
             : <div className={!fresh || !cases.length ? 'text-[#525252]' : passed === cases.length ? 'text-[#198038]' : 'text-[#da1e28]'}>{!fresh ? 'Running test cases on this change' : !cases.length ? 'No test cases' : `${passed} of ${cases.length} test cases pass`}</div>}
             {fresh && passed < cases.length && <div className="mt-1 text-[13px] text-[#da1e28]">{(cases as any[]).filter(c => c.lastStatus !== 'PASS').map(c => c.name).join(', ')}</div>}</div>}
+          {r.targetType === 'rule' && <div><div className="text-[12px] font-semibold tracking-[.4px] text-[#525252] mb-2">EVIDENCE</div>
+            <Link href={`/p/${r.projectId}/rules/${r.targetId}/tests?compare=live`} className="text-[#0f62fe] hover:underline">Draft against Live, case by case</Link></div>}
           {pending && (own && !selfOk ? <div className="text-[#525252]">You requested this change, so someone else approves it.</div>
             : !perms.approve && !selfOk ? <div className="text-[#525252]">Only approvers can decide.</div>
             : <div><label htmlFor="rv-note" className="block text-[12px] font-semibold tracking-[.4px] text-[#525252] mb-2">REASON, SENT WITH YOUR DECISION</label>

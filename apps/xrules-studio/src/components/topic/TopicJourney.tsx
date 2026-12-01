@@ -17,7 +17,7 @@ export const JOURNEY = [
   { id: 'reasons', label: 'Outcomes & reasons' },
   { id: 'steps', label: 'Steps' },
   { id: 'rules', label: 'Rules' },
-  { id: 'cases', label: 'Cases' },
+  { id: 'cases', label: 'Test' },
   { id: 'approval', label: 'Approval' },
 ] as const;
 export type JourneyStep = typeof JOURNEY[number]['id'];
