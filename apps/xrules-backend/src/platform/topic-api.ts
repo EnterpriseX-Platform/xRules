@@ -87,8 +87,8 @@ export async function exposeTopic(topicId: string, body: { basePath?: string; na
   const steps = Array.isArray(t.stages) ? (t.stages as any[]).length : undefined;
   const graph = { nodes: [
     { id: 'in', type: 'apiInput', position: { x: 40, y: 80 }, data: { label: `POST ${OP_PATH}`, api: body.name || `${t.name} decision API` } },
-    { id: 'topic', type: 'topicCall', position: { x: 240, y: 80 }, data: { label: t.product || t.name, topicId: t.id, outputAs: 'decision', ...(steps != null ? { steps } : {}) } },
-    { id: 'out', type: 'apiResponse', position: { x: 440, y: 80 }, data: { label: 'Decision', status: 200, from: 'decision' } }],
+    { id: 'topic', type: 'topicCall', position: { x: 300, y: 80 }, data: { label: t.product || t.name, topicId: t.id, outputAs: 'decision', ...(steps != null ? { steps } : {}) } },
+    { id: 'out', type: 'apiResponse', position: { x: 560, y: 80 }, data: { label: 'Decision', status: 200, from: 'decision' } }],
     edges: [{ id: 'e1', source: 'in', target: 'topic', sourceHandle: 'r', targetHandle: 'l' }, { id: 'e2', source: 'topic', target: 'out', sourceHandle: 'r', targetHandle: 'l' }] };
 
   const existing = await findExisting(t.projectId, topicId);

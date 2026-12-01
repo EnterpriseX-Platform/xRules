@@ -47,7 +47,7 @@ export function PipelineEditor(props: { projectId: string; flowId: string; backH
 /** Tidy up with dagre, left to right, the way Robot Factory lays out a flow. */
 function tidy(nodes: Node[], edges: Edge[]): Node[] {
   const g = new dagre.graphlib.Graph();
-  g.setGraph({ rankdir: 'LR', nodesep: 80, ranksep: 104, marginx: 40, marginy: 40 });
+  g.setGraph({ rankdir: 'LR', nodesep: 64, ranksep: 184, marginx: 40, marginy: 40 });
   g.setDefaultEdgeLabel(() => ({}));
   nodes.forEach(n => g.setNode(n.id, { width: 76, height: 76 }));
   edges.forEach(e => { if (g.hasNode(e.source) && g.hasNode(e.target)) g.setEdge(e.source, e.target); });
@@ -132,14 +132,14 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
     if (from && isEnd(from) && !selectedId) from = nodes.find(n => edges.some(e => e.source === n.id && e.target === from!.id)) ?? from;
     const nextEdge = from ? edges.find(e => e.source === from!.id) : undefined;
     const next = nextEdge ? nodes.find(n => n.id === nextEdge.target) : undefined;
-    const pos = from ? { x: from.position.x + 180, y: from.position.y } : { x: 40, y: 60 };
+    const pos = from ? { x: from.position.x + 260, y: from.position.y } : { x: 40, y: 60 };
     const n: Node = { id, type: k, position: pos, data: { label: m.title } };
     let es = edges;
     let ns = [...nodes];
     if (from && next) {
       // insert between: from → new → next, and move everything right of the new step along
       es = [...edges.filter(e => e !== nextEdge), { ...EDGE, id: `${from.id}-${id}`, source: from.id, target: id } as Edge, { ...EDGE, id: `${id}-${next.id}`, source: id, target: next.id } as Edge];
-      ns = ns.map(x => (x.position.x >= pos.x - 1 ? { ...x, position: { ...x.position, x: x.position.x + 180 } } : x));
+      ns = ns.map(x => (x.position.x >= pos.x - 1 ? { ...x, position: { ...x.position, x: x.position.x + 260 } } : x));
     } else if (from) {
       es = [...edges, { ...EDGE, id: `${from.id}-${id}`, source: from.id, target: id } as Edge];
     }
