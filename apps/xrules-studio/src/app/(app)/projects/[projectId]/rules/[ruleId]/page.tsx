@@ -1,6 +1,7 @@
 'use client';
+import { usePerms } from '@/lib/perms';
 import { rememberTopic } from '@/lib/carry';
-import { toastRemoved } from '@/lib/listRemove';
+import { toastRemoved, toastChanged } from '@/lib/listRemove';
 import { OverflowMenu } from '@/components/ui/frame';
 import { LifecycleBar, stageOf } from '@/components/ui/Lifecycle';
 import { UrlCopy } from '@/components/pipeline/ApiAddress';
@@ -513,6 +514,7 @@ function DiscardDraft({ rule }: { rule: any }) {
 
 const KIND: Record<string, string> = { DECISION_TABLE: 'Who qualifies', DECISION_TREE: 'Who qualifies', FORMULA: 'Calculation', SCORECARD: 'Scorecard', SCRIPT: 'Script', LOOKUP: 'Lookup', MODEL_CALL: 'Model', AI_AGENT: 'AI agent' };
 function RuleHead({ rule, projectId, onTests, publish, publishing }: { rule: any; projectId: string; onTests: () => void; publish: () => void; publishing: boolean }) {
+  const perms = usePerms();
   const qc = useQueryClient();
   const { data: topic } = useQuery({ queryKey: ['topic', rule.topicId], queryFn: () => api.get<any>(`/platform/topics/${rule.topicId}`), enabled: !!rule.topicId });
   const st = String(rule.status).toLowerCase();
@@ -543,6 +545,13 @@ function RuleHead({ rule, projectId, onTests, publish, publishing }: { rule: any
           <OverflowMenu items={[
             { label: 'Compare versions', onClick: () => window.dispatchEvent(new CustomEvent('xrules:open-compare', { detail: { ruleId: rule.id } })) },
             { label: rule.locked ? 'Unlock' : 'Lock', onClick: async () => { await api.patch(rule.locked ? `/rules/${rule.id}/unlock` : `/rules/${rule.id}/lock`); qc.invalidateQueries({ queryKey: ['rule', rule.id] }); } },
+            { label: 'Delete rule', danger: true, hidden: !perms.admin, onClick: async () => {
+              const r: any = await api.del<any>(`/rules/${rule.id}`); qc.invalidateQueries({ queryKey: ['rules'] });
+              const ref = r?.deletedItem;
+              const here = window.location.href;
+              toastChanged(`Deleted rule ${rule.name}`, undefined, ref ? async () => { await api.post('/tenant/deleted/restore', { ref }); window.location.href = here; } : undefined);
+              window.history.length > 1 ? window.history.back() : (window.location.href = '/');
+            } },
           ]} />
           <div className="min-w-[180px] flex justify-end">
           {rule.topicId && st !== 'published' && rule.reviewState !== 'PENDING'

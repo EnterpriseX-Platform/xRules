@@ -23,7 +23,7 @@ r.get('/specs', authMiddleware, h(req => listAcross(String(req.query.project_id)
 r.post('/specs', authMiddleware, h(req => specs.create(req.body, req.user), 201));
 r.get('/specs/:id', authMiddleware, h(req => specs.get(req.params.id, req.user)));
 r.put('/specs/:id', authMiddleware, h(async req => { const s = await specs.update(req.params.id, req.body, req.user); invalidateRoutes(); return s; }));
-r.delete('/specs/:id', authMiddleware, h(async req => { await specs.remove(req.params.id, req.user); invalidateRoutes(); return null; }));
+r.delete('/specs/:id', authMiddleware, h(async req => { const out = await specs.remove(req.params.id, req.user); invalidateRoutes(); return out; }));
 r.post('/specs/:id/publish', authMiddleware, h(async req => { const s = await specs.publish(req.params.id, req.user, req.body?.message); invalidateRoutes(); return s; }));
 r.get('/specs/:id/openapi.json', authMiddleware, async (req, res, next) => { try { res.json(await specs.openapi(req.params.id, publicOrigin(req))); } catch (e) { next(e); } });
 r.post('/specs/:id/operations', authMiddleware, h(req => specs.addOperation(req.params.id, req.body, req.user), 201));
@@ -129,6 +129,7 @@ r.post('/topics/:id/baseline', authMiddleware, h(async req => (await import('../
 r.post('/topics/:id/impact', authMiddleware, h(async req => (await import('../platform/topics.js')).impact(req.params.id, req.body || {}, req.user)));
 r.get('/reviews', authMiddleware, h(req => gov.list(String(req.query.project_id), req.user, req.query.status as string | undefined)));
 r.post('/reviews', authMiddleware, h(req => gov.submit(req.body, req.user), 201));
+r.post('/reviews/:id/withdraw', authMiddleware, h(req => gov.withdraw(req.params.id, req.body?.note, req.user)));
 r.post('/reviews/:id/signoff', authMiddleware, h(req => gov.signOff(req.params.id, req.body?.note, req.user)));
 r.post('/reviews/:id/approve', authMiddleware, h(req => gov.decide(req.params.id, 'APPROVED', req.body?.note, req.user)));
 r.post('/reviews/:id/reject', authMiddleware, h(req => gov.decide(req.params.id, 'REJECTED', req.body?.note, req.user)));

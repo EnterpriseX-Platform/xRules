@@ -1,0 +1,69 @@
+// Deleted items: every delete is a stamped soft delete that an admin (or Undo) can restore.
+// Rules, flows and APIs are snapshotted with their dependent rows, then removed; projects and topics keep their row
+// with deletedAt. One list, one Restore.
+import { prisma } from '../config/database.js';
+import { NotFoundError, ValidationError } from '../utils/errors.js';
+import type { AuthUser } from '../middleware/auth.js';
+
+const who = (u?: AuthUser) => (u as any)?.email || u?.userId || null;
+
+export async function snapshotRule(id: string) {
+  const rule = await prisma.rule.findUnique({ where: { id }, include: { versions: true, testCases: true, dependsOn: true, dependedBy: true } });
+  if (!rule) throw new NotFoundError('Rule');
+  return rule;
+}
+
+export async function record(workspaceId: string, kind: string, item: { id: string; name: string; projectId?: string | null }, snapshot: any, user?: AuthUser) {
+  return prisma.deletedItem.create({ data: { workspaceId, kind, itemId: item.id, name: item.name, projectId: item.projectId ?? null, snapshot: JSON.parse(JSON.stringify(snapshot)), deletedBy: who(user) } });
+}
+
+/** Everything deleted in the tenant that can come back, newest first. */
+export async function list(workspaceId: string) {
+  const [items, projects] = await Promise.all([
+    prisma.deletedItem.findMany({ where: { workspaceId, restoredAt: null }, orderBy: { deletedAt: 'desc' }, take: 500 }),
+    prisma.project.findMany({ where: { workspaceId, deletedAt: { not: null } }, select: { id: true, name: true, deletedAt: true, deletedBy: true } }),
+  ]);
+  const pn = new Map((await prisma.project.findMany({ where: { workspaceId }, select: { id: true, name: true } })).map(p => [p.id, p.name]));
+  return [
+    ...items.map(i => ({ ref: `item:${i.id}`, kind: i.kind, name: i.name, project: i.projectId ? pn.get(i.projectId) || '' : '', deletedAt: i.deletedAt, deletedBy: i.deletedBy })),
+    ...projects.map(p => ({ ref: `project:${p.id}`, kind: 'project', name: p.name, project: '', deletedAt: p.deletedAt, deletedBy: p.deletedBy })),
+  ].sort((a, b) => +new Date(b.deletedAt!) - +new Date(a.deletedAt!));
+}
+
+export async function restore(workspaceId: string, ref: string, user?: AuthUser) {
+  const [type, id] = ref.split(':');
+  if (type === 'project') { await prisma.project.updateMany({ where: { id, workspaceId }, data: { deletedAt: null, deletedBy: null } }); return { restored: ref }; }
+  if (type !== 'item') throw new ValidationError('Unknown item');
+  const d = await prisma.deletedItem.findFirst({ where: { id, workspaceId, restoredAt: null } });
+  if (!d) throw new NotFoundError('Deleted item');
+  const s: any = d.snapshot;
+  if (d.kind === 'topic') {
+    await prisma.topic.update({ where: { id: d.itemId }, data: { deletedAt: null } });
+    if (s.ruleIds?.length) await prisma.rule.updateMany({ where: { id: { in: s.ruleIds }, topicId: null }, data: { topicId: d.itemId } });
+    if (s.flowIds?.length) await prisma.flow.updateMany({ where: { id: { in: s.flowIds }, topicId: null }, data: { topicId: d.itemId } });
+  } else if (d.kind === 'rule') {
+    const { versions = [], testCases = [], dependsOn = [], dependedBy = [], project: _p, folder: _f, ...rule } = s;
+    if (rule.folderId && !(await prisma.folder.findUnique({ where: { id: rule.folderId } }))) rule.folderId = null;
+    if (await prisma.rule.findFirst({ where: { projectId: rule.projectId, slug: rule.slug } })) rule.slug = `${rule.slug}-restored-${Date.now().toString(36)}`;
+    if (rule.alias && await prisma.rule.findFirst({ where: { projectId: rule.projectId, alias: rule.alias } })) rule.alias = null;
+    await prisma.$transaction(async tx => {
+      await tx.rule.create({ data: rule });
+      if (versions.length) await tx.ruleVersion.createMany({ data: versions, skipDuplicates: true });
+      if (testCases.length) await tx.testCase.createMany({ data: testCases, skipDuplicates: true });
+      const deps = [...dependsOn, ...dependedBy];
+      for (const dep of deps) { const both = await tx.rule.count({ where: { id: { in: [dep.fromId, dep.toId] } } }); if (both === 2) await tx.ruleDependency.createMany({ data: [dep], skipDuplicates: true }); }
+    });
+  } else if (d.kind === 'flow') {
+    await prisma.flow.create({ data: s });
+  } else if (d.kind === 'api_spec') {
+    const { operations = [], flows = [], ...spec } = s;
+    await prisma.$transaction(async tx => {
+      for (const f of flows) await tx.flow.create({ data: f });
+      await tx.apiSpec.create({ data: spec });
+      for (const o of operations) await (tx as any).apiOperation.create({ data: o });
+    });
+  } else throw new ValidationError(`Cannot restore ${d.kind}`);
+  await prisma.deletedItem.update({ where: { id }, data: { restoredAt: new Date() } });
+  await prisma.auditLog.create({ data: { workspaceId, userId: user?.userId || null, action: `${d.kind}.restore`, resource: d.kind === 'api_spec' ? 'api_spec' : d.kind, resourceId: d.itemId, details: { name: d.name, projectId: d.projectId } } as any }).catch(() => {});
+  return { restored: ref, itemId: d.itemId };
+}

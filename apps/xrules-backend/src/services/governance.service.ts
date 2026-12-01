@@ -60,6 +60,22 @@ export async function submit(data: { targetType: string; targetId: string; note?
   return r;
 }
 
+/** The submitter (or a tenant admin) pulls back a pending change. Audited; the item goes back to its draft state. */
+export async function withdraw(id: string, note: string | undefined, user: AuthUser) {
+  const r = await prisma.reviewRequest.findUnique({ where: { id } });
+  if (!r) throw new NotFoundError('Review');
+  await assertProjectAccess(r.projectId, user, 'read');
+  if (r.status !== 'PENDING') throw new ValidationError(`review is ${r.status.toLowerCase()}`);
+  const p = await prisma.project.findUnique({ where: { id: r.projectId }, select: { workspaceId: true } });
+  const m = await prisma.workspaceMember.findFirst({ where: { workspaceId: p!.workspaceId, userId: user.userId }, select: { role: true } });
+  const own = r.submittedBy === (user.email || user.userId);
+  if (!own && !['OWNER', 'ADMIN'].includes(String(m?.role))) throw new ForbiddenError('Only the person who submitted it, or an admin, can withdraw it');
+  const out = await prisma.reviewRequest.update({ where: { id }, data: { status: 'WITHDRAWN', reviewedBy: user.email || user.userId, decisionNote: note ?? 'Withdrawn', decidedAt: new Date() } });
+  await setState(r.targetType, r.targetId, 'NONE');
+  await audit(r.projectId, user, 'review.withdraw', r.targetType, r.targetId, { reviewId: id, note: note ?? null, own });
+  return out;
+}
+
 /** Validation's sign-off on the evidence of a pending change. Not an approval: the approver still decides. */
 export async function signOff(id: string, note: string | undefined, user: AuthUser) {
   const r = await prisma.reviewRequest.findUnique({ where: { id } });

@@ -1511,3 +1511,21 @@ model SimFile {
   @@index([projectId, createdAt])
   @@map("sim_files")
 }
+
+/// Stamped soft delete for items whose rows are removed (rules, flows, APIs): a full snapshot to restore from.
+/// Projects and topics keep their rows (deletedAt) and are listed beside these in Organization settings › Deleted items.
+model DeletedItem {
+  id          String   @id @default(cuid())
+  workspaceId String
+  projectId   String?
+  kind        String   // rule | flow | api_spec
+  itemId      String
+  name        String
+  snapshot    Json
+  deletedBy   String?
+  deletedAt   DateTime @default(now())
+  restoredAt  DateTime?
+
+  @@index([workspaceId, restoredAt])
+  @@map("deleted_items")
+}

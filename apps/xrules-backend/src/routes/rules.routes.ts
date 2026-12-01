@@ -48,8 +48,8 @@ router.put('/:id', authMiddleware, async (req: Request, res: Response, next: Nex
 
 router.delete('/:id', authMiddleware, async (req: Request, res: Response, next: NextFunction) => {
   try {
-    await rulesService.deleteRule(req.params.id, req.user!);
-    res.json({ success: true });
+    const out = await rulesService.deleteRule(req.params.id, req.user!);
+    res.json({ success: true, data: out });
   } catch (err) { next(err); }
 });
 

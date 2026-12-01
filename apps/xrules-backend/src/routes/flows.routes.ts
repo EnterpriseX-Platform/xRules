@@ -33,7 +33,7 @@ r.put('/:id', authMiddleware, async (req, res, next) => {
 });
 
 r.delete('/:id', authMiddleware, async (req, res, next) => {
-  try { await svc.deleteFlow(req.params.id, req.user!); res.json({ success: true }); } catch (e) { next(e); }
+  try { const out = await svc.deleteFlow(req.params.id, req.user!); res.json({ success: true, data: out }); } catch (e) { next(e); }
 });
 
 r.post('/:id/restore', authMiddleware, async (req, res, next) => {

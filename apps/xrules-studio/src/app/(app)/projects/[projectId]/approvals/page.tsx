@@ -103,6 +103,8 @@ function Review({ r, onClose, onDone }: { r: any; onClose: () => void; onDone?: 
   const selfOk = !!testing?.testingMode && !!perms.admin;
   const canDecide = pending && (perms.approve || selfOk) && (!own || selfOk);
   // Validation signs off on the evidence; the approver approves after (separate steps, separate people)
+  const withdraw = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/platform/reviews/${r.id}/withdraw`, { note }),
+    onSuccess: () => { toastRemoved(`Withdrew ${r.title} · it is a draft again`); qc.invalidateQueries({ queryKey: ['reviews'] }); onClose(); } });
   const canSignOff = pending && !r.signedOffAt && !own && Object.values(perms.rights || {}).some((l: any) => (l || []).includes('validate'));
   const signOff = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/platform/reviews/${r.id}/signoff`, { note }),
     onSuccess: () => { toastRemoved(`Signed off ${r.title} · now waiting on the approver`); qc.invalidateQueries({ queryKey: ['reviews'] }); (onDone || onClose)(); } });
@@ -123,6 +125,7 @@ function Review({ r, onClose, onDone }: { r: any; onClose: () => void; onDone?: 
           <h1 className="text-[28px] leading-9 text-[#161616]">{r.title}</h1>
           <div className="text-[14px] text-[#525252] mt-1">Requested by {r.submittedBy} · {fmtTime(r.createdAt)}{pending ? ' · goes live on approval' : ''}{snap.liveVersion ? ` · live now v${snap.liveVersion}` : ''}</div>
         </div>
+        {pending && (own || perms.admin) && <button type="button" className={`${btn} text-[#0f62fe] hover:bg-[#e8e8e8]`} disabled={withdraw.isPending} onClick={() => withdraw.mutate()}>Withdraw</button>}
         {canSignOff && !canDecide && <div className="flex gap-2">
           <button type="button" className={`${btn} bg-[#0f62fe] text-white hover:bg-[#0353e9]`} disabled={signOff.isPending} onClick={() => signOff.mutate()}>Sign off</button>
         </div>}
@@ -132,7 +135,7 @@ function Review({ r, onClose, onDone }: { r: any; onClose: () => void; onDone?: 
         </div>}
       </div>
       {pending && <div className="mt-2 text-[14px]">{r.signedOffAt ? <span className="st st-pass"><span aria-hidden className="st-mark" />Signed off by {r.signedOffBy}{r.signOffNote ? ` · ${r.signOffNote}` : ''}</span> : <span className="st st-attn"><span aria-hidden className="st-mark" />Not signed off by Validation yet</span>}</div>}
-      {(err || signOff.error) && <div className="mt-4"><Notice kind="error">{err || String((signOff.error as any).message)}</Notice></div>}
+      {(err || signOff.error || withdraw.error) && <div className="mt-4"><Notice kind="error">{err || String(((signOff.error || withdraw.error) as any).message)}</Notice></div>}
 
       <div className="grid gap-8 mt-6 lg:grid-cols-[minmax(0,1fr)_300px]">
         <div className="min-w-0 space-y-6">

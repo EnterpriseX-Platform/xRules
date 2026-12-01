@@ -40,6 +40,19 @@ r.put('/', h(async (req, res) => {
   res.json({ success: true, data: { id: w.id, slug: w.slug, name: w.name, description: w.description, requireApproval: (w.settings as any)?.requireApproval !== false } });
 }));
 
+// ---- Deleted items (Organization settings › Deleted items): every soft-deleted project, product, rule, flow and API, with Restore.
+// Admins restore anything; the person who deleted an item may restore it (Undo).
+r.get('/deleted', h(async (req, res) => { needAdmin(req); res.json({ success: true, data: await (await import('../services/trash.service.js')).list(req.tenant!.id) }); }));
+r.post('/deleted/restore', h(async (req, res) => {
+  const ref = String(req.body?.ref || '');
+  if (!isAdmin(req)) {
+    const [type, id] = ref.split(':');
+    const d = type === 'item' ? await prisma.deletedItem.findFirst({ where: { id, workspaceId: req.tenant!.id } }) : null;
+    if (!d || d.deletedBy !== ((req.user as any)?.email || req.user!.userId)) throw new ForbiddenError('Only an admin, or the person who deleted it, can restore it');
+  }
+  res.json({ success: true, data: await (await import('../services/trash.service.js')).restore(req.tenant!.id, ref, req.user!) });
+}));
+
 // ---- Apps (Organization settings › Apps): which apps the launcher offers and the rights each needs (overrides the default mapping)
 r.put('/apps', h(async (req, res) => {
   needAdmin(req);

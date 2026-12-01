@@ -127,6 +127,10 @@ function settingsOf(v: any, prev: any) {
 export async function remove(id: string, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
   await assertProjectAccess(t.projectId, user, 'write');
+  const ruleIds = (await prisma.rule.findMany({ where: { topicId: id }, select: { id: true } })).map(r => r.id);
+  const flowIds = (await prisma.flow.findMany({ where: { topicId: id }, select: { id: true } })).map(f => f.id);
+  const ws = (await prisma.project.findUnique({ where: { id: t.projectId }, select: { workspaceId: true } }))!.workspaceId;
+  await (await import('../services/trash.service.js')).record(ws, 'topic', { id, name: t.name, projectId: t.projectId }, { ruleIds, flowIds }, user);
   await prisma.topic.update({ where: { id }, data: { deletedAt: new Date() } });
   await prisma.rule.updateMany({ where: { topicId: id }, data: { topicId: null } });
   await prisma.flow.updateMany({ where: { topicId: id }, data: { topicId: null } });

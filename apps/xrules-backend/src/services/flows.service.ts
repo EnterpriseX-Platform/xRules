@@ -101,7 +101,10 @@ export async function deleteFlow(id: string, user: AuthUser) {
   const flow = await prisma.flow.findUnique({ where: { id } });
   if (!flow) throw new NotFoundError('Flow');
   await assertProjectAccess(flow.projectId, user, 'write');
+  const ws = (await prisma.project.findUnique({ where: { id: flow.projectId }, select: { workspaceId: true } }))!.workspaceId;
+  const del = await (await import('./trash.service.js')).record(ws, 'flow', { id, name: flow.name, projectId: flow.projectId }, flow, user);
   await prisma.flow.delete({ where: { id } });
+  return { deletedItem: `item:${del.id}` };
 }
 
 /** Archive: stamped, not erased — the flow leaves its topic and lists, history stays. */

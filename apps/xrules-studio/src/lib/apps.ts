@@ -78,8 +78,8 @@ export const DEFAULT_APPS: AppDef[] = [
       { label: 'Teams', path: 'settings/teams' },
       { label: 'Rights', path: 'settings/access-model' },
       { label: 'Sign-in', path: 'settings/identity' },
-      { label: 'AI models', path: 'settings/ai-models' },
       { label: 'Apps', path: 'settings/apps' },
+      { label: 'Deleted items', path: 'settings/deleted' },
     ] },
 ];
 

@@ -85,8 +85,13 @@ export async function remove(id: string, user: AuthUser) {
   const s = await prisma.apiSpec.findUnique({ where: { id }, include: { operations: true } });
   if (!s) throw new NotFoundError('API Spec');
   await assertProjectAccess(s.projectId, user, 'write');
+  const flows = await prisma.flow.findMany({ where: { id: { in: s.operations.map(o => o.flowId) } } });
+  const { operations, ...spec } = s as any;
+  const ws = (await prisma.project.findUnique({ where: { id: s.projectId }, select: { workspaceId: true } }))!.workspaceId;
+  const del = await (await import('./trash.service.js')).record(ws, 'api_spec', { id, name: s.name, projectId: s.projectId }, { ...spec, operations, flows }, user);
   await prisma.$transaction([prisma.apiSpec.delete({ where: { id } }), prisma.flow.deleteMany({ where: { id: { in: s.operations.map(o => o.flowId) } } })]);
   invalidateArtifacts();
+  return { deletedItem: `item:${del.id}` };
 }
 
 // URLs are always lowercase: base path a-z 0-9 and single dashes; operation path the same per segment, {param} allowed
