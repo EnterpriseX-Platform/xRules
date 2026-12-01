@@ -6,31 +6,37 @@ import type { AuthUser } from '../middleware/auth.js';
 // Run a rule at a specific historical version (no execution log written — simulation is dry-run)
 // version 'draft' (or a version with no snapshot) runs the rule as it is being edited now
 type Ver = number | 'draft';
-async function executeAtVersion(ruleId: string, version: Ver, input: any, user: AuthUser): Promise<{ output: any }> {
+async function executeAtVersion(ruleId: string, version: Ver, input: any, user: AuthUser, scope: 'rule' | 'topic' = 'rule'): Promise<{ output: any }> {
   const rule = await prisma.rule.findUnique({ where: { id: ruleId }, include: { project: { include: { workspace: true } } } });
   if (!rule) throw new NotFoundError('Rule');
   const rv = version === 'draft' ? null : await prisma.ruleVersion.findUnique({ where: { ruleId_version: { ruleId, version: Number(version) } } });
   if (version !== 'draft' && !rv) throw new NotFoundError(`Version ${version}`);
   // the same execution path as the Test tab, with that version's content; inline, so no execution row is written
   const row: any = rv ? { ...rule, definition: rv.definition, ruleVariables: rv.ruleVariables ?? rule.ruleVariables, version: rv.version } : rule;
+  // a topic case is the topic's input: run the whole topic with this rule at that version, so the rule gets what earlier steps work out
+  if (scope === 'topic' && rule.topicId) {
+    const { runTopic } = await import('../platform/topic-run.js');
+    const res: any = await runTopic(rule.topicId, input ?? {}, { overrides: { [rule.id]: row.definition } });
+    return { output: res?.output };
+  }
   const { executeRule } = await import('./execute.service.js');
   const res: any = await executeRule(rule.id, input ?? {}, { __rule: row, __definition: row.definition }, user);
   return { output: res?.output };
 }
 
 // saved test cases (or a custom input) to run instead of a single raw input / recent executions
-interface SimCase { name: string; input: any }
+interface SimCase { name: string; input: any; scope?: 'rule' | 'topic' }
 interface DiffConfig { ruleId: string; versionA: Ver; versionB: Ver; input?: any; cases?: SimCase[] }
 interface ReplayConfig { ruleId: string; versionA: Ver; versionB: Ver; sampleSize?: number; cases?: SimCase[] }
-interface SweepConfig { ruleId: string; version: Ver; baseInput: any; axis: string; values: any[] }
+interface SweepConfig { ruleId: string; version: Ver; baseInput: any; axis: string; values: any[]; scope?: 'rule' | 'topic' }
 
 // run every case on A and B; one row per case, changed when the outputs differ
 async function compareCases(ruleId: string, a: Ver, b: Ver, cases: SimCase[], user: AuthUser) {
   const rows: any[] = [];
   for (const c of cases.slice(0, 500)) {
     const [ra, rb] = await Promise.all([
-      executeAtVersion(ruleId, a, c.input ?? {}, user).catch(e => ({ error: String(e?.response?.data?.error?.message || e?.message || e) })),
-      executeAtVersion(ruleId, b, c.input ?? {}, user).catch(e => ({ error: String(e?.response?.data?.error?.message || e?.message || e) })),
+      executeAtVersion(ruleId, a, c.input ?? {}, user, c.scope).catch(e => ({ error: String(e?.response?.data?.error?.message || e?.message || e) })),
+      executeAtVersion(ruleId, b, c.input ?? {}, user, c.scope).catch(e => ({ error: String(e?.response?.data?.error?.message || e?.message || e) })),
     ]);
     const oa = (ra as any).output, ob = (rb as any).output;
     const keys = Array.from(new Set([...Object.keys(oa && typeof oa === 'object' ? oa : {}), ...Object.keys(ob && typeof ob === 'object' ? ob : {})]));
@@ -40,7 +46,7 @@ async function compareCases(ruleId: string, a: Ver, b: Ver, cases: SimCase[], us
   }
   return { total: rows.length, changed: rows.filter(r => r.changed).length, versionA: a, versionB: b, cases: rows };
 }
-const validCases = (c: any): SimCase[] | null => Array.isArray(c) && c.length ? c.map((x: any, i: number) => ({ name: String(x?.name || `Case ${i + 1}`), input: x?.input ?? {} })) : null;
+const validCases = (c: any): SimCase[] | null => Array.isArray(c) && c.length ? c.map((x: any, i: number) => ({ name: String(x?.name || `Case ${i + 1}`), input: x?.input ?? {}, scope: x?.scope === 'topic' ? 'topic' as const : 'rule' as const })) : null;
 
 const fmt = (s: any) => ({
   id: s.id, name: s.name, kind: s.kind.toLowerCase(),
@@ -155,9 +161,13 @@ export async function runSweep(projectId: string, name: string, config: SweepCon
 
   const points: any[] = [];
   for (const value of config.values) {
-    const input = { ...config.baseInput, [config.axis]: value };
+    // a dotted axis (InternalRecord.EntityGBI) sets the nested field
+    const input = JSON.parse(JSON.stringify(config.baseInput ?? {}));
+    const path = String(config.axis).split('.'); let o = input;
+    for (const k of path.slice(0, -1)) o = (o[k] = o[k] && typeof o[k] === 'object' ? o[k] : {});
+    o[path[path.length - 1]] = value;
     try {
-      const out = await executeAtVersion(config.ruleId, config.version, input, user);
+      const out = await executeAtVersion(config.ruleId, config.version, input, user, config.scope === 'topic' ? 'topic' : 'rule');
       points.push({ value, output: (out as any)?.output });
     } catch (e: any) {
       points.push({ value, error: e.message });

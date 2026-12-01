@@ -473,7 +473,8 @@ function SimulateTab({ rule, projectId }: { rule: any; projectId: string }) {
   const [input, setInput] = useState('{}');
   const fields = useMemo(() => {
     const names = inputFieldsOf(rule).map(f => f.name);
-    cases.forEach(c => Object.keys(c.input).forEach(k => { if (!names.includes(k)) names.push(k); }));
+    const leaves = (o: any, p = ''): string[] => o && typeof o === 'object' && !Array.isArray(o) ? Object.entries(o).flatMap(([k, v]) => leaves(v, p ? `${p}.${k}` : k)) : [p];
+    cases.forEach(c => leaves(c.input).forEach(k => { if (k && !names.includes(k)) names.push(k); }));
     return names;
   }, [rule, cases]);
   const [axis, setAxis] = useState('');
@@ -482,11 +483,12 @@ function SimulateTab({ rule, projectId }: { rule: any; projectId: string }) {
   const [err, setErr] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
 
-  const chosen = (s: string): { name: string; input: any }[] => {
-    if (s === 'all') return cases.map(c => ({ name: c.name, input: c.input }));
-    if (s === 'custom') return [{ name: 'Custom input', input: JSON.parse(input || '{}') }];
+  // a topic case runs the whole topic with this rule at each version; a rule case (and custom input) runs the rule alone
+  const chosen = (s: string): { name: string; input: any; scope: string }[] => {
+    if (s === 'all') return cases.map(c => ({ name: c.name, input: c.input, scope: c.from }));
+    if (s === 'custom') return [{ name: 'Custom input', input: JSON.parse(input || '{}'), scope: 'rule' }];
     const c = cases.find(x => x.key === s);
-    return c ? [{ name: c.name, input: c.input }] : [];
+    return c ? [{ name: c.name, input: c.input, scope: c.from }] : [];
   };
   const caseOptions = (withAll: boolean) => [
     ...(withAll && cases.length ? [{ value: 'all', label: `All saved cases`, hint: `${cases.length}` }] : []),
@@ -504,7 +506,7 @@ function SimulateTab({ rule, projectId }: { rule: any; projectId: string }) {
       if (mode === 'sweep') {
         const base = src === 'all' ? chosen(cases[0]?.key || 'custom')[0] : chosen(src)[0];
         const vals = values.split(',').map(x => x.trim()).filter(Boolean).map(x => (x !== '' && !isNaN(Number(x)) ? Number(x) : x));
-        res = await simulationsApi.sweep({ ...body, version: toVer(verB), baseInput: base?.input || {}, axis: axis || fields[0] || 'value', values: vals });
+        res = await simulationsApi.sweep({ ...body, version: toVer(verB), baseInput: base?.input || {}, scope: base?.scope, axis: axis || fields[0] || 'value', values: vals });
       }
       setResult(res);
     } catch (e: any) { setErr(e?.message || String(e)); } finally { setRunning(false); }
