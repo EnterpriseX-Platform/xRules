@@ -2,7 +2,14 @@
 // Charts of the dashboards (ported from Case-Management's components/Charts.tsx): grouped bars, lines and a stacked
 // bar. Colours are the series colours of the legend only; text uses text tokens; every chart has a legend and a
 // hover tooltip. Clicking a bar or a point picks its group (dashboards filter every widget by it).
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+
+/** the size of the plot area: charts fill their widget (width and height) */
+function useBox(): [React.RefObject<HTMLDivElement>, number, number] {
+  const ref = useRef<HTMLDivElement>(null); const [box, setBox] = useState<[number, number]>([640, 180]);
+  useEffect(() => { const el = ref.current; if (!el) return; const ro = new ResizeObserver(() => { const r = el.getBoundingClientRect(); setBox([Math.max(200, Math.round(r.width)), Math.max(120, Math.round(r.height))]); }); ro.observe(el); return () => ro.disconnect(); }, []);
+  return [ref, box[0], box[1]];
+}
 
 export type Series = { key: string; label: string; color: string };
 
@@ -10,7 +17,7 @@ export function GroupedBars({ data, series, height = 180, xLabel, onPick, fmt = 
   data: { x: string; values: Record<string, number> }[]; series: Series[]; height?: number; xLabel: (x: string) => string; onPick?: (x: string) => void; fmt?: (v: number) => string;
 }) {
   const [hover, setHover] = useState<number | null>(null);
-  const W = 640, H = height, padL = 44, padB = 22, padT = 8;
+  const [box, W, H0] = useBox(); const H = height && height !== 180 ? height : H0; const padL = 64, padB = 22, padT = 8;
   const max = Math.max(1e-9, ...data.flatMap((d) => series.map((s) => d.values[s.key] ?? 0)));
   const step = niceStep(max);
   const top = Math.ceil(max / step) * step;
@@ -19,12 +26,12 @@ export function GroupedBars({ data, series, height = 180, xLabel, onPick, fmt = 
   // bars fill most of each day's slot so a single busy day stays readable
   const bw = Math.max(3, Math.min(24, (gw * 0.8) / series.length - 2));
   const y = (v: number) => padT + (H - padT - padB) * (1 - v / top);
-  const every = Math.ceil(data.length / 8);
+  const every = Math.ceil(data.length / Math.max(2, Math.floor(W / 90)));
   return (
     <div className="chart">
       <div className="legend">{series.map((s) => <span key={s.key}><i style={{ background: s.color }} />{s.label}</span>)}</div>
-      <div style={{ position: "relative" }}>
-        <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={series.map((s) => s.label).join(", ")} onMouseLeave={() => setHover(null)}>
+      <div className="plot" ref={box}>
+        <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} role="img" aria-label={series.map((s) => s.label).join(", ")} onMouseLeave={() => setHover(null)}>
           {ticks.map((t) => (
             <g key={t}>
               <line x1={padL} x2={W} y1={y(t)} y2={y(t)} className="grid" />
@@ -99,7 +106,7 @@ export function Lines({ data, series, height = 180, xLabel, onPick, fmt = String
   marks?: { i: number; text: string }[];
 }) {
   const [hover, setHover] = useState<number | null>(null);
-  const W = 640, H = height, padL = 44, padB = 22, padT = 8;
+  const [box, W, H0] = useBox(); const H = height && height !== 180 ? height : H0; const padL = 64, padB = 22, padT = 8;
   const max = Math.max(1e-9, ...data.flatMap((d) => series.map((s) => d.values[s.key] ?? 0)));
   const step = niceStep(max);
   const top = Math.ceil(max / step) * step;
@@ -107,12 +114,12 @@ export function Lines({ data, series, height = 180, xLabel, onPick, fmt = String
   const gx = (W - padL - 8) / Math.max(1, data.length - 1);
   const x = (i: number) => padL + 4 + i * gx;
   const y = (v: number) => padT + (H - padT - padB) * (1 - v / top);
-  const every = Math.ceil(data.length / 8);
+  const every = Math.ceil(data.length / Math.max(2, Math.floor(W / 90)));
   return (
     <div className="chart">
       <div className="legend">{series.map((s) => <span key={s.key}><i style={{ background: s.color }} />{s.label}</span>)}</div>
-      <div style={{ position: "relative" }}>
-        <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={series.map((s) => s.label).join(", ")} onMouseLeave={() => setHover(null)}>
+      <div className="plot" ref={box}>
+        <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} role="img" aria-label={series.map((s) => s.label).join(", ")} onMouseLeave={() => setHover(null)}>
           {ticks.map((t) => <g key={t}><line x1={padL} x2={W} y1={y(t)} y2={y(t)} className="grid" /><text x={padL - 6} y={y(t) + 3} textAnchor="end" className="axis">{fmt(t)}</text></g>)}
           {series.map((s) => (
             <polyline key={s.key} fill="none" stroke={s.color} strokeWidth={2} strokeLinejoin="round"

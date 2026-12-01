@@ -186,7 +186,7 @@ export async function query(runId: string, w: Widget, filters: Rule[], calc: Cal
       if (!Number.isFinite(lo)) return { key: () => -1, labels: [] };
       const width = hi > lo ? (hi - lo) / b : 1;
       const labels = Array.from({ length: b }, (_, j) => `${fmtNum(lo + j * width)} to < ${fmtNum(lo + (j + 1) * width)}`);
-      return { key: i => { const v = r.num(i); if (Number.isNaN(v)) return -1; return Math.min(b - 1, Math.floor((v - lo) / width)); }, labels };
+      return { key: i => { const v = r.num(i); if (Number.isNaN(v)) return -1; return Math.max(0, Math.min(b - 1, Math.floor((v - lo) / width))); }, labels };
     }
     const counts = new Map<string, number>();
     for (let i = 0; i < n; i++) { if (base && !base[i]) continue; const t = r.text(i) ?? '(blank)'; counts.set(t, (counts.get(t) || 0) + 1); }

@@ -36,13 +36,14 @@ export function Dashboard({ projectId, initial, embedded, onSaved, runs, version
   const [vars, setVars] = useState<Record<string, string[]>>({});
   const [varOpts, setVarOpts] = useState<Record<string, string[]>>({});
   const [fields, setFields] = useState<Field[]>([]);
+  const [tokens, setTokens] = useState<Record<string, string>>({});
   const [marks, setMarks] = useState<{ t: number; text: string }[]>([]);
   const grid = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<{ i: number; mode: 'move' | 'size'; x0: number; y0: number; pos: Pos } | null>(null);
   useEffect(() => { setD({ ...initial, widgets: layout(initial.widgets || []) }); setDirty(false); setPicks([]); }, [initial]);
   const sim = d.source.kind === 'simulation';
   const srcKey = JSON.stringify(d.source);
-  useEffect(() => { api.post<any>('/platform/dashboards/fields', { projectId, source: d.source }).then(r => setFields(r.fields || [])).catch(() => setFields([])); }, [projectId, srcKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { api.post<any>('/platform/dashboards/fields', { projectId, source: d.source }).then(r => { setFields(r.fields || []); setTokens(r.tokens || {}); }).catch(() => setFields([])); }, [projectId, srcKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // variables: values from the data or a fixed list
   const varKey = JSON.stringify([d.variables, srcKey, d.from, d.to]);
   useEffect(() => {
@@ -160,7 +161,7 @@ export function Dashboard({ projectId, initial, embedded, onSaved, runs, version
           {visible.map(w => { const i = d.widgets.indexOf(w); const pos = w.pos ?? { x: 0, y: 0, w: 12, h: 8 }; return (
             <section key={w.id ?? i} data-widget={w.id} className={`db-w${sel === i ? ' sel' : ''}`} style={{ gridColumn: `${pos.x + 1} / span ${pos.w}`, gridRow: `${pos.y + 1} / span ${pos.h}` }} onClick={() => edit && setSel(i)}>
               <h4 className={edit ? 'db-drag' : ''} onPointerDown={ev => { if (!edit || (ev.target as HTMLElement).closest('button')) return; ev.preventDefault(); setDrag({ i, mode: 'move', x0: ev.clientX, y0: ev.clientY, pos }); }}>
-                <span>{w.title}</span>
+                <span>{titleOf(w.title, tokens)}</span>
                 {!edit && w.type !== 'text' && <button className="btn-s db-pedit db-noprint" onClick={() => png(w, d.name)}>PNG</button>}
               </h4>
               <div className="db-wbody"><WidgetView projectId={projectId} source={d.source} w={w} filter={filter} tick={tick} marks={marks} onPick={(v, f) => pick(w, v, f)} edit={edit} /></div>
@@ -186,6 +187,9 @@ export function Dashboard({ projectId, initial, embedded, onSaved, runs, version
     </div>
   );
 }
+
+/** a starter's title with the run's own words ($segment → Application.Channel) */
+const titleOf = (t: string, tokens: Record<string, string>) => Object.entries(tokens).reduce((s, [k, v]) => s.split(k).join(String(v).replace(/^in\./, '').replace(/^v1\./, '')), t || '');
 
 /** a widget's chart as a PNG file (its SVG drawn on a canvas at twice the size) */
 function png(w: Widget, dash: string) {
@@ -259,8 +263,9 @@ function WidgetView({ projectId, source, w, filter, tick, marks, onPick, edit }:
 
 /** key figures; with one figure per version ("Approval rate · Live"), versions side by side and the change from the first */
 function Figures({ w, res }: { w: Widget; res: Result }) {
-  const rows = res.rows.map(r => ({ label: String(r[0]), v: r[1] as number | null, prev: r.length > 2 ? (r[2] as number | null) : undefined }));
-  const split = rows.map(r => { const k = r.label.lastIndexOf(' · '); return k > 0 ? { m: r.label.slice(0, k), ver: r.label.slice(k + 3), v: r.v } : { m: r.label, ver: '', v: r.v }; });
+  const byVersion = res.columns[2] === 'Version';
+  const rows = res.rows.map(r => ({ label: String(r[0]), v: r[1] as number | null, prev: !byVersion && r.length > 2 ? (r[2] as number | null) : undefined }));
+  const split = res.rows.map(r => ({ m: String(r[0]), ver: byVersion ? String(r[2]) : '', v: r[1] as number | null }));
   const vers = Array.from(new Set(split.map(x => x.ver))).filter(Boolean);
   if (vers.length > 1) {
     const ms = Array.from(new Set(split.map(x => x.m)));

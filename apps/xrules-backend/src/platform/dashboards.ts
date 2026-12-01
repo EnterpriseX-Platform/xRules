@@ -199,20 +199,23 @@ async function simQuery(projectId: string, source: Source, w0: Widget, flt: Filt
   }
   // measures and groups with "v*": one per version (a group by "v*.x" is worked out per version and joined)
   const groupStar = !!w.groupBy?.includes('v*');
-  const expandMs = (ms: Measure[]) => ms.flatMap(m => (JSON.stringify(m).includes('v*') && !groupStar ? labels.map((l, i) => ({ ...star(m, i + 1), label: k > 1 ? `${m.label} · ${l}` : m.label })) : [m]));
+  const expandMs = (ms: Measure[]) => ms.flatMap(m => (JSON.stringify(m).includes('v*') && !groupStar ? labels.map((l, i) => ({ ...star(m, i + 1), label: k > 1 ? `${m.label} · ${l}` : m.label, __m: m.label, __v: l } as any)) : [{ ...m, __m: m.label, __v: '' } as any]));
   const ms = expandMs(w.measures?.length ? w.measures : [{ label: 'Rows', agg: 'count' }]);
   if (w.type === 'figures') {
     const r = await SR.query(run.id, { type: 'kpi', measures: ms, where: w.where }, where, calc, labels);
-    return { columns: ['Figure', 'Value'], rows: ms.map((m, i) => [m.label, r.rows[0]?.[i] as number ?? null]) };
+    // one row per figure and version: the dashboard puts versions side by side
+    return k > 1 ? { columns: ['Figure', 'Value', 'Version'], rows: ms.map((m: any, i) => [m.__m, r.rows[0]?.[i] as number ?? null, m.__v || labels[0]]) } : { columns: ['Figure', 'Value'], rows: ms.map((m, i) => [m.label, r.rows[0]?.[i] as number ?? null]) };
   }
   if (groupStar) {
     // equal bands for every version (a histogram of the limit, say), else each version's own groups joined
     let range: [number, number] | undefined;
     const numeric = Array.from({ length: k }, (_, i) => w.groupBy!.replace('v*', `v${i + 1}`));
     if (w.bins || w.type === 'dist') {
-      let lo = Infinity, hi = -Infinity;
-      for (const c of numeric) { const col = await SR.loadCol(run.id, c); if (col?.kind === 'num') for (const v of col.v) { if (v < lo) lo = v; if (v > hi) hi = v; } }
-      if (Number.isFinite(lo)) range = [lo, hi];
+      // bands over the 1st to 99th percentile of every version's values (a few extreme values would squash the rest);
+      // values beyond fall in the first or last band
+      const xs: number[] = [];
+      for (const c of numeric) { const col = await SR.loadCol(run.id, c); if (col?.kind === 'num') { const step = Math.max(1, Math.floor(col.v.length / 100_000)); for (let i = 0; i < col.v.length; i += step) if (!Number.isNaN(col.v[i])) xs.push(col.v[i]); } }
+      if (xs.length) { xs.sort((a, b) => a - b); range = [xs[Math.floor(xs.length * 0.01)], xs[Math.floor(xs.length * 0.99)]]; if (range[1] <= range[0]) range = [xs[0], xs[xs.length - 1]]; }
     }
     const parts = await Promise.all(labels.map((_, i) => SR.query(run.id, { ...star(w, i + 1), type: 'bar', range, bins: w.bins || (range ? 15 : undefined) } as any, where, calc, labels)));
     const keys: string[] = []; const seen = new Set<string>();

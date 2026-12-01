@@ -13,7 +13,9 @@
 .db .small { font-size: 12px; } .db .muted { color: var(--cds-text-secondary); }
 .db .btn-s { height: 32px; padding: 0 12px; border: 0; background: transparent; color: var(--cds-interactive); cursor: pointer; font: inherit; font-size: 13px; }
 .db .btn-s:hover { background: var(--cds-layer-hover); } .db .btn-s.danger { color: var(--cds-support-error); } .db .btn-s:disabled { opacity: .4; cursor: default; }
-.chart svg { width: 100%; height: auto; display: block; }
+.chart { height: 100%; display: flex; flex-direction: column; min-height: 160px; }
+.chart .plot { flex: 1; min-height: 120px; position: relative; overflow: hidden; }
+.chart svg { display: block; position: absolute; left: 0; top: 0; }
 .chart .grid { stroke: var(--cds-border-subtle); stroke-width: 1; }
 .chart .base { stroke: var(--cds-border-strong); stroke-width: 1; }
 .chart .zero { stroke: var(--cds-border-strong); stroke-width: 1; }
