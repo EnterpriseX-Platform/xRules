@@ -602,6 +602,8 @@ function CaseDiff({ r, label }: { r: any; label: (k: string) => string }) {
     if (o && typeof o === 'object' && f.length) return f.map(k => `${label(k)}: ${JSON.stringify(o[k])}`).join(' · ');
     return JSON.stringify(o);
   };
+  // a case with the same result shows only its outcome (a topic run returns every word it worked out)
+  const brief = (o: any) => (o && typeof o === 'object' ? (o.outcome !== undefined ? `${label('outcome')}: ${JSON.stringify(o.outcome)}` : '—') : JSON.stringify(o));
   const rows: any[] = onlyChanged ? r.cases.filter((c: any) => c.changed) : r.cases;
   return (
     <div className="space-y-2">
@@ -618,8 +620,8 @@ function CaseDiff({ r, label }: { r: any; label: (k: string) => string }) {
           <div key={i} className="grid grid-cols-[minmax(160px,1fr)_110px_minmax(200px,2fr)_minmax(200px,2fr)] min-w-[720px] border-t border-[#e0e0e0] text-[14px]">
             <div className="px-4 py-3 break-words">{c.name}</div>
             <div className={`px-4 py-3 ${c.changed ? 'text-[#da1e28] font-semibold' : 'text-[#525252]'}`}>{c.changed ? 'Changed' : 'Same'}</div>
-            <div className="px-4 py-3 font-mono text-[12px] break-all">{c.errorA ? <span className="text-[#da1e28]">{c.errorA}</span> : show(c.a, c.changed ? c.fields : [])}</div>
-            <div className="px-4 py-3 font-mono text-[12px] break-all">{c.errorB ? <span className="text-[#da1e28]">{c.errorB}</span> : show(c.b, c.changed ? c.fields : [])}</div>
+            <div className="px-4 py-3 font-mono text-[12px] break-all">{c.errorA ? <span className="text-[#da1e28]">{c.errorA}</span> : c.changed ? show(c.a, c.fields) : brief(c.a)}</div>
+            <div className="px-4 py-3 font-mono text-[12px] break-all">{c.errorB ? <span className="text-[#da1e28]">{c.errorB}</span> : c.changed ? show(c.b, c.fields) : brief(c.b)}</div>
           </div>
         ))}
         {rows.length === 0 && <div className="px-4 py-6 text-[14px] text-[#525252] border-t border-[#e0e0e0]">No case has a different result</div>}
