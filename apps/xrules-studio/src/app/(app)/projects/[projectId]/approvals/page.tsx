@@ -42,7 +42,7 @@ export default function ApprovalsPage() {
             {org && <Td>{pname(r.projectId)}</Td>}
             <Td>{typeName(r.targetType)}</Td>
             <Td>{r.submittedBy}</Td><Td>{fmtTime(r.createdAt)}</Td>
-            <Td><span className={r.status === 'REJECTED' ? 'text-[#da1e28]' : r.status === 'APPROVED' ? 'text-[#198038]' : r.status === 'PENDING' ? 'text-[#0043ce]' : 'text-[#525252]'}>{ST[r.status]?.[1] || r.status}</span></Td>
+            <Td><span className={r.status === 'REJECTED' ? 'text-[#da1e28]' : r.status === 'APPROVED' ? 'text-[#198038]' : 'text-[#161616]'}>{ST[r.status]?.[1] || r.status}</span></Td>
             <Td>{r.reviewedBy ? <span>{r.reviewedBy}{r.decisionNote && <span className="text-[12px] text-[#525252]"> · {r.decisionNote}</span>}</span> : '—'}</Td>
           </tr>
         ))}

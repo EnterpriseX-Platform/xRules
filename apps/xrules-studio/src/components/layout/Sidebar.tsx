@@ -115,8 +115,8 @@ export function Sidebar() {
         { href: '/connections', label: 'Connections', icon: Database },
       ] }]),
       { id: 'testing', label: 'Testing', items: [
-        { href: '/tests',     label: 'Case sets', icon: FlaskConical },
-        { href: '/test-runs', label: 'Case runs',   icon: ListChecks },
+        { href: '/tests',     label: 'Test Suites', icon: FlaskConical },
+        { href: '/test-runs', label: 'Test Runs',   icon: ListChecks },
         { href: '/approvals', label: 'Approvals',   icon: BadgeCheck },
       ] },
       ...((!perms.integrate && !perms.admin) || !dev ? [] : [{ id: 'monitor', label: 'Monitor', items: [

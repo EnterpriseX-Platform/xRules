@@ -94,13 +94,12 @@ export function CommandPalette() {
     { id: 'act-view', title: dev ? 'Switch to Business view' : 'Switch to Developer view', group: 'Actions', icon: Wrench, href: '', run: () => setDev(!dev) },
     ...(projectId ? [{ id: 'act-topic', title: 'New topic', group: 'Actions', icon: Sparkles, href: `/p/${projectId}/topics?new=1` }] : []),
     { id: 'act-approvals', title: 'Approvals waiting', group: 'Actions', icon: ScrollText, href: projectId ? `/p/${projectId}/approvals` : '/approvals' },
-    { id: 'act-home', title: 'Home', group: 'Actions', icon: LayoutDashboard, href: '/' },
   ];
   const topicItems: Item[] = (topics as any[]).map((t) => ({ id: `tp-${t.id}`, title: t.name, subtitle: t.goal || undefined, group: 'Topics', icon: FolderKanban, href: `/p/${projectId}/topics/${t.id}` }));
 
   // Build static section items
   const sections: Item[] = projectId ? [
-    { id: 'sec-topics', title: 'Topics', group: 'Go to', icon: FolderKanban, href: `/p/${projectId}/topics` },
+    { id: 'sec-topics', title: 'Products', group: 'Go to', icon: FolderKanban, href: `/p/${projectId}/topics` },
     { id: 'sec-dash', title: 'Home', group: 'Go to', icon: LayoutDashboard, href: `/` },
     { id: 'sec-projects', title: 'Projects', group: 'Go to', icon: FolderKanban, href: `/projects` },
     { id: 'sec-rules', title: 'Rules', group: 'Go to', icon: FileText, href: `/p/${projectId}/rules` },
@@ -109,11 +108,11 @@ export function CommandPalette() {
     { id: 'sec-sims', title: 'Simulations', group: 'Go to', icon: Sparkles, href: `/p/${projectId}/simulations` },
     { id: 'sec-bench', title: 'Bench', group: 'Go to', icon: Gauge, href: `/p/${projectId}/bench` },
     { id: 'sec-execs', title: 'Executions', group: 'Go to', icon: Activity, href: `/p/${projectId}/executions` },
-    { id: 'sec-ds', title: 'Datasets', group: 'Go to', icon: Database, href: `/p/${projectId}/datasets` },
+    { id: 'sec-ds', title: 'Data sets', group: 'Go to', icon: Database, href: `/p/${projectId}/datasets` },
     { id: 'sec-rel', title: 'Releases', group: 'Go to', icon: ScrollText, href: `/p/${projectId}/releases` },
     { id: 'sec-env', title: 'Environments', group: 'Go to', icon: GitBranch, href: `/p/${projectId}/environments` },
     { id: 'sec-ep', title: 'Endpoints', group: 'Integrations', icon: ArrowRight, href: `/p/${projectId}/integrations/endpoints` },
-    { id: 'sec-keys', title: 'API Keys', group: 'Integrations', icon: KeyRound, href: `/p/${projectId}/integrations/api-keys` },
+    { id: 'sec-keys', title: 'API keys', group: 'Integrations', icon: KeyRound, href: `/p/${projectId}/integrations/api-keys` },
     { id: 'sec-wh', title: 'Webhooks', group: 'Integrations', icon: Webhook, href: `/p/${projectId}/integrations/webhooks` },
     { id: 'sec-conn', title: 'Connections', group: 'Integrations', icon: Plug, href: `/p/${projectId}/integrations/connections` },
     { id: 'sec-tools', title: 'Tools', group: 'Go to', icon: Wrench, href: `/p/${projectId}/tools` },
@@ -179,7 +178,7 @@ export function CommandPalette() {
             value={query}
             onChange={(e) => { setQuery(e.target.value); setActiveIdx(0); }}
             onKeyDown={onKeyDown}
-            placeholder="search rules, flows, sections… ⌘K"
+            placeholder="Search rules, flows, sections"
             className="bg-transparent border-0 outline-none flex-1 text-sm py-1"
           />
           <kbd className="font-mono text-[9px] text-subtle bg-surface border border-border rounded px-1.5 py-0.5">esc</kbd>

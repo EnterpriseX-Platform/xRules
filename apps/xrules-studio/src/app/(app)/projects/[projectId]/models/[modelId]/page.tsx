@@ -27,7 +27,7 @@ export default function ModelPage() {
   return (
     <div className="page-pad">
       <PageHead title={m.name} sub={<>{live ? `v${live.version} live` : 'not published'} · {versions.length} version{versions.length === 1 ? '' : 's'}</>} />
-      <Tabs tabs={imported ? ['Import', 'Inputs and outputs', 'Versions', 'Try'] : ['Train', 'Import', 'Versions', 'Try']} value={t} onChange={setTab} />
+      <Tabs tabs={imported ? (versions.length ? ['Inputs and outputs', 'Import', 'Versions', 'Try'] : ['Import', 'Inputs and outputs', 'Versions', 'Try']) : ['Train', 'Import', 'Versions', 'Try']} value={t} onChange={setTab} />
       {t === 'Import' && <ImportTab model={m} onDone={() => setTab('Inputs and outputs')} />}
       {t === 'Inputs and outputs' && <IoTab model={m} versions={versions} />}
       {t === 'Train' && <TrainTab modelId={m.id} projectId={projectId} onStarted={() => setTab('Versions')} last={versions[0]} />}
@@ -234,7 +234,7 @@ function IoTab({ model, versions }: { model: any; versions: any[] }) {
     <div className="space-y-4">
       <Panel title={`Inputs the model needs · v${v.version}`} actions={perms.write ? <Btn kind="tertiary" onClick={() => save.mutate()} disabled={save.isPending}>Save</Btn> : undefined}>
         <Table head={['Model input', 'Type', 'Weight', 'Taken from (word or input field)', 'If empty']}>
-          {(r.inputs || []).map((i: any) => <tr key={i.name}><Td mono>{i.name}</Td><Td>{i.type === 'double' || i.type === 'float' || i.type === 'integer' ? 'number' : i.type || 'text'}</Td>
+          {(r.inputs || []).map((i: any) => <tr key={i.name}><Td mono>{i.name}</Td><Td>{i.type === 'double' || i.type === 'float' || i.type === 'integer' ? 'Number' : i.type ? i.type[0].toUpperCase() + i.type.slice(1) : 'Text'}</Td>
             <Td mono>{terms[i.name] !== undefined ? fmt(terms[i.name]) : '—'}</Td>
             <Td><input className="h-8 w-full min-w-[320px] px-2 border-b border-[#8d8d8d] bg-[#f4f4f4] font-mono text-[13px]" value={map[i.name] || ''} placeholder={i.name} disabled={!perms.write} onChange={e => setMap({ ...map, [i.name]: e.target.value })} /></Td>
             <Td>{i.missing ?? 'required'}</Td></tr>)}
