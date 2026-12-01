@@ -43,6 +43,7 @@ export const CAPABILITIES = [
   { key: 'edit_live_params', label: 'Edit live parameters' },
   { key: 'view_audit', label: 'View audit' },
   { key: 'enter_break_glass', label: 'Enter break-glass' },
+  { key: 'view_monitoring', label: 'View monitoring' },
 ] as const;
 export type Capability = typeof CAPABILITIES[number]['key'];
 export interface AreaMembers { projects: string[]; products: string[]; topics: string[]; rules: string[]; flows: string[]; tags: string[] }

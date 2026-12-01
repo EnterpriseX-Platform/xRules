@@ -8,6 +8,7 @@ import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertProjectAccess } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { projectScope } from './scope.js';
+import { assertCapable } from '../services/access.service.js';
 import { registerHandler, enqueue, outbox } from './queue.js';
 import {
   type Bins, type Cut, type Profile, type Rollup, emptyRollup, addDecision, mergeRollup, cutFrom, binOf, binLabels,
@@ -205,6 +206,7 @@ export async function live(topicId: string, w: Window, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null }, select: { id: true, name: true, product: true, projectId: true } });
   if (!t) throw new NotFoundError('Topic');
   await assertProjectAccess(t.projectId, user);
+  await assertCapable(user, 'view_monitoring', { area: 'products', projectId: t.projectId, product: t.product, topicId: t.id });
   const p = await profileOf(topicId);
   const cur = await sum(topicId, w.from, w.to);
   const base = await baselineOf(topicId, p, w);
@@ -251,6 +253,7 @@ async function outcomeTable(topicId: string, p: any, w: Window, cur: Rollup, cut
 /** Topics in scope that have live decisions or a monitoring profile, for the topic picker. */
 export async function topics(projectIdOrSlug: string, user: AuthUser) {
   const ids = await projectScope(projectIdOrSlug, user);
+  await assertCapable(user, 'view_monitoring', { area: 'products', projectId: ids.length === 1 ? ids[0] : undefined });
   const seen = await prisma.$queryRawUnsafe<any[]>(`SELECT t.id, t.name, t.product, sum(r.n)::int AS n, max(r.hour) AS last
     FROM topics t LEFT JOIN decision_rollups r ON r."topicId" = t.id AND r.hour >= now() - interval '30 days'
     WHERE t."projectId" = ANY($1) AND t."deletedAt" IS NULL GROUP BY t.id ORDER BY n DESC NULLS LAST, t.name`, ids);
@@ -421,6 +424,7 @@ export async function notify(rule: any, status: 'firing' | 'resolved', m: { valu
 
 export async function inbox(user: AuthUser) {
   const ws = (user as any).tenant?.id; if (!ws) return { items: [], unread: 0 };
+  if (!(await import('../services/access.service.js').then(a => a.capable(user, 'view_monitoring', { area: 'products', workspaceId: ws } as any))).allowed) return { items: [], unread: 0 };
   const items = await prisma.monitorNotification.findMany({ where: { workspaceId: ws }, orderBy: { createdAt: 'desc' }, take: 50 });
   return { unread: items.filter(i => !i.readBy.includes(user.email)).length,
     items: items.map(i => ({ id: i.id, title: i.title, body: i.body, href: i.href, at: i.createdAt.toISOString(), read: i.readBy.includes(user.email) })) };
