@@ -49,10 +49,10 @@ function tidy(nodes: Node[], edges: Edge[]): Node[] {
   const g = new dagre.graphlib.Graph();
   g.setGraph({ rankdir: 'LR', nodesep: 48, ranksep: 92, marginx: 40, marginy: 40 });
   g.setDefaultEdgeLabel(() => ({}));
-  nodes.forEach(n => g.setNode(n.id, { width: 192, height: n.type === 'condition' ? Math.max(70, 14 + 24 * ((n.data?.branches?.length || 0) + 1)) : 70 }));
+  nodes.forEach(n => g.setNode(n.id, { width: n.type === 'condition' || n.type === 'split' || n.data?.onError ? 352 : 192, height: n.type === 'condition' ? Math.max(70, 14 + 24 * ((n.data?.branches?.length || 0) + 1)) : 70 }));
   edges.forEach(e => { if (g.hasNode(e.source) && g.hasNode(e.target)) g.setEdge(e.source, e.target); });
   dagre.layout(g);
-  return nodes.map(n => { const p = g.node(n.id); return p ? { ...n, position: { x: Math.round(p.x - 96), y: Math.round(p.y - 35) } } : n; });
+  return nodes.map(n => { const p = g.node(n.id); return p ? { ...n, position: { x: Math.round(p.x - (n.type === 'condition' || n.type === 'split' || n.data?.onError ? 176 : 96)), y: Math.round(p.y - 35) } } : n; });
 }
 
 function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; flowId: string; backHref: string; backLabel: string }) {

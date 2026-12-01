@@ -90,11 +90,11 @@ export const gatewayGraph = (name: string, basePath: string) => ({
   nodes: [
     { id: 'in', type: 'apiInput', position: { x: 40, y: 80 }, data: { label: `POST ${GATEWAY_OP}`, api: name, basePath: `/${basePath}` } },
     { id: 'route', type: 'condition', position: { x: 300, y: 80 }, data: { label: 'Route', gateway: true, branches: [] } },
-    { id: 'check', type: 'validate', position: { x: 560, y: 80 }, data: { label: 'Check request' } },
-    { id: 'decide', type: 'topicCall', position: { x: 820, y: 80 }, data: { label: 'Product decision', routed: true, outputAs: 'decision', subtitle: 'routed product' } },
-    { id: 'log', type: 'decisionLog', position: { x: 1080, y: 80 }, data: { label: 'Decision log' } },
-    { id: 'out', type: 'apiResponse', position: { x: 1340, y: 80 }, data: { label: 'Decision', status: 200, from: 'envelope', envelope: true } },
-    { id: 'unknown', type: 'apiResponse', position: { x: 560, y: 260 }, data: { label: 'Unknown product', status: 400, from: 'unknownProduct' } },
+    { id: 'check', type: 'validate', position: { x: 720, y: 80 }, data: { label: 'Check request' } },
+    { id: 'decide', type: 'topicCall', position: { x: 980, y: 80 }, data: { label: 'Product decision', routed: true, outputAs: 'decision', subtitle: 'routed product' } },
+    { id: 'log', type: 'decisionLog', position: { x: 1240, y: 80 }, data: { label: 'Decision log' } },
+    { id: 'out', type: 'apiResponse', position: { x: 1500, y: 80 }, data: { label: 'Decision', status: 200, from: 'envelope', envelope: true } },
+    { id: 'unknown', type: 'apiResponse', position: { x: 720, y: 300 }, data: { label: 'Unknown product', status: 400, from: 'unknownProduct' } },
   ],
   edges: [
     ...[['in', 'route'], ['check', 'decide'], ['decide', 'log'], ['log', 'out']].map(([s, t]) => ({ id: `${s}-${t}`, source: s, target: t, sourceHandle: 'r', targetHandle: 'l' })),
