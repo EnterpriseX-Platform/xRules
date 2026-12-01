@@ -258,7 +258,30 @@ async function finishIfDone(runId: string) {
   await prisma.bulkRun.updateMany({ where: { id: runId, status: 'RUNNING' }, data: { status: 'COMPLETED', finishedAt, processed: g.n, passed: g.n - Math.max(g.a.errors, g.b.errors), errored: Math.max(g.a.errors, g.b.errors), summary: out as any } });
 }
 
-registerHandler('sim.chunk', async (p, job) => runChunk(p.runId, p.chunk, job?.id));
+// The shared queue runs in one copy only (the background lease), so chunks have their own claim loop in every
+// replica: each copy takes up to XRULES_SIM_PARALLEL chunks (default 2) with FOR UPDATE SKIP LOCKED. A chunk whose copy
+// stopped (a redeploy) has no heartbeat for 3 minutes and is taken again; its rows were not counted as done.
+const SIM_ME = `${os.hostname()}:${process.pid}:sim`;
+let simBusy = 0;
+async function simTick() {
+  const room = Number(process.env.XRULES_SIM_PARALLEL || 2) - simBusy; if (room <= 0) return;
+  const jobs = await prisma.$queryRawUnsafe<any[]>(`
+    UPDATE queue_jobs SET status = 'RUNNING', "lockedAt" = now(), "lockedBy" = $1, attempts = attempts + 1
+    WHERE id IN (SELECT id FROM queue_jobs WHERE queue = 'sim.chunk' AND ((status = 'READY' AND "runAt" <= now()) OR (status = 'RUNNING' AND "lockedAt" < now() - interval '3 minutes')) ORDER BY "runAt", "createdAt" LIMIT $2 FOR UPDATE SKIP LOCKED)
+    RETURNING id, payload, attempts, "maxAttempts"`, SIM_ME, room);
+  for (const j of jobs) {
+    simBusy++;
+    (async () => {
+      try { await runChunk(j.payload.runId, j.payload.chunk, j.id); await prisma.queueJob.update({ where: { id: j.id }, data: { status: 'DONE', doneAt: new Date(), lockedAt: null } }); }
+      catch (e: any) {
+        const last = j.attempts >= j.maxAttempts;
+        await prisma.queueJob.update({ where: { id: j.id }, data: { status: last ? 'FAILED' : 'READY', lastError: String(e?.message || e).slice(0, 2000), lockedAt: null, runAt: new Date(Date.now() + 10_000 * j.attempts) } }).catch(() => {});
+        if (last) await prisma.bulkRun.updateMany({ where: { id: j.payload.runId, status: 'RUNNING' }, data: { status: 'FAILED', summary: { error: `Chunk ${j.payload.chunk + 1}: ${String(e?.message || e).slice(0, 500)}` } as any } }).catch(() => {});
+      } finally { simBusy--; }
+    })();
+  }
+}
+if (process.env.XRULES_SIM_WORKER !== 'off' && !process.env.JEST_WORKER_ID) { const t = setInterval(() => { simTick().catch(() => {}); }, 2000); t.unref?.(); }
 
 // ------------------------------------------------------------------------------------------- read / control
 function view(r: any) {
