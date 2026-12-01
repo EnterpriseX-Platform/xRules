@@ -192,7 +192,7 @@ export async function getSet(id: string, user: AuthUser) {
 
 const fmt = (n: number) => (Math.round(n * 100) / 100).toLocaleString('en-US');
 const pc = (n: number) => `${(n * 100).toFixed(1)}%`;
-const getPath = (o: any, p: string) => p.split('.').reduce((a, k) => (a == null ? undefined : a[k]), o);
+const getPath = L.get;
 
 /** Run the offer set for one customer. record=false runs it without counting it as a contact. */
 export async function decide(id: string, input: any, opts: { record?: boolean; user?: AuthUser; key?: string } = {}) {

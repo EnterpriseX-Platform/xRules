@@ -18,7 +18,8 @@ const RECENT = 1000;
 const MIN_ACTIVE = 0.52; // a predictor below this AUC does not take part (as ADM's activity threshold)
 const MIN_EVIDENCE = 20;
 
-const get = (o: any, path: string) => path.split('.').reduce((a, k) => (a == null ? undefined : a[k]), o);
+// flat dotted keys ("Application.AgeInYear") as the PoC data has them, else a nested path
+export const get = (o: any, path: string) => (o && Object.prototype.hasOwnProperty.call(o, path) ? o[path] : path.split('.').reduce((a, k) => (a == null ? undefined : a[k]), o));
 
 /** The bin a value falls in: "<c0", "c0–c1", … "≥cn" for numbers, the value itself for symbols, "Missing" when absent. */
 export function binOf(p: Predictor, input: any): string {

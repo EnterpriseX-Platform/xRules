@@ -11,6 +11,8 @@ test('bins: numeric ranges, symbols, missing', () => {
   assert.equal(binOf(P[0], { utilisation: 0.9 }), '≥0.7');
   assert.equal(binOf(P[1], { segment: 'Gold' }), 'Gold');
   assert.equal(binOf(P[1], {}), 'Missing');
+  assert.equal(binOf({ name: 'age', path: 'Application.AgeInYear', cuts: [30] }, { 'Application.AgeInYear': 35 }), '≥30');
+  assert.equal(binOf({ name: 'age', path: 'Application.AgeInYear', cuts: [30] }, { Application: { AgeInYear: 20 } }), '<30');
 });
 
 test('auc of pairs and of bins', () => {
