@@ -122,8 +122,8 @@ export default function ReleasesPage() {
               {e.releaseId && <div className="text-[13px] text-[#525252]">live since {fmtTime(e.updatedAt)}</div>}
               <div className="flex-1" />
               <div className="flex flex-wrap gap-2 mt-3">
-                {canRelease && i === 0 && latest && e.releaseId !== latest.id && <button type="button" className={primary + ' !h-8'} onClick={() => openPromote(latest.id, lane)}>Promote {latest.name} here</button>}
-                {canRelease && nextEnv && e.releaseId && nextEnv.releaseId !== e.releaseId && <button type="button" className={primary + ' !h-8'} onClick={() => openPromote(e.releaseId, next!)}>Promote to {next}</button>}
+                {canRelease && i === 0 && latest && e.releaseId !== latest.id && <button type="button" className="h-8 px-3 text-[14px] border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white text-left" onClick={() => openPromote(latest.id, lane)}>Promote {latest.name} here</button>}
+                {canRelease && nextEnv && e.releaseId && nextEnv.releaseId !== e.releaseId && <button type="button" className="h-8 px-3 text-[14px] border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white text-left" onClick={() => openPromote(e.releaseId, next!)}>Promote to {next}</button>}
                 {perms.write && older?.manifest?.full && <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => { setRollback(older); askRollback.reset(); }}>Roll back to {older.name}</button>}
               </div>
             </>}
