@@ -1,0 +1,18 @@
+{
+  "name": "xrules-identity",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "xRules IdP: the OpenID Connect provider of an xRules installation, signing in xRules accounts.",
+  "engines": { "node": ">=20.19" },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "dev": "node --watch src/server.mjs",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "oidc-provider": "9.12.2",
+    "pg": "^8.23.1"
+  }
+}

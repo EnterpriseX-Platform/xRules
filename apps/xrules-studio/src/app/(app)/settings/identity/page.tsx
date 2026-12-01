@@ -1,5 +1,5 @@
 'use client';
-// Organization settings > Identity provider: single sign-on through an OpenID Connect provider (FactoryX sign-in).
+// Organization settings > Identity provider: single sign-on through an OpenID Connect provider (the built-in xRules IdP by default, or AD FS, Keycloak, …).
 // One setting for the whole installation; System Administrators change it. The client secret is write-only.
 import { Suspense, useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -45,7 +45,7 @@ function Identity() {
         </label>
         <fieldset disabled={!edit} className="grid md:grid-cols-2 gap-4">
           <Input label="Button label" id="sso-label" value={f.label} onChange={(v: string) => set({ label: v })} />
-          <Input label="Issuer" id="sso-issuer" mono value={f.issuer} placeholder="https://factoryx.example.com/idp" onChange={(v: string) => set({ issuer: v })} />
+          <Input label="Issuer" id="sso-issuer" mono value={f.issuer} placeholder="https://idp.example.com" onChange={(v: string) => set({ issuer: v })} />
           <Input label="Client ID" id="sso-client" mono value={f.clientId} onChange={(v: string) => set({ clientId: v })} />
           <div>
             <Input label={`Client secret (${f.clearSecret ? 'will be cleared' : s.secret})`} id="sso-secret" type="password" mono value={f.clientSecret} onChange={(v: string) => set({ clientSecret: v, clearSecret: false })} />

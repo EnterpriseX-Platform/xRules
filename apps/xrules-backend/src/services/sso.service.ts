@@ -1,4 +1,4 @@
-// Single sign-on through an OpenID Connect provider (FactoryX sign-in, or any OIDC IdP): code flow with PKCE,
+// Single sign-on through an OpenID Connect provider (the built-in xRules IdP at /xrules-idp, or any OIDC IdP such as AD FS or Keycloak): code flow with PKCE,
 // client_secret_basic, id_token checked against the provider's JWKS. Users are matched by e-mail (no account is
 // created); the provider's groups/roles ride on the xRules token as `groups`, which Teams match against "AD groups".
 // Configuration: system setting `sso` (Settings › Identity provider; the client secret is stored encrypted and never
@@ -27,13 +27,13 @@ async function stored(): Promise<Stored | null> {
 function fromEnv(): SsoConfig | null {
   const issuer = (process.env.SSO_ISSUER || '').trim();
   if (!issuer || !process.env.SSO_CLIENT_ID) return null;
-  return { source: 'environment', enabled: process.env.SSO_ENABLED !== 'false', label: process.env.SSO_LABEL || 'Sign in with FactoryX', issuer: issuer.replace(/\/$/, ''),
+  return { source: 'environment', enabled: process.env.SSO_ENABLED !== 'false', label: process.env.SSO_LABEL || 'Sign in with SSO', issuer: issuer.replace(/\/$/, ''),
     clientId: process.env.SSO_CLIENT_ID, clientSecret: process.env.SSO_CLIENT_SECRET || '', scopes: process.env.SSO_SCOPES || DEF_SCOPES, groupsClaim: process.env.SSO_GROUPS_CLAIM || DEF_CLAIM };
 }
 
 export async function config(): Promise<SsoConfig | null> {
   const s = await stored();
-  if (s?.issuer && s.clientId) return { source: 'settings', enabled: !!s.enabled, label: s.label || 'Sign in with FactoryX', issuer: s.issuer, clientId: s.clientId,
+  if (s?.issuer && s.clientId) return { source: 'settings', enabled: !!s.enabled, label: s.label || 'Sign in with SSO', issuer: s.issuer, clientId: s.clientId,
     clientSecret: s.secretEnc ? decrypt(s.secretEnc) : '', scopes: s.scopes || DEF_SCOPES, groupsClaim: s.groupsClaim || DEF_CLAIM };
   return fromEnv();
 }
@@ -55,7 +55,7 @@ export async function publicInfo() {
 export async function view() {
   const s = await stored(); const e = fromEnv(); const a = addresses();
   return {
-    enabled: !!s?.enabled, label: s?.label || 'Sign in with FactoryX', issuer: s?.issuer || '', clientId: s?.clientId || '', scopes: s?.scopes || DEF_SCOPES, groupsClaim: s?.groupsClaim || DEF_CLAIM,
+    enabled: !!s?.enabled, label: s?.label || 'Sign in with SSO', issuer: s?.issuer || '', clientId: s?.clientId || '', scopes: s?.scopes || DEF_SCOPES, groupsClaim: s?.groupsClaim || DEF_CLAIM,
     secret: s?.secretEnc ? `set · ${s.secretLast4 || '****'}` : 'not set', updatedAt: s?.updatedAt || null, updatedBy: s?.updatedBy || null,
     environment: e ? { issuer: e.issuer, clientId: e.clientId, secretSet: !!e.clientSecret } : null,
     redirectUri: a.redirectUri, postLogoutUri: `${a.studio}/login`,
@@ -67,7 +67,7 @@ export async function save(body: any, userId: string, email: string) {
   const issuer = String(body?.issuer ?? prev?.issuer ?? '').trim().replace(/\/$/, '');
   if (issuer && !/^https:\/\/[^\s]+$/i.test(issuer) && !/^http:\/\/localhost/i.test(issuer)) throw new ValidationError('Issuer must start with https://');
   const n: Stored = {
-    enabled: !!(body?.enabled ?? prev?.enabled), label: String(body?.label ?? prev?.label ?? '').trim().slice(0, 60) || 'Sign in with FactoryX', issuer,
+    enabled: !!(body?.enabled ?? prev?.enabled), label: String(body?.label ?? prev?.label ?? '').trim().slice(0, 60) || 'Sign in with SSO', issuer,
     clientId: String(body?.clientId ?? prev?.clientId ?? '').trim(), scopes: String(body?.scopes ?? prev?.scopes ?? DEF_SCOPES).trim() || DEF_SCOPES,
     groupsClaim: String(body?.groupsClaim ?? prev?.groupsClaim ?? DEF_CLAIM).trim() || DEF_CLAIM, secretEnc: prev?.secretEnc ?? null, secretLast4: prev?.secretLast4 ?? null,
   };

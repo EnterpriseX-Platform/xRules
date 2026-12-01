@@ -79,7 +79,7 @@ export default function LoginPage() {
 
         {sso?.enabled && (
           <>
-            <button type="button" onClick={startSso} className="btn-primary w-full justify-center">{sso.label || 'Sign in with FactoryX'}</button>
+            <button type="button" onClick={startSso} className="btn-primary w-full justify-center">{sso.label || 'Sign in with SSO'}</button>
             <div className="flex items-center gap-3 text-[12px] text-subtle"><span className="h-px flex-1 bg-[#e0e0e0]" />or with your password<span className="h-px flex-1 bg-[#e0e0e0]" /></div>
           </>
         )}
