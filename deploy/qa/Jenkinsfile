@@ -163,7 +163,7 @@ pipeline {
                     sh '''
                     NS="$KUBE_NAMESPACE"
                     kubectl describe nodes 2>/dev/null | grep -E "^Name:|^  cpu |^  memory |Allocated" | head -60 || echo "(no access to node capacity)"
-                    kubectl -n "$NS" set resources deployment/xrules-api -c xrules-api --limits=cpu="$API_CPU_LIMIT" --requests=cpu=500m >/dev/null
+                    kubectl -n "$NS" set resources deployment/xrules-api -c xrules-api --limits=cpu="$API_CPU_LIMIT" --requests=cpu=250m >/dev/null
                     kubectl -n "$NS" scale deployment/xrules-api --replicas="$API_REPLICAS"
                     kubectl -n "$NS" rollout status deployment/xrules-api --timeout=8m
                     kubectl -n "$NS" get pods -l app=xrules-api -o wide
