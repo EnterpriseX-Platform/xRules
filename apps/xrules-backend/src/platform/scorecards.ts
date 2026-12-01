@@ -4,7 +4,8 @@
 // The contract lives on the library item: inputSchema = the input words, outputSchema = outputs + "x-contract".
 // Versions are the item's rule versions; an approved version is PUBLISHED (approved by Model Validation).
 // At run time a product runs the scorecard in its own release, in-process (the step is a library reference);
-// Risk can also call it on its own: POST /api/v1/score/<scorecard>?v=<version> (see scorecardApi below).
+// Risk can also call it on its own: POST /{tenant}/v1/scores/<scorecard>?v=<version> (see scorecardApi below).
+import { scoreUrl } from '../utils/public-url.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError, ForbiddenError } from '../utils/errors.js';
 import { assertProjectAccess } from '../services/_access.js';
@@ -77,7 +78,7 @@ async function consumers(item: any) {
     return { ruleId: r.id, topicId: r.topicId, topic: t?.name || '', product: t?.product || t?.name || '', pin: ref.pin, version: ref.version ?? null, mode: ref.mode }; });
 }
 
-function view(item: any, versions: any[], users: any[], canEdit: boolean) {
+function view(item: any, versions: any[], users: any[], canEdit: boolean, tenant = '') {
   const c = C(item)!;
   const approved = versions.filter(v => v.status === 'PUBLISHED');
   const latest = approved[0]?.version ?? null;
@@ -90,7 +91,7 @@ function view(item: any, versions: any[], users: any[], canEdit: boolean) {
     // the inside is shown only to the owning team
     internals: canEdit ? { type: item.type, lines: (item.definition as any)?.lines?.length ?? 0, definition: item.definition } : null,
     canEdit,
-    api: `/api/v1/score/${encodeURIComponent(c.code)}?v=${latest ?? ''}`,
+    api: `${scoreUrl(tenant, encodeURIComponent(c.code))}?v=${latest ?? ''}`,
   };
 }
 
@@ -98,14 +99,14 @@ export async function list(projectIdOrSlug: string, user: AuthUser) {
   const p = await assertProjectAccess(projectIdOrSlug, user);
   const items = (await prisma.rule.findMany({ where: { projectId: p.id, library: true } as any, orderBy: { name: 'asc' } })).filter(C);
   const out = [];
-  for (const it of items) out.push(view(it, await prisma.ruleVersion.findMany({ where: { ruleId: it.id }, orderBy: { version: 'desc' } }), await consumers(it), false));
+  for (const it of items) out.push(view(it, await prisma.ruleVersion.findMany({ where: { ruleId: it.id }, orderBy: { version: 'desc' } }), await consumers(it), false, (user as any).tenant?.slug));
   return out;
 }
 
 export async function get(id: string, user: AuthUser) {
   const it = await itemOf(id); await assertProjectAccess(it.projectId, user);
   const canEdit = await hasTeam(user, it.projectId, C(it)!.ownerTeam);
-  return view(it, await prisma.ruleVersion.findMany({ where: { ruleId: it.id }, orderBy: { version: 'desc' } }), await consumers(it), canEdit);
+  return view(it, await prisma.ruleVersion.findMany({ where: { ruleId: it.id }, orderBy: { version: 'desc' } }), await consumers(it), canEdit, (user as any).tenant?.slug);
 }
 
 /** Make a scorecard from a product's calculation: it goes to the library (approved v1) and the product pins v1. */

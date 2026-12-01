@@ -30,7 +30,7 @@ export function RuleRelations({ ruleId, home }: { ruleId: string; home?: string 
   return (
     <div className="bg-white border border-[#e0e0e0] px-4 py-3 mb-4 space-y-2" data-testid="relations">
       <Row title="Used in">{data.flows.length ? data.flows.map((f: any) => <Chip key={f.id} href={flowHref(f)}>{label(f, home)}</Chip>) : <None />}</Row>
-      {data.operations.length > 0 && <Row title="REST API">{data.operations.map((o: any) => <Chip key={o.id} href={`/apis/${o.spec.id}`}>{o.method} /api/…/{o.spec.basePath}/v{o.spec.version}{o.path}</Chip>)}</Row>}
+      {data.operations.length > 0 && <Row title="REST API">{data.operations.map((o: any) => <Chip key={o.id} href={`/apis/${o.spec.id}`}>{o.method} /…/v{o.spec.version}/decisions/{o.spec.basePath}</Chip>)}</Row>}
     </div>
   );
 }

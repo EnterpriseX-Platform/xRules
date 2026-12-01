@@ -6,6 +6,15 @@ const nextConfig = {
   // monorepo: trace dependencies from the repo root so hoisted node_modules land in the standalone bundle
   experimental: { outputFileTracingRoot: require('path').join(__dirname, '../../') },
   reactStrictMode: true,
+  // Every Studio URL starts with the tenant (/{tenant}/p/...). Pages are written without it; these shims add it to
+  // links and router calls and hide it from usePathname (src/lib/next-shims, src/lib/tenant-path.ts).
+  webpack(config) {
+    const path = require('path');
+    config.resolve.alias = { ...config.resolve.alias,
+      'next/link$': path.join(__dirname, 'src/lib/next-shims/link.tsx'),
+      'next/navigation$': path.join(__dirname, 'src/lib/next-shims/navigation.ts') };
+    return config;
+  },
   // Short URLs. Pages still live under app/(app)/projects/[projectId]; organization-level pages use the
   // internal project names _integration / _all. Old URLs redirect to the new ones.
   async rewrites() {

@@ -163,6 +163,26 @@ Every Save creates a new immutable RuleVersion. Publishing pins it to an Environ
 
 ## API
 
+## Addresses
+
+| What | Address |
+|---|---|
+| Studio | `https://<host>/{tenant}/p/{projectId}/...`, `/{tenant}/settings/...` (old `/p/...` redirects to the session's tenant) |
+| Sign in | `/{tenant}/idp` (username first, then password) · break-glass `/{tenant}/login?local=1` · root `/` asks for the e-mail |
+| Platform admin | `/admin`, `/admin/idp` |
+| Gateway | `POST /{tenant}/v1/decisions` (product in the body) |
+| Published API | `POST /{tenant}/v{n}/decisions/{name}` (name and version set on the API page) |
+| Past decision | `GET /{tenant}/v{n}/decisions/{decisionId}` |
+| Scorecard | `POST /{tenant}/v{n}/scores/{name}` |
+| OpenAPI | `GET /{tenant}/v{n}/openapi.json` |
+| Studio backend (internal) | `/_studio/...` |
+
+The tenant in the URL must be the API key's tenant (otherwise 404); an `X-Tenant` header, when sent, must match it.
+Tenant codes are lowercase, set at creation and never change; `api, idp, login, settings, p, admin, health, static, _next, _studio` are reserved.
+Old addresses (`/xrules-api/...`, `/api/{tenant}/{name}/v{n}/...`) answer until the sunset date with `Deprecation`, `Sunset` and `Link` headers; Monitor › API Traffic lists who still calls them.
+
+Rule-level API (internal, `/api/v1`):
+
 ```bash
 curl -X POST 'https://xrules.example.com/api/v1/rules/discount-tiers/v/3/execute' \
   -H 'X-API-Key: xr_live_…' \

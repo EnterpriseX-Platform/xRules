@@ -57,7 +57,7 @@ pipeline {
                         env.PARTS.split(' ').findAll { it }.each { p ->
                             def img = "${params.IMAGE_REPO}/xrules-${p}:${env.TAG}"
                             // Studio is served at the site root on QA (UAT uses /xrules)
-                            def args = p == 'web' ? '--build-arg NEXT_PUBLIC_BASE_PATH= --build-arg NEXT_PUBLIC_BACKEND_URL=/xrules-api' : ''
+                            def args = p == 'web' ? '--build-arg NEXT_PUBLIC_BASE_PATH= --build-arg NEXT_PUBLIC_BACKEND_URL=/_studio' : ''
                             sh "docker build --pull --platform=linux/amd64 ${args} -f deploy/uat/${p}.Dockerfile -t ${img} ."
                             sh "docker push ${img}"
                         }
@@ -115,7 +115,7 @@ pipeline {
                         kubectl apply -f deploy/qa/k8s.yaml
                     fi
                     # the address API callers use, written into each OpenAPI document (no-op when unchanged)
-                    kubectl -n "$NS" set env deployment/xrules-api XRULES_PUBLIC_API_URL="${PUBLIC_URL%/}/xrules-api" >/dev/null
+                    kubectl -n "$NS" set env deployment/xrules-api XRULES_PUBLIC_API_URL="${PUBLIC_URL%/}/_studio" XRULES_PUBLIC_URL="${PUBLIC_URL%/}" >/dev/null
                     # xRules IdP (/idp): keys and the Studio client secret generated once, never printed
                     if ! kubectl -n "$NS" get secret xrules-idp >/dev/null 2>&1; then
                         set +x
@@ -211,9 +211,9 @@ pipeline {
                         kubectl -n "$NS" delete secret xrules-k6-key --ignore-not-found >/dev/null
                         kubectl -n "$NS" exec "$POD" -- node scripts/qa-perf.mjs mkkey "$PERF_SPEC_ID" 12000 | kubectl -n "$NS" create secret generic xrules-k6-key --from-file=API_KEY=/dev/stdin >/dev/null
                         kubectl -n "$NS" exec "$POD" -- node scripts/qa-perf.mjs spec "$PERF_SPEC_ID" > openapi.json
-                        SRV=$(sed -E 's#.*"servers":\\[\\{"url":"https?://[^/"]+(/xrules-api)?([^"]*)".*#\\2#' openapi.json)
+                        SRV=$(sed -E 's#.*"servers":\\[\\{"url":"https?://[^/"]+([^"]*)".*#\\1#' openapi.json)
                         OP=$(sed -E 's#.*"paths":\\{"([^"]+)".*#\\1#' openapi.json)
-                        TARGET="http://xrules-api-svc:4000$SRV$OP"
+                        TARGET="http://xrules-api-svc:4000/api$SRV$OP"   # public /{tenant}/v{n}/… is /api/{tenant}/v{n}/… inside
                         echo "target $TARGET"
                         kubectl -n "$NS" delete job xrules-k6 --ignore-not-found >/dev/null
                         kubectl -n "$NS" create configmap xrules-k6 --from-file=decision.js=tools/loadtest/decision.js --from-file=openapi.json=openapi.json --dry-run=client -o yaml | kubectl apply -f - >/dev/null
@@ -236,7 +236,7 @@ pipeline {
                 sh '''
                 for i in $(seq 1 12); do
                     w=$(curl -s -o /dev/null -w "%{http_code}" "$PUBLIC_URL/login" || true)
-                    a=$(curl -s -o /dev/null -w "%{http_code}" "$PUBLIC_URL/xrules-api/health" || true)
+                    a=$(curl -s -o /dev/null -w "%{http_code}" "$PUBLIC_URL/_studio/health" || true)
                     echo "studio $w · api $a"
                     [ "$w" = "200" ] && [ "$a" = "200" ] && exit 0
                     sleep 10

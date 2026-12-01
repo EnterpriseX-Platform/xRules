@@ -1,4 +1,5 @@
 // API Specs: an API has operations (method + path); each operation owns one flow (kind API).
+import { publicOrigin, apiPath } from '../utils/public-url.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
@@ -7,12 +8,14 @@ import type { AuthUser } from '../middleware/auth.js';
 import { invalidateArtifacts, runArtifact } from '../platform/runner.js';
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
-const RESERVED = /^v\d+$|^(rules|flows|data|auth|health|metrics)$/;
+// names that would meet a fixed public path or a decision id (GET /{tenant}/v{n}/decisions/{cuid})
+const RESERVED = /^v\d+$|^(rules|flows|data|auth|health|metrics|scores|openapi\.json|docs)$|^c[a-z0-9]{24}$/;
 
 const fmtOp = (o: any) => ({ id: o.id, specId: o.specId, method: o.method, path: o.path, summary: o.summary, requestSchema: o.requestSchema, responseSchema: o.responseSchema, flowId: o.flowId,
   flow: o.flow ? { id: o.flow.id, slug: o.flow.slug, status: o.flow.status.toLowerCase(), version: o.flow.version, nodes: (o.flow.graph?.nodes || []).length } : undefined });
 const fmt = (s: any) => ({ id: s.id, name: s.name, slug: s.slug, basePath: s.basePath, version: s.version, description: s.description, status: s.status.toLowerCase(), revision: s.revision, reviewState: s.reviewState,
-  projectId: s.projectId, url: `/api/${s.project?.workspace?.slug ? s.project.workspace.slug + '/' : ''}${s.basePath}/v${s.version}`, operations: s.operations?.map(fmtOp), createdAt: s.createdAt.toISOString(), updatedAt: s.updatedAt.toISOString() });
+  projectId: s.projectId, // public address /{tenant}/v{n}/decisions[/{name}]; the old /api/{tenant}/{name}/v{n}/… still answers (deprecated)
+  url: apiPath(s.project?.workspace?.slug || '', s.basePath, s.version), legacyUrl: `/api/${s.project?.workspace?.slug ? s.project.workspace.slug + '/' : ''}${s.basePath}/v${s.version}`, operations: s.operations?.map(fmtOp), createdAt: s.createdAt.toISOString(), updatedAt: s.updatedAt.toISOString() });
 
 export async function list(projectIdOrSlug: string, user: AuthUser) {
   const p = await assertProjectAccess(projectIdOrSlug, user);
@@ -201,6 +204,8 @@ export async function openapi(specId: string, origin?: string) {
       responses: { 200: { description: 'OK', content: { 'application/json': { schema: op.responseSchema || { type: 'object' } } } }, 400: { description: 'Invalid request' }, 401: { description: 'Missing or invalid API key' }, 403: { description: 'Key may not call this API' }, 429: { description: 'Too many requests' } },
     };
   }
+  const post = s.operations.find(o => o.method === 'POST');
+  const pub = post ? { [apiPath('', s.basePath, s.version).replace(/^\/\/v\d+/, '')]: { post: { ...paths[post.path.replace(/:(\w+)/g, '{$1}')]?.post, parameters: [] } } } : {};
   return { openapi: '3.0.3', info: { title: s.name, version: `v${s.version}.${s.revision}`, description: s.description || '' },
-    servers: [{ url: `${(process.env.XRULES_PUBLIC_API_URL || origin || '').replace(/\/$/, '')}/api/${s.project?.workspace?.slug ? s.project.workspace.slug + '/' : ''}${s.basePath}/v${s.version}` }], components: { securitySchemes: { apiKey: { type: 'apiKey', in: 'header', name: 'X-API-Key' } } }, security: [{ apiKey: [] }], paths };
+    servers: [{ url: `${publicOrigin(origin)}/${s.project?.workspace?.slug}/v${s.version}` }], components: { securitySchemes: { apiKey: { type: 'apiKey', in: 'header', name: 'X-API-Key' } } }, security: [{ apiKey: [] }], paths: pub };
 }

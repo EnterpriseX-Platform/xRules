@@ -1,12 +1,29 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
+import { tenantOfPath, stripTenant } from '@/lib/tenant-path';
 
-export function middleware(_request: NextRequest) {
-  // All auth is handled client-side via localStorage tokens + Studio Backend
-  // Middleware is a pass-through
-  return NextResponse.next();
+// Studio URLs start with the tenant: /{tenant}/p/..., /{tenant}/settings/...  The tenant is taken off here and the
+// page is served from its usual route (pages and next.config rewrites stay as they were). The page itself checks
+// the tenant against the session (lib/api.ts sends it as X-Tenant; the backend answers 404 for another tenant).
+//   /{tenant}            → home
+//   /{tenant}/idp        → sign in through the IdP (username first, then password)
+//   /{tenant}/login      → the same page; ?local=1 is the break-glass password form
+export function middleware(request: NextRequest) {
+  const { pathname, search } = request.nextUrl;
+  const tenant = tenantOfPath(pathname);
+  if (!tenant) return NextResponse.next();
+  let rest = stripTenant(pathname);
+  const url = request.nextUrl.clone();
+  if (rest === '/idp' || rest.startsWith('/idp/')) { rest = '/login'; }
+  url.pathname = rest;
+  url.search = search;
+  const headers = new Headers(request.headers);
+  headers.set('x-xr-tenant', tenant);
+  const res = NextResponse.rewrite(url, { request: { headers } });
+  res.cookies.set('xr_tenant', tenant, { path: '/', sameSite: 'lax' });
+  return res;
 }
 
 export const config = {
-  matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'],
+  matcher: ['/((?!_next/|_studio|api/|favicon.ico|.*\\.(?:png|svg|ico|jpg|jpeg|css|js|map|txt|woff2?)$).*)'],
 };

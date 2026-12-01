@@ -10,7 +10,7 @@ import { Dropdown } from '@/components/pipeline/Dropdown';
 import { TraceView } from '@/components/pipeline/TraceView';
 import { usePerms } from '@/lib/perms';
 import { useRouter } from 'next/navigation';
-import { AddressFields, addressErrors, callUrl, type ApiAddress } from '@/components/pipeline/ApiAddress';
+import { AddressFields, addressErrors, callUrl, UrlCopy, type ApiAddress } from '@/components/pipeline/ApiAddress';
 
 const METHOD_TONE: Record<string, any> = { GET: 'blue', POST: 'green', PUT: 'orange', PATCH: 'orange', DELETE: 'red' };
 
@@ -40,7 +40,7 @@ export default function SpecPage() {
   if (!s) return <div className="page-pad" />;
   return (
     <div className="page-pad">
-      <PageHead title={s.name} sub={<><span className="font-mono">{callUrl(s.url)}{oneOp ? oneOp.path : ''}</span> · {s.status === 'published' ? `live rev ${s.revision - 1}` : 'draft'}{s.reviewState !== 'NONE' && ` · review: ${s.reviewState.toLowerCase()}`}</>}
+      <PageHead title={s.name} sub={<><span className="font-mono">{callUrl(s.url)}</span> · {s.status === 'published' ? `live rev ${s.revision - 1}` : 'draft'}{s.reviewState !== 'NONE' && ` · review: ${s.reviewState.toLowerCase()}`}</>}
         actions={<>
           {perms.integrate && <Btn kind="ghost" onClick={openAddr}>Rename or move</Btn>}
           {s.reviewState === 'PENDING' ? null : s.reviewState === 'APPROVED' || tenant?.requireApproval === false
@@ -50,12 +50,13 @@ export default function SpecPage() {
       {(publish.error || submit.error) && <div className="mb-4"><Notice kind="error">{String(((publish.error || submit.error) as any).message)}</Notice></div>}
       {notLive && s.status !== 'published' && !publish.isSuccess && <div className="mb-4"><Notice kind="info">Saved as a draft, not live yet: {notLive}</Notice></div>}
       {publish.isSuccess && <div className="mb-4"><Notice kind="success">Live at {callUrl(s.url)}</Notice></div>}
+      <div className="mb-6"><UrlCopy url={callUrl(s.url)} /></div>
       {moved && <div className="mb-4"><Notice kind="success">New version created as a draft. Submit it for review to publish it. {moved}</Notice></div>}
       {addrOpen && (
         <Modal title="Rename or move" onClose={() => setAddrOpen(false)} wide onSubmit={() => saveAddr.mutate()}
           submitLabel={saveAddr.isPending ? 'Saving…' : live && addrChanged ? 'Create new version' : 'Save'}
           submitDisabled={saveAddr.isPending || !!Object.keys(addressErrors(addr, !!oneOp)).length} error={saveAddr.error ? String((saveAddr.error as any).message) : null}>
-          <AddressFields value={addr} onChange={setAddr} tenant={s.url.split('/')[2]} withOp={!!oneOp} />
+          <AddressFields value={addr} onChange={setAddr} tenant={s.url.split('/')[1]} withOp={!!oneOp} />
           {live && addrChanged && <div className="mt-4 text-[14px]">This API is live. A changed address becomes version {addr.version} as a draft, published after approval; {s.url} keeps working.</div>}
         </Modal>
       )}

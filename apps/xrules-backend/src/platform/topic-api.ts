@@ -1,6 +1,7 @@
 // A topic as a REST decision API: one POST operation whose flow is API input → topic → API response.
 // Request and response schemas come from the topic's own test cases (their inputs, and the answer of a run),
 // so the OpenAPI document shows the real fields the topic reads and returns.
+import { publicOrigin } from '../utils/public-url.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
@@ -147,5 +148,5 @@ export async function exposeTopic(topicId: string, body: { basePath?: string; na
   invalidateRoutes();
   const spec = await specs.get(specId, user);
   return { spec, operationId: opId, published: published || spec.status === 'published', publishError, check, newVersionOf,
-    apiUrl: `${(process.env.XRULES_PUBLIC_API_URL || '').replace(/\/$/, '')}${spec.url}${(spec.operations || []).find((o: any) => o.id === opId)?.path || OP_PATH}`, openapiUrl: `/platform/specs/${specId}/openapi.json` };
+    apiUrl: `${publicOrigin()}${spec.url}`, openapiUrl: `/platform/specs/${specId}/openapi.json` };
 }

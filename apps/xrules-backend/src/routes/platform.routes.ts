@@ -13,8 +13,8 @@ import { enqueue } from '../platform/queue.js';
 
 import { projectScope, integrationProject, listAcross } from '../platform/scope.js';
 const r = Router();
-// the address callers use: behind the proxy the API lives under /xrules-api on the public host
-const publicOrigin = (req: any) => `${req.headers['x-forwarded-proto'] || req.protocol}://${req.headers['x-forwarded-host'] || req.get('host')}${req.headers['x-forwarded-prefix'] || ''}`;
+// the address callers use: public APIs live under /api/{tenant} on the public host (never under /_studio or /xrules-api)
+const publicOrigin = (req: any) => `${req.headers['x-forwarded-proto'] || req.protocol}://${req.headers['x-forwarded-host'] || req.get('host')}`;
 const ok = (res: any, data: any, status = 200) => res.status(status).json({ success: true, data });
 const h = (fn: (req: any) => Promise<any>, status = 200) => async (req: any, res: any, next: any) => { try { ok(res, await fn(req), status); } catch (e) { next(e); } };
 
@@ -236,6 +236,8 @@ r.post('/explore/query', authMiddleware, h(async req => (await import('../platfo
 r.post('/explore/labels', authMiddleware, h(async req => (await import('../platform/explore.js')).labels(req.body || {}, req.user)));
 r.get('/explore/event/:kind/:id', authMiddleware, h(async req => (await import('../platform/explore.js')).event(req.params.kind, req.params.id, req.user)));
 r.get('/explore/compare', authMiddleware, h(async req => (await import('../platform/explore.js')).compare(String(req.query.project_id), String(req.query.a), String(req.query.b), req.user)));
+// callers still on old public addresses (Monitor › Old addresses)
+r.get('/monitor/legacy-callers', authMiddleware, h(async req => (await import('../platform/legacy-callers.js')).list((req as any).tenant?.slug || '')));
 r.get('/monitor/overview', authMiddleware, h(async req => (await import('../platform/monitor.js')).overview(String(req.query.project_id), req.user)));
 r.get('/monitor/traffic', authMiddleware, h(async req => (await import('../platform/monitor.js')).traffic(String(req.query.project_id), req.user, Number(req.query.hours) || 24)));
 r.get('/monitor/decisions', authMiddleware, h(async req => (await import('../platform/monitor.js')).decisions(String(req.query.project_id), req.user, Number(req.query.hours) || 168)));

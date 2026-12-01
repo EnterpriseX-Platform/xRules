@@ -1,29 +1,46 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { usePathname, useRouter } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { useAuth } from '@/lib/store';
-import { Welcome } from '@/components/welcome/Welcome';
+import { RootGate } from '@/components/auth/RootGate';
+import { tenantOfPath } from '@/lib/tenant-path';
 
+// Studio URLs start with the tenant (/{tenant}/p/...). Here, before any page renders:
+//   /                       signed in → /{their tenant}; remembered tenant → /{tenant}/idp; else the e-mail step
+//   /{tenant}/...           signed out → /{tenant}/idp; another tenant than the session's → Not found (nothing leaks)
+//   /p/..., /settings, ...  (old URLs) → the same page under the session's tenant
+//   /admin/idp              platform operators' sign-in
 export default function AppLayout({ children }: { children: React.ReactNode }) {
-  const router = useRouter();
-  const pathname = usePathname();
   const token = useAuth((s) => s.token);
-  // null until we have looked at localStorage, so neither page flashes.
-  const [signedOut, setSignedOut] = useState<boolean | null>(null);
+  const workspace = useAuth((s: any) => s.workspace);
+  const [view, setView] = useState<'wait' | 'gate' | 'missing' | 'app'>('wait');
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const t = localStorage.getItem('xrules_token');
-    const out = !t && !token;
-    setSignedOut(out);
-    // "/" shows the product page to signed-out visitors; every other screen still goes to sign in.
-    if (out && pathname !== '/') router.replace('/login');
-  }, [token, router, pathname]);
+    const { pathname, search } = window.location;
+    const signedIn = !!(localStorage.getItem('xrules_token') || token);
+    const mine: string | null = workspace?.slug || null;
+    const inUrl = tenantOfPath(pathname);
+    let remembered: string | null = null; try { remembered = localStorage.getItem('xrules_last_tenant'); } catch {}
+    const next = encodeURIComponent(pathname + search);
+    if (pathname === '/admin/idp') { window.location.replace(`/login?next=${encodeURIComponent('/admin')}`); return; }
+    if (pathname === '/') {
+      if (signedIn && mine) { window.location.replace(`/${mine}`); return; }
+      if (remembered) { window.location.replace(`/${remembered}/idp`); return; }
+      setView('gate'); return;
+    }
+    if (!signedIn) { window.location.replace(inUrl ? `/${inUrl}/idp?next=${next}` : remembered ? `/${remembered}/idp?next=${encodeURIComponent(`/${remembered}${pathname}${search}`)}` : '/'); return; }
+    if (pathname.startsWith('/admin')) { setView('app'); return; }
+    if (!inUrl) { if (mine) { window.location.replace(`/${mine}${pathname}${search}`); return; } setView('app'); return; }
+    if (mine && inUrl !== mine) { setView('missing'); return; }
+    try { localStorage.setItem('xrules_last_tenant', inUrl); } catch {}
+    setView('app');
+  }, [token, workspace?.slug]);
 
-  if (signedOut === null) return null;
-  if (signedOut) return pathname === '/' ? <Welcome /> : null;
+  if (view === 'wait') return null;
+  if (view === 'gate') return <RootGate />;
+  if (view === 'missing') return <div className="min-h-screen bg-white flex items-center justify-center p-6 text-[14px] text-[#525252]">Page not found</div>;
   // a page shown inside another (the rule editor in a flow step's panel) comes without the shell
   if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('embed') === '1') return <div className="min-h-screen bg-white">{children}</div>;
   return <AppShell>{children}</AppShell>;

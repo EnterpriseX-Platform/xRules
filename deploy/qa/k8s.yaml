@@ -1,4 +1,4 @@
-# xRules on kt1-qa · https://xrules.oneweb.tech (Studio at /, API at /xrules-api/)
+# xRules on kt1-qa · https://xrules.oneweb.tech — Studio /{tenant}/..., public API /{tenant}/v{n}/..., Studio backend /_studio/ (old /xrules-api/ for 90 days)
 # Same pattern as FactoryX/MaintainX: ingress nginx + cert-manager letsencrypt-prod, storage nfs-openedx, images docker.io/avalantoneweb.
 # Images are set by Jenkins (FactoryX/xrules). Secret xrules-secret is created by the first Jenkins run — never committed.
 apiVersion: v1
@@ -168,9 +168,50 @@ metadata:
     nginx.ingress.kubernetes.io/rewrite-target: /$2
     nginx.ingress.kubernetes.io/proxy-body-size: 50m
     nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    # old address (90 days): the API marks public calls that arrive this way as deprecated
+    nginx.ingress.kubernetes.io/x-forwarded-prefix: /xrules-api
 spec:
   ingressClassName: nginx
   tls: [{ hosts: [xrules.oneweb.tech], secretName: xrules-tls }]
   rules:
     - host: xrules.oneweb.tech
       http: { paths: [{ path: /xrules-api(/|$)(.*), pathType: ImplementationSpecific, backend: { service: { name: xrules-api-svc, port: { number: 4000 } } } }] }
+---
+# The Studio's own backend (not a public API): /_studio/... → the API service without the prefix
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: xrules-studio-api
+  namespace: xrules
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/use-regex: "true"
+    nginx.ingress.kubernetes.io/rewrite-target: /$2
+    nginx.ingress.kubernetes.io/proxy-body-size: 50m
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+spec:
+  ingressClassName: nginx
+  tls: [{ hosts: [xrules.oneweb.tech], secretName: xrules-tls }]
+  rules:
+    - host: xrules.oneweb.tech
+      http: { paths: [{ path: /_studio(/|$)(.*), pathType: ImplementationSpecific, backend: { service: { name: xrules-api-svc, port: { number: 4000 } } } }] }
+---
+# Public API: /{tenant}/v{n}/decisions[/{name}], /{tenant}/v{n}/scores/{name}, /{tenant}/v{n}/openapi.json
+# → the API service as /api/{tenant}/v{n}/... (Studio paths never have v{digits} after the tenant)
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: xrules-public-api
+  namespace: xrules
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/use-regex: "true"
+    nginx.ingress.kubernetes.io/rewrite-target: /api/$1/$2$3
+    nginx.ingress.kubernetes.io/proxy-body-size: 50m
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+spec:
+  ingressClassName: nginx
+  tls: [{ hosts: [xrules.oneweb.tech], secretName: xrules-tls }]
+  rules:
+    - host: xrules.oneweb.tech
+      http: { paths: [{ path: "/([a-z0-9][a-z0-9-]*)/(v[0-9]+)(/.*)?$", pathType: ImplementationSpecific, backend: { service: { name: xrules-api-svc, port: { number: 4000 } } } }] }

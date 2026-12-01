@@ -1,0 +1,124 @@
+// Public API — tenant and version first, nouns only (Google API Design Guide / AIP):
+//   POST /{tenant}/v{n}/decisions              the tenant's gateway (the API published with no name; product in the body)
+//   POST /{tenant}/v{n}/decisions/{name}       an API the user published under that name and version
+//   GET  /{tenant}/v{n}/decisions/{decisionId} one past decision (CUID from the execution record)
+//   POST /{tenant}/v{n}/scores/{name}          a scorecard
+//   GET  /{tenant}/v{n}/openapi.json           OpenAPI of the APIs the key may call
+// The ingress sends /{tenant}/v{n}/... here as /api/{tenant}/v{n}/... (see deploy/qa/k8s.yaml).
+// An unknown tenant, a key of another tenant, or an X-Tenant header that differs from the URL all answer 404.
+import { Router, type Request, type Response, type NextFunction } from 'express';
+import { prisma } from '../config/database.js';
+import { validateApiKey } from '../services/apikeys.service.js';
+import { isReservedTenant, publicOrigin, GATEWAY_NAME, isCuid } from '../utils/public-url.js';
+import { handler as gateway } from './gateway.routes.js';
+
+const r = Router();
+const notFound = (res: Response) => res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Not found' } });
+const VER = /^v\d+$/;
+
+const tenants = new Map<string, { at: number; id: string | null }>();
+async function tenantId(slug: string) {
+  const hit = tenants.get(slug);
+  if (hit && Date.now() - hit.at < 60_000) return hit.id;
+  const w = await prisma.workspace.findUnique({ where: { slug }, select: { id: true, suspended: true } }).catch(() => null);
+  const id = w && !w.suspended ? w.id : null;
+  tenants.set(slug, { at: Date.now(), id });
+  return id;
+}
+
+async function urlTenant(req: Request, res: Response, next: NextFunction) {
+  const slug = req.params.tenant;
+  if (!VER.test(req.params.ver) || isReservedTenant(slug)) return next('route');
+  const id = await tenantId(slug);
+  if (!id) return notFound(res);
+  const h = req.headers['x-tenant'] as string | undefined;
+  if (h && h !== slug && h !== id) return notFound(res);
+  (req as any).apiTenant = slug; (req as any).apiTenantId = id;
+  next();
+}
+
+async function keyOf(req: Request, res: Response) {
+  const raw = req.headers['x-api-key'] as string | undefined;
+  if (!raw) { res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'X-API-Key header is required' } }); return null; }
+  const k: any = await validateApiKey(raw);
+  if (!k) { res.status(401).json({ error: { code: 'INVALID_API_KEY', message: 'Invalid, expired or disabled API key' } }); return null; }
+  (req as any).apiKeyPrefix = k.prefix;
+  if (k.workspaceId !== (req as any).apiTenantId) { notFound(res); return null; }
+  return k;
+}
+
+const origin = (req: Request) => publicOrigin(`${req.protocol}://${req.get('host')}`);
+
+r.get('/:tenant/:ver/openapi.json', urlTenant, async (req, res, next) => {
+  try {
+    const k = await keyOf(req, res); if (!k) return;
+    const { openapi } = await import('../services/apispecs.service.js');
+    const version = Number(req.params.ver.slice(1));
+    const specs = await prisma.apiSpec.findMany({ where: { status: 'PUBLISHED', version, id: { in: k.specIds || [] }, project: { workspaceId: k.workspaceId } }, select: { id: true, basePath: true }, orderBy: { basePath: 'asc' } });
+    const paths: any = {}; let schemes: any = {};
+    for (const s of specs) {
+      const doc: any = await openapi(s.id, origin(req));
+      schemes = { ...schemes, ...(doc.components?.securitySchemes || {}) };
+      const post = Object.values(doc.paths || {}).map((v: any) => v.post).find(Boolean);
+      if (post) paths[s.basePath === GATEWAY_NAME ? '/decisions' : `/decisions/${s.basePath}`] = { post };
+    }
+    paths['/decisions/{decisionId}'] = { get: { summary: 'One past decision', parameters: [{ name: 'decisionId', in: 'path', required: true, schema: { type: 'string' } }], responses: { 200: { description: 'OK' }, 404: { description: 'Not found' } } } };
+    res.json({ openapi: '3.0.3', info: { title: `${req.params.tenant} decisions`, version: req.params.ver },
+      servers: [{ url: `${origin(req)}/${req.params.tenant}/${req.params.ver}` }],
+      components: { securitySchemes: schemes }, security: [{ apiKey: [] }], paths });
+  } catch (e) { next(e); }
+});
+
+// which operation of a published API answers POST …/decisions[/{name}]
+const ops = new Map<string, { at: number; path: string | null }>();
+async function opPath(tenant: string, name: string, version: number) {
+  const k = `${tenant}/${name}/${version}`;
+  const hit = ops.get(k);
+  if (hit && Date.now() - hit.at < 30_000) return hit.path;
+  const s = await prisma.apiSpec.findFirst({ where: { status: 'PUBLISHED', basePath: name, version, project: { workspace: { slug: tenant } } }, include: { operations: true } });
+  const op = s?.operations.find(o => o.method === 'POST');
+  ops.set(k, { at: Date.now(), path: op?.path ?? null });
+  return op?.path ?? null;
+}
+
+async function decide(req: Request, res: Response, next: NextFunction, name: string) {
+  try {
+    const p = await opPath(req.params.tenant, name, Number(req.params.ver.slice(1)));
+    if (p == null) return notFound(res);
+    // a path parameter in the operation ({product}) is filled from the body
+    const filled = p.replace(/\{(\w+)\}|:(\w+)/g, (_m, a, b) => encodeURIComponent(String(req.body?.[a || b] ?? req.body?.input?.[a || b] ?? '')));
+    req.params = { tenant: req.params.tenant, base: name, ver: req.params.ver, 0: filled.replace(/^\//, '') } as any;
+    return gateway(req, res, next);
+  } catch (e) { next(e); }
+}
+
+r.post('/:tenant/:ver/decisions', urlTenant, (req, res, next) => decide(req, res, next, GATEWAY_NAME));
+r.post('/:tenant/:ver/decisions/:name', urlTenant, (req, res, next) => isCuid(req.params.name) ? notFound(res) : decide(req, res, next, req.params.name));
+
+r.get('/:tenant/:ver/decisions/:id', urlTenant, async (req, res, next) => {
+  try {
+    const k = await keyOf(req, res); if (!k) return;
+    if (!isCuid(req.params.id)) return notFound(res);
+    const e: any = await prisma.execution.findUnique({ where: { id: req.params.id }, select: { id: true, status: true, output: true, error: true, duration: true, createdAt: true, requestId: true, apiKeyId: true, ruleId: true, flowId: true } });
+    if (!e) return notFound(res);
+    const pid = e.ruleId ? (await prisma.rule.findUnique({ where: { id: e.ruleId }, select: { projectId: true } }))?.projectId
+      : e.flowId ? (await prisma.flow.findUnique({ where: { id: e.flowId }, select: { projectId: true } }))?.projectId : null;
+    const ws = pid ? (await prisma.project.findUnique({ where: { id: pid }, select: { workspaceId: true } }))?.workspaceId : null;
+    if (ws !== k.workspaceId) return notFound(res);
+    // the key that made the decision may read it back; other keys need the read scope
+    if (e.apiKeyId !== k.keyId && !k.scopes?.includes('read')) return notFound(res);
+    res.json({ id: e.id, status: e.status, output: e.output, error: e.error || undefined, durationMs: e.duration, requestId: e.requestId, createTime: e.createdAt });
+  } catch (err) { next(err); }
+});
+
+r.post('/:tenant/:ver/scores/:name', urlTenant, async (req, res, next) => {
+  try {
+    const k = await keyOf(req, res); if (!k) return;
+    if (!k.scopes?.includes('execute')) { res.status(403).json({ error: { code: 'FORBIDDEN', message: 'API key needs the execute scope' } }); return; }
+    const S = await import('../platform/scorecards.js');
+    const body = req.body?.input ?? req.body?.data ?? req.body;
+    res.json(await S.score(req.params.name, req.query.v as string, body, { workspaceId: k.workspaceId }));
+  } catch (e) { next(e); }
+});
+
+export default r;

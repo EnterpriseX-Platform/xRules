@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { Logo } from '@/components/ui/Logo';
 import { authApi } from '@/lib/api';
 import { useAuth } from '@/lib/store';
+import { withTenant } from '@/lib/tenant-path';
 
 const BACKEND = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
 const SSO_ERRORS: Record<string, string> = {
@@ -65,7 +66,9 @@ export default function LoginPage() {
         res.refresh_token,
       );
       const next = new URLSearchParams(window.location.search).get('next');
-      router.push(next || (res.user?.isSystemAdmin && !res.workspace?.id ? `/admin` : `/projects`));
+      const slug = res.workspace?.slug || tenant;
+      try { localStorage.setItem('xrules_last_tenant', slug); } catch {}
+      router.push(res.user?.isSystemAdmin && !res.workspace?.id ? `/admin` : withTenant(next || '/projects', slug));
     } catch (e: any) {
       setError(e.message || 'Login failed');
     } finally {

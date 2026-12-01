@@ -6,6 +6,7 @@
 // The routing table is data: every topic marked settings.gateway.enabled is a product of the gateway, keyed by the
 // slug of its product name (or topic name). A product may add rules before / after its decision
 // (settings.gateway.before / after: rule slugs) without copying the flow. The answer is one envelope for every product.
+import { publicOrigin } from '../utils/public-url.js';
 import Ajv from 'ajv';
 import { prisma } from '../config/database.js';
 import { NotFoundError } from '../utils/errors.js';
@@ -148,7 +149,7 @@ export async function addToGateway(topicId: string, body: { requestSchema?: any;
   const spec = await specs.get(op.specId, user);
   const product = productSlug(t);
   return { gateway: true, spec, operationId: op.id, product, published, publishError, products: [...(await routes(t.projectId)).keys()],
-    apiUrl: `${(process.env.XRULES_PUBLIC_API_URL || '').replace(/\/$/, '')}${spec.url}/${product}`, openapiUrl: `/platform/specs/${op.specId}/openapi.json` };
+    apiUrl: `${publicOrigin()}${spec.url}`, legacyApiUrl: `${publicOrigin()}${spec.legacyUrl}/${product}`, openapiUrl: `/platform/specs/${op.specId}/openapi.json` };
 }
 
 /** Request: per product schemas (OpenAPI shows them as oneOf; the Check request step applies the routed one). */

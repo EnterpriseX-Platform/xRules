@@ -1,5 +1,5 @@
-// Public API gateway: /api/{tenant}/{basePath}/v{version}{operation.path}
-// (legacy /api/{basePath}/v{n}/… still resolves when exactly one tenant publishes that base path)
+// Public API gateway: /api/{tenant}/{name}/v{version}{operation.path}  (the tenant is checked in publicTenant.routes.ts)
+// (old /api/{name}/v{n}/… still resolves when exactly one tenant publishes that name; answers carry Deprecation/Sunset/Link)
 // key → spec permission → rate limit → schema → idempotency → run published operation flow.
 import { Router, type Request, type Response } from 'express';
 import Ajv from 'ajv';
@@ -53,7 +53,7 @@ setInterval(() => { const cut = Date.now() - 86_400_000; for (const [k, v] of id
 
 const err = (res: Response, status: number, code: string, message: string, extra: any = {}) => res.status(status).json({ error: { code, message, ...extra } });
 
-const handler = async (req: Request, res: Response, next: any) => {
+export const handler = async (req: Request, res: Response, next: any) => {
   if (!/^v\d+$/.test(req.params.ver)) return next();
   const tableKey = `${req.params.tenant ?? '*'}/${req.params.base}/${req.params.ver}`;
   const requestId = (req.headers['x-request-id'] as string) || newRequestId();
@@ -74,7 +74,9 @@ const handler = async (req: Request, res: Response, next: any) => {
     if (!raw) return err(res, 401, 'UNAUTHORIZED', 'X-API-Key header is required');
     const key: any = await validateApiKey(raw);
     if (!key) return err(res, 401, 'INVALID_API_KEY', 'Invalid, expired or disabled API key');
-    if (key.workspaceId !== route.workspaceId) return err(res, 403, 'FORBIDDEN', 'This key belongs to another tenant');
+    (req as any).apiKeyPrefix = key.prefix; if (!(req as any).apiTenant) (req as any).apiTenant = key.workspaceSlug;
+    // tenant in the URL: a key of another tenant gets 404 (existence is not leaked)
+    if (key.workspaceId !== route.workspaceId) return req.params.tenant ? err(res, 404, 'NOT_FOUND', 'Not found') : err(res, 403, 'FORBIDDEN', 'This key belongs to another tenant');
     if (!(key.specIds || []).includes(route.specId)) return err(res, 403, 'FORBIDDEN', 'This key may not call this API');
     const rl = allow(key.keyId, key.rateLimitPerMin || 600);
     res.setHeader('X-RateLimit-Remaining', String(rl.left));

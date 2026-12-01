@@ -61,6 +61,21 @@ router.post('/act-as/return', authMiddleware, async (req, res, next) => {
   try { res.json({ success: true, data: await (await AS()).back(req.user!, tenantOf(req)) }); } catch (err) { next(err); }
 });
 
+// ---- Where does this e-mail sign in? (the root page's e-mail step; one user = one tenant)
+// Answers only a sign-in address: /{tenant}/idp, /admin/idp for platform operators, or null (same answer for unknown,
+// disabled and suspended, so tenants are not revealed for e-mails that have none).
+router.get('/where', async (req, res, next) => {
+  try {
+    const { prisma } = await import('../config/database.js');
+    const email = String(req.query.email || '').trim().toLowerCase();
+    const u = email ? await prisma.user.findUnique({ where: { email }, select: { disabled: true, isSystemAdmin: true, workspaces: { select: { workspace: { select: { slug: true, suspended: true } } }, orderBy: { createdAt: 'asc' } } } as any }).catch(() => null) as any : null;
+    const ws = u && !u.disabled ? (u.workspaces || []).map((m: any) => m.workspace).find((w: any) => !w.suspended) : null;
+    const signIn = ws ? `/${ws.slug}/idp` : u && !u.disabled && u.isSystemAdmin ? '/admin/idp' : null;
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ success: true, data: { signIn } });
+  } catch (err) { next(err); }
+});
+
 // ---- Single sign-on (OpenID Connect; Settings › Identity provider)
 const SSO = () => import('../services/sso.service.js');
 router.get('/sso', async (_req, res, next) => {

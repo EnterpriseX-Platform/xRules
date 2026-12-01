@@ -1,0 +1,46 @@
+// Every Studio URL starts with the tenant code: /{tenant}/p/{projectId}/..., /{tenant}/settings/...
+// Pages are written without it (/p/..., /settings); links, router calls and redirects add it, and the middleware
+// strips it again before routing. /admin (platform), /_studio (backend), /idp and /api stay outside any tenant.
+
+/** First path segments that are Studio screens, not tenants (old un-prefixed URLs). */
+export const STUDIO_ROOTS = ['p', 'projects', 'settings', 'login', 'signup', 'welcome', 'connections', 'apis', 'flows', 'triggers',
+  'data-sets', 'test-results', 'approvals', 'monitor', 'executions', 'tests', 'test-runs', 'test-suites', 'simulations', 'releases'];
+/** Never a tenant and never prefixed. */
+export const OUTSIDE = ['admin', 'api', 'idp', '_studio', '_next', 'static', 'health', 'xrules-api', 'xrules-idp', 'favicon.ico'];
+export const RESERVED_TENANTS = ['api', 'idp', 'login', 'settings', 'p', 'admin', 'health', 'static', '_next', '_studio'];
+
+const CODE = /^[a-z0-9][a-z0-9-]*$/;
+
+/** The tenant at the start of a path, or null. */
+export function tenantOfPath(path: string): string | null {
+  const seg = (path.split('?')[0].split('/')[1] || '').toLowerCase();
+  if (!seg || !CODE.test(seg) || STUDIO_ROOTS.includes(seg) || OUTSIDE.includes(seg) || seg.includes('.')) return null;
+  return seg;
+}
+
+/** /{tenant}/rest → /rest (unchanged when there is no tenant). */
+export function stripTenant(path: string): string {
+  const t = tenantOfPath(path);
+  if (!t) return path;
+  const rest = path.slice(t.length + 1);
+  return rest === '' || rest.startsWith('?') || rest.startsWith('#') ? '/' + rest : rest;
+}
+
+function storedTenant(): string | null {
+  try { return JSON.parse(localStorage.getItem('xrules-auth') || '{}')?.state?.workspace?.slug || localStorage.getItem('xrules_last_tenant') || null; } catch { return null; }
+}
+
+/** The tenant this page is in: from the URL, else the session's. */
+export function currentTenant(): string | null {
+  if (typeof window === 'undefined') return null;
+  return tenantOfPath(window.location.pathname) || storedTenant();
+}
+
+/** Adds the tenant to an in-app path: /p/x → /{tenant}/p/x. Absolute URLs, /admin and already-prefixed paths are left alone. */
+export function withTenant(href: string, tenant: string | null = currentTenant()): string {
+  if (!tenant || typeof href !== 'string' || !href.startsWith('/') || href.startsWith('//')) return href;
+  const seg = (href.split(/[?#]/)[0].split('/')[1] || '');
+  if (OUTSIDE.includes(seg) || tenantOfPath(href)) return href;                // outside any tenant, or already has one
+  if (seg === 'login' || seg === 'signup' || seg === 'welcome') return href;   // sign-in pages are shared; /{tenant}/login is reached on purpose
+  return href === '/' ? `/${tenant}` : href.startsWith('/?') || href.startsWith('/#') ? `/${tenant}${href.slice(1)}` : `/${tenant}${href}`;
+}

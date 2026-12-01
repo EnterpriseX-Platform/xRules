@@ -15,6 +15,8 @@ import dataRoutes from './data.routes.js';
 import platformRoutes from './platform.routes.js';
 import { productionReadOnly } from '../modules/index.js';
 import gatewayRoutes from './gateway.routes.js';
+import publicTenantRoutes from './publicTenant.routes.js';
+import { legacyHeaders } from '../platform/legacy-callers.js';
 import publicExecuteRoutes from './publicExecute.routes.js';
 import publicReadRoutes from './publicRead.routes.js';
 import testcasesRoutes from './testcases.routes.js';
@@ -47,6 +49,9 @@ router.use('/admin', adminRoutes);
 router.use('/auth', usersRoutes);
 
 // Public API (Solver / API key)
+// public API: /api/{tenant}/... (old addresses keep answering with Deprecation/Sunset/Link)
+router.use(legacyHeaders);
+router.use('/api', publicTenantRoutes);
 router.use('/api/v1', publicExecuteRoutes);
 router.use('/api/v1', publicReadRoutes);
 router.use('/api/v1', openapiRoutes);

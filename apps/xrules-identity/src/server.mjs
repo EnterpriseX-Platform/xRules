@@ -15,7 +15,7 @@
  *   IDP_CLIENTS           JSON array of clients, or the single Studio client from:
  *   IDP_CLIENT_ID         xrules-studio
  *   IDP_CLIENT_SECRET     its secret (the Studio API has the same value as SSO_CLIENT_SECRET)
- *   IDP_REDIRECT_URIS     comma separated; default <issuer origin>/xrules-api/auth/sso/callback
+ *   IDP_REDIRECT_URIS     comma separated; default <issuer origin>/_studio/auth/sso/callback (and the old /xrules-api one for 90 days)
  *   IDP_STORE             postgres (default) or memory (one replica, a restart forgets every sign-in)
  *   PORT                  4700
  */
@@ -103,7 +103,7 @@ async function checkPassword(email, password) {
 // ---- clients
 function clients() {
   if (process.env.IDP_CLIENTS) return JSON.parse(process.env.IDP_CLIENTS);
-  const redirects = (process.env.IDP_REDIRECT_URIS || `${origin}/xrules-api/auth/sso/callback`).split(",").map(s => s.trim()).filter(Boolean);
+  const redirects = (process.env.IDP_REDIRECT_URIS || `${origin}/_studio/auth/sso/callback,${origin}/xrules-api/auth/sso/callback`).split(",").map(s => s.trim()).filter(Boolean);
   return [{
     client_id: process.env.IDP_CLIENT_ID || "xrules-studio",
     client_secret: need("IDP_CLIENT_SECRET"),

@@ -312,7 +312,6 @@ function ApiTab({ rule }: { rule: any }) {
   const { data } = useQuery({ queryKey: ['used-by', 'rule', rule.id], queryFn: () => api.get<any>(`/rules/${rule.id}/used-by`) });
   const [tenant] = useState(() => { try { return JSON.parse(localStorage.getItem('xrules-auth') || '{}')?.state?.workspace?.slug || ''; } catch { return ''; } });
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  const apiBase = `${origin}${process.env.NEXT_PUBLIC_BACKEND_URL || ''}/api/${tenant}`;
   const sample: Record<string, any> = {};
   ((rule.definition as any)?.inputs || []).forEach((c: any) => { if (c?.name) sample[c.name] = c.type === 'number' ? 0 : ''; });
   const ops: any[] = data?.operations || [];
@@ -325,7 +324,7 @@ function ApiTab({ rule }: { rule: any }) {
         </div>
       )}
       {ops.map((o: any) => {
-        const url = `${apiBase}/${o.spec.basePath}/v${o.spec.version}${o.path}`;
+        const url = `${origin}/${tenant}/v${o.spec.version}/decisions${o.spec.basePath === 'decisions' ? '' : `/${o.spec.basePath}`}`;
         const curl = `curl -X ${o.method} '${url}' \\\n  -H 'Content-Type: application/json' \\\n  -H 'X-API-Key: YOUR_API_KEY'${o.method === 'GET' ? '' : ` \\\n  -d '${JSON.stringify(sample)}'`}`;
         return (
           <div key={o.id} className="card p-4 space-y-3">

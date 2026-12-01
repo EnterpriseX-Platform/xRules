@@ -142,7 +142,8 @@ export async function tenantGuard(req: Request, res: Response, next: NextFunctio
   try {
     const wanted = (req.headers['x-tenant'] as string) || (req.query.workspace as string) || undefined;
     const tenant = await resolveTenant(user, wanted);
-    if (!tenant) return deny(res, 403, 'TENANT_FORBIDDEN', wanted ? `Not a member of tenant '${wanted}'` : 'No tenant membership');
+    // another tenant (from the URL) answers 404 like a tenant that does not exist (nothing leaks)
+    if (!tenant) return wanted ? deny(res, 404, 'NOT_FOUND', 'Not found') : deny(res, 403, 'TENANT_FORBIDDEN', 'No tenant membership');
     req.tenant = tenant;
     (user as any).tenant = tenant;                             // services resolve tenant-wide scopes from the user
 

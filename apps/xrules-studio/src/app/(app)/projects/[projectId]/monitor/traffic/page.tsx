@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { PageHead, Table, Td, Tag, Panel, pct } from '@/components/pipeline/ui';
+import { PageHead, Table, Td, Tag, Panel, pct, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 
 function buckets(series: any[], hours: number) {
@@ -45,6 +45,7 @@ function Bars({ series: raw, hours }: { series: any[]; hours: number }) {
 export default function TrafficPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const [hours, setHours] = useState('24');
+  const { data: old } = useQuery({ queryKey: ['legacy-callers'], queryFn: () => api.get<any[]>('/platform/monitor/legacy-callers'), refetchInterval: 60000 });
   const { data: t } = useQuery({ queryKey: ['traffic', projectId, hours], queryFn: () => api.get<any>(`/platform/monitor/traffic?project_id=${projectId}&hours=${hours}`), refetchInterval: 30000 });
   return (
     <div className="page-pad">
@@ -55,7 +56,7 @@ export default function TrafficPage() {
           <div className="mt-2 text-[12px] text-[#525252]"><span className="inline-block w-3 h-3 bg-[#0f62fe] mr-1 align-middle" />Succeeded <span className="inline-block w-3 h-3 bg-[#da1e28] mx-1 align-middle" />Errors</div></Panel>
         <Table head={['Operation', 'Calls', 'Errors', 'p50', 'p95', 'p99']}>
           {t.operations.map((o: any) => (
-            <tr key={o.id}><Td><span className="font-mono text-[13px]"><b>{o.method}</b> /api/{o.tenant ? `${o.tenant}/` : ''}{o.basePath}/v{o.version}{o.path}</span><div className="text-[12px] text-[#525252]">{o.spec}</div></Td>
+            <tr key={o.id}><Td><span className="font-mono text-[13px]"><b>{o.method}</b> /{o.tenant}/v{o.version}/decisions{o.basePath === 'decisions' ? '' : `/${o.basePath}`}</span><div className="text-[12px] text-[#525252]">{o.spec}</div></Td>
               <Td mono>{o.calls.toLocaleString()}</Td>
               <Td>{o.errors ? <Tag tone={pct(o.errors, o.calls) > 5 ? 'red' : 'orange'}>{pct(o.errors, o.calls)}%</Tag> : <span className="text-[#525252]">0</span>}</Td>
               <Td mono>{o.p50 != null ? Math.round(o.p50) : '—'}</Td><Td mono>{o.p95 != null ? Math.round(o.p95) : '—'}</Td><Td mono>{o.p99 != null ? Math.round(o.p99) : '—'}</Td></tr>
@@ -64,6 +65,10 @@ export default function TrafficPage() {
         <h2 className="text-[20px] mt-8 mb-3">By calling system</h2>
         <Table head={['Key', 'System', 'Calls', 'Errors']}>
           {t.keys.map((k: any) => <tr key={k.id}><Td>{k.name} <span className="font-mono text-[12px] text-[#525252]">{k.prefix}</span></Td><Td>{k.systemName || '—'}</Td><Td mono>{k.calls.toLocaleString()}</Td><Td mono>{k.errors}</Td></tr>)}
+        </Table>
+        <h2 className="text-[20px] mt-8 mb-3">Old addresses still in use</h2>
+        <Table head={['Old address', 'New address', 'Key', 'Calls', 'Last call']}>
+          {(old || []).map((c: any, i: number) => <tr key={i}><Td mono>{c.oldPath}</Td><Td mono>{c.newPath || '—'}</Td><Td mono>{c.key || c.ip}</Td><Td mono>{c.count.toLocaleString()}</Td><Td>{fmtTime(c.lastAt)}</Td></tr>)}
         </Table>
       </>}
     </div>

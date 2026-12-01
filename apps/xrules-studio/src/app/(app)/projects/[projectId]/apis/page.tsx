@@ -1,4 +1,5 @@
 'use client';
+import { callUrl } from '@/components/pipeline/ApiAddress';
 import { useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useMutation, useQuery } from '@tanstack/react-query';
@@ -43,7 +44,7 @@ export default function ApisPage() {
         <Modal title="New API" onClose={() => setOpen(false)} wide onSubmit={() => create.mutate()} submitLabel={create.isPending ? 'Creating…' : 'Create'} submitDisabled={!f.name || create.isPending} error={create.error ? String((create.error as any).message) : null}>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <Input id="sp-name" label="Name" value={f.name} onChange={(v: string) => setF({ ...f, name: v })} placeholder="NEB Pre-screening API" />
-            <Input id="sp-base" label="Base path" mono value={f.basePath} onChange={(v: string) => setF({ ...f, basePath: v })} placeholder="loan-approval" />
+            <Input id="sp-base" label="Name in the address" mono value={f.basePath} onChange={(v: string) => setF({ ...f, basePath: v })} placeholder="loan-approval" />
             <Input id="sp-ver" label="Major version" mono value={f.version} onChange={(v: string) => setF({ ...f, version: v })} />
             <Input id="sp-desc" label="Summary" value={f.description} onChange={(v: string) => setF({ ...f, description: v })} />
           </div>
@@ -53,7 +54,7 @@ export default function ApisPage() {
         {specs.map((s: any) => (
           <tr key={s.id} className="hover:bg-[#e8e8e8] cursor-pointer" onClick={() => router.push(`/p/${projectId}/apis/${s.id}`)}>
             <Td><div className="font-semibold">{s.name}</div><div className="text-[12px] text-[#525252]">{s.description}</div></Td>
-            <Td mono>{s.url}</Td>
+            <Td mono>{callUrl(s.url)}</Td>
             <Td>{(s.operations || []).map((o: any) => <span key={o.id} className="mr-2 font-mono text-[12px]"><b>{o.method}</b> {o.path}</span>)}</Td>
             <Td>{s.status === 'published' ? <Tag tone="green">Live · rev {s.revision - 1}</Tag> : <Tag>Draft</Tag>}{s.reviewState === 'PENDING' && <span className="ml-1"><Tag tone="orange">In review</Tag></span>}</Td>
             <Td mono>{(callsBySpec[`${s.basePath}/v${s.version}`] || 0).toLocaleString()}</Td>

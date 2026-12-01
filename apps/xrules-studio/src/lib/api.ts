@@ -1,6 +1,8 @@
 // Thin fetch wrapper around the xrules-backend Studio API.
 // All paths are relative to NEXT_PUBLIC_API_URL.
 
+import { tenantOfPath } from './tenant-path';
+
 const BASE_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
 
 export class ApiError extends Error {
@@ -18,9 +20,12 @@ function token(): string | null {
   return localStorage.getItem('xrules_token');
 }
 
-/** Active tenant slug — sent on every request as X-Tenant. */
+/** Active tenant — the one in the URL (/{tenant}/...), else the session's. Sent on every request as X-Tenant;
+ *  the backend checks it against the session and answers 404 for a tenant the user is not in. */
 export function activeTenant(): string | null {
   if (typeof window === 'undefined') return null;
+  const inUrl = tenantOfPath(window.location.pathname);
+  if (inUrl) return inUrl;
   try { return JSON.parse(localStorage.getItem('xrules-auth') || '{}')?.state?.workspace?.slug || null; } catch { return null; }
 }
 
@@ -125,10 +130,10 @@ async function request<T>(path: string, init?: RequestInit, _retried = false): P
     const fresh = await tryRefresh();
     if (fresh) return request<T>(path, init, true);
     if (accountChanged()) { announceAccountChange(); throw new ApiError('Signed out in another tab.', 409, 'ACCOUNT_CHANGED'); }
-    if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
-      const bp = process.env.NEXT_PUBLIC_BASE_PATH || '';
-      const next = encodeURIComponent(window.location.pathname.slice(bp.length) + window.location.search);
-      window.location.href = `${bp}/login?next=${next}`;
+    if (typeof window !== 'undefined' && !/^\/(?:[^/]+\/)?(?:login|idp)/.test(window.location.pathname)) {
+      const t = activeTenant();
+      const next = encodeURIComponent(window.location.pathname + window.location.search);
+      window.location.href = `${t ? `/${t}/idp` : '/'}?next=${next}`;
     }
   }
 

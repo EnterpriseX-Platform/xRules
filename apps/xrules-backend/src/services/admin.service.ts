@@ -1,4 +1,5 @@
 // System level: organizations, all users, platform settings. Callers are system admins only.
+import { safeTenantSlug } from '../utils/public-url.js';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { prisma } from '../config/database.js';
@@ -55,7 +56,7 @@ export async function listOrgs() {
 export async function createOrg(data: { name: string; ownerEmail: string }) {
   const name = String(data.name || '').trim(); const email = String(data.ownerEmail || '').trim().toLowerCase();
   if (!name || !email) throw new ValidationError('Name and owner email are required');
-  let slug = generateSlug(name); const base = slug; let i = 1;
+  let slug = safeTenantSlug(generateSlug(name)); const base = slug; let i = 1;
   while (await prisma.workspace.findUnique({ where: { slug } })) slug = `${base}-${i++}`;
   let user = await prisma.user.findUnique({ where: { email } });
   let password: string | undefined;

@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import { safeTenantSlug } from '../utils/public-url.js';
 import jwt from 'jsonwebtoken';
 import { prisma } from '../config/database.js';
 import { env } from '../config/env.js';
@@ -38,7 +39,7 @@ export async function signup(data: { email: string; password: string; name: stri
 
     // Create the user's tenant — named as typed on the sign-up form
     const tenantName = String((data as any).workspaceName || (data as any).tenantName || '').trim() || `${data.name}'s tenant`;
-    const baseSlug = generateSlug(tenantName) || generateSlug(data.name);
+    const baseSlug = safeTenantSlug(generateSlug(tenantName) || generateSlug(data.name));
     let slug = baseSlug;
     let counter = 1;
     while (await tx.workspace.findUnique({ where: { slug } })) {

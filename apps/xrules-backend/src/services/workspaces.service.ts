@@ -1,4 +1,5 @@
 import { prisma } from '../config/database.js';
+import { safeTenantSlug } from '../utils/public-url.js';
 import { NotFoundError, ForbiddenError, ValidationError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
 import type { AuthUser } from '../middleware/auth.js';
@@ -74,7 +75,7 @@ export async function createWorkspace(data: { name: string; description?: string
   }
 
   await (await import('./admin.service.js')).assertNoOtherOrg(user.userId, user.email || 'This account');
-  const baseSlug = generateSlug(data.name);
+  const baseSlug = safeTenantSlug(generateSlug(data.name));
   let slug = baseSlug;
   let counter = 1;
   while (await prisma.workspace.findUnique({ where: { slug } })) {
