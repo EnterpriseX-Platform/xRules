@@ -22,7 +22,9 @@ export async function testsFor(targetType: string, ids: string[]) {
 export async function list(projectIdOrSlug: string, user: AuthUser) {
   const p = await assertProjectAccess(projectIdOrSlug, user);
   const topics = await prisma.topic.findMany({ where: { projectId: p.id, deletedAt: null }, orderBy: { createdAt: 'asc' } });
-  const rules = await prisma.rule.findMany({ where: { projectId: p.id, topicId: { in: topics.map(t => t.id) } }, select: { id: true, topicId: true, status: true, reviewState: true } });
+  const rules = await prisma.rule.findMany({ where: { projectId: p.id, topicId: { in: topics.map(t => t.id) } }, select: { id: true, topicId: true, status: true, reviewState: true, updatedAt: true } });
+  // when the topic's cases last ran (a run updates every case), to tell a pass count that an edit made out of date
+  const lastRun = new Map((await prisma.testCase.groupBy({ by: ['targetId'], where: { deletedAt: null, targetType: 'topic', targetId: { in: topics.map(t => t.id) } }, _max: { updatedAt: true } })).map((g: any) => [g.targetId, g._max.updatedAt as Date | null]));
   const flows = await prisma.flow.findMany({ where: { projectId: p.id, topicId: { in: topics.map(t => t.id) } }, select: { id: true, topicId: true, status: true, reviewState: true } });
   const rt = await testsFor('rule', rules.map(r => r.id)); const ft = await testsFor('decision_flow', flows.map(f => f.id)); const tt = await testsFor('topic', topics.map(t => t.id));
   return topics.map(t => {
@@ -32,7 +34,8 @@ export async function list(projectIdOrSlug: string, user: AuthUser) {
     return { id: t.id, name: t.name, description: t.description, goal: t.goal, product: t.product, updatedAt: t.updatedAt, shape: t.shape, stages: t.shape === 'steps' ? stagesOf(t).length : 0,
       decisions: items.length, live: items.filter(i => String(i.status).toUpperCase() === 'PUBLISHED').length,
       inReview: items.filter(i => i.reviewState === 'PENDING').length,
-      tests: { total: tests.reduce((a, b) => a + b.total, 0), pass: tests.reduce((a, b) => a + b.pass, 0), run: tests.reduce((a, b) => a + (b.run || 0), 0) } };
+      tests: { total: tests.reduce((a, b) => a + b.total, 0), pass: tests.reduce((a, b) => a + b.pass, 0), run: tests.reduce((a, b) => a + (b.run || 0), 0),
+        stale: (() => { const ran = lastRun.get(t.id); if (!ran) return false; const edited = Math.max(t.updatedAt.getTime(), ...rs.map(r => (r as any).updatedAt?.getTime?.() || 0)); return edited > ran.getTime() + 1000; })() } };
   });
 }
 

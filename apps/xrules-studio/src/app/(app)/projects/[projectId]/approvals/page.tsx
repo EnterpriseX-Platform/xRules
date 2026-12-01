@@ -81,6 +81,9 @@ function Review({ r, onClose }: { r: any; onClose: () => void }) {
   const removed = before.filter(t => !after.includes(t)); const added = after.filter(t => !before.includes(t));
   const same = after.length - added.length;
   const sim = r.evidence?.simulation;
+  // releases, putting a release live and live settings carry what changed and the cases in their evidence
+  const evDiff: any[] | null = Array.isArray(r.evidence?.diff) ? r.evidence.diff : Array.isArray(r.evidence?.changes) ? r.evidence.changes : null;
+  const evCases: any[] | null = Array.isArray(r.evidence?.cases) ? r.evidence.cases : Array.isArray(r.evidence?.topics) ? r.evidence.topics : null;
   const btn = 'h-10 pl-4 pr-8 text-[14px] disabled:opacity-40';
   const err = decide.error ? String((decide.error as any).message) : (decide.data as any)?.publishError ? `Approved, but it could not go live: ${(decide.data as any).publishError}` : null;
   return (
@@ -113,14 +116,16 @@ function Review({ r, onClose }: { r: any; onClose: () => void }) {
               {same > 0 && <div className="bg-[#f4f4f4] px-4 py-2 text-[13px] text-[#525252] md:col-span-2">{same.toLocaleString()} line{same === 1 ? '' : 's'} unchanged, not shown</div>}
             </div>
           ) : (
-            <div className="text-[14px] text-[#525252]">{r.targetType === 'api_spec' ? `${(snap.operations || []).length} operations` : `${(snap.graph?.nodes || []).length} steps`} in this change</div>
+            evDiff || evCases ? <EvidenceView diff={evDiff} cases={evCases} />
+            : <div className="text-[14px] text-[#525252]">{r.targetType === 'api_spec' ? `${(snap.operations || []).length} operations` : `${(snap.graph?.nodes || []).length} steps`} in this change</div>
           )}
           {r.targetType === 'rule' && <Impact r={r} />}
           {sim && <div><div className="text-[12px] font-semibold tracking-[.4px] text-[#525252] mb-2">TRIED ON REAL DATA · {fmtTime(sim.at)}{sim.dataset ? ` · ${sim.dataset}` : ''}</div><SimResult r={sim} label={label} /></div>}
         </div>
         <aside className="space-y-5 text-[14px] lg:border-l lg:border-[#e0e0e0] lg:pl-6">
           {r.targetType !== 'api_spec' && <div><div className="text-[12px] font-semibold tracking-[.4px] text-[#525252] mb-2">CHECKED</div>
-            <div className={!fresh || !cases.length ? 'text-[#525252]' : passed === cases.length ? 'text-[#198038]' : 'text-[#da1e28]'}>{!fresh ? 'Running test cases on this change' : !cases.length ? 'No test cases' : `${passed} of ${cases.length} test cases pass`}</div>
+            {!cases.length && evCases?.some((c: any) => c.total != null) ? (() => { const t = evCases.reduce((n: number, c: any) => n + (c.total || 0), 0); const ok = evCases.reduce((n: number, c: any) => n + (c.passed ?? c.passedAfter ?? 0), 0); return <div className={ok === t ? 'text-[#198038]' : 'text-[#da1e28]'}>{ok} of {t} product cases pass</div>; })()
+            : <div className={!fresh || !cases.length ? 'text-[#525252]' : passed === cases.length ? 'text-[#198038]' : 'text-[#da1e28]'}>{!fresh ? 'Running test cases on this change' : !cases.length ? 'No test cases' : `${passed} of ${cases.length} test cases pass`}</div>}
             {fresh && passed < cases.length && <div className="mt-1 text-[13px] text-[#da1e28]">{(cases as any[]).filter(c => c.lastStatus !== 'PASS').map(c => c.name).join(', ')}</div>}</div>}
           {pending && (own && !selfOk ? <div className="text-[#525252]">You requested this change, so someone else approves it.</div>
             : !perms.approve && !selfOk ? <div className="text-[#525252]">Only approvers can decide.</div>
@@ -161,6 +166,30 @@ function Impact({ r }: { r: any }) {
         </div></div>
       {own && <div><H>NOT CHANGED IN {String(own.name).toUpperCase()}</H>
         <div className="text-[14px] text-[#161616]">{notChanged.length ? notChanged.map((d: any) => d.name).join(' · ') : 'Nothing else in this decision'}</div></div>}
+    </div>
+  );
+}
+
+const showVal = (v: any) => (v === undefined || v === null || v === '' ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v));
+/** What a release / live change holds: each change in words and every product's cases before and after. */
+function EvidenceView({ diff, cases }: { diff: any[] | null; cases: any[] | null }) {
+  const H = ({ children }: { children: React.ReactNode }) => <div className="text-[12px] font-semibold tracking-[.4px] text-[#525252] mb-2">{children}</div>;
+  return (
+    <div className="space-y-5 text-[14px]">
+      {diff && <div><H>WHAT CHANGES · {diff.length}</H>
+        {!diff.length ? <div className="text-[#525252]">Nothing against what is live</div> : diff.map((d: any, i: number) => (
+          <div key={i} className="py-1 border-b border-[#e0e0e0]">
+            <div>{d.object ? `${d.object} ${d.name}${d.line ? `, line ${d.line}` : ''}: ${d.change}` : d.name ? `${d.name}${d.product ? ` · ${d.product}` : ''}: ${showVal(d.from)} → ${showVal(d.to)}` : showVal(d)}</div>
+            {d.object && d.from !== undefined && <div className="text-[12px] text-[#525252] break-all">{showVal(d.from)} → {showVal(d.to)}</div>}
+          </div>))}
+      </div>}
+      {cases && <div><H>PRODUCT CASES</H>
+        {!cases.length ? <div className="text-[#525252]">No product cases</div> : cases.map((c: any, i: number) => (
+          <div key={i} className="mb-2">
+            <div>{c.topic || c.product || c.name}{c.total != null ? `: ${c.passed ?? c.passedAfter} of ${c.total} pass${c.passedBefore != null ? ` (before ${c.passedBefore})` : ''} · ${(c.changed || []).length} changed result` : ''}</div>
+            {(c.changed || []).slice(0, 20).map((x: any, j: number) => <div key={j} className="text-[12px] text-[#525252]">{x.name}: {showVal(x.was ?? x.resultBefore)} → {showVal(x.result ?? x.resultAfter)}</div>)}
+          </div>))}
+      </div>}
     </div>
   );
 }

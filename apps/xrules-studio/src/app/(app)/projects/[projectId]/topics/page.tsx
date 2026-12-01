@@ -79,7 +79,7 @@ export default function TopicsPage() {
                   {t.goal && <div className="text-[13px] text-[#525252] truncate">{t.goal}</div>}
                 </div>
                 <span className="text-[13px] text-[#525252] w-[110px] tabular-nums">{t.shape === 'steps' ? `${t.stages} step${t.stages === 1 ? '' : 's'} · ` : ''}{t.decisions} rule{t.decisions === 1 ? '' : 's'}</span>
-                <span className={`text-[13px] w-[150px] tabular-nums ${!t.tests.total || t.tests.run === 0 ? 'text-[#6f6f6f]' : t.tests.pass === t.tests.total ? 'text-[#198038]' : 'text-[#da1e28]'}`}>{!t.tests.total ? 'No cases' : t.tests.run === 0 ? `${t.tests.total} cases, not run yet` : `${t.tests.pass}/${t.tests.total} cases pass`}</span>
+                <span className={`text-[13px] w-[150px] tabular-nums ${!t.tests.total || t.tests.run === 0 || t.tests.stale ? 'text-[#6f6f6f]' : t.tests.pass === t.tests.total ? 'text-[#198038]' : 'text-[#da1e28]'}`}>{!t.tests.total ? 'No cases' : t.tests.run === 0 ? `${t.tests.total} cases, not run yet` : `${t.tests.pass}/${t.tests.total} cases pass${t.tests.stale ? ' · out of date' : ''}`}</span>
                 <span className="text-[13px] w-[100px] text-[#0043ce]">{t.inReview ? `${t.inReview} in review` : ''}</span>
                 <span className="text-[12px] text-[#6f6f6f] w-[150px]">{fmtTime(t.updatedAt)}</span>
               </Link>
