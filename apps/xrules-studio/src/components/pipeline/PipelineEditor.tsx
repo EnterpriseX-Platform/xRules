@@ -99,7 +99,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
   useEffect(() => { if (flow) load(flow); }, [flow, load]);
   // every step in view once the graph is on the canvas
   const fitted = useRef<string | null>(null);
-  useEffect(() => { if (nodes.length && fitted.current !== flowId) { fitted.current = flowId; setTimeout(() => rf.fitView({ padding: 0.25, maxZoom: 1 }), 80); } }, [nodes.length, flowId, rf]);
+  useEffect(() => { if (nodes.length && fitted.current !== flowId) { fitted.current = flowId; setTimeout(() => rf.fitView({ padding: 0.15, maxZoom: 1, minZoom: 0.15 }), 80); } }, [nodes.length, flowId, rf]);
   const [showMap, setShowMap] = useState(false);
 
   const snapshot = useCallback(() => { past.current.push({ nodes, edges }); if (past.current.length > 100) past.current.shift(); future.current = []; }, [nodes, edges]);
@@ -344,7 +344,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
             snapToGrid snapGrid={[8, 8]} onPaneClick={() => { setSelectedId(null); setAddOpen(false); }}
             nodesDraggable={!locked} nodesConnectable={!locked} elementsSelectable
             deleteKeyCode={locked ? null : ['Backspace', 'Delete']}
-            fitView fitViewOptions={{ padding: 0.3, minZoom: 0.4, maxZoom: 1 }} minZoom={0.3} maxZoom={1.6}
+            fitView fitViewOptions={{ padding: 0.3, minZoom: 0.4, maxZoom: 1 }} minZoom={0.15} maxZoom={1.6}
             proOptions={{ hideAttribution: true }}
           >
             <Background variant={BackgroundVariant.Dots} gap={20} size={1.3} color="#AEB8B6" bgColor="#EEF1F0" />
@@ -380,7 +380,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
             <button className="h-11 w-11 flex items-center justify-center hover:bg-[#e8e8e8]" onClick={() => rf.zoomOut()} aria-label="Zoom out"><Minus className="h-4 w-4" /></button>
             <span className="w-14 text-center text-[14px] tabular-nums">{Math.round(zoom * 100)}%</span>
             <button className="h-11 w-11 flex items-center justify-center hover:bg-[#e8e8e8]" onClick={() => rf.zoomIn()} aria-label="Zoom in"><Plus className="h-4 w-4" /></button>
-            <button className="h-11 w-11 flex items-center justify-center hover:bg-[#e8e8e8]" onClick={() => rf.fitView({ padding: 0.3, maxZoom: 1 })} aria-label="Fit to screen"><Maximize2 className="h-4 w-4" /></button>
+            <button className="h-11 w-11 flex items-center justify-center hover:bg-[#e8e8e8]" onClick={() => rf.fitView({ padding: 0.15, maxZoom: 1, minZoom: 0.15 })} aria-label="Fit to screen"><Maximize2 className="h-4 w-4" /></button>
             <button className={`h-11 w-11 flex items-center justify-center hover:bg-[#e8e8e8] ${showMap ? 'bg-[#e0e0e0]' : ''}`} onClick={() => setShowMap(v => !v)} aria-label={showMap ? 'Hide map' : 'Show map'} title={showMap ? 'Hide map' : 'Show map'}><MapIcon className="h-4 w-4" /></button>
             <span className="h-6 w-px bg-[#e0e0e0]" />
             <button className="h-11 w-11 flex items-center justify-center hover:bg-[#e8e8e8] disabled:opacity-30" onClick={undo} disabled={!past.current.length || locked} aria-label="Undo"><Undo2 className="h-4 w-4" /></button>
@@ -406,7 +406,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
         {testOpen && !selected && (
           <div className="w-[380px] shrink-0 bg-white border-l border-[#e0e0e0] flex flex-col min-h-0">
             <div className="h-12 px-4 flex items-center gap-3 border-b border-[#e0e0e0]">
-              <span className="text-[14px] font-semibold text-[#161616]">Test</span>
+              <span className="text-[14px] font-semibold text-[#161616]">{kind === 'api' ? 'Try a request' : 'Test'}</span>
               <button className="ml-auto h-8 w-8 flex items-center justify-center hover:bg-[#e8e8e8]" onClick={() => setTestOpen(false)} aria-label="Close"><X className="h-4 w-4" /></button>
             </div>
             <div className="p-4 border-b border-[#e0e0e0] space-y-2">
