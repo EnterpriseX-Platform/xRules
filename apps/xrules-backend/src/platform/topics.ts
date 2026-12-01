@@ -251,11 +251,26 @@ export async function impact(id: string, data: { lineWord?: string; approveOutco
   const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: id }, orderBy: { createdAt: 'asc' } });
   const lineWord = data?.lineWord || 'FinalCreditLine'; const ok = String(data?.approveOutcome || 'Approve').toLowerCase();
   const pick = (o: any) => ({ outcome: o?.outcome ?? null, line: typeof o?.[lineWord] === 'number' ? o[lineWord] : null, reasons: (o?.reasons || []).join(':') });
+  // what each step did, short: reasons raised / cleared and its values, to say why a case changed
+  const steps = (tr: any[]) => new Map((tr || []).map((s: any) => [String(s.name), { added: s.added || [], cleared: s.cleared || [], decision: s.decision ?? null, error: s.error || null, output: s.output && typeof s.output === 'object' ? s.output : {} }]));
+  const one = (r: any) => ({ out: pick(r.output), steps: steps(r.trace) });
+  const fail = (e: any) => ({ out: { outcome: 'Error', line: null, reasons: String(e?.message || e) }, steps: new Map() });
   const rows: any[] = [];
   for (const c of cases) {
-    const [b, a] = await Promise.all([runTopic(id, c.input, { overrides: over }).then(x => pick(x.output)).catch(e => ({ error: String(e?.message || e) })),
-      runTopic(id, c.input).then(x => pick(x.output)).catch(e => ({ error: String(e?.message || e) }))]);
-    rows.push({ name: c.name, before: b, after: a, changed: JSON.stringify(b) !== JSON.stringify(a) });
+    const [b, a]: any[] = await Promise.all([runTopic(id, c.input, { overrides: over }).then(one).catch(fail), runTopic(id, c.input).then(one).catch(fail)]);
+    const changed = JSON.stringify(b.out) !== JSON.stringify(a.out);
+    const why: any[] = [];
+    if (changed) for (const name of new Set([...b.steps.keys(), ...a.steps.keys()])) {
+      const x = b.steps.get(name) || {}, y = a.steps.get(name) || {};
+      if (JSON.stringify(x) === JSON.stringify(y)) continue;
+      const diff = (p: string[], q: string[]) => (p || []).filter(v => !(q || []).includes(v));
+      const words = Array.from(new Set([...Object.keys(x.output || {}), ...Object.keys(y.output || {})]))
+        .filter(k => !k.startsWith('_') && JSON.stringify(x.output?.[k]) !== JSON.stringify(y.output?.[k])).slice(0, 6)
+        .map(k => ({ word: k, before: x.output?.[k] ?? null, after: y.output?.[k] ?? null }));
+      why.push({ step: name, raised: diff(y.added, x.added), noLongerRaised: diff(x.added, y.added), cleared: diff(y.cleared, x.cleared), noLongerCleared: diff(x.cleared, y.cleared),
+        words, error: y.error || null, inBaseline: b.steps.has(name), now: a.steps.has(name) });
+    }
+    rows.push({ id: c.id, name: c.name, before: b.out, after: a.out, changed, why });
   }
   const sideStats = (k: 'before' | 'after') => {
     const xs = rows.map(r => r[k]); const approved = xs.filter((x: any) => String(x.outcome || '').toLowerCase() === ok);
