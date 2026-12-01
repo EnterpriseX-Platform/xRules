@@ -7,6 +7,7 @@
 //   { hitPolicy: 'FIRST'|'ARRAY'|..., inputs:[{name,type,label}], outputs:[...], rules:[{id,inputs:[...],outputs:[...]}] }
 import { ValueCombo } from './ValueCombo';
 import { useMemo, useState, useEffect } from 'react';
+import { toastRemoved } from '@/lib/listRemove';
 
 // Module-level cache so the trace highlight survives DEFINITION ↔ TEST tab switches.
 let lastTrace: Record<string, any> | null = null;
@@ -141,13 +142,21 @@ export function TableDesigner({
     const next = [...rows, { id, inputs: ins, outputs: outs }];
     setRows(next); emit({ rows: next });
   }
+  // every destructive edit says what changed and can be undone (toast with Undo)
+  function undoable(message: string) {
+    (globalThis as any).__xrUndoShown = true; setTimeout(() => { (globalThis as any).__xrUndoShown = false; }, 50);
+    const snap = { hitPolicy, inputs, outputs, rows };
+    toastRemoved(message, async () => { setHitPolicy(snap.hitPolicy); setInputs(snap.inputs); setOutputs(snap.outputs); setRows(snap.rows); emit(snap); });
+  }
   function removeSelected() {
+    undoable(`Removed ${selected.size} row${selected.size === 1 ? '' : 's'}`);
     const next = rows.filter(r => !selected.has(r.id));
     setRows(next); setSelected(new Set()); emit({ rows: next });
   }
   function duplicateRow(id: string) {
     const r = rows.find(x => x.id === id);
     if (!r) return;
+    undoable(`Duplicated row ${rows.findIndex(x => x.id === id) + 1}`);
     const clone = { ...r, id: 'r' + Date.now().toString(36), inputs: [...r.inputs], outputs: [...r.outputs] };
     const idx = rows.findIndex(x => x.id === id);
     const next = [...rows.slice(0, idx + 1), clone, ...rows.slice(idx + 1)];
@@ -176,6 +185,7 @@ export function TableDesigner({
   function removeColumn(side: ColumnSide, colIdx: number) {
     const list = side === 'condition' ? inputs : outputs;
     const setList = side === 'condition' ? setInputs : setOutputs;
+    undoable(`Removed column ${list[colIdx]?.name || colIdx + 1}`);
     const nextCols = list.filter((_, i) => i !== colIdx);
     setList(nextCols);
     const nextRows = rows.map(r => ({
@@ -324,7 +334,7 @@ export function TableDesigner({
                     />
                   </td>
                   <td>
-                    <button className="btn-ghost p-1" title="Duplicate row" onClick={() => duplicateRow(r.id)}><Copy className="h-3 w-3" /></button>
+                    <button className="btn-ghost p-1" title="Duplicate row" aria-label="Duplicate row" onClick={() => duplicateRow(r.id)}><Copy className="h-3 w-3" /></button>
                   </td>
                 </tr>
               );

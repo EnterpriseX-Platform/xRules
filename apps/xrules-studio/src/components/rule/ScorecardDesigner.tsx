@@ -1,4 +1,5 @@
 'use client';
+import { toastRemoved } from '@/lib/listRemove';
 // Scorecard designer.
 // Definition shape:
 // {
@@ -127,7 +128,13 @@ export function ScorecardDesigner({
     const next = attributes.map((a, i) => i === idx ? { ...a, ...p } : a);
     setAttributes(next); emit({ attributes: next });
   }
+  function undoable(message: string) {
+    (globalThis as any).__xrUndoShown = true; setTimeout(() => { (globalThis as any).__xrUndoShown = false; }, 50);
+    const snap = { attributes, thresholds };
+    toastRemoved(message, async () => { setAttributes(snap.attributes); setThresholds(snap.thresholds); emit(snap); });
+  }
   function removeAttr(idx: number) {
+    undoable(`Removed attribute ${attributes[idx]?.name}`);
     const next = attributes.filter((_, i) => i !== idx);
     setAttributes(next); emit({ attributes: next });
   }
@@ -146,6 +153,7 @@ export function ScorecardDesigner({
     setAttributes(next); emit({ attributes: next });
   }
   function removeBand(attrIdx: number, bandIdx: number) {
+    undoable(`Removed a band of ${attributes[attrIdx]?.name}`);
     const next = attributes.map((x, i) => i === attrIdx
       ? { ...x, bands: x.bands.filter((_, j) => j !== bandIdx) }
       : x);
@@ -161,6 +169,7 @@ export function ScorecardDesigner({
     setThresholds(next); emit({ thresholds: next });
   }
   function removeThreshold(idx: number) {
+    undoable('Removed a threshold');
     const next = thresholds.filter((_, i) => i !== idx);
     setThresholds(next); emit({ thresholds: next });
   }
@@ -210,7 +219,7 @@ export function ScorecardDesigner({
                   <span className="font-mono text-[10px] text-subtle">
                     max {a.bands.length ? Math.max(...a.bands.map(b => b.points || 0)) : 0} pts
                   </span>
-                  <button className="btn-ghost p-1 text-danger" onClick={() => removeAttr(ai)}>
+                  <button className="btn-ghost p-1 text-danger" title="Remove attribute" aria-label={`Remove attribute ${a.name}`} onClick={() => removeAttr(ai)}>
                     <Trash2 className="h-3 w-3" />
                   </button>
                 </div>
@@ -278,7 +287,7 @@ export function ScorecardDesigner({
                       />
                     </td>
                     <td>
-                      <button className="btn-ghost p-1 text-danger" onClick={() => removeThreshold(originalIdx)}>
+                      <button className="btn-ghost p-1 text-danger" title="Remove threshold" aria-label="Remove threshold" onClick={() => removeThreshold(originalIdx)}>
                         <Trash2 className="h-3 w-3" />
                       </button>
                     </td>
@@ -371,7 +380,7 @@ function BandRow({ band, onChange, onRemove }: {
         className="input h-7 text-xs w-16 tabular-nums" placeholder="pts"
         value={band.points} onChange={(e) => onChange({ points: Number(e.target.value) })}
       />
-      <button className="btn-ghost p-1 text-danger opacity-50 hover:opacity-100" onClick={onRemove}>
+      <button className="btn-ghost p-1 text-danger opacity-50 hover:opacity-100" title="Remove band" aria-label="Remove band" onClick={onRemove}>
         <Trash2 className="h-3 w-3" />
       </button>
     </div>

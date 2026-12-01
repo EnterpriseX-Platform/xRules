@@ -101,6 +101,9 @@ enum WorkspaceRole {
 
 model Project {
   id          String  @id @default(cuid())
+  /// stamped soft delete: hidden from lists, an admin can restore it
+  deletedAt   DateTime?
+  deletedBy   String?
   name        String
   slug        String
   description String?

@@ -1,4 +1,5 @@
 'use client';
+import { toastRemoved } from '@/lib/listRemove';
 // The one button that takes a change live. With approval on (the default) it requests approval;
 // approving publishes. With approval off it publishes directly.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -13,7 +14,7 @@ export function GoLive({ targetType, targetId, reviewState, onPublish, publishin
   const required = (t as any)?.requireApproval !== false;
   const request = useMutation({
     mutationFn: () => api.post('/platform/reviews', { targetType, targetId }),
-    onSuccess: () => { invalidate.forEach(k => qc.invalidateQueries({ queryKey: k })); qc.invalidateQueries({ queryKey: ['reviews'] }); },
+    onSuccess: () => { toastRemoved('Sent for approval · now waiting on the approver (see Approvals)'); invalidate.forEach(k => qc.invalidateQueries({ queryKey: k })); qc.invalidateQueries({ queryKey: ['reviews'] }); },
   });
   const state = String(reviewState || '').toUpperCase();
   const btn = 'h-10 px-4 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] whitespace-nowrap disabled:bg-[#c6c6c6] flex items-center gap-2';

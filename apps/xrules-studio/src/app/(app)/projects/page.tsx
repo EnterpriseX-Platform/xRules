@@ -7,7 +7,7 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus, ChevronRight, FolderKanban } from 'lucide-react';
 import { PageContent, PageHeader } from '@/components/layout/AppShell';
-import { projectsApi } from '@/lib/api';
+import { projectsApi, api } from '@/lib/api';
 
 export default function ProjectsPage() {
   // tenant prefix removed from URLs
@@ -20,11 +20,15 @@ export default function ProjectsPage() {
     queryFn: projectsApi.list,
   });
 
+  // admins: deleted projects are stamped, not gone; restore them here
+  const { data: deleted = [] } = useQuery({ queryKey: ['projects-deleted'], queryFn: () => api.get<any[]>('/projects/_deleted').catch(() => []), retry: false });
+  const restore = useMutation({ mutationFn: (id: string) => api.post(`/projects/${id}/restore`, {}), onSuccess: () => { qc.invalidateQueries({ queryKey: ['projects'] }); qc.invalidateQueries({ queryKey: ['projects-deleted'] }); } });
+
   return (
     <PageContent>
       <PageHeader
         title="Projects"
-        stats={[
+        stats={isLoading ? undefined : [
           { label: 'Total', value: projects.length },
         ]}
         actions={
@@ -83,6 +87,19 @@ export default function ProjectsPage() {
       </div>
 
       {showCreate && <CreateProjectDialog onClose={() => setShowCreate(false)} onCreated={(p: any) => { qc.invalidateQueries({ queryKey: ['projects'] }); if (p?.id) router.push(`/p/${p.id}/topics`); }} />}
+      {(deleted as any[]).length > 0 && (
+        <section className="mt-8">
+          <h2 className="text-[16px] text-[#161616] mb-2">Deleted projects</h2>
+          <div className="bg-white border border-[#e0e0e0]">
+            {(deleted as any[]).map((d: any) => (
+              <div key={d.id} className="flex flex-wrap items-center gap-x-6 px-5 py-3 border-b border-[#e0e0e0] last:border-b-0">
+                <span className="flex-1 text-[14px] text-[#525252]">{d.name}</span>
+                <span className="text-[13px] text-[#525252]">Deleted {new Date(d.deletedAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}{d.deletedBy ? ` by ${d.deletedBy}` : ''}</span>
+                <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" disabled={restore.isPending} onClick={() => restore.mutate(d.id)}>Restore</button>
+              </div>))}
+          </div>
+        </section>
+      )}
     </PageContent>
   );
 }

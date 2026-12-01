@@ -30,7 +30,7 @@ function formatProject(project: any, tenant: { id: string; slug: string }, myRol
 export async function listProjects(userId: string, t: TenantCtx) {
   const ids = await visibleProjectIds(userId, t);
   const projects = await prisma.project.findMany({
-    where: { id: { in: ids }, kind: 'DECISION' }, orderBy: { updatedAt: 'desc' },
+    where: { id: { in: ids }, kind: 'DECISION', deletedAt: null }, orderBy: { updatedAt: 'desc' },
     include: { _count: { select: { rules: true, members: true } } },
   });
   return Promise.all(projects.map(async p => formatProject(p, t, await projectRoleFor(userId, p, t.role))));
@@ -70,11 +70,23 @@ export async function updateProject(id: string, data: { name?: string; descripti
   return formatProject({ ...u, _count: { rules: 0 } }, t, await projectRoleFor(userId, u, t.role));
 }
 
-export async function deleteProject(id: string, t: TenantCtx) {
+export async function deleteProject(id: string, t: TenantCtx, by?: string) {
   const p = await prisma.project.findFirst({ where: { workspaceId: t.id, OR: [{ id }, { slug: id }] } });
   if (!p) throw new NotFoundError('Project');
   if (p.kind === 'INTEGRATION') throw new ValidationError('The Integration hub belongs to the tenant and cannot be deleted');
-  await prisma.project.delete({ where: { id: p.id } });
+  // stamped soft delete: nothing is lost; Undo or an admin's Restore brings it back
+  await prisma.project.update({ where: { id: p.id }, data: { deletedAt: new Date(), deletedBy: by ?? null } });
+}
+
+export async function restoreProject(id: string, t: TenantCtx) {
+  const p = await prisma.project.findFirst({ where: { workspaceId: t.id, OR: [{ id }, { slug: id }] } });
+  if (!p) throw new NotFoundError('Project');
+  await prisma.project.update({ where: { id: p.id }, data: { deletedAt: null, deletedBy: null } });
+}
+
+/** Deleted projects of the tenant, newest first (admins restore from here). */
+export async function listDeletedProjects(t: TenantCtx) {
+  return prisma.project.findMany({ where: { workspaceId: t.id, deletedAt: { not: null } }, orderBy: { deletedAt: 'desc' }, select: { id: true, name: true, deletedAt: true, deletedBy: true } });
 }
 
 /** Every tenant member with their effective role on the project (explicit row or inherited). */

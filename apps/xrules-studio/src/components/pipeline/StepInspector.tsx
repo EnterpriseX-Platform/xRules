@@ -222,7 +222,7 @@ export function StepInspector({ node, nodes = [], projectId, onChange, onRemove,
       </div>
       {!m.locked && (
         <div className="p-4 border-t border-[#e0e0e0]">
-          <button className="h-10 px-4 text-[14px] text-[#da1e28] hover:bg-[#fff1f1] flex items-center gap-2" onClick={() => onRemove(node.id)}>
+          <button title="Remove" aria-label="Remove" className="h-10 px-4 text-[14px] text-[#da1e28] hover:bg-[#fff1f1] flex items-center gap-2" onClick={() => onRemove(node.id)}>
             <Trash2 className="h-4 w-4" /> Delete step
           </button>
         </div>

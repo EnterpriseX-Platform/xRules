@@ -10,13 +10,13 @@ import {
   Database, Layers, Network, BookA, Rows3, GitCompare, BadgeCheck, Timer, ListChecks, Gauge, PieChart, HeartPulse, Bell, History,
   UserCog, Lock, Box, Building2, Shield, ChevronLeft, Library, Table2, GitBranch, Search,
 } from 'lucide-react';
-import { MODULES, BUSINESS_MENU, TEAM_MENU } from '@/lib/modules';
+import { MODULES, TEAM_MENU } from '@/lib/modules';
 import { Logo } from '@/components/ui/Logo';
 import { useProject } from '@/lib/store';
 import { useQuery } from '@tanstack/react-query';
 import { projectsApi, api } from '@/lib/api';
 import { cn } from '@/lib/cn';
-import { usePerms } from '@/lib/perms';
+import { usePerms, effectiveRights } from '@/lib/perms';
 import { useDevMode } from '@/lib/devmode';
 
 const ICONS: Record<string, any> = { LayoutDashboard, FolderKanban, FileText, Library, Table2, BookA, ListTree, ListChecks, Layers, Box, FlaskConical, Rows3, GitCompare, Zap, Workflow, Database, Timer, BadgeCheck, ScrollText, Gauge, GitBranch, Network, Activity, PieChart, HeartPulse, Bell, History, Search };
@@ -64,7 +64,7 @@ export function Sidebar() {
   const projBase = `/p/${currentProject?.id || project || '_'}`;
 
   const perms = usePerms();
-  const [dev] = useDevMode();
+  void useDevMode;
   const [showAll, setShowAll] = useState(false);
   useEffect(() => { try { setShowAll(localStorage.getItem('xrules:showAll') === '1'); } catch {} }, []);
   const toggleAll = () => setShowAll(v => { try { localStorage.setItem('xrules:showAll', v ? '0' : '1'); } catch {} return !v; });
@@ -97,15 +97,14 @@ export function Sidebar() {
     // business users see Decisions, Data & vocabulary, Testing, Release & governance (and Monitor when permitted);
     // developer items show in developer view or for integrators
     // developer view is the user's switch (on by default for integrators); business view is five places
-    // admins may switch to every page; everyone else sees the union of their teams' pages (hidden, not disabled)
-    const seeDev = (dev && !perms.teams?.length) || (perms.admin && showAll);
-    const inTeam = !!perms.teams?.length && !(perms.admin && showAll);
-    areas = inTeam ? [{ id: 'team', label: perms.teams!.map(t => t.name).join(' · '), items: TEAM_MENU
-        .filter(it => !it.need || it.need.some(([area, acts]) => acts.some(a => perms.rights?.[area]?.includes(a))))
-        .map(it => ({ href: it.org ? it.path : `${projBase}/${it.path}`, label: it.label, icon: ICONS[it.icon] || FileText })) }] : !seeDev ? [{ id: 'biz', label: '', items: BUSINESS_MENU.map(it => ({ href: it.org ? it.path : `${projBase}/${it.path}`, label: it.label, icon: ICONS[it.icon] || FileText })) }] : MODULES.map(m => ({ id: m.id, label: m.label, items: m.items
-        .filter(it => seeDev || (it.audience || m.audience) === 'business')
-        .filter(() => m.id !== 'monitor' || seeDev || perms.admin)
-        .filter(it => !it.perm || (it.perm === 'admin' ? perms.admin : perms.integrate))
+    // one menu source: TEAM_MENU filtered by team rights (team × area × action). People in several teams see the union;
+    // people without a team get the rights of their tenant role. Hidden, not disabled. Admins may switch to every page.
+    const rights = effectiveRights(perms);
+    const all = perms.admin && showAll;
+    areas = !all ? [{ id: 'team', label: perms.teams?.length ? perms.teams.map(t => t.name).join(' · ') : '', items: TEAM_MENU
+        .filter(it => !it.need || it.need.some(([area, acts]) => acts.some(a => rights[area]?.includes(a))))
+        .map(it => ({ href: it.org ? it.path : `${projBase}/${it.path}`, label: it.label, icon: ICONS[it.icon] || FileText })) }]
+      : MODULES.map(m => ({ id: m.id, label: m.label, items: m.items
         .map(it => ({ href: `${projBase}/${it.path}`, label: it.label, icon: ICONS[it.icon] || FileText })) }))
       .filter(a => a.items.length);
     areas = [
@@ -120,7 +119,7 @@ export function Sidebar() {
         { href: '/projects', label: 'Projects', icon: FolderKanban },
         { href: '/', label: 'Home', icon: LayoutDashboard },
       ] },
-      ...(!perms.integrate || !dev ? [] : [{ id: 'shared', label: 'Shared', items: [
+      ...(!perms.integrate ? [] : [{ id: 'shared', label: 'Shared', items: [
         { href: '/apis',        label: 'REST APIs',   icon: Zap },
         { href: '/triggers',    label: 'Triggers',    icon: Timer },
         { href: '/data-sets',   label: 'Data sets',   icon: Layers },
@@ -133,7 +132,7 @@ export function Sidebar() {
       { id: 'approvals', label: '', items: [
         { href: '/approvals', label: 'Approvals', icon: BadgeCheck },
       ] },
-      ...((!perms.integrate && !perms.admin) || !dev ? [] : [{ id: 'monitor', label: 'Monitor', items: [
+      ...((!perms.integrate && !perms.admin) ? [] : [{ id: 'monitor', label: 'Monitor', items: [
         { href: '/monitor',             label: 'Overview',    icon: Gauge },
         { href: '/monitor/traffic',     label: 'API traffic', icon: Activity },
         { href: '/monitor/explore',     label: 'Explore',     icon: Search },
@@ -237,7 +236,7 @@ function NavRow({ item, pathname }: { item: NavItem; pathname: string }) {
   const active = bestHref(pathname) === item.href;
   const Icon = item.icon;
   return (
-    <Link href={item.href} title={item.label} className={cn('nav-row', active && 'nav-row-active')}>
+    <Link prefetch={false} href={item.href} title={item.label} className={cn('nav-row', active && 'nav-row-active')}>
       <Icon className="h-4 w-4 shrink-0" />
       <span className="flex-1 truncate">{item.label}</span>
       {!!item.count && <span className="text-[12px] tabular-nums" aria-label={`${item.count} waiting`}>{item.count}</span>}

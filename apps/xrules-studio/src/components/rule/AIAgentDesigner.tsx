@@ -207,7 +207,7 @@ function AnnotationsTab({ annotations, outputFields, onChange }: { annotations: 
             <option value="array">Array</option>
           </Select>
           <input className="input h-8 text-xs" placeholder="description for the model" value={a.description} onChange={(e) => set(i, { description: e.target.value })} />
-          <button className="btn-ghost text-danger p-0.5" onClick={() => onChange(annotations.filter((_, idx) => idx !== i))}>
+          <button title="Remove" aria-label="Remove" className="btn-ghost text-danger p-0.5" onClick={() => onChange(annotations.filter((_, idx) => idx !== i))}>
             <Trash2 className="h-3 w-3" />
           </button>
         </div>
@@ -230,7 +230,7 @@ function AttachmentsTab({ attachments, onChange }: { attachments: Attachment[]; 
         <div key={i} className="grid grid-cols-[1fr_1fr_30px] gap-2">
           <input className="input h-8 text-xs font-mono" placeholder="filename.pdf" value={a.filename} onChange={(e) => onChange(attachments.map((x, idx) => idx === i ? { ...x, filename: e.target.value } : x))} />
           <input className="input h-8 text-xs font-mono" placeholder="ref / URL / s3://…" value={a.ref} onChange={(e) => onChange(attachments.map((x, idx) => idx === i ? { ...x, ref: e.target.value } : x))} />
-          <button className="btn-ghost text-danger p-0.5" onClick={() => onChange(attachments.filter((_, idx) => idx !== i))}>
+          <button title="Remove" aria-label="Remove" className="btn-ghost text-danger p-0.5" onClick={() => onChange(attachments.filter((_, idx) => idx !== i))}>
             <Trash2 className="h-3 w-3" />
           </button>
         </div>

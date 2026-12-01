@@ -21,3 +21,16 @@ export function useEnvironment(): { name: string; production: boolean } {
   const production = raw === 'PROD' || raw === 'PRODUCTION';
   return { name: production ? 'PRODUCTION' : raw, production };
 }
+
+/** Rights per area for menus and pages. Team members: their teams' rights (union). Others: what their tenant role allows. */
+export function effectiveRights(p: Perms): Record<string, string[]> {
+  if (p.teams?.length) return p.rights || {};
+  const r: Record<string, string[]> = {};
+  const add = (area: string, ...acts: string[]) => { r[area] = Array.from(new Set([...(r[area] || []), ...acts])); };
+  if (p.write) { add('products', 'edit', 'submit'); add('shared_rules', 'edit', 'submit'); add('models', 'edit', 'submit'); add('live_params', 'propose'); }
+  if (p.approve) { add('products', 'approve'); add('shared_rules', 'approve'); add('models', 'approve'); add('integration', 'approve'); add('live_params', 'approve'); }
+  if (p.integrate) add('integration', 'edit', 'submit');
+  if (p.release || p.admin) add('release', 'release');
+  if (p.audit || p.admin) add('audit', 'view');
+  return r;
+}

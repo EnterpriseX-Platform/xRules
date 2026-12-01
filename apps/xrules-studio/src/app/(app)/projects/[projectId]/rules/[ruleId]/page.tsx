@@ -1,4 +1,5 @@
 'use client';
+import { toastRemoved } from '@/lib/listRemove';
 import { OverflowMenu } from '@/components/ui/frame';
 import { LifecycleBar, stageOf } from '@/components/ui/Lifecycle';
 import { UrlCopy } from '@/components/pipeline/ApiAddress';
@@ -63,6 +64,9 @@ export default function RuleDetailPage() {
     queryFn: () => rulesApi.get(ruleId),
   });
 
+  // Undo of a removal re-mounts the editor so it shows the restored definition
+  const [defRev, setDefRev] = useState(0);
+  useEffect(() => { const f = () => setDefRev(n => n + 1); window.addEventListener('xrules:def-restored', f); return () => window.removeEventListener('xrules:def-restored', f); }, []);
   const publish = useMutation({
     mutationFn: () => rulesApi.publish(ruleId),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['rule', ruleId] }),
@@ -88,7 +92,7 @@ export default function RuleDetailPage() {
       </div>
 
       {/* Tab content */}
-      {tab === 'definition' && <DefinitionTab rule={rule} projectId={projectId} />}
+      {tab === 'definition' && <DefinitionTab key={defRev} rule={rule} projectId={projectId} />}
       {tab === 'schemas'    && <SchemasTab    rule={rule} />}
       {/* kept mounted so what was typed survives switching tabs */}
       <div className={tab === 'test' ? '' : 'hidden'}>
@@ -125,7 +129,18 @@ function DefinitionTab({ rule, projectId }: { rule: any; projectId: string }) {
   const chain = useRef<Promise<any>>(Promise.resolve());
   const flush = () => { clearTimeout(timer.current); const p = pending.current; pending.current = {}; if (Object.keys(p).length) chain.current = chain.current.catch(() => {}).then(() => save.mutateAsync(p)).catch(() => {}); };
   useEffect(() => () => flush(), []);   // leaving the tab saves what is pending
-  const mut = { mutate: (patch: any) => { Object.assign(pending.current, patch); clearTimeout(timer.current); timer.current = setTimeout(flush, 500); } };
+  // a change that removes anything (row, column, band, condition…) says so and can be undone
+  const lastDef = useRef<any>(rule.definition);
+  const count = (x: any): number => Array.isArray(x) ? x.length + x.reduce((a, y) => a + count(y), 0) : x && typeof x === 'object' ? Object.values(x).reduce((a: number, y) => a + count(y), 0) : 0;
+  const mut = { mutate: (patch: any) => {
+    if (patch.definition !== undefined) {
+      const prev = lastDef.current; lastDef.current = patch.definition;
+      if (prev && count(patch.definition) < count(prev) && !(globalThis as any).__xrUndoShown) {
+        (globalThis as any).__xrUndoShown = true; setTimeout(() => { (globalThis as any).__xrUndoShown = false; }, 50);
+        toastRemoved(`Removed from ${rule.name}`, async () => { flush(); await chain.current; await rulesApi.update(rule.id, { definition: prev }); await qc.invalidateQueries({ queryKey: ['rule', rule.id] }); window.dispatchEvent(new CustomEvent('xrules:def-restored')); });
+      }
+    }
+    Object.assign(pending.current, patch); clearTimeout(timer.current); timer.current = setTimeout(flush, 500); } };
   const t = String(rule.type || '').toUpperCase();
 
   if (t === 'DECISION_TABLE') {

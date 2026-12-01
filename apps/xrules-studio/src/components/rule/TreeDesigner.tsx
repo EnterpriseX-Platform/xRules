@@ -93,7 +93,7 @@ function IfView({ node, onChange, inputSchema, outputSchema, depth }: {
           {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
         </button>
         <span className="font-mono text-[10px] uppercase tracking-label text-info">if</span>
-        <button className="ml-auto btn-ghost text-xs text-danger" onClick={() => onChange(null)}>
+        <button title="Remove" aria-label="Remove" className="ml-auto btn-ghost text-xs text-danger" onClick={() => onChange(null)}>
           <Trash2 className="h-3 w-3" />
         </button>
       </div>
@@ -108,7 +108,7 @@ function IfView({ node, onChange, inputSchema, outputSchema, depth }: {
               <div key={i} className="space-y-1.5 border border-warn/30 bg-warn/5 rounded p-2">
                 <div className="flex items-center justify-between">
                   <span className="font-mono text-[10px] uppercase tracking-label text-warn">OR group {i + 1}</span>
-                  <button className="btn-ghost p-0 text-danger" onClick={() => removeOrGroup(i)}>
+                  <button title="Remove" aria-label="Remove" className="btn-ghost p-0 text-danger" onClick={() => removeOrGroup(i)}>
                     <Trash2 className="h-3 w-3" />
                   </button>
                 </div>
@@ -160,7 +160,7 @@ function CondList({ conds, fields, onChange }: { conds: Cond[]; fields: string[]
             {OPERATORS.map(o => <option key={o.code} value={o.code}>{o.code}</option>)}
           </Select>
           <input className="input h-7 text-[11px] py-0 px-1.5 flex-1 min-w-0" placeholder="value" value={c.value ?? ''} onChange={(e) => set(i, { value: e.target.value })} />
-          <button className="btn-ghost p-0.5 text-danger" onClick={() => onChange(conds.filter((_, x) => x !== i))}>
+          <button title="Remove" aria-label="Remove" className="btn-ghost p-0.5 text-danger" onClick={() => onChange(conds.filter((_, x) => x !== i))}>
             <Trash2 className="h-3 w-3" />
           </button>
         </div>
@@ -188,7 +188,7 @@ function ThenView({ node, onChange, outputSchema }: {
     <div className="border border-ok/30 rounded bg-ok/[0.03] p-2">
       <div className="flex items-center gap-2 mb-1.5">
         <span className="font-mono text-[10px] uppercase tracking-label text-ok">outcome</span>
-        <button className="ml-auto btn-ghost p-0 text-danger" onClick={() => onChange(null)}>
+        <button title="Remove" aria-label="Remove" className="ml-auto btn-ghost p-0 text-danger" onClick={() => onChange(null)}>
           <Trash2 className="h-3 w-3" />
         </button>
       </div>

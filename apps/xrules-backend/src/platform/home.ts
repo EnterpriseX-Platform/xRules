@@ -8,7 +8,7 @@ import { testsFor } from './topics.js';
 
 async function projectIds(user: AuthUser) {
   const t: any = (user as any).tenant;
-  const ps = await prisma.project.findMany({ where: t ? { workspaceId: t.id } : {}, select: { id: true, name: true } });
+  const ps = await prisma.project.findMany({ where: t ? { workspaceId: t.id, deletedAt: null } : { deletedAt: null }, select: { id: true, name: true } });
   return ps;
 }
 

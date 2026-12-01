@@ -141,7 +141,7 @@ export function LookupDesigner({ definition, onChange }: { definition: any; onCh
                     />
                     {c.name === primaryKey && <span className="font-mono text-[8px] text-mint uppercase">PK</span>}
                     {c.name !== primaryKey && (
-                      <button className="btn-ghost p-0 opacity-50 hover:opacity-100" onClick={() => removeColumn(c.name)}>
+                      <button title="Remove" aria-label="Remove" className="btn-ghost p-0 opacity-50 hover:opacity-100" onClick={() => removeColumn(c.name)}>
                         <Trash2 className="h-3 w-3" />
                       </button>
                     )}
@@ -168,7 +168,7 @@ export function LookupDesigner({ definition, onChange }: { definition: any; onCh
                     </td>
                   ))}
                   <td>
-                    <button className="btn-ghost p-1 text-danger" onClick={() => removeRow(realIdx)}>
+                    <button title="Remove" aria-label="Remove" className="btn-ghost p-1 text-danger" onClick={() => removeRow(realIdx)}>
                       <Trash2 className="h-3 w-3" />
                     </button>
                   </td>

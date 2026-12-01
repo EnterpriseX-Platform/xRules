@@ -91,7 +91,7 @@ export function ScriptingDesigner({
                 value={v.name}
                 onChange={(e) => emitVars(vars.map((x, idx) => idx === i ? { ...x, name: e.target.value } : x))}
               />
-              <button className="btn-ghost text-danger p-0.5" onClick={() => emitVars(vars.filter((_, idx) => idx !== i))}>
+              <button title="Remove" aria-label="Remove" className="btn-ghost text-danger p-0.5" onClick={() => emitVars(vars.filter((_, idx) => idx !== i))}>
                 <Trash2 className="h-3 w-3" />
               </button>
             </div>

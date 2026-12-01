@@ -1,11 +1,12 @@
 'use client';
 import { useState } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
+import { toastRemoved } from '@/lib/listRemove';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { PageContent } from '@/components/layout/AppShell';
 import { PageHead, Panel, Table, Td, Notice, Tag, Input, Btn } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
-import { projectsApi, projectAccessApi } from '@/lib/api';
+import { projectsApi, projectAccessApi, api } from '@/lib/api';
 import { useAuth } from '@/lib/store';
 
 const INHERIT = 'INHERIT';
@@ -20,6 +21,7 @@ const cap = (s?: string | null) => s ? s[0] + s.slice(1).toLowerCase() : '—';
 export default function ProjectAccessPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const qc = useQueryClient();
+  const router = useRouter();
   const user = useAuth(s => s.user);
   const { data: p } = useQuery({ queryKey: ['project', projectId], queryFn: () => projectsApi.get(projectId) });
   const { data: members = [] } = useQuery({ queryKey: ['project-members', projectId], queryFn: () => projectAccessApi.members(projectId) });
@@ -33,7 +35,11 @@ export default function ProjectAccessPage() {
 
   return (
     <PageContent>
-      <PageHead title="Project settings" />
+      <PageHead title="Project settings" more={admin ? [{ label: 'Delete project', danger: true, onClick: async () => {
+        await projectsApi.remove(projectId); qc.invalidateQueries({ queryKey: ['projects'] });
+        toastRemoved(`Deleted project ${p?.name || ''}`, async () => { await api.post(`/projects/${projectId}/restore`, {}); qc.invalidateQueries({ queryKey: ['projects'] }); window.location.assign(`${window.location.pathname}`); });
+        router.push('/projects');
+      } }] : undefined} />
       {err && <div className="mb-4"><Notice kind="error">{err}</Notice></div>}
       <div className="space-y-4">
         <Panel title="Project">
