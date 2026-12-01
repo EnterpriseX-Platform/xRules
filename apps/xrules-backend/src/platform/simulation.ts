@@ -232,7 +232,8 @@ async function runChunk(runId: string, chunk: number, jobId?: string) {
     releasePool(runId, true); throw e;
   }
   releasePool(runId);
-  if (stopped) { await prisma.$executeRawUnsafe(`UPDATE bulk_runs SET processed = GREATEST(0, processed - $2) WHERE id = $1`, runId, done); return; }
+  // a second copy of a chunk (taken again after a redeploy) can find the run already finished: it leaves the count alone
+  if (stopped) { await prisma.$executeRawUnsafe(`UPDATE bulk_runs SET processed = GREATEST(0, processed - $2) WHERE id = $1 AND status <> 'COMPLETED'`, runId, done); return; }
   await prisma.bulkRunRow.create({ data: { runId, idx: CHUNK_ROW(chunk), status: 'CHUNK', input: { from, to, host: os.hostname(), threads: P.threads, seconds: (Date.now() - t0) / 1000 } as any, output: { agg, samples } as any, ms: Date.now() - t0 } }).catch(() => {});
   return finishIfDone(runId);
 }
@@ -293,7 +294,7 @@ function view(r: any) {
   const rate = secs && r.processed > since ? (r.processed - since) / secs : 0;
   return { id: r.id, name: r.name, topicId: r.targetId, status: r.status, dataset: { slug: src.dataset, name: src.datasetName }, a: sim.a, b: sim.b, approve: sim.approve, lineField: sim.lineField, riskField: sim.riskField,
     segments: (sim.segments || []).map((s: any) => s.field), chunks: sim.chunks, chunkSize: sim.chunkSize,
-    total: r.total, processed: Math.min(r.processed, r.total), rowsPerSecond: Math.round(rate), seconds: Math.round(secs), etaSeconds: r.status === 'RUNNING' && rate ? Math.round((r.total - r.processed) / rate) : null,
+    total: r.total, processed: r.status === 'COMPLETED' && r.summary?.rows != null ? r.summary.rows : Math.min(r.processed, r.total), rowsPerSecond: Math.round(rate), seconds: Math.round(secs), etaSeconds: r.status === 'RUNNING' && rate ? Math.round((r.total - r.processed) / rate) : null,
     summary: r.summary || null, createdBy: r.createdBy, createdAt: r.createdAt, startedAt: r.startedAt, finishedAt: r.finishedAt };
 }
 async function runFor(id: string, user: AuthUser) {
