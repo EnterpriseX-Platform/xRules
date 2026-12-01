@@ -67,8 +67,16 @@ export function reasonWords(src: string): string {
 /** Business formula → JavaScript. `paths` are the known words (data paths), `funcs` the function names. */
 // compiling walks every known word with a regular expression: the same text with the same words gives the same code
 const compiled = new Map<string, string>();
+// a word list gets a short id once per array (joining hundreds of words for every line was the top CPU cost)
+const listIds = new WeakMap<string[], string>(); const idOf = new Map<string, string>();
+function listId(a: string[]) {
+  let id = listIds.get(a); if (id) return id;
+  const j = a.join('\u0001'); id = idOf.get(j);
+  if (!id) { if (idOf.size > 5_000) idOf.clear(); id = String(idOf.size + 1); idOf.set(j, id); }
+  listIds.set(a, id); return id;
+}
 export function compileExpr(src: string, paths: string[] = [], funcs: string[] = []): string {
-  const key = `${src}\u0000${paths.join('\u0001')}\u0000${funcs.join(',')}`;
+  const key = `${src}\u0000${listId(paths)}\u0000${listId(funcs)}`;
   const hit = compiled.get(key); if (hit !== undefined) return hit;
   const out = compileExprRaw(src, paths, funcs);
   if (compiled.size > 20_000) compiled.clear();

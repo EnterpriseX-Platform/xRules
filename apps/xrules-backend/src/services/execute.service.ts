@@ -163,6 +163,8 @@ export function plainCalcError(e: any, expr: string, line: number): { error: str
   return { error, line, detail };
 }
 import { assignFn } from './split.js';
+const CALC_NAMES = () => [...Object.keys(CALC_FUNCS), 'ASSIGN', '__blank'];
+let calcNames: string[] | null = null;
 export function runCalc(def: any, input: any, words: string[] = []): any {
   const ctx: Record<string, any> = { ...(input || {}) };
   const out: Record<string, any> = {};
@@ -174,6 +176,8 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
   // each line on its own: a line that fails, or has no name or formula, is reported with its message; a line that
   // uses a failed word says which, and the lines that do not depend on it still work out
   const errors: Record<string, { error: string; line: number; dependsOn?: string; detail?: string }> = {}; const bad = new Set<string>();
+  // one scope for every line of this run (it reads ctx through get, so later lines see earlier results)
+  const scope = { __get: get, ...CALC_FUNCS, ASSIGN: assignFn(ctx), Math, __blank: (w: string) => { const x = raw(w); return x === null || x === undefined || x === ''; } };
   (def.lines || []).forEach((line: any, i: number) => {
     const name = String(line?.name || '').trim(); const expr = String(line?.expr || '').trim();
     // a table line (points, lookup, grid) works its value out from the table
@@ -194,11 +198,11 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
     let code: string;
     // ISBLANK(word): the word was not sent (or sent empty); a number word otherwise reads as 0
     const blankExpr = expr.replace(/\bISBLANK\(\s*([A-Za-z_][\w.\- ]*?)\s*\)/g, (_m, w) => `__blank(${JSON.stringify(w)})`);
-    try { code = compileExpr(blankExpr, paths, [...Object.keys(CALC_FUNCS), 'ASSIGN', '__blank']); } catch (e: any) { errors[name] = plainCalcError(e, expr, i + 1); bad.add(name); return; }
+    try { code = compileExpr(blankExpr, paths, calcNames ||= CALC_NAMES()); } catch (e: any) { errors[name] = plainCalcError(e, expr, i + 1); bad.add(name); return; }
     const dep = Array.from(bad).find(b => code.includes(`__get(${JSON.stringify(b)})`));
     if (dep) { errors[name] = { error: `depends on ${dep} (error)`, line: i + 1, dependsOn: dep }; bad.add(name); return; }
     try {
-      const v = evalExpression(code, { __get: get, ...CALC_FUNCS, ASSIGN: assignFn(ctx), Math, __blank: (w: string) => { const x = raw(w); return x === null || x === undefined || x === ''; } });
+      const v = evalExpression(code, scope);
       made.add(name); ctx[name] = v; out[name] = v;
     } catch (e: any) { errors[name] = plainCalcError(e, expr, i + 1); bad.add(name); }
   });
@@ -206,7 +210,15 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
   return out;
 }
 /** The project's word paths, so formulas can name words with dots and spaces. */
-export async function wordPaths(projectId: string): Promise<string[]> {
+// the project's words change rarely: read once per 10 s per project (a query per calculation per decision before)
+const wordCache = new Map<string, { at: number; v: Promise<string[]> }>();
+export function wordPaths(projectId: string): Promise<string[]> {
+  const c = wordCache.get(projectId);
+  if (c && Date.now() - c.at < 10_000) return c.v;
+  const v = loadWordPaths(projectId); wordCache.set(projectId, { at: Date.now(), v }); v.catch(() => wordCache.delete(projectId));
+  return v;
+}
+async function loadWordPaths(projectId: string): Promise<string[]> {
   const ws = await prisma.vocabularyTerm.findMany({ where: { projectId, deletedAt: null }, select: { path: true, type: true } }).catch(() => [] as any[]);
   return Object.assign(ws.map((w: any) => w.path), { types: Object.fromEntries(ws.map((w: any) => [w.path, String(w.type || '').toLowerCase()])) });
 }
