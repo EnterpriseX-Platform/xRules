@@ -7,6 +7,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import { PageContent } from '@/components/layout/AppShell';
 import { Panel, Btn, Input, Notice } from '@/components/pipeline/ui';
+import { Modal } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { OrgTabs } from '@/components/layout/OrgTabs';
 import { api, tenantApi } from '@/lib/api';
@@ -15,7 +16,7 @@ import { Tick } from '@/components/settings/Tick';
 // system labels; Settings › Access model may rename them and add custom areas / actions (setLabels below)
 const AREA_LABEL: Record<string, string> = { models: 'Models & scorecards', shared_rules: 'Shared rules', products: 'Products', integration: 'Integration', release: 'Release', live_params: 'Live parameters', audit: 'Audit trail' };
 const ACTION_LABEL: Record<string, string> = { view: 'View', use: 'Use', edit: 'Edit draft', submit: 'Submit', approve: 'Approve', release: 'Release / roll back', propose: 'Propose live change' };
-const VERB: Record<string, string> = { view: 'view', use: 'use', edit: 'edit drafts of', submit: 'submit', approve: 'approve', release: 'release or roll back', propose: 'propose live changes to' };
+const VERB: Record<string, string> = { view: 'can see', use: 'can use', edit: 'can edit drafts', submit: 'can submit', validate: 'can sign off', approve: 'can approve', release: 'can release or roll back', propose: 'can propose live changes' };
 
 type Team = { id: string; name: string; description?: string; ssoGroups: string[]; members: string[]; products: string[]; rights: Record<string, string[]>; _removed?: boolean; _key: string };
 let seq = 0;
@@ -34,7 +35,7 @@ function summary(t: Team, areas: string[], actions: string[]): string[] {
     groups.set(k, [...(groups.get(k) || []), AREA_LABEL[ar] || ar]);
   }
   const out = Array.from(groups.entries()).sort((a, b) => b[0].split(',').length - a[0].split(',').length)
-    .map(([k, ars]) => `Can ${joinWords(k.split(',').map(a => VERB[a] || a))} ${joinWords(ars)}.`);
+    .map(([k, ars]) => `${joinWords(ars)}: ${joinWords(k.split(',').map(a => VERB[a] || a))}.`.replace(/^./, c => c.toUpperCase()));
   const none = areas.filter(ar => !(t.rights[ar] || []).length).map(ar => AREA_LABEL[ar] || ar);
   if (none.length) out.push(`No access to ${joinWords(none)}.`);
   if (t.products.length) out.push(`Products limited to ${joinWords(t.products)}.`);
@@ -54,6 +55,7 @@ function TeamsPage() {
   const [saved, setSaved] = useState<string>('');
   const [sel, setSel] = useState<string>('');
   const [view, setView] = useState<'team' | 'compare'>('team');
+  const [askModel, setAskModel] = useState(false);
   const [group, setGroup] = useState('');
   const [removedMember, setRemovedMember] = useState<{ team: string; userId: string } | null>(null);
   const load = (d: any) => { const c = { enabled: !!d.enabled, teams: (d.teams || []).map(withKey) }; setCfg(c); setSaved(JSON.stringify(strip(c))); setSel(s => c.teams.some((x: Team) => x._key === s) ? s : c.teams[0]?._key || ''); };
@@ -65,7 +67,7 @@ function TeamsPage() {
       setCfg(c); setSaved(JSON.stringify(strip(c))); setSel(c.teams[Math.max(0, idx)]?._key || ''); setRemovedMember(null); } });
   const dirty = !!cfg && JSON.stringify(strip(cfg)) !== saved;
   const email = useMemo(() => Object.fromEntries((members as any[]).map(m => [m.userId, m.email])), [members]);
-  if (!data || !cfg) return <PageContent><OrgTabs title={t?.name} /></PageContent>;
+  if (!data || !cfg) return <PageContent><OrgTabs title="Teams"><div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)]" aria-busy="true"><div className="space-y-px">{[0, 1, 2, 3, 4].map(i => <div key={i} className="h-10 bg-white" />)}</div><div className="h-80 bg-white" /></div></OrgTabs></PageContent>;
 
   const areas: string[] = data.areas, actions: string[] = data.actions;
   setLabels(data.modelView);
@@ -78,32 +80,19 @@ function TeamsPage() {
 
   return (
     <PageContent>
-      <OrgTabs title={t?.name}>
-      <div className="flex flex-wrap items-center gap-3 mb-4">
-        <label className="flex items-center gap-3 text-[14px]">
-          <button type="button" role="switch" aria-checked={cfg.enabled} aria-label="Use teams for permissions" disabled={ro}
-            onClick={() => setCfg({ ...cfg, enabled: !cfg.enabled })}
-            className={`h-6 w-11 relative shrink-0 ${cfg.enabled ? 'bg-[#0f62fe]' : 'bg-[#8d8d8d]'} disabled:opacity-50`}>
-            <span className={`absolute top-1 h-4 w-4 bg-white ${cfg.enabled ? 'left-6' : 'left-1'}`} />
-          </button>
-          Use teams for permissions
-        </label>
-        <div className="flex-1" />
-        <div className="flex border border-[#8d8d8d]" role="tablist">
-          {(['team', 'compare'] as const).map(v => (
-            <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}
-              className={`h-8 px-3 text-[14px] ${view === v ? 'bg-[#161616] text-white' : 'text-[#161616] hover:bg-[#e8e8e8]'}`}>{v === 'team' ? 'Edit team' : 'Compare teams'}</button>
-          ))}
-        </div>
-        {admin && dirty && <span className="text-[14px] text-[#525252]">Unsaved changes</span>}
-        {admin && <Btn kind="tertiary" disabled={!dirty || save.isPending} onClick={() => { save.reset(); setRemovedMember(null); load(JSON.parse(saved)); }}>Undo changes</Btn>}
-        {admin && <Btn onClick={() => save.mutate(strip(cfg))} disabled={!dirty || save.isPending}>{save.isPending ? 'Saving' : 'Save'}</Btn>}
-      </div>
+      <OrgTabs title="Teams"
+        actions={admin ? <>
+          {dirty && <span className="text-[14px] text-[#8a3800]">Unsaved changes</span>}
+          <Btn kind="ghost" disabled={!dirty || save.isPending} onClick={() => { save.reset(); setRemovedMember(null); load(JSON.parse(saved)); }}>Undo changes</Btn>
+          <Btn onClick={() => save.mutate(strip(cfg))} disabled={!dirty || save.isPending}>{save.isPending ? 'Saving' : 'Save'}</Btn>
+        </> : undefined}
+        tabs={<div className="tabs-row" role="tablist">{(['team', 'compare'] as const).map(v => (
+          <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)} className={`tab ${view === v ? 'tab-active' : ''}`}>{v === 'team' ? 'Edit team' : 'Compare teams'}</button>))}</div>}>
       {save.isError && <div className="mb-3"><Notice kind="error">{(save.error as any)?.message || 'Not saved'}</Notice></div>}
       {save.isSuccess && !dirty && <div className="mb-3"><Notice kind="success">Saved</Notice></div>}
 
       {view === 'compare' ? <Compare teams={live} areas={areas} actions={actions} onOpen={k => { setSel(k); setView('team'); }} /> : (
-      <div className="grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)] items-start">
+      <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)] items-start">
         <div className="bg-white">
           <div className="h-12 px-4 flex items-center border-b border-[#e0e0e0] text-[16px]">Teams</div>
           <ul>
@@ -213,14 +202,17 @@ function TeamsPage() {
             </div>
           </Panel>
 
-          <Panel title={`Products${team.products.length ? '' : ' (all)'}`}>
-            <div className="flex flex-wrap gap-2">
-              {(data.products || []).map((p: any) => (
-                <label key={p.name} className="flex items-start gap-1 text-[13px] border border-[#e0e0e0] pr-2 py-0.5 min-w-[180px]">
-                  <Tick disabled={ro} checked={team.products.includes(p.name)} onChange={() => patch(team._key, { products: toggle(team.products, p.name) })} label={`${team.name} product ${p.name}`} />
-                  <span className="pt-1.5"><span className="text-[#161616]">{p.name}</span><span className="block text-[12px] text-[#6f6f6f]">{p.topics.join(' · ')}</span></span>
-                </label>
-              ))}
+          <Panel title={team.products.length ? `Products · limited to ${team.products.length}` : 'Products · all'}>
+            <table className="w-full text-[14px] table-fixed">
+              <thead><tr className="bg-[#e0e0e0] text-left"><th className="w-10 px-3" /><th className="h-10 px-3 font-semibold w-[40%]">Product group</th><th className="h-10 px-3 font-semibold">Products in it</th></tr></thead>
+              <tbody>{(data.products || []).map((p: any) => (
+                <tr key={p.name} className="border-t border-[#e0e0e0]">
+                  <td className="px-3"><Tick disabled={ro} checked={team.products.includes(p.name)} onChange={() => patch(team._key, { products: toggle(team.products, p.name) })} label={`${team.name} product ${p.name}`} /></td>
+                  <td className="h-10 px-3 truncate">{p.name}</td>
+                  <td className="px-3 text-[13px] text-[#525252] truncate" title={p.topics.join(', ')}>{p.topics.join(', ')}</td>
+                </tr>))}</tbody>
+            </table>
+            <div className="flex flex-wrap gap-2 mt-2">
               {team.products.filter(x => !(data.products || []).some((p: any) => p.name === x)).map(x => (
                 <label key={x} className="flex items-center gap-1.5 text-[13px] border border-[#da1e28] text-[#da1e28] px-2 h-8">
                   <Tick checked disabled={ro} onChange={() => patch(team._key, { products: toggle(team.products, x) })} label={`${team.name} unknown product ${x}`} />{x} (not a product)
@@ -232,6 +224,17 @@ function TeamsPage() {
         )}
       </div>
       )}
+      {admin && <details className="mt-8 bg-white border border-[#e0e0e0]">
+        <summary className="h-12 px-4 flex items-center cursor-pointer text-[14px] font-semibold">Advanced</summary>
+        <div className="px-4 pb-4 flex flex-wrap items-center gap-3 text-[14px]">
+          <span className="flex-1 min-w-[260px]">Permissions come from {cfg.enabled ? 'these teams' : 'each person\'s tenant role'}.</span>
+          <Btn kind="tertiary" onClick={() => setAskModel(true)}>{cfg.enabled ? 'Use tenant roles instead' : 'Use teams for permissions'}</Btn>
+        </div>
+      </details>}
+      {askModel && <Modal title={cfg.enabled ? 'Use tenant roles for permissions?' : 'Use teams for permissions?'} danger onClose={() => setAskModel(false)} submitLabel="Change and save"
+        onSubmit={() => { const c = { ...cfg, enabled: !cfg.enabled }; setCfg(c); setAskModel(false); save.mutate(strip(c)); }}>
+        <p>{cfg.enabled ? 'Everyone\'s rights will come from their tenant role (Owner, Admin, Member, Viewer). Team rights stop applying.' : 'Everyone\'s rights will come from the teams they are in. People in no team keep their tenant role.'}</p>
+      </Modal>}
       </OrgTabs>
     </PageContent>
   );
@@ -243,7 +246,7 @@ function setLabels(v: any) {
   for (const a of v?.areas || []) if (!a.system || a.label) AREA_LABEL[a.key] = a.label;
   for (const a of v?.actions || []) if (!a.system || a.label) {
     ACTION_LABEL[a.key] = a.label;
-    if (!a.system) { SHORT[a.key] = a.label; VERB[a.key] = a.label.toLowerCase(); }
+    if (!a.system) { SHORT[a.key] = a.label; VERB[a.key] = `can ${a.label.toLowerCase()}`; }
     else if (a.label !== ({ view: 'View', use: 'Use', edit: 'Edit', submit: 'Submit', approve: 'Approve', release: 'Release', propose: 'Propose' } as any)[a.key]) SHORT[a.key] = a.label;
   }
 }

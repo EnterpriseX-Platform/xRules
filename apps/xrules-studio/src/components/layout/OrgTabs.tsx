@@ -40,15 +40,22 @@ function useActive() {
     ?? (tab === 'Members' || tab === 'Roles' ? tab : path === '/settings' || path === '/settings/tenant' ? 'General' : '');
 }
 
-function Inner({ title, children }: { title?: string; children?: ReactNode }) {
+function Inner({ title, children, actions, tabs }: { title?: string; children?: ReactNode; actions?: ReactNode; tabs?: ReactNode }) {
   const active = useActive();
   const router = useRouter();
   // every settings page is headed by the organization's name
-  const { data: t } = useQuery({ queryKey: ['tenant'], queryFn: tenantApi.current, enabled: !title });
+  const { data: t } = useQuery({ queryKey: ['tenant'], queryFn: tenantApi.current });
   return (
     <div>
-      <h1 className="text-[24px] leading-8 text-[#161616] mb-4">{title || (t as any)?.name || 'Organization'}</h1>
-      <div className="lg:hidden mb-4 max-w-[320px]">
+      {/* the page's own name (Teams, Identity provider…), with its actions in the sticky header */}
+      <div className="page-head">
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-[24px] leading-8 text-[#161616] flex-1">{active === 'General' ? ((t as any)?.name || title || 'Organization') : active || title || 'Organization'}</h1>
+          {actions && <div className="page-actions flex items-center gap-2">{actions}</div>}
+        </div>
+        {tabs && <div className="mt-2">{tabs}</div>}
+      </div>
+      <div className="sm:hidden mb-4 max-w-[320px]">
         <Select value={ITEMS.find(i => i.key === active)?.href || ''} onChange={(e: any) => router.push(e.target.value)} aria-label="Settings section">
           {GROUPS.map(g => g.items.map(i => <option key={i.href} value={i.href}>{`${g.title} · ${i.key}`}</option>))}
         </Select>
@@ -74,7 +81,7 @@ function Inner({ title, children }: { title?: string; children?: ReactNode }) {
 }
 
 /** Wrap an organization settings page: <OrgTabs title={…}>page</OrgTabs>. off = render the page alone (project-level use of a shared page). */
-export function OrgTabs(props: { title?: string; children?: ReactNode; off?: boolean }) {
+export function OrgTabs(props: { title?: string; children?: ReactNode; off?: boolean; actions?: ReactNode; tabs?: ReactNode }) {
   if (props.off) return <>{props.children}</>;
   return <Suspense><Inner {...props} /></Suspense>;
 }

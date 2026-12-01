@@ -8,7 +8,7 @@ import {
   Activity, KeyRound, Plug, Webhook, ScrollText, Settings,
   ChevronDown, Workflow, Briefcase, ListTree, Zap,
   Database, Layers, Network, BookA, Rows3, GitCompare, BadgeCheck, Timer, ListChecks, Gauge, PieChart, HeartPulse, Bell, History,
-  UserCog, Lock, Box, Building2, Shield, ChevronLeft, Library, Table2, GitBranch, Search,
+  UserCog, Lock, Box, Trash2, Building2, Shield, ChevronLeft, Library, Table2, GitBranch, Search,
 } from 'lucide-react';
 import { MODULES, TEAM_MENU } from '@/lib/modules';
 import { Logo } from '@/components/ui/Logo';
@@ -150,11 +150,12 @@ export function Sidebar() {
   // inside an app (Decision, Model Lab, …): that app's own 4-6 pages, filtered by the same rights
   const appHere = level !== 'system' ? appsVisible.find(a => a.id === appOfPath(pathname)) : undefined;
   if (appHere) {
-    const NAV_ICON: Record<string, any> = { topics: FolderKanban, rules: FileText, vocabulary: BookA, 'test-results': ListChecks, simulations: Rows3, models: Box, scorecards: Layers, adaptive: Activity, bulk: Rows3, approvals: BadgeCheck, apis: Zap, flows: Workflow, connections: Database, triggers: Timer, releases: ScrollText, environments: Network, 'go-live': ListChecks, 'live-parameters': Gauge, monitor: Gauge, 'audit-trail': History, 'evidence-pack': FileText, executions: History, settings: Settings, projects: FolderKanban };
+    const NAV_ICON: Record<string, any> = { topics: FolderKanban, rules: FileText, vocabulary: BookA, 'test-results': ListChecks, simulations: Rows3, models: Box, scorecards: Layers, adaptive: Activity, bulk: Rows3, approvals: BadgeCheck, apis: Zap, flows: Workflow, connections: Database, triggers: Timer, releases: ScrollText, environments: Network, 'go-live': ListChecks, 'live-parameters': Gauge, monitor: Gauge, 'audit-trail': History, 'evidence-pack': FileText, executions: History, settings: Settings, projects: FolderKanban,
+      'settings/tenant': Building2, 'settings/teams': UserCog, 'settings/access-model': Shield, 'settings/identity': KeyRound, 'settings/apps': LayoutDashboard, 'settings/deleted': Trash2 };
     const pid = currentProject?.id || project;
     areas = [{ id: 'app', label: appHere.name, items: navOf(appHere, perms)
       .filter(n => !n.project || pid)
-      .map(n => ({ href: n.project ? `/p/${pid}/${n.path}` : `/${n.path}`, label: n.label, icon: NAV_ICON[n.path.split(/[/?]/)[0] === 'monitor' && n.path !== 'monitor' ? 'monitor' : n.path.split(/[/?]/)[0]] || NAV_ICON[n.path.split('/')[0]] || FileText })) }];
+      .map(n => ({ href: n.project ? `/p/${pid}/${n.path}` : `/${n.path}`, label: n.label, icon: NAV_ICON[n.path] || NAV_ICON[n.path.split(/[/?]/)[0] === 'monitor' && n.path !== 'monitor' ? 'monitor' : n.path.split(/[/?]/)[0]] || NAV_ICON[n.path.split('/')[0]] || FileText })) }];
     // saved views pinned to this app's lists sit under its pages
     const LIST_PATH: Record<string, string> = { rules: 'rules', flows: 'flows', apis: 'apis', scorecards: 'scorecards', products: 'topics', tests: 'test-results' };
     const navPaths = navOf(appHere, perms).map(n => n.path.split('?')[0]);
