@@ -126,7 +126,7 @@ export async function runTopicBatch(runId: string, beat?: () => Promise<void>) {
   const served = await (await import('./units.js')).servingOverrides(t as any);
   const { liveVersion } = await import('./integration.js');
   const setup: BatchSetup = { topicId: t.id, overrides: served?.overrides || {}, mapping: run.mapping, columns: wb?.columns || null, traces, sampleEvery: Number(o.sampleEvery || 1000),
-    runId, version: await liveVersion(run.projectId), topic: t.name };
+    runId, version: served?.release || await liveVersion(run.projectId), topic: t.name };
 
   if (run.status === 'QUEUED') run = await prisma.bulkRun.update({ where: { id: runId }, data: { status: 'RUNNING', startedAt: run.startedAt ?? new Date() } });
   const started = Date.now();

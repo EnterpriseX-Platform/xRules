@@ -156,7 +156,10 @@ async function processRun(runId: string, job?: { id: string }) {
 /** Write the decisions of one chunk to the results table; counts are kept on the run summary. */
 async function writeBackChunk(run: any, wb: any, rows: any[], results: any[]) {
   const { writeDecisions, newTraceId, liveVersion } = await import('./integration.js');
-  const version = await liveVersion(run.projectId);
+  // the release that answered when this product has one live here, else the project's live version name
+  const t = run.targetType === 'topic' ? await prisma.topic.findFirst({ where: { id: run.targetId, deletedAt: null } }) : null;
+  const served = t ? await (await import('./units.js')).servingOverrides(t as any) : null;
+  const version = served?.release || await liveVersion(run.projectId);
   const decidedAt = new Date().toISOString();
   const ctxs = rows.map((r, k) => ({ input: r.input, output: results[k].output, trace: results[k].output?._why, traceId: newTraceId(), runId: run.id,
     version, decidedAt, status: results[k].status, error: results[k].error })).filter(c => c.status !== 'ERROR');

@@ -67,10 +67,11 @@ export async function decide(topicId: string, body: { input?: any; inputFrom?: I
   const traceId = newTraceId();
   const decidedAt = new Date().toISOString();
   const r: any = await runTopic(t.id, input, { serve: true });
-  const version = await liveVersion(t.projectId);
+  // the release that answered (unit release live in this environment), else the project's live version name
+  const version = r.release?.name || await liveVersion(t.projectId);
   let written = 0;
   if (wb) written = await writeDecisions(t.projectId, wb, [{ input, output: r.output, trace: r.trace, traceId, topic: t.name, version, decidedAt, status: 'DECIDED' }]);
-  return { traceId, version, decidedAt, input, output: r.output, trace: r.trace, written };
+  return { traceId, version, ...(r.release && { release: r.release }), decidedAt, input, output: r.output, trace: r.trace, written };
 }
 
 // ---------------------------------------------------------------- rules deployment to a database
