@@ -203,7 +203,8 @@ export async function execSteps(prep: PreparedSteps, input: any, set: ReturnType
     // the code sent out: a reason that names its own code keeps it; else the outcome table's "sent as"
     decisionResult: d ? (set.outcomes ? sentAs(set.outcomes, d.value) : d.value) : top ? top.result || sentAs(set.outcomes, top.outcome) : set.noReason.result };
   // the topic names the words that receive the top reason's result, the final decision and the reasons list
-  if (set.outputs.result) final[set.outputs.result] = final.decisionResult;
+  // a step that sets the result word itself (e.g. a table row that leaves it blank) keeps its value
+  if (set.outputs.result && !Object.prototype.hasOwnProperty.call(out, set.outputs.result)) final[set.outputs.result] = final.decisionResult;
   if (set.outputs.decision) final[set.outputs.decision] = final.outcome;
   if (set.outputs.reasons) final[set.outputs.reasons] = codes;
   return { output: final, trace };
