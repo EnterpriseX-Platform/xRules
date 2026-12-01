@@ -30,7 +30,7 @@ export default function ProjectsPage() {
         actions={
           <button className="btn-primary" onClick={() => setShowCreate(true)}>
             <Plus className="h-3.5 w-3.5" />
-            New Project
+            New project
           </button>
         }
       />
