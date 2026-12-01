@@ -33,7 +33,7 @@ export function RootGate() {
           <Input id="root-email" label="E-mail" type="email" value={email} onChange={setEmail} />
           {error && <div className="mt-1 text-[12px] text-[#da1e28]">{error}</div>}
         </div>
-        <Btn type="submit" disabled={busy || !email.trim()} className="w-full">Continue</Btn>
+        <Btn type="submit" disabled={busy || !email.trim()} className="w-full justify-center !pr-4">Continue</Btn>
       </form>
     </div>
   );

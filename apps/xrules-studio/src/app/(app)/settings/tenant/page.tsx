@@ -81,7 +81,7 @@ function General({ t, admin }: { t: any; admin: boolean }) {
           <dt className="text-[#525252]">Projects</dt><dd className="tabular-nums">{t.projectCount}</dd>
           <dt className="text-[#525252]">Members</dt><dd className="tabular-nums">{t.memberCount}</dd>
           <dt className="text-[#525252]">API keys</dt><dd className="tabular-nums">{t.apiKeyCount}</dd>
-          <dt className="text-[#525252]">Gateway prefix</dt><dd className="font-mono text-[13px] break-all">/api/{t.slug}/&#123;basePath&#125;/v&#123;n&#125;</dd>
+          <dt className="text-[#525252]">API address</dt><dd className="font-mono text-[13px] break-all">/{t.slug}/v&#123;n&#125;/decisions/&#123;name&#125;</dd>
           <dt className="text-[#525252]">Created</dt><dd>{new Date(t.createdAt).toLocaleDateString('en-GB')}</dd>
         </dl>
       </Panel>
