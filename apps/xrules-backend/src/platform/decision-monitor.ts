@@ -382,7 +382,7 @@ export async function measureDecision(rule: any): Promise<{ value: number; messa
     const gap = (o.badRate - o.expected) * 100;
     return { value: gap, message: `${what}: bad rate ${(o.badRate * 100).toFixed(1)}% on ${o.received} outcomes, expected ${(o.expected * 100).toFixed(1)}%`, details };
   }
-  if (!bl || !bl.total.n) return { value: 0, message: 'No baseline yet', details };
+  if (!bl || bl.total.n < minN) return { value: 0, message: `Baseline has ${bl?.total.n ?? 0} decisions (needs ${minN})`, details };
   const label = bl.label === 'the 7 days before' ? 'the 7 days before' : bl.label.toLowerCase();
   if (rule.metric === 'decision_psi') {
     const v = psi(cur.score, bl.total.score) ?? 0;
@@ -451,7 +451,7 @@ export async function addAlert(body: any, user: AuthUser) {
   const threshold = Number(body.threshold);
   if (!Number.isFinite(threshold) || threshold <= 0) throw new ValidationError('Threshold must be a number above 0');
   const m = DECISION_METRICS[body.metric];
-  const name = `${t.product || t.name}: ${m.label} above ${threshold}${m.unit === '%' ? '%' : m.unit ? ` ${m.unit}` : ''}`;
+  const name = `${t.product || t.name}: ${m.label} over ${threshold}${m.unit === '%' ? '%' : m.unit ? ` ${m.unit}` : ''}`;
   return prisma.alertRule.create({ data: { name, metric: body.metric, threshold, windowMin: Number(body.windowMin) || 60, target: t.id, projectId: hub.id,
     config: { baseline: body.baseline === 'expected' ? 'expected' : 'previous', minDecisions: Number(body.minDecisions) || 30 }, channels: body.channels || [] } });
 }

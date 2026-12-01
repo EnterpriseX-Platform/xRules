@@ -140,6 +140,12 @@ async function measure(rule: any): Promise<{ value: number; message: string; det
 }
 
 registerHandler('alerts.evaluate', async () => {
+  // one evaluation at a time across replicas (a scheduled run and "Evaluate now" together opened every alert twice)
+  const got = await prisma.$queryRawUnsafe<any[]>(`SELECT pg_try_advisory_lock(7710021) AS ok`);
+  if (!got[0]?.ok) return;
+  try { await evaluateAll(); } finally { await prisma.$queryRawUnsafe(`SELECT pg_advisory_unlock(7710021)`); }
+});
+async function evaluateAll() {
   const D = await import('./decision-monitor.js');
   for (const rule of await prisma.alertRule.findMany({ where: { enabled: true } })) {
     let m: { value: number; message: string; details?: any };
@@ -160,7 +166,7 @@ registerHandler('alerts.evaluate', async () => {
       await prisma.alertEvent.update({ where: { id: firing.id }, data: { value: m.value, message: m.message, details: m.details ?? undefined } });
     }
   }
-});
+}
 export async function scheduleAlerts(now = new Date()) {
   // decision rollups first (every minute), so decision alerts read fresh counts
   const { scheduleRollup } = await import('./decision-monitor.js'); await scheduleRollup(now);
