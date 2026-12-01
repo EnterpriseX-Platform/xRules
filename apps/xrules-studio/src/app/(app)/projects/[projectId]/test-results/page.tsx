@@ -74,11 +74,11 @@ function GoLiveByTeam({ projectId }: { projectId: string }) {
   const { data: topics = [] } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`), enabled: !projectId.startsWith('_') });
   const products = Array.from(new Set((topics as any[]).map(t => t.product).filter(Boolean))) as string[];
   const gates = useQueries({ queries: products.map(p => ({ queryKey: ['gate', projectId, p], queryFn: () => api.get<any>(`/platform/gate?project_id=${projectId}&product=${encodeURIComponent(p)}`).catch(() => null), staleTime: 30_000 })) });
-  if (!products.length) return null;
-  const rows = products.map((p, i) => ({ p, g: gates[i]?.data }));
   // team order is the organization's own (Settings › Teams), not a fixed list
   const { data: accessCfg } = useQuery({ queryKey: ['access'], queryFn: () => api.get<any>('/tenant/access'), retry: false });
   const teamOrder: string[] = Array.from(new Set([...(((accessCfg as any)?.teams || []) as any[]).map((t: any) => t.name)]));
+  if (!products.length) return null;
+  const rows = products.map((p, i) => ({ p, g: gates[i]?.data }));
   const teams = teamOrder.filter(t => rows.some(r => (r.g?.results || []).some((x: any) => x.team === t)));
   const cell = (g: any, team: string) => {
     const xs = (g?.results || []).filter((x: any) => x.team === team);
