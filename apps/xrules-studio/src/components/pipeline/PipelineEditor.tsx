@@ -13,7 +13,7 @@ import { ReactFlow,
 } from '@xyflow/react';
 type Node = RFNode<any>;
 import '@xyflow/react/dist/style.css';
-import { Undo2, Redo2, Lock, Unlock, Plus, LayoutGrid, Minus, Maximize2, Sparkles, Play, Eye, X } from 'lucide-react';
+import { Undo2, Redo2, Lock, Unlock, Plus, LayoutGrid, Minus, Maximize2, Sparkles, Play, Eye, X, Map as MapIcon } from 'lucide-react';
 import { api, flowsApi } from '@/lib/api';
 import { pipelineNodeTypes, accentFor } from './PipelineNode';
 import dagre from '@dagrejs/dagre';
@@ -30,9 +30,9 @@ import { StrategySteps } from '@/components/topic/StrategySteps';
 import { useTerms } from '@/lib/terms';
 
 type Graph = { nodes: Node[]; edges: Edge[] };
-// RunLoop's connectors: thin smooth-step lines out of the right port into the left port
-const EDGE = { type: 'smoothstep', style: { stroke: '#8A867E', strokeWidth: 1.75 }, markerEnd: { type: MarkerType.ArrowClosed, color: '#64748B', width: 18, height: 18 } } as const;
-const RUN_EDGE = { style: { stroke: '#10B981', strokeWidth: 2.5 }, markerEnd: { type: MarkerType.ArrowClosed, color: '#10B981', width: 18, height: 18 } };
+// Robot Factory's connectors (rf/editor.css): soft curves right port → left port, ink-2 at .55, the run's path green
+const EDGE = { type: 'default', style: { stroke: '#3B4752', strokeOpacity: .55, strokeWidth: 1.8 }, markerEnd: { type: MarkerType.ArrowClosed, color: '#3B4752', width: 16, height: 16 } } as const;
+const RUN_EDGE = { style: { stroke: '#2E9A5B', strokeWidth: 3 }, markerEnd: { type: MarkerType.ArrowClosed, color: '#2E9A5B', width: 16, height: 16 } };
 // older graphs joined top / bottom ports, which no longer exist: every line now runs right port → left port
 const styleEdges = (es: Edge[]) => es.map(e => {
   const sh = e.sourceHandle === 'b' || e.sourceHandle === 'r' ? undefined : e.sourceHandle;
@@ -47,12 +47,12 @@ export function PipelineEditor(props: { projectId: string; flowId: string; backH
 /** Tidy up with dagre, left to right, the way Robot Factory lays out a flow. */
 function tidy(nodes: Node[], edges: Edge[]): Node[] {
   const g = new dagre.graphlib.Graph();
-  g.setGraph({ rankdir: 'LR', nodesep: 64, ranksep: 184, marginx: 40, marginy: 40 });
+  g.setGraph({ rankdir: 'LR', nodesep: 48, ranksep: 92, marginx: 40, marginy: 40 });
   g.setDefaultEdgeLabel(() => ({}));
-  nodes.forEach(n => g.setNode(n.id, { width: 76, height: 76 }));
+  nodes.forEach(n => g.setNode(n.id, { width: 168, height: n.type === 'condition' ? Math.max(70, 14 + 24 * ((n.data?.branches?.length || 0) + 1)) : 70 }));
   edges.forEach(e => { if (g.hasNode(e.source) && g.hasNode(e.target)) g.setEdge(e.source, e.target); });
   dagre.layout(g);
-  return nodes.map(n => { const p = g.node(n.id); return p ? { ...n, position: { x: Math.round(p.x - 38), y: Math.round(p.y - 38) } } : n; });
+  return nodes.map(n => { const p = g.node(n.id); return p ? { ...n, position: { x: Math.round(p.x - 84), y: Math.round(p.y - 35) } } : n; });
 }
 
 function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; flowId: string; backHref: string; backLabel: string }) {
@@ -92,6 +92,10 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
     past.current = []; future.current = [];
   }, []);
   useEffect(() => { if (flow) load(flow); }, [flow, load]);
+  // every step in view once the graph is on the canvas
+  const fitted = useRef<string | null>(null);
+  useEffect(() => { if (nodes.length && fitted.current !== flowId) { fitted.current = flowId; setTimeout(() => rf.fitView({ padding: 0.25, maxZoom: 1 }), 80); } }, [nodes.length, flowId, rf]);
+  const [showMap, setShowMap] = useState(false);
 
   const snapshot = useCallback(() => { past.current.push({ nodes, edges }); if (past.current.length > 100) past.current.shift(); future.current = []; }, [nodes, edges]);
   const commit = useCallback((ns: Node[], es: Edge[]) => { snapshot(); setNodes(ns); setEdges(es); setDirty(true); }, [snapshot]);
@@ -153,7 +157,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
     const m = metaFor(k); const id = `${k}-${Date.now().toString(36)}`;
     const p = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
     const data: any = { label: m.title, ...(k === 'condition' ? { branches: [] } : {}), ...(k === 'decisionEngine' ? { mode: 'topic', outputAs: 'decision' } : {}) };
-    commit([...nodes, { id, type: k, position: { x: Math.round((p.x - 38) / 20) * 20, y: Math.round((p.y - 38) / 20) * 20 }, data }], edges); setSelectedId(id);
+    commit([...nodes, { id, type: k, position: { x: Math.round((p.x - 84) / 8) * 8, y: Math.round((p.y - 35) / 8) * 8 }, data }], edges); setSelectedId(id);
   };
 
   const graphToSave = () => ({
@@ -197,7 +201,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
       const a = by.get(e.source), b = by.get(e.target);
       if (!a || !b || a.status !== 'ok') return e;
       const c = count(a);
-      return { ...e, ...RUN_EDGE, ...(c != null ? { label: Number(c).toLocaleString('en-US'), labelShowBg: true, labelBgPadding: [6, 2] as [number, number], labelBgBorderRadius: 2, labelBgStyle: { fill: '#10B981' }, labelStyle: { fill: '#fff', fontFamily: "'IBM Plex Mono', monospace", fontSize: 11.5, fontWeight: 600 } } : {}) };
+      return { ...e, ...RUN_EDGE, ...(c != null ? { label: Number(c).toLocaleString('en-US'), labelShowBg: true, labelBgPadding: [6, 2] as [number, number], labelBgBorderRadius: 10, labelBgStyle: { fill: '#2E9A5B' }, labelStyle: { fill: '#fff', fontFamily: "'IBM Plex Mono', monospace", fontSize: 11.5, fontWeight: 600 } } : {}) };
     });
   }, [edges, testResult]);
   const testRun = useMutation({
@@ -282,20 +286,20 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
         )}
         {/* palette: drag a box onto the canvas */}
         {shownView !== 'steps' && !locked && (
-          <div className="w-[216px] shrink-0 bg-white border-r border-[#E7E5DE] overflow-y-auto py-3" aria-label="Steps">
+          <div className="w-[216px] shrink-0 bg-[#FBFCFC] border-r border-[#D3DAD8] overflow-y-auto py-3" aria-label="Steps">
             {groups.map(g => (
               <div key={g} className="mb-3">
-                <div className="px-4 pb-1 text-[10px] tracking-[.1em] uppercase text-[#8A867E]" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>{g}</div>
+                <div className="px-4 pb-1 text-[10px] tracking-[.1em] uppercase text-[#56636D] font-semibold">{g}</div>
                 {STEPS.filter(s => s.group === g && s.flows.includes(kind) && !s.locked).map(s => {
-                  const I = s.icon; const c = accentFor(s.kind);
+                  const I = s.icon;
                   return (
                     <div key={s.kind + s.group} draggable onDragStart={e => { e.dataTransfer.setData('application/x-xrules-step', s.kind); e.dataTransfer.effectAllowed = 'move'; }}
                       onDoubleClick={() => addStep(s.kind)} title={s.title}
-                      className="mx-2 h-9 px-2 flex items-center gap-2 cursor-grab hover:bg-[#F4F3EF] select-none">
-                      <span className="grid place-items-center w-6 h-6" style={{ borderRadius: 2, background: `color-mix(in srgb, ${c} 16%, transparent)`, border: `1px solid color-mix(in srgb, ${c} 40%, transparent)` }}>
-                        <I style={{ color: c, width: 14, height: 14 }} strokeWidth={1.75} />
+                      className="mx-2 h-9 px-2 flex items-center gap-2 cursor-grab hover:bg-[#E1E7E5] select-none">
+                      <span className="grid place-items-center w-7 h-7 rounded-[7px]" style={{ background: s.tile, color: s.ink }}>
+                        <I style={{ width: 16, height: 16 }} strokeWidth={1.7} />
                       </span>
-                      <span className="text-[13px] text-[#171614] truncate">{s.title}</span>
+                      <span className="text-[14px] text-[#16202A] truncate">{s.title}</span>
                     </div>
                   );
                 })}
@@ -310,16 +314,16 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
             onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect}
             onNodeClick={(_, n) => setSelectedId(n.id)}
             onNodeDoubleClick={(_, n: any) => { if (/^topiccall$/i.test(String(n.type)) && n.data?.topicId) router.push(`/projects/${flow?.projectId || projectId}/topics/${n.data.topicId}`); }}
-            connectionLineType={ConnectionLineType.SmoothStep} connectionLineStyle={{ stroke: '#3B82F6', strokeWidth: 2.5, strokeDasharray: '6 4' }}
-            snapToGrid snapGrid={[20, 20]} onPaneClick={() => { setSelectedId(null); setAddOpen(false); }}
+            connectionLineType={ConnectionLineType.Bezier} connectionLineStyle={{ stroke: '#16202A', strokeWidth: 2, strokeDasharray: '4 4' }}
+            snapToGrid snapGrid={[8, 8]} onPaneClick={() => { setSelectedId(null); setAddOpen(false); }}
             nodesDraggable={!locked} nodesConnectable={!locked} elementsSelectable
             deleteKeyCode={locked ? null : ['Backspace', 'Delete']}
             fitView fitViewOptions={{ padding: 0.3, minZoom: 0.4, maxZoom: 1 }} minZoom={0.3} maxZoom={1.6}
             proOptions={{ hideAttribution: true }}
           >
-            <Background variant={BackgroundVariant.Dots} gap={28} size={1} color="#D9D6CD" bgColor="#FCFCFA" />
-            <MiniMap pannable zoomable position="bottom-right" maskColor="rgb(252 252 250 / .7)" nodeColor={n => accentFor(n.type)} nodeStrokeWidth={2} nodeBorderRadius={2}
-              style={{ background: '#FFFFFF', border: '1px solid #E7E5DE', borderRadius: 2, marginBottom: 72 }} />
+            <Background variant={BackgroundVariant.Dots} gap={20} size={1.3} color="#AEB8B6" bgColor="#EEF1F0" />
+            {showMap && <MiniMap pannable zoomable position="bottom-left" maskColor="rgb(238 241 240 / .7)" nodeColor={n => accentFor(n.type)} nodeBorderRadius={4}
+              style={{ width: 168, height: 104, background: '#FBFCFC', boxShadow: 'inset 0 0 0 1px #AEB8B6, 0 1px 3px rgb(0 0 0 / .08)', borderRadius: 4, marginBottom: 64 }} />}
           </ReactFlow>
 
           <div className="absolute top-4 right-4 flex items-center gap-2">
@@ -351,6 +355,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
             <span className="w-14 text-center text-[14px] tabular-nums">{Math.round(zoom * 100)}%</span>
             <button className="h-11 w-11 flex items-center justify-center hover:bg-[#e8e8e8]" onClick={() => rf.zoomIn()} aria-label="Zoom in"><Plus className="h-4 w-4" /></button>
             <button className="h-11 w-11 flex items-center justify-center hover:bg-[#e8e8e8]" onClick={() => rf.fitView({ padding: 0.3, maxZoom: 1 })} aria-label="Fit to screen"><Maximize2 className="h-4 w-4" /></button>
+            <button className={`h-11 w-11 flex items-center justify-center hover:bg-[#e8e8e8] ${showMap ? 'bg-[#e0e0e0]' : ''}`} onClick={() => setShowMap(v => !v)} aria-label={showMap ? 'Hide map' : 'Show map'} title={showMap ? 'Hide map' : 'Show map'}><MapIcon className="h-4 w-4" /></button>
             <span className="h-6 w-px bg-[#e0e0e0]" />
             <button className="h-11 w-11 flex items-center justify-center hover:bg-[#e8e8e8] disabled:opacity-30" onClick={undo} disabled={!past.current.length || locked} aria-label="Undo"><Undo2 className="h-4 w-4" /></button>
             <button className="h-11 w-11 flex items-center justify-center hover:bg-[#e8e8e8] disabled:opacity-30" onClick={redo} disabled={!future.current.length || locked} aria-label="Redo"><Redo2 className="h-4 w-4" /></button>

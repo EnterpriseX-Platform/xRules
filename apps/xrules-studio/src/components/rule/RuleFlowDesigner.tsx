@@ -49,9 +49,8 @@ export function RuleFlowDesigner({
       sourceHandle: edge.sourceHandle === 'true' || edge.sourceHandle === 'false' ? edge.sourceHandle : undefined,
       label: edge.label,
       labelStyle: { fontSize: 10, fontFamily: "'IBM Plex Mono', monospace" },
-      type: 'smoothstep',
-      style: { stroke: '#8A867E', strokeWidth: 1.75 },
-      markerEnd: { type: MarkerType.ArrowClosed, color: '#64748B', width: 18, height: 18 },
+      style: { stroke: '#3B4752', strokeOpacity: .55, strokeWidth: 1.8 },
+      markerEnd: { type: MarkerType.ArrowClosed, color: '#3B4752', width: 16, height: 16 },
     }));
     return { rfNodes: n, rfEdges: e };
   }, [initialGraph]);
@@ -90,7 +89,7 @@ export function RuleFlowDesigner({
                 nodesDraggable={false}
                 nodesConnectable={false}
               >
-                <Background gap={28} size={1} color="#D9D6CD" bgColor="#FCFCFA" />
+                <Background gap={20} size={1.3} color="#AEB8B6" bgColor="#EEF1F0" />
                 <Controls position="bottom-left" />
               </ReactFlow>
             </ReactFlowProvider>
