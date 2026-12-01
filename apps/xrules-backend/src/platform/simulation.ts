@@ -322,7 +322,8 @@ export function perturb(row: any, other: any, spread: number, r: () => number, i
     if (PII_KEY.test(key) && v != null && v !== '') return typeof v === 'number' ? i : `Synthetic ${i}`;
     if (typeof v === 'number') {
       if (!Number.isFinite(v)) return v;
-      if (Number.isInteger(v)) { if (Math.abs(v) < 10) return r() < 0.1 ? Math.max(0, v + (r() < 0.5 ? -1 : 1)) : v; return Math.round(v * (1 + (r() * 2 - 1) * spread)); }
+      if (Number.isInteger(v)) { if (v === 0 || v === 1) return v;   // flags stay flags
+        if (Math.abs(v) < 10) return r() < 0.1 ? Math.max(0, v + (r() < 0.5 ? -1 : 1)) : v; return Math.round(v * (1 + (r() * 2 - 1) * spread)); }
       return Math.round(v * (1 + (r() * 2 - 1) * spread) * 10000) / 10000;
     }
     if (typeof v === 'string') return o !== undefined && typeof o === 'string' && r() < 0.15 && !/^\d{4}-\d{2}-\d{2}/.test(v) ? o : v;
