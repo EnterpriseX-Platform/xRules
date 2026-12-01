@@ -110,7 +110,18 @@ export async function archiveFlow(id: string, user: AuthUser) {
   if (!flow) throw new NotFoundError('Flow');
   await assertProjectAccess(flow.projectId, user, 'write');
   await prisma.flow.update({ where: { id }, data: { status: 'ARCHIVED' as any, topicId: null } });
-  return { archived: id };
+  return { archived: id, was: { status: flow.status, topicId: flow.topicId } };
+}
+
+/** Undo an archive: the flow comes back as it was (status and topic). */
+export async function restoreFlow(id: string, was: { status?: string; topicId?: string | null }, user: AuthUser) {
+  const flow = await prisma.flow.findUnique({ where: { id } });
+  if (!flow) throw new NotFoundError('Flow');
+  await assertProjectAccess(flow.projectId, user, 'write');
+  if (String(flow.status) !== 'ARCHIVED') return { restored: id };
+  const status = was?.status && was.status !== 'ARCHIVED' ? was.status : 'DRAFT';
+  await prisma.flow.update({ where: { id }, data: { status: status as any, topicId: was?.topicId ?? null } });
+  return { restored: id };
 }
 
 export async function publishFlow(id: string, message: string | undefined, user: AuthUser) {

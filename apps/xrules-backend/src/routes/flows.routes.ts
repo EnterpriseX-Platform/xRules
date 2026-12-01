@@ -36,6 +36,9 @@ r.delete('/:id', authMiddleware, async (req, res, next) => {
   try { await svc.deleteFlow(req.params.id, req.user!); res.json({ success: true }); } catch (e) { next(e); }
 });
 
+r.post('/:id/restore', authMiddleware, async (req, res, next) => {
+  try { const { restoreFlow } = await import('../services/flows.service.js'); res.json({ success: true, data: await restoreFlow(req.params.id, req.body?.was || {}, req.user!) }); } catch (e) { next(e); }
+});
 r.post('/:id/archive', authMiddleware, async (req, res, next) => {
   try { const { archiveFlow } = await import('../services/flows.service.js'); res.json({ success: true, data: await archiveFlow(req.params.id, req.user!) }); } catch (e) { next(e); }
 });

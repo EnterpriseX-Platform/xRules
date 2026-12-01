@@ -26,6 +26,7 @@ import { TestSheet } from '@/components/test/TestSheet';
 import { TestBadge } from '@/components/test/TestBadge';
 import { Modal } from './ui';
 import { TryRequest } from './TryRequest';
+import { toastRemoved } from '@/lib/listRemove';
 import { GoLive } from '@/components/GoLive';
 import { StrategySteps } from '@/components/topic/StrategySteps';
 import { useTerms } from '@/lib/terms';
@@ -287,7 +288,12 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {isStrategy && <div role="tablist" aria-label="View" className="flex border border-[#8d8d8d] mr-2">{(['steps', 'canvas'] as const).map(v => <button key={v} role="tab" aria-selected={shownView === v} onClick={() => setView(v)} className={`h-9 px-4 text-[14px] ${shownView === v ? 'bg-[#161616] text-white' : 'hover:bg-[#e8e8e8]'}`}>{v === 'steps' ? 'Steps' : 'Canvas'}</button>)}</div>}
           {dirty && <button className="h-10 px-3 text-[14px] text-[#525252] hover:bg-[#e8e8e8]" onClick={() => load(flow)}>Discard</button>}
-          {!published && !dirty && !pendingReview && <button className="h-10 px-3 text-[14px] text-[#da1e28] hover:bg-[#fff1f1]" onClick={async () => { if (!window.confirm('Archive this flow? It leaves its topic and the list; its history is kept.')) return; await api.post(`/flows/${flowId}/archive`, {}); window.location.href = (flow as any).topicId ? `/p/${projectId}/topics/${(flow as any).topicId}/choose` : backHref; }}>Archive</button>}
+          {!published && !dirty && !pendingReview && <button className="h-10 px-3 text-[14px] text-[#da1e28] hover:bg-[#fff1f1]" onClick={async () => {
+            // stamped, not erased: the flow leaves its topic and the list; the toast offers Undo
+            const r: any = await api.post(`/flows/${flowId}/archive`, {});
+            toastRemoved(`Archived flow ${flow.name}`, () => api.post(`/flows/${flowId}/restore`, { was: r?.was || { topicId: (flow as any).topicId } }));
+            router.push((flow as any).topicId ? `/p/${projectId}/topics/${(flow as any).topicId}/choose` : backHref);
+          }}>Archive</button>}
           {(kind === 'decision' || kind === 'api' || kind === 'integration') && <button className={`h-10 px-4 text-[14px] border flex items-center gap-2 ${testOpen ? 'bg-[#161616] text-white border-[#161616]' : 'border-[#8d8d8d] text-[#161616] hover:bg-[#e8e8e8]'}`} onClick={() => { setTestOpen(o => !o); setSelectedId(null); }}><Play className="h-4 w-4" /> {kind === 'api' ? 'Try' : 'Test'}</button>}
           {kind === 'data' && <>
             <button className="h-10 px-4 text-[14px] border border-[#8d8d8d] hover:bg-[#e8e8e8] flex items-center gap-2 whitespace-nowrap" onClick={() => doPreview.mutate()} disabled={doPreview.isPending}><Eye className="h-4 w-4" /> Preview</button>
