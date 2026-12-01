@@ -16,7 +16,7 @@ r.get('/', authMiddleware, async (req, res, next) => {
   try {
     const wsId = (req.query.workspaceId as string) || (await workspaceForUser(req));
     if (!wsId) { res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'workspaceId required' } }); return; }
-    res.json({ success: true, data: await svc.list(wsId, req.user!, req.query.project_id as string | undefined) });
+    res.json({ success: true, data: await svc.list(wsId, req.user!, req.query.project_id as string | undefined, req.query as any) });
   } catch (e) { next(e); }
 });
 

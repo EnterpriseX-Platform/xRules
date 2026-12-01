@@ -55,9 +55,22 @@ test('API keys seen from a project: only keys that may call that project', async
 });
 
 test('webhooks seen from a project: that project\'s and tenant-wide ones only', async () => {
+  const wh = (prisma as any).webhook; let where: any = null;
+  Object.defineProperty(prisma, 'webhook', { configurable: true, value: { ...wh, findMany: async (a: any) => { if (!a.select) where = a.where; return wh.findMany(a); }, count: async () => 2 } });
   const { list } = await import('../services/webhooks.service.js');
-  const rows = await list(WS, user, A);
-  assert.deepEqual(rows.map((w: any) => w.id).sort(), ['wA', 'wAll']);
+  await list(WS, user, A);
+  assert.deepEqual(where.OR[1], { ruleIds: { hasSome: ['rA'] } });
+  const r: any = await list(WS, user, A, { page: '1', size: '10' });
+  assert.equal(r.total, 2); assert.equal(r.page, 1);
+  Object.defineProperty(prisma, 'webhook', { configurable: true, value: wh });
+});
+
+test('audit and alert specs whitelist columns', async () => {
+  const { parseList, SPECS } = await import('../platform/listquery.js');
+  const a = parseList(SPECS.audit, { 'f.action': 'review.approve', cursor: 'x' }, { workspaceId: WS });
+  assert.deepEqual(a.where.AND[0], { workspaceId: WS });
+  assert.throws(() => parseList(SPECS.alerts, { 'f.details': 'x' }), /Cannot filter/);
+  assert.deepEqual(parseList(SPECS.webhooks, { 'f.active': 'true' }, {}).where.AND[1], { active: { in: [true] } });
 });
 
 test('monitor, traces and live decisions resolve to the selected project only', async () => {

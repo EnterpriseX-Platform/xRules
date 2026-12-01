@@ -153,7 +153,7 @@ r.post('/reviews/:id/withdraw', authMiddleware, h(req => gov.withdraw(req.params
 r.post('/reviews/:id/signoff', authMiddleware, h(req => gov.signOff(req.params.id, req.body?.note, req.user)));
 r.post('/reviews/:id/approve', authMiddleware, h(req => gov.decide(req.params.id, 'APPROVED', req.body?.note, req.user)));
 r.post('/reviews/:id/reject', authMiddleware, h(req => gov.decide(req.params.id, 'REJECTED', req.body?.note, req.user)));
-r.get('/audit', authMiddleware, h(req => gov.trail(String(req.query.project_id), req.user, { take: Number(req.query.take) || undefined, before: req.query.before as string | undefined })));
+r.get('/audit', authMiddleware, h(req => gov.trail(String(req.query.project_id), req.user, { take: Number(req.query.take) || undefined, before: req.query.before as string | undefined, list: req.query as any })));
 
 // ---- Execution + Rule Trace
 r.get('/executions/:id/trace', authMiddleware, h(async req => {
@@ -329,6 +329,16 @@ r.get('/alerts', authMiddleware, h(async req => {
   return { rules: await prisma.alertRule.findMany({ where: ruleWhere, orderBy: { createdAt: 'asc' } }),
     events: await prisma.alertEvent.findMany({ where: { rule: ruleWhere }, include: { rule: { select: { name: true, metric: true } } }, orderBy: { startedAt: 'desc' }, take: 100 }),
     topics };
+}));
+// alert events as a table: cursor, sort, filters, q, group-by; scoped like /alerts (hub + the project's products)
+r.get('/alerts/events', authMiddleware, h(async req => {
+  const hub = await integrationProject((req.user as any).tenant.id);
+  await assertProjectAccess(hub.id, req.user);
+  const ids = await projectScope(req.query.project_id as string | undefined, req.user);
+  const tIds = (await prisma.topic.findMany({ where: { deletedAt: null, projectId: { in: ids } }, select: { id: true } })).map(t => t.id);
+  const base = { rule: { projectId: hub.id, OR: [{ NOT: { metric: { startsWith: 'decision_' } } }, { target: { in: tIds } }] } };
+  const LQ = await import('../platform/listquery.js');
+  return LQ.runList<any>(prisma.alertEvent, LQ.parseList(LQ.SPECS.alerts, req.query as any, base), { include: { rule: { select: { name: true, metric: true } } } });
 }));
 r.put('/alerts/:id', authMiddleware, h(async req => {
   const a = await prisma.alertRule.findUnique({ where: { id: req.params.id } }); if (!a) throw new NotFoundError('Alert');

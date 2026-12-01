@@ -954,6 +954,7 @@ model Webhook {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@index([workspaceId, createdAt])
   @@map("webhooks")
 }
 
@@ -1186,6 +1187,7 @@ model AlertEvent {
   details    Json?
 
   @@index([ruleId, startedAt])
+  @@index([status, startedAt])
   @@map("alert_events")
 }
 

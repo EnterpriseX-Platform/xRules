@@ -68,4 +68,12 @@ export const SPECS = {
     name: { kind: 'text' }, type: { kind: 'status', upper: true }, updatedAt: { kind: 'date' }, createdAt: { kind: 'date' } } },
   apiKeys: { mode: 'page', defaultSort: '-createdAt', search: ['name', 'systemName', 'prefix'], columns: {
     name: { kind: 'text' }, systemName: { kind: 'text' }, active: { kind: 'bool' }, createdAt: { kind: 'date' }, lastUsedAt: { kind: 'date' }, rateLimitPerMin: { kind: 'number' } } },
+  decisions: { mode: 'cursor', defaultSort: '-createdAt', search: ['requestId'], columns: {
+    createdAt: { kind: 'date' }, status: { kind: 'status', upper: true }, duration: { kind: 'number' }, environment: { kind: 'text' }, flowId: { kind: 'text' }, flowVersion: { kind: 'number' } } },
+  audit: { mode: 'cursor', defaultSort: '-createdAt', search: ['action', 'resource', 'resourceId'], columns: {
+    createdAt: { kind: 'date' }, action: { kind: 'text' }, resource: { kind: 'text' }, userId: { kind: 'text' } } },
+  alerts: { mode: 'cursor', defaultSort: '-startedAt', search: ['message'], columns: {
+    startedAt: { kind: 'date' }, resolvedAt: { kind: 'date' }, status: { kind: 'status', upper: true }, value: { kind: 'number' }, ruleId: { kind: 'text' } } },
+  webhooks: { mode: 'page', defaultSort: '-createdAt', search: ['name', 'url'], columns: {
+    name: { kind: 'text' }, active: { kind: 'bool' }, createdAt: { kind: 'date' }, updatedAt: { kind: 'date' } } },
 } satisfies Record<string, ListSpec>;

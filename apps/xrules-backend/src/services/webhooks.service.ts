@@ -17,15 +17,19 @@ const fmt = (w: any, includeSecret = false) => ({
   secret: includeSecret ? w.secret : undefined,
 });
 
-export async function list(workspaceId: string, user: AuthUser, projectIdOrSlug?: string) {
+export async function list(workspaceId: string, user: AuthUser, projectIdOrSlug?: string, q: Record<string, any> = {}) {
   await assertWorkspaceAccess(workspaceId, user);
-  let rows = await prisma.webhook.findMany({ where: { workspaceId }, orderBy: { createdAt: 'desc' } });
+  let where: any = { workspaceId };
   // seen from a project: webhooks on that project's rules, plus tenant-wide ones (no rule list)
   if (projectIdOrSlug && projectIdOrSlug !== '_all') {
     const [pid] = await (await import('../platform/scope.js')).projectScope(projectIdOrSlug, user);
-    const mine = new Set((await prisma.rule.findMany({ where: { projectId: pid, id: { in: rows.flatMap(w => w.ruleIds) } }, select: { id: true } })).map(r => r.id));
-    rows = rows.filter(w => !w.ruleIds.length || w.ruleIds.some(id => mine.has(id)));
+    const all = await prisma.webhook.findMany({ where: { workspaceId }, select: { ruleIds: true } });
+    const mine = (await prisma.rule.findMany({ where: { projectId: pid, id: { in: all.flatMap(w => w.ruleIds) } }, select: { id: true } })).map(r => r.id);
+    where = { workspaceId, OR: [{ ruleIds: { isEmpty: true } }, { ruleIds: { hasSome: mine.length ? mine : ['\u0000'] } }] };
   }
+  const LQ = await import('../platform/listquery.js');
+  if (LQ.wantsEnvelope(q)) { const r = await LQ.runList<any>(prisma.webhook, LQ.parseList(LQ.SPECS.webhooks, q, where)); return { ...r, items: r.items.map(w => fmt(w)) }; }
+  const rows = await prisma.webhook.findMany({ where, orderBy: { createdAt: 'desc' } });
   return rows.map(w => fmt(w));
 }
 
