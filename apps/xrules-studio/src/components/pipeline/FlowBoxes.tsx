@@ -129,6 +129,7 @@ function Pairs({ rows, onChange, a, b, aLabel, bLabel, bMono = true }: { rows: a
 export function MoreSettings({ k, d, set, projectId, end }: { k: string; d: any; set: (p: any) => void; projectId: string; end: boolean }) {
   const { data: rules } = useQuery({ queryKey: ['rules', projectId], queryFn: () => rulesApi.list(projectId), enabled: k === 'scorecard' });
   const { data: models = [] } = useQuery({ queryKey: ['models', projectId], queryFn: () => api.get<any[]>(`/models?project_id=${projectId}`), enabled: k === 'model' });
+  const { data: sets = [] } = useQuery({ queryKey: ['offer-sets', projectId], queryFn: () => api.get<any[]>(`/adaptive/offer-sets?project_id=${projectId}`), enabled: k === 'nextBestOffer' });
   const { data: conns = [] } = useQuery({ queryKey: ['connections', projectId], queryFn: () => api.get<any[]>(`/connections?project_id=${projectId}`), enabled: k === 'dblookup' || k === 'dbwrite' });
   const list: any[] = Array.isArray(rules) ? rules : ((rules as any)?.data || (rules as any)?.items || []);
   const connOpts = (conns as any[]).map(c => ({ value: c.slug, label: c.name || c.slug, hint: c.type }));
@@ -253,6 +254,12 @@ export function MoreSettings({ k, d, set, projectId, end }: { k: string; d: any;
         <Lbl>Model inputs (empty: the whole request)</Lbl>
         <Pairs rows={d.fields || []} onChange={r => set({ fields: r })} a="name" b="from" aLabel="Model input" bLabel="From" />
         {saveAs('model')}
+      </>}
+      {k === 'nextBestOffer' && <>
+        <div className="space-y-1.5"><Lbl>Offer set</Lbl>
+          <Dropdown value={d.setId} placeholder="Choose an offer set" onChange={v => set({ setId: v, setName: (sets as any[]).find(x => x.id === v)?.name })} options={(sets as any[]).map(x => ({ value: x.id, label: x.name, hint: `${x.offers} offers · top ${x.topN}` }))} /></div>
+        <div className="space-y-1.5"><Lbl>Customer data from (empty: the whole request)</Lbl><In label="Customer data from" mono value={d.from} placeholder="input.body.customer" onChange={v => set({ from: v })} /></div>
+        {saveAs('offers')}
       </>}
       {k === 'split' && <>
         <div className="space-y-1.5"><Lbl>Share that goes to the challenger (%)</Lbl><In label="Challenger share" value={d.percent ?? 10} onChange={v => set({ percent: Math.max(0, Math.min(100, Number(v) || 0)) })} /></div>

@@ -5,7 +5,8 @@ import { Fragment, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { Btn, Input, Notice, Table, Td, fmtTime } from '@/components/pipeline/ui';
+import { Btn, Input, Notice, PageHead, Table, Td, fmtTime } from '@/components/pipeline/ui';
+import { LifecycleBar } from '@/components/ui/Lifecycle';
 
 const pc = (x?: number | null) => (x == null ? '—' : `${(x * 100).toFixed(1)}%`);
 const a3 = (x?: number | null) => (x == null ? '—' : x.toFixed(3));
@@ -44,7 +45,14 @@ export default function AdaptivePage() {
 
   return (
     <div className="page-pad max-w-[1280px]">
-      <h1 className="text-[28px] leading-9 text-[#161616] mb-4">Adaptive models</h1>
+      {(() => {
+        const waiting = m?.snapshots?.find((x: any) => x.status === 'Waiting for Model Validation');
+        const stage = waiting ? 'Waiting approval' : m?.mode === 'live' ? 'Live' : m?.learning?.outcomes ? 'Testing' : 'Draft';
+        const primary = !m ? undefined : waiting && m.canApprove ? <Btn disabled={decide.isPending} onClick={() => decide.mutate({ v: waiting.version, decision: 'approve' })}>Approve snapshot v{waiting.version}</Btn>
+          : m.canEdit ? <Btn disabled={snap.isPending} onClick={() => snap.mutate()}>Take snapshot</Btn> : undefined;
+        return <PageHead title={m ? `Adaptive models · ${m.name}` : 'Adaptive models'} primary={primary}
+          lifecycle={m ? <LifecycleBar stage={stage as any} waitingOn={waiting ? 'Model Validation' : undefined} /> : undefined} />;
+      })()}
       {err && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
       {!(list as any[]).length && <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">No adaptive models in this project yet</div>}
       <div className="grid gap-4 lg:grid-cols-[280px_1fr] items-start">
@@ -109,7 +117,7 @@ export default function AdaptivePage() {
             </Table>
             {m.canEdit && <div className="p-4 flex items-end gap-2 border-t border-[#e0e0e0]">
               <div className="flex-1"><Input id="ad-note" label="Snapshot of what the model has learnt" value={note} onChange={setNote} placeholder="Note for Model Validation" /></div>
-              <Btn disabled={snap.isPending} onClick={() => snap.mutate()}>Take snapshot</Btn>
+              <Btn kind="tertiary" disabled={snap.isPending} onClick={() => snap.mutate()}>Take snapshot</Btn>
             </div>}
           </div>
         </div>}

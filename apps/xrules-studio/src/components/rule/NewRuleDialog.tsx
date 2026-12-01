@@ -7,7 +7,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useMutation } from '@tanstack/react-query';
 import {
-  Table, Network, BarChart3, Sigma, Code2, BookMarked, Bot, Brain, Workflow, X,
+  Table, Network, BarChart3, Sigma, Code2, BookMarked, Bot, Brain, Workflow, X, ListOrdered,
 } from 'lucide-react';
 import { rulesApi } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -67,6 +67,11 @@ const TYPES: RuleTypeCard[] = [
     type: 'MODEL_CALL', label: 'Model call', tagline: 'ML / PMML',
     description: 'Call an uploaded ML or PMML model artifact. Score with trained predictors.',
     icon: Brain, tone: 'danger',
+  },
+  {
+    type: 'NEXT_BEST_OFFER', label: 'Next best offer', tagline: 'ranked offers',
+    description: 'Rank the offers of an offer set for a customer: eligibility, propensity × value − cost, contact limits.',
+    icon: ListOrdered, tone: 'accent',
   },
 ];
 

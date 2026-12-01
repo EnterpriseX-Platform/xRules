@@ -13,6 +13,7 @@ import { TestBadge } from '@/components/test/TestBadge';
 
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
+import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Send, Sparkles, BookOpen, History, Settings, Code2, ListChecks, Save, Rocket, Lock, Unlock, GitCompare, Check, X } from 'lucide-react';
@@ -205,10 +206,24 @@ function DefinitionTab({ rule, projectId }: { rule: any; projectId: string }) {
     );
   }
 
+  if (t === 'NEXT_BEST_OFFER') return <NextBestOfferDefinition rule={rule} projectId={projectId} onSave={(d) => mut.mutate({ definition: d })} saving={save.isPending} />;
   if (t === 'MODEL_CALL') return <ModelCallDefinition rule={rule} projectId={projectId} onSave={(d) => mut.mutate({ definition: d })} saving={save.isPending} />;
 
   // Fallback raw JSON for any other type
   return <RawJsonDefinition rule={rule} onSave={(d) => mut.mutate({ definition: d })} />;
+}
+
+function NextBestOfferDefinition({ rule, projectId, onSave, saving }: { rule: any; projectId: string; onSave: (d: any) => void; saving: boolean }) {
+  const [setId, setSetId] = useState<string>(rule.definition?.setId || '');
+  const { data: sets = [] } = useQuery({ queryKey: ['offer-sets', projectId], queryFn: () => api.get<any[]>(`/adaptive/offer-sets?project_id=${projectId}`) });
+  return (
+    <div className="bg-white p-4 max-w-[640px] space-y-3">
+      <div className="text-[12px] text-[#525252]">Offer set</div>
+      <Dropdown value={setId} placeholder="Choose an offer set" onChange={setSetId} options={(sets as any[]).map(x => ({ value: x.id, label: x.name, hint: `${x.offers} offers · top ${x.topN}` }))} />
+      {setId && <Link className="text-[14px] text-[#0f62fe] hover:underline" href={`/p/${projectId}/offers?id=${setId}`}>Open the offer set</Link>}
+      <div><button type="button" disabled={saving || !setId || setId === rule.definition?.setId} onClick={() => onSave({ ...(rule.definition || {}), setId })} className="h-10 px-4 bg-[#0f62fe] text-white text-[14px] disabled:opacity-40">Save</button></div>
+    </div>
+  );
 }
 
 function ModelCallDefinition({ rule, projectId, onSave, saving }: { rule: any; projectId: string; onSave: (d: any) => void; saving: boolean }) {

@@ -274,6 +274,7 @@ enum RuleType {
   AI_AGENT // first-class LLM-backed rule
   SCORECARD // weighted attribute scoring → threshold decision
   RULE_FLOW // graph that chains rules together — sync orchestration
+  NEXT_BEST_OFFER // ranked offers from an offer set (platform/adaptive.ts)
 }
 
 enum RuleStatus {

@@ -42,3 +42,16 @@ test('outcome words', () => {
   assert.equal(positiveOf('Accepted'), true); assert.equal(positiveOf('good'), true);
   assert.equal(positiveOf('rejected'), false); assert.equal(positiveOf('bad'), false); assert.equal(positiveOf('maybe'), null);
 });
+
+test('adaptive bins: a numeric predictor without cuts gets quantile bins and finds the signal', () => {
+  const Q: Predictor[] = [{ name: 'u', type: 'numeric' }];
+  let s = emptyState(); let seed = 11;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 1500; i++) { const u = rnd(); s = learn(s, Q, { u }, rnd() < (u > 0.8 ? 0.4 : 0.05)); }
+  const cuts = s.cuts!.u.cuts;
+  assert.ok(cuts.length >= 5 && cuts.length <= 9, `cuts ${cuts}`);
+  assert.ok(cuts.some(c => c > 0.75 && c < 0.85), `a cut near 0.8: ${cuts}`);
+  const rep = predictorReport(s, Q)[0];
+  assert.equal(rep.binning, 'adaptive'); assert.ok(rep.active); assert.ok((rep.auc ?? 0) > 0.65);
+  assert.ok(score(s, Q, { u: 0.95 }).propensity > 3 * score(s, Q, { u: 0.2 }).propensity);
+});

@@ -432,6 +432,16 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         break;
       }
 
+      case 'nextbestoffer': {
+        // ranked offers for the customer: eligibility, propensity × value − cost + lever, top N within contact limits
+        if (!data.setId) throw new Error(`Next best offer step '${stepLabel(cur) || cur.id}' has no offer set`);
+        const customer = data.from ? readPath(ctx, String(data.from)) : (ctx.input?.body ?? ctx.input);
+        const { decide } = await import('../platform/adaptive.js');
+        const r = await decide(String(data.setId), customer || {}, { record: data.record !== false });
+        ctx[data.outputAs || 'offers'] = r; stepOut = { decisionId: r.decisionId, offered: r.offers.map((o: any) => o.offer) };
+        break;
+      }
+
       case 'model': {
         // a published model on one row: the request, or the fields mapped on screen
         if (!data.model) throw new Error(`Model step '${stepLabel(cur) || cur.id}' has no model`);

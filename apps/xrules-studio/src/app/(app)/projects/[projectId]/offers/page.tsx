@@ -6,7 +6,8 @@ import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { Btn, Notice, Table, Td, TextArea, fmtTime } from '@/components/pipeline/ui';
+import { Btn, Notice, PageHead, Table, Td, TextArea, fmtTime } from '@/components/pipeline/ui';
+import { LifecycleBar } from '@/components/ui/Lifecycle';
 
 const pc = (x?: number | null) => (x == null ? '—' : `${(x * 100).toFixed(1)}%`);
 const n2 = (x?: number | null) => (x == null ? '—' : (Math.round(x * 100) / 100).toLocaleString('en-US'));
@@ -26,7 +27,9 @@ export default function OffersPage() {
 
   return (
     <div className="page-pad max-w-[1280px]">
-      <h1 className="text-[28px] leading-9 text-[#161616] mb-4">Next best offer</h1>
+      <PageHead title={set ? `Next best offer · ${set.name}` : 'Next best offer'}
+        primary={set ? <Btn disabled={run.isPending} onClick={() => run.mutate(true)}>Test</Btn> : undefined}
+        lifecycle={set ? <LifecycleBar stage={set.offers.every((o: any) => !o.modelId || o.live) ? 'Live' : 'Waiting approval'} waitingOn={set.offers.every((o: any) => !o.modelId || o.live) ? undefined : 'Model Validation'} /> : undefined} />
       {err && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
       {!(list as any[]).length && <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">No offer sets in this project yet</div>}
       <div className="grid gap-4 lg:grid-cols-[280px_1fr] items-start">
@@ -56,13 +59,13 @@ export default function OffersPage() {
           </div>
 
           <div className="bg-white p-4">
-            <div className="text-[16px] mb-3">Try on a customer</div>
+            <div className="text-[16px] mb-3">Test on a customer</div>
             <div className="grid md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-4">
               <div>
                 <TextArea id="nbo-in" label="Customer data" value={input} onChange={setInput} rows={14} />
                 <div className="flex gap-2 mt-2">
-                  <Btn disabled={run.isPending} onClick={() => run.mutate(true)}>Decide</Btn>
-                  <Btn kind="tertiary" disabled={run.isPending} onClick={() => run.mutate(false)}>Decide without contact</Btn>
+                  <Btn kind="tertiary" disabled={run.isPending} onClick={() => run.mutate(true)}>Test</Btn>
+                  <Btn kind="ghost" disabled={run.isPending} onClick={() => run.mutate(false)}>Test without counting a contact</Btn>
                 </div>
               </div>
               <div className="min-w-0">

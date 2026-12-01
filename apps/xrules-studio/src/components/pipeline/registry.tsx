@@ -45,6 +45,7 @@ export const STEPS: StepMeta[] = [
     sub: d => `${(d?.branches || []).length} branches · otherwise` },
   { kind: 'scorecard', label: 'SCORECARD', title: 'Scorecard', icon: Gauge, tile: '#e8daff', ink: '#6929c4', group: 'Decide', flows: ['api', 'trigger', 'decision', 'integration'], sub: d => d?.rule ? String(d.rule).split('/').pop() : undefined },
   { kind: 'model', label: 'MODEL', title: 'Model', icon: BrainCircuit, tile: '#e8daff', ink: '#6929c4', group: 'Decide', flows: ['api', 'trigger', 'decision', 'integration'], sub: d => d?.model },
+  { kind: 'nextBestOffer', label: 'NEXT BEST OFFER', title: 'Next best offer', icon: ArrowDownWideNarrow, tile: '#e8daff', ink: '#6929c4', group: 'Decide', flows: ['api', 'trigger', 'decision', 'integration'], sub: d => d?.setName || undefined },
   { kind: 'split', label: 'SPLIT', title: 'Champion / challenger', icon: Split, tile: '#ffd8bd', ink: '#8a3800', group: 'Decide', flows: ['api', 'trigger', 'decision', 'integration'], sub: d => `${d?.percent ?? 10}% challenger` },
   { kind: 'calculation', label: 'CALCULATION', title: 'Calculation', icon: Calculator, tile: '#e8daff', ink: '#6929c4', group: 'Data', flows: ['api', 'trigger', 'decision', 'integration'], sub: d => (d?.items || []).filter((x: any) => x?.name).map((x: any) => x.name).join(', ') || undefined },
   { kind: 'setvalues', label: 'SET VALUES', title: 'Set values', icon: PenLine, tile: '#e8daff', ink: '#6929c4', group: 'Data', flows: ['api', 'trigger', 'decision', 'integration'], sub: d => `${(d?.fields || []).length} fields` },

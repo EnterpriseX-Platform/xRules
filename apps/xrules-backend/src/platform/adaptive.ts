@@ -187,9 +187,10 @@ export async function getSet(id: string, user: AuthUser) {
   const m = await modelOf(id, 'nbo'); await assertProjectAccess(m.projectId, user);
   const c = cfgOf(m) as NboCfg;
   const models = await prisma.model.findMany({ where: { id: { in: c.offers.map(o => o.modelId || '').filter(Boolean) } }, select: { id: true, name: true } });
+  const live = await prisma.modelVersion.findMany({ where: { modelId: { in: models.map(x => x.id) }, status: 'PUBLISHED' }, select: { modelId: true, version: true } });
   const recent = await prisma.adaptiveDecision.findMany({ where: { setId: id }, orderBy: { createdAt: 'desc' }, take: 20 });
   return { id: m.id, name: m.name, topN: c.topN ?? 1, contact: c.contact || {}, keyPath: c.keyPath || 'customerId',
-    offers: c.offers.map(o => ({ ...o, model: models.find(x => x.id === o.modelId)?.name || null })),
+    offers: c.offers.map(o => ({ ...o, model: models.find(x => x.id === o.modelId)?.name || null, live: live.find(x => x.modelId === o.modelId)?.version ?? null })),
     recent: recent.map(d => ({ id: d.id, key: d.key, at: d.createdAt, presented: ((d.offers as any[]) || []).filter(o => o.presented).map(o => o.offer), outcome: d.outcome, offer: d.offer, outcomeAt: d.outcomeAt })) };
 }
 

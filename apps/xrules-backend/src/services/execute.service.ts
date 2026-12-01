@@ -65,6 +65,13 @@ export async function tryLocalExecutor(rule: any, input: any, context: any, word
     case 'SCRIPT':    return runScripting(rule.definition, input, rule.ruleVariables);
     case 'FORMULA':   return runFormula(rule.definition, input, rule.ruleVariables, Array.isArray(rule.definition?.lines) && rule.projectId ? words ?? await wordPaths(rule.projectId) : []);
     case 'LOOKUP':    return runLookup(rule.definition, input);
+    case 'NEXT_BEST_OFFER': {
+      // { setId, record? } — the offer set's ranked offers with reasons
+      const d: any = rule.definition || {};
+      if (!d.setId) throw new Error('Next best offer rule needs definition.setId (the offer set)');
+      const { decide } = await import('../platform/adaptive.js');
+      return decide(String(d.setId), input || {}, { record: d.record !== false });
+    }
     case 'MODEL_CALL': {
       // { model: "<slug>", version?: 3, forEach?: "items", fields?: [...] } — predictions from the pinned version, else the published one
       const d: any = rule.definition || {};
