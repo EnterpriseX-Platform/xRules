@@ -77,9 +77,9 @@ export default function ProjectAccessPage() {
                 <Td>{cap(m.tenantRole)}</Td>
                 <Td className="w-60">
                   {fixed ? <span className="text-[#525252]">Admin (tenant {cap(m.tenantRole).toLowerCase()})</span>
-                    : admin ? <Dropdown value={m.projectRole ?? INHERIT} options={ROLE_OPTS}
+                    : admin ? <Dropdown value={m.projectRole ?? INHERIT} options={ROLE_OPTS.map(o => o.value === INHERIT ? { ...o, label: `Same as tenant (${cap(m.tenantRole)})` } : o)}
                         onChange={v => role.mutate({ userId: m.userId, role: v === INHERIT ? null : v })} />
-                    : (m.projectRole ? cap(m.projectRole) : 'From tenant role')}
+                    : (m.projectRole ? cap(m.projectRole) : `Same as tenant (${cap(m.tenantRole)})`)}
                 </Td>
                 <Td>{m.effectiveRole ? <span>{cap(m.effectiveRole)}</span> : <span className="text-[#6f6f6f]">No access</span>}</Td>
               </tr>

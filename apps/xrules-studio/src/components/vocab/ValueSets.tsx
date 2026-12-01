@@ -43,8 +43,8 @@ export function ValueSets({ projectId }: { projectId: string }) {
             <Td>{s.words?.length ? s.words.map(w => w.term).join(', ') : <span className="text-[#6f6f6f]">Not used yet</span>}</Td>
             <Td>{s.version}</Td>
             <Td className="whitespace-nowrap">{del.isRemoved(s) ? <RemovedCell onUndo={() => del.undo(s)} /> : <>
-              <button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={e => { e.stopPropagation(); setOpen(s); }}>Edit</button>
-              <button className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1] disabled:text-[#8d8d8d]" disabled={del.isBusy(s)} onClick={e => { e.stopPropagation(); del.request(s); }}>Remove</button></>}</Td>
+              <button aria-label={`Edit ${((s as any).label || (s as any).name || (s as any).code || '')}`} className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={e => { e.stopPropagation(); setOpen(s); }}>Edit</button>
+              <button aria-label={`Remove ${((s as any).label || (s as any).name || (s as any).code || '')}`} className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1] disabled:text-[#8d8d8d]" disabled={del.isBusy(s)} onClick={e => { e.stopPropagation(); del.request(s); }}>Remove</button></>}</Td>
           </tr>
         ))}
       </Table>

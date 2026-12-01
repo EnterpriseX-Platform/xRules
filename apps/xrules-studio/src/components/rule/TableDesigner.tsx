@@ -311,7 +311,7 @@ export function TableDesigner({
                   <td className="px-2 py-1.5 text-subtle tabular-nums">{ri + 1}</td>
                   {inputs.map((c, ci) => (
                     <td key={ci} className="border-r border-border/30 bg-warn/[0.04]">
-                      <Cell side="condition" values={valuesOf?.(c.name) || []} value={r.inputs[ci]} onChange={(v) => setCell(r.id, 'inputs', ci, v)} />
+                      <Cell side="condition" label={`${c.name}, row ${ri + 1}`} values={valuesOf?.(c.name) || []} value={r.inputs[ci]} onChange={(v) => setCell(r.id, 'inputs', ci, v)} />
                     </td>
                   ))}
                   <td className="bg-border/30 w-px" />
@@ -334,7 +334,7 @@ export function TableDesigner({
                     />
                   </td>
                   <td>
-                    <button className="btn-ghost p-1" title="Duplicate row" aria-label="Duplicate row" onClick={() => duplicateRow(r.id)}><Copy className="h-3 w-3" /></button>
+                    <button className="btn-ghost p-1" title="Duplicate row" aria-label={`Duplicate row ${ri + 1}`} onClick={() => duplicateRow(r.id)}><Copy className="h-3 w-3" /></button>
                   </td>
                 </tr>
               );
@@ -396,7 +396,7 @@ function ColumnHeader({ col, side, inputSchema, onUpdate, onRemove, label = (k: 
   );
 }
 
-function Cell({ side, value, onChange, values = [] }: { side: ColumnSide; value: any; onChange: (v: any) => void; values?: string[] }) {
+function Cell({ side, value, onChange, values = [], label }: { side: ColumnSide; value: any; onChange: (v: any) => void; values?: string[]; label?: string }) {
   // Decompose existing value into operator + args, render dropdown + 1 or 2 inputs.
   const parsed = parseCellExpression(value);
   const opSpec = OPERATORS.find(o => o.code === parsed.operator) || OPERATORS[0];
@@ -416,7 +416,7 @@ function Cell({ side, value, onChange, values = [] }: { side: ColumnSide; value:
   return (
     <div className="flex items-center gap-1 px-1 py-1">
       <Select
-        aria-label="Operator"
+        aria-label={label ? `Operator for ${label}` : "Operator"}
         className="w-24 shrink-0 h-8 text-[14px]"
         value={parsed.operator}
         onChange={(e) => setOp(e.target.value)}

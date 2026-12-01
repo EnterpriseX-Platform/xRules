@@ -1,4 +1,5 @@
 'use client';
+import { lastCase, rememberCase } from '@/lib/carry';
 // Why a case got its result: pick a case (by name or by pasting the application data), then read the run in plain
 // words: the data used, one line per step (what fired, reasons added or cleared, values worked out), outcome vs expected.
 import { useEffect, useMemo, useState } from 'react';
@@ -26,10 +27,13 @@ export default function WhyPage() {
   const withCases = [...(topics as any[])].filter(t => (t.tests?.total || 0) > 0).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
   const topicId = sp?.get('topic') || (topics as any[]).find(t => t.id === remembered)?.id || withCases[0]?.id || (topics as any[])[0]?.id || '';
   useEffect(() => { if (topicId) try { localStorage.setItem(lastKey, topicId); } catch {} }, [topicId, lastKey]);
-  const caseId = sp?.get('case') || '';
+  // the case last looked at in this project (from a test tab, test results or here) unless the link names one
+  const remCase = typeof window !== 'undefined' ? lastCase(projectId) : '';
+  const caseId = sp?.get('case') || ((cases0: any[]) => cases0.some(c => c.id === remCase) ? remCase : '')((globalThis as any).__xrCases?.[topicId] || []);
+  useEffect(() => { if (caseId) rememberCase(projectId, caseId); }, [projectId, caseId]);
   const go = (q: Record<string, string>) => router.replace(`/p/${projectId}/why?${new URLSearchParams({ topic: topicId, ...q }).toString()}`, { scroll: false });
   const { data: topic } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`), enabled: !!topicId });
-  const { data: cases = [] } = useQuery({ queryKey: ['topic-tests', topicId], queryFn: () => api.get<any[]>(`/platform/tests/target/topic/${topicId}`), enabled: !!topicId });
+  const { data: cases = [] } = useQuery({ queryKey: ['topic-tests', topicId], queryFn: () => api.get<any[]>(`/platform/tests/target/topic/${topicId}`).then(r => { ((globalThis as any).__xrCases ||= {})[topicId] = r; return r; }), enabled: !!topicId });
   const [q, setQ] = useState(''); const [mode, setMode] = useState<'case' | 'paste'>('case'); const [paste, setPaste] = useState(''); const [pasteErr, setPasteErr] = useState<string | null>(null);
   const picked = (cases as any[]).find(c => c.id === caseId);
   const run = useMutation({ meta: { silent: true }, mutationFn: (input: any) => api.post<any>(`/platform/topics/${topicId}/run`, { input }) });

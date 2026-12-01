@@ -1,4 +1,6 @@
 'use client';
+import { usePerms } from '@/lib/perms';
+import { BulkBar, SelectBox, useSelection } from '@/components/ui/frame';
 import { useSearchParams } from 'next/navigation';
 import { useDevMode } from '@/lib/devmode';
 import { Chip } from '@/components/links/Links';
@@ -88,9 +90,9 @@ function Cowork({ projectId }: { projectId: string }) {
       </Panel>
       {d && <>
         {d.questions.length > 0 && <Notice kind="warning"><b>The AI needs answers first:</b><ul className="list-disc ml-5 mt-1">{d.questions.map((q: string, i: number) => <li key={i}>{q}</li>)}</ul></Notice>}
-        {d.newTerms.length > 0 && <Table head={['', 'New term', 'Means', 'Type']}>{d.newTerms.map((t: any, i: number) => <tr key={i}><Td><input type="checkbox" checked={!!pick[`n${i}`]} onChange={e => setPick({ ...pick, [`n${i}`]: e.target.checked })} /></Td><Td>{t.term}</Td><Td mono>{t.path}</Td><Td>{t.type}</Td></tr>)}</Table>}
-        <Table head={['', 'Rule', 'Sentence', 'Source', 'Check']}>{d.rules.map((r: any, i: number) => <tr key={i}><Td><input type="checkbox" disabled={!r.ok} checked={!!pick[`r${i}`]} onChange={e => setPick({ ...pick, [`r${i}`]: e.target.checked })} /></Td><Td>{r.name}</Td><Td className="!whitespace-normal text-[13px]">{r.canonical || r.sentence}</Td><Td className="!whitespace-normal text-[12px] text-[#525252]">{r.source}</Td><Td>{r.ok ? <Tag tone="green">Valid</Tag> : <span title={(r.errors || []).map((e: any) => e.message).join('\n')}><Tag tone="red">Needs fixing</Tag></span>}</Td></tr>)}</Table>
-        {d.tests.length > 0 && <Table head={['', 'Test case', 'Expects']}>{d.tests.map((t: any, i: number) => <tr key={i}><Td><input type="checkbox" checked={!!pick[`t${i}`]} onChange={e => setPick({ ...pick, [`t${i}`]: e.target.checked })} /></Td><Td>{t.name}</Td><Td className="text-[12px]">{(t.expectations || []).map((x: any) => `${x.kind} ${x.code || x.path || ''}`).join(' · ')}</Td></tr>)}</Table>}
+        {d.newTerms.length > 0 && <Table head={['', 'New term', 'Means', 'Type']}>{d.newTerms.map((t: any, i: number) => <tr key={i}><Td><SelectBox checked={!!pick[`n${i}`]} onChange={() => setPick({ ...pick, [`n${i}`]: !pick[`n${i}`] })} label="Include" /></Td><Td>{t.term}</Td><Td mono>{t.path}</Td><Td>{t.type}</Td></tr>)}</Table>}
+        <Table head={['', 'Rule', 'Sentence', 'Source', 'Check']}>{d.rules.map((r: any, i: number) => <tr key={i}><Td>{r.ok ? <SelectBox checked={!!pick[`r${i}`]} onChange={() => setPick({ ...pick, [`r${i}`]: !pick[`r${i}`] })} label={`Include ${r.name}`} /> : null}</Td><Td>{r.name}</Td><Td className="!whitespace-normal text-[13px]">{r.canonical || r.sentence}</Td><Td className="!whitespace-normal text-[12px] text-[#525252]">{r.source}</Td><Td>{r.ok ? <Tag tone="green">Valid</Tag> : <span title={(r.errors || []).map((e: any) => e.message).join('\n')}><Tag tone="red">Needs fixing</Tag></span>}</Td></tr>)}</Table>
+        {d.tests.length > 0 && <Table head={['', 'Test case', 'Expects']}>{d.tests.map((t: any, i: number) => <tr key={i}><Td><SelectBox checked={!!pick[`t${i}`]} onChange={() => setPick({ ...pick, [`t${i}`]: !pick[`t${i}`] })} label="Include" /></Td><Td>{t.name}</Td><Td className="text-[12px]">{(t.expectations || []).map((x: any) => `${x.kind} ${x.code || x.path || ''}`).join(' · ')}</Td></tr>)}</Table>}
         <Panel>
           <div className="grid gap-4 items-end sm:grid-cols-[320px_auto]">
             <div><div className="text-[12px] text-[#525252] mb-1.5">Attach test cases to decision flow</div><Dropdown value={flow} onChange={setFlow} options={(flows as any[]).filter(f => f.kind === 'decision').map(f => ({ value: f.slug, label: f.name }))} /></div>
@@ -125,6 +127,8 @@ function Terms({ projectId }: { projectId: string }) {
   const del = useListRemove<any>({ queryKey: ['vocab', projectId], also: [['vocab-sug', projectId]], noun: 'word', name: t => `"${t.term}"`,
     remove: t => api.del(`/platform/vocabulary/${t.id}`),
     restore: t => api.post('/platform/vocabulary', { projectId, term: t.term, path: t.path, type: t.type, unit: t.unit, description: t.description, values: t.labels ? [] : t.values || [], valueSetId: t.valueSetId || null, aggregate: t.aggregate || null }) });
+  const perms = usePerms();
+  const pick2 = useSelection<string>();
   const edit = (t: any) => { if (t.aggregate) { setAggOpen(t); return; } save.reset(); setF({ id: t.id, term: t.term, path: t.path, type: t.type, unit: t.unit || '', values: t.labels ? '' : (t.values || []).join(', '), description: t.description, valueSetId: t.valueSetId || '' }); setAddOpen(true); };
   return (
     <div className="space-y-4">
@@ -145,17 +149,19 @@ function Terms({ projectId }: { projectId: string }) {
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="Find data" aria-label="Find data" className="h-10 w-[280px] px-4 bg-white border-b border-[#8d8d8d] text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" />
         <span className="text-[13px] text-[#525252] tabular-nums">{shown.length.toLocaleString()} {shown.length === 1 ? "field" : "fields"}</span>
       </div>
-      <Table head={['Data', 'Type', 'Comes from', 'Used by', 'Action']}>
+      {perms.write && <BulkBar count={pick2.size} actions={[{ label: 'Remove selected', onClick: () => { (shown as any[]).filter(t => pick2.has(t.id)).forEach(t => del.request(t)); pick2.clear(); } }]} onCancel={pick2.clear} />}
+      <Table head={[...(perms.write ? [''] : []), 'Data', 'Type', 'Comes from', 'Used by', 'Action']}>
         {shown.map(t => {
           const by = (usage as any)?.[t.path] || [];
           const requested = String(t.description || '').startsWith('Requested');
           return (
             <tr key={t.id} className={del.isRemoved(t) ? 'text-[#8d8d8d] [&>td:not(:last-child)]:line-through' : 'cursor-pointer hover:bg-[#f4f4f4]'} onClick={() => !del.isBusy(t) && edit(t)}>
+              {perms.write && <Td className="w-10"><SelectBox checked={pick2.has(t.id)} onChange={() => pick2.toggle(t.id)} label={`Select ${t.term}`} /></Td>}
               <Td><div style={{ paddingLeft: depth(t.path) * 20 }} className={depth(t.path) ? 'border-l border-[#c6c6c6] ml-1' : ''}><span title={dev ? undefined : t.path} className={`text-[#161616] ${depth(t.path) ? 'pl-2' : ''}`}>{wordName(t.term)}</span>{dev && <div className={`font-mono text-[12px] text-[#525252] whitespace-normal break-all ${depth(t.path) ? 'pl-2' : ''}`}>{t.path}</div>}{t.valueSet ? <div className={`text-[12px] text-[#525252] whitespace-normal ${depth(t.path) ? 'pl-2' : ''}`}>Values from {t.valueSet.name}</div> : t.values?.length > 0 && <div className={`text-[12px] text-[#525252] whitespace-normal ${depth(t.path) ? 'pl-2' : ''}`}>{t.values.slice(0, 6).join(', ')}{t.values.length > 6 ? ` and ${t.values.length - 6} more` : ''}</div>}</div></Td>
               <Td>{t.aggregate ? 'Total over a list' : String(t.path).endsWith('[]') ? 'List' : TYPE_NAME[t.type] || t.type}{t.unit ? ` · ${t.unit}` : ''}</Td>
               <Td className="!whitespace-normal">{requested ? <span className="text-[#8a3800]">Asked from IT</span> : <span title={t.description || undefined} className="text-[#525252] line-clamp-2">{t.description || '—'}</span>}</Td>
               <Td className="!whitespace-normal">{by.length ? <span className="flex flex-wrap gap-x-3 gap-y-1" onClick={e => e.stopPropagation()}>{by.slice(0, 2).map((u: any) => <Chip key={u.id} item={{ kind: u.kind, id: u.id, name: u.name, href: u.href }} />)}{by.length > 2 && <span className="text-[#525252]">and {by.length - 2} more</span>}</span> : <span className="text-[#6f6f6f]">Not used by any rule</span>}</Td>
-              <Td className="whitespace-nowrap">{del.isRemoved(t) ? <RemovedCell onUndo={() => del.undo(t)} /> : <><button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" disabled={del.isBusy(t)} onClick={e => { e.stopPropagation(); edit(t); }}>Edit</button><button className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1] disabled:text-[#8d8d8d]" disabled={del.isBusy(t)} onClick={e => { e.stopPropagation(); del.request(t); }}>Remove</button></>}</Td>
+              <Td className="whitespace-nowrap">{del.isRemoved(t) ? <RemovedCell onUndo={() => del.undo(t)} /> : <><button aria-label={`Edit ${(t.term || '')}`} className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" disabled={del.isBusy(t)} onClick={e => { e.stopPropagation(); edit(t); }}>Edit</button><button aria-label={`Remove ${(t.term || '')}`} className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1] disabled:text-[#8d8d8d]" disabled={del.isBusy(t)} onClick={e => { e.stopPropagation(); del.request(t); }}>Remove</button></>}</Td>
             </tr>
           );
         })}

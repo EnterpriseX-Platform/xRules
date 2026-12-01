@@ -274,3 +274,9 @@ main .text-\[9px\], main .text-\[10px\], main .text-\[10\.5px\], main .text-\[11
 .page-actions [data-kind="secondary"] { background: transparent !important; color: var(--cds-interactive) !important; box-shadow: inset 0 0 0 1px var(--cds-interactive); }
 /* sticky column headers on every table inside the page */
 main table thead th { position: sticky; top: 0; z-index: 1; }
+/* every check box draws as the Carbon one (no browser-native look) */
+input[type="checkbox"] { appearance: none; -webkit-appearance: none; width: 16px; height: 16px; margin: 0; flex: none; border: 1px solid #161616; background: #fff; display: inline-grid; place-content: center; cursor: pointer; vertical-align: middle; }
+input[type="checkbox"]:checked { background: #161616; }
+input[type="checkbox"]:checked::after { content: ""; width: 9px; height: 5px; border-left: 2px solid #fff; border-bottom: 2px solid #fff; transform: translateY(-1px) rotate(-45deg); }
+input[type="checkbox"]:disabled { border-color: #c6c6c6; cursor: not-allowed; }
+input[type="checkbox"]:focus-visible { outline: 2px solid #0f62fe; outline-offset: 1px; }

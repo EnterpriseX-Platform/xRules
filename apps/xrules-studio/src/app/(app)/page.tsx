@@ -106,10 +106,10 @@ export default function HomePage() {
           </Section>
         )}
         {dev && (
-          <Section title="API errors, last 7 days" count={h.apiErrors.length} empty="No errors">
-            {h.apiErrors.map((e: any) => (
+          <Section title="API errors, last 7 days" count={new Set((h.apiErrors as any[]).map((e: any) => `${e.kind}:${e.targetId}`)).size} empty="No errors">
+            {Object.values((h.apiErrors as any[]).reduce((g: Record<string, any>, e: any) => { const k = `${e.kind}:${e.targetId}`; g[k] = g[k] ? { ...g[k], n: g[k].n + 1 } : { ...e, n: 1 }; return g; }, {})).map((e: any) => (
               <Row key={e.id} href={e.kind === 'rule' ? `/p/${e.projectId}/rules/${e.targetId}` : `/p/${e.projectId}/flows/${e.targetId}`}>
-                <div className="flex-1 min-w-[200px]"><div className="text-[15px]">{e.name}</div><div className="text-[12px] text-[#a2191f] truncate">{e.error}</div></div>
+                <div className="flex-1 min-w-[200px]"><div className="text-[15px]">{e.name}{e.n > 1 ? <span className="text-[13px] text-[#525252]"> · {e.n} errors</span> : null}</div><div className="text-[12px] text-[#a2191f] truncate">{e.error}</div></div>
                 <span className="text-[12px] text-[#6f6f6f] w-[140px]">{fmtTime(e.at)}</span>
               </Row>))}
           </Section>

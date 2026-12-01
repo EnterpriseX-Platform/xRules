@@ -1,4 +1,5 @@
 'use client';
+import { Status } from '@/components/ui/frame';
 // Topics (เรื่อง): the business user's home in a project.
 import { useState } from 'react';
 import Link from 'next/link';
@@ -42,27 +43,13 @@ export default function TopicsPage() {
   // products group topics (New Acquisition, CLIP, …); topics without one come last
   const products = Array.from(new Set((topics as any[]).map(t => t.product).filter(Boolean))) as string[];
   const groups = [...products.map(name => ({ name, list: (topics as any[]).filter(t => t.product === name) })), ...((topics as any[]).some(t => !t.product) ? [{ name: '', list: (topics as any[]).filter(t => !t.product) }] : [])];
-  const showGuide = perms.write && isFetched && steps.some(x => !x.done);
+  void steps; // the setup list moved off this page: data, reasons and cases are reached from the product
 
   return (
     <div className="page-pad">
-      <PageHead title="Products" sub={`${topics.length} product${topics.length === 1 ? '' : 's'}`} actions={perms.write ? <Btn onClick={() => { setF({ name: '', goal: '', from: 'blank', description: '', product: '' }); setOpen(true); }}>New product</Btn> : undefined} />
-      {showGuide && (
-        <ol aria-label="Start" className="bg-white border border-[#e0e0e0] mb-6">
-          {steps.map((x, i) => (
-            <li key={x.name} className="border-b border-[#e0e0e0] last:border-b-0">
-              <button type="button" onClick={x.go} className="w-full flex items-center gap-4 px-5 h-14 text-left hover:bg-[#f4f4f4]">
-                <span aria-hidden className={`w-5 h-5 shrink-0 flex items-center justify-center border ${x.done ? 'bg-[#198038] border-[#198038] text-white' : 'border-[#8d8d8d]'}`}>{x.done ? '✓' : ''}</span>
-                <span className="w-6 text-[14px] text-[#525252] tabular-nums">{i + 1}</span>
-                <span className={`flex-1 text-[16px] ${x.done ? 'text-[#525252]' : 'text-[#0f62fe]'}`}>{x.name}<span className="sr-only">{x.done ? ' (done)' : ''}</span></span>
-                {x.done && <span className="text-[13px] text-[#525252] tabular-nums">{x.note}</span>}
-              </button>
-            </li>
-          ))}
-        </ol>
-      )}
+      <PageHead title="Products" sub={isFetched ? `${topics.length} product${topics.length === 1 ? '' : 's'}` : undefined} actions={perms.write ? <Btn onClick={() => { setF({ name: '', goal: '', from: 'blank', description: '', product: '' }); setOpen(true); }}>New product</Btn> : undefined} />
       {casesOpen && <CaseImport projectId={projectId} topicId={(topics as any[]).length === 1 ? (topics as any[])[0].id : undefined} onClose={() => setCasesOpen(false)} />}
-      {isFetched && !topics.length && showGuide ? null : isFetched && !topics.length ? (
+      {isFetched && !topics.length ? (
         <div className="bg-white border border-[#e0e0e0] px-8 py-12 text-center">
           <div className="text-[16px] text-[#161616]">No products yet</div>
           {perms.write && <div className="mt-5 flex justify-center"><Btn onClick={() => setOpen(true)}>New product</Btn></div>}
@@ -79,8 +66,12 @@ export default function TopicsPage() {
                   {t.goal && <div title={t.goal} className="text-[13px] text-[#525252] line-clamp-2">{t.goal}</div>}
                 </div>
                 <span className="text-[13px] text-[#525252] w-[110px] tabular-nums">{t.shape === 'steps' ? `${t.stages} step${t.stages === 1 ? '' : 's'} · ` : ''}{t.decisions} rule{t.decisions === 1 ? '' : 's'}</span>
-                <span className={`text-[13px] w-[190px] whitespace-nowrap tabular-nums ${!t.tests.total || t.tests.run === 0 ? 'text-[#6f6f6f]' : t.tests.pass === t.tests.total ? 'text-[#198038]' : 'text-[#da1e28]'}`}>{!t.tests.total ? 'No cases' : t.tests.run === 0 ? `${t.tests.total} cases, not run yet` : `${t.tests.pass}/${t.tests.total} cases pass`}{t.tests.stale && t.tests.run ? <span className="text-[#6f6f6f]"> · rerun</span> : null}</span>
-                <span className="text-[13px] w-[100px] text-[#0043ce]">{t.inReview ? `${t.inReview} in review` : ''}</span>
+                <span data-status={t.tests.run && t.tests.pass < t.tests.total ? 'fail' : undefined} className={`text-[13px] w-[190px] whitespace-nowrap tabular-nums ${!t.tests.total || t.tests.run === 0 ? 'text-[#6f6f6f]' : t.tests.pass === t.tests.total ? 'text-[#198038]' : 'text-[#da1e28]'}`}>{!t.tests.total ? 'No cases' : t.tests.run === 0 ? `${t.tests.total} cases, not run yet` : `${t.tests.pass}/${t.tests.total} cases pass`}{t.tests.stale && t.tests.run ? <span className="text-[#6f6f6f]"> · rerun</span> : null}</span>
+                <span className="w-[230px]">{(() => {
+                  const stage = t.inReview ? 'Waiting approval' : t.decisions && t.live === t.decisions ? 'Live' : t.live ? 'Live' : t.tests.run ? 'Testing' : 'Draft';
+                  const tone = stage === 'Live' ? 'pass' : stage === 'Waiting approval' ? 'attn' : 'draft';
+                  return <Status tone={tone}>{stage}{stage === 'Live' && t.live < t.decisions ? ` · ${t.decisions - t.live} not live yet` : ''}</Status>;
+                })()}</span>
                 <span className="text-[12px] text-[#6f6f6f] w-[150px]">{fmtTime(t.updatedAt)}</span>
               </Link>
             ))}
