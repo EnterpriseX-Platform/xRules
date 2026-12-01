@@ -17,7 +17,7 @@ pipeline {
     }
 
     parameters {
-        choice(name: 'COMPONENT', choices: ['all', 'both', 'api', 'web', 'engine', 'ml', 'identity', 'none'], description: 'all = api + web + engine + ml + identity · identity = the IdP (/xrules-idp) · both = api + web · none = no build (scale / perf only)')
+        choice(name: 'COMPONENT', choices: ['all', 'both', 'api', 'web', 'engine', 'ml', 'identity', 'none'], description: 'all = api + web + engine + ml + identity · identity = the IdP (/idp) · both = api + web · none = no build (scale / perf only)')
         string(name: 'API_REPLICAS',             defaultValue: '3',                   description: 'QA API copies (schedules run in one copy, by lease)')
         string(name: 'API_CPU_LIMIT',            defaultValue: '2',                   description: 'CPU limit per API copy')
         choice(name: 'PERF', choices: ['none', 'profile', 'loadtest', 'both'], description: 'profile = CPU profile of a topic run in an API pod; loadtest = k6 Job in the namespace against the decision API')
@@ -116,7 +116,7 @@ pipeline {
                     fi
                     # the address API callers use, written into each OpenAPI document (no-op when unchanged)
                     kubectl -n "$NS" set env deployment/xrules-api XRULES_PUBLIC_API_URL="${PUBLIC_URL%/}/xrules-api" >/dev/null
-                    # xRules IdP (/xrules-idp): keys and the Studio client secret generated once, never printed
+                    # xRules IdP (/idp): keys and the Studio client secret generated once, never printed
                     if ! kubectl -n "$NS" get secret xrules-idp >/dev/null 2>&1; then
                         set +x
                         T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -132,9 +132,10 @@ pipeline {
                         set -x
                     fi
                     kubectl -n "$NS" get deployment xrules-identity >/dev/null 2>&1 || kubectl apply -f deploy/qa/identity.yaml
-                    kubectl -n "$NS" set env deployment/xrules-identity IDP_ISSUER="${PUBLIC_URL%/}/xrules-idp" >/dev/null
+                    kubectl apply -f deploy/qa/identity-ingress.yaml >/dev/null
+                    kubectl -n "$NS" set env deployment/xrules-identity IDP_ISSUER="${PUBLIC_URL%/}/idp" >/dev/null
                     # the Studio signs in through it by default (Settings › Identity provider can point elsewhere)
-                    kubectl -n "$NS" set env deployment/xrules-api SSO_ISSUER="${PUBLIC_URL%/}/xrules-idp" SSO_CLIENT_ID=xrules-studio SSO_LABEL="Sign in with SSO" >/dev/null
+                    kubectl -n "$NS" set env deployment/xrules-api SSO_ISSUER="${PUBLIC_URL%/}/idp" SSO_CLIENT_ID=xrules-studio SSO_LABEL="Sign in with SSO" >/dev/null
                     kubectl -n "$NS" set env deployment/xrules-api --from=secret/xrules-idp --keys=SSO_CLIENT_SECRET >/dev/null
                     # demo database for the database-integration demo (synthetic rows; passwords generated once, never printed)
                     if ! kubectl -n "$NS" get secret xrules-demo-db >/dev/null 2>&1; then

@@ -1,4 +1,4 @@
-// Single sign-on through an OpenID Connect provider (the built-in xRules IdP at /xrules-idp, or any OIDC IdP such as AD FS or Keycloak): code flow with PKCE,
+// Single sign-on through an OpenID Connect provider (the built-in xRules IdP at /idp, or any OIDC IdP such as AD FS or Keycloak): code flow with PKCE,
 // client_secret_basic, id_token checked against the provider's JWKS. Users are matched by e-mail (no account is
 // created); the provider's groups/roles ride on the xRules token as `groups`, which Teams match against "AD groups".
 // Configuration: system setting `sso` (Settings › Identity provider; the client secret is stored encrypted and never

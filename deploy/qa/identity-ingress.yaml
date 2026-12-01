@@ -1,0 +1,18 @@
+# xRules IdP routes on the Studio's host: /idp (issuer https://xrules.oneweb.tech/idp) and the old /xrules-idp,
+# which the IdP answers with a 308 to /idp. Applied on every Jenkins run.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: xrules-identity
+  namespace: xrules
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+spec:
+  ingressClassName: nginx
+  tls: [{ hosts: [xrules.oneweb.tech], secretName: xrules-tls }]
+  rules:
+    - host: xrules.oneweb.tech
+      http:
+        paths:
+          - { path: /idp, pathType: Prefix, backend: { service: { name: xrules-identity-svc, port: { number: 4700 } } } }
+          - { path: /xrules-idp, pathType: Prefix, backend: { service: { name: xrules-identity-svc, port: { number: 4700 } } } }

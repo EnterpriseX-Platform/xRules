@@ -3,10 +3,11 @@
  * xRules IdP: the OpenID Connect provider of an xRules installation (oidc-provider, OpenID certified). It signs in
  * the same accounts as the Studio (the users table: e-mail and bcrypt password) and tells the apps who the person is
  * and which teams they are in. Its protocol and its one sign-in page live under the issuer's path on the Studio's
- * host (QA: https://xrules.oneweb.tech/xrules-idp).
+ * host (QA: https://xrules.oneweb.tech/idp; the old /xrules-idp answers 308 to it, IDP_OLD_PREFIX).
  *
  * Environment (secrets come from the Secret xrules-idp, generated at deploy time and never printed):
- *   IDP_ISSUER            https://xrules.oneweb.tech/xrules-idp
+ *   IDP_ISSUER            https://xrules.oneweb.tech/idp
+ *   IDP_OLD_PREFIX        /xrules-idp (an earlier path, redirected; empty = none)
  *   DATABASE_URL          the xRules database (users, workspaces); the IdP store is its own schema xrules_identity
  *   IDP_SIGNING_KEY       RSA private key, PEM (RS256 id_tokens)
  *   IDP_COOKIE_KEYS       cookie signing keys, comma separated, newest first
@@ -42,6 +43,7 @@ const need = (/** @type {string} */ k) => {
 const issuer = need("IDP_ISSUER").replace(/\/$/, "");
 const prefix = new URL(issuer).pathname.replace(/\/$/, "");
 const origin = new URL(issuer).origin;
+const oldPrefix = (process.env.IDP_OLD_PREFIX ?? "/xrules-idp").replace(/\/$/, "");
 const secure = issuer.startsWith("https://");
 
 // ---- keys
@@ -241,6 +243,9 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === "/healthz") {
       const ok = await store.ping();
       res.writeHead(ok ? 200 : 503, { "Content-Type": "application/json" }); res.end(JSON.stringify({ status: ok ? "ok" : "store down", store: backend.kind })); return;
+    }
+    if (oldPrefix && oldPrefix !== prefix && (url.pathname === oldPrefix || url.pathname.startsWith(oldPrefix + "/"))) {
+      res.writeHead(308, { Location: `${origin}${prefix}${url.pathname.slice(oldPrefix.length)}${url.search}`, "Cache-Control": "no-store" }); res.end(); return;
     }
     if (url.pathname !== prefix && !url.pathname.startsWith(prefix + "/")) { res.writeHead(404); res.end(); return; }
     const rest = url.pathname.slice(prefix.length) || "/";
