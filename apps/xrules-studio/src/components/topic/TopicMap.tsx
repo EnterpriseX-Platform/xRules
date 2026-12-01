@@ -196,7 +196,7 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
   if (sel || openStage) return (
     <div className="grid gap-6 lg:grid-cols-[280px_minmax(0,1fr)]">
       <nav aria-label="Map" className="bg-white border border-[#e0e0e0] text-[14px] self-start">
-        <button className="w-full text-left px-4 py-3 border-b border-[#e0e0e0] text-[#525252] hover:bg-[#f4f4f4]" onClick={() => setOpen(null)}>Data in · {words.length}</button>
+        <button className="w-full text-left px-4 py-3 border-b border-[#e0e0e0] text-[#525252] hover:bg-[#f4f4f4]" onClick={() => setOpen(null)}>Data in{words.length ? ` (${words.length})` : ''}</button>
         {groups.map(g => (
           <div key={g.title} className="border-b border-[#e0e0e0]">
             {g.stageId ? <button className={`w-full text-left px-4 pt-3 pb-1 text-[12px] border-l-2 ${openStage === g.stageId ? 'border-[#0f62fe] text-[#161616]' : 'border-transparent text-[#6f6f6f] hover:text-[#0f62fe]'}`} onClick={() => pickStage(g.stageId!)}>{g.title}</button> : <div className="px-4 pt-3 pb-1 text-[12px] text-[#6f6f6f]">{g.title}</div>}
@@ -218,7 +218,7 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
         {paths.map((p, i) => <path key={i} d={p} fill="none" stroke="#0f62fe" strokeWidth={1.5} />)}
       </svg>
       <section className="min-w-0">
-        <h2 className="m-0 mb-2 text-[12px] font-semibold tracking-[.4px] text-[#525252]">DATA IN · {words.length}</h2>
+        <h2 className="m-0 mb-2 text-[14px] font-semibold text-[#161616]">Data in{words.length ? <span className="ml-2 font-normal text-[#525252] tabular-nums">{words.length}</span> : null}</h2>
         {words.length > 0 && <button type="button" aria-expanded={allWords} className="h-8 mb-1 text-[14px] text-[#0f62fe] hover:underline" onClick={() => setAllWords(x => !x)}>{allWords ? 'Hide data' : 'Show all'}</button>}
         <div className="space-y-1">
           {allWords && words.map(w => (
@@ -250,9 +250,8 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
                       <span className="min-w-0">
                         <button type="button" data-pick aria-pressed={on} onClick={() => pick(k)} className="block w-full text-left text-[14px] leading-5 text-[#161616] truncate focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#0f62fe]">{b.d.name}{r && <span className="sr-only"> ({r})</span>}</button>
                         <span className={`block text-[12px] leading-4 line-clamp-2 ${bad ? 'text-[#da1e28]' : 'text-[#525252]'}`}>
-                          {[originOf(b.d), n != null ? `${n.toLocaleString()} line${n === 1 ? '' : 's'}` : kindName(b.d.type)].filter(Boolean).join(' · ')}
-                          {uses.length > 0 && <> · uses {uses.map((u, i) => <span key={u.id}>{i > 0 && ' and '}<button type="button" aria-label={`Go to rule ${u.n}`} onClick={() => jump(u.id)} className="text-[#0f62fe] underline underline-offset-2">{u.n}</button></span>)}</>}
-                          {rest && ` · ${rest}`}
+                          {/* one plain status; the details (shared rule, lines, uses) are in the tooltip and the rule itself */}
+                          {bad ? tests(b.d) : String(b.d.status).toLowerCase() === 'archived' ? 'Archived' : b.d.reviewState === 'PENDING' ? 'Waiting approval' : b.d.status === 'published' ? 'Live' : 'Draft'}
                         </span>
                         {on && <button type="button" onClick={() => setOpen(b.d.id)} className="mt-1 h-6 text-[13px] text-[#0f62fe] hover:underline">Open</button>}
                       </span>

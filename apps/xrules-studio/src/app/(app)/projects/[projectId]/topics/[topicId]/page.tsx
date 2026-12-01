@@ -1,5 +1,5 @@
 'use client';
-import { LifecycleBar, stageOf } from '@/components/ui/Lifecycle';
+import { OverflowMenu, Status, PassCount } from '@/components/ui/frame';
 import { EnvLine } from '@/components/DraftLine';
 // One topic, set up in order: a step bar (Data → Reasons & outcomes → Steps → Rules → Cases → Approval), one screen per step.
 import { useEffect, useState } from 'react';
@@ -74,32 +74,35 @@ export default function TopicPage() {
 
   return (
     <div className="page-pad">
-      <div className="page-head">
-      <div className="text-[13px] mb-1"><Link href={`/p/${projectId}/topics`} className="text-[#0f62fe] hover:underline">Products</Link></div>
-      <h1 className="text-[28px] leading-9 text-[#161616]"><EditableName name={t.name} canEdit={!!perms.write} label="Product name" className="text-[28px] leading-9" onSave={async n => { await api.post(`/platform/topics/${topicId}/update`, { name: n }); qc.invalidateQueries({ queryKey: ['topic', topicId] }); }} /></h1>
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 mt-1 mb-4 text-[14px] text-[#161616]">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span>{settingsSummary(t)}</span>
-          <span className="text-[#8d8d8d]">·</span><span className="text-[#525252]"><EnvLine projectId={projectId} /></span>
-          <span className="text-[#8d8d8d]">·</span>
-          <TopicTestsLine projectId={projectId} topicId={topicId} canWrite={!!perms.write} runKey={t.updatedAt} outputs={outputs} />
-        </div>
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
-          <Link href={`/p/${projectId}/topics/${topicId}/challengers`} className="text-[#0f62fe] hover:underline">Champion and challenger</Link>
-          <Link href={`/p/${projectId}/topics/${topicId}/impact`} className="text-[#0f62fe] hover:underline">What if</Link>
-          <Link href={`/p/${projectId}/topics/${topicId}/simulation`} className="text-[#0f62fe] hover:underline">Simulation</Link>
-          {t.product && <Link href={`/p/${projectId}/go-live?product=${encodeURIComponent(t.product)}`} className="text-[#0f62fe] hover:underline">Ready to go live?</Link>}
-        </div>
-      </div>
+      <div className="page-head !pb-2">
       {(() => {
         const live = ds.length > 0 && ds.every((d: any) => String(d.status).toLowerCase() === 'published');
         const waiting = ds.some((d: any) => d.reviewState === 'PENDING');
-        const stage = live ? 'Live' : waiting ? 'Waiting approval' : stageOf({ testsRun: cs.total });
-        return <div className="mb-3"><LifecycleBar stage={stage} failing={cs.fail || undefined} waitingOn={waiting ? 'approver' : live ? undefined : 'you'}
-          next={perms.write && !live && !waiting ? { label: cs.fail ? 'Open failing cases' : 'Submit for approval', onClick: () => pick(cs.fail ? 'cases' : 'approval') } : undefined} /></div>;
+        const stage = live ? 'Live' : waiting ? 'Waiting approval' : cs.run ? 'Testing' : 'Draft';
+        const next = perms.write && !live && !waiting ? { label: cs.fail ? 'Open failing cases' : 'Submit for approval', go: () => pick(cs.fail ? 'cases' : 'approval') } : null;
+        return (<>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <h1 className="text-[24px] leading-8 text-[#161616] min-w-0"><EditableName name={t.name} canEdit={!!perms.write} label="Product name" className="text-[24px] leading-8" onSave={async n => { await api.post(`/platform/topics/${topicId}/update`, { name: n }); qc.invalidateQueries({ queryKey: ['topic', topicId] }); }} /></h1>
+            <Status tone={live ? 'pass' : waiting ? 'attn' : 'draft'}>{stage}</Status>
+            {!live && <span className="text-[13px] text-[#525252]">Waiting on <b className="font-semibold text-[#161616]">{waiting ? 'approver' : 'you'}</b></span>}
+            <div className="ml-auto flex items-center gap-2">
+              <OverflowMenu items={[
+                { label: 'Champion and challenger', href: `/p/${projectId}/topics/${topicId}/challengers` },
+                { label: 'What if', href: `/p/${projectId}/topics/${topicId}/impact` },
+                { label: 'Simulation', href: `/p/${projectId}/topics/${topicId}/simulation` },
+                { label: 'Ready to go live?', href: `/p/${projectId}/go-live?product=${encodeURIComponent(t.product || '')}`, hidden: !t.product },
+              ]} />
+              {next && <button type="button" data-kind="primary" onClick={next.go} className="h-10 pl-4 pr-8 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9]">{next.label}</button>}
+            </div>
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[13px] text-[#525252]">
+            <span>{settingsSummary(t)}</span><span className="text-[#c6c6c6]">·</span><EnvLine projectId={projectId} /><span className="text-[#c6c6c6]">·</span>
+            {cs.total ? <PassCount pass={cs.pass} total={cs.total} ran={!!cs.run} suffix="cases pass" /> : <span>No cases</span>}
+          </div>
+        </>);
       })()}
+      <div className="mt-3"><StepBar current={step} done={done} onPick={pick} /></div>
       </div>
-      <StepBar current={step} done={done} onPick={pick} />
 
       {step === 'data' && <DataStep projectId={projectId} topic={t} canWrite={!!perms.write} />}
       {step === 'reasons' && <ReasonsStep projectId={projectId} topic={t} canWrite={!!perms.write} settings={form(['noReason', 'outputs'])} />}

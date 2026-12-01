@@ -144,10 +144,10 @@ export function TestPanel({ projectId, rule, topic }: { projectId: string; rule?
         {field('tp-on', 'Run on', <Dropdown id="tp-on" value={String(runOn)} onChange={v => { const x = parseVer(v) as Ver; setRunOn(x); if (compare === x) setCompare(''); setResult(null); }} options={verOpts} />, 'w-[160px]')}
         {field('tp-cmp', 'Compare with', <Dropdown id="tp-cmp" value={String(compare)} onChange={v => { setCompare(parseVer(v)); setResult(null); setOnlyChanged(false); }} options={cmpOpts} />, 'w-[180px]')}
         {field('tp-in', 'Inputs', <Dropdown id="tp-in" value={inputs} onChange={v => { setInputs(v as Inputs); setResult(null); }} options={inOpts} />)}
-        <button type="button" onClick={() => run()} disabled={running || topicRun.running || (inputs === 'saved' && !saved.length && !customFilled)}
+        {!(plain && inputs === 'saved' && topicId) && <button type="button" onClick={() => run()} disabled={running || topicRun.running || (inputs === 'saved' && !saved.length && !customFilled)}
           className="h-10 px-4 inline-flex items-center gap-2 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:bg-[#c6c6c6]">
           <Play className="h-4 w-4" />{running || topicRun.running ? 'Running' : 'Run'}
-        </button>
+        </button>}
       </div>
       {inputs === 'vary' && (
         <div className="flex flex-wrap items-end gap-4">
@@ -160,11 +160,11 @@ export function TestPanel({ projectId, rule, topic }: { projectId: string; rule?
       {err && <div className="border-l-4 border-[#da1e28] bg-[#fff1f1] px-4 py-2.5 text-[14px]">{err}</div>}
 
       {plain && inputs === 'saved' && <>
-        {topicId && <TopicTests projectId={projectId} topicId={topicId} outputs={(topic?.decisions || (rule ? [rule] : [])).flatMap((d: any) => [...(d.definition?.outputs || []), ...(d.type === 'FORMULA' ? d.definition?.lines || [] : [])]).map((o: any) => o?.name).filter(Boolean).map((n: string) => ({ path: n, name: n }))} focusId={rule?.id} />}
+        {topicId && <TopicTests custom={<CustomForm fields={fields} value={custom} onChange={v => { setCustom(v); setCustomOut(null); }} out={customOut} label={label} running={running} onTry={async () => { setRunning(true); try { const r = await simulationsApi.diff({ projectId, ruleId, name: 'try', versionA: 'draft', versionB: 'draft', cases: [toApi(customCase)] }); const c = r?.result?.cases?.[0]; setCustomOut(c ? { output: c.b, error: c.errorB } : { error: 'No result' }); } catch (e: any) { setCustomOut({ error: e?.message || String(e) }); } finally { setRunning(false); } }} />} projectId={projectId} topicId={topicId} outputs={(topic?.decisions || (rule ? [rule] : [])).flatMap((d: any) => [...(d.definition?.outputs || []), ...(d.type === 'FORMULA' ? d.definition?.lines || [] : [])]).map((o: any) => o?.name).filter(Boolean).map((n: string) => ({ path: n, name: n }))} focusId={rule?.id} />}
         {rule && (!topicId || (ruleCases as any[]).length > 0) && <TestSheet targetType="rule" targetId={rule.id} inputs={inputFieldsOf(rule)} outputs={outputFieldsOf(rule)} projectId={projectId} hideRun />}
       </>}
 
-      {(inputs !== 'recent') && (
+      {(inputs !== 'recent') && !(plain && inputs === 'saved' && topicId) && (
         <CustomRow fields={fields} value={custom} onChange={v => { setCustom(v); setCustomOut(null); }} out={customOut} label={label} />
       )}
 
@@ -198,6 +198,19 @@ function CustomRow({ fields, value, onChange, out, label }: { fields: Field[]; v
           <td className="px-2 py-2 font-mono text-[12px] break-all min-w-[200px]">{out?.error ? <span className="text-[#da1e28]">{out.error}</span> : out ? brief(out.output, label) : '—'}</td>
         </tr></tbody>
       </table>
+    </div>
+  );
+}
+
+/** "+ Try your own input" in the right panel: one field per line, Try, and the result (not saved). */
+function CustomForm({ fields, value, onChange, out, label, onTry, running }: { fields: Field[]; value: Record<string, any>; onChange: (v: Record<string, any>) => void; out: { output?: any; error?: string } | null; label: (k: string) => string; onTry: () => void; running: boolean }) {
+  return (
+    <div className="space-y-2">
+      {fields.map(f => <label key={f.name} className="grid grid-cols-[minmax(0,1fr)_140px] items-center gap-2"><span className="text-[#525252] truncate" title={f.name}>{label(f.name)}</span>
+        <FmtInput className="h-8 w-full px-2 bg-[#f4f4f4] border-b border-[#8d8d8d] text-[14px] text-right tabular-nums outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" size={1} aria-label={f.name} value={toText(read(value, f.name))} onChange={t => onChange(setPath(value, f.name, t === '' ? undefined : fromText(t, f.type)))} /></label>)}
+      <div className="flex gap-2 pt-1"><button type="button" disabled={running} onClick={onTry} className="h-8 px-4 text-[14px] border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white disabled:opacity-40">{running ? 'Running' : 'Try'}</button>
+        {Object.keys(value).length > 0 && <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => onChange({})}>Clear</button>}</div>
+      {out && <div className="pt-1 break-words">{out.error ? <span className="text-[#da1e28]">{out.error}</span> : brief(out.output, label)}</div>}
     </div>
   );
 }

@@ -24,10 +24,10 @@ const MODES: { v: Mode; label: string; means: string; short: string }[] = [
 
 /** The plain-text origin a box shows on the map. */
 export function originOf(d: any): string {
-  if (d?.library) return 'Library item';
+  if (d?.library) return 'Shared rule';
   const r = d?.libraryRef; if (!r?.itemId) return '';
   // the box says how the step takes the item: Use (as is), Extend (with this product's differences) or Own (a copy)
-  return r.mode === 'own' ? 'Own' : r.mode === 'extend' ? (((r.diff?.off || []).length || (r.diff?.added || []).length || Object.keys(r.diff?.props || {}).length) ? 'Library · Extend · changed here' : 'Library · Extend') : 'Library · Use';
+  return r.mode === 'own' ? 'Own copy of a shared rule' : r.mode === 'extend' ? (((r.diff?.off || []).length || (r.diff?.added || []).length || Object.keys(r.diff?.props || {}).length) ? 'Shared rule, changed here' : 'Shared rule, extended') : 'Shared rule';
 }
 
 /** One line in words: a decision line as a sentence, a calculation line as word = formula. */

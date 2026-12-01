@@ -11,6 +11,7 @@ import { useTerms } from '@/lib/terms';
 import { CaseImport } from '@/components/test/CaseImport';
 import { useBulkRemove, RemovedCell } from '@/lib/listRemove';
 import { useDevMode } from '@/lib/devmode';
+import { PassCount } from '@/components/ui/frame';
 
 const show = (v: any) => (v === null || v === undefined || v === '' ? '—' : Array.isArray(v) ? (v.length ? v.join(' ') : '—') : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
@@ -118,8 +119,9 @@ export function TopicTestsLine({ projectId, topicId, runKey, staleSince, canWrit
   );
 }
 
-export function TopicTests({ projectId, topicId, focusId, canWrite = true, outputs, onlyRule, bare }: {
+export function TopicTests({ projectId, topicId, focusId, canWrite = true, outputs, onlyRule, bare, custom, keyInputs }: {
   projectId: string; topicId: string; focusId?: string; canWrite?: boolean; outputs?: { path: string; name: string }[]; onlyRule?: string; bare?: boolean;
+  /** "+ Try your own input": its form, shown in the right panel */ custom?: React.ReactNode; /** the 3-5 inputs shown as columns (default: the first four) */ keyInputs?: string[];
 }) {
   const qc = useQueryClient();
   const { label } = useTerms(projectId); const [dev] = useDevMode();
@@ -158,98 +160,70 @@ export function TopicTests({ projectId, topicId, focusId, canWrite = true, outpu
   const pass = list.filter(c => c.lastStatus === 'PASS').length; const fail = list.filter(c => c.lastStatus === 'FAIL' || c.lastStatus === 'ERROR').length;
   const broken = brokenLines(list);
 
+  // one table: Case | key inputs | Expected | Actual | Result; the explanation opens on the right, titled by its case
+  const leafKeys = (o: any, pre = ''): string[] => !o || typeof o !== 'object' || Array.isArray(o) ? [pre] : Object.entries(o).flatMap(([k, v]) => leafKeys(v, pre ? `${pre}.${k}` : k));
+  const inputKeys = keyInputs?.length ? keyInputs : Array.from(new Set(list.flatMap(c => leafKeys(c.input || {}).filter(Boolean)))).slice(0, 4);
+  const [sel, setSel] = useState<string | null>(null);
+  const selCase = list.find(c => c.id === sel);
+  const firstBad = (c: any) => { const r = c.lastResult || {}; const i = (r.checks || []).findIndex((k: any) => !k.ok); return i >= 0 ? { e: (c.expectations || [])[i], k: r.checks[i], out: readPath(r.output, (c.expectations || [])[i]?.path || '') } : null; };
+  const firstExp = (c: any) => (c.expectations || [])[0];
+  const allPicked = list.length > 0 && pickedLive.length === list.length;
   return (
-    <section className={bare ? 'min-w-0 max-w-full' : 'bg-white border border-[#e0e0e0] min-w-0 max-w-full overflow-hidden'}>
-      <div className="flex items-center gap-2 px-4 h-12 border-b border-[#e0e0e0]">
-        <h2 className="m-0 flex-1 text-[14px] font-semibold text-[#161616]">Cases</h2>
-        {list.length > 0 && <span className="min-w-[150px] text-right text-[13px] tabular-nums text-[#525252]">{run.isPending ? 'Running…' : broken.length ? <BrokenNote projectId={projectId} broken={broken} /> : <><span className="text-[#198038]">{pass} pass</span>{fail ? <> · <span className="text-[#da1e28]">{fail} fail</span></> : null}</>}</span>}
-        {list.length > 0 && <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" disabled={run.isPending} onClick={() => run.mutate()}>Run</button>}
+    <section className={bare ? 'min-w-0 max-w-full' : 'bg-white border border-[#e0e0e0] min-w-0 max-w-full'}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 min-h-12 py-2 border-b border-[#e0e0e0]">
+        <h2 className="m-0 text-[14px] font-semibold text-[#161616]">Cases</h2>
+        <span className="text-[13px] flex-1">{run.isPending ? 'Running…' : broken.length ? <BrokenNote projectId={projectId} broken={broken} /> : list.length ? <PassCount pass={pass} total={list.length} ran={pass + fail > 0} /> : null}</span>
+        {list.length > 0 && <button type="button" role="switch" aria-checked={failingOnly} onClick={() => setFailingOnly(x => !x)} className="h-8 px-2 flex items-center gap-2 text-[13px] hover:bg-[#e8e8e8]">
+          <span aria-hidden className={`w-8 h-4 rounded-full relative ${failingOnly ? 'bg-[#0f62fe]' : 'bg-[#8d8d8d]'}`}><span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white ${failingOnly ? 'left-[18px]' : 'left-0.5'}`} /></span>Show failing only</button>}
         {canWrite && <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setImporting(true)}>Import</button>}
+        {list.length > 0 && <button type="button" data-kind="primary" className="h-8 px-4 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:opacity-40" disabled={run.isPending} onClick={() => run.mutate()}>Run all</button>}
       </div>
-      {canWrite && list.length > 0 && (
-        <div className="flex items-center gap-2 px-4 h-10 border-b border-[#e0e0e0] text-[13px]">
-          <label className="flex items-center gap-2 flex-1 cursor-pointer"><Tick aria-label="Select all test cases"
-            checked={pickedLive.length === list.length} indeterminate={pickedLive.length > 0 && pickedLive.length < list.length}
-            onSet={on => setPicked(on ? new Set(list.map(c => c.id)) : new Set())} />{pickedLive.length ? `${pickedLive.length} selected` : 'Select'}</label>
-          {pickedLive.length > 0 && <button type="button" disabled={bulk.busy} className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1] disabled:text-[#8d8d8d]" onClick={() => { bulk.removeMany(pickedLive); setPicked(new Set()); }}>Remove {pickedLive.length}</button>}
-        </div>
-      )}
-      {!list.length && <div className="px-4 py-4 text-[14px] text-[#6f6f6f]">No cases yet</div>}
-      {fields.length > 0 && (
-        <div className="px-4 py-2 border-b border-[#e0e0e0] text-[13px]">
-          {/* each expected word: how many cases match; click to see only the cases that miss it */}
-          {fields.map(f => <button key={f.path} type="button" aria-pressed={byField === f.path} title={f.ok === f.of ? undefined : 'Show the cases that miss this'}
-            onClick={() => setByField(b => (b === f.path ? null : f.path))}
-            className={`w-full text-left grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 py-1 items-center hover:bg-[#f4f4f4] ${byField === f.path ? 'bg-[#e0e0e0]' : ''}`}>
-            <span className="text-[#161616] break-words min-w-0">{label(String(f.path).replace(/^\$\.?/, ''))}</span>
-            <span className={`tabular-nums ${f.ok === f.of ? 'text-[#198038]' : 'text-[#da1e28]'}`}>{f.ok} of {f.of}</span>
-            <span className="col-span-2 h-[3px] bg-[#e0e0e0] mt-1"><span className={`block h-full ${f.ok === f.of ? 'bg-[#198038]' : 'bg-[#da1e28]'}`} style={{ width: `${f.of ? (100 * f.ok) / f.of : 0}%` }} /></span>
-          </button>)}
-          <div className="flex flex-wrap gap-1 pt-1">
-            <button type="button" aria-pressed={failingOnly} className={`h-8 px-2 text-[13px] ${failingOnly ? 'bg-[#161616] text-white' : 'text-[#0f62fe] hover:bg-[#e8e8e8]'}`} onClick={() => setFailingOnly(x => !x)}>Failing only</button>
-            {byField && <button type="button" className="h-8 px-2 text-[13px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setByField(null)}>Missing {label(byField.replace(/^\$\.?/, ''))} · show all</button>}
-            <button type="button" className="h-8 px-2 text-[13px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => { setAsTable(false); setAll(a => !a); setOpenSet(new Set()); }}>{all ? 'Collapse all' : 'Expand all'}</button>
-            <button type="button" className="h-8 px-2 text-[13px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setAsTable(t => !t)}>{asTable ? 'Show as list' : 'Show as table'}</button>
-          </div>
-        </div>
-      )}
-      {asTable && fields.length > 0 && (
-        <div className="max-h-[70vh] max-w-full overflow-auto">
-          <table className="text-[13px] border-collapse">
-            <thead className="sticky top-0 bg-[#e0e0e0]"><tr><th className="h-9 px-3 text-left font-semibold whitespace-nowrap">Case</th>{fields.map(f => <th key={f.path} className="h-9 px-3 text-left font-semibold whitespace-nowrap">{label(String(f.path).replace(/^\$\.?/, ''))}</th>)}</tr></thead>
-            <tbody>{list.map(c => { const r = c.lastResult || {}; return (
-              <tr key={c.id} className="border-b border-[#e0e0e0]"><td className="h-9 px-3 whitespace-nowrap">{c.name}</td>
-                {fields.map(f => { const i = (c.expectations || []).findIndex((e: any) => e?.path === f.path); const k = i >= 0 ? (r.checks || [])[i] : null; const e = i >= 0 ? c.expectations[i] : null;
-                  return <td key={f.path} className={`h-9 px-3 whitespace-nowrap ${!k ? 'text-[#8d8d8d]' : k.ok ? 'text-[#198038]' : 'text-[#da1e28]'}`}>{!k ? '—' : k.ok ? show(e.value) : `${show(readPath(r.output, e.path))} · expected ${show(e.value)}`}</td>; })}
-              </tr>); })}</tbody>
+      {pickedLive.length > 0 && <div className="flex items-center h-10 bg-[#0f62fe] text-white text-[14px]"><span className="px-4 flex-1">{pickedLive.length} selected</span>
+        <button type="button" disabled={bulk.busy} className="h-10 px-4 hover:bg-[#0353e9]" onClick={() => { bulk.removeMany(pickedLive); setPicked(new Set()); }}>Remove</button>
+        <button type="button" className="h-10 px-4 hover:bg-[#0353e9]" onClick={() => setPicked(new Set())}>Cancel</button></div>}
+      <div className={`grid ${sel ? 'lg:grid-cols-[minmax(0,1fr)_380px]' : ''}`}>
+        <div className="min-w-0 max-h-[70vh] overflow-auto">
+          <table className="w-full text-[13px]">
+            <thead className="sticky top-0 z-[1] bg-[#e0e0e0]"><tr className="text-left">
+              {canWrite && <th className="w-10 px-4 bg-[#e0e0e0]"><Tick aria-label="Select all test cases" checked={allPicked} indeterminate={pickedLive.length > 0 && !allPicked} onSet={on => setPicked(on ? new Set(list.map(c => c.id)) : new Set())} /></th>}
+              <th className="h-10 px-3 font-semibold bg-[#e0e0e0]">Case</th>
+              {inputKeys.map(k => <th key={k} className="h-10 px-3 font-semibold bg-[#e0e0e0] whitespace-nowrap">{label(k)}</th>)}
+              <th className="h-10 px-3 font-semibold bg-[#e0e0e0]">Expected</th><th className="h-10 px-3 font-semibold bg-[#e0e0e0]">Actual</th><th className="h-10 px-3 font-semibold bg-[#e0e0e0]">Result</th>
+            </tr></thead>
+            <tbody>
+              {!list.length && <tr><td colSpan={inputKeys.length + 5} className="px-4 py-4 text-[14px] text-[#6f6f6f]">No cases yet</td></tr>}
+              {shownCases.map(c => {
+                if (c._removed) return <tr key={c.id} className="border-t border-[#e0e0e0] text-[#8d8d8d]"><td colSpan={inputKeys.length + 5} className="px-4 h-10"><span className="line-through mr-3">{c.name}</span><RemovedCell onUndo={() => bulk.undoOne(c)} /></td></tr>;
+                const bad = c.lastStatus === 'FAIL' || c.lastStatus === 'ERROR'; const fb = bad ? firstBad(c) : null; const ex = fb?.e || firstExp(c);
+                const actual = fb ? fb.out : ex ? readPath(c.lastResult?.output, ex.path) : undefined;
+                return (
+                  <tr key={c.id} onClick={() => setSel(s => s === c.id ? null : c.id)} className={`border-t border-[#e0e0e0] cursor-pointer hover:bg-[#e8e8e8] ${sel === c.id ? 'bg-[#e0e0e0]' : ''}`}>
+                    {canWrite && <td className="px-4 w-10" onClick={e => e.stopPropagation()}><Tick aria-label={`Select ${c.name}`} checked={picked.has(c.id)} onSet={on => setPicked(s => { const n = new Set(s); on ? n.add(c.id) : n.delete(c.id); return n; })} /></td>}
+                    <td className="h-10 px-3 text-[14px] text-[#161616]">{c.name}</td>
+                    {inputKeys.map(k => <td key={k} className="px-3 tabular-nums whitespace-nowrap">{show(readPath(c.input, k))}</td>)}
+                    <td className="px-3 whitespace-nowrap">{ex ? <>{ex.path && <span className="text-[#6f6f6f]">{label(String(ex.path).replace(/^\$\.?/, ''))} </span>}{show(ex.value)}</> : '—'}</td>
+                    <td className={`px-3 whitespace-nowrap ${fb ? 'bg-[#fff1f1] text-[#a2191f] font-semibold' : ''}`}>{c.lastStatus === 'PENDING' || !c.lastResult ? '—' : show(actual)}</td>
+                    <td className="px-3 whitespace-nowrap" data-status={bad ? 'fail' : undefined}>{c.lastStatus === 'PASS' ? <span className="st st-pass"><span aria-hidden className="st-mark" />Pass</span> : bad ? <span className="st st-fail"><span aria-hidden className="st-mark" />{c.lastStatus === 'ERROR' ? 'Error' : `Fail · ${fb?.e?.path ? label(String(fb.e.path).replace(/^\$\.?/, '')) : 'check'}`}</span> : <span className="text-[#6f6f6f]">Not run</span>}</td>
+                  </tr>);
+              })}
+              {custom && <tr onClick={() => setSel(s => s === '__custom' ? null : '__custom')} className={`border-t border-[#e0e0e0] cursor-pointer hover:bg-[#e8e8e8] ${sel === '__custom' ? 'bg-[#e0e0e0]' : ''}`}><td colSpan={inputKeys.length + 5} className="h-10 px-4 text-[14px] text-[#0f62fe]">+ Try your own input</td></tr>}
+            </tbody>
           </table>
         </div>
-      )}
-      {!asTable && <div className={bare ? '' : 'max-h-[70vh] overflow-auto'}>
-        {shownCases.map(c => {
-          if (c._removed) return <div key={c.id} className="flex items-center gap-3 px-4 h-10 border-b border-[#e0e0e0] text-[14px] text-[#8d8d8d]"><span className="flex-1 truncate line-through">{c.name}</span><RemovedCell onUndo={() => bulk.undoOne(c)} /></div>;
-          const r = c.lastResult || {}; const bad = c.lastStatus === 'FAIL' || c.lastStatus === 'ERROR';
-          const trace: any[] = r.output?._trace || [];
-          const here = focusId ? trace.find(t => t.id === focusId) : null;
-          return (
-            <div key={c.id} className="border-b border-[#e0e0e0] last:border-b-0">
-              <div className="flex items-center">
-              {canWrite && <Tick className="ml-4 h-4 w-4 shrink-0 accent-[#161616]" aria-label={`Select ${c.name}`} checked={picked.has(c.id)} onSet={on => setPicked(s => { const n = new Set(s); on ? n.add(c.id) : n.delete(c.id); return n; })} />}
-              <button type="button" className="flex-1 min-w-0 flex items-start gap-3 px-4 py-2 min-h-10 text-left hover:bg-[#f4f4f4]" onClick={() => toggle(c.id)} aria-expanded={isOpen(c.id)}>
-                <span className={`w-12 shrink-0 text-[13px] leading-5 ${c.lastStatus === 'PASS' ? 'text-[#198038]' : bad ? 'text-[#da1e28]' : 'text-[#6f6f6f]'}`}>{c.lastStatus === 'PASS' ? 'Pass' : c.lastStatus === 'ERROR' ? 'Error' : bad ? 'Fail' : 'Not run'}</span>
-                <span className="flex-1 min-w-0">
-                  <span className="block truncate text-[14px] text-[#161616]">{c.name}{here?.lines?.length ? <span className="ml-2 text-[12px] text-[#525252] tabular-nums">{here.lines.map((n: number, k: number) => `line ${n}${here.from?.[k] ? ` · ${here.from[k]}` : ''}`).join(', ')}</span> : null}</span>
-                  {bad && !isOpen(c.id) && (r.checks || []).map((k: any, i: number) => { const e = (c.expectations || [])[i]; if (k.ok) return null;
-                    return <span key={i} className="block text-[12px] text-[#da1e28] break-words">{e?.path ? `${label(String(e.path).replace(/^\$\.?/, ''))}: expected ${show(e.value)} · got ${show(readPath(r.output, e.path))}` : k.message}</span>; })}
-                </span>
-              </button>
-              </div>
-              {isOpen(c.id) && (
-                <div className="px-4 pb-3 text-[13px] space-y-2">
-                  <Link href={`/p/${projectId}/why?topic=${topicId}&case=${c.id}`} className="inline-block text-[13px]">Why this result</Link>
-                  {(r.checks || []).map((k: any, i: number) => {
-                    const e = (c.expectations || [])[i];
-                    return e?.path ? (
-                      <div key={i} className="grid grid-cols-[1fr_auto] gap-x-3">
-                        <span className="text-[#525252]">{label(String(e.path).replace(/^\$\.?/, ''))}</span>
-                        <span className={k.ok ? 'text-[#198038]' : 'text-[#da1e28]'}>{k.ok ? show(e.value) : `${show(readPath(r.output, e.path))} · expected ${show(e.value)}`}</span>
-                      </div>
-                    ) : <div key={i} className="text-[#da1e28]">{k.message}</div>;
-                  })}
-                  {trace.length > 0 && <div className="pt-1 text-[#525252] space-y-1">{trace.map(t => <div key={t.id} className={`break-words ${t.id === focusId ? 'text-[#161616]' : ''}`}>
-                    <span className="font-semibold">{t.name}</span>{t.version ? <span className="text-[12px] text-[#6f6f6f] tabular-nums"> v{t.version} {t.state === 'published' ? 'live' : t.state || ''}</span> : null}: {t.error ? <span className="text-[#da1e28]">{t.error}</span> : t.lines ? (t.lines.length ? t.lines.map((n: number, k: number) => `line ${n}${t.from?.[k] ? ` (${t.from[k]})` : ''}`).join(', ') : 'no line') : workedOut(t.output, label)}
-                    {t.added?.length ? <span> · added {t.added.join(' ')}</span> : null}
-                    {t.cleared?.length ? <span> · cleared {t.cleared.join(' ')}</span> : null}
-                    {t.decision ? <span> · decision set to {t.decision}</span> : null}
-                    {t.overrides?.length ? <span className="text-[#8e6a00]"> · {t.overrides.map((o: any) => `${label(o.word)} replaces the value from ${o.earlier}`).join(' · ')}</span> : null}
-                    {t.lineErrors && Object.entries(t.lineErrors).map(([w, e]: [string, any]) => <div key={w} className="text-[#da1e28]">line {e?.line} {/^line \d+$/.test(w) ? '' : label(w)}: {e?.dependsOn ? `depends on ${label(e.dependsOn)} (error)` : e?.error}{dev && e?.detail ? ` (${e.detail})` : ''}</div>)}
-                  </div>)}</div>}
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>}
+        {sel && <aside className="border-t lg:border-t-0 lg:border-l border-[#e0e0e0] p-4 text-[13px] space-y-3 max-h-[70vh] overflow-auto">
+          <div className="flex items-start gap-2"><h3 className="m-0 flex-1 text-[16px] text-[#161616]">{sel === '__custom' ? 'Your own input' : `Case: ${selCase?.name || ''}`}</h3><button type="button" aria-label="Close" onClick={() => setSel(null)} className="h-8 w-8 flex items-center justify-center hover:bg-[#e8e8e8]"><X className="h-4 w-4" /></button></div>
+          {sel === '__custom' ? custom : selCase && (() => { const r = selCase.lastResult || {}; const trace: any[] = r.output?._trace || []; return (<>
+            {(r.checks || []).map((k: any, i: number) => { const e = (selCase.expectations || [])[i]; return e?.path ? (
+              <div key={i} className="grid grid-cols-[1fr_auto] gap-x-3"><span className="text-[#525252]">{label(String(e.path).replace(/^\$\.?/, ''))}</span>
+                <span className={k.ok ? 'text-[#198038]' : 'text-[#da1e28]'}>{k.ok ? `${show(e.value)} · matches` : `${show(readPath(r.output, e.path))} · expected ${show(e.value)}`}</span></div>) : <div key={i} className="text-[#da1e28]">{k.message}</div>; })}
+            {trace.length > 0 && <div><div className="text-[12px] text-[#525252] mb-1">How it was decided</div><ol className="m-0 pl-5 space-y-1.5">{trace.map(t => (
+              <li key={t.id} className="break-words"><span className="font-semibold text-[#161616]">{t.name}</span>{' '}
+                {t.error ? <span className="text-[#da1e28]">could not run: {t.error}</span> : t.lines?.length ? <>used line {t.lines.join(', ')}</> : <>no line applied</>}
+                {t.added?.length ? <> · set {t.added.join(', ')}</> : null}{t.decision ? <> · decision {t.decision}</> : null}</li>))}</ol></div>}
+            <Link href={`/p/${projectId}/why?topic=${topicId}&case=${selCase.id}`} className="inline-block">Open full explanation</Link>
+          </>); })()}
+        </aside>}
+      </div>
       {importing && <CaseImport projectId={projectId} topicId={topicId} outputs={outputs} onClose={() => setImporting(false)} />}
     </section>
   );
