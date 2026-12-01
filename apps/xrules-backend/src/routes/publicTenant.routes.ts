@@ -1,6 +1,6 @@
 // Public API — tenant and version first, nouns only (Google API Design Guide / AIP):
 //   POST /{tenant}/v{n}/decisions              the tenant's gateway (the API published with no name; product in the body)
-//   POST /{tenant}/v{n}/decisions/{name}       an API the user published under that name and version
+//   POST /{tenant}/v{n}/decisions/{name}       an API the user published under that name and version, else a published rule with that name
 //   GET  /{tenant}/v{n}/decisions/{decisionId} one past decision (CUID from the execution record)
 //   POST /{tenant}/v{n}/scores/{name}          a scorecard
 //   GET  /{tenant}/v{n}/openapi.json           OpenAPI of the APIs the key may call
@@ -84,7 +84,15 @@ async function opPath(tenant: string, name: string, version: number) {
 async function decide(req: Request, res: Response, next: NextFunction, name: string) {
   try {
     const p = await opPath(req.params.tenant, name, Number(req.params.ver.slice(1)));
-    if (p == null) return notFound(res);
+    if (p == null) {
+      // no API under that name: a published rule with that name (slug or alias) answers, as /api/v1/rules/{id}/execute did
+      if (name === GATEWAY_NAME) return notFound(res);
+      const rule = await prisma.rule.findFirst({ where: { status: 'PUBLISHED', OR: [{ slug: name }, { alias: name }], project: { workspace: { slug: req.params.tenant } } } as any, select: { id: true } });
+      if (!rule) return notFound(res);
+      const k = await keyOf(req, res); if (!k) return;
+      req.url = `/v1/rules/${rule.id}/execute`;                  // handed on to publicExecute.routes (mounted at /api/v1)
+      return next();
+    }
     // a path parameter in the operation ({product}) is filled from the body
     const filled = p.replace(/\{(\w+)\}|:(\w+)/g, (_m, a, b) => encodeURIComponent(String(req.body?.[a || b] ?? req.body?.input?.[a || b] ?? '')));
     req.params = { tenant: req.params.tenant, base: name, ver: req.params.ver, 0: filled.replace(/^\//, '') } as any;

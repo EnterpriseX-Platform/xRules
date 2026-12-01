@@ -144,6 +144,13 @@ export async function tenantGuard(req: Request, res: Response, next: NextFunctio
     const tenant = await resolveTenant(user, wanted);
     // another tenant (from the URL) answers 404 like a tenant that does not exist (nothing leaks)
     if (!tenant) return wanted ? deny(res, 404, 'NOT_FOUND', 'Not found') : deny(res, 403, 'TENANT_FORBIDDEN', 'No tenant membership');
+    // a platform operator's entry ends at its time: the temporary membership goes and the request is refused
+    if ((user as any).isSystemAdmin !== false) {
+      const { activeEntry } = await import('../services/platform.service.js');
+      const w = await prisma.workspace.findUnique({ where: { id: tenant.id }, select: { settings: true } });
+      if (((w?.settings as any)?.platformEntries || []).some((e: any) => e.userId === user.userId && e.status === 'ACTIVE') && !(await activeEntry(tenant.id, user.userId)))
+        return deny(res, 404, 'NOT_FOUND', 'Not found');
+    }
     req.tenant = tenant;
     (user as any).tenant = tenant;                             // services resolve tenant-wide scopes from the user
 

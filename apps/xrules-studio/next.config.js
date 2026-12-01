@@ -45,7 +45,8 @@ const nextConfig = {
         { source: '/settings/api-keys', destination: `${HUB}/integrations/api-keys` },
         { source: '/settings/webhooks', destination: `${HUB}/integrations/webhooks` },
         { source: '/settings/audit', destination: `${ALL}/audit` },
-        { source: '/admin/:tab(orgs|users|settings)', destination: '/admin' },
+        { source: '/admin/:tab(orgs|users|settings|tenants|health|operators|audit)', destination: '/admin' },
+        { source: '/admin/tenants/:code', destination: '/admin' },
         { source: '/admin/orgs/:orgId', destination: '/admin' },
         { source: '/p/:project/vocabulary/:tab(values|reasons|write|cowork)', destination: '/projects/:project/vocabulary' },
         { source: '/p/:project/topics/:topic/:tab(qualify|amount|choose|steps|tests|simulate|approval)', destination: '/projects/:project/topics/:topic' },
@@ -71,7 +72,6 @@ const nextConfig = {
       r('/projects/_all/audit', '/settings/audit'),
       r('/projects/_all/:path*', '/:path*'),
       r('/settings/tenant', '/settings'),
-      r('/admin', '/admin/orgs'),
       r('/projects/:id((?!_)[^/]+)', '/p/:id'),
       r('/projects/:id((?!_)[^/]+)/:path*', '/p/:id/:path*'),
     ];

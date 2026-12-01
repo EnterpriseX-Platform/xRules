@@ -8,6 +8,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { PageContent } from '@/components/layout/AppShell';
 import { Btn, Input, Panel, Notice, Tag, Modal } from '@/components/pipeline/ui';
 import { api } from '@/lib/api';
+import { Overview, Tenants, TenantDetail, Health, Operators, Audit } from '@/components/admin/Platform';
 
 const TABS = ['Organizations', 'Users', 'Settings'] as const;
 type Tab = typeof TABS[number];
@@ -16,11 +17,18 @@ export default function AdminPageWrapper() { return <Suspense><AdminPage /></Sus
 
 function AdminPage() {
   const router = useRouter(); const path = usePathname() || '';
-  const seg = path.split('/')[2] || 'orgs';
+  const seg = path.split('/')[2] || '';
   const orgId = seg === 'orgs' ? path.split('/')[3] || '' : '';
+  const code = seg === 'tenants' ? path.split('/')[3] || '' : '';
   const tab: Tab = seg === 'users' ? 'Users' : seg === 'settings' ? 'Settings' : 'Organizations';
   const { data: me } = useQuery({ queryKey: ['me'], queryFn: () => api.get<any>('/auth/me') });
   if (me && !(me as any).isSystemAdmin) return <PageContent><Notice kind="error">System admins only.</Notice></PageContent>;
+  // platform pages: /admin, /admin/tenants[/{code}], /admin/health, /admin/operators, /admin/audit
+  if (!seg) return <Overview />;
+  if (seg === 'tenants') return code ? <TenantDetail code={code} /> : <Tenants />;
+  if (seg === 'health') return <Health />;
+  if (seg === 'operators') return <Operators meId={(me as any)?.id} />;
+  if (seg === 'audit') return <Audit />;
   return (
     <PageContent>
       {orgId ? <OrgDetail id={orgId} /> : <>

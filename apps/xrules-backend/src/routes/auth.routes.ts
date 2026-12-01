@@ -83,7 +83,7 @@ router.get('/sso', async (_req, res, next) => {
 });
 router.get('/sso/start', async (req, res, next) => {
   try {
-    const r = await (await SSO()).start(String(req.query.next || ''), String(req.query.login_hint || ''));
+    const r = await (await SSO()).start(String(req.query.next || ''), String(req.query.login_hint || ''), req.query.tenant ? String(req.query.tenant) : undefined);
     res.setHeader('Set-Cookie', r.cookie); res.setHeader('Cache-Control', 'no-store'); res.redirect(303, r.url);
   } catch { res.setHeader('Cache-Control', 'no-store'); res.redirect(303, `${(await SSO()).addresses().studio}/login?sso=unavailable`); }
 });

@@ -114,16 +114,23 @@ const b64u = (b: Buffer) => b.toString('base64url');
 const STATE_COOKIE = 'xr_sso';
 
 /** Start: the provider's authorize address, and the cookie that binds the answer to this browser. */
-export async function start(next?: string, loginHint?: string) {
+/** The built-in IdP has one issuer per sign-in place: /{tenant}/idp, /admin/idp (an outside IdP keeps its one issuer). */
+export function issuerFor(base: string, tenant?: string) {
+  if (!tenant || !/^[a-z0-9][a-z0-9-]*$/.test(tenant)) return base;
+  try { const u = new URL(base); if (u.pathname.replace(/\/$/, '') !== '/idp') return base; return `${u.origin}/${tenant}/idp`; } catch { return base; }
+}
+
+export async function start(next?: string, loginHint?: string, tenant?: string) {
   const c = await config();
   if (!c?.enabled || !c.clientSecret) throw new ValidationError('Single sign-on is not set up');
-  const d = await discover(c.issuer); const a = addresses();
+  const iss = issuerFor(c.issuer, tenant);
+  const d = await discover(iss); const a = addresses();
   const verifier = b64u(crypto.randomBytes(32)); const state = b64u(crypto.randomBytes(16)); const nonce = b64u(crypto.randomBytes(16));
   const safeNext = next && /^\/(?!\/)[^\s]*$/.test(next) ? next : '';
   const q = new URLSearchParams({ response_type: 'code', client_id: c.clientId, redirect_uri: a.redirectUri, scope: c.scopes, state, nonce,
     code_challenge: b64u(crypto.createHash('sha256').update(verifier).digest()), code_challenge_method: 'S256' });
   if (loginHint && /^[^\s@]+@[^\s@]+$/.test(loginHint)) q.set('login_hint', loginHint);
-  const cookie = jwt.sign({ s: state, n: nonce, v: verifier, x: safeNext }, env.jwtSecret, { expiresIn: '10m', audience: 'xrules-sso-state' });
+  const cookie = jwt.sign({ s: state, n: nonce, v: verifier, x: safeNext, i: iss, t: iss !== c.issuer ? tenant : undefined }, env.jwtSecret, { expiresIn: '10m', audience: 'xrules-sso-state' });
   return { url: `${d.authorization_endpoint}?${q}`, cookie: `${STATE_COOKIE}=${cookie}; Path=${a.cookiePath}; HttpOnly; SameSite=Lax; Max-Age=600${a.redirectUri.startsWith('https') ? '; Secure' : ''}`, clear: clearCookie() };
 }
 /** The IdP's end-session address (client_id + post_logout_redirect_uri = the Studio's /login), or /login without SSO. */
@@ -151,7 +158,9 @@ export async function callback(q: { code?: string; state?: string; error?: strin
   if (!q.code || !q.state || q.state !== st.s) return { error: 'expired' };
   const c = await config();
   if (!c?.enabled || !c.clientSecret) return { error: 'off' };
-  const d = await discover(c.issuer); const a = addresses();
+  // the issuer this sign-in started at (per tenant, or /admin/idp); only the built-in IdP's own places are accepted
+  const iss = st.i && issuerFor(c.issuer, st.t) === st.i ? st.i : c.issuer;
+  const d = await discover(iss); const a = addresses();
   let tok: any;
   try {
     const { data } = await axios.post(d.token_endpoint, new URLSearchParams({ grant_type: 'authorization_code', code: q.code, redirect_uri: a.redirectUri, code_verifier: st.v }).toString(),
@@ -161,7 +170,7 @@ export async function callback(q: { code?: string; state?: string; error?: strin
   let claims: any;
   try {
     const kid = (jwt.decode(tok.id_token, { complete: true }) as any)?.header?.kid;
-    claims = jwt.verify(tok.id_token, await keyFor(d.jwks_uri, kid), { algorithms: ['RS256'], issuer: c.issuer, audience: c.clientId });
+    claims = jwt.verify(tok.id_token, await keyFor(d.jwks_uri, kid), { algorithms: ['RS256'], issuer: iss, audience: c.clientId });
     if (claims.nonce !== st.n) throw new Error('nonce');
   } catch { return { error: 'failed' }; }
   // claims may come only from userinfo for some providers
@@ -173,9 +182,12 @@ export async function callback(q: { code?: string; state?: string; error?: strin
   const user = await prisma.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' } } });
   if (!user) return { error: 'no_account', email };
   if (user.disabled) return { error: 'disabled', email };
+  // signed in at a tenant's IdP: only that tenant's members; at /admin/idp: only platform operators
+  if (st.t === 'admin' && !user.isSystemAdmin) return { error: 'no_account', email };
+  if (st.t && st.t !== 'admin' && !(await prisma.workspaceMember.findFirst({ where: { userId: user.id, workspace: { slug: st.t } } }))) return { error: 'no_account', email };
   const groups = [...new Set([...lower(claims[c.groupsClaim]), ...(c.groupsClaim === 'groups' ? [...lower(claims.roles), ...lower(claims.org_role)] : [])])].slice(0, 200);
   const ws = await wsOf(user.id);
-  if (ws) await prisma.auditLog.create({ data: { workspaceId: ws, userId: user.id, action: 'auth.sso.login', resource: 'member', resourceId: user.id, details: { issuer: c.issuer, groups } as any } }).catch(() => {});
+  if (ws) await prisma.auditLog.create({ data: { workspaceId: ws, userId: user.id, action: 'auth.sso.login', resource: 'member', resourceId: user.id, details: { issuer: iss, groups } as any } }).catch(() => {});
   const ticket = jwt.sign({ u: user.id, g: groups }, env.jwtSecret, { expiresIn: '60s', audience: 'xrules-sso-ticket' });
   return { ticket, next: st.x as string };
 }

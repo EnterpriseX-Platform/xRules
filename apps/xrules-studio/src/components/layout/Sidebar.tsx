@@ -78,9 +78,13 @@ export function Sidebar() {
   let title = '';
   let foot: NavItem | null = null;
   if (level === 'system') {
-    title = 'System admin';
+    title = 'Platform';
     areas = [{ id: 'sys', label: '', items: [
-      { href: '/admin/orgs', label: 'Organizations', icon: Building2 },
+      { href: '/admin', label: 'Overview', icon: LayoutDashboard },
+      { href: '/admin/tenants', label: 'Tenants', icon: Building2 },
+      { href: '/admin/health', label: 'Health', icon: Activity },
+      { href: '/admin/operators', label: 'Operators', icon: Shield },
+      { href: '/admin/audit', label: 'Audit', icon: ScrollText },
       { href: '/admin/users', label: 'Users', icon: UserCog },
       { href: '/admin/settings', label: 'Settings', icon: Settings },
     ] }];

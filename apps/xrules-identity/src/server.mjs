@@ -41,7 +41,7 @@ const need = (/** @type {string} */ k) => {
 };
 
 const issuer = need("IDP_ISSUER").replace(/\/$/, "");
-const prefix = new URL(issuer).pathname.replace(/\/$/, "");
+const basePrefix = new URL(issuer).pathname.replace(/\/$/, "");
 const origin = new URL(issuer).origin;
 const oldPrefix = (process.env.IDP_OLD_PREFIX ?? "/xrules-idp").replace(/\/$/, "");
 const secure = issuer.startsWith("https://");
@@ -120,12 +120,20 @@ const CLIENTS = clients();
 const SCOPES = ["openid", "profile", "email", "roles"];
 const CLAIMS = { openid: ["sub"], profile: ["name"], email: ["email", "email_verified"], roles: ["groups", "roles", "org_role"] };
 
-const provider = new Provider(issuer, /** @type {any} */ ({
+// ---- one OpenID provider per sign-in place: /idp (any user), /{tenant}/idp (that tenant's members, issuer per tenant),
+// /admin/idp (platform operators). Same keys, store and client; created on first use.
+/** @param {string} scope "" | tenant code | "admin" */
+function makeProvider(scope) {
+  const prefix = scope ? `/${scope}/idp` : basePrefix;
+  const iss = `${origin}${prefix}`;
+  const provider = new Provider(iss, /** @type {any} */ ({
   adapter: store.adapter,
   clients: CLIENTS,
   jwks: { keys: [jwk] },
   cookies: {
     keys: cookieKeys,
+    // each sign-in place keeps its own session: a tenant sign-in never counts at another tenant or at /admin/idp
+    names: { session: `_session${scope ? "_" + scope : ""}`, interaction: `_interaction${scope ? "_" + scope : ""}`, resume: `_interaction_resume${scope ? "_" + scope : ""}` },
     long: { httpOnly: true, sameSite: "lax", secure },
     short: { httpOnly: true, sameSite: "lax", secure },
   },
@@ -178,11 +186,31 @@ const provider = new Provider(issuer, /** @type {any} */ ({
     ctx.body = problemPage({ prefix, title: out?.error === "server_error" ? "Something went wrong" : "This sign-in link is not valid", back: `${origin}/login` });
   },
 }));
-provider.proxy = true;
+  provider.proxy = true;
 for (const ev of ["server_error", "authorization.error", "grant.error"]) {
   /** @type {any} */ (provider).on(ev, (/** @type {any} */ ...a) => { const e = a.find(x => x instanceof Error); log({ level: "warn", msg: `oidc ${ev}`, error: e?.name, code: e?.error }); });
 }
-const oidc = provider.callback();
+  return { provider, oidc: provider.callback(), prefix, issuer: iss, scope };
+}
+/** @type {Map<string, any>} */
+const providers = new Map();
+/** @param {string} scope */
+async function providerFor(scope) {
+  if (providers.has(scope)) return providers.get(scope);
+  if (scope && scope !== "admin") {
+    const { rows } = await db.query(`select 1 from workspaces where slug = $1 and not suspended`, [scope]);
+    if (!rows.length) return null;
+  }
+  const p = makeProvider(scope); providers.set(scope, p); return p;
+}
+/** May this account sign in here? (tenant: a member; admin: a platform operator) @param {string} scope @param {string} id */
+async function allowedIn(scope, id) {
+  if (!scope) return true;
+  if (scope === "admin") { const { rows } = await db.query(`select 1 from users where id = $1 and "isSystemAdmin"`, [id]); return rows.length > 0; }
+  const { rows } = await db.query(`select 1 from workspace_members m join workspaces w on w.id = m."workspaceId" where m."userId" = $1 and w.slug = $2`, [id, scope]);
+  return rows.length > 0;
+}
+
 
 // ---- the sign-in page
 /** @param {http.IncomingMessage} req */
@@ -211,7 +239,8 @@ function limited(key) {
 }
 
 /** @param {http.IncomingMessage} req @param {http.ServerResponse} res @param {string} uid */
-async function signin(req, res, uid) {
+async function signin(req, res, uid, P) {
+  const { provider, prefix, scope } = P;
   let details;
   try { details = await provider.interactionDetails(req, res); } catch { send(res, 400, problemPage({ prefix, title: "This sign-in has expired", back: `${origin}/login` })); return; }
   if (details.uid !== uid) { send(res, 400, problemPage({ prefix, title: "This sign-in has expired", back: `${origin}/login` })); return; }
@@ -219,7 +248,10 @@ async function signin(req, res, uid) {
   const app = client?.client_name || "xRules";
   if (req.method === "GET") {
     const change = new URL(req.url || "/", "http://x").searchParams.get("change");
-    send(res, 200, identifyPage({ prefix, uid, app, email: String(change ?? details.params.login_hint ?? "").slice(0, 200) }));
+    const hint = String(details.params.login_hint ?? "").slice(0, 200);
+    // an e-mail already given (the root page's e-mail step) goes straight to the password; Change shows step 1 again
+    if (change == null && /^[^\s@]+@[^\s@]+$/.test(hint)) { send(res, 200, passwordPage({ prefix, uid, app, email: hint })); return; }
+    send(res, 200, identifyPage({ prefix, uid, app, email: String(change ?? hint).slice(0, 200) }));
     return;
   }
   if (!sameOrigin(req)) { log({ level: "info", msg: "sign-in refused", reason: "cross_site" }); send(res, 403, problemPage({ prefix, title: "This sign-in was refused", back: `${origin}/login` })); return; }
@@ -238,7 +270,7 @@ async function signin(req, res, uid) {
   const key = `${ip}|${email.toLowerCase()}`;
   if (limited(key)) { log({ level: "info", msg: "sign-in refused", reason: "rate_limited" }); send(res, 429, passwordPage({ prefix, uid, app, email, error: "Too many tries, wait a few minutes" })); return; }
   const r = password ? await checkPassword(email, password) : { id: null, reason: "no_password" };
-  const id = r.id && (await person(r.id)) ? r.id : null;
+  const id = r.id && (await person(r.id)) && (await allowedIn(scope, r.id)) ? r.id : null;
   if (!id) {
     attempts.get(key).push(Date.now());
     log({ level: "info", msg: "sign-in refused", reason: r.id ? "no_account" : r.reason });
@@ -259,26 +291,37 @@ const server = http.createServer(async (req, res) => {
       const ok = await store.ping();
       res.writeHead(ok ? 200 : 503, { "Content-Type": "application/json" }); res.end(JSON.stringify({ status: ok ? "ok" : "store down", store: backend.kind })); return;
     }
-    if (oldPrefix && oldPrefix !== prefix && (url.pathname === oldPrefix || url.pathname.startsWith(oldPrefix + "/"))) {
-      res.writeHead(308, { Location: `${origin}${prefix}${url.pathname.slice(oldPrefix.length)}${url.search}`, "Cache-Control": "no-store" }); res.end(); return;
+    if (oldPrefix && oldPrefix !== basePrefix && (url.pathname === oldPrefix || url.pathname.startsWith(oldPrefix + "/"))) {
+      res.writeHead(308, { Location: `${origin}${basePrefix}${url.pathname.slice(oldPrefix.length)}${url.search}`, "Cache-Control": "no-store" }); res.end(); return;
     }
-    if (url.pathname !== prefix && !url.pathname.startsWith(prefix + "/")) { res.writeHead(404); res.end(); return; }
+    // /idp, /{tenant}/idp, /admin/idp
+    const pm = /^(?:\/([a-z0-9][a-z0-9-]*))?\/idp(?=\/|$)/.exec(url.pathname);
+    if (!pm || (basePrefix !== "/idp" && !pm[1] && url.pathname !== basePrefix && !url.pathname.startsWith(basePrefix + "/"))) { res.writeHead(404); res.end(); return; }
+    const P = await providerFor(pm[1] || "");
+    if (!P) { res.writeHead(404); res.end(); return; }
+    const { prefix, oidc } = P;
     const rest = url.pathname.slice(prefix.length) || "/";
     if (rest === "/static/idp.css") { res.writeHead(200, { "Content-Type": "text/css", "Cache-Control": "public, max-age=3600" }); res.end(CSS); return; }
     const m = /^\/signin\/([A-Za-z0-9_-]{10,64})$/.exec(rest);
-    if (m && (req.method === "GET" || req.method === "POST")) { await signin(req, res, m[1]); return; }
-    if (rest === "/" ) { res.writeHead(303, { Location: `${origin}/login` }); res.end(); return; }
+    if (m && (req.method === "GET" || req.method === "POST")) { await signin(req, res, m[1], P); return; }
+    if (rest === "/") {
+      // /{tenant}/idp starts the Studio's sign-in against this place (next and login_hint passed on)
+      const q = new URLSearchParams();
+      for (const k of ["next", "login_hint"]) { const v = url.searchParams.get(k); if (v) q.set(k, v.slice(0, 300)); }
+      if (pm[1]) q.set("tenant", pm[1]);
+      res.writeHead(303, { Location: `${origin}/_studio/auth/sso/start?${q}`, "Cache-Control": "no-store" }); res.end(); return;
+    }
     // the protocol: oidc-provider, mounted under the issuer's path (as Express would: originalUrl kept, url stripped)
     /** @type {any} */ (req).originalUrl = req.url;
     req.url = rest + url.search;
     oidc(req, res);
   } catch (e) {
     log({ level: "error", msg: "request failed", error: e instanceof Error ? e.name : "error" });
-    if (!res.headersSent) send(res, 500, problemPage({ prefix, title: "Something went wrong", back: `${origin}/login` }));
+    if (!res.headersSent) send(res, 500, problemPage({ prefix: basePrefix, title: "Something went wrong", back: `${origin}/login` }));
   }
 });
 
 await migrate();
 setInterval(() => { store.sweep().catch(() => {}); }, 15 * 60_000).unref();
 const port = Number(process.env.PORT || 4700);
-server.listen(port, () => log({ level: "info", msg: "xRules IdP listening", port, issuer, clients: CLIENTS.map((/** @type {any} */ c) => c.client_id) }));
+server.listen(port, () => log({ level: "info", msg: "xRules IdP listening", port, issuer, perTenant: true, clients: CLIENTS.map((/** @type {any} */ c) => c.client_id) }));

@@ -52,7 +52,7 @@ export function Topbar() {
         <span className="text-[15px] font-semibold tracking-tight">xRules</span>
       </Link>
       <nav className="h-full flex items-center pl-2 min-w-0 shrink" aria-label="Location">
-        {pathname.startsWith('/admin') ? <span className="h-8 px-2 flex items-center text-[14px] text-white">System admin</span> : <TenantSwitcher />}
+        {pathname.startsWith('/admin') ? <span className="h-8 px-2 flex items-center text-[14px] text-white">Platform</span> : <TenantSwitcher />}
         {!tenantWide && current && <>
           <ChevronRight className="h-4 w-4 text-[#6f6f6f] shrink-0" />
           <div className="w-52 min-w-0 [&>div>button>span:first-child]:hidden [&>div>button]:h-8 [&>div>button]:border-0 [&>div>button]:bg-transparent [&>div>button]:text-white [&>div>button:hover]:bg-[#262626] [&>div>button]:rounded-none">

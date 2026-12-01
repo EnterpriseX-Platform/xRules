@@ -1,5 +1,7 @@
 'use client';
 
+import { OperatorBanner } from '@/components/admin/Platform';
+import { tenantOfPath } from '@/lib/tenant-path';
 import { FixSessionBar } from './FixSessionBar';
 import { ActAsBar } from './ActAs';
 import { AccountChangedBar } from './AccountChangedBar';
@@ -19,6 +21,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <ActAsBar />
       <Topbar />
       <FixSessionBar />
+      {typeof window !== 'undefined' && tenantOfPath(window.location.pathname) && <OperatorBanner />}
       <div className="flex-1 flex min-h-0">
         <Sidebar />
         <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden bg-bg relative">

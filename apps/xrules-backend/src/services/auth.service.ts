@@ -72,7 +72,8 @@ export async function issueTokens(userId: string, extra: { groups?: string[]; ss
   // Access token TTL — long enough for an interactive session without
   // pestering the user; refresh handles longer use.
   const accessToken = jwt.sign(tokenPayload, env.jwtSecret, { expiresIn: (env.jwtTtl || '1h') as any });
-  const refreshToken = jwt.sign({ userId: user.id, ...(groups && { groups }), ...(extra.sso && { sso: true }) }, env.jwtRefreshSecret, { expiresIn: (env.jwtRefreshTtl || '30d') as any });
+  // platform operators get a short session (8 hours) instead of the usual refresh window
+  const refreshToken = jwt.sign({ userId: user.id, ...(groups && { groups }), ...(extra.sso && { sso: true }) }, env.jwtRefreshSecret, { expiresIn: (user.isSystemAdmin ? '8h' : (env.jwtRefreshTtl || '30d')) as any });
 
   return {
     access_token: accessToken,

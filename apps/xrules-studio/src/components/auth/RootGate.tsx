@@ -21,7 +21,7 @@ export function RootGate() {
       const to: string | null = j?.data?.signIn || null;
       if (!to) { setError("We couldn't sign you in with that e-mail. Check it or ask your administrator."); return; }
       try { localStorage.setItem('xrules_last_email', v); } catch {}
-      window.location.href = to;
+      window.location.href = `${to}?login_hint=${encodeURIComponent(v)}`;
     } catch { setError('The sign-in service is not reachable'); } finally { setBusy(false); }
   }
   return (

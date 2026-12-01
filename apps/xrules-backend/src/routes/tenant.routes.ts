@@ -90,6 +90,10 @@ r.get('/access/can', h(async (req, res) => {
   res.json({ success: true, data: await (await ACC()).can(req.user!, q.area, q.action, { workspaceId: req.tenant!.id, projectId: q.projectId || undefined, product: q.product || undefined, resourceType: q.resourceType || undefined, resourceId: q.resourceId || undefined }) });
 }));
 
+// ---- a platform operator inside this tenant (Enter tenant): the banner reads this; End leaves
+r.get('/platform-entry', h(async (req, res) => { res.json({ success: true, data: await (await import('../services/platform.service.js')).activeEntry(req.tenant!.id, req.user!.userId) }); }));
+r.post('/platform-entry/end', h(async (req, res) => { res.json({ success: true, data: await (await import('../services/platform.service.js')).exit(req.tenant!.id, req.user!.userId, (req.user as any).email || '') }); }));
+
 // ---- System Administrator (break-glass) and fix sessions
 const BG = () => import('../services/breakglass.service.js');
 r.get('/breakglass', h(async (req, res) => { res.json({ success: true, data: await (await BG()).view(req.tenant!.id, req.user!) }); }));

@@ -19,4 +19,19 @@ router.post('/users/:id/move', h(req => admin.moveUser(req.params.id, req.body))
 router.post('/users/:id/reset-password', h(req => admin.resetPassword(req.params.id)));
 router.get('/settings', h(() => admin.getSettings()));
 router.put('/settings', h(req => admin.setSettings(req.body || {})));
+// ---- platform administration (/admin): tenants, health, operators, audit, Enter tenant
+const P = () => import('../services/platform.service.js');
+const who = (req: Request) => ({ userId: req.user!.userId, email: (req.user as any).email || '' });
+router.get('/overview', h(async () => (await P()).overview()));
+router.get('/tenants', h(async () => (await P()).tenants()));
+router.post('/tenants', h(async req => { const r = await admin.createOrg(req.body); await (await P()).audit(who(req).email, 'tenant.create', r.slug, { owner: r.ownerEmail }); return r; }, 201));
+router.get('/tenants/:code', h(async req => (await P()).tenant(req.params.code)));
+router.put('/tenants/:code', h(async req => (await P()).updateTenant(req.params.code, req.body || {}, who(req))));
+router.post('/tenants/:code/enter', h(async req => (await P()).enter(req.params.code, req.body || {}, who(req))));
+router.post('/tenants/:code/enter/:id/approve', h(async req => (await P()).approve(req.params.code, req.params.id, who(req))));
+router.get('/health', h(async () => (await P()).health()));
+router.get('/operators', h(async () => (await P()).operators()));
+router.post('/operators', h(async req => (await P()).setOperator(String(req.body?.email || ''), req.body?.on !== false, who(req))));
+router.get('/audit', h(async () => (await P()).auditList()));
+
 export default router;

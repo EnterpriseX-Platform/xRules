@@ -1,4 +1,5 @@
 'use client';
+import { UrlCopy } from '@/components/pipeline/ApiAddress';
 import { DraftLine } from '@/components/DraftLine';
 import { kindName } from '@/lib/kinds';
 import { LinksBar } from '@/components/links/Links';
@@ -315,8 +316,10 @@ function ApiTab({ rule }: { rule: any }) {
   const sample: Record<string, any> = {};
   ((rule.definition as any)?.inputs || []).forEach((c: any) => { if (c?.name) sample[c.name] = c.type === 'number' ? 0 : ''; });
   const ops: any[] = data?.operations || [];
+  const direct = `${origin}/${tenant}/v1/decisions/${rule.alias || rule.slug}`;
   return (
     <div className="space-y-4">
+      {String(rule.status).toUpperCase() === 'PUBLISHED' && <div className="card p-4"><UrlCopy url={direct} /></div>}
       {ops.length === 0 && (
         <div className="card p-4 flex items-center justify-between gap-4">
           <div className="text-[14px] text-[#161616]">No REST API calls {rule.name} yet</div>

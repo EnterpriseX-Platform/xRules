@@ -16,3 +16,21 @@ spec:
         paths:
           - { path: /idp, pathType: Prefix, backend: { service: { name: xrules-identity-svc, port: { number: 4700 } } } }
           - { path: /xrules-idp, pathType: Prefix, backend: { service: { name: xrules-identity-svc, port: { number: 4700 } } } }
+---
+# Per-tenant sign-in: /{tenant}/idp (issuer per tenant) and /admin/idp (platform operators), same IdP service.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: xrules-identity-tenants
+  namespace: xrules
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/use-regex: "true"
+spec:
+  ingressClassName: nginx
+  tls: [{ hosts: [xrules.oneweb.tech], secretName: xrules-tls }]
+  rules:
+    - host: xrules.oneweb.tech
+      http:
+        paths:
+          - { path: "/[a-z0-9][a-z0-9-]*/idp(/.*)?$", pathType: ImplementationSpecific, backend: { service: { name: xrules-identity-svc, port: { number: 4700 } } } }
