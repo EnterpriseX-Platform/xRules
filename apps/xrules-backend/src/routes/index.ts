@@ -27,6 +27,7 @@ import connectionsRoutes from './connections.routes.js';
 import releasesRoutes from './releases.routes.js';
 import environmentsRoutes from './environments.routes.js';
 import simulationsRoutes from './simulations.routes.js';
+import optimiseRoutes from './optimise.routes.js';
 import openapiRoutes from './openapi.routes.js';
 import usersRoutes from './users.routes.js';
 import foldersRoutes from './folders.routes.js';
@@ -102,6 +103,7 @@ router.post('/hooks/:slug', async (req, res) => {
 router.use('/releases', releasesRoutes);
 router.use('/environments', environmentsRoutes);
 router.use('/simulations', simulationsRoutes);
+router.use('/optimisations', optimiseRoutes);
 
 // Phase 4-5 features
 router.use('/jobs', jobsRoutes);

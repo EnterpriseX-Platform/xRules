@@ -785,6 +785,7 @@ enum SimulationKind {
   REPLAY
   CHAMPION_CHALLENGER
   SWEEP
+  OPTIMISE
 }
 
 enum SimulationStatus {

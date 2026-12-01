@@ -45,6 +45,7 @@ export const MODULES: ModuleDef[] = [
     { path: 'releases', label: 'Releases', icon: 'ScrollText' },
     { path: 'units', label: 'Release units', icon: 'GitBranch', perm: 'admin' },
     { path: 'live-parameters', label: 'Live settings', icon: 'Gauge' },
+    { path: 'optimise', label: 'Strategy optimiser', icon: 'Gauge' },
     { path: 'bundles', label: 'Export / Import', icon: 'GitBranch', audience: 'developer' },
     { path: 'environments', label: 'Environments', icon: 'Network', audience: 'developer', perm: 'admin' },
     { path: 'audit-trail', label: 'Audit trail', icon: 'History' },
