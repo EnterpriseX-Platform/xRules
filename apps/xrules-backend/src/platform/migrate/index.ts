@@ -100,7 +100,8 @@ export function sameValue(field: string, got: any, want: any) {
   return String(got).replace(/:\s+/g, ':').toLowerCase() === String(want).replace(/:\s+/g, ':').toLowerCase();
 }
 const getPath = (o: any, p: string) => (o && Object.prototype.hasOwnProperty.call(o, p) ? o[p] : String(p).split('.').reduce((x: any, k: string) => (x == null ? undefined : x[k]), o));
-const groupOf = (name: string) => String(name).replace(/\s*\d+$/, '').replace(/\s+/g, ' ').trim() || 'Cases';
+// "New12", "PortfolioMgmt 3: CLOP 80%" → "New", "PortfolioMgmt": the words before the first number
+const groupOf = (name: string) => (String(name).match(/^\D*?(?=\s*\d|$)/)?.[0] || '').replace(/[\s:_-]+$/, '').replace(/\s+/g, ' ').trim() || 'Cases';
 
 /** Run each case through a topic, compare with its expected values; also saves the cases as the topic's test cases. */
 export async function compare(topicId: string, body: { cases: { name?: string; scenario?: string; input: any; expected: Record<string, any> }[]; fields?: string[]; keep?: boolean }, user: AuthUser) {
