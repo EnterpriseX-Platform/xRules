@@ -447,7 +447,14 @@ async function simTick() {
     })();
   }
 }
-if (process.env.XRULES_SIM_WORKER !== 'off' && !process.env.JEST_WORKER_ID) { const t = setInterval(() => { simTick().catch(() => {}); }, 2000); t.unref?.(); }
+// a run whose chunks are all done but that is still running (two last chunks counted at the same moment) is finished here
+async function sweep() {
+  const runs: any[] = await prisma.$queryRawUnsafe(`SELECT r.id FROM bulk_runs r WHERE r."targetType" = 'simulation' AND r.status = 'RUNNING'
+    AND NOT EXISTS (SELECT 1 FROM queue_jobs q WHERE q.queue = 'sim.chunk' AND q.status IN ('READY', 'RUNNING') AND q.payload->>'runId' = r.id) LIMIT 20`);
+  for (const r of runs) await finishIfDone(r.id).catch((e: any) => console.error('[simulation] finishing', r.id, e?.message || e));
+}
+let sweepAt = 0;
+if (process.env.XRULES_SIM_WORKER !== 'off' && !process.env.JEST_WORKER_ID) { const t = setInterval(() => { simTick().catch(() => {}); if (Date.now() - sweepAt > 30_000) { sweepAt = Date.now(); sweep().catch(() => {}); } }, 2000); t.unref?.(); }
 
 // ------------------------------------------------------------------------------------------- read / control
 function view(r: any) {

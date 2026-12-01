@@ -143,7 +143,7 @@ pub fn mask_row(v: &V, extra: &HashSet<String>) -> V {
 }
 
 struct Decided {
-    o: Option<Obj>,
+    o: Option<V>,
     approved: bool,
     line: Option<f64>,
     risk: Option<f64>,
@@ -167,7 +167,7 @@ pub fn aggregate(a: &Plan, b: &Plan, spec: &Spec, rows: &mut dyn Iterator<Item =
             if o.is_none() {
                 side.errors += 1.0;
             }
-            let ov = o.as_ref().map(|x| V::O(Rc::new(x.clone())));
+            let ov = o.map(|x| V::O(Rc::new(x)));
             let outcome = match &ov {
                 None => "(error)".to_string(),
                 Some(v) => match v.prop("outcome") { V::U | V::N => "(none)".into(), V::S(s) if s.is_empty() => "(none)".into(), x => js::to_string(&x) },
@@ -208,19 +208,19 @@ pub fn aggregate(a: &Plan, b: &Plan, spec: &Spec, rows: &mut dyn Iterator<Item =
                     }
                 }
             }
-            sides.push(Decided { o, approved, line, risk });
+            sides.push(Decided { o: ov, approved, line, risk });
         }
         let (x, y) = (&sides[0], &sides[1]);
         g.n += 1.0;
         let dir = if x.approved && !y.approved { Some("ad") } else if !x.approved && y.approved { Some("da") } else { None };
         match dir { Some("ad") => g.ad += 1.0, Some(_) => g.da += 1.0, None => {} }
-        let oc = |d: &Decided| d.o.as_ref().map(|o| o.get("outcome").map(js::to_string).unwrap_or_else(|| "undefined".into())).unwrap_or_else(|| "undefined".into());
+        let oc = |d: &Decided| d.o.as_ref().map(|o| match o.prop("outcome") { V::U => "undefined".to_string(), x => js::to_string(&x) }).unwrap_or_else(|| "undefined".into());
         if oc(x) != oc(y) {
             g.changed += 1.0;
         }
         for (field, bands) in &spec.segments {
             let v = match field.strip_prefix("out.") {
-                Some(f) => x.o.as_ref().map(|o| get_path(&V::O(Rc::new(o.clone())), f)).unwrap_or(V::U),
+                Some(f) => x.o.as_ref().map(|o| get_path(o, f)).unwrap_or(V::U),
                 None => get_path(&input, field),
             };
             let c = g.seg.entry(field.clone()).or_default().entry(band_of(&v, bands)).or_default();
@@ -241,10 +241,10 @@ pub fn aggregate(a: &Plan, b: &Plan, spec: &Spec, rows: &mut dyn Iterator<Item =
             if *room < spec.samples {
                 *room += 1;
                 let pick = |s: &Decided| json!({
-                    "outcome": s.o.as_ref().and_then(|o| o.get("outcome")).map(js::to_json).unwrap_or(Value::Null),
-                    "reason": s.o.as_ref().and_then(|o| o.get("reason")).map(js::to_json).unwrap_or(Value::Null),
+                    "outcome": s.o.as_ref().map(|o| js::to_json(&o.prop("outcome"))).unwrap_or(Value::Null),
+                    "reason": s.o.as_ref().map(|o| js::to_json(&o.prop("reason"))).unwrap_or(Value::Null),
                     "line": s.line.map(js::num_json).unwrap_or(Value::Null),
-                    "reasons": s.o.as_ref().and_then(|o| o.get("reasons")).map(|r| match r { V::A(xs) => Value::Array(xs.iter().map(|x| Value::String(js::to_string(x))).collect()), _ => json!([]) }).unwrap_or(json!([])),
+                    "reasons": s.o.as_ref().map(|o| match o.prop("reasons") { V::A(xs) => Value::Array(xs.iter().map(|x| Value::String(js::to_string(x))).collect()), _ => json!([]) }).unwrap_or(json!([])),
                 });
                 samples.push(json!({ "idx": idx, "dir": d, "input": js::to_json(&mask_row(&input, &spec.mask)), "a": pick(x), "b": pick(y) }));
             }

@@ -358,7 +358,8 @@ impl Plan {
     }
 
     fn run_calc(&self, lines: &[CalcLine], input: &Obj, today: f64) -> V {
-        let mut sc = CalcScope { ctx: input.clone(), made: HashSet::new(), types: &self.types, today };
+        // the step's own results sit over the run's words (no copy of every word per step)
+        let mut sc = CalcScope { base: input, ctx: Obj::new(), made: HashSet::new(), types: &self.types, today };
         let mut out = Obj::new();
         let mut bad: HashSet<String> = HashSet::new();
         for l in lines {
@@ -404,27 +405,51 @@ fn clear_reasons(codes: &mut Vec<String>, specs: &[String], cat: &Catalogue) {
 }
 
 struct CalcScope<'a> {
+    base: &'a Obj,
     ctx: Obj,
     made: HashSet<String>,
     types: &'a HashMap<String, String>,
     today: f64,
 }
+impl<'a> CalcScope<'a> {
+    /// getter over the step's results, then the run's words
+    fn raw(&self, p: &str) -> V {
+        if let Some(v) = self.ctx.get(p) {
+            return v.clone();
+        }
+        if self.base.contains_key(p) {
+            return self.base.get(p).cloned().unwrap_or(V::U);
+        }
+        let first = p.split('.').next().unwrap_or("");
+        let root = if self.ctx.contains_key(first) { &self.ctx } else { self.base };
+        table::getter(root, p)
+    }
+    /// every word as one map (ASSIGN without a key reads them all)
+    fn merged(&self) -> Obj {
+        let mut m = self.base.clone();
+        for (k, v) in self.ctx.iter() {
+            m.insert(k.clone(), v.clone());
+        }
+        m
+    }
+}
 impl<'a> Scope for CalcScope<'a> {
     fn get(&self, p: &str) -> V {
-        let raw = table::getter(&self.ctx, p);
+        let raw = self.raw(p);
         if self.made.contains(p) { raw } else { table::as_word_value(raw, self.types.get(p).map(|s| s.as_str()).filter(|s| !s.is_empty())) }
     }
     fn blank(&self, p: &str) -> bool {
-        let x = table::getter(&self.ctx, p);
+        let x = self.raw(p);
         x.is_nullish() || x.is_empty_str()
     }
     fn assign_ctx(&self, name: &str) -> (V, String) {
-        let pinned = match self.ctx.get(format!("Split.{}", name).as_str()) {
+        let all = self.merged();
+        let pinned = match all.get(format!("Split.{}", name).as_str()) {
             Some(v) if !v.is_nullish() => v.clone(),
-            _ => self.ctx.get("Split").map(|s| s.prop(name)).unwrap_or(V::U),
+            _ => all.get("Split").map(|s| s.prop(name)).unwrap_or(V::U),
         };
         // JSON.stringify(Object.fromEntries(Object.entries(ctx).filter(([p]) => p.includes('.')).sort()))
-        let mut ks: Vec<(&Rc<str>, &V)> = self.ctx.iter().filter(|(k, _)| k.contains('.')).collect();
+        let mut ks: Vec<(&Rc<str>, &V)> = all.iter().filter(|(k, _)| k.contains('.')).collect();
         ks.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
         let o: serde_json::Map<String, Value> = ks.into_iter().filter(|(_, v)| !matches!(v, V::U)).map(|(k, v)| (k.to_string(), js::to_json(v))).collect();
         (pinned, serde_json::to_string(&Value::Object(o)).unwrap_or_default())
