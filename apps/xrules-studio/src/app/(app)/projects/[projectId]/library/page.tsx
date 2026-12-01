@@ -77,12 +77,20 @@ function Ripple({ projectId, id, canWrite, onClose }: { projectId: string; id: s
   const qc = useQueryClient();
   const { data: r, isFetching } = useQuery({ queryKey: ['library-ripple', id], queryFn: () => api.get<any>(`/platform/library/${id}/ripple`) });
   const ask = useMutation({ meta: { failLabel: "Couldn't request approval" }, mutationFn: () => api.post('/platform/reviews', { targetType: 'rule', targetId: id, evidence: { ripple: r } }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['library-ripple', id] }); qc.invalidateQueries({ queryKey: ['library', projectId] }); } });
+  const [naming, setNaming] = useState<string | null>(null);
+  const rename = useMutation({ meta: { failLabel: "Couldn't rename" }, mutationFn: (name: string) => api.post(`/platform/library/${id}/rename`, { name }), onSuccess: () => { setNaming(null); qc.invalidateQueries({ queryKey: ['library-ripple', id] }); qc.invalidateQueries({ queryKey: ['library', projectId] }); } });
   if (!r) return <section className="bg-white border border-[#e0e0e0] px-6 py-5 text-[14px] text-[#6f6f6f]">Running each product's test cases</section>;
   const affected = r.products.filter((p: any) => p.affected); const stays = r.products.filter((p: any) => !p.affected);
   return (
     <section className="bg-white border border-[#e0e0e0] min-w-0">
       <div className="px-6 pt-5 pb-4 flex items-start gap-3 border-b border-[#e0e0e0]">
-        <div className="flex-1 min-w-0"><div className="text-[13px] text-[#525252]">Library item</div><h2 className="m-0 text-[22px] leading-8 text-[#161616]">{r.name}</h2>
+        <div className="flex-1 min-w-0"><div className="text-[13px] text-[#525252]">Library item</div>{naming === null
+            ? <h2 className="m-0 text-[22px] leading-8 text-[#161616]">{r.name}{canWrite && <button type="button" onClick={() => setNaming(r.name)} className="ml-3 h-8 px-2 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] align-middle">Rename</button>}</h2>
+            : <form className="flex items-center gap-2" onSubmit={e => { e.preventDefault(); if (naming.trim()) rename.mutate(naming.trim()); }}>
+                <input autoFocus aria-label="Library item name" value={naming} onChange={e => setNaming(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setNaming(null); }} className="h-10 px-3 text-[18px] border-b border-[#8d8d8d] bg-[#f4f4f4] min-w-0 flex-1 outline-none focus:border-[#0f62fe]" />
+                <button type="submit" disabled={rename.isPending || !naming.trim()} className="h-8 px-3 text-[14px] bg-[#0f62fe] text-white disabled:opacity-50">Save</button>
+                <button type="button" onClick={() => setNaming(null)} className="h-8 px-2 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]">Cancel</button>
+              </form>}
           <div className="text-[13px] text-[#525252] mt-1">{r.latest ? `v${r.latest} approved` : 'not approved yet'}{r.changed ? ` · v${r.draftVersion} changed: ${r.lines.live} to ${r.lines.draft} lines` : ' · no change waiting'}{r.reviewState === 'PENDING' ? ' · waiting for approval' : ''}</div></div>
         <Link href={`/p/${projectId}/rules/${id}`} className="h-8 px-2 flex items-center text-[14px]">Edit</Link>
         <button type="button" onClick={onClose} className="h-8 px-2 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]">Close</button>

@@ -156,6 +156,18 @@ export async function moveToLibrary(data: { ruleIds: string[] }, user: AuthUser)
   return { itemId: item.id, name: item.name, users: ordered.length };
 }
 
+/** Rename a library item; every step that uses it under the old name takes the new name too (no approval: lines do not change). */
+export async function rename(itemId: string, data: { name?: string }, user: AuthUser) {
+  const name = String(data?.name ?? '').trim();
+  if (!name) throw new ValidationError('A library item needs a name');
+  if (name.length > 120) throw new ValidationError('A name is at most 120 characters');
+  const item = await prisma.rule.findFirst({ where: { id: itemId, library: true } }); if (!item) throw new NotFoundError('Library item');
+  await assertProjectAccess(item.projectId, user, 'write');
+  const users = (await usersOf(item.id)).filter((r: any) => r.name === item.name);
+  await prisma.$transaction([prisma.rule.update({ where: { id: item.id }, data: { name } }), ...users.map((r: any) => prisma.rule.update({ where: { id: r.id }, data: { name } }))]);
+  return { id: item.id, name, renamed: users.length };
+}
+
 /** A step takes a library item: Use, Extend or Own. */
 export async function reference(data: { topicId: string; stageId?: string; itemId: string; mode?: Mode; pin?: 'latest' | number }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');

@@ -70,6 +70,7 @@ r.get('/library', authMiddleware, h(async req => (await LIB()).list(String(req.q
 r.get('/library/duplicates', authMiddleware, h(async req => (await LIB()).duplicates(String(req.query.project_id), req.user)));
 r.post('/library/move', authMiddleware, h(async req => (await LIB()).moveToLibrary(req.body, req.user), 201));
 r.post('/library/reference', authMiddleware, h(async req => (await LIB()).reference(req.body, req.user), 201));
+r.post('/library/:id/rename', authMiddleware, h(async req => (await LIB()).rename(req.params.id, req.body || {}, req.user)));
 r.get('/library/:id/ripple', authMiddleware, h(async req => (await LIB()).ripple(req.params.id, req.user)));
 r.get('/library/ref/:ruleId', authMiddleware, h(async req => (await LIB()).info(req.params.ruleId, req.user)));
 r.post('/library/ref/:ruleId', authMiddleware, h(async req => (await LIB()).setRef(req.params.ruleId, req.body || {}, req.user)));
