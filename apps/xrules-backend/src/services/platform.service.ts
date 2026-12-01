@@ -116,6 +116,25 @@ export async function setOperator(email: string, on: boolean, actor: { userId: s
   return operators();
 }
 
+/** A platform operator with a one-time setup link (24 hours): no password is set or shown; the operator chooses one at
+ *  the link (/admin/idp/setup/<token>), then signs in at /admin/idp and enrols an authenticator app. An existing user is
+ *  made an operator and given a fresh link (their old password stops working). */
+export async function inviteOperator(body: any, actor: { userId: string; email: string }) {
+  const email = String(body?.email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+$/.test(email)) throw new ValidationError('Give an e-mail address');
+  const { createHash, randomBytes } = await import('crypto');
+  let u = await prisma.user.findUnique({ where: { email } });
+  if (u && (await prisma.workspaceMember.count({ where: { userId: u.id } }))) throw new ValidationError('This e-mail belongs to a tenant member; platform operators are separate accounts');
+  if (!u) u = await prisma.user.create({ data: { email, name: String(body?.name || '').trim() || email.split('@')[0], password: null as any, isSystemAdmin: true } });
+  else u = await prisma.user.update({ where: { id: u.id }, data: { isSystemAdmin: true, password: null as any } });
+  const token = randomBytes(32).toString('base64url');
+  const expiresAt = new Date(Date.now() + 24 * 3_600_000).toISOString();
+  await prisma.systemSetting.create({ data: { key: `operator-setup:${createHash('sha256').update(token).digest('hex')}`, value: { userId: u.id, expiresAt } as any } });
+  await audit(actor.email, 'operator.invite', email);
+  const { publicOrigin } = await import('../utils/public-url.js');
+  return { email, setupUrl: `${publicOrigin()}/admin/idp/setup/${token}`, expiresAt, signIn: `${publicOrigin()}/admin/idp` };
+}
+
 // ---- Enter tenant
 async function entriesOf(workspaceId: string) {
   const w = await prisma.workspace.findUnique({ where: { id: workspaceId }, select: { settings: true } });

@@ -56,3 +56,51 @@ export function passwordPage(o) {
 export function problemPage(o) {
   return page({ prefix: o.prefix, title: o.title, body: `<h1>${esc(o.title)}</h1>${o.form ? `${o.form}<button type="submit" form="op.logoutForm" class="primary" name="logout" value="yes">Sign out</button>` : ""}${o.back ? `<p class="foot"><a href="${esc(o.back)}">Back to xRules</a></p>` : ""}` });
 }
+
+/** Operators, step 3: the code from the authenticator app. @param {{ prefix: string, uid: string, pending: string, email: string, error?: string }} o */
+export function codePage(o) {
+  const action = `${o.prefix}/signin/${o.uid}`;
+  return page({ prefix: o.prefix, title: "Sign in", body: `
+<h1>Sign in</h1>
+<p class="who">${esc(o.email)}</p>
+<form method="post" action="${esc(action)}" class="stack">
+  <input type="hidden" name="step" value="code"><input type="hidden" name="pending" value="${esc(o.pending)}">
+  <div><label for="code">Code from your authenticator app</label>
+  <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" required autofocus maxlength="6"${o.error ? ' aria-invalid="true" aria-describedby="err"' : ""}>
+  ${o.error ? `<p id="err" class="error" role="alert">${esc(o.error)}</p>` : ""}</div>
+  <button type="submit" class="primary">Sign in</button>
+</form>` });
+}
+
+/** Operators, first sign-in: add xRules to an authenticator app, then confirm one code.
+ * @param {{ prefix: string, uid: string, pending: string, email: string, secret: string, uri: string, error?: string }} o */
+export function enrolPage(o) {
+  const action = `${o.prefix}/signin/${o.uid}`;
+  return page({ prefix: o.prefix, title: "Set up sign-in codes", body: `
+<h1>Set up sign-in codes</h1>
+<p class="who">${esc(o.email)}</p>
+<div class="stack"><div><label>Key for your authenticator app</label><p class="mono select">${esc(o.secret.replace(/(.{4})/g, "$1 ").trim())}</p></div>
+<div><label>Or this address</label><p class="mono select small">${esc(o.uri)}</p></div></div>
+<form method="post" action="${esc(action)}" class="stack">
+  <input type="hidden" name="step" value="enrol"><input type="hidden" name="pending" value="${esc(o.pending)}">
+  <div><label for="code">Code from the app</label>
+  <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" required autofocus maxlength="6"${o.error ? ' aria-invalid="true" aria-describedby="err"' : ""}>
+  ${o.error ? `<p id="err" class="error" role="alert">${esc(o.error)}</p>` : ""}</div>
+  <button type="submit" class="primary">Confirm</button>
+</form>` });
+}
+
+/** One-time setup link: choose a password. @param {{ prefix: string, token: string, email: string, error?: string }} o */
+export function setupPage(o) {
+  const action = `${o.prefix}/setup/${o.token}`;
+  return page({ prefix: o.prefix, title: "Choose a password", body: `
+<h1>Choose a password</h1>
+<p class="who">${esc(o.email)}</p>
+<form method="post" action="${esc(action)}" class="stack">
+  <input type="hidden" name="email" value="${esc(o.email)}" autocomplete="username">
+  <div><label for="password">New password</label><input id="password" name="password" type="password" required minlength="12" autocomplete="new-password" autofocus></div>
+  <div><label for="again">New password again</label><input id="again" name="again" type="password" required minlength="12" autocomplete="new-password"${o.error ? ' aria-invalid="true" aria-describedby="err"' : ""}>
+  ${o.error ? `<p id="err" class="error" role="alert">${esc(o.error)}</p>` : ""}</div>
+  <button type="submit" class="primary">Save password</button>
+</form>` });
+}

@@ -32,6 +32,7 @@ router.post('/tenants/:code/enter/:id/approve', h(async req => (await P()).appro
 router.get('/health', h(async () => (await P()).health()));
 router.get('/operators', h(async () => (await P()).operators()));
 router.post('/operators', h(async req => (await P()).setOperator(String(req.body?.email || ''), req.body?.on !== false, who(req))));
+router.post('/operators/invite', h(async req => (await P()).inviteOperator(req.body || {}, who(req)), 201));
 router.get('/audit', h(async () => (await P()).auditList()));
 
 export default router;

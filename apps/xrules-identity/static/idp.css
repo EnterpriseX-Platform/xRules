@@ -20,3 +20,6 @@ a { color: #0f62fe; text-decoration: none; }
 a:hover { text-decoration: underline; }
 .error { color: #da1e28; font-size: 12px; margin: 6px 0 0; }
 .foot { margin: 0; }
+.mono { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 14px; margin: 4px 0 0; background: #f4f4f4; padding: 8px 12px; overflow-wrap: anywhere; }
+.mono.small { font-size: 12px; }
+.select { user-select: all; }

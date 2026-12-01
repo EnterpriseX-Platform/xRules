@@ -28,9 +28,10 @@ import Provider from "oidc-provider";
 import pg from "pg";
 import bcrypt from "bcryptjs";
 import { createStore } from "./store.mjs";
+import * as totp from "./totp.mjs";
 import { pgBackend } from "./adapter-pg.mjs";
 import { memoryBackend } from "./adapter-memory.mjs";
-import { identifyPage, passwordPage, problemPage } from "./pages.mjs";
+import { identifyPage, passwordPage, problemPage, codePage, enrolPage, setupPage } from "./pages.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const log = (/** @type {Record<string, unknown>} */ o) => process.stdout.write(JSON.stringify({ t: new Date().toISOString(), ...o }) + "\n");
@@ -257,6 +258,7 @@ async function signin(req, res, uid, P) {
   if (!sameOrigin(req)) { log({ level: "info", msg: "sign-in refused", reason: "cross_site" }); send(res, 403, problemPage({ prefix, title: "This sign-in was refused", back: `${origin}/login` })); return; }
   const f = await form(req);
   if (f.get("cancel")) { await provider.interactionFinished(req, res, { error: "access_denied", error_description: "cancelled" }, { mergeWithLastSubmission: false }); return; }
+  if (scope === "admin" && (f.get("step") === "code" || f.get("step") === "enrol")) { await secondStep(req, res, P, uid, details, f); return; }
   const email = String(f.get("email") || "").trim().slice(0, 200);
   // step 1: any well-formed e-mail goes on to the password, so the page never tells which accounts exist
   if (f.get("step") === "identify") {
@@ -278,8 +280,71 @@ async function signin(req, res, uid, P) {
     return;
   }
   attempts.delete(key);
+  // platform operators: a code from an authenticator app as well (enrolled at the first sign-in)
+  if (scope === "admin") {
+    const secret = await totpSecret(id);
+    const pending = totp.seal(sealKey, { uid, id, email, exp: Date.now() + 5 * 60_000, ...(secret ? {} : { enrol: totp.newSecret() }) });
+    if (secret) { send(res, 200, codePage({ prefix, uid, pending, email })); return; }
+    const p = totp.unseal(sealKey, pending);
+    send(res, 200, enrolPage({ prefix, uid, pending, email, secret: p.enrol, uri: totp.otpauth(p.enrol, email) })); return;
+  }
   log({ level: "info", msg: "signed in", client: details.params.client_id });
   await provider.interactionFinished(req, res, { login: { accountId: id, amr: ["pwd"] } }, { mergeWithLastSubmission: false });
+}
+
+/** Step 3 for operators: check the code (or confirm enrolment), then finish. */
+async function secondStep(req, res, P, uid, details, f) {
+  const { provider, prefix } = P;
+  const p = totp.unseal(sealKey, String(f.get("pending") || ""));
+  if (!p || p.uid !== uid || p.exp < Date.now()) { send(res, 400, problemPage({ prefix, title: "This sign-in has expired", back: `${origin}/admin/idp` })); return; }
+  const key = `totp|${p.id}`;
+  if (limited(key)) { send(res, 429, problemPage({ prefix, title: "Too many tries, wait a few minutes", back: `${origin}/admin/idp` })); return; }
+  const given = String(f.get("code") || "");
+  if (f.get("step") === "enrol") {
+    if (!p.enrol || !totp.verify(p.enrol, given)) { attempts.get(key).push(Date.now()); send(res, 401, enrolPage({ prefix, uid, pending: String(f.get("pending")), email: p.email, secret: p.enrol, uri: totp.otpauth(p.enrol, p.email), error: "That code is not right" })); return; }
+    await saveTotpSecret(p.id, p.enrol);
+    log({ level: "info", msg: "operator enrolled sign-in codes" });
+  } else {
+    const secret = await totpSecret(p.id);
+    if (!secret || !totp.verify(secret, given)) { attempts.get(key).push(Date.now()); send(res, 401, codePage({ prefix, uid, pending: String(f.get("pending")), email: p.email, error: "That code is not right" })); return; }
+  }
+  attempts.delete(key);
+  log({ level: "info", msg: "signed in", client: details.params.client_id, amr: "pwd+otp" });
+  await provider.interactionFinished(req, res, { login: { accountId: p.id, amr: ["pwd", "otp"] } }, { mergeWithLastSubmission: false });
+}
+
+// operator code secrets: sealed with the store key, kept in system_settings (key operator-totp:<user id>)
+const sealKey = crypto.createHash("sha256").update(storeKeys[0]).update("operator-totp").digest();
+/** @param {string} id */
+async function totpSecret(id) {
+  const { rows } = await db.query(`select value from system_settings where key = $1`, [`operator-totp:${id}`]);
+  const v = rows[0]?.value; return v?.sealed ? totp.unseal(sealKey, v.sealed)?.secret || null : null;
+}
+/** @param {string} id @param {string} secret */
+async function saveTotpSecret(id, secret) {
+  await db.query(`insert into system_settings (key, value, "updatedAt") values ($1, $2, now()) on conflict (key) do update set value = excluded.value, "updatedAt" = now()`,
+    [`operator-totp:${id}`, JSON.stringify({ sealed: totp.seal(sealKey, { secret }), at: new Date().toISOString() })]);
+}
+
+// one-time setup links (made by /admin › Operators): system_settings key operator-setup:<sha256 of token>
+/** @param {http.IncomingMessage} req @param {http.ServerResponse} res @param {any} P @param {string} token */
+async function setup(req, res, P, token) {
+  const { prefix } = P;
+  const k = `operator-setup:${crypto.createHash("sha256").update(token).digest("hex")}`;
+  const { rows } = await db.query(`select value from system_settings where key = $1`, [k]);
+  const v = rows[0]?.value;
+  const u = v && Date.parse(v.expiresAt) > Date.now() ? (await db.query(`select id, email from users where id = $1`, [v.userId])).rows[0] : null;
+  if (!u) { send(res, 400, problemPage({ prefix, title: "This setup link is not valid any more", back: `${origin}/admin/idp` })); return; }
+  if (req.method === "GET") { send(res, 200, setupPage({ prefix, token, email: u.email })); return; }
+  if (!sameOrigin(req)) { send(res, 403, problemPage({ prefix, title: "This request was refused", back: `${origin}/admin/idp` })); return; }
+  const f = await form(req);
+  const pw = String(f.get("password") || ""); const again = String(f.get("again") || "");
+  if (pw.length < 12) { send(res, 400, setupPage({ prefix, token, email: u.email, error: "At least 12 characters" })); return; }
+  if (pw !== again) { send(res, 400, setupPage({ prefix, token, email: u.email, error: "The two passwords are not the same" })); return; }
+  await db.query(`update users set password = $1 where id = $2`, [await bcrypt.hash(pw, 10), u.id]);
+  await db.query(`delete from system_settings where key = $1`, [k]);
+  log({ level: "info", msg: "operator set a password with a setup link" });
+  res.writeHead(303, { Location: `${origin}/admin/idp?login_hint=${encodeURIComponent(u.email)}`, "Cache-Control": "no-store" }); res.end();
 }
 
 const CSS = fs.readFileSync(path.join(here, "..", "static", "idp.css"));
@@ -304,6 +369,8 @@ const server = http.createServer(async (req, res) => {
     if (rest === "/static/idp.css") { res.writeHead(200, { "Content-Type": "text/css", "Cache-Control": "public, max-age=3600" }); res.end(CSS); return; }
     const m = /^\/signin\/([A-Za-z0-9_-]{10,64})$/.exec(rest);
     if (m && (req.method === "GET" || req.method === "POST")) { await signin(req, res, m[1], P); return; }
+    const su = /^\/setup\/([A-Za-z0-9_-]{32,64})$/.exec(rest);
+    if (su && pm[1] === "admin" && (req.method === "GET" || req.method === "POST")) { await setup(req, res, P, su[1]); return; }
     if (rest === "/") {
       // /{tenant}/idp starts the Studio's sign-in against this place (next and login_hint passed on)
       const q = new URLSearchParams();
