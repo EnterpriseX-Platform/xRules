@@ -1,0 +1,275 @@
+// Adaptive models and next-best-offer.
+//
+// Adaptive model = a Model row with config.kind "adaptive": { offer, predictors, positives, prior }.
+//   Its learning state (counts per predictor bin, learning curve) lives in Model.metadata and moves on every outcome.
+//   Snapshots are ModelVersion rows (config.kind "adaptive-snapshot", artifact = the frozen state). Live decisions use
+//   the snapshot Model Validation approved (status PUBLISHED); until one is approved the model learns in shadow and
+//   live decisions use the starting propensity.
+// Offer set = a Model row with config.kind "nbo": offers (eligibility, value, cost, lever, model), top N, contact limits.
+//   decide(): 1 eligibility filters the offers, 2 each is scored propensity × value − cost + lever,
+//   3 arbitration keeps the top N within the contact limits. Every offer comes back with its reasons.
+// Outcomes: POST /adaptive/outcomes { decisionId, outcome: accepted|rejected|good|bad, offer?, at? } (or the public
+//   /api/v1/adaptive/outcomes with an API key) — stored on the decision and learnt by that offer's model.
+import { prisma } from '../config/database.js';
+import { NotFoundError, ValidationError, ForbiddenError } from '../utils/errors.js';
+import { assertProjectAccess } from '../services/_access.js';
+import type { AuthUser } from '../middleware/auth.js';
+import { hasTeam, TEAMS } from './teams.js';
+import * as L from './adaptive-learner.js';
+
+type AdaptiveCfg = { kind: 'adaptive'; offer?: string; predictors: L.Predictor[]; positives?: string[]; prior?: number };
+type Offer = { code: string; name?: string; eligibility?: string; value?: number | string; cost?: number | string; lever?: number | string; modelId?: string };
+type NboCfg = { kind: 'nbo'; offers: Offer[]; topN?: number; contact?: { maxOffers?: number; days?: number; cooldownDays?: number }; keyPath?: string };
+
+const cfgOf = (m: any) => (m?.config || {}) as any;
+const stateOf = (m: any): L.State => ({ ...L.emptyState(), ...((m?.metadata as any)?.state || {}) });
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'model';
+
+async function modelOf(id: string, kind: 'adaptive' | 'nbo') {
+  const m = await prisma.model.findUnique({ where: { id } });
+  if (!m || cfgOf(m).kind !== kind) throw new NotFoundError(kind === 'adaptive' ? 'Adaptive model' : 'Offer set');
+  return m;
+}
+
+// ---------------------------------------------------------------- adaptive models
+
+export async function list(projectId: string, user: AuthUser) {
+  await assertProjectAccess(projectId, user);
+  const ms = await prisma.model.findMany({ where: { projectId }, orderBy: { name: 'asc' } });
+  const out: any[] = [];
+  for (const m of ms.filter(m => cfgOf(m).kind === 'adaptive')) {
+    const live = await prisma.modelVersion.findFirst({ where: { modelId: m.id, status: 'PUBLISHED' }, orderBy: { version: 'desc' } });
+    out.push({ id: m.id, name: m.name, offer: cfgOf(m).offer || null, ...L.summary(stateOf(m)), live: live ? live.version : null });
+  }
+  return out;
+}
+
+export async function create(body: { projectId: string; name: string; offer?: string; predictors: L.Predictor[]; positives?: string[]; prior?: number }, user: AuthUser) {
+  if (!body?.projectId || !body?.name) throw new ValidationError('projectId and name are required');
+  if (!Array.isArray(body.predictors) || !body.predictors.length) throw new ValidationError('At least one predictor is needed');
+  await assertProjectAccess(body.projectId, user, 'write');
+  if (!(await hasTeam(user, body.projectId, TEAMS.RISK))) throw new ForbiddenError('Only Risk Modeling makes adaptive models');
+  const config: AdaptiveCfg = { kind: 'adaptive', offer: body.offer, predictors: body.predictors, positives: body.positives, prior: body.prior ?? 0.05 };
+  const m = await prisma.model.create({ data: { projectId: body.projectId, name: body.name, slug: `${slug(body.name)}-${Date.now().toString(36)}`, type: 'ML', config: config as any, metadata: { state: L.emptyState() } as any, createdById: user.userId, status: 'ACTIVE' } });
+  return get(m.id, user);
+}
+
+export async function get(id: string, user: AuthUser) {
+  const m = await modelOf(id, 'adaptive'); await assertProjectAccess(m.projectId, user);
+  const c = cfgOf(m) as AdaptiveCfg; const s = stateOf(m);
+  const snaps = await prisma.modelVersion.findMany({ where: { modelId: m.id }, orderBy: { version: 'desc' }, select: { id: true, version: true, status: true, report: true, createdById: true, createdAt: true, publishedAt: true, error: true } });
+  const users = await prisma.user.findMany({ where: { id: { in: snaps.flatMap(x => [x.createdById || '', (x.report as any)?.approvedById || '']).filter(Boolean) } }, select: { id: true, email: true } });
+  const email = (uid?: string | null) => users.find(u => u.id === uid)?.email || null;
+  const live = snaps.find(x => x.status === 'PUBLISHED');
+  return {
+    id: m.id, projectId: m.projectId, name: m.name, offer: c.offer || null, positives: c.positives || ['accepted', 'good'], prior: c.prior ?? 0.05,
+    mode: live ? 'live' : 'shadow', liveVersion: live?.version ?? null,
+    learning: L.summary(s), curve: s.curve, predictors: L.predictorReport(s, c.predictors),
+    snapshots: snaps.map(x => ({ version: x.version, status: x.status === 'PUBLISHED' ? 'Live' : x.status === 'READY' ? 'Waiting for Model Validation' : x.status === 'RETIRED' ? 'Replaced' : x.status === 'FAILED' ? 'Sent back' : x.status,
+      ...((x.report as any)?.summary || {}), madeBy: email(x.createdById), madeAt: x.createdAt, approvedBy: email((x.report as any)?.approvedById), approvedAt: x.publishedAt, note: (x.report as any)?.note || x.error || null })),
+    canApprove: await hasTeam(user, m.projectId, TEAMS.MV), canEdit: await hasTeam(user, m.projectId, TEAMS.RISK),
+  };
+}
+
+// one learner at a time per model (read–change–write of the state)
+const chains = new Map<string, Promise<any>>();
+function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const p = (chains.get(key) || Promise.resolve()).then(fn, fn);
+  chains.set(key, p.catch(() => {}));
+  return p;
+}
+
+/** Learn outcomes: rows [{ input, outcome }]. */
+export async function learnRows(modelId: string, rows: { input: any; outcome: string }[]) {
+  return serial(modelId, async () => {
+    const m = await modelOf(modelId, 'adaptive'); const c = cfgOf(m) as AdaptiveCfg;
+    let s = stateOf(m); let learnt = 0, skipped = 0;
+    for (const r of rows) {
+      const y = L.positiveOf(r.outcome, c.positives);
+      if (y == null) { skipped++; continue; }
+      s = L.learn(s, c.predictors, r.input || {}, y, c.prior ?? 0.05); learnt++;
+    }
+    await prisma.model.update({ where: { id: m.id }, data: { metadata: { ...((m.metadata as any) || {}), state: s } as any } });
+    return { learnt, skipped, ...L.summary(s) };
+  });
+}
+
+export async function learnFromApi(modelId: string, rows: any[], user: AuthUser) {
+  const m = await modelOf(modelId, 'adaptive'); await assertProjectAccess(m.projectId, user, 'write');
+  if (!Array.isArray(rows) || !rows.length) throw new ValidationError('rows: [{ input, outcome }] is required');
+  return learnRows(modelId, rows);
+}
+
+/** Freeze the learning state as a new snapshot, sent to Model Validation. */
+export async function snapshot(modelId: string, body: { note?: string }, user: AuthUser) {
+  const m = await modelOf(modelId, 'adaptive'); await assertProjectAccess(m.projectId, user, 'write');
+  if (!(await hasTeam(user, m.projectId, TEAMS.RISK))) throw new ForbiddenError('Only Risk Modeling takes snapshots');
+  const s = stateOf(m); const c = cfgOf(m) as AdaptiveCfg;
+  if (!(s.pos + s.neg)) throw new ValidationError('The model has not learnt from any outcome yet');
+  const last = await prisma.modelVersion.findFirst({ where: { modelId }, orderBy: { version: 'desc' } });
+  const version = (last?.version || 0) + 1;
+  await prisma.modelVersion.create({ data: { modelId, version, status: 'READY', createdById: user.userId, trainedAt: new Date(),
+    config: { kind: 'adaptive-snapshot', predictors: c.predictors, prior: c.prior ?? 0.05 } as any,
+    report: { summary: L.summary(s), predictors: L.predictorReport(s, c.predictors).map(p => ({ name: p.name, auc: p.auc, active: p.active })), note: body?.note || null } as any,
+    artifact: Buffer.from(JSON.stringify(s)) } });
+  return get(modelId, user);
+}
+
+/** Model Validation approves (never the person who took it) or sends back a snapshot. Approved = live. */
+export async function decideSnapshot(modelId: string, version: number, body: { decision: 'approve' | 'reject'; note?: string }, user: AuthUser) {
+  const m = await modelOf(modelId, 'adaptive'); await assertProjectAccess(m.projectId, user);
+  if (!(await hasTeam(user, m.projectId, TEAMS.MV))) throw new ForbiddenError('Only Model Validation approves snapshots');
+  const v = await prisma.modelVersion.findFirst({ where: { modelId, version: Number(version) } });
+  if (!v) throw new NotFoundError('Snapshot');
+  if (v.status !== 'READY') throw new ValidationError(`Snapshot ${v.version} is not waiting for approval`);
+  if (v.createdById === user.userId) throw new ForbiddenError('You took this snapshot; someone else approves it');
+  const report = { ...((v.report as any) || {}), approvedById: user.userId, note: body?.note || (v.report as any)?.note || null };
+  if (body?.decision === 'approve') {
+    await prisma.modelVersion.updateMany({ where: { modelId, status: 'PUBLISHED' }, data: { status: 'RETIRED' } });
+    await prisma.modelVersion.update({ where: { id: v.id }, data: { status: 'PUBLISHED', publishedAt: new Date(), report: report as any } });
+  } else {
+    await prisma.modelVersion.update({ where: { id: v.id }, data: { status: 'FAILED', error: body?.note || 'Sent back by Model Validation', report: report as any } });
+  }
+  return get(modelId, user);
+}
+
+// live snapshot states, cached by version id
+const snapCache = new Map<string, L.State>();
+async function liveState(modelId: string): Promise<{ version: number; state: L.State } | null> {
+  const v = await prisma.modelVersion.findFirst({ where: { modelId, status: 'PUBLISHED' }, orderBy: { version: 'desc' }, select: { id: true, version: true } });
+  if (!v) return null;
+  let s = snapCache.get(v.id);
+  if (!s) { const full = await prisma.modelVersion.findUnique({ where: { id: v.id }, select: { artifact: true } }); s = JSON.parse(Buffer.from(full!.artifact as any).toString('utf8')) as L.State; snapCache.set(v.id, s); }
+  return { version: v.version, state: s };
+}
+
+/** Propensity for one input: the live one (approved snapshot, or the starting propensity) and the learning one (shadow). */
+export async function propensity(modelId: string, input: any) {
+  const m = await modelOf(modelId, 'adaptive'); const c = cfgOf(m) as AdaptiveCfg; const prior = c.prior ?? 0.05;
+  const learning = L.score(stateOf(m), c.predictors, input, prior);
+  const live = await liveState(modelId);
+  const used = live ? L.score(live.state, c.predictors, input, prior) : { propensity: prior, evidence: 0, parts: [] };
+  return { model: m.name, liveVersion: live?.version ?? null, propensity: used.propensity, learning: learning.propensity, parts: used.parts, evidence: learning.evidence };
+}
+
+// ---------------------------------------------------------------- next-best-offer
+
+export async function listSets(projectId: string, user: AuthUser) {
+  await assertProjectAccess(projectId, user);
+  const ms = await prisma.model.findMany({ where: { projectId }, orderBy: { name: 'asc' } });
+  return ms.filter(m => cfgOf(m).kind === 'nbo').map(m => ({ id: m.id, name: m.name, offers: (cfgOf(m).offers || []).length, topN: cfgOf(m).topN ?? 1 }));
+}
+
+function checkSet(c: any): NboCfg {
+  if (!Array.isArray(c?.offers) || !c.offers.length) throw new ValidationError('offers: at least one offer is needed');
+  const seen = new Set<string>();
+  for (const o of c.offers) { if (!o?.code) throw new ValidationError('Every offer needs a code'); if (seen.has(o.code)) throw new ValidationError(`Offer ${o.code} is there twice`); seen.add(o.code); }
+  return { kind: 'nbo', offers: c.offers, topN: Math.max(1, Number(c.topN) || 1), contact: c.contact || {}, keyPath: c.keyPath || 'customerId' };
+}
+
+export async function createSet(body: { projectId: string; name: string } & Partial<NboCfg>, user: AuthUser) {
+  if (!body?.projectId || !body?.name) throw new ValidationError('projectId and name are required');
+  await assertProjectAccess(body.projectId, user, 'write');
+  const m = await prisma.model.create({ data: { projectId: body.projectId, name: body.name, slug: `${slug(body.name)}-${Date.now().toString(36)}`, type: 'ML', config: checkSet(body) as any, createdById: user.userId, status: 'ACTIVE' } });
+  return getSet(m.id, user);
+}
+
+export async function updateSet(id: string, body: Partial<NboCfg> & { name?: string }, user: AuthUser) {
+  const m = await modelOf(id, 'nbo'); await assertProjectAccess(m.projectId, user, 'write');
+  await prisma.model.update({ where: { id }, data: { name: body.name || m.name, config: checkSet({ ...cfgOf(m), ...body }) as any } });
+  return getSet(id, user);
+}
+
+export async function getSet(id: string, user: AuthUser) {
+  const m = await modelOf(id, 'nbo'); await assertProjectAccess(m.projectId, user);
+  const c = cfgOf(m) as NboCfg;
+  const models = await prisma.model.findMany({ where: { id: { in: c.offers.map(o => o.modelId || '').filter(Boolean) } }, select: { id: true, name: true } });
+  const recent = await prisma.adaptiveDecision.findMany({ where: { setId: id }, orderBy: { createdAt: 'desc' }, take: 20 });
+  return { id: m.id, name: m.name, topN: c.topN ?? 1, contact: c.contact || {}, keyPath: c.keyPath || 'customerId',
+    offers: c.offers.map(o => ({ ...o, model: models.find(x => x.id === o.modelId)?.name || null })),
+    recent: recent.map(d => ({ id: d.id, key: d.key, at: d.createdAt, presented: ((d.offers as any[]) || []).filter(o => o.presented).map(o => o.offer), outcome: d.outcome, offer: d.offer, outcomeAt: d.outcomeAt })) };
+}
+
+const fmt = (n: number) => (Math.round(n * 100) / 100).toLocaleString('en-US');
+const pc = (n: number) => `${(n * 100).toFixed(1)}%`;
+const getPath = (o: any, p: string) => p.split('.').reduce((a, k) => (a == null ? undefined : a[k]), o);
+
+/** Run the offer set for one customer. record=false runs it without counting it as a contact. */
+export async function decide(id: string, input: any, opts: { record?: boolean; user?: AuthUser; key?: string } = {}) {
+  const m = await modelOf(id, 'nbo'); if (opts.user) await assertProjectAccess(m.projectId, opts.user);
+  const c = cfgOf(m) as NboCfg; const topN = c.topN ?? 1;
+  const { runCalc, wordPaths } = await import('../services/execute.service.js');
+  const words = await wordPaths(m.projectId).catch(() => [] as string[]);
+  const calc = (expr: any, fallback: number): number => {
+    if (expr == null || expr === '') return fallback;
+    if (typeof expr === 'number') return expr;
+    const r = runCalc({ lines: [{ name: '__v', expr: String(expr) }] }, input, words).__v;
+    return Number.isFinite(Number(r)) ? Number(r) : fallback;
+  };
+  const key = opts.key ?? (getPath(input, c.keyPath || 'customerId') != null ? String(getPath(input, c.keyPath || 'customerId')) : null);
+
+  // contact history for the limits
+  const days = c.contact?.days ?? 30, maxOffers = c.contact?.maxOffers ?? null, cool = c.contact?.cooldownDays ?? null;
+  const since = new Date(Date.now() - Math.max(days, cool || 0) * 86400000);
+  const past = key ? await prisma.adaptiveDecision.findMany({ where: { setId: id, key, createdAt: { gte: since } }, select: { offers: true, createdAt: true } }) : [];
+  const shown = (code: string, d: number) => past.filter(p => p.createdAt.getTime() >= Date.now() - d * 86400000 && ((p.offers as any[]) || []).some(o => o.presented && o.offer === code)).length;
+  const contacts = past.filter(p => p.createdAt.getTime() >= Date.now() - days * 86400000 && ((p.offers as any[]) || []).some(o => o.presented)).length;
+
+  const rows: any[] = [];
+  for (const o of c.offers) {
+    const reasons: string[] = [];
+    // 1 eligibility
+    let eligible = true;
+    if (o.eligibility) {
+      const r = runCalc({ lines: [{ name: '__ok', expr: o.eligibility }] }, input, words).__ok;
+      eligible = r === true || r === 1 || r === 'true';
+      reasons.push(`${eligible ? 'Eligible' : 'Not eligible'}: ${o.eligibility}`);
+    } else reasons.push('Eligible: no conditions');
+    if (!eligible) { rows.push({ offer: o.code, name: o.name || o.code, eligible: false, priority: null, propensity: null, reasons }); continue; }
+    // 2 score
+    const p = o.modelId ? await propensity(o.modelId, input) : null;
+    const prop = p ? p.propensity : 1;
+    const value = calc(o.value, 0), cost = calc(o.cost, 0), lever = calc(o.lever, 0);
+    const priority = prop * value - cost + lever;
+    if (p) reasons.push(`Propensity ${pc(prop)} ${p.liveVersion ? `(${p.model} snapshot v${p.liveVersion})` : '(starting propensity: no approved snapshot yet)'} · learning ${pc(p.learning)}`);
+    reasons.push(`Priority ${fmt(prop)} × value ${fmt(value)} − cost ${fmt(cost)}${lever ? ` + lever ${fmt(lever)}` : ''} = ${fmt(priority)}`);
+    if (p?.parts.length) reasons.push(`Strongest predictors: ${[...p.parts].sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight)).slice(0, 3).map(x => `${x.predictor} ${x.bin} (${x.weight > 0 ? '+' : ''}${x.weight})`).join(', ')}`);
+    rows.push({ offer: o.code, name: o.name || o.code, eligible: true, propensity: prop, learning: p?.learning ?? null, liveVersion: p?.liveVersion ?? null, value, cost, lever, priority, modelId: o.modelId || null, reasons });
+  }
+
+  // 3 arbitration
+  const ranked = rows.filter(r => r.eligible).sort((a, b) => b.priority - a.priority);
+  let room = maxOffers == null ? topN : Math.max(0, Math.min(topN, maxOffers - contacts));
+  let rank = 0;
+  for (const r of ranked) {
+    r.rank = ++rank;
+    if (cool && shown(r.offer, cool) > 0) { r.presented = false; r.reasons.push(`Held: shown in the last ${cool} days`); continue; }
+    if (room <= 0) { r.presented = false; r.reasons.push(maxOffers != null && contacts >= maxOffers ? `Held: ${contacts} contacts in ${days} days (limit ${maxOffers})` : `Below the top ${topN}`); continue; }
+    r.presented = true; room--; r.reasons.push(`Offered: rank ${r.rank} of ${ranked.length}`);
+  }
+  const offers = [...ranked, ...rows.filter(r => !r.eligible)];
+  let decisionId: string | null = null;
+  if (opts.record !== false) {
+    const d = await prisma.adaptiveDecision.create({ data: { projectId: m.projectId, setId: id, key, input: input as any,
+      offers: offers.map(r => ({ offer: r.offer, modelId: r.modelId || null, propensity: r.propensity, learning: r.learning ?? null, priority: r.priority, rank: r.rank ?? null, presented: !!r.presented })) as any } });
+    decisionId = d.id;
+  }
+  return { decisionId, set: m.name, key, offers: offers.filter(r => r.presented), ranked: offers };
+}
+
+/** An outcome for a decision: stored, then learnt by the model of the offer it is about (the top offer when not named). */
+export async function outcome(body: { decisionId: string; outcome: string; offer?: string; at?: string }, check?: (projectId: string) => Promise<void>) {
+  if (!body?.decisionId || !body?.outcome) throw new ValidationError('decisionId and outcome are required');
+  const d = await prisma.adaptiveDecision.findUnique({ where: { id: body.decisionId } });
+  if (!d) throw new NotFoundError('Decision');
+  if (check) await check(d.projectId);
+  if (d.outcome) throw new ValidationError(`Decision ${d.id} already has outcome ${d.outcome}`);
+  const offers = (d.offers as any[]) || [];
+  const o = body.offer ? offers.find(x => x.offer === body.offer) : offers.find(x => x.presented);
+  if (!o) throw new ValidationError(body.offer ? `Offer ${body.offer} is not in this decision` : 'No offer was presented in this decision');
+  const at = body.at ? new Date(body.at) : new Date();
+  if (Number.isNaN(at.getTime())) throw new ValidationError('at must be a date-time');
+  await prisma.adaptiveDecision.update({ where: { id: d.id }, data: { outcome: String(body.outcome).toLowerCase(), offer: o.offer, outcomeAt: at } });
+  const learnt = o.modelId ? await learnRows(o.modelId, [{ input: d.input, outcome: body.outcome }]) : null;
+  return { decisionId: d.id, offer: o.offer, outcome: String(body.outcome).toLowerCase(), at, model: learnt };
+}

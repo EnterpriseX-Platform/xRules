@@ -22,8 +22,10 @@ export const MODULES: ModuleDef[] = [
     { path: 'data-sets', label: 'Data sets', icon: 'Layers', audience: 'developer' },
     { path: 'datasets', label: 'Datasets', icon: 'Database', audience: 'developer' },
   ] },
-  { id: 'models', label: 'Models', audience: 'developer', component: 'ml', api: ['/models', '/platform/ml'], items: [
+  { id: 'models', label: 'Models', audience: 'developer', component: 'ml', api: ['/models', '/platform/ml', '/adaptive'], items: [
     { path: 'models', label: 'Models', icon: 'Box' },
+    { path: 'adaptive', label: 'Adaptive models', icon: 'Activity' },
+    { path: 'offers', label: 'Next best offer', icon: 'Rows3' },
   ] },
   // cases live in each rule's and product's Test tab; this is every run of them and each team's go-live status
   { id: 'testing', label: 'Testing', audience: 'business', component: 'api', api: ['/test-suites', '/platform/tests', '/platform/bulk', '/simulations'], items: [
@@ -67,6 +69,8 @@ export const TEAM_MENU: { path: string; label: string; icon: string; org?: boole
   { path: 'topics', label: 'Products', icon: 'FolderKanban', need: [['products', ['edit', 'approve']], ['shared_rules', ['edit', 'approve']]] },
   { path: 'vocabulary', label: 'Data', icon: 'BookA', need: [['products', ['edit', 'approve']]] },
   { path: 'models', label: 'Models & scorecards', icon: 'Box', need: [['models', ['edit', 'approve']]] },
+  { path: 'adaptive', label: 'Adaptive models', icon: 'Activity', need: [['models', ['edit', 'approve']]] },
+  { path: 'offers', label: 'Next best offer', icon: 'Rows3', need: [['models', ['edit', 'approve']], ['products', ['edit', 'approve']]] },
   { path: 'test-results', label: 'Test results', icon: 'ListChecks', need: [['models', ['edit', 'approve']], ['products', ['edit', 'approve']], ['integration', ['edit']]] },
   { path: 'apis', label: 'REST APIs', icon: 'Zap', need: [['integration', ['edit', 'approve']]] },
   { path: 'flows?kind=DECISION', label: 'Decision flows', icon: 'Workflow', need: [['integration', ['edit', 'approve']]] },

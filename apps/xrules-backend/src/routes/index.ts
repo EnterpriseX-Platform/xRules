@@ -39,6 +39,7 @@ import assistantRoutes from './assistant.routes.js';
 import tenantRoutes from './tenant.routes.js';
 import { tenantGuard } from '../middleware/tenant.js';
 import { experimentsRoutes, decideRoutes } from './experiments.routes.js';
+import { adaptiveRoutes, adaptivePublic } from './adaptive.routes.js';
 
 import { studio as gateStudioRoutes, pub as gatePublicRoutes } from './gate.routes.js';
 const router = Router();
@@ -56,6 +57,7 @@ router.use('/api/v1', publicExecuteRoutes);
 router.use('/api/v1', publicReadRoutes);
 router.use('/api/v1', openapiRoutes);
 router.use('/api/v1', decideRoutes);
+router.use('/api/v1', adaptivePublic);
 router.use('/api/v1', gatePublicRoutes);
 router.use('/api', gatewayRoutes);
 
@@ -86,6 +88,7 @@ router.use('/data', dataRoutes);
 router.use('/platform', gateStudioRoutes);
 router.use('/platform', platformRoutes);
 router.use('/experiments', experimentsRoutes);
+router.use('/adaptive', adaptiveRoutes);
 router.get('/ready', async (_req, res) => {
   try { const { prisma } = await import('../config/database.js'); await prisma.$queryRawUnsafe('SELECT 1'); res.json({ ready: true }); }
   catch (e: any) { res.status(503).json({ ready: false, error: e.message }); }

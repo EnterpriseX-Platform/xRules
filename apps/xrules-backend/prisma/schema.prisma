@@ -1383,3 +1383,21 @@ model TopicBaseline {
 
   @@map("topic_baselines")
 }
+
+// One next-best-offer decision: the customer's input, the ranked offers (with the propensities used) and the
+// outcome reported later (POST /adaptive/outcomes). Adaptive models learn from these outcomes.
+model AdaptiveDecision {
+  id         String    @id @default(cuid())
+  projectId  String
+  setId      String    // the offer set (a Model with config.kind = "nbo")
+  key        String?   // customer key, for contact limits
+  input      Json
+  offers     Json      // [{ offer, modelId, propensity, learning, priority, rank, presented }]
+  outcome    String?
+  offer      String?   // the offer the outcome is about
+  outcomeAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([setId, key, createdAt])
+  @@map("adaptive_decisions")
+}
