@@ -17,12 +17,11 @@ import { fromText, inputFieldsOf, outputFieldsOf, toText, type Field } from './F
 import { TopicTests, useTopicRun } from '@/components/topic/TopicTests';
 
 type Ver = 'draft' | number;
-type SCase = { key: string; name: string; input: any; scope: 'rule' | 'topic'; expect: { path: string; value: any }[] };
+type SCase = { key: string; name: string; input: any; scope: 'rule' | 'topic'; expect: { path: string; value: any }[]; status?: string };
 type Inputs = 'saved' | 'recent' | 'vary' | 'custom';
 
 const strip = (p: string) => String(p || '').replace(/^\$\.?/, '');
 const read = (o: any, p: string) => strip(p).split('.').filter(Boolean).reduce((a, k) => a?.[k], o);
-const same = (a: any, b: any) => toText(a) === toText(b) || (a !== null && a !== undefined && a !== '' && !isNaN(Number(a)) && Number(a) === Number(b));
 const leaves = (o: any, p = ''): string[] => o && typeof o === 'object' && !Array.isArray(o) ? Object.entries(o).flatMap(([k, v]) => leaves(v, p ? `${p}.${k}` : k)) : p ? [p] : [];
 const setPath = (o: any, path: string, v: any) => {
   const ks = path.split('.'); const out = JSON.parse(JSON.stringify(o || {})); let x = out;
@@ -50,8 +49,8 @@ export function TestPanel({ projectId, rule, topic }: { projectId: string; rule?
   const { data: topicCases = [] } = useTestCases('topic', topicId);
   const { data: ruleCases = [] } = useTestCases('rule', rule?.id);
   const saved: SCase[] = useMemo(() => [
-    ...(topicCases as any[]).filter(c => !c._removed).map(c => ({ key: `t:${c.id}`, name: c.name, input: c.input || {}, scope: 'topic' as const, expect: expOf(c) })),
-    ...(ruleCases as any[]).filter(c => !c._removed).map(c => ({ key: `r:${c.id}`, name: c.name, input: c.input || {}, scope: 'rule' as const, expect: expOf(c) })),
+    ...(topicCases as any[]).filter(c => !c._removed).map(c => ({ key: `t:${c.id}`, name: c.name, input: c.input || {}, scope: 'topic' as const, expect: expOf(c), status: c.lastStatus })),
+    ...(ruleCases as any[]).filter(c => !c._removed).map(c => ({ key: `r:${c.id}`, name: c.name, input: c.input || {}, scope: 'rule' as const, expect: expOf(c), status: c.lastStatus })),
   ], [topicCases, ruleCases]);
 
   // versions of the rule run and compared
@@ -218,8 +217,9 @@ function CasesTable({ res, live, label, onlyChanged, setOnlyChanged }: { res: an
   const r = res.r; const cmp = res.a !== '';
   const rows = (r.cases || []).map((c: any, i: number) => {
     const sc: SCase = res.list[i] || { expect: [] };
-    const keys = sc.expect.length ? sc.expect.map(e => e.path) : c.fields?.length ? c.fields : undefined;
-    const pass = sc.expect.length ? !c.errorB && sc.expect.every(e => same(read(c.b, e.path), e.value)) : null;
+    // a changed case shows the values that differ; pass / fail on the draft is the saved run's judgement (same checks as Run)
+    const keys = c.changed && c.fields?.length ? c.fields.filter((k: string) => !k.startsWith('_')) : sc.expect.length ? sc.expect.slice(0, 3).map(e => e.path) : undefined;
+    const pass = res.b === 'draft' && sc.status && sc.status !== 'PENDING' ? sc.status === 'PASS' : null;
     return { ...c, n: i + 1, sc, keys, pass };
   });
   const shown = onlyChanged ? rows.filter((x: any) => x.changed) : rows;
@@ -243,7 +243,7 @@ function CasesTable({ res, live, label, onlyChanged, setOnlyChanged }: { res: an
               <tr key={c.n} className="hover:bg-[#f4f4f4]">
                 <td className={`${TD} text-[12px] text-[#6f6f6f] tabular-nums`}>{c.n}</td>
                 <td className={`${TD} break-words`}>{c.name}</td>
-                <td className={`${TD} font-mono text-[12px] break-all`}>{c.sc.expect.length ? c.sc.expect.map((e: any) => `${label(e.path)}: ${toText(e.value)}`).join(' · ') : '—'}</td>
+                <td className={`${TD} font-mono text-[12px] break-all`}>{c.sc.expect.length ? c.sc.expect.filter((e: any) => c.keys?.includes(e.path)).map((e: any) => `${label(e.path)}: ${toText(e.value)}`).join(' · ') || '—' : '—'}</td>
                 <td className={`${TD} font-mono text-[12px] break-all`}>{c.errorB ? <span className="text-[#da1e28]">{c.errorB}</span> : brief(c.b, label, c.keys)}</td>
                 {cmp && <td className={`${TD} font-mono text-[12px] break-all`}>{c.errorA ? <span className="text-[#da1e28]">{c.errorA}</span> : brief(c.a, label, c.keys)}</td>}
                 <td className={`${TD} whitespace-nowrap`}>
