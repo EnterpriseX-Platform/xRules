@@ -147,7 +147,7 @@ export default function ReleasesPage() {
         {!changedItems.length ? <div className="px-4 py-5 text-[14px] text-[#525252]">{items.length ? `Nothing has changed since ${latest?.name || 'the last release'}` : 'No rules or flows in this project yet'}</div> : (
           <table className="w-full text-[14px] table-fixed">
             <thead><tr className="bg-[#e0e0e0] text-left"><th className="h-10 px-4 font-semibold">Item</th><th className="px-4 font-semibold w-[120px]">Approved</th><th className="px-4 font-semibold w-[200px]">Tests</th><th className="px-4 font-semibold w-[140px]">Signed off</th></tr></thead>
-            <tbody>{changedItems.map(it => { const pass = it.cases.filter((c: any) => c.lastStatus === 'PASS').length; return (
+            <tbody>{changedItems.filter(it => it.approved).map(it => { const pass = it.cases.filter((c: any) => c.lastStatus === 'PASS').length; return (
               <tr key={it.id} className="border-t border-[#e0e0e0]">
                 <td className="h-11 px-4 truncate"><Link href={it.href}>{it.name}</Link> <span className="text-[12px] text-[#6f6f6f]">{it.kind}</span></td>
                 <td className="px-4">{it.approved ? <Status tone="pass">Approved</Status> : it.waiting ? <Status tone="attn">Waiting</Status> : <Status tone="draft">Draft</Status>}</td>
@@ -155,6 +155,8 @@ export default function ReleasesPage() {
                 <td className="px-4">{signedOff(it.id) ? <Status tone="pass">Signed off</Status> : <span className="text-[#6f6f6f]">—</span>}</td>
               </tr>); })}</tbody>
           </table>)}
+        {changedItems.some(it => !it.approved) && <details className="border-t border-[#e0e0e0]"><summary className="h-10 px-4 flex items-center cursor-pointer text-[14px]">Not ready · {changedItems.filter(it => !it.approved).length}</summary>
+          <ul className="m-0 px-4 pb-3 list-none space-y-1 text-[14px]">{changedItems.filter(it => !it.approved).map(it => <li key={it.id} className="flex gap-3"><Link href={it.href} className="truncate">{it.name}</Link><span className="text-[#525252]">{it.waiting ? 'waiting for approval' : 'draft, not submitted'}</span></li>)}</ul></details>}
       </div>
 
       <h2 className="text-[16px] text-[#161616] mb-2">History</h2>

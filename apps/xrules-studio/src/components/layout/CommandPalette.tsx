@@ -120,7 +120,7 @@ export function CommandPalette() {
     { id: 'sec-wh', title: 'Webhooks', group: 'Integrations', icon: Webhook, href: `/p/${projectId}/integrations/webhooks` },
     { id: 'sec-conn', title: 'Connections', group: 'Integrations', icon: Plug, href: `/p/${projectId}/integrations/connections` },
     { id: 'sec-tools', title: 'Tools', group: 'Go to', icon: Wrench, href: `/p/${projectId}/tools` },
-    { id: 'sec-drd', title: 'DRD', group: 'Go to', icon: Network, href: `/p/${projectId}/drd` },
+    { id: 'sec-drd', title: 'Dependency map', group: 'Go to', icon: Network, href: `/p/${projectId}/drd` },
   ] : [];
 
   const projectItems: Item[] = (projects as any[]).map((p) => ({

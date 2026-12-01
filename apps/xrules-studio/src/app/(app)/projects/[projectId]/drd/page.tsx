@@ -53,7 +53,7 @@ export default function DrdPage() {
   return (
     <PageContent>
       <PageHeader
-        title="DRD — Decision Requirements Diagram"
+        title="Dependency map"
         description="Graph view of dependencies between rules and flows (DMN 1.4)"
         stats={[
           { label: 'Rules', value: ruleCount },

@@ -52,7 +52,7 @@ export async function listExecutions(
     if (f.col === 'Duration' && (f.min || f.max)) where.duration = { ...(f.min && { gte: Number(f.min) }), ...(f.max && { lte: Number(f.max) }) };
   }
   const dirn = query.dir === 'asc' ? 'asc' : 'desc';
-  const orderBy: any = query.sort === 'Duration' ? { duration: dirn } : query.sort === 'Status' ? { status: dirn } : query.sort === 'Rule' ? { rule: { name: dirn } } : { createdAt: query.sort === 'When' ? dirn : 'desc' };
+  const orderBy: any = query.sort === 'Duration' ? { duration: { sort: dirn, nulls: 'last' } } : query.sort === 'Status' ? { status: dirn } : query.sort === 'Rule' ? { rule: { name: dirn } } : { createdAt: query.sort === 'When' ? dirn : 'desc' };
 
   const [executions, total] = await Promise.all([
     prisma.execution.findMany({
