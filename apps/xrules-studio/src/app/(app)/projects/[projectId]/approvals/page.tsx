@@ -42,9 +42,9 @@ export default function ApprovalsPage() {
             <Td className="!whitespace-normal min-w-[220px]"><span className="font-semibold text-[#0f62fe]">{r.title}</span></Td>
             {org && <Td>{pname(r.projectId)}</Td>}
             <Td>{typeName(r.targetType)}</Td>
-            <Td className="!whitespace-normal break-all">{r.submittedBy}</Td><Td>{fmtTime(r.createdAt)}</Td>
+            <Td><span className="block max-w-[180px] truncate" title={r.submittedBy}>{r.submittedBy}</span></Td><Td>{fmtTime(r.createdAt)}</Td>
             <Td><span className={r.status === 'REJECTED' ? 'text-[#da1e28]' : r.status === 'APPROVED' ? 'text-[#198038]' : 'text-[#161616]'}>{ST[r.status]?.[1] || r.status}</span></Td>
-            <Td className="!whitespace-normal break-all">{r.reviewedBy ? <span>{r.reviewedBy}{r.decisionNote && <span className="text-[12px] text-[#525252]"> · {r.decisionNote}</span>}</span> : '—'}</Td>
+            <Td>{r.reviewedBy ? <span className="block max-w-[220px] truncate" title={r.reviewedBy + (r.decisionNote ? ` · ${r.decisionNote}` : '')}>{r.reviewedBy}{r.decisionNote && <span className="text-[12px] text-[#525252]"> · {r.decisionNote}</span>}</span> : '—'}</Td>
           </tr>
         ))}
       </Table>
