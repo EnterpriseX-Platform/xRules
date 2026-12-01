@@ -21,6 +21,9 @@ type Artifact = { id: string; type: 'topic' | 'scorecard' | 'api'; name: string;
 const sha = (x: any) => createHash('sha1').update(JSON.stringify(x)).digest('hex').slice(0, 16);
 const key = (projectId: string, product: string) => `${projectId}:${product}`;
 const isReject = (v: any) => /reject/i.test(String(v ?? ''));
+/** A word in a request, flat ("A.B": 1) or nested ({ A: { B: 1 } }). */
+const getW = (o: any, w: string) => (o && w in o ? o[w] : w.split('.').reduce((a: any, k) => a?.[k], o));
+function setW(o: any, w: string, v: any) { const c = JSON.parse(JSON.stringify(o || {})); if (w in c || !w.includes('.')) { c[w] = v; return c; } const ks = w.split('.'); let x = c; for (const k of ks.slice(0, -1)) x = x[k] = x[k] && typeof x[k] === 'object' ? x[k] : {}; x[ks[ks.length - 1]] = v; return c; }
 const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
 
 // ---------- the release: product → artifacts
@@ -98,7 +101,7 @@ async function scorecardRows(a: Artifact, x: Ctx, version?: any) {
   for (const r of await x.runs(a.topicId!)) {
     // the scorecard's own inputs: the request, plus words the product works out before it (from the product run)
     const input: any = { ...(r.input || {}) };
-    for (const w of ((a.item.inputSchema as any)?.words || [])) if (input[w] === undefined && r.output?.[w] !== undefined) input[w] = r.output[w];
+    for (const w of ((a.item.inputSchema as any)?.words || [])) if (getW(input, w) === undefined && r.output?.[w] !== undefined) input[w] = r.output[w];
     const res = await evaluate(a.item, version ?? (a.pin === 'latest' ? 'latest' : Number(a.pin)), input).catch((e: any) => ({ error: String(e?.message || e) } as any));
     const lv = expected(r, label);
     rows.push({ name: r.name, input, result: res, reference: expected(r, ref), bad: lv === undefined ? null : isReject(lv) });
@@ -129,13 +132,13 @@ const SUITES: Record<string, Suite[]> = {
       const { rows, c } = await scorecardRows(a, x);
       const base = rows.slice(0, 10);
       for (const w of words) {
-        const vals = rows.map(r => Number(r.input[w])).filter(v => !isNaN(v)); if (!vals.length) continue;
+        const vals = rows.map(r => Number(getW(r.input, w))).filter(v => !isNaN(v)); if (!vals.length) continue;
         const lo = Math.min(...vals), hi = Math.max(...vals); if (lo === hi) continue;
         let breaks = 0; const v = a.pin === 'latest' ? 'latest' : Number(a.pin);
         for (const r of base) {
           let last = -Infinity;
           for (let k = 0; k <= 20; k++) {
-            const s = (await evaluate(a.item, v, { ...r.input, [w]: lo + ((hi - lo) * k) / 20 }).catch(() => null))?.score;
+            const s = (await evaluate(a.item, v, setW(r.input, w, lo + ((hi - lo) * k) / 20)).catch(() => null))?.score;
             if (typeof s === 'number') { if (s < last - 1e-9) breaks++; last = s; }
           }
         }
@@ -151,7 +154,13 @@ const SUITES: Record<string, Suite[]> = {
         if (l?.table) { const p = tableProblems(l.table); lines.push({ ok: !p.length, name: `${l.name}: ${p.length ? `${p.length} gaps or overlaps` : 'no gaps or overlaps'}`, detail: p.slice(0, 5).join(' · ') || undefined }); continue; }
         // nested IF thresholds on one word must run one way, or a branch can never be reached
         const chains: Record<string, { op: string; n: number }[]> = {};
-        for (const m of String(l?.expr || '').matchAll(/IF\(\s*([A-Za-z_][\w.]*)\s*(<=|<|>=|>)\s*(-?\d+(?:\.\d+)?)/g)) (chains[`${m[1]} ${m[2][0]}`] ||= []).push({ op: m[2], n: Number(m[3]) });
+        let seg = 0; let lastWord = '';
+        for (const m of String(l?.expr || '').matchAll(/IF\(\s*([A-Za-z_][\w.]*)\s*(<=|<|>=|>|=|!=)\s*("[^"]*"|-?\d+(?:\.\d+)?)/g)) {
+          // a test on another word (a segment such as product type) starts a new chain of thresholds
+          if (m[1] !== lastWord) { seg++; lastWord = m[1]; }
+          if (m[2] === '=' || m[2] === '!=' || m[3].startsWith('"')) continue;
+          (chains[`${m[1]} ${m[2][0]} #${seg}`] ||= []).push({ op: m[2], n: Number(m[3]) });
+        }
         const bad: string[] = [];
         for (const [k, xs] of Object.entries(chains)) if (xs.length > 1) {
           const up = k.endsWith('<');
@@ -282,7 +291,7 @@ const SUITES: Record<string, Suite[]> = {
       const f = scoreStep ? await timed(first.input, { [scoreStep.id]: { lines: [{ name: '__fail', expr: 'UNKNOWN_FUNCTION(1)' }] } }) : null;
       return [
         { ok: !b.r.timeout && !b.r.error && b.r.output !== undefined, name: `Bureau data missing: answers in ${b.ms} ms (limit ${limit} ms)${b.r.output ? ` with ${b.r.output.outcome ?? 'an outcome'}` : ''}`, detail: b.r.error || (b.r.timeout ? 'timed out' : undefined) },
-        ...(f ? [{ ok: !f.r.timeout && !f.r.error && (f.r.trace || []).some((s: any) => s.error), name: `${scoreStep.name} failing: the run finishes in ${f.ms} ms and names the failed step`, detail: f.r.error || (f.r.timeout ? 'timed out' : undefined) }] : []),
+        ...(f ? [{ ok: !f.r.timeout && !f.r.error && (f.r.trace || []).some((s: any) => s.error || (s.lineErrors && Object.keys(s.lineErrors).length)), name: `${scoreStep.name} failing: the run finishes in ${f.ms} ms and names the failed step`, detail: f.r.error || (f.r.timeout ? 'timed out' : undefined) }] : []),
       ];
     } },
     { suite: 'Security', team: TEAMS.ARCH, blocking: true, run: async (a, x) => {
@@ -291,6 +300,7 @@ const SUITES: Record<string, Suite[]> = {
       const port = process.env.PORT || '4000'; const lines: Line[] = [];
       for (const o of ops) {
         const s = o.op.spec; const url = `/api/${s.project?.workspace?.slug ? s.project.workspace.slug + '/' : ''}${s.basePath}/v${s.version}${o.op.path}`;
+        if (String(s.status).toUpperCase() !== 'PUBLISHED') { lines.push({ ok: false, name: `${o.name} is not published: the key check runs once it is live`, detail: url }); continue; }
         const call = async (headers: any) => { try { const r = await fetch(`http://127.0.0.1:${port}${url}`, { method: o.op.method, headers: { 'Content-Type': 'application/json', ...headers }, body: '{}' }); return r.status; } catch (e: any) { return String(e?.message || e); } };
         const none = await call({}); const wrong = await call({ 'X-API-Key': 'xr_wrong_key_for_gate_check' });
         lines.push({ ok: none === 401 || none === 403, name: `No key → ${none} (denied expected)`, detail: url });
