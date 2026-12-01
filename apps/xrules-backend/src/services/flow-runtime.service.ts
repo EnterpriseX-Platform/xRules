@@ -34,6 +34,8 @@ export interface FlowOptions {
   callFlow?: (slug: string, input: any) => Promise<any>;
   /** collect a step-by-step trace (Rule Trace) */
   trace?: TraceStep[];
+  /** internal: run one branch of a Parallel from this step on the given context, up to its Join */
+  __branch?: { start: string; ctx: Record<string, any> };
 }
 
 // ---------------------------------------------------------------- Rule Trace
@@ -211,10 +213,11 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
     childrenOf.set(e.source, arr);
   }
 
-  const start = graph.nodes.find(n => ['input', 'apiinput', 'trigger'].includes(String(n.type || n.data?.kind || '').toLowerCase()));
+  const start = opts.__branch ? nodeById.get(opts.__branch.start) : graph.nodes.find(n => ['input', 'apiinput', 'trigger'].includes(String(n.type || n.data?.kind || '').toLowerCase()));
   if (!start) throw new Error('Flow has no input node');
 
-  const ctx: Record<string, any> = { input };
+  const ctx: Record<string, any> = opts.__branch ? { ...opts.__branch.ctx } : { input };
+  if (opts.__branch && (opts.__branch.ctx as any).__data) Object.defineProperty(ctx, '__data', { value: (opts.__branch.ctx as any).__data, enumerable: false, writable: true });
   let cur: any = start;
   const visited = new Set<string>();
   const MAX_STEPS = 200;
@@ -228,6 +231,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
 
     const kind = String(cur.type || cur.data?.kind || '').toLowerCase();
     const data = cur.data || {};
+    if (opts.__branch && (kind === 'merge' || kind === 'join')) return { __branchCtx: ctx, __joinId: cur.id };
 
     let pickedHandle: string | undefined;
     const t0 = Date.now();
@@ -532,35 +536,144 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
       // outputAs key becomes a property on ctx[data.outputAs || 'parallel']).
       case 'parallel':
       case 'fanout': {
-        const children = childrenOf.get(cur.id) || [];
+        // fan-out: every line out of this step runs at the same time (at most data.limit at once) on a copy of the context;
+        // the Join after them decides how long to wait (all / any / first N, timeout) and how answers are merged
+        const children = (childrenOf.get(cur.id) || []).filter(c => c.sourceHandle !== 'error');
         if (children.length === 0) break;
-        // Snapshot the current ctx so each branch starts from the same view
-        const snapshot = { ...ctx };
-        const results = await Promise.all(children.map(async (c) => {
-          const branchCtx = await runBranch(nodeById, childrenOf, c.target, snapshot, solve, opts, ctx);
-          return { handle: c.sourceHandle || c.target, ctx: branchCtx };
-        }));
-        // Merge — write each branch's contribution under outputAs (or branch handle)
-        const mergeKey = data.outputAs || 'parallel';
-        const merged: any = data.shape === 'array' ? [] : {};
-        for (const r of results) {
-          // strip the snapshot keys so we only keep what the branch added
-          const added: any = {};
-          for (const [k, v] of Object.entries(r.ctx)) {
-            if (snapshot[k] !== v) added[k] = v;
-          }
-          if (data.shape === 'array') merged.push(added);
-          else merged[r.handle] = Object.keys(added).length === 1 ? Object.values(added)[0] : added;
-        }
-        ctx[mergeKey] = merged;
-        // Find the post-fanout continuation: a `merge` node downstream with
-        // no other parents from outside the fanout. Walk past any merge node.
-        const mergeNode = findMergeAfter(nodeById, childrenOf, cur.id);
-        cur = mergeNode ? mergeNode : null;
-        pushTrace(opts, cur, kind, t0, 'ok', { output: Object.keys(merged) });
-        continue; // skip normal child-pick below since we set cur ourselves
+        const snapshot: Record<string, any> = { ...ctx };
+        // branches share the findings collector only when the flow already collects findings
+        if ((ctx as any).__data) Object.defineProperty(snapshot, '__data', { value: (ctx as any).__data, enumerable: false, writable: true });
+        const join = findJoinAfter(nodeById, childrenOf, cur.id);
+        const jd: any = join?.data || {};
+        const need = jd.wait === 'any' ? 1 : jd.wait === 'first' ? Math.max(1, Math.min(children.length, Number(jd.n) || 1)) : children.length;
+        const limit = Math.max(1, Number(data.limit) || children.length);
+        const branchName = (c: { target: string; sourceHandle?: string }) => stepLabel(nodeById.get(c.target)) || c.target;
+        type Res = { name: string; order: number; ok: boolean; added?: any; error?: string; ms: number };
+        const done: Res[] = [];
+        const result = await new Promise<Res[]>(resolve => {
+          let next = 0; let running = 0; let finished = false;
+          const timer = jd.timeoutMs ? setTimeout(() => { finished = true; resolve([...done]); }, Number(jd.timeoutMs)) : null;
+          const finish = () => { if (finished) return; finished = true; if (timer) clearTimeout(timer); resolve([...done]); };
+          const launch = () => {
+            while (!finished && running < limit && next < children.length) {
+              const i = next++; const c = children[i]; running++;
+              const tb = Date.now();
+              runFlow(graph, null, solve, { ...opts, __branch: { start: c.target, ctx: snapshot } })
+                .then((r: any) => {
+                  const bctx = r?.__branchCtx || {};
+                  const added: any = {};
+                  for (const [k, v] of Object.entries(bctx)) if (k !== 'input' && snapshot[k] !== v) added[k] = v;
+                  done.push({ name: branchName(c), order: i, ok: true, added, ms: Date.now() - tb });
+                })
+                .catch((e: any) => done.push({ name: branchName(c), order: i, ok: false, error: String(e?.message || e), ms: Date.now() - tb }))
+                .finally(() => { running--; if (done.filter(x => x.ok).length >= need || done.length === children.length) finish(); else launch(); });
+            }
+          };
+          launch();
+        });
+        // deterministic: answers in the order of the lines, whatever finished first
+        const ok = result.filter(r => r.ok).sort((x, y) => x.order - y.order);
+        const failed = result.filter(r => !r.ok).sort((x, y) => x.order - y.order);
+        const missing = children.map((c, i) => ({ name: branchName(c), order: i })).filter(x => !result.some(r => r.order === x.order));
+        const flat = (r: Res) => (Object.keys(r.added || {}).length === 1 ? Object.values(r.added)[0] : r.added);
+        const strategy = jd.strategy || 'combine';
+        const prio: string[] = Array.isArray(jd.priority) ? jd.priority : [];
+        const pick = strategy === 'priority' ? [...ok].sort((x, y) => ((prio.indexOf(x.name) + 1) || 999) - ((prio.indexOf(y.name) + 1) || 999))[0]
+          : strategy === 'first' ? [...ok].sort((x, y) => x.ms - y.ms)[0] : undefined;
+        const combined: any = {}; for (const r of ok) Object.assign(combined, r.added);
+        const out = {
+          branches: Object.fromEntries(ok.map(r => [r.name, flat(r)])),
+          list: ok.map(r => ({ branch: r.name, ...(typeof flat(r) === 'object' && flat(r) ? flat(r) : { value: flat(r) }) })),
+          ...(strategy === 'combine' ? { combined } : { picked: pick ? { branch: pick.name, value: flat(pick) } : null }),
+          errors: [...failed.map(r => ({ branch: r.name, message: r.error })), ...missing.map(m => ({ branch: m.name, message: jd.timeoutMs && result.length < children.length ? 'did not answer in time' : 'not waited for' }))],
+        };
+        const key = jd.outputAs || data.outputAs || 'parallel';
+        ctx[key] = out;
+        if (strategy === 'combine') Object.assign(ctx, combined);
+        pushTrace(opts, cur, kind, t0, failed.length ? 'error' : 'ok', { output: { ran: children.length, answered: ok.length, failed: failed.length, waitedFor: need, ms: result.map(r => `${r.name} ${r.ms}ms`) }, note: failed.length ? failed.map(f => `${f.name}: ${f.error}`).join('; ') : undefined });
+        // a branch that failed: the Parallel's "If it fails" line when there is one, or stop when the Join says every answer is needed
+        const onErr = (childrenOf.get(cur.id) || []).find(c => c.sourceHandle === 'error');
+        if (failed.length && onErr) { ctx.error = { step: stepLabel(cur) || cur.id, message: out.errors.map((e: any) => `${e.branch}: ${e.message}`).join('; ') }; cur = nodeById.get(onErr.target); continue; }
+        if (failed.length && jd.onError === 'stop') throw new Error(`Parallel: ${failed.map(f => `${f.name}: ${f.error}`).join('; ')}`);
+        if (join) pushTrace(opts, join, 'join', t0, 'ok', { output: { strategy, answered: ok.map(r => r.name) } });
+        const after = join ? (childrenOf.get(join.id) || [])[0] : undefined;
+        cur = after ? nodeById.get(after.target) : null;
+        continue;
       }
 
+      case 'foreach': {
+        // run a rule or a flow for every item of a list (at most data.limit at once); answers in the list's order
+        const list = readPath(ctx, String(data.list || 'input.body.items'));
+        if (!Array.isArray(list)) throw new Error(`For each '${stepLabel(cur) || cur.id}': ${data.list || 'input.body.items'} is not a list`);
+        const max = Math.min(list.length, Number(data.max) || 1000);
+        const limit = Math.max(1, Number(data.limit) || 4);
+        const as = data.itemAs || 'item';
+        const outv: any[] = new Array(max); const errs: any[] = [];
+        let i = 0;
+        const worker = async () => {
+          while (i < max) {
+            const k = i++;
+            const payload = { ...(ctx.input?.body ?? {}), [as]: list[k], index: k };
+            try {
+              outv[k] = data.flow && opts.callFlow ? await opts.callFlow(String(data.flow), payload)
+                : data.rule ? await solve(String(data.rule), payload)
+                : data.topicId ? (await (await import('../platform/experiments.js')).decide(String(data.topicId), { ...payload, ...(typeof list[k] === 'object' ? list[k] : {}) })).output
+                : list[k];
+            } catch (e: any) { errs.push({ index: k, message: String(e?.message || e) }); outv[k] = null; }
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(limit, max) }, worker));
+        ctx[data.outputAs || 'results'] = outv;
+        stepOut = { items: max, failed: errs.length };
+        if (errs.length) { stepNote = errs.slice(0, 5).map(e => `#${e.index + 1}: ${e.message}`).join('; '); if (data.onError === 'stop') throw new Error(`For each: ${stepNote}`); }
+        break;
+      }
+
+      case 'aggregate': {
+        // count / sum / min / max / avg / any / all / best / worst over a list (default: the last Parallel's answers)
+        const src = readPath(ctx, String(data.from || 'parallel.list'));
+        const rows: any[] = Array.isArray(src) ? src : src && typeof src === 'object' ? Object.entries(src).map(([k, v]: any) => ({ branch: k, ...(typeof v === 'object' ? v : { value: v }) })) : [];
+        const one = (rs: any[]) => {
+          const r: any = {};
+          for (const m of (data.measures || [{ name: 'count', op: 'count' }])) {
+            if (!m?.name) continue;
+            const keep = m.where ? rs.filter(x => { try { return !!evalExpression(String(m.where), { ...x, row: x, Math, Date, JSON }); } catch { return false; } }) : rs;
+            const vals = keep.map(x => Number(readPath(x, String(m.field || 'value')))).filter(v => Number.isFinite(v));
+            switch (m.op) {
+              case 'count': r[m.name] = keep.length; break;
+              case 'sum': r[m.name] = vals.reduce((a, b) => a + b, 0); break;
+              case 'min': r[m.name] = vals.length ? Math.min(...vals) : null; break;
+              case 'max': r[m.name] = vals.length ? Math.max(...vals) : null; break;
+              case 'avg': r[m.name] = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null; break;
+              case 'any': r[m.name] = keep.length > 0; break;
+              case 'all': r[m.name] = keep.length === rs.length && rs.length > 0; break;
+              case 'best': case 'worst': {
+                const scored = keep.map(x => ({ x, v: Number(readPath(x, String(m.field || 'value'))) })).filter(o => Number.isFinite(o.v));
+                const best = scored.sort((a, b) => (m.op === 'best' ? b.v - a.v : a.v - b.v))[0];
+                r[m.name] = best ? best.x : (keep[0] ?? null); break;
+              }
+              case 'list': r[m.name] = keep.map(x => (m.field ? readPath(x, String(m.field)) : x)); break;
+            }
+          }
+          return r;
+        };
+        const out = data.groupBy
+          ? Object.fromEntries(Array.from(new Set(rows.map(x => String(readPath(x, String(data.groupBy)))))).map(g => [g, one(rows.filter(x => String(readPath(x, String(data.groupBy))) === g))]))
+          : one(rows);
+        ctx[data.outputAs || 'summary'] = out; stepOut = out;
+        break;
+      }
+
+      case 'errorhandler': {
+        // where an "If it fails" line lands: the error is in ctx.error; fallback values are set, then the flow goes on
+        const vals: any = {};
+        for (const f of (data.fields || [])) if (f?.name) vals[f.name] = f.from ? readPath(ctx, String(f.from)) : f.value;
+        ctx[data.outputAs || 'fallback'] = { ...vals, error: ctx.error ?? null };
+        stepOut = { error: ctx.error?.message, ...vals };
+        break;
+      }
+
+      case 'join':
       case 'merge':
         // No-op — consumed by the fanout traversal above. If the user
         // routes here directly (no parallel), just continue.
@@ -594,6 +707,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
     cur = next;
   }
 
+  if (opts.__branch) return { __branchCtx: ctx };
   // Reached the step cap with no output
   const { input: _drop, ...rest } = ctx;
   return rest;
@@ -664,6 +778,25 @@ async function runBranch(
 
 // After a fanout, find the next `merge` node by walking from any one branch
 // child until we hit it. Returns null if the branches don't reconverge.
+/** The Join where the lines out of a Parallel meet: the first merge / join reached from its first line. */
+function findJoinAfter(
+  nodeById: Map<string, any>,
+  childrenOf: Map<string, Array<{ target: string; sourceHandle?: string }>>,
+  fanoutId: string,
+): any {
+  const first = (childrenOf.get(fanoutId) || []).find(c => c.sourceHandle !== 'error');
+  let cur = first ? nodeById.get(first.target) : null;
+  const seen = new Set<string>();
+  while (cur && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    const kind = String(cur.type || cur.data?.kind || '').toLowerCase();
+    if (kind === 'merge' || kind === 'join') return cur;
+    const next = (childrenOf.get(cur.id) || [])[0];
+    cur = next ? nodeById.get(next.target) : null;
+  }
+  return null;
+}
+
 function findMergeAfter(
   nodeById: Map<string, any>,
   childrenOf: Map<string, Array<{ target: string; sourceHandle?: string }>>,

@@ -3,7 +3,7 @@
 import {
   Clock, Database, Shuffle, Filter, Combine, ShieldCheck, Layers, BellRing,
   LogIn, Search, FileCheck2, FileCode2, CheckCheck, GitBranch, Split, Merge, Wand2, LogOut, Globe,
-  ArrowDownToLine, ArrowUpFromLine, Workflow, Webhook, Hand, KeyRound, List, ListFilter, Gauge, ArrowDownWideNarrow, Coins, Boxes, Route, ScrollText, Signpost, Cpu, Calculator, PenLine, DatabaseZap, BrainCircuit, ShieldAlert,
+  ArrowDownToLine, ArrowUpFromLine, Workflow, Webhook, Hand, KeyRound, List, ListFilter, Gauge, ArrowDownWideNarrow, Coins, Boxes, Route, ScrollText, Signpost, Cpu, Calculator, PenLine, DatabaseZap, BrainCircuit, ShieldAlert, Repeat, Sigma,
 } from 'lucide-react';
 
 export type FlowKindName = 'data' | 'decision' | 'integration' | 'api' | 'trigger';
@@ -65,8 +65,13 @@ export const STEPS: StepMeta[] = [
   { kind: 'filecheck', label: 'FILE CHECK', title: 'File Check',    icon: FileCheck2,  tile: '#a7f0ba', ink: '#0e6027', group: 'Data',  flows: ['decision', 'integration'], sub: d => d?.ruleCode || 'templates' },
   { kind: 'http',      label: 'CALL API',   title: 'Call API',     icon: Globe,       tile: '#d0e2ff', ink: '#0043ce', group: 'Data',  flows: ['decision', 'integration', 'api', 'trigger'], sub: d => short(d?.url) },
   { kind: 'ruleCall',  label: 'RULE',       title: 'Rule',          icon: FileCode2,   tile: '#d0e2ff', ink: '#0043ce', group: 'Logic', flows: ['decision', 'integration', 'api', 'trigger'], sub: d => d?.ruleCode || d?.ruleSlug },
-  { kind: 'parallel',  label: 'PARALLEL',   title: 'Run together',  icon: Split,       tile: '#e8daff', ink: '#6929c4', group: 'Logic', flows: ['decision', 'integration', 'api', 'trigger'] },
-  { kind: 'merge',     label: 'MERGE',      title: 'Merge',         icon: Merge,       tile: '#e8daff', ink: '#6929c4', group: 'Logic', flows: ['decision', 'integration', 'api', 'trigger'] },
+  { kind: 'parallel',  label: 'PARALLEL',   title: 'Run together',  icon: Split,       tile: '#e8daff', ink: '#6929c4', group: 'Flow', flows: ['api', 'trigger', 'decision', 'integration'], sub: d => d?.limit ? `at most ${d.limit} at once` : 'every line at once' },
+  { kind: 'join',      label: 'JOIN',       title: 'Join',          icon: Merge,       tile: '#e8daff', ink: '#6929c4', group: 'Flow', flows: ['api', 'trigger', 'decision', 'integration'],
+    sub: d => `${d?.wait === 'any' ? 'first answer' : d?.wait === 'first' ? `first ${d?.n || 1}` : 'wait for all'} · ${d?.strategy === 'first' ? 'fastest' : d?.strategy === 'priority' ? 'by priority' : 'combine'}` },
+  { kind: 'foreach',   label: 'FOR EACH',   title: 'For each',      icon: Repeat,      tile: '#e8daff', ink: '#6929c4', group: 'Flow', flows: ['api', 'trigger', 'decision', 'integration'], sub: d => d?.list ? `each of ${String(d.list).replace(/^input\.body\./, '')}` : undefined },
+  { kind: 'aggregate', label: 'AGGREGATE',  title: 'Aggregate',     icon: Sigma,       tile: '#e8daff', ink: '#6929c4', group: 'Flow', flows: ['api', 'trigger', 'decision', 'integration'], sub: d => (d?.measures || []).map((m: any) => m?.name).filter(Boolean).join(', ') || undefined },
+  { kind: 'errorHandler', label: 'ERROR HANDLER', title: 'If it fails', icon: ShieldAlert, tile: '#ffd7d9', ink: '#a2191f', group: 'Flow', flows: ['api', 'trigger', 'decision', 'integration'], sub: d => `${(d?.fields || []).length} fallback values` },
+  { kind: 'merge',     label: 'MERGE',      title: 'Merge',         icon: Merge,       tile: '#e8daff', ink: '#6929c4', group: 'Logic', flows: ['decision', 'integration'] },
   { kind: 'branch',    label: 'BRANCH',     title: 'Branch',        icon: GitBranch,   tile: '#ffd8bd', ink: '#8a3800', group: 'Logic', flows: ['decision', 'integration', 'api', 'trigger'], sub: d => short(d?.condition) },
   { kind: 'transform', label: 'TRANSFORM',  title: 'Transform',     icon: Wand2,       tile: '#e8daff', ink: '#6929c4', group: 'Logic', flows: ['decision', 'integration', 'api', 'trigger'], sub: d => d?.target },
   // ---- Strategy (work on one list of items)
@@ -86,6 +91,7 @@ STEP_BY_KIND.assign = STEP_BY_KIND.transform;
 STEP_BY_KIND.apiinput = STEP_BY_KIND.apiInput;
 STEP_BY_KIND.apiresponse = STEP_BY_KIND.apiResponse;
 STEP_BY_KIND.topiccall = STEP_BY_KIND.topicCall;
+STEP_BY_KIND.errorhandler = STEP_BY_KIND.errorHandler;
 STEP_BY_KIND.calldecisionflow = STEP_BY_KIND.callDecisionFlow;
 
 export function metaFor(kind?: string): StepMeta {

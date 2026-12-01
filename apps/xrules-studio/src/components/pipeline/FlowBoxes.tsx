@@ -135,6 +135,46 @@ export function MoreSettings({ k, d, set, projectId, end }: { k: string; d: any;
   const saveAs = (def: string) => <div className="space-y-1.5"><Lbl>Answer saved as</Lbl><In label="Answer saved as" mono value={d.outputAs ?? def} onChange={v => set({ outputAs: v })} /></div>;
   return (
     <div className="space-y-4">
+      {k === 'parallel' && <div className="space-y-1.5"><Lbl>At most this many at once (empty: all)</Lbl><In label="Limit" value={d.limit ?? ''} onChange={v => set({ limit: v ? Math.max(1, Number(v) || 1) : undefined })} /></div>}
+      {k === 'join' && <>
+        <div className="space-y-1.5"><Lbl>Wait for</Lbl><Dropdown value={d.wait || 'all'} onChange={v => set({ wait: v })} options={[{ value: 'all', label: 'Every line' }, { value: 'any', label: 'The first answer' }, { value: 'first', label: 'The first few answers' }]} /></div>
+        {d.wait === 'first' && <div className="space-y-1.5"><Lbl>How many</Lbl><In label="How many" value={d.n ?? 1} onChange={v => set({ n: Math.max(1, Number(v) || 1) })} /></div>}
+        <div className="space-y-1.5"><Lbl>Stop waiting after (ms, empty: no limit)</Lbl><In label="Timeout" value={d.timeoutMs ?? ''} onChange={v => set({ timeoutMs: v ? Number(v) || undefined : undefined })} /></div>
+        <div className="space-y-1.5"><Lbl>Answers</Lbl><Dropdown value={d.strategy || 'combine'} onChange={v => set({ strategy: v })} options={[{ value: 'combine', label: 'Combine every field' }, { value: 'first', label: 'Keep the fastest' }, { value: 'priority', label: 'Keep the first by priority' }]} /></div>
+        {d.strategy === 'priority' && <div className="space-y-1.5"><Lbl>Priority (step names, comma list)</Lbl><In label="Priority" value={(d.priority || []).join(', ')} onChange={v => set({ priority: v.split(',').map(x => x.trim()).filter(Boolean) })} /></div>}
+        <div className="space-y-1.5"><Lbl>When a line fails</Lbl><Dropdown value={d.onError || 'continue'} onChange={v => set({ onError: v })} options={[{ value: 'continue', label: 'Go on with the other answers' }, { value: 'stop', label: 'Stop the flow' }]} /></div>
+        {saveAs('parallel')}
+      </>}
+      {k === 'foreach' && <>
+        <div className="space-y-1.5"><Lbl>List</Lbl><In label="List" mono value={d.list} placeholder="input.body.items" onChange={v => set({ list: v })} /></div>
+        <div className="space-y-1.5"><Lbl>Each item is called</Lbl><In label="Item name" mono value={d.itemAs ?? 'item'} onChange={v => set({ itemAs: v })} /></div>
+        <div className="space-y-1.5"><Lbl>For each item run a rule (slug)</Lbl><In label="Rule" mono value={d.rule} onChange={v => set({ rule: v })} /></div>
+        <div className="space-y-1.5"><Lbl>At most this many at once</Lbl><In label="Limit" value={d.limit ?? 4} onChange={v => set({ limit: Math.max(1, Number(v) || 1) })} /></div>
+        {saveAs('results')}
+      </>}
+      {k === 'aggregate' && <>
+        <div className="space-y-1.5"><Lbl>Over the list</Lbl><In label="List" mono value={d.from ?? 'parallel.list'} onChange={v => set({ from: v })} /></div>
+        <div className="space-y-1.5"><Lbl>Measures</Lbl>
+          {(d.measures || []).map((m: any, i: number) => (
+            <div key={i} className="grid grid-cols-[1fr_96px_1fr_28px] gap-1 items-center">
+              <In label="Name" value={m.name} onChange={v => set({ measures: d.measures.map((x: any, j: number) => j === i ? { ...x, name: v } : x) })} />
+              <Dropdown value={m.op || 'count'} onChange={v => set({ measures: d.measures.map((x: any, j: number) => j === i ? { ...x, op: v } : x) })}
+                options={['count', 'sum', 'min', 'max', 'avg', 'any', 'all', 'best', 'worst', 'list'].map(o => ({ value: o, label: o }))} />
+              <In label="Field" mono value={m.field} placeholder="value" onChange={v => set({ measures: d.measures.map((x: any, j: number) => j === i ? { ...x, field: v } : x) })} />
+              <button className="h-8 w-7 grid place-items-center hover:bg-[#e8e8e8]" aria-label="Remove" onClick={() => set({ measures: d.measures.filter((_: any, j: number) => j !== i) })}><Trash2 className="h-3.5 w-3.5" /></button>
+              <div className="col-span-4"><In label="Only rows where" mono value={m.where} placeholder="only rows where, e.g. outcome === 'Approve'" onChange={v => set({ measures: d.measures.map((x: any, j: number) => j === i ? { ...x, where: v } : x) })} /></div>
+            </div>
+          ))}
+          <button className="h-8 text-[14px] text-[#0f62fe] flex items-center gap-1" onClick={() => set({ measures: [...(d.measures || []), { name: '', op: 'count' }] })}><Plus className="h-4 w-4" /> Add measure</button>
+        </div>
+        <div className="space-y-1.5"><Lbl>Group by (empty: one summary)</Lbl><In label="Group by" mono value={d.groupBy} onChange={v => set({ groupBy: v || undefined })} /></div>
+        {saveAs('summary')}
+      </>}
+      {(k === 'errorHandler' || k === 'errorhandler') && <>
+        <Lbl>Fallback values (the failure is kept as error)</Lbl>
+        <Pairs rows={d.fields || []} onChange={r => set({ fields: r })} a="name" b="value" aLabel="Name" bLabel="Value" bMono={false} />
+        {saveAs('fallback')}
+      </>}
       {k === 'scorecard' && <>
         <div className="space-y-1.5"><Lbl>Scorecard</Lbl>
           <Dropdown value={d.rule} placeholder="Choose a scorecard" onChange={v => set({ rule: v })}
