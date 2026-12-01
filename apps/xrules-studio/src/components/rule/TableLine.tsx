@@ -46,10 +46,10 @@ const Remove = ({ label, onClick, disabled }: { label: string; onClick: () => vo
   <button type="button" tabIndex={-1} aria-label={label} disabled={disabled} onClick={onClick} className="h-8 w-8 flex items-center justify-center text-[#525252] hover:bg-[#e8e8e8] disabled:opacity-30"><Trash2 className="h-4 w-4" /></button>
 );
 
-export function TableLine({ table, name, label, words = [], get, onChange, readOnly }: {
+export function TableLine({ table, name, label, words = [], get, onChange, readOnly, onBackToFormula }: {
   table: RuleTable; name: string; label: (p: string) => string; words?: Word[];
   /** reads a Try-with value; undefined: no values given yet */ get?: (w: string) => any;
-  onChange?: (t: RuleTable) => void; readOnly?: boolean;
+  onChange?: (t: RuleTable) => void; readOnly?: boolean; onBackToFormula?: () => void;
 }) {
   const ro = readOnly || !onChange;
   const set = (t: RuleTable) => onChange?.(t);
@@ -235,7 +235,7 @@ export function TableLine({ table, name, label, words = [], get, onChange, readO
   }
   return (
     <div className="space-y-1" data-table-kind={table.kind}>
-      {!ro && <button type="button" className={link} onClick={() => setEditing(false)}>Done</button>}
+      {!ro && <div className="flex gap-1"><button type="button" className={link} onClick={() => setEditing(false)}>Done</button>{onBackToFormula && <button type="button" className={link} onClick={onBackToFormula}>Back to the formula</button>}</div>}
       {body}
       {problems.length > 0 && <ul className="text-[14px] text-[#8e6a00] space-y-0.5">{problems.map(p => <li key={p}>{p}</li>)}</ul>}
       {get && given && <div className="text-[14px] text-[#525252]">With the Try-with values: <b className="font-semibold text-[#161616] tabular-nums">{label(name)} = {valText(given.value)}</b>{given.reasons?.length ? ` · ${given.reasons.join(', ')}` : ''}</div>}
