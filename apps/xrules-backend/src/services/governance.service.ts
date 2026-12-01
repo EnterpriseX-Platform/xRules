@@ -19,6 +19,9 @@ export async function assertPublishable(projectId: string, targetType: string, t
   const { assertTestsPass } = await import('../platform/testing.js');
   await assertTestsPass(targetType, targetId);
   if (!(await reviewRequired(projectId))) return;
+  // in a fix session a System Administrator may put a fix live without a separate approval when the owner allows self-approval
+  { const p = await prisma.project.findUnique({ where: { id: projectId }, select: { workspaceId: true } }); const bg = await import('./breakglass.service.js');
+    if (p && await bg.activeSession(p.workspaceId, _user.userId) && ((_user as any).emergencyFix || await bg.allowSelfApprove(p.workspaceId))) return; }
   // an approval counts only for what was approved: any edit after it needs a new one
   const ok = await prisma.reviewRequest.findFirst({ where: { projectId, targetType, targetId, status: 'APPROVED' }, orderBy: { decidedAt: 'desc' } });
   const now = await snapshotOf(targetType, targetId).catch(() => null);
@@ -66,10 +69,12 @@ export async function decide(id: string, decision: 'APPROVED' | 'REJECTED', note
   const ok = await can(user, ar.area, 'approve', { workspaceId: p!.workspaceId, projectId: r.projectId, product: ar.product });
   if (!ok.allowed) throw new ForbiddenError(`You are not an approver here: ${ok.reason}`);
   if (r.status !== 'PENDING') throw new ValidationError(`review is ${r.status.toLowerCase()}`);
-  if (r.submittedBy === (user.email || user.userId)) throw new ForbiddenError('You cannot approve your own submission');
+  const bgs = await import('./breakglass.service.js');
+  const selfOk = !!(await bgs.activeSession(p!.workspaceId, user.userId)) && await bgs.allowSelfApprove(p!.workspaceId);
+  if (!selfOk && r.submittedBy === (user.email || user.userId)) throw new ForbiddenError('You cannot approve your own submission');
   // the person who created the object cannot approve it either
   const creator = r.targetType === 'rule' ? (await prisma.rule.findUnique({ where: { id: r.targetId }, select: { createdById: true } }))?.createdById : undefined;
-  if (creator && creator === user.userId) throw new ForbiddenError('You created this, so someone else must approve it');
+  if (!selfOk && creator && creator === user.userId) throw new ForbiddenError('You created this, so someone else must approve it');
   const out = await prisma.reviewRequest.update({ where: { id }, data: { status: decision, reviewedBy: user.email || user.userId, decisionNote: note, decidedAt: new Date() } });
   await setState(r.targetType, r.targetId, decision);
   await audit(r.projectId, user, `review.${decision.toLowerCase()}`, r.targetType, r.targetId);
@@ -105,6 +110,8 @@ export async function audit(projectId: string, user: AuthUser, action: string, e
   // audit_logs columns are resource / resourceId / details, and a user is required
   if (!user.userId || user.userId === '__system__') return;
   const teams = await (await import('./access.service.js')).teamNames(p.workspaceId, user).catch(() => []);
+  const fix = await (await import('./breakglass.service.js')).activeSession(p.workspaceId, user.userId).catch(() => null);
+  if (fix) meta = { ...(meta ?? {}), fixSession: fix.id, reason: fix.reason, ticket: fix.ticket || null };
   await prisma.auditLog.create({ data: { workspaceId: p.workspaceId, userId: user.userId, action, resource: entityType, resourceId: entityId, details: { projectId, ...(teams.length ? { teams } : {}), ...(meta ?? {}) } } }).catch(() => {});
 }
 

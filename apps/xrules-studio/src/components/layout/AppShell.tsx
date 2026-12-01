@@ -1,5 +1,6 @@
 'use client';
 
+import { FixSessionBar } from './FixSessionBar';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
 import { CommandPalette } from './CommandPalette';
@@ -13,6 +14,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <BesideProvider>
     <div className="flex flex-col h-screen overflow-hidden bg-bg">
       <Topbar />
+      <FixSessionBar />
       <div className="flex-1 flex min-h-0">
         <Sidebar />
         <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden bg-bg relative">

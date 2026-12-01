@@ -17,7 +17,9 @@ r.get('/', h(async (req, res) => {
   const w = await prisma.workspace.findUnique({ where: { id: t.id }, include: { _count: { select: { projects: true, members: true, apiKeys: true } } } });
   const perms: any = { admin: t.role === 'OWNER' || t.role === 'ADMIN', integrate: ['OWNER', 'ADMIN', 'INTEGRATOR'].includes(t.role), write: t.role !== 'VIEWER', approve: !!t.canApprove || t.role === 'OWNER' || t.role === 'ADMIN', tune: !!t.canTune || t.role === 'OWNER' || t.role === 'ADMIN' };
   // teams and permissions (Organization settings > Teams): when the user is in a team, the team rights decide
-  const access = await (await import('../services/access.service.js')).mine(t.id, req.user!);
+  const access: any = await (await import('../services/access.service.js')).mine(t.id, req.user!);
+  const bgv = await (await import('../services/breakglass.service.js')).view(t.id, req.user!).catch(() => null);
+  access.breakGlass = !!bgv?.me; access.fixSession = bgv?.active || null;
   if (access.teams.length) {
     const has = (a: string, x: string) => (access.rights as any)[a]?.includes(x);
     perms.integrate = has('integration', 'edit'); perms.write = Object.values(access.rights).some((l: any) => l.includes('edit'));
@@ -49,6 +51,16 @@ r.get('/access/can', h(async (req, res) => {
   const q = req.query as any;
   res.json({ success: true, data: await (await ACC()).can(req.user!, q.area, q.action, { workspaceId: req.tenant!.id, projectId: q.projectId || undefined, product: q.product || undefined, resourceType: q.resourceType || undefined, resourceId: q.resourceId || undefined }) });
 }));
+
+// ---- System Administrator (break-glass) and fix sessions
+const BG = () => import('../services/breakglass.service.js');
+r.get('/breakglass', h(async (req, res) => { res.json({ success: true, data: await (await BG()).view(req.tenant!.id, req.user!) }); }));
+r.post('/breakglass', h(async (req, res) => { res.json({ success: true, data: await (await BG()).configure(req.tenant!.id, req.body, req.user!) }); }));
+r.post('/fix-sessions', h(async (req, res) => { res.status(201).json({ success: true, data: await (await BG()).start(req.tenant!.id, req.body, req.user!) }); }));
+r.post('/fix-sessions/emergency-fix', h(async (req, res) => { res.status(201).json({ success: true, data: await (await BG()).emergencyFix(req.body, req.user!) }); }));
+r.post('/fix-sessions/emergency-revert', h(async (req, res) => { res.json({ success: true, data: await (await BG()).emergencyRevert(req.body, req.user!) }); }));
+r.post('/fix-sessions/:id/confirm', h(async (req, res) => { res.json({ success: true, data: await (await BG()).confirm(req.tenant!.id, req.params.id, req.user!) }); }));
+r.post('/fix-sessions/:id/end', h(async (req, res) => { res.json({ success: true, data: await (await BG()).end(req.tenant!.id, req.params.id, req.user!) }); }));
 
 r.get('/members', h(async (req, res) => {
   const ms = await prisma.workspaceMember.findMany({ where: { workspaceId: req.tenant!.id }, include: { user: true }, orderBy: { createdAt: 'asc' } });
@@ -91,6 +103,7 @@ r.put('/members/:userId', h(async (req, res) => {
     if (!ROLES.includes(role)) throw new ValidationError(`Role must be one of ${ROLES.join(', ')}`);
     if ((m.role === 'OWNER' || role === 'OWNER') && t.role !== 'OWNER') throw new ForbiddenError('Only an owner can change owners');
     if (m.role === 'OWNER' && role !== 'OWNER' && (await owners(t.id)) <= 1) throw new ValidationError('A tenant needs at least one owner');
+    if (role !== 'OWNER' && role !== 'ADMIN') await (await import('../services/breakglass.service.js')).assertNotLast(t.id, m.userId);
     data.role = role;
   }
   if (req.body?.canApprove !== undefined) data.canApprove = !!req.body.canApprove;
@@ -109,6 +122,8 @@ r.delete('/members/:userId', h(async (req, res) => {
   if (!m) throw new NotFoundError('Member');
   if (m.role === 'OWNER' && !self && t.role !== 'OWNER') throw new ForbiddenError('Only an owner can remove owners');
   if (m.role === 'OWNER' && (await owners(t.id)) <= 1) throw new ValidationError('A tenant needs at least one owner');
+  await (await import('../services/breakglass.service.js')).assertNotLast(t.id, m.userId);
+  await (await import('../services/breakglass.service.js')).dropMember(t.id, m.userId);
   const u = await prisma.user.findUnique({ where: { id: m.userId }, select: { email: true, name: true } });
   const access = await prisma.projectMember.findMany({ where: { userId: m.userId, project: { workspaceId: t.id } }, select: { projectId: true, role: true } });
   await prisma.$transaction([

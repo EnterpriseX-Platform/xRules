@@ -125,6 +125,9 @@ export async function can(user: AuthUser, area: Area, action: Action, ctx: Ctx =
   if (!ws) return { allowed: false, reason: 'No organization', teams: [] };
   const m = await prisma.workspaceMember.findFirst({ where: { workspaceId: ws, userId: user.userId } });
   if (!m) return { allowed: false, reason: 'Not a member of this organization', teams: [] };
+  // System Administrator (break-glass) in an active fix session may do everything
+  const fix = await (await import('./breakglass.service.js')).activeSession(ws, user.userId).catch(() => null);
+  if (fix) return { allowed: true, reason: `Fix session: ${fix.reason}`, teams: ['System Administrator (fix session)'] };
   const cfg = await getConfig(ws);
   const teams = await teamsOf(ws, user, cfg);
   if (!teams.length) {
