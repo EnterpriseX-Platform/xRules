@@ -3,7 +3,7 @@
 import {
   Clock, Database, Shuffle, Filter, Combine, ShieldCheck, Layers, BellRing,
   LogIn, Search, FileCheck2, FileCode2, CheckCheck, GitBranch, Split, Merge, Wand2, LogOut, Globe,
-  ArrowDownToLine, ArrowUpFromLine, Workflow, Webhook, Hand, KeyRound, List, ListFilter, Gauge, ArrowDownWideNarrow, Coins, Boxes, Route, ScrollText, Signpost, Cpu, Calculator, PenLine, DatabaseZap, BrainCircuit, ShieldAlert, Repeat, Sigma, Timer, OctagonX, Table2, ArrowDownUp, HardDrive, UserCheck, Rows3,
+  ArrowDownToLine, ArrowUpFromLine, Workflow, Webhook, Hand, KeyRound, List, ListFilter, Gauge, ArrowDownWideNarrow, Coins, Boxes, Route, ScrollText, Signpost, Cpu, Calculator, PenLine, DatabaseZap, BrainCircuit, ShieldAlert, Repeat, Sigma, Timer, Octagon, Table, ArrowDownUp, HardDrive, UserCheck,
 } from 'lucide-react';
 
 export type FlowKindName = 'data' | 'decision' | 'integration' | 'api' | 'trigger';
@@ -71,10 +71,10 @@ export const STEPS: StepMeta[] = [
   { kind: 'foreach',   label: 'FOR EACH',   title: 'For each',      icon: Repeat,      tile: '#e8daff', ink: '#6929c4', group: 'Flow', flows: ['api', 'trigger', 'decision', 'integration'], sub: d => d?.list ? `each of ${String(d.list).replace(/^input\.body\./, '')}` : undefined },
   { kind: 'aggregate', label: 'AGGREGATE',  title: 'Aggregate',     icon: Sigma,       tile: '#e8daff', ink: '#6929c4', group: 'Flow', flows: ['api', 'trigger', 'decision', 'integration'], sub: d => (d?.measures || []).map((m: any) => m?.name).filter(Boolean).join(', ') || undefined },
   { kind: 'errorHandler', label: 'ERROR HANDLER', title: 'If it fails', icon: ShieldAlert, tile: '#ffd7d9', ink: '#a2191f', group: 'Flow', flows: ['api', 'trigger', 'decision', 'integration'], sub: d => `${(d?.fields || []).length} fallback values` },
-  { kind: 'switch',    label: 'SWITCH',     title: 'Switch by value', icon: Rows3,    tile: '#ffd8bd', ink: '#8a3800', group: 'Flow', flows: ['api', 'trigger', 'decision', 'integration'], sub: d => d?.value ? String(d.value).replace(/^input\.body\./, '') : undefined },
+  { kind: 'switch',    label: 'SWITCH',     title: 'Switch by value', icon: Split,       tile: '#ffd8bd', ink: '#8a3800', group: 'Flow', flows: ['api', 'trigger', 'decision', 'integration'], sub: d => d?.value ? String(d.value).replace(/^input\.body\./, '') : undefined },
   { kind: 'wait',      label: 'WAIT',       title: 'Wait',          icon: Timer,       tile: '#e0e0e0', ink: '#161616', group: 'Flow', flows: ['api', 'trigger', 'decision', 'integration'], sub: d => `${d?.ms ?? 0} ms` },
-  { kind: 'stop',      label: 'STOP',       title: 'Stop and answer', icon: OctagonX,  tile: 'transparent', ink: '#3B4752', end: true, group: 'Flow', flows: ['api', 'trigger', 'decision', 'integration'], sub: d => d?.status ? `status ${d.status}` : 'return to caller' },
-  { kind: 'decisiontable', label: 'DECISION TABLE', title: 'Decision table', icon: Table2, tile: '#d0e2ff', ink: '#0043ce', group: 'Decide', flows: ['api', 'trigger', 'decision', 'integration'], sub: d => `${(d?.rows || []).length} rows · ${d?.hit === 'all' ? 'every match' : 'first match'}` },
+  { kind: 'stop',      label: 'STOP',       title: 'Stop and answer', icon: Octagon,  tile: 'transparent', ink: '#3B4752', end: true, group: 'Flow', flows: ['api', 'trigger', 'decision', 'integration'], sub: d => d?.status ? `status ${d.status}` : 'return to caller' },
+  { kind: 'decisiontable', label: 'DECISION TABLE', title: 'Decision table', icon: Table, tile: '#d0e2ff', ink: '#0043ce', group: 'Decide', flows: ['api', 'trigger', 'decision', 'integration'], sub: d => `${(d?.rows || []).length} rows · ${d?.hit === 'all' ? 'every match' : 'first match'}` },
   { kind: 'filterlist', label: 'FILTER LIST', title: 'Filter list',  icon: ListFilter,  tile: '#e8daff', ink: '#6929c4', group: 'Data', flows: ['api', 'trigger', 'decision', 'integration'], sub: d => d?.where },
   { kind: 'sortlist',  label: 'SORT LIST',  title: 'Sort list',     icon: ArrowDownUp, tile: '#e8daff', ink: '#6929c4', group: 'Data', flows: ['api', 'trigger', 'decision', 'integration'], sub: d => d?.by ? `${d.by} ${d.order === 'desc' ? 'high first' : 'low first'}` : undefined },
   { kind: 'cache',     label: 'CACHE',      title: 'Cache',         icon: HardDrive,   tile: '#a7f0ba', ink: '#0e6027', group: 'Data', flows: ['api', 'trigger', 'decision', 'integration'], sub: d => d?.mode === 'set' ? 'keep' : 'read' },
