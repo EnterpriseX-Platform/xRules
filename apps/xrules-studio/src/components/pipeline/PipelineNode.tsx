@@ -63,11 +63,6 @@ export function PipelineNode({ type, data, selected }: NodeProps) {
       {!first && ((d.__in || 0) > 1
         ? Array.from({ length: d.__in }).map((_, i) => <Handle key={`l${i}`} type="target" position={Position.Left} id={`l${i}`} className={port} style={{ top: (h * (i + 1)) / (d.__in + 1) }} />)
         : <Handle type="target" position={Position.Left} id="l" className={port} style={{ top: h / 2 }} />)}
-      {/* the other sides: shown on hover, a line may start or end on any of them */}
-      {side(Position.Top, 'st', 'source', { left: '50%' })}{side(Position.Bottom, 'sb', 'source', { left: '50%' })}
-      {!first && side(Position.Left, 'sl', 'source', { top: h / 2 + 0.01 })}
-      {!first && side(Position.Top, 'tt', 'target', { left: '50%' })}{!first && side(Position.Bottom, 'tb', 'target', { left: '50%' })}
-      {side(Position.Right, 'tr', 'target', { top: h / 2 + 0.01 })}
       <span className="grid place-items-center w-9 h-9 rounded-[9px]" style={{ background: tone.tile, color: tone.ink, boxShadow: tone === END ? 'inset 0 0 0 1.5px #AEB8B6' : undefined }}>
         <Icon className="h-5 w-5" strokeWidth={1.7} />
       </span>
@@ -79,6 +74,11 @@ export function PipelineNode({ type, data, selected }: NodeProps) {
       {ran && <span className="absolute -top-2 -left-2 grid place-items-center w-[18px] h-[18px] rounded-full bg-[#2E9A5B] text-white shadow-[0_0_0_2px_#FBFCFC]"><Check className="h-3 w-3" strokeWidth={2.6} /></span>}
       {failed && <span className="absolute -top-2 -left-2 w-[18px] h-[18px] rounded-full bg-[#E4452E] shadow-[0_0_0_2px_#FBFCFC]" />}
       {outs.map((o, i) => <Handle key={o.id} type="source" position={Position.Right} id={o.id} className={port} style={{ top: portY(i) }} />)}
+      {/* the other sides, after the default ports (a line without a port joins the first one): shown on hover */}
+      {side(Position.Top, 'st', 'source', { left: '50%' })}{side(Position.Bottom, 'sb', 'source', { left: '50%' })}
+      {!first && side(Position.Left, 'sl', 'source', { top: h / 2 + 0.01 })}
+      {!first && side(Position.Top, 'tt', 'target', { left: '50%' })}{!first && side(Position.Bottom, 'tb', 'target', { left: '50%' })}
+      {side(Position.Right, 'tr', 'target', { top: h / 2 + 0.01 })}
       {outs.length > 1 && outs.map((o, i) => (
         <span key={`ol-${o.id}`} className="absolute whitespace-nowrap pointer-events-none text-[12.5px] leading-4 font-semibold text-[#56636D]" style={{ left: 'calc(100% + 10px)', top: portY(i) - 18 }}>{o.label}</span>
       ))}
