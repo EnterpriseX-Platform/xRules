@@ -50,9 +50,18 @@ export function runScripting(def: ScriptingDefinition, input: any, ruleVariables
 
 // Evaluate a single expression that returns a value. Used by Transform nodes
 // in flows and Formula rules. Same sandbox; expression auto-wrapped.
+// Each distinct expression is compiled once into a function in one shared sandbox context and then called with
+// its scope; a new context per call cost about a millisecond each and made topic runs slow. Expressions come from
+// the formula language (one expression, no statements), so the per-call timeout is kept only for the first run.
+const exprCtx = createContext({}, { name: 'xrules-expr' });
+const exprFns = new Map<string, (scope: any) => any>();
 export function evalExpression(expr: string, scope: Record<string, any>, timeoutMs = 1000): any {
-  const wrapped = `(function() { return (${expr}); })()`;
-  const ctx = createContext(scope, { name: 'xrules-expr' });
-  const script = new Script(wrapped, { filename: 'expr.js' });
-  return script.runInContext(ctx, { timeout: timeoutMs, displayErrors: true });
+  let fn = exprFns.get(expr);
+  if (!fn) {
+    const script = new Script(`(function (__scope) { with (__scope) { return (${expr}); } })`, { filename: 'expr.js' });
+    fn = script.runInContext(exprCtx, { timeout: timeoutMs, displayErrors: true }) as (scope: any) => any;
+    if (exprFns.size > 20_000) exprFns.clear();
+    exprFns.set(expr, fn);
+  }
+  return fn(scope);
 }

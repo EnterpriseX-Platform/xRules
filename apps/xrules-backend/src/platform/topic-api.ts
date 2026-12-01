@@ -27,17 +27,17 @@ function schemaOf(samples: any[]): any {
   if (!xs.length) return {};
   const kinds = new Set(xs.map(v => (Array.isArray(v) ? 'array' : typeof v)));
   let s: any;
-  if (kinds.size > 1) s = kinds.has('object') || kinds.has('array') ? {} : kinds.has('string') ? { type: 'string' } : { type: 'number' };
+  // a word that is a number in one answer and text in another: any value, the description says which kinds were seen
+  if (kinds.size > 1) s = { description: `One of: ${[...kinds].join(', ')}` };
   else {
     const k = [...kinds][0];
-    if (k === 'number') s = { type: xs.every(v => Number.isInteger(v)) ? 'integer' : 'number', example: xs[0], 'x-range': [Math.min(...xs), Math.max(...xs)] };
+    if (k === 'number') s = { type: 'number', example: xs[0], 'x-range': [Math.min(...xs), Math.max(...xs)] };
     else if (k === 'string') { const d = Array.from(new Set(xs)); s = { type: 'string', example: xs[0], ...(d.length <= 30 ? { 'x-values': d } : {}) }; }
     else if (k === 'boolean') s = { type: 'boolean' };
     else if (k === 'array') s = { type: 'array', items: schemaOf(xs.flat()) };
     else s = objectSchema(xs);
   }
-  if (s.type === 'integer' && kinds.size === 1 && xs.some(v => !Number.isInteger(v))) s.type = 'number';
-  return nullable && s.type ? { ...s, nullable: true } : s;
+  return nullable && s.type ? { ...s, nullable: true } : s;   // no type (any value) already takes null
 }
 function objectSchema(objs: any[], requireAll = false): any {
   const keys = Array.from(new Set(objs.flatMap(o => Object.keys(o || {})))).filter(k => !k.startsWith('_'));
@@ -66,7 +66,7 @@ export async function exposeTopic(topicId: string, body: { basePath?: string; na
 
   const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: topicId }, orderBy: { createdAt: 'asc' } });
   const inputs = cases.map(c => c.input as any).filter(x => x && typeof x === 'object');
-  const sample = inputs.slice(0, 25);
+  const sample = inputs.slice(0, 200);   // every case's answer shapes the response schema
   const answers = [] as any[];
   for (const i of sample) answers.push((await runTopic(topicId, i)).output);
   const requestSchema = { ...objectSchema(inputs, true), title: `${t.name} request` };
@@ -83,8 +83,9 @@ export async function exposeTopic(topicId: string, body: { basePath?: string; na
   if (existing) {
     specId = existing.specId; opId = existing.id;
     const live = existing.spec.status === 'PUBLISHED';
-    // a live API is left as it is (the topic's own edits reach it anyway); a draft gets fresh schemas
-    if (!live) {
+    // a live API keeps its address and stays live; its schemas follow the topic's answers again
+    if (live) await prisma.apiOperation.update({ where: { id: opId }, data: { requestSchema: requestSchema as any, responseSchema: responseSchema as any } });
+    else {
       await specs.updateOperation(opId, { requestSchema, responseSchema, summary: `Decide ${t.name}` }, user);
       await prisma.flow.update({ where: { id: existing.flowId }, data: { graph: graph as any } });
     }

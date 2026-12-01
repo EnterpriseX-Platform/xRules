@@ -10,7 +10,8 @@ import { runBatch } from '../platform/bulk.js';
 
 const r = Router();
 const ajv = new Ajv({ allErrors: true, strict: false });
-const validators = new Map<string, any>();
+// compiled per schema object: a reloaded routing table (new schema) compiles again
+const validators = new WeakMap<object, any>();
 
 // ---- spec routing table (refreshed every 30 s or on demand)
 type Route = { workspaceId: string; specId: string; projectId: string; opId: string; flowId: string; method: string; re: RegExp; keys: string[]; requestSchema: any };
@@ -82,8 +83,8 @@ const handler = async (req: Request, res: Response, next: any) => {
     const m = route.re.exec(path)!;
     const params: any = {}; route.keys.forEach((k, i) => (params[k] = decodeURIComponent(m[i + 1])));
     if (route.requestSchema && req.method !== 'GET' && !batch) {
-      let v = validators.get(route.opId);
-      if (!v) { v = ajv.compile(route.requestSchema); validators.set(route.opId, v); }
+      let v = validators.get(route.requestSchema);
+      if (!v) { v = ajv.compile(route.requestSchema); validators.set(route.requestSchema, v); }
       if (!v(req.body)) return err(res, 400, 'INVALID_REQUEST', 'Request body does not match the schema',
         { details: v.errors.map((e: any) => ({ field: e.instancePath || e.params?.missingProperty, message: e.message })) });
     }
@@ -93,7 +94,7 @@ const handler = async (req: Request, res: Response, next: any) => {
       if (!items) return err(res, 400, 'INVALID_REQUEST', 'Body must be { items: [...] }');
       if (items.length > 1000) return err(res, 413, 'TOO_MANY_ITEMS', 'At most 1,000 items per batch; use a Bulk Run for more');
       if (route.requestSchema) {
-        let v = validators.get(route.opId); if (!v) { v = ajv.compile(route.requestSchema); validators.set(route.opId, v); }
+        let v = validators.get(route.requestSchema); if (!v) { v = ajv.compile(route.requestSchema); validators.set(route.requestSchema, v); }
         const bad = items.findIndex((it: any) => !v(it));
         if (bad >= 0) return err(res, 400, 'INVALID_REQUEST', `items[${bad}] does not match the schema`, { details: v.errors });
       }

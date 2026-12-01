@@ -134,7 +134,7 @@ async function runSteps(t: any, input: any, set: ReturnType<typeof topicSettings
       if (r) {
         const def: any = r.definition || {};
         if (r.type === 'DECISION_TABLE') lines = (def.rules || []).map((row: any, i: number) => (rowMatches(def, row, ctx) ? i + 1 : 0)).filter(Boolean);
-        o = r.type === 'DECISION_TABLE' && usesGroupsOrReasons(def) ? evaluateTable(def, ctx, catalogue) : ((await executeRule(r.id, ctx, { __definition: def }, SYSTEM)) as any).output;
+        o = r.type === 'DECISION_TABLE' && usesGroupsOrReasons(def) ? evaluateTable(def, ctx, catalogue) : ((await executeRule(r.id, ctx, { __definition: def, __rule: r }, SYSTEM)) as any).output;
       } else {
         const { runArtifact } = await import('./runner.js');
         const res = await runArtifact(t.projectId, f!.id, ctx, { draft: true });

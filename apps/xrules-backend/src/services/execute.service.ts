@@ -283,9 +283,12 @@ async function executeRuleIn(ruleId: string, input: any, context: any, user: Aut
     throw new ValidationError('Rule ID and input are required');
   }
 
+  // a topic run hands over the rule row it already holds and keeps its own record: no lookup, no execution row, no webhook
+  const inline = context?.__rule;
+  if (inline) { const { __rule, ...rest } = context; context = rest; }
   // Accept id, slug, or alias
   const looksLikeId = /^[a-z0-9]{20,30}$/i.test(ruleId);
-  let rule = looksLikeId
+  let rule: any = inline ? inline : looksLikeId
     ? await prisma.rule.findUnique({
         where: { id: ruleId },
         include: { project: { include: { workspace: true } } },
@@ -369,6 +372,7 @@ async function executeRuleIn(ruleId: string, input: any, context: any, user: Aut
     }
 
     const duration = Date.now() - startTime;
+    if (inline) return { id: null, ruleId: rule.id, version: rule.version, input, output, success: true, duration, executedAt: new Date().toISOString() };
 
     const execution = await prisma.execution.create({
       data: {
@@ -401,6 +405,7 @@ async function executeRuleIn(ruleId: string, input: any, context: any, user: Aut
   } catch (execError) {
     const duration = Date.now() - startTime;
     const errorMsg = execError instanceof Error ? execError.message : 'Execution failed';
+    if (inline) throw execError;
 
     const failed = await prisma.execution.create({
       data: {
