@@ -1,0 +1,468 @@
+// "Ready to go live?" — every check of every artifact in a product release, each owned by a team.
+// A release of a product holds its topics (rules), the scorecards they pin and the decision API that serves them.
+// Each artifact carries suites from the teams: Risk (reference match, monotonic bins, gaps/overlaps, distribution),
+// Model Validation (KS, Gini/AUC, PSI vs baseline, backtest; approval), Credit Policy (expected results, line coverage,
+// regression), Policy Approver (impact, sign-off), Architecture (API contract, mocks, resilience, security),
+// Ops / Release (performance, smoke, rollback drill) and Audit (evidence report).
+// Runs are kept in the audit log (gate.run), with a hash per artifact: a run re-checks only artifacts that changed.
+// Submit is refused while a blocking check fails, naming the team that must fix it.
+import { createHash } from 'crypto';
+import { prisma } from '../config/database.js';
+import { NotFoundError, ValidationError, AppError, ForbiddenError } from '../utils/errors.js';
+import { assertProjectAccess } from '../services/_access.js';
+import type { AuthUser } from '../middleware/auth.js';
+import { TEAMS, hasTeam, teamsFor } from './teams.js';
+import { contractOf, evaluate } from './scorecards.js';
+
+export type Line = { ok: boolean; name: string; detail?: string; value?: any };
+export type SuiteResult = { key: string; artifact: string; artifactType: 'topic' | 'scorecard' | 'api'; artifactName: string; team: string; suite: string; blocking: boolean; lines: Line[]; ok: boolean; ms: number; reused?: boolean; at: string };
+type Artifact = { id: string; type: 'topic' | 'scorecard' | 'api'; name: string; hash: string; topicId?: string; item?: any; refRule?: any; pin?: any; op?: any };
+
+const sha = (x: any) => createHash('sha1').update(JSON.stringify(x)).digest('hex').slice(0, 16);
+const key = (projectId: string, product: string) => `${projectId}:${product}`;
+const isReject = (v: any) => /reject/i.test(String(v ?? ''));
+const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
+
+// ---------- the release: product → artifacts
+async function artifactsOf(projectId: string, product: string): Promise<{ topics: any[]; list: Artifact[] }> {
+  const topics = await prisma.topic.findMany({ where: { projectId, deletedAt: null, OR: [{ product }, { id: product }] }, orderBy: { name: 'asc' } });
+  if (!topics.length) throw new NotFoundError(`Product ${product}`);
+  const list: Artifact[] = [];
+  for (const t of topics) {
+    const rules = await prisma.rule.findMany({ where: { topicId: t.id, deletedAt: null, status: { not: 'ARCHIVED' as any } }, orderBy: { id: 'asc' } });
+    const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: t.id }, select: { id: true, updatedAt: true } });
+    list.push({ id: t.id, type: 'topic', name: t.name, topicId: t.id, hash: sha([t.stages, t.settings, rules.map(r => [r.id, r.definition, r.libraryRef]), cases.map(c => [c.id, c.updatedAt])]) });
+    for (const r of rules) {
+      const ref: any = r.libraryRef; if (!ref?.itemId) continue;
+      const item = await prisma.rule.findUnique({ where: { id: ref.itemId } });
+      if (!item || !contractOf(item)) continue;
+      const vs = await prisma.ruleVersion.findMany({ where: { ruleId: item.id }, select: { version: true, status: true, definition: true } });
+      list.push({ id: item.id, type: 'scorecard', name: `Scorecard ${contractOf(item)!.code} · ${item.name}`, topicId: t.id, item, refRule: r, pin: ref.pin,
+        hash: sha([item.definition, item.outputSchema, vs, ref.pin, cases.map(c => [c.id, c.updatedAt])]) });
+    }
+    const ops = await prisma.apiOperation.findMany({ where: { spec: { projectId } }, include: { flow: true, spec: { include: { project: { include: { workspace: true } } } } } });
+    for (const o of ops.filter(o => ((o.flow?.graph as any)?.nodes || []).some((n: any) => n.type === 'topicCall' && n.data?.topicId === t.id)))
+      list.push({ id: o.id, type: 'api', name: `${o.method} ${o.spec.basePath}${o.path} · ${o.spec.name}`, topicId: t.id, op: o, hash: sha([o.requestSchema, o.responseSchema, o.spec.status, o.spec.updatedAt, o.flow?.graph]) });
+  }
+  return { topics, list };
+}
+
+// ---------- shared per-run work: every case of a topic run once, with its trace and time
+type CaseRun = { id: string; name: string; input: any; exps: any[]; output: any; trace: any[]; ms: number; error?: string };
+function runner() {
+  const memo = new Map<string, Promise<CaseRun[]>>();
+  return (topicId: string) => {
+    if (!memo.has(topicId)) memo.set(topicId, (async () => {
+      const { runTopic } = await import('./topic-run.js');
+      const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: topicId }, orderBy: { createdAt: 'asc' } });
+      const out: CaseRun[] = [];
+      for (const c of cases) {
+        const t0 = Date.now();
+        try { const r = await runTopic(topicId, c.input); out.push({ id: c.id, name: c.name, input: c.input, exps: (c.expectations as any) || [], output: r.output, trace: r.trace, ms: Date.now() - t0 }); }
+        catch (e: any) { out.push({ id: c.id, name: c.name, input: c.input, exps: (c.expectations as any) || [], output: null, trace: [], ms: Date.now() - t0, error: String(e?.message || e) }); }
+      }
+      return out;
+    })());
+    return memo.get(topicId)!;
+  };
+}
+const expected = (c: CaseRun, path: string) => { const e = c.exps.find((x: any) => x.kind === 'equals' && String(x.path || '').replace(/^\$\.?/, '') === path); return e ? e.value : undefined; };
+
+// ---------- statistics
+function ksAuc(scores: number[], bad: boolean[]) {
+  const n = scores.length; const nb = bad.filter(Boolean).length; const ng = n - nb;
+  if (!nb || !ng) return { ks: null as number | null, auc: null as number | null };
+  // higher score = better (less likely bad)
+  const idx = scores.map((s, i) => i).sort((a, b) => scores[a] - scores[b]);
+  let cb = 0, cg = 0, ks = 0;
+  for (let k = 0; k < n; k++) { const i = idx[k]; if (bad[i]) cb++; else cg++; if (k === n - 1 || scores[idx[k + 1]] !== scores[i]) ks = Math.max(ks, Math.abs(cb / nb - cg / ng)); }
+  let wins = 0; for (let i = 0; i < n; i++) if (bad[i]) for (let j = 0; j < n; j++) if (!bad[j]) wins += scores[j] > scores[i] ? 1 : scores[j] === scores[i] ? 0.5 : 0;
+  return { ks, auc: wins / (nb * ng) };
+}
+function psi(base: number[], cur: number[], bins = 10) {
+  if (!base.length || !cur.length) return null;
+  const s = [...base].sort((a, b) => a - b); const cuts = Array.from({ length: bins - 1 }, (_, i) => s[Math.floor(((i + 1) * s.length) / bins)]);
+  const dist = (xs: number[]) => { const c = new Array(bins).fill(0); for (const x of xs) { let b = 0; while (b < cuts.length && x >= cuts[b]) b++; c[b]++; } return c.map(v => Math.max(v / xs.length, 1e-4)); };
+  const a = dist(base), b = dist(cur);
+  return a.reduce((t, p, i) => t + (b[i] - p) * Math.log(b[i] / p), 0);
+}
+
+// ---------- the suites
+type Ctx = { projectId: string; product: string; runs: ReturnType<typeof runner>; cfg: any; prev: any; signoffs: any[]; user: AuthUser; loadtest?: any; drill?: any };
+type Suite = { suite: string; team: string; blocking: boolean; run: (a: Artifact, x: Ctx) => Promise<Line[]> };
+
+async function scorecardRows(a: Artifact, x: Ctx, version?: any) {
+  const c = contractOf(a.item)!; const ref = x.cfg.referencePath || 'ApplicationScoreLog';
+  const label = x.cfg.labelPath || 'FinalDecision';
+  const rows: { name: string; input: any; result: any; reference: any; bad: boolean | null }[] = [];
+  for (const r of await x.runs(a.topicId!)) {
+    // the scorecard's own inputs: the request, plus words the product works out before it (from the product run)
+    const input: any = { ...(r.input || {}) };
+    for (const w of ((a.item.inputSchema as any)?.words || [])) if (input[w] === undefined && r.output?.[w] !== undefined) input[w] = r.output[w];
+    const res = await evaluate(a.item, version ?? (a.pin === 'latest' ? 'latest' : Number(a.pin)), input).catch((e: any) => ({ error: String(e?.message || e) } as any));
+    const lv = expected(r, label);
+    rows.push({ name: r.name, input, result: res, reference: expected(r, ref), bad: lv === undefined ? null : isReject(lv) });
+  }
+  return { rows, c };
+}
+
+const SUITES: Record<string, Suite[]> = {
+  scorecard: [
+    { suite: 'Reference match', team: TEAMS.RISK, blocking: true, run: async (a, x) => {
+      const { rows } = await scorecardRows(a, x);
+      const withRef = rows.filter(r => r.reference !== undefined && r.reference !== null && r.reference !== '');
+      const bad = withRef.filter(r => r.result?.scorecardId !== String(r.reference));
+      return [{ ok: withRef.length > 0 && !bad.length, name: `Scorecard output equals the reference on ${withRef.length - bad.length} of ${withRef.length} cases`,
+        detail: withRef.length ? bad.slice(0, 8).map(r => `${r.name}: ${r.result?.scorecardId ?? r.result?.error} (reference ${r.reference})`).join(' · ') || undefined : 'No case has a reference scorecard result' }];
+    } },
+    { suite: 'Monotonic bins', team: TEAMS.RISK, blocking: true, run: async (a, x) => {
+      const lines: Line[] = []; const def: any = a.item.definition || {};
+      for (const l of def.lines || []) if (l?.table?.kind === 'points') for (const at of l.table.attrs || []) {
+        const bins = (at.bins || []).filter((b: any) => b.when && (b.when.lo != null || b.when.hi != null)).sort((p: any, q: any) => (p.when.lo ?? -Infinity) - (q.when.lo ?? -Infinity));
+        if (bins.length < 2) continue;
+        const pts = bins.map((b: any) => Number(b.points)); const up = pts.every((p: number, i: number) => !i || p >= pts[i - 1]); const down = pts.every((p: number, i: number) => !i || p <= pts[i - 1]);
+        const must = (x.cfg.monotonic || []).includes(at.word);
+        lines.push({ ok: up || down || !must, name: `${l.name} · ${at.word}: points ${up ? 'rise' : down ? 'fall' : 'go up and down'} across ${bins.length} bins${must ? '' : ' (not required)'}`, detail: pts.join(', ') });
+      }
+      // a calculation: move one input over its range on each case and watch the score
+      const words: string[] = x.cfg.monotonic || ((a.item.inputSchema as any)?.words || []).filter((w: string) => /score|income/i.test(w));
+      const { rows, c } = await scorecardRows(a, x);
+      const base = rows.slice(0, 10);
+      for (const w of words) {
+        const vals = rows.map(r => Number(r.input[w])).filter(v => !isNaN(v)); if (!vals.length) continue;
+        const lo = Math.min(...vals), hi = Math.max(...vals); if (lo === hi) continue;
+        let breaks = 0; const v = a.pin === 'latest' ? 'latest' : Number(a.pin);
+        for (const r of base) {
+          let last = -Infinity;
+          for (let k = 0; k <= 20; k++) {
+            const s = (await evaluate(a.item, v, { ...r.input, [w]: lo + ((hi - lo) * k) / 20 }).catch(() => null))?.score;
+            if (typeof s === 'number') { if (s < last - 1e-9) breaks++; last = s; }
+          }
+        }
+        lines.push({ ok: breaks === 0, name: `${c.outputs.score} never falls as ${w} rises (${lo} to ${hi}, ${base.length} cases)`, detail: breaks ? `${breaks} drops` : undefined });
+      }
+      if (!lines.length) lines.push({ ok: true, name: 'No numeric bins or inputs to check' });
+      return lines;
+    } },
+    { suite: 'Gaps and overlaps', team: TEAMS.RISK, blocking: true, run: async (a, x) => {
+      const lines: Line[] = []; const def: any = a.item.definition || {};
+      const { tableProblems } = await import('../services/rule-tables.js');
+      for (const l of def.lines || []) {
+        if (l?.table) { const p = tableProblems(l.table); lines.push({ ok: !p.length, name: `${l.name}: ${p.length ? `${p.length} gaps or overlaps` : 'no gaps or overlaps'}`, detail: p.slice(0, 5).join(' · ') || undefined }); continue; }
+        // nested IF thresholds on one word must run one way, or a branch can never be reached
+        const chains: Record<string, { op: string; n: number }[]> = {};
+        for (const m of String(l?.expr || '').matchAll(/IF\(\s*([A-Za-z_][\w.]*)\s*(<=|<|>=|>)\s*(-?\d+(?:\.\d+)?)/g)) (chains[`${m[1]} ${m[2][0]}`] ||= []).push({ op: m[2], n: Number(m[3]) });
+        const bad: string[] = [];
+        for (const [k, xs] of Object.entries(chains)) if (xs.length > 1) {
+          const up = k.endsWith('<');
+          for (let i = 1; i < xs.length; i++) if (up ? xs[i].n < xs[i - 1].n : xs[i].n > xs[i - 1].n) bad.push(`${k.split(' ')[0]} ${xs[i].op} ${xs[i].n} after ${xs[i - 1].op} ${xs[i - 1].n} is never reached`);
+        }
+        if (Object.values(chains).some(xs => xs.length > 1)) lines.push({ ok: !bad.length, name: `${l.name}: thresholds ${bad.length ? 'overlap' : 'in order, no unreachable band'}`, detail: bad.join(' · ') || undefined });
+      }
+      const { rows, c } = await scorecardRows(a, x);
+      const none = rows.filter(r => c.outputs.band && (r.result?.band == null || r.result?.band === ''));
+      lines.push({ ok: !none.length, name: `Every case gets a band (${rows.length - none.length} of ${rows.length})`, detail: none.slice(0, 5).map(r => r.name).join(', ') || undefined });
+      return lines;
+    } },
+    { suite: 'Score distribution', team: TEAMS.RISK, blocking: false, run: async (a, x) => {
+      const { rows } = await scorecardRows(a, x);
+      const by: Record<string, number> = {}; rows.forEach(r => { const b = String(r.result?.band ?? 'none'); by[b] = (by[b] || 0) + 1; });
+      const max = Math.max(0, ...Object.values(by)); const share = rows.length ? max / rows.length : 0; const lim = x.cfg.maxBandShare ?? 0.8;
+      const scores = rows.map(r => r.result?.score).filter((s: any) => typeof s === 'number') as number[];
+      return [{ ok: share <= lim, name: `Largest band holds ${pct(share)} of cases (limit ${pct(lim)})`, value: by, detail: Object.entries(by).sort().map(([b, n]) => `${b}: ${n}`).join(' · ') },
+        { ok: scores.length === rows.length, name: `Scores from ${scores.length ? Math.round(Math.min(...scores)) : '—'} to ${scores.length ? Math.round(Math.max(...scores)) : '—'}, median ${scores.length ? Math.round([...scores].sort((p, q) => p - q)[Math.floor(scores.length / 2)]) : '—'}` }];
+    } },
+    { suite: 'Statistics', team: TEAMS.MV, blocking: true, run: async (a, x) => {
+      const t = { ks: x.cfg.ksMin ?? 0.2, gini: x.cfg.giniMin ?? 0.3, psi: x.cfg.psiMax ?? 0.25, backtest: x.cfg.backtestMin ?? 0.95 };
+      const { rows } = await scorecardRows(a, x);
+      const lab = rows.filter(r => r.bad !== null && typeof r.result?.score === 'number');
+      const { ks, auc } = ksAuc(lab.map(r => r.result.score), lab.map(r => !!r.bad));
+      const gini = auc == null ? null : 2 * auc - 1;
+      // baseline: the version before the one in the release (or the same version when there is only one)
+      const vs = await prisma.ruleVersion.findMany({ where: { ruleId: a.item.id, status: 'PUBLISHED' as any }, orderBy: { version: 'desc' } });
+      const inRel = a.pin === 'latest' ? vs[0]?.version : Number(a.pin); const baseV = vs.find(v => v.version < (inRel ?? 0))?.version ?? inRel;
+      const baseRows = baseV === inRel ? rows : (await scorecardRows(a, x, baseV)).rows;
+      const p = psi(baseRows.map(r => r.result?.score).filter((s: any) => typeof s === 'number'), rows.map(r => r.result?.score).filter((s: any) => typeof s === 'number'));
+      const withRef = rows.filter(r => r.reference != null && r.reference !== '');
+      const agree = withRef.filter(r => String(r.result?.band) === String(r.reference).split(':')[0]).length;
+      return [
+        { ok: ks != null && ks >= t.ks, name: `KS ${ks == null ? '—' : ks.toFixed(3)} (at least ${t.ks})`, detail: `${lab.length} cases with an outcome, ${lab.filter(r => r.bad).length} rejected` },
+        { ok: gini != null && gini >= t.gini, name: `Gini ${gini == null ? '—' : gini.toFixed(3)} · AUC ${auc == null ? '—' : auc.toFixed(3)} (Gini at least ${t.gini})` },
+        { ok: p != null && p <= t.psi, name: `PSI ${p == null ? '—' : p.toFixed(4)} vs v${baseV} (at most ${t.psi})` },
+        { ok: withRef.length > 0 && agree / withRef.length >= t.backtest, name: `Backtest: band agrees with history on ${agree} of ${withRef.length} cases (at least ${pct(t.backtest)})` },
+      ];
+    } },
+    { suite: 'Approval', team: TEAMS.MV, blocking: true, run: async (a) => {
+      const v = a.pin === 'latest' ? await prisma.ruleVersion.findFirst({ where: { ruleId: a.item.id, status: 'PUBLISHED' as any }, orderBy: { version: 'desc' } }) : await prisma.ruleVersion.findFirst({ where: { ruleId: a.item.id, version: Number(a.pin) } });
+      const by = (v?.changeStats as any)?.approvedBy;
+      return [{ ok: String(v?.status) === 'PUBLISHED', name: `Version ${v?.version ?? a.pin} in this release is ${String(v?.status) === 'PUBLISHED' ? `approved${by ? ` by ${by}` : ' (first version, moved from the product)'}` : 'not approved by Model Validation'}` },
+        { ok: a.pin !== 'latest', name: a.pin === 'latest' ? 'Product follows the latest version (pin a version)' : `Product pins version ${a.pin}` }];
+    } },
+  ],
+  topic: [
+    { suite: 'Expected results', team: TEAMS.CP, blocking: true, run: async (a) => {
+      const r = await (await import('./testing.js')).runForTarget('topic', a.id);
+      const failed = r.results.filter((x: any) => !x.pass);
+      return [{ ok: r.total > 0 && !failed.length, name: `${r.passed} of ${r.total} cases give the expected result on every field`, detail: failed.slice(0, 6).map((x: any) => `${x.name}: ${(x.checks || []).filter((c: any) => !c.ok).slice(0, 2).map((c: any) => c.message).join('; ')}`).join(' · ') || undefined }];
+    } },
+    { suite: 'Rule line coverage', team: TEAMS.CP, blocking: true, run: async (a, x) => {
+      const runs = await x.runs(a.id); const lines: Line[] = []; const min = x.cfg.coverageMin ?? 1;
+      const rules = await prisma.rule.findMany({ where: { topicId: a.id, deletedAt: null, type: 'DECISION_TABLE' as any, status: { not: 'ARCHIVED' as any } }, orderBy: { name: 'asc' } });
+      let all = 0, hit = 0;
+      for (const r of rules) {
+        const n = ((r.definition as any)?.rules || []).length; if (!n) continue;
+        const seen = new Set<number>(); for (const c of runs) for (const t of c.trace || []) if (t.id === r.id) (t.lines || []).forEach((k: number) => seen.add(k));
+        all += n; hit += seen.size;
+        const miss = Array.from({ length: n }, (_, i) => i + 1).filter(i => !seen.has(i));
+        lines.push({ ok: seen.size / n >= min, name: `${r.name}: ${seen.size} of ${n} lines hit by a case`, detail: miss.length ? `Never hit: line ${miss.slice(0, 12).join(', ')}${miss.length > 12 ? '…' : ''}` : undefined });
+      }
+      lines.unshift({ ok: !all || hit / all >= min, name: `Coverage ${all ? pct(hit / all) : '—'} of decision lines (${hit} of ${all}, target ${pct(min)})` });
+      return lines;
+    } },
+    { suite: 'Regression', team: TEAMS.CP, blocking: true, run: async (a, x) => {
+      const before: string[] = x.prev?.passing?.[a.id] || [];
+      const now = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: a.id }, select: { id: true, name: true, lastStatus: true } });
+      const broke = now.filter(c => before.includes(c.id) && c.lastStatus !== 'PASS');
+      return [{ ok: !broke.length, name: before.length ? `${before.length - broke.length} of ${before.length} cases that passed last time still pass` : 'First run: today\'s passing cases become the regression set', detail: broke.slice(0, 8).map(c => c.name).join(', ') || undefined }];
+    } },
+    { suite: 'Impact', team: TEAMS.APPROVER, blocking: true, run: async (a, x) => {
+      const runs = await x.runs(a.id);
+      const outcome = (o: any) => String(o?.outcome ?? o?.FinalDecision ?? '');
+      const now: Record<string, string> = Object.fromEntries(runs.map(r => [r.id, outcome(r.output)]));
+      const was: Record<string, string> = x.prev?.outcomes?.[a.id] || now;
+      const rate = (m: Record<string, string>) => { const v = Object.values(m); return v.length ? v.filter(s => /^approve/i.test(s)).length / v.length : 0; };
+      const changed = runs.filter(r => was[r.id] !== undefined && was[r.id] !== now[r.id]);
+      const h = sha(now);
+      const signed = x.signoffs.find(s => s.suite === 'Impact' && s.artifact === a.id && s.hash === h);
+      return [
+        { ok: true, name: `Approval rate ${pct(rate(was))} before, ${pct(rate(now))} now · ${changed.length} cases changed outcome`, value: { before: rate(was), after: rate(now), changed: changed.map(r => ({ name: r.name, before: was[r.id], after: now[r.id] })) }, detail: changed.slice(0, 8).map(r => `${r.name}: ${was[r.id]} → ${now[r.id]}`).join(' · ') || undefined },
+        { ok: !!signed, name: signed ? `Signed off by ${signed.by} on ${String(signed.at).slice(0, 10)}` : 'Waiting for Policy Approver to sign off this impact', value: { hash: h } },
+      ];
+    } },
+    { suite: 'API contract', team: TEAMS.ARCH, blocking: true, run: async (a, x) => {
+      const ops = (await artifactsOf(x.projectId, x.product)).list.filter(o => o.type === 'api' && o.topicId === a.id);
+      if (!ops.length) return [{ ok: false, name: 'No decision API serves this product (Expose as API on the product)' }];
+      const runs = await x.runs(a.id); const lines: Line[] = [];
+      for (const o of ops) {
+        const req = o.op.requestSchema || {}, res = o.op.responseSchema || {};
+        const inBad = runs.filter(r => schemaErrors(req, r.input).length); const outBad = runs.filter(r => r.output && schemaErrors(res, r.output).length);
+        lines.push({ ok: String(o.op.spec.status).toUpperCase() === 'PUBLISHED', name: `${o.name}: ${String(o.op.spec.status).toLowerCase()}` });
+        lines.push({ ok: !inBad.length, name: `${runs.length - inBad.length} of ${runs.length} case requests match the OpenAPI request schema`, detail: inBad.slice(0, 3).map(r => `${r.name}: ${schemaErrors(req, r.input).slice(0, 2).join('; ')}`).join(' · ') || undefined });
+        lines.push({ ok: !outBad.length, name: `${runs.length - outBad.length} of ${runs.length} responses match the OpenAPI response schema`, detail: outBad.slice(0, 3).map(r => `${r.name}: ${schemaErrors(res, r.output).slice(0, 2).join('; ')}`).join(' · ') || undefined });
+      }
+      return lines;
+    } },
+    { suite: 'Integration with mocks', team: TEAMS.ARCH, blocking: true, run: async (a, x) => {
+      const rules = await prisma.rule.findMany({ where: { topicId: a.id, deletedAt: null, status: { not: 'ARCHIVED' as any } } });
+      const deps = rules.filter(r => ['MODEL_CALL', 'LOOKUP', 'AI_AGENT', 'SCRIPT'].includes(String(r.type)));
+      const first = (await x.runs(a.id))[0]; if (!first) return [{ ok: false, name: 'No case to run' }];
+      const { runTopic } = await import('./topic-run.js'); const lines: Line[] = [];
+      if (!deps.length) {
+        const r = await runTopic(a.id, first.input).catch((e: any) => ({ error: e.message } as any));
+        lines.push({ ok: !r.error && !(r.trace || []).some((s: any) => s.error), name: `No live calls in the product: bureau, database and model data arrive in the request; ${first.name} runs end to end` });
+      }
+      for (const d of deps) {
+        // the dependency answers from a mock: the values it gave on the first case
+        const step = (first.trace || []).find((s: any) => s.id === d.id);
+        const mock = { lines: Object.entries(step?.output || {}).filter(([k]) => !k.startsWith('_')).map(([k, v]) => ({ name: k, expr: JSON.stringify(v) })) };
+        const r = await runTopic(a.id, first.input, { overrides: { [d.id]: mock } }).catch((e: any) => ({ error: e.message } as any));
+        lines.push({ ok: !r.error && !(r.trace || []).some((s: any) => s.error && s.id !== d.id), name: `${d.name} (${String(d.type).toLowerCase()}) mocked: ${r.error ? r.error : 'the product completes'}` });
+      }
+      return lines;
+    } },
+    { suite: 'Resilience', team: TEAMS.ARCH, blocking: true, run: async (a, x) => {
+      const first = (await x.runs(a.id))[0]; if (!first) return [{ ok: false, name: 'No case to run' }];
+      const limit = x.cfg.timeoutMs ?? 2000; const { runTopic } = await import('./topic-run.js');
+      const timed = async (input: any, overrides?: any) => { const t0 = Date.now(); const r: any = await Promise.race([runTopic(a.id, input, { overrides }).catch((e: any) => ({ error: e.message })), new Promise(res => setTimeout(() => res({ timeout: true }), limit))]); return { r, ms: Date.now() - t0 }; };
+      // bureau data missing (bureau down): the product still answers, within the time limit
+      const noBureau = Object.fromEntries(Object.entries(first.input || {}).filter(([k]) => !/^CreditBureau\./i.test(k)));
+      const b = await timed(noBureau);
+      // one step failing (a dependency throwing): the others still answer and the failure is named
+      const scoreStep = (first.trace || []).find((s: any) => /score/i.test(s.name || '')) || (first.trace || [])[0];
+      const f = scoreStep ? await timed(first.input, { [scoreStep.id]: { lines: [{ name: '__fail', expr: 'UNKNOWN_FUNCTION(1)' }] } }) : null;
+      return [
+        { ok: !b.r.timeout && !b.r.error && b.r.output !== undefined, name: `Bureau data missing: answers in ${b.ms} ms (limit ${limit} ms)${b.r.output ? ` with ${b.r.output.outcome ?? 'an outcome'}` : ''}`, detail: b.r.error || (b.r.timeout ? 'timed out' : undefined) },
+        ...(f ? [{ ok: !f.r.timeout && !f.r.error && (f.r.trace || []).some((s: any) => s.error), name: `${scoreStep.name} failing: the run finishes in ${f.ms} ms and names the failed step`, detail: f.r.error || (f.r.timeout ? 'timed out' : undefined) }] : []),
+      ];
+    } },
+    { suite: 'Security', team: TEAMS.ARCH, blocking: true, run: async (a, x) => {
+      const ops = (await artifactsOf(x.projectId, x.product)).list.filter(o => o.type === 'api' && o.topicId === a.id);
+      if (!ops.length) return [{ ok: false, name: 'No decision API to check' }];
+      const port = process.env.PORT || '4000'; const lines: Line[] = [];
+      for (const o of ops) {
+        const s = o.op.spec; const url = `/api/${s.project?.workspace?.slug ? s.project.workspace.slug + '/' : ''}${s.basePath}/v${s.version}${o.op.path}`;
+        const call = async (headers: any) => { try { const r = await fetch(`http://127.0.0.1:${port}${url}`, { method: o.op.method, headers: { 'Content-Type': 'application/json', ...headers }, body: '{}' }); return r.status; } catch (e: any) { return String(e?.message || e); } };
+        const none = await call({}); const wrong = await call({ 'X-API-Key': 'xr_wrong_key_for_gate_check' });
+        lines.push({ ok: none === 401 || none === 403, name: `No key → ${none} (denied expected)`, detail: url });
+        lines.push({ ok: wrong === 401 || wrong === 403, name: `Wrong key → ${wrong} (denied expected)` });
+      }
+      return lines;
+    } },
+    { suite: 'Performance', team: TEAMS.OPS, blocking: true, run: async (a, x) => {
+      const runs = (await x.runs(a.id)).map(r => r.ms).sort((p, q) => p - q);
+      const p95 = runs.length ? runs[Math.min(runs.length - 1, Math.floor(runs.length * 0.95))] : null; const lim = x.cfg.p95Ms ?? 500;
+      const lt = x.loadtest;
+      return [{ ok: p95 != null && p95 <= lim, name: `In-process p95 ${p95 ?? '—'} ms over ${runs.length} cases (limit ${lim} ms)` },
+        lt ? { ok: Number(lt.p95) <= (x.cfg.loadP95Ms ?? 1000) && Number(lt.errorRate ?? 0) <= (x.cfg.loadErrorRate ?? 0.01), name: `Load test ${lt.rate ?? ''}/s for ${lt.duration ?? ''}: p95 ${lt.p95} ms, errors ${pct(Number(lt.errorRate ?? 0))} (recorded ${String(lt.at).slice(0, 10)} by ${lt.by})`, detail: lt.link }
+          : { ok: false, name: 'No load test result recorded for this release (tools/loadtest, then Record load test)' }];
+    } },
+    { suite: 'Smoke after promote', team: TEAMS.OPS, blocking: true, run: async (a, x) => {
+      const first = (await x.runs(a.id))[0]; if (!first) return [{ ok: false, name: 'No case to run' }];
+      const { runTopic } = await import('./topic-run.js'); const t0 = Date.now();
+      const r: any = await runTopic(a.id, first.input, { cacheMs: 5000 }).catch((e: any) => ({ error: e.message }));
+      return [{ ok: !r.error && r.output?.outcome !== undefined, name: `${first.name} through the live path: ${r.error || r.output?.outcome || 'no outcome'} in ${Date.now() - t0} ms` }];
+    } },
+    { suite: 'Rollback drill', team: TEAMS.OPS, blocking: false, run: async (_a, x) => {
+      const rel = await prisma.release.findMany({ where: { projectId: x.projectId }, orderBy: { createdAt: 'desc' }, take: 5 });
+      const drill = x.drill;
+      return [{ ok: rel.length >= 1, name: rel.length ? `${rel.length} earlier release${rel.length > 1 ? 's' : ''} to roll back to (latest ${rel[0].name})` : 'No earlier release to roll back to' },
+        { ok: !!drill, name: drill ? `Rollback drill recorded ${String(drill.at).slice(0, 10)} by ${drill.by}${drill.note ? `: ${drill.note}` : ''}` : 'No rollback drill recorded' }];
+    } },
+    { suite: 'Evidence report', team: TEAMS.AUDIT, blocking: false, run: async () => [{ ok: true, name: 'Evidence report kept with this run (checks, versions, approvals, who ran it)' }] },
+  ],
+  api: [],
+};
+
+/** A small JSON-schema check: types and required fields, nested objects. */
+function schemaErrors(s: any, v: any, at = '$'): string[] {
+  if (!s || typeof s !== 'object' || v === undefined) return [];
+  if (v === null) return s.nullable || !s.type ? [] : [`${at} is null`];
+  const t = s.type; const out: string[] = [];
+  const is = t === 'object' ? typeof v === 'object' && !Array.isArray(v) : t === 'array' ? Array.isArray(v) : t === 'integer' ? Number.isInteger(v) : t === 'number' ? typeof v === 'number' : t === 'string' ? typeof v === 'string' : t === 'boolean' ? typeof v === 'boolean' : true;
+  if (!is) return [`${at} is ${Array.isArray(v) ? 'array' : typeof v}, schema says ${t}`];
+  if (t === 'object') { for (const r of s.required || []) if (!(r in v)) out.push(`${at}.${r} missing`); for (const [k, p] of Object.entries<any>(s.properties || {})) out.push(...schemaErrors(p, v[k], `${at}.${k}`)); }
+  if (t === 'array' && s.items) v.slice(0, 20).forEach((x: any, i: number) => out.push(...schemaErrors(s.items, x, `${at}[${i}]`)));
+  return out;
+}
+
+// ---------- state in the audit log
+async function wsOf(projectId: string) { return (await prisma.project.findUnique({ where: { id: projectId }, select: { workspaceId: true } }))!.workspaceId; }
+async function latest(action: string, k: string, take = 1) {
+  return prisma.auditLog.findMany({ where: { action, resource: 'product', resourceId: k }, orderBy: { createdAt: 'desc' }, take });
+}
+async function state(projectId: string, product: string) {
+  const k = key(projectId, product);
+  const [run] = await latest('gate.run', k);
+  const cfg: any = (await latest('gate.config', k))[0]?.details || {};
+  const signoffs = (await latest('gate.signoff', k, 50)).map(r => ({ ...(r.details as any), at: r.createdAt }));
+  const loadtest = (await latest('gate.loadtest', k))[0]; const drill = (await latest('gate.drill', k))[0];
+  return { run: run ? { ...(run.details as any), at: run.createdAt } : null, cfg, signoffs,
+    loadtest: loadtest ? { ...(loadtest.details as any), at: loadtest.createdAt } : null, drill: drill ? { ...(drill.details as any), at: drill.createdAt } : null };
+}
+
+function summary(results: SuiteResult[]) {
+  const failing = results.filter(r => r.blocking && !r.ok);
+  const teams = Array.from(new Set(failing.map(r => r.team)));
+  return { ready: results.length > 0 && !failing.length, blockingFailed: failing.length, teams, checks: results.reduce((n, r) => n + r.lines.length, 0), passed: results.reduce((n, r) => n + r.lines.filter(l => l.ok).length, 0) };
+}
+
+/** The gate for a product: the last run, the release's artifacts and what changed since. */
+export async function gate(projectIdOrSlug: string, product: string, user: AuthUser) {
+  const p = await assertProjectAccess(projectIdOrSlug, user);
+  const { list } = await artifactsOf(p.id, product);
+  const s = await state(p.id, product);
+  const results: SuiteResult[] = s.run?.results || [];
+  const changed = list.filter(a => s.run?.hashes?.[a.id] !== a.hash).map(a => a.id);
+  return { projectId: p.id, product, artifacts: list.map(a => ({ id: a.id, type: a.type, name: a.name, changed: changed.includes(a.id), pin: a.pin ?? null })),
+    lastRun: s.run ? { at: s.run.at, by: s.run.by, ms: s.run.ms, rerun: s.run.rerun } : null, results, ...summary(results), stale: changed.length > 0 || !s.run,
+    signoffs: s.signoffs, loadtest: s.loadtest, drill: s.drill, config: s.cfg, myTeams: await teamsFor(user, p.id),
+    submitted: (await latest('gate.submitted', key(p.id, product)))[0]?.createdAt ?? null };
+}
+
+const running = new Map<string, Promise<any>>();
+/** Run the checks. Artifacts whose hash did not change keep their last results unless `all`. */
+export async function run(data: { projectId: string; product: string; all?: boolean; only?: string[] }, user: AuthUser) {
+  const p = await assertProjectAccess(data.projectId, user);
+  const k = key(p.id, data.product);
+  if (running.has(k)) return running.get(k);
+  const job = (async () => {
+    const t0 = Date.now();
+    const { list } = await artifactsOf(p.id, data.product);
+    const s = await state(p.id, data.product);
+    const prev: SuiteResult[] = s.run?.results || [];
+    const x: any = { projectId: p.id, product: data.product, runs: runner(), cfg: s.cfg, prev: s.run, signoffs: s.signoffs, user, loadtest: s.loadtest, drill: s.drill };
+    const results: SuiteResult[] = []; const rerun: string[] = [];
+    // topics first: the regression and impact suites read the case results the expected-results suite writes
+    for (const a of [...list.filter(a => a.type === 'topic'), ...list.filter(a => a.type !== 'topic')]) {
+      const fresh = data.all || (data.only ? data.only.includes(a.id) : s.run?.hashes?.[a.id] !== a.hash);
+      for (const su of SUITES[a.type] || []) {
+        const old = prev.find(r => r.artifact === a.id && r.suite === su.suite);
+        // sign-offs, recorded results and the regression set are read fresh every time
+        const always = ['Impact', 'Performance', 'Rollback drill', 'Regression'].includes(su.suite);
+        if (!fresh && !always && old) { results.push({ ...old, reused: true }); continue; }
+        const t1 = Date.now(); let lines: Line[];
+        try { lines = await su.run(a, x); } catch (e: any) { lines = [{ ok: false, name: `The check could not run: ${String(e?.message || e)}` }]; }
+        const blocking = (s.cfg.blocking || {})[su.suite] ?? su.blocking;
+        results.push({ key: `${a.id}:${su.suite}`, artifact: a.id, artifactType: a.type, artifactName: a.name, team: su.team, suite: su.suite, blocking, lines, ok: lines.every(l => l.ok), ms: Date.now() - t1, at: new Date().toISOString() });
+      }
+      if (fresh) rerun.push(a.name);
+    }
+    // the regression set and the outcomes for the next impact view
+    const passing: Record<string, string[]> = { ...(s.run?.passing || {}) }; const outcomes: Record<string, any> = { ...(s.run?.outcomes || {}) };
+    for (const a of list.filter(a => a.type === 'topic')) {
+      passing[a.id] = (await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: a.id, lastStatus: 'PASS' }, select: { id: true } })).map(c => c.id);
+      if (rerun.includes(a.name)) outcomes[a.id] = Object.fromEntries((await x.runs(a.id)).map((r: CaseRun) => [r.id, String(r.output?.outcome ?? r.output?.FinalDecision ?? '')]));
+    }
+    const details = { projectId: p.id, product: data.product, by: user.email, ms: Date.now() - t0, rerun, hashes: Object.fromEntries(list.map(a => [a.id, a.hash])), results, passing, outcomes, ...summary(results) };
+    await prisma.auditLog.create({ data: { workspaceId: await wsOf(p.id), userId: user.userId, action: 'gate.run', resource: 'product', resourceId: k, details: details as any } });
+    return gate(p.id, data.product, user);
+  })();
+  running.set(k, job);
+  try { return await job; } finally { running.delete(k); }
+}
+
+/** Sign off (Policy Approver: the impact as it is now), record a load test or a rollback drill (Ops), set thresholds (owning team). */
+export async function record(data: { projectId: string; product: string; kind: 'signoff' | 'loadtest' | 'drill' | 'config'; artifact?: string; suite?: string; values?: any; note?: string }, user: AuthUser) {
+  const p = await assertProjectAccess(data.projectId, user);
+  const k = key(p.id, data.product); const ws = await wsOf(p.id);
+  let details: any;
+  if (data.kind === 'signoff') {
+    if (!(await hasTeam(user, p.id, TEAMS.APPROVER, data.product))) throw new ForbiddenError('Only Policy Approver signs off the impact');
+    const s = await state(p.id, data.product);
+    const r = (s.run?.results || []).find((x: any) => x.artifact === data.artifact && x.suite === 'Impact');
+    if (!r) throw new ValidationError('Run the checks first');
+    details = { suite: 'Impact', artifact: data.artifact, hash: r.lines[1]?.value?.hash, by: user.email, note: data.note };
+  } else if (data.kind === 'loadtest' || data.kind === 'drill') {
+    if (!(await hasTeam(user, p.id, TEAMS.OPS))) throw new ForbiddenError('Only Ops / Release records load tests and rollback drills');
+    details = { ...(data.values || {}), note: data.note, by: user.email };
+  } else {
+    const owner = Object.values(SUITES).flat().find(s => Object.keys(data.values || {}).length && s.suite === data.suite)?.team;
+    if (owner && !(await hasTeam(user, p.id, owner))) throw new ForbiddenError(`Only ${owner} sets these thresholds`);
+    const cur = (await latest('gate.config', k))[0]?.details || {};
+    details = { ...(cur as any), ...(data.values || {}) };
+  }
+  await prisma.auditLog.create({ data: { workspaceId: ws, userId: user.userId, action: `gate.${data.kind}`, resource: 'product', resourceId: k, details } });
+  // a sign-off or a recorded result changes those lines at once
+  return data.kind === 'config' ? gate(p.id, data.product, user) : run({ projectId: p.id, product: data.product }, user);
+}
+
+/** Refuse a release while a blocking check fails; the message names the teams. The release agent calls this too. */
+export async function assertReady(projectId: string, product: string) {
+  const s = await state(projectId, product);
+  const { list } = await artifactsOf(projectId, product);
+  if (!s.run) throw new AppError('GATE_NOT_RUN', 'Run "Ready to go live?" first', 409);
+  const stale = list.filter(a => s.run.hashes?.[a.id] !== a.hash);
+  if (stale.length) throw new AppError('GATE_STALE', `Changed since the last check: ${stale.map(a => a.name).join(', ')}. Run the checks again`, 409);
+  const sum = summary(s.run.results || []);
+  if (!sum.ready) throw new AppError('GATE_BLOCKED', `Not ready to go live: ${sum.blockingFailed} blocking check${sum.blockingFailed > 1 ? 's' : ''} fail. To fix: ${sum.teams.join(', ')}`, 409);
+  return sum;
+}
+
+export async function submit(data: { projectId: string; product: string; note?: string }, user: AuthUser) {
+  const p = await assertProjectAccess(data.projectId, user, 'write');
+  const sum = await assertReady(p.id, data.product);
+  await prisma.auditLog.create({ data: { workspaceId: await wsOf(p.id), userId: user.userId, action: 'gate.submitted', resource: 'product', resourceId: key(p.id, data.product), details: { by: user.email, note: data.note, ...sum } as any } });
+  return { submitted: true, ...sum };
+}
+
+/** Audit: the evidence for a release — every check with its owner, versions, approvals, sign-offs, who ran what. */
+export async function evidence(projectIdOrSlug: string, product: string, user: AuthUser) {
+  const p = await assertProjectAccess(projectIdOrSlug, user);
+  const g = await gate(p.id, product, user);
+  const runs = (await latest('gate.run', key(p.id, product), 20)).map(r => ({ at: r.createdAt, by: (r.details as any).by, ready: (r.details as any).ready, rerun: (r.details as any).rerun }));
+  const scorecards = [];
+  for (const a of g.artifacts.filter(a => a.type === 'scorecard')) scorecards.push({ name: a.name, pin: a.pin, versions: await prisma.ruleVersion.findMany({ where: { ruleId: a.id }, select: { version: true, status: true, message: true, createdAt: true, changeStats: true }, orderBy: { version: 'asc' } }) });
+  return { product, project: p.name, generatedAt: new Date().toISOString(), generatedBy: user.email, ready: g.ready, teamsToFix: g.teams, artifacts: g.artifacts, results: g.results, scorecards, signoffs: g.signoffs, loadtest: g.loadtest, drill: g.drill, runs, submitted: g.submitted };
+}
+
+export const SUITE_LIST = Object.fromEntries(Object.entries(SUITES).map(([k, v]) => [k, v.map(s => ({ suite: s.suite, team: s.team, blocking: s.blocking }))]));

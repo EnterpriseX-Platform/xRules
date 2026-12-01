@@ -38,6 +38,7 @@ import tenantRoutes from './tenant.routes.js';
 import { tenantGuard } from '../middleware/tenant.js';
 import { experimentsRoutes, decideRoutes } from './experiments.routes.js';
 
+import { studio as gateStudioRoutes, pub as gatePublicRoutes } from './gate.routes.js';
 const router = Router();
 
 // Auth
@@ -50,6 +51,7 @@ router.use('/api/v1', publicExecuteRoutes);
 router.use('/api/v1', publicReadRoutes);
 router.use('/api/v1', openapiRoutes);
 router.use('/api/v1', decideRoutes);
+router.use('/api/v1', gatePublicRoutes);
 router.use('/api', gatewayRoutes);
 
 // Internal admin/UI — every request below is tenant-scoped (see middleware/tenant.ts)
@@ -76,6 +78,7 @@ router.use('/datasets', datasetsRoutes);
 router.use('/scenarios', scenariosRoutes);
 router.use('/connections', connectionsRoutes);
 router.use('/data', dataRoutes);
+router.use('/platform', gateStudioRoutes);
 router.use('/platform', platformRoutes);
 router.use('/experiments', experimentsRoutes);
 router.get('/ready', async (_req, res) => {

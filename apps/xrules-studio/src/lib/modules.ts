@@ -11,6 +11,7 @@ export const MODULES: ModuleDef[] = [
     { path: 'topics', label: 'Products', icon: 'FolderKanban' },
     { path: 'rules', label: 'Rules', icon: 'FileText', audience: 'developer' },
     { path: 'library', label: 'Shared rules', icon: 'Library' },
+    { path: 'scorecards', label: 'Scorecards', icon: 'Layers' },
     { path: 'compare', label: 'Compare products', icon: 'GitCompare' },
     { path: 'product-settings', label: 'Settings', icon: 'Table2' },
   ] },
@@ -37,6 +38,7 @@ export const MODULES: ModuleDef[] = [
     { path: 'triggers', label: 'Triggers', icon: 'Timer' },
   ] },
   { id: 'release', label: 'Approval', audience: 'business', component: 'api', api: ['/platform/reviews', '/releases', '/environments', '/platform/ops'], items: [
+    { path: 'go-live', label: 'Ready to go live?', icon: 'ListChecks' },
     { path: 'approvals', label: 'Approvals', icon: 'BadgeCheck' },
     { path: 'releases', label: 'Releases', icon: 'ScrollText' },
     { path: 'live-parameters', label: 'Live settings', icon: 'Gauge' },
