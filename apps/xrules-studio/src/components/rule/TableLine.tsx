@@ -12,7 +12,7 @@ import { useLocalRemove, RemovedRow } from '@/lib/listRemove';
 import { condText, evalTable, isAnyCond, parseCond, parseVal, rid, tableFromRows, tableProblems, valText, type Cond, type GridTable, type LookupTable, type PointsTable, type RuleTable, type Val } from '@/lib/ruleTables';
 
 type Word = { path: string; term: string };
-const box = 'h-8 w-full min-w-[84px] bg-[#f4f4f4] border-b border-[#8d8d8d] px-2 text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2';
+const box = 'h-8 w-full min-w-[120px] bg-[#f4f4f4] border-b border-[#8d8d8d] px-2 text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2';
 const th = 'text-left font-semibold px-2 h-9 text-[13px] text-[#161616] whitespace-nowrap';
 const link = 'h-8 px-2 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] inline-flex items-center gap-1';
 const hitBg = 'bg-[#edf5ff]';
@@ -201,11 +201,11 @@ export function TableLine({ table, name, label, words = [], get, onChange, readO
   }
 
   return (
-    <div className="space-y-2" data-table-kind={table.kind}>
+    <div className="space-y-1" data-table-kind={table.kind}>
       {body}
       {problems.length > 0 && <ul className="text-[14px] text-[#8e6a00] space-y-0.5">{problems.map(p => <li key={p}>{p}</li>)}</ul>}
       {get && given && <div className="text-[14px] text-[#525252]">With the Try-with values: <b className="font-semibold text-[#161616] tabular-nums">{label(name)} = {valText(given.value)}</b>{given.reasons?.length ? ` · ${given.reasons.join(', ')}` : ''}</div>}
-      {!ro && <div>
+      {!ro && <div className="-mt-2">
         <button type="button" className={link} onClick={() => setImporting(!importing)}>{importing ? 'Close paste' : 'Paste from Excel'}</button>
         {importing && <div className="space-y-2 mt-1 max-w-[760px]">
           <DropZone accept=".xlsx,.csv" label="Drop an Excel file, or click to choose" onFile={f => doImport(f)} />

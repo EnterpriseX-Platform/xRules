@@ -335,6 +335,8 @@ export function RuleSentences({ def, onChange, label, term, terms, onAddTerm, re
             {t0 && vals.filter(v => isNewValue(v, t0, terms)).map(v => <AddToList key={`add-${v}`} value={v} term={t0} />)}
           </>;
         })()
+        : DATE_OPS.includes(spec.value) ? <><FmtInput className={`${plain} text-right w-[70px]`} value={args[0] ?? ''} aria-label={`${label(name)} number`} onKeyDown={leaveOnEnter} onChange={v => put(operator, [v])} />
+            <span className="text-[#525252]">{/MONTHS/.test(spec.value) ? 'months' : 'days'}{/^SINCE/.test(spec.value) ? ' ago' : ''}</span></>
         : spec.args >= 1 && ((t?.type === 'enum' || t?.type === 'text' || t?.type === 'string' || t?.values?.length) && spec.args === 1
           ? <><ValueCombo className={`${plain} min-w-[90px] ${notKnown(args[0]) ? '!text-[#da1e28] !border-[#da1e28]' : ''}`} value={toWords(args[0] ?? '')} values={t?.values || []} ariaLabel={`${label(name)} value`} onChange={v => put(operator, [toPaths(v)])} />
               {/* said in the box's tip and to screen readers, so the line does not move */}

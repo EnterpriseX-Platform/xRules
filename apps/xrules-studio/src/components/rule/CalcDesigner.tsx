@@ -264,7 +264,7 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
               {(() => {
                 const also = l.name ? tm.alsoSetBy(l.name) : null;
                 const msg = results[i] && !results[i].ok ? (results[i] as any).error : l.name && !l.expr.trim() && !l.table ? 'No formula' : !l.name && (l.expr.trim() || l.table) ? 'No result name' : '';
-                const convertible = !l.table && !dev && !!l.expr.trim() && !!formulaAsTable(l.expr, l.name);
+                const convertible = !l.table && !!l.expr.trim() && !!formulaAsTable(l.expr, l.name);
                 return (
                   <div role="status" className="basis-full h-6 flex items-center gap-3 text-[13px] min-w-0 overflow-hidden whitespace-nowrap">
                     {msg && <span className="text-[#da1e28] truncate" title={msg}>{msg}</span>}
