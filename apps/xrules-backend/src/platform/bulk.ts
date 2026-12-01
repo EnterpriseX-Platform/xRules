@@ -51,7 +51,7 @@ export async function createBulkRun(data: { projectId: string; name?: string; ta
   if (!['decision_flow', 'rule', 'operation', 'topic'].includes(data.targetType)) throw new ValidationError('targetType must be decision_flow, rule, operation or topic');
   const { checkWriteBack } = await import('./integration.js');
   const writeBack = checkWriteBack(data.writeBack);
-  if (writeBack) { const { assertWritable } = await import('../data/writers.js'); assertWritable(await resolveBySlug(p.id, writeBack.connection), writeBack.table); }
+  if (writeBack) { const { assertWritable } = await import('../data/writers.js'); try { assertWritable(await resolveBySlug(p.id, writeBack.connection), writeBack.table); } catch (e: any) { throw new ValidationError(e.message); } }
   let targetId = data.target; let targetVersion: number | undefined;
   if (data.targetType === 'topic') {
     // a whole product: every step in order, the final outcome and reason per row

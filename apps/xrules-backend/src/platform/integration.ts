@@ -61,6 +61,7 @@ export async function decide(topicId: string, body: { input?: any; inputFrom?: I
   if (!t) throw new NotFoundError('Topic');
   await assertProjectAccess(t.projectId, user, body.writeBack ? 'write' : 'read');
   const wb = checkWriteBack(body.writeBack);
+  if (wb) { try { assertWritable(await resolveBySlug(t.projectId, wb.connection), wb.table); } catch (e: any) { throw new ValidationError(e.message); } }
   const input = body.inputFrom ? { ...(await loadInput(t.projectId, body.inputFrom)), ...(body.input || {}) } : (body.input || {});
   const { runTopic } = await import('./topic-run.js');
   const traceId = newTraceId();
@@ -79,13 +80,14 @@ export async function publishToDb(data: { projectId: string; releaseId?: string;
   const p = await assertProjectAccess(data.projectId, user, 'write');
   if (!data.connection || !data.table) throw new ValidationError('connection and table are required');
   const rc = await resolveBySlug(p.id, data.connection);
-  assertWritable(rc, data.table);
+  try { assertWritable(rc, data.table); } catch (e: any) { throw new ValidationError(e.message); }
   const { exportBundle } = await import('./ops.js');
   const bundle = await exportBundle({ projectId: p.id, releaseId: data.releaseId, product: data.product, parts: data.parts }, user);
   const rel = data.releaseId ? await prisma.release.findUnique({ where: { id: data.releaseId }, select: { name: true, status: true } }) : null;
   if (rel && rel.status !== 'PUBLISHED') throw new ValidationError(`Release ${rel.name} is ${rel.status.toLowerCase()}: only published releases can be deployed`);
   const json = JSON.stringify(bundle);
-  const checksum = crypto.createHash('sha256').update(json).digest('hex');
+  // checksum over the content only (not the export time): the same rules give the same checksum
+  const checksum = crypto.createHash('sha256').update(JSON.stringify(bundle.parts)).digest('hex');
   const counts = Object.fromEntries(Object.entries(bundle.parts).map(([k, v]) => [k, (v as any[])?.length || 0]));
   const row = {
     bundle_id: newTraceId(), project: p.name, version: rel?.name || `draft-${bundle.exportedAt}`, release_id: data.releaseId || null,
