@@ -53,13 +53,34 @@ async function ensureAdmin() {
   console.log(`Admin account created: ${email}`);
 }
 ensureAdmin().catch(e => console.error('Admin bootstrap failed:', e.message));
-import('./platform/ops.js').then(m => m.startLiveParamScheduler()).catch(() => {});
-import('./platform/units.js').then(m => m.startWatcher()).catch(() => {});
+// Schedules and queue workers run in one copy only: with several API replicas the copy holding the
+// "background" lease (system_settings, renewed every 30 s, taken over 90 s after its holder stops) runs them.
+// XRULES_BACKGROUND=off: serve the API only (debug copies, read replicas).
+let backgroundStarted = false;
+function startBackground() {
+  if (backgroundStarted) return; backgroundStarted = true;
+  import('./platform/ops.js').then(m => m.startLiveParamScheduler()).catch(() => {});
+  import('./platform/units.js').then(m => m.startWatcher()).catch(() => {});
+  startScheduler(); startWorkers(); import('./platform/explore.js').then(m => m.startLokiShipper()).catch(() => {});
+  startTriggerScheduler();
+  console.log('[xrules-backend] Background schedules and workers started in this copy');
+}
+const ME = `${process.env.HOSTNAME || 'local'}:${process.pid}`;
+async function holdLease() {
+  const { prisma } = await import("./config/database.js");
+  const rows = await prisma.$queryRawUnsafe<any[]>(`
+    INSERT INTO system_settings (key, value, "updatedAt") VALUES ('background-lease', jsonb_build_object('holder', $1::text, 'until', (now() + interval '90 seconds')::text), now())
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, "updatedAt" = now()
+    WHERE (system_settings.value->>'until')::timestamptz < now() OR system_settings.value->>'holder' = $1::text
+    RETURNING key`, ME);
+  if (rows.length) startBackground();
+}
 
 app.listen(env.port, () => {
-  // XRULES_BACKGROUND=off: serve the API only (no schedules, no queue workers) — for debug copies and read replicas
-  if (process.env.XRULES_BACKGROUND !== 'off') { startScheduler(); startWorkers(); import('./platform/explore.js').then(m => m.startLokiShipper()).catch(() => {}); }
-  startTriggerScheduler();
+  if (process.env.XRULES_BACKGROUND !== 'off') {
+    holdLease().catch(e => { console.error('[xrules-backend] background lease', e?.message || e); startBackground(); });
+    setInterval(() => holdLease().catch(() => {}), 30_000).unref();
+  }
   console.log(`[xrules-backend] Running on http://localhost:${env.port}`);
   console.log(`[xrules-backend] Engine Hub: ${env.engineHubUrl}`);
   console.log(`[xrules-backend] Environment: ${env.nodeEnv}`);

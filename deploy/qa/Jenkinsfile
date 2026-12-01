@@ -17,7 +17,14 @@ pipeline {
     }
 
     parameters {
-        choice(name: 'COMPONENT', choices: ['all', 'both', 'api', 'web', 'engine', 'ml'], description: 'all = api + web + engine + ml · both = api + web')
+        choice(name: 'COMPONENT', choices: ['all', 'both', 'api', 'web', 'engine', 'ml', 'none'], description: 'all = api + web + engine + ml · both = api + web · none = no build (scale / perf only)')
+        string(name: 'API_REPLICAS',             defaultValue: '3',                   description: 'QA API copies (schedules run in one copy, by lease)')
+        string(name: 'API_CPU_LIMIT',            defaultValue: '2',                   description: 'CPU limit per API copy')
+        choice(name: 'PERF', choices: ['none', 'profile', 'loadtest', 'both'], description: 'profile = CPU profile of a topic run in an API pod; loadtest = k6 Job in the namespace against the decision API')
+        string(name: 'PERF_TOPIC_ID',            defaultValue: 'cmwy951wt003s11sn2ajcoxgz', description: 'Topic to profile')
+        string(name: 'PERF_SPEC_ID',             defaultValue: 'cmx3xr5fp04mqm6qs2ykbfx3s', description: 'Decision API to load-test')
+        string(name: 'LOADTEST_RATE',            defaultValue: '40',                  description: 'Requests per second')
+        string(name: 'LOADTEST_DURATION',        defaultValue: '5m',                  description: 'k6 duration')
         booleanParam(name: 'DEPLOY',             defaultValue: true,                  description: 'Deploy after the images are pushed')
         string(name: 'IMAGE_REPO',               defaultValue: 'avalantoneweb',       description: 'Docker Hub namespace; images become <repo>/xrules-<part>:<tag>')
         string(name: 'KUBE_NAMESPACE',           defaultValue: 'xrules',              description: 'Kubernetes namespace')
@@ -37,7 +44,7 @@ pipeline {
                     def sha = sh(script: 'git rev-parse --short HEAD', returnStdout: true).trim()
                     def ts  = new Date().format('yyyyMMdd.HHmm', TimeZone.getTimeZone('Asia/Bangkok'))
                     env.TAG   = "v1.${ts}-${sha}"
-                    env.PARTS = params.COMPONENT == 'all' ? 'api web engine ml' : params.COMPONENT == 'both' ? 'api web' : params.COMPONENT
+                    env.PARTS = params.COMPONENT == 'all' ? 'api web engine ml' : params.COMPONENT == 'both' ? 'api web' : params.COMPONENT == 'none' ? '' : params.COMPONENT
                     currentBuild.displayName = "#${env.BUILD_NUMBER} ${env.TAG} ${params.COMPONENT}"
                 }
             }
@@ -144,6 +151,59 @@ pipeline {
                         fi
                     done
                     kubectl -n "$NS" get pods -o wide
+                    '''
+                }
+            }
+        }
+
+        stage('Scale') {
+            when { expression { params.DEPLOY && params.API_REPLICAS } }
+            steps {
+                withCredentials([file(credentialsId: params.KUBECONFIG_CREDENTIAL_ID, variable: 'KUBECONFIG')]) {
+                    sh '''
+                    NS="$KUBE_NAMESPACE"
+                    kubectl describe nodes 2>/dev/null | grep -E "^Name:|^  cpu |^  memory |Allocated" | head -60 || echo "(no access to node capacity)"
+                    kubectl -n "$NS" set resources deployment/xrules-api -c xrules-api --limits=cpu="$API_CPU_LIMIT" --requests=cpu=500m >/dev/null
+                    kubectl -n "$NS" scale deployment/xrules-api --replicas="$API_REPLICAS"
+                    kubectl -n "$NS" rollout status deployment/xrules-api --timeout=8m
+                    kubectl -n "$NS" get pods -l app=xrules-api -o wide
+                    '''
+                }
+            }
+        }
+
+        stage('Perf') {
+            when { expression { params.PERF && params.PERF != 'none' } }
+            steps {
+                withCredentials([file(credentialsId: params.KUBECONFIG_CREDENTIAL_ID, variable: 'KUBECONFIG')]) {
+                    sh '''
+                    set -e
+                    NS="$KUBE_NAMESPACE"
+                    POD=$(kubectl -n "$NS" get pods -l app=xrules-api --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
+                    if [ "$PERF" = profile ] || [ "$PERF" = both ]; then
+                        kubectl -n "$NS" exec "$POD" -- node scripts/qa-perf.mjs profile "$PERF_TOPIC_ID" 5
+                    fi
+                    if [ "$PERF" = loadtest ] || [ "$PERF" = both ]; then
+                        # temporary key in a temporary secret: never printed; key, secret, config map and job removed at the end
+                        trap 'kubectl -n "$NS" delete job xrules-k6 --ignore-not-found >/dev/null; kubectl -n "$NS" delete secret xrules-k6-key --ignore-not-found >/dev/null; kubectl -n "$NS" delete configmap xrules-k6 --ignore-not-found >/dev/null; kubectl -n "$NS" exec "$POD" -- node scripts/qa-perf.mjs rmkey || true' EXIT
+                        set +x
+                        kubectl -n "$NS" delete secret xrules-k6-key --ignore-not-found >/dev/null
+                        kubectl -n "$NS" exec "$POD" -- node scripts/qa-perf.mjs mkkey "$PERF_SPEC_ID" 12000 | kubectl -n "$NS" create secret generic xrules-k6-key --from-file=API_KEY=/dev/stdin >/dev/null
+                        kubectl -n "$NS" exec "$POD" -- node scripts/qa-perf.mjs spec "$PERF_SPEC_ID" > openapi.json
+                        SRV=$(sed -E 's#.*"servers":\\[\\{"url":"https?://[^/"]+(/xrules-api)?([^"]*)".*#\\2#' openapi.json)
+                        OP=$(sed -E 's#.*"paths":\\{"([^"]+)".*#\\1#' openapi.json)
+                        TARGET="http://xrules-api-svc:4000$SRV$OP"
+                        echo "target $TARGET"
+                        kubectl -n "$NS" delete job xrules-k6 --ignore-not-found >/dev/null
+                        kubectl -n "$NS" create configmap xrules-k6 --from-file=decision.js=tools/loadtest/decision.js --from-file=openapi.json=openapi.json --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+                        sed -e "s#__NS__#$NS#" -e "s#__TARGET__#$TARGET#" -e "s#__RATE__#$LOADTEST_RATE#" -e "s#__DURATION__#$LOADTEST_DURATION#" deploy/qa/k6-job.yaml | kubectl apply -f -
+                        # CPU per API copy while the test runs
+                        ( for i in $(seq 1 60); do sleep 15; kubectl -n "$NS" top pods -l app=xrules-api --no-headers 2>/dev/null | sed "s/^/cpu $(date +%H:%M:%S) /"; done ) &
+                        TOP=$!
+                        kubectl -n "$NS" wait --for=condition=complete job/xrules-k6 --timeout=30m || kubectl -n "$NS" get job xrules-k6 -o wide || true
+                        kill $TOP 2>/dev/null || true
+                        kubectl -n "$NS" logs job/xrules-k6 | tail -40
+                    fi
                     '''
                 }
             }

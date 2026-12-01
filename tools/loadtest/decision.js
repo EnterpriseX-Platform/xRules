@@ -11,7 +11,8 @@ const spec = JSON.parse(open(__ENV.SPEC || './openapi.json'));
 const pathKey = __ENV.OP_PATH || Object.keys(spec.paths)[0];
 const op = spec.paths[pathKey].post;
 const schema = op.requestBody.content['application/json'].schema;
-const url = `${(__ENV.BASE_URL || '').replace(/\/$/, '')}${spec.servers[0].url}${pathKey}`;
+// TARGET = full operation URL (inside the cluster); else BASE_URL + the spec's server path
+const url = __ENV.TARGET || `${(__ENV.BASE_URL || '').replace(/\/$/, '')}${spec.servers[0].url.replace(/^https?:\/\/[^/]+(\/xrules-api)?/, '')}${pathKey}`;
 const RATE = Number(__ENV.RATE || 40);
 const serverMs = new Trend('server_ms', true);
 const outcomes = new Counter('outcomes');
@@ -51,5 +52,8 @@ export default function () {
 }
 
 export function handleSummary(data) {
-  return { [__ENV.SUMMARY || 'summary.json']: JSON.stringify(data, null, 2) };
+  const m = data.metrics; const d = m.http_req_duration.values; const sv = m.server_ms ? m.server_ms.values : null;
+  const line = { requests: m.http_reqs.values.count, tps: +m.http_reqs.values.rate.toFixed(1), errorRate: m.http_req_failed.values.rate, dropped: m.dropped_iterations ? m.dropped_iterations.values.count : 0,
+    latency: { min: d.min, avg: d.avg, p50: d.med, p90: d['p(90)'], p95: d['p(95)'], p99: d['p(99)'], max: d.max }, server: sv && { p50: sv.med, p95: sv['p(95)'], p99: sv['p(99)'] } };
+  return { [__ENV.SUMMARY || 'summary.json']: JSON.stringify(data, null, 2), stdout: `K6_RESULT ${JSON.stringify(line)}\n` };
 }

@@ -1,0 +1,26 @@
+# Temporary k6 load test Job (QA only). The Jenkins Perf stage fills __NS__ __TARGET__ __RATE__ __DURATION__,
+# mounts tools/loadtest/decision.js + the API's OpenAPI file (config map xrules-k6) and the temporary key
+# (secret xrules-k6-key), then deletes the job, config map, secret and key when it finishes.
+apiVersion: batch/v1
+kind: Job
+metadata: { name: xrules-k6, namespace: __NS__ }
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: k6
+          image: grafana/k6:0.54.0
+          args: ["run", "--quiet", "/t/decision.js"]
+          env:
+            - { name: SPEC, value: /t/openapi.json }
+            - { name: TARGET, value: "__TARGET__" }
+            - { name: RATE, value: "__RATE__" }
+            - { name: DURATION, value: "__DURATION__" }
+            - { name: SUMMARY, value: /tmp/summary.json }
+            - { name: API_KEY, valueFrom: { secretKeyRef: { name: xrules-k6-key, key: API_KEY } } }
+          volumeMounts: [{ name: t, mountPath: /t }]
+          resources: { requests: { cpu: 500m, memory: 256Mi }, limits: { cpu: "2", memory: 1Gi } }
+      volumes: [{ name: t, configMap: { name: xrules-k6 } }]
