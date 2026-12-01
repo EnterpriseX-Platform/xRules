@@ -160,7 +160,7 @@ export function TestPanel({ projectId, rule, topic }: { projectId: string; rule?
       {err && <div className="border-l-4 border-[#da1e28] bg-[#fff1f1] px-4 py-2.5 text-[14px]">{err}</div>}
 
       {plain && inputs === 'saved' && <>
-        {topicId && <TopicTests custom={<CustomForm fields={fields} value={custom} onChange={v => { setCustom(v); setCustomOut(null); }} out={customOut} label={label} running={running} onTry={async () => { setRunning(true); try { const r = await simulationsApi.diff({ projectId, ruleId, name: 'try', versionA: 'draft', versionB: 'draft', cases: [toApi(customCase)] }); const c = r?.result?.cases?.[0]; setCustomOut(c ? { output: c.b, error: c.errorB } : { error: 'No result' }); } catch (e: any) { setCustomOut({ error: e?.message || String(e) }); } finally { setRunning(false); } }} />} projectId={projectId} topicId={topicId} outputs={(topic?.decisions || (rule ? [rule] : [])).flatMap((d: any) => [...(d.definition?.outputs || []), ...(d.type === 'FORMULA' ? d.definition?.lines || [] : [])]).map((o: any) => o?.name).filter(Boolean).map((n: string) => ({ path: n, name: n }))} focusId={rule?.id} />}
+        {topicId && <TopicTests custom={<CustomForm onSave={async (nm: string) => { const outp = customOut?.output || {}; const expected = Object.fromEntries(Object.entries(outp).filter(([k]) => !k.startsWith('_'))); await api.post('/platform/tests/import', { projectId, topicId, rows: [{ name: nm, input: custom, expected }] }); qc.invalidateQueries({ queryKey: ['topic-tests'] }); }} fields={fields} value={custom} onChange={v => { setCustom(v); setCustomOut(null); }} out={customOut} label={label} running={running} onTry={async () => { setRunning(true); try { const r = await simulationsApi.diff({ projectId, ruleId, name: 'try', versionA: 'draft', versionB: 'draft', cases: [toApi(customCase)] }); const c = r?.result?.cases?.[0]; setCustomOut(c ? { output: c.b, error: c.errorB } : { error: 'No result' }); } catch (e: any) { setCustomOut({ error: e?.message || String(e) }); } finally { setRunning(false); } }} />} projectId={projectId} topicId={topicId} outputs={(topic?.decisions || (rule ? [rule] : [])).flatMap((d: any) => [...(d.definition?.outputs || []), ...(d.type === 'FORMULA' ? d.definition?.lines || [] : [])]).map((o: any) => o?.name).filter(Boolean).map((n: string) => ({ path: n, name: n }))} focusId={rule?.id} />}
         {rule && (!topicId || (ruleCases as any[]).length > 0) && <TestSheet targetType="rule" targetId={rule.id} inputs={inputFieldsOf(rule)} outputs={outputFieldsOf(rule)} projectId={projectId} hideRun />}
       </>}
 
@@ -203,7 +203,8 @@ function CustomRow({ fields, value, onChange, out, label }: { fields: Field[]; v
 }
 
 /** "+ Try your own input" in the right panel: one field per line, Try, and the result (not saved). */
-function CustomForm({ fields, value, onChange, out, label, onTry, running }: { fields: Field[]; value: Record<string, any>; onChange: (v: Record<string, any>) => void; out: { output?: any; error?: string } | null; label: (k: string) => string; onTry: () => void; running: boolean }) {
+function CustomForm({ fields, value, onChange, out, label, onTry, running, onSave }: { fields: Field[]; value: Record<string, any>; onChange: (v: Record<string, any>) => void; out: { output?: any; error?: string } | null; label: (k: string) => string; onTry: () => void; running: boolean; onSave?: (name: string) => Promise<unknown> }) {
+  const [caseName, setCaseName] = useState(''); const [saved, setSaved] = useState('');
   return (
     <div className="space-y-2">
       {fields.map(f => <label key={f.name} className="grid grid-cols-[minmax(0,1fr)_140px] items-center gap-2"><span className="text-[#525252] truncate" title={f.name}>{label(f.name)}</span>
@@ -211,6 +212,11 @@ function CustomForm({ fields, value, onChange, out, label, onTry, running }: { f
       <div className="flex gap-2 pt-1"><button type="button" disabled={running} onClick={onTry} className="h-8 px-4 text-[14px] border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white disabled:opacity-40">{running ? 'Running' : 'Try'}</button>
         {Object.keys(value).length > 0 && <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => onChange({})}>Clear</button>}</div>
       {out && <div className="pt-1 break-words">{out.error ? <span className="text-[#da1e28]">{out.error}</span> : brief(out.output, label)}</div>}
+      {onSave && out && !out.error && <div className="pt-2 border-t border-[#e0e0e0] flex gap-2 items-center">
+        <input value={caseName} onChange={e => setCaseName(e.target.value)} placeholder="Case name" aria-label="Case name" className="flex-1 h-8 px-2 bg-[#f4f4f4] border-b border-[#8d8d8d] text-[14px] outline-none" />
+        <button type="button" disabled={!caseName.trim()} className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] disabled:opacity-40" onClick={() => onSave(caseName.trim()).then(() => { setSaved(caseName.trim()); setCaseName(''); })}>Save as case</button>
+      </div>}
+      {saved && <div className="text-[13px] text-[#198038]">Saved as case {saved}, expecting this result</div>}
     </div>
   );
 }

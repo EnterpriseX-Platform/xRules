@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { appLocale } from '@/lib/locale';
 import { Suspense, useEffect, useState } from 'react';
 import { useSearchParams, usePathname } from 'next/navigation';
@@ -124,6 +125,9 @@ function Members({ me, admin }: { me: any; admin: boolean }) {
   const addM = useMutation({ mutationFn: () => tenantApi.addMember(add), onSuccess: (m: any) => { setIssued(m?.tempPassword ? { email: m.email, password: m.tempPassword } : null); setAdd({ email: '', role: 'MEMBER' }); setErr(null); setOpen(false); inv(); }, onError: onErr });
   const tuneM = useMutation({ mutationFn: (v: { userId: string; canTune: boolean }) => api.put(`/tenant/members/${v.userId}`, { canTune: v.canTune }), onSuccess: () => { setErr(null); inv(); }, onError: onErr });
   const approveM = useMutation({ mutationFn: (v: { userId: string; canApprove: boolean }) => api.put(`/tenant/members/${v.userId}`, { canApprove: v.canApprove }), onSuccess: () => { setErr(null); inv(); }, onError: onErr });
+  const { data: accessCfg } = useQuery({ queryKey: ['access'], queryFn: () => api.get<any>('/tenant/access'), retry: false });
+  const teamsOn = !!(accessCfg as any)?.enabled;
+  const teamsOf = (userId: string) => (((accessCfg as any)?.teams || []) as any[]).filter(t => (t.members || []).includes(userId)).map(t => t.name);
   const roleM = useMutation({ mutationFn: (v: { userId: string; role: string }) => tenantApi.setRole(v.userId, v.role), onSuccess: () => { setErr(null); inv(); }, onError: onErr });
   const delM = useMutation({ mutationFn: (userId: string) => tenantApi.removeMember(userId), onSuccess: () => { setErr(null); setRemoving(null); inv(); qc.invalidateQueries({ queryKey: ['tenant-removed'] }); }, onError: onErr });
   const [removing, setRemoving] = useState<any>(null);
@@ -173,11 +177,19 @@ function Members({ me, admin }: { me: any; admin: boolean }) {
                 <div className="text-[14px] text-[#161616]">{m.name || m.email}{self && <span className="ml-2 text-[12px] text-[#525252]">(you)</span>}</div>
                 <div className="text-[12px] text-[#525252] font-mono truncate">{m.email}</div>
               </div>
+              {teamsOn ? <div className="col-span-3 flex flex-wrap items-center gap-2 text-[13px]">
+                {/* one permission model: rights come from teams (Settings › Teams); owners and admins keep everything */}
+                {always && <span className="inline-flex h-6 px-2 items-center bg-[#e0e0e0]">{roleLabel(m.role)}</span>}
+                {teamsOf(m.userId).map((t: string) => <span key={t} className="inline-flex h-6 px-2 items-center bg-[#e0e0e0]">{t}</span>)}
+                {!always && !teamsOf(m.userId).length && <span className="text-[#525252]">No team</span>}
+                <Link href="/settings/teams" className="text-[#0f62fe]">Teams</Link>
+              </div> : <>
               <div>{canEdit && !self ? <Dropdown value={m.role} options={opts} onChange={v => v !== m.role && roleM.mutate({ userId: m.userId, role: v })} /> : <span className="block px-4 text-[14px]">{roleLabel(m.role)}</span>}</div>
               <div>{!always && (canEdit ? <label className="flex items-center gap-2 text-[13px] text-[#525252] cursor-pointer"><input type="checkbox" aria-label={`Approver ${m.email}`} checked={!!m.canApprove} onChange={e => approveM.mutate({ userId: m.userId, canApprove: e.target.checked })} />Approver</label>
                 : m.canApprove ? <span className="text-[13px] text-[#525252]">Approver</span> : null)}</div>
               <div>{!always && (canEdit ? <label className="flex items-center gap-2 text-[13px] text-[#525252] cursor-pointer"><input type="checkbox" aria-label={`Can tune live parameters ${m.email}`} checked={!!m.canTune} onChange={e => tuneM.mutate({ userId: m.userId, canTune: e.target.checked })} />Can tune live parameters</label>
                 : m.canTune ? <span className="text-[13px] text-[#525252]">Can tune live parameters</span> : null)}</div>
+              </>}
               <div className="text-right">{(canEdit || self) && <Btn kind="ghost" onClick={() => { setErr(null); setRemoving({ ...m, self }); }}>{self ? 'Leave' : 'Remove'}</Btn>}</div>
             </div>
           );

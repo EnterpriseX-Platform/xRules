@@ -14,6 +14,7 @@ import { usePerms, useEnvironment } from '@/lib/perms';
 import { useDevMode } from '@/lib/devmode';
 import { ActAsMenuItem, ActAsDialog } from './ActAs';
 import { AppSwitcher } from './AppSwitcher';
+import { Notifications } from './Notifications';
 
 export function Topbar() {
   const pathname = usePathname();
@@ -78,6 +79,7 @@ export function Topbar() {
       <button className="md:hidden h-12 w-12 flex items-center justify-center hover:bg-[#262626]" aria-label="Search"
         onClick={() => window.dispatchEvent(new CustomEvent('xrules:open-palette'))}><Search className="h-4 w-4" /></button>
 
+      <Notifications />
       <button className="h-12 px-3 flex items-center gap-2 text-[13px] text-[#c6c6c6] hover:bg-[#262626] hover:text-white" title="Assistant (⌘;)"
         onClick={() => window.dispatchEvent(new CustomEvent('xrules:toggle-assistant'))}><Sparkles className="h-4 w-4" /><span className="hidden lg:inline">Assistant</span></button>
 
