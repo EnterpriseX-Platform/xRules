@@ -67,7 +67,23 @@ export async function revoke(id: string, user: AuthUser) {
   const r = await prisma.release.findUnique({ where: { id } });
   if (!r) throw new NotFoundError('Release');
   await assertProjectAccess(r.projectId, user, 'admin');
+  // A release that an environment runs cannot be revoked: pin another release there first.
+  const live = await prisma.environment.findMany({ where: { releaseId: id }, select: { name: true } });
+  if (live.length) throw new ValidationError(`${r.name} is live in ${live.map(e => e.name).join(', ')}: put another release there first`);
+  if (r.status === 'REVOKED') return fmt(r);
   const out = fmt(await prisma.release.update({ where: { id }, data: { status: 'REVOKED' } }));
-  await (await import('./governance.service.js')).audit(r.projectId, user, 'release.revoke', 'release', id, { name: r.name });
+  await (await import('./governance.service.js')).audit(r.projectId, user, 'release.revoke', 'release', id, { name: r.name, from: r.status });
+  return { ...out, revokedFrom: r.status };
+}
+
+/** Undo a revoke: the release goes back to the state it had (default published). */
+export async function restore(id: string, user: AuthUser, to?: string) {
+  const r = await prisma.release.findUnique({ where: { id } });
+  if (!r) throw new NotFoundError('Release');
+  await assertProjectAccess(r.projectId, user, 'admin');
+  if (r.status !== 'REVOKED') return fmt(r);
+  const status = to === 'DRAFT' ? 'DRAFT' : 'PUBLISHED';
+  const out = fmt(await prisma.release.update({ where: { id }, data: { status } }));
+  await (await import('./governance.service.js')).audit(r.projectId, user, 'release.restore', 'release', id, { name: r.name, to: status });
   return out;
 }

@@ -42,6 +42,7 @@ export async function pinRelease(id: string, releaseId: string, user: AuthUser) 
   await assertProjectAccess(env.projectId, user, 'admin');
   const release = await prisma.release.findUnique({ where: { id: releaseId } });
   if (!release || release.projectId !== env.projectId) throw new ValidationError('Release does not belong to project');
+  if (release.status === 'REVOKED') throw new ValidationError(`${release.name} is revoked: undo the revoke first`);
   const out = fmt(await prisma.environment.update({
     where: { id }, data: { releaseId }, include: { release: true },
   }));

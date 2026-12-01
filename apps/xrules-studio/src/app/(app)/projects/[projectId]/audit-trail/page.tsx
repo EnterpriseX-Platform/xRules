@@ -12,7 +12,7 @@ const LABEL: Record<string, string> = {
   'auth.act_as.start': 'Started acting as another user', 'auth.act_as.end': 'Returned from act-as', 'tenant.testing.update': 'Changed testing settings',
   'rule.update': 'Edited rule', 'rule.delete': 'Deleted rule',
   'review.submit': 'Submitted for approval', 'review.approved': 'Approved', 'review.rejected': 'Rejected',
-  'release.create': 'Created release', 'release.revoke': 'Revoked release', 'release.rollback': 'Rolled back',
+  'release.create': 'Created release', 'release.revoke': 'Revoked release', 'release.restore': 'Undid revoke', 'release.rollback': 'Rolled back',
   'release.promote': 'Promoted release', 'environment.pin': 'Set release in environment',
   'rollback.request': 'Requested rollback',
   'live_param.request': 'Requested live setting change', 'live_param.apply': 'Live setting change applied',

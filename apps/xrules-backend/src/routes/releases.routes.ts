@@ -24,4 +24,8 @@ r.post('/:id/revoke', authMiddleware, async (req, res, next) => {
   try { res.json({ success: true, data: await svc.revoke(req.params.id, req.user!) }); } catch (e) { next(e); }
 });
 
+r.post('/:id/restore', authMiddleware, async (req, res, next) => {
+  try { res.json({ success: true, data: await svc.restore(req.params.id, req.user!, req.body?.to) }); } catch (e) { next(e); }
+});
+
 export default r;

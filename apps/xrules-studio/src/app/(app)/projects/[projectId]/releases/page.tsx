@@ -29,6 +29,12 @@ export default function ReleasesPage() {
     const [to, setTo] = useState('UAT');
   const [cmp, setCmp] = useState<{ from?: string; to?: string }>({});
   const [msg, setMsg] = useState<string | null>(null);
+  const [undo, setUndo] = useState<{ id: string; name: string; from?: string; at: string } | null>(null);
+  const revoke = useMutation({ meta: { silent: true }, mutationFn: (r: any) => api.post<any>(`/releases/${r.id}/revoke`, {}),
+    onSuccess: (out: any, r: any) => { setUndo({ id: r.id, name: r.name, from: out?.revokedFrom, at: new Date().toISOString() }); setMsg(null); inv(); },
+    onError: (e: any) => setMsg(e.message) });
+  const restore = useMutation({ meta: { silent: true }, mutationFn: (u: { id: string; from?: string }) => api.post<any>(`/releases/${u.id}/restore`, { to: u.from }),
+    onSuccess: () => { setUndo(null); inv(); }, onError: (e: any) => setMsg(e.message) });
   const inv = () => { qc.invalidateQueries({ queryKey: ['releases', projectId] }); qc.invalidateQueries({ queryKey: ['environments', projectId] }); };
 
   const create = useMutation({ meta: { silent: true }, mutationFn: () => releasesApi.create({ projectId, name: name.trim() }), onSuccess: () => { setCreating(false); setName(''); inv(); } });
@@ -59,8 +65,9 @@ export default function ReleasesPage() {
 
   return (
     <div className="px-8 py-6 max-w-[1100px]">
-      <PageHead title="Releases" actions={canRelease && tab === 'Releases' ? <Btn onClick={() => { setName(new Date().toISOString().slice(0, 10)); setCreating(true); }}>New release</Btn> : undefined} />
+      <PageHead title="Releases" actions={canRelease && tab === 'Releases' ? <Btn onClick={() => { setName(new Date().toLocaleDateString('en-CA')); setCreating(true); }}>New release</Btn> : undefined} />
       {msg && <div className="mb-3 text-[14px] text-[#198038]">{msg}</div>}
+      {undo && <div className="mb-3 text-[14px] text-[#161616]">Revoked {undo.name} · {fmtTime(undo.at)} · <button type="button" className="underline" disabled={restore.isPending} onClick={() => restore.mutate(undo)}>Undo</button></div>}
       <Tabs tabs={['Releases', ...(canRelease ? ['Promote'] : []), ...((rows as any[]).length > 1 ? ['Compare'] : [])]} value={tab} onChange={t => { setTab(t); setMsg(null); }} />
 
       {tab === 'Releases' && (<>
@@ -70,9 +77,10 @@ export default function ReleasesPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2 mb-2 min-h-10">
           <span className="flex-1 text-[14px] text-[#525252]">{sel ? sel.name : 'Pick a release'}</span>
-          {canRelease && <button className={act} disabled={!sel} onClick={() => { setPRel(sel.id); setPStep(1); testRun.reset(); doPromote.reset(); setTab('Promote'); }}>Promote</button>}
+          {canRelease && <button className={act} disabled={!sel || sel.status === 'revoked'} onClick={() => { setPRel(sel.id); setPStep(1); testRun.reset(); doPromote.reset(); setTab('Promote'); }}>Promote</button>}
           <button className={act} disabled={!sel?.manifest?.full} onClick={() => downloadFile(`/platform/ops/export?release_id=${sel.id}&format=zip`, `${sel.name}.zip`).catch(e => setMsg(e.message))}>Export</button>
           {perms.write && <button className={act} disabled={!sel?.manifest?.full} onClick={() => { setRollback(sel); askRollback.reset(); }}>Roll back to this</button>}
+          {canRelease && <button className={act} disabled={!sel || sel.status === 'revoked' || !!liveIn(sel.id) || revoke.isPending} onClick={() => revoke.mutate(sel)}>Revoke</button>}
         </div>
         <Table head={['Release', 'Made', 'Contents', 'Live in']} empty={!rows.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No releases yet</div> : null}>
           {(rows as any[]).map(r => (

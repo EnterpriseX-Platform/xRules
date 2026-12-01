@@ -491,6 +491,7 @@ export async function promote(data: { releaseId: string; to: string }, user: Aut
   const rel = await prisma.release.findUnique({ where: { id: data.releaseId } }); if (!rel) throw new NotFoundError('Release');
   await assertProjectAccess(rel.projectId, user, 'read');
   await (await import('../services/access.service.js')).assertCan(user, 'release', 'release', { projectId: rel.projectId });
+  if (rel.status === 'REVOKED') throw new ValidationError(`${rel.name} is revoked: undo the revoke first`);
   const to = String(data.to || '').toUpperCase(); if (!ORDER.includes(to)) throw new ValidationError(`Promote to ${ORDER.join(', ')}`);
   const envs = await prisma.environment.findMany({ where: { projectId: rel.projectId } });
   const prev = ORDER[ORDER.indexOf(to) - 1];
