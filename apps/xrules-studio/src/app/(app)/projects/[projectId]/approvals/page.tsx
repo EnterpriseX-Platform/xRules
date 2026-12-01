@@ -12,7 +12,7 @@ import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { PageHead, Table, Td, Tabs, Notice, fmtTime } from '@/components/pipeline/ui';
-import { usePerms } from '@/lib/perms';
+import { usePerms, effectiveRights } from '@/lib/perms';
 import { useAuth } from '@/lib/store';
 import { useTerms } from '@/lib/terms';
 import { tableSentences } from '@/components/review/sentences';
@@ -44,7 +44,7 @@ export default function ApprovalsPage() {
   const qc = useQueryClient();
   const perms = usePerms();
   const pick = useSelection<string>();
-  const bulk = tab === 'In review' && perms.approve;
+  const bulk = tab === 'In review' && (perms.approve || Object.values(effectiveRights(perms)).some((l: any) => (l || []).includes('approve')));
   const approveSelected = async (given?: string[]) => {
     const ids = given || Array.from(pick.sel); let ok = 0; const failed: string[] = [];
     for (const id of ids) { try { await api.post(`/platform/reviews/${id}/approve`, {}); ok++; } catch (e: any) { failed.push(e?.message || id); } }
@@ -108,7 +108,9 @@ function Review({ r, onClose, onDone }: { r: any; onClose: () => void; onDone?: 
   // testing mode (QA): a tenant admin may decide their own request; the audit trail marks it "self-approved in testing mode"
   const { data: testing } = useQuery({ queryKey: ['tenant-testing'], queryFn: () => api.get<any>('/tenant/testing').catch(() => null), staleTime: 60_000 });
   const selfOk = !!testing?.testingMode && !!perms.admin;
-  const canDecide = pending && (perms.approve || selfOk) && (!own || selfOk);
+  // approvers come from team rights (any area with approve) or the tenant role's approver flag; the server checks the exact area
+  const mayApprove = perms.approve || Object.values(effectiveRights(perms)).some((l: any) => (l || []).includes('approve'));
+  const canDecide = pending && (mayApprove || selfOk) && (!own || selfOk);
   // the server's own reasons it would refuse (tests, sign-off, self-approval, changed since submit)
   const { data: gate } = useQuery({ queryKey: ['review-gate', r.id, fresh], queryFn: () => api.get<any>(`/platform/reviews/${r.id}/gate`), enabled: pending && fresh });
   const blocks: string[] = gate?.blocks || [];
@@ -178,7 +180,7 @@ function Review({ r, onClose, onDone }: { r: any; onClose: () => void; onDone?: 
             <Link href={`/p/${r.projectId}/rules/${r.targetId}/tests?compare=live`} className="text-[#0f62fe] hover:underline">Draft against Live, case by case</Link></div>}
           <AttachSim review={r} />
           {pending && (own && !selfOk ? <div className="text-[#525252]">You requested this change, so someone else approves it.</div>
-            : !perms.approve && !selfOk && !canSignOff ? <div className="text-[#525252]">Only approvers can decide.</div>
+            : !mayApprove && !selfOk && !canSignOff ? <div className="text-[#525252]">Only approvers can decide.</div>
             : <div><label htmlFor="rv-note" className="block text-[14px] font-semibold text-[#161616] mb-2">Reason, sent with your decision</label>
                 <textarea id="rv-note" rows={4} className="w-full px-3 py-2 bg-[#f4f4f4] border-b border-[#8d8d8d] text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" value={note} onChange={e => setNote(e.target.value)} /></div>)}
           {!pending && <div>{ST[r.status]?.[1]} by {r.reviewedBy || '—'}{r.decisionNote ? ` · ${r.decisionNote}` : ''}</div>}
