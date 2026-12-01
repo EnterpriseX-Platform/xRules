@@ -1,4 +1,5 @@
 'use client';
+import { GroupedList } from '@/components/ui/GroupedList';
 import { kindName } from '@/lib/kinds';
 
 import Link from 'next/link';
@@ -76,8 +77,12 @@ export default function RulesPage() {
 
   const { data: rules = [], isLoading } = useQuery({
     queryKey: ['rules', projectId, filter],
-    queryFn: () => rulesApi.list(projectId, filter === 'all' ? undefined : filter),
+    queryFn: () => rulesApi.list(projectId),
   });
+  const { data: topicsL = [] } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
+  const { data: projectsL = [] } = useQuery({ queryKey: ['projects'], queryFn: () => api.get<any[]>('/projects') });
+  const topicName = (id?: string | null) => (topicsL as any[]).find(t => t.id === id)?.name || null;
+  const projectName = (projectsL as any[]).find((p: any) => p.id === projectId)?.name || null;
   const { data: folders = [] } = useQuery({
     queryKey: ['folders', projectId],
     queryFn: () => api.get<any[]>(`/folders?project_id=${projectId}`),
@@ -104,85 +109,25 @@ export default function RulesPage() {
         <h1 className="text-[28px] leading-9 text-[#161616]">Rules</h1>
         <span className="text-[13px] text-[#525252] tabular-nums whitespace-nowrap">{stats.total} · {stats.published} published</span>
         <div className="ml-auto flex items-center gap-1 shrink-0">
-          {!folders.length && perms.write && <button className="h-9 px-3 text-[14px] text-[#161616] hover:bg-[#e8e8e8] hidden xl:flex items-center gap-1.5" onClick={() => setFoldersOpen(o => !o)}><FolderPlus className="h-4 w-4" />Folders</button>}
           <Link href={`/p/${projectId}/templates`} className="h-9 px-3 text-[14px] text-[#161616] hover:bg-[#e8e8e8] flex items-center gap-1.5"><Sparkles className="h-4 w-4" />Templates</Link>
           <Link href={`/p/${projectId}/drd`} className="h-9 px-3 text-[14px] text-[#161616] hover:bg-[#e8e8e8] flex items-center gap-1.5"><Network className="h-4 w-4" />Graph</Link>
           {perms.write && <button className="h-9 pl-3 pr-4 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] flex items-center gap-1.5 whitespace-nowrap" onClick={() => setShowCreate(true)}><Plus className="h-4 w-4" />New rule</button>}
         </div>
       </div>
 
-      <div className={folders.length || foldersOpen ? 'grid grid-cols-1 xl:grid-cols-[220px_1fr] gap-3' : ''}>
-        {(folders.length > 0 || foldersOpen) && <div className="hidden xl:block"><FolderPanel projectId={projectId} folders={folders} items={rules} folderId={folderId} setFolderId={setFolderId} canWrite={!!perms.write} /></div>}
-
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2 mb-3">
-            <div className="relative flex-1 min-w-[180px]">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#525252]" />
-              <input className="input w-full pl-9" placeholder="Search" aria-label="Search rules" value={search} onChange={(e) => setSearch(e.target.value)} />
-            </div>
-            <div className="w-[160px]"><Dropdown value={typeFilter} onChange={v => router.push(v ? `/p/${projectId}/rules?type=${v}` : `/p/${projectId}/rules`)} options={[{ value: '', label: 'All types' }, ...['DECISION_TABLE', 'DECISION_TREE', 'SCORECARD', 'FORMULA', 'SCRIPT', 'LOOKUP', 'AI_AGENT', 'MODEL_CALL'].map(v => ({ value: v, label: kindName(v) }))]} /></div>
-            {folders.length > 0 && <div className="w-[160px] xl:hidden"><Dropdown value={folderId || ''} onChange={v => setFolderId(v || null)} options={[{ value: '', label: 'All folders' }, ...flatten(folders).map((f: any) => ({ value: f.id, label: f.name }))]} /></div>}
-            <div className="flex border border-[#c6c6c6] h-10">
-              {['all', 'published', 'draft', 'archived'].map((t) => (
-                <button key={t} className={`px-3 text-[13px] capitalize ${filter === t ? 'bg-[#161616] text-white' : 'text-[#525252] hover:bg-[#f4f4f4]'}`} onClick={() => setFilter(t)}>{t}</button>
-              ))}
-            </div>
-          </div>
-
-          <div className="card overflow-x-auto">
-        <table className="w-full min-w-[720px]">
-          <thead className="bg-muted/30 border-b border-border">
-            <tr className="text-left">
-              <th className="py-3 px-4 label-section min-w-[220px]">Rule</th>
-              <th className="py-3 px-4 label-section">Type</th>
-              {folderList.length > 0 && <th className="py-3 px-4 label-section hidden lg:table-cell">Folder</th>}
-              <th className="py-3 px-4 label-section">Status</th>
-              <th className="py-3 px-4 label-section text-right">Version</th>
-              <th className="py-3 px-4 label-section w-12"></th>
-            </tr>
-          </thead>
-          <tbody>
-            {!isLoading && filtered.length === 0 && (
-              <tr><td colSpan={6} className="text-center py-16">
-                <div className="text-[14px] text-[#525252] mb-3">{rules.length ? 'No matching rules' : 'No rules'}</div>
-                  {perms.write && !rules.length && (<button className="h-9 pl-3 pr-4 text-[14px] bg-[#0f62fe] text-white inline-flex items-center gap-1.5" onClick={() => setShowCreate(true)}>
-                    <Plus className="h-4 w-4" />
-                    New rule
-                  </button>)}
-
-              </td></tr>
-            )}
-            {filtered.map((r: any, i: number) => {
-              const T = String(r.type || '').toUpperCase();
-                            return (
-              <tr key={r.id} className="border-b border-border/50 hover:bg-muted/30 transition-colors"
-                draggable={!!perms.write} onDragStart={e => { e.dataTransfer.setData(DRAG_TYPE, r.id); e.dataTransfer.effectAllowed = 'move'; }}>
-                <td className="py-3 px-4">
-                  <Link href={`/p/${projectId}/rules/${r.id}`} className="block group">
-                    <div className="text-sm font-medium group-hover:text-accent">{r.name}</div>
-                  </Link>
-                </td>
-                <td className="py-3 px-4">
-                  <span className="text-[14px] text-[#525252] whitespace-nowrap">{kindName(T)}</span>
-                </td>
-                {folderList.length > 0 && <td className="py-3 px-4 hidden lg:table-cell text-[14px] text-[#525252]">{folderList.find(f => f.id === r.folderId)?.path || '—'}</td>}
-                <td className="py-3 px-4"><StatusPill status={r.status} /></td>
-                <td className="py-3 px-4 text-right font-mono text-xs text-subtle tabular-nums">v{r.version}</td>
-                <td className="py-3 px-4 text-right">
-                  <Link href={`/p/${projectId}/rules/${r.id}`}>
-                    <ChevronRight className="h-4 w-4 text-subtle inline" />
-                  </Link>
-                </td>
-              </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-
-          {/* /closing card overflow-hidden */}
-        </div>
-      </div>
+      <GroupedList listKey="rules" tagKind="rule" isLoading={isLoading}
+        rows={(rules as any[]).filter(r => !typeFilter || String(r.type || '').toUpperCase() === typeFilter).map(r => ({ ...r, product: topicName(r.topicId), project: projectName, owner: r.createdBy?.email || r.createdBy?.name || null }))}
+        emptyText="No rules"
+        emptyCta={perms.write ? <button className="h-9 pl-3 pr-4 text-[14px] bg-[#0f62fe] text-white inline-flex items-center gap-1.5" onClick={() => setShowCreate(true)}><Plus className="h-4 w-4" />New rule</button> : undefined}
+        hrefFor={(r) => `/p/${projectId}/rules/${r.id}`}
+        columns={[
+          { header: 'Rule', cell: (r: any) => <span className="text-[14px] text-[#161616]">{r.name}</span> },
+          { header: 'Type', cell: (r: any) => <span className="text-[14px] text-[#525252] whitespace-nowrap">{kindName(String(r.type || '').toUpperCase())}</span> },
+          { header: 'Tags', cell: (r: any) => <span className="text-[13px] text-[#525252]">{(r.tags || []).join(', ') || '—'}</span> },
+          { header: 'Status', cell: (r: any) => <StatusPill status={r.status} /> },
+          { header: 'Version', cell: (r: any) => <span className="font-mono text-xs text-subtle tabular-nums">v{r.version}</span>, align: 'right' },
+        ]}
+      />
 
       {showCreate && (
         <NewRuleDialog

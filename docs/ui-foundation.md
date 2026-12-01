@@ -50,3 +50,13 @@ Draft → Testing → Waiting approval → Ready → Live. Where a team holds `v
 
 ## Glossary (`lib/glossary.ts`)
 Test (not Try / Try once) · Test case · Run tests · Simulation · Submit for approval · Approve · Release · Go live · Live · Draft · Product (API: topic) · Decision flow · Scorecard · Live setting. URLs keep their old words.
+
+## Lists: grouping, tags, collections, views (`GroupedList`, `@/components/ui/GroupedList`)
+Every list page (rules, flows, APIs, scorecards, products, test results) uses one frame: search, Group by (Product, Project, Tag, Status, Owner, Last changed by week or month, none) with collapsible counted groups, tag filter, collection filter, sort, bulk select (Add to collection, Add tag).
+- Structure is fixed: tenant › project › product › items; items with no product group under "Shared" (always last).
+- Tags: many per item, made on the fly (`PUT /platform/tags/:kind/:id`). Folders are gone; their paths were migrated into tags.
+- Collections: hand-picked, display-only, private or shared with the team. Views: filters + group-by + sort, private or shared, can be pinned under the app's side menu (`/platform/list-views`). Neither changes ownership or rights.
+- The last group-by, filters and sort per list are remembered in the browser.
+
+## Apps
+Eight apps (Decision, Model Lab, Approvals, Integration, Release Center, Monitor, Audit, Admin) defined in `lib/apps.ts`: URL, rights that open it, its 4–6 side-menu pages. Organization settings › Apps overrides the rights per tenant. Add a page to an app by adding a `nav` item there; `appOfPath` maps old URLs to their app.

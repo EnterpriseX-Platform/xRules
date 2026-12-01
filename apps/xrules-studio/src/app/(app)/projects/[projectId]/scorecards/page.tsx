@@ -1,4 +1,5 @@
 'use client';
+import { GroupedList } from '@/components/ui/GroupedList';
 import { lastVersion, rememberVersion } from '@/lib/carry';
 import { LifecycleBar } from '@/components/ui/Lifecycle';
 import { Status } from '@/components/ui/frame';
@@ -20,7 +21,8 @@ export default function ScorecardsPage() {
   const search = useSearchParams(); const qc = useQueryClient();
   const { data: list = [] } = useQuery({ queryKey: ['scorecards', projectId], queryFn: () => api.get<any[]>(`/platform/scorecards?project_id=${projectId}`) });
   const [sel, setSel] = useState(search.get('id') || '');
-  const id = sel || (list as any[])[0]?.id || '';
+  const urlSel = useSearchParams()?.get('sel') || '';
+  const id = urlSel || sel || (list as any[])[0]?.id || '';
   const { data: sc, error: loadErr } = useQuery({ queryKey: ['scorecard', id], queryFn: () => api.get<any>(`/platform/scorecards/${id}`), enabled: !!id });
   const refresh = () => { qc.invalidateQueries({ queryKey: ['scorecards', projectId] }); qc.invalidateQueries({ queryKey: ['scorecard', id] }); };
   const [note, setNote] = useState('');
@@ -41,16 +43,16 @@ export default function ScorecardsPage() {
     <div className="page-pad max-w-[1280px]">
       <div className="page-head"><h1 className="text-[28px] leading-9 text-[#161616]">Scorecards</h1></div>
       {err && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
-      {!(list as any[]).length && <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">No scorecards in this project yet</div>}
-      <div className="grid gap-4 lg:grid-cols-[280px_1fr] items-start">
-        <div className="bg-white">
-          {(list as any[]).map((x: any) => (
-            <button key={x.id} type="button" onClick={() => { setSel(x.id); impact.reset(); setImpactFor(null); }} className={`block w-full text-left px-4 py-3 border-l-2 ${x.id === id ? 'border-[#0f62fe] bg-[#e8e8e8]' : 'border-transparent hover:bg-[#f4f4f4]'}`}>
-              <div className="text-[14px]">{x.code} · {x.name}</div>
-              <div className="text-[12px] text-[#525252]">v{x.latestApproved ?? '—'} approved · {x.products.length} product{x.products.length === 1 ? '' : 's'}</div>
-            </button>
-          ))}
-        </div>
+            <div className="mb-4"><GroupedList listKey="scorecards" groupDefault="tag"
+        rows={(list as any[]).map((x: any) => ({ ...x, name: `${x.code} · ${x.name}`, tags: [x.ownerTeam].filter(Boolean), product: x.products?.[0]?.product || null, status: x.latestApproved ? 'Approved' : 'Draft' }))}
+        emptyText="No scorecards in this project yet"
+        hrefFor={(x: any) => `/p/${projectId}/scorecards?sel=${x.id}`}
+        columns={[
+          { header: 'Scorecard', cell: (x: any) => <span className={x.id === id ? 'font-semibold' : ''}>{x.name}</span> },
+          { header: 'Approved', cell: (x: any) => <span className="text-[13px] text-[#525252]">v{x.latestApproved ?? '—'}</span> },
+          { header: 'Products', cell: (x: any) => <span className="text-[13px] text-[#525252] tabular-nums">{x.products.length}</span>, align: 'right' },
+        ]} /></div>
+      <div className="grid gap-4 items-start">
 
         {sc && <div className="space-y-4">
           <div className="bg-white p-4">

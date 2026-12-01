@@ -129,6 +129,15 @@ r.post('/topics/:id/baseline', authMiddleware, h(async req => (await import('../
 r.post('/topics/:id/impact', authMiddleware, h(async req => (await import('../platform/topics.js')).impact(req.params.id, req.body || {}, req.user)));
 r.get('/reviews', authMiddleware, h(req => gov.list(String(req.query.project_id), req.user, req.query.status as string | undefined)));
 r.post('/reviews', authMiddleware, h(req => gov.submit(req.body, req.user), 201));
+const LV = () => import('../platform/listviews.js');
+r.put('/tags/:kind/:id', authMiddleware, h(async req => (await LV()).setTags(req.params.kind, req.params.id, req.body?.tags, req.user)));
+r.get('/tags', authMiddleware, h(async req => (await LV()).allTags(req.user)));
+r.get('/list-views', authMiddleware, h(async req => (await LV()).list(String(req.query.list || ''), req.user)));
+r.get('/list-views/pinned', authMiddleware, h(async req => (await LV()).pinned(req.user)));
+r.post('/list-views', authMiddleware, h(async req => (await LV()).create(req.body, req.user), 201));
+r.patch('/list-views/:id', authMiddleware, h(async req => (await LV()).update(req.params.id, req.body || {}, req.user)));
+r.post('/list-views/:id', authMiddleware, h(async req => (await LV()).update(req.params.id, req.body || {}, req.user)));
+r.delete('/list-views/:id', authMiddleware, h(async req => (await LV()).remove(req.params.id, req.user)));
 r.post('/reviews/:id/withdraw', authMiddleware, h(req => gov.withdraw(req.params.id, req.body?.note, req.user)));
 r.post('/reviews/:id/signoff', authMiddleware, h(req => gov.signOff(req.params.id, req.body?.note, req.user)));
 r.post('/reviews/:id/approve', authMiddleware, h(req => gov.decide(req.params.id, 'APPROVED', req.body?.note, req.user)));

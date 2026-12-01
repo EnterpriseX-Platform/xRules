@@ -1,4 +1,5 @@
 'use client';
+import { GroupedList } from '@/components/ui/GroupedList';
 import { PassCount } from '@/components/ui/frame';
 // Every run of every rule's and product's cases: when, how many pass, which values match and what changed since the run
 // before, with each team's "Ready to go live?" status per product release. Each row opens that rule's or product's Test tab.
@@ -54,22 +55,17 @@ export default function TestResultsPage() {
         </button>
         <div className="w-[200px]"><Dropdown id="tr-kind" value={kind} onChange={setKind} options={[{ value: '', label: 'Rules and products' }, { value: 'topic', label: 'Products' }, { value: 'rule', label: 'Rules' }]} /></div>
       </div>
-      <Table head={['Rule or product', 'Cases', 'Values that match', 'Since the run before', 'When']} empty={isFetched && !list.length ? <div className="px-4 py-6 text-[14px] text-[#525252]">No runs yet</div> : null}>
-        {list.flatMap(r => { const c = changed(r); const fails = (r.results || []).filter(x => !x.pass); return [
-          <tr key={r.id} className="hover:bg-[#e8e8e8] cursor-pointer" onClick={() => setOpen(open === r.id ? null : r.id)}>
-            <Td><Link href={testTab(r)} onClick={e => e.stopPropagation()} className="text-[#0f62fe] hover:underline">{r.name}</Link><span className="ml-2 text-[13px] text-[#6f6f6f]">{r.targetType === 'rule' ? 'Rule' : 'Product'}</span></Td>
-            <Td><PassCount pass={r.passed} total={r.total} /></Td>
-            <Td className="!whitespace-normal"><FieldsLine fields={r.fields} /></Td>
-            <Td>{c ? `${c.fixed} fixed · ${c.broken} broken` : 'First run'}</Td>
-            <Td>{fmtTime(r.createdAt)}</Td>
-          </tr>,
-          open === r.id ? <tr key={r.id + '-d'}><td colSpan={5} className="bg-[#f4f4f4] px-6 py-3 text-[13px]">
-            {fails.length ? fails.map(x => <div key={x.id} className="py-1">{r.targetType === 'topic'
-              ? <Link href={`/p/${r.projectId || projectId}/why?topic=${r.targetId}&case=${x.id}`} className="font-semibold text-[#0f62fe] hover:underline">{x.name}</Link>
-              : <span className="font-semibold">{x.name}</span>} <span className="text-[#525252]">{(x.checks || []).join(' · ')}</span></div>) : <div>Every case passed</div>}
-          </td></tr> : null,
-        ]; })}
-      </Table>
+      <GroupedList listKey="tests" groupDefault="status" isLoading={!isFetched}
+        rows={list.map(r => ({ ...r, id: r.id, name: r.name, product: r.targetType === 'topic' ? r.name : null, status: r.failed ? 'Failing' : 'Passing', updatedAt: r.createdAt, tags: [r.targetType === 'rule' ? 'Rule' : 'Product'] }))}
+        emptyText="No runs yet"
+        hrefFor={(r: any) => testTab(r)}
+        columns={[
+          { header: 'Rule or product', cell: (r: any) => <span>{r.name}<span className="ml-2 text-[13px] text-[#6f6f6f]">{r.targetType === 'rule' ? 'Rule' : 'Product'}</span></span> },
+          { header: 'Cases', cell: (r: any) => <PassCount pass={r.passed} total={r.total} /> },
+          { header: 'Values that match', cell: (r: any) => <FieldsLine fields={r.fields} /> },
+          { header: 'Since the run before', cell: (r: any) => { const c = changed(r); return c ? `${c.fixed} fixed · ${c.broken} broken` : 'First run'; } },
+          { header: 'When', cell: (r: any) => fmtTime(r.createdAt) },
+        ]} />
     </div>
   );
 }

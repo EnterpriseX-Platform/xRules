@@ -1,4 +1,5 @@
 'use client';
+import { GroupedList } from '@/components/ui/GroupedList';
 import { Modal, Input } from '@/components/pipeline/ui';
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -62,6 +63,10 @@ export default function FlowsPage() {
     qc.invalidateQueries({ queryKey: ['flows', projectId] }); qc.invalidateQueries({ queryKey: ['folders', projectId] });
   };
 
+  const { data: topicsL = [] } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
+  const { data: projectsL = [] } = useQuery({ queryKey: ['projects'], queryFn: () => api.get<any[]>('/projects') });
+  const topicName = (id?: string | null) => (topicsL as any[]).find(t => t.id === id)?.name || null;
+  const projectName = (projectsL as any[]).find((p: any) => p.id === projectId)?.name || null;
   const { data: flows = [], isLoading } = useQuery({
     queryKey: ['flows', projectId],
     queryFn: () => flowsApi.list(projectId),
@@ -101,39 +106,20 @@ export default function FlowsPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 xl:grid-cols-[260px_1fr] gap-3">
-      <FolderPanel projectId={projectId} folders={folders} items={ofKind} kind="flow" folderId={folderId} setFolderId={setFolderId} canWrite={!!perms.write} />
-      <EntityTable
-        rowProps={(f: any) => perms.write ? {
-          draggable: true,
-          onDragStart: (e: React.DragEvent<HTMLTableRowElement>) => { e.dataTransfer.setData(DRAG_TYPE, f.id); e.dataTransfer.effectAllowed = 'move'; },
-        } : {}}
-        rows={filtered}
-        isLoading={isLoading}
+      <GroupedList listKey="flows" tagKind="flow" isLoading={isLoading}
+        rows={(ofKind as any[]).map(f => ({ ...f, product: topicName(f.topicId), project: projectName, owner: f.createdBy?.email || f.createdBy?.name || null }))}
         emptyText={meta?.emptyText || 'No flows yet'}
-        emptyIcon={meta?.icon || Workflow}
-        emptyCta={
-          perms.write ? (<button className="btn-primary text-sm" onClick={() => setShowCreate(true)}>
-            <Plus className="h-3.5 w-3.5" />
-            {meta?.cta || 'Create your first flow'}
-          </button>) : undefined
-        }
+        emptyCta={perms.write ? <button className="btn-primary text-sm" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />{meta?.cta || 'New flow'}</button> : undefined}
         hrefFor={(f) => `/p/${projectId}/flows/${f.id}`}
         columns={[
-          {
-            header: 'Flow',
-            cell: (f: any) => <span className="text-[14px] text-[#161616]">{f.name}</span>,
-          },
-          {
-            header: 'Folder',
-            cell: (f: any) => <span className="text-[14px] text-[#525252]">{folderList.find(x => x.id === f.folderId)?.path || '—'}</span>,
-          },
+          { header: 'Flow', cell: (f: any) => <span className="text-[14px] text-[#161616]">{f.name}</span> },
+          { header: 'Tags', cell: (f: any) => <span className="text-[13px] text-[#525252]">{(f.tags || []).join(', ') || '—'}</span> },
           { header: 'Status', cell: (f: any) => <StatusPill status={f.status} /> },
           { header: 'Nodes', cell: (f: any) => <span className="text-xs text-subtle tabular-nums">{(f.graph?.nodes?.length ?? 0)}</span>, align: 'right' },
           { header: 'Version', cell: (f: any) => <span className="text-xs text-subtle tabular-nums">v{f.version}</span>, align: 'right' },
         ]}
       />
-      </div>
+
 
       {showCreate && (
         <CreateFlowDialog

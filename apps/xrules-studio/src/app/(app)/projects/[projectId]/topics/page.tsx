@@ -1,4 +1,5 @@
 'use client';
+import { GroupedList } from '@/components/ui/GroupedList';
 import { Status, PassCount } from '@/components/ui/frame';
 // Topics (เรื่อง): the business user's home in a project.
 import { useState } from 'react';
@@ -49,36 +50,19 @@ export default function TopicsPage() {
     <div className="page-pad">
       <PageHead title="Products" sub={isFetched ? `${topics.length} product${topics.length === 1 ? '' : 's'}` : undefined} actions={perms.write ? <Btn onClick={() => { setF({ name: '', goal: '', from: 'blank', description: '', product: '' }); setOpen(true); }}>New product</Btn> : undefined} />
       {casesOpen && <CaseImport projectId={projectId} topicId={(topics as any[]).length === 1 ? (topics as any[])[0].id : undefined} onClose={() => setCasesOpen(false)} />}
-      {isFetched && !topics.length ? (
-        <div className="bg-white border border-[#e0e0e0] px-8 py-12 text-center">
-          <div className="text-[16px] text-[#161616]">No products yet</div>
-          {perms.write && <div className="mt-5 flex justify-center"><Btn onClick={() => setOpen(true)}>New product</Btn></div>}
-        </div>
-      ) : (
-        <div className="bg-white border border-[#e0e0e0]">
-          {groups.map(g => (
-            <div key={g.name || '_'}>
-              {groups.length > 1 || g.name ? <div className="px-5 h-10 flex items-center bg-[#f4f4f4] border-b border-[#e0e0e0] text-[14px] font-semibold text-[#161616]">{g.name || 'Other drafts'}<span className="ml-3 font-normal text-[13px] text-[#525252]">{g.list.length} product{g.list.length === 1 ? '' : 's'}</span></div> : null}
-            {g.list.map((t: any) => (
-              <Link key={t.id} href={`/p/${projectId}/topics/${t.id}`} className="flex flex-wrap items-center gap-x-8 gap-y-1 px-5 py-4 border-b border-[#e0e0e0] last:border-b-0 hover:bg-[#f4f4f4]">
-                <div className="flex-1 min-w-[240px]">
-                  <div className="text-[16px] text-[#161616]">{t.name}</div>
-                  {t.goal && <div title={t.goal} className="text-[13px] text-[#525252] line-clamp-2">{t.goal}</div>}
-                </div>
-                <span className="text-[13px] text-[#525252] w-[110px] tabular-nums">{t.shape === 'steps' ? `${t.stages} step${t.stages === 1 ? '' : 's'} · ` : ''}{t.decisions} rule{t.decisions === 1 ? '' : 's'}</span>
-                <span className="text-[13px] w-[230px] whitespace-nowrap tabular-nums"><PassCount pass={t.tests.pass} total={t.tests.total} ran={!!t.tests.run} suffix="cases pass" />{t.tests.stale && t.tests.run ? <span className="text-[#6f6f6f]"> · rerun</span> : null}</span>
-                <span className="w-[230px]">{(() => {
-                  const stage = t.inReview ? 'Waiting approval' : t.decisions && t.live === t.decisions ? 'Live' : t.live ? 'Live' : t.tests.run ? 'Testing' : 'Draft';
-                  const tone = stage === 'Live' ? 'pass' : stage === 'Waiting approval' ? 'attn' : 'draft';
-                  return <Status tone={tone}>{stage}{stage === 'Live' && t.live < t.decisions ? ` · ${t.decisions - t.live} not live yet` : ''}</Status>;
-                })()}</span>
-                <span className="text-[12px] text-[#6f6f6f] w-[150px]">{fmtTime(t.updatedAt)}</span>
-              </Link>
-            ))}
-            </div>
-          ))}
-        </div>
-      )}
+      <GroupedList listKey="products" tagKind="product" isLoading={!isFetched}
+        rows={(topics as any[]).map(t => ({ ...t, product: t.product || null, status: t.inReview ? 'Waiting approval' : t.live ? 'Live' : t.tests?.run ? 'Testing' : 'Draft' }))}
+        emptyText="No products yet"
+        emptyCta={perms.write ? <Btn onClick={() => setOpen(true)}>New product</Btn> : undefined}
+        hrefFor={(t) => `/p/${projectId}/topics/${t.id}`}
+        columns={[
+          { header: 'Product', cell: (t: any) => <><div className="text-[15px] text-[#161616]">{t.name}</div>{t.goal && <div title={t.goal} className="text-[13px] text-[#525252] line-clamp-1">{t.goal}</div>}</> },
+          { header: 'Rules', cell: (t: any) => <span className="text-[13px] text-[#525252] tabular-nums whitespace-nowrap">{t.shape === 'steps' ? `${t.stages} step${t.stages === 1 ? '' : 's'} · ` : ''}{t.decisions} rule{t.decisions === 1 ? '' : 's'}</span> },
+          { header: 'Tests', cell: (t: any) => <span className="text-[13px] whitespace-nowrap"><PassCount pass={t.tests.pass} total={t.tests.total} ran={!!t.tests.run} suffix="cases pass" /></span> },
+          { header: 'Stage', cell: (t: any) => { const st = t.inReview ? 'Waiting approval' : t.live ? 'Live' : t.tests.run ? 'Testing' : 'Draft'; return <Status tone={st === 'Live' ? 'pass' : st === 'Waiting approval' ? 'attn' : 'draft'}>{st}{st === 'Live' && t.live < t.decisions ? ` · ${t.decisions - t.live} not live yet` : ''}</Status>; } },
+          { header: 'Changed', cell: (t: any) => <span className="text-[12px] text-[#6f6f6f] whitespace-nowrap">{fmtTime(t.updatedAt)}</span> },
+        ]}
+      />
       {open && (
         <Modal title="New product" onClose={() => setOpen(false)} onSubmit={() => create.mutate()} submitLabel={create.isPending ? 'Creating…' : 'Create'}
           submitDisabled={create.isPending || ((f.from === 'blank' || f.from === 'steps') && !f.name.trim()) || (f.from === 'describe' && !f.description.trim())} error={create.error ? String((create.error as any).message) : null}>

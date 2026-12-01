@@ -13,7 +13,7 @@ export interface AppDef { id: string; name: string; purpose: string; path: strin
 const ANY_AREA = ['products', 'shared_rules', 'models', 'integration', 'release', 'live_params'];
 
 export const DEFAULT_APPS: AppDef[] = [
-  { id: 'studio', name: 'Decision Studio', purpose: 'Products, rules, scorecards, tests and simulation', path: 'studio',
+  { id: 'studio', name: 'Decision', purpose: 'Products, rules, scorecards, tests and simulation', path: 'studio',
     need: [['products', ['view', 'edit', 'approve']], ['shared_rules', ['view', 'edit', 'approve']]],
     nav: [
       { label: 'Products', path: 'topics', project: true },

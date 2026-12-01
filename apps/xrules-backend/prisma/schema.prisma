@@ -979,6 +979,8 @@ model AuditLog {
 
 model ApiSpec {
   id          String         @id @default(cuid())
+  /// display tags (many, made on the fly; also Area members)
+  tags        String[]  @default([])
   name        String
   slug        String
   // public path: /api/{tenant}/{basePath}/v{version}{operation.path}
@@ -1234,6 +1236,8 @@ model MemberRemoval {
 // (who qualifies, how much, which one), with their test cases, results and approvals.
 model Topic {
   id          String    @id @default(cuid())
+  /// display tags (many, made on the fly; also Area members)
+  tags        String[]  @default([])
   projectId   String
   name        String
   description String?
@@ -1528,4 +1532,24 @@ model DeletedItem {
 
   @@index([workspaceId, restoredAt])
   @@map("deleted_items")
+}
+
+/// Display-only grouping a person makes: a Collection (hand-picked items) or a saved View (filters + group-by + sort).
+/// Never changes ownership or rights. Private to its owner unless shared with the team (the tenant).
+model ListView {
+  id          String   @id @default(cuid())
+  workspaceId String
+  ownerId     String
+  kind        String   // collection | view
+  list        String   // rules | flows | apis | scorecards | products | tests
+  name        String
+  shared      Boolean  @default(false)
+  pinned      Boolean  @default(false)
+  items       String[] @default([])
+  config      Json     @default("{}")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([workspaceId, list])
+  @@map("list_views")
 }

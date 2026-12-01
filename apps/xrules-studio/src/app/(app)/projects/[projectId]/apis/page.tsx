@@ -1,4 +1,5 @@
 'use client';
+import { GroupedList } from '@/components/ui/GroupedList';
 import { lastTopic } from '@/lib/carry';
 import Link from 'next/link';
 import { callUrl } from '@/components/pipeline/ApiAddress';
@@ -17,7 +18,7 @@ export default function ApisPage() {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [f, setF] = useState({ name: '', basePath: '', version: '1', description: '' });
-  const { data: specs = [] } = useQuery({ queryKey: ['specs', projectId], queryFn: () => api.get<any[]>(`/platform/specs?project_id=${projectId}`) });
+  const { data: specs = [], isFetched: specsFetched } = useQuery({ queryKey: ['specs', projectId], queryFn: () => api.get<any[]>(`/platform/specs?project_id=${projectId}`) });
   const { data: traffic } = useQuery({ queryKey: ['traffic', projectId, 24], queryFn: () => api.get<any>(`/platform/monitor/traffic?project_id=${projectId}&hours=24`) });
   const callsBySpec: Record<string, number> = {};
   for (const o of traffic?.operations || []) callsBySpec[`${o.basePath}/v${o.version}`] = (callsBySpec[`${o.basePath}/v${o.version}`] || 0) + o.calls;
@@ -52,17 +53,17 @@ export default function ApisPage() {
           </div>
         </Modal>
       )}
-      <Table head={['API', 'Path', 'Operations', 'Status', 'Calls today']} empty={!specs.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No APIs yet</div> : null}>
-        {specs.map((s: any) => (
-          <tr key={s.id} className="hover:bg-[#e8e8e8] cursor-pointer" onClick={() => router.push(`/p/${projectId}/apis/${s.id}`)}>
-            <Td><div className="font-semibold">{s.name}</div><div className="text-[12px] text-[#525252]">{s.description}</div></Td>
-            <Td mono>{callUrl(s.url)}</Td>
-            <Td>{(s.operations || []).map((o: any) => <span key={o.id} className="mr-2 font-mono text-[12px]"><b>{o.method}</b> {o.path}</span>)}</Td>
-            <Td>{s.status === 'published' ? <Tag tone="green">Live · rev {s.revision - 1}</Tag> : <Tag>Draft</Tag>}{s.reviewState === 'PENDING' && <span className="ml-1"><Tag tone="orange">In review</Tag></span>}</Td>
-            <Td mono>{(callsBySpec[`${s.basePath}/v${s.version}`] || 0).toLocaleString()}</Td>
-          </tr>
-        ))}
-      </Table>
+      <GroupedList listKey="apis" tagKind="api" groupDefault="project" isLoading={!specsFetched}
+        rows={(specs as any[]).map(s => ({ ...s, product: s.topic?.name || null, project: s.project?.name || null, owner: s.createdBy?.email || null }))}
+        emptyText="No APIs yet"
+        hrefFor={(s) => `/p/${projectId}/apis/${s.id}`}
+        columns={[
+          { header: 'API', cell: (s: any) => <><div className="font-semibold">{s.name}</div>{s.description && <div className="text-[12px] text-[#525252]">{s.description}</div>}</> },
+          { header: 'Path', cell: (s: any) => <span className="font-mono text-[13px]">{callUrl(s.url)}</span> },
+          { header: 'Status', cell: (s: any) => <>{s.status === 'published' ? <Tag tone="green">Live · rev {s.revision - 1}</Tag> : <Tag>Draft</Tag>}{s.reviewState === 'PENDING' && <span className="ml-1"><Tag tone="orange">In review</Tag></span>}</> },
+          { header: 'Calls today', cell: (s: any) => <span className="font-mono text-[13px]">{(callsBySpec[`${s.basePath}/v${s.version}`] || 0).toLocaleString()}</span>, align: 'right' },
+        ]}
+      />
     </div>
   );
 }

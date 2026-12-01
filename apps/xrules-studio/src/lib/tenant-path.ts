@@ -5,7 +5,7 @@
 /** First path segments that are Studio screens, not tenants (old un-prefixed URLs). */
 export const STUDIO_ROOTS = ['p', 'projects', 'settings', 'login', 'signup', 'welcome', 'connections', 'apis', 'flows', 'triggers',
   'data-sets', 'test-results', 'approvals', 'monitor', 'executions', 'tests', 'test-runs', 'test-suites', 'simulations', 'releases',
-  'studio', 'models', 'integration', 'release', 'audit', 'apps', 'my-work'];
+  'studio', 'decision', 'models', 'integration', 'release', 'audit', 'apps', 'my-work'];
 /** Never a tenant and never prefixed. */
 export const OUTSIDE = ['admin', 'api', 'idp', '_studio', '_next', 'static', 'health', 'xrules-api', 'xrules-idp', 'favicon.ico'];
 export const RESERVED_TENANTS = ['api', 'idp', 'login', 'settings', 'p', 'admin', 'health', 'static', '_next', '_studio'];
