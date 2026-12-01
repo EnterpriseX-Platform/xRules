@@ -78,15 +78,18 @@ export async function profileOf(topicId: string, create = true) {
     if (!t) return null;
     const sample = await sampleOf(topicId);
     const d = detect(sample);
-    p = await prisma.decisionMonitorProfile.upsert({ where: { topicId }, update: {}, create: {
-      topicId, projectId: t.projectId, scoreField: d.scoreField, limitField: d.limitField, approveOutcomes: d.approveOutcomes,
-      keyFields: d.keyFields, cuts: cutsFor(sample, d.scoreField, d.keyFields) as any } });
+    try {
+      p = await prisma.decisionMonitorProfile.create({ data: {
+        topicId, projectId: t.projectId, scoreField: d.scoreField, limitField: d.limitField, approveOutcomes: d.approveOutcomes,
+        keyFields: d.keyFields, cuts: cutsFor(sample, d.scoreField, d.keyFields) as any } });
+    } catch { p = await prisma.decisionMonitorProfile.findUnique({ where: { topicId } }); }   // made at the same time by another request
   }
   profiles.set(topicId, { at: Date.now(), p });
   return p;
 }
 
 // ---------------------------------------------------------------- rollups
+// Timestamp columns hold UTC; raw SQL compares Date parameters in UTC (QA's database session runs Asia/Bangkok).
 type Row = { id: string; at: Date; status: string; input: any; output: any; topic: string | null };
 
 async function fold(rows: Row[]) {
@@ -104,9 +107,9 @@ async function fold(rows: Row[]) {
   for (const a of acc.values()) {
     await prisma.$transaction(async tx => {
       // lock the hour's row so two writers never lose each other's counts
-      await tx.$executeRawUnsafe(`INSERT INTO decision_rollups (id, "topicId", "projectId", hour, "updatedAt") VALUES ($1, $2, $3, $4, now()) ON CONFLICT ("topicId", hour) DO NOTHING`,
+      await tx.$executeRawUnsafe(`INSERT INTO decision_rollups (id, "topicId", "projectId", hour, "updatedAt") VALUES ($1, $2, $3, ($4::timestamptz AT TIME ZONE 'UTC'), now()) ON CONFLICT ("topicId", hour) DO NOTHING`,
         `dr${a.topicId.slice(-12)}${a.hour.getTime().toString(36)}`, a.topicId, a.projectId, a.hour);
-      const cur = (await tx.$queryRawUnsafe<any[]>(`SELECT * FROM decision_rollups WHERE "topicId" = $1 AND hour = $2 FOR UPDATE`, a.topicId, a.hour))[0];
+      const cur = (await tx.$queryRawUnsafe<any[]>(`SELECT * FROM decision_rollups WHERE "topicId" = $1 AND hour = ($2::timestamptz AT TIME ZONE 'UTC') FOR UPDATE`, a.topicId, a.hour))[0];
       const m = mergeRollup({ n: cur.n, errors: cur.errors, approved: cur.approved, limitSum: Number(cur.limitSum), limitN: cur.limitN, outcomes: cur.outcomes || {}, reasons: cur.reasons || {}, score: cur.score || {}, fields: cur.fields || {} }, a.r);
       await tx.decisionRollup.update({ where: { id: cur.id }, data: { n: m.n, errors: m.errors, approved: m.approved, limitSum: m.limitSum, limitN: m.limitN, outcomes: m.outcomes, reasons: m.reasons, score: m.score, fields: m.fields as any } });
     });
@@ -125,7 +128,7 @@ export async function rollupTick(maxRows = 20_000) {
   let done = 0;
   while (done < maxRows) {
     const rows = await prisma.$queryRawUnsafe<Row[]>(`${SELECT_ROWS}
-      WHERE (e."createdAt", e.id) > ($1::timestamp, $2) AND e."createdAt" <= $3 AND e."targetType" = ANY($4)
+      WHERE (e."createdAt", e.id) > (($1::timestamptz AT TIME ZONE 'UTC'), $2) AND e."createdAt" <= ($3::timestamptz AT TIME ZONE 'UTC') AND e."targetType" = ANY($4)
       ORDER BY e."createdAt", e.id LIMIT 2000`, new Date(wm.at), wm.id, upTo, LIVE_TARGETS);
     if (!rows.length) break;
     await fold(rows);
@@ -146,7 +149,7 @@ export async function rebuild(topicId: string, days = 30) {
   let cur = { at: new Date(Date.now() - days * 86400_000), id: '' }; let n = 0;
   for (;;) {
     const rows = await prisma.$queryRawUnsafe<Row[]>(`${SELECT_ROWS}
-      WHERE (e."createdAt", e.id) > ($1::timestamp, $2) AND e."createdAt" <= $3 AND e."targetType" = ANY($4)
+      WHERE (e."createdAt", e.id) > (($1::timestamptz AT TIME ZONE 'UTC'), $2) AND e."createdAt" <= ($3::timestamptz AT TIME ZONE 'UTC') AND e."targetType" = ANY($4)
         AND COALESCE(e.lineage->>'topicId', f."topicId") = $5
       ORDER BY e."createdAt", e.id LIMIT 2000`, cur.at, cur.id, until, LIVE_TARGETS, topicId);
     if (!rows.length) break;
@@ -237,7 +240,7 @@ export async function live(topicId: string, w: Window, user: AuthUser) {
 
 async function outcomeTable(topicId: string, p: any, w: Window, cur: Rollup, cuts: Record<string, Cut>) {
   const got = await prisma.$queryRawUnsafe<any[]>(`SELECT COALESCE("scoreBin", '${MISSING}') AS bin, count(*)::int AS n, count(*) FILTER (WHERE bad)::int AS bad
-    FROM decision_outcomes WHERE "topicId" = $1 AND "decidedAt" >= $2 AND "decidedAt" < $3 GROUP BY 1`, topicId, w.from, w.to);
+    FROM decision_outcomes WHERE "topicId" = $1 AND "decidedAt" >= ($2::timestamptz AT TIME ZONE 'UTC') AND "decidedAt" < ($3::timestamptz AT TIME ZONE 'UTC') GROUP BY 1`, topicId, w.from, w.to);
   const by = new Map(got.map(g => [g.bin, g]));
   const exp = (p.expectedBad || {}) as { overall?: number; byBand?: Record<string, number> };
   const rows = binRows(cuts.__score, cur.score, null).map(r => {
@@ -255,7 +258,7 @@ export async function topics(projectIdOrSlug: string, user: AuthUser) {
   const ids = await projectScope(projectIdOrSlug, user);
   await assertCapable(user, 'view_monitoring', { area: 'products', projectId: ids.length === 1 ? ids[0] : undefined });
   const seen = await prisma.$queryRawUnsafe<any[]>(`SELECT t.id, t.name, t.product, sum(r.n)::int AS n, max(r.hour) AS last
-    FROM topics t LEFT JOIN decision_rollups r ON r."topicId" = t.id AND r.hour >= now() - interval '30 days'
+    FROM topics t LEFT JOIN decision_rollups r ON r."topicId" = t.id AND r.hour >= (now() AT TIME ZONE 'UTC') - interval '30 days'
     WHERE t."projectId" = ANY($1) AND t."deletedAt" IS NULL GROUP BY t.id ORDER BY n DESC NULLS LAST, t.name`, ids);
   return seen.map(s => ({ id: s.id, name: s.name, product: s.product, decisions30d: s.n || 0, last: s.last ? new Date(s.last).toISOString() : null }));
 }
