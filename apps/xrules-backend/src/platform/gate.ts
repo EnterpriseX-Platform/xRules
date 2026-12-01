@@ -164,7 +164,8 @@ const SUITES: Record<string, Suite[]> = {
         const bad: string[] = [];
         for (const [k, xs] of Object.entries(chains)) if (xs.length > 1) {
           const up = k.split(' ')[1] === '<';
-          for (let i = 1; i < xs.length; i++) if (up ? xs[i].n < xs[i - 1].n : xs[i].n > xs[i - 1].n) bad.push(`${k.split(' ')[0]} ${xs[i].op} ${xs[i].n} after ${xs[i - 1].op} ${xs[i - 1].n} is never reached`);
+          // a threshold back at or beyond where the chain began is a new chain (the else branch of a segment)
+          for (let i = 1, start = xs[0].n; i < xs.length; i++) if (up ? xs[i].n <= start : xs[i].n >= start) start = xs[i].n; else if (up ? xs[i].n < xs[i - 1].n : xs[i].n > xs[i - 1].n) bad.push(`${k.split(' ')[0]} ${xs[i].op} ${xs[i].n} after ${xs[i - 1].op} ${xs[i - 1].n} is never reached`);
         }
         if (Object.values(chains).some(xs => xs.length > 1)) lines.push({ ok: !bad.length, name: `${l.name}: thresholds ${bad.length ? 'overlap' : 'in order, no unreachable band'}`, detail: bad.join(' · ') || undefined });
       }
@@ -245,7 +246,7 @@ const SUITES: Record<string, Suite[]> = {
       const signed = x.signoffs.find(s => s.suite === 'Impact' && s.artifact === a.id && s.hash === h);
       return [
         { ok: true, name: `Approval rate ${pct(rate(was))} before, ${pct(rate(now))} now · ${changed.length} cases changed outcome`, value: { before: rate(was), after: rate(now), changed: changed.map(r => ({ name: r.name, before: was[r.id], after: now[r.id] })) }, detail: changed.slice(0, 8).map(r => `${r.name}: ${was[r.id]} → ${now[r.id]}`).join(' · ') || undefined },
-        { ok: !!signed, name: signed ? `Signed off by ${signed.by} on ${String(signed.at).slice(0, 10)}` : 'Waiting for Policy Approver to sign off this impact', value: { hash: h } },
+        { ok: !!signed, name: signed ? `Signed off by ${signed.by} on ${new Date(signed.at).toISOString().slice(0, 10)}` : 'Waiting for Policy Approver to sign off this impact', value: { hash: h } },
       ];
     } },
     { suite: 'API contract', team: TEAMS.ARCH, blocking: true, run: async (a, x) => {
@@ -313,7 +314,7 @@ const SUITES: Record<string, Suite[]> = {
       const p95 = runs.length ? runs[Math.min(runs.length - 1, Math.floor(runs.length * 0.95))] : null; const lim = x.cfg.p95Ms ?? 500;
       const lt = x.loadtest;
       return [{ ok: p95 != null && p95 <= lim, name: `In-process p95 ${p95 ?? '—'} ms over ${runs.length} cases (limit ${lim} ms)` },
-        lt ? { ok: Number(lt.p95) <= (x.cfg.loadP95Ms ?? 1000) && Number(lt.errorRate ?? 0) <= (x.cfg.loadErrorRate ?? 0.01), name: `Load test ${lt.rate ?? ''}/s for ${lt.duration ?? ''}: p95 ${lt.p95} ms, errors ${pct(Number(lt.errorRate ?? 0))} (recorded ${String(lt.at).slice(0, 10)} by ${lt.by})`, detail: lt.link }
+        lt ? { ok: Number(lt.p95) <= (x.cfg.loadP95Ms ?? 1000) && Number(lt.errorRate ?? 0) <= (x.cfg.loadErrorRate ?? 0.01), name: `Load test ${lt.rate ?? ''}/s for ${lt.duration ?? ''}: p95 ${lt.p95} ms, errors ${pct(Number(lt.errorRate ?? 0))} (recorded ${new Date(lt.at).toISOString().slice(0, 10)} by ${lt.by})`, detail: lt.link }
           : { ok: false, name: 'No load test result recorded for this release (tools/loadtest, then Record load test)' }];
     } },
     { suite: 'Smoke after promote', team: TEAMS.OPS, blocking: true, run: async (a, x) => {
@@ -326,7 +327,7 @@ const SUITES: Record<string, Suite[]> = {
       const rel = await prisma.release.findMany({ where: { projectId: x.projectId }, orderBy: { createdAt: 'desc' }, take: 5 });
       const drill = x.drill;
       return [{ ok: rel.length >= 1, name: rel.length ? `${rel.length} earlier release${rel.length > 1 ? 's' : ''} to roll back to (latest ${rel[0].name})` : 'No earlier release to roll back to' },
-        { ok: !!drill, name: drill ? `Rollback drill recorded ${String(drill.at).slice(0, 10)} by ${drill.by}${drill.note ? `: ${drill.note}` : ''}` : 'No rollback drill recorded' }];
+        { ok: !!drill, name: drill ? `Rollback drill recorded ${new Date(drill.at).toISOString().slice(0, 10)} by ${drill.by}${drill.note ? `: ${drill.note}` : ''}` : 'No rollback drill recorded' }];
     } },
     { suite: 'Evidence report', team: TEAMS.AUDIT, blocking: false, run: async () => [{ ok: true, name: 'Evidence report kept with this run (checks, versions, approvals, who ran it)' }] },
   ],
