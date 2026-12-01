@@ -15,7 +15,8 @@ const SSO_ERRORS: Record<string, string> = {
   denied: 'Sign-in was cancelled',
   expired: 'Sign-in took too long. Try again.',
   off: 'Single sign-on is turned off',
-  failed: 'Single sign-on failed. Try again or use your password.',
+  failed: 'Sign-in failed',
+  unavailable: 'The sign-in service is not reachable',
 };
 
 export default function LoginPage() {
@@ -26,15 +27,25 @@ export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [signupOpen, setSignupOpen] = useState(false);
   useEffect(() => { fetch(`${BACKEND}/auth/signup-open`).then(r => r.json()).then(j => setSignupOpen(j?.data?.open !== false)).catch(() => setSignupOpen(false)); }, []);
-  const [sso, setSso] = useState<{ enabled: boolean; label: string } | null>(null);
-  useEffect(() => { fetch(`${BACKEND}/auth/sso`).then(r => r.json()).then(j => setSso(j?.data || null)).catch(() => setSso(null)); }, []);
-  const ssoError = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('sso') : null;
+  // One sign-in: the IdP. /login sends the browser straight there; ?local=1 is the hidden break-glass password form,
+  // and a failed or unreachable IdP shows a plain error with Try again (no automatic retry, so no loop).
+  const [mode, setMode] = useState<'wait' | 'local' | 'error'>('wait');
+  const [ssoError, setSsoError] = useState<string | null>(null);
   const startSso = () => {
     const q = new URLSearchParams();
     const next = new URLSearchParams(window.location.search).get('next'); if (next) q.set('next', next);
-    if (email) q.set('login_hint', email);
+    let hint = ''; try { hint = localStorage.getItem('xrules_last_email') || ''; } catch {}
+    if (hint) q.set('login_hint', hint);
     window.location.href = `${BACKEND}/auth/sso/start?${q}`;
   };
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search);
+    if (p.get('local') === '1') { setMode('local'); return; }
+    if (p.get('sso')) { setSsoError(p.get('sso')); setMode('error'); return; }
+    fetch(`${BACKEND}/auth/sso`).then(r => r.json()).then(j => {
+      if (j?.data?.enabled) startSso(); else setMode('local');
+    }).catch(() => { setSsoError('unavailable'); setMode('error'); });
+  }, []);
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -75,16 +86,14 @@ export default function LoginPage() {
           <p className="text-sm text-subtle">Open-source decision management platform</p>
         </div>
 
-        {ssoError && <div className="pill pill-danger">{SSO_ERRORS[ssoError] || SSO_ERRORS.failed}</div>}
-
-        {sso?.enabled && (
+        {mode === 'error' && (
           <>
-            <button type="button" onClick={startSso} className="btn-primary w-full justify-center">{sso.label || 'Sign in with SSO'}</button>
-            <div className="flex items-center gap-3 text-[12px] text-subtle"><span className="h-px flex-1 bg-[#e0e0e0]" />or with your password<span className="h-px flex-1 bg-[#e0e0e0]" /></div>
+            <div className="pill pill-danger">{SSO_ERRORS[ssoError || ''] || SSO_ERRORS.failed}</div>
+            <button type="button" onClick={startSso} className="btn-primary w-full justify-center">Try again</button>
           </>
         )}
 
-        <form onSubmit={submit} className="space-y-4">
+        {mode === 'local' && <form onSubmit={submit} className="space-y-4">
           <div>
             <label htmlFor="login-email" className="label-section block mb-1.5">Email</label>
             <input id="login-email"
@@ -110,12 +119,12 @@ export default function LoginPage() {
             <div className="pill pill-danger">{error}</div>
           )}
 
-          <button type="submit" disabled={loading} className={`${sso?.enabled ? 'btn-secondary' : 'btn-primary'} w-full justify-center disabled:opacity-50`}>
+          <button type="submit" disabled={loading} className="btn-primary w-full justify-center disabled:opacity-50">
             {loading ? 'Signing in…' : 'Sign in'}
           </button>
-        </form>
+        </form>}
 
-        {signupOpen && <div className="text-center text-sm text-subtle">
+        {mode === 'local' && signupOpen && <div className="text-center text-sm text-subtle">
           No account?{' '}
           <Link href="/signup" className="text-accent hover:underline">Sign up</Link>
         </div>}

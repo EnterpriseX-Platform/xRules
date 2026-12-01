@@ -70,7 +70,12 @@ router.get('/sso/start', async (req, res, next) => {
   try {
     const r = await (await SSO()).start(String(req.query.next || ''), String(req.query.login_hint || ''));
     res.setHeader('Set-Cookie', r.cookie); res.setHeader('Cache-Control', 'no-store'); res.redirect(303, r.url);
-  } catch (err) { next(err); }
+  } catch { res.setHeader('Cache-Control', 'no-store'); res.redirect(303, `${(await SSO()).addresses().studio}/login?sso=unavailable`); }
+});
+// Sign out of the IdP too (its end-session page), then back to the Studio's /login
+router.get('/sso/logout', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try { res.redirect(303, await (await SSO()).logoutUrl()); } catch { res.redirect(303, `${(await SSO()).addresses().studio}/login`); }
 });
 router.get('/sso/callback', async (req, res) => {
   const sso = await SSO(); const { studio } = sso.addresses();

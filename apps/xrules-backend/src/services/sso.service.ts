@@ -126,6 +126,14 @@ export async function start(next?: string, loginHint?: string) {
   const cookie = jwt.sign({ s: state, n: nonce, v: verifier, x: safeNext }, env.jwtSecret, { expiresIn: '10m', audience: 'xrules-sso-state' });
   return { url: `${d.authorization_endpoint}?${q}`, cookie: `${STATE_COOKIE}=${cookie}; Path=${a.cookiePath}; HttpOnly; SameSite=Lax; Max-Age=600${a.redirectUri.startsWith('https') ? '; Secure' : ''}`, clear: clearCookie() };
 }
+/** The IdP's end-session address (client_id + post_logout_redirect_uri = the Studio's /login), or /login without SSO. */
+export async function logoutUrl() {
+  const c = await config(); const a = addresses();
+  if (!c?.enabled || !c.clientSecret) return `${a.studio}/login`;
+  const d = await discover(c.issuer);
+  if (!d.end_session_endpoint) return `${a.studio}/login`;
+  return `${d.end_session_endpoint}?${new URLSearchParams({ client_id: c.clientId, post_logout_redirect_uri: `${a.studio}/login` })}`;
+}
 export function clearCookie() { const a = addresses(); return `${STATE_COOKIE}=; Path=${a.cookiePath}; HttpOnly; SameSite=Lax; Max-Age=0`; }
 
 function readCookie(header: string | undefined) {
