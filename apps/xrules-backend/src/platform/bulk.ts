@@ -65,6 +65,22 @@ export async function createBulkRun(data: { projectId: string; name?: string; ta
     if (data.targetType === 'operation') { const op = await prisma.apiOperation.findUnique({ where: { id: data.target } }); if (!op) throw new NotFoundError('Operation'); flowRef = op.flowId; }
     const art = await loadFlow(p.id, flowRef, { draft: !!data.source?.draft }); targetId = art.id; targetVersion = data.source?.draft ? undefined : art.version;
   }
+  // a topic batch (source.batch): rows stream from the source while it runs; nothing is copied into bulk_run_rows first
+  if (data.source?.batch) {
+    if (data.targetType !== 'topic') throw new ValidationError('Batch mode runs a topic');
+    if (!['sql', 'dataset', 'rows'].includes(data.source.kind)) throw new ValidationError('Batch mode reads a database query, a Data Set or rows');
+    let total = data.source.kind === 'rows' ? (data.source.rows || []).length : 0;
+    if (data.source.kind === 'sql') {
+      const n = await query(await resolveBySlug(p.id, data.source.connection), `SELECT count(*) AS n FROM (${String(data.source.sql).trim().replace(/;+\s*$/, '')}) q`, data.source.params || []).catch(() => null);
+      total = Number(n?.[0]?.n || 0); if (data.source.limit) total = Math.min(total, data.source.limit);
+    }
+    const { contentBase64: _d, ...meta } = data.source;
+    const run = await prisma.bulkRun.create({ data: {
+      projectId: p.id, name: data.name, targetType: 'topic', targetId, source: writeBack ? { ...meta, writeBack } : meta, mapping: data.mapping,
+      total, concurrency: 1, createdBy: user.email || user.userId } });
+    await enqueue('bulk.run', { runId: run.id }, { dedupeKey: `bulk:${run.id}:start`, maxAttempts: 1 });
+    return run;
+  }
   const rows = await loadRows(p.id, data.source);
   if (!rows.length) throw new ValidationError('No rows to run');
   if (rows.length > MAX_ROWS) throw new ValidationError(`At most ${MAX_ROWS} rows per run`);
@@ -108,8 +124,12 @@ async function runOne(run: any, input: any): Promise<{ output: any; status: stri
   }
 }
 
-async function processRun(runId: string) {
+async function processRun(runId: string, job?: { id: string }) {
   let run = await prisma.bulkRun.findUnique({ where: { id: runId } });
+  if (run && (run.source as any)?.batch) {
+    const { runTopicBatch } = await import('./batch.js'); const { heartbeat } = await import('./queue.js');
+    await runTopicBatch(runId, job ? () => heartbeat(job.id) : undefined); return;
+  }
   if (!run || ['COMPLETED', 'CANCELLED', 'PAUSED'].includes(run.status)) return;
   if (run.status === 'QUEUED') run = await prisma.bulkRun.update({ where: { id: runId }, data: { status: 'RUNNING', startedAt: run.startedAt ?? new Date() } });
   for (;;) {
@@ -168,7 +188,7 @@ async function summarize(runId: string) {
   return { byRule };
 }
 
-registerHandler('bulk.run', async (p) => processRun(p.runId));
+registerHandler('bulk.run', async (p, job) => processRun(p.runId, job));
 
 // ---------------------------------------------------------------- control + results
 async function runFor(id: string, user: AuthUser, perm: 'read' | 'write' = 'read') {

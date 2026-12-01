@@ -58,6 +58,31 @@ export async function runTopic(topicId: string, input: any, opts: { overrides?: 
   return served ? Object.assign(res, { release: { id: served.releaseId, name: served.release } }) : res;
 }
 
+/** A topic loaded once for many rows (batch runs): the release it serves, its rules per product, the catalogue and words.
+ *  decide() gives the same answer as runTopic() but reads nothing from the database after the first row of each product. */
+export async function compileTopic(topicId: string, opts: { serve?: boolean; overrides?: Record<string, any> } = {}) {
+  const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
+  if (!t) throw new NotFoundError('Topic');
+  const { withDecisionDate, decisionDateIn } = await import('../services/table-eval.js');
+  const set = topicSettings(t);
+  const served = opts.serve ? await (await import('./units.js')).servingOverrides(t as any) : null;
+  const overrides = served ? { ...served.overrides, ...(opts.overrides || {}) } : (opts.overrides || {});
+  const preps = new Map<string, Promise<PreparedSteps>>();
+  const prepFor = (product: string | null) => {
+    let p = preps.get(product ?? ''); if (!p) { p = prepareSteps(t, product, overrides, 0); preps.set(product ?? '', p); p.catch(() => preps.delete(product ?? '')); }
+    return p;
+  };
+  const release = served ? { id: served.releaseId, name: served.release } : null;
+  return {
+    topic: t, set, release,
+    async decide(input: any, o: { lines?: boolean } = {}): Promise<{ output: any; trace: any[] }> {
+      const product = typeof input?.product === 'string' && input.product.trim() ? input.product.trim() : t.product || null;
+      const prep = await prepFor(product);
+      return withDecisionDate(decisionDateIn(input) || set.decisionDate, () => execSteps(prep, input, set, o));
+    },
+  };
+}
+
 // API calls (topicCall node) read the topic's decisions, settings and reason list through a short cache:
 // an edit reaches the API within cacheMs; Test runs and Studio runs never use it.
 const hot = new Map<string, { at: number; v: Promise<any> }>();
@@ -69,9 +94,16 @@ function cached<T>(key: string, ms: number, load: () => Promise<T>): Promise<T> 
 }
 
 async function runSteps(t: any, input: any, set: ReturnType<typeof topicSettings>, overrides: Record<string, any>, cacheMs = 0) {
+  const product = typeof input?.product === 'string' && input.product.trim() ? input.product.trim() : t.product || null;
+  return execSteps(await prepareSteps(t, product, overrides, cacheMs, input), input, set);
+}
+
+/** Everything a topic run reads from the database, loaded once: the rules (settings filled for one product), flows,
+ *  the order they run in, the reason catalogue and the project's words. Pure data, so a batch can reuse it for every row. */
+export type PreparedSteps = { t: any; rules: any[]; flows: any[]; order: string[]; base: any; words: string[] };
+export async function prepareSteps(t: any, product: string | null, overrides: Record<string, any>, cacheMs = 0, input?: any): Promise<PreparedSteps> {
   const topicId = t.id;
   const { withSettings } = await import('./product-settings.js');
-  const product = typeof input?.product === 'string' && input.product.trim() ? input.product.trim() : t.product || null;
   // a decision replaced for this run (approval ripple, a newer library version) and settings filled for the product
   const stages: any[] = Array.isArray(t.stages) ? (t.stages as any[]) : [];
   // an archived decision never runs; once the topic has steps, a decision taken out of every step does not run either
@@ -89,12 +121,20 @@ async function runSteps(t: any, input: any, set: ReturnType<typeof topicSettings
   for (const s of stages) for (const i of byDependency((s?.items || []).map(String), rules)) if (!order.includes(i)) order.push(i);
   for (const r of rules) if (!order.includes(r.id)) order.push(r.id);
   for (const f of flows) if (!order.includes(f.id)) order.push(f.id);
+  const { reasonCatalogue, wordPaths } = await import('../services/execute.service.js');
+  const [base, words] = await Promise.all([useCache ? cached(`c|${t.projectId}`, cacheMs, () => reasonCatalogue(t.projectId)) : reasonCatalogue(t.projectId),
+    useCache ? cached(`w|${t.projectId}`, cacheMs, () => wordPaths(t.projectId)) : wordPaths(t.projectId)]);
+  return { t, rules, flows, order, base, words };
+}
 
-  const { executeRule, reasonCatalogue } = await import('../services/execute.service.js');
-  const { evaluateTable, rowMatches, usesGroupsOrReasons } = await import('../services/table-eval.js');
-  const base: any = useCache ? await cached(`c|${t.projectId}`, cacheMs, () => reasonCatalogue(t.projectId)) : await reasonCatalogue(t.projectId);
-  // a cached list is shared between calls: each run gets its own copy to hang noReason on
-  const catalogue = Object.assign(useCache ? Object.assign([...base], { project: base.project }) : base, { noReason: set.noReason });
+/** Run the steps on one input with what prepareSteps loaded: no database reads for decisions, tables and calculations. */
+// loaded once: a dynamic import per row goes through the module loader every time (slow in the compiled build)
+let stepMods: Promise<[typeof import('../services/execute.service.js'), typeof import('../services/table-eval.js')]> | null = null;
+export async function execSteps(prep: PreparedSteps, input: any, set: ReturnType<typeof topicSettings>, opts: { lines?: boolean } = {}) {
+  const { t, rules, flows, order, base, words } = prep;
+  const [{ executeRule }, { evaluateTable, rowMatches, usesGroupsOrReasons }] = await (stepMods ||= Promise.all([import('../services/execute.service.js'), import('../services/table-eval.js')]));
+  // the list is shared between runs: each run gets its own copy to hang noReason on
+  const catalogue = Object.assign([...base], { project: base.project, noReason: set.noReason });
   const ctx: any = JSON.parse(JSON.stringify(input || {}));
   const out: Record<string, any> = {}; const codes: string[] = []; const trace: any[] = [];
   const info = (c: string) => catalogue.find((x: any) => x.code === c) || { code: c, text: c, outcome: 'Decline', result: null, priority: Number.MAX_SAFE_INTEGER };
@@ -133,8 +173,9 @@ async function runSteps(t: any, input: any, set: ReturnType<typeof topicSettings
       if ((r as any)?.settingError) throw new Error((r as any).settingError);
       if (r) {
         const def: any = r.definition || {};
-        if (r.type === 'DECISION_TABLE') lines = (def.rules || []).map((row: any, i: number) => (rowMatches(def, row, ctx) ? i + 1 : 0)).filter(Boolean);
-        o = r.type === 'DECISION_TABLE' && usesGroupsOrReasons(def) ? evaluateTable(def, ctx, catalogue) : ((await executeRule(r.id, ctx, { __definition: def, __rule: r }, SYSTEM)) as any).output;
+        // which lines matched, for the trace (a batch row whose trace is not kept skips it)
+        if (r.type === 'DECISION_TABLE' && opts.lines !== false) lines = (def.rules || []).map((row: any, i: number) => (rowMatches(def, row, ctx) ? i + 1 : 0)).filter(Boolean);
+        o = r.type === 'DECISION_TABLE' && usesGroupsOrReasons(def) ? evaluateTable(def, ctx, catalogue) : ((await executeRule(r.id, ctx, { __definition: def, __rule: r, __words: words, __filled: true }, SYSTEM)) as any).output;
       } else {
         const { runArtifact } = await import('./runner.js');
         const res = await runArtifact(t.projectId, f!.id, ctx, { draft: true });

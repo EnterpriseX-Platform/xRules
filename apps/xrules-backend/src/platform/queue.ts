@@ -7,6 +7,9 @@ type Handler = (payload: any, job: { id: string; attempts: number }) => Promise<
 const handlers = new Map<string, Handler>();
 const WORKER_ID = `${os.hostname()}:${process.pid}`;
 
+/** A long job says it is still alive, so reap() does not hand it to another worker after 10 minutes. */
+export async function heartbeat(jobId: string) { await prisma.queueJob.update({ where: { id: jobId }, data: { lockedAt: new Date() } }); }
+
 export function registerHandler(queue: string, h: Handler) { handlers.set(queue, h); }
 
 export async function enqueue(queue: string, payload: any, o: { dedupeKey?: string; runAt?: Date; maxAttempts?: number } = {}) {

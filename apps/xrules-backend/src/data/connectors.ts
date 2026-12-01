@@ -115,6 +115,45 @@ export async function query(rc: ResolvedConfig, sql: string, params: any[] | Rec
   throw new Error(`SQL source is not supported for ${rc.type} connections`);
 }
 
+/** A large SELECT read in pages through a server-side cursor (Postgres) or a result set (Oracle): never the whole result in memory.
+ *  onPage returns false to stop early. */
+export async function queryPages(rc: ResolvedConfig, sql: string, params: any[] = [], pageSize: number, onPage: (rows: Row[]) => Promise<boolean | void>): Promise<number> {
+  const safe = assertReadOnlySql(sql, rc.allowedObjects);
+  let n = 0;
+  if (rc.type === 'postgres') {
+    const c = pgClient(rc.cfg);
+    await c.connect();
+    try {
+      await c.query('BEGIN READ ONLY');
+      await c.query(`DECLARE xr_pages NO SCROLL CURSOR FOR ${safe}`, params);
+      for (;;) {
+        const r = await c.query(`FETCH ${Math.max(1, Math.floor(pageSize))} FROM xr_pages`);
+        if (!r.rows.length) break;
+        n += r.rows.length;
+        if ((await onPage(r.rows.map(normalizeRow))) === false) break;
+      }
+      await c.query('ROLLBACK');
+      return n;
+    } finally { await c.end(); }
+  }
+  if (rc.type === 'oracle') {
+    const c = await oracleConn(rc.cfg);
+    try {
+      const r: any = await c.execute(safe, params, { resultSet: true, fetchArraySize: Math.min(pageSize, 10_000) });
+      try {
+        for (;;) {
+          const rows = await r.resultSet.getRows(pageSize);
+          if (!rows.length) break;
+          n += rows.length;
+          if ((await onPage(rows.map(normalizeRow))) === false) break;
+        }
+      } finally { await r.resultSet.close(); }
+      return n;
+    } finally { await c.close(); }
+  }
+  throw new Error(`SQL source is not supported for ${rc.type} connections`);
+}
+
 export async function httpGet(rc: ResolvedConfig, path: string, opts: { method?: string; body?: any; headers?: any; itemsPath?: string } = {}): Promise<any> {
   const base = String(rc.cfg.baseUrl || rc.cfg.url || '').replace(/\/$/, '');
   const url = /^https?:/i.test(path) ? path : `${base}${path.startsWith('/') ? '' : '/'}${path}`;

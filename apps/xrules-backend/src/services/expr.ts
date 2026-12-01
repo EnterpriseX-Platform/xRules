@@ -83,6 +83,25 @@ export function compileExpr(src: string, paths: string[] = [], funcs: string[] =
   compiled.set(key, out);
   return out;
 }
+/** A short id for a word list and function list. The code only depends on the words that are not plain identifiers
+ *  (dots, spaces, dashes) and on the functions, so equal ids give equal code; ids are never reused. A run that compiles
+ *  many lines with the same words makes the id once instead of joining every word into the key for every line. */
+const sigs = new Map<string, number>(); let sigNext = 0;
+export function wordsSig(paths: string[], funcs: string[] = []): number {
+  let k = ''; for (const p of paths) if (p && /[^\w$]/.test(p)) k += p + '\u0001';
+  k += '\u0000' + funcs.join(',');
+  let id = sigs.get(k); if (id === undefined) { if (sigs.size > 5000) sigs.clear(); id = ++sigNext; sigs.set(k, id); }
+  return id;
+}
+/** compileExpr with the words given as a wordsSig id (cache key = id + text). */
+export function compileExprWith(src: string, sig: number, paths: string[], funcs: string[]): string {
+  const key = `${sig}\u0000${src}`;
+  const hit = compiled.get(key); if (hit !== undefined) return hit;
+  const out = compileExprRaw(src, paths, funcs);
+  if (compiled.size > 20_000) compiled.clear();
+  compiled.set(key, out);
+  return out;
+}
 function compileExprRaw(src: string, paths: string[] = [], funcs: string[] = []): string {
   const strs: string[] = []; const ps: string[] = [];
   let s = reasonWords(String(src ?? ''))

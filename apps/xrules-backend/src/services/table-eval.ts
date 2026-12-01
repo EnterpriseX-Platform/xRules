@@ -6,7 +6,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { evalExpression } from './sandbox.service.js';
-import { compileExpr, getter, pathsOf, asWordValue } from './expr.js';
+import { compileExprWith, wordsSig, getter, pathsOf, asWordValue } from './expr.js';
 
 // The decision date: "today", "days since", "N days ago" read it; a topic or a test case sets it, else the real date.
 const AS_OF = new AsyncLocalStorage<{ asOf: Date | null }>();
@@ -193,7 +193,16 @@ export const isFormulaArg = (arg: string, op = '>') => {
   return /[*/+×÷()]|\s-\s/.test(a) || /^[A-Z_]+\(/.test(a) || (['>', '>=', '<', '<='].includes(op) && /[A-Za-z_]/.test(a));
 };
 /** Word names written as shown ("employee income") turned into their data paths, outside quoted text. */
+// the same text with the same project words gives the same paths: remembered per word list (one regular expression
+// per word per call made each table cell cost a millisecond in batch runs)
+const labelMemo = new WeakMap<object, Map<string, string>>();
 function labelsToPaths(text: string): string {
+  const key = CTX?.words; if (!key) return labelsToPathsRaw(text);
+  let m = labelMemo.get(key); if (!m) { m = new Map(); labelMemo.set(key, m); }
+  let v = m.get(text); if (v === undefined) { v = labelsToPathsRaw(text); if (m.size > 20_000) m.clear(); m.set(text, v); }
+  return v;
+}
+function labelsToPathsRaw(text: string): string {
   const ws = (CTX?.words || []).filter(w => w.term && w.path && w.term !== w.path).sort((a, b) => b.term.length - a.term.length);
   if (!ws.length) return text;
   return String(text).split(/("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/).map((part, i) => {
@@ -203,13 +212,14 @@ function labelsToPaths(text: string): string {
     return out.replace(/\u0003/g, '');
   }).join('');
 }
+const FORMULA_FUNCS = [...Object.keys(DATE_FUNCS), '__of', '__agg', 'IF', 'MIN', 'MAX', 'ROUND', 'OR', 'AND', 'SUM'];
 function formulaValue(arg: string, scope: any): any {
   const e = labelsToPaths(String(arg))
     // "margin of business_type" reads an extra column of the word's value set; @words are aggregates
     .replace(/\b([A-Za-z_]\w*) of ([A-Za-z_][\w.]*)/g, (_m, c, w) => `__of(${JSON.stringify(w)}, ${JSON.stringify(c)})`)
     .replace(/@([A-Za-z_]\w*)/g, (_m, n) => `__agg(${JSON.stringify('@' + n)})`);
   const paths = [...(CTX?.words || []).map(w => w.path), ...pathsOf(scope)];
-  try { return evalExpression(compileExpr(e, paths, [...Object.keys(DATE_FUNCS), '__of', '__agg', 'IF', 'MIN', 'MAX', 'ROUND', 'OR', 'AND', 'SUM']), { __get: (p: string) => asWordValue(getter(scope)(p)), ...DATE_FUNCS, ...SMALL_FUNCS, Math, __of: (w: string, c: string) => setExtra(w, c, scope), __agg: (p: string) => aggValue(p) }); } catch { return undefined; }
+  try { return evalExpression(compileExprWith(e, wordsSig(paths, FORMULA_FUNCS), paths, FORMULA_FUNCS), { __get: (p: string) => asWordValue(getter(scope)(p)), ...DATE_FUNCS, ...SMALL_FUNCS, Math, __of: (w: string, c: string) => setExtra(w, c, scope), __agg: (p: string) => aggValue(p) }); } catch { return undefined; }
 }
 const SMALL_FUNCS = {
   IF: (c: any, a: any, b: any) => (c ? a : b),

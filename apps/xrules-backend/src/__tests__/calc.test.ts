@@ -68,3 +68,14 @@ test('OR( ) and AND( ) functions; or / and between values (87)', () => {
   assert.equal(c('n > 1 or (n < 0)'), true);
   assert.equal(c('n > 1 and (n < 3)'), false);
 });
+
+test('compiling with a word-list id gives the same code as with the full list', async () => {
+  const { compileExprWith, wordsSig } = await import('../services/expr.js');
+  const words = ['Application.Call Type', 'employee_income', 'other'];
+  for (const src of ['if Application.Call Type = "A" then employee_income else other', 'ISBLANK(other) or employee_income > 1']) {
+    assert.equal(compileExprWith(src, wordsSig(words, ['IF']), words, ['IF']), compileExpr(src, words, ['IF']));
+  }
+  // ids differ when the dotted / spaced words differ, never reused
+  assert.notEqual(wordsSig(['a b']), wordsSig(['a c']));
+  assert.equal(wordsSig(['a b', 'plain']), wordsSig(['a b', 'other_plain']));
+});

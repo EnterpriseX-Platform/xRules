@@ -55,7 +55,7 @@ async function resolveRuleByAny(slugOrId: string) {
 
 // In-process executors for rule kinds that don't go through the Rust engine:
 // AI Agent (LLM), Scorecard, Scripting Rule, Lookup Table.
-export async function tryLocalExecutor(rule: any, input: any, context: any): Promise<any | null> {
+export async function tryLocalExecutor(rule: any, input: any, context: any, words?: string[]): Promise<any | null> {
   switch (rule.type) {
     case 'AI_AGENT': return callAIAgent(rule.definition, {
       input, ruleVariables: rule.ruleVariables, outputSchema: rule.outputSchema,
@@ -63,7 +63,7 @@ export async function tryLocalExecutor(rule: any, input: any, context: any): Pro
     case 'SCORECARD': return runScorecard(rule.definition, input);
     case 'DECISION_TREE': return rule.definition?.root ? runDecisionTree(rule.definition.root, input) : null;
     case 'SCRIPT':    return runScripting(rule.definition, input, rule.ruleVariables);
-    case 'FORMULA':   return runFormula(rule.definition, input, rule.ruleVariables, Array.isArray(rule.definition?.lines) && rule.projectId ? await wordPaths(rule.projectId) : []);
+    case 'FORMULA':   return runFormula(rule.definition, input, rule.ruleVariables, Array.isArray(rule.definition?.lines) && rule.projectId ? words ?? await wordPaths(rule.projectId) : []);
     case 'LOOKUP':    return runLookup(rule.definition, input);
     case 'MODEL_CALL': {
       // { model: "<slug>", version?: 3, forEach?: "items", fields?: [...] } — predictions from the pinned version, else the published one
@@ -297,7 +297,8 @@ async function executeRuleIn(ruleId: string, input: any, context: any, user: Aut
 
   // a topic run hands over the rule row it already holds and keeps its own record: no lookup, no execution row, no webhook
   const inline = context?.__rule;
-  if (inline) { const { __rule, ...rest } = context; context = rest; }
+  let words: string[] | undefined; let filled = false;
+  if (inline) { const { __rule, __words, __filled, ...rest } = context; context = rest; words = __words; filled = !!__filled; }
   // Accept id, slug, or alias
   const looksLikeId = /^[a-z0-9]{20,30}$/i.test(ruleId);
   let rule: any = inline ? inline : looksLikeId
@@ -317,7 +318,7 @@ async function executeRuleIn(ruleId: string, input: any, context: any, user: Aut
   }
   // a topic run hands over the definition it works with; settings are filled for the product this run is for
   if (context?.__definition) { rule = { ...rule, definition: context.__definition }; const { __definition, ...rest } = context; context = rest; }
-  rule = await (await import('../platform/product-settings.js')).withSettings(rule, input);
+  if (!filled) rule = await (await import('../platform/product-settings.js')).withSettings(rule, input);
 
   // System user (used by DR.solve chained calls) skips membership check —
   // the originating call already validated the caller, so we trust the chain.
@@ -340,7 +341,7 @@ async function executeRuleIn(ruleId: string, input: any, context: any, user: Aut
       ? evaluateTable(rule.definition, input, await reasonCatalogue(rule.projectId))
       : rule.type === 'DECISION_TABLE' && String((rule.definition as any)?.hitPolicy).toUpperCase() === 'EVALUATE_ALL'
       ? executeDmnLocally(rule, input)
-      : await tryLocalExecutor(rule, input, context);
+      : await tryLocalExecutor(rule, input, context, words);
     if (local !== null) {
       output = local;
     } else
