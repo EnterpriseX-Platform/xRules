@@ -31,7 +31,7 @@ function summary(t: Team, areas: string[], actions: string[]): string[] {
     const k = acts.join(',');
     groups.set(k, [...(groups.get(k) || []), AREA_LABEL[ar] || ar]);
   }
-  const out = [...groups.entries()].sort((a, b) => b[0].split(',').length - a[0].split(',').length)
+  const out = Array.from(groups.entries()).sort((a, b) => b[0].split(',').length - a[0].split(',').length)
     .map(([k, ars]) => `Can ${joinWords(k.split(',').map(a => VERB[a] || a))} ${joinWords(ars)}.`);
   const none = areas.filter(ar => !(t.rights[ar] || []).length).map(ar => AREA_LABEL[ar] || ar);
   if (none.length) out.push(`No access to ${joinWords(none)}.`);
