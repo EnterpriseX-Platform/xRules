@@ -575,7 +575,9 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         const ok = result.filter(r => r.ok).sort((x, y) => x.order - y.order);
         const failed = result.filter(r => !r.ok).sort((x, y) => x.order - y.order);
         const missing = children.map((c, i) => ({ name: branchName(c), order: i })).filter(x => !result.some(r => r.order === x.order));
-        const flat = (r: Res) => (Object.keys(r.added || {}).length === 1 ? Object.values(r.added)[0] : r.added);
+        // a line's answer: the one value it made (bookkeeping such as the release or the fired branches left aside)
+        const META = new Set(['release', '__fired', 'route', 'envelope', 'arm']);
+        const flat = (r: Res) => { const ks = Object.keys(r.added || {}).filter(k => !META.has(k)); return ks.length === 1 ? r.added[ks[0]] : r.added; };
         const strategy = jd.strategy || 'combine';
         const prio: string[] = Array.isArray(jd.priority) ? jd.priority : [];
         const pick = strategy === 'priority' ? [...ok].sort((x, y) => ((prio.indexOf(x.name) + 1) || 999) - ((prio.indexOf(y.name) + 1) || 999))[0]
