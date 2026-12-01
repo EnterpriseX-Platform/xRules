@@ -1,4 +1,5 @@
 'use client';
+import { Modal } from '@/components/pipeline/ui';
 import { OrgTabs } from '@/components/layout/OrgTabs';
 import { useParams as useOrgParams } from 'next/navigation';
 import { useParams } from 'next/navigation';
@@ -41,7 +42,7 @@ export default function WebhooksPage() {
         title="Webhooks"
         description="HMAC-SHA256 signed callbacks delivered when chosen events occur. Retried with exponential backoff up to 5 times."
         stats={[{ label: 'Active', value: hooks.filter((h: any) => h.active).length }, { label: 'Total', value: hooks.length }]}
-        actions={perms.integrate ? (<button className="btn-primary" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />New Webhook</button>) : undefined}
+        actions={perms.integrate ? (<button className="btn-primary" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />New webhook</button>) : undefined}
       />}
 
       {revealedSecret && (
@@ -120,10 +121,7 @@ function CreateDialog({ onClose, onCreated }: { onClose: () => void; onCreated: 
   }
 
   return (
-    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center p-6 z-50" onClick={onClose}>
-      <div className="card w-full max-w-lg p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
-        <h2 className="text-xl font-bold">New Webhook</h2>
-        <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); mut.mutate(); }}>
+    <Modal title="New webhook" onClose={onClose} onSubmit={() => { mut.mutate(); }} submitLabel={mut.isPending ? 'Creating' : 'Create webhook'} submitDisabled={mut.isPending || !events.length} error={error}>
           <div>
             <label className="label-section block mb-1.5">Name</label>
             <input required className="input w-full" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
@@ -144,15 +142,6 @@ function CreateDialog({ onClose, onCreated }: { onClose: () => void; onCreated: 
               ))}
             </div>
           </div>
-          {error && <div className="pill pill-danger">{error}</div>}
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
-            <button type="submit" disabled={mut.isPending || !events.length} className="btn-primary disabled:opacity-50">
-              {mut.isPending ? 'Creating…' : 'Create webhook'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+    </Modal>
   );
 }

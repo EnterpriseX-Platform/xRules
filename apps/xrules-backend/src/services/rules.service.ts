@@ -419,6 +419,25 @@ export async function getRuleVersions(id: string, user: AuthUser) {
   return result;
 }
 
+/** Throw away the draft of a rule that was live: the rule goes back to the last live version, which stays live. */
+export async function discardDraft(id: string, user: AuthUser) {
+  const rule = await prisma.rule.findUnique({ where: { id }, include: { project: true } });
+  if (!rule) throw new NotFoundError('Rule');
+  if (rule.locked && rule.lockedById !== user.userId) throw new ValidationError('Rule is locked. Unlock it before editing.');
+  await checkMembership(rule.project.workspaceId, user.userId, ['OWNER', 'ADMIN', 'INTEGRATOR', 'MEMBER']);
+  { const ac = await import('./access.service.js'); const ar = await ac.areaOf('rule', id); await ac.assertCan(user, ar.area, 'edit', { projectId: rule.projectId, product: ar.product }); }
+  if (rule.status === 'PUBLISHED') throw new ValidationError('There is no draft to discard');
+  const live = await prisma.ruleVersion.findFirst({ where: { ruleId: id, status: 'PUBLISHED' as any }, orderBy: { version: 'desc' } });
+  if (!live) throw new ValidationError('This rule was never live: there is no live version to go back to');
+  const updated = await prisma.rule.update({
+    where: { id },
+    data: { definition: live.definition as any, inputSchema: live.inputSchema as any, outputSchema: live.outputSchema as any, version: live.version, status: 'PUBLISHED', reviewState: 'NONE' as any },
+    include: { createdBy: true },
+  });
+  await (await import('./governance.service.js')).audit(rule.projectId, user, 'rule.discard_draft', 'rule', id, { draftVersion: rule.version, backTo: live.version });
+  return formatRule(updated);
+}
+
 export async function restoreRuleVersion(id: string, version: number, user: AuthUser) {
   const rule = await prisma.rule.findUnique({
     where: { id },

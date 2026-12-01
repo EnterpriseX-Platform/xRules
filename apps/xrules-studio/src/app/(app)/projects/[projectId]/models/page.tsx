@@ -1,4 +1,5 @@
 'use client';
+import { Modal } from '@/components/pipeline/ui';
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -27,10 +28,10 @@ export default function ModelsPage() {
   return (
     <PageContent>
       <PageHeader
-        title="Models"
+        title={'Models & scorecards'}
         description="Train, evaluate and publish models · used by Model Call rules"
         stats={[{ label: 'Total', value: rows.length }]}
-        actions={<button className="btn-primary" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />New Model</button>}
+        actions={<button className="btn-primary" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />New model</button>}
       />
       <EntityTable
         rows={rows}
@@ -82,54 +83,32 @@ function CreateModelDialog({ projectId, onClose, onCreated }: { projectId: strin
   const [name, setName] = useState('');
   const [type, setType] = useState('ML');
   const [version, setVersion] = useState('');
-  const [artifactUri, setArtifactUri] = useState('');
-  const [configText, setConfigText] = useState('{}');
   const [error, setError] = useState<string | null>(null);
 
   const mut = useMutation({
     mutationFn: () => {
-      let config: any = {};
-      try { config = JSON.parse(configText || '{}'); } catch { throw new Error('Config must be valid JSON'); }
-      return api.post('/models', { projectId, name, type, version: version.trim() || '1.0.0', artifactUri: artifactUri || undefined, config });
+      return api.post('/models', { projectId, name, type, version: version.trim() || '1.0.0', config: {} });
     },
     onSuccess: () => { onCreated(); onClose(); },
     onError: (e: any) => setError(e.message),
   });
 
   return (
-    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center p-6 z-50" onClick={onClose}>
-      <div className="card w-full max-w-md p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
-        <h2 className="text-xl font-bold">New Model</h2>
-        <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); mut.mutate(); }}>
-          <div>
-            <label className="label-section block mb-1.5">Name</label>
-            <input required className="input w-full" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="label-section block mb-1.5">Type</label>
-              <Dropdown value={type} onChange={setType} options={[{ value: 'ML', label: 'ML', hint: 'trained in xRules' }, { value: 'PMML', label: 'PMML', hint: 'imported' }, { value: 'LLM', label: 'LLM', hint: 'prompt template' }]} />
-            </div>
-            <div>
-              <label className="label-section block mb-1.5">Version</label>
-              <input className="input w-full font-mono" placeholder="1.0.0" value={version} onChange={(e) => setVersion(e.target.value)} />
-            </div>
-          </div>
-          <div>
-            <label className="label-section block mb-1.5">Artifact URI (optional)</label>
-            <input className="input w-full font-mono text-xs" placeholder="s3://bucket/model.pkl  •  file:///path/model.pmml" value={artifactUri} onChange={(e) => setArtifactUri(e.target.value)} />
-          </div>
-          <div>
-            <label className="label-section block mb-1.5">Config (JSON)</label>
-            <textarea className="input w-full h-24 py-2 font-mono text-xs" value={configText} onChange={(e) => setConfigText(e.target.value)} />
-          </div>
-          {error && <div className="pill pill-danger">{error}</div>}
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
-            <button type="submit" disabled={mut.isPending} className="btn-primary disabled:opacity-50">{mut.isPending ? 'Creating…' : 'Create'}</button>
-          </div>
-        </form>
+    <Modal title="New model" onClose={onClose} onSubmit={() => mut.mutate()} submitLabel={mut.isPending ? 'Creating' : 'Create'} submitDisabled={!name.trim() || mut.isPending} error={error}>
+      <div>
+        <label htmlFor="nm-name" className="label-section block mb-1.5">Name</label>
+        <input id="nm-name" required className="input w-full" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
       </div>
-    </div>
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label className="label-section block mb-1.5">Type</label>
+          <Dropdown value={type} onChange={setType} options={[{ value: 'ML', label: 'ML', hint: 'trained in xRules' }, { value: 'PMML', label: 'PMML', hint: 'imported on the next screen' }, { value: 'LLM', label: 'LLM', hint: 'prompt template' }]} />
+        </div>
+        <div>
+          <label htmlFor="nm-ver" className="label-section block mb-1.5">Version</label>
+          <input id="nm-ver" className="input w-full font-mono" placeholder="1.0.0" value={version} onChange={(e) => setVersion(e.target.value)} />
+        </div>
+      </div>
+    </Modal>
   );
 }

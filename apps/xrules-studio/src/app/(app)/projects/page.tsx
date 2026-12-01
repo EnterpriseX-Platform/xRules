@@ -1,4 +1,5 @@
 'use client';
+import { Modal } from '@/components/pipeline/ui';
 
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
@@ -93,27 +94,15 @@ function CreateProjectDialog({ onClose, onCreated }: { onClose: () => void; onCr
   });
 
   return (
-    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center p-6 z-50" onClick={onClose}>
-      <div className="card w-full max-w-md p-6 space-y-5" onClick={(e) => e.stopPropagation()}>
-        <h2 className="text-xl font-bold">New Project</h2>
-        <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); mut.mutate(); }}>
-          <div>
-            <label className="label-section block mb-1.5">Name</label>
-            <input required className="input w-full" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
-          </div>
-          <div>
-            <label className="label-section block mb-1.5">Description</label>
-            <textarea className="input w-full h-20 py-2" value={description} onChange={(e) => setDescription(e.target.value)} />
-          </div>
-          {error && <div className="pill pill-danger">{error}</div>}
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
-            <button type="submit" disabled={mut.isPending} className="btn-primary disabled:opacity-50">
-              {mut.isPending ? 'Creating…' : 'Create'}
-            </button>
-          </div>
-        </form>
+    <Modal title="New project" onClose={onClose} onSubmit={() => mut.mutate()} submitLabel={mut.isPending ? 'Creating' : 'Create'} submitDisabled={!name.trim() || mut.isPending} error={error}>
+      <div>
+        <label htmlFor="np-name" className="label-section block mb-1.5">Name</label>
+        <input id="np-name" required className="input w-full" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
       </div>
-    </div>
+      <div>
+        <label htmlFor="np-desc" className="label-section block mb-1.5">Description</label>
+        <textarea id="np-desc" className="input w-full h-20 py-2" value={description} onChange={(e) => setDescription(e.target.value)} />
+      </div>
+    </Modal>
   );
 }

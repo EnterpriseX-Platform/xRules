@@ -2,7 +2,8 @@
 import { DraftLine } from '@/components/DraftLine';
 import { kindName } from '@/lib/kinds';
 import { LinksBar } from '@/components/links/Links';
-import { fmtTime } from '@/components/pipeline/ui';
+import { fmtTime, Modal } from '@/components/pipeline/ui';
+import { Select } from '@/components/ui/Select';
 import { CodeToggle, InputFields, ResultView, inputFieldsOf, outputFieldsOf } from '@/components/test/FieldsEditor';
 import { TestSheet, useTestCases } from '@/components/test/TestSheet';
 import { Dropdown } from '@/components/pipeline/Dropdown';
@@ -684,7 +685,10 @@ function VersionsTab({ ruleId }: { ruleId: string }) {
   const sorted = [...(versions as any[])].sort((a, b) => b.version - a.version);
   const key = (v: any) => JSON.stringify(v.definition ?? null);
   const rows = sorted.map((v, i) => ({ ...v, same: sorted.slice(i + 1).find(o => v.definition !== undefined && key(o) === key(v))?.version }));
-  const shown = all ? rows : rows.filter(r => !r.same || r.status === 'PUBLISHED' || r.status === 'published');
+  const isPub = (v: any) => String(v.status).toLowerCase() === 'published';
+  // only the newest published version is live; the older published ones were live before it
+  const liveV = Math.max(0, ...rows.filter(isPub).map(r => r.version));
+  const shown = all ? rows : rows.filter(r => !r.same || isPub(r));
   const hidden = rows.length - shown.length;
   return (
     <div className="space-y-2">
@@ -693,8 +697,8 @@ function VersionsTab({ ruleId }: { ruleId: string }) {
         {shown.map((v: any) => (
           <div key={v.id} className="grid grid-cols-[90px_130px_1fr_170px] border-t border-[#e0e0e0] text-[14px]">
             <div className="px-4 py-3 tabular-nums">v{v.version}</div>
-            <div className="px-4 py-3"><StatusPill status={v.status} /></div>
-            <div className="px-4 py-3 text-[#525252]">{v.message || (v.same ? `Same content as v${v.same}` : '—')}</div>
+            <div className="px-4 py-3">{isPub(v) && v.version !== liveV ? <Pill tone="subtle">Was live</Pill> : <StatusPill status={v.status} />}</div>
+            <div className="px-4 py-3 text-[#525252]">{v.same ? `Same content as v${v.same}` : v.message && !/^Version \d+$/.test(v.message) ? v.message : isPub(v) ? `Went live${v.author?.name ? ` · ${v.author.name}` : ''}` : '—'}</div>
             <div className="px-4 py-3 text-right text-[13px] text-[#525252] tabular-nums">{fmtTime(v.createdAt)}</div>
           </div>
         ))}
@@ -753,57 +757,61 @@ function CompareModal({ ruleId, currentVersion }: { ruleId: string; currentVersi
   const [a, setA] = useState(1);
   const [b, setB] = useState(currentVersion);
   const [data, setData] = useState<any>(null);
+  const { data: versions = [] } = useQuery({ queryKey: ['rule-versions', ruleId], queryFn: () => rulesApi.versions(ruleId), enabled: open });
+  const nums = useMemo(() => Array.from(new Set([...(versions as any[]).map(v => v.version), currentVersion])).sort((x, y) => y - x), [versions, currentVersion]);
 
-  if (typeof window !== "undefined") {
-    window.addEventListener("xrules:open-compare", (e: any) => {
-      if (e.detail?.ruleId === ruleId) setOpen(true);
-    });
-  }
-
-  async function run() {
-    const res = await api.get<any>(`/rules/${ruleId}/compare?a=${a}&b=${b}`);
-    setData(res);
-  }
+  useEffect(() => {
+    const on = (e: any) => { if (e.detail?.ruleId === ruleId) { setOpen(true); setData(null); } };
+    window.addEventListener('xrules:open-compare', on);
+    return () => window.removeEventListener('xrules:open-compare', on);
+  }, [ruleId]);
+  useEffect(() => { if (open) setB(currentVersion); }, [open, currentVersion]);
+  useEffect(() => { if (open && a !== b) api.get<any>(`/rules/${ruleId}/compare?a=${a}&b=${b}`).then(setData).catch(() => setData(null)); }, [open, a, b, ruleId]);
 
   if (!open) return null;
   return (
-    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center p-6 z-50" onClick={() => setOpen(false)}>
-      <div className="card w-full max-w-4xl max-h-[80vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
-        <div className="px-4 py-3 border-b border-border flex items-center gap-3">
-          <h2 className="font-bold">Compare Versions</h2>
-          <input type="number" className="input h-7 w-20 text-xs" value={a} onChange={(e) => setA(Number(e.target.value))} />
-          <span className="text-subtle">vs</span>
-          <input type="number" className="input h-7 w-20 text-xs" value={b} onChange={(e) => setB(Number(e.target.value))} />
-          <button className="btn-primary text-xs" onClick={run}>Diff</button>
-          <button className="btn-ghost ml-auto text-xs" onClick={() => setOpen(false)}>Close</button>
-        </div>
-        <div className="flex-1 overflow-auto p-4 grid grid-cols-2 gap-4 font-mono text-xs">
-          <div>
-            <div className="label-section mb-1">v{a}</div>
-            <pre className="bg-muted p-3 rounded whitespace-pre-wrap">{data ? JSON.stringify(data.a?.definition, null, 2) : "(run diff)"}</pre>
-          </div>
-          <div>
-            <div className="label-section mb-1">v{b}</div>
-            <pre className="bg-muted p-3 rounded whitespace-pre-wrap">{data ? JSON.stringify(data.b?.definition, null, 2) : "(run diff)"}</pre>
-          </div>
-          {data?.diff?.definition && (
-            <div className="col-span-2">
-              <div className="label-section mb-1">Changes ({data.diff.definition.length})</div>
-              <ul className="space-y-1">
-                {data.diff.definition.map((d: any, i: number) => (
-                  <li key={i} className={`text-[11px] ${d.op === "add" ? "text-ok" : d.op === "remove" ? "text-danger" : "text-warn"}`}>
-                    [{d.op}] {d.path}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
+    <Modal title="Compare versions" wide="xl" onClose={() => setOpen(false)}>
+      <div className="flex items-end gap-3">
+        <div><div className="text-[12px] text-[#525252] mb-1.5">From</div>
+          <Select aria-label="From version" className="w-32" value={a} onChange={e => setA(Number(e.target.value))}>{nums.map(n => <option key={n} value={n}>v{n}</option>)}</Select></div>
+        <div><div className="text-[12px] text-[#525252] mb-1.5">To</div>
+          <Select aria-label="To version" className="w-32" value={b} onChange={e => setB(Number(e.target.value))}>{nums.map(n => <option key={n} value={n}>v{n}</option>)}</Select></div>
+        {a === b && <span className="text-[14px] text-[#525252] pb-2">Same version</span>}
       </div>
-    </div>
+      {data?.diff?.definition && (
+        <div>
+          <div className="text-[12px] text-[#525252] mb-1.5">Changes ({data.diff.definition.length})</div>
+          <ul className="space-y-1 font-mono text-[12px]">
+            {data.diff.definition.map((d: any, i: number) => (
+              <li key={i} className={d.op === 'add' ? 'text-[#198038]' : d.op === 'remove' ? 'text-[#da1e28]' : 'text-[#8e6a00]'}>[{d.op}] {d.path}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {data && <div className="grid grid-cols-2 gap-4 font-mono text-[12px]">
+        <div><div className="text-[12px] text-[#525252] mb-1.5 font-sans">v{a}</div><pre className="bg-[#f4f4f4] p-3 whitespace-pre-wrap max-h-[50vh] overflow-auto">{JSON.stringify(data.a?.definition, null, 2)}</pre></div>
+        <div><div className="text-[12px] text-[#525252] mb-1.5 font-sans">v{b}</div><pre className="bg-[#f4f4f4] p-3 whitespace-pre-wrap max-h-[50vh] overflow-auto">{JSON.stringify(data.b?.definition, null, 2)}</pre></div>
+      </div>}
+    </Modal>
   );
 }
 
+
+// a draft of a rule that was live can be thrown away: the rule goes back to the live version
+function DiscardDraft({ rule }: { rule: any }) {
+  const qc = useQueryClient();
+  const [ask, setAsk] = useState(false);
+  const { data: versions = [] } = useQuery({ queryKey: ['rule-versions', rule.id], queryFn: () => rulesApi.versions(rule.id) });
+  const live = Math.max(0, ...(versions as any[]).filter(v => String(v.status).toLowerCase() === 'published').map(v => v.version));
+  const go = useMutation({ mutationFn: () => api.post<any>(`/rules/${rule.id}/discard-draft`, {}), onSuccess: () => { setAsk(false); qc.invalidateQueries({ queryKey: ['rule', rule.id] }); qc.invalidateQueries({ queryKey: ['rule-versions', rule.id] }); if (rule.topicId) qc.invalidateQueries({ queryKey: ['topic', rule.topicId] }); } });
+  if (!live) return null;
+  return (<>
+    <button className="h-10 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setAsk(true)}>Discard draft</button>
+    {ask && <Modal title="Discard draft" danger onClose={() => setAsk(false)} onSubmit={() => go.mutate()} submitLabel={go.isPending ? 'Discarding' : 'Discard draft'} submitDisabled={go.isPending} error={go.error ? String((go.error as any).message) : null}>
+      <p>The changes since v{live} are removed and {rule.name} goes back to v{live}, which stays live.</p>
+    </Modal>}
+  </>);
+}
 
 const KIND: Record<string, string> = { DECISION_TABLE: 'Who qualifies', DECISION_TREE: 'Who qualifies', FORMULA: 'Calculation', SCORECARD: 'Scorecard', SCRIPT: 'Script', LOOKUP: 'Lookup', MODEL_CALL: 'Model', AI_AGENT: 'AI agent' };
 function RuleHead({ rule, projectId, onTests, publish, publishing }: { rule: any; projectId: string; onTests: () => void; publish: () => void; publishing: boolean }) {
@@ -814,7 +822,7 @@ function RuleHead({ rule, projectId, onTests, publish, publishing }: { rule: any
     <div className="mb-5">
       <div className="flex flex-wrap items-center gap-x-2 text-[13px] mb-2">
         {rule.topicId
-          ? <><Link href={`/p/${projectId}/topics`} className="text-[#0f62fe] hover:underline">Topics</Link><span className="text-[#6f6f6f]">/</span><Link href={`/p/${projectId}/topics/${rule.topicId}`} className="text-[#0f62fe] hover:underline">{topic?.name || 'Topic'}</Link></>
+          ? <><Link href={`/p/${projectId}/topics`} className="text-[#0f62fe] hover:underline">Products</Link><span className="text-[#6f6f6f]">/</span><Link href={`/p/${projectId}/topics/${rule.topicId}`} className="text-[#0f62fe] hover:underline">{topic?.name || 'Topic'}</Link></>
           : <Link href={`/p/${projectId}/rules`} className="text-[#0f62fe] hover:underline">Rules</Link>}
       </div>
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
@@ -830,6 +838,7 @@ function RuleHead({ rule, projectId, onTests, publish, publishing }: { rule: any
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           {!rule.topicId && <TestBadge targetType="rule" targetId={rule.id} onOpen={onTests} changedAt={rule.updatedAt} />}
           <button className="h-10 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => window.dispatchEvent(new CustomEvent('xrules:open-compare', { detail: { ruleId: rule.id } }))}>Compare versions</button>
+          {st === 'draft' && !rule.locked && <DiscardDraft rule={rule} />}
           <button className="h-10 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={async () => { await api.patch(rule.locked ? `/rules/${rule.id}/unlock` : `/rules/${rule.id}/lock`); qc.invalidateQueries({ queryKey: ['rule', rule.id] }); }}>{rule.locked ? 'Unlock' : 'Lock'}</button>
           {rule.topicId && st !== 'published' && rule.reviewState !== 'PENDING'
             ? <Link href={`/p/${projectId}/topics/${rule.topicId}?step=approval`} className="h-10 pl-4 pr-8 inline-flex items-center text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] hover:no-underline">Request approval</Link>

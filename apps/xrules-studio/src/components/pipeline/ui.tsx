@@ -1,5 +1,5 @@
 'use client';
-import { useState as useStateUi, Children } from 'react';
+import { useState as useStateUi, useEffect as useEffectUi, useRef as useRefUi, Children } from 'react';
 // Small Carbon g10 building blocks for the Data Layer pages.
 export function PageHead({ title, sub, actions }: { title: string; sub?: React.ReactNode; actions?: React.ReactNode }) {
   return (
@@ -108,6 +108,9 @@ export function Modal({ title, onClose, onSubmit, submitLabel = 'Save', submitDi
   danger?: boolean; error?: string | null; wide?: boolean | 'xl'; children?: React.ReactNode;
 }) {
   const [mode, setMode] = useStateUi<"drawer" | "modal">(readMode);
+  // Escape closes the dialog wherever the focus is (not only inside it)
+  const closeRef = useRefUi(onClose); closeRef.current = onClose;
+  useEffectUi(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) closeRef.current(); }; document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k); }, []);
   const flip = () => setMode(m => { const n = m === 'drawer' ? 'modal' : 'drawer'; try { localStorage.setItem(FORM_MODE_KEY, n); } catch {} return n; });
   // a form only when the panel submits itself; pages that bring their own form get a plain box (no nested forms)
   const Box: any = onSubmit ? 'form' : 'div';
@@ -119,7 +122,7 @@ export function Modal({ title, onClose, onSubmit, submitLabel = 'Save', submitDi
       <Box role="dialog" aria-modal="true"
         className={`w-full ${width} bg-white shadow-xl flex flex-col ${drawer ? 'h-full' : 'mb-10'}`}
         onSubmit={(e: any) => { e.preventDefault(); const by = e.nativeEvent?.submitter; if (by && !by.dataset?.modalSubmit) return; if (!submitDisabled) onSubmit?.(); }}
-        onKeyDown={(e: any) => { if (e.key === 'Escape') onClose(); }}>
+        >
         <div className="pl-6 pr-1 pt-3 pb-2 flex items-center gap-1 shrink-0">
           <span className="flex-1 text-[20px] text-[#161616] pt-2 truncate">{title}</span>
           <button type="button" onClick={flip} title={drawer ? 'Open as dialog' : 'Open as side panel'} aria-label={drawer ? 'Open as dialog' : 'Open as side panel'}

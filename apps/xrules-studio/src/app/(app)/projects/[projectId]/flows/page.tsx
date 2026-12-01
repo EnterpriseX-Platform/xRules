@@ -22,7 +22,7 @@ const KIND_META: Record<Exclude<Kind, 'ALL'>, {
   icon: any;
 }> = {
   DECISION: {
-    title: 'Decision Flows',
+    title: 'Decision flows',
     description: 'Synchronous decision orchestration — chain rules together, branch on outputs, return a composed result.',
     emptyText: 'No decision flows yet',
     emptyBody: 'A decision flow takes input, calls one or more rules in sequence (with branching, mapping, and transforms), and returns the composed output. Sync, fast, no jobs.',

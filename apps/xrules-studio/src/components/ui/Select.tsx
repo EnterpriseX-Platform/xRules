@@ -54,7 +54,7 @@ export function Select({ value, onChange, className = '', disabled, children, id
     <>
       <button ref={btn} id={id} type="button" disabled={disabled} aria-haspopup="listbox" aria-expanded={open} aria-label={ariaLabel} title={title}
         onClick={() => setOpen(o => !o)}
-        onKeyDown={e => { if (e.key === 'Escape') setOpen(false); if (e.key === 'ArrowDown' && !open) { e.preventDefault(); setOpen(true); } }}
+        onKeyDown={e => { if (e.key === 'Escape' && open) { e.preventDefault(); setOpen(false); } if (e.key === 'ArrowDown' && !open) { e.preventDefault(); setOpen(true); } }}
         className={`${width} ${className.replace(/\binput\b/, '')} inline-flex items-center justify-between gap-1 bg-[#f4f4f4] border-b border-[#8d8d8d] text-left ${compact ? 'h-8 px-2 text-[12px]' : 'h-10 px-3 text-[14px]'} disabled:opacity-50 focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2`}>
         <span className={`truncate ${cur && cur.value !== '' ? 'text-[#161616]' : 'text-[#6f6f6f]'}`}>{cur?.label ?? String(value ?? '')}</span>
         <ChevronDown className={`h-3.5 w-3.5 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />

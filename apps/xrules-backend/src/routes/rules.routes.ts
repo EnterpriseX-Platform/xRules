@@ -75,6 +75,10 @@ router.post('/:id/restore', authMiddleware, async (req: Request, res: Response, 
   } catch (err) { next(err); }
 });
 
+router.post('/:id/discard-draft', authMiddleware, async (req: Request, res: Response, next: NextFunction) => {
+  try { res.json({ success: true, data: await rulesService.discardDraft(req.params.id, req.user!) }); } catch (err) { next(err); }
+});
+
 // Lock / unlock — when locked, edits via PUT are rejected unless user toggles unlock first.
 router.patch('/:id/lock', authMiddleware, async (req, res, next) => {
   try {

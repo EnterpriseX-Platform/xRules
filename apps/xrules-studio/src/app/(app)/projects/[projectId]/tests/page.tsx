@@ -9,7 +9,20 @@ import { usePerms } from '@/lib/perms';
 import { InputFields, ExpectationRows, inputFieldsOf, outputFieldsOf, flowFields } from '@/components/test/FieldsEditor';
 
 const ST: Record<string, [any, string]> = { PASS: ['green', 'Passed'], FAIL: ['red', 'Failed'], ERROR: ['red', 'Error'], PENDING: ['gray', 'Not run'] };
-const TT: Record<string, string> = { rule: 'Rule', decision_flow: 'Decision Flow', operation: 'API operation' };
+const TT: Record<string, string> = { rule: 'Rule', decision_flow: 'Decision flow', operation: 'API operation', topic: 'Product' };
+
+// how many checks pass, then the ones that fail (the full list on demand)
+function Checks({ list }: { list: any[] }) {
+  const [all, setAll] = useState(false);
+  if (!list.length) return <>—</>;
+  const bad = list.filter(x => !x.ok);
+  const shown = all ? list : bad.slice(0, 3);
+  return <div>
+    <div>{list.length - bad.length} of {list.length} checks pass</div>
+    {shown.map((x, i) => <div key={i} className={x.ok ? 'text-[#525252]' : 'text-[#a2191f]'}>{x.message}</div>)}
+    {list.length > shown.length || all ? <button type="button" className="text-[#0f62fe] hover:underline" onClick={() => setAll(!all)}>{all ? 'Show fewer' : 'Show all checks'}</button> : null}
+  </div>;
+}
 
 export default function TestsPage() {
   const perms = usePerms();
@@ -24,6 +37,7 @@ export default function TestsPage() {
   const { data: suites = [] } = useQuery({ queryKey: ['suites', projectId], queryFn: () => api.get<any[]>(`/platform/suites?project_id=${projectId}`) });
   const { data: flows = [] } = useQuery({ queryKey: ['flows-all', projectId], queryFn: () => api.get<any[]>(`/flows?project_id=${projectId}`) });
   const { data: specs = [] } = useQuery({ queryKey: ['specs', projectId], queryFn: () => api.get<any[]>(`/platform/specs?project_id=${projectId}`) });
+  const { data: topics = [] } = useQuery({ queryKey: ['topics-names', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
   const { data: rules = [] } = useQuery({ queryKey: ['rules', projectId], queryFn: () => api.get<any>(`/rules?project_id=${projectId}`) });
   const ruleList: any[] = Array.isArray(rules) ? rules : (rules?.data || rules?.items || []);
   const targetOpts = f.targetType === 'rule' ? ruleList.map(r => ({ value: r.id, label: r.name }))
@@ -31,7 +45,7 @@ export default function TestsPage() {
     : (flows as any[]).filter(x => x.kind === 'decision').map(x => ({ value: x.id, label: x.name }));
   const target = f.targetType === 'rule' ? ruleList.find(r => r.id === f.targetId) : (flows as any[]).find(x => x.id === f.targetId);
   const tf = f.targetType === 'rule' ? { inputs: inputFieldsOf(target), outputs: outputFieldsOf(target) } : f.targetType === 'decision_flow' ? flowFields(target, ruleList) : { inputs: [], outputs: [] };
-  const names: Record<string, string> = Object.fromEntries([...targetOpts, ...(flows as any[]).map(x => ({ value: x.id, label: x.name })), ...ruleList.map(r => ({ value: r.id, label: r.name }))].map(o => [o.value, o.label]));
+  const names: Record<string, string> = Object.fromEntries([...targetOpts, ...(flows as any[]).map(x => ({ value: x.id, label: x.name })), ...ruleList.map(r => ({ value: r.id, label: r.name })), ...(topics as any[]).map(t => ({ value: t.id, label: t.name }))].map(o => [o.value, o.label]));
   const inv = () => qc.invalidateQueries({ queryKey: ['tests', projectId] });
   const run = useMutation({ meta: { failLabel: "Couldn't run" }, mutationFn: (id: string) => api.post(`/platform/tests/${id}/run`), onSettled: inv });
   const [confirmRemove, setConfirmRemove] = useState(false);
@@ -45,7 +59,7 @@ export default function TestsPage() {
       <PageHead title="Case sets" sub={`${cases.length} case${cases.length === 1 ? "" : "s"} · ${passed} passed`} actions={<>
         {suite && perms.write && <Btn kind="ghost" onClick={() => setConfirmRemove(true)}>Remove suite</Btn>}
         {suite && <Btn kind="tertiary" onClick={() => runSuite.mutate()} disabled={runSuite.isPending}>Run suite</Btn>}
-        {perms.write && <Btn onClick={() => setOpen(true)}>New Test Case</Btn>}</>} />
+        {perms.write && <Btn onClick={() => setOpen(true)}>New test case</Btn>}</>} />
       <div className="flex gap-2 items-end mb-4">
         <div className="w-80"><div className="text-[12px] text-[#525252] mb-1.5">Test suite</div><Dropdown value={suite} onChange={setSuite} options={[{ value: '', label: 'All cases' }, ...(suites as any[]).map(s => ({ value: s.id, label: s.name }))]} /></div>
         {perms.write && <Btn kind="ghost" onClick={() => setSuiteOpen(true)}>New suite</Btn>}
@@ -67,13 +81,13 @@ export default function TestsPage() {
           <ExpectationRows key={`ex-${f.targetId}`} outputs={tf.outputs} value={f.expectations} onChange={v => setF({ ...f, expectations: v })} />
         </Modal>
       )}
-      <Table head={['Case', 'Target', 'Last result', 'Details', '']} empty={!cases.length ? <div className="px-4 py-6 text-[14px] text-[#525252]">No test cases yet</div> : null}>
+      <Table head={['Case', 'Target', 'Last result', 'Checks', 'Run']} empty={!cases.length ? <div className="px-4 py-6 text-[14px] text-[#525252]">No test cases yet</div> : null}>
         {(cases as any[]).map(c => (
           <tr key={c.id}>
             <Td><span className="font-semibold">{c.name}</span></Td>
-            <Td>{TT[c.targetType]}: {names[c.targetId] || c.targetId?.slice(0, 8)}</Td>
+            <Td>{TT[c.targetType] || (c.targetType === 'topic' ? 'Product' : c.targetType)}: {names[c.targetId] || '(removed)'}</Td>
             <Td><Tag tone={ST[c.lastStatus][0]}>{ST[c.lastStatus][1]}</Tag>{c.lastResult?.at && <span className="text-[12px] text-[#525252] ml-2">{fmtTime(c.lastResult.at)}</span>}</Td>
-            <Td className="!whitespace-normal text-[12px]">{(c.lastResult?.checks || []).map((x: any, i: number) => <div key={i} className={x.ok ? '' : 'text-[#a2191f]'}>{x.ok ? '✓' : '✗'} {x.message}</div>)}</Td>
+            <Td className="!whitespace-normal text-[13px]"><Checks list={c.lastResult?.checks || []} /></Td>
             <Td><button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => run.mutate(c.id)}>Run</button></Td>
           </tr>
         ))}

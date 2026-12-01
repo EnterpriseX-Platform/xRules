@@ -7,6 +7,7 @@ import { UserCheck } from 'lucide-react';
 import { api, tenantApi } from '@/lib/api';
 import { useAuth } from '@/lib/store';
 import { Select } from '@/components/ui/Select';
+import { Modal } from '@/components/pipeline/ui';
 
 function useSwitch() {
   const setAuth = useAuth(s => s.setAuth);
@@ -39,23 +40,15 @@ export function ActAsDialog({ onClose }: { onClose: () => void }) {
     try { done(await api.post<any>('/auth/act-as', { userId })); } catch (e: any) { setErr(e.message); setBusy(false); }
   };
   return (
-    <div className="fixed inset-0 z-[60] bg-black/40 flex items-start justify-center pt-24" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <div role="dialog" aria-label="Act as" className="w-[440px] max-w-[calc(100vw-32px)] bg-surface border border-border shadow-xl">
-        <div className="px-4 h-12 flex items-center border-b border-border text-[16px] font-semibold">Act as</div>
-        <div className="p-4 space-y-3">
-          <label className="block text-[12px] text-subtle" htmlFor="act-as-user">User</label>
-          <Select id="act-as-user" aria-label="User" value={userId} onChange={e => setUserId(e.target.value)} className="w-full">
-            <option value="">Choose a user</option>
-            {list.map(u => <option key={u.userId} value={u.userId}>{`${u.email} (${u.teams?.length ? u.teams.join(', ') : u.role[0] + u.role.slice(1).toLowerCase()})`}</option>)}
-          </Select>
-          {err && <div className="text-[13px] text-[#da1e28]">{err}</div>}
-        </div>
-        <div className="flex justify-end gap-2 px-4 pb-4">
-          <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
-          <button type="button" className="btn-primary" disabled={!userId || busy} onClick={go}>Act as</button>
-        </div>
+    <Modal title="Act as" onClose={onClose} onSubmit={go} submitLabel={busy ? 'Switching' : 'Act as'} submitDisabled={!userId || busy} error={err || null}>
+      <div>
+        <label className="block text-[12px] text-subtle mb-1.5" htmlFor="act-as-user">User</label>
+        <Select id="act-as-user" aria-label="User" value={userId} onChange={e => setUserId(e.target.value)} className="w-full">
+          <option value="">Choose a user</option>
+          {list.map(u => <option key={u.userId} value={u.userId}>{`${u.name && u.name !== u.email ? `${u.name} · ` : ''}${u.email} (${u.teams?.length ? u.teams.join(', ') : u.role[0] + u.role.slice(1).toLowerCase()})`}</option>)}
+        </Select>
       </div>
-    </div>
+    </Modal>
   );
 }
 

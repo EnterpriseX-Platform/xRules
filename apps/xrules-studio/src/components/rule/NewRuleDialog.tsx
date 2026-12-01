@@ -1,4 +1,5 @@
 'use client';
+import { Modal } from '@/components/pipeline/ui';
 // Card-based picker for creating a new rule. Replaces the dropdown-style modal.
 // 8 rule types, each with icon + tagline.
 import { useAiModel, NoAiModel } from '@/lib/ai';
@@ -23,12 +24,12 @@ interface RuleTypeCard {
 
 const TYPES: RuleTypeCard[] = [
   {
-    type: 'DECISION_TABLE', label: 'Decision Table', tagline: 'if-then grid',
+    type: 'DECISION_TABLE', label: 'Decision table', tagline: 'if-then grid',
     description: 'Map conditions to outputs in a tabular grid. Best for structured business rules.',
     icon: Table, tone: 'info', recommended: true,
   },
   {
-    type: 'DECISION_TREE', label: 'Decision Tree', tagline: 'branching logic',
+    type: 'DECISION_TREE', label: 'Decision tree', tagline: 'branching logic',
     description: 'Visual IF / THEN / ELSE branching. Good for step-by-step decisions.',
     icon: Network, tone: 'mint',
   },
@@ -43,27 +44,27 @@ const TYPES: RuleTypeCard[] = [
     icon: Sigma, tone: 'warn',
   },
   {
-    type: 'SCRIPT', label: 'Scripting Rule', tagline: 'JavaScript',
+    type: 'SCRIPT', label: 'Scripting rule', tagline: 'JavaScript',
     description: 'Sandboxed JS with full programmatic logic. For edge cases and custom flows.',
     icon: Code2, tone: 'subtle',
   },
   {
-    type: 'LOOKUP', label: 'Lookup Table', tagline: 'key → value',
+    type: 'LOOKUP', label: 'Lookup table', tagline: 'key → value',
     description: 'Primary-key based reference data. Currency rates, country mappings, etc.',
     icon: BookMarked, tone: 'subtle',
   },
   {
-    type: 'AI_AGENT', label: 'AI Agent', tagline: 'LLM-backed',
+    type: 'AI_AGENT', label: 'AI agent', tagline: 'LLM-backed',
     description: 'Use a language model with prompt + structured output schema for fuzzy decisions.',
     icon: Bot, tone: 'accent',
   },
   {
-    type: 'RULE_FLOW', label: 'Rule Flow', tagline: 'visual orchestration',
+    type: 'RULE_FLOW', label: 'Rule flow', tagline: 'visual orchestration',
     description: 'Chain rules together visually — input → call rules → branch / map → output. Sync, fast.',
     icon: Workflow, tone: 'mint',
   },
   {
-    type: 'MODEL_CALL', label: 'Model Call', tagline: 'ML / PMML',
+    type: 'MODEL_CALL', label: 'Model call', tagline: 'ML / PMML',
     description: 'Call an uploaded ML or PMML model artifact. Score with trained predictors.',
     icon: Brain, tone: 'danger',
   },
@@ -104,14 +105,7 @@ export function NewRuleDialog({
   });
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50" onClick={onClose}>
-      <form className="bg-white w-full max-w-[560px] max-h-[90vh] flex flex-col" onClick={(e) => e.stopPropagation()}
-        onSubmit={(e) => { e.preventDefault(); if (name.trim()) mut.mutate(); }}>
-        <div className="px-6 h-14 flex items-center border-b border-[#e0e0e0]">
-          <h2 className="text-[20px] text-[#161616]">New rule</h2>
-          <button type="button" className="ml-auto h-8 w-8 flex items-center justify-center hover:bg-[#e8e8e8]" onClick={onClose} aria-label="Close"><X className="h-4 w-4" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+    <Modal title="New rule" onClose={onClose} onSubmit={() => { if (name.trim()) mut.mutate(); }} submitLabel={mut.isPending ? 'Creating' : 'Create'} submitDisabled={mut.isPending || !name.trim()} error={error}>
           <div className="space-y-1.5">
             <label htmlFor="nr-name" className="block text-[12px] text-[#525252]">Name</label>
             <input id="nr-name" required className="input w-full" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
@@ -140,13 +134,6 @@ export function NewRuleDialog({
             <label htmlFor="nr-desc" className="block text-[12px] text-[#525252]">Description</label>
             <textarea id="nr-desc" rows={2} className="input w-full py-2" value={description} onChange={(e) => setDescription(e.target.value)} />
           </div>
-          {error && <div className="text-[13px] text-[#da1e28]">{error}</div>}
-        </div>
-        <div className="flex border-t border-[#e0e0e0]">
-          <button type="button" className="flex-1 h-14 text-left px-4 text-[14px] bg-[#393939] text-white hover:bg-[#4c4c4c]" onClick={onClose}>Cancel</button>
-          <button type="submit" className="flex-1 h-14 text-left px-4 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:bg-[#c6c6c6]" disabled={mut.isPending || !name.trim()}>{mut.isPending ? "Creating…" : "Create"}</button>
-        </div>
-      </form>
-    </div>
+    </Modal>
   );
 }

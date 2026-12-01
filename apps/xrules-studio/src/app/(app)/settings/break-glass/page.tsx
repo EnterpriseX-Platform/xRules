@@ -3,7 +3,7 @@
 import { Suspense, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { PageContent } from '@/components/layout/AppShell';
-import { Panel, Btn, Input, Notice } from '@/components/pipeline/ui';
+import { Panel, Btn, Input, Notice, fmtTime } from '@/components/pipeline/ui';
 import { OrgTabs } from '@/components/layout/OrgTabs';
 import { api, tenantApi } from '@/lib/api';
 
@@ -45,10 +45,10 @@ function BreakGlass({ owner, members }: { owner: boolean; members: any[] }) {
         </div>
       )}
       <table className="w-full text-[13px] mb-4">
-        <thead><tr className="h-9 border-b border-[#e0e0e0] text-left text-[12px] text-[#525252]"><th className="px-2 font-normal">Who</th><th className="px-2 font-normal">Reason</th><th className="px-2 font-normal">Status</th><th className="px-2 font-normal">Until</th><th /></tr></thead>
+        <thead><tr className="h-9 border-b border-[#e0e0e0] text-left text-[12px] text-[#525252]"><th className="px-2 font-normal">Who</th><th className="px-2 font-normal">Reason</th><th className="px-2 font-normal">Status</th><th className="px-2 font-normal">Until</th>{bg.me && <th className="px-2 font-normal text-right">Action</th>}</tr></thead>
         <tbody>{bg.sessions.slice(0, 8).map((x: any) => (
-          <tr key={x.id} className="h-9 border-b border-[#f4f4f4]"><td className="px-2">{x.email}</td><td className="px-2">{x.reason}{x.ticket ? ` · ${x.ticket}` : ''}</td><td className="px-2">{x.status.toLowerCase()}</td><td className="px-2">{x.expiresAt ? new Date(x.expiresAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '-'}</td>
-            <td className="px-2 text-right">{x.status === 'PENDING' && bg.me && <Btn kind="ghost" onClick={() => conf.mutate(x.id)}>Confirm</Btn>}</td></tr>
+          <tr key={x.id} className="h-9 border-b border-[#f4f4f4]"><td className="px-2">{x.email}</td><td className="px-2">{x.reason}{x.ticket ? ` · ${x.ticket}` : ''}</td><td className="px-2">{x.status[0] + x.status.slice(1).toLowerCase()}</td><td className="px-2 whitespace-nowrap">{x.expiresAt ? fmtTime(x.expiresAt) : '—'}</td>
+            {bg.me && <td className="px-2 text-right">{x.status === 'PENDING' && <Btn kind="ghost" onClick={() => conf.mutate(x.id)}>Confirm</Btn>}</td>}</tr>
         ))}{!bg.sessions.length && <tr><td colSpan={5} className="px-2 py-3 text-[#525252]">No fix sessions</td></tr>}</tbody>
       </table>
       {owner && (

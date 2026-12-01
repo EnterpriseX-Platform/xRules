@@ -143,7 +143,7 @@ function Terms({ projectId }: { projectId: string }) {
       </Modal>}
       <div className="flex items-center gap-3">
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="Find data" aria-label="Find data" className="h-10 w-[280px] px-4 bg-white border-b border-[#8d8d8d] text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" />
-        <span className="text-[13px] text-[#525252] tabular-nums">{shown.length.toLocaleString()} data</span>
+        <span className="text-[13px] text-[#525252] tabular-nums">{shown.length.toLocaleString()} {shown.length === 1 ? "field" : "fields"}</span>
       </div>
       <Table head={['Data', ...(dev ? ['Data path'] : []), 'Type', 'Comes from', 'Used by', '']}>
         {shown.map(t => {
@@ -154,7 +154,7 @@ function Terms({ projectId }: { projectId: string }) {
               <Td><div style={{ paddingLeft: depth(t.path) * 20 }} className={depth(t.path) ? 'border-l border-[#c6c6c6] ml-1' : ''}><span title={dev ? undefined : t.path} className={`text-[#161616] ${depth(t.path) ? 'pl-2' : ''}`}>{wordName(t.term)}</span>{t.valueSet ? <div className={`text-[12px] text-[#525252] whitespace-normal ${depth(t.path) ? 'pl-2' : ''}`}>Values from {t.valueSet.name}</div> : t.values?.length > 0 && <div className={`text-[12px] text-[#525252] whitespace-normal ${depth(t.path) ? 'pl-2' : ''}`}>{t.values.slice(0, 6).join(', ')}{t.values.length > 6 ? ` and ${t.values.length - 6} more` : ''}</div>}</div></Td>
               {dev && <Td mono>{t.path}</Td>}
               <Td>{t.aggregate ? 'Total over a list' : String(t.path).endsWith('[]') ? 'List' : TYPE_NAME[t.type] || t.type}{t.unit ? ` · ${t.unit}` : ''}</Td>
-              <Td className="!whitespace-normal">{requested ? <span className="text-[#8a3800]">Asked from IT</span> : <span className="text-[#525252]">{t.description || ''}</span>}</Td>
+              <Td className="!whitespace-normal">{requested ? <span className="text-[#8a3800]">Asked from IT</span> : <span title={t.description || undefined} className="text-[#525252] line-clamp-2">{t.description || '—'}</span>}</Td>
               <Td className="!whitespace-normal">{by.length ? <span className="flex flex-wrap gap-x-3 gap-y-1" onClick={e => e.stopPropagation()}>{by.slice(0, 4).map((u: any) => <Chip key={u.id} item={{ kind: u.kind, id: u.id, name: u.name, href: u.href }} />)}{by.length > 4 && <span className="text-[#525252]">and {by.length - 4} more</span>}</span> : <span className="text-[#6f6f6f]">Not used by any rule</span>}</Td>
               <Td className="whitespace-nowrap">{del.isRemoved(t) ? <RemovedCell onUndo={() => del.undo(t)} /> : <><button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" disabled={del.isBusy(t)} onClick={e => { e.stopPropagation(); edit(t); }}>Edit</button><button className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1] disabled:text-[#8d8d8d]" disabled={del.isBusy(t)} onClick={e => { e.stopPropagation(); del.request(t); }}>Remove</button></>}</Td>
             </tr>

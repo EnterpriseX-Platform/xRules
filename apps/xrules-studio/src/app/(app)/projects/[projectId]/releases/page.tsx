@@ -11,9 +11,13 @@ import { Dropdown } from '@/components/pipeline/Dropdown';
 import { usePerms, useEnvironment } from '@/lib/perms';
 
 const KIND_LABEL: Record<string, string> = { words: 'Words', valueSets: 'Value sets', reasonCodes: 'Reason codes', productSettings: 'Settings', topics: 'Topics', rules: 'Rules', flows: 'Flows', apis: 'APIs', testCases: 'Test cases', connections: 'Connections' };
+const ONE: Record<string, string> = { topics: 'topic', rules: 'rule', flows: 'flow', apis: 'API', testCases: 'test case' };
+const many = (n: number, k: string) => `${n} ${n === 1 ? ONE[k] : k === 'apis' ? 'APIs' : KIND_LABEL[k].toLowerCase()}`;
 const contents = (r: any) => r.manifest?.counts
-  ? ['topics', 'rules', 'flows', 'apis', 'testCases'].filter(k => r.manifest.counts[k]).map(k => `${r.manifest.counts[k]} ${KIND_LABEL[k].toLowerCase()}`).join(' · ')
-  : `${r.manifest?.rules?.length ?? 0} rules · ${r.manifest?.flows?.length ?? 0} flows · versions only`;
+  ? ['topics', 'rules', 'flows', 'apis', 'testCases'].filter(k => r.manifest.counts[k]).map(k => many(r.manifest.counts[k], k)).join(' · ')
+  : `${many(r.manifest?.rules?.length ?? 0, 'rules')} · ${many(r.manifest?.flows?.length ?? 0, 'flows')} · versions only`;
+// ids in a description mean nothing to a reader: drop them
+const readable = (t: string) => t.replace(/\s*\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '').replace(/\s*\bc[a-z0-9]{24}\b/g, '').trim();
 
 export default function ReleasesPage() {
   const { projectId } = useParams<{ projectId: string }>();
@@ -82,12 +86,13 @@ export default function ReleasesPage() {
           {perms.write && <button className={act} disabled={!sel?.manifest?.full} onClick={() => { setRollback(sel); askRollback.reset(); }}>Roll back to this</button>}
           {canRelease && <button className={act} disabled={!sel || sel.status === 'revoked' || !!liveIn(sel.id) || revoke.isPending} onClick={() => revoke.mutate(sel)}>Revoke</button>}
         </div>
-        <Table head={['Release', 'Made', 'Contents', 'Live in']} empty={!rows.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No releases yet</div> : null}>
+        <Table head={['', 'Release', 'Made', 'Contents', 'Live in']} empty={!rows.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No releases yet</div> : null}>
           {(rows as any[]).map(r => (
             <tr key={r.id} aria-selected={pick === r.id} className={`cursor-pointer ${pick === r.id ? 'bg-[#edf5ff]' : 'hover:bg-[#e8e8e8]'}`} onClick={() => setPick(p => (p === r.id ? null : r.id))}>
-              <Td><div className="font-semibold">{r.name}</div>{r.description && <div className="text-[12px] text-[#525252]">{r.description}</div>}{r.status === 'revoked' && <div className="text-[12px] text-[#da1e28]">Revoked</div>}</Td>
+              <Td className="w-10 !pr-0"><span role="radio" aria-checked={pick === r.id} aria-label={`Pick ${r.name}`} className={`block h-4 w-4 rounded-full border ${pick === r.id ? 'border-[5px] border-[#161616]' : 'border-[#161616]'}`} /></Td>
+              <Td className="!whitespace-normal"><div className="font-semibold">{r.name}</div>{r.description && readable(r.description) && <div className="text-[12px] text-[#525252]">{readable(r.description)}</div>}{r.status === 'revoked' && <div className="text-[12px] text-[#da1e28]">Revoked</div>}</Td>
               <Td>{fmtTime(r.createdAt)}</Td>
-              <Td>{contents(r)}</Td>
+              <Td className="!whitespace-normal">{contents(r)}</Td>
               <Td>{liveIn(r.id) || '—'}</Td>
             </tr>
           ))}

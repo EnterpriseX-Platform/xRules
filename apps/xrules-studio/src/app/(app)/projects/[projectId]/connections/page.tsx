@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useListRemove } from '@/lib/listRemove';
-import { PageHead, Table, Td, Tag, Btn, fmtTime } from '@/components/pipeline/ui';
+import { PageHead, Table, Td, Tag, Btn, fmtTime, Modal } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { usePerms } from '@/lib/perms';
 
@@ -30,7 +30,7 @@ export default function ConnectionsPage() {
 
   return (
     <div className="page-pad">
-      <PageHead title="Connections" actions={perms.integrate ? (<Btn onClick={() => setOpen(true)}>New Connection</Btn>) : undefined} />
+      <PageHead title="Connections" actions={perms.integrate ? (<Btn onClick={() => setOpen(true)}>New connection</Btn>) : undefined} />
       <Table head={['Connection', 'Type', 'Last test', 'Read-only', '']}
         empty={!rows.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No connections yet</div> : null}>
         {rows.map((c: any) => {
@@ -82,18 +82,12 @@ function NewConnection({ projectId, onClose }: { projectId: string; onClose: () 
     onError: (e: any) => setErr(e.message),
   });
   return (
-    <div className="fixed inset-0 bg-[rgba(22,22,22,.5)] flex items-center justify-center z-50" onClick={onClose}>
-      <div className="bg-white w-full max-w-[640px]" onClick={e => e.stopPropagation()}>
-        <div className="px-4 pt-4 pb-2 flex items-start justify-between">
-          <div><div className="text-[12px] text-[#525252]">Connections</div><div className="text-[20px]">New Connection</div></div>
-          <button className="h-10 w-10 flex items-center justify-center hover:bg-[#e8e8e8]" onClick={onClose} aria-label="Close"><X className="h-5 w-5" /></button>
-        </div>
-        <div className="px-4 py-3 space-y-4 max-h-[65vh] overflow-y-auto">
+    <Modal title="New connection" wide onClose={onClose} onSubmit={() => { setErr(null); save.mutate(); }} submitLabel={save.isPending ? 'Testing connection' : 'Test and save'} submitDisabled={!name || save.isPending} error={err}>
           <div className="grid grid-cols-2 gap-4">
             <div><label htmlFor="cn-name" className="block text-[12px] text-[#525252] mb-1.5">Name</label><input id="cn-name" className="input w-full" value={name} onChange={e => setName(e.target.value)} placeholder="oracle-neb-ro" /></div>
             <div><div className="text-[12px] text-[#525252] mb-1.5">Type</div><Dropdown value={type} onChange={setType} options={TYPES.map(x => ({ value: x.value, label: x.label }))} /></div>
           </div>
-          <div className="flex border-b border-[#e0e0e0]">{ENVS.map(e => <button key={e} onClick={() => setEnv(e)} className={`h-10 px-4 text-[14px] ${env === e ? 'border-b-2 border-[#0f62fe] font-semibold' : 'text-[#525252]'}`}>{e}</button>)}</div>
+          <div className="flex border-b border-[#e0e0e0]">{ENVS.map(e => <button type="button" key={e} onClick={() => setEnv(e)} className={`h-10 px-4 text-[14px] ${env === e ? 'border-b-2 border-[#0f62fe] font-semibold' : 'text-[#525252]'}`}>{e}</button>)}</div>
           <div className="grid grid-cols-2 gap-4">
             {t.fields.map(([k, label, secret]: any) => (
               <div key={`${env}-${k}`}><label htmlFor={`cn-${k}`} className="block text-[12px] text-[#525252] mb-1.5">{label}</label>
@@ -102,13 +96,6 @@ function NewConnection({ projectId, onClose }: { projectId: string; onClose: () 
           </div>
           {type !== 'http' && type !== 's3' && <div><label htmlFor="cn-allow" className="block text-[12px] text-[#525252] mb-1.5">Readable tables / views (comma separated)</label>
             <input id="cn-allow" className="input w-full font-mono" value={allowed} onChange={e => setAllowed(e.target.value)} placeholder="SCBDB.DAS_STANDARD_PRICE_V, APP.BUDGET_REQUEST_V" /></div>}
-          {err && <div className="bg-[#fff1f1] border-l-[3px] border-[#da1e28] px-4 py-3 text-[14px]">{err}</div>}
-        </div>
-        <div className="grid grid-cols-2 h-16 mt-2">
-          <button className="bg-[#393939] text-white text-[14px] text-left pl-4 hover:bg-[#474747]" onClick={onClose}>Cancel</button>
-          <button className="bg-[#0f62fe] text-white text-[14px] text-left pl-4 hover:bg-[#0353e9] disabled:bg-[#c6c6c6]" disabled={!name || save.isPending} onClick={() => { setErr(null); save.mutate(); }}>{save.isPending ? 'Testing connection' : 'Test and save'}</button>
-        </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

@@ -36,7 +36,7 @@ export default function EnvironmentsPage() {
         actions={
           <button className="btn-primary" onClick={() => { setAdding(true); add.reset(); }}>
             <Plus className="h-3.5 w-3.5" />
-            New Environment
+            New environment
           </button>
         }
       />

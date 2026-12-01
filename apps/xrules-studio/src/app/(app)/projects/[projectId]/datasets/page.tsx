@@ -1,4 +1,5 @@
 'use client';
+import { Modal } from '@/components/pipeline/ui';
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -29,7 +30,7 @@ export default function DatasetsPage() {
         title="Test"
         description="Validate rules before they ship — assertion suites, sample data, version diff and replay, and latency benchmarks"
         stats={[{ label: 'Datasets', value: rows.length }]}
-        actions={<button className="btn-primary" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />Upload Dataset</button>}
+        actions={<button className="btn-primary" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />Upload data set</button>}
       />
       <TestNav />
       <EntityTable
@@ -107,10 +108,7 @@ function UploadDialog({ projectId, onClose, onCreated }: { projectId: string; on
   })();
 
   return (
-    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center p-6 z-50" onClick={onClose}>
-      <div className="card w-full max-w-2xl p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
-        <h2 className="text-xl font-bold">Upload Dataset</h2>
-        <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); mut.mutate(); }}>
+    <Modal title="Upload data set" wide onClose={onClose} onSubmit={() => { mut.mutate(); }} submitLabel={mut.isPending ? 'Uploading' : `Upload (${previewRows} rows)`} submitDisabled={mut.isPending || !previewRows} error={error}>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="label-section block mb-1.5">Name</label>
@@ -146,16 +144,7 @@ function UploadDialog({ projectId, onClose, onCreated }: { projectId: string; on
               onChange={(e) => setText(e.target.value)}
             />
           </div>
-          {error && <div className="pill pill-danger">{error}</div>}
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
-            <button type="submit" disabled={mut.isPending || !previewRows} className="btn-primary disabled:opacity-50">
-              {mut.isPending ? 'Uploading…' : `Upload (${previewRows} rows)`}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+    </Modal>
   );
 }
 

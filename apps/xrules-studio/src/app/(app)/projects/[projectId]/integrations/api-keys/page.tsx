@@ -26,7 +26,9 @@ export default function ApiKeysPage() {
   const [created, setCreated] = useState<any>(null);
   const { data: keys = [] } = useQuery({ queryKey: ['keys', wsSlug], queryFn: () => apiKeysApi.list(wsSlug) });
   const { data: specs = [] } = useQuery({ queryKey: ['specs', projectId], queryFn: () => api.get<any[]>(`/platform/specs?project_id=${projectId}`) });
-  const specName: Record<string, string> = Object.fromEntries((specs as any[]).map(s => [s.id, `${s.name} (${s.url})`]));
+  // a key may call APIs of any project: name them from every project of the organization
+  const { data: allSpecs = [] } = useQuery({ queryKey: ['specs', '_all'], queryFn: () => api.get<any[]>('/platform/specs?project_id=_all') });
+  const specName: Record<string, string> = Object.fromEntries([...(allSpecs as any[]), ...(specs as any[])].map(s => [s.id, s.name]));
   const inv = () => qc.invalidateQueries({ queryKey: ['keys', wsSlug] });
   const create = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/api-keys', { name: f.name, systemName: f.systemName, specIds: f.specIds, scopes: f.scopes, rateLimitPerMin: Number(f.rate) || 600, expiresInDays: f.days ? Number(f.days) : undefined, workspaceSlug: wsSlug }), onSuccess: k => { setCreated(k); setOpen(false); inv(); } });
   const upd = useMutation({ mutationFn: ({ id, body }: any) => api.put(`/api-keys/${id}`, body), onSuccess: inv });
@@ -36,7 +38,7 @@ export default function ApiKeysPage() {
   return (
     <div className="page-pad">
       <OrgTabs off={!orgLevel}>
-      <PageHead title={orgLevel ? '' : 'API Keys'} actions={perms.admin ? (tab === 'Keys' ? <Btn onClick={() => setOpen(true)}>New Key</Btn> : undefined) : undefined} />
+      <PageHead title={orgLevel ? '' : 'API keys'} actions={perms.admin ? (tab === 'Keys' ? <Btn onClick={() => setOpen(true)}>New key</Btn> : undefined) : undefined} />
       <Tabs tabs={['Keys', 'Webhooks']} value={tab} onChange={setTab} />
       {tab === 'Keys' && <>
         {created && <div className="mb-4"><Notice kind="success">Key created. Copy it now; it will not be shown again<div className="font-mono text-[13px] mt-2 bg-white px-2 py-1 select-all">{created.key}</div></Notice></div>}
@@ -62,10 +64,10 @@ export default function ApiKeysPage() {
                 <Td><div className="font-semibold">{k.name}</div><div className="font-mono text-[12px] text-[#525252]">{k.prefix}</div></Td>
                 <Td>{k.systemName || '—'}</Td>
                 <Td mono className="text-[12px]">{(k.scopes || []).join(', ')}</Td>
-                <Td className="!whitespace-normal text-[13px]">{(k.specIds || []).map((id: string) => specName[id] || id.slice(0, 8)).join(', ') || <span className="text-[#a2191f]">No APIs allowed yet</span>}</Td>
+                <Td className="!whitespace-normal text-[13px]">{(k.specIds || []).map((id: string) => specName[id] || 'Removed API').join(', ') || <span className="whitespace-nowrap text-[#525252]">None yet</span>}</Td>
                 <Td mono>{k.rateLimitPerMin}</Td>
                 <Td>{k.expiresAt ? (expiring ? <Tag tone="orange">{fmtTime(k.expiresAt)}</Tag> : fmtTime(k.expiresAt)) : 'Never'}</Td>
-                <Td>{fmtTime(k.lastUsedAt)}</Td>
+                <Td className="whitespace-nowrap">{k.lastUsedAt ? fmtTime(k.lastUsedAt) : '—'}</Td>
                 <Td><input type="checkbox" checked={k.active !== false} onChange={e => upd.mutate({ id: k.id, body: { active: e.target.checked } })} /></Td>
               </tr>
             );
