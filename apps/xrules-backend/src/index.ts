@@ -42,6 +42,7 @@ app.use(async (req, _res, next) => {
 
 // Health check
 app.get('/health', (_req, res) => {
+  if ((app.get('draining') as (() => boolean) | undefined)?.()) { res.status(503).json({ status: 'draining', service: 'xrules-backend' }); return; }
   res.json({ status: 'ok', service: 'xrules-backend', timestamp: new Date().toISOString() });
 });
 
@@ -89,7 +90,7 @@ async function holdLease() {
   if (rows.length) startBackground();
 }
 
-app.listen(env.port, () => {
+const server = app.listen(env.port, () => {
   if (process.env.XRULES_BACKGROUND !== 'off') {
     holdLease().catch(e => { console.error('[xrules-backend] background lease', e?.message || e); startBackground(); });
     setInterval(() => holdLease().catch(() => {}), 30_000).unref();
@@ -97,6 +98,16 @@ app.listen(env.port, () => {
   console.log(`[xrules-backend] Running on http://localhost:${env.port}`);
   console.log(`[xrules-backend] Engine Hub: ${env.engineHubUrl}`);
   console.log(`[xrules-backend] Environment: ${env.nodeEnv}`);
+});
+
+// Rollouts: on SIGTERM keep answering while the pod is taken out of the Service (health says 503), then let
+// in-flight requests finish before exiting. Without this a rollout cut requests off and the ingress answered 502.
+let draining = false;
+app.set('draining', () => draining);
+process.once('SIGTERM', () => {
+  draining = true;
+  console.log('[xrules-backend] SIGTERM: draining');
+  setTimeout(() => { server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 20_000).unref(); }, Number(process.env.DRAIN_MS || 12_000)).unref();
 });
 
 export default app;
