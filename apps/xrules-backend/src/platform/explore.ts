@@ -4,7 +4,7 @@
 // shipper below fills (only when XRULES_LOKI_URL is set). The browser never talks to Loki.
 import { prisma } from '../config/database.js';
 import { projectScope } from './scope.js';
-import { NotFoundError, ValidationError } from '../utils/errors.js';
+import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 export const LABELS = ['kind', 'product', 'topic', 'rule', 'outcome', 'reason', 'arm', 'environment', 'run', 'status'] as const;
@@ -132,9 +132,11 @@ const store: Source = {
   async labels(ids, q) {
     const { from, to } = range(q);
     const out: Record<string, Record<string, number>> = {};
+    // only the product scope narrows the label browser
+    const params: any[] = [ids, from, to]; const w = where({ projectId: q.projectId, include: q.include?.product ? { product: q.include.product } : undefined }, params);
     const rows = await prisma.$queryRawUnsafe<any[]>(`WITH x AS (${eventsSql()})
       SELECT k, v, n FROM (SELECT k, v, count(*)::int AS n, row_number() OVER (PARTITION BY k ORDER BY count(*) DESC) AS rk
-        FROM x CROSS JOIN LATERAL (VALUES ${LABELS.map(l => `('${l}', x.${l})`).join(', ')}) kv(k, v) GROUP BY k, v) y WHERE rk <= 60`, ids, from, to);
+        FROM x CROSS JOIN LATERAL (VALUES ${LABELS.map(l => `('${l}', x.${l})`).join(', ')}) kv(k, v) ${w} GROUP BY k, v) y WHERE rk <= 60`, ...params);
     for (const r of rows) (out[r.k] ||= {})[r.v ?? NONE] = r.n;
     const names = await prisma.bulkRun.findMany({ where: { id: { in: Object.keys(out.run || {}) } }, select: { id: true, name: true } });
     (out as any).__runNames = Object.fromEntries(names.map(n => [n.id, n.name || n.id]));
@@ -212,8 +214,29 @@ export const sources = () => [store, ...(lokiUrl() ? [loki] : [])];
 const pick = (name?: string) => sources().find(s => s.name === (name || process.env.XRULES_EXPLORE_SOURCE || 'store')) || store;
 
 // ---------------------------------------------------------------- API
-export async function query(q: ExploreQuery, user: AuthUser) { return pick(q.source).query(await projectScope(q.projectId, user), q); }
-export async function labels(q: ExploreQuery, user: AuthUser) { return pick(q.source).labels(await projectScope(q.projectId, user), q); }
+/** Projects and products the user may view in the products area; a team limited to some products sees only those. */
+async function scoped(q: ExploreQuery, user: AuthUser): Promise<{ ids: string[]; q: ExploreQuery; scope?: string[] }> {
+  const { can } = await import('../services/access.service.js');
+  const ids: string[] = []; const products = new Set<string>(); let limited = false;
+  for (const projectId of await projectScope(q.projectId, user)) {
+    if (!(await can(user, 'products', 'view', { projectId })).allowed) continue;
+    ids.push(projectId);
+    const names = (await prisma.topic.findMany({ where: { projectId, deletedAt: null, product: { not: null } }, select: { product: true }, distinct: ['product'] })).map(t => t.product!) ;
+    for (const product of names) { if ((await can(user, 'products', 'view', { projectId, product })).allowed) products.add(product); else limited = true; }
+  }
+  if (!ids.length) throw new ForbiddenError('You cannot view decisions of this project');
+  if (!limited) return { ids, q };
+  // only the products the user's teams cover (decisions without a product are left out too)
+  const want = q.include?.product?.length ? q.include.product.filter(p => products.has(p)) : [...products];
+  const scope = products.size ? [...products] : ['\u0000none'];
+  return { ids, scope, q: { ...q, include: { ...(q.include || {}), product: want.length ? want : ['\u0000none'] } } };
+}
+export async function query(q: ExploreQuery, user: AuthUser) { const s = await scoped(q, user); return pick(q.source).query(s.ids, s.q); }
+export async function labels(q: ExploreQuery, user: AuthUser) {
+  const s = await scoped(q, user);
+  // the label browser lists every value in the user's product scope, whatever is filtered now
+  return pick(q.source).labels(s.ids, { ...q, include: s.scope ? { product: s.scope } : undefined });
+}
 export const listSources = () => sources().map(s => ({ name: s.name, label: s.name === 'store' ? 'xRules decisions' : 'Loki' }));
 
 /** One event in full: input, output and the steps that led to it. */
@@ -244,7 +267,7 @@ export async function event(kind: string, id: string, user: AuthUser) {
 
 /** Two simulation runs side by side: totals, outcome and reason counts, latency, and rows whose answer changed. */
 export async function compare(projectId: string, a: string, b: string, user: AuthUser) {
-  const ids = await projectScope(projectId, user);
+  const { ids } = await scoped({ projectId }, user);
   const side = async (runId: string) => {
     const run = await prisma.bulkRun.findFirst({ where: { id: runId, projectId: { in: ids } } });
     if (!run) throw new NotFoundError('Simulation run');

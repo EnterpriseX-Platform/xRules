@@ -174,7 +174,9 @@ export async function tenantGuard(req: Request, res: Response, next: NextFunctio
     const need: ProjectRole = /^\/projects\/[^/]+(\/members|\/?$)/.test(path) && !['GET', 'HEAD'].includes(req.method) ? 'ADMIN'
       : ['GET', 'HEAD'].includes(req.method) || /^\/platform\/reviews\/[^/]+\/(approve|reject)$/.test(path)
         // teams are checked in the gate and scorecard services (Policy Approver signs off, Model Validation approves, any team runs checks)
-        || /^\/platform\/(gate\/(run|record)|scorecards\/[^/]+\/(versions\/\d+\/decide|impact|score))$/.test(path) ? 'VIEWER'   // approvers are checked in the review service
+        || /^\/platform\/(gate\/(run|record)|scorecards\/[^/]+\/(versions\/\d+\/decide|impact|score))$/.test(path)
+        // Explore reads by POST (filters in the body); products-area rights are checked in the explore service
+        || /^\/platform\/explore\/(query|labels)$/.test(path) ? 'VIEWER'   // approvers are checked in the review service
       : 'EDITOR';
     let role: ProjectRole | null = null;
     for (const id of ids) {
