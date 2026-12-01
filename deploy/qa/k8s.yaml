@@ -48,13 +48,16 @@ kind: Deployment
 metadata: { name: xrules-api, namespace: xrules, labels: { app: xrules-api } }
 spec:
   replicas: 1
+  strategy: { type: RollingUpdate, rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
   selector: { matchLabels: { app: xrules-api } }
   template:
     metadata: { labels: { app: xrules-api } }
     spec:
+      terminationGracePeriodSeconds: 45
       containers:
         - name: xrules-api
           image: docker.io/avalantoneweb/xrules-api:placeholder
+          lifecycle: { preStop: { exec: { command: [sleep, "10"] } } }
           ports: [{ containerPort: 4000 }]
           envFrom: [{ secretRef: { name: xrules-secret } }]
           env:
@@ -77,13 +80,16 @@ kind: Deployment
 metadata: { name: xrules-web, namespace: xrules, labels: { app: xrules-web } }
 spec:
   replicas: 1
+  strategy: { type: RollingUpdate, rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
   selector: { matchLabels: { app: xrules-web } }
   template:
     metadata: { labels: { app: xrules-web } }
     spec:
+      terminationGracePeriodSeconds: 30
       containers:
         - name: xrules-web
           image: docker.io/avalantoneweb/xrules-web:placeholder
+          lifecycle: { preStop: { exec: { command: [sleep, "10"] } } }
           ports: [{ containerPort: 3000 }]
           readinessProbe: { httpGet: { path: /login, port: 3000 }, initialDelaySeconds: 5, periodSeconds: 10 }
           resources: { requests: { cpu: 100m, memory: 192Mi }, limits: { cpu: 500m, memory: 768Mi } }

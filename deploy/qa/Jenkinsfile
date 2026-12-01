@@ -134,6 +134,11 @@ pipeline {
                     kubectl -n "$NS" get deployment xrules-identity >/dev/null 2>&1 || kubectl apply -f deploy/qa/identity.yaml
                     kubectl apply -f deploy/qa/identity-ingress.yaml >/dev/null
                     kubectl apply -f deploy/qa/api-ingress.yaml >/dev/null
+                    # rollouts without 502s: a new pod is ready before the old one goes, the old one leaves the Service (preStop) before it stops
+                    for d in api:45 web:30; do
+                      n=xrules-${d%%:*}; g=${d##*:}
+                      kubectl -n "$NS" patch deployment/$n --type=strategic -p '{"spec":{"strategy":{"type":"RollingUpdate","rollingUpdate":{"maxUnavailable":0,"maxSurge":1}},"template":{"spec":{"terminationGracePeriodSeconds":'$g',"containers":[{"name":"'$n'","lifecycle":{"preStop":{"exec":{"command":["sleep","10"]}}}}]}}}}' >/dev/null
+                    done
                     kubectl -n "$NS" set env deployment/xrules-identity IDP_ISSUER="${PUBLIC_URL%/}/idp" >/dev/null
                     # the Studio signs in through it by default (Settings › Identity provider can point elsewhere)
                     kubectl -n "$NS" set env deployment/xrules-api SSO_ISSUER="${PUBLIC_URL%/}/idp" SSO_CLIENT_ID=xrules-studio SSO_LABEL="Sign in with SSO" >/dev/null
