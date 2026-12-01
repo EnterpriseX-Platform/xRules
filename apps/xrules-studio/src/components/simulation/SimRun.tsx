@@ -47,7 +47,7 @@ export function SimRun({ id, projectId }: { id: string; projectId: string }) {
         {['PAUSED', 'CANCELLED', 'FAILED'].includes(r.status) && <Btn kind="tertiary" onClick={() => act.mutate('resume')} disabled={act.isPending}>Resume</Btn>}
       </div>}>
         <div className="text-[14px] text-[#161616]">{STATUS[r.status] || r.status} · {progressText(r)}</div>
-        <div className="text-[13px] text-[#525252] mt-1">A: {r.a?.label} · B: {r.b?.label} · Dataset {r.dataset?.name || r.dataset?.slug} · {r.chunks} chunks of {n0(r.chunkSize)} rows · started {fmtTime(r.startedAt || r.createdAt)} by {r.createdBy}</div>
+        <div className="text-[13px] text-[#525252] mt-1">{r.path === 'engine' ? 'Decided by the engine' : `Decided by the API${r.pathWhy ? ` (${r.pathWhy})` : ''}`} · A: {r.a?.label} · B: {r.b?.label} · {r.source?.kind === 'file' ? 'File' : r.source?.kind === 'sql' ? 'Query' : 'Dataset'} {r.source?.name || r.dataset?.name || r.dataset?.slug} · {r.chunks} chunks of {n0(r.chunkSize)} rows · started {fmtTime(r.startedAt || r.createdAt)} by {r.createdBy}</div>
         {act.error && <div className="mt-2"><Notice kind="error">{String((act.error as any).message)}</Notice></div>}
       </Panel>
 
@@ -84,6 +84,8 @@ export function SimRun({ id, projectId }: { id: string; projectId: string }) {
             {s.reasons.slice(0, 50).map((x: any) => <tr key={x.code}><Td mono>{x.code}</Td><Td mono>{n0(x.a)}</Td><Td mono>{n0(x.b)}</Td><Td mono>{diff(x.a, x.b)}</Td><Td mono>{n0(x.aTop)}</Td><Td mono>{n0(x.bTop)}</Td></tr>)}
           </Table>
         </Panel>
+
+        {r.path === 'engine' && <RowCheck r={r} />}
 
         <Panel title="Speed">
           <div className="text-[14px]">{n0(s.rows)} rows · {n0(s.speed.decisionsPerSecond)} decisions/s ({n0(s.speed.rowsPerSecond)} rows/s, each row decided twice) · wall time {dur(s.speed.seconds)} · {s.speed.cpuMsPerRow} ms of thread time per row</div>
@@ -131,3 +133,19 @@ export function RunsTable({ runs, projectId, href, showTopic }: { runs: any[]; p
   );
 }
 
+
+/** the first rows of the run decided again by the API's own evaluator, compared word by word with the engine */
+function RowCheck({ r }: { r: any }) {
+  const src = r.source?.kind === 'file' ? { kind: 'file', fileId: r.source.fileId } : r.source?.kind === 'sql' ? { kind: 'sql', connection: r.source.connection, sql: r.source.sql } : { kind: 'dataset', dataset: r.source?.dataset || r.dataset?.slug };
+  const run = useMutation({ mutationFn: async () => Promise.all([r.a, r.b].map(v => api.post<any>('/platform/sim-runs/check', { topicId: r.topicId, ref: v.ref, source: src, rows: 200 }))) });
+  return (
+    <Panel title="Row by row check" actions={<Btn kind="ghost" onClick={() => run.mutate()} disabled={run.isPending}>{run.data ? 'Check again' : 'Check 200 rows'}</Btn>}>
+      {run.isPending && <div className="text-[14px] text-[#525252]">Deciding 200 rows with the API and with the engine</div>}
+      {run.error && <Notice kind="error">{String((run.error as any).message)}</Notice>}
+      {run.data && run.data.map((x: any, i: number) => <div key={i} className="text-[14px] py-1">
+        {x.version}: {x.path === 'api' ? `not on the engine (${x.why})` : `${x.sameAnswer} of ${x.rows} rows give the same answer in every word · ${x.sameOutcomeAndReasons} the same outcome and reasons${x.inputsSame != null ? ` · ${x.inputsSame} of ${x.rows} made-up rows identical` : ''}`}
+        {x.diffs?.length > 0 && <div className="text-[13px] text-[#525252]">{x.diffs.slice(0, 3).map((d: any) => `row ${d.row}: ${d.words.map((w: any) => w.word).join(', ')}`).join(' · ')}</div>}
+      </div>)}
+    </Panel>
+  );
+}

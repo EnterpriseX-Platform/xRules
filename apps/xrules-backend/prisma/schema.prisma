@@ -1494,3 +1494,20 @@ model MonitorNotification {
   @@index([workspaceId, createdAt])
   @@map("monitor_notifications")
 }
+
+// A CSV or Parquet file uploaded as a simulation source (platform/simulation.ts); read in pages while a run streams it.
+model SimFile {
+  id        String   @id @default(cuid())
+  projectId String
+  name      String
+  format    String
+  bytes     Bytes    @default("")
+  rows      Int      @default(0)
+  columns   Json?
+  status    String   @default("UPLOADING")
+  createdBy String?
+  createdAt DateTime @default(now())
+
+  @@index([projectId, createdAt])
+  @@map("sim_files")
+}

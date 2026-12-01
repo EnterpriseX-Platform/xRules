@@ -4,6 +4,7 @@ pub mod engines;
 pub mod grpc;
 pub mod hub;
 pub mod protocol;
+pub mod sim;
 pub mod standards;
 
 use auth::middleware::AuthConfig;

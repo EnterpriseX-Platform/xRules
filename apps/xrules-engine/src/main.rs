@@ -17,6 +17,7 @@ mod engines;
 mod grpc;
 mod hub;
 mod protocol;
+mod sim;
 mod standards;
 
 use api::docs::swagger_ui;
@@ -67,6 +68,11 @@ async fn main() {
         .route("/validate", post(validate_rule))
         .route("/engines", get(list_engines))
         .route("/engines/:engine_type/standards", get(get_engine_standards))
+        // large-scale simulation (src/sim): plans, chunks of rows, full answers for the API's check
+        .route("/sim/plans", post(sim::post_plan))
+        .route("/sim/run", post(sim::post_run))
+        .route("/sim/decide", post(sim::post_decide))
+        .layer(axum::extract::DefaultBodyLimit::max(512 * 1024 * 1024))
         .with_state(state.clone());
 
     // Main app with Swagger UI

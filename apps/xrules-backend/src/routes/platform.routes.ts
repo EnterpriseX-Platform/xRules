@@ -151,6 +151,11 @@ r.get('/sim-runs', authMiddleware, h(async req => (await SIM()).list(String(req.
 r.get('/sim-runs/options', authMiddleware, h(async req => (await SIM()).options(String(req.query.topic_id), req.user)));
 r.get('/sim-runs/fields', authMiddleware, h(async req => (await SIM()).fields(String(req.query.project_id), String(req.query.dataset), req.user)));
 r.post('/sim-runs', authMiddleware, h(async req => (await SIM()).create(req.body, req.user), 201));
+r.post('/sim-runs/check', authMiddleware, h(async req => (await SIM()).check(req.body, req.user)));
+r.post('/sim-runs/files', authMiddleware, h(async req => (await SIM()).fileStart(req.body, req.user), 201));
+r.post('/sim-runs/files/:id/part', authMiddleware, h(async req => (await SIM()).filePart(req.params.id, req.body, req.user)));
+r.post('/sim-runs/files/:id/done', authMiddleware, h(async req => (await SIM()).fileDone(req.params.id, req.user)));
+r.post('/sim-runs/fields', authMiddleware, h(async req => (await SIM()).fields(String(req.body?.projectId), String(req.body?.source?.dataset || ''), req.user, req.body?.source)));
 r.post('/sim-runs/datasets/scale', authMiddleware, h(async req => (await SIM()).scaleDataset(req.body, req.user), 201));
 r.get('/sim-runs/:id', authMiddleware, h(async req => (await SIM()).get(req.params.id, req.user)));
 r.get('/sim-runs/:id/swaps', authMiddleware, h(async req => (await SIM()).swaps(req.params.id, req.user, req.query.dir === 'da' ? 'da' : 'ad')));

@@ -1,0 +1,379 @@
+//! A topic's steps run on one applicant, as the API's `execSteps` (apps/xrules-backend/src/platform/topic-run.ts)
+//! runs them: calculations and tables in order, reasons collected across steps (later steps can clear them and read
+//! "reasons so far"), the top reason by priority, then the decision and the code sent out.
+
+use super::expr::{self, Flavor, Scope, E};
+use super::js::{self, Obj, V};
+use super::table::{self, Table};
+use regex::Regex;
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::OnceLock;
+
+#[derive(Debug, Clone)]
+pub struct Reason {
+    pub code: String,
+    pub text: Option<String>,
+    pub outcome: String,
+    pub result: Option<String>,
+    pub priority: f64,
+}
+#[derive(Debug, Clone, Default)]
+pub struct NoReason {
+    pub outcome: Option<String>,
+    pub result: Option<String>,
+}
+pub struct Catalogue {
+    pub list: Vec<Reason>,
+    pub by_code: HashMap<String, usize>,
+    pub no_reason: NoReason,
+}
+impl Catalogue {
+    pub fn info(&self, c: &str) -> Reason {
+        match self.by_code.get(c) {
+            Some(i) => self.list[*i].clone(),
+            None => Reason { code: c.into(), text: Some(c.into()), outcome: "Decline".into(), result: None, priority: 9007199254740991.0 },
+        }
+    }
+}
+
+pub struct CalcLine {
+    pub name: String,
+    pub code: Option<E>,
+    pub uses: Vec<String>,
+}
+pub enum Step {
+    Calc { lines: Vec<CalcLine> },
+    Table(Box<Table>),
+    /// a step that fails every time (a setting it needs is missing): it adds nothing
+    Fails,
+}
+pub struct Plan {
+    pub steps: Vec<Step>,
+    pub cat: Catalogue,
+    pub types: HashMap<String, String>,
+    pub decision_date: Option<Value>,
+    pub today: f64,
+    pub outcomes: Option<Vec<(String, Option<String>)>>,
+    pub nr_outcome: String,
+    pub nr_result: Value,
+    pub outputs: [Option<String>; 3],
+    pub product: Option<String>,
+}
+
+fn s_of(v: Option<&Value>) -> Option<String> {
+    match v {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(x) => Some(js::to_string(&js::from_json(x))),
+    }
+}
+fn gets(e: &E, out: &mut Vec<String>) {
+    match e {
+        E::Get(p) => out.push(p.clone()),
+        E::Call(_, a) | E::Arr(a) => a.iter().for_each(|x| gets(x, out)),
+        E::Not(x) | E::Neg(x) | E::Pos(x) | E::Member(x, _) => gets(x, out),
+        E::Bin(_, a, b) | E::And(a, b) | E::Or(a, b) | E::Index(a, b) => {
+            gets(a, out);
+            gets(b, out)
+        }
+        E::Cond(a, b, c) => {
+            gets(a, out);
+            gets(b, out);
+            gets(c, out)
+        }
+        E::Lit(_) => {}
+    }
+}
+
+impl Plan {
+    pub fn load(p: &Value) -> Result<Plan, String> {
+        let arr = |v: Option<&Value>| v.and_then(|x| x.as_array()).cloned().unwrap_or_default();
+        let mut steps = vec![];
+        for st in arr(p.get("steps")) {
+            let kind = st.get("kind").and_then(|k| k.as_str()).unwrap_or("");
+            let name = st.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
+            match kind {
+                "calc" => {
+                    let mut lines = vec![];
+                    for l in arr(st.get("lines")) {
+                        let ln = l.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
+                        let code = match l.get("code").and_then(|c| c.as_str()) {
+                            Some(c) => Some(expr::parse(c, Flavor::Calc).map_err(|e| format!("{} · {}: {}", name, ln, e))?),
+                            None => None,
+                        };
+                        let mut uses = vec![];
+                        if let Some(c) = &code {
+                            gets(c, &mut uses);
+                        }
+                        lines.push(CalcLine { name: ln, code, uses });
+                    }
+                    steps.push(Step::Calc { lines });
+                }
+                "table" => {
+                    let mut fx = HashMap::new();
+                    if let Some(m) = st.get("formulas").and_then(|f| f.as_object()) {
+                        for (k, c) in m {
+                            fx.insert(k.clone(), expr::parse(c.as_str().unwrap_or(""), Flavor::Cell).map_err(|e| format!("{} · {}: {}", name, k, e))?);
+                        }
+                    }
+                    let mut res = HashMap::new();
+                    if let Some(m) = st.get("results").and_then(|f| f.as_object()) {
+                        for (k, r) in m {
+                            let code = r.get("code").and_then(|c| c.as_str()).unwrap_or("");
+                            res.insert(k.clone(), (expr::parse(code, Flavor::Cell).map_err(|e| format!("{} · {}: {}", name, k, e))?, r.get("namesWord").and_then(|b| b.as_bool()).unwrap_or(false)));
+                        }
+                    }
+                    let def = st.get("def").cloned().unwrap_or(Value::Null);
+                    steps.push(Step::Table(Box::new(Table::load(&def, &fx, res).map_err(|e| format!("{}: {}", name, e))?)));
+                }
+                "fails" => steps.push(Step::Fails),
+                other => return Err(format!("{}: a {} step is not in the batch path", name, other)),
+            }
+        }
+        let mut list = vec![];
+        let mut by_code = HashMap::new();
+        for r in arr(p.get("catalogue")) {
+            let code = s_of(r.get("code")).unwrap_or_default();
+            by_code.entry(code.clone()).or_insert(list.len());
+            list.push(Reason {
+                code,
+                text: s_of(r.get("text")),
+                outcome: s_of(r.get("outcome")).unwrap_or_else(|| "undefined".into()),
+                result: s_of(r.get("result")),
+                priority: r.get("priority").and_then(|x| x.as_f64()).unwrap_or(f64::NAN),
+            });
+        }
+        let t = p.get("topic").cloned().unwrap_or(Value::Null);
+        let nr = t.get("noReason").cloned().unwrap_or(Value::Null);
+        let outcomes = t.get("outcomes").and_then(|o| o.as_array()).filter(|a| !a.is_empty()).map(|a| a.iter().map(|o| (s_of(o.get("name")).unwrap_or_default(), s_of(o.get("sentAs")).filter(|x| !x.is_empty()))).collect());
+        let outs = t.get("outputs").cloned().unwrap_or(Value::Null);
+        let types = p.get("types").and_then(|x| x.as_object()).map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string())).collect()).unwrap_or_default();
+        Ok(Plan {
+            steps,
+            cat: Catalogue { list, by_code, no_reason: NoReason { outcome: s_of(nr.get("outcome")), result: s_of(nr.get("result")) } },
+            types,
+            decision_date: t.get("decisionDate").cloned().filter(|d| !d.is_null()),
+            today: p.get("today").and_then(|x| x.as_f64()).unwrap_or(0.0),
+            outcomes,
+            nr_outcome: s_of(nr.get("outcome")).unwrap_or_else(|| "Approve".into()),
+            nr_result: nr.get("result").cloned().unwrap_or(Value::Null),
+            outputs: [s_of(outs.get("result")), s_of(outs.get("decision")), s_of(outs.get("reasons"))],
+            product: s_of(p.get("product")),
+        })
+    }
+
+    fn sent_as(&self, outcome: &str) -> V {
+        if let Some(os) = &self.outcomes {
+            if let Some(r) = os.iter().find(|o| o.0.to_lowercase() == outcome.to_lowercase()) {
+                return V::s(r.1.as_deref().unwrap_or(&r.0));
+            }
+        }
+        V::s(outcome)
+    }
+
+    /// the decision date of a row: its own "decision date" word, else the topic's, else today
+    fn today_for(&self, input: &Obj) -> f64 {
+        static R: OnceLock<Regex> = OnceLock::new();
+        let r = R.get_or_init(|| Regex::new(r"(?i)^(_|as[ _-]?of[ _-]?)?decision[ _-]?date$|^as[ _-]?of$").unwrap());
+        static WS: OnceLock<Regex> = OnceLock::new();
+        let ws = WS.get_or_init(|| Regex::new(r"\s+").unwrap());
+        let own = input.iter().find(|(k, _)| r.is_match(&ws.replace_all(k, " "))).map(|(_, v)| v.clone());
+        let d = match own {
+            Some(v) if v.truthy() => Some(v),
+            _ => self.decision_date.as_ref().map(js::from_json).filter(|v| v.truthy()),
+        };
+        match d {
+            Some(v) => js::to_date(&v).unwrap_or(self.today),
+            None => self.today,
+        }
+    }
+
+    /// One applicant through every step. Returns the final output (outcome, reason, reasons and every word set).
+    pub fn decide(&self, input: &V) -> Result<Obj, String> {
+        let input_obj: Obj = match input { V::O(o) => (**o).clone(), _ => Obj::new() };
+        if let Some(p) = input_obj.get("product").and_then(|p| p.as_str()).map(|p| p.trim()).filter(|p| !p.is_empty()) {
+            if self.product.as_deref() != Some(p) {
+                return Err(format!("product {} has its own settings: not in the batch path", p));
+            }
+        }
+        let today = self.today_for(&input_obj);
+        let mut ctx = input_obj;
+        let mut out = Obj::new();
+        let mut codes: Vec<String> = vec![];
+        let mut decision: Option<String> = None;
+        let so_far = |ctx: &mut Obj, codes: &Vec<String>| {
+            let infos: Vec<Reason> = codes.iter().map(|c| self.cat.info(c)).collect();
+            let top = infos.iter().min_by(|a, b| a.priority.partial_cmp(&b.priority).unwrap_or(std::cmp::Ordering::Equal));
+            let mut outs: Vec<V> = vec![];
+            let mut seen = HashSet::new();
+            for i in &infos {
+                if seen.insert(i.outcome.clone()) {
+                    outs.push(V::s(&i.outcome));
+                }
+            }
+            ctx.insert(Rc::from("reasons so far"), V::A(Rc::new(codes.iter().map(|c| V::s(c)).collect())));
+            ctx.insert(Rc::from("outcomes so far"), V::A(Rc::new(outs)));
+            ctx.insert(Rc::from("top reason so far"), top.map(|t| V::s(&t.code)).unwrap_or(V::N));
+            ctx.insert(Rc::from("top outcome so far"), top.map(|t| V::s(&t.outcome)).unwrap_or(V::N));
+        };
+        so_far(&mut ctx, &codes);
+        for st in &self.steps {
+            let o = match st {
+                Step::Fails => None,
+                Step::Calc { lines } => Some(self.run_calc(lines, &ctx, today)),
+                Step::Table(t) => Some(t.evaluate(&ctx, today, &self.cat)),
+            };
+            if let Some(o) = o {
+                self.take(&o, &mut ctx, &mut out, &mut codes, &mut decision);
+            }
+            so_far(&mut ctx, &codes);
+        }
+        // the final answer
+        let infos: Vec<Reason> = codes.iter().map(|c| self.cat.info(c)).collect();
+        let top = infos.iter().min_by(|a, b| a.priority.partial_cmp(&b.priority).unwrap_or(std::cmp::Ordering::Equal)).cloned();
+        let mut fin = out;
+        fin.insert(Rc::from("reasons"), V::A(Rc::new(codes.iter().map(|c| V::s(c)).collect())));
+        fin.insert(Rc::from("reason"), top.as_ref().map(|t| V::s(&t.code)).unwrap_or(V::N));
+        let outcome = match (&decision, &top) {
+            (Some(d), _) => V::s(d),
+            (None, Some(t)) => V::s(&t.outcome),
+            (None, None) => V::s(&self.nr_outcome),
+        };
+        let dres = match (&decision, &top) {
+            (Some(d), _) => if self.outcomes.is_some() { self.sent_as(d) } else { V::s(d) },
+            (None, Some(t)) => match t.result.as_deref().filter(|r| !r.is_empty()) { Some(r) => V::s(r), None => self.sent_as(&t.outcome) },
+            (None, None) => js::from_json(&self.nr_result),
+        };
+        fin.insert(Rc::from("outcome"), outcome.clone());
+        fin.insert(Rc::from("decisionResult"), dres.clone());
+        if let Some(k) = &self.outputs[0] { fin.insert(Rc::from(k.as_str()), dres); }
+        if let Some(k) = &self.outputs[1] { fin.insert(Rc::from(k.as_str()), outcome); }
+        if let Some(k) = &self.outputs[2] { fin.insert(Rc::from(k.as_str()), V::A(Rc::new(codes.iter().map(|c| V::s(c)).collect()))); }
+        Ok(fin)
+    }
+
+    fn take(&self, o: &V, ctx: &mut Obj, out: &mut Obj, codes: &mut Vec<String>, decision: &mut Option<String>) {
+        match o {
+            V::A(xs) => {
+                for x in xs.iter() {
+                    self.take(x, ctx, out, codes, decision);
+                }
+            }
+            V::O(m) => {
+                if let Some(V::A(cl)) = m.get("clear") {
+                    let specs: Vec<String> = cl.iter().map(js::to_string).collect();
+                    clear_reasons(codes, &specs, &self.cat);
+                }
+                for (k, v) in m.iter() {
+                    let k: &str = k;
+                    if k == "reasons" {
+                        if let V::A(rs) = v {
+                            for c in rs.iter() {
+                                let c = js::to_string(c);
+                                if !codes.contains(&c) {
+                                    codes.push(c);
+                                }
+                            }
+                            continue;
+                        }
+                    }
+                    if k == "setDecision" {
+                        if let V::S(d) = v {
+                            if !d.trim().is_empty() {
+                                *decision = Some(d.trim().to_string());
+                                continue;
+                            }
+                        }
+                    }
+                    if matches!(k, "reasons" | "reason" | "reasonText" | "outcome" | "decisionResult" | "clear" | "setDecision" | "_errors" | "_trace" | "_unknown" | "lines" | "_match") {
+                        if k == "lines" {
+                            self.take(v, ctx, out, codes, decision);
+                        }
+                        continue;
+                    }
+                    ctx.insert(Rc::from(k), v.clone());
+                    out.insert(Rc::from(k), v.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn run_calc(&self, lines: &[CalcLine], input: &Obj, today: f64) -> V {
+        let mut sc = CalcScope { ctx: input.clone(), made: HashSet::new(), types: &self.types, today };
+        let mut out = Obj::new();
+        let mut bad: HashSet<String> = HashSet::new();
+        for l in lines {
+            let name = l.name.trim();
+            match &l.code {
+                None => {
+                    // a line the API could not compile (or with no formula): it sets nothing and later lines that use it fail
+                    if !name.is_empty() {
+                        bad.insert(name.to_string());
+                    }
+                }
+                Some(code) => {
+                    if l.uses.iter().any(|u| bad.contains(u)) {
+                        bad.insert(name.to_string());
+                        continue;
+                    }
+                    let v = expr::eval(code, &sc, Flavor::Calc);
+                    sc.made.insert(name.to_string());
+                    sc.ctx.insert(Rc::from(name), v.clone());
+                    out.insert(Rc::from(name), v);
+                }
+            }
+        }
+        V::O(Rc::new(out))
+    }
+}
+
+fn clear_reasons(codes: &mut Vec<String>, specs: &[String], cat: &Catalogue) {
+    static R: OnceLock<Regex> = OnceLock::new();
+    let r = R.get_or_init(|| Regex::new(r"(?i)^outcome\s*[:=]?\s*(.+)$").unwrap());
+    codes.retain(|c| {
+        !specs.iter().any(|sp| {
+            let t = sp.trim();
+            if t.eq_ignore_ascii_case("all") {
+                return true;
+            }
+            match r.captures(t) {
+                Some(m) => cat.info(c).outcome.to_lowercase() == m[1].trim().to_lowercase(),
+                None => t == c,
+            }
+        })
+    });
+}
+
+struct CalcScope<'a> {
+    ctx: Obj,
+    made: HashSet<String>,
+    types: &'a HashMap<String, String>,
+    today: f64,
+}
+impl<'a> Scope for CalcScope<'a> {
+    fn get(&self, p: &str) -> V {
+        let raw = table::getter(&self.ctx, p);
+        if self.made.contains(p) { raw } else { table::as_word_value(raw, self.types.get(p).map(|s| s.as_str()).filter(|s| !s.is_empty())) }
+    }
+    fn blank(&self, p: &str) -> bool {
+        let x = table::getter(&self.ctx, p);
+        x.is_nullish() || x.is_empty_str()
+    }
+    fn assign_ctx(&self, name: &str) -> (V, String) {
+        let pinned = match self.ctx.get(format!("Split.{}", name).as_str()) {
+            Some(v) if !v.is_nullish() => v.clone(),
+            _ => self.ctx.get("Split").map(|s| s.prop(name)).unwrap_or(V::U),
+        };
+        // JSON.stringify(Object.fromEntries(Object.entries(ctx).filter(([p]) => p.includes('.')).sort()))
+        let mut ks: Vec<(&Rc<str>, &V)> = self.ctx.iter().filter(|(k, _)| k.contains('.')).collect();
+        ks.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+        let o: serde_json::Map<String, Value> = ks.into_iter().filter(|(_, v)| !matches!(v, V::U)).map(|(k, v)| (k.to_string(), js::to_json(v))).collect();
+        (pinned, serde_json::to_string(&Value::Object(o)).unwrap_or_default())
+    }
+    fn today(&self) -> f64 {
+        self.today
+    }
+}

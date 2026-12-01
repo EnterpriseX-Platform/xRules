@@ -103,7 +103,8 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: { name: xrules-engine, namespace: xrules, labels: { app: xrules-engine } }
 spec:
-  replicas: 1
+  # large-scale simulation decides millions of rows here (src/sim): more copies and cores when the nodes have them
+  replicas: 3
   selector: { matchLabels: { app: xrules-engine } }
   template:
     metadata: { labels: { app: xrules-engine } }
@@ -118,7 +119,7 @@ spec:
             - { name: JWT_REFRESH_SECRET, valueFrom: { secretKeyRef: { name: xrules-secret, key: JWT_REFRESH_SECRET } } }
           readinessProbe: { httpGet: { path: /api/v1/health, port: 50051 }, initialDelaySeconds: 5, periodSeconds: 10 }
           livenessProbe: { httpGet: { path: /api/v1/health, port: 50051 }, initialDelaySeconds: 30, periodSeconds: 20 }
-          resources: { requests: { cpu: 100m, memory: 128Mi }, limits: { cpu: "1", memory: 512Mi } }
+          resources: { requests: { cpu: 100m, memory: 128Mi }, limits: { cpu: "4", memory: 1536Mi } }
 ---
 apiVersion: v1
 kind: Service
