@@ -12,7 +12,8 @@ export function newPathFor(path: string, tenantHint?: string | null): string | n
   const parts = path.split('/');                                      // ['', 'api', a, b, c, ...]
   if (parts[1] !== 'api' || parts[2] === 'v1') return null;           // /api/v1/... (rule APIs) has no new address yet
   if (/^v\d+$/.test(parts[3] || '')) return tenantHint ? `/${tenantHint}/${parts[3]}/decisions/${parts[2]}` : null;   // /api/{name}/v{n}
-  if (/^v\d+$/.test(parts[4] || '') && !isReservedTenant(parts[2])) return `/${parts[2]}/${parts[4]}/decisions/${parts[3]}`;
+  // the old gateway was published as /api/{tenant}/decide/v{n}/{product}; it is now POST /{tenant}/v{n}/decisions (product in the body)
+  if (/^v\d+$/.test(parts[4] || '') && !isReservedTenant(parts[2])) return `/${parts[2]}/${parts[4]}/decisions${parts[3] === 'decide' ? '' : `/${parts[3]}`}`;
   return null;
 }
 

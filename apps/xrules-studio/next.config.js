@@ -10,9 +10,11 @@ const nextConfig = {
   // links and router calls and hide it from usePathname (src/lib/next-shims, src/lib/tenant-path.ts).
   webpack(config) {
     const path = require('path');
-    config.resolve.alias = { ...config.resolve.alias,
+    // first in the list: webpack takes the first matching alias, and Next's own 'next' alias would win otherwise
+    config.resolve.alias = {
       'next/link$': path.join(__dirname, 'src/lib/next-shims/link.tsx'),
-      'next/navigation$': path.join(__dirname, 'src/lib/next-shims/navigation.ts') };
+      'next/navigation$': path.join(__dirname, 'src/lib/next-shims/navigation.ts'),
+      ...config.resolve.alias };
     return config;
   },
   // Short URLs. Pages still live under app/(app)/projects/[projectId]; organization-level pages use the
