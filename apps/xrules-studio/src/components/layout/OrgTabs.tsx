@@ -19,6 +19,8 @@ const GROUPS: { title: string; items: { key: string; href: string }[] }[] = [
     { key: 'AI models', href: '/settings/ai-models' },
   ] },
   { title: 'Governance', items: [
+    { key: 'Testing mode', href: '/settings/testing' },
+    { key: 'Break-glass', href: '/settings/break-glass' },
     { key: 'Audit', href: '/settings/audit' },
   ] },
 ];
