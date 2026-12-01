@@ -56,7 +56,7 @@ export async function aggregateSlice(spec: SimSpec, A: { decide: (i: any, o?: an
     for (const [c, side] of [[A, agg.a], [B, agg.b]] as const) {
       let o: any = null;
       try { o = (await c.decide(input, { lines: false })).output || {}; } catch { side.errors++; }
-      const outcome = o ? String(o.outcome ?? '(none)') : '(error)';
+      const outcome = o ? (o.outcome == null || o.outcome === '' ? '(none)' : String(o.outcome)) : '(error)';
       const approved = !!o && ok.has(outcome.toLowerCase());
       const line = spec.lineField ? num(getPath(o, spec.lineField) ?? getPath(input, spec.lineField)) : null;
       let risk = spec.riskField ? num(getPath(o, spec.riskField) ?? getPath(input, spec.riskField)) : null;
