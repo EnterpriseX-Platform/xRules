@@ -21,35 +21,33 @@ ${o.body}</main></body></html>`;
 export function identifyPage(o) {
   const action = `${o.prefix}/signin/${o.uid}`;
   return page({ prefix: o.prefix, title: "Sign in", body: `
-<div class="head"><h1>Sign in</h1><p class="sub">to ${esc(o.app)}</p></div>
-${o.error ? `<div class="error" role="alert">${esc(o.error)}</div>` : ""}
+<h1>Sign in</h1>
 <form method="post" action="${esc(action)}" class="stack">
   <input type="hidden" name="step" value="identify">
   <div><label for="email">Email</label>
-  <input id="email" name="email" type="email" required autocomplete="username" autofocus value="${esc(o.email)}"></div>
+  <input id="email" name="email" type="email" required autocomplete="username" autofocus value="${esc(o.email)}"${o.error ? ' aria-invalid="true" aria-describedby="err"' : ""}>
+  ${o.error ? `<p id="err" class="error" role="alert">${esc(o.error)}</p>` : ""}</div>
   <button type="submit" class="primary">Continue</button>
-</form>
-<form method="post" action="${esc(action)}" class="foot"><button type="submit" name="cancel" value="1" class="link">Cancel</button></form>` });
+</form>` });
 }
 
-/** Step 2: the password, the e-mail shown with Change. @param {{ prefix: string, uid: string, app: string, email: string, error?: string }} o */
+/** Step 2: the password; the e-mail as text with Change. @param {{ prefix: string, uid: string, app: string, email: string, error?: string }} o */
 export function passwordPage(o) {
   const action = `${o.prefix}/signin/${o.uid}`;
   return page({ prefix: o.prefix, title: "Sign in", body: `
-<div class="head"><h1>Sign in</h1><p class="sub">to ${esc(o.app)}</p></div>
-${o.error ? `<div class="error" role="alert">${esc(o.error)}</div>` : ""}
-<div class="who"><span>${esc(o.email)}</span><a href="${esc(action)}?change=${encodeURIComponent(o.email)}">Change</a></div>
+<h1>Sign in</h1>
+<p class="who">${esc(o.email)} <a href="${esc(action)}?change=${encodeURIComponent(o.email)}">Change</a></p>
 <form method="post" action="${esc(action)}" class="stack">
   <input type="hidden" name="step" value="password">
   <input type="hidden" name="email" value="${esc(o.email)}" autocomplete="username">
   <div><label for="password">Password</label>
-  <input id="password" name="password" type="password" required autocomplete="current-password" autofocus></div>
+  <input id="password" name="password" type="password" required autocomplete="current-password" autofocus${o.error ? ' aria-invalid="true" aria-describedby="err"' : ""}>
+  ${o.error ? `<p id="err" class="error" role="alert">${esc(o.error)}</p>` : ""}</div>
   <button type="submit" class="primary">Sign in</button>
-</form>
-<form method="post" action="${esc(action)}" class="foot"><button type="submit" name="cancel" value="1" class="link">Cancel</button></form>` });
+</form>` });
 }
 
 /** @param {{ prefix: string, title: string, back?: string, form?: string }} o */
 export function problemPage(o) {
-  return page({ prefix: o.prefix, title: o.title, body: `<div class="head"><h1>${esc(o.title)}</h1></div>${o.form ? `${o.form}<button type="submit" form="op.logoutForm" class="primary" name="logout" value="yes">Sign out</button>` : ""}${o.back ? `<p class="foot"><a href="${esc(o.back)}">Back to xRules</a></p>` : ""}` });
+  return page({ prefix: o.prefix, title: o.title, body: `<h1>${esc(o.title)}</h1>${o.form ? `${o.form}<button type="submit" form="op.logoutForm" class="primary" name="logout" value="yes">Sign out</button>` : ""}${o.back ? `<p class="foot"><a href="${esc(o.back)}">Back to xRules</a></p>` : ""}` });
 }

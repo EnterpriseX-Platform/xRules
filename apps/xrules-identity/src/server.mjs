@@ -236,7 +236,7 @@ async function signin(req, res, uid) {
   if (!email) { send(res, 400, identifyPage({ prefix, uid, app })); return; }
   const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
   const key = `${ip}|${email.toLowerCase()}`;
-  if (limited(key)) { log({ level: "info", msg: "sign-in refused", reason: "rate_limited" }); send(res, 429, passwordPage({ prefix, uid, app, email, error: "Too many tries. Wait a few minutes." })); return; }
+  if (limited(key)) { log({ level: "info", msg: "sign-in refused", reason: "rate_limited" }); send(res, 429, passwordPage({ prefix, uid, app, email, error: "Too many tries, wait a few minutes" })); return; }
   const r = password ? await checkPassword(email, password) : { id: null, reason: "no_password" };
   const id = r.id && (await person(r.id)) ? r.id : null;
   if (!id) {
