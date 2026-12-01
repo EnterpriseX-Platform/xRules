@@ -35,6 +35,7 @@ pipeline {
         string(name: 'LLM_HOST_IP',              defaultValue: '202.94.169.80',       description: 'Address the model server host resolves to inside the pod')
         string(name: 'LLM_MODEL',                defaultValue: 'Qwen/Qwen3-30B-A3B-Instruct-2507', description: 'Model name on the model server')
         booleanParam(name: 'OPEN_PLATFORM_SETUP_LINK', defaultValue: false, description: 'Open platform setup link: keeps the link from Secret xrules-platform-bootstrap as the build file platform-setup-link.txt (Build Artifacts, Jenkins sign-in needed). Never printed. QA has no mail.')
+        string(name: 'REISSUE_PLATFORM_SETUP_EMAIL', defaultValue: '', description: 'New one-time setup link (24 h) for an existing platform operator who never set a password; written into Secret xrules-platform-bootstrap. Never printed. Tick OPEN_PLATFORM_SETUP_LINK to get it as a build file.')
         string(name: 'PLATFORM_BOOTSTRAP_EMAIL', defaultValue: '', description: 'First platform operator: when set and no operator exists yet, creates it and writes a one-time setup link (24 h) into Secret xrules-platform-bootstrap (key setupUrl). Never printed.')
         string(name: 'PUBLIC_URL',               defaultValue: 'https://xrules.oneweb.tech', description: 'Checked after the rollout')
     }
@@ -192,23 +193,27 @@ pipeline {
         }
 
         stage('Platform bootstrap') {
-            when { expression { params.DEPLOY && params.PLATFORM_BOOTSTRAP_EMAIL?.trim() } }
+            when { expression { params.DEPLOY != null && (params.PLATFORM_BOOTSTRAP_EMAIL?.trim() || params.REISSUE_PLATFORM_SETUP_EMAIL?.trim()) } }
             steps {
                 withCredentials([file(credentialsId: params.KUBECONFIG_CREDENTIAL_ID, variable: 'KUBECONFIG')]) {
                     sh '''
                     set +x
+                    set +e
                     NS="$KUBE_NAMESPACE"
                     kubectl -n "$NS" rollout status deployment/xrules-api --timeout=8m >/dev/null
                     POD=$(kubectl -n "$NS" get pods -l app=xrules-api --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
-                    # the link goes from the pod straight into the Secret: never echoed, never in the log
-                    U=$(kubectl -n "$NS" exec "$POD" -- node scripts/bootstrap-operator.mjs "$PLATFORM_BOOTSTRAP_EMAIL" || true)
-                    if [ -n "$U" ]; then
-                        printf '%s' "$U" | kubectl -n "$NS" create secret generic xrules-platform-bootstrap --from-file=setupUrl=/dev/stdin --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-                        echo "platform bootstrap: operator created; setup link written to secret $NS/xrules-platform-bootstrap (key setupUrl)"
-                    else
-                        echo "platform bootstrap: a platform operator already exists (or the e-mail was refused); nothing done"
-                    fi
-                    unset U
+                    run() {   # $1 mode, $2 e-mail: the link goes from the pod straight into the Secret; only stderr messages are logged
+                        U=$(kubectl -n "$NS" exec "$POD" -- node scripts/bootstrap-operator.mjs "$1" "$2")
+                        rc=$?
+                        if [ $rc -eq 0 ] && [ -n "$U" ]; then
+                            printf '%s' "$U" | kubectl -n "$NS" create secret generic xrules-platform-bootstrap --from-file=setupUrl=/dev/stdin --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+                            echo "platform bootstrap: setup link written to secret $NS/xrules-platform-bootstrap (key setupUrl)"
+                        fi
+                        unset U
+                    }
+                    if [ -n "$PLATFORM_BOOTSTRAP_EMAIL" ]; then kubectl -n "$NS" exec "$POD" -- node scripts/bootstrap-operator.mjs status "$PLATFORM_BOOTSTRAP_EMAIL"; run create "$PLATFORM_BOOTSTRAP_EMAIL"; fi
+                    if [ -n "$REISSUE_PLATFORM_SETUP_EMAIL" ]; then kubectl -n "$NS" exec "$POD" -- node scripts/bootstrap-operator.mjs status "$REISSUE_PLATFORM_SETUP_EMAIL"; run reissue "$REISSUE_PLATFORM_SETUP_EMAIL"; fi
+                    exit 0
                     '''
                 }
             }

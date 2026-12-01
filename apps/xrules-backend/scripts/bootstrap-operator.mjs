@@ -1,18 +1,40 @@
-// First platform operator, run inside an API pod by the QA Jenkinsfile (PLATFORM_BOOTSTRAP_EMAIL):
-//   node scripts/bootstrap-operator.mjs <email>
-// Does nothing (exit 0, prints nothing) once any platform operator exists. Otherwise creates the operator without a
-// password and prints ONLY the one-time setup link (24 hours), which the job pipes into a Secret. Never logs it.
-const email = String(process.argv[2] || '').trim().toLowerCase();
-if (!/^[^\s@]+@[^\s@]+$/.test(email)) { console.error('bootstrap: give an e-mail address'); process.exit(2); }
+// Platform operator setup links, run inside an API pod by the QA Jenkinsfile. Prints ONLY the link on stdout (the job
+// pipes it into a Secret); every other message goes to stderr and never holds a link or token.
+//   node scripts/bootstrap-operator.mjs status  <email>   facts only: operators, whether the e-mail exists, is an operator, has a password
+//   node scripts/bootstrap-operator.mjs create  <email>   first operator: only when no operator exists         (exit 10 = exists, 11 = refused)
+//   node scripts/bootstrap-operator.mjs reissue <email>   new one-time link for an operator who never set a password (exit 12 = refused)
+const [mode, raw] = process.argv.slice(2);
+const email = String(raw || '').trim().toLowerCase();
+if (!['status', 'create', 'reissue'].includes(mode) || !/^[^\s@]+@[^\s@]+$/.test(email)) { console.error('usage: status|create|reissue <email>'); process.exit(2); }
 const { prisma } = await import('../dist/config/database.js');
+const say = (m) => console.error(`platform bootstrap: ${m}`);
 try {
-  if (await prisma.user.count({ where: { isSystemAdmin: true } })) process.exit(0);
+  const ops = await prisma.user.count({ where: { isSystemAdmin: true } });
+  const u = await prisma.user.findUnique({ where: { email }, select: { id: true, isSystemAdmin: true, password: true, disabled: true } });
+  const member = u ? await prisma.workspaceMember.count({ where: { userId: u.id } }) : 0;
+  const pending = u ? await prisma.systemSetting.count({ where: { key: { startsWith: 'operator-setup:' }, value: { path: ['userId'], equals: u.id } } }).catch(() => -1) : 0;
+  if (mode === 'status') {
+    say(`operators=${ops}; ${email}: ${u ? `exists, operator=${u.isSystemAdmin}, password set=${!!u.password}, disabled=${u.disabled}, tenant member=${member > 0}, open setup links=${pending}` : 'no such user'}`);
+    process.exit(0);
+  }
   const { inviteOperator } = await import('../dist/services/platform.service.js');
+  if (mode === 'create') {
+    if (ops) { say(`already exists: ${ops} platform operator(s); nothing created`); process.exit(10); }
+    if (u && member) { say(`refused: ${email} is a tenant member; operators are separate accounts`); process.exit(11); }
+  } else {
+    if (!u) { say(`refused: no user ${email}`); process.exit(12); }
+    if (!u.isSystemAdmin) { say(`refused: ${email} is not a platform operator`); process.exit(12); }
+    if (u.password) { say(`refused: ${email} has already set a password (use the normal reset)`); process.exit(12); }
+    if (member) { say(`refused: ${email} is a tenant member`); process.exit(12); }
+    // older unused links of this operator stop working
+    await prisma.systemSetting.deleteMany({ where: { key: { startsWith: 'operator-setup:' }, value: { path: ['userId'], equals: u.id } } }).catch(() => {});
+  }
   const r = await inviteOperator({ email }, { userId: 'bootstrap', email: 'jenkins bootstrap' });
   process.stdout.write(r.setupUrl);
+  say(mode === 'create' ? `created operator ${email}` : `new setup link for ${email}`);
 } catch (e) {
-  console.error(`bootstrap: ${e instanceof Error ? e.message : 'failed'}`);
-  process.exitCode = 1;
+  say(`refused: ${e instanceof Error ? e.message : 'failed'}`);
+  process.exitCode = 11;
 } finally {
   await prisma.$disconnect().catch(() => {});
 }
