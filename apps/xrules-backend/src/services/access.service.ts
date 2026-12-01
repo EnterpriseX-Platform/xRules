@@ -36,7 +36,8 @@ export function defaultTeams(): Team[] {
     t('risk-modeling', 'Risk Modeling', { models: ['view', 'edit', 'submit'], shared_rules: V, products: V, integration: V, release: V, live_params: V }),
     t('model-validation', 'Model Validation', { models: ['view', 'approve'], shared_rules: V, products: V, integration: V, release: V, live_params: V }),
     t('credit-policy', 'Credit Policy', { models: ['view', 'use'], shared_rules: ['view', 'edit', 'submit'], products: ['view', 'edit', 'submit'], integration: V, release: V, live_params: ['view', 'propose'] }),
-    t('policy-approver', 'Policy Approver', { models: V, shared_rules: ['view', 'approve'], products: ['view', 'approve'], integration: V, release: V, live_params: ['view', 'approve'] }),
+    // rollbacks are requested by Ops / Release and signed off by the policy approver (someone other than the requester)
+    t('policy-approver', 'Policy Approver', { models: V, shared_rules: ['view', 'approve'], products: ['view', 'approve'], integration: V, release: ['view', 'approve'], live_params: ['view', 'approve'] }),
     t('architecture', 'Architecture', { models: V, shared_rules: V, products: V, integration: ['view', 'edit', 'submit'], release: V, live_params: V }),
     t('ops-release', 'Ops / Release', { models: V, shared_rules: V, products: V, integration: ['view', 'approve'], release: ['view', 'release'], live_params: V }),
     t('audit-management', 'Audit / Management', { models: V, shared_rules: V, products: V, integration: V, release: V, live_params: V, audit: V }),

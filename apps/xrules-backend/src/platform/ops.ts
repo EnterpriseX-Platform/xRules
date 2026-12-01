@@ -419,7 +419,8 @@ async function logParam(projectId: string, user: AuthUser | { email?: string | n
   let userId = (user as any).userId as string | undefined;
   if (!userId || userId === '__system__') userId = (await prisma.user.findFirst({ where: { email: String((user as any).email || '') } }))?.id;
   if (!userId) return;
-  await prisma.auditLog.create({ data: { workspaceId: p.workspaceId, userId, action, resource: 'live_param', resourceId: projectId, details: meta } }).catch(() => {});
+  const teams = await (await import('../services/access.service.js')).teamNames(p.workspaceId, { userId, email: '' }).catch(() => []);
+  await prisma.auditLog.create({ data: { workspaceId: p.workspaceId, userId, action, resource: 'live_param', resourceId: projectId, details: { projectId, ...(teams.length ? { teams } : {}), ...meta } } }).catch(() => {});
 }
 
 /** Put approved changes live once their effective time has come. Called on approval and every minute. */
