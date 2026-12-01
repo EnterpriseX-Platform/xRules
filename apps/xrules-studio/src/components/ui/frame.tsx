@@ -60,7 +60,7 @@ export function FrameHead({ title, status, sub, stats, actions, primary, more, l
   actions?: React.ReactNode; primary?: React.ReactNode; more?: Parameters<typeof OverflowMenu>[0]['items'];
   lifecycle?: React.ReactNode;
 }) {
-  const hasActions = actions || primary || (more && more.some(m => !m.hidden));
+  const hasActions = true; void (actions || primary || more);
   return (
     <div className="page-head">
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
@@ -78,6 +78,7 @@ export function FrameHead({ title, status, sub, stats, actions, primary, more, l
         </div>
         {hasActions && (
           <div className="page-actions flex flex-wrap items-center gap-2">
+            <JumpTo />
             {actions}
             {more && <OverflowMenu items={more} />}
             {primary}
@@ -102,6 +103,56 @@ export function WorkArea({ children, aside, history, historyLabel = 'History' }:
         <div className="mt-8 border-t border-[#e0e0e0]">
           <button type="button" aria-expanded={open} onClick={() => setOpen(o => !o)} className="h-10 px-0 text-[14px] text-[#0f62fe] hover:underline">{open ? `Hide ${historyLabel.toLowerCase()}` : historyLabel}</button>
           {open && <div className="pt-2">{history}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Press the visible button on the open page whose label matches (command palette: run tests, submit…). */
+export function pressOnPage(label: RegExp): boolean {
+  const b = Array.from(document.querySelectorAll<HTMLElement>('main button, main a')).find(x => label.test((x.textContent || '').trim()) && !(x as HTMLButtonElement).disabled && x.offsetParent);
+  if (b) { b.scrollIntoView({ block: 'center' }); b.click(); return true; }
+  return false;
+}
+
+/** Scroll to the next failing case / red status after the current scroll position, wrapping around. */
+export function nextFailing(): boolean {
+  const main = document.querySelector('main'); if (!main) return false;
+  const marks = Array.from(main.querySelectorAll<HTMLElement>('.st-fail, [data-status="fail"]')).filter(e => e.offsetParent);
+  if (!marks.length) return false;
+  const head = (main.querySelector('.page-head') as HTMLElement | null)?.offsetHeight || 0;
+  const y = main.scrollTop + head + 8;
+  const next = marks.find(e => e.getBoundingClientRect().top + main.scrollTop - main.getBoundingClientRect().top > y + 4) || marks[0];
+  main.scrollTo({ top: next.getBoundingClientRect().top + main.scrollTop - main.getBoundingClientRect().top - head - 16 });
+  next.animate?.([{ outline: '2px solid #da1e28' }, { outline: '2px solid transparent' }], { duration: 1200 });
+  return true;
+}
+
+/** "Jump to" for long pages: the page's section headings, plus "Next failing" when something on the page fails. */
+export function JumpTo() {
+  const [open, setOpen] = useState(false);
+  const [items, setItems] = useState<{ label: string; el: HTMLElement }[]>([]);
+  const [fails, setFails] = useState(0);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const scan = () => {
+      const main = document.querySelector('main'); if (!main) return;
+      setItems(Array.from(main.querySelectorAll<HTMLElement>('h2')).filter(h => h.offsetParent && (h.textContent || '').trim()).map(h => ({ label: (h.textContent || '').trim().slice(0, 60), el: h })));
+      setFails(main.querySelectorAll('.st-fail, [data-status="fail"]').length);
+    };
+    scan(); const t = setInterval(scan, 2000); return () => clearInterval(t);
+  }, []);
+  useEffect(() => { if (!open) return; const off = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); }; document.addEventListener('mousedown', off); return () => document.removeEventListener('mousedown', off); }, [open]);
+  if (items.length < 3 && !fails) return null;
+  const go = (el: HTMLElement) => { const main = document.querySelector('main')!; const head = (main.querySelector('.page-head') as HTMLElement | null)?.offsetHeight || 0; main.scrollTo({ top: el.getBoundingClientRect().top + main.scrollTop - main.getBoundingClientRect().top - head - 16 }); setOpen(false); };
+  return (
+    <div ref={ref} className="relative">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(o => !o)} className="h-10 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]">Jump to</button>
+      {open && (
+        <div role="menu" className="absolute right-0 top-10 z-40 min-w-[220px] max-h-[60vh] overflow-y-auto bg-white shadow-[0_2px_6px_rgba(0,0,0,0.3)] py-1">
+          {fails > 0 && <button type="button" role="menuitem" onClick={() => { nextFailing(); setOpen(false); }} className="w-full text-left px-4 h-10 text-[14px] text-[#da1e28] hover:bg-[#e8e8e8]">Next failing ({fails})</button>}
+          {items.map((it, i) => <button key={i} type="button" role="menuitem" onClick={() => go(it.el)} className="w-full text-left px-4 h-10 text-[14px] text-[#161616] hover:bg-[#e8e8e8] truncate">{it.label}</button>)}
         </div>
       )}
     </div>

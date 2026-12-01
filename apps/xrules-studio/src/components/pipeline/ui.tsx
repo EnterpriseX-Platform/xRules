@@ -9,14 +9,24 @@ export function Tag({ tone = 'gray', children }: { tone?: 'gray' | 'green' | 're
   const t = ({ gray: 'draft', green: 'pass', red: 'fail', blue: 'action', orange: 'attn' } as const)[tone];
   return <Status tone={t}>{children}</Status>;
 }
-export function Table({ head, children, empty }: { head: string[]; children: React.ReactNode; empty?: React.ReactNode }) {
+export function Table({ head, children, empty, search }: { head: string[]; children: React.ReactNode; empty?: React.ReactNode; search?: boolean }) {
+  // every list longer than a screen gets a search box (filters the rows shown); headers stay put while scrolling
+  const n = Children.toArray(children).length;
+  const [q, setQ] = useStateUi('');
+  const body = useRefUi<HTMLTableSectionElement>(null);
+  useEffectUi(() => {
+    const rows = Array.from(body.current?.rows || []);
+    const s = q.trim().toLowerCase();
+    rows.forEach(r => { r.style.display = !s || (r.textContent || '').toLowerCase().includes(s) ? '' : 'none'; });
+  }, [q, children]);
   return (
     <div className="bg-white overflow-x-auto">
+      {(search ?? n > 8) && <div className="border-b border-[#e0e0e0]"><input type="search" aria-label="Search this list" placeholder="Search" value={q} onChange={e => setQ(e.target.value)} className="w-full h-10 px-4 text-[14px] bg-white outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" /></div>}
       <table className="w-full text-[14px] tabular-nums">
-        <thead><tr className="bg-[#e0e0e0]">{head.map(h => <th key={h} className="text-left font-semibold px-4 h-12 whitespace-nowrap">{h}</th>)}</tr></thead>
-        <tbody>{children}</tbody>
+        <thead><tr className="bg-[#e0e0e0]">{head.map(h => <th key={h} className="text-left font-semibold px-4 h-12 whitespace-nowrap bg-[#e0e0e0]">{h}</th>)}</tr></thead>
+        <tbody ref={body}>{children}</tbody>
       </table>
-      {empty ?? (Children.toArray(children).length === 0 ? <div className="px-4 py-6 text-[14px] text-[#525252]">Nothing here yet</div> : null)}
+      {empty ?? (n === 0 ? <div className="px-4 py-6 text-[14px] text-[#525252]">Nothing here yet</div> : null)}
     </div>
   );
 }

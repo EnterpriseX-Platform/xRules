@@ -1,4 +1,5 @@
 'use client';
+import { LifecycleBar, stageOf } from '@/components/ui/Lifecycle';
 // Pipeline editor shared by Data Flows and Decision Flows (MaintainX / Carbon g10 look):
 // title + live version, undo/redo, lock, publish state, Save draft / Publish vN,
 // dotted canvas with Tidy up / Add step, zoom control, and "Build with AI".
@@ -280,9 +281,10 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
       <div className="bg-white border-b border-[#e0e0e0] px-6 py-3 flex flex-wrap items-center gap-x-4 gap-y-2 min-w-0">
         <div className="min-w-[min(100%,260px)]">
           <div className="text-[13px] flex gap-2">{(flow as any).topicId
-            ? <><Link href={`/p/${projectId}/topics`} className="text-[#0f62fe] hover:underline">Topics</Link><span className="text-[#6f6f6f]">/</span><Link href={`/p/${projectId}/topics/${(flow as any).topicId}/choose`} className="text-[#0f62fe] hover:underline">Topic</Link></>
+            ? <><Link href={`/p/${projectId}/topics`} className="text-[#0f62fe] hover:underline">Products</Link><span className="text-[#6f6f6f]">/</span><Link href={`/p/${projectId}/topics/${(flow as any).topicId}/choose`} className="text-[#0f62fe] hover:underline">Product</Link></>
             : backHref ? <Link href={backHref} className="text-[#0f62fe] hover:underline">{backLabel || 'Back'}</Link> : null}</div>
           <h1 className="text-[20px] leading-7 text-[#161616] break-words">{flow.name}</h1>
+          <div className="mt-1"><LifecycleBar stage={stageOf({ status: (flow as any).status, pendingReview: (flow as any).reviewState === 'PENDING', approved: (flow as any).reviewState === 'APPROVED' })} waitingOn={(flow as any).reviewState === 'PENDING' ? 'approver' : undefined} /></div>
           {kind === 'decision' && <div className="mt-2"><LinksBar kind="flow" id={flowId} name={flow.name} href={`/p/${projectId}/flows/${flowId}`} /></div>}
         </div>
         <span className="flex items-center gap-1.5 text-[13px] text-[#525252] whitespace-nowrap"><span className="h-2 w-2 rounded-full" style={{ background: state.dot }} />{state.text}</span>

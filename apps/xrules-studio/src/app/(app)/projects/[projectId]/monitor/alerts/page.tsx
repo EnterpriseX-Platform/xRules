@@ -89,7 +89,7 @@ function AddAlert({ topics, onClose, onDone }: { topics: any[]; onClose: () => v
   return (
     <Modal title="Add decision alert" onClose={onClose} onSubmit={() => add.mutate()} submitLabel="Add" error={err} submitDisabled={!topicId || add.isPending}>
       <div className="space-y-4">
-        <label className="block text-[12px] text-[#525252]">Topic<div className="mt-1.5"><Dropdown value={topicId} onChange={setTopic} options={topics.map(t => ({ value: t.id, label: t.product ? `${t.product} · ${t.name}` : t.name }))} /></div></label>
+        <label className="block text-[12px] text-[#525252]">Product<div className="mt-1.5"><Dropdown value={topicId} onChange={setTopic} options={topics.map(t => ({ value: t.id, label: t.product ? `${t.product} · ${t.name}` : t.name }))} /></div></label>
         <label className="block text-[12px] text-[#525252]">Watch<div className="mt-1.5"><Dropdown value={metric} onChange={v => { setMetric(v); setThreshold(METRICS.find(m => m.value === v)!.def); }} options={METRICS} /></div></label>
         <Input id="al-th" label="Alert when above" value={threshold} onChange={setThreshold} />
         <label className="block text-[12px] text-[#525252]">Over<div className="mt-1.5"><Dropdown value={windowMin} onChange={setWindow} options={WINDOWS} /></div></label>

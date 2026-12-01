@@ -27,12 +27,12 @@ export default function ModelPage() {
   return (
     <div className="page-pad">
       <PageHead title={m.name} sub={<>{live ? `v${live.version} live` : 'not published'} · {versions.length} version{versions.length === 1 ? '' : 's'}</>} />
-      <Tabs tabs={imported ? (versions.length ? ['Inputs and outputs', 'Import', 'Versions', 'Try'] : ['Import', 'Inputs and outputs', 'Versions', 'Try']) : ['Train', 'Import', 'Versions', 'Try']} value={t} onChange={setTab} />
+      <Tabs tabs={imported ? (versions.length ? ['Inputs and outputs', 'Import', 'Versions', 'Test'] : ['Import', 'Inputs and outputs', 'Versions', 'Test']) : ['Train', 'Import', 'Versions', 'Test']} value={t} onChange={setTab} />
       {t === 'Import' && <ImportTab model={m} onDone={() => setTab('Inputs and outputs')} />}
       {t === 'Inputs and outputs' && <IoTab model={m} versions={versions} />}
       {t === 'Train' && <TrainTab modelId={m.id} projectId={projectId} onStarted={() => setTab('Versions')} last={versions[0]} />}
       {t === 'Versions' && <VersionsTab model={m} versions={versions} />}
-      {t === 'Try' && <TryTab versions={versions} />}
+      {t === 'Test' && <TryTab versions={versions} />}
     </div>
   );
 }

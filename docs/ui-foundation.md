@@ -37,9 +37,16 @@ Every work item (rule, product/topic, scorecard, flow, API) shows Draft → Test
 ## Roles
 Menus come from `TEAM_MENU` in `lib/modules.ts`, filtered by `perms.rights` (team × area × action). Items a user cannot use are hidden, not disabled; people in several teams get the union. Admins have a "Show everything" switch in the side menu (`localStorage xrules:showAll`). Add new areas/actions to the `need` list of a menu item — do not add new permission checks.
 
-## Conveniences
-- Toast with Undo: `toastRemoved(message, undo)` / `useToasts` (`lib/listRemove`).
-- Table headers are sticky everywhere (`main table thead th`).
+## Conveniences (built once, on every page)
+- Toast with Undo: `toastRemoved(message, undo)` (`lib/listRemove`). Every removal says what changed and offers Undo; rule editors do it for rows, columns, bands, conditions. Deletes are stamped soft deletes (projects: admins restore on Projects).
+- Tables: sticky headers everywhere; `Table` (pipeline/ui) adds a search box when it has more than 8 rows (`search` to force).
+- "Jump to" in every page header: the page's `h2` sections and "Next failing" (anything marked `.st-fail` or `data-status="fail"`).
+- ⌘K palette: go to, Run tests, Submit for approval / Sign off, Next failing case, Next in inbox. It presses the page's own button by label, so name buttons with the glossary words.
+- Scroll position is remembered per page; the last project is remembered (`useProject`).
+- Split view: `WorkArea aside=` keeps a results panel sticky beside the work.
+
+## Approval steps
+Draft → Testing → Waiting approval → Ready → Live. Where a team holds `validate` in an area (default: Model Validation on models), Validation signs off on the evidence first (`POST /platform/reviews/:id/signoff`), then the approver approves. Separate people; the submitter can do neither.
 
 ## Glossary (`lib/glossary.ts`)
 Test (not Try / Try once) · Test case · Run tests · Simulation · Submit for approval · Approve · Release · Go live · Live · Draft · Product (API: topic) · Decision flow · Scorecard · Live setting. URLs keep their old words.

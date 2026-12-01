@@ -60,7 +60,7 @@ export function TopicRipple({ projectId, topic }: { projectId: string; topic: an
             <div className="px-5 py-4 border-b md:border-b-0 md:border-r border-[#e0e0e0]"><H>YOU CHANGED</H>
               <ul className="m-0 p-0 list-none space-y-2 text-[14px]">{changed.map(d => <li key={d.id}><Chip item={item(d)} /><div className="text-[13px] text-[#525252]">{what(d)}</div></li>)}</ul></div>
             <div className="px-5 py-4 border-b md:border-b-0 md:border-r border-[#e0e0e0]"><H>WHICH CHANGES</H>
-              {affected.length ? <ul className="m-0 p-0 list-none space-y-2 text-[14px]">{affected.map(d => <li key={d.id}><Chip item={item(d)} /><div className="text-[13px] text-[#525252]">{kindName(d.type)} · uses what you changed{d.reviewState === 'PENDING' ? ' · already waiting for approval' : ''}</div></li>)}</ul> : <div className="text-[14px] text-[#6f6f6f]">Nothing else in this topic uses it</div>}
+              {affected.length ? <ul className="m-0 p-0 list-none space-y-2 text-[14px]">{affected.map(d => <li key={d.id}><Chip item={item(d)} /><div className="text-[13px] text-[#525252]">{kindName(d.type)} · uses what you changed{d.reviewState === 'PENDING' ? ' · already waiting for approval' : ''}</div></li>)}</ul> : <div className="text-[14px] text-[#6f6f6f]">Nothing else in this product uses it</div>}
               {sim?.draft && <div className="mt-3 text-[13px] text-[#525252]">Last try{sim.dataset ? ` on ${sim.dataset}` : ''}: {sim.draft.picked != null ? `${sim.draft.picked} picked` : ''}{sim.draft.dropped != null ? ` · ${sim.draft.dropped} not` : ''}</div>}</div>
             <div className="px-5 py-4"><H>WHICH REACHES</H>
               {reach.size ? <ul className="m-0 p-0 list-none space-y-2 text-[14px]">{Array.from(reach.values()).map(u => <li key={u.id}><Chip item={u} /><div className="text-[13px] text-[#525252]">{u.kind === 'api' ? `API${u.note ? ` · ${u.note}` : ''}` : 'flow'}</div></li>)}</ul> : <div className="text-[14px] text-[#6f6f6f]">No system calls it yet</div>}</div>
@@ -70,7 +70,7 @@ export function TopicRipple({ projectId, topic }: { projectId: string; topic: an
               <div className={`text-[14px] ${!tests.total ? 'text-[#6f6f6f]' : tests.pass === tests.total ? 'text-[#198038]' : 'text-[#da1e28]'}`}>{tests.total ? `${tests.pass} of ${tests.total} test cases pass` : 'No test cases yet'}</div>
               {sim && <div className="text-[13px] text-[#525252] mt-1">Tried{sim.dataset ? ` on ${sim.dataset}` : ''}{sim.at ? ` · ${fmtTime(sim.at)}` : ''}</div>}</div>
             <div className="px-5 py-4 md:border-r border-[#e0e0e0]"><H>NOT CHANGED</H>
-              {untouched.length ? <div className="text-[14px] flex flex-wrap gap-x-3 gap-y-1">{untouched.map(d => <Chip key={d.id} item={item(d)} />)}</div> : <div className="text-[14px] text-[#6f6f6f]">Everything else in this topic is part of the change</div>}</div>
+              {untouched.length ? <div className="text-[14px] flex flex-wrap gap-x-3 gap-y-1">{untouched.map(d => <Chip key={d.id} item={item(d)} />)}</div> : <div className="text-[14px] text-[#6f6f6f]">Everything else in this product is part of the change</div>}</div>
             <div className="px-5 py-4"><H>WHO DECIDES</H><div className="text-[14px]">An approver of this project</div></div>
           </div>
           <div className="px-5 py-4 border-t border-[#e0e0e0] flex items-center gap-4">
@@ -78,7 +78,7 @@ export function TopicRipple({ projectId, topic }: { projectId: string; topic: an
             {send.error && <span className="text-[14px] text-[#da1e28]">{String((send.error as any).message)}</span>}
           </div>
         </section>
-      ) : <div className="bg-white border border-[#e0e0e0] px-5 py-6 text-[14px] text-[#525252]">{waiting.length ? `${waiting.length} change${waiting.length === 1 ? '' : 's'} waiting for approval` : 'No changes to send; everything in this topic is live'}</div>}
+      ) : <div className="bg-white border border-[#e0e0e0] px-5 py-6 text-[14px] text-[#525252]">{waiting.length ? `${waiting.length} change${waiting.length === 1 ? '' : 's'} waiting for approval` : 'No changes to send; everything in this product is live'}</div>}
 
       <section>
         <h2 className="text-[16px] mb-2">Requests</h2>
@@ -90,7 +90,7 @@ export function TopicRipple({ projectId, topic }: { projectId: string; topic: an
               <span className={`text-[13px] w-[100px] ${r.status === 'REJECTED' ? 'text-[#da1e28]' : r.status === 'APPROVED' ? 'text-[#198038]' : 'text-[#0043ce]'}`}>{ST[r.status] || r.status}</span>
               <span className="text-[12px] text-[#6f6f6f] w-[150px]">{fmtTime(r.createdAt)}</span>
             </Link>))}
-          {!mine.length && <div className="px-5 py-6 text-[14px] text-[#525252]">No approval requests for this topic</div>}
+          {!mine.length && <div className="px-5 py-6 text-[14px] text-[#525252]">No approval requests for this product</div>}
         </div>
       </section>
     </div>

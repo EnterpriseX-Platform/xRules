@@ -1,4 +1,5 @@
 'use client';
+import { pressOnPage, nextFailing } from '@/components/ui/frame';
 // ⌘K command palette — fuzzy search across Projects · Rules · Flows · sections.
 // Opens via topbar search button or window event 'xrules:open-palette'.
 import { useEffect, useRef, useState } from 'react';
@@ -90,13 +91,16 @@ export function CommandPalette() {
     enabled: open && !!projectId,
     staleTime: 30_000,
   });
-  const [dev, setDev] = useDevMode();
+  void useDevMode;
   const actions: Item[] = [
-    { id: 'act-view', title: dev ? 'Switch to Business view' : 'Switch to Developer view', group: 'Actions', icon: Wrench, href: '', run: () => setDev(!dev) },
-    ...(projectId ? [{ id: 'act-topic', title: 'New topic', group: 'Actions', icon: Sparkles, href: `/p/${projectId}/topics?new=1` }] : []),
-    { id: 'act-approvals', title: 'Approvals waiting', group: 'Actions', icon: ScrollText, href: projectId ? `/p/${projectId}/approvals` : '/approvals' },
-  ];
-  const topicItems: Item[] = (topics as any[]).map((t) => ({ id: `tp-${t.id}`, title: t.name, subtitle: t.goal || undefined, group: 'Topics', icon: FolderKanban, href: `/p/${projectId}/topics/${t.id}` }));
+    // act on the page that is open: the same buttons the page shows, found by their label
+    { id: 'act-run', title: 'Run tests', group: 'Actions', icon: FlaskConical, href: '', run: () => pressOnPage(/^(Run tests|Run all|Run cases|Run again)$/) },
+    { id: 'act-submit', title: 'Submit for approval', group: 'Actions', icon: ScrollText, href: '', run: () => pressOnPage(/^(Submit for approval|Request approval|Sign off|Approve and go live)$/) },
+    { id: 'act-fail', title: 'Next failing case', group: 'Actions', icon: ArrowRight, href: '', run: () => nextFailing() },
+    { id: 'act-inbox', title: 'Next in inbox', group: 'Actions', icon: ScrollText, href: projectId ? `/p/${projectId}/approvals` : '/approvals' },
+    ...(projectId ? [{ id: 'act-topic', title: 'New product', group: 'Actions', icon: Sparkles, href: `/p/${projectId}/topics?new=1` }] : []),
+      ];
+  const topicItems: Item[] = (topics as any[]).map((t) => ({ id: `tp-${t.id}`, title: t.name, subtitle: t.goal || undefined, group: 'Products', icon: FolderKanban, href: `/p/${projectId}/topics/${t.id}` }));
 
   // Build static section items
   const sections: Item[] = projectId ? [

@@ -1,4 +1,5 @@
 'use client';
+import { LifecycleBar, stageOf } from '@/components/ui/Lifecycle';
 import Link from 'next/link';
 import { useListRemove } from '@/lib/listRemove';
 import { useEffect, useState } from 'react';
@@ -40,7 +41,7 @@ export default function SpecPage() {
   if (!s) return <div className="page-pad" />;
   return (
     <div className="page-pad">
-      <PageHead title={s.name} sub={<><span className="font-mono">{callUrl(s.url)}</span> · {s.status === 'published' ? `live rev ${s.revision - 1}` : 'draft'}{s.reviewState !== 'NONE' && ` · review: ${s.reviewState.toLowerCase()}`}</>}
+      <PageHead title={s.name} lifecycle={<LifecycleBar stage={stageOf({ status: s.status, pendingReview: s.reviewState === 'PENDING', approved: s.reviewState === 'APPROVED' })} waitingOn={s.reviewState === 'PENDING' ? 'approver' : undefined} />} sub={<><span className="font-mono">{callUrl(s.url)}</span> · {s.status === 'published' ? `live rev ${s.revision - 1}` : 'draft'}{s.reviewState !== 'NONE' && ` · review: ${s.reviewState.toLowerCase()}`}</>}
         actions={<>
           {perms.integrate && <Btn kind="ghost" onClick={openAddr}>Rename or move</Btn>}
           {s.reviewState === 'PENDING' ? null : s.reviewState === 'APPROVED' || tenant?.requireApproval === false
@@ -60,9 +61,9 @@ export default function SpecPage() {
           {live && addrChanged && <div className="mt-4 text-[14px]">This API is live. A changed address becomes version {addr.version} as a draft, published after approval; {s.url} keeps working.</div>}
         </Modal>
       )}
-      <Tabs tabs={['Operations', 'Try', 'Docs']} value={tab} onChange={setTab} />
+      <Tabs tabs={['Operations', 'Test', 'Docs']} value={tab} onChange={setTab} />
       {tab === 'Operations' && <Operations spec={s} projectId={projectId} onChange={refresh} />}
-      {tab === 'Try' && <TryIt spec={s} />}
+      {tab === 'Test' && <TryIt spec={s} />}
       {tab === 'Docs' && <Docs specId={specId} />}
     </div>
   );

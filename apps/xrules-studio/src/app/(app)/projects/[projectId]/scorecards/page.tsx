@@ -124,7 +124,7 @@ export default function ScorecardsPage() {
           </div>}
 
           <div className="bg-white p-4">
-            <div className="text-[16px] mb-3">Try</div>
+            <div className="text-[16px] mb-3">Test</div>
             <div className="grid md:grid-cols-2 gap-4">
               <div>
                 <TextArea id="sc-try" label="Input" value={tryIn} onChange={setTryIn} rows={8} />

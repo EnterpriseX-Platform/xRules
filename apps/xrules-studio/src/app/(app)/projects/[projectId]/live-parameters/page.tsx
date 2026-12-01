@@ -84,7 +84,7 @@ export default function LiveParametersPage() {
           {(impact.error || request.error) && <div className="text-[14px] text-[#da1e28] mb-2">{String(((impact.error || request.error) as any).message)}</div>}
           {im && (
             <div className="text-[14px]">
-              <div className="mb-2">{im.topics.length ? `${im.regressions} test case${im.regressions === 1 ? '' : 's'} that pass now would fail` : 'No topic tests read these values'}</div>
+              <div className="mb-2">{im.topics.length ? `${im.regressions} test case${im.regressions === 1 ? '' : 's'} that pass now would fail` : 'No product tests read these values'}</div>
               {im.topics.map((t: any) => (
                 <div key={t.topic} className="mb-3">
                   <div className="font-semibold">{t.topic}{t.product ? ` · ${t.product}` : ''}: {t.passedBefore} → {t.passedAfter} of {t.total} pass</div>

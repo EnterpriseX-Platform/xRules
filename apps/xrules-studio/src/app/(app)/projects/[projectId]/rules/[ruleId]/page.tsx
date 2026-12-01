@@ -501,7 +501,7 @@ function RuleHead({ rule, projectId, onTests, publish, publishing }: { rule: any
     <div className="page-head">
       <div className="flex flex-wrap items-center gap-x-2 text-[13px] mb-2">
         {rule.topicId
-          ? <><Link href={`/p/${projectId}/topics`} className="text-[#0f62fe] hover:underline">Products</Link><span className="text-[#6f6f6f]">/</span><Link href={`/p/${projectId}/topics/${rule.topicId}`} className="text-[#0f62fe] hover:underline">{topic?.name || 'Topic'}</Link></>
+          ? <><Link href={`/p/${projectId}/topics`} className="text-[#0f62fe] hover:underline">Products</Link><span className="text-[#6f6f6f]">/</span><Link href={`/p/${projectId}/topics/${rule.topicId}`} className="text-[#0f62fe] hover:underline">{topic?.name || 'Product'}</Link></>
           : <Link href={`/p/${projectId}/rules`} className="text-[#0f62fe] hover:underline">Rules</Link>}
       </div>
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">

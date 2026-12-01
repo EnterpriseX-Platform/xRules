@@ -1,4 +1,5 @@
 'use client';
+import { LifecycleBar, stageOf } from '@/components/ui/Lifecycle';
 import { EnvLine } from '@/components/DraftLine';
 // One topic, set up in order: a step bar (Data → Reasons & outcomes → Steps → Rules → Cases → Approval), one screen per step.
 import { useEffect, useState } from 'react';
@@ -73,6 +74,7 @@ export default function TopicPage() {
 
   return (
     <div className="page-pad">
+      <div className="page-head">
       <div className="text-[13px] mb-1"><Link href={`/p/${projectId}/topics`} className="text-[#0f62fe] hover:underline">Products</Link></div>
       <h1 className="text-[28px] leading-9 text-[#161616]"><EditableName name={t.name} canEdit={!!perms.write} label="Product name" className="text-[28px] leading-9" onSave={async n => { await api.post(`/platform/topics/${topicId}/update`, { name: n }); qc.invalidateQueries({ queryKey: ['topic', topicId] }); }} /></h1>
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 mt-1 mb-4 text-[14px] text-[#161616]">
@@ -88,6 +90,14 @@ export default function TopicPage() {
           <Link href={`/p/${projectId}/topics/${topicId}/simulation`} className="text-[#0f62fe] hover:underline">Simulation</Link>
           {t.product && <Link href={`/p/${projectId}/go-live?product=${encodeURIComponent(t.product)}`} className="text-[#0f62fe] hover:underline">Ready to go live?</Link>}
         </div>
+      </div>
+      {(() => {
+        const live = ds.length > 0 && ds.every((d: any) => String(d.status).toLowerCase() === 'published');
+        const waiting = ds.some((d: any) => d.reviewState === 'PENDING');
+        const stage = live ? 'Live' : waiting ? 'Waiting approval' : stageOf({ testsRun: cs.total });
+        return <div className="mb-3"><LifecycleBar stage={stage} failing={cs.fail || undefined} waitingOn={waiting ? 'approver' : live ? undefined : 'you'}
+          next={perms.write && !live && !waiting ? { label: cs.fail ? 'Open failing cases' : 'Submit for approval', onClick: () => pick(cs.fail ? 'cases' : 'approval') } : undefined} /></div>;
+      })()}
       </div>
       <StepBar current={step} done={done} onPick={pick} />
 

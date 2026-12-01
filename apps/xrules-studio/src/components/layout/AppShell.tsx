@@ -1,5 +1,8 @@
 'use client';
 
+import { useEffect, useRef } from 'react';
+import { usePathname } from 'next/navigation';
+
 import { OperatorBanner } from '@/components/admin/Platform';
 import { tenantOfPath } from '@/lib/tenant-path';
 import { FixSessionBar } from './FixSessionBar';
@@ -15,6 +18,18 @@ import { FrameHead } from '@/components/ui/frame';
 import { BesideProvider } from '@/components/links/Links';
 
 export function AppShell({ children }: { children: React.ReactNode }) {
+  // remembers the scroll position per page (back to a list lands where you were)
+  const pathname = usePathname();
+  const mainRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const m = mainRef.current; if (!m) return;
+    const key = `xrules:scroll:${pathname}`;
+    let saved = 0; try { saved = Number(sessionStorage.getItem(key)) || 0; } catch {}
+    if (saved) { let tries = 0; const t = setInterval(() => { if (m.scrollHeight > saved + m.clientHeight / 2 || ++tries > 20) { m.scrollTop = saved; clearInterval(t); } }, 100); }
+    const on = () => { try { sessionStorage.setItem(key, String(m.scrollTop)); } catch {} };
+    m.addEventListener('scroll', on, { passive: true });
+    return () => m.removeEventListener('scroll', on);
+  }, [pathname]);
   return (
     <BesideProvider>
     <div className="flex flex-col h-screen overflow-hidden bg-bg">
@@ -25,7 +40,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {typeof window !== 'undefined' && tenantOfPath(window.location.pathname) && <OperatorBanner />}
       <div className="flex-1 flex min-h-0">
         <Sidebar />
-        <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden bg-bg relative">
+        <main ref={mainRef} className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden bg-bg relative">
           <ScopeBar />
           {children}
         </main>

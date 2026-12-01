@@ -94,7 +94,7 @@ export function TopicDoc({ projectId, topic, onTab }: { projectId: string; topic
             : <div>Everything is live</div>}
         </div>
         <div className="border-t border-[#e2ddd2] pt-4"><div className="text-[12px] text-[#6f6f6f] mb-2">Checked</div>{ds.reduce((a, d) => a + d.tests.total, 0)} examples · {ds.reduce((a, d) => a + d.tests.pass, 0)} pass{sim && <div className="mt-1">Last tried {sim.dataset ? `on ${sim.dataset}` : ''}</div>}</div>
-        <div className="border-t border-[#e2ddd2] pt-4"><div className="text-[12px] text-[#6f6f6f] mb-2">Feeds</div>{feeds?.length ? <div className="flex flex-wrap gap-1.5">{feeds.map(f => <Chip key={f.id} item={f} />)}</div> : <span className="text-[#6f6f6f]">No system calls this topic yet</span>}</div>
+        <div className="border-t border-[#e2ddd2] pt-4"><div className="text-[12px] text-[#6f6f6f] mb-2">Feeds</div>{feeds?.length ? <div className="flex flex-wrap gap-1.5">{feeds.map(f => <Chip key={f.id} item={f} />)}</div> : <span className="text-[#6f6f6f]">No system calls this product yet</span>}</div>
       </aside>
     </div>
   );
