@@ -15,6 +15,7 @@ import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.
 import { assertProjectAccess } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { pickArm } from '../services/split.js';
+import { localStamp } from '../utils/stamp';
 
 const who = (u: AuthUser) => u.email || u.userId;
 export const UNIT_KINDS = ['product', 'scorecard', 'model', 'shared_rule', 'api_rule', 'integration'] as const;
@@ -428,7 +429,7 @@ export async function requestActivate(data: { releaseId: string; env: string; at
   const at = data.at ? new Date(data.at) : null; if (at && isNaN(at.getTime())) throw new ValidationError('Effective time is not a date');
   const pct = data.canaryPercent != null ? Number(data.canaryPercent) : null; if (pct != null && !(pct > 0 && pct < 100)) throw new ValidationError('Canary share is between 1 and 99 percent');
   const snapshot = { releaseId: r.id, release: r.name, unit: m.unit, area: AREA[m.kind as UnitKind], env: e.id, envName: e.name, at: at?.toISOString() || null, canaryPercent: pct, autoRollback: !!data.autoRollback, thresholds: data.thresholds || null, checksum: m.checksum };
-  const review = await prisma.reviewRequest.create({ data: { projectId: r.projectId, targetType: 'unit_activate', targetId: r.id, title: `${r.name} live in ${e.name}${pct ? ` (canary ${pct}%)` : ''}${at ? ` at ${at.toISOString().slice(0, 16).replace('T', ' ')}` : ''}`, submittedBy: who(user), note: data.note, evidence: { check, diff: m.diff, cases: m.cases } as any, snapshot: snapshot as any } });
+  const review = await prisma.reviewRequest.create({ data: { projectId: r.projectId, targetType: 'unit_activate', targetId: r.id, title: `${r.name} live in ${e.name}${pct ? ` (canary ${pct}%)` : ''}${at ? ` at ${localStamp(at)}` : ''}`, submittedBy: who(user), note: data.note, evidence: { check, diff: m.diff, cases: m.cases } as any, snapshot: snapshot as any } });
   await audit(r.projectId, user, 'unit.activate.request', r.id, snapshot);
   return { review: review.id, check, ...snapshot };
 }

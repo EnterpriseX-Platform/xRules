@@ -10,6 +10,7 @@ import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.
 import { assertProjectAccess } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { currentEnvironment } from '../modules/index.js';
+import { localStamp } from '../utils/stamp';
 
 export const KINDS = ['words', 'valueSets', 'reasonCodes', 'productSettings', 'topics', 'rules', 'flows', 'apis', 'testCases', 'connections'] as const;
 export type Kind = typeof KINDS[number];
@@ -348,7 +349,7 @@ export async function performRollback(releaseId: string, user: AuthUser) {
   const rel = await prisma.release.findUnique({ where: { id: releaseId } }); if (!rel) throw new NotFoundError('Release');
   const bundle = (rel.manifest as any).bundle as Bundle;
   const res = await applyBundle(rel.projectId, bundle, user, { publish: true, approved: true, message: `Rollback to ${rel.name}` });
-  const name = `${rel.name} (rollback ${new Date().toISOString().slice(0, 16).replace('T', ' ')})`;
+  const name = `${rel.name} (rollback ${localStamp()})`;
   const { create } = await import('../services/releases.service.js');
   const created = await create({ projectId: rel.projectId, name, description: `Rollback to ${rel.name}`, rolledBackFrom: rel.id } as any, user, { skipAccess: true });
   const env = await prisma.environment.findFirst({ where: { projectId: rel.projectId, slug: { equals: currentEnvironment(), mode: 'insensitive' } } });

@@ -9,6 +9,7 @@ import { randomUUID } from 'crypto';
 import { prisma } from '../config/database.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
+import { localStamp } from '../utils/stamp';
 
 export interface FixSession {
   id: string; userId: string; email: string; reason: string; ticket?: string | null; minutes: number;
@@ -175,7 +176,7 @@ export async function emergencyFix(body: { projectId: string; ruleId: string; de
   if (!s) throw new ForbiddenError('Changes in PROD need a fix session (System Administrator, break-glass)');
   const rel = await import('./releases.service.js');
   const prod = await prisma.environment.findFirst({ where: { projectId: rule.projectId, slug: { equals: 'prod', mode: 'insensitive' } } });
-  const stamp = new Date().toISOString().slice(0, 19).replace('T', ' '); // release names are unique: keep seconds
+  const stamp = localStamp(new Date(), true); // release names are unique: keep seconds
   const before = await rel.create({ projectId: rule.projectId, name: `Emergency before ${stamp}`, description: `Fix session ${s.id}: ${s.reason}` } as any, user, { skipAccess: true });
   const oldDef = rule.definition;
   const rules = await import('./rules.service.js');
