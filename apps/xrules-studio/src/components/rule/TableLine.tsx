@@ -56,6 +56,9 @@ export function TableLine({ table, name, label, words = [], get, onChange, readO
   const [importing, setImporting] = useState(false);
   const [pasted, setPasted] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
+  // read view first: only the data rows in a tight grid; a click opens the table for changes
+  const [editing, setEditing] = useState(false);
+  const [all, setAll] = useState(false);
   const gone = useLocalRemove<any>(x => x.id);
   const given = get && (() => { try { return evalTable(table as any, get, name); } catch { return null; } })();
   const show = (w: string) => { const v = get?.(w); return v === undefined || v === null || v === '' ? 'empty' : String(v); };
@@ -200,8 +203,39 @@ export function TableLine({ table, name, label, words = [], get, onChange, readO
     );
   }
 
+  if ((ro || !editing) && table.kind !== 'split' as any) {
+    const head: string[] = []; const rows: { cells: string[]; hit?: boolean }[] = []; const num: boolean[] = [];
+    if (table.kind === 'points') {
+      const t = table as PointsTable; head.push('Characteristic', 'Value', 'Points'); num.push(false, false, true);
+      if (t.base) rows.push({ cells: ['Starting points', '', valText(t.base)] });
+      t.attrs.forEach((a, i) => (a.bins || []).forEach((b, j) => rows.push({ cells: [j === 0 ? label(a.word) : '', condText(b.when), valText(b.points) + (b.reason ? ` · ${b.reason}` : '')], hit: !!get && given?.hit.bins?.[i] === j })));
+    } else if (table.kind === 'lookup') {
+      const t = table as LookupTable; const outs = t.outputs && t.outputs.length ? t.outputs : [name];
+      head.push(...t.inputs.map(label), ...outs.map(label)); num.push(...t.inputs.map(() => false), ...outs.map(() => true));
+      (t.rows || []).forEach((r, i) => rows.push({ cells: [...t.inputs.map((_, j) => (isAnyCond(r.when[j]) ? 'any' : condText(r.when[j]))), ...outs.map((_, j) => valText(r.then[j] ?? null))], hit: !!get && given?.hit.row === i }));
+      if ((t.otherwise || []).some(v => v !== null && v !== undefined)) rows.push({ cells: ['Otherwise', ...t.inputs.slice(1).map(() => ''), ...outs.map((_, j) => valText(t.otherwise?.[j] ?? null))], hit: !!get && !!given?.hit.otherwise });
+    } else {
+      const t = table as GridTable; head.push(`${label(t.row)} \\ ${label(t.col)}`, ...t.cols.map(condText)); num.push(false, ...t.cols.map(() => true));
+      (t.rows || []).forEach((c, i) => rows.push({ cells: [condText(c), ...t.cols.map((_, j) => valText(t.values?.[i]?.[j] ?? null))], hit: !!get && given?.hit.row === i }));
+      if (t.otherwise !== null && t.otherwise !== undefined) rows.push({ cells: ['Otherwise', valText(t.otherwise)] });
+    }
+    const shown = all || rows.length <= 8 ? rows : rows.slice(0, 8);
+    const td = 'px-2 h-6 whitespace-nowrap';
+    return (
+      <div data-table-kind={table.kind} className="space-y-0.5">
+        <table onClick={ro ? undefined : () => setEditing(true)} title={ro ? undefined : 'Click to change the table'}
+          className={`text-[13px] leading-6 bg-white border border-[#e0e0e0] ${ro ? '' : 'cursor-pointer hover:outline hover:outline-1 hover:outline-[#0f62fe]'}`}>
+          <thead><tr className="bg-[#e0e0e0]">{head.map((h, i) => <th key={i} className={`${td} font-semibold ${num[i] ? 'text-right' : 'text-left'}`}>{h}</th>)}</tr></thead>
+          <tbody>{shown.map((r, i) => <tr key={i} className={`border-t border-[#e0e0e0] ${r.hit ? hitBg : ''}`}>{r.cells.map((c, j) => <td key={j} className={`${td} tabular-nums ${num[j] ? 'text-right' : ''} ${c === 'any' || c === 'Otherwise' ? 'text-[#6f6f6f]' : ''}`}>{c}</td>)}</tr>)}</tbody>
+        </table>
+        {rows.length > 8 && <button type="button" className="h-6 px-2 text-[13px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setAll(!all)}>{all ? 'Show fewer rows' : `Show all ${rows.length} rows`}</button>}
+        {problems.length > 0 && <div className="text-[13px] text-[#8e6a00]">{problems.join(' · ')}</div>}
+      </div>
+    );
+  }
   return (
     <div className="space-y-1" data-table-kind={table.kind}>
+      {!ro && <button type="button" className={link} onClick={() => setEditing(false)}>Done</button>}
       {body}
       {problems.length > 0 && <ul className="text-[14px] text-[#8e6a00] space-y-0.5">{problems.map(p => <li key={p}>{p}</li>)}</ul>}
       {get && given && <div className="text-[14px] text-[#525252]">With the Try-with values: <b className="font-semibold text-[#161616] tabular-nums">{label(name)} = {valText(given.value)}</b>{given.reasons?.length ? ` · ${given.reasons.join(', ')}` : ''}</div>}

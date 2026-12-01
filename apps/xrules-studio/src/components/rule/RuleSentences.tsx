@@ -39,11 +39,11 @@ export const OP_TH: { value: string; label: string; args: 0 | 1 | 2 }[] = [
   { value: 'C TXT', label: 'contains', args: 1 },
   { value: '!C TXT', label: 'does not contain', args: 1 },
   { value: 'STARTS', label: 'starts with', args: 1 },
-  { value: 'WITHIN DAYS', label: 'is within the last … days', args: 1 },
-  { value: 'SINCE DAYS >', label: 'is more than … days ago', args: 1 },
-  { value: 'SINCE DAYS <', label: 'is less than … days ago', args: 1 },
-  { value: 'SINCE MONTHS >=', label: 'is at least … months ago', args: 1 },
-  { value: 'SINCE MONTHS <', label: 'is less than … months ago', args: 1 },
+  { value: 'WITHIN DAYS', label: 'is within the last', args: 1 },
+  { value: 'SINCE DAYS >', label: 'was more than', args: 1 },
+  { value: 'SINCE DAYS <', label: 'was less than', args: 1 },
+  { value: 'SINCE MONTHS >=', label: 'was at least', args: 1 },
+  { value: 'SINCE MONTHS <', label: 'was under', args: 1 },
 ];
 /** Comparisons for dates, counted back from the decision date. */
 const DATE_OPS = ['WITHIN DAYS', 'SINCE DAYS >', 'SINCE DAYS <', 'SINCE MONTHS >=', 'SINCE MONTHS <'];
