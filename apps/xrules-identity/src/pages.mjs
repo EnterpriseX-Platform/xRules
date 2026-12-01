@@ -3,6 +3,11 @@
 // Sign-in is identifier-first: the e-mail, then the password. Step 2 is shown for any e-mail, so the page never
 // tells which accounts exist.
 
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+// the stylesheet's address carries its hash, so a new release is never shown with a cached old one
+const CSS_V = createHash("sha256").update(readFileSync(new URL("../static/idp.css", import.meta.url))).digest("hex").slice(0, 10);
+
 /** @param {unknown} s */
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] || c);
 
@@ -11,7 +16,7 @@ const LOGO = `<svg viewBox="0 0 32 32" width="32" height="32" fill="none" aria-h
 /** @param {{ prefix: string, title: string, body: string }} o */
 function page(o) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(o.title)} · xRules</title><link rel="stylesheet" href="${esc(o.prefix)}/static/idp.css"></head>
+<title>${esc(o.title)} · xRules</title><link rel="stylesheet" href="${esc(o.prefix)}/static/idp.css?v=${CSS_V}"></head>
 <body><main class="card">
 <div class="brand">${LOGO}<span>xRules</span></div>
 ${o.body}</main></body></html>`;
