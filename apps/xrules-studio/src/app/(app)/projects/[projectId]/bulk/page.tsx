@@ -37,7 +37,7 @@ export default function BulkPage() {
   });
   return (
     <div className="page-pad">
-      <PageHead title="Bulk Runs" actions={perms.write ? (<Btn onClick={() => setOpen(true)}>New Bulk Run</Btn>) : undefined} />
+      <PageHead title="Backtests" actions={perms.write ? (<Btn onClick={() => setOpen(true)}>New Bulk Run</Btn>) : undefined} />
       {open && (
         <Modal title="New bulk run" onClose={() => setOpen(false)} wide onSubmit={() => create.mutate()} submitLabel="Start run" submitDisabled={!f.target || create.isPending || (f.sourceKind === 'file' && !file) || (f.sourceKind === 'sql' && (!f.connection || !f.sql)) || (f.wbOn === 'yes' && (!f.wbConnection || !f.wbTable || !f.wbColumns))} error={create.error ? String((create.error as any).message) : null}>
           <div className="grid gap-4 md:grid-cols-3">

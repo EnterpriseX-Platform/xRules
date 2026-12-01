@@ -23,7 +23,7 @@ export default function MonitorOverview() {
   ];
   return (
     <div className="page-pad max-w-[1100px]">
-      <PageHead title="Monitor" />
+      <PageHead title="Overview" />
       <div className="text-[14px] text-[#161616] mb-6 tabular-nums">
         {n(o.callsToday)} REST API calls in the last 24 hours{diff !== null && <span className="text-[#525252]"> · {diff >= 0 ? '+' : ''}{diff}% on the day before</span>}
         {o.bulkRunning ? <span className="text-[#525252]"> · {o.bulkRunning} bulk run{o.bulkRunning === 1 ? '' : 's'} in progress</span> : null}

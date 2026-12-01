@@ -7,7 +7,7 @@ const router = Router();
 router.get('/', authMiddleware, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const workspace = (req.query.workspace as string) || req.user!.tenantId || '';
-    const result = await apikeysService.listApiKeys(workspace, req.user!);
+    const result = await apikeysService.listApiKeys(workspace, req.user!, req.query.project_id as string | undefined);
     res.json({ success: true, data: result });
   } catch (err) { next(err); }
 });

@@ -28,7 +28,7 @@ export default function ModelsPage() {
   return (
     <PageContent>
       <PageHeader
-        title={'Models & scorecards'}
+        title="Models"
         description="Train, evaluate and publish models · used by Model Call rules"
         stats={[{ label: 'Total', value: rows.length }]}
         actions={<button className="btn-primary" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />New model</button>}

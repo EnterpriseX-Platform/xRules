@@ -159,7 +159,7 @@ r.get('/audit', authMiddleware, h(req => gov.trail(String(req.query.project_id),
 r.get('/executions/:id/trace', authMiddleware, h(async req => {
   const e = await prisma.execution.findUnique({ where: { id: req.params.id }, include: { flow: true, rule: true } });
   if (!e) throw new NotFoundError('Execution');
-  await assertProjectAccess((e.flow || e.rule)!.projectId, req.user);
+  await (await import('../platform/scope.js')).assertInScope((e.flow || e.rule)?.projectId, req.query.project_id as string | undefined, req.user, 'Execution');
   const shown = await (await import('../services/access.service.js')).inputsVisible(req.user, e);
   if (!shown) return { id: e.id, full: null, trace: null, findings: e.findings, lineage: null, ms: e.duration, status: e.status, error: e.error, targetType: e.targetType, requestId: e.requestId, inputHidden: true };
   return { id: e.id, full: e.traceFull, trace: e.trace, findings: e.findings, lineage: e.lineage, ms: e.duration, status: e.status, error: e.error, targetType: e.targetType, requestId: e.requestId };
@@ -299,11 +299,19 @@ r.post('/monitor/live/rollup', authMiddleware, h(async () => (await DM()).rollup
 r.get('/monitor/inbox', authMiddleware, h(async req => (await DM()).inbox(req.user)));
 r.post('/monitor/inbox/read', authMiddleware, h(async req => (await DM()).markRead(req.user, req.body?.id)));
 r.post('/alerts/decision', authMiddleware, h(async req => (await DM()).addAlert(req.body || {}, req.user)));
+/** A decision alert belongs to the project of the product it watches: other projects' alerts do not exist for the caller. */
+async function alertTopicVisible(a: { metric: string; target: string | null }, user: any) {
+  if (!String(a.metric).startsWith('decision_')) return;
+  const t = a.target ? await prisma.topic.findUnique({ where: { id: a.target }, select: { projectId: true } }) : null;
+  if (!t) throw new NotFoundError('Alert');
+  await assertProjectAccess(t.projectId, user).catch(() => { throw new NotFoundError('Alert'); });
+}
 // POST …/remove as well as DELETE: the WAF in front of some environments refuses DELETE
 const removeAlert = h(async req => {
   const a = await prisma.alertRule.findUnique({ where: { id: req.params.id } }); if (!a) throw new NotFoundError('Alert');
   if (!String(a.metric).startsWith('decision_')) throw new ValidationError('Built-in conditions can be turned off, not removed');
   await assertProjectAccess(a.projectId, req.user, 'write');
+  await alertTopicVisible(a, req.user);
   await prisma.alertRule.delete({ where: { id: a.id } }); return { ok: true };
 });
 r.delete('/alerts/:id', authMiddleware, removeAlert);
@@ -313,17 +321,28 @@ r.get('/alerts', authMiddleware, h(async req => {
   const hub = await integrationProject((req.user as any).tenant.id);
   const p = await assertProjectAccess(hub.id, req.user);
   const m = await import('../platform/monitor.js'); await m.ensureDefaultAlerts(p.id);
-  return { rules: await prisma.alertRule.findMany({ where: { projectId: p.id }, orderBy: { createdAt: 'asc' } }),
-    events: await prisma.alertEvent.findMany({ where: { rule: { projectId: p.id } }, include: { rule: { select: { name: true, metric: true } } }, orderBy: { startedAt: 'desc' }, take: 100 }),
-    topics: await prisma.topic.findMany({ where: { deletedAt: null, projectId: { in: (await prisma.project.findMany({ where: { workspaceId: p.workspaceId }, select: { id: true } })).map(x => x.id) } }, select: { id: true, name: true, product: true }, orderBy: { name: 'asc' } }) };
+  // decision alerts watch one product (target = topic id): only those of the selected project (or of the projects the user can see)
+  const ids = await projectScope(req.query.project_id as string | undefined, req.user);
+  const topics = await prisma.topic.findMany({ where: { deletedAt: null, projectId: { in: ids } }, select: { id: true, name: true, product: true }, orderBy: { name: 'asc' } });
+  const tIds = topics.map(t => t.id);
+  const ruleWhere = { projectId: p.id, OR: [{ NOT: { metric: { startsWith: 'decision_' } } }, { target: { in: tIds } }] };
+  return { rules: await prisma.alertRule.findMany({ where: ruleWhere, orderBy: { createdAt: 'asc' } }),
+    events: await prisma.alertEvent.findMany({ where: { rule: ruleWhere }, include: { rule: { select: { name: true, metric: true } } }, orderBy: { startedAt: 'desc' }, take: 100 }),
+    topics };
 }));
 r.put('/alerts/:id', authMiddleware, h(async req => {
   const a = await prisma.alertRule.findUnique({ where: { id: req.params.id } }); if (!a) throw new NotFoundError('Alert');
   await assertProjectAccess(a.projectId, req.user, 'write');
+  await alertTopicVisible(a, req.user);
   const u: any = {}; for (const k of ['threshold', 'windowMin', 'enabled', 'channels', 'name']) if (req.body[k] !== undefined) u[k] = req.body[k];
   return prisma.alertRule.update({ where: { id: a.id }, data: u });
 }));
-r.post('/alerts/events/:id/ack', authMiddleware, h(async req => prisma.alertEvent.update({ where: { id: req.params.id }, data: { ackBy: req.user.email } })));
+r.post('/alerts/events/:id/ack', authMiddleware, h(async req => {
+  const ev = await prisma.alertEvent.findUnique({ where: { id: req.params.id }, include: { rule: { select: { projectId: true } } } });
+  if (!ev || ev.rule.projectId !== (await integrationProject((req.user as any).tenant?.id || '')).id) throw new NotFoundError('Alert');
+  await assertProjectAccess(ev.rule.projectId, req.user, 'write');
+  return prisma.alertEvent.update({ where: { id: ev.id }, data: { ackBy: req.user.email } });
+}));
 r.post('/alerts/evaluate', authMiddleware, h(async () => (await import('../platform/queue.js')).enqueue('alerts.evaluate', {})));
 
 // ---- Triggers

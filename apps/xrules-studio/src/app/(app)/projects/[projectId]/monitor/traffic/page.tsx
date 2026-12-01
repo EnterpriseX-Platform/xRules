@@ -49,7 +49,7 @@ export default function TrafficPage() {
   const { data: t } = useQuery({ queryKey: ['traffic', projectId, hours], queryFn: () => api.get<any>(`/platform/monitor/traffic?project_id=${projectId}&hours=${hours}`), refetchInterval: 30000 });
   return (
     <div className="page-pad">
-      <PageHead title="API Traffic"
+      <PageHead title="API traffic"
         actions={<div className="w-44"><Dropdown value={hours} onChange={setHours} options={[{ value: '1', label: '1 hour' }, { value: '24', label: '24 hours' }, { value: '168', label: '7 days' }, { value: '720', label: '30 days' }]} /></div>} />
       {t && <>
         <Panel title="Calls per hour" className="mb-4">{t.series.length ? <Bars series={t.series} hours={Number(hours)} /> : <div className="text-[14px] text-[#525252]">No calls yet</div>}

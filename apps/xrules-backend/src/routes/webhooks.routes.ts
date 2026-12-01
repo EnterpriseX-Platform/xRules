@@ -5,22 +5,24 @@ import { prisma } from '../config/database.js';
 
 const r = Router();
 
-async function workspaceForUser(userId: string): Promise<string | null> {
-  const m = await prisma.workspaceMember.findFirst({ where: { userId } });
-  return m?.workspaceId || null;
+// the tenant of this request (never "the first tenant the user belongs to", which showed another tenant's webhooks)
+async function workspaceForUser(req: any): Promise<string | null> {
+  if (req.tenant?.id) return req.tenant.id;
+  const m = await prisma.workspaceMember.findMany({ where: { userId: req.user.userId }, take: 2 });
+  return m.length === 1 ? m[0].workspaceId : null;
 }
 
 r.get('/', authMiddleware, async (req, res, next) => {
   try {
-    const wsId = (req.query.workspaceId as string) || (await workspaceForUser(req.user!.userId));
+    const wsId = (req.query.workspaceId as string) || (await workspaceForUser(req));
     if (!wsId) { res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'workspaceId required' } }); return; }
-    res.json({ success: true, data: await svc.list(wsId, req.user!) });
+    res.json({ success: true, data: await svc.list(wsId, req.user!, req.query.project_id as string | undefined) });
   } catch (e) { next(e); }
 });
 
 r.post('/', authMiddleware, async (req, res, next) => {
   try {
-    const wsId = req.body.workspaceId || (await workspaceForUser(req.user!.userId));
+    const wsId = req.body.workspaceId || (await workspaceForUser(req));
     if (!wsId) { res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'workspaceId required' } }); return; }
     const created = await svc.create({ ...req.body, workspaceId: wsId }, req.user!);
     res.status(201).json({ success: true, data: created, secret: (created as any).secret });

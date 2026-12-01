@@ -110,7 +110,7 @@ r.get('/executions/:id', authMiddleware, async (req, res, next) => {
   try {
     const e = await prisma.execution.findUnique({ where: { id: req.params.id }, include: { flow: true, rule: true } });
     if (!e) throw new NotFoundError('Execution');
-    await assertProjectAccess((e.flow || e.rule)!.projectId, req.user!);
+    await (await import('../platform/scope.js')).assertInScope((e.flow || e.rule)?.projectId, req.query.project_id as string | undefined, req.user!, 'Execution');
     const shown = await (await import('../services/access.service.js')).inputsVisible(req.user!, e);
     ok(res, { ...e, ...(!shown && { input: null, trace: null, traceFull: null, lineage: null, inputHidden: true }), createdAt: e.createdAt.toISOString(), name: e.flow?.name || e.rule?.name, slug: e.flow?.slug || e.rule?.slug });
   } catch (err) { next(err); }

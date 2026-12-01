@@ -9,12 +9,12 @@ import { executionsApi, api } from '@/lib/api';
 import { Table, Td, Tag, fmtTime } from '@/components/pipeline/ui';
 
 export default function ExecutionsPage() {
+  const { projectId } = useParams<{ projectId: string }>();
   const { data: rows = [], isLoading } = useQuery({
-    queryKey: ['executions'],
-    queryFn: () => executionsApi.list({ limit: 100 }),
+    queryKey: ['executions', projectId],
+    queryFn: () => executionsApi.list({ limit: 100, project_id: projectId }),
   });
 
-  const { projectId } = useParams<{ projectId: string }>();
   const { data: flowRuns = [] } = useQuery({ queryKey: ['flow-executions', projectId], queryFn: () => api.get<any[]>(`/data/flow-executions?project_id=${projectId}`) });
 
   return (

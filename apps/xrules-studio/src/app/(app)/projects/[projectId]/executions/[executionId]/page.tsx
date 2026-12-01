@@ -10,7 +10,7 @@ const SEV: Record<string, any> = { ERROR: 'red', WARNING: 'orange', SKIPPED: 'gr
 
 export default function ExecutionDetailPage() {
   const { projectId, executionId } = useParams<{ projectId: string; executionId: string }>();
-  const { data: e } = useQuery({ queryKey: ['execution', executionId], queryFn: () => api.get<any>(`/data/executions/${executionId}`) });
+  const { data: e } = useQuery({ queryKey: ['execution', executionId], queryFn: () => api.get<any>(`/data/executions/${executionId}?project_id=${projectId}`) });
   if (!e) return <div className="page-pad" />;
   const out = e.output || {}; const findings: any[] = e.findings || out.findings || []; const lin = e.lineage || out.lineage || {};
   const s = out.summary || {};

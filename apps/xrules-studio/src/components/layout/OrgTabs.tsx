@@ -18,14 +18,14 @@ const GROUPS: { title: string; items: { key: string; href: string }[] }[] = [
     { key: 'Identity provider', href: '/settings/identity' },
   ] },
   { title: 'Integration', items: [
-    { key: 'API Keys', href: '/settings/api-keys' },
+    { key: 'API keys', href: '/settings/api-keys' },
     { key: 'Webhooks', href: '/settings/webhooks' },
     { key: 'AI models', href: '/settings/ai-models' },
   ] },
   { title: 'Governance', items: [
     { key: 'Testing mode', href: '/settings/testing' },
     { key: 'Break-glass', href: '/settings/break-glass' },
-    { key: 'Audit', href: '/settings/audit' },
+    { key: 'Admin audit', href: '/settings/audit' },
   ] },
 ];
 const ITEMS = GROUPS.flatMap(g => g.items);
@@ -33,9 +33,9 @@ const ITEMS = GROUPS.flatMap(g => g.items);
 function useActive() {
   const path = usePathname() || '';
   const tab = useSearchParams()?.get('tab') || '';
-  if (/\/integrations\/api-keys/.test(path)) return 'API Keys';
+  if (/\/integrations\/api-keys/.test(path)) return 'API keys';
   if (/\/integrations\/webhooks/.test(path)) return 'Webhooks';
-  if (/\/audit$/.test(path)) return 'Audit';
+  if (/\/audit$/.test(path)) return 'Admin audit';
   return ITEMS.find(t => t.href !== '/settings' && path.startsWith(t.href))?.key
     ?? (tab === 'Members' || tab === 'Roles' ? tab : path === '/settings' || path === '/settings/tenant' ? 'General' : '');
 }
@@ -50,7 +50,7 @@ function Inner({ title, children, actions, tabs }: { title?: string; children?: 
       {/* the page's own name (Teams, Identity provider…), with its actions in the sticky header */}
       <div className="page-head">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-[24px] leading-8 text-[#161616] flex-1">{active === 'General' ? ((t as any)?.name || title || 'Organization') : active || title || 'Organization'}</h1>
+          <h1 className="text-[24px] leading-8 text-[#161616] flex-1">{active === 'General' ? 'Organization' : active || title || 'Organization'}</h1>
           {actions && <div className="page-actions flex items-center gap-2">{actions}</div>}
         </div>
         {tabs && <div className="mt-2">{tabs}</div>}

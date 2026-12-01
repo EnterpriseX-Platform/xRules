@@ -17,9 +17,15 @@ const fmt = (w: any, includeSecret = false) => ({
   secret: includeSecret ? w.secret : undefined,
 });
 
-export async function list(workspaceId: string, user: AuthUser) {
+export async function list(workspaceId: string, user: AuthUser, projectIdOrSlug?: string) {
   await assertWorkspaceAccess(workspaceId, user);
-  const rows = await prisma.webhook.findMany({ where: { workspaceId }, orderBy: { createdAt: 'desc' } });
+  let rows = await prisma.webhook.findMany({ where: { workspaceId }, orderBy: { createdAt: 'desc' } });
+  // seen from a project: webhooks on that project's rules, plus tenant-wide ones (no rule list)
+  if (projectIdOrSlug && projectIdOrSlug !== '_all') {
+    const [pid] = await (await import('../platform/scope.js')).projectScope(projectIdOrSlug, user);
+    const mine = new Set((await prisma.rule.findMany({ where: { projectId: pid, id: { in: rows.flatMap(w => w.ruleIds) } }, select: { id: true } })).map(r => r.id));
+    rows = rows.filter(w => !w.ruleIds.length || w.ruleIds.some(id => mine.has(id)));
+  }
   return rows.map(w => fmt(w));
 }
 

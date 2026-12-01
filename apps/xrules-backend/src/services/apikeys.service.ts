@@ -13,7 +13,7 @@ function hashKey(key: string): string {
   return crypto.createHash('sha256').update(key).digest('hex');
 }
 
-export async function listApiKeys(workspaceSlug: string, user: AuthUser) {
+export async function listApiKeys(workspaceSlug: string, user: AuthUser, projectIdOrSlug?: string) {
   const workspace = await prisma.workspace.findUnique({ where: { slug: workspaceSlug } });
   if (!workspace) throw new NotFoundError('Workspace');
 
@@ -22,8 +22,23 @@ export async function listApiKeys(workspaceSlug: string, user: AuthUser) {
   });
   if (!membership) throw new ForbiddenError('Access denied');
 
+  // seen from a project: only the keys that may call that project's APIs (keys limited to other projects or to
+  // APIs that run other projects' flows are left out); "_all" or none = the tenant-level list
+  let where: any = { workspaceId: workspace.id };
+  let projectIdsOf: Map<string, Set<string>> | null = null;
+  if (projectIdOrSlug && projectIdOrSlug !== '_all') {
+    const { projectScope } = await import('../platform/scope.js');
+    const [pid] = await projectScope(projectIdOrSlug, user);
+    const p = await prisma.project.findUnique({ where: { id: pid }, select: { workspaceId: true } });
+    if (p?.workspaceId !== workspace.id) throw new NotFoundError('Project');
+    const ops = await prisma.apiOperation.findMany({ where: { spec: { project: { workspaceId: workspace.id } } }, select: { specId: true, flow: { select: { projectId: true } } } });
+    projectIdsOf = new Map();
+    for (const o of ops) { const s = projectIdsOf.get(o.specId) ?? new Set<string>(); if (o.flow?.projectId) s.add(o.flow.projectId); projectIdsOf.set(o.specId, s); }
+    const specs = [...projectIdsOf].filter(([, s]) => s.has(pid)).map(([id]) => id);
+    where = { workspaceId: workspace.id, OR: [{ projectIds: { has: pid } }, { specIds: { hasSome: specs.length ? specs : ['\u0000'] } }, { AND: [{ projectIds: { isEmpty: true } }, { specIds: { isEmpty: true } }] }] };
+  }
   const keys = await prisma.apiKey.findMany({
-    where: { workspaceId: workspace.id },
+    where,
     orderBy: { createdAt: 'desc' },
     include: { createdBy: { select: { id: true, name: true, email: true } } },
   });
@@ -40,6 +55,7 @@ export async function listApiKeys(workspaceSlug: string, user: AuthUser) {
     expiresAt: k.expiresAt?.toISOString() || null,
     lastUsedAt: k.lastUsedAt?.toISOString() || null,
     createdBy: k.createdBy,
+    projectIds: k.projectIds,
     createdAt: k.createdAt.toISOString(),
   }));
 }

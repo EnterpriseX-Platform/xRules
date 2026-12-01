@@ -71,6 +71,13 @@ export async function projectScope(idOrSlug: string | undefined, user: AuthUser)
   return [p.id];
 }
 
+/** A single item fetched by id must belong to the project the caller is looking at: otherwise it does not exist for them (404). */
+export async function assertInScope(itemProjectId: string | null | undefined, requested: string | undefined, user: AuthUser, what = 'Item') {
+  if (!itemProjectId) throw new NotFoundError(what);
+  const ids = await projectScope(requested, user).catch(() => [] as string[]);
+  if (!ids.includes(itemProjectId)) throw new NotFoundError(what);
+}
+
 /** Project a new item should belong to when it is created from a tenant-level screen. */
 export async function projectForCreate(idOrSlug: string | undefined, user: AuthUser, fallbackFrom?: { flowId?: string; ruleId?: string }) {
   if (idOrSlug && idOrSlug !== ALL_PROJECTS) return assertProjectAccess(idOrSlug, user, 'write');

@@ -5,17 +5,17 @@ import type { AuthUser } from '../middleware/auth.js';
 import { parsePagination } from '../utils/pagination.js';
 
 export async function listExecutions(
-  query: { rule_id?: string; status?: string; page?: string; limit?: string },
+  query: { rule_id?: string; status?: string; page?: string; limit?: string; project_id?: string },
   user: AuthUser,
   tenant?: TenantCtx,
 ) {
   const { page, limit, skip } = parsePagination(query);
 
   const where: any = {};
-  if (tenant) {
-    const ids = await visibleProjectIds(user.userId, tenant);
-    where.OR = [{ rule: { projectId: { in: ids } } }, { flow: { projectId: { in: ids } } }];
-  }
+  // always scoped: the selected project, or (tenant-level page) every project the user can see in this tenant
+  if (!tenant && !query.project_id) throw new ForbiddenError('Choose a project');
+  const ids = query.project_id ? await (await import('../platform/scope.js')).projectScope(query.project_id, user) : await visibleProjectIds(user.userId, tenant!);
+  where.OR = [{ rule: { projectId: { in: ids } } }, { flow: { projectId: { in: ids } } }];
 
   if (query.rule_id) {
     const rule = await prisma.rule.findUnique({
@@ -35,6 +35,7 @@ export async function listExecutions(
       throw new ForbiddenError('Access denied');
     }
 
+    if (!ids.includes(rule.projectId)) throw new NotFoundError('Rule');
     where.ruleId = query.rule_id;
   }
 
