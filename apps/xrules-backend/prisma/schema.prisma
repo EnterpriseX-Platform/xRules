@@ -1030,6 +1030,9 @@ model ApiOperation {
   targetType     String?
   targetId       String?
   rateLimitPerMin Int?
+  /// serve a pinned release, or the release live in this environment (a promotion-path stage); empty = the server's own
+  environment    String?
+  releaseId      String?
   deprecated     Boolean  @default(false)
   examples       Json?
   errors         Json?

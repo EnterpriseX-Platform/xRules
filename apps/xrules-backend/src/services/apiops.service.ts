@@ -14,10 +14,10 @@ import { diff, flatten, forAjv, to31, type Change } from '../utils/jsonschema.js
 import { apiAjv } from '../utils/ajv.js';
 import { invalidateArtifacts } from '../platform/runner.js';
 
-type OpDraft = { requestSchema?: any; responseSchema?: any; meta?: { publicPath?: string; summary?: string; rateLimitPerMin?: number | null; deprecated?: boolean; examples?: any; errors?: any } };
+type OpDraft = { requestSchema?: any; responseSchema?: any; meta?: { publicPath?: string; summary?: string; rateLimitPerMin?: number | null; deprecated?: boolean; examples?: any; errors?: any; environment?: string | null; releaseId?: string | null } };
 type Draft = { components?: any; ops?: Record<string, OpDraft>; products?: Record<string, any>; savedAt?: string; savedBy?: string };
 
-const META = ['publicPath', 'summary', 'rateLimitPerMin', 'deprecated', 'examples', 'errors'] as const;
+const META = ['publicPath', 'summary', 'rateLimitPerMin', 'deprecated', 'examples', 'errors', 'environment', 'releaseId'] as const;
 const PUB_SEG = /^(?:[a-z0-9]+(?:-[a-z0-9]+)*|\{[a-zA-Z_][a-zA-Z0-9_]*\})$/;
 const RESERVED_TOP = new Set(['openapi.json', 'openapi.yaml', 'apis']);
 
@@ -59,18 +59,19 @@ export async function view(specId: string, user: AuthUser) {
   const gw = s.operations.some(isGateway);
   const products = gw ? await productsOf(s.projectId) : {};
   const topics = await prisma.topic.findMany({ where: { id: { in: s.operations.map(o => targetOf(o).id).filter(Boolean) as string[] } }, select: { id: true, name: true, product: true } });
+  const ruleNames = new Map((await prisma.rule.findMany({ where: { id: { in: s.operations.filter(o => ['rule', 'scorecard'].includes(String((o as any).targetType))).map(o => String((o as any).targetId)) } }, select: { id: true, name: true } })).map(r => [r.id, r.name]));
   const ops = s.operations.map(o => {
     const d = draft?.ops?.[o.id];
     const t = targetOf(o); const tp = topics.find(x => x.id === t.id);
     return { id: o.id, method: o.method, path: o.path, publicPath: o.publicPath, summary: o.summary, flowId: o.flowId, flowStatus: o.flow?.status?.toLowerCase(),
-      target: { ...t, name: t.type === 'gateway' ? 'Decision gateway (product in the body)' : tp ? (tp.product || tp.name) : o.flow?.name },
-      rateLimitPerMin: o.rateLimitPerMin, deprecated: o.deprecated, examples: o.examples, errors: o.errors,
+      target: { ...t, name: t.type === 'gateway' ? 'Decision gateway (product in the body)' : tp ? (tp.product || tp.name) : ruleNames.get(String(t.id)) || o.flow?.name },
+      rateLimitPerMin: o.rateLimitPerMin, deprecated: o.deprecated, examples: o.examples, errors: o.errors, environment: (o as any).environment ?? null, releaseId: (o as any).releaseId ?? null,
       live: { requestSchema: o.requestSchema, responseSchema: o.responseSchema },
       draft: d ? { requestSchema: d.requestSchema ?? o.requestSchema, responseSchema: d.responseSchema ?? o.responseSchema, meta: d.meta || {} } : null };
   });
   const changes = draft ? changesOf(s, draft, products) : [];
   const older = await prisma.apiSpec.findMany({ where: { workspaceId: s.workspaceId, basePath: s.basePath, NOT: { id: s.id } }, select: { id: true, version: true, status: true, sunsetAt: true, projectId: true }, orderBy: { version: 'asc' } });
-  return { id: s.id, name: s.name, description: s.description, ownerTeam: s.ownerTeam, version: s.version, basePath: s.basePath, status: s.status.toLowerCase(), revision: s.revision,
+  return { id: s.id, projectId: s.projectId, name: s.name, description: s.description, ownerTeam: s.ownerTeam, version: s.version, basePath: s.basePath, status: s.status.toLowerCase(), revision: s.revision,
     reviewState: s.reviewState, sunsetAt: s.sunsetAt, tenant: s.project.workspace.slug, components: s.components || {}, draftComponents: draft?.components ?? null,
     products: Object.fromEntries(Object.entries(products).map(([k, v]) => [k, { ...v, draft: draft?.products?.[k] ?? null }])),
     operations: ops, draft: draft ? { savedAt: draft.savedAt, savedBy: draft.savedBy } : null, changes, breaking: changes.some(c => c.breaking),
@@ -111,6 +112,14 @@ export async function saveDraft(specId: string, body: Draft, user: AuthUser) {
       const clash = await prisma.apiOperation.findFirst({ where: { publicPath: m.publicPath, method: o.method, NOT: { id: o.id }, spec: { workspaceId: s.workspaceId, version: s.version } } });
       if (clash) throw new ValidationError(`${o.method} /v${s.version}${m.publicPath} is already used by another operation`);
     }
+    if (m.environment) {
+      const w = await prisma.workspace.findUnique({ where: { id: s.workspaceId }, select: { settings: true } });
+      const st: any = w?.settings || {}; const path: any[] = st.promotionPathByProject?.[s.projectId] || st.promotionPath || [];
+      const envs = await prisma.environment.findMany({ where: { projectId: s.projectId }, select: { name: true, slug: true } });
+      const ok = [...path.map((x: any) => String(x.name || x)), ...envs.flatMap(e => [e.name, e.slug])].some(n => n.toLowerCase() === String(m.environment).toLowerCase());
+      if (!ok) throw new ValidationError(`Environment '${m.environment}' is not a stage of the promotion path`);
+    }
+    if (m.releaseId && !(await prisma.release.findFirst({ where: { id: m.releaseId, projectId: s.projectId } }))) throw new ValidationError('Pick a release of this project');
     if (m.rateLimitPerMin !== undefined && m.rateLimitPerMin !== null && !(Number.isInteger(m.rateLimitPerMin) && m.rateLimitPerMin > 0)) throw new ValidationError('Rate limit: a whole number of calls a minute');
     if (d.requestSchema) compiles(d.requestSchema, comps, `${o.method} request`);
     if (d.responseSchema) compiles(d.responseSchema, comps, `${o.method} response`);
@@ -253,7 +262,23 @@ export async function addTargetOperation(specId: string, body: { targetType: str
     await prisma.flow.update({ where: { id: op.flowId }, data: { graph: f.graph as any } });
     await prisma.apiOperation.update({ where: { id: op.id }, data: { targetType: 'flow', targetId: f.id } });
     newOpId = op.id;
-  } else throw new ValidationError('Target: a product or a flow');
+  } else if (body.targetType === 'rule' || body.targetType === 'scorecard') {
+    const r = await prisma.rule.findFirst({ where: { id: body.targetId, projectId: s.projectId } });
+    if (!r) throw new ValidationError(`Pick a ${body.targetType} of this project`);
+    const ins: any = r.inputSchema && typeof r.inputSchema === 'object' && (r.inputSchema as any).properties ? r.inputSchema : { type: 'object', additionalProperties: true };
+    const outs: any = r.outputSchema && typeof r.outputSchema === 'object' && (r.outputSchema as any).properties ? r.outputSchema : { type: 'object' };
+    const op = await specs.addOperation(specId, { method, path: internal, summary: body.summary || (body.targetType === 'scorecard' ? `Score ${r.name}` : `Decide ${r.name}`), requestSchema: ins, responseSchema: outs }, user);
+    const step = body.targetType === 'scorecard'
+      ? { id: 'run', type: 'scorecard', position: { x: 300, y: 80 }, data: { label: r.name, rule: r.slug, outputAs: 'result' } }
+      : { id: 'run', type: 'ruleCall', position: { x: 300, y: 80 }, data: { label: r.name, ruleSlug: r.slug, outputAs: 'result' } };
+    const graph = { nodes: [
+      { id: 'in', type: 'apiInput', position: { x: 40, y: 80 }, data: { label: `${method} ${publicPath}`, api: s.name } }, step,
+      { id: 'out', type: 'apiResponse', position: { x: 560, y: 80 }, data: { label: 'Answer', status: 200, from: 'result' } }],
+      edges: [{ id: 'e1', source: 'in', target: 'run', sourceHandle: 'r', targetHandle: 'l' }, { id: 'e2', source: 'run', target: 'out', sourceHandle: 'r', targetHandle: 'l' }] };
+    await prisma.flow.update({ where: { id: op.flowId }, data: { graph: graph as any, name: `${r.name} API`, kind: 'API' } });
+    await prisma.apiOperation.update({ where: { id: op.id }, data: { targetType: body.targetType, targetId: r.id } });
+    newOpId = op.id;
+  } else throw new ValidationError('Target: a product, flow, rule or scorecard');
   // a new operation is part of the draft: its address answers once the API is published after approval
   const d: Draft = (s.draft as Draft) || {};
   await prisma.apiSpec.update({ where: { id: specId }, data: { status: s.status, draft: { ...d, ops: { ...(d.ops || {}), [newOpId]: { meta: { publicPath } } } } as any } });
@@ -293,7 +318,7 @@ export async function openapi31(opts: { tenant: string; version: number; specIds
   const schemas: any = { Error: ERR, Decision: DECISION_READ };
   const paths: any = {}; const tags: any[] = [];
   for (const s of specs) {
-    tags.push({ name: s.name, description: [s.description, s.ownerTeam ? `Owner: ${s.ownerTeam}` : '', s.sunsetAt ? `Deprecated: sunset ${s.sunsetAt.toISOString().slice(0, 10)}` : ''].filter(Boolean).join(' · ') || undefined });
+    tags.push({ name: s.name, description: [s.description || `${s.name} v${s.version}`, s.ownerTeam ? `Owner: ${s.ownerTeam}` : '', s.sunsetAt ? `Deprecated: sunset ${s.sunsetAt.toISOString().slice(0, 10)}` : ''].filter(Boolean).join(' · ') });
     for (const [k, v] of Object.entries<any>((s.components as any) || {})) schemas[k] = to31(v);
     const gw = s.operations.some(isGateway); const products = gw ? await productsOf(s.projectId) : {};
     for (const o of s.operations) {
@@ -321,8 +346,8 @@ export async function openapi31(opts: { tenant: string; version: number; specIds
   }
   paths['/decisions/{decisionId}'] = { get: { tags: ['Decisions'], operationId: 'getDecision', summary: 'One past decision', parameters: [{ name: 'decisionId', in: 'path', required: true, schema: { type: 'string' } }],
     responses: { 200: { description: 'The decision', content: { 'application/json': { schema: { $ref: '#/components/schemas/Decision' } } } }, 401: errResp('Missing or invalid API key'), 404: errResp('Not found') } } };
-  return { openapi: '3.1.0', info: { title: opts.title || `${opts.tenant} APIs`, version: `v${opts.version}` },
-    servers: [{ url: `${origin}/${opts.tenant}/v${opts.version}` }], tags: [...tags, { name: 'Decisions' }],
+  return { openapi: '3.1.0', info: { title: opts.title || `${opts.tenant} APIs`, version: `v${opts.version}`, license: { name: process.env.XRULES_API_LICENSE || 'Proprietary', identifier: process.env.XRULES_API_LICENSE_ID || 'LicenseRef-Proprietary' } },
+    servers: [{ url: `${origin}/${opts.tenant}/v${opts.version}` }], tags: [...tags, { name: 'Decisions', description: 'Past decisions, read back by id' }],
     components: { schemas, securitySchemes: { apiKey: { type: 'apiKey', in: 'header', name: 'X-API-Key' } } }, security: [{ apiKey: [] }], paths };
 }
 

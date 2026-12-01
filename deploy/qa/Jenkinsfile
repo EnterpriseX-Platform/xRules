@@ -34,6 +34,7 @@ pipeline {
         string(name: 'LLM_HOST',                 defaultValue: 'neb-vllm.bb.local',   description: 'In-house model server host (OpenAI-compatible)')
         string(name: 'LLM_HOST_IP',              defaultValue: '202.94.169.80',       description: 'Address the model server host resolves to inside the pod')
         string(name: 'LLM_MODEL',                defaultValue: 'Qwen/Qwen3-30B-A3B-Instruct-2507', description: 'Model name on the model server')
+        booleanParam(name: 'OPEN_PLATFORM_SETUP_LINK', defaultValue: false, description: 'Open platform setup link: keeps the link from Secret xrules-platform-bootstrap as the build file platform-setup-link.txt (Build Artifacts, Jenkins sign-in needed). Never printed. QA has no mail.')
         string(name: 'PLATFORM_BOOTSTRAP_EMAIL', defaultValue: '', description: 'First platform operator: when set and no operator exists yet, creates it and writes a one-time setup link (24 h) into Secret xrules-platform-bootstrap (key setupUrl). Never printed.')
         string(name: 'PUBLIC_URL',               defaultValue: 'https://xrules.oneweb.tech', description: 'Checked after the rollout')
     }
@@ -209,6 +210,25 @@ pipeline {
                     fi
                     unset U
                     '''
+                }
+            }
+        }
+
+        stage('Open platform setup link') {
+            when { expression { params.OPEN_PLATFORM_SETUP_LINK } }
+            steps {
+                withCredentials([file(credentialsId: params.KUBECONFIG_CREDENTIAL_ID, variable: 'KUBECONFIG')]) {
+                    sh '''
+                    set +x
+                    umask 077
+                    if kubectl -n "$KUBE_NAMESPACE" get secret xrules-platform-bootstrap >/dev/null 2>&1; then
+                        kubectl -n "$KUBE_NAMESPACE" get secret xrules-platform-bootstrap -o jsonpath='{.data.setupUrl}' | base64 -d > platform-setup-link.txt
+                        echo "setup link kept as the build file platform-setup-link.txt (open it under Build Artifacts; it works once, for 24 hours)"
+                    else
+                        echo "no setup link: Secret xrules-platform-bootstrap is not there (run with PLATFORM_BOOTSTRAP_EMAIL first)"
+                    fi
+                    '''
+                    script { if (fileExists('platform-setup-link.txt')) { archiveArtifacts artifacts: 'platform-setup-link.txt', fingerprint: false; sh 'rm -f platform-setup-link.txt' } }
                 }
             }
         }

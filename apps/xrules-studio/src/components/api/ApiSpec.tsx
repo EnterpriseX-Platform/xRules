@@ -32,6 +32,11 @@ export function OperationsTab({ specId, projectId }: { specId: string; projectId
   const [mv, setMv] = useState<string | null>(null);
   const { data: topics = [] } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`), enabled: !!add });
   const { data: flows = [] } = useQuery({ queryKey: ['flows', projectId], queryFn: () => api.get<any[]>(`/flows?project_id=${projectId}`), enabled: !!add });
+  const { data: rulesRaw } = useQuery({ queryKey: ['rules', projectId], queryFn: () => api.get<any>(`/rules?project_id=${projectId}`), enabled: !!add && add.kind === 'rule' });
+  const { data: scorecards = [] } = useQuery({ queryKey: ['scorecards', projectId], queryFn: () => api.get<any[]>(`/platform/scorecards?project_id=${projectId}`), enabled: !!add && add.kind === 'scorecard' });
+  const rules: any[] = Array.isArray(rulesRaw) ? rulesRaw : (rulesRaw?.items || rulesRaw?.rules || []);
+  const targetList = (k: string): any[] => (k === 'product' ? (topics as any[]) : k === 'flow' ? (flows as any[]) : k === 'rule' ? rules : (scorecards as any[]));
+  const basePathFor = (k: string) => (k === 'scorecard' ? '/scores/' : '/decisions/');
   const { data: others = [] } = useQuery({ queryKey: ['specs', projectId], queryFn: () => api.get<any[]>(`/platform/specs?project_id=${projectId}`), enabled: mv !== null });
   const inv = () => { qc.invalidateQueries({ queryKey: ['spec-view', specId] }); qc.invalidateQueries({ queryKey: ['spec', specId] }); };
   const create = useMutation({ meta: { silent: true }, mutationFn: () => api.post(`/platform/specs/${specId}/operations/target`, { targetType: add!.kind, targetId: add!.target, publicPath: add!.path, method: add!.method }), onSuccess: () => { setAdd(null); inv(); } });
@@ -59,10 +64,10 @@ export function OperationsTab({ specId, projectId }: { specId: string; projectId
       {add && <Modal title="Add operation" onClose={() => setAdd(null)} wide onSubmit={() => create.mutate()} submitLabel={create.isPending ? 'Adding…' : 'Add'} submitDisabled={!add.target || add.path.length < 3 || create.isPending} error={errText(create.error)}>
         <div className="grid gap-4">
           <div className="grid gap-4 sm:grid-cols-[160px_1fr]">
-            <div><div className="text-[12px] text-[#525252] mb-1.5">Target</div><Dropdown value={add.kind} onChange={v => setAdd({ ...add, kind: v, target: '' })} options={[{ value: 'product', label: 'Product' }, { value: 'flow', label: 'Decision flow' }]} /></div>
-            <div><div className="text-[12px] text-[#525252] mb-1.5">{add.kind === 'product' ? 'Product' : 'Flow'}</div>
-              <Dropdown value={add.target} placeholder="Choose" onChange={v => { const t = (add.kind === 'product' ? topics : flows as any[]).find((x: any) => x.id === v); const slug = String(t?.product || t?.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); setAdd({ ...add, target: v, path: add.path === '/decisions/' || !add.path ? `/decisions/${slug}` : add.path }); }}
-                options={(add.kind === 'product' ? (topics as any[]) : (flows as any[])).map((x: any) => ({ value: x.id, label: x.product || x.name }))} /></div>
+            <div><div className="text-[12px] text-[#525252] mb-1.5">Target</div><Dropdown value={add.kind} onChange={v => setAdd({ ...add, kind: v, target: '', path: basePathFor(v) })} options={[{ value: 'product', label: 'Product' }, { value: 'flow', label: 'Decision flow' }, { value: 'rule', label: 'Rule' }, { value: 'scorecard', label: 'Scorecard' }]} /></div>
+            <div><div className="text-[12px] text-[#525252] mb-1.5">{{ product: 'Product', flow: 'Flow', rule: 'Rule', scorecard: 'Scorecard' }[add.kind]}</div>
+              <Dropdown value={add.target} placeholder="Choose" onChange={v => { const t = targetList(add.kind).find((x: any) => x.id === v); const slug = String(t?.code || t?.product || t?.slug || t?.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); setAdd({ ...add, target: v, path: add.path === basePathFor(add.kind) || !add.path ? `${basePathFor(add.kind)}${slug}` : add.path }); }}
+                options={targetList(add.kind).map((x: any) => ({ value: x.id, label: x.product || x.name }))} /></div>
           </div>
           <div className="grid gap-4 sm:grid-cols-[160px_1fr]">
             <div><div className="text-[12px] text-[#525252] mb-1.5">Method</div><Dropdown value={add.method} onChange={v => setAdd({ ...add, method: v })} options={['POST', 'GET'].map(m => ({ value: m, label: m }))} /></div>
@@ -90,16 +95,19 @@ export function SpecTab({ specId }: { specId: string }) {
   const [sel, setSel] = useState<string[] | null>(null);
   const [imp, setImp] = useState<string | null>(null);
   const [newComp, setNewComp] = useState<string | null>(null);
+  const { data: tenant } = useQuery<any>({ queryKey: ['tenant'], queryFn: () => api.get<any>('/tenant') });
+  const { data: envs = [] } = useQuery({ queryKey: ['environments', s?.projectId], queryFn: () => api.get<any[]>(`/environments?project_id=${s.projectId}`), enabled: !!s?.projectId });
+  const { data: releases = [] } = useQuery({ queryKey: ['releases', s?.projectId], queryFn: () => api.get<any[]>(`/releases?project_id=${s.projectId}`), enabled: !!s?.projectId });
   useEffect(() => {
     if (!s) return;
     setWork({ ops: Object.fromEntries(s.operations.map((o: any) => [o.id, { requestSchema: o.draft?.requestSchema ?? o.live.requestSchema ?? { type: 'object', properties: {} }, responseSchema: o.draft?.responseSchema ?? o.live.responseSchema ?? { type: 'object', properties: {} },
-      meta: { publicPath: o.publicPath || '', summary: o.summary || '', rateLimitPerMin: o.rateLimitPerMin ?? null, deprecated: !!o.deprecated, examples: o.examples || {}, errors: o.errors || {}, ...(o.draft?.meta || {}) } }])),
+      meta: { publicPath: o.publicPath || '', summary: o.summary || '', rateLimitPerMin: o.rateLimitPerMin ?? null, deprecated: !!o.deprecated, examples: o.examples || {}, errors: o.errors || {}, environment: o.environment || '', releaseId: o.releaseId || '', ...(o.draft?.meta || {}) } }])),
       products: Object.fromEntries(Object.entries<any>(s.products || {}).map(([k, v]) => [k, v.draft ?? v.schema])), components: s.draftComponents ?? s.components ?? {} });
     setWhere(w => w || (s.operations[0] ? { kind: 'op', id: s.operations[0].id, side: 'requestSchema' } : null));
   }, [s]);
   const inv = () => qc.invalidateQueries({ queryKey: ['spec-view', specId] });
   const save = useMutation({ meta: { silent: true }, mutationFn: () => api.put(`/platform/specs/${specId}/spec/draft`, { components: work!.components, products: work!.products,
-    ops: Object.fromEntries(Object.entries<any>(work!.ops).map(([id, o]) => [id, { requestSchema: o.requestSchema, responseSchema: o.responseSchema, meta: { ...o.meta, publicPath: o.meta.publicPath || undefined, rateLimitPerMin: o.meta.rateLimitPerMin ? Number(o.meta.rateLimitPerMin) : null } }])) }), onSuccess: inv });
+    ops: Object.fromEntries(Object.entries<any>(work!.ops).map(([id, o]) => [id, { requestSchema: o.requestSchema, responseSchema: o.responseSchema, meta: { ...o.meta, publicPath: o.meta.publicPath || undefined, rateLimitPerMin: o.meta.rateLimitPerMin ? Number(o.meta.rateLimitPerMin) : null, environment: o.meta.environment || null, releaseId: o.meta.releaseId || null } }])) }), onSuccess: inv });
   const discard = useMutation({ meta: { silent: true }, mutationFn: () => api.del(`/platform/specs/${specId}/spec/draft`), onSuccess: inv });
   const gen = useMutation({ meta: { silent: true }, mutationFn: (opId: string) => api.post<any>(`/platform/specs/${specId}/spec/generate`, { operationId: opId }),
     onSuccess: (r: any, opId) => setWork(w => !w ? w : r.products ? { ...w, products: { ...w.products, ...r.products } } : { ...w, ops: { ...w.ops, [opId]: { ...w.ops[opId], requestSchema: r.requestSchema, responseSchema: r.responseSchema } } }) });
@@ -122,6 +130,7 @@ export function SpecTab({ specId }: { specId: string }) {
   const meta = where.kind === 'op' ? work.ops[where.id].meta : null;
   const setMeta = (m: any) => setWork(w => !w || where.kind !== 'op' ? w : { ...w, ops: { ...w.ops, [where.id]: { ...w.ops[where.id], meta: { ...w.ops[where.id].meta, ...m } } } });
   const exportName = `${s.basePath}-v${s.version}`;
+  const stageNames: string[] = Array.from(new Set([...(((tenant?.promotionPathByProject?.[s.projectId] || tenant?.promotionPath || []) as any[]).map((x: any) => String(x.name || x))), ...((envs as any[]).map((e: any) => e.name))]));
 
   return (
     <div className="space-y-4">
@@ -149,6 +158,10 @@ export function SpecTab({ specId }: { specId: string }) {
           <Input id="m-sum" label="Summary" value={meta.summary} onChange={(v: string) => setMeta({ summary: v })} />
           <Input id="m-rate" label="Calls a minute" mono value={meta.rateLimitPerMin ?? ''} onChange={(v: string) => setMeta({ rateLimitPerMin: v.replace(/\D/g, '') || null })} />
           <Toggle on={!!meta.deprecated} onChange={v => setMeta({ deprecated: v })} label="Deprecated" />
+        </div>
+        <div className="grid gap-4 lg:grid-cols-2 mt-4">
+          <div><div className="text-[12px] text-[#525252] mb-1.5">Runs the release live in</div><Dropdown value={meta.environment || ''} onChange={v => setMeta({ environment: v })} options={[{ value: '', label: 'This server\u2019s environment' }, ...stageNames.map(n => ({ value: n, label: n }))]} /></div>
+          <div><div className="text-[12px] text-[#525252] mb-1.5">Pinned release</div><Dropdown value={meta.releaseId || ''} onChange={v => setMeta({ releaseId: v })} options={[{ value: '', label: 'None (follow the environment)' }, ...(releases as any[]).map((r: any) => ({ value: r.id, label: r.name }))]} /></div>
         </div>
         <div className="mt-2 font-mono text-[13px] text-[#525252] break-all">{op.method} {fullUrl(s, meta.publicPath || '/')}</div>
         <div className="grid gap-4 lg:grid-cols-2 mt-4">

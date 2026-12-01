@@ -9,6 +9,7 @@
 // with a sha-256 checksum and an HMAC signature. In-app environments (QA / UAT / PROD records) pin one release per unit,
 // with history for rollback, an optional canary share, a scheduled time, a smoke test and a 30-minute watch.
 // Environment-specific values (URLs, databases, split shares, secrets) live in each environment, never in a release.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import { prisma } from '../config/database.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
@@ -761,11 +762,15 @@ async function audit(projectId: string, user: AuthUser, action: string, id: stri
  * A product release wins; else the whole-project release pinned to the environment; else nothing (drafts, as before).
  * Studio test runs never come here.
  */
+/** An API operation's pinning for the call being served: an environment (promotion-path stage) and/or a release. */
+export const servingPin = new AsyncLocalStorage<{ environment?: string | null; releaseId?: string | null }>();
+
 export async function servingOverrides(t: { id: string; projectId: string; product: string | null; name: string }): Promise<{ overrides: Record<string, any>; releaseId: string; release: string; scope?: 'product' | 'environment' } | null> {
   const { currentEnvironment } = await import('../modules/index.js');
-  const envName = currentEnvironment();
+  const op = servingPin.getStore();
+  const envName = op?.environment || currentEnvironment();
   const e = await cachedEnv(t.projectId, envName); if (!e) return null;
-  const unit = `product:${productOf(t)}`; const pin = stateOf(e).units[unit];
+  const unit = `product:${productOf(t)}`; const pin = op?.releaseId ? { releaseId: op.releaseId } : stateOf(e).units[unit];
   if (pin?.releaseId) { const slot = await loadSlot(t.projectId, e.id, unit, pin.releaseId); if ((slot.content.topics || []).some((x: any) => x.id === t.id)) return { overrides: slot.overrides, releaseId: pin.releaseId, release: (await prisma.release.findUnique({ where: { id: pin.releaseId }, select: { name: true } }))?.name || pin.releaseId, scope: 'product' }; }
   if (e.releaseId) {
     const k = `legacy|${e.id}|${e.releaseId}|${t.id}`; let hit = legacy.get(k);

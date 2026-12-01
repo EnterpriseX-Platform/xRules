@@ -12,7 +12,7 @@ import { runBatch } from '../platform/bulk.js';
 const r = Router();
 
 // ---- spec routing table (refreshed every 30 s or on demand)
-type Route = { workspaceId: string; specId: string; projectId: string; opId: string; flowId: string; method: string; re: RegExp; keys: string[]; requestSchema: any; responseSchema: any; rateLimitPerMin: number | null; deprecated: boolean; sunsetAt: Date | null; publicPath: string | null };
+type Route = { workspaceId: string; specId: string; projectId: string; opId: string; flowId: string; method: string; re: RegExp; keys: string[]; requestSchema: any; responseSchema: any; rateLimitPerMin: number | null; environment: string | null; releaseId: string | null; deprecated: boolean; sunsetAt: Date | null; publicPath: string | null };
 let table = new Map<string, Route[]>(); let loadedAt = 0;
 export function invalidateRoutes() { loadedAt = 0; }
 async function routes() {
@@ -30,7 +30,7 @@ async function routes() {
       const comps = (s as any).components || {};
       return { workspaceId: s.workspaceId, specId: s.id, projectId: s.projectId, opId: o.id, flowId: o.flowId, method: o.method, re, keys,
         requestSchema: o.requestSchema ? forAjv(o.requestSchema, comps) : null, responseSchema: o.responseSchema ? forAjv(o.responseSchema, comps) : null,
-        rateLimitPerMin: (o as any).rateLimitPerMin ?? null, deprecated: !!(o as any).deprecated, sunsetAt: (s as any).sunsetAt ?? null, publicPath: (o as any).publicPath ?? null };
+        rateLimitPerMin: (o as any).rateLimitPerMin ?? null, environment: (o as any).environment ?? null, releaseId: (o as any).releaseId ?? null, deprecated: !!(o as any).deprecated, sunsetAt: (s as any).sunsetAt ?? null, publicPath: (o as any).publicPath ?? null };
     });
     t.set(k, ops); t.set(legacy, ops);
   }
@@ -67,7 +67,8 @@ export const handler = async (req: Request, res: Response, next: any) => {
     // POST …/batch → run the POST operation for each item in { items: [...] } (max 1,000)
     let batch = false;
     if (req.method === 'POST' && path.endsWith('/batch') && !list.some(x => x.re.test(path))) { batch = true; path = path.slice(0, -'/batch'.length) || '/'; }
-    const candidates = list.filter(x => x.re.test(path));
+    // fixed paths before {parameters}: /credit-line-increase is that operation, not the gateway's /{product}
+    const candidates = list.filter(x => x.re.test(path)).sort((a, b) => a.keys.length - b.keys.length);
     if (!candidates.length) return err(res, 404, 'NOT_FOUND', `No operation for ${req.method} ${path}`);
     const route = candidates.find(x => x.method === req.method);
     if (!route) return err(res, 405, 'METHOD_NOT_ALLOWED', `Use ${candidates.map(c => c.method).join(', ')}`);
@@ -111,9 +112,10 @@ export const handler = async (req: Request, res: Response, next: any) => {
     const ik = idemKey ? `${key.keyId}|${route.opId}|${idemKey}` : null;
     if (ik && idem.has(ik)) { const h = idem.get(ik)!; res.setHeader('Idempotent-Replay', 'true'); return res.status(h.status).json(h.body); }
 
-    const result = await runArtifact(route.projectId, route.flowId, { params, query: req.query, body: req.body ?? {}, headers: { 'x-request-id': requestId } }, {
+    const { servingPin } = await import('../platform/units.js');
+    const result = await servingPin.run({ environment: route.environment, releaseId: route.releaseId }, () => runArtifact(route.projectId, route.flowId, { params, query: req.query, body: req.body ?? {}, headers: { 'x-request-id': requestId } }, {
       record: { targetType: 'operation', operationId: route.opId, requestId, apiKeyId: key.keyId, ip: req.ip, ua: req.headers['user-agent'] as string },
-    });
+    }));
     res.setHeader('Server-Timing', `app;dur=${result.ms}`);
     let status = 200; let body: any = result.output;
     if (result.error) { status = 500; body = { error: { code: 'FLOW_ERROR', message: result.error, requestId } }; }
