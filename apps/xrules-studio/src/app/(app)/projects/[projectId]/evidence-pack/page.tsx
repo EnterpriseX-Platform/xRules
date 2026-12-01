@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { api, downloadFile } from '@/lib/api';
+import { Dropdown } from '@/components/pipeline/Dropdown';
 import { PageHead, Table, Td, Tag, Btn, Input, Panel, Notice, Tabs, fmtTime } from '@/components/pipeline/ui';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -16,6 +17,7 @@ export default function EvidencePackPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const [from, setFrom] = useState(today()); const [to, setTo] = useState(today());
   const [q, setQ] = useState({ from: today(), to: today() });
+  const { data: rels = [] } = useQuery({ queryKey: ['releases', projectId], queryFn: () => api.get<any[]>(`/releases?project_id=${projectId}`) });
   const [tab, setTab] = useState('Changes');
   const [busy, setBusy] = useState<string | null>(null); const [err, setErr] = useState<string | null>(null);
   const qs = `project_id=${projectId}&from=${q.from}&to=${q.to}`;
@@ -33,6 +35,9 @@ export default function EvidencePackPage() {
       <div className="flex flex-wrap items-end gap-4 mb-6">
         <Input id="ev-from" label="From (YYYY-MM-DD)" mono value={from} onChange={setFrom} className="w-[180px]" />
         <Input id="ev-to" label="To (YYYY-MM-DD)" mono value={to} onChange={setTo} className="w-[180px]" />
+        {/* periods in one click: last 7 days, this month, or the span of a release (from the release before it) */}
+        <div className="flex gap-1">{[['Last 7 days', 7], ['Last 30 days', 30], ['This month', 0]].map(([l, n]) => <button key={l as string} type="button" className="h-10 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => { const t = new Date(); const f = n ? new Date(Date.now() - (n as number) * 864e5) : new Date(t.getFullYear(), t.getMonth(), 1); const d = (x: Date) => x.toISOString().slice(0, 10); setFrom(d(f)); setTo(d(t)); setQ({ from: d(f), to: d(t) }); }}>{l}</button>)}</div>
+        {(rels as any[]).length > 0 && <div className="w-[220px]"><div className="text-[12px] text-[#525252] mb-1.5">Release</div><Dropdown value="" placeholder="Pick a release" onChange={id => { const i = (rels as any[]).findIndex(r => r.id === id); const r = (rels as any[])[i]; const prev = (rels as any[])[i + 1]; const d = (x: any) => new Date(x).toISOString().slice(0, 10); const f = prev ? d(prev.createdAt) : d(new Date(+new Date(r.createdAt) - 30 * 864e5)); setFrom(f); setTo(d(r.createdAt)); setQ({ from: f, to: d(r.createdAt) }); }} options={(rels as any[]).map(r => ({ value: r.id, label: r.name }))} /></div>}
         <Btn kind="secondary" disabled={isFetching || !/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)} onClick={() => setQ({ from, to })}>{isFetching ? 'Loading' : 'Show period'}</Btn>
       </div>
       {(error || err) && <div className="mb-4"><Notice kind="error">{String((error as any)?.message || err)}</Notice></div>}

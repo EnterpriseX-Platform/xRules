@@ -43,7 +43,7 @@ export async function listExecutions(
     where.status = query.status.toUpperCase();
   }
   // data table (server mode): search by rule or flow name, column filters, sort
-  if (query.q) where.AND = [...(where.AND || []), { OR: [{ rule: { name: { contains: String(query.q), mode: 'insensitive' } } }, { flow: { name: { contains: String(query.q), mode: 'insensitive' } } }] }];
+  if (query.q) where.AND = [...(where.AND || []), { OR: [{ rule: { name: { contains: String(query.q), mode: 'insensitive' } } }, { flow: { name: { contains: String(query.q), mode: 'insensitive' } } }, { requestId: { contains: String(query.q) } }, { id: String(query.q) }] }];
   if (query.project_id && !String(query.project_id).startsWith('_')) where.AND = [...(where.AND || []), { OR: [{ rule: { projectId: String(query.project_id) } }, { flow: { projectId: String(query.project_id) } }] }];
   let fl: any[] = []; try { fl = JSON.parse(String(query.f || '[]')); } catch {}
   for (const f of fl) {

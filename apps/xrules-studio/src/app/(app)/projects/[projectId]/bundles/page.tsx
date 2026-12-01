@@ -101,6 +101,11 @@ export default function BundlesPage() {
               <div className="text-[14px] mb-3">
                 <span className="font-semibold">{upload.name}</span> · from {p.source?.project || 'unknown'}{p.source?.environment ? ` (${p.source.environment})` : ''}{p.source?.release ? ` · release ${p.source.release}` : ''} · exported {fmtTime(p.exportedAt)}
                 <div className="mt-1 text-[#525252]">{p.summary.added} new · {p.summary.changed} changed · {p.summary.conflict} conflicts · {p.summary.unchanged} the same{p.summary.notImported ? ` · ${p.summary.notImported} not imported` : ''}</div>
+                {(p.envValues || []).length > 0 && <div className="mt-3">
+                  <div className="text-[14px] font-semibold mb-1">Values per environment</div>
+                  <table className="w-full text-[13px] table-fixed"><thead><tr className="bg-[#e0e0e0] text-left"><th className="h-8 px-3">Environment</th><th className="px-3">Value</th><th className="px-3">In the package</th><th className="px-3">Here now</th></tr></thead>
+                    <tbody>{(p.envValues as any[]).flatMap((e: any) => e.values.map((v: any) => <tr key={e.environment + v.key} className="border-t border-[#e0e0e0]"><td className="h-8 px-3">{e.environment}{e.existsHere ? '' : ' (not here)'}</td><td className="px-3 truncate">{v.key}</td><td className="px-3 truncate">{JSON.stringify(v.incoming)}</td><td className={`px-3 truncate ${JSON.stringify(v.here) !== JSON.stringify(v.incoming) ? 'text-[#8a3800]' : ''}`}>{v.here === null ? '—' : JSON.stringify(v.here)}</td></tr>))}</tbody></table>
+                </div>}
               </div>
               {shown.length > 0 && (
                 <table className="w-full text-[14px] border-collapse mb-4">

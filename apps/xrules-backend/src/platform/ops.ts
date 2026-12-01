@@ -25,6 +25,8 @@ export interface Bundle {
   format: 'xrules-bundle'; version: 1; exportedAt: string;
   source: { projectId: string; project: string; environment: string; release?: string | null; product?: string | null };
   parts: Partial<Record<Kind, any[]>>;
+  /** values that differ per environment (each environment's overrides), so an import can map them; optional */
+  envValues?: { environment: string; values: Record<string, any> }[];
 }
 
 const kindsFor = (parts?: string | string[] | null): Kind[] => {
@@ -195,7 +197,10 @@ export async function previewImport(projectId: string, bundle: Bundle, user: Aut
     }
   }
   const count = (c: string) => rows.filter(r => r.change === c).length;
-  return { project: { id: p.id, name: p.name }, source: bundle.source, exportedAt: bundle.exportedAt, summary: { added: count('added'), changed: count('changed'), conflict: count('conflict'), unchanged: count('unchanged'), notImported: count('not imported') }, rows };
+  // environment-specific values: what the bundle carries per environment, against this project's environments
+  const hereEnvs = await prisma.environment.findMany({ where: { projectId: p.id }, select: { name: true, overrides: true } });
+  const envMap = (bundle.envValues || []).map(ev => { const h = hereEnvs.find(e => e.name.toUpperCase() === ev.environment.toUpperCase()); return { environment: ev.environment, existsHere: !!h, values: Object.entries(ev.values || {}).map(([k, v]) => ({ key: k, incoming: v, here: (h?.overrides as any)?.[k] ?? null })) }; });
+  return { envValues: envMap, project: { id: p.id, name: p.name }, source: bundle.source, exportedAt: bundle.exportedAt, summary: { added: count('added'), changed: count('changed'), conflict: count('conflict'), unchanged: count('unchanged'), notImported: count('not imported') }, rows };
 }
 
 // ---------------------------------------------------------------------------------------------- apply
@@ -317,7 +322,9 @@ export async function applyBundle(projectId: string, bundle: Bundle, user: AuthU
 export async function snapshotFor(projectId: string, name: string): Promise<Bundle> {
   const p = await prisma.project.findUnique({ where: { id: projectId } });
   const { parts } = await build(projectId);
-  return { format: 'xrules-bundle', version: 1, exportedAt: new Date().toISOString(), source: { projectId, project: p?.name || '', environment: currentEnvironment(), release: name }, parts };
+  const envs = await prisma.environment.findMany({ where: { projectId }, select: { name: true, overrides: true } });
+  const envValues = envs.filter(e => e.overrides && Object.keys(e.overrides as any).length).map(e => ({ environment: e.name, values: e.overrides as any }));
+  return { format: 'xrules-bundle', version: 1, exportedAt: new Date().toISOString(), source: { projectId, project: p?.name || '', environment: currentEnvironment(), release: name }, parts, ...(envValues.length ? { envValues } : {}) };
 }
 
 export async function compareReleases(aId: string, bId: string, user: AuthUser) {

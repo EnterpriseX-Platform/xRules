@@ -57,6 +57,7 @@ function TeamsPage() {
   const [sel, setSel] = useState<string>('');
   const [view, setView] = useState<'team' | 'compare'>('team');
   const [askModel, setAskModel] = useState(false);
+  const [teamTab, setTeamTab] = useState<'members' | 'permissions' | 'products'>('members');
   const [group, setGroup] = useState('');
   const [removedMember, setRemovedMember] = useState<{ team: string; userId: string } | null>(null);
   const load = (d: any) => { const c = { enabled: !!d.enabled, teams: (d.teams || []).map(withKey) }; setCfg(c); setSaved(JSON.stringify(strip(c))); setSel(s => c.teams.some((x: Team) => x._key === s) ? s : c.teams[0]?._key || ''); };
@@ -146,6 +147,8 @@ function TeamsPage() {
             </div>
           </Panel>
 
+          <div className="tabs-row" role="tablist">{(['members', 'permissions', 'products'] as const).map(v => <button key={v} type="button" role="tab" aria-selected={teamTab === v} onClick={() => setTeamTab(v)} className={`tab ${teamTab === v ? 'tab-active' : ''}`}>{v === 'members' ? `Members (${team.members.length})` : v === 'permissions' ? 'Permissions' : 'Products'}</button>)}</div>
+          {teamTab === 'members' && <>
           <Panel title={`Members (${team.members.length})`}>
             {admin && (
               <div className="max-w-[360px] mb-3">
@@ -173,6 +176,8 @@ function TeamsPage() {
             </table>
           </Panel>
 
+          </>}
+          {teamTab === 'permissions' && <>
           <Panel title="Permissions">
             {selfApproval(team, areas).length > 0 && (
               <div className="mb-3"><Notice kind="warning">{team.name} can both submit and approve {joinWords(selfApproval(team, areas).map(a => AREA_LABEL[a] || a))}. One person in this team could approve their own change.</Notice></div>
@@ -203,6 +208,8 @@ function TeamsPage() {
             </div>
           </Panel>
 
+          </>}
+          {teamTab === 'products' && <>
           <Panel title={team.products.length ? `Products · limited to ${team.products.length}` : 'Products · all'}>
             <table className="w-full text-[14px] table-fixed">
               <thead><tr className="bg-[#e0e0e0] text-left"><th className="w-10 px-3" /><th className="h-10 px-3 font-semibold w-[40%]">Product group</th><th className="h-10 px-3 font-semibold">Products in it</th></tr></thead>
@@ -221,6 +228,7 @@ function TeamsPage() {
               ))}
             </div>
           </Panel>
+          </>}
         </div>
         )}
       </div>

@@ -111,6 +111,21 @@ router.get('/sso/settings', authMiddleware, async (req, res, next) => {
     res.json({ success: true, data: { ...(await (await SSO()).view()), canEdit: !!me?.isSystemAdmin } });
   } catch (err) { next(err); }
 });
+// Test sign-in: can this server reach the identity provider and read its OpenID configuration?
+router.post('/sso/test', authMiddleware, async (req, res, next) => {
+  try {
+    const c = await (await SSO()).config();
+    if (!c?.issuer) { res.json({ success: true, data: { ok: false, message: 'No identity provider is set up', localLogin: true } }); return; }
+    const url = `${c.issuer.replace(/\/$/, '')}/.well-known/openid-configuration`;
+    const ac = new AbortController(); const t = setTimeout(() => ac.abort(), 8000);
+    try {
+      const r = await fetch(url, { signal: ac.signal }); const j: any = await r.json().catch(() => null);
+      res.json({ success: true, data: { ok: r.ok && !!j?.authorization_endpoint, message: r.ok && j?.authorization_endpoint ? `Reached ${new URL(url).host}: sign-in page and token service found` : `The identity provider answered ${r.status}`, enabled: c.enabled, localLogin: true } });
+    } catch (e: any) {
+      res.json({ success: true, data: { ok: false, message: e?.name === 'AbortError' ? 'The identity provider did not answer within 8 seconds' : `Unreachable since ${new Date().toLocaleTimeString()}: cannot connect to ${new URL(url).host}`, enabled: c.enabled, localLogin: true } });
+    } finally { clearTimeout(t); }
+  } catch (err) { next(err); }
+});
 router.put('/sso/settings', authMiddleware, async (req, res, next) => {
   try {
     if ((req.user as any).actor) { res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Return to your own account first' } }); return; }

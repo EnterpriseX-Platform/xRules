@@ -1,5 +1,5 @@
 'use client';
-import { GroupedList, useListParams } from '@/components/ui/GroupedList';
+import { GroupedList, useListParams, distinctFrom } from '@/components/ui/GroupedList';
 import { kindName } from '@/lib/kinds';
 
 import Link from 'next/link';
@@ -119,7 +119,7 @@ export default function RulesPage() {
         </div>
       </div>
 
-      <GroupedList listKey="rules" tagKind="rule" isLoading={isLoading} server={{ total: rulePage?.total ?? 0 }}
+      <GroupedList listKey="rules" tagKind="rule" isLoading={isLoading} server={{ total: rulePage?.total ?? 0, distinct: distinctFrom(`/rules?project_id=${projectId}&${listParams}`) }}
         rows={((rulePage?.items || []) as any[]).map(r => ({ ...r, product: topicName(r.topicId), project: projectName, owner: r.createdBy?.email || r.createdBy?.name || null }))}
         emptyText="No rules"
         emptyCta={perms.write ? <button className="h-9 pl-3 pr-4 text-[14px] bg-[#0f62fe] text-white inline-flex items-center gap-1.5" onClick={() => setShowCreate(true)}><Plus className="h-4 w-4" />New rule</button> : undefined}

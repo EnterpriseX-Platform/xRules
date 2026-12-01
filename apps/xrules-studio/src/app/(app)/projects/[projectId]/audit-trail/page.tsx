@@ -1,5 +1,5 @@
 'use client';
-import { GroupedList, useListParams } from '@/components/ui/GroupedList';
+import { GroupedList, useListParams, distinctFrom } from '@/components/ui/GroupedList';
 import Link from 'next/link';
 // Audit trail: who did what in this project (edits, submissions, approvals, releases, promotions, live parameters,
 // rollbacks, member changes). Read-only for everyone who can see the project.
@@ -90,7 +90,7 @@ export default function AuditTrailPage() {
     <PageContent>
       <PageHeader title="Audit trail" actions={<button type="button" role="switch" aria-checked={noise} onClick={() => setNoise(v => !v)} className="h-10 px-3 flex items-center gap-2 text-[14px] text-[#161616] hover:bg-[#e8e8e8] whitespace-nowrap">
         <span aria-hidden className={`w-8 h-4 rounded-full relative ${noise ? 'bg-[#0f62fe]' : 'bg-[#8d8d8d]'}`}><span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white ${noise ? 'left-[18px]' : 'left-0.5'}`} /></span>Show sign-ins</button>} />
-      <GroupedList listKey={'audit' as any} groupDefault="none" server={{ total: pg?.total ?? 0, nextCursor: pg?.nextCursor ?? null }} isLoading={!pg}
+      <GroupedList listKey={'audit' as any} groupDefault="none" server={{ total: pg?.total ?? 0, nextCursor: pg?.nextCursor ?? null, distinct: distinctFrom(`/platform/audit?project_id=${projectId}&${params}`) }} isLoading={!pg}
         rows={items.map(a => ({ ...a, name: label(a.action), owner: a.by, updatedAt: a.at, status: null }))}
         emptyText="No entries"
         onRowClick={(a: any) => setSel(a)}

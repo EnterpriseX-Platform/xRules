@@ -1,6 +1,6 @@
 'use client';
 import { MidText, CopyButton } from '@/components/ui/frame';
-import { GroupedList, useListParams } from '@/components/ui/GroupedList';
+import { GroupedList, useListParams, distinctFrom } from '@/components/ui/GroupedList';
 import { callUrl } from '@/components/pipeline/ApiAddress';
 import { lastTopic } from '@/lib/carry';
 import Link from 'next/link';
@@ -64,7 +64,7 @@ export default function ApisPage() {
           </div>
         </Modal>
       )}
-      <GroupedList primary={perms.integrate ? <Btn onClick={() => setChoose(true)}>New API</Btn> : undefined} listKey="apis" tagKind="api" groupDefault="project" isLoading={!apisPage} server={{ total: apisPage?.total ?? 0 }}
+      <GroupedList primary={perms.integrate ? <Btn onClick={() => setChoose(true)}>New API</Btn> : undefined} listKey="apis" tagKind="api" groupDefault="project" isLoading={!apisPage} server={{ total: apisPage?.total ?? 0, distinct: distinctFrom(`/platform/specs?project_id=${projectId}&${apisParams}`) }}
         rows={((apisPage?.items || []) as any[]).map(s => ({ ...s, product: s.topic?.name || null, project: s.project?.name || null, owner: s.createdBy?.email || null }))}
         emptyText="No APIs yet"
         hrefFor={(s) => `/p/${projectId}/apis/${s.id}`}

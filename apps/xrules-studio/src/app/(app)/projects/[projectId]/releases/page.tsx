@@ -1,5 +1,5 @@
 'use client';
-import { GroupedList, useListParams } from '@/components/ui/GroupedList';
+import { GroupedList, useListParams, distinctFrom } from '@/components/ui/GroupedList';
 // Releases: immutable snapshots of the whole configuration. Compare any two, see what is live per environment,
 // promote to the next environment, export one, or ask to roll back to one (an approver agrees; that makes a new release).
 import { useEffect, useState } from 'react';
@@ -163,7 +163,7 @@ export default function ReleasesPage() {
       </div>
 
       <h2 className="text-[16px] text-[#161616] mb-2">History</h2>
-      <GroupedList listKey="releases" groupDefault="none" server={{ total: relPage?.total ?? 0 }} isLoading={!relPage}
+      <GroupedList listKey="releases" groupDefault="none" server={{ total: relPage?.total ?? 0, distinct: distinctFrom(`/releases?project_id=${projectId}&${relParams}`) }} isLoading={!relPage}
         rows={((relPage?.items || []) as any[]).map((r: any) => ({ ...r, owner: byId[r.createdById] || null, updatedAt: r.createdAt, status: r.status === 'revoked' ? 'Revoked' : liveIn(r.id) ? 'Live' : 'Made' }))}
         emptyText="No release yet. A release is a frozen copy of everything approved in this project."
         emptyCta={canRelease ? <Btn kind="tertiary" onClick={() => { setName(new Date().toLocaleDateString('en-CA')); setCreating(true); }}>Make the first release</Btn> : undefined}

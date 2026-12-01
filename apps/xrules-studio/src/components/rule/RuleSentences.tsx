@@ -399,10 +399,15 @@ export function RuleSentences({ def, onChange, label, term, terms, onAddTerm, re
           const rowReasons: string[] = r.reasons || [];
           const open = adding?.ri === ri ? adding.to : null;
           const nothing = conds.length === 0 && !groups.length && !(r.more || []).length;
+          // decision-table check: a line with the same conditions as an earlier one never decides (first match wins) or doubles up
+          const sig = JSON.stringify([r.inputs || [], r.or || [], r.more || [], r.match || '']);
+          const twin = rules.findIndex((x: any) => JSON.stringify([x.inputs || [], x.or || [], x.more || [], x.match || '']) === sig);
+          const dupOf = twin >= 0 && twin < ri && !nothing ? twin + 1 : 0;
           return (
             <Fragment key={r.id || ri}>
             <div data-line={ri} data-row={ri + 1} className="group flex items-start gap-3 px-4 py-2 border-b border-[#e0e0e0] last:border-b-0 text-[15px] text-[#161616] leading-8">
               <span className="w-6 shrink-0 text-right text-[13px] text-[#6f6f6f] tabular-nums pt-px">{ri + 1}</span>
+              {dupOf > 0 && <span className="st st-attn shrink-0 text-[12px] pt-1" data-status="fail" title="This line has the same conditions as an earlier one"><span aria-hidden className="st-mark" />Same as line {dupOf}</span>}
               <div className="flex-1 min-w-0 flex flex-wrap items-center gap-x-1.5">
                 {nothing && ri === rules.length - 1 ? <span>Otherwise</span> : <span>If</span>}
                 {conds.length > 1 && modeToggle(r.match, m => setRow(ri, { match: m === 'any' ? 'any' : undefined }))}

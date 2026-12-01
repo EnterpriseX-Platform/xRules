@@ -1,5 +1,5 @@
 'use client';
-import { GroupedList, useListParams } from '@/components/ui/GroupedList';
+import { GroupedList, useListParams, distinctFrom } from '@/components/ui/GroupedList';
 import { Status, PassCount } from '@/components/ui/frame';
 // Topics (เรื่อง): the business user's home in a project.
 import { useState } from 'react';
@@ -53,7 +53,7 @@ export default function TopicsPage() {
     <div className="page-pad">
       <PageHead title="Products" sub={isFetched ? `${topics.length} product${topics.length === 1 ? '' : 's'}` : undefined} />
       {casesOpen && <CaseImport projectId={projectId} topicId={(topics as any[]).length === 1 ? (topics as any[])[0].id : undefined} onClose={() => setCasesOpen(false)} />}
-      <GroupedList primary={perms.write ? <Btn onClick={() => { setF({ name: '', goal: '', from: 'blank', description: '', product: '' }); setOpen(true); }}>New product</Btn> : undefined} listKey="products" tagKind="product" isLoading={!productsPage} server={{ total: productsPage?.total ?? 0 }}
+      <GroupedList primary={perms.write ? <Btn onClick={() => { setF({ name: '', goal: '', from: 'blank', description: '', product: '' }); setOpen(true); }}>New product</Btn> : undefined} listKey="products" tagKind="product" isLoading={!productsPage} server={{ total: productsPage?.total ?? 0, distinct: distinctFrom(`/platform/topics?project_id=${projectId}&${productsParams}`) }}
         rows={((productsPage?.items || []) as any[]).map(t => ({ ...t, product: t.product || null, status: t.inReview ? 'Waiting approval' : t.live ? 'Live' : t.tests?.run ? 'Testing' : 'Draft' }))}
         emptyText="No products yet"
         emptyCta={perms.write ? <Btn onClick={() => setOpen(true)}>New product</Btn> : undefined}

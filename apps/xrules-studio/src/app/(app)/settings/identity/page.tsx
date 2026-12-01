@@ -39,6 +39,7 @@ function Identity() {
   const { data: s } = useQuery({ queryKey: ['sso-settings'], queryFn: () => api.get<any>('/auth/sso/settings') });
   const [f, setF] = useState<Form | null>(null);
   useEffect(() => { if (s) setF({ enabled: s.enabled, label: s.label, issuer: s.issuer, clientId: s.clientId, scopes: s.scopes, groupsClaim: s.groupsClaim, clientSecret: '' }); }, [s]);
+  const test = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/auth/sso/test', {}) });
   const save = useMutation({ mutationFn: (b: Form) => api.put<any>('/auth/sso/settings', b), onSuccess: (d) => { qc.setQueryData(['sso-settings'], { ...d, canEdit: true }); } });
   if (!s || !f) return null;
   const edit = !!s.canEdit;
@@ -50,8 +51,10 @@ function Identity() {
   return (
     <div className="space-y-4">
       <Panel title="Identity provider" actions={edit && <>
+        <Btn kind="ghost" disabled={test.isPending} onClick={() => test.mutate()}>{test.isPending ? 'Testing' : 'Test sign-in'}</Btn>
         <Btn kind="ghost" disabled={!dirty || save.isPending} onClick={() => setF({ enabled: s.enabled, label: s.label, issuer: s.issuer, clientId: s.clientId, scopes: s.scopes, groupsClaim: s.groupsClaim, clientSecret: '' })}>Undo changes</Btn>
         <Btn disabled={!dirty || save.isPending} onClick={() => save.mutate(f)}>Save</Btn>
+        {test.data && <span className={`text-[13px] ${test.data.ok ? 'text-[#198038]' : 'text-[#da1e28]'}`}>{test.data.message} · local sign-in {test.data.localLogin ? 'on' : 'off'}</span>}
       </>}>
         {save.error && <div className="mb-3"><Notice kind="error">{(save.error as any).message}</Notice></div>}
         {save.isSuccess && !dirty && <div className="mb-3"><Notice kind="success">Saved</Notice></div>}

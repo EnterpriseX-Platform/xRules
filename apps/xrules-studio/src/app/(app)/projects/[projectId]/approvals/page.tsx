@@ -243,3 +243,19 @@ function EvidenceView({ diff, cases }: { diff: any[] | null; cases: any[] | null
     </div>
   );
 }
+
+/** The approval's comment thread: anyone who can see the project; kept in the audit log. */
+function ReviewComments({ id }: { id: string }) {
+  const qc = useQueryClient();
+  const { data: list = [] } = useQuery({ queryKey: ['review-comments', id], queryFn: () => api.get<any[]>(`/platform/reviews/${id}/comments`) });
+  const [text, setText] = useState('');
+  const post = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any[]>(`/platform/reviews/${id}/comments`, { text }), onSuccess: (l: any) => { setText(''); qc.setQueryData(['review-comments', id], l); } });
+  return (
+    <div>
+      <div className="text-[14px] font-semibold text-[#161616] mb-2">Comments{(list as any[]).length ? ` · ${(list as any[]).length}` : ''}</div>
+      <div className="space-y-2 mb-2">{(list as any[]).map(c => <div key={c.id} className="text-[13px]"><span className="text-[#525252]">{c.by} · {fmtTime(c.at)}</span><div className="text-[14px] text-[#161616] whitespace-pre-wrap">{c.text}</div></div>)}</div>
+      <textarea aria-label="Add a comment" rows={2} value={text} onChange={e => setText(e.target.value)} className="w-full px-3 py-2 bg-[#f4f4f4] border-b border-[#8d8d8d] text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" />
+      <button type="button" disabled={!text.trim() || post.isPending} onClick={() => post.mutate()} className="mt-1 h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] disabled:opacity-40">Comment</button>
+    </div>
+  );
+}

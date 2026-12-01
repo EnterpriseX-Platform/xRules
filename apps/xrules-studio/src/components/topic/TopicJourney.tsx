@@ -26,7 +26,9 @@ export type JourneyStep = typeof JOURNEY[number]['id'];
 export function journeyDone(t: any, words: number, reasons: number, cases: number): Record<JourneyStep, boolean> {
   const ds: any[] = t.decisions || [];
   return {
-    data: words > 0, reasons: reasons > 0, steps: t.shape !== 'steps' || (t.stages || []).length > 0, rules: ds.length > 0, cases: cases > 0,
+    data: words > 0, reasons: reasons > 0, steps: t.shape !== 'steps' || (t.stages || []).length > 0,
+    // rules are done only when every step has a rule (or is marked Not used), not when any rule exists
+    rules: ds.length > 0 && (t.shape !== 'steps' || (t.stages || []).every((st: any) => (st.items || []).length > 0 || st.notUsed)), cases: cases > 0,
     approval: ds.length > 0 && ds.every(d => d.status === 'published' || d.reviewState === 'PENDING'),
   };
 }

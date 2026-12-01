@@ -57,7 +57,7 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
   rowActions?: (row: T) => { label: string; onClick?: () => void; href?: string; danger?: boolean; hidden?: boolean }[];
   bulkActions?: { label: string; onClick: (rows: T[]) => void }[];
   /** server paging: rows are one page; total counts all matching. The state (q, sort, dir, page, size, filters) is in the URL under `${listKey}.` */
-  server?: { total: number; nextCursor?: string | null };
+  server?: { total: number; nextCursor?: string | null; /** distinct values of a column over the whole filtered set (server groupBy) */ distinct?: (serverKey: string) => Promise<string[]> };
   /** the sort when the URL has none, e.g. { col: 'When', dir: 'asc' } for oldest first */ defaultSort?: { col: string; dir: 'asc' | 'desc' };
 }) {
   const router = useRouter();
@@ -152,7 +152,13 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
   const filterOf = (h: string) => filters.find(f => f.col === h);
   const setColFilter = (h: string, f: Partial<Filter> | null) => setFilters([...filters.filter(x => x.col !== h), ...(f && (f.values?.length || f.min || f.max) ? [{ col: h, ...f }] : [])]);
   const [listQ, setListQ] = useState('');
-  const distinct = (c: GLColumn<T>) => Array.from(new Set(rows.flatMap(r => { const v = valueOf(c, r); return Array.isArray(v) ? v.map(String) : [asText(v)]; }))).sort();
+  const [srvDistinct, setSrvDistinct] = useState<Record<string, string[]>>({});
+  useEffect(() => {
+    const c = colMenu ? byHeader(colMenu) : null;
+    if (!c?.serverKey || !server?.distinct) return;
+    server.distinct(c.serverKey).then(v => setSrvDistinct(d => ({ ...d, [c.header]: v }))).catch(() => {});
+  }, [colMenu, url.get('f'), q]);
+  const distinct = (c: GLColumn<T>) => srvDistinct[c.header] || Array.from(new Set(rows.flatMap(r => { const v = valueOf(c, r); return Array.isArray(v) ? v.map(String) : [asText(v)]; }))).sort();
 
   const rich = rows.length > 10 || !!server || savedViews.length > 0 || collections.length > 0;
   const active = [...filters.map(f => ({ k: f.col, v: f.values?.length ? f.values.join(', ') : `${f.min || '…'} – ${f.max || '…'}`, x: () => setFilters(filters.filter(y => y !== f)) })),
@@ -329,6 +335,8 @@ export function useServerTableQuery(listKey: string) {
 }
 
 /** The table's URL state as /platform list params (q, sort, f.<col>, page/size or cursor/size) for server mode. */
+/** Distinct values of a column over the whole filtered list: the server's group-by counts. */
+export const distinctFrom = (url: string) => (key: string) => import('@/lib/api').then(m => m.api.get<any>(`${url}${url.includes('?') ? '&' : '?'}groupBy=${encodeURIComponent(key)}&size=1`)).then((r: any) => ((r?.groups || []) as any[]).map(g => String(g.value ?? g[key] ?? '')).filter(Boolean).sort());
 export function useListParams(listKey: string, columns: { header: string; serverKey?: string; type?: string }[]) {
   const sp = useSearchParams();
   const g = (k: string) => sp?.get(`${listKey}.${k}`) || '';

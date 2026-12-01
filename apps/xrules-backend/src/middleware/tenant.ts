@@ -180,7 +180,7 @@ export async function tenantGuard(req: Request, res: Response, next: NextFunctio
     if (!ids.size) return next();                             // tenant-level endpoint; services scope by req.tenant
 
     const need: ProjectRole = /^\/projects\/[^/]+(\/members|\/?$)/.test(path) && !['GET', 'HEAD'].includes(req.method) ? 'ADMIN'
-      : ['GET', 'HEAD'].includes(req.method) || /^\/platform\/reviews\/[^/]+\/(approve|reject|signoff|withdraw)$/.test(path)
+      : ['GET', 'HEAD'].includes(req.method) || /^\/platform\/reviews\/[^/]+\/(approve|reject|signoff|withdraw|comments)$/.test(path)
         // teams are checked in the gate and scorecard services (Policy Approver signs off, Model Validation approves, any team runs checks)
         || /^\/platform\/(gate\/(run|record)|scorecards\/[^/]+\/(versions\/\d+\/decide|impact|score))$/.test(path)
         // Explore reads by POST (filters in the body); products-area rights are checked in the explore service

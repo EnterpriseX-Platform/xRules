@@ -60,6 +60,21 @@ export async function submit(data: { targetType: string; targetId: string; note?
   return r;
 }
 
+/** Comment thread on an approval: anyone who can see the project; kept in the audit log (never edited). */
+export async function comment(id: string, text: string, user: AuthUser) {
+  const r = await prisma.reviewRequest.findUnique({ where: { id } }); if (!r) throw new NotFoundError('Review');
+  await assertProjectAccess(r.projectId, user, 'read');
+  const t = String(text || '').trim(); if (!t) throw new ValidationError('Write a comment');
+  await audit(r.projectId, user, 'review.comment', r.targetType, r.targetId, { reviewId: id, text: t.slice(0, 2000) });
+  return comments(id, user);
+}
+export async function comments(id: string, user: AuthUser) {
+  const r = await prisma.reviewRequest.findUnique({ where: { id } }); if (!r) throw new NotFoundError('Review');
+  await assertProjectAccess(r.projectId, user, 'read');
+  const rows = await prisma.auditLog.findMany({ where: { action: 'review.comment', details: { path: ['reviewId'], equals: id } }, orderBy: { createdAt: 'asc' }, include: { user: { select: { email: true } } } });
+  return rows.map(a => ({ id: a.id, at: a.createdAt, by: a.user?.email || null, text: (a.details as any)?.text || '' }));
+}
+
 /** The submitter (or a tenant admin) pulls back a pending change. Audited; the item goes back to its draft state. */
 export async function withdraw(id: string, note: string | undefined, user: AuthUser) {
   const r = await prisma.reviewRequest.findUnique({ where: { id } });

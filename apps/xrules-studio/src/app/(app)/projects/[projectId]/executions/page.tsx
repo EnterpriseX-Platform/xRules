@@ -21,8 +21,8 @@ export default function ExecutionsPage() {
   return (
     <PageContent>
       <PageHeader
-        title="Executions"
-        description="Live log of every rule and flow execution"
+        title="Decision traces"
+
         stats={page ? [{ label: 'Executions', value: page.total.toLocaleString() }] : undefined}
       />
       {flowRuns.length > 0 && (
