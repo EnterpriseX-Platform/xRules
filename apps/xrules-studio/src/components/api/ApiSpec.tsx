@@ -4,7 +4,7 @@
 // after approval; a breaking change to a live version is refused and needs a new version.
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, downloadFile } from '@/lib/api';
+import { api, downloadFile, activeTenant } from '@/lib/api';
 import { Table, Td, Btn, Input, TextArea, Panel, Notice, Tabs, Modal, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { Status } from '@/components/ui/frame';
@@ -280,7 +280,9 @@ export function VersionsTab({ specId, projectId }: { specId: string; projectId: 
 // ---------------------------------------------------------------- Docs (Swagger-style, Try it with a key, code samples)
 export function DocsTab({ specId }: { specId: string }) {
   const { data: s } = useSpecView(specId);
-  const { data: doc } = useQuery({ queryKey: ['openapi31', specId], queryFn: () => api.get<any>(`/platform/specs/${specId}/openapi31.json`).catch(async () => (await fetch(`${process.env.NEXT_PUBLIC_BACKEND_URL || ''}/platform/specs/${specId}/openapi31.json`, { headers: { Authorization: `Bearer ${localStorage.getItem('xrules_token') || ''}` } })).json()) });
+  // the OpenAPI document itself (not wrapped in { data })
+  const { data: doc } = useQuery({ queryKey: ['openapi31', specId], queryFn: async () => (await fetch(`${process.env.NEXT_PUBLIC_BACKEND_URL || ''}/platform/specs/${specId}/openapi31.json`, { cache: 'no-store',
+    headers: { Authorization: `Bearer ${localStorage.getItem('xrules_token') || ''}`, ...(activeTenant() ? { 'X-Tenant': activeTenant()! } : {}) } })).json() });
   const [key, setKey] = useState('');
   if (!s || !doc) return null;
   const server = doc.servers?.[0]?.url || '';
