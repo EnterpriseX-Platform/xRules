@@ -29,7 +29,7 @@ router.get('/signup-open', async (_req: Request, res: Response, next: NextFuncti
 router.get('/me', authMiddleware, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const result = await authService.getMe(req.user!.userId);
-    res.json({ success: true, data: result });
+    res.json({ success: true, data: { ...result, actor: (req.user as any).actor || null } });
   } catch (err) { next(err); }
 });
 
@@ -46,6 +46,19 @@ router.post('/refresh', async (req: Request, res: Response, next: NextFunction) 
     const result = await authService.refreshAccessToken(refresh_token);
     res.json({ success: true, data: result });
   } catch (err) { next(err); }
+});
+
+// ---- Act as (switch user for testing; non-PROD, tenant setting, admins only)
+const AS = () => import('../services/actas.service.js');
+const tenantOf = (req: Request) => (req.headers['x-tenant'] as string) || (req.body?.tenant as string) || undefined;
+router.get('/act-as/users', authMiddleware, async (req, res, next) => {
+  try { res.json({ success: true, data: await (await AS()).users(req.user!, tenantOf(req)) }); } catch (err) { next(err); }
+});
+router.post('/act-as', authMiddleware, async (req, res, next) => {
+  try { res.json({ success: true, data: await (await AS()).start(req.user!, String(req.body?.userId || ''), tenantOf(req)) }); } catch (err) { next(err); }
+});
+router.post('/act-as/return', authMiddleware, async (req, res, next) => {
+  try { res.json({ success: true, data: await (await AS()).back(req.user!, tenantOf(req)) }); } catch (err) { next(err); }
 });
 
 router.post('/logout', (_req: Request, res: Response) => {

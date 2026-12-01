@@ -28,6 +28,17 @@ app.use((req, _res, next) => {
   next();
 });
 
+// Request context: who is really acting (act-as) and which checks testing mode skipped — read by audit writes
+app.use(async (req, _res, next) => {
+  const { requestCtx } = await import('./services/testmode.service.js');
+  let actor: any;
+  const h = req.headers.authorization;
+  if (h?.startsWith('Bearer ')) {
+    try { actor = ((await import('jsonwebtoken')).default.verify(h.slice(7), env.jwtSecret) as any).actor; } catch { /* route answers 401 */ }
+  }
+  requestCtx.run({ actor }, () => next());
+});
+
 // Health check
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok', service: 'xrules-backend', timestamp: new Date().toISOString() });

@@ -247,7 +247,10 @@ export async function onDecision(review: any, approved: boolean, approver: AuthU
 export async function approve(reviewId: string, decision: 'APPROVED' | 'REJECTED', note: string | undefined, user: AuthUser) {
   const r = await prisma.reviewRequest.findUnique({ where: { id: reviewId } });
   if (!r || r.targetType !== 'experiment') throw new NotFoundError('Review');
-  if (r.submittedBy === who(user)) throw new ForbiddenError('You cannot approve your own request');
+  if (r.submittedBy === who(user)) {
+    const ws = (await prisma.project.findUnique({ where: { id: r.projectId }, select: { workspaceId: true } }))?.workspaceId;
+    if (!(await (await import('../services/testmode.service.js')).sodBypass(user, ws, 'own request'))) throw new ForbiddenError('You cannot approve your own request');
+  }
   const gov = await import('../services/governance.service.js');
   const out: any = await gov.decide(reviewId, decision, note, user);
   // governance applies experiment decisions itself when it knows them; otherwise apply here

@@ -132,6 +132,16 @@ function byRole(role: string, m: { canApprove?: boolean; canTune?: boolean }, ar
 }
 
 export async function can(user: AuthUser, area: Area, action: Action, ctx: Ctx = {}): Promise<{ allowed: boolean; reason?: string; teams: string[] }> {
+  const r = await canNormally(user, area, action, ctx);
+  if (r.allowed) return r;
+  // Testing mode (non-PROD, tenant owner turns it on): owners/admins and System Administrators may do everything
+  const tm = await import('./testmode.service.js');
+  const ws = await workspaceOf(ctx) || (user as any).tenant?.id || (await prisma.workspace.findUnique({ where: { slug: (user as any).tenantId || '' }, select: { id: true } }).catch(() => null))?.id;
+  if (await tm.adminBypass(user, ws)) { tm.noteBypass(`${area}:${action}`); return { allowed: true, reason: 'Testing mode', teams: [...r.teams, 'Admin (testing mode)'] }; }
+  return r;
+}
+
+async function canNormally(user: AuthUser, area: Area, action: Action, ctx: Ctx = {}): Promise<{ allowed: boolean; reason?: string; teams: string[] }> {
   if (ctx.resourceType && ctx.resourceId && !ctx.projectId) {
     const a = await areaOf(ctx.resourceType, ctx.resourceId); ctx = { ...ctx, projectId: a.projectId, product: ctx.product ?? a.product };
   }

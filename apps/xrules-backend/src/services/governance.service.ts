@@ -73,11 +73,15 @@ export async function decide(id: string, decision: 'APPROVED' | 'REJECTED', note
   if (!ok.allowed) throw new ForbiddenError(`You are not an approver here: ${ok.reason}`);
   if (r.status !== 'PENDING') throw new ValidationError(`review is ${r.status.toLowerCase()}`);
   const bgs = await import('./breakglass.service.js');
-  const selfOk = !!(await bgs.activeSession(p!.workspaceId, user.userId)) && await bgs.allowSelfApprove(p!.workspaceId);
-  if (!selfOk && r.submittedBy === (user.email || user.userId)) throw new ForbiddenError('You cannot approve your own submission');
+  const tm = await import('./testmode.service.js');
+  await tm.assertActAsApprovalAllowed(user, p!.workspaceId);
+  const fixOk = !!(await bgs.activeSession(p!.workspaceId, user.userId)) && await bgs.allowSelfApprove(p!.workspaceId);
   // the person who created the object cannot approve it either
   const creator = r.targetType === 'rule' ? (await prisma.rule.findUnique({ where: { id: r.targetId }, select: { createdById: true } }))?.createdById : undefined;
-  if (!selfOk && creator && creator === user.userId) throw new ForbiddenError('You created this, so someone else must approve it');
+  const own = r.submittedBy === (user.email || user.userId), made = !!creator && creator === user.userId;
+  const selfOk = fixOk || ((own || made) && await tm.sodBypass(user, p!.workspaceId, own ? 'own submission' : 'own creation'));
+  if (!selfOk && own) throw new ForbiddenError('You cannot approve your own submission');
+  if (!selfOk && made) throw new ForbiddenError('You created this, so someone else must approve it');
   const out = await prisma.reviewRequest.update({ where: { id }, data: { status: decision, reviewedBy: user.email || user.userId, decisionNote: note, decidedAt: new Date() } });
   await setState(r.targetType, r.targetId, decision);
   await audit(r.projectId, user, `review.${decision.toLowerCase()}`, r.targetType, r.targetId);

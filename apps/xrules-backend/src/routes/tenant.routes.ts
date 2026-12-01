@@ -27,7 +27,7 @@ r.get('/', h(async (req, res) => {
     perms.release = has('release', 'release'); perms.models = has('models', 'edit'); perms.audit = has('audit', 'view');
   } else { perms.release = perms.admin; perms.models = perms.integrate; perms.audit = true; }
   res.json({ success: true, data: { id: w!.id, slug: w!.slug, name: w!.name, description: w!.description, plan: w!.plan.toLowerCase(), role: t.role, perms, access, environment: (process.env.XRULES_ENV || 'UAT').toUpperCase(),
-    requireApproval: (w!.settings as any)?.requireApproval !== false, projectCount: w!._count.projects, memberCount: w!._count.members, apiKeyCount: w!._count.apiKeys, createdAt: w!.createdAt.toISOString() } });
+    requireApproval: (w!.settings as any)?.requireApproval !== false, testing: await (await import('../services/testmode.service.js')).flags(w!.id), actor: (req.user as any)?.actor || null, projectCount: w!._count.projects, memberCount: w!._count.members, apiKeyCount: w!._count.apiKeys, createdAt: w!.createdAt.toISOString() } });
 }));
 
 r.put('/', h(async (req, res) => {
@@ -38,6 +38,25 @@ r.put('/', h(async (req, res) => {
   const settings = requireApproval === undefined ? undefined : { ...((cur?.settings as any) || {}), requireApproval: !!requireApproval };
   const w = await prisma.workspace.update({ where: { id: req.tenant!.id }, data: { ...(name !== undefined && { name: String(name).trim() }), ...(description !== undefined && { description }), ...(settings && { settings }) } });
   res.json({ success: true, data: { id: w.id, slug: w.slug, name: w.name, description: w.description, requireApproval: (w.settings as any)?.requireApproval !== false } });
+}));
+
+// ---- testing aids (non-PROD only; tenant owner or System Administrator sets them)
+r.get('/testing', h(async (req, res) => {
+  const tm = await import('../services/testmode.service.js');
+  res.json({ success: true, data: { available: !tm.isProd(), ...(await tm.flags(req.tenant!.id)) } });
+}));
+r.put('/testing', h(async (req, res) => {
+  const tm = await import('../services/testmode.service.js');
+  if (tm.isProd()) throw new ForbiddenError('Testing aids are not available in production');
+  if ((req.user as any).actor) throw new ForbiddenError('Return to your own account first');
+  const me = await prisma.user.findUnique({ where: { id: req.user!.userId }, select: { isSystemAdmin: true } });
+  if (req.tenant!.role !== 'OWNER' && !me?.isSystemAdmin) throw new ForbiddenError('Tenant owner only');
+  const cur = await prisma.workspace.findUnique({ where: { id: req.tenant!.id }, select: { settings: true } });
+  const s: any = { ...((cur?.settings as any) || {}) }; const b = req.body ?? {}; const changed: any = {};
+  for (const k of ['testingMode', 'allowActAs', 'actAsApprovalsCount'] as const) if (b[k] !== undefined) { s[k] = !!b[k]; changed[k] = s[k]; }
+  await prisma.workspace.update({ where: { id: req.tenant!.id }, data: { settings: s } });
+  await prisma.auditLog.create({ data: { workspaceId: req.tenant!.id, userId: req.user!.userId, action: 'tenant.testing.update', resource: 'tenant', resourceId: req.tenant!.id, details: changed } });
+  res.json({ success: true, data: { available: true, ...(await tm.flags(req.tenant!.id)) } });
 }));
 
 // ---- teams and permissions (stable: GET /tenant/access/can?area=&action=&projectId=&product=&resourceType=&resourceId=)

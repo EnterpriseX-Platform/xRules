@@ -159,7 +159,9 @@ export async function decide(id: string, version: number, data: { decision: 'app
   const c = C(it)!;
   if (!(await hasTeam(user, it.projectId, c.approverTeam))) throw new ForbiddenError(`Only ${c.approverTeam} approves scorecard versions`);
   const v = await prisma.ruleVersion.findFirst({ where: { ruleId: it.id, version: Number(version) } }); if (!v) throw new NotFoundError('Version');
-  if (v.createdById === user.userId) throw new ForbiddenError('You made this version; someone else approves it');
+  { const tm = await import('../services/testmode.service.js'); const ws = (await prisma.project.findUnique({ where: { id: it.projectId }, select: { workspaceId: true } }))?.workspaceId;
+    await tm.assertActAsApprovalAllowed(user, ws);
+    if (v.createdById === user.userId && !(await tm.sodBypass(user, ws, 'own scorecard version'))) throw new ForbiddenError('You made this version; someone else approves it'); }
   const approve = data.decision === 'approve';
   await prisma.ruleVersion.update({ where: { id: v.id }, data: { status: (approve ? 'PUBLISHED' : 'ARCHIVED') as any, changeStats: { ...((v as any).changeStats || {}), approvedBy: user.email, approvedAt: new Date().toISOString(), note: data.note } as any } as any });
   if (approve) {

@@ -25,7 +25,12 @@ export async function hasTeam(user: AuthUser, projectId: string, team: string, p
     const cfg = await acc.getConfig(ws);
     const mine = cfg.enabled ? await acc.teamsOf(ws, user, cfg) : [];
     // a member of named teams acts for those teams only
-    if (mine.length) return mine.some((t: any) => t.name === team);
+    if (mine.length && mine.some((t: any) => t.name === team)) return true;
+    if (mine.length) {   // testing mode: owners/admins act for every team
+      const tm = await import('../services/testmode.service.js');
+      if (await tm.adminBypass(user, ws)) { tm.noteBypass(`team:${team}`); return true; }
+      return false;
+    }
     const [area, action] = RIGHT[team] || ['products', 'view'];
     return (await acc.can(user, area, action, { workspaceId: ws, projectId, product })).allowed;
   } catch {
