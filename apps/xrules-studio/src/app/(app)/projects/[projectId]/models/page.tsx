@@ -3,7 +3,7 @@ import { Modal } from '@/components/pipeline/ui';
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Brain, Plus, Trash2 } from 'lucide-react';
+import { Brain, Plus } from 'lucide-react';
 import { PageContent, PageHeader } from '@/components/layout/AppShell';
 import { EntityTable, StatusPill, Pill } from '@/components/EntityList';
 import { api } from '@/lib/api';
@@ -52,17 +52,12 @@ export default function ModelsPage() {
           },
           { header: 'Type',    cell: (m: any) => <Pill tone={MODEL_TONE[m.type?.toUpperCase()] || 'subtle'}>{m.type?.toUpperCase()}</Pill> },
           { header: 'Status',  cell: (m: any) => <StatusPill status={m.status} /> },
-          { header: 'Health',  cell: (m: any) => m.type?.toUpperCase() === 'ML' ? <HealthLight h={healthOf(m.health)} /> : <span className="text-[13px] text-[#6f6f6f]">—</span> },
+          ...((rows as any[]).some((m: any) => m.type?.toUpperCase() === 'ML') ? [{ header: 'Health', cell: (m: any) => m.type?.toUpperCase() === 'ML' ? <HealthLight h={healthOf(m.health)} /> : <span className="text-[13px] text-[#6f6f6f]">Not tracked</span> }] : []),
           { header: 'Version', cell: (m: any) => <span className="font-mono text-xs text-subtle tabular-nums">{m.version}</span>, align: 'right' },
           {
-            header: '', align: 'right',
+            header: 'Action', align: 'right',
             cell: (m: any) => (
-              <button
-                className="btn-ghost text-danger"
-                onClick={(e) => { e.stopPropagation(); remove.request(m); }}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
+              <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={(e) => { e.stopPropagation(); remove.request(m); }}>Remove</button>
             ),
           },
         ]}

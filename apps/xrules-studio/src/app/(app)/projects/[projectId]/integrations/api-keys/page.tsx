@@ -38,8 +38,8 @@ export default function ApiKeysPage() {
   return (
     <div className="page-pad">
       <OrgTabs off={!orgLevel}>
-      <PageHead title={orgLevel ? '' : 'API keys'} actions={perms.admin ? (tab === 'Keys' ? <Btn onClick={() => setOpen(true)}>New key</Btn> : undefined) : undefined} />
-      <Tabs tabs={['Keys', 'Webhooks']} value={tab} onChange={setTab} />
+      <PageHead title="API keys" actions={perms.admin ? (tab === 'Keys' ? <Btn onClick={() => setOpen(true)}>New key</Btn> : undefined) : undefined} />
+      {!orgLevel && <Tabs tabs={['Keys', 'Webhooks']} value={tab} onChange={setTab} />}
       {tab === 'Keys' && <>
         {created && <div className="mb-4"><Notice kind="success">Key created. Copy it now; it will not be shown again<div className="font-mono text-[13px] mt-2 bg-white px-2 py-1 select-all">{created.key}</div></Notice></div>}
         {open && (

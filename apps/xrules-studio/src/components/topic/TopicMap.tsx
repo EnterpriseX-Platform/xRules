@@ -182,7 +182,7 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
           {links && !words.length && <div className="text-[14px] text-[#6f6f6f]">No data read yet</div>}
         </div>
       </section>
-      <section className="min-w-0">
+      <section className="relative min-w-0">
         <h2 className="m-0 mb-2 text-[12px] font-semibold tracking-[.4px] text-[#525252]">RULES</h2>
         <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(210px,1fr))]">
           {groups.map(g => (
@@ -197,12 +197,12 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
                     <button key={b.d.id} data-node={`b:${b.d.id}`} onClick={() => setOpen(b.d.id)} onMouseEnter={() => setHover(b.d.id)} onMouseLeave={() => setHover(null)}
                       title={meta} className={`relative w-full text-left bg-white border px-2 py-1.5 grid grid-cols-[22px_minmax(0,1fr)] hover:border-[#0f62fe] ${hover === b.d.id ? 'border-[#0f62fe]' : 'border-[#8d8d8d]'}`}>
                       <span className="text-[13px] text-[#525252] tabular-nums">{b.n}</span>
-                      <span className="min-w-0"><span className="block text-[14px] leading-5 text-[#161616] truncate">{b.d.name}</span><span className={`block text-[12px] leading-4 truncate ${bad ? 'text-[#da1e28]' : 'text-[#525252]'}`}>{meta}</span></span>
+                      <span className="min-w-0"><span className="block text-[14px] leading-5 text-[#161616] truncate">{b.d.name}</span><span className={`block text-[12px] leading-4 line-clamp-2 ${bad ? 'text-[#da1e28]' : 'text-[#525252]'}`}>{meta}</span></span>
                     </button>
                   );
                 })}
                 {!g.boxes.length && !canWrite && <div className="text-[14px] text-[#6f6f6f]">Nothing yet</div>}
-                {adds(g)}
+                <div className="relative bg-[#f4f4f4]">{adds(g)}</div>
               </div>
             </div>
           ))}

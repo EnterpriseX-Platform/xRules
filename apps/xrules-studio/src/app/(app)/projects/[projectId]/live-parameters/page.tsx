@@ -54,14 +54,14 @@ export default function LiveParametersPage() {
 
       <div className="bg-white border border-[#e0e0e0] overflow-x-auto mb-4">
         <table className="w-full border-collapse text-[14px]">
-          <thead><tr className="bg-[#f4f4f4] text-[12px] font-semibold text-[#525252] text-left"><th className="px-4 h-10 min-w-[240px]">Parameter</th>{products.map(p => <th key={p} className="px-4 text-right min-w-[120px]">{p}</th>)}</tr></thead>
+          <thead><tr className="bg-[#f4f4f4] text-[12px] font-semibold text-[#525252] text-left"><th className="px-4 h-10 min-w-[240px]">Parameter</th>{products.map(p => <th key={p} className="px-3 text-right min-w-[120px]">{p}</th>)}</tr></thead>
           <tbody>
             {tunable.map(r => (
               <tr key={r.id} className="border-b border-[#e0e0e0]">
                 <td className="px-4 h-10">{r.name}</td>
                 {products.map(p => { const k = key(r.id, p); const now = r.values?.[p]; const v = edits[k] ?? (now ?? ''); const changed = k in edits && String(edits[k]) !== String(now ?? '');
                   return <td key={p} className={`p-0 ${changed ? 'bg-[#edf5ff]' : ''}`}>{perms.tune
-                    ? <input aria-label={`${r.name} ${p}`} className={box} value={String(v)} onChange={e => setEdits({ ...edits, [k]: e.target.value })} />
+                    ? <input aria-label={`${r.name} ${p}`} className={box} placeholder="—" value={String(v)} onChange={e => setEdits({ ...edits, [k]: e.target.value })} />
                     : <div className="px-3 h-10 flex items-center justify-end">{String(now ?? '—')}</div>}</td>; })}
               </tr>
             ))}
@@ -96,8 +96,9 @@ export default function LiveParametersPage() {
         </Panel>
       )}
 
-      <Panel title="Requests" className="mb-4">
-        {!(data?.requests || []).length ? <div className="text-[14px] text-[#525252]">No requests yet</div> : (
+      <div className="bg-white mb-4">
+        <div className="h-12 px-4 flex items-center text-[16px] border-b border-[#e0e0e0]">Requests</div>
+        {!(data?.requests || []).length ? <div className="px-4 py-4 text-[14px] text-[#525252]">No requests yet</div> : (
           <table className="w-full text-[14px] border-collapse">
             <thead><tr className="bg-[#f4f4f4] text-[12px] font-semibold text-[#525252] text-left"><th className="px-4 h-10">Change</th><th className="px-4">Requested</th><th className="px-4">Approved by</th><th className="px-4">State</th></tr></thead>
             <tbody>{data.requests.map((r: any) => (
@@ -110,7 +111,7 @@ export default function LiveParametersPage() {
             ))}</tbody>
           </table>
         )}
-      </Panel>
+      </div>
 
       <Panel title="Audit trail">
         {!(data?.audit || []).length ? <div className="text-[14px] text-[#525252]">Nothing yet</div> : (

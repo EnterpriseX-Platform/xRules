@@ -67,25 +67,27 @@ export default function AuditTrailPage() {
       <PageHeader title="Audit trail" stats={isLoading ? [] : [{ label: 'Entries', value: rows.length }]} />
       <div className="flex items-center gap-3 mb-4">
         <input className="input flex-1" aria-label="Filter" placeholder="Filter by person or action" value={who} onChange={e => setWho(e.target.value)} />
-        {data.length >= 200 && <button className="btn-outline text-xs" onClick={() => setBefore(String(data[data.length - 1].at))}>Older</button>}
-        {before && <button className="btn-ghost text-xs" onClick={() => setBefore(undefined)}>Newest</button>}
+        {before && <button className="h-10 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setBefore(undefined)}>Back to newest</button>}
       </div>
-      <table className="w-full text-sm" data-testid="audit-trail">
-        <thead><tr className="text-left text-subtle border-b border-border">
-          <th className="py-2 pr-4 font-medium">When</th><th className="py-2 pr-4 font-medium">Who</th><th className="py-2 pr-4 font-medium">What</th><th className="py-2 font-medium">Detail</th>
+      <div className="bg-white overflow-x-auto">
+      <table className="w-full text-[14px]" data-testid="audit-trail">
+        <thead><tr className="text-left bg-[#e0e0e0]">
+          <th className="px-4 h-10 font-semibold">When</th><th className="px-4 font-semibold">Who</th><th className="px-4 font-semibold">What</th><th className="px-4 font-semibold">Detail</th>
         </tr></thead>
         <tbody>
           {rows.map(a => (
-            <tr key={a.id} className={`border-b border-border/60 ${a.details?.highlight || a.details?.fixSession ? 'bg-[#fff1f1]' : a.details?.actAs || a.details?.testingMode || String(a.action).startsWith('auth.act_as') ? 'bg-[#f6f2ff]' : ''}`} data-act-as={a.details?.actAs ? 'true' : undefined}>
-              <td className="py-2 pr-4 whitespace-nowrap">{fmtTime(a.at)}</td>
-              <td className="py-2 pr-4">{a.by || '-'}{a.details?.actAs && <span className="block text-[12px] text-[#6929c4]">via act-as by {a.details.actAs.by}</span>}</td>
-              <td className="py-2 pr-4">{label(a.action)}</td>
-              <td className="py-2 text-subtle">{detail(a)}</td>
+            <tr key={a.id} className={`border-t border-[#e0e0e0] ${a.details?.highlight || a.details?.fixSession ? 'bg-[#fff1f1]' : a.details?.actAs || a.details?.testingMode || String(a.action).startsWith('auth.act_as') ? 'bg-[#f4f4f4]' : ''}`} data-act-as={a.details?.actAs ? 'true' : undefined}>
+              <td className="px-4 py-2 whitespace-nowrap align-top">{fmtTime(a.at)}</td>
+              <td className="px-4 py-2 align-top">{a.by || '—'}{a.details?.actAs && <span className="block text-[12px] text-[#525252]">acting, signed in as {a.details.actAs.by}</span>}</td>
+              <td className="px-4 py-2 align-top">{label(a.action)}</td>
+              <td className="px-4 py-2 align-top text-[#525252]">{detail(a)}</td>
             </tr>
           ))}
-          {!rows.length && !isLoading && <tr><td colSpan={4} className="py-6 text-subtle">No entries</td></tr>}
+          {!rows.length && !isLoading && <tr><td colSpan={4} className="px-4 py-6 text-[#525252]">No entries</td></tr>}
         </tbody>
       </table>
+      {data.length >= 200 && <button type="button" className="w-full h-10 px-4 text-left text-[14px] text-[#0f62fe] border-t border-[#e0e0e0] hover:bg-[#e8e8e8]" onClick={() => setBefore(String(data[data.length - 1].at))}>Show older entries</button>}
+      </div>
     </PageContent>
   );
 }

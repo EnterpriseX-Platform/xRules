@@ -37,8 +37,10 @@ export function AssistantPanel() {
     };
     const onToggle = () => setOpen(v => !v);
     window.addEventListener('keydown', onKey);
+    const onClose = () => setOpen(false);
     window.addEventListener('xrules:toggle-assistant', onToggle);
-    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('xrules:toggle-assistant', onToggle); };
+    window.addEventListener('xrules:close-assistant', onClose);
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('xrules:toggle-assistant', onToggle); window.removeEventListener('xrules:close-assistant', onClose); };
   }, []);
 
   useEffect(() => {
@@ -110,10 +112,10 @@ export function AssistantPanel() {
           <div className="px-3 py-2 border-b border-border flex items-center gap-2">
             <Sparkles className="h-3.5 w-3.5 text-accent" />
             <span className="label-section">xRules Assistant</span>
-            {!projectId && <span className="font-mono text-[9px] text-warn ml-auto">no project context</span>}
+            {!projectId && <span className="text-[12px] text-[#525252] ml-auto">Open a project to ask about it</span>}
           </div>
 
-          <div ref={scrollRef} className="flex-1 overflow-y-auto p-3 space-y-3 min-h-[260px]">
+          <div ref={scrollRef} className={`flex-1 overflow-y-auto p-3 space-y-3 ${off && messages.length <= 1 ? '' : 'min-h-[260px]'}`}>
             {messages.map((m, i) => (
               <Bubble key={i} m={m} />
             ))}

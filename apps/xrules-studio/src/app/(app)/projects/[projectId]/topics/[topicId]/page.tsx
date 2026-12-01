@@ -75,14 +75,18 @@ export default function TopicPage() {
     <div className="page-pad">
       <div className="text-[13px] mb-1"><Link href={`/p/${projectId}/topics`} className="text-[#0f62fe] hover:underline">Products</Link></div>
       <h1 className="text-[28px] leading-9 text-[#161616]"><EditableName name={t.name} canEdit={!!perms.write} label="Product name" className="text-[28px] leading-9" onSave={async n => { await api.post(`/platform/topics/${topicId}/update`, { name: n }); qc.invalidateQueries({ queryKey: ['topic', topicId] }); }} /></h1>
-      <div className="flex flex-wrap items-center gap-2 mt-1 mb-4 text-[14px] text-[#161616]">
-        <span>{settingsSummary(t)}</span>
-        <span className="text-[#c6c6c6]">|</span><span className="text-[#525252]"><EnvLine projectId={projectId} /></span>
-        <span className="text-[#c6c6c6]">|</span>
-        <TopicTestsLine projectId={projectId} topicId={topicId} canWrite={!!perms.write} runKey={t.updatedAt} outputs={outputs} />
-        <span className="text-[#c6c6c6]">|</span><Link href={`/p/${projectId}/topics/${topicId}/challengers`} className="text-[#0f62fe] hover:underline">Champion and challenger</Link>
-        <span className="text-[#c6c6c6]">|</span><Link href={`/p/${projectId}/topics/${topicId}/impact`} className="text-[#0f62fe] hover:underline">What if</Link>
-        {t.product && <><span className="text-[#c6c6c6]">|</span><Link href={`/p/${projectId}/go-live?product=${encodeURIComponent(t.product)}`} className="text-[#0f62fe] hover:underline">Ready to go live?</Link></>}
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 mt-1 mb-4 text-[14px] text-[#161616]">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span>{settingsSummary(t)}</span>
+          <span className="text-[#8d8d8d]">·</span><span className="text-[#525252]"><EnvLine projectId={projectId} /></span>
+          <span className="text-[#8d8d8d]">·</span>
+          <TopicTestsLine projectId={projectId} topicId={topicId} canWrite={!!perms.write} runKey={t.updatedAt} outputs={outputs} />
+        </div>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+          <Link href={`/p/${projectId}/topics/${topicId}/challengers`} className="text-[#0f62fe] hover:underline">Champion and challenger</Link>
+          <Link href={`/p/${projectId}/topics/${topicId}/impact`} className="text-[#0f62fe] hover:underline">What if</Link>
+          {t.product && <Link href={`/p/${projectId}/go-live?product=${encodeURIComponent(t.product)}`} className="text-[#0f62fe] hover:underline">Ready to go live?</Link>}
+        </div>
       </div>
       <StepBar current={step} done={done} onPick={pick} />
 
@@ -111,7 +115,7 @@ type Part = 'product' | 'date' | 'noReason' | 'outputs';
 const OUTS = ['Approve', 'Refer', 'Decline', 'Reject', 'Cancel', 'Pending'];
 const fmtDate = (v: string) => { const m = String(v || '').match(/^(\d{4})-?(\d{2})-?(\d{2})$/); if (!m) return v; return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }); };
 /** "New Acquisition · as of 26 Nov 2025" */
-function settingsSummary(t: any) { const s = t.settings || {}; return [t.product || 'No product', s.decisionDate ? `as of ${fmtDate(s.decisionDate)}` : 'as of today'].join(' · '); }
+function settingsSummary(t: any) { const s = t.settings || {}; return [t.product || 'No product', s.decisionDate ? `decision date ${fmtDate(s.decisionDate)}` : 'decision date today'].join(' · '); }
 
 /** What the topic is set to, shown in the step it belongs to (product and date with the steps, outcome with the reasons). */
 function TopicSettingsForm({ parts, projectId, topic, canWrite, products, onProduct, onSave, error }: {
@@ -133,13 +137,13 @@ function TopicSettingsForm({ parts, projectId, topic, canWrite, products, onProd
   const show = (v: any, empty: string) => <div className="h-10 flex items-center text-[14px] text-[#161616]">{v || empty}</div>;
   const out = (k: 'decision' | 'result' | 'reasons', title: string) => (
     field(`tp-out-${k}`, title, <>
-      {canWrite ? <ValueCombo id={`tp-out-${k}`} className={box} value={o[k] ? label(o[k]) : ''} placeholder="No word" ariaLabel={title} values={words} onChange={v => onSave({ outputs: { [k]: pathOf(v) } })} /> : show(o[k] && label(o[k]), 'No word')}
+      {canWrite ? <ValueCombo block id={`tp-out-${k}`} className={box} value={o[k] ? label(o[k]) : ''} placeholder="No word" ariaLabel={title} values={words} onChange={v => onSave({ outputs: { [k]: pathOf(v) } })} /> : show(o[k] && label(o[k]), 'No word')}
     </>)
   );
   return (
     <div className="bg-white border border-[#e0e0e0] px-4 py-4 space-y-6 text-[14px]">
           {parts.includes('product') && <section className="space-y-3">
-            {field("tp-product", "Product", <>{canWrite ? <ValueCombo id="tp-product" className={box} value={topic.product || ''} placeholder="None" ariaLabel="Product" values={products} onChange={onProduct} /> : show(topic.product, 'None')}</>)}
+            {field("tp-product", "Product", <>{canWrite ? <ValueCombo block id="tp-product" className={box} value={topic.product || ''} placeholder="None" ariaLabel="Product" values={products} onChange={onProduct} /> : show(topic.product, 'None')}</>)}
           </section>}
           {parts.includes('date') && <section className="space-y-3">
             {field("tp-asof", "Decision date (blank = today)", <>{canWrite
@@ -147,8 +151,8 @@ function TopicSettingsForm({ parts, projectId, topic, canWrite, products, onProd
               : show(settings.decisionDate && fmtDate(settings.decisionDate), 'Today')}</>)}
           </section>}
           {parts.includes('noReason') && <section className="space-y-3">
-            {field("tp-nr-outcome", "Outcome", <>{canWrite ? <ValueCombo id="tp-nr-outcome" className={box} value={nr.outcome || ''} placeholder="Approve" ariaLabel="Outcome when no reason is given" values={(topic.outcomes || []).map((x: any) => x.name).concat(OUTS.filter(x => !(topic.outcomes || []).some((y: any) => y.name === x)))} onChange={v => onSave({ noReason: { outcome: v } })} /> : show(nr.outcome, 'Approve')}</>)}
-            {field("tp-nr-code", "Final reason", <>{canWrite ? <ValueCombo id="tp-nr-code" className={box} value={nr.code || ''} placeholder="None" ariaLabel="Reason given when no reason is raised" values={(catalogue as any[]).map((x: any) => x.code)} onChange={v => onSave({ noReason: { code: v } })} /> : show(nr.code && `${nr.code} · ${(catalogue as any[]).find((x: any) => x.code === nr.code)?.text || ''}`, 'None')}</>)}
+            {field("tp-nr-outcome", "Outcome", <>{canWrite ? <ValueCombo block id="tp-nr-outcome" className={box} value={nr.outcome || ''} placeholder="Approve" ariaLabel="Outcome when no reason is given" values={(topic.outcomes || []).map((x: any) => x.name).concat(OUTS.filter(x => !(topic.outcomes || []).some((y: any) => y.name === x)))} onChange={v => onSave({ noReason: { outcome: v } })} /> : show(nr.outcome, 'Approve')}</>)}
+            {field("tp-nr-code", "Final reason", <>{canWrite ? <ValueCombo block id="tp-nr-code" className={box} value={nr.code || ''} placeholder="None" ariaLabel="Reason given when no reason is raised" values={(catalogue as any[]).map((x: any) => x.code)} onChange={v => onSave({ noReason: { code: v } })} /> : show(nr.code && `${nr.code} · ${(catalogue as any[]).find((x: any) => x.code === nr.code)?.text || ''}`, 'None')}</>)}
           </section>}
           {parts.includes('outputs') && dev && <section className="space-y-3"><h3 className="text-[14px] font-semibold text-[#161616]">Field names in the answer</h3>
             {out('decision', 'Outcome')}{out('result', 'Outcome sent as')}{out('reasons', 'Reasons')}

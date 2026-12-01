@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, type ReactNode } from 'react';
 import { Select } from '@/components/ui/Select';
+import { useQuery } from '@tanstack/react-query';
+import { tenantApi } from '@/lib/api';
 
 const GROUPS: { title: string; items: { key: string; href: string }[] }[] = [
   { title: 'Organization', items: [
@@ -39,9 +41,11 @@ function useActive() {
 function Inner({ title, children }: { title?: string; children?: ReactNode }) {
   const active = useActive();
   const router = useRouter();
+  // every settings page is headed by the organization's name
+  const { data: t } = useQuery({ queryKey: ['tenant'], queryFn: tenantApi.current, enabled: !title });
   return (
     <div>
-      <h1 className="text-[24px] leading-8 text-[#161616] mb-4">{title || 'Organization'}</h1>
+      <h1 className="text-[24px] leading-8 text-[#161616] mb-4">{title || (t as any)?.name || 'Organization'}</h1>
       <div className="lg:hidden mb-4 max-w-[320px]">
         <Select value={ITEMS.find(i => i.key === active)?.href || ''} onChange={(e: any) => router.push(e.target.value)} aria-label="Settings section">
           {GROUPS.map(g => g.items.map(i => <option key={i.href} value={i.href}>{`${g.title} · ${i.key}`}</option>))}

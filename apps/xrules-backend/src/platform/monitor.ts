@@ -65,12 +65,12 @@ export async function dataHealth(projectIdOrSlug: string, user: AuthUser) {
   for (const d of sets) {
     const latest = await prisma.datasetSnapshot.findFirst({ where: { datasetId: d.id }, orderBy: { createdAt: 'desc' } });
     const active = d.activeSnapshotId ? await prisma.datasetSnapshot.findUnique({ where: { id: d.activeSnapshotId } }) : null;
-    out.push({ id: d.id, slug: d.slug, rows: d.rowCount, activeAt: active?.createdAt.toISOString() ?? null,
+    out.push({ id: d.id, slug: d.slug, name: (d as any).name, rows: d.rowCount, activeAt: active?.createdAt.toISOString() ?? null,
       ageHours: active ? Math.round((Date.now() - active.createdAt.getTime()) / 36e5) : null,
       lastStatus: latest?.status ?? null, lastAt: latest?.createdAt.toISOString() ?? null, rejectedRows: latest?.rejectedCount ?? 0,
       stale: !!latest && !!active && latest.id !== active.id && latest.status === 'REJECTED' });
   }
-  const conns = (await prisma.connection.findMany({ where: { projectId: { in: ids } } })).map(c => ({ id: c.id, slug: c.slug, type: c.type.toLowerCase(), lastTest: (c.meta as any)?.lastTest ?? null }));
+  const conns = (await prisma.connection.findMany({ where: { projectId: { in: ids } } })).map(c => ({ id: c.id, slug: c.slug, name: (c as any).name, type: c.type.toLowerCase(), lastTest: (c.meta as any)?.lastTest ?? null }));
   return { datasets: out, connections: conns };
 }
 

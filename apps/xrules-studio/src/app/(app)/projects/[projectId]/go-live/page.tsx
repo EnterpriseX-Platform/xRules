@@ -65,7 +65,7 @@ export default function GoLivePage() {
         <div className="bg-white mb-4 px-4 py-4 flex flex-wrap items-center gap-x-8 gap-y-3">
           <div>
             <div className={`text-[20px] ${g.ready && !g.stale ? 'text-[#198038]' : 'text-[#da1e28]'}`}>{!g.lastRun ? 'Not checked yet' : g.ready ? (g.stale ? 'Ready when re-checked: something changed' : 'Ready to go live') : 'Not ready'}</div>
-            <div className="text-[13px] text-[#525252] mt-1">{g.lastRun ? `${g.passed} of ${g.checks} checks pass · ${g.blockingFailed} blocking failing · last run ${fmtTime(g.lastRun.at)} by ${g.lastRun.by}${g.lastRun.rerun?.length ? ` · re-checked: ${g.lastRun.rerun.join(', ')}` : ' · nothing changed, results kept'}` : ''}</div>
+            <div className="text-[13px] text-[#525252] mt-1">{g.lastRun ? `${g.passed} of ${g.checks} checks pass · ${g.blockingFailed} blocking failing · last run ${fmtTime(g.lastRun.at)} by ${g.lastRun.by}${g.lastRun.rerun?.length ? ` · re-checked: ${g.lastRun.rerun.join(', ')}` : g.stale ? '' : ' · nothing changed, results kept'}` : ''}</div>
             {blockedBy.length > 0 && <div className="text-[14px] mt-2">To fix: {blockedBy.map((t, i) => <span key={t}>{i ? ', ' : ''}<button type="button" className="text-[#0f62fe] hover:underline" onClick={() => setTeam(t)}>{t} ({results.filter(r => r.team === t && r.blocking && !r.ok).length})</button></span>)}</div>}
             {g.stale && g.lastRun && <div className="text-[14px] mt-2 text-[#8a3800]">Changed since the last run: {(g.artifacts || []).filter((a: any) => a.changed).map((a: any) => a.name).join(', ')}</div>}
           </div>
@@ -81,14 +81,14 @@ export default function GoLivePage() {
       {byArtifact.map(({ a, suites }: any) => (
         <div key={a.id} className="bg-white mb-4">
           <div className="h-12 px-4 flex items-center gap-3 border-b border-[#e0e0e0]">
-            <span className="text-[12px] text-[#525252] uppercase tracking-wide">{KIND[a.type] || a.type}</span>
+            <span className="text-[13px] text-[#525252]">{KIND[a.type] || a.type}</span>
             <span className="text-[16px]">{a.name}</span>
             {a.pin != null && <span className="text-[13px] text-[#525252]">pinned v{a.pin}</span>}
             {a.type === 'scorecard' && <Link href={`/p/${projectId}/scorecards?id=${a.id}`} className="text-[13px] text-[#0f62fe] hover:underline">Contract</Link>}
             {a.changed && <span className="text-[13px] text-[#8a3800]">changed since last run</span>}
           </div>
           <table className="w-full text-[14px]">
-            <thead><tr className="bg-[#f4f4f4] text-left"><th className="px-4 h-10 font-semibold w-[44px]"></th><th className="px-4 font-semibold">Check</th><th className="px-4 font-semibold w-[190px]">Team</th><th className="px-4 font-semibold w-[110px]">Blocks release</th><th className="px-4 font-semibold w-[200px]"></th></tr></thead>
+            <thead><tr className="bg-[#f4f4f4] text-left"><th className="px-4 h-10 font-semibold w-[44px]"></th><th className="px-4 font-semibold">Check</th><th className="px-4 font-semibold w-[190px]">Team</th><th className="px-4 font-semibold w-[130px] whitespace-nowrap">Blocks release</th><th className="px-4 font-semibold w-[200px] text-right">Action</th></tr></thead>
             <tbody>
               {suites.map((s: any) => {
                 const k = s.key; const isOpen = open[k] ?? !s.ok;
@@ -107,7 +107,7 @@ export default function GoLivePage() {
                   </tr>,
                   isOpen && <tr key={k + ':lines'}><td></td><td colSpan={4} className="px-4 pb-3">
                     {s.lines.map((l: any, i: number) => (
-                      <div key={i} className="flex gap-2 py-1 text-[13px]"><Mark ok={l.ok} blocking={s.blocking} /><div><div>{l.name}</div>{l.detail && <div className="text-[#525252] break-words whitespace-normal">{l.detail}</div>}</div></div>
+                      <div key={i} className="flex gap-2 py-1 text-[13px]"><Mark ok={l.ok} blocking={s.blocking} /><div><div>{l.name}</div>{l.detail && <ul className="m-0 pl-4 list-disc text-[#525252] break-words whitespace-normal">{String(l.detail).split(/(?<=[.;])\s+(?=[A-Z0-9])/).filter(Boolean).map((x: string, j: number) => <li key={j}>{x}</li>)}</ul>}</div></div>
                     ))}
                   </td></tr>,
                 ];

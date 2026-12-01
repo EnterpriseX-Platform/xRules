@@ -122,32 +122,11 @@ export default function FlowsPage() {
         columns={[
           {
             header: 'Flow',
-            cell: (f: any) => {
-              const isInt = String(f.kind || 'DECISION').toUpperCase() === 'INTEGRATION';
-              const Icon = isInt ? Zap : Workflow;
-              const tone = isInt ? 'text-warn bg-warn/10 border-warn/30' : 'text-accent bg-accent/10 border-accent/30';
-              return (
-                <div className="flex items-center gap-3">
-                  <div className={`h-8 w-8 rounded-lg flex items-center justify-center border ${tone}`}>
-                    <Icon className="h-4 w-4" strokeWidth={1.8} />
-                  </div>
-                  <div>
-                    <div className="text-sm font-medium">{f.name}</div>
-                  </div>
-                </div>
-              );
-            },
+            cell: (f: any) => <span className="text-[14px] text-[#161616]">{f.name}</span>,
           },
           {
             header: 'Folder',
-            cell: (f: any) => perms.write
-              ? <span onClick={e => e.stopPropagation()}>
-                  <Select aria-label={`Folder of ${f.name}`} value={f.folderId || ''} onChange={e => moveTo(f.id, e.target.value)} className="h-8 text-xs w-44">
-                    <option value="">—</option>
-                    {folderList.map(x => <option key={x.id} value={x.id}>{x.path}</option>)}
-                  </Select>
-                </span>
-              : <span className="text-xs text-subtle">{folderList.find(x => x.id === f.folderId)?.path || '—'}</span>,
+            cell: (f: any) => <span className="text-[14px] text-[#525252]">{folderList.find(x => x.id === f.folderId)?.path || '—'}</span>,
           },
           { header: 'Status', cell: (f: any) => <StatusPill status={f.status} /> },
           { header: 'Nodes', cell: (f: any) => <span className="text-xs text-subtle tabular-nums">{(f.graph?.nodes?.length ?? 0)}</span>, align: 'right' },

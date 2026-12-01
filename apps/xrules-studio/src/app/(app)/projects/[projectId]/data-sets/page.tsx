@@ -5,7 +5,7 @@ import { usePerms } from '@/lib/perms';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { PageHead, Table, Td, Tag, Btn, Input, TextArea, Panel, Notice, DropZone, fmtTime } from '@/components/pipeline/ui';
+import { PageHead, Table, Td, Tag, Btn, Input, TextArea, Panel, Notice, DropZone, fmtTime, Modal } from '@/components/pipeline/ui';
 import { Select } from '@/components/ui/Select';
 
 export default function DataSetsPage() {
@@ -24,19 +24,17 @@ export default function DataSetsPage() {
   useEffect(() => { const s = sp.get('slug'); const hit = s && sets?.find(x => x.slug === s); if (hit) router.replace(`/p/${projectId}/data-sets/${hit.id}`); }, [sp, sets, projectId, router]);
   return (
     <div className="page-pad">
-      <PageHead title="Data Sets" actions={perms.integrate ? <div className="flex gap-2"><Btn kind="secondary" onClick={() => setOpen(o => o === 'sql' ? '' : 'sql')}>From SQL</Btn><Btn onClick={() => setOpen(o => o === 'file' ? '' : 'file')}>Upload file</Btn></div> : undefined} />
+      <PageHead title="Data sets" actions={perms.integrate ? <div className="flex gap-2"><Btn kind="tertiary" onClick={() => setOpen(o => o === 'sql' ? '' : 'sql')}>From SQL</Btn><Btn onClick={() => setOpen(o => o === 'file' ? '' : 'file')}>Upload file</Btn></div> : undefined} />
       {open === 'sql' && <SqlSourcePanel projectId={projectId} onCancel={() => setOpen('')} onCreated={(id) => { qc.invalidateQueries({ queryKey: ['data-sets', projectId] }); router.push(`/p/${projectId}/data-sets/${id}`); }} />}
-      {open === 'file' && <Panel title="Upload Excel / CSV" className="mb-4">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-          <Input id="ds-name" label="Data Set name" value={name} onChange={setName} placeholder="budget requests 2565-2568" />
+      {open === 'file' && <Modal title="Upload Excel or CSV" wide onClose={() => setOpen('')} onSubmit={() => upload.mutate()} submitLabel={upload.isPending ? 'Uploading' : 'Upload'} submitDisabled={!name.trim() || !file || upload.isPending} error={upload.error ? String((upload.error as any).message) : null}>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <Input id="ds-name" label="Data set name" value={name} onChange={setName} placeholder="budget requests 2565-2568" />
           <Input id="ds-keys" label="Key columns (comma separated, optional)" mono value={keys} onChange={setKeys} placeholder="requestNo" />
         </div>
-        <DropZone accept=".xlsx,.csv" onFile={setFile} label={file ? `${file.name} (${Math.round(file.size / 1024)} KB) — drop another file to replace` : 'Drop an Excel / CSV file here or click to choose'} />
-        {upload.error && <div className="mt-3"><Notice kind="error">{(upload.error as any).message}</Notice></div>}
-        <div className="mt-4"><Btn onClick={() => upload.mutate()} disabled={!name.trim() || !file || upload.isPending}>Upload</Btn></div>
-      </Panel>}
-      <Table head={['Data Set', 'Project', 'Key', 'Rows', 'Active snapshot', 'Latest snapshot']}
-        empty={sets && !sets.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No Data Sets yet. Create one with a Write Data Set step in a Data Flow</div> : null}>
+        <DropZone accept=".xlsx,.csv" onFile={setFile} label={file ? `${file.name} (${Math.round(file.size / 1024)} KB) · drop another file to replace` : 'Drop an Excel or CSV file here or click to choose'} />
+      </Modal>}
+      <Table head={['Data set', 'Project', 'Key', 'Rows', 'Active snapshot', 'Latest snapshot']}
+        empty={sets && !sets.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No data sets yet</div> : null}>
         {(sets || []).map(d => (
           <tr key={d.id} className="hover:bg-[#e8e8e8] cursor-pointer" onClick={() => router.push(`/p/${d.project ? d.projectId : projectId}/data-sets/${d.id}`)}>
             <Td><span className="font-semibold">{d.name || d.slug}</span></Td>

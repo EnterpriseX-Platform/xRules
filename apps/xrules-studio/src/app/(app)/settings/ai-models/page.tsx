@@ -43,17 +43,20 @@ function AiModelsPage() {
   return (
     <PageContent>
       <OrgTabs title={t?.name}>
-      <div className="flex items-center gap-3 mb-4">
+      <div className="h-12 px-4 bg-white border-b border-[#e0e0e0] flex items-center gap-3">
         <div className="text-[16px]">AI models</div>
         <div className="flex-1" />
         <Btn kind="tertiary" onClick={() => setConns([...conns, { name: 'Model server', provider: 'openai_compatible', baseUrl: '', model: '', timeoutMs: 60000, maxTokens: 1500 }])}>Add connection</Btn>
-        <Btn onClick={() => save.mutate()} disabled={save.isPending}>{save.isPending ? 'Saving' : 'Save'}</Btn>
+        {(conns.length > 0 || (data.connections || []).length > 0) && <Btn onClick={() => save.mutate()} disabled={save.isPending}>{save.isPending ? 'Saving' : 'Save'}</Btn>}
       </div>
+      <div className="bg-white p-4 mb-4">
       {save.isError && <div className="mb-3"><Notice kind="error">{(save.error as any)?.message || 'Not saved'}</Notice></div>}
       {save.isSuccess && <div className="mb-3"><Notice kind="success">Saved</Notice></div>}
       {!conns.length && (
-        <div className="mb-4"><Notice kind="info">{data.fallback ? `No connections. AI uses fall back to ${data.fallback.name}: ${data.fallback.model}.` : 'No connections. AI features are off until one is added.'}</Notice></div>
+        <div><Notice kind="info">{data.fallback ? `No connections. AI uses fall back to ${data.fallback.name}: ${data.fallback.model}.` : 'No connections. AI features are off until one is added.'}</Notice></div>
       )}
+      {conns.length > 0 && <div className="text-[14px] text-[#525252]">{conns.length} connection{conns.length === 1 ? '' : 's'}</div>}
+      </div>
 
       <div className="space-y-4">
         {conns.map((c, i) => {

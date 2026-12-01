@@ -71,15 +71,15 @@ export default function TopicsPage() {
         <div className="bg-white border border-[#e0e0e0]">
           {groups.map(g => (
             <div key={g.name || '_'}>
-              {groups.length > 1 || g.name ? <div className="px-5 h-10 flex items-center bg-[#f4f4f4] border-b border-[#e0e0e0] text-[14px] font-semibold text-[#161616]">{g.name || 'Other drafts'}<span className="ml-3 font-normal text-[13px] text-[#525252]">{g.list.length} decision{g.list.length === 1 ? '' : 's'}</span></div> : null}
+              {groups.length > 1 || g.name ? <div className="px-5 h-10 flex items-center bg-[#f4f4f4] border-b border-[#e0e0e0] text-[14px] font-semibold text-[#161616]">{g.name || 'Other drafts'}<span className="ml-3 font-normal text-[13px] text-[#525252]">{g.list.length} product{g.list.length === 1 ? '' : 's'}</span></div> : null}
             {g.list.map((t: any) => (
               <Link key={t.id} href={`/p/${projectId}/topics/${t.id}`} className="flex flex-wrap items-center gap-x-8 gap-y-1 px-5 py-4 border-b border-[#e0e0e0] last:border-b-0 hover:bg-[#f4f4f4]">
                 <div className="flex-1 min-w-[240px]">
                   <div className="text-[16px] text-[#161616]">{t.name}</div>
-                  {t.goal && <div className="text-[13px] text-[#525252] truncate">{t.goal}</div>}
+                  {t.goal && <div title={t.goal} className="text-[13px] text-[#525252] line-clamp-2">{t.goal}</div>}
                 </div>
                 <span className="text-[13px] text-[#525252] w-[110px] tabular-nums">{t.shape === 'steps' ? `${t.stages} step${t.stages === 1 ? '' : 's'} · ` : ''}{t.decisions} rule{t.decisions === 1 ? '' : 's'}</span>
-                <span className={`text-[13px] w-[150px] tabular-nums ${!t.tests.total || t.tests.run === 0 || t.tests.stale ? 'text-[#6f6f6f]' : t.tests.pass === t.tests.total ? 'text-[#198038]' : 'text-[#da1e28]'}`}>{!t.tests.total ? 'No cases' : t.tests.run === 0 ? `${t.tests.total} cases, not run yet` : `${t.tests.pass}/${t.tests.total} cases pass${t.tests.stale ? ' · out of date' : ''}`}</span>
+                <span className={`text-[13px] w-[190px] whitespace-nowrap tabular-nums ${!t.tests.total || t.tests.run === 0 ? 'text-[#6f6f6f]' : t.tests.pass === t.tests.total ? 'text-[#198038]' : 'text-[#da1e28]'}`}>{!t.tests.total ? 'No cases' : t.tests.run === 0 ? `${t.tests.total} cases, not run yet` : `${t.tests.pass}/${t.tests.total} cases pass`}{t.tests.stale && t.tests.run ? <span className="text-[#6f6f6f]"> · rerun</span> : null}</span>
                 <span className="text-[13px] w-[100px] text-[#0043ce]">{t.inReview ? `${t.inReview} in review` : ''}</span>
                 <span className="text-[12px] text-[#6f6f6f] w-[150px]">{fmtTime(t.updatedAt)}</span>
               </Link>

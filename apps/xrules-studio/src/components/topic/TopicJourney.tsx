@@ -178,7 +178,7 @@ export function OutcomesTable({ topic, reasons, canWrite }: { topic: any; reason
                 <td className="px-4 py-2 tabular-nums">{i + 1}</td>
                 <td className="px-4 py-1">{canWrite && !r._removed ? <ValueCombo className={cell} value={r.name} values={OUTCOME_NAMES} ariaLabel={`Outcome ${i + 1}`} onChange={v => set(i, { name: v })} /> : <div className="py-1">{r.name}</div>}</td>
                 <td className="px-4 py-1">{canWrite && !r._removed ? <ValueCombo className={cell} value={r.sentAs || ''} placeholder={r.name} values={OUTCOME_NAMES} ariaLabel={`${r.name} sent as`} onChange={v => set(i, { sentAs: v || null })} /> : <div className="py-1">{r.sentAs || r.name}</div>}</td>
-                <td className="px-4 py-2">{rs.length ? rs.map(x => x.code).join(', ') : String(topic.settings?.noReason?.outcome || 'Approve').toLowerCase() === r.name.toLowerCase() ? 'When no reason is given' : '—'}
+                <td className="px-4 py-2">{rs.length ? <span title={rs.map(x => x.code).join(', ')}>{rs.length > 8 ? `${rs.slice(0, 8).map(x => x.code).join(', ')} and ${rs.length - 8} more` : rs.map(x => x.code).join(', ')}</span> : String(topic.settings?.noReason?.outcome || 'Approve').toLowerCase() === r.name.toLowerCase() ? 'When no reason is given' : '—'}
                   {own.length > 0 && <div className="text-[13px] text-[#525252]">{own.map(x => `${x.code} sent as ${x.result}`).join(' · ')}</div>}</td>
                 {canWrite && <td className="px-2 py-1 whitespace-nowrap text-right">{r._removed
                   ? <button type="button" className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => set(i, { _removed: false })}>Undo</button>

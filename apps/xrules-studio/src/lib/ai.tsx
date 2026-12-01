@@ -15,6 +15,6 @@ export function useAiModel() {
 export function NoAiModel({ className = '' }: { className?: string }) {
   const { admin } = useAiModel();
   return admin
-    ? <Link href="/settings/ai-models" className={`text-[12px] text-[#0f62fe] hover:underline ${className}`}>No AI model connected</Link>
+    ? <Link href="/settings/ai-models" className={`text-[12px] text-[#0f62fe] hover:underline ${className}`}>No AI model connected · Set one up</Link>
     : <span className={`text-[12px] text-[#525252] ${className}`}>No AI model connected</span>;
 }

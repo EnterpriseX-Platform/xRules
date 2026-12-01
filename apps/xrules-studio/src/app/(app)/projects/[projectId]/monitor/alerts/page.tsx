@@ -16,19 +16,19 @@ export default function AlertsPage() {
   if (!data) return <div className="page-pad" />;
   return (
     <div className="page-pad">
-      <PageHead title="Alerts" actions={<Btn kind="tertiary" onClick={() => evalNow.mutate()}>Evaluate now</Btn>} />
+      <PageHead title="Alerts" actions={<Btn onClick={() => evalNow.mutate()}>Evaluate now</Btn>} />
       <Panel title="Send alerts to" className="mb-4">
-        <div className="grid grid-cols-[1fr_auto] gap-3 items-end">
-          <Input id="al-hook" label="Webhook URL (applies to every condition)" mono value={hook} onChange={setHook} placeholder="https://…" />
+        <div className="flex items-end gap-3 max-w-[720px]"><div className="flex-1">
+          <Input id="al-hook" label="Webhook URL (applies to every condition)" mono value={hook} onChange={setHook} placeholder="https://…" /></div>
           <Btn onClick={() => data.rules.forEach((r: any) => upd.mutate({ id: r.id, body: { channels: hook ? [{ kind: 'webhook', url: hook }] : [] } }))}>Save</Btn>
         </div>
       </Panel>
       <Table head={['Condition', 'Threshold', 'Window', 'Send to', 'Enabled']}>
-        {data.rules.map((r: any) => <tr key={r.id}><Td>{r.name}</Td><Td>{showThreshold(r)}</Td><Td>{showWindow(r.windowMin)}</Td><Td className="text-[12px]">{(r.channels || []).map((c: any) => c.url).join(', ') || '—'}</Td>
+        {data.rules.map((r: any) => <tr key={r.id}><Td>{r.name}</Td><Td>{showThreshold(r)}</Td><Td>{showWindow(r.windowMin)}</Td><Td className="text-[13px]">{(r.channels || []).length ? (r.channels || []).map((c: any) => c.url).join(', ') : <span className="text-[#525252]">This screen only</span>}</Td>
           <Td><input type="checkbox" checked={r.enabled} onChange={e => upd.mutate({ id: r.id, body: { enabled: e.target.checked } })} /></Td></tr>)}
       </Table>
       <h2 className="text-[20px] mt-8 mb-3">Alert history</h2>
-      <Table head={['Condition', 'Status', 'Details', 'Started', 'Resolved', '']} empty={!data.events.length ? <div className="px-4 py-6 text-[14px] text-[#525252]">No alerts yet</div> : null}>
+      <Table head={['Condition', 'Status', 'Details', 'Started', 'Resolved', 'Action']} empty={!data.events.length ? <div className="px-4 py-6 text-[14px] text-[#525252]">No alerts yet</div> : null}>
         {data.events.map((e: any) => <tr key={e.id}><Td>{e.rule.name}</Td><Td>{e.status === 'FIRING' ? <Tag tone="red">Firing</Tag> : <Tag tone="green">Resolved</Tag>}</Td><Td className="!whitespace-normal text-[13px]">{e.message}</Td><Td>{fmtTime(e.startedAt)}</Td><Td>{fmtTime(e.resolvedAt)}</Td>
           <Td>{e.status === 'FIRING' && !e.ackBy ? <button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => ack.mutate(e.id)}>Acknowledge</button> : e.ackBy ? <span className="text-[12px] text-[#525252]">Acknowledged by {e.ackBy}</span> : null}</Td></tr>)}
       </Table>

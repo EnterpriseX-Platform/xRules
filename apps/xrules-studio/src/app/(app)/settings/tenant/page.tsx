@@ -146,17 +146,17 @@ function Members({ me, admin }: { me: any; admin: boolean }) {
           const canEdit = admin && (me.role === 'OWNER' || m.role !== 'OWNER');
           const always = m.role === 'OWNER' || m.role === 'ADMIN';
           return (
-            <div key={m.userId} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 border-b border-[#e0e0e0] last:border-b-0">
-              <div className="flex-1 min-w-[200px]">
+            <div key={m.userId} className="grid grid-cols-[minmax(200px,1fr)_160px_110px_210px_90px] items-center gap-x-4 px-4 py-3 border-b border-[#e0e0e0] last:border-b-0 max-md:grid-cols-1 max-md:gap-y-2">
+              <div className="min-w-0">
                 <div className="text-[14px] text-[#161616]">{m.name || m.email}{self && <span className="ml-2 text-[12px] text-[#525252]">(you)</span>}</div>
                 <div className="text-[12px] text-[#525252] font-mono truncate">{m.email}</div>
               </div>
-              <div className="w-[150px]">{canEdit && !self ? <Dropdown value={m.role} options={opts} onChange={v => v !== m.role && roleM.mutate({ userId: m.userId, role: v })} /> : <span className="text-[14px]">{roleLabel(m.role)}</span>}</div>
-              {!always && (canEdit ? <label className="flex items-center gap-2 text-[13px] text-[#525252] cursor-pointer"><input type="checkbox" className="h-4 w-4 accent-[#161616]" aria-label={`Approver ${m.email}`} checked={!!m.canApprove} onChange={e => approveM.mutate({ userId: m.userId, canApprove: e.target.checked })} />Approver</label>
-                : m.canApprove ? <span className="text-[13px] text-[#525252]">Approver</span> : null)}
-              {!always && (canEdit ? <label className="flex items-center gap-2 text-[13px] text-[#525252] cursor-pointer"><input type="checkbox" className="h-4 w-4 accent-[#161616]" aria-label={`Can tune live parameters ${m.email}`} checked={!!m.canTune} onChange={e => tuneM.mutate({ userId: m.userId, canTune: e.target.checked })} />Can tune live parameters</label>
-                : m.canTune ? <span className="text-[13px] text-[#525252]">Can tune live parameters</span> : null)}
-              {(canEdit || self) && <Btn kind="ghost" onClick={() => { setErr(null); setRemoving({ ...m, self }); }}>{self ? 'Leave' : 'Remove'}</Btn>}
+              <div>{canEdit && !self ? <Dropdown value={m.role} options={opts} onChange={v => v !== m.role && roleM.mutate({ userId: m.userId, role: v })} /> : <span className="block px-4 text-[14px]">{roleLabel(m.role)}</span>}</div>
+              <div>{!always && (canEdit ? <label className="flex items-center gap-2 text-[13px] text-[#525252] cursor-pointer"><input type="checkbox" aria-label={`Approver ${m.email}`} checked={!!m.canApprove} onChange={e => approveM.mutate({ userId: m.userId, canApprove: e.target.checked })} />Approver</label>
+                : m.canApprove ? <span className="text-[13px] text-[#525252]">Approver</span> : null)}</div>
+              <div>{!always && (canEdit ? <label className="flex items-center gap-2 text-[13px] text-[#525252] cursor-pointer"><input type="checkbox" aria-label={`Can tune live parameters ${m.email}`} checked={!!m.canTune} onChange={e => tuneM.mutate({ userId: m.userId, canTune: e.target.checked })} />Can tune live parameters</label>
+                : m.canTune ? <span className="text-[13px] text-[#525252]">Can tune live parameters</span> : null)}</div>
+              <div className="text-right">{(canEdit || self) && <Btn kind="ghost" onClick={() => { setErr(null); setRemoving({ ...m, self }); }}>{self ? 'Leave' : 'Remove'}</Btn>}</div>
             </div>
           );
         })}

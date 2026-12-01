@@ -66,7 +66,7 @@ export default function ProjectAccessPage() {
             const fixed = m.source === 'tenant-admin';
             return (
               <tr key={m.userId}>
-                <Td>{m.name || '—'}{m.userId === user?.id && <span className="ml-2"><Tag tone="blue">you</Tag></span>}</Td>
+                <Td>{m.name || '—'}{m.userId === user?.id && <span className="ml-2 text-[12px] text-[#525252]">(you)</span>}</Td>
                 <Td mono>{m.email}</Td>
                 <Td>{cap(m.tenantRole)}</Td>
                 <Td className="w-60">
@@ -75,7 +75,7 @@ export default function ProjectAccessPage() {
                         onChange={v => role.mutate({ userId: m.userId, role: v === INHERIT ? null : v })} />
                     : (m.projectRole ? cap(m.projectRole) : 'From tenant role')}
                 </Td>
-                <Td>{m.effectiveRole ? <Tag tone={m.effectiveRole === 'ADMIN' ? 'blue' : m.effectiveRole === 'EDITOR' ? 'green' : 'gray'}>{cap(m.effectiveRole)}</Tag> : <span className="text-[#6f6f6f]">No access</span>}</Td>
+                <Td>{m.effectiveRole ? <span>{cap(m.effectiveRole)}</span> : <span className="text-[#6f6f6f]">No access</span>}</Td>
               </tr>
             );
           })}

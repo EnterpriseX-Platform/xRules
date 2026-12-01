@@ -36,7 +36,7 @@ export default function HomePage() {
 
   const STATE: Record<string, string> = { live: 'Live', draft: 'Draft', review: 'Waiting for approval', empty: 'Empty' };
   const needs: { key: string; title: string; sub?: string; href: string; act: string; bad?: boolean }[] = [
-    ...(perms.write ? h.failingTests.map((c: any) => ({ key: `f${c.id}`, title: 'A test case fails', sub: `${c.target} · ${c.name}`, href: c.targetType === 'rule' ? `/p/${c.projectId}/rules/${c.targetId}/tests` : `/p/${c.projectId}/flows/${c.targetId}`, act: 'Open', bad: true })) : []),
+    ...(perms.write ? h.failingTests.map((c: any) => ({ key: `f${c.id}`, title: c.count > 1 ? `${c.count} cases fail` : 'A case fails', sub: c.count > 1 ? `${c.target}${c.project ? ` · ${c.project}` : ''}` : `${c.target} · ${c.name}`, href: c.targetType === 'rule' ? `/p/${c.projectId}/rules/${c.targetId}/tests` : c.targetType === 'topic' ? `/p/${c.projectId}/topics/${c.targetId}?step=cases` : `/p/${c.projectId}/flows/${c.targetId}`, act: 'Open', bad: true })) : []),
     ...(perms.approve && h.toApprove.length ? [{ key: 'approve', title: `${h.toApprove.length} waiting for you`, href: '/approvals', act: 'Open inbox' }] : []),
     ...(h.dataReady || []).map((d: any) => ({ key: `d${d.id}`, title: `"${d.term}" is ready from IT`, sub: `You asked for it on ${fmtTime(d.createdAt)}`, href: `/p/${d.projectId}/vocabulary`, act: 'Use it' })),
     ...(h.myRequests as any[]).filter(r => r.status === 'APPROVED' || r.status === 'REJECTED').slice(0, 3).map(r => ({ key: `m${r.id}`, title: `${r.title} ${r.status === 'APPROVED' ? 'approved' : 'sent back'}`, sub: r.decisionNote || undefined, href: '/approvals', act: 'Open', bad: r.status === 'REJECTED' })),
@@ -55,7 +55,7 @@ export default function HomePage() {
               <div className="grid grid-cols-[minmax(0,1fr)_90px_170px_90px] px-5 h-10 items-center text-[12px] font-semibold text-[#525252] bg-[#f4f4f4] border-b border-[#e0e0e0]"><span>Topic</span><span className="text-right">Lines</span><span className="pl-6">State</span><span className="text-right">Tests</span></div>
               {(h.topics as any[]).map(t => (
                 <Link key={t.id} href={`/p/${t.projectId}/topics/${t.id}`} className="grid grid-cols-[minmax(0,1fr)_90px_170px_90px] items-center px-5 py-3 border-b border-[#e0e0e0] last:border-b-0 hover:bg-[#f4f4f4] hover:no-underline">
-                  <span className="min-w-0"><span className="block text-[15px] text-[#161616]">{t.name}</span><span className="block text-[12px] text-[#525252] truncate">{t.goal || t.project}</span></span>
+                  <span className="min-w-0"><span className="block text-[15px] text-[#161616]">{t.name}</span><span className="block text-[12px] text-[#525252] truncate">{t.goal || (t.project ? `Project ${t.project}` : '')}</span></span>
                   <span className="text-right text-[14px] text-[#161616] tabular-nums">{t.lines ? t.lines.toLocaleString() : ''}</span>
                   <span className={`pl-6 text-[14px] ${t.state === 'review' ? 'text-[#0043ce]' : t.state === 'live' ? 'text-[#198038]' : 'text-[#525252]'}`}>{STATE[t.state] || ''}</span>
                   <span className={`text-right text-[14px] tabular-nums ${t.tests?.fail ? 'text-[#da1e28]' : 'text-[#161616]'}`}>{t.tests?.total ? `${t.tests.pass} / ${t.tests.total}` : ''}</span>

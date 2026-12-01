@@ -14,7 +14,7 @@ r.use(authMiddleware);
 
 r.get('/', h(async (req, res) => {
   const t = req.tenant!;
-  const w = await prisma.workspace.findUnique({ where: { id: t.id }, include: { _count: { select: { projects: true, members: true, apiKeys: true } } } });
+  const w = await prisma.workspace.findUnique({ where: { id: t.id }, include: { _count: { select: { projects: { where: { kind: 'DECISION' } } as any, members: true, apiKeys: true } } } });
   const perms: any = { admin: t.role === 'OWNER' || t.role === 'ADMIN', integrate: ['OWNER', 'ADMIN', 'INTEGRATOR'].includes(t.role), write: t.role !== 'VIEWER', approve: !!t.canApprove || t.role === 'OWNER' || t.role === 'ADMIN', tune: !!t.canTune || t.role === 'OWNER' || t.role === 'ADMIN' };
   // teams and permissions (Organization settings > Teams): when the user is in a team, the team rights decide
   const access: any = await (await import('../services/access.service.js')).mine(t.id, req.user!);

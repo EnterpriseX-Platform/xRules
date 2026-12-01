@@ -59,6 +59,7 @@ export function CommandPalette() {
 
   useEffect(() => {
     if (open) {
+      window.dispatchEvent(new Event('xrules:close-assistant'));
       setTimeout(() => inputRef.current?.focus(), 0);
       setQuery(''); setActiveIdx(0);
     }
@@ -132,7 +133,8 @@ export function CommandPalette() {
     icon: Workflow, href: `/p/${projectId}/flows/${f.id}`,
   }));
 
-  const all = [...actions, ...topicItems, ...sections, ...projectItems, ...ruleItems, ...flowItems];
+  // the same name twice in one group (a rule kept in two folders, a topic and its copy) is listed once
+  const all = [...actions, ...topicItems, ...sections, ...projectItems, ...ruleItems, ...flowItems].filter((it, i, xs) => xs.findIndex(o => o.group === it.group && o.title === it.title) === i);
   const q = query.trim().toLowerCase();
   const filtered = q
     ? all.filter(i => i.title.toLowerCase().includes(q) || (i.subtitle || '').toLowerCase().includes(q))

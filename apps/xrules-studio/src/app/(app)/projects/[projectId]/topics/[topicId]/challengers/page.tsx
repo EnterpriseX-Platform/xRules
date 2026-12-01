@@ -47,7 +47,7 @@ export default function ChallengersPage() {
       <h1 className="text-[28px] leading-9 text-[#161616] mb-4">Champion and challenger</h1>
       {err && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
 
-      <div className="grid gap-4 lg:grid-cols-[320px_1fr] items-start">
+      <div className="grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)] items-start">
         <Panel title="Challengers">
           {(list as any[]).map((x: any) => (
             <button key={x.id} type="button" onClick={() => setSel(x.id)} className={`block w-full text-left px-3 py-2 border-l-2 ${x.id === id ? 'border-[#0f62fe] bg-[#e8e8e8]' : 'border-transparent hover:bg-[#f4f4f4]'}`}>
@@ -120,7 +120,7 @@ function RuleEdit({ c, canEdit, onSave, onRemove }: { c: any; canEdit: boolean; 
       {Array.isArray(d?.lines) ? (
         <Table head={['Result', 'Champion', 'Challenger']}>
           {d.lines.map((l: any, i: number) => { const was = champ.lines?.[i]?.expr; return (
-            <tr key={i}><Td mono>{l.name}</Td><Td mono className="max-w-[320px] truncate" >{was}</Td>
+            <tr key={i}><Td mono>{l.name}</Td><Td mono className="!whitespace-normal break-all text-[13px]">{was}</Td>
               <Td className="w-[45%]">{canEdit ? <input aria-label={`${l.name} challenger`} className={`w-full h-9 px-2 font-mono text-[13px] border-b ${was !== l.expr ? 'border-[#0f62fe] bg-[#edf5ff]' : 'border-[#8d8d8d] bg-[#f4f4f4]'}`} value={l.expr}
                 onChange={ev => setD({ ...d, lines: d.lines.map((x: any, j: number) => (j === i ? { ...x, expr: ev.target.value } : x)) })} /> : <span className="font-mono text-[13px]">{l.expr}</span>}</Td></tr>); })}
         </Table>

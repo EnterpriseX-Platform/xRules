@@ -36,12 +36,12 @@ function BreakGlass({ owner, members }: { owner: boolean; members: any[] }) {
   return (
     <Panel title="System Administrator (break-glass)" className="mb-4">
       {err && <Notice kind="error">{err.message}</Notice>}
-      {bg.me && !bg.active && (
+      {!bg.active && (
         <div className="grid md:grid-cols-[1fr_200px_120px_auto] gap-3 items-end mb-4">
           <Input label="Reason" id="fs-reason" value={reason} onChange={setReason} />
           <Input label="Incident / ticket" id="fs-ticket" value={ticket} onChange={setTicket} />
           <Input label={`Minutes (up to ${bg.maxMinutes})`} id="fs-min" value={minutes} onChange={setMinutes} />
-          <Btn kind="secondary" disabled={reason.trim().length < 5 || start.isPending} onClick={() => start.mutate()}>Start fix session</Btn>
+          <span title={bg.me ? undefined : 'Only the System Administrators chosen below can start one'}><Btn kind="secondary" disabled={!bg.me || reason.trim().length < 5 || start.isPending} onClick={() => start.mutate()}>Start fix session</Btn></span>
         </div>
       )}
       <table className="w-full text-[13px] mb-4">

@@ -38,8 +38,10 @@ export default function MonitorOverview() {
           </Link>))}
         {!items.length && <div className="px-4 py-6 text-[14px] text-[#525252] border-t border-[#e0e0e0]">Nothing needs attention right now</div>}
       </div>
-      <div className="mt-4 flex flex-wrap gap-x-6 text-[14px]">
-        <Link href={`${base}/traffic`}>API traffic</Link><Link href={`${base}/decisions`}>Decisions</Link><Link href={`${base}/data-health`}>Data health</Link><Link href={`${base}/alerts`}>Alerts</Link>
+      <h2 className="text-[16px] text-[#161616] mt-8 mb-2">Details</h2>
+      <div className="grid grid-cols-2 md:grid-cols-4 bg-white border border-[#e0e0e0] text-[14px]">
+        {[['traffic', 'API traffic'], ['decisions', 'Decisions'], ['data-health', 'Data health'], ['alerts', 'Alerts']].map(([k, l]) => (
+          <Link key={k} href={`${base}/${k}`} className="h-12 px-4 flex items-center justify-between border-r border-b md:border-b-0 border-[#e0e0e0] last:border-r-0 text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">{l}<span aria-hidden>→</span></Link>))}
       </div>
     </div>
   );
