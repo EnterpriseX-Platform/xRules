@@ -516,6 +516,10 @@ function RuleHead({ rule, projectId, onTests, publish, publishing }: { rule: any
   const qc = useQueryClient();
   const { data: topic } = useQuery({ queryKey: ['topic', rule.topicId], queryFn: () => api.get<any>(`/platform/topics/${rule.topicId}`), enabled: !!rule.topicId });
   const st = String(rule.status).toLowerCase();
+  // models (scorecards, model calls): Validation signs off before the approver decides
+  const { data: revs = [] } = useQuery({ queryKey: ['reviews', projectId], queryFn: () => api.get<any[]>(`/platform/reviews?project_id=${projectId}`), enabled: rule.reviewState === 'PENDING' });
+  const pendingRev = (revs as any[]).find(r => r.targetId === rule.id && r.status === 'PENDING');
+  const needsSignOff = /SCORECARD|MODEL/.test(String(rule.type).toUpperCase()) && !pendingRev?.signedOffAt;
   return (<>
     <div className="page-head">
       <div className="flex flex-wrap items-center gap-x-2 text-[13px] mb-2">
@@ -548,7 +552,7 @@ function RuleHead({ rule, projectId, onTests, publish, publishing }: { rule: any
         </div>
       </div>
       <div className="mt-3"><LifecycleBar stage={stageOf({ status: rule.status, pendingReview: rule.reviewState === 'PENDING', approved: rule.reviewState === 'APPROVED' })}
-        waitingOn={rule.reviewState === 'PENDING' ? 'approver' : st === 'published' ? undefined : 'you'} /></div>
+        waitingOn={rule.reviewState === 'PENDING' ? (needsSignOff ? 'Validation' : 'approver') : st === 'published' ? undefined : 'you'} /></div>
     </div>
       {rule.description && <p className="text-[14px] text-[#525252] mb-2">{rule.description}</p>}
       <div className="mb-5"><LinksBar kind="rule" id={rule.id} name={rule.name} href={`/p/${projectId}/rules/${rule.id}`} /></div>

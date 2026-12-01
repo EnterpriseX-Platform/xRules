@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { GitBranch, Plus } from 'lucide-react';
 import { PageContent, PageHeader } from '@/components/layout/AppShell';
+import { usePerms, effectiveRights } from '@/lib/perms';
 import { environmentsApi, releasesApi } from '@/lib/api';
 import { Select } from '@/components/ui/Select';
 import { Modal, Input } from '@/components/pipeline/ui';
@@ -20,6 +21,8 @@ export default function EnvironmentsPage() {
     queryFn: () => releasesApi.list(projectId),
   });
 
+  const perms = usePerms();
+  const canAdd = perms.admin || !!effectiveRights(perms).release?.includes('release');
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
   const [pin, setPin] = useState<{ env: any; releaseId: string } | null>(null);
@@ -33,12 +36,12 @@ export default function EnvironmentsPage() {
       <PageHeader
         title="Environments"
         stats={isLoading ? [] : [{ label: 'Environments', value: envs.length }]}
-        actions={
+        actions={canAdd ? (
           <button className="btn-primary" onClick={() => { setAdding(true); add.reset(); }}>
             <Plus className="h-3.5 w-3.5" />
             New environment
           </button>
-        }
+        ) : undefined}
       />
       {adding && (
         <Modal title="New environment" onClose={() => setAdding(false)} onSubmit={() => add.mutate(name)} submitLabel={add.isPending ? 'Adding…' : 'Add'} submitDisabled={!name.trim() || add.isPending} error={add.error ? String((add.error as any).message) : null}>
@@ -54,7 +57,7 @@ export default function EnvironmentsPage() {
        envs.length === 0 ? (
          <div className="card p-12 text-center">
            <GitBranch className="h-10 w-10 mx-auto text-subtle/40 mb-2" />
-           <div className="text-sm text-subtle">No environments yet</div>
+           <div className="text-sm text-subtle">{canAdd ? 'No environments yet' : 'No environments yet · Ops (release right) or an admin adds them'}</div>
          </div>
        ) : (
          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
