@@ -226,6 +226,7 @@ export async function onDecision(review: any, approved: boolean, approver: AuthU
       const r = await prisma.rule.findUnique({ where: { id: ruleId } }); if (!r) continue;
       before[ruleId] = { name: r.name, definition: r.definition, version: r.version };
       await updateRule(ruleId, { definition: c.challenger }, actor);
+      await keepVersion(ruleId, actor, `Challenger "${e.name}" promoted (approved by ${who(approver)})`);
       done.push(r.name);
     }
     await db.experiment.update({ where: { id: e.id }, data: { status: 'PROMOTED', before, promotedAt: new Date(), approvedBy: who(approver) } });
@@ -234,7 +235,7 @@ export async function onDecision(review: any, approved: boolean, approver: AuthU
     const { updateRule } = await import('../services/rules.service.js');
     const actor = await submitter(review, approver);
     const done: string[] = [];
-    for (const [ruleId, b] of Object.entries<any>(e.before || {})) { await updateRule(ruleId, { definition: b.definition }, actor); done.push(b.name); }
+    for (const [ruleId, b] of Object.entries<any>(e.before || {})) { await updateRule(ruleId, { definition: b.definition }, actor); await keepVersion(ruleId, actor, `Promotion of "${e.name}" rolled back (approved by ${who(approver)})`); done.push(b.name); }
     await db.experiment.update({ where: { id: e.id }, data: { status: 'ROLLED_BACK', rolledBackAt: new Date() } });
     res = { ...res, decisions: done };
   }
@@ -311,4 +312,14 @@ async function applySplitChange(review: any, approved: boolean, approver: AuthUs
 async function submitter(review: any, approver: AuthUser): Promise<AuthUser> {
   const u = await prisma.user.findFirst({ where: { OR: [{ email: review.submittedBy }, { id: review.submittedBy }] }, select: { id: true, email: true } });
   return u ? { userId: u.id, email: u.email } : approver;
+}
+
+/** Promotions and rollbacks always leave a numbered version of the rule, also when the rule is still a draft. */
+async function keepVersion(ruleId: string, actor: AuthUser, message: string) {
+  const r = await prisma.rule.findUnique({ where: { id: ruleId } }); if (!r) return;
+  const last = await prisma.ruleVersion.findFirst({ where: { ruleId }, orderBy: { version: 'desc' }, select: { version: true } });
+  const version = Math.max(r.version, last?.version ?? 0) + 1;
+  await prisma.ruleVersion.create({ data: { ruleId, version, definition: r.definition as any, inputSchema: (r as any).inputSchema ?? undefined, outputSchema: (r as any).outputSchema ?? undefined,
+    status: r.status as any, message, createdById: actor.userId } as any });
+  await prisma.rule.update({ where: { id: ruleId }, data: { version } });
 }
