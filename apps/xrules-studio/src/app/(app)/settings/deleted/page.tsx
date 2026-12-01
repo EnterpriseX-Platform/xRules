@@ -17,10 +17,10 @@ export default function DeletedItems() {
     <PageContent>
       <PageHead title="Deleted items" sub={isFetched ? `${(rows as any[]).length} item${(rows as any[]).length === 1 ? '' : 's'}` : undefined} />
       {(error || restore.error) && <div className="mb-4"><Notice kind="error">{String(((error || restore.error) as any).message)}</Notice></div>}
-      <Table head={['Item', 'Type', 'Project', 'Deleted', 'By', '']} empty={isFetched && !(rows as any[]).length ? <div className="px-4 py-6 text-[14px] text-[#525252]">Nothing deleted</div> : null}>
+      <Table head={['Item', 'Type', 'Project', 'Deleted', 'By', 'Kept until', '']} empty={isFetched && !(rows as any[]).length ? <div className="px-4 py-6 text-[14px] text-[#525252]">Nothing deleted</div> : null}>
         {(rows as any[]).map(r => (
           <tr key={r.ref}>
-            <Td>{r.name}</Td><Td>{KIND[r.kind] || r.kind}</Td><Td>{r.project || '—'}</Td><Td>{fmtTime(r.deletedAt)}</Td><Td>{r.deletedBy || '—'}</Td>
+            <Td>{r.name}</Td><Td>{KIND[r.kind] || r.kind}</Td><Td>{r.project || '—'}</Td><Td>{fmtTime(r.deletedAt)}</Td><Td>{r.deletedBy || '—'}</Td><Td>{fmtTime(new Date(+new Date(r.deletedAt) + 90 * 864e5).toISOString())}</Td>
             <Td><button type="button" aria-label={`Restore ${r.name}`} className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] disabled:opacity-40" disabled={restore.isPending} onClick={() => restore.mutate(r)}>Restore</button></Td>
           </tr>
         ))}

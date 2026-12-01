@@ -1,4 +1,5 @@
 'use client';
+import { toastChanged } from '@/lib/listRemove';
 import { appLocale } from '@/lib/locale';
 import { OverflowMenu, Status, PassCount } from '@/components/ui/frame';
 import { EnvLine } from '@/components/DraftLine';
@@ -95,6 +96,12 @@ export default function TopicPage() {
                 { label: 'What if', href: `/p/${projectId}/topics/${topicId}/impact` },
                 { label: 'Simulation', href: `/p/${projectId}/topics/${topicId}/simulation` },
                 { label: 'Ready to go live?', href: `/p/${projectId}/go-live?product=${encodeURIComponent(t.product || '')}`, hidden: !t.product },
+                { label: 'Retire product', danger: true, hidden: !perms.write, onClick: async () => {
+                  await api.post(`/platform/topics/${topicId}/remove`, {}); qc.invalidateQueries({ queryKey: ['topics', projectId] });
+                  // Undo brings it back from Deleted items (its rules and flows re-attached)
+                  toastChanged(`Retired ${t.name}`, { href: '/settings/deleted', label: 'Deleted items' }, async () => { const del = await api.get<any[]>('/tenant/deleted').catch(() => [] as any[]); const hit = del.find((d: any) => d.kind === 'topic' && d.name === t.name); if (hit) await api.post('/tenant/deleted/restore', { ref: hit.ref }); qc.invalidateQueries({ queryKey: ['topics', projectId] }); });
+                  router.push(`/p/${projectId}/topics`);
+                } },
               ]} />
               {next && <button type="button" data-kind="primary" onClick={next.go} className="h-10 pl-4 pr-8 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9]">{next.label}</button>}
             </div>

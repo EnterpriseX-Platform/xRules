@@ -18,7 +18,10 @@ export async function record(workspaceId: string, kind: string, item: { id: stri
 }
 
 /** Everything deleted in the tenant that can come back, newest first. */
+export const KEEP_DAYS = 90;
 export async function list(workspaceId: string) {
+  // snapshots are kept 90 days (the list shows the date), then purged
+  await prisma.deletedItem.deleteMany({ where: { workspaceId, restoredAt: null, deletedAt: { lt: new Date(Date.now() - KEEP_DAYS * 864e5) } } }).catch(() => {});
   const [items, projects] = await Promise.all([
     prisma.deletedItem.findMany({ where: { workspaceId, restoredAt: null }, orderBy: { deletedAt: 'desc' }, take: 500 }),
     prisma.project.findMany({ where: { workspaceId, deletedAt: { not: null } }, select: { id: true, name: true, deletedAt: true, deletedBy: true } }),

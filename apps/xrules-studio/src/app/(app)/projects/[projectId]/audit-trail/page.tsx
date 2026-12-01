@@ -3,7 +3,7 @@ import { GroupedList, useListParams } from '@/components/ui/GroupedList';
 import Link from 'next/link';
 // Audit trail: who did what in this project (edits, submissions, approvals, releases, promotions, live parameters,
 // rollbacks, member changes). Read-only for everyone who can see the project.
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
@@ -82,6 +82,7 @@ export default function AuditTrailPage() {
   // server-side: search, filters, sort and cursor pages run on the server (the audit grows without end)
   const params = useListParams('audit', AUDIT_COLS);
   const [noise, setNoise] = useState(false);
+  const [sel, setSel] = useState<any>(null);
   const { data: pg } = useQuery({ queryKey: ['audit-trail', projectId, params], queryFn: () => api.get<any>(`/platform/audit?project_id=${projectId}&${params}`), placeholderData: (p: any) => p });
   const isNoise = (a: any) => /^auth\./.test(String(a.action)) || /login|sign_?in|logout/.test(String(a.action));
   const items = ((pg?.items || []) as any[]).filter(a => noise || !isNoise(a));
@@ -92,6 +93,7 @@ export default function AuditTrailPage() {
       <GroupedList listKey={'audit' as any} groupDefault="none" server={{ total: pg?.total ?? 0, nextCursor: pg?.nextCursor ?? null }} isLoading={!pg}
         rows={items.map(a => ({ ...a, name: label(a.action), owner: a.by, updatedAt: a.at, status: null }))}
         emptyText="No entries"
+        onRowClick={(a: any) => setSel(a)}
         columns={[
           { header: 'When', width: '170px', serverKey: 'createdAt', type: 'date', value: (a: any) => a.at, cell: (a: any) => fmtTime(a.at) },
           { header: 'Who', width: '200px', cell: (a: any) => <>{a.by || '—'}{a.details?.actAs && <span className="block text-[12px] text-[#525252]">acting, signed in as {a.details.actAs.by}</span>}</> },
@@ -100,6 +102,16 @@ export default function AuditTrailPage() {
           { header: 'Why', cell: (a: any) => <span className="text-[#525252]" title={why(a)}>{why(a)}</span> },
           { header: 'Item', width: '120px', cell: (a: any) => itemHref(a, projectId) ? <Link prefetch={false} href={itemHref(a, projectId)!} className="text-[#0f62fe] hover:underline">{a.details?.executionId ? 'Decision trace' : 'Open'}</Link> : '' },
         ]} />
+      {sel && <div className="fixed right-0 top-12 bottom-0 z-40 w-[420px] bg-white border-l border-[#e0e0e0] shadow-[0_2px_6px_rgba(0,0,0,0.3)] p-4 overflow-auto text-[14px]">
+        <div className="flex items-start gap-2 mb-3"><h3 className="m-0 flex-1 text-[16px]">{label(sel.action)}</h3><button type="button" className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setSel(null)}>Close</button></div>
+        <div className="text-[13px] text-[#525252] mb-3">{fmtTime(sel.at)} · {sel.by || '—'}</div>
+        {why(sel) && <div className="mb-3"><div className="text-[12px] text-[#525252]">Why</div>{why(sel)}</div>}
+        {/* what changed: before → after when the entry carries it, else every recorded field */}
+        <div className="text-[12px] text-[#525252] mb-1">What changed</div>
+        <dl className="m-0 grid grid-cols-[140px_1fr] gap-x-3 gap-y-1 text-[13px]">{Object.entries(sel.details || {}).filter(([k]) => !['projectId', 'actAs', 'highlight'].includes(k)).map(([k, v]: [string, any]) => (
+          <Fragment key={k}><dt className="text-[#525252] break-words">{k}</dt><dd className="m-0 break-words">{v && typeof v === 'object' && ('from' in v || 'to' in v) ? `${JSON.stringify(v.from ?? '—')} → ${JSON.stringify(v.to ?? '—')}` : typeof v === 'object' ? JSON.stringify(v) : String(v)}</dd></Fragment>))}</dl>
+        {itemHref(sel, projectId) && <Link className="inline-block mt-4" href={itemHref(sel, projectId)!}>Open the item</Link>}
+      </div>}
     </PageContent>
   );
 }
