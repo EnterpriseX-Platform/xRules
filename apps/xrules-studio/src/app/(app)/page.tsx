@@ -7,6 +7,7 @@ import { api } from '@/lib/api';
 import { PageHead, fmtTime } from '@/components/pipeline/ui';
 import { usePerms } from '@/lib/perms';
 import { useAuth } from '@/lib/store';
+import { Status } from '@/components/ui/frame';
 import { NewerVersion } from '@/components/topic/Library';
 
 function Section({ title, count, children, empty }: { title: string; count?: number; children: React.ReactNode; empty: string }) {
@@ -19,7 +20,7 @@ function Section({ title, count, children, empty }: { title: string; count?: num
   );
 }
 const Row = ({ href, children }: { href: string; children: React.ReactNode }) => (
-  <Link href={href} className="flex flex-wrap items-center gap-x-6 gap-y-1 px-5 py-3.5 border-b border-[#e0e0e0] last:border-b-0 hover:bg-[#f4f4f4]">{children}</Link>
+  <Link prefetch={false} href={href} className="flex flex-wrap items-center gap-x-6 gap-y-1 px-5 py-3.5 border-b border-[#e0e0e0] last:border-b-0 hover:bg-[#f4f4f4]">{children}</Link>
 );
 
 export default function HomePage() {
@@ -28,7 +29,12 @@ export default function HomePage() {
   const qc = useQueryClient();
   const { data: h } = useQuery({ queryKey: ['home'], queryFn: () => api.get<any>('/platform/home') });
   const close = useMutation({ meta: { silent: true }, mutationFn: (id: string) => api.post(`/platform/data-requests/${id}/close`, { status: 'DONE' }), onSuccess: () => qc.invalidateQueries({ queryKey: ['home'] }) });
-  if (!h) return null;
+  if (!h) return (
+    <div className="page-pad max-w-[1200px]" aria-busy="true">
+      <div className="h-9 w-48 bg-[#e0e0e0] mb-6" />
+      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">{[0, 1].map(i => <div key={i} className="space-y-px">{[0, 1, 2, 3, 4].map(j => <div key={j} className="h-12 bg-white" />)}</div>)}</div>
+    </div>
+  );
   const me = user?.email;
   const dev = perms.integrate;
   const myData = (h.dataRequests as any[]).filter(d => d.requestedBy === me);
@@ -41,26 +47,30 @@ export default function HomePage() {
     ...(h.dataReady || []).map((d: any) => ({ key: `d${d.id}`, title: `"${d.term}" is ready from IT`, sub: `You asked for it on ${fmtTime(d.createdAt)}`, href: `/p/${d.projectId}/vocabulary`, act: 'Use it' })),
     ...(h.myRequests as any[]).filter(r => r.status === 'APPROVED' || r.status === 'REJECTED').slice(0, 3).map(r => ({ key: `m${r.id}`, title: `${r.title} ${r.status === 'APPROVED' ? 'approved' : 'sent back'}`, sub: r.decisionNote || undefined, href: '/approvals', act: 'Open', bad: r.status === 'REJECTED' })),
   ];
-  const current = (h.topics as any[]).find(t => t.state === 'draft' || t.state === 'empty') || null;
+  // group by project: a product name appears once per project
+  const groups = new Map<string, any[]>();
+  for (const t of h.topics as any[]) { const k = t.project || 'Other'; groups.set(k, [...(groups.get(k) || []), t]); }
+  const stTone = (t: any) => t.state === 'live' ? 'pass' : t.state === 'review' ? 'attn' : 'draft';
 
   return (
     <div className="page-pad max-w-[1200px]">
-      <PageHead title={`Hello${user?.name ? `, ${String(user.name).split(' ')[0]}` : ''}`} />
-      {perms.write && current && <NextStep topicId={current.id} projectId={current.projectId} />}
-      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px] mt-8">
+      <PageHead title="My work" />
+      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">
         {perms.write || perms.approve ? (
           <section>
-            <h2 className="text-[16px] text-[#161616] mb-2">Your topics</h2>
+            <h2 className="text-[16px] text-[#161616] mb-2">My products</h2>
             <div className="bg-white border border-[#e0e0e0]">
-              <div className="grid grid-cols-[minmax(0,1fr)_90px_170px_90px] px-5 h-10 items-center text-[12px] font-semibold text-[#525252] bg-[#f4f4f4] border-b border-[#e0e0e0]"><span>Topic</span><span className="text-right">Lines</span><span className="pl-6">State</span><span className="text-right">Tests</span></div>
-              {(h.topics as any[]).map(t => (
-                <Link key={t.id} href={`/p/${t.projectId}/topics/${t.id}`} className="grid grid-cols-[minmax(0,1fr)_90px_170px_90px] items-center px-5 py-3 border-b border-[#e0e0e0] last:border-b-0 hover:bg-[#f4f4f4] hover:no-underline">
-                  <span className="min-w-0"><span className="block text-[15px] text-[#161616]">{t.name}</span><span className="block text-[12px] text-[#525252] truncate">{t.goal || (t.project ? `Project ${t.project}` : '')}</span></span>
-                  <span className="text-right text-[14px] text-[#161616] tabular-nums">{t.lines ? t.lines.toLocaleString() : ''}</span>
-                  <span className={`pl-6 text-[14px] ${t.state === 'review' ? 'text-[#0043ce]' : t.state === 'live' ? 'text-[#198038]' : 'text-[#525252]'}`}>{STATE[t.state] || ''}</span>
+              <div className="grid grid-cols-[minmax(0,1fr)_200px_90px] px-5 h-10 items-center text-[12px] font-semibold text-[#525252] bg-[#e0e0e0]"><span>Product</span><span>State</span><span className="text-right">Tests passed</span></div>
+              {Array.from(groups).map(([proj, ts]) => (<div key={proj}>
+                <div className="px-5 h-8 flex items-center text-[12px] text-[#525252] bg-[#f4f4f4] border-b border-[#e0e0e0]">{proj}</div>
+                {ts.map((t: any) => (
+                <Link prefetch={false} key={t.id} href={`/p/${t.projectId}/topics/${t.id}`} className="grid grid-cols-[minmax(0,1fr)_200px_90px] items-center px-5 py-3 border-b border-[#e0e0e0] last:border-b-0 hover:bg-[#f4f4f4] hover:no-underline">
+                  <span className="min-w-0"><span className="block text-[15px] text-[#161616]">{t.name}</span>{t.goal && <span className="block text-[12px] text-[#525252] truncate">{t.goal}</span>}</span>
+                  <span><Status tone={stTone(t)}>{STATE[t.state] || ''}{t.changes ? ` · ${t.changes} not live yet` : ''}</Status></span>
                   <span className={`text-right text-[14px] tabular-nums ${t.tests?.fail ? 'text-[#da1e28]' : 'text-[#161616]'}`}>{t.tests?.total ? `${t.tests.pass} / ${t.tests.total}` : ''}</span>
                 </Link>))}
-              {!h.topics.length && <div className="px-5 py-6 text-[14px] text-[#525252]">No topics yet</div>}
+              </div>))}
+              {!h.topics.length && <div className="px-5 py-6 text-[14px] text-[#525252]">No products yet</div>}
             </div>
           </section>
         ) : <div />}
@@ -70,7 +80,7 @@ export default function HomePage() {
             {needs.map(n => (
               <div key={n.key} className="flex items-start gap-4 px-5 py-3 border-b border-[#e0e0e0] last:border-b-0">
                 <div className="flex-1 min-w-0"><div className={`text-[14px] ${n.bad ? 'text-[#da1e28]' : 'text-[#161616]'}`}>{n.title}</div>{n.sub && <div className="text-[12px] text-[#525252] truncate">{n.sub}</div>}</div>
-                <Link href={n.href} className="text-[14px] whitespace-nowrap">{n.act}</Link>
+                <Link prefetch={false} href={n.href} className="text-[14px] whitespace-nowrap">{n.act}</Link>
               </div>))}
             {perms.write && (h.libraryBehind || []).map((b: any) => (
               <div key={`l${b.ruleId}`} className="flex flex-wrap items-start gap-x-4 gap-y-1 px-5 py-3 border-b border-[#e0e0e0] last:border-b-0">
@@ -104,42 +114,5 @@ export default function HomePage() {
         )}
       </div>
     </div>
-  );
-}
-
-/** The topic being worked on: its steps with the next one to do. */
-function NextStep({ topicId, projectId }: { topicId: string; projectId: string }) {
-  const { data: t } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`) });
-  if (!t) return null;
-  const ds: any[] = t.decisions || [];
-  const has = (q: string) => ds.some(d => d.question === q);
-  const live = ds.length > 0 && ds.every(d => d.status === 'published');
-  const asked = live || ds.some(d => d.reviewState === 'PENDING');
-  const base = `/p/${projectId}/topics/${topicId}`;
-  const steps: { label: string; done: boolean; href: string }[] = [
-    ...(t.shape === 'steps'
-      ? (t.stages || []).map((s: any) => ({ label: `Set ${s.name.toLowerCase()}`, done: s.items.length > 0, href: `${base}/steps` }))
-      : [{ label: 'Set who qualifies', done: has('qualify'), href: `${base}/qualify` }, { label: 'Set how much', done: has('amount'), href: `${base}/amount` }, { label: 'Choose which one', done: has('choose'), href: `${base}/choose` }]),
-    { label: 'Try on real data', done: !!t.lastSimulation, href: `${base}/simulate` },
-    { label: 'Request approval', done: asked, href: `${base}/approval` },
-    { label: 'Go live', done: live, href: `${base}/approval` },
-  ];
-  const i = steps.findIndex(s => !s.done); if (i < 0) return null;
-  return (
-    <section className="bg-white border border-[#e0e0e0] grid lg:grid-cols-[minmax(0,1fr)_300px]">
-      <div className="px-6 py-5">
-        <div className="text-[13px] text-[#525252]">{t.name} · step {i + 1} of {steps.length}</div>
-        <div className="text-[22px] leading-8 text-[#161616] mt-1">{steps[i].label}</div>
-        <div className="flex gap-2 mt-4">
-          <Link href={steps[i].href} className="h-10 pl-4 pr-8 inline-flex items-center text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] hover:no-underline">{steps[i].label}</Link>
-          <Link href={base} className="h-10 pl-4 pr-8 inline-flex items-center text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">Open the topic</Link>
-        </div>
-      </div>
-      <ol className="m-0 p-0 list-none border-t lg:border-t-0 lg:border-l border-[#e0e0e0] px-6 py-4 text-[14px] space-y-1.5">
-        {steps.map((s, k) => (
-          <li key={k} className="flex gap-3"><span className="w-5 tabular-nums text-[#6f6f6f]">{k + 1}</span>
-            <Link href={s.href} className={k === i ? 'font-semibold text-[#161616]' : s.done ? 'text-[#525252] line-through decoration-[#a8a8a8]' : 'text-[#525252]'}>{s.label}</Link></li>))}
-      </ol>
-    </section>
   );
 }

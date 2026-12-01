@@ -38,8 +38,10 @@ export async function home(user: AuthUser) {
   const sum = (t: any) => {
     const rs = trules.filter(r => r.topicId === t.id), fs = tflows.filter(f => f.topicId === t.id); const items: any[] = [...rs, ...fs];
     const ts = [...rs.map(r => rt.get(r.id)), ...fs.map(f => ft.get(f.id)), tt.get(t.id)].filter(Boolean) as any[];
-    const state = !items.length ? 'empty' : items.some(i => i.reviewState === 'PENDING') ? 'review' : items.some(i => String(i.status).toUpperCase() !== 'PUBLISHED') ? 'draft' : 'live';
-    return { decisions: items.length, lines: rs.reduce((a, r) => a + lineCount(r), 0), state,
+    // live when anything in it is live; unpublished edits on a live product are counted, not shown as Draft
+    const isLive = (i: any) => String(i.status).toUpperCase() === 'PUBLISHED';
+    const state = !items.length ? 'empty' : items.some(i => i.reviewState === 'PENDING') ? 'review' : items.some(isLive) ? 'live' : 'draft';
+    return { decisions: items.length, changes: items.some(isLive) ? items.filter(i => !isLive(i)).length : 0, lines: rs.reduce((a, r) => a + lineCount(r), 0), state,
       tests: { total: ts.reduce((a, b) => a + b.total, 0), pass: ts.reduce((a, b) => a + b.pass, 0), fail: ts.reduce((a, b) => a + (b.fail || 0), 0) } };
   };
   const ready = await prisma.dataRequest.findMany({ where: { projectId: { in: ids }, deletedAt: null, status: 'DONE', requestedBy: me, doneAt: { gte: new Date(Date.now() - 14 * 864e5) } }, orderBy: { doneAt: 'desc' }, take: 10 }).catch(() => []);
