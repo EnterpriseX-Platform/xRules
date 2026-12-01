@@ -172,7 +172,9 @@ export async function tenantGuard(req: Request, res: Response, next: NextFunctio
     if (!ids.size) return next();                             // tenant-level endpoint; services scope by req.tenant
 
     const need: ProjectRole = /^\/projects\/[^/]+(\/members|\/?$)/.test(path) && !['GET', 'HEAD'].includes(req.method) ? 'ADMIN'
-      : ['GET', 'HEAD'].includes(req.method) || /^\/platform\/reviews\/[^/]+\/(approve|reject)$/.test(path) ? 'VIEWER'   // approvers are checked in the review service
+      : ['GET', 'HEAD'].includes(req.method) || /^\/platform\/reviews\/[^/]+\/(approve|reject)$/.test(path)
+        // teams are checked in the gate and scorecard services (Policy Approver signs off, Model Validation approves, any team runs checks)
+        || /^\/platform\/(gate\/(run|record)|scorecards\/[^/]+\/(versions\/\d+\/decide|impact|score))$/.test(path) ? 'VIEWER'   // approvers are checked in the review service
       : 'EDITOR';
     let role: ProjectRole | null = null;
     for (const id of ids) {

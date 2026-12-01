@@ -33,13 +33,13 @@ async function artifactsOf(projectId: string, product: string): Promise<{ topics
   const list: Artifact[] = [];
   for (const t of topics) {
     const rules = await prisma.rule.findMany({ where: { topicId: t.id, status: { not: 'ARCHIVED' as any } }, orderBy: { id: 'asc' } });
-    const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: t.id }, select: { id: true, input: true, expectations: true } });
+    const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: t.id }, select: { id: true, input: true, expectations: true }, orderBy: { id: 'asc' } });
     list.push({ id: t.id, type: 'topic', name: t.name, topicId: t.id, hash: sha([t.stages, t.settings, rules.map(r => [r.id, r.definition, r.libraryRef]), cases.map(c => [c.id, c.input, c.expectations])]) });
     for (const r of rules) {
       const ref: any = r.libraryRef; if (!ref?.itemId) continue;
       const item = await prisma.rule.findUnique({ where: { id: ref.itemId } });
       if (!item || !contractOf(item)) continue;
-      const vs = await prisma.ruleVersion.findMany({ where: { ruleId: item.id }, select: { version: true, status: true, definition: true } });
+      const vs = await prisma.ruleVersion.findMany({ where: { ruleId: item.id }, select: { version: true, status: true, definition: true }, orderBy: { version: 'asc' } });
       list.push({ id: item.id, type: 'scorecard', name: `Scorecard ${contractOf(item)!.code} · ${item.name}`, topicId: t.id, item, refRule: r, pin: ref.pin,
         hash: sha([item.definition, item.outputSchema, vs, ref.pin, cases.map(c => [c.id, c.input, c.expectations])]) });
     }
@@ -163,7 +163,7 @@ const SUITES: Record<string, Suite[]> = {
         }
         const bad: string[] = [];
         for (const [k, xs] of Object.entries(chains)) if (xs.length > 1) {
-          const up = k.endsWith('<');
+          const up = k.split(' ')[1] === '<';
           for (let i = 1; i < xs.length; i++) if (up ? xs[i].n < xs[i - 1].n : xs[i].n > xs[i - 1].n) bad.push(`${k.split(' ')[0]} ${xs[i].op} ${xs[i].n} after ${xs[i - 1].op} ${xs[i - 1].n} is never reached`);
         }
         if (Object.values(chains).some(xs => xs.length > 1)) lines.push({ ok: !bad.length, name: `${l.name}: thresholds ${bad.length ? 'overlap' : 'in order, no unreachable band'}`, detail: bad.join(' · ') || undefined });
