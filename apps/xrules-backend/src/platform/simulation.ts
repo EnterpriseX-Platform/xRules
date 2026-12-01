@@ -70,7 +70,7 @@ export async function options(topicId: string, user: AuthUser) {
 export async function fields(projectId: string, slug: string, user: AuthUser) {
   const p = await assertProjectAccess(projectId, user);
   const ds = await prisma.dataset.findFirst({ where: { projectId: p.id, slug } }); if (!ds?.activeSnapshotId) throw new NotFoundError('Dataset');
-  const rows = (await prisma.datasetRow.findMany({ where: { snapshotId: ds.activeSnapshotId }, orderBy: { idx: 'asc' }, take: 2000, select: { data: true } })).map(r => r.data as any);
+  const rows = (await readRows(ds.activeSnapshotId, 0, Math.min(2000, ds.rowCount || 2000))).map(r => r.data as any);
   return { fields: fieldsOf(rows) };
 }
 function fieldsOf(rows: any[]) {
@@ -89,6 +89,28 @@ function niceBands(sorted: number[]) {
   const q = [0.2, 0.4, 0.6, 0.8].map(p => sorted[Math.floor(p * (sorted.length - 1))]);
   const r = (x: number) => { if (x === 0) return 0; const e = Math.pow(10, Math.floor(Math.log10(Math.abs(x))) - 1); return Math.round(x / e) * e; };
   return Array.from(new Set(q.map(r))).sort((a, b) => a - b);
+}
+
+// ------------------------------------------------------------------------------------------- reading rows
+/** A made-up dataset ("Make a large dataset") keeps only its seed rows; each row is made when it is read, the same every time. */
+type Virtual = { seeds: any[]; spread: number; seed: number };
+const virtuals = new Map<string, Promise<Virtual | null>>();
+function virtualOf(snapshotId: string) {
+  let v = virtuals.get(snapshotId);
+  if (!v) { v = prisma.datasetSnapshot.findUnique({ where: { id: snapshotId }, select: { qualityReport: true } }).then(s => { const q: any = s?.qualityReport; return q?.virtual && Array.isArray(q.seeds) ? { seeds: q.seeds, spread: q.spread ?? 0.15, seed: q.seed ?? 42 } : null; }); virtuals.set(snapshotId, v); }
+  return v;
+}
+export function virtualRow(v: Virtual, idx: number) {
+  const r = rng((v.seed * 2654435761 + idx * 40503) >>> 0);
+  const s = v.seeds[Math.floor(r() * v.seeds.length)]; const o = v.seeds[Math.floor(r() * v.seeds.length)];
+  return perturb(s, o, v.spread, r, idx + 1);
+}
+/** rows [from, to) of a dataset snapshot, stored or made on read */
+async function readRows(snapshotId: string, from: number, to: number): Promise<{ idx: number; data: any }[]> {
+  if (from >= to) return [];
+  const v = await virtualOf(snapshotId);
+  if (v) { const out = new Array(to - from); for (let i = from; i < to; i++) out[i - from] = { idx: i, data: virtualRow(v, i) }; return out; }
+  return prisma.datasetRow.findMany({ where: { snapshotId, idx: { gte: from, lt: to } }, orderBy: { idx: 'asc' }, select: { idx: true, data: true } });
 }
 
 // ------------------------------------------------------------------------------------------- create
@@ -110,7 +132,7 @@ export async function create(data: CreateSim, user: AuthUser) {
   // fields named in the run are filled from the dataset's first rows (bands for numbers)
   let segments = (data.segments || []).filter(s => s?.field).slice(0, 8);
   if (segments.some(s => !s.bands)) {
-    const sample = (await prisma.datasetRow.findMany({ where: { snapshotId: ds.activeSnapshotId }, orderBy: { idx: 'asc' }, take: 2000, select: { data: true } })).map(r => r.data as any);
+    const sample = (await readRows(ds.activeSnapshotId!, 0, Math.min(2000, rows))).map(r => r.data as any);
     const f = new Map(fieldsOf(sample).map(x => [x.field, x]));
     segments = segments.map(s => (s.bands || s.field.startsWith('out.') ? s : { field: s.field, ...(f.get(s.field)?.numeric && { bands: f.get(s.field)!.bands }) }));
   }
@@ -190,7 +212,7 @@ async function runChunk(runId: string, chunk: number, jobId?: string) {
   const page = 4000; const slice = Math.max(100, Math.ceil(page / (P.threads * 2)));
   const agg = emptyAgg(); const samples: Sample[] = []; let done = 0; let stopped = false;
   const t0 = Date.now(); let lastBeat = Date.now();
-  const read = (a: number) => (a >= to ? Promise.resolve([] as { idx: number; data: any }[]) : prisma.datasetRow.findMany({ where: { snapshotId: src.snapshotId, idx: { gte: a, lt: Math.min(a + page, to) } }, orderBy: { idx: 'asc' }, select: { idx: true, data: true } }));
+  const read = (a: number) => readRows(src.snapshotId, a, Math.min(a + page, to));
   try {
     let at = from; let next = read(at);
     while (at < to) {
@@ -305,14 +327,28 @@ export async function attach(id: string, reviewId: string, user: AuthUser, detac
 // The rows are made and stored by the server, so the seed rows never leave the environment they are in.
 export async function scaleDataset(data: { projectId: string; name: string; rows: number; fromDataset?: string; fromTopic?: string; spread?: number; seed?: number }, user: AuthUser) {
   const p = await assertProjectAccess(data.projectId, user, 'write');
-  const n = Math.floor(Number(data.rows)); if (!(n > 0 && n <= 10_000_000)) throw new ValidationError('Rows must be between 1 and 10,000,000');
+  const n = Math.floor(Number(data.rows)); if (!(n > 0 && n <= 50_000_000)) throw new ValidationError('Rows must be between 1 and 50,000,000');
   if (!data.name?.trim()) throw new ValidationError('Name the dataset');
   if (!data.fromDataset && !data.fromTopic) throw new ValidationError('Pick the dataset or product to start from');
+  let seeds: any[] = [];
+  if (data.fromDataset) {
+    const src = await prisma.dataset.findFirst({ where: { projectId: p.id, slug: data.fromDataset } });
+    if (src?.activeSnapshotId) seeds = (await readRows(src.activeSnapshotId, 0, Math.min(src.rowCount || 0, 20_000))).map(r => r.data);
+    else if (Array.isArray(src?.inline)) seeds = (src!.inline as any[]).slice(0, 20_000);   // a small dataset kept inline (json)
+  } else {
+    const t = await prisma.topic.findFirst({ where: { id: data.fromTopic, projectId: p.id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
+    seeds = (await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: t.id }, select: { input: true } })).map(c => c.input);
+  }
+  seeds = seeds.filter(s => s && typeof s === 'object');
+  if (!seeds.length) throw new ValidationError('There are no rows to start from');
   const slug = data.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
   const ds = (await prisma.dataset.findFirst({ where: { projectId: p.id, slug } })) || await prisma.dataset.create({ data: { projectId: p.id, slug, name: data.name.trim(), format: 'snapshot', keyFields: [] } });
-  const snap = await prisma.datasetSnapshot.create({ data: { datasetId: ds.id, status: 'RUNNING', qualityReport: { synthetic: true, from: data.fromDataset || `topic:${data.fromTopic}`, rows: n, spread: data.spread ?? 0.15, by: who(user) } as any } });
-  await enqueue('sim.scale', { projectId: p.id, datasetId: ds.id, snapshotId: snap.id, rows: n, fromDataset: data.fromDataset, fromTopic: data.fromTopic, spread: data.spread ?? 0.15, seed: data.seed ?? 42 }, { maxAttempts: 1 });
-  return { dataset: ds.slug, snapshotId: snap.id, rows: n };
+  // only the seed rows are kept; every row is made from them when it is read (same index, same row)
+  const snap = await prisma.datasetSnapshot.create({ data: { datasetId: ds.id, status: 'VALIDATED', rowCount: n,
+    qualityReport: { synthetic: true, virtual: true, from: data.fromDataset || `topic:${data.fromTopic}`, rows: n, spread: data.spread ?? 0.15, seed: data.seed ?? 42, by: who(user), seeds } as any } });
+  const { activate } = await import('../data/datasets-runtime.js');
+  await activate(ds.id, snap.id);
+  return { dataset: ds.slug, snapshotId: snap.id, rows: n, seeds: seeds.length };
 }
 
 function rng(seed: number) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -334,27 +370,9 @@ export function perturb(row: any, other: any, spread: number, r: () => number, i
   return walk(row, other, '');
 }
 
-registerHandler('sim.scale', async (p: any, job) => {
-  let seeds: any[] = [];
-  if (p.fromDataset) {
-    const src = await prisma.dataset.findFirst({ where: { projectId: p.projectId, slug: p.fromDataset } });
-    if (src?.activeSnapshotId) seeds = (await prisma.datasetRow.findMany({ where: { snapshotId: src.activeSnapshotId }, orderBy: { idx: 'asc' }, take: 100_000, select: { data: true } })).map(r => r.data);
-    else if (Array.isArray(src?.inline)) seeds = src!.inline as any[];   // a small dataset kept inline (json)
-  } else {
-    seeds = (await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: p.fromTopic }, select: { input: true } })).map(c => c.input);
-  }
-  seeds = seeds.filter(s => s && typeof s === 'object');
-  if (!seeds.length) { await prisma.datasetSnapshot.update({ where: { id: p.snapshotId }, data: { status: 'REJECTED', qualityReport: { error: 'No rows to start from' } as any } }); return; }
-  const r = rng(p.seed);
-  for (let i = 0; i < p.rows; i += 5000) {
-    const batch = [];
-    for (let k = i; k < Math.min(i + 5000, p.rows); k++) { const s = seeds[Math.floor(r() * seeds.length)]; const o = seeds[Math.floor(r() * seeds.length)]; batch.push({ snapshotId: p.snapshotId, idx: k, key: String(k + 1), data: perturb(s, o, p.spread, r, k + 1) }); }
-    await prisma.datasetRow.createMany({ data: batch });
-    if ((i / 5000) % 20 === 0) { if (job?.id) await heartbeat(job.id).catch(() => {}); await prisma.datasetSnapshot.update({ where: { id: p.snapshotId }, data: { rowCount: i + batch.length } }); }
-  }
-  await prisma.datasetSnapshot.update({ where: { id: p.snapshotId }, data: { status: 'VALIDATED', rowCount: p.rows } });
-  const { activate } = await import('../data/datasets-runtime.js');
-  await activate(p.datasetId, p.snapshotId);
+// an earlier version stored every row (slow on QA); a job left from it stops and its partial snapshot is dropped
+registerHandler('sim.scale', async (p: any) => {
+  await prisma.datasetSnapshot.deleteMany({ where: { id: p.snapshotId, status: 'RUNNING' } }).catch(() => {});
 });
 
 export { getPath };
