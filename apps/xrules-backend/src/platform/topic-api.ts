@@ -32,6 +32,11 @@ function schemaOf(samples: any[]): any {
   else {
     const k = [...kinds][0];
     if (k === 'number') s = { type: 'number', example: xs[0], 'x-range': [Math.min(...xs), Math.max(...xs)] };
+    else if (k === 'string' && xs.every(v => /^-?\d+(\.\d+)?$/.test(String(v).trim()))) {
+      // test cases imported from a sheet keep numbers as text; the decision reads both, so the contract takes both
+      const ns = xs.map(Number);
+      s = { anyOf: [{ type: 'number' }, { type: 'string', pattern: '^-?\\d+(\\.\\d+)?$' }, ...(nullable ? [{ type: 'null' }] : [])], example: ns[0], 'x-range': [Math.min(...ns), Math.max(...ns)] };
+    }
     else if (k === 'string') { const d = Array.from(new Set(xs)); s = { type: 'string', example: xs[0], ...(d.length <= 30 ? { 'x-values': d } : {}) }; }
     else if (k === 'boolean') s = { type: 'boolean' };
     else if (k === 'array') s = { type: 'array', items: schemaOf(xs.flat()) };

@@ -12,14 +12,18 @@ export function TryRequest({ nodes, projectId, params, setParams, body, setBody,
   const path = String(input?.data?.label || '').replace(/^[A-Z]+\s+/, '');
   const keys: string[] = []; { const re = /\{(\w+)\}/g; let m: RegExpExecArray | null; while ((m = re.exec(path))) keys.push(m[1]); }
   const { data: topics = [] } = useQuery({ queryKey: ['topics', projectId], enabled: !!projectId, queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
+  // a gateway: only the topics it routes to (two topics can share a product name; the gateway answers with one of them)
+  const gateway = keys.includes('product');
+  const { data: gwProducts = [] } = useQuery({ queryKey: ['gateway-products', projectId], enabled: !!projectId && gateway, queryFn: () => api.get<any[]>(`/platform/gateway/products?project_id=${projectId}`) });
+  const choices: any[] = gateway ? (gwProducts as any[]).map(g => ({ ...((topics as any[]).find(t => t.id === g.topicId) || {}), id: g.topicId, product: g.name, slug: g.product })) : (topics as any[]);
   const fill = async (topicId: string) => {
     setCaseFrom(topicId);
-    const t: any = (topics as any[]).find(x => x.id === topicId);
+    const t: any = choices.find(x => x.id === topicId);
     const c: any = await api.get<any>(`/platform/tests?project_id=${projectId}&targetType=topic&targetId=${topicId}`);
     const first = (c?.items || c || [])[0];
     if (first?.input) setBody(JSON.stringify(first.input, null, 2));
     // a gateway names the product in the path
-    if (keys.includes('product') && t) setParams({ ...params, product: String(t.product || t.name).toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') });
+    if (gateway && t) setParams({ ...params, product: t.slug || String(t.product || t.name).toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') });
   };
   let bad: string | null = null; try { JSON.parse(body || '{}'); } catch (e: any) { bad = e.message; }
   return (
@@ -33,7 +37,7 @@ export function TryRequest({ nodes, projectId, params, setParams, body, setBody,
       ))}
       <div className="space-y-1.5">
         <div className="text-[12px] text-[#525252]">Fill the body from a product's first test case</div>
-        <Dropdown value={caseFrom} placeholder="Choose a product" onChange={fill} options={(topics as any[]).map(t => ({ value: t.id, label: t.product || t.name, hint: t.product ? t.name : undefined }))} />
+        <Dropdown value={caseFrom} placeholder="Choose a product" onChange={fill} options={choices.map(t => ({ value: t.id, label: t.product || t.name, hint: t.product ? t.name : undefined }))} />
       </div>
       <div className="space-y-1.5">
         <div className="text-[12px] text-[#525252]">Body (JSON)</div>
