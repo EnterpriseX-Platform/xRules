@@ -1,20 +1,13 @@
 'use client';
 import { useState as useStateUi, useEffect as useEffectUi, useRef as useRefUi, Children } from 'react';
+import { FrameHead, Status } from '@/components/ui/frame';
 // Small Carbon g10 building blocks for the Data Layer pages.
-export function PageHead({ title, sub, actions }: { title: string; sub?: React.ReactNode; actions?: React.ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 mb-6">
-      <div className="flex-1 min-w-[min(100%,360px)]">
-        <h1 className="text-[28px] leading-9 font-normal text-[#161616]">{title}</h1>
-        {sub && <div className="text-[14px] text-[#525252] mt-1">{sub}</div>}
-      </div>
-      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
-    </div>
-  );
+export function PageHead(p: { title: string; sub?: React.ReactNode; actions?: React.ReactNode; status?: React.ReactNode; primary?: React.ReactNode; more?: any[]; lifecycle?: React.ReactNode }) {
+  return <FrameHead {...p} />;
 }
 export function Tag({ tone = 'gray', children }: { tone?: 'gray' | 'green' | 'red' | 'blue' | 'orange'; children: React.ReactNode }) {
-  const c = { gray: 'text-[#525252]', green: 'text-[#198038]', red: 'text-[#da1e28]', blue: 'text-[#0043ce]', orange: 'text-[#8a3800]' }[tone];
-  return <span className={`inline-flex items-center text-[13px] whitespace-nowrap ${c}`}>{children}</span>;
+  const t = ({ gray: 'draft', green: 'pass', red: 'fail', blue: 'action', orange: 'attn' } as const)[tone];
+  return <Status tone={t}>{children}</Status>;
 }
 export function Table({ head, children, empty }: { head: string[]; children: React.ReactNode; empty?: React.ReactNode }) {
   return (
@@ -29,8 +22,8 @@ export function Table({ head, children, empty }: { head: string[]; children: Rea
 }
 export const Td = ({ children, mono, className = '' }: any) => <td className={`px-4 h-12 border-b border-[#e0e0e0] whitespace-nowrap ${mono ? 'font-mono text-[13px]' : ''} ${className}`}>{children}</td>;
 export function Btn({ kind = 'primary', children, ...p }: any) {
-  const c = { primary: 'bg-[#0f62fe] text-white hover:bg-[#0353e9]', secondary: 'bg-[#393939] text-white hover:bg-[#474747]', tertiary: 'border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white', ghost: 'text-[#0f62fe] hover:bg-[#e8e8e8]' }[kind as string];
-  return <button {...p} className={`h-10 pl-4 pr-8 text-[14px] disabled:opacity-40 flex items-center gap-2 ${c} ${p.className || ''}`}>{children}</button>;
+  const c = { primary: 'bg-[#0f62fe] text-white hover:bg-[#0353e9]', secondary: 'bg-[#393939] text-white hover:bg-[#474747]', danger: 'bg-[#da1e28] text-white hover:bg-[#b81921]', tertiary: 'border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white', ghost: 'text-[#0f62fe] hover:bg-[#e8e8e8]' }[kind as string];
+  return <button data-kind={kind} {...p} className={`h-10 pl-4 pr-8 text-[14px] disabled:opacity-40 flex items-center gap-2 ${c} ${p.className || ''}`}>{children}</button>;
 }
 export const fmtTime = (s?: string | null) => s ? new Date(s).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
 

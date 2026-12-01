@@ -1,4 +1,6 @@
 'use client';
+import { OverflowMenu } from '@/components/ui/frame';
+import { LifecycleBar, stageOf } from '@/components/ui/Lifecycle';
 import { UrlCopy } from '@/components/pipeline/ApiAddress';
 import { DraftLine } from '@/components/DraftLine';
 import { kindName } from '@/lib/kinds';
@@ -480,8 +482,8 @@ function RuleHead({ rule, projectId, onTests, publish, publishing }: { rule: any
   const qc = useQueryClient();
   const { data: topic } = useQuery({ queryKey: ['topic', rule.topicId], queryFn: () => api.get<any>(`/platform/topics/${rule.topicId}`), enabled: !!rule.topicId });
   const st = String(rule.status).toLowerCase();
-  return (
-    <div className="mb-5">
+  return (<>
+    <div className="page-head">
       <div className="flex flex-wrap items-center gap-x-2 text-[13px] mb-2">
         {rule.topicId
           ? <><Link href={`/p/${projectId}/topics`} className="text-[#0f62fe] hover:underline">Products</Link><span className="text-[#6f6f6f]">/</span><Link href={`/p/${projectId}/topics/${rule.topicId}`} className="text-[#0f62fe] hover:underline">{topic?.name || 'Topic'}</Link></>
@@ -499,9 +501,11 @@ function RuleHead({ rule, projectId, onTests, publish, publishing }: { rule: any
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           {!rule.topicId && <TestBadge targetType="rule" targetId={rule.id} onOpen={onTests} changedAt={rule.updatedAt} />}
-          <button className="h-10 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => window.dispatchEvent(new CustomEvent('xrules:open-compare', { detail: { ruleId: rule.id } }))}>Compare versions</button>
           {st === 'draft' && !rule.locked && <DiscardDraft rule={rule} />}
-          <button className="h-10 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={async () => { await api.patch(rule.locked ? `/rules/${rule.id}/unlock` : `/rules/${rule.id}/lock`); qc.invalidateQueries({ queryKey: ['rule', rule.id] }); }}>{rule.locked ? 'Unlock' : 'Lock'}</button>
+          <OverflowMenu items={[
+            { label: 'Compare versions', onClick: () => window.dispatchEvent(new CustomEvent('xrules:open-compare', { detail: { ruleId: rule.id } })) },
+            { label: rule.locked ? 'Unlock' : 'Lock', onClick: async () => { await api.patch(rule.locked ? `/rules/${rule.id}/unlock` : `/rules/${rule.id}/lock`); qc.invalidateQueries({ queryKey: ['rule', rule.id] }); } },
+          ]} />
           <div className="min-w-[180px] flex justify-end">
           {rule.topicId && st !== 'published' && rule.reviewState !== 'PENDING'
             ? <Link href={`/p/${projectId}/topics/${rule.topicId}?step=approval`} className="h-10 pl-4 pr-8 inline-flex items-center text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] hover:no-underline">Request approval</Link>
@@ -509,10 +513,12 @@ function RuleHead({ rule, projectId, onTests, publish, publishing }: { rule: any
           </div>
         </div>
       </div>
-      {rule.description && <p className="text-[14px] text-[#525252] mt-2">{rule.description}</p>}
-      <div className="mt-4"><LinksBar kind="rule" id={rule.id} name={rule.name} href={`/p/${projectId}/rules/${rule.id}`} /></div>
+      <div className="mt-3"><LifecycleBar stage={stageOf({ status: rule.status, pendingReview: rule.reviewState === 'PENDING', approved: rule.reviewState === 'APPROVED' })}
+        waitingOn={rule.reviewState === 'PENDING' ? 'approver' : st === 'published' ? undefined : 'you'} /></div>
     </div>
-  );
+      {rule.description && <p className="text-[14px] text-[#525252] mb-2">{rule.description}</p>}
+      <div className="mb-5"><LinksBar kind="rule" id={rule.id} name={rule.name} href={`/p/${projectId}/rules/${rule.id}`} /></div>
+  </>);
 }
 
 /** Where this rule is used: flows and REST API operations, as plain links on one line. */

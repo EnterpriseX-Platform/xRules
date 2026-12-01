@@ -65,6 +65,9 @@ export function Sidebar() {
 
   const perms = usePerms();
   const [dev] = useDevMode();
+  const [showAll, setShowAll] = useState(false);
+  useEffect(() => { try { setShowAll(localStorage.getItem('xrules:showAll') === '1'); } catch {} }, []);
+  const toggleAll = () => setShowAll(v => { try { localStorage.setItem('xrules:showAll', v ? '0' : '1'); } catch {} return !v; });
 
   // Which level the page belongs to: system (/admin), project (/p/<cuid>) or organization (everything else)
   const level: 'system' | 'project' | 'org' = pathname.startsWith('/admin') ? 'system' : pathname.startsWith('/p/') ? 'project' : 'org';
@@ -94,8 +97,9 @@ export function Sidebar() {
     // business users see Decisions, Data & vocabulary, Testing, Release & governance (and Monitor when permitted);
     // developer items show in developer view or for integrators
     // developer view is the user's switch (on by default for integrators); business view is five places
-    const seeDev = dev && !perms.teams?.length;
-    const inTeam = !!perms.teams?.length;
+    // admins may switch to every page; everyone else sees the union of their teams' pages (hidden, not disabled)
+    const seeDev = (dev && !perms.teams?.length) || (perms.admin && showAll);
+    const inTeam = !!perms.teams?.length && !(perms.admin && showAll);
     areas = inTeam ? [{ id: 'team', label: perms.teams!.map(t => t.name).join(' · '), items: TEAM_MENU
         .filter(it => !it.need || it.need.some(([area, acts]) => acts.some(a => perms.rights?.[area]?.includes(a))))
         .map(it => ({ href: it.org ? it.path : `${projBase}/${it.path}`, label: it.label, icon: ICONS[it.icon] || FileText })) }] : !seeDev ? [{ id: 'biz', label: '', items: BUSINESS_MENU.map(it => ({ href: it.org ? it.path : `${projBase}/${it.path}`, label: it.label, icon: ICONS[it.icon] || FileText })) }] : MODULES.map(m => ({ id: m.id, label: m.label, items: m.items
@@ -168,6 +172,15 @@ export function Sidebar() {
           </div>
         ))}
       </div>
+      {perms.admin && level === 'project' && (
+        <button type="button" role="switch" aria-checked={showAll} onClick={toggleAll}
+          className="mx-4 mb-2 h-8 flex items-center gap-2 text-[13px] text-[#525252] hover:text-[#161616]">
+          <span aria-hidden className={cn('w-8 h-4 rounded-full relative transition-colors', showAll ? 'bg-[#0f62fe]' : 'bg-[#8d8d8d]')}>
+            <span className={cn('absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all', showAll ? 'left-[18px]' : 'left-0.5')} />
+          </span>
+          Show everything
+        </button>
+      )}
       {foot && (
         <div className="py-2 border-t border-[#e0e0e0]">
           <NavRow item={foot} pathname={pathname} />

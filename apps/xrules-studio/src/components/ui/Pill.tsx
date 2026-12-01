@@ -1,40 +1,17 @@
-import { cn } from '@/lib/cn';
+import { Status, toneOf, type Tone as Meaning } from './frame';
 
 type Tone = 'ok' | 'warn' | 'danger' | 'info' | 'mint' | 'subtle';
+// the old tone names map onto the five meanings: pass, attention, fail, draft (and blue for actions only)
+const MEANING: Record<Tone, Meaning> = { ok: 'pass', mint: 'pass', warn: 'attn', danger: 'fail', info: 'draft', subtle: 'draft' };
 
-const TONE_CLS: Record<Tone, string> = {
-  ok: 'pill-ok',
-  warn: 'pill-warn',
-  danger: 'pill-danger',
-  info: 'pill-info',
-  mint: 'pill-mint',
-  subtle: 'pill-subtle',
-};
-
-export function Pill({
-  tone = 'subtle',
-  dot,
-  className,
-  children,
-}: {
-  tone?: Tone;
-  dot?: boolean;
-  className?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <span className={cn('pill', TONE_CLS[tone], className)}>
-      {dot && <span className={cn('dot', `bg-${tone === 'subtle' ? 'subtle' : tone}`)} />}
-      {children}
-    </span>
-  );
+export function Pill({ tone = 'subtle', className, children }: { tone?: Tone; dot?: boolean; className?: string; children: React.ReactNode }) {
+  return <span className={className}><Status tone={MEANING[tone]}>{children}</Status></span>;
 }
 
-const WORD: Record<string, string> = { published: 'Live', active: 'Active', ok: 'OK', success: 'Succeeded', pass: 'Passed', draft: 'Draft', pending: 'Pending', running: 'Running',
+const WORD: Record<string, string> = { published: 'Live', active: 'Active', ok: 'OK', success: 'Succeeded', pass: 'Passed', draft: 'Draft', pending: 'Waiting approval', running: 'Running',
   failed: 'Failed', error: 'Error', fail: 'Failed', revoked: 'Revoked', ready: 'Ready', info: 'Info', archived: 'Archived', retired: 'Retired', training: 'Training' };
 export function StatusPill({ status }: { status: string }) {
   const s = String(status ?? '').toLowerCase();
-  const w = WORD[s] || (s ? s[0].toUpperCase() + s.slice(1) : '—');
-  const tone: any = ['published', 'active', 'ok', 'success', 'pass'].includes(s) ? 'ok' : ['draft', 'pending', 'running', 'training'].includes(s) ? 'warn' : ['failed', 'error', 'fail', 'revoked'].includes(s) ? 'danger' : s === 'ready' ? 'info' : 'subtle';
-  return <Pill tone={tone}>{w}</Pill>;
+  const w = WORD[s] || (s ? s[0].toUpperCase() + s.slice(1).replace(/_/g, ' ') : '—');
+  return <Status tone={toneOf(s)}>{w}</Status>;
 }

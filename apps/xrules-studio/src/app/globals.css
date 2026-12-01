@@ -248,3 +248,29 @@ main .text-\[9px\], main .text-\[10px\], main .text-\[10\.5px\], main .text-\[11
   input[type='checkbox']:disabled { border-color: #c6c6c6; cursor: not-allowed; }
   input[type='checkbox']:disabled:checked { background: #c6c6c6; }
 }
+
+/* ── UI foundation (docs/ui-foundation.md) — Carbon g10 tokens and the five colour meanings ── */
+:root {
+  --cds-interactive: #0f62fe; --cds-link-primary: #0f62fe; --cds-button-primary-hover: #0353e9;
+  --cds-support-success: #24a148; --cds-support-warning: #f1c21b; --cds-support-error: #da1e28;
+  --cds-text-primary: #161616; --cds-text-secondary: #525252; --cds-text-disabled: #8d8d8d;
+  --cds-layer: #ffffff; --cds-background: #f4f4f4; --cds-border-subtle: #e0e0e0;
+  /* meanings: text colour (AA on white) + mark colour (Carbon support token) */
+  --st-action: #0f62fe; --st-pass: #198038; --st-attn: #8a3800; --st-fail: #da1e28; --st-draft: #525252;
+}
+.st { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; line-height: 20px; white-space: nowrap; }
+.st-mark { width: 8px; height: 8px; flex: none; }
+.st-action { color: var(--st-action); } .st-action .st-mark { background: var(--cds-interactive); }
+.st-pass   { color: var(--st-pass); }   .st-pass .st-mark   { background: var(--cds-support-success); border-radius: 50%; }
+.st-attn   { color: var(--st-attn); }   .st-attn .st-mark   { background: var(--cds-support-warning); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.st-fail   { color: var(--st-fail); }   .st-fail .st-mark   { background: var(--cds-support-error); }
+.st-draft  { color: var(--st-draft); }  .st-draft .st-mark  { border: 1px solid var(--cds-text-disabled); border-radius: 50%; }
+/* sticky page header: title, status and the primary action stay in view while <main> scrolls */
+.page-head { position: sticky; top: 0; z-index: 20; background: var(--cds-background); margin: -24px -32px 24px; padding: 24px 32px 12px; border-bottom: 1px solid transparent; }
+@media (max-width: 1023px) { .page-head { margin-left: -24px; margin-right: -24px; padding-left: 24px; padding-right: 24px; } }
+/* exactly one filled blue button per header: earlier filled ones render as tertiary */
+.page-actions [data-kind="primary"]:not(:last-child) { background: transparent !important; color: var(--cds-interactive) !important; box-shadow: inset 0 0 0 1px var(--cds-interactive); }
+.page-actions [data-kind="primary"]:not(:last-child):hover { background: var(--cds-interactive) !important; color: #fff !important; }
+.page-actions [data-kind="secondary"] { background: transparent !important; color: var(--cds-interactive) !important; box-shadow: inset 0 0 0 1px var(--cds-interactive); }
+/* sticky column headers on every table inside the page */
+main table thead th { position: sticky; top: 0; z-index: 1; }
