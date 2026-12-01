@@ -9,7 +9,10 @@ const OPS = [
   { value: '===', label: '=' }, { value: '!==', label: '≠' },
   { value: '>', label: '>' }, { value: '>=', label: '≥' },
   { value: '<', label: '<' }, { value: '<=', label: '≤' },
+  { value: 'in', label: 'any of' },
 ];
+// "is any of": ["Tablet","Web"].includes(input.channel) — the value is typed as a comma list
+const IN_RE = /^\s*\[(.*)\]\.includes\(\s*([A-Za-z_$][\w.$\[\]]*)\s*\)\s*$/;
 const RE = /^\s*([A-Za-z_$][\w.$\[\]]*)\s*(===|!==|==|!=|>=|<=|>|<)\s*(.+?)\s*$/;
 
 function fmt(v: string) {
@@ -34,6 +37,8 @@ export function parseCondition(s: string): { join: '&&' | '||'; rows: Row[] } | 
   const parts = src.split(join === '&&' ? '&&' : '||');
   const rows: Row[] = [];
   for (const p of parts) {
+    const inm = p.match(IN_RE);
+    if (inm) { let vs: any[] = []; try { vs = JSON.parse(`[${inm[1]}]`); } catch { return null; } rows.push({ field: inm[2], op: 'in', value: vs.join(', ') }); continue; }
     const m = p.match(RE);
     if (!m || /[()]/.test(p)) return null;
     rows.push({ field: m[1], op: m[2] === '==' ? '===' : m[2] === '!=' ? '!==' : m[2], value: unfmt(m[3]) });
@@ -41,7 +46,9 @@ export function parseCondition(s: string): { join: '&&' | '||'; rows: Row[] } | 
   return { join, rows };
 }
 export function buildCondition(join: string, rows: Row[]) {
-  return rows.filter(r => r.field.trim()).map(r => `${r.field.trim()} ${r.op} ${fmt(r.value)}`).join(` ${join} `);
+  return rows.filter(r => r.field.trim()).map(r => r.op === 'in'
+    ? `[${String(r.value).split(',').map(v => v.trim()).filter(Boolean).map(v => fmt(v)).join(',')}].includes(${r.field.trim()})`
+    : `${r.field.trim()} ${r.op} ${fmt(r.value)}`).join(` ${join} `);
 }
 
 export function ConditionBuilder({ value, onChange, fields = [] }: { value: string; onChange: (v: string) => void; fields?: string[] }) {
@@ -76,7 +83,7 @@ export function ConditionBuilder({ value, onChange, fields = [] }: { value: stri
                 ))}
               </div>
             )}
-            <div className="grid grid-cols-[1fr_64px_1fr_28px] gap-1 items-center">
+            <div className="grid grid-cols-[1fr_76px_1fr_28px] gap-1 items-center">
               <input className="input w-full font-mono text-[12px] min-w-0" value={r.field} placeholder="input.amount" onChange={e => upd(i, { field: e.target.value })} aria-label="Field" />
               <Dropdown value={r.op} onChange={v => upd(i, { op: v })} options={OPS} />
               <input className="input w-full font-mono text-[12px] min-w-0" value={r.value} placeholder="10000" onChange={e => upd(i, { value: e.target.value })} aria-label="Value" />

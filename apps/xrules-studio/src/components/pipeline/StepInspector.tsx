@@ -7,6 +7,7 @@ import { Plus, Trash2, X } from 'lucide-react';
 import { api, rulesApi } from '@/lib/api';
 import { Dropdown } from './Dropdown';
 import { ConditionBuilder } from './ConditionBuilder';
+import { ConditionSettings, EngineSettings } from './FlowBoxes';
 import { metaFor } from './registry';
 import { flowFields } from '@/components/test/FieldsEditor';
 import { useTerms } from '@/lib/terms';
@@ -190,6 +191,8 @@ export function StepInspector({ node, nodes = [], projectId, onChange, onRemove,
               <label className="flex items-center gap-2 text-[14px]"><input type="checkbox" checked={!!d.partial} onChange={e => set({ partial: e.target.checked })} /> Fund the last item in part</label>
             </>}
         </>}
+        {k === 'condition' && <ConditionSettings d={d} set={set} fields={['input.body.product', 'input.body.channel', ...Array.from(new Set(nodes.filter(n => n.id !== node.id && n.data?.outputAs).map(n => String(n.data.outputAs))))].slice(0, 8)} />}
+        {(k === 'decisionEngine' || k === 'decisionengine') && <EngineSettings d={d} set={set} projectId={projectId} />}
         {k === 'branch' && <ConditionBuilder key={node.id} value={d.condition || ''} onChange={(v: string) => set({ condition: v })}
           fields={Array.from(new Set(nodes.filter(n => n.id !== node.id && n.data?.outputAs).map(n => String(n.data.outputAs)))).slice(0, 8)} />}
         {(k === 'transform' || k === 'assign') && <>

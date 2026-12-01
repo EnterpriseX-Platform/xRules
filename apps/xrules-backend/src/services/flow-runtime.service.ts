@@ -256,6 +256,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         const picked = !everything && Array.isArray(data.fields) && data.fields.some((f: any) => f?.name && f?.from)
           ? Object.fromEntries(data.fields.filter((f: any) => f?.name && f?.from).map((f: any) => [f.name, readPath(ctx, String(f.from))]))
           : undefined;
+        if (data.envelope && !ctx.envelope) ctx.envelope = (await import('../platform/gateway-flow.js')).envelope(ctx);
         const body = data.from ? readPath(ctx, String(data.from)) : picked ?? (!everything && data.body !== undefined && data.body !== '' ? renderObject(data.body, ctx) : (ctx.__data ? findingsOutput(ctx) : (() => { const { input: _i, ...rest } = ctx; return rest; })()));
         const resp: ApiResponse = { __apiResponse: true, status: Number(data.status || 200), body, headers: data.headers };
         pushTrace(opts, cur, kind, t0, 'ok', { output: { status: resp.status } });
@@ -275,18 +276,63 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         break;
       }
 
+      case 'decisionengine':
+        if (data.mode === 'rules' || data.mode === 'scorecard') {
+          // Library rules in order: each answer joins the next rule's input and the box's answer
+          let mapped = data.inputMap ? renderObject(data.inputMap, ctx) : ruleInput(ctx.input);
+          let answer: any = {};
+          for (const slug of (data.rules || [])) {
+            const o = await solve(String(slug), mapped);
+            const flat = Array.isArray(o) && o.length === 1 ? o[0] : o;
+            if (flat && typeof flat === 'object' && !Array.isArray(flat)) { answer = { ...answer, ...flat }; mapped = { ...mapped, ...flat }; }
+            else answer[String(slug).split('/').pop()!.replace(/-/g, '_')] = flat;
+          }
+          ctx[data.outputAs || 'decision'] = answer;
+          stepOut = answer;
+          break;
+        }
+      // falls through: a product
       case 'topiccall': {
         // run a topic (all its steps) on the request body; the answer lands in ctx[outputAs]
-        const topicId = data.topicId || data.topic;
+        // a gateway's Product decision runs the product Route by product picked
+        const topicId = data.topicId || data.topic || ctx.route?.topicId;
         if (!topicId) throw new Error(`topicCall node '${cur.id}' needs data.topicId`);
-        const mapped = data.inputMap ? renderObject(data.inputMap, ctx) : ctx.input?.body ?? ctx.input;
+        let mapped = data.inputMap ? renderObject(data.inputMap, ctx) : ctx.input?.body ?? ctx.input;
+        // a product's own extra rules before its decision; their answers join the request
+        for (const slug of ctx.route?.before || []) { const o = await solve(String(slug), mapped); if (o && typeof o === 'object' && !Array.isArray(o)) mapped = { ...mapped, ...o }; }
         // a running champion / challenger split on the product decides which side answers (recorded per call)
         const { decide } = await import('../platform/experiments.js');
         const r: any = await decide(String(topicId), mapped, { cacheMs: Number(data.cacheMs ?? 10_000) });
         ctx[data.outputAs || 'decision'] = r.output;
+        if (r.release) ctx.release = r.release;
+        for (const slug of ctx.route?.after || []) { const o = await solve(String(slug), { ...mapped, ...r.output }); if (o && typeof o === 'object' && !Array.isArray(o)) ctx[data.outputAs || 'decision'] = { ...ctx[data.outputAs || 'decision'], ...o }; }
         const failed = (r.trace || []).filter((x: any) => x.error);
         if (failed.length) { stepStatus = 'error'; stepNote = failed.map((x: any) => `${x.name}: ${x.error}`).join('; '); }
         stepOut = { outcome: r.output?.outcome, reason: r.output?.reason, ...(r.experiment ? { arm: r.experiment.arm } : {}) };
+        break;
+      }
+
+      case 'routeproduct': {
+        const gw = await import('../platform/gateway-flow.js');
+        const r = await gw.route(opts.projectId, ctx.input);
+        if (r.stop) { pushTrace(opts, cur, kind, t0, 'ok', { output: { status: 400 } }); return r.stop; }
+        ctx.route = r.route; stepOut = { product: r.route!.product };
+        break;
+      }
+
+      case 'validate': {
+        const gw = await import('../platform/gateway-flow.js');
+        const stop = gw.check(ctx.route, ctx.input?.body);
+        if (stop) { pushTrace(opts, cur, kind, t0, 'ok', { output: { status: 400 } }); return stop; }
+        break;
+      }
+
+      case 'decisionlog': {
+        // the run itself is recorded with the call; a webhook, when set, gets the envelope (not awaited)
+        const gw = await import('../platform/gateway-flow.js');
+        ctx.envelope = gw.envelope(ctx);
+        if (data.webhook) fetch(String(data.webhook), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(ctx.envelope) }).catch(() => {});
+        stepOut = { product: ctx.envelope.product, outcome: ctx.envelope.outcome, ...(ctx.__fired ? { branches: ctx.__fired.map((f: any) => `${f.step}: ${f.branch}`) } : {}) };
         break;
       }
 
@@ -366,6 +412,29 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         const val = evalExpression(String(data.expression), { ...ctx, Math, Date, JSON });
         // Allow dotted target ("subtotal" or "result.score")
         setPath(ctx, String(data.target), val);
+        break;
+      }
+
+      case 'condition': {
+        // ordered branches, the first that matches wins; each branch is its own out port, "else" when none match
+        const branches: any[] = Array.isArray(data.branches) ? data.branches : [];
+        const scope = { ...ctx, Math, Date, JSON };
+        const hit = branches.find(b => { try { return b?.condition ? !!evalExpression(String(b.condition), scope) : false; } catch { return false; } });
+        pickedHandle = hit ? String(hit.id) : 'else';
+        const fired = { step: data.label || 'Condition', branch: hit ? (hit.label || hit.condition) : 'Otherwise' };
+        (ctx.__fired = ctx.__fired || []).push(fired);
+        // a branch that names a product sends the request to that product's decision
+        if (hit?.product) {
+          const gw = await import('../platform/gateway-flow.js');
+          const r = (await gw.routes(opts.projectId!)).get(String(hit.product));
+          if (r) ctx.route = r; else stepNote = `No product '${hit.product}' on this gateway`;
+        }
+        if (!hit && data.gateway) {
+          const gw = await import('../platform/gateway-flow.js');
+          const asked = String(ctx.input?.params?.product ?? ctx.input?.body?.product ?? '');
+          ctx.unknownProduct = { error: { code: 'UNKNOWN_PRODUCT', message: asked ? `No product '${asked}' on this gateway` : 'Name the product in the path', products: [...(await gw.routes(opts.projectId!)).keys()] } };
+        }
+        stepOut = { branch: fired.branch, ...(ctx.route ? { product: ctx.route.product } : {}) };
         break;
       }
 

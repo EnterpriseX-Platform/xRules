@@ -184,6 +184,9 @@ export async function tryOperation(opId: string, req: { params?: any; query?: an
   return { status: resp.status, body: resp.body, ms: r.ms, trace: r.trace, executionId: r.executionId, error: r.error };
 }
 
+// a gateway operation keeps one schema per product: OpenAPI shows them as oneOf, one per product
+const byProduct = (s: any) => s?.['x-products'] ? { oneOf: Object.entries(s['x-products']).map(([k, v]: any) => ({ ...v, 'x-product': k })), description: 'The fields of the product named in the path' } : s;
+
 export async function openapi(specId: string, origin?: string) {
   const s = await prisma.apiSpec.findUnique({ where: { id: specId }, include: { project: { select: { workspace: { select: { slug: true } } } }, operations: true } });
   if (!s) throw new NotFoundError('API Spec');
@@ -194,7 +197,7 @@ export async function openapi(specId: string, origin?: string) {
     paths[p] = paths[p] || {};
     paths[p][op.method.toLowerCase()] = {
       summary: op.summary || `${op.method} ${op.path}`, operationId: op.id, parameters: params,
-      ...(op.requestSchema && op.method !== 'GET' ? { requestBody: { required: true, content: { 'application/json': { schema: op.requestSchema } } } } : {}),
+      ...(op.requestSchema && op.method !== 'GET' ? { requestBody: { required: true, content: { 'application/json': { schema: byProduct(op.requestSchema) } } } } : {}),
       responses: { 200: { description: 'OK', content: { 'application/json': { schema: op.responseSchema || { type: 'object' } } } }, 400: { description: 'Invalid request' }, 401: { description: 'Missing or invalid API key' }, 403: { description: 'Key may not call this API' }, 429: { description: 'Too many requests' } },
     };
   }

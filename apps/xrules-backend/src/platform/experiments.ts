@@ -154,7 +154,7 @@ export function armFor(e: any, input: any, key?: string) {
 /** Decide one applicant through the topic, honouring a running split. Used by the decide API. */
 export async function decide(topicId: string, input: any, o: { key?: string; arm?: 'champion' | 'challenger'; cacheMs?: number } = {}) {
   const e = await running(topicId);
-  if (!e) { const r = await runTopic(topicId, input, { cacheMs: o.cacheMs ?? 5000, serve: true } as any); return { output: r.output, trace: r.trace, experiment: null }; }
+  if (!e) { const r = await runTopic(topicId, input, { cacheMs: o.cacheMs ?? 5000, serve: true } as any); return { output: r.output, trace: r.trace, experiment: null, release: r.release }; }
   const pick = armFor(e, input, o.key); const arm = o.arm || pick.arm;
   const t0 = Date.now(); let r: any; let error: string | undefined;
   try { r = await runTopic(topicId, input, arm === 'challenger' ? { overrides: overridesOf(e), serve: true } as any : ({ cacheMs: o.cacheMs ?? 5000, serve: true } as any)); }
@@ -165,7 +165,7 @@ export async function decide(topicId: string, input: any, o: { key?: string; arm
   db.experimentDecision.create({ data: { experimentId: e.id, arm, key: pick.key.slice(0, 200), outcome: output.outcome ?? null, result: output.decisionResult != null ? String(output.decisionResult) : null,
     line: Number.isFinite(Number(read(output, st.line))) ? Number(read(output, st.line)) : null, ms: Date.now() - t0, error } }).catch(() => {});
   if (error) throw new Error(error);
-  return { output, trace: r.trace, experiment: { id: e.id, name: e.name, arm } };
+  return { output, trace: r.trace, experiment: { id: e.id, name: e.name, arm }, release: r?.release };
 }
 
 /** Per arm: decisions, approval rate, average line; and the same by hour or day. */

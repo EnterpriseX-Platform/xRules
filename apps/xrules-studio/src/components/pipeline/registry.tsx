@@ -3,7 +3,7 @@
 import {
   Clock, Database, Shuffle, Filter, Combine, ShieldCheck, Layers, BellRing,
   LogIn, Search, FileCheck2, FileCode2, CheckCheck, GitBranch, Split, Merge, Wand2, LogOut, Globe,
-  ArrowDownToLine, ArrowUpFromLine, Workflow, Webhook, Hand, KeyRound, List, ListFilter, Gauge, ArrowDownWideNarrow, Coins,
+  ArrowDownToLine, ArrowUpFromLine, Workflow, Webhook, Hand, KeyRound, List, ListFilter, Gauge, ArrowDownWideNarrow, Coins, Boxes, Route, ScrollText, Signpost, Cpu,
 } from 'lucide-react';
 
 export type FlowKindName = 'data' | 'decision' | 'integration' | 'api' | 'trigger';
@@ -16,6 +16,7 @@ export interface StepMeta {
   tile: string;            // icon tile background
   ink: string;             // icon colour
   locked?: boolean;        // first/last step: cannot be removed
+  end?: boolean;           // last step: no out port
   group: string;
   flows: FlowKindName[];
   sub?: (d: any) => string | undefined;
@@ -34,8 +35,17 @@ export const STEPS: StepMeta[] = [
   { kind: 'write',    label: 'TARGET',    title: 'Write Data Set', icon: Layers,      tile: '#a7f0ba', ink: '#0e6027', group: 'Target',    flows: ['data'], sub: d => d?.dataset },
   { kind: 'notify',   label: 'ON FAIL',   title: 'Notify',         icon: BellRing,    tile: '#ffd7d9', ink: '#a2191f', group: 'Target',    flows: ['data'], sub: d => short(d?.url) },
   // ---- REST API operation
-  { kind: 'apiInput',    label: 'API INPUT',    title: 'API Input',     icon: ArrowDownToLine, tile: '#161616', ink: '#ffffff', locked: true, group: 'Input / Output', flows: ['api'], sub: d => d?.label },
-  { kind: 'apiResponse', label: 'API RESPONSE', title: 'API Response',  icon: ArrowUpFromLine, tile: '#e0e0e0', ink: '#161616', group: 'Input / Output', flows: ['api'], sub: d => `status ${d?.status ?? 200}` },
+  { kind: 'apiInput',    label: 'API INPUT',    title: 'API Input',     icon: ArrowDownToLine, tile: '#161616', ink: '#ffffff', locked: true, group: 'Input / Output', flows: ['api'], sub: d => d?.api || d?.basePath },
+  { kind: 'apiResponse', label: 'API RESPONSE', title: 'API Response',  icon: ArrowUpFromLine, tile: '#e0e0e0', ink: '#161616', end: true, group: 'Input / Output', flows: ['api'], sub: d => `${d?.status ?? 200}${d?.from ? ` · ${d.from}` : ''}` },
+  { kind: 'topicCall',   label: 'PRODUCT DECISION', title: 'Product decision', icon: Boxes, tile: '#e8daff', ink: '#6929c4', group: 'Decision', flows: ['api', 'trigger'],
+    sub: d => [d?.steps != null ? `${d.steps} steps` : undefined, d?.release ? `release ${d.release}` : undefined].filter(Boolean).join(' · ') || undefined },
+  { kind: 'decisionEngine', label: 'DECISION ENGINE', title: 'Decision engine', icon: Cpu, tile: '#d0e2ff', ink: '#0043ce', group: 'Decide', flows: ['api', 'trigger', 'decision', 'integration'],
+    sub: d => d?.mode === 'rules' ? `${(d?.rules || []).length} rules` : d?.mode === 'scorecard' ? (d?.rules?.[0] || 'scorecard') : d?.topicName || (d?.topicId ? 'product' : undefined) },
+  { kind: 'condition', label: 'CONDITION', title: 'Condition', icon: Signpost, tile: '#ffd8bd', ink: '#8a3800', group: 'Decide', flows: ['api', 'trigger', 'decision', 'integration'],
+    sub: d => `${(d?.branches || []).length} branches · otherwise` },
+  { kind: 'routeProduct', label: 'ROUTE BY PRODUCT', title: 'Route by product', icon: Route, tile: '#e8daff', ink: '#6929c4', group: 'Decision', flows: ['api'], sub: d => d?.products ? `${d.products} products` : 'every product' },
+  { kind: 'validate',    label: 'VALIDATE',     title: 'Check request', icon: ShieldCheck, tile: '#ffd8bd', ink: '#8a3800', group: 'Decision', flows: ['api'], sub: () => "product's contract" },
+  { kind: 'decisionLog', label: 'DECISION LOG', title: 'Decision log',  icon: ScrollText, tile: '#e0e0e0', ink: '#161616', group: 'Decision', flows: ['api', 'trigger'], sub: d => d?.webhook ? 'log · webhook' : 'audit log' },
   // ---- Trigger
   { kind: 'trigger',     label: 'TRIGGER',      title: 'Trigger',       icon: Clock,     tile: '#161616', ink: '#ffffff', locked: true, group: 'Start', flows: ['trigger'],
     sub: d => d?.type === 'webhook' ? 'Webhook' : d?.type === 'manual' ? 'Manual' : d?.cron ? `Schedule ${d.cron}` : 'Schedule' },
@@ -58,8 +68,8 @@ export const STEPS: StepMeta[] = [
   { kind: 'score', label: 'SCORE',  title: 'Score',  icon: Gauge,               tile: '#e8daff', ink: '#6929c4', group: 'Strategy', flows: ['decision'], sub: d => d?.ruleSlug ? String(d.ruleSlug).split('/').pop() : short(d?.expression) },
   { kind: 'rank',  label: 'RANK',   title: 'Rank',   icon: ArrowDownWideNarrow, tile: '#e8daff', ink: '#6929c4', group: 'Strategy', flows: ['decision'], sub: d => (d?.weights || []).filter((w: any) => w.term).map((w: any) => `${w.weight}×${w.term}`).join(' + ') || undefined },
   { kind: 'pick',  label: 'PICK',   title: 'Pick',   icon: Coins,               tile: '#a7f0ba', ink: '#0e6027', group: 'Strategy', flows: ['decision'], sub: d => d?.mode === 'budget' ? `Within budget ${d.budget ?? ''}` : `Top ${d?.n || 1}` },
-  { kind: 'findings',  label: 'OUTPUT',     title: 'Findings',      icon: CheckCheck,  tile: '#e0e0e0', ink: '#161616', locked: true, group: 'End', flows: ['decision', 'integration'], sub: () => 'ERROR · WARNING' },
-  { kind: 'output',    label: 'OUTPUT',     title: 'Output',        icon: LogOut,      tile: '#e0e0e0', ink: '#161616', locked: true, group: 'End', flows: ['decision', 'integration'] },
+  { kind: 'findings',  label: 'OUTPUT',     title: 'Findings',      icon: CheckCheck,  tile: '#e0e0e0', ink: '#161616', locked: true, end: true, group: 'End', flows: ['decision', 'integration'], sub: () => 'ERROR · WARNING' },
+  { kind: 'output',    label: 'OUTPUT',     title: 'Output',        icon: LogOut,      tile: '#e0e0e0', ink: '#161616', locked: true, end: true, group: 'End', flows: ['decision', 'integration'] },
 ];
 
 export const STEP_BY_KIND: Record<string, StepMeta> = Object.fromEntries(STEPS.map(s => [s.kind, s]));
@@ -68,6 +78,7 @@ STEP_BY_KIND.fanout = STEP_BY_KIND.parallel;
 STEP_BY_KIND.assign = STEP_BY_KIND.transform;
 STEP_BY_KIND.apiinput = STEP_BY_KIND.apiInput;
 STEP_BY_KIND.apiresponse = STEP_BY_KIND.apiResponse;
+STEP_BY_KIND.topiccall = STEP_BY_KIND.topicCall;
 STEP_BY_KIND.calldecisionflow = STEP_BY_KIND.callDecisionFlow;
 
 export function metaFor(kind?: string): StepMeta {

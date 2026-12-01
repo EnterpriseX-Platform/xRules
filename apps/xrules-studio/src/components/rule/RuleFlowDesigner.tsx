@@ -12,6 +12,7 @@ import {
 } from '@xyflow/react';
 type Node = RFNode<any>;
 import { Workflow, Save } from 'lucide-react';
+import { pipelineNodeTypes } from '@/components/pipeline/PipelineNode';
 
 const ReactFlow = dynamic(() => import('@xyflow/react').then((m) => m.ReactFlow), { ssr: false });
 const MonacoEditor = dynamic(() => import('@monaco-editor/react'), { ssr: false });
@@ -22,16 +23,6 @@ interface RuleFlowDef {
   edges?: any[];
 }
 
-const KIND_TONE: Record<string, string> = {
-  input:    'rgb(var(--c-mint))',
-  output:   'rgb(var(--c-mint))',
-  rulecall: 'rgb(var(--c-accent))',
-  ruleCall: 'rgb(var(--c-accent))',
-  assign:   'rgb(var(--c-warn))',
-  transform:'rgb(var(--c-warn))',
-  branch:   'rgb(var(--c-danger))',
-  http:     'rgb(var(--c-info))',
-};
 
 export function RuleFlowDesigner({
   definition, onChange,
@@ -46,48 +37,21 @@ export function RuleFlowDesigner({
   const { rfNodes, rfEdges } = useMemo(() => {
     const nodes = initialGraph.nodes || [];
     const edges = initialGraph.edges || [];
-    const n: Node[] = nodes.map((node: any) => {
-      const kind = String(node.type || node.data?.kind || 'default').toLowerCase();
-      const color = KIND_TONE[kind] || 'rgb(var(--c-subtle))';
-      const label = node.data?.label || kind;
-      const subtitle = node.data?.ruleSlug || node.data?.target || node.data?.condition || '';
-      return {
-        id: node.id,
-        type: 'default',
-        position: node.position || { x: 0, y: 0 },
-        data: {
-          label: (
-            <div className="text-left p-1">
-              <div className="flex items-center gap-1.5 mb-0.5">
-                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
-                <span className="font-mono text-[9px] text-subtle uppercase tracking-tight">{kind}</span>
-              </div>
-              <div className="text-[12px] font-medium leading-tight truncate">{label}</div>
-              {subtitle && <div className="font-mono text-[9px] text-subtle truncate">{subtitle}</div>}
-            </div>
-          ),
-        } as any,
-        style: {
-          width: 180,
-          padding: 4,
-          borderRadius: 8,
-          background: 'rgb(var(--c-surface))',
-          borderColor: color,
-          borderWidth: 1.5,
-          color: 'rgb(var(--c-text))',
-        },
-      };
-    });
+    // same step cards as the flow editor
+    const n: Node[] = nodes.map((node: any) => ({
+      id: node.id, type: pipelineNodeTypes[node.type] ? node.type : 'rulecall',
+      position: node.position || { x: 0, y: 0 }, data: node.data || {},
+    }));
     const e: Edge[] = edges.map((edge: any, i: number) => ({
       id: edge.id || `e${i}`,
       source: edge.source,
       target: edge.target,
-      sourceHandle: edge.sourceHandle,
+      sourceHandle: edge.sourceHandle === 'true' || edge.sourceHandle === 'false' ? edge.sourceHandle : undefined,
       label: edge.label,
-      labelStyle: { fontSize: 10 },
-      style: { stroke: 'rgb(var(--c-subtle))', strokeWidth: 1.5 },
-      markerEnd: { type: MarkerType.ArrowClosed, color: 'rgb(var(--c-subtle))' },
-      animated: true,
+      labelStyle: { fontSize: 10, fontFamily: "'IBM Plex Mono', monospace" },
+      type: 'smoothstep',
+      style: { stroke: '#8A867E', strokeWidth: 1.75 },
+      markerEnd: { type: MarkerType.ArrowClosed, color: '#64748B', width: 18, height: 18 },
     }));
     return { rfNodes: n, rfEdges: e };
   }, [initialGraph]);
@@ -118,6 +82,7 @@ export function RuleFlowDesigner({
               <ReactFlow
                 nodes={rfNodes}
                 edges={rfEdges}
+                nodeTypes={pipelineNodeTypes}
                 fitView
                 minZoom={0.3}
                 maxZoom={1.5}
@@ -125,7 +90,7 @@ export function RuleFlowDesigner({
                 nodesDraggable={false}
                 nodesConnectable={false}
               >
-                <Background gap={16} size={1} />
+                <Background gap={28} size={1} color="#D9D6CD" bgColor="#FCFCFA" />
                 <Controls position="bottom-left" />
               </ReactFlow>
             </ReactFlowProvider>

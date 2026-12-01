@@ -3,18 +3,19 @@
 // title + live version, undo/redo, lock, publish state, Save draft / Publish vN,
 // dotted canvas with Tidy up / Add step, zoom control, and "Build with AI".
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { LinksBar } from '@/components/links/Links';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ReactFlow,
-  Background, BackgroundVariant, MarkerType, ReactFlowProvider, addEdge, applyEdgeChanges, applyNodeChanges,
+  Background, BackgroundVariant, MarkerType, MiniMap, ConnectionLineType, ReactFlowProvider, addEdge, applyEdgeChanges, applyNodeChanges,
   useReactFlow, useViewport, type Connection, type Edge, type Node as RFNode, type NodeChange, type EdgeChange,
 } from '@xyflow/react';
 type Node = RFNode<any>;
 import '@xyflow/react/dist/style.css';
 import { Undo2, Redo2, Lock, Unlock, Plus, LayoutGrid, Minus, Maximize2, Sparkles, Play, Eye, X } from 'lucide-react';
 import { api, flowsApi } from '@/lib/api';
-import { pipelineNodeTypes } from './PipelineNode';
+import { pipelineNodeTypes, accentFor } from './PipelineNode';
 import dagre from '@dagrejs/dagre';
 import { STEPS, metaFor, type FlowKindName } from './registry';
 import { StepInspector } from './StepInspector';
@@ -29,9 +30,15 @@ import { StrategySteps } from '@/components/topic/StrategySteps';
 import { useTerms } from '@/lib/terms';
 
 type Graph = { nodes: Node[]; edges: Edge[] };
-const EDGE = { type: 'default', style: { stroke: '#3B4752', strokeOpacity: .55, strokeWidth: 1.8 }, markerEnd: { type: MarkerType.ArrowClosed, color: '#3B4752', width: 16, height: 16 } } as const;
-const RUN_EDGE = { style: { stroke: '#2E9A5B', strokeWidth: 3 }, markerEnd: { type: MarkerType.ArrowClosed, color: '#2E9A5B', width: 16, height: 16 } };
-const styleEdges = (es: Edge[]) => es.map(e => ({ ...EDGE, ...e, id: e.id || `${e.source}-${e.target}-${e.sourceHandle || ''}`, animated: false }));
+// RunLoop's connectors: thin smooth-step lines out of the right port into the left port
+const EDGE = { type: 'smoothstep', style: { stroke: '#8A867E', strokeWidth: 1.75 }, markerEnd: { type: MarkerType.ArrowClosed, color: '#64748B', width: 18, height: 18 } } as const;
+const RUN_EDGE = { style: { stroke: '#10B981', strokeWidth: 2.5 }, markerEnd: { type: MarkerType.ArrowClosed, color: '#10B981', width: 18, height: 18 } };
+// older graphs joined top / bottom ports, which no longer exist: every line now runs right port → left port
+const styleEdges = (es: Edge[]) => es.map(e => {
+  const sh = e.sourceHandle === 'b' || e.sourceHandle === 'r' ? undefined : e.sourceHandle;
+  const { targetHandle: _t, ...rest } = e as any;
+  return { ...EDGE, ...rest, sourceHandle: sh, id: e.id || `${e.source}-${e.target}-${e.sourceHandle || ''}`, animated: false };
+});
 
 export function PipelineEditor(props: { projectId: string; flowId: string; backHref: string; backLabel: string }) {
   return <ReactFlowProvider><Inner {...props} /></ReactFlowProvider>;
@@ -40,17 +47,18 @@ export function PipelineEditor(props: { projectId: string; flowId: string; backH
 /** Tidy up with dagre, left to right, the way Robot Factory lays out a flow. */
 function tidy(nodes: Node[], edges: Edge[]): Node[] {
   const g = new dagre.graphlib.Graph();
-  g.setGraph({ rankdir: 'LR', nodesep: 40, ranksep: 64, marginx: 40, marginy: 40 });
+  g.setGraph({ rankdir: 'LR', nodesep: 80, ranksep: 104, marginx: 40, marginy: 40 });
   g.setDefaultEdgeLabel(() => ({}));
-  nodes.forEach(n => g.setNode(n.id, { width: 168, height: 76 }));
+  nodes.forEach(n => g.setNode(n.id, { width: 76, height: 76 }));
   edges.forEach(e => { if (g.hasNode(e.source) && g.hasNode(e.target)) g.setEdge(e.source, e.target); });
   dagre.layout(g);
-  return nodes.map(n => { const p = g.node(n.id); return p ? { ...n, position: { x: Math.round(p.x - 84), y: Math.round(p.y - 38) } } : n; });
+  return nodes.map(n => { const p = g.node(n.id); return p ? { ...n, position: { x: Math.round(p.x - 38), y: Math.round(p.y - 38) } } : n; });
 }
 
 function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; flowId: string; backHref: string; backLabel: string }) {
   const qc = useQueryClient();
   const rf = useReactFlow();
+  const router = useRouter();
   const { zoom } = useViewport();
   const { data: flow } = useQuery({ queryKey: ['flow', flowId], queryFn: () => flowsApi.get(flowId) });
   const kind: FlowKindName = (flow?.kind || 'decision') as FlowKindName;
@@ -124,18 +132,28 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
     if (from && isEnd(from) && !selectedId) from = nodes.find(n => edges.some(e => e.source === n.id && e.target === from!.id)) ?? from;
     const nextEdge = from ? edges.find(e => e.source === from!.id) : undefined;
     const next = nextEdge ? nodes.find(n => n.id === nextEdge.target) : undefined;
-    const pos = from ? { x: from.position.x + 300, y: from.position.y } : { x: 40, y: 60 };
+    const pos = from ? { x: from.position.x + 180, y: from.position.y } : { x: 40, y: 60 };
     const n: Node = { id, type: k, position: pos, data: { label: m.title } };
     let es = edges;
     let ns = [...nodes];
     if (from && next) {
       // insert between: from → new → next, and move everything right of the new step along
       es = [...edges.filter(e => e !== nextEdge), { ...EDGE, id: `${from.id}-${id}`, source: from.id, target: id } as Edge, { ...EDGE, id: `${id}-${next.id}`, source: id, target: next.id } as Edge];
-      ns = ns.map(x => (x.position.x >= pos.x - 1 ? { ...x, position: { ...x.position, x: x.position.x + 300 } } : x));
+      ns = ns.map(x => (x.position.x >= pos.x - 1 ? { ...x, position: { ...x.position, x: x.position.x + 180 } } : x));
     } else if (from) {
       es = [...edges, { ...EDGE, id: `${from.id}-${id}`, source: from.id, target: id } as Edge];
     }
     commit([...ns, n], es); setSelectedId(id); setAddOpen(false);
+  };
+
+  // drag a box from the palette onto the canvas
+  const onDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    const k = e.dataTransfer.getData('application/x-xrules-step'); if (!k || locked) return;
+    const m = metaFor(k); const id = `${k}-${Date.now().toString(36)}`;
+    const p = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+    const data: any = { label: m.title, ...(k === 'condition' ? { branches: [] } : {}), ...(k === 'decisionEngine' ? { mode: 'topic', outputAs: 'decision' } : {}) };
+    commit([...nodes, { id, type: k, position: { x: Math.round((p.x - 38) / 20) * 20, y: Math.round((p.y - 38) / 20) * 20 }, data }], edges); setSelectedId(id);
   };
 
   const graphToSave = () => ({
@@ -179,7 +197,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
       const a = by.get(e.source), b = by.get(e.target);
       if (!a || !b || a.status !== 'ok') return e;
       const c = count(a);
-      return { ...e, ...RUN_EDGE, ...(c != null ? { label: Number(c).toLocaleString('en-US'), labelShowBg: true, labelBgPadding: [6, 2] as [number, number], labelBgBorderRadius: 10, labelBgStyle: { fill: '#2E9A5B' }, labelStyle: { fill: '#fff', fontFamily: "'IBM Plex Mono', monospace", fontSize: 11.5, fontWeight: 600 } } : {}) };
+      return { ...e, ...RUN_EDGE, ...(c != null ? { label: Number(c).toLocaleString('en-US'), labelShowBg: true, labelBgPadding: [6, 2] as [number, number], labelBgBorderRadius: 2, labelBgStyle: { fill: '#10B981' }, labelStyle: { fill: '#fff', fontFamily: "'IBM Plex Mono', monospace", fontSize: 11.5, fontWeight: 600 } } : {}) };
     });
   }, [edges, testResult]);
   const testRun = useMutation({
@@ -262,18 +280,46 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
             <StrategySteps graph={{ nodes, edges }} label={termLabel} run={run} onPick={id => { setSelectedId(id); setTestOpen(false); }} picked={selectedId} />
           </div>
         )}
+        {/* palette: drag a box onto the canvas */}
+        {shownView !== 'steps' && !locked && (
+          <div className="w-[216px] shrink-0 bg-white border-r border-[#E7E5DE] overflow-y-auto py-3" aria-label="Steps">
+            {groups.map(g => (
+              <div key={g} className="mb-3">
+                <div className="px-4 pb-1 text-[10px] tracking-[.1em] uppercase text-[#8A867E]" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>{g}</div>
+                {STEPS.filter(s => s.group === g && s.flows.includes(kind) && !s.locked).map(s => {
+                  const I = s.icon; const c = accentFor(s.kind);
+                  return (
+                    <div key={s.kind + s.group} draggable onDragStart={e => { e.dataTransfer.setData('application/x-xrules-step', s.kind); e.dataTransfer.effectAllowed = 'move'; }}
+                      onDoubleClick={() => addStep(s.kind)} title={s.title}
+                      className="mx-2 h-9 px-2 flex items-center gap-2 cursor-grab hover:bg-[#F4F3EF] select-none">
+                      <span className="grid place-items-center w-6 h-6" style={{ borderRadius: 2, background: `color-mix(in srgb, ${c} 16%, transparent)`, border: `1px solid color-mix(in srgb, ${c} 40%, transparent)` }}>
+                        <I style={{ color: c, width: 14, height: 14 }} strokeWidth={1.75} />
+                      </span>
+                      <span className="text-[13px] text-[#171614] truncate">{s.title}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        )}
         {/* canvas */}
-        <div className={`relative flex-1 min-w-0 ${shownView === 'steps' ? 'hidden' : ''}`}>
+        <div className={`relative flex-1 min-w-0 ${shownView === 'steps' ? 'hidden' : ''}`} onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }} onDrop={onDrop}>
           <ReactFlow
             nodes={shown} edges={shownEdges} nodeTypes={pipelineNodeTypes}
             onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect}
-            onNodeClick={(_, n) => setSelectedId(n.id)} onPaneClick={() => { setSelectedId(null); setAddOpen(false); }}
+            onNodeClick={(_, n) => setSelectedId(n.id)}
+            onNodeDoubleClick={(_, n: any) => { if (/^topiccall$/i.test(String(n.type)) && n.data?.topicId) router.push(`/projects/${flow?.projectId || projectId}/topics/${n.data.topicId}`); }}
+            connectionLineType={ConnectionLineType.SmoothStep} connectionLineStyle={{ stroke: '#3B82F6', strokeWidth: 2.5, strokeDasharray: '6 4' }}
+            snapToGrid snapGrid={[20, 20]} onPaneClick={() => { setSelectedId(null); setAddOpen(false); }}
             nodesDraggable={!locked} nodesConnectable={!locked} elementsSelectable
             deleteKeyCode={locked ? null : ['Backspace', 'Delete']}
-            fitView fitViewOptions={{ padding: 0.3, maxZoom: 1 }} minZoom={0.3} maxZoom={1.6}
+            fitView fitViewOptions={{ padding: 0.3, minZoom: 0.4, maxZoom: 1 }} minZoom={0.3} maxZoom={1.6}
             proOptions={{ hideAttribution: true }}
           >
-            <Background variant={BackgroundVariant.Dots} gap={20} size={1.3} color="#AEB8B6" bgColor="#EEF1F0" />
+            <Background variant={BackgroundVariant.Dots} gap={28} size={1} color="#D9D6CD" bgColor="#FCFCFA" />
+            <MiniMap pannable zoomable position="bottom-right" maskColor="rgb(252 252 250 / .7)" nodeColor={n => accentFor(n.type)} nodeStrokeWidth={2} nodeBorderRadius={2}
+              style={{ background: '#FFFFFF', border: '1px solid #E7E5DE', borderRadius: 2, marginBottom: 72 }} />
           </ReactFlow>
 
           <div className="absolute top-4 right-4 flex items-center gap-2">

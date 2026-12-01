@@ -54,16 +54,9 @@ async function findExisting(projectId: string, topicId: string) {
   return ops.find(o => ((o.flow?.graph as any)?.nodes || []).some((n: any) => n.type === 'topicCall' && n.data?.topicId === topicId));
 }
 
-/** Create (or refresh) the decision API for a topic, publish it when allowed, and check one case through it. */
-export async function exposeTopic(topicId: string, body: { basePath?: string; name?: string; version?: number; operationPath?: string; publish?: boolean }, user: AuthUser) {
-  const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
-  if (!t) throw new NotFoundError('Topic');
-  await assertProjectAccess(t.projectId, user, 'write');
-  // what the user typed is checked as typed (lowercase, a-z 0-9 dashes); without it the topic name gives the default
-  const OP_PATH = specs.checkOpPath(body.operationPath ? String(body.operationPath) : 'decide');
-  const basePath = body.basePath ? specs.checkBasePath(String(body.basePath).trim()) : undefined;
-  const version = body.version !== undefined ? Number(body.version) : undefined;
-
+/** Request and response schemas of a topic, from its test cases and their answers. */
+export async function schemasFor(t: { id: string; name: string }) {
+  const topicId = t.id;
   const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: topicId }, orderBy: { createdAt: 'asc' } });
   const inputs = cases.map(c => c.input as any).filter(x => x && typeof x === 'object');
   const sample = inputs.slice(0, 200);   // every case's answer shapes the response schema
@@ -73,12 +66,30 @@ export async function exposeTopic(topicId: string, body: { basePath?: string; na
   // only the decision fields are promised on every answer: other words appear when their step sets them (an experiment arm, a step that did not run)
   const resp = objectSchema(answers.length ? answers : [{ outcome: 'Approve', decisionResult: 'A', reasons: [], reason: null, reasonText: null }]);
   const responseSchema = { ...resp, required: Object.keys(DESCRIBED).filter(k => k in resp.properties), title: `${t.name} decision` };
+  return { cases, inputs, answers, requestSchema, responseSchema };
+}
 
+/** Create (or refresh) the decision API for a topic, publish it when allowed, and check one case through it. */
+export async function exposeTopic(topicId: string, body: { basePath?: string; name?: string; version?: number; operationPath?: string; publish?: boolean; mode?: 'gateway' | 'own' }, user: AuthUser) {
+  // by default a product joins the common decision gateway; mode "own" (or an own address) gives it a flow of its own
+  if (body.mode !== 'own' && !body.basePath && !body.operationPath && body.version === undefined) return (await import('./gateway-flow.js')).addToGateway(topicId, { publish: body.publish }, user);
+  const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
+  if (!t) throw new NotFoundError('Topic');
+  await assertProjectAccess(t.projectId, user, 'write');
+  // what the user typed is checked as typed (lowercase, a-z 0-9 dashes); without it the topic name gives the default
+  const OP_PATH = specs.checkOpPath(body.operationPath ? String(body.operationPath) : 'decide');
+  const basePath = body.basePath ? specs.checkBasePath(String(body.basePath).trim()) : undefined;
+  const version = body.version !== undefined ? Number(body.version) : undefined;
+
+  const { cases, inputs, answers, requestSchema, responseSchema } = await schemasFor(t);
+
+  // one row, evenly spaced, right port → left port
+  const steps = Array.isArray(t.stages) ? (t.stages as any[]).length : undefined;
   const graph = { nodes: [
-    { id: 'in', type: 'apiInput', position: { x: 40, y: 60 }, data: { label: `POST ${OP_PATH}` } },
-    { id: 'topic', type: 'topicCall', position: { x: 340, y: 60 }, data: { label: t.name, topicId: t.id, outputAs: 'decision' } },
-    { id: 'out', type: 'apiResponse', position: { x: 640, y: 60 }, data: { label: 'API Response', status: 200, from: 'decision' } }],
-    edges: [{ id: 'e1', source: 'in', target: 'topic' }, { id: 'e2', source: 'topic', target: 'out' }] };
+    { id: 'in', type: 'apiInput', position: { x: 40, y: 80 }, data: { label: `POST ${OP_PATH}`, api: body.name || `${t.name} decision API` } },
+    { id: 'topic', type: 'topicCall', position: { x: 240, y: 80 }, data: { label: t.product || t.name, topicId: t.id, outputAs: 'decision', ...(steps != null ? { steps } : {}) } },
+    { id: 'out', type: 'apiResponse', position: { x: 440, y: 80 }, data: { label: 'Decision', status: 200, from: 'decision' } }],
+    edges: [{ id: 'e1', source: 'in', target: 'topic', sourceHandle: 'r', targetHandle: 'l' }, { id: 'e2', source: 'topic', target: 'out', sourceHandle: 'r', targetHandle: 'l' }] };
 
   const existing = await findExisting(t.projectId, topicId);
   let specId: string; let opId: string; let newVersionOf: string | undefined;
