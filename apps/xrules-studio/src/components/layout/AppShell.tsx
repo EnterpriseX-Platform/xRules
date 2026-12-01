@@ -39,7 +39,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <FixSessionBar />
       {typeof window !== 'undefined' && tenantOfPath(window.location.pathname) && <OperatorBanner />}
       <div className="flex-1 flex min-h-0">
-        <Sidebar />
+        {pathname !== "/" && <Sidebar />}
         <main ref={mainRef} className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden bg-bg relative">
           <ScopeBar />
           {children}

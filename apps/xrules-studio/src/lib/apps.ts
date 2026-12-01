@@ -125,4 +125,5 @@ const LAST = 'xrules:last-app';
 export const rememberApp = (id: string) => { try { localStorage.setItem(LAST, id); } catch {} };
 export const lastApp = () => { try { return localStorage.getItem(LAST) || ''; } catch { return ''; } };
 /** The app's own URL: /{tenant}/studio, /models, /approvals, /integration, /release, /monitor, /audit, /admin (the tenant is added by the link shim). */
-export const appHref = (id: string) => `/${id}`;
+// /admin without a tenant is the platform console, so the Admin app link goes through its entry route
+export const appHref = (id: string) => id === 'admin' ? '/apps/admin' : `/${id}`;
