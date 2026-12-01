@@ -1,6 +1,6 @@
 // Testing aids for non-production installations: "Testing mode" and "Act as".
 //
-// Tenant settings (owner sets them; ignored where XRULES_ENV is PROD/PRODUCTION):
+// Tenant settings (owner sets them; ignored where XRULES_ENV is PROD/PRODUCTION; default ON where XRULES_ENV is QA):
 //   settings.testingMode          – tenant owners/admins and System Administrators may do every action in every
 //                                   area, including approving their own requests; each bypass is audited.
 //   settings.allowActAs           – owners/admins may switch the session to another tenant user (POST /auth/act-as).
@@ -21,7 +21,10 @@ export async function flags(workspaceId: string): Promise<TestFlags> {
   if (isProd()) return { testingMode: false, allowActAs: false, actAsApprovalsCount: false };
   const w = await prisma.workspace.findUnique({ where: { id: workspaceId }, select: { settings: true } });
   const s: any = w?.settings || {};
-  return { testingMode: !!s.testingMode, allowActAs: !!s.allowActAs, actAsApprovalsCount: s.actAsApprovalsCount !== false };
+  // the QA installation starts with both on (owners can turn them off); every other environment starts with them off
+  const dflt = (process.env.XRULES_ENV || '').toUpperCase() === 'QA';
+  const on = (v: any) => v === undefined ? dflt : !!v;
+  return { testingMode: on(s.testingMode), allowActAs: on(s.allowActAs), actAsApprovalsCount: s.actAsApprovalsCount !== false };
 }
 
 /** Tenant owner/admin or System Administrator (never while acting as someone else). */

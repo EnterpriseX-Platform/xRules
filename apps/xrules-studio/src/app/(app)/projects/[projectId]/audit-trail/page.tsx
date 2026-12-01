@@ -34,6 +34,12 @@ const label = (code: string) => LABEL[code] || words(code);
 
 function detail(a: any): string {
   const d = a.details || {};
+  const extra = d.testingMode ? 'Self-approved in testing mode' : '';
+  const base = baseDetail(a, d);
+  return [base, extra].filter(Boolean).join(' · ');
+}
+
+function baseDetail(a: any, d: any): string {
   if (a.action === 'release.promote') return `to ${d.to}`;
   if (a.action === 'environment.pin') return `${d.environment}: ${d.release}`;
   if (a.action?.startsWith('release.')) return d.name || '';
@@ -53,7 +59,7 @@ export default function AuditTrailPage() {
     queryKey: ['audit-trail', projectId, before],
     queryFn: () => api.get<any[]>(`/platform/audit?project_id=${projectId}&take=200${before ? `&before=${encodeURIComponent(before)}` : ''}`),
   });
-  const rows = data.filter(a => !who || `${a.by} ${label(a.action)} ${detail(a)}`.toLowerCase().includes(who.toLowerCase()));
+  const rows = data.filter(a => !who || `${a.by} ${a.details?.actAs?.by || ''} ${label(a.action)} ${detail(a)}`.toLowerCase().includes(who.toLowerCase()));
   return (
     <PageContent>
       <PageHeader title="Audit trail" stats={isLoading ? [] : [{ label: 'Entries', value: rows.length }]} />
@@ -68,9 +74,9 @@ export default function AuditTrailPage() {
         </tr></thead>
         <tbody>
           {rows.map(a => (
-            <tr key={a.id} className={`border-b border-border/60 ${a.details?.highlight || a.details?.fixSession ? 'bg-[#fff1f1]' : ''}`}>
+            <tr key={a.id} className={`border-b border-border/60 ${a.details?.highlight || a.details?.fixSession ? 'bg-[#fff1f1]' : a.details?.actAs || a.details?.testingMode ? 'bg-[#f6f2ff]' : ''}`} data-act-as={a.details?.actAs ? 'true' : undefined}>
               <td className="py-2 pr-4 whitespace-nowrap">{fmtTime(a.at)}</td>
-              <td className="py-2 pr-4">{a.by || '-'}</td>
+              <td className="py-2 pr-4">{a.by || '-'}{a.details?.actAs && <span className="block text-[12px] text-[#6929c4]">via act-as by {a.details.actAs.by}</span>}</td>
               <td className="py-2 pr-4">{label(a.action)}</td>
               <td className="py-2 text-subtle">{detail(a)}</td>
             </tr>
