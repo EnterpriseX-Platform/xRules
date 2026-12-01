@@ -4,7 +4,7 @@ import { useListRemove } from '@/lib/listRemove';
 import { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api , downloadFile } from '@/lib/api';
+import { api , downloadFile, tenantApi } from '@/lib/api';
 import { PageHead, Table, Td, Tag, Btn, Input, TextArea, Panel, Notice, Tabs, Modal } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { TraceView } from '@/components/pipeline/TraceView';
@@ -22,6 +22,7 @@ export default function SpecPage() {
   // "API from a topic" could not publish (e.g. approval needed): say why it is still a draft
   const notLive = useSearchParams().get('not_live');
   const { data: s } = useQuery({ queryKey: ['spec', specId], queryFn: () => api.get<any>(`/platform/specs/${specId}`) });
+  const { data: tenant } = useQuery<any>({ queryKey: ['tenant'], queryFn: tenantApi.current });
   const refresh = () => qc.invalidateQueries({ queryKey: ['spec', specId] });
   const publish = useMutation({ meta: { silent: true }, mutationFn: () => api.post(`/platform/specs/${specId}/publish`, {}), onSuccess: refresh });
   const submit = useMutation({ meta: { silent: true }, mutationFn: () => api.post('/platform/reviews', { targetType: 'api_spec', targetId: specId }), onSuccess: refresh });
@@ -41,25 +42,26 @@ export default function SpecPage() {
     <div className="page-pad">
       <PageHead title={s.name} sub={<><span className="font-mono">{callUrl(s.url)}{oneOp ? oneOp.path : ''}</span> · {s.status === 'published' ? `live rev ${s.revision - 1}` : 'draft'}{s.reviewState !== 'NONE' && ` · review: ${s.reviewState.toLowerCase()}`}</>}
         actions={<>
-          {perms.integrate && <Btn kind="ghost" onClick={openAddr}>Name and address</Btn>}
-          <Btn kind="tertiary" onClick={() => submit.mutate()} disabled={submit.isPending}>Submit for review</Btn>
-          <Btn onClick={() => publish.mutate()} disabled={publish.isPending}>Publish</Btn>
+          {perms.integrate && <Btn kind="ghost" onClick={openAddr}>Rename or move</Btn>}
+          {s.reviewState === 'PENDING' ? null : s.reviewState === 'APPROVED' || tenant?.requireApproval === false
+            ? <Btn onClick={() => publish.mutate()} disabled={publish.isPending}>Publish</Btn>
+            : <Btn onClick={() => submit.mutate()} disabled={submit.isPending}>Submit for review</Btn>}
         </>} />
       {(publish.error || submit.error) && <div className="mb-4"><Notice kind="error">{String(((publish.error || submit.error) as any).message)}</Notice></div>}
       {notLive && s.status !== 'published' && !publish.isSuccess && <div className="mb-4"><Notice kind="info">Saved as a draft, not live yet: {notLive}</Notice></div>}
       {publish.isSuccess && <div className="mb-4"><Notice kind="success">Live at {callUrl(s.url)}</Notice></div>}
       {moved && <div className="mb-4"><Notice kind="success">New version created as a draft. Submit it for review to publish it. {moved}</Notice></div>}
       {addrOpen && (
-        <Modal title="Name and address" onClose={() => setAddrOpen(false)} wide onSubmit={() => saveAddr.mutate()}
+        <Modal title="Rename or move" onClose={() => setAddrOpen(false)} wide onSubmit={() => saveAddr.mutate()}
           submitLabel={saveAddr.isPending ? 'Saving…' : live && addrChanged ? 'Create new version' : 'Save'}
           submitDisabled={saveAddr.isPending || !!Object.keys(addressErrors(addr, !!oneOp)).length} error={saveAddr.error ? String((saveAddr.error as any).message) : null}>
           <AddressFields value={addr} onChange={setAddr} tenant={s.url.split('/')[2]} withOp={!!oneOp} />
           {live && addrChanged && <div className="mt-4 text-[14px]">This API is live. A changed address becomes version {addr.version} as a draft, published after approval; {s.url} keeps working.</div>}
         </Modal>
       )}
-      <Tabs tabs={['Operations', 'Try it', 'Docs']} value={tab} onChange={setTab} />
+      <Tabs tabs={['Operations', 'Try', 'Docs']} value={tab} onChange={setTab} />
       {tab === 'Operations' && <Operations spec={s} projectId={projectId} onChange={refresh} />}
-      {tab === 'Try it' && <TryIt spec={s} />}
+      {tab === 'Try' && <TryIt spec={s} />}
       {tab === 'Docs' && <Docs specId={specId} />}
     </div>
   );
@@ -78,8 +80,8 @@ function Operations({ spec, projectId, onChange }: any) {
             <Td><Tag tone={METHOD_TONE[o.method]}>{o.method}</Tag></Td>
             <Td mono>{o.path}</Td>
             <Td>{o.summary}</Td>
-            <Td><Link className="text-[#0f62fe] hover:underline" href={projectId.startsWith('_') ? `/apis/${spec.id}/ops/${o.id}` : `/p/${projectId}/apis/${spec.id}/ops/${o.id}`}>Edit flow ({o.flow?.nodes} steps)</Link></Td>
-            <Td><button className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1]" onClick={() => del.request(o)}>Delete</button></Td>
+            <Td><Link className="text-[#0f62fe] hover:underline" href={projectId.startsWith('_') ? `/apis/${spec.id}/ops/${o.id}` : `/p/${projectId}/apis/${spec.id}/ops/${o.id}`}>Open flow</Link></Td>
+            <Td><button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => del.request(o)}>Remove</button></Td>
           </tr>
         ))}
       </Table>

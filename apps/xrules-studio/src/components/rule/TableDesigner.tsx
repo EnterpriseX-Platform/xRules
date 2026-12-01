@@ -206,7 +206,7 @@ export function TableDesigner({
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-subtle" />
           <input
             className="input w-full pl-9 h-8 text-xs"
-            placeholder="search rows…"
+            placeholder="Find lines"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -347,7 +347,7 @@ function ColumnHeader({ col, side, inputSchema, onUpdate, onRemove, label = (k: 
     <th className="px-2 py-1.5 text-left align-top min-w-[120px] border-r border-border/30">
       <div className="flex items-start gap-1">
         <div className="flex-1 min-w-0">
-          {label(col.name) !== col.name && <div className="text-[14px] font-semibold text-[#161616] leading-5">{label(col.name)}</div>}
+          {label(col.name) !== col.name ? <div className="text-[14px] font-semibold text-[#161616] leading-5 truncate" title={col.name}>{label(col.name)}</div> : <>
           {fields.length > 0 ? (
             <Select
               className="bg-transparent border-0 outline-none text-[#161616] text-[14px] w-full p-0 cursor-pointer"
@@ -366,6 +366,7 @@ function ColumnHeader({ col, side, inputSchema, onUpdate, onRemove, label = (k: 
               onChange={(e) => onUpdate({ ...col, name: e.target.value })}
             />
           )}
+          </>}
           <div className="flex items-center gap-1 mt-0.5 text-[12px] text-[#525252]">
             <span>{side === 'condition' ? 'If' : 'Then'} ·</span>
             <Select aria-label={`Type of ${col.name}`} value={col.type || 'string'} onChange={(e) => onUpdate({ ...col, type: e.target.value })}
@@ -377,7 +378,7 @@ function ColumnHeader({ col, side, inputSchema, onUpdate, onRemove, label = (k: 
             </Select>
           </div>
         </div>
-        <button className="btn-ghost p-0.5 opacity-50 hover:opacity-100" onClick={onRemove} title="Remove column">
+        <button className="p-0.5 text-[#525252] hover:text-[#161616]" onClick={onRemove} title="Remove column" aria-label={`Remove column ${col.name}`}>
           <Trash2 className="h-3 w-3" />
         </button>
       </div>

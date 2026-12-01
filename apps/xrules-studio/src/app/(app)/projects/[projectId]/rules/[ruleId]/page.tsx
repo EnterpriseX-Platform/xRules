@@ -320,8 +320,8 @@ function ApiTab({ rule }: { rule: any }) {
     <div className="space-y-4">
       {ops.length === 0 && (
         <div className="card p-4 flex items-center justify-between gap-4">
-          <div className="text-[14px] text-[#161616]">Not on a REST API yet</div>
-          <Link href="/apis" className="btn-primary">REST APIs</Link>
+          <div className="text-[14px] text-[#161616]">No REST API calls {rule.name} yet</div>
+          <Link href="/apis" className="h-10 px-3 inline-flex items-center text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">Add it to a REST API</Link>
         </div>
       )}
       {ops.map((o: any) => {

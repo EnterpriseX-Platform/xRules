@@ -128,7 +128,7 @@ function Terms({ projectId }: { projectId: string }) {
   const edit = (t: any) => { if (t.aggregate) { setAggOpen(t); return; } save.reset(); setF({ id: t.id, term: t.term, path: t.path, type: t.type, unit: t.unit || '', values: t.labels ? '' : (t.values || []).join(', '), description: t.description, valueSetId: t.valueSetId || '' }); setAddOpen(true); };
   return (
     <div className="space-y-4">
-      <div className="flex gap-2"><Btn onClick={() => { setF(blankT); setAddOpen(true); }}>Add data</Btn><Btn kind="tertiary" onClick={() => setImportOpen(true)}>Import</Btn><Btn kind="tertiary" onClick={() => setAggOpen({})}>Add a total over a list</Btn></div>
+      <div className="flex gap-2"><Btn onClick={() => { setF(blankT); setAddOpen(true); }}>Add data</Btn><Btn kind="tertiary" onClick={() => setImportOpen(true)}>Import Excel</Btn><Btn kind="tertiary" onClick={() => setAggOpen({})}>Add a total over a list</Btn></div>
       {aggOpen && <AggregateWord projectId={projectId} word={aggOpen.id ? aggOpen : undefined} onClose={() => setAggOpen(null)} />}
       {importOpen && <ImportTerms projectId={projectId} known={terms as any[]} onClose={() => setImportOpen(false)} />}
       {addOpen && <Modal title={f.id ? 'Edit data' : 'Add data'} onClose={() => setAddOpen(false)} wide onSubmit={() => save.mutate({ id: f.id || undefined, term: f.term, path: f.path, type: f.type, unit: f.unit, description: f.description, values: f.valueSetId ? [] : String(f.values || '').split(',').map((s: string) => s.trim()).filter(Boolean), valueSetId: f.valueSetId || null, ...(f.valueSetId ? { type: 'enum' } : {}) })} submitLabel={f.id ? 'Save' : 'Add'} submitDisabled={!f.term || !f.path} error={save.error ? String((save.error as any).message) : null}>

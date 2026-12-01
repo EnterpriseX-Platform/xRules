@@ -201,7 +201,7 @@ export function MoreSettings({ k, d, set, projectId, end }: { k: string; d: any;
         <div className="space-y-1.5"><Lbl>Answer meanwhile</Lbl><In label="Outcome" value={d.outcome ?? 'Refer'} onChange={v => set({ outcome: v })} /></div>
         {saveAs('task')}
       </>}
-      {k === 'parallel' && <div className="space-y-1.5"><Lbl>At most this many at once (empty: all)</Lbl><In label="Limit" value={d.limit ?? ''} onChange={v => set({ limit: v ? Math.max(1, Number(v) || 1) : undefined })} /></div>}
+      {k === 'parallel' && <div className="space-y-1.5"><Lbl>At most this many at once</Lbl><In label="Limit" placeholder="All" value={d.limit ?? ''} onChange={v => set({ limit: v ? Math.max(1, Number(v) || 1) : undefined })} /></div>}
       {k === 'join' && <>
         <div className="space-y-1.5"><Lbl>Wait for</Lbl><Dropdown value={d.wait || 'all'} onChange={v => set({ wait: v })} options={[{ value: 'all', label: 'Every line' }, { value: 'any', label: 'The first answer' }, { value: 'first', label: 'The first few answers' }]} /></div>
         {d.wait === 'first' && <div className="space-y-1.5"><Lbl>How many</Lbl><In label="How many" value={d.n ?? 1} onChange={v => set({ n: Math.max(1, Number(v) || 1) })} /></div>}
@@ -281,16 +281,7 @@ export function MoreSettings({ k, d, set, projectId, end }: { k: string; d: any;
       </>}
       <div className="space-y-1.5">
         <Lbl>Colour</Lbl>
-        <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Colour">
-          <button role="radio" aria-checked={!d.color} title="Default" onClick={() => set({ color: undefined })}
-            className={`h-7 px-2 text-[12px] rounded-[7px] border ${!d.color ? 'border-[#16202A] border-2' : 'border-[#AEB8B6]'}`}>Default</button>
-          {STEP_COLOURS.map(c => (
-            <button key={c.name} role="radio" aria-checked={d.color === c.name} title={c.name} aria-label={c.name} onClick={() => set({ color: c.name })}
-              className="h-7 w-7 rounded-[7px] grid place-items-center" style={{ background: c.tile, boxShadow: d.color === c.name ? 'inset 0 0 0 2px #16202A' : 'inset 0 0 0 1px #AEB8B6' }}>
-              <span className="h-3 w-3 rounded-full" style={{ background: c.ink }} />
-            </button>
-          ))}
-        </div>
+        <Dropdown value={d.color || ''} onChange={v => set({ color: v || undefined })} options={[{ value: '', label: 'Default' }, ...STEP_COLOURS.map(c => ({ value: c.name, label: c.name[0].toUpperCase() + c.name.slice(1) }))]} />
       </div>
       {!end && !/^(input|apiInput|apiinput|trigger)$/.test(k) && (
         <div className="grid grid-cols-2 gap-2">

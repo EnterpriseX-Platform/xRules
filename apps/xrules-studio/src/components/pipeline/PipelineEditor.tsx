@@ -101,7 +101,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
   useEffect(() => { if (flow) load(flow); }, [flow, load]);
   // every step in view once the graph is on the canvas
   const fitted = useRef<string | null>(null);
-  useEffect(() => { if (nodes.length && fitted.current !== flowId) { fitted.current = flowId; setTimeout(() => rf.fitView({ padding: 0.15, maxZoom: 1, minZoom: 0.15 }), 80); } }, [nodes.length, flowId, rf]);
+  useEffect(() => { if (nodes.length && fitted.current !== flowId) { fitted.current = flowId; setTimeout(() => rf.fitView({ padding: 0.15, maxZoom: 1, minZoom: 0.8 }), 80); } }, [nodes.length, flowId, rf]);
   const [showMap, setShowMap] = useState(false);
 
   const snapshot = useCallback(() => { past.current.push({ nodes, edges }); if (past.current.length > 100) past.current.shift(); future.current = []; }, [nodes, edges]);
@@ -330,7 +330,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
                     <div key={s.kind + s.group} draggable onDragStart={e => { e.dataTransfer.setData('application/x-xrules-step', s.kind); e.dataTransfer.effectAllowed = 'move'; }}
                       onDoubleClick={() => addStep(s.kind)} title={s.title}
                       className="mx-2 h-9 px-2 flex items-center gap-2 cursor-grab hover:bg-[#E1E7E5] select-none">
-                      <span className="grid place-items-center w-7 h-7 rounded-[7px]" style={{ background: s.tile, color: s.ink }}>
+                      <span className="grid place-items-center w-7 h-7 text-[#525252]">
                         <I style={{ width: 16, height: 16 }} strokeWidth={1.7} />
                       </span>
                       <span className="text-[14px] text-[#16202A] truncate">{s.title}</span>
@@ -352,7 +352,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
             snapToGrid snapGrid={[8, 8]} onPaneClick={() => { setSelectedId(null); setAddOpen(false); }}
             nodesDraggable={!locked} nodesConnectable={!locked} elementsSelectable
             deleteKeyCode={locked ? null : ['Backspace', 'Delete']}
-            fitView fitViewOptions={{ padding: 0.3, minZoom: 0.4, maxZoom: 1 }} minZoom={0.15} maxZoom={1.6}
+            fitView fitViewOptions={{ padding: 0.3, minZoom: 0.8, maxZoom: 1 }} minZoom={0.15} maxZoom={1.6}
             proOptions={{ hideAttribution: true }}
           >
             <Background variant={BackgroundVariant.Dots} gap={20} size={1.3} color="#AEB8B6" bgColor="#EEF1F0" />
@@ -373,7 +373,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
                         const Icon = s.icon;
                         return (
                           <button key={s.kind} className="w-full h-10 px-3 flex items-center gap-3 text-[14px] hover:bg-[#e8e8e8]" onClick={() => addStep(s.kind)}>
-                            <span className="h-6 w-6 flex items-center justify-center" style={{ background: s.tile }}><Icon className="h-3.5 w-3.5" style={{ color: s.ink }} /></span>{s.title}
+                            <Icon className="h-4 w-4 text-[#525252]" />{s.title}
                           </button>
                         );
                       })}
@@ -399,7 +399,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
           {!testOpen && (
             <div className="absolute top-4 left-4 right-[260px] max-w-[520px] h-10 bg-white border border-[#e0e0e0] flex items-center">
               <Sparkles className="h-4 w-4 mx-3 shrink-0 text-[#525252]" />
-              <input className="flex-1 min-w-0 h-full text-[14px] outline-none bg-transparent" value={aiText} onChange={e => { setAiText(e.target.value); setAiMsg(null); }} placeholder={aiOff ? 'No AI model connected' : aiMsg || 'Change this flow with AI'} disabled={locked || aiOff}
+              <input className="flex-1 min-w-0 h-full text-[14px] outline-none bg-transparent" value={aiText} onChange={e => { setAiText(e.target.value); setAiMsg(null); }} placeholder={aiOff ? 'Change this flow with AI' : aiMsg || 'Change this flow with AI'} disabled={locked || aiOff}
                 onKeyDown={e => { if (e.key === 'Enter' && aiText.trim()) buildAi.mutate(); }} aria-label="Change this flow with AI" />
               {aiText.trim() && <button className="h-full px-4 text-[14px] bg-[#161616] text-white disabled:bg-[#8d8d8d]" disabled={buildAi.isPending || locked || aiOff} onClick={() => buildAi.mutate()}>Build</button>}
               {aiOff && <NoAiModel className="px-3 shrink-0" />}

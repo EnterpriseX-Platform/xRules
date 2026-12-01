@@ -28,7 +28,7 @@ export function AddToList({ value, term }: { value: string; term: Term }) {
   const list = listOf(term);
   if (add.isSuccess) return <span className="text-[12px] text-[#198038]">Added to {list}</span>;
   return (
-    <button type="button" disabled={add.isPending} onClick={() => add.mutate()}
-      className="h-6 px-1 text-[12px] text-[#0f62fe] hover:underline disabled:text-[#8d8d8d]">{value.replace(/^"(.*)"$/, '$1')} is new · Add to {list}</button>
+    <button type="button" disabled={add.isPending} onClick={() => add.mutate()} title={`${value.replace(/^"(.*)"$/, '$1')} is not in ${list} yet`}
+      className="h-6 px-1 text-[12px] text-[#0f62fe] hover:underline disabled:text-[#8d8d8d] whitespace-nowrap">+ Add to list</button>
   );
 }

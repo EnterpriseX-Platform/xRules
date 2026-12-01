@@ -17,8 +17,7 @@ export default function ExecutionDetailPage() {
   return (
     <div className="page-pad">
       <PageHead title={`${e.name}${e.input?.context?.action ? ` · ${e.input.context.action}` : ''}`}
-        sub={<>{fmtTime(e.createdAt)} · {e.duration} ms{e.environment ? ` · ${e.environment}` : ''}</>}
-        actions={<div className="flex gap-2 items-center">{s.error ? <Tag tone="red">ERROR {s.error}</Tag> : <Tag tone="green">Passed</Tag>}{s.warning ? <Tag tone="orange">WARNING {s.warning}</Tag> : null}{s.skipped ? <Tag>SKIPPED {s.skipped}</Tag> : null}</div>} />
+        sub={<span className="inline-flex flex-wrap items-center gap-2">{fmtTime(e.createdAt)} · {e.duration} ms{e.environment ? ` · ${e.environment}` : ''}<span className="inline-flex gap-2 items-center">{s.error ? <Tag tone="red">{s.error} error{s.error === 1 ? '' : 's'}</Tag> : <Tag tone="green">Passed</Tag>}{s.warning ? <Tag tone="orange">{s.warning} warning{s.warning === 1 ? '' : 's'}</Tag> : null}{s.skipped ? <Tag>{s.skipped} skipped</Tag> : null}</span></span>} />
       <div className="grid gap-4 items-start lg:grid-cols-[1fr_360px]">
         <div className="bg-white">
           <div className="px-4 h-12 flex items-center text-[16px] border-b border-[#e0e0e0]">Findings returned to the caller</div>
@@ -48,7 +47,7 @@ export default function ExecutionDetailPage() {
         </div>
       </div>
       <div className="bg-white mt-4">
-        <div className="px-4 h-12 flex items-center text-[16px] border-b border-[#e0e0e0]">Rule Trace</div>
+        <div className="px-4 h-12 flex items-center text-[16px] border-b border-[#e0e0e0]">Rule trace</div>
         <div className="p-4"><TraceView steps={Array.isArray(e.trace) ? e.trace : []} /></div>
       </div>
     </div>

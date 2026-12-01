@@ -91,7 +91,7 @@ export function ReasonCodes({ projectId }: { projectId: string }) {
   const edit = (r: Reason) => { save.reset(); setF({ ...r, result: r.result || '', priority: String(r.priority) }); };
   return (
     <div className="space-y-4">
-      {perms.write && <div className="flex gap-2"><Btn onClick={() => { save.reset(); setF(blank); }}>Add reason</Btn><Btn kind="tertiary" onClick={() => setImporting(true)}>Import</Btn></div>}
+      {perms.write && <div className="flex gap-2"><Btn onClick={() => { save.reset(); setF(blank); }}>Add reason</Btn><Btn kind="tertiary" onClick={() => setImporting(true)}>Import Excel</Btn></div>}
       {importing && <ImportReasons projectId={projectId} have={rows} onClose={() => setImporting(false)} />}
       <Table head={['Code', 'Reason', 'Outcome', 'Sent as', 'Order', '']}>
         {rows.map(r => (

@@ -22,15 +22,15 @@ function Step({ s, depth }: { s: any; depth: number }) {
       <button type="button" onClick={() => setOpen(o => !o)} className="w-full flex items-center gap-2 text-left h-8 hover:bg-[#e8e8e8] px-1" disabled={!hasDetail}>
         <ChevronRight className={`h-3.5 w-3.5 text-[#525252] transition-transform ${open ? 'rotate-90' : ''} ${hasDetail ? '' : 'opacity-0'}`} />
         <span className="font-mono text-[11px] text-[#6f6f6f] w-6 text-right">{s.seq}</span>
-        <span className="h-5 w-5 flex items-center justify-center" style={{ background: m.tile }}><Icon className="h-3 w-3" style={{ color: m.ink }} /></span>
+        <Icon className="h-4 w-4 text-[#525252] shrink-0" />
         <span className="text-[13px] font-semibold">{s.label || (s.kind === 'subflow' ? s.label : m.title)}</span>
-        <span className="text-[11px] text-[#525252] tracking-[0.04em]">{m.label}</span>
+        <span className="text-[12px] text-[#525252]">{String(m.label || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().replace(/^./, (c: string) => c.toUpperCase())}</span>
         <span className={`ml-auto inline-flex items-center text-[13px] ${TONE[s.status] || TONE.ok}`}>{WORD[s.status] || s.status}</span>
         <span className="font-mono text-[11px] text-[#525252] w-14 text-right">{s.ms} ms</span>
       </button>
       {open && hasDetail && (
         <div className="ml-9 mt-1 mb-2 space-y-1">
-          {s.note && <div className="text-[12px] text-[#a2191f]">{s.note}</div>}
+          {s.note && <div className={`text-[12px] ${s.status === 'error' ? 'text-[#a2191f]' : 'text-[#525252]'}`}>{s.note}</div>}
           {s.output !== undefined && <pre className="bg-[#f4f4f4] px-2 py-1 text-[11px] font-mono overflow-auto max-h-48">{JSON.stringify(s.output, null, 2)}</pre>}
           {s.children && <TraceView steps={s.children} depth={depth + 1} />}
         </div>

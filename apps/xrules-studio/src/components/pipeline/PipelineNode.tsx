@@ -66,7 +66,7 @@ export function PipelineNode({ type, data, selected }: NodeProps) {
       {!first && ((d.__in || 0) > 1
         ? Array.from({ length: d.__in }).map((_, i) => <Handle key={`l${i}`} type="target" position={Position.Left} id={`l${i}`} className={port} style={{ top: (h * (i + 1)) / (d.__in + 1) }} />)
         : <Handle type="target" position={Position.Left} id="l" className={port} style={{ top: h / 2 }} />)}
-      <span className="grid place-items-center w-9 h-9 rounded-[9px]" style={{ background: tone.tile, color: tone.ink, boxShadow: tone === END ? 'inset 0 0 0 1.5px #AEB8B6' : undefined }}>
+      <span className="grid place-items-center w-9 h-9 text-[#525252]">
         <Icon className="h-5 w-5" strokeWidth={1.7} />
       </span>
       <span className="grid gap-px min-w-0">

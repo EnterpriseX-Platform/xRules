@@ -102,7 +102,7 @@ export function LookupDesigner({ definition, onChange }: { definition: any; onCh
 
         <div className="relative flex-1 min-w-[180px]">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-subtle" />
-          <input className="input w-full pl-9 h-8 text-xs" placeholder="search rows…" value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} />
+          <input className="input w-full pl-9 h-8 text-xs" placeholder="Find lines" value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} />
         </div>
 
         <span className="font-mono text-[11px] text-subtle">{filtered.length} rows</span>
