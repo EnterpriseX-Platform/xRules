@@ -1,14 +1,7 @@
 # Kafka-compatible broker on QA (Redpanda, one node) for the event-trigger demo: card events in, decisions out.
 # Inside the namespace only (no ingress): xrules-kafka-svc:9092. Synthetic events only. Topics are created by
 # the API when an event trigger starts. Applied by deploy/qa/Jenkinsfile on every run (idempotent).
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata: { name: xrules-kafka-pvc, namespace: xrules, labels: { app: xrules-kafka } }
-spec:
-  accessModes: [ReadWriteOnce]
-  storageClassName: nfs-openedx
-  resources: { requests: { storage: 5Gi } }
----
+# Data on emptyDir: Redpanda needs XFS/ext4 with async IO, which the QA NFS class does not give; a restart empties the demo topics.
 apiVersion: apps/v1
 kind: Deployment
 metadata: { name: xrules-kafka, namespace: xrules, labels: { app: xrules-kafka } }
@@ -40,7 +33,7 @@ spec:
           readinessProbe: { tcpSocket: { port: 9092 }, initialDelaySeconds: 10, periodSeconds: 10 }
           resources: { requests: { cpu: 250m, memory: 1Gi }, limits: { cpu: "1", memory: 1536Mi } }
           volumeMounts: [{ name: data, mountPath: /var/lib/redpanda/data }]
-      volumes: [{ name: data, persistentVolumeClaim: { claimName: xrules-kafka-pvc } }]
+      volumes: [{ name: data, emptyDir: { sizeLimit: 5Gi } }]
 ---
 apiVersion: v1
 kind: Service
