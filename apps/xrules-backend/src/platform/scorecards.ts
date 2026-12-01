@@ -65,13 +65,13 @@ export async function evaluate(item: any, version: number | 'latest' | 'draft', 
 }
 
 async function itemOf(idOrCode: string, projectId?: string) {
-  const rows = await prisma.rule.findMany({ where: { library: true, deletedAt: null, ...(projectId ? { projectId } : {}), OR: [{ id: idOrCode }, { slug: idOrCode }, { alias: idOrCode }, { outputSchema: { path: ['x-contract', 'code'], equals: idOrCode } }] } as any });
+  const rows = await prisma.rule.findMany({ where: { library: true, ...(projectId ? { projectId } : {}), OR: [{ id: idOrCode }, { slug: idOrCode }, { alias: idOrCode }, { outputSchema: { path: ['x-contract', 'code'], equals: idOrCode } }] } as any });
   const r = rows.find(x => C(x)); if (!r) throw new NotFoundError('Scorecard');
   return r;
 }
 
 async function consumers(item: any) {
-  const refs = await prisma.rule.findMany({ where: { libraryRef: { path: ['itemId'], equals: item.id }, deletedAt: null } as any });
+  const refs = await prisma.rule.findMany({ where: { libraryRef: { path: ['itemId'], equals: item.id } } as any });
   const topics = await prisma.topic.findMany({ where: { id: { in: refs.map(r => r.topicId).filter(Boolean) as string[] }, deletedAt: null } });
   return refs.map(r => { const ref: any = r.libraryRef; const t = topics.find(x => x.id === r.topicId);
     return { ruleId: r.id, topicId: r.topicId, topic: t?.name || '', product: t?.product || t?.name || '', pin: ref.pin, version: ref.version ?? null, mode: ref.mode }; });
@@ -96,7 +96,7 @@ function view(item: any, versions: any[], users: any[], canEdit: boolean) {
 
 export async function list(projectIdOrSlug: string, user: AuthUser) {
   const p = await assertProjectAccess(projectIdOrSlug, user);
-  const items = (await prisma.rule.findMany({ where: { projectId: p.id, library: true, deletedAt: null } as any, orderBy: { name: 'asc' } })).filter(C);
+  const items = (await prisma.rule.findMany({ where: { projectId: p.id, library: true } as any, orderBy: { name: 'asc' } })).filter(C);
   const out = [];
   for (const it of items) out.push(view(it, await prisma.ruleVersion.findMany({ where: { ruleId: it.id }, orderBy: { version: 'desc' } }), await consumers(it), false));
   return out;
@@ -222,7 +222,7 @@ export async function score(idOrCode: string, version: string | undefined, input
   let it: any;
   if (scope.user) { it = await itemOf(idOrCode, scope.projectId); await assertProjectAccess(it.projectId, scope.user); }
   else {
-    const rows = await prisma.rule.findMany({ where: { library: true, deletedAt: null, project: { workspaceId: scope.workspaceId }, OR: [{ id: idOrCode }, { slug: idOrCode }, { outputSchema: { path: ['x-contract', 'code'], equals: idOrCode } }] } as any });
+    const rows = await prisma.rule.findMany({ where: { library: true, project: { workspaceId: scope.workspaceId }, OR: [{ id: idOrCode }, { slug: idOrCode }, { outputSchema: { path: ['x-contract', 'code'], equals: idOrCode } }] } as any });
     it = rows.find(x => C(x)); if (!it) throw new NotFoundError('Scorecard');
   }
   const v = version === undefined || version === '' || version === 'latest' ? 'latest' : version === 'draft' ? 'draft' : Number(version);

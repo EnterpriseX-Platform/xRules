@@ -29,7 +29,7 @@ async function artifactsOf(projectId: string, product: string): Promise<{ topics
   if (!topics.length) throw new NotFoundError(`Product ${product}`);
   const list: Artifact[] = [];
   for (const t of topics) {
-    const rules = await prisma.rule.findMany({ where: { topicId: t.id, deletedAt: null, status: { not: 'ARCHIVED' as any } }, orderBy: { id: 'asc' } });
+    const rules = await prisma.rule.findMany({ where: { topicId: t.id, status: { not: 'ARCHIVED' as any } }, orderBy: { id: 'asc' } });
     const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: t.id }, select: { id: true, updatedAt: true } });
     list.push({ id: t.id, type: 'topic', name: t.name, topicId: t.id, hash: sha([t.stages, t.settings, rules.map(r => [r.id, r.definition, r.libraryRef]), cases.map(c => [c.id, c.updatedAt])]) });
     for (const r of rules) {
@@ -207,7 +207,7 @@ const SUITES: Record<string, Suite[]> = {
     } },
     { suite: 'Rule line coverage', team: TEAMS.CP, blocking: true, run: async (a, x) => {
       const runs = await x.runs(a.id); const lines: Line[] = []; const min = x.cfg.coverageMin ?? 1;
-      const rules = await prisma.rule.findMany({ where: { topicId: a.id, deletedAt: null, type: 'DECISION_TABLE' as any, status: { not: 'ARCHIVED' as any } }, orderBy: { name: 'asc' } });
+      const rules = await prisma.rule.findMany({ where: { topicId: a.id, type: 'DECISION_TABLE' as any, status: { not: 'ARCHIVED' as any } }, orderBy: { name: 'asc' } });
       let all = 0, hit = 0;
       for (const r of rules) {
         const n = ((r.definition as any)?.rules || []).length; if (!n) continue;
@@ -253,7 +253,7 @@ const SUITES: Record<string, Suite[]> = {
       return lines;
     } },
     { suite: 'Integration with mocks', team: TEAMS.ARCH, blocking: true, run: async (a, x) => {
-      const rules = await prisma.rule.findMany({ where: { topicId: a.id, deletedAt: null, status: { not: 'ARCHIVED' as any } } });
+      const rules = await prisma.rule.findMany({ where: { topicId: a.id, status: { not: 'ARCHIVED' as any } } });
       const deps = rules.filter(r => ['MODEL_CALL', 'LOOKUP', 'AI_AGENT', 'SCRIPT'].includes(String(r.type)));
       const first = (await x.runs(a.id))[0]; if (!first) return [{ ok: false, name: 'No case to run' }];
       const { runTopic } = await import('./topic-run.js'); const lines: Line[] = [];
