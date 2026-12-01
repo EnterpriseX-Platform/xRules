@@ -18,7 +18,19 @@ const LABEL: Record<string, string> = {
   'bundle.import': 'Imported bundle', 'member.add': 'Added member', 'member.update': 'Changed member role', 'member.remove': 'Removed member',
   'emergency.fix': 'Emergency fix in PROD', 'emergency.revert': 'Emergency revert in PROD', 'fixsession.summary': 'Fix session summary', 'access.update': 'Changed teams and permissions',
   'cowork.draft': 'Drafted with assistant', 'cowork.apply': 'Applied assistant draft', 'topic.cases.run': 'Ran cases',
+  'fixsession.request': 'Asked for a fix session', 'fixsession.confirm': 'Confirmed fix session', 'fixsession.start': 'Started fix session',
+  'fixsession.end': 'Ended fix session', 'fixsession.expired': 'Fix session ran out of time',
+  'unit.release.create': 'Created release of a unit', 'unit.release.approve': 'Approved unit release', 'unit.activate.request': 'Asked to put a release live',
+  'unit.activate.scheduled': 'Scheduled a release to go live', 'unit.canary.start': 'Started a partial rollout', 'unit.classify': 'Changed unit contents',
+  'unit.export': 'Exported unit', 'unit.import.apply': 'Imported unit', 'unit.rollback.request': 'Requested unit rollback', 'unit.smoke': 'Ran smoke check',
+  'experiment.create': 'Started champion / challenger', 'experiment.change': 'Changed champion / challenger', 'experiment.remove': 'Removed champion / challenger',
+  'experiment.request.promote': 'Asked to make the challenger the champion',
+  'gate.config': 'Changed go-live checks', 'gate.run': 'Ran go-live checks', 'gate.submitted': 'Submitted for go-live', 'gate.signoff': 'Signed off go-live',
+  'gate.drill': 'Recorded rollback drill', 'gate.loadtest': 'Recorded load test', 'scorecard.new_version': 'New scorecard version', 'flow.success': 'Flow ran',
 };
+// Codes without a label still read as words, never as dotted codes.
+const words = (code: string) => { const t = String(code || '').replace(/[._]+/g, ' ').trim(); return t ? t[0].toUpperCase() + t.slice(1) : '-'; };
+const label = (code: string) => LABEL[code] || words(code);
 
 function detail(a: any): string {
   const d = a.details || {};
@@ -37,14 +49,14 @@ export default function AuditTrailPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const [before, setBefore] = useState<string | undefined>();
   const [who, setWho] = useState('');
-  const { data = [] } = useQuery({
+  const { data = [], isLoading } = useQuery({
     queryKey: ['audit-trail', projectId, before],
     queryFn: () => api.get<any[]>(`/platform/audit?project_id=${projectId}&take=200${before ? `&before=${encodeURIComponent(before)}` : ''}`),
   });
-  const rows = data.filter(a => !who || `${a.by} ${LABEL[a.action] || a.action} ${detail(a)}`.toLowerCase().includes(who.toLowerCase()));
+  const rows = data.filter(a => !who || `${a.by} ${label(a.action)} ${detail(a)}`.toLowerCase().includes(who.toLowerCase()));
   return (
     <PageContent>
-      <PageHeader title="Audit trail" stats={[{ label: 'Entries', value: rows.length }]} />
+      <PageHeader title="Audit trail" stats={isLoading ? [] : [{ label: 'Entries', value: rows.length }]} />
       <div className="flex items-center gap-3 mb-4">
         <input className="input flex-1" aria-label="Filter" placeholder="Filter by person or action" value={who} onChange={e => setWho(e.target.value)} />
         {data.length >= 200 && <button className="btn-outline text-xs" onClick={() => setBefore(String(data[data.length - 1].at))}>Older</button>}
@@ -59,11 +71,11 @@ export default function AuditTrailPage() {
             <tr key={a.id} className={`border-b border-border/60 ${a.details?.highlight || a.details?.fixSession ? 'bg-[#fff1f1]' : ''}`}>
               <td className="py-2 pr-4 whitespace-nowrap">{fmtTime(a.at)}</td>
               <td className="py-2 pr-4">{a.by || '-'}</td>
-              <td className="py-2 pr-4">{LABEL[a.action] || a.action}</td>
+              <td className="py-2 pr-4">{label(a.action)}</td>
               <td className="py-2 text-subtle">{detail(a)}</td>
             </tr>
           ))}
-          {!rows.length && <tr><td colSpan={4} className="py-6 text-subtle">No entries</td></tr>}
+          {!rows.length && !isLoading && <tr><td colSpan={4} className="py-6 text-subtle">No entries</td></tr>}
         </tbody>
       </table>
     </PageContent>

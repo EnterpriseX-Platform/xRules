@@ -25,7 +25,7 @@ export default function EnvironmentsPage() {
       <PageHeader
         title="Environments"
         description="Pin a Release to dev / staging / prod — execute API resolves version per env"
-        stats={[{ label: 'Envs', value: envs.length }]}
+        stats={isLoading ? [] : [{ label: 'Envs', value: envs.length }]}
         actions={
           <button className="btn-primary" onClick={async () => {
             const name = prompt('Environment name (e.g. prod)');
