@@ -34,6 +34,7 @@ pipeline {
         string(name: 'LLM_HOST',                 defaultValue: 'neb-vllm.bb.local',   description: 'In-house model server host (OpenAI-compatible)')
         string(name: 'LLM_HOST_IP',              defaultValue: '202.94.169.80',       description: 'Address the model server host resolves to inside the pod')
         string(name: 'LLM_MODEL',                defaultValue: 'Qwen/Qwen3-30B-A3B-Instruct-2507', description: 'Model name on the model server')
+        string(name: 'PLATFORM_BOOTSTRAP_EMAIL', defaultValue: '', description: 'First platform operator: when set and no operator exists yet, creates it and writes a one-time setup link (24 h) into Secret xrules-platform-bootstrap (key setupUrl). Never printed.')
         string(name: 'PUBLIC_URL',               defaultValue: 'https://xrules.oneweb.tech', description: 'Checked after the rollout')
     }
 
@@ -184,6 +185,29 @@ pipeline {
                         fi
                     done
                     kubectl -n "$NS" get pods -o wide
+                    '''
+                }
+            }
+        }
+
+        stage('Platform bootstrap') {
+            when { expression { params.DEPLOY && params.PLATFORM_BOOTSTRAP_EMAIL?.trim() } }
+            steps {
+                withCredentials([file(credentialsId: params.KUBECONFIG_CREDENTIAL_ID, variable: 'KUBECONFIG')]) {
+                    sh '''
+                    set +x
+                    NS="$KUBE_NAMESPACE"
+                    kubectl -n "$NS" rollout status deployment/xrules-api --timeout=8m >/dev/null
+                    POD=$(kubectl -n "$NS" get pods -l app=xrules-api --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
+                    # the link goes from the pod straight into the Secret: never echoed, never in the log
+                    U=$(kubectl -n "$NS" exec "$POD" -- node scripts/bootstrap-operator.mjs "$PLATFORM_BOOTSTRAP_EMAIL" || true)
+                    if [ -n "$U" ]; then
+                        printf '%s' "$U" | kubectl -n "$NS" create secret generic xrules-platform-bootstrap --from-file=setupUrl=/dev/stdin --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+                        echo "platform bootstrap: operator created; setup link written to secret $NS/xrules-platform-bootstrap (key setupUrl)"
+                    else
+                        echo "platform bootstrap: a platform operator already exists (or the e-mail was refused); nothing done"
+                    fi
+                    unset U
                     '''
                 }
             }
