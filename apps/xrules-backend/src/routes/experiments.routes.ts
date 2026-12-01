@@ -28,8 +28,9 @@ r.post('/:id/remove', authMiddleware, h(req => x.remove(req.params.id, req.user)
  *  Answers with the topic's output and which side (champion / challenger) answered. */
 export const decideRoutes = Router();
 decideRoutes.post('/topics/:topicId/decide', h(async req => {
-  const t = await prisma.topic.findFirst({ where: { id: req.params.topicId, deletedAt: null }, include: { project: { select: { workspaceId: true } } } } as any) as any;
+  const t: any = await prisma.topic.findFirst({ where: { id: req.params.topicId, deletedAt: null } });
   if (!t) throw new NotFoundError('Topic');
+  t.project = await prisma.project.findUnique({ where: { id: t.projectId }, select: { workspaceId: true } });
   const key = req.headers['x-api-key'];
   if (key) {
     const { validateApiKey } = await import('../services/apikeys.service.js');
