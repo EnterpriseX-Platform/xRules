@@ -25,7 +25,8 @@ export default function GoLivePage() {
   const [picked, setPicked] = useState(search.get('product') || '');
   const product = picked || products[0] || '';
   const qk = ['gate', projectId, product];
-  const { data: g, error: loadErr } = useQuery({ queryKey: qk, queryFn: () => api.get<any>(`/platform/gate?project_id=${projectId}&product=${encodeURIComponent(product)}`), enabled: !!product });
+  const { data: g, error: loadErr } = useQuery({ queryKey: qk, queryFn: () => api.get<any>(`/platform/gate?project_id=${projectId}&product=${encodeURIComponent(product)}`), enabled: !!product,
+    refetchInterval: (q: any) => (q.state.data?.running ? 3000 : false) });
   const set = (d: any) => qc.setQueryData(qk, d);
   const run = useMutation({ mutationFn: (all: boolean) => api.post<any>('/platform/gate/run', { projectId, product, all }), onSuccess: set });
   const record = useMutation({ mutationFn: (b: any) => api.post<any>('/platform/gate/record', { projectId, product, ...b }), onSuccess: (d: any) => { set(d); setForm(null); } });
@@ -41,8 +42,8 @@ export default function GoLivePage() {
   const shown = results.filter(r => !team || r.team === team);
   const byArtifact = (g?.artifacts || []).map((a: any) => ({ a, suites: shown.filter(r => r.artifact === a.id) })).filter((x: any) => x.suites.length);
   const mine: string[] = g?.myTeams || [];
-  const busy = run.isPending || record.isPending;
-  const err = (loadErr || run.error || record.error || submit.error) as any;
+  const busy = run.isPending || record.isPending || !!g?.running;
+  const err = (loadErr || run.error || record.error || submit.error || (g?.runError ? { message: g.runError } : null)) as any;
   const blockedBy = TEAM_ORDER.filter(t => (g?.teams || []).includes(t));
 
   return (
@@ -54,7 +55,7 @@ export default function GoLivePage() {
         <div className="w-[240px]"><div className="text-[12px] text-[#525252] mb-1.5">Team</div>
           <Dropdown id="gl-team" value={team} onChange={setTeam} options={[{ value: '', label: 'All teams' }, ...teams.map(t => ({ value: t, label: t }))]} /></div>
         <div className="flex gap-2 ml-auto">
-          <Btn kind="tertiary" disabled={!product || busy} onClick={() => run.mutate(false)}>{run.isPending ? 'Checking…' : g?.lastRun ? 'Check what changed' : 'Run all checks'}</Btn>
+          <Btn kind="tertiary" disabled={!product || busy} onClick={() => run.mutate(false)}>{busy && g?.running ? 'Checking…' : g?.lastRun ? 'Check what changed' : 'Run all checks'}</Btn>
           {g?.lastRun && <Btn kind="ghost" disabled={busy} onClick={() => run.mutate(true)}>Run everything again</Btn>}
         </div>
       </div>

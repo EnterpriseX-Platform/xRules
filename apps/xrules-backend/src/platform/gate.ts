@@ -33,15 +33,15 @@ async function artifactsOf(projectId: string, product: string): Promise<{ topics
   const list: Artifact[] = [];
   for (const t of topics) {
     const rules = await prisma.rule.findMany({ where: { topicId: t.id, status: { not: 'ARCHIVED' as any } }, orderBy: { id: 'asc' } });
-    const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: t.id }, select: { id: true, updatedAt: true } });
-    list.push({ id: t.id, type: 'topic', name: t.name, topicId: t.id, hash: sha([t.stages, t.settings, rules.map(r => [r.id, r.definition, r.libraryRef]), cases.map(c => [c.id, c.updatedAt])]) });
+    const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: t.id }, select: { id: true, input: true, expectations: true } });
+    list.push({ id: t.id, type: 'topic', name: t.name, topicId: t.id, hash: sha([t.stages, t.settings, rules.map(r => [r.id, r.definition, r.libraryRef]), cases.map(c => [c.id, c.input, c.expectations])]) });
     for (const r of rules) {
       const ref: any = r.libraryRef; if (!ref?.itemId) continue;
       const item = await prisma.rule.findUnique({ where: { id: ref.itemId } });
       if (!item || !contractOf(item)) continue;
       const vs = await prisma.ruleVersion.findMany({ where: { ruleId: item.id }, select: { version: true, status: true, definition: true } });
       list.push({ id: item.id, type: 'scorecard', name: `Scorecard ${contractOf(item)!.code} · ${item.name}`, topicId: t.id, item, refRule: r, pin: ref.pin,
-        hash: sha([item.definition, item.outputSchema, vs, ref.pin, cases.map(c => [c.id, c.updatedAt])]) });
+        hash: sha([item.definition, item.outputSchema, vs, ref.pin, cases.map(c => [c.id, c.input, c.expectations])]) });
     }
     const ops = await prisma.apiOperation.findMany({ where: { spec: { projectId } }, include: { flow: true, spec: { include: { project: { include: { workspace: true } } } } } });
     for (const o of ops.filter(o => ((o.flow?.graph as any)?.nodes || []).some((n: any) => n.type === 'topicCall' && n.data?.topicId === t.id)))
@@ -376,15 +376,17 @@ export async function gate(projectIdOrSlug: string, product: string, user: AuthU
   return { projectId: p.id, product, artifacts: list.map(a => ({ id: a.id, type: a.type, name: a.name, changed: changed.includes(a.id), pin: a.pin ?? null })),
     lastRun: s.run ? { at: s.run.at, by: s.run.by, ms: s.run.ms, rerun: s.run.rerun } : null, results, ...summary(results), stale: changed.length > 0 || !s.run,
     signoffs: s.signoffs, loadtest: s.loadtest, drill: s.drill, config: s.cfg, myTeams: await teamsFor(user, p.id),
-    submitted: (await latest('gate.submitted', key(p.id, product)))[0]?.createdAt ?? null };
+    submitted: (await latest('gate.submitted', key(p.id, product)))[0]?.createdAt ?? null, running: running.has(key(p.id, product)), runError: lastError.get(key(p.id, product)) || null };
 }
 
-const running = new Map<string, Promise<any>>();
+const running = new Map<string, Promise<any>>(); const lastError = new Map<string, string>();
 /** Run the checks. Artifacts whose hash did not change keep their last results unless `all`. */
-export async function run(data: { projectId: string; product: string; all?: boolean; only?: string[] }, user: AuthUser) {
+export async function run(data: { projectId: string; product: string; all?: boolean; only?: string[]; wait?: boolean }, user: AuthUser) {
   const p = await assertProjectAccess(data.projectId, user);
   const k = key(p.id, data.product);
-  if (running.has(k)) return running.get(k);
+  // the run goes on in the background; the page asks for the gate until running is false
+  if (running.has(k)) return gate(p.id, data.product, user);
+  lastError.delete(k);
   const job = (async () => {
     const t0 = Date.now();
     const { list } = await artifactsOf(p.id, data.product);
@@ -418,7 +420,9 @@ export async function run(data: { projectId: string; product: string; all?: bool
     return gate(p.id, data.product, user);
   })();
   running.set(k, job);
-  try { return await job; } finally { running.delete(k); }
+  job.catch((e: any) => lastError.set(k, String(e?.message || e))).finally(() => running.delete(k));
+  if (data.wait) { await job.catch(() => null); }
+  return gate(p.id, data.product, user);
 }
 
 /** Sign off (Policy Approver: the impact as it is now), record a load test or a rollback drill (Ops), set thresholds (owning team). */
