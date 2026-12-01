@@ -3,6 +3,7 @@
 // + tabs (Prompt / Annotations / Explainable / Attachments).
 // Definition shape:
 // { modelConnectorId, model, cacheEnabled, explainable, prompt, annotations, attachments }
+import { useAiModel, NoAiModel } from '@/lib/ai';
 import { useState } from 'react';
 import { Plus, Trash2, Bot, Lightbulb, Paperclip, Database } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
@@ -55,7 +56,14 @@ export function AIAgentDesigner({
     emit({ [key]: value });
   }
 
+  const aiM = useAiModel();
   return (
+    <>
+    {aiM.ready && !aiM.connected && (
+      <div className="mb-3 px-4 py-3 border-l-[3px] border-[#f1c21b] bg-[#fcf4d6] text-[14px] flex items-center gap-3">
+        <span>This rule cannot run until an AI model is connected.</span><NoAiModel />
+      </div>
+    )}
     <div className="grid grid-cols-[280px_1fr] gap-3">
       {/* Left sidebar */}
       <div className="card p-3 space-y-4">
@@ -148,6 +156,7 @@ export function AIAgentDesigner({
         )}
       </div>
     </div>
+    </>
   );
 }
 

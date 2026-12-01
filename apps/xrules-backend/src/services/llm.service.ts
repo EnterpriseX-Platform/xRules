@@ -46,7 +46,7 @@ export async function callAIAgent(def: AIAgentDefinition, ctx: AICallContext): P
   const provider = pickProvider(def.model, ctx.provider);
   const apiKey   = pickApiKey(provider, ctx.apiKey) || '';
   if (!apiKey) {
-    throw new Error('No AI model is set up. An administrator can add one in Organization settings › AI models, or attach a Connection on the rule.');
+    throw new Error('No AI model connected');
   }
 
   const renderedPrompt = renderTemplate(def.prompt, ctx.input, ctx.ruleVariables, def.attachments);

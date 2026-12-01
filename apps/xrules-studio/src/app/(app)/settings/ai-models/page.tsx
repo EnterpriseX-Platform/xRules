@@ -35,14 +35,14 @@ function AiModelsPage() {
     onError: (e: any, i) => setTests(s => ({ ...s, [i]: { ok: false, error: e?.message || 'failed' } })),
   });
 
-  if (error) return <PageContent><OrgTabs title={t?.name} /><Notice kind="error">{(error as any)?.message || 'Organization admin or System Administrator only'}</Notice></PageContent>;
+  if (error) return <PageContent><OrgTabs title={t?.name}><Notice kind="error">{(error as any)?.message || 'Organization admin or System Administrator only'}</Notice></OrgTabs></PageContent>;
   if (!data || !conns) return <PageContent><OrgTabs title={t?.name} /></PageContent>;
   const set = (i: number, patch: Partial<Conn>) => setConns(conns.map((c, j) => (j === i ? { ...c, ...patch } : c)));
   const named = conns.filter(c => c.id);
 
   return (
     <PageContent>
-      <OrgTabs title={t?.name} />
+      <OrgTabs title={t?.name}>
       <div className="flex items-center gap-3 mb-4">
         <div className="text-[16px]">AI models</div>
         <div className="flex-1" />
@@ -111,6 +111,7 @@ function AiModelsPage() {
           ))}
         </div>
       </Panel>
+      </OrgTabs>
     </PageContent>
   );
 }

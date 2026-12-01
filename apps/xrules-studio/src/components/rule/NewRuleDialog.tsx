@@ -1,6 +1,7 @@
 'use client';
 // Card-based picker for creating a new rule. Replaces the dropdown-style modal.
 // 8 rule types, each with icon + tagline.
+import { useAiModel, NoAiModel } from '@/lib/ai';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useMutation } from '@tanstack/react-query';
@@ -87,6 +88,7 @@ export function NewRuleDialog({
 }) {
   const router = useRouter();
   const [selected, setSelected] = useState<string>('DECISION_TABLE');
+  const aiM = useAiModel(); const aiOff = aiM.ready && !aiM.connected;
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -120,14 +122,16 @@ export function NewRuleDialog({
               {TYPES.map((card) => {
                 const Icon = card.icon;
                 const on = selected === card.type;
+                const noAi = card.type === 'AI_AGENT' && aiOff;
+                const Row: any = noAi ? 'div' : 'button';
                 return (
-                  <button type="button" key={card.type} role="radio" aria-checked={on} onClick={() => setSelected(card.type)}
-                    className={cn('w-full flex items-center gap-3 px-3 h-12 text-left border-b border-[#e0e0e0] last:border-b-0',
+                  <Row {...(noAi ? { 'aria-disabled': true } : { type: 'button', onClick: () => setSelected(card.type) })} key={card.type} role="radio" aria-checked={on}
+                    className={cn('w-full flex items-center gap-3 px-3 h-12 text-left border-b border-[#e0e0e0] last:border-b-0', noAi && 'text-[#8d8d8d]',
                       on ? 'bg-[#e0e0e0]' : 'hover:bg-[#f4f4f4]')}>
                     <Icon className="h-4 w-4 shrink-0 text-[#525252]" />
                     <span className={cn('text-[14px] text-[#161616] w-[120px] shrink-0', on && 'font-semibold')}>{card.label}</span>
-                    <span className="text-[13px] text-[#525252] truncate">{card.tagline}</span>
-                  </button>
+                    {noAi ? <NoAiModel /> : <span className="text-[13px] text-[#525252] truncate">{card.tagline}</span>}
+                  </Row>
                 );
               })}
             </div>

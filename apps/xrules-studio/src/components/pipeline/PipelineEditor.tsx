@@ -2,6 +2,7 @@
 // Pipeline editor shared by Data Flows and Decision Flows (MaintainX / Carbon g10 look):
 // title + live version, undo/redo, lock, publish state, Save draft / Publish vN,
 // dotted canvas with Tidy up / Add step, zoom control, and "Build with AI".
+import { useAiModel, NoAiModel } from '@/lib/ai';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { LinksBar } from '@/components/links/Links';
@@ -244,6 +245,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
   const runTrigger = useMutation({ mutationFn: () => api.post<any>(`/platform/triggers/${flowId}/run-now`, {}), onSuccess: r => setPreview({ ok: !r.error, mode: 'run', rowCount: undefined, error: r.error, trace: undefined, traceSteps: r.trace }), onError: (e: any) => setPreview({ ok: false, mode: 'run', error: e.message }) });
   const doPreview = useMutation({ mutationFn: async () => { if (dirty) await save.mutateAsync(); return api.post<any>(`/data/flows/${flowId}/preview`); }, onSuccess: r => setPreview({ ...r, mode: 'preview' }) });
 
+  const aiModel = useAiModel(); const aiOff = aiModel.ready && !aiModel.connected;
   const buildAi = useMutation({
     mutationFn: async () => {
       const kinds = STEPS.filter(s => s.flows.includes(kind)).map(s => s.kind).join(', ');
@@ -397,9 +399,10 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
           {!testOpen && (
             <div className="absolute top-4 left-4 right-[260px] max-w-[520px] h-10 bg-white border border-[#e0e0e0] flex items-center">
               <Sparkles className="h-4 w-4 mx-3 shrink-0 text-[#525252]" />
-              <input className="flex-1 min-w-0 h-full text-[14px] outline-none bg-transparent" value={aiText} onChange={e => { setAiText(e.target.value); setAiMsg(null); }} placeholder={aiMsg || 'Change this flow with AI'} disabled={locked}
+              <input className="flex-1 min-w-0 h-full text-[14px] outline-none bg-transparent" value={aiText} onChange={e => { setAiText(e.target.value); setAiMsg(null); }} placeholder={aiOff ? 'No AI model connected' : aiMsg || 'Change this flow with AI'} disabled={locked || aiOff}
                 onKeyDown={e => { if (e.key === 'Enter' && aiText.trim()) buildAi.mutate(); }} aria-label="Change this flow with AI" />
-              {aiText.trim() && <button className="h-full px-4 text-[14px] bg-[#161616] text-white disabled:bg-[#8d8d8d]" disabled={buildAi.isPending || locked} onClick={() => buildAi.mutate()}>Build</button>}
+              {aiText.trim() && <button className="h-full px-4 text-[14px] bg-[#161616] text-white disabled:bg-[#8d8d8d]" disabled={buildAi.isPending || locked || aiOff} onClick={() => buildAi.mutate()}>Build</button>}
+              {aiOff && <NoAiModel className="px-3 shrink-0" />}
             </div>
           )}
         </div>

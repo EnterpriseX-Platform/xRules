@@ -31,8 +31,9 @@ function TenantSettingsPage() {
   const admin = t && (t.role === 'OWNER' || t.role === 'ADMIN');
   return (
     <PageContent>
-      <OrgTabs title={t?.name} />
+      <OrgTabs title={t?.name}>
       <div>{t && (tab === 'General' ? <General t={t} admin={!!admin} /> : tab === 'Roles' ? <Roles /> : <Members me={t} admin={!!admin} />)}</div>
+      </OrgTabs>
     </PageContent>
   );
 }

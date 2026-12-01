@@ -36,7 +36,7 @@ export default function WebhooksPage() {
   const orgLevel = String(useOrgParams<any>()?.projectId || '').startsWith('_');
   return (
     <PageContent>
-      {orgLevel && <OrgTabs />}
+      <OrgTabs off={!orgLevel}>
       {!orgLevel && <PageHeader
         title="Webhooks"
         description="HMAC-SHA256 signed callbacks delivered when chosen events occur. Retried with exponential backoff up to 5 times."
@@ -95,6 +95,7 @@ export default function WebhooksPage() {
         />
       )}
       {remove.confirm}
+      </OrgTabs>
     </PageContent>
   );
 }

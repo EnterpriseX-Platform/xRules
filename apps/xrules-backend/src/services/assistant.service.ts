@@ -62,7 +62,7 @@ export function llmProvider(override?: string): 'local' | 'anthropic' | 'openai'
 async function complete(system: string, messages: ChatMessage[], projectId: string, user: AuthUser, opts: { provider?: string; model?: string; use?: string } = {}) {
   const ai = await import('./ai-models.service.js');
   const cfg = await ai.resolve(await ai.workspaceOfProject(projectId), (opts.use || 'assistant') as any);
-  if (!cfg) throw new ForbiddenError('No AI model is set up. An administrator can add one in Organization settings › AI models.');
+  if (!cfg) throw new ForbiddenError('No AI model connected');
   // hosted Anthropic keeps the assistant's tool use (list/get/execute rules)
   if (cfg.provider === 'anthropic' && (!opts.use || opts.use === 'assistant')) return chatAnthropic(cfg.apiKey, cfg.model, system, messages, projectId, user);
   const reply = await ai.chat(cfg, system, messages);

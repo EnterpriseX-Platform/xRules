@@ -8,6 +8,7 @@ import { useMutation } from '@tanstack/react-query';
 import { useProject } from '@/lib/store';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/cn';
+import { useAiModel, NoAiModel } from '@/lib/ai';
 
 interface Msg {
   role: 'user' | 'assistant';
@@ -82,7 +83,9 @@ export function AssistantPanel() {
     setDraft('');
     taskMut.mutate({ id: t.id, text });
   }
-  const busy = mut.isPending || taskMut.isPending;
+  const ai = useAiModel();
+  const off = ai.ready && !ai.connected;
+  const busy = mut.isPending || taskMut.isPending || off;
 
   function send() {
     const text = draft.trim();
@@ -125,6 +128,7 @@ export function AssistantPanel() {
           </div>
 
           <div className="border-t border-border p-2">
+            {off && <div className="px-1 pb-1.5"><NoAiModel /></div>}
             {topicId && (
               <div className="flex flex-wrap gap-1 px-1 pb-1.5">
                 {TASKS.map(t => (

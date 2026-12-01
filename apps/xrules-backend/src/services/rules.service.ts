@@ -345,6 +345,11 @@ export async function publishRule(id: string, user: AuthUser) {
   if (!rule) {
     throw new NotFoundError('Rule');
   }
+  // an AI rule without a model would only fail when it runs: say so now
+  if (rule.type === 'AI_AGENT') {
+    const ai = await import('./ai-models.service.js');
+    if (!(await ai.resolve(rule.project.workspaceId, 'ai_rules'))) throw new ValidationError('No AI model connected: this AI rule cannot go live until one is connected');
+  }
 
   await checkMembership(rule.project.workspaceId, user.userId, ['OWNER', 'ADMIN', 'INTEGRATOR', 'MEMBER']);
   const { assertPublishable } = await import('./governance.service.js');

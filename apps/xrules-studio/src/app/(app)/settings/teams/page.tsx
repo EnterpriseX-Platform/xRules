@@ -28,7 +28,7 @@ function TeamsPage() {
   const toggle = (arr: string[], v: string) => arr.includes(v) ? arr.filter(x => x !== v) : [...arr, v];
   return (
     <PageContent>
-      <OrgTabs title={t?.name} />
+      <OrgTabs title={t?.name}>
       <div className="flex items-center gap-3 mb-4">
         <label className="flex items-center gap-2 text-[14px]"><input type="checkbox" disabled={!admin} checked={cfg.enabled} onChange={e => setCfg({ ...cfg, enabled: e.target.checked })} />Use teams for permissions</label>
         <div className="flex-1" />
@@ -86,6 +86,7 @@ function TeamsPage() {
           </Panel>
         ))}
       </div>
+      </OrgTabs>
     </PageContent>
   );
 }

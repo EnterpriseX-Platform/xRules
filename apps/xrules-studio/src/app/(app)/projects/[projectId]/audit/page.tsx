@@ -38,7 +38,7 @@ export default function AuditPage() {
   const orgLevel = String(useOrgParams<any>()?.projectId || '').startsWith('_');
   return (
     <PageContent>
-      {orgLevel && <OrgTabs />}
+      <OrgTabs off={!orgLevel}>
       {!orgLevel && <PageHeader
         title="Audit Log"
         description="Every rule execution recorded with input, output, duration, correlation ID, and API key."
@@ -77,6 +77,7 @@ export default function AuditPage() {
           { header: 'When', cell: (r: any) => <span className="text-[#525252]">{fmtTime(r.createdAt)}</span>, align: 'right' },
         ]}
       />
+      </OrgTabs>
     </PageContent>
   );
 }

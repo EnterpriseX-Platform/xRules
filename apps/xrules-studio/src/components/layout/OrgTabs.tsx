@@ -1,39 +1,72 @@
 'use client';
-// Organization settings sections — one tab row shared by the pages that make up org settings.
+// Organization settings: the page content on the left, a grouped menu on the right (one URL per item).
+// On narrow screens the menu becomes the system dropdown above the content.
 import Link from 'next/link';
-import { usePathname, useSearchParams } from 'next/navigation';
-import { Suspense } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, type ReactNode } from 'react';
+import { Select } from '@/components/ui/Select';
 
-const TABS = [
-  { key: 'General',  href: '/settings' },
-  { key: 'Members',  href: '/settings/members' },
-  { key: 'Roles',    href: '/settings/roles' },
-  { key: 'Teams',    href: '/settings/teams' },
-  { key: 'API Keys', href: '/settings/api-keys' },
-  { key: 'Webhooks', href: '/settings/webhooks' },
-  { key: 'AI models', href: '/settings/ai-models' },
-  { key: 'Audit',    href: '/settings/audit' },
+const GROUPS: { title: string; items: { key: string; href: string }[] }[] = [
+  { title: 'Organization', items: [
+    { key: 'General', href: '/settings' },
+    { key: 'Members', href: '/settings/members' },
+    { key: 'Roles', href: '/settings/roles' },
+    { key: 'Teams', href: '/settings/teams' },
+  ] },
+  { title: 'Integration', items: [
+    { key: 'API Keys', href: '/settings/api-keys' },
+    { key: 'Webhooks', href: '/settings/webhooks' },
+    { key: 'AI models', href: '/settings/ai-models' },
+  ] },
+  { title: 'Governance', items: [
+    { key: 'Audit', href: '/settings/audit' },
+  ] },
 ];
+const ITEMS = GROUPS.flatMap(g => g.items);
 
-function Inner({ title }: { title?: string }) {
+function useActive() {
   const path = usePathname() || '';
   const tab = useSearchParams()?.get('tab') || '';
-  const active = TABS.find(t => t.href !== '/settings' && path.startsWith(t.href))?.key
+  if (/\/integrations\/api-keys/.test(path)) return 'API Keys';
+  if (/\/integrations\/webhooks/.test(path)) return 'Webhooks';
+  if (/\/audit$/.test(path)) return 'Audit';
+  return ITEMS.find(t => t.href !== '/settings' && path.startsWith(t.href))?.key
     ?? (tab === 'Members' || tab === 'Roles' ? tab : path === '/settings' || path === '/settings/tenant' ? 'General' : '');
+}
+
+function Inner({ title, children }: { title?: string; children?: ReactNode }) {
+  const active = useActive();
+  const router = useRouter();
   return (
-    <div className="mb-5">
-      <h1 className="text-[24px] leading-8 text-[#161616] mb-3">{title || 'Organization'}</h1>
-      <div className="flex border-b border-[#e0e0e0] overflow-x-auto [scrollbar-width:none]">
-        {TABS.map(t => (
-          <Link key={t.key} href={t.href}
-            className={`h-10 px-4 flex items-center text-[14px] whitespace-nowrap border-b-2 -mb-px ${active === t.key ? 'border-[#161616] text-[#161616] font-semibold' : 'border-transparent text-[#525252] hover:text-[#161616]'}`}>
-            {t.key}
-          </Link>
-        ))}
+    <div>
+      <h1 className="text-[24px] leading-8 text-[#161616] mb-4">{title || 'Organization'}</h1>
+      <div className="lg:hidden mb-4 max-w-[320px]">
+        <Select value={ITEMS.find(i => i.key === active)?.href || ''} onChange={(e: any) => router.push(e.target.value)} aria-label="Settings section">
+          {GROUPS.map(g => g.items.map(i => <option key={i.href} value={i.href}>{`${g.title} · ${i.key}`}</option>))}
+        </Select>
+      </div>
+      <div className="flex gap-8 items-start">
+        <div className="flex-1 min-w-0">{children}</div>
+        <nav aria-label="Settings" className="hidden lg:block w-[220px] shrink-0 sticky top-4 order-last">
+          {GROUPS.map(g => (
+            <div key={g.title} className="mb-5">
+              <div className="text-[12px] text-[#525252] px-4 mb-1">{g.title}</div>
+              {g.items.map(i => (
+                <Link key={i.key} href={i.href} aria-current={active === i.key ? 'page' : undefined}
+                  className={`h-8 flex items-center px-4 text-[14px] border-l-[3px] ${active === i.key ? 'border-[#0f62fe] bg-[#e0e0e0] text-[#161616] font-semibold' : 'border-transparent text-[#525252] hover:bg-[#e8e8e8] hover:text-[#161616]'}`}>
+                  {i.key}
+                </Link>
+              ))}
+            </div>
+          ))}
+        </nav>
       </div>
     </div>
   );
 }
-export function OrgTabs(props: { title?: string }) {
+
+/** Wrap an organization settings page: <OrgTabs title={…}>page</OrgTabs>. off = render the page alone (project-level use of a shared page). */
+export function OrgTabs(props: { title?: string; children?: ReactNode; off?: boolean }) {
+  if (props.off) return <>{props.children}</>;
   return <Suspense><Inner {...props} /></Suspense>;
 }

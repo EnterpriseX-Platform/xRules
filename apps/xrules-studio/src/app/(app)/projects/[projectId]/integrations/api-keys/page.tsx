@@ -35,7 +35,7 @@ export default function ApiKeysPage() {
   const orgLevel = String(useOrgParams<any>()?.projectId || '').startsWith('_');
   return (
     <div className="px-6 lg:px-8 py-6">
-      {orgLevel && <OrgTabs />}
+      <OrgTabs off={!orgLevel}>
       <PageHead title={orgLevel ? '' : 'API Keys'} actions={perms.admin ? (tab === 'Keys' ? <Btn onClick={() => setOpen(true)}>New Key</Btn> : undefined) : undefined} />
       <Tabs tabs={['Keys', 'Webhooks']} value={tab} onChange={setTab} />
       {tab === 'Keys' && <>
@@ -73,6 +73,7 @@ export default function ApiKeysPage() {
         </Table>
       </>}
       {tab === 'Webhooks' && <WebhooksTab />}
+      </OrgTabs>
     </div>
   );
 }
