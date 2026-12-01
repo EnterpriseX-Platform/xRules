@@ -157,7 +157,7 @@ function Review({ r, onClose, onDone }: { r: any; onClose: () => void; onDone?: 
                 {!removed.length && <div className="text-[14px] text-[#6f6f6f]">Nothing removed or changed</div>}
               </div>
               <div className="bg-white p-4"><div className="text-[14px] font-semibold text-[#161616] mb-2">After approval</div>
-                {added.map((t, i) => <div key={i} className="text-[14px] leading-7 bg-[#defbe6] text-[#044317] px-1">{after.indexOf(t) + 1} · {t}</div>)}
+                {added.map((t, i) => <div key={i} className="text-[14px] leading-7 bg-[#defbe6] text-[#044317] px-1">{r.targetType === 'rule' ? <Link href={`/p/${r.projectId}/rules/${r.targetId}?line=${after.indexOf(t) + 1}`} className="text-[#044317] underline">{after.indexOf(t) + 1}</Link> : after.indexOf(t) + 1} · {t}</div>)}
                 {!added.length && <div className="text-[14px] text-[#6f6f6f]">No new lines</div>}
               </div>
               {same > 0 && <div className="bg-[#f4f4f4] px-4 py-2 text-[13px] text-[#525252] md:col-span-2">{same.toLocaleString()} line{same === 1 ? '' : 's'} unchanged, not shown</div>}

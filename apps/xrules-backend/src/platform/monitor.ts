@@ -150,6 +150,8 @@ registerHandler('alerts.evaluate', async () => {
   try { await evaluateAll(); }
   finally { await prisma.$executeRawUnsafe(`UPDATE system_settings SET value = jsonb_build_object('until', now()::text) WHERE key = 'alerts-evaluate-lease'`); }
 });
+/** A measurement over a window with nothing in it cannot clear an alert. */
+const noData = (m: { details?: any }) => { const d = m.details || {}; return [d.n, d.count, d.total, d.decisions, d.sample].some(x => x === 0); };
 async function evaluateAll() {
   const D = await import('./decision-monitor.js');
   for (const rule of await prisma.alertRule.findMany({ where: { enabled: true } })) {
@@ -162,6 +164,9 @@ async function evaluateAll() {
       await prisma.alertEvent.create({ data: { ruleId: rule.id, value: m.value, message: m.message, details: m.details ?? undefined } });
       if (decision) await D.notify(rule, 'firing', m);
       else for (const ch of (rule.channels as any[]) || []) if (ch.kind === 'webhook' && ch.url) await outbox('webhook', ch.url, { event: 'alert.firing', alert: rule.name, message: m.message, value: m.value });
+    } else if (!breach && firing && noData(m)) {
+      // no decisions in the window: say so instead of resolving the alert
+      await prisma.alertEvent.update({ where: { id: firing.id }, data: { message: `Not enough data · ${firing.message}`.slice(0, 500) } }).catch(() => {});
     } else if (!breach && firing) {
       await prisma.alertEvent.update({ where: { id: firing.id }, data: { status: 'RESOLVED', resolvedAt: new Date() } });
       if (decision) await D.notify(rule, 'resolved', m);
