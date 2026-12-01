@@ -558,7 +558,7 @@ export async function get(id: string, user: AuthUser) { return view(await runFor
 export async function swaps(id: string, user: AuthUser, dir: 'ad' | 'da', vs?: number) {
   await runFor(id, user);
   const rows = await prisma.bulkRunRow.findMany({ where: { runId: id, status: dir === 'ad' ? 'SWAP_AD' : 'SWAP_DA' }, orderBy: { idx: 'asc' }, take: 400, select: { idx: true, input: true, output: true } });
-  return rows.map(r => ({ row: r.idx + 1, input: r.input, ...(r.output as any) })).filter(r => !vs || (r.vs ?? 1) === vs).slice(0, 100);
+  return rows.map(r => ({ row: r.idx + 1, input: r.input, ...(r.output as any) })).filter(r => !vs || (r.vs ?? 1) === vs - 1).slice(0, 100);   // vs is the version's number (2 = the second); kept 0-based
 }
 export async function setStatus(id: string, action: 'pause' | 'resume' | 'cancel', user: AuthUser) {
   const r = await runFor(id, user); await assertProjectAccess(r.projectId, user, 'write');
