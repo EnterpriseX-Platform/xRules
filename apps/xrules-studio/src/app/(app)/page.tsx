@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { PageHead, fmtTime } from '@/components/pipeline/ui';
-import { usePerms } from '@/lib/perms';
+import { usePerms, effectiveRights } from '@/lib/perms';
 import { useAuth } from '@/lib/store';
 import { Status } from '@/components/ui/frame';
 import { NewerVersion } from '@/components/topic/Library';
@@ -25,6 +25,7 @@ const Row = ({ href, children }: { href: string; children: React.ReactNode }) =>
 
 export default function HomePage() {
   const perms = usePerms();
+  const rights = effectiveRights(perms);
   const user = useAuth((s: any) => s.user);
   const qc = useQueryClient();
   const { data: h } = useQuery({ queryKey: ['home'], queryFn: () => api.get<any>('/platform/home') });
@@ -43,7 +44,7 @@ export default function HomePage() {
   const STATE: Record<string, string> = { live: 'Live', draft: 'Draft', review: 'Waiting for approval', empty: 'Empty' };
   const needs: { key: string; title: string; sub?: string; href: string; act: string; bad?: boolean }[] = [
     ...(perms.write ? h.failingTests.map((c: any) => ({ key: `f${c.id}`, title: c.count > 1 ? `${c.count} cases fail` : 'A case fails', sub: c.count > 1 ? `${c.target}${c.project ? ` · ${c.project}` : ''}` : `${c.target} · ${c.name}`, href: c.targetType === 'rule' ? `/p/${c.projectId}/rules/${c.targetId}/tests` : c.targetType === 'topic' ? `/p/${c.projectId}/topics/${c.targetId}?step=cases` : `/p/${c.projectId}/flows/${c.targetId}`, act: 'Open', bad: true })) : []),
-    ...(perms.approve && h.toApprove.length ? [{ key: 'approve', title: `${h.toApprove.length} waiting for you`, href: '/approvals', act: 'Open inbox' }] : []),
+    ...((perms.approve || Object.values(rights).some(l => l.includes('validate'))) && h.toApprove.length ? [{ key: 'approve', title: `${h.toApprove.length} waiting for ${Object.values(rights).some(l => l.includes('validate')) && !Object.values(rights).some(l => l.includes('approve')) ? 'your sign-off' : 'you'}`, href: '/approvals', act: 'Open inbox' }] : []),
     ...(h.dataReady || []).map((d: any) => ({ key: `d${d.id}`, title: `"${d.term}" is ready from IT`, sub: `You asked for it on ${fmtTime(d.createdAt)}`, href: `/p/${d.projectId}/vocabulary`, act: 'Use it' })),
     ...(h.myRequests as any[]).filter(r => r.status === 'APPROVED' || r.status === 'REJECTED').slice(0, 3).map(r => ({ key: `m${r.id}`, title: `${r.title} ${r.status === 'APPROVED' ? 'approved' : 'sent back'}`, sub: r.decisionNote || undefined, href: '/approvals', act: 'Open', bad: r.status === 'REJECTED' })),
   ];
@@ -56,7 +57,7 @@ export default function HomePage() {
     <div className="page-pad max-w-[1200px]">
       <PageHead title="My work" />
       <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">
-        {perms.write || perms.approve ? (
+        {(perms.teams?.length ? ['products', 'shared_rules'].some(a => (rights[a] || []).some(x => ['edit', 'approve', 'submit'].includes(x))) : (perms.write || perms.approve)) ? (
           <section>
             <h2 className="text-[16px] text-[#161616] mb-2">My products</h2>
             <div className="bg-white border border-[#e0e0e0]">

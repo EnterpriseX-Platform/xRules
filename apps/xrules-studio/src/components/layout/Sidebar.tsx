@@ -77,6 +77,9 @@ export function Sidebar() {
   const { data: reviews = [] } = useQuery({ queryKey: ['reviews', reviewScope], queryFn: () => api.get<any[]>(`/platform/reviews?project_id=${reviewScope}`), enabled: level !== 'system' && !!reviewScope, staleTime: 30_000, refetchInterval: 60_000, retry: false });
   const pending = new Set((reviews as any[]).filter(r => r.status === 'PENDING').map(r => `${r.targetType}:${r.targetId}`)).size;
 
+  // what this person's teams may do (union); admins with Show everything see all
+  const rightsAll = effectiveRights(perms);
+  const has = (area: string, acts: string[]) => (perms.admin && showAll) || acts.some(a => rightsAll[area]?.includes(a));
   let areas: { id: string; label: string; items: NavItem[] }[] = [];
   let title = '';
   let foot: NavItem | null = null;
@@ -119,20 +122,20 @@ export function Sidebar() {
         { href: '/projects', label: 'Projects', icon: FolderKanban },
         { href: '/', label: 'Home', icon: LayoutDashboard },
       ] },
-      ...(!perms.integrate ? [] : [{ id: 'shared', label: 'Shared', items: [
+      ...(!has('integration', ['edit', 'approve']) ? [] : [{ id: 'shared', label: 'Shared', items: [
         { href: '/apis',        label: 'REST APIs',   icon: Zap },
         { href: '/triggers',    label: 'Triggers',    icon: Timer },
         { href: '/data-sets',   label: 'Data sets',   icon: Layers },
         { href: '/connections', label: 'Connections', icon: Database },
       ] }]),
-      { id: 'testing', label: 'Testing', items: [
+      ...(!(has('models', ['edit', 'approve', 'validate']) || has('products', ['edit', 'approve']) || has('integration', ['edit'])) ? [] : [{ id: 'testing', label: 'Testing', items: [
         { href: '/test-results', label: 'Test results', icon: ListChecks },
         { href: '/simulations', label: 'Simulations', icon: Rows3 },
-      ] },
-      { id: 'approvals', label: '', items: [
+      ] }]),
+      ...(!(['models', 'products', 'shared_rules', 'integration', 'release', 'live_params'].some(a => has(a, ['submit', 'approve', 'validate', 'propose'])) || has('audit', ['view'])) ? [] : [{ id: 'approvals', label: '', items: [
         { href: '/approvals', label: 'Approvals', icon: BadgeCheck },
-      ] },
-      ...((!perms.integrate && !perms.admin) ? [] : [{ id: 'monitor', label: 'Monitor', items: [
+      ] }]),
+      ...(!(has('release', ['release']) || has('integration', ['edit']) || has('models', ['edit', 'approve'])) ? [] : [{ id: 'monitor', label: 'Monitor', items: [
         { href: '/monitor',             label: 'Overview',    icon: Gauge },
         { href: '/monitor/traffic',     label: 'API traffic', icon: Activity },
         { href: '/monitor/explore',     label: 'Explore',     icon: Search },
@@ -171,7 +174,7 @@ export function Sidebar() {
           </div>
         ))}
       </div>
-      {perms.admin && level === 'project' && (
+      {perms.admin && level !== 'system' && (
         <button type="button" role="switch" aria-checked={showAll} onClick={toggleAll}
           className="mx-4 mb-2 h-8 flex items-center gap-2 text-[13px] text-[#525252] hover:text-[#161616]">
           <span aria-hidden className={cn('w-8 h-4 rounded-full relative transition-colors', showAll ? 'bg-[#0f62fe]' : 'bg-[#8d8d8d]')}>
