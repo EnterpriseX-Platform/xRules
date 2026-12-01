@@ -14,6 +14,12 @@ try {
   const member = u ? await prisma.workspaceMember.count({ where: { userId: u.id } }) : 0;
   const pending = u ? await prisma.systemSetting.count({ where: { key: { startsWith: 'operator-setup:' }, value: { path: ['userId'], equals: u.id } } }).catch(() => -1) : 0;
   if (mode === 'status') {
+    // the existing operators: e-mail, password set, sign-in codes enrolled (no tokens, no links)
+    const list = await prisma.user.findMany({ where: { isSystemAdmin: true }, select: { id: true, email: true, password: true, disabled: true }, orderBy: { email: 'asc' } });
+    for (const o of list) {
+      const totp = await prisma.systemSetting.count({ where: { key: `operator-totp:${o.id}` } }).catch(() => 0);
+      say(`operator ${o.email}: password set=${!!o.password}, 2FA enrolled=${totp > 0}, disabled=${o.disabled}`);
+    }
     say(`operators=${ops}; ${email}: ${u ? `exists, operator=${u.isSystemAdmin}, password set=${!!u.password}, disabled=${u.disabled}, tenant member=${member > 0}, open setup links=${pending}` : 'no such user'}`);
     process.exit(0);
   }
