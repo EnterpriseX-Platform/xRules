@@ -20,6 +20,8 @@ pipeline {
         choice(name: 'COMPONENT', choices: ['all', 'both', 'api', 'web', 'engine', 'ml', 'identity', 'none'], description: 'all = api + web + engine + ml + identity · identity = the IdP (/idp) · both = api + web · none = no build (scale / perf only)')
         string(name: 'API_REPLICAS',             defaultValue: '3',                   description: 'QA API copies (schedules run in one copy, by lease)')
         string(name: 'API_CPU_LIMIT',            defaultValue: '2',                   description: 'CPU limit per API copy')
+        string(name: 'ENGINE_REPLICAS',          defaultValue: '3',                   description: 'QA engine copies (large-scale simulation decides rows here)')
+        string(name: 'ENGINE_CPU_LIMIT',         defaultValue: '4',                   description: 'CPU limit per engine copy')
         choice(name: 'PERF', choices: ['none', 'profile', 'loadtest', 'both'], description: 'profile = CPU profile of a topic run in an API pod; loadtest = k6 Job in the namespace against the decision API')
         string(name: 'PERF_TOPIC_ID',            defaultValue: 'cmwy951wt003s11sn2ajcoxgz', description: 'Topic to profile')
         string(name: 'PERF_SPEC_ID',             defaultValue: 'cmx3xr5fp04mqm6qs2ykbfx3s', description: 'Decision API to load-test')
@@ -197,6 +199,9 @@ pipeline {
                     kubectl -n "$NS" set resources deployment/xrules-api -c xrules-api --limits=cpu="$API_CPU_LIMIT" --requests=cpu=250m >/dev/null
                     kubectl -n "$NS" scale deployment/xrules-api --replicas="$API_REPLICAS"
                     kubectl -n "$NS" rollout status deployment/xrules-api --timeout=8m
+                    kubectl -n "$NS" set resources deployment/xrules-engine -c xrules-engine --limits=cpu="${ENGINE_CPU_LIMIT:-4}",memory=1536Mi --requests=cpu=100m >/dev/null
+                    kubectl -n "$NS" scale deployment/xrules-engine --replicas="${ENGINE_REPLICAS:-3}"
+                    kubectl -n "$NS" rollout status deployment/xrules-engine --timeout=8m
                     kubectl -n "$NS" get pods -l app=xrules-api -o wide
                     '''
                 }
