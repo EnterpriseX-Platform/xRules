@@ -31,6 +31,8 @@ const outcomeOf = (o: string, err: string) => `COALESCE(NULLIF(${o}->>'outcome',
 const reasonOf = (o: string, fi: string) => `COALESCE(NULLIF(${o}->>'reason',''), ${o}->'reasons'->>0, ${o}->'body'->>'reason', ${fi}->0->>'ruleCode', '${NONE}')`;
 
 /** One row per decision or simulation row. $1 project ids (unused when all), $2 from, $3 to. */
+// timestamp columns hold UTC; compare in UTC whatever the database session's time zone is (QA runs Asia/Bangkok)
+const F = `($2::timestamptz AT TIME ZONE 'UTC')`, T = `($3::timestamptz AT TIME ZONE 'UTC')`;
 const eventsSql = (all = false) => `
   SELECT e.id, 'decision'::text AS kind, e."createdAt" AS at,
     COALESCE(r.slug, f.slug, '${NONE}') AS rule, COALESCE(t.name, '${NONE}') AS topic, COALESCE(t.product, '${NONE}') AS product,
@@ -42,7 +44,7 @@ const eventsSql = (all = false) => `
   FROM executions e
     LEFT JOIN rules r ON r.id = e."ruleId" LEFT JOIN flows f ON f.id = e."flowId"
     LEFT JOIN topics t ON t.id = COALESCE(r."topicId", f."topicId")
-  WHERE ${all ? 'COALESCE(r."projectId", f."projectId") IS NOT NULL' : 'COALESCE(r."projectId", f."projectId") = ANY($1)'} AND e."createdAt" >= $2 AND e."createdAt" < $3
+  WHERE ${all ? 'COALESCE(r."projectId", f."projectId") IS NOT NULL' : 'COALESCE(r."projectId", f."projectId") = ANY($1)'} AND e."createdAt" >= ${F} AND e."createdAt" < ${T}
     AND e."targetType" IS DISTINCT FROM 'test'
   UNION ALL
   SELECT * FROM (
@@ -60,8 +62,8 @@ const eventsSql = (all = false) => `
       LEFT JOIN flows f ON b."targetType" IN ('decision_flow', 'operation') AND f.id = b."targetId"
       LEFT JOIN topics tt ON b."targetType" = 'topic' AND tt.id = b."targetId"
       LEFT JOIN topics t ON t.id = COALESCE(r."topicId", f."topicId")
-    WHERE ${all ? 'TRUE' : 'b."projectId" = ANY($1)'} AND br.status <> 'PENDING' AND b."createdAt" < $3 AND COALESCE(b."finishedAt", now() AT TIME ZONE 'UTC') >= $2
-  ) s WHERE s.at >= $2 AND s.at < $3
+    WHERE ${all ? 'TRUE' : 'b."projectId" = ANY($1)'} AND br.status <> 'PENDING' AND b."createdAt" < ${T} AND COALESCE(b."finishedAt", now() AT TIME ZONE 'UTC') >= ${F}
+  ) s WHERE s.at >= ${F} AND s.at < ${T}
   UNION ALL
   -- live product decisions taken while a champion / challenger experiment ran, with the arm that answered
   SELECT d.id, 'decision'::text, d."createdAt", COALESCE(x.name, '${NONE}'), COALESCE(t.name, '${NONE}'), COALESCE(t.product, '${NONE}'),
@@ -69,7 +71,7 @@ const eventsSql = (all = false) => `
     CASE WHEN d.error IS NULL THEN 'SUCCESS' ELSE 'FAILED' END, d.error IS NOT NULL, d.ms,
     COALESCE(d.outcome, CASE WHEN d.error IS NOT NULL THEN 'error' ELSE 'ok' END), COALESCE(d.result, '${NONE}'), x."projectId"
   FROM experiment_decisions d JOIN experiments x ON x.id = d."experimentId" LEFT JOIN topics t ON t.id = x."topicId"
-  WHERE ${all ? 'TRUE' : 'x."projectId" = ANY($1)'} AND d."createdAt" >= $2 AND d."createdAt" < $3`;
+  WHERE ${all ? 'TRUE' : 'x."projectId" = ANY($1)'} AND d."createdAt" >= ${F} AND d."createdAt" < ${T}`;
 
 function where(q: ExploreQuery, params: any[]) {
   const parts: string[] = [];
