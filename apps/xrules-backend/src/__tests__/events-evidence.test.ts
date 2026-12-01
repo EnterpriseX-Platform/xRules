@@ -49,6 +49,6 @@ test('evidence PDF: valid structure, pages, xref offsets', () => {
 });
 
 test('flow input from an event is request-shaped, so rule steps read the mapped fields', async () => {
-  const src = (await import('node:fs')).readFileSync(new URL('../platform/events.ts', import.meta.url), 'utf8');
+  const src = (await import('node:fs')).readFileSync(require('node:path').join(__dirname, '../platform/events.ts'), 'utf8');
   assert.ok(src.includes('body: mapEvent(event, cfg.mapping), headers: {}'));
 });
