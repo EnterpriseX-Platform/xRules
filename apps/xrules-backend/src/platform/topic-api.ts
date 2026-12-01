@@ -70,7 +70,9 @@ export async function exposeTopic(topicId: string, body: { basePath?: string; na
   const answers = [] as any[];
   for (const i of sample) answers.push((await runTopic(topicId, i)).output);
   const requestSchema = { ...objectSchema(inputs, true), title: `${t.name} request` };
-  const responseSchema = { ...objectSchema(answers.length ? answers : [{ outcome: 'Approve', decisionResult: 'A', reasons: [], reason: null, reasonText: null }], true), title: `${t.name} decision` };
+  // only the decision fields are promised on every answer: other words appear when their step sets them (an experiment arm, a step that did not run)
+  const resp = objectSchema(answers.length ? answers : [{ outcome: 'Approve', decisionResult: 'A', reasons: [], reason: null, reasonText: null }]);
+  const responseSchema = { ...resp, required: Object.keys(DESCRIBED).filter(k => k in resp.properties), title: `${t.name} decision` };
 
   const graph = { nodes: [
     { id: 'in', type: 'apiInput', position: { x: 40, y: 60 }, data: { label: `POST ${OP_PATH}` } },
