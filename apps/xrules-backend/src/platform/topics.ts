@@ -53,7 +53,11 @@ export async function get(id: string, user: AuthUser) {
   const { deriveOutcomes } = await import('./topic-run.js');
   const saved = Array.isArray((t.settings as any)?.outcomes) && (t.settings as any).outcomes.length > 0;
   const outcomes = saved ? (t.settings as any).outcomes : deriveOutcomes(t.settings, await prisma.reasonCode.findMany({ where: { projectId: t.projectId, deletedAt: null }, select: { code: true, outcome: true, result: true, priority: true } }));
-  return { id: t.id, projectId: t.projectId, name: t.name, description: t.description, goal: t.goal, product: t.product, settings: t.settings || {}, shape: t.shape, stages, createdAt: t.createdAt, updatedAt: t.updatedAt, lastSimulation: t.lastSimulation, decisions, outcomes, outcomesSaved: saved };
+  // the baseline lives in its own record (an import or a whole-settings save can't wipe it); shown where the screens read it
+  const kept = await prisma.topicBaseline.findUnique({ where: { topicId: t.id } });
+  const settingsOut: any = { ...((t.settings as any) || {}) };
+  if (kept) settingsOut.baseline = { at: kept.takenAt.toISOString(), by: kept.takenBy, note: kept.note, rules: Object.fromEntries(Object.entries((kept.rules as any) || {}).map(([k, v]: [string, any]) => [k, { name: v?.name }])) };
+  return { id: t.id, projectId: t.projectId, name: t.name, description: t.description, goal: t.goal, product: t.product, settings: settingsOut, shape: t.shape, stages, createdAt: t.createdAt, updatedAt: t.updatedAt, lastSimulation: t.lastSimulation, decisions, outcomes, outcomesSaved: saved };
 }
 
 // a "steps" topic: an ordered list of named stages, each holding decisions and calculations
