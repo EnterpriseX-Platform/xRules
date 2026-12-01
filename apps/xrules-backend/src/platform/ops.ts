@@ -507,6 +507,12 @@ export async function promote(data: { releaseId: string; to: string }, user: Aut
   const envs = await prisma.environment.findMany({ where: { projectId: rel.projectId } });
   const prev = ORDER[ORDER.indexOf(to) - 1];
   if (prev) { const pe = envs.find(e => e.slug.toUpperCase() === prev); if (!pe || pe.releaseId !== rel.id) throw new ValidationError(`${rel.name} is not live in ${prev} yet: promote it there first`); }
+  // a stage that needs approval also needs every product release in the project to be Ready to go live (the go-live checks)
+  if ((stage as any).approval) {
+    const prods = Array.from(new Set((await prisma.topic.findMany({ where: { projectId: rel.projectId, deletedAt: null }, select: { product: true } })).map(t => t.product).filter(Boolean))) as string[];
+    const g = await import('./gate.js');
+    for (const pr of prods) { try { await g.assertReady(rel.projectId, pr); } catch (e: any) { throw new ValidationError(`${stage.name} needs ${pr} to pass Ready to go live: ${e?.message || e}`); } }
+  }
   const tests = stage.gateTests === false ? { ok: true, total: 0, passed: 0, regressions: 0 } as any : await runSuites(rel.projectId, user, 'regressions');
   if (!tests.ok) throw new ValidationError(`Tests regressed: ${tests.regressions} case${tests.regressions === 1 ? '' : 's'} that passed before fail now`);
   let env = envs.find(e => e.slug.toUpperCase() === to);
