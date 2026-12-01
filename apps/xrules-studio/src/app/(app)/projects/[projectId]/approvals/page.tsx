@@ -13,7 +13,9 @@ import { tableSentences } from '@/components/review/sentences';
 import { SimResult } from '@/components/topic/TopicSimulate';
 import { rulesApi, projectsApi } from '@/lib/api';
 
-const TYPE: Record<string, string> = { rule: 'Rule', decision_flow: 'Decision flow', api_spec: 'REST API', release: 'Release', rollback: 'Roll back', topic: 'Topic' };
+const TYPE: Record<string, string> = { rule: 'Rule', decision_flow: 'Decision flow', api_spec: 'REST API', release: 'Release', rollback: 'Roll back', topic: 'Topic',
+  param_change: 'Live setting', unit_release: 'Release', unit_activate: 'Put live', unit_rollback: 'Roll back', experiment: 'Champion / challenger', experiment_promote: 'Champion / challenger', model: 'Model', scorecard: 'Scorecard', library: 'Shared rule', fix_session: 'Fix session', split_change: 'Champion / challenger split', trigger: 'Trigger', operation: 'REST API' };
+const typeName = (t: string) => TYPE[t] || (t ? (t.replace(/_/g, ' ')[0].toUpperCase() + t.replace(/_/g, ' ').slice(1)) : '—');
 const ST: Record<string, [any, string]> = { PENDING: ['blue', 'In review'], APPROVED: ['green', 'Approved'], REJECTED: ['red', 'Sent back'], WITHDRAWN: ['gray', 'Withdrawn'] };
 
 export default function ApprovalsPage() {
@@ -38,7 +40,7 @@ export default function ApprovalsPage() {
           <tr key={r.id} className="cursor-pointer hover:bg-[#e8e8e8]" onClick={() => setOpen(r)}>
             <Td><span className="font-semibold text-[#0f62fe]">{r.title}</span></Td>
             {org && <Td>{pname(r.projectId)}</Td>}
-            <Td>{TYPE[r.targetType] || r.targetType}</Td>
+            <Td>{typeName(r.targetType)}</Td>
             <Td>{r.submittedBy}</Td><Td>{fmtTime(r.createdAt)}</Td>
             <Td><span className={r.status === 'REJECTED' ? 'text-[#da1e28]' : r.status === 'APPROVED' ? 'text-[#198038]' : r.status === 'PENDING' ? 'text-[#0043ce]' : 'text-[#525252]'}>{ST[r.status]?.[1] || r.status}</span></Td>
             <Td>{r.reviewedBy ? <span>{r.reviewedBy}{r.decisionNote && <span className="text-[12px] text-[#525252]"> · {r.decisionNote}</span>}</span> : '—'}</Td>
@@ -71,7 +73,10 @@ function Review({ r, onClose }: { r: any; onClose: () => void }) {
   const decide = useMutation({ meta: { silent: true }, mutationFn: (ok: boolean) => api.post<any>(`/platform/reviews/${r.id}/${ok ? 'approve' : 'reject'}`, { note }),
     onSuccess: (res: any) => { qc.invalidateQueries({ queryKey: ['reviews'] }); if (!res?.publishError) onClose(); } });
   const pending = r.status === 'PENDING';
-  const canDecide = pending && perms.approve && !own;
+  // testing mode (QA): a tenant admin may decide their own request; the audit trail marks it "self-approved in testing mode"
+  const { data: testing } = useQuery({ queryKey: ['tenant-testing'], queryFn: () => api.get<any>('/tenant/testing').catch(() => null), staleTime: 60_000 });
+  const selfOk = !!testing?.testingMode && !!perms.admin;
+  const canDecide = pending && (perms.approve || selfOk) && (!own || selfOk);
 
   const removed = before.filter(t => !after.includes(t)); const added = after.filter(t => !before.includes(t));
   const same = after.length - added.length;
@@ -117,8 +122,8 @@ function Review({ r, onClose }: { r: any; onClose: () => void }) {
           {r.targetType !== 'api_spec' && <div><div className="text-[12px] font-semibold tracking-[.4px] text-[#525252] mb-2">CHECKED</div>
             <div className={!fresh || !cases.length ? 'text-[#525252]' : passed === cases.length ? 'text-[#198038]' : 'text-[#da1e28]'}>{!fresh ? 'Running test cases on this change' : !cases.length ? 'No test cases' : `${passed} of ${cases.length} test cases pass`}</div>
             {fresh && passed < cases.length && <div className="mt-1 text-[13px] text-[#da1e28]">{(cases as any[]).filter(c => c.lastStatus !== 'PASS').map(c => c.name).join(', ')}</div>}</div>}
-          {pending && (own ? <div className="text-[#525252]">You requested this change, so someone else approves it.</div>
-            : !perms.approve ? <div className="text-[#525252]">Only approvers can decide.</div>
+          {pending && (own && !selfOk ? <div className="text-[#525252]">You requested this change, so someone else approves it.</div>
+            : !perms.approve && !selfOk ? <div className="text-[#525252]">Only approvers can decide.</div>
             : <div><label htmlFor="rv-note" className="block text-[12px] font-semibold tracking-[.4px] text-[#525252] mb-2">REASON, SENT WITH YOUR DECISION</label>
                 <textarea id="rv-note" rows={4} className="w-full px-3 py-2 bg-[#f4f4f4] border-b border-[#8d8d8d] text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" value={note} onChange={e => setNote(e.target.value)} /></div>)}
           {!pending && <div>{ST[r.status]?.[1]} by {r.reviewedBy || '—'}{r.decisionNote ? ` · ${r.decisionNote}` : ''}</div>}

@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { PageHead, Panel, Btn, Input, fmtTime } from '@/components/pipeline/ui';
 import { usePerms } from '@/lib/perms';
+import { DateTimeField } from '@/components/ui/DateTimeField';
 
 const key = (id: string, p: string) => `${id}|${p}`;
 const stateOf = (r: any) => r.status === 'APPROVED' ? (r.snapshot?.applied ? `Live since ${fmtTime(r.snapshot.appliedAt)}` : `Approved · live at ${fmtTime(r.snapshot?.effectiveAt)}`) : r.status === 'PENDING' ? 'Waiting for approval' : r.status === 'REJECTED' ? 'Rejected' : 'Withdrawn';
@@ -72,7 +73,7 @@ export default function LiveParametersPage() {
       {perms.tune && changes.length > 0 && (
         <Panel title={`${changes.length} change${changes.length === 1 ? '' : 's'}`} className="mb-4">
           <div className="grid gap-4 sm:grid-cols-2 max-w-[720px] mb-3">
-            <div><label htmlFor="lp-when" className="block text-[12px] text-[#525252] mb-1.5">Effective from</label><input id="lp-when" type="datetime-local" value={when} onChange={e => setWhen(e.target.value)} className="w-full h-10 px-3 bg-[#f4f4f4] border-b border-[#8d8d8d] text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" /></div>
+            <div><label htmlFor="lp-when" className="block text-[12px] text-[#525252] mb-1.5">Effective from</label><DateTimeField id="lp-when" value={when} onChange={setWhen} /></div>
             <Input id="lp-note" label="Why" value={note} onChange={setNote} />
           </div>
           <div className="flex gap-2 mb-3">

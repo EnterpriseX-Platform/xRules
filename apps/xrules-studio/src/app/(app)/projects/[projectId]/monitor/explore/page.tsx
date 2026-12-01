@@ -9,6 +9,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { PageHead, Btn, Notice } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
+import { DateTimeField } from '@/components/ui/DateTimeField';
 
 type Filters = Record<string, string[]>;
 type Range = { from: string; to: string };
@@ -175,8 +176,8 @@ function TimePicker({ value, onChange }: { value: Range; onChange: (r: Range) =>
       {open && (
         <div className="absolute right-0 z-40 mt-1 bg-white border border-[#e0e0e0] shadow-[0_2px_6px_rgba(0,0,0,.2)] w-[460px] grid grid-cols-[1fr_180px]">
           <div className="p-4 space-y-3 border-r border-[#e0e0e0]">
-            <label className="block text-[12px] text-[#525252]">From<input type="datetime-local" className={`${box} w-full mt-1`} value={a} onChange={e => setA(e.target.value)} /></label>
-            <label className="block text-[12px] text-[#525252]">To<input type="datetime-local" className={`${box} w-full mt-1`} value={b} onChange={e => setB(e.target.value)} /></label>
+            <label className="block text-[12px] text-[#525252]">From<div className="mt-1"><DateTimeField value={a} onChange={setA} placeholder="" /></div></label>
+            <label className="block text-[12px] text-[#525252]">To<div className="mt-1"><DateTimeField value={b} onChange={setB} placeholder="" /></div></label>
             <Btn onClick={() => { const f = new Date(a), t = new Date(b); if (!isNaN(+f) && !isNaN(+t) && f < t) { onChange({ from: f.toISOString(), to: t.toISOString() }); setOpen(false); } }}>Apply</Btn>
           </div>
           <div className="py-2">{QUICK.map(([k, l]) => <button key={k} type="button" onClick={() => { onChange({ from: k, to: 'now' }); setOpen(false); }} className={`w-full text-left px-4 h-9 text-[14px] hover:bg-[#e8e8e8] ${value.from === k && value.to === 'now' ? 'font-semibold' : ''}`}>{l}</button>)}</div>

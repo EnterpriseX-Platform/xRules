@@ -111,13 +111,13 @@ export function rangeProblems(cs: (Cond | null | undefined)[], hasOtherwise = fa
 }
 
 /** Everything wrong with a table, in plain words. */
-export function tableProblems(t: RuleTable): string[] {
+export function tableProblems(t: RuleTable, label: (word: string) => string = w => w): string[] {
   const out: string[] = [];
   if (t.kind === 'split') return splitProblems(t);
   if (t.kind === 'points') (t.attrs || []).forEach(a => {
     if (!a.word) out.push('A characteristic has no data chosen');
     const other = (a.bins || []).some(b => isAnyCond(b.when));
-    rangeProblems((a.bins || []).filter(b => !isAnyCond(b.when)).map(b => b.when), other).forEach(p => out.push(`${a.word}: ${p}`));
+    rangeProblems((a.bins || []).filter(b => !isAnyCond(b.when)).map(b => b.when), other).forEach(p => out.push(`${label(a.word)}: ${p}`));
   });
   if (t.kind === 'lookup' && (t.inputs || []).length === 1) rangeProblems((t.rows || []).map(r => r.when?.[0]), !!(t.otherwise && t.otherwise.length)).forEach(p => out.push(p));
   if (t.kind === 'grid') {

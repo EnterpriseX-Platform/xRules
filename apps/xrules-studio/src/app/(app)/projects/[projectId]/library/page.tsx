@@ -11,6 +11,9 @@ import { PageHead, Btn, Input, Modal } from '@/components/pipeline/ui';
 import { usePerms } from '@/lib/perms';
 import { kindName } from '@/lib/kinds';
 
+// a case value as people read it: Refer, 0.58, — (a value stored as JSON text is unwrapped, never shown with quotes)
+const plain = (x: any): string => { let v = x; if (typeof v === 'string') { try { const p = JSON.parse(v); if (p === null || typeof p !== 'object') v = p; } catch {} } return v === undefined || v === null || v === '' ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v); };
+
 const MODE: Record<string, string> = { use: 'Use', extend: 'Extend', own: 'Own' };
 const how = (u: any) => [MODE[u.mode], u.mode !== 'own' && (u.pin === 'latest' ? 'latest' : `stays on v${u.pin}`), u.changes && (u.changes.off || u.changes.added) ? `${u.changes.off} off · ${u.changes.added} added here` : ''].filter(Boolean).join(' · ');
 const H = ({ children }: { children: React.ReactNode }) => <h3 className="m-0 mb-2 text-[12px] font-semibold tracking-[.4px] text-[#525252]">{children}</h3>;
@@ -104,7 +107,7 @@ function Ripple({ projectId, id, canWrite, onClose }: { projectId: string; id: s
               {r.changed && <div className="text-[13px] text-[#525252] mt-0.5">{p.lines.before} to {p.lines.after} lines · {p.cases?.length ? `${p.cases.length} case${p.cases.length === 1 ? '' : 's'} change` : 'no case changes'}</div>}
               {(p.cases || []).map((c: any) => (
                 <div key={c.name} className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 text-[13px] mt-1 pl-3 border-l border-[#e0e0e0]">
-                  <span className="min-w-0"><span className="text-[#161616]">{c.name}</span> <span className="text-[#525252]">{Object.entries(c.result || {}).map(([k, v]) => `${k}: ${JSON.stringify(c.was?.[k])} to ${JSON.stringify(v)}`).filter((_, i) => i < 3).join(' · ')}</span></span>
+                  <span className="min-w-0"><span className="text-[#161616]">{c.name}</span> <span className="text-[#525252]">{Object.entries(c.result || {}).map(([k, v]) => `${k}: ${plain(c.was?.[k])} to ${plain(v)}`).filter((_, i) => i < 3).join(' · ')}</span></span>
                   <span className={c.pass ? 'text-[#198038]' : 'text-[#da1e28]'}>{c.pass ? 'pass' : 'fail'}{c.wasPass !== null && c.wasPass !== c.pass ? ` (was ${c.wasPass ? 'pass' : 'fail'})` : ''}</span>
                 </div>))}
             </div>))}

@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, downloadFile } from '@/lib/api';
 import { PageHead, Table, Td, Btn, Input, Modal, Tabs, DropZone, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
+import { DateTimeField } from '@/components/ui/DateTimeField';
 
 const P = '/platform/units';
 const act = 'h-10 px-4 text-[14px] border border-[#8d8d8d] text-[#161616] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d] disabled:border-[#c6c6c6] disabled:hover:bg-transparent';
@@ -169,7 +170,7 @@ export default function UnitsPage() {
       {liveOpen && <Modal title={`Put ${liveOpen.name} live`} onClose={() => setLiveOpen(null)} onSubmit={() => live.mutate()} submitLabel="Ask for approval" submitDisabled={!env} error={live.error ? (live.error as any).message : null}>
         <div className="space-y-3">
           <div>{label('Environment')}<Dropdown value={env} onChange={setEnv} options={envOpts} /></div>
-          <Input label="Effective at (empty = on approval)" type="datetime-local" value={at} onChange={setAt} />
+          <div><label htmlFor="unit-at" className="block text-[12px] text-[#525252] mb-1.5">Effective at</label><DateTimeField id="unit-at" value={at} onChange={setAt} /></div>
           <Input label="Canary share in percent (empty = all calls)" value={canary} onChange={(v: string) => setCanary(v.replace(/[^0-9]/g, ''))} />
           <div>{label('Roll back by itself on an alert in the first 30 minutes')}<Dropdown value={auto} onChange={setAuto} options={[{ value: 'no', label: 'No, alert only' }, { value: 'yes', label: 'Yes' }]} /></div>
         </div>

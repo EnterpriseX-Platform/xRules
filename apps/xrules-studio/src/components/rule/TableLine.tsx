@@ -62,7 +62,7 @@ export function TableLine({ table, name, label, words = [], get, onChange, readO
   const gone = useLocalRemove<any>(x => x.id);
   const given = get && (() => { try { return evalTable(table as any, get, name); } catch { return null; } })();
   const show = (w: string) => { const v = get?.(w); return v === undefined || v === null || v === '' ? 'empty' : String(v); };
-  const problems = tableProblems(table as any);
+  const problems = tableProblems(table as any, w => label(w) || w);
   const wordOf = (title: string) => { const t = String(title).trim(); const w = words.find(x => x.term.toLowerCase() === t.toLowerCase() || x.path === t); return w ? w.path : t; };
   const doImport = async (src: File | string) => {
     try { setImportError(null); const rows = await readTable(src); if (!rows.length) throw new Error('No rows found'); set(tableFromRows(table.kind, rows, name, wordOf, table)); setImporting(false); setPasted(''); }

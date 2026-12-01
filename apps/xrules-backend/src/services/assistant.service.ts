@@ -61,7 +61,7 @@ export function llmProvider(override?: string): 'local' | 'anthropic' | 'openai'
 
 async function complete(system: string, messages: ChatMessage[], projectId: string, user: AuthUser, opts: { provider?: string; model?: string } = {}) {
   const provider = llmProvider(opts.provider);
-  if (!provider) throw new ForbiddenError('The assistant has no model configured. Set LLM_BASE_URL and LLM_MODEL (in-house model server).');
+  if (!provider) throw new ForbiddenError('The assistant is not set up on this installation yet. Ask your administrator to connect the model server.');
   if (provider === 'local') {
     return chatOpenAICompatible(String(process.env.LLM_BASE_URL), process.env.LLM_API_KEY || '', opts.model || process.env.LLM_MODEL || 'default', system, messages, 'local');
   }

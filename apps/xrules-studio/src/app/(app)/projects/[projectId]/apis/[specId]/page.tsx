@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useListRemove } from '@/lib/listRemove';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api , downloadFile } from '@/lib/api';
@@ -94,6 +94,23 @@ function Operations({ spec, projectId, onChange }: any) {
   );
 }
 
+// a request body to start from, built from the operation's request schema (example, enum, default, type)
+function exampleFrom(sc: any, depth = 0): any {
+  if (!sc || depth > 6) return undefined;
+  if (sc.example !== undefined) return sc.example;
+  if (sc.default !== undefined) return sc.default;
+  if (Array.isArray(sc.enum) && sc.enum.length) return sc.enum[0];
+  const first = (sc.oneOf || sc.anyOf || [])[0]; if (first) return exampleFrom(first, depth + 1); // a gateway: the first product's request
+  const t = Array.isArray(sc.type) ? sc.type[0] : sc.type;
+  if (t === 'object' || sc.properties) return Object.fromEntries(Object.entries(sc.properties || {}).map(([k, v]) => [k, exampleFrom(v, depth + 1)]));
+  if (t === 'array') { const i = exampleFrom(sc.items, depth + 1); return i === undefined ? [] : [i]; }
+  if (t === 'number' || t === 'integer') return 0;
+  if (t === 'boolean') return false;
+  if (t === 'string') return '';
+  return undefined;
+}
+const bodyFor = (op: any) => { const ex = exampleFrom(op?.requestSchema); return ex && typeof ex === 'object' ? JSON.stringify(ex, null, 2) : '{\n  \n}'; };
+
 function TryIt({ spec }: any) {
   const ops = spec.operations || [];
   const [opId, setOpId] = useState<string>(ops[0]?.id || '');
@@ -101,7 +118,8 @@ function TryIt({ spec }: any) {
   const params = op ? [...op.path.matchAll(/\{(\w+)\}/g)].map((m: any) => m[1]) : [];
   const [pv, setPv] = useState<Record<string, string>>({});
   const [query, setQuery] = useState('');
-  const [body, setBody] = useState('{\n  \n}');
+  const [body, setBody] = useState(() => bodyFor(ops[0]));
+  useEffect(() => { setBody(bodyFor(ops.find((o: any) => o.id === opId))); }, [opId]); // eslint-disable-line react-hooks/exhaustive-deps
   const run = useMutation({ mutationFn: () => api.post<any>(`/platform/operations/${opId}/try`, { params: pv, query: Object.fromEntries(new URLSearchParams(query)), body: body.trim() ? JSON.parse(body) : {} }), meta: { silent: true } });
   return (
     <div className="grid gap-4 items-start lg:grid-cols-2">
