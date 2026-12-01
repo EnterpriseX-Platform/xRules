@@ -30,7 +30,7 @@ import bcrypt from "bcryptjs";
 import { createStore } from "./store.mjs";
 import { pgBackend } from "./adapter-pg.mjs";
 import { memoryBackend } from "./adapter-memory.mjs";
-import { signinPage, problemPage } from "./pages.mjs";
+import { identifyPage, passwordPage, problemPage } from "./pages.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const log = (/** @type {Record<string, unknown>} */ o) => process.stdout.write(JSON.stringify({ t: new Date().toISOString(), ...o }) + "\n");
@@ -87,14 +87,17 @@ async function person(id) {
 }
 
 const DUMMY = bcrypt.hashSync(crypto.randomBytes(16).toString("hex"), 10);
-/** @param {string} email @param {string} password @returns {Promise<string | null>} the user id */
+/** @param {string} email @param {string} password @returns {Promise<{ id: string | null, reason?: string }>} the user id, or why not (logged, never shown) */
 async function checkPassword(email, password) {
   const { rows } = await db.query(`select id, password, disabled from users where lower(email) = lower($1) limit 1`, [email]);
   const u = rows[0];
   // compare against a dummy hash when there is no user, so the answer takes the same time
   const ok = await bcrypt.compare(password, u?.password || DUMMY);
-  if (!u || !u.password || !ok || u.disabled) return null;
-  return u.id;
+  if (!u) return { id: null, reason: "unknown_user" };
+  if (!u.password) return { id: null, reason: "no_password_set" };
+  if (!ok) return { id: null, reason: "wrong_password" };
+  if (u.disabled) return { id: null, reason: "disabled" };
+  return { id: u.id };
 }
 
 // ---- clients
@@ -214,20 +217,31 @@ async function signin(req, res, uid) {
   const client = CLIENTS.find((/** @type {any} */ c) => c.client_id === details.params.client_id);
   const app = client?.client_name || "xRules";
   if (req.method === "GET") {
-    send(res, 200, signinPage({ prefix, uid, app, email: String(details.params.login_hint || "") }));
+    const change = new URL(req.url || "/", "http://x").searchParams.get("change");
+    send(res, 200, identifyPage({ prefix, uid, app, email: String(change ?? details.params.login_hint ?? "").slice(0, 200) }));
     return;
   }
-  if (!sameOrigin(req)) { send(res, 403, problemPage({ prefix, title: "This sign-in was refused", back: `${origin}/login` })); return; }
+  if (!sameOrigin(req)) { log({ level: "info", msg: "sign-in refused", reason: "cross_site" }); send(res, 403, problemPage({ prefix, title: "This sign-in was refused", back: `${origin}/login` })); return; }
   const f = await form(req);
   if (f.get("cancel")) { await provider.interactionFinished(req, res, { error: "access_denied", error_description: "cancelled" }, { mergeWithLastSubmission: false }); return; }
-  const email = String(f.get("email") || "").trim().slice(0, 200); const password = String(f.get("password") || "");
+  const email = String(f.get("email") || "").trim().slice(0, 200);
+  // step 1: any well-formed e-mail goes on to the password, so the page never tells which accounts exist
+  if (f.get("step") === "identify") {
+    if (!/^[^\s@]+@[^\s@]+$/.test(email)) { send(res, 400, identifyPage({ prefix, uid, app, email, error: "Enter your e-mail address" })); return; }
+    send(res, 200, passwordPage({ prefix, uid, app, email }));
+    return;
+  }
+  const password = String(f.get("password") || "");
+  if (!email) { send(res, 400, identifyPage({ prefix, uid, app })); return; }
   const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
   const key = `${ip}|${email.toLowerCase()}`;
-  if (limited(key)) { send(res, 429, signinPage({ prefix, uid, app, email, error: "Too many tries. Wait a few minutes." })); return; }
-  const id = email && password ? await checkPassword(email, password) : null;
-  if (!id || !(await person(id))) {
+  if (limited(key)) { log({ level: "info", msg: "sign-in refused", reason: "rate_limited" }); send(res, 429, passwordPage({ prefix, uid, app, email, error: "Too many tries. Wait a few minutes." })); return; }
+  const r = password ? await checkPassword(email, password) : { id: null, reason: "no_password" };
+  const id = r.id && (await person(r.id)) ? r.id : null;
+  if (!id) {
     attempts.get(key).push(Date.now());
-    send(res, 401, signinPage({ prefix, uid, app, email, error: "Wrong e-mail or password" }));
+    log({ level: "info", msg: "sign-in refused", reason: r.id ? "no_account" : r.reason });
+    send(res, 401, passwordPage({ prefix, uid, app, email, error: "Wrong e-mail or password" }));
     return;
   }
   attempts.delete(key);

@@ -1,20 +1,22 @@
-/* xRules IdP: the Studio's look (Carbon-like: IBM Plex, #0f62fe, square corners) */
-:root { --bg: #f4f4f4; --card: #fff; --text: #161616; --sub: #525252; --line: #8d8d8d; --field: #f4f4f4; --accent: #0f62fe; --accent-h: #0353e9; --err-bg: #fff1f1; --err: #da1e28; }
-@media (prefers-color-scheme: dark) { :root { --bg: #161616; --card: #262626; --text: #f4f4f4; --sub: #c6c6c6; --line: #6f6f6f; --field: #393939; --err-bg: #2d0709; --err: #ff8389; } }
+/* xRules IdP: the Studio login's look (light; IBM Plex; #0f62fe; square fields and buttons) */
 * { box-sizing: border-box; }
-html, body { margin: 0; min-height: 100%; }
-body { background: var(--bg); color: var(--text); font: 14px/1.4 "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif; display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 24px 16px; }
-.card { background: var(--card); width: 100%; max-width: 420px; padding: 32px; }
-.brand { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 600; margin-bottom: 24px; }
-h1 { font-size: 24px; font-weight: 400; margin: 0; }
-.sub { color: var(--sub); margin: 4px 0 24px; }
-label { display: block; font-size: 12px; color: var(--sub); margin: 16px 0 6px; }
-input { width: 100%; height: 40px; padding: 0 16px; border: 0; border-bottom: 1px solid var(--line); background: var(--field); color: var(--text); font: inherit; }
-input:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
-button { height: 48px; width: 100%; border: 0; font: inherit; text-align: left; padding: 0 16px; cursor: pointer; margin-top: 24px; }
-.primary { background: var(--accent); color: #fff; }
-.primary:hover { background: var(--accent-h); }
-.ghost { background: transparent; color: var(--accent); margin-top: 8px; height: 40px; }
-.ghost:hover { background: rgba(141,141,141,.16); }
-.error { background: var(--err-bg); border-left: 3px solid var(--err); padding: 12px 16px; margin-bottom: 8px; }
-.link { display: inline-block; margin-top: 24px; color: var(--accent); }
+html, body { margin: 0; }
+body { background: #f4f4f4; color: #161616; font: 14px/1.43 "IBM Plex Sans Thai", "IBM Plex Sans", "Sarabun", system-ui, -apple-system, "Segoe UI", sans-serif; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px 16px; }
+.card { background: #fff; border: 1px solid #e0e0e0; width: 100%; max-width: 448px; padding: 32px; display: flex; flex-direction: column; gap: 24px; }
+.brand { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
+.head h1 { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.02em; margin: 0; }
+.sub { color: #6f6f6f; margin: 4px 0 0; }
+.stack { display: flex; flex-direction: column; gap: 16px; margin: 0; }
+label { display: block; font-size: 12px; color: #525252; margin-bottom: 6px; }
+input[type=email], input[type=password] { width: 100%; height: 40px; padding: 0 16px; border: 0; border-bottom: 1px solid #8d8d8d; background: #f4f4f4; color: #161616; font: inherit; border-radius: 0; }
+input:focus { outline: 2px solid #0f62fe; outline-offset: -2px; }
+button { font: inherit; cursor: pointer; border: 0; border-radius: 0; }
+.primary { height: 40px; width: 100%; background: #0f62fe; color: #fff; text-align: center; }
+.primary:hover { background: #0353e9; }
+.primary:active { background: #002d9c; }
+.who { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 40px; padding: 0 16px; background: #f4f4f4; }
+.who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+a, .link { color: #0f62fe; text-decoration: none; background: none; padding: 0; }
+a:hover, .link:hover { text-decoration: underline; }
+.foot { text-align: center; margin: 0; }
+.error { background: #fff1f1; border-left: 3px solid #da1e28; padding: 10px 16px; }
