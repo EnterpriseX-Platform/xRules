@@ -281,6 +281,7 @@ impl Plan {
         // the final answer
         let infos: Vec<Reason> = codes.iter().map(|c| self.cat.info(c)).collect();
         let top = infos.iter().min_by(|a, b| a.priority.partial_cmp(&b.priority).unwrap_or(std::cmp::Ordering::Equal)).cloned();
+        let set_by_step: HashSet<String> = out.keys().map(|k| k.to_string()).collect();
         let mut fin = out;
         fin.insert(Rc::from("reasons"), V::A(Rc::new(codes.iter().map(|c| V::s(c)).collect())));
         fin.insert(Rc::from("reason"), top.as_ref().map(|t| V::s(&t.code)).unwrap_or(V::N));
@@ -302,7 +303,8 @@ impl Plan {
         };
         fin.insert(Rc::from("outcome"), outcome.clone());
         fin.insert(Rc::from("decisionResult"), dres.clone());
-        if let Some(k) = &self.outputs[0] { fin.insert(Rc::from(k.as_str()), dres); }
+        // a step that sets the result word itself keeps its value (topic-run.ts, 37a8d2f)
+        if let Some(k) = &self.outputs[0] { if !set_by_step.contains(k.as_str()) { fin.insert(Rc::from(k.as_str()), dres); } }
         if let Some(k) = &self.outputs[1] { fin.insert(Rc::from(k.as_str()), outcome); }
         if let Some(k) = &self.outputs[2] { fin.insert(Rc::from(k.as_str()), V::A(Rc::new(codes.iter().map(|c| V::s(c)).collect()))); }
         Ok(fin)
