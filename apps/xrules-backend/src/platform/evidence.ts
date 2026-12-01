@@ -65,12 +65,22 @@ export async function collect(projectId: string, { from, to }: Period) {
   const volumes = await prisma.$queryRawUnsafe<any[]>(`
     SELECT COALESCE(t.product, t.name, fl.name, r.name, 'Other') AS product,
       COALESCE(e.output->>'outcome', e.output->'decision'->>'outcome', e.output->'body'->>'outcome', e.output->'decision'->>'action', e.output->>'action', CASE WHEN e.status = 'FAILED' THEN 'Error' ELSE 'Answered' END) AS outcome,
-      count(*)::int AS n, round(avg(e.duration))::int AS avg_ms
+      count(*)::int AS n, round(avg(e.duration))::int AS avg_ms, bool_and(t.id IS NULL) AS no_topic
     FROM executions e LEFT JOIN flows fl ON fl.id = e."flowId" LEFT JOIN rules r ON r.id = e."ruleId"
       LEFT JOIN topics t ON t.id = COALESCE(fl."topicId", e.lineage->>'topicId')
     WHERE COALESCE(fl."projectId", r."projectId") = $1 AND e."createdAt" BETWEEN $2 AND $3
       AND e."targetType" IS DISTINCT FROM 'challenger' AND e."targetType" IS DISTINCT FROM 'test'
     GROUP BY 1, 2 ORDER BY 1, 3 DESC`, projectId, from, to);
+  // the hourly decision rollups (Monitor) count every product decision, API or not; use them when there are any
+  const roll = await prisma.decisionRollup.findMany({ where: { projectId, hour: { gte: new Date(from.getTime() - 3600_000 + 1), lte: to } } }).catch(() => [] as any[]);
+  if (roll.length) {
+    const topics = new Map((await prisma.topic.findMany({ where: { id: { in: [...new Set(roll.map(r => r.topicId))] } }, select: { id: true, name: true, product: true } })).map(t => [t.id, t.product || t.name]));
+    const agg = new Map<string, number>();
+    for (const r of roll) for (const [o, n] of Object.entries((r.outcomes as any) || {})) { const k = `${topics.get(r.topicId) || 'Other'}\u0000${o}`; agg.set(k, (agg.get(k) || 0) + Number(n)); }
+    const keep = volumes.filter(v => v.no_topic); volumes.length = 0; volumes.push(...keep);
+    for (const [k, n] of agg) { const [product, outcome] = k.split('\u0000'); volumes.push({ product, outcome, n, avg_ms: 0 }); }
+    volumes.sort((a, b) => a.product.localeCompare(b.product) || b.n - a.n);
+  }
   const products = new Map<string, { product: string; total: number; outcomes: { outcome: string; n: number }[]; avgMs: number }>();
   for (const v of volumes) {
     const x = products.get(v.product) || { product: v.product, total: 0, outcomes: [] as { outcome: string; n: number }[], avgMs: 0 };
