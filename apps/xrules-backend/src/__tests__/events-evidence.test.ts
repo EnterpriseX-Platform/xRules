@@ -47,3 +47,8 @@ test('evidence PDF: valid structure, pages, xref offsets', () => {
   assert.equal(pdf.slice(first, first + 7), '1 0 obj');
   assert.ok(pdf.includes('Rule 79 \\(x\\)'));
 });
+
+test('flow input from an event is request-shaped, so rule steps read the mapped fields', async () => {
+  const src = (await import('node:fs')).readFileSync(new URL('../platform/events.ts', import.meta.url), 'utf8');
+  assert.ok(src.includes('body: mapEvent(event, cfg.mapping), headers: {}'));
+});

@@ -96,7 +96,7 @@ export async function handleEvent(flow: { id: string; slug: string; projectId: s
   const t0 = Date.now(); let attempt = 0; let r: any = null; let error: string | null = parseError;
   while (!parseError && attempt < max) {
     attempt++;
-    r = await runArtifact(flow.projectId, flow.id, { trigger: { reason: 'event', topic: msg.topic, partition: msg.partition, offset: msg.offset, eventId: id, at: new Date().toISOString() }, body: mapEvent(event, cfg.mapping) }, { record: { targetType: 'event', requestId: `evt-${id}`.slice(0, 120) } })
+    r = await runArtifact(flow.projectId, flow.id, { trigger: { reason: 'event', topic: msg.topic, partition: msg.partition, offset: msg.offset, eventId: id, at: new Date().toISOString() }, body: mapEvent(event, cfg.mapping), headers: {}, params: {}, query: {} }, { record: { targetType: 'event', requestId: `evt-${id}`.slice(0, 120) } })
       .catch((e: any) => ({ error: e?.message || String(e) }));
     error = r.error || null;
     if (!error) break;
