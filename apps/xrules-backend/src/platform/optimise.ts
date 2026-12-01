@@ -176,7 +176,9 @@ const nearest = (vals: number[], v: number) => vals.reduce((b, x, i) => Math.abs
 
 /** Pareto frontier over (approval up, bad rate down): the points no other point beats on both. */
 export function frontier(points: Point[]): number[] {
-  const idx = points.map((_, i) => i).filter(i => !points[i].metrics.errors);
+  // one point per (approval, bad rate): ties (numbers that do not move either) are the same place on the chart
+  const at = new Set<string>();
+  const idx = points.map((_, i) => i).filter(i => { if (points[i].metrics.errors) return false; const k = `${points[i].metrics.approvalRate}|${points[i].metrics.badRate}`; if (at.has(k)) return false; at.add(k); return true; });
   const keep = idx.filter(i => !idx.some(j => j !== i && points[j].metrics.approvalRate >= points[i].metrics.approvalRate && points[j].metrics.badRate <= points[i].metrics.badRate
     && (points[j].metrics.approvalRate > points[i].metrics.approvalRate || points[j].metrics.badRate < points[i].metrics.badRate)));
   return keep.sort((a, b) => points[a].metrics.approvalRate - points[b].metrics.approvalRate);

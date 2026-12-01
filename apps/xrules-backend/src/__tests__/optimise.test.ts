@@ -35,7 +35,7 @@ test('measure: approval, bad rate among approved, limit and profit', () => {
 const M = (a: number, b: number): Metrics => ({ n: 100, approved: a * 100, approvalRate: a, bads: 0, badRate: b, totalLimit: 0, profit: 0, errors: 0 });
 
 test('frontier keeps only points nothing beats on both approval and bad rate', () => {
-  const pts = [M(0.5, 0.02), M(0.6, 0.03), M(0.55, 0.035), M(0.7, 0.05), M(0.6, 0.04)].map(m => ({ values: [], metrics: m, feasible: true, score: 0, how: '' }));
+  const pts = [M(0.5, 0.02), M(0.6, 0.03), M(0.55, 0.035), M(0.7, 0.05), M(0.6, 0.04), M(0.6, 0.03)].map(m => ({ values: [], metrics: m, feasible: true, score: 0, how: '' }));
   assert.deepEqual(frontier(pts), [0, 1, 3]);
 });
 
