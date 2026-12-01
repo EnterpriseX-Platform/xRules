@@ -35,7 +35,7 @@ Every work item (rule, product/topic, scorecard, flow, API) shows Draft → Test
 `stageOf({ status, pendingReview, approved, testsRun })` picks the stage. Pass `waitingOn` (team or "you") and `next` (one button) only for the actor who should act.
 
 ## Roles
-Menus come from `TEAM_MENU` in `lib/modules.ts`, filtered by `perms.rights` (team × area × action). Items a user cannot use are hidden, not disabled; people in several teams get the union. Admins have a "Show everything" switch in the side menu (`localStorage xrules:showAll`). Add new areas/actions to the `need` list of a menu item — do not add new permission checks.
+Menus come from `TEAM_MENU` in `lib/modules.ts`, filtered by `perms.rights` (team × area × action). Items a user cannot use are hidden, not disabled; people in several teams get the union. Admins see every page by their rights; to preview a team, use "View as team…" (Act as) in the profile menu. Add new areas/actions to the `need` list of a menu item — do not add new permission checks.
 
 ## Conveniences (built once, on every page)
 - Toast with Undo: `toastRemoved(message, undo)` (`lib/listRemove`). Every removal says what changed and offers Undo; rule editors do it for rows, columns, bands, conditions. Deletes are stamped soft deletes (projects: admins restore on Projects).

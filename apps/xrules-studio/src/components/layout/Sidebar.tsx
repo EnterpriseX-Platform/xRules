@@ -65,9 +65,6 @@ export function Sidebar() {
 
   const perms = usePerms();
   void useDevMode;
-  const [showAll, setShowAll] = useState(false);
-  useEffect(() => { try { setShowAll(localStorage.getItem('xrules:showAll') === '1'); } catch {} }, []);
-  const toggleAll = () => setShowAll(v => { try { localStorage.setItem('xrules:showAll', v ? '0' : '1'); } catch {} return !v; });
 
   // Which level the page belongs to: system (/admin), project (/p/<cuid>) or organization (everything else)
   const level: 'system' | 'project' | 'org' = pathname.startsWith('/admin') ? 'system' : pathname.startsWith('/p/') ? 'project' : 'org';
@@ -77,9 +74,9 @@ export function Sidebar() {
   const { data: reviews = [] } = useQuery({ queryKey: ['reviews', reviewScope], queryFn: () => api.get<any[]>(`/platform/reviews?project_id=${reviewScope}`), enabled: level !== 'system' && !!reviewScope, staleTime: 30_000, refetchInterval: 60_000, retry: false });
   const pending = new Set((reviews as any[]).filter(r => r.status === 'PENDING').map(r => `${r.targetType}:${r.targetId}`)).size;
 
-  // what this person's teams may do (union); admins with Show everything see all
+  // what this person's teams may do (union); admins see all
   const rightsAll = effectiveRights(perms);
-  const has = (area: string, acts: string[]) => (perms.admin && showAll) || acts.some(a => rightsAll[area]?.includes(a));
+  const has = (area: string, acts: string[]) => perms.admin || acts.some(a => rightsAll[area]?.includes(a));
   let areas: { id: string; label: string; items: NavItem[] }[] = [];
   let title = '';
   let foot: NavItem | null = null;
@@ -103,7 +100,7 @@ export function Sidebar() {
     // one menu source: TEAM_MENU filtered by team rights (team × area × action). People in several teams see the union;
     // people without a team get the rights of their tenant role. Hidden, not disabled. Admins may switch to every page.
     const rights = effectiveRights(perms);
-    const all = perms.admin && showAll;
+    const all = perms.admin;  // admins see every page by their rights; to see a team's view use View as team… in the profile menu
     areas = !all ? [{ id: 'team', label: perms.teams?.length ? perms.teams.map(t => t.name).join(' · ') : '', items: TEAM_MENU
         .filter(it => !it.need || it.need.some(([area, acts]) => acts.some(a => area === '*' ? Object.values(rights).some(l => l?.includes(a)) : rights[area]?.includes(a))))
         .map(it => ({ href: it.org ? it.path : `${projBase}/${it.path}`, label: it.label, icon: ICONS[it.icon] || FileText })) }]
@@ -165,7 +162,7 @@ export function Sidebar() {
       }}
       className={cn('shrink-0 w-[220px] bg-[#f4f4f4] border-r border-[#e0e0e0] flex-col overflow-y-auto overflow-x-hidden',
         navOpen ? 'flex fixed top-12 bottom-0 left-0 z-40 sm:static' : 'hidden sm:flex')}>
-      {title && <div className="px-4 pt-4 pb-2 text-[14px] font-semibold text-[#161616] truncate">{title}</div>}
+      {title && <div className="sticky top-0 z-10 bg-[#f4f4f4] px-4 pt-4 pb-2 text-[14px] font-semibold text-[#161616] truncate" title={title}>{title}</div>}
       <div className="flex-1 py-2">
         {areas.map((a, i) => (
           <div key={a.id} className={cn(i > 0 && 'mt-3 pt-3 border-t border-[#e0e0e0] md:border-0 md:pt-0')}>
@@ -174,15 +171,6 @@ export function Sidebar() {
           </div>
         ))}
       </div>
-      {perms.admin && level !== 'system' && (
-        <button type="button" role="switch" aria-checked={showAll} onClick={toggleAll}
-          className="mx-4 mb-2 h-8 flex items-center gap-2 text-[13px] text-[#525252] hover:text-[#161616]">
-          <span aria-hidden className={cn('w-8 h-4 rounded-full relative transition-colors', showAll ? 'bg-[#0f62fe]' : 'bg-[#8d8d8d]')}>
-            <span className={cn('absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all', showAll ? 'left-[18px]' : 'left-0.5')} />
-          </span>
-          Show everything
-        </button>
-      )}
       {foot && (
         <div className="py-2 border-t border-[#e0e0e0]">
           <NavRow item={foot} pathname={pathname} />
@@ -239,7 +227,7 @@ function NavRow({ item, pathname }: { item: NavItem; pathname: string }) {
   const active = bestHref(pathname) === item.href;
   const Icon = item.icon;
   return (
-    <Link prefetch={false} href={item.href} title={item.label} className={cn('nav-row', active && 'nav-row-active')}>
+    <Link prefetch={false} href={item.href} className={cn('nav-row', active && 'nav-row-active')}>
       <Icon className="h-4 w-4 shrink-0" />
       <span className="flex-1 truncate">{item.label}</span>
       {!!item.count && <span className="text-[12px] tabular-nums" aria-label={`${item.count} waiting`}>{item.count}</span>}

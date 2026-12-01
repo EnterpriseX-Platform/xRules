@@ -55,7 +55,7 @@ export function ActAsDialog({ onClose }: { onClose: () => void }) {
 export function ActAsMenuItem({ onPick }: { onPick: () => void }) {
   const { available } = useActAs();
   if (!available) return null;
-  return <button role="menuitem" type="button" onClick={onPick} className="w-full flex items-center gap-2 px-3 h-10 text-[14px] hover:bg-[#393939]"><UserCheck className="h-4 w-4" />Act as…</button>;
+  return <button role="menuitem" type="button" onClick={onPick} className="w-full flex items-center gap-2 px-3 h-10 text-[14px] hover:bg-[#393939]"><UserCheck className="h-4 w-4" />View as team…</button>;
 }
 
 export function ActAsBar() {
