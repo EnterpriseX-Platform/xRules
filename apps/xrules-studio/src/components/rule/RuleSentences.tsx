@@ -401,7 +401,7 @@ export function RuleSentences({ def, onChange, label, term, terms, onAddTerm, re
           const nothing = conds.length === 0 && !groups.length && !(r.more || []).length;
           return (
             <Fragment key={r.id || ri}>
-            <div data-line={ri} className="group flex items-start gap-3 px-4 py-2 border-b border-[#e0e0e0] last:border-b-0 text-[15px] text-[#161616] leading-8">
+            <div data-line={ri} data-row={ri + 1} className="group flex items-start gap-3 px-4 py-2 border-b border-[#e0e0e0] last:border-b-0 text-[15px] text-[#161616] leading-8">
               <span className="w-6 shrink-0 text-right text-[13px] text-[#6f6f6f] tabular-nums pt-px">{ri + 1}</span>
               <div className="flex-1 min-w-0 flex flex-wrap items-center gap-x-1.5">
                 {nothing && ri === rules.length - 1 ? <span>Otherwise</span> : <span>If</span>}

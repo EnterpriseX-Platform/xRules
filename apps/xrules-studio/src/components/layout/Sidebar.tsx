@@ -78,6 +78,8 @@ export function Sidebar() {
 
   const { apps: appsVisible } = useApps();
   const { data: pinnedViews = [] } = useQuery({ queryKey: ['pinned-views'], queryFn: () => api.get<any[]>('/platform/list-views/pinned'), retry: false, staleTime: 60_000 });
+  const dashScope = currentProject?.id || project;
+  const { data: pinnedDash = [] } = useQuery({ queryKey: ['pinned-dash', dashScope], queryFn: () => api.get<any[]>(`/platform/dashboards/pinned?project_id=${dashScope}`), enabled: !!dashScope && level === 'project', retry: false, staleTime: 60_000 });
   // what this person's teams may do (union); admins see all
   const rightsAll = effectiveRights(perms);
   const has = (area: string, acts: string[]) => perms.admin || acts.some(a => rightsAll[area]?.includes(a));
@@ -161,6 +163,8 @@ export function Sidebar() {
     const LIST_PATH: Record<string, string> = { rules: 'rules', flows: 'flows', apis: 'apis', scorecards: 'scorecards', products: 'topics', tests: 'test-results' };
     const navPaths = navOf(appHere, perms).map(n => n.path.split('?')[0]);
     const views = (pinnedViews as any[]).filter(v => navPaths.includes(LIST_PATH[v.list]));
+    // dashboards pinned to the side menu
+    if (pinnedDash.length && pid) areas.push({ id: 'dash', label: 'Dashboards', items: pinnedDash.filter((x: any) => x.pins?.nav).map((x: any) => ({ href: `/p/${pid}/dashboards/${x.id}`, label: x.name, icon: Gauge })) });
     if (views.length) areas.push({ id: 'views', label: 'Views', items: views.map(v => { const n = navOf(appHere, perms).find(x => x.path.split('?')[0] === LIST_PATH[v.list])!; const base = n.project ? `/p/${pid}/${LIST_PATH[v.list]}` : `/${LIST_PATH[v.list]}`; return { href: `${base}?view=${v.id}`, label: v.name, icon: Search }; }) });
     title = appHere.nav.some(n => n.project) ? (currentProject?.name || '') : '';
     foot = appHere.nav.some(n => n.project) ? { href: '/projects', label: 'Projects', icon: FolderKanban } : null;

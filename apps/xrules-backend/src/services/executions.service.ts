@@ -5,16 +5,16 @@ import type { AuthUser } from '../middleware/auth.js';
 import { parsePagination } from '../utils/pagination.js';
 
 export async function listExecutions(
-  query: { rule_id?: string; status?: string; page?: string; limit?: string; project_id?: string },
+  query: { rule_id?: string; status?: string; page?: string; limit?: string; q?: string; sort?: string; dir?: string; f?: string; project_id?: string },
   user: AuthUser,
   tenant?: TenantCtx,
 ) {
   const { page, limit, skip } = parsePagination(query);
 
   const where: any = {};
-  // always scoped: the selected project, or (tenant-level page) every project the user can see in this tenant
+  // always scoped first: the selected project, or (tenant-level page) every project the user can see in this tenant
   if (!tenant && !query.project_id) throw new ForbiddenError('Choose a project');
-  const ids = query.project_id ? await (await import('../platform/scope.js')).projectScope(query.project_id, user) : await visibleProjectIds(user.userId, tenant!);
+  const ids = query.project_id ? await (await import('../platform/scope.js')).projectScope(String(query.project_id), user) : await visibleProjectIds(user.userId, tenant!);
   where.OR = [{ rule: { projectId: { in: ids } } }, { flow: { projectId: { in: ids } } }];
 
   if (query.rule_id) {
@@ -42,16 +42,22 @@ export async function listExecutions(
   if (query.status) {
     where.status = query.status.toUpperCase();
   }
+  // data table (server mode): search by rule or flow name, column filters, sort
+  if (query.q) where.AND = [...(where.AND || []), { OR: [{ rule: { name: { contains: String(query.q), mode: 'insensitive' } } }, { flow: { name: { contains: String(query.q), mode: 'insensitive' } } }] }];
+  if (query.project_id && !String(query.project_id).startsWith('_')) where.AND = [...(where.AND || []), { OR: [{ rule: { projectId: String(query.project_id) } }, { flow: { projectId: String(query.project_id) } }] }];
+  let fl: any[] = []; try { fl = JSON.parse(String(query.f || '[]')); } catch {}
+  for (const f of fl) {
+    if (f.col === 'Status' && f.values?.length) where.status = { in: f.values.map((v: string) => String(v).toUpperCase()) };
+    if (f.col === 'When' && (f.min || f.max)) where.createdAt = { ...(f.min && { gte: new Date(f.min) }), ...(f.max && { lte: new Date(new Date(f.max).getTime() + 864e5) }) };
+    if (f.col === 'Duration' && (f.min || f.max)) where.duration = { ...(f.min && { gte: Number(f.min) }), ...(f.max && { lte: Number(f.max) }) };
+  }
+  const dirn = query.dir === 'asc' ? 'asc' : 'desc';
+  const orderBy: any = query.sort === 'Duration' ? { duration: dirn } : query.sort === 'Status' ? { status: dirn } : query.sort === 'Rule' ? { rule: { name: dirn } } : { createdAt: query.sort === 'When' ? dirn : 'desc' };
 
-  // table operations (cursor, sort, filters, group-by, q) on top of the scope above
-  const { wantsEnvelope, parseList, runList, SPECS } = await import('../platform/listquery.js');
-  const env = wantsEnvelope(query as any);
-  const lq = env ? parseList(SPECS.executions, query as any, where) : null;
-  const res = lq ? await runList<any>(prisma.execution, lq, { include: { rule: { select: { id: true, name: true, type: true } }, flow: { select: { name: true } } } }) : null;
-  const [executions, total] = res ? [res.items, res.total] : await Promise.all([
+  const [executions, total] = await Promise.all([
     prisma.execution.findMany({
       where,
-      orderBy: { createdAt: 'desc' },
+      orderBy,
       skip,
       take: limit,
       include: { rule: { select: { id: true, name: true, type: true } }, flow: { select: { name: true } } },
@@ -77,6 +83,5 @@ export async function listExecutions(
       createdAt: e.createdAt.toISOString(),
     })),
     meta: { page, limit, total },
-    ...(res ? { total: res.total, size: res.size, nextCursor: (res as any).nextCursor ?? null, ...((res as any).groups ? { groups: (res as any).groups } : {}) } : {}),
   };
 }

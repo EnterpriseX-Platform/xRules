@@ -45,9 +45,9 @@ export function OperationsTab({ specId, projectId }: { specId: string; projectId
         {s.operations.map((o: any) => (
           <tr key={o.id}>
             <Td mono>{o.method}</Td>
-            <Td mono>{o.publicPath ? `/${s.tenant}/v${s.version}${o.publicPath}` : <span className="text-[#525252]">no public path · {o.path}</span>}{o.draft?.meta?.publicPath && o.draft.meta.publicPath !== o.publicPath && <div className="text-[12px] text-[#8a3800]">draft: {o.draft.meta.publicPath}</div>}</Td>
+            <Td mono>{o.publicPath ? `/${s.tenant}/v${s.version}${o.publicPath}` : o.draft?.meta?.publicPath ? `/${s.tenant}/v${s.version}${o.draft.meta.publicPath}` : <span className="text-[#525252]">no public path</span>}{o.publicPath && o.draft?.meta?.publicPath && o.draft.meta.publicPath !== o.publicPath && <div className="text-[12px] text-[#8a3800]">draft: {o.draft.meta.publicPath}</div>}</Td>
             <Td>{o.target?.name}<div className="text-[12px] text-[#525252]">{o.target?.type}</div></Td>
-            <Td>{o.deprecated ? <Status tone="attn">Deprecated</Status> : s.status === 'published' ? <Status tone="pass">Live</Status> : <Status tone="draft">Draft</Status>}{o.draft && <div className="text-[12px] text-[#8a3800]">changes waiting</div>}</Td>
+            <Td>{o.deprecated ? <Status tone="attn">Deprecated</Status> : s.status === 'published' && o.publicPath ? <Status tone="pass">Live</Status> : <Status tone="draft">Draft</Status>}{o.draft && o.publicPath && <div className="text-[12px] text-[#8a3800]">changes waiting</div>}</Td>
           </tr>
         ))}
         <tr><Td mono>GET</Td><Td mono>/{s.tenant}/v{s.version}/decisions/{'{decisionId}'}</Td><Td>Past decision<div className="text-[12px] text-[#525252]">built in</div></Td><Td><Status tone="pass">Live</Status></Td></tr>
@@ -157,8 +157,8 @@ export function SpecTab({ specId }: { specId: string }) {
         </div>
       </Panel>}
 
-      <div className="grid gap-4 xl:grid-cols-[1fr_380px] items-start">
-        <div>
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_380px] items-start">
+        <div className="min-w-0 overflow-x-auto">
           <Table head={['Field', 'Type', 'Required', 'Nullable', 'Constraints', 'Example', '']} search={false as any}>
             {list.map(r => {
               const n = r.resolved; const on = sel && sel.join('/') === r.path.join('/');

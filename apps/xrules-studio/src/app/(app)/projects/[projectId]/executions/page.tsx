@@ -1,4 +1,5 @@
 'use client';
+import { GroupedList, useServerTableQuery } from '@/components/ui/GroupedList';
 import { useQuery } from '@tanstack/react-query';
 import { Activity } from 'lucide-react';
 import { PageContent, PageHeader } from '@/components/layout/AppShell';
@@ -9,12 +10,12 @@ import { executionsApi, api } from '@/lib/api';
 import { Table, Td, Tag, fmtTime } from '@/components/pipeline/ui';
 
 export default function ExecutionsPage() {
-  const { projectId } = useParams<{ projectId: string }>();
-  const { data: rows = [], isLoading } = useQuery({
-    queryKey: ['executions', projectId],
-    queryFn: () => executionsApi.list({ limit: 100, project_id: projectId }),
-  });
+  // server paging: search, filters, sort and page go to the server (millions of rows)
+  const tq = useServerTableQuery('executions');
+  const { projectId: pid } = useParams<{ projectId: string }>();
+  const { data: page } = useQuery({ queryKey: ['executions', pid, tq], queryFn: () => api.get<{ rows: any[]; total: number }>(`/executions?with_total=1&project_id=${pid}&page=${tq.page}&limit=${tq.size}&q=${encodeURIComponent(tq.q)}&sort=${encodeURIComponent(tq.sort)}&dir=${tq.dir}&f=${encodeURIComponent(tq.f)}`), placeholderData: (p: any) => p });
 
+  const { projectId } = useParams<{ projectId: string }>();
   const { data: flowRuns = [] } = useQuery({ queryKey: ['flow-executions', projectId], queryFn: () => api.get<any[]>(`/data/flow-executions?project_id=${projectId}`) });
 
   return (
@@ -22,7 +23,7 @@ export default function ExecutionsPage() {
       <PageHeader
         title="Executions"
         description="Live log of every rule and flow execution"
-        stats={[{ label: 'Recent', value: rows.length }]}
+        stats={page ? [{ label: 'Executions', value: page.total.toLocaleString() }] : undefined}
       />
       {flowRuns.length > 0 && (
         <div className="mb-8">
@@ -39,24 +40,16 @@ export default function ExecutionsPage() {
           </Table>
         </div>
       )}
-      <EntityTable
-        rows={rows}
-        isLoading={isLoading}
+      <GroupedList listKey="executions" groupDefault="none" server={{ total: page?.total ?? 0 }} isLoading={!page}
+        rows={(page?.rows || []).map((r: any) => ({ ...r, name: r.ruleName || r.rule?.name || r.flow?.name || 'unnamed', updatedAt: r.createdAt, status: r.status }))}
         emptyText="No executions yet"
-        emptyIcon={Activity}
+        hrefFor={(r: any) => `/p/${projectId}/executions/${r.id}`}
         columns={[
-          { header: 'Rule', cell: (r: any) => (
-              <div>
-                <div className="text-sm font-medium">{r.ruleName || r.rule?.name || 'unnamed'}</div>
-                
-              </div>
-            ),
-          },
-          { header: 'Status', cell: (r: any) => <StatusPill status={r.status} /> },
-          { header: 'Duration', cell: (r: any) => <span className="tabular-nums">{r.duration ?? '—'} ms</span>, align: 'right' },
-          { header: 'When', cell: (r: any) => <span className="text-[#525252]">{fmtTime(r.createdAt)}</span>, align: 'right' },
-        ]}
-      />
+          { header: 'Rule', cell: (r: any) => r.name, value: (r: any) => r.name },
+          { header: 'Status', cell: (r: any) => <StatusPill status={r.status} />, value: (r: any) => String(r.status || '').toUpperCase() },
+          { header: 'Duration', cell: (r: any) => <span className="tabular-nums">{r.duration ?? '—'} ms</span>, align: 'right', value: (r: any) => r.duration, type: 'number' },
+          { header: 'When', cell: (r: any) => <span className="text-[#525252]">{fmtTime(r.createdAt)}</span>, align: 'right', value: (r: any) => r.createdAt, type: 'date' },
+        ]} />
     </PageContent>
   );
 }

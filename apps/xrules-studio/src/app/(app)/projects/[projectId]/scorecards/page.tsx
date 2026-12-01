@@ -22,6 +22,7 @@ export default function ScorecardsPage() {
   const { data: list = [] } = useQuery({ queryKey: ['scorecards', projectId], queryFn: () => api.get<any[]>(`/platform/scorecards?project_id=${projectId}`) });
   const [sel, setSel] = useState(search.get('id') || '');
   const urlSel = useSearchParams()?.get('sel') || '';
+  const { data: scRules = [] } = useQuery({ queryKey: ['rules', projectId, 'scorecards'], queryFn: () => api.get<any[]>(`/rules?project_id=${projectId}`).then(rs => rs.filter((r: any) => String(r.type).toUpperCase() === 'SCORECARD')) });
   const id = urlSel || sel || (list as any[])[0]?.id || '';
   const { data: sc, error: loadErr } = useQuery({ queryKey: ['scorecard', id], queryFn: () => api.get<any>(`/platform/scorecards/${id}`), enabled: !!id });
   const refresh = () => { qc.invalidateQueries({ queryKey: ['scorecards', projectId] }); qc.invalidateQueries({ queryKey: ['scorecard', id] }); };
@@ -44,9 +45,11 @@ export default function ScorecardsPage() {
       <div className="page-head"><h1 className="text-[28px] leading-9 text-[#161616]">Scorecards</h1></div>
       {err && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
             <div className="mb-4"><GroupedList listKey="scorecards" groupDefault="tag"
-        rows={(list as any[]).map((x: any) => ({ ...x, name: `${x.code} · ${x.name}`, tags: [x.ownerTeam].filter(Boolean), product: x.products?.[0]?.product || null, status: x.latestApproved ? 'Approved' : 'Draft' }))}
+        rows={[...(list as any[]).map((x: any) => ({ ...x, name: `${x.code} · ${x.name}`, tags: [x.ownerTeam].filter(Boolean), product: x.products?.[0]?.product || null, status: x.latestApproved ? 'Approved' : 'Draft' })),
+          // scorecard rules made in products (not yet a shared scorecard) are scorecards too
+          ...(scRules as any[]).filter(r => !(list as any[]).some((x: any) => x.id === r.id)).map(r => ({ id: r.id, name: r.name, products: [], latestApproved: r.status === 'published' ? r.version : null, status: r.status === 'published' ? 'Live' : 'Draft', tags: ['In a product'], _rule: true }))]}
         emptyText="No scorecards in this project yet"
-        hrefFor={(x: any) => `/p/${projectId}/scorecards?sel=${x.id}`}
+        hrefFor={(x: any) => x._rule ? `/p/${projectId}/rules/${x.id}` : `/p/${projectId}/scorecards?sel=${x.id}`}
         columns={[
           { header: 'Scorecard', cell: (x: any) => <span className={x.id === id ? 'font-semibold' : ''}>{x.name}</span> },
           { header: 'Approved', cell: (x: any) => <span className="text-[13px] text-[#525252]">v{x.latestApproved ?? '—'}</span> },

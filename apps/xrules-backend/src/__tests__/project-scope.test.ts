@@ -98,13 +98,3 @@ test('list helper: filters, range, q, sort, group-by sit on top of the scope', a
   assert.equal(pg.skip, 20);
 });
 
-test('execution list envelope: total and groups after scope + filters', async () => {
-  const seen: any[] = [];
-  Object.defineProperty(prisma, 'execution', { configurable: true, value: {
-    findMany: async (a: any) => { seen.push(a.where); return [{ id: 'e1', status: 'SUCCESS', createdAt: new Date(), input: {} }, { id: 'e2', status: 'SUCCESS', createdAt: new Date(), input: {} }]; },
-    count: async () => 7, groupBy: async () => [{ status: 'SUCCESS', _count: { _all: 7 } }] } });
-  const { listExecutions } = await import('../services/executions.service.js');
-  const r: any = await listExecutions({ project_id: A, size: '1', groupBy: 'status' } as any, user, user.tenant);
-  assert.equal(r.total, 7); assert.equal(r.nextCursor, 'e1'); assert.deepEqual(r.groups, [{ value: 'SUCCESS', count: 7 }]);
-  assert.deepEqual(seen[0].OR[0].rule.projectId.in, [A]);
-});

@@ -1576,3 +1576,51 @@ model ListView {
   @@index([workspaceId, list])
   @@map("list_views")
 }
+
+// Simulation results per row as packed columns (platform/sim-results.ts): dashboards aggregate them on the server.
+model SimCol {
+  runId String
+  chunk Int
+  col   String
+  kind  String
+  rows  Int
+  dict  Json?
+  data  Bytes
+
+  @@id([runId, chunk, col])
+  @@map("sim_cols")
+}
+
+// Dashboards people build (platform/dashboards.ts): a data source, widgets on a grid, variables, annotations and a
+// scheduled report; private or shared with the team; a template when kept for a product or the team to start from.
+model Dashboard {
+  id         String    @id @default(cuid())
+  projectId  String
+  topicId    String?
+  name       String
+  shared     Boolean   @default(false)
+  template   Boolean   @default(false)
+  owner      String?
+  source     Json
+  spec       Json
+  pins       Json?
+  tags       String[]  @default([])
+  reportNext DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([projectId])
+  @@index([reportNext])
+  @@map("dashboards")
+}
+
+// The dashboard a person last opened in a scope (e.g. a product's simulation results): opened by default next time.
+model DashboardPref {
+  userId      String
+  scope       String
+  dashboardId String
+  updatedAt   DateTime @updatedAt
+
+  @@id([userId, scope])
+  @@map("dashboard_prefs")
+}

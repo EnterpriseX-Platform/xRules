@@ -290,7 +290,7 @@ export function TableDesigner({
               if (!visible) return null;
               const isMatched = matchedRowIds.has(r.id);
               return (
-                <tr key={r.id} className={cn(
+                <tr key={r.id} data-row={ri + 1} className={cn(
                   'border-b border-border/50 transition-colors',
                   isMatched && 'ring-2 ring-ok/40 bg-ok/10',
                   !isMatched && isDup && 'bg-warn/5',

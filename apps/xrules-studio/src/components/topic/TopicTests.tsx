@@ -218,7 +218,7 @@ export function TopicTests({ projectId, topicId, focusId, canWrite = true, outpu
                 <span className={k.ok ? 'text-[#198038]' : 'text-[#da1e28]'}>{k.ok ? `${show(e.value)} · matches` : `${show(readPath(r.output, e.path))} · expected ${show(e.value)}`}</span></div>) : <div key={i} className="text-[#da1e28]">{k.message}</div>; })}
             {trace.length > 0 && <div><div className="text-[12px] text-[#525252] mb-1">How it was decided</div><ol className="m-0 pl-5 space-y-1.5">{trace.map(t => (
               <li key={t.id} className="break-words"><span className="font-semibold text-[#161616]">{t.name}</span>{' '}
-                {t.error ? <span className="text-[#da1e28]">could not run: {t.error}</span> : t.lines?.length ? <>used line {t.lines.join(', ')}</> : <>no line applied</>}
+                {t.error ? <span className="text-[#da1e28]">could not run: {t.error}</span> : t.lines?.length ? <>used {t.lines.map((n: number, i: number) => <span key={n}>{i ? ', ' : ''}<Link href={`/p/${projectId}/rules/${t.id}?line=${n}`}>line {n}</Link></span>)}</> : <>no line applied</>}
                 {t.added?.length ? <> · set {t.added.join(', ')}</> : null}{t.decision ? <> · decision {t.decision}</> : null}</li>))}</ol></div>}
             <Link href={`/p/${projectId}/why?topic=${topicId}&case=${selCase.id}`} className="inline-block">Open full explanation</Link>
           </>); })()}

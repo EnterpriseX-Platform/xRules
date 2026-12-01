@@ -1,100 +1,266 @@
 'use client';
-// Simulation: the product over a whole dataset of past applications, decided by two versions (Live against Draft,
-// the baseline or any release). Each run is kept and can go with an approval as evidence.
-import { useEffect, useState } from 'react';
+// Simulation, in steps on one page: 1 What to run (one version, or compare up to four) · 2 Data · 3 Measures · 4 Run ·
+// 5 Results as a dashboard (blank, a saved one, or a starter; the last one used for this product opens by default).
+// A run decides every row of the data with each version on the engine; the results are kept per row so the dashboard
+// works them out on the server. A run can go with an approval as evidence, be exported, and run again on a schedule.
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { Btn, Panel, Notice, Input, TextArea, DropZone, fileToBase64 } from '@/components/pipeline/ui';
+import { Btn, Panel, Notice, Input, TextArea, DropZone, fileToBase64, Table, Td } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { usePerms } from '@/lib/perms';
-import { SimRun, RunsTable, n0 } from '@/components/simulation/SimRun';
+import { progressText, n0, pc, STATUS, RunsTable } from '@/components/simulation/SimRun';
+import { Dashboard, useDashboards } from '@/components/dash/Dashboard';
+import { blankDashboard, Dash } from '@/components/dash/model';
+
+const STEPS = ['What to run', 'Data', 'Measures', 'Run', 'Results'];
+const KPIS = [
+  { id: 'approval', label: 'Approval rate' }, { id: 'limit', label: 'Average limit' }, { id: 'bad', label: 'Expected bad rate' },
+  { id: 'reasons', label: 'Reason mix' }, { id: 'swaps', label: 'Swaps', compare: true }, { id: 'segments', label: 'By segment' }, { id: 'score', label: 'Score distribution' },
+];
+
+/** Carbon progress indicator: done steps can be revisited, later ones open once the earlier are set */
+function Progress({ step, reach, onGo }: { step: number; reach: number; onGo: (i: number) => void }) {
+  return (
+    <ol className="flex flex-wrap gap-0 mb-6 list-none p-0" aria-label="Steps">
+      {STEPS.map((s, i) => {
+        const done = i < step, cur = i === step, open = i <= reach;
+        return (
+          <li key={s} className="flex-1 min-w-[140px]">
+            <button type="button" disabled={!open} onClick={() => onGo(i)} aria-current={cur ? 'step' : undefined}
+              className={`w-full text-left pt-2 pr-4 border-t-2 ${cur || done ? 'border-[#0f62fe]' : 'border-[#8d8d8d]'} disabled:cursor-default`}>
+              <span className="flex items-center gap-2 text-[14px]">
+                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden className="flex-none">
+                  {done ? <><circle cx="8" cy="8" r="7" fill="none" stroke="#0f62fe" strokeWidth="1" /><path d="M5 8.2l2 2 4-4.4" fill="none" stroke="#0f62fe" strokeWidth="1.5" /></>
+                    : cur ? <><circle cx="8" cy="8" r="7" fill="none" stroke="#0f62fe" strokeWidth="1" /><circle cx="8" cy="8" r="4" fill="#0f62fe" /></>
+                    : <circle cx="8" cy="8" r="7" fill="none" stroke="#8d8d8d" strokeWidth="1" />}
+                </svg>
+                <span className={cur ? 'text-[#161616] font-semibold' : open ? 'text-[#161616]' : 'text-[#8d8d8d]'}>{i + 1}. {s}</span>
+              </span>
+            </button>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
 
 export default function SimulationPage() {
   const { projectId, topicId } = useParams<{ projectId: string; topicId: string }>();
-  const run = useSearchParams().get('run');
-  const router = useRouter(); const perms = usePerms(); const qc = useQueryClient();
+  const sp = useSearchParams(); const router = useRouter(); const perms = usePerms(); const qc = useQueryClient();
+  const runId = sp.get('run');
   const { data: o } = useQuery({ queryKey: ['sim-options', topicId], queryFn: () => api.get<any>(`/platform/sim-runs/options?topic_id=${topicId}`) });
-  const { data: runs = [] } = useQuery({ queryKey: ['sim-runs', projectId, topicId], queryFn: () => api.get<any[]>(`/platform/sim-runs?project_id=${projectId}&topic_id=${topicId}`), refetchInterval: 5000 });
-  const [a, setA] = useState(''); const [b, setB] = useState(''); const [ds, setDs] = useState('');
+  const { data: runs = [] } = useQuery({ queryKey: ['sim-runs', projectId, topicId], queryFn: () => api.get<any[]>(`/platform/sim-runs?project_id=${projectId}&topic_id=${topicId}`), refetchInterval: 10000 });
+  const { data: run } = useQuery({ queryKey: ['sim-run', runId], queryFn: () => api.get<any>(`/platform/sim-runs/${runId}`), enabled: !!runId,
+    refetchInterval: q => (['QUEUED', 'RUNNING'].includes((q.state.data as any)?.status) ? 2000 : false) });
+  const [step, setStep] = useState(0);
+  // 1 what to run
+  const [vers, setVers] = useState<string[]>([]);
+  // 2 data
+  const [srcKind, setSrcKind] = useState<'dataset' | 'file' | 'sql' | 'traffic'>('dataset');
+  const [ds, setDs] = useState(''); const [fileId, setFileId] = useState(''); const [conn, setConn] = useState(''); const [sql, setSql] = useState(''); const [days, setDays] = useState('7');
+  const [limit, setLimit] = useState('');
+  // 3 measures
   const [approve, setApprove] = useState(''); const [line, setLine] = useState('FinalCreditLine'); const [risk, setRisk] = useState('');
-  const [segs, setSegs] = useState<string[]>([]); const [limit, setLimit] = useState('');
-  useEffect(() => { if (!o) return; setA(x => x || (o.versions.find((v: any) => v.ref === 'live') || o.versions.find((v: any) => v.ref === 'baseline') || o.versions[0])?.ref || '');
-    setB(x => x || 'draft'); setDs(x => x || (o.datasets[0] ? `ds:${o.datasets[0].slug}` : '')); setApprove(x => x || o.approve[0] || 'Approve'); }, [o]);
-  const [sql, setSql] = useState('');
-  // the source: a Data Set ("ds:slug"), an uploaded file ("file:id") or a query on a connection ("sql:slug")
-  const source = ds.startsWith('file:') ? { kind: 'file', fileId: ds.slice(5) } : ds.startsWith('sql:') ? { kind: 'sql', connection: ds.slice(4), sql } : { kind: 'dataset', dataset: ds.replace(/^ds:/, '') };
-  const ready = !!ds && (!ds.startsWith('sql:') || !!sql.trim());
-  const { data: f } = useQuery({ queryKey: ['sim-fields', projectId, ds, ds.startsWith('sql:') ? sql : ''], queryFn: () => api.post<any>('/platform/sim-runs/fields', { projectId, source }), enabled: ready });
-  const start = useMutation({ mutationFn: () => api.post<any>('/platform/sim-runs', { topicId, source, a, b, approve: approve.split(',').map(s => s.trim()).filter(Boolean), lineField: line.trim() || null, riskField: risk.trim() || null,
+  const [segs, setSegs] = useState<string[]>([]); const [kpis, setKpis] = useState<string[]>(KPIS.map(k => k.id)); const [custom, setCustom] = useState<{ name: string; expr: string }[]>([]);
+  useEffect(() => { if (!o) return; setVers(v => (v.length ? v : [(o.versions.find((x: any) => x.ref === 'live') || o.versions[0])?.ref].filter(Boolean)));
+    setDs(x => x || o.datasets[0]?.slug || ''); setApprove(x => x || o.approve[0] || 'Approve'); }, [o]);
+  useEffect(() => { if (runId && run) setStep(['COMPLETED'].includes(run.status) ? 4 : 3); }, [runId, run?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  const source = srcKind === 'file' ? { kind: 'file', fileId } : srcKind === 'sql' ? { kind: 'sql', connection: conn, sql } : srcKind === 'traffic' ? { kind: 'traffic', days: Number(days) || 7, topicId } : { kind: 'dataset', dataset: ds };
+  const dataReady = srcKind === 'dataset' ? !!ds : srcKind === 'file' ? !!fileId : srcKind === 'sql' ? !!conn && !!sql.trim() : true;
+  const { data: f } = useQuery({ queryKey: ['sim-fields', projectId, JSON.stringify(source)], queryFn: () => api.post<any>('/platform/sim-runs/fields', { projectId, source }), enabled: step >= 2 && dataReady });
+  const start = useMutation({ mutationFn: () => api.post<any>('/platform/sim-runs', { topicId, source, versions: vers, approve: approve.split(',').map(s => s.trim()).filter(Boolean), lineField: line.trim() || null, riskField: risk.trim() || null,
     segments: segs.map(field => ({ field })), limit: Number(limit.replace(/,/g, '')) || undefined }),
-    onSuccess: (r: any) => { qc.invalidateQueries({ queryKey: ['sim-runs'] }); router.push(`/p/${projectId}/topics/${topicId}/simulation?run=${r.id}`); } });
+    onSuccess: (r: any) => { qc.invalidateQueries({ queryKey: ['sim-runs'] }); try { sessionStorage.setItem(`sim-kpis-${r.id}`, JSON.stringify({ kpis, custom })); } catch { /* private window */ } router.push(`/p/${projectId}/topics/${topicId}/simulation?run=${r.id}`); } });
+  const act = useMutation({ mutationFn: (a: string) => api.post<any>(`/platform/sim-runs/${runId}/${a}`, {}), onSuccess: () => qc.invalidateQueries({ queryKey: ['sim-run', runId] }) });
+  const vOpts = (o?.versions || []).map((v: any) => ({ value: v.ref, label: v.label, hint: v.hint }));
+  if (srcKind === 'traffic') vOpts.push({ value: 'recorded', label: 'Live answers (recorded)', hint: 'what was decided then' });
+  const reach = runId ? (run?.status === 'COMPLETED' ? 4 : 3) : !vers.length ? 0 : !dataReady ? 1 : 2;
   const fieldOpts = (f?.fields || []).filter((x: any) => !segs.includes(x.field)).map((x: any) => ({ value: x.field, label: x.field, hint: x.numeric ? 'number, in bands' : `${x.distinct} values` }));
-  const vOpts = (o?.versions || []).map((v: any) => ({ value: v.ref, label: v.label }));
+  const newRun = () => { router.push(`/p/${projectId}/topics/${topicId}/simulation`); setStep(0); };
+  const comparing = vers.length > 1;
 
   return (
-    <div className="page-pad max-w-[1280px]">
-      <div className="text-[13px] mb-1"><Link href={`/p/${projectId}/topics/${topicId}`} className="text-[#0f62fe] hover:underline">{o?.topic?.name || 'Product'}</Link></div>
-      <h1 className="text-[28px] leading-9 text-[#161616] mb-4">Simulation</h1>
-      {run ? <SimRun id={run} projectId={projectId} /> : <div className="space-y-4">
-        {perms.write && <Panel title="New simulation">
-          <div className="grid gap-4 md:grid-cols-3">
-            <div><label className="block text-[12px] text-[#525252] mb-1.5">Version A</label><Dropdown id="sim-a" value={a} onChange={setA} options={vOpts} /></div>
-            <div><label className="block text-[12px] text-[#525252] mb-1.5">Version B</label><Dropdown id="sim-b" value={b} onChange={setB} options={vOpts} /></div>
-            <div><label className="block text-[12px] text-[#525252] mb-1.5">Rows from</label><Dropdown id="sim-ds" value={ds} onChange={setDs} placeholder="No source yet" options={[
-              ...(o?.datasets || []).map((d: any) => ({ value: `ds:${d.slug}`, label: d.name, hint: `Data set · ${n0(d.rows)} rows` })),
-              ...(o?.files || []).map((x: any) => ({ value: `file:${x.id}`, label: x.name, hint: `${x.format.toUpperCase()} file · ${n0(x.rows)} rows` })),
-              ...(o?.connections || []).map((c: any) => ({ value: `sql:${c.slug}`, label: c.name, hint: `Query on ${c.type}` }))]} /></div>
-            {ds.startsWith('sql:') && <div className="md:col-span-3"><TextArea id="sim-sql" label="Query (read only)" rows={3} value={sql} onChange={setSql} /></div>}
-            <Input id="sim-ok" label="Outcomes that count as approved" value={approve} onChange={setApprove} />
-            <Input id="sim-line" label="Limit word" value={line} onChange={setLine} mono />
-            <Input id="sim-risk" label="Risk word for the loss proxy (0 to 1)" value={risk} onChange={setRisk} mono placeholder="none" />
-            <div className="md:col-span-2"><label className="block text-[12px] text-[#525252] mb-1.5">Break down by</label>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[14px]">
-                {segs.map(s => <span key={s} className="font-mono text-[13px]">{s} <button type="button" className="text-[#0f62fe] hover:underline ml-1 font-sans" onClick={() => setSegs(segs.filter(x => x !== s))}>Remove</button></span>)}
-                {segs.length < 8 && <div className="w-[260px]"><Dropdown id="sim-seg-add" value="" placeholder="Add a field" onChange={v => setSegs([...segs, v])} options={fieldOpts} /></div>}
-              </div></div>
-            <Input id="sim-limit" label="Rows (all when empty)" value={limit} onChange={setLimit} mono />
+    <div className="page-pad max-w-[1440px]">
+      <div className="text-[13px] mb-1"><Link href={`/p/${projectId}/topics/${topicId}`} className="text-[#0f62fe] hover:underline">{o?.topic?.name || 'Product'}</Link> · <Link href={`/p/${projectId}/simulations`} className="text-[#0f62fe] hover:underline">All simulations</Link></div>
+      <div className="flex items-center gap-4 mb-4"><h1 className="text-[28px] leading-9 text-[#161616] m-0 flex-1">Simulation</h1>{runId && <Btn kind="ghost" onClick={newRun}>New simulation</Btn>}</div>
+      <Progress step={step} reach={reach} onGo={setStep} />
+
+      {step === 0 && <Panel title="What to run">
+        <div className="grid gap-4 max-w-[640px]">
+          {vers.map((v, i) => <div key={i} className="flex items-end gap-2">
+            <div className="flex-1"><label className="block text-[12px] text-[#525252] mb-1.5">{i === 0 ? 'Run' : `Compare with (${i + 1})`}</label>
+              <Dropdown id={`sim-v${i}`} value={v} onChange={x => setVers(vers.map((y, j) => (j === i ? x : y)))} options={vOpts.filter((x: any) => x.value === v || !vers.includes(x.value))} /></div>
+            {i > 0 && <button type="button" className="h-10 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setVers(vers.filter((_, j) => j !== i))}>Remove</button>}
+          </div>)}
+          {vers.length < 4 && <button type="button" className="text-left text-[14px] text-[#0f62fe] hover:underline" onClick={() => setVers([...vers, vOpts.find((x: any) => !vers.includes(x.value))?.value || ''])}>+ Compare with</button>}
+        </div>
+        <div className="flex gap-2 mt-6"><Btn onClick={() => setStep(1)} disabled={!vers.length || vers.some(v => !v)}>Next</Btn></div>
+      </Panel>}
+
+      {step === 1 && <Panel title="Data">
+        <div className="grid gap-4 md:grid-cols-3 max-w-[1000px]">
+          <div><label className="block text-[12px] text-[#525252] mb-1.5">Rows from</label><Dropdown id="sim-src" value={srcKind} onChange={v => setSrcKind(v as any)} options={[{ value: 'dataset', label: 'A saved dataset' }, { value: 'file', label: 'An uploaded CSV or Parquet file' }, { value: 'sql', label: 'A query on a connection' }, { value: 'traffic', label: 'Recent live traffic' }]} /></div>
+          {srcKind === 'dataset' && <div><label className="block text-[12px] text-[#525252] mb-1.5">Dataset</label><Dropdown id="sim-ds" value={ds} onChange={setDs} options={(o?.datasets || []).map((d: any) => ({ value: d.slug, label: d.name, hint: `${n0(d.rows)} rows` }))} placeholder="No dataset yet" /></div>}
+          {srcKind === 'file' && <div><label className="block text-[12px] text-[#525252] mb-1.5">File</label><Dropdown id="sim-file" value={fileId} onChange={setFileId} options={(o?.files || []).map((x: any) => ({ value: x.id, label: x.name, hint: `${x.format.toUpperCase()} · ${n0(x.rows)} rows` }))} placeholder="No file yet" /></div>}
+          {srcKind === 'sql' && <div><label className="block text-[12px] text-[#525252] mb-1.5">Connection</label><Dropdown id="sim-conn" value={conn} onChange={setConn} options={(o?.connections || []).map((c: any) => ({ value: c.slug, label: c.name, hint: c.type }))} placeholder="No connection" /></div>}
+          {srcKind === 'traffic' && <div><label className="block text-[12px] text-[#525252] mb-1.5">Days back</label><Dropdown id="sim-days" value={days} onChange={setDays} options={['1', '7', '14', '30', '90'].map(x => ({ value: x, label: `Last ${x} day${x === '1' ? '' : 's'}` }))} /></div>}
+          <Input id="sim-limit" label="Sample size (all rows when empty)" value={limit} onChange={setLimit} mono />
+          {srcKind === 'sql' && <div className="md:col-span-3"><TextArea id="sim-sql" label="Query (read only)" rows={3} value={sql} onChange={setSql} /></div>}
+        </div>
+        {srcKind === 'file' && perms.write && <div className="mt-4 max-w-[640px]"><UploadFile projectId={projectId} topicId={topicId} onDone={id => setFileId(id)} /></div>}
+        <div className="flex gap-2 mt-6"><Btn kind="ghost" onClick={() => setStep(0)}>Back</Btn><Btn onClick={() => setStep(2)} disabled={!dataReady}>Next</Btn></div>
+      </Panel>}
+
+      {step === 2 && <Panel title="Measures">
+        <div className="grid gap-4 md:grid-cols-3 max-w-[1000px]">
+          <Input id="sim-ok" label="Outcomes that count as approved" value={approve} onChange={setApprove} />
+          <Input id="sim-line" label="Limit word" value={line} onChange={setLine} mono />
+          <Input id="sim-risk" label="Risk word (0 to 1, or a 0/1 bad flag)" value={risk} onChange={setRisk} mono />
+        </div>
+        <div className="mt-5"><div className="text-[12px] text-[#525252] mb-2">Figures on the results</div>
+          <div className="flex flex-wrap gap-x-6 gap-y-2">{KPIS.filter(k => !k.compare || comparing).map(k => <button key={k.id} type="button" className={`ob-ck-x text-[14px] flex items-center gap-2`} onClick={() => setKpis(kpis.includes(k.id) ? kpis.filter(x => x !== k.id) : [...kpis, k.id])}>
+            <span className={`w-4 h-4 border ${kpis.includes(k.id) ? 'bg-[#0f62fe] border-[#0f62fe]' : 'border-[#8d8d8d]'}`} aria-hidden />{k.label}</button>)}</div></div>
+        <div className="mt-5 max-w-[1000px]"><div className="text-[12px] text-[#525252] mb-2">Break down by</div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[14px]">
+            {segs.map(s => <span key={s} className="font-mono text-[13px]">{s} <button type="button" className="text-[#0f62fe] hover:underline ml-1 font-sans" onClick={() => setSegs(segs.filter(x => x !== s))}>Remove</button></span>)}
+            {segs.length < 8 && <div className="w-[300px]"><Dropdown id="sim-seg-add" value="" placeholder="Add a field" onChange={v => setSegs([...segs, v])} options={fieldOpts} /></div>}
+          </div></div>
+        <div className="mt-5 max-w-[1000px]"><div className="text-[12px] text-[#525252] mb-2">Custom measures</div>
+          {custom.map((c, i) => <div key={i} className="flex gap-2 mb-2"><input className="input w-[200px]" value={c.name} placeholder="Name" onChange={e => setCustom(custom.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+            <input className="input flex-1 font-mono text-[13px]" value={c.expr} placeholder="v1.FinalCreditLine * 0.02" onChange={e => setCustom(custom.map((x, j) => (j === i ? { ...x, expr: e.target.value } : x)))} />
+            <button type="button" className="h-10 px-3 text-[14px] text-[#0f62fe]" onClick={() => setCustom(custom.filter((_, j) => j !== i))}>Remove</button></div>)}
+          <button type="button" className="text-[14px] text-[#0f62fe] hover:underline" onClick={() => setCustom([...custom, { name: `measure${custom.length + 1}`, expr: '' }])}>+ Custom measure</button></div>
+        {start.error && <div className="mt-4"><Notice kind="error">{String((start.error as any).message)}</Notice></div>}
+        <div className="flex gap-2 mt-6"><Btn kind="ghost" onClick={() => setStep(1)}>Back</Btn><Btn onClick={() => { setStep(3); start.mutate(); }} disabled={start.isPending || !perms.write}>Run simulation</Btn></div>
+      </Panel>}
+
+      {step === 3 && <Panel title="Run">
+        {!run ? <div className="text-[14px] text-[#525252]">{start.isPending ? 'Starting the run' : start.error ? String((start.error as any).message) : 'Waiting for the run'}</div> : <>
+          <div className="text-[16px] text-[#161616]">{STATUS[run.status] || run.status} · {progressText(run)}</div>
+          <div className="text-[13px] text-[#525252] mt-1">{run.path === 'engine' ? 'Decided by the engine' : `Decided by the API${run.pathWhy ? ` (${run.pathWhy})` : ''}`} · {(run.versions || []).map((v: any) => v.label).join(' · ')} · {run.source?.name}</div>
+          <div className="flex gap-2 mt-6">
+            {['QUEUED', 'RUNNING'].includes(run.status) && <><Btn kind="ghost" onClick={() => act.mutate('cancel')}>Cancel</Btn><Btn onClick={() => act.mutate('pause')}>Pause</Btn></>}
+            {['PAUSED', 'CANCELLED', 'FAILED'].includes(run.status) && <Btn onClick={() => act.mutate('resume')}>Resume</Btn>}
+            {run.status === 'COMPLETED' && <Btn onClick={() => setStep(4)}>See results</Btn>}
           </div>
-          <div className="flex items-center gap-3 mt-4">
-            <Btn onClick={() => start.mutate()} disabled={!a || !b || !ready || a === b || start.isPending}>Run simulation</Btn>
-            {a && a === b && <span className="text-[14px] text-[#525252]">Pick two different versions</span>}
-          </div>
-          {start.error && <div className="mt-3"><Notice kind="error">{String((start.error as any).message)}</Notice></div>}
-        </Panel>}
-        {perms.write && <UploadFile projectId={projectId} topicId={topicId} />}
-        {perms.write && <ScaleData projectId={projectId} topicId={topicId} datasets={o?.seeds || []} />}
-        <Panel title="Runs of this product">
-          <RunsTable runs={runs} projectId={projectId} href={r => `/p/${projectId}/topics/${topicId}/simulation?run=${r.id}`} />
-        </Panel>
-      </div>}
+        </>}
+      </Panel>}
+
+      {step === 4 && run && <Results projectId={projectId} topicId={topicId} run={run} runs={(runs as any[]).filter(x => x.id !== run.id && x.status === 'COMPLETED').map(x => ({ value: x.id, label: x.name }))} />}
+
+      {step === 0 && !runId && <div className="mt-6"><Panel title="Runs of this product"><RunsTable runs={runs} projectId={projectId} href={(r: any) => `/p/${projectId}/topics/${topicId}/simulation?run=${r.id}`} /></Panel></div>}
     </div>
   );
 }
 
-/** a large dataset made on the server from a small one or from this product's test cases (numbers moved a little) */
-function ScaleData({ projectId, topicId, datasets }: { projectId: string; topicId: string; datasets: any[] }) {
-  const qc = useQueryClient();
-  const [from, setFrom] = useState('cases'); const [name, setName] = useState(''); const [rows, setRows] = useState('1,000,000');
-  const make = useMutation({ mutationFn: () => api.post<any>('/platform/sim-runs/datasets/scale', { projectId, name, rows: Number(rows.replace(/,/g, '')), ...(from === 'cases' ? { fromTopic: topicId } : { fromDataset: from }) }),
-    onSuccess: () => setTimeout(() => qc.invalidateQueries({ queryKey: ['sim-options', topicId] }), 3000) });
+/** the starter widgets the Measures step asked for */
+function seedFrom(starter: Dash, run: any): Dash {
+  let pick: { kpis: string[]; custom: { name: string; expr: string }[] } | null = null;
+  try { pick = JSON.parse(sessionStorage.getItem(`sim-kpis-${run.id}`) || 'null'); } catch { /* private window */ }
+  if (!pick) return starter;
+  const want = (w: any) => {
+    const t = `${w.title} ${JSON.stringify(w.measures || [])}`;
+    if (w.type === 'figures') return true;
+    if (w.type === 'swap') return pick!.kpis.includes('swaps');
+    if (/reason/i.test(t)) return pick!.kpis.includes('reasons');
+    if (/score/i.test(t)) return pick!.kpis.includes('score');
+    if (/segment|\$segment/i.test(t)) return pick!.kpis.includes('segments');
+    if (/limit|line/i.test(t)) return pick!.kpis.includes('limit');
+    return true;
+  };
+  const fig = (m: any) => (/approval/i.test(m.label) ? pick!.kpis.includes('approval') : /limit/i.test(m.label) ? pick!.kpis.includes('limit') : /bad/i.test(m.label) ? pick!.kpis.includes('bad') : true);
+  const custom = pick.custom.filter(c => c.name && c.expr);
+  return { ...starter, calc: custom, widgets: [...starter.widgets.filter(want).map(w => (w.type === 'figures' ? { ...w, measures: [...(w.measures || []).filter(fig), ...custom.map(c => ({ label: c.name, agg: 'avg', field: c.name }))] } : w))] };
+}
+
+function Results({ projectId, topicId, run, runs }: { projectId: string; topicId: string; run: any; runs: { value: string; label: string }[] }) {
+  const k = (run.versions || []).length || 1;
+  const { list, starters, reload } = useDashboards(projectId, 'simulation', topicId);
+  const scope = `sim:${topicId}`;
+  const { data: pref } = useQuery({ queryKey: ['dash-pref', scope], queryFn: () => api.get<any>(`/platform/dashboards/pref?scope=${encodeURIComponent(scope)}`) });
+  const options = useMemo(() => [
+    { value: 'blank', label: 'Blank dashboard' },
+    ...list.map(d => ({ value: d.id!, label: d.name, hint: d.template ? 'template' : d.shared ? 'team' : 'yours' })),
+    ...starters.filter(s => (k > 1 ? s.for === 'compare' : s.for === 'single') || !s.for).map(s => ({ value: s.id!, label: s.name, hint: 'starter' })),
+  ], [list, starters, k]);
+  const [choice, setChoice] = useState('');
+  useEffect(() => { if (!choice && options.length > 1) setChoice(pref?.dashboardId && options.some(x => x.value === pref.dashboardId) ? pref.dashboardId : (k > 1 ? 'starter:sim-compare' : 'starter:sim-overview')); }, [pref, options.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const choose = (v: string) => { setChoice(v); api.post('/platform/dashboards/pref', { scope, dashboardId: v }).catch(() => {}); };
+  const base: Dash | null = useMemo(() => {
+    if (!choice) return null;
+    const src = { kind: 'simulation' as const, runId: run.id, topicId };
+    if (choice === 'blank') return { ...blankDashboard(src), name: `${run.name} · dashboard`, topicId };
+    const d = list.find(x => x.id === choice) || starters.find(x => x.id === choice); if (!d) return null;
+    return { ...(d.starter ? seedFrom(d, run) : d), source: src, topicId };
+  }, [choice, list, starters, run.id]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <Panel title="Make a large dataset">
-      <div className="grid gap-4 md:grid-cols-4 items-end">
-        <div><label className="block text-[12px] text-[#525252] mb-1.5">Start from</label><Dropdown id="sim-from" value={from} onChange={setFrom} options={[{ value: 'cases', label: "This product's test cases" }, ...datasets.map(d => ({ value: d.slug, label: d.name, hint: `${n0(d.rows)} rows` }))]} /></div>
-        <Input id="sim-dsname" label="New dataset name" value={name} onChange={setName} />
-        <Input id="sim-rows" label="Rows" value={rows} onChange={setRows} mono />
-        <div><Btn kind="tertiary" onClick={() => make.mutate()} disabled={!name.trim() || make.isPending}>Make dataset</Btn></div>
+    <div className="space-y-4">
+      <Panel title="Results" actions={<div className="w-[320px]"><Dropdown id="sim-dash" value={choice} onChange={choose} options={options} /></div>}>
+        <div className="text-[14px] text-[#161616]">{progressText(run)} · {(run.versions || []).map((v: any) => v.label).join(' · ')} · {run.source?.name}</div>
+      </Panel>
+      {base && <div className="bg-[#f4f4f4] p-0"><Dashboard key={`${choice}:${run.id}`} projectId={projectId} initial={base} embedded runs={runs} versions={k} onSaved={d => { reload(); if (d.id) choose(d.id); }} /></div>}
+      {k > 1 && <SwapSample run={run} />}
+      <Outputs projectId={projectId} run={run} />
+    </div>
+  );
+}
+
+/** rows that move between the first version and another, personal fields masked; Why decides the row again with its trace */
+function SwapSample({ run }: { run: any }) {
+  const [dir, setDir] = useState<'ad' | 'da'>('ad'); const [vs, setVs] = useState('2'); const [why, setWhy] = useState<any>(null);
+  const { data: rows = [] } = useQuery({ queryKey: ['sim-swaps', run.id, dir, vs], queryFn: () => api.get<any[]>(`/platform/sim-runs/${run.id}/swaps?dir=${dir}&vs=${vs}`) });
+  const labels = (run.versions || []).map((v: any) => v.label);
+  const keys = Array.from(new Set((rows as any[]).flatMap(r => Object.keys(r.input || {}).filter(k => typeof r.input[k] !== 'object' && !k.startsWith('__'))))).slice(0, 6);
+  const explain = useMutation({ mutationFn: (input: any) => api.post<any>(`/platform/topics/${run.topicId}/run`, { input }), onSuccess: setWhy });
+  return (
+    <Panel title="Swap sample" actions={<div className="flex gap-2">
+      {labels.length > 2 && <div className="w-[220px]"><Dropdown value={vs} onChange={setVs} options={labels.slice(1).map((l: string, i: number) => ({ value: String(i + 2), label: `${labels[0]} → ${l}` }))} /></div>}
+      <div className="w-[220px]"><Dropdown value={dir} onChange={v => setDir(v as any)} options={[{ value: 'ad', label: 'Approved to declined' }, { value: 'da', label: 'Declined to approved' }]} /></div></div>}>
+      <div className="overflow-x-auto"><Table head={['Row', labels[0], labels[Number(vs) - 1], ...keys, '']}>
+        {(rows as any[]).slice(0, 25).map(r => <tr key={r.row}><Td mono>{r.row}</Td>
+          <Td>{r.a.outcome}{r.a.reason ? ` · ${r.a.reason}` : ''}{r.a.line != null ? ` · ${n0(r.a.line)}` : ''}</Td>
+          <Td>{r.b.outcome}{r.b.reason ? ` · ${r.b.reason}` : ''}{r.b.line != null ? ` · ${n0(r.b.line)}` : ''}</Td>
+          {keys.map(k => <Td key={k} mono>{r.input[k] == null ? '—' : String(r.input[k])}</Td>)}
+          <Td><button className="text-[#0f62fe] hover:underline text-[14px]" onClick={() => explain.mutate(r.input)}>Why</button></Td></tr>)}
+      </Table></div>
+      {why && <div className="mt-4 text-[13px]"><div className="text-[14px] font-semibold mb-2">Why (the draft decides this row again): {why.output?.outcome} · {why.output?.reason || 'no reason'}</div>
+        {(why.trace || []).map((t: any, i: number) => <div key={i} className="py-1 border-b border-[#e0e0e0]">{t.name}{t.added?.length ? ` · raised ${t.added.join(', ')}` : ''}{t.cleared?.length ? ` · cleared ${t.cleared.join(', ')}` : ''}{t.decision ? ` · decision ${t.decision}` : ''}{t.error ? ` · ${t.error}` : ''}</div>)}</div>}
+    </Panel>
+  );
+}
+
+/** attach to an approval (with the dashboard's figures), and run again on a schedule */
+function Outputs({ projectId, run }: { projectId: string; run: any }) {
+  const qc = useQueryClient();
+  const { data: reviews = [] } = useQuery({ queryKey: ['reviews', projectId, 'pending'], queryFn: () => api.get<any[]>(`/platform/reviews?project_id=${projectId}`) });
+  const [rv, setRv] = useState(''); const [msg, setMsg] = useState('');
+  const pending = (reviews as any[]).filter(r => r.status === 'PENDING');
+  const attach = useMutation({ mutationFn: async () => {
+    // the dashboard as shown: each widget's title and its numbers
+    const s = run.summary || {};
+    const snapshot = { versions: (s.versions || []).map((v: any) => ({ label: v.label, approvalRate: v.approvalRate, avgLine: v.avgLine, lossRate: v.lossRate })), swaps: s.swaps || [], at: new Date().toISOString() };
+    return api.post(`/platform/sim-runs/${run.id}/attach`, { reviewId: rv, snapshot });
+  }, onSuccess: () => { setMsg('Attached to the approval'); qc.invalidateQueries({ queryKey: ['reviews'] }); } });
+  const sched = useMutation({ mutationFn: (every: string) => api.post<any>(`/platform/sim-runs/${run.id}/schedule`, { every }), onSuccess: (r: any) => { setMsg(r.every ? `Runs again every ${r.every} · next ${new Date(r.next).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}` : 'No schedule'); qc.invalidateQueries({ queryKey: ['sim-run', run.id] }); } });
+  return (
+    <Panel title="Evidence and schedule">
+      <div className="grid gap-4 md:grid-cols-2 max-w-[1000px] items-end">
+        <div className="flex gap-2 items-end"><div className="flex-1"><label className="block text-[12px] text-[#525252] mb-1.5">Attach to an approval</label><Dropdown value={rv} onChange={setRv} placeholder={pending.length ? 'Pick an approval that is waiting' : 'No approval is waiting'} options={pending.map(r => ({ value: r.id, label: r.title, hint: r.submittedBy }))} /></div>
+          <Btn kind="tertiary" disabled={!rv || attach.isPending} onClick={() => attach.mutate()}>Attach</Btn></div>
+        <div><label className="block text-[12px] text-[#525252] mb-1.5">Run again</label><Dropdown value={run.schedule?.every || 'off'} onChange={v => sched.mutate(v)} options={[{ value: 'off', label: 'Not on a schedule' }, { value: 'day', label: 'Every day' }, { value: 'week', label: 'Every week' }]} /></div>
       </div>
-      {make.data && <div className="mt-3 text-[14px]">Making {n0(make.data.rows)} rows as {make.data.dataset}. It shows under Dataset when it is ready.</div>}
-      {make.error && <div className="mt-3"><Notice kind="error">{String((make.error as any).message)}</Notice></div>}
+      {msg && <div className="mt-3 text-[14px]">{msg}</div>}
+      {(attach.error || sched.error) && <div className="mt-3"><Notice kind="error">{String(((attach.error || sched.error) as any).message)}</Notice></div>}
+      {run.summary && <div className="mt-3 text-[13px] text-[#525252]">{(run.summary.versions || []).map((v: any) => `${v.label}: approval ${pc(v.approvalRate)}`).join(' · ')}</div>}
     </Panel>
   );
 }
 
 /** a CSV or Parquet file as a source: sent in parts, then checked (rows counted, columns named) */
-function UploadFile({ projectId, topicId }: { projectId: string; topicId: string }) {
+function UploadFile({ projectId, topicId, onDone }: { projectId: string; topicId: string; onDone: (id: string) => void }) {
   const qc = useQueryClient();
   const [msg, setMsg] = useState(''); const [err, setErr] = useState('');
   const send = async (file: File) => {
@@ -107,15 +273,10 @@ function UploadFile({ projectId, topicId }: { projectId: string; topicId: string
         setMsg(`Sending ${file.name} · ${Math.min(100, Math.round(((at + part) / file.size) * 100))}%`);
       }
       const d = await api.post<any>(`/platform/sim-runs/files/${f.id}/done`, {});
-      setMsg(`${file.name}: ${n0(d.rows)} rows, ${d.columns.length} columns. It shows under Rows from.`);
-      qc.invalidateQueries({ queryKey: ['sim-options', topicId] });
+      setMsg(`${file.name}: ${n0(d.rows)} rows, ${d.columns.length} columns`);
+      qc.invalidateQueries({ queryKey: ['sim-options', topicId] }); onDone(f.id);
     } catch (e: any) { setMsg(''); setErr(String(e?.message || e)); }
   };
-  return (
-    <Panel title="Upload a CSV or Parquet file">
-      <DropZone onFile={send} label="Drop a CSV or Parquet file here or click to choose" accept=".csv,.parquet,text/csv" />
-      {msg && <div className="mt-3 text-[14px]">{msg}</div>}
-      {err && <div className="mt-3"><Notice kind="error">{err}</Notice></div>}
-    </Panel>
-  );
+  return (<div><DropZone onFile={send} label="Drop a CSV or Parquet file here or click to choose" accept=".csv,.parquet,text/csv" />
+    {msg && <div className="mt-3 text-[14px]">{msg}</div>}{err && <div className="mt-3"><Notice kind="error">{err}</Notice></div>}</div>);
 }

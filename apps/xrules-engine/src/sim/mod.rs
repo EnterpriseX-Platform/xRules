@@ -17,8 +17,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub struct Sim {
-    pub a: topic::Plan,
-    pub b: topic::Plan,
+    /// the versions compared (2 to 4); the first is what the others are compared with
+    pub plans: Vec<topic::Plan>,
     pub spec: agg::Spec,
     pub virt: Option<agg::Virtual>,
 }
@@ -32,8 +32,13 @@ fn err(code: StatusCode, m: impl Into<String>) -> axum::response::Response {
 }
 
 pub fn load(body: &Value) -> Result<Sim, String> {
-    let a = topic::Plan::load(body.get("a").ok_or("plan a missing")?)?;
-    let b = topic::Plan::load(body.get("b").ok_or("plan b missing")?)?;
+    let plans: Vec<topic::Plan> = match body.get("versions").and_then(|v| v.as_array()) {
+        Some(vs) => vs.iter().map(topic::Plan::load).collect::<Result<_, _>>()?,
+        None => vec![topic::Plan::load(body.get("a").ok_or("plan a missing")?)?, topic::Plan::load(body.get("b").ok_or("plan b missing")?)?],
+    };
+    if plans.is_empty() || plans.len() > 4 {
+        return Err("run 1 to 4 versions".into());
+    }
     let spec = agg::Spec::load(body.get("spec").unwrap_or(&Value::Null));
     let virt = body.get("virtual").filter(|v| !v.is_null()).map(|v| agg::Virtual {
         seeds: v.get("seeds").and_then(|s| s.as_array()).cloned().unwrap_or_default(),
@@ -43,7 +48,7 @@ pub fn load(body: &Value) -> Result<Sim, String> {
     if virt.as_ref().map_or(false, |v| v.seeds.is_empty()) {
         return Err("the made-up dataset has no seed rows".into());
     }
-    Ok(Sim { a, b, spec, virt })
+    Ok(Sim { plans, spec, virt })
 }
 
 /// POST /api/v1/sim/plans → { id } (the same plan gives the same id; loading checks every formula and cell)
@@ -93,7 +98,7 @@ pub fn run(sim: &Sim, body: &Value) -> Result<Value, String> {
     let n = threads(body.get("threads").and_then(|x| x.as_u64())).min((to - from).max(1));
     let t0 = std::time::Instant::now();
     let per = (to - from + n - 1) / n.max(1);
-    let results: Vec<Result<(agg::Agg, Vec<Value>), String>> = std::thread::scope(|s| {
+    let results: Vec<Result<(agg::Agg, Vec<Value>, agg::Cols), String>> = std::thread::scope(|s| {
         let hs: Vec<_> = (0..n).map(|k| {
             let (a, b) = (from + k * per, (from + (k + 1) * per).min(to));
             let sent = &sent;
@@ -104,19 +109,24 @@ pub fn run(sim: &Sim, body: &Value) -> Result<Value, String> {
                 } else {
                     Box::new((a..b).map(move |i| (i, js::from_json(&sent[i - from]))))
                 };
-                agg::aggregate(&sim.a, &sim.b, &sim.spec, &mut *it)
+                let plans: Vec<&topic::Plan> = sim.plans.iter().collect();
+                agg::aggregate(&plans, &sim.spec, &mut *it)
             })
         }).collect();
         hs.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("a simulation thread stopped".into()))).collect()
     });
-    let mut g = agg::Agg::default();
+    let mut g = agg::Agg::new(sim.plans.len());
     let mut samples = vec![];
+    let mut cols: agg::Cols = vec![];
     for r in results {
-        let (x, s) = r?;
+        let (x, s, c) = r?;
         agg::merge(&mut g, &x);
         samples.extend(s);
+        // the threads hold consecutive rows: their columns join in order
+        if cols.is_empty() { cols = c; } else { for (i, (_, vals)) in c.into_iter().enumerate() { cols[i].1.extend(vals); } }
     }
-    Ok(json!({ "agg": agg::to_json(&g), "samples": samples, "threads": n, "seconds": t0.elapsed().as_secs_f64() }))
+    let columns: serde_json::Map<String, Value> = cols.into_iter().map(|(k, v)| (k, Value::Array(v))).collect();
+    Ok(json!({ "agg": agg::to_json(&g), "samples": samples, "columns": columns, "threads": n, "seconds": t0.elapsed().as_secs_f64() }))
 }
 
 async fn with_sim(body: axum::body::Bytes, f: fn(&Sim, &Value) -> Result<Value, String>) -> axum::response::Response {
@@ -163,7 +173,8 @@ pub async fn post_run(body: axum::body::Bytes) -> axum::response::Response {
 /// full answers of one side, for the API's row-by-row check
 pub fn decide(sim: &Sim, body: &Value) -> Result<Value, String> {
     let (from, sent, to) = rows_of(sim, body)?;
-    let plan = if body.get("side").and_then(|s| s.as_str()) == Some("b") { &sim.b } else { &sim.a };
+    let side = match body.get("side") { Some(Value::String(x)) if x == "b" => 1, Some(Value::Number(n)) => n.as_u64().unwrap_or(0) as usize, _ => 0 };
+    let plan = sim.plans.get(side).ok_or("no such version")?;
     let mut out = vec![];
     for i in from..to {
         let row = if sent.is_empty() { sim.virt.as_ref().unwrap().row(i) } else { js::from_json(&sent[i - from]) };

@@ -59,7 +59,8 @@ export const DEFAULT_APPS: AppDef[] = [
     need: [['products', ['view']], ['models', ['view']], ['release', ['release']], ['integration', ['edit']]],
     nav: [
       { label: 'Live decisions', path: 'monitor/decisions' },
-      { label: 'Data health', path: 'monitor/data-health' },
+      { label: 'Dashboards', path: 'dashboards', project: true },
+      { label: 'Drift', path: 'monitor/data-health' },
       { label: 'Alerts', path: 'monitor/alerts' },
       { label: 'API traffic', path: 'monitor/traffic' },
       { label: 'Overview', path: 'monitor' },
@@ -121,6 +122,7 @@ export function appOfPath(path: string): string | null {
   if (first === 'approvals') return 'approvals';
   if (['apis', 'flows', 'connections', 'triggers', 'event-triggers', 'data-sets', 'datasets', 'data-flows', 'integrations', 'api-docs'].includes(first) || path.startsWith('/settings/api-keys') || path.startsWith('/settings/webhooks')) return 'integration';
   if (['releases', 'environments', 'go-live', 'live-parameters', 'bundles'].includes(first)) return 'release';
+  if (first === 'dashboards') return 'monitor';
   if (first === 'monitor' && p.startsWith('/monitor/explore')) return 'audit';
   if (first === 'monitor') return 'monitor';
   if (['audit-trail', 'audit', 'evidence-pack', 'executions'].includes(first)) return 'audit';

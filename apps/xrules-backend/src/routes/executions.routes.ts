@@ -11,6 +11,8 @@ router.get('/', authMiddleware, async (req: Request, res: Response, next: NextFu
       req.user!,
       req.tenant!,
     );
+    // the data table asks for one page and the total of all matching rows
+    if (req.query.with_total) return void res.json({ success: true, data: { rows: result.data, total: result.meta.total } });
     res.json({ success: true, ...result });
   } catch (err) { next(err); }
 });

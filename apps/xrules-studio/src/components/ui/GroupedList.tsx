@@ -1,162 +1,255 @@
 'use client';
-// One list frame for every list page (flows, rules, APIs, scorecards, products, tests): search, tag and collection
-// filters, Group by (Product, Project, Tag, Status, Owner, Last changed, none) with collapsible counted groups,
-// Collections (hand-picked, display only, private or shared) and saved Views (filters + group-by + sort, pinnable).
-// Grouping never changes ownership or rights. Default: grouped by Product, Shared last.
-import { useEffect, useMemo, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+// The one Carbon data table for every list in the studio (docs/ui-foundation.md › Lists).
+//  - toolbar: search · the page's create button · "…" (Save view, Collections, Add filter, Columns, Export)
+//  - column headers (Excel-style): sort, filter (checklist with search, or a range for numbers and dates),
+//    group by this column, hide; a filter mark on filtered columns, sort/filter marks on hover
+//  - active filters as tags with Clear all and "N of M"; batch bar replaces the toolbar while rows are selected;
+//    select all asks "this page" or "all N matching"; row actions only in the trailing … menu
+//  - Carbon pagination (50/100/200) above 50 rows; page, size, sort, group and filters live in the URL
+//  - server mode (`server`): the page gives one page of rows and the total; the same state goes to the server
+// Grouping and collections are display only: they never change ownership or rights.
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight, ArrowUp, ArrowDown, Filter as FilterIcon } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { Modal } from '@/components/pipeline/ui';
 import { BulkBar, SelectBox, useSelection, OverflowMenu } from './frame';
 import { toastChanged } from '@/lib/listRemove';
 
-export interface GLColumn<T> { header: string; cell: (row: T) => React.ReactNode; align?: 'left' | 'right'; width?: string }
+export interface GLColumn<T> {
+  header: string; cell: (row: T) => React.ReactNode; align?: 'left' | 'right'; width?: string;
+  /** the value used to sort, filter and group by this column (defaults exist for Status, Type, Project, Product, Owner, Tags, When/Made/Changed, Version) */
+  value?: (row: T) => any; type?: 'text' | 'number' | 'date';
+}
 export interface GLRow { id: string; name: string; product?: string | null; project?: string | null; tags?: string[]; status?: string | null; owner?: string | null; updatedAt?: string | Date | null }
-type GroupBy = 'product' | 'project' | 'tag' | 'status' | 'owner' | 'week' | 'month' | 'none';
-const GROUPS: { value: GroupBy; label: string }[] = [
-  { value: 'product', label: 'Product' }, { value: 'project', label: 'Project' }, { value: 'tag', label: 'Tag' }, { value: 'status', label: 'Status' },
-  { value: 'owner', label: 'Owner' }, { value: 'week', label: 'Last changed (week)' }, { value: 'month', label: 'Last changed (month)' }, { value: 'none', label: 'No grouping' },
-];
+type GroupBy = string; // 'product' | 'project' | 'tag' | 'status' | 'owner' | 'week' | 'month' | 'none' | `col:<header>`
 const SHARED = 'Shared';
 const weekOf = (d: Date) => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return `Week of ${x.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`; };
+const DEFAULT_VALUE: Record<string, { v: (r: any) => any; t?: 'number' | 'date' }> = {
+  Status: { v: r => r.status }, Stage: { v: r => r.status }, Type: { v: r => r.type || r.kind }, Project: { v: r => r.project }, Product: { v: r => r.product ?? r.name },
+  Owner: { v: r => r.owner }, 'Requested by': { v: r => r.owner }, Tags: { v: r => r.tags }, Version: { v: r => r.version, t: 'number' },
+  When: { v: r => r.updatedAt || r.createdAt, t: 'date' }, Made: { v: r => r.updatedAt || r.createdAt, t: 'date' }, Changed: { v: r => r.updatedAt, t: 'date' },
+};
+type Filter = { col: string; values?: string[]; min?: string; max?: string };
+const asText = (v: any) => Array.isArray(v) ? v.join(', ') : v === null || v === undefined || v === '' ? '—' : String(v);
 
-export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, hrefFor, onRowClick, isLoading, emptyText = 'Nothing here yet', emptyCta, groupDefault = 'product', primary, rowActions, bulkActions = [] }: {
-  listKey: 'rules' | 'flows' | 'apis' | 'scorecards' | 'products' | 'tests' | 'approvals' | 'releases';
+/** Table state kept in the URL (back and shared links restore it). */
+function useUrlState(listKey: string) {
+  const sp = useSearchParams(); const router = useRouter(); const path = usePathname();
+  const get = (k: string) => sp?.get(`${listKey}.${k}`) || '';
+  const set = (patch: Record<string, string | null>) => {
+    const q = new URLSearchParams(sp?.toString() || '');
+    for (const [k, v] of Object.entries(patch)) { const key = `${listKey}.${k}`; if (v === null || v === '') q.delete(key); else q.set(key, v); }
+    router.replace(`${path}${q.toString() ? `?${q}` : ''}`, { scroll: false });
+  };
+  return { get, set };
+}
+
+export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, hrefFor, onRowClick, isLoading, emptyText = 'Nothing here yet', emptyCta, groupDefault = 'product', primary, rowActions, bulkActions = [], server }: {
+  listKey: 'rules' | 'flows' | 'apis' | 'scorecards' | 'products' | 'tests' | 'approvals' | 'releases' | 'executions';
   tagKind?: 'rule' | 'flow' | 'api' | 'product';
   rows: T[]; columns: GLColumn<T>[]; hrefFor?: (row: T) => string | undefined; onRowClick?: (row: T) => void; isLoading?: boolean; emptyText?: string; emptyCta?: React.ReactNode; groupDefault?: GroupBy;
-  /** the page's one create button, at the far right of the toolbar */ primary?: React.ReactNode;
-  /** the row's own actions, in its trailing … menu */ rowActions?: (row: T) => { label: string; onClick?: () => void; href?: string; danger?: boolean; hidden?: boolean }[];
-  /** actions on the selected rows (batch-action bar) */ bulkActions?: { label: string; onClick: (rows: T[]) => void }[];
+  primary?: React.ReactNode;
+  rowActions?: (row: T) => { label: string; onClick?: () => void; href?: string; danger?: boolean; hidden?: boolean }[];
+  bulkActions?: { label: string; onClick: (rows: T[]) => void }[];
+  /** server paging: rows are one page; total counts all matching. The state (q, sort, dir, page, size, filters) is in the URL under `${listKey}.` */
+  server?: { total: number };
 }) {
   const router = useRouter();
   const sp = useSearchParams();
   const qc = useQueryClient();
-  const memo = `xrules:list:${listKey}`;
-  const saved = (() => { try { return JSON.parse(localStorage.getItem(memo) || '{}'); } catch { return {}; } })();
-  const [q, setQ] = useState('');
-  const [groupBy, setGroupBy] = useState<GroupBy>(saved.groupBy || groupDefault);
-  const [tag, setTag] = useState<string>(saved.tag || '');
-  const [coll, setColl] = useState<string>(saved.coll || '');
-  const [status, setStatus] = useState<string>('');
-  const [sort, setSort] = useState<'name' | 'changed'>(saved.sort || 'name');
-  const [closed, setClosed] = useState<Record<string, boolean>>({});
-  useEffect(() => { try { localStorage.setItem(memo, JSON.stringify({ groupBy, tag, coll, sort })); } catch {} }, [groupBy, tag, coll, sort]);
+  const url = useUrlState(listKey);
+  const q = url.get('q');
+  const sortCol = url.get('sort'); const dir = url.get('dir') === 'desc' ? 'desc' : 'asc';
+  const page = Math.max(1, Number(url.get('page')) || 1); const size = [50, 100, 200].includes(Number(url.get('size'))) ? Number(url.get('size')) : 50;
+  const groupBy: GroupBy = url.get('group') || groupDefault;
+  const filters: Filter[] = (() => { try { return JSON.parse(url.get('f') || '[]'); } catch { return []; } })();
+  const hidden: string[] = (url.get('hide') || '').split('|').filter(Boolean);
+  const coll = url.get('coll');
+  const setFilters = (f: Filter[]) => url.set({ f: f.length ? JSON.stringify(f) : null, page: null });
+  const [search, setSearch] = useState(q);
+  useEffect(() => { const t = setTimeout(() => { if (search !== q) url.set({ q: search || null, page: null }); }, 250); return () => clearTimeout(t); }, [search]);
 
   const { data: views = [] } = useQuery({ queryKey: ['list-views', listKey], queryFn: () => api.get<any[]>(`/platform/list-views?list=${listKey}`), retry: false });
   const collections = (views as any[]).filter(v => v.kind === 'collection');
   const savedViews = (views as any[]).filter(v => v.kind === 'view');
-  // ?view=<id> opens a saved view (from the side nav)
   const viewId = sp?.get('view') || '';
-  useEffect(() => {
-    const v = savedViews.find(x => x.id === viewId); if (!v) return;
-    const c = v.config || {}; setGroupBy(c.groupBy || groupDefault); setTag(c.tag || ''); setColl(c.coll || ''); setSort(c.sort || 'name'); setQ(c.q || '');
-  }, [viewId, savedViews.length]);
+  useEffect(() => { const v = savedViews.find(x => x.id === viewId); if (!v) return; const c = v.config || {}; url.set({ q: c.q || null, sort: c.sort || null, dir: c.dir || null, group: c.groupBy || null, f: c.f || null, hide: c.hide || null, coll: c.coll || null }); }, [viewId, savedViews.length]);
 
-  const pick = useSelection<string>();
-  const inv = () => qc.invalidateQueries({ queryKey: ['list-views', listKey] });
-  const [dialog, setDialog] = useState<null | 'collection' | 'view' | 'tag'>(null);
-  const [name, setName] = useState(''); const [shared, setShared] = useState(false); const [pinned, setPinned] = useState(true); const [target, setTarget] = useState('');
-  const create = useMutation({ meta: { silent: true }, mutationFn: (body: any) => api.post<any>('/platform/list-views', body), onSuccess: () => { inv(); qc.invalidateQueries({ queryKey: ['pinned-views'] }); } });
-  const addTo = useMutation({ meta: { silent: true }, mutationFn: ({ id, add }: { id: string; add: string[] }) => api.post<any>(`/platform/list-views/${id}`, { add }), onSuccess: inv });
-  const tagRows = useMutation({ meta: { silent: true }, mutationFn: async (t: string) => { for (const r of rows.filter(x => pick.has(x.id))) await api.put(`/platform/tags/${tagKind}/${r.id}`, { tags: Array.from(new Set([...(r.tags || []), t])) }); }, onSuccess: () => qc.invalidateQueries() });
+  const cols = columns.filter(c => !hidden.includes(c.header));
+  const valueOf = (c: GLColumn<T>, r: T) => c.value ? c.value(r) : DEFAULT_VALUE[c.header]?.v(r);
+  const typeOf = (c: GLColumn<T>) => c.type || DEFAULT_VALUE[c.header]?.t || 'text';
+  const hasValue = (c: GLColumn<T>) => !!(c.value || DEFAULT_VALUE[c.header]);
+  const byHeader = (h: string) => columns.find(c => c.header === h);
+  const extraFilterValue = (f: string, r: T) => f === 'Tag' ? r.tags : f === 'Owner' ? r.owner : undefined;
 
-  const tags = useMemo(() => Array.from(new Set(rows.flatMap(r => r.tags || []))).sort(), [rows]);
-  const shown = useMemo(() => {
-    const c = collections.find(x => x.id === coll);
-    const s = q.trim().toLowerCase();
-    return rows
-      .filter(r => !s || `${r.name} ${(r.tags || []).join(' ')} ${r.product || ''}`.toLowerCase().includes(s))
-      .filter(r => !tag || (r.tags || []).includes(tag))
-      .filter(r => !status || String(r.status || '').toLowerCase() === status)
-      .filter(r => !c || c.items.includes(r.id))
-      .sort((a, b) => sort === 'changed' ? +new Date(b.updatedAt || 0) - +new Date(a.updatedAt || 0) : a.name.localeCompare(b.name));
-  }, [rows, q, tag, coll, sort, collections, status]);
-  const statuses = useMemo(() => Array.from(new Set(rows.map(r => String(r.status || '').toLowerCase()).filter(Boolean))).sort(), [rows]);
-  const clearAll = () => { setQ(''); setTag(''); setColl(''); setStatus(''); };
-  const active = [...(status ? [{ k: 'Status', v: status, x: () => setStatus('') }] : []), ...(tag ? [{ k: 'Tag', v: tag, x: () => setTag('') }] : []), ...(coll ? [{ k: 'Collection', v: collections.find(c => c.id === coll)?.name || '', x: () => setColl('') }] : [])];
+  const filtered = useMemo(() => {
+    if (server) return rows;
+    const s = q.trim().toLowerCase(); const c = collections.find(x => x.id === coll);
+    let out = rows.filter(r => !s || `${r.name} ${(r.tags || []).join(' ')} ${r.product || ''} ${r.owner || ''}`.toLowerCase().includes(s));
+    if (c) out = out.filter(r => c.items.includes(r.id));
+    for (const f of filters) {
+      const col = byHeader(f.col); const get = (r: T) => col ? valueOf(col, r) : extraFilterValue(f.col, r);
+      if (f.values?.length) out = out.filter(r => { const v = get(r); const vs = Array.isArray(v) ? v.map(String) : [asText(v)]; return vs.some(x => f.values!.includes(x)); });
+      if (f.min || f.max) { const num = (x: any) => (col && typeOf(col) === 'date') ? +new Date(x) : Number(x); out = out.filter(r => { const v = num(get(r)); return (!f.min || v >= num(f.min)) && (!f.max || v <= num(f.max)); }); }
+    }
+    const sc = sortCol ? byHeader(sortCol) : null;
+    if (sc) { const k = (r: T) => { const v = valueOf(sc, r); return typeOf(sc) === 'date' ? +new Date(v || 0) : typeOf(sc) === 'number' ? Number(v) : asText(v).toLowerCase(); };
+      out = [...out].sort((a, b) => { const x = k(a), y = k(b); return (x < y ? -1 : x > y ? 1 : 0) * (dir === 'desc' ? -1 : 1); }); }
+    else out = [...out].sort((a, b) => a.name.localeCompare(b.name));
+    return out;
+  }, [rows, q, coll, JSON.stringify(filters), sortCol, dir, collections, server]);
+
+  const total = server ? server.total : filtered.length;
+  const paged = server || filtered.length <= 50 ? filtered : filtered.slice((page - 1) * size, page * size);
 
   const groups = useMemo(() => {
-    if (groupBy === 'none') return [{ key: '', items: shown }];
-    const m = new Map<string, T[]>();
-    const put = (k: string, r: T) => m.set(k, [...(m.get(k) || []), r]);
-    for (const r of shown) {
+    if (groupBy === 'none') return [{ key: '', items: paged }];
+    const m = new Map<string, T[]>(); const put = (k: string, r: T) => m.set(k, [...(m.get(k) || []), r]);
+    for (const r of paged) {
       if (groupBy === 'tag') { (r.tags?.length ? r.tags : ['No tag']).forEach(t => put(t, r)); continue; }
+      if (groupBy.startsWith('col:')) { const c = byHeader(groupBy.slice(4)); put(c ? asText(valueOf(c, r)) : '—', r); continue; }
       const k = groupBy === 'product' ? (r.product || SHARED) : groupBy === 'project' ? (r.project || 'This project') : groupBy === 'status' ? (r.status ? String(r.status)[0].toUpperCase() + String(r.status).slice(1).toLowerCase() : 'No status')
         : groupBy === 'owner' ? (r.owner || 'Unknown') : r.updatedAt ? (groupBy === 'week' ? weekOf(new Date(r.updatedAt)) : new Date(r.updatedAt).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })) : 'Never';
       put(k, r);
     }
-    const keys = Array.from(m.keys());
-    keys.sort((a, b) => (a === SHARED ? 1 : 0) - (b === SHARED ? 1 : 0) || (groupBy === 'week' || groupBy === 'month' ? +new Date(m.get(b)![0].updatedAt || 0) - +new Date(m.get(a)![0].updatedAt || 0) : a.localeCompare(b)));
-    // one group only: no group header (nothing to tell apart)
-    if (keys.length === 1 && groupBy !== 'tag') return [{ key: '', items: shown }];
+    const keys = Array.from(m.keys()).sort((a, b) => (a === SHARED ? 1 : 0) - (b === SHARED ? 1 : 0) || a.localeCompare(b));
+    if (keys.length === 1 && groupBy !== 'tag') return [{ key: '', items: paged }];
     return keys.map(k => ({ key: k, items: m.get(k)! }));
-  }, [shown, groupBy]);
+  }, [paged, groupBy]);
+  const [closed, setClosed] = useState<Record<string, boolean>>({});
 
-  const cols = columns.length + 1 + (rowActions ? 1 : 0);
-  // one Carbon data-table toolbar row: search left; filter button and one View menu right (only when the list is long)
-  const [menu, setMenu] = useState<null | 'view' | 'filter'>(null);
-  const rich = rows.length > 10 || savedViews.length > 0 || collections.length > 0 || !!tag || !!coll || !!status;
-  const btn = (on: boolean) => `h-10 px-3 flex items-center gap-2 text-[14px] ${on ? 'bg-[#e0e0e0]' : 'bg-white hover:bg-[#e8e8e8]'}`;
+  // selection: this page, or all matching
+  const pick = useSelection<string>();
+  const [allMatching, setAllMatching] = useState(false);
+  const selectedRows = () => allMatching ? filtered : rows.filter(r => pick.has(r.id));
+  const clearPick = () => { pick.clear(); setAllMatching(false); };
+
+  const [dialog, setDialog] = useState<null | 'collection' | 'view' | 'tag'>(null);
+  const [name, setName] = useState(''); const [shared, setShared] = useState(false); const [pinned, setPinned] = useState(true); const [target, setTarget] = useState('');
+  const inv = () => qc.invalidateQueries({ queryKey: ['list-views', listKey] });
+  const create = useMutation({ meta: { silent: true }, mutationFn: (body: any) => api.post<any>('/platform/list-views', body), onSuccess: () => { inv(); qc.invalidateQueries({ queryKey: ['pinned-views'] }); } });
+  const addTo = useMutation({ meta: { silent: true }, mutationFn: ({ id, add }: { id: string; add: string[] }) => api.post<any>(`/platform/list-views/${id}`, { add }), onSuccess: inv });
+  const tagRows = useMutation({ meta: { silent: true }, mutationFn: async (t: string) => { for (const r of selectedRows()) await api.put(`/platform/tags/${tagKind}/${r.id}`, { tags: Array.from(new Set([...(r.tags || []), t])) }); }, onSuccess: () => qc.invalidateQueries() });
+  const tags = useMemo(() => Array.from(new Set(rows.flatMap(r => r.tags || []))).sort(), [rows]);
+  const owners = useMemo(() => Array.from(new Set(rows.map(r => r.owner).filter(Boolean) as string[])).sort(), [rows]);
+
+  const exportCsv = () => {
+    const head = cols.filter(hasValue).map(c => c.header);
+    const lines = [['Name', ...head].join(','), ...filtered.map(r => [r.name, ...cols.filter(hasValue).map(c => asText(valueOf(c, r)))].map(v => `"${String(v).replace(/"/g, '""')}"`).join(','))];
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' })); a.download = `${listKey}.csv`; a.click();
+  };
+
+  // ---- column header menu
+  const [colMenu, setColMenu] = useState<string | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (!colMenu) return; const off = (e: MouseEvent) => { if (!menuRef.current?.contains(e.target as Node)) setColMenu(null); }; document.addEventListener('mousedown', off); return () => document.removeEventListener('mousedown', off); }, [colMenu]);
+  const filterOf = (h: string) => filters.find(f => f.col === h);
+  const setColFilter = (h: string, f: Partial<Filter> | null) => setFilters([...filters.filter(x => x.col !== h), ...(f && (f.values?.length || f.min || f.max) ? [{ col: h, ...f }] : [])]);
+  const [listQ, setListQ] = useState('');
+  const distinct = (c: GLColumn<T>) => Array.from(new Set(rows.flatMap(r => { const v = valueOf(c, r); return Array.isArray(v) ? v.map(String) : [asText(v)]; }))).sort();
+
+  const rich = rows.length > 10 || !!server || savedViews.length > 0 || collections.length > 0;
+  const active = [...filters.map(f => ({ k: f.col, v: f.values?.length ? f.values.join(', ') : `${f.min || '…'} – ${f.max || '…'}`, x: () => setFilters(filters.filter(y => y !== f)) })),
+    ...(coll ? [{ k: 'Collection', v: collections.find(c => c.id === coll)?.name || '', x: () => url.set({ coll: null }) }] : [])];
+  const clearAll = () => { setSearch(''); url.set({ q: null, f: null, coll: null, page: null }); };
+
   const toolbar = (
-    <div className="relative flex items-stretch border-b border-[#e0e0e0]">
-      <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search" aria-label="Search this list" className="flex-1 min-w-0 h-10 px-4 bg-white text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2" />
-      {rich && <>
-        {(tags.length > 0 || collections.length > 0 || statuses.length > 1) && <button type="button" aria-label="Filter" title="Filter" aria-expanded={menu === 'filter'} className={btn(menu === 'filter' || !!tag || !!coll)} onClick={() => setMenu(m => m === 'filter' ? null : 'filter')}>
-          <svg viewBox="0 0 32 32" width="16" height="16" fill="currentColor" aria-hidden><path d="M18 28h-4a2 2 0 01-2-2v-7.59L4.59 11A2 2 0 014 9.59V6a2 2 0 012-2h20a2 2 0 012 2v3.59a2 2 0 01-.59 1.41L20 18.41V26a2 2 0 01-2 2zM6 6v3.59l8 8V26h4v-8.41l8-8V6z"/></svg>{active.length ? <span className="text-[12px]">{active.length}</span> : null}</button>}
-        <button type="button" aria-expanded={menu === 'view'} className={btn(menu === 'view')} onClick={() => setMenu(m => m === 'view' ? null : 'view')}>View</button>
-      </>}
+    <div className="flex items-stretch border-b border-[#e0e0e0]">
+      <input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search" aria-label="Search this list" className="flex-1 min-w-0 h-10 px-4 bg-white text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2" />
+      {rich && <OverflowMenu label="List options" items={[
+        { label: 'Save view…', onClick: () => { setName(''); setShared(false); setPinned(true); setDialog('view'); } },
+        { label: 'New collection…', onClick: () => { setName(''); setShared(false); setTarget(''); setDialog('collection'); } },
+        ...collections.map(c => ({ label: `Show collection: ${c.name}`, onClick: () => url.set({ coll: c.id, page: null }) })),
+        ...(tags.length ? [{ label: 'Filter by tag…', onClick: () => setColMenu('Tag') }] : []),
+        ...(owners.length ? [{ label: 'Filter by owner…', onClick: () => setColMenu('Owner') }] : []),
+        ...(hidden.length ? [{ label: `Show hidden columns (${hidden.length})`, onClick: () => url.set({ hide: null }) }] : []),
+        { label: `Group: ${groupBy === 'none' ? 'off' : groupBy.replace(/^col:/, '')} → off`, hidden: groupBy === 'none', onClick: () => url.set({ group: 'none' }) },
+        { label: 'Group by product', hidden: groupBy === 'product', onClick: () => url.set({ group: 'product' }) },
+        { label: 'Export matching rows (CSV)', onClick: exportCsv },
+      ]} />}
       {primary && <div className="flex items-stretch [&>*]:!h-10">{primary}</div>}
-      {menu && <div className={`${menu === 'filter' ? 'fixed right-0 top-12 bottom-0 w-[320px] z-40 border-l border-[#e0e0e0] overflow-y-auto' : 'absolute right-0 top-10 z-30 w-[300px]'} bg-white shadow-[0_2px_6px_rgba(0,0,0,0.3)] p-4 space-y-4`}>
-        {menu === 'filter' ? <>
-          <div className="flex items-center"><h3 className="m-0 flex-1 text-[16px]">Filter</h3><button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setMenu(null)}>Close</button></div>
-          {statuses.length > 1 && <div><div className="text-[12px] text-[#525252] mb-1.5">Status</div><Dropdown value={status} onChange={setStatus} options={[{ value: '', label: 'Any status' }, ...statuses.map(x => ({ value: x, label: x[0].toUpperCase() + x.slice(1) }))]} /></div>}
-          {tags.length > 0 && <div><div className="text-[12px] text-[#525252] mb-1.5">Tag</div><Dropdown value={tag} onChange={setTag} options={[{ value: '', label: 'All tags' }, ...tags.map(t => ({ value: t, label: t }))]} /></div>}
-          {collections.length > 0 && <div><div className="text-[12px] text-[#525252] mb-1.5">Collection</div><Dropdown value={coll} onChange={setColl} options={[{ value: '', label: 'All items' }, ...collections.map(c => ({ value: c.id, label: `${c.name}${c.shared ? ' (team)' : ''}`, hint: `${c.items.length}` }))]} /></div>}
-        </> : <>
-          <div><div className="text-[12px] text-[#525252] mb-1.5">Group by</div><Dropdown value={groupBy} onChange={v => setGroupBy(v as GroupBy)} options={GROUPS.map(g => ({ value: g.value, label: g.label }))} /></div>
-          <div><div className="text-[12px] text-[#525252] mb-1.5">Sort</div><Dropdown value={sort} onChange={v => setSort(v as any)} options={[{ value: 'name', label: 'Name' }, { value: 'changed', label: 'Last changed' }]} /></div>
-          {savedViews.length > 0 && <div><div className="text-[12px] text-[#525252] mb-1.5">Saved view</div><Dropdown value={viewId} onChange={v => { setMenu(null); router.replace(v ? `?view=${v}` : '?', { scroll: false }); }} options={[{ value: '', label: 'None' }, ...savedViews.map(v => ({ value: v.id, label: `${v.name}${v.shared ? ' (team)' : ''}` }))]} /></div>}
-          <div className="flex gap-2 pt-1">
-            <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => { setMenu(null); setName(''); setShared(false); setPinned(true); setDialog('view'); }}>Save view</button>
-            <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => { setMenu(null); setName(''); setShared(false); setTarget(''); setDialog('collection'); }}>New collection</button>
-          </div>
-        </>}
-      </div>}
     </div>
   );
 
+  const ExtraFilter = ({ name, values }: { name: string; values: string[] }) => { const f = filterOf(name); const [qq, setQq] = useState(''); return (
+    <div ref={menuRef} className="absolute right-0 top-10 z-30 w-[280px] bg-white shadow-[0_2px_6px_rgba(0,0,0,0.3)] p-3 text-[14px]">
+      <div className="text-[12px] text-[#525252] mb-1">{name}</div>
+      <input value={qq} onChange={e => setQq(e.target.value)} placeholder="Search" className="w-full h-8 px-2 mb-2 bg-[#f4f4f4] border-b border-[#8d8d8d] outline-none" />
+      <div className="max-h-[240px] overflow-auto">{values.filter(v => v.toLowerCase().includes(qq.toLowerCase())).map(v => (
+        <label key={v} className="flex items-center gap-2 h-8"><input type="checkbox" checked={!!f?.values?.includes(v)} onChange={() => { const cur = f?.values || []; setColFilter(name, { values: cur.includes(v) ? cur.filter(x => x !== v) : [...cur, v] }); }} />{v}</label>))}</div>
+    </div>); };
+
+  const headerMenu = (c: GLColumn<T>) => {
+    const f = filterOf(c.header); const t = typeOf(c); const vals = hasValue(c) ? distinct(c) : [];
+    return (
+      <div ref={menuRef} className="absolute left-0 top-12 z-30 w-[260px] bg-white shadow-[0_2px_6px_rgba(0,0,0,0.3)] py-1 text-[14px] font-normal text-left" onClick={e => e.stopPropagation()}>
+        {hasValue(c) && <>
+          <button type="button" className="w-full text-left px-4 h-9 hover:bg-[#e8e8e8]" onClick={() => { url.set({ sort: c.header, dir: 'asc', page: null }); setColMenu(null); }}>Sort ascending</button>
+          <button type="button" className="w-full text-left px-4 h-9 hover:bg-[#e8e8e8]" onClick={() => { url.set({ sort: c.header, dir: 'desc', page: null }); setColMenu(null); }}>Sort descending</button>
+          <div className="border-t border-[#e0e0e0] my-1" />
+          {t === 'text' ? <div className="px-4 py-1">
+            <input value={listQ} onChange={e => setListQ(e.target.value)} placeholder="Search values" aria-label={`Search ${c.header} values`} className="w-full h-8 px-2 mb-1 bg-[#f4f4f4] border-b border-[#8d8d8d] outline-none" />
+            <div className="max-h-[200px] overflow-auto">{vals.filter(v => v.toLowerCase().includes(listQ.toLowerCase())).map(v => (
+              <label key={v} className="flex items-center gap-2 h-8 truncate"><input type="checkbox" checked={!!f?.values?.includes(v)} onChange={() => { const cur = f?.values || []; setColFilter(c.header, { values: cur.includes(v) ? cur.filter(x => x !== v) : [...cur, v] }); }} /><span className="truncate">{v}</span></label>))}</div>
+          </div> : <div className="px-4 py-2 grid grid-cols-2 gap-2">
+            <input type={t === 'date' ? 'date' : 'number'} aria-label={`${c.header} from`} defaultValue={f?.min} onChange={e => setColFilter(c.header, { ...f, min: e.target.value })} className="h-8 px-2 bg-[#f4f4f4] border-b border-[#8d8d8d] outline-none" />
+            <input type={t === 'date' ? 'date' : 'number'} aria-label={`${c.header} to`} defaultValue={f?.max} onChange={e => setColFilter(c.header, { ...f, max: e.target.value })} className="h-8 px-2 bg-[#f4f4f4] border-b border-[#8d8d8d] outline-none" />
+          </div>}
+          {f && <button type="button" className="w-full text-left px-4 h-9 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setColFilter(c.header, null)}>Clear filter</button>}
+          <div className="border-t border-[#e0e0e0] my-1" />
+          <button type="button" className="w-full text-left px-4 h-9 hover:bg-[#e8e8e8]" onClick={() => { url.set({ group: `col:${c.header}` }); setColMenu(null); }}>Group by this column</button>
+        </>}
+        <button type="button" className="w-full text-left px-4 h-9 hover:bg-[#e8e8e8]" onClick={() => { url.set({ hide: [...hidden, c.header].join('|') }); setColMenu(null); }}>Hide column</button>
+      </div>
+    );
+  };
+
+  const nCols = cols.length + 1 + (rowActions ? 1 : 0);
+  const pages = Math.max(1, Math.ceil(total / size));
   return (
     <div className="bg-white border border-[#e0e0e0]">
-      {pick.size ? null : toolbar}
-      {!pick.size && active.length > 0 && <div className="flex flex-wrap items-center gap-2 px-4 py-2 border-b border-[#e0e0e0] text-[13px]">
-        {active.map(a => <span key={a.k} className="inline-flex items-center gap-1 h-6 pl-2 pr-1 bg-[#e0e0e0] text-[#161616]">{a.k}: {a.v}<button type="button" aria-label={`Remove ${a.k} filter`} className="h-5 w-5 hover:bg-[#c6c6c6]" onClick={a.x}>×</button></span>)}
-        <button type="button" className="h-6 px-2 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={clearAll}>Clear all</button>
-        <span className="ml-auto text-[#525252] tabular-nums">{shown.length} of {rows.length}</span>
+      <div className="relative">
+        {pick.size || allMatching ? null : toolbar}
+        {(colMenu === 'Tag' || colMenu === 'Owner') && <ExtraFilter name={colMenu} values={colMenu === 'Tag' ? tags : owners} />}
+      </div>
+      {!(pick.size || allMatching) && (active.length > 0 || q) && <div className="flex flex-wrap items-center gap-2 px-4 py-2 border-b border-[#e0e0e0] text-[13px]">
+        {active.map(a => <span key={a.k} className="inline-flex items-center gap-1 h-6 pl-2 pr-1 bg-[#e0e0e0] text-[#161616] max-w-[320px]"><span className="truncate">{a.k}: {a.v}</span><button type="button" aria-label={`Remove ${a.k} filter`} className="h-5 w-5 hover:bg-[#c6c6c6]" onClick={a.x}>×</button></span>)}
+        {(active.length > 0 || q) && <button type="button" className="h-6 px-2 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={clearAll}>Clear all</button>}
+        <span className="ml-auto text-[#525252] tabular-nums">{total.toLocaleString()} of {(server ? server.total : rows.length).toLocaleString()}</span>
       </div>}
-      <BulkBar count={pick.size} actions={[
-        ...bulkActions.map(b => ({ label: b.label, onClick: () => { b.onClick(rows.filter(r => pick.has(r.id))); pick.clear(); } })),
+      <BulkBar count={allMatching ? total : pick.size} actions={[
+        ...bulkActions.map(b => ({ label: b.label, onClick: () => { b.onClick(selectedRows()); clearPick(); } })),
         ...(collections.length ? [{ label: 'Add to collection', onClick: () => { setTarget(collections[0].id); setDialog('collection'); } }] : []),
         ...(tagKind ? [{ label: 'Add tag', onClick: () => { setName(''); setDialog('tag'); } }] : []),
-      ]} onCancel={pick.clear} />
+      ]} onCancel={clearPick} />
+      {pick.size > 0 && !allMatching && pick.size === paged.length && total > paged.length && <div className="px-4 py-2 text-[13px] bg-[#edf5ff] border-b border-[#e0e0e0]">All {pick.size} on this page are selected · <button type="button" className="text-[#0f62fe] underline" onClick={() => setAllMatching(true)}>Select all {total.toLocaleString()} matching</button></div>}
       <div>
         <table className="w-full text-[14px] table-fixed">
           <thead className="bg-[#e0e0e0]"><tr className="text-left">
-            <th className="w-10 px-4" />
-            {columns.map((c, i) => <th key={i} className={`h-12 px-4 font-semibold text-[#161616] bg-[#e0e0e0] ${c.align === 'right' ? 'text-right' : ''}`} style={c.width ? { width: c.width } : undefined}>{c.header}</th>)}
+            <th className="w-10 px-4 bg-[#e0e0e0]"><SelectBox checked={paged.length > 0 && paged.every(r => pick.has(r.id))} onChange={() => { const on = !paged.every(r => pick.has(r.id)); paged.forEach(r => { if (on !== pick.has(r.id)) pick.toggle(r.id); }); setAllMatching(false); }} label="Select this page" /></th>
+            {cols.map(c => { const f = filterOf(c.header); const sorted = sortCol === c.header; return (
+              <th key={c.header} className={`relative h-12 px-4 font-semibold text-[#161616] bg-[#e0e0e0] ${c.align === 'right' ? 'text-right' : ''}`} style={c.width ? { width: c.width } : undefined}>
+                <button type="button" aria-haspopup="menu" aria-expanded={colMenu === c.header} onClick={() => { setListQ(''); setColMenu(m => m === c.header ? null : c.header); }} className="group inline-flex items-center gap-1 max-w-full hover:text-[#0f62fe]">
+                  <span className="truncate">{c.header}</span>
+                  {sorted ? (dir === 'desc' ? <ArrowDown className="h-3.5 w-3.5 shrink-0" /> : <ArrowUp className="h-3.5 w-3.5 shrink-0" />) : hasValue(c) && <ArrowUp className="h-3.5 w-3.5 shrink-0 opacity-0 group-hover:opacity-50" />}
+                  {f ? <FilterIcon className="h-3.5 w-3.5 shrink-0 text-[#0f62fe]" aria-label="filtered" /> : hasValue(c) && <FilterIcon className="h-3.5 w-3.5 shrink-0 opacity-0 group-hover:opacity-50" />}
+                </button>
+                {colMenu === c.header && headerMenu(c)}
+              </th>); })}
             {rowActions && <th className="w-12 bg-[#e0e0e0]" />}
           </tr></thead>
           <tbody>
-            {isLoading && [0, 1, 2].map(i => <tr key={i}><td colSpan={cols} className="h-12 border-t border-[#e0e0e0]"><div className="h-3 w-1/3 bg-[#e0e0e0] ml-4" /></td></tr>)}
-            {!isLoading && !shown.length && <tr><td colSpan={cols} className="py-10 text-center"><div className="text-[16px] text-[#161616] mb-4">{rows.length ? 'No items match these filters' : emptyText}</div>{rows.length ? <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={clearAll}>Clear filters</button> : emptyCta && <div className="flex justify-center">{emptyCta}</div>}</td></tr>}
+            {isLoading && [0, 1, 2].map(i => <tr key={i}><td colSpan={nCols} className="h-12 border-t border-[#e0e0e0]"><div className="h-3 w-1/3 bg-[#e0e0e0] ml-4" /></td></tr>)}
+            {!isLoading && !paged.length && <tr><td colSpan={nCols} className="py-10 text-center"><div className="text-[16px] text-[#161616] mb-4">{rows.length || (server && server.total) || q || filters.length ? 'No items match these filters' : emptyText}</div>{rows.length || q || filters.length ? <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={clearAll}>Clear filters</button> : emptyCta && <div className="flex justify-center">{emptyCta}</div>}</td></tr>}
             {!isLoading && groups.map(g => (
-              <GroupRows key={g.key || '_'} g={g} groupBy={groupBy} cols={cols} closed={!!closed[g.key]} toggle={() => setClosed(c => ({ ...c, [g.key]: !c[g.key] }))}>
+              <GroupRows key={g.key || '_'} g={g} cols={nCols} closed={!!closed[g.key]} toggle={() => setClosed(c => ({ ...c, [g.key]: !c[g.key] }))}>
                 {g.items.map(r => { const href = hrefFor?.(r); return (
                   <tr key={`${g.key}:${r.id}`} className={`border-t border-[#e0e0e0] hover:bg-[#e8e8e8] ${href || onRowClick ? 'cursor-pointer' : ''}`} onClick={() => onRowClick ? onRowClick(r) : href && router.push(href)}>
-                    <td className="px-4 w-10" onClick={e => e.stopPropagation()}><SelectBox checked={pick.has(r.id)} onChange={() => pick.toggle(r.id)} label={`Select ${r.name}`} /></td>
-                    {columns.map((c, i) => <td key={i} className={`h-12 px-4 truncate ${c.align === 'right' ? 'text-right' : ''}`}>{c.cell(r)}</td>)}
+                    <td className="px-4 w-10" onClick={e => e.stopPropagation()}><SelectBox checked={allMatching || pick.has(r.id)} onChange={() => { setAllMatching(false); pick.toggle(r.id); }} label={`Select ${r.name}`} /></td>
+                    {cols.map(c => <td key={c.header} className={`h-12 px-4 truncate ${c.align === 'right' ? 'text-right' : ''}`}>{c.cell(r)}</td>)}
                     {rowActions && <td className="w-12 px-1" onClick={e => e.stopPropagation()}><OverflowMenu items={rowActions(r)} /></td>}
                   </tr>); })}
               </GroupRows>
@@ -164,23 +257,31 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
           </tbody>
         </table>
       </div>
+      {total > 50 && <div className="flex flex-wrap items-center gap-4 h-12 px-4 border-t border-[#e0e0e0] text-[14px]">
+        <span className="text-[#525252]">Items per page</span>
+        <div className="w-[90px]"><Dropdown value={String(size)} onChange={v => url.set({ size: v, page: null })} options={[{ value: '50', label: '50' }, { value: '100', label: '100' }, { value: '200', label: '200' }]} /></div>
+        <span className="flex-1 tabular-nums">{((page - 1) * size + 1).toLocaleString()}–{Math.min(page * size, total).toLocaleString()} of {total.toLocaleString()}</span>
+        <span className="tabular-nums text-[#525252]">Page {page} of {pages}</span>
+        <button type="button" aria-label="Previous page" disabled={page <= 1} className="h-10 w-10 hover:bg-[#e8e8e8] disabled:opacity-30" onClick={() => url.set({ page: String(page - 1) })}>‹</button>
+        <button type="button" aria-label="Next page" disabled={page >= pages} className="h-10 w-10 hover:bg-[#e8e8e8] disabled:opacity-30" onClick={() => url.set({ page: String(page + 1) })}>›</button>
+      </div>}
       {dialog === 'view' && <Modal title="Save view" onClose={() => setDialog(null)} submitLabel="Save view" submitDisabled={!name.trim() || create.isPending}
-        onSubmit={() => create.mutate({ kind: 'view', list: listKey, name, shared, pinned, config: { groupBy, tag, coll, sort, q } }, { onSuccess: (v: any) => { setDialog(null); toastChanged(`Saved view ${v.name}${pinned ? ' · pinned in the side menu' : ''}`); router.replace(`?view=${v.id}`, { scroll: false }); } })}>
+        onSubmit={() => create.mutate({ kind: 'view', list: listKey, name, shared, pinned, config: { q, sort: sortCol, dir, groupBy, f: url.get('f'), hide: url.get('hide'), coll } }, { onSuccess: (v: any) => { setDialog(null); toastChanged(`Saved view ${v.name}${pinned ? ' · pinned in the side menu' : ''}`); } })}>
         <Field label="Name" value={name} onChange={setName} />
         <Toggle label="Share with the team" on={shared} set={setShared} /><Toggle label="Pin in the side menu" on={pinned} set={setPinned} />
       </Modal>}
       {dialog === 'collection' && <Modal title={pick.size ? `Add ${pick.size} to a collection` : 'New collection'} onClose={() => setDialog(null)} submitLabel={pick.size && target ? 'Add' : 'Create'} submitDisabled={(!target && !name.trim()) || create.isPending || addTo.isPending}
         onSubmit={() => {
-          const items = Array.from(pick.sel);
-          const done = (n: string) => { setDialog(null); pick.clear(); toastChanged(items.length ? `Added ${items.length} to ${n}` : `Made collection ${n}`); };
+          const items = selectedRows().map(r => r.id);
+          const done = (n: string) => { setDialog(null); clearPick(); toastChanged(items.length ? `Added ${items.length} to ${n}` : `Made collection ${n}`); };
           if (target) addTo.mutate({ id: target, add: items }, { onSuccess: () => done(collections.find(c => c.id === target)?.name || '') });
           else create.mutate({ kind: 'collection', list: listKey, name, shared, items }, { onSuccess: () => done(name) });
         }}>
         {pick.size > 0 && collections.length > 0 && <div className="mb-3"><div className="text-[12px] text-[#525252] mb-1.5">Collection</div><Dropdown value={target} onChange={setTarget} options={[...collections.map(c => ({ value: c.id, label: c.name })), { value: '', label: 'A new collection' }]} /></div>}
         {!target && <><Field label="Name" value={name} onChange={setName} /><Toggle label="Share with the team" on={shared} set={setShared} /></>}
       </Modal>}
-      {dialog === 'tag' && <Modal title={`Tag ${pick.size} item${pick.size === 1 ? '' : 's'}`} onClose={() => setDialog(null)} submitLabel="Add tag" submitDisabled={!name.trim() || tagRows.isPending}
-        onSubmit={() => tagRows.mutate(name.trim(), { onSuccess: () => { setDialog(null); toastChanged(`Tagged ${pick.size} with ${name.trim()}`); pick.clear(); } })}>
+      {dialog === 'tag' && <Modal title={`Tag ${selectedRows().length} item${selectedRows().length === 1 ? '' : 's'}`} onClose={() => setDialog(null)} submitLabel="Add tag" submitDisabled={!name.trim() || tagRows.isPending}
+        onSubmit={() => tagRows.mutate(name.trim(), { onSuccess: () => { setDialog(null); toastChanged(`Tagged with ${name.trim()}`); clearPick(); } })}>
         <Field label="Tag" value={name} onChange={setName} />
         {tags.length > 0 && <div className="flex flex-wrap gap-2 mt-3">{tags.slice(0, 12).map(t => <button key={t} type="button" className="h-8 px-3 border border-[#8d8d8d] text-[13px] hover:bg-[#e8e8e8]" onClick={() => setName(t)}>{t}</button>)}</div>}
       </Modal>}
@@ -188,8 +289,8 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
   );
 }
 
-function GroupRows({ g, groupBy, cols, closed, toggle, children }: { g: { key: string; items: any[] }; groupBy: GroupBy; cols: number; closed: boolean; toggle: () => void; children: React.ReactNode }) {
-  if (groupBy === 'none' || !g.key) return <>{children}</>;
+function GroupRows({ g, cols, closed, toggle, children }: { g: { key: string; items: any[] }; cols: number; closed: boolean; toggle: () => void; children: React.ReactNode }) {
+  if (!g.key) return <>{children}</>;
   return (
     <>
       <tr className="border-t border-[#e0e0e0] bg-[#f4f4f4]">
@@ -211,3 +312,10 @@ const Toggle = ({ label, on, set }: { label: string; on: boolean; set: (v: boole
     <span aria-hidden className={`w-8 h-4 rounded-full relative ${on ? 'bg-[#0f62fe]' : 'bg-[#8d8d8d]'}`}><span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white ${on ? 'left-[18px]' : 'left-0.5'}`} /></span>{label}
   </button>
 );
+
+/** The table state as server query parameters (server mode): q, sort, dir, page, size, filters. */
+export function useServerTableQuery(listKey: string) {
+  const sp = useSearchParams();
+  const g = (k: string) => sp?.get(`${listKey}.${k}`) || '';
+  return { q: g('q'), sort: g('sort'), dir: g('dir') || 'asc', page: Math.max(1, Number(g('page')) || 1), size: Number(g('size')) || 50, f: g('f') };
+}

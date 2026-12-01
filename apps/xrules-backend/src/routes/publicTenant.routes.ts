@@ -55,13 +55,13 @@ async function docs(req: Request, res: Response, next: NextFunction, apiKey?: st
   try {
     const k = await keyOf(req, res); if (!k) return;
     const A = await import('../services/apiops.service.js');
-    let specIds: string[] | undefined;
+    let specIds: string[] | undefined; let title: string | undefined;
     if (apiKey) {
-      const sp = await prisma.apiSpec.findFirst({ where: { workspaceId: k.workspaceId, version: Number(req.params.ver.slice(1)), status: 'PUBLISHED', OR: [{ slug: apiKey }, { basePath: apiKey }, { id: apiKey }] }, select: { id: true } });
+      const sp = await prisma.apiSpec.findFirst({ where: { workspaceId: k.workspaceId, version: Number(req.params.ver.slice(1)), status: 'PUBLISHED', OR: [{ slug: apiKey }, { basePath: apiKey }, { id: apiKey }] }, select: { id: true, name: true } });
       if (!sp) return notFound(res);
-      specIds = [sp.id];
+      specIds = [sp.id]; title = `${sp.name} v${req.params.ver.slice(1)}`;
     }
-    const doc = await A.openapi31({ tenant: req.params.tenant, version: Number(req.params.ver.slice(1)), specIds, onlyPublished: true, origin: origin(req) });
+    const doc = await A.openapi31({ tenant: req.params.tenant, version: Number(req.params.ver.slice(1)), specIds, onlyPublished: true, origin: origin(req), title });
     if (/\.yaml$/.test(req.path)) { res.type('application/yaml').send(A.toYaml(doc)); return; }
     res.json(doc);
   } catch (e) { next(e); }

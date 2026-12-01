@@ -94,6 +94,8 @@ impl Dmn {
 }
 
 pub struct Plan {
+    /// the answer each row already carries (live traffic: what was decided then, in `__recorded`)
+    pub recorded: bool,
     pub steps: Vec<Step>,
     pub cat: Catalogue,
     pub types: HashMap<String, String>,
@@ -197,6 +199,7 @@ impl Plan {
         let outs = t.get("outputs").cloned().unwrap_or(Value::Null);
         let types = p.get("types").and_then(|x| x.as_object()).map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string())).collect()).unwrap_or_default();
         Ok(Plan {
+            recorded: p.get("recorded").and_then(|r| r.as_bool()).unwrap_or(false),
             steps,
             cat: Catalogue { list, by_code, no_reason: NoReason { outcome: s_of(nr.get("outcome")), result: s_of(nr.get("result")) } },
             types,
@@ -239,6 +242,9 @@ impl Plan {
 
     /// One applicant through every step. Returns the final output (outcome, reason, reasons and every word set).
     pub fn decide(&self, input: &V) -> Result<Obj, String> {
+        if self.recorded {
+            return match input.prop("__recorded") { V::O(o) => Ok((*o).clone()), _ => Err("no recorded answer".into()) };
+        }
         let input_obj: Obj = match input { V::O(o) => (**o).clone(), _ => Obj::new() };
         if let Some(p) = input_obj.get("product").and_then(|p| p.as_str()).map(|p| p.trim()).filter(|p| !p.is_empty()) {
             if self.product.as_deref() != Some(p) {

@@ -361,3 +361,14 @@ export async function createDraft(id: string, index: number, user: AuthUser) {
   await prisma.simulation.update({ where: { id: s.id }, data: { result: { ...r, draft } } });
   return draft;
 }
+
+/** A candidate as a version to simulate at scale (large-scale simulation, platform/simulation.ts): its rule
+ *  definitions and live settings, and a name people recognise. */
+export async function candidateOverrides(id: string, index: number, user: AuthUser): Promise<Candidate & { label: string }> {
+  const s = await load(id, user); const c = s.config as any as OptimiseConfig; const r: any = s.result;
+  const pt = r?.points?.[index]; if (!pt) throw new NotFoundError('Candidate');
+  const t = await prisma.topic.findFirst({ where: { id: c.topicId } }); if (!t) throw new NotFoundError('Product');
+  const base = await baseDefinitions(t);
+  const cand = await buildCandidate(t, c.params, pt.v, base.overrides);
+  return { ...cand, label: `${s.name} · candidate ${index + 1}` };
+}

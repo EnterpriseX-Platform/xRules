@@ -32,6 +32,7 @@ export default function Launcher() {
   const perms = usePerms();
   const { apps, loading } = useApps();
   const { data: h } = useQuery({ queryKey: ['home'], queryFn: () => api.get<any>('/platform/home'), retry: false });
+  const { data: pinned = [] } = useQuery({ queryKey: ['home-dash'], queryFn: () => api.get<any[]>('/platform/dashboards/home'), retry: false });
   const last = lastApp();
   useEffect(() => { if (!loading && apps.length === 1 && !sp?.get('noaccess')) router.replace(appHref(apps[0].id)); }, [loading, apps.length]);
   const noAccess = sp?.get('noaccess');
@@ -58,6 +59,8 @@ export default function Launcher() {
           ))}
         </div>
       )}
+      {(pinned as any[]).length > 0 && <div className="mt-8"><h2 className="text-[16px] text-[#161616] mb-2">Dashboards</h2>
+        <div className="grid gap-px bg-[#e0e0e0] border border-[#e0e0e0] sm:grid-cols-2 lg:grid-cols-4">{(pinned as any[]).map(d => <Link key={d.id} href={`/p/${d.projectId}/dashboards/${d.id}`} prefetch={false} className="bg-white p-4 hover:bg-[#e8e8e8] hover:no-underline text-[#161616]"><div className="text-[14px]">{d.name}</div><div className="text-[13px] text-[#525252]">{d.project}</div></Link>)}</div></div>}
       <div className="mt-6 text-[14px]"><Link href="/my-work">My work</Link></div>
     </div>
   );

@@ -7,13 +7,16 @@ export interface SimSpec {
   segments: { field: string; bands?: number[] }[]; mask: string[]; samplesPerSlice: number;
 }
 export interface Side { approved: number; line: number; lineN: number; el: number; elN: number; errors: number; outcomes: Record<string, number>; reasons: Record<string, number>; top: Record<string, number> }
-export interface SegCell { n: number; aApproved: number; bApproved: number; aLine: number; bLine: number; aEl: number; bEl: number }
-export interface Agg { n: number; ms: number; a: Side; b: Side; ad: number; da: number; changed: number; seg: Record<string, Record<string, SegCell>> }
-export interface Sample { idx: number; dir: 'ad' | 'da'; input: any; a: Pick1; b: Pick1 }
+/** a segment value: rows, and per version approved, limit and loss proxy */
+export interface SegCell { n: number; ap: number[]; line: number[]; el: number[] }
+/** version k against the first: approved → declined, declined → approved, outcome changed */
+export interface Swap { ad: number; da: number; changed: number }
+export interface Agg { n: number; ms: number; v: Side[]; sw: Swap[]; seg: Record<string, Record<string, SegCell>> }
+export interface Sample { idx: number; dir: 'ad' | 'da'; vs?: number; input: any; a: Pick1; b: Pick1; all?: Pick1[] }
 type Pick1 = { outcome: any; reason: any; line: number | null; reasons: string[] }
 
 export const emptySide = (): Side => ({ approved: 0, line: 0, lineN: 0, el: 0, elN: 0, errors: 0, outcomes: {}, reasons: {}, top: {} });
-export const emptyAgg = (): Agg => ({ n: 0, ms: 0, a: emptySide(), b: emptySide(), ad: 0, da: 0, changed: 0, seg: {} });
+export const emptyAgg = (k = 2): Agg => ({ n: 0, ms: 0, v: Array.from({ length: k }, emptySide), sw: Array.from({ length: k }, () => ({ ad: 0, da: 0, changed: 0 })), seg: {} });
 
 export const getPath = (o: any, p: string) => { let v = o; for (const k of p.split('.')) { if (v == null) return undefined; v = v[k]; } return v; };
 const num = (v: any): number | null => { const x = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN; return Number.isFinite(x) ? x : null; };
@@ -44,9 +47,9 @@ export function bandOf(v: any, bands?: number[]): string {
 const bandKey = (v: string): number | null => { if (v.startsWith('< ')) return -Infinity; const m = v.match(/^(≥ )?(-?[\d,.]+)( to < |$)/); return m ? Number(m[2].replace(/,/g, '')) : null; };
 const fmt = (x: number) => (Math.abs(x) >= 1000 ? Math.round(x).toLocaleString('en-US') : String(Math.round(x * 100) / 100));
 
-/** Decide a slice both ways and add it up. */
+/** Decide a slice both ways and add it up (the API's own path: two versions). */
 export async function aggregateSlice(spec: SimSpec, A: { decide: (i: any, o?: any) => Promise<{ output: any }> }, B: typeof A, rows: any[], base: number): Promise<{ agg: Agg; samples: Sample[] }> {
-  const agg = emptyAgg(); const samples: Sample[] = [];
+  const agg = emptyAgg(2); const samples: Sample[] = [];
   const ok = new Set(spec.approve.map(x => x.toLowerCase()));
   const mask = new Set(spec.mask.map(x => x.toLowerCase()));
   let sad = 0, sda = 0;
@@ -54,7 +57,7 @@ export async function aggregateSlice(spec: SimSpec, A: { decide: (i: any, o?: an
   for (let k = 0; k < rows.length; k++) {
     const input = rows[k] || {};
     const sides: { o: any; approved: boolean; line: number | null; risk: number | null }[] = [];
-    for (const [c, side] of [[A, agg.a], [B, agg.b]] as const) {
+    for (const [c, side] of [[A, agg.v[0]], [B, agg.v[1]]] as const) {
       let o: any = null;
       try { o = (await c.decide(input, { lines: false })).output || {}; } catch { side.errors++; }
       const outcome = o ? (o.outcome == null || o.outcome === '' ? '(none)' : String(o.outcome)) : '(error)';
@@ -73,20 +76,19 @@ export async function aggregateSlice(spec: SimSpec, A: { decide: (i: any, o?: an
     const [a, b] = sides;
     agg.n++;
     const dir = a.approved && !b.approved ? 'ad' : !a.approved && b.approved ? 'da' : null;
-    if (dir === 'ad') agg.ad++; else if (dir === 'da') agg.da++;
-    if (String(a.o?.outcome) !== String(b.o?.outcome)) agg.changed++;
+    if (dir === 'ad') agg.sw[1].ad++; else if (dir === 'da') agg.sw[1].da++;
+    if (String(a.o?.outcome) !== String(b.o?.outcome)) agg.sw[1].changed++;
     for (const s of spec.segments) {
       const v = s.field.startsWith('out.') ? getPath(a.o, s.field.slice(4)) : getPath(input, s.field);
       const bucket = bandOf(v, s.bands);
-      const m = (agg.seg[s.field] ||= {}); const c = (m[bucket] ||= { n: 0, aApproved: 0, bApproved: 0, aLine: 0, bLine: 0, aEl: 0, bEl: 0 });
+      const m = (agg.seg[s.field] ||= {}); const c = (m[bucket] ||= { n: 0, ap: [0, 0], line: [0, 0], el: [0, 0] });
       c.n++;
-      if (a.approved) { c.aApproved++; c.aLine += a.line || 0; c.aEl += (a.line || 0) * (a.risk || 0); }
-      if (b.approved) { c.bApproved++; c.bLine += b.line || 0; c.bEl += (b.line || 0) * (b.risk || 0); }
+      sides.forEach((x, i) => { if (x.approved) { c.ap[i]++; c.line[i] += x.line || 0; c.el[i] += (x.line || 0) * (x.risk || 0); } });
     }
     if (dir && (dir === 'ad' ? sad : sda) < spec.samplesPerSlice) {
       if (dir === 'ad') sad++; else sda++;
       const pick = (x: typeof a): Pick1 => ({ outcome: x.o?.outcome ?? null, reason: x.o?.reason ?? null, line: x.line, reasons: Array.isArray(x.o?.reasons) ? x.o.reasons.map(String) : [] });
-      samples.push({ idx: base + k, dir, input: maskRow(input, mask), a: pick(a), b: pick(b) });
+      samples.push({ idx: base + k, dir, vs: 1, input: maskRow(input, mask), a: pick(a), b: pick(b), all: [pick(a), pick(b)] });
     }
   }
   agg.ms = performance.now() - t0;
@@ -96,29 +98,33 @@ export async function aggregateSlice(spec: SimSpec, A: { decide: (i: any, o?: an
 const mergeMap = (to: Record<string, number>, from: Record<string, number>) => { for (const [k, v] of Object.entries(from || {})) to[k] = (to[k] || 0) + v; };
 const mergeSide = (to: Side, f: Side) => { to.approved += f.approved; to.line += f.line; to.lineN += f.lineN; to.el += f.el; to.elN += f.elN; to.errors += f.errors; mergeMap(to.outcomes, f.outcomes); mergeMap(to.reasons, f.reasons); mergeMap(to.top, f.top); };
 export function mergeAgg(to: Agg, f: Agg): Agg {
-  to.n += f.n; to.ms += f.ms; to.ad += f.ad; to.da += f.da; to.changed += f.changed;
-  mergeSide(to.a, f.a); mergeSide(to.b, f.b);
+  to.n += f.n; to.ms += f.ms;
+  (f.v || []).forEach((s, i) => { to.v[i] ||= emptySide(); mergeSide(to.v[i], s); });
+  (f.sw || []).forEach((s, i) => { const t = (to.sw[i] ||= { ad: 0, da: 0, changed: 0 }); t.ad += s.ad; t.da += s.da; t.changed += s.changed; });
   for (const [field, m] of Object.entries(f.seg || {})) {
     const t = (to.seg[field] ||= {});
-    for (const [k, c] of Object.entries(m)) { const x = (t[k] ||= { n: 0, aApproved: 0, bApproved: 0, aLine: 0, bLine: 0, aEl: 0, bEl: 0 }); for (const key of Object.keys(x) as (keyof SegCell)[]) x[key] += c[key]; }
+    for (const [k, c] of Object.entries(m)) {
+      const x = (t[k] ||= { n: 0, ap: c.ap.map(() => 0), line: c.ap.map(() => 0), el: c.ap.map(() => 0) });
+      x.n += c.n; c.ap.forEach((_, i) => { x.ap[i] = (x.ap[i] || 0) + c.ap[i]; x.line[i] = (x.line[i] || 0) + c.line[i]; x.el[i] = (x.el[i] || 0) + c.el[i]; });
+    }
   }
   return to;
 }
 
-/** The figures people read: rates, averages and the loss proxy per side, segments sorted by size, reasons by count. */
+/** The figures people read: per version rates, averages and the loss proxy; swaps of each version against the first;
+ *  segments sorted (bands low to high); reasons by count. */
 export function summarise(g: Agg, hasRisk: boolean) {
   const side = (s: Side) => ({ approved: s.approved, approvalRate: g.n ? s.approved / g.n : 0, avgLine: s.lineN ? s.line / s.lineN : null, totalLine: s.line,
     expectedLoss: hasRisk && s.elN ? s.el : null, lossRate: hasRisk && s.line ? s.el / s.line : null, errors: s.errors, outcomes: s.outcomes });
   const segments = Object.entries(g.seg).map(([field, m]) => {
-    const rows = Object.entries(m).map(([value, c]) => ({ value, n: c.n, aRate: c.n ? c.aApproved / c.n : 0, bRate: c.n ? c.bApproved / c.n : 0,
-      aAvgLine: c.aApproved ? c.aLine / c.aApproved : null, bAvgLine: c.bApproved ? c.bLine / c.bApproved : null,
-      aLoss: hasRisk ? c.aEl : null, bLoss: hasRisk ? c.bEl : null })).sort((x, y) => { const kx = bandKey(x.value), ky = bandKey(y.value); return kx !== null && ky !== null ? kx - ky : y.n - x.n; });
+    const rows = Object.entries(m).map(([value, c]) => ({ value, n: c.n, rates: c.ap.map(a => (c.n ? a / c.n : 0)), avgLines: c.ap.map((a, i) => (a ? c.line[i] / a : null)), losses: c.el.map(x => (hasRisk ? x : null)) }))
+      .sort((x, y) => { const kx = bandKey(x.value), ky = bandKey(y.value); return kx !== null && ky !== null ? kx - ky : y.n - x.n; });
     const top = rows.slice(0, 40); const rest = rows.slice(40);
-    if (rest.length) { const n = rest.reduce((s, r) => s + r.n, 0); top.push({ value: `Other (${rest.length} values)`, n, aRate: rest.reduce((s, r) => s + r.aRate * r.n, 0) / n, bRate: rest.reduce((s, r) => s + r.bRate * r.n, 0) / n, aAvgLine: null, bAvgLine: null, aLoss: null, bLoss: null }); }
+    if (rest.length) { const n = rest.reduce((s, r) => s + r.n, 0); top.push({ value: `Other (${rest.length} values)`, n, rates: rest[0].rates.map((_, i) => rest.reduce((s, r) => s + r.rates[i] * r.n, 0) / n), avgLines: rest[0].rates.map(() => null), losses: rest[0].rates.map(() => null) }); }
     return { field, rows: top };
   });
-  const codes = Array.from(new Set([...Object.keys(g.a.reasons), ...Object.keys(g.b.reasons), ...Object.keys(g.a.top), ...Object.keys(g.b.top)]));
-  const reasons = codes.map(code => ({ code, a: g.a.reasons[code] || 0, b: g.b.reasons[code] || 0, aTop: g.a.top[code] || 0, bTop: g.b.top[code] || 0 }))
-    .sort((x, y) => Math.max(y.a, y.b, y.aTop, y.bTop) - Math.max(x.a, x.b, x.aTop, x.bTop));
-  return { rows: g.n, a: side(g.a), b: side(g.b), swaps: { approvedToDeclined: g.ad, declinedToApproved: g.da, outcomeChanged: g.changed }, segments, reasons };
+  const codes = Array.from(new Set(g.v.flatMap(s => [...Object.keys(s.reasons), ...Object.keys(s.top)])));
+  const reasons = codes.map(code => ({ code, raised: g.v.map(s => s.reasons[code] || 0), top: g.v.map(s => s.top[code] || 0) }))
+    .sort((x, y) => Math.max(...y.raised, ...y.top) - Math.max(...x.raised, ...x.top));
+  return { rows: g.n, versions: g.v.map(side), swaps: g.sw.map((s, i) => ({ vs: i, approvedToDeclined: s.ad, declinedToApproved: s.da, outcomeChanged: s.changed })).slice(1), segments, reasons };
 }

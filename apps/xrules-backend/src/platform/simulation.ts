@@ -22,8 +22,10 @@ const CHUNK_ROW = (c: number) => -1 - c;          // a chunk's totals live in bu
 const who = (u: AuthUser) => u.email || u.userId;
 
 // ------------------------------------------------------------------------------------------- versions
-type Ref = string; // draft | live | baseline | release:<id>
-async function resolveVersion(t: any, ref: Ref): Promise<{ overrides: Record<string, any>; label: string }> {
+type Ref = string; // draft | live | baseline | release:<id> | candidate:<optimisation id>:<index>
+async function resolveVersion(t: any, ref: Ref, user?: AuthUser): Promise<{ overrides: Record<string, any>; label: string; settings?: Record<string, Record<string, any>> }> {
+  const cm = ref.match(/^candidate:([^:]+):(\d+)$/);
+  if (cm) { const c = await (await import('./optimise.js')).candidateOverrides(cm[1], Number(cm[2]), user!); return { overrides: c.definitions, settings: c.settings, label: c.label }; }
   const rules = await prisma.rule.findMany({ where: { topicId: t.id, status: { not: 'ARCHIVED' as any } }, select: { id: true, type: true, definition: true } });
   if (ref === 'draft') return { overrides: Object.fromEntries(rules.map(r => [r.id, r.definition])), label: 'Draft' };
   if (ref === 'live') {
@@ -65,13 +67,20 @@ export async function options(topicId: string, user: AuthUser) {
   const set = (t.settings as any) || {};
   const files = (await prisma.simFile.findMany({ where: { projectId: t.projectId, status: 'READY' }, orderBy: { createdAt: 'desc' }, take: 50, select: { id: true, name: true, format: true, rows: true } }));
   const connections = (await prisma.connection.findMany({ where: { projectId: t.projectId }, select: { slug: true, name: true, type: true } }).catch(() => [] as any[])).map((c: any) => ({ slug: c.slug, name: c.name || c.slug, type: c.type }));
+  // optimiser candidates of this product (the best and the frontier the optimiser kept)
+  const opts = await prisma.simulation.findMany({ where: { projectId: t.projectId, kind: 'OPTIMISE' as any, status: 'SUCCESS' as any }, orderBy: { createdAt: 'desc' }, take: 10 }).catch(() => [] as any[]);
+  for (const o of opts as any[]) {
+    if ((o.config as any)?.topicId !== t.id) continue;
+    const res: any = o.result || {};
+    for (const i of (res.candidates || []).slice(0, 8)) { const m = res.points?.[i]?.m || {}; versions.push({ ref: `candidate:${o.id}:${i}`, label: `${o.name} · candidate ${i + 1}`, hint: [m.approvalRate != null && `approval ${(m.approvalRate * 100).toFixed(1)}%`, m.badRate != null && `bad ${(m.badRate * 100).toFixed(2)}%`].filter(Boolean).join(' · ') } as any); }
+  }
   return { topic: { id: t.id, name: t.name, product }, versions, datasets, seeds, files, connections, approve: [set.noReason?.outcome || 'Approve'] };
 }
 
 /** Fields of a dataset (from its first rows) with suggested bands for numbers. */
 export async function fields(projectId: string, slug: string, user: AuthUser, source?: any) {
   const p = await assertProjectAccess(projectId, user);
-  if (source && source.kind && source.kind !== 'dataset') return { fields: fieldsOf((await sourceSample(p.id, source)).rows) };
+  if (source && source.kind && source.kind !== 'dataset') return { fields: fieldsOf((await sourceSample(p.id, source.kind === 'traffic' ? { ...source, days: Math.max(1, Math.min(Number(source.days || 7), 90)), until: new Date().toISOString() } : source)).rows).filter(f => !f.field.startsWith('__recorded')) };
   const ds = await prisma.dataset.findFirst({ where: { projectId: p.id, slug } }); if (!ds?.activeSnapshotId) throw new NotFoundError('Dataset');
   const rows = (await readRows(ds.activeSnapshotId, 0, Math.min(2000, ds.rowCount || 2000))).map(r => r.data as any);
   return { fields: fieldsOf(rows) };
@@ -119,7 +128,7 @@ async function readRows(snapshotId: string, from: number, to: number): Promise<{
 // ------------------------------------------------------------------------------------------- sources
 // A run reads a Data Set (stored rows or made on read: cut into chunks every replica takes), or streams an uploaded
 // CSV / Parquet file or the rows of an SQL connection (one job; with the engine every core of the engine decides them).
-export type Source = { kind: 'dataset'; dataset: string } | { kind: 'file'; fileId: string } | { kind: 'sql'; connection: string; sql: string };
+export type Source = { kind: 'dataset'; dataset: string } | { kind: 'file'; fileId: string } | { kind: 'sql'; connection: string; sql: string } | { kind: 'traffic'; days?: number };
 
 /** CSV text → rows (RFC 4180: quotes, doubled quotes, line breaks inside quotes); the first line names the columns */
 export function* csvRows(text: string): Generator<Record<string, string>> {
@@ -159,6 +168,23 @@ async function streamSource(projectId: string, src: any, page: number, onPage: (
     if (buf.length) await onPage(buf, base);
     return n;
   }
+  if (src.kind === 'traffic') {
+    // live decisions of the product in the window (requests to its rules, flows or API), oldest first; each row
+    // carries what was answered then in __recorded, so "Live answers" can be one of the versions compared
+    const since = new Date(new Date(src.until).getTime() - src.days * 864e5); const until = new Date(src.until);
+    let after: { at: Date; id: string } | null = null; let base = 0;
+    for (;;) {
+      const rows: any[] = await prisma.$queryRawUnsafe(`SELECT e.id, e."createdAt" AS at, e.input, e.output FROM executions e
+        LEFT JOIN rules r ON r.id = e."ruleId" LEFT JOIN flows f ON f.id = e."flowId"
+        WHERE COALESCE(r."topicId", f."topicId", e.lineage->>'topicId') = $1 AND e."createdAt" >= $2 AND e."createdAt" < $3 AND e.status::text = 'SUCCESS'
+          AND e."targetType" IS DISTINCT FROM 'test' AND e."ruleId" IS NULL ${after ? `AND (e."createdAt", e.id) > ($5, $6)` : ''}
+        ORDER BY e."createdAt", e.id LIMIT $4`, src.topicId, since, until, page, ...(after ? [after.at, after.id] : []));
+      if (!rows.length) return base;
+      after = { at: rows[rows.length - 1].at, id: rows[rows.length - 1].id };
+      const b = base; base += rows.length;
+      if (!(await onPage(rows.map(r => ({ ...(r.input && typeof r.input === 'object' ? r.input : {}), __recorded: r.output && typeof r.output === 'object' ? r.output : {} })), b))) return base;
+    }
+  }
   if (src.kind === 'sql') {
     const { resolveBySlug } = await import('../services/connections.service.js');
     const { queryPages } = await import('../data/connectors.js');
@@ -173,6 +199,12 @@ async function sourceSample(projectId: string, src: any, n = 2000): Promise<{ ro
   await streamSource(projectId, src, n, async r => { rows = r; return false; });
   let total: number | null = null;
   if (src.kind === 'file') total = (await fileBytes(src.fileId)).rows;
+  if (src.kind === 'traffic') {
+    const r: any[] = await prisma.$queryRawUnsafe(`SELECT count(*)::int AS n FROM executions e LEFT JOIN rules r ON r.id = e."ruleId" LEFT JOIN flows f ON f.id = e."flowId"
+      WHERE COALESCE(r."topicId", f."topicId", e.lineage->>'topicId') = $1 AND e."createdAt" >= $2 AND e."createdAt" < $3 AND e.status::text = 'SUCCESS' AND e."targetType" IS DISTINCT FROM 'test' AND e."ruleId" IS NULL`,
+      src.topicId, new Date(new Date(src.until).getTime() - src.days * 864e5), new Date(src.until));
+    total = r[0]?.n ?? 0;
+  }
   if (src.kind === 'sql') {
     const { resolveBySlug } = await import('../services/connections.service.js');
     const { queryPages } = await import('../data/connectors.js');
@@ -191,10 +223,11 @@ async function enginePost(p: string, body: string) {
   const t = await r.text(); let j: any = null; try { j = JSON.parse(t); } catch { /* text */ }
   return { status: r.status, j, t };
 }
-const specOf = (sim: any) => ({ approve: sim.approve, lineField: sim.lineField, riskField: sim.riskField, segments: sim.segments, mask: sim.mask, samplesPerSlice: 5 });
-async function planBody(src: any, sim: any, a = sim.engine.a, b = sim.engine.b) {
+const specOf = (sim: any) => ({ approve: sim.approve, lineField: sim.lineField, riskField: sim.riskField, segments: sim.segments, mask: sim.mask, samplesPerSlice: 5, columns: sim.columns || null });
+async function planBody(src: any, sim: any) {
   const v = src.kind === 'dataset' ? await virtualOf(src.snapshotId) : null;
-  return JSON.stringify({ a, b, spec: specOf(sim), virtual: v });
+  const versions = sim.engine.versions || [sim.engine.a, sim.engine.b];
+  return JSON.stringify({ versions, spec: specOf(sim), virtual: v });
 }
 async function engineCall(key: string, body: () => Promise<string>, p: string, extra: any) {
   let id = planIds.get(key);
@@ -207,13 +240,22 @@ async function engineCall(key: string, body: () => Promise<string>, p: string, e
 }
 
 // ------------------------------------------------------------------------------------------- create
-export interface CreateSim { topicId: string; dataset?: string; source?: Source; a: Ref; b: Ref; name?: string; approve?: string[]; lineField?: string | null; riskField?: string | null;
+export interface CreateSim { topicId: string; dataset?: string; source?: Source; a?: Ref; b?: Ref; versions?: Ref[]; keep?: string[]; outputs?: string[]; name?: string; approve?: string[]; lineField?: string | null; riskField?: string | null;
   segments?: { field: string; bands?: number[] }[]; limit?: number; chunkSize?: number; threads?: number; mask?: string[]; engine?: boolean }
 
+const sim0line = (d: CreateSim) => d.lineField || null;
+const sim0risk = (d: CreateSim) => d.riskField || null;
+/** input words a run keeps for its dashboards: the ones named, else up to 40 seen in the first rows (yes/no, words, numbers) */
+function keepInputs(sample: any[], named?: string[]) {
+  if (named?.length) return named.slice(0, 60);
+  return fieldsOf(sample).filter(f => !f.field.startsWith('__recorded') && !isPersonalKey(f.field.split('.').pop() || '') && (f.numeric || f.distinct <= 2000)).map(f => f.field).slice(0, 40);
+}
 export async function create(data: CreateSim, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
   await assertProjectAccess(t.projectId, user, 'write');
-  if (!data.a || !data.b) throw new ValidationError('Pick version A and version B');
+  const refs: Ref[] = (data.versions?.length ? data.versions : [data.a, data.b]).filter(Boolean) as Ref[];
+  if (refs.length < 1 || refs.length > 4) throw new ValidationError('Run 1 to 4 versions');
+  if (new Set(refs).size !== refs.length) throw new ValidationError('Pick different versions');
   const want: any = data.source || { kind: 'dataset', dataset: data.dataset };
   let src: any; let rows = 0; let sample: any[] = []; let mask: string[] = [];
   const limit = data.limit && data.limit > 0 ? Math.floor(data.limit) : Infinity;
@@ -229,13 +271,19 @@ export async function create(data: CreateSim, user: AuthUser) {
     const f = await fileBytes(String(want.fileId)); if (f.projectId !== t.projectId || f.status !== 'READY') throw new ValidationError('Pick an uploaded file that is ready');
     src = { kind: 'file', fileId: f.id, datasetName: f.name, format: f.format };
     const s0 = await sourceSample(t.projectId, src); sample = s0.rows; rows = Math.min(s0.total || 0, limit);
+  } else if (want.kind === 'traffic') {
+    const days = Math.max(1, Math.min(Number(want.days || 7), 90));
+    src = { kind: 'traffic', days, topicId: t.id, until: new Date().toISOString(), datasetName: `Live traffic, last ${days} days` };
+    const s0 = await sourceSample(t.projectId, src); sample = s0.rows; rows = Math.min(s0.total || 0, limit);
   } else if (want.kind === 'sql') {
     if (!want.connection || !want.sql) throw new ValidationError('Pick a connection and write the query');
     src = { kind: 'sql', connection: String(want.connection), sql: String(want.sql), datasetName: `${want.connection} query` };
     const s0 = await sourceSample(t.projectId, src); sample = s0.rows; rows = Math.min(s0.total ?? s0.rows.length, limit);
   } else throw new ValidationError('A source is a dataset, a file or an SQL connection');
   if (!rows) throw new ValidationError('The source has no rows');
-  const [A, B] = await Promise.all([resolveVersion(t, data.a), resolveVersion(t, data.b)]);
+  if (refs.includes('recorded') && want.kind !== 'traffic') throw new ValidationError('Live answers can be compared on live traffic only');
+  const V = await Promise.all(refs.map(r => (r === 'recorded' ? Promise.resolve({ overrides: {}, label: 'Live answers (recorded)', recorded: true } as any) : resolveVersion(t, r, user))));
+  const [A, B] = [V[0], V[1] || V[0]];
   const chunkSize = Math.max(5_000, Math.min(Number(data.chunkSize || 50_000), 500_000));
   const chunks = Math.ceil(rows / chunkSize);
   // fields named in the run are filled from the first rows (bands for numbers)
@@ -245,24 +293,32 @@ export async function create(data: CreateSim, user: AuthUser) {
     segments = segments.map(s => (s.bands || s.field.startsWith('out.') ? s : { field: s.field, ...(f.get(s.field)?.numeric && { bands: f.get(s.field)!.bands }) }));
   }
   const sim: any = {
-    a: { ref: data.a, label: A.label }, b: { ref: data.b, label: B.label },
+    a: { ref: refs[0], label: A.label }, b: refs[1] ? { ref: refs[1], label: B.label } : null, versions: refs.map((r, i) => ({ ref: r, label: V[i].label })),
     approve: (data.approve?.length ? data.approve : [((t.settings as any)?.noReason?.outcome) || 'Approve']).map(String),
     lineField: data.lineField || null, riskField: data.riskField || null, segments,
     mask: Array.from(new Set([...mask, ...(data.mask || [])])),
     chunkSize, chunks, stream: src.kind !== 'dataset', threads: data.threads ? Math.max(1, Math.min(Number(data.threads), 8)) : null,
     overridesA: A.overrides, overridesB: B.overrides,
+    // what each row keeps for the result dashboards: input words seen in the first rows, and per version its answer words
+    columns: { inputs: keepInputs(sample, data.keep), outputs: Array.from(new Set([sim0line(data), sim0risk(data), 'decisionResult', ...(data.outputs || [])].filter(Boolean) as string[])).slice(0, 12) },
   };
   // the engine path when both versions compile to a plan the engine accepts; else the API's own path, with the reason
   if (data.engine !== false) {
     const { buildPlan } = await import('./sim-plan.js');
-    const [pa, pb] = await Promise.all([buildPlan(t, A.overrides, sample), buildPlan(t, B.overrides, sample)]);
-    if (pa.plan && pb.plan) {
-      const r = await enginePost('/sim/plans', await planBody(src, sim, pa.plan, pb.plan)).catch((e: any) => ({ status: 0, j: { error: String(e?.message || e) }, t: '' }));
-      if (r.status === 200) sim.engine = { a: pa.plan, b: pb.plan }; else sim.engineWhy = `the engine did not take the plan: ${r.j?.error || r.status}`;
-    } else sim.engineWhy = pa.why || pb.why;
+    const { settingOverrides } = await import('./product-settings.js');
+    // a candidate's live settings fill the rules as that candidate has them
+    const ps = await Promise.all(V.map((v: any) => (v.recorded ? Promise.resolve({ plan: { recorded: true, steps: [] } } as any) : v.settings && Object.keys(v.settings).length ? settingOverrides.run(v.settings, () => buildPlan(t, v.overrides, sample)) : buildPlan(t, v.overrides, sample))));
+    if (ps.every(p => p.plan)) {
+      const plans = ps.map(p => p.plan);
+      const r = await enginePost('/sim/plans', await planBody(src, { ...sim, engine: { versions: plans } })).catch((e: any) => ({ status: 0, j: { error: String(e?.message || e) }, t: '' }));
+      if (r.status === 200) sim.engine = { versions: plans }; else sim.engineWhy = `the engine did not take the plan: ${r.j?.error || r.status}`;
+    } else sim.engineWhy = ps.find(p => p.why)?.why;
   } else sim.engineWhy = 'turned off for this run';
+  if (!sim.engine && refs.length !== 2) throw new ValidationError(`One version, or more than two, runs on the engine only: ${sim.engineWhy}`);
+  if (!sim.engine && refs.includes('recorded')) throw new ValidationError(`Live answers run on the engine only: ${sim.engineWhy}`);
+  if (!sim.engine && V.some(v => v.settings && Object.keys(v.settings).length)) throw new ValidationError(`A candidate with live settings runs on the engine only: ${sim.engineWhy}`);
   const run = await prisma.bulkRun.create({ data: {
-    projectId: t.projectId, name: data.name || `${t.name}: ${A.label} vs ${B.label}`, targetType: KIND, targetId: t.id,
+    projectId: t.projectId, name: data.name || `${t.name}: ${V.map(v => v.label).join(' vs ')}`, targetType: KIND, targetId: t.id,
     source: { ...src, sim } as any, total: rows, createdBy: who(user) } });
   await enqueueChunks(run.id, sim, new Set(), 0);
   return view(run);
@@ -322,11 +378,11 @@ function releasePool(runId: string, now = false) {
 
 // ------------------------------------------------------------------------------------------- one chunk
 /** Decide one page of rows with the engine (rows sent, or a range of a made-up dataset) or with the API's threads. */
-async function decidePage(run: any, t: any, rows: any[] | null, base: number, n: number): Promise<{ agg: Agg; samples: Sample[]; threads: number; where: string }> {
+async function decidePage(run: any, t: any, rows: any[] | null, base: number, n: number): Promise<{ agg: Agg; samples: Sample[]; threads: number; where: string; columns?: Record<string, any[]> }> {
   const src: any = run.source; const sim = src.sim;
   if (sim.engine) {
     const r = await engineCall(run.id, () => planBody(src, sim), '/sim/run', rows ? { from: base, rows } : { from: base, to: base + n });
-    return { agg: r.agg, samples: r.samples || [], threads: r.threads, where: 'engine' };
+    return { agg: r.agg, samples: r.samples || [], threads: r.threads, where: 'engine', columns: r.columns };
   }
   const P = poolFor(run.id, t, sim);
   try {
@@ -340,10 +396,11 @@ async function decidePage(run: any, t: any, rows: any[] | null, base: number, n:
   } finally { releasePool(run.id); }
 }
 
+const keepCols = (to: Record<string, any[]>, add?: Record<string, any[]>) => { for (const [k, v] of Object.entries(add || {})) { const a = (to[k] ||= []); for (const x of v) a.push(x); } };
 async function runChunk(runId: string, chunk: number, jobId?: string) {
   const run = await prisma.bulkRun.findUnique({ where: { id: runId } });
   if (!run || run.targetType !== KIND || ['COMPLETED', 'CANCELLED', 'PAUSED', 'FAILED'].includes(run.status)) return;
-  const src: any = run.source; const sim = src.sim;
+  const src: any = run.source; const sim = src.sim; const nv = (sim.versions || [1, 2]).length;
   if (chunk >= 0 && await prisma.bulkRunRow.findUnique({ where: { runId_idx: { runId, idx: CHUNK_ROW(chunk) } }, select: { id: true } })) return finishIfDone(runId);
   const t = await prisma.topic.findFirst({ where: { id: run.targetId } }); if (!t) throw new NotFoundError('Topic');
   if (run.status === 'QUEUED') await prisma.bulkRun.updateMany({ where: { id: runId, status: 'QUEUED' }, data: { status: 'RUNNING', startedAt: new Date() } });
@@ -363,20 +420,28 @@ async function runChunk(runId: string, chunk: number, jobId?: string) {
       // a chunk of a Data Set: rows [from, to)
       const from = chunk * sim.chunkSize; const to = Math.min(from + sim.chunkSize, run.total);
       const page = sim.engine ? 25_000 : 4000;
-      const agg = emptyAgg(); const samples: Sample[] = []; const t0 = Date.now(); let threads = 0; let where = '';
+      const agg = emptyAgg(nv); const samples: Sample[] = []; const t0 = Date.now(); let threads = 0; let where = '';
+      const cols: Record<string, any[]> = {};
       for (let at = from; at < to; at += page) {
         const n = Math.min(page, to - at);
         const r = await decidePage(run, t, null, at, n);
         mergeAgg(agg, r.agg); if (samples.length < 60) samples.push(...r.samples.slice(0, 60 - samples.length)); threads = r.threads; where = r.where;
+        keepCols(cols, r.columns);
         if (!(await tick(n))) { await undo(); return; }
       }
+      if (Object.keys(cols).length) await (await import('./sim-results.js')).saveChunk(runId, chunk, cols);
       await save(chunk, from, to, agg, samples, threads, where, (Date.now() - t0) / 1000);
       return finishIfDone(runId);
     }
     // a streamed source: one pass; every chunkSize rows the totals so far are kept, and a resume skips those rows
     const done = new Set((await prisma.bulkRunRow.findMany({ where: { runId, status: 'CHUNK' }, select: { idx: true } })).map(p => -1 - p.idx));
-    let cur = -1; let agg = emptyAgg(); let samples: Sample[] = []; let from = 0; let t0 = Date.now(); let threads = 0; let where = ''; let seen = 0;
-    const flush = async (end: number) => { if (cur >= 0 && !done.has(cur) && agg.n > 0) await save(cur, from, end, agg, samples, threads, where, (Date.now() - t0) / 1000); };
+    let cur = -1; let agg = emptyAgg(nv); let samples: Sample[] = []; let from = 0; let t0 = Date.now(); let threads = 0; let where = ''; let seen = 0;
+    let cols: Record<string, any[]> = {};
+    const flush = async (end: number) => {
+      if (cur < 0 || done.has(cur) || agg.n <= 0) return;
+      if (Object.keys(cols).length) await (await import('./sim-results.js')).saveChunk(runId, cur, cols);
+      await save(cur, from, end, agg, samples, threads, where, (Date.now() - t0) / 1000);
+    };
     let stopped = false;
     const total = await streamSource(run.projectId, src, sim.engine ? 10_000 : 4000, async (rows, base) => {
       if (base >= run.total) return false;
@@ -384,10 +449,11 @@ async function runChunk(runId: string, chunk: number, jobId?: string) {
       // split the page where a chunk ends
       for (let i = 0; i < rows.length;) {
         const idx = base + i; const c = Math.floor(idx / sim.chunkSize); const end = Math.min((c + 1) * sim.chunkSize - base, rows.length);
-        if (c !== cur) { await flush(idx); cur = c; agg = emptyAgg(); samples = []; from = idx; t0 = Date.now(); }
+        if (c !== cur) { await flush(idx); cur = c; agg = emptyAgg(nv); samples = []; cols = {}; from = idx; t0 = Date.now(); }
         if (!done.has(c)) {
           const r = await decidePage(run, t, rows.slice(i, end), idx, end - i);
           mergeAgg(agg, r.agg); if (samples.length < 60) samples.push(...r.samples.slice(0, 60 - samples.length)); threads = r.threads; where = r.where;
+          keepCols(cols, r.columns);
           if (!(await tick(end - i))) { stopped = true; return false; }
         }
         seen = idx + (end - i); i = end;
@@ -408,20 +474,24 @@ async function finishIfDone(runId: string) {
   const sim = (run.source as any).sim;
   const parts = await prisma.bulkRunRow.findMany({ where: { runId, status: 'CHUNK' }, select: { input: true, output: true } });
   if (parts.length < sim.chunks) return;
-  const g = emptyAgg(); const all: Sample[] = []; const hosts = new Map<string, { chunks: number; rows: number; seconds: number; threads: number }>();
+  const nv = (sim.versions || [1, 2]).length;
+  const g = emptyAgg(nv); const all: Sample[] = []; const hosts = new Map<string, { chunks: number; rows: number; seconds: number; threads: number }>();
   for (const p of parts) {
     const o: any = p.output; const i: any = p.input; mergeAgg(g, o.agg); all.push(...(o.samples || []));
     const h = hosts.get(i.host) || { chunks: 0, rows: 0, seconds: 0, threads: i.threads }; h.chunks++; h.rows += i.to - i.from; h.seconds += i.seconds; hosts.set(i.host, h);
   }
   const finishedAt = new Date(); const secs = Math.max(0.001, (finishedAt.getTime() - (run.startedAt || run.createdAt).getTime()) / 1000);
-  const { a: sa, b: sb, ...s } = summarise(g, !!sim.riskField);
-  const out = { ...s, A: { label: sim.a.label, ...sa }, B: { label: sim.b.label, ...sb },
-    speed: { seconds: Math.round(secs * 10) / 10, rowsPerSecond: Math.round((g.n - Number(sim.resumedAt || 0)) / secs), decisionsPerSecond: Math.round((2 * (g.n - Number(sim.resumedAt || 0))) / secs), cpuMsPerRow: g.n ? Math.round((g.ms / g.n) * 1000) / 1000 : 0,
+  const s = summarise(g, !!sim.riskField);
+  const labels: string[] = (sim.versions || [sim.a, sim.b]).map((v: any) => v.label);
+  const out = { ...s, versions: s.versions.map((v, i) => ({ label: labels[i], ...v })), A: { label: labels[0], ...s.versions[0] }, B: { label: labels[1], ...s.versions[1] },
+    swaps: s.swaps.map(w => ({ ...w, label: labels[w.vs] })),
+    speed: { seconds: Math.round(secs * 10) / 10, rowsPerSecond: Math.round((g.n - Number(sim.resumedAt || 0)) / secs), decisionsPerSecond: Math.round((nv * (g.n - Number(sim.resumedAt || 0))) / secs), cpuMsPerRow: g.n ? Math.round((g.ms / g.n) * 1000) / 1000 : 0,
       replicas: Array.from(hosts.entries()).map(([host, h]) => ({ host, ...h, seconds: Math.round(h.seconds) })) } };
   // swap samples: kept as rows of the run (personal fields masked already), at most 100 each way
   const keep = [...all.filter(x => x.dir === 'ad').slice(0, 100), ...all.filter(x => x.dir === 'da').slice(0, 100)];
-  await prisma.bulkRunRow.createMany({ skipDuplicates: true, data: keep.map(x => ({ runId, idx: x.idx, status: x.dir === 'ad' ? 'SWAP_AD' : 'SWAP_DA', input: x.input, output: { a: x.a, b: x.b } as any })) });
-  await prisma.bulkRun.updateMany({ where: { id: runId, status: 'RUNNING' }, data: { status: 'COMPLETED', finishedAt, processed: g.n, passed: g.n - Math.max(g.a.errors, g.b.errors), errored: Math.max(g.a.errors, g.b.errors), summary: out as any } });
+  await prisma.bulkRunRow.createMany({ skipDuplicates: true, data: keep.map(x => ({ runId, idx: x.idx, status: x.dir === 'ad' ? 'SWAP_AD' : 'SWAP_DA', input: x.input, output: { a: x.a, b: x.b, vs: x.vs ?? 1, all: x.all ?? null } as any })) });
+  const errs = Math.max(0, ...g.v.map(v => v.errors));
+  await prisma.bulkRun.updateMany({ where: { id: runId, status: 'RUNNING' }, data: { status: 'COMPLETED', finishedAt, processed: g.n, passed: g.n - errs, errored: errs, summary: out as any } });
 }
 
 // The shared queue runs in one copy only (the background lease), so chunks have their own claim loop in every
@@ -465,10 +535,10 @@ function view(r: any) {
   const secs = start ? Math.max(0.001, (end - start) / 1000) : 0;
   const since = Number(sim.resumedAt || 0);
   const rate = secs && r.processed > since ? (r.processed - since) / secs : 0;
-  return { id: r.id, name: r.name, topicId: r.targetId, status: r.status, dataset: { slug: src.dataset, name: src.datasetName }, a: sim.a, b: sim.b, approve: sim.approve, lineField: sim.lineField, riskField: sim.riskField,
+  return { id: r.id, name: r.name, topicId: r.targetId, status: r.status, dataset: { slug: src.dataset, name: src.datasetName }, a: sim.a, b: sim.b, versions: sim.versions || [sim.a, sim.b], kept: !!sim.columns && !!sim.engine, approve: sim.approve, lineField: sim.lineField, riskField: sim.riskField,
     segments: (sim.segments || []).map((s: any) => s.field), chunks: sim.chunks, chunkSize: sim.chunkSize,
     total: r.total, processed: r.status === 'COMPLETED' && r.summary?.rows != null ? r.summary.rows : Math.min(r.processed, r.total), rowsPerSecond: Math.round(rate), seconds: Math.round(secs), etaSeconds: r.status === 'RUNNING' && rate ? Math.round((r.total - r.processed) / rate) : null,
-    path: sim.engine ? 'engine' : 'api', pathWhy: sim.engineWhy || null, source: { kind: src.kind || 'dataset', name: src.datasetName || src.dataset || null, ...(src.kind === 'file' ? { fileId: src.fileId } : src.kind === 'sql' ? { connection: src.connection, sql: src.sql } : { dataset: src.dataset }) },
+    path: sim.engine ? 'engine' : 'api', pathWhy: sim.engineWhy || null, schedule: sim.schedule || null, source: { kind: src.kind || 'dataset', name: src.datasetName || src.dataset || null, ...(src.kind === 'file' ? { fileId: src.fileId } : src.kind === 'sql' ? { connection: src.connection, sql: src.sql } : { dataset: src.dataset }) },
     summary: r.summary || null, createdBy: r.createdBy, createdAt: r.createdAt, startedAt: r.startedAt, finishedAt: r.finishedAt };
 }
 async function runFor(id: string, user: AuthUser) {
@@ -481,12 +551,13 @@ export async function list(projectId: string, user: AuthUser, topicId?: string) 
   const topics = new Map((await prisma.topic.findMany({ where: { id: { in: Array.from(new Set(rows.map(r => r.targetId))) } }, select: { id: true, name: true } })).map(t => [t.id, t.name]));
   return rows.map(r => { const v: any = view(r); delete v.summary; return { ...v, topic: topics.get(r.targetId) || null, headline: r.summary ? headline(r.summary as any) : null }; });
 }
-const headline = (s: any) => ({ aRate: s.A?.approvalRate, bRate: s.B?.approvalRate, ad: s.swaps?.approvedToDeclined, da: s.swaps?.declinedToApproved, rowsPerSecond: s.speed?.rowsPerSecond });
+const sw0 = (s: any) => (Array.isArray(s?.swaps) ? s.swaps[0] : s?.swaps) || {};
+const headline = (s: any) => ({ aRate: s.A?.approvalRate, bRate: s.B?.approvalRate, rates: (s.versions || [s.A, s.B]).map((v: any) => v?.approvalRate ?? null), ad: sw0(s).approvedToDeclined, da: sw0(s).declinedToApproved, rowsPerSecond: s.speed?.rowsPerSecond });
 export async function get(id: string, user: AuthUser) { return view(await runFor(id, user)); }
-export async function swaps(id: string, user: AuthUser, dir: 'ad' | 'da') {
+export async function swaps(id: string, user: AuthUser, dir: 'ad' | 'da', vs?: number) {
   await runFor(id, user);
-  const rows = await prisma.bulkRunRow.findMany({ where: { runId: id, status: dir === 'ad' ? 'SWAP_AD' : 'SWAP_DA' }, orderBy: { idx: 'asc' }, take: 100, select: { idx: true, input: true, output: true } });
-  return rows.map(r => ({ row: r.idx + 1, input: r.input, ...(r.output as any) }));
+  const rows = await prisma.bulkRunRow.findMany({ where: { runId: id, status: dir === 'ad' ? 'SWAP_AD' : 'SWAP_DA' }, orderBy: { idx: 'asc' }, take: 400, select: { idx: true, input: true, output: true } });
+  return rows.map(r => ({ row: r.idx + 1, input: r.input, ...(r.output as any) })).filter(r => !vs || (r.vs ?? 1) === vs).slice(0, 100);
 }
 export async function setStatus(id: string, action: 'pause' | 'resume' | 'cancel', user: AuthUser) {
   const r = await runFor(id, user); await assertProjectAccess(r.projectId, user, 'write');
@@ -507,7 +578,7 @@ export async function setStatus(id: string, action: 'pause' | 'resume' | 'cancel
 }
 
 /** Attach a finished run to an approval as evidence (the approval page lists it with a link). */
-export async function attach(id: string, reviewId: string, user: AuthUser, detach = false) {
+export async function attach(id: string, reviewId: string, user: AuthUser, detach = false, snapshot?: any) {
   const r = await runFor(id, user);
   const rv = await prisma.reviewRequest.findUnique({ where: { id: reviewId } });
   if (!rv || rv.projectId !== r.projectId) throw new NotFoundError('Approval');
@@ -515,7 +586,10 @@ export async function attach(id: string, reviewId: string, user: AuthUser, detac
   const ev: any = (rv.evidence as any) || {};
   const s: any = r.summary || {};
   const item = { id: r.id, name: r.name, a: s.A?.label, b: s.B?.label, rows: r.processed, aRate: s.A?.approvalRate ?? null, bRate: s.B?.approvalRate ?? null,
-    approvedToDeclined: s.swaps?.approvedToDeclined ?? null, declinedToApproved: s.swaps?.declinedToApproved ?? null, status: r.status, attachedBy: who(user), attachedAt: new Date().toISOString() };
+    approvedToDeclined: sw0(s).approvedToDeclined ?? null, declinedToApproved: sw0(s).declinedToApproved ?? null, status: r.status, attachedBy: who(user), attachedAt: new Date().toISOString(),
+    versions: (s.versions || []).map((v: any) => ({ label: v.label, approvalRate: v.approvalRate, avgLine: v.avgLine, lossRate: v.lossRate })),
+    // the dashboard as the approver saw it: its widgets with their numbers
+    ...(snapshot && { dashboard: snapshot }) };
   const runs = ((ev.simulationRuns || []) as any[]).filter(x => x.id !== r.id);
   await prisma.reviewRequest.update({ where: { id: reviewId }, data: { evidence: { ...ev, simulationRuns: detach ? runs : [...runs, item] } } });
   return { attached: !detach, reviewId };
@@ -620,7 +694,7 @@ export async function fileDone(id: string, user: AuthUser) {
 export async function check(data: { topicId: string; ref: Ref; dataset?: string; source?: Source; from?: number; rows?: number }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
   await assertProjectAccess(t.projectId, user);
-  const V = await resolveVersion(t, data.ref || 'draft');
+  const V = await resolveVersion(t, data.ref || 'draft', user);
   const n = Math.max(1, Math.min(Number(data.rows || 200), 2000)); const from = Math.max(0, Number(data.from || 0));
   const want: any = data.source || { kind: 'dataset', dataset: data.dataset };
   let rows: any[] = []; let src: any;
@@ -639,7 +713,7 @@ export async function check(data: { topicId: string; ref: Ref; dataset?: string;
   const sim = { approve: ['Approve'], lineField: null, riskField: null, segments: [], mask: [] };
   // a made-up dataset: the engine makes the rows itself, and they are compared with the rows the API makes
   const virt = src.kind === 'dataset' ? await virtualOf(src.snapshotId) : null;
-  const body = JSON.stringify({ a: p.plan, b: p.plan, spec: specOf(sim), virtual: virt });
+  const body = JSON.stringify({ versions: [p.plan, p.plan], spec: specOf(sim), virtual: virt });
   const key = `check:${(await import('node:crypto')).createHash('sha1').update(body).digest('hex')}`;
   const r = await engineCall(key, async () => body, '/sim/decide', virt ? { side: 'a', from, to: from + rows.length } : { side: 'a', from, rows });
   const inputsSame = virt ? rows.filter((x, i) => JSON.stringify(x) === JSON.stringify(r[i]?.input)).length : null;
@@ -663,3 +737,28 @@ export async function check(data: { topicId: string; ref: Ref; dataset?: string;
   }
   return { version: V.label, path: 'engine', rows: rows.length, inputsSame, sameAnswer: same, sameOutcomeAndReasons: outcomeSame, diffs };
 }
+
+// ------------------------------------------------------------------------------------------- runs again on a schedule
+/** Run the same simulation again every day or week (live traffic: the latest days; else the same data). */
+export async function schedule(id: string, data: { every: 'day' | 'week' | 'off' }, user: AuthUser) {
+  const run = await runFor(id, user); await assertProjectAccess(run.projectId, user, 'write');
+  const src: any = run.source; const sim = src.sim || {};
+  const every = data.every === 'day' || data.every === 'week' ? data.every : null;
+  const next = every ? new Date(Date.now() + (every === 'day' ? 864e5 : 7 * 864e5)) : null;
+  await prisma.bulkRun.update({ where: { id }, data: { source: { ...src, sim: { ...sim, schedule: every ? { every, next: next!.toISOString(), by: who(user) } : null } } as any } });
+  if (every) await enqueue('sim.rerun', { runId: id, at: next!.toISOString() }, { runAt: next!, dedupeKey: `sim:rerun:${id}:${next!.toISOString()}`, maxAttempts: 2 });
+  return { every, next };
+}
+registerHandler('sim.rerun', async (p: any) => {
+  const run = await prisma.bulkRun.findUnique({ where: { id: p.runId } }); if (!run) return;
+  const src: any = run.source; const sim = src.sim || {}; const sch = sim.schedule;
+  if (!sch || sch.next !== p.at) return;   // turned off or moved since
+  const owner = await prisma.user.findFirst({ where: { email: sch.by } });
+  const user: any = { userId: owner?.id || '__system__', email: sch.by || 'schedule', tenantId: '*', roles: ['OWNER'] };
+  const source = src.kind === 'file' ? { kind: 'file', fileId: src.fileId } : src.kind === 'sql' ? { kind: 'sql', connection: src.connection, sql: src.sql } : src.kind === 'traffic' ? { kind: 'traffic', days: src.days } : { kind: 'dataset', dataset: src.dataset };
+  const made: any = await create({ topicId: run.targetId, source: source as any, versions: (sim.versions || [sim.a, sim.b].filter(Boolean)).map((v: any) => v.ref), lineField: sim.lineField, riskField: sim.riskField, approve: sim.approve,
+    segments: (sim.segments || []).map((s: any) => ({ field: s.field })), keep: sim.columns?.inputs, outputs: (sim.columns?.outputs || []).filter((x: string) => ![sim.lineField, sim.riskField, 'decisionResult'].includes(x)), name: `${run.name} · scheduled` }, user);
+  const next = new Date(Date.now() + (sch.every === 'day' ? 864e5 : 7 * 864e5));
+  await prisma.bulkRun.update({ where: { id: run.id }, data: { source: { ...src, sim: { ...sim, schedule: { ...sch, next: next.toISOString(), last: made.id } } } as any } });
+  await enqueue('sim.rerun', { runId: run.id, at: next.toISOString() }, { runAt: next, dedupeKey: `sim:rerun:${run.id}:${next.toISOString()}`, maxAttempts: 2 });
+});

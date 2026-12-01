@@ -1,9 +1,11 @@
 'use client';
-// One simulation run, opened from Simulations or from an approval's evidence.
-import { useParams } from 'next/navigation';
-import { SimRun } from '@/components/simulation/SimRun';
+// A simulation run opens on its product's Simulation page, at its results (links from approvals and lists).
+import { useEffect } from 'react';
+import { useParams, useRouter } from 'next/navigation';
+import { api } from '@/lib/api';
 
 export default function SimulationRunPage() {
-  const { projectId, runId } = useParams<{ projectId: string; runId: string }>();
-  return <div className="page-pad max-w-[1280px]"><h1 className="text-[28px] leading-9 text-[#161616] mb-4">Simulation</h1><SimRun id={runId} projectId={projectId} /></div>;
+  const { projectId, runId } = useParams<{ projectId: string; runId: string }>(); const router = useRouter();
+  useEffect(() => { api.get<any>(`/platform/sim-runs/${runId}`).then(r => router.replace(`/p/${projectId}/topics/${r.topicId}/simulation?run=${runId}`)).catch(() => {}); }, [runId]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <div className="page-pad text-[14px] text-[#525252]">Opening the run</div>;
 }
