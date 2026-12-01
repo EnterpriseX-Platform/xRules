@@ -12,18 +12,18 @@ test('A vs B totals match a recount by hand', async () => {
   const half1 = await aggregateSlice(spec, version(600), version(650), rows.slice(0, 400), 0);
   const half2 = await aggregateSlice(spec, version(600), version(650), rows.slice(400), 400);
   const g = mergeAgg(mergeAgg(emptyAgg(), half1.agg), half2.agg);
-  const s = summarise(g, true);
+  const s = summarise(g, true); const A = s.versions[0], B = s.versions[1];
   const aOk = rows.filter(r => r.score >= 600); const bOk = rows.filter(r => r.score >= 650);
   assert.equal(s.rows, 1000);
-  assert.equal(s.a.approved, aOk.length); assert.equal(s.b.approved, bOk.length);
-  assert.equal(s.a.avgLine, aOk.reduce((x, r) => x + r.income * 3, 0) / aOk.length);
-  assert.ok(Math.abs(s.b.expectedLoss! - bOk.reduce((x, r) => x + r.income * 3 * 0.02, 0)) < 1e-6);
-  assert.equal(s.swaps.approvedToDeclined, rows.filter(r => r.score >= 600 && r.score < 650).length);
-  assert.equal(s.swaps.declinedToApproved, 0);
+  assert.equal(A.approved, aOk.length); assert.equal(B.approved, bOk.length);
+  assert.equal(A.avgLine, aOk.reduce((x, r) => x + r.income * 3, 0) / aOk.length);
+  assert.ok(Math.abs(B.expectedLoss! - bOk.reduce((x, r) => x + r.income * 3 * 0.02, 0)) < 1e-6);
+  assert.equal(s.swaps[0].approvedToDeclined, rows.filter(r => r.score >= 600 && r.score < 650).length);
+  assert.equal(s.swaps[0].declinedToApproved, 0);
   const band = s.segments.find(x => x.field === 'score')!.rows;
   assert.deepEqual(band.map(b => b.value), ['< 600', '600 to < 650', '≥ 650']);
-  assert.equal(band[1].aRate, 1); assert.equal(band[1].bRate, 0);
-  assert.equal(s.reasons.find(r => r.code === 'R01')!.b, rows.length - bOk.length);
+  assert.equal(band[1].rates[0], 1); assert.equal(band[1].rates[1], 0);
+  assert.equal(s.reasons.find(r => r.code === 'R01')!.raised[1], rows.length - bOk.length);
 });
 
 test('samples are capped per slice and personal fields are masked', async () => {

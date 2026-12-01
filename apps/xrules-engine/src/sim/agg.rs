@@ -1,7 +1,7 @@
 //! What a slice of rows adds up to when version A and version B decide it (the API's sim-agg.ts), and the rows of a
 //! made-up dataset (simulation.ts `virtualRow`: the same row for the same index, byte for byte).
 
-use super::js::{self, Obj, V};
+use super::js::{self, V};
 use super::topic::Plan;
 use regex::Regex;
 use serde_json::{json, Map, Value};
@@ -21,26 +21,39 @@ pub struct Side {
     reasons: HashMap<String, f64>,
     top: HashMap<String, f64>,
 }
-#[derive(Default, Clone, Copy)]
+/// rows of a segment value: per version approved, limit and loss proxy
+#[derive(Default, Clone)]
 pub struct SegCell {
     n: f64,
-    a_approved: f64,
-    b_approved: f64,
-    a_line: f64,
-    b_line: f64,
-    a_el: f64,
-    b_el: f64,
+    ap: Vec<f64>,
+    line: Vec<f64>,
+    el: Vec<f64>,
+}
+/// version k against version 1 (the first): approved → declined, declined → approved, outcome changed
+#[derive(Default, Clone, Copy)]
+pub struct Swap {
+    ad: f64,
+    da: f64,
+    changed: f64,
 }
 #[derive(Default, Clone)]
 pub struct Agg {
     pub n: f64,
     pub ms: f64,
-    a: Side,
-    b: Side,
-    ad: f64,
-    da: f64,
-    changed: f64,
+    v: Vec<Side>,
+    sw: Vec<Swap>,
     seg: HashMap<String, HashMap<String, SegCell>>,
+}
+impl Agg {
+    pub fn new(k: usize) -> Agg {
+        Agg { v: vec![Side::default(); k], sw: vec![Swap::default(); k], ..Default::default() }
+    }
+}
+
+/// what each row keeps for the result dashboards: input words, and per version its answer words
+pub struct Columns {
+    pub inputs: Vec<String>,
+    pub outputs: Vec<String>,
 }
 
 pub struct Spec {
@@ -50,6 +63,7 @@ pub struct Spec {
     pub segments: Vec<(String, Vec<f64>)>,
     pub mask: HashSet<String>,
     pub samples: usize,
+    pub columns: Option<Columns>,
 }
 impl Spec {
     pub fn load(s: &Value) -> Spec {
@@ -61,6 +75,10 @@ impl Spec {
             segments: arr("segments").iter().map(|x| (x.get("field").and_then(|f| f.as_str()).unwrap_or("").to_string(), x.get("bands").and_then(|b| b.as_array()).map(|b| b.iter().filter_map(|n| n.as_f64()).collect()).unwrap_or_default())).collect(),
             mask: arr("mask").iter().map(|x| js::to_string(&js::from_json(x)).to_lowercase()).collect(),
             samples: s.get("samplesPerSlice").and_then(|x| x.as_u64()).unwrap_or(5) as usize,
+            columns: s.get("columns").filter(|c| !c.is_null()).map(|c| {
+                let l = |k: &str| c.get(k).and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+                Columns { inputs: l("inputs"), outputs: l("outputs") }
+            }),
         }
     }
 }
@@ -149,21 +167,42 @@ struct Decided {
     risk: Option<f64>,
 }
 
-/// Decide rows [base..) both ways and add them up.
-pub fn aggregate(a: &Plan, b: &Plan, spec: &Spec, rows: &mut dyn Iterator<Item = (usize, V)>) -> Result<(Agg, Vec<Value>), String> {
-    let mut g = Agg::default();
+/// Column values of the rows of one call: name → values (JSON scalars), in row order.
+pub type Cols = Vec<(String, Vec<Value>)>;
+fn scalar(v: &V) -> Value {
+    match v {
+        V::U | V::N => Value::Null,
+        V::F(f) => js::num_json(*f),
+        V::B(b) => Value::Bool(*b),
+        V::S(s) => Value::String(s.to_string()),
+        V::D(_) => js::to_json(v),
+        V::A(_) | V::O(_) => Value::String(serde_json::to_string(&js::to_json(v)).unwrap_or_default()),
+    }
+}
+
+/// Decide each row with every version and add them up; with spec.columns, also keep the row's columns.
+pub fn aggregate(plans: &[&Plan], spec: &Spec, rows: &mut dyn Iterator<Item = (usize, V)>) -> Result<(Agg, Vec<Value>, Cols), String> {
+    let k = plans.len();
+    let mut g = Agg::new(k);
     let mut samples = vec![];
-    let (mut sad, mut sda) = (0usize, 0usize);
+    let mut room = vec![(0usize, 0usize); k];
+    let mut cols: Cols = vec![];
+    if let Some(c) = &spec.columns {
+        for p in &c.inputs { cols.push((format!("in.{}", p), vec![])); }
+        for v in 0..k {
+            for w in ["outcome", "reason", "approved"].iter().map(|x| x.to_string()).chain(c.outputs.iter().cloned()) { cols.push((format!("v{}.{}", v + 1, w), vec![])); }
+        }
+    }
     let t0 = std::time::Instant::now();
     for (idx, input) in rows {
-        let mut sides: Vec<Decided> = Vec::with_capacity(2);
-        for (plan, which) in [(a, 0), (b, 1)] {
+        let mut sides: Vec<Decided> = Vec::with_capacity(k);
+        for (which, plan) in plans.iter().enumerate() {
             let o = match plan.decide(&input) {
                 Ok(o) => Some(o),
                 Err(e) if e.contains("not in the batch path") => return Err(e),
                 Err(_) => None,
             };
-            let side = if which == 0 { &mut g.a } else { &mut g.b };
+            let side = &mut g.v[which];
             if o.is_none() {
                 side.errors += 1.0;
             }
@@ -210,48 +249,62 @@ pub fn aggregate(a: &Plan, b: &Plan, spec: &Spec, rows: &mut dyn Iterator<Item =
             }
             sides.push(Decided { o: ov, approved, line, risk });
         }
-        let (x, y) = (&sides[0], &sides[1]);
         g.n += 1.0;
-        let dir = if x.approved && !y.approved { Some("ad") } else if !x.approved && y.approved { Some("da") } else { None };
-        match dir { Some("ad") => g.ad += 1.0, Some(_) => g.da += 1.0, None => {} }
         let oc = |d: &Decided| d.o.as_ref().map(|o| match o.prop("outcome") { V::U => "undefined".to_string(), x => js::to_string(&x) }).unwrap_or_else(|| "undefined".into());
-        if oc(x) != oc(y) {
-            g.changed += 1.0;
+        let first = &sides[0];
+        for (v, y) in sides.iter().enumerate().skip(1) {
+            let dir = if first.approved && !y.approved { Some("ad") } else if !first.approved && y.approved { Some("da") } else { None };
+            match dir { Some("ad") => g.sw[v].ad += 1.0, Some(_) => g.sw[v].da += 1.0, None => {} }
+            if oc(first) != oc(y) {
+                g.sw[v].changed += 1.0;
+            }
+            // samples: the first versions pair that moves, a few each way per call
+            if let Some(d) = dir {
+                let r = if d == "ad" { &mut room[v].0 } else { &mut room[v].1 };
+                if *r < spec.samples {
+                    *r += 1;
+                    let pick = |s: &Decided| json!({
+                        "outcome": s.o.as_ref().map(|o| js::to_json(&o.prop("outcome"))).unwrap_or(Value::Null),
+                        "reason": s.o.as_ref().map(|o| js::to_json(&o.prop("reason"))).unwrap_or(Value::Null),
+                        "line": s.line.map(js::num_json).unwrap_or(Value::Null),
+                        "reasons": s.o.as_ref().map(|o| match o.prop("reasons") { V::A(xs) => Value::Array(xs.iter().map(|x| Value::String(js::to_string(x))).collect()), _ => json!([]) }).unwrap_or(json!([])),
+                    });
+                    samples.push(json!({ "idx": idx, "dir": d, "vs": v, "input": js::to_json(&mask_row(&input, &spec.mask)), "a": pick(first), "b": pick(y), "all": sides.iter().map(pick).collect::<Vec<_>>() }));
+                }
+            }
         }
         for (field, bands) in &spec.segments {
-            let v = match field.strip_prefix("out.") {
-                Some(f) => x.o.as_ref().map(|o| get_path(o, f)).unwrap_or(V::U),
+            let val = match field.strip_prefix("out.") {
+                Some(f) => first.o.as_ref().map(|o| get_path(o, f)).unwrap_or(V::U),
                 None => get_path(&input, field),
             };
-            let c = g.seg.entry(field.clone()).or_default().entry(band_of(&v, bands)).or_default();
+            let c = g.seg.entry(field.clone()).or_default().entry(band_of(&val, bands)).or_insert_with(|| SegCell { n: 0.0, ap: vec![0.0; k], line: vec![0.0; k], el: vec![0.0; k] });
             c.n += 1.0;
-            if x.approved {
-                c.a_approved += 1.0;
-                c.a_line += x.line.unwrap_or(0.0);
-                c.a_el += x.line.unwrap_or(0.0) * x.risk.unwrap_or(0.0);
-            }
-            if y.approved {
-                c.b_approved += 1.0;
-                c.b_line += y.line.unwrap_or(0.0);
-                c.b_el += y.line.unwrap_or(0.0) * y.risk.unwrap_or(0.0);
+            for (v, x) in sides.iter().enumerate() {
+                if x.approved {
+                    c.ap[v] += 1.0;
+                    c.line[v] += x.line.unwrap_or(0.0);
+                    c.el[v] += x.line.unwrap_or(0.0) * x.risk.unwrap_or(0.0);
+                }
             }
         }
-        if let Some(d) = dir {
-            let room = if d == "ad" { &mut sad } else { &mut sda };
-            if *room < spec.samples {
-                *room += 1;
-                let pick = |s: &Decided| json!({
-                    "outcome": s.o.as_ref().map(|o| js::to_json(&o.prop("outcome"))).unwrap_or(Value::Null),
-                    "reason": s.o.as_ref().map(|o| js::to_json(&o.prop("reason"))).unwrap_or(Value::Null),
-                    "line": s.line.map(js::num_json).unwrap_or(Value::Null),
-                    "reasons": s.o.as_ref().map(|o| match o.prop("reasons") { V::A(xs) => Value::Array(xs.iter().map(|x| Value::String(js::to_string(x))).collect()), _ => json!([]) }).unwrap_or(json!([])),
-                });
-                samples.push(json!({ "idx": idx, "dir": d, "input": js::to_json(&mask_row(&input, &spec.mask)), "a": pick(x), "b": pick(y) }));
+        if let Some(c) = &spec.columns {
+            let mut i = 0;
+            for p in &c.inputs { cols[i].1.push(scalar(&get_path(&input, p))); i += 1; }
+            for x in sides.iter() {
+                let o = x.o.clone().unwrap_or(V::U);
+                cols[i].1.push(scalar(&o.prop("outcome"))); i += 1;
+                cols[i].1.push(scalar(&o.prop("reason"))); i += 1;
+                cols[i].1.push(Value::Bool(x.approved)); i += 1;
+                for w in &c.outputs {
+                    let v = get_path(&o, w);
+                    cols[i].1.push(scalar(&if v.is_nullish() { get_path(&input, w) } else { v })); i += 1;
+                }
             }
         }
     }
     g.ms = t0.elapsed().as_secs_f64() * 1000.0;
-    Ok((g, samples))
+    Ok((g, samples, cols))
 }
 
 fn merge_map(to: &mut HashMap<String, f64>, f: &HashMap<String, f64>) {
@@ -273,38 +326,45 @@ fn merge_side(to: &mut Side, f: &Side) {
 pub fn merge(to: &mut Agg, f: &Agg) {
     to.n += f.n;
     to.ms += f.ms;
-    to.ad += f.ad;
-    to.da += f.da;
-    to.changed += f.changed;
-    merge_side(&mut to.a, &f.a);
-    merge_side(&mut to.b, &f.b);
+    if to.v.len() < f.v.len() {
+        to.v.resize(f.v.len(), Side::default());
+        to.sw.resize(f.sw.len(), Swap::default());
+    }
+    for (i, s) in f.v.iter().enumerate() {
+        merge_side(&mut to.v[i], s);
+    }
+    for (i, s) in f.sw.iter().enumerate() {
+        to.sw[i].ad += s.ad;
+        to.sw[i].da += s.da;
+        to.sw[i].changed += s.changed;
+    }
     for (field, m) in &f.seg {
         let t = to.seg.entry(field.clone()).or_default();
-        for (k, c) in m {
-            let x = t.entry(k.clone()).or_default();
+        for (key, c) in m {
+            let x = t.entry(key.clone()).or_insert_with(|| SegCell { n: 0.0, ap: vec![0.0; c.ap.len()], line: vec![0.0; c.ap.len()], el: vec![0.0; c.ap.len()] });
             x.n += c.n;
-            x.a_approved += c.a_approved;
-            x.b_approved += c.b_approved;
-            x.a_line += c.a_line;
-            x.b_line += c.b_line;
-            x.a_el += c.a_el;
-            x.b_el += c.b_el;
+            for i in 0..c.ap.len() {
+                x.ap[i] += c.ap[i];
+                x.line[i] += c.line[i];
+                x.el[i] += c.el[i];
+            }
         }
     }
 }
 fn side_json(s: &Side) -> Value {
     json!({ "approved": s.approved, "line": s.line, "lineN": s.line_n, "el": s.el, "elN": s.el_n, "errors": s.errors, "outcomes": s.outcomes, "reasons": s.reasons, "top": s.top })
 }
+/// The API's Agg: `v` per version, `sw` per version against the first, segments with per-version arrays
 pub fn to_json(g: &Agg) -> Value {
     let mut seg = Map::new();
     for (f, m) in &g.seg {
         let mut o = Map::new();
-        for (k, c) in m {
-            o.insert(k.clone(), json!({ "n": c.n, "aApproved": c.a_approved, "bApproved": c.b_approved, "aLine": c.a_line, "bLine": c.b_line, "aEl": c.a_el, "bEl": c.b_el }));
+        for (key, c) in m {
+            o.insert(key.clone(), json!({ "n": c.n, "ap": c.ap, "line": c.line, "el": c.el }));
         }
         seg.insert(f.clone(), Value::Object(o));
     }
-    json!({ "n": g.n, "ms": g.ms, "a": side_json(&g.a), "b": side_json(&g.b), "ad": g.ad, "da": g.da, "changed": g.changed, "seg": seg })
+    json!({ "n": g.n, "ms": g.ms, "v": g.v.iter().map(side_json).collect::<Vec<_>>(), "sw": g.sw.iter().map(|s| json!({ "ad": s.ad, "da": s.da, "changed": s.changed })).collect::<Vec<_>>(), "seg": seg })
 }
 
 // ------------------------------------------------------------------ made-up rows

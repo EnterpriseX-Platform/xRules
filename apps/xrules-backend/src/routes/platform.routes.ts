@@ -166,6 +166,23 @@ r.get('/executions/:id/trace', authMiddleware, h(async req => {
 }));
 
 // ---- Bulk Runs
+// dashboards (platform/dashboards.ts): one module for simulation results, live decisions, outcomes, tests and changes
+const DB = () => import('../platform/dashboards.js');
+r.get('/dashboards', authMiddleware, h(async req => (await DB()).list(String(req.query.project_id), req.user, { topicId: req.query.topic_id ? String(req.query.topic_id) : undefined, kind: req.query.kind ? String(req.query.kind) : undefined })));
+r.get('/dashboards/templates', authMiddleware, h(async req => (await DB()).templates(req.query.kind ? String(req.query.kind) : undefined)));
+r.get('/dashboards/home', authMiddleware, h(async req => (await DB()).home(req.user)));
+r.get('/dashboards/pinned', authMiddleware, h(async req => (await DB()).pinned(String(req.query.project_id), req.user)));
+r.get('/dashboards/pref', authMiddleware, h(async req => (await DB()).pref(String(req.query.scope), req.user)));
+r.post('/dashboards/pref', authMiddleware, h(async req => (await DB()).pref(String(req.body?.scope), req.user, String(req.body?.dashboardId || ''))));
+r.post('/dashboards/fields', authMiddleware, h(async req => (await DB()).fields(String(req.body?.projectId), req.body?.source, req.user)));
+r.post('/dashboards/query', authMiddleware, h(async req => (await DB()).query(req.body, req.user)));
+r.post('/dashboards/values', authMiddleware, h(async req => (await DB()).values(req.body, req.user)));
+r.post('/dashboards/marks', authMiddleware, h(async req => (await DB()).marks(req.body, req.user)));
+r.post('/dashboards/export', authMiddleware, h(async req => (await DB()).exportXlsx(req.body, req.user)));
+r.post('/dashboards', authMiddleware, h(async req => (await DB()).save(req.body, req.user)));
+r.get('/dashboards/:id', authMiddleware, h(async req => (await DB()).get(req.params.id, req.user)));
+r.post('/dashboards/:id/remove', authMiddleware, h(async req => (await DB()).remove(req.params.id, req.user)));
+r.post('/dashboards/:id/report', authMiddleware, h(async req => (await DB()).sendReport(req.params.id, req.user)));
 // large-scale simulation (platform/simulation.ts): a topic over a whole dataset, version A vs version B
 const SIM = () => import('../platform/simulation.js');
 r.get('/sim-runs', authMiddleware, h(async req => (await SIM()).list(String(req.query.project_id), req.user, req.query.topic_id ? String(req.query.topic_id) : undefined)));
@@ -179,9 +196,10 @@ r.post('/sim-runs/files/:id/done', authMiddleware, h(async req => (await SIM()).
 r.post('/sim-runs/fields', authMiddleware, h(async req => (await SIM()).fields(String(req.body?.projectId), String(req.body?.source?.dataset || ''), req.user, req.body?.source)));
 r.post('/sim-runs/datasets/scale', authMiddleware, h(async req => (await SIM()).scaleDataset(req.body, req.user), 201));
 r.get('/sim-runs/:id', authMiddleware, h(async req => (await SIM()).get(req.params.id, req.user)));
-r.get('/sim-runs/:id/swaps', authMiddleware, h(async req => (await SIM()).swaps(req.params.id, req.user, req.query.dir === 'da' ? 'da' : 'ad')));
+r.get('/sim-runs/:id/swaps', authMiddleware, h(async req => (await SIM()).swaps(req.params.id, req.user, req.query.dir === 'da' ? 'da' : 'ad', req.query.vs ? Number(req.query.vs) : undefined)));
 r.post('/sim-runs/:id/:action(pause|resume|cancel)', authMiddleware, h(async req => (await SIM()).setStatus(req.params.id, req.params.action, req.user)));
-r.post('/sim-runs/:id/attach', authMiddleware, h(async req => (await SIM()).attach(req.params.id, String(req.body?.reviewId), req.user, !!req.body?.detach)));
+r.post('/sim-runs/:id/schedule', authMiddleware, h(async req => (await SIM()).schedule(req.params.id, req.body || {}, req.user)));
+r.post('/sim-runs/:id/attach', authMiddleware, h(async req => (await SIM()).attach(req.params.id, String(req.body?.reviewId), req.user, !!req.body?.detach, req.body?.snapshot)));
 r.get('/bulk', authMiddleware, h(req => bulk.list(String(req.query.project_id), req.user)));
 r.post('/bulk', authMiddleware, h(async req => { if (req.body?.projectId) await (await import('../services/access.service.js')).assertCapable(req.user, 'run_bulk', { projectId: String(req.body.projectId) }); return bulk.createBulkRun(req.body, req.user); }, 201));
 r.get('/bulk/:id', authMiddleware, h(req => bulk.get(req.params.id, req.user)));
