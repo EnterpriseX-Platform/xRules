@@ -1,5 +1,3 @@
-import axios from 'axios';
-import { env } from '../config/env.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertProjectAccess } from './_access.js';
@@ -8,17 +6,16 @@ import type { AuthUser } from '../middleware/auth.js';
 // Run a rule at a specific historical version (no execution log written — simulation is dry-run)
 // version 'draft' (or a version with no snapshot) runs the rule as it is being edited now
 type Ver = number | 'draft';
-async function executeAtVersion(ruleId: string, version: Ver, input: any, _user: AuthUser): Promise<{ output: any }> {
-  const rule = await prisma.rule.findUnique({ where: { id: ruleId } });
+async function executeAtVersion(ruleId: string, version: Ver, input: any, user: AuthUser): Promise<{ output: any }> {
+  const rule = await prisma.rule.findUnique({ where: { id: ruleId }, include: { project: { include: { workspace: true } } } });
   if (!rule) throw new NotFoundError('Rule');
   const rv = version === 'draft' ? null : await prisma.ruleVersion.findUnique({ where: { ruleId_version: { ruleId, version: Number(version) } } });
-  const definition = rv?.definition ?? rule.definition;
-  const resp = await axios.post(
-    `${env.engineHubUrl}/api/v1/execute`,
-    { rule: { type: rule.type, engine: rule.engine, definition }, input, context: { rule_id: rule.id, version } },
-    { timeout: 30000 },
-  );
-  return { output: resp.data.output ?? resp.data };
+  if (version !== 'draft' && !rv) throw new NotFoundError(`Version ${version}`);
+  // the same execution path as the Test tab, with that version's content; inline, so no execution row is written
+  const row: any = rv ? { ...rule, definition: rv.definition, ruleVariables: rv.ruleVariables ?? rule.ruleVariables, version: rv.version } : rule;
+  const { executeRule } = await import('./execute.service.js');
+  const res: any = await executeRule(rule.id, input ?? {}, { __rule: row, __definition: row.definition }, user);
+  return { output: res?.output };
 }
 
 // saved test cases (or a custom input) to run instead of a single raw input / recent executions
