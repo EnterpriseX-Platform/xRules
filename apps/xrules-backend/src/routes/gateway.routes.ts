@@ -23,7 +23,8 @@ async function routes() {
     const k = `${s.project.workspace.slug}/${s.basePath}/v${s.version}`;
     const legacy = `*/${s.basePath}/v${s.version}`;
     legacyCount.set(legacy, (legacyCount.get(legacy) ?? 0) + 1);
-    const ops = s.operations.map(o => {
+    // an operation added to a live API (target set, no public path yet) waits for the publish
+    const ops = s.operations.filter(o => !((o as any).targetType && !(o as any).publicPath)).map(o => {
       const keys: string[] = [];
       const re = new RegExp('^' + o.path.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{(\w+)\}|:(\w+)/g, (_m, a, b) => { keys.push(a || b); return '([^/]+)'; }) + '/?$');
       const comps = (s as any).components || {};

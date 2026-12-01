@@ -84,6 +84,7 @@ function changesOf(s: any, draft: Draft, products: Record<string, any>): Change[
     const d = draft.ops?.[o.id]; if (!d) continue;
     out.push(...diff(`${o.method} ${o.publicPath || o.path}`, { request: o.requestSchema, response: o.responseSchema, components: comps0 },
       { request: d.requestSchema ?? o.requestSchema, response: d.responseSchema ?? o.responseSchema, components: comps1 }));
+    if (d.meta?.publicPath && !o.publicPath) out.push({ side: 'request', op: `${o.method} ${d.meta.publicPath}`, path: '(operation)', change: 'new operation', breaking: false });
     if (d.meta?.publicPath && d.meta.publicPath !== o.publicPath && o.publicPath) out.push({ side: 'request', op: `${o.method} ${o.publicPath}`, path: '(address)', change: `address → ${d.meta.publicPath}`, breaking: true });
   }
   for (const [k, v] of Object.entries(draft.products || {})) out.push(...diff(`product ${k}`, { request: products[k]?.schema, components: comps0 }, { request: v, components: comps1 }));
@@ -229,6 +230,7 @@ export async function addTargetOperation(specId: string, body: { targetType: str
   const method = String(body.method || 'POST').toUpperCase();
   if (await prisma.apiOperation.findFirst({ where: { publicPath, method, spec: { workspaceId: s.workspaceId, version: s.version } } })) throw new ValidationError(`${method} /v${s.version}${publicPath} is already used`);
   const specs = await import('./apispecs.service.js');
+  let newOpId = '';
   const internal = `/${publicPath.split('/').filter(x => !x.startsWith('{')).slice(-1)[0] || 'op'}-${Date.now().toString(36)}`;
   if (body.targetType === 'product') {
     const t = await prisma.topic.findFirst({ where: { id: body.targetId, projectId: s.projectId, deletedAt: null } });
@@ -242,14 +244,19 @@ export async function addTargetOperation(specId: string, body: { targetType: str
       { id: 'out', type: 'apiResponse', position: { x: 560, y: 80 }, data: { label: 'Decision', status: 200, from: 'decision' } }],
       edges: [{ id: 'e1', source: 'in', target: 'topic', sourceHandle: 'r', targetHandle: 'l' }, { id: 'e2', source: 'topic', target: 'out', sourceHandle: 'r', targetHandle: 'l' }] };
     await prisma.flow.update({ where: { id: op.flowId }, data: { graph: graph as any, name: `${t.name} API`, kind: 'API' } });
-    await prisma.apiOperation.update({ where: { id: op.id }, data: { publicPath, targetType: 'product', targetId: t.id } });
+    await prisma.apiOperation.update({ where: { id: op.id }, data: { targetType: 'product', targetId: t.id } });
+    newOpId = op.id;
   } else if (body.targetType === 'flow') {
     const f = await prisma.flow.findFirst({ where: { id: body.targetId, projectId: s.projectId } });
     if (!f) throw new ValidationError('Pick a flow of this project');
     const op = await specs.addOperation(specId, { method, path: internal, summary: body.summary || f.name }, user);
     await prisma.flow.update({ where: { id: op.flowId }, data: { graph: f.graph as any } });
-    await prisma.apiOperation.update({ where: { id: op.id }, data: { publicPath, targetType: 'flow', targetId: f.id } });
+    await prisma.apiOperation.update({ where: { id: op.id }, data: { targetType: 'flow', targetId: f.id } });
+    newOpId = op.id;
   } else throw new ValidationError('Target: a product or a flow');
+  // a new operation is part of the draft: its address answers once the API is published after approval
+  const d: Draft = (s.draft as Draft) || {};
+  await prisma.apiSpec.update({ where: { id: specId }, data: { status: s.status, draft: { ...d, ops: { ...(d.ops || {}), [newOpId]: { meta: { publicPath } } } } as any } });
   invalidateArtifacts();
   return view(specId, user);
 }
