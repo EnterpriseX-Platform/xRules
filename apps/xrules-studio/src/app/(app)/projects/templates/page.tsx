@@ -41,7 +41,7 @@ export default function TemplateGallery() {
                 </dl>
               )}
               <div className="mt-auto flex items-center gap-4 flex-wrap">
-                {t.ready && <Btn onClick={() => create.mutate(t.key)} disabled={create.isPending}>{busy ? 'Creating project…' : 'Create from template'}</Btn>}
+                {t.ready && <Btn kind="tertiary" onClick={() => create.mutate(t.key)} disabled={create.isPending}>{busy ? 'Creating project…' : 'Create from template'}</Btn>}
                 {m && (
                   <span className="text-[14px]">
                     <Tag tone={m.tests.pass === m.tests.total ? 'green' : 'red'}>{m.tests.pass} of {m.tests.total} tests pass</Tag>
