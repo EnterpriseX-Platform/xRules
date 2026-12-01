@@ -1,9 +1,10 @@
 'use client';
+import { lastVersion, rememberVersion } from '@/lib/carry';
 import { LifecycleBar } from '@/components/ui/Lifecycle';
 import { Status } from '@/components/ui/frame';
 // Scorecards: the contract products see (inputs, outputs, version, owner, approval), the versions Model Validation
 // approves, the products that pin a version, and the impact of a new version on each product before it adopts.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -28,7 +29,10 @@ export default function ScorecardsPage() {
   const [impactFor, setImpactFor] = useState<{ topicId: string; version: number } | null>(null);
   const impact = useMutation({ mutationFn: (b: { topicId: string; version: number }) => api.post<any>(`/platform/scorecards/${id}/impact`, b) });
   const adopt = useMutation({ mutationFn: (b: { topicId: string; version: number; force?: boolean }) => api.post<any>(`/platform/scorecards/${id}/adopt`, b), onSuccess: refresh });
-  const [tryIn, setTryIn] = useState('{\n  "CreditBureau.BureauScore": 939\n}'); const [tryV, setTryV] = useState('');
+  const [tryIn, setTryIn] = useState('{\n  "CreditBureau.BureauScore": 939\n}'); const [tryV, setTryV0] = useState('');
+  // the version last tried on this scorecard comes back when you return
+  const setTryV = (v: string) => { setTryV0(v); if (id) rememberVersion(id, v); };
+  useEffect(() => { if (id) setTryV0(lastVersion(id)); }, [id]);
   const tryIt = useMutation({ mutationFn: () => api.post<any>(`/platform/scorecards/${id}/score?v=${tryV}`, { input: JSON.parse(tryIn) }) });
   const err = (loadErr || newVersion.error || decide.error || impact.error || adopt.error || tryIt.error) as any;
   const approvedVersions = (sc?.versions || []).filter((v: any) => v.status === 'Approved').map((v: any) => v.version);

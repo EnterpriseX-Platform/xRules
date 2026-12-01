@@ -6,3 +6,5 @@ export const rememberTopic = (projectId: string, topicId?: string | null) => top
 export const lastTopic = (projectId: string) => get(`xr-last-topic:${projectId}`);
 export const rememberCase = (projectId: string, caseId?: string | null) => caseId && set(`xr-last-case:${projectId}`, caseId);
 export const lastCase = (projectId: string) => get(`xr-last-case:${projectId}`);
+export const rememberVersion = (itemId: string, v?: string | number | null) => v !== undefined && v !== null && set(`xr-last-version:${itemId}`, String(v));
+export const lastVersion = (itemId: string) => get(`xr-last-version:${itemId}`);

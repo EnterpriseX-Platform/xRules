@@ -1,4 +1,5 @@
 'use client';
+import { BulkBar, SelectBox, useSelection } from '@/components/ui/frame';
 import { useSearchParams } from 'next/navigation';
 // The project's reason codes: code, text, outcome and priority (1 = most important). Decision lines add them
 // with "then add reason"; the decision returns every code raised, the top one and its outcome.
@@ -77,6 +78,7 @@ function OutcomeInput({ value, onChange, label = 'Outcome', placeholder = 'Decli
 
 export function ReasonCodes({ projectId }: { projectId: string }) {
   const qc = useQueryClient(); const perms = usePerms();
+  const pickR = useSelection<string>();
   const { data: rows = [] } = useReasons(projectId);
   const blank = { id: '', code: '', text: '', outcome: '', result: '', priority: '' };
   const [f, setF] = useState<any>(null);
@@ -93,9 +95,11 @@ export function ReasonCodes({ projectId }: { projectId: string }) {
     <div className="space-y-4">
       {perms.write && <div className="flex gap-2"><Btn onClick={() => { save.reset(); setF(blank); }}>Add reason</Btn><Btn kind="tertiary" onClick={() => setImporting(true)}>Import Excel</Btn></div>}
       {importing && <ImportReasons projectId={projectId} have={rows} onClose={() => setImporting(false)} />}
-      <Table head={['Code', 'Reason', 'Outcome', 'Sent as', 'Order', '']}>
+      {perms.write && <BulkBar count={pickR.size} actions={[{ label: 'Remove selected', onClick: () => { (rows as any[]).filter((r: any) => pickR.has(r.id)).forEach((r: any) => remove.request(r)); pickR.clear(); } }]} onCancel={pickR.clear} />}
+      <Table head={[...(perms.write ? [''] : []), 'Code', 'Reason', 'Outcome', 'Sent as', 'Order', '']}>
         {rows.map(r => (
           <tr key={r.id} className={remove.isRemoved(r) ? 'text-[#8d8d8d] [&>td:not(:last-child)]:line-through' : 'cursor-pointer hover:bg-[#f4f4f4]'} onClick={() => perms.write && !remove.isBusy(r) && edit(r)}>
+            {perms.write && <Td className="w-10"><SelectBox checked={pickR.has(r.id)} onChange={() => pickR.toggle(r.id)} label={`Select ${r.code}`} /></Td>}
             <Td mono>{r.code}</Td><Td className="!whitespace-normal">{r.text}</Td><Td>{r.outcome}</Td><Td>{r.result && r.result !== r.outcome ? r.result : <span className="text-[#6f6f6f]">As the outcome</span>}</Td><Td>{r.priority}</Td>
             <Td className="whitespace-nowrap">{perms.write && (remove.isRemoved(r) ? <RemovedCell onUndo={() => remove.undo(r)} /> : <><button aria-label={`Edit ${((r as any).label || (r as any).name || (r as any).code || '')}`} className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" disabled={remove.isBusy(r)} onClick={e => { e.stopPropagation(); edit(r); }}>Edit</button><button aria-label={`Remove ${((r as any).label || (r as any).name || (r as any).code || '')}`} className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1] disabled:text-[#8d8d8d]" disabled={remove.isBusy(r)} onClick={e => { e.stopPropagation(); remove.request(r); }}>Remove</button></>)}</Td>
           </tr>
