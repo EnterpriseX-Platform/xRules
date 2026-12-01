@@ -47,7 +47,7 @@ function useUrlState(listKey: string) {
   return { get, set };
 }
 
-export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, hrefFor, onRowClick, isLoading, emptyText = 'Nothing here yet', emptyCta, groupDefault = 'product', primary, rowActions, bulkActions = [], server }: {
+export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, hrefFor, onRowClick, isLoading, emptyText = 'Nothing here yet', emptyCta, groupDefault = 'product', primary, rowActions, bulkActions = [], server, defaultSort }: {
   listKey: 'rules' | 'flows' | 'apis' | 'scorecards' | 'products' | 'tests' | 'approvals' | 'releases' | 'executions';
   tagKind?: 'rule' | 'flow' | 'api' | 'product';
   rows: T[]; columns: GLColumn<T>[]; hrefFor?: (row: T) => string | undefined; onRowClick?: (row: T) => void; isLoading?: boolean; emptyText?: string; emptyCta?: React.ReactNode; groupDefault?: GroupBy;
@@ -56,13 +56,14 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
   bulkActions?: { label: string; onClick: (rows: T[]) => void }[];
   /** server paging: rows are one page; total counts all matching. The state (q, sort, dir, page, size, filters) is in the URL under `${listKey}.` */
   server?: { total: number };
+  /** the sort when the URL has none, e.g. { col: 'When', dir: 'asc' } for oldest first */ defaultSort?: { col: string; dir: 'asc' | 'desc' };
 }) {
   const router = useRouter();
   const sp = useSearchParams();
   const qc = useQueryClient();
   const url = useUrlState(listKey);
   const q = url.get('q');
-  const sortCol = url.get('sort'); const dir = url.get('dir') === 'desc' ? 'desc' : 'asc';
+  const sortCol = url.get('sort') || defaultSort?.col || ''; const dir = (url.get('dir') || (url.get('sort') ? '' : defaultSort?.dir) || 'asc') === 'desc' ? 'desc' : 'asc';
   const page = Math.max(1, Number(url.get('page')) || 1); const size = [50, 100, 200].includes(Number(url.get('size'))) ? Number(url.get('size')) : 50;
   const groupBy: GroupBy = url.get('group') || groupDefault;
   const filters: Filter[] = (() => { try { return JSON.parse(url.get('f') || '[]'); } catch { return []; } })();

@@ -58,12 +58,12 @@ export const DEFAULT_APPS: AppDef[] = [
   { id: 'monitor', name: 'Monitor', purpose: 'Live decisions, drift and alerts', path: 'monitor',
     need: [['products', ['view']], ['models', ['view']], ['release', ['release']], ['integration', ['edit']]],
     nav: [
+      { label: 'Overview', path: 'monitor' },
       { label: 'Live decisions', path: 'monitor/decisions' },
       { label: 'Dashboards', path: 'dashboards', project: true },
       { label: 'Drift', path: 'monitor/data-health' },
       { label: 'Alerts', path: 'monitor/alerts' },
       { label: 'API traffic', path: 'monitor/traffic' },
-      { label: 'Overview', path: 'monitor' },
     ] },
   { id: 'audit', name: 'Audit', purpose: 'Change history, decision traces and evidence packs', path: 'audit',
     need: [['audit', ['view']]],

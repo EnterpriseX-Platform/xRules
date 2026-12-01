@@ -1,4 +1,5 @@
 'use client';
+import { useSearchParams, useRouter } from 'next/navigation';
 import { GroupedList } from '@/components/ui/GroupedList';
 import { toastRemoved, toastChanged } from '@/lib/listRemove';
 import { tenantOfPath } from '@/lib/tenant-path';
@@ -27,13 +28,17 @@ const ST: Record<string, [any, string]> = { PENDING: ['blue', 'In review'], APPR
 export default function ApprovalsPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const [tab, setTab] = useState('In review');
-  const [open, setOpen] = useState<any>(null);
+  const [open, setOpen0] = useState<any>(null);
+  // one URL per approval (?review=<id>): reload and shared links keep it open
+  const sp2 = useSearchParams(); const router2 = useRouter();
+  const setOpen = (r: any) => { setOpen0(r); const q = new URLSearchParams(sp2?.toString() || ''); if (r) q.set('review', r.id); else q.delete('review'); router2.replace(`?${q}`, { scroll: false }); };
   const { data: rows = [], isFetched: fetched } = useQuery({ queryKey: ['reviews', projectId], queryFn: () => api.get<any[]>(`/platform/reviews?project_id=${projectId}`) });
   const org = projectId === '_all';
   const { data: projects = [] } = useQuery({ queryKey: ['projects'], queryFn: projectsApi.list, enabled: org });
   const pname = (id: string) => (projects as any[]).find(p => p.id === id)?.name || '';
   // one row per request: asking again for the same change replaces the older request in the list
   const seen = new Set<string>();
+  useEffect(() => { const id = sp2?.get('review'); if (id && !open) { const r = (rows as any[]).find(x => x.id === id); if (r) setOpen0(r); } }, [rows]);
   const list = (rows as any[]).filter(r => tab === 'In review' ? r.status === 'PENDING' : r.status !== 'PENDING')
     .filter(r => { const k = `${r.status === 'PENDING' ? 'p' : r.id}:${r.targetType}:${r.targetId}`; if (seen.has(k)) return false; seen.add(k); return true; });
   const qc = useQueryClient();
@@ -53,7 +58,7 @@ export default function ApprovalsPage() {
     <div className="page-pad">
       <PageHead title={org ? 'Approvals inbox' : 'Approvals'} />
       <Tabs tabs={['In review', 'History']} value={tab} onChange={setTab} />
-      <GroupedList listKey="approvals" groupDefault={org ? 'project' : 'none'} isLoading={!fetched}
+      <GroupedList listKey="approvals" defaultSort={{ col: 'When', dir: 'asc' }} groupDefault={org ? 'project' : 'none'} isLoading={!fetched}
         rows={list.map((r: any) => ({ ...r, name: r.title, project: org ? pname(r.projectId) : null, owner: r.submittedBy, updatedAt: r.createdAt, status: r.status === 'PENDING' ? (r.signedOffAt ? 'Signed off' : 'Waiting') : ST[r.status]?.[1] || r.status }))}
         emptyText={tab === 'In review' ? 'No changes waiting' : 'No decisions yet'}
         onRowClick={(r: any) => setOpen(r)}
@@ -63,7 +68,8 @@ export default function ApprovalsPage() {
           ...(org ? [{ header: 'Project', cell: (r: any) => r.project }] : []),
           { header: 'Type', cell: (r: any) => typeName(r.targetType) },
           { header: 'Requested by', cell: (r: any) => <span title={r.submittedBy}>{r.submittedBy}</span> },
-          { header: 'When', cell: (r: any) => fmtTime(r.createdAt) },
+          { header: 'When', cell: (r: any) => fmtTime(r.createdAt), value: (r: any) => r.createdAt, type: 'date' },
+          { header: 'Age', width: '90px', cell: (r: any) => { const h = Math.round((Date.now() - +new Date(r.createdAt)) / 36e5); return h < 24 ? `${h} h` : `${Math.round(h / 24)} d`; }, value: (r: any) => (Date.now() - +new Date(r.createdAt)) / 36e5, type: 'number' },
           { header: 'Status', cell: (r: any) => <Status tone={r.status === 'REJECTED' ? 'fail' : r.status === 'APPROVED' ? 'pass' : r.status === 'PENDING' ? 'attn' : 'draft'}>{r.status === 'PENDING' ? (r.signedOffAt ? 'Signed off · waiting approval' : 'Waiting') : ST[r.status]?.[1] || r.status}</Status> },
         ]} />
     </div>
