@@ -7,10 +7,12 @@ const router = Router();
 router.get('/', authMiddleware, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const result = await executionsService.listExecutions(
-      req.query as { rule_id?: string; status?: string; page?: string; limit?: string },
+      req.query as any,
       req.user!,
       req.tenant!,
     );
+    // the data table asks for one page and the total of all matching rows
+    if (req.query.with_total) return void res.json({ success: true, data: { rows: result.data, total: result.meta.total } });
     res.json({ success: true, ...result });
   } catch (err) { next(err); }
 });
