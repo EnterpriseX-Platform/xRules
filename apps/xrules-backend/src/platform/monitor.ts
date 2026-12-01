@@ -140,12 +140,14 @@ async function measure(rule: any): Promise<{ value: number; message: string; det
 }
 
 registerHandler('alerts.evaluate', async () => {
-  // one evaluation at a time across replicas (a scheduled run and "Evaluate now" together opened every alert twice)
-  // a transaction-scoped lock: a session lock taken on one pooled connection and released on another stayed held for good
-  await prisma.$transaction(async tx => {
-    const got = await tx.$queryRawUnsafe<any[]>(`SELECT pg_try_advisory_xact_lock(7710021) AS ok`);
-    if (got[0]?.ok) await evaluateAll();
-  }, { timeout: 5 * 60_000, maxWait: 10_000 });
+  // one evaluation at a time across replicas: a short lease row taken in one statement (no session lock, no long transaction)
+  const until = new Date(Date.now() + 3 * 60_000).toISOString();
+  const got = await prisma.$queryRawUnsafe<any[]>(`INSERT INTO system_settings (key, value, "updatedAt") VALUES ('alerts-evaluate-lease', jsonb_build_object('until', $1::text), now())
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, "updatedAt" = now()
+    WHERE (system_settings.value->>'until')::timestamptz < now() RETURNING key`, until);
+  if (!got.length) return;
+  try { await evaluateAll(); }
+  finally { await prisma.$executeRawUnsafe(`UPDATE system_settings SET value = jsonb_build_object('until', now()::text) WHERE key = 'alerts-evaluate-lease'`); }
 });
 async function evaluateAll() {
   const D = await import('./decision-monitor.js');
