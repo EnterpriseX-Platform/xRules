@@ -303,7 +303,7 @@ function Detail({ projectId, ev, onClose }: { projectId: string; ev: { kind: str
         {d && <>
           <div className="grid grid-cols-[140px_1fr] gap-y-1.5">
             <span className="text-[#525252]">Outcome</span><span>{out.outcome ?? out.body?.outcome ?? (out.passed === false ? 'fail' : out.passed === true ? 'pass' : '—')}</span>
-            <span className="text-[#525252]">Reason</span><span className="font-mono text-[13px]">{out.reason ?? (out.reasons || []).join(', ') ?? '—'}{out.reasonText ? ` · ${out.reasonText}` : ''}</span>
+            <span className="text-[#525252]">Reason</span><span className="font-mono text-[13px]">{out.reason || (out.reasons || []).join(', ') || '—'}{out.reasonText ? ` · ${out.reasonText}` : ''}</span>
             <span className="text-[#525252]">Took</span><span>{n(d.ms)} ms</span>
             {d.run && <><span className="text-[#525252]">Simulation run</span><span>{d.run.name || d.run.id}</span></>}
             {d.error && <><span className="text-[#525252]">Error</span><span className="text-[#da1e28]">{d.error}</span></>}
