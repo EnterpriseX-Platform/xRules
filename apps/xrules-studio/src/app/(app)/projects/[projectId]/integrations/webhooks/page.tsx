@@ -28,9 +28,10 @@ export default function WebhooksPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [revealedSecret, setRevealedSecret] = useState<string | null>(null);
 
+  const scopeId = String(useOrgParams<any>()?.projectId || '');
   const { data: hooks = [], isLoading } = useQuery({
-    queryKey: ['webhooks'],
-    queryFn: () => api.get<any[]>('/webhooks'),
+    queryKey: ['webhooks', scopeId],
+    queryFn: () => api.get<any[]>(scopeId && !scopeId.startsWith('_') ? `/webhooks?project_id=${scopeId}` : '/webhooks'),
   });
 
   const remove = useListRemove<any>({ queryKey: ['webhooks'], noun: 'webhook', name: r => `"${r.name}"`, remove: r => api.del(`/webhooks/${r.id}`) });

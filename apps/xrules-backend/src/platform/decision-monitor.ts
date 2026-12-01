@@ -459,6 +459,7 @@ export async function addAlert(body: any, user: AuthUser) {
   if (!DECISION_METRICS[body.metric]) throw new ValidationError('Choose what to watch');
   const t = await prisma.topic.findFirst({ where: { id: String(body.topicId || ''), deletedAt: null } });
   if (!t) throw new NotFoundError('Topic');
+  await assertProjectAccess(t.projectId, user);
   const ws = (await prisma.project.findUnique({ where: { id: t.projectId }, select: { workspaceId: true } }))!.workspaceId;
   const { integrationProject } = await import('./scope.js');
   const hub = await integrationProject(ws);

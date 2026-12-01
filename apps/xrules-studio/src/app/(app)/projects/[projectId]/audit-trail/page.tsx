@@ -84,7 +84,7 @@ export default function AuditTrailPage() {
   const rows = data.filter(a => noise || !isNoise(a)).filter(a => !who || `${a.by} ${a.details?.actAs?.by || ''} ${label(a.action)} ${detail(a)}`.toLowerCase().includes(who.toLowerCase()));
   return (
     <PageContent>
-      <PageHeader title="Audit trail" stats={isLoading ? [] : [{ label: 'Entries', value: rows.length }]} />
+      <PageHeader title="Change history" stats={isLoading ? [] : [{ label: 'Entries', value: rows.length }]} />
       <div className="flex items-center gap-3 mb-4">
         <input className="input flex-1" aria-label="Filter" placeholder="Filter by person or action" value={who} onChange={e => setWho(e.target.value)} />
         <button type="button" role="switch" aria-checked={noise} onClick={() => setNoise(v => !v)} className="h-10 px-3 flex items-center gap-2 text-[14px] text-[#161616] hover:bg-[#e8e8e8] whitespace-nowrap">

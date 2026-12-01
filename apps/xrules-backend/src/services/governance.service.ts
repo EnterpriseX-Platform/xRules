@@ -224,9 +224,16 @@ export async function audit(projectId: string, user: AuthUser, action: string, e
 }
 
 /** Who did what in a project: approvals, edits, releases, promotions, live parameters, rollbacks, member changes. Any member who can see the project may read it. */
-export async function trail(projectIdOrSlug: string, user: AuthUser, q: { take?: number; before?: string } = {}) {
+export async function trail(projectIdOrSlug: string, user: AuthUser, q: { take?: number; before?: string; list?: Record<string, any> } = {}) {
   const p = await assertProjectAccess(projectIdOrSlug, user, 'read');
   await (await import('./access.service.js')).assertCapable(user, 'view_audit', { area: 'audit', workspaceId: p.workspaceId, projectId: p.id });
+  const fmtA = (a: any) => ({ id: a.id, at: a.createdAt, by: a.user?.email || a.user?.name || null, action: a.action, resource: a.resource, resourceId: a.resourceId, details: a.details ?? null });
+  const LQ = await import('../platform/listquery.js');
+  if (q.list && LQ.wantsEnvelope(q.list)) {
+    const base = { workspaceId: p.workspaceId, OR: [{ details: { path: ['projectId'], equals: p.id } }, { resourceId: p.id }, { resource: 'member' }] };
+    const r = await LQ.runList<any>(prisma.auditLog, LQ.parseList(LQ.SPECS.audit, q.list, base), { include: { user: { select: { email: true, name: true } } } });
+    return { ...r, items: r.items.map(fmtA) };
+  }
   const take = Math.min(Math.max(Number(q.take) || 100, 1), 500);
   const rows = await prisma.auditLog.findMany({
     where: { workspaceId: p.workspaceId, ...(q.before ? { createdAt: { lt: new Date(q.before) } } : {}),

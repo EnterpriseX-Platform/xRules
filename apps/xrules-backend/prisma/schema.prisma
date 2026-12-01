@@ -515,6 +515,7 @@ model Connection {
   updatedAt DateTime @updatedAt
 
   @@unique([projectId, slug])
+  @@index([projectId, updatedAt])
   @@map("connections")
 }
 
@@ -894,6 +895,7 @@ model Execution {
   @@index([operationId, createdAt])
   @@index([targetType, createdAt])
   @@index([environment, createdAt])
+  @@index([status, createdAt])
   @@map("executions")
 }
 
@@ -952,6 +954,7 @@ model Webhook {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@index([workspaceId, createdAt])
   @@map("webhooks")
 }
 
@@ -1184,6 +1187,7 @@ model AlertEvent {
   details    Json?
 
   @@index([ruleId, startedAt])
+  @@index([status, startedAt])
   @@map("alert_events")
 }
 

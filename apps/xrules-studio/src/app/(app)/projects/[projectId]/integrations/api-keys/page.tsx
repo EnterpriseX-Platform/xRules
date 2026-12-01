@@ -26,12 +26,12 @@ export default function ApiKeysPage() {
   const [open, setOpen] = useState(false);
   const [f, setF] = useState<any>({ name: '', systemName: '', specIds: [] as string[], scopes: ['execute'] as string[], rate: '600', days: '' });
   const [created, setCreated] = useState<any>(null);
-  const { data: keys = [] } = useQuery({ queryKey: ['keys', wsSlug], queryFn: () => apiKeysApi.list(wsSlug) });
+  const { data: keys = [] } = useQuery({ queryKey: ['keys', wsSlug, projectId], queryFn: () => apiKeysApi.list(wsSlug, projectId) });
   const { data: specs = [] } = useQuery({ queryKey: ['specs', projectId], queryFn: () => api.get<any[]>(`/platform/specs?project_id=${projectId}`) });
   // a key may call APIs of any project: name them from every project of the organization
   const { data: allSpecs = [] } = useQuery({ queryKey: ['specs', '_all'], queryFn: () => api.get<any[]>('/platform/specs?project_id=_all') });
   const specName: Record<string, string> = Object.fromEntries([...(allSpecs as any[]), ...(specs as any[])].map(s => [s.id, s.name]));
-  const inv = () => qc.invalidateQueries({ queryKey: ['keys', wsSlug] });
+  const inv = () => qc.invalidateQueries({ queryKey: ['keys'] });
   const create = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/api-keys', { name: f.name, systemName: f.systemName, specIds: f.specIds, scopes: f.scopes, rateLimitPerMin: Number(f.rate) || 600, expiresInDays: f.days ? Number(f.days) : undefined, workspaceSlug: wsSlug }), onSuccess: k => { setCreated(k); setOpen(false); inv(); } });
   const upd = useMutation({ mutationFn: ({ id, body }: any) => api.put(`/api-keys/${id}`, body), onSuccess: inv });
   const toggleScope = (sc: string) => setF({ ...f, scopes: f.scopes.includes(sc) ? f.scopes.filter((x: string) => x !== sc) : [...f.scopes, sc] });

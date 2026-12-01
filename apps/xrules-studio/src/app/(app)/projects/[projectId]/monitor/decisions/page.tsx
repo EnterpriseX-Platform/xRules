@@ -59,7 +59,7 @@ export default function DecisionsPage() {
   const exploreHref = d ? `/p/${projectId}/monitor/explore?from=${encodeURIComponent(win.from)}&to=${encodeURIComponent(win.to)}&f=${encodeURIComponent(JSON.stringify({ topic: [d.topic.name] }))}` : '#';
   return (
     <div className="page-pad max-w-[1200px]">
-      <PageHead title="How decisions are going" actions={<Btn kind="secondary" onClick={() => { api.post('/platform/monitor/live/rollup').catch(() => {}).then(() => { setTick(x => x + 1); qc.invalidateQueries({ queryKey: ['dm-topics', projectId] }); }); }}>Refresh</Btn>} />
+      <PageHead title="Live decisions" actions={<Btn kind="secondary" onClick={() => { api.post('/platform/monitor/live/rollup').catch(() => {}).then(() => { setTick(x => x + 1); qc.invalidateQueries({ queryKey: ['dm-topics', projectId] }); }); }}>Refresh</Btn>} />
       <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)] gap-4 mb-3">
         <label className="block text-[12px] text-[#525252]">Product<div className="mt-1.5">
           <Dropdown value={topic} onChange={setTopic} placeholder="Choose a topic" options={(topics || []).map(x => ({ value: x.id, label: x.product ? `${x.product} · ${x.name}` : x.name, hint: x.decisions30d ? `${n0(x.decisions30d)} in 30 days` : 'no live decisions' }))} /></div></label>

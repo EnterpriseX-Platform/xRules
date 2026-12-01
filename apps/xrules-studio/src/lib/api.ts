@@ -244,7 +244,8 @@ export const connectionsApi = {
 };
 
 export const apiKeysApi = {
-  list: (workspaceSlug: string) => api.get<any[]>(`/api-keys?workspace=${workspaceSlug}`),
+  // seen from a project: only the keys that may call that project ("_" pages are tenant-level)
+  list: (workspaceSlug: string, projectId?: string) => api.get<any[]>(`/api-keys?workspace=${workspaceSlug}${projectId && !projectId.startsWith('_') ? `&project_id=${projectId}` : ''}`),
   create: (body: any) => api.post<any>('/api-keys', body),
   remove: (id: string) => api.del<void>(`/api-keys/${id}`),
 };
@@ -262,7 +263,7 @@ export const authApi = {
 };
 
 export const executionsApi = {
-  list: (filters: { ruleId?: string; environment?: string; limit?: number }) => {
+  list: (filters: { ruleId?: string; environment?: string; limit?: number; project_id?: string }) => {
     const qs = new URLSearchParams(filters as any).toString();
     return api.get<any[]>(`/executions?${qs}`);
   },

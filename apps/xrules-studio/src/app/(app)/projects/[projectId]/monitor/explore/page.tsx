@@ -78,7 +78,7 @@ export default function ExplorePage() {
 
   return (
     <div className="page-pad">
-      <PageHead title="Explore decisions" actions={<>
+      <PageHead title="Decision traces" actions={<>
         {sources.length > 1 && <div className="w-48"><Dropdown value={source || 'store'} onChange={v => setSource(v === 'store' ? '' : v)} options={sources.map((s: any) => ({ value: s.name, label: s.label }))} /></div>}
         <TimePicker value={range} onChange={setRange} />
         <Btn kind={live ? 'secondary' : 'tertiary'} onClick={() => setLive(!live)}>{live ? 'Stop live' : 'Live'}</Btn>
