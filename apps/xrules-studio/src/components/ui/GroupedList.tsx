@@ -1,4 +1,5 @@
 'use client';
+import { appLocale } from '@/lib/locale';
 // The one Carbon data table for every list in the studio (docs/ui-foundation.md › Lists).
 //  - toolbar: search · the page's create button · "…" (Save view, Collections, Add filter, Columns, Export)
 //  - column headers (Excel-style): sort, filter (checklist with search, or a range for numbers and dates),
@@ -27,7 +28,7 @@ export interface GLColumn<T> {
 export interface GLRow { id: string; name: string; product?: string | null; project?: string | null; tags?: string[]; status?: string | null; owner?: string | null; updatedAt?: string | Date | null }
 type GroupBy = string; // 'product' | 'project' | 'tag' | 'status' | 'owner' | 'week' | 'month' | 'none' | `col:<header>`
 const SHARED = 'Shared';
-const weekOf = (d: Date) => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return `Week of ${x.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`; };
+const weekOf = (d: Date) => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return `Week of ${x.toLocaleDateString(appLocale(), { day: 'numeric', month: 'short', year: 'numeric' })}`; };
 const DEFAULT_VALUE: Record<string, { v: (r: any) => any; t?: 'number' | 'date' }> = {
   Status: { v: r => r.status }, Stage: { v: r => r.status }, Type: { v: r => r.type || r.kind }, Project: { v: r => r.project }, Product: { v: r => r.product ?? r.name },
   Owner: { v: r => r.owner }, 'Requested by': { v: r => r.owner }, Tags: { v: r => r.tags }, Version: { v: r => r.version, t: 'number' },
@@ -114,7 +115,7 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
       if (groupBy === 'tag') { (r.tags?.length ? r.tags : ['No tag']).forEach(t => put(t, r)); continue; }
       if (groupBy.startsWith('col:')) { const c = byHeader(groupBy.slice(4)); put(c ? asText(valueOf(c, r)) : '—', r); continue; }
       const k = groupBy === 'product' ? (r.product || SHARED) : groupBy === 'project' ? (r.project || 'This project') : groupBy === 'status' ? (r.status ? String(r.status)[0].toUpperCase() + String(r.status).slice(1).toLowerCase() : 'No status')
-        : groupBy === 'owner' ? (r.owner || 'Unknown') : r.updatedAt ? (groupBy === 'week' ? weekOf(new Date(r.updatedAt)) : new Date(r.updatedAt).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })) : 'Never';
+        : groupBy === 'owner' ? (r.owner || 'Unknown') : r.updatedAt ? (groupBy === 'week' ? weekOf(new Date(r.updatedAt)) : new Date(r.updatedAt).toLocaleDateString(appLocale(), { month: 'long', year: 'numeric' })) : 'Never';
       put(k, r);
     }
     const keys = Array.from(m.keys()).sort((a, b) => (a === SHARED ? 1 : 0) - (b === SHARED ? 1 : 0) || a.localeCompare(b));

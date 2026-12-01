@@ -101,7 +101,7 @@ export default function GoLivePage() {
                     <td className="px-4">{s.team}</td>
                     <td className="px-4">{s.blocking ? 'Yes' : 'No'}</td>
                     <td className="px-4 text-right" onClick={e => e.stopPropagation()}>
-                      {s.suite === 'Impact' && mine.includes('Policy Approver') && !s.lines[1]?.ok && <Btn kind="ghost" disabled={busy} onClick={() => record.mutate({ kind: 'signoff', artifact: a.id })}>Sign off impact</Btn>}
+                      {s.suite === 'Impact' && mine.includes(s.team) && !s.lines[1]?.ok && <Btn kind="ghost" disabled={busy} onClick={() => record.mutate({ kind: 'signoff', artifact: a.id })}>Sign off impact</Btn>}
                       {s.suite === 'Performance' && mine.includes('Ops / Release') && <Btn kind="ghost" disabled={busy} onClick={() => setForm('loadtest')}>Record load test</Btn>}
                       {s.suite === 'Rollback drill' && mine.includes('Ops / Release') && <Btn kind="ghost" disabled={busy} onClick={() => setForm('drill')}>Record drill</Btn>}
                       {s.suite === 'Evidence report' && <a className="text-[#0f62fe] hover:underline" href="#" onClick={async e => { e.preventDefault(); const d = await api.get<any>(`/platform/gate/evidence?project_id=${projectId}&product=${encodeURIComponent(product)}`); const u = URL.createObjectURL(new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' })); const x = document.createElement('a'); x.href = u; x.download = `evidence-${product}.json`; x.click(); URL.revokeObjectURL(u); }}>Download evidence</a>}

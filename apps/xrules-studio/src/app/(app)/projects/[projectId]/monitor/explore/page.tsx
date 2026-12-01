@@ -1,4 +1,5 @@
 'use client';
+import { appLocale } from '@/lib/locale';
 // Explore: live decisions and simulation rows queried like a log stream. Time range, label filters
 // (product, topic, rule, outcome, reason, arm, environment, run), volume over time, breakdowns,
 // latency, newest lines, one line in full with its steps, and two simulation runs side by side.
@@ -28,7 +29,7 @@ function resolve(r: Range) {
   const rel = (s: string) => { const m = /^now(?:-(\d+)([mhd]))?$/.exec(s); if (!m) return new Date(s); return new Date(Date.now() - (m[1] ? Number(m[1]) * { m: 60e3, h: 36e5, d: 864e5 }[m[2] as 'm' | 'h' | 'd'] : 0)); };
   return { from: rel(r.from), to: rel(r.to) };
 }
-const fmt = (d: Date | string | number) => new Date(d).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const fmt = (d: Date | string | number) => new Date(d).toLocaleString(appLocale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const rangeLabel = (r: Range) => QUICK.find(q => q[0] === r.from && r.to === 'now')?.[1] || `${fmt(resolve(r).from)} to ${fmt(resolve(r).to)}`;
 
 export default function ExplorePage() {
@@ -228,7 +229,7 @@ function Axis({ from, to, h }: { from: number; to: number; h: number }) {
   const ticks = 6; const span = to - from;
   return <>{Array.from({ length: ticks + 1 }, (_, i) => { const t = from + (span * i) / ticks; const px = (i / ticks) * W; return (
     <g key={i}><line x1={px} x2={px} y1={0} y2={h} stroke="#e0e0e0" /><text x={Math.min(Math.max(px, 30), W - 30)} y={h + 14} fontSize="11" textAnchor="middle" fill="#6f6f6f">
-      {span > 2 * 864e5 ? new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</text></g>); })}</>;
+      {span > 2 * 864e5 ? new Date(t).toLocaleDateString(appLocale(), { day: 'numeric', month: 'short' }) : new Date(t).toLocaleTimeString(appLocale(), { hour: '2-digit', minute: '2-digit' })}</text></g>); })}</>;
 }
 function Bars({ rows, keys, from, to, step, onZoom }: { rows: { t: number; outcome: string; n: number }[]; keys: string[]; from: number; to: number; step: number; onZoom: (a: number, b: number) => void }) {
   const H = 120; const drag = useDrag(from, to, onZoom);

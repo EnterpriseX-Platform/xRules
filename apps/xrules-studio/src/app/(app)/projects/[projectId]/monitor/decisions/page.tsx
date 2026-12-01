@@ -1,4 +1,5 @@
 'use client';
+import { appLocale } from '@/lib/locale';
 import { lastTopic } from '@/lib/carry';
 // How decisions are going: live decisions of one topic against a baseline (an earlier period, or what the
 // test cases / latest backtest expect). Volume, approval rate, average limit, reason codes, score distribution
@@ -24,7 +25,7 @@ const p1 = (v: number | null | undefined) => (v === null || v === undefined ? '�
 const pts = (a: number | null | undefined, b: number | null | undefined) => (a == null || b == null ? '—' : `${a >= b ? '+' : '−'}${Math.abs((a - b) * 100).toFixed(1)} pts`);
 const rel = (a: number | null | undefined, b: number | null | undefined) => (a == null || !b ? '—' : `${a >= b ? '+' : '−'}${Math.abs(((a - b) / b) * 100).toFixed(1)}%`);
 const local = (d: Date) => new Date(+d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
-const fmtHour = (s: string) => new Date(s).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const fmtHour = (s: string) => new Date(s).toLocaleString(appLocale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const psiWord = (v: number | null) => (v === null ? 'No baseline' : v < 0.1 ? 'Stable' : v <= 0.25 ? 'Watch' : 'Shifted');
 const psiTone = (v: number | null): any => (v === null ? 'gray' : v < 0.1 ? 'green' : v <= 0.25 ? 'orange' : 'red');
 

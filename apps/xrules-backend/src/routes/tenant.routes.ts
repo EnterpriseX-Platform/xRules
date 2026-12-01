@@ -27,7 +27,7 @@ r.get('/', h(async (req, res) => {
     perms.release = has('release', 'release'); perms.models = has('models', 'edit'); perms.audit = has('audit', 'view');
   } else { perms.release = perms.admin; perms.models = perms.integrate; perms.audit = true; }
   res.json({ success: true, data: { id: w!.id, slug: w!.slug, name: w!.name, description: w!.description, plan: w!.plan.toLowerCase(), role: t.role, perms, access, environment: (process.env.XRULES_ENV || 'UAT').toUpperCase(),
-    requireApproval: (w!.settings as any)?.requireApproval !== false, apps: (w!.settings as any)?.apps || null, promotionPath: (w!.settings as any)?.promotionPath || null, promotionPathByProject: (w!.settings as any)?.promotionPathByProject || {}, testing: await (await import('../services/testmode.service.js')).flags(w!.id), actor: (req.user as any)?.actor || null, projectCount: w!._count.projects, memberCount: w!._count.members, apiKeyCount: w!._count.apiKeys, createdAt: w!.createdAt.toISOString() } });
+    requireApproval: (w!.settings as any)?.requireApproval !== false, apps: (w!.settings as any)?.apps || null, locale: (w!.settings as any)?.locale || 'en-GB', currency: (w!.settings as any)?.currency || '', promotionPath: (w!.settings as any)?.promotionPath || null, promotionPathByProject: (w!.settings as any)?.promotionPathByProject || {}, testing: await (await import('../services/testmode.service.js')).flags(w!.id), actor: (req.user as any)?.actor || null, projectCount: w!._count.projects, memberCount: w!._count.members, apiKeyCount: w!._count.apiKeys, createdAt: w!.createdAt.toISOString() } });
 }));
 
 /**
@@ -42,11 +42,14 @@ async function riskyToggle(req: any, name: string, before: boolean, after: boole
 
 r.put('/', h(async (req, res) => {
   needAdmin(req);
-  const { name, description, requireApproval } = req.body ?? {};
+  const { name, description, requireApproval, locale, currency } = req.body ?? {};
   if (name !== undefined && !String(name).trim()) throw new ValidationError('Name is required');
   const cur = await prisma.workspace.findUnique({ where: { id: req.tenant!.id }, select: { settings: true } });
   if (requireApproval !== undefined) await riskyToggle(req, 'requireApproval', (cur?.settings as any)?.requireApproval !== false, !!requireApproval);
-  const settings = requireApproval === undefined ? undefined : { ...((cur?.settings as any) || {}), requireApproval: !!requireApproval };
+  // locale (dates, numbers) and currency (money words in templates) are the organization's own
+  if (locale !== undefined) { try { new Intl.DateTimeFormat(String(locale)); } catch { throw new ValidationError(`"${locale}" is not a locale`); } }
+  const touched = requireApproval !== undefined || locale !== undefined || currency !== undefined;
+  const settings = !touched ? undefined : { ...((cur?.settings as any) || {}), ...(requireApproval !== undefined && { requireApproval: !!requireApproval }), ...(locale !== undefined && { locale: String(locale) }), ...(currency !== undefined && { currency: String(currency).trim().toUpperCase().slice(0, 8) }) };
   const w = await prisma.workspace.update({ where: { id: req.tenant!.id }, data: { ...(name !== undefined && { name: String(name).trim() }), ...(description !== undefined && { description }), ...(settings && { settings }) } });
   res.json({ success: true, data: { id: w.id, slug: w.slug, name: w.name, description: w.description, requireApproval: (w.settings as any)?.requireApproval !== false } });
 }));

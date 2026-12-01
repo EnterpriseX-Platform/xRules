@@ -1,4 +1,5 @@
 'use client';
+import { appLocale } from '@/lib/locale';
 import { Modal } from '@/components/pipeline/ui';
 
 import Link from 'next/link';
@@ -94,7 +95,7 @@ export default function ProjectsPage() {
             {(deleted as any[]).map((d: any) => (
               <div key={d.id} className="flex flex-wrap items-center gap-x-6 px-5 py-3 border-b border-[#e0e0e0] last:border-b-0">
                 <span className="flex-1 text-[14px] text-[#525252]">{d.name}</span>
-                <span className="text-[13px] text-[#525252]">Deleted {new Date(d.deletedAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}{d.deletedBy ? ` by ${d.deletedBy}` : ''}</span>
+                <span className="text-[13px] text-[#525252]">Deleted {new Date(d.deletedAt).toLocaleString(appLocale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}{d.deletedBy ? ` by ${d.deletedBy}` : ''}</span>
                 <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" disabled={restore.isPending} onClick={() => restore.mutate(d.id)}>Restore</button>
               </div>))}
           </div>

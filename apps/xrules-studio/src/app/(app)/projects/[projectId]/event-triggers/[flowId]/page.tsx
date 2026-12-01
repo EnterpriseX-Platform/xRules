@@ -1,4 +1,5 @@
 'use client';
+import { appLocale } from '@/lib/locale';
 // Integration › Triggers › an event trigger: a Kafka-compatible topic starts the flow for each event.
 // Settings live on the flow's start step and go live through approval like any trigger; this page shows
 // throughput and consumer lag, the last messages on the output and dead-letter topics, and can send test events.
@@ -13,7 +14,7 @@ import { GoLive } from '@/components/GoLive';
 import { usePerms } from '@/lib/perms';
 
 type Cfg = { type: 'kafka'; connection?: string; topic?: string; groupId?: string; idPath?: string; mapping?: Record<string, string>; outputTopic?: string; dlqTopic?: string; retry?: { maxAttempts?: number; backoffMs?: number }; enabled?: boolean };
-const n0 = (v: any) => (v == null ? '—' : Number(v).toLocaleString('en-GB'));
+const n0 = (v: any) => (v == null ? '—' : Number(v).toLocaleString(appLocale()));
 
 export default function EventTriggerPage() {
   const { projectId, flowId } = useParams<{ projectId: string; flowId: string }>();

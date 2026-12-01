@@ -1,4 +1,5 @@
 'use client';
+import { appLocale } from '@/lib/locale';
 import { Suspense, useEffect, useState } from 'react';
 import { useSearchParams, usePathname } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -75,6 +76,7 @@ function General({ t, admin }: { t: any; admin: boolean }) {
         {askApproval && <SafetyConfirm title={t.requireApproval !== false ? 'Stop requiring approval?' : 'Require approval?'} what={t.requireApproval !== false ? 'Changes will go live without a second person approving them.' : 'Every change will need another person to approve it before it goes live.'}
           busy={approval.isPending} error={approval.error ? String((approval.error as any).message) : null} onClose={() => setAskApproval(false)} onConfirm={() => approval.mutate(!(t.requireApproval !== false))} />}
       </Panel>
+      <LocalePanel t={t} admin={admin} />
       <Panel title="Summary">
         <dl className="grid grid-cols-[160px_1fr] gap-y-3 text-[14px]">
           <dt className="text-[#525252]">Your role</dt><dd>{roleLabel(t.role)}</dd>
@@ -82,10 +84,30 @@ function General({ t, admin }: { t: any; admin: boolean }) {
           <dt className="text-[#525252]">Members</dt><dd className="tabular-nums">{t.memberCount}</dd>
           <dt className="text-[#525252]">API keys</dt><dd className="tabular-nums">{t.apiKeyCount}</dd>
           <dt className="text-[#525252]">API address</dt><dd className="font-mono text-[13px] break-all">/{t.slug}/v&#123;n&#125;/decisions/&#123;name&#125;</dd>
-          <dt className="text-[#525252]">Created</dt><dd>{new Date(t.createdAt).toLocaleDateString('en-GB')}</dd>
+          <dt className="text-[#525252]">Created</dt><dd>{new Date(t.createdAt).toLocaleDateString(appLocale())}</dd>
         </dl>
       </Panel>
     </div>
+  );
+}
+
+/** Dates and numbers (locale) and the currency money words use: the organization's own. */
+function LocalePanel({ t, admin }: { t: any; admin: boolean }) {
+  const qc = useQueryClient();
+  const [loc, setLoc] = useState<string>(t.locale || 'en-GB'); const [cur, setCur] = useState<string>(t.currency || '');
+  const m = useMutation({ meta: { silent: true }, mutationFn: () => tenantApi.update({ locale: loc, currency: cur } as any), onSuccess: () => qc.invalidateQueries({ queryKey: ['tenant'] }) });
+  const dirty = loc !== (t.locale || 'en-GB') || cur !== (t.currency || '');
+  let sample = ''; try { sample = new Date().toLocaleString(loc, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' · ' + (12345.6).toLocaleString(loc); } catch { sample = 'Not a locale'; }
+  return (
+    <Panel title="Locale and currency">
+      <div className="grid gap-4 sm:grid-cols-2 max-w-[640px]">
+        <label className="block"><span className="block text-[12px] text-[#525252] mb-1.5">Locale (dates and numbers)</span><input disabled={!admin} value={loc} onChange={e => setLoc(e.target.value)} placeholder="th-TH" className="w-full h-10 px-3 bg-[#f4f4f4] border-b border-[#8d8d8d] text-[14px] outline-none" /></label>
+        <label className="block"><span className="block text-[12px] text-[#525252] mb-1.5">Currency (money words in templates)</span><input disabled={!admin} value={cur} onChange={e => setCur(e.target.value)} placeholder="THB" className="w-full h-10 px-3 bg-[#f4f4f4] border-b border-[#8d8d8d] text-[14px] outline-none" /></label>
+      </div>
+      <div className="mt-2 text-[13px] text-[#525252]">Shows as: {sample}</div>
+      {m.error && <div className="mt-2 text-[13px] text-[#da1e28]">{String((m.error as any).message)}</div>}
+      {admin && <button type="button" disabled={!dirty || m.isPending} onClick={() => m.mutate()} className="mt-3 h-10 px-4 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:opacity-40">Save</button>}
+    </Panel>
   );
 }
 
@@ -175,7 +197,7 @@ function Members({ me, admin }: { me: any; admin: boolean }) {
                     <div className="text-[12px] text-[#6f6f6f] font-mono truncate">{r.email}</div>
                   </div>
                   <span className="text-[13px] text-[#525252] w-[150px]">{roleLabel(r.role)}</span>
-                  <span className="text-[12px] text-[#6f6f6f]">Removed {new Date(r.removedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}{r.removedBy ? ` by ${r.removedBy}` : ''}</span>
+                  <span className="text-[12px] text-[#6f6f6f]">Removed {new Date(r.removedAt).toLocaleString(appLocale(), { dateStyle: 'medium', timeStyle: 'short' })}{r.removedBy ? ` by ${r.removedBy}` : ''}</span>
                   <Btn kind="ghost" onClick={() => restoreM.mutate(r.id)}>Restore</Btn>
                 </div>
               ))}

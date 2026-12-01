@@ -1,4 +1,5 @@
 'use client';
+import { appLocale } from '@/lib/locale';
 import { OrgTabs } from '@/components/layout/OrgTabs';
 import { useParams as useOrgParams } from 'next/navigation';
 // API Keys: one key per calling system; which APIs it may call, limit per minute, expiry, on/off.
@@ -13,7 +14,7 @@ import { usePerms } from '@/lib/perms';
 // execute = call rules and flows · read = list published rules, their versions and input/output schema
 const SCOPES = [{ id: 'execute', label: 'Execute' }, { id: 'read', label: 'Read rule catalogue' }];
 
-const fmtDay = (s: string) => new Date(s).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+const fmtDay = (s: string) => new Date(s).toLocaleDateString(appLocale(), { day: 'numeric', month: 'short', year: 'numeric' });
 
 export default function ApiKeysPage() {
   const perms = usePerms();

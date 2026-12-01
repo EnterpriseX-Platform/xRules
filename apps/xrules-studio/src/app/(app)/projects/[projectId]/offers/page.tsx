@@ -29,7 +29,7 @@ export default function OffersPage() {
     <div className="page-pad max-w-[1280px]">
       <PageHead title={set ? `Next best offer · ${set.name}` : 'Next best offer'}
         primary={set ? <Btn disabled={run.isPending} onClick={() => run.mutate(true)}>Test</Btn> : undefined}
-        lifecycle={set ? <LifecycleBar stage={set.offers.every((o: any) => !o.modelId || o.live) ? 'Live' : 'Waiting approval'} waitingOn={set.offers.every((o: any) => !o.modelId || o.live) ? undefined : 'Model Validation'} /> : undefined} />
+        lifecycle={set ? <LifecycleBar stage={set.offers.every((o: any) => !o.modelId || o.live) ? 'Live' : 'Waiting approval'} waitingOn={set.offers.every((o: any) => !o.modelId || o.live) ? undefined : 'Validation'} /> : undefined} />
       {err && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
       {listed && !(list as any[]).length && <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">No offer sets in this project yet</div>}
       <div className="grid gap-4 lg:grid-cols-[280px_1fr] items-start">

@@ -1,4 +1,5 @@
 'use client';
+import { appLocale } from '@/lib/locale';
 // One dashboard: view, or edit with a panel of widgets (ported from Case-Management's dashboards/[id]/page.tsx).
 // Widgets sit on a 24-column grid; drag the title to move, the corner to resize. Every number comes from the server
 // (POST /platform/dashboards/query). Clicking a bar or a row filters every widget by that value (shown as a chip).
@@ -250,7 +251,7 @@ function WidgetView({ projectId, source, w, filter, tick, marks, onPick, edit }:
   if (asChart && res.columns.length > 1) {
     const series = res.columns.slice(1).map((c, i) => ({ key: `${i}`, label: c, color: COLORS[i % COLORS.length] }));
     const data = res.rows.map(r => ({ x: String(r[0]), values: Object.fromEntries(series.map((s, i) => [s.key, Number(r[i + 1]) || 0])) }));
-    const xl = (x: string) => (timeline && /^\d{4}-\d{2}-\d{2}/.test(x) ? (x.length > 10 ? x.slice(11) : new Date(x).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })) : x.length > 16 ? `${x.slice(0, 15)}…` : x);
+    const xl = (x: string) => (timeline && /^\d{4}-\d{2}-\d{2}/.test(x) ? (x.length > 10 ? x.slice(11) : new Date(x).toLocaleDateString(appLocale(), { day: 'numeric', month: 'short' })) : x.length > 16 ? `${x.slice(0, 15)}…` : x);
     const mk = timeline ? marks.map(m => ({ i: data.findIndex(p => +new Date(p.x.replace(' ', 'T')) >= m.t), text: m.text })).filter(m => m.i >= 0) : [];
     return w.chart === 'lines' ? <Lines data={data} series={series} xLabel={xl} fmt={fmt} onPick={x => onPick(x)} marks={mk} /> : <GroupedBars data={data} series={series} xLabel={xl} fmt={fmt} onPick={x => onPick(x)} />;
   }
@@ -299,7 +300,7 @@ function Stream({ projectId, res }: { projectId: string; res: Result }) {
   const cols = res.columns.filter(c => c !== '_id'); const id = res.columns.indexOf('_id');
   return (
     <div className="db-scroll"><table className="db-tbl"><thead><tr>{cols.map(c => <th key={c}>{c}</th>)}<th /></tr></thead>
-      <tbody>{res.rows.map((r, i) => <tr key={i}>{cols.map((c, j) => <td key={c} className={c.includes('ms') ? 'r' : ''}>{j === 0 && r[0] ? new Date(String(r[0])).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : fmtNum(r[res.columns.indexOf(c)])}</td>)}
+      <tbody>{res.rows.map((r, i) => <tr key={i}>{cols.map((c, j) => <td key={c} className={c.includes('ms') ? 'r' : ''}>{j === 0 && r[0] ? new Date(String(r[0])).toLocaleString(appLocale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : fmtNum(r[res.columns.indexOf(c)])}</td>)}
         <td>{id >= 0 && <Link className="text-[#0f62fe] hover:underline" href={`/p/${projectId}/monitor/explore?q=${encodeURIComponent(String(r[id]))}`}>Why</Link>}</td></tr>)}</tbody></table></div>
   );
 }
@@ -419,7 +420,7 @@ function DashSettings({ d, upd, fields, embedded }: { d: Dash; upd: (p: Partial<
           {r.every === 'monthly' && <div className="dd-w"><Dropdown value={String(r.day ?? 1)} onChange={v => setR({ day: Number(v) })} options={Array.from({ length: 28 }, (_, i) => ({ value: String(i + 1), label: `Day ${i + 1}` }))} /></div>}
           <div className="dd-w"><Dropdown value={r.at ?? '08:00'} onChange={v => setR({ at: v })} options={['06:00', '07:00', '08:00', '09:00', '12:00', '17:00', '18:00'].map(x => ({ value: x, label: x }))} /></div>
         </div>
-        <div className="pe-row">{r.lastSent && <span className="small muted">Last sent {new Date(r.lastSent).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</span>}<span className="fb-sp" />
+        <div className="pe-row">{r.lastSent && <span className="small muted">Last sent {new Date(r.lastSent).toLocaleString(appLocale(), { dateStyle: 'medium', timeStyle: 'short' })}</span>}<span className="fb-sp" />
           <button className="btn-s" disabled={!d.id || d.starter} onClick={() => api.post(`/platform/dashboards/${d.id}/report`, {}).then(() => alertSent()).catch(() => {})}>Send now</button></div>
       </div>}
     </div>

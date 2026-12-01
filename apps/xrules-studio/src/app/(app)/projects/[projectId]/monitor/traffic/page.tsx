@@ -1,4 +1,5 @@
 'use client';
+import { appLocale } from '@/lib/locale';
 import { useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
@@ -21,7 +22,7 @@ function buckets(series: any[], hours: number) {
   for (let t = start; t <= end; t += step) out.push(map.get(t) ?? { t, calls: 0, errors: 0, p95: 0 });
   return out;
 }
-const tick = (t: number, hours: number) => new Date(t).toLocaleString('en-GB', hours > 24 ? { day: 'numeric', month: 'short' } : { hour: '2-digit', minute: '2-digit' });
+const tick = (t: number, hours: number) => new Date(t).toLocaleString(appLocale(), hours > 24 ? { day: 'numeric', month: 'short' } : { hour: '2-digit', minute: '2-digit' });
 function Bars({ series: raw, hours }: { series: any[]; hours: number }) {
   const series = buckets(raw, hours);
   const max = Math.max(1, ...series.map(s => s.calls));
@@ -29,7 +30,7 @@ function Bars({ series: raw, hours }: { series: any[]; hours: number }) {
     <div>
     <div className="flex items-end gap-[2px] h-32 border-b border-[#e0e0e0]">
       {series.map((s, i) => (
-        <div key={i} className="flex-1 h-full flex flex-col justify-end" title={`${new Date(s.t).toLocaleString('en-GB')} · ${s.calls} calls · ${s.errors} errors · p95 ${Math.round(s.p95 || 0)} ms`}>
+        <div key={i} className="flex-1 h-full flex flex-col justify-end" title={`${new Date(s.t).toLocaleString(appLocale())} · ${s.calls} calls · ${s.errors} errors · p95 ${Math.round(s.p95 || 0)} ms`}>
           <div className="bg-[#da1e28]" style={{ height: `${(s.errors / max) * 100}%` }} />
           <div className="bg-[#0f62fe]" style={{ height: `${((s.calls - s.errors) / max) * 100}%` }} />
         </div>

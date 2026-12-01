@@ -1,4 +1,5 @@
 'use client';
+import { appLocale } from '@/lib/locale';
 // Approval › Evidence pack: one review period's changes, approvals, releases, rollbacks, break-glass sessions,
 // decision volumes, model inventory and alerts, exported as PDF or XLSX; plus a validation report per model or scorecard.
 import { useState } from 'react';
@@ -8,7 +9,7 @@ import { api, downloadFile } from '@/lib/api';
 import { PageHead, Table, Td, Tag, Btn, Input, Panel, Notice, Tabs, fmtTime } from '@/components/pipeline/ui';
 
 const today = () => new Date().toISOString().slice(0, 10);
-const n0 = (v: any) => Number(v ?? 0).toLocaleString('en-GB');
+const n0 = (v: any) => Number(v ?? 0).toLocaleString(appLocale());
 const SECTIONS = ['Changes', 'Releases', 'Break-glass', 'Decisions', 'Models', 'Alerts'];
 
 export default function EvidencePackPage() {

@@ -372,11 +372,14 @@ export async function gate(projectIdOrSlug: string, product: string, user: AuthU
   const p = await assertProjectAccess(projectIdOrSlug, user);
   const { list } = await artifactsOf(p.id, product);
   const s = await state(p.id, product);
-  const results: SuiteResult[] = s.run?.results || [];
+  const results0: SuiteResult[] = s.run?.results || [];
   const changed = list.filter(a => s.run?.hashes?.[a.id] !== a.hash).map(a => a.id);
+  // the gate's roles shown with this organization's team names
+  const L = await (await import('./teams.js')).teamLabels(p.workspaceId);
+  const results: SuiteResult[] = results0.map((r: any) => ({ ...r, team: L[r.team] || r.team }));
   return { projectId: p.id, product, artifacts: list.map(a => ({ id: a.id, type: a.type, name: a.name, changed: changed.includes(a.id), pin: a.pin ?? null })),
     lastRun: s.run ? { at: s.run.at, by: s.run.by, ms: s.run.ms, rerun: s.run.rerun } : null, results, ...summary(results), stale: changed.length > 0 || !s.run,
-    signoffs: s.signoffs, loadtest: s.loadtest, drill: s.drill, config: s.cfg, myTeams: await teamsFor(user, p.id),
+    signoffs: s.signoffs, loadtest: s.loadtest, drill: s.drill, config: s.cfg, myTeams: (await teamsFor(user, p.id)).map(t => L[t] || t),
     submitted: (await latest('gate.submitted', key(p.id, product)))[0]?.createdAt ?? null, running: running.has(key(p.id, product)), runError: lastError.get(key(p.id, product)) || null };
 }
 

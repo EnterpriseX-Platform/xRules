@@ -1,4 +1,5 @@
 'use client';
+import { appLocale } from '@/lib/locale';
 import { OverflowMenu, Status, PassCount } from '@/components/ui/frame';
 import { EnvLine } from '@/components/DraftLine';
 // One topic, set up in order: a step bar (Data → Reasons & outcomes → Steps → Rules → Cases → Approval), one screen per step.
@@ -127,7 +128,7 @@ export default function TopicPage() {
 
 type Part = 'product' | 'date' | 'noReason' | 'outputs';
 const OUTS = ['Approve', 'Refer', 'Decline', 'Reject', 'Cancel', 'Pending'];
-const fmtDate = (v: string) => { const m = String(v || '').match(/^(\d{4})-?(\d{2})-?(\d{2})$/); if (!m) return v; return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }); };
+const fmtDate = (v: string) => { const m = String(v || '').match(/^(\d{4})-?(\d{2})-?(\d{2})$/); if (!m) return v; return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).toLocaleDateString(appLocale(), { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }); };
 /** "New Acquisition · as of 26 Nov 2025" */
 function settingsSummary(t: any) { const s = t.settings || {}; return [t.product || 'No product', s.decisionDate ? `decision date ${fmtDate(s.decisionDate)}` : 'decision date today'].join(' · '); }
 

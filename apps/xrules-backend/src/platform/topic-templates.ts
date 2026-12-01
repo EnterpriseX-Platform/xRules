@@ -27,12 +27,12 @@ export const TEMPLATES: Tpl[] = [
   {
     key: 'budget', name: 'Budget screening', goal: 'Fund the requests that matter most within the budget ceiling', words: /budget|fund|allocat|project|งบ|โครงการ|จัดสรร/i,
     terms: [
-      { term: 'requested amount', path: 'request_amount', type: 'number', unit: 'THB' },
+      { term: 'requested amount', path: 'request_amount', type: 'number', unit: '{currency}' },
       { term: 'readiness', path: 'readiness', type: 'text', values: ['ready', 'design', 'idea'] },
       { term: 'strategic fit', path: 'strategic_fit', type: 'number', unit: 'of 5' },
       { term: 'impact', path: 'impact', type: 'number', unit: 'of 10' },
       { term: 'urgency', path: 'urgency', type: 'number', unit: 'of 5' },
-      { term: 'budget ceiling', path: 'ceiling', type: 'number', unit: 'THB' },
+      { term: 'budget ceiling', path: 'ceiling', type: 'number', unit: '{currency}' },
       { term: 'eligible', path: 'eligible', type: 'boolean' },
       { term: 'priority score', path: 'priority_score', type: 'number' },
     ],
@@ -56,11 +56,11 @@ export const TEMPLATES: Tpl[] = [
   {
     key: 'loan', name: 'Loan approval', goal: 'Approve loans people can repay and set a safe limit', words: /loan|credit|lend|กู้|สินเชื่อ|เครดิต/i,
     terms: [
-      { term: 'monthly income', path: 'monthly_income', type: 'number', unit: 'THB' },
-      { term: 'monthly debt', path: 'monthly_debt', type: 'number', unit: 'THB' },
+      { term: 'monthly income', path: 'monthly_income', type: 'number', unit: '{currency}' },
+      { term: 'monthly debt', path: 'monthly_debt', type: 'number', unit: '{currency}' },
       { term: 'credit score', path: 'credit_score', type: 'number' },
       { term: 'debt ratio', path: 'debt_ratio', type: 'number', unit: '%' },
-      { term: 'loan limit', path: 'loan_limit', type: 'number', unit: 'THB' },
+      { term: 'loan limit', path: 'loan_limit', type: 'number', unit: '{currency}' },
       { term: 'approved', path: 'approved', type: 'boolean' },
     ],
     rules: [
@@ -75,9 +75,9 @@ export const TEMPLATES: Tpl[] = [
     key: 'eligibility', name: 'Benefit eligibility', goal: 'Decide who receives the benefit and how much', words: /eligib|benefit|welfare|สวัสดิการ|สิทธิ|เบี้ย/i,
     terms: [
       { term: 'age', path: 'age', type: 'number', unit: 'years' },
-      { term: 'annual income', path: 'annual_income', type: 'number', unit: 'THB' },
+      { term: 'annual income', path: 'annual_income', type: 'number', unit: '{currency}' },
       { term: 'eligible', path: 'eligible', type: 'boolean' },
-      { term: 'monthly benefit', path: 'monthly_benefit', type: 'number', unit: 'THB' },
+      { term: 'monthly benefit', path: 'monthly_benefit', type: 'number', unit: '{currency}' },
     ],
     rules: [
       { name: 'Who receives the benefit', type: 'DECISION_TABLE', definition: { hitPolicy: 'FIRST', inputs: [{ name: 'age', type: 'number' }, { name: 'annual_income', type: 'number' }], outputs: [{ name: 'eligible', type: 'boolean' }, { name: 'monthly_benefit', type: 'number' }],
@@ -93,6 +93,8 @@ export function match(description: string) { const d = String(description || '')
 const expectations = (e: Record<string, any>) => Object.entries(e).map(([path, value]) => ({ kind: 'equals' as const, path, value }));
 
 export async function start(data: { projectId: string; template?: string; description?: string; name?: string }, user: AuthUser) {
+  // money words take the organization's currency (Organization settings › General), none when not set
+  const cur = await (async () => { try { const pr = await prisma.project.findFirst({ where: { OR: [{ id: data.projectId }, { slug: data.projectId }] }, select: { workspace: { select: { settings: true } } } }); return String((pr?.workspace?.settings as any)?.currency || ''); } catch { return ''; } })();
   const p = await assertProjectAccess(data.projectId, user, 'write');
   const key = data.template || match(data.description || '');
   const tpl = TEMPLATES.find(t => t.key === key); if (!tpl) throw new ValidationError('Unknown template');
@@ -106,7 +108,7 @@ export async function start(data: { projectId: string; template?: string; descri
   const have = new Map((await prisma.vocabularyTerm.findMany({ where: { projectId: p.id }, select: { id: true, path: true, term: true } })).map(x => [x.path, x]));
   for (const t of tpl.terms) {
     const ex = have.get(t.path);
-    if (!ex) await upsertTerm({ projectId: p.id, term: t.term, path: t.path, type: t.type, unit: t.unit, values: t.values }, user).catch(() => {});
+    if (!ex) await upsertTerm({ projectId: p.id, term: t.term, path: t.path, type: t.type, unit: t.unit === '{currency}' ? (cur || undefined) : t.unit, values: t.values }, user).catch(() => {});
     else if (ex.term === ex.path) await prisma.vocabularyTerm.update({ where: { id: ex.id }, data: { term: t.term, type: t.type, unit: t.unit || null, values: t.values || [] } }).catch(() => {});
   }
 

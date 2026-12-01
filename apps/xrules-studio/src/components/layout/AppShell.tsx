@@ -1,4 +1,7 @@
 'use client';
+import { useQuery } from '@tanstack/react-query';
+import { tenantApi } from '@/lib/api';
+import { setAppLocale } from '@/lib/locale';
 
 import { useEffect, useRef } from 'react';
 import { usePathname } from 'next/navigation';
@@ -18,6 +21,9 @@ import { FrameHead } from '@/components/ui/frame';
 import { BesideProvider } from '@/components/links/Links';
 
 export function AppShell({ children }: { children: React.ReactNode }) {
+  // the organization's locale and currency for dates and numbers
+  const { data: tenantL } = useQuery({ queryKey: ['tenant'], queryFn: tenantApi.current, staleTime: 60_000 });
+  setAppLocale((tenantL as any)?.locale, (tenantL as any)?.currency);
   // remembers the scroll position per page (back to a list lands where you were)
   const pathname = usePathname();
   const mainRef = useRef<HTMLElement>(null);

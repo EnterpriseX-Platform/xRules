@@ -51,7 +51,7 @@ export default function AdaptivePage() {
         const primary = !m ? undefined : waiting && m.canApprove ? <Btn disabled={decide.isPending} onClick={() => decide.mutate({ v: waiting.version, decision: 'approve' })}>Approve snapshot v{waiting.version}</Btn>
           : m.canEdit ? <Btn disabled={snap.isPending} onClick={() => snap.mutate()}>Take snapshot</Btn> : undefined;
         return <PageHead title={m ? `Adaptive models · ${m.name}` : 'Adaptive models'} primary={primary}
-          lifecycle={m ? <LifecycleBar stage={stage as any} waitingOn={waiting ? 'Model Validation' : undefined} /> : undefined} />;
+          lifecycle={m ? <LifecycleBar stage={stage as any} waitingOn={waiting ? 'Validation' : undefined} /> : undefined} />;
       })()}
       {err && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
       {listed && !(list as any[]).length && <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">No adaptive models in this project yet</div>}

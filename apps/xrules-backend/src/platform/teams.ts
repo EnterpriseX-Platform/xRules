@@ -12,7 +12,7 @@ export type TeamName = typeof TEAMS[keyof typeof TEAMS];
 
 // the right that makes someone act for the team
 const RIGHT: Record<string, [string, string]> = {
-  [TEAMS.RISK]: ['models', 'edit'], [TEAMS.MV]: ['models', 'approve'], [TEAMS.CP]: ['products', 'edit'], [TEAMS.APPROVER]: ['products', 'approve'],
+  [TEAMS.RISK]: ['models', 'edit'], [TEAMS.MV]: ['models', 'validate'], [TEAMS.CP]: ['products', 'edit'], [TEAMS.APPROVER]: ['products', 'approve'],
   [TEAMS.ARCH]: ['integration', 'edit'], [TEAMS.OPS]: ['release', 'release'], [TEAMS.AUDIT]: ['audit', 'view'],
 };
 
@@ -48,5 +48,23 @@ export async function hasTeam(user: AuthUser, projectId: string, team: string, p
 export async function teamsFor(user: AuthUser, projectId: string): Promise<string[]> {
   const out: string[] = [];
   for (const t of Object.values(TEAMS)) if (await hasTeam(user, projectId, t)) out.push(t);
+  return out;
+}
+
+/** The organization's own team names for the gate's roles: the configured team holding the role's right (Settings › Teams),
+ *  else the default name. Nothing on screen depends on the default names being used. */
+export async function teamLabels(workspaceId: string): Promise<Record<string, string>> {
+  const out: Record<string, string> = Object.fromEntries(Object.values(TEAMS).map(t => [t, t]));
+  try {
+    const acc: any = await import('../services/access.service.js');
+    const cfg = await acc.getConfig(workspaceId);
+    if (!cfg.enabled || !cfg.teams?.length) return out;
+    for (const role of Object.values(TEAMS)) {
+      if (cfg.teams.some((t: any) => t.name === role)) continue;
+      const [area, action] = RIGHT[role];
+      const t = cfg.teams.find((x: any) => (x.rights?.[area] || []).includes(action));
+      if (t) out[role] = t.name;
+    }
+  } catch {}
   return out;
 }

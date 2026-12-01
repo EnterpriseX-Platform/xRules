@@ -1,4 +1,5 @@
 'use client';
+import { appLocale } from '@/lib/locale';
 // Simulation, in steps on one page: 1 What to run (one version, or compare up to four) · 2 Data · 3 Measures · 4 Run ·
 // 5 Results as a dashboard (blank, a saved one, or a starter; the last one used for this product opens by default).
 // A run decides every row of the data with each version on the engine; the results are kept per row so the dashboard
@@ -244,7 +245,7 @@ function Outputs({ projectId, run }: { projectId: string; run: any }) {
     const snapshot = { versions: (s.versions || []).map((v: any) => ({ label: v.label, approvalRate: v.approvalRate, avgLine: v.avgLine, lossRate: v.lossRate })), swaps: s.swaps || [], at: new Date().toISOString() };
     return api.post(`/platform/sim-runs/${run.id}/attach`, { reviewId: rv, snapshot });
   }, onSuccess: () => { setMsg('Attached to the approval'); qc.invalidateQueries({ queryKey: ['reviews'] }); } });
-  const sched = useMutation({ mutationFn: (every: string) => api.post<any>(`/platform/sim-runs/${run.id}/schedule`, { every }), onSuccess: (r: any) => { setMsg(r.every ? `Runs again every ${r.every} · next ${new Date(r.next).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}` : 'No schedule'); qc.invalidateQueries({ queryKey: ['sim-run', run.id] }); } });
+  const sched = useMutation({ mutationFn: (every: string) => api.post<any>(`/platform/sim-runs/${run.id}/schedule`, { every }), onSuccess: (r: any) => { setMsg(r.every ? `Runs again every ${r.every} · next ${new Date(r.next).toLocaleString(appLocale(), { dateStyle: 'medium', timeStyle: 'short' })}` : 'No schedule'); qc.invalidateQueries({ queryKey: ['sim-run', run.id] }); } });
   return (
     <Panel title="Evidence and schedule">
       <div className="grid gap-4 md:grid-cols-2 max-w-[1000px] items-end">

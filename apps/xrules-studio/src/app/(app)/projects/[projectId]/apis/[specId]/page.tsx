@@ -1,4 +1,5 @@
 'use client';
+import { appLocale } from '@/lib/locale';
 import { LifecycleBar, stageOf } from '@/components/ui/Lifecycle';
 import { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
@@ -59,7 +60,7 @@ export default function SpecPage() {
           {live && addrChanged && <div className="mt-4 text-[14px]">This API is live. A changed address becomes version {addr.version} as a draft, published after approval; {s.url} keeps working.</div>}
         </Modal>
       )}
-      {s.sunsetAt && <div className="mb-4"><Notice kind="warning">Deprecated version: it answers until {new Date(s.sunsetAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</Notice></div>}
+      {s.sunsetAt && <div className="mb-4"><Notice kind="warning">Deprecated version: it answers until {new Date(s.sunsetAt).toLocaleDateString(appLocale(), { day: 'numeric', month: 'short', year: 'numeric' })}</Notice></div>}
       <Tabs tabs={['Operations', 'Spec', 'Docs', 'Versions', 'Test']} value={tab} onChange={setTab} />
       {tab === 'Operations' && <OperationsTab specId={specId} projectId={projectId} />}
       {tab === 'Spec' && <SpecTab specId={specId} />}
