@@ -3,8 +3,8 @@ import { TopicTestsLine } from './TopicTests';
 import { EditableName } from '@/components/ui/EditableName';
 import { useQueryClient } from '@tanstack/react-query';
 // A topic opens on its map: what comes in (words) → what is decided here (numbered boxes) → what goes out.
-// Clicking a box opens it beside the shrunken map: what it does in words, Uses / Used by / Checked by, and actions.
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+// Clicking a box picks it: the rules it uses and the rules using it stay, the rest fade; Open (or double-click) opens it beside the shrunken map.
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { X } from 'lucide-react';
@@ -45,7 +45,9 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
   const setOpen = (id: string | null) => { setOpenStage(null); setOpenBox(id); };
   const pickStage = (id: string) => { setOpenBox(null); setOpenStage(id); };
   const st = useStages(topic);
-  const [hover, setHover] = useState<string | null>(null);
+  // focus: a rule, a data item or an answer picked on the map; lines are drawn for it only
+  const [focus, setFocus] = useState<string | null>(null);
+  const [flash, setFlash] = useState<string | null>(null);
   const [allWords, setAllWords] = useState(false);
 
   // numbered boxes, grouped by question or by step
@@ -115,27 +117,72 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
     return { words: Array.from(w.values()), outs: [...answer, ...Array.from(o.values())], inner };
   }, [ds, links, label, topic.settings, cases]);
 
-  // connecting lines, measured from the drawn boxes
+  // what the focus touches: the rules it uses (up) and the rules that use it (down)
+  const rel = useMemo(() => {
+    const up = new Set<string>(), down = new Set<string>(), nodes = new Set<string>();
+    const edges: [string, string][] = [];
+    if (!focus) return null;
+    const [k, id] = [focus.slice(0, 1), focus.slice(2)];
+    if (k === 'b') {
+      nodes.add(focus);
+      inner.forEach(([f, t]) => { if (t === id) { up.add(f); edges.push([`b:${f}`, focus]); } if (f === id) { down.add(t); edges.push([focus, `b:${t}`]); } });
+      words.forEach(w => { if (w.by.includes(id)) { nodes.add(`w:${w.id}`); edges.push([`w:${w.id}`, focus]); } });
+      outs.forEach(o => { if (o.from.includes(id)) { nodes.add(`o:${o.id}`); edges.push([focus, `o:${o.id}`]); } });
+    } else if (k === 'w') {
+      nodes.add(focus);
+      words.find(w => w.id === id)?.by.forEach(r => { down.add(r); edges.push([focus, `b:${r}`]); });
+    } else if (k === 'o') {
+      nodes.add(focus);
+      const o = outs.find(x => x.id === id);
+      // a named result comes from its boxes; the topic's outcome comes from the boxes nothing else here uses
+      const ends = o?.from.length ? o.from : ds.map(d => d.id).filter(d => !inner.some(([f]) => f === d));
+      const stack = [...ends]; ends.forEach(e => edges.push([`b:${e}`, focus]));
+      while (stack.length) { const x = stack.pop()!; if (up.has(x)) continue; up.add(x); inner.forEach(([f, t]) => { if (t === x && !up.has(f)) stack.push(f); }); }
+    }
+    up.forEach(x => nodes.add(`b:${x}`)); down.forEach(x => nodes.add(`b:${x}`));
+    return { up, down, nodes, edges };
+  }, [focus, inner, words, outs, ds]);
+
+  useEffect(() => {
+    if (!focus) return;
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setFocus(null); };
+    document.addEventListener('keydown', key); return () => document.removeEventListener('keydown', key);
+  }, [focus]);
+  const pick = (k: string) => setFocus(f => f === k ? null : k);
+  const jump = (id: string) => {
+    const n = wrap.current?.querySelector(`[data-node="b:${CSS.escape(id)}"]`) as HTMLElement | null;
+    n?.scrollIntoView({ behavior: 'smooth', block: 'center' }); (n?.querySelector('[data-pick]') as HTMLElement | null)?.focus({ preventScroll: true });
+    setFlash(id); setTimeout(() => setFlash(x => x === id ? null : x), 1400);
+  };
+
+  // lines for the focus only, measured from the drawn boxes and kept inside the map
   const wrap = useRef<HTMLDivElement>(null);
-  const [paths, setPaths] = useState<{ d: string; on: string[] }[]>([]);
+  const [paths, setPaths] = useState<string[]>([]);
   const last = useRef('');
   useLayoutEffect(() => {
     const el = wrap.current; if (!el || open || openStage) return;
     const draw = () => {
-      const base = el.getBoundingClientRect();
-      const at = (k: string) => { const n = el.querySelector(`[data-node="${CSS.escape(k)}"]`) as HTMLElement | null; if (!n) return null; const r = n.getBoundingClientRect(); return { l: r.left - base.left, r: r.right - base.left, y: r.top - base.top + Math.min(r.height / 2, 22) }; };
-      const curve = (a: any, b: any) => { const mx = (a.r + b.l) / 2; return `M${a.r},${a.y} C${mx},${a.y} ${mx},${b.y} ${b.l},${b.y}`; };
-      const out: { d: string; on: string[] }[] = [];
-      words.forEach(wd => wd.by.forEach(id => { const a = at(`w:${wd.id}`), b = at(`b:${id}`); if (a && b) out.push({ d: curve(a, b), on: [id] }); }));
-      outs.forEach(ot => ot.from.forEach(id => { const a = at(`b:${id}`), b = at(`o:${ot.id}`); if (a && b) out.push({ d: curve(a, b), on: [id] }); }));
-      inner.forEach(([from, to]) => { const a = at(`b:${from}`), b = at(`b:${to}`); if (a && b && b.l > a.r) out.push({ d: curve(a, b), on: [from, to] }); else if (a && b) { const x = a.r + 14; out.push({ d: `M${a.r},${a.y} C${x},${a.y} ${x},${b.y} ${b.r},${b.y}`, on: [from, to] }); } });
+      const out: string[] = [];
+      if (rel) {
+        const base = el.getBoundingClientRect(); const W = base.width;
+        const at = (k: string) => { const n = el.querySelector(`[data-node="${CSS.escape(k)}"]`) as HTMLElement | null; if (!n) return null; const r = n.getBoundingClientRect(); return { l: r.left - base.left, r: r.right - base.left, y: r.top - base.top + Math.min(r.height / 2, 22) }; };
+        rel.edges.forEach(([f, t]) => {
+          const a = at(f), b = at(t); if (!a || !b) return;
+          if (b.l >= a.r + 8) { const mx = (a.r + b.l) / 2; out.push(`M${a.r},${a.y} C${mx},${a.y} ${mx},${b.y} ${b.l},${b.y}`); }
+          else if (a.l >= b.r + 8) { const mx = (b.r + a.l) / 2; out.push(`M${a.l},${a.y} C${mx},${a.y} ${mx},${b.y} ${b.r},${b.y}`); }
+          else { const x = Math.min(Math.max(a.r, b.r) + 12, W - 2); out.push(`M${a.r},${a.y} L${x},${a.y} L${x},${b.y} L${b.r},${b.y}`); }
+        });
+      }
       const sig = JSON.stringify(out); if (sig !== last.current) { last.current = sig; setPaths(out); }
     };
     draw(); const ro = new ResizeObserver(draw); ro.observe(el); return () => ro.disconnect();
-  }, [words, outs, inner, open, openStage, allWords]);
+  }, [rel, open, openStage, allWords]);
+
+  // how a node reads when something is picked: picked = thick solid, uses/used = thick dashed, the rest faded
+  const look = (k: string) => !rel ? '' : focus === k ? 'border-2 !border-[#0f62fe]' : rel.nodes.has(k) ? 'border-2 border-dashed !border-[#0f62fe]' : 'opacity-40';
+  const role = (id: string) => !rel ? '' : focus === `b:${id}` ? 'selected' : rel.up.has(id) ? (focus?.startsWith('o:') ? 'gives this answer' : 'used by the selected rule') : rel.down.has(id) ? (focus?.startsWith('w:') ? 'reads this data' : 'uses the selected rule') : '';
 
   const sel = boxes.find(b => b.d.id === open);
-  const lit = (ids: string[]) => !!hover && ids.includes(hover);
 
   const addFor = (g: Group) => g.stageId ? [{ label: '+ Check and give reasons', k: { type: 'DECISION_TABLE', stageId: g.stageId } }, { label: '+ Work out a value', k: { type: 'FORMULA', stageId: g.stageId } }]
     : g.q === 'qualify' ? [{ label: '+ Decision', k: { type: 'DECISION_TABLE', question: 'qualify' } }] : g.q === 'amount' ? [{ label: '+ Calculation', k: { type: 'FORMULA', question: 'amount' } }] : g.q === 'choose' ? [{ label: '+ Strategy', k: { type: 'STRATEGY', question: 'choose' } }] : [];
@@ -165,16 +212,17 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
   );
 
   return (
-    <div ref={wrap} className="relative grid gap-x-10 gap-y-4 lg:grid-cols-[180px_minmax(0,1fr)_200px]">
-      <svg className="absolute inset-0 w-full h-full pointer-events-none hidden lg:block" aria-hidden>
-        {paths.map((p, i) => <path key={i} d={p.d} fill="none" stroke={lit(p.on) ? '#0f62fe' : '#c6c6c6'} strokeWidth={lit(p.on) ? 2 : 1} />)}
+    <div ref={wrap} className="relative grid gap-x-10 gap-y-4 lg:grid-cols-[180px_minmax(0,1fr)_200px] overflow-hidden" onClick={e => { if (!(e.target as HTMLElement).closest('[data-node],button,a')) setFocus(null); }}>
+      <svg className="absolute inset-0 w-full h-full pointer-events-none hidden lg:block z-10" aria-hidden>
+        {paths.map((p, i) => <path key={i} d={p} fill="none" stroke="#0f62fe" strokeWidth={1.5} />)}
       </svg>
       <section className="min-w-0">
         <h2 className="m-0 mb-2 text-[12px] font-semibold tracking-[.4px] text-[#525252]">DATA IN · {words.length}</h2>
         {words.length > 0 && <button type="button" aria-expanded={allWords} className="h-8 mb-1 text-[14px] text-[#0f62fe] hover:underline" onClick={() => setAllWords(x => !x)}>{allWords ? 'Hide data' : 'Show all'}</button>}
         <div className="space-y-1">
           {allWords && words.map(w => (
-            <div key={w.id} data-node={`w:${w.id}`} className={`relative min-w-0 overflow-hidden break-words text-left text-[13px] [&_button]:!whitespace-normal [&_button]:text-left bg-white px-2 py-1 border ${w.requested ? 'border-dashed border-[#8d8d8d]' : 'border-[#e0e0e0]'}`}>
+            <div key={w.id} data-node={`w:${w.id}`} onClick={e => { if (!(e.target as HTMLElement).closest('a')) pick(`w:${w.id}`); }} onKeyDown={e => { if (e.key === 'Enter' && e.target === e.currentTarget) pick(`w:${w.id}`); }} tabIndex={0} aria-pressed={focus === `w:${w.id}`} aria-label={`Show rules that read ${w.name}`}
+              className={`relative min-w-0 overflow-hidden break-words text-left text-[13px] cursor-pointer [&_button]:!whitespace-normal [&_button]:text-left bg-white px-2 py-1 border ${w.requested ? 'border-dashed border-[#8d8d8d]' : 'border-[#e0e0e0]'} ${look(`w:${w.id}`)}`}>
               <Chip item={{ kind: w.note === 'data set' ? 'data' : 'word', id: w.id, name: w.name, note: w.requested ? 'requested' : undefined, href: w.href }} />
               {(w.requested || w.note) && <div className="text-[12px] text-[#6f6f6f]">{w.requested ? 'asked from IT' : w.note}</div>}
             </div>
@@ -190,15 +238,24 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
               {groupTitle(g, 'block w-full truncate text-[13px] text-[#525252] mb-1')}
               <div className="space-y-1">
                 {g.boxes.map(b => {
-                  const n = linesOf(b.d); const uses = inner.filter(([, to]) => to === b.d.id).map(([f]) => numOf(f)).filter(Boolean);
-                  const meta = [originOf(b.d), n != null ? `${n.toLocaleString()} line${n === 1 ? '' : 's'}` : kindName(b.d.type), uses.length ? `uses ${uses.join(' and ')}` : '', tests(b.d), state(b.d)].filter(Boolean).join(' · ');
-                  const bad = (b.d.tests?.fail || 0) > 0;
+                  const n = linesOf(b.d); const uses = inner.filter(([, to]) => to === b.d.id).map(([f]) => ({ id: f, n: numOf(f) })).filter(u => u.n);
+                  const meta = [originOf(b.d), n != null ? `${n.toLocaleString()} line${n === 1 ? '' : 's'}` : kindName(b.d.type), uses.length ? `uses ${uses.map(u => u.n).join(' and ')}` : '', tests(b.d), state(b.d)].filter(Boolean).join(' · ');
+                  const bad = (b.d.tests?.fail || 0) > 0; const k = `b:${b.d.id}`; const on = focus === k; const r = role(b.d.id);
+                  const rest = [tests(b.d), state(b.d)].filter(Boolean).join(' · ');
                   return (
-                    <button key={b.d.id} data-node={`b:${b.d.id}`} onClick={() => setOpen(b.d.id)} onMouseEnter={() => setHover(b.d.id)} onMouseLeave={() => setHover(null)}
-                      title={meta} className={`relative w-full text-left bg-white border px-2 py-1.5 grid grid-cols-[22px_minmax(0,1fr)] hover:border-[#0f62fe] ${hover === b.d.id ? 'border-[#0f62fe]' : 'border-[#8d8d8d]'}`}>
+                    <div key={b.d.id} data-node={k} onClick={e => { if (!(e.target as HTMLElement).closest('button')) pick(k); }} onDoubleClick={() => setOpen(b.d.id)}
+                      title={meta} className={`relative w-full text-left bg-white border px-2 py-1.5 grid grid-cols-[22px_minmax(0,1fr)] cursor-pointer hover:border-[#0f62fe] border-[#8d8d8d] ${look(k)} ${flash === b.d.id ? 'outline outline-2 outline-offset-2 outline-[#0f62fe]' : ''}`}>
                       <span className="text-[13px] text-[#525252] tabular-nums">{b.n}</span>
-                      <span className="min-w-0"><span className="block text-[14px] leading-5 text-[#161616] truncate">{b.d.name}</span><span className={`block text-[12px] leading-4 line-clamp-2 ${bad ? 'text-[#da1e28]' : 'text-[#525252]'}`}>{meta}</span></span>
-                    </button>
+                      <span className="min-w-0">
+                        <button type="button" data-pick aria-pressed={on} onClick={() => pick(k)} className="block w-full text-left text-[14px] leading-5 text-[#161616] truncate focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#0f62fe]">{b.d.name}{r && <span className="sr-only"> ({r})</span>}</button>
+                        <span className={`block text-[12px] leading-4 line-clamp-2 ${bad ? 'text-[#da1e28]' : 'text-[#525252]'}`}>
+                          {[originOf(b.d), n != null ? `${n.toLocaleString()} line${n === 1 ? '' : 's'}` : kindName(b.d.type)].filter(Boolean).join(' · ')}
+                          {uses.length > 0 && <> · uses {uses.map((u, i) => <span key={u.id}>{i > 0 && ' and '}<button type="button" aria-label={`Go to rule ${u.n}`} onClick={() => jump(u.id)} className="text-[#0f62fe] underline underline-offset-2">{u.n}</button></span>)}</>}
+                          {rest && ` · ${rest}`}
+                        </span>
+                        {on && <button type="button" onClick={() => setOpen(b.d.id)} className="mt-1 h-6 text-[13px] text-[#0f62fe] hover:underline">Open</button>}
+                      </span>
+                    </div>
                   );
                 })}
                 {!g.boxes.length && !canWrite && <div className="text-[14px] text-[#6f6f6f]">Nothing yet</div>}
@@ -214,7 +271,8 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
         <h2 className="m-0 mb-2 text-[12px] font-semibold tracking-[.4px] text-[#525252]">ANSWER</h2>
         <div className="space-y-1">
           {outs.map(o => (
-            <div key={o.id} data-node={`o:${o.id}`} className="relative min-w-0 overflow-hidden break-words [&_button]:!whitespace-normal [&_button]:text-left text-[13px] bg-white border border-[#e0e0e0] px-2 py-1">
+            <div key={o.id} data-node={`o:${o.id}`} onClick={e => { if (!(e.target as HTMLElement).closest('a,button')) pick(`o:${o.id}`); }} onKeyDown={e => { if (e.key === 'Enter' && e.target === e.currentTarget) pick(`o:${o.id}`); }} tabIndex={0} aria-pressed={focus === `o:${o.id}`} aria-label={`Show rules that give ${o.name}`}
+              className={`relative min-w-0 overflow-hidden break-words cursor-pointer [&_button]:!whitespace-normal [&_button]:text-left text-[13px] bg-white border border-[#e0e0e0] px-2 py-1 ${look(`o:${o.id}`)}`}>
               {o.item ? <Chip item={o.item} /> : <span className="text-[14px] text-[#161616]">{o.name}</span>}
               <div className="text-[12px] text-[#6f6f6f]">{o.sub}</div>
             </div>
