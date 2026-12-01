@@ -13,7 +13,7 @@ const METRICS = [
   { value: 'decision_approval_shift', label: 'Approval rate change (points)', unit: 'points', def: '5' },
   { value: 'decision_limit_change', label: 'Average limit change (%)', unit: '%', def: '10' },
   { value: 'decision_volume_change', label: 'Volume change (%)', unit: '%', def: '50' },
-  { value: 'decision_bad_rate_gap', label: 'Bad rate above expected (points)', unit: 'points', def: '2' },
+  { value: 'decision_bad_rate_gap', label: 'Bad rate gap to expected (points)', unit: 'points', def: '2' },
 ];
 const WINDOWS = [{ value: '60', label: 'Last hour' }, { value: '360', label: 'Last 6 hours' }, { value: '1440', label: 'Last 24 hours' }, { value: '10080', label: 'Last 7 days' }];
 

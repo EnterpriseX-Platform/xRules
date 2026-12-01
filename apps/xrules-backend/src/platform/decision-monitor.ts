@@ -367,7 +367,7 @@ export const DECISION_METRICS: Record<string, { label: string; unit: string }> =
   decision_approval_shift: { label: 'Approval rate change', unit: 'points' },
   decision_volume_change: { label: 'Volume change', unit: '%' },
   decision_limit_change: { label: 'Average limit change', unit: '%' },
-  decision_bad_rate_gap: { label: 'Bad rate above expected', unit: 'points' },
+  decision_bad_rate_gap: { label: 'Bad rate gap to expected', unit: 'points' },
 };
 
 /** Value of a decision alert over its window against its baseline, with the link to the decisions behind it. */
