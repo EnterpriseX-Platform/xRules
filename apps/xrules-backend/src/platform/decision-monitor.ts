@@ -229,13 +229,26 @@ export async function live(topicId: string, w: Window, user: AuthUser) {
     topic: t, window: { from: w.from.toISOString(), to: w.to.toISOString() },
     baseline: base ? { label: base.label, from: base.from, to: base.to, ...stats(base.total) } : null,
     current: stats(cur.total),
-    series: cur.rows.map(r => ({ hour: r.hour.toISOString(), n: r.n, approvalRate: rate(r.approved, r.n - r.errors), avgLimit: r.limitN ? r.limitSum / r.limitN : null })),
+    series: hourly(cur.rows, w.from, w.to),
     score: { field: p.scoreField, psi: scorePsi, verdict: verdict(scorePsi), rows: scoreRows },
     fields, reasons,
     outcomes: await outcomeTable(topicId, p, w, cur.total, cuts),
     profile: { scoreField: p.scoreField, limitField: p.limitField, approveOutcomes: p.approveOutcomes, keyFields: p.keyFields, expectedBad: p.expectedBad,
       expected: p.expected ? { source: p.expected.source, name: p.expected.name, at: p.expected.at, n: p.expected.n } : null },
   };
+}
+
+/** One point per hour of the window, hours without decisions as 0 so the chart's time axis is even. */
+function hourly(rows: any[], from: Date, to: Date) {
+  const by = new Map(rows.map(r => [new Date(r.hour).getTime(), r]));
+  const out = []; const start = floorHour(from).getTime();
+  const step = (to.getTime() - start) / HOUR > 800 ? 24 * HOUR : HOUR;   // over a month: one point a day
+  for (let t = start; t < to.getTime(); t += step) {
+    let n = 0, ok = 0, ap = 0, ls = 0, ln = 0;
+    for (let h = t; h < t + step; h += HOUR) { const r = by.get(h); if (r) { n += r.n; ok += r.n - r.errors; ap += r.approved; ls += r.limitSum; ln += r.limitN; } }
+    out.push({ hour: new Date(t).toISOString(), n, approvalRate: rate(ap, ok), avgLimit: ln ? ls / ln : null });
+  }
+  return out;
 }
 
 async function outcomeTable(topicId: string, p: any, w: Window, cur: Rollup, cuts: Record<string, Cut>) {
