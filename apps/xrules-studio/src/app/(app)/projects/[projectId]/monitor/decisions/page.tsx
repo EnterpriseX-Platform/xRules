@@ -7,10 +7,10 @@ import { PageHead, Table, Td, Tag, pct } from '@/components/pipeline/ui';
 export default function DecisionsPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const { data: d } = useQuery({ queryKey: ['mon-dec', projectId], queryFn: () => api.get<any>(`/platform/monitor/decisions?project_id=${projectId}&hours=168`) });
-  if (!d) return <div className="px-8 py-6" />;
+  if (!d) return <div className="page-pad" />;
   const max = Math.max(1, ...d.byRule.map((r: any) => r.n));
   return (
-    <div className="px-8 py-6">
+    <div className="page-pad">
       <PageHead title="How decisions are going" sub={`7 days · checked ${d.totals.total.toLocaleString()} requests · failed ${d.totals.failed.toLocaleString()} (${pct(d.totals.failed, d.totals.total)}%)`} />
       <h2 className="text-[20px] mb-3">Most frequent rules</h2>
       <Table head={['Rule code', 'Level', 'Count', '']}>

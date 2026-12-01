@@ -92,9 +92,10 @@ export function LinksBar({ kind, id, name, href }: { kind: 'rule' | 'flow'; id: 
   const { data } = useQuery({ queryKey: ['links', kind === 'flow' ? 'flow' : 'decision', id], queryFn: () => api.get<any>(`/platform/links/${kind}/${id}`) });
   if (!data) return null;
   const self: LinkItem = { kind: kind === 'flow' ? 'flow' : 'decision', id, name, href };
-  const btn = 'h-8 px-3 text-[13px] bg-[#f4f4f4] hover:bg-[#e8e8e8] text-[#161616] inline-flex items-center gap-1.5';
+  // flush with the title's left edge: plain text links, no filled chips
+  const btn = 'h-6 text-[14px] text-[#525252] hover:text-[#0f62fe] hover:underline inline-flex items-center gap-1.5';
   return (
-    <div className="flex flex-wrap gap-2">
+    <div className="flex flex-wrap gap-x-6 gap-y-1">
       <button className={btn} onClick={() => open(self)}>Uses <b className="font-semibold tabular-nums">{data.uses.length}</b></button>
       <button className={btn} onClick={() => open(self)}>Used by <b className="font-semibold tabular-nums">{data.usedBy.length}</b></button>
       <button className={btn} onClick={() => open(self)}>Checked by <b className={`font-semibold tabular-nums ${data.checks.fail ? 'text-[#da1e28]' : data.checks.total ? 'text-[#198038]' : ''}`}>{data.checks.total ? `${data.checks.pass}/${data.checks.total}` : 0}</b></button>

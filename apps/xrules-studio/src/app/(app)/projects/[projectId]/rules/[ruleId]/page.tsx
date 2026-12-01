@@ -3,7 +3,7 @@ import { DraftLine } from '@/components/DraftLine';
 import { kindName } from '@/lib/kinds';
 import { LinksBar } from '@/components/links/Links';
 import { fmtTime } from '@/components/pipeline/ui';
-import { InputFields, ResultView, inputFieldsOf, outputFieldsOf } from '@/components/test/FieldsEditor';
+import { CodeToggle, InputFields, ResultView, inputFieldsOf, outputFieldsOf } from '@/components/test/FieldsEditor';
 import { TestSheet, useTestCases } from '@/components/test/TestSheet';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { TestBadge } from '@/components/test/TestBadge';
@@ -79,7 +79,7 @@ export default function RuleDetailPage() {
 
       <UsedIn ruleId={rule.id} home={projectId} />
 
-      <div className="flex border-b border-[#e0e0e0] mb-6 overflow-x-auto" role="tablist">
+      <div className="tabs-row mb-6" role="tablist">
         {TABS.filter(t => !(t.key === 'schemas' && ['DECISION_TABLE', 'FORMULA'].includes(String(rule.type || '').toUpperCase()))).map(({ key, label }) => (
           <button key={key} role="tab" aria-selected={tab === key} onClick={() => setTab(key)}
             className={`h-11 px-4 text-[14px] whitespace-nowrap border-b-2 -mb-px ${tab === key ? 'border-[#0f62fe] text-[#161616] font-semibold' : 'border-transparent text-[#525252] hover:text-[#161616]'}`}>{label}</button>
@@ -319,10 +319,13 @@ function TestTab({ rule, projectId }: { rule: any; projectId: string }) {
   // sample from the input schema; a Decision Table without one gets its condition columns
   const sampleInput = useMemo(() => {
     const fromSchema = sampleFromSchema(rule.inputSchema);
-    if (fromSchema && Object.keys(fromSchema).length) return fromSchema;
-    const cols: any[] = (rule.definition as any)?.inputs || [];
-    const out: Record<string, any> = {};
-    cols.forEach((c: any) => { if (c?.name) out[c.name] = c.type === 'number' ? 0 : c.type === 'boolean' ? false : ''; });
+    const out: Record<string, any> = fromSchema && typeof fromSchema === 'object' && !Array.isArray(fromSchema) ? { ...fromSchema } : {};
+    // the field's own type decides the starting value: number → 0, yes/no → false, anything else → empty
+    for (const f of inputFieldsOf(rule)) {
+      if (!f?.name) continue;
+      const t = String(f.type || '').toLowerCase();
+      out[f.name] = ['number', 'integer', 'money'].includes(t) ? 0 : t === 'boolean' ? false : (typeof out[f.name] === 'string' ? out[f.name] : '');
+    }
     return out;
   }, [rule.inputSchema, rule.definition]);
   const [input, setInput] = useState(() => JSON.stringify(sampleInput, null, 2));
@@ -333,6 +336,7 @@ function TestTab({ rule, projectId }: { rule: any; projectId: string }) {
   const [executionId, setExecutionId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
+  const [inCode, setInCode] = useState(false);
 
   async function run() {
     setError(null); setOutput(null); setExecutionId(null); setDuration(null);
@@ -378,25 +382,26 @@ function TestTab({ rule, projectId }: { rule: any; projectId: string }) {
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <div className="card overflow-hidden">
-        <div className="px-4 py-2.5 border-b border-border flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="label-section">Input</span>
-            <button onClick={reset} className="btn-ghost text-[11px] text-subtle hover:text-text">reset</button>
+        <div className="h-12 px-4 border-b border-border flex items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <span className="text-[14px] font-semibold text-[#161616]">Input</span>
+            <button onClick={reset} className="text-[12px] text-[#0f62fe] hover:underline">Reset</button>
+            <CodeToggle code={inCode} onToggle={() => setInCode(c => !c)} />
           </div>
-          <button onClick={run} disabled={running} className="btn-primary text-xs disabled:opacity-50">
-            <Send className="h-3 w-3" />
-            {running ? 'Running…' : 'Run'}
+          <button onClick={run} disabled={running} className="h-8 px-4 inline-flex items-center gap-2 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:opacity-50">
+            <Send className="h-3.5 w-3.5" />
+            {running ? 'Running' : 'Run'}
           </button>
         </div>
         <div className="p-4 h-[450px] overflow-auto">
-          <InputFields title="" label={label} fields={inputFieldsOf(rule).length ? inputFieldsOf(rule) : Object.keys(sampleInput || {}).map(name => ({ name }))}
+          <InputFields title="" code={inCode} label={label} fields={inputFieldsOf(rule).length ? inputFieldsOf(rule) : Object.keys(sampleInput || {}).map(name => ({ name }))}
             value={(() => { try { return JSON.parse(input || '{}'); } catch { return {}; } })()}
             onChange={v => { edited.current = true; setInput(JSON.stringify(v, null, 2)); }} />
         </div>
       </div>
       <div className="card overflow-hidden">
-        <div className="px-4 py-2.5 border-b border-border flex items-center justify-between">
-          <span className="label-section">Output</span>
+        <div className="h-12 px-4 border-b border-border flex items-center justify-between gap-4">
+          <span className="text-[14px] font-semibold text-[#161616]">Output</span>
           <div className="flex items-center gap-3 font-mono text-[11px] text-subtle tabular-nums">
             {duration !== null && <span>{duration}ms</span>}
             {executionId && <span className="opacity-60">{executionId.slice(0, 10)}…</span>}
@@ -436,7 +441,7 @@ function sampleFromSchema(schema: any): any {
     return out;
   }
   if (schema.type === 'array') return [sampleFromSchema(schema.items || {})];
-  if (schema.type === 'string') return schema.enum?.[0] || schema.format === 'date-time' ? new Date().toISOString() : '';
+  if (schema.type === 'string') return schema.enum?.[0] ?? (schema.format === 'date-time' ? new Date().toISOString() : '');
   if (schema.type === 'number' || schema.type === 'integer') return schema.minimum ?? 0;
   if (schema.type === 'boolean') return false;
   if (schema.enum) return schema.enum[0];
@@ -812,7 +817,7 @@ function RuleHead({ rule, projectId, onTests, publish, publishing }: { rule: any
           ? <><Link href={`/p/${projectId}/topics`} className="text-[#0f62fe] hover:underline">Topics</Link><span className="text-[#6f6f6f]">/</span><Link href={`/p/${projectId}/topics/${rule.topicId}`} className="text-[#0f62fe] hover:underline">{topic?.name || 'Topic'}</Link></>
           : <Link href={`/p/${projectId}/rules`} className="text-[#0f62fe] hover:underline">Rules</Link>}
       </div>
-      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="flex-1 min-w-[min(100%,320px)]">
           <h1 className="m-0 text-[28px] leading-9 font-normal text-[#161616] break-words"><EditableName name={rule.name} label="Rule name" className="text-[28px] leading-9"
             onSave={async n => { await rulesApi.update(rule.id, { name: n }); qc.invalidateQueries({ queryKey: ['rule', rule.id] }); if (rule.topicId) qc.invalidateQueries({ queryKey: ['topic', rule.topicId] }); }} /></h1>
@@ -832,7 +837,7 @@ function RuleHead({ rule, projectId, onTests, publish, publishing }: { rule: any
         </div>
       </div>
       {rule.description && <p className="text-[14px] text-[#525252] mt-2">{rule.description}</p>}
-      <div className="mt-3"><LinksBar kind="rule" id={rule.id} name={rule.name} href={`/p/${projectId}/rules/${rule.id}`} /></div>
+      <div className="mt-4"><LinksBar kind="rule" id={rule.id} name={rule.name} href={`/p/${projectId}/rules/${rule.id}`} /></div>
     </div>
   );
 }
@@ -843,7 +848,7 @@ function UsedIn({ ruleId, home }: { ruleId: string; home?: string }) {
   if (!data || (!data.flows?.length && !data.operations?.length)) return null;
   const name = (x: any) => `${x.name || x.slug}${x.project?.slug && x.project.slug !== home ? ` · ${x.project.name}` : ''}`;
   return (
-    <div className="mb-4 text-[14px] text-[#525252] flex flex-wrap gap-x-6 gap-y-1">
+    <div className="mb-4 text-[14px] text-[#525252] flex flex-wrap gap-x-6 gap-y-2">
       {data.flows.length > 0 && <span>Used in {data.flows.map((f: any, i: number) => <span key={f.id}>{i ? ', ' : ''}<Link href={`/p/${f.project?.id || f.projectId}/flows/${f.id}`} className="text-[#0f62fe] hover:underline">{name(f)}</Link></span>)}</span>}
       {data.operations.length > 0 && <span>REST API {data.operations.map((o: any, i: number) => <span key={o.id}>{i ? ', ' : ''}<Link href={`/apis/${o.spec.id}`} className="text-[#0f62fe] hover:underline">{o.method} {o.spec.basePath}/v{o.spec.version}{o.path}</Link></span>)}</span>}
     </div>

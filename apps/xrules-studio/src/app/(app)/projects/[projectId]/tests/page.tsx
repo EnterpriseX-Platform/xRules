@@ -41,7 +41,7 @@ export default function TestsPage() {
   const create = useMutation({ meta: { silent: true }, mutationFn: () => api.post('/platform/tests', { projectId, name: f.name, targetType: f.targetType, targetId: f.targetId, input: f.input, expectations: f.expectations, suiteIds: suite ? [suite] : [] }), onSuccess: () => { setOpen(false); inv(); } });
   const passed = (cases as any[]).filter(c => c.lastStatus === 'PASS').length;
   return (
-    <div className="px-8 py-6">
+    <div className="page-pad">
       <PageHead title="Case sets" sub={`${cases.length} case${cases.length === 1 ? "" : "s"} · ${passed} passed`} actions={<>
         {suite && perms.write && <Btn kind="ghost" onClick={() => setConfirmRemove(true)}>Remove suite</Btn>}
         {suite && <Btn kind="tertiary" onClick={() => runSuite.mutate()} disabled={runSuite.isPending}>Run suite</Btn>}

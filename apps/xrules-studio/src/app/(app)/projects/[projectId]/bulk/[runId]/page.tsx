@@ -24,11 +24,11 @@ export default function BulkRunPage() {
     const res = await fetch(`${process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000'}/platform/bulk/${runId}/results.csv`, { headers: { Authorization: `Bearer ${localStorage.getItem('xrules_token') || ''}` } });
     const url = URL.createObjectURL(await res.blob()); const a = document.createElement('a'); a.href = url; a.download = `bulk-${runId}.csv`; a.click(); URL.revokeObjectURL(url);
   };
-  if (!r) return <div className="px-8 py-6" />;
+  if (!r) return <div className="page-pad" />;
   const rate = r.startedAt && r.processed ? r.processed / ((Date.now() - new Date(r.finishedAt || Date.now()).getTime() + (new Date(r.finishedAt || Date.now()).getTime() - new Date(r.startedAt).getTime())) / 1000) : 0;
   const byRule = Object.entries(r.summary?.byRule || {}) as [string, any][];
   return (
-    <div className="px-8 py-6">
+    <div className="page-pad">
       <PageHead title={r.name || `Bulk Run ${r.id.slice(0, 8)}`} sub={<>{r.targetType === 'topic' ? 'Topic' : r.targetType === 'rule' ? 'Rule' : 'Decision Flow'} {r.targetType === 'topic' ? '' : r.targetVersion ? `v${r.targetVersion}` : '(draft)'}{r.summary?.writeBack && ` · ${r.summary.writeBack.written.toLocaleString()} written to ${r.summary.writeBack.table}${r.summary.writeBack.failed ? ` · ${r.summary.writeBack.failed.toLocaleString()} not written: ${r.summary.writeBack.lastError}` : ''}`} · started {fmtTime(r.startedAt || r.createdAt)}{r.finishedAt && ` · finished ${fmtTime(r.finishedAt)}`}</>}
         actions={<>
           {r.status === 'RUNNING' && <Btn kind="tertiary" onClick={() => act.mutate('pause')}>Pause</Btn>}

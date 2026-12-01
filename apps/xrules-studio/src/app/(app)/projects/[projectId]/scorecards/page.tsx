@@ -32,7 +32,7 @@ export default function ScorecardsPage() {
   const approvedVersions = (sc?.versions || []).filter((v: any) => v.status === 'Approved').map((v: any) => v.version);
 
   return (
-    <div className="px-8 py-6 max-w-[1280px]">
+    <div className="page-pad max-w-[1280px]">
       <h1 className="text-[28px] leading-9 text-[#161616] mb-4">Scorecards</h1>
       {err && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
       {!(list as any[]).length && <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">No scorecards in this project yet</div>}

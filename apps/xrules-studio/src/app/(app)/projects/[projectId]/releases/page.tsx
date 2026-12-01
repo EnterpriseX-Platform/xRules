@@ -64,7 +64,7 @@ export default function ReleasesPage() {
   const primary = 'h-10 px-4 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:bg-[#c6c6c6]';
 
   return (
-    <div className="px-8 py-6 max-w-[1100px]">
+    <div className="page-pad max-w-[1100px]">
       <PageHead title="Releases" actions={canRelease && tab === 'Releases' ? <Btn onClick={() => { setName(new Date().toLocaleDateString('en-CA')); setCreating(true); }}>New release</Btn> : undefined} />
       {msg && <div className="mb-3 text-[14px] text-[#198038]">{msg}</div>}
       {undo && <div className="mb-3 text-[14px] text-[#161616]">Revoked {undo.name} · {fmtTime(undo.at)} · <button type="button" className="underline" disabled={restore.isPending} onClick={() => restore.mutate(undo)}>Undo</button></div>}

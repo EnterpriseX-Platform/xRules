@@ -13,7 +13,7 @@ export default function MonitorOverview() {
   const { projectId } = useParams<{ projectId: string }>();
   const { data: o } = useQuery({ queryKey: ['mon-ov', projectId], queryFn: () => api.get<any>(`/platform/monitor/overview?project_id=${projectId}`), refetchInterval: 15000 });
   const base = `/p/${projectId}/monitor`;
-  if (!o) return <div className="px-8 py-6" />;
+  if (!o) return <div className="page-pad" />;
   const diff = o.callsYesterday ? Math.round(((o.callsToday - o.callsYesterday) / o.callsYesterday) * 100) : null;
   const items: { key: string; what: string; title: string; sub: string; href: string; bad?: boolean }[] = [
     ...o.alerts.map((a: any) => ({ key: `a${a.id}`, what: 'Alert', title: a.rule, sub: `${a.message} · since ${fmtTime(a.startedAt)}`, href: `${base}/alerts`, bad: true })),
@@ -22,7 +22,7 @@ export default function MonitorOverview() {
     ...o.connectionsDown.map((c: any) => ({ key: `c${c.id}`, what: 'Connection', title: c.name || c.slug, sub: c.lastTest?.error || 'Cannot be reached', href: `/p/${projectId}/connections`, bad: true })),
   ];
   return (
-    <div className="px-8 py-6 max-w-[1100px]">
+    <div className="page-pad max-w-[1100px]">
       <PageHead title="Monitor" />
       <div className="text-[14px] text-[#161616] mb-6 tabular-nums">
         {n(o.callsToday)} REST API calls in the last 24 hours{diff !== null && <span className="text-[#525252]"> · {diff >= 0 ? '+' : ''}{diff}% on the day before</span>}

@@ -45,7 +45,7 @@ export default function TopicsPage() {
   const showGuide = perms.write && isFetched && steps.some(x => !x.done);
 
   return (
-    <div className="px-8 py-6">
+    <div className="page-pad">
       <PageHead title="Products" sub={`${topics.length} product${topics.length === 1 ? '' : 's'}`} actions={perms.write ? <Btn onClick={() => { setF({ name: '', goal: '', from: 'blank', description: '', product: '' }); setOpen(true); }}>New product</Btn> : undefined} />
       {showGuide && (
         <ol aria-label="Start" className="bg-white border border-[#e0e0e0] mb-6">

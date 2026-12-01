@@ -28,7 +28,7 @@ export default function TriggersPage() {
     onSuccess: fl => fl && router.push(projectId.startsWith('_') ? `/triggers/${fl.id}` : `/p/${projectId}/flows/${fl.id}`),
   });
   return (
-    <div className="px-8 py-6">
+    <div className="page-pad">
       <PageHead title="Triggers" sub={`${rows.length} trigger${rows.length === 1 ? '' : 's'}`} actions={perms.integrate ? (<Btn onClick={() => setOpen(true)}>New Trigger</Btn>) : undefined} />
       {open && (
         <Modal title="New trigger" onClose={() => setOpen(false)} wide onSubmit={() => create.mutate()} submitLabel={create.isPending ? 'Creating…' : 'Create'} submitDisabled={(!f.name && f.type !== 'data_sync') || create.isPending}>

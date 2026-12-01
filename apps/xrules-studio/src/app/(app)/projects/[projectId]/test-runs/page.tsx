@@ -26,7 +26,7 @@ export default function TestRunsPage() {
     return { fixed: r.results.filter(x => x.pass && was.get(x.id) === false).length, broken: r.results.filter(x => !x.pass && was.get(x.id) === true).length };
   };
   return (
-    <div className="px-8 py-6">
+    <div className="page-pad">
       <PageHead title="Case runs" />
       <Table head={['Product', 'Cases', 'Values that match', 'Since the run before', 'When']} empty={isFetched && !list.length ? <div className="px-4 py-6 text-[14px] text-[#525252]">No case runs yet</div> : null}>
         {list.flatMap(r => { const c = changed(r); const fails = (r.results || []).filter(x => !x.pass); return [

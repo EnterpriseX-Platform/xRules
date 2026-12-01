@@ -13,9 +13,9 @@ export default function AlertsPage() {
   const upd = useMutation({ mutationFn: ({ id, body }: any) => api.put(`/platform/alerts/${id}`, body), onSuccess: () => qc.invalidateQueries({ queryKey: ['alerts', projectId] }) });
   const ack = useMutation({ mutationFn: (id: string) => api.post(`/platform/alerts/events/${id}/ack`), onSuccess: () => qc.invalidateQueries({ queryKey: ['alerts', projectId] }) });
   const evalNow = useMutation({ mutationFn: () => api.post('/platform/alerts/evaluate'), onSuccess: () => setTimeout(() => qc.invalidateQueries({ queryKey: ['alerts', projectId] }), 2000) });
-  if (!data) return <div className="px-8 py-6" />;
+  if (!data) return <div className="page-pad" />;
   return (
-    <div className="px-8 py-6">
+    <div className="page-pad">
       <PageHead title="Alerts" actions={<Btn kind="tertiary" onClick={() => evalNow.mutate()}>Evaluate now</Btn>} />
       <Panel title="Send alerts to" className="mb-4">
         <div className="grid grid-cols-[1fr_auto] gap-3 items-end">

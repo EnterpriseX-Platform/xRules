@@ -3,7 +3,7 @@ import { useState as useStateUi, Children } from 'react';
 // Small Carbon g10 building blocks for the Data Layer pages.
 export function PageHead({ title, sub, actions }: { title: string; sub?: React.ReactNode; actions?: React.ReactNode }) {
   return (
-    <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3 mb-6">
+    <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 mb-6">
       <div className="flex-1 min-w-[min(100%,360px)]">
         <h1 className="text-[28px] leading-9 font-normal text-[#161616]">{title}</h1>
         {sub && <div className="text-[14px] text-[#525252] mt-1">{sub}</div>}
@@ -49,7 +49,7 @@ export function cronText(cron?: string | null): string {
 
 export function Tabs({ tabs, value, onChange }: { tabs: string[]; value: string; onChange: (t: string) => void }) {
   return (
-    <div className="flex border-b border-[#e0e0e0] mb-4">
+    <div className="tabs-row mb-6">
       {tabs.map(t => <button key={t} onClick={() => onChange(t)} className={`h-10 px-4 text-[14px] ${value === t ? 'border-b-2 border-[#0f62fe] text-[#161616] font-semibold' : 'text-[#525252] hover:bg-[#e8e8e8]'}`}>{t}</button>)}
     </div>
   );

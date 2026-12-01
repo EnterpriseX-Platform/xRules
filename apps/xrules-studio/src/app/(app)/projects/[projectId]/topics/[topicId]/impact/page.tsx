@@ -25,7 +25,7 @@ export default function ImpactPage() {
   const outcomes = r ? Array.from(new Set([...Object.keys(r.before.outcomes || {}), ...Object.keys(r.after.outcomes || {})])) : [];
 
   return (
-    <div className="px-8 py-6 max-w-[1280px]">
+    <div className="page-pad max-w-[1280px]">
       <div className="text-[13px] mb-1"><Link href={`/p/${projectId}/topics/${topicId}`} className="text-[#0f62fe] hover:underline">{topic?.name || 'Product'}</Link></div>
       <h1 className="text-[28px] leading-9 text-[#161616] mb-4">What if</h1>
       {err && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}

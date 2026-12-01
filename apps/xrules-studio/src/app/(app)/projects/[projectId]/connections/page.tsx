@@ -29,7 +29,7 @@ export default function ConnectionsPage() {
   const remove = useListRemove<any>({ queryKey: ['connections', projectId], noun: 'connection', name: r => `"${r.name}"`, remove: r => api.del(`/connections/${r.id}`) });
 
   return (
-    <div className="px-8 py-6">
+    <div className="page-pad">
       <PageHead title="Connections" actions={perms.integrate ? (<Btn onClick={() => setOpen(true)}>New Connection</Btn>) : undefined} />
       <Table head={['Connection', 'Type', 'Last test', 'Read-only', '']}
         empty={!rows.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No connections yet</div> : null}>

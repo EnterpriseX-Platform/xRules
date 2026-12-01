@@ -72,7 +72,7 @@ export default function TopicPage() {
   const outputs = ds.flatMap((d: any) => [...(d.definition?.outputs || []), ...(d.type === 'FORMULA' ? d.definition?.lines || [] : [])]).map((o: any) => o?.name).filter(Boolean).map((n: string) => ({ path: n, name: n }));
 
   return (
-    <div className="px-8 py-6">
+    <div className="page-pad">
       <div className="text-[13px] mb-1"><Link href={`/p/${projectId}/topics`} className="text-[#0f62fe] hover:underline">Products</Link></div>
       <h1 className="text-[28px] leading-9 text-[#161616]"><EditableName name={t.name} canEdit={!!perms.write} label="Product name" className="text-[28px] leading-9" onSave={async n => { await api.post(`/platform/topics/${topicId}/update`, { name: n }); qc.invalidateQueries({ queryKey: ['topic', topicId] }); }} /></h1>
       <div className="flex flex-wrap items-center gap-2 mt-1 mb-4 text-[14px] text-[#161616]">

@@ -165,7 +165,11 @@
   .input { @apply h-10 px-3 bg-[#f4f4f4] border-0 border-b border-[#8d8d8d] text-[14px] text-[#161616] placeholder:text-[#a8a8a8] outline-none;
     @apply focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2; }
 
-  .tabs-row { @apply flex items-end border-b border-[#e0e0e0] w-full; }
+  /* one page grid: every screen starts at the same left edge (32px) and top (24px); spacing steps 8/16/24/32 */
+  .page-pad { padding: 24px 32px 96px; }
+  @media (max-width: 1023px) { .page-pad { padding-left: 24px; padding-right: 24px; } }
+  .tabs-row { @apply flex items-end border-b border-[#e0e0e0] w-full; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  .tabs-row::-webkit-scrollbar { display: none; }
   .tab { @apply h-11 px-4 text-[14px] text-[#525252] hover:text-[#161616] border-b-2 border-transparent -mb-px cursor-pointer whitespace-nowrap; }
   .tab-active { @apply text-[#161616] font-semibold border-[#0f62fe]; }
 

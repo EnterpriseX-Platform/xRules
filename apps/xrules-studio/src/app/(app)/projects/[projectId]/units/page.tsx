@@ -77,7 +77,7 @@ export default function UnitsPage() {
   const unitRels = (rels as any[]).filter(r => !pick || r.unit === pick);
 
   return (
-    <div className="px-8 py-6 max-w-[1200px]">
+    <div className="page-pad max-w-[1200px]">
       <PageHead title="Release units" />
       {msg && <div className={`mb-3 text-[14px] ${msg.ok ? 'text-[#198038]' : 'text-[#da1e28]'}`}>{msg.text}</div>}
       <Tabs tabs={['Units', 'Releases', 'Dependencies', 'Environment values', 'Import']} value={tab} onChange={t => { setTab(t); setMsg(null); }} />

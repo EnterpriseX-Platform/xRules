@@ -7,9 +7,9 @@ import { PageHead, Table, Td, Tag, fmtTime } from '@/components/pipeline/ui';
 export default function DataHealthPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const { data: h } = useQuery({ queryKey: ['mon-dh', projectId], queryFn: () => api.get<any>(`/platform/monitor/data-health?project_id=${projectId}`), refetchInterval: 30000 });
-  if (!h) return <div className="px-8 py-6" />;
+  if (!h) return <div className="page-pad" />;
   return (
-    <div className="px-8 py-6">
+    <div className="page-pad">
       <PageHead title="Data Health" />
       <Table head={['Data Set', 'Rows', 'Active snapshot', 'Age', 'Latest run', 'Rejected']}>
         {h.datasets.map((d: any) => <tr key={d.id}><Td mono>{d.slug}</Td><Td mono>{d.rows.toLocaleString()}</Td><Td>{fmtTime(d.activeAt)}</Td>

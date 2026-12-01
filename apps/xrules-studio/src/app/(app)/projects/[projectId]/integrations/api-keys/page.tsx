@@ -34,7 +34,7 @@ export default function ApiKeysPage() {
   const toggleSpec = (id: string) => setF({ ...f, specIds: f.specIds.includes(id) ? f.specIds.filter((x: string) => x !== id) : [...f.specIds, id] });
   const orgLevel = String(useOrgParams<any>()?.projectId || '').startsWith('_');
   return (
-    <div className="px-6 lg:px-8 py-6">
+    <div className="page-pad">
       <OrgTabs off={!orgLevel}>
       <PageHead title={orgLevel ? '' : 'API Keys'} actions={perms.admin ? (tab === 'Keys' ? <Btn onClick={() => setOpen(true)}>New Key</Btn> : undefined) : undefined} />
       <Tabs tabs={['Keys', 'Webhooks']} value={tab} onChange={setTab} />

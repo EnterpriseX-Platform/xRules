@@ -24,7 +24,7 @@ export default function DataFlowsPage() {
   const failed = (flows || []).filter(f => f.lastRun?.state === 'ERROR').length;
 
   return (
-    <div className="px-8 py-6">
+    <div className="page-pad">
       <PageHead title="Data Flows" sub={`${flows?.length ?? 0} flows${failed ? ` · failed ${failed} in the latest run` : ''}`}
         actions={perms.integrate ? (<Btn onClick={() => create.mutate()} disabled={create.isPending}>New Data Flow</Btn>) : undefined} />
       <Table head={['Name', 'Source → target', 'Schedule', 'Last run', 'Rows', 'Next run', '']}

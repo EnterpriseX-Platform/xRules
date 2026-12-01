@@ -64,7 +64,7 @@ export default function BundlesPage() {
   const canImport = (perms.admin || perms.integrate) && !env.production;
 
   return (
-    <div className="px-8 py-6 max-w-[1300px]">
+    <div className="page-pad max-w-[1300px]">
       <PageHead title="Export / Import" />
       {err && <div className="mb-3 text-[14px] text-[#da1e28]">{err}</div>}
       {done && <div className="mb-3 text-[14px] text-[#198038]">{done}</div>}

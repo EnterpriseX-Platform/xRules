@@ -47,7 +47,7 @@ export default function GoLivePage() {
   const blockedBy = TEAM_ORDER.filter(t => (g?.teams || []).includes(t));
 
   return (
-    <div className="px-8 py-6 max-w-[1280px]">
+    <div className="page-pad max-w-[1280px]">
       <h1 className="text-[28px] leading-9 text-[#161616]">Ready to go live?</h1>
       <div className="flex flex-wrap items-end gap-4 mt-4 mb-4">
         <div className="w-[280px]"><div className="text-[12px] text-[#525252] mb-1.5">Product release</div>

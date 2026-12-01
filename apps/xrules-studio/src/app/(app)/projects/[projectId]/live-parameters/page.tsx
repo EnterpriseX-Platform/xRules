@@ -39,7 +39,7 @@ export default function LiveParametersPage() {
   const im = impact.data;
 
   return (
-    <div className="px-8 py-6 max-w-[1300px]">
+    <div className="page-pad max-w-[1300px]">
       <PageHead title="Live settings" sub={data?.environment} actions={perms.admin ? <Btn kind="tertiary" onClick={() => setMarking(m => !m)}>{marking ? 'Done' : 'Choose live parameters'}</Btn> : undefined} />
       {msg && <div className="mb-3 text-[14px] text-[#198038]">{msg}</div>}
 

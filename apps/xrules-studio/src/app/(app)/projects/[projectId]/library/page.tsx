@@ -32,7 +32,7 @@ export default function LibraryPage() {
   const list = items as any[];
 
   return (
-    <div className="px-8 py-6 max-w-[1300px]">
+    <div className="page-pad max-w-[1300px]">
       <PageHead title="Shared rules" sub={<EnvLine projectId={projectId} />} />
       {perms.write && sug && (sug.moves.length > 0 || sug.settings.length > 0) && (
         <section className="mb-8">

@@ -20,12 +20,12 @@ export default function ModelPage() {
   const { data: m } = useQuery({ queryKey: ['model', modelId], queryFn: () => api.get<any>(`/models/${modelId}`) });
   const { data: versions = [] } = useQuery({ queryKey: ['model-versions', modelId], queryFn: () => api.get<any[]>(`/models/${modelId}/versions`),
     refetchInterval: q => ((q.state.data as any[]) || []).some(v => v.status === 'training') ? 2000 : false });
-  if (!m) return <div className="px-8 py-6" />;
+  if (!m) return <div className="page-pad" />;
   const live = versions.find((v: any) => v.status === 'published');
   const imported = m.type?.toUpperCase() === 'PMML' || versions.some((v: any) => v.config?.kind);
   const t = tab ?? (imported ? (versions.length ? 'Inputs and outputs' : 'Import') : 'Train');
   return (
-    <div className="px-8 py-6">
+    <div className="page-pad">
       <PageHead title={m.name} sub={<>{live ? `v${live.version} live` : 'not published'} · {versions.length} version{versions.length === 1 ? '' : 's'}</>} />
       <Tabs tabs={imported ? ['Import', 'Inputs and outputs', 'Versions', 'Try'] : ['Train', 'Import', 'Versions', 'Try']} value={t} onChange={setTab} />
       {t === 'Import' && <ImportTab model={m} onDone={() => setTab('Inputs and outputs')} />}

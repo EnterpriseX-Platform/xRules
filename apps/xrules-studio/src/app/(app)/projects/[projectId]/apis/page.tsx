@@ -28,7 +28,7 @@ export default function ApisPage() {
   const fromTopic = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/platform/topics/${topicId}/api`, via === 'gateway' ? { mode: 'gateway' } : { mode: 'own', name: addr.name.trim(), basePath: addr.basePath, version: Number(addr.version), operationPath: addr.operationPath || 'decide' }), onSuccess: r => router.push(`/p/${projectId}/apis/${r.spec.id}${r.publishError ? `?not_live=${encodeURIComponent(String(r.publishError).slice(0, 200))}` : ''}`) });
   const create = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/platform/specs', { projectId, name: f.name, basePath: f.basePath || undefined, version: Number(f.version) || 1, description: f.description }), onSuccess: s => router.push(`/p/${projectId}/apis/${s.id}`) });
   return (
-    <div className="px-8 py-6">
+    <div className="page-pad">
       <PageHead title="REST APIs" sub={`${specs.length} API${specs.length === 1 ? '' : 's'}`} actions={perms.integrate ? (<><Btn kind="tertiary" onClick={() => setTopicOpen(true)}>API from a topic</Btn><Btn onClick={() => setOpen(true)}>New API</Btn></>) : undefined} />
       {topicOpen && (
         <Modal title="API from a topic" onClose={() => setTopicOpen(false)} onSubmit={() => fromTopic.mutate()} submitLabel={via === 'gateway' ? 'Add and publish' : 'Create and publish'} wide submitDisabled={!addrOk || fromTopic.isPending} error={fromTopic.error ? String((fromTopic.error as any).message) : null}>

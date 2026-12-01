@@ -16,7 +16,7 @@ export function TestNav() {
   const { projectId } = useParams<{ projectId: string }>();
   const pathname = usePathname();
   return (
-    <div className="tabs-row mb-5">
+    <div className="tabs-row mb-6">
       {TABS.map((t) => {
         const href = `/p/${projectId}/${t.key}`;
         const active = pathname === href || pathname.startsWith(href + '/');

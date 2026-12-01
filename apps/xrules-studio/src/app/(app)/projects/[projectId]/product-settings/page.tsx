@@ -78,7 +78,7 @@ export default function ProductSettingsPage() {
   const ro = !perms.write;
 
   return (
-    <div className="px-8 py-6 max-w-[1300px]">
+    <div className="page-pad max-w-[1300px]">
       <PageHead title="Settings" sub={<EnvLine projectId={projectId} />} actions={<div className="flex gap-2"><Btn kind="tertiary" onClick={exportXlsx}>Export</Btn>{!ro && <Btn disabled={!dirty || busy} onClick={save}>{busy ? 'Saving' : 'Save'}</Btn>}</div>} />
       {err && <div className="mb-3 text-[14px] text-[#da1e28]">{err}</div>}
       <div className="bg-white border border-[#e0e0e0] overflow-x-auto">

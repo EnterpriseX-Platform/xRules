@@ -30,9 +30,9 @@ export default function ApprovalsPage() {
   const seen = new Set<string>();
   const list = (rows as any[]).filter(r => tab === 'In review' ? r.status === 'PENDING' : r.status !== 'PENDING')
     .filter(r => { const k = `${r.status === 'PENDING' ? 'p' : r.id}:${r.targetType}:${r.targetId}`; if (seen.has(k)) return false; seen.add(k); return true; });
-  if (open) return <div className="px-8 py-6"><Review r={open} onClose={() => setOpen(null)} /></div>;
+  if (open) return <div className="page-pad"><Review r={open} onClose={() => setOpen(null)} /></div>;
   return (
-    <div className="px-8 py-6">
+    <div className="page-pad">
       <PageHead title={org ? 'Approvals inbox' : 'Approvals'} />
       <Tabs tabs={['In review', 'History']} value={tab} onChange={setTab} />
       <Table head={['Change', ...(org ? ['Project'] : []), 'Type', 'Requested by', 'When', 'Status', 'Decided by']} empty={!list.length ? <div className="px-4 py-6 text-[14px] text-[#525252]">{tab === 'In review' ? 'No changes waiting' : 'No decisions yet'}</div> : null}>

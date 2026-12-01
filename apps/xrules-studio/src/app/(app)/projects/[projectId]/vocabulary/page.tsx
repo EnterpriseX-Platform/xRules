@@ -25,7 +25,7 @@ export default function VocabularyPage() {
   const tab = TABS.find(t => t.key === seg) || TABS[0];
   const [devView] = useDevMode();
   return (
-    <div className="px-8 py-6">
+    <div className="page-pad">
       <PageHead title="Data" />
       <Tabs tabs={TABS.filter(t => devView || !t.dev || t.key === seg).map(t => t.label)} value={tab.label} onChange={l => { const k = TABS.find(t => t.label === l)!.key; router.replace(`/p/${projectId}/vocabulary${k ? `/${k}` : ''}`, { scroll: false }); }} />
       {tab.key === '' && <Terms projectId={projectId} />}

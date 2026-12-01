@@ -43,7 +43,7 @@ export function PageHeader({
   stats?: { label: string; value: string | number }[];
 }) {
   return (
-    <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 mb-6">
+    <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 mb-6">
       <div className="flex-1 min-w-[min(100%,360px)]">
         <h1 className="text-[28px] leading-9 font-normal text-text">{title}</h1>
         {/* page titles carry no explanation line */}
@@ -59,5 +59,5 @@ export function PageHeader({
 }
 
 export function PageContent({ children }: { children: React.ReactNode }) {
-  return <div className="px-6 lg:px-8 pt-6 pb-24 max-w-[1600px] min-w-0">{children}</div>;
+  return <div className="page-pad max-w-[1600px] min-w-0">{children}</div>;
 }

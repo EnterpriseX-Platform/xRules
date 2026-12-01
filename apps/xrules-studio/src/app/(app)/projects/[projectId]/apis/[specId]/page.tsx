@@ -36,9 +36,9 @@ export default function SpecPage() {
   const saveAddr = useMutation({ meta: { silent: true },
     mutationFn: () => api.put<any>(`/platform/specs/${specId}`, { name: addr.name.trim(), basePath: addr.basePath, version: Number(addr.version), ...(oneOp ? { operationPath: addr.operationPath, operationId: oneOp.id } : {}) }),
     onSuccess: (r: any) => { setAddrOpen(false); if (r.newVersionOf) { setMoved(`v${s.version} at ${s.url} keeps working until it is retired.`); router.push(`/p/${projectId}/apis/${r.id}`); } else refresh(); } });
-  if (!s) return <div className="px-8 py-6" />;
+  if (!s) return <div className="page-pad" />;
   return (
-    <div className="px-8 py-6">
+    <div className="page-pad">
       <PageHead title={s.name} sub={<><span className="font-mono">{callUrl(s.url)}{oneOp ? oneOp.path : ''}</span> · {s.status === 'published' ? `live rev ${s.revision - 1}` : 'draft'}{s.reviewState !== 'NONE' && ` · review: ${s.reviewState.toLowerCase()}`}</>}
         actions={<>
           {perms.integrate && <Btn kind="ghost" onClick={openAddr}>Name and address</Btn>}

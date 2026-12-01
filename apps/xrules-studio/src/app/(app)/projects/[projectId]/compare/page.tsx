@@ -50,7 +50,7 @@ export default function ComparePage() {
   const STATE: Record<string, string> = { same: 'Same', changed: 'Changed', own: 'Own' };
 
   return (
-    <div className="px-8 py-6">
+    <div className="page-pad">
       <PageHead title="Compare products" sub={cols.length > 1 ? `${counts.same} same · ${counts.changed} changed · ${counts.own} own` : undefined} />
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-4 text-[14px]">
         <span className="text-[#525252]">Products</span>

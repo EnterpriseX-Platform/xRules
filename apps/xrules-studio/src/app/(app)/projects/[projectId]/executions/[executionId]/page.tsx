@@ -11,11 +11,11 @@ const SEV: Record<string, any> = { ERROR: 'red', WARNING: 'orange', SKIPPED: 'gr
 export default function ExecutionDetailPage() {
   const { projectId, executionId } = useParams<{ projectId: string; executionId: string }>();
   const { data: e } = useQuery({ queryKey: ['execution', executionId], queryFn: () => api.get<any>(`/data/executions/${executionId}`) });
-  if (!e) return <div className="px-8 py-6" />;
+  if (!e) return <div className="page-pad" />;
   const out = e.output || {}; const findings: any[] = e.findings || out.findings || []; const lin = e.lineage || out.lineage || {};
   const s = out.summary || {};
   return (
-    <div className="px-8 py-6">
+    <div className="page-pad">
       <PageHead title={`${e.name}${e.input?.context?.action ? ` · ${e.input.context.action}` : ''}`}
         sub={<>{fmtTime(e.createdAt)} · {e.duration} ms{e.environment ? ` · ${e.environment}` : ''}</>}
         actions={<div className="flex gap-2 items-center">{s.error ? <Tag tone="red">ERROR {s.error}</Tag> : <Tag tone="green">Passed</Tag>}{s.warning ? <Tag tone="orange">WARNING {s.warning}</Tag> : null}{s.skipped ? <Tag>SKIPPED {s.skipped}</Tag> : null}</div>} />

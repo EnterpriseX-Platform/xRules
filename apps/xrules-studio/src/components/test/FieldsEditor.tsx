@@ -1,7 +1,7 @@
 'use client';
 // Form editors for test data, so business users never have to write JSON.
 // InputFields: one row per input field (name · value). ExpectationRows: one row per check.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 
@@ -24,17 +24,22 @@ export function fromText(t: string, type?: string): any {
 const cell = 'h-9 w-full min-w-0 bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2';
 const label = 'text-[12px] text-[#525252]';
 
-function CodeToggle({ code, onToggle, disabled }: { code: boolean; onToggle: () => void; disabled?: boolean }) {
+export function CodeToggle({ code, onToggle, disabled }: { code: boolean; onToggle: () => void; disabled?: boolean }) {
   return <button type="button" onClick={onToggle} disabled={disabled} className="text-[12px] text-[#0f62fe] hover:underline disabled:text-[#a8a8a8] disabled:no-underline">{code ? 'Fields' : 'Code'}</button>;
 }
 
-export function InputFields({ value, onChange, fields = [], title = 'Input', label: labelOf = (k: string) => k }: {
+export function InputFields({ value, onChange, fields = [], title = 'Input', label: labelOf = (k: string) => k, code: codeProp }: {
   value: Record<string, any>; onChange: (v: Record<string, any>) => void; fields?: Field[]; title?: string; label?: (k: string) => string;
+  /** when given, the Fields/Code switch lives in the caller's panel header */
+  code?: boolean;
 }) {
   const obj = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   const nested = Object.values(obj).some(v => !isPlain(v));
-  const [code, setCode] = useState(nested);
+  const [codeOwn, setCode] = useState(nested);
+  const code = codeProp ?? codeOwn;
   const [text, setText] = useState(() => JSON.stringify(obj, null, 2));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (codeProp) setText(JSON.stringify(obj, null, 2)); }, [codeProp]);
   const [bad, setBad] = useState(false);
   const known = new Map(fields.map(f => [f.name, f.type]));
   const keys = Array.from(new Set([...fields.map(f => f.name), ...Object.keys(obj)]));
@@ -52,23 +57,23 @@ export function InputFields({ value, onChange, fields = [], title = 'Input', lab
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-1.5">
+      {codeProp === undefined && <div className="flex items-center justify-between mb-2">
         <span className={label}>{title}</span>
         <CodeToggle code={code} disabled={code && bad} onToggle={() => { if (!code) setText(JSON.stringify(obj, null, 2)); setCode(!code); }} />
-      </div>
+      </div>}
       {code ? (
         <textarea rows={8} spellCheck={false} value={text}
           className="w-full bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 py-2 font-mono text-[13px] outline-none resize-y focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2"
           onChange={e => { setText(e.target.value); try { const v = JSON.parse(e.target.value || '{}'); setBad(false); if (v && typeof v === 'object' && !Array.isArray(v)) onChange(v); } catch { setBad(true); } }} />
       ) : (
-        <div className="space-y-1">
+        <div className="space-y-2">
           {rows.map(k => {
             const t = known.get(k);
             const v = obj[k];
             return (
-              <div key={k} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_32px] gap-1 items-center">
+              <div key={k} className="grid grid-cols-[minmax(120px,200px)_minmax(0,1fr)_32px] gap-x-4 items-center">
                 {known.has(k)
-                  ? <div className="h-9 px-3 flex items-center text-[14px] text-[#161616] truncate" title={k}>{labelOf(k)}</div>
+                  ? <div className="h-9 flex items-center text-[14px] text-[#161616] truncate" title={k}>{labelOf(k)}</div>
                   : <input className={cell} value={k} aria-label="Field name" onChange={e => rename(k, e.target.value)} />}
                 {t === 'boolean'
                   ? <Dropdown value={v === true ? 'true' : v === false ? 'false' : ''} placeholder="—" onChange={x => setKey(k, x === 'true')} options={[{ value: 'true', label: 'Yes' }, { value: 'false', label: 'No' }]} />
@@ -79,7 +84,7 @@ export function InputFields({ value, onChange, fields = [], title = 'Input', lab
               </div>
             );
           })}
-          <button type="button" className="h-8 px-2 text-[13px] text-[#0f62fe] hover:bg-[#e8e8e8] flex items-center gap-1"
+          <button type="button" className="h-8 pr-2 text-[14px] text-[#0f62fe] hover:underline flex items-center gap-1"
             onClick={() => { let n = 'field', i = 1; while (rows.includes(n)) n = `field${++i}`; setExtra(e => [...e, n]); onChange({ ...obj, [n]: '' }); }}>
             <Plus className="h-4 w-4" /> Add field
           </button>
@@ -109,7 +114,7 @@ export function ExpectationRows({ value, onChange, outputs = [] }: { value: Expe
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-1.5">
+      <div className="flex items-center justify-between mb-2">
         <span className={label}>Expected</span>
         <CodeToggle code={code} disabled={code && bad} onToggle={() => { if (!code) setText(JSON.stringify(list, null, 2)); setCode(!code); }} />
       </div>
@@ -140,7 +145,7 @@ export function ExpectationRows({ value, onChange, outputs = [] }: { value: Expe
                 className="h-9 w-8 flex items-center justify-center text-[#525252] hover:bg-[#e8e8e8]"><Trash2 className="h-3.5 w-3.5" /></button>
             </div>
           ))}
-          <button type="button" className="h-8 px-2 text-[13px] text-[#0f62fe] hover:bg-[#e8e8e8] flex items-center gap-1" onClick={() => onChange([...list, blank('equals')])}>
+          <button type="button" className="h-8 pr-2 text-[14px] text-[#0f62fe] hover:underline flex items-center gap-1" onClick={() => onChange([...list, blank('equals')])}>
             <Plus className="h-4 w-4" /> Add check
           </button>
         </div>

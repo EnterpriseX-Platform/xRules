@@ -44,7 +44,7 @@ export default function HomePage() {
   const current = (h.topics as any[]).find(t => t.state === 'draft' || t.state === 'empty') || null;
 
   return (
-    <div className="px-8 py-6 max-w-[1200px]">
+    <div className="page-pad max-w-[1200px]">
       <PageHead title={`Hello${user?.name ? `, ${String(user.name).split(' ')[0]}` : ''}`} />
       {perms.write && current && <NextStep topicId={current.id} projectId={current.projectId} />}
       <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px] mt-8">

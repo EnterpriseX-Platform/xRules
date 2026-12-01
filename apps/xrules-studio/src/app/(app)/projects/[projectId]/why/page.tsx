@@ -39,7 +39,7 @@ export default function WhyPage() {
   const tryPaste = () => { try { const v = JSON.parse(paste); setPasteErr(null); setInput(v); go({}); run.mutate(v); } catch { setPasteErr('This is not application data in JSON'); } };
 
   return (
-    <div className="px-8 py-6 max-w-[1200px]">
+    <div className="page-pad max-w-[1200px]">
       <PageHead title="Why this result" />
       <div className="grid gap-8 lg:grid-cols-[320px_minmax(0,1fr)]">
         <section className="min-w-0 space-y-3">

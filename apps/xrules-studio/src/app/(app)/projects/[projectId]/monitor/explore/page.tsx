@@ -77,7 +77,7 @@ export default function ExplorePage() {
   const runs = Object.entries(labels?.run || {}).filter(([id]) => id !== '—').map(([id, c]) => ({ value: id, label: runNames[id] || id, hint: `${c} rows` }));
 
   return (
-    <div className="px-8 py-6">
+    <div className="page-pad">
       <PageHead title="Explore decisions" actions={<>
         {sources.length > 1 && <div className="w-48"><Dropdown value={source || 'store'} onChange={v => setSource(v === 'store' ? '' : v)} options={sources.map((s: any) => ({ value: s.name, label: s.label }))} /></div>}
         <TimePicker value={range} onChange={setRange} />

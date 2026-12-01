@@ -36,7 +36,7 @@ export default function BulkPage() {
     onSuccess: r => router.push(`/p/${projectId}/bulk/${r.id}`),
   });
   return (
-    <div className="px-8 py-6">
+    <div className="page-pad">
       <PageHead title="Bulk Runs" actions={perms.write ? (<Btn onClick={() => setOpen(true)}>New Bulk Run</Btn>) : undefined} />
       {open && (
         <Modal title="New bulk run" onClose={() => setOpen(false)} wide onSubmit={() => create.mutate()} submitLabel="Start run" submitDisabled={!f.target || create.isPending || (f.sourceKind === 'file' && !file) || (f.sourceKind === 'sql' && (!f.connection || !f.sql)) || (f.wbOn === 'yes' && (!f.wbConnection || !f.wbTable || !f.wbColumns))} error={create.error ? String((create.error as any).message) : null}>
