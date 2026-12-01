@@ -99,3 +99,80 @@ export function EngineSettings({ d, set, projectId }: { d: any; set: (p: any) =>
     </div>
   );
 }
+
+const Lbl = ({ children }: { children: React.ReactNode }) => <div className="text-[12px] text-[#525252]">{children}</div>;
+const In = ({ value, onChange, placeholder, mono, label }: { value?: any; onChange: (v: string) => void; placeholder?: string; mono?: boolean; label: string }) => (
+  <input className={`input w-full min-w-0 ${mono ? 'font-mono text-[13px]' : 'text-[13px]'}`} aria-label={label} value={value ?? ''} placeholder={placeholder} onChange={e => onChange(e.target.value)} />
+);
+
+/** Rows of two fields with add / remove (name ← from, column ← from, name = expression). */
+function Pairs({ rows, onChange, a, b, aLabel, bLabel, bMono = true }: { rows: any[]; onChange: (r: any[]) => void; a: string; b: string; aLabel: string; bLabel: string; bMono?: boolean }) {
+  return (
+    <div className="space-y-1.5">
+      <div className="grid grid-cols-[1fr_1fr_28px] gap-1"><Lbl>{aLabel}</Lbl><Lbl>{bLabel}</Lbl><span /></div>
+      {rows.map((r, i) => (
+        <div key={i} className="grid grid-cols-[1fr_1fr_28px] gap-1 items-center">
+          <In label={aLabel} value={r[a]} onChange={v => onChange(rows.map((x, j) => j === i ? { ...x, [a]: v } : x))} />
+          <In label={bLabel} mono={bMono} value={r[b]} onChange={v => onChange(rows.map((x, j) => j === i ? { ...x, [b]: v } : x))} />
+          <button className="h-8 w-7 grid place-items-center hover:bg-[#e8e8e8]" aria-label="Remove" onClick={() => onChange(rows.filter((_, j) => j !== i))}><Trash2 className="h-3.5 w-3.5" /></button>
+        </div>
+      ))}
+      <button className="h-8 text-[14px] text-[#0f62fe] flex items-center gap-1" onClick={() => onChange([...rows, {}])}><Plus className="h-4 w-4" /> Add</button>
+    </div>
+  );
+}
+
+/** Settings of the Scorecard, Model, Split, Calculation, Set values, Database lookup and Write to database boxes, and the "If it fails" line every step has. */
+export function MoreSettings({ k, d, set, projectId, end }: { k: string; d: any; set: (p: any) => void; projectId: string; end: boolean }) {
+  const { data: rules } = useQuery({ queryKey: ['rules', projectId], queryFn: () => rulesApi.list(projectId), enabled: k === 'scorecard' });
+  const { data: models = [] } = useQuery({ queryKey: ['models', projectId], queryFn: () => api.get<any[]>(`/models?project_id=${projectId}`), enabled: k === 'model' });
+  const { data: conns = [] } = useQuery({ queryKey: ['connections', projectId], queryFn: () => api.get<any[]>(`/connections?project_id=${projectId}`), enabled: k === 'dblookup' || k === 'dbwrite' });
+  const list: any[] = Array.isArray(rules) ? rules : ((rules as any)?.data || (rules as any)?.items || []);
+  const connOpts = (conns as any[]).map(c => ({ value: c.slug, label: c.name || c.slug, hint: c.type }));
+  const saveAs = (def: string) => <div className="space-y-1.5"><Lbl>Answer saved as</Lbl><In label="Answer saved as" mono value={d.outputAs ?? def} onChange={v => set({ outputAs: v })} /></div>;
+  return (
+    <div className="space-y-4">
+      {k === 'scorecard' && <>
+        <div className="space-y-1.5"><Lbl>Scorecard</Lbl>
+          <Dropdown value={d.rule} placeholder="Choose a scorecard" onChange={v => set({ rule: v })}
+            options={list.filter(r => r.ruleType === 'SCORECARD' || r.type === 'SCORECARD').map(r => ({ value: r.slug, label: r.name || r.slug, hint: r.status === 'PUBLISHED' ? 'released' : 'draft' }))} /></div>
+        {saveAs('score')}
+      </>}
+      {k === 'model' && <>
+        <div className="space-y-1.5"><Lbl>Model (its published version runs)</Lbl>
+          <Dropdown value={d.model} placeholder="Choose a model" onChange={v => set({ model: v })} options={(models as any[]).map(m => ({ value: m.slug, label: m.name || m.slug, hint: m.kind || m.algorithm }))} /></div>
+        <Lbl>Model inputs (empty: the whole request)</Lbl>
+        <Pairs rows={d.fields || []} onChange={r => set({ fields: r })} a="name" b="from" aLabel="Model input" bLabel="From" />
+        {saveAs('model')}
+      </>}
+      {k === 'split' && <>
+        <div className="space-y-1.5"><Lbl>Share that goes to the challenger (%)</Lbl><In label="Challenger share" value={d.percent ?? 10} onChange={v => set({ percent: Math.max(0, Math.min(100, Number(v) || 0)) })} /></div>
+        <div className="space-y-1.5"><Lbl>Same answer for the same</Lbl><In label="Split key" mono value={d.key} placeholder="input.body.applicationId" onChange={v => set({ key: v })} /></div>
+      </>}
+      {k === 'calculation' && <>
+        <Pairs rows={d.items || []} onChange={r => set({ items: r })} a="name" b="expression" aLabel="Name" bLabel="Calculation" />
+        {saveAs('calc')}
+      </>}
+      {k === 'setvalues' && <>
+        <Pairs rows={d.fields || []} onChange={r => set({ fields: r })} a="name" b="from" aLabel="Name" bLabel="From field" />
+        {saveAs('values')}
+      </>}
+      {k === 'dblookup' && <>
+        <div className="space-y-1.5"><Lbl>Connection</Lbl><Dropdown value={d.connection} placeholder="Choose a connection" onChange={v => set({ connection: v })} options={connOpts} /></div>
+        <div className="space-y-1.5"><Lbl>Query</Lbl>
+          <textarea className="w-full bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 py-2 font-mono text-[13px]" rows={4} aria-label="Query" value={d.sql || ''} placeholder="SELECT * FROM customers WHERE id = {{input.body.customerId}}" onChange={e => set({ sql: e.target.value })} /></div>
+        <label className="flex items-center gap-2 text-[14px]"><input type="checkbox" checked={!!d.many} onChange={e => set({ many: e.target.checked })} /> Keep every row</label>
+        {saveAs('found')}
+      </>}
+      {k === 'dbwrite' && <>
+        <div className="space-y-1.5"><Lbl>Connection</Lbl><Dropdown value={d.connection} placeholder="Choose a connection" onChange={v => set({ connection: v })} options={connOpts} /></div>
+        <div className="space-y-1.5"><Lbl>Table</Lbl><In label="Table" mono value={d.table} onChange={v => set({ table: v })} /></div>
+        <Pairs rows={d.fields || []} onChange={r => set({ fields: r })} a="column" b="from" aLabel="Column" bLabel="From field" />
+        <div className="space-y-1.5"><Lbl>Update the row with the same (columns, comma list)</Lbl><In label="Key columns" mono value={(d.key || []).join(', ')} onChange={v => set({ key: v.split(',').map(x => x.trim()).filter(Boolean) })} /></div>
+      </>}
+      {!end && !/^(input|apiInput|apiinput|trigger)$/.test(k) && (
+        <label className="flex items-center gap-2 text-[14px]"><input type="checkbox" checked={!!d.onError} onChange={e => set({ onError: e.target.checked })} /> If it fails, go another way</label>
+      )}
+    </div>
+  );
+}

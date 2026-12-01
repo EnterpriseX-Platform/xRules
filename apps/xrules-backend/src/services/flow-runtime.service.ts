@@ -415,6 +415,87 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         break;
       }
 
+      case 'scorecard': {
+        const slug = data.rule || data.ruleSlug;
+        if (!slug) throw new Error(`Scorecard step '${stepLabel(cur) || cur.id}' has no scorecard`);
+        const o = await solve(String(slug), data.inputMap ? renderObject(data.inputMap, ctx) : ruleInput(ctx.input));
+        ctx[data.outputAs || 'score'] = Array.isArray(o) && o.length === 1 ? o[0] : o; stepOut = ctx[data.outputAs || 'score'];
+        break;
+      }
+
+      case 'model': {
+        // a published model on one row: the request, or the fields mapped on screen
+        if (!data.model) throw new Error(`Model step '${stepLabel(cur) || cur.id}' has no model`);
+        const row = Array.isArray(data.fields) && data.fields.length
+          ? Object.fromEntries(data.fields.filter((f: any) => f?.name).map((f: any) => [f.name, readPath(ctx, String(f.from || `input.body.${f.name}`))]))
+          : (ctx.input?.body ?? ctx.input);
+        const { predict } = await import('../platform/ml.js');
+        const r: any = await predict(opts.projectId!, String(data.model), [row]);
+        const first = { ...(r?.results?.[0] || {}), model: r?.model, version: r?.version };
+        ctx[data.outputAs || 'model'] = first; stepOut = first;
+        break;
+      }
+
+      case 'calculation': {
+        // [{ name, expression }] in order; each result can be used by the next
+        const out: any = { ...(ctx[data.outputAs || 'calc'] || {}) };
+        for (const c of (data.items || [])) {
+          if (!c?.name || !c?.expression) continue;
+          out[c.name] = evalExpression(String(c.expression), { ...ctx, ...out, [data.outputAs || 'calc']: out, Math, Date, JSON });
+        }
+        ctx[data.outputAs || 'calc'] = out; stepOut = out;
+        break;
+      }
+
+      case 'setvalues': {
+        // [{ name, from?, value? }]: copy a field or set a fixed value
+        const out: any = { ...(ctx[data.outputAs || 'values'] || {}) };
+        for (const f of (data.fields || [])) {
+          if (!f?.name) continue;
+          out[f.name] = f.from ? readPath(ctx, String(f.from)) : f.value;
+        }
+        ctx[data.outputAs || 'values'] = out; stepOut = out;
+        break;
+      }
+
+      case 'dblookup': {
+        // one query on a connection; {{...}} in the query come from the flow as parameters; the first row (or all rows) is kept
+        if (!data.connection || !data.sql) throw new Error(`Data lookup '${stepLabel(cur) || cur.id}' needs a connection and a query`);
+        const { resolveBySlug } = await import('./connections.service.js');
+        const { query } = await import('../data/connectors.js');
+        const rc = await resolveBySlug(opts.projectId!, String(data.connection));
+        const params: any[] = [];
+        const sql = String(data.sql).replace(/\{\{\s*([^}]+?)\s*\}\}/g, (_m: string, p: string) => { params.push(readPath(ctx, p)); return rc.type === 'oracle' ? `:${params.length}` : rc.type === 'mysql' ? '?' : `$${params.length}`; });
+        const rows = await query(rc, sql, params, data.many ? 1000 : 1, Number(data.timeoutMs) || 5000);
+        ctx[data.outputAs || 'found'] = data.many ? rows : rows[0] ?? null; stepOut = { rows: rows.length };
+        break;
+      }
+
+      case 'dbwrite': {
+        // one row to a table: [{ column, from | value }], upsert on key columns when given
+        if (!data.connection || !data.table) throw new Error(`Write to database '${stepLabel(cur) || cur.id}' needs a connection and a table`);
+        const { resolveBySlug } = await import('./connections.service.js');
+        const { writeRows } = await import('../data/writers.js');
+        const rc = await resolveBySlug(opts.projectId!, String(data.connection));
+        const row = Object.fromEntries((data.fields || []).filter((f: any) => f?.column).map((f: any) => [f.column, f.from ? readPath(ctx, String(f.from)) : f.value]));
+        const n = await writeRows(rc, String(data.table), [row], { key: data.key?.length ? data.key : undefined });
+        stepOut = { written: n };
+        break;
+      }
+
+      case 'split': {
+        // champion / challenger: a share of requests, by a stable key, goes the challenger way
+        const share = Math.max(0, Math.min(100, Number(data.percent ?? 10)));
+        const key = String(data.key ? readPath(ctx, String(data.key)) : JSON.stringify(ctx.input?.body ?? ''));
+        let hsh = 0; for (let i = 0; i < key.length; i++) hsh = (hsh * 31 + key.charCodeAt(i)) >>> 0;
+        const challenger = (hsh % 100) < share;
+        pickedHandle = challenger ? 'challenger' : 'champion';
+        ctx.arm = challenger ? 'Challenger' : 'Champion';
+        (ctx.__fired = ctx.__fired || []).push({ step: data.label || 'Split', branch: ctx.arm });
+        stepOut = { arm: ctx.arm };
+        break;
+      }
+
       case 'condition': {
         // ordered branches, the first that matches wins; each branch is its own out port, "else" when none match
         const branches: any[] = Array.isArray(data.branches) ? data.branches : [];
@@ -492,6 +573,9 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
 
     } catch (err: any) {
       pushTrace(opts, cur, kind, t0, 'error', { note: err?.message });
+      // a step with an "If it fails" line goes there instead of stopping the flow
+      const onErr = (childrenOf.get(cur.id) || []).find(c => c.sourceHandle === 'error');
+      if (onErr && nodeById.get(onErr.target)) { ctx.error = { step: stepLabel(cur) || cur.id, message: String(err?.message || err) }; cur = nodeById.get(onErr.target); continue; }
       throw err;
     }
     if (kind === 'enrich' || kind === 'filecheck') stepOut = { findings: dataCtx(ctx).findings.length };

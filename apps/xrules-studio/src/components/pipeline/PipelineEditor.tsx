@@ -49,10 +49,10 @@ function tidy(nodes: Node[], edges: Edge[]): Node[] {
   const g = new dagre.graphlib.Graph();
   g.setGraph({ rankdir: 'LR', nodesep: 48, ranksep: 92, marginx: 40, marginy: 40 });
   g.setDefaultEdgeLabel(() => ({}));
-  nodes.forEach(n => g.setNode(n.id, { width: 168, height: n.type === 'condition' ? Math.max(70, 14 + 24 * ((n.data?.branches?.length || 0) + 1)) : 70 }));
+  nodes.forEach(n => g.setNode(n.id, { width: 192, height: n.type === 'condition' ? Math.max(70, 14 + 24 * ((n.data?.branches?.length || 0) + 1)) : 70 }));
   edges.forEach(e => { if (g.hasNode(e.source) && g.hasNode(e.target)) g.setEdge(e.source, e.target); });
   dagre.layout(g);
-  return nodes.map(n => { const p = g.node(n.id); return p ? { ...n, position: { x: Math.round(p.x - 84), y: Math.round(p.y - 35) } } : n; });
+  return nodes.map(n => { const p = g.node(n.id); return p ? { ...n, position: { x: Math.round(p.x - 96), y: Math.round(p.y - 35) } } : n; });
 }
 
 function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; flowId: string; backHref: string; backLabel: string }) {
@@ -157,7 +157,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
     const m = metaFor(k); const id = `${k}-${Date.now().toString(36)}`;
     const p = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
     const data: any = { label: m.title, ...(k === 'condition' ? { branches: [] } : {}), ...(k === 'decisionEngine' ? { mode: 'topic', outputAs: 'decision' } : {}) };
-    commit([...nodes, { id, type: k, position: { x: Math.round((p.x - 84) / 8) * 8, y: Math.round((p.y - 35) / 8) * 8 }, data }], edges); setSelectedId(id);
+    commit([...nodes, { id, type: k, position: { x: Math.round((p.x - 96) / 8) * 8, y: Math.round((p.y - 35) / 8) * 8 }, data }], edges); setSelectedId(id);
   };
 
   const graphToSave = () => ({
