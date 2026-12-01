@@ -13,7 +13,10 @@ export async function reviewRequired(projectId: string) {
 }
 
 // what an approval covers: the content only (a review-state flag changing is not an edit)
-function content(snap: any) { return JSON.stringify(snap?.definition ?? snap?.graph ?? snap?.operations ?? null); }
+// keys in a stable order: a stored snapshot comes back from jsonb with its keys reordered, so a snapshot built
+// here ({ method, path, graph }) never equalled the stored one and an approved API could not go live
+const stable = (v: any): any => Array.isArray(v) ? v.map(stable) : v && typeof v === 'object' && !(v instanceof Date) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, stable(v[k])])) : v;
+function content(snap: any) { return JSON.stringify(stable(snap?.definition ?? snap?.graph ?? snap?.operations ?? null)); }
 
 export async function assertPublishable(projectId: string, targetType: string, targetId: string, _user: AuthUser) {
   const { assertTestsPass } = await import('../platform/testing.js');
