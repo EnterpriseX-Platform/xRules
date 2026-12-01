@@ -80,7 +80,7 @@ export default function RuleDetailPage() {
       <div className="tabs-row mb-6" role="tablist">
         {TABS.filter(t => !(t.key === 'schemas' && ['DECISION_TABLE', 'FORMULA'].includes(String(rule.type || '').toUpperCase()))).map(({ key, label }) => (
           <button key={key} role="tab" aria-selected={tab === key} onClick={() => setTab(key)}
-            className={`h-11 px-4 text-[14px] whitespace-nowrap border-b-2 -mb-px ${tab === key ? 'border-[#0f62fe] text-[#161616] font-semibold' : 'border-transparent text-[#525252] hover:text-[#161616]'}`}>{label}</button>
+            className={`h-11 px-4 text-[14px] whitespace-nowrap border-b-2 -mb-px ${tab === key ? 'border-[#0f62fe] text-[#161616] font-semibold' : 'border-transparent text-[#525252] hover:text-[#161616]'}`}><span className="inline-grid"><span aria-hidden className="col-start-1 row-start-1 invisible font-semibold">{label}</span><span className="col-start-1 row-start-1">{label}</span></span></button>
         ))}
       </div>
 
@@ -382,18 +382,14 @@ function SettingsTab({ rule }: { rule: any }) {
   const archived = String(rule.status).toLowerCase() === 'archived';
   const tagsDirty = tags !== (rule.tags || []).join(', ');
   return (
-    <div className="card p-6 space-y-4">
-      <div>
-        <label htmlFor="rs-slug" className="label-section block mb-1.5">Slug</label>
-        <input id="rs-slug" className="input w-full max-w-md font-mono" defaultValue={rule.slug} disabled />
-      </div>
-      <div>
-        <label htmlFor="rs-engine" className="label-section block mb-1.5">Engine</label>
-        <input id="rs-engine" className="input w-full max-w-md font-mono" defaultValue={rule.engine} disabled />
-      </div>
+    <div className="card p-4 space-y-4">
+      <dl className="grid grid-cols-[120px_minmax(0,1fr)] gap-y-2 text-[14px] max-w-md m-0">
+        <dt className="text-[#525252]">Slug</dt><dd className="m-0 font-mono">{rule.slug}</dd>
+        <dt className="text-[#525252]">Engine</dt><dd className="m-0">{rule.engine}</dd>
+      </dl>
       <div>
         <label htmlFor="rs-tags" className="label-section block mb-1.5">Tags</label>
-        <div className="flex gap-2 max-w-xl">
+        <div className="flex gap-2 max-w-md">
           <input id="rs-tags" className="input flex-1" placeholder="e.g. pricing, kyc" value={tags} onChange={e => setTags(e.target.value)} />
           <button className="btn-primary disabled:opacity-40" disabled={!tagsDirty || saveTags.isPending} onClick={() => saveTags.mutate()}>Save tags</button>
         </div>
@@ -504,9 +500,11 @@ function RuleHead({ rule, projectId, onTests, publish, publishing }: { rule: any
           <button className="h-10 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => window.dispatchEvent(new CustomEvent('xrules:open-compare', { detail: { ruleId: rule.id } }))}>Compare versions</button>
           {st === 'draft' && !rule.locked && <DiscardDraft rule={rule} />}
           <button className="h-10 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={async () => { await api.patch(rule.locked ? `/rules/${rule.id}/unlock` : `/rules/${rule.id}/lock`); qc.invalidateQueries({ queryKey: ['rule', rule.id] }); }}>{rule.locked ? 'Unlock' : 'Lock'}</button>
+          <div className="min-w-[180px] flex justify-end">
           {rule.topicId && st !== 'published' && rule.reviewState !== 'PENDING'
             ? <Link href={`/p/${projectId}/topics/${rule.topicId}?step=approval`} className="h-10 pl-4 pr-8 inline-flex items-center text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] hover:no-underline">Request approval</Link>
             : <GoLive targetType="rule" targetId={rule.id} reviewState={rule.reviewState} onPublish={publish} publishing={publishing} disabled={rule.locked} invalidate={[['rule', rule.id]]} />}
+          </div>
         </div>
       </div>
       {rule.description && <p className="text-[14px] text-[#525252] mt-2">{rule.description}</p>}

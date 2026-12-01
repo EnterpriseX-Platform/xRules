@@ -50,7 +50,7 @@ export function cronText(cron?: string | null): string {
 export function Tabs({ tabs, value, onChange }: { tabs: string[]; value: string; onChange: (t: string) => void }) {
   return (
     <div className="tabs-row mb-6">
-      {tabs.map(t => <button key={t} onClick={() => onChange(t)} className={`h-10 px-4 text-[14px] ${value === t ? 'border-b-2 border-[#0f62fe] text-[#161616] font-semibold' : 'text-[#525252] hover:bg-[#e8e8e8]'}`}>{t}</button>)}
+      {tabs.map(t => <button key={t} onClick={() => onChange(t)} className={`h-10 px-4 text-[14px] ${value === t ? 'border-b-2 border-[#0f62fe] text-[#161616] font-semibold' : 'text-[#525252] hover:bg-[#e8e8e8]'}`}><span className="inline-grid"><span aria-hidden className="col-start-1 row-start-1 invisible font-semibold">{t}</span><span className="col-start-1 row-start-1">{t}</span></span></button>)}
     </div>
   );
 }
