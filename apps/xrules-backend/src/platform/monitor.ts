@@ -141,9 +141,11 @@ async function measure(rule: any): Promise<{ value: number; message: string; det
 
 registerHandler('alerts.evaluate', async () => {
   // one evaluation at a time across replicas (a scheduled run and "Evaluate now" together opened every alert twice)
-  const got = await prisma.$queryRawUnsafe<any[]>(`SELECT pg_try_advisory_lock(7710021) AS ok`);
-  if (!got[0]?.ok) return;
-  try { await evaluateAll(); } finally { await prisma.$queryRawUnsafe(`SELECT pg_advisory_unlock(7710021)`); }
+  // a transaction-scoped lock: a session lock taken on one pooled connection and released on another stayed held for good
+  await prisma.$transaction(async tx => {
+    const got = await tx.$queryRawUnsafe<any[]>(`SELECT pg_try_advisory_xact_lock(7710021) AS ok`);
+    if (got[0]?.ok) await evaluateAll();
+  }, { timeout: 5 * 60_000, maxWait: 10_000 });
 });
 async function evaluateAll() {
   const D = await import('./decision-monitor.js');
