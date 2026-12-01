@@ -3,6 +3,7 @@
 //   POST /{tenant}/v{n}/decisions/{name}       an API the user published under that name and version, else a published rule with that name
 //   GET  /{tenant}/v{n}/decisions/{decisionId} one past decision (CUID from the execution record)
 //   POST /{tenant}/v{n}/scores/{name}          a scorecard
+//   POST /{tenant}/v{n}/outcomes               outcomes of past decisions (good / bad, date) for monitoring
 //   GET  /{tenant}/v{n}/openapi.json           OpenAPI of the APIs the key may call
 // The ingress sends /{tenant}/v{n}/... here as /api/{tenant}/v{n}/... (see deploy/qa/k8s.yaml).
 // An unknown tenant, a key of another tenant, or an X-Tenant header that differs from the URL all answer 404.
@@ -117,6 +118,21 @@ r.get('/:tenant/:ver/decisions/:id', urlTenant, async (req, res, next) => {
     if (e.apiKeyId !== k.keyId && !k.scopes?.includes('read')) return notFound(res);
     res.json({ id: e.id, status: e.status, output: e.output, error: e.error || undefined, durationMs: e.duration, requestId: e.requestId, createTime: e.createdAt });
   } catch (err) { next(err); }
+});
+
+// What happened after decisions (repaid, defaulted, …) for monitoring bad rate against expected.
+// One { decisionId, outcome, date } or { outcomes: [...] }; decisionId is the X-Execution-Id of the decision (or its request id).
+r.post('/:tenant/:ver/outcomes', urlTenant, async (req, res, next) => {
+  try {
+    const k = await keyOf(req, res); if (!k) return;
+    if (!k.scopes?.includes('execute')) { res.status(403).json({ error: { code: 'FORBIDDEN', message: 'API key needs the execute scope' } }); return; }
+    const items = Array.isArray(req.body?.outcomes) ? req.body.outcomes : Array.isArray(req.body) ? req.body : [req.body];
+    const { recordOutcomes } = await import('../platform/decision-monitor.js');
+    res.json(await recordOutcomes(k.workspaceId, items));
+  } catch (e: any) {
+    if (e?.status === 400 || e?.statusCode === 400) { res.status(400).json({ error: { code: 'INVALID_REQUEST', message: e.message } }); return; }
+    next(e);
+  }
 });
 
 r.post('/:tenant/:ver/scores/:name', urlTenant, async (req, res, next) => {

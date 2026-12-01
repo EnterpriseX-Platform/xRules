@@ -16,7 +16,7 @@ export default function MonitorOverview() {
   if (!o) return <div className="page-pad" />;
   const diff = o.callsYesterday ? Math.round(((o.callsToday - o.callsYesterday) / o.callsYesterday) * 100) : null;
   const items: { key: string; what: string; title: string; sub: string; href: string; bad?: boolean }[] = [
-    ...o.alerts.map((a: any) => ({ key: `a${a.id}`, what: 'Alert', title: a.rule, sub: `${a.message} · since ${fmtTime(a.startedAt)}`, href: `${base}/alerts`, bad: true })),
+    ...o.alerts.map((a: any) => ({ key: `a${a.id}`, what: 'Alert', title: a.rule, sub: `${a.message} · since ${fmtTime(a.startedAt)}`, href: a.href || `${base}/alerts`, bad: true })),
     ...o.slowOrFailing.map((x: any) => ({ key: `s${x.id}`, what: 'API', title: x.summary || x.name || x.spec || 'REST API', sub: `${n(x.errors)} errors in ${n(x.calls)} calls · 95% answered within ${n(Math.round(x.p95 || 0))} ms`, href: `${base}/traffic`, bad: x.calls && x.errors / x.calls > 0.05 })),
     ...o.staleData.map((d: any) => ({ key: `d${d.id}`, what: 'Data set', title: d.name || d.slug, sub: `Updated ${Number(d.ageHours) >= 48 ? `${Math.round(d.ageHours / 24)} days` : `${Math.round(d.ageHours)} hours`} ago${d.lastStatus ? ` · latest run ${String(d.lastStatus).toLowerCase()}` : ''}`, href: `${base}/data-health` })),
     ...o.connectionsDown.map((c: any) => ({ key: `c${c.id}`, what: 'Connection', title: c.name || c.slug, sub: c.lastTest?.error || 'Cannot be reached', href: `/p/${projectId}/connections`, bad: true })),

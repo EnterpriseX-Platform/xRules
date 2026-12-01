@@ -87,7 +87,7 @@ export async function overview(projectIdOrSlug: string, user: AuthUser) {
     slowOrFailing: t.operations.filter((o: any) => o.calls && ((o.errors / o.calls) > 0.05 || (o.p95 ?? 0) > 3000)),
     staleData: dh.datasets.filter(d => d.stale || (d.ageHours ?? 0) > 36),
     connectionsDown: dh.connections.filter(c => c.lastTest && !c.lastTest.ok),
-    alerts: alerts.map(a => ({ id: a.id, rule: a.rule.name, message: a.message, startedAt: a.startedAt.toISOString() })),
+    alerts: alerts.map(a => ({ id: a.id, rule: a.rule.name, message: a.message, startedAt: a.startedAt.toISOString(), href: (a as any).details?.href ?? null })),
     bulkRunning: bulk,
   };
 }
@@ -102,7 +102,8 @@ export const DEFAULT_ALERTS = [
   { name: 'Nightly tests failed', metric: 'nightly_tests_failed', threshold: 1, windowMin: 1440 },
 ];
 
-async function measure(rule: any): Promise<{ value: number; message: string }> {
+async function measure(rule: any): Promise<{ value: number; message: string; details?: any }> {
+  if (String(rule.metric).startsWith('decision_')) return (await import('./decision-monitor.js')).measureDecision(rule);
   const p = rule.projectId; const w = new Date(Date.now() - rule.windowMin * 60_000);
   if (rule.metric === 'error_rate' || rule.metric === 'p95_ms') {
     const r = await prisma.$queryRawUnsafe<any[]>(`SELECT count(*)::int AS n, count(*) FILTER (WHERE e.status <> 'SUCCESS')::int AS err, percentile_cont(0.95) WITHIN GROUP (ORDER BY e.duration) AS p95
@@ -139,20 +140,30 @@ async function measure(rule: any): Promise<{ value: number; message: string }> {
 }
 
 registerHandler('alerts.evaluate', async () => {
+  const D = await import('./decision-monitor.js');
   for (const rule of await prisma.alertRule.findMany({ where: { enabled: true } })) {
-    const m = await measure(rule);
+    let m: { value: number; message: string; details?: any };
+    try { m = await measure(rule); } catch (e: any) { console.error('[alerts]', rule.id, e?.message); continue; }
     const firing = await prisma.alertEvent.findFirst({ where: { ruleId: rule.id, status: 'FIRING' } });
     const breach = m.value >= rule.threshold && m.value > 0;
+    const decision = String(rule.metric).startsWith('decision_');
     if (breach && !firing) {
-      await prisma.alertEvent.create({ data: { ruleId: rule.id, value: m.value, message: m.message } });
-      for (const ch of (rule.channels as any[]) || []) if (ch.kind === 'webhook' && ch.url) await outbox('webhook', ch.url, { event: 'alert.firing', alert: rule.name, message: m.message, value: m.value });
+      await prisma.alertEvent.create({ data: { ruleId: rule.id, value: m.value, message: m.message, details: m.details ?? undefined } });
+      if (decision) await D.notify(rule, 'firing', m);
+      else for (const ch of (rule.channels as any[]) || []) if (ch.kind === 'webhook' && ch.url) await outbox('webhook', ch.url, { event: 'alert.firing', alert: rule.name, message: m.message, value: m.value });
     } else if (!breach && firing) {
       await prisma.alertEvent.update({ where: { id: firing.id }, data: { status: 'RESOLVED', resolvedAt: new Date() } });
-      for (const ch of (rule.channels as any[]) || []) if (ch.kind === 'webhook' && ch.url) await outbox('webhook', ch.url, { event: 'alert.resolved', alert: rule.name });
+      if (decision) await D.notify(rule, 'resolved', m);
+      else for (const ch of (rule.channels as any[]) || []) if (ch.kind === 'webhook' && ch.url) await outbox('webhook', ch.url, { event: 'alert.resolved', alert: rule.name });
+    } else if (breach && firing) {
+      // keep the latest value and window on the open alert so its link shows the decisions behind it now
+      await prisma.alertEvent.update({ where: { id: firing.id }, data: { value: m.value, message: m.message, details: m.details ?? undefined } });
     }
   }
 });
 export async function scheduleAlerts(now = new Date()) {
+  // decision rollups first (every minute), so decision alerts read fresh counts
+  const { scheduleRollup } = await import('./decision-monitor.js'); await scheduleRollup(now);
   await enqueue('alerts.evaluate', {}, { dedupeKey: `alerts:${now.toISOString().slice(0, 16)}` });
 }
 export async function ensureDefaultAlerts(projectId: string) {

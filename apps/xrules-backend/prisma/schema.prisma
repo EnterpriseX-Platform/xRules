@@ -1128,6 +1128,8 @@ model AlertRule {
   threshold Float
   windowMin Int          @default(5)
   target    String?
+  // decision alerts: { baseline: 'previous' | 'expected', minDecisions }
+  config    Json?
   channels  Json         @default("[]")
   enabled   Boolean      @default(true)
   projectId String
@@ -1149,6 +1151,8 @@ model AlertEvent {
   ackBy      String?
   startedAt  DateTime  @default(now())
   resolvedAt DateTime?
+  // decision alerts: { topicId, topic, from, to, field?, href } so the alert opens the decisions behind it
+  details    Json?
 
   @@index([ruleId, startedAt])
   @@map("alert_events")
@@ -1401,4 +1405,84 @@ model AdaptiveDecision {
 
   @@index([setId, key, createdAt])
   @@map("adaptive_decisions")
+}
+
+// =============================================================================
+// DECISION MONITORING — live decisions per topic against a baseline (PSI/CSI, approval, limit, outcomes)
+// =============================================================================
+
+// What to watch for one topic: which answer word is the score and the limit, which outcomes count as approved,
+// the input fields to check for drift, and the fixed cut points (taken once so PSI compares like with like).
+model DecisionMonitorProfile {
+  id              String   @id @default(cuid())
+  topicId         String   @unique
+  projectId       String
+  scoreField      String?
+  limitField      String?
+  approveOutcomes String[] @default(["Approve"])
+  keyFields       String[] @default([])
+  // { [field | '__score']: { kind: 'num', edges } | { kind: 'cat', values } }
+  cuts            Json     @default("{}")
+  // expected distribution from test cases or a backtest: { source, at, n, rollup }
+  expected        Json?
+  // expected bad rate: { overall?: number, byBand?: { [scoreBin]: number } }
+  expectedBad     Json?
+  updatedAt       DateTime @updatedAt
+  createdAt       DateTime @default(now())
+
+  @@index([projectId])
+  @@map("decision_monitor_profiles")
+}
+
+// One row per topic per hour, added to as live decisions come in (never recomputed from raw executions on a page load).
+model DecisionRollup {
+  id        String   @id @default(cuid())
+  topicId   String
+  projectId String
+  hour      DateTime
+  n         Int      @default(0)
+  errors    Int      @default(0)
+  approved  Int      @default(0)
+  limitSum  Float    @default(0)
+  limitN    Int      @default(0)
+  outcomes  Json     @default("{}")
+  reasons   Json     @default("{}")
+  score     Json     @default("{}")
+  fields    Json     @default("{}")
+  updatedAt DateTime @updatedAt
+
+  @@unique([topicId, hour])
+  @@index([projectId, hour])
+  @@map("decision_rollups")
+}
+
+// What happened after a decision (POST /{tenant}/v1/outcomes): good or bad, and when it was known.
+model DecisionOutcome {
+  id          String   @id @default(cuid())
+  executionId String   @unique
+  topicId     String
+  projectId   String
+  outcome     String
+  bad         Boolean
+  outcomeDate DateTime
+  decidedAt   DateTime
+  scoreBin    String?
+  createdAt   DateTime @default(now())
+
+  @@index([topicId, decidedAt])
+  @@map("decision_outcomes")
+}
+
+// In-app inbox for monitoring alerts (per tenant); read marks who has seen it.
+model MonitorNotification {
+  id          String   @id @default(cuid())
+  workspaceId String
+  title       String
+  body        String
+  href        String?
+  readBy      String[] @default([])
+  createdAt   DateTime @default(now())
+
+  @@index([workspaceId, createdAt])
+  @@map("monitor_notifications")
 }

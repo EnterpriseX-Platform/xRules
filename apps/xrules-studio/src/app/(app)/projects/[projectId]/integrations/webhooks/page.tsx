@@ -19,6 +19,7 @@ const EVENTS = [
   { id: 'rule.archived',     label: 'Rule archived' },
   { id: 'job.completed',     label: 'Job completed' },
   { id: 'job.failed',        label: 'Job failed' },
+  { id: 'monitoring.alert',  label: 'Decision monitoring alert' },
 ];
 
 export default function WebhooksPage() {

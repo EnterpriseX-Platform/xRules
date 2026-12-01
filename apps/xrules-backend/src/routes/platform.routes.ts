@@ -6,7 +6,7 @@ import * as gov from '../services/governance.service.js';
 import { invalidateRoutes } from './gateway.routes.js';
 import { prisma } from '../config/database.js';
 import { assertProjectAccess } from '../services/_access.js';
-import { NotFoundError } from '../utils/errors.js';
+import { NotFoundError, ValidationError } from '../utils/errors.js';
 import * as bulk from '../platform/bulk.js';
 import { runTrigger, triggerConfig } from '../platform/triggers.js';
 import { enqueue } from '../platform/queue.js';
@@ -256,13 +256,39 @@ r.get('/monitor/overview', authMiddleware, h(async req => (await import('../plat
 r.get('/monitor/traffic', authMiddleware, h(async req => (await import('../platform/monitor.js')).traffic(String(req.query.project_id), req.user, Number(req.query.hours) || 24)));
 r.get('/monitor/decisions', authMiddleware, h(async req => (await import('../platform/monitor.js')).decisions(String(req.query.project_id), req.user, Number(req.query.hours) || 168)));
 r.get('/monitor/data-health', authMiddleware, h(async req => (await import('../platform/monitor.js')).dataHealth(String(req.query.project_id), req.user)));
+// decision monitoring: live decisions per topic against a baseline (hourly rollups)
+const DM = () => import('../platform/decision-monitor.js');
+const dmWindow = (q: any) => {
+  const to = q.to ? new Date(String(q.to)) : new Date(); const from = q.from ? new Date(String(q.from)) : new Date(to.getTime() - 24 * 3600_000);
+  if (isNaN(+from) || isNaN(+to) || from >= to) throw new ValidationError('from must be before to');
+  const baseline = (['previous', 'custom', 'expected'].includes(String(q.baseline)) ? q.baseline : 'previous') as any;
+  return { from, to, baseline, baseFrom: q.base_from ? new Date(String(q.base_from)) : undefined, baseTo: q.base_to ? new Date(String(q.base_to)) : undefined };
+};
+r.get('/monitor/live/topics', authMiddleware, h(async req => (await DM()).topics(String(req.query.project_id), req.user)));
+r.get('/monitor/live', authMiddleware, h(async req => (await DM()).live(String(req.query.topic), dmWindow(req.query), req.user)));
+r.put('/monitor/live/:topicId/settings', authMiddleware, h(async req => (await DM()).setProfile(req.params.topicId, req.body || {}, req.user)));
+r.post('/monitor/live/:topicId/expected', authMiddleware, h(async req => (await DM()).takeExpected(req.params.topicId, req.body?.source === 'backtest' ? 'backtest' : 'tests', req.user)));
+r.post('/monitor/live/rollup', authMiddleware, h(async () => (await DM()).rollupTick()));
+r.get('/monitor/inbox', authMiddleware, h(async req => (await DM()).inbox(req.user)));
+r.post('/monitor/inbox/read', authMiddleware, h(async req => (await DM()).markRead(req.user, req.body?.id)));
+r.post('/alerts/decision', authMiddleware, h(async req => (await DM()).addAlert(req.body || {}, req.user)));
+// POST …/remove as well as DELETE: the WAF in front of some environments refuses DELETE
+const removeAlert = h(async req => {
+  const a = await prisma.alertRule.findUnique({ where: { id: req.params.id } }); if (!a) throw new NotFoundError('Alert');
+  if (!String(a.metric).startsWith('decision_')) throw new ValidationError('Built-in conditions can be turned off, not removed');
+  await assertProjectAccess(a.projectId, req.user, 'write');
+  await prisma.alertRule.delete({ where: { id: a.id } }); return { ok: true };
+});
+r.delete('/alerts/:id', authMiddleware, removeAlert);
+r.post('/alerts/:id/remove', authMiddleware, removeAlert);
 r.get('/alerts', authMiddleware, h(async req => {
   // alert conditions watch API traffic and data sets, which live in the tenant's integration hub
   const hub = await integrationProject((req.user as any).tenant.id);
   const p = await assertProjectAccess(hub.id, req.user);
   const m = await import('../platform/monitor.js'); await m.ensureDefaultAlerts(p.id);
   return { rules: await prisma.alertRule.findMany({ where: { projectId: p.id }, orderBy: { createdAt: 'asc' } }),
-    events: await prisma.alertEvent.findMany({ where: { rule: { projectId: p.id } }, include: { rule: { select: { name: true } } }, orderBy: { startedAt: 'desc' }, take: 100 }) };
+    events: await prisma.alertEvent.findMany({ where: { rule: { projectId: p.id } }, include: { rule: { select: { name: true, metric: true } } }, orderBy: { startedAt: 'desc' }, take: 100 }),
+    topics: await prisma.topic.findMany({ where: { deletedAt: null, projectId: { in: (await prisma.project.findMany({ where: { workspaceId: p.workspaceId }, select: { id: true } })).map(x => x.id) } }, select: { id: true, name: true, product: true }, orderBy: { name: 'asc' } }) };
 }));
 r.put('/alerts/:id', authMiddleware, h(async req => {
   const a = await prisma.alertRule.findUnique({ where: { id: req.params.id } }); if (!a) throw new NotFoundError('Alert');
