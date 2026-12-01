@@ -124,15 +124,18 @@ pub fn band_of(v: &V, bands: &[f64]) -> String {
     let u: Vec<u16> = s.encode_utf16().take(60).collect();
     String::from_utf16_lossy(&u)
 }
-fn pii() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r"(?i)(^|_|(?-u:\b))(name|first.?name|last.?name|surname|full.?name|id.?card|citizen|national.?id|passport|phone|mobile|tel|e.?mail|address|account.?no|account.?number|tax.?id)($|_|(?-u:\b))").unwrap())
+/// a field that holds personal data, by its name (the API's isPersonalKey)
+pub fn is_personal_key(k: &str) -> bool {
+    static T: OnceLock<Regex> = OnceLock::new();
+    let flat: String = k.to_lowercase().chars().filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit()).collect();
+    ["name", "surname", "idcard", "citizen", "nationalid", "passport", "phone", "mobile", "email", "address", "accountno", "accountnumber", "taxid"].iter().any(|w| flat.contains(w))
+        || T.get_or_init(|| Regex::new(r"(?i)(^|_|(?-u:\b))tel($|_|(?-u:\b))").unwrap()).is_match(k)
 }
 pub fn mask_row(v: &V, extra: &HashSet<String>) -> V {
     match v {
         V::A(a) => V::A(Rc::new(a.iter().map(|x| mask_row(x, extra)).collect())),
         V::O(o) => V::O(Rc::new(o.iter().map(|(k, x)| {
-            let hide = extra.contains(&k.to_lowercase()) || pii().is_match(k);
+            let hide = extra.contains(&k.to_lowercase()) || is_personal_key(k);
             (k.clone(), if hide { if x.is_nullish() || x.is_empty_str() { x.clone() } else { V::s("••••") } } else { mask_row(x, extra) })
         }).collect())),
         _ => v.clone(),
@@ -325,7 +328,7 @@ fn date_like() -> &'static Regex {
     R.get_or_init(|| Regex::new(r"^\d{4}-\d{2}-\d{2}").unwrap())
 }
 fn perturb(v: &Value, o: Option<&Value>, spread: f64, r: &mut Rng, i: usize, key: &str) -> V {
-    if pii().is_match(key) && !v.is_null() && v.as_str() != Some("") {
+    if is_personal_key(key) && !v.is_null() && v.as_str() != Some("") {
         return if v.is_number() { V::F(i as f64) } else { V::s(&format!("Synthetic {}", i)) };
     }
     match v {

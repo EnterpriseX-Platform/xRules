@@ -19,13 +19,14 @@ export const getPath = (o: any, p: string) => { let v = o; for (const k of p.spl
 const num = (v: any): number | null => { const x = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN; return Number.isFinite(x) ? x : null; };
 const add = (m: Record<string, number>, k: string, by = 1) => { m[k] = (m[k] || 0) + by; };
 
-const PII = /(^|_|\b)(name|first.?name|last.?name|surname|full.?name|id.?card|citizen|national.?id|passport|phone|mobile|tel|e.?mail|address|account.?no|account.?number|tax.?id)($|_|\b)/i;
+/** a field that holds personal data, by its name (applicantName, id_card, e-mail, homePhone …); the engine uses the same test */
+export const isPersonalKey = (k: string) => /name|surname|idcard|citizen|nationalid|passport|phone|mobile|email|address|accountno|accountnumber|taxid/.test(k.toLowerCase().replace(/[^a-z0-9]/g, '')) || /(^|_|\b)tel($|_|\b)/i.test(k);
 /** Personal data never shows in a sample: the dataset's own personal fields, the run's list and anything named like one. */
 export function maskRow(v: any, extra: Set<string>): any {
   if (Array.isArray(v)) return v.map(x => maskRow(x, extra));
   if (!v || typeof v !== 'object') return v;
   const o: any = {};
-  for (const [k, x] of Object.entries(v)) o[k] = extra.has(k.toLowerCase()) || PII.test(k) ? (x == null || x === '' ? x : '••••') : maskRow(x, extra);
+  for (const [k, x] of Object.entries(v)) o[k] = extra.has(k.toLowerCase()) || isPersonalKey(k) ? (x == null || x === '' ? x : '••••') : maskRow(x, extra);
   return o;
 }
 

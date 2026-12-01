@@ -15,7 +15,7 @@ import { assertProjectAccess } from '../services/_access.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { enqueue, registerHandler, heartbeat } from './queue.js';
-import { emptyAgg, mergeAgg, summarise, getPath, type Agg, type Sample, type SimSpec } from './sim-agg.js';
+import { emptyAgg, mergeAgg, summarise, getPath, isPersonalKey, type Agg, type Sample, type SimSpec } from './sim-agg.js';
 
 const KIND = 'simulation';
 const CHUNK_ROW = (c: number) => -1 - c;          // a chunk's totals live in bulk_run_rows at a negative index
@@ -546,10 +546,9 @@ export async function scaleDataset(data: { projectId: string; name: string; rows
 }
 
 function rng(seed: number) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
-const PII_KEY = /(^|_|\b)(name|first.?name|last.?name|surname|full.?name|id.?card|citizen|national.?id|passport|phone|mobile|tel|e.?mail|address|account.?no|account.?number|tax.?id)($|_|\b)/i;
 export function perturb(row: any, other: any, spread: number, r: () => number, i: number): any {
   const walk = (v: any, o: any, key: string): any => {
-    if (PII_KEY.test(key) && v != null && v !== '') return typeof v === 'number' ? i : `Synthetic ${i}`;
+    if (isPersonalKey(key) && v != null && v !== '') return typeof v === 'number' ? i : `Synthetic ${i}`;
     if (typeof v === 'number') {
       if (!Number.isFinite(v)) return v;
       if (Number.isInteger(v)) { if (v === 0 || v === 1) return v;   // flags stay flags
