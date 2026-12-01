@@ -46,7 +46,6 @@ export default function TopicPage() {
   const setSettings = useMutation({ meta: { failLabel: "Couldn't save" }, mutationFn: (settings: any) => api.post(`/platform/topics/${topicId}/update`, { settings }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['topic', topicId] }); } });
   const [name, setName] = useState('');
   const [cloning, setCloning] = useState(false);
-  const [force, setForce] = useState(false);
   const { data: links } = useTopicLinks(t);
   const { data: reasons = [] } = useReasons(projectId);
   const { data: cases = [] } = useQuery({ queryKey: ['topic-tests', topicId], queryFn: () => api.get<any[]>(`/platform/tests/target/topic/${topicId}`) });
@@ -79,7 +78,8 @@ export default function TopicPage() {
         const live = ds.length > 0 && ds.every((d: any) => String(d.status).toLowerCase() === 'published');
         const waiting = ds.some((d: any) => d.reviewState === 'PENDING');
         const stage = live ? 'Live' : waiting ? 'Waiting approval' : cs.run ? 'Testing' : 'Draft';
-        const next = perms.write && !live && !waiting ? { label: cs.fail ? 'Open failing cases' : 'Submit for approval', go: () => pick(cs.fail ? 'cases' : 'approval') } : null;
+        // one Submit, on the Approval step; the header shows state only
+        const next = null as null | { label: string; go: () => void };
         return (<>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
       <h1 className="text-[24px] leading-8 text-[#161616] min-w-0"><EditableName name={t.name} canEdit={!!perms.write} label="Product name" className="text-[24px] leading-8" onSave={async n => { await api.post(`/platform/topics/${topicId}/update`, { name: n }); qc.invalidateQueries({ queryKey: ['topic', topicId] }); }} /></h1>
@@ -109,10 +109,7 @@ export default function TopicPage() {
       {step === 'steps' && <StepsStep topic={t} canWrite={!!perms.write} settings={form(['product', 'date'])} onOpenRules={() => pick('rules')} />}
       {step === 'rules' && <TopicMap projectId={projectId} topic={t} canWrite={!!perms.write} onAdd={k => { setName(''); setCreating(k); }} onSimulate={() => pick('cases')} />}
       {step === 'cases' && <TestPanel projectId={projectId} topic={t} />}
-      {step === 'approval' && (cs.fail > 0
-        ? <div className="bg-white border border-[#e0e0e0] px-5 py-4 text-[14px]"><span className="text-[#da1e28]">{cs.fail} of {cs.total} cases fail.</span> Fix them before asking for approval. <button type="button" className="text-[#0f62fe] hover:underline" onClick={() => pick('cases')}>Open cases</button>
-            <div className="mt-3"><button type="button" className="text-[13px] text-[#525252] hover:underline" onClick={() => setForce(true)}>Ask anyway</button></div>{force && <div className="mt-4"><TopicRipple projectId={projectId} topic={t} /></div>}</div>
-        : <TopicRipple projectId={projectId} topic={t} />)}
+      {step === 'approval' && <TopicRipple projectId={projectId} topic={t} onCases={() => pick('cases')} />}
       <NextBar step={step} onPick={pick} />
 
       {cloning && <NewProductFrom topic={t} onClose={() => setCloning(false)} onMade={id => { setCloning(false); qc.invalidateQueries({ queryKey: ['topics', projectId] }); router.push(`/p/${projectId}/topics/${id}`); }} />}

@@ -139,6 +139,10 @@ r.post('/topics/:id/simulate', authMiddleware, h(async req => (await import('../
 r.post('/topics/:id/baseline', authMiddleware, h(async req => (await import('../platform/topics.js')).takeBaseline(req.params.id, req.body || {}, req.user)));
 r.post('/topics/:id/impact', authMiddleware, h(async req => (await import('../platform/topics.js')).impact(req.params.id, req.body || {}, req.user)));
 r.get('/reviews', authMiddleware, h(req => gov.list(String(req.query.project_id), req.user, req.query.status as string | undefined)));
+r.get('/reviews/counts', authMiddleware, h(req => gov.counts(String(req.query.project_id || '_all'), req.user)));
+r.get('/reviews/:id/gate', authMiddleware, h(req => gov.gate(req.params.id, req.user)));
+r.post('/topics/:id/submit', authMiddleware, h(async req => (await import('../platform/topics.js')).submitProduct(req.params.id, req.body || {}, req.user), 201));
+r.get('/topics/:id/readiness', authMiddleware, h(async req => (await import('../platform/topics.js')).readiness(req.params.id, req.user)));
 r.post('/reviews', authMiddleware, h(req => gov.submit(req.body, req.user), 201));
 const LV = () => import('../platform/listviews.js');
 r.put('/tags/:kind/:id', authMiddleware, h(async req => (await LV()).setTags(req.params.kind, req.params.id, req.body?.tags, req.user)));

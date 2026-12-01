@@ -86,6 +86,7 @@ export async function updateFlow(id: string, data: any, user: AuthUser) {
   const flow = await prisma.flow.findUnique({ where: { id } });
   if (!flow) throw new NotFoundError('Flow');
   await assertProjectAccess(flow.projectId, user, 'write');
+  (await import('./lock.js')).assertEditable(flow as any, 'This decision flow', data);
   const update: any = {};
   for (const key of ['name', 'description', 'graph', 'inputSchema', 'outputSchema', 'tags', 'schedule']) {
     if (data[key] !== undefined) update[key] = data[key];
@@ -101,6 +102,7 @@ export async function deleteFlow(id: string, user: AuthUser) {
   const flow = await prisma.flow.findUnique({ where: { id } });
   if (!flow) throw new NotFoundError('Flow');
   await assertProjectAccess(flow.projectId, user, 'write');
+  (await import('./lock.js')).assertEditable(flow as any, 'This decision flow');
   const ws = (await prisma.project.findUnique({ where: { id: flow.projectId }, select: { workspaceId: true } }))!.workspaceId;
   const del = await (await import('./trash.service.js')).record(ws, 'flow', { id, name: flow.name, projectId: flow.projectId }, flow, user);
   await prisma.flow.delete({ where: { id } });

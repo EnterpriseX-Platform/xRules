@@ -14,7 +14,7 @@ import { Chip } from '@/components/links/Links';
 const H = ({ children }: { children: React.ReactNode }) => <h3 className="m-0 mb-2 text-[12px] font-semibold tracking-[.4px] text-[#525252]">{children}</h3>;
 const ST: Record<string, string> = { PENDING: 'In review', APPROVED: 'Approved', REJECTED: 'Sent back', WITHDRAWN: 'Withdrawn' };
 
-export function TopicRipple({ projectId, topic }: { projectId: string; topic: any }) {
+export function TopicRipple({ projectId, topic, onCases }: { projectId: string; topic: any; onCases?: () => void }) {
   const qc = useQueryClient(); const { label } = useTerms(projectId);
   const ds: any[] = topic.decisions || [];
   const changed = ds.filter(d => d.status !== 'published' && d.reviewState !== 'PENDING');
@@ -37,6 +37,7 @@ export function TopicRipple({ projectId, topic }: { projectId: string; topic: an
   const { data: reviews = [] } = useQuery({ queryKey: ['reviews', projectId], queryFn: () => api.get<any[]>(`/platform/reviews?project_id=${projectId}`) });
   const mine = (reviews as any[]).filter(r => ds.some(d => d.id === r.targetId));
 
+  const { data: ready } = useQuery({ queryKey: ['topic-ready', topic.id, ds.map(d => d.id + d.updatedAt + d.reviewState).join()], queryFn: () => api.get<any>(`/platform/topics/${topic.id}/readiness`) });
   const ids = new Set(changed.map(d => d.id));
   // words the changed boxes work out (results, calculation lines): a box reading one of them changes too
   const madeWords = new Set<string>(changed.flatMap(d => [...(d.definition?.outputs || []).map((x: any) => x?.name), ...(d.type === 'FORMULA' ? (d.definition?.lines || []).map((x: any) => x?.name) : [])]).filter(Boolean));
@@ -44,14 +45,16 @@ export function TopicRipple({ projectId, topic }: { projectId: string; topic: an
   const reach = new Map<string, any>();
   [...changed, ...affected].forEach(d => (info?.[d.id]?.links?.usedBy || []).forEach((u: any) => { if (!ds.some(x => x.id === u.id)) reach.set(u.id, u); }));
   const untouched = ds.filter(d => !ids.has(d.id) && !affected.includes(d));
-  const tests = changed.reduce((a, d) => ({ total: a.total + (d.tests?.total || 0), pass: a.pass + (d.tests?.pass || 0) }), { total: 0, pass: 0 });
+  const tests = ready?.tests || { total: 0, pass: 0 };
   const sim = topic.lastSimulation;
   const item = (d: any) => ({ kind: d.kind === 'flow' ? 'strategy' : d.question === 'amount' ? 'amount' : 'qualify', id: d.id, name: d.name, href: d.kind === 'flow' ? `/p/${projectId}/flows/${d.id}` : `/p/${projectId}/rules/${d.id}` });
   const what = (d: any) => { const x = info?.[d.id]?.diff; return x ? [x.added && `${x.added} new or changed line${x.added === 1 ? '' : 's'}`, x.removed && `${x.removed} removed`].filter(Boolean).join(' · ') || 'same lines, other settings changed' : d.version > 1 || d.status === 'published' ? 'changed' : 'new, not live before'; };
 
   const [sent, setSent] = useState(false);
-  const send = useMutation({ meta: { silent: true }, mutationFn: () => Promise.all(changed.map(d => api.post('/platform/reviews', { targetType: d.kind === 'flow' ? 'decision_flow' : 'rule', targetId: d.id }))),
-    onSuccess: () => { setSent(true); qc.invalidateQueries({ queryKey: ['topic', topic.id] }); qc.invalidateQueries({ queryKey: ['reviews'] }); } });
+  // the server decides whether it can be submitted: steps present and not empty, product cases exist and pass
+  const blocks: string[] = ready?.blocks || [];
+  const send = useMutation({ meta: { silent: true }, mutationFn: () => api.post(`/platform/topics/${topic.id}/submit`, {}),
+    onSuccess: () => { setSent(true); qc.invalidateQueries({ queryKey: ['topic', topic.id] }); qc.invalidateQueries({ queryKey: ['reviews'] }); qc.invalidateQueries({ queryKey: ['topic-ready', topic.id] }); } });
 
   return (
     <div className="space-y-8">
@@ -75,7 +78,8 @@ export function TopicRipple({ projectId, topic }: { projectId: string; topic: an
             <div className="px-5 py-4"><H>WHO DECIDES</H><div className="text-[14px]">An approver of this project</div></div>
           </div>
           <div className="px-5 py-4 border-t border-[#e0e0e0] flex items-center gap-4">
-            <button type="button" className="h-10 pl-4 pr-8 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:opacity-40" disabled={send.isPending || sent} onClick={() => send.mutate()}>Send for approval</button>
+            <button type="button" className="h-10 pl-4 pr-8 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:opacity-40" disabled={send.isPending || sent || !ready?.canSubmit} onClick={() => send.mutate()}>Submit for approval</button>
+            {blocks.length > 0 && <span data-testid="submit-blocked" className="text-[14px] text-[#da1e28]">Cannot submit: {blocks.join(' · ')}{onCases && blocks.some(b => /case/.test(b)) && <> · <button type="button" className="text-[#0f62fe] hover:underline" onClick={onCases}>Open cases</button></>}</span>}
             {send.error && <span className="text-[14px] text-[#da1e28]">{String((send.error as any).message)}</span>}
           </div>
         </section>

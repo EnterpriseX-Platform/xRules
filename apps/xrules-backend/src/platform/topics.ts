@@ -294,3 +294,34 @@ export async function impact(id: string, data: { lineWord?: string; approveOutco
   };
   return { baselineAt: base.at, baselineBy: base.by, changedDecisions, before: sideStats('before'), after: sideStats('after'), changed: rows.filter(r => r.changed), lineWord };
 }
+
+/** Can this product be submitted: the one check behind the product's single Submit (and the server). */
+export async function readiness(id: string, user: AuthUser) {
+  const t: any = await get(id, user);
+  const ds: any[] = t.decisions || [];
+  const blocks: string[] = [];
+  if (!ds.length) blocks.push('the product has no steps');
+  if (t.shape === 'steps') for (const st of (t.stages || []) as any[]) if (!(st.items || []).length) blocks.push(`step "${st.name}" is empty`);
+  const lines = (d: any) => { const def: any = d.definition || {}; const ty = String(d.type).toUpperCase();
+    return ty === 'DECISION_TABLE' ? (def.rules || []).length : ty === 'FORMULA' ? (def.lines || []).length : ty === 'FLOW' ? ((d.graph?.nodes) || []).length : 1; };
+  for (const d of ds) if (!lines(d)) blocks.push(`"${d.name}" is empty`);
+  // tests: the product's cases, from their stored results (the same count the product page shows)
+  const own: any = (await testsFor('topic', [t.id])).get(t.id) || { total: 0, pass: 0 };
+  const tests = { total: own.total, pass: own.pass };
+  if (!tests.total) blocks.push('no test cases');
+  else if (tests.pass < tests.total) blocks.push(`${tests.total - tests.pass} of ${tests.total} test cases fail`);
+  const changed = ds.filter(d => d.status !== 'published' && d.reviewState !== 'PENDING');
+  const waiting = ds.filter(d => d.reviewState === 'PENDING');
+  if (!changed.length) blocks.push(waiting.length ? 'already waiting for approval' : 'nothing changed since it went live');
+  return { canSubmit: !blocks.length, blocks, tests, changed: changed.map(d => d.id), waiting: waiting.map(d => d.id) };
+}
+
+export async function submitProduct(id: string, data: { note?: string }, user: AuthUser) {
+  const r = await readiness(id, user);
+  if (!r.canSubmit) { const { AppError } = await import('../utils/errors.js'); throw new AppError('SUBMIT_BLOCKED', `Cannot submit: ${r.blocks.join('; ')}`, 409); }
+  const t: any = await get(id, user);
+  const gov = await import('../services/governance.service.js');
+  const out = [];
+  for (const d of (t.decisions as any[]).filter(x => r.changed.includes(x.id))) out.push(await gov.submit({ targetType: d.kind === 'flow' ? 'decision_flow' : 'rule', targetId: d.id, note: data.note, evidence: { product: { id: t.id, name: t.name }, tests: r.tests } }, user));
+  return { submitted: out.length, reviews: out.map(x => x.id) };
+}

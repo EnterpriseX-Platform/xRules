@@ -37,6 +37,7 @@ import { AIAgentDesigner } from '@/components/rule/AIAgentDesigner';
 import { ScorecardDesigner } from '@/components/rule/ScorecardDesigner';
 import { RuleFlowDesigner } from '@/components/rule/RuleFlowDesigner';
 import { SchemaFields, toFields, toSchema, type SField } from '@/components/rule/SchemaFields';
+import { PendingLock } from '@/components/PendingLock';
 
 const MonacoEditor = dynamic(() => import('@monaco-editor/react'), { ssr: false });
 
@@ -97,16 +98,19 @@ export default function RuleDetailPage() {
         ))}
       </div>
 
-      {/* Tab content */}
+      {rule.reviewState === 'PENDING' && <PendingLock projectId={projectId} targetType="rule" targetId={rule.id} invalidate={['rule', rule.id]} />}
+      {/* Tab content: read-only while waiting for approval (the server refuses edits too) */}
+      <fieldset disabled={rule.reviewState === 'PENDING'} className="m-0 p-0 border-0 min-w-0" data-locked={rule.reviewState === 'PENDING' || undefined}>
       {tab === 'definition' && <DefinitionTab key={defRev} rule={rule} projectId={projectId} />}
       {tab === 'schemas'    && <SchemasTab    rule={rule} />}
+      </fieldset>
       {/* kept mounted so what was typed survives switching tabs */}
       <div className={tab === 'test' ? '' : 'hidden'}>
         <TestPanel projectId={projectId} rule={rule} />
       </div>
       {tab === 'api'        && <ApiTab        rule={rule} />}
       {tab === 'versions'   && <VersionsTab   ruleId={ruleId} />}
-      {tab === 'settings'   && <SettingsTab   rule={rule} />}
+      {tab === 'settings'   && <fieldset disabled={rule.reviewState === 'PENDING'} className="m-0 p-0 border-0 min-w-0"><SettingsTab rule={rule} /></fieldset>}
     </PageContent>
   );
 }

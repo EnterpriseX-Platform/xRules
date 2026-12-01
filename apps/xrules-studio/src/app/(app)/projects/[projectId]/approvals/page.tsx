@@ -78,8 +78,9 @@ function Review({ r, onClose, onDone }: { r: any; onClose: () => void; onDone?: 
   const { label } = useTerms(r.projectId);
   const snap = r.snapshot || {};
   const isTable = r.targetType === 'rule' && String(snap.type || '').toUpperCase() === 'DECISION_TABLE';
-  const after = isTable ? tableSentences(snap.definition, label) : [];
-  const before = isTable && snap.live ? tableSentences(snap.live, label) : [];
+  // from the snapshot frozen at submit, each line once
+  const after = isTable ? Array.from(new Set(tableSentences(snap.definition, label))) : [];
+  const before = isTable && snap.live ? Array.from(new Set(tableSentences(snap.live, label))) : [];
   const { data: cases = [] } = useQuery({ queryKey: ['test-sheet', r.targetType, r.targetId], queryFn: () => api.get<any[]>(`/platform/tests/target/${r.targetType}/${r.targetId}`), enabled: r.targetType !== 'api_spec' });
   // the result shown must be for the change under review, not an older run
   const [fresh, setFresh] = useState(r.targetType === 'api_spec' || r.status !== 'PENDING');
@@ -102,6 +103,9 @@ function Review({ r, onClose, onDone }: { r: any; onClose: () => void; onDone?: 
   const { data: testing } = useQuery({ queryKey: ['tenant-testing'], queryFn: () => api.get<any>('/tenant/testing').catch(() => null), staleTime: 60_000 });
   const selfOk = !!testing?.testingMode && !!perms.admin;
   const canDecide = pending && (perms.approve || selfOk) && (!own || selfOk);
+  // the server's own reasons it would refuse (tests, sign-off, self-approval, changed since submit)
+  const { data: gate } = useQuery({ queryKey: ['review-gate', r.id, fresh], queryFn: () => api.get<any>(`/platform/reviews/${r.id}/gate`), enabled: pending && fresh });
+  const blocks: string[] = gate?.blocks || [];
   // Validation signs off on the evidence; the approver approves after (separate steps, separate people)
   const withdraw = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/platform/reviews/${r.id}/withdraw`, { note }),
     onSuccess: () => { toastRemoved(`Withdrew ${r.title} · it is a draft again`); qc.invalidateQueries({ queryKey: ['reviews'] }); onClose(); } });
@@ -131,9 +135,10 @@ function Review({ r, onClose, onDone }: { r: any; onClose: () => void; onDone?: 
         </div>}
         {canDecide && <div className="flex gap-2">
           <button type="button" className={`${btn} border border-[#da1e28] text-[#da1e28] hover:bg-[#fff1f1]`} disabled={decide.isPending} onClick={() => decide.mutate(false)}>Send back</button>
-          <button type="button" className={`${btn} bg-[#0f62fe] text-white hover:bg-[#0353e9]`} disabled={decide.isPending} onClick={() => decide.mutate(true)}>Approve and go live</button>
+          <button type="button" className={`${btn} bg-[#0f62fe] text-white hover:bg-[#0353e9]`} disabled={decide.isPending || !gate || blocks.length > 0} onClick={() => decide.mutate(true)}>Approve and go live</button>
         </div>}
       </div>
+      {pending && blocks.length > 0 && <div data-testid="approve-blocked" className="mt-2 text-[14px] text-[#da1e28]">Cannot approve: {blocks.join(' · ')}</div>}
       {pending && <div className="mt-2 text-[14px]">{r.signedOffAt ? <span className="st st-pass"><span aria-hidden className="st-mark" />Signed off by {r.signedOffBy}{r.signOffNote ? ` · ${r.signOffNote}` : ''}</span> : <span className="st st-attn"><span aria-hidden className="st-mark" />Not signed off by Validation yet</span>}</div>}
       {(err || signOff.error || withdraw.error) && <div className="mt-4"><Notice kind="error">{err || String(((signOff.error || withdraw.error) as any).message)}</Notice></div>}
 

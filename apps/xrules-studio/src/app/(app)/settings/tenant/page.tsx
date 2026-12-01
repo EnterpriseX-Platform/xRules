@@ -8,6 +8,7 @@ import { Dropdown } from '@/components/pipeline/Dropdown';
 import { tenantApi, api } from '@/lib/api';
 import { useAuth } from '@/lib/store';
 import { OrgTabs } from '@/components/layout/OrgTabs';
+import { SafetyConfirm, Switch } from '@/components/SafetyConfirm';
 
 const ROLE_OPTS = [
   { value: 'OWNER', label: 'Owner', hint: 'full control' },
@@ -47,7 +48,8 @@ function General({ t, admin }: { t: any; admin: boolean }) {
     mutationFn: () => tenantApi.update(f),
     onSuccess: (u: any) => { setWorkspace({ id: u.id, slug: u.slug, name: u.name }); qc.invalidateQueries({ queryKey: ['tenant'] }); qc.invalidateQueries({ queryKey: ['tenants'] }); },
   });
-  const approval = useMutation({ mutationFn: (on: boolean) => tenantApi.update({ requireApproval: on } as any), onSuccess: () => qc.invalidateQueries({ queryKey: ['tenant'] }) });
+  const [askApproval, setAskApproval] = useState(false);
+  const approval = useMutation({ mutationFn: (on: boolean) => tenantApi.update({ requireApproval: on, confirm: true } as any), onSuccess: () => { setAskApproval(false); qc.invalidateQueries({ queryKey: ['tenant'] }); } });
   const dirty = f.name !== t.name || f.description !== (t.description ?? '');
   return (
     <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,640px)_1fr] gap-4">
@@ -68,12 +70,10 @@ function General({ t, admin }: { t: any; admin: boolean }) {
       <Panel title="Going live">
         <label className="flex items-center justify-between gap-4 text-[14px]">
           <span>Require approval from another person</span>
-          <button type="button" role="switch" aria-checked={t.requireApproval !== false} disabled={!admin || approval.isPending}
-            onClick={() => approval.mutate(!(t.requireApproval !== false))}
-            className={`h-6 w-11 relative shrink-0 ${t.requireApproval !== false ? 'bg-[#0f62fe]' : 'bg-[#8d8d8d]'} disabled:opacity-50`}>
-            <span className={`absolute top-1 h-4 w-4 bg-white ${t.requireApproval !== false ? 'left-6' : 'left-1'}`} />
-          </button>
+          <Switch label="Require approval from another person" on={t.requireApproval !== false} disabled={!admin || approval.isPending} onClick={() => setAskApproval(true)} />
         </label>
+        {askApproval && <SafetyConfirm title={t.requireApproval !== false ? 'Stop requiring approval?' : 'Require approval?'} what={t.requireApproval !== false ? 'Changes will go live without a second person approving them.' : 'Every change will need another person to approve it before it goes live.'}
+          busy={approval.isPending} error={approval.error ? String((approval.error as any).message) : null} onClose={() => setAskApproval(false)} onConfirm={() => approval.mutate(!(t.requireApproval !== false))} />}
       </Panel>
       <Panel title="Summary">
         <dl className="grid grid-cols-[160px_1fr] gap-y-3 text-[14px]">

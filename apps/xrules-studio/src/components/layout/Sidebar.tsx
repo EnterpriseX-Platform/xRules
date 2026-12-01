@@ -72,8 +72,9 @@ export function Sidebar() {
   const { data: me } = useQuery({ queryKey: ['me'], queryFn: () => api.get<any>('/auth/me'), staleTime: 60_000 });
   // approvals waiting, as a plain number beside the menu item (one per change, like the Approvals page counts them)
   const reviewScope = level === 'project' ? (currentProject?.id || project) : '_all';
-  const { data: reviews = [] } = useQuery({ queryKey: ['reviews', reviewScope], queryFn: () => api.get<any[]>(`/platform/reviews?project_id=${reviewScope}`), enabled: level !== 'system' && !!reviewScope, staleTime: 30_000, refetchInterval: 60_000, retry: false });
-  const pending = new Set((reviews as any[]).filter(r => r.status === 'PENDING').map(r => `${r.targetType}:${r.targetId}`)).size;
+  // the one count of approvals waiting (same source as home and the inbox)
+  const { data: rc } = useQuery({ queryKey: ['reviews', 'counts', reviewScope], queryFn: () => api.get<any>(`/platform/reviews/counts?project_id=${reviewScope}`), enabled: level !== 'system' && !!reviewScope, staleTime: 30_000, refetchInterval: 60_000, retry: false });
+  const pending = rc?.waiting ?? 0;
 
   const { apps: appsVisible } = useApps();
   const { data: pinnedViews = [] } = useQuery({ queryKey: ['pinned-views'], queryFn: () => api.get<any[]>('/platform/list-views/pinned'), retry: false, staleTime: 60_000 });

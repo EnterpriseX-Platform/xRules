@@ -1,6 +1,7 @@
 'use client';
 // Organization settings > Testing mode: self-approval in testing mode and Act as (switch user), not in production.
-import { Suspense } from 'react';
+import { Suspense, useState } from 'react';
+import { SafetyConfirm, Switch } from '@/components/SafetyConfirm';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { PageContent } from '@/components/layout/AppShell';
 import { Panel, Notice } from '@/components/pipeline/ui';
@@ -19,7 +20,8 @@ function TestingPage() {
   const qc = useQueryClient();
   const { data: t } = useQuery({ queryKey: ['tenant'], queryFn: tenantApi.current });
   const { data } = useQuery({ queryKey: ['tenant-testing'], queryFn: () => api.get<any>('/tenant/testing') });
-  const save = useMutation({ mutationFn: ({ _k, ...b }: any) => api.put<any>('/tenant/testing', b), onSuccess: d => { qc.setQueryData(['tenant-testing'], d); qc.invalidateQueries({ queryKey: ['tenant'] }); } });
+  const [ask, setAsk] = useState<{ key: string; on: boolean } | null>(null);
+  const save = useMutation({ mutationFn: ({ _k, ...b }: any) => api.put<any>('/tenant/testing', { ...b, confirm: true }), onSuccess: d => { setAsk(null); qc.setQueryData(['tenant-testing'], d); qc.invalidateQueries({ queryKey: ['tenant'] }); } });
   return (
     <PageContent>
       <OrgTabs title={t?.name}>
@@ -29,14 +31,16 @@ function TestingPage() {
           {data?.available && (
             <div className="space-y-3">
               {ROWS.map(r => (
-                <label key={r.key} className="flex items-center gap-2 text-[14px]">
-                  <input type="checkbox" checked={!!data[r.key]} disabled={save.isPending} onChange={e => save.mutate({ [r.key]: e.target.checked, _k: r.key })} />{r.label}
-                  {save.isSuccess && (save.variables as any)?._k === r.key && <span className="text-[13px] text-[#198038]">Saved</span>}
-                </label>
+                <div key={r.key} className="flex items-center justify-between gap-4 text-[14px] max-w-[640px]">
+                  <span>{r.label}{save.isSuccess && (save.variables as any)?._k === r.key && <span className="ml-2 text-[13px] text-[#198038]">Saved</span>}</span>
+                  <Switch label={r.label} on={!!data[r.key]} disabled={save.isPending} onClick={() => setAsk({ key: r.key, on: !data[r.key] })} />
+                </div>
               ))}
             </div>
           )}
         </Panel>
+        {ask && <SafetyConfirm title={`${ask.on ? 'Turn on' : 'Turn off'}: ${ROWS.find(r => r.key === ask.key)?.label}`} what={ask.key === 'testingMode' && ask.on ? 'Admins will be able to approve their own requests in this tenant (never in production).' : 'This changes who may approve or act in this tenant.'}
+          busy={save.isPending} error={save.error ? String((save.error as any).message) : null} onClose={() => setAsk(null)} onConfirm={() => save.mutate({ [ask.key]: ask.on, _k: ask.key })} />}
       </OrgTabs>
     </PageContent>
   );

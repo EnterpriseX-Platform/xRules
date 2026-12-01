@@ -18,7 +18,7 @@ export async function home(user: AuthUser) {
   const [topics, failing, reviews, mine, requests, errors] = await Promise.all([
     prisma.topic.findMany({ where: { projectId: { in: ids }, deletedAt: null }, orderBy: { updatedAt: 'desc' }, take: 12 }),
     prisma.testCase.findMany({ where: { projectId: { in: ids }, deletedAt: null, lastStatus: 'FAIL' }, orderBy: { updatedAt: 'desc' }, take: 300, select: { id: true, name: true, targetType: true, targetId: true, projectId: true, updatedAt: true } }),
-    prisma.reviewRequest.findMany({ where: { projectId: { in: ids }, status: 'PENDING', NOT: { submittedBy: me } }, orderBy: { createdAt: 'asc' }, take: 20 }),
+    (await import('../services/governance.service.js')).pending('_all', user).then(x => x.rows),
     prisma.reviewRequest.findMany({ where: { projectId: { in: ids }, submittedBy: me }, orderBy: { createdAt: 'desc' }, take: 8 }),
     prisma.dataRequest.findMany({ where: { projectId: { in: ids }, deletedAt: null, status: 'OPEN' }, orderBy: { createdAt: 'asc' }, take: 20 }),
     prisma.execution.findMany({ where: { OR: [{ rule: { projectId: { in: ids } } }, { flow: { projectId: { in: ids } } }], status: 'FAILED' as any, createdAt: { gte: new Date(Date.now() - 7 * 864e5) } }, orderBy: { createdAt: 'desc' }, take: 10, select: { id: true, error: true, createdAt: true, ruleId: true, flowId: true, rule: { select: { name: true, projectId: true } }, flow: { select: { name: true, projectId: true } } } }).catch(() => []),
@@ -51,7 +51,7 @@ export async function home(user: AuthUser) {
     topics: topics.map(t => ({ id: t.id, name: t.name, goal: t.goal, projectId: t.projectId, project: pname.get(t.projectId), updatedAt: t.updatedAt, shape: t.shape, ...sum(t) })),
     dataReady: (ready as any[]).map(d => ({ id: d.id, term: d.term, projectId: d.projectId, createdAt: d.createdAt, doneAt: d.doneAt, answer: d.answer })),
     failingTests: Array.from(byTarget.values()).filter(f => rn.has(f.targetId!)).map(f => ({ ...f, target: rn.get(f.targetId!), project: pname.get(f.projectId!) })),
-    toApprove: reviews.map(r => ({ id: r.id, title: r.title, targetType: r.targetType, projectId: r.projectId, project: pname.get(r.projectId), submittedBy: r.submittedBy, createdAt: r.createdAt })),
+    toApprove: reviews.map(r => ({ id: r.id, title: r.title, targetType: r.targetType, targetId: r.targetId, projectId: r.projectId, project: pname.get(r.projectId), submittedBy: r.submittedBy, createdAt: r.createdAt })),
     myRequests: mine.map(r => ({ id: r.id, title: r.title, status: r.status, projectId: r.projectId, createdAt: r.createdAt, decisionNote: r.decisionNote })),
     dataRequests: requests.map(d => ({ ...d, project: pname.get(d.projectId) })),
     apiErrors: (errors as any[]).map(e => ({ id: e.id, error: e.error, at: e.createdAt, name: e.rule?.name || e.flow?.name, projectId: e.rule?.projectId || e.flow?.projectId, kind: e.ruleId ? 'rule' : 'flow', targetId: e.ruleId || e.flowId })),

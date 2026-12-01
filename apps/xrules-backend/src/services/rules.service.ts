@@ -275,6 +275,7 @@ export async function updateRule(
   if (rule.locked && rule.lockedById !== user.userId) {
     throw new ValidationError('Rule is locked. Unlock it before editing.');
   }
+  (await import('./lock.js')).assertEditable(rule as any, 'This rule', data as any);
 
   await checkMembership(rule.project.workspaceId, user.userId, ['OWNER', 'ADMIN', 'INTEGRATOR', 'MEMBER']);
   { const ac = await import('./access.service.js'); const ar = await ac.areaOf('rule', id); await ac.assertCan(user, ar.area, 'edit', { projectId: rule.projectId, product: ar.product }); }
@@ -332,6 +333,7 @@ export async function deleteRule(id: string, user: AuthUser) {
   }
 
   await checkMembership(rule.project.workspaceId, user.userId, ['OWNER', 'ADMIN']);
+  (await import('./lock.js')).assertEditable(rule as any, 'This rule');
   // stamped soft delete: snapshot (rule, versions, cases, links) kept in Deleted items; Undo or an admin restores it
   const trash = await import('./trash.service.js');
   const del = await trash.record(rule.project.workspaceId, 'rule', { id, name: rule.name, projectId: rule.projectId }, await trash.snapshotRule(id), user);
@@ -428,6 +430,7 @@ export async function discardDraft(id: string, user: AuthUser) {
   const rule = await prisma.rule.findUnique({ where: { id }, include: { project: true } });
   if (!rule) throw new NotFoundError('Rule');
   if (rule.locked && rule.lockedById !== user.userId) throw new ValidationError('Rule is locked. Unlock it before editing.');
+  (await import('./lock.js')).assertEditable(rule as any, 'This rule');
   await checkMembership(rule.project.workspaceId, user.userId, ['OWNER', 'ADMIN', 'INTEGRATOR', 'MEMBER']);
   { const ac = await import('./access.service.js'); const ar = await ac.areaOf('rule', id); await ac.assertCan(user, ar.area, 'edit', { projectId: rule.projectId, product: ar.product }); }
   if (rule.status === 'PUBLISHED') throw new ValidationError('There is no draft to discard');
@@ -451,6 +454,7 @@ export async function restoreRuleVersion(id: string, version: number, user: Auth
   if (!rule) {
     throw new NotFoundError('Rule');
   }
+  (await import('./lock.js')).assertEditable(rule as any, 'This rule');
 
   await checkMembership(rule.project.workspaceId, user.userId, ['OWNER', 'ADMIN']);
 

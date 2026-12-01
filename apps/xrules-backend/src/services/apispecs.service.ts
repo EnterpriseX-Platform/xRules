@@ -48,6 +48,7 @@ export async function update(id: string, data: any, user: AuthUser) {
   const s = await prisma.apiSpec.findUnique({ where: { id } });
   if (!s) throw new NotFoundError('API Spec');
   await assertProjectAccess(s.projectId, user, 'write');
+  (await import('./lock.js')).assertEditable(s as any, 'This API', data);
   const u: any = {};
   for (const k of ['name', 'description']) if (data[k] !== undefined) u[k] = data[k];
   const basePath = data.basePath !== undefined ? checkBasePath(String(data.basePath).trim()) : s.basePath;
@@ -85,6 +86,7 @@ export async function remove(id: string, user: AuthUser) {
   const s = await prisma.apiSpec.findUnique({ where: { id }, include: { operations: true } });
   if (!s) throw new NotFoundError('API Spec');
   await assertProjectAccess(s.projectId, user, 'write');
+  (await import('./lock.js')).assertEditable(s as any, 'This API');
   const flows = await prisma.flow.findMany({ where: { id: { in: s.operations.map(o => o.flowId) } } });
   const { operations, ...spec } = s as any;
   const ws = (await prisma.project.findUnique({ where: { id: s.projectId }, select: { workspaceId: true } }))!.workspaceId;
@@ -142,6 +144,7 @@ export async function updateOperation(opId: string, data: any, user: AuthUser) {
   const op = await prisma.apiOperation.findUnique({ where: { id: opId }, include: { spec: true } });
   if (!op) throw new NotFoundError('Operation');
   await assertProjectAccess(op.spec.projectId, user, 'write');
+  (await import('./lock.js')).assertEditable(op.spec as any, 'This API');
   const u: any = {};
   if (data.method) u.method = String(data.method).toUpperCase();
   if (data.path) u.path = checkOpPath(data.path);
@@ -155,6 +158,7 @@ export async function removeOperation(opId: string, user: AuthUser) {
   const op = await prisma.apiOperation.findUnique({ where: { id: opId }, include: { spec: true } });
   if (!op) throw new NotFoundError('Operation');
   await assertProjectAccess(op.spec.projectId, user, 'write');
+  (await import('./lock.js')).assertEditable(op.spec as any, 'This API');
   await prisma.flow.delete({ where: { id: op.flowId } });
   invalidateArtifacts();
 }

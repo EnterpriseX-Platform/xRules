@@ -30,11 +30,22 @@ r.get('/', h(async (req, res) => {
     requireApproval: (w!.settings as any)?.requireApproval !== false, apps: (w!.settings as any)?.apps || null, promotionPath: (w!.settings as any)?.promotionPath || null, promotionPathByProject: (w!.settings as any)?.promotionPathByProject || {}, testing: await (await import('../services/testmode.service.js')).flags(w!.id), actor: (req.user as any)?.actor || null, projectCount: w!._count.projects, memberCount: w!._count.members, apiKeyCount: w!._count.apiKeys, createdAt: w!.createdAt.toISOString() } });
 }));
 
+/**
+ * Safety switches (approval required, self-approval in testing mode, act-as, teams decide permissions): a change needs
+ * `confirm: true` in the body (the screen's typed confirm) and is written to the audit trail with before and after.
+ */
+async function riskyToggle(req: any, name: string, before: boolean, after: boolean) {
+  if (before === after) return;
+  if (req.body?.confirm !== true) { const { AppError } = await import('../utils/errors.js'); throw new AppError('CONFIRM_REQUIRED', `Changing "${name}" needs confirmation`, 428); }
+  await prisma.auditLog.create({ data: { workspaceId: req.tenant!.id, userId: req.user!.userId, action: `tenant.safety.${name}`, resource: 'member', resourceId: req.tenant!.id, details: { setting: name, before, after, reason: req.body?.reason ?? null } } }).catch(() => {});
+}
+
 r.put('/', h(async (req, res) => {
   needAdmin(req);
   const { name, description, requireApproval } = req.body ?? {};
   if (name !== undefined && !String(name).trim()) throw new ValidationError('Name is required');
   const cur = await prisma.workspace.findUnique({ where: { id: req.tenant!.id }, select: { settings: true } });
+  if (requireApproval !== undefined) await riskyToggle(req, 'requireApproval', (cur?.settings as any)?.requireApproval !== false, !!requireApproval);
   const settings = requireApproval === undefined ? undefined : { ...((cur?.settings as any) || {}), requireApproval: !!requireApproval };
   const w = await prisma.workspace.update({ where: { id: req.tenant!.id }, data: { ...(name !== undefined && { name: String(name).trim() }), ...(description !== undefined && { description }), ...(settings && { settings }) } });
   res.json({ success: true, data: { id: w.id, slug: w.slug, name: w.name, description: w.description, requireApproval: (w.settings as any)?.requireApproval !== false } });
@@ -114,7 +125,8 @@ r.put('/testing', h(async (req, res) => {
   if (req.tenant!.role !== 'OWNER' && !me?.isSystemAdmin) throw new ForbiddenError('Tenant owner only');
   const cur = await prisma.workspace.findUnique({ where: { id: req.tenant!.id }, select: { settings: true } });
   const s: any = { ...((cur?.settings as any) || {}) }; const b = req.body ?? {}; const changed: any = {};
-  for (const k of ['testingMode', 'allowActAs', 'actAsApprovalsCount'] as const) if (b[k] !== undefined) { s[k] = !!b[k]; changed[k] = s[k]; }
+  const was = await tm.flags(req.tenant!.id);
+  for (const k of ['testingMode', 'allowActAs', 'actAsApprovalsCount'] as const) if (b[k] !== undefined) { await riskyToggle(req, k, (was as any)[k], !!b[k]); s[k] = !!b[k]; changed[k] = s[k]; }
   await prisma.workspace.update({ where: { id: req.tenant!.id }, data: { settings: s } });
   await prisma.auditLog.create({ data: { workspaceId: req.tenant!.id, userId: req.user!.userId, action: 'tenant.testing.update', resource: 'member', resourceId: req.tenant!.id, details: changed } });
   res.json({ success: true, data: { available: true, ...(await tm.flags(req.tenant!.id)) } });
@@ -125,7 +137,9 @@ const ACC = () => import('../services/access.service.js');
 r.get('/access', h(async (req, res) => { const a = await ACC(); const cfg = await a.getConfig(req.tenant!.id); const m = a.describeModel(cfg.model);
   res.json({ success: true, data: { ...cfg, areas: m.areas.map(x => x.key), actions: m.actions.map(x => x.key), modelView: m, warnings: a.submitApproveOverlaps(cfg.teams), defaults: a.defaultTeams(), products: await a.productsIn(req.tenant!.id), resources: await a.resourcesIn(req.tenant!.id) } }); }));
 r.get('/access/usage', h(async (req, res) => { const a = await ACC(); const q = req.query as any; res.json({ success: true, data: a.usage(await a.getConfig(req.tenant!.id), q.kind === 'action' ? 'action' : 'area', String(q.key || '')) }); }));
-const saveAccess = h(async (req, res) => { needAdmin(req); res.json({ success: true, data: await (await ACC()).saveConfig(req.tenant!.id, req.body, req.user!) }); });
+const saveAccess = h(async (req, res) => { needAdmin(req);
+  if (req.body?.enabled !== undefined) { const prev = await (await ACC()).getConfig(req.tenant!.id); await riskyToggle(req, 'useTeams', !!(prev as any).enabled, !!req.body.enabled); }
+  res.json({ success: true, data: await (await ACC()).saveConfig(req.tenant!.id, req.body, req.user!) }); });
 r.put('/access', saveAccess);
 r.post('/access', saveAccess);
 // what the signed-in user may do (built-in and custom areas/actions, capabilities): for external systems and flows

@@ -2,6 +2,7 @@
 // Organization settings > Teams: pick a team on the left, then its name / description / directory (AD, SSO) groups,
 // members, products and what it may do per area. Changes stay local until Save; Undo changes goes back to the saved
 // version. Saved in the organization; the API (access.service can()) enforces the same matrix.
+import { SafetyConfirm } from '@/components/SafetyConfirm';
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { X } from 'lucide-react';
@@ -231,10 +232,9 @@ function TeamsPage() {
           <Btn kind="tertiary" onClick={() => setAskModel(true)}>{cfg.enabled ? 'Use tenant roles instead' : 'Use teams for permissions'}</Btn>
         </div>
       </details>}
-      {askModel && <Modal title={cfg.enabled ? 'Use tenant roles for permissions?' : 'Use teams for permissions?'} danger onClose={() => setAskModel(false)} submitLabel="Change and save"
-        onSubmit={() => { const c = { ...cfg, enabled: !cfg.enabled }; setCfg(c); setAskModel(false); save.mutate(strip(c)); }}>
-        <p>{cfg.enabled ? 'Everyone\'s rights will come from their tenant role (Owner, Admin, Member, Viewer). Team rights stop applying.' : 'Everyone\'s rights will come from the teams they are in. People in no team keep their tenant role.'}</p>
-      </Modal>}
+      {askModel && <SafetyConfirm title={cfg.enabled ? 'Use tenant roles for permissions?' : 'Use teams for permissions?'} onClose={() => setAskModel(false)}
+        what={cfg.enabled ? 'Everyone\'s rights will come from their tenant role (Owner, Admin, Member, Viewer). Team rights stop applying.' : 'Everyone\'s rights will come from the teams they are in. People in no team keep their tenant role.'}
+        onConfirm={() => { const c = { ...cfg, enabled: !cfg.enabled }; setCfg(c); setAskModel(false); save.mutate({ ...strip(c), confirm: true }); }} />}
       </OrgTabs>
     </PageContent>
   );

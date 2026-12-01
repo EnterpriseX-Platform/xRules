@@ -1,7 +1,7 @@
 // Reviews / approvals. Publishing is blocked until an approved review exists when the project
 // requires review (project setting via env XRULES_REQUIRE_REVIEW=1 for now, per environment).
 import { prisma } from '../config/database.js';
-import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
+import { AppError, ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertProjectAccess } from './_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 
@@ -106,19 +106,16 @@ export async function decide(id: string, decision: 'APPROVED' | 'REJECTED', note
   const ok = await can(user, ar.area, 'approve', { workspaceId: p!.workspaceId, projectId: r.projectId, product: ar.product });
   if (!ok.allowed) throw new ForbiddenError(`You are not an approver here: ${ok.reason}`);
   if (r.status !== 'PENDING') throw new ValidationError(`review is ${r.status.toLowerCase()}`);
-  // Validation signs off on the evidence first; the approver approves after
-  const { needsSignOff } = await import('./access.service.js');
-  if (decision === 'APPROVED' && !r.signedOffAt && await needsSignOff(p!.workspaceId, ar.area)) throw new ValidationError('Waiting for Validation to sign off before it can be approved');
-  const bgs = await import('./breakglass.service.js');
-  const tm = await import('./testmode.service.js');
-  await tm.assertActAsApprovalAllowed(user, p!.workspaceId);
-  const fixOk = !!(await bgs.activeSession(p!.workspaceId, user.userId)) && await bgs.allowSelfApprove(p!.workspaceId);
-  // the person who created the object cannot approve it either
-  const creator = r.targetType === 'rule' ? (await prisma.rule.findUnique({ where: { id: r.targetId }, select: { createdById: true } }))?.createdById : undefined;
-  const own = r.submittedBy === (user.email || user.userId), made = !!creator && creator === user.userId;
-  const selfOk = fixOk || ((own || made) && await tm.sodBypass(user, p!.workspaceId, own ? 'own submission' : 'own creation'));
-  if (!selfOk && own) throw new ForbiddenError('You cannot approve your own submission');
-  if (!selfOk && made) throw new ForbiddenError('You created this, so someone else must approve it');
+  await (await import('./testmode.service.js')).assertActAsApprovalAllowed(user, p!.workspaceId);
+  // approving is gated on the server: tests green, Validation's sign-off, not your own request, the draft unchanged since submit
+  if (decision === 'APPROVED') {
+    const g = await approvalGate(r, user, p!.workspaceId, ar, true);
+    if (g.blocks.length) throw new AppError('APPROVAL_BLOCKED', `Cannot approve: ${g.blocks.join('; ')}`, 409);
+  } else {
+    // sending back your own request is a withdraw, not a decision
+    const own = r.submittedBy === (user.email || user.userId);
+    if (own && !(await (await import('./testmode.service.js')).sodBypass(user, p!.workspaceId, 'own submission'))) throw new ForbiddenError('You cannot decide your own submission; withdraw it instead');
+  }
   const out = await prisma.reviewRequest.update({ where: { id }, data: { status: decision, reviewedBy: user.email || user.userId, decisionNote: note, decidedAt: new Date() } });
   await setState(r.targetType, r.targetId, decision);
   await audit(r.projectId, user, `review.${decision.toLowerCase()}`, r.targetType, r.targetId);
@@ -141,6 +138,73 @@ export async function decide(id: string, decision: 'APPROVED' | 'REJECTED', note
   }
   return out;
 }
+
+const TESTED = new Set(['rule', 'decision_flow']);
+
+/**
+ * Why this person cannot approve this request now (empty = may approve). The one rule for the button and the server.
+ * Self-approval: never in PROD; elsewhere only a tenant admin while the tenant's Testing mode is on, and then audited
+ * ("self-approved in testing mode") when `apply` is set.
+ */
+export async function approvalGate(r: any, user: AuthUser, workspaceId: string, ar?: any, apply = false) {
+  const blocks: string[] = [];
+  const tm = await import('./testmode.service.js');
+  const { areaOf, can, needsSignOff } = await import('./access.service.js');
+  ar ||= await areaOf(r.targetType, r.targetId);
+  if (r.status !== 'PENDING') return { blocks: [`it is ${String(r.status).toLowerCase()}`], tests: null };
+  const ok = await can(user, ar!.area, 'approve', { workspaceId, projectId: r.projectId, product: ar!.product });
+  if (!ok.allowed) blocks.push('you are not an approver here');
+  const me = user.email || user.userId;
+  const creator = r.targetType === 'rule' ? (await prisma.rule.findUnique({ where: { id: r.targetId }, select: { createdById: true } }))?.createdById : undefined;
+  const own = r.submittedBy === me, made = !!creator && creator === user.userId;
+  if (own || made) {
+    // break-glass self-approval only outside PROD
+    const bgs = await import('./breakglass.service.js');
+    const fixOk = !tm.isProd() && !!(await bgs.activeSession(workspaceId, user.userId)) && await bgs.allowSelfApprove(workspaceId);
+    const bypass = fixOk || (apply ? await tm.sodBypass(user, workspaceId, own ? 'own submission' : 'own creation') : await tm.adminBypass(user, workspaceId));
+    if (!bypass) blocks.push(own ? 'you requested this change (self-approval is off)' : 'you created this, so someone else approves it');
+  }
+  if (!r.signedOffAt && await needsSignOff(workspaceId, ar!.area)) blocks.push('Validation has not signed off');
+  let tests: { total: number; passed: number } | null = null;
+  if (TESTED.has(r.targetType)) {
+    if (process.env.XRULES_TEST_GATE !== 'off') {
+      const cs = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: r.targetType, targetId: r.targetId }, select: { lastStatus: true } });
+      tests = { total: cs.length, passed: cs.filter(c => c.lastStatus === 'PASS').length };
+      if (!tests.total) blocks.push('no test cases');
+      else if (tests.passed < tests.total) blocks.push(`${tests.total - tests.passed} of ${tests.total} test cases fail`);
+    }
+  }
+  // what is approved is the snapshot taken at submit: an item that changed since is not what was submitted
+  if (['rule', 'decision_flow', 'api_spec'].includes(r.targetType)) {
+    const now = await snapshotOf(r.targetType, r.targetId).catch(() => null);
+    if (!now || content(now.snapshot) !== content(r.snapshot)) blocks.push('it changed after it was submitted; withdraw and submit again');
+  }
+  return { blocks, tests };
+}
+
+/** For the Approve button: the same reasons the server applies. */
+export async function gate(id: string, user: AuthUser) {
+  const r = await prisma.reviewRequest.findUnique({ where: { id } });
+  if (!r) throw new NotFoundError('Review');
+  await assertProjectAccess(r.projectId, user, 'read');
+  const p = await prisma.project.findUnique({ where: { id: r.projectId }, select: { workspaceId: true } });
+  const g = await approvalGate(r, user, p!.workspaceId);
+  return { canApprove: !g.blocks.length, blocks: g.blocks, tests: g.tests };
+}
+
+/**
+ * The one count of approvals waiting (launcher, sidebar, home, inbox): pending requests, one per item (the newest),
+ * in the projects this person can see. `forMe` leaves out the ones they requested.
+ */
+export async function pending(projectIdOrSlug: string, user: AuthUser) {
+  const { projectScope } = await import('../platform/scope.js');
+  const ids = await projectScope(projectIdOrSlug, user);
+  const rows = await prisma.reviewRequest.findMany({ where: { projectId: { in: ids }, status: 'PENDING' }, orderBy: { createdAt: 'desc' } });
+  const seen = new Set<string>(); const one = rows.filter(r => { const k = `${r.targetType}:${r.targetId}`; if (seen.has(k)) return false; seen.add(k); return true; });
+  const me = user.email || user.userId;
+  return { rows: one, waiting: one.length, forMe: one.filter(r => r.submittedBy !== me).length, mine: one.filter(r => r.submittedBy === me).length };
+}
+export async function counts(projectIdOrSlug: string, user: AuthUser) { const { waiting, forMe, mine } = await pending(projectIdOrSlug, user); return { waiting, forMe, mine }; }
 
 export async function list(projectIdOrSlug: string, user: AuthUser, status?: string) {
   const { projectScope } = await import('../platform/scope.js');
