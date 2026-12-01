@@ -41,6 +41,12 @@ async function solveRule(projectId: string, slug: string, payload: any) {
   return (result as any).output;
 }
 
+/** One line per step for a sampled-out run: no data values, only the step, its status, time and how many rows it read or wrote. */
+function stepSummary(t: TraceStep): any {
+  const o: any = (t as any).output;
+  const n = o && typeof o === 'object' ? [o.rows, o.written].find(v => typeof v === 'number') : undefined;
+  return { id: t.nodeId, label: t.label, k: t.kind, s: t.status, ms: t.ms, ...(n !== undefined ? { n } : {}), ...((t as any).note ? { note: (t as any).note } : {}) };
+}
 export interface RunResult { output: any; trace: TraceStep[]; ms: number; version: number; flowId: string; executionId?: string; error?: string }
 
 /** Run a flow (published unless draft) and return output + trace. Nested decision flows are traced as children. */
@@ -77,7 +83,7 @@ export async function runArtifact(projectId: string, slugOrId: string, input: an
       environment: process.env.XRULES_ENV || null,
       targetType: o.record.targetType, operationId: o.record.operationId, bulkRunId: o.record.bulkRunId, requestId: o.record.requestId,
       apiKeyId: o.record.apiKeyId, ipAddress: o.record.ip, userAgent: o.record.ua,
-      trace: keepTrace ? (trace as any) : ({ summary: trace.map(t => ({ k: t.kind, s: t.status, ms: t.ms })) } as any),
+      trace: keepTrace ? (trace as any) : ({ summary: trace.map(t => stepSummary(t)) } as any),
       traceFull: keepTrace,
     } });
     executionId = ex.id;

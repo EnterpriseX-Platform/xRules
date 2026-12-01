@@ -48,8 +48,27 @@ export default function ExecutionDetailPage() {
       </div>
       <div className="bg-white mt-4">
         <div className="px-4 h-12 flex items-center text-[16px] border-b border-[#e0e0e0]">Rule trace</div>
-        <div className="p-4"><TraceView steps={Array.isArray(e.trace) ? e.trace : []} /></div>
+        {Array.isArray(e.trace) ? <div className="p-4"><TraceView steps={e.trace} /></div>
+          : Array.isArray(e.trace?.summary) ? <StepSummary steps={e.trace.summary} /> : <div className="px-4 py-6 text-[14px] text-[#525252]">No steps recorded</div>}
       </div>
     </div>
+  );
+}
+
+// a run that was not sampled for the full trace keeps one line per step (no data values)
+function StepSummary({ steps }: { steps: any[] }) {
+  return (
+    <table className="w-full text-[14px]">
+      <thead><tr className="text-left text-[12px] text-[#525252] border-b border-[#e0e0e0]">
+        <th className="px-4 h-10 font-normal">Step</th><th className="px-4 font-normal">Kind</th><th className="px-4 font-normal">Status</th><th className="px-4 font-normal text-right">Rows</th><th className="px-4 font-normal text-right">ms</th></tr></thead>
+      <tbody>{steps.map((x, i) => (
+        <tr key={x.id || i} className="border-b border-[#e0e0e0]">
+          <td className="px-4 h-10">{x.label || x.id || x.k}</td>
+          <td className="px-4 font-mono text-[12px] text-[#525252]">{x.k}</td>
+          <td className="px-4"><Tag tone={x.s === 'ok' ? 'green' : x.s === 'skipped' ? 'gray' : 'red'}>{x.s}</Tag>{x.note ? <span className="ml-2 text-[12px] text-[#525252]">{x.note}</span> : null}</td>
+          <td className="px-4 text-right font-mono text-[13px]">{x.n ?? ''}</td>
+          <td className="px-4 text-right font-mono text-[13px]">{x.ms ?? ''}</td>
+        </tr>))}</tbody>
+    </table>
   );
 }
