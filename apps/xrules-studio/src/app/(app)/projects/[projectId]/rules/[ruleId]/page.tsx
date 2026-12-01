@@ -61,9 +61,10 @@ export default function RuleDetailPage() {
   const tab: TabKey = (seg === 'tests' || seg === 'simulate' ? 'test' : (TABS.some(t => t.key === seg) ? seg : 'definition')) as TabKey;
   const setTab = (t: TabKey) => router.replace(`/p/${projectId}/rules/${ruleId}${t === 'definition' ? '' : `/${t === 'test' ? 'tests' : t}`}`, { scroll: false });
 
-  const { data: rule, isLoading } = useQuery({
+  const { data: rule, isLoading, error: loadError } = useQuery({
     queryKey: ['rule', ruleId],
     queryFn: () => rulesApi.get(ruleId),
+    retry: false,
   });
 
   useEffect(() => { if (rule?.topicId) rememberTopic(projectId, rule.topicId); }, [projectId, rule?.topicId]);
@@ -75,8 +76,9 @@ export default function RuleDetailPage() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['rule', ruleId] }),
   });
 
+  if (loadError) return <PageContent><div className="bg-white px-5 py-6 text-[14px] text-[#161616]">This rule is not there or you have no access to its project. <Link href={`/p/${projectId}/rules`}>Rules</Link></div></PageContent>;
   if (isLoading || !rule) {
-    return <PageContent><div /></PageContent>;
+    return <PageContent><div className="h-9 w-64 bg-[#e0e0e0] mb-4" /><div className="h-64 bg-white" /></PageContent>;
   }
 
   return (
