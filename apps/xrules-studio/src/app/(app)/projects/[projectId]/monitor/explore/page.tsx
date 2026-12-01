@@ -239,7 +239,7 @@ function Bars({ rows, keys, from, to, step, onZoom }: { rows: { t: number; outco
     <div className="px-4 pt-3 pb-2 relative">
       <svg viewBox={`0 0 ${W} ${H + 18}`} className="w-full h-[140px] select-none" preserveAspectRatio="none" {...drag.props}>
         <Axis from={from} to={to} h={H} />
-        {[...by].map(([t, m]) => { let y = H; const x = ((t - from) / (to - from)) * W; return (
+        {Array.from(by.entries()).map(([t, m]) => { let y = H; const x = ((t - from) / (to - from)) * W; return (
           <g key={t} onMouseEnter={() => setHover(t)} onMouseLeave={() => setHover(null)}>{keys.filter(k => m[k]).map(k => { const h = (m[k] / max) * (H - 4); y -= h; return <rect key={k} x={x} y={y} width={bw} height={h} fill={color(k, keys)} />; })}</g>); })}
         {drag.sel && <rect x={Math.min(drag.sel.a, drag.sel.b)} y={0} width={Math.abs(drag.sel.b - drag.sel.a)} height={H} fill="#0f62fe" opacity={0.12} />}
       </svg>
