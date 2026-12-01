@@ -363,7 +363,8 @@ export async function measureDecision(rule: any): Promise<{ value: number; messa
   const t = topicId ? await prisma.topic.findUnique({ where: { id: topicId }, select: { id: true, name: true, product: true, projectId: true } }) : null;
   if (!t) return { value: 0, message: 'Topic not found' };
   const cfg = (rule.config || {}) as { baseline?: BaselineMode; minDecisions?: number };
-  const to = new Date(); const from = new Date(to.getTime() - Math.max(60, rule.windowMin) * 60_000);
+  // whole hours inside the window (rollups are hourly): the last hour at 16:05 is 16:00–16:05, never 15:00–16:05
+  const to = new Date(); const start = to.getTime() - Math.max(60, rule.windowMin) * 60_000; const from = new Date(Math.ceil(start / HOUR) * HOUR);
   const p = await profileOf(topicId);
   const cur = (await sum(topicId, from, to)).total;
   const minN = cfg.minDecisions ?? 30;
@@ -404,7 +405,7 @@ export async function measureDecision(rule: any): Promise<{ value: number; messa
     return { value: Math.abs(d), message: `${what}: average limit ${Math.round(a.avgLimit).toLocaleString('en-US')} against ${Math.round(b.avgLimit).toLocaleString('en-US')} (${d >= 0 ? 'up' : 'down'} ${Math.abs(d).toFixed(1)}%)`, details };
   }
   if (rule.metric === 'decision_volume_change') {
-    const hours = Math.max(1, (to.getTime() - floorHour(from).getTime()) / HOUR);
+    const hours = Math.max(1 / 60, (to.getTime() - from.getTime()) / HOUR);
     const perHourNow = cur.n / hours, perHourBase = bl.total.n / (7 * 24);
     if (!perHourBase || cfg.baseline === 'expected') return { value: 0, message: 'No earlier volume', details };
     const d = ((perHourNow - perHourBase) / perHourBase) * 100;
