@@ -133,6 +133,7 @@ pipeline {
                     fi
                     kubectl -n "$NS" get deployment xrules-identity >/dev/null 2>&1 || kubectl apply -f deploy/qa/identity.yaml
                     kubectl apply -f deploy/qa/identity-ingress.yaml >/dev/null
+                    kubectl apply -f deploy/qa/api-ingress.yaml >/dev/null
                     kubectl -n "$NS" set env deployment/xrules-identity IDP_ISSUER="${PUBLIC_URL%/}/idp" >/dev/null
                     # the Studio signs in through it by default (Settings › Identity provider can point elsewhere)
                     kubectl -n "$NS" set env deployment/xrules-api SSO_ISSUER="${PUBLIC_URL%/}/idp" SSO_CLIENT_ID=xrules-studio SSO_LABEL="Sign in with SSO" >/dev/null
