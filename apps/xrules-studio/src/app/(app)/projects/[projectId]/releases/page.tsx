@@ -1,4 +1,5 @@
 'use client';
+import { GroupedList } from '@/components/ui/GroupedList';
 // Releases: immutable snapshots of the whole configuration. Compare any two, see what is live per environment,
 // promote to the next environment, export one, or ask to roll back to one (an approver agrees; that makes a new release).
 import { useEffect, useState } from 'react';
@@ -157,25 +158,22 @@ export default function ReleasesPage() {
       </div>
 
       <h2 className="text-[16px] text-[#161616] mb-2">History</h2>
-      <div className={box}>
-        {!rows.length ? <div className="px-4 py-5 text-[14px] text-[#525252] flex items-center gap-4"><span className="flex-1">No release yet. A release is a frozen copy of everything approved in this project.</span>{canRelease && <Btn kind="tertiary" onClick={() => { setName(new Date().toLocaleDateString('en-CA')); setCreating(true); }}>Make the first release</Btn>}</div> : (
-          <table className="w-full text-[14px] table-fixed">
-            <thead><tr className="bg-[#e0e0e0] text-left"><th className="h-10 px-4 font-semibold">Release</th><th className="px-4 font-semibold">Contents</th><th className="px-4 font-semibold w-[220px]">Made</th><th className="px-4 font-semibold w-[140px]">Live in</th><th className="w-12" /></tr></thead>
-            <tbody>{(rows as any[]).map((r, idx) => { const prev = (rows as any[])[idx + 1]; return (
-              <tr key={r.id} className="border-t border-[#e0e0e0]">
-                <td className="h-12 px-4 truncate"><span className="font-semibold">{r.name}</span>{r.status === 'revoked' && <span className="ml-2"><Status tone="draft">Revoked</Status></span>}</td>
-                <td className="px-4 truncate" title={contents(r)}>{contents(r)}{prev && <> · <button type="button" className="text-[#0f62fe] hover:underline" onClick={() => setCmp({ from: prev.id, to: r.id })}>what changed</button></>}</td>
-                <td className="px-4 truncate">{fmtTime(r.createdAt)}{byId[r.createdById] ? ` · ${byId[r.createdById]}` : ''}</td>
-                <td className="px-4 truncate">{liveIn(r.id) || '—'}</td>
-                <td className="px-1"><OverflowMenu items={[
-                  { label: 'Promote…', hidden: !canRelease || r.status === 'revoked' || !(envs as any[]).length, onClick: () => openPromote(r.id, nextEnvs[0]?.value || 'QA') },
-                  { label: 'Export', hidden: !r.manifest?.full, onClick: () => downloadFile(`/platform/ops/export?release_id=${r.id}&format=zip`, `${r.name}.zip`).catch(e => setMsg(e.message)) },
-                  { label: 'Roll back to this', hidden: !perms.write || !r.manifest?.full, onClick: () => { setRollback(r); askRollback.reset(); } },
-                  { label: 'Revoke', danger: true, hidden: !canRelease || r.status === 'revoked' || !!liveIn(r.id), onClick: () => revoke.mutate(r) },
-                ]} /></td>
-              </tr>); })}</tbody>
-          </table>)}
-      </div>
+      <GroupedList listKey="releases" groupDefault="none"
+        rows={(rows as any[]).map((r: any) => ({ ...r, owner: byId[r.createdById] || null, updatedAt: r.createdAt, status: r.status === 'revoked' ? 'Revoked' : liveIn(r.id) ? 'Live' : 'Made' }))}
+        emptyText="No release yet. A release is a frozen copy of everything approved in this project."
+        emptyCta={canRelease ? <Btn kind="tertiary" onClick={() => { setName(new Date().toLocaleDateString('en-CA')); setCreating(true); }}>Make the first release</Btn> : undefined}
+        columns={[
+          { header: 'Release', cell: (r: any) => <><span className="font-semibold">{r.name}</span>{r.status === 'revoked' && <span className="ml-2"><Status tone="draft">Revoked</Status></span>}</> },
+          { header: 'Contents', cell: (r: any) => { const idx = (rows as any[]).findIndex(x => x.id === r.id); const prev = (rows as any[])[idx + 1]; return <span title={contents(r)}>{contents(r)}{prev && <> · <button type="button" className="text-[#0f62fe] hover:underline" onClick={e => { e.stopPropagation(); setCmp({ from: prev.id, to: r.id }); }}>what changed</button></>}</span>; } },
+          { header: 'Made', width: '24%', cell: (r: any) => `${fmtTime(r.createdAt)}${r.owner ? ` · ${r.owner}` : ''}` },
+          { header: 'Live in', width: '14%', cell: (r: any) => liveIn(r.id) || '—' },
+        ]}
+        rowActions={(r: any) => [
+          { label: 'Promote…', hidden: !canRelease || r.status === 'revoked' || !(envs as any[]).length, onClick: () => openPromote(r.id, nextEnvs[0]?.value || '') },
+          { label: 'Export', hidden: !r.manifest?.full, onClick: () => { downloadFile(`/platform/ops/export?release_id=${r.id}&format=zip`, `${r.name}.zip`).catch(e => setMsg(e.message)); } },
+          { label: 'Roll back to this', hidden: !perms.write || !r.manifest?.full, onClick: () => { setRollback(r); askRollback.reset(); } },
+          { label: 'Revoke', danger: true, hidden: !canRelease || r.status === 'revoked' || !!liveIn(r.id), onClick: () => revoke.mutate(r) },
+        ]} />
 
       {cmp.from && cmp.to && (
         <div className={`${box} p-4 mt-4`}>

@@ -4,7 +4,7 @@ import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.
 import type { AuthUser } from '../middleware/auth.js';
 import { assertProjectAccess } from '../services/_access.js';
 
-const LISTS = ['rules', 'flows', 'apis', 'scorecards', 'products', 'tests'];
+const LISTS = ['rules', 'flows', 'apis', 'scorecards', 'products', 'tests', 'approvals', 'releases'];
 const ws = (u: AuthUser) => (u as any).tenant?.id as string;
 const clean = (tags: any) => Array.from(new Set((Array.isArray(tags) ? tags : []).map((t: any) => String(t).trim()).filter(Boolean))).slice(0, 50) as string[];
 

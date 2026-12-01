@@ -35,7 +35,7 @@ export default function ApisPage() {
   const create = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/platform/specs', { projectId, name: f.name, basePath: f.basePath || undefined, version: Number(f.version) || 1, description: f.description }), onSuccess: s => router.push(`/p/${projectId}/apis/${s.id}`) });
   return (
     <div className="page-pad">
-      <PageHead title="REST APIs" sub={specsFetched ? `${specs.length} API${specs.length === 1 ? '' : 's'}` : undefined} primary={perms.integrate ? <Btn onClick={() => setChoose(true)}>New API</Btn> : undefined} />
+      <PageHead title="REST APIs" sub={specsFetched ? `${specs.length} API${specs.length === 1 ? '' : 's'}` : undefined}  />
       {choose && <Modal title="New API" onClose={() => setChoose(false)}>
         <div className="grid gap-px bg-[#e0e0e0] border border-[#e0e0e0]">
           <button type="button" className="text-left bg-white px-4 py-3 hover:bg-[#e8e8e8]" onClick={() => { setChoose(false); setTopicOpen(true); const lt = lastTopic(projectId); if (lt && !topicId) setTopicId(lt); }}><div className="text-[14px] text-[#161616]">From a product</div><div className="text-[13px] text-[#525252]">Publishes a product's decision as an API</div></button>
@@ -61,7 +61,7 @@ export default function ApisPage() {
           </div>
         </Modal>
       )}
-      <GroupedList listKey="apis" tagKind="api" groupDefault="project" isLoading={!specsFetched}
+      <GroupedList primary={perms.integrate ? <Btn onClick={() => setChoose(true)}>New API</Btn> : undefined} listKey="apis" tagKind="api" groupDefault="project" isLoading={!specsFetched}
         rows={(specs as any[]).map(s => ({ ...s, product: s.topic?.name || null, project: s.project?.name || null, owner: s.createdBy?.email || null }))}
         emptyText="No APIs yet"
         hrefFor={(s) => `/p/${projectId}/apis/${s.id}`}

@@ -1,4 +1,5 @@
 'use client';
+import { GroupedList } from '@/components/ui/GroupedList';
 import { toastRemoved, toastChanged } from '@/lib/listRemove';
 import { tenantOfPath } from '@/lib/tenant-path';
 import { BulkBar, SelectBox, useSelection, Status, PassCount } from '@/components/ui/frame';
@@ -27,7 +28,7 @@ export default function ApprovalsPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const [tab, setTab] = useState('In review');
   const [open, setOpen] = useState<any>(null);
-  const { data: rows = [] } = useQuery({ queryKey: ['reviews', projectId], queryFn: () => api.get<any[]>(`/platform/reviews?project_id=${projectId}`) });
+  const { data: rows = [], isFetched: fetched } = useQuery({ queryKey: ['reviews', projectId], queryFn: () => api.get<any[]>(`/platform/reviews?project_id=${projectId}`) });
   const org = projectId === '_all';
   const { data: projects = [] } = useQuery({ queryKey: ['projects'], queryFn: projectsApi.list, enabled: org });
   const pname = (id: string) => (projects as any[]).find(p => p.id === id)?.name || '';
@@ -39,8 +40,8 @@ export default function ApprovalsPage() {
   const perms = usePerms();
   const pick = useSelection<string>();
   const bulk = tab === 'In review' && perms.approve;
-  const approveSelected = async () => {
-    const ids = Array.from(pick.sel); let ok = 0; const failed: string[] = [];
+  const approveSelected = async (given?: string[]) => {
+    const ids = given || Array.from(pick.sel); let ok = 0; const failed: string[] = [];
     for (const id of ids) { try { await api.post(`/platform/reviews/${id}/approve`, {}); ok++; } catch (e: any) { failed.push(e?.message || id); } }
     pick.clear(); qc.invalidateQueries({ queryKey: ['reviews'] });
     toastRemoved(`Approved ${ok} of ${ids.length}${failed.length ? ` · not approved: ${failed.slice(0, 2).join('; ')}` : ''}`);
@@ -52,20 +53,19 @@ export default function ApprovalsPage() {
     <div className="page-pad">
       <PageHead title={org ? 'Approvals inbox' : 'Approvals'} />
       <Tabs tabs={['In review', 'History']} value={tab} onChange={setTab} />
-      {bulk && <BulkBar count={pick.size} actions={[{ label: 'Approve selected', onClick: approveSelected }]} onCancel={pick.clear} />}
-      <Table head={[...(bulk ? [''] : []), 'Change', ...(org ? ['Project'] : []), 'Type', 'Requested by', 'When', 'Status', 'Decided by']} empty={!list.length ? <div className="px-4 py-6 text-[14px] text-[#525252]">{tab === 'In review' ? 'No changes waiting' : 'No decisions yet'}</div> : null}>
-        {list.map((r: any) => (
-          <tr key={r.id} className="cursor-pointer hover:bg-[#e8e8e8]" onClick={() => setOpen(r)}>
-            {bulk && <Td className="w-10"><SelectBox checked={pick.has(r.id)} onChange={() => pick.toggle(r.id)} label={`Select ${r.title}`} /></Td>}
-            <Td className="!whitespace-normal min-w-[220px]"><span className="font-semibold text-[#0f62fe]">{r.title}</span></Td>
-            {org && <Td>{pname(r.projectId)}</Td>}
-            <Td>{typeName(r.targetType)}</Td>
-            <Td><span className="block max-w-[180px] truncate" title={r.submittedBy}>{r.submittedBy}</span></Td><Td>{fmtTime(r.createdAt)}</Td>
-            <Td><Status tone={r.status === 'REJECTED' ? 'fail' : r.status === 'APPROVED' ? 'pass' : r.status === 'PENDING' ? 'attn' : 'draft'}>{r.status === 'PENDING' ? (r.signedOffAt ? 'Signed off · waiting approval' : 'Waiting') : ST[r.status]?.[1] || r.status}</Status></Td>
-            <Td>{r.reviewedBy ? <span className="block max-w-[220px] truncate" title={r.reviewedBy + (r.decisionNote ? ` · ${r.decisionNote}` : '')}>{r.reviewedBy}{r.decisionNote && <span className="text-[12px] text-[#525252]"> · {r.decisionNote}</span>}</span> : '—'}</Td>
-          </tr>
-        ))}
-      </Table>
+      <GroupedList listKey="approvals" groupDefault={org ? 'project' : 'none'} isLoading={!fetched}
+        rows={list.map((r: any) => ({ ...r, name: r.title, project: org ? pname(r.projectId) : null, owner: r.submittedBy, updatedAt: r.createdAt, status: r.status === 'PENDING' ? (r.signedOffAt ? 'Signed off' : 'Waiting') : ST[r.status]?.[1] || r.status }))}
+        emptyText={tab === 'In review' ? 'No changes waiting' : 'No decisions yet'}
+        onRowClick={(r: any) => setOpen(r)}
+        bulkActions={bulk ? [{ label: 'Approve selected', onClick: (rs: any[]) => approveSelected(rs.map(r => r.id)) }] : []}
+        columns={[
+          { header: 'Change', cell: (r: any) => <span className="font-semibold text-[#0f62fe]">{r.title}</span> },
+          ...(org ? [{ header: 'Project', cell: (r: any) => r.project }] : []),
+          { header: 'Type', cell: (r: any) => typeName(r.targetType) },
+          { header: 'Requested by', cell: (r: any) => <span title={r.submittedBy}>{r.submittedBy}</span> },
+          { header: 'When', cell: (r: any) => fmtTime(r.createdAt) },
+          { header: 'Status', cell: (r: any) => <Status tone={r.status === 'REJECTED' ? 'fail' : r.status === 'APPROVED' ? 'pass' : r.status === 'PENDING' ? 'attn' : 'draft'}>{r.status === 'PENDING' ? (r.signedOffAt ? 'Signed off · waiting approval' : 'Waiting') : ST[r.status]?.[1] || r.status}</Status> },
+        ]} />
     </div>
   );
 }
