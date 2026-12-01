@@ -139,7 +139,8 @@ async function start(flow: any, cfg: EventConfig, hash: string) {
   await admin.disconnect();
   const producer = kafka.producer({ idempotent: true, maxInFlightRequests: 1 }); await producer.connect();
   const consumer = kafka.consumer({ groupId: groupOf(flow, cfg), sessionTimeout: 30_000 }); await consumer.connect();
-  await consumer.subscribe({ topic: cfg.topic, fromBeginning: false });
+  // a new group starts at the earliest offset: nothing sent before the first start is lost (at least once)
+  await consumer.subscribe({ topic: cfg.topic, fromBeginning: true });
   const c = ctr(flow.id); c.error = null;
   await consumer.run({ partitionsConsumedConcurrently: 3, eachMessage: async ({ topic, partition, message }) => {
     await handleEvent(flow, cfg, producer, { topic, partition, offset: message.offset, key: message.key, value: message.value });

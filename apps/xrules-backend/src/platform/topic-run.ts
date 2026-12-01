@@ -55,6 +55,8 @@ export async function runTopic(topicId: string, input: any, opts: { overrides?: 
   const served = opts.serve ? await (await import('./units.js')).servingOverrides(t) : null;
   const overrides = served ? { ...served.overrides, ...(opts.overrides || {}) } : (opts.overrides || {});
   const res: any = await withDecisionDate(decisionDateIn(input) || set.decisionDate, () => runSteps(t, input, set, overrides, opts.cacheMs || 0));
+  // live decisions keep each library scorecard's own answer for the model validation report (never blocks the decision)
+  if (opts.serve) import('./scorecard-results.js').then(m => m.recordScorecards(t.id, res.trace, served?.release)).catch(() => {});
   return served ? Object.assign(res, { release: { id: served.releaseId, name: served.release, scope: served.scope || 'product' } }) : res;
 }
 

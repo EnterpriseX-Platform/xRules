@@ -69,7 +69,7 @@ export async function collect(projectId: string, { from, to }: Period) {
     FROM executions e LEFT JOIN flows fl ON fl.id = e."flowId" LEFT JOIN rules r ON r.id = e."ruleId"
       LEFT JOIN topics t ON t.id = COALESCE(fl."topicId", e.lineage->>'topicId')
     WHERE COALESCE(fl."projectId", r."projectId") = $1 AND e."createdAt" BETWEEN $2 AND $3
-      AND e."targetType" IS DISTINCT FROM 'challenger' AND e."targetType" IS DISTINCT FROM 'test'
+      AND e."targetType" IS DISTINCT FROM 'challenger' AND e."targetType" IS DISTINCT FROM 'test' AND e."targetType" IS DISTINCT FROM 'scorecard'
     GROUP BY 1, 2 ORDER BY 1, 3 DESC`, projectId, from, to);
   // the hourly decision rollups (Monitor) count every product decision, API or not; use them when there are any
   const roll = await prisma.decisionRollup.findMany({ where: { projectId, hour: { gte: new Date(from.getTime() - 3600_000 + 1), lte: to } } }).catch(() => [] as any[]);
