@@ -259,6 +259,8 @@ async function overridesFrom(projectId: string, content: any, extra: Record<stri
   for (const r of live) if (r.topicId && topicIds.includes(r.topicId) && !inRelease.has(r.id) && !extra[r.id] && !scorecards.has(r.slug)) o[r.id] = emptyDef(r.type);
   return { ...o, ...extra };
 }
+/** rule overrides for running a topic as one release has it (large-scale simulation: any two versions) */
+export async function releaseOverrides(projectId: string, releaseId: string) { const r = await prisma.release.findUnique({ where: { id: releaseId } }); const c = contentOf(r); if (!r || r.projectId !== projectId || !c) throw new NotFoundError('Release'); return { overrides: await overridesFrom(projectId, c), name: r.name }; }
 const mainTopic = (content: any) => { const ts = content?.topics || []; return ts.find((t: any) => t.product === content.key && Array.isArray(t.stages) && t.stages.length) || ts.find((t: any) => t.product === content.key) || ts[0] || null; };
 
 /** cases of every product a change touches, before and after: which cases change result */

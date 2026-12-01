@@ -85,6 +85,7 @@ export default function TopicPage() {
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
           <Link href={`/p/${projectId}/topics/${topicId}/challengers`} className="text-[#0f62fe] hover:underline">Champion and challenger</Link>
           <Link href={`/p/${projectId}/topics/${topicId}/impact`} className="text-[#0f62fe] hover:underline">What if</Link>
+          <Link href={`/p/${projectId}/topics/${topicId}/simulation`} className="text-[#0f62fe] hover:underline">Simulation</Link>
           {t.product && <Link href={`/p/${projectId}/go-live?product=${encodeURIComponent(t.product)}`} className="text-[#0f62fe] hover:underline">Ready to go live?</Link>}
         </div>
       </div>

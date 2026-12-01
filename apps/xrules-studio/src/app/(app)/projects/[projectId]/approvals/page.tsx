@@ -13,6 +13,7 @@ import { useTerms } from '@/lib/terms';
 import { tableSentences } from '@/components/review/sentences';
 import { SimResult } from '@/components/topic/TopicSimulate';
 import { rulesApi, projectsApi } from '@/lib/api';
+import { AttachSim } from '@/components/simulation/AttachSim';
 
 const TYPE: Record<string, string> = { rule: 'Rule', decision_flow: 'Decision flow', api_spec: 'REST API', release: 'Release', rollback: 'Roll back', topic: 'Topic',
   param_change: 'Live setting', unit_release: 'Release', unit_activate: 'Put live', unit_rollback: 'Roll back', experiment: 'Champion / challenger', experiment_promote: 'Champion / challenger', model: 'Model', scorecard: 'Scorecard', library: 'Shared rule', fix_session: 'Fix session', split_change: 'Champion / challenger split', trigger: 'Trigger', operation: 'REST API' };
@@ -130,6 +131,7 @@ function Review({ r, onClose }: { r: any; onClose: () => void }) {
             {fresh && passed < cases.length && <div className="mt-1 text-[13px] text-[#da1e28]">{(cases as any[]).filter(c => c.lastStatus !== 'PASS').map(c => c.name).join(', ')}</div>}</div>}
           {r.targetType === 'rule' && <div><div className="text-[14px] font-semibold text-[#161616] mb-2">Evidence</div>
             <Link href={`/p/${r.projectId}/rules/${r.targetId}/tests?compare=live`} className="text-[#0f62fe] hover:underline">Draft against Live, case by case</Link></div>}
+          <AttachSim review={r} />
           {pending && (own && !selfOk ? <div className="text-[#525252]">You requested this change, so someone else approves it.</div>
             : !perms.approve && !selfOk ? <div className="text-[#525252]">Only approvers can decide.</div>
             : <div><label htmlFor="rv-note" className="block text-[14px] font-semibold text-[#161616] mb-2">Reason, sent with your decision</label>

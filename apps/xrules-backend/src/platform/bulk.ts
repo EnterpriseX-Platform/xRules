@@ -202,7 +202,7 @@ async function runFor(id: string, user: AuthUser, perm: 'read' | 'write' = 'read
 }
 export async function list(projectIdOrSlug: string, user: AuthUser) {
   const p = await assertProjectAccess(projectIdOrSlug, user);
-  return prisma.bulkRun.findMany({ where: { projectId: p.id }, orderBy: { createdAt: 'desc' }, take: 100 });
+  return prisma.bulkRun.findMany({ where: { projectId: p.id, targetType: { not: 'simulation' } }, orderBy: { createdAt: 'desc' }, take: 100 });
 }
 export const get = (id: string, user: AuthUser) => runFor(id, user);
 export async function setStatus(id: string, action: 'pause' | 'resume' | 'cancel' | 'retry_errors', user: AuthUser) {

@@ -28,8 +28,9 @@ export const MODULES: ModuleDef[] = [
     { path: 'offers', label: 'Next best offer', icon: 'Rows3' },
   ] },
   // cases live in each rule's and product's Test tab; this is every run of them and each team's go-live status
-  { id: 'testing', label: 'Testing', audience: 'business', component: 'api', api: ['/test-suites', '/platform/tests', '/platform/bulk', '/simulations'], items: [
+  { id: 'testing', label: 'Testing', audience: 'business', component: 'api', api: ['/test-suites', '/platform/tests', '/platform/bulk', '/simulations', '/platform/sim-runs'], items: [
     { path: 'test-results', label: 'Test results', icon: 'ListChecks' },
+    { path: 'simulations', label: 'Simulations', icon: 'Rows3' },
   ] },
   { id: 'approvals', label: '', audience: 'business', component: 'api', api: [], items: [
     { path: 'approvals', label: 'Approvals', icon: 'BadgeCheck' },
@@ -73,6 +74,7 @@ export const TEAM_MENU: { path: string; label: string; icon: string; org?: boole
   { path: 'adaptive', label: 'Adaptive models', icon: 'Activity', need: [['models', ['edit', 'approve']]] },
   { path: 'offers', label: 'Next best offer', icon: 'Rows3', need: [['models', ['edit', 'approve']], ['products', ['edit', 'approve']]] },
   { path: 'test-results', label: 'Test results', icon: 'ListChecks', need: [['models', ['edit', 'approve']], ['products', ['edit', 'approve']], ['integration', ['edit']]] },
+  { path: 'simulations', label: 'Simulations', icon: 'Rows3', need: [['products', ['edit', 'approve']], ['models', ['edit', 'approve']]] },
   { path: 'apis', label: 'REST APIs', icon: 'Zap', need: [['integration', ['edit', 'approve']]] },
   { path: 'flows?kind=DECISION', label: 'Decision flows', icon: 'Workflow', need: [['integration', ['edit', 'approve']]] },
   { path: 'connections', label: 'Connections', icon: 'Database', need: [['integration', ['edit']]] },

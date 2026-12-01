@@ -144,6 +144,17 @@ r.get('/executions/:id/trace', authMiddleware, h(async req => {
 }));
 
 // ---- Bulk Runs
+// large-scale simulation (platform/simulation.ts): a topic over a whole dataset, version A vs version B
+const SIM = () => import('../platform/simulation.js');
+r.get('/sim-runs', authMiddleware, h(async req => (await SIM()).list(String(req.query.project_id), req.user, req.query.topic_id ? String(req.query.topic_id) : undefined)));
+r.get('/sim-runs/options', authMiddleware, h(async req => (await SIM()).options(String(req.query.topic_id), req.user)));
+r.get('/sim-runs/fields', authMiddleware, h(async req => (await SIM()).fields(String(req.query.project_id), String(req.query.dataset), req.user)));
+r.post('/sim-runs', authMiddleware, h(async req => (await SIM()).create(req.body, req.user), 201));
+r.post('/sim-runs/datasets/scale', authMiddleware, h(async req => (await SIM()).scaleDataset(req.body, req.user), 201));
+r.get('/sim-runs/:id', authMiddleware, h(async req => (await SIM()).get(req.params.id, req.user)));
+r.get('/sim-runs/:id/swaps', authMiddleware, h(async req => (await SIM()).swaps(req.params.id, req.user, req.query.dir === 'da' ? 'da' : 'ad')));
+r.post('/sim-runs/:id/:action(pause|resume|cancel)', authMiddleware, h(async req => (await SIM()).setStatus(req.params.id, req.params.action, req.user)));
+r.post('/sim-runs/:id/attach', authMiddleware, h(async req => (await SIM()).attach(req.params.id, String(req.body?.reviewId), req.user, !!req.body?.detach)));
 r.get('/bulk', authMiddleware, h(req => bulk.list(String(req.query.project_id), req.user)));
 r.post('/bulk', authMiddleware, h(async req => { if (req.body?.projectId) await (await import('../services/access.service.js')).assertCapable(req.user, 'run_bulk', { projectId: String(req.body.projectId) }); return bulk.createBulkRun(req.body, req.user); }, 201));
 r.get('/bulk/:id', authMiddleware, h(req => bulk.get(req.params.id, req.user)));

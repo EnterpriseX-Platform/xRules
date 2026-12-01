@@ -120,6 +120,7 @@ export function Sidebar() {
       ] }]),
       { id: 'testing', label: 'Testing', items: [
         { href: '/test-results', label: 'Test results', icon: ListChecks },
+        { href: '/simulations', label: 'Simulations', icon: Rows3 },
       ] },
       { id: 'approvals', label: '', items: [
         { href: '/approvals', label: 'Approvals', icon: BadgeCheck },
