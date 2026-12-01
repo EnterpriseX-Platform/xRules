@@ -22,6 +22,7 @@ export interface GLColumn<T> {
   header: string; cell: (row: T) => React.ReactNode; align?: 'left' | 'right'; width?: string;
   /** the value used to sort, filter and group by this column (defaults exist for Status, Type, Project, Product, Owner, Tags, When/Made/Changed, Version) */
   value?: (row: T) => any; type?: 'text' | 'number' | 'date';
+  /** the server's column name for sort and filter (server mode, /platform list params) */ serverKey?: string;
 }
 export interface GLRow { id: string; name: string; product?: string | null; project?: string | null; tags?: string[]; status?: string | null; owner?: string | null; updatedAt?: string | Date | null }
 type GroupBy = string; // 'product' | 'project' | 'tag' | 'status' | 'owner' | 'week' | 'month' | 'none' | `col:<header>`
@@ -48,14 +49,14 @@ function useUrlState(listKey: string) {
 }
 
 export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, hrefFor, onRowClick, isLoading, emptyText = 'Nothing here yet', emptyCta, groupDefault = 'product', primary, rowActions, bulkActions = [], server, defaultSort }: {
-  listKey: 'rules' | 'flows' | 'apis' | 'scorecards' | 'products' | 'tests' | 'approvals' | 'releases' | 'executions';
+  listKey: 'rules' | 'flows' | 'apis' | 'scorecards' | 'products' | 'tests' | 'approvals' | 'releases' | 'executions' | 'audit' | 'alerts' | 'decisions';
   tagKind?: 'rule' | 'flow' | 'api' | 'product';
   rows: T[]; columns: GLColumn<T>[]; hrefFor?: (row: T) => string | undefined; onRowClick?: (row: T) => void; isLoading?: boolean; emptyText?: string; emptyCta?: React.ReactNode; groupDefault?: GroupBy;
   primary?: React.ReactNode;
   rowActions?: (row: T) => { label: string; onClick?: () => void; href?: string; danger?: boolean; hidden?: boolean }[];
   bulkActions?: { label: string; onClick: (rows: T[]) => void }[];
   /** server paging: rows are one page; total counts all matching. The state (q, sort, dir, page, size, filters) is in the URL under `${listKey}.` */
-  server?: { total: number };
+  server?: { total: number; nextCursor?: string | null };
   /** the sort when the URL has none, e.g. { col: 'When', dir: 'asc' } for oldest first */ defaultSort?: { col: string; dir: 'asc' | 'desc' };
 }) {
   const router = useRouter();
@@ -258,7 +259,12 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
           </tbody>
         </table>
       </div>
-      {total > 50 && <div className="flex flex-wrap items-center gap-4 h-12 px-4 border-t border-[#e0e0e0] text-[14px]">
+      {server && server.nextCursor !== undefined && <div className="flex items-center gap-4 h-12 px-4 border-t border-[#e0e0e0] text-[14px]">
+        <span className="flex-1 tabular-nums text-[#525252]">{total.toLocaleString()} matching</span>
+        <button type="button" disabled={!url.get('stack')} className="h-10 px-3 hover:bg-[#e8e8e8] disabled:opacity-30" onClick={() => { const st = url.get('stack').split(',').filter(Boolean); const prev = st.pop() || ''; url.set({ cursor: prev === '-' ? null : prev || null, stack: st.join(',') || null }); }}>Newer</button>
+        <button type="button" disabled={!server.nextCursor} className="h-10 px-3 hover:bg-[#e8e8e8] disabled:opacity-30" onClick={() => url.set({ cursor: server.nextCursor!, stack: [...url.get('stack').split(',').filter(Boolean), url.get('cursor') || '-'].join(',') })}>Older</button>
+      </div>}
+      {total > 50 && !(server && server.nextCursor !== undefined) && <div className="flex flex-wrap items-center gap-4 h-12 px-4 border-t border-[#e0e0e0] text-[14px]">
         <span className="text-[#525252]">Items per page</span>
         <div className="w-[90px]"><Dropdown value={String(size)} onChange={v => url.set({ size: v, page: null })} options={[{ value: '50', label: '50' }, { value: '100', label: '100' }, { value: '200', label: '200' }]} /></div>
         <span className="flex-1 tabular-nums">{((page - 1) * size + 1).toLocaleString()}–{Math.min(page * size, total).toLocaleString()} of {total.toLocaleString()}</span>
@@ -319,4 +325,19 @@ export function useServerTableQuery(listKey: string) {
   const sp = useSearchParams();
   const g = (k: string) => sp?.get(`${listKey}.${k}`) || '';
   return { q: g('q'), sort: g('sort'), dir: g('dir') || 'asc', page: Math.max(1, Number(g('page')) || 1), size: Number(g('size')) || 50, f: g('f') };
+}
+
+/** The table's URL state as /platform list params (q, sort, f.<col>, page/size or cursor/size) for server mode. */
+export function useListParams(listKey: string, columns: { header: string; serverKey?: string; type?: string }[]) {
+  const sp = useSearchParams();
+  const g = (k: string) => sp?.get(`${listKey}.${k}`) || '';
+  const key = (h: string) => columns.find(c => c.header === h)?.serverKey;
+  const p = new URLSearchParams();
+  p.set('size', g('size') || '50');
+  if (g('cursor')) p.set('cursor', g('cursor')); else p.set('page', g('page') || '1');
+  if (g('q')) p.set('q', g('q'));
+  if (g('sort') && key(g('sort'))) p.set('sort', `${g('dir') === 'desc' ? '-' : ''}${key(g('sort'))}`);
+  let fl: any[] = []; try { fl = JSON.parse(g('f') || '[]'); } catch {}
+  for (const f of fl) { const k = key(f.col); if (!k) continue; if (f.values?.length) p.set(`f.${k}`, f.values.join(',')); if (f.min) p.set(`f.${k}.from`, f.min); if (f.max) p.set(`f.${k}.to`, f.max); }
+  return p.toString();
 }

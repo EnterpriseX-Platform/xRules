@@ -31,7 +31,7 @@ export default function ModelsPage() {
         title="Models"
         description="Train, evaluate and publish models · used by Model Call rules"
         stats={[{ label: 'Total', value: rows.length }]}
-        actions={<button className="btn-primary" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />New model</button>}
+        actions={<button className="btn-primary" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />Register model</button>}
       />
       <EntityTable
         rows={rows}
@@ -40,7 +40,7 @@ export default function ModelsPage() {
         emptyText="No models yet"
         emptyIcon={Brain}
         emptyBody="Register an ML or PMML artifact, then call it from a Rule of type MODEL_CALL."
-        emptyCta={<button className="btn-primary text-sm" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />Register a model</button>}
+        emptyCta={undefined}
         columns={[
           {
             header: 'Model',
@@ -89,7 +89,7 @@ function CreateModelDialog({ projectId, onClose, onCreated }: { projectId: strin
   });
 
   return (
-    <Modal title="New model" onClose={onClose} onSubmit={() => mut.mutate()} submitLabel={mut.isPending ? 'Creating' : 'Create'} submitDisabled={!name.trim() || mut.isPending} error={error}>
+    <Modal title="Register model" onClose={onClose} onSubmit={() => mut.mutate()} submitLabel={mut.isPending ? 'Creating' : 'Create'} submitDisabled={!name.trim() || mut.isPending} error={error}>
       <div>
         <label htmlFor="nm-name" className="label-section block mb-1.5">Name</label>
         <input id="nm-name" required className="input w-full" value={name} onChange={(e) => setName(e.target.value)} autoFocus />

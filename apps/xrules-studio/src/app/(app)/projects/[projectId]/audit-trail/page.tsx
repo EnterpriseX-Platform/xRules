@@ -1,4 +1,5 @@
 'use client';
+import { GroupedList, useListParams } from '@/components/ui/GroupedList';
 import Link from 'next/link';
 // Audit trail: who did what in this project (edits, submissions, approvals, releases, promotions, live parameters,
 // rollbacks, member changes). Read-only for everyone who can see the project.
@@ -70,50 +71,35 @@ function itemHref(a: any, projectId: string): string | null {
   return null;
 }
 
+const AUDIT_COLS = [
+  { header: 'When', serverKey: 'createdAt', type: 'date' as const },
+  { header: 'Who' },
+  { header: 'What', serverKey: 'action' },
+  { header: 'Detail' }, { header: 'Why' }, { header: 'Item' },
+];
 export default function AuditTrailPage() {
   const { projectId } = useParams<{ projectId: string }>();
-  const [before, setBefore] = useState<string | undefined>();
-  const [who, setWho] = useState('');
-  const { data = [], isLoading } = useQuery({
-    queryKey: ['audit-trail', projectId, before],
-    queryFn: () => api.get<any[]>(`/platform/audit?project_id=${projectId}&take=200${before ? `&before=${encodeURIComponent(before)}` : ''}`),
-  });
-  // sign-ins and Act as are noise for an auditor: hidden unless asked for
+  // server-side: search, filters, sort and cursor pages run on the server (the audit grows without end)
+  const params = useListParams('audit', AUDIT_COLS);
   const [noise, setNoise] = useState(false);
+  const { data: pg } = useQuery({ queryKey: ['audit-trail', projectId, params], queryFn: () => api.get<any>(`/platform/audit?project_id=${projectId}&${params}`), placeholderData: (p: any) => p });
   const isNoise = (a: any) => /^auth\./.test(String(a.action)) || /login|sign_?in|logout/.test(String(a.action));
-  const rows = data.filter(a => noise || !isNoise(a)).filter(a => !who || `${a.by} ${a.details?.actAs?.by || ''} ${label(a.action)} ${detail(a)}`.toLowerCase().includes(who.toLowerCase()));
+  const items = ((pg?.items || []) as any[]).filter(a => noise || !isNoise(a));
   return (
     <PageContent>
-      <PageHeader title="Change history" stats={isLoading ? [] : [{ label: 'Entries', value: rows.length }]} />
-      <div className="flex items-center gap-3 mb-4">
-        <input className="input flex-1" aria-label="Filter" placeholder="Filter by person or action" value={who} onChange={e => setWho(e.target.value)} />
-        <button type="button" role="switch" aria-checked={noise} onClick={() => setNoise(v => !v)} className="h-10 px-3 flex items-center gap-2 text-[14px] text-[#161616] hover:bg-[#e8e8e8] whitespace-nowrap">
-          <span aria-hidden className={`w-8 h-4 rounded-full relative ${noise ? 'bg-[#0f62fe]' : 'bg-[#8d8d8d]'}`}><span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white ${noise ? 'left-[18px]' : 'left-0.5'}`} /></span>
-          Show sign-ins
-        </button>
-        {before && <button className="h-10 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setBefore(undefined)}>Back to newest</button>}
-      </div>
-      <div className="bg-white overflow-x-auto">
-      <table className="w-full text-[14px]" data-testid="audit-trail">
-        <thead><tr className="text-left bg-[#e0e0e0]">
-          <th className="px-4 h-10 font-semibold">When</th><th className="px-4 font-semibold">Who</th><th className="px-4 font-semibold">What</th><th className="px-4 font-semibold">Detail</th><th className="px-4 font-semibold">Why</th><th className="px-4 font-semibold">Item</th>
-        </tr></thead>
-        <tbody>
-          {rows.map(a => (
-            <tr key={a.id} className={`border-t border-[#e0e0e0] ${a.details?.highlight || a.details?.fixSession ? 'bg-[#fff1f1]' : a.details?.actAs || a.details?.testingMode || String(a.action).startsWith('auth.act_as') ? 'bg-[#f4f4f4]' : ''}`} data-act-as={a.details?.actAs ? 'true' : undefined}>
-              <td className="px-4 py-2 whitespace-nowrap align-top">{fmtTime(a.at)}</td>
-              <td className="px-4 py-2 align-top">{a.by || '—'}{a.details?.actAs && <span className="block text-[12px] text-[#525252]">acting, signed in as {a.details.actAs.by}</span>}</td>
-              <td className="px-4 py-2 align-top">{label(a.action)}</td>
-              <td className="px-4 py-2 align-top text-[#525252]">{detail(a)}</td>
-              <td className="px-4 py-2 align-top text-[#525252]">{why(a)}</td>
-              <td className="px-4 py-2 align-top whitespace-nowrap">{itemHref(a, projectId) ? <Link prefetch={false} href={itemHref(a, projectId)!} className="text-[#0f62fe] hover:underline">{a.details?.executionId ? 'Decision trace' : 'Open'}</Link> : ''}</td>
-            </tr>
-          ))}
-          {!rows.length && !isLoading && <tr><td colSpan={6} className="px-4 py-6 text-[#525252]">No entries</td></tr>}
-        </tbody>
-      </table>
-      {data.length >= 200 && <button type="button" className="w-full h-10 px-4 text-left text-[14px] text-[#0f62fe] border-t border-[#e0e0e0] hover:bg-[#e8e8e8]" onClick={() => setBefore(String(data[data.length - 1].at))}>Show older entries</button>}
-      </div>
+      <PageHeader title="Audit trail" actions={<button type="button" role="switch" aria-checked={noise} onClick={() => setNoise(v => !v)} className="h-10 px-3 flex items-center gap-2 text-[14px] text-[#161616] hover:bg-[#e8e8e8] whitespace-nowrap">
+        <span aria-hidden className={`w-8 h-4 rounded-full relative ${noise ? 'bg-[#0f62fe]' : 'bg-[#8d8d8d]'}`}><span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white ${noise ? 'left-[18px]' : 'left-0.5'}`} /></span>Show sign-ins</button>} />
+      <GroupedList listKey={'audit' as any} groupDefault="none" server={{ total: pg?.total ?? 0, nextCursor: pg?.nextCursor ?? null }} isLoading={!pg}
+        rows={items.map(a => ({ ...a, name: label(a.action), owner: a.by, updatedAt: a.at, status: null }))}
+        emptyText="No entries"
+        columns={[
+          { header: 'When', width: '170px', serverKey: 'createdAt', type: 'date', value: (a: any) => a.at, cell: (a: any) => fmtTime(a.at) },
+          { header: 'Who', width: '200px', cell: (a: any) => <>{a.by || '—'}{a.details?.actAs && <span className="block text-[12px] text-[#525252]">acting, signed in as {a.details.actAs.by}</span>}</> },
+          { header: 'What', serverKey: 'action', value: (a: any) => a.action, cell: (a: any) => label(a.action) },
+          { header: 'Detail', cell: (a: any) => <span className="text-[#525252]" title={detail(a)}>{detail(a)}</span> },
+          { header: 'Why', cell: (a: any) => <span className="text-[#525252]" title={why(a)}>{why(a)}</span> },
+          { header: 'Item', width: '120px', cell: (a: any) => itemHref(a, projectId) ? <Link prefetch={false} href={itemHref(a, projectId)!} className="text-[#0f62fe] hover:underline">{a.details?.executionId ? 'Decision trace' : 'Open'}</Link> : '' },
+        ]} />
     </PageContent>
   );
 }

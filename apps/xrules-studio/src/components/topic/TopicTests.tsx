@@ -218,7 +218,7 @@ export function TopicTests({ projectId, topicId, focusId, canWrite = true, outpu
                 <span className={k.ok ? 'text-[#198038]' : 'text-[#da1e28]'}>{k.ok ? `${show(e.value)} · matches` : `${show(readPath(r.output, e.path))} · expected ${show(e.value)}`}</span></div>) : <div key={i} className="text-[#da1e28]">{k.message}</div>; })}
             {trace.length > 0 && <div><div className="text-[12px] text-[#525252] mb-1">How it was decided</div><ol className="m-0 pl-5 space-y-1.5">{trace.map(t => (
               <li key={t.id} className="break-words"><span className="font-semibold text-[#161616]">{t.name}</span>{' '}
-                {t.error ? <span className="text-[#da1e28]">could not run: {t.error}</span> : t.lines?.length ? <>used {t.lines.map((n: number, i: number) => <span key={n}>{i ? ', ' : ''}<Link href={`/p/${projectId}/rules/${t.id}?line=${n}`}>line {n}</Link></span>)}</> : <>no line applied</>}
+                {t.error ? <span className="text-[#da1e28]">could not run: {t.error}</span> : t.lines?.length ? <>used {t.lines.map((n: number, i: number) => <span key={n}>{i ? ', ' : ''}<Link href={`/p/${projectId}/rules/${t.id}?line=${n}`}>line {n}</Link></span>)}</> : t.output && typeof t.output === 'object' ? <>worked out {Object.entries(t.output).filter(([k]) => /^[A-Z]/.test(k)).slice(0, 3).map(([k, v]) => `${label(k)} ${show(v)}`).join(', ') || 'its values'}</> : <>no line applied</>}
                 {t.added?.length ? <> · set {t.added.join(', ')}</> : null}{t.decision ? <> · decision {t.decision}</> : null}</li>))}</ol></div>}
             <Link href={`/p/${projectId}/why?topic=${topicId}&case=${selCase.id}`} className="inline-block">Open full explanation</Link>
           </>); })()}
@@ -228,7 +228,7 @@ export function TopicTests({ projectId, topicId, focusId, canWrite = true, outpu
     </section>
   );
 }
-const readPath = (o: any, p: string) => String(p).replace(/^\$\.?/, '').split('.').filter(Boolean).reduce((a, k) => a?.[k], o);
+const readPath = (o: any, p: string) => { const k = String(p).replace(/^\$\.?/, ''); if (o && typeof o === 'object' && k in o) return o[k]; return k.split('.').filter(Boolean).reduce((a, x) => a?.[x], o); };
 /** What a calculation worked out for this case: "employee income 36,600 · ever reject 1". */
 function workedOut(o: any, label: (p: string) => string) {
   if (!o || typeof o !== 'object' || Array.isArray(o)) return show(o);

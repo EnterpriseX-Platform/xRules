@@ -22,7 +22,7 @@ function AdminPage() {
   const code = seg === 'tenants' ? path.split('/')[3] || '' : '';
   const tab: Tab = seg === 'users' ? 'Users' : seg === 'settings' ? 'Settings' : 'Organizations';
   const { data: me } = useQuery({ queryKey: ['me'], queryFn: () => api.get<any>('/auth/me') });
-  if (me && !(me as any).isSystemAdmin) return <PageContent><Notice kind="error">System admins only.</Notice></PageContent>;
+  if (me && !(me as any).isSystemAdmin) return <PageContent><div className="bg-white border border-[#e0e0e0] px-5 py-6 text-[14px] max-w-[640px]">The platform console is for system administrators. <a href="/" className="text-[#0f62fe] hover:underline">Back to your apps</a></div></PageContent>;
   // platform pages: /admin, /admin/tenants[/{code}], /admin/health, /admin/operators, /admin/audit
   if (!seg) return <Overview />;
   if (seg === 'tenants') return code ? <TenantDetail code={code} /> : <Tenants />;

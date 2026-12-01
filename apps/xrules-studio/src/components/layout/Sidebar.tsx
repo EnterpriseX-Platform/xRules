@@ -86,7 +86,9 @@ export function Sidebar() {
   let areas: { id: string; label: string; items: NavItem[] }[] = [];
   let title = '';
   let foot: NavItem | null = null;
-  if (level === 'system') {
+  if (level === 'system' && !(me as any)?.isSystemAdmin) {
+    title = ''; areas = [];
+  } else if (level === 'system') {
     title = 'Platform';
     areas = [{ id: 'sys', label: '', items: [
       { href: '/admin', label: 'Overview', icon: LayoutDashboard },

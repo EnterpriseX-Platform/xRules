@@ -123,22 +123,33 @@ export function CommandPalette() {
     { id: 'sec-drd', title: 'Dependency map', group: 'Go to', icon: Network, href: `/p/${projectId}/drd` },
   ] : [];
 
+  // more to find: APIs, data fields, approvals waiting and releases of this project (names, not slugs)
+  const { data: specsP = [] } = useQuery({ queryKey: ['specs', projectId], queryFn: () => import('@/lib/api').then(m => m.api.get<any[]>(`/platform/specs?project_id=${projectId}`)), enabled: open && !!projectId, staleTime: 30_000 });
+  const { data: vocabP = [] } = useQuery({ queryKey: ['vocab', projectId], queryFn: () => import('@/lib/api').then(m => m.api.get<any[]>(`/platform/vocabulary?project_id=${projectId}`)), enabled: open && !!projectId, staleTime: 30_000 });
+  const { data: reviewsP = [] } = useQuery({ queryKey: ['reviews', projectId], queryFn: () => import('@/lib/api').then(m => m.api.get<any[]>(`/platform/reviews?project_id=${projectId}`)), enabled: open && !!projectId, staleTime: 30_000 });
+  const { data: releasesP = [] } = useQuery({ queryKey: ['releases', projectId], queryFn: () => import('@/lib/api').then(m => m.api.get<any[]>(`/releases?project_id=${projectId}`)), enabled: open && !!projectId, staleTime: 30_000 });
+  const moreItems: Item[] = [
+    ...(specsP as any[]).map(x => ({ id: `api-${x.id}`, title: x.name, group: 'APIs', icon: ArrowRight, href: `/p/${projectId}/apis/${x.id}` })),
+    ...(vocabP as any[]).slice(0, 500).map(x => ({ id: `w-${x.id}`, title: x.term, subtitle: 'Data field', group: 'Data', icon: Database, href: `/p/${projectId}/vocabulary` })),
+    ...(reviewsP as any[]).filter(r => r.status === 'PENDING').map(r => ({ id: `rv-${r.id}`, title: r.title, subtitle: 'Waiting for approval', group: 'Approvals', icon: ScrollText, href: `/p/${projectId}/approvals?review=${r.id}` })),
+    ...(releasesP as any[]).map(r => ({ id: `rl-${r.id}`, title: r.name, group: 'Releases', icon: GitBranch, href: `/p/${projectId}/releases` })),
+  ];
   const projectItems: Item[] = (projects as any[]).map((p) => ({
-    id: `prj-${p.id}`, title: p.name, subtitle: p.slug, group: 'Projects',
+    id: `prj-${p.id}`, title: p.name, group: 'Projects',
     icon: FolderKanban, href: `/p/${p.id}`,
   }));
   const ruleItems: Item[] = (rules as any[]).map((r) => ({
-    id: `rul-${r.id}`, title: r.name, subtitle: `${r.slug} · ${r.type.toLowerCase().replace('_', ' ')}`,
+    id: `rul-${r.id}`, title: r.name, subtitle: r.type.toLowerCase().replace(/_/g, ' ').replace(/^./, (c: string) => c.toUpperCase()),
     group: 'Rules', icon: TYPE_ICON[String(r.type).toUpperCase()] || FileText,
     href: `/p/${projectId}/rules/${r.id}`,
   }));
   const flowItems: Item[] = (flows as any[]).map((f) => ({
-    id: `flw-${f.id}`, title: f.name, subtitle: f.slug, group: 'Flows',
+    id: `flw-${f.id}`, title: f.name, group: 'Flows',
     icon: Workflow, href: `/p/${projectId}/flows/${f.id}`,
   }));
 
   // the same name twice in one group (a rule kept in two folders, a topic and its copy) is listed once
-  const all = [...actions, ...topicItems, ...sections, ...projectItems, ...ruleItems, ...flowItems].filter((it, i, xs) => xs.findIndex(o => o.group === it.group && o.title === it.title) === i);
+  const all = [...actions, ...topicItems, ...sections, ...projectItems, ...ruleItems, ...flowItems, ...moreItems].filter((it, i, xs) => xs.findIndex(o => o.group === it.group && o.title === it.title) === i);
   const q = query.trim().toLowerCase();
   const filtered = q
     ? all.filter(i => i.title.toLowerCase().includes(q) || (i.subtitle || '').toLowerCase().includes(q))
