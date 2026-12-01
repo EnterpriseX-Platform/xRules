@@ -18,23 +18,24 @@ export default function ApisPage() {
   const { data: traffic } = useQuery({ queryKey: ['traffic', projectId, 24], queryFn: () => api.get<any>(`/platform/monitor/traffic?project_id=${projectId}&hours=24`) });
   const callsBySpec: Record<string, number> = {};
   for (const o of traffic?.operations || []) callsBySpec[`${o.basePath}/v${o.version}`] = (callsBySpec[`${o.basePath}/v${o.version}`] || 0) + o.calls;
-  const [topicOpen, setTopicOpen] = useState(false); const [topicId, setTopicId] = useState('');
+  const [topicOpen, setTopicOpen] = useState(false); const [topicId, setTopicId] = useState(''); const [via, setVia] = useState<'gateway' | 'own'>('gateway');
   const [addr, setAddr] = useState<ApiAddress>({ name: '', basePath: '', version: '1', operationPath: 'decide' });
   const { data: topics = [] } = useQuery({ queryKey: ['topics', projectId], enabled: topicOpen, queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
   const pickTopic = (id: string) => { setTopicId(id); const t = (topics as any[]).find(x => x.id === id); if (t) setAddr({ name: `${t.name} decision API`, basePath: slugOf(t.name), version: '1', operationPath: 'decide' }); };
   const tenant = (specs[0]?.url || '').split('/')[2] || '';
   const taken = specs.some((x: any) => x.basePath === addr.basePath && String(x.version) === addr.version) ? `/${addr.basePath}/v${addr.version} is already used` : null;
-  const addrOk = !!topicId && !Object.keys(addressErrors(addr)).length && !taken;
-  const fromTopic = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/platform/topics/${topicId}/api`, { name: addr.name.trim(), basePath: addr.basePath, version: Number(addr.version), operationPath: addr.operationPath || 'decide' }), onSuccess: r => router.push(`/p/${projectId}/apis/${r.spec.id}`) });
+  const addrOk = !!topicId && (via === 'gateway' || (!Object.keys(addressErrors(addr)).length && !taken));
+  const fromTopic = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/platform/topics/${topicId}/api`, via === 'gateway' ? { mode: 'gateway' } : { mode: 'own', name: addr.name.trim(), basePath: addr.basePath, version: Number(addr.version), operationPath: addr.operationPath || 'decide' }), onSuccess: r => router.push(`/p/${projectId}/apis/${r.spec.id}`) });
   const create = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/platform/specs', { projectId, name: f.name, basePath: f.basePath || undefined, version: Number(f.version) || 1, description: f.description }), onSuccess: s => router.push(`/p/${projectId}/apis/${s.id}`) });
   return (
     <div className="px-8 py-6">
       <PageHead title="REST APIs" sub={`${specs.length} API${specs.length === 1 ? '' : 's'}`} actions={perms.integrate ? (<><Btn kind="tertiary" onClick={() => setTopicOpen(true)}>API from a topic</Btn><Btn onClick={() => setOpen(true)}>New API</Btn></>) : undefined} />
       {topicOpen && (
-        <Modal title="API from a topic" onClose={() => setTopicOpen(false)} onSubmit={() => fromTopic.mutate()} submitLabel={fromTopic.isPending ? 'Publishing…' : 'Create and publish'} wide submitDisabled={!addrOk || fromTopic.isPending} error={fromTopic.error ? String((fromTopic.error as any).message) : null}>
+        <Modal title="API from a topic" onClose={() => setTopicOpen(false)} onSubmit={() => fromTopic.mutate()} submitLabel={via === 'gateway' ? 'Add and publish' : 'Create and publish'} wide submitDisabled={!addrOk || fromTopic.isPending} error={fromTopic.error ? String((fromTopic.error as any).message) : null}>
           <div className="grid gap-4">
-            <div><div className="text-[12px] text-[#525252] mb-1.5">Topic</div><Dropdown value={topicId} onChange={pickTopic} options={(topics as any[]).map((t: any) => ({ value: t.id, label: t.name }))} /></div>
-            {topicId && <AddressFields value={addr} onChange={setAddr} tenant={tenant} taken={taken} />}
+            <div><div className="text-[12px] text-[#525252] mb-1.5">Topic</div><Dropdown value={topicId} onChange={pickTopic} options={(topics as any[]).map((t: any) => ({ value: t.id, label: t.name, hint: t.product || undefined }))} /></div>
+            {topicId && <div><div className="text-[12px] text-[#525252] mb-1.5">API</div><Dropdown value={via} onChange={v => setVia(v as any)} options={[{ value: 'gateway', label: 'Add to the Decision gateway', hint: 'one endpoint for every product' }, { value: 'own', label: 'An API of its own' }]} /></div>}
+            {topicId && via === 'own' && <AddressFields value={addr} onChange={setAddr} tenant={tenant} taken={taken} />}
           </div>
         </Modal>
       )}
