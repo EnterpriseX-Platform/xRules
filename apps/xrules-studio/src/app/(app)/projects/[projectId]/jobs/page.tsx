@@ -29,7 +29,7 @@ export default function JobsPage() {
       <EntityTable
         rows={rows}
         isLoading={isLoading}
-        emptyText="No jobs yet — Integration Flows create jobs when triggered"
+        emptyText="No jobs yet"
         emptyIcon={Briefcase}
         columns={[
           { header: 'Job', cell: (j: any) => <span className="font-mono text-xs">{j.id.slice(0, 8)}…</span> },

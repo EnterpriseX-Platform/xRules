@@ -16,7 +16,7 @@ export function AccountChangedBar() {
   }, []);
   if (now === undefined) return null;
   return (
-    <div role="status" data-testid="account-changed" className="fixed top-0 inset-x-0 z-[100] flex items-center gap-3 px-4 h-10 text-[14px] bg-[#fcf4d6] text-[#161616] border-b border-[#f1c21b]">
+    <div role="status" data-testid="account-changed" className="shrink-0 flex items-center gap-3 px-4 h-10 text-[14px] bg-[#fcf4d6] text-[#161616] border-b border-[#f1c21b]">
       <span>{now ? <>Signed in as <b>{now}</b> now</> : 'Signed out'} · this tab is still {tabUserEmail()}</span>
       <button type="button" className="underline" onClick={() => window.location.reload()}>{now ? 'Reload' : 'Sign in'}</button>
     </div>

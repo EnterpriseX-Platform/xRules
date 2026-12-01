@@ -46,12 +46,16 @@ export async function decisions(projectIdOrSlug: string, user: AuthUser, hours =
     FROM executions e JOIN flows fl ON fl.id = e."flowId"
     WHERE fl."projectId" = ANY($1) AND e."createdAt" >= $2 AND e."targetType" IS DISTINCT FROM 'challenger' AND e."targetType" IS DISTINCT FROM 'test'`, ids, since(hours));
   // Every decision the project's flows and APIs answered counts (product decisions return no findings list).
-  const byAgency = await prisma.$queryRawUnsafe<any[]>(`
-    SELECT COALESCE(e.input->'context'->>'agencyCode', e.input->'body'->'context'->>'agencyCode') AS agency, count(*)::int AS n,
-      count(*) FILTER (WHERE jsonb_array_length(COALESCE(e.findings, '[]'::jsonb)) > 0)::int AS with_findings
+  // one row per product the flows and APIs decided for (from the flow's topic or the Product decision step)
+  const byProduct = await prisma.$queryRawUnsafe<any[]>(`
+    SELECT COALESCE(t.product, t.name) AS product, count(*)::int AS n,
+      count(*) FILTER (WHERE e.status = 'FAILED')::int AS failed,
+      round(avg(e.duration))::int AS avg_ms
     FROM executions e JOIN flows fl ON fl.id = e."flowId"
-    WHERE fl."projectId" = ANY($1) AND e."createdAt" >= $2 AND e.findings IS NOT NULL GROUP BY 1 ORDER BY with_findings DESC LIMIT 30`, ids, since(hours));
-  return { hours, totals: totals[0], byRule, byAgency };
+      LEFT JOIN topics t ON t.id = COALESCE(fl."topicId", e.lineage->>'topicId')
+    WHERE fl."projectId" = ANY($1) AND e."createdAt" >= $2 AND e."targetType" IS DISTINCT FROM 'challenger' AND e."targetType" IS DISTINCT FROM 'test'
+    GROUP BY 1 ORDER BY n DESC LIMIT 30`, ids, since(hours));
+  return { hours, totals: totals[0], byRule, byProduct };
 }
 
 export async function dataHealth(projectIdOrSlug: string, user: AuthUser) {

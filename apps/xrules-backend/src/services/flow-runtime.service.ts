@@ -317,7 +317,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         for (const slug of ctx.route?.after || []) { const o = await solve(String(slug), { ...mapped, ...r.output }); if (o && typeof o === 'object' && !Array.isArray(o)) ctx[data.outputAs || 'decision'] = { ...ctx[data.outputAs || 'decision'], ...o }; }
         const failed = (r.trace || []).filter((x: any) => x.error);
         if (failed.length) { stepStatus = 'error'; stepNote = failed.map((x: any) => `${x.name}: ${x.error}`).join('; '); }
-        stepOut = { outcome: r.output?.outcome, reason: r.output?.reason, ...(r.experiment ? { arm: r.experiment.arm } : {}) };
+        stepOut = { topicId: String(topicId), outcome: r.output?.outcome, reason: r.output?.reason, ...(r.experiment ? { arm: r.experiment.arm } : {}) };
         break;
       }
 

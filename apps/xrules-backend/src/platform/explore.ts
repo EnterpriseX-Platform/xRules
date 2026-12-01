@@ -43,7 +43,7 @@ const eventsSql = (all = false) => `
     COALESCE(r."projectId", f."projectId") AS project
   FROM executions e
     LEFT JOIN rules r ON r.id = e."ruleId" LEFT JOIN flows f ON f.id = e."flowId"
-    LEFT JOIN topics t ON t.id = COALESCE(r."topicId", f."topicId")
+    LEFT JOIN topics t ON t.id = COALESCE(r."topicId", f."topicId", e.lineage->>'topicId')
   WHERE ${all ? 'COALESCE(r."projectId", f."projectId") IS NOT NULL' : 'COALESCE(r."projectId", f."projectId") = ANY($1)'} AND e."createdAt" >= ${F} AND e."createdAt" < ${T}
     AND e."targetType" IS DISTINCT FROM 'test'
   UNION ALL

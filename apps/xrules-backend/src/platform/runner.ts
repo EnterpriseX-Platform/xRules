@@ -67,9 +67,12 @@ export async function runArtifact(projectId: string, slugOrId: string, input: an
     const findings = output && Array.isArray(output.findings) ? output.findings : (output?.body && Array.isArray(output.body.findings) ? output.body.findings : null);
     const failed = !!error || (output && (output.passed === false || output.body?.passed === false));
     const keepTrace = o.record.forceTrace || failed || (findings?.length ?? 0) > 0 || trace.some(t => t.status !== 'ok') || Math.random() < TRACE_SAMPLE;
+    // the product the flow decided for (a gateway's Product decision step), so logs and Explore can group by product
+    const topicId = trace.find((t: any) => t.output?.topicId)?.output?.topicId;
+    const lin = output?.lineage ?? output?.body?.lineage;
     const ex = await prisma.execution.create({ data: {
       flowId: art.id, flowVersion: art.version, input: input ?? {}, output: output ?? undefined,
-      findings: findings ?? undefined, lineage: output?.lineage ?? output?.body?.lineage ?? undefined,
+      findings: findings ?? undefined, lineage: topicId ? { ...(lin || {}), topicId } : lin ?? undefined,
       status: error ? 'FAILED' : 'SUCCESS', error, duration: ms,
       environment: process.env.XRULES_ENV || null,
       targetType: o.record.targetType, operationId: o.record.operationId, bulkRunId: o.record.bulkRunId, requestId: o.record.requestId,

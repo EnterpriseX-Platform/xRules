@@ -2,6 +2,7 @@
 
 import { FixSessionBar } from './FixSessionBar';
 import { ActAsBar } from './ActAs';
+import { AccountChangedBar } from './AccountChangedBar';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
 import { CommandPalette } from './CommandPalette';
@@ -14,6 +15,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <BesideProvider>
     <div className="flex flex-col h-screen overflow-hidden bg-bg">
+      <AccountChangedBar />
       <ActAsBar />
       <Topbar />
       <FixSessionBar />
