@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useListRemove } from '@/lib/listRemove';
 import { useEffect, useState } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api , downloadFile } from '@/lib/api';
 import { PageHead, Table, Td, Tag, Btn, Input, TextArea, Panel, Notice, Tabs, Modal } from '@/components/pipeline/ui';
@@ -19,6 +19,8 @@ export default function SpecPage() {
   const { projectId, specId } = useParams<{ projectId: string; specId: string }>();
   const qc = useQueryClient();
   const [tab, setTab] = useState('Operations');
+  // "API from a topic" could not publish (e.g. approval needed): say why it is still a draft
+  const notLive = useSearchParams().get('not_live');
   const { data: s } = useQuery({ queryKey: ['spec', specId], queryFn: () => api.get<any>(`/platform/specs/${specId}`) });
   const refresh = () => qc.invalidateQueries({ queryKey: ['spec', specId] });
   const publish = useMutation({ meta: { silent: true }, mutationFn: () => api.post(`/platform/specs/${specId}/publish`, {}), onSuccess: refresh });
@@ -44,6 +46,7 @@ export default function SpecPage() {
           <Btn onClick={() => publish.mutate()} disabled={publish.isPending}>Publish</Btn>
         </>} />
       {(publish.error || submit.error) && <div className="mb-4"><Notice kind="error">{String(((publish.error || submit.error) as any).message)}</Notice></div>}
+      {notLive && s.status !== 'published' && !publish.isSuccess && <div className="mb-4"><Notice kind="info">Saved as a draft, not live yet: {notLive}</Notice></div>}
       {publish.isSuccess && <div className="mb-4"><Notice kind="success">Live at {callUrl(s.url)}</Notice></div>}
       {moved && <div className="mb-4"><Notice kind="success">New version created as a draft. Submit it for review to publish it. {moved}</Notice></div>}
       {addrOpen && (

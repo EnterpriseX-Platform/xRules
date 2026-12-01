@@ -41,9 +41,9 @@ export function cronText(cron?: string | null): string {
   if (f.length !== 5 || !/^\d+$/.test(f[0]) || !/^\d+$/.test(f[1])) return cron;
   const t = `${f[1].padStart(2, '0')}:${f[0].padStart(2, '0')}`;
   const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  if (f[2] === '*' && f[3] === '*' && f[4] === '*') return `Daily ${t}`;
-  if (f[2] === '*' && f[3] === '*' && /^[0-6]$/.test(f[4])) return `Every ${days[+f[4]]} ${t}`;
-  if (/^\d+$/.test(f[2]) && f[3] === '*' && f[4] === '*') return `Monthly on day ${f[2]} ${t}`;
+  if (f[2] === '*' && f[3] === '*' && f[4] === '*') return `Every day at ${t}`;
+  if (f[2] === '*' && f[3] === '*' && /^[0-6]$/.test(f[4])) return `Every ${days[+f[4]]} at ${t}`;
+  if (/^\d+$/.test(f[2]) && f[3] === '*' && f[4] === '*') return `Monthly on day ${f[2]} at ${t}`;
   return cron;
 }
 

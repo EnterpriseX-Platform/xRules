@@ -188,7 +188,11 @@ function TryTab({ versions }: { versions: any[] }) {
       <Panel title="Result">
         {run.error && <Notice kind="error">{(run.error as any).message}</Notice>}
         {run.data && run.data.results.length > 1 && <Distribution results={run.data.results} />}
-        {run.data && <Table head={['#', 'Prediction', 'Probability', ...Object.keys(run.data.results[0]?.outputs || {})]}>{run.data.results.slice(0, 200).map((r: any, i: number) => <tr key={i}><Td mono>{i + 1}</Td><Td mono>{String(r.prediction)}</Td><Td mono>{r.probability !== undefined ? fmt(r.probability) : '—'}</Td>{Object.values(r.outputs || {}).map((x: any, j) => <Td key={j} mono>{fmt(x)}</Td>)}</tr>)}</Table>}
+        {run.data && (() => {
+          // extra outputs, leaving out one that only repeats the prediction (a regression's "predicted" field)
+          const rs: any[] = run.data.results; const keys = Object.keys(rs[0]?.outputs || {}).filter(k => !rs.every(r => String(r.outputs?.[k]) === String(r.prediction)));
+          return <Table head={['#', 'Prediction', 'Probability', ...keys]}>{rs.slice(0, 200).map((r: any, i: number) => <tr key={i}><Td mono>{i + 1}</Td><Td mono>{String(r.prediction)}</Td><Td mono>{r.probability !== undefined ? fmt(r.probability) : '—'}</Td>{keys.map(k => <Td key={k} mono>{fmt(r.outputs?.[k])}</Td>)}</tr>)}</Table>;
+        })()}
       </Panel>
     </div>
   );
@@ -239,9 +243,10 @@ function IoTab({ model, versions }: { model: any; versions: any[] }) {
       </Panel>
       <Panel title="What the model returns">
         <Table head={['Output', 'Meaning']}>
-          {(r.outputs || []).map((o: any) => <tr key={o.name}><Td mono>{o.feature === 'probability' ? `probability_${o.value}` : 'prediction'}</Td>
+          {(r.outputs || []).filter((o: any) => o.feature === 'probability').map((o: any) => <tr key={o.name}><Td mono>{o.feature === 'probability' ? `probability_${o.value}` : 'prediction'}</Td>
             <Td>{o.feature === 'probability' ? `Chance that ${r.target?.name || 'the target'} is ${o.value} (0 to 1)` : `Predicted ${r.target?.name || 'value'}`}</Td></tr>)}
-          <tr><Td mono>prediction</Td><Td>{r.function === 'classification' ? `The most likely ${r.target?.name || 'class'} (${(r.target?.values || []).join(' or ')})` : 'Predicted value'}</Td></tr>
+          {/* one prediction row, whatever the file lists as predicted outputs (a regression lists it again) */}
+          <tr><Td mono>prediction</Td><Td>{r.function === 'classification' ? `The most likely ${r.target?.name || 'class'} (${(r.target?.values || []).join(' or ')})` : `Predicted ${r.target?.name || 'value'}`}</Td></tr>
         </Table>
         {r.coefficients?.[0] && <div className="mt-3 text-[13px] text-[#525252] font-mono">starting value {fmt(r.coefficients[0].intercept)}{r.normalization && r.normalization !== 'none' ? ` · ${r.normalization} link` : ''}</div>}
       </Panel>

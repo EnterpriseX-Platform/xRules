@@ -86,7 +86,8 @@ export async function dryRunTopic(topicId: string, overrides: Record<string, any
   for (const c of cases) {
     const exps: Expectation[] = (c.expectations as any) || (c.expected ? [{ kind: 'equals', path: '$', value: c.expected }] : []);
     const t0 = Date.now(); let r: { status: number; body: any; ms: number; error?: string; steps?: any[] };
-    try { const x = await runTopic(topicId, c.input, { overrides }); r = { status: 200, body: x.output, ms: Date.now() - t0, steps: stepErrors(x.trace) }; }
+    // judged exactly like a saved case run (same call, the trace in the body), so "now" here matches the product's own count
+    try { const x = Object.keys(overrides || {}).length ? await runTopic(topicId, c.input, { overrides }) : await runTopic(topicId, c.input); r = { status: 200, body: { ...x.output, _trace: x.trace }, ms: Date.now() - t0, steps: stepErrors(x.trace) }; }
     catch (e: any) { r = { status: 500, body: null, ms: Date.now() - t0, error: e.message }; }
     const { checks, pass } = judge(exps, r);
     const result = Object.fromEntries(exps.filter(e => e.kind === 'equals' && e.path).map(e => [e.path!, read(r.body, e.path)]));

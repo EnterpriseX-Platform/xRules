@@ -14,6 +14,15 @@ const label = (t: string) => <div className="text-[12px] text-[#525252] mb-1.5">
 const lineText = (d: any) => `${d.object} ${d.name}${d.line ? `, line ${d.line}${d.label ? ` (${d.label})` : ''}` : d.label ? ` (${d.label})` : ''}: ${d.change}`;
 const val = (v: any) => (v === undefined ? '' : typeof v === 'string' ? v : JSON.stringify(v));
 
+// "product:New Acquisition" / "shared_rule:dsr-policy-library" as people read it: the unit's name and kind
+const KIND_WORD: Record<string, string> = { product: 'Product', shared_rule: 'Shared rule', api_rule: 'API rule', integration: 'Integration', model: 'Model', scorecard: 'Scorecard' };
+function unitWords(ref: string, units: any[]): string {
+  const [kind, ...rest] = String(ref || '').split(':'); const key = rest.join(':');
+  const u = units.find(x => x.id === ref || x.key === ref || `${x.kind}:${x.key}` === ref || `${x.kind}:${x.name}` === ref || (x.kind === kind && (x.key === key || x.name === key)));
+  const name = u?.name || key.replace(/-library$/, '').replace(/[-_]+/g, ' ');
+  return `${name} · ${u?.label || KIND_WORD[kind] || kind.replace(/_/g, ' ')}`;
+}
+
 export default function UnitsPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const qc = useQueryClient();
@@ -127,7 +136,7 @@ export default function UnitsPage() {
       </div>)}
 
       {tab === 'Dependencies' && (<Table head={['Unit', 'Uses', 'Why']}>
-        {(graph?.edges || []).map((e: any, i: number) => <tr key={i}><Td>{e.from}</Td><Td>{e.to}</Td><Td>{e.why}</Td></tr>)}
+        {(graph?.edges || []).map((e: any, i: number) => <tr key={i}><Td>{unitWords(e.from, units)}</Td><Td>{unitWords(e.to, units)}</Td><Td>{e.why}</Td></tr>)}
       </Table>)}
 
       {tab === 'Environment values' && (<>

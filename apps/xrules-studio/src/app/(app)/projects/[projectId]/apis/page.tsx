@@ -25,7 +25,7 @@ export default function ApisPage() {
   const tenant = (specs[0]?.url || '').split('/')[2] || '';
   const taken = specs.some((x: any) => x.basePath === addr.basePath && String(x.version) === addr.version) ? `/${addr.basePath}/v${addr.version} is already used` : null;
   const addrOk = !!topicId && (via === 'gateway' || (!Object.keys(addressErrors(addr)).length && !taken));
-  const fromTopic = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/platform/topics/${topicId}/api`, via === 'gateway' ? { mode: 'gateway' } : { mode: 'own', name: addr.name.trim(), basePath: addr.basePath, version: Number(addr.version), operationPath: addr.operationPath || 'decide' }), onSuccess: r => router.push(`/p/${projectId}/apis/${r.spec.id}`) });
+  const fromTopic = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/platform/topics/${topicId}/api`, via === 'gateway' ? { mode: 'gateway' } : { mode: 'own', name: addr.name.trim(), basePath: addr.basePath, version: Number(addr.version), operationPath: addr.operationPath || 'decide' }), onSuccess: r => router.push(`/p/${projectId}/apis/${r.spec.id}${r.publishError ? `?not_live=${encodeURIComponent(String(r.publishError).slice(0, 200))}` : ''}`) });
   const create = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/platform/specs', { projectId, name: f.name, basePath: f.basePath || undefined, version: Number(f.version) || 1, description: f.description }), onSuccess: s => router.push(`/p/${projectId}/apis/${s.id}`) });
   return (
     <div className="px-8 py-6">

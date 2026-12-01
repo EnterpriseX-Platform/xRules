@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { SchedulePicker } from '@/components/pipeline/SchedulePicker';
 import { PageHead, Table, Td, Tag, Btn, Input, Panel, fmtTime, cronText, Modal } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { usePerms } from '@/lib/perms';
@@ -34,7 +35,7 @@ export default function TriggersPage() {
           <div className="grid gap-4 md:grid-cols-3">
             <Input id="tr-name" label="Name" value={f.name} onChange={(v: string) => setF({ ...f, name: v })} />
             <div><div className="text-[12px] text-[#525252] mb-1.5">Starts on</div><Dropdown value={f.type} onChange={v => setF({ ...f, type: v })} options={Object.entries(TYPE).map(([value, label]) => ({ value, label }))} /></div>
-            {f.type === 'schedule' && <Input id="tr-cron" label="Schedule (cron)" mono value={f.cron} onChange={(v: string) => setF({ ...f, cron: v })} />}
+            {f.type === 'schedule' && <div className="md:col-span-3"><SchedulePicker value={f.cron} onChange={(cron: string) => setF({ ...f, cron })} /></div>}
           </div>
         </Modal>
       )}

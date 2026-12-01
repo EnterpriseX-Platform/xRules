@@ -7,6 +7,7 @@ import { PageContent, PageHeader } from '@/components/layout/AppShell';
 import { Pill } from '@/components/ui/Pill';
 import { environmentsApi, releasesApi } from '@/lib/api';
 import { Select } from '@/components/ui/Select';
+import { Modal, Input } from '@/components/pipeline/ui';
 
 export default function EnvironmentsPage() {
   const { projectId } = useParams<{ projectId: string }>();
@@ -20,29 +21,36 @@ export default function EnvironmentsPage() {
     queryFn: () => releasesApi.list(projectId),
   });
 
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState('');
+  const add = useMutation({ meta: { silent: true }, mutationFn: (n: string) => environmentsApi.create({ projectId, name: n.trim() }),
+    onSuccess: () => { setAdding(false); setName(''); qc.invalidateQueries({ queryKey: ['environments', projectId] }); } });
+  // the usual lanes not made yet, one click each
+  const lanes = ['QA', 'UAT', 'PROD'].filter(l => !(envs as any[]).some(e => String(e.name).toUpperCase() === l));
+
   return (
     <PageContent>
       <PageHeader
         title="Environments"
-        description="Pin a Release to dev / staging / prod — execute API resolves version per env"
         stats={isLoading ? [] : [{ label: 'Envs', value: envs.length }]}
         actions={
-          <button className="btn-primary" onClick={async () => {
-            const name = prompt('Environment name (e.g. prod)');
-            if (!name) return;
-            await environmentsApi.create({ projectId, name });
-            qc.invalidateQueries({ queryKey: ['environments', projectId] });
-          }}>
+          <button className="btn-primary" onClick={() => { setAdding(true); add.reset(); }}>
             <Plus className="h-3.5 w-3.5" />
             New Environment
           </button>
         }
       />
+      {adding && (
+        <Modal title="New environment" onClose={() => setAdding(false)} onSubmit={() => add.mutate(name)} submitLabel={add.isPending ? 'Adding…' : 'Add'} submitDisabled={!name.trim() || add.isPending} error={add.error ? String((add.error as any).message) : null}>
+          <Input id="env-name" label="Name" value={name} onChange={setName} placeholder="UAT" />
+          {lanes.length > 0 && <div className="mt-3 flex gap-2">{lanes.map(l => <button key={l} type="button" className="h-8 px-3 border border-[#8d8d8d] text-[14px] hover:bg-[#e8e8e8]" onClick={() => setName(l)}>{l}</button>)}</div>}
+        </Modal>
+      )}
       {isLoading ? <div /> :
        envs.length === 0 ? (
          <div className="card p-12 text-center">
            <GitBranch className="h-10 w-10 mx-auto text-subtle/40 mb-2" />
-           <div className="text-sm text-subtle">No environments — create dev/staging/prod</div>
+           <div className="text-sm text-subtle">No environments yet</div>
          </div>
        ) : (
          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">

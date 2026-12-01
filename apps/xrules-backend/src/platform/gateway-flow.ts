@@ -125,9 +125,13 @@ export async function addToGateway(topicId: string, body: { requestSchema?: any;
 
   let op = await findGateway(t.projectId);
   if (!op) {
-    const ws = (await prisma.project.findUnique({ where: { id: t.projectId } }))!.workspaceId;
+    const proj = (await prisma.project.findUnique({ where: { id: t.projectId } }))!; const ws = proj.workspaceId;
+    // the address is tenant-wide: the first project gets /decide, the next ones /<project>-decide (never a bare number)
+    const slug = String((proj as any).slug || proj.name || 'project').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'project';
+    const taken = async (x: string) => !!(await prisma.apiSpec.findFirst({ where: { basePath: x, version: 1, workspaceId: ws } }));
     let bp = 'decide'; let n = 1;
-    while (await prisma.apiSpec.findFirst({ where: { basePath: bp, version: 1, workspaceId: ws } })) bp = `decide-${++n}`;
+    if (await taken(bp)) bp = `${slug}-decide`;
+    while (await taken(bp)) bp = `${slug}-decide-${++n}`;
     const s = await specs.create({ projectId: t.projectId, name: 'Decision gateway', basePath: bp, version: 1, description: 'One API for every product: name the product in the path, send its fields, get one decision envelope back.' }, user);
     const o = await specs.addOperation(s.id, { method: 'POST', path: GATEWAY_OP, summary: 'Decide for a product' }, user);
     await prisma.flow.update({ where: { id: o.flowId }, data: { graph: gatewayGraph('Decision gateway', bp) as any, name: 'Decision gateway', kind: 'API' } });

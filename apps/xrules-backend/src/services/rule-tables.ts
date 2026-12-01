@@ -51,6 +51,9 @@ export function evalTable(t: RuleTable, get: (word: string) => any, name: string
   if (t.kind === 'split') {
     const seed = String(t.seed || name); const arms = t.arms || [];
     const pinned = get(`Split.${seed}`);
+    const hasPin = pinned !== undefined && pinned !== null && pinned !== '';
+    // an unfinished split (no word that keeps a case on its side, or fewer than two sides) answers nothing, never a side
+    if (!hasPin && (!t.key || arms.length < 2)) return { value: null as any, outputs: { [name]: null as any }, hit: { otherwise: true } } as any;
     const k = get(t.key);
     const label = pinned !== undefined && pinned !== null && pinned !== '' ? String(pinned)
       : pickArm(arms.map(a => ({ name: String(a.label), percent: Number(a.percent) || 0 })), k === undefined || k === null ? '' : String(k), seed);
