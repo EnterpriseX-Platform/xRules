@@ -515,6 +515,7 @@ model Connection {
   updatedAt DateTime @updatedAt
 
   @@unique([projectId, slug])
+  @@index([projectId, updatedAt])
   @@map("connections")
 }
 
@@ -894,6 +895,7 @@ model Execution {
   @@index([operationId, createdAt])
   @@index([targetType, createdAt])
   @@index([environment, createdAt])
+  @@index([status, createdAt])
   @@map("executions")
 }
 

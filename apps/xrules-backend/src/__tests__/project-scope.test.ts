@@ -68,3 +68,30 @@ test('monitor, traces and live decisions resolve to the selected project only', 
   assert.ok(!(await projectScope(undefined, user)).includes(B));
   assert.ok(!(await projectScope('_all', user)).includes(B));
 });
+
+test('list helper: filters, range, q, sort, group-by sit on top of the scope', async () => {
+  const { parseList, SPECS, wantsEnvelope } = await import('../platform/listquery.js');
+  const base = { projectId: A };
+  const lq = parseList(SPECS.executions, { 'f.status': 'success,failed', 'f.duration.from': '10', q: 'x', sort: 'duration', groupBy: 'status', cursor: 'c1', size: '20' }, base);
+  assert.deepEqual(lq.where.AND[0], base);                                 // scope first, never replaced
+  assert.deepEqual(lq.where.AND[1], { status: { in: ['SUCCESS', 'FAILED'] } });
+  assert.deepEqual(lq.where.AND[2], { duration: { gte: 10 } });
+  assert.deepEqual(lq.orderBy[0], { duration: 'asc' });
+  assert.equal(lq.take, 21); assert.deepEqual(lq.cursor, { id: 'c1' }); assert.equal(lq.groupBy, 'status');
+  assert.throws(() => parseList(SPECS.executions, { 'f.input': 'x' }), /Cannot filter/);
+  assert.throws(() => parseList(SPECS.executions, { sort: 'secret' }), /Cannot sort/);
+  assert.equal(wantsEnvelope({ project_id: A }), false);
+  const pg = parseList(SPECS.connections, { page: '3', size: '10' }, base);
+  assert.equal(pg.skip, 20);
+});
+
+test('execution list envelope: total and groups after scope + filters', async () => {
+  const seen: any[] = [];
+  Object.defineProperty(prisma, 'execution', { configurable: true, value: {
+    findMany: async (a: any) => { seen.push(a.where); return [{ id: 'e1', status: 'SUCCESS', createdAt: new Date(), input: {} }, { id: 'e2', status: 'SUCCESS', createdAt: new Date(), input: {} }]; },
+    count: async () => 7, groupBy: async () => [{ status: 'SUCCESS', _count: { _all: 7 } }] } });
+  const { listExecutions } = await import('../services/executions.service.js');
+  const r: any = await listExecutions({ project_id: A, size: '1', groupBy: 'status' } as any, user, user.tenant);
+  assert.equal(r.total, 7); assert.equal(r.nextCursor, 'e1'); assert.deepEqual(r.groups, [{ value: 'SUCCESS', count: 7 }]);
+  assert.deepEqual(seen[0].OR[0].rule.projectId.in, [A]);
+});

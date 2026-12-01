@@ -35,8 +35,10 @@ const fmt = (c: any, includeSecret = false) => ({
   createdAt: c.createdAt.toISOString(), updatedAt: c.updatedAt.toISOString(),
 });
 
-export async function list(projectIdOrSlug: string, user: AuthUser) {
+export async function list(projectIdOrSlug: string, user: AuthUser, q: Record<string, any> = {}) {
   const project = await assertProjectAccess(projectIdOrSlug, user);
+  const { wantsEnvelope, parseList, runList, SPECS } = await import('../platform/listquery.js');
+  if (wantsEnvelope(q)) { const r = await runList<any>(prisma.connection, parseList(SPECS.connections, q, { projectId: project.id })); return { ...r, items: r.items.map(c => fmt(c)) }; }
   const rows = await prisma.connection.findMany({ where: { projectId: project.id }, orderBy: { updatedAt: 'desc' } });
   return rows.map(c => fmt(c));
 }

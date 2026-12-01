@@ -43,7 +43,12 @@ export async function listExecutions(
     where.status = query.status.toUpperCase();
   }
 
-  const [executions, total] = await Promise.all([
+  // table operations (cursor, sort, filters, group-by, q) on top of the scope above
+  const { wantsEnvelope, parseList, runList, SPECS } = await import('../platform/listquery.js');
+  const env = wantsEnvelope(query as any);
+  const lq = env ? parseList(SPECS.executions, query as any, where) : null;
+  const res = lq ? await runList<any>(prisma.execution, lq, { include: { rule: { select: { id: true, name: true, type: true } }, flow: { select: { name: true } } } }) : null;
+  const [executions, total] = res ? [res.items, res.total] : await Promise.all([
     prisma.execution.findMany({
       where,
       orderBy: { createdAt: 'desc' },
@@ -72,5 +77,6 @@ export async function listExecutions(
       createdAt: e.createdAt.toISOString(),
     })),
     meta: { page, limit, total },
+    ...(res ? { total: res.total, size: res.size, nextCursor: (res as any).nextCursor ?? null, ...((res as any).groups ? { groups: (res as any).groups } : {}) } : {}),
   };
 }

@@ -13,7 +13,7 @@ function hashKey(key: string): string {
   return crypto.createHash('sha256').update(key).digest('hex');
 }
 
-export async function listApiKeys(workspaceSlug: string, user: AuthUser, projectIdOrSlug?: string) {
+export async function listApiKeys(workspaceSlug: string, user: AuthUser, projectIdOrSlug?: string, q: Record<string, any> = {}) {
   const workspace = await prisma.workspace.findUnique({ where: { slug: workspaceSlug } });
   if (!workspace) throw new NotFoundError('Workspace');
 
@@ -37,13 +37,15 @@ export async function listApiKeys(workspaceSlug: string, user: AuthUser, project
     const specs = [...projectIdsOf].filter(([, s]) => s.has(pid)).map(([id]) => id);
     where = { workspaceId: workspace.id, OR: [{ projectIds: { has: pid } }, { specIds: { hasSome: specs.length ? specs : ['\u0000'] } }, { AND: [{ projectIds: { isEmpty: true } }, { specIds: { isEmpty: true } }] }] };
   }
-  const keys = await prisma.apiKey.findMany({
+  const LQ = await import('../platform/listquery.js');
+  const res = LQ.wantsEnvelope(q) ? await LQ.runList<any>(prisma.apiKey, LQ.parseList(LQ.SPECS.apiKeys, q, where), { include: { createdBy: { select: { id: true, name: true, email: true } } } }) : null;
+  const keys = res ? res.items : await prisma.apiKey.findMany({
     where,
     orderBy: { createdAt: 'desc' },
     include: { createdBy: { select: { id: true, name: true, email: true } } },
   });
 
-  return keys.map(k => ({
+  const items = keys.map((k: any) => ({
     id: k.id,
     name: k.name,
     prefix: k.prefix,
@@ -58,6 +60,7 @@ export async function listApiKeys(workspaceSlug: string, user: AuthUser, project
     projectIds: k.projectIds,
     createdAt: k.createdAt.toISOString(),
   }));
+  return res ? { ...res, items } : items;
 }
 
 export async function createApiKey(

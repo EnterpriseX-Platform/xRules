@@ -7,7 +7,7 @@ const router = Router();
 router.get('/', authMiddleware, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const result = await executionsService.listExecutions(
-      req.query as { rule_id?: string; status?: string; page?: string; limit?: string; project_id?: string },
+      req.query as any,
       req.user!,
       req.tenant!,
     );
