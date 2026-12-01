@@ -125,8 +125,11 @@ export async function decideSnapshot(modelId: string, version: number, body: { d
   if (v.createdById === user.userId) throw new ForbiddenError('You took this snapshot; someone else approves it');
   const report = { ...((v.report as any) || {}), approvedById: user.userId, note: body?.note || (v.report as any)?.note || null };
   if (body?.decision === 'approve') {
-    await prisma.modelVersion.updateMany({ where: { modelId, status: 'PUBLISHED' }, data: { status: 'RETIRED' } });
-    await prisma.modelVersion.update({ where: { id: v.id }, data: { status: 'PUBLISHED', publishedAt: new Date(), report: report as any } });
+    // one step: the old snapshot never leaves live without the new one taking its place
+    await prisma.$transaction([
+      prisma.modelVersion.updateMany({ where: { modelId, status: 'PUBLISHED' }, data: { status: 'RETIRED' } }),
+      prisma.modelVersion.update({ where: { id: v.id }, data: { status: 'PUBLISHED', publishedAt: new Date(), report: report as any } }),
+    ]);
   } else {
     await prisma.modelVersion.update({ where: { id: v.id }, data: { status: 'FAILED', error: body?.note || 'Sent back by Model Validation', report: report as any } });
   }
