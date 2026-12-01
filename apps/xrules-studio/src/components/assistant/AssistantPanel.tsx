@@ -117,7 +117,7 @@ export function AssistantPanel() {
             {messages.map((m, i) => (
               <Bubble key={i} m={m} />
             ))}
-            {busy && (
+            {(mut.isPending || taskMut.isPending) && (
               <div className="flex items-start gap-2">
                 <div className="h-6 w-6 rounded-full bg-accent/15 flex items-center justify-center text-accent flex-shrink-0">
                   <Bot className="h-3 w-3" />
