@@ -215,7 +215,7 @@ const pick = (name?: string) => sources().find(s => s.name === (name || process.
 
 // ---------------------------------------------------------------- API
 /** Projects and products the user may view in the products area; a team limited to some products sees only those. */
-async function scoped(q: ExploreQuery, user: AuthUser): Promise<{ ids: string[]; q: ExploreQuery; scope?: string[] }> {
+async function scoped(q: ExploreQuery, user: AuthUser): Promise<{ ids: string[]; q: ExploreQuery; scope?: string[]; allows: (product: string | null) => boolean }> {
   const { can } = await import('../services/access.service.js');
   const ids: string[] = []; const products = new Set<string>(); let limited = false;
   for (const projectId of await projectScope(q.projectId, user)) {
@@ -225,11 +225,11 @@ async function scoped(q: ExploreQuery, user: AuthUser): Promise<{ ids: string[];
     for (const product of names) { if ((await can(user, 'products', 'view', { projectId, product })).allowed) products.add(product); else limited = true; }
   }
   if (!ids.length) throw new ForbiddenError('You cannot view decisions of this project');
-  if (!limited) return { ids, q };
+  if (!limited) return { ids, q, allows: () => true };
   // only the products the user's teams cover (decisions without a product are left out too)
   const want = q.include?.product?.length ? q.include.product.filter(p => products.has(p)) : [...products];
   const scope = products.size ? [...products] : ['\u0000none'];
-  return { ids, scope, q: { ...q, include: { ...(q.include || {}), product: want.length ? want : ['\u0000none'] } } };
+  return { ids, scope, allows: (product: string | null) => !!product && products.has(product), q: { ...q, include: { ...(q.include || {}), product: want.length ? want : ['\u0000none'] } } };
 }
 export async function query(q: ExploreQuery, user: AuthUser) { const s = await scoped(q, user); return pick(q.source).query(s.ids, s.q); }
 export async function labels(q: ExploreQuery, user: AuthUser) {
@@ -239,25 +239,37 @@ export async function labels(q: ExploreQuery, user: AuthUser) {
 }
 export const listSources = () => sources().map(s => ({ name: s.name, label: s.name === 'store' ? 'xRules decisions' : 'Loki' }));
 
+async function topicProduct(topicId?: string | null) { return topicId ? (await prisma.topic.findUnique({ where: { id: topicId }, select: { product: true } }))?.product ?? null : null; }
+async function runProduct(run: { targetType: string; targetId: string }) {
+  if (run.targetType === 'topic') return topicProduct(run.targetId);
+  if (run.targetType === 'rule') return topicProduct((await prisma.rule.findUnique({ where: { id: run.targetId }, select: { topicId: true } }))?.topicId);
+  return topicProduct((await prisma.flow.findUnique({ where: { id: run.targetId }, select: { topicId: true } }))?.topicId);
+}
+/** Same product scope as the stream: out of scope is refused. */
+async function guard(projectId: string, product: string | null, user: AuthUser) {
+  const s = await scoped({ projectId }, user);
+  if (!s.allows(product)) throw new ForbiddenError('This decision belongs to a product you cannot view');
+}
+
 /** One event in full: input, output and the steps that led to it. */
 export async function event(kind: string, id: string, user: AuthUser) {
   if (kind === 'decision') {
-    const e = await prisma.execution.findUnique({ where: { id }, include: { rule: { select: { projectId: true, slug: true, name: true } }, flow: { select: { projectId: true, slug: true, name: true } } } });
+    const e = await prisma.execution.findUnique({ where: { id }, include: { rule: { select: { projectId: true, slug: true, name: true, topicId: true } }, flow: { select: { projectId: true, slug: true, name: true, topicId: true } } } });
     if (e) {
-    await projectScope(e.rule?.projectId || e.flow?.projectId || '', user);
+    await guard(e.rule?.projectId || e.flow?.projectId || '', await topicProduct((e.rule as any)?.topicId ?? (e.flow as any)?.topicId), user);
     return { kind, id, at: e.createdAt, name: e.rule?.name || e.flow?.name, input: e.input, output: e.output, error: e.error, ms: e.duration, trace: e.trace, findings: e.findings, executionPage: true };
     }
   }
   if (kind === 'decision') {
     const d = await (prisma as any).experimentDecision.findUnique({ where: { id } });
-    if (d) { const x = await (prisma as any).experiment.findUnique({ where: { id: d.experimentId } }); await projectScope(x.projectId, user);
+    if (d) { const x = await (prisma as any).experiment.findUnique({ where: { id: d.experimentId } }); await guard(x.projectId, await topicProduct(x.topicId), user);
       return { kind, id, at: d.createdAt, name: `${x.name} (${d.arm})`, input: null, output: { outcome: d.outcome, decisionResult: d.result, line: d.line, arm: d.arm, key: d.key }, error: d.error, ms: d.ms }; }
     throw new NotFoundError('Decision');
   }
   if (kind === 'simulation') {
     const r = await prisma.bulkRunRow.findUnique({ where: { id }, include: { run: true } });
     if (!r) throw new NotFoundError('Simulation row');
-    await projectScope(r.run.projectId, user);
+    await guard(r.run.projectId, await runProduct(r.run), user);
     const out: any = r.output && typeof r.output === 'object' ? { ...(r.output as any) } : r.output;
     const why = out?._why; if (out) delete out._why;
     return { kind, id, at: r.run.startedAt, name: r.run.name, run: { id: r.run.id, name: r.run.name, targetType: r.run.targetType, targetId: r.run.targetId }, idx: r.idx, input: r.input, output: out, error: r.error, ms: r.ms, why };
@@ -267,13 +279,16 @@ export async function event(kind: string, id: string, user: AuthUser) {
 
 /** Two simulation runs side by side: totals, outcome and reason counts, latency, and rows whose answer changed. */
 export async function compare(projectId: string, a: string, b: string, user: AuthUser) {
-  const { ids } = await scoped({ projectId }, user);
+  const { ids, allows } = await scoped({ projectId }, user);
   const side = async (runId: string) => {
     const run = await prisma.bulkRun.findFirst({ where: { id: runId, projectId: { in: ids } } });
     if (!run) throw new NotFoundError('Simulation run');
+    if (!allows(await runProduct(run))) throw new ForbiddenError('This run belongs to a product you cannot view');
     const res = await store.query(ids, { projectId, from: new Date(+run.createdAt - 1000).toISOString(), to: new Date(+(run.finishedAt || new Date()) + 60_000).toISOString(), include: { run: [run.id] }, limit: 1 });
     return { id: run.id, name: run.name, status: run.status, total: res.total, errors: res.errors, p50: res.p50, p95: res.p95, outcome: res.breakdown.outcome, reason: res.breakdown.reason, createdAt: run.createdAt };
   };
+  // both runs are checked before anything is read
+  for (const id of [a, b]) { const run = await prisma.bulkRun.findFirst({ where: { id, projectId: { in: ids } } }); if (run && !allows(await runProduct(run))) throw new ForbiddenError('This run belongs to a product you cannot view'); }
   const [A, B] = [await side(a), await side(b)];
   const ev = (o: string, s: string) => outcomeOf(o, s);
   const diff = await prisma.$queryRawUnsafe<any[]>(`
