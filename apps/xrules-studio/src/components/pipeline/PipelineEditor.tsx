@@ -8,7 +8,7 @@ import { LinksBar } from '@/components/links/Links';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ReactFlow,
-  Background, BackgroundVariant, MarkerType, MiniMap, ConnectionLineType, ReactFlowProvider, addEdge, applyEdgeChanges, applyNodeChanges,
+  Background, BackgroundVariant, MarkerType, MiniMap, ConnectionLineType, ConnectionMode, ReactFlowProvider, addEdge, applyEdgeChanges, applyNodeChanges,
   useReactFlow, useViewport, type Connection, type Edge, type Node as RFNode, type NodeChange, type EdgeChange,
 } from '@xyflow/react';
 type Node = RFNode<any>;
@@ -35,9 +35,11 @@ const EDGE = { type: 'default', style: { stroke: '#3B4752', strokeOpacity: .55, 
 const RUN_EDGE = { style: { stroke: '#2E9A5B', strokeWidth: 3 }, markerEnd: { type: MarkerType.ArrowClosed, color: '#2E9A5B', width: 16, height: 16 } };
 // older graphs joined top / bottom ports, which no longer exist: every line now runs right port → left port
 const styleEdges = (es: Edge[]) => es.map(e => {
+  // legacy ids from the old cards ('b' out, 't' in, 'l0'… fan-in places) fall back to the default sides
   const sh = e.sourceHandle === 'b' || e.sourceHandle === 'r' ? undefined : e.sourceHandle;
+  const th = !e.targetHandle || e.targetHandle === 't' || e.targetHandle === 'l' || /^l\d+$/.test(e.targetHandle) ? undefined : e.targetHandle;
   const { targetHandle: _t, ...rest } = e as any;
-  return { ...EDGE, ...rest, sourceHandle: sh, id: e.id || `${e.source}-${e.target}-${e.sourceHandle || ''}`, animated: false };
+  return { ...EDGE, ...rest, sourceHandle: sh, targetHandle: th, id: e.id || `${e.source}-${e.target}-${e.sourceHandle || ''}`, animated: false };
 });
 
 export function PipelineEditor(props: { projectId: string; flowId: string; backHref: string; backLabel: string }) {
@@ -204,6 +206,19 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
       return { ...e, ...RUN_EDGE, ...(c != null ? { label: Number(c).toLocaleString('en-US'), labelShowBg: true, labelBgPadding: [6, 2] as [number, number], labelBgBorderRadius: 10, labelBgStyle: { fill: '#2E9A5B' }, labelStyle: { fill: '#fff', fontFamily: "'IBM Plex Mono', monospace", fontSize: 11.5, fontWeight: 600 } } : {}) };
     });
   }, [edges, testResult]);
+  // several lines into the left side of one step: one port each, in the order of where they come from
+  const drawn = useMemo(() => {
+    const pos = new Map(shown.map((n: any) => [n.id, n.position?.y ?? 0]));
+    const into = new Map<string, any[]>();
+    for (const e of shownEdges as any[]) if (!e.targetHandle) into.set(e.target, [...(into.get(e.target) || []), e]);
+    const slot = new Map<string, string>();
+    for (const [, es] of into) if (es.length > 1) [...es].sort((a, b) => (pos.get(a.source) ?? 0) - (pos.get(b.source) ?? 0) || String(a.sourceHandle).localeCompare(String(b.sourceHandle))).forEach((e, i) => slot.set(e.id, `l${i}`));
+    return {
+      nodes: shown.map((n: any) => { const k = into.get(n.id)?.length || 0; return k > 1 ? { ...n, data: { ...n.data, __in: k } } : n; }),
+      edges: (shownEdges as any[]).map(e => slot.has(e.id) ? { ...e, targetHandle: slot.get(e.id) } : e),
+    };
+  }, [shown, shownEdges]);
+
   const testRun = useMutation({
     mutationFn: async () => {
       let input: any;
@@ -310,7 +325,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
         {/* canvas */}
         <div className={`relative flex-1 min-w-0 ${shownView === 'steps' ? 'hidden' : ''}`} onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }} onDrop={onDrop}>
           <ReactFlow
-            nodes={shown} edges={shownEdges} nodeTypes={pipelineNodeTypes}
+            nodes={drawn.nodes} edges={drawn.edges} nodeTypes={pipelineNodeTypes} connectionMode={ConnectionMode.Loose}
             onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect}
             onNodeClick={(_, n) => setSelectedId(n.id)}
             onNodeDoubleClick={(_, n: any) => { if (/^topiccall$/i.test(String(n.type)) && n.data?.topicId) router.push(`/projects/${flow?.projectId || projectId}/topics/${n.data.topicId}`); }}

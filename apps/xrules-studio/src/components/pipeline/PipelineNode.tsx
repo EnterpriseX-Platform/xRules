@@ -27,11 +27,22 @@ const TONE: Record<string, Tone> = {
   rank: { tile: '#F1E8FF', ink: '#8A3FFC' }, pick: { tile: '#E5EFFF', ink: '#0F62FE' },
 };
 
+// colours a person can give a step (rf tokens): the tile and the left accent take it
+export const STEP_COLOURS: { name: string; tile: string; ink: string }[] = [
+  { name: 'Ink', tile: '#16202A', ink: '#FFFFFF' }, { name: 'Teal', tile: 'rgba(34, 184, 201, .18)', ink: '#0E7C89' },
+  { name: 'Blue', tile: '#DCE7FF', ink: '#2B5BD7' }, { name: 'Green', tile: 'rgba(46, 154, 91, .16)', ink: '#2E9A5B' },
+  { name: 'Yellow', tile: 'rgba(245, 200, 66, .28)', ink: '#8A6A00' }, { name: 'Copper', tile: 'rgba(181, 96, 47, .16)', ink: '#B5602F' },
+  { name: 'Red', tile: 'rgba(228, 69, 46, .14)', ink: '#C93A24' }, { name: 'Purple', tile: '#F1E8FF', ink: '#8A3FFC' },
+];
+
+const side = (pos: Position, id: string, type: 'source' | 'target', style: any) => <Handle key={`${type}-${id}`} type={type} position={pos} id={id} className={`${port} xr-side`} style={style} />;
+
 export function PipelineNode({ type, data, selected }: NodeProps) {
   const d: any = data || {};
   const m = metaFor(type);
   const Icon = m.icon;
-  const tone = TONE[type] || LOGIC;
+  const own = STEP_COLOURS.find(c => c.name === d.color);
+  const tone: Tone = own ? { tile: own.tile, ink: own.ink } : (TONE[type] || LOGIC);
   const sub = d.subtitle ?? m.sub?.(d);
   const failed = d.__status === 'error';
   const ran = d.__status === 'ok';
@@ -41,20 +52,28 @@ export function PipelineNode({ type, data, selected }: NodeProps) {
     : type === 'split' ? [{ id: 'champion', label: 'Champion' }, { id: 'challenger', label: 'Challenger' }] : m.end ? [] : [{ id: 'r' }];
   // "If it fails" line: any step can send its failure to an error handler
   if (d.onError && !m.end) outs.push({ id: 'error', label: 'If it fails' });
-  const h = Math.max(70, 14 + 24 * outs.length);
+  const h = Math.max(70, 14 + 24 * outs.length, 14 + 24 * (d.__in || 0));
   const portY = (i: number) => (h * (i + 1)) / (outs.length + 1);
   const first = /^(input|apiInput|apiinput|trigger)$/.test(String(type));
   const ring = failed ? 'inset 0 0 0 2px #E4452E' : selected ? 'inset 0 0 0 2px #16202A, 0 2px 4px rgb(0 0 0 / .1), 0 10px 22px rgb(0 0 0 / .08)' : 'inset 0 0 0 1px #AEB8B6, 0 1px 2px rgb(0 0 0 / .06), 0 4px 12px rgb(0 0 0 / .04)';
   return (
-    <div className="relative grid items-center gap-[10px] w-[192px] py-[10px] pl-[10px] pr-3 rounded-[10px] text-left"
-      style={{ height: h, gridTemplateColumns: '36px minmax(0, 1fr)', background: tone.card || '#FBFCFC', color: '#16202A', boxShadow: ring, fontFamily: "'IBM Plex Sans', system-ui, sans-serif" }}>
-      {!first && <Handle type="target" position={Position.Left} id="l" className={port} style={{ top: h / 2 }} />}
+    <div className="xr-node relative grid items-center gap-[10px] w-[192px] py-[10px] pl-[10px] pr-3 rounded-[10px] text-left"
+      style={{ minHeight: h, gridTemplateColumns: '36px minmax(0, 1fr)', background: tone.card || '#FBFCFC', color: '#16202A', boxShadow: ring, fontFamily: "'IBM Plex Sans', system-ui, sans-serif" }}>
+      {own && <span aria-hidden className="absolute left-0 top-[6px] bottom-[6px] w-[3px] rounded-r" style={{ background: own.ink }} />}
+      {!first && ((d.__in || 0) > 1
+        ? Array.from({ length: d.__in }).map((_, i) => <Handle key={`l${i}`} type="target" position={Position.Left} id={`l${i}`} className={port} style={{ top: (h * (i + 1)) / (d.__in + 1) }} />)
+        : <Handle type="target" position={Position.Left} id="l" className={port} style={{ top: h / 2 }} />)}
+      {/* the other sides: shown on hover, a line may start or end on any of them */}
+      {side(Position.Top, 'st', 'source', { left: '50%' })}{side(Position.Bottom, 'sb', 'source', { left: '50%' })}
+      {!first && side(Position.Left, 'sl', 'source', { top: h / 2 + 0.01 })}
+      {!first && side(Position.Top, 'tt', 'target', { left: '50%' })}{!first && side(Position.Bottom, 'tb', 'target', { left: '50%' })}
+      {side(Position.Right, 'tr', 'target', { top: h / 2 + 0.01 })}
       <span className="grid place-items-center w-9 h-9 rounded-[9px]" style={{ background: tone.tile, color: tone.ink, boxShadow: tone === END ? 'inset 0 0 0 1.5px #AEB8B6' : undefined }}>
         <Icon className="h-5 w-5" strokeWidth={1.7} />
       </span>
       <span className="grid gap-px min-w-0">
         <small className="text-[11.5px] leading-[15px] font-semibold uppercase tracking-[.02em] text-[#56636D] truncate">{m.label}</small>
-        <b className="text-[14.5px] leading-[19px] font-semibold truncate">{d.label || m.title}</b>
+        <b className="text-[14.5px] leading-[19px] font-semibold line-clamp-2 break-words">{d.label || m.title}</b>
         {d.__out ? <span className="text-[12.5px] leading-4 truncate tabular-nums text-[#2E9A5B]">{d.__out}</span> : sub && <span className="text-[12.5px] leading-4 truncate text-[#56636D]">{sub}</span>}
       </span>
       {ran && <span className="absolute -top-2 -left-2 grid place-items-center w-[18px] h-[18px] rounded-full bg-[#2E9A5B] text-white shadow-[0_0_0_2px_#FBFCFC]"><Check className="h-3 w-3" strokeWidth={2.6} /></span>}

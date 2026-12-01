@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Modal } from './ui';
+import { STEP_COLOURS } from './PipelineNode';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { api, rulesApi } from '@/lib/api';
 import { Dropdown } from './Dropdown';
@@ -172,6 +173,19 @@ export function MoreSettings({ k, d, set, projectId, end }: { k: string; d: any;
         <Pairs rows={d.fields || []} onChange={r => set({ fields: r })} a="column" b="from" aLabel="Column" bLabel="From field" />
         <div className="space-y-1.5"><Lbl>Update the row with the same (columns, comma list)</Lbl><In label="Key columns" mono value={(d.key || []).join(', ')} onChange={v => set({ key: v.split(',').map(x => x.trim()).filter(Boolean) })} /></div>
       </>}
+      <div className="space-y-1.5">
+        <Lbl>Colour</Lbl>
+        <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Colour">
+          <button role="radio" aria-checked={!d.color} title="Default" onClick={() => set({ color: undefined })}
+            className={`h-7 px-2 text-[12px] rounded-[7px] border ${!d.color ? 'border-[#16202A] border-2' : 'border-[#AEB8B6]'}`}>Default</button>
+          {STEP_COLOURS.map(c => (
+            <button key={c.name} role="radio" aria-checked={d.color === c.name} title={c.name} aria-label={c.name} onClick={() => set({ color: c.name })}
+              className="h-7 w-7 rounded-[7px] grid place-items-center" style={{ background: c.tile, boxShadow: d.color === c.name ? 'inset 0 0 0 2px #16202A' : 'inset 0 0 0 1px #AEB8B6' }}>
+              <span className="h-3 w-3 rounded-full" style={{ background: c.ink }} />
+            </button>
+          ))}
+        </div>
+      </div>
       {!end && !/^(input|apiInput|apiinput|trigger)$/.test(k) && (
         <label className="flex items-center gap-2 text-[14px]"><input type="checkbox" checked={!!d.onError} onChange={e => set({ onError: e.target.checked })} /> If it fails, go another way</label>
       )}

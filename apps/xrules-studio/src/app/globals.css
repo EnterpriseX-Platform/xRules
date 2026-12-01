@@ -221,3 +221,7 @@ main table td { font-size: 14px; }
 
 /* nothing smaller than 12px */
 main .text-\[9px\], main .text-\[10px\], main .text-\[10\.5px\], main .text-\[11px\], main .text-\[11\.5px\], main .text-xs { font-size: 12px !important; line-height: 16px; }
+
+/* flow steps: the top / bottom / other-side ports show on hover (a line may join any side) */
+.xr-node .xr-side { opacity: 0; transition: opacity .12s; }
+.xr-node:hover .xr-side, .react-flow__node.selected .xr-side { opacity: 1; }
