@@ -163,7 +163,8 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
     const el = wrap.current; if (!el || open || openStage) return;
     const draw = () => {
       const out: string[] = [];
-      if (rel) {
+      // an answer can come from many rules: highlighting says it, lines would only cross the cards
+      if (rel && focus?.startsWith('b:')) {
         const base = el.getBoundingClientRect(); const W = base.width;
         const at = (k: string) => { const n = el.querySelector(`[data-node="${CSS.escape(k)}"]`) as HTMLElement | null; if (!n) return null; const r = n.getBoundingClientRect(); return { l: r.left - base.left, r: r.right - base.left, y: r.top - base.top + Math.min(r.height / 2, 22) }; };
         rel.edges.forEach(([f, t]) => {
@@ -213,7 +214,7 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
 
   return (
     <div ref={wrap} className="relative grid gap-x-10 gap-y-4 lg:grid-cols-[180px_minmax(0,1fr)_200px] overflow-hidden" onClick={e => { if (!(e.target as HTMLElement).closest('[data-node],button,a')) setFocus(null); }}>
-      <svg className="absolute inset-0 w-full h-full pointer-events-none hidden lg:block z-10" aria-hidden>
+      <svg className="absolute inset-0 w-full h-full pointer-events-none hidden lg:block" aria-hidden>
         {paths.map((p, i) => <path key={i} d={p} fill="none" stroke="#0f62fe" strokeWidth={1.5} />)}
       </svg>
       <section className="min-w-0">
