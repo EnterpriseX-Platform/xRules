@@ -54,7 +54,7 @@ pipeline {
             steps {
                 script {
                     docker.withRegistry('', env.DOCKER_CREDENTIALS_ID) {
-                        env.PARTS.split(' ').each { p ->
+                        env.PARTS.split(' ').findAll { it }.each { p ->
                             def img = "${params.IMAGE_REPO}/xrules-${p}:${env.TAG}"
                             // Studio is served at the site root on QA (UAT uses /xrules)
                             def args = p == 'web' ? '--build-arg NEXT_PUBLIC_BASE_PATH= --build-arg NEXT_PUBLIC_BACKEND_URL=/xrules-api' : ''
