@@ -11,10 +11,10 @@ const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 // names that would meet a fixed public path or a decision id (GET /{tenant}/v{n}/decisions/{cuid})
 const RESERVED = /^v\d+$|^(rules|flows|data|auth|health|metrics|scores|openapi\.json|docs)$|^c[a-z0-9]{24}$/;
 
-const fmtOp = (o: any) => ({ id: o.id, specId: o.specId, method: o.method, path: o.path, summary: o.summary, requestSchema: o.requestSchema, responseSchema: o.responseSchema, flowId: o.flowId,
+const fmtOp = (o: any) => ({ id: o.id, specId: o.specId, method: o.method, path: o.path, publicPath: o.publicPath ?? null, deprecated: !!o.deprecated, rateLimitPerMin: o.rateLimitPerMin ?? null, targetType: o.targetType ?? null, summary: o.summary, requestSchema: o.requestSchema, responseSchema: o.responseSchema, flowId: o.flowId,
   flow: o.flow ? { id: o.flow.id, slug: o.flow.slug, status: o.flow.status.toLowerCase(), version: o.flow.version, nodes: (o.flow.graph?.nodes || []).length } : undefined });
 const fmt = (s: any) => ({ id: s.id, name: s.name, slug: s.slug, basePath: s.basePath, version: s.version, description: s.description, status: s.status.toLowerCase(), revision: s.revision, reviewState: s.reviewState,
-  projectId: s.projectId, // public address /{tenant}/v{n}/decisions[/{name}]; the old /api/{tenant}/{name}/v{n}/… still answers (deprecated)
+  ownerTeam: s.ownerTeam ?? null, sunsetAt: s.sunsetAt ?? null, hasDraft: !!s.draft, projectId: s.projectId, // public address /{tenant}/v{n}/decisions[/{name}]; the old /api/{tenant}/{name}/v{n}/… still answers (deprecated)
   url: apiPath(s.project?.workspace?.slug || '', s.basePath, s.version), legacyUrl: `/api/${s.project?.workspace?.slug ? s.project.workspace.slug + '/' : ''}${s.basePath}/v${s.version}`, operations: s.operations?.map(fmtOp), createdAt: s.createdAt.toISOString(), updatedAt: s.updatedAt.toISOString() });
 
 export async function list(projectIdOrSlug: string, user: AuthUser) {
@@ -167,6 +167,8 @@ export async function publish(specId: string, user: AuthUser, message?: string) 
   if (!s.operations.length) throw new ValidationError('Add at least one operation before publishing');
   const { assertPublishable } = await import('./governance.service.js');
   await assertPublishable(s.projectId, 'api_spec', s.id, user);
+  // the approved spec changes (schemas, addresses, limits) go live now; a breaking change to a live version is refused
+  await (await import('./apiops.service.js')).applyDraft(specId, user);
   for (const op of s.operations) {
     const f = op.flow;
     const last = await prisma.flowVersion.findFirst({ where: { flowId: f.id, status: 'PUBLISHED' }, orderBy: { version: 'desc' } });

@@ -1,19 +1,17 @@
 'use client';
 import { LifecycleBar, stageOf } from '@/components/ui/Lifecycle';
-import Link from 'next/link';
-import { useListRemove } from '@/lib/listRemove';
 import { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api , downloadFile, tenantApi } from '@/lib/api';
+import { api, tenantApi } from '@/lib/api';
 import { PageHead, Table, Td, Tag, Btn, Input, TextArea, Panel, Notice, Tabs, Modal } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { TraceView } from '@/components/pipeline/TraceView';
 import { usePerms } from '@/lib/perms';
 import { useRouter } from 'next/navigation';
+import { OperationsTab, SpecTab, DocsTab, VersionsTab } from '@/components/api/ApiSpec';
 import { AddressFields, addressErrors, callUrl, UrlCopy, type ApiAddress } from '@/components/pipeline/ApiAddress';
 
-const METHOD_TONE: Record<string, any> = { GET: 'blue', POST: 'green', PUT: 'orange', PATCH: 'orange', DELETE: 'red' };
 
 export default function SpecPage() {
   const perms = usePerms();
@@ -61,42 +59,13 @@ export default function SpecPage() {
           {live && addrChanged && <div className="mt-4 text-[14px]">This API is live. A changed address becomes version {addr.version} as a draft, published after approval; {s.url} keeps working.</div>}
         </Modal>
       )}
-      <Tabs tabs={['Operations', 'Test', 'Docs']} value={tab} onChange={setTab} />
-      {tab === 'Operations' && <Operations spec={s} projectId={projectId} onChange={refresh} />}
+      {s.sunsetAt && <div className="mb-4"><Notice kind="warning">Deprecated version: it answers until {new Date(s.sunsetAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</Notice></div>}
+      <Tabs tabs={['Operations', 'Spec', 'Docs', 'Versions', 'Test']} value={tab} onChange={setTab} />
+      {tab === 'Operations' && <OperationsTab specId={specId} projectId={projectId} />}
+      {tab === 'Spec' && <SpecTab specId={specId} />}
+      {tab === 'Docs' && <DocsTab specId={specId} />}
+      {tab === 'Versions' && <VersionsTab specId={specId} projectId={projectId} />}
       {tab === 'Test' && <TryIt spec={s} />}
-      {tab === 'Docs' && <Docs specId={specId} />}
-    </div>
-  );
-}
-
-function Operations({ spec, projectId, onChange }: any) {
-  const [addOpen, setAddOpen] = useState(false);
-  const [f, setF] = useState({ method: 'POST', path: '', summary: '', schema: '' });
-  const add = useMutation({ meta: { silent: true }, mutationFn: () => api.post(`/platform/specs/${spec.id}/operations`, { method: f.method, path: f.path, summary: f.summary, requestSchema: f.schema ? JSON.parse(f.schema) : undefined }), onSuccess: () => { setAddOpen(false); setF({ method: 'POST', path: '', summary: '', schema: '' }); onChange(); } });
-  const del = useListRemove<any>({ queryKey: ['spec', spec.id], noun: 'operation', name: o => `${o.method} ${o.path}`, remove: o => api.del(`/platform/operations/${o.id}`) });
-  return (
-    <div className="space-y-4">
-      <Table head={['Method', 'Path', 'Summary', 'Flow', '']} empty={!spec.operations?.length ? <div className="px-4 py-6 text-[14px] text-[#525252]">No operations yet</div> : null}>
-        {(spec.operations || []).map((o: any) => (
-          <tr key={o.id}>
-            <Td><Tag tone={METHOD_TONE[o.method]}>{o.method}</Tag></Td>
-            <Td mono>{o.path}</Td>
-            <Td>{o.summary}</Td>
-            <Td><Link className="text-[#0f62fe] hover:underline" href={projectId.startsWith('_') ? `/apis/${spec.id}/ops/${o.id}` : `/p/${projectId}/apis/${spec.id}/ops/${o.id}`}>Open flow</Link></Td>
-            <Td><button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => del.request(o)}>Remove</button></Td>
-          </tr>
-        ))}
-      </Table>
-      {del.confirm}
-      <div><Btn onClick={() => setAddOpen(true)}>Add operation</Btn></div>
-      {addOpen && <Modal title="Add operation" onClose={() => setAddOpen(false)} wide onSubmit={() => add.mutate()} submitLabel="Add" submitDisabled={!f.path || add.isPending} error={add.error ? String((add.error as any).message) : null}>
-        <div className="grid gap-4">
-          <div><div className="text-[12px] text-[#525252] mb-1.5">Method</div><Dropdown value={f.method} onChange={v => setF({ ...f, method: v })} options={['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map(m => ({ value: m, label: m }))} /></div>
-          <Input id="op-path" label="Path (parameters like {productCode})" mono value={f.path} onChange={(v: string) => setF({ ...f, path: v })} placeholder="/list-price/{productCode}" />
-          <Input id="op-sum" label="Summary" value={f.summary} onChange={(v: string) => setF({ ...f, summary: v })} />
-        </div>
-        <div className="mt-4"><TextArea id="op-schema" label="Body JSON Schema (optional)" rows={4} value={f.schema} onChange={(v: string) => setF({ ...f, schema: v })} /></div>
-      </Modal>}
     </div>
   );
 }
@@ -147,24 +116,6 @@ function TryIt({ spec }: any) {
           <TraceView steps={run.data.trace || []} />
         </>}
       </Panel>
-    </div>
-  );
-}
-
-function Docs({ specId }: { specId: string }) {
-  const { data } = useQuery({ queryKey: ['openapi', specId], queryFn: () => fetch(`${process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000'}/platform/specs/${specId}/openapi.json`, { headers: { Authorization: `Bearer ${localStorage.getItem('xrules_token') || ''}` } }).then(r => r.json()) });
-  if (!data) return null;
-  return (
-    <div className="space-y-3">
-      <div><button className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e0e0e0]" onClick={() => downloadFile(`/platform/specs/${specId}/openapi.json`, `openapi-${specId}.json`)}>Download OpenAPI 3</button></div>
-      {Object.entries(data.paths || {}).flatMap(([p, ms]: any) => Object.entries(ms).map(([m, op]: any) => (
-        <Panel key={`${m}${p}`} title={<span className="font-mono text-[14px]"><Tag tone={METHOD_TONE[m.toUpperCase()]}>{m.toUpperCase()}</Tag> {data.servers?.[0]?.url}{p}</span>}>
-          <div className="text-[14px] mb-2">{op.summary}</div>
-          {op.requestBody && <pre className="bg-[#f4f4f4] p-3 text-[12px] font-mono overflow-auto">{JSON.stringify(op.requestBody.content['application/json'].schema, null, 2)}</pre>}
-          <div className="text-[12px] text-[#525252] mt-2">Send header <span className="font-mono">X-API-Key</span> · Returns 400 if the body does not match the schema · 403 if the key has no access · 429 if the rate limit is exceeded</div>
-        </Panel>
-      )))}
-      <pre className="bg-white p-4 text-[12px] font-mono overflow-auto max-h-[400px]">{JSON.stringify(data, null, 2)}</pre>
     </div>
   );
 }

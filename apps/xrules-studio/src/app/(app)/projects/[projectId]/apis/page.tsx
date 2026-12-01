@@ -1,9 +1,9 @@
 'use client';
 import { MidText, CopyButton } from '@/components/ui/frame';
 import { GroupedList } from '@/components/ui/GroupedList';
+import { callUrl } from '@/components/pipeline/ApiAddress';
 import { lastTopic } from '@/lib/carry';
 import Link from 'next/link';
-import { callUrl } from '@/components/pipeline/ApiAddress';
 import { useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useMutation, useQuery } from '@tanstack/react-query';
@@ -68,6 +68,9 @@ export default function ApisPage() {
         columns={[
           { header: 'API', cell: (s: any) => <><div className="font-semibold">{s.name}</div>{s.description && <div className="text-[12px] text-[#525252]">{s.description}</div>}</> },
           { header: 'Path', width: '38%', cell: (s: any) => { const u = callUrl(s.url); let path = u; try { path = new URL(u).pathname; } catch {} return <span className="inline-flex items-center max-w-full"><MidText text={path} max={44} className="font-mono text-[13px] truncate" /><CopyButton value={u} /></span>; } },
+          { header: 'Version', cell: (s: any) => <span className="font-mono text-[13px]">v{s.version}{s.sunsetAt ? ' · deprecated' : ''}</span> },
+          { header: 'Operations', cell: (s: any) => <span className="font-mono text-[13px]">{(s.operations || []).length}</span>, align: 'right' },
+          { header: 'Owner team', cell: (s: any) => s.ownerTeam || '—' },
           { header: 'Status', cell: (s: any) => <>{s.status === 'published' ? <Tag tone="green">Live · rev {s.revision - 1}</Tag> : <Tag>Draft</Tag>}{s.reviewState === 'PENDING' && <span className="ml-1"><Tag tone="orange">In review</Tag></span>}</> },
           { header: 'Calls today', cell: (s: any) => <span className="font-mono text-[13px]">{(callsBySpec[`${s.basePath}/v${s.version}`] || 0).toLocaleString()}</span>, align: 'right' },
         ]}

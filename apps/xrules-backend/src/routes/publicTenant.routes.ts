@@ -50,25 +50,24 @@ async function keyOf(req: Request, res: Response) {
 
 const origin = (req: Request) => publicOrigin(`${req.protocol}://${req.get('host')}`);
 
-r.get('/:tenant/:ver/openapi.json', urlTenant, async (req, res, next) => {
+// OpenAPI 3.1 of every published API of the tenant and version (JSON or YAML), or of one API (…/apis/{api}/openapi.json)
+async function docs(req: Request, res: Response, next: NextFunction, apiKey?: string) {
   try {
     const k = await keyOf(req, res); if (!k) return;
-    const { openapi } = await import('../services/apispecs.service.js');
-    const version = Number(req.params.ver.slice(1));
-    const specs = await prisma.apiSpec.findMany({ where: { status: 'PUBLISHED', version, id: { in: k.specIds || [] }, project: { workspaceId: k.workspaceId } }, select: { id: true, basePath: true }, orderBy: { basePath: 'asc' } });
-    const paths: any = {}; let schemes: any = {};
-    for (const s of specs) {
-      const doc: any = await openapi(s.id, origin(req));
-      schemes = { ...schemes, ...(doc.components?.securitySchemes || {}) };
-      const post = Object.values(doc.paths || {}).map((v: any) => v.post).find(Boolean);
-      if (post) paths[s.basePath === GATEWAY_NAME ? '/decisions' : `/decisions/${s.basePath}`] = { post };
+    const A = await import('../services/apiops.service.js');
+    let specIds: string[] | undefined;
+    if (apiKey) {
+      const sp = await prisma.apiSpec.findFirst({ where: { workspaceId: k.workspaceId, version: Number(req.params.ver.slice(1)), status: 'PUBLISHED', OR: [{ slug: apiKey }, { basePath: apiKey }, { id: apiKey }] }, select: { id: true } });
+      if (!sp) return notFound(res);
+      specIds = [sp.id];
     }
-    paths['/decisions/{decisionId}'] = { get: { summary: 'One past decision', parameters: [{ name: 'decisionId', in: 'path', required: true, schema: { type: 'string' } }], responses: { 200: { description: 'OK' }, 404: { description: 'Not found' } } } };
-    res.json({ openapi: '3.0.3', info: { title: `${req.params.tenant} decisions`, version: req.params.ver },
-      servers: [{ url: `${origin(req)}/${req.params.tenant}/${req.params.ver}` }],
-      components: { securitySchemes: schemes }, security: [{ apiKey: [] }], paths });
+    const doc = await A.openapi31({ tenant: req.params.tenant, version: Number(req.params.ver.slice(1)), specIds, onlyPublished: true, origin: origin(req) });
+    if (/\.yaml$/.test(req.path)) { res.type('application/yaml').send(A.toYaml(doc)); return; }
+    res.json(doc);
   } catch (e) { next(e); }
-});
+}
+r.get('/:tenant/:ver/openapi.:ext(json|yaml)', urlTenant, (req, res, next) => docs(req, res, next));
+r.get('/:tenant/:ver/apis/:api/openapi.:ext(json|yaml)', urlTenant, (req, res, next) => docs(req, res, next, req.params.api));
 
 // which operation of a published API answers POST …/decisions[/{name}]
 const ops = new Map<string, { at: number; path: string | null }>();
@@ -100,6 +99,37 @@ async function decide(req: Request, res: Response, next: NextFunction, name: str
     return gateway(req, res, next);
   } catch (e) { next(e); }
 }
+
+// ---- operations by their public path (POST /decisions/new-acquisition, POST /scores/application-score, …)
+type PubOp = { re: RegExp; keys: string[]; method: string; basePath: string; internal: string };
+const pubCache = new Map<string, { at: number; ops: PubOp[] }>();
+export function invalidatePublic() { pubCache.clear(); }
+async function pubOps(tenant: string, version: number) {
+  const k = `${tenant}/${version}`; const hit = pubCache.get(k);
+  if (hit && Date.now() - hit.at < 15_000) return hit.ops;
+  const rows = await prisma.apiOperation.findMany({ where: { publicPath: { not: null }, spec: { status: 'PUBLISHED', version, project: { workspace: { slug: tenant } } } }, select: { method: true, path: true, publicPath: true, spec: { select: { basePath: true } } } });
+  const ops = rows.map(o => { const keys: string[] = []; const re = new RegExp('^' + String(o.publicPath).replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{(\w+)\}/g, (_m, a) => { keys.push(a); return '([^/]+)'; }) + '/?$'); return { re, keys, method: o.method, basePath: o.spec.basePath, internal: o.path }; })
+    // fixed words before {parameters}
+    .sort((a, b) => a.keys.length - b.keys.length);
+  pubCache.set(k, { at: Date.now(), ops });
+  return ops;
+}
+r.all('/:tenant/:ver/*', urlTenant, async (req, res, next) => {
+  try {
+    const path = '/' + (req.params as any)[0];
+    if (req.method === 'GET' && /^\/decisions\/c[a-z0-9]{24}$/.test(path)) return next();
+    const ops = await pubOps(req.params.tenant, Number(req.params.ver.slice(1)));
+    const hit = ops.map(o => ({ o, m: o.re.exec(path) })).filter(x => x.m);
+    if (!hit.length) return next();
+    const x = hit.find(h => h.o.method === req.method);
+    if (!x) { res.status(405).json({ error: { code: 'METHOD_NOT_ALLOWED', message: `Use ${[...new Set(hit.map(h => h.o.method))].join(', ')}` } }); return; }
+    const pp: any = {}; x.o.keys.forEach((k, i) => (pp[k] = decodeURIComponent(x.m![i + 1])));
+    // the operation's own path inside its API: parameters from the public path, else from the body ({product} on the gateway)
+    const filled = x.o.internal.replace(/\{(\w+)\}|:(\w+)/g, (_m, a, b) => encodeURIComponent(String(pp[a || b] ?? req.body?.[a || b] ?? req.body?.input?.[a || b] ?? '')));
+    req.params = { tenant: req.params.tenant, base: x.o.basePath, ver: req.params.ver, 0: filled.replace(/^\//, '') } as any;
+    return gateway(req, res, next);
+  } catch (e) { next(e); }
+});
 
 r.post('/:tenant/:ver/decisions', urlTenant, (req, res, next) => decide(req, res, next, GATEWAY_NAME));
 r.post('/:tenant/:ver/decisions/:name', urlTenant, (req, res, next) => isCuid(req.params.name) ? notFound(res) : decide(req, res, next, req.params.name));

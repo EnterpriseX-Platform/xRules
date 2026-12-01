@@ -2,19 +2,17 @@
 // (old /api/{name}/v{n}/… still resolves when exactly one tenant publishes that name; answers carry Deprecation/Sunset/Link)
 // key → spec permission → rate limit → schema → idempotency → run published operation flow.
 import { Router, type Request, type Response } from 'express';
-import Ajv from 'ajv';
+import { forAjv, fieldErrors } from '../utils/jsonschema.js';
+import { validatorFor } from '../utils/ajv.js';
 import { prisma } from '../config/database.js';
 import { validateApiKey } from '../services/apikeys.service.js';
 import { runArtifact, newRequestId } from '../platform/runner.js';
 import { runBatch } from '../platform/bulk.js';
 
 const r = Router();
-const ajv = new Ajv({ allErrors: true, strict: false });
-// compiled per schema object: a reloaded routing table (new schema) compiles again
-const validators = new WeakMap<object, any>();
 
 // ---- spec routing table (refreshed every 30 s or on demand)
-type Route = { workspaceId: string; specId: string; projectId: string; opId: string; flowId: string; method: string; re: RegExp; keys: string[]; requestSchema: any };
+type Route = { workspaceId: string; specId: string; projectId: string; opId: string; flowId: string; method: string; re: RegExp; keys: string[]; requestSchema: any; responseSchema: any; rateLimitPerMin: number | null; deprecated: boolean; sunsetAt: Date | null; publicPath: string | null };
 let table = new Map<string, Route[]>(); let loadedAt = 0;
 export function invalidateRoutes() { loadedAt = 0; }
 async function routes() {
@@ -28,7 +26,10 @@ async function routes() {
     const ops = s.operations.map(o => {
       const keys: string[] = [];
       const re = new RegExp('^' + o.path.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{(\w+)\}|:(\w+)/g, (_m, a, b) => { keys.push(a || b); return '([^/]+)'; }) + '/?$');
-      return { workspaceId: s.workspaceId, specId: s.id, projectId: s.projectId, opId: o.id, flowId: o.flowId, method: o.method, re, keys, requestSchema: o.requestSchema };
+      const comps = (s as any).components || {};
+      return { workspaceId: s.workspaceId, specId: s.id, projectId: s.projectId, opId: o.id, flowId: o.flowId, method: o.method, re, keys,
+        requestSchema: o.requestSchema ? forAjv(o.requestSchema, comps) : null, responseSchema: o.responseSchema ? forAjv(o.responseSchema, comps) : null,
+        rateLimitPerMin: (o as any).rateLimitPerMin ?? null, deprecated: !!(o as any).deprecated, sunsetAt: (s as any).sunsetAt ?? null, publicPath: (o as any).publicPath ?? null };
     });
     t.set(k, ops); t.set(legacy, ops);
   }
@@ -77,7 +78,10 @@ export const handler = async (req: Request, res: Response, next: any) => {
     (req as any).apiKeyPrefix = key.prefix; if (!(req as any).apiTenant) (req as any).apiTenant = key.workspaceSlug;
     // tenant in the URL: a key of another tenant gets 404 (existence is not leaked)
     if (key.workspaceId !== route.workspaceId) return req.params.tenant ? err(res, 404, 'NOT_FOUND', 'Not found') : err(res, 403, 'FORBIDDEN', 'This key belongs to another tenant');
-    if (!(key.specIds || []).includes(route.specId)) return err(res, 403, 'FORBIDDEN', 'This key may not call this API');
+    // a key names whole APIs (specIds) or single operations (operationIds)
+    if (!(key.specIds || []).includes(route.specId) && !(key.operationIds || []).includes(route.opId)) return err(res, 403, 'FORBIDDEN', 'This key may not call this operation');
+    if (route.rateLimitPerMin) { const o = allow(`${key.keyId}|${route.opId}`, route.rateLimitPerMin); if (!o.ok) return err(res, 429, 'RATE_LIMITED', `This operation takes ${route.rateLimitPerMin} calls a minute`); }
+    if (route.deprecated || route.sunsetAt) { res.setHeader('Deprecation', 'true'); if (route.sunsetAt) res.setHeader('Sunset', new Date(route.sunsetAt).toUTCString()); }
     const rl = allow(key.keyId, key.rateLimitPerMin || 600);
     res.setHeader('X-RateLimit-Remaining', String(rl.left));
     if (!rl.ok) return err(res, 429, 'RATE_LIMITED', 'Too many requests, try again next minute');
@@ -85,10 +89,8 @@ export const handler = async (req: Request, res: Response, next: any) => {
     const m = route.re.exec(path)!;
     const params: any = {}; route.keys.forEach((k, i) => (params[k] = decodeURIComponent(m[i + 1])));
     if (route.requestSchema && req.method !== 'GET' && !batch) {
-      let v = validators.get(route.requestSchema);
-      if (!v) { v = ajv.compile(route.requestSchema); validators.set(route.requestSchema, v); }
-      if (!v(req.body)) return err(res, 400, 'INVALID_REQUEST', 'Request body does not match the schema',
-        { details: v.errors.map((e: any) => ({ field: e.instancePath || e.params?.missingProperty, message: e.message })) });
+      const v = validatorFor(route.requestSchema);
+      if (!v(req.body)) { const details = fieldErrors(v.errors); return err(res, 400, 'INVALID_REQUEST', `The request has ${details.length} field error${details.length === 1 ? '' : 's'}`, { details }); }
     }
 
     if (batch) {
@@ -96,9 +98,9 @@ export const handler = async (req: Request, res: Response, next: any) => {
       if (!items) return err(res, 400, 'INVALID_REQUEST', 'Body must be { items: [...] }');
       if (items.length > 1000) return err(res, 413, 'TOO_MANY_ITEMS', 'At most 1,000 items per batch; use a Bulk Run for more');
       if (route.requestSchema) {
-        let v = validators.get(route.requestSchema); if (!v) { v = ajv.compile(route.requestSchema); validators.set(route.requestSchema, v); }
+        const v = validatorFor(route.requestSchema);
         const bad = items.findIndex((it: any) => !v(it));
-        if (bad >= 0) return err(res, 400, 'INVALID_REQUEST', `items[${bad}] does not match the schema`, { details: v.errors });
+        if (bad >= 0) return err(res, 400, 'INVALID_REQUEST', `items[${bad}] does not match the schema`, { details: fieldErrors(v.errors).map(d => ({ ...d, field: `items[${bad}].${d.field}` })) });
       }
       const results = await runBatch(route.projectId, route.flowId, items, 8);
       return res.json({ count: results.length, results });
@@ -116,6 +118,12 @@ export const handler = async (req: Request, res: Response, next: any) => {
     if (result.error) { status = 500; body = { error: { code: 'FLOW_ERROR', message: result.error, requestId } }; }
     else if (result.output?.__apiResponse) { status = result.output.status; body = result.output.body; for (const [h, v] of Object.entries(result.output.headers || {})) res.setHeader(h, String(v)); }
     if (body && typeof body === 'object' && !Array.isArray(body) && result.executionId) res.setHeader('X-Execution-Id', result.executionId);
+    // outside production the answer is checked against the response schema too (header X-Response-Check)
+    if (route.responseSchema && status === 200 && !/^prod/i.test(process.env.XRULES_ENV || '')) {
+      const rv = validatorFor(route.responseSchema);
+      if (rv(body)) res.setHeader('X-Response-Check', 'ok');
+      else { const d = fieldErrors(rv.errors); res.setHeader('X-Response-Check', `failed: ${d.slice(0, 5).map(x => `${x.field} ${x.message}`).join('; ').replace(/[^\x20-\x7e]/g, '?').slice(0, 400)}`); }
+    }
     if (ik && status < 500) idem.set(ik, { at: Date.now(), status, body });
     res.status(status).json(body);
   } catch (e: any) {

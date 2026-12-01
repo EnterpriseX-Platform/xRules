@@ -7,7 +7,8 @@
 // slug of its product name (or topic name). A product may add rules before / after its decision
 // (settings.gateway.before / after: rule slugs) without copying the flow. The answer is one envelope for every product.
 import { publicOrigin } from '../utils/public-url.js';
-import Ajv from 'ajv';
+import { forAjv, fieldErrors } from '../utils/jsonschema.js';
+import { validatorFor } from '../utils/ajv.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
@@ -17,7 +18,6 @@ import * as specs from '../services/apispecs.service.js';
 import { invalidateArtifacts } from './runner.js';
 
 export const GATEWAY_OP = '/{product}';
-const ajv = new Ajv({ allErrors: true, strict: false });
 
 export const productSlug = (t: { product?: string | null; name: string }) => generateSlug(t.product || t.name) || 'product';
 
@@ -67,16 +67,14 @@ export async function route(projectId: string | undefined, input: any) {
   return { route: r };
 }
 
-const validators = new WeakMap<object, any>();
-/** Check the request against the routed product's contract. */
+/** Check the request against the routed product's request schema (the product's part of the gateway's API spec). */
 export function check(r: Route | undefined, body: any, branch?: string) {
   if (!r?.requestSchema) return null;
-  let v = validators.get(r.requestSchema);
-  if (!v) { v = ajv.compile(r.requestSchema); validators.set(r.requestSchema, v); }
+  const v = validatorFor(forAjv(r.requestSchema, {}));
   if (v(body ?? {})) return null;
-  return bad(400, 'INVALID_REQUEST', `The request was routed to ${r.name}${branch ? ` (${branch})` : ''} and does not have the fields ${r.name} needs`,
-    { product: r.product, routedBy: branch ?? null,
-      details: (v.errors || []).map((e: any) => ({ field: (e.instancePath || '').replace(/^\//, '').replace(/\//g, '.') || e.params?.missingProperty, message: e.keyword === 'required' ? `${e.params?.missingProperty} is required` : e.message })) });
+  const details = fieldErrors(v.errors);
+  return bad(400, 'INVALID_REQUEST', `The request was routed to ${r.name}${branch ? ` (${branch})` : ''}: ${details.length} field error${details.length === 1 ? '' : 's'}`,
+    { product: r.product, routedBy: branch ?? null, details });
 }
 
 export function envelope(ctx: any) {

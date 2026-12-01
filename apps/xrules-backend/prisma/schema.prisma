@@ -919,6 +919,8 @@ model ApiKey {
   expiresAt       DateTime?
   // API Specs this key may call (empty = none); requests per minute; switch off without deleting
   specIds         String[]  @default([])
+  /// operations this key may call (empty = every operation of its APIs)
+  operationIds    String[]  @default([])
   rateLimitPerMin Int       @default(600)
   active          Boolean   @default(true)
   systemName      String?
@@ -991,6 +993,14 @@ model ApiSpec {
   status      RuleStatus     @default(DRAFT)
   revision    Int            @default(1)
   reviewState String         @default("NONE")
+  /// team that owns the API; sunset of an old version; shared schemas (OpenAPI components.schemas)
+  ownerTeam   String?
+  sunsetAt    DateTime?
+  components  Json?
+  /// schema changes waiting for approval { components, ops: { [opId]: { requestSchema, responseSchema } }, products }
+  draft       Json?
+  /// published schema snapshots [{ revision, at, by, components, ops }]
+  history     Json           @default("[]")
   projectId   String
   project     Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
   operations  ApiOperation[]
@@ -1011,6 +1021,15 @@ model ApiOperation {
   summary        String?
   requestSchema  Json?
   responseSchema Json?
+  /// public address under /{tenant}/v{n}: /decisions/new-acquisition, /scores/application-score
+  publicPath     String?
+  /// what answers: product | flow | scorecard | rule (+ its id)
+  targetType     String?
+  targetId       String?
+  rateLimitPerMin Int?
+  deprecated     Boolean  @default(false)
+  examples       Json?
+  errors         Json?
   flowId         String   @unique
   flow           Flow     @relation(fields: [flowId], references: [id], onDelete: Cascade)
   createdAt      DateTime @default(now())

@@ -24,7 +24,18 @@ r.post('/specs', authMiddleware, h(req => specs.create(req.body, req.user), 201)
 r.get('/specs/:id', authMiddleware, h(req => specs.get(req.params.id, req.user)));
 r.put('/specs/:id', authMiddleware, h(async req => { const s = await specs.update(req.params.id, req.body, req.user); invalidateRoutes(); return s; }));
 r.delete('/specs/:id', authMiddleware, h(async req => { const out = await specs.remove(req.params.id, req.user); invalidateRoutes(); return out; }));
-r.post('/specs/:id/publish', authMiddleware, h(async req => { const s = await specs.publish(req.params.id, req.user, req.body?.message); invalidateRoutes(); return s; }));
+r.post('/specs/:id/publish', authMiddleware, h(async req => { const s = await specs.publish(req.params.id, req.user, req.body?.message); invalidateRoutes(); (await import('./publicTenant.routes.js')).invalidatePublic(); return s; }));
+// field-level spec: operations, draft schemas, diff, OpenAPI 3.1, import/export
+const AO = () => import('../services/apiops.service.js');
+r.get('/specs/:id/spec', authMiddleware, h(async req => (await AO()).view(req.params.id, req.user)));
+r.put('/specs/:id/spec/draft', authMiddleware, h(async req => (await AO()).saveDraft(req.params.id, req.body || {}, req.user)));
+r.delete('/specs/:id/spec/draft', authMiddleware, h(async req => (await AO()).discardDraft(req.params.id, req.user)));
+r.put('/specs/:id/details', authMiddleware, h(async req => (await AO()).saveDetails(req.params.id, req.body || {}, req.user)));
+r.post('/specs/:id/spec/generate', authMiddleware, h(async req => (await AO()).generate(req.params.id, String(req.body?.operationId || ''), req.user)));
+r.post('/specs/:id/spec/import', authMiddleware, h(async req => (await AO()).importDoc(String(req.body?.text || ''), req.body?.path)));
+r.post('/specs/:id/operations/target', authMiddleware, h(async req => { const v = await (await AO()).addTargetOperation(req.params.id, req.body || {}, req.user); invalidateRoutes(); return v; }));
+r.post('/operations/:opId/move', authMiddleware, h(async req => { const v = await (await AO()).moveOperation(req.params.opId, String(req.body?.toSpecId || ''), req.user); invalidateRoutes(); (await import('./publicTenant.routes.js')).invalidatePublic(); return v; }));
+r.get('/specs/:id/openapi31.:ext(json|yaml)', authMiddleware, async (req: any, res, next) => { try { const A = await AO(); const d = await A.specOpenapi(req.params.id, req.user, publicOrigin(req)); if (req.params.ext === 'yaml') res.type('application/yaml').send(A.toYaml(d)); else res.json(d); } catch (e) { next(e); } });
 r.get('/specs/:id/openapi.json', authMiddleware, async (req, res, next) => { try { res.json(await specs.openapi(req.params.id, publicOrigin(req))); } catch (e) { next(e); } });
 r.post('/specs/:id/operations', authMiddleware, h(req => specs.addOperation(req.params.id, req.body, req.user), 201));
 r.put('/operations/:opId', authMiddleware, h(req => specs.updateOperation(req.params.opId, req.body, req.user)));
