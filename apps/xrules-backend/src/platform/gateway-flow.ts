@@ -24,7 +24,7 @@ export const ENVELOPE = {
   type: 'object', title: 'Decision',
   properties: {
     product: { type: 'string', description: 'The product that decided' },
-    release: { type: 'string', nullable: true, description: "The product's release that answered (null while it runs drafts)" },
+    release: { type: 'object', nullable: true, properties: { id: { type: 'string' }, name: { type: 'string' } }, description: "The release that answered (null while it runs drafts)" },
     releaseScope: { type: 'string', enum: ['product', 'environment'], nullable: true, description: 'product: the release pinned for this product; environment: no product pin, the environment-wide release answered' },
     outcome: { description: 'Final decision' },
     reasons: { type: 'array', items: { type: 'string' }, description: 'Every reason code raised, in the order raised' },
@@ -68,19 +68,20 @@ export async function route(projectId: string | undefined, input: any) {
 
 const validators = new WeakMap<object, any>();
 /** Check the request against the routed product's contract. */
-export function check(r: Route | undefined, body: any) {
+export function check(r: Route | undefined, body: any, branch?: string) {
   if (!r?.requestSchema) return null;
   let v = validators.get(r.requestSchema);
   if (!v) { v = ajv.compile(r.requestSchema); validators.set(r.requestSchema, v); }
   if (v(body ?? {})) return null;
-  return bad(400, 'INVALID_REQUEST', `Request does not match the ${r.name} contract`,
-    { details: (v.errors || []).map((e: any) => ({ field: e.instancePath || e.params?.missingProperty, message: e.message })) });
+  return bad(400, 'INVALID_REQUEST', `The request was routed to ${r.name}${branch ? ` (${branch})` : ''} and does not have the fields ${r.name} needs`,
+    { product: r.product, routedBy: branch ?? null,
+      details: (v.errors || []).map((e: any) => ({ field: (e.instancePath || '').replace(/^\//, '').replace(/\//g, '.') || e.params?.missingProperty, message: e.keyword === 'required' ? `${e.params?.missingProperty} is required` : e.message })) });
 }
 
 export function envelope(ctx: any) {
   const d = ctx.decision || {};
   return {
-    product: ctx.route?.product ?? null, release: ctx.release?.name ?? null, releaseScope: ctx.release ? ctx.release.scope ?? 'product' : null, outcome: d.outcome ?? null,
+    product: ctx.route?.product ?? null, release: ctx.release ? { id: ctx.release.id, name: ctx.release.name } : null, releaseScope: ctx.release ? ctx.release.scope ?? 'product' : null, outcome: d.outcome ?? null,
     reasons: Array.isArray(d.reasons) ? d.reasons : [], outputs: d, traceId: ctx.input?.headers?.['x-request-id'] ?? null,
   };
 }

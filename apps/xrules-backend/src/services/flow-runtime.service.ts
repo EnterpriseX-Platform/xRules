@@ -331,7 +331,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
 
       case 'validate': {
         const gw = await import('../platform/gateway-flow.js');
-        const stop = gw.check(ctx.route, ctx.input?.body);
+        const stop = gw.check(ctx.route, ctx.input?.body, (ctx.__fired || []).slice(-1)[0]?.branch);
         if (stop) { pushTrace(opts, cur, kind, t0, 'ok', { output: { status: 400 } }); return stop; }
         break;
       }
