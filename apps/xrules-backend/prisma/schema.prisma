@@ -1087,6 +1087,10 @@ model ReviewRequest {
   reviewedBy   String?
   note         String?
   decisionNote String?
+  // validation sign-off on the evidence, before approval (models area)
+  signedOffBy  String?
+  signedOffAt  DateTime?
+  signOffNote  String?
   // test run and simulation results attached when submitting
   evidence     Json?
   snapshot     Json?

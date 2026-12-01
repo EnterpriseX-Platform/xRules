@@ -15,7 +15,7 @@ import { ForbiddenError, ValidationError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 export const AREAS = ['models', 'shared_rules', 'products', 'integration', 'release', 'live_params', 'audit'] as const;
-export const ACTIONS = ['view', 'use', 'edit', 'submit', 'approve', 'release', 'propose'] as const;
+export const ACTIONS = ['view', 'use', 'edit', 'submit', 'validate', 'approve', 'release', 'propose'] as const;
 export type Area = typeof AREAS[number];
 export type Action = typeof ACTIONS[number];
 
@@ -53,7 +53,7 @@ export interface Removed { kind: 'area' | 'action'; item: any; removedAt: string
 export interface AccessModel { labels: Record<string, { label?: string; description?: string }>; areas: CustomArea[]; actions: CustomAction[]; removed: Removed[] }
 const emptyModel = (): AccessModel => ({ labels: {}, areas: [], actions: [], removed: [] });
 const BUILTIN_AREA_LABEL: Record<Area, string> = { models: 'Models', shared_rules: 'Shared rules', products: 'Products', integration: 'Integration', release: 'Release', live_params: 'Live parameters', audit: 'Audit' };
-const BUILTIN_ACTION_LABEL: Record<Action, string> = { view: 'View', use: 'Use', edit: 'Edit', submit: 'Submit', approve: 'Approve', release: 'Release', propose: 'Propose' };
+const BUILTIN_ACTION_LABEL: Record<Action, string> = { view: 'View', use: 'Use', edit: 'Edit', submit: 'Submit', validate: 'Sign off', approve: 'Approve', release: 'Release', propose: 'Propose' };
 const keyOf = (v: any) => String(v || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40);
 const strs = (v: any) => (Array.isArray(v) ? v : []).map((x: any) => String(x).trim()).filter(Boolean);
 
@@ -128,10 +128,10 @@ export function defaultTeams(): Team[] {
   const t = (id: string, name: string, rights: Team['rights']): Team => ({ id, name, ssoGroups: [], members: [], products: [], rights: { audit: [], ...rights } });
   return [
     t('risk-modeling', 'Risk Modeling', { models: ['view', 'edit', 'submit'], shared_rules: V, products: V, integration: V, release: V, live_params: V }),
-    t('model-validation', 'Model Validation', { models: ['view', 'approve'], shared_rules: V, products: V, integration: V, release: V, live_params: V }),
+    t('model-validation', 'Model Validation', { models: ['view', 'validate'], shared_rules: V, products: V, integration: V, release: V, live_params: V }),
     t('credit-policy', 'Credit Policy', { models: ['view', 'use'], shared_rules: ['view', 'edit', 'submit'], products: ['view', 'edit', 'submit'], integration: V, release: V, live_params: ['view', 'propose'] }),
     // rollbacks are requested by Ops / Release and signed off by the policy approver (someone other than the requester)
-    t('policy-approver', 'Policy Approver', { models: V, shared_rules: ['view', 'approve'], products: ['view', 'approve'], integration: V, release: ['view', 'approve'], live_params: ['view', 'approve'] }),
+    t('policy-approver', 'Policy Approver', { models: ['view', 'approve'], shared_rules: ['view', 'approve'], products: ['view', 'approve'], integration: V, release: ['view', 'approve'], live_params: ['view', 'approve'] }),
     t('architecture', 'Architecture', { models: V, shared_rules: V, products: V, integration: ['view', 'edit', 'submit', 'approve'], release: V, live_params: V }),
     t('ops-release', 'Ops / Release', { models: V, shared_rules: V, products: V, integration: ['view', 'approve'], release: ['view', 'release'], live_params: V }),
     t('audit-management', 'Audit / Management', { models: V, shared_rules: V, products: V, integration: V, release: V, live_params: V, audit: V }),
@@ -271,7 +271,7 @@ async function workspaceOf(ctx: Ctx): Promise<string | undefined> {
 function byRole(role: string, m: { canApprove?: boolean; canTune?: boolean }, area: Area, action: Action): boolean {
   if (role === 'OWNER' || role === 'ADMIN') return true;
   if (action === 'view' || action === 'use') return true;
-  if (action === 'approve') return !!m.canApprove;
+  if (action === 'approve' || action === 'validate') return !!m.canApprove;
   if (area === 'live_params') return action === 'propose' && !!m.canTune;
   if (area === 'release') return false;
   if (area === 'integration') return role === 'INTEGRATOR' && (action === 'edit' || action === 'submit');
@@ -377,4 +377,10 @@ export async function mine(workspaceId: string, user: AuthUser) {
 /** Team names of a user for audit entries. */
 export async function teamNames(workspaceId: string, user: AuthUser): Promise<string[]> {
   return (await teamsOf(workspaceId, user).catch(() => [])).map(t => t.name);
+}
+
+/** Validation sign-off is a separate step before approval in an area when any team of the tenant holds "validate" there. */
+export async function needsSignOff(workspaceId: string, area: Area): Promise<boolean> {
+  const cfg = await getConfig(workspaceId);
+  return !!cfg.enabled && cfg.teams.some(t => (t.rights?.[area] || []).includes('validate' as Action));
 }

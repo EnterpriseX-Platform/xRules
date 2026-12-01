@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 
-const flowHref = (f: any) => `/p/${f.project?.id || f.projectId}/flows/${f.id}`;
+const flowHref = (f: any) => (f.project?.id || f.projectId) ? `/p/${f.project?.id || f.projectId}/flows/${f.id}` : `/flows/${f.id}`;
 const ruleHref = (r: any) => `/p/${r.project?.id || r.projectId}/rules/${r.id}`;
 const label = (x: any, home?: string) => `${x.name || x.slug}${x.project?.slug && x.project.slug !== home ? ` · ${x.project.name}` : ''}`;
 

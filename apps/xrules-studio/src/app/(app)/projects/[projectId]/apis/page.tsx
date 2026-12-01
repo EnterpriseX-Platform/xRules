@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { callUrl } from '@/components/pipeline/ApiAddress';
 import { useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
@@ -30,11 +31,11 @@ export default function ApisPage() {
   const create = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/platform/specs', { projectId, name: f.name, basePath: f.basePath || undefined, version: Number(f.version) || 1, description: f.description }), onSuccess: s => router.push(`/p/${projectId}/apis/${s.id}`) });
   return (
     <div className="page-pad">
-      <PageHead title="REST APIs" sub={`${specs.length} API${specs.length === 1 ? '' : 's'}`} actions={perms.integrate ? (<><Btn kind="tertiary" onClick={() => setTopicOpen(true)}>API from a topic</Btn><Btn onClick={() => setOpen(true)}>New API</Btn></>) : undefined} />
+      <PageHead title="REST APIs" sub={`${specs.length} API${specs.length === 1 ? '' : 's'}`} actions={perms.integrate ? (<><Btn kind="tertiary" onClick={() => setTopicOpen(true)}>API from a product</Btn><Btn onClick={() => setOpen(true)}>New API</Btn></>) : undefined} />
       {topicOpen && (
-        <Modal title="API from a topic" onClose={() => setTopicOpen(false)} onSubmit={() => fromTopic.mutate()} submitLabel={via === 'gateway' ? 'Add and publish' : 'Create and publish'} wide submitDisabled={!addrOk || fromTopic.isPending} error={fromTopic.error ? String((fromTopic.error as any).message) : null}>
+        <Modal title="API from a product" onClose={() => setTopicOpen(false)} onSubmit={() => fromTopic.mutate()} submitLabel={via === 'gateway' ? 'Add and publish' : 'Create and publish'} wide submitDisabled={!addrOk || fromTopic.isPending} error={fromTopic.error ? String((fromTopic.error as any).message) : null}>
           <div className="grid gap-4">
-            <div><div className="text-[12px] text-[#525252] mb-1.5">Topic</div><Dropdown value={topicId} onChange={pickTopic} options={(topics as any[]).map((t: any) => ({ value: t.id, label: t.name, hint: t.product || undefined }))} /></div>
+            <div><div className="text-[12px] text-[#525252] mb-1.5">Product</div>{(topics as any[]).length ? <Dropdown value={topicId} onChange={pickTopic} options={(topics as any[]).map((t: any) => ({ value: t.id, label: t.name, hint: t.product || undefined }))} /> : <div className="text-[14px] text-[#525252]">No products in this project yet · <Link href={`/p/${projectId}/topics`}>Products</Link></div>}</div>
             {topicId && <div><div className="text-[12px] text-[#525252] mb-1.5">API</div><Dropdown value={via} onChange={v => setVia(v as any)} options={[{ value: 'gateway', label: 'Add to the Decision gateway', hint: 'one endpoint for every product' }, { value: 'own', label: 'An API of its own' }]} /></div>}
             {topicId && via === 'own' && <AddressFields value={addr} onChange={setAddr} tenant={tenant} taken={taken} />}
           </div>

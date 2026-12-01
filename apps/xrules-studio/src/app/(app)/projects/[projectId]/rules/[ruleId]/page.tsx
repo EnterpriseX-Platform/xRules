@@ -543,7 +543,7 @@ function UsedIn({ ruleId, home }: { ruleId: string; home?: string }) {
   const name = (x: any) => `${x.name || x.slug}${x.project?.slug && x.project.slug !== home ? ` · ${x.project.name}` : ''}`;
   return (
     <div className="mb-4 text-[14px] text-[#525252] flex flex-wrap gap-x-6 gap-y-2">
-      {data.flows.length > 0 && <span>Used in {data.flows.map((f: any, i: number) => <span key={f.id}>{i ? ', ' : ''}<Link href={`/p/${f.project?.id || f.projectId}/flows/${f.id}`} className="text-[#0f62fe] hover:underline">{name(f)}</Link></span>)}</span>}
+      {data.flows.length > 0 && <span>Used in {data.flows.map((f: any, i: number) => <span key={f.id}>{i ? ', ' : ''}<Link href={(f.project?.id || f.projectId) ? `/p/${f.project?.id || f.projectId}/flows/${f.id}` : `/flows/${f.id}`} className="text-[#0f62fe] hover:underline">{name(f)}</Link></span>)}</span>}
       {data.operations.length > 0 && <span>REST API {data.operations.map((o: any, i: number) => <span key={o.id}>{i ? ', ' : ''}<Link href={`/apis/${o.spec.id}`} className="text-[#0f62fe] hover:underline">{o.method} {o.spec.basePath}/v{o.spec.version}{o.path}</Link></span>)}</span>}
     </div>
   );

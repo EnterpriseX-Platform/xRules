@@ -129,6 +129,7 @@ r.post('/topics/:id/baseline', authMiddleware, h(async req => (await import('../
 r.post('/topics/:id/impact', authMiddleware, h(async req => (await import('../platform/topics.js')).impact(req.params.id, req.body || {}, req.user)));
 r.get('/reviews', authMiddleware, h(req => gov.list(String(req.query.project_id), req.user, req.query.status as string | undefined)));
 r.post('/reviews', authMiddleware, h(req => gov.submit(req.body, req.user), 201));
+r.post('/reviews/:id/signoff', authMiddleware, h(req => gov.signOff(req.params.id, req.body?.note, req.user)));
 r.post('/reviews/:id/approve', authMiddleware, h(req => gov.decide(req.params.id, 'APPROVED', req.body?.note, req.user)));
 r.post('/reviews/:id/reject', authMiddleware, h(req => gov.decide(req.params.id, 'REJECTED', req.body?.note, req.user)));
 r.get('/audit', authMiddleware, h(req => gov.trail(String(req.query.project_id), req.user, { take: Number(req.query.take) || undefined, before: req.query.before as string | undefined })));

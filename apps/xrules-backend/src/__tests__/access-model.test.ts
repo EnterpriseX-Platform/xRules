@@ -12,7 +12,7 @@ function before(m: { role: string; canApprove?: boolean; canTune?: boolean }, te
     const role = m.role;
     if (role === 'OWNER' || role === 'ADMIN') return true;
     if (action === 'view' || action === 'use') return true;
-    if (action === 'approve') return !!m.canApprove;
+    if (action === 'approve' || action === 'validate') return !!m.canApprove;  // validate (sign-off) follows approve
     if (area === 'live_params') return action === 'propose' && !!m.canTune;
     if (area === 'release') return false;
     if (area === 'integration') return role === 'INTEGRATOR' && (action === 'edit' || action === 'submit');

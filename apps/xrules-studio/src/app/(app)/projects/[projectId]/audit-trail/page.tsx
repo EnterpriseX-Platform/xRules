@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 // Audit trail: who did what in this project (edits, submissions, approvals, releases, promotions, live parameters,
 // rollbacks, member changes). Read-only for everyone who can see the project.
 import { useState } from 'react';
@@ -53,6 +54,22 @@ function baseDetail(a: any, d: any): string {
   return '';
 }
 
+/** The reason given: approval note, fix-session reason, change note. */
+function why(a: any): string { const d = a.details || {}; return d.note || d.decisionNote || d.reason || d.comment || d.message || ''; }
+/** Where the entry points: the decision trace when there is one, else the changed item. */
+function itemHref(a: any, projectId: string): string | null {
+  const d = a.details || {};
+  if (d.executionId) return `/executions/${d.executionId}`;
+  const type = String(a.resource || d.targetType || '').toLowerCase(); const id = a.resourceId || d.targetId;
+  if (!id) return null;
+  const pid = a.projectId || projectId;
+  if (type === 'rule') return `/p/${pid}/rules/${id}`;
+  if (type === 'topic' || type === 'product') return `/p/${pid}/topics/${id}`;
+  if (type.includes('flow')) return `/p/${pid}/flows/${id}`;
+  if (type === 'api_spec') return `/apis/${id}`;
+  return null;
+}
+
 export default function AuditTrailPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const [before, setBefore] = useState<string | undefined>();
@@ -61,18 +78,25 @@ export default function AuditTrailPage() {
     queryKey: ['audit-trail', projectId, before],
     queryFn: () => api.get<any[]>(`/platform/audit?project_id=${projectId}&take=200${before ? `&before=${encodeURIComponent(before)}` : ''}`),
   });
-  const rows = data.filter(a => !who || `${a.by} ${a.details?.actAs?.by || ''} ${label(a.action)} ${detail(a)}`.toLowerCase().includes(who.toLowerCase()));
+  // sign-ins and Act as are noise for an auditor: hidden unless asked for
+  const [noise, setNoise] = useState(false);
+  const isNoise = (a: any) => /^auth\./.test(String(a.action)) || /login|sign_?in|logout/.test(String(a.action));
+  const rows = data.filter(a => noise || !isNoise(a)).filter(a => !who || `${a.by} ${a.details?.actAs?.by || ''} ${label(a.action)} ${detail(a)}`.toLowerCase().includes(who.toLowerCase()));
   return (
     <PageContent>
       <PageHeader title="Audit trail" stats={isLoading ? [] : [{ label: 'Entries', value: rows.length }]} />
       <div className="flex items-center gap-3 mb-4">
         <input className="input flex-1" aria-label="Filter" placeholder="Filter by person or action" value={who} onChange={e => setWho(e.target.value)} />
+        <button type="button" role="switch" aria-checked={noise} onClick={() => setNoise(v => !v)} className="h-10 px-3 flex items-center gap-2 text-[14px] text-[#161616] hover:bg-[#e8e8e8] whitespace-nowrap">
+          <span aria-hidden className={`w-8 h-4 rounded-full relative ${noise ? 'bg-[#0f62fe]' : 'bg-[#8d8d8d]'}`}><span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white ${noise ? 'left-[18px]' : 'left-0.5'}`} /></span>
+          Show sign-ins
+        </button>
         {before && <button className="h-10 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setBefore(undefined)}>Back to newest</button>}
       </div>
       <div className="bg-white overflow-x-auto">
       <table className="w-full text-[14px]" data-testid="audit-trail">
         <thead><tr className="text-left bg-[#e0e0e0]">
-          <th className="px-4 h-10 font-semibold">When</th><th className="px-4 font-semibold">Who</th><th className="px-4 font-semibold">What</th><th className="px-4 font-semibold">Detail</th>
+          <th className="px-4 h-10 font-semibold">When</th><th className="px-4 font-semibold">Who</th><th className="px-4 font-semibold">What</th><th className="px-4 font-semibold">Detail</th><th className="px-4 font-semibold">Why</th><th className="px-4 font-semibold">Item</th>
         </tr></thead>
         <tbody>
           {rows.map(a => (
@@ -81,9 +105,11 @@ export default function AuditTrailPage() {
               <td className="px-4 py-2 align-top">{a.by || '—'}{a.details?.actAs && <span className="block text-[12px] text-[#525252]">acting, signed in as {a.details.actAs.by}</span>}</td>
               <td className="px-4 py-2 align-top">{label(a.action)}</td>
               <td className="px-4 py-2 align-top text-[#525252]">{detail(a)}</td>
+              <td className="px-4 py-2 align-top text-[#525252]">{why(a)}</td>
+              <td className="px-4 py-2 align-top whitespace-nowrap">{itemHref(a, projectId) ? <Link prefetch={false} href={itemHref(a, projectId)!} className="text-[#0f62fe] hover:underline">{a.details?.executionId ? 'Decision trace' : 'Open'}</Link> : ''}</td>
             </tr>
           ))}
-          {!rows.length && !isLoading && <tr><td colSpan={4} className="px-4 py-6 text-[#525252]">No entries</td></tr>}
+          {!rows.length && !isLoading && <tr><td colSpan={6} className="px-4 py-6 text-[#525252]">No entries</td></tr>}
         </tbody>
       </table>
       {data.length >= 200 && <button type="button" className="w-full h-10 px-4 text-left text-[14px] text-[#0f62fe] border-t border-[#e0e0e0] hover:bg-[#e8e8e8]" onClick={() => setBefore(String(data[data.length - 1].at))}>Show older entries</button>}

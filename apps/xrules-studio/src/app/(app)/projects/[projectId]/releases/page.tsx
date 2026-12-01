@@ -81,9 +81,9 @@ export default function ReleasesPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2 mb-2 min-h-10">
           <span className="flex-1 text-[14px] text-[#525252]">{sel ? sel.name : 'Pick a release'}</span>
-          {canRelease && <button className={act} disabled={!sel || sel.status === 'revoked'} onClick={() => { setPRel(sel.id); setPStep(1); testRun.reset(); doPromote.reset(); setTab('Promote'); }}>Promote</button>}
-          <button className={act} disabled={!sel?.manifest?.full} onClick={() => downloadFile(`/platform/ops/export?release_id=${sel.id}&format=zip`, `${sel.name}.zip`).catch(e => setMsg(e.message))}>Export</button>
-          {perms.write && <button className={act} disabled={!sel?.manifest?.full} onClick={() => { setRollback(sel); askRollback.reset(); }}>Roll back to this</button>}
+          {canRelease && <button className={act} title={!sel ? 'Pick a release in the list first' : sel.status === 'revoked' ? 'This release is revoked' : undefined} disabled={!sel || sel.status === 'revoked'} onClick={() => { setPRel(sel.id); setPStep(1); testRun.reset(); doPromote.reset(); setTab('Promote'); }}>Promote</button>}
+          <button className={act} title={!sel ? 'Pick a release in the list first' : !sel.manifest?.full ? 'This release was made before full bundles; make a new release to export' : undefined} disabled={!sel?.manifest?.full} onClick={() => downloadFile(`/platform/ops/export?release_id=${sel.id}&format=zip`, `${sel.name}.zip`).catch(e => setMsg(e.message))}>Export</button>
+          {perms.write && <button className={act} title={!sel ? 'Pick a release in the list first' : !sel.manifest?.full ? 'This release has no full bundle to roll back to' : undefined} disabled={!sel?.manifest?.full} onClick={() => { setRollback(sel); askRollback.reset(); }}>Roll back to this</button>}
           {canRelease && <button className={act} disabled={!sel || sel.status === 'revoked' || !!liveIn(sel.id) || revoke.isPending} onClick={() => revoke.mutate(sel)}>Revoke</button>}
         </div>
         <Table head={['', 'Release', 'Made', 'Contents', 'Live in']} empty={!rows.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No releases yet</div> : null}>

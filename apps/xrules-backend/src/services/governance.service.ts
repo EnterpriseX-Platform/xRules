@@ -60,6 +60,24 @@ export async function submit(data: { targetType: string; targetId: string; note?
   return r;
 }
 
+/** Validation's sign-off on the evidence of a pending change. Not an approval: the approver still decides. */
+export async function signOff(id: string, note: string | undefined, user: AuthUser) {
+  const r = await prisma.reviewRequest.findUnique({ where: { id } });
+  if (!r) throw new NotFoundError('Review');
+  await assertProjectAccess(r.projectId, user, 'read');
+  if (r.status !== 'PENDING') throw new ValidationError(`review is ${r.status.toLowerCase()}`);
+  if (r.signedOffAt) throw new ValidationError(`already signed off by ${r.signedOffBy}`);
+  const p = await prisma.project.findUnique({ where: { id: r.projectId }, select: { workspaceId: true } });
+  const { areaOf, can } = await import('./access.service.js');
+  const ar = await areaOf(r.targetType, r.targetId);
+  const ok = await can(user, ar.area, 'validate', { workspaceId: p!.workspaceId, projectId: r.projectId, product: ar.product });
+  if (!ok.allowed) throw new ForbiddenError(`You cannot sign off here: ${ok.reason}`);
+  if (r.submittedBy === (user.email || user.userId)) throw new ForbiddenError('You cannot sign off your own submission');
+  const out = await prisma.reviewRequest.update({ where: { id }, data: { signedOffBy: user.email || user.userId, signedOffAt: new Date(), signOffNote: note ?? null } });
+  await audit(r.projectId, user, 'review.signoff', r.targetType, r.targetId);
+  return out;
+}
+
 export async function decide(id: string, decision: 'APPROVED' | 'REJECTED', note: string | undefined, user: AuthUser) {
   const r = await prisma.reviewRequest.findUnique({ where: { id } });
   if (!r) throw new NotFoundError('Review');
@@ -72,6 +90,9 @@ export async function decide(id: string, decision: 'APPROVED' | 'REJECTED', note
   const ok = await can(user, ar.area, 'approve', { workspaceId: p!.workspaceId, projectId: r.projectId, product: ar.product });
   if (!ok.allowed) throw new ForbiddenError(`You are not an approver here: ${ok.reason}`);
   if (r.status !== 'PENDING') throw new ValidationError(`review is ${r.status.toLowerCase()}`);
+  // Validation signs off on the evidence first; the approver approves after
+  const { needsSignOff } = await import('./access.service.js');
+  if (decision === 'APPROVED' && !r.signedOffAt && await needsSignOff(p!.workspaceId, ar.area)) throw new ValidationError('Waiting for Validation to sign off before it can be approved');
   const bgs = await import('./breakglass.service.js');
   const tm = await import('./testmode.service.js');
   await tm.assertActAsApprovalAllowed(user, p!.workspaceId);

@@ -1,4 +1,5 @@
 'use client';
+import { toastRemoved } from '@/lib/listRemove';
 import Link from 'next/link';
 // Changes waiting to go live. A reviewer opens one, sees what changes as sentences (live vs draft)
 // and the test result, then approves (which puts it live) or sends it back with a reason.
@@ -79,6 +80,10 @@ function Review({ r, onClose }: { r: any; onClose: () => void }) {
   const { data: testing } = useQuery({ queryKey: ['tenant-testing'], queryFn: () => api.get<any>('/tenant/testing').catch(() => null), staleTime: 60_000 });
   const selfOk = !!testing?.testingMode && !!perms.admin;
   const canDecide = pending && (perms.approve || selfOk) && (!own || selfOk);
+  // Validation signs off on the evidence; the approver approves after (separate steps, separate people)
+  const canSignOff = pending && !r.signedOffAt && !own && Object.values(perms.rights || {}).some((l: any) => (l || []).includes('validate'));
+  const signOff = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/platform/reviews/${r.id}/signoff`, { note }),
+    onSuccess: () => { toastRemoved(`Signed off ${r.title} · now waiting on the approver`); qc.invalidateQueries({ queryKey: ['reviews'] }); onClose(); } });
 
   const removed = before.filter(t => !after.includes(t)); const added = after.filter(t => !before.includes(t));
   const same = after.length - added.length;
@@ -96,12 +101,16 @@ function Review({ r, onClose }: { r: any; onClose: () => void }) {
           <h1 className="text-[28px] leading-9 text-[#161616]">{r.title}</h1>
           <div className="text-[14px] text-[#525252] mt-1">Requested by {r.submittedBy} · {fmtTime(r.createdAt)}{pending ? ' · goes live on approval' : ''}{snap.liveVersion ? ` · live now v${snap.liveVersion}` : ''}</div>
         </div>
+        {canSignOff && !canDecide && <div className="flex gap-2">
+          <button type="button" className={`${btn} bg-[#0f62fe] text-white hover:bg-[#0353e9]`} disabled={signOff.isPending} onClick={() => signOff.mutate()}>Sign off</button>
+        </div>}
         {canDecide && <div className="flex gap-2">
           <button type="button" className={`${btn} border border-[#da1e28] text-[#da1e28] hover:bg-[#fff1f1]`} disabled={decide.isPending} onClick={() => decide.mutate(false)}>Send back</button>
           <button type="button" className={`${btn} bg-[#0f62fe] text-white hover:bg-[#0353e9]`} disabled={decide.isPending} onClick={() => decide.mutate(true)}>Approve and go live</button>
         </div>}
       </div>
-      {err && <div className="mt-4"><Notice kind="error">{err}</Notice></div>}
+      {pending && <div className="mt-2 text-[14px]">{r.signedOffAt ? <span className="st st-pass"><span aria-hidden className="st-mark" />Signed off by {r.signedOffBy}{r.signOffNote ? ` · ${r.signOffNote}` : ''}</span> : <span className="st st-attn"><span aria-hidden className="st-mark" />Not signed off by Validation yet</span>}</div>}
+      {(err || signOff.error) && <div className="mt-4"><Notice kind="error">{err || String((signOff.error as any).message)}</Notice></div>}
 
       <div className="grid gap-8 mt-6 lg:grid-cols-[minmax(0,1fr)_300px]">
         <div className="min-w-0 space-y-6">
@@ -133,7 +142,7 @@ function Review({ r, onClose }: { r: any; onClose: () => void }) {
             <Link href={`/p/${r.projectId}/rules/${r.targetId}/tests?compare=live`} className="text-[#0f62fe] hover:underline">Draft against Live, case by case</Link></div>}
           <AttachSim review={r} />
           {pending && (own && !selfOk ? <div className="text-[#525252]">You requested this change, so someone else approves it.</div>
-            : !perms.approve && !selfOk ? <div className="text-[#525252]">Only approvers can decide.</div>
+            : !perms.approve && !selfOk && !canSignOff ? <div className="text-[#525252]">Only approvers can decide.</div>
             : <div><label htmlFor="rv-note" className="block text-[14px] font-semibold text-[#161616] mb-2">Reason, sent with your decision</label>
                 <textarea id="rv-note" rows={4} className="w-full px-3 py-2 bg-[#f4f4f4] border-b border-[#8d8d8d] text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" value={note} onChange={e => setNote(e.target.value)} /></div>)}
           {!pending && <div>{ST[r.status]?.[1]} by {r.reviewedBy || '—'}{r.decisionNote ? ` · ${r.decisionNote}` : ''}</div>}
