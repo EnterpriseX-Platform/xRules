@@ -45,6 +45,7 @@ export async function get(id: string, user: AuthUser, includeSecret = false) {
   const c = await prisma.connection.findUnique({ where: { id } });
   if (!c) throw new NotFoundError('Connection');
   await assertProjectAccess(c.projectId, user, includeSecret ? 'admin' : 'read');
+  if (includeSecret) await (await import('./access.service.js')).assertCapable(user, 'manage_connections', { area: 'integration', projectId: c.projectId });
   return fmt(c, includeSecret);
 }
 
@@ -54,6 +55,7 @@ export async function create(
 ) {
   if (!data.name || !data.projectId || !data.type || !data.config) throw new ValidationError('name, projectId, type, config required');
   await assertProjectAccess(data.projectId, user, 'admin');
+  await (await import('./access.service.js')).assertCapable(user, 'manage_connections', { area: 'integration', projectId: data.projectId });
   const baseSlug = generateSlug(data.name);
   let slug = baseSlug, counter = 1;
   while (await prisma.connection.findUnique({ where: { projectId_slug: { projectId: data.projectId, slug } } })) {
@@ -75,6 +77,7 @@ export async function update(id: string, data: any, user: AuthUser) {
   const c = await prisma.connection.findUnique({ where: { id } });
   if (!c) throw new NotFoundError('Connection');
   await assertProjectAccess(c.projectId, user, 'admin');
+  await (await import('./access.service.js')).assertCapable(user, 'manage_connections', { area: 'integration', projectId: c.projectId });
   const u: any = {};
   if (data.name) u.name = data.name;
   if (data.meta !== undefined) u.meta = data.meta;
@@ -86,6 +89,7 @@ export async function remove(id: string, user: AuthUser) {
   const c = await prisma.connection.findUnique({ where: { id } });
   if (!c) throw new NotFoundError('Connection');
   await assertProjectAccess(c.projectId, user, 'admin');
+  await (await import('./access.service.js')).assertCapable(user, 'manage_connections', { area: 'integration', projectId: c.projectId });
   await prisma.connection.delete({ where: { id } });
 }
 
@@ -111,6 +115,7 @@ export async function testConnection(id: string, user: AuthUser, env?: string) {
   const c = await prisma.connection.findUnique({ where: { id } });
   if (!c) throw new NotFoundError('Connection');
   await assertProjectAccess(c.projectId, user, 'admin');
+  await (await import('./access.service.js')).assertCapable(user, 'manage_connections', { area: 'integration', projectId: c.projectId });
   const rc = resolveConfig(c.type, JSON.parse(decrypt(c.configEnc)), env);
   const result = await testConnector(rc);
   const meta: any = { ...(c.meta as any || {}) };

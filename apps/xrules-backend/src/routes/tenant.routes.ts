@@ -75,10 +75,15 @@ r.put('/testing', h(async (req, res) => {
 
 // ---- teams and permissions (stable: GET /tenant/access/can?area=&action=&projectId=&product=&resourceType=&resourceId=)
 const ACC = () => import('../services/access.service.js');
-r.get('/access', h(async (req, res) => { const a = await ACC(); res.json({ success: true, data: { ...(await a.getConfig(req.tenant!.id)), areas: a.AREAS, actions: a.ACTIONS, defaults: a.defaultTeams(), products: await a.productsIn(req.tenant!.id) } }); }));
+r.get('/access', h(async (req, res) => { const a = await ACC(); const cfg = await a.getConfig(req.tenant!.id); const m = a.describeModel(cfg.model);
+  res.json({ success: true, data: { ...cfg, areas: m.areas.map(x => x.key), actions: m.actions.map(x => x.key), modelView: m, warnings: a.submitApproveOverlaps(cfg.teams), defaults: a.defaultTeams(), products: await a.productsIn(req.tenant!.id), resources: await a.resourcesIn(req.tenant!.id) } }); }));
+r.get('/access/usage', h(async (req, res) => { const a = await ACC(); const q = req.query as any; res.json({ success: true, data: a.usage(await a.getConfig(req.tenant!.id), q.kind === 'action' ? 'action' : 'area', String(q.key || '')) }); }));
 const saveAccess = h(async (req, res) => { needAdmin(req); res.json({ success: true, data: await (await ACC()).saveConfig(req.tenant!.id, req.body, req.user!) }); });
 r.put('/access', saveAccess);
 r.post('/access', saveAccess);
+// what the signed-in user may do (built-in and custom areas/actions, capabilities): for external systems and flows
+r.get('/me/permissions', h(async (req, res) => { res.json({ success: true, data: await (await ACC()).mine(req.tenant!.id, req.user!) }); }));
+r.get('/access/capable', h(async (req, res) => { const q = req.query as any; res.json({ success: true, data: await (await ACC()).capable(req.user!, q.capability, { workspaceId: req.tenant!.id, area: q.area || undefined, projectId: q.projectId || undefined, product: q.product || undefined, resourceType: q.resourceType || undefined, resourceId: q.resourceId || undefined }) }); }));
 r.get('/access/mine', h(async (req, res) => { res.json({ success: true, data: await (await ACC()).mine(req.tenant!.id, req.user!) }); }));
 r.get('/access/can', h(async (req, res) => {
   const q = req.query as any;

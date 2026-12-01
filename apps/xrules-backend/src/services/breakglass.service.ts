@@ -90,6 +90,8 @@ export async function start(workspaceId: string, body: any, user: AuthUser) {
   if (reason.length < 5) throw new ValidationError('Give the reason for the fix session');
   const { settings, bg } = await read(workspaceId);
   if (!bg.members.includes(user.userId)) throw new ForbiddenError('You are not a System Administrator (break-glass)');
+  // a custom action may narrow who enters; it never widens (eligibility above is fixed)
+  await (await import('./access.service.js')).assertCapable(user, 'enter_break_glass', { area: 'audit', workspaceId });
   if (bg.sessions.some(s => s.userId === user.userId && (s.status === 'ACTIVE' || s.status === 'PENDING'))) throw new ValidationError('You already have a fix session');
   const minutes = Math.round(Number(body?.minutes) || 60);
   if (minutes < 1 || minutes > bg.maxMinutes) throw new ValidationError(`Duration: 1 to ${bg.maxMinutes} minutes`);

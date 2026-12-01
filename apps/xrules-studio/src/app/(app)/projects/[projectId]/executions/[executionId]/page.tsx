@@ -42,8 +42,9 @@ export default function ExecutionDetailPage() {
             ))}
             {(lin.stale || []).length > 0 && <div className="text-[12px] text-[#525252] pt-1">stale = the latest Data Flow run failed, so the previous snapshot is used</div>}
           </div>
-          <details className="border-t border-[#e0e0e0]"><summary className="px-4 h-12 flex items-center text-[14px] text-[#0f62fe] cursor-pointer">Input JSON</summary>
-            <pre className="px-4 pb-4 text-[12px] font-mono overflow-x-auto">{JSON.stringify(e.input, null, 2)}</pre></details>
+          {e.inputHidden ? <div className="border-t border-[#e0e0e0] px-4 h-12 flex items-center text-[14px] text-[#525252]" data-testid="inputs-hidden">Inputs hidden: your team has no access to decision inputs here</div> : (
+          <details className="border-t border-[#e0e0e0]" data-testid="inputs"><summary className="px-4 h-12 flex items-center text-[14px] text-[#0f62fe] cursor-pointer">Input JSON</summary>
+            <pre className="px-4 pb-4 text-[12px] font-mono overflow-x-auto">{JSON.stringify(e.input, null, 2)}</pre></details>)}
         </div>
       </div>
       <div className="bg-white mt-4">

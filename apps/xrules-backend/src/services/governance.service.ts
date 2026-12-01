@@ -125,6 +125,7 @@ export async function audit(projectId: string, user: AuthUser, action: string, e
 /** Who did what in a project: approvals, edits, releases, promotions, live parameters, rollbacks, member changes. Any member who can see the project may read it. */
 export async function trail(projectIdOrSlug: string, user: AuthUser, q: { take?: number; before?: string } = {}) {
   const p = await assertProjectAccess(projectIdOrSlug, user, 'read');
+  await (await import('./access.service.js')).assertCapable(user, 'view_audit', { area: 'audit', workspaceId: p.workspaceId, projectId: p.id });
   const take = Math.min(Math.max(Number(q.take) || 100, 1), 500);
   const rows = await prisma.auditLog.findMany({
     where: { workspaceId: p.workspaceId, ...(q.before ? { createdAt: { lt: new Date(q.before) } } : {}),

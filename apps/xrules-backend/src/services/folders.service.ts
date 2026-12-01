@@ -166,6 +166,7 @@ export async function exportBundle(id: string, user: AuthUser) {
   const f = await prisma.folder.findUnique({ where: { id } });
   if (!f) throw new NotFoundError('Folder');
   await assertProjectAccess(f.projectId, user);
+  await (await import('./access.service.js')).assertCapable(user, 'export_data', { projectId: f.projectId });
 
   async function collect(folderId: string): Promise<any> {
     const folder = await prisma.folder.findUnique({

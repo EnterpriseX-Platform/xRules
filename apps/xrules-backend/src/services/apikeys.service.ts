@@ -60,6 +60,7 @@ export async function createApiKey(
   if (!membership || !['OWNER', 'ADMIN'].includes(membership.role)) {
     throw new ForbiddenError('Only OWNER/ADMIN can create API keys');
   }
+  await (await import('./access.service.js')).assertCapable(user, 'manage_api_keys', { workspaceId: workspace.id });
 
   const rawKey = generateKey();
   const keyHash = hashKey(rawKey);
@@ -106,6 +107,7 @@ export async function updateApiKey(id: string, data: { specIds?: string[]; rateL
   if (!apiKey) throw new NotFoundError('API Key');
   const membership = await prisma.workspaceMember.findFirst({ where: { workspaceId: apiKey.workspaceId, userId: user.userId } });
   if (!membership || !['OWNER', 'ADMIN'].includes(membership.role)) throw new ForbiddenError('Only OWNER/ADMIN can change API keys');
+  await (await import('./access.service.js')).assertCapable(user, 'manage_api_keys', { workspaceId: apiKey.workspaceId });
   const u: any = {};
   for (const k of ['specIds', 'rateLimitPerMin', 'active', 'systemName', 'name'] as const) if ((data as any)[k] !== undefined) u[k] = (data as any)[k];
   if (data.expiresAt !== undefined) u.expiresAt = data.expiresAt ? new Date(data.expiresAt) : null;
@@ -127,6 +129,7 @@ export async function revokeApiKey(id: string, user: AuthUser) {
   if (!membership || !['OWNER', 'ADMIN'].includes(membership.role)) {
     throw new ForbiddenError('Only OWNER/ADMIN can revoke API keys');
   }
+  await (await import('./access.service.js')).assertCapable(user, 'manage_api_keys', { workspaceId: apiKey.workspaceId });
 
   await prisma.apiKey.delete({ where: { id } });
 }

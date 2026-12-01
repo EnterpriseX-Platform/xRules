@@ -362,6 +362,7 @@ const tuner = async (projectId: string, user: AuthUser) => {
   const p = await assertProjectAccess(projectId, user);
   const r = await (await import('../services/access.service.js')).can(user, 'live_params', 'propose', { workspaceId: p.workspaceId, projectId: p.id });
   if (!r.allowed) throw new ForbiddenError(`You cannot propose live parameter changes: ${r.reason}`);
+  await (await import('../services/access.service.js')).assertCapable(user, 'edit_live_params', { area: 'live_params', workspaceId: p.workspaceId, projectId: p.id });
   return p;
 };
 

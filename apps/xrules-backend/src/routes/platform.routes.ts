@@ -57,6 +57,7 @@ const OPS = () => import('../platform/ops.js');
 r.get('/ops/export', authMiddleware, async (req: any, res: any, next: any) => {
   try {
     const o = await OPS(); const q = { projectId: req.query.project_id, product: req.query.product, releaseId: req.query.release_id, parts: req.query.parts };
+    if (q.projectId) await (await import('../services/access.service.js')).assertCapable(req.user, 'export_data', { projectId: String(q.projectId), product: q.product ? String(q.product) : undefined });
     const b = await o.exportBundle(q as any, req.user);
     const base = `${(b.source.project || 'project').replace(/[^A-Za-z0-9._-]+/g, '-')}${b.source.release ? '-' + String(b.source.release).replace(/[^A-Za-z0-9._-]+/g, '-') : ''}${b.source.product ? '-' + String(b.source.product).replace(/[^A-Za-z0-9._-]+/g, '-') : ''}`;
     if (req.query.format === 'zip') { const buf = await o.toZip(b); res.setHeader('Content-Type', 'application/zip'); res.setHeader('Content-Disposition', `attachment; filename="${base}.zip"`); res.send(buf); return; }
@@ -137,12 +138,14 @@ r.get('/executions/:id/trace', authMiddleware, h(async req => {
   const e = await prisma.execution.findUnique({ where: { id: req.params.id }, include: { flow: true, rule: true } });
   if (!e) throw new NotFoundError('Execution');
   await assertProjectAccess((e.flow || e.rule)!.projectId, req.user);
+  const shown = await (await import('../services/access.service.js')).inputsVisible(req.user, e);
+  if (!shown) return { id: e.id, full: null, trace: null, findings: e.findings, lineage: null, ms: e.duration, status: e.status, error: e.error, targetType: e.targetType, requestId: e.requestId, inputHidden: true };
   return { id: e.id, full: e.traceFull, trace: e.trace, findings: e.findings, lineage: e.lineage, ms: e.duration, status: e.status, error: e.error, targetType: e.targetType, requestId: e.requestId };
 }));
 
 // ---- Bulk Runs
 r.get('/bulk', authMiddleware, h(req => bulk.list(String(req.query.project_id), req.user)));
-r.post('/bulk', authMiddleware, h(req => bulk.createBulkRun(req.body, req.user), 201));
+r.post('/bulk', authMiddleware, h(async req => { if (req.body?.projectId) await (await import('../services/access.service.js')).assertCapable(req.user, 'run_bulk', { projectId: String(req.body.projectId) }); return bulk.createBulkRun(req.body, req.user); }, 201));
 r.get('/bulk/:id', authMiddleware, h(req => bulk.get(req.params.id, req.user)));
 r.post('/bulk/:id/:action(pause|resume|cancel|retry_errors)', authMiddleware, h(req => bulk.setStatus(req.params.id, req.params.action, req.user)));
 r.get('/bulk/:id/rows', authMiddleware, h(req => bulk.rows(req.params.id, req.user, { status: req.query.status, offset: Number(req.query.offset) || 0, limit: Number(req.query.limit) || 100 })));

@@ -53,13 +53,17 @@ export async function listExecutions(
     prisma.execution.count({ where }),
   ]);
 
+  const { inputsVisible } = await import('./access.service.js');
+  const seen = new Map<string, boolean>();
+  for (const e of executions) { const k = `${e.ruleId || ''}:${(e as any).flowId || ''}`; if (!seen.has(k)) seen.set(k, await inputsVisible(user, e as any)); }
   return {
     data: executions.map((e) => ({
       id: e.id,
       ruleId: e.ruleId,
       ruleName: e.rule?.name ?? (e as any).flow?.name ?? 'Flow',
       ruleType: e.rule?.type.toLowerCase() ?? 'flow',
-      input: e.input,
+      input: seen.get(`${e.ruleId || ''}:${(e as any).flowId || ''}`) ? e.input : null,
+      inputHidden: !seen.get(`${e.ruleId || ''}:${(e as any).flowId || ''}`),
       output: e.output,
       status: e.status.toLowerCase(),
       duration: e.duration,

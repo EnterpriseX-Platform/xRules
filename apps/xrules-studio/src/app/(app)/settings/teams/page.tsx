@@ -10,7 +10,9 @@ import { Panel, Btn, Input, Notice } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { OrgTabs } from '@/components/layout/OrgTabs';
 import { api, tenantApi } from '@/lib/api';
+import { Tick } from '@/components/settings/Tick';
 
+// system labels; Settings › Access model may rename them and add custom areas / actions (setLabels below)
 const AREA_LABEL: Record<string, string> = { models: 'Models & scorecards', shared_rules: 'Shared rules', products: 'Products', integration: 'Integration', release: 'Release', live_params: 'Live parameters', audit: 'Audit trail' };
 const ACTION_LABEL: Record<string, string> = { view: 'View', use: 'Use', edit: 'Edit draft', submit: 'Submit', approve: 'Approve', release: 'Release / roll back', propose: 'Propose live change' };
 const VERB: Record<string, string> = { view: 'view', use: 'use', edit: 'edit drafts of', submit: 'submit', approve: 'approve', release: 'release or roll back', propose: 'propose live changes to' };
@@ -66,6 +68,7 @@ function TeamsPage() {
   if (!data || !cfg) return <PageContent><OrgTabs title={t?.name} /></PageContent>;
 
   const areas: string[] = data.areas, actions: string[] = data.actions;
+  setLabels(data.modelView);
   const team = cfg.teams.find(x => x._key === sel && !x._removed);
   const patch = (key: string, p: Partial<Team>) => setCfg({ ...cfg, teams: cfg.teams.map(x => x._key === key ? { ...x, ...p } : x) });
   const live = cfg.teams.filter(x => !x._removed);
@@ -194,7 +197,7 @@ function TeamsPage() {
                       <tr key={ar} className={`h-10 border-b border-[#f4f4f4] ${both ? 'bg-[#fcf4d6]' : ''}`}>
                         <td className={`px-2 sticky left-0 z-10 ${both ? 'bg-[#fcf4d6]' : 'bg-white'}`}>{AREA_LABEL[ar] || ar}</td>
                         {actions.map(a => (
-                          <td key={a} title={`${AREA_LABEL[ar] || ar}: ${ACTION_LABEL[a]}`} className="text-center"><input type="checkbox" disabled={ro} aria-label={`${team.name} ${ar} ${a}`} checked={(team.rights[ar] || []).includes(a)} onChange={() => patch(team._key, { rights: { ...team.rights, [ar]: toggle(team.rights[ar] || [], a) } })} /></td>
+                          <td key={a} title={`${AREA_LABEL[ar] || ar}: ${ACTION_LABEL[a]}`} className="text-center"><Tick disabled={ro} label={`${team.name} ${ar} ${a}`} checked={(team.rights[ar] || []).includes(a)} onChange={() => patch(team._key, { rights: { ...team.rights, [ar]: toggle(team.rights[ar] || [], a) } })} /></td>
                         ))}
                       </tr>
                     );
@@ -213,14 +216,14 @@ function TeamsPage() {
           <Panel title={`Products${team.products.length ? '' : ' (all)'}`}>
             <div className="flex flex-wrap gap-2">
               {(data.products || []).map((p: any) => (
-                <label key={p.name} className="flex items-start gap-1.5 text-[13px] border border-[#e0e0e0] px-2 py-1.5 min-w-[180px]">
-                  <input type="checkbox" className="mt-0.5" disabled={ro} checked={team.products.includes(p.name)} onChange={() => patch(team._key, { products: toggle(team.products, p.name) })} aria-label={`${team.name} product ${p.name}`} />
-                  <span><span className="text-[#161616]">{p.name}</span><span className="block text-[12px] text-[#6f6f6f]">{p.topics.join(' · ')}</span></span>
+                <label key={p.name} className="flex items-start gap-1 text-[13px] border border-[#e0e0e0] pr-2 py-0.5 min-w-[180px]">
+                  <Tick disabled={ro} checked={team.products.includes(p.name)} onChange={() => patch(team._key, { products: toggle(team.products, p.name) })} label={`${team.name} product ${p.name}`} />
+                  <span className="pt-1.5"><span className="text-[#161616]">{p.name}</span><span className="block text-[12px] text-[#6f6f6f]">{p.topics.join(' · ')}</span></span>
                 </label>
               ))}
               {team.products.filter(x => !(data.products || []).some((p: any) => p.name === x)).map(x => (
                 <label key={x} className="flex items-center gap-1.5 text-[13px] border border-[#da1e28] text-[#da1e28] px-2 h-8">
-                  <input type="checkbox" checked disabled={ro} onChange={() => patch(team._key, { products: toggle(team.products, x) })} aria-label={`${team.name} unknown product ${x}`} />{x} (not a product)
+                  <Tick checked disabled={ro} onChange={() => patch(team._key, { products: toggle(team.products, x) })} label={`${team.name} unknown product ${x}`} />{x} (not a product)
                 </label>
               ))}
             </div>
@@ -235,6 +238,15 @@ function TeamsPage() {
 }
 
 const SHORT: Record<string, string> = { view: 'View', use: 'Use', edit: 'Edit', submit: 'Submit', approve: 'Approve', release: 'Release', propose: 'Propose' };
+/** Labels from the access model: renamed system areas/actions and the custom ones. */
+function setLabels(v: any) {
+  for (const a of v?.areas || []) if (!a.system || a.label) AREA_LABEL[a.key] = a.label;
+  for (const a of v?.actions || []) if (!a.system || a.label) {
+    ACTION_LABEL[a.key] = a.label;
+    if (!a.system) { SHORT[a.key] = a.label; VERB[a.key] = a.label.toLowerCase(); }
+    else if (a.label !== ({ view: 'View', use: 'Use', edit: 'Edit', submit: 'Submit', approve: 'Approve', release: 'Release', propose: 'Propose' } as any)[a.key]) SHORT[a.key] = a.label;
+  }
+}
 function Compare({ teams, areas, actions, onOpen }: { teams: Team[]; areas: string[]; actions: string[]; onOpen: (k: string) => void }) {
   return (
     <div className="bg-white overflow-x-auto">
