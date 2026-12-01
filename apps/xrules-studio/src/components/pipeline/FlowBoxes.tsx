@@ -1,6 +1,8 @@
 'use client';
 // Settings of the Condition box (ordered branches + Otherwise) and the Decision engine box (a product, rules or a scorecard).
-import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Modal } from './ui';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { api, rulesApi } from '@/lib/api';
 import { Dropdown } from './Dropdown';
@@ -90,7 +92,7 @@ export function EngineSettings({ d, set, projectId }: { d: any; set: (p: any) =>
             <Dropdown value="" placeholder={mode === 'scorecard' ? 'Choose a scorecard' : 'Add a rule'} options={pickable} onChange={v => set({ rules: mode === 'scorecard' ? [v] : [...chosen, v] })} />
           </div>
         )}
-        <a className="h-8 text-[14px] text-[#0f62fe] flex items-center gap-1" href={`${process.env.NEXT_PUBLIC_BASE_PATH || ''}/projects/${projectId}/rules?new=1`} target="_blank" rel="noreferrer"><Plus className="h-4 w-4" /> New rule here</a>
+        <NewRuleHere projectId={projectId} scorecard={mode === 'scorecard'} onMade={slug => set({ rules: mode === 'scorecard' ? [slug] : [...chosen, slug] })} />
       </>}
       <div className="space-y-1.5">
         <div className="text-[12px] text-[#525252]">Answer saved as</div>
@@ -175,4 +177,45 @@ export function MoreSettings({ k, d, set, projectId, end }: { k: string; d: any;
       )}
     </div>
   );
+}
+
+const KINDS = [
+  { value: 'DECISION_TABLE', label: 'Check and give reasons' },
+  { value: 'FORMULA', label: 'Work out a value' },
+  { value: 'SCORECARD', label: 'Points (scorecard)' },
+  { value: 'LOOKUP', label: 'Look up a value' },
+];
+
+/** Make a Library rule owned by the project and edit it here, in the same editor as the Rules page. */
+function NewRuleHere({ projectId, scorecard, onMade }: { projectId: string; scorecard?: boolean; onMade: (slug: string) => void }) {
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState(''); const [type, setType] = useState(scorecard ? 'SCORECARD' : 'DECISION_TABLE');
+  const [made, setMade] = useState<any | null>(null); const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState(false);
+  const create = async () => {
+    setBusy(true); setErr(null);
+    try {
+      const r: any = await rulesApi.create({ project_id: projectId, name: name.trim(), type, ...(type === 'FORMULA' && { definition: { lines: [] } }) });
+      setMade(r); onMade(r.slug); qc.invalidateQueries({ queryKey: ['rules', projectId] });
+    } catch (e: any) { setErr(String(e?.message || e)); } finally { setBusy(false); }
+  };
+  const close = () => { setOpen(false); setMade(null); setName(''); qc.invalidateQueries({ queryKey: ['rules', projectId] }); };
+  return <>
+    <button className="h-8 text-[14px] text-[#0f62fe] flex items-center gap-1" onClick={() => setOpen(true)}><Plus className="h-4 w-4" /> New rule here</button>
+    {open && !made && (
+      <Modal title="New rule" onClose={close} onSubmit={create} submitLabel="Create" submitDisabled={!name.trim() || busy} error={err}>
+        <div className="grid gap-4">
+          <div className="space-y-1.5"><div className="text-[12px] text-[#525252]">Name</div>
+            <input className="input w-full" aria-label="Rule name" value={name} onChange={e => setName(e.target.value)} /></div>
+          <div className="space-y-1.5"><div className="text-[12px] text-[#525252]">Kind</div>
+            <Dropdown value={type} onChange={setType} options={scorecard ? KINDS.filter(k => k.value === 'SCORECARD') : KINDS} /></div>
+        </div>
+      </Modal>
+    )}
+    {open && made && (
+      <Modal title={made.name} onClose={close} wide="xl">
+        <iframe title={made.name} className="w-full h-[70vh] border-0 bg-white" src={`${process.env.NEXT_PUBLIC_BASE_PATH || ''}/p/${projectId}/rules/${made.id}?embed=1`} />
+      </Modal>
+    )}
+  </>;
 }

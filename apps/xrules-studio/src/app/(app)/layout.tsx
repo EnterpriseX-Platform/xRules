@@ -24,5 +24,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   if (signedOut === null) return null;
   if (signedOut) return pathname === '/' ? <Welcome /> : null;
+  // a page shown inside another (the rule editor in a flow step's panel) comes without the shell
+  if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('embed') === '1') return <div className="min-h-screen bg-white">{children}</div>;
   return <AppShell>{children}</AppShell>;
 }

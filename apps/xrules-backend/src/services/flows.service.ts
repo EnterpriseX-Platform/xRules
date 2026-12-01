@@ -117,7 +117,8 @@ export async function publishFlow(id: string, message: string | undefined, user:
   const flow = await prisma.flow.findUnique({ where: { id } });
   if (!flow) throw new NotFoundError('Flow');
   await assertProjectAccess(flow.projectId, user, 'write');
-  if (flow.kind === 'DECISION' || flow.kind === 'TRIGGER') {
+  // decision, trigger and API flows go live only through approval, as rules do
+  if (flow.kind === 'DECISION' || flow.kind === 'TRIGGER' || flow.kind === 'API') {
     const { assertPublishable } = await import('./governance.service.js');
     await assertPublishable(flow.projectId, 'decision_flow', flow.id, user);
   }
