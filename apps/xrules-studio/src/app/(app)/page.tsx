@@ -41,10 +41,12 @@ export default function HomePage() {
   const myData = (h.dataRequests as any[]).filter(d => d.requestedBy === me);
   const dataRows = dev ? h.dataRequests : myData;
 
+  // one per change, like the Approvals badge and list count them
+  const waitingN = new Set((h.toApprove as any[]).map(r => `${r.targetType}:${r.targetId}`)).size;
   const STATE: Record<string, string> = { live: 'Live', draft: 'Draft', review: 'Waiting for approval', empty: 'Empty' };
   const needs: { key: string; title: string; sub?: string; href: string; act: string; bad?: boolean }[] = [
     ...(perms.write ? h.failingTests.map((c: any) => ({ key: `f${c.id}`, title: c.count > 1 ? `${c.count} cases fail` : 'A case fails', sub: c.count > 1 ? `${c.target}${c.project ? ` · ${c.project}` : ''}` : `${c.target} · ${c.name}`, href: c.targetType === 'rule' ? `/p/${c.projectId}/rules/${c.targetId}/tests` : c.targetType === 'topic' ? `/p/${c.projectId}/topics/${c.targetId}?step=cases` : `/p/${c.projectId}/flows/${c.targetId}`, act: 'Open', bad: true })) : []),
-    ...((perms.approve || Object.values(rights).some(l => l.includes('validate'))) && h.toApprove.length ? [{ key: 'approve', title: `${h.toApprove.length} waiting for ${Object.values(rights).some(l => l.includes('validate')) && !Object.values(rights).some(l => l.includes('approve')) ? 'your sign-off' : 'you'}`, href: '/approvals', act: 'Open inbox' }] : []),
+    ...((perms.approve || Object.values(rights).some(l => l.includes('validate'))) && waitingN ? [{ key: 'approve', title: `${waitingN} waiting for ${Object.values(rights).some(l => l.includes('validate')) && !Object.values(rights).some(l => l.includes('approve')) ? 'your sign-off' : 'you'}`, href: '/approvals', act: 'Open inbox' }] : []),
     ...(h.dataReady || []).map((d: any) => ({ key: `d${d.id}`, title: `"${d.term}" is ready from IT`, sub: `You asked for it on ${fmtTime(d.createdAt)}`, href: `/p/${d.projectId}/vocabulary`, act: 'Use it' })),
     ...(h.myRequests as any[]).filter(r => r.status === 'APPROVED' || r.status === 'REJECTED').slice(0, 3).map(r => ({ key: `m${r.id}`, title: `${r.title} ${r.status === 'APPROVED' ? 'approved' : 'sent back'}`, sub: r.decisionNote || undefined, href: '/approvals', act: 'Open', bad: r.status === 'REJECTED' })),
   ];
