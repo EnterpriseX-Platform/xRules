@@ -280,12 +280,13 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         const topicId = data.topicId || data.topic;
         if (!topicId) throw new Error(`topicCall node '${cur.id}' needs data.topicId`);
         const mapped = data.inputMap ? renderObject(data.inputMap, ctx) : ctx.input?.body ?? ctx.input;
-        const { runTopic } = await import('../platform/topic-run.js');
-        const r = await runTopic(String(topicId), mapped, { cacheMs: Number(data.cacheMs ?? 10_000), serve: true });
+        // a running champion / challenger split on the product decides which side answers (recorded per call)
+        const { decide } = await import('../platform/experiments.js');
+        const r: any = await decide(String(topicId), mapped, { cacheMs: Number(data.cacheMs ?? 10_000) });
         ctx[data.outputAs || 'decision'] = r.output;
         const failed = (r.trace || []).filter((x: any) => x.error);
         if (failed.length) { stepStatus = 'error'; stepNote = failed.map((x: any) => `${x.name}: ${x.error}`).join('; '); }
-        stepOut = { outcome: r.output?.outcome, reason: r.output?.reason };
+        stepOut = { outcome: r.output?.outcome, reason: r.output?.reason, ...(r.experiment ? { arm: r.experiment.arm } : {}) };
         break;
       }
 

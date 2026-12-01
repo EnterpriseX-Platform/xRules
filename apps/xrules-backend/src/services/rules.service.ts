@@ -302,6 +302,8 @@ export async function updateRule(
     updateData.status = 'DRAFT';
   }
 
+  // split shares on a released rule change only with approval: the old split stays until someone approves
+  const held = updateData.definition ? await (await import('../platform/experiments.js')).holdSplitChanges(rule, updateData, user) : null;
   const updated = await prisma.rule.update({
     where: { id },
     data: updateData,
@@ -314,7 +316,7 @@ export async function updateRule(
     return formatRule(await prisma.rule.findUnique({ where: { id }, include: { createdBy: true } }));
   }
 
-  return formatRule(updated);
+  return held ? { ...formatRule(updated), splitApproval: held } : formatRule(updated);
 }
 
 export async function deleteRule(id: string, user: AuthUser) {

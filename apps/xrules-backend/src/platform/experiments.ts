@@ -152,12 +152,12 @@ export function armFor(e: any, input: any, key?: string) {
 }
 
 /** Decide one applicant through the topic, honouring a running split. Used by the decide API. */
-export async function decide(topicId: string, input: any, o: { key?: string; arm?: 'champion' | 'challenger' } = {}) {
+export async function decide(topicId: string, input: any, o: { key?: string; arm?: 'champion' | 'challenger'; cacheMs?: number } = {}) {
   const e = await running(topicId);
-  if (!e) { const r = await runTopic(topicId, input, { cacheMs: 5000, serve: true } as any); return { output: r.output, trace: r.trace, experiment: null }; }
+  if (!e) { const r = await runTopic(topicId, input, { cacheMs: o.cacheMs ?? 5000, serve: true } as any); return { output: r.output, trace: r.trace, experiment: null }; }
   const pick = armFor(e, input, o.key); const arm = o.arm || pick.arm;
   const t0 = Date.now(); let r: any; let error: string | undefined;
-  try { r = await runTopic(topicId, input, arm === 'challenger' ? { overrides: overridesOf(e), serve: true } : ({ cacheMs: 5000, serve: true } as any)); }
+  try { r = await runTopic(topicId, input, arm === 'challenger' ? { overrides: overridesOf(e), serve: true } as any : ({ cacheMs: o.cacheMs ?? 5000, serve: true } as any)); }
   catch (x: any) { error = String(x?.message || x); }
   const st = settingsOf(e);
   const output = { ...(r?.output || {}) };
@@ -209,6 +209,7 @@ export async function request(id: string, data: { action: string; percent?: numb
 
 /** Called by governance when an approver approves (or rejects) an experiment review. */
 export async function onDecision(review: any, approved: boolean, approver: AuthUser) {
+  if (review.targetType === 'split_change') return applySplitChange(review, approved, approver);
   const e = await load(review.targetId); const s: any = review.snapshot || {};
   if (!approved) { if (s.action === 'promote' && e.status === 'PROMOTION_PENDING') await db.experiment.update({ where: { id: e.id }, data: { status: 'PAUSED' } }); return { action: s.action, applied: false }; }
   let res: any = { action: s.action, applied: true };
@@ -263,4 +264,39 @@ export async function remove(id: string, user: AuthUser) {
 async function audit(e: any, user: AuthUser, action: string, meta: any) {
   const { audit } = await import('../services/governance.service.js');
   await audit(e.projectId, user, action, 'experiment', e.id, { name: e.name, topicId: e.topicId, ...meta });
+}
+
+// ---------------------------------------------------------------- split lines on released rules
+const splitsOf = (def: any): Record<string, any> => Object.fromEntries((def?.lines || []).filter((l: any) => l?.table?.kind === 'split' && l.name).map((l: any) => [String(l.name), l.table]));
+
+/** A rule that has been released keeps its split lines as they are; the change waits for approval. Mutates updateData. */
+export async function holdSplitChanges(rule: any, updateData: any, user: AuthUser) {
+  const before = splitsOf(rule.definition); const after = splitsOf(updateData.definition);
+  const changed = Object.keys(after).filter(n => before[n] && JSON.stringify(before[n]) !== JSON.stringify(after[n]));
+  if (!changed.length) return null;
+  const released = rule.status === 'PUBLISHED' || !!(await prisma.ruleVersion.findFirst({ where: { ruleId: rule.id, status: 'PUBLISHED' as any } }));
+  if (!released) return null;
+  const { splitProblems } = await import('../services/rule-tables.js');
+  const bad = changed.flatMap(n => splitProblems(after[n]).map(p => `${n}: ${p}`));
+  if (bad.length) throw new ValidationError(bad.join('; '));
+  updateData.definition = { ...updateData.definition, lines: (updateData.definition.lines || []).map((l: any) => (changed.includes(String(l?.name)) ? { ...l, table: before[String(l.name)] } : l)) };
+  await prisma.reviewRequest.updateMany({ where: { targetType: 'split_change', targetId: rule.id, status: 'PENDING' }, data: { status: 'WITHDRAWN', decidedAt: new Date() } });
+  const words = (t: any) => (t.arms || []).map((a: any) => `${a.label} ${a.percent}%`).join(' / ');
+  const r = await prisma.reviewRequest.create({ data: { projectId: rule.projectId, targetType: 'split_change', targetId: rule.id, title: `${rule.name}: ${changed.map(n => `${n} ${words(before[n])} → ${words(after[n])}`).join('; ')}`,
+    submittedBy: who(user), snapshot: { lines: Object.fromEntries(changed.map(n => [n, after[n]])), before: Object.fromEntries(changed.map(n => [n, before[n]])) } as any } });
+  const { audit } = await import('../services/governance.service.js');
+  await audit(rule.projectId, user, 'split.request', 'rule', rule.id, { reviewId: r.id, lines: changed });
+  return { reviewId: r.id, lines: changed, message: 'The new split waits for approval; the current split stays until then' };
+}
+
+async function applySplitChange(review: any, approved: boolean, approver: AuthUser) {
+  if (!approved) return { action: 'split_change', applied: false };
+  const r = await prisma.rule.findUnique({ where: { id: review.targetId } }); if (!r) throw new NotFoundError('Rule');
+  const lines = (review.snapshot as any)?.lines || {};
+  const def: any = r.definition || {};
+  const next = { ...def, lines: (def.lines || []).map((l: any) => (lines[String(l?.name)] ? { ...l, table: lines[String(l.name)] } : l)) };
+  await prisma.rule.update({ where: { id: r.id }, data: { definition: next } });
+  const { audit } = await import('../services/governance.service.js');
+  await audit(r.projectId, approver, 'split.approved', 'rule', r.id, { reviewId: review.id, requestedBy: review.submittedBy, lines: Object.keys(lines) });
+  return { action: 'split_change', applied: true, lines: Object.keys(lines) };
 }

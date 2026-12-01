@@ -11,7 +11,8 @@ export type Val = number | string | null;
 export type PointsTable = { kind: 'points'; base?: number; attrs: { word: string; bins: { id?: string; when: Cond; points: number; reason?: string }[]; id?: string }[] };
 export type LookupTable = { kind: 'lookup'; inputs: string[]; outputs?: string[]; rows: { id?: string; when: Cond[]; then: Val[] }[]; otherwise?: Val[] | null; policy?: 'first' | 'best' };
 export type GridTable = { kind: 'grid'; row: string; col: string; rows: Cond[]; cols: Cond[]; values: Val[][]; otherwise?: Val };
-export type RuleTable = PointsTable | LookupTable | GridTable;
+export type SplitTable = { kind: 'split'; key: string; seed?: string; arms: { id?: string; label: string; percent: number; sets?: Record<string, Val> }[] };
+export type RuleTable = PointsTable | LookupTable | GridTable | SplitTable;
 
 const toNum = (v: any): number => {
   if (typeof v === 'number') return v;
@@ -43,6 +44,9 @@ export type TableResult = { value: Val; outputs: Record<string, Val>; hit: { row
 
 /** Work out a table line. `get` reads a word (the same way the formulas read it); `name` is the line's result. */
 export function evalTable(t: RuleTable, get: (word: string) => any, name: string): TableResult {
+  // a split is worked out on the server (same key, same side); a value pinned in Try-with shows here
+  if (t.kind === 'split') { const p = get(`Split.${t.seed || name}`); const at = (t.arms || []).findIndex(a => a.label === String(p ?? ''));
+    const v = at >= 0 ? t.arms[at].label : null; return { value: v, outputs: { ...((at >= 0 && t.arms[at].sets) || {}), [name]: v }, hit: at >= 0 ? { row: at } : { otherwise: true } }; }
   if (t.kind === 'points') {
     let total = Number(t.base) || 0; const bins: (number | null)[] = []; const reasons: string[] = [];
     for (const a of t.attrs || []) {
@@ -109,6 +113,7 @@ export function rangeProblems(cs: (Cond | null | undefined)[], hasOtherwise = fa
 /** Everything wrong with a table, in plain words. */
 export function tableProblems(t: RuleTable): string[] {
   const out: string[] = [];
+  if (t.kind === 'split') return splitProblems(t);
   if (t.kind === 'points') (t.attrs || []).forEach(a => {
     if (!a.word) out.push('A characteristic has no data chosen');
     const other = (a.bins || []).some(b => isAnyCond(b.when));
@@ -123,7 +128,7 @@ export function tableProblems(t: RuleTable): string[] {
 }
 
 /** The words a table reads. */
-export const tableWords = (t: RuleTable): string[] => (t.kind === 'points' ? (t.attrs || []).map(a => a.word) : t.kind === 'lookup' ? t.inputs || [] : [t.row, t.col]).filter(Boolean);
+export const tableWords = (t: RuleTable): string[] => (t.kind === 'split' ? [t.key] : t.kind === 'points' ? (t.attrs || []).map(a => a.word) : t.kind === 'lookup' ? t.inputs || [] : [t.row, t.col]).filter(Boolean);
 
 export const rid = () => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
@@ -159,6 +164,7 @@ export const valText = (v: Val | undefined) => (v === null || v === undefined ? 
 
 /** A new, empty table of each kind. */
 export function newTable(kind: RuleTable['kind'], name: string): RuleTable {
+  if (kind === 'split') return { kind, key: '', seed: name, arms: [{ id: rid(), label: 'Champion', percent: 50 }, { id: rid(), label: 'Challenger', percent: 50 }] };
   if (kind === 'points') return { kind, base: 0, attrs: [{ id: rid(), word: '', bins: [{ id: rid(), when: {}, points: 0 }] }] };
   if (kind === 'lookup') return { kind, inputs: [''], outputs: [name], policy: 'first', rows: [{ id: rid(), when: [{}], then: [null] }], otherwise: [null] };
   return { kind, row: '', col: '', rows: [{}], cols: [{}], values: [[null]], otherwise: null };
@@ -166,6 +172,7 @@ export function newTable(kind: RuleTable['kind'], name: string): RuleTable {
 
 /** One line of a table in words, for summaries and the topic map. */
 export function tableSummary(t: RuleTable, label: (p: string) => string): string {
+  if (t.kind === 'split') return `split by ${label(t.key)}: ${(t.arms || []).map(a => `${a.label} ${a.percent}%`).join(', ')}`;
   if (t.kind === 'points') return `points table: ${(t.attrs || []).map(a => label(a.word)).join(', ')}`;
   if (t.kind === 'lookup') return `lookup table on ${(t.inputs || []).map(label).join(', ')} (${(t.rows || []).length} lines)`;
   return `grid of ${label(t.row)} by ${label(t.col)}`;
@@ -311,4 +318,16 @@ export function tableFromRows(kind: RuleTable['kind'], rows: any[][], name: stri
   return { kind: 'lookup', inputs, outputs, policy: cur?.policy || 'first',
     rows: body.filter(r => r !== other).map(r => ({ id: rid(), when: inputs.map((_, i) => cell(r[i])), then: outputs.map((_, j) => parseVal(r[nIn + j])) })),
     otherwise: other ? outputs.map((_, j) => parseVal(other[nIn + j])) : cur?.otherwise ?? null };
+}
+
+/** What is wrong with a split, in plain words (the server checks the same). */
+export function splitProblems(t: SplitTable): string[] {
+  const out: string[] = []; const arms = t.arms || [];
+  if (!t.key) out.push('Choose the word that keeps an applicant on the same side');
+  if (arms.length < 2) out.push('A split needs at least two sides');
+  const total = Math.round(arms.reduce((s, a) => s + (Number(a.percent) || 0), 0) * 100) / 100;
+  if (arms.length && total !== 100) out.push(`The shares add up to ${total}%, they must add up to 100%`);
+  arms.forEach((a, i) => { if (!String(a.label || '').trim()) out.push(`Side ${i + 1} has no name`); });
+  const names = arms.map(a => String(a.label).trim().toLowerCase()); if (new Set(names).size !== names.length) out.push('Two sides have the same name');
+  return out;
 }

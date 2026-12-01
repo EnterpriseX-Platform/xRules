@@ -17,6 +17,7 @@ import { useDevMode } from '@/lib/devmode';
 import { asLookup } from '@/lib/lookupFormula';
 import { LookupTable } from '@/components/rule/LookupTable';
 import { TableLine, KIND_NAME } from '@/components/rule/TableLine';
+import { SplitLine } from '@/components/rule/SplitLine';
 import { evalTable, formulaAsTable, newTable, tableSummary, tableWords, valText, type RuleTable } from '@/lib/ruleTables';
 
 type Line = { name: string; expr: string; label?: string; id?: string; table?: RuleTable; formula?: string };
@@ -162,7 +163,7 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
   // a table line starts with a name of its own, so it can be renamed like any result
   const addTable = (kind: RuleTable['kind']) => {
     const taken = (p: string) => terms.some(x => x.path === p) || latest.current.some(l => l.name === p);
-    const base = kind === 'points' ? 'score' : kind === 'grid' ? 'grid_value' : 'looked_up'; let path = base; let n = 2; while (taken(path)) path = `${base}_${n++}`;
+    const base = kind === 'split' ? 'side' : kind === 'points' ? 'score' : kind === 'grid' ? 'grid_value' : 'looked_up'; let path = base; let n = 2; while (taken(path)) path = `${base}_${n++}`;
     emit(ls => [...ls, { id: lid(), name: path, label: path.replace(/_/g, ' '), expr: '', table: newTable(kind, path) }]); setFocusResult(latest.current.length - 1);
   };
   /** "Turn into a table": the IF chain becomes the table it is; the formula is kept to go back to. */
@@ -278,7 +279,8 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
                   </div>
                 );
               })()}
-              {l.table && <div className="basis-full"><TableLine table={l.table} name={l.name} label={label} words={terms.map(t => ({ path: t.path, term: t.term }))}
+              {l.table && l.table.kind === 'split' && <div className="basis-full"><SplitLine table={l.table} name={l.name} label={label} words={terms.map(t => ({ path: t.path, term: t.term }))} onChange={t => emit(ls => ls.map((y, j) => (j === i ? { ...y, table: t } : y)))} /></div>}
+              {l.table && l.table.kind !== 'split' && <div className="basis-full"><TableLine table={l.table} name={l.name} label={label} words={terms.map(t => ({ path: t.path, term: t.term }))}
                 get={used.length > 0 && Object.keys(sample).length > 0 ? tableGet : undefined} onChange={t => emit(ls => ls.map((y, j) => (j === i ? { ...y, table: t } : y)))} /></div>}
             </div>
             {gone.after(l.id || '').map(g => <RemovedRow key={`gone-${g.key}`} text={g.text} onUndo={() => undoLine(g.key)} />)}
@@ -287,7 +289,7 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
           {gone.orphans(lines).map(g => <RemovedRow key={`gone-${g.key}`} text={g.text} onUndo={() => undoLine(g.key)} />)}
           <div className="flex flex-wrap">
             <button type="button" className="h-10 px-4 text-left text-[14px] text-[#0f62fe] hover:bg-[#f4f4f4] flex items-center gap-1" onClick={addLine}><Plus className="h-4 w-4" /> Add line</button>
-            {(['points', 'lookup', 'grid'] as const).map(k => <button key={k} type="button" className="h-10 px-4 text-left text-[14px] text-[#0f62fe] hover:bg-[#f4f4f4] flex items-center gap-1" onClick={() => addTable(k)}><Plus className="h-4 w-4" /> Add {KIND_NAME[k].toLowerCase()}</button>)}
+            {(['points', 'lookup', 'grid', 'split'] as const).map(k => <button key={k} type="button" className="h-10 px-4 text-left text-[14px] text-[#0f62fe] hover:bg-[#f4f4f4] flex items-center gap-1" onClick={() => addTable(k)}><Plus className="h-4 w-4" /> Add {KIND_NAME[k].toLowerCase()}</button>)}
           </div>
         </div>
         <div className="space-y-2">

@@ -8,12 +8,15 @@
 //   { in: [..], not? }                   one of the values (text or numbers); not: none of them
 // A value is a number or text (null: nothing).
 
+import { pickArm } from './split.js';
 export type Cond = { lo?: number | null; hi?: number | null; loInc?: boolean; hiInc?: boolean; in?: (string | number)[]; not?: boolean };
 export type Val = number | string | null;
 export type PointsTable = { kind: 'points'; base?: number; attrs: { word: string; bins: { when: Cond; points: number; reason?: string }[] }[] };
 export type LookupTable = { kind: 'lookup'; inputs: string[]; outputs?: string[]; rows: { when: Cond[]; then: Val[] }[]; otherwise?: Val[] | null; policy?: 'first' | 'best' };
 export type GridTable = { kind: 'grid'; row: string; col: string; rows: Cond[]; cols: Cond[]; values: Val[][]; otherwise?: Val };
-export type RuleTable = PointsTable | LookupTable | GridTable;
+/** Split: each key lands in one arm by its percent (repeatable, see split.ts); the arm sets the line and its own words. */
+export type SplitTable = { kind: 'split'; key: string; seed?: string; arms: { label: string; percent: number; sets?: Record<string, Val> }[] };
+export type RuleTable = PointsTable | LookupTable | GridTable | SplitTable;
 
 const toNum = (v: any): number => {
   if (typeof v === 'number') return v;
@@ -45,6 +48,16 @@ export type TableResult = { value: Val; outputs: Record<string, Val>; hit: { row
 
 /** Work out a table line. `get` reads a word (the same way the formulas read it); `name` is the line's result. */
 export function evalTable(t: RuleTable, get: (word: string) => any, name: string): TableResult {
+  if (t.kind === 'split') {
+    const seed = String(t.seed || name); const arms = t.arms || [];
+    const pinned = get(`Split.${seed}`);
+    const k = get(t.key);
+    const label = pinned !== undefined && pinned !== null && pinned !== '' ? String(pinned)
+      : pickArm(arms.map(a => ({ name: String(a.label), percent: Number(a.percent) || 0 })), k === undefined || k === null ? '' : String(k), seed);
+    const at = arms.findIndex(a => String(a.label) === label);
+    const outputs: Record<string, Val> = { ...((at >= 0 && arms[at].sets) || {}), [name]: label };
+    return { value: label, outputs, hit: at >= 0 ? { row: at } : { otherwise: true } };
+  }
   if (t.kind === 'points') {
     let total = Number(t.base) || 0; const bins: (number | null)[] = []; const reasons: string[] = [];
     for (const a of t.attrs || []) {
@@ -117,6 +130,7 @@ export function tableProblems(t: RuleTable): string[] {
     rangeProblems((a.bins || []).filter(b => !isAnyCond(b.when)).map(b => b.when), other).forEach(p => out.push(`${a.word}: ${p}`));
   });
   if (t.kind === 'lookup' && (t.inputs || []).length === 1) rangeProblems((t.rows || []).map(r => r.when?.[0]), !!(t.otherwise && t.otherwise.length)).forEach(p => out.push(p));
+  if (t.kind === 'split') { const p = splitProblems(t); out.push(...p); }
   if (t.kind === 'grid') {
     rangeProblems(t.rows || [], t.otherwise !== undefined && t.otherwise !== null).forEach(p => out.push(`Rows: ${p}`));
     rangeProblems(t.cols || [], t.otherwise !== undefined && t.otherwise !== null).forEach(p => out.push(`Columns: ${p}`));
@@ -125,4 +139,16 @@ export function tableProblems(t: RuleTable): string[] {
 }
 
 /** The words a table reads. */
-export const tableWords = (t: RuleTable): string[] => (t.kind === 'points' ? (t.attrs || []).map(a => a.word) : t.kind === 'lookup' ? t.inputs || [] : [t.row, t.col]).filter(Boolean);
+export const tableWords = (t: RuleTable): string[] => (t.kind === 'split' ? [t.key] : t.kind === 'points' ? (t.attrs || []).map(a => a.word) : t.kind === 'lookup' ? t.inputs || [] : [t.row, t.col]).filter(Boolean);
+
+/** What is wrong with a split, in plain words. */
+export function splitProblems(t: SplitTable): string[] {
+  const out: string[] = []; const arms = t.arms || [];
+  if (!t.key) out.push('Choose the word that keeps an applicant on the same side');
+  if (arms.length < 2) out.push('A split needs at least two sides');
+  const total = Math.round(arms.reduce((s, a) => s + (Number(a.percent) || 0), 0) * 100) / 100;
+  if (arms.length && total !== 100) out.push(`The shares add up to ${total}%, they must add up to 100%`);
+  arms.forEach((a, i) => { if (!String(a.label || '').trim()) out.push(`Side ${i + 1} has no name`); if (!(Number(a.percent) >= 0)) out.push(`Side ${i + 1} has no share`); });
+  const names = arms.map(a => String(a.label).trim().toLowerCase()); if (new Set(names).size !== names.length) out.push('Two sides have the same name');
+  return out;
+}

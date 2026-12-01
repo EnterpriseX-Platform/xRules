@@ -16,7 +16,7 @@ const box = 'h-8 w-full min-w-[84px] bg-[#f4f4f4] border-b border-[#8d8d8d] px-2
 const th = 'text-left font-semibold px-2 h-9 text-[13px] text-[#161616] whitespace-nowrap';
 const link = 'h-8 px-2 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] inline-flex items-center gap-1';
 const hitBg = 'bg-[#edf5ff]';
-export const KIND_NAME: Record<RuleTable['kind'], string> = { points: 'Points table', lookup: 'Lookup table', grid: 'Grid' };
+export const KIND_NAME: Record<RuleTable['kind'], string> = { points: 'Points table', lookup: 'Lookup table', grid: 'Grid', split: 'Split' };
 
 /** A cell typed in words; shown in words again once it is read. Text that can't be read stays, marked. */
 function CondCell({ value, onChange, label, readOnly }: { value: Cond | undefined; onChange: (c: Cond) => void; label: string; readOnly?: boolean }) {
