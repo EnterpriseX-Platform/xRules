@@ -430,7 +430,8 @@ async function finishIfDone(runId: string) {
 const SIM_ME = `${os.hostname()}:${process.pid}:sim`;
 let simBusy = 0;
 async function simTick() {
-  const room = Number(process.env.XRULES_SIM_PARALLEL || 2) - simBusy; if (room <= 0) return;
+  // on the engine path a chunk mostly waits for the engine, so a copy can hold more of them
+  const room = Number(process.env.XRULES_SIM_PARALLEL || 4) - simBusy; if (room <= 0) return;
   const jobs = await prisma.$queryRawUnsafe<any[]>(`
     UPDATE queue_jobs SET status = 'RUNNING', "lockedAt" = now(), "lockedBy" = $1, attempts = attempts + 1
     WHERE id IN (SELECT id FROM queue_jobs WHERE queue = 'sim.chunk' AND ((status = 'READY' AND "runAt" <= now()) OR (status = 'RUNNING' AND "lockedAt" < now() - interval '3 minutes')) ORDER BY "runAt", "createdAt" LIMIT $2 FOR UPDATE SKIP LOCKED)
