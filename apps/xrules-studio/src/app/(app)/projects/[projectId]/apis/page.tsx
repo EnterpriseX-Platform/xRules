@@ -1,4 +1,5 @@
 'use client';
+import { MidText, CopyButton } from '@/components/ui/frame';
 import { GroupedList } from '@/components/ui/GroupedList';
 import { lastTopic } from '@/lib/carry';
 import Link from 'next/link';
@@ -22,6 +23,7 @@ export default function ApisPage() {
   const { data: traffic } = useQuery({ queryKey: ['traffic', projectId, 24], queryFn: () => api.get<any>(`/platform/monitor/traffic?project_id=${projectId}&hours=24`) });
   const callsBySpec: Record<string, number> = {};
   for (const o of traffic?.operations || []) callsBySpec[`${o.basePath}/v${o.version}`] = (callsBySpec[`${o.basePath}/v${o.version}`] || 0) + o.calls;
+  const [choose, setChoose] = useState(false);
   const [topicOpen, setTopicOpen] = useState(false); const [topicId, setTopicId] = useState(''); const [via, setVia] = useState<'gateway' | 'own'>('gateway');
   const [addr, setAddr] = useState<ApiAddress>({ name: '', basePath: '', version: '1', operationPath: 'decide' });
   const { data: topics = [] } = useQuery({ queryKey: ['topics', projectId], enabled: topicOpen, queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
@@ -33,7 +35,13 @@ export default function ApisPage() {
   const create = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/platform/specs', { projectId, name: f.name, basePath: f.basePath || undefined, version: Number(f.version) || 1, description: f.description }), onSuccess: s => router.push(`/p/${projectId}/apis/${s.id}`) });
   return (
     <div className="page-pad">
-      <PageHead title="REST APIs" sub={`${specs.length} API${specs.length === 1 ? '' : 's'}`} actions={perms.integrate ? (<><Btn kind="tertiary" onClick={() => { setTopicOpen(true); const lt = lastTopic(projectId); if (lt && !topicId) setTopicId(lt); }}>API from a product</Btn><Btn onClick={() => setOpen(true)}>New API</Btn></>) : undefined} />
+      <PageHead title="REST APIs" sub={`${specs.length} API${specs.length === 1 ? '' : 's'}`} primary={perms.integrate ? <Btn onClick={() => setChoose(true)}>New API</Btn> : undefined} />
+      {choose && <Modal title="New API" onClose={() => setChoose(false)}>
+        <div className="grid gap-px bg-[#e0e0e0] border border-[#e0e0e0]">
+          <button type="button" className="text-left bg-white px-4 py-3 hover:bg-[#e8e8e8]" onClick={() => { setChoose(false); setTopicOpen(true); const lt = lastTopic(projectId); if (lt && !topicId) setTopicId(lt); }}><div className="text-[14px] text-[#161616]">From a product</div><div className="text-[13px] text-[#525252]">Publishes a product's decision as an API</div></button>
+          <button type="button" className="text-left bg-white px-4 py-3 hover:bg-[#e8e8e8]" onClick={() => { setChoose(false); setOpen(true); }}><div className="text-[14px] text-[#161616]">Blank</div><div className="text-[13px] text-[#525252]">An empty API you add operations to</div></button>
+        </div>
+      </Modal>}
       {topicOpen && (
         <Modal title="API from a product" onClose={() => setTopicOpen(false)} onSubmit={() => fromTopic.mutate()} submitLabel={via === 'gateway' ? 'Add and publish' : 'Create and publish'} wide submitDisabled={!addrOk || fromTopic.isPending} error={fromTopic.error ? String((fromTopic.error as any).message) : null}>
           <div className="grid gap-4">
@@ -59,7 +67,7 @@ export default function ApisPage() {
         hrefFor={(s) => `/p/${projectId}/apis/${s.id}`}
         columns={[
           { header: 'API', cell: (s: any) => <><div className="font-semibold">{s.name}</div>{s.description && <div className="text-[12px] text-[#525252]">{s.description}</div>}</> },
-          { header: 'Path', cell: (s: any) => <span className="font-mono text-[13px]">{callUrl(s.url)}</span> },
+          { header: 'Path', width: '38%', cell: (s: any) => { const u = callUrl(s.url); let path = u; try { path = new URL(u).pathname; } catch {} return <span className="inline-flex items-center max-w-full"><MidText text={path} max={44} className="font-mono text-[13px] truncate" /><CopyButton value={u} /></span>; } },
           { header: 'Status', cell: (s: any) => <>{s.status === 'published' ? <Tag tone="green">Live · rev {s.revision - 1}</Tag> : <Tag>Draft</Tag>}{s.reviewState === 'PENDING' && <span className="ml-1"><Tag tone="orange">In review</Tag></span>}</> },
           { header: 'Calls today', cell: (s: any) => <span className="font-mono text-[13px]">{(callsBySpec[`${s.basePath}/v${s.version}`] || 0).toLocaleString()}</span>, align: 'right' },
         ]}

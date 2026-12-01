@@ -76,26 +76,44 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
     const put = (k: string, r: T) => m.set(k, [...(m.get(k) || []), r]);
     for (const r of shown) {
       if (groupBy === 'tag') { (r.tags?.length ? r.tags : ['No tag']).forEach(t => put(t, r)); continue; }
-      const k = groupBy === 'product' ? (r.product || SHARED) : groupBy === 'project' ? (r.project || '—') : groupBy === 'status' ? (r.status ? String(r.status)[0].toUpperCase() + String(r.status).slice(1).toLowerCase() : 'No status')
+      const k = groupBy === 'product' ? (r.product || SHARED) : groupBy === 'project' ? (r.project || 'This project') : groupBy === 'status' ? (r.status ? String(r.status)[0].toUpperCase() + String(r.status).slice(1).toLowerCase() : 'No status')
         : groupBy === 'owner' ? (r.owner || 'Unknown') : r.updatedAt ? (groupBy === 'week' ? weekOf(new Date(r.updatedAt)) : new Date(r.updatedAt).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })) : 'Never';
       put(k, r);
     }
     const keys = Array.from(m.keys());
     keys.sort((a, b) => (a === SHARED ? 1 : 0) - (b === SHARED ? 1 : 0) || (groupBy === 'week' || groupBy === 'month' ? +new Date(m.get(b)![0].updatedAt || 0) - +new Date(m.get(a)![0].updatedAt || 0) : a.localeCompare(b)));
+    // one group only: no group header (nothing to tell apart)
+    if (keys.length === 1 && groupBy !== 'tag') return [{ key: '', items: shown }];
     return keys.map(k => ({ key: k, items: m.get(k)! }));
   }, [shown, groupBy]);
 
   const cols = columns.length + 1 + (hrefFor ? 0 : 0);
+  // one Carbon data-table toolbar row: search left; filter button and one View menu right (only when the list is long)
+  const [menu, setMenu] = useState<null | 'view' | 'filter'>(null);
+  const rich = rows.length > 10 || savedViews.length > 0 || collections.length > 0;
+  const btn = (on: boolean) => `h-10 px-3 flex items-center gap-2 text-[14px] ${on ? 'bg-[#e0e0e0]' : 'bg-white hover:bg-[#e8e8e8]'}`;
   const toolbar = (
-    <div className="flex flex-wrap items-center gap-px bg-[#e0e0e0] border-b border-[#e0e0e0]">
-      <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search" aria-label="Search this list" className="flex-1 min-w-[180px] h-10 px-4 bg-white text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" />
-      <div className="w-[190px] bg-white"><Dropdown value={groupBy} onChange={v => setGroupBy(v as GroupBy)} options={GROUPS.map(g => ({ value: g.value, label: `Group: ${g.label}` }))} /></div>
-      {tags.length > 0 && <div className="w-[170px] bg-white"><Dropdown value={tag} onChange={setTag} options={[{ value: '', label: 'All tags' }, ...tags.map(t => ({ value: t, label: t }))]} /></div>}
-      <div className="w-[190px] bg-white"><Dropdown value={coll} onChange={setColl} options={[{ value: '', label: 'All items' }, ...collections.map(c => ({ value: c.id, label: `${c.name}${c.shared ? ' (team)' : ''}`, hint: `${c.items.length}` }))]} /></div>
-      <div className="w-[150px] bg-white"><Dropdown value={sort} onChange={v => setSort(v as any)} options={[{ value: 'name', label: 'Sort: Name' }, { value: 'changed', label: 'Sort: Last changed' }]} /></div>
-      {savedViews.length > 0 && <div className="w-[170px] bg-white"><Dropdown value={viewId} onChange={v => router.replace(v ? `?view=${v}` : '?', { scroll: false })} options={[{ value: '', label: 'Views' }, ...savedViews.map(v => ({ value: v.id, label: `${v.name}${v.shared ? ' (team)' : ''}` }))]} /></div>}
-      <button type="button" className="h-10 px-3 bg-white text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => { setName(''); setShared(false); setPinned(true); setDialog('view'); }}>Save view</button>
-      <button type="button" className="h-10 px-3 bg-white text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => { setName(''); setShared(false); setDialog('collection'); }}>New collection</button>
+    <div className="relative flex items-stretch border-b border-[#e0e0e0]">
+      <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search" aria-label="Search this list" className="flex-1 min-w-0 h-10 px-4 bg-white text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2" />
+      {rich && <>
+        {(tags.length > 0 || collections.length > 0) && <button type="button" aria-label="Filter" title="Filter" aria-expanded={menu === 'filter'} className={btn(menu === 'filter' || !!tag || !!coll)} onClick={() => setMenu(m => m === 'filter' ? null : 'filter')}>
+          <svg viewBox="0 0 32 32" width="16" height="16" fill="currentColor" aria-hidden><path d="M18 28h-4a2 2 0 01-2-2v-7.59L4.59 11A2 2 0 014 9.59V6a2 2 0 012-2h20a2 2 0 012 2v3.59a2 2 0 01-.59 1.41L20 18.41V26a2 2 0 01-2 2zM6 6v3.59l8 8V26h4v-8.41l8-8V6z"/></svg>{(tag || coll) ? <span className="text-[12px]">1</span> : null}</button>}
+        <button type="button" aria-expanded={menu === 'view'} className={btn(menu === 'view')} onClick={() => setMenu(m => m === 'view' ? null : 'view')}>View</button>
+      </>}
+      {menu && <div className="absolute right-0 top-10 z-30 w-[300px] bg-white shadow-[0_2px_6px_rgba(0,0,0,0.3)] p-4 space-y-3">
+        {menu === 'filter' ? <>
+          {tags.length > 0 && <div><div className="text-[12px] text-[#525252] mb-1.5">Tag</div><Dropdown value={tag} onChange={setTag} options={[{ value: '', label: 'All tags' }, ...tags.map(t => ({ value: t, label: t }))]} /></div>}
+          {collections.length > 0 && <div><div className="text-[12px] text-[#525252] mb-1.5">Collection</div><Dropdown value={coll} onChange={setColl} options={[{ value: '', label: 'All items' }, ...collections.map(c => ({ value: c.id, label: `${c.name}${c.shared ? ' (team)' : ''}`, hint: `${c.items.length}` }))]} /></div>}
+        </> : <>
+          <div><div className="text-[12px] text-[#525252] mb-1.5">Group by</div><Dropdown value={groupBy} onChange={v => setGroupBy(v as GroupBy)} options={GROUPS.map(g => ({ value: g.value, label: g.label }))} /></div>
+          <div><div className="text-[12px] text-[#525252] mb-1.5">Sort</div><Dropdown value={sort} onChange={v => setSort(v as any)} options={[{ value: 'name', label: 'Name' }, { value: 'changed', label: 'Last changed' }]} /></div>
+          {savedViews.length > 0 && <div><div className="text-[12px] text-[#525252] mb-1.5">Saved view</div><Dropdown value={viewId} onChange={v => { setMenu(null); router.replace(v ? `?view=${v}` : '?', { scroll: false }); }} options={[{ value: '', label: 'None' }, ...savedViews.map(v => ({ value: v.id, label: `${v.name}${v.shared ? ' (team)' : ''}` }))]} /></div>}
+          <div className="flex gap-2 pt-1">
+            <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => { setMenu(null); setName(''); setShared(false); setPinned(true); setDialog('view'); }}>Save view</button>
+            <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => { setMenu(null); setName(''); setShared(false); setTarget(''); setDialog('collection'); }}>New collection</button>
+          </div>
+        </>}
+      </div>}
     </div>
   );
 
@@ -106,8 +124,8 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
         ...(collections.length ? [{ label: 'Add to collection', onClick: () => { setTarget(collections[0].id); setDialog('collection'); } }] : []),
         ...(tagKind ? [{ label: 'Add tag', onClick: () => { setName(''); setDialog('tag'); } }] : []),
       ]} onCancel={pick.clear} />
-      <div className="overflow-x-auto">
-        <table className={`w-full text-[14px] ${shown.length ? 'min-w-[640px]' : ''}`}>
+      <div>
+        <table className="w-full text-[14px] table-fixed">
           <thead className="bg-[#e0e0e0]"><tr className="text-left">
             <th className="w-10 px-4" />
             {columns.map((c, i) => <th key={i} className={`h-12 px-4 font-semibold text-[#161616] bg-[#e0e0e0] ${c.align === 'right' ? 'text-right' : ''}`} style={c.width ? { width: c.width } : undefined}>{c.header}</th>)}
@@ -120,7 +138,7 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
                 {g.items.map(r => { const href = hrefFor?.(r); return (
                   <tr key={`${g.key}:${r.id}`} className={`border-t border-[#e0e0e0] hover:bg-[#e8e8e8] ${href ? 'cursor-pointer' : ''}`} onClick={() => href && router.push(href)}>
                     <td className="px-4 w-10" onClick={e => e.stopPropagation()}><SelectBox checked={pick.has(r.id)} onChange={() => pick.toggle(r.id)} label={`Select ${r.name}`} /></td>
-                    {columns.map((c, i) => <td key={i} className={`h-12 px-4 ${c.align === 'right' ? 'text-right' : ''}`}>{c.cell(r)}</td>)}
+                    {columns.map((c, i) => <td key={i} className={`h-12 px-4 truncate ${c.align === 'right' ? 'text-right' : ''}`}>{c.cell(r)}</td>)}
                   </tr>); })}
               </GroupRows>
             ))}
@@ -152,13 +170,13 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
 }
 
 function GroupRows({ g, groupBy, cols, closed, toggle, children }: { g: { key: string; items: any[] }; groupBy: GroupBy; cols: number; closed: boolean; toggle: () => void; children: React.ReactNode }) {
-  if (groupBy === 'none') return <>{children}</>;
+  if (groupBy === 'none' || !g.key) return <>{children}</>;
   return (
     <>
       <tr className="border-t border-[#e0e0e0] bg-[#f4f4f4]">
         <td colSpan={cols} className="h-10 px-4">
           <button type="button" aria-expanded={!closed} onClick={toggle} className="flex items-center gap-2 text-[14px] font-semibold text-[#161616]">
-            {closed ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}{g.key}<span className="font-normal text-[#525252] tabular-nums">{g.items.length}</span>
+            {closed ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}{g.key}<span className="font-normal text-[#525252] tabular-nums">· {g.items.length}</span>
           </button>
         </td>
       </tr>

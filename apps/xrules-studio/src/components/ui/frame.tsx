@@ -195,3 +195,16 @@ export function PassCount({ pass, total, ran = true, suffix = 'pass' }: { pass: 
   const fail = total - pass;
   return <span data-status={fail ? 'fail' : 'pass'}><Status tone={fail ? 'attn' : 'pass'}>{pass} of {total} {suffix}{fail ? ` · ${fail} failing` : ''}</Status></span>;
 }
+
+/** Long values cut in the middle ("/xrules/v1/de…/loan"), the full value as a tooltip. */
+export function MidText({ text, max = 40, className = '' }: { text: string; max?: number; className?: string }) {
+  const t = String(text ?? '');
+  const shown = t.length <= max ? t : `${t.slice(0, Math.ceil((max - 1) / 2))}…${t.slice(t.length - Math.floor((max - 1) / 2))}`;
+  return <span title={t.length > max ? t : undefined} className={className}>{shown}</span>;
+}
+/** A small copy button for URLs and ids. */
+export function CopyButton({ value, label = 'Copy' }: { value: string; label?: string }) {
+  const [done, setDone] = useState(false);
+  return <button type="button" aria-label={`${label} ${value}`} onClick={e => { e.stopPropagation(); navigator.clipboard?.writeText(value).then(() => { setDone(true); setTimeout(() => setDone(false), 1500); }); }}
+    className="ml-2 h-6 px-1.5 text-[12px] text-[#0f62fe] hover:bg-[#e8e8e8]">{done ? 'Copied' : 'Copy'}</button>;
+}
