@@ -212,7 +212,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
     const into = new Map<string, any[]>();
     for (const e of shownEdges as any[]) if (!e.targetHandle) into.set(e.target, [...(into.get(e.target) || []), e]);
     const slot = new Map<string, string>();
-    for (const [, es] of into) if (es.length > 1) [...es].sort((a, b) => (pos.get(a.source) ?? 0) - (pos.get(b.source) ?? 0) || String(a.sourceHandle).localeCompare(String(b.sourceHandle))).forEach((e, i) => slot.set(e.id, `l${i}`));
+    for (const es of Array.from(into.values())) if (es.length > 1) [...es].sort((a, b) => (pos.get(a.source) ?? 0) - (pos.get(b.source) ?? 0) || String(a.sourceHandle).localeCompare(String(b.sourceHandle))).forEach((e, i) => slot.set(e.id, `l${i}`));
     return {
       nodes: shown.map((n: any) => { const k = into.get(n.id)?.length || 0; return k > 1 ? { ...n, data: { ...n.data, __in: k } } : n; }),
       edges: (shownEdges as any[]).map(e => slot.has(e.id) ? { ...e, targetHandle: slot.get(e.id) } : e),
