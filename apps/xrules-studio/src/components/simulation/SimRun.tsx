@@ -19,7 +19,8 @@ export const STATUS: Record<string, string> = { QUEUED: 'Waiting to start', RUNN
 /** rows done / total, rate and time left, as one line of text */
 export function progressText(r: any) {
   const done = `${n0(r.processed)} of ${n0(r.total)} rows (${r.total ? Math.floor((r.processed / r.total) * 100) : 0}%)`;
-  if (r.status === 'RUNNING') return `${done} · ${n0(r.rowsPerSecond)} rows/s · about ${dur(r.etaSeconds)} left`;
+  if (r.status === 'RUNNING' && r.processed >= r.total) return `${done} · ${n0(r.rowsPerSecond)} rows/s · adding up the results`;
+  if (r.status === 'RUNNING') return `${done} · ${n0(r.rowsPerSecond)} rows/s · about ${dur(Math.max(0, r.etaSeconds ?? 0))} left`;
   if (r.status === 'COMPLETED') return `${n0(r.total)} rows in ${dur(r.seconds)} · ${n0(r.summary?.speed?.rowsPerSecond ?? r.rowsPerSecond)} rows/s`;
   return done;
 }
