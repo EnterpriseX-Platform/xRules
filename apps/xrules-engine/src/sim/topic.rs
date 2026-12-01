@@ -46,9 +46,53 @@ pub struct CalcLine {
 pub enum Step {
     Calc { lines: Vec<CalcLine> },
     Table(Box<Table>),
+    /// a plain table the API sends to this engine's DMN executor: the same executor runs here, then the API's
+    /// Else row and ARRAY shaping
+    Dmn(Box<Dmn>),
     /// a step that fails every time (a setting it needs is missing): it adds nothing
     Fails,
 }
+pub struct Dmn {
+    rule: crate::hub::router::Rule,
+    else_value: Option<Vec<(String, Value)>>,
+    collect: bool,
+    array: bool,
+}
+thread_local! {
+    static RT: tokio::runtime::Runtime = tokio::runtime::Builder::new_current_thread().build().expect("runtime");
+    static REG: crate::engines::rules::nodes::NodeRegistry = crate::engines::rules::nodes::NodeRegistry::new();
+}
+impl Dmn {
+    fn load(st: &Value) -> Dmn {
+        let def = st.get("engineDef").cloned().unwrap_or(Value::Null);
+        let now = chrono::Utc::now();
+        let rule = crate::hub::router::Rule { id: "sim".into(), name: "sim".into(), rule_type: "DECISION_TABLE".into(), definition: def, status: "ACTIVE".into(), project_id: String::new(), engine: "rules".into(), created_at: now, updated_at: now };
+        let else_value = st.get("elseRow").and_then(|e| e.as_array()).map(|a| a.iter().map(|x| (x.get("name").map(|n| js::to_string(&js::from_json(n))).unwrap_or_default(), x.get("value").cloned().unwrap_or(Value::Null))).collect());
+        Dmn { rule, else_value, collect: st.get("dmnPolicy").and_then(|p| p.as_str()) == Some("COLLECT"), array: st.get("hitPolicy").and_then(|p| p.as_str()).map(|p| p.to_uppercase()) == Some("ARRAY".into()) }
+    }
+    fn run(&self, input: &Obj) -> Option<V> {
+        let inp = js::to_json(&V::O(Rc::new(input.clone())));
+        let out = REG.with(|reg| RT.with(|rt| rt.block_on(crate::engines::rules::executor::RulesExecutor::new_stateless(reg).execute(&self.rule, inp)))).ok()?;
+        // applyElseRow: nothing matched → the Else row's results
+        let empty = match &out { Value::Null => true, Value::Array(a) => a.is_empty(), Value::Object(o) => o.values().all(|v| v.is_null()), _ => false };
+        let out = match (&self.else_value, empty) {
+            (Some(ev), true) => {
+                let v = Value::Object(ev.iter().map(|(k, x)| (k.clone(), x.clone())).collect());
+                if self.collect || out.is_array() { Value::Array(vec![v]) } else { v }
+            }
+            _ => out,
+        };
+        // shapeByHitPolicy: ARRAY gives each output as a column of values
+        let out = if self.array {
+            let rows: Vec<Value> = match out { Value::Array(a) => a, Value::Object(o) => vec![Value::Object(o)], _ => vec![] };
+            let mut cols: serde_json::Map<String, Value> = serde_json::Map::new();
+            for r in rows { if let Value::Object(o) = r { for (k, v) in o { if let Value::Array(a) = cols.entry(k).or_insert_with(|| Value::Array(vec![])) { a.push(v); } } } }
+            Value::Object(cols)
+        } else { out };
+        Some(js::from_json(&out))
+    }
+}
+
 pub struct Plan {
     pub steps: Vec<Step>,
     pub cat: Catalogue,
@@ -58,6 +102,7 @@ pub struct Plan {
     pub outcomes: Option<Vec<(String, Option<String>)>>,
     pub nr_outcome: String,
     pub nr_result: Value,
+    pub nr_code: Option<String>,
     pub outputs: [Option<String>; 3],
     pub product: Option<String>,
 }
@@ -129,6 +174,7 @@ impl Plan {
                     steps.push(Step::Table(Box::new(Table::load(&def, &fx, res).map_err(|e| format!("{}: {}", name, e))?)));
                 }
                 "fails" => steps.push(Step::Fails),
+                "dmn" => steps.push(Step::Dmn(Box::new(Dmn::load(&st)))),
                 other => return Err(format!("{}: a {} step is not in the batch path", name, other)),
             }
         }
@@ -159,6 +205,7 @@ impl Plan {
             outcomes,
             nr_outcome: s_of(nr.get("outcome")).unwrap_or_else(|| "Approve".into()),
             nr_result: nr.get("result").cloned().unwrap_or(Value::Null),
+            nr_code: s_of(nr.get("code")).filter(|c| !c.is_empty()),
             outputs: [s_of(outs.get("result")), s_of(outs.get("decision")), s_of(outs.get("reasons"))],
             product: s_of(p.get("product")),
         })
@@ -224,6 +271,7 @@ impl Plan {
                 Step::Fails => None,
                 Step::Calc { lines } => Some(self.run_calc(lines, &ctx, today)),
                 Step::Table(t) => Some(t.evaluate(&ctx, today, &self.cat)),
+                Step::Dmn(d) => d.run(&ctx),
             };
             if let Some(o) = o {
                 self.take(&o, &mut ctx, &mut out, &mut codes, &mut decision);
@@ -236,6 +284,12 @@ impl Plan {
         let mut fin = out;
         fin.insert(Rc::from("reasons"), V::A(Rc::new(codes.iter().map(|c| V::s(c)).collect())));
         fin.insert(Rc::from("reason"), top.as_ref().map(|t| V::s(&t.code)).unwrap_or(V::N));
+        // no reason raised: the catalogue's default entry (the topic's "no reason" code) gives the text
+        let rtext = match top.as_ref().and_then(|t| t.text.as_deref()) {
+            Some(t) => V::s(t),
+            None => self.nr_code.as_ref().and_then(|c| self.cat.by_code.get(c)).and_then(|i| self.cat.list[*i].text.as_deref()).map(V::s).unwrap_or(V::N),
+        };
+        fin.insert(Rc::from("reasonText"), rtext);
         let outcome = match (&decision, &top) {
             (Some(d), _) => V::s(d),
             (None, Some(t)) => V::s(&t.outcome),

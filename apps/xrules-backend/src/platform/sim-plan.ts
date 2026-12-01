@@ -5,7 +5,7 @@
 // What the engine does not do (flows, scorecards, lists with [], aggregates, value sets, per-item tables, tables
 // that go to the DMN engine) is named in `why`, and the simulation then stays on the API's own path.
 import { compileExpr, compileExprWith, wordsSig, pathsOf } from '../services/expr.js';
-import { CALC_FUNCS } from '../services/execute.service.js';
+import { CALC_FUNCS, transformDefinitionForEngine, engineHitPolicy } from '../services/execute.service.js';
 import { DATE_FUNCS, isFormulaArg, usesGroupsOrReasons, whereParts } from '../services/table-eval.js';
 import { RUN_WORDS, topicSettings, prepareSteps } from './topic-run.js';
 
@@ -71,8 +71,16 @@ export async function buildPlan(t: any, overrides: Record<string, any>, sample: 
       steps.push({ kind: 'calc', name: r.name, lines });
       continue;
     }
+    if (r.type === 'DECISION_TABLE' && !usesGroupsOrReasons(d)) {
+      // a plain table goes to the engine's DMN executor in the API too: the same executor, the same Else row and shaping
+      if (String(d?.hitPolicy).toUpperCase() === 'EVALUATE_ALL') return { why: `${r.name} evaluates every line (EVALUATE_ALL)` };
+      const isElse = (c: any) => typeof c === 'string' && ['else', '_else_'].includes(c.trim().toLowerCase());
+      const elseRow = (d.rules || []).find((x: any) => Array.isArray(x?.inputs) && x.inputs.length > 0 && x.inputs.some(isElse));
+      steps.push({ kind: 'dmn', name: r.name, engineDef: transformDefinitionForEngine(r), dmnPolicy: engineHitPolicy(d?.hitPolicy), hitPolicy: d?.hitPolicy ?? null,
+        elseRow: elseRow ? (d.outputs || []).map((o: any, i: number) => ({ name: o.name, value: elseRow.outputs?.[i] ?? null })) : null });
+      continue;
+    }
     if (r.type === 'DECISION_TABLE') {
-      if (!usesGroupsOrReasons(d)) return { why: `${r.name} runs in the DMN engine` };
       if (d?.perItem?.list) return { why: `${r.name} runs per list item` };
       const cols: string[] = (d.inputs || []).map((c: any) => String(c?.name || ''));
       const allNames: string[] = [...cols];
