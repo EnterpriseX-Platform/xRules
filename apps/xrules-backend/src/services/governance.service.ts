@@ -84,7 +84,7 @@ export async function decide(id: string, decision: 'APPROVED' | 'REJECTED', note
   // champion / challenger: split, promotion and rollback apply when approved
   // release units: approving a unit release, putting it live in an environment, rolling one unit back
   if (['unit_release', 'unit_activate', 'unit_rollback'].includes(r.targetType)) { try { return { ...out, unit: await (await import('../platform/units.js')).onDecision(r, decision === 'APPROVED', user) }; } catch (e: any) { return { ...out, publishError: e?.message || String(e) }; } }
-  if (r.targetType === 'experiment' || r.targetType === 'split_change') return { ...out, experiment: await (await import('../platform/experiments.js')).onDecision(r, decision === 'APPROVED', user) };
+  if (r.targetType === 'experiment' || r.targetType === 'split_change') { try { return { ...out, experiment: await (await import('../platform/experiments.js')).onDecision(r, decision === 'APPROVED', user) }; } catch (e: any) { return { ...out, publishError: e?.message || String(e) }; } }
   // approving puts the change live. The approval is the authority: publish on behalf of the submitter, whose
   // edit rights cover the object (an approver may be read-only everywhere else); the audit names the approver.
   if (decision === 'APPROVED') {

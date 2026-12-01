@@ -195,7 +195,7 @@ export async function request(id: string, data: { action: string; percent?: numb
     const p = Number(data.percent); if (!(p >= 0 && p <= 100)) throw new ValidationError('percent must be between 0 and 100');
     if (!Object.keys(e.changes || {}).length) throw new ValidationError('The challenger has no decisions to differ in yet');
   }
-  if (action === 'promote' && !['DRAFT', 'RUNNING', 'PAUSED'].includes(e.status)) throw new ValidationError(`Cannot promote a challenger that is ${e.status.toLowerCase()}`);
+  if (action === 'promote' && !['DRAFT', 'RUNNING', 'PAUSED', 'PROMOTION_PENDING'].includes(e.status)) throw new ValidationError(`Cannot promote a challenger that is ${e.status.toLowerCase()}`);
   if (action === 'rollback' && e.status !== 'PROMOTED') throw new ValidationError('Only a promoted challenger can be rolled back');
   await prisma.reviewRequest.updateMany({ where: { targetType: 'experiment', targetId: id, status: 'PENDING' }, data: { status: 'WITHDRAWN', decidedAt: new Date() } });
   const title = action === 'split' ? `${e.name}: send ${data.percent}% of calls to the challenger` : action === 'pause' ? `${e.name}: stop the split` : action === 'promote' ? `${e.name}: make the challenger the champion` : `${e.name}: roll back the promotion`;
@@ -220,19 +220,21 @@ export async function onDecision(review: any, approved: boolean, approver: AuthU
     await db.experiment.update({ where: { id: e.id }, data: { status: 'PAUSED' } });
   } else if (s.action === 'promote') {
     const { updateRule } = await import('../services/rules.service.js');
+    const actor = await submitter(review, approver);
     const before: any = {}; const done: string[] = []; const changes = s.changes || e.changes || {};
     for (const [ruleId, c] of Object.entries<any>(changes)) {
       const r = await prisma.rule.findUnique({ where: { id: ruleId } }); if (!r) continue;
       before[ruleId] = { name: r.name, definition: r.definition, version: r.version };
-      await updateRule(ruleId, { definition: c.challenger }, approver);
+      await updateRule(ruleId, { definition: c.challenger }, actor);
       done.push(r.name);
     }
     await db.experiment.update({ where: { id: e.id }, data: { status: 'PROMOTED', before, promotedAt: new Date(), approvedBy: who(approver) } });
     res = { ...res, decisions: done };
   } else if (s.action === 'rollback') {
     const { updateRule } = await import('../services/rules.service.js');
+    const actor = await submitter(review, approver);
     const done: string[] = [];
-    for (const [ruleId, b] of Object.entries<any>(e.before || {})) { await updateRule(ruleId, { definition: b.definition }, approver); done.push(b.name); }
+    for (const [ruleId, b] of Object.entries<any>(e.before || {})) { await updateRule(ruleId, { definition: b.definition }, actor); done.push(b.name); }
     await db.experiment.update({ where: { id: e.id }, data: { status: 'ROLLED_BACK', rolledBackAt: new Date() } });
     res = { ...res, decisions: done };
   }
@@ -249,7 +251,7 @@ export async function approve(reviewId: string, decision: 'APPROVED' | 'REJECTED
   const gov = await import('../services/governance.service.js');
   const out: any = await gov.decide(reviewId, decision, note, user);
   // governance applies experiment decisions itself when it knows them; otherwise apply here
-  if (out && out.experiment === undefined) out.experiment = await onDecision({ ...r, status: decision }, decision === 'APPROVED', user);
+  if (out && out.experiment === undefined && out.publishError === undefined) out.experiment = await onDecision({ ...r, status: decision }, decision === 'APPROVED', user);
   return out;
 }
 
@@ -299,4 +301,11 @@ async function applySplitChange(review: any, approved: boolean, approver: AuthUs
   const { audit } = await import('../services/governance.service.js');
   await audit(r.projectId, approver, 'split.approved', 'rule', r.id, { reviewId: review.id, requestedBy: review.submittedBy, lines: Object.keys(lines) });
   return { action: 'split_change', applied: true, lines: Object.keys(lines) };
+}
+
+/** The approval is the authority: the change is written on behalf of the person who asked (whose edit rights cover
+ *  the rules); an approver may be read-only elsewhere. The audit names the approver. */
+async function submitter(review: any, approver: AuthUser): Promise<AuthUser> {
+  const u = await prisma.user.findFirst({ where: { OR: [{ email: review.submittedBy }, { id: review.submittedBy }] }, select: { id: true, email: true } });
+  return u ? { userId: u.id, email: u.email } : approver;
 }
