@@ -58,10 +58,12 @@ export async function options(topicId: string, user: AuthUser) {
     ...(baseline || (t.settings as any)?.baseline ? [{ ref: 'baseline', label: 'Baseline' }] : []),
     ...releases.map(r => ({ ref: `release:${r.id}`, label: `Release ${r.name}` })),
   ];
-  const datasets = (await prisma.dataset.findMany({ where: { projectId: t.projectId, activeSnapshotId: { not: null } }, orderBy: { updatedAt: 'desc' }, select: { slug: true, name: true, rowCount: true, piiFields: true, activeSnapshotId: true } }))
-    .map(d => ({ slug: d.slug, name: d.name, rows: d.rowCount }));
+  const all = await prisma.dataset.findMany({ where: { projectId: t.projectId }, orderBy: { updatedAt: 'desc' }, select: { slug: true, name: true, rowCount: true, activeSnapshotId: true, inline: true } });
+  const datasets = all.filter(d => d.activeSnapshotId).map(d => ({ slug: d.slug, name: d.name, rows: d.rowCount }));
+  // what a large dataset can be made from: any dataset with rows, kept as a snapshot or inline
+  const seeds = all.filter(d => d.activeSnapshotId || Array.isArray(d.inline)).map(d => ({ slug: d.slug, name: d.name, rows: d.activeSnapshotId ? d.rowCount : (d.inline as any[]).length }));
   const set = (t.settings as any) || {};
-  return { topic: { id: t.id, name: t.name, product }, versions, datasets, approve: [set.noReason?.outcome || 'Approve'] };
+  return { topic: { id: t.id, name: t.name, product }, versions, datasets, seeds, approve: [set.noReason?.outcome || 'Approve'] };
 }
 
 /** Fields of a dataset (from its first rows) with suggested bands for numbers. */
@@ -336,6 +338,7 @@ registerHandler('sim.scale', async (p: any, job) => {
   if (p.fromDataset) {
     const src = await prisma.dataset.findFirst({ where: { projectId: p.projectId, slug: p.fromDataset } });
     if (src?.activeSnapshotId) seeds = (await prisma.datasetRow.findMany({ where: { snapshotId: src.activeSnapshotId }, orderBy: { idx: 'asc' }, take: 100_000, select: { data: true } })).map(r => r.data);
+    else if (Array.isArray(src?.inline)) seeds = src!.inline as any[];   // a small dataset kept inline (json)
   } else {
     seeds = (await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: p.fromTopic }, select: { input: true } })).map(c => c.input);
   }

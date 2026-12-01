@@ -55,7 +55,7 @@ export default function SimulationPage() {
           </div>
           {start.error && <div className="mt-3"><Notice kind="error">{String((start.error as any).message)}</Notice></div>}
         </Panel>}
-        {perms.write && <ScaleData projectId={projectId} topicId={topicId} datasets={o?.datasets || []} />}
+        {perms.write && <ScaleData projectId={projectId} topicId={topicId} datasets={o?.seeds || []} />}
         <Panel title="Runs of this product">
           <RunsTable runs={runs} projectId={projectId} href={r => `/p/${projectId}/topics/${topicId}/simulation?run=${r.id}`} />
         </Panel>
