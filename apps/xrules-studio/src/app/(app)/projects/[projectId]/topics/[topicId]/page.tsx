@@ -63,7 +63,10 @@ export default function TopicPage() {
   if (!t) return null;
   const ds: any[] = t.decisions || [];
   const NEW_LABEL = { DECISION_TABLE: 'New rule · check and give reasons', FORMULA: 'New rule · work out a value', STRATEGY: 'New rule · choose' };
-  const step: JourneyStep = (JOURNEY.some(j => j.id === sp?.get('step')) ? sp!.get('step') : view === 'approval' ? 'approval' : ds.length ? 'rules' : 'data') as JourneyStep;
+  // ?step= accepts the step's id or the word on its tab (outcomes, test, tests, cases…)
+  const STEP_ALIAS: Record<string, string> = { outcomes: 'reasons', 'outcomes-reasons': 'reasons', reasons: 'reasons', test: 'cases', tests: 'cases', cases: 'cases', data: 'data', steps: 'steps', rules: 'rules', approval: 'approval', approvals: 'approval' };
+  const asked = STEP_ALIAS[String(sp?.get('step') || '').toLowerCase()] || sp?.get('step') || '';
+  const step: JourneyStep = (JOURNEY.some(j => j.id === asked) ? asked : view === 'approval' ? 'approval' : ds.length ? 'rules' : 'data') as JourneyStep;
   const pick = (s: JourneyStep) => router.replace(`${base}?step=${s}`, { scroll: false });
   const products = Array.from(new Set(((allTopics as any[]) || []).map((x: any) => x.product).filter(Boolean))) as string[];
   const form = (parts: Part[]) => <TopicSettingsForm parts={parts} projectId={projectId} topic={t} canWrite={!!perms.write} products={products}

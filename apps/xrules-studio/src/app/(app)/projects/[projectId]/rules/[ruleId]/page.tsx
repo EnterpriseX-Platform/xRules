@@ -69,6 +69,12 @@ export default function RuleDetailPage() {
   });
 
   useEffect(() => { if (rule?.topicId) rememberTopic(projectId, rule.topicId); }, [projectId, rule?.topicId]);
+  // ?line=N (from a failing case or an approval): scroll to that line and mark it
+  useEffect(() => {
+    const n = sp?.get('line'); if (!n || !rule) return;
+    let tries = 0; const t = setInterval(() => { const el = document.querySelector<HTMLElement>(`[data-row="${n}"]`); if (el || ++tries > 30) { clearInterval(t); if (el) { el.scrollIntoView({ block: 'center' }); el.style.outline = '2px solid #0f62fe'; el.style.outlineOffset = '-2px'; } } }, 200);
+    return () => clearInterval(t);
+  }, [sp, rule?.id]);
   // Undo of a removal re-mounts the editor so it shows the restored definition
   const [defRev, setDefRev] = useState(0);
   useEffect(() => { const f = () => setDefRev(n => n + 1); window.addEventListener('xrules:def-restored', f); return () => window.removeEventListener('xrules:def-restored', f); }, []);
