@@ -61,6 +61,44 @@ router.post('/act-as/return', authMiddleware, async (req, res, next) => {
   try { res.json({ success: true, data: await (await AS()).back(req.user!, tenantOf(req)) }); } catch (err) { next(err); }
 });
 
+// ---- Single sign-on (OpenID Connect; Settings › Identity provider)
+const SSO = () => import('../services/sso.service.js');
+router.get('/sso', async (_req, res, next) => {
+  try { res.json({ success: true, data: await (await SSO()).publicInfo() }); } catch (err) { next(err); }
+});
+router.get('/sso/start', async (req, res, next) => {
+  try {
+    const r = await (await SSO()).start(String(req.query.next || ''), String(req.query.login_hint || ''));
+    res.setHeader('Set-Cookie', r.cookie); res.setHeader('Cache-Control', 'no-store'); res.redirect(303, r.url);
+  } catch (err) { next(err); }
+});
+router.get('/sso/callback', async (req, res) => {
+  const sso = await SSO(); const { studio } = sso.addresses();
+  res.setHeader('Set-Cookie', sso.clearCookie()); res.setHeader('Cache-Control', 'no-store');
+  try {
+    const r: any = await sso.callback(req.query as any, req.headers.cookie);
+    if (r.error) { res.redirect(303, `${studio}/login?sso=${encodeURIComponent(r.error)}`); return; }
+    res.redirect(303, `${studio}/login/sso#ticket=${encodeURIComponent(r.ticket)}${r.next ? `&next=${encodeURIComponent(r.next)}` : ''}`);
+  } catch { res.redirect(303, `${studio}/login?sso=failed`); }
+});
+router.post('/sso/exchange', async (req, res, next) => {
+  try { res.json({ success: true, data: await (await SSO()).exchange(String(req.body?.ticket || '')) }); } catch (err) { next(err); }
+});
+router.get('/sso/settings', authMiddleware, async (req, res, next) => {
+  try {
+    const { prisma } = await import('../config/database.js');
+    const me = await prisma.user.findUnique({ where: { id: req.user!.userId }, select: { isSystemAdmin: true } });
+    res.json({ success: true, data: { ...(await (await SSO()).view()), canEdit: !!me?.isSystemAdmin } });
+  } catch (err) { next(err); }
+});
+router.put('/sso/settings', authMiddleware, async (req, res, next) => {
+  try {
+    if ((req.user as any).actor) { res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Return to your own account first' } }); return; }
+    await (await import('../services/admin.service.js')).assertSystemAdmin(req.user!.userId);
+    res.json({ success: true, data: await (await SSO()).save(req.body || {}, req.user!.userId, String(req.user!.email || '')) });
+  } catch (err) { next(err); }
+});
+
 router.post('/logout', (_req: Request, res: Response) => {
   res.json({ success: true });
 });

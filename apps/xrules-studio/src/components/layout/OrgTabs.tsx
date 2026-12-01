@@ -14,6 +14,7 @@ const GROUPS: { title: string; items: { key: string; href: string }[] }[] = [
     { key: 'Members', href: '/settings/members' },
     { key: 'Roles', href: '/settings/roles' },
     { key: 'Teams', href: '/settings/teams' },
+    { key: 'Identity provider', href: '/settings/identity' },
   ] },
   { title: 'Integration', items: [
     { key: 'API Keys', href: '/settings/api-keys' },

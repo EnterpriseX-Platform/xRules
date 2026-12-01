@@ -253,6 +253,7 @@ export const authApi = {
   login: (email: string, password: string) => api.post<any>('/auth/login', { email, password }),
   signup: (body: any) => api.post<any>('/auth/signup', body),
   me: () => api.get<any>('/auth/me'),
+  ssoExchange: (ticket: string) => api.post<any>('/auth/sso/exchange', { ticket }),
 };
 
 export const executionsApi = {

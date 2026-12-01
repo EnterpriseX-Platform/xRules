@@ -10,6 +10,8 @@ export interface JWTPayload {
   username: string;
   tenantId: string;
   roles: string[];
+  groups?: string[];   // directory / IdP groups from single sign-on (Teams › AD groups)
+  sso?: boolean;
   iss: string;
   aud: string;
 }
@@ -38,6 +40,14 @@ export async function login(email: string, password: string) {
   }
 
   if (user.disabled) throw new ForbiddenError('This account is disabled');
+  return issueTokens(user.id);
+}
+
+/** Tokens for a user who has proved who they are (password, or single sign-on with the IdP's groups). */
+export async function issueTokens(userId: string, extra: { groups?: string[]; sso?: boolean } = {}) {
+  const user = await prisma.user.findUnique({ where: { id: userId }, include: { workspaces: { include: { workspace: true } } } });
+  if (!user) throw new UnauthorizedError('Invalid email or password');
+  if (user.disabled) throw new ForbiddenError('This account is disabled');
   const active = user.workspaces.filter(w => !w.workspace.suspended);
   const defaultWorkspace = active[0]?.workspace;
   if (!defaultWorkspace) {
@@ -45,6 +55,7 @@ export async function login(email: string, password: string) {
   }
 
   const role = active[0]?.role || 'MEMBER';
+  const groups = extra.groups?.length ? extra.groups : undefined;
 
   const tokenPayload: JWTPayload = {
     userId: user.id,
@@ -52,6 +63,8 @@ export async function login(email: string, password: string) {
     username: user.name || user.email,
     tenantId: defaultWorkspace.slug,
     roles: [role],
+    ...(groups && { groups }),
+    ...(extra.sso && { sso: true }),
     iss: 'xrules-studio',
     aud: 'xrules-api',
   };
@@ -59,7 +72,7 @@ export async function login(email: string, password: string) {
   // Access token TTL — long enough for an interactive session without
   // pestering the user; refresh handles longer use.
   const accessToken = jwt.sign(tokenPayload, env.jwtSecret, { expiresIn: (env.jwtTtl || '1h') as any });
-  const refreshToken = jwt.sign({ userId: user.id }, env.jwtRefreshSecret, { expiresIn: (env.jwtRefreshTtl || '30d') as any });
+  const refreshToken = jwt.sign({ userId: user.id, ...(groups && { groups }), ...(extra.sso && { sso: true }) }, env.jwtRefreshSecret, { expiresIn: (env.jwtRefreshTtl || '30d') as any });
 
   return {
     access_token: accessToken,
@@ -108,9 +121,9 @@ export async function getMe(userId: string) {
 }
 
 export async function refreshAccessToken(refreshToken: string) {
-  let payload: { userId: string };
+  let payload: { userId: string; groups?: string[]; sso?: boolean };
   try {
-    payload = jwt.verify(refreshToken, env.jwtRefreshSecret) as { userId: string };
+    payload = jwt.verify(refreshToken, env.jwtRefreshSecret) as { userId: string; groups?: string[]; sso?: boolean };
   } catch {
     throw new UnauthorizedError('Invalid refresh token');
   }
@@ -137,6 +150,8 @@ export async function refreshAccessToken(refreshToken: string) {
     username: user.name || user.email,
     tenantId: defaultWorkspace?.slug || '',
     roles: [role],
+    ...(payload.groups?.length && { groups: payload.groups }),
+    ...(payload.sso && { sso: true }),
     iss: 'xrules-studio',
     aud: 'xrules-api',
   };
