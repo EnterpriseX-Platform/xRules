@@ -2,6 +2,7 @@
 
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { resetTabUser } from './api';
 
 interface AuthState {
   token: string | null;
@@ -25,6 +26,7 @@ export const useAuth = create<AuthState>()(
           localStorage.setItem('xrules_token', token);
           if (refreshToken) localStorage.setItem('xrules_refresh_token', refreshToken);
         }
+        resetTabUser(user?.email ?? null);
         set({ token, user, workspace, refreshToken: refreshToken ?? null });
       },
       setWorkspace: (workspace) => set({ workspace }),
@@ -33,6 +35,7 @@ export const useAuth = create<AuthState>()(
           localStorage.removeItem('xrules_token');
           localStorage.removeItem('xrules_refresh_token');
         }
+        resetTabUser(null);
         set({ token: null, refreshToken: null, user: null, workspace: null });
       },
     }),

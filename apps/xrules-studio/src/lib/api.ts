@@ -74,7 +74,32 @@ async function tryRefresh(): Promise<string | null> {
   return refreshing;
 }
 
+/** Who is signed in according to storage (shared by every tab of this site). */
+export function storedUserEmail(): string | null {
+  if (typeof window === 'undefined') return null;
+  try { return JSON.parse(localStorage.getItem('xrules-auth') || '{}')?.state?.user?.email || null; } catch { return null; }
+}
+// The account this tab was opened with. Signing in as someone else (or out) in another tab must not
+// send this tab's work under the new account, nor throw it to /login: the tab stays and shows a bar.
+let tabUser: string | null | undefined;
+/** This tab signed in or out itself: it now belongs to that account. */
+export function resetTabUser(email: string | null) { tabUser = email; }
+export function tabUserEmail(): string | null | undefined { return tabUser; }
+export function accountChanged(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (tabUser === undefined) { tabUser = storedUserEmail(); return false; }
+  return !!tabUser && storedUserEmail() !== tabUser;
+}
+function announceAccountChange() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('xr-account-changed'));
+}
+
 async function request<T>(path: string, init?: RequestInit, _retried = false): Promise<T> {
+  if (!path.startsWith('/auth/') && accountChanged()) {
+    announceAccountChange();
+    const now = storedUserEmail();
+    throw new ApiError(now ? `Signed in as ${now} in another tab. Reload to continue as ${now}.` : 'Signed out in another tab.', 409, 'ACCOUNT_CHANGED');
+  }
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(init?.headers as Record<string, string> | undefined),
@@ -99,6 +124,7 @@ async function request<T>(path: string, init?: RequestInit, _retried = false): P
   if (res.status === 401 && !_retried && !path.startsWith('/auth/')) {
     const fresh = await tryRefresh();
     if (fresh) return request<T>(path, init, true);
+    if (accountChanged()) { announceAccountChange(); throw new ApiError('Signed out in another tab.', 409, 'ACCOUNT_CHANGED'); }
     if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
       const bp = process.env.NEXT_PUBLIC_BASE_PATH || '';
       const next = encodeURIComponent(window.location.pathname.slice(bp.length) + window.location.search);

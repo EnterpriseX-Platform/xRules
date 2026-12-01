@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { useAuth } from '@/lib/store';
 import { Welcome } from '@/components/welcome/Welcome';
+import { AccountChangedBar } from '@/components/layout/AccountChangedBar';
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -26,5 +27,5 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   if (signedOut) return pathname === '/' ? <Welcome /> : null;
   // a page shown inside another (the rule editor in a flow step's panel) comes without the shell
   if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('embed') === '1') return <div className="min-h-screen bg-white">{children}</div>;
-  return <AppShell>{children}</AppShell>;
+  return <><AccountChangedBar /><AppShell>{children}</AppShell></>;
 }
