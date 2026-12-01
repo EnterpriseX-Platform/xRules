@@ -141,7 +141,8 @@ async function measure(rule: any): Promise<{ value: number; message: string; det
 
 registerHandler('alerts.evaluate', async () => {
   // one evaluation at a time across replicas: a short lease row taken in one statement (no session lock, no long transaction)
-  const until = new Date(Date.now() + 3 * 60_000).toISOString();
+  // 60 s: a pod killed by a rollout mid-run leaves the lease behind; a long lease skipped every scheduled run until it ran out
+  const until = new Date(Date.now() + 60_000).toISOString();
   const got = await prisma.$queryRawUnsafe<any[]>(`INSERT INTO system_settings (key, value, "updatedAt") VALUES ('alerts-evaluate-lease', jsonb_build_object('until', $1::text), now())
     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, "updatedAt" = now()
     WHERE (system_settings.value->>'until')::timestamptz < now() RETURNING key`, until);

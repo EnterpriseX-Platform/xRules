@@ -134,9 +134,8 @@ pipeline {
                     kubectl -n "$NS" get deployment xrules-identity >/dev/null 2>&1 || kubectl apply -f deploy/qa/identity.yaml
                     kubectl apply -f deploy/qa/identity-ingress.yaml >/dev/null
                     kubectl apply -f deploy/qa/api-ingress.yaml >/dev/null
-                    # in-cluster webhook receiver for testing alert delivery (no ingress); its last requests go to this log
+                    # in-cluster webhook receiver for testing alert delivery (no ingress)
                     kubectl apply -f deploy/qa/webhook-echo.yaml >/dev/null || true
-                    kubectl -n "$NS" exec deploy/webhook-echo -- wget -qO- http://localhost:8080/requests 2>/dev/null | tail -c 4000 || true
                     # rollouts without 502s: a new pod is ready before the old one goes, the old one leaves the Service (preStop) before it stops
                     for d in api:45 web:30; do
                       n=xrules-${d%%:*}; g=${d##*:}
