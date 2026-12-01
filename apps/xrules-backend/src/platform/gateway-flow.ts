@@ -1,7 +1,8 @@
 // Decision gateway: one common REST API for every product in a project.
 //   POST /{basePath}/v1/{product}
 //   API input → Route (a Condition: one branch per product, prefilled; users add their own, e.g. channel + card type)
-//   → Check request → Product decision → Decision log → API response; Otherwise → 400 unknown product
+//   → Check request → Enrich (database lookup, skipped until set up) → Product decision → Write back (skipped until set up)
+//   → Decision log → API response; Otherwise → 400 unknown product
 // The routing table is data: every topic marked settings.gateway.enabled is a product of the gateway, keyed by the
 // slug of its product name (or topic name). A product may add rules before / after its decision
 // (settings.gateway.before / after: rule slugs) without copying the flow. The answer is one envelope for every product.
@@ -23,7 +24,8 @@ export const ENVELOPE = {
   type: 'object', title: 'Decision',
   properties: {
     product: { type: 'string', description: 'The product that decided' },
-    release: { type: 'string', nullable: true, description: 'Release of the product that answered (null while it runs drafts)' },
+    release: { type: 'string', nullable: true, description: "The product's release that answered (null while it runs drafts)" },
+    releaseScope: { type: 'string', enum: ['product', 'environment'], nullable: true, description: 'product: the release pinned for this product; environment: no product pin, the environment-wide release answered' },
     outcome: { description: 'Final decision' },
     reasons: { type: 'array', items: { type: 'string' }, description: 'Every reason code raised, in the order raised' },
     outputs: { type: 'object', additionalProperties: true, description: 'Everything the product answered' },
@@ -78,7 +80,7 @@ export function check(r: Route | undefined, body: any) {
 export function envelope(ctx: any) {
   const d = ctx.decision || {};
   return {
-    product: ctx.route?.product ?? null, release: ctx.release?.name ?? null, outcome: d.outcome ?? null,
+    product: ctx.route?.product ?? null, release: ctx.release?.name ?? null, releaseScope: ctx.release ? ctx.release.scope ?? 'product' : null, outcome: d.outcome ?? null,
     reasons: Array.isArray(d.reasons) ? d.reasons : [], outputs: d, traceId: ctx.input?.headers?.['x-request-id'] ?? null,
   };
 }
@@ -91,13 +93,15 @@ export const gatewayGraph = (name: string, basePath: string) => ({
     { id: 'in', type: 'apiInput', position: { x: 40, y: 80 }, data: { label: `POST ${GATEWAY_OP}`, api: name, basePath: `/${basePath}` } },
     { id: 'route', type: 'condition', position: { x: 300, y: 80 }, data: { label: 'Route', gateway: true, branches: [] } },
     { id: 'check', type: 'validate', position: { x: 720, y: 80 }, data: { label: 'Check request' } },
-    { id: 'decide', type: 'topicCall', position: { x: 980, y: 80 }, data: { label: 'Product decision', routed: true, outputAs: 'decision', subtitle: 'routed product' } },
-    { id: 'log', type: 'decisionLog', position: { x: 1240, y: 80 }, data: { label: 'Decision log' } },
-    { id: 'out', type: 'apiResponse', position: { x: 1500, y: 80 }, data: { label: 'Decision', status: 200, from: 'envelope', envelope: true } },
+    { id: 'enrich', type: 'dblookup', position: { x: 980, y: 80 }, data: { label: 'Enrich', optional: true, outputAs: 'enriched' } },
+    { id: 'decide', type: 'topicCall', position: { x: 1240, y: 80 }, data: { label: 'Product decision', routed: true, outputAs: 'decision', merge: 'enriched', subtitle: 'routed product' } },
+    { id: 'writeback', type: 'dbwrite', position: { x: 1500, y: 80 }, data: { label: 'Write back', optional: true } },
+    { id: 'log', type: 'decisionLog', position: { x: 1760, y: 80 }, data: { label: 'Decision log' } },
+    { id: 'out', type: 'apiResponse', position: { x: 2020, y: 80 }, data: { label: 'Decision', status: 200, from: 'envelope', envelope: true } },
     { id: 'unknown', type: 'apiResponse', position: { x: 720, y: 300 }, data: { label: 'Unknown product', status: 400, from: 'unknownProduct' } },
   ],
   edges: [
-    ...[['in', 'route'], ['check', 'decide'], ['decide', 'log'], ['log', 'out']].map(([s, t]) => ({ id: `${s}-${t}`, source: s, target: t, sourceHandle: 'r', targetHandle: 'l' })),
+    ...[['in', 'route'], ['check', 'enrich'], ['enrich', 'decide'], ['decide', 'writeback'], ['writeback', 'log'], ['log', 'out']].map(([s, t]) => ({ id: `${s}-${t}`, source: s, target: t, sourceHandle: 'r', targetHandle: 'l' })),
     { id: 'route-else', source: 'route', target: 'unknown', sourceHandle: 'else', targetHandle: 'l' },
   ],
 });

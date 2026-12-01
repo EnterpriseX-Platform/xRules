@@ -17,6 +17,7 @@ const fan = (join: any, slugs = ['a', 'b', 'c'], extra: any[] = [], extraEdges: 
 });
 
 test('parallel runs the lines at the same time and the join keeps them in line order', async () => {
+  await runFlow(fan({}), {}, solve);   // warm up (first run loads modules)
   const t0 = Date.now(); const trace: any[] = [];
   const out = await runFlow(fan({ strategy: 'priority' }), {}, solve, { trace });
   assert.ok(Date.now() - t0 < 90, 'ran together, not one after another');

@@ -49,7 +49,10 @@ export function PipelineNode({ type, data, selected }: NodeProps) {
   // Robot Factory geometry: the card grows with its outputs, stacked on the right with their names beside them
   let outs: { id: string; label?: string }[] = type === 'condition' ? [...(d.branches || []).map((b: any) => ({ id: String(b.id), label: b.label || 'Branch' })), { id: 'else', label: 'Otherwise' }]
     : type === 'branch' ? [{ id: 'true', label: 'Yes' }, { id: 'false', label: 'No' }]
-    : type === 'split' ? [{ id: 'champion', label: 'Champion' }, { id: 'challenger', label: 'Challenger' }] : m.end ? [] : [{ id: 'r' }];
+    : type === 'split' ? [{ id: 'champion', label: 'Champion' }, { id: 'challenger', label: 'Challenger' }]
+    : type === 'switch' ? [...(d.cases || []).map((c: any) => ({ id: String(c.id), label: c.label || c.equals || 'Value' })), { id: 'else', label: 'Otherwise' }]
+    : type === 'cache' && d.mode !== 'set' ? [{ id: 'hit', label: 'Found' }, { id: 'miss', label: 'Not found' }]
+    : m.end ? [] : [{ id: 'r' }];
   // "If it fails" line: any step can send its failure to an error handler
   if (d.onError && !m.end) outs.push({ id: 'error', label: 'If it fails' });
   const h = Math.max(70, 14 + 24 * outs.length, 14 + 24 * (d.__in || 0));

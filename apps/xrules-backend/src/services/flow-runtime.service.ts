@@ -199,6 +199,8 @@ function renderObject(o: any, ctx: Record<string, any>): any {
   return o;
 }
 
+const FLOW_CACHE = new Map<string, { at: number; ttl: number; v: any }>();
+
 export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts: FlowOptions = {}): Promise<any> {
   if (!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) {
     throw new Error('Flow has no graph');
@@ -220,6 +222,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
   if (opts.__branch && (opts.__branch.ctx as any).__data) Object.defineProperty(ctx, '__data', { value: (opts.__branch.ctx as any).__data, enumerable: false, writable: true });
   let cur: any = start;
   const visited = new Set<string>();
+  const attempts = new Map<string, number>();
   const MAX_STEPS = 200;
 
   for (let step = 0; step < MAX_STEPS; step++) {
@@ -302,6 +305,8 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         const topicId = data.topicId || data.topic || ctx.route?.topicId;
         if (!topicId) throw new Error(`topicCall node '${cur.id}' needs data.topicId`);
         let mapped = data.inputMap ? renderObject(data.inputMap, ctx) : ctx.input?.body ?? ctx.input;
+        // fields found by an earlier step (e.g. the gateway's Enrich) join the request
+        if (data.merge && ctx[data.merge] && typeof ctx[data.merge] === 'object' && !Array.isArray(ctx[data.merge])) mapped = { ...mapped, ...ctx[data.merge] };
         // a product's own extra rules before its decision; their answers join the request
         for (const slug of ctx.route?.before || []) { const o = await solve(String(slug), mapped); if (o && typeof o === 'object' && !Array.isArray(o)) mapped = { ...mapped, ...o }; }
         // a running champion / challenger split on the product decides which side answers (recorded per call)
@@ -464,7 +469,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
 
       case 'dblookup': {
         // one query on a connection; {{...}} in the query come from the flow as parameters; the first row (or all rows) is kept
-        if (!data.connection || !data.sql) throw new Error(`Data lookup '${stepLabel(cur) || cur.id}' needs a connection and a query`);
+        if (!data.connection || !data.sql) { if (data.optional) { stepStatus = 'skipped'; stepNote = 'not set up'; break; } throw new Error(`Data lookup '${stepLabel(cur) || cur.id}' needs a connection and a query`); }
         const { resolveBySlug } = await import('./connections.service.js');
         const { query } = await import('../data/connectors.js');
         const rc = await resolveBySlug(opts.projectId!, String(data.connection));
@@ -477,7 +482,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
 
       case 'dbwrite': {
         // one row to a table: [{ column, from | value }], upsert on key columns when given
-        if (!data.connection || !data.table) throw new Error(`Write to database '${stepLabel(cur) || cur.id}' needs a connection and a table`);
+        if (!data.connection || !data.table) { if (data.optional) { stepStatus = 'skipped'; stepNote = 'not set up'; break; } throw new Error(`Write to database '${stepLabel(cur) || cur.id}' needs a connection and a table`); }
         const { resolveBySlug } = await import('./connections.service.js');
         const { writeRows } = await import('../data/writers.js');
         const rc = await resolveBySlug(opts.projectId!, String(data.connection));
@@ -497,6 +502,92 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         ctx.arm = challenger ? 'Challenger' : 'Champion';
         (ctx.__fired = ctx.__fired || []).push({ step: data.label || 'Split', branch: ctx.arm });
         stepOut = { arm: ctx.arm };
+        break;
+      }
+
+      case 'switch': {
+        // one value, a line per value it can have, "Otherwise" for the rest
+        const v = readPath(ctx, String(data.value || 'input.body.product'));
+        const hit = (data.cases || []).find((c: any) => c && String(c.equals).split(',').map((x: string) => x.trim().toLowerCase()).includes(String(v ?? '').trim().toLowerCase()));
+        pickedHandle = hit ? String(hit.id) : 'else';
+        (ctx.__fired = ctx.__fired || []).push({ step: data.label || 'Switch', branch: hit ? (hit.label || hit.equals) : 'Otherwise' });
+        stepOut = { value: v, branch: hit ? (hit.label || hit.equals) : 'Otherwise' };
+        break;
+      }
+
+      case 'wait': {
+        const ms = Math.min(30_000, Math.max(0, Number(data.ms) || 0));
+        await new Promise(r => setTimeout(r, ms)); stepOut = { waited: ms };
+        break;
+      }
+
+      case 'stop': {
+        // end the flow here: an API answers with the status and body set here, other flows return the body
+        const body = data.from ? readPath(ctx, String(data.from)) : data.body !== undefined ? renderObject(data.body, ctx) : (() => { const { input: _i, ...rest } = ctx; return rest; })();
+        pushTrace(opts, cur, kind, t0, 'ok', { output: { status: data.status } });
+        if (opts.__branch) return { __branchCtx: ctx };
+        return data.status ? ({ __apiResponse: true, status: Number(data.status), body } as ApiResponse) : body;
+      }
+
+      case 'decisiontable': {
+        // rows of when → set values; first match (or every match, later rows win)
+        const scope = { ...ctx, Math, Date, JSON };
+        const rows: any[] = (data.rows || []).filter((r: any) => r);
+        const hits = rows.filter(r => { if (!String(r.when || '').trim()) return true; try { return !!evalExpression(String(r.when), scope); } catch { return false; } });
+        const used = data.hit === 'all' ? hits : hits.slice(0, 1);
+        const out: any = {}; for (const r of used) for (const f of (r.set || [])) if (f?.name) out[f.name] = f.from ? readPath(ctx, String(f.from)) : f.value;
+        ctx[data.outputAs || 'table'] = out; stepOut = { matched: used.length, ...out };
+        break;
+      }
+
+      case 'filterlist': {
+        const list = readPath(ctx, String(data.from || 'input.body.items'));
+        if (!Array.isArray(list)) throw new Error(`Filter list '${stepLabel(cur) || cur.id}': ${data.from || 'input.body.items'} is not a list`);
+        const kept = list.filter(x => { if (!data.where) return true; try { return !!evalExpression(String(data.where), { ...(typeof x === 'object' ? x : {}), item: x, Math, Date, JSON }); } catch { return false; } });
+        ctx[data.outputAs || 'kept'] = kept; stepOut = { from: list.length, kept: kept.length };
+        break;
+      }
+
+      case 'sortlist': {
+        const list = readPath(ctx, String(data.from || 'input.body.items'));
+        if (!Array.isArray(list)) throw new Error(`Sort list '${stepLabel(cur) || cur.id}': ${data.from || 'input.body.items'} is not a list`);
+        const by = String(data.by || 'value'); const dir = data.order === 'desc' ? -1 : 1;
+        const sorted = [...list].map((x, i) => ({ x, i })).sort((a, b) => { const va = readPath(a.x, by), vb = readPath(b.x, by); const c = (typeof va === 'number' && typeof vb === 'number') ? va - vb : String(va ?? '').localeCompare(String(vb ?? '')); return c * dir || a.i - b.i; }).map(o => o.x);
+        const top = data.top ? sorted.slice(0, Number(data.top)) : sorted;
+        ctx[data.outputAs || 'sorted'] = top; stepOut = { items: top.length };
+        break;
+      }
+
+      case 'cache': {
+        // keep a value for a while under a key (this server), or read it back
+        const key = `${opts.projectId || ''}|${renderTemplate(String(data.key || ''), ctx)}`;
+        if (data.mode === 'set') {
+          FLOW_CACHE.set(key, { at: Date.now(), ttl: (Number(data.ttlSeconds) || 300) * 1000, v: readPath(ctx, String(data.from || 'decision')) });
+          if (FLOW_CACHE.size > 5000) FLOW_CACHE.delete(FLOW_CACHE.keys().next().value as string);
+          stepOut = { stored: true };
+        } else {
+          const c = FLOW_CACHE.get(key); const fresh = c && Date.now() - c.at < c.ttl;
+          ctx[data.outputAs || 'cached'] = fresh ? c!.v : null; pickedHandle = fresh ? 'hit' : 'miss'; stepOut = { found: !!fresh };
+        }
+        break;
+      }
+
+      case 'notifystep':
+      case 'notify': {
+        // a webhook (Teams / Slack incoming webhook or any URL) gets the message; not awaited unless asked
+        if (!data.url) { stepStatus = 'skipped'; stepNote = 'no address set'; break; }
+        const text = renderTemplate(String(data.message || '{{decision.outcome}}'), ctx);
+        const p = fetch(String(data.url), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, ...(data.withData ? { data: ctx.envelope ?? ctx.decision ?? null } : {}) }) });
+        if (data.wait) { const r = await p; stepOut = { status: r.status }; } else { p.catch(() => {}); stepOut = { sent: true }; }
+        break;
+      }
+
+      case 'humantask': {
+        // a person has to look: the answer is held as "referred" with the team and the time it is due
+        const due = new Date(Date.now() + (Number(data.slaHours) || 24) * 3600_000).toISOString();
+        ctx[data.outputAs || 'task'] = { status: 'waiting', team: data.team || null, title: renderTemplate(String(data.title || 'Review'), ctx), due };
+        if (ctx.decision && typeof ctx.decision === 'object' && data.refer !== false) ctx.decision = { ...ctx.decision, outcome: data.outcome || 'Refer' };
+        stepOut = ctx[data.outputAs || 'task'];
         break;
       }
 
@@ -687,6 +778,14 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
     }
 
     } catch (err: any) {
+      // "Try again": a failing step runs again up to data.retries times, waiting data.retryWaitMs between tries
+      const tries = (attempts.get(cur.id) || 0);
+      if (Number(data.retries) > tries) {
+        attempts.set(cur.id, tries + 1);
+        pushTrace(opts, cur, kind, t0, 'error', { note: `${err?.message} · trying again (${tries + 1} of ${data.retries})` });
+        await new Promise(r => setTimeout(r, Math.min(10_000, Number(data.retryWaitMs) || 200)));
+        visited.delete(cur.id); step--; continue;
+      }
       pushTrace(opts, cur, kind, t0, 'error', { note: err?.message });
       // a step with an "If it fails" line goes there instead of stopping the flow
       const onErr = (childrenOf.get(cur.id) || []).find(c => c.sourceHandle === 'error');

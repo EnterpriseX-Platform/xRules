@@ -135,6 +135,72 @@ export function MoreSettings({ k, d, set, projectId, end }: { k: string; d: any;
   const saveAs = (def: string) => <div className="space-y-1.5"><Lbl>Answer saved as</Lbl><In label="Answer saved as" mono value={d.outputAs ?? def} onChange={v => set({ outputAs: v })} /></div>;
   return (
     <div className="space-y-4">
+      {k === 'switch' && <>
+        <div className="space-y-1.5"><Lbl>Value</Lbl><In label="Value" mono value={d.value} placeholder="input.body.channel" onChange={v => set({ value: v })} /></div>
+        <Lbl>Lines (values as a comma list)</Lbl>
+        {(d.cases || []).map((c: any, i: number) => (
+          <div key={c.id} className="grid grid-cols-[1fr_1fr_28px] gap-1 items-center">
+            <In label="Name" value={c.label} placeholder={`Line ${i + 1}`} onChange={v => set({ cases: d.cases.map((x: any, j: number) => j === i ? { ...x, label: v } : x) })} />
+            <In label="Values" value={c.equals} placeholder="Tablet, Kiosk" onChange={v => set({ cases: d.cases.map((x: any, j: number) => j === i ? { ...x, equals: v } : x) })} />
+            <button className="h-8 w-7 grid place-items-center hover:bg-[#e8e8e8]" aria-label="Remove" onClick={() => set({ cases: d.cases.filter((_: any, j: number) => j !== i) })}><Trash2 className="h-3.5 w-3.5" /></button>
+          </div>
+        ))}
+        <button className="h-8 text-[14px] text-[#0f62fe] flex items-center gap-1" onClick={() => set({ cases: [...(d.cases || []), { id: `c${Date.now().toString(36)}`, equals: '' }] })}><Plus className="h-4 w-4" /> Add line</button>
+        {(() => { const seen = new Map<string, string>(); const dup: string[] = []; (d.cases || []).forEach((c: any, i: number) => String(c.equals || '').split(',').map((x: string) => x.trim().toLowerCase()).filter(Boolean).forEach((v: string) => { if (seen.has(v)) dup.push(`"${v}" is on ${seen.get(v)} and ${c.label || `line ${i + 1}`}; only the first is used.`); else seen.set(v, c.label || `line ${i + 1}`); })); return dup.map(t => <div key={t} className="text-[13px] text-[#a2191f]">{t}</div>); })()}
+      </>}
+      {k === 'wait' && <div className="space-y-1.5"><Lbl>Wait (ms, at most 30,000)</Lbl><In label="Wait" value={d.ms ?? 0} onChange={v => set({ ms: Math.min(30000, Math.max(0, Number(v) || 0)) })} /></div>}
+      {k === 'stop' && <>
+        <div className="space-y-1.5"><Lbl>Status (APIs; empty: return to the caller)</Lbl><In label="Status" value={d.status ?? ''} onChange={v => set({ status: v ? Number(v) || undefined : undefined })} /></div>
+        <div className="space-y-1.5"><Lbl>Answer with the field</Lbl><In label="Answer" mono value={d.from} placeholder="decision" onChange={v => set({ from: v || undefined })} /></div>
+      </>}
+      {k === 'decisiontable' && <>
+        <div className="space-y-1.5"><Lbl>Rows that apply</Lbl><Dropdown value={d.hit || 'first'} onChange={v => set({ hit: v })} options={[{ value: 'first', label: 'The first that matches' }, { value: 'all', label: 'Every match, later rows win' }]} /></div>
+        {(d.rows || []).map((r: any, i: number) => (
+          <div key={i} className="border border-[#e0e0e0] bg-white p-3 space-y-2">
+            <div className="flex items-center justify-between"><span className="text-[12px] text-[#525252]">Row {i + 1} — when</span>
+              <button className="h-7 w-7 grid place-items-center hover:bg-[#e8e8e8]" aria-label="Remove row" onClick={() => set({ rows: d.rows.filter((_: any, j: number) => j !== i) })}><Trash2 className="h-3.5 w-3.5" /></button></div>
+            <ConditionBuilder value={r.when || ''} onChange={v => set({ rows: d.rows.map((x: any, j: number) => j === i ? { ...x, when: v } : x) })} />
+            <Lbl>Then set</Lbl>
+            <Pairs rows={r.set || []} onChange={rs => set({ rows: d.rows.map((x: any, j: number) => j === i ? { ...x, set: rs } : x) })} a="name" b="value" aLabel="Name" bLabel="Value" bMono={false} />
+          </div>
+        ))}
+        <button className="h-8 text-[14px] text-[#0f62fe] flex items-center gap-1" onClick={() => set({ rows: [...(d.rows || []), { when: '', set: [] }] })}><Plus className="h-4 w-4" /> Add row</button>
+        {(d.rows || []).some((r: any, i: number) => !String(r.when || '').trim() && i < (d.rows || []).length - 1 && (d.hit || 'first') === 'first') && <div className="text-[13px] text-[#a2191f]">A row with no condition matches everything, so the rows after it never apply.</div>}
+        {saveAs('table')}
+      </>}
+      {k === 'filterlist' && <>
+        <div className="space-y-1.5"><Lbl>List</Lbl><In label="List" mono value={d.from} placeholder="input.body.items" onChange={v => set({ from: v })} /></div>
+        <div className="space-y-1.5"><Lbl>Keep the items where</Lbl><In label="Keep where" mono value={d.where} placeholder="outcome === 'Approve'" onChange={v => set({ where: v })} /></div>
+        {saveAs('kept')}
+      </>}
+      {k === 'sortlist' && <>
+        <div className="space-y-1.5"><Lbl>List</Lbl><In label="List" mono value={d.from} placeholder="kept" onChange={v => set({ from: v })} /></div>
+        <div className="space-y-1.5"><Lbl>By</Lbl><In label="Sort by" mono value={d.by} placeholder="line" onChange={v => set({ by: v })} /></div>
+        <div className="space-y-1.5"><Lbl>Order</Lbl><Dropdown value={d.order || 'asc'} onChange={v => set({ order: v })} options={[{ value: 'asc', label: 'Low first' }, { value: 'desc', label: 'High first' }]} /></div>
+        <div className="space-y-1.5"><Lbl>Keep the first (empty: all)</Lbl><In label="Top" value={d.top ?? ''} onChange={v => set({ top: v ? Number(v) || undefined : undefined })} /></div>
+        {saveAs('sorted')}
+      </>}
+      {k === 'cache' && <>
+        <div className="space-y-1.5"><Lbl>Does</Lbl><Dropdown value={d.mode || 'get'} onChange={v => set({ mode: v })} options={[{ value: 'get', label: 'Read a kept value' }, { value: 'set', label: 'Keep a value' }]} /></div>
+        <div className="space-y-1.5"><Lbl>Key</Lbl><In label="Key" mono value={d.key} placeholder="offer-{{input.body.applicationId}}" onChange={v => set({ key: v })} /></div>
+        {d.mode === 'set' ? <>
+          <div className="space-y-1.5"><Lbl>Value from</Lbl><In label="Value" mono value={d.from} placeholder="decision" onChange={v => set({ from: v })} /></div>
+          <div className="space-y-1.5"><Lbl>Keep for (seconds)</Lbl><In label="Seconds" value={d.ttlSeconds ?? 300} onChange={v => set({ ttlSeconds: Math.max(1, Number(v) || 300) })} /></div>
+        </> : saveAs('cached')}
+      </>}
+      {(k === 'notifyStep' || k === 'notifystep') && <>
+        <div className="space-y-1.5"><Lbl>Webhook address (Teams, Slack or any)</Lbl><In label="Address" mono value={d.url} onChange={v => set({ url: v })} /></div>
+        <div className="space-y-1.5"><Lbl>Message</Lbl><In label="Message" value={d.message} placeholder="{{decision.outcome}} for {{input.body.applicationId}}" onChange={v => set({ message: v })} /></div>
+        <label className="flex items-center gap-2 text-[14px]"><input type="checkbox" checked={!!d.withData} onChange={e => set({ withData: e.target.checked })} /> Send the decision with it</label>
+        <label className="flex items-center gap-2 text-[14px]"><input type="checkbox" checked={!!d.wait} onChange={e => set({ wait: e.target.checked })} /> Wait for the reply</label>
+      </>}
+      {k === 'humantask' && <>
+        <div className="space-y-1.5"><Lbl>Team</Lbl><In label="Team" value={d.team} onChange={v => set({ team: v })} /></div>
+        <div className="space-y-1.5"><Lbl>Title</Lbl><In label="Title" value={d.title} placeholder="Review {{input.body.applicationId}}" onChange={v => set({ title: v })} /></div>
+        <div className="space-y-1.5"><Lbl>Due within (hours)</Lbl><In label="Hours" value={d.slaHours ?? 24} onChange={v => set({ slaHours: Math.max(1, Number(v) || 24) })} /></div>
+        <div className="space-y-1.5"><Lbl>Answer meanwhile</Lbl><In label="Outcome" value={d.outcome ?? 'Refer'} onChange={v => set({ outcome: v })} /></div>
+        {saveAs('task')}
+      </>}
       {k === 'parallel' && <div className="space-y-1.5"><Lbl>At most this many at once (empty: all)</Lbl><In label="Limit" value={d.limit ?? ''} onChange={v => set({ limit: v ? Math.max(1, Number(v) || 1) : undefined })} /></div>}
       {k === 'join' && <>
         <div className="space-y-1.5"><Lbl>Wait for</Lbl><Dropdown value={d.wait || 'all'} onChange={v => set({ wait: v })} options={[{ value: 'all', label: 'Every line' }, { value: 'any', label: 'The first answer' }, { value: 'first', label: 'The first few answers' }]} /></div>
@@ -226,6 +292,12 @@ export function MoreSettings({ k, d, set, projectId, end }: { k: string; d: any;
           ))}
         </div>
       </div>
+      {!end && !/^(input|apiInput|apiinput|trigger)$/.test(k) && (
+        <div className="grid grid-cols-2 gap-2">
+          <div className="space-y-1.5"><Lbl>If it fails, try again</Lbl><In label="Tries" value={d.retries ?? 0} onChange={v => set({ retries: Math.max(0, Math.min(5, Number(v) || 0)) || undefined })} /></div>
+          <div className="space-y-1.5"><Lbl>Wait between (ms)</Lbl><In label="Wait between tries" value={d.retryWaitMs ?? 200} onChange={v => set({ retryWaitMs: Math.max(0, Math.min(10000, Number(v) || 0)) })} /></div>
+        </div>
+      )}
       {!end && !/^(input|apiInput|apiinput|trigger)$/.test(k) && (
         <label className="flex items-center gap-2 text-[14px]"><input type="checkbox" checked={!!d.onError} onChange={e => set({ onError: e.target.checked })} /> If it fails, go another way</label>
       )}

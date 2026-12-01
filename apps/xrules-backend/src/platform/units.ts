@@ -759,19 +759,19 @@ async function audit(projectId: string, user: AuthUser, action: string, id: stri
  * A product release wins; else the whole-project release pinned to the environment; else nothing (drafts, as before).
  * Studio test runs never come here.
  */
-export async function servingOverrides(t: { id: string; projectId: string; product: string | null; name: string }): Promise<{ overrides: Record<string, any>; releaseId: string; release: string } | null> {
+export async function servingOverrides(t: { id: string; projectId: string; product: string | null; name: string }): Promise<{ overrides: Record<string, any>; releaseId: string; release: string; scope?: 'product' | 'environment' } | null> {
   const { currentEnvironment } = await import('../modules/index.js');
   const envName = currentEnvironment();
   const e = await cachedEnv(t.projectId, envName); if (!e) return null;
   const unit = `product:${productOf(t)}`; const pin = stateOf(e).units[unit];
-  if (pin?.releaseId) { const slot = await loadSlot(t.projectId, e.id, unit, pin.releaseId); if ((slot.content.topics || []).some((x: any) => x.id === t.id)) return { overrides: slot.overrides, releaseId: pin.releaseId, release: (await prisma.release.findUnique({ where: { id: pin.releaseId }, select: { name: true } }))?.name || pin.releaseId }; }
+  if (pin?.releaseId) { const slot = await loadSlot(t.projectId, e.id, unit, pin.releaseId); if ((slot.content.topics || []).some((x: any) => x.id === t.id)) return { overrides: slot.overrides, releaseId: pin.releaseId, release: (await prisma.release.findUnique({ where: { id: pin.releaseId }, select: { name: true } }))?.name || pin.releaseId, scope: 'product' }; }
   if (e.releaseId) {
     const k = `legacy|${e.id}|${e.releaseId}|${t.id}`; let hit = legacy.get(k);
     if (!hit) { hit = (async () => { const r = await prisma.release.findUnique({ where: { id: e.releaseId! } }); const rules = ((r?.manifest as any)?.bundle?.parts?.rules || []) as any[]; if (!rules.length) return null;
       const live = await prisma.rule.findMany({ where: { projectId: t.projectId, topicId: t.id }, select: { id: true, slug: true, type: true } });
       const bySlug = new Map(rules.map(x => [x.key, x])); const o: Record<string, any> = {};
       for (const lr of live) { const x = bySlug.get(lr.slug); o[lr.id] = x ? x.definition : emptyDef(lr.type); }
-      return { overrides: o, releaseId: r!.id, release: r!.name }; })(); legacy.set(k, hit); }
+      return { overrides: o, releaseId: r!.id, release: r!.name, scope: 'environment' as const }; })(); legacy.set(k, hit); }
     return hit;
   }
   return null;

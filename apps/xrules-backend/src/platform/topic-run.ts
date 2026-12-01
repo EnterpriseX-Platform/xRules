@@ -55,7 +55,7 @@ export async function runTopic(topicId: string, input: any, opts: { overrides?: 
   const served = opts.serve ? await (await import('./units.js')).servingOverrides(t) : null;
   const overrides = served ? { ...served.overrides, ...(opts.overrides || {}) } : (opts.overrides || {});
   const res: any = await withDecisionDate(decisionDateIn(input) || set.decisionDate, () => runSteps(t, input, set, overrides, opts.cacheMs || 0));
-  return served ? Object.assign(res, { release: { id: served.releaseId, name: served.release } }) : res;
+  return served ? Object.assign(res, { release: { id: served.releaseId, name: served.release, scope: served.scope || 'product' } }) : res;
 }
 
 /** A topic loaded once for many rows (batch runs): the release it serves, its rules per product, the catalogue and words.
