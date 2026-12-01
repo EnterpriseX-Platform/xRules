@@ -1,5 +1,5 @@
 'use client';
-import { GroupedList } from '@/components/ui/GroupedList';
+import { GroupedList, useListParams } from '@/components/ui/GroupedList';
 import { kindName } from '@/lib/kinds';
 
 import Link from 'next/link';
@@ -75,10 +75,14 @@ export default function RulesPage() {
     }
   }, [sp, router, pathname]);
 
-  const { data: rules = [], isLoading } = useQuery({
+  const { data: rules = [] } = useQuery({
     queryKey: ['rules', projectId, filter],
     queryFn: () => rulesApi.list(projectId),
   });
+  // the table asks the server for one page (search, filters and sort run there)
+  const RULE_COLS = [{ header: 'Rule', serverKey: 'name' }, { header: 'Type', serverKey: 'type' }, { header: 'Tags', serverKey: 'tags' }, { header: 'Status', serverKey: 'status' }, { header: 'Version', serverKey: 'version', type: 'number' }];
+  const listParams = useListParams('rules', RULE_COLS);
+  const { data: rulePage, isLoading } = useQuery({ queryKey: ['rules-page', projectId, listParams, typeFilter], queryFn: () => api.get<any>(`/rules?project_id=${projectId}&${listParams}${typeFilter ? `&f.type=${typeFilter}` : ''}`), placeholderData: (p: any) => p });
   const { data: topicsL = [] } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
   const { data: projectsL = [] } = useQuery({ queryKey: ['projects'], queryFn: () => api.get<any[]>('/projects') });
   const topicName = (id?: string | null) => (topicsL as any[]).find(t => t.id === id)?.name || null;
@@ -115,17 +119,17 @@ export default function RulesPage() {
         </div>
       </div>
 
-      <GroupedList listKey="rules" tagKind="rule" isLoading={isLoading}
-        rows={(rules as any[]).filter(r => !typeFilter || String(r.type || '').toUpperCase() === typeFilter).map(r => ({ ...r, product: topicName(r.topicId), project: projectName, owner: r.createdBy?.email || r.createdBy?.name || null }))}
+      <GroupedList listKey="rules" tagKind="rule" isLoading={isLoading} server={{ total: rulePage?.total ?? 0 }}
+        rows={((rulePage?.items || []) as any[]).map(r => ({ ...r, product: topicName(r.topicId), project: projectName, owner: r.createdBy?.email || r.createdBy?.name || null }))}
         emptyText="No rules"
         emptyCta={perms.write ? <button className="h-9 pl-3 pr-4 text-[14px] bg-[#0f62fe] text-white inline-flex items-center gap-1.5" onClick={() => setShowCreate(true)}><Plus className="h-4 w-4" />New rule</button> : undefined}
         hrefFor={(r) => `/p/${projectId}/rules/${r.id}`}
         columns={[
-          { header: 'Rule', cell: (r: any) => <span className="text-[14px] text-[#161616]">{r.name}</span> },
-          { header: 'Type', cell: (r: any) => <span className="text-[14px] text-[#525252] whitespace-nowrap">{kindName(String(r.type || '').toUpperCase())}</span> },
-          { header: 'Tags', cell: (r: any) => <span className="text-[13px] text-[#525252]">{(r.tags || []).join(', ') || '—'}</span> },
-          { header: 'Status', cell: (r: any) => <StatusPill status={r.status} /> },
-          { header: 'Version', cell: (r: any) => <span className="font-mono text-xs text-subtle tabular-nums">v{r.version}</span>, align: 'right' },
+          { header: 'Rule', serverKey: 'name', value: (r: any) => r.name, cell: (r: any) => <span className="text-[14px] text-[#161616]">{r.name}</span> },
+          { header: 'Type', serverKey: 'type', value: (r: any) => String(r.type || '').toUpperCase(), cell: (r: any) => <span className="text-[14px] text-[#525252] whitespace-nowrap">{kindName(String(r.type || '').toUpperCase())}</span> },
+          { header: 'Tags', serverKey: 'tags', value: (r: any) => r.tags, cell: (r: any) => <span className="text-[13px] text-[#525252]">{(r.tags || []).join(', ') || '—'}</span> },
+          { header: 'Status', serverKey: 'status', value: (r: any) => r.status, cell: (r: any) => <StatusPill status={r.status} /> },
+          { header: 'Version', serverKey: 'version', type: 'number', value: (r: any) => r.version, cell: (r: any) => <span className="font-mono text-xs text-subtle tabular-nums">v{r.version}</span>, align: 'right' },
         ]}
       />
 

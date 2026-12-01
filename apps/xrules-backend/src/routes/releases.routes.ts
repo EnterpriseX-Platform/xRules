@@ -8,7 +8,9 @@ r.get('/', authMiddleware, async (req, res, next) => {
   try {
     const projectId = req.query.project_id as string;
     if (!projectId) { res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'project_id required' } }); return; }
-    res.json({ success: true, data: await svc.list(projectId, req.user!) });
+    const rows = await svc.list(projectId, req.user!);
+    const LM = await import('../platform/listmem.js');
+    res.json({ success: true, data: LM.wantsEnvelope(req.query as any) ? LM.pageRows(rows as any[], req.query as any, ['name', 'description']) : rows });
   } catch (e) { next(e); }
 });
 

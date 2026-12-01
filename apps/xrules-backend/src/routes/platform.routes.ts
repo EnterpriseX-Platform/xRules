@@ -19,7 +19,7 @@ const ok = (res: any, data: any, status = 200) => res.status(status).json({ succ
 const h = (fn: (req: any) => Promise<any>, status = 200) => async (req: any, res: any, next: any) => { try { ok(res, await fn(req), status); } catch (e) { next(e); } };
 
 // ---- API Specs
-r.get('/specs', authMiddleware, h(req => listAcross(String(req.query.project_id), req.user, id => specs.list(id, req.user))));
+r.get('/specs', authMiddleware, h(async req => { const rows = await listAcross(String(req.query.project_id), req.user, id => specs.list(id, req.user)); const LM = await import('../platform/listmem.js'); return LM.wantsEnvelope(req.query as any) ? LM.pageRows(rows as any[], req.query as any, ['name', 'basePath', 'tags']) : rows; }));
 r.post('/specs', authMiddleware, h(req => specs.create(req.body, req.user), 201));
 r.get('/specs/:id', authMiddleware, h(req => specs.get(req.params.id, req.user)));
 r.put('/specs/:id', authMiddleware, h(async req => { const s = await specs.update(req.params.id, req.body, req.user); invalidateRoutes(); return s; }));
@@ -119,7 +119,7 @@ r.post('/settings-table/make', authMiddleware, h(async req => (await SET()).make
 r.post('/settings-table/make-pair', authMiddleware, h(async req => (await SET()).makeSettingPair(req.body, req.user), 201));
 r.get('/topics/templates', authMiddleware, h(async () => (await import('../platform/topic-templates.js')).list()));
 r.post('/topics/start', authMiddleware, h(async req => (await import('../platform/topic-templates.js')).start(req.body, req.user), 201));
-r.get('/topics', authMiddleware, h(async req => (await import('../platform/topics.js')).list(String(req.query.project_id), req.user)));
+r.get('/topics', authMiddleware, h(async req => { const rows = await (await import('../platform/topics.js')).list(String(req.query.project_id), req.user); const LM = await import('../platform/listmem.js'); return LM.wantsEnvelope(req.query as any) ? LM.pageRows(rows as any[], req.query as any, ['name', 'goal', 'product', 'tags']) : rows; }));
 r.post('/topics', authMiddleware, h(async req => (await import('../platform/topics.js')).create(req.body, req.user), 201));
 r.get('/topics/:id', authMiddleware, h(async req => (await import('../platform/topics.js')).get(req.params.id, req.user)));
 r.post('/topics/:id/update', authMiddleware, h(async req => (await import('../platform/topics.js')).update(req.params.id, req.body, req.user)));
@@ -237,7 +237,7 @@ r.get('/flows/:id/challenger', authMiddleware, h(async req => {
 }));
 
 // ---- Tests (every target)
-r.get('/tests', authMiddleware, h(async req => (await import('../platform/testing.js')).listCases(String(req.query.project_id), req.user, { targetType: req.query.targetType, targetId: req.query.targetId, suiteId: req.query.suiteId })));
+r.get('/tests', authMiddleware, h(async req => { const rows = await (await import('../platform/testing.js')).listCases(String(req.query.project_id), req.user, { targetType: req.query.targetType, targetId: req.query.targetId, suiteId: req.query.suiteId } as any); const LM = await import('../platform/listmem.js'); return LM.wantsEnvelope(req.query as any) ? LM.pageRows(rows as any[], req.query as any, ['name']) : rows; }));
 r.post('/tests', authMiddleware, h(async req => (await import('../platform/testing.js')).createCase(req.body, req.user), 201));
 r.post('/tests/sheet', authMiddleware, h(async req => (await import('../platform/testing.js')).saveSheet(req.body, req.user)));
 r.get('/tests/target/:type/:id', authMiddleware, h(async req => (await import('../platform/testing.js')).listForTarget(req.params.type, req.params.id, req.user)));

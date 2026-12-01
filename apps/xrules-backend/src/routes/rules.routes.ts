@@ -19,6 +19,9 @@ router.get('/', authMiddleware, async (req: Request, res: Response, next: NextFu
 
     const { listAcross } = await import('../platform/scope.js');
     const result = await listAcross(projectId, req.user!, id => rulesService.listRules(id, req.user!, status) as any);
+    // data table: search, filters, sort and paging on the server (one page goes back)
+    const LM = await import('../platform/listmem.js');
+    if (LM.wantsEnvelope(req.query as any)) { res.json({ success: true, data: LM.pageRows(result as any[], req.query as any, ['name', 'slug', 'tags']) }); return; }
     res.json({ success: true, data: result });
   } catch (err) { next(err); }
 });

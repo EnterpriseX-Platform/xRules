@@ -1,6 +1,6 @@
 'use client';
 import { MidText, CopyButton } from '@/components/ui/frame';
-import { GroupedList } from '@/components/ui/GroupedList';
+import { GroupedList, useListParams } from '@/components/ui/GroupedList';
 import { callUrl } from '@/components/pipeline/ApiAddress';
 import { lastTopic } from '@/lib/carry';
 import Link from 'next/link';
@@ -23,6 +23,9 @@ export default function ApisPage() {
   const { data: traffic } = useQuery({ queryKey: ['traffic', projectId, 24], queryFn: () => api.get<any>(`/platform/monitor/traffic?project_id=${projectId}&hours=24`) });
   const callsBySpec: Record<string, number> = {};
   for (const o of traffic?.operations || []) callsBySpec[`${o.basePath}/v${o.version}`] = (callsBySpec[`${o.basePath}/v${o.version}`] || 0) + o.calls;
+  const apisCols = [{ header: 'API', serverKey: 'name' }, { header: 'Path', serverKey: 'basePath' }, { header: 'Status', serverKey: 'status' }];
+  const apisParams = useListParams('apis', apisCols);
+  const { data: apisPage } = useQuery({ queryKey: ['apis-page', projectId, apisParams], queryFn: () => api.get<any>(`/platform/specs?project_id=${projectId}&${apisParams}`), placeholderData: (p: any) => p });
   const [choose, setChoose] = useState(false);
   const [topicOpen, setTopicOpen] = useState(false); const [topicId, setTopicId] = useState(''); const [via, setVia] = useState<'gateway' | 'own'>('gateway');
   const [addr, setAddr] = useState<ApiAddress>({ name: '', basePath: '', version: '1', operationPath: 'decide' });
@@ -61,17 +64,17 @@ export default function ApisPage() {
           </div>
         </Modal>
       )}
-      <GroupedList primary={perms.integrate ? <Btn onClick={() => setChoose(true)}>New API</Btn> : undefined} listKey="apis" tagKind="api" groupDefault="project" isLoading={!specsFetched}
-        rows={(specs as any[]).map(s => ({ ...s, product: s.topic?.name || null, project: s.project?.name || null, owner: s.createdBy?.email || null }))}
+      <GroupedList primary={perms.integrate ? <Btn onClick={() => setChoose(true)}>New API</Btn> : undefined} listKey="apis" tagKind="api" groupDefault="project" isLoading={!apisPage} server={{ total: apisPage?.total ?? 0 }}
+        rows={((apisPage?.items || []) as any[]).map(s => ({ ...s, product: s.topic?.name || null, project: s.project?.name || null, owner: s.createdBy?.email || null }))}
         emptyText="No APIs yet"
         hrefFor={(s) => `/p/${projectId}/apis/${s.id}`}
         columns={[
-          { header: 'API', cell: (s: any) => <><div className="font-semibold">{s.name}</div>{s.description && <div className="text-[12px] text-[#525252]">{s.description}</div>}</> },
+          { header: 'API', serverKey: 'name', value: (s: any) => s.name, cell: (s: any) => <><div className="font-semibold">{s.name}</div>{s.description && <div className="text-[12px] text-[#525252]">{s.description}</div>}</> },
           { header: 'Path', width: '38%', cell: (s: any) => { const u = callUrl(s.url); let path = u; try { path = new URL(u).pathname; } catch {} return <span className="inline-flex items-center max-w-full"><MidText text={path} max={44} className="font-mono text-[13px] truncate" /><CopyButton value={u} /></span>; } },
           { header: 'Version', cell: (s: any) => <span className="font-mono text-[13px]">v{s.version}{s.sunsetAt ? ' · deprecated' : ''}</span> },
           { header: 'Operations', cell: (s: any) => <span className="font-mono text-[13px]">{(s.operations || []).length}</span>, align: 'right' },
           { header: 'Owner team', cell: (s: any) => s.ownerTeam || '—' },
-          { header: 'Status', cell: (s: any) => <>{s.status === 'published' ? <Tag tone="green">Live · rev {s.revision - 1}</Tag> : <Tag>Draft</Tag>}{s.reviewState === 'PENDING' && <span className="ml-1"><Tag tone="orange">In review</Tag></span>}</> },
+          { header: 'Status', serverKey: 'status', value: (s: any) => s.status, cell: (s: any) => <>{s.status === 'published' ? <Tag tone="green">Live · rev {s.revision - 1}</Tag> : <Tag>Draft</Tag>}{s.reviewState === 'PENDING' && <span className="ml-1"><Tag tone="orange">In review</Tag></span>}</> },
           { header: 'Calls today', cell: (s: any) => <span className="font-mono text-[13px]">{(callsBySpec[`${s.basePath}/v${s.version}`] || 0).toLocaleString()}</span>, align: 'right' },
         ]}
       />

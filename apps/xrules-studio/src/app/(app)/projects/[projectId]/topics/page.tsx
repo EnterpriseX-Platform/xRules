@@ -1,5 +1,5 @@
 'use client';
-import { GroupedList } from '@/components/ui/GroupedList';
+import { GroupedList, useListParams } from '@/components/ui/GroupedList';
 import { Status, PassCount } from '@/components/ui/frame';
 // Topics (เรื่อง): the business user's home in a project.
 import { useState } from 'react';
@@ -24,6 +24,9 @@ export default function TopicsPage() {
   useEffect(() => { if (sp?.get('new') === '1') { setOpen(true); router.replace(`/p/${projectId}/topics`); } }, [sp]); // eslint-disable-line react-hooks/exhaustive-deps
   const [f, setF] = useState<any>({ name: '', goal: '', from: 'blank', description: '', product: '' });
   const { data: tpls = [] } = useQuery({ queryKey: ['topic-templates'], queryFn: () => api.get<any[]>('/platform/topics/templates'), enabled: open });
+  const productsCols = [{ header: 'Product', serverKey: 'name' }, { header: 'Stage', serverKey: 'live' }, { header: 'Changed', serverKey: 'updatedAt', type: 'date' }];
+  const productsParams = useListParams('products', productsCols);
+  const { data: productsPage } = useQuery({ queryKey: ['products-page', projectId, productsParams], queryFn: () => api.get<any>(`/platform/topics?project_id=${projectId}&${productsParams}`), placeholderData: (p: any) => p });
   const { data: topics = [], isFetched } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
   const create = useMutation({ meta: { silent: true }, mutationFn: () => f.from === 'blank' || f.from === 'steps' ? api.post<any>('/platform/topics', { projectId, name: f.name, goal: f.goal, product: f.product || undefined, shape: f.from === 'steps' ? 'steps' : 'questions' })
       : api.post<any>('/platform/topics/start', { projectId, name: f.name, ...(f.from === 'describe' ? { description: f.description } : { template: f.from }) }),
@@ -50,17 +53,17 @@ export default function TopicsPage() {
     <div className="page-pad">
       <PageHead title="Products" sub={isFetched ? `${topics.length} product${topics.length === 1 ? '' : 's'}` : undefined} />
       {casesOpen && <CaseImport projectId={projectId} topicId={(topics as any[]).length === 1 ? (topics as any[])[0].id : undefined} onClose={() => setCasesOpen(false)} />}
-      <GroupedList primary={perms.write ? <Btn onClick={() => { setF({ name: '', goal: '', from: 'blank', description: '', product: '' }); setOpen(true); }}>New product</Btn> : undefined} listKey="products" tagKind="product" isLoading={!isFetched}
-        rows={(topics as any[]).map(t => ({ ...t, product: t.product || null, status: t.inReview ? 'Waiting approval' : t.live ? 'Live' : t.tests?.run ? 'Testing' : 'Draft' }))}
+      <GroupedList primary={perms.write ? <Btn onClick={() => { setF({ name: '', goal: '', from: 'blank', description: '', product: '' }); setOpen(true); }}>New product</Btn> : undefined} listKey="products" tagKind="product" isLoading={!productsPage} server={{ total: productsPage?.total ?? 0 }}
+        rows={((productsPage?.items || []) as any[]).map(t => ({ ...t, product: t.product || null, status: t.inReview ? 'Waiting approval' : t.live ? 'Live' : t.tests?.run ? 'Testing' : 'Draft' }))}
         emptyText="No products yet"
         emptyCta={perms.write ? <Btn onClick={() => setOpen(true)}>New product</Btn> : undefined}
         hrefFor={(t) => `/p/${projectId}/topics/${t.id}`}
         columns={[
-          { header: 'Product', cell: (t: any) => <><div className="text-[15px] text-[#161616]">{t.name}</div>{t.goal && <div title={t.goal} className="text-[13px] text-[#525252] line-clamp-1">{t.goal}</div>}</> },
+          { header: 'Product', serverKey: 'name', value: (t: any) => t.name, cell: (t: any) => <><div className="text-[15px] text-[#161616]">{t.name}</div>{t.goal && <div title={t.goal} className="text-[13px] text-[#525252] line-clamp-1">{t.goal}</div>}</> },
           { header: 'Rules', cell: (t: any) => <span className="text-[13px] text-[#525252] tabular-nums whitespace-nowrap">{t.shape === 'steps' ? `${t.stages} step${t.stages === 1 ? '' : 's'} · ` : ''}{t.decisions} rule{t.decisions === 1 ? '' : 's'}</span> },
           { header: 'Tests', cell: (t: any) => <span className="text-[13px] whitespace-nowrap"><PassCount pass={t.tests.pass} total={t.tests.total} ran={!!t.tests.run} suffix="cases pass" /></span> },
           { header: 'Stage', cell: (t: any) => { const st = t.inReview ? 'Waiting approval' : t.live ? 'Live' : t.tests.run ? 'Testing' : 'Draft'; return <Status tone={st === 'Live' ? 'pass' : st === 'Waiting approval' ? 'attn' : 'draft'}>{st}{st === 'Live' && t.live < t.decisions ? ` · ${t.decisions - t.live} not live yet` : ''}</Status>; } },
-          { header: 'Changed', cell: (t: any) => <span className="text-[12px] text-[#6f6f6f] whitespace-nowrap">{fmtTime(t.updatedAt)}</span> },
+          { header: 'Changed', serverKey: 'updatedAt', type: 'date', value: (t: any) => t.updatedAt, cell: (t: any) => <span className="text-[12px] text-[#6f6f6f] whitespace-nowrap">{fmtTime(t.updatedAt)}</span> },
         ]}
       />
       {open && (

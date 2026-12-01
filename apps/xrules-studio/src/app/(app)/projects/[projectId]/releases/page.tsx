@@ -1,5 +1,5 @@
 'use client';
-import { GroupedList } from '@/components/ui/GroupedList';
+import { GroupedList, useListParams } from '@/components/ui/GroupedList';
 // Releases: immutable snapshots of the whole configuration. Compare any two, see what is live per environment,
 // promote to the next environment, export one, or ask to roll back to one (an approver agrees; that makes a new release).
 import { useEffect, useState } from 'react';
@@ -63,6 +63,9 @@ export default function ReleasesPage() {
   const nextEnvs = [...(envs as any[])].sort((a, b) => rank(a.name) - rank(b.name)).map((e: any) => ({ value: String(e.name).toUpperCase(), label: e.name }));
 
   const [promoting, setPromoting] = useState(false);
+  const relCols = [{ header: 'Release', serverKey: 'name' }, { header: 'Made', serverKey: 'createdAt', type: 'date' }];
+  const relParams = useListParams('releases', relCols);
+  const { data: relPage } = useQuery({ queryKey: ['releases-page', projectId, relParams], queryFn: () => api.get<any>(`/releases?project_id=${projectId}&${relParams}`), placeholderData: (p: any) => p });
   const { data: projRules = [] } = useQuery({ queryKey: ['rules', projectId], queryFn: () => api.get<any[]>(`/rules?project_id=${projectId}`) });
   const { data: projFlows = [] } = useQuery({ queryKey: ['flows', projectId], queryFn: () => api.get<any[]>(`/flows?project_id=${projectId}`) });
   const { data: projCases = [] } = useQuery({ queryKey: ['project-cases', projectId], queryFn: () => api.get<any[]>(`/platform/tests?project_id=${projectId}`) });
@@ -160,14 +163,14 @@ export default function ReleasesPage() {
       </div>
 
       <h2 className="text-[16px] text-[#161616] mb-2">History</h2>
-      <GroupedList listKey="releases" groupDefault="none"
-        rows={(rows as any[]).map((r: any) => ({ ...r, owner: byId[r.createdById] || null, updatedAt: r.createdAt, status: r.status === 'revoked' ? 'Revoked' : liveIn(r.id) ? 'Live' : 'Made' }))}
+      <GroupedList listKey="releases" groupDefault="none" server={{ total: relPage?.total ?? 0 }} isLoading={!relPage}
+        rows={((relPage?.items || []) as any[]).map((r: any) => ({ ...r, owner: byId[r.createdById] || null, updatedAt: r.createdAt, status: r.status === 'revoked' ? 'Revoked' : liveIn(r.id) ? 'Live' : 'Made' }))}
         emptyText="No release yet. A release is a frozen copy of everything approved in this project."
         emptyCta={canRelease ? <Btn kind="tertiary" onClick={() => { setName(new Date().toLocaleDateString('en-CA')); setCreating(true); }}>Make the first release</Btn> : undefined}
         columns={[
-          { header: 'Release', cell: (r: any) => <><span className="font-semibold">{r.name}</span>{r.status === 'revoked' && <span className="ml-2"><Status tone="draft">Revoked</Status></span>}</> },
+          { header: 'Release', serverKey: 'name', value: (r: any) => r.name, cell: (r: any) => <><span className="font-semibold">{r.name}</span>{r.status === 'revoked' && <span className="ml-2"><Status tone="draft">Revoked</Status></span>}</> },
           { header: 'Contents', cell: (r: any) => { const idx = (rows as any[]).findIndex(x => x.id === r.id); const prev = (rows as any[])[idx + 1]; return <span title={contents(r)}>{contents(r)}{prev && <> · <button type="button" className="text-[#0f62fe] hover:underline" onClick={e => { e.stopPropagation(); setCmp({ from: prev.id, to: r.id }); }}>what changed</button></>}</span>; } },
-          { header: 'Made', width: '24%', cell: (r: any) => `${fmtTime(r.createdAt)}${r.owner ? ` · ${r.owner}` : ''}` },
+          { header: 'Made', width: '24%', serverKey: 'createdAt', type: 'date', value: (r: any) => r.createdAt, cell: (r: any) => `${fmtTime(r.createdAt)}${r.owner ? ` · ${r.owner}` : ''}` },
           { header: 'Live in', width: '14%', cell: (r: any) => liveIn(r.id) || '—' },
         ]}
         rowActions={(r: any) => [
