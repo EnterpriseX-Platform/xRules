@@ -237,7 +237,7 @@ export function TopicTests({ projectId, topicId, focusId, canWrite = true, outpu
                     ) : <div key={i} className="text-[#da1e28]">{k.message}</div>;
                   })}
                   {trace.length > 0 && <div className="pt-1 text-[#525252] space-y-1">{trace.map(t => <div key={t.id} className={`break-words ${t.id === focusId ? 'text-[#161616]' : ''}`}>
-                    <span className="font-semibold">{t.name}</span>: {t.error ? <span className="text-[#da1e28]">{t.error}</span> : t.lines ? (t.lines.length ? t.lines.map((n: number, k: number) => `line ${n}${t.from?.[k] ? ` (${t.from[k]})` : ''}`).join(', ') : 'no line') : workedOut(t.output, label)}
+                    <span className="font-semibold">{t.name}</span>{t.version ? <span className="text-[12px] text-[#6f6f6f] tabular-nums"> v{t.version} {t.state === 'published' ? 'live' : t.state || ''}</span> : null}: {t.error ? <span className="text-[#da1e28]">{t.error}</span> : t.lines ? (t.lines.length ? t.lines.map((n: number, k: number) => `line ${n}${t.from?.[k] ? ` (${t.from[k]})` : ''}`).join(', ') : 'no line') : workedOut(t.output, label)}
                     {t.added?.length ? <span> · added {t.added.join(' ')}</span> : null}
                     {t.cleared?.length ? <span> · cleared {t.cleared.join(' ')}</span> : null}
                     {t.decision ? <span> · decision set to {t.decision}</span> : null}

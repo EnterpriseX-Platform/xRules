@@ -147,7 +147,7 @@ async function runSteps(t: any, input: any, set: ReturnType<typeof topicSettings
       // where each line came from: the library (and its version) or this product
       const origins: string[] | undefined = (r as any)?.libraryRef?.origins;
       const from = origins && lines ? lines.map(n => origins[n - 1] || '') : origins && r?.type === 'FORMULA' ? origins : undefined;
-      trace.push({ id, name: r?.name || f?.name, lines, output: o, ...(from && { from }), ...((r as any)?.libraryRef?.itemId && { origin: (r as any).libraryRef.mode }),
+      trace.push({ id, name: r?.name || f?.name, ...(r && { version: (r as any).version, state: String((r as any).status || '').toLowerCase() }), lines, output: o, ...(from && { from }), ...((r as any)?.libraryRef?.itemId && { origin: (r as any).libraryRef.mode }),
         ...(step.added.length && { added: step.added }), ...(step.cleared.length && { cleared: step.cleared }), ...(decision && decision !== before ? { decision: (decision as any).value } : {}),
         ...(step.errors && { lineErrors: step.errors }), ...(step.overrides && { overrides: step.overrides }) });
     } catch (e: any) {

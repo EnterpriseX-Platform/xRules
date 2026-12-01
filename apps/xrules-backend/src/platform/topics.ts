@@ -229,15 +229,18 @@ export async function takeBaseline(id: string, data: { note?: string }, user: Au
   const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
   await assertProjectAccess(t.projectId, user, 'write');
   const rules = await prisma.rule.findMany({ where: { topicId: id, status: { not: 'ARCHIVED' as any } }, select: { id: true, name: true, definition: true } });
-  const baseline = { at: new Date().toISOString(), by: user.email || user.userId, note: data?.note || null, stages: t.stages, rules: Object.fromEntries(rules.map(r => [r.id, { name: r.name, definition: r.definition }])) };
-  await prisma.topic.update({ where: { id }, data: { settings: { ...((t.settings as any) || {}), baseline } as any } });
+  const row = { projectId: t.projectId, takenBy: user.email || user.userId, note: data?.note || null, stages: (t.stages ?? undefined) as any, rules: Object.fromEntries(rules.map(r => [r.id, { name: r.name, definition: r.definition }])) as any, takenAt: new Date() };
+  await prisma.topicBaseline.upsert({ where: { topicId: id }, create: { topicId: id, ...row }, update: row });
+  const baseline = { at: row.takenAt.toISOString() };
   return { at: baseline.at, decisions: rules.length };
 }
 
 export async function impact(id: string, data: { lineWord?: string; approveOutcome?: string }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
   await assertProjectAccess(t.projectId, user);
-  const base = (t.settings as any)?.baseline;
+  // the baseline has its own record; an older one kept inside the topic settings still counts
+  const kept = await prisma.topicBaseline.findUnique({ where: { topicId: id } });
+  const base: any = kept ? { at: kept.takenAt.toISOString(), by: kept.takenBy, rules: kept.rules } : (t.settings as any)?.baseline;
   if (!base?.rules) throw new ValidationError('Keep a baseline first, then make the change');
   const rules = await prisma.rule.findMany({ where: { topicId: id, status: { not: 'ARCHIVED' as any } }, select: { id: true, name: true, type: true, definition: true } });
   // before: each decision as it was at the baseline; a decision added since then does nothing

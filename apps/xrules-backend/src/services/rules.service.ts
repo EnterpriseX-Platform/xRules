@@ -295,6 +295,8 @@ export async function updateRule(
   if ((data as any).folderId !== undefined) updateData.folderId = (data as any).folderId;
   if ((data as any).tags !== undefined) updateData.tags = (data as any).tags;
   if (data.status) updateData.status = data.status.toUpperCase();
+  // going live is publish (tests + approval), never a status edit
+  if (updateData.status === 'PUBLISHED' && rule.status !== 'PUBLISHED') throw new ValidationError('Publish puts a rule live (after approval); it cannot be set as a status');
   // version = the definition currently in the rule. Editing a published rule starts the next version as a draft.
   const changesLogic = ['definition', 'inputSchema', 'outputSchema', 'engine', 'ruleVariables', 'strategy'].some(k => k in updateData);
   if (changesLogic && rule.status === 'PUBLISHED' && updateData.status !== 'PUBLISHED') {

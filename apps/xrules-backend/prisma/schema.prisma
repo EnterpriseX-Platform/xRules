@@ -1369,3 +1369,17 @@ model ExperimentDecision {
   @@index([experimentId, createdAt])
   @@map("experiment_decisions")
 }
+
+// A topic's baseline for change impact: its own record, so saving topic settings can never wipe it.
+model TopicBaseline {
+  id        String   @id @default(cuid())
+  topicId   String   @unique
+  projectId String
+  takenBy   String?
+  note      String?
+  stages    Json?
+  rules     Json
+  takenAt   DateTime @default(now())
+
+  @@map("topic_baselines")
+}

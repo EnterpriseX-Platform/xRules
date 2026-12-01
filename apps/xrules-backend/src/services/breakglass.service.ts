@@ -197,7 +197,7 @@ export async function emergencyRevert(body: { releaseId: string }, user: AuthUse
   const s = await activeSession(proj!.workspaceId, user.userId);
   if (!s) throw new ForbiddenError('Reverting PROD needs a fix session');
   const ops = await import('../platform/ops.js');
-  const res = await ops.applyBundle(r.projectId, (r.manifest as any).bundle, user, { publish: true, message: `Emergency revert to ${r.name}` });
+  const res = await ops.applyBundle(r.projectId, (r.manifest as any).bundle, user, { publish: true, approved: true, message: `Emergency revert to ${r.name}` });
   const env = await prisma.environment.findFirst({ where: { projectId: r.projectId, slug: { equals: 'prod', mode: 'insensitive' } } });
   if (env) await prisma.environment.update({ where: { id: env.id }, data: { releaseId: r.id } });
   const { audit } = await import('./governance.service.js');

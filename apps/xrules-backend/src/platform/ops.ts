@@ -202,8 +202,14 @@ export async function previewImport(projectId: string, bundle: Bundle, user: Aut
  * Write a bundle into a project: create or update by key, never delete. `skip` = "kind:key" left as they are
  * (conflicts the user chose to keep). `publish` = changed rules and flows go live (rollback, promote).
  */
-export async function applyBundle(projectId: string, bundle: Bundle, user: AuthUser, opts: { skip?: string[]; publish?: boolean; message?: string } = {}) {
+export async function applyBundle(projectId: string, bundle: Bundle, user: AuthUser, opts: { skip?: string[]; publish?: boolean; message?: string; approved?: boolean } = {}) {
   const p = await assertProjectAccess(projectId, user, 'write');
+  // going live needs an approval: an approved rollback / fix-session revert says so; a plain import where the project
+  // requires review brings everything in as drafts (each one then goes through approval like any edit)
+  const gov = await import('../services/governance.service.js');
+  const publishAsked = !!opts.publish;
+  opts = { ...opts, publish: publishAsked && (!!opts.approved || !(await gov.reviewRequired(p.id))) };
+  const keptDraft: string[] = [];
   const skip = new Set(opts.skip || []);
   const preview = await previewImport(p.id, bundle, user);
   const todo = new Set(preview.rows.filter(r => r.change === 'added' || r.change === 'changed' || r.change === 'conflict').map(r => `${r.kind}:${r.key}`).filter(k => !skip.has(k)));
@@ -250,12 +256,16 @@ export async function applyBundle(projectId: string, bundle: Bundle, user: AuthU
     const hit = await prisma.rule.findFirst({ where: { projectId: p.id, slug: r.key } });
     const data: any = { name: r.name || r.key, description: r.description ?? null, type: r.type, topicId: r.topic ? topicId.get(r.topic) || null : null, library: !!r.library, libraryRef: r.libraryRef ?? undefined,
       definition: r.definition ?? {}, inputSchema: r.inputSchema ?? undefined, outputSchema: r.outputSchema ?? undefined, tags: r.tags || [] };
+    // a rollback restores what was live: a decision that was never live keeps its own lines (its newer work is not
+    // the release's to take back); it is listed so whoever rolled back can see it
+    if (hit && opts.publish && !(await prisma.ruleVersion.findFirst({ where: { ruleId: hit.id, status: 'PUBLISHED' as any }, select: { id: true } }))) { keptDraft.push(r.key); continue; }
     let rule;
     if (hit) rule = await prisma.rule.update({ where: { id: hit.id }, data: { ...data, version: hit.version + 1, status: 'DRAFT' } });
     else rule = await prisma.rule.create({ data: { ...data, projectId: p.id, slug: r.key, createdById: user.userId } });
     if (opts.publish) {
       await prisma.ruleVersion.create({ data: { ruleId: rule.id, version: rule.version, definition: rule.definition as any, inputSchema: rule.inputSchema as any, outputSchema: rule.outputSchema as any, status: 'PUBLISHED', message: opts.message || 'Imported', createdById: user.userId } }).catch(() => {});
       await prisma.rule.update({ where: { id: rule.id }, data: { status: 'PUBLISHED' } });
+      await gov.audit(p.id, user, 'rule.publish', 'rule', rule.id, { version: rule.version, via: opts.message || 'import' });
     }
     done.push(`rules:${r.key}`);
   }
@@ -296,8 +306,9 @@ export async function applyBundle(projectId: string, bundle: Bundle, user: AuthU
   }
   if (opts.publish) { const { invalidateArtifacts } = await import('./runner.js'); invalidateArtifacts(); }
   const { audit } = await import('../services/governance.service.js');
-  await audit(p.id, user, 'bundle.import', 'project', p.id, { source: bundle.source, exportedAt: bundle.exportedAt, applied: done.length, skipped: Array.from(skip) });
-  return { applied: done, skipped: Array.from(skip), notImported: preview.rows.filter(r => r.change === 'not imported') };
+  await audit(p.id, user, 'bundle.import', 'project', p.id, { source: bundle.source, exportedAt: bundle.exportedAt, applied: done.length, skipped: Array.from(skip), published: !!opts.publish, keptDraft });
+  return { applied: done, skipped: Array.from(skip), notImported: preview.rows.filter(r => r.change === 'not imported'), published: !!opts.publish,
+    ...(publishAsked && !opts.publish && { note: 'Imported as drafts: this project needs approval before anything goes live' }), ...(keptDraft.length && { keptDraft }) };
 }
 
 // ---------------------------------------------------------------------------------------------- releases
@@ -336,7 +347,7 @@ export async function requestRollback(releaseId: string, note: string | undefine
 export async function performRollback(releaseId: string, user: AuthUser) {
   const rel = await prisma.release.findUnique({ where: { id: releaseId } }); if (!rel) throw new NotFoundError('Release');
   const bundle = (rel.manifest as any).bundle as Bundle;
-  const res = await applyBundle(rel.projectId, bundle, user, { publish: true, message: `Rollback to ${rel.name}` });
+  const res = await applyBundle(rel.projectId, bundle, user, { publish: true, approved: true, message: `Rollback to ${rel.name}` });
   const name = `${rel.name} (rollback ${new Date().toISOString().slice(0, 16).replace('T', ' ')})`;
   const { create } = await import('../services/releases.service.js');
   const created = await create({ projectId: rel.projectId, name, description: `Rollback to ${rel.name}`, rolledBackFrom: rel.id } as any, user, { skipAccess: true });
