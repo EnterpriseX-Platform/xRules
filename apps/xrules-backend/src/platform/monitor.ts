@@ -42,9 +42,10 @@ export async function decisions(projectIdOrSlug: string, user: AuthUser, hours =
     GROUP BY 1, 2 ORDER BY n DESC`, ids, since(hours));
   const totals = await prisma.$queryRawUnsafe<any[]>(`
     SELECT count(*)::int AS total,
-      count(*) FILTER (WHERE (e.output->>'passed') = 'false' OR (e.output->'body'->>'passed') = 'false')::int AS failed
+      count(*) FILTER (WHERE e.status = 'FAILED' OR (e.output->>'passed') = 'false' OR (e.output->'body'->>'passed') = 'false')::int AS failed
     FROM executions e JOIN flows fl ON fl.id = e."flowId"
-    WHERE fl."projectId" = ANY($1) AND e."createdAt" >= $2 AND e.findings IS NOT NULL AND e."targetType" IS DISTINCT FROM 'challenger' AND e."targetType" IS DISTINCT FROM 'test'`, ids, since(hours));
+    WHERE fl."projectId" = ANY($1) AND e."createdAt" >= $2 AND e."targetType" IS DISTINCT FROM 'challenger' AND e."targetType" IS DISTINCT FROM 'test'`, ids, since(hours));
+  // Every decision the project's flows and APIs answered counts (product decisions return no findings list).
   const byAgency = await prisma.$queryRawUnsafe<any[]>(`
     SELECT COALESCE(e.input->'context'->>'agencyCode', e.input->'body'->'context'->>'agencyCode') AS agency, count(*)::int AS n,
       count(*) FILTER (WHERE jsonb_array_length(COALESCE(e.findings, '[]'::jsonb)) > 0)::int AS with_findings
