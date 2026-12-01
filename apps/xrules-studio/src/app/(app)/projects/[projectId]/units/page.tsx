@@ -12,6 +12,15 @@ const P = '/platform/units';
 const act = 'h-10 px-4 text-[14px] border border-[#8d8d8d] text-[#161616] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d] disabled:border-[#c6c6c6] disabled:hover:bg-transparent';
 const label = (t: string) => <div className="text-[12px] text-[#525252] mb-1.5">{t}</div>;
 const lineText = (d: any) => `${d.object} ${d.name}${d.line ? `, line ${d.line}${d.label ? ` (${d.label})` : ''}` : d.label ? ` (${d.label})` : ''}: ${d.change}`;
+// an import step's detail in words: dependencies, environment values, dry run on the target
+function detailWords(d: any): string {
+  if (!d || typeof d !== 'object') return d == null ? '' : String(d);
+  const list = (a: any[]) => a.map((x: any) => (typeof x === 'string' ? x : x?.message || x?.key || x?.name || JSON.stringify(x))).join(', ');
+  if ('blockers' in d || 'warnings' in d) return [d.blockers?.length ? `blocked by ${list(d.blockers)}` : 'nothing blocks it', d.warnings?.length ? `warnings: ${list(d.warnings)}` : ''].filter(Boolean).join(' · ');
+  if ('required' in d || 'missing' in d) return d.missing?.length ? `missing in this environment: ${list(d.missing)}` : d.required?.length ? `all set: ${list(d.required)}` : 'none needed';
+  if ('total' in d && 'passed' in d) return `${d.passed} of ${d.total} cases pass${d.failed?.length ? ` · failing: ${list(d.failed)}` : ''}`;
+  return Object.entries(d).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ');
+}
 const val = (v: any) => (v === undefined ? '' : typeof v === 'string' ? v : JSON.stringify(v));
 
 // "product:New Acquisition" / "shared_rule:dsr-policy-library" as people read it: the unit's name and kind
@@ -48,7 +57,7 @@ export default function UnitsPage() {
   const [liveOpen, setLiveOpen] = useState<any>(null); const [env, setEnv] = useState(''); const [at, setAt] = useState(''); const [canary, setCanary] = useState(''); const [auto, setAuto] = useState('no');
   const live = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`${P}/activate`, { releaseId: liveOpen.id, env, at: at || undefined, canaryPercent: canary ? Number(canary) : undefined, autoRollback: auto === 'yes' }),
     onSuccess: (r: any) => { setLiveOpen(null); done(`${r.release} → ${r.envName} is waiting for approval${r.check.warnings.length ? ` · ${r.check.warnings.join('; ')}` : ''}`); }, onError: fail });
-  const rollback = useMutation({ meta: { silent: true }, mutationFn: (e: string) => api.post<any>(`${P}/rollback`, { projectId, env: e, unit: pick }), onSuccess: (r: any) => done(`Rollback of ${r.unit} in ${r.env} to ${r.to} is waiting for approval`), onError: fail });
+  const rollback = useMutation({ meta: { silent: true }, mutationFn: (e: string) => api.post<any>(`${P}/rollback`, { projectId, env: e, unit: pick }), onSuccess: (r: any) => done(`Rollback of ${unitWords(r.unit, units)} in ${r.env} to ${r.to} is waiting for approval`), onError: fail });
   const complete = useMutation({ meta: { silent: true }, mutationFn: (e: string) => api.post<any>(`${P}/canary/complete`, { projectId, env: e, unit: pick }), onSuccess: (r: any) => done(`${r.release} takes all calls in ${r.env}`), onError: fail });
   const sendAll = useMutation({ meta: { silent: true }, mutationFn: (id: string) => api.post<any>(`${P}/releases/${id}/send-to-all`, {}), onSuccess: (r: any) => done(`${r.shared} sent to ${r.products.map((p: any) => `${p.product} (${p.release || p.error})`).join(', ')}`), onError: fail });
   const adopt = useMutation({ meta: { silent: true }, mutationFn: (x: { product: string; releaseId: string }) => api.post<any>(`${P}/adopt`, { projectId, product: x.product, sharedReleaseId: x.releaseId }), onSuccess: (r: any) => done(`${r.name} made with the new shared rule · waiting for approval`), onError: fail });
@@ -106,7 +115,7 @@ export default function UnitsPage() {
           <Table head={['Release', 'Status', 'Made']}>
             {unitRels.map(r => (
               <tr key={r.id} className={`cursor-pointer ${relPick === r.id ? 'bg-[#edf5ff]' : 'hover:bg-[#e8e8e8]'}`} onClick={() => setRelPick(r.id)}>
-                <Td><div className="font-semibold">{r.name}</div><div className="text-[12px] text-[#525252]">{r.unit}{r.imported ? ' · imported' : ''}{r.sharedFrom ? ` · adopts ${r.sharedFrom.name}` : ''}</div></Td>
+                <Td><div className="font-semibold">{r.name}</div><div className="text-[12px] text-[#525252]">{unitWords(r.unit, units)}{r.imported ? ' · imported' : ''}{r.sharedFrom ? ` · adopts ${r.sharedFrom.name}` : ''}</div></Td>
                 <Td>{r.status}</Td><Td>{fmtTime(r.createdAt)}</Td>
               </tr>))}
           </Table>
@@ -121,7 +130,7 @@ export default function UnitsPage() {
             </div>
             <div className="font-semibold text-[16px]">{r.name}</div>
             <div className="text-[12px] text-[#525252] mb-3 font-mono break-all">{r.checksum}</div>
-            {r.pins.length > 0 && <div className="mb-3"><div className="font-semibold">Uses</div>{r.pins.map((p: any) => <div key={p.unit}>{p.unit}{p.version != null ? ` v${p.version}` : ''}{p.needs?.length ? ` · reads ${p.needs.join(', ')}` : ''}</div>)}</div>}
+            {r.pins.length > 0 && <div className="mb-3"><div className="font-semibold">Uses</div>{r.pins.map((p: any) => <div key={p.unit}>{unitWords(p.unit, units)}{p.version != null ? ` v${p.version}` : ''}{p.needs?.length ? ` · reads ${p.needs.join(', ')}` : ''}</div>)}</div>}
             {r.requiredEnv.length > 0 && <div className="mb-3"><div className="font-semibold">Environment keys</div>{r.requiredEnv.join(', ')}{r.overridable.length ? ` · may differ per environment: ${r.overridable.join(', ')}` : ''}</div>}
             <div className="font-semibold">What changed</div>
             {!r.diff.length ? <div className="text-[#525252] mb-3">Nothing against the previous release</div> : <div className="mb-3">{r.diff.map((d: any, i: number) => <div key={i} className="py-1 border-b border-[#e0e0e0]"><div>{lineText(d)}</div>{d.from !== undefined && <div className="font-mono text-[12px] text-[#525252] break-all">{val(d.from)} → {val(d.to)}</div>}</div>)}</div>}
@@ -165,7 +174,7 @@ export default function UnitsPage() {
             <button className={act} disabled={!impEnv || !imp?.ok || imp?.applied} onClick={() => doImport.mutate(true)}>Import and ask to go live</button></div>}
         {imp && <Table head={['Step', 'Result', '']}>
           {imp.steps.map((s: any, i: number) => <tr key={i} className="align-top"><Td>{s.step}</Td><Td>{s.ok ? 'passed' : 'blocked'}</Td>
-            <Td><div className="whitespace-normal text-[12px] font-mono max-w-[480px] break-all">{Array.isArray(s.detail) ? (s.detail.length ? s.detail.map(lineText).join(' · ') : 'no changes') : typeof s.detail === 'string' ? s.detail : JSON.stringify(s.detail)}</div></Td></tr>)}
+            <Td><div className="whitespace-normal text-[12px] font-mono max-w-[480px] break-all">{Array.isArray(s.detail) ? (s.detail.length ? s.detail.map(lineText).join(' · ') : 'no changes') : typeof s.detail === 'string' ? s.detail : detailWords(s.detail)}</div></Td></tr>)}
         </Table>}
       </div>)}
 
