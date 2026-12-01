@@ -100,8 +100,8 @@ export default function RulesPage() {
 
   return (
     <PageContent>
-      <div className="flex items-center gap-3 mb-4 min-w-0">
-        <h1 className="text-[24px] leading-8 text-[#161616]">Rules</h1>
+      <div className="page-head flex items-center gap-3 min-w-0">
+        <h1 className="text-[28px] leading-9 text-[#161616]">Rules</h1>
         <span className="text-[13px] text-[#525252] tabular-nums whitespace-nowrap">{stats.total} · {stats.published} published</span>
         <div className="ml-auto flex items-center gap-1 shrink-0">
           {!folders.length && perms.write && <button className="h-9 px-3 text-[14px] text-[#161616] hover:bg-[#e8e8e8] hidden xl:flex items-center gap-1.5" onClick={() => setFoldersOpen(o => !o)}><FolderPlus className="h-4 w-4" />Folders</button>}
