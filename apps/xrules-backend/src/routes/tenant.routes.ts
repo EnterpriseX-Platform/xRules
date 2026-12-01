@@ -42,7 +42,7 @@ r.put('/', h(async (req, res) => {
 
 // ---- teams and permissions (stable: GET /tenant/access/can?area=&action=&projectId=&product=&resourceType=&resourceId=)
 const ACC = () => import('../services/access.service.js');
-r.get('/access', h(async (req, res) => { const a = await ACC(); res.json({ success: true, data: { ...(await a.getConfig(req.tenant!.id)), areas: a.AREAS, actions: a.ACTIONS, defaults: a.defaultTeams() } }); }));
+r.get('/access', h(async (req, res) => { const a = await ACC(); res.json({ success: true, data: { ...(await a.getConfig(req.tenant!.id)), areas: a.AREAS, actions: a.ACTIONS, defaults: a.defaultTeams(), products: await a.productsIn(req.tenant!.id) } }); }));
 const saveAccess = h(async (req, res) => { needAdmin(req); res.json({ success: true, data: await (await ACC()).saveConfig(req.tenant!.id, req.body, req.user!) }); });
 r.put('/access', saveAccess);
 r.post('/access', saveAccess);

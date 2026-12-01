@@ -42,10 +42,23 @@ function TeamsPage() {
       <div className="space-y-4">
         {cfg.teams.map((tm: any, i: number) => (
           <Panel key={i} title={tm.name} actions={admin ? <Btn kind="ghost" onClick={() => setCfg({ ...cfg, teams: cfg.teams.filter((_: any, j: number) => j !== i) })}>Remove</Btn> : undefined}>
-            <div className="grid md:grid-cols-3 gap-3 mb-3">
+            <div className="grid md:grid-cols-2 gap-3 mb-3">
               <Input label="Name" id={`tn-${i}`} value={tm.name} onChange={(v: string) => setTeam(i, { name: v })} />
               <Input label="Directory / SSO groups (comma separated)" id={`tg-${i}`} value={tm.ssoGroups.join(', ')} onChange={(v: string) => setTeam(i, { ssoGroups: list(v) })} />
-              <Input label="Products (empty = all)" id={`tp-${i}`} value={tm.products.join(', ')} onChange={(v: string) => setTeam(i, { products: list(v) })} />
+            </div>
+            <div className="text-[12px] text-[#525252] mb-1.5">Products {tm.products.length ? '' : '(all)'}</div>
+            <div className="flex flex-wrap gap-2 mb-3">
+              {(data.products || []).map((p: any) => (
+                <label key={p.name} className="flex items-start gap-1.5 text-[13px] border border-[#e0e0e0] px-2 py-1.5 min-w-[180px]">
+                  <input type="checkbox" className="mt-0.5" disabled={!admin} checked={tm.products.includes(p.name)} onChange={() => setTeam(i, { products: toggle(tm.products, p.name) })} aria-label={`${tm.name} product ${p.name}`} />
+                  <span><span className="text-[#161616]">{p.name}</span><span className="block text-[12px] text-[#6f6f6f]">{p.topics.join(' · ')}</span></span>
+                </label>
+              ))}
+              {tm.products.filter((x: string) => !(data.products || []).some((p: any) => p.name === x)).map((x: string) => (
+                <label key={x} className="flex items-center gap-1.5 text-[13px] border border-[#da1e28] text-[#da1e28] px-2 h-8">
+                  <input type="checkbox" checked disabled={!admin} onChange={() => setTeam(i, { products: toggle(tm.products, x) })} aria-label={`${tm.name} unknown product ${x}`} />{x} (not a product)
+                </label>
+              ))}
             </div>
             <div className="text-[12px] text-[#525252] mb-1.5">Members</div>
             <div className="flex flex-wrap gap-2 mb-3">

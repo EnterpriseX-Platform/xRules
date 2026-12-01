@@ -59,8 +59,22 @@ function clean(t: any): Team {
   return { id, name: String(t.name).trim(), ssoGroups: list(t.ssoGroups), members: list(t.members), products: list(t.products), rights };
 }
 
+/** Products in the organization (from topics), each with its topics: what a team's product scope can name. */
+export async function productsIn(workspaceId: string) {
+  const projectIds = (await prisma.project.findMany({ where: { workspaceId }, select: { id: true } })).map(p => p.id);
+  const topics = await prisma.topic.findMany({ where: { projectId: { in: projectIds }, deletedAt: null, product: { not: null } }, select: { name: true, product: true }, orderBy: { name: 'asc' } });
+  const m = new Map<string, string[]>();
+  for (const t of topics) { const k = String(t.product).trim(); if (!k) continue; m.set(k, [...(m.get(k) || []), t.name]); }
+  return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([name, topics]) => ({ name, topics }));
+}
+
 export async function saveConfig(workspaceId: string, body: any, user: AuthUser): Promise<AccessConfig> {
   const teams = (Array.isArray(body?.teams) ? body.teams : []).map(clean);
+  const known = (await productsIn(workspaceId)).map(p => p.name);
+  for (const t of teams as Team[]) {
+    const bad = t.products.filter(p => !known.includes(p));
+    if (bad.length) throw new ValidationError(`${t.name}: ${bad.join(', ')} ${bad.length > 1 ? 'are not products' : 'is not a product'}. Products: ${known.join(', ')}`);
+  }
   if (new Set(teams.map((t: Team) => t.id)).size !== teams.length) throw new ValidationError('Team names must be different');
   const cur = await prisma.workspace.findUnique({ where: { id: workspaceId }, select: { settings: true } });
   const before = (cur?.settings as any)?.access;
