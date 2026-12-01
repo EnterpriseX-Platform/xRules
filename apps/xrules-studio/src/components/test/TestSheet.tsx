@@ -24,11 +24,17 @@ function fromCase(c: any): Row {
   return { key: c.id, id: c.id, name: c.name, input: c.input || {}, expect, other, status: c.lastStatus, checks: c.lastResult?.checks, output: c.lastResult?.output };
 }
 
+// saved test cases of a rule / flow / topic, the same list the Test tab edits
+export function useTestCases(targetType: 'rule' | 'decision_flow' | 'topic', targetId?: string | null) {
+  return useQuery({ queryKey: targetType === 'topic' ? ['topic-tests', targetId] : ['test-sheet', targetType, targetId],
+    queryFn: () => api.get<any[]>(`/platform/tests/target/${targetType}/${targetId}`), enabled: !!targetId });
+}
+
 export function TestSheet({ targetType, targetId, inputs, outputs, projectId }: { targetType: 'rule' | 'decision_flow'; targetId: string; inputs: Field[]; outputs: string[]; projectId?: string }) {
   const { label } = useTerms(projectId);
   const qc = useQueryClient();
   const qk = ['test-sheet', targetType, targetId];
-  const { data: cases, isFetched } = useQuery({ queryKey: qk, queryFn: () => api.get<any[]>(`/platform/tests/target/${targetType}/${targetId}`), enabled: !!targetId });
+  const { data: cases, isFetched } = useTestCases(targetType, targetId);
   const [rows, setRows] = useState<Row[]>([]);
   const [removed, setRemoved] = useState<string[]>([]);
   const [dirty, setDirty] = useState(false);

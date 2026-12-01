@@ -6,10 +6,12 @@ import { assertProjectAccess } from './_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 // Run a rule at a specific historical version (no execution log written — simulation is dry-run)
-async function executeAtVersion(ruleId: string, version: number, input: any, _user: AuthUser): Promise<{ output: any }> {
-  const rv = await prisma.ruleVersion.findUnique({ where: { ruleId_version: { ruleId, version } } });
+// version 'draft' (or a version with no snapshot) runs the rule as it is being edited now
+type Ver = number | 'draft';
+async function executeAtVersion(ruleId: string, version: Ver, input: any, _user: AuthUser): Promise<{ output: any }> {
   const rule = await prisma.rule.findUnique({ where: { id: ruleId } });
   if (!rule) throw new NotFoundError('Rule');
+  const rv = version === 'draft' ? null : await prisma.ruleVersion.findUnique({ where: { ruleId_version: { ruleId, version: Number(version) } } });
   const definition = rv?.definition ?? rule.definition;
   const resp = await axios.post(
     `${env.engineHubUrl}/api/v1/execute`,
@@ -19,9 +21,29 @@ async function executeAtVersion(ruleId: string, version: number, input: any, _us
   return { output: resp.data.output ?? resp.data };
 }
 
-interface DiffConfig { ruleId: string; versionA: number; versionB: number; input: any }
-interface ReplayConfig { ruleId: string; versionA: number; versionB: number; sampleSize?: number }
-interface SweepConfig { ruleId: string; version: number; baseInput: any; axis: string; values: any[] }
+// saved test cases (or a custom input) to run instead of a single raw input / recent executions
+interface SimCase { name: string; input: any }
+interface DiffConfig { ruleId: string; versionA: Ver; versionB: Ver; input?: any; cases?: SimCase[] }
+interface ReplayConfig { ruleId: string; versionA: Ver; versionB: Ver; sampleSize?: number; cases?: SimCase[] }
+interface SweepConfig { ruleId: string; version: Ver; baseInput: any; axis: string; values: any[] }
+
+// run every case on A and B; one row per case, changed when the outputs differ
+async function compareCases(ruleId: string, a: Ver, b: Ver, cases: SimCase[], user: AuthUser) {
+  const rows: any[] = [];
+  for (const c of cases.slice(0, 500)) {
+    const [ra, rb] = await Promise.all([
+      executeAtVersion(ruleId, a, c.input ?? {}, user).catch(e => ({ error: String(e?.response?.data?.error?.message || e?.message || e) })),
+      executeAtVersion(ruleId, b, c.input ?? {}, user).catch(e => ({ error: String(e?.response?.data?.error?.message || e?.message || e) })),
+    ]);
+    const oa = (ra as any).output, ob = (rb as any).output;
+    const keys = Array.from(new Set([...Object.keys(oa && typeof oa === 'object' ? oa : {}), ...Object.keys(ob && typeof ob === 'object' ? ob : {})]));
+    const fields = keys.filter(k => JSON.stringify(oa?.[k]) !== JSON.stringify(ob?.[k]));
+    rows.push({ name: c.name, input: c.input, a: oa, b: ob, errorA: (ra as any).error, errorB: (rb as any).error,
+      changed: JSON.stringify(oa) !== JSON.stringify(ob) || !!(ra as any).error !== !!(rb as any).error, fields });
+  }
+  return { total: rows.length, changed: rows.filter(r => r.changed).length, versionA: a, versionB: b, cases: rows };
+}
+const validCases = (c: any): SimCase[] | null => Array.isArray(c) && c.length ? c.map((x: any, i: number) => ({ name: String(x?.name || `Case ${i + 1}`), input: x?.input ?? {} })) : null;
 
 const fmt = (s: any) => ({
   id: s.id, name: s.name, kind: s.kind.toLowerCase(),
@@ -53,6 +75,11 @@ export async function runDiff(projectId: string, name: string, config: DiffConfi
   });
 
   try {
+    const cases = validCases(config.cases);
+    if (cases) {
+      const result = await compareCases(config.ruleId, config.versionA, config.versionB, cases, user);
+      return fmt(await prisma.simulation.update({ where: { id: sim.id }, data: { status: 'SUCCESS', result, finishedAt: new Date() } }));
+    }
     const [outA, outB] = await Promise.all([
       executeAtVersion(config.ruleId, config.versionA, config.input, user).catch(e => ({ error: e.message })),
       executeAtVersion(config.ruleId, config.versionB, config.input, user).catch(e => ({ error: e.message })),
@@ -82,6 +109,11 @@ export async function runReplay(projectId: string, name: string, config: ReplayC
     data: { name, kind: 'REPLAY', config: config as any, status: 'RUNNING', startedAt: new Date(), projectId },
   });
 
+  const cases = validCases(config.cases);
+  if (cases) {
+    const result = await compareCases(config.ruleId, config.versionA, config.versionB, cases, user);
+    return fmt(await prisma.simulation.update({ where: { id: sim.id }, data: { status: 'SUCCESS', result, finishedAt: new Date() } }));
+  }
   const sample = config.sampleSize ?? 100;
   const recent = await prisma.execution.findMany({
     where: { ruleId: config.ruleId, status: 'SUCCESS' },

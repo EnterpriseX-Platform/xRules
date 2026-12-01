@@ -4,7 +4,8 @@ import { kindName } from '@/lib/kinds';
 import { LinksBar } from '@/components/links/Links';
 import { fmtTime } from '@/components/pipeline/ui';
 import { InputFields, ResultView, inputFieldsOf, outputFieldsOf } from '@/components/test/FieldsEditor';
-import { TestSheet } from '@/components/test/TestSheet';
+import { TestSheet, useTestCases } from '@/components/test/TestSheet';
+import { Dropdown } from '@/components/pipeline/Dropdown';
 import { TestBadge } from '@/components/test/TestBadge';
 
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -443,100 +444,184 @@ function sampleFromSchema(schema: any): any {
 }
 
 function SimulateTab({ rule, projectId }: { rule: any; projectId: string }) {
+  const { label } = useTerms(projectId);
   const [mode, setMode] = useState<'diff' | 'replay' | 'sweep'>('diff');
-  const [versionA, setVersionA] = useState(1);
-  const [versionB, setVersionB] = useState(rule.version);
+  // versions to compare: snapshots on publish plus the draft being edited now
+  const { data: versions = [] } = useQuery({ queryKey: ['rule-versions', rule.id], queryFn: () => rulesApi.versions(rule.id) });
+  const sorted = useMemo(() => [...(versions as any[])].sort((a, b) => b.version - a.version), [versions]);
+  const live = sorted.find(v => String(v.status).toUpperCase() === 'PUBLISHED') || sorted[0];
+  const verOptions = useMemo(() => [
+    { value: 'draft', label: 'Draft', hint: 'current edits' },
+    ...sorted.map(v => ({ value: String(v.version), label: `v${v.version}`, hint: v.id === live?.id && String(v.status).toUpperCase() === 'PUBLISHED' ? 'live' : String(v.status || '').toLowerCase() })),
+  ], [sorted, live]);
+  const [verA, setVerA] = useState<string>('');
+  const [verB, setVerB] = useState<string>('draft');
+  const a = verA || (live ? String(live.version) : 'draft');
+  const toVer = (v: string) => (v === 'draft' ? 'draft' : Number(v));
+
+  // inputs: the saved test cases of this rule (and of its topic), or a custom input
+  const { data: ruleCases = [] } = useTestCases('rule', rule.id);
+  const { data: topicCases = [] } = useTestCases('topic', rule.topicId);
+  const cases = useMemo(() => [
+    ...(ruleCases as any[]).map(c => ({ key: `r:${c.id}`, name: c.name, input: c.input || {}, from: 'rule' })),
+    ...(topicCases as any[]).map(c => ({ key: `t:${c.id}`, name: c.name, input: c.input || {}, from: 'topic' })),
+  ], [ruleCases, topicCases]);
+  const [pick, setPick] = useState<string>('');
+  const src = pick || (cases.length ? 'all' : 'custom');
+  const [replaySrc, setReplaySrc] = useState<string>('');
+  const rsrc = replaySrc || (cases.length ? 'all' : 'recent');
   const [input, setInput] = useState('{}');
+  const fields = useMemo(() => {
+    const names = inputFieldsOf(rule).map(f => f.name);
+    cases.forEach(c => Object.keys(c.input).forEach(k => { if (!names.includes(k)) names.push(k); }));
+    return names;
+  }, [rule, cases]);
+  const [axis, setAxis] = useState('');
+  const [values, setValues] = useState('1, 2, 3, 4, 5');
   const [result, setResult] = useState<any>(null);
+  const [err, setErr] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
 
+  const chosen = (s: string): { name: string; input: any }[] => {
+    if (s === 'all') return cases.map(c => ({ name: c.name, input: c.input }));
+    if (s === 'custom') return [{ name: 'Custom input', input: JSON.parse(input || '{}') }];
+    const c = cases.find(x => x.key === s);
+    return c ? [{ name: c.name, input: c.input }] : [];
+  };
+  const caseOptions = (withAll: boolean) => [
+    ...(withAll && cases.length ? [{ value: 'all', label: `All saved cases`, hint: `${cases.length}` }] : []),
+    ...cases.map(c => ({ value: c.key, label: c.name || '(no name)', hint: c.from === 'topic' ? 'topic case' : undefined })),
+    { value: 'custom', label: 'Custom input' },
+  ];
+
   async function run() {
-    setRunning(true); setResult(null);
+    setRunning(true); setResult(null); setErr(null);
     try {
       const body: any = { projectId, ruleId: rule.id, name: `${mode} ${rule.slug}` };
-      if (mode === 'diff') Object.assign(body, { versionA, versionB, input: JSON.parse(input) });
-      if (mode === 'replay') Object.assign(body, { versionA, versionB, sampleSize: 50 });
-      if (mode === 'sweep') Object.assign(body, { version: rule.version, baseInput: JSON.parse(input), axis: 'value', values: [1, 2, 3, 4, 5] });
-      const res = await (mode === 'diff' ? simulationsApi.diff(body) : mode === 'replay' ? simulationsApi.replay(body) : simulationsApi.sweep(body));
+      let res: any;
+      if (mode === 'diff') res = await simulationsApi.diff({ ...body, versionA: toVer(a), versionB: toVer(verB), cases: chosen(src) });
+      if (mode === 'replay') res = await simulationsApi.replay({ ...body, versionA: toVer(a), versionB: toVer(verB), ...(rsrc === 'recent' ? { sampleSize: 50 } : { cases: chosen(rsrc) }) });
+      if (mode === 'sweep') {
+        const base = src === 'all' ? chosen(cases[0]?.key || 'custom')[0] : chosen(src)[0];
+        const vals = values.split(',').map(x => x.trim()).filter(Boolean).map(x => (x !== '' && !isNaN(Number(x)) ? Number(x) : x));
+        res = await simulationsApi.sweep({ ...body, version: toVer(verB), baseInput: base?.input || {}, axis: axis || fields[0] || 'value', values: vals });
+      }
       setResult(res);
-    } finally {
-      setRunning(false);
-    }
+    } catch (e: any) { setErr(e?.message || String(e)); } finally { setRunning(false); }
   }
+
+  const verPick = (id: string, title: string, v: string, set: (x: string) => void) => (
+    <div><label htmlFor={id} className="label-section block mb-1.5">{title}</label><Dropdown id={id} value={v} options={verOptions} onChange={set} /></div>
+  );
+  const custom = (s: string) => s === 'custom' && (
+    <div>
+      <label className="label-section block mb-1.5">Custom input</label>
+      <MonacoEditor height="180px" language="json" value={input} onChange={(v) => setInput(v || '{}')} options={{ minimap: { enabled: false }, fontSize: 13 }} />
+    </div>
+  );
+  const r = result?.result;
 
   return (
     <div className="space-y-4">
       <div className="card p-4">
         <div className="tabs-row mb-4">
           {(['diff', 'replay', 'sweep'] as const).map((m) => (
-            <button key={m} className={`tab ${mode === m ? 'tab-active' : ''}`} onClick={() => setMode(m)}>
-              {m}
-            </button>
+            <button key={m} className={`tab ${mode === m ? 'tab-active' : ''}`} onClick={() => { setMode(m); setResult(null); setErr(null); }}>{m}</button>
           ))}
         </div>
 
-        {mode === 'diff' && (
+        {mode !== 'sweep' && (
           <div className="space-y-3">
-            <p className="text-xs text-subtle">Run the same input through two versions side-by-side.</p>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="label-section block mb-1.5">Version A</label>
-                <input type="number" className="input w-full" value={versionA} onChange={(e) => setVersionA(Number(e.target.value))} />
-              </div>
-              <div>
-                <label className="label-section block mb-1.5">Version B</label>
-                <input type="number" className="input w-full" value={versionB} onChange={(e) => setVersionB(Number(e.target.value))} />
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {verPick('sim-a', mode === 'replay' ? 'Version A (champion)' : 'Version A', a, setVerA)}
+              {verPick('sim-b', mode === 'replay' ? 'Version B (challenger)' : 'Version B', verB, setVerB)}
+              <div><label htmlFor="sim-in" className="label-section block mb-1.5">Inputs</label>
+                {mode === 'diff'
+                  ? <Dropdown id="sim-in" value={src} options={caseOptions(true)} onChange={setPick} />
+                  : <Dropdown id="sim-in" value={rsrc} options={[{ value: 'recent', label: 'Last 50 live executions' }, ...caseOptions(true)]} onChange={setReplaySrc} />}
               </div>
             </div>
-            <div>
-              <label className="label-section block mb-1.5">Input JSON</label>
-              <MonacoEditor height="180px" language="json" value={input} onChange={(v) => setInput(v || '{}')}
-                options={{ minimap: { enabled: false }, fontSize: 13 }} />
-            </div>
-          </div>
-        )}
-
-        {mode === 'replay' && (
-          <div className="space-y-3">
-            <p className="text-xs text-subtle">Replay last 50 production executions on version A vs B. See how many diverge.</p>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="label-section block mb-1.5">Version A (champion)</label>
-                <input type="number" className="input w-full" value={versionA} onChange={(e) => setVersionA(Number(e.target.value))} />
-              </div>
-              <div>
-                <label className="label-section block mb-1.5">Version B (challenger)</label>
-                <input type="number" className="input w-full" value={versionB} onChange={(e) => setVersionB(Number(e.target.value))} />
-              </div>
-            </div>
+            {custom(mode === 'diff' ? src : rsrc)}
           </div>
         )}
 
         {mode === 'sweep' && (
           <div className="space-y-3">
-            <p className="text-xs text-subtle">Vary one axis to see output curve (sensitivity analysis).</p>
-            <div>
-              <label className="label-section block mb-1.5">Base Input</label>
-              <MonacoEditor height="180px" language="json" value={input} onChange={(v) => setInput(v || '{}')}
-                options={{ minimap: { enabled: false }, fontSize: 13 }} />
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+              {verPick('sim-v', 'Version', verB, setVerB)}
+              <div><label htmlFor="sim-base" className="label-section block mb-1.5">Base input</label>
+                <Dropdown id="sim-base" value={src === 'all' ? (cases[0]?.key || 'custom') : src} options={caseOptions(false)} onChange={setPick} /></div>
+              <div><label htmlFor="sim-axis" className="label-section block mb-1.5">Vary field</label>
+                <Dropdown id="sim-axis" value={axis || fields[0] || ''} options={fields.map(f => ({ value: f, label: label(f), hint: label(f) !== f ? f : undefined }))} onChange={setAxis} /></div>
+              <div><label htmlFor="sim-vals" className="label-section block mb-1.5">Values (comma separated)</label>
+                <input id="sim-vals" className="input w-full" value={values} onChange={e => setValues(e.target.value)} /></div>
             </div>
+            {custom(src)}
           </div>
         )}
 
         <div className="flex justify-end mt-4">
-          <button className="btn-primary" onClick={run} disabled={running}>
+          <button className="btn-primary" onClick={run} disabled={running || (mode === 'sweep' ? false : (mode === 'diff' ? src : rsrc) !== 'recent' && (mode === 'diff' ? src : rsrc) !== 'custom' && !cases.length)}>
             <Sparkles className="h-3.5 w-3.5" />
-            {running ? 'Running…' : 'Run simulation'}
+            {running ? 'Running' : 'Run simulation'}
           </button>
         </div>
       </div>
 
-      {result && (
-        <div className="card p-4">
-          <div className="label-section mb-2">Result</div>
-          <pre className="font-mono text-xs whitespace-pre-wrap text-text overflow-auto max-h-[400px]">{JSON.stringify(result.result, null, 2)}</pre>
+      {err && <div className="text-[14px] text-[#da1e28]">{err}</div>}
+      {r && Array.isArray(r.cases) && <CaseDiff r={r} label={label} />}
+      {r && !Array.isArray(r.cases) && mode === 'replay' && (
+        <div className="card p-4 space-y-2">
+          <div className="text-[14px] text-[#161616]"><span className="font-semibold tabular-nums">{r.diverged}</span> of <span className="tabular-nums">{r.total}</span> executions changed</div>
+          {(r.samples || []).length > 0 && <pre className="font-mono text-xs whitespace-pre-wrap overflow-auto max-h-[400px]">{JSON.stringify(r.samples, null, 2)}</pre>}
         </div>
       )}
+      {r && mode === 'sweep' && Array.isArray(r.points) && (
+        <div className="bg-white border border-[#e0e0e0]">
+          <div className="grid grid-cols-[180px_1fr] bg-[#e0e0e0] text-[12px] font-semibold"><div className="px-4 h-10 flex items-center">{label(r.axis)}</div><div className="px-4 h-10 flex items-center">Result</div></div>
+          {r.points.map((p: any, i: number) => (
+            <div key={i} className="grid grid-cols-[180px_1fr] border-t border-[#e0e0e0] text-[14px]">
+              <div className="px-4 py-3 tabular-nums">{String(p.value)}</div>
+              <div className="px-4 py-3 font-mono text-[12px] break-all">{p.error ? <span className="text-[#da1e28]">{p.error}</span> : JSON.stringify(p.output)}</div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// per-case result of running the same cases on two versions
+function CaseDiff({ r, label }: { r: any; label: (k: string) => string }) {
+  const [onlyChanged, setOnlyChanged] = useState(false);
+  const vn = (v: any) => (v === 'draft' ? 'Draft' : `v${v}`);
+  const show = (o: any, f: string[]) => {
+    if (o === undefined) return '—';
+    if (o && typeof o === 'object' && f.length) return f.map(k => `${label(k)}: ${JSON.stringify(o[k])}`).join(' · ');
+    return JSON.stringify(o);
+  };
+  const rows: any[] = onlyChanged ? r.cases.filter((c: any) => c.changed) : r.cases;
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center gap-4">
+        <div className="text-[14px] text-[#161616]"><span className="font-semibold tabular-nums">{r.changed}</span> of <span className="tabular-nums">{r.total}</span> cases have a different result between {vn(r.versionA)} and {vn(r.versionB)}</div>
+        {r.total > 1 && <button className="ml-auto h-8 px-2 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setOnlyChanged(!onlyChanged)}>{onlyChanged ? 'Show all cases' : 'Show changed only'}</button>}
+      </div>
+      <div className="bg-white border border-[#e0e0e0] overflow-x-auto">
+        <div className="grid grid-cols-[minmax(160px,1fr)_110px_minmax(200px,2fr)_minmax(200px,2fr)] min-w-[720px] bg-[#e0e0e0] text-[12px] font-semibold">
+          <div className="px-4 h-10 flex items-center">Case</div><div className="px-4 h-10 flex items-center">Result</div>
+          <div className="px-4 h-10 flex items-center">{vn(r.versionA)}</div><div className="px-4 h-10 flex items-center">{vn(r.versionB)}</div>
+        </div>
+        {rows.map((c: any, i: number) => (
+          <div key={i} className="grid grid-cols-[minmax(160px,1fr)_110px_minmax(200px,2fr)_minmax(200px,2fr)] min-w-[720px] border-t border-[#e0e0e0] text-[14px]">
+            <div className="px-4 py-3 break-words">{c.name}</div>
+            <div className={`px-4 py-3 ${c.changed ? 'text-[#da1e28] font-semibold' : 'text-[#525252]'}`}>{c.changed ? 'Changed' : 'Same'}</div>
+            <div className="px-4 py-3 font-mono text-[12px] break-all">{c.errorA ? <span className="text-[#da1e28]">{c.errorA}</span> : show(c.a, c.changed ? c.fields : [])}</div>
+            <div className="px-4 py-3 font-mono text-[12px] break-all">{c.errorB ? <span className="text-[#da1e28]">{c.errorB}</span> : show(c.b, c.changed ? c.fields : [])}</div>
+          </div>
+        ))}
+        {rows.length === 0 && <div className="px-4 py-6 text-[14px] text-[#525252] border-t border-[#e0e0e0]">No case has a different result</div>}
+      </div>
     </div>
   );
 }
