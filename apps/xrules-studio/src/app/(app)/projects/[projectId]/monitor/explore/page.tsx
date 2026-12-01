@@ -232,7 +232,7 @@ function Axis({ from, to, h }: { from: number; to: number; h: number }) {
 function Bars({ rows, keys, from, to, step, onZoom }: { rows: { t: number; outcome: string; n: number }[]; keys: string[]; from: number; to: number; step: number; onZoom: (a: number, b: number) => void }) {
   const H = 120; const drag = useDrag(from, to, onZoom);
   const by = new Map<number, Record<string, number>>(); for (const r of rows) { const m = by.get(r.t) || {}; m[r.outcome] = (m[r.outcome] || 0) + r.n; by.set(r.t, m); }
-  const max = Math.max(1, ...[...by.values()].map(m => (Object.values(m) as number[]).reduce((a, b) => a + b, 0)));
+  const max = Math.max(1, ...Array.from(by.values()).map((m: Record<string, number>) => Object.values(m).reduce((a: number, b: number) => a + b, 0)));
   const bw = Math.max(1, (step / (to - from)) * W - 1);
   const [hover, setHover] = useState<number | null>(null);
   return (
