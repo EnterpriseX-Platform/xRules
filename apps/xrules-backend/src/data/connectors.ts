@@ -207,6 +207,11 @@ export async function test(rc: ResolvedConfig): Promise<TestResult> {
         return { ok: true, env: rc.env, ms: Date.now() - t0, readOnly: { verified: problems.length === 0, problems } };
       } finally { await c.end(); }
     }
+    if (rc.type === 'kafka') {
+      const { kafkaProbe } = await import('../platform/events.js');
+      await kafkaProbe(rc.cfg);
+      return { ok: true, env: rc.env, ms: Date.now() - t0, readOnly: { verified: true, problems: [] } };
+    }
     if (rc.type === 'http') {
       await httpGet(rc, rc.cfg.healthPath || '/');
       return { ok: true, env: rc.env, ms: Date.now() - t0, readOnly: { verified: true, problems: [] } };

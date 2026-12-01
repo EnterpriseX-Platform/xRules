@@ -310,7 +310,7 @@ r.get('/triggers', authMiddleware, h(async req => {
     return { id: f.id, name: f.name, slug: f.slug, kind: f.kind.toLowerCase(), status: f.status.toLowerCase(), version: f.version,
       type: f.kind === 'DATA' ? 'data_sync' : (c.type || 'manual'), cron: c.cron || null, enabled: c.enabled !== false, lastRunAt: f.lastRunAt?.toISOString() ?? null,
       last: last ? { ok: last.status === 'SUCCESS', at: last.createdAt.toISOString(), ms: last.duration, error: last.error } : job ? { ok: job.state === 'COMPLETED', at: job.createdAt.toISOString(), error: job.error } : null,
-      webhookPath: c.type === 'webhook' ? `/hooks/${f.slug}` : null };
+      webhookPath: c.type === 'webhook' ? `/hooks/${f.slug}` : null, topic: c.type === 'kafka' ? c.topic || null : null };
   }));
 }));
 r.post('/triggers/:id/run', authMiddleware, h(async req => {

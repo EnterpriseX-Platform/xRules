@@ -75,6 +75,7 @@ function startBackground() {
   import('./platform/units.js').then(m => m.startWatcher()).catch(() => {});
   startScheduler(); startWorkers(); import('./platform/explore.js').then(m => m.startLokiShipper()).catch(() => {});
   startTriggerScheduler();
+  import('./platform/events.js').then(m => m.startEventConsumers()).catch(() => {});
   console.log('[xrules-backend] Background schedules and workers started in this copy');
 }
 const ME = `${process.env.HOSTNAME || 'local'}:${process.pid}`;

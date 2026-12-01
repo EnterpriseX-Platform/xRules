@@ -37,6 +37,7 @@ import compareRoutes from './compare.routes.js';
 import biRoutes from './bi.routes.js';
 import webhooksRoutes from './webhooks.routes.js';
 import assistantRoutes from './assistant.routes.js';
+import eventsRoutes from './events.routes.js';
 import tenantRoutes from './tenant.routes.js';
 import { tenantGuard } from '../middleware/tenant.js';
 import { experimentsRoutes, decideRoutes } from './experiments.routes.js';
@@ -88,6 +89,7 @@ router.use('/connections', connectionsRoutes);
 router.use('/data', dataRoutes);
 router.use('/platform', gateStudioRoutes);
 router.use('/platform', platformRoutes);
+router.use('/platform', eventsRoutes);
 router.use('/experiments', experimentsRoutes);
 router.use('/adaptive', adaptiveRoutes);
 router.get('/ready', async (_req, res) => {

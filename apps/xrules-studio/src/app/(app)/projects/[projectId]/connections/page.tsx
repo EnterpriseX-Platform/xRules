@@ -15,6 +15,7 @@ const TYPES = [
   { value: 'postgres', label: 'PostgreSQL', fields: [['host', 'Host'], ['port', 'Port'], ['database', 'Database'], ['user', 'User'], ['password', 'Password', 1]] },
   { value: 'http', label: 'REST API', fields: [['baseUrl', 'Base URL'], ['token', 'Bearer token', 1], ['healthPath', 'Health check path']] },
   { value: 'mysql', label: 'MySQL', fields: [['host', 'Host'], ['port', 'Port'], ['database', 'Database'], ['user', 'User'], ['password', 'Password', 1]] },
+  { value: 'kafka', label: 'Kafka / Redpanda', fields: [['brokers', 'Brokers (host:port, comma separated)'], ['saslMechanism', 'SASL mechanism (plain, scram-sha-256, scram-sha-512)'], ['username', 'User'], ['password', 'Password', 1], ['ssl', 'TLS (true or false)']] },
   { value: 's3', label: 'S3 / MinIO', fields: [['endpoint', 'Endpoint'], ['bucket', 'Bucket'], ['accessKey', 'Access key'], ['secretKey', 'Secret key', 1]] },
 ] as const;
 const ENVS = ['UAT', 'PROD'];
@@ -94,7 +95,7 @@ function NewConnection({ projectId, onClose }: { projectId: string; onClose: () 
                 <input id={`cn-${k}`} type={secret ? 'password' : 'text'} className="input w-full font-mono" value={vals[env][k] || ''} onChange={e => setVals(v => ({ ...v, [env]: { ...v[env], [k]: e.target.value } }))} /></div>
             ))}
           </div>
-          {type !== 'http' && type !== 's3' && <div><label htmlFor="cn-allow" className="block text-[12px] text-[#525252] mb-1.5">Readable tables / views (comma separated)</label>
+          {type !== 'http' && type !== 's3' && type !== 'kafka' && <div><label htmlFor="cn-allow" className="block text-[12px] text-[#525252] mb-1.5">Readable tables / views (comma separated)</label>
             <input id="cn-allow" className="input w-full font-mono" value={allowed} onChange={e => setAllowed(e.target.value)} placeholder="SCBDB.DAS_STANDARD_PRICE_V, APP.BUDGET_REQUEST_V" /></div>}
     </Modal>
   );

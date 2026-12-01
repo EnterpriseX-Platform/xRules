@@ -50,6 +50,7 @@ export const MODULES: ModuleDef[] = [
     { path: 'bundles', label: 'Export / Import', icon: 'GitBranch', audience: 'developer' },
     { path: 'environments', label: 'Environments', icon: 'Network', audience: 'developer', perm: 'admin' },
     { path: 'audit-trail', label: 'Audit trail', icon: 'History' },
+    { path: 'evidence-pack', label: 'Evidence pack', icon: 'FileText' },
   ] },
   { id: 'monitor', label: 'Monitor', audience: 'business', component: 'api', api: ['/platform/monitor', '/platform/explore', '/executions'], items: [
     { path: 'monitor', label: 'Overview', icon: 'Gauge' },
@@ -85,6 +86,7 @@ export const TEAM_MENU: { path: string; label: string; icon: string; org?: boole
   { path: 'monitor', label: 'Monitor', icon: 'Gauge', need: [['models', ['edit', 'approve']], ['release', ['release']], ['integration', ['edit']]] },
   { path: 'monitor/decisions', label: 'How decisions are going', icon: 'PieChart', need: [['products', ['edit', 'approve']], ['audit', ['view']]] },
   { path: 'audit-trail', label: 'Audit trail', icon: 'History', need: [['audit', ['view']], ['release', ['release']]] },
+  { path: 'evidence-pack', label: 'Evidence pack', icon: 'FileText', need: [['audit', ['view']]] },
 ];
 
 /** The business view's whole menu: five places, in the nine words (Product, Step, Rule, Data, Reason, Outcome, Setting, Case, Approval). */

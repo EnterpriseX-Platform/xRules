@@ -29,6 +29,7 @@ const nextConfig = {
         { source: '/apis/:id/ops/:opId', destination: `${HUB}/apis/:id/ops/:opId` },
         { source: '/flows/:flowId', destination: `${HUB}/flows/:flowId` },
         { source: '/triggers', destination: `${HUB}/triggers` },
+        { source: '/triggers/events/:id', destination: `${HUB}/event-triggers/:id` },
         { source: '/triggers/:id', destination: `${HUB}/flows/:id` },
         { source: '/data-sets/syncs/:id', destination: `${HUB}/data-flows/:id` },
         { source: '/data-sets', destination: `${HUB}/data-sets` },

@@ -149,6 +149,8 @@ pipeline {
                         set -x
                     fi
                     kubectl apply -f deploy/qa/demo-db.yaml
+                    # Kafka-compatible broker (Redpanda) for event triggers; synthetic events only, inside the namespace
+                    kubectl apply -f deploy/qa/kafka.yaml
                     # release signing key (signs exported release files); generated once, never printed
                     if ! kubectl -n "$NS" get secret xrules-signing >/dev/null 2>&1; then
                         set +x
