@@ -9,6 +9,7 @@ import { PageContent, PageHeader } from '@/components/layout/AppShell';
 import { fmtTime } from '@/components/pipeline/ui';
 
 const LABEL: Record<string, string> = {
+  'auth.act_as.start': 'Started acting as another user', 'auth.act_as.end': 'Returned from act-as', 'tenant.testing.update': 'Changed testing settings',
   'rule.update': 'Edited rule', 'rule.delete': 'Deleted rule',
   'review.submit': 'Submitted for approval', 'review.approved': 'Approved', 'review.rejected': 'Rejected',
   'release.create': 'Created release', 'release.revoke': 'Revoked release', 'release.rollback': 'Rolled back',
@@ -40,6 +41,7 @@ function detail(a: any): string {
 }
 
 function baseDetail(a: any, d: any): string {
+  if (a.action === 'auth.act_as.start') return `as ${d.target}${d.teams?.length ? ` (${d.teams.join(', ')})` : ''}`;
   if (a.action === 'release.promote') return `to ${d.to}`;
   if (a.action === 'environment.pin') return `${d.environment}: ${d.release}`;
   if (a.action?.startsWith('release.')) return d.name || '';
@@ -74,7 +76,7 @@ export default function AuditTrailPage() {
         </tr></thead>
         <tbody>
           {rows.map(a => (
-            <tr key={a.id} className={`border-b border-border/60 ${a.details?.highlight || a.details?.fixSession ? 'bg-[#fff1f1]' : a.details?.actAs || a.details?.testingMode ? 'bg-[#f6f2ff]' : ''}`} data-act-as={a.details?.actAs ? 'true' : undefined}>
+            <tr key={a.id} className={`border-b border-border/60 ${a.details?.highlight || a.details?.fixSession ? 'bg-[#fff1f1]' : a.details?.actAs || a.details?.testingMode || String(a.action).startsWith('auth.act_as') ? 'bg-[#f6f2ff]' : ''}`} data-act-as={a.details?.actAs ? 'true' : undefined}>
               <td className="py-2 pr-4 whitespace-nowrap">{fmtTime(a.at)}</td>
               <td className="py-2 pr-4">{a.by || '-'}{a.details?.actAs && <span className="block text-[12px] text-[#6929c4]">via act-as by {a.details.actAs.by}</span>}</td>
               <td className="py-2 pr-4">{label(a.action)}</td>

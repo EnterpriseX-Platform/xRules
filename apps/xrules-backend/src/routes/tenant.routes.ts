@@ -55,7 +55,7 @@ r.put('/testing', h(async (req, res) => {
   const s: any = { ...((cur?.settings as any) || {}) }; const b = req.body ?? {}; const changed: any = {};
   for (const k of ['testingMode', 'allowActAs', 'actAsApprovalsCount'] as const) if (b[k] !== undefined) { s[k] = !!b[k]; changed[k] = s[k]; }
   await prisma.workspace.update({ where: { id: req.tenant!.id }, data: { settings: s } });
-  await prisma.auditLog.create({ data: { workspaceId: req.tenant!.id, userId: req.user!.userId, action: 'tenant.testing.update', resource: 'tenant', resourceId: req.tenant!.id, details: changed } });
+  await prisma.auditLog.create({ data: { workspaceId: req.tenant!.id, userId: req.user!.userId, action: 'tenant.testing.update', resource: 'member', resourceId: req.tenant!.id, details: changed } });
   res.json({ success: true, data: { available: true, ...(await tm.flags(req.tenant!.id)) } });
 }));
 

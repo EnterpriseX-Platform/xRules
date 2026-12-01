@@ -49,7 +49,7 @@ export async function start(user: AuthUser, userId: string, wanted?: string) {
   const m = await prisma.workspaceMember.findFirst({ where: { workspaceId: t.id, userId }, include: { user: true } });
   if (!m || m.user.disabled) throw new NotFoundError('User in this tenant');
   const teams = await (await import('./access.service.js')).teamNames(t.id, { userId, email: m.user.email } as AuthUser);
-  await prisma.auditLog.create({ data: { workspaceId: t.id, userId: actor.userId, action: 'auth.act_as.start', resource: 'user', resourceId: userId, details: { target: m.user.email, teams, ttl: TTL } } });
+  await prisma.auditLog.create({ data: { workspaceId: t.id, userId: actor.userId, action: 'auth.act_as.start', resource: 'member', resourceId: userId, details: { target: m.user.email, teams, ttl: TTL } } });
   return { access_token: sign(m.user, t.slug, m.role, actor), expires_in: TTL, actor,
     user: { id: m.userId, email: m.user.email, name: m.user.name, role: m.role, teams, tenantId: t.slug, isSystemAdmin: m.user.isSystemAdmin },
     workspace: { id: t.id, slug: t.slug, name: t.name } };
@@ -62,7 +62,7 @@ export async function back(user: AuthUser, wanted?: string) {
   if (!u || u.disabled) throw new ForbiddenError('Account disabled');
   const t = await resolveTenant(admin, wanted || (user as any).tenantId);
   if (!t) throw new ForbiddenError('No tenant membership');
-  if (a) await prisma.auditLog.create({ data: { workspaceId: t.id, userId: admin.userId, action: 'auth.act_as.end', resource: 'user', resourceId: user.userId, details: { target: user.email } } });
+  if (a) await prisma.auditLog.create({ data: { workspaceId: t.id, userId: user.userId, action: 'auth.act_as.end', resource: 'member', resourceId: user.userId, details: { target: user.email } } });
   return { access_token: sign(u, t.slug, t.role), actor: null,
     user: { id: u.id, email: u.email, name: u.name, role: t.role, tenantId: t.slug, isSystemAdmin: u.isSystemAdmin },
     workspace: { id: t.id, slug: t.slug, name: t.name } };
