@@ -1,0 +1,785 @@
+// Release units: each part of a project ships and rolls back on its own.
+//   product      a product (topics with the same product) and the rules inside it
+//   scorecard    a rule marked as a scorecard (type SCORECARD or tag "unit:scorecard"); products read its outputs
+//   model        a model and its published version
+//   shared_rule  a library item; each product that uses it adopts a new version with its own release
+//   api_rule     a rule outside any product, called on its own
+//   integration  an API spec with its operations' flows, or a flow outside any product
+// A unit release is immutable: content + pinned versions of what it uses + its contract + the environment keys it needs,
+// with a sha-256 checksum and an HMAC signature. In-app environments (QA / UAT / PROD records) pin one release per unit,
+// with history for rollback, an optional canary share, a scheduled time, a smoke test and a 30-minute watch.
+// Environment-specific values (URLs, databases, split shares, secrets) live in each environment, never in a release.
+import crypto from 'node:crypto';
+import { prisma } from '../config/database.js';
+import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
+import { assertProjectAccess } from '../services/_access.js';
+import type { AuthUser } from '../middleware/auth.js';
+import { pickArm } from '../services/split.js';
+
+const who = (u: AuthUser) => u.email || u.userId;
+export const UNIT_KINDS = ['product', 'scorecard', 'model', 'shared_rule', 'api_rule', 'integration'] as const;
+export type UnitKind = typeof UNIT_KINDS[number];
+const KIND_LABEL: Record<UnitKind, string> = { product: 'Product', scorecard: 'Scorecard', model: 'Model', shared_rule: 'Shared rule', api_rule: 'API rule', integration: 'Integration' };
+const AREA: Record<UnitKind, string> = { product: 'products', scorecard: 'models', model: 'models', shared_rule: 'shared_rules', api_rule: 'products', integration: 'integration' };
+const parseUnit = (u: string) => { const i = String(u || '').indexOf(':'); const kind = String(u).slice(0, i) as UnitKind; const key = String(u).slice(i + 1); if (i < 1 || !UNIT_KINDS.includes(kind) || !key) throw new ValidationError(`Unit "${u}": use kind:key with kind ${UNIT_KINDS.join(', ')}`); return { kind, key, id: `${kind}:${key}` }; };
+
+// ---------------------------------------------------------------------------------------------- canonical, checksum, signature
+function canon(o: any): any { if (o === null || typeof o !== 'object') return o; if (Array.isArray(o)) return o.map(canon); return Object.fromEntries(Object.keys(o).sort().filter(k => o[k] !== undefined).map(k => [k, canon(o[k])])); }
+const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
+export const checksumOf = (content: any) => sha(JSON.stringify(canon(content)));
+// the signing key is a secret of the installation (k8s secret XRULES_SIGNING_KEY); without it, a key derived from the JWT secret
+function signingKey() { const k = process.env.XRULES_SIGNING_KEY || (process.env.JWT_SECRET ? sha(`xrules-sign|${process.env.JWT_SECRET}`) : ''); if (!k) throw new ValidationError('No signing key: set XRULES_SIGNING_KEY'); return k; }
+const keyId = () => sha(signingKey()).slice(0, 12);
+const sign = (checksum: string) => crypto.createHmac('sha256', signingKey()).update(checksum).digest('hex');
+
+// ---------------------------------------------------------------------------------------------- permissions
+// teams × areas × actions when that module is there (another part of the product), else roles: admins release, approvers approve
+const ACCESS_AREA: Record<UnitKind, string> = { product: 'products', scorecard: 'models', model: 'models', shared_rule: 'shared_rules', api_rule: 'products', integration: 'integration' };
+// teams × areas × actions (services/access.service can): Ops releases, promotes, imports and rolls back (area release);
+// approvers approve in the unit's own area (products, models, shared rules, integration)
+async function allowed(user: AuthUser, projectId: string, area: string, action: 'release' | 'approve' | 'promote' | 'rollback' | 'import', product?: string) {
+  const { can } = await import('../services/access.service.js');
+  const kind = (Object.keys(AREA) as UnitKind[]).find(k => AREA[k] === area || ACCESS_AREA[k] === area) || 'product';
+  const r = action === 'approve' ? await can(user, (ACCESS_AREA as any)[kind] ?? area, 'approve', { projectId, product }) : await can(user, 'release', 'release', { projectId, product });
+  return r.allowed;
+}
+async function must(user: AuthUser, projectId: string, area: string, action: 'release' | 'approve' | 'promote' | 'rollback' | 'import') {
+  if (!(await allowed(user, projectId, area, action))) throw new ForbiddenError(`You cannot ${action} ${area} releases`);
+}
+
+// ---------------------------------------------------------------------------------------------- reading rules
+const linesKey = (type: string) => (String(type).toUpperCase() === 'FORMULA' || String(type).toUpperCase() === 'SCORECARD' ? 'lines' : 'rules');
+const linesOf = (type: string, def: any): any[] => { const k = linesKey(type); const a = def?.[k] ?? def?.lines ?? def?.rules; return Array.isArray(a) ? a : []; };
+const WORD = /[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*/g;
+const STOP = new Set(['IF', 'AND', 'OR', 'NOT', 'ITEM', 'CONTAINS', 'MIN', 'MAX', 'SUM', 'ROUND', 'TRUE', 'FALSE', 'LN', 'EXP', 'ABS', 'ISBLANK', 'ASSIGN', 'COUNT', 'ANY', 'EVERY', 'LEN']);
+/** words a rule reads */
+function readsOf(r: { type: string; definition: any }): Set<string> {
+  const out = new Set<string>(); const def = r.definition || {};
+  const scan = (s: any) => { if (typeof s !== 'string') return; for (const m of s.replace(/"[^"]*"/g, ' ').match(WORD) || []) if (!STOP.has(m.toUpperCase())) out.add(m); };
+  for (const l of linesOf(r.type, def)) { scan(l?.expr); if (Array.isArray(l?.seq)) l.seq.forEach((x: any) => out.add(String(x))); }
+  for (const i of def.inputs || []) if (i?.name) out.add(String(i.name));
+  return out;
+}
+/** words a rule works out */
+function writesOf(r: { type: string; definition: any }): string[] {
+  const def = r.definition || {};
+  const out = linesOf(r.type, def).map(l => l?.name).filter(Boolean).map(String);
+  for (const o of def.outputs || []) if (o?.name) out.push(String(o.name));
+  return Array.from(new Set(out));
+}
+const emptyDef = (type: string) => ({ [linesKey(type)]: [] });
+const isScorecard = (r: any) => String(r.type).toUpperCase() === 'SCORECARD' || (r.tags || []).includes('unit:scorecard');
+const isApiRule = (r: any) => (r.tags || []).includes('unit:api');
+
+// ---------------------------------------------------------------------------------------------- discovery
+async function projectParts(projectId: string) {
+  const [topics, rules, flows, models, specs] = await Promise.all([
+    prisma.topic.findMany({ where: { projectId, deletedAt: null }, orderBy: { createdAt: 'asc' } }),
+    prisma.rule.findMany({ where: { projectId, status: { not: 'ARCHIVED' as any } }, orderBy: { createdAt: 'asc' } }),
+    prisma.flow.findMany({ where: { projectId }, orderBy: { createdAt: 'asc' } }),
+    prisma.model.findMany({ where: { projectId }, orderBy: { createdAt: 'asc' } }),
+    prisma.apiSpec.findMany({ where: { projectId }, include: { operations: true }, orderBy: { name: 'asc' } }),
+  ]);
+  return { topics, rules, flows, models, specs };
+}
+const productOf = (t: { product: string | null; name: string }) => t.product || t.name;
+
+export async function discover(projectId: string) {
+  const P = await projectParts(projectId);
+  const units: { id: string; kind: UnitKind; key: string; name: string; parts: { topics?: string[]; rules?: string[]; flows?: string[]; models?: string[]; specs?: string[] } }[] = [];
+  const add = (kind: UnitKind, key: string, name: string, parts: any) => { const id = `${kind}:${key}`; const hit = units.find(u => u.id === id); if (hit) { for (const k of Object.keys(parts)) (hit.parts as any)[k] = [...((hit.parts as any)[k] || []), ...parts[k]]; } else units.push({ id, kind, key, name, parts }); };
+  const topicProduct = new Map(P.topics.map(t => [t.id, productOf(t)]));
+  for (const t of P.topics) add('product', productOf(t), productOf(t), { topics: [t.id], rules: [], flows: [] });
+  for (const r of P.rules) {
+    if (r.library) add('shared_rule', r.slug, r.name, { rules: [r.id] });
+    else if (isScorecard(r)) add('scorecard', r.slug, r.name, { rules: [r.id] });
+    else if (r.topicId && topicProduct.has(r.topicId) && !isApiRule(r)) add('product', topicProduct.get(r.topicId)!, topicProduct.get(r.topicId)!, { rules: [r.id] });
+    else add('api_rule', r.slug, r.name, { rules: [r.id] });
+  }
+  const inSpec = new Set(P.specs.flatMap(s => s.operations.map(o => o.flowId)));
+  for (const s of P.specs) add('integration', s.slug, s.name, { specs: [s.id], flows: Array.from(new Set(s.operations.map(o => o.flowId))) });
+  for (const f of P.flows) {
+    if (f.topicId && topicProduct.has(f.topicId)) add('product', topicProduct.get(f.topicId)!, topicProduct.get(f.topicId)!, { flows: [f.id] });
+    else if (!inSpec.has(f.id)) add('integration', `flow-${f.slug}`, f.name, { flows: [f.id] });
+  }
+  for (const m of P.models) add('model', m.slug, m.name, { models: [m.id] });
+  return { units, P };
+}
+
+/** Who uses what: product → scorecard / shared rule / model; integration → product (topic calls) / API rule. */
+export async function graph(projectIdOrSlug: string, user: AuthUser) {
+  const p = await assertProjectAccess(projectIdOrSlug, user);
+  const { units, P } = await discover(p.id);
+  return { nodes: units.map(u => ({ id: u.id, kind: u.kind, label: KIND_LABEL[u.kind], name: u.name })), edges: edgesOf(units, P) };
+}
+function edgesOf(units: Awaited<ReturnType<typeof discover>>['units'], P: Awaited<ReturnType<typeof projectParts>>) {
+  const edges: { from: string; to: string; why: string }[] = [];
+  const unitOfRule = new Map<string, string>(); for (const u of units) for (const r of u.parts.rules || []) unitOfRule.set(r, u.id);
+  const unitOfTopic = new Map<string, string>(); for (const u of units) for (const t of u.parts.topics || []) unitOfTopic.set(t, u.id);
+  const rules = new Map(P.rules.map(r => [r.id, r]));
+  const scorecards = units.filter(u => u.kind === 'scorecard');
+  for (const u of units.filter(x => x.kind === 'product')) {
+    const mine = (u.parts.rules || []).map(id => rules.get(id)!).filter(Boolean);
+    const topicIds = new Set(u.parts.topics || []);
+    for (const r of mine) {
+      const ref: any = r.libraryRef; if (ref?.itemId && unitOfRule.has(ref.itemId)) edges.push({ from: u.id, to: unitOfRule.get(ref.itemId)!, why: `${r.name} uses it (${ref.mode}, ${ref.pin === 'latest' ? 'latest' : 'v' + ref.pin})` });
+      const s = JSON.stringify(r.definition || {});
+      for (const m of P.models) if (s.includes(`"${m.slug}"`) || s.includes(m.id)) edges.push({ from: u.id, to: `model:${m.slug}`, why: `${r.name} calls the model` });
+    }
+    for (const sc of scorecards) {
+      const r = rules.get(sc.parts.rules![0]); if (!r) continue;
+      const out = new Set(writesOf(r)); const reads = mine.flatMap(x => Array.from(readsOf(x))).filter(w => out.has(w));
+      if ((r.topicId && topicIds.has(r.topicId)) || reads.length) edges.push({ from: u.id, to: sc.id, why: reads.length ? `reads ${Array.from(new Set(reads)).slice(0, 6).join(', ')}` : 'step in the product' });
+    }
+  }
+  for (const u of units.filter(x => x.kind === 'integration')) {
+    for (const fid of u.parts.flows || []) {
+      const f = P.flows.find(x => x.id === fid); const s = JSON.stringify(f?.graph || {});
+      for (const [tid, uid] of unitOfTopic) if (s.includes(tid)) edges.push({ from: u.id, to: uid, why: `${f?.name} calls the product` });
+      for (const [rid, uid] of unitOfRule) if (s.includes(rid) && uid.startsWith('api_rule:')) edges.push({ from: u.id, to: uid, why: `${f?.name} calls the rule` });
+    }
+  }
+  const seen = new Set<string>(); return edges.filter(e => { const k = `${e.from}>${e.to}`; if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
+// ---------------------------------------------------------------------------------------------- content of a release
+async function contentFor(projectId: string, unit: string, opts: { sharedOverride?: { itemId: string; definition: any; version: number } } = {}) {
+  const u = parseUnit(unit);
+  const { units, P } = await discover(projectId);
+  const me = units.find(x => x.id === u.id); if (!me) throw new NotFoundError(`Unit ${u.id}`);
+  const rules = new Map(P.rules.map(r => [r.id, r]));
+  const caseTargets = [...(me.parts.topics || []).map(id => ['topic', id]), ...(me.parts.rules || []).map(id => ['rule', id])];
+  const cases = caseTargets.length ? await prisma.testCase.findMany({ where: { projectId, deletedAt: null, OR: caseTargets.map(([t, id]) => ({ targetType: t, targetId: id })) }, orderBy: { name: 'asc' } }) : [];
+  const { materialize } = await import('./library.js');
+  const ruleItem = (r: any) => {
+    let definition = r.definition; const ref: any = r.libraryRef;
+    if (opts.sharedOverride && ref?.itemId === opts.sharedOverride.itemId && ref.mode !== 'own') {
+      const t = P.topics.find(x => x.id === r.topicId);
+      definition = materialize(r.type, { definition: opts.sharedOverride.definition, version: opts.sharedOverride.version }, ref.mode === 'extend' ? ref.diff : undefined, t ? productOf(t) : '').definition;
+    }
+    return { id: r.id, key: r.slug, name: r.name, type: r.type, topic: r.topicId, definition, inputSchema: r.inputSchema, outputSchema: r.outputSchema, tags: r.tags,
+      library: ref?.itemId ? { item: P.rules.find(x => x.id === ref.itemId)?.slug || ref.itemId, mode: ref.mode, version: opts.sharedOverride && ref.itemId === opts.sharedOverride.itemId ? opts.sharedOverride.version : ref.version ?? null } : null };
+  };
+  const content: any = { unit: u.id, kind: u.kind, key: u.key, name: me.name };
+  content.rules = (me.parts.rules || []).map(id => ruleItem(rules.get(id)));
+  if (me.parts.topics) content.topics = P.topics.filter(t => me.parts.topics!.includes(t.id)).map(t => ({ id: t.id, name: t.name, product: t.product, shape: t.shape, stages: t.stages, settings: t.settings }));
+  if (me.parts.flows) content.flows = P.flows.filter(f => me.parts.flows!.includes(f.id)).map(f => ({ id: f.id, key: f.slug, name: f.name, kind: f.kind, graph: f.graph, inputSchema: f.inputSchema, outputSchema: f.outputSchema }));
+  if (me.parts.specs) content.apis = P.specs.filter(s => me.parts.specs!.includes(s.id)).map(s => ({ key: s.slug, name: s.name, basePath: s.basePath, operations: s.operations.map(o => ({ method: o.method, path: o.path, flow: P.flows.find(f => f.id === o.flowId)?.slug || null, requestSchema: o.requestSchema, responseSchema: o.responseSchema })) }));
+  if (me.parts.models) content.models = await Promise.all(P.models.filter(m => me.parts.models!.includes(m.id)).map(async m => ({ key: m.slug, name: m.name, type: m.type, config: m.config,
+    version: (await prisma.modelVersion.findFirst({ where: { modelId: m.id, status: 'PUBLISHED' }, orderBy: { version: 'desc' }, select: { version: true } }))?.version ?? m.version })));
+  content.cases = cases.map(c => ({ name: c.name, targetType: c.targetType, target: c.targetType === 'topic' ? P.topics.find(t => t.id === c.targetId)?.name : rules.get(c.targetId || '')?.slug, input: c.input, expectations: c.expectations }));
+  if (u.kind === 'product') {
+    const vals = await prisma.productSetting.findMany({ where: { projectId, deletedAt: null } });
+    content.settings = vals.map(s => ({ name: s.name, tunable: !!(s as any).tunable, value: ((s.values as any) || {})[u.key] ?? null })).filter(s => s.value !== null);
+  }
+  // pins: exact versions of what this unit uses
+  const edges = edgesOf(units, P).filter(e => e.from === u.id);
+  const pins: any[] = [];
+  for (const e of edges) {
+    const dep = units.find(x => x.id === e.to); if (!dep) continue;
+    const pin: any = { unit: dep.id, why: e.why };
+    if (dep.kind === 'shared_rule') { const users = content.rules.filter((r: any) => r.library?.item === dep.key); pin.version = users[0]?.library?.version ?? null; }
+    if (dep.kind === 'scorecard') { const r = rules.get(dep.parts.rules![0])!; const out = new Set(writesOf(r)); pin.needs = Array.from(new Set(content.rules.flatMap((x: any) => Array.from(readsOf(x))).filter((w: string) => out.has(w)))).sort(); pin.version = r.version;
+      // the scorecard ships on its own: it is not part of this product's logic
+      content.rules = content.rules.filter((x: any) => x.id !== r.id); }
+    if (dep.kind === 'model') pin.version = (content.models || []).find((m: any) => m.key === dep.key)?.version ?? null;
+    pins.push(pin);
+  }
+  // contract: what callers send and get back
+  const all = content.rules as any[];
+  const written = new Set(all.flatMap(writesOf));
+  const reads = Array.from(new Set(all.flatMap(r => Array.from(readsOf(r))))).filter(w => !written.has(w) && w.includes('.')).sort();
+  const outputs = u.kind === 'product' ? Array.from(new Set((content.topics || []).flatMap((t: any) => Object.values(t.settings?.outputs || {})).map(String).concat(['decision', 'outcome', 'reasons']))).sort() : Array.from(written).sort();
+  content.contract = { inputs: reads, outputs };
+  content.connections = Array.from(new Set((content.flows || []).flatMap((f: any) => (JSON.stringify(f.graph || {}).match(/"connection(?:Slug|Id)?"\s*:\s*"([^"]+)"/g) || []).map(s => s.replace(/.*:\s*"/, '').replace(/"$/, ''))))).sort();
+  content.pins = pins.map(x => ({ unit: x.unit }));
+  return { content, pins, me };
+}
+
+// ---------------------------------------------------------------------------------------------- diff
+const bare = (l: any) => { if (!l || typeof l !== 'object') return l; const { id, ...rest } = l; return rest; };
+function lineLabel(type: string, l: any) { return l?.name ? String(l.name) : Array.isArray(l?.inputs) ? `when ${l.inputs.filter(Boolean).join(', ') || 'any'}` : ''; }
+/** what changed between two releases of a unit, line by line: "credit line, line 7 (approve_n): expr …" */
+export function diffContent(a: any | null, b: any) {
+  const out: { object: string; name: string; line?: number; label?: string; change: 'added' | 'removed' | 'changed'; from?: any; to?: any }[] = [];
+  const pa = new Map(((a?.rules) || []).map((r: any) => [r.key, r])); const pb = new Map(((b?.rules) || []).map((r: any) => [r.key, r]));
+  for (const [key, r] of pb as Map<string, any>) {
+    const o: any = pa.get(key);
+    if (!o) { out.push({ object: 'rule', name: r.name, change: 'added' }); continue; }
+    const la = linesOf(o.type, o.definition), lb = linesOf(r.type, r.definition);
+    for (let i = 0; i < Math.max(la.length, lb.length); i++) {
+      const x = la[i], y = lb[i];
+      if (x && !y) out.push({ object: 'rule', name: r.name, line: i + 1, label: lineLabel(o.type, x), change: 'removed', from: bare(x) });
+      else if (!x && y) out.push({ object: 'rule', name: r.name, line: i + 1, label: lineLabel(r.type, y), change: 'added', to: bare(y) });
+      else if (JSON.stringify(canon(bare(x))) !== JSON.stringify(canon(bare(y)))) {
+        const fx = bare(x), fy = bare(y); const fields = Array.from(new Set([...Object.keys(fx || {}), ...Object.keys(fy || {})])).filter(k => JSON.stringify(fx?.[k]) !== JSON.stringify(fy?.[k]));
+        out.push({ object: 'rule', name: r.name, line: i + 1, label: lineLabel(r.type, y), change: 'changed', from: Object.fromEntries(fields.map(k => [k, fx?.[k]])), to: Object.fromEntries(fields.map(k => [k, fy?.[k]])) });
+      }
+    }
+    const rest = (d: any) => { const { lines: _l, rules: _r, ...x } = d || {}; return JSON.stringify(canon(x)); };
+    if (rest(o.definition) !== rest(r.definition)) out.push({ object: 'rule', name: r.name, change: 'changed', label: 'settings of the rule' });
+    if (JSON.stringify(o.library) !== JSON.stringify(r.library) && r.library) out.push({ object: 'rule', name: r.name, change: 'changed', label: `shared ${r.library.item}`, from: o.library?.version ?? null, to: r.library.version });
+  }
+  for (const [key, o] of pa as Map<string, any>) if (!pb.has(key)) out.push({ object: 'rule', name: o.name, change: 'removed' });
+  const simple = (kind: string, xs: any[] = [], ys: any[] = [], k = 'key') => {
+    const ma = new Map(xs.map(x => [x[k] ?? x.name, x])); const mb = new Map(ys.map(x => [x[k] ?? x.name, x]));
+    for (const [n, y] of mb) { const x = ma.get(n); if (!x) out.push({ object: kind, name: String(n), change: 'added' }); else if (JSON.stringify(canon(x)) !== JSON.stringify(canon(y))) out.push({ object: kind, name: String(n), change: 'changed' }); }
+    for (const n of ma.keys()) if (!mb.has(n)) out.push({ object: kind, name: String(n), change: 'removed' });
+  };
+  simple('setting', a?.settings, b?.settings, 'name'); simple('flow', a?.flows, b?.flows); simple('API', a?.apis, b?.apis); simple('model', a?.models, b?.models);
+  simple('step layout', (a?.topics || []).map((t: any) => ({ name: t.name, stages: t.stages, settings: t.settings })), (b?.topics || []).map((t: any) => ({ name: t.name, stages: t.stages, settings: t.settings })), 'name');
+  const ca = a?.contract, cb = b?.contract;
+  if (ca && cb) {
+    for (const w of cb.inputs) if (!ca.inputs.includes(w)) out.push({ object: 'contract', name: `input ${w}`, change: 'added' });
+    for (const w of ca.inputs) if (!cb.inputs.includes(w)) out.push({ object: 'contract', name: `input ${w}`, change: 'removed' });
+    for (const w of ca.outputs) if (!cb.outputs.includes(w)) out.push({ object: 'contract', name: `output ${w}`, change: 'removed' });
+    for (const w of cb.outputs) if (!ca.outputs.includes(w)) out.push({ object: 'contract', name: `output ${w}`, change: 'added' });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------- releases
+const rel = (r: any) => { const m = r.manifest || {}; return { id: r.id, name: r.name, description: r.description, status: r.status === 'PUBLISHED' ? 'approved' : r.status === 'DRAFT' ? 'waiting for approval' : 'revoked',
+  unit: m.unit, kind: m.kind, key: m.key, version: m.unitVersion, checksum: m.checksum, signature: m.signature ? { keyId: m.keyId } : null, pins: m.pins || [], requiredEnv: m.requiredEnv || [], overridable: m.overridable || [],
+  diff: m.diff || [], cases: m.cases || null, imported: m.imported || null, sharedFrom: m.sharedFrom || null, createdBy: m.createdBy, createdAt: r.createdAt }; };
+const unitReleases = (projectId: string, unit?: string) => prisma.release.findMany({ where: { projectId, ...(unit ? { manifest: { path: ['unit'], equals: unit } } : { manifest: { path: ['format'], equals: 'xrules-unit-release' } }) }, orderBy: { createdAt: 'desc' } });
+const contentOf = (r: any) => (r?.manifest as any)?.content || null;
+
+/** runtime overrides (rule id → definition) for a product's topics from a release's content; rules of the topic that are not in the release do not run */
+async function overridesFrom(projectId: string, content: any, extra: Record<string, any> = {}) {
+  const live = await prisma.rule.findMany({ where: { projectId }, select: { id: true, slug: true, type: true, topicId: true } });
+  const bySlug = new Map(live.map(r => [r.slug, r]));
+  const o: Record<string, any> = {};
+  const inRelease = new Set<string>();
+  for (const r of content?.rules || []) { const hit = bySlug.get(r.key); if (!hit) throw new ValidationError(`Rule "${r.key}" of the release is not in this project: import its configuration first`); o[hit.id] = r.definition; inRelease.add(hit.id); }
+  const topicIds = (content?.topics || []).map((t: any) => t.id);
+  // scorecards ship on their own: they run from the environment's scorecard release (extra) or as they are
+  const scorecards = new Set((content?.pins || []).filter((x: any) => String(x.unit).startsWith('scorecard:')).map((x: any) => String(x.unit).slice(10)));
+  for (const r of live) if (r.topicId && topicIds.includes(r.topicId) && !inRelease.has(r.id) && !extra[r.id] && !scorecards.has(r.slug)) o[r.id] = emptyDef(r.type);
+  return { ...o, ...extra };
+}
+const mainTopic = (content: any) => { const ts = content?.topics || []; return ts.find((t: any) => t.product === content.key && Array.isArray(t.stages) && t.stages.length) || ts.find((t: any) => t.product === content.key) || ts[0] || null; };
+
+/** cases of every product a change touches, before and after: which cases change result */
+async function caseImpact(projectId: string, topics: { id: string; name: string }[], before: Record<string, any>, after: Record<string, any>) {
+  const { dryRunTopic } = await import('./testing.js');
+  const out: any[] = [];
+  for (const t of topics) {
+    const a = await dryRunTopic(t.id, before); if (!a.length) continue;
+    const b = await dryRunTopic(t.id, after);
+    const changed = b.map((c, i) => ({ name: c.name, pass: c.pass, wasPass: a[i]?.pass ?? null, result: c.result, was: a[i]?.result })).filter(c => JSON.stringify(c.result) !== JSON.stringify(c.was) || c.pass !== c.wasPass);
+    out.push({ topic: t.name, total: b.length, passed: b.filter(c => c.pass).length, passedBefore: a.filter(c => c.pass).length, changed });
+  }
+  return out;
+}
+
+async function scorecardOverrides(projectId: string, env: any | null) {
+  // in an environment: each scorecard's active release; without one: the scorecards as they are now
+  const o: Record<string, any> = {}; if (!env) return o;
+  const pins = (env.overrides as any)?.units || {};
+  for (const [unit, pin] of Object.entries<any>(pins)) {
+    if (!unit.startsWith('scorecard:') || !pin?.releaseId) continue;
+    const r = await prisma.release.findUnique({ where: { id: pin.releaseId } }); const c = contentOf(r); if (!c) continue;
+    const live = await prisma.rule.findFirst({ where: { projectId, slug: c.rules?.[0]?.key } }); if (live) o[live.id] = c.rules[0].definition;
+  }
+  return o;
+}
+
+export async function createRelease(data: { projectId: string; unit: string; note?: string; envKeys?: string[]; overridable?: string[]; sharedFrom?: string }, user: AuthUser) {
+  const p = await assertProjectAccess(data.projectId, user, 'write');
+  const u = parseUnit(data.unit);
+  await must(user, p.id, AREA[u.kind], 'release');
+  let shared: any = undefined;
+  if (data.sharedFrom) { const s = await prisma.release.findUnique({ where: { id: data.sharedFrom } }); const sc = contentOf(s); if (!s || !sc || (s.manifest as any).kind !== 'shared_rule') throw new NotFoundError('Shared rule release');
+    const item = await prisma.rule.findFirst({ where: { projectId: p.id, slug: sc.key } }); if (!item) throw new NotFoundError('Library item');
+    shared = { itemId: item.id, definition: sc.rules[0].definition, version: (s.manifest as any).unitVersion, releaseId: s.id, name: s.name }; }
+  const { content, pins } = await contentFor(p.id, u.id, { sharedOverride: shared });
+  const prevRows = await unitReleases(p.id, u.id);
+  const prev = prevRows.find(r => r.status === 'PUBLISHED') || prevRows[0] || null;
+  const version = ((prevRows[0]?.manifest as any)?.unitVersion || 0) + 1;
+  const requiredEnv = Array.from(new Set([...(data.envKeys || []), ...((prev?.manifest as any)?.requiredEnv || []), ...content.connections.map((c: string) => `connection.${c}`)].map(s => String(s).trim()).filter(Boolean))).sort();
+  const overridable = Array.from(new Set([...(data.overridable || []), ...((prev?.manifest as any)?.overridable || [])].map(s => String(s).trim()).filter(Boolean))).sort();
+  const body = { format: 'xrules-unit-release', unit: u.id, kind: u.kind, key: u.key, unitVersion: version, content, pins, requiredEnv, overridable };
+  const checksum = checksumOf(body);
+  const diff = diffContent(contentOf(prev), content);
+  // re-run cases: products this unit is part of, the previous release against this one
+  let cases: any = null;
+  try {
+    if (u.kind === 'product') {
+      const before = prev ? await overridesFrom(p.id, contentOf(prev)) : {};
+      const after = await overridesFrom(p.id, content);
+      cases = await caseImpact(p.id, content.topics || [], before, after);
+    } else if (u.kind === 'scorecard' || u.kind === 'shared_rule') {
+      const { units, P } = await discover(p.id);
+      const users = edgesOf(units, P).filter(e => e.to === u.id).map(e => units.find(x => x.id === e.from)!).filter(Boolean);
+      const live = await prisma.rule.findFirst({ where: { projectId: p.id, slug: u.key } });
+      const prevDef = contentOf(prev)?.rules?.[0]?.definition;
+      if (live && u.kind === 'scorecard') cases = await caseImpact(p.id, users.flatMap(x => (x.parts.topics || []).map(id => ({ id, name: P.topics.find(t => t.id === id)!.name }))), prevDef ? { [live.id]: prevDef } : {}, { [live.id]: content.rules[0].definition });
+      if (u.kind === 'shared_rule') cases = users.map(x => ({ product: x.name }));
+    }
+  } catch (e: any) { cases = { error: String(e?.message || e) }; }
+  const label = `${content.name} r${version}`;
+  const manifest = { ...body, checksum, keyId: keyId(), signature: sign(checksum), diff, cases, createdBy: who(user), sharedFrom: shared ? { releaseId: shared.releaseId, name: shared.name, version: shared.version } : null,
+    // the release list of the whole project leaves unit releases out (rules/flows lists stay empty)
+    rules: [], flows: [], models: [] };
+  const r = await prisma.release.create({ data: { projectId: p.id, name: label, description: data.note || null, manifest: manifest as any, status: 'DRAFT', createdById: user.userId } });
+  const review = await prisma.reviewRequest.create({ data: { projectId: p.id, targetType: 'unit_release', targetId: r.id, title: `Release ${label}`, submittedBy: who(user), note: data.note, evidence: { diff, cases } as any, snapshot: { unit: u.id, area: AREA[u.kind], checksum } as any } });
+  await audit(p.id, user, 'unit.release.create', r.id, { unit: u.id, version, checksum, review: review.id });
+  // a shared rule release tells only the products that use it
+  if (u.kind === 'shared_rule') {
+    const { units, P } = await discover(p.id);
+    const users = edgesOf(units, P).filter(e => e.to === u.id).map(e => e.from);
+    await prisma.release.update({ where: { id: r.id }, data: { manifest: { ...manifest, notify: users } as any } });
+  }
+  return { ...rel(await prisma.release.findUnique({ where: { id: r.id } })), review: review.id };
+}
+
+export async function listReleases(projectIdOrSlug: string, user: AuthUser, unit?: string) {
+  const p = await assertProjectAccess(projectIdOrSlug, user);
+  return (await unitReleases(p.id, unit)).map(rel);
+}
+export async function getRelease(id: string, user: AuthUser) {
+  const r = await prisma.release.findUnique({ where: { id } }); if (!r || (r.manifest as any)?.format !== 'xrules-unit-release') throw new NotFoundError('Release');
+  await assertProjectAccess(r.projectId, user);
+  return { ...rel(r), content: contentOf(r) };
+}
+
+// ---------------------------------------------------------------------------------------------- environments
+async function envOf(projectId: string, env: string) {
+  const e = await prisma.environment.findFirst({ where: { projectId, OR: [{ id: env }, { slug: { equals: env, mode: 'insensitive' } }, { name: { equals: env, mode: 'insensitive' } }] } });
+  if (!e) throw new NotFoundError(`Environment ${env}`);
+  return e;
+}
+const stateOf = (e: any) => { const o: any = e.overrides || {}; return { units: o.units || {}, values: o.values || {}, ...o }; };
+async function saveState(e: any, s: any) { return prisma.environment.update({ where: { id: e.id }, data: { overrides: s } }); }
+
+/** Environment values by name; a secret is a reference (env:NAME, k8s:secret/key, vault:path) resolved at run time and never exported or shown. */
+export async function envValues(projectId: string, env: string, user: AuthUser) {
+  const p = await assertProjectAccess(projectId, user); const e = await envOf(p.id, env); const s = stateOf(e);
+  return { environment: e.name, values: Object.entries<any>(s.values).map(([key, v]) => ({ key, value: v.secretRef ? null : v.value ?? null, secretRef: v.secretRef || null, secretSet: v.secretRef ? resolveSecret(v.secretRef) !== undefined : null, override: !!v.override })) };
+}
+export async function setEnvValues(data: { projectId: string; env: string; values: { key: string; value?: any; secretRef?: string; override?: boolean; remove?: boolean }[] }, user: AuthUser) {
+  const p = await assertProjectAccess(data.projectId, user, 'admin'); const e = await envOf(p.id, data.env); const s = stateOf(e);
+  for (const v of data.values || []) {
+    const k = String(v.key || '').trim(); if (!/^[A-Za-z][\w.-]*$/.test(k)) throw new ValidationError(`"${k}" is not a key name (letters, digits, dot)`);
+    if (v.remove) { delete s.values[k]; continue; }
+    if (v.secretRef && !/^(env|k8s|vault):/.test(v.secretRef)) throw new ValidationError(`${k}: a secret is a reference such as env:NAME, k8s:secret/key or vault:path, never the value`);
+    s.values[k] = v.secretRef ? { secretRef: v.secretRef, override: !!v.override } : { value: v.value ?? null, override: !!v.override };
+  }
+  await saveState(e, s);
+  await audit(p.id, user, 'env.values', e.id, { environment: e.name, keys: (data.values || []).map(v => v.key) });
+  return envValues(p.id, e.name, user);
+}
+function resolveSecret(ref: string): string | undefined {
+  const [kind, rest] = [ref.slice(0, ref.indexOf(':')), ref.slice(ref.indexOf(':') + 1)];
+  if (kind === 'env') return process.env[rest];
+  if (kind === 'k8s') { const key = rest.split('/').pop() || ''; return process.env[key.toUpperCase().replace(/[^A-Z0-9]/g, '_')]; } // mounted from the k8s secret as an environment variable
+  return undefined; // vault: resolved by the sidecar into env; not readable here
+}
+
+/** Can this release go live in that environment without breaking what is live there? */
+export async function checkCompatibility(projectId: string, releaseRow: any, env: any) {
+  const m: any = releaseRow.manifest; const c = m.content; const s = stateOf(env);
+  const blockers: string[] = []; const warnings: string[] = [];
+  // environment keys the release needs
+  for (const k of m.requiredEnv || []) { const v = s.values[k]; if (!v) blockers.push(`Missing environment value ${k} in ${env.name}`); else if (v.secretRef && resolveSecret(v.secretRef) === undefined && !String(v.secretRef).startsWith('vault:')) warnings.push(`${k}: secret ${v.secretRef} is not set in this installation`); }
+  for (const [k, v] of Object.entries<any>(s.values)) if (v.override && !(m.overridable || []).includes(k) && (m.requiredEnv || []).includes(k) === false && k.startsWith(`${m.kind}.`)) blockers.push(`${env.name} overrides ${k}, which this release does not allow`);
+  // what this release uses must be there in the environment
+  for (const pin of m.pins || []) {
+    const active = s.units[pin.unit]?.releaseId ? await prisma.release.findUnique({ where: { id: s.units[pin.unit].releaseId } }) : null;
+    if (pin.unit.startsWith('scorecard:')) {
+      const outs = active ? new Set(writesOf(contentOf(active).rules[0])) : null;
+      if (!outs) { const live = await prisma.rule.findFirst({ where: { projectId, slug: pin.unit.slice(10) } }); if (!live) blockers.push(`${pin.unit} is not in this project`); else warnings.push(`${pin.unit} has no release in ${env.name}: the product runs the scorecard as it is now`); continue; }
+      const missing = (pin.needs || []).filter((w: string) => !outs.has(w));
+      if (missing.length) blockers.push(`${env.name} runs ${active!.name}, which does not give ${missing.join(', ')} that this release reads`);
+    }
+    if (pin.unit.startsWith('shared_rule:') && pin.version != null) {
+      const item = await prisma.rule.findFirst({ where: { projectId, slug: pin.unit.slice(12) } });
+      if (!item) blockers.push(`${pin.unit} is not in this project`);
+    }
+  }
+  // releases of what others use must keep giving what those others read
+  if (m.kind === 'scorecard') {
+    const outs = new Set(writesOf(c.rules[0]));
+    for (const [unit, pin] of Object.entries<any>(s.units)) {
+      if (!unit.startsWith('product:') || !pin?.releaseId) continue;
+      const pr = await prisma.release.findUnique({ where: { id: pin.releaseId } }); const need = ((pr?.manifest as any)?.pins || []).find((x: any) => x.unit === m.unit)?.needs || [];
+      const missing = need.filter((w: string) => !outs.has(w)); if (missing.length) blockers.push(`${pr!.name} live in ${env.name} reads ${missing.join(', ')}, which this scorecard no longer gives`);
+    }
+  }
+  if (m.kind === 'product') {
+    const cur = s.units[m.unit]?.releaseId ? await prisma.release.findUnique({ where: { id: s.units[m.unit].releaseId } }) : null;
+    const removed = cur ? (contentOf(cur).contract?.outputs || []).filter((o: string) => !(c.contract?.outputs || []).includes(o)) : [];
+    const callers = Object.keys(s.units).filter(k => k.startsWith('integration:') && s.units[k]?.releaseId);
+    if (removed.length && callers.length) blockers.push(`Removes output ${removed.join(', ')} while ${callers.join(', ')} is live in ${env.name}`);
+  }
+  if (releaseRow.status !== 'PUBLISHED') blockers.push(`${releaseRow.name} is not approved yet`);
+  return { ok: !blockers.length, blockers, warnings };
+}
+
+/** Ask to put a release live in an environment (approval by someone else): now or at a time, all calls or a canary share. */
+export async function requestActivate(data: { releaseId: string; env: string; at?: string; canaryPercent?: number; autoRollback?: boolean; thresholds?: any; note?: string; skipCheck?: boolean }, user: AuthUser) {
+  const r = await prisma.release.findUnique({ where: { id: data.releaseId } }); if (!r || (r.manifest as any)?.format !== 'xrules-unit-release') throw new NotFoundError('Release');
+  await assertProjectAccess(r.projectId, user, 'write');
+  const m: any = r.manifest; await must(user, r.projectId, AREA[m.kind as UnitKind], 'promote');
+  const e = await envOf(r.projectId, data.env);
+  const check = await checkCompatibility(r.projectId, r, e);
+  if (!check.ok) throw new ValidationError(`Blocked: ${check.blockers.join('; ')}`);
+  const at = data.at ? new Date(data.at) : null; if (at && isNaN(at.getTime())) throw new ValidationError('Effective time is not a date');
+  const pct = data.canaryPercent != null ? Number(data.canaryPercent) : null; if (pct != null && !(pct > 0 && pct < 100)) throw new ValidationError('Canary share is between 1 and 99 percent');
+  const snapshot = { releaseId: r.id, release: r.name, unit: m.unit, area: AREA[m.kind as UnitKind], env: e.id, envName: e.name, at: at?.toISOString() || null, canaryPercent: pct, autoRollback: !!data.autoRollback, thresholds: data.thresholds || null, checksum: m.checksum };
+  const review = await prisma.reviewRequest.create({ data: { projectId: r.projectId, targetType: 'unit_activate', targetId: r.id, title: `${r.name} live in ${e.name}${pct ? ` (canary ${pct}%)` : ''}${at ? ` at ${at.toISOString().slice(0, 16).replace('T', ' ')}` : ''}`, submittedBy: who(user), note: data.note, evidence: { check, diff: m.diff, cases: m.cases } as any, snapshot: snapshot as any } });
+  await audit(r.projectId, user, 'unit.activate.request', r.id, snapshot);
+  return { review: review.id, check, ...snapshot };
+}
+
+/** Ask to roll one unit back in one environment to the release it ran before (or a named one). Other units are not touched. */
+export async function requestRollback(data: { projectId: string; env: string; unit: string; toReleaseId?: string; note?: string }, user: AuthUser) {
+  const p = await assertProjectAccess(data.projectId, user, 'write'); const u = parseUnit(data.unit);
+  await must(user, p.id, AREA[u.kind], 'rollback');
+  const e = await envOf(p.id, data.env); const pin = stateOf(e).units[u.id];
+  if (!pin?.releaseId) throw new ValidationError(`${u.id} has nothing live in ${e.name}`);
+  const to = data.toReleaseId || (pin.history || []).filter((h: any) => h.releaseId !== pin.releaseId).slice(-1)[0]?.releaseId;
+  if (!to) throw new ValidationError(`${u.id} has no earlier release in ${e.name}`);
+  const target = await prisma.release.findUnique({ where: { id: to } }); if (!target) throw new NotFoundError('Release');
+  const review = await prisma.reviewRequest.create({ data: { projectId: p.id, targetType: 'unit_rollback', targetId: target.id, title: `Roll back ${u.id} in ${e.name} to ${target.name}`, submittedBy: who(user), note: data.note, snapshot: { unit: u.id, area: AREA[u.kind], env: e.id, envName: e.name, from: pin.releaseId, to: target.id } as any } });
+  await audit(p.id, user, 'unit.rollback.request', target.id, { unit: u.id, env: e.name, from: pin.releaseId });
+  return { review: review.id, unit: u.id, env: e.name, to: target.name };
+}
+
+/** approvals of unit releases, activations and rollbacks (called from governance.decide) */
+export async function onDecision(review: any, approved: boolean, approver: AuthUser) {
+  const s: any = review.snapshot || {};
+  if (approved && s.area && !(await allowed(approver, review.projectId, s.area, 'approve'))) throw new ForbiddenError(`You do not approve ${s.area}`);
+  if (!approved) { if (review.targetType === 'unit_release') await prisma.release.update({ where: { id: review.targetId }, data: { status: 'REVOKED' } }).catch(() => {}); return { applied: false }; }
+  if (review.targetType === 'unit_release') { await prisma.release.update({ where: { id: review.targetId }, data: { status: 'PUBLISHED' } }); await audit(review.projectId, approver, 'unit.release.approve', review.targetId, { by: who(approver) }); return { approved: true }; }
+  if (review.targetType === 'unit_activate') {
+    const r = await prisma.release.findUnique({ where: { id: s.releaseId } }); const e = await prisma.environment.findUnique({ where: { id: s.env } });
+    if (!r || !e) throw new NotFoundError('Release or environment');
+    const check = await checkCompatibility(r.projectId, r, e); if (!check.ok) throw new ValidationError(`Blocked: ${check.blockers.join('; ')}`);
+    const st = stateOf(e); const pin = st.units[s.unit] || { history: [] };
+    if (s.at && new Date(s.at) > new Date()) { pin.scheduled = { ...s, approvedBy: who(approver), approverId: approver.userId, requestedBy: review.submittedBy }; st.units[s.unit] = pin; await saveState(e, st); await audit(review.projectId, approver, 'unit.activate.scheduled', r.id, { env: e.name, at: s.at }); return { scheduled: s.at }; }
+    return { activated: await activate(e.id, { ...s, approvedBy: who(approver), requestedBy: review.submittedBy }, approver) };
+  }
+  if (review.targetType === 'unit_rollback') {
+    const e = await prisma.environment.findUnique({ where: { id: s.env } }); if (!e) throw new NotFoundError('Environment');
+    return { rolledBack: await switchPin(e.id, s.unit, s.to, approver, 'rollback', { approvedBy: who(approver), requestedBy: review.submittedBy }) };
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------------------------- engine slots (zero-downtime switch)
+// A slot holds the loaded release of one unit in one environment. Switching builds the new slot first, then swaps the
+// reference; calls already running keep the slot they started with and finish on the old release.
+type Slot = { releaseId: string; content: any; overrides: Record<string, any>; loadedAt: number };
+const slots = new Map<string, Promise<Slot>>();
+const slotKey = (envId: string, unit: string, releaseId: string) => `${envId}|${unit}|${releaseId}`;
+async function loadSlot(projectId: string, envId: string, unit: string, releaseId: string): Promise<Slot> {
+  const k = slotKey(envId, unit, releaseId); const hit = slots.get(k); if (hit) return hit;
+  const p = (async () => { const r = await prisma.release.findUnique({ where: { id: releaseId } }); const c = contentOf(r); if (!c) throw new NotFoundError('Release'); const env = await prisma.environment.findUnique({ where: { id: envId } });
+    return { releaseId, content: c, overrides: await overridesFrom(projectId, c, await scorecardOverrides(projectId, env)), loadedAt: Date.now() }; })();
+  slots.set(k, p); p.catch(() => slots.delete(k)); return p;
+}
+function dropSlots(envId: string) { for (const k of Array.from(slots.keys())) if (k.startsWith(`${envId}|`)) slots.delete(k); }
+
+async function activate(envId: string, s: any, user: AuthUser) {
+  const e = await prisma.environment.findUnique({ where: { id: envId } }); if (!e) throw new NotFoundError('Environment');
+  if (String(s.unit).startsWith('product:')) await loadSlot(e.projectId, e.id, s.unit, s.releaseId); // load before the switch
+  if (s.canaryPercent) {
+    const st = stateOf(e); const pin = st.units[s.unit] || { history: [] };
+    if (!pin.releaseId) throw new ValidationError('A canary needs a release already live for the other calls');
+    pin.canary = { releaseId: s.releaseId, percent: s.canaryPercent, seed: `canary-${s.releaseId}`, since: new Date().toISOString(), approvedBy: s.approvedBy };
+    delete pin.scheduled; st.units[s.unit] = pin; await saveState(e, st);
+    await audit(e.projectId, user, 'unit.canary.start', s.releaseId, { env: e.name, percent: s.canaryPercent });
+    await afterSwitch(e.id, s.unit, s.releaseId, user, s);
+    return { canary: s.canaryPercent };
+  }
+  return switchPin(e.id, s.unit, s.releaseId, user, 'activate', s);
+}
+
+async function switchPin(envId: string, unit: string, releaseId: string, user: AuthUser, why: 'activate' | 'rollback' | 'auto-rollback' | 'canary-complete', meta: any = {}) {
+  const e = await prisma.environment.findUnique({ where: { id: envId } }); if (!e) throw new NotFoundError('Environment');
+  const r = await prisma.release.findUnique({ where: { id: releaseId } }); if (!r) throw new NotFoundError('Release');
+  if (unit.startsWith('product:')) await loadSlot(e.projectId, e.id, unit, releaseId);
+  const st = stateOf(e); const pin = st.units[unit] || { history: [] };
+  const from = pin.releaseId || null;
+  pin.releaseId = releaseId; pin.since = new Date().toISOString(); delete pin.canary; delete pin.scheduled;
+  pin.history = [...(pin.history || []), { releaseId, name: r.name, at: pin.since, why, by: who(user), approvedBy: meta.approvedBy || null, requestedBy: meta.requestedBy || null, from }].slice(-50);
+  st.units[unit] = pin; await saveState(e, st);
+  // scorecards are read by products: their loaded slots are rebuilt with the new scorecard
+  if (unit.startsWith('scorecard:')) dropSlots(e.id);
+  await audit(e.projectId, user, `unit.${why}`, releaseId, { env: e.name, unit, from, ...meta });
+  if (why === 'activate' || why === 'canary-complete') await afterSwitch(e.id, unit, releaseId, user, meta);
+  else { pin.watch = null; st.units[unit] = pin; await saveState(e, st); }
+  return { unit, env: e.name, release: r.name, from };
+}
+
+/** finish a canary: all calls go to the canary release */
+export async function completeCanary(data: { projectId: string; env: string; unit: string }, user: AuthUser) {
+  const p = await assertProjectAccess(data.projectId, user, 'write'); const u = parseUnit(data.unit); await must(user, p.id, AREA[u.kind], 'promote');
+  const e = await envOf(p.id, data.env); const c = stateOf(e).units[u.id]?.canary; if (!c) throw new ValidationError('No canary running');
+  return switchPin(e.id, u.id, c.releaseId, user, 'canary-complete', { approvedBy: c.approvedBy });
+}
+
+// ---------------------------------------------------------------------------------------------- smoke test + watch
+const DEFAULT_TH = { errorRate: 0.05, p95Ms: 3000, approvalSwing: 0.15, minCalls: 20 };
+async function afterSwitch(envId: string, unit: string, releaseId: string, user: AuthUser, s: any) {
+  const e = await prisma.environment.findUnique({ where: { id: envId } }); if (!e) return;
+  let smoke: any = null;
+  try {
+    const r = await prisma.release.findUnique({ where: { id: releaseId } }); const c = contentOf(r);
+    if (unit.startsWith('product:')) { const slot = await loadSlot(e.projectId, e.id, unit, releaseId); const { dryRunTopic } = await import('./testing.js'); const t = mainTopic(c);
+      const res = t ? await dryRunTopic(t.id, slot.overrides) : []; smoke = { at: new Date().toISOString(), total: res.length, passed: res.filter(x => x.pass).length, failed: res.filter(x => !x.pass).map(x => x.name).slice(0, 20) }; }
+    else smoke = { at: new Date().toISOString(), total: 0, passed: 0, failed: [], note: 'No product cases for this unit' };
+  } catch (err: any) { smoke = { at: new Date().toISOString(), error: String(err?.message || err) }; }
+  const st = stateOf(e); const pin = st.units[unit] || {};
+  pin.smoke = smoke;
+  pin.watch = { releaseId, since: new Date().toISOString(), until: new Date(Date.now() + 30 * 60_000).toISOString(), thresholds: { ...DEFAULT_TH, ...(s.thresholds || {}) }, autoRollback: !!s.autoRollback, by: user.userId, alerts: [] as any[], last: null };
+  if (smoke && (smoke.error || smoke.failed?.length)) pin.watch.alerts.push({ at: smoke.at, kind: 'smoke', message: smoke.error || `Smoke test: ${smoke.failed.length} of ${smoke.total} cases fail` });
+  st.units[unit] = pin; await saveState(e, st);
+  await audit(e.projectId, user, 'unit.smoke', releaseId, { env: e.name, unit, smoke });
+  if (pin.watch.alerts.length && pin.watch.autoRollback) await autoRollback(e.id, unit, user, pin.watch.alerts[0].message);
+}
+
+async function autoRollback(envId: string, unit: string, user: AuthUser, why: string) {
+  const e = await prisma.environment.findUnique({ where: { id: envId } }); if (!e) return;
+  const st = stateOf(e); const pin = st.units[unit]; if (!pin) return;
+  if (pin.canary) { delete pin.canary; pin.watch = { ...(pin.watch || {}), ended: 'auto rollback' }; st.units[unit] = pin; await saveState(e, st); await audit(e.projectId, user, 'unit.auto-rollback', pin.releaseId, { env: e.name, unit, why, canary: true }); return; }
+  const prev = (pin.history || []).filter((h: any) => h.releaseId !== pin.releaseId).slice(-1)[0];
+  if (prev) await switchPin(e.id, unit, prev.releaseId, user, 'auto-rollback', { why });
+}
+
+/** error rate, p95 and approval share of the calls a release answered since it went live, against the release before */
+async function metrics(envName: string, releaseId: string, since: Date, until?: Date) {
+  const rows = await prisma.execution.findMany({ where: { environment: envName, targetType: 'release', createdAt: { gte: since, ...(until ? { lte: until } : {}) }, lineage: { path: ['releaseId'], equals: releaseId } }, select: { status: true, duration: true, output: true }, take: 5000 });
+  const n = rows.length; if (!n) return { calls: 0, errorRate: 0, p95Ms: 0, approvalRate: null as number | null };
+  const d = rows.map(r => r.duration || 0).sort((a, b) => a - b);
+  const approved = rows.filter(r => /approve/i.test(String((r.output as any)?.outcome ?? (r.output as any)?.decision ?? ''))).length;
+  return { calls: n, errorRate: rows.filter(r => r.status !== 'SUCCESS').length / n, p95Ms: d[Math.min(n - 1, Math.floor(n * 0.95))], approvalRate: approved / n };
+}
+export async function checkWatches() {
+  const envs = (await prisma.environment.findMany()).filter(e => e.overrides);
+  let n = 0;
+  for (const e of envs) {
+    const st = stateOf(e); let dirty = false;
+    for (const [unit, pin] of Object.entries<any>(st.units)) {
+      // scheduled activations whose time has come
+      if (pin?.scheduled && new Date(pin.scheduled.at) <= new Date()) { const s = pin.scheduled; delete pin.scheduled; st.units[unit] = pin; await saveState(e, st);
+        const u = await prisma.user.findUnique({ where: { id: s.approverId } }).catch(() => null);
+        await activate(e.id, { ...s, at: null }, { userId: s.approverId, email: u?.email } as any).catch(() => {}); n++; continue; }
+      const w = pin?.watch; if (!w || w.ended || new Date(w.until) < new Date(Date.now() - 60_000)) continue;
+      const th = w.thresholds || DEFAULT_TH; const since = new Date(w.since);
+      const now = await metrics(e.name, w.releaseId, since);
+      const prevId = (pin.history || []).filter((h: any) => h.releaseId !== w.releaseId).slice(-1)[0]?.releaseId || (pin.canary ? pin.releaseId : null);
+      const base = prevId ? await metrics(e.name, prevId, new Date(since.getTime() - 24 * 3600_000)) : null;
+      w.last = { at: new Date().toISOString(), ...now, baseline: base };
+      const alerts: string[] = [];
+      if (now.calls >= th.minCalls) {
+        if (now.errorRate > th.errorRate) alerts.push(`Error rate ${(now.errorRate * 100).toFixed(1)}% is over ${(th.errorRate * 100).toFixed(1)}%`);
+        if (now.p95Ms > th.p95Ms) alerts.push(`p95 ${now.p95Ms} ms is over ${th.p95Ms} ms`);
+        if (base?.approvalRate != null && now.approvalRate != null && base.calls >= th.minCalls && Math.abs(now.approvalRate - base.approvalRate) > th.approvalSwing) alerts.push(`Approval rate moved from ${(base.approvalRate * 100).toFixed(1)}% to ${(now.approvalRate * 100).toFixed(1)}%`);
+      }
+      for (const a of alerts) if (!w.alerts.some((x: any) => x.message === a)) w.alerts.push({ at: new Date().toISOString(), kind: 'threshold', message: a });
+      if (new Date(w.until) < new Date()) w.ended = 'watch over';
+      pin.watch = w; st.units[unit] = pin; dirty = true;
+      if (alerts.length && w.autoRollback) { await saveState(e, st); dirty = false; await autoRollback(e.id, unit, { userId: w.by } as any, alerts[0]); n++; }
+    }
+    if (dirty) await saveState(e, st);
+  }
+  return n;
+}
+let timer: NodeJS.Timeout | null = null;
+export function startWatcher() { if (timer) return; timer = setInterval(() => { checkWatches().catch(() => {}); }, 60_000); timer.unref?.(); }
+
+// ---------------------------------------------------------------------------------------------- deciding in an environment
+/** Run a product as an environment runs it: its live release (or the canary share), environment values by name, recorded with the release id. */
+export async function decide(data: { projectId: string; env: string; product: string; input: any; key?: string }, user: AuthUser) {
+  const p = await assertProjectAccess(data.projectId, user); const e = await envOf(p.id, data.env);
+  const unit = `product:${data.product}`; const st = stateOf(e); const pin = st.units[unit];
+  if (!pin?.releaseId) throw new ValidationError(`${data.product} has no release live in ${e.name}`);
+  let releaseId = pin.releaseId; let arm = 'live';
+  if (pin.canary) { const key = String(data.key ?? JSON.stringify(data.input ?? {})); arm = pickArm([{ name: 'canary', percent: pin.canary.percent }, { name: 'live', percent: 100 - pin.canary.percent }], key, pin.canary.seed); if (arm === 'canary') releaseId = pin.canary.releaseId; }
+  const slot = await loadSlot(p.id, e.id, unit, releaseId); // this call keeps this slot to the end even if a switch happens meanwhile
+  const values: Record<string, any> = {}; const used: string[] = [];
+  for (const [k, v] of Object.entries<any>(st.values)) { if (v.secretRef) continue; values[`env.${k}`] = v.value; used.push(k); }
+  const input = { ...(data.input || {}), ...values };
+  const t = mainTopic(slot.content); if (!t) throw new ValidationError('The release has no topic to run');
+  const { runTopic } = await import('./topic-run.js');
+  const t0 = Date.now(); let out: any = null; let error: string | null = null;
+  try { out = (await runTopic(t.id, input, { overrides: slot.overrides })).output; } catch (err: any) { error = String(err?.message || err); }
+  const ms = Date.now() - t0;
+  const ex = await prisma.execution.create({ data: { input, output: out ?? undefined, status: error ? 'FAILED' : 'SUCCESS', duration: ms, error, environment: e.name, targetType: 'release', lineage: { releaseId, release: (await prisma.release.findUnique({ where: { id: releaseId }, select: { name: true } }))?.name, unit, arm, checksum: undefined } as any } }).catch(() => null);
+  if (error) throw new ValidationError(error);
+  return { environment: e.name, releaseId, arm, output: out, environmentValues: used, ms, executionId: ex?.id || null };
+}
+
+// ---------------------------------------------------------------------------------------------- overview
+export async function overview(projectIdOrSlug: string, user: AuthUser) {
+  const p = await assertProjectAccess(projectIdOrSlug, user);
+  const { units, P } = await discover(p.id);
+  const envs = await prisma.environment.findMany({ where: { projectId: p.id }, orderBy: { createdAt: 'asc' } });
+  const rels = await unitReleases(p.id);
+  const byId = new Map(rels.map(r => [r.id, r]));
+  const name = (id?: string | null) => (id ? byId.get(id)?.name || id : null);
+  const edges = edgesOf(units, P);
+  const latestShared = new Map<string, any>();
+  for (const r of rels) { const m: any = r.manifest; if (m.kind === 'shared_rule' && r.status === 'PUBLISHED' && !latestShared.has(m.unit)) latestShared.set(m.unit, m); }
+  const pending = await prisma.reviewRequest.findMany({ where: { projectId: p.id, status: 'PENDING', targetType: { in: ['unit_release', 'unit_activate', 'unit_rollback'] } }, orderBy: { createdAt: 'desc' } });
+  return {
+    environments: envs.map(e => ({ id: e.id, name: e.name })),
+    units: units.map(u => {
+      const mine = rels.filter(r => (r.manifest as any).unit === u.id);
+      const live = Object.fromEntries(envs.map(e => { const pin = stateOf(e).units[u.id] || {}; return [e.name, { releaseId: pin.releaseId || null, release: name(pin.releaseId), canary: pin.canary ? { release: name(pin.canary.releaseId), percent: pin.canary.percent } : null, scheduled: pin.scheduled ? { release: name(pin.scheduled.releaseId), at: pin.scheduled.at } : null, smoke: pin.smoke || null, watch: pin.watch || null, history: (pin.history || []).slice(-10) }]; }));
+      // a shared rule with a newer approved release than the version this product runs: adopt when ready
+      const updates = u.kind === 'product' ? edges.filter(e => e.from === u.id && e.to.startsWith('shared_rule:')).map(e => {
+        const latest = latestShared.get(e.to); const pinned = (mine.find(r => r.status === 'PUBLISHED')?.manifest as any)?.pins?.find((x: any) => x.unit === e.to)?.version ?? null;
+        return latest && (pinned == null || latest.unitVersion > pinned) ? { unit: e.to, releaseId: rels.find(r => (r.manifest as any).unit === e.to && r.status === 'PUBLISHED')!.id, version: latest.unitVersion, current: pinned } : null; }).filter(Boolean) : [];
+      return { id: u.id, kind: u.kind, label: KIND_LABEL[u.kind], name: u.name, releases: mine.length, latest: mine[0] ? rel(mine[0]) : null, live, uses: edges.filter(e => e.from === u.id), usedBy: edges.filter(e => e.to === u.id), updates };
+    }),
+    pending: pending.map(r => ({ id: r.id, type: r.targetType, title: r.title, by: r.submittedBy, at: r.createdAt })),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------- shared rule: adopt / send to all
+export async function adopt(data: { projectId: string; product: string; sharedReleaseId: string; note?: string }, user: AuthUser) {
+  return createRelease({ projectId: data.projectId, unit: `product:${data.product}`, sharedFrom: data.sharedReleaseId, note: data.note || 'Adopt shared rule' }, user);
+}
+/** one release per product that uses the shared rule, each with its own impact and its own approval */
+export async function sendToAll(releaseId: string, user: AuthUser) {
+  const s = await prisma.release.findUnique({ where: { id: releaseId } }); const m: any = s?.manifest;
+  if (!s || m?.kind !== 'shared_rule') throw new NotFoundError('Shared rule release');
+  if (s.status !== 'PUBLISHED') throw new ValidationError(`${s.name} is not approved yet`);
+  const { units, P } = await discover(s.projectId);
+  const users = edgesOf(units, P).filter(e => e.to === m.unit).map(e => units.find(x => x.id === e.from)!).filter(x => x?.kind === 'product');
+  const out = [];
+  for (const u of users) { try { const r = await createRelease({ projectId: s.projectId, unit: u.id, sharedFrom: s.id, note: `${s.name} sent to all products using it` }, user); out.push({ product: u.name, release: r.name, releaseId: r.id, review: r.review, diff: r.diff, cases: r.cases }); } catch (e: any) { out.push({ product: u.name, error: String(e?.message || e) }); } }
+  await audit(s.projectId, user, 'unit.shared.send-to-all', s.id, { products: out.map(o => o.product) });
+  return { shared: s.name, products: out };
+}
+
+// ---------------------------------------------------------------------------------------------- export / import (.xrb)
+export async function exportRelease(id: string, user: AuthUser) {
+  const r = await prisma.release.findUnique({ where: { id } }); const m: any = r?.manifest; if (!r || m?.format !== 'xrules-unit-release') throw new NotFoundError('Release');
+  await assertProjectAccess(r.projectId, user);
+  // environment values never travel: only the names of the keys the release needs
+  const file = { format: 'xrules-release-bundle', formatVersion: 1, release: { name: r.name, unit: m.unit, kind: m.kind, key: m.key, unitVersion: m.unitVersion, approved: r.status === 'PUBLISHED', createdAt: r.createdAt, createdBy: m.createdBy },
+    body: { format: m.format, unit: m.unit, kind: m.kind, key: m.key, unitVersion: m.unitVersion, content: m.content, pins: m.pins, requiredEnv: m.requiredEnv, overridable: m.overridable },
+    checksum: m.checksum, signature: m.signature, keyId: m.keyId, diff: m.diff, cases: m.cases };
+  await audit(r.projectId, user, 'unit.export', r.id, { checksum: m.checksum });
+  return file;
+}
+
+export async function importRelease(data: { projectId: string; env: string; file: any; fileName?: string; apply?: boolean; at?: string; canaryPercent?: number; autoRollback?: boolean; note?: string }, user: AuthUser) {
+  const p = await assertProjectAccess(data.projectId, user, 'write');
+  const f = typeof data.file === 'string' ? JSON.parse(data.file) : data.file;
+  if (!f || f.format !== 'xrules-release-bundle' || !f.body) throw new ValidationError('Not an xRules release file (.xrb)');
+  const u = parseUnit(f.body.unit); await must(user, p.id, AREA[u.kind], 'import');
+  const steps: { step: string; ok: boolean; detail?: any }[] = [];
+  // 1 signature and checksum
+  const sum = checksumOf(f.body); const sumOk = sum === f.checksum;
+  let sigOk = false; try { sigOk = !!f.signature && crypto.timingSafeEqual(Buffer.from(sign(sum), 'hex'), Buffer.from(String(f.signature), 'hex')); } catch { sigOk = false; }
+  steps.push({ step: 'Checksum', ok: sumOk, detail: sumOk ? sum : `File says ${f.checksum}, content is ${sum}` });
+  steps.push({ step: 'Signature', ok: sigOk, detail: sigOk ? `key ${f.keyId}` : `Not signed by this installation's key (file key ${f.keyId || 'none'}, here ${keyId()})` });
+  const e = await envOf(p.id, data.env); const st = stateOf(e);
+  // 2 what is there now
+  const cur = st.units[u.id]?.releaseId ? await prisma.release.findUnique({ where: { id: st.units[u.id].releaseId } }) : null;
+  const diff = diffContent(contentOf(cur), f.body.content);
+  steps.push({ step: `Difference with ${cur ? cur.name : 'nothing'} live in ${e.name}`, ok: true, detail: diff });
+  // 3 dependencies and compatibility, 4 environment keys (as an unsaved release)
+  const fake: any = { name: f.release?.name, status: 'PUBLISHED', manifest: { ...f.body, checksum: sum } };
+  const check = await checkCompatibility(p.id, fake, e);
+  const missingKeys = check.blockers.filter(b => b.startsWith('Missing environment value'));
+  steps.push({ step: 'Dependencies', ok: !check.blockers.some(b => !b.startsWith('Missing environment value')), detail: { blockers: check.blockers.filter(b => !b.startsWith('Missing environment value')), warnings: check.warnings } });
+  steps.push({ step: 'Environment values', ok: !missingKeys.length, detail: { required: f.body.requiredEnv, missing: missingKeys } });
+  // 5 dry run on the target: the release's logic with this environment's scorecards, not exposed to callers
+  let dry: any = null;
+  try { if (u.kind === 'product') { const o = await overridesFrom(p.id, f.body.content, await scorecardOverrides(p.id, e)); const t = mainTopic(f.body.content); const { dryRunTopic } = await import('./testing.js'); const res = t ? await dryRunTopic(t.id, o) : []; dry = { total: res.length, passed: res.filter(x => x.pass).length, failed: res.filter(x => !x.pass).map(x => x.name) }; }
+    else dry = { total: 0, passed: 0, failed: [], note: 'Dry run covers products; this unit is checked through the products that use it after approval' };
+    steps.push({ step: 'Dry run on target', ok: !dry.failed?.length, detail: dry });
+  } catch (err: any) { steps.push({ step: 'Dry run on target', ok: false, detail: String(err?.message || err) }); }
+  const ok = steps.every(s => s.ok);
+  const result: any = { file: data.fileName || null, release: f.release?.name, unit: u.id, environment: e.name, checksum: sum, ok, steps, applied: false };
+  await audit(p.id, user, data.apply ? 'unit.import.apply' : 'unit.import.dry-run', p.id, { file: data.fileName || null, checksum: sum, unit: u.id, env: e.name, ok });
+  if (!data.apply) return result;
+  if (!ok) throw new ValidationError(`Import blocked: ${steps.filter(s => !s.ok).map(s => s.step).join(', ')}`);
+  // 6 keep the release (same checksum = same release), then 7 approval to activate (scheduled / canary)
+  let r = (await unitReleases(p.id, u.id)).find(x => (x.manifest as any).checksum === sum);
+  if (!r) {
+    const name = await (async () => { let n = `${f.release?.name || u.key} (imported)`; for (let i = 2; await prisma.release.findFirst({ where: { projectId: p.id, name: n } }); i++) n = `${f.release?.name || u.key} (imported ${i})`; return n; })();
+    r = await prisma.release.create({ data: { projectId: p.id, name, description: data.note || null, status: 'PUBLISHED', createdById: user.userId,
+      manifest: { ...f.body, checksum: sum, keyId: f.keyId, signature: f.signature, diff, cases: f.cases || null, createdBy: f.release?.createdBy, imported: { file: data.fileName || null, by: who(user), at: new Date().toISOString(), from: f.release?.name, approvedAtSource: !!f.release?.approved }, rules: [], flows: [], models: [] } as any } });
+  }
+  const act = await requestActivate({ releaseId: r.id, env: e.name, at: data.at, canaryPercent: data.canaryPercent, autoRollback: data.autoRollback, note: data.note || `Import of ${data.fileName || f.release?.name}` }, user);
+  return { ...result, applied: true, releaseId: r.id, releaseName: r.name, review: act.review };
+}
+
+// ---------------------------------------------------------------------------------------------- report (audit)
+export async function report(id: string, user: AuthUser) {
+  const r = await prisma.release.findUnique({ where: { id } }); const m: any = r?.manifest; if (!r || m?.format !== 'xrules-unit-release') throw new NotFoundError('Release');
+  const p = await assertProjectAccess(r.projectId, user);
+  const reviews = await prisma.reviewRequest.findMany({ where: { projectId: r.projectId, targetId: r.id, targetType: { in: ['unit_release', 'unit_activate', 'unit_rollback'] } }, orderBy: { createdAt: 'asc' } });
+  const logs = await prisma.auditLog.findMany({ where: { workspaceId: p.workspaceId, resourceId: r.id, action: { startsWith: 'unit.' } }, orderBy: { createdAt: 'asc' }, include: { user: { select: { email: true } } } });
+  const envs = await prisma.environment.findMany({ where: { projectId: r.projectId } });
+  const where = envs.map(e => { const pin = stateOf(e).units[m.unit] || {}; return { environment: e.name, live: pin.releaseId === r.id, canary: pin.canary?.releaseId === r.id ? pin.canary.percent : null, history: (pin.history || []).filter((h: any) => h.releaseId === r.id || h.from === r.id), smoke: pin.releaseId === r.id ? pin.smoke : null, watch: pin.watch?.releaseId === r.id ? pin.watch : null }; });
+  return { release: rel(r), approvals: reviews.map(x => ({ type: x.targetType, title: x.title, status: x.status, requestedBy: x.submittedBy, decidedBy: x.reviewedBy, requestedAt: x.createdAt, decidedAt: x.decidedAt, note: x.decisionNote })),
+    timeline: logs.map(l => ({ at: l.createdAt, by: l.user?.email || null, action: l.action, details: l.details })), environments: where,
+    tests: m.cases, rollbacks: where.flatMap(w => w.history.filter((h: any) => /rollback/.test(h.why)).map((h: any) => ({ environment: w.environment, ...h }))) };
+}
+export function reportMarkdown(x: any) {
+  const L: string[] = []; const r = x.release;
+  L.push(`# Release report: ${r.name}`, '', `Unit: ${r.unit} · version ${r.version} · status ${r.status}`, `Checksum: ${r.checksum}`, `Made by ${r.createdBy} at ${new Date(r.createdAt).toISOString()}`, '');
+  L.push('## What changed', ''); if (!r.diff.length) L.push('Nothing changed against the previous release.'); for (const d of r.diff) L.push(`- ${d.object} ${d.name}${d.line ? `, line ${d.line}${d.label ? ` (${d.label})` : ''}` : d.label ? ` (${d.label})` : ''}: ${d.change}${d.from !== undefined ? ` ${JSON.stringify(d.from)} → ${JSON.stringify(d.to)}` : ''}`);
+  L.push('', '## Test results', ''); const cs = Array.isArray(r.cases) ? r.cases : []; if (!cs.length) L.push('No product cases.'); for (const c of cs) L.push(`- ${c.topic || c.product}: ${c.passed ?? '-'} of ${c.total ?? '-'} pass (before ${c.passedBefore ?? '-'}), ${c.changed?.length ?? 0} cases changed result${c.changed?.length ? ': ' + c.changed.map((z: any) => z.name).join(', ') : ''}`);
+  L.push('', '## Approvals', ''); for (const a of x.approvals) L.push(`- ${a.title}: ${a.status} · asked by ${a.requestedBy} ${new Date(a.requestedAt).toISOString()} · decided by ${a.decidedBy || '-'} ${a.decidedAt ? new Date(a.decidedAt).toISOString() : ''}`);
+  L.push('', '## Environments', ''); for (const w of x.environments) L.push(`- ${w.environment}: ${w.live ? 'live' : w.canary ? `canary ${w.canary}%` : 'not live'}${w.smoke ? ` · smoke ${w.smoke.passed}/${w.smoke.total}` : ''}${w.watch?.alerts?.length ? ` · alerts: ${w.watch.alerts.map((a: any) => a.message).join('; ')}` : ''}`);
+  L.push('', '## Rollbacks', ''); if (!x.rollbacks.length) L.push('None.'); for (const b of x.rollbacks) L.push(`- ${b.environment} ${b.at}: ${b.why} by ${b.by}`);
+  L.push('', '## Timeline', ''); for (const t of x.timeline) L.push(`- ${new Date(t.at).toISOString()} ${t.by || ''} ${t.action}`);
+  return L.join('\n');
+}
+
+export async function classify(data: { ruleId: string; unit: 'scorecard' | 'api' | null }, user: AuthUser) {
+  const r = await prisma.rule.findUnique({ where: { id: data.ruleId } }); if (!r) throw new NotFoundError('Rule');
+  await assertProjectAccess(r.projectId, user, 'write');
+  const tags = (r.tags || []).filter(t => !t.startsWith('unit:')); if (data.unit) tags.push(`unit:${data.unit}`);
+  await prisma.rule.update({ where: { id: r.id }, data: { tags } });
+  await audit(r.projectId, user, 'unit.classify', r.id, { rule: r.name, unit: data.unit });
+  return { id: r.id, name: r.name, tags };
+}
+
+async function audit(projectId: string, user: AuthUser, action: string, id: string, meta?: any) {
+  const { audit: a } = await import('../services/governance.service.js');
+  await a(projectId, user, action, 'release', id, meta);
+}
+
+// ---------------------------------------------------------------------------------------------- serving
+/**
+ * What serving (topic API calls, bulk runs, decide-from-database, the champion side of champion / challenger) runs:
+ * the release live for this installation's environment (XRULES_ENV, matched to the in-app environment of that name).
+ * A product release wins; else the whole-project release pinned to the environment; else nothing (drafts, as before).
+ * Studio test runs never come here.
+ */
+export async function servingOverrides(t: { id: string; projectId: string; product: string | null; name: string }): Promise<{ overrides: Record<string, any>; releaseId: string; release: string } | null> {
+  const { currentEnvironment } = await import('../modules/index.js');
+  const envName = currentEnvironment();
+  const e = await cachedEnv(t.projectId, envName); if (!e) return null;
+  const unit = `product:${productOf(t)}`; const pin = stateOf(e).units[unit];
+  if (pin?.releaseId) { const slot = await loadSlot(t.projectId, e.id, unit, pin.releaseId); if ((slot.content.topics || []).some((x: any) => x.id === t.id)) return { overrides: slot.overrides, releaseId: pin.releaseId, release: (await prisma.release.findUnique({ where: { id: pin.releaseId }, select: { name: true } }))?.name || pin.releaseId }; }
+  if (e.releaseId) {
+    const k = `legacy|${e.id}|${e.releaseId}|${t.id}`; let hit = legacy.get(k);
+    if (!hit) { hit = (async () => { const r = await prisma.release.findUnique({ where: { id: e.releaseId! } }); const rules = ((r?.manifest as any)?.bundle?.parts?.rules || []) as any[]; if (!rules.length) return null;
+      const live = await prisma.rule.findMany({ where: { projectId: t.projectId, topicId: t.id }, select: { id: true, slug: true, type: true } });
+      const bySlug = new Map(rules.map(x => [x.key, x])); const o: Record<string, any> = {};
+      for (const lr of live) { const x = bySlug.get(lr.slug); o[lr.id] = x ? x.definition : emptyDef(lr.type); }
+      return { overrides: o, releaseId: r!.id, release: r!.name }; })(); legacy.set(k, hit); }
+    return hit;
+  }
+  return null;
+}
+const legacy = new Map<string, Promise<any>>();
+const envCache = new Map<string, { at: number; v: Promise<any> }>();
+function cachedEnv(projectId: string, name: string) {
+  const k = `${projectId}|${name}`; const c = envCache.get(k);
+  if (c && Date.now() - c.at < 3000) return c.v;
+  const v = prisma.environment.findFirst({ where: <any>{ projectId, OR: [{ slug: { equals: name, mode: 'insensitive' } }, { name: { equals: name, mode: 'insensitive' } }, ...(name === 'PROD' ? [{ slug: { equals: 'production', mode: 'insensitive' as const } }] : [])] } });
+  envCache.set(k, { at: Date.now(), v }); return v;
+}

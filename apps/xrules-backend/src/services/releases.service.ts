@@ -17,7 +17,8 @@ const fmt = (r: any) => ({
 export async function list(projectIdOrSlug: string, user: AuthUser) {
   const project = await assertProjectAccess(projectIdOrSlug, user);
   const rows = await prisma.release.findMany({ where: { projectId: project.id }, orderBy: { createdAt: 'desc' } });
-  return rows.map(fmt);
+  // unit releases have their own page (Release units)
+  return rows.filter(r => (r.manifest as any)?.format !== 'xrules-unit-release').map(fmt);
 }
 
 export async function get(id: string, user: AuthUser) {

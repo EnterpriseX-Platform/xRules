@@ -10,7 +10,7 @@ export const API_MODULES: ApiModule[] = [
   { id: 'models', editableInProduction: false, prefixes: ['/models', '/platform/ml'] },
   { id: 'testing', editableInProduction: true, prefixes: ['/test-suites', '/scenarios', '/simulations', '/platform/tests', '/platform/bulk'] },
   { id: 'integration', editableInProduction: false, prefixes: ['/platform/specs', '/platform/operations', '/flows', '/connections', '/platform/triggers', '/jobs', '/tools'] },
-  { id: 'release', editableInProduction: true, prefixes: ['/platform/reviews', '/releases', '/environments', '/platform/ops', '/platform/live-params'] },
+  { id: 'release', editableInProduction: true, prefixes: ['/platform/reviews', '/releases', '/environments', '/platform/ops', '/platform/live-params', '/platform/units'] },
   { id: 'monitor', editableInProduction: true, prefixes: ['/platform/monitor', '/platform/explore', '/executions', '/analytics', '/bi'] },
 ];
 

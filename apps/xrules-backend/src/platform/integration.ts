@@ -65,7 +65,7 @@ export async function decide(topicId: string, body: { input?: any; inputFrom?: I
   const { runTopic } = await import('./topic-run.js');
   const traceId = newTraceId();
   const decidedAt = new Date().toISOString();
-  const r: any = await runTopic(t.id, input);
+  const r: any = await runTopic(t.id, input, { serve: true });
   const version = await liveVersion(t.projectId);
   let written = 0;
   if (wb) written = await writeDecisions(t.projectId, wb, [{ input, output: r.output, trace: r.trace, traceId, topic: t.name, version, decidedAt, status: 'DECIDED' }]);

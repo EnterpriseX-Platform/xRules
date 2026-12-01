@@ -31,6 +31,27 @@ r.put('/operations/:opId', authMiddleware, h(req => specs.updateOperation(req.pa
 r.delete('/operations/:opId', authMiddleware, h(async req => { await specs.removeOperation(req.params.opId, req.user); invalidateRoutes(); return null; }));
 r.post('/operations/:opId/try', authMiddleware, h(req => specs.tryOperation(req.params.opId, req.body || {}, req.user)));
 
+// ---- Release units: product / scorecard / model / shared rule / API rule / integration releases per environment
+const UNITS = () => import('../platform/units.js');
+r.get('/units', authMiddleware, h(async req => (await UNITS()).overview(String(req.query.project_id), req.user)));
+r.get('/units/graph', authMiddleware, h(async req => (await UNITS()).graph(String(req.query.project_id), req.user)));
+r.get('/units/releases', authMiddleware, h(async req => (await UNITS()).listReleases(String(req.query.project_id), req.user, req.query.unit ? String(req.query.unit) : undefined)));
+r.post('/units/releases', authMiddleware, h(async req => (await UNITS()).createRelease(req.body, req.user), 201));
+r.get('/units/releases/:id', authMiddleware, h(async req => (await UNITS()).getRelease(req.params.id, req.user)));
+r.get('/units/releases/:id/report', authMiddleware, async (req: any, res: any, next: any) => { try { const u = await UNITS(); const x = await u.report(req.params.id, req.user); if (req.query.format === 'md') { res.setHeader('Content-Type', 'text/markdown; charset=utf-8'); res.setHeader('Content-Disposition', `attachment; filename="release-report-${req.params.id}.md"`); res.send(u.reportMarkdown(x)); return; } ok(res, x); } catch (e) { next(e); } });
+r.get('/units/releases/:id/export', authMiddleware, async (req: any, res: any, next: any) => { try { const f = await (await UNITS()).exportRelease(req.params.id, req.user); res.setHeader('Content-Disposition', `attachment; filename="${String(f.release.name).replace(/[^A-Za-z0-9._-]+/g, '-')}.xrb"`); res.json(f); } catch (e) { next(e); } });
+r.post('/units/releases/:id/send-to-all', authMiddleware, h(async req => (await UNITS()).sendToAll(req.params.id, req.user), 201));
+r.post('/units/adopt', authMiddleware, h(async req => (await UNITS()).adopt(req.body, req.user), 201));
+r.post('/units/activate', authMiddleware, h(async req => (await UNITS()).requestActivate(req.body, req.user), 201));
+r.post('/units/canary/complete', authMiddleware, h(async req => (await UNITS()).completeCanary(req.body, req.user)));
+r.post('/units/rollback', authMiddleware, h(async req => (await UNITS()).requestRollback(req.body, req.user), 201));
+r.post('/units/import', authMiddleware, h(async req => (await UNITS()).importRelease(req.body, req.user)));
+r.post('/units/decide', authMiddleware, h(async req => (await UNITS()).decide(req.body, req.user)));
+r.post('/units/classify', authMiddleware, h(async req => (await UNITS()).classify(req.body, req.user)));
+r.post('/units/watch/check', authMiddleware, h(async () => ({ handled: await (await UNITS()).checkWatches() })));
+r.get('/units/env-values', authMiddleware, h(async req => (await UNITS()).envValues(String(req.query.project_id), String(req.query.env), req.user)));
+r.put('/units/env-values', authMiddleware, h(async req => (await UNITS()).setEnvValues(req.body, req.user)));
+
 // ---- Release & governance: bundles, release compare / rollback, live parameters, CI
 const OPS = () => import('../platform/ops.js');
 r.get('/ops/export', authMiddleware, async (req: any, res: any, next: any) => {

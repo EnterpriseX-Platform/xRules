@@ -7,6 +7,14 @@
 //   push <project> <dir> [--publish]   import the folder (drafts; --publish puts changed rules/flows live)
 //   test <project> [--fail-on any|regressions]   run every test case (exit 1 on failures / regressions)
 //   promote <releaseId> <QA|UAT|PROD>  pin a release to the next environment after the tests pass
+// Release units (one product / scorecard / shared rule / API rule / integration at a time):
+//   units <project>                                  units, what is live per environment, updates to adopt
+//   export --release <id> > r.xrb                    a signed release file (no environment values, no secrets)
+//   export --project <p> --unit product:New Acquisition > na.xrb   the unit's latest approved release
+//   import <file.xrb> --project <p> --env <name> --dry-run | --apply [--at ISO] [--canary 10] [--auto-rollback]
+//                                                    checksum + signature, diff, dependencies, environment keys, dry run;
+//                                                    --apply keeps the release and asks for approval to go live
+//   release <project> <unit> [--env-keys a,b] [--overridable c]   make a unit release (waits for approval)
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -63,6 +71,33 @@ if (cmd === 'pull') {
   const [releaseId, to] = args; if (!releaseId || !to) die('promote <releaseId> <QA|UAT|PROD>');
   const { status, out } = await call('POST', '/platform/ops/promote', { releaseId, to }); if (status !== 200) die(JSON.stringify(out));
   console.log(`${out.data.release} → ${out.data.environment}`);
+} else if (cmd === 'units') {
+  const [project] = args; if (!project) die('units <project>');
+  const { status, out } = await call('GET', `/platform/units?project_id=${encodeURIComponent(project)}`); if (status !== 200) die(JSON.stringify(out));
+  for (const u of out.data.units) console.log(`${u.id.padEnd(40)} ${Object.entries(u.live).map(([e, l]) => `${e}=${l.release || '-'}${l.canary ? `(+${l.canary.percent}% ${l.canary.release})` : ''}`).join('  ')}${u.updates?.length ? '  updates: ' + u.updates.map(x => `${x.unit} v${x.version}`).join(', ') : ''}`);
+} else if (cmd === 'release') {
+  const [project, unit] = args; if (!project || !unit) die('release <project> <kind:key>');
+  const list = (v) => (v ? String(v).split(',').map(s => s.trim()).filter(Boolean) : []);
+  const { status, out } = await call('POST', '/platform/units/releases', { projectId: project, unit, envKeys: list(flag('env-keys')), overridable: list(flag('overridable')), note: flag('note') }); if (status !== 201) die(JSON.stringify(out));
+  console.log(`${out.data.name} ${out.data.id} · ${out.data.diff.length} changes · waiting for approval`); out.data.diff.forEach(d => console.log(`  ${d.object} ${d.name}${d.line ? ` line ${d.line}` : ''}: ${d.change}`));
+} else if (cmd === 'export') {
+  let id = flag('release');
+  if (!id) {
+    const project = flag('project'), unit = flag('unit'); if (!project || !unit) die('export --release <id> | --project <p> --unit <kind:key>');
+    const { out } = await call('GET', `/platform/units/releases?project_id=${encodeURIComponent(project)}&unit=${encodeURIComponent(unit)}`);
+    id = (out.data || []).find(r => r.status === 'approved')?.id; if (!id) die(`${unit} has no approved release`);
+  }
+  const { status, out } = await call('GET', `/platform/units/releases/${encodeURIComponent(id)}/export`); if (status !== 200) die(JSON.stringify(out));
+  process.stdout.write(JSON.stringify(out, null, 1) + '\n');
+} else if (cmd === 'import') {
+  const [file] = args; const project = flag('project'), env = flag('env'); if (!file || !project || !env) die('import <file.xrb> --project <p> --env <name> --dry-run|--apply');
+  const apply = flag('apply') === true; if (!apply && flag('dry-run') !== true) die('say --dry-run or --apply');
+  const body = { projectId: project, env, file: fs.readFileSync(file, 'utf8'), fileName: path.basename(file), apply, at: flag('at'), canaryPercent: flag('canary') ? Number(flag('canary')) : undefined, autoRollback: flag('auto-rollback') === true };
+  const { status, out } = await call('POST', '/platform/units/import', body);
+  if (status !== 200) die(JSON.stringify(out.error || out));
+  const d = out.data; for (const s of d.steps) console.log(`${s.ok ? 'ok     ' : 'BLOCKED'} ${s.step}${Array.isArray(s.detail) ? ` (${s.detail.length} changes)` : ''}`);
+  console.log(d.applied ? `kept as ${d.releaseName}; going live in ${d.environment} waits for approval (${d.review})` : `dry run ${d.ok ? 'passed' : 'blocked'} · checksum ${d.checksum}`);
+  process.exit(d.ok ? 0 : 1);
 } else {
-  die('usage: xrules-ci.mjs pull|validate|push|test|promote …');
+  die('usage: xrules-ci.mjs pull|validate|push|test|promote|units|release|export|import …');
 }

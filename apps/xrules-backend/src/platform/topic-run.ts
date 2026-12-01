@@ -44,14 +44,18 @@ export function clearReasons(codes: string[], specs: string[], info: (c: string)
   gone.forEach(c => codes.splice(codes.indexOf(c), 1)); return gone;
 }
 
-export async function runTopic(topicId: string, input: any, opts: { overrides?: Record<string, any>; cacheMs?: number } = {}) {
+export async function runTopic(topicId: string, input: any, opts: { overrides?: Record<string, any>; cacheMs?: number; serve?: boolean } = {}) {
   const t = opts.cacheMs ? await cached(`t|${topicId}`, opts.cacheMs, () => prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }))
     : await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
   if (!t) throw new NotFoundError('Topic');
   const { withDecisionDate, decisionDateIn } = await import('../services/table-eval.js');
   const set = topicSettings(t);
   // a case's own decision date wins over the topic's
-  return withDecisionDate(decisionDateIn(input) || set.decisionDate, () => runSteps(t, input, set, opts.overrides || {}, opts.cacheMs || 0));
+  // serving runs the release live in this environment (platform/units.ts); studio and test runs keep reading drafts
+  const served = opts.serve ? await (await import('./units.js')).servingOverrides(t) : null;
+  const overrides = served ? { ...served.overrides, ...(opts.overrides || {}) } : (opts.overrides || {});
+  const res: any = await withDecisionDate(decisionDateIn(input) || set.decisionDate, () => runSteps(t, input, set, overrides, opts.cacheMs || 0));
+  return served ? Object.assign(res, { release: { id: served.releaseId, name: served.release } }) : res;
 }
 
 // API calls (topicCall node) read the topic's decisions, settings and reason list through a short cache:

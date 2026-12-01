@@ -88,7 +88,7 @@ async function runOne(run: any, input: any): Promise<{ output: any; status: stri
     let output: any;
     if (run.targetType === 'topic') {
       const { runTopic } = await import('./topic-run.js');
-      const r: any = await runTopic(run.targetId, input);
+      const r: any = await runTopic(run.targetId, input, { serve: true });
       // the steps are kept with the row so the dashboard can show why without running it again
       output = { ...r.output, _why: (r.trace || []).map((s: any) => ({ name: s.name, added: s.added, cleared: s.cleared, decision: s.decision, error: s.error, lines: s.lines })) };
       return { output, status: 'PASSED', ms: Date.now() - t0 };

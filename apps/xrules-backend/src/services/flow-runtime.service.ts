@@ -281,7 +281,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         if (!topicId) throw new Error(`topicCall node '${cur.id}' needs data.topicId`);
         const mapped = data.inputMap ? renderObject(data.inputMap, ctx) : ctx.input?.body ?? ctx.input;
         const { runTopic } = await import('../platform/topic-run.js');
-        const r = await runTopic(String(topicId), mapped, { cacheMs: Number(data.cacheMs ?? 10_000) });
+        const r = await runTopic(String(topicId), mapped, { cacheMs: Number(data.cacheMs ?? 10_000), serve: true });
         ctx[data.outputAs || 'decision'] = r.output;
         const failed = (r.trace || []).filter((x: any) => x.error);
         if (failed.length) { stepStatus = 'error'; stepNote = failed.map((x: any) => `${x.name}: ${x.error}`).join('; '); }

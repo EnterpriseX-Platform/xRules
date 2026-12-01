@@ -54,6 +54,7 @@ async function ensureAdmin() {
 }
 ensureAdmin().catch(e => console.error('Admin bootstrap failed:', e.message));
 import('./platform/ops.js').then(m => m.startLiveParamScheduler()).catch(() => {});
+import('./platform/units.js').then(m => m.startWatcher()).catch(() => {});
 
 app.listen(env.port, () => {
   // XRULES_BACKGROUND=off: serve the API only (no schedules, no queue workers) — for debug copies and read replicas

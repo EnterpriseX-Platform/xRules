@@ -37,10 +37,11 @@ export const MODULES: ModuleDef[] = [
     { path: 'connections', label: 'Connections', icon: 'Database' },
     { path: 'triggers', label: 'Triggers', icon: 'Timer' },
   ] },
-  { id: 'release', label: 'Approval', audience: 'business', component: 'api', api: ['/platform/reviews', '/releases', '/environments', '/platform/ops'], items: [
+  { id: 'release', label: 'Approval', audience: 'business', component: 'api', api: ['/platform/reviews', '/releases', '/environments', '/platform/ops', '/platform/units'], items: [
     { path: 'go-live', label: 'Ready to go live?', icon: 'ListChecks' },
     { path: 'approvals', label: 'Approvals', icon: 'BadgeCheck' },
     { path: 'releases', label: 'Releases', icon: 'ScrollText' },
+    { path: 'units', label: 'Release units', icon: 'GitBranch', perm: 'admin' },
     { path: 'live-parameters', label: 'Live settings', icon: 'Gauge' },
     { path: 'bundles', label: 'Export / Import', icon: 'GitBranch', audience: 'developer' },
     { path: 'environments', label: 'Environments', icon: 'Network', audience: 'developer', perm: 'admin' },

@@ -1,0 +1,3 @@
+#!/bin/sh
+# xrules <command> …  (see scripts/xrules-ci.mjs)
+exec node "$(dirname "$0")/xrules-ci.mjs" "$@"

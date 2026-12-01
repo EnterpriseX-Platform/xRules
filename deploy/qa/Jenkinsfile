@@ -120,6 +120,14 @@ pipeline {
                         set -x
                     fi
                     kubectl apply -f deploy/qa/demo-db.yaml
+                    # release signing key (signs exported release files); generated once, never printed
+                    if ! kubectl -n "$NS" get secret xrules-signing >/dev/null 2>&1; then
+                        set +x
+                        kubectl -n "$NS" create secret generic xrules-signing --from-literal=XRULES_SIGNING_KEY="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \\n')" >/dev/null
+                        echo "Secret xrules-signing created"
+                        set -x
+                    fi
+                    kubectl -n "$NS" set env deployment/xrules-api --from=secret/xrules-signing --keys=XRULES_SIGNING_KEY >/dev/null
                     kubectl -n "$NS" set env deployment/xrules-api --from=secret/xrules-demo-db --keys=XRULES_CONN_DEMO_READER_PASSWORD,XRULES_CONN_DEMO_WRITER_PASSWORD >/dev/null
                     set +x
                     kubectl -n "$NS" create secret generic xrules-admin --from-literal=ADMIN_EMAIL="$ADMIN_EMAIL" --from-literal=ADMIN_PASSWORD="$ADMIN_PASSWORD" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
