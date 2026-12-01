@@ -20,6 +20,9 @@ export function flatten(o: any, prefix = '', out: Record<string, any> = {}): Rec
   return out;
 }
 
+/** What the caller sent: an API call is stored as { params, query, body }, a topic run as the data itself. */
+export const inputOf = (input: any) => (input && typeof input === 'object' && input.body && typeof input.body === 'object' && ('query' in input || 'params' in input) ? input.body : input);
+
 /** The decision answer whatever wrapped it: an API response envelope, a gateway envelope with outputs, or a topic run. */
 export function answer(output: any): { outcome: string | null; reasons: string[]; get: (f: string) => any } {
   const b = output?.__apiResponse ? output.body : output;
@@ -124,7 +127,7 @@ export function addDecision(r: Rollup, p: Profile, input: any, output: any, fail
   for (const c of a.reasons.length ? a.reasons : ['(none)']) r.reasons[c] = (r.reasons[c] || 0) + 1;
   if (p.limitField) { const l = num(a.get(p.limitField)); if (l !== null) { r.limitSum += l; r.limitN++; } }
   if (p.scoreField && p.cuts.__score) { const b = binOf(p.cuts.__score, a.get(p.scoreField)); r.score[b] = (r.score[b] || 0) + 1; }
-  const flat = flatten(input);
+  const flat = flatten(inputOf(input));
   for (const f of p.keyFields) {
     const cut = p.cuts[f]; if (!cut) continue;
     const b = binOf(cut, flat[f]);

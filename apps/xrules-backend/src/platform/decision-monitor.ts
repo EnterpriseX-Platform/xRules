@@ -12,7 +12,7 @@ import { assertCapable } from '../services/access.service.js';
 import { registerHandler, enqueue, outbox } from './queue.js';
 import {
   type Bins, type Cut, type Profile, type Rollup, emptyRollup, addDecision, mergeRollup, cutFrom, binOf, binLabels,
-  flatten, answer, psi, verdict, pickKeyFields, isBad, MISSING, OTHER,
+  flatten, inputOf, answer, psi, verdict, pickKeyFields, isBad, MISSING, OTHER,
 } from './drift.js';
 
 const LIVE_TARGETS = ['operation', 'release', 'trigger'];
@@ -53,7 +53,7 @@ function detect(sample: { input: any; output: any }[]) {
   const numeric = [...outWords.keys()];
   const scoreField = numeric.find(k => /^final_?score$/i.test(k)) || numeric.find(k => SCORE_HINT.test(k)) || null;
   const limitField = numeric.find(k => /^FinalRecommendCreditLine$/i.test(k)) || numeric.find(k => LIMIT_HINT.test(k)) || null;
-  const flats = sample.map(s => flatten(s.input));
+  const flats = sample.map(s => flatten(inputOf(s.input)));
   const keyFields = pickKeyFields(flats);
   const outcomes = new Set(answers.map(a => a.outcome).filter(Boolean) as string[]);
   const approveOutcomes = [...outcomes].filter(o => /^(approve|approved|accept|accepted|pass)$/i.test(o));
@@ -62,7 +62,7 @@ function detect(sample: { input: any; output: any }[]) {
 
 function cutsFor(sample: { input: any; output: any }[], scoreField: string | null, keyFields: string[]) {
   const cuts: Record<string, Cut> = {};
-  const flats = sample.map(s => flatten(s.input));
+  const flats = sample.map(s => flatten(inputOf(s.input)));
   for (const f of keyFields) { const c = cutFrom(flats.map(x => x[f])); if (c) cuts[f] = c; }
   if (scoreField) { const c = cutFrom(sample.map(s => answer(s.output).get(scoreField))); if (c) cuts.__score = c; }
   return cuts;

@@ -1,7 +1,7 @@
 // npx tsx --test src/__tests__/drift.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { psi, cutFrom, binOf, binLabels, answer, flatten, addDecision, emptyRollup, mergeRollup, isBad, pickKeyFields, verdict } from '../platform/drift.js';
+import { inputOf, psi, cutFrom, binOf, binLabels, answer, flatten, addDecision, emptyRollup, mergeRollup, isBad, pickKeyFields, verdict } from '../platform/drift.js';
 
 test('PSI is 0 for the same shape and grows with a shift', () => {
   assert.equal(psi({ a: 50, b: 50 }, { a: 500, b: 500 }), 0);
@@ -29,13 +29,14 @@ test('reads the gateway envelope, an API response and a topic run alike', () => 
   assert.equal(env.outcome, 'Approve'); assert.deepEqual(env.reasons, ['M009']); assert.equal(env.get('final_score'), 900);
   const api = answer({ __apiResponse: true, body: { outcome: 'Reject', reasons: ['R1'] } });
   assert.equal(api.outcome, 'Reject'); assert.deepEqual(api.reasons, ['R1']);
+  assert.deepEqual(inputOf({ params: {}, query: {}, body: { A: 1 } }), { A: 1 }); assert.deepEqual(inputOf({ A: 1 }), { A: 1 });
   assert.deepEqual(flatten({ A: { b: 1, c: { d: 'x' } }, _t: 1, arr: [1] }), { 'A.b': 1, 'A.c.d': 'x' });
 });
 
 test('a rollup counts approvals, limits, reasons, score and field bins, and merges', () => {
   const p = { scoreField: 's', limitField: 'l', approveOutcomes: ['Approve'], keyFields: ['A.age'], cuts: { __score: { kind: 'num' as const, edges: [500] }, 'A.age': { kind: 'num' as const, edges: [30] } } };
   const r = emptyRollup();
-  addDecision(r, p, { A: { age: 25 } }, { outcome: 'Approve', reasons: [], outputs: { s: 600, l: 1000 } }, false);
+  addDecision(r, p, { params: {}, query: {}, body: { A: { age: 25 } } }, { outcome: 'Approve', reasons: [], outputs: { s: 600, l: 1000 } }, false);
   addDecision(r, p, { 'A.age': 40 }, { outcome: 'Reject', reasons: ['X'], outputs: { s: 400, l: 0 } }, false);
   addDecision(r, p, {}, null, true);
   assert.deepEqual({ n: r.n, e: r.errors, a: r.approved, ls: r.limitSum, ln: r.limitN }, { n: 3, e: 1, a: 1, ls: 1000, ln: 2 });
