@@ -250,7 +250,7 @@ async function finishIfDone(runId: string) {
   const finishedAt = new Date(); const secs = Math.max(0.001, (finishedAt.getTime() - (run.startedAt || run.createdAt).getTime()) / 1000);
   const { a: sa, b: sb, ...s } = summarise(g, !!sim.riskField);
   const out = { ...s, A: { label: sim.a.label, ...sa }, B: { label: sim.b.label, ...sb },
-    speed: { seconds: Math.round(secs * 10) / 10, rowsPerSecond: Math.round(g.n / secs), decisionsPerSecond: Math.round((2 * g.n) / secs), cpuMsPerRow: g.n ? Math.round((g.ms / g.n) * 1000) / 1000 : 0,
+    speed: { seconds: Math.round(secs * 10) / 10, rowsPerSecond: Math.round((g.n - Number(sim.resumedAt || 0)) / secs), decisionsPerSecond: Math.round((2 * (g.n - Number(sim.resumedAt || 0))) / secs), cpuMsPerRow: g.n ? Math.round((g.ms / g.n) * 1000) / 1000 : 0,
       replicas: Array.from(hosts.entries()).map(([host, h]) => ({ host, ...h, seconds: Math.round(h.seconds) })) } };
   // swap samples: kept as rows of the run (personal fields masked already), at most 100 each way
   const keep = [...all.filter(x => x.dir === 'ad').slice(0, 100), ...all.filter(x => x.dir === 'da').slice(0, 100)];
@@ -289,7 +289,8 @@ function view(r: any) {
   const start = r.startedAt ? new Date(r.startedAt).getTime() : null;
   const end = r.finishedAt ? new Date(r.finishedAt).getTime() : Date.now();
   const secs = start ? Math.max(0.001, (end - start) / 1000) : 0;
-  const rate = secs && r.processed ? r.processed / secs : 0;
+  const since = Number(sim.resumedAt || 0);
+  const rate = secs && r.processed > since ? (r.processed - since) / secs : 0;
   return { id: r.id, name: r.name, topicId: r.targetId, status: r.status, dataset: { slug: src.dataset, name: src.datasetName }, a: sim.a, b: sim.b, approve: sim.approve, lineField: sim.lineField, riskField: sim.riskField,
     segments: (sim.segments || []).map((s: any) => s.field), chunks: sim.chunks, chunkSize: sim.chunkSize,
     total: r.total, processed: Math.min(r.processed, r.total), rowsPerSecond: Math.round(rate), seconds: Math.round(secs), etaSeconds: r.status === 'RUNNING' && rate ? Math.round((r.total - r.processed) / rate) : null,
@@ -321,7 +322,9 @@ export async function setStatus(id: string, action: 'pause' | 'resume' | 'cancel
     const sim = (r.source as any).sim;
     const doneParts = await prisma.bulkRunRow.findMany({ where: { runId: id, status: 'CHUNK' }, select: { idx: true, input: true } });
     const doneSet = new Set(doneParts.map(p => -1 - p.idx));
-    await prisma.bulkRun.update({ where: { id }, data: { status: 'RUNNING', finishedAt: null, processed: doneParts.reduce((s, p: any) => s + (p.input.to - p.input.from), 0) } });
+    const already = doneParts.reduce((s, p: any) => s + (p.input.to - p.input.from), 0);
+    // speed and time left count from the resume: the rows already done and the paused time are left out
+    await prisma.bulkRun.update({ where: { id }, data: { status: 'RUNNING', finishedAt: null, processed: already, startedAt: new Date(), source: { ...(r.source as any), sim: { ...sim, resumedAt: already } } as any } });
     const stamp = Date.now();
     for (let c = 0; c < sim.chunks; c++) if (!doneSet.has(c)) await enqueue('sim.chunk', { runId: id, chunk: c }, { dedupeKey: `sim:${id}:${c}:${stamp}`, maxAttempts: 3 });
     await finishIfDone(id);
