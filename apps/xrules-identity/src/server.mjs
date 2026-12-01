@@ -194,13 +194,14 @@ async function form(req) {
 /** @param {http.ServerResponse} res @param {number} status @param {string} html */
 function send(res, status, html) {
   res.writeHead(status, {
-    "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
+    "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "same-origin", "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": `default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; form-action 'self' ${origin}; frame-ancestors 'none'; base-uri 'none'`,
   });
   res.end(html);
 }
 /** Same-origin POST only (the form sits behind the interaction cookie, which is SameSite=Lax). @param {http.IncomingMessage} req */
-const sameOrigin = (req) => { const o = req.headers.origin; const s = req.headers["sec-fetch-site"]; return (!o || o === origin) && (!s || s === "same-origin"); };
+// Origin is "null" on a form POST from a page with Referrer-Policy no-referrer, so Sec-Fetch-Site decides when sent
+const sameOrigin = (req) => { const o = req.headers.origin; const s = req.headers["sec-fetch-site"]; if (s) return s === "same-origin" && (!o || o === "null" || o === origin); return !o || o === origin; };
 
 const attempts = new Map();
 /** at most 10 failed tries per address and e-mail in 10 minutes @param {string} key */
