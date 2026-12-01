@@ -107,6 +107,8 @@ pipeline {
                         echo "First install into $NS"
                         kubectl apply -f deploy/qa/k8s.yaml
                     fi
+                    # the address API callers use, written into each OpenAPI document (no-op when unchanged)
+                    kubectl -n "$NS" set env deployment/xrules-api XRULES_PUBLIC_API_URL="${PUBLIC_URL%/}/xrules-api" >/dev/null
                     # demo database for the database-integration demo (synthetic rows; passwords generated once, never printed)
                     if ! kubectl -n "$NS" get secret xrules-demo-db >/dev/null 2>&1; then
                         set +x

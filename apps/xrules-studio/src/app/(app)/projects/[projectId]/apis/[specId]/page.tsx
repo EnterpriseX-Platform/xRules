@@ -9,6 +9,8 @@ import { PageHead, Table, Td, Tag, Btn, Input, TextArea, Panel, Notice, Tabs, Mo
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { TraceView } from '@/components/pipeline/TraceView';
 import { usePerms } from '@/lib/perms';
+import { useRouter } from 'next/navigation';
+import { AddressFields, addressErrors, callUrl, type ApiAddress } from '@/components/pipeline/ApiAddress';
 
 const METHOD_TONE: Record<string, any> = { GET: 'blue', POST: 'green', PUT: 'orange', PATCH: 'orange', DELETE: 'red' };
 
@@ -21,16 +23,37 @@ export default function SpecPage() {
   const refresh = () => qc.invalidateQueries({ queryKey: ['spec', specId] });
   const publish = useMutation({ meta: { silent: true }, mutationFn: () => api.post(`/platform/specs/${specId}/publish`, {}), onSuccess: refresh });
   const submit = useMutation({ meta: { silent: true }, mutationFn: () => api.post('/platform/reviews', { targetType: 'api_spec', targetId: specId }), onSuccess: refresh });
+  const router = useRouter();
+  const [addrOpen, setAddrOpen] = useState(false);
+  const [addr, setAddr] = useState<ApiAddress>({ name: '', basePath: '', version: '1', operationPath: '' });
+  const [moved, setMoved] = useState<string | null>(null);
+  const oneOp = s?.operations?.length === 1 ? s.operations[0] : null;
+  const openAddr = () => { setAddr({ name: s.name, basePath: s.basePath, version: String(s.version), operationPath: oneOp ? oneOp.path.replace(/^\//, '') : '' }); setAddrOpen(true); };
+  const live = s && (s.status === 'published' || s.revision > 1);
+  const addrChanged = s && (addr.basePath !== s.basePath || addr.version !== String(s.version) || (oneOp && '/' + addr.operationPath.replace(/^\/+/, '') !== oneOp.path));
+  const saveAddr = useMutation({ meta: { silent: true },
+    mutationFn: () => api.put<any>(`/platform/specs/${specId}`, { name: addr.name.trim(), basePath: addr.basePath, version: Number(addr.version), ...(oneOp ? { operationPath: addr.operationPath, operationId: oneOp.id } : {}) }),
+    onSuccess: (r: any) => { setAddrOpen(false); if (r.newVersionOf) { setMoved(`v${s.version} at ${s.url} keeps working until it is retired.`); router.push(`/p/${projectId}/apis/${r.id}`); } else refresh(); } });
   if (!s) return <div className="px-8 py-6" />;
   return (
     <div className="px-8 py-6">
-      <PageHead title={s.name} sub={<><span className="font-mono">{s.url}</span> · {s.status === 'published' ? `live rev ${s.revision - 1}` : 'draft'}{s.reviewState !== 'NONE' && ` · review: ${s.reviewState.toLowerCase()}`}</>}
+      <PageHead title={s.name} sub={<><span className="font-mono">{callUrl(s.url)}{oneOp ? oneOp.path : ''}</span> · {s.status === 'published' ? `live rev ${s.revision - 1}` : 'draft'}{s.reviewState !== 'NONE' && ` · review: ${s.reviewState.toLowerCase()}`}</>}
         actions={<>
+          {perms.integrate && <Btn kind="ghost" onClick={openAddr}>Name and address</Btn>}
           <Btn kind="tertiary" onClick={() => submit.mutate()} disabled={submit.isPending}>Submit for review</Btn>
           <Btn onClick={() => publish.mutate()} disabled={publish.isPending}>Publish</Btn>
         </>} />
       {(publish.error || submit.error) && <div className="mb-4"><Notice kind="error">{String(((publish.error || submit.error) as any).message)}</Notice></div>}
-      {publish.isSuccess && <div className="mb-4"><Notice kind="success">Live at {s.url}</Notice></div>}
+      {publish.isSuccess && <div className="mb-4"><Notice kind="success">Live at {callUrl(s.url)}</Notice></div>}
+      {moved && <div className="mb-4"><Notice kind="success">New version created as a draft. Submit it for review to publish it. {moved}</Notice></div>}
+      {addrOpen && (
+        <Modal title="Name and address" onClose={() => setAddrOpen(false)} wide onSubmit={() => saveAddr.mutate()}
+          submitLabel={saveAddr.isPending ? 'Saving…' : live && addrChanged ? 'Create new version' : 'Save'}
+          submitDisabled={saveAddr.isPending || !!Object.keys(addressErrors(addr, !!oneOp)).length} error={saveAddr.error ? String((saveAddr.error as any).message) : null}>
+          <AddressFields value={addr} onChange={setAddr} tenant={s.url.split('/')[2]} withOp={!!oneOp} />
+          {live && addrChanged && <div className="mt-4 text-[14px]">This API is live. A changed address becomes version {addr.version} as a draft, published after approval; {s.url} keeps working.</div>}
+        </Modal>
+      )}
       <Tabs tabs={['Operations', 'Try it', 'Docs']} value={tab} onChange={setTab} />
       {tab === 'Operations' && <Operations spec={s} projectId={projectId} onChange={refresh} />}
       {tab === 'Try it' && <TryIt spec={s} />}

@@ -13,6 +13,8 @@ import { enqueue } from '../platform/queue.js';
 
 import { projectScope, integrationProject, listAcross } from '../platform/scope.js';
 const r = Router();
+// the address callers use: behind the proxy the API lives under /xrules-api on the public host
+const publicOrigin = (req: any) => `${req.headers['x-forwarded-proto'] || req.protocol}://${req.headers['x-forwarded-host'] || req.get('host')}${req.headers['x-forwarded-prefix'] || ''}`;
 const ok = (res: any, data: any, status = 200) => res.status(status).json({ success: true, data });
 const h = (fn: (req: any) => Promise<any>, status = 200) => async (req: any, res: any, next: any) => { try { ok(res, await fn(req), status); } catch (e) { next(e); } };
 
@@ -20,10 +22,10 @@ const h = (fn: (req: any) => Promise<any>, status = 200) => async (req: any, res
 r.get('/specs', authMiddleware, h(req => listAcross(String(req.query.project_id), req.user, id => specs.list(id, req.user))));
 r.post('/specs', authMiddleware, h(req => specs.create(req.body, req.user), 201));
 r.get('/specs/:id', authMiddleware, h(req => specs.get(req.params.id, req.user)));
-r.put('/specs/:id', authMiddleware, h(req => specs.update(req.params.id, req.body, req.user)));
+r.put('/specs/:id', authMiddleware, h(async req => { const s = await specs.update(req.params.id, req.body, req.user); invalidateRoutes(); return s; }));
 r.delete('/specs/:id', authMiddleware, h(async req => { await specs.remove(req.params.id, req.user); invalidateRoutes(); return null; }));
 r.post('/specs/:id/publish', authMiddleware, h(async req => { const s = await specs.publish(req.params.id, req.user, req.body?.message); invalidateRoutes(); return s; }));
-r.get('/specs/:id/openapi.json', authMiddleware, async (req, res, next) => { try { res.json(await specs.openapi(req.params.id)); } catch (e) { next(e); } });
+r.get('/specs/:id/openapi.json', authMiddleware, async (req, res, next) => { try { res.json(await specs.openapi(req.params.id, publicOrigin(req))); } catch (e) { next(e); } });
 r.post('/specs/:id/operations', authMiddleware, h(req => specs.addOperation(req.params.id, req.body, req.user), 201));
 r.put('/operations/:opId', authMiddleware, h(req => specs.updateOperation(req.params.opId, req.body, req.user)));
 r.delete('/operations/:opId', authMiddleware, h(async req => { await specs.removeOperation(req.params.opId, req.user); invalidateRoutes(); return null; }));

@@ -60,6 +60,7 @@ spec:
           env:
             - { name: PORT, value: "4000" }
             - { name: XRULES_ENV, value: QA }
+            - { name: XRULES_PUBLIC_API_URL, value: "https://xrules.oneweb.tech/xrules-api" }
             - { name: ENGINE_HUB_URL, value: "http://xrules-engine-svc:50051" }
             - { name: XRULES_ML_URL, value: "http://xrules-ml-svc:4600" }
           readinessProbe: { httpGet: { path: /health, port: 4000 }, initialDelaySeconds: 10, periodSeconds: 10 }

@@ -10,7 +10,6 @@ import * as specs from '../services/apispecs.service.js';
 import { invalidateArtifacts, runArtifact } from './runner.js';
 import { runTopic } from './topic-run.js';
 
-const OP_PATH = '/decide';
 
 const DESCRIBED: Record<string, string> = {
   outcome: 'Final decision (the outcome of the top reason, or the decision a step set)',
@@ -51,15 +50,19 @@ function objectSchema(objs: any[], requireAll = false): any {
 const same = (a: any, b: any) => JSON.stringify(a) === JSON.stringify(b);
 
 async function findExisting(projectId: string, topicId: string) {
-  const ops = await prisma.apiOperation.findMany({ where: { spec: { projectId } }, include: { flow: true, spec: true } });
+  const ops = await prisma.apiOperation.findMany({ where: { spec: { projectId } }, include: { flow: true, spec: true }, orderBy: { spec: { version: 'desc' } } });
   return ops.find(o => ((o.flow?.graph as any)?.nodes || []).some((n: any) => n.type === 'topicCall' && n.data?.topicId === topicId));
 }
 
 /** Create (or refresh) the decision API for a topic, publish it when allowed, and check one case through it. */
-export async function exposeTopic(topicId: string, body: { basePath?: string; name?: string; publish?: boolean }, user: AuthUser) {
+export async function exposeTopic(topicId: string, body: { basePath?: string; name?: string; version?: number; operationPath?: string; publish?: boolean }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
   if (!t) throw new NotFoundError('Topic');
   await assertProjectAccess(t.projectId, user, 'write');
+  // what the user typed is checked as typed (lowercase, a-z 0-9 dashes); without it the topic name gives the default
+  const OP_PATH = specs.checkOpPath(body.operationPath ? String(body.operationPath) : 'decide');
+  const basePath = body.basePath ? specs.checkBasePath(String(body.basePath).trim()) : undefined;
+  const version = body.version !== undefined ? Number(body.version) : undefined;
 
   const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: topicId }, orderBy: { createdAt: 'asc' } });
   const inputs = cases.map(c => c.input as any).filter(x => x && typeof x === 'object');
@@ -75,17 +78,26 @@ export async function exposeTopic(topicId: string, body: { basePath?: string; na
     { id: 'out', type: 'apiResponse', position: { x: 640, y: 60 }, data: { label: 'API Response', status: 200, from: 'decision' } }],
     edges: [{ id: 'e1', source: 'in', target: 'topic' }, { id: 'e2', source: 'topic', target: 'out' }] };
 
-  let existing = await findExisting(t.projectId, topicId);
-  let specId: string; let opId: string;
+  const existing = await findExisting(t.projectId, topicId);
+  let specId: string; let opId: string; let newVersionOf: string | undefined;
   if (existing) {
     specId = existing.specId; opId = existing.id;
-    await specs.updateOperation(opId, { requestSchema, responseSchema, summary: `Decide ${t.name}` }, user);
-    await prisma.flow.update({ where: { id: existing.flowId }, data: { graph: graph as any } });
+    const live = existing.spec.status === 'PUBLISHED';
+    // a live API is left as it is (the topic's own edits reach it anyway); a draft gets fresh schemas
+    if (!live) {
+      await specs.updateOperation(opId, { requestSchema, responseSchema, summary: `Decide ${t.name}` }, user);
+      await prisma.flow.update({ where: { id: existing.flowId }, data: { graph: graph as any } });
+    }
+    // a changed name / address: in place while draft, a new version beside a live API
+    if (body.name || basePath || version !== undefined || body.operationPath) {
+      const u: any = await specs.update(specId, { ...(body.name ? { name: body.name } : {}), ...(basePath ? { basePath } : {}), ...(version !== undefined ? { version } : {}), ...(body.operationPath ? { operationPath: OP_PATH, operationId: opId } : {}) }, user);
+      if (u.newVersionOf) { newVersionOf = specId; specId = u.id; opId = u.operations.find((o: any) => o.method === 'POST' && o.path === OP_PATH)?.id || u.operations[0].id; }
+    }
   } else {
-    const base = generateSlug(body.basePath || t.name) || 'decision';
-    let basePath = base; let n = 1;
-    while (await prisma.apiSpec.findFirst({ where: { basePath, version: 1, project: { workspaceId: (await prisma.project.findUnique({ where: { id: t.projectId } }))!.workspaceId } } })) basePath = `${base}-${++n}`;
-    const s = await specs.create({ projectId: t.projectId, name: body.name || `${t.name} decision API`, basePath, version: 1, description: `Runs the topic "${t.name}" on the applicant data and returns the decision.` }, user);
+    const ws = (await prisma.project.findUnique({ where: { id: t.projectId } }))!.workspaceId;
+    let bp = basePath;
+    if (!bp) { const base = generateSlug(t.name) || 'decision'; bp = base; let n = 1; while (await prisma.apiSpec.findFirst({ where: { basePath: bp, version: version || 1, workspaceId: ws } })) bp = `${base}-${++n}`; }
+    const s = await specs.create({ projectId: t.projectId, name: body.name || `${t.name} decision API`, basePath: bp, version: version || 1, description: `Runs the topic "${t.name}" on the applicant data and returns the decision.` }, user);
     specId = s.id;
     const op = await specs.addOperation(specId, { method: 'POST', path: OP_PATH, summary: `Decide ${t.name}`, requestSchema, responseSchema }, user);
     opId = op.id;
@@ -108,13 +120,13 @@ export async function exposeTopic(topicId: string, body: { basePath?: string; na
   }
 
   let published = false; let publishError: string | undefined;
-  if (body.publish !== false) {
+  if (body.publish !== false && !newVersionOf && !(existing && existing.spec.status === 'PUBLISHED' && specId === existing.specId)) {
     try { await specs.publish(specId, user, `Decision API for topic ${t.name}`); published = true; }
     catch (e: any) { publishError = e?.message || String(e); }
   }
   const { invalidateRoutes } = await import('../routes/gateway.routes.js');
   invalidateRoutes();
   const spec = await specs.get(specId, user);
-  return { spec, operationId: opId, published, publishError, check,
-    apiUrl: `${spec.url}${OP_PATH}`, openapiUrl: `/platform/specs/${specId}/openapi.json` };
+  return { spec, operationId: opId, published: published || spec.status === 'published', publishError, check, newVersionOf,
+    apiUrl: `${(process.env.XRULES_PUBLIC_API_URL || '').replace(/\/$/, '')}${spec.url}${(spec.operations || []).find((o: any) => o.id === opId)?.path || OP_PATH}`, openapiUrl: `/platform/specs/${specId}/openapi.json` };
 }

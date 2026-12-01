@@ -30,10 +30,11 @@ export async function get(id: string, user: AuthUser) {
 export async function create(data: { projectId: string; name: string; basePath?: string; version?: number; description?: string }, user: AuthUser) {
   if (!data.projectId || !data.name) throw new ValidationError('projectId and name required');
   const p = await assertProjectAccess(data.projectId, user, 'write');
-  const basePath = generateSlug(data.basePath || data.name);
+  const basePath = data.basePath ? checkBasePath(String(data.basePath).trim()) : generateSlug(data.name);
   if (!basePath || RESERVED.test(basePath)) throw new ValidationError(`basePath '${basePath}' is reserved or empty`);
   const version = Number(data.version || 1);
-  if (await prisma.apiSpec.findUnique({ where: { workspaceId_basePath_version: { workspaceId: p.workspaceId, basePath, version } } })) throw new ValidationError(`/api/${basePath}/v${version} already exists`);
+  if (!Number.isInteger(version) || version < 1) throw new ValidationError('Version must be a whole number from 1');
+  await assertFree(p.workspaceId, basePath, version);
   let slug = generateSlug(data.name), n = 1;
   while (await prisma.apiSpec.findUnique({ where: { projectId_slug: { projectId: p.id, slug } } })) slug = `${generateSlug(data.name)}-${++n}`;
   const s = await prisma.apiSpec.create({ data: { projectId: p.id, workspaceId: p.workspaceId, name: data.name, slug, basePath, version, description: data.description }, include: { project: { select: { workspace: { select: { slug: true } } } }, operations: true } });
@@ -46,7 +47,35 @@ export async function update(id: string, data: any, user: AuthUser) {
   await assertProjectAccess(s.projectId, user, 'write');
   const u: any = {};
   for (const k of ['name', 'description']) if (data[k] !== undefined) u[k] = data[k];
-  return fmt(await prisma.apiSpec.update({ where: { id }, data: { ...u, status: 'DRAFT' }, include: { project: { select: { workspace: { select: { slug: true } } } }, operations: { include: { flow: true } } } }));
+  const basePath = data.basePath !== undefined ? checkBasePath(String(data.basePath).trim()) : s.basePath;
+  const version = data.version !== undefined ? Number(data.version) : s.version;
+  if (!Number.isInteger(version) || version < 1) throw new ValidationError('Version must be a whole number from 1');
+  const ops = await prisma.apiOperation.findMany({ where: { specId: id }, include: { flow: true }, orderBy: { createdAt: 'asc' } });
+  // operationPath renames the API's only operation (or the one named by operationId)
+  const target = data.operationPath !== undefined ? (data.operationId ? ops.find(o => o.id === data.operationId) : ops.length === 1 ? ops[0] : null) : null;
+  if (data.operationPath !== undefined && !target) throw new ValidationError('Say which operation to rename (operationId)');
+  const opPath = target ? checkOpPath(String(data.operationPath)) : null;
+  const moved = basePath !== s.basePath || version !== s.version || (target && opPath !== target.path);
+  if (moved) {
+    await assertFree(s.workspaceId, basePath, version, wasPublished(s) ? undefined : id);
+    if (wasPublished(s)) {
+      // callers already use the live address: a new version as a draft beside it; publishing it goes through approval
+      if (basePath === s.basePath && version === s.version) throw new ValidationError(`The live API keeps /${s.basePath}/v${s.version}: give the changed address a new version or base path`);
+      const n = await create({ projectId: s.projectId, name: u.name ?? s.name, basePath, version, description: u.description ?? s.description ?? undefined }, user);
+      for (const o of ops) {
+        const op = await addOperation(n.id, { method: o.method, path: target && o.id === target.id ? opPath! : o.path, summary: o.summary ?? undefined, requestSchema: o.requestSchema ?? undefined, responseSchema: o.responseSchema ?? undefined }, user);
+        await prisma.flow.update({ where: { id: op.flowId }, data: { graph: (o.flow?.graph ?? undefined) as any } });
+      }
+      return { ...(await get(n.id, user)), newVersionOf: id };
+    }
+    if (target && opPath !== target.path) {
+      if (await prisma.apiOperation.findFirst({ where: { specId: id, method: target.method, path: opPath!, NOT: { id: target.id } } })) throw new ValidationError(`${target.method} ${opPath} already exists`);
+      await prisma.apiOperation.update({ where: { id: target.id }, data: { path: opPath! } });
+    }
+    u.basePath = basePath; u.version = version; u.status = 'DRAFT';
+  }
+  // a name or summary is not part of the address: a live API stays live
+  return fmt(await prisma.apiSpec.update({ where: { id }, data: { ...u, ...(wasPublished(s) ? {} : { status: 'DRAFT' }) }, include: { project: { select: { workspace: { select: { slug: true } } } }, operations: { include: { flow: true } } } }));
 }
 
 export async function remove(id: string, user: AuthUser) {
@@ -57,6 +86,25 @@ export async function remove(id: string, user: AuthUser) {
   invalidateArtifacts();
 }
 
+// URLs are always lowercase: base path a-z 0-9 and single dashes; operation path the same per segment, {param} allowed
+export const BASE_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const SEG_RE = /^(?:[a-z0-9]+(?:-[a-z0-9]+)*|\{[a-zA-Z_][a-zA-Z0-9_]*\})$/;
+export function checkBasePath(bp: string) {
+  if (!BASE_RE.test(bp)) throw new ValidationError(`Base path '${bp}' may use only lowercase letters, digits and single dashes`);
+  if (RESERVED.test(bp)) throw new ValidationError(`Base path '${bp}' is reserved`);
+  return bp;
+}
+export function checkOpPath(p: string) {
+  const x = normPath(p);
+  if (x !== '/' && !x.slice(1).split('/').every(seg => SEG_RE.test(seg))) throw new ValidationError(`Operation path '${x}' may use only lowercase letters, digits, dashes and {parameters}`);
+  return x;
+}
+async function assertFree(workspaceId: string, basePath: string, version: number, exceptId?: string) {
+  const o = await prisma.apiSpec.findUnique({ where: { workspaceId_basePath_version: { workspaceId, basePath, version } } });
+  if (o && o.id !== exceptId) throw new ValidationError(`/${basePath}/v${version} is already used by the API "${o.name}"`);
+}
+const wasPublished = (s: any) => s.status === 'PUBLISHED' || s.revision > 1;
+
 function normPath(p: string) { const x = ('/' + String(p || '').trim()).replace(/\/+/g, '/').replace(/\/$/, ''); return x || '/'; }
 
 export async function addOperation(specId: string, data: { method: string; path: string; summary?: string; requestSchema?: any; responseSchema?: any }, user: AuthUser) {
@@ -65,7 +113,7 @@ export async function addOperation(specId: string, data: { method: string; path:
   await assertProjectAccess(s.projectId, user, 'write');
   const method = String(data.method || 'POST').toUpperCase();
   if (!METHODS.includes(method)) throw new ValidationError(`method must be one of ${METHODS.join(', ')}`);
-  const path = normPath(data.path);
+  const path = checkOpPath(data.path);
   if (await prisma.apiOperation.findUnique({ where: { specId_method_path: { specId, method, path } } })) throw new ValidationError(`${method} ${path} already exists`);
   const slugBase = generateSlug(`${s.slug}-${method}-${path}`) || `${s.slug}-op`;
   let slug = slugBase, n = 1;
@@ -88,7 +136,7 @@ export async function updateOperation(opId: string, data: any, user: AuthUser) {
   await assertProjectAccess(op.spec.projectId, user, 'write');
   const u: any = {};
   if (data.method) u.method = String(data.method).toUpperCase();
-  if (data.path) u.path = normPath(data.path);
+  if (data.path) u.path = checkOpPath(data.path);
   for (const k of ['summary', 'requestSchema', 'responseSchema']) if (data[k] !== undefined) u[k] = data[k];
   const r = await prisma.apiOperation.update({ where: { id: opId }, data: u, include: { flow: true } });
   await prisma.apiSpec.update({ where: { id: op.specId }, data: { status: 'DRAFT' } });
@@ -136,7 +184,7 @@ export async function tryOperation(opId: string, req: { params?: any; query?: an
   return { status: resp.status, body: resp.body, ms: r.ms, trace: r.trace, executionId: r.executionId, error: r.error };
 }
 
-export async function openapi(specId: string) {
+export async function openapi(specId: string, origin?: string) {
   const s = await prisma.apiSpec.findUnique({ where: { id: specId }, include: { project: { select: { workspace: { select: { slug: true } } } }, operations: true } });
   if (!s) throw new NotFoundError('API Spec');
   const paths: any = {};
@@ -151,5 +199,5 @@ export async function openapi(specId: string) {
     };
   }
   return { openapi: '3.0.3', info: { title: s.name, version: `v${s.version}.${s.revision}`, description: s.description || '' },
-    servers: [{ url: `/api/${s.project?.workspace?.slug ? s.project.workspace.slug + '/' : ''}${s.basePath}/v${s.version}` }], components: { securitySchemes: { apiKey: { type: 'apiKey', in: 'header', name: 'X-API-Key' } } }, security: [{ apiKey: [] }], paths };
+    servers: [{ url: `${(process.env.XRULES_PUBLIC_API_URL || origin || '').replace(/\/$/, '')}/api/${s.project?.workspace?.slug ? s.project.workspace.slug + '/' : ''}${s.basePath}/v${s.version}` }], components: { securitySchemes: { apiKey: { type: 'apiKey', in: 'header', name: 'X-API-Key' } } }, security: [{ apiKey: [] }], paths };
 }
