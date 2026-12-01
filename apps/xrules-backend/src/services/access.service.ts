@@ -168,11 +168,12 @@ export async function productsIn(workspaceId: string) {
 export async function resourcesIn(workspaceId: string) {
   const projects = await prisma.project.findMany({ where: { workspaceId }, select: { id: true, name: true }, orderBy: { name: 'asc' } });
   const ids = projects.map(p => p.id);
-  const [topics, flows] = await Promise.all([
+  const [topics, flows, rules] = await Promise.all([
     prisma.topic.findMany({ where: { projectId: { in: ids }, deletedAt: null }, select: { id: true, name: true, projectId: true }, orderBy: { name: 'asc' }, take: 500 }),
     prisma.flow.findMany({ where: { projectId: { in: ids } }, select: { id: true, name: true, projectId: true }, orderBy: { name: 'asc' }, take: 500 }),
+    prisma.rule.findMany({ where: { projectId: { in: ids } }, select: { id: true, name: true, projectId: true }, orderBy: { name: 'asc' }, take: 1000 }),
   ]);
-  return { projects, topics, flows };
+  return { projects, topics, flows, rules };
 }
 
 export async function saveConfig(workspaceId: string, body: any, user: AuthUser): Promise<AccessConfig> {

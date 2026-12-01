@@ -40,7 +40,7 @@ function AccessModelPage() {
   const view = data.modelView || { areas: [], actions: [], capabilities: [] };
   const caps: { key: string; label: string }[] = view.capabilities || [];
   const res = data.resources || { projects: [], topics: [], flows: [] };
-  const nameOf = (kind: string, id: string) => (kind === 'projects' ? res.projects : kind === 'topics' ? res.topics : kind === 'flows' ? res.flows : []).find((x: any) => x.id === id)?.name || id;
+  const nameOf = (kind: string, id: string) => (kind === 'projects' ? res.projects : kind === 'topics' ? res.topics : kind === 'flows' ? res.flows : kind === 'rules' ? (res.rules || []) : []).find((x: any) => x.id === id)?.name || id;
   const sysAreas: Area[] = (view.areas || []).filter((a: Area) => a.system).map((a: Area) => ({ ...a, label: m.labels['area:' + a.key]?.label || a.label, description: m.labels['area:' + a.key]?.description ?? a.description }));
   const sysActions: Action[] = (view.actions || []).filter((a: Action) => a.system).map((a: Action) => ({ ...a, label: m.labels['action:' + a.key]?.label || a.label, description: m.labels['action:' + a.key]?.description ?? a.description }));
   const sysLabel = (k: string) => sysAreas.find(a => a.key === k)?.label || k;
@@ -91,7 +91,7 @@ function AccessModelPage() {
 
   const holds = (a: Area) => {
     const mm = a.members || noMembers();
-    const parts = [...mm.projects.map(id => nameOf('projects', id)), ...mm.products, ...mm.topics.map(id => nameOf('topics', id)), ...mm.flows.map(id => nameOf('flows', id)), ...mm.tags.map(x => `tag ${x}`)];
+    const parts = [...mm.projects.map(id => nameOf('projects', id)), ...mm.products, ...mm.topics.map(id => nameOf('topics', id)), ...mm.rules.map(id => nameOf('rules', id)), ...mm.flows.map(id => nameOf('flows', id)), ...mm.tags.map(x => `tag ${x}`)];
     return parts.length ? parts.join(', ') : 'Nothing yet';
   };
 
@@ -242,6 +242,7 @@ function Editor({ edit, caps, sysAreas, res, products, nameOf, taken, onClose, o
         {pick('products', 'Products', products.map((p: string) => ({ value: p, label: p })))}
         {pick('projects', 'Projects', res.projects.map((p: any) => ({ value: p.id, label: p.name })))}
         {pick('topics', 'Topics', res.topics.map((p: any) => ({ value: p.id, label: p.name, hint: proj(p.projectId) })))}
+        {pick('rules', 'Rules', (res.rules || []).map((p: any) => ({ value: p.id, label: p.name, hint: proj(p.projectId) })))}
         {pick('flows', 'Flows', res.flows.map((p: any) => ({ value: p.id, label: p.name, hint: proj(p.projectId) })))}
         <div>
           <div className="text-[12px] text-[#525252] mb-1.5">Tags</div>
