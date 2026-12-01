@@ -45,7 +45,9 @@ export default function ApprovalsPage() {
     pick.clear(); qc.invalidateQueries({ queryKey: ['reviews'] });
     toastRemoved(`Approved ${ok} of ${ids.length}${failed.length ? ` · not approved: ${failed.slice(0, 2).join('; ')}` : ''}`);
   };
-  if (open) return <div className="page-pad"><Review r={open} onClose={() => setOpen(null)} /></div>;
+  // after a decision the next change waiting opens (Next item), until the inbox is empty
+  const nextAfter = (id: string) => { const i = list.findIndex(x => x.id === id); return tab === 'In review' ? (list[i + 1] || list.find(x => x.id !== id) || null) : null; };
+  if (open) return <div className="page-pad"><Review r={open} onClose={() => setOpen(null)} onDone={() => setOpen(nextAfter(open.id))} /></div>;
   return (
     <div className="page-pad">
       <PageHead title={org ? 'Approvals inbox' : 'Approvals'} />
@@ -68,7 +70,7 @@ export default function ApprovalsPage() {
   );
 }
 
-function Review({ r, onClose }: { r: any; onClose: () => void }) {
+function Review({ r, onClose, onDone }: { r: any; onClose: () => void; onDone?: () => void }) {
   const qc = useQueryClient();
   const perms = usePerms();
   const me = useAuth(s => s.user);
@@ -93,7 +95,7 @@ function Review({ r, onClose }: { r: any; onClose: () => void }) {
       const tp = `/${tenantOfPath(window.location.pathname) || ''}`.replace(/\/$/, '');
       const href = r.targetType === 'rule' ? `${tp}/p/${r.projectId}/rules/${r.targetId}` : r.targetType === 'topic' ? `${tp}/p/${r.projectId}/topics/${r.targetId}` : r.targetType === 'decision_flow' ? `${tp}/p/${r.projectId}/flows/${r.targetId}` : `${tp}/p/${r.projectId}/approvals`;
       if (!res?.publishError) toastChanged(ok ? `Approved ${r.title} · it is live now` : `Sent back ${r.title} to ${r.submittedBy}`, { href, label: 'Open' });
-      if (!res?.publishError) onClose();
+      if (!res?.publishError) (onDone || onClose)();
     } });
   const pending = r.status === 'PENDING';
   // testing mode (QA): a tenant admin may decide their own request; the audit trail marks it "self-approved in testing mode"
@@ -103,7 +105,7 @@ function Review({ r, onClose }: { r: any; onClose: () => void }) {
   // Validation signs off on the evidence; the approver approves after (separate steps, separate people)
   const canSignOff = pending && !r.signedOffAt && !own && Object.values(perms.rights || {}).some((l: any) => (l || []).includes('validate'));
   const signOff = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/platform/reviews/${r.id}/signoff`, { note }),
-    onSuccess: () => { toastRemoved(`Signed off ${r.title} · now waiting on the approver`); qc.invalidateQueries({ queryKey: ['reviews'] }); onClose(); } });
+    onSuccess: () => { toastRemoved(`Signed off ${r.title} · now waiting on the approver`); qc.invalidateQueries({ queryKey: ['reviews'] }); (onDone || onClose)(); } });
 
   const removed = before.filter(t => !after.includes(t)); const added = after.filter(t => !before.includes(t));
   const same = after.length - added.length;

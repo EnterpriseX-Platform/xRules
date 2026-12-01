@@ -78,7 +78,7 @@ export default function LiveParametersPage() {
           </div>
           <div className="flex gap-2 mb-3">
             <Btn kind="secondary" onClick={() => impact.mutate()} disabled={impact.isPending}>{impact.isPending ? 'Running tests' : 'See impact'}</Btn>
-            <Btn onClick={() => request.mutate()} disabled={request.isPending}>{request.isPending ? 'Sending' : 'Request approval'}</Btn>
+            <Btn onClick={() => request.mutate()} disabled={request.isPending}>{request.isPending ? 'Sending' : 'Submit for approval'}</Btn>
             <Btn kind="tertiary" onClick={() => { setEdits({}); impact.reset(); }}>Discard</Btn>
           </div>
           {(impact.error || request.error) && <div className="text-[14px] text-[#da1e28] mb-2">{String(((impact.error || request.error) as any).message)}</div>}

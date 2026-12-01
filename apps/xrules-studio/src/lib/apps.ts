@@ -1,0 +1,128 @@
+'use client';
+// The eight apps of the studio (approved design: poc/aycap/ux-mocks/LAUNCHER.md).
+// Which apps a person sees comes from their team rights (team × area × action); the mapping below is the default and a
+// tenant admin can override it (Organization settings › Apps, stored in the tenant's settings as `apps`).
+import { useQuery } from '@tanstack/react-query';
+import { tenantApi } from './api';
+import { usePerms, effectiveRights, type Perms } from './perms';
+
+export type Need = [string, string[]][];           // any of: [area, any of actions]
+export interface NavItem { label: string; path: string; project?: boolean; need?: Need }
+export interface AppDef { id: string; name: string; purpose: string; path: string; need: Need; adminOnly?: boolean; nav: NavItem[] }
+
+const ANY_AREA = ['products', 'shared_rules', 'models', 'integration', 'release', 'live_params'];
+
+export const DEFAULT_APPS: AppDef[] = [
+  { id: 'studio', name: 'Decision Studio', purpose: 'Products, rules, scorecards, tests and simulation', path: 'studio',
+    need: [['products', ['view', 'edit', 'approve']], ['shared_rules', ['view', 'edit', 'approve']]],
+    nav: [
+      { label: 'Products', path: 'topics', project: true },
+      { label: 'Rules', path: 'rules', project: true },
+      { label: 'Data', path: 'vocabulary', project: true },
+      { label: 'Tests', path: 'test-results', project: true },
+      { label: 'Simulation', path: 'simulations', project: true },
+    ] },
+  { id: 'models', name: 'Model Lab', purpose: 'Models, PMML, adaptive models, backtests and sign-off', path: 'models',
+    need: [['models', ['view', 'edit', 'validate', 'approve']]],
+    nav: [
+      { label: 'Models', path: 'models', project: true },
+      { label: 'Scorecards', path: 'scorecards', project: true },
+      { label: 'Adaptive', path: 'adaptive', project: true },
+      { label: 'Backtests', path: 'bulk', project: true },
+      { label: 'Sign-off', path: 'approvals', project: true, need: [['models', ['validate', 'approve']]] },
+    ] },
+  { id: 'approvals', name: 'Approvals', purpose: 'Changes waiting for review and approval', path: 'approvals',
+    need: ANY_AREA.map(a => [a, ['approve', 'validate', 'submit', 'propose']] as [string, string[]]).concat([['audit', ['view']]]),
+    nav: [
+      { label: 'Waiting for me', path: 'approvals' },
+      { label: 'Decided', path: 'approvals?tab=History' },
+      { label: 'Test results', path: 'test-results' },
+    ] },
+  { id: 'integration', name: 'Integration', purpose: 'Flows, decision APIs, connections, events and keys', path: 'integration',
+    need: [['integration', ['view', 'edit', 'approve']]],
+    nav: [
+      { label: 'Decision APIs', path: 'apis' },
+      { label: 'Flows', path: 'flows?kind=DECISION', project: true },
+      { label: 'Connections', path: 'connections' },
+      { label: 'Events', path: 'triggers' },
+      { label: 'API keys', path: 'settings/api-keys' },
+    ] },
+  { id: 'release', name: 'Release Center', purpose: 'Releases, environments, promote, rollback and live parameters', path: 'release',
+    need: [['release', ['release', 'approve']], ['live_params', ['view', 'propose', 'approve']]],
+    nav: [
+      { label: 'Releases', path: 'releases', project: true },
+      { label: 'Environments', path: 'environments', project: true },
+      { label: 'Ready to go live?', path: 'go-live', project: true },
+      { label: 'Live parameters', path: 'live-parameters', project: true },
+    ] },
+  { id: 'monitor', name: 'Monitor', purpose: 'Live decisions, drift and alerts', path: 'monitor',
+    need: [['products', ['view']], ['models', ['view']], ['release', ['release']], ['integration', ['edit']]],
+    nav: [
+      { label: 'Live decisions', path: 'monitor/decisions' },
+      { label: 'Drift', path: 'monitor/data-health' },
+      { label: 'Alerts', path: 'monitor/alerts' },
+      { label: 'API traffic', path: 'monitor/traffic' },
+      { label: 'Overview', path: 'monitor' },
+    ] },
+  { id: 'audit', name: 'Audit', purpose: 'Change history, decision traces and evidence packs', path: 'audit',
+    need: [['audit', ['view']]],
+    nav: [
+      { label: 'Change history', path: 'audit-trail', project: true },
+      { label: 'Decision traces', path: 'monitor/explore' },
+      { label: 'Evidence packs', path: 'evidence-pack', project: true },
+      { label: 'Executions', path: 'executions' },
+    ] },
+  { id: 'admin', name: 'Admin', purpose: 'Teams, users, rights, sign-in and AI models', path: 'admin', need: [], adminOnly: true,
+    nav: [
+      { label: 'Organization', path: 'settings/tenant' },
+      { label: 'Teams', path: 'settings/teams' },
+      { label: 'Rights', path: 'settings/access-model' },
+      { label: 'Sign-in', path: 'settings/identity' },
+      { label: 'AI models', path: 'settings/ai-models' },
+      { label: 'Apps', path: 'settings/apps' },
+    ] },
+];
+
+const hasNeed = (rights: Record<string, string[]>, need: Need) => need.some(([area, acts]) => acts.some(a => rights[area]?.includes(a)));
+
+/** The apps this person may open, in launcher order, with the tenant's overrides applied. */
+export function visibleApps(perms: Perms, override?: Partial<Record<string, { need?: Need; hidden?: boolean }>>): AppDef[] {
+  const rights = effectiveRights(perms);
+  return DEFAULT_APPS
+    .map(a => ({ ...a, ...(override?.[a.id]?.need ? { need: override[a.id]!.need! } : {}) }))
+    .filter(a => !override?.[a.id]?.hidden)
+    .filter(a => perms.admin || (!a.adminOnly && hasNeed(rights, a.need)));
+}
+export function navOf(app: AppDef, perms: Perms): NavItem[] {
+  const rights = effectiveRights(perms);
+  return app.nav.filter(n => perms.admin || !n.need || hasNeed(rights, n.need));
+}
+
+export function useApps(): { apps: AppDef[]; loading: boolean } {
+  const perms = usePerms();
+  const { data, isLoading } = useQuery({ queryKey: ['tenant'], queryFn: tenantApi.current, staleTime: 60_000 });
+  return { apps: data ? visibleApps(perms, (data as any).apps) : [], loading: isLoading };
+}
+
+/** Which app a page belongs to, from its path (old URLs keep working and still light up their app). */
+export function appOfPath(path: string): string | null {
+  const p = path.replace(/^\/p\/[^/]+/, '').replace(/^\/projects\/[^/]+/, '') || '/';
+  const first = p.split('/')[1] || '';
+  if (['studio', 'models', 'approvals', 'integration', 'release', 'monitor', 'audit', 'admin'].includes(first) && !path.startsWith('/p/')) return first;
+  if (['topics', 'rules', 'vocabulary', 'library', 'test-results', 'simulations', 'compare', 'product-settings', 'why', 'templates', 'drd', 'units'].includes(first)) return first === 'test-results' && !path.startsWith('/p/') ? 'approvals' : 'studio';
+  if (['models', 'scorecards', 'adaptive', 'offers', 'bulk', 'bench', 'optimise'].includes(first)) return 'models';
+  if (first === 'approvals') return 'approvals';
+  if (['apis', 'flows', 'connections', 'triggers', 'event-triggers', 'data-sets', 'datasets', 'data-flows', 'integrations', 'api-docs'].includes(first) || path.startsWith('/settings/api-keys') || path.startsWith('/settings/webhooks')) return 'integration';
+  if (['releases', 'environments', 'go-live', 'live-parameters', 'bundles'].includes(first)) return 'release';
+  if (first === 'monitor' && p.startsWith('/monitor/explore')) return 'audit';
+  if (first === 'monitor') return 'monitor';
+  if (['audit-trail', 'audit', 'evidence-pack', 'executions'].includes(first)) return 'audit';
+  if (first === 'settings' || first === 'access' || path === '/projects' || path.startsWith('/projects/')) return 'admin';
+  return null;
+}
+
+const LAST = 'xrules:last-app';
+export const rememberApp = (id: string) => { try { localStorage.setItem(LAST, id); } catch {} };
+export const lastApp = () => { try { return localStorage.getItem(LAST) || ''; } catch { return ''; } };
+/** The app's own URL: /{tenant}/studio, /models, /approvals, /integration, /release, /monitor, /audit, /admin (the tenant is added by the link shim). */
+export const appHref = (id: string) => `/${id}`;

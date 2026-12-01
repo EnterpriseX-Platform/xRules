@@ -1,4 +1,5 @@
 'use client';
+import { lastApp } from '@/lib/apps';
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -68,7 +69,7 @@ export default function LoginPage() {
       const next = new URLSearchParams(window.location.search).get('next');
       const slug = res.workspace?.slug || tenant;
       try { localStorage.setItem('xrules_last_tenant', slug); } catch {}
-      router.push(res.user?.isSystemAdmin && !res.workspace?.id ? `/admin` : withTenant(next || '/projects', slug));
+      router.push(res.user?.isSystemAdmin && !res.workspace?.id ? `/admin` : withTenant(next || (lastApp() ? `/${lastApp()}` : '/'), slug));
     } catch (e: any) {
       setError(e.message || 'Login failed');
     } finally {

@@ -15,6 +15,10 @@ export function middleware(request: NextRequest) {
   let rest = stripTenant(pathname);
   const url = request.nextUrl.clone();
   if (rest === '/idp' || rest.startsWith('/idp/')) { rest = '/login'; }
+  // app entry points: /{tenant}/studio, /models, /integration, /release, /audit, /admin open that app
+  // (/{tenant}/approvals and /{tenant}/monitor are already pages; bare /admin without a tenant stays the platform console)
+  const app = rest.match(/^\/(studio|models|integration|release|audit|admin)\/?$/)?.[1];
+  if (app) rest = `/apps/${app}`;
   url.pathname = rest;
   url.search = search;
   const headers = new Headers(request.headers);

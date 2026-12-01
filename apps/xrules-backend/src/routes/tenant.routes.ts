@@ -27,7 +27,7 @@ r.get('/', h(async (req, res) => {
     perms.release = has('release', 'release'); perms.models = has('models', 'edit'); perms.audit = has('audit', 'view');
   } else { perms.release = perms.admin; perms.models = perms.integrate; perms.audit = true; }
   res.json({ success: true, data: { id: w!.id, slug: w!.slug, name: w!.name, description: w!.description, plan: w!.plan.toLowerCase(), role: t.role, perms, access, environment: (process.env.XRULES_ENV || 'UAT').toUpperCase(),
-    requireApproval: (w!.settings as any)?.requireApproval !== false, testing: await (await import('../services/testmode.service.js')).flags(w!.id), actor: (req.user as any)?.actor || null, projectCount: w!._count.projects, memberCount: w!._count.members, apiKeyCount: w!._count.apiKeys, createdAt: w!.createdAt.toISOString() } });
+    requireApproval: (w!.settings as any)?.requireApproval !== false, apps: (w!.settings as any)?.apps || null, testing: await (await import('../services/testmode.service.js')).flags(w!.id), actor: (req.user as any)?.actor || null, projectCount: w!._count.projects, memberCount: w!._count.members, apiKeyCount: w!._count.apiKeys, createdAt: w!.createdAt.toISOString() } });
 }));
 
 r.put('/', h(async (req, res) => {
@@ -38,6 +38,23 @@ r.put('/', h(async (req, res) => {
   const settings = requireApproval === undefined ? undefined : { ...((cur?.settings as any) || {}), requireApproval: !!requireApproval };
   const w = await prisma.workspace.update({ where: { id: req.tenant!.id }, data: { ...(name !== undefined && { name: String(name).trim() }), ...(description !== undefined && { description }), ...(settings && { settings }) } });
   res.json({ success: true, data: { id: w.id, slug: w.slug, name: w.name, description: w.description, requireApproval: (w.settings as any)?.requireApproval !== false } });
+}));
+
+// ---- Apps (Organization settings › Apps): which apps the launcher offers and the rights each needs (overrides the default mapping)
+r.put('/apps', h(async (req, res) => {
+  needAdmin(req);
+  const body = req.body?.apps ?? {};
+  if (typeof body !== 'object' || Array.isArray(body)) throw new ValidationError('apps must be an object keyed by app id');
+  const ids = ['studio', 'models', 'approvals', 'integration', 'release', 'monitor', 'audit', 'admin'];
+  const clean: any = {};
+  for (const [k, v] of Object.entries<any>(body)) {
+    if (!ids.includes(k)) throw new ValidationError(`Unknown app "${k}"`);
+    clean[k] = { ...(v?.hidden !== undefined && { hidden: !!v.hidden }), ...(Array.isArray(v?.need) && { need: v.need.filter((n: any) => Array.isArray(n) && typeof n[0] === 'string' && Array.isArray(n[1])).map((n: any) => [n[0], n[1].map(String)]) }) };
+  }
+  const cur = await prisma.workspace.findUnique({ where: { id: req.tenant!.id }, select: { settings: true } });
+  await prisma.workspace.update({ where: { id: req.tenant!.id }, data: { settings: { ...((cur?.settings as any) || {}), apps: clean } } });
+  await prisma.auditLog.create({ data: { workspaceId: req.tenant!.id, userId: req.user!.userId, action: 'tenant.apps.update', resource: 'member', resourceId: req.tenant!.id, details: clean } });
+  res.json({ success: true, data: clean });
 }));
 
 // ---- AI models (Organization settings › AI models): tenant owner/admin or System Administrator; keys never returned

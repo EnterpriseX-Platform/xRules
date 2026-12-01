@@ -119,7 +119,7 @@ function Ripple({ projectId, id, canWrite, onClose }: { projectId: string; id: s
           {r.notChanged.map((n: string) => <div key={n} className="text-[14px] py-1">{n} <span className="text-[#525252]">· does not use it</span></div>)}
           {!stays.length && !r.notChanged.length && <div className="text-[14px] text-[#6f6f6f]">Every product takes the change</div>}
         </div>
-        {canWrite && r.changed && r.reviewState !== 'PENDING' && <Btn disabled={ask.isPending || isFetching} onClick={() => ask.mutate()}>Request approval</Btn>}
+        {canWrite && r.changed && r.reviewState !== 'PENDING' && <Btn disabled={ask.isPending || isFetching} onClick={() => ask.mutate()}>Submit for approval</Btn>}
         {r.reviewState === 'PENDING' && <Link href={`/p/${projectId}/approvals`} className="text-[14px]">Open in Approvals</Link>}
       </div>
     </section>

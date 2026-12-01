@@ -13,6 +13,7 @@ import { TenantSwitcher } from './TenantSwitcher';
 import { usePerms, useEnvironment } from '@/lib/perms';
 import { useDevMode } from '@/lib/devmode';
 import { ActAsMenuItem, ActAsDialog } from './ActAs';
+import { AppSwitcher } from './AppSwitcher';
 
 export function Topbar() {
   const pathname = usePathname();
@@ -47,7 +48,8 @@ export function Topbar() {
     <header className="h-[48px] shrink-0 bg-[#161616] text-[#c6c6c6] flex items-center border-b border-[#262626]">
       {/* brand block lines up with the sidebar column */}
       <button type="button" aria-label="Menu" className="sm:hidden h-12 w-12 shrink-0 flex items-center justify-center text-white hover:bg-[#262626]" onClick={() => window.dispatchEvent(new CustomEvent('xrules:nav'))}>☰</button>
-      <Link href="/projects" className="w-auto md:w-[220px] h-full shrink-0 flex items-center gap-2.5 px-4 text-white hover:bg-[#262626] border-r border-[#262626]" aria-label="xRules home">
+      <AppSwitcher />
+      <Link href="/" className="w-auto md:w-[172px] h-full shrink-0 flex items-center gap-2.5 px-4 text-white hover:bg-[#262626] border-r border-[#262626]" aria-label="xRules apps">
         <Logo className="h-5 w-5 shrink-0" />
         <span className="text-[15px] font-semibold tracking-tight">xRules</span>
       </Link>

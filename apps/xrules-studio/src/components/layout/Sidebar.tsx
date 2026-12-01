@@ -17,6 +17,7 @@ import { useQuery } from '@tanstack/react-query';
 import { projectsApi, api } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { usePerms, effectiveRights } from '@/lib/perms';
+import { useApps, appOfPath, navOf } from '@/lib/apps';
 import { useDevMode } from '@/lib/devmode';
 
 const ICONS: Record<string, any> = { LayoutDashboard, FolderKanban, FileText, Library, Table2, BookA, ListTree, ListChecks, Layers, Box, FlaskConical, Rows3, GitCompare, Zap, Workflow, Database, Timer, BadgeCheck, ScrollText, Gauge, GitBranch, Network, Activity, PieChart, HeartPulse, Bell, History, Search };
@@ -74,6 +75,7 @@ export function Sidebar() {
   const { data: reviews = [] } = useQuery({ queryKey: ['reviews', reviewScope], queryFn: () => api.get<any[]>(`/platform/reviews?project_id=${reviewScope}`), enabled: level !== 'system' && !!reviewScope, staleTime: 30_000, refetchInterval: 60_000, retry: false });
   const pending = new Set((reviews as any[]).filter(r => r.status === 'PENDING').map(r => `${r.targetType}:${r.targetId}`)).size;
 
+  const { apps: appsVisible } = useApps();
   // what this person's teams may do (union); admins see all
   const rightsAll = effectiveRights(perms);
   const has = (area: string, acts: string[]) => perms.admin || acts.some(a => rightsAll[area]?.includes(a));
@@ -143,6 +145,17 @@ export function Sidebar() {
       ] }])
     ];
     if (perms.admin) foot = { href: '/settings', label: 'Organization settings', icon: Settings };
+  }
+  // inside an app (Decision Studio, Model Lab, …): that app's own 4-6 pages, filtered by the same rights
+  const appHere = level !== 'system' ? appsVisible.find(a => a.id === appOfPath(pathname)) : undefined;
+  if (appHere) {
+    const NAV_ICON: Record<string, any> = { topics: FolderKanban, rules: FileText, vocabulary: BookA, 'test-results': ListChecks, simulations: Rows3, models: Box, scorecards: Layers, adaptive: Activity, bulk: Rows3, approvals: BadgeCheck, apis: Zap, flows: Workflow, connections: Database, triggers: Timer, releases: ScrollText, environments: Network, 'go-live': ListChecks, 'live-parameters': Gauge, monitor: Gauge, 'audit-trail': History, 'evidence-pack': FileText, executions: History, settings: Settings, projects: FolderKanban };
+    const pid = currentProject?.id || project;
+    areas = [{ id: 'app', label: appHere.name, items: navOf(appHere, perms)
+      .filter(n => !n.project || pid)
+      .map(n => ({ href: n.project ? `/p/${pid}/${n.path}` : `/${n.path}`, label: n.label, icon: NAV_ICON[n.path.split(/[/?]/)[0] === 'monitor' && n.path !== 'monitor' ? 'monitor' : n.path.split(/[/?]/)[0]] || NAV_ICON[n.path.split('/')[0]] || FileText })) }];
+    title = appHere.nav.some(n => n.project) ? (currentProject?.name || '') : '';
+    foot = appHere.nav.some(n => n.project) ? { href: '/projects', label: 'Projects', icon: FolderKanban } : null;
   }
   areas.forEach(a => a.items.forEach(it => { if (/\/approvals$/.test(it.href)) it.count = pending; }));
   ALL_ITEMS = [];

@@ -95,7 +95,7 @@ export function CommandPalette() {
   const actions: Item[] = [
     // act on the page that is open: the same buttons the page shows, found by their label
     { id: 'act-run', title: 'Run tests', group: 'Actions', icon: FlaskConical, href: '', run: () => pressOnPage(/^(Run tests|Run all|Run cases|Run again)$/) },
-    { id: 'act-submit', title: 'Submit for approval', group: 'Actions', icon: ScrollText, href: '', run: () => pressOnPage(/^(Submit for approval|Request approval|Sign off|Approve and go live)$/) },
+    { id: 'act-submit', title: 'Submit for approval', group: 'Actions', icon: ScrollText, href: '', run: () => pressOnPage(/^(Submit for approval|Submit for validation|Sign off|Approve and go live)$/) },
     { id: 'act-fail', title: 'Next failing case', group: 'Actions', icon: ArrowRight, href: '', run: () => nextFailing() },
     { id: 'act-inbox', title: 'Next in inbox', group: 'Actions', icon: ScrollText, href: projectId ? `/p/${projectId}/approvals` : '/approvals' },
     ...(projectId ? [{ id: 'act-topic', title: 'New product', group: 'Actions', icon: Sparkles, href: `/p/${projectId}/topics?new=1` }] : []),
