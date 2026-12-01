@@ -53,8 +53,9 @@ export async function publicInfo() {
 
 /** Settings view (no secret). */
 export async function view() {
-  const s = await stored(); const e = fromEnv(); const a = addresses();
+  const s = await stored(); const e = fromEnv(); const a = addresses(); const c = await config();
   return {
+    effective: { on: !!(c?.enabled && c.clientSecret), source: c?.source || null, issuer: c?.issuer || '', clientId: c?.clientId || '', label: c?.label || '' },
     enabled: !!s?.enabled, label: s?.label || 'Sign in with SSO', issuer: s?.issuer || '', clientId: s?.clientId || '', scopes: s?.scopes || DEF_SCOPES, groupsClaim: s?.groupsClaim || DEF_CLAIM,
     secret: s?.secretEnc ? `set · ${s.secretLast4 || '****'}` : 'not set', updatedAt: s?.updatedAt || null, updatedBy: s?.updatedBy || null,
     environment: e ? { issuer: e.issuer, clientId: e.clientId, secretSet: !!e.clientSecret } : null,
