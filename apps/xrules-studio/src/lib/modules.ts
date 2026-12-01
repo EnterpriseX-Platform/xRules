@@ -66,7 +66,7 @@ export const MODULES: ModuleDef[] = [
   ] },
 ];
 
-/** Menu for users in a team: each item shows when the team has one of the listed rights in that area. */
+/** Menu for users in a team: each item shows when the team has one of the listed rights in that area ('*' = in any area). */
 export const TEAM_MENU: { path: string; label: string; icon: string; org?: boolean; need?: [string, string[]][] }[] = [
   { path: '/', label: 'Home', icon: 'LayoutDashboard', org: true },
   { path: 'topics', label: 'Products', icon: 'FolderKanban', need: [['products', ['edit', 'approve']], ['shared_rules', ['edit', 'approve']]] },
@@ -83,8 +83,9 @@ export const TEAM_MENU: { path: string; label: string; icon: string; org?: boole
   { path: 'releases', label: 'Releases', icon: 'ScrollText', need: [['release', ['release']], ['audit', ['view']]] },
   { path: 'environments', label: 'Environments', icon: 'Network', need: [['release', ['release']]] },
   { path: 'live-parameters', label: 'Live settings', icon: 'Gauge', need: [['live_params', ['propose', 'approve']], ['release', ['release']]] },
-  { path: 'monitor', label: 'Monitor', icon: 'Gauge', need: [['models', ['edit', 'approve']], ['release', ['release']], ['integration', ['edit']]] },
-  { path: 'monitor/decisions', label: 'How decisions are going', icon: 'PieChart', need: [['products', ['edit', 'approve']], ['audit', ['view']]] },
+  { path: 'monitor', label: 'Monitor', icon: 'Gauge', need: [['*', ['view_monitoring']], ['models', ['edit', 'approve']], ['release', ['release']], ['integration', ['edit']]] },
+  { path: 'monitor/decisions', label: 'How decisions are going', icon: 'PieChart', need: [['*', ['view_monitoring']], ['products', ['edit', 'approve']], ['audit', ['view']]] },
+  { path: 'monitor/alerts', label: 'Alerts', icon: 'Bell', need: [['*', ['view_monitoring']], ['release', ['release']], ['integration', ['edit']]] },
   { path: 'audit-trail', label: 'Audit trail', icon: 'History', need: [['audit', ['view']], ['release', ['release']]] },
   { path: 'evidence-pack', label: 'Evidence pack', icon: 'FileText', need: [['audit', ['view']]] },
 ];

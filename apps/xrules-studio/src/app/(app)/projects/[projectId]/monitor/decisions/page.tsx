@@ -41,7 +41,8 @@ export default function DecisionsPage() {
   const [range, setRange] = useState<string>(fromQ && toQ ? 'custom' : '24h');
   const [custom, setCustom] = useState({ from: fromQ ? local(new Date(fromQ)) : local(new Date(Date.now() - 864e5)), to: toQ ? local(new Date(toQ)) : local(new Date()) });
   const [baseline, setBaseline] = useState(sp?.get('baseline') || 'previous');
-  const [base, setBase] = useState({ from: local(new Date(Date.now() - 14 * 864e5)), to: local(new Date(Date.now() - 7 * 864e5)) });
+  const bf = sp?.get('base_from'), bt = sp?.get('base_to');
+  const [base, setBase] = useState({ from: local(bf ? new Date(bf) : new Date(Date.now() - 14 * 864e5)), to: local(bt ? new Date(bt) : new Date(Date.now() - 7 * 864e5)) });
   const [tick, setTick] = useState(0);
   const win = useMemo(() => {
     if (range === 'custom') return { from: new Date(custom.from).toISOString(), to: new Date(custom.to).toISOString() };

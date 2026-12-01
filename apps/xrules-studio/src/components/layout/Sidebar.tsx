@@ -105,7 +105,7 @@ export function Sidebar() {
     const rights = effectiveRights(perms);
     const all = perms.admin && showAll;
     areas = !all ? [{ id: 'team', label: perms.teams?.length ? perms.teams.map(t => t.name).join(' · ') : '', items: TEAM_MENU
-        .filter(it => !it.need || it.need.some(([area, acts]) => acts.some(a => rights[area]?.includes(a))))
+        .filter(it => !it.need || it.need.some(([area, acts]) => acts.some(a => area === '*' ? Object.values(rights).some(l => l?.includes(a)) : rights[area]?.includes(a))))
         .map(it => ({ href: it.org ? it.path : `${projBase}/${it.path}`, label: it.label, icon: ICONS[it.icon] || FileText })) }]
       : MODULES.map(m => ({ id: m.id, label: m.label, items: m.items
         .map(it => ({ href: `${projBase}/${it.path}`, label: it.label, icon: ICONS[it.icon] || FileText })) }))

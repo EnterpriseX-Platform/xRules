@@ -382,7 +382,9 @@ export async function measureDecision(rule: any): Promise<{ value: number; messa
   const cur = (await sum(topicId, from, to)).total;
   const minN = cfg.minDecisions ?? 30;
   const details = { topicId, topic: t.name, projectId: t.projectId, from: floorHour(from).toISOString(), to: to.toISOString(),
-    href: `/p/${t.projectId}/monitor/decisions?topic=${topicId}&from=${encodeURIComponent(floorHour(from).toISOString())}&to=${encodeURIComponent(to.toISOString())}&baseline=${cfg.baseline || 'previous'}`,
+    // the page opens with the alert's own comparison: expected, or the 7 days before the window
+    href: `/p/${t.projectId}/monitor/decisions?topic=${topicId}&from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}` + (cfg.baseline === 'expected' ? '&baseline=expected'
+      : `&baseline=custom&base_from=${encodeURIComponent(new Date(from.getTime() - 7 * 86400_000).toISOString())}&base_to=${encodeURIComponent(from.toISOString())}`),
     explore: `/p/${t.projectId}/monitor/explore?from=${encodeURIComponent(floorHour(from).toISOString())}&to=${encodeURIComponent(to.toISOString())}&f=${encodeURIComponent(JSON.stringify({ topic: [t.name] }))}` } as any;
   if (cur.n < minN) return { value: 0, message: `${cur.n} decisions in the window (needs ${minN})`, details };
   const bl = cfg.baseline === 'expected'
