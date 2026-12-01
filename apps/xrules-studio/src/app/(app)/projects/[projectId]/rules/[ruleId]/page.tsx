@@ -522,6 +522,13 @@ function SimulateTab({ rule, projectId }: { rule: any; projectId: string }) {
     </div>
   );
   const r = result?.result;
+  // a sweep row shows the results that move across the values (a topic run returns every word it worked out)
+  const sweepShow = (o: any, pts: any[]) => {
+    if (!o || typeof o !== 'object') return JSON.stringify(o);
+    const ks = Object.keys(o).filter(k => new Set(pts.map(p => JSON.stringify(p.output?.[k]))).size > 1);
+    if (!ks.length) return o.outcome !== undefined ? `${label('outcome')}: ${JSON.stringify(o.outcome)}` : JSON.stringify(o).length <= 240 ? JSON.stringify(o) : 'No change';
+    return ks.map(k => `${label(k)}: ${JSON.stringify(o[k])}`).join(' · ');
+  };
 
   return (
     <div className="space-y-4">
@@ -584,7 +591,7 @@ function SimulateTab({ rule, projectId }: { rule: any; projectId: string }) {
           {r.points.map((p: any, i: number) => (
             <div key={i} className="grid grid-cols-[180px_1fr] border-t border-[#e0e0e0] text-[14px]">
               <div className="px-4 py-3 tabular-nums">{String(p.value)}</div>
-              <div className="px-4 py-3 font-mono text-[12px] break-all">{p.error ? <span className="text-[#da1e28]">{p.error}</span> : JSON.stringify(p.output)}</div>
+              <div className="px-4 py-3 font-mono text-[12px] break-all">{p.error ? <span className="text-[#da1e28]">{p.error}</span> : sweepShow(p.output, r.points)}</div>
             </div>
           ))}
         </div>
@@ -603,7 +610,7 @@ function CaseDiff({ r, label }: { r: any; label: (k: string) => string }) {
     return JSON.stringify(o);
   };
   // a case with the same result shows only its outcome (a topic run returns every word it worked out)
-  const brief = (o: any) => (o && typeof o === 'object' ? (o.outcome !== undefined ? `${label('outcome')}: ${JSON.stringify(o.outcome)}` : '—') : JSON.stringify(o));
+  const brief = (o: any) => (o && typeof o === 'object' ? (o.outcome !== undefined ? `${label('outcome')}: ${JSON.stringify(o.outcome)}` : JSON.stringify(o).length <= 240 ? JSON.stringify(o) : '—') : JSON.stringify(o));
   const rows: any[] = onlyChanged ? r.cases.filter((c: any) => c.changed) : r.cases;
   return (
     <div className="space-y-2">
