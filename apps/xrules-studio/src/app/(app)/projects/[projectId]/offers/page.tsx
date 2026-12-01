@@ -15,7 +15,7 @@ const n2 = (x?: number | null) => (x == null ? '—' : (Math.round(x * 100) / 10
 export default function OffersPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const search = useSearchParams(); const qc = useQueryClient();
-  const { data: list = [] } = useQuery({ queryKey: ['offer-sets', projectId], queryFn: () => api.get<any[]>(`/adaptive/offer-sets?project_id=${projectId}`) });
+  const { data: list = [], isSuccess: listed } = useQuery({ queryKey: ['offer-sets', projectId], queryFn: () => api.get<any[]>(`/adaptive/offer-sets?project_id=${projectId}`) });
   const [sel, setSel] = useState(search.get('id') || '');
   const id = sel || (list as any[])[0]?.id || '';
   const { data: set, error: loadErr } = useQuery({ queryKey: ['offer-set', id], queryFn: () => api.get<any>(`/adaptive/offer-sets/${id}`), enabled: !!id });
@@ -31,7 +31,7 @@ export default function OffersPage() {
         primary={set ? <Btn disabled={run.isPending} onClick={() => run.mutate(true)}>Test</Btn> : undefined}
         lifecycle={set ? <LifecycleBar stage={set.offers.every((o: any) => !o.modelId || o.live) ? 'Live' : 'Waiting approval'} waitingOn={set.offers.every((o: any) => !o.modelId || o.live) ? undefined : 'Model Validation'} /> : undefined} />
       {err && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
-      {!(list as any[]).length && <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">No offer sets in this project yet</div>}
+      {listed && !(list as any[]).length && <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">No offer sets in this project yet</div>}
       <div className="grid gap-4 lg:grid-cols-[280px_1fr] items-start">
         <div className="bg-white">
           {(list as any[]).map((x: any) => (
@@ -64,7 +64,6 @@ export default function OffersPage() {
               <div>
                 <TextArea id="nbo-in" label="Customer data" value={input} onChange={setInput} rows={14} />
                 <div className="flex gap-2 mt-2">
-                  <Btn kind="tertiary" disabled={run.isPending} onClick={() => run.mutate(true)}>Test</Btn>
                   <Btn kind="ghost" disabled={run.isPending} onClick={() => run.mutate(false)}>Test without counting a contact</Btn>
                 </div>
               </div>

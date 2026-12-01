@@ -32,7 +32,7 @@ function Curve({ points }: { points: { n: number; auc: number | null; rate: numb
 export default function AdaptivePage() {
   const { projectId } = useParams<{ projectId: string }>();
   const search = useSearchParams(); const qc = useQueryClient();
-  const { data: list = [] } = useQuery({ queryKey: ['adaptive', projectId], queryFn: () => api.get<any[]>(`/adaptive/models?project_id=${projectId}`) });
+  const { data: list = [], isSuccess: listed } = useQuery({ queryKey: ['adaptive', projectId], queryFn: () => api.get<any[]>(`/adaptive/models?project_id=${projectId}`) });
   const [sel, setSel] = useState(search.get('id') || '');
   const id = sel || (list as any[])[0]?.id || '';
   const { data: m, error: loadErr } = useQuery({ queryKey: ['adaptive-model', id], queryFn: () => api.get<any>(`/adaptive/models/${id}`), enabled: !!id });
@@ -54,7 +54,7 @@ export default function AdaptivePage() {
           lifecycle={m ? <LifecycleBar stage={stage as any} waitingOn={waiting ? 'Model Validation' : undefined} /> : undefined} />;
       })()}
       {err && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
-      {!(list as any[]).length && <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">No adaptive models in this project yet</div>}
+      {listed && !(list as any[]).length && <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">No adaptive models in this project yet</div>}
       <div className="grid gap-4 lg:grid-cols-[280px_1fr] items-start">
         <div className="bg-white">
           {(list as any[]).map((x: any) => (
