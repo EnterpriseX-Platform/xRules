@@ -11,6 +11,7 @@ const TABS = [
   { key: 'Teams',    href: '/settings/teams' },
   { key: 'API Keys', href: '/settings/api-keys' },
   { key: 'Webhooks', href: '/settings/webhooks' },
+  { key: 'AI models', href: '/settings/ai-models' },
   { key: 'Audit',    href: '/settings/audit' },
 ];
 

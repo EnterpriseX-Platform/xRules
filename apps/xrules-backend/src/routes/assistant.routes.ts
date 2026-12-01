@@ -16,9 +16,11 @@ r.post('/task', authMiddleware, async (req, res, next) => {
   try { res.json({ success: true, data: await svc.task(req.body || {}, req.user!) }); } catch (e) { next(e); }
 });
 
-r.get('/status', authMiddleware, (_req, res) => {
-  const p = svc.llmProvider();
-  res.json({ success: true, data: { configured: !!p, provider: p, model: p === 'local' ? process.env.LLM_MODEL || null : null } });
+r.get('/status', authMiddleware, async (req, res, next) => {
+  try {
+    const c = await (await import('../services/ai-models.service.js')).resolve((req as any).tenant?.id, 'assistant');
+    res.json({ success: true, data: { configured: !!c, source: c?.source || null, connection: c?.name || null, provider: c?.provider || null, model: c?.model || null } });
+  } catch (e) { next(e); }
 });
 
 export default r;

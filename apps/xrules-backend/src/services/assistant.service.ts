@@ -59,16 +59,14 @@ export function llmProvider(override?: string): 'local' | 'anthropic' | 'openai'
   return null;
 }
 
-async function complete(system: string, messages: ChatMessage[], projectId: string, user: AuthUser, opts: { provider?: string; model?: string } = {}) {
-  const provider = llmProvider(opts.provider);
-  if (!provider) throw new ForbiddenError('The assistant is not set up on this installation yet. Ask your administrator to connect the model server.');
-  if (provider === 'local') {
-    return chatOpenAICompatible(String(process.env.LLM_BASE_URL), process.env.LLM_API_KEY || '', opts.model || process.env.LLM_MODEL || 'default', system, messages, 'local');
-  }
-  const apiKey = provider === 'anthropic' ? process.env.ANTHROPIC_API_KEY : process.env.OPENAI_API_KEY;
-  if (!apiKey) throw new ForbiddenError(`No API key configured for ${provider}.`);
-  if (provider === 'anthropic') return chatAnthropic(apiKey, opts.model || 'claude-haiku-4-5', system, messages, projectId, user);
-  return chatOpenAICompatible('https://api.openai.com/v1', apiKey, opts.model || 'gpt-4o-mini', system, messages, 'openai');
+async function complete(system: string, messages: ChatMessage[], projectId: string, user: AuthUser, opts: { provider?: string; model?: string; use?: string } = {}) {
+  const ai = await import('./ai-models.service.js');
+  const cfg = await ai.resolve(await ai.workspaceOfProject(projectId), (opts.use || 'assistant') as any);
+  if (!cfg) throw new ForbiddenError('No AI model is set up. An administrator can add one in Organization settings › AI models.');
+  // hosted Anthropic keeps the assistant's tool use (list/get/execute rules)
+  if (cfg.provider === 'anthropic' && (!opts.use || opts.use === 'assistant')) return chatAnthropic(cfg.apiKey, cfg.model, system, messages, projectId, user);
+  const reply = await ai.chat(cfg, system, messages);
+  return { reply, provider: cfg.provider, model: cfg.model, connection: cfg.name };
 }
 
 // ---- Gen AI tasks on a topic: explain one case, draft a decision line from a policy sentence, summarise failing tests
@@ -120,7 +118,7 @@ export async function task(
     ask = `Summarise the last test run of this topic for the risk team: one sentence with the pass count, then group the failing cases by the field that differs and the likely cause (for example the same step or reason code), largest group first, with the case names. End with the two changes that would fix the most cases. Only use the run results given.`;
   } else throw new ValidationError('Unknown task');
   const system = TASK_SYSTEM.replace('{{CTX}}', ctx);
-  const out = await complete(system, [{ role: 'user', content: ask }], t.projectId, user, { provider: data.provider, model: data.model });
+  const out = await complete(system, [{ role: 'user', content: ask }], t.projectId, user, { use: data.task });
   return { ...out, task: data.task };
 }
 
@@ -327,20 +325,3 @@ async function chatAnthropic(apiKey: string, model: string, system: string, mess
   return { reply: '(stopped after 4 tool-use turns)', provider: 'anthropic', model, trace };
 }
 
-async function chatOpenAICompatible(base: string, apiKey: string, model: string, system: string, messages: ChatMessage[], provider: string) {
-  const resp = await axios.post(
-    `${base.replace(/\/$/, '')}/chat/completions`,
-    {
-      model,
-      messages: [
-        { role: 'system', content: system },
-        ...messages.filter(m => m.role !== 'system'),
-      ],
-      temperature: provider === 'local' ? 0 : 0.4,
-      max_tokens: 1500,
-    },
-    { headers: { ...(apiKey && { Authorization: `Bearer ${apiKey}` }), 'Content-Type': 'application/json' }, timeout: 90_000 },
-  );
-  const text = String(resp.data?.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
-  return { reply: text, provider, model };
-}

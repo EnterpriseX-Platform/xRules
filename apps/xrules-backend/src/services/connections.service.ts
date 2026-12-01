@@ -8,7 +8,7 @@ import type { AuthUser } from '../middleware/auth.js';
 // AES-256-GCM with key from env. In production use KMS; here we use a single key for simplicity.
 const KEY = crypto.createHash('sha256').update(process.env.CONNECTION_ENC_KEY || 'dev-only-key-replace-in-production').digest();
 
-function encrypt(plaintext: string): string {
+export function encrypt(plaintext: string): string {
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', KEY, iv);
   const enc = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
@@ -16,7 +16,7 @@ function encrypt(plaintext: string): string {
   return Buffer.concat([iv, tag, enc]).toString('base64');
 }
 
-function decrypt(payload: string): string {
+export function decrypt(payload: string): string {
   const buf = Buffer.from(payload, 'base64');
   const iv = buf.subarray(0, 12);
   const tag = buf.subarray(12, 28);

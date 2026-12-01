@@ -22,17 +22,31 @@ interface AICallContext {
   outputSchema?: any;
   apiKey?: string;          // override from project Connection
   provider?: 'openai' | 'anthropic';
+  projectId?: string | null;  // the organization's AI models setting ("AI rules") applies when the rule has no Connection
 }
 
 const cache = new Map<string, any>();   // process-local in-memory cache
 
 export async function callAIAgent(def: AIAgentDefinition, ctx: AICallContext): Promise<any> {
-  // the in-house OpenAI-compatible model server (vLLM) is the default when configured and no Connection key is attached
-  const local = !ctx.apiKey && !ctx.provider && !!process.env.LLM_BASE_URL;
+  // the organization's model for AI rules (Organization settings › AI models, else environment) unless the rule has its own Connection
+  if (!ctx.apiKey && !ctx.provider) {
+    const ai = await import('./ai-models.service.js');
+    const cfg = await ai.resolve(await ai.workspaceOfProject(ctx.projectId), 'ai_rules');
+    if (cfg) {
+      const prompt = renderTemplate(def.prompt, ctx.input, ctx.ruleVariables, def.attachments);
+      const shape = describeOutputShape(def.annotations, ctx.outputSchema, def.explainable);
+      const key = JSON.stringify({ c: cfg.id || cfg.baseUrl, m: cfg.model, prompt });
+      if (def.cacheEnabled && cache.has(key)) return cache.get(key);
+      const text = await ai.chat(cfg, shape, [{ role: 'user', content: prompt }], { json: cfg.provider !== 'anthropic' });
+      const out = JSON.parse(text.replace(/^```(json)?\s*|```\s*$/g, '').trim());
+      if (def.cacheEnabled) { cache.set(key, out); if (cache.size > 1000) { const f = cache.keys().next().value; if (f) cache.delete(f); } }
+      return out;
+    }
+  }
   const provider = pickProvider(def.model, ctx.provider);
-  const apiKey   = (local ? process.env.LLM_API_KEY : pickApiKey(provider, ctx.apiKey)) || '';
-  if (!local && !apiKey) {
-    throw new Error(`No API key for ${provider}. Either set ${provider === 'openai' ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY'} env or attach a Connection on the rule.`);
+  const apiKey   = pickApiKey(provider, ctx.apiKey) || '';
+  if (!apiKey) {
+    throw new Error('No AI model is set up. An administrator can add one in Organization settings › AI models, or attach a Connection on the rule.');
   }
 
   const renderedPrompt = renderTemplate(def.prompt, ctx.input, ctx.ruleVariables, def.attachments);
@@ -45,9 +59,7 @@ export async function callAIAgent(def: AIAgentDefinition, ctx: AICallContext): P
   }
 
   let result: any;
-  if (local) {
-    result = await callOpenAI(apiKey, def.model || process.env.LLM_MODEL || 'default', renderedPrompt, expectedShape, String(process.env.LLM_BASE_URL));
-  } else if (provider === 'anthropic') {
+  if (provider === 'anthropic') {
     result = await callAnthropic(apiKey, def.model, renderedPrompt, expectedShape);
   } else {
     result = await callOpenAI(apiKey, def.model, renderedPrompt, expectedShape);

@@ -40,6 +40,20 @@ r.put('/', h(async (req, res) => {
   res.json({ success: true, data: { id: w.id, slug: w.slug, name: w.name, description: w.description, requireApproval: (w.settings as any)?.requireApproval !== false } });
 }));
 
+// ---- AI models (Organization settings › AI models): tenant owner/admin or System Administrator; keys never returned
+async function needAiAdmin(req: Request) {
+  if (isAdmin(req)) return;
+  const me = await prisma.user.findUnique({ where: { id: req.user!.userId }, select: { isSystemAdmin: true } });
+  if (!me?.isSystemAdmin) throw new ForbiddenError('Organization admin or System Administrator only');
+}
+r.get('/ai-models', h(async (req, res) => { await needAiAdmin(req); res.json({ success: true, data: await (await import('../services/ai-models.service.js')).get(req.tenant!.id) }); }));
+r.put('/ai-models', h(async (req, res) => {
+  await needAiAdmin(req);
+  if ((req.user as any).actor) throw new ForbiddenError('Return to your own account first');
+  res.json({ success: true, data: await (await import('../services/ai-models.service.js')).save(req.tenant!.id, req.user!.userId, String(req.user!.email || req.user!.userId), req.body || {}) });
+}));
+r.post('/ai-models/test', h(async (req, res) => { await needAiAdmin(req); res.json({ success: true, data: await (await import('../services/ai-models.service.js')).test(req.tenant!.id, req.body || {}) }); }));
+
 // ---- testing aids (non-PROD only; tenant owner or System Administrator sets them)
 r.get('/testing', h(async (req, res) => {
   const tm = await import('../services/testmode.service.js');

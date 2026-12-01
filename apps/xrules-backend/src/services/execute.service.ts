@@ -58,7 +58,7 @@ async function resolveRuleByAny(slugOrId: string) {
 export async function tryLocalExecutor(rule: any, input: any, context: any, words?: string[]): Promise<any | null> {
   switch (rule.type) {
     case 'AI_AGENT': return callAIAgent(rule.definition, {
-      input, ruleVariables: rule.ruleVariables, outputSchema: rule.outputSchema,
+      input, ruleVariables: rule.ruleVariables, outputSchema: rule.outputSchema, projectId: rule.projectId,
     });
     case 'SCORECARD': return runScorecard(rule.definition, input);
     case 'DECISION_TREE': return rule.definition?.root ? runDecisionTree(rule.definition.root, input) : null;
