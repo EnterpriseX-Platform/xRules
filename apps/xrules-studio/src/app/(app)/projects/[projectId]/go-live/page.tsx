@@ -9,7 +9,6 @@ import { api } from '@/lib/api';
 import { Btn, Input, Notice, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 
-const TEAM_ORDER = ['Risk Modeling', 'Model Validation', 'Credit Policy', 'Policy Approver', 'Architecture', 'Ops / Release', 'Audit / Management'];
 const KIND: Record<string, string> = { topic: 'Product rules', scorecard: 'Scorecard', api: 'Decision API' };
 
 function Mark({ ok, blocking }: { ok: boolean; blocking?: boolean }) {
@@ -38,13 +37,16 @@ export default function GoLivePage() {
   const [note, setNote] = useState('');
 
   const results: any[] = g?.results || [];
-  const teams = TEAM_ORDER.filter(t => results.some(r => r.team === t));
+  // team order is the organization's own (Settings › Teams), not a fixed list
+  const { data: accessCfg } = useQuery({ queryKey: ['access'], queryFn: () => api.get<any>('/tenant/access'), retry: false });
+  const teamOrder: string[] = Array.from(new Set([...(((accessCfg as any)?.teams || []) as any[]).map((t: any) => t.name)]));
+  const teams = teamOrder.filter(t => results.some(r => r.team === t));
   const shown = results.filter(r => !team || r.team === team);
   const byArtifact = (g?.artifacts || []).map((a: any) => ({ a, suites: shown.filter(r => r.artifact === a.id) })).filter((x: any) => x.suites.length);
   const mine: string[] = g?.myTeams || [];
   const busy = run.isPending || record.isPending || !!g?.running;
   const err = (loadErr || run.error || record.error || submit.error || (g?.runError ? { message: g.runError } : null)) as any;
-  const blockedBy = TEAM_ORDER.filter(t => (g?.teams || []).includes(t));
+  const blockedBy = teamOrder.filter(t => (g?.teams || []).includes(t));
 
   return (
     <div className="page-pad max-w-[1280px]">
