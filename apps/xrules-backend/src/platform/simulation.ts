@@ -419,7 +419,8 @@ async function runChunk(runId: string, chunk: number, jobId?: string) {
     if (chunk >= 0) {
       // a chunk of a Data Set: rows [from, to)
       const from = chunk * sim.chunkSize; const to = Math.min(from + sim.chunkSize, run.total);
-      const page = sim.engine ? 25_000 : 4000;
+      // pages that keep every row's columns are smaller: the engine holds the page's columns in memory
+      const page = sim.engine ? (sim.columns ? 8000 : 25_000) : 4000;
       const agg = emptyAgg(nv); const samples: Sample[] = []; const t0 = Date.now(); let threads = 0; let where = '';
       const cols: Record<string, any[]> = {};
       for (let at = from; at < to; at += page) {
@@ -443,7 +444,7 @@ async function runChunk(runId: string, chunk: number, jobId?: string) {
       await save(cur, from, end, agg, samples, threads, where, (Date.now() - t0) / 1000);
     };
     let stopped = false;
-    const total = await streamSource(run.projectId, src, sim.engine ? 10_000 : 4000, async (rows, base) => {
+    const total = await streamSource(run.projectId, src, sim.engine ? (sim.columns ? 5000 : 10_000) : 4000, async (rows, base) => {
       if (base >= run.total) return false;
       rows = rows.slice(0, run.total - base);
       // split the page where a chunk ends

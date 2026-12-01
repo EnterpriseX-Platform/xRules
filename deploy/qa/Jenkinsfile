@@ -243,7 +243,7 @@ pipeline {
                     kubectl -n "$NS" set resources deployment/xrules-api -c xrules-api --limits=cpu="$API_CPU_LIMIT" --requests=cpu=250m >/dev/null
                     kubectl -n "$NS" scale deployment/xrules-api --replicas="$API_REPLICAS"
                     kubectl -n "$NS" rollout status deployment/xrules-api --timeout=8m
-                    kubectl -n "$NS" set resources deployment/xrules-engine -c xrules-engine --limits=cpu="${ENGINE_CPU_LIMIT:-4}",memory=1536Mi --requests=cpu=100m >/dev/null
+                    kubectl -n "$NS" set resources deployment/xrules-engine -c xrules-engine --limits=cpu="${ENGINE_CPU_LIMIT:-4}",memory=3Gi --requests=cpu=100m >/dev/null
                     kubectl -n "$NS" scale deployment/xrules-engine --replicas="${ENGINE_REPLICAS:-3}"
                     kubectl -n "$NS" rollout status deployment/xrules-engine --timeout=8m
                     kubectl -n "$NS" get pods -l app=xrules-api -o wide
