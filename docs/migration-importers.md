@@ -1,0 +1,67 @@
+# Migration importers and reference templates
+
+Studio: **Projects › Import from another engine** (`/projects/import`) and **Projects › Start from a template** (`/projects/templates`).
+API (tenant-scoped, signed in): `/migrate/...`.
+
+| Call | What it does |
+|---|---|
+| `GET /migrate/importers` | Importers, whether each is built, and its format assumptions |
+| `POST /migrate/preview` `{ base64 \| text, fileName, importer?, fieldMap? }` | Reads the file; returns the mapping report and what would be made. Creates nothing |
+| `POST /migrate/import` (same body, `name?`) | Creates a project: words, reason codes, a steps topic, reference tables. The report is kept on the topic |
+| `POST /migrate/topics/:id/compare` `{ cases: [{ name, input, expected }] }` | Runs every case through the topic, compares with the expected values, saves the cases as topic test cases, returns the match rate by case group and field |
+| `GET /migrate/topics/:id/dmn` | The topic's decision tables and calculations as DMN 1.3 (download) |
+| `GET /migrate/ai` · `POST /migrate/ai/suggest` | AI-assisted field mapping through the workspace's configured model only. Hosted cloud models are refused; with no in-house model the answer is "No AI model connected" |
+| `GET /migrate/templates` · `POST /migrate/templates/:key/create` | Template gallery; creates a project from a template, runs its tests and adds its decision API |
+
+## Adding an importer
+
+An importer is a plug-in in `apps/xrules-backend/src/platform/migrate/`: an object with `key`, `name`, `formats`,
+`detect(text, fileName)`, `assumptions` and `parse(text, opts) → ImportPlan` (`types.ts`). Add it to `IMPORTERS` in
+`index.ts`. An import plan is plain data — topics with steps, rules (decision tables, calculations, scripts), words,
+reason codes, reference tables and the mapping report (one row per source element: kind, target, mapped / partial / unmapped, note).
+Importers never write to the database; `applyPlan` does.
+
+## DMN 1.3 (built)
+
+- A `<definitions>` document in the DMN 1.1–1.3 namespace; decisions are `<decision>` elements with a `<decisionTable>` or `<literalExpression>`.
+- A decision's output name is its variable name (or the decision name); table input columns read the word named by their `inputExpression` text. Names with spaces become data paths with underscores.
+- Hit policies: UNIQUE, FIRST and ANY map as they are; PRIORITY maps to FIRST in row order (partial); COLLECT, RULE ORDER and OUTPUT ORDER map to COLLECT; aggregations (SUM, COUNT, …) are reported as partial.
+- The DRD (`informationRequirement` / `requiredDecision`) gives the step order: a decision runs after the decisions it requires.
+- FEEL read: numbers, strings, true/false/null, names, `+ - * / **`, comparisons, and/or/not(), if-then-else, and min max sum mean count floor ceiling decimal round exp log.
+  Unary tests: `-`, literals, lists, `< <= > >=`, ranges `[a..b]` `(a..b]` `[a..b)`, `not(…)`, `null`.
+- Not read (reported unmapped): boxed contexts, invocations, relations, lists as values, function definitions, business knowledge models, decision services, for/some/every, filters, date/time/duration values and other FEEL functions.
+- Export writes `inputData` for every word no decision produces, one `decision` per decision table (input/output columns and rules) and one per calculation line (`literalExpression`), linked by `informationRequirement`. Script rules are skipped and listed.
+
+## Strategy design export, `<client_system>` XML (built)
+
+- Root `<client_system>` with a `<data_universe>` of `<data_source>/<characteristic>` (data_type 1 = number, 2 = text).
+- Logic in `<component_lib>`: `user_script_func`, `derived_data`, `sub_pop`, `class_set` (`base_class_set/interval/range`), `strategy_table` (`table/row/col` and `execution_script`), `policy_rule`, `policy_rule_set`, `score_card`, `process_flow`, `subroutine_flow` (`flow_ref`), `tree`, `action_setter`, `business_objective`.
+- The first process flow under `<business_objective_flow>` is the entry. A class-set split at its first level is read as the call split; one topic step is made per call.
+- In a process flow the `<outcome_flow>` is the editor's leaf template and does not run; a process object runs its own step, then nested objects, then the chosen branch (sub-population True/False, class-set band, tree outcome).
+- A user function's parameters are the unqualified names (no dot) its script reads, in order of first use.
+- Class-set ranges: quoted lists (`"A","B"`), single numbers, or bands like `15000-29999.99`, `lo-1.99`, `30000-high`.
+- Dates compare as day numbers; `SYSTEMDATE` is the case's `decisionDate` (or today).
+- Policy rule sets: rules fire per category; the decision category is the first category in the category sequence with a fired rule, else the last one; reason codes are listed by category order, then rule priority.
+- Each step is a Script rule that carries the strategy model and the runtime (`strategy-runtime.ts`); the strategy runs as written, with no hand translation. Strategy tables and class sets are also created as decision tables beside the steps for reading.
+- **Field map** (optional JSON): `{ inputs: [{ from: "<your word>", to: "<legacy path>", values?: { "Female": "F" }, code?: true }], outputs: [{ to: "<your word>", from: "<legacy path>", values?, join?: ":" }], stopWhen?: { path, in: [...] } }`.
+  It pairs the calling system's names and codes with the legacy data dictionary; `code: true` keeps the code before ":"; `stopWhen` stops the call sequence when a call answers with a final outcome. Without a map the steps read and write the legacy paths themselves.
+- Not read (reported): component types not listed above, and any script the parser cannot read.
+
+## Blaze Advisor SRL / XML (planned)
+
+- SRL text: rules as `rule <name> is if <condition> then <actions>.`; rulesets become rule lines in a step; `NdDecisionTable` XML becomes decision tables.
+- Ruleflows (`NdRuleflow`) give the step order; BOM classes (`NdBomClass`) give the words with dotted paths.
+- Out of scope: Java/SRL functions with side effects and pattern-matching rules over collections (reported unmapped).
+
+## Pega decision rules (planned)
+
+- An exported archive or XML with `Rule-Declare-DecisionTable`, `Rule-Declare-DecisionTree`, `Rule-Obj-When`, `Rule-Decision-Scorecard` (`pxObjClass`).
+- Decision table: `pyColumns` inputs (`.Prop`), `pyRows` conditions, `pyReturn` results; "Evaluate all rows" → COLLECT, else FIRST. Trees flatten to ordered tables; when rules become rule lines; scorecards keep their cut-offs.
+- Out of scope: strategies (Next-Best-Action canvases), data pages and activities.
+
+## Reference templates
+
+Credit card origination, Credit line increase, Portfolio management / B-score and Payment holiday (skip / defer) are built;
+Personal loan and Collections are listed as coming. Every built template ships its words, a steps topic (tables and
+calculations), reason codes, test cases and a decision API. All names, cut-offs and cases are made up.
+`src/__tests__/migrate.test.ts` checks that every template test case passes and that each built template has steps, reasons and cases.

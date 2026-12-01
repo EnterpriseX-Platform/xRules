@@ -1,0 +1,176 @@
+'use client';
+// Import from another decision engine: drop the export, read the mapping report, create the project, then rerun the
+// legacy test cases against the import and see the match rate. Also exports a topic as DMN 1.3.
+import Link from 'next/link';
+import { useEffect, useMemo, useState } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { PageContent } from '@/components/layout/AppShell';
+import { PageHead, Btn, Notice, Tag, Table, Td, Tabs, Input, Panel, DropZone, fileToBase64, pct } from '@/components/pipeline/ui';
+import { api } from '@/lib/api';
+
+type Row = { source: string; kind: string; target: string; status: 'mapped' | 'partial' | 'unmapped'; note?: string };
+type Preview = { importer: { key: string; name: string }; name: string; summary: any; report: Row[]; topics: { name: string; steps: { name: string; rules: { name: string; type: string }[] }[] }[]; reference: { name: string; rows: number }[] };
+type Imported = { projectId: string; topics: { topicId: string; name: string; rules: number }[]; summary: any };
+type Compare = { cases: number; casesAllPass: number; checks: number; pass: number; ms: number; byField: Record<string, { pass: number; total: number }>; groups: Record<string, { cases: number; allPass: number; checks: number; pass: number }>; rows: { name: string; checks: number; pass: number; error?: string | null; diffs: { field: string; got: any; want: any }[] }[] };
+
+const readText = (f: File) => new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result || '')); r.onerror = rej; r.readAsText(f); });
+const show = (v: any) => (v === null || v === undefined || v === '' ? '—' : Array.isArray(v) ? v.join(':') : typeof v === 'object' ? JSON.stringify(v) : String(v));
+
+export default function ImportPage() {
+  const qc = useQueryClient();
+  const { data: importers = [] } = useQuery({ queryKey: ['migrate-importers'], queryFn: () => api.get<any[]>('/migrate/importers') });
+  const { data: ai } = useQuery({ queryKey: ['migrate-ai'], queryFn: () => api.get<{ connected: boolean; message?: string; model?: string }>('/migrate/ai') });
+  const [file, setFile] = useState<{ name: string; base64: string; size: number } | null>(null);
+  const [fieldMap, setFieldMap] = useState<{ name: string; map: any } | null>(null);
+  const [name, setName] = useState('');
+  const [err, setErr] = useState<string | null>(null);
+  const [filter, setFilter] = useState('Unmapped');
+  const [projectId, setProjectId] = useState<string | null>(null);
+  useEffect(() => { const p = new URLSearchParams(window.location.search).get('project'); if (p) setProjectId(p); }, []);
+
+  const body = () => ({ base64: file!.base64, fileName: file!.name, name: name.trim() || undefined, fieldMap: fieldMap?.map });
+  const preview = useMutation({ mutationFn: () => api.post<Preview>('/migrate/preview', body()), onSuccess: () => setErr(null), onError: (e: any) => setErr(e?.message || 'Could not read the file') });
+  const create = useMutation({ mutationFn: () => api.post<Imported>('/migrate/import', body()), onSuccess: r => { setErr(null); setProjectId(r.projectId); qc.invalidateQueries({ queryKey: ['projects'] }); }, onError: (e: any) => setErr(e?.message || 'Import failed') });
+  const { data: done } = useQuery({ queryKey: ['migrate-project', projectId], enabled: !!projectId, queryFn: () => api.get<{ projectId: string; topics: { id: string; name: string; migration: any; compare: Compare | null }[] }>(`/migrate/projects/${projectId}`) });
+
+  const p = preview.data;
+  const rows = useMemo(() => (p?.report || done?.topics?.[0]?.migration?.report || []) as Row[], [p, done]);
+  const sum = p?.summary || done?.topics?.[0]?.migration?.summary;
+  const shown = rows.filter(r => filter === 'All' || r.status === filter.toLowerCase());
+
+  return (
+    <PageContent>
+      <PageHead title="Import from another engine" actions={<Link href="/projects/templates" className="h-10 px-4 inline-flex items-center text-[14px] text-[#0f62fe] hover:underline">Start from a template</Link>} />
+      {err && <div className="mb-4"><Notice kind="error">{err}</Notice></div>}
+
+      {!projectId && (
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] mb-8">
+          <Panel title="Rule export">
+            <div className="space-y-4">
+              <DropZone accept=".xml,.dmn,.srl,.zip,.csv" onFile={async f => { setErr(null); preview.reset(); setFile({ name: f.name, size: f.size, base64: await fileToBase64(f) }); }}
+                label={file ? `${file.name} (${Math.round(file.size / 1024)} KB) — drop another file to replace` : 'Drop a DMN file or a strategy design export here, or click to choose'} />
+              <DropZone accept=".json" onFile={async f => { try { setFieldMap({ name: f.name, map: JSON.parse(await readText(f)) }); setErr(null); } catch { setErr(`${f.name} is not a JSON field map`); } }}
+                label={fieldMap ? `Field map: ${fieldMap.name} (${(fieldMap.map?.inputs || []).length} inputs, ${(fieldMap.map?.outputs || []).length} outputs)` : 'Field map (optional): drop a JSON file that pairs your words with the legacy data names'} />
+              <Input label="Project name" id="imp-name" value={name} onChange={(e: any) => setName(e.target.value)} placeholder={p?.name || 'Imported strategy'} />
+              <div className="flex gap-2 flex-wrap">
+                <Btn kind="secondary" disabled={!file || preview.isPending} onClick={() => preview.mutate()}>{preview.isPending ? 'Reading…' : 'Read file'}</Btn>
+                <Btn disabled={!file || create.isPending} onClick={() => create.mutate()}>{create.isPending ? 'Creating project…' : 'Create project'}</Btn>
+              </div>
+              <div className="text-[14px] text-[#525252]">AI-assisted mapping: {ai?.connected ? <span className="text-[#161616]">{ai.model}</span> : <span className="text-[#161616]">No AI model connected</span>}</div>
+            </div>
+          </Panel>
+          <Panel title="Importers">
+            <table className="w-full text-[14px]">
+              <tbody>
+                {importers.map((i: any) => (
+                  <tr key={i.key} className="border-b border-[#e0e0e0] align-top">
+                    <td className="py-3 pr-4 text-[#161616]">{i.name}<div className="text-[13px] text-[#6f6f6f]">{i.formats.join(' ')}</div></td>
+                    <td className="py-3 whitespace-nowrap">{i.ready ? <Tag tone="green">Ready</Tag> : <Tag>Planned</Tag>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <Link href="#formats" className="text-[14px] text-[#0f62fe] hover:underline inline-block mt-3">Format assumptions</Link>
+          </Panel>
+        </div>
+      )}
+
+      {projectId && done && <Results done={done} />}
+
+      {(p || sum) && (
+        <section className="mb-8">
+          <h2 className="text-[20px] leading-7 mb-3">Mapping report{p ? ` · ${p.importer.name}` : ''}</h2>
+          <div className="flex gap-8 flex-wrap mb-4 text-[14px]">
+            <span><span className="text-[28px] leading-9">{sum.mapped}</span> mapped</span>
+            <span><span className="text-[28px] leading-9">{sum.partial}</span> partial</span>
+            <span><span className="text-[28px] leading-9">{sum.unmapped}</span> unmapped</span>
+            <span><span className="text-[28px] leading-9">{sum.steps}</span> steps</span>
+            <span><span className="text-[28px] leading-9">{sum.tables}</span> tables to read</span>
+          </div>
+          {p && (
+            <div className="mb-4 text-[14px]">
+              {p.topics.map(t => <div key={t.name}><span className="text-[#161616]">{t.name}</span>: {t.steps.map(s => s.name).join(' → ')}</div>)}
+            </div>
+          )}
+          <Table head={['Kind', 'Mapped', 'Partial', 'Unmapped']}>
+            {Object.entries(sum.kinds as Record<string, any>).map(([k, v]) => <tr key={k}><Td>{k}</Td><Td>{v.mapped}</Td><Td>{v.partial}</Td><Td>{v.unmapped}</Td></tr>)}
+          </Table>
+          <div className="mt-6"><Tabs tabs={['Unmapped', 'Partial', 'Mapped', 'All']} value={filter} onChange={setFilter} /></div>
+          <Table head={['Source element', 'Kind', 'Becomes', 'Status', 'Note']} empty={<span>Nothing {filter.toLowerCase()}</span>}>
+            {shown.slice(0, 400).map((r, i) => <tr key={i}><Td className="max-w-[420px] truncate">{r.source}</Td><Td>{r.kind}</Td><Td className="max-w-[320px] truncate">{r.target}</Td><Td><Tag tone={r.status === 'mapped' ? 'green' : r.status === 'partial' ? 'orange' : 'red'}>{r.status}</Tag></Td><Td className="max-w-[360px] truncate">{r.note || ''}</Td></tr>)}
+          </Table>
+          {shown.length > 400 && <div className="text-[13px] text-[#6f6f6f] mt-2">First 400 of {shown.length} rows</div>}
+        </section>
+      )}
+
+      <section id="formats" className="mb-8">
+        <h2 className="text-[20px] leading-7 mb-3">Format assumptions</h2>
+        {importers.map((i: any) => (
+          <div key={i.key} className="mb-4">
+            <h3 className="text-[16px] text-[#161616] mb-1">{i.name}{i.ready ? '' : ' (planned)'}</h3>
+            <ul className="list-disc pl-5 text-[14px] text-[#393939] space-y-1">{i.assumptions.map((a: string, k: number) => <li key={k}>{a}</li>)}</ul>
+          </div>
+        ))}
+      </section>
+    </PageContent>
+  );
+}
+
+function Results({ done }: { done: { projectId: string; topics: { id: string; name: string; migration: any; compare: Compare | null }[] } }) {
+  const qc = useQueryClient();
+  const [err, setErr] = useState<string | null>(null);
+  const [only, setOnly] = useState('Differences');
+  const run = useMutation({
+    mutationFn: ({ topicId, cases }: { topicId: string; cases: any[] }) => api.post<Compare>(`/migrate/topics/${topicId}/compare`, { cases }),
+    onSuccess: () => { setErr(null); qc.invalidateQueries({ queryKey: ['migrate-project', done.projectId] }); }, onError: (e: any) => setErr(e?.message || 'Compare failed'),
+  });
+  return (
+    <section className="mb-8 space-y-6">
+      {err && <Notice kind="error">{err}</Notice>}
+      {done.topics.map(t => {
+        const c = run.data && run.variables?.topicId === t.id ? run.data : t.compare;
+        const rows = (c?.rows || []).filter(r => only === 'All' || r.diffs.length || r.error);
+        return (
+          <Panel key={t.id} title={t.name} actions={<span className="flex gap-4 text-[14px]">
+            <Link href={`/p/${done.projectId}/topics/${t.id}`} className="text-[#0f62fe] hover:underline">Open topic</Link>
+            <button type="button" onClick={async () => { const x = await fetchDmn(t.id); if (x) download(`${t.name}.dmn`, x); else setErr('Could not export DMN'); }} className="text-[#0f62fe] hover:underline">Export DMN</button>
+          </span>}>
+            <div className="space-y-4">
+              {t.migration && <div className="text-[14px] text-[#525252]">From {t.migration.file || t.migration.importerName} · {t.migration.summary?.mapped} mapped · {t.migration.summary?.partial} partial · {t.migration.summary?.unmapped} unmapped</div>}
+              <DropZone accept=".json" onFile={async f => { try { const cases = JSON.parse(await readText(f)); run.mutate({ topicId: t.id, cases: Array.isArray(cases) ? cases : cases.cases || [] }); } catch { setErr(`${f.name} is not a JSON list of cases`); } }}
+                label={run.isPending && run.variables?.topicId === t.id ? 'Running the cases…' : 'Rerun and compare: drop the legacy test cases (JSON: name, input, expected)'} />
+              {c && (
+                <>
+                  <div className="flex gap-8 flex-wrap text-[14px]">
+                    <span><span className="text-[28px] leading-9">{c.pass} / {c.checks}</span> checks match ({pct(c.pass, c.checks)}%)</span>
+                    <span><span className="text-[28px] leading-9">{c.casesAllPass} / {c.cases}</span> cases match in full</span>
+                    <span><span className="text-[28px] leading-9">{(c.ms / 1000).toFixed(1)} s</span> to run</span>
+                  </div>
+                  <Table head={['Case group', 'Cases', 'Cases in full', 'Checks', 'Match']}>
+                    {Object.entries(c.groups).map(([g, v]) => <tr key={g}><Td>{g}</Td><Td>{v.cases}</Td><Td>{v.allPass}</Td><Td>{v.pass} / {v.checks}</Td><Td>{pct(v.pass, v.checks)}%</Td></tr>)}
+                  </Table>
+                  <Table head={['Field', 'Match', 'Of', '%']}>
+                    {Object.entries(c.byField).sort((a, b) => a[1].pass / a[1].total - b[1].pass / b[1].total).map(([f, v]) => <tr key={f}><Td>{f}</Td><Td>{v.pass}</Td><Td>{v.total}</Td><Td>{pct(v.pass, v.total)}%</Td></tr>)}
+                  </Table>
+                  <Tabs tabs={['Differences', 'All']} value={only} onChange={setOnly} />
+                  <Table head={['Case', 'Checks', 'Field', 'Import', 'Expected']} empty={<span>No differences</span>}>
+                    {rows.slice(0, 300).flatMap(r => (r.error ? [{ field: 'error', got: r.error, want: '' }] : r.diffs.length ? r.diffs : [{ field: '', got: '', want: '' }]).map((d, i) => (
+                      <tr key={r.name + i}><Td>{i ? '' : r.name}</Td><Td>{i ? '' : `${r.pass} / ${r.checks}`}</Td><Td>{d.field}</Td><Td className="max-w-[280px] truncate">{show(d.got)}</Td><Td className="max-w-[280px] truncate">{show(d.want)}</Td></tr>
+                    )))}
+                  </Table>
+                </>
+              )}
+            </div>
+          </Panel>
+        );
+      })}
+    </section>
+  );
+}
+
+async function fetchDmn(topicId: string): Promise<string | null> {
+  try { return (await api.get<{ xml: string }>(`/migrate/topics/${topicId}/dmn-text`)).xml; } catch { return null; }
+}
+function download(name: string, text: string) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/xml' })); a.download = name.replace(/[^\w.-]+/g, '_'); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}

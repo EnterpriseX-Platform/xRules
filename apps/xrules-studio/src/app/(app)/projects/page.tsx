@@ -28,10 +28,14 @@ export default function ProjectsPage() {
           { label: 'Total', value: projects.length },
         ]}
         actions={
-          <button className="btn-primary" onClick={() => setShowCreate(true)}>
-            <Plus className="h-3.5 w-3.5" />
-            New project
-          </button>
+          <div className="flex items-center gap-4">
+            <Link href="/projects/templates" className="text-[14px] text-[#0f62fe] hover:underline">Start from a template</Link>
+            <Link href="/projects/import" className="text-[14px] text-[#0f62fe] hover:underline">Import from another engine</Link>
+            <button className="btn-primary" onClick={() => setShowCreate(true)}>
+              <Plus className="h-3.5 w-3.5" />
+              New project
+            </button>
+          </div>
         }
       />
 
