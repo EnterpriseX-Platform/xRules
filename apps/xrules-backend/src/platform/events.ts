@@ -183,13 +183,13 @@ export async function loadEventFlow(flowId: string) {
 export async function stats(flow: any, cfg: EventConfig) {
   const perMin = await prisma.$queryRawUnsafe<any[]>(`SELECT to_char(date_trunc('minute', "doneAt"), 'YYYY-MM-DD"T"HH24:MI') AS m, count(*)::int AS n,
       count(*) FILTER (WHERE payload->>'ok' = 'false')::int AS failed, COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY (payload->>'ms')::float), 0) AS p95
-    FROM queue_jobs WHERE queue = 'event.done' AND status = 'DONE' AND payload->>'flowId' = $1 AND "doneAt" >= now() - interval '60 minutes' GROUP BY 1 ORDER BY 1`, flow.id);
+    FROM queue_jobs WHERE queue = 'event.done' AND status = 'DONE' AND payload->>'flowId' = $1 AND "doneAt" >= $2 GROUP BY 1 ORDER BY 1`, flow.id, new Date(Date.now() - 3600_000));
   const totals = await prisma.$queryRawUnsafe<any[]>(`SELECT count(*)::int AS n, count(*) FILTER (WHERE payload->>'ok' = 'false')::int AS failed,
       COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY (payload->>'ms')::float), 0) AS p50, COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY (payload->>'ms')::float), 0) AS p95,
       min("doneAt") AS first, max("doneAt") AS last
-    FROM queue_jobs WHERE queue = 'event.done' AND status = 'DONE' AND payload->>'flowId' = $1 AND "doneAt" >= now() - interval '24 hours'`, flow.id);
+    FROM queue_jobs WHERE queue = 'event.done' AND status = 'DONE' AND payload->>'flowId' = $1 AND "doneAt" >= $2`, flow.id, new Date(Date.now() - 86400_000));
   const outcomes = await prisma.$queryRawUnsafe<any[]>(`SELECT payload->>'outcome' AS outcome, count(*)::int AS n FROM queue_jobs
-    WHERE queue = 'event.done' AND status = 'DONE' AND payload->>'flowId' = $1 AND "doneAt" >= now() - interval '24 hours' GROUP BY 1 ORDER BY 2 DESC`, flow.id);
+    WHERE queue = 'event.done' AND status = 'DONE' AND payload->>'flowId' = $1 AND "doneAt" >= $2 GROUP BY 1 ORDER BY 2 DESC`, flow.id, new Date(Date.now() - 86400_000));
   const t = totals[0] || {};
   const span = t.first && t.last ? Math.max(1, (new Date(t.last).getTime() - new Date(t.first).getTime()) / 1000) : 0;
   let lag: any = null; let lagError: string | null = null;
