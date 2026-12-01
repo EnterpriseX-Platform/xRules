@@ -25,6 +25,7 @@ import { InputFields, flowFields } from '@/components/test/FieldsEditor';
 import { TestSheet } from '@/components/test/TestSheet';
 import { TestBadge } from '@/components/test/TestBadge';
 import { Modal } from './ui';
+import { TryRequest } from './TryRequest';
 import { GoLive } from '@/components/GoLive';
 import { StrategySteps } from '@/components/topic/StrategySteps';
 import { useTerms } from '@/lib/terms';
@@ -79,6 +80,8 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
   const { label: termLabel } = useTerms(projectId);
   const [casesOpen, setCasesOpen] = useState(false);
   const [testInput, setTestInput] = useState('{}');
+  const [tryParams, setTryParams] = useState<Record<string, string>>({});
+  const [caseFrom, setCaseFrom] = useState('');
   const { data: projRules } = useQuery({ queryKey: ['rules', flow?.projectId], queryFn: () => api.get<any>(`/rules?project_id=${flow?.projectId}`), enabled: !!flow?.projectId });
   const ruleList: any[] = Array.isArray(projRules) ? projRules : ((projRules as any)?.data || (projRules as any)?.items || []);
   const [testResult, setTestResult] = useState<any | null>(null);
@@ -191,7 +194,12 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
         case 'score': return `${f(o.scored)} scored · average ${o.average ?? '—'}`;
         case 'rank': return `Top priority ${o.top ?? '—'}`;
         case 'pick': return o.left !== undefined ? `${f(o.picked)} picked · ${f(o.used)} used · ${f(o.left)} left` : `${f(o.picked)} picked`;
-        default: return t.status === 'skipped' ? 'Skipped' : undefined; } };
+        default: {
+          if (t.status === 'skipped') return 'Skipped';
+          // one short line from the step's answer: the branch it took, the outcome, the status
+          const v = o.branch ?? o.arm ?? o.outcome ?? (o.status != null ? `status ${o.status}` : undefined) ?? (o.answered != null ? `${o.answered} of ${o.ran} answered` : undefined) ?? (o.product ? `product ${o.product}` : undefined);
+          return v != null ? String(v) : undefined;
+        } } };
     const by = new Map(steps.map(t => [t.nodeId, t]));
     return nodes.map(n => { const t = by.get(n.id); const out = t && line(t); return t ? { ...n, data: { ...n.data, __out: out, __status: t.status } } : n; });
   }, [nodes, testResult]);
@@ -201,11 +209,13 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
     const count = (t: any) => { const o = t?.output || {}; return o.kept ?? o.picked ?? o.count ?? o.ranked ?? o.scored; };
     return edges.map(e => {
       const a = by.get(e.source), b = by.get(e.target);
-      if (!a || !b || a.status !== 'ok') return e;
+      if (!a || !b || a.status === 'error') return e;
+      // after a branch, only the line it took is on the run path
+      if (e.sourceHandle && a.output?.branch !== undefined && !['r', 'error'].includes(String(e.sourceHandle))) { const n: any = nodes.find(x => x.id === e.source); const br = [...(n?.data?.branches || []), ...(n?.data?.cases || [])].find((x: any) => String(x.id) === String(e.sourceHandle)); const name = br ? (br.label || br.condition || br.equals) : e.sourceHandle === 'else' ? 'Otherwise' : undefined; if (name !== undefined && name !== a.output.branch) return e; }
       const c = count(a);
       return { ...e, ...RUN_EDGE, ...(c != null ? { label: Number(c).toLocaleString('en-US'), labelShowBg: true, labelBgPadding: [6, 2] as [number, number], labelBgBorderRadius: 10, labelBgStyle: { fill: '#2E9A5B' }, labelStyle: { fill: '#fff', fontFamily: "'IBM Plex Mono', monospace", fontSize: 11.5, fontWeight: 600 } } : {}) };
     });
-  }, [edges, testResult]);
+  }, [edges, nodes, testResult]);
   // several lines into the left side of one step: one port each, in the order of where they come from
   const drawn = useMemo(() => {
     const pos = new Map(shown.map((n: any) => [n.id, n.position?.y ?? 0]));
@@ -222,7 +232,8 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
   const testRun = useMutation({
     mutationFn: async () => {
       let input: any;
-      try { input = JSON.parse(testInput || '{}'); } catch (e: any) { return { error: `Input is not valid JSON — ${e.message}` }; }
+      try { input = JSON.parse(testInput || '{}'); } catch (e: any) { return { error: `The request is not valid JSON: ${e.message}` }; }
+      if (kind === 'api') input = { params: tryParams, query: {}, body: input, headers: { 'x-request-id': `try-${Date.now().toString(36)}` } };
       return api.post<any>(`/flows/${flowId}/run`, { graph: graphToSave(), input });
     },
     onSuccess: r => setTestResult(r),
@@ -277,7 +288,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
           {isStrategy && <div role="tablist" aria-label="View" className="flex border border-[#8d8d8d] mr-2">{(['steps', 'canvas'] as const).map(v => <button key={v} role="tab" aria-selected={shownView === v} onClick={() => setView(v)} className={`h-9 px-4 text-[14px] ${shownView === v ? 'bg-[#161616] text-white' : 'hover:bg-[#e8e8e8]'}`}>{v === 'steps' ? 'Steps' : 'Canvas'}</button>)}</div>}
           {dirty && <button className="h-10 px-3 text-[14px] text-[#525252] hover:bg-[#e8e8e8]" onClick={() => load(flow)}>Discard</button>}
           {!published && !dirty && !pendingReview && <button className="h-10 px-3 text-[14px] text-[#da1e28] hover:bg-[#fff1f1]" onClick={async () => { if (!window.confirm('Archive this flow? It leaves its topic and the list; its history is kept.')) return; await api.post(`/flows/${flowId}/archive`, {}); window.location.href = (flow as any).topicId ? `/p/${projectId}/topics/${(flow as any).topicId}/choose` : backHref; }}>Archive</button>}
-          {kind === 'decision' && <button className={`h-10 px-4 text-[14px] border flex items-center gap-2 ${testOpen ? 'bg-[#161616] text-white border-[#161616]' : 'border-[#8d8d8d] text-[#161616] hover:bg-[#e8e8e8]'}`} onClick={() => { setTestOpen(o => !o); setSelectedId(null); }}><Play className="h-4 w-4" /> Test</button>}
+          {(kind === 'decision' || kind === 'api' || kind === 'integration') && <button className={`h-10 px-4 text-[14px] border flex items-center gap-2 ${testOpen ? 'bg-[#161616] text-white border-[#161616]' : 'border-[#8d8d8d] text-[#161616] hover:bg-[#e8e8e8]'}`} onClick={() => { setTestOpen(o => !o); setSelectedId(null); }}><Play className="h-4 w-4" /> {kind === 'api' ? 'Try' : 'Test'}</button>}
           {kind === 'data' && <>
             <button className="h-10 px-4 text-[14px] border border-[#8d8d8d] hover:bg-[#e8e8e8] flex items-center gap-2 whitespace-nowrap" onClick={() => doPreview.mutate()} disabled={doPreview.isPending}><Eye className="h-4 w-4" /> Preview</button>
             <button className="h-10 px-4 text-[14px] border border-[#8d8d8d] hover:bg-[#e8e8e8] flex items-center gap-2 whitespace-nowrap disabled:text-[#8d8d8d]" onClick={() => runNow.mutate()} disabled={runNow.isPending || !published}><Play className="h-4 w-4" /> Run</button>
@@ -399,9 +410,10 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
               <button className="ml-auto h-8 w-8 flex items-center justify-center hover:bg-[#e8e8e8]" onClick={() => setTestOpen(false)} aria-label="Close"><X className="h-4 w-4" /></button>
             </div>
             <div className="p-4 border-b border-[#e0e0e0] space-y-2">
-              <InputFields fields={flowFields({ graph: { nodes } }, ruleList).inputs}
+              {kind === 'api' ? <TryRequest nodes={nodes} projectId={flow?.projectId} params={tryParams} setParams={setTryParams} body={testInput} setBody={setTestInput} caseFrom={caseFrom} setCaseFrom={setCaseFrom} />
+              : <InputFields fields={flowFields({ graph: { nodes } }, ruleList).inputs}
                 value={(() => { try { return JSON.parse(testInput || '{}'); } catch { return {}; } })()}
-                onChange={v => setTestInput(JSON.stringify(v))} />
+                onChange={v => setTestInput(JSON.stringify(v))} />}
               <button className="h-10 w-full text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:bg-[#c6c6c6] flex items-center justify-center gap-2" disabled={testRun.isPending} onClick={() => testRun.mutate()}><Play className="h-4 w-4" /> Run</button>
             </div>
             <div className="flex-1 overflow-y-auto">
@@ -411,13 +423,16 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
                 {testResult.duration_ms !== undefined && <span className="ml-auto text-[12px] text-[#525252] tabular-nums">{testResult.duration_ms} ms</span>}
               </div>}
               {testResult?.error && <div className="px-4 py-3 text-[13px] text-[#a2191f]">{testResult.error}</div>}
-              {testResult && 'output' in testResult && <pre className="px-4 py-3 font-mono text-[12px] text-[#161616] whitespace-pre-wrap break-all border-b border-[#e0e0e0]">{JSON.stringify(testResult.output, null, 2)}</pre>}
+              {testResult?.output?.__apiResponse && <div className="px-4 pt-3 text-[13px] text-[#161616]">Answer <span className="font-mono tabular-nums">{testResult.output.status}</span></div>}
+              {testResult && 'output' in testResult && testResult.output?.__apiResponse && <pre className="px-4 py-3 font-mono text-[12px] text-[#161616] whitespace-pre-wrap break-all border-b border-[#e0e0e0]">{JSON.stringify(testResult.output.body, null, 2)}</pre>}
+              {testResult && 'output' in testResult && !testResult.output?.__apiResponse && <pre className="px-4 py-3 font-mono text-[12px] text-[#161616] whitespace-pre-wrap break-all border-b border-[#e0e0e0]">{JSON.stringify(testResult.output, null, 2)}</pre>}
               {Array.isArray(testResult?.output?.picked) && <WhyList out={testResult.output} />}
               {testResult?.trace && <div className="px-2 py-2"><TraceView steps={testResult.trace} /></div>}
             </div>
           </div>
         )}
-        {selected && <StepInspector node={selected} nodes={nodes} projectId={flow.projectId} onChange={updateNode} onRemove={removeNode} onClose={() => setSelectedId(null)} />}
+        {selected && <StepInspector node={selected} nodes={nodes} projectId={flow.projectId} onChange={updateNode} onRemove={removeNode} onClose={() => setSelectedId(null)}
+          ran={(testResult?.trace || []).filter((t: any) => t.nodeId === selected.id)} />}
       </div>
 
       {preview && <PreviewDrawer result={preview} onClose={() => setPreview(null)} />}

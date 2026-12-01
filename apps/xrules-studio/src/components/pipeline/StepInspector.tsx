@@ -30,8 +30,8 @@ const Area = ({ id, value, onChange, rows = 5 }: any) => (
   <textarea id={id} rows={rows} className="w-full bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 py-2 font-mono text-[13px] focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2" value={value ?? ''} onChange={e => onChange(e.target.value)} />
 );
 
-export function StepInspector({ node, nodes = [], projectId, onChange, onRemove, onClose }: {
-  node: Node; nodes?: Node[]; projectId: string; onChange: (id: string, data: any) => void; onRemove: (id: string) => void; onClose: () => void;
+export function StepInspector({ node, nodes = [], projectId, onChange, onRemove, onClose, ran = [] }: {
+  node: Node; nodes?: Node[]; projectId: string; onChange: (id: string, data: any) => void; onRemove: (id: string) => void; onClose: () => void; ran?: any[];
 }) {
   const m = metaFor(node.type);
   const d = node.data || {};
@@ -64,6 +64,19 @@ export function StepInspector({ node, nodes = [], projectId, onChange, onRemove,
         <button className="h-8 w-8 flex items-center justify-center hover:bg-[#e8e8e8]" onClick={onClose} aria-label="Close"><X className="h-4 w-4" /></button>
       </div>
       <div className="flex-1 overflow-y-auto p-4 space-y-5">
+        {ran.length > 0 && (
+          <div className="border border-[#e0e0e0] bg-white">
+            <div className="px-3 h-9 flex items-center gap-2 border-b border-[#e0e0e0] text-[13px]">
+              <span className="font-semibold">Last try</span>
+              <span className={ran[ran.length - 1].status === 'error' ? 'text-[#a2191f]' : 'text-[#198038]'}>{ran[ran.length - 1].status === 'error' ? 'Failed' : ran[ran.length - 1].status === 'skipped' ? 'Skipped' : 'Ran'}</span>
+              <span className="ml-auto tabular-nums text-[#525252]">{ran[ran.length - 1].ms} ms</span>
+            </div>
+            {ran[ran.length - 1].note && <div className="px-3 py-2 text-[13px] text-[#525252] border-b border-[#e0e0e0]">{ran[ran.length - 1].note}</div>}
+            {ran[ran.length - 1].input !== undefined && <><div className="px-3 pt-2 text-[12px] text-[#525252]">In</div><pre className="px-3 pb-2 font-mono text-[12px] whitespace-pre-wrap break-all max-h-40 overflow-auto">{JSON.stringify(ran[ran.length - 1].input, null, 2)}</pre></>}
+            <div className="px-3 pt-2 text-[12px] text-[#525252]">Out</div>
+            <pre className="px-3 pb-2 font-mono text-[12px] whitespace-pre-wrap break-all max-h-56 overflow-auto">{JSON.stringify(ran[ran.length - 1].output ?? null, null, 2)}</pre>
+          </div>
+        )}
         <Field label="Step name" htmlFor="st-label"><Text id="st-label" value={d.label} onChange={(v: string) => set({ label: v })} placeholder={m.title} /></Field>
 
         {k === 'trigger' && <Field label="Starts on"><Dropdown value={d.type || 'schedule'} onChange={v => set({ type: v })} options={[{ value: 'schedule', label: 'Schedule' }, { value: 'webhook', label: 'Incoming webhook' }, { value: 'manual', label: 'Manual' }]} /></Field>}
