@@ -82,8 +82,7 @@ export default function HomePage() {
           <div className="bg-white border border-[#e0e0e0]">
             {needs.map(n => (
               <div key={n.key} className="flex items-start gap-4 px-5 py-3 border-b border-[#e0e0e0] last:border-b-0">
-                <div className="flex-1 min-w-0"><div className={`text-[14px] ${n.bad ? 'text-[#da1e28]' : 'text-[#161616]'}`}>{n.title}</div>{n.sub && <div className="text-[12px] text-[#525252] truncate">{n.sub}</div>}</div>
-                <Link prefetch={false} href={n.href} className="text-[14px] whitespace-nowrap">{n.act}</Link>
+                <div className="flex-1 min-w-0"><Link prefetch={false} href={n.href} className={`text-[14px] hover:underline ${n.bad ? 'text-[#da1e28]' : 'text-[#0f62fe]'}`}>{n.title}</Link>{n.sub && <div className="text-[12px] text-[#525252] truncate">{n.sub}</div>}</div>
               </div>))}
             {perms.write && (h.libraryBehind || []).map((b: any) => (
               <div key={`l${b.ruleId}`} className="flex flex-wrap items-start gap-x-4 gap-y-1 px-5 py-3 border-b border-[#e0e0e0] last:border-b-0">

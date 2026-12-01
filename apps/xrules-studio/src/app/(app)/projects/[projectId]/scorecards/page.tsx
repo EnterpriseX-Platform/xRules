@@ -1,4 +1,6 @@
 'use client';
+import { LifecycleBar } from '@/components/ui/Lifecycle';
+import { Status } from '@/components/ui/frame';
 // Scorecards: the contract products see (inputs, outputs, version, owner, approval), the versions Model Validation
 // approves, the products that pin a version, and the impact of a new version on each product before it adopts.
 import { useState } from 'react';
@@ -33,7 +35,7 @@ export default function ScorecardsPage() {
 
   return (
     <div className="page-pad max-w-[1280px]">
-      <h1 className="text-[28px] leading-9 text-[#161616] mb-4">Scorecards</h1>
+      <div className="page-head"><h1 className="text-[28px] leading-9 text-[#161616]">Scorecards</h1></div>
       {err && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
       {!(list as any[]).length && <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">No scorecards in this project yet</div>}
       <div className="grid gap-4 lg:grid-cols-[280px_1fr] items-start">
@@ -49,6 +51,11 @@ export default function ScorecardsPage() {
         {sc && <div className="space-y-4">
           <div className="bg-white p-4">
             <div className="text-[20px]">Scorecard {sc.code} · {sc.name}</div>
+            <div className="mt-2">{(() => {
+              const last = sc.versions?.[0]; const waiting = last?.status === 'Waiting for Model Validation';
+              const stage = sc.draftChanged ? 'Draft' : waiting ? 'Waiting approval' : sc.products?.length && sc.latestApproved ? 'Live' : sc.latestApproved ? 'Ready' : 'Draft';
+              return <LifecycleBar stage={stage} waitingOn={waiting ? sc.approverTeam : sc.draftChanged ? sc.ownerTeam : undefined} />;
+            })()}</div>
             <div className="text-[13px] text-[#525252] mt-1">Owner {sc.ownerTeam} · approved by {sc.approverTeam} · latest approved v{sc.latestApproved ?? '—'}{sc.draftChanged ? ' · draft has changes not in a version' : ''}</div>
             <div className="grid md:grid-cols-2 gap-6 mt-4">
               <div>
@@ -80,7 +87,7 @@ export default function ScorecardsPage() {
             <Table head={['Version', 'Status', 'Note', 'Made', 'Approved', '']}>
               {sc.versions.map((v: any) => (
                 <tr key={v.version}>
-                  <Td>v{v.version}</Td><Td>{v.status}</Td><Td className="whitespace-normal">{v.note}</Td><Td>{fmtTime(v.at)}</Td>
+                  <Td>v{v.version}</Td><Td><Status tone={v.status === 'Approved' ? 'pass' : /^Waiting/.test(v.status) ? 'attn' : /Reject|Sent back/.test(v.status) ? 'fail' : 'draft'}>{v.status}</Status></Td><Td className="whitespace-normal">{v.note}</Td><Td>{fmtTime(v.at)}</Td>
                   <Td>{v.approvedBy ? `${v.approvedBy} · ${fmtTime(v.approvedAt)}` : '—'}</Td>
                   <Td>{v.status === 'Waiting for Model Validation' && <div className="flex gap-1"><Btn kind="ghost" onClick={() => decide.mutate({ v: v.version, decision: 'approve' })}>Approve</Btn><Btn kind="ghost" onClick={() => decide.mutate({ v: v.version, decision: 'reject' })}>Send back</Btn></div>}</Td>
                 </tr>

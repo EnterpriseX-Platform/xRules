@@ -1,4 +1,5 @@
 'use client';
+import { lastTopic } from '@/lib/carry';
 // How decisions are going: live decisions of one topic against a baseline (an earlier period, or what the
 // test cases / latest backtest expect). Volume, approval rate, average limit, reason codes, score distribution
 // with PSI, CSI per key input field, and bad rate against expected once outcomes come back.
@@ -33,6 +34,8 @@ export default function DecisionsPage() {
   const qc = useQueryClient();
   const { data: topics } = useQuery({ queryKey: ['dm-topics', projectId], queryFn: () => api.get<any[]>(`/platform/monitor/live/topics?project_id=${projectId}`) });
   const [topic, setTopic] = useState(sp?.get('topic') || '');
+  // arriving from the menu: the product last opened in this project, when it has live decisions
+  useEffect(() => { if (!topic && (topics as any[] | undefined)?.some((t: any) => t.id === lastTopic(projectId))) setTopic(lastTopic(projectId)); }, [topics]);
   useEffect(() => { if (!topic && topics?.length) setTopic(topics[0].id); }, [topics, topic]);
   const fromQ = sp?.get('from'), toQ = sp?.get('to');
   const [range, setRange] = useState<string>(fromQ && toQ ? 'custom' : '24h');

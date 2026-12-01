@@ -158,3 +158,33 @@ export function JumpTo() {
     </div>
   );
 }
+
+/** Bulk select for any list with actions: a custom check box per row and a Carbon batch-action bar. */
+export function useSelection<T extends string>() {
+  const [sel, setSel] = useState<Set<T>>(new Set());
+  return {
+    sel, size: sel.size, has: (id: T) => sel.has(id),
+    toggle: (id: T) => setSel(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; }),
+    setAll: (ids: T[], on: boolean) => setSel(on ? new Set(ids) : new Set()),
+    clear: () => setSel(new Set()),
+  };
+}
+export function SelectBox({ checked, onChange, label }: { checked: boolean; onChange: () => void; label: string }) {
+  return (
+    <button type="button" role="checkbox" aria-checked={checked} aria-label={label} onClick={e => { e.stopPropagation(); onChange(); }}
+      className={`h-4 w-4 flex items-center justify-center border ${checked ? 'bg-[#161616] border-[#161616] text-white' : 'border-[#161616] bg-white'}`}>
+      {checked && <svg viewBox="0 0 12 12" className="h-3 w-3" aria-hidden><path d="M2 6l3 3 5-6" fill="none" stroke="currentColor" strokeWidth="1.6" /></svg>}
+    </button>
+  );
+}
+export function BulkBar({ count, actions, onCancel }: { count: number; actions: { label: string; onClick: () => void; disabled?: boolean }[]; onCancel: () => void }) {
+  if (!count) return null;
+  return (
+    <div className="sticky top-[var(--head-h,0px)] z-10 h-12 flex items-center bg-[#0f62fe] text-white text-[14px]" role="toolbar" aria-label="Bulk actions">
+      <span className="px-4 flex-1">{count} selected</span>
+      {actions.map(a => <button key={a.label} type="button" disabled={a.disabled} onClick={a.onClick} className="h-12 px-4 hover:bg-[#0353e9] disabled:opacity-50">{a.label}</button>)}
+      <span aria-hidden className="w-px h-6 bg-white/40" />
+      <button type="button" onClick={onCancel} className="h-12 px-4 hover:bg-[#0353e9]">Cancel</button>
+    </div>
+  );
+}

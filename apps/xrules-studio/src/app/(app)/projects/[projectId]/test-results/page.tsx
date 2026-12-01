@@ -28,8 +28,11 @@ export default function TestResultsPage() {
   const [kind, setKind] = useState('');
   const { data: caseRuns = [], isFetched } = useQuery({ queryKey: ['case-runs', projectId], queryFn: () => api.get<CaseRun[]>(`/platform/test-runs?kind=topic&project_id=${projectId}`), refetchInterval: 10000 });
   const all = caseRuns as CaseRun[];
-  const list = all.filter(r => !kind || r.targetType === kind);
   const key = (r: CaseRun) => `${r.targetType}:${r.targetId}`;
+  // one row per rule or product (its latest run) unless every run is asked for
+  const [every, setEvery] = useState(false);
+  const firstOf = new Set<string>();
+  const list = all.filter(r => !kind || r.targetType === kind).filter(r => every || (!firstOf.has(key(r)) && !!firstOf.add(key(r))));
   // the run before this one of the same rule or product
   const before = (r: CaseRun) => all.slice(all.indexOf(r) + 1).find(x => key(x) === key(r));
   const changed = (r: CaseRun) => {
@@ -45,13 +48,16 @@ export default function TestResultsPage() {
       <GoLiveByTeam projectId={projectId} />
       <div className="flex items-end gap-4 mt-8 mb-3">
         <h2 className="m-0 flex-1 text-[16px] text-[#161616]">Runs</h2>
+        <button type="button" role="switch" aria-checked={every} onClick={() => setEvery(v => !v)} className="h-10 px-3 flex items-center gap-2 text-[14px] hover:bg-[#e8e8e8] whitespace-nowrap">
+          <span aria-hidden className={`w-8 h-4 rounded-full relative ${every ? 'bg-[#0f62fe]' : 'bg-[#8d8d8d]'}`}><span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white ${every ? 'left-[18px]' : 'left-0.5'}`} /></span>Every run
+        </button>
         <div className="w-[200px]"><Dropdown id="tr-kind" value={kind} onChange={setKind} options={[{ value: '', label: 'Rules and products' }, { value: 'topic', label: 'Products' }, { value: 'rule', label: 'Rules' }]} /></div>
       </div>
       <Table head={['Rule or product', 'Cases', 'Values that match', 'Since the run before', 'When']} empty={isFetched && !list.length ? <div className="px-4 py-6 text-[14px] text-[#525252]">No runs yet</div> : null}>
         {list.flatMap(r => { const c = changed(r); const fails = (r.results || []).filter(x => !x.pass); return [
           <tr key={r.id} className="hover:bg-[#e8e8e8] cursor-pointer" onClick={() => setOpen(open === r.id ? null : r.id)}>
             <Td><Link href={testTab(r)} onClick={e => e.stopPropagation()} className="text-[#0f62fe] hover:underline">{r.name}</Link><span className="ml-2 text-[13px] text-[#6f6f6f]">{r.targetType === 'rule' ? 'Rule' : 'Product'}</span></Td>
-            <Td><span className={r.failed ? 'text-[#da1e28]' : 'text-[#198038]'}>{r.passed} of {r.total} pass</span></Td>
+            <Td><span className={`st ${r.failed ? 'st-fail' : 'st-pass'}`} data-status={r.failed ? 'fail' : 'pass'}><span aria-hidden className="st-mark" />{r.passed} of {r.total} pass</span></Td>
             <Td className="!whitespace-normal"><FieldsLine fields={r.fields} /></Td>
             <Td>{c ? `${c.fixed} fixed · ${c.broken} broken` : 'First run'}</Td>
             <Td>{fmtTime(r.createdAt)}</Td>

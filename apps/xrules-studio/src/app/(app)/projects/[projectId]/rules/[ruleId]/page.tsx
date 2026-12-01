@@ -1,4 +1,5 @@
 'use client';
+import { rememberTopic } from '@/lib/carry';
 import { toastRemoved } from '@/lib/listRemove';
 import { OverflowMenu } from '@/components/ui/frame';
 import { LifecycleBar, stageOf } from '@/components/ui/Lifecycle';
@@ -65,6 +66,7 @@ export default function RuleDetailPage() {
     queryFn: () => rulesApi.get(ruleId),
   });
 
+  useEffect(() => { if (rule?.topicId) rememberTopic(projectId, rule.topicId); }, [projectId, rule?.topicId]);
   // Undo of a removal re-mounts the editor so it shows the restored definition
   const [defRev, setDefRev] = useState(0);
   useEffect(() => { const f = () => setDefRev(n => n + 1); window.addEventListener('xrules:def-restored', f); return () => window.removeEventListener('xrules:def-restored', f); }, []);

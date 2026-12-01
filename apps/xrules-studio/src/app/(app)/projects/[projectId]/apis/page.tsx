@@ -1,4 +1,5 @@
 'use client';
+import { lastTopic } from '@/lib/carry';
 import Link from 'next/link';
 import { callUrl } from '@/components/pipeline/ApiAddress';
 import { useState } from 'react';
@@ -31,7 +32,7 @@ export default function ApisPage() {
   const create = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/platform/specs', { projectId, name: f.name, basePath: f.basePath || undefined, version: Number(f.version) || 1, description: f.description }), onSuccess: s => router.push(`/p/${projectId}/apis/${s.id}`) });
   return (
     <div className="page-pad">
-      <PageHead title="REST APIs" sub={`${specs.length} API${specs.length === 1 ? '' : 's'}`} actions={perms.integrate ? (<><Btn kind="tertiary" onClick={() => setTopicOpen(true)}>API from a product</Btn><Btn onClick={() => setOpen(true)}>New API</Btn></>) : undefined} />
+      <PageHead title="REST APIs" sub={`${specs.length} API${specs.length === 1 ? '' : 's'}`} actions={perms.integrate ? (<><Btn kind="tertiary" onClick={() => { setTopicOpen(true); const lt = lastTopic(projectId); if (lt && !topicId) setTopicId(lt); }}>API from a product</Btn><Btn onClick={() => setOpen(true)}>New API</Btn></>) : undefined} />
       {topicOpen && (
         <Modal title="API from a product" onClose={() => setTopicOpen(false)} onSubmit={() => fromTopic.mutate()} submitLabel={via === 'gateway' ? 'Add and publish' : 'Create and publish'} wide submitDisabled={!addrOk || fromTopic.isPending} error={fromTopic.error ? String((fromTopic.error as any).message) : null}>
           <div className="grid gap-4">

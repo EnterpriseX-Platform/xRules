@@ -9,7 +9,7 @@ const STYLE: Record<string, { bar: string; tint: string; ink: string; label: str
   items: { bar: '#5b6676', tint: '#eef1f6', ink: '#3b4656', label: 'START WITH' },
   screen: { bar: '#198038', tint: '#e3f5e8', ink: '#198038', label: 'WHO QUALIFIES' },
   score: { bar: '#2b3a8f', tint: '#eef1ff', ink: '#2b3a8f', label: 'SCORE' },
-  rank: { bar: '#8a3ffc', tint: '#f1e8ff', ink: '#8a3ffc', label: 'RANK' },
+  rank: { bar: '#525252', tint: '#f4f4f4', ink: '#525252', label: 'RANK' },
   pick: { bar: '#0f62fe', tint: '#e5efff', ink: '#0f62fe', label: 'FUND' },
 };
 

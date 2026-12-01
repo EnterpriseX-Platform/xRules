@@ -68,7 +68,7 @@ export function ActAsBar() {
   const teams = ((me as any)?.teams || []).map((t: any) => t.name);
   const back = async () => { setBusy(true); try { done(await api.post<any>('/auth/act-as/return', {})); } catch { setBusy(false); } };
   return (
-    <div role="status" data-testid="act-as-bar" className="shrink-0 bg-[#8a3ffc] text-white text-[14px] px-4 h-9 flex items-center gap-2">
+    <div role="status" data-testid="act-as-bar" className="shrink-0 bg-[#fcf4d6] text-[#161616] border-b border-[#f1c21b] text-[14px] px-4 h-9 flex items-center gap-2">
       <span className="truncate">Acting as <span className="font-semibold">{user?.email}</span>{teams.length ? ` (${teams.join(', ')})` : user?.role ? ` (${user.role[0] + user.role.slice(1).toLowerCase()})` : ''}</span>
       <span aria-hidden>·</span>
       <button type="button" className="underline whitespace-nowrap" onClick={back} disabled={busy}>Return to {actor.email}</button>
