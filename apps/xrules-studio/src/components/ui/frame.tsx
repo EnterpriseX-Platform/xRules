@@ -188,3 +188,10 @@ export function BulkBar({ count, actions, onCancel }: { count: number; actions: 
     </div>
   );
 }
+
+/** "8 of 10 pass · 2 failing": green only when all pass, amber when some fail, grey when nothing ran. */
+export function PassCount({ pass, total, ran = true, suffix = 'pass' }: { pass: number; total: number; ran?: boolean; suffix?: string }) {
+  if (!total || !ran) return <Status tone="draft">{!total ? 'No cases' : `${total} cases, not run yet`}</Status>;
+  const fail = total - pass;
+  return <span data-status={fail ? 'fail' : 'pass'}><Status tone={fail ? 'attn' : 'pass'}>{pass} of {total} {suffix}{fail ? ` · ${fail} failing` : ''}</Status></span>;
+}

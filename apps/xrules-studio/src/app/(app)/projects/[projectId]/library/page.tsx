@@ -1,4 +1,5 @@
 'use client';
+import { PassCount } from '@/components/ui/frame';
 import { EnvLine } from '@/components/DraftLine';
 // The project library: decisions and calculations products share. Each item lists who uses it and how;
 // opening one shows what its pending change does to each product (tests and cases per product) before approval.
@@ -103,7 +104,7 @@ function Ripple({ projectId, id, canWrite, onClose }: { projectId: string; id: s
           {affected.map((p: any) => (
             <div key={p.ruleId} className="border-b border-[#e0e0e0] py-3">
               <div className="flex flex-wrap items-baseline gap-x-4"><Link href={`/p/${projectId}/topics/${p.topicId}`} className="text-[15px]">{p.product}</Link><span className="text-[13px] text-[#525252]">{p.topic} · {MODE[p.mode]}</span><span className="flex-1" />
-                {p.tests && (p.tests.total ? <span className={`text-[14px] tabular-nums ${p.tests.pass < p.tests.total ? 'text-[#da1e28]' : 'text-[#198038]'}`}>tests {p.tests.pass}/{p.tests.total}{r.changed && p.tests.passBefore !== p.tests.pass ? ` (was ${p.tests.passBefore})` : ''}</span> : <span className="text-[14px] text-[#6f6f6f]">no test cases</span>)}</div>
+                {p.tests && (p.tests.total ? <span className="text-[14px] tabular-nums"><PassCount pass={p.tests.pass} total={p.tests.total} />{r.changed && p.tests.passBefore !== p.tests.pass ? ` (was ${p.tests.passBefore})` : ''}</span> : <span className="text-[14px] text-[#6f6f6f]">no test cases</span>)}</div>
               {r.changed && <div className="text-[13px] text-[#525252] mt-0.5">{p.lines.before} to {p.lines.after} lines · {p.cases?.length ? `${p.cases.length} case${p.cases.length === 1 ? '' : 's'} change` : 'no case changes'}</div>}
               {(p.cases || []).map((c: any) => (
                 <div key={c.name} className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 text-[13px] mt-1 pl-3 border-l border-[#e0e0e0]">

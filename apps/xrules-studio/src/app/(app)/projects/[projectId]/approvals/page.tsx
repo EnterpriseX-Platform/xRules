@@ -1,6 +1,7 @@
 'use client';
-import { toastRemoved } from '@/lib/listRemove';
-import { BulkBar, SelectBox, useSelection, Status } from '@/components/ui/frame';
+import { toastRemoved, toastChanged } from '@/lib/listRemove';
+import { tenantOfPath } from '@/lib/tenant-path';
+import { BulkBar, SelectBox, useSelection, Status, PassCount } from '@/components/ui/frame';
 import Link from 'next/link';
 // Changes waiting to go live. A reviewer opens one, sees what changes as sentences (live vs draft)
 // and the test result, then approves (which puts it live) or sends it back with a reason.
@@ -87,7 +88,13 @@ function Review({ r, onClose }: { r: any; onClose: () => void }) {
   const passed = (cases as any[]).filter(c => c.lastStatus === 'PASS').length;
   const own = r.submittedBy === (me?.email || me?.id);
   const decide = useMutation({ meta: { silent: true }, mutationFn: (ok: boolean) => api.post<any>(`/platform/reviews/${r.id}/${ok ? 'approve' : 'reject'}`, { note }),
-    onSuccess: (res: any) => { qc.invalidateQueries({ queryKey: ['reviews'] }); if (!res?.publishError) onClose(); } });
+    onSuccess: (res: any, ok: boolean) => {
+      qc.invalidateQueries({ queryKey: ['reviews'] });
+      const tp = `/${tenantOfPath(window.location.pathname) || ''}`.replace(/\/$/, '');
+      const href = r.targetType === 'rule' ? `${tp}/p/${r.projectId}/rules/${r.targetId}` : r.targetType === 'topic' ? `${tp}/p/${r.projectId}/topics/${r.targetId}` : r.targetType === 'decision_flow' ? `${tp}/p/${r.projectId}/flows/${r.targetId}` : `${tp}/p/${r.projectId}/approvals`;
+      if (!res?.publishError) toastChanged(ok ? `Approved ${r.title} · it is live now` : `Sent back ${r.title} to ${r.submittedBy}`, { href, label: 'Open' });
+      if (!res?.publishError) onClose();
+    } });
   const pending = r.status === 'PENDING';
   // testing mode (QA): a tenant admin may decide their own request; the audit trail marks it "self-approved in testing mode"
   const { data: testing } = useQuery({ queryKey: ['tenant-testing'], queryFn: () => api.get<any>('/tenant/testing').catch(() => null), staleTime: 60_000 });
@@ -149,7 +156,7 @@ function Review({ r, onClose }: { r: any; onClose: () => void }) {
         <aside className="space-y-5 text-[14px] lg:border-l lg:border-[#e0e0e0] lg:pl-6">
           {r.targetType !== 'api_spec' && <div><div className="text-[14px] font-semibold text-[#161616] mb-2">Checked</div>
             {!cases.length && evCases?.some((c: any) => c.total != null) ? (() => { const t = evCases.reduce((n: number, c: any) => n + (c.total || 0), 0); const ok = evCases.reduce((n: number, c: any) => n + (c.passed ?? c.passedAfter ?? 0), 0); return <div className={ok === t ? 'text-[#198038]' : 'text-[#da1e28]'}>{ok} of {t} product cases pass</div>; })()
-            : <div className={!fresh || !cases.length ? 'text-[#525252]' : passed === cases.length ? 'text-[#198038]' : 'text-[#da1e28]'}>{!fresh ? 'Running test cases on this change' : !cases.length ? 'No test cases' : `${passed} of ${cases.length} test cases pass`}</div>}
+            : <div className="text-[#525252]">{!fresh ? 'Running test cases on this change' : !cases.length ? 'No test cases' : <PassCount pass={passed} total={cases.length} suffix="test cases pass" />}</div>}
             {fresh && passed < cases.length && <div className="mt-1 text-[13px] text-[#da1e28]">{(cases as any[]).filter(c => c.lastStatus !== 'PASS').map(c => c.name).join(', ')}</div>}</div>}
           {r.targetType === 'rule' && <div><div className="text-[14px] font-semibold text-[#161616] mb-2">Evidence</div>
             <Link href={`/p/${r.projectId}/rules/${r.targetId}/tests?compare=live`} className="text-[#0f62fe] hover:underline">Draft against Live, case by case</Link></div>}
@@ -186,7 +193,7 @@ function Impact({ r }: { r: any }) {
           {reach.map(t => { const s = sum(t); const sim = t.lastSimulation; return (
             <div key={t.id} className="flex flex-wrap items-center gap-x-6 px-4 min-h-10 py-2 border-b border-[#e0e0e0] last:border-b-0 text-[14px]">
               <span className="flex-1 min-w-[200px]">{t.product || 'No product'} <span className="text-[#6f6f6f]">· {t.name}</span></span>
-              <span className={`tabular-nums ${!s.total ? 'text-[#6f6f6f]' : s.pass === s.total ? 'text-[#198038]' : 'text-[#da1e28]'}`}>{s.total ? `${s.pass} of ${s.total} cases pass` : 'No cases'}</span>
+              <span className="tabular-nums"><PassCount pass={s.pass} total={s.total} suffix="cases pass" /></span>
               <span className="text-[13px] text-[#525252] w-[200px]">{sim?.at ? `Tried on real data · ${fmtTime(sim.at)}` : 'Not tried on real data'}</span>
             </div>); })}
           {!reach.length && <div className="px-4 py-3 text-[14px] text-[#6f6f6f]">No product decision runs this rule</div>}

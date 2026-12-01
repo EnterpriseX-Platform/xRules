@@ -1,5 +1,5 @@
 'use client';
-import { Status } from '@/components/ui/frame';
+import { Status, PassCount } from '@/components/ui/frame';
 // Topics (เรื่อง): the business user's home in a project.
 import { useState } from 'react';
 import Link from 'next/link';
@@ -66,7 +66,7 @@ export default function TopicsPage() {
                   {t.goal && <div title={t.goal} className="text-[13px] text-[#525252] line-clamp-2">{t.goal}</div>}
                 </div>
                 <span className="text-[13px] text-[#525252] w-[110px] tabular-nums">{t.shape === 'steps' ? `${t.stages} step${t.stages === 1 ? '' : 's'} · ` : ''}{t.decisions} rule{t.decisions === 1 ? '' : 's'}</span>
-                <span data-status={t.tests.run && t.tests.pass < t.tests.total ? 'fail' : undefined} className={`text-[13px] w-[190px] whitespace-nowrap tabular-nums ${!t.tests.total || t.tests.run === 0 ? 'text-[#6f6f6f]' : t.tests.pass === t.tests.total ? 'text-[#198038]' : 'text-[#da1e28]'}`}>{!t.tests.total ? 'No cases' : t.tests.run === 0 ? `${t.tests.total} cases, not run yet` : `${t.tests.pass}/${t.tests.total} cases pass`}{t.tests.stale && t.tests.run ? <span className="text-[#6f6f6f]"> · rerun</span> : null}</span>
+                <span className="text-[13px] w-[230px] whitespace-nowrap tabular-nums"><PassCount pass={t.tests.pass} total={t.tests.total} ran={!!t.tests.run} suffix="cases pass" />{t.tests.stale && t.tests.run ? <span className="text-[#6f6f6f]"> · rerun</span> : null}</span>
                 <span className="w-[230px]">{(() => {
                   const stage = t.inReview ? 'Waiting approval' : t.decisions && t.live === t.decisions ? 'Live' : t.live ? 'Live' : t.tests.run ? 'Testing' : 'Draft';
                   const tone = stage === 'Live' ? 'pass' : stage === 'Waiting approval' ? 'attn' : 'draft';

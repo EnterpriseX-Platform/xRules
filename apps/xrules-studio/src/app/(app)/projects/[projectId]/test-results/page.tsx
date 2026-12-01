@@ -1,4 +1,5 @@
 'use client';
+import { PassCount } from '@/components/ui/frame';
 // Every run of every rule's and product's cases: when, how many pass, which values match and what changed since the run
 // before, with each team's "Ready to go live?" status per product release. Each row opens that rule's or product's Test tab.
 import { useState } from 'react';
@@ -57,7 +58,7 @@ export default function TestResultsPage() {
         {list.flatMap(r => { const c = changed(r); const fails = (r.results || []).filter(x => !x.pass); return [
           <tr key={r.id} className="hover:bg-[#e8e8e8] cursor-pointer" onClick={() => setOpen(open === r.id ? null : r.id)}>
             <Td><Link href={testTab(r)} onClick={e => e.stopPropagation()} className="text-[#0f62fe] hover:underline">{r.name}</Link><span className="ml-2 text-[13px] text-[#6f6f6f]">{r.targetType === 'rule' ? 'Rule' : 'Product'}</span></Td>
-            <Td><span className={`st ${r.failed ? 'st-fail' : 'st-pass'}`} data-status={r.failed ? 'fail' : 'pass'}><span aria-hidden className="st-mark" />{r.passed} of {r.total} pass</span></Td>
+            <Td><PassCount pass={r.passed} total={r.total} /></Td>
             <Td className="!whitespace-normal"><FieldsLine fields={r.fields} /></Td>
             <Td>{c ? `${c.fixed} fixed · ${c.broken} broken` : 'First run'}</Td>
             <Td>{fmtTime(r.createdAt)}</Td>

@@ -1,4 +1,5 @@
 'use client';
+import { PassCount } from '@/components/ui/frame';
 // Request approval as a chain: what you changed → what that changes → what it reaches; then Checked, Not changed, Who decides.
 import { useState } from 'react';
 import Link from 'next/link';
@@ -67,7 +68,7 @@ export function TopicRipple({ projectId, topic }: { projectId: string; topic: an
           </div>
           <div className="grid md:grid-cols-3 border-t border-[#e0e0e0]">
             <div className="px-5 py-4 md:border-r border-[#e0e0e0]"><H>CHECKED</H>
-              <div className={`text-[14px] ${!tests.total ? 'text-[#6f6f6f]' : tests.pass === tests.total ? 'text-[#198038]' : 'text-[#da1e28]'}`}>{tests.total ? `${tests.pass} of ${tests.total} test cases pass` : 'No test cases yet'}</div>
+              <div className="text-[14px]">{tests.total ? <PassCount pass={tests.pass} total={tests.total} suffix="test cases pass" /> : <span className="text-[#6f6f6f]">No test cases yet</span>}</div>
               {sim && <div className="text-[13px] text-[#525252] mt-1">Tried{sim.dataset ? ` on ${sim.dataset}` : ''}{sim.at ? ` · ${fmtTime(sim.at)}` : ''}</div>}</div>
             <div className="px-5 py-4 md:border-r border-[#e0e0e0]"><H>NOT CHANGED</H>
               {untouched.length ? <div className="text-[14px] flex flex-wrap gap-x-3 gap-y-1">{untouched.map(d => <Chip key={d.id} item={item(d)} />)}</div> : <div className="text-[14px] text-[#6f6f6f]">Everything else in this product is part of the change</div>}</div>

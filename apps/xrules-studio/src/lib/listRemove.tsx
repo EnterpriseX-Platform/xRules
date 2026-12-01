@@ -10,7 +10,7 @@ import { useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import { Modal } from '@/components/pipeline/ui';
 
-type Toast = { id: number; message: string; error?: boolean; undo?: () => Promise<unknown> };
+type Toast = { id: number; message: string; error?: boolean; undo?: () => Promise<unknown>; link?: { href: string; label: string } };
 const useToasts = create<{ list: Toast[]; push: (t: Omit<Toast, 'id'>) => void; drop: (id: number) => void }>(set => ({
   list: [],
   push: t => {
@@ -22,7 +22,9 @@ const useToasts = create<{ list: Toast[]; push: (t: Omit<Toast, 'id'>) => void; 
 }));
 
 /** The same "Removed … · Undo" toast for a removal that is not a list row (a step of a topic). */
-export function toastRemoved(message: string, undo?: () => Promise<unknown>) { useToasts.getState().push({ message, undo }); }
+export function toastRemoved(message: string, undo?: () => Promise<unknown>, link?: { href: string; label: string }) { useToasts.getState().push({ message, undo, link }); }
+/** A toast that says what changed, with a link to it (and Undo when the change can be undone). */
+export function toastChanged(message: string, link?: { href: string; label: string }, undo?: () => Promise<unknown>) { useToasts.getState().push({ message, undo, link }); }
 
 /** Rendered once (Providers): "Removed reason code M021 · Undo". */
 export function RemoveToasts() {
@@ -34,6 +36,7 @@ export function RemoveToasts() {
       {list.map(t => (
         <div key={t.id} className={`flex items-center gap-3 px-4 py-3 text-[14px] shadow-[0_2px_6px_rgba(0,0,0,.2)] ${t.error ? 'bg-[#fff1f1] border-l-[3px] border-[#da1e28] text-[#161616]' : 'bg-[#262626] text-[#f4f4f4]'}`}>
           <span className="flex-1">{t.message}</span>
+          {t.link && <a href={t.link.href} className="h-8 px-2 leading-8 text-[#78a9ff] hover:underline whitespace-nowrap">{t.link.label}</a>}
           {t.undo && (
             <button type="button" disabled={undoing === t.id} className="h-8 px-2 text-[#78a9ff] hover:underline disabled:text-[#8d8d8d]"
               onClick={async () => { setUndoing(t.id); try { await t.undo!(); drop(t.id); } catch (e: any) { drop(t.id); push({ error: true, message: `Couldn't undo — ${e?.message || 'request failed'}` }); } finally { setUndoing(null); } }}>

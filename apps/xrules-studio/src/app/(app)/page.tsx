@@ -7,7 +7,7 @@ import { api } from '@/lib/api';
 import { PageHead, fmtTime } from '@/components/pipeline/ui';
 import { usePerms, effectiveRights } from '@/lib/perms';
 import { useAuth } from '@/lib/store';
-import { Status } from '@/components/ui/frame';
+import { Status, PassCount } from '@/components/ui/frame';
 import { NewerVersion } from '@/components/topic/Library';
 
 function Section({ title, count, children, empty }: { title: string; count?: number; children: React.ReactNode; empty: string }) {
@@ -63,14 +63,14 @@ export default function HomePage() {
           <section>
             <h2 className="text-[16px] text-[#161616] mb-2">My products</h2>
             <div className="bg-white border border-[#e0e0e0]">
-              <div className="grid grid-cols-[minmax(0,1fr)_200px_90px] px-5 h-10 items-center text-[12px] font-semibold text-[#525252] bg-[#e0e0e0]"><span>Product</span><span>State</span><span className="text-right">Tests passed</span></div>
+              <div className="grid grid-cols-[minmax(0,1fr)_200px_190px] px-5 h-10 items-center text-[12px] font-semibold text-[#525252] bg-[#e0e0e0]"><span>Product</span><span>State</span><span className="text-right">Tests passed</span></div>
               {Array.from(groups).map(([proj, ts]) => (<div key={proj}>
                 <div className="px-5 h-8 flex items-center text-[12px] text-[#525252] bg-[#f4f4f4] border-b border-[#e0e0e0]">{proj}</div>
                 {ts.map((t: any) => (
-                <Link prefetch={false} key={t.id} href={`/p/${t.projectId}/topics/${t.id}`} className="grid grid-cols-[minmax(0,1fr)_200px_90px] items-center px-5 py-3 border-b border-[#e0e0e0] last:border-b-0 hover:bg-[#f4f4f4] hover:no-underline">
+                <Link prefetch={false} key={t.id} href={`/p/${t.projectId}/topics/${t.id}`} className="grid grid-cols-[minmax(0,1fr)_200px_190px] items-center px-5 py-3 border-b border-[#e0e0e0] last:border-b-0 hover:bg-[#f4f4f4] hover:no-underline">
                   <span className="min-w-0"><span className="block text-[15px] text-[#161616]">{t.name}</span>{t.goal && <span className="block text-[12px] text-[#525252] truncate">{t.goal}</span>}</span>
                   <span><Status tone={stTone(t)}>{STATE[t.state] || ''}{t.changes ? ` · ${t.changes} not live yet` : ''}</Status></span>
-                  <span className={`text-right text-[14px] tabular-nums ${t.tests?.fail ? 'text-[#da1e28]' : 'text-[#161616]'}`}>{t.tests?.total ? `${t.tests.pass} / ${t.tests.total}` : ''}</span>
+                  <span className="text-right text-[14px] tabular-nums">{t.tests?.total ? <PassCount pass={t.tests.pass} total={t.tests.total} /> : ''}</span>
                 </Link>))}
               </div>))}
               {!h.topics.length && <div className="px-5 py-6 text-[14px] text-[#525252]">No products yet</div>}

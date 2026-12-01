@@ -1,7 +1,7 @@
 'use client';
 // Releases: immutable snapshots of the whole configuration. Compare any two, see what is live per environment,
 // promote to the next environment, export one, or ask to roll back to one (an approver agrees; that makes a new release).
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -30,9 +30,9 @@ export default function ReleasesPage() {
   const [name, setName] = useState('');
   const [note, setNote] = useState('');
   const [rollback, setRollback] = useState<any>(null);
-    const [to, setTo] = useState('UAT');
+    const [to, setTo] = useState('');
   const [cmp, setCmp] = useState<{ from?: string; to?: string }>({});
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null); const [msgTone, setMsgTone] = useState<'pass' | 'attn'>('pass');
   const [undo, setUndo] = useState<{ id: string; name: string; from?: string; at: string } | null>(null);
   const revoke = useMutation({ meta: { silent: true }, mutationFn: (r: any) => api.post<any>(`/releases/${r.id}/revoke`, {}),
     onSuccess: (out: any, r: any) => { setUndo({ id: r.id, name: r.name, from: out?.revokedFrom, at: new Date().toISOString() }); setMsg(null); inv(); },
@@ -43,13 +43,15 @@ export default function ReleasesPage() {
 
   const create = useMutation({ meta: { silent: true }, mutationFn: () => releasesApi.create({ projectId, name: name.trim() }), onSuccess: () => { setCreating(false); setName(''); inv(); } });
   const askRollback = useMutation({ meta: { silent: true }, mutationFn: () => api.post('/platform/ops/rollback', { releaseId: rollback.id, note }), onSuccess: () => { setMsg(`Rollback to ${rollback.name} is waiting for approval`); setRollback(null); setNote(''); } });
-  const doPromote = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/platform/ops/promote', { releaseId: pRel, to }), onSuccess: (r: any) => { setMsg(`${r.release} is live in ${r.environment} · ${r.tests.passed} of ${r.tests.total} tests pass`); setPStep(0); setTab('Releases'); inv(); } });
+  const doPromote = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/platform/ops/promote', { releaseId: pRel, to }), onSuccess: (r: any) => { setMsg(`${r.release} is live in ${r.environment} · ${r.tests.passed} of ${r.tests.total} tests pass${r.tests.total > r.tests.passed ? ` · ${r.tests.total - r.tests.passed} failing` : ''}`); setMsgTone(r.tests.total > r.tests.passed ? 'attn' : 'pass'); setPStep(0); setTab('Releases'); inv(); } });
   const { data: diff, error: diffErr } = useQuery({ queryKey: ['release-compare', cmp.from, cmp.to], enabled: !!cmp.from && !!cmp.to && cmp.from !== cmp.to, queryFn: () => api.get<any>(`/platform/ops/compare?from=${cmp.from}&to=${cmp.to}`) });
 
   const liveIn = (id: string) => (envs as any[]).filter(e => e.releaseId === id).map(e => e.name).join(', ');
   const opts = (rows as any[]).map(r => ({ value: r.id, label: r.name }));
   const canRelease = !env.production && perms.admin;
-  const nextEnvs = ['QA', 'UAT', 'PROD'].map(v => ({ value: v, label: v === 'PROD' ? 'PRODUCTION' : v }));
+  // only environments this project has, in lane order (QA, UAT, PROD, then the rest)
+  const rank = (n: string) => { const i = ['QA', 'UAT', 'PROD', 'PRODUCTION'].indexOf(String(n).toUpperCase()); return i < 0 ? 9 : i; };
+  const nextEnvs = [...(envs as any[])].sort((a, b) => rank(a.name) - rank(b.name)).map((e: any) => ({ value: String(e.name).toUpperCase() === 'PRODUCTION' ? 'PROD' : String(e.name).toUpperCase(), label: e.name }));
 
   const [tab, setTab] = useState('Releases');
   const [pick, setPick] = useState<string | null>(null);
@@ -57,6 +59,13 @@ export default function ReleasesPage() {
   // promote in order: 1 release → 2 tests → 3 approval → 4 promote
   const [pStep, setPStep] = useState(0);
   const [pRel, setPRel] = useState<string | undefined>();
+  // default: the first environment that does not run the picked release yet
+  useEffect(() => {
+    if (!nextEnvs.length) return;
+    if (nextEnvs.some(o => o.value === to) && !(envs as any[]).some((e: any) => String(e.name).toUpperCase() === to && e.release?.id === pRel)) return;
+    const first = [...(envs as any[])].sort((a, b) => rank(a.name) - rank(b.name)).find((e: any) => e.release?.id !== pRel);
+    setTo(first ? (String(first.name).toUpperCase() === 'PRODUCTION' ? 'PROD' : String(first.name).toUpperCase()) : nextEnvs[0].value);
+  }, [envs, pRel]);
   const pr = (rows as any[]).find(r => r.id === pRel);
   const testRun = useMutation({ meta: { silent: true }, mutationFn: async () => { try { return await api.post<any>('/platform/ops/test', { projectId, failOn: 'regressions' }); } catch (e: any) { return { ok: false, error: e.message }; } } });
   const prevEnv = ({ UAT: 'QA', PROD: 'UAT' } as Record<string, string>)[to];
@@ -70,7 +79,7 @@ export default function ReleasesPage() {
   return (
     <div className="page-pad max-w-[1100px]">
       <PageHead title="Releases" actions={canRelease && tab === 'Releases' ? <Btn onClick={() => { setName(new Date().toLocaleDateString('en-CA')); setCreating(true); }}>New release</Btn> : undefined} />
-      {msg && <div className="mb-3 text-[14px] text-[#198038]">{msg}</div>}
+      {msg && <div className={`mb-3 text-[14px] ${msgTone === 'attn' ? 'text-[#8a3800]' : 'text-[#198038]'}`}>{msg}</div>}
       {undo && <div className="mb-3 text-[14px] text-[#161616]">Revoked {undo.name} · {fmtTime(undo.at)} · <button type="button" className="underline" disabled={restore.isPending} onClick={() => restore.mutate(undo)}>Undo</button></div>}
       <Tabs tabs={['Releases', ...(canRelease ? ['Promote'] : []), ...((rows as any[]).length > 1 ? ['Compare'] : [])]} value={tab} onChange={t => { setTab(t); setMsg(null); }} />
 
@@ -113,7 +122,7 @@ export default function ReleasesPage() {
           {pStep === 1 && (<>
             <div>{pr?.name} to {to}: the project&apos;s test cases run; cases that passed before must still pass.</div>
             {tests && (tests.error ? <div className="text-[#da1e28]">{tests.error}</div>
-              : <div className={tests.ok ? 'text-[#198038]' : 'text-[#da1e28]'}>{tests.passed ?? 0} of {tests.total ?? 0} cases pass{tests.regressions ? ` · ${tests.regressions} passed before and fail now` : ''}</div>)}
+              : <div className={tests.ok && tests.passed === tests.total ? 'text-[#198038]' : tests.ok ? 'text-[#8a3800]' : 'text-[#da1e28]'}>{tests.passed ?? 0} of {tests.total ?? 0} cases pass{(tests.total ?? 0) > (tests.passed ?? 0) ? ` · ${(tests.total ?? 0) - (tests.passed ?? 0)} failing` : ''}{tests.regressions ? ` · ${tests.regressions} passed before and fail now` : ''}</div>)}
             <button className={act} disabled={testRun.isPending} onClick={() => testRun.mutate()}>{testRun.isPending ? 'Running…' : tests ? 'Run again' : 'Run tests'}</button>
           </>)}
           {pStep === 2 && (<>
