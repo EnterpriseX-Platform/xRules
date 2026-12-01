@@ -126,9 +126,10 @@ export async function collect(projectId: string, { from, to }: Period) {
 export type Pack = Awaited<ReturnType<typeof collect>>;
 
 function metricsOf(rep: any): string {
-  const m = rep?.metrics || rep || {};
-  const keys = ['auc', 'gini', 'ks', 'accuracy', 'f1', 'precision', 'recall', 'rmse', 'r2'];
-  return keys.filter(k => typeof m[k] === 'number').map(k => `${k.toUpperCase()} ${Number(m[k]).toFixed(3)}`).join(' · ');
+  const m = rep?.metrics || {};
+  const pref = ['auc', 'roc_auc', 'gini', 'ks', 'accuracy', 'f1', 'f1_macro', 'precision', 'recall', 'rmse', 'mae', 'r2'];
+  const keys = [...pref.filter(k => typeof m[k] === 'number'), ...Object.keys(m).filter(k => !pref.includes(k) && typeof m[k] === 'number')].slice(0, 5);
+  return keys.map(k => `${k.toUpperCase()} ${Number(m[k]).toFixed(3)}`).join(' · ');
 }
 
 /** Population stability between two samples of a numeric output, over the first sample's deciles. */
