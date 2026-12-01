@@ -125,9 +125,29 @@ async fn with_sim(body: axum::body::Bytes, f: fn(&Sim, &Value) -> Result<Value, 
         Err(e) => return err(StatusCode::BAD_REQUEST, e.to_string()),
     };
     let id = parsed.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
-    let sim = match cache().lock().unwrap().get(&id).cloned() {
+    let cached = cache().lock().unwrap().get(&id).cloned();
+    let sim = match cached {
         Some(s) => s,
-        None => return err(StatusCode::NOT_FOUND, "plan not loaded"),
+        // another copy of the engine took the plan: it comes along with the request and is kept here too
+        None => match parsed.get("plan") {
+            Some(plan) if !plan.is_null() => {
+                let plan = plan.clone();
+                match tokio::task::spawn_blocking(move || load(&plan)).await {
+                    Ok(Ok(sim)) => {
+                        let sim = Arc::new(sim);
+                        let mut c = cache().lock().unwrap();
+                        if c.len() >= 32 {
+                            c.clear();
+                        }
+                        c.insert(id.clone(), sim.clone());
+                        sim
+                    }
+                    Ok(Err(e)) => return err(StatusCode::UNPROCESSABLE_ENTITY, e),
+                    Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+                }
+            }
+            _ => return err(StatusCode::NOT_FOUND, "plan not loaded"),
+        },
     };
     match tokio::task::spawn_blocking(move || f(&sim, &parsed)).await {
         Ok(Ok(v)) => Json(v).into_response(),

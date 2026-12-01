@@ -198,14 +198,12 @@ async function planBody(src: any, sim: any, a = sim.engine.a, b = sim.engine.b) 
 }
 async function engineCall(key: string, body: () => Promise<string>, p: string, extra: any) {
   let id = planIds.get(key);
-  for (let k = 0; k < 3; k++) {
-    if (!id) { const r = await enginePost('/sim/plans', await body()); if (r.status !== 200) throw new Error(`Engine: ${r.j?.error || r.t.slice(0, 200)}`); id = r.j.id as string; planIds.set(key, id); }
-    const r = await enginePost(p, JSON.stringify({ id, ...extra }));
-    if (r.status === 404) { planIds.delete(key); id = undefined; continue; }   // another engine copy, or it restarted
-    if (r.status !== 200) throw new Error(`Engine: ${r.j?.error || r.t.slice(0, 200)}`);
-    return r.j;
-  }
-  throw new Error('The engine could not keep the plan');
+  if (!id) { const b = await body(); const r = await enginePost('/sim/plans', b); if (r.status !== 200) throw new Error(`Engine: ${r.j?.error || r.t.slice(0, 200)}`); id = r.j.id as string; planIds.set(key, id); }
+  let r = await enginePost(p, JSON.stringify({ id, ...extra }));
+  // the engine has several copies: one that has not seen the plan takes it with the request
+  if (r.status === 404) { const b = await body(); r = await enginePost(p, JSON.stringify({ id, ...extra, plan: '\u0000plan' }).replace('"\\u0000plan"', () => b)); }
+  if (r.status !== 200) throw new Error(`Engine: ${r.j?.error || r.t.slice(0, 200)}`);
+  return r.j;
 }
 
 // ------------------------------------------------------------------------------------------- create
@@ -652,7 +650,7 @@ export async function check(data: { topicId: string; ref: Ref; dataset?: string;
     if (close(js, en)) { same++; continue; }
     if (diffs.length < 10) {
       const keys = Array.from(new Set([...Object.keys(js), ...Object.keys(en)])).filter(k => !close(js[k], en[k]));
-      diffs.push({ row: from + i + 1, words: keys.slice(0, 12).map(k => ({ word: k, api: js[k] ?? null, engine: en[k] ?? null })) });
+      diffs.push({ row: from + i + 1, outcome: js.outcome ?? null, reason: js.reason ?? null, reasons: js.reasons ?? null, words: keys.slice(0, 12).map(k => ({ word: k, api: js[k] ?? null, engine: en[k] ?? null })) });
     }
   }
   return { version: V.label, path: 'engine', rows: rows.length, inputsSame, sameAnswer: same, sameOutcomeAndReasons: outcomeSame, diffs };
