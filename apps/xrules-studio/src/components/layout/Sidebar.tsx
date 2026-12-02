@@ -124,7 +124,6 @@ export function Sidebar() {
     title = '';
     areas = [
       { id: 'home', label: '', items: [
-        { href: '/projects', label: 'Projects', icon: FolderKanban },
         { href: '/', label: 'Home', icon: LayoutDashboard },
       ] },
       ...(!has('integration', ['edit', 'approve']) ? [] : [{ id: 'shared', label: 'Shared', items: [
