@@ -427,6 +427,7 @@ export async function requestActivate(data: { releaseId: string; env: string; at
   await assertProjectAccess(r.projectId, user, 'write');
   const m: any = r.manifest; await must(user, r.projectId, AREA[m.kind as UnitKind], 'promote');
   const e = await envOf(r.projectId, data.env);
+  await assertPathOrder(r, m.unit, e);
   const check = await checkCompatibility(r.projectId, r, e);
   if (!check.ok) throw new ValidationError(`Blocked: ${check.blockers.join('; ')}`);
   const at = data.at ? new Date(data.at) : null; if (at && isNaN(at.getTime())) throw new ValidationError('Effective time is not a date');
@@ -435,6 +436,27 @@ export async function requestActivate(data: { releaseId: string; env: string; at
   const review = await prisma.reviewRequest.create({ data: { projectId: r.projectId, targetType: 'unit_activate', targetId: r.id, title: `${r.name} live in ${e.name}${pct ? ` (canary ${pct}%)` : ''}${at ? ` at ${localStamp(at)}` : ''}`, submittedBy: who(user), note: data.note, evidence: { check, diff: m.diff, cases: m.cases } as any, snapshot: snapshot as any } });
   await audit(r.projectId, user, 'unit.activate.request', r.id, snapshot);
   return { review: review.id, check, ...snapshot };
+}
+
+/**
+ * The organization's promotion path (or the project's own) applies to release units too: a release goes live in a stage
+ * only after it is live in the stage before it, when the project has that earlier environment; a frozen stage refuses.
+ * Environments that are not on the path are not ordered.
+ */
+async function assertPathOrder(r: { id: string; name: string; projectId: string }, unit: string, e: { name: string; slug: string }) {
+  const p = await prisma.project.findUnique({ where: { id: r.projectId }, select: { workspace: { select: { settings: true } } } });
+  const st: any = p?.workspace?.settings || {};
+  const path: { name: string; freeze?: string }[] = st.promotionPathByProject?.[r.projectId] || st.promotionPath || [];
+  const order = path.map(s => String(s.name || '').toUpperCase());
+  const i = Math.max(order.indexOf(String(e.name).toUpperCase()), order.indexOf(String(e.slug).toUpperCase()));
+  if (i < 0) return;
+  const stage = path[i];
+  if (stage.freeze && new RegExp(`\\b${new Date().toISOString().slice(0, 10)}\\b`).test(stage.freeze)) throw new ValidationError(`${stage.name} is frozen today (${stage.freeze})`);
+  if (i === 0) return;
+  const prev = path[i - 1].name;
+  const pe = await prisma.environment.findFirst({ where: { projectId: r.projectId, OR: [{ slug: { equals: prev, mode: 'insensitive' } }, { name: { equals: prev, mode: 'insensitive' } }] } });
+  if (!pe) return;
+  if (stateOf(pe).units[unit]?.releaseId !== r.id) throw new ValidationError(`${r.name} is not live in ${pe.name} yet: put it live there first (promotion path ${path.map(s => s.name).join(' → ')})`);
 }
 
 /** Ask to roll one unit back in one environment to the release it ran before (or a named one). Other units are not touched. */
