@@ -1,4 +1,5 @@
 'use client';
+import { PageHead } from '@/components/pipeline/ui';
 import Link from 'next/link';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 // System admin — every organization, every user, platform settings. System admins only (API enforces it).
@@ -32,7 +33,7 @@ function AdminPage() {
   return (
     <PageContent>
       {orgId ? <OrgDetail id={orgId} /> : <>
-      <h1 className="text-[24px] leading-8 text-[#161616] mb-4">{tab}</h1>
+      <PageHead title={tab === 'Organizations' ? 'Tenants' : tab} />
       {tab === 'Organizations' ? <Orgs /> : tab === 'Users' ? <Users meId={(me as any)?.id} /> : <Settings />}</>}
     </PageContent>
   );

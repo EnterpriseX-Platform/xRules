@@ -14,13 +14,42 @@ const Stat = ({ label, value }: { label: string; value: React.ReactNode }) => (
 
 export function Overview() {
   const { data: o } = useQuery({ queryKey: ['admin-overview'], queryFn: () => api.get<any>('/admin/overview'), refetchInterval: 30000 });
+  const { data: h } = useQuery({ queryKey: ['admin-health'], queryFn: () => api.get<any>('/admin/health'), refetchInterval: 30000 });
+  const { data: tenants = [] } = useQuery({ queryKey: ['admin-tenants'], queryFn: () => api.get<any[]>('/admin/tenants') });
+  const rate = o && o.decisions24 ? (100 * o.failed24) / o.decisions24 : 0;
+  const row = (k: string, v: React.ReactNode) => <><dt className="text-[#525252]">{k}</dt><dd className="m-0">{v}</dd></>;
   return (
-    <div className="page-pad">
-      <PageHead title="Platform" />
-      {o && <div className="grid gap-4 grid-cols-2 lg:grid-cols-4">
-        <Stat label="Tenants" value={o.tenants} /><Stat label="Active" value={o.active} /><Stat label="Suspended" value={o.suspended} /><Stat label="Users" value={o.users} />
-        <Stat label="Operators" value={o.operators} /><Stat label="API calls, 24 hours" value={o.calls24.toLocaleString()} /><Stat label="API errors, 24 hours" value={o.errors24.toLocaleString()} /><Stat label="Operators inside a tenant" value={o.entries} />
-      </div>}
+    <div className="page-pad max-w-[1200px]">
+      <PageHead title="Platform" sub={o ? `${o.tenants} tenants · ${o.active} active · ${o.suspended} suspended · ${o.users} users · ${o.operators} operator${o.operators === 1 ? '' : 's'}` : undefined}
+        primary={<Link href="/admin/tenants?new=1" className="h-10 pl-4 pr-8 inline-flex items-center text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] hover:no-underline">New tenant</Link>} />
+      {!o ? <div className="grid gap-6 lg:grid-cols-2">{[0, 1, 2, 3].map(i => <div key={i} className="h-40 bg-white" />)}</div> : (
+      <div className="grid gap-6 lg:grid-cols-2 items-start">
+        <Panel title="Decisions, last 24 hours">
+          <dl className="grid grid-cols-[180px_1fr] gap-y-2 text-[14px]">
+            {row('Decisions', <span className="tabular-nums">{Number(o.decisions24 ?? 0).toLocaleString()}</span>)}
+            {row('Through API keys', <span className="tabular-nums">{Number(o.calls24).toLocaleString()}</span>)}
+            {row('Errors', <span className={`st ${o.failed24 ? 'st-attn' : 'st-pass'}`}><span aria-hidden className="st-mark" />{Number(o.failed24 ?? 0).toLocaleString()} · {rate.toFixed(rate && rate < 1 ? 2 : 1)}%</span>)}
+            {row('Open alerts', o.openAlerts ? <span className="st st-attn"><span aria-hidden className="st-mark" />{o.openAlerts} firing</span> : <span className="st st-pass"><span aria-hidden className="st-mark" />None</span>)}
+            {row('Operators inside a tenant', o.entries ? <span className="st st-attn"><span aria-hidden className="st-mark" />{o.entries}</span> : 'None')}
+          </dl>
+        </Panel>
+        <Panel title="Health" actions={<Link href="/admin/health" className="text-[14px]">Details</Link>}>
+          {!h ? <div className="text-[14px] text-[#525252]">Checking</div> : <dl className="grid grid-cols-[180px_1fr] gap-y-2 text-[14px]">
+            {row('Database', <span className={`st ${h.db === 'ok' ? 'st-pass' : 'st-fail'}`}><span aria-hidden className="st-mark" />{h.db === 'ok' ? `Up · ${h.dbMs} ms` : 'Down'}</span>)}
+            {row('Engine', <span className={`st ${h.engine === 'ok' ? 'st-pass' : 'st-fail'}`}><span aria-hidden className="st-mark" />{h.engine === 'ok' ? `Up · ${h.engineMs} ms` : 'Down'}</span>)}
+            {row('API', <span className="st st-pass"><span aria-hidden className="st-mark" />Up · {h.tps} decisions a second</span>)}
+            {row('Background jobs', <span className={`st ${h.queue.failed24 ? 'st-attn' : 'st-pass'}`}><span aria-hidden className="st-mark" />{h.queue.ready} waiting · {h.queue.running} running · {h.queue.failed24} failed in 24 h</span>)}
+          </dl>}
+        </Panel>
+        <Panel title="Tenants" actions={<Link href="/admin/tenants" className="text-[14px]">All tenants</Link>}>
+          <table className="w-full text-[14px] table-fixed"><thead><tr className="bg-[#e0e0e0] text-left"><th className="h-9 px-3">Tenant</th><th className="px-3 w-[110px]">Status</th><th className="px-3 w-[90px] text-right">Members</th><th className="px-3 w-[90px] text-right">Projects</th></tr></thead>
+            <tbody>{(tenants as any[]).slice(0, 8).map(t => <tr key={t.code} className="border-t border-[#e0e0e0]"><td className="h-9 px-3 truncate"><Link href={`/admin/tenants/${t.code}`}>{t.name}</Link></td><td className="px-3"><span className={`st ${t.status === 'Active' ? 'st-pass' : 'st-draft'}`}><span aria-hidden className="st-mark" />{t.status}</span></td><td className="px-3 text-right tabular-nums">{t.members}</td><td className="px-3 text-right tabular-nums">{t.projects}</td></tr>)}</tbody></table>
+        </Panel>
+        <Panel title="Recent operator actions" actions={<Link href="/admin/audit" className="text-[14px]">Audit</Link>}>
+          {!(o.recent || []).length ? <div className="text-[14px] text-[#525252]">No operator actions yet</div> :
+            <ul className="m-0 p-0 list-none space-y-2 text-[14px]">{(o.recent as any[]).map((a, i) => <li key={i}><span className="text-[#525252]">{fmtTime(a.at)} · {a.actor}</span><div>{String(a.action).replace(/[._]/g, ' ')} {a.target ? <span className="font-mono text-[13px]">{a.target}</span> : null}</div></li>)}</ul>}
+        </Panel>
+      </div>)}
     </div>
   );
 }
@@ -28,13 +57,13 @@ export function Overview() {
 export function Tenants() {
   const qc = useQueryClient();
   const { data: list = [] } = useQuery({ queryKey: ['admin-tenants'], queryFn: () => api.get<any[]>('/admin/tenants') });
-  const [open, setOpen] = useState(false); const [f, setF] = useState({ name: '', ownerEmail: '' });
+  const [open, setOpen] = useState(() => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('new') === '1'); const [f, setF] = useState({ name: '', ownerEmail: '' });
   const [issued, setIssued] = useState<string | null>(null);
   const create = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/admin/tenants', f),
     onSuccess: (r: any) => { setOpen(false); setF({ name: '', ownerEmail: '' }); setIssued(`Tenant ${r.slug} created for ${r.ownerEmail}${r.tempPassword ? ' (the owner was given a temporary password)' : ''}`); qc.invalidateQueries({ queryKey: ['admin-tenants'] }); } });
   return (
     <div className="page-pad">
-      <PageHead title="Tenants" actions={<Btn onClick={() => setOpen(true)}>New tenant</Btn>} />
+      <PageHead title="Tenants" primary={<Btn onClick={() => setOpen(true)}>New tenant</Btn>} />
       {issued && <div className="mb-4"><Notice kind="success">{issued}</Notice></div>}
       <Table head={['Code', 'Name', 'Status', 'Owner', 'Members', 'Projects', 'Created']}>
         {(list as any[]).map(t => <tr key={t.code}><Td mono><Link href={`/admin/tenants/${t.code}`} className="text-[#0f62fe] hover:underline">{t.code}</Link></Td><Td>{t.name}</Td><Td>{t.status}</Td><Td>{t.owner || '—'}</Td><Td mono>{t.members}</Td><Td mono>{t.projects}</Td><Td>{fmtTime(t.createdAt)}</Td></tr>)}
@@ -103,14 +132,17 @@ export function TenantDetail({ code }: { code: string }) {
 
 export function Health() {
   const { data: h } = useQuery({ queryKey: ['admin-health'], queryFn: () => api.get<any>('/admin/health'), refetchInterval: 15000 });
+  const row = (k: string, ok: boolean | 'warn', v: React.ReactNode) => <tr className="border-t border-[#e0e0e0]"><td className="h-11 px-4 w-[260px]">{k}</td><td className="px-4"><span className={`st ${ok === true ? 'st-pass' : ok === 'warn' ? 'st-attn' : 'st-fail'}`}><span aria-hidden className="st-mark" />{v}</span></td></tr>;
   return (
-    <div className="page-pad">
-      <PageHead title="Health" sub={h ? `Checked ${fmtTime(h.at)}` : undefined} />
-      {h && <div className="grid gap-4 grid-cols-2 lg:grid-cols-4">
-        <Stat label="Database" value={h.db === 'ok' ? `Up · ${h.dbMs} ms` : 'Down'} /><Stat label="Engine" value={h.engine === 'ok' ? `Up · ${h.engineMs} ms` : 'Down'} />
-        <Stat label="Decisions a second, last 5 min" value={h.tps} /><Stat label="Errors, last hour" value={h.errorsLastHour} />
-        <Stat label="Queue waiting" value={h.queue.ready} /><Stat label="Queue running" value={h.queue.running} /><Stat label="Queue failed, 24 hours" value={h.queue.failed24} />
-      </div>}
+    <div className="page-pad max-w-[1000px]">
+      <PageHead title="Health" sub={h ? `Checked ${fmtTime(h.at)} · refreshes every 15 seconds` : undefined} />
+      {!h ? <div className="h-60 bg-white" /> : <div className="bg-white border border-[#e0e0e0]"><table className="w-full text-[14px]"><tbody>
+        {row('Database', h.db === 'ok', h.db === 'ok' ? `Up · ${h.dbMs} ms` : 'Down')}
+        {row('Engine', h.engine === 'ok', h.engine === 'ok' ? `Up · ${h.engineMs} ms` : 'Down')}
+        {row('Decisions a second, last 5 minutes', true, String(h.tps))}
+        {row('Errors, last hour', h.errorsLastHour ? 'warn' : true, String(h.errorsLastHour))}
+        {row('Background jobs', h.queue.failed24 ? 'warn' : true, `${h.queue.ready} waiting · ${h.queue.running} running · ${h.queue.failed24} failed in 24 hours`)}
+      </tbody></table></div>}
     </div>
   );
 }
@@ -118,12 +150,13 @@ export function Health() {
 export function Operators({ meId }: { meId?: string }) {
   const qc = useQueryClient();
   const { data: list = [] } = useQuery({ queryKey: ['admin-operators'], queryFn: () => api.get<any[]>('/admin/operators') });
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(''); const [adding, setAdding] = useState(false);
   const set = useMutation({ meta: { silent: true }, mutationFn: (b: any) => api.post('/admin/operators', b), onSuccess: () => { setEmail(''); qc.invalidateQueries({ queryKey: ['admin-operators'] }); } });
   return (
     <div className="page-pad">
-      <PageHead title="Operators" />
-      <div className="flex items-end gap-3 mb-4 max-w-xl"><Input id="op-email" label="E-mail" value={email} onChange={setEmail} className="flex-1" /><Btn disabled={!email.trim() || set.isPending} onClick={() => set.mutate({ email, on: true })}>Add operator</Btn></div>
+      <PageHead title="Operators" primary={<Btn onClick={() => setAdding(true)}>Add operator</Btn>} />
+      {adding && <Modal title="Add operator" onClose={() => setAdding(false)} onSubmit={() => { set.mutate({ email, on: true }); setAdding(false); }} submitLabel="Add" submitDisabled={!email.trim()}><Input id="op-email" label="E-mail of an existing user" value={email} onChange={setEmail} /></Modal>}
+      <div hidden className="flex items-end gap-3 mb-4 max-w-xl"><Btn disabled={!email.trim() || set.isPending} onClick={() => set.mutate({ email, on: true })}>Add operator</Btn></div>
       {set.error && <div className="mb-4"><Notice kind="error">{String((set.error as any).message)}</Notice></div>}
       <Table head={['E-mail', 'Name', 'Account', '']}>
         {(list as any[]).map(o => <tr key={o.id}><Td>{o.email}</Td><Td>{o.name || '—'}</Td><Td>{o.disabled ? 'Disabled' : 'Active'}</Td>
@@ -138,7 +171,7 @@ export function Audit() {
   return (
     <div className="page-pad">
       <PageHead title="Audit" />
-      <Table head={['When', 'Operator', 'Action', 'Target', 'Details']}>
+      <Table head={['When', 'Operator', 'Action', 'Target', 'Details']} empty={!(list as any[]).length ? <div className="px-4 py-6 text-[14px] text-[#525252]">No operator actions yet. Entering a tenant, creating or suspending one is recorded here.</div> : null}>
         {(list as any[]).map((a, i) => <tr key={i}><Td>{fmtTime(a.at)}</Td><Td>{a.actor}</Td><Td mono>{a.action}</Td><Td mono>{a.target}</Td><Td className="text-[13px] text-[#525252] whitespace-normal">{[a.details?.reason, a.details?.ticket, a.details?.operator].filter(Boolean).join(' · ')}</Td></tr>)}
       </Table>
     </div>

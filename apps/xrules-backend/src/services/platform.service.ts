@@ -43,7 +43,14 @@ export async function overview() {
     prisma.execution.count({ where: { createdAt: { gte: since(86_400_000) }, apiKeyId: { not: null } } }),
     prisma.execution.count({ where: { createdAt: { gte: since(86_400_000) }, apiKeyId: { not: null }, status: { not: 'SUCCESS' } as any } }),
   ]);
-  return { tenants, active: tenants - suspended, suspended, users, operators, calls24, errors24, entries: (await activeEntries()).length };
+  // decisions of every kind (not only API-key calls), open alerts and the newest operator actions, for the overview
+  const [decisions24, failed24, openAlerts] = await Promise.all([
+    prisma.execution.count({ where: { createdAt: { gte: since(86_400_000) } } }),
+    prisma.execution.count({ where: { createdAt: { gte: since(86_400_000) }, status: { not: 'SUCCESS' } as any } }),
+    prisma.alertEvent.count({ where: { status: 'FIRING' } as any }).catch(() => 0),
+  ]);
+  const recent = (await auditList()).slice(0, 8);
+  return { tenants, active: tenants - suspended, suspended, users, operators, calls24, errors24, decisions24, failed24, openAlerts, recent, entries: (await activeEntries()).length };
 }
 
 export async function tenants() {
