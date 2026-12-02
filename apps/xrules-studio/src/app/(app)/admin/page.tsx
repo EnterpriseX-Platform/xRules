@@ -1,4 +1,5 @@
 'use client';
+import { PlatformUsers } from '@/components/admin/PlatformUsers';
 import { PageHead } from '@/components/pipeline/ui';
 import Link from 'next/link';
 import { Dropdown } from '@/components/pipeline/Dropdown';
@@ -34,7 +35,7 @@ function AdminPage() {
     <PageContent>
       {orgId ? <OrgDetail id={orgId} /> : <>
       <PageHead title={tab === 'Organizations' ? 'Tenants' : tab} />
-      {tab === 'Organizations' ? <Orgs /> : tab === 'Users' ? <Users meId={(me as any)?.id} /> : <Settings />}</>}
+      {tab === 'Organizations' ? <Orgs /> : tab === 'Users' ? <PlatformUsers meId={(me as any)?.id} /> : <Settings />}</>}
     </PageContent>
   );
 }

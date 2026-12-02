@@ -348,7 +348,7 @@ async function setup(req, res, P, token) {
   await db.query(`update users set password = $1 where id = $2`, [await bcrypt.hash(pw, 10), u.id]);
   await db.query(`delete from system_settings where key = $1`, [k]);
   log({ level: "info", msg: "operator set a password with a setup link" });
-  res.writeHead(303, { Location: `${origin}/admin/idp?login_hint=${encodeURIComponent(u.email)}`, "Cache-Control": "no-store" }); res.end();
+  res.writeHead(303, { Location: `${origin}${prefix}?login_hint=${encodeURIComponent(u.email)}`, "Cache-Control": "no-store" }); res.end();
 }
 
 const CSS = fs.readFileSync(path.join(here, "..", "static", "idp.css"));
@@ -374,7 +374,7 @@ const server = http.createServer(async (req, res) => {
     const m = /^\/signin\/([A-Za-z0-9_-]{10,64})$/.exec(rest);
     if (m && (req.method === "GET" || req.method === "POST")) { await signin(req, res, m[1], P); return; }
     const su = /^\/setup\/([A-Za-z0-9_-]{32,64})$/.exec(rest);
-    if (su && pm[1] === "admin" && (req.method === "GET" || req.method === "POST")) { await setup(req, res, P, su[1]); return; }
+    if (su && (req.method === "GET" || req.method === "POST")) { await setup(req, res, P, su[1]); return; }  // operators and tenant users (password reset links)
     if (rest === "/") {
       // /{tenant}/idp starts the Studio's sign-in against this place (next and login_hint passed on)
       const q = new URLSearchParams();

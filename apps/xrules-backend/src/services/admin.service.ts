@@ -105,3 +105,66 @@ export async function resetPassword(id: string) {
   await prisma.user.update({ where: { id }, data: { password: await bcrypt.hash(password, 10) } });
   return { id, tempPassword: password };
 }
+
+/** Platform Users table: one row per person and tenant, with their teams, role, status, last activity and 2FA. */
+export async function usersTable() {
+  const [us, ws, totp] = await Promise.all([
+    prisma.user.findMany({ orderBy: { email: 'asc' }, select: { id: true, email: true, name: true, isSystemAdmin: true, disabled: true, password: true, createdAt: true, workspaces: { select: { role: true, workspace: { select: { id: true, name: true, slug: true, settings: true } } } } } }),
+    Promise.resolve(null),
+    prisma.systemSetting.findMany({ where: { key: { startsWith: 'operator-totp:' } }, select: { key: true } }),
+  ]);
+  void ws;
+  const enrolled = new Set(totp.map(t => t.key.slice('operator-totp:'.length)));
+  const last = await prisma.auditLog.groupBy({ by: ['userId'], _max: { createdAt: true } }).catch(() => [] as any[]);
+  const lastBy = new Map((last as any[]).map(l => [l.userId, l._max.createdAt]));
+  const rows: any[] = [];
+  for (const u of us) {
+    const status = u.disabled ? 'Disabled' : !u.password ? 'Invited' : 'Active';
+    const base = { userId: u.id, name: u.name || u.email.split('@')[0], email: u.email, status, lastActive: lastBy.get(u.id) || null, twoFactor: u.isSystemAdmin ? (enrolled.has(u.id) ? 'Enrolled' : 'Not enrolled') : '—', operator: u.isSystemAdmin };
+    if (!u.workspaces.length) { rows.push({ id: `${u.id}:`, ...base, tenant: u.isSystemAdmin ? 'Platform' : '—', tenantCode: null, role: u.isSystemAdmin ? 'Operator' : '—', teams: [] }); continue; }
+    for (const w of u.workspaces) {
+      const teams = (((w.workspace.settings as any)?.access?.teams || []) as any[]).filter(t => (t.members || []).includes(u.id)).map(t => t.name);
+      rows.push({ id: `${u.id}:${w.workspace.id}`, ...base, tenant: w.workspace.name, tenantCode: w.workspace.slug, tenantId: w.workspace.id, role: w.role[0] + w.role.slice(1).toLowerCase(), teams });
+    }
+  }
+  return rows;
+}
+
+/** Password reset by link: the password is cleared and a one-time link (24 h) is made; the operator copies it, it is never shown on screen. */
+export async function resetLink(id: string, tenantCode?: string | null) {
+  const { createHash, randomBytes } = await import('crypto');
+  const u = await prisma.user.findUnique({ where: { id } }); if (!u) throw new ValidationError('No such user');
+  await prisma.user.update({ where: { id }, data: { password: null as any } });
+  const token = randomBytes(32).toString('base64url');
+  await prisma.systemSetting.create({ data: { key: `operator-setup:${createHash('sha256').update(token).digest('hex')}`, value: { userId: id, expiresAt: new Date(Date.now() + 24 * 3_600_000).toISOString() } as any } });
+  const { publicOrigin } = await import('../utils/public-url.js');
+  return { link: `${publicOrigin()}/${tenantCode || 'admin'}/idp/setup/${token}` };
+}
+
+/** Remove a person from one tenant (stamped in the platform audit; Undo puts them back with the same role). */
+export async function removeFromTenant(userId: string, workspaceId: string) {
+  const m = await prisma.workspaceMember.findFirst({ where: { userId, workspaceId } }); if (!m) throw new ValidationError('Not a member of that tenant');
+  await prisma.workspaceMember.delete({ where: { id: m.id } });
+  return { userId, workspaceId, role: m.role };
+}
+export async function restoreToTenant(userId: string, workspaceId: string, role: string) {
+  await prisma.workspaceMember.create({ data: { userId, workspaceId, role: role as any } }).catch(() => {});
+  return { userId, workspaceId, role };
+}
+
+/** Invite a person into a tenant (and a team): the account waits for its password; the operator copies the one-time link. */
+export async function inviteUser(body: { email: string; name?: string; workspaceId: string; teamId?: string }) {
+  const email = String(body.email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+$/.test(email)) throw new ValidationError('Give an e-mail address');
+  const w = await prisma.workspace.findFirst({ where: { OR: [{ id: String(body.workspaceId) }, { slug: String(body.workspaceId) }] } }); if (!w) throw new ValidationError('Pick a tenant');
+  let u = await prisma.user.findUnique({ where: { email } });
+  if (!u) u = await prisma.user.create({ data: { email, name: String(body.name || '').trim() || email.split('@')[0], password: null as any } });
+  if (!(await prisma.workspaceMember.findFirst({ where: { userId: u.id, workspaceId: w.id } }))) await prisma.workspaceMember.create({ data: { userId: u.id, workspaceId: w.id, role: 'MEMBER' as any } });
+  if (body.teamId) {
+    const st: any = (w.settings as any) || {}; const acc = st.access || {};
+    acc.teams = (acc.teams || []).map((t: any) => t.id === body.teamId ? { ...t, members: Array.from(new Set([...(t.members || []), u!.id])) } : t);
+    await prisma.workspace.update({ where: { id: w.id }, data: { settings: { ...st, access: acc } } });
+  }
+  const r = u.password ? { link: null } : await resetLink(u.id, w.slug);
+  return { userId: u.id, email, ...r };
+}

@@ -67,7 +67,7 @@ export async function tenant(code: string) {
     prisma.apiKey.count({ where: { workspaceId: w.id, active: true } }),
     prisma.execution.count({ where: { createdAt: { gte: since(86_400_000) }, apiKeyId: { not: null }, OR: [{ rule: { project: { workspaceId: w.id } } }, { flow: { project: { workspaceId: w.id } } }] } }),
   ]);
-  return { code: w.slug, name: w.name, description: w.description, status: w.suspended ? 'Suspended' : 'Active', owner: owner?.user.email || null, createdAt: w.createdAt,
+  return { teams: (((w.settings as any)?.access?.teams || []) as any[]).map((t: any) => ({ id: t.id, name: t.name })), code: w.slug, name: w.name, description: w.description, status: w.suspended ? 'Suspended' : 'Active', owner: owner?.user.email || null, createdAt: w.createdAt,
     quotas: { maxUsers: s.quotas?.maxUsers ?? null, maxProjects: s.quotas?.maxProjects ?? null, maxCallsPerDay: s.quotas?.maxCallsPerDay ?? null },
     usage: { members, projects, apiKeys: keys, calls24 }, entries: ((s.platformEntries || []) as Entry[]).slice().reverse().slice(0, 20) };
 }
