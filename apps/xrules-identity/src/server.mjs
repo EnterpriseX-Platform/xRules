@@ -31,7 +31,7 @@ import { createStore } from "./store.mjs";
 import * as totp from "./totp.mjs";
 import { pgBackend } from "./adapter-pg.mjs";
 import { memoryBackend } from "./adapter-memory.mjs";
-import { identifyPage, passwordPage, problemPage, codePage, enrolPage, setupPage } from "./pages.mjs";
+import { signinPage, identifyPage, passwordPage, problemPage, codePage, enrolPage, setupPage } from "./pages.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const log = (/** @type {Record<string, unknown>} */ o) => process.stdout.write(JSON.stringify({ t: new Date().toISOString(), ...o }) + "\n");
@@ -251,11 +251,9 @@ async function signin(req, res, uid, P) {
   const client = CLIENTS.find((/** @type {any} */ c) => c.client_id === details.params.client_id);
   const app = client?.client_name || "xRules";
   if (req.method === "GET") {
-    const change = new URL(req.url || "/", "http://x").searchParams.get("change");
     const hint = String(details.params.login_hint ?? "").slice(0, 200);
-    // an e-mail already given (the root page's e-mail step) goes straight to the password; Change shows step 1 again
-    if (change == null && /^[^\s@]+@[^\s@]+$/.test(hint)) { send(res, 200, passwordPage({ prefix, uid, app, email: hint })); return; }
-    send(res, 200, identifyPage({ prefix, uid, app, email: String(change ?? hint).slice(0, 200) }));
+    // one screen: e-mail and password together; an e-mail already given (login_hint) is filled in and Password has the focus
+    send(res, 200, signinPage({ prefix, uid, app, email: /^[^\s@]+@[^\s@]+$/.test(hint) ? hint : "" }));
     return;
   }
   if (!sameOrigin(req)) { log({ level: "info", msg: "sign-in refused", reason: "cross_site" }); send(res, 403, problemPage({ prefix, title: "This sign-in was refused", back: `${origin}/login` })); return; }
@@ -264,22 +262,18 @@ async function signin(req, res, uid, P) {
   if (scope === "admin" && (f.get("step") === "code" || f.get("step") === "enrol" || f.get("step") === "skip")) { await secondStep(req, res, P, uid, details, f); return; }
   const email = String(f.get("email") || "").trim().slice(0, 200);
   // step 1: any well-formed e-mail goes on to the password, so the page never tells which accounts exist
-  if (f.get("step") === "identify") {
-    if (!/^[^\s@]+@[^\s@]+$/.test(email)) { send(res, 400, identifyPage({ prefix, uid, app, email, error: "Enter your e-mail address" })); return; }
-    send(res, 200, passwordPage({ prefix, uid, app, email }));
-    return;
-  }
+  if (f.get("step") === "identify") { send(res, 200, signinPage({ prefix, uid, app, email })); return; }
   const password = String(f.get("password") || "");
-  if (!email) { send(res, 400, identifyPage({ prefix, uid, app })); return; }
+  if (!email || !password) { send(res, 400, signinPage({ prefix, uid, app, email, error: "Email or password is incorrect" })); return; }
   const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
   const key = `${ip}|${email.toLowerCase()}`;
-  if (limited(key)) { log({ level: "info", msg: "sign-in refused", reason: "rate_limited" }); send(res, 429, passwordPage({ prefix, uid, app, email, error: "Too many tries, wait a few minutes" })); return; }
+  if (limited(key)) { log({ level: "info", msg: "sign-in refused", reason: "rate_limited" }); send(res, 429, signinPage({ prefix, uid, app, email, error: "Too many tries, wait a few minutes" })); return; }
   const r = password ? await checkPassword(email, password) : { id: null, reason: "no_password" };
   const id = r.id && (await person(r.id)) && (await allowedIn(scope, r.id)) ? r.id : null;
   if (!id) {
     attempts.get(key).push(Date.now());
     log({ level: "info", msg: "sign-in refused", reason: r.id ? "no_account" : r.reason });
-    send(res, 401, passwordPage({ prefix, uid, app, email, error: "Wrong e-mail or password" }));
+    send(res, 401, signinPage({ prefix, uid, app, email, error: "Email or password is incorrect" }));
     return;
   }
   attempts.delete(key);
