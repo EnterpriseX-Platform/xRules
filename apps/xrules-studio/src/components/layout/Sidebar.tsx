@@ -169,7 +169,7 @@ export function Sidebar() {
     if (pinnedDash.length && pid) areas.push({ id: 'dash', label: 'Dashboards', items: pinnedDash.filter((x: any) => x.pins?.nav).map((x: any) => ({ href: `/p/${pid}/dashboards/${x.id}`, label: x.name, icon: Gauge })) });
     if (views.length) areas.push({ id: 'views', label: 'Views', items: views.map(v => { const n = navOf(appHere, perms).find(x => x.path.split('?')[0] === LIST_PATH[v.list])!; const base = n.project ? `/p/${pid}/${LIST_PATH[v.list]}` : `/${LIST_PATH[v.list]}`; return { href: `${base}?view=${v.id}`, label: v.name, icon: Search }; }) });
     title = appHere.nav.some(n => n.project) ? (currentProject?.name || '') : '';
-    foot = appHere.nav.some(n => n.project) ? { href: '/projects', label: 'Projects', icon: FolderKanban } : null;
+    foot = null;  // project switching lives in the header (project menu, All projects) and the launcher
   }
   areas.forEach(a => a.items.forEach(it => { if (/\/approvals$/.test(it.href)) it.count = pending; }));
   ALL_ITEMS = [];
@@ -301,6 +301,7 @@ export function ProjectPicker({ projects, current, onPick }: {
       </button>
       {open && (
         <div className="absolute z-30 left-0 right-0 mt-1 rounded-md border border-border/60 bg-surface shadow-lg max-h-72 overflow-y-auto">
+          <button type="button" onClick={() => { setOpen(false); router.push('/projects'); }} className="w-full flex items-center px-2 h-9 text-left text-[14px] text-[#0f62fe] border-b border-[#e0e0e0] hover:bg-[#e8e8e8]">All projects</button>
           {projects.length === 0 && (
             <div className="px-3 py-2 text-xs text-subtle">No projects</div>
           )}
