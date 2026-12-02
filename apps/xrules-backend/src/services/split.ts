@@ -21,6 +21,21 @@ export function pickArm(arms: { name: string; percent: number }[], key: string, 
 
 const keyText = (v: any) => (v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
+/** The request's fields as sorted "Area.Field" pairs, whether they came flat ("Application.Id": …) or nested
+ *  (Application: { Id: … }, as the decision gateway passes them), so a split without a key still varies per request. */
+function inputFields(ctx: Record<string, any>): [string, any][] {
+  const out = new Map<string, any>();
+  const walk = (prefix: string, v: any, depth: number) => {
+    if (v && typeof v === 'object' && !Array.isArray(v) && depth < 4) { for (const [k, x] of Object.entries(v)) walk(`${prefix}.${k}`, x, depth + 1); return; }
+    out.set(prefix, v);
+  };
+  for (const [p, v] of Object.entries(ctx)) {
+    if (p.includes('.')) out.set(p, v);
+    else if (/^[A-Z]/.test(p) && p !== 'Split' && v && typeof v === 'object' && !Array.isArray(v)) walk(p, v, 1);
+  }
+  return Array.from(out.entries()).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
 /** ASSIGN("name", key, "arm A", 50, "arm B", 50) — the arm for this key. The split's name is also its seed.
  *  A pinned value in the input ("Split.name") wins; a missing key falls back to the whole input. */
 export function assignFn(ctx: Record<string, any>) {
@@ -30,7 +45,7 @@ export function assignFn(ctx: Record<string, any>) {
     const arms: { name: string; percent: number }[] = [];
     for (let i = 0; i + 1 < rest.length; i += 2) arms.push({ name: String(rest[i]), percent: Number(rest[i + 1]) });
     if (pinned !== undefined && pinned !== null && pinned !== '') return String(pinned);
-    const k = keyText(key) || JSON.stringify(Object.fromEntries(Object.entries(ctx).filter(([p]) => p.includes('.')).sort()));
+    const k = keyText(key) || JSON.stringify(Object.fromEntries(inputFields(ctx)));
     return pickArm(arms, k, n);
   };
 }
