@@ -156,7 +156,6 @@ export function Operators({ meId }: { meId?: string }) {
     <div className="page-pad">
       <PageHead title="Operators" primary={<Btn onClick={() => setAdding(true)}>Add operator</Btn>} />
       {adding && <Modal title="Add operator" onClose={() => setAdding(false)} onSubmit={() => { set.mutate({ email, on: true }); setAdding(false); }} submitLabel="Add" submitDisabled={!email.trim()}><Input id="op-email" label="E-mail of an existing user" value={email} onChange={setEmail} /></Modal>}
-      <div hidden className="flex items-end gap-3 mb-4 max-w-xl"><Btn disabled={!email.trim() || set.isPending} onClick={() => set.mutate({ email, on: true })}>Add operator</Btn></div>
       {set.error && <div className="mb-4"><Notice kind="error">{String((set.error as any).message)}</Notice></div>}
       <Table head={['E-mail', 'Name', 'Account', '']}>
         {(list as any[]).map(o => <tr key={o.id}><Td>{o.email}</Td><Td>{o.name || '—'}</Td><Td>{o.disabled ? 'Disabled' : 'Active'}</Td>
