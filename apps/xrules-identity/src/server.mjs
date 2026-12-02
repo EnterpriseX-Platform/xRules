@@ -43,6 +43,9 @@ const need = (/** @type {string} */ k) => {
 
 const issuer = need("IDP_ISSUER").replace(/\/$/, "");
 const basePrefix = new URL(issuer).pathname.replace(/\/$/, "");
+// operator sign-in codes: required | optional | off; production is always required
+const OPERATOR_2FA = /^prod/i.test(process.env.XRULES_ENV || process.env.IDP_ENV || "") ? "required"
+  : (["required", "optional", "off"].includes(String(process.env.OPERATOR_2FA || "").toLowerCase()) ? String(process.env.OPERATOR_2FA).toLowerCase() : "required");
 const origin = new URL(issuer).origin;
 const oldPrefix = (process.env.IDP_OLD_PREFIX ?? "/xrules-idp").replace(/\/$/, "");
 const secure = issuer.startsWith("https://");
@@ -258,7 +261,7 @@ async function signin(req, res, uid, P) {
   if (!sameOrigin(req)) { log({ level: "info", msg: "sign-in refused", reason: "cross_site" }); send(res, 403, problemPage({ prefix, title: "This sign-in was refused", back: `${origin}/login` })); return; }
   const f = await form(req);
   if (f.get("cancel")) { await provider.interactionFinished(req, res, { error: "access_denied", error_description: "cancelled" }, { mergeWithLastSubmission: false }); return; }
-  if (scope === "admin" && (f.get("step") === "code" || f.get("step") === "enrol")) { await secondStep(req, res, P, uid, details, f); return; }
+  if (scope === "admin" && (f.get("step") === "code" || f.get("step") === "enrol" || f.get("step") === "skip")) { await secondStep(req, res, P, uid, details, f); return; }
   const email = String(f.get("email") || "").trim().slice(0, 200);
   // step 1: any well-formed e-mail goes on to the password, so the page never tells which accounts exist
   if (f.get("step") === "identify") {
@@ -280,13 +283,14 @@ async function signin(req, res, uid, P) {
     return;
   }
   attempts.delete(key);
-  // platform operators: a code from an authenticator app as well (enrolled at the first sign-in)
-  if (scope === "admin") {
+  // platform operators: a code from an authenticator app as well (OPERATOR_2FA: required | optional | off).
+  // An unconfirmed key is never stored: each setup screen shows a new one until a code confirms it.
+  if (scope === "admin" && OPERATOR_2FA !== "off") {
     const secret = await totpSecret(id);
     const pending = totp.seal(sealKey, { uid, id, email, exp: Date.now() + 5 * 60_000, ...(secret ? {} : { enrol: totp.newSecret() }) });
     if (secret) { send(res, 200, codePage({ prefix, uid, pending, email })); return; }
     const p = totp.unseal(sealKey, pending);
-    send(res, 200, enrolPage({ prefix, uid, pending, email, secret: p.enrol, uri: totp.otpauth(p.enrol, email) })); return;
+    send(res, 200, enrolPage({ prefix, uid, pending, email, secret: p.enrol, uri: totp.otpauth(p.enrol, email), canSkip: OPERATOR_2FA === "optional" })); return;
   }
   log({ level: "info", msg: "signed in", client: details.params.client_id });
   await provider.interactionFinished(req, res, { login: { accountId: id, amr: ["pwd"] } }, { mergeWithLastSubmission: false });
@@ -300,6 +304,12 @@ async function secondStep(req, res, P, uid, details, f) {
   const key = `totp|${p.id}`;
   if (limited(key)) { send(res, 429, problemPage({ prefix, title: "Too many tries, wait a few minutes", back: `${origin}/admin/idp` })); return; }
   const given = String(f.get("code") || "");
+  if (f.get("step") === "skip") {
+    if (OPERATOR_2FA !== "optional" || !p.enrol) { send(res, 403, problemPage({ prefix, title: "Sign-in codes are required", back: `${origin}/admin/idp` })); return; }
+    log({ level: "info", msg: "operator skipped sign-in codes" });
+    await provider.interactionFinished(req, res, { login: { accountId: p.id, amr: ["pwd"] } }, { mergeWithLastSubmission: false });
+    return;
+  }
   if (f.get("step") === "enrol") {
     if (!p.enrol || !totp.verify(p.enrol, given)) { attempts.get(key).push(Date.now()); send(res, 401, enrolPage({ prefix, uid, pending: String(f.get("pending")), email: p.email, secret: p.enrol, uri: totp.otpauth(p.enrol, p.email), error: "That code is not right" })); return; }
     await saveTotpSecret(p.id, p.enrol);

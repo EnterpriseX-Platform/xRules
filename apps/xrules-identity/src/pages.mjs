@@ -72,8 +72,8 @@ export function codePage(o) {
 </form>` });
 }
 
-/** Operators, first sign-in: add xRules to an authenticator app, then confirm one code.
- * @param {{ prefix: string, uid: string, pending: string, email: string, secret: string, uri: string, error?: string }} o */
+/** Operators, first sign-in: add xRules to an authenticator app, then confirm one code (or skip, when optional).
+ * @param {{ prefix: string, uid: string, pending: string, email: string, secret: string, uri: string, error?: string, canSkip?: boolean }} o */
 export function enrolPage(o) {
   const action = `${o.prefix}/signin/${o.uid}`;
   return page({ prefix: o.prefix, title: "Set up sign-in codes", body: `
@@ -87,7 +87,11 @@ export function enrolPage(o) {
   <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" required autofocus maxlength="6"${o.error ? ' aria-invalid="true" aria-describedby="err"' : ""}>
   ${o.error ? `<p id="err" class="error" role="alert">${esc(o.error)}</p>` : ""}</div>
   <button type="submit" class="primary">Confirm</button>
-</form>` });
+</form>${o.canSkip ? `
+<form method="post" action="${esc(action)}" class="foot">
+  <input type="hidden" name="step" value="skip"><input type="hidden" name="pending" value="${esc(o.pending)}">
+  <button type="submit" class="link">Skip for now</button>
+</form>` : ""}` });
 }
 
 /** One-time setup link: choose a password. @param {{ prefix: string, token: string, email: string, error?: string }} o */

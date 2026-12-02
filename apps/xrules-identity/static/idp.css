@@ -23,3 +23,5 @@ a:hover { text-decoration: underline; }
 .mono { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 14px; margin: 4px 0 0; background: #f4f4f4; padding: 8px 12px; overflow-wrap: anywhere; }
 .mono.small { font-size: 12px; }
 .select { user-select: all; }
+button.link { background: none; border: 0; padding: 0; color: #0f62fe; font: inherit; font-size: 14px; cursor: pointer; }
+button.link:hover { text-decoration: underline; }
