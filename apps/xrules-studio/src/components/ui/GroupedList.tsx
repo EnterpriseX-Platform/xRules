@@ -23,6 +23,8 @@ export interface GLColumn<T> {
   header: string; cell: (row: T) => React.ReactNode; align?: 'left' | 'right'; width?: string;
   /** the value used to sort, filter and group by this column (defaults exist for Status, Type, Project, Product, Owner, Tags, When/Made/Changed, Version) */
   value?: (row: T) => any; type?: 'text' | 'number' | 'date';
+  /** drop order when space is tight: higher drops first. The first column is the identifier and never drops. Default: column order. */ priority?: number;
+  /** narrowest useful width in px when no fixed width is set (default 160) */ minWidth?: number;
   /** the server's column name for sort and filter (server mode, /platform list params) */ serverKey?: string;
 }
 export interface GLRow { id: string; name: string; product?: string | null; project?: string | null; tags?: string[]; status?: string | null; owner?: string | null; updatedAt?: string | Date | null }
@@ -81,7 +83,20 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
   const viewId = sp?.get('view') || '';
   useEffect(() => { const v = savedViews.find(x => x.id === viewId); if (!v) return; const c = v.config || {}; url.set({ q: c.q || null, sort: c.sort || null, dir: c.dir || null, group: c.groupBy || null, f: c.f || null, hide: c.hide || null, coll: c.coll || null }); }, [viewId, savedViews.length]);
 
-  const cols = columns.filter(c => !hidden.includes(c.header));
+  // fit columns to the space: the first (identifying) column always stays; the rest drop by priority
+  const boxRef = useRef<HTMLDivElement>(null); const [boxW, setBoxW] = useState(0);
+  useEffect(() => { const el = boxRef.current; if (!el) return; const ro = new ResizeObserver(e => setBoxW(e[0].contentRect.width)); ro.observe(el); return () => ro.disconnect(); }, []);
+  const wanted = columns.filter((c, i) => i === 0 || !hidden.includes(c.header));
+  const colW = (c: GLColumn<T>) => (c.width && /px$/.test(c.width) ? parseInt(c.width) : c.minWidth || 160);
+  const squeezed: string[] = (() => {
+    if (!boxW) return [];
+    let room = boxW - 40 - (rowActions ? 48 : 0); const out: string[] = [];
+    const order = wanted.slice(1).map((c, i) => ({ c, p: c.priority ?? i + 1 })).sort((a, b) => b.p - a.p);
+    let need = wanted.reduce((n, c) => n + colW(c), 0);
+    for (const { c } of order) { if (need <= room) break; out.push(c.header); need -= colW(c); }
+    return out;
+  })();
+  const cols = wanted.filter(c => !squeezed.includes(c.header));
   const valueOf = (c: GLColumn<T>, r: T) => c.value ? c.value(r) : DEFAULT_VALUE[c.header]?.v(r);
   const typeOf = (c: GLColumn<T>) => c.type || DEFAULT_VALUE[c.header]?.t || 'text';
   const hasValue = (c: GLColumn<T>) => !!(c.value || DEFAULT_VALUE[c.header]);
@@ -174,7 +189,7 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
         ...collections.map(c => ({ label: `Show collection: ${c.name}`, onClick: () => url.set({ coll: c.id, page: null }) })),
         ...(tags.length ? [{ label: 'Filter by tag…', onClick: () => setColMenu('Tag') }] : []),
         ...(owners.length ? [{ label: 'Filter by owner…', onClick: () => setColMenu('Owner') }] : []),
-        ...(hidden.length ? [{ label: `Show hidden columns (${hidden.length})`, onClick: () => url.set({ hide: null }) }] : []),
+        ...columns.slice(1).map(c => ({ label: `${hidden.includes(c.header) ? 'Show' : 'Hide'} column: ${c.header}${squeezed.includes(c.header) ? ' (no room)' : ''}`, onClick: () => url.set({ hide: (hidden.includes(c.header) ? hidden.filter(h => h !== c.header) : [...hidden, c.header]).join('|') || null }) })),
         { label: `Group: ${groupBy === 'none' ? 'off' : groupBy.replace(/^col:/, '')} → off`, hidden: groupBy === 'none', onClick: () => url.set({ group: 'none' }) },
         { label: 'Group by product', hidden: groupBy === 'product', onClick: () => url.set({ group: 'product' }) },
         { label: 'Export matching rows (CSV)', onClick: exportCsv },
@@ -211,7 +226,7 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
           <div className="border-t border-[#e0e0e0] my-1" />
           <button type="button" className="w-full text-left px-4 h-9 hover:bg-[#e8e8e8]" onClick={() => { url.set({ group: `col:${c.header}` }); setColMenu(null); }}>Group by this column</button>
         </>}
-        <button type="button" className="w-full text-left px-4 h-9 hover:bg-[#e8e8e8]" onClick={() => { url.set({ hide: [...hidden, c.header].join('|') }); setColMenu(null); }}>Hide column</button>
+        {c !== columns[0] && <button type="button" className="w-full text-left px-4 h-9 hover:bg-[#e8e8e8]" onClick={() => { url.set({ hide: [...hidden, c.header].join('|') }); setColMenu(null); }}>Hide column</button>}
       </div>
     );
   };
@@ -219,7 +234,7 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
   const nCols = cols.length + 1 + (rowActions ? 1 : 0);
   const pages = Math.max(1, Math.ceil(total / size));
   return (
-    <div className="bg-white border border-[#e0e0e0]">
+    <div ref={boxRef} className="bg-white border border-[#e0e0e0]">
       <div className="relative">
         {pick.size || allMatching ? null : toolbar}
         {(colMenu === 'Tag' || colMenu === 'Owner') && <ExtraFilter name={colMenu} values={colMenu === 'Tag' ? tags : owners} />}

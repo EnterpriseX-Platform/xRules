@@ -36,13 +36,13 @@ export function PlatformUsers({ meId }: { meId?: string }) {
         emptyText={error ? 'Users could not be loaded' : 'No users on this platform yet. Invite the first one into a tenant.'}
         onRowClick={(r: any) => setSel(r)}
         columns={[
-          { header: 'Person', value: (r: any) => r.email, cell: (r: any) => <><div className="truncate">{r.name}{r.userId === meId ? <span className="text-[12px] text-[#525252]"> (you)</span> : null}</div><div className="text-[12px] text-[#525252] font-mono truncate">{r.email}</div></> },
-          { header: 'Tenant', value: (r: any) => r.tenant, cell: (r: any) => r.tenant },
-          { header: 'Teams', value: (r: any) => r.teams, cell: (r: any) => <span title={r.teams.join(', ')}>{r.teams.join(', ') || '—'}</span> },
-          { header: 'Role', width: '110px', value: (r: any) => r.role, cell: (r: any) => r.role },
-          { header: 'Status', width: '120px', value: (r: any) => r.status, cell: (r: any) => <Status tone={tone(r.status)}>{r.status}</Status> },
-          { header: 'Last active', width: '170px', type: 'date', value: (r: any) => r.lastActive, cell: (r: any) => r.lastActive ? fmtTime(r.lastActive) : 'Never' },
-          { header: '2FA', width: '120px', value: (r: any) => r.twoFactor, cell: (r: any) => r.twoFactor },
+          { header: 'Person', minWidth: 220, value: (r: any) => r.email, cell: (r: any) => <><div className="truncate">{r.name}{r.userId === meId ? <span className="text-[12px] text-[#525252]"> (you)</span> : null}</div><div className="text-[12px] text-[#525252] font-mono truncate">{r.email}</div></> },
+          { header: 'Tenant', priority: 1, value: (r: any) => r.tenant, cell: (r: any) => r.tenant },
+          { header: 'Teams', priority: 4, value: (r: any) => r.teams, cell: (r: any) => <span title={r.teams.join(', ')}>{r.teams.join(', ') || '—'}</span> },
+          { header: 'Role', priority: 2, width: '110px', value: (r: any) => r.role, cell: (r: any) => r.role },
+          { header: 'Status', priority: 3, width: '120px', value: (r: any) => r.status, cell: (r: any) => <Status tone={tone(r.status)}>{r.status}</Status> },
+          { header: 'Last active', priority: 5, width: '170px', type: 'date', value: (r: any) => r.lastActive, cell: (r: any) => r.lastActive ? fmtTime(r.lastActive) : 'Never' },
+          { header: '2FA', priority: 6, width: '120px', value: (r: any) => r.twoFactor, cell: (r: any) => r.twoFactor },
         ]}
         rowActions={(r: any) => [
           { label: 'View', onClick: () => setSel(r) },
