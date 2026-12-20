@@ -12,7 +12,7 @@ export default function IdentityPageWrapper() { return <Suspense><IdentityPage /
 
 function IdentityPage() {
   const { data: t } = useQuery({ queryKey: ['tenant'], queryFn: tenantApi.current });
-  return <PageContent><OrgTabs title={t?.name}><Identity /></OrgTabs></PageContent>;
+  return <PageContent><OrgTabs title={t?.name}><div className="space-y-4"><Identity />{t?.slug && <ConnectorPanel tenant={t.slug} />}</div></OrgTabs></PageContent>;
 }
 
 type Form = { override?: boolean; enabled: boolean; label: string; issuer: string; clientId: string; scopes: string; groupsClaim: string; clientSecret: string; clearSecret?: boolean };
@@ -101,5 +101,66 @@ function Identity() {
         {s.updatedAt && <Row k="Last changed" v={`${fmtTime(s.updatedAt)} · ${s.updatedBy || ''}`} />}
       </Panel>
     </div>
+  );
+}
+
+// ---- Sign-in connector (this organization): people signed in to the organization's portal open xRules with that
+// sign-in. The portal token comes from the gateway and is checked against the portal's keys; roles map to xRules roles.
+type CForm = { enabled: boolean; label: string; issuer: string; jwksUrl: string; allowedClients: string; emailClaim: string; nameClaim: string;
+  rolesClaims: string; roleMap: string; defaultRole: string; autoProvision: boolean; trustGateway: boolean; gatewayAuthUrl: string; portalLoginUrl: string; atRoot: boolean };
+const toForm = (c: any): CForm => ({ ...c, allowedClients: (c.allowedClients || []).join(', '), rolesClaims: (c.rolesClaims || []).join(', '),
+  roleMap: (c.roleMap || []).map((r: any) => `${r.match} = ${r.role}`).join('\n') });
+const fromForm = (f: CForm) => ({ ...f, roleMap: f.roleMap.split('\n').map(l => l.trim()).filter(Boolean).map(l => { const [m, r] = l.split('='); return { match: (m || '').trim(), role: (r || '').trim().toUpperCase() }; }) });
+
+function Check({ label, on, onChange }: { label: string; on: boolean; onChange: (v: boolean) => void }) {
+  return <label className="flex items-center gap-2 text-[14px]"><input type="checkbox" checked={on} onChange={e => onChange(e.target.checked)} />{label}</label>;
+}
+
+function ConnectorPanel({ tenant }: { tenant: string }) {
+  const qc = useQueryClient();
+  const { data: s, error } = useQuery({ queryKey: ['connector', tenant], retry: false, queryFn: () => api.get<any>(`/auth/connector/${tenant}/settings`) });
+  const [f, setF] = useState<CForm | null>(null);
+  useEffect(() => { if (s) setF(toForm(s.settings)); }, [s]);
+  const test = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/auth/connector/${tenant}/test`, {}) });
+  const save = useMutation({ mutationFn: (b: CForm) => api.put<any>(`/auth/connector/${tenant}/settings`, fromForm(b)), onSuccess: (d) => { qc.setQueryData(['connector', tenant], { ...s, saved: true, settings: d }); } });
+  if (error || !s || !f) return null; // only platform operators see and change it
+  const set = (p: Partial<CForm>) => setF({ ...f, ...p });
+  const dirty = JSON.stringify(f) !== JSON.stringify(toForm(s.settings));
+  return (
+    <Panel title="Sign-in connector" actions={<>
+      <Btn kind="ghost" disabled={test.isPending || !s.saved} onClick={() => test.mutate()}>{test.isPending ? 'Testing' : 'Test keys'}</Btn>
+      <Btn kind="ghost" disabled={!dirty || save.isPending} onClick={() => setF(toForm(s.settings))}>Undo changes</Btn>
+      <Btn disabled={!dirty || save.isPending} onClick={() => save.mutate(f)}>Save</Btn>
+      {test.data && <span className={`text-[13px] ${test.data.ok ? 'text-[#198038]' : 'text-[#da1e28]'}`}>{test.data.message}</span>}
+    </>}>
+      {save.error && <div className="mb-3"><Notice kind="error">{(save.error as any).message}</Notice></div>}
+      {save.isSuccess && !dirty && <div className="mb-3"><Notice kind="success">Saved</Notice></div>}
+      <div className="flex items-center justify-between gap-4 text-[14px] mb-4">
+        <span>Sign in with the organization portal</span>
+        <span className="flex items-center gap-3"><span className="text-[#525252]">{f.enabled ? 'On' : 'Off'}</span><Switch on={f.enabled} onChange={(v: boolean) => set({ enabled: v })} /></span>
+      </div>
+      <div className="grid md:grid-cols-2 gap-4">
+        <Input label="Issuer" id="cn-issuer" mono value={f.issuer} onChange={(v: string) => set({ issuer: v })} />
+        <Input label="Keys address (JWKS)" id="cn-jwks" mono value={f.jwksUrl} onChange={(v: string) => set({ jwksUrl: v })} />
+        <Input label="Allowed clients" id="cn-clients" mono value={f.allowedClients} onChange={(v: string) => set({ allowedClients: v })} />
+        <Input label="Gateway sign-in check" id="cn-gw" mono value={f.gatewayAuthUrl} onChange={(v: string) => set({ gatewayAuthUrl: v })} />
+        <Input label="Portal sign-in address ({return} = back to xRules)" id="cn-portal" mono value={f.portalLoginUrl} onChange={(v: string) => set({ portalLoginUrl: v })} />
+        <Input label="Role claims" id="cn-rclaims" mono value={f.rolesClaims} onChange={(v: string) => set({ rolesClaims: v })} />
+        <Input label="E-mail claim" id="cn-email" mono value={f.emailClaim} onChange={(v: string) => set({ emailClaim: v })} />
+        <Input label="Name claim" id="cn-name" mono value={f.nameClaim} onChange={(v: string) => set({ nameClaim: v })} />
+        <div>
+          <div className="text-[12px] text-[#525252] mb-1.5">Roles (one per line: portal role = ADMIN, INTEGRATOR, MEMBER or VIEWER)</div>
+          <textarea id="cn-map" className="w-full min-h-[88px] px-4 py-2 bg-[#f4f4f4] border-b border-[#8d8d8d] font-mono text-[13px]" value={f.roleMap} onChange={e => set({ roleMap: e.target.value })} />
+        </div>
+        <Input label="Role when no line matches (empty = refuse)" id="cn-default" mono value={f.defaultRole} onChange={(v: string) => set({ defaultRole: v })} />
+        <Input label="Button label" id="cn-label" value={f.label} onChange={(v: string) => set({ label: v })} />
+        <div className="space-y-2 pt-6">
+          <Check label="Create the account at first sign-in" on={f.autoProvision} onChange={v => set({ autoProvision: v })} />
+          <Check label="Trust the token the gateway forwards" on={f.trustGateway} onChange={v => set({ trustGateway: v })} />
+          <Check label="Use for the address without an organization" on={f.atRoot} onChange={v => set({ atRoot: v })} />
+        </div>
+      </div>
+      <div className="mt-4"><Row k="Sign-in address" v={s.loginStart} />{s.settings.updatedAt && <Row k="Last changed" v={`${fmtTime(s.settings.updatedAt)} · ${s.settings.updatedBy || ''}`} />}</div>
+    </Panel>
   );
 }

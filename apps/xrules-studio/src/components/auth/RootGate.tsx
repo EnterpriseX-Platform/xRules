@@ -1,7 +1,7 @@
 'use client';
 // https://xrules.oneweb.tech with no tenant and nobody remembered: one e-mail field. The e-mail names the tenant
 // (one user = one tenant) and the browser goes on to that tenant's sign-in, where the IdP asks for the password.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Logo } from '@/components/ui/Logo';
 import { Btn, Input } from '@/components/pipeline/ui';
 
@@ -11,6 +11,12 @@ export function RootGate() {
   const [email, setEmail] = useState(() => { try { return localStorage.getItem('xrules_last_email') || ''; } catch { return ''; } });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // an organization whose sign-in connector serves the root address: straight to the portal sign-in
+  useEffect(() => {
+    fetch(`${BACKEND}/auth/connector`, { cache: 'no-store' }).then(r => r.json()).then(j => {
+      if (j?.data?.enabled && j.data.tenant) window.location.href = `${BACKEND}/auth/connector/${encodeURIComponent(j.data.tenant)}/start`;
+    }).catch(() => {});
+  }, []);
   async function go(e: React.FormEvent) {
     e.preventDefault();
     const v = email.trim().toLowerCase();

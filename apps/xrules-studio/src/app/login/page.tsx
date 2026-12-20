@@ -7,7 +7,7 @@ import Link from 'next/link';
 import { Logo } from '@/components/ui/Logo';
 import { authApi } from '@/lib/api';
 import { useAuth } from '@/lib/store';
-import { withTenant } from '@/lib/tenant-path';
+import { withTenant, currentTenant } from '@/lib/tenant-path';
 
 const BACKEND = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
 const SSO_ERRORS: Record<string, string> = {
@@ -19,6 +19,8 @@ const SSO_ERRORS: Record<string, string> = {
   off: 'Single sign-on is turned off',
   failed: 'Sign-in failed',
   unavailable: 'The sign-in service is not reachable',
+  no_role: 'Your organization account has no role that opens xRules. Ask your administrator.',
+  no_portal_session: 'Sign in to your organization portal first, then open xRules again.',
 };
 
 export default function LoginPage() {
@@ -44,9 +46,18 @@ export default function LoginPage() {
     const p = new URLSearchParams(window.location.search);
     if (p.get('local') === '1') { setMode('local'); return; }
     if (p.get('sso')) { setSsoError(p.get('sso')); setMode('error'); return; }
-    fetch(`${BACKEND}/auth/sso`).then(r => r.json()).then(j => {
-      if (j?.data?.enabled) startSso(); else setMode('local');
-    }).catch(() => { setSsoError('unavailable'); setMode('error'); });
+    // an organization with a sign-in connector: the portal's own sign-in, no xRules password
+    const t = currentTenant();
+    fetch(`${BACKEND}/auth/connector${t ? `?tenant=${encodeURIComponent(t)}` : ''}`, { cache: 'no-store' }).then(r => r.json()).catch(() => null).then(cj => {
+      if (cj?.data?.enabled && cj.data.tenant) {
+        const next = p.get('next');
+        window.location.href = `${BACKEND}/auth/connector/${encodeURIComponent(cj.data.tenant)}/start${next ? `?next=${encodeURIComponent(next)}` : ''}`;
+        return;
+      }
+      fetch(`${BACKEND}/auth/sso`).then(r => r.json()).then(j => {
+        if (j?.data?.enabled) startSso(); else setMode('local');
+      }).catch(() => { setSsoError('unavailable'); setMode('error'); });
+    });
   }, []);
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);

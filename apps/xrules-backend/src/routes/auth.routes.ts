@@ -134,6 +134,55 @@ router.put('/sso/settings', authMiddleware, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+
+// ---- Sign-in connector per organization (portal sign-in through a gateway; Platform › Organization › Sign-in connector)
+const CN = () => import('../services/connector.service.js');
+router.get('/connector', async (req, res, next) => {
+  try { res.setHeader('Cache-Control', 'no-store'); res.json({ success: true, data: await (await CN()).publicInfo(req.query.tenant ? String(req.query.tenant) : undefined) }); } catch (err) { next(err); }
+});
+router.get('/connector/:tenant/start', async (req, res) => {
+  const { studio, redirectUri } = (await SSO()).addresses();
+  res.setHeader('Cache-Control', 'no-store');
+  const tenant = String(req.params.tenant || '').toLowerCase();
+  const nx = String(req.query.next || ''); const safeNext = /^\/(?!\/)[^\s]*$/.test(nx) ? nx : '';
+  try {
+    const r: any = await (await CN()).signIn(tenant, req.headers as any);
+    if (r.error === 'no_portal_session' && r.portalLoginUrl && req.query.retry !== '1') {
+      const self = `${redirectUri.replace(/\/sso\/callback$/, '')}/connector/${encodeURIComponent(tenant)}/start?retry=1${safeNext ? `&next=${encodeURIComponent(safeNext)}` : ''}`;
+      res.redirect(303, String(r.portalLoginUrl).replace('{return}', encodeURIComponent(self))); return;
+    }
+    if (r.error) { res.redirect(303, `${studio}/${tenant}/login?sso=${encodeURIComponent(r.error)}`); return; }
+    res.redirect(303, `${studio}/login/sso#ticket=${encodeURIComponent(r.ticket)}${safeNext ? `&next=${encodeURIComponent(safeNext)}` : ''}`);
+  } catch { res.redirect(303, `${studio}/${tenant}/login?sso=failed`); }
+});
+router.get('/connector/:tenant/settings', authMiddleware, async (req, res, next) => {
+  try {
+    await (await import('../services/admin.service.js')).assertSystemAdmin(req.user!.userId);
+    const cn = await CN(); const c = await cn.get(String(req.params.tenant));
+    res.json({ success: true, data: { saved: !!c, settings: c || cn.normalize({}), loginStart: `${(await SSO()).addresses().redirectUri.replace(/\/sso\/callback$/, '')}/connector/${req.params.tenant}/start` } });
+  } catch (err) { next(err); }
+});
+router.put('/connector/:tenant/settings', authMiddleware, async (req, res, next) => {
+  try {
+    if ((req.user as any).actor) { res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Return to your own account first' } }); return; }
+    await (await import('../services/admin.service.js')).assertSystemAdmin(req.user!.userId);
+    res.json({ success: true, data: await (await CN()).save(String(req.params.tenant), req.body || {}, { userId: req.user!.userId, email: String(req.user!.email || '') }) });
+  } catch (err) { next(err); }
+});
+// Can this server read the portal's signing keys?
+router.post('/connector/:tenant/test', authMiddleware, async (req, res, next) => {
+  try {
+    await (await import('../services/admin.service.js')).assertSystemAdmin(req.user!.userId);
+    const c = await (await CN()).get(String(req.params.tenant));
+    if (!c?.jwksUrl) { res.json({ success: true, data: { ok: false, message: 'No keys address (JWKS) yet' } }); return; }
+    try {
+      const r = await fetch(c.jwksUrl, { signal: AbortSignal.timeout(8000) }); const j: any = await r.json().catch(() => null);
+      const n = Array.isArray(j?.keys) ? j.keys.length : 0;
+      res.json({ success: true, data: { ok: r.ok && n > 0, message: r.ok ? (n ? `Connected: ${n} signing key(s)` : 'The address answered but listed no keys') : `The keys address answered ${r.status}` } });
+    } catch { res.json({ success: true, data: { ok: false, message: 'Could not reach the keys address' } }); }
+  } catch (err) { next(err); }
+});
+
 router.post('/logout', (_req: Request, res: Response) => {
   res.json({ success: true });
 });
