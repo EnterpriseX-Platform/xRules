@@ -141,14 +141,15 @@ router.get('/connector', async (req, res, next) => {
   try { res.setHeader('Cache-Control', 'no-store'); res.json({ success: true, data: await (await CN()).publicInfo(req.query.tenant ? String(req.query.tenant) : undefined) }); } catch (err) { next(err); }
 });
 router.get('/connector/:tenant/start', async (req, res) => {
-  const { studio, redirectUri } = (await SSO()).addresses();
   res.setHeader('Cache-Control', 'no-store');
   const tenant = String(req.params.tenant || '').toLowerCase();
+  const base = (await SSO()).addresses();
+  const { studio, api } = await (await CN()).addressesFor(tenant, { studio: base.studio, api: base.redirectUri.replace(/\/auth\/sso\/callback$/, '') });
   const nx = String(req.query.next || ''); const safeNext = /^\/(?!\/)[^\s]*$/.test(nx) ? nx : '';
   try {
     const r: any = await (await CN()).signIn(tenant, req.headers as any);
     if (r.error === 'no_portal_session' && r.portalLoginUrl && req.query.retry !== '1') {
-      const self = `${redirectUri.replace(/\/sso\/callback$/, '')}/connector/${encodeURIComponent(tenant)}/start?retry=1${safeNext ? `&next=${encodeURIComponent(safeNext)}` : ''}`;
+      const self = `${api}/auth/connector/${encodeURIComponent(tenant)}/start?retry=1${safeNext ? `&next=${encodeURIComponent(safeNext)}` : ''}`;
       res.redirect(303, String(r.portalLoginUrl).replace('{return}', encodeURIComponent(self))); return;
     }
     if (r.error) { res.redirect(303, `${studio}/${tenant}/login?sso=${encodeURIComponent(r.error)}`); return; }
@@ -159,7 +160,7 @@ router.get('/connector/:tenant/settings', authMiddleware, async (req, res, next)
   try {
     await (await import('../services/admin.service.js')).assertSystemAdmin(req.user!.userId);
     const cn = await CN(); const c = await cn.get(String(req.params.tenant));
-    res.json({ success: true, data: { saved: !!c, settings: c || cn.normalize({}), loginStart: `${(await SSO()).addresses().redirectUri.replace(/\/sso\/callback$/, '')}/connector/${req.params.tenant}/start` } });
+    res.json({ success: true, data: { saved: !!c, settings: c || cn.normalize({}), loginStart: `${(await cn.addressesFor(String(req.params.tenant), { studio: '', api: (await SSO()).addresses().redirectUri.replace(/\/auth\/sso\/callback$/, '') })).api}/auth/connector/${req.params.tenant}/start` } });
   } catch (err) { next(err); }
 });
 router.put('/connector/:tenant/settings', authMiddleware, async (req, res, next) => {

@@ -34,6 +34,9 @@ export type Connector = {
   gatewayAuthUrl: string;
   portalLoginUrl: string;
   atRoot: boolean;
+  /** Where the Studio and this API are reached from the browser (empty = the server's XRULES_PUBLIC_URL / XRULES_PUBLIC_API_URL). */
+  studioUrl: string;
+  apiUrl: string;
   updatedAt?: string;
   updatedBy?: string;
 };
@@ -43,7 +46,7 @@ const CODE = /^[a-z0-9][a-z0-9-]*$/;
 const DEFAULTS: Connector = {
   enabled: false, label: 'Sign in with your organization account', issuer: '', jwksUrl: '', allowedClients: [], emailClaim: 'email',
   nameClaim: 'name', rolesClaims: ['realm_access.roles', 'groups', 'roles'], roleMap: [], defaultRole: '', autoProvision: false,
-  trustGateway: false, gatewayAuthUrl: '', portalLoginUrl: '', atRoot: false,
+  trustGateway: false, gatewayAuthUrl: '', portalLoginUrl: '', atRoot: false, studioUrl: '', apiUrl: '',
 };
 
 const list = (v: unknown) => (Array.isArray(v) ? v : typeof v === 'string' ? v.split(/[,\n]/) : []).map(x => String(x).trim()).filter(Boolean);
@@ -86,9 +89,9 @@ export function normalize(body: any, prev: Connector = DEFAULTS): Connector {
     rolesClaims: body?.rolesClaims !== undefined ? list(body.rolesClaims) : prev.rolesClaims,
     roleMap, defaultRole, autoProvision: !!(body?.autoProvision ?? prev.autoProvision),
     trustGateway: !!(body?.trustGateway ?? prev.trustGateway), gatewayAuthUrl: s('gatewayAuthUrl'), portalLoginUrl: s('portalLoginUrl'),
-    atRoot: !!(body?.atRoot ?? prev.atRoot),
+    atRoot: !!(body?.atRoot ?? prev.atRoot), studioUrl: s('studioUrl').replace(/\/$/, ''), apiUrl: s('apiUrl').replace(/\/$/, ''),
   };
-  for (const u of [n.issuer, n.jwksUrl, n.gatewayAuthUrl, n.portalLoginUrl]) if (!urlOk(u)) throw new ValidationError('Addresses must start with http:// or https://');
+  for (const u of [n.issuer, n.jwksUrl, n.gatewayAuthUrl, n.portalLoginUrl, n.studioUrl, n.apiUrl]) if (!urlOk(u)) throw new ValidationError('Addresses must start with http:// or https://');
   if (n.enabled && !ready(n)) throw new ValidationError('Issuer, keys address (JWKS), at least one allowed client and a way to read the portal sign-in (forwarded header or gateway check) are needed to turn the connector on');
   return n;
 }
@@ -208,3 +211,9 @@ export async function signIn(tenant: string, headers: Record<string, any>) {
 const audit = (workspaceId: string, userId: string | undefined, action: string, details: any) => userId
   ? prisma.auditLog.create({ data: { workspaceId, userId, action, resource: 'member', resourceId: userId, details } }).catch(() => {})
   : Promise.resolve();
+
+/** Browser addresses for this tenant's sign-in: the connector's own, else the server's. */
+export async function addressesFor(tenant: string, fallback: { studio: string; api: string }) {
+  const c = await get(tenant);
+  return { studio: c?.studioUrl || fallback.studio, api: c?.apiUrl || fallback.api };
+}

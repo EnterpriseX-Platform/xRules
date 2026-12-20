@@ -107,7 +107,7 @@ function Identity() {
 // ---- Sign-in connector (this organization): people signed in to the organization's portal open xRules with that
 // sign-in. The portal token comes from the gateway and is checked against the portal's keys; roles map to xRules roles.
 type CForm = { enabled: boolean; label: string; issuer: string; jwksUrl: string; allowedClients: string; emailClaim: string; nameClaim: string;
-  rolesClaims: string; roleMap: string; defaultRole: string; autoProvision: boolean; trustGateway: boolean; gatewayAuthUrl: string; portalLoginUrl: string; atRoot: boolean };
+  rolesClaims: string; roleMap: string; defaultRole: string; autoProvision: boolean; trustGateway: boolean; gatewayAuthUrl: string; portalLoginUrl: string; atRoot: boolean; studioUrl: string; apiUrl: string };
 const toForm = (c: any): CForm => ({ ...c, allowedClients: (c.allowedClients || []).join(', '), rolesClaims: (c.rolesClaims || []).join(', '),
   roleMap: (c.roleMap || []).map((r: any) => `${r.match} = ${r.role}`).join('\n') });
 const fromForm = (f: CForm) => ({ ...f, roleMap: f.roleMap.split('\n').map(l => l.trim()).filter(Boolean).map(l => { const [m, r] = l.split('='); return { match: (m || '').trim(), role: (r || '').trim().toUpperCase() }; }) });
@@ -153,6 +153,8 @@ function ConnectorPanel({ tenant }: { tenant: string }) {
           <textarea id="cn-map" className="w-full min-h-[88px] px-4 py-2 bg-[#f4f4f4] border-b border-[#8d8d8d] font-mono text-[13px]" value={f.roleMap} onChange={e => set({ roleMap: e.target.value })} />
         </div>
         <Input label="Role when no line matches (empty = refuse)" id="cn-default" mono value={f.defaultRole} onChange={(v: string) => set({ defaultRole: v })} />
+        <Input label="Studio address (empty = server setting)" id="cn-studio" mono value={f.studioUrl} onChange={(v: string) => set({ studioUrl: v })} />
+        <Input label="API address (empty = server setting)" id="cn-api" mono value={f.apiUrl} onChange={(v: string) => set({ apiUrl: v })} />
         <Input label="Button label" id="cn-label" value={f.label} onChange={(v: string) => set({ label: v })} />
         <div className="space-y-2 pt-6">
           <Check label="Create the account at first sign-in" on={f.autoProvision} onChange={v => set({ autoProvision: v })} />
