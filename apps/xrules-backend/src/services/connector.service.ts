@@ -27,6 +27,10 @@ export type Connector = {
   emailClaim: string;
   nameClaim: string;
   rolesClaims: string[];
+  /** Optional: the portal's own address that answers the signed-in person's roles when called with the token (Bearer). */
+  rolesUrl: string;
+  /** Where the roles are in that answer (dotted paths; same reading as the role claims). */
+  rolesUrlPaths: string[];
   roleMap: RoleRule[];
   defaultRole: Role | '';
   autoProvision: boolean;
@@ -45,7 +49,7 @@ const KEY = (t: string) => `connector.${t}`;
 const CODE = /^[a-z0-9][a-z0-9-]*$/;
 const DEFAULTS: Connector = {
   enabled: false, label: 'Sign in with your organization account', issuer: '', jwksUrl: '', allowedClients: [], emailClaim: 'email',
-  nameClaim: 'name', rolesClaims: ['realm_access.roles', 'groups', 'roles'], roleMap: [], defaultRole: '', autoProvision: false,
+  nameClaim: 'name', rolesClaims: ['realm_access.roles', 'groups', 'roles'], rolesUrl: '', rolesUrlPaths: ['roles'], roleMap: [], defaultRole: '', autoProvision: false,
   trustGateway: false, gatewayAuthUrl: '', portalLoginUrl: '', atRoot: false, studioUrl: '', apiUrl: '',
 };
 
@@ -87,11 +91,13 @@ export function normalize(body: any, prev: Connector = DEFAULTS): Connector {
     allowedClients: body?.allowedClients !== undefined ? list(body.allowedClients) : prev.allowedClients,
     emailClaim: s('emailClaim') || 'email', nameClaim: s('nameClaim') || 'name',
     rolesClaims: body?.rolesClaims !== undefined ? list(body.rolesClaims) : prev.rolesClaims,
+    rolesUrl: s('rolesUrl'),
+    rolesUrlPaths: body?.rolesUrlPaths !== undefined ? list(body.rolesUrlPaths) : (prev.rolesUrlPaths?.length ? prev.rolesUrlPaths : DEFAULTS.rolesUrlPaths),
     roleMap, defaultRole, autoProvision: !!(body?.autoProvision ?? prev.autoProvision),
     trustGateway: !!(body?.trustGateway ?? prev.trustGateway), gatewayAuthUrl: s('gatewayAuthUrl'), portalLoginUrl: s('portalLoginUrl'),
     atRoot: !!(body?.atRoot ?? prev.atRoot), studioUrl: s('studioUrl').replace(/\/$/, ''), apiUrl: s('apiUrl').replace(/\/$/, ''),
   };
-  for (const u of [n.issuer, n.jwksUrl, n.gatewayAuthUrl, n.portalLoginUrl, n.studioUrl, n.apiUrl]) if (!urlOk(u)) throw new ValidationError('Addresses must start with http:// or https://');
+  for (const u of [n.issuer, n.jwksUrl, n.rolesUrl, n.gatewayAuthUrl, n.portalLoginUrl, n.studioUrl, n.apiUrl]) if (!urlOk(u)) throw new ValidationError('Addresses must start with http:// or https://');
   if (n.enabled && !ready(n)) throw new ValidationError('Issuer, keys address (JWKS), at least one allowed client and a way to read the portal sign-in (forwarded header or gateway check) are needed to turn the connector on');
   return n;
 }
@@ -152,6 +158,14 @@ export function rolesOf(claims: any, paths: string[]): string[] {
   return [...new Set(out)].slice(0, 200);
 }
 
+/** Roles answered by the portal's roles address for this token (empty when none is set). A failing address refuses
+ *  the sign-in rather than signing in with fewer roles. */
+export async function rolesFromUrl(c: Pick<Connector, 'rolesUrl' | 'rolesUrlPaths'>, token: string, get = (u: string, h: any) => axios.get(u, { timeout: 8000, headers: h }).then(r => r.data)): Promise<string[]> {
+  if (!c.rolesUrl) return [];
+  const data = await get(c.rolesUrl, { Authorization: `Bearer ${token}`, Accept: 'application/json' });
+  return rolesOf(data, c.rolesUrlPaths?.length ? c.rolesUrlPaths : ['roles']);
+}
+
 /** First rule whose pattern matches one of the roles (case-insensitive; `*` wildcard), else the default role. */
 export function mapRole(c: Pick<Connector, 'roleMap' | 'defaultRole'>, roles: string[]): Role | null {
   const lower = roles.map(r => r.toLowerCase());
@@ -185,7 +199,8 @@ export async function signIn(tenant: string, headers: Record<string, any>) {
   try { claims = await verify(c, token); } catch { return { error: 'failed' }; }
   const email = String(at(claims, c.emailClaim) || claims.email || '').trim().toLowerCase();
   if (!email || !/^[^\s@]+@[^\s@]+$/.test(email)) return { error: 'no_email' };
-  const roles = rolesOf(claims, c.rolesClaims);
+  let roles = rolesOf(claims, c.rolesClaims);
+  try { roles = [...new Set([...roles, ...(await rolesFromUrl(c, token))])]; } catch { return { error: 'failed' }; }
   const role = mapRole(c, roles);
   const ws = await prisma.workspace.findUnique({ where: { slug: tenant } });
   if (!ws || ws.suspended) return { error: 'off' };

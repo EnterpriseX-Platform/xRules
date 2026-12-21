@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
-import { verify, rolesOf, mapRole, normalize } from '../services/connector.service.js';
+import { verify, rolesOf, mapRole, normalize, rolesFromUrl } from '../services/connector.service.js';
 
 const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const other = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -34,4 +34,12 @@ test('role mapping: first match wins, wildcard, default, refuse', () => {
   assert.equal(mapRole({ ...m, defaultRole: 'MEMBER' }, ['other']), 'MEMBER');
   assert.throws(() => normalize({ roleMap: [{ match: 'x', role: 'OWNER' }] }));
   assert.throws(() => normalize({ enabled: true, issuer: 'https://i' }));
+});
+test('roles from the portal roles address, sent the token', async () => {
+  let seen: any;
+  const r = await rolesFromUrl({ rolesUrl: 'https://portal.example/me', rolesUrlPaths: ['roles'] }, 'tok', async (_u, h) => { seen = h; return { roles: [{ roleName: 'RULE_ADMIN' }, { roleName: 'X' }] }; });
+  assert.deepEqual(r, ['RULE_ADMIN', 'X']);
+  assert.equal(seen.Authorization, 'Bearer tok');
+  assert.deepEqual(await rolesFromUrl({ rolesUrl: '', rolesUrlPaths: [] }, 'tok'), []);
+  assert.throws(() => normalize({ rolesUrl: 'ftp://x' }));
 });

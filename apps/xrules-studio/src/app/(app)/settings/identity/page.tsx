@@ -107,8 +107,8 @@ function Identity() {
 // ---- Sign-in connector (this organization): people signed in to the organization's portal open xRules with that
 // sign-in. The portal token comes from the gateway and is checked against the portal's keys; roles map to xRules roles.
 type CForm = { enabled: boolean; label: string; issuer: string; jwksUrl: string; allowedClients: string; emailClaim: string; nameClaim: string;
-  rolesClaims: string; roleMap: string; defaultRole: string; autoProvision: boolean; trustGateway: boolean; gatewayAuthUrl: string; portalLoginUrl: string; atRoot: boolean; studioUrl: string; apiUrl: string };
-const toForm = (c: any): CForm => ({ ...c, allowedClients: (c.allowedClients || []).join(', '), rolesClaims: (c.rolesClaims || []).join(', '),
+  rolesClaims: string; rolesUrl: string; rolesUrlPaths: string; roleMap: string; defaultRole: string; autoProvision: boolean; trustGateway: boolean; gatewayAuthUrl: string; portalLoginUrl: string; atRoot: boolean; studioUrl: string; apiUrl: string };
+const toForm = (c: any): CForm => ({ ...c, allowedClients: (c.allowedClients || []).join(', '), rolesClaims: (c.rolesClaims || []).join(', '), rolesUrl: c.rolesUrl || '', rolesUrlPaths: (c.rolesUrlPaths || ['roles']).join(', '),
   roleMap: (c.roleMap || []).map((r: any) => `${r.match} = ${r.role}`).join('\n') });
 const fromForm = (f: CForm) => ({ ...f, roleMap: f.roleMap.split('\n').map(l => l.trim()).filter(Boolean).map(l => { const [m, r] = l.split('='); return { match: (m || '').trim(), role: (r || '').trim().toUpperCase() }; }) });
 
@@ -146,6 +146,8 @@ function ConnectorPanel({ tenant }: { tenant: string }) {
         <Input label="Gateway sign-in check" id="cn-gw" mono value={f.gatewayAuthUrl} onChange={(v: string) => set({ gatewayAuthUrl: v })} />
         <Input label="Portal sign-in address ({return} = back to xRules)" id="cn-portal" mono value={f.portalLoginUrl} onChange={(v: string) => set({ portalLoginUrl: v })} />
         <Input label="Role claims" id="cn-rclaims" mono value={f.rolesClaims} onChange={(v: string) => set({ rolesClaims: v })} />
+        <Input label="Roles address (optional, called with the sign-in token)" id="cn-rurl" mono value={f.rolesUrl} onChange={(v: string) => set({ rolesUrl: v })} />
+        <Input label="Roles in that answer" id="cn-rpaths" mono value={f.rolesUrlPaths} onChange={(v: string) => set({ rolesUrlPaths: v })} />
         <Input label="E-mail claim" id="cn-email" mono value={f.emailClaim} onChange={(v: string) => set({ emailClaim: v })} />
         <Input label="Name claim" id="cn-name" mono value={f.nameClaim} onChange={(v: string) => set({ nameClaim: v })} />
         <div>
