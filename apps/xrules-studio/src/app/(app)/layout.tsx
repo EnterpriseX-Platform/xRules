@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { AppShell } from '@/components/layout/AppShell';
 import { useAuth } from '@/lib/store';
 import { RootGate } from '@/components/auth/RootGate';
-import { tenantOfPath } from '@/lib/tenant-path';
+import { tenantOfPath, appPath, BASE } from '@/lib/tenant-path';
 
 // Studio URLs start with the tenant (/{tenant}/p/...). Here, before any page renders:
 //   /                       signed in → /{their tenant}; remembered tenant → /{tenant}/idp; else the e-mail step
@@ -18,21 +18,22 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const { pathname, search } = window.location;
+    const { search } = window.location; const pathname = appPath(window.location.pathname);
+    const go = (to: string) => window.location.replace(BASE + to);
     const signedIn = !!(localStorage.getItem('xrules_token') || token);
     const mine: string | null = workspace?.slug || null;
     const inUrl = tenantOfPath(pathname);
     let remembered: string | null = null; try { remembered = localStorage.getItem('xrules_last_tenant'); } catch {}
     const next = encodeURIComponent(pathname + search);
-    if (pathname === '/admin/idp') { window.location.replace(`/login?next=${encodeURIComponent('/admin')}`); return; }
+    if (pathname === '/admin/idp') { go(`/login?next=${encodeURIComponent('/admin')}`); return; }
     if (pathname === '/') {
-      if (signedIn && mine) { window.location.replace(`/${mine}`); return; }
-      if (remembered) { window.location.replace(`/${remembered}/idp`); return; }
+      if (signedIn && mine) { go(`/${mine}`); return; }
+      if (remembered) { go(`/${remembered}/idp`); return; }
       setView('gate'); return;
     }
-    if (!signedIn) { window.location.replace(inUrl ? `/${inUrl}/idp?next=${next}` : remembered ? `/${remembered}/idp?next=${encodeURIComponent(`/${remembered}${pathname}${search}`)}` : '/'); return; }
+    if (!signedIn) { go(inUrl ? `/${inUrl}/idp?next=${next}` : remembered ? `/${remembered}/idp?next=${encodeURIComponent(`/${remembered}${pathname}${search}`)}` : '/'); return; }
     if (pathname.startsWith('/admin')) { setView('app'); return; }
-    if (!inUrl) { if (mine) { window.location.replace(`/${mine}${pathname}${search}`); return; } setView('app'); return; }
+    if (!inUrl) { if (mine) { go(`/${mine}${pathname}${search}`); return; } setView('app'); return; }
     if (mine && inUrl !== mine) { setView('missing'); return; }
     try { localStorage.setItem('xrules_last_tenant', inUrl); } catch {}
     setView('app');

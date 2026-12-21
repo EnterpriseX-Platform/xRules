@@ -12,8 +12,16 @@ export const RESERVED_TENANTS = ['api', 'idp', 'login', 'settings', 'p', 'admin'
 
 const CODE = /^[a-z0-9][a-z0-9-]*$/;
 
+/** The sub-path the Studio is served under (NEXT_PUBLIC_BASE_PATH, e.g. /xrules), or ''. */
+export const BASE = (process.env.NEXT_PUBLIC_BASE_PATH || '').replace(/\/$/, '');
+/** A browser path without the sub-path (window.location.pathname includes it; routes do not). */
+export function appPath(path: string): string {
+  return BASE && (path === BASE || path.startsWith(BASE + '/') || path.startsWith(BASE + '?')) ? (path.slice(BASE.length) || '/') : path;
+}
+
 /** The tenant at the start of a path, or null. */
 export function tenantOfPath(path: string): string | null {
+  path = appPath(path);
   const seg = (path.split('?')[0].split('/')[1] || '').toLowerCase();
   if (!seg || !CODE.test(seg) || STUDIO_ROOTS.includes(seg) || OUTSIDE.includes(seg) || seg.includes('.')) return null;
   return seg;
