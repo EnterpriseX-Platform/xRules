@@ -19,6 +19,18 @@ export type Names = {
 export function exactOf(values: string[], show: (v: string) => string = v => v): Map<string, string> {
   const m = new Map(values.map(v => [v, v] as [string, string])); values.forEach(v => { if (!m.has(show(v))) m.set(show(v), v); }); return m;
 }
+/** The names of a word's values without their capitals, kept with the list; null where two values differ in nothing else. */
+const LOW = new WeakMap<Map<string, string>, Map<string, string | null>>();
+/** The value of the word that a text names, as the list writes it: the same text, else the one that differs in capitals only. */
+export function listed(text: string, n: Names): string | undefined {
+  const t = text.trim(); const all = n.exact; if (!all) return undefined; if (all.has(t)) return t;
+  let low = LOW.get(all); if (!low) { const m = new Map<string, string | null>(); all.forEach((v, k) => { const l = k.toLowerCase(), was = m.get(l); m.set(l, was === undefined || (was !== null && all.get(was) === v) ? k : null); }); LOW.set(all, m); low = m; }
+  return low.get(t.toLowerCase()) ?? undefined;
+}
+/** Text that is a condition unless a value is written exactly so. */
+const OWN_WORDS = /^(any|else|null|(is |not )?empty|has a value)$|^(contains|does not contain|starts with)\s/i;
+/** The value a condition typed whole names. "not Employed", as the list of comparisons writes it, is "is not Employed" also where "Not employed" is a value. */
+const asValue = (t: string, n: Names) => (n.exact?.has(t) ? t : OWN_WORDS.test(t) || (/^not\s/.test(t) && n.exact?.has(t.slice(4).trim())) ? undefined : listed(t, n));
 /** `upTo`: the second condition on the same word that a range of dates needs, because the server's "between" is for numbers. */
 export type Cond = { cell: string; upTo?: string };
 export type Problem = { problem: string };
@@ -76,12 +88,12 @@ function orderArg(text: string, n: Names): Arg {
 }
 /** The values of "is any of", for a box that takes only such values and for a condition typed whole. */
 export function readList(text: string, n: Names = {}): { list: string[] } | Problem {
-  const t = text.trim(); const one = n.exact?.get(t); const shows = Array.from(n.exact?.keys() || []);
-  const comma = one?.includes(',') ? t : shows.find(v => v.includes(',') && t.includes(v)); if (comma) return bad(`"${comma}" has a comma: it can only be compared on its own`);
+  const t = text.trim(); const key = listed(t, n); const one = key === undefined ? key : n.exact?.get(key); const shows = Array.from(n.exact?.keys() || []);
+  const comma = one?.includes(',') ? t : shows.find(v => v.includes(',') && t.toLowerCase().includes(v.toLowerCase())); if (comma) return bad(`"${comma}" has a comma: it can only be compared on its own`);
   if (one !== undefined) return { list: [one] };
   const xs = numberList(t) || (isNumText(t) && !/^0\d/.test(t) && !(n.codes && threeDigits(t)) ? [plainNum(t)] : t.split(',').map(x => x.trim()).filter(Boolean)); const list: string[] = [];
   for (const x of xs) {
-    const v = n.exact?.get(x) ?? (n.read || (y => y))(x); if (n.kind && n.kind !== 'text' && v === x && !n.exact?.has(x)) { const r = valueArg(x, n); if ('problem' in r) return bad(`${x}: ${r.problem}`); list.push(r.arg); } else list.push(v);
+    const k = listed(x, n); const v = (k !== undefined && n.exact?.get(k)) || (n.read || (y => y))(x); if (n.kind && n.kind !== 'text' && v === x && k === undefined) { const r = valueArg(x, n); if ('problem' in r) return bad(`${x}: ${r.problem}`); list.push(r.arg); } else list.push(v);
   }
   return list.length ? { list: Array.from(new Set(list)) } : bad('The value is missing');
 }
@@ -123,15 +135,19 @@ function readRaw(t: string, n: Names): Cond | Problem {
   const { operator: op, args } = parseCellExpression(t); const a = String(args[0] ?? ''), b = String(args[1] ?? '');
   if (/^!?BTW/.test(op)) return readRange(a, b, { not: op[0] === '!', over: op === 'BTW LO', under: op === 'BTW RO' }, n.kind) || bad('A range takes two numbers or two dates');
   if (/^WHERE\b/.test(t)) return { cell: t };
+  // the name of a code is stored as its code; anything else stays as it is written
+  if (/^!?IN$/.test(op) && a) { const xs = a.split(',').map(x => x.trim()); const vs = xs.map(x => n.exact?.get(x) ?? x); return { cell: vs.some((v, i) => v !== xs[i]) ? `${op} ${vs.filter(Boolean).join(', ')}` : t }; }
   if (/^(WITHIN|SINCE)/.test(t) ? !SETTING.test(t) && !/^(WITHIN\s+((DAY|MONTH|YEAR)S?\s+)?-?\d+(\.\d+)?(\s*(DAY|MONTH|YEAR)S?)?|SINCE\s+(DAY|MONTH|YEAR)S?\s*(>=|<=|!=|>|<|=)\s*-?\d+(\.\d+)?)$/.test(t) : !a) return bad('The value is missing');
   return op === 'EQ ARR' ? bad('"List is exactly" is not worked out in a table') : { cell: t };
 }
 export function readCond(text: string, n: Names = {}): Cond | Problem {
   const t = text.trim().replace(/^≥/, '>=').replace(/^≤/, '<=').replace(/^≠/, '!='); const put = (op: string, r: Arg): Cond | Problem => ('problem' in r ? r : { cell: `${op} ${r.arg}` });
-  // a value of the word is that value, whatever its text looks like: "Not employed", "10 to 20", "Any"
-  if (t && n.exact?.has(t)) return put('=', valueArg(t, n));
+  const several = (x: string) => x.includes(',') && !(isNumText(x) && !/^0\d/.test(x) && !((n.codes || n.kind === 'text') && threeDigits(x))) && !/^"[^"]*"$/.test(x);
+  // a value of the word is that value, whatever its text looks like: "Not employed", "10 to 20", "Any". A list that starts with one is a list of values
+  const own = t ? asValue(t, n) : undefined; if (own !== undefined) return put('=', valueArg(own, n));
+  if (several(t) && asValue(t.split(',')[0].trim(), n) !== undefined) return put('IN', readArg('IN', t, { ...n, codes: true }));
   if (!t || t === '-' || /^any$/i.test(t)) return { cell: '-' };
-  const no = t.match(/^not\s+(.+)$/i); if (no && n.exact?.has(no[1])) return put('!=', valueArg(no[1], n));
+  const no = t.match(/^not\s+(.+)$/i); const but = no && (n.exact?.has(no[1]) || !OWN_WORDS.test(t)) ? listed(no[1], n) : undefined; if (but !== undefined) return put('!=', valueArg(but, n));
   if (/^(else|_else_)$/i.test(t)) return { cell: '_else_' };
   if (/^((is )?empty|null)$/i.test(t)) return { cell: 'null' };
   if (/^(has a value|not empty|!null)$/i.test(t)) return { cell: '!null' };
@@ -141,8 +157,7 @@ export function readCond(text: string, n: Names = {}): Cond | Problem {
   const c = t.match(/^(>=|<=|!=|>|<|=)\s*(.*)$/); if (c) return put(c[1], readArg(c[1], c[2], n));
   const w = t.match(/^(contains|does not contain|starts with)\s+(.+)$/i); if (w) return { cell: `${TXT[w[1].toLowerCase()]} ${w[2]}` };
   const x = no ? no[1] : t;
-  const several = x.includes(',') && !(isNumText(x) && !/^0\d/.test(x) && !((n.codes || n.kind === 'text') && threeDigits(x))) && !/^"[^"]*"$/.test(x);
-  if (several) return put(no ? '!IN' : 'IN', readArg('IN', x, { ...n, codes: true }));
+  if (several(x)) return put(no ? '!IN' : 'IN', readArg('IN', x, { ...n, codes: true }));
   return put(no ? '!=' : '=', valueArg(x, n));
 }
 
@@ -176,6 +191,17 @@ export const COMPARISONS: { label: string; text: (a: string, b: string) => strin
   { label: 'list has', text: a => `C IN ${a}` }, { label: 'list does not have', text: a => `!C IN ${a}` },
   { label: 'is empty', text: () => 'empty' }, { label: 'has a value', text: () => 'has a value' }, { label: 'else', text: () => 'else' },
 ];
+/** "not X", or "!= X" where "not X" is a value of its own. */
+const notText = (x: string, n: Names) => (x && asValue(`not ${x}`, n) !== undefined ? `!= ${x}` : `not ${x}`);
+/** The text of a comparison picked beside a cell, with the values already there. */
+export function compareText(c: (typeof COMPARISONS)[number], a: string, b: string, n: Names = {}): string {
+  if (c.label === 'is not') return notText(a, n); const t = c.text(a, b);
+  return c.label === 'is none of' && a && asValue(t.split(',')[0], n) !== undefined ? `!IN ${a}, ` : t;
+}
+/** The text of a cell after a value is picked while `now` stands in it: it adds to a list, follows "is not", or is the condition. */
+export const pickedText = (now: string, value: string, n: Names = {}, cut = now.lastIndexOf(',') + 1) => (cut ? `${now.slice(0, cut)} ${value}` : now === 'not ' ? notText(value, n) : value);
+/** Is what was typed read: when it is another text, and when the condition it stands for is marked wrong. */
+export const toRead = (typed: string | null, shown: string, wrong: string): typed is string => typed !== null && (typed.trim() !== shown.trim() || !!wrong);
 /** The values in a condition as text, for putting them into another comparison. */
 export function cellArgs(text: string, n: Names = {}): [string, string] {
   const r = readCond(text, n); if ('problem' in r) return [text.trim().replace(/^(>=|<=|!=|>|<|=|not\b|over\b|contains\b|does not contain\b|starts with\b|!?C IN\b)\s*/i, '').replace(/\s*\bto\b.*$/i, ''), ''];

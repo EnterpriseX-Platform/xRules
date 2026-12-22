@@ -45,7 +45,9 @@ function useRuleRights(rule: any, projectId: string) {
   const at = { product: topic?.product, topicId: rule?.topicId || undefined, ruleId: rule?.id, tags: rule?.tags || [] };
   // the product is not known yet: nothing is offered before it is
   const known = !!rule && (!rule.topicId || !!topic); const area = ruleArea(rule || {});
-  return { topic, mayEdit: known && can(area, 'edit', at), maySubmit: known && can(area, 'submit', at) };
+  return { topic, mayEdit: known && can(area, 'edit', at), maySubmit: known && can(area, 'submit', at),
+    // the cases of the product are the product's, also on the page of a scorecard
+    mayCases: known && !!topic && can('products', 'edit', { product: topic.product, topicId: rule.topicId }) };
 }
 
 export default function RuleDetailPage() {
@@ -71,7 +73,7 @@ function showLine(n: string): () => void {
 
 function RulePage({ rule, projectId }: { rule: any; projectId: string }) {
   const qc = useQueryClient(); const router = useRouter(); const pathname = usePathname() || ''; const sp = useSearchParams();
-  const { topic, mayEdit, maySubmit } = useRuleRights(rule, projectId);
+  const { topic, mayEdit, maySubmit, mayCases } = useRuleRights(rule, projectId);
   const me = useAuth(s => s.user);
   // the tab, the open case, the line and the versions compared are in the address: /p/{project}/rules/{rule}/{tests|versions}
   const base = `/p/${projectId}/rules/${rule.id}`;
@@ -119,7 +121,7 @@ function RulePage({ rule, projectId }: { rule: any; projectId: string }) {
           <CasePanel projectId={projectId} topicId={rule.topicId} rule={rule} decisions={topic?.decisions} runs={runs} caseId={caseId} onOpen={id => go('definition', { case: id })} onCases={() => go('test')} />
         </div>}>{editor}</WorkArea>
     ))}
-    {(tested || tab === 'test') && <div className={tab === 'test' ? '' : 'hidden'}><TestPanel projectId={projectId} rule={rule} canWrite={mayEdit} headSlot={testSlot} /></div>}
+    {(tested || tab === 'test') && <div className={tab === 'test' ? '' : 'hidden'}><TestPanel projectId={projectId} rule={rule} canWrite={mayEdit} canWriteProduct={mayCases} headSlot={testSlot} /></div>}
     {tab === 'versions' && <RuleHistory rule={rule} projectId={projectId} from={num('from')} to={num('to')} onCompare={x => go('versions', x ? { from: x.from, to: x.to } : { from: null, to: null })} />}
     {details && <RuleDetails rule={rule} projectId={projectId} part={details} readOnly={readOnly} onPart={p => go(tab, { details: p })} onClose={() => go(tab)} />}
   </>);

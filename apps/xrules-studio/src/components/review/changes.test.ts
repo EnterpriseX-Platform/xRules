@@ -1,7 +1,7 @@
 // npx tsx --test src/components/review/changes.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { canon, changeOf, countWords, flowLines, linesOf, listedRows, pairLines, productChange, rollbackList, wordDiff, type Row } from './changes';
+import { canon, changeOf, countWords, flowLines, likeness, linesOf, listedRows, pairLines, productChange, rollbackList, wordDiff, type Row } from './changes';
 
 const label = (p: string) => ({ 'app.age': 'age', dsr: 'DSR', income: 'income' } as Record<string, string>)[p] || p;
 const table = (rules: any[], o: any = {}) => ({ hitPolicy: 'FIRST_MATCH', inputs: [{ name: 'dsr' }, { name: 'app.age' }], outputs: [{ name: 'result' }], rules, ...o });
@@ -44,6 +44,11 @@ test('a calculation: the formula in words, and the rows of a table line one by o
   const rows = only(diff('FORMULA', old, now)); assert.equal(rows.length, 2);
   assert.deepEqual([rows[0].no, rows[0].before, rows[0].after], ['1', 'limit = income × 5', 'limit = income × 6']); assert.equal(rows[1].no, '2.2'); assert.match(rows[1].before!, /20 points/); assert.match(rows[1].after!, /25 points/);
 });
+test('the note of a line reads "Note", under whichever name it is kept', () => {
+  const calc = (o: any) => ({ lines: [{ id: 'x', name: 'a', expr: '1', ...o }] }); const got = (a: any, b: any) => only(diff('FORMULA', calc(a), calc(b))).map(r => [r.before, r.after]);
+  assert.deepEqual(got({ note: 'p. 4' }, { annotation: 'p. 4' }), []); assert.deepEqual(got({ note: 'p. 4' }, { annotation: 'p. 5' }), [['a = 1 · Note: p. 4', 'a = 1 · Note: p. 5']]); assert.equal(got({ note: { x: 1 } }, { note: { x: 2 } }).length, 1);
+  assert.deepEqual(only(diff('DECISION_TABLE', table([row('a', '> 0.5', '-', 'x')]), table([row('a', '> 0.5', '-', 'x', { annotation: 'p. 4' })]))).map(r => r.after!.split(' · ')[1]), ['Note: p. 4']);
+});
 test('a calculation line keeps its pair by name when one side has no ids', () => {
   const [r] = only(diff('FORMULA', { lines: [{ name: 'a', expr: '1' }, { name: 'b', expr: '2' }] }, { lines: [{ id: 'x', name: 'b', expr: '3' }, { id: 'y', name: 'a', expr: '1' }] })).filter(x => x.kind === 'changed'); assert.equal(r.before, 'b = 2'); assert.equal(r.after, 'b = 3');
 });
@@ -85,6 +90,11 @@ test('releases, roll backs and live settings read in the same table', () => {
 test('only the words that differ are marked, and the text stays whole', () => {
   const [a, b] = wordDiff('If DSR is more than 0.5 then Decline', 'If DSR is more than 0.65 then Decline');
   assert.deepEqual([a.filter(x => x.diff).map(x => x.text), b.filter(x => x.diff).map(x => x.text)], [['0.5'], ['0.65']]); assert.equal(a.map(x => x.text).join(''), 'If DSR is more than 0.5 then Decline');
+});
+test('words of any script are whole words: Thai, accents, numbers with their signs', () => {
+  const diffs = (a: string, b: string) => wordDiff(a, b).map(s => s.filter(x => x.diff).map(x => x.text));
+  assert.deepEqual(diffs('ราคา บาท 1,500', 'ราคา ดอลลาร 1,600'), [['บาท 1,500'], ['ดอลลาร 1,600']]); assert.deepEqual(diffs('Café 5%', 'Cafe 6%'), [['Café 5%'], ['Cafe 6%']]); assert.deepEqual(diffs('x 😀 y', 'x 😃 y'), [['😀'], ['😃']]);
+  assert.equal(likeness('ราคา บาท', 'ราคา ดอลลาร'), 0.5); assert.equal(likeness('Café 5%', 'CAFÉ 5%'), 1); assert.equal(likeness('+', '-'), 0);
 });
 test('five thousand lines pair in a moment, and nothing is lost', () => {
   const rules = Array.from({ length: 5000 }, (_, i) => row(`r${i}`, `> ${i}`, '-', 'x')); const now = rules.map((r, i) => (i % 125 ? r : { ...r, outputs: ['y'] })).filter((_, i) => i !== 77);

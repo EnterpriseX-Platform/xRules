@@ -9,7 +9,7 @@ import { Select } from '@/components/ui/Select';
 import { SelectBox, type useSelection } from '@/components/ui/frame';
 import { toastRemoved } from '@/lib/listRemove';
 import { valueCode, valueLabel } from '@/lib/terms';
-import { cellArgs, cellShort, cellWrong, COMPARISONS, exactOf, holdsCodes, kindOf, readCond, type Cond, type Names, type Problem } from './cellText';
+import { cellArgs, cellShort, cellWrong, compareText, COMPARISONS, exactOf, holdsCodes, kindOf, pickedText, readCond, toRead, type Cond, type Names, type Problem } from './cellText';
 import { EditText, FIELD } from './EditText';
 import { lineWords, type LineWords } from './lineWords';
 import { threeDigits } from './plainValue';
@@ -125,16 +125,16 @@ function CondCell({ text, name, values, names, wrong, read, onDone }: { text: st
     window.addEventListener('scroll', move, true); window.addEventListener('resize', move); return () => { window.removeEventListener('scroll', move, true); window.removeEventListener('resize', move); }; }, [open]);
   // only what comes after the last comma is looked up, so "Gold, Si" still offers Silver
   // a value picked is kept as that value: "Not employed" is no "not", and "Bangkok, Thailand" no list
-  const whole = !!names.exact?.has(now.trim()); const cut = whole || !!threeDigits(now) ? 0 : now.lastIndexOf(',') + 1; const part = now.slice(cut).trim().toLowerCase(); const typing = q !== null && !!part;
+  const whole = !!names.exact?.has(now.trim()); const cut = whole || !!threeDigits(now) ? 0 : now.lastIndexOf(',') + 1; const part = now.slice(cut).trim().toLowerCase(); const typing = q !== null && !!part && now !== 'not ';
   const nameOf = (v: string) => (names.exact?.get(valueLabel(v)) === v ? valueLabel(v) : v); const both = q !== null && !whole ? threeDigits(now) : null; const args = open ? cellArgs(now, names) : ['', ''] as [string, string];
   const options: Opt[] = !open ? [] : [
     ...(both ? [{ group: 'Read as', label: `One number, ${now.trim()}`, next: () => both.join(''), whole: true }, { group: 'Read as', label: `Any of ${both.join(', ')}`, next: () => both.join(', '), whole: true }] : []),
-    ...values.filter(v => (!cut || !`${v}${valueLabel(v)}`.includes(',')) && (!typing || valueLabel(v).toLowerCase().includes(part) || v.toLowerCase().includes(part))).slice(0, 40).map(v => ({ group: 'Values', label: valueLabel(v), next: () => (cut ? `${now.slice(0, cut)} ${nameOf(v)}` : !whole && /^not\s/i.test(now) ? `not ${nameOf(v)}` : nameOf(v)), whole: true })),
-    ...COMPARISONS.filter(c => !typing || c.label.includes(part)).map(c => ({ group: 'Comparisons', label: c.label, next: () => c.text(...args), whole: ['is any value', 'is empty', 'has a value', 'else'].includes(c.label) || (args[0] !== '' && !/between|up to|any of|none of/.test(c.label)) })),
+    ...values.filter(v => (!cut || !`${v}${valueLabel(v)}`.includes(',')) && (!typing || valueLabel(v).toLowerCase().includes(part) || v.toLowerCase().includes(part))).slice(0, 40).map(v => ({ group: 'Values', label: valueLabel(v), next: () => pickedText(now, nameOf(v), names, cut), whole: true })),
+    ...COMPARISONS.filter(c => !typing || c.label.includes(part)).map(c => ({ group: 'Comparisons', label: c.label, next: () => compareText(c, args[0], args[1], names), whole: ['is any value', 'is empty', 'has a value', 'else'].includes(c.label) || (args[0] !== '' && !/between|up to|any of|none of/.test(c.label)) })),
   ];
   const close = () => { setRect(null); setHi(-1); };
   const save = (t: string | null) => {
-    close(); if (t === null || t.trim() === text.trim()) { setQ(null); return; }
+    close(); if (!toRead(t, text, wrong)) { setQ(null); return; }
     const got = read(t); if ('problem' in got) { setQ(t); setBad(got.problem); if (document.activeElement === box.current) place(); return; } setQ(null); onDone(got);
   };
   const pick = (o: Opt) => { const t = o.next(); if (o.whole) { save(t); box.current?.blur(); return; }

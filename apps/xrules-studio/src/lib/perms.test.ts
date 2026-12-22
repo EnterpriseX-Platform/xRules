@@ -1,7 +1,7 @@
 // npx tsx --test src/lib/perms.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mayDo, ruleArea, flowArea, flowAreaFor, publishModelAct, type Perms } from './perms';
+import { mayDo, ruleArea, flowArea, flowAreaFor, publishModelAct, sendsEvents, type Perms } from './perms';
 
 const none: Perms = { admin: false, integrate: false, write: true, approve: false, tune: false };
 const team = (rights: Record<string, string[]>, o: object = {}): Perms => ({ ...none, teams: [{ id: 't', name: 'T', products: [], projects: [], rights, ...o }] });
@@ -56,4 +56,21 @@ test('flows: a team needs its own right on the flow, people in no team keep what
 test('publishing a model version: approvers of models in teams, whoever edits models without teams', () => {
   const may = (p: Perms) => mayDo(p, 'models', publishModelAct(p));
   assert.equal(may(team({ models: ['edit', 'submit'] })), false); assert.equal(may(team({ models: ['approve'] })), true); assert.equal(may(none), true); assert.equal(may({ ...none, write: false }), false);
+});
+test('without a team, sending for approval follows the organization role: a project administrator changes integration but does not submit it', () => {
+  const integrator = { ...none, integrate: true }; const viewer = { ...none, write: false };
+  assert.equal(mayDo(none, 'integration', 'edit', { role: 'ADMIN' }), true); assert.equal(mayDo(none, 'integration', 'submit', { role: 'ADMIN' }), false);
+  assert.equal(mayDo(integrator, 'integration', 'submit', { role: 'EDITOR' }), true); assert.equal(mayDo(integrator, 'integration', 'submit', { role: 'VIEWER' }), false);
+  assert.equal(mayDo(none, 'products', 'submit', { role: 'ADMIN' }), true); assert.equal(mayDo(viewer, 'products', 'submit', { role: 'EDITOR' }), false);
+  // with approval off nothing is sent: the button puts it live, and whoever changes it may do that
+  assert.equal(mayDo({ ...none, approvalOff: true }, 'integration', 'submit', { role: 'ADMIN' }), true); assert.equal(mayDo({ ...none, approvalOff: true }, 'integration', 'submit', { role: 'EDITOR' }), false);
+});
+test('without a team, a flow in no product is submitted as integration', () => {
+  const may = (p: Perms, f: object) => mayDo(p, flowAreaFor(p, f, 'submit'), 'submit', { role: 'EDITOR' });
+  assert.equal(may(none, { kind: 'integration' }), false); assert.equal(may({ ...none, integrate: true }, { kind: 'integration' }), true); assert.equal(may(none, { kind: 'decision', topicId: 't' }), true);
+  assert.equal(may({ ...none, approvalOff: true }, { kind: 'integration' }), true);
+});
+test('test events are sent by whoever the API lets write to the stream', () => {
+  assert.equal(sendsEvents(none), false); assert.equal(sendsEvents({ ...none, integrate: true }), true); assert.equal(sendsEvents({ ...none, everything: true }), true);
+  assert.equal(sendsEvents(team({ integration: ['edit'] })), true);   // the team's own right is checked with the page's edit right
 });

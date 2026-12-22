@@ -1,7 +1,7 @@
 // npx tsx --test src/components/rule/cellText.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { argText, cellArgs, cellShort, cellWrong, COMPARISONS, date8, exactOf, holdsCodes, isUnfinished, readArg, readCond, readList, type Names } from './cellText';
+import { argText, cellArgs, cellShort, cellWrong, compareText, COMPARISONS, date8, exactOf, holdsCodes, isUnfinished, listed, pickedText, readArg, readCond, readList, toRead, type Names } from './cellText';
 import { lineWords } from './lineWords';
 import { parseCellExpression } from './operators';
 
@@ -17,6 +17,33 @@ test('a word with a list of values: a value is that value, whatever it looks lik
     ['Not employed', '= Not employed'], ['10 to 20', '= 10 to 20'], ['Bangkok, Thailand', '= Bangkok, Thailand'], ['Contains nuts', '= Contains nuts'], ['Any', '= Any'], ['Empty', '= Empty'], ['> 5 years', '= > 5 years'], ['IN stock', '= IN stock'],
     ['N/A', '= "N/A"'], ['A+', '= "A+"'], ['100,200', '= 100,200'], ['not Not employed', '!= Not employed'], ['not Employed', '!= Employed'], ['not N/A', '!= "N/A"'], ['any', '-'], ['', '-'], ['empty', 'null'],
     ['Employed, Not employed', 'IN Employed, Not employed'], ['not Employed, A+', '!IN Employed, A+'], ['Employed, Bangkok, Thailand', '!'], ['Other', '= Other']]);
+});
+test('a list that starts with a value like "Not employed" is a list of values, and so is the value in other capitals', () => {
+  const n = col('text', ['Employed', 'Not employed', 'Student', 'Contains nuts', 'None', '10 to 20', 'Any', 'Empty', 'Bangkok, Thailand']);
+  table(n, [['Not employed, Student', 'IN Not employed, Student'], ['Not employed, ', 'IN Not employed'], ['not employed, student', 'IN Not employed, Student'], ['Not employed, Retired', 'IN Not employed, Retired'], ['Student, not employed', 'IN Student, Not employed'], ['Contains nuts, None', 'IN Contains nuts, None'], ['10 to 20, None', 'IN 10 to 20, None'],
+    ['not employed', '= Not employed'], ['NOT EMPLOYED', '= Not employed'], ['Not Employed', '= Not employed'], ['student', '= Student'], ['bangkok, thailand', '= Bangkok, Thailand'], ['student, bangkok, thailand', '!'], ['not student', '!= Student'], ['not student, none', '!IN Student, None'],
+    // as the list of comparisons writes "is not" and "is none of"
+    ['not Employed', '!= Employed'], ['not Employed, Student', '!IN Employed, Student'], ['not Not employed, Student', '!IN Not employed, Student'],
+    // words of the language, and a value written with its comparison, are taken as they are
+    ['any', '-'], ['empty', 'null'], ['not empty', '!null'], ['contains nuts', 'C TXT nuts'], ['= student', '= student'], ['"student"', '= "student"'], ['IN student, None', 'IN student, None']]);
+  table(col('text', ['Employed']), [['not employed', '!= Employed']]); table(col('text', ['gold', 'Gold']), [['GOLD', '= GOLD'], ['gold', '= gold']]);
+  table(col('number', ['1', '2']), [['1,000', '= 1000'], ['1, 2', 'IN 1, 2']]);
+  assert.equal(listed('student ', n), 'Student'); assert.equal(listed('pupil', n), undefined);
+  for (const c of ['= student', 'IN student, None', '!IN employed, Student', '!IN Employed, Student', '= Not employed', 'IN Not employed, Student']) { const r = readCond(cellShort(c, n), n); assert.equal('cell' in r && r.cell, c); assert.equal(cellWrong(c, n), '', c); }
+});
+test('a value picked from the list is that value, and a comparison picked is that comparison', () => {
+  const both = col('text', ['employed', 'not employed', 'student']); const is = (l: string) => COMPARISONS.find(c => c.label === l)!;
+  assert.equal(pickedText('Not e', 'Not employed', col('text', ['Not employed'])), 'Not employed'); assert.equal(pickedText('Not employed, St', 'Student', both), 'Not employed, Student');
+  assert.equal(stored(pickedText('not ', 'employed', both), both), '!= employed'); assert.equal(stored(pickedText('not ', 'student', both), both), '!= student'); assert.equal(stored(pickedText('', 'not employed', both), both), '= not employed');
+  assert.equal(stored(compareText(is('is not'), 'employed', '', both), both), '!= employed'); assert.equal(stored(`${compareText(is('is none of'), 'employed', '', both)}student`, both), '!IN employed, student'); assert.equal(stored(`${compareText(is('is any of'), 'employed', '', both)}student`, both), 'IN employed, student');
+  assert.equal(compareText(is('is not'), 'student', '', both), 'not student'); assert.equal(compareText(is('is not'), '', '', both), 'not '); assert.equal(compareText(is('is not between'), '1', '2', both), 'not 1 to 2');
+  // a condition written with IN takes the names of codes too
+  const codes = col('text', ['C1', 'C2'], { show: v => (v === 'C1' ? 'Retail' : v), exact: exactOf(['C1', 'C2'], v => (v === 'C1' ? 'Retail' : v)) }); assert.equal(stored('!IN Retail, C2', codes), '!IN C1, C2');
+});
+test('the same text typed again over a condition that is marked wrong is read again', () => {
+  const was = 'BTW 2024-01-01 AND 2024-06-30', shown = cellShort(was, col('date')), wrong = cellWrong(was, col('date')); assert.notEqual(wrong, '');
+  assert.equal(toRead(shown, shown, wrong), true); assert.equal(stored(shown, col('date')), '>= 20240101 & <= 20240630');
+  assert.equal(toRead('Gold ', 'Gold', ''), false); assert.equal(toRead('Silver', 'Gold', ''), true); assert.equal(toRead(null, shown, wrong), false);
 });
 test('a text column', () => {
   table(col('text'), [['Gold', '= Gold'], ['Gold, Silver', 'IN Gold, Silver'], ['in progress', '= in progress'], ['back to school', '= back to school'], ['Grade 1 to 5', '= Grade 1 to 5'], ['001', '= 001'], ['001,002', 'IN 001, 002'], ['100,200', 'IN 100, 200'], ['15,000', '= 15000'], ['100,000', '= 100000'],

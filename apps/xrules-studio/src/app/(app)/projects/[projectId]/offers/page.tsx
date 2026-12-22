@@ -117,7 +117,7 @@ function NewOfferSet({ projectId, onClose, onMade }: { projectId: string; onClos
   const put = (i: number, k: keyof typeof blank, v: string) => setOffers(offers.map((o, j) => (j === i ? { ...o, [k]: v } : o)));
   const named = offers.filter(o => o.name.trim());
   const make = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/adaptive/offer-sets', { projectId, name: name.trim(), keyPath: keyPath.trim(), topN: Number(topN) || 1,
-    offers: named.map(o => ({ code: o.name.trim().toUpperCase().replace(/[^\p{L}\p{N}]+/gu, '_'), name: o.name.trim(), eligibility: o.eligibility.trim() || undefined, value: Number(o.value) || 0, cost: Number(o.cost) || 0, modelId: o.modelId || undefined })) }), onSuccess: (x: any) => onMade(x.id) });
+    offers: named.map(o => ({ code: o.name.trim().toUpperCase().replace(new RegExp('[^\\p{L}\\p{N}]+', 'gu'), '_'), name: o.name.trim(), eligibility: o.eligibility.trim() || undefined, value: Number(o.value) || 0, cost: Number(o.cost) || 0, modelId: o.modelId || undefined })) }), onSuccess: (x: any) => onMade(x.id) });
   return (
     <Modal title="New offer set" wide onClose={onClose} onSubmit={() => make.mutate()} submitLabel="Create" submitDisabled={!name.trim() || !named.length || make.isPending} error={make.error ? String((make.error as any).message) : null}>
       <div className="grid gap-4 md:grid-cols-3">

@@ -101,7 +101,6 @@ export function TopicRipple({ projectId, topic, onCases, onGoLive, journey }: { 
           : <div className="text-[#525252]">Written by the person who submits</div>}</div>
       <section><H3>Checks</H3>
         <div className="space-y-2">
-          {blocks.length > 0 && <div id="ap-blocks" data-testid="submit-blocked" className="text-[#da1e28]">Cannot be submitted yet:<ul className="m-0 pl-4 list-disc">{blocks.map(b => <li key={b}>{b}</li>)}</ul></div>}
           <div>{tests.total ? <PassCount pass={tests.pass} total={tests.total} suffix="test cases pass" /> : <span className="text-[#525252]">No test cases yet</span>}</div>
           {onCases && casesBlock && <div><button type="button" className={link} onClick={onCases}>Open cases</button></div>}
           {sim && <div className="text-[#525252]">Tried{sim.dataset ? ` on ${sim.dataset}` : ''}{sim.at ? ` · ${fmtTime(sim.at)}` : ''}{sim.draft?.picked != null ? ` · ${sim.draft.picked} picked` : ''}{sim.draft?.dropped != null ? ` · ${sim.draft.dropped} not` : ''}</div>}
@@ -111,10 +110,11 @@ export function TopicRipple({ projectId, topic, onCases, onGoLive, journey }: { 
   );
   return (
     <>
-      {/* 48px, under the page head: what is sent and the button that sends it, in view beside every line */}
+      {/* 48px, under the page head: what is sent, what still stops it and the button that sends it, in view beside every line */}
       <div className="sticky top-[var(--head-h,0px)] z-10 min-h-12 mb-2 py-1 flex flex-wrap items-center gap-x-4 gap-y-1 bg-[#f4f4f4]">
         <h2 className="m-0 text-[16px] text-[#161616]">What you send</h2>
-        <span className="flex-1 min-w-[200px] text-[14px] text-[#525252]">The whole product: {sends}{total && ` · lines: ${total}`}</span>
+        <div className="flex-1 min-w-[200px] text-[14px] leading-5 text-[#525252]">The whole product: {sends}{total && ` · lines: ${total}`}
+          {blocks.length > 0 && <div id="ap-blocks" data-testid="submit-blocked" className="text-[#da1e28]">{`Cannot be submitted yet: ${blocks.join(' · ')}`}</div>}</div>
         {!maySubmit && journey && <span className="text-[14px] text-[#525252]">Waiting on <b className="font-semibold text-[#161616]">{journey.steps.approval.waitingOn}</b> to submit it</span>}
         {maySubmit && <button type="button" data-kind="primary" className="h-10 pl-4 pr-8 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:opacity-40" disabled={send.isPending || sent === stamp || !ready?.canSubmit}
           aria-describedby={blocks.length ? 'ap-blocks' : undefined} title={blocks.length ? blocks.join(' · ') : undefined} onClick={() => send.mutate()}>Submit for approval</button>}

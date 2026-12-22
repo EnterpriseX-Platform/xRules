@@ -1,5 +1,6 @@
 // Lines read from a sheet (Excel, or rows pasted from it) into a decision table, and written out to one.
-import { colName, newId, type Line, type TableDef } from './tableDef';
+import { cellShort, dateText, kindOf, readCond } from './cellText';
+import { closesAt, colName, newId, type Line, type TableDef } from './tableDef';
 
 type Word = { term: string; path: string; type?: string };
 const lc = (x: string) => x.toLowerCase();
@@ -29,7 +30,15 @@ export function linesFromSheet(def: TableDef, sheet: any[][], mode: 'replace' | 
     const prev: Line = (no >= 0 && old.get(Number(v[no]))) || {};
     // a line copied in the sheet carries the number of the line it came from: it is a line of its own
     const id = prev.id && !used.has(prev.id) ? prev.id : newId(); used.add(id);
-    return { ...prev, id, inputs: ic.map((i, k) => (i < 0 ? prev.inputs?.[k] ?? '-' : toPaths(String(v[i] ?? '-')) || '-')),
+    // a range of dates is one text in the sheet and two conditions of the line; what the sheet says takes the place of both
+    let more = prev.more;
+    const cells = ic.map((i, k) => {
+      if (i < 0) return prev.inputs?.[k] ?? '-'; const text = String(v[i] ?? '-'), kind = kindOf(cols[k].type);
+      const end = prev.more?.[closesAt(prev, cols[k], prev.inputs?.[k])]; if (end) more = more?.filter(m => m !== end);
+      const range = kind === 'number' || prev.match === 'any' ? null : readCond(text, { kind }); if (!range || 'problem' in range || !range.upTo) return toPaths(text) || '-';
+      more = [...(more || []), { name: colName(cols[k]), cell: range.upTo }]; return range.cell;
+    });
+    return { ...prev, id, inputs: cells, ...(more !== prev.more && { more: more?.length ? more : undefined }),
       outputs: oc.map((i, k) => { if (i < 0) return prev.outputs?.[k] ?? null; const x = v[i]; return x === undefined || x === '' ? null : typeof x === 'object' && x?.result !== undefined ? x.result : x; }),
       ...(rc >= 0 && { reasons: String(v[rc] ?? '').split(/\s+/).filter(Boolean) }) };
   });
@@ -37,10 +46,18 @@ export function linesFromSheet(def: TableDef, sheet: any[][], mode: 'replace' | 
   return { def: { ...def, inputs: cols, rules: [...kept, ...rows] } };
 }
 
+/** The conditions of a line as a sheet has them: as they are stored, a range of dates in one text. */
+const lineCells = (def: TableDef, r: Line): string[] => (def.inputs || []).map((c, i) => { const cell = r.inputs?.[i]; const end = closesAt(r, c, cell); return end < 0 ? String(cell ?? '-') : cellShort(cell, { kind: kindOf(c.type) }, r.more![end].cell); });
+export const sheetOfLines = (def: TableDef, label: (p: string) => string): any[][] => {
+  const outputs = def.outputs || [];
+  return [['No.', ...(def.inputs || []).map(c => label(colName(c))), ...outputs.map(c => label(colName(c))), 'Reasons'],
+    ...(def.rules || []).map((r, i) => [i + 1, ...lineCells(def, r), ...outputs.map((_, oi) => r.outputs?.[oi] ?? ''), (r.reasons || []).join(' ')])];
+};
+/** What Find reads of each line: its sentence, and its dates as the table shows them. */
+export const findTexts = (def: TableDef, sentences: string[]): string[] => (def.rules || []).map((r, i) => `${sentences[i] || ''} ${lineCells(def, r).join(' ').replace(/\b\d{8}\b/g, d => dateText(d))}`);
+
 export async function exportLines(def: TableDef, label: (p: string) => string) {
   const ExcelJS = (await import('exceljs')).default; const wb = new ExcelJS.Workbook(); const ws = wb.addWorksheet('Lines');
-  const inputs = def.inputs || [], outputs = def.outputs || [];
-  ws.addRow(['No.', ...inputs.map(c => label(colName(c))), ...outputs.map(c => label(colName(c))), 'Reasons']);
-  (def.rules || []).forEach((r, i) => ws.addRow([i + 1, ...inputs.map((_, ci) => String(r.inputs?.[ci] ?? '-')), ...outputs.map((_, oi) => r.outputs?.[oi] ?? ''), (r.reasons || []).join(' ')]));
+  sheetOfLines(def, label).forEach(row => ws.addRow(row));
   const buf = await wb.xlsx.writeBuffer(); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf])); a.download = 'lines.xlsx'; a.click();
 }

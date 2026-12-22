@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, tenantApi } from '@/lib/api';
+import { afterGoLive } from '@/lib/after-live';
 import { toastChanged } from '@/lib/listRemove';
 import { Modal } from '@/components/pipeline/ui';
 
@@ -23,7 +24,7 @@ export function GoLive({ targetType, targetId, reviewState, onPublish, publishin
     mutationFn: () => api.post<any>('/platform/reviews', { targetType, targetId, ...(why.trim() && { note: why.trim() }) }),
     onSuccess: r => { setAsking(false); setWhy('');
       toastChanged(/validation/i.test(submitLabel) ? 'Sent for validation · now waiting on Validation' : 'Sent for approval · now waiting on the approver', r?.id && r?.projectId ? { href: `/p/${r.projectId}/approvals?review=${r.id}`, label: 'Open' } : undefined);
-      invalidate.forEach(k => qc.invalidateQueries({ queryKey: k })); qc.invalidateQueries({ queryKey: ['reviews'] }); },
+      invalidate.forEach(k => qc.invalidateQueries({ queryKey: k })); afterGoLive(qc, r?.projectId); },
   });
   const state = String(reviewState || '').toUpperCase();
   const btn = 'h-10 px-4 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] whitespace-nowrap disabled:bg-[#c6c6c6] flex items-center gap-2';

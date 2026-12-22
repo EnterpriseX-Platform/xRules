@@ -2,6 +2,7 @@
 // the old and the new line paired in one row. A line is found again by its id, else by its content, else by its place.
 // Rule of this file: a difference is never dropped. What the words of a line do not say is added to the line.
 import { tableSentences, rowSentence } from './sentences';
+import { noteOf } from '../rule/calcLines';
 import { formatCellExpression } from '../rule/operators';
 import { wordsInline } from '@/lib/formulaWords';
 import { condText, isAnyCond, tableSummary, valText, type RuleTable } from '@/lib/ruleTables';
@@ -53,13 +54,15 @@ const minor = (xs: Item[]): Item[] => xs.map(x => ({ ...x, minor: true }));
 const typeOf = (type: string | null | undefined, d: any): string => { const t = String(type || '').toUpperCase();
   return t && t !== 'FLOW' ? t : Array.isArray(d?.rules) ? 'DECISION_TABLE' : Array.isArray(d?.lines) ? 'FORMULA' : d?.attributes ? 'SCORECARD' : d?.root ? 'DECISION_TREE' : d?.primaryKey ? 'LOOKUP' : typeof d?.source === 'string' ? 'SCRIPT' : t; };
 
+/** The note of a line under one name: it is kept as `annotation`, by some imports as `note`. */
+const noted = ({ annotation, note, ...x }: any): any => ([annotation, note].every(v => empty(v) || typeof v === 'string') ? { ...x, note: noteOf({ annotation, note }) } : { ...x, annotation, note });
 function tableLines(d: any, label: Label): Item[] {
   const text = tableSentences(d, label); const cols = (side: 'inputs' | 'outputs') => ((d?.[side] || []) as any[]).map(c => String(c?.name ?? ''));
   // cells by the name of their column, so a column put elsewhere is not a change of every line; "-" is the same as nothing
   const cells = (names: string[], xs: any[], any: boolean) => Object.fromEntries(names.map((n, i) => [n, any && /^\s*(-|any)?\s*$/i.test(String(xs?.[i] ?? '')) ? null : xs?.[i]]));
   return ((d?.rules || []) as any[]).map((r, i) => { const { id, inputs, outputs, ...rest } = r || {};
     return { keys: id ? [`id:${id}`] : [], no: String(i + 1), text: text[i], ordered: true, said: ['inputs', 'outputs', 'or', 'match', 'more', 'reasons', 'clear', 'decision'],
-      raw: { ...rest, inputs: cells(cols('inputs'), inputs, true), outputs: cells(cols('outputs'), outputs, false) } }; });
+      raw: { ...noted(rest), inputs: cells(cols('inputs'), inputs, true), outputs: cells(cols('outputs'), outputs, false) } }; });
 }
 
 /** A calculation line that is a table: one line for the table, then one for each of its rows. */
@@ -80,7 +83,7 @@ function tableOfLine(t: RuleTable, name: string, no: string, key: string, label:
 }
 function calcLines(d: any, label: Label): Item[] {
   return ((d?.lines || []) as any[]).flatMap((l, i) => {
-    const { id, table, ...rest } = l || {}; const no = String(i + 1); const name = label(String(l?.name || '')) || `Line ${no}`; const keys = [id && `id:${id}`, l?.name && `name:${l.name}`].filter(Boolean) as string[];
+    const { id, table, ...own } = l || {}; const rest = noted(own); const no = String(i + 1); const name = label(String(l?.name || '')) || `Line ${no}`; const keys = [id && `id:${id}`, l?.name && `name:${l.name}`].filter(Boolean) as string[];
     if (!table?.kind) return [{ keys, no, text: `${name} = ${wordsInline(String(l?.expr ?? ''), label) || '—'}`, raw: rest, said: ['name', 'expr'], ordered: true }];
     // the rows are lines of their own; what is left of the table is said by its line
     const t: any = table; const head = { ...rest, kind: t.kind, base: t.base, inputs: t.inputs, outputs: t.outputs, policy: t.policy, row: t.row, col: t.col, key: t.key, seed: t.seed };
@@ -156,7 +159,9 @@ export function linesOf(type: string | null | undefined, c: Content, label: Labe
 }
 
 // ---------------------------------------------------------------------------------------------- pairing
-const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}_.,%]+/gu) || [];
+// a literal with the flag "u" is refused for the build target; made here, it reads letters of every script all the same
+const WORD = new RegExp('[\\p{L}\\p{N}_.,%]+', 'gu'), PIECE = new RegExp('\\s+|[\\p{L}\\p{N}_]+(?:[.,]\\p{N}+)*%?|[^\\s\\p{L}\\p{N}_]', 'gu');
+const words = (s: string) => s.toLowerCase().match(WORD) || [];
 /** How much two lines have in common, 0 to 1. */
 export function likeness(a: string, b: string): number {
   const x = words(a), y = words(b); if (!x.length || !y.length) return 0;
@@ -293,7 +298,7 @@ export function productChange(snap: any): ProductChange | null {
 export interface Bit { text: string; diff: boolean }
 /** Both texts cut into the words they share and the words that differ. */
 export function wordDiff(a: string, b: string): [Bit[], Bit[]] {
-  const cut = (s: string) => s.match(/\s+|[\p{L}\p{N}_]+(?:[.,]\p{N}+)*%?|[^\s\p{L}\p{N}_]/gu) || []; const x = cut(a), y = cut(b);
+  const cut = (s: string) => s.match(PIECE) || []; const x = cut(a), y = cut(b);
   if (a === b) return [[{ text: a, diff: false }], [{ text: b, diff: false }]];
   if (x.length * y.length > 250_000) return [[{ text: a, diff: true }], [{ text: b, diff: true }]];
   const L = Array.from({ length: x.length + 1 }, () => new Uint16Array(y.length + 1));

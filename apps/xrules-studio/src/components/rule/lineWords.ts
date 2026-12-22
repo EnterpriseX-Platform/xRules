@@ -12,8 +12,8 @@ export function lineWords(terms: Word[], made: { label: string; path: string }[]
   const toWords = (v: any) => { let o = String(v ?? ''); if (!/[A-Za-z_]/.test(o)) return o; byPath.forEach(t => { if (o.includes(t.path)) o = o.replace(new RegExp(`(?<![\\w.])${esc(t.path)}(?![\\w])`, 'g'), `⟦${t.term}⟧`); }); return o.replace(/⟦|⟧/g, '').replace(/\s*\*\s*/g, ' × ').replace(/\s*\/\s*/g, ' ÷ '); };
   const toPaths = (v: string) => { let o = v; if (!/[×÷*/+()]|\s-\s|^[A-Z_]+\(/.test(o)) return o; byTerm.forEach(t => { if (o.includes(t.term)) o = o.replace(new RegExp(`(?<![\\p{L}\\p{N}_.])${esc(t.term)}(?![\\p{L}\\p{N}_])`, 'gu'), t.path); }); return signs(o); };
   /** Does the text name a word (whole, not inside another)? Yes while no word is known yet. */
-  const all = Array.from(new Set(known.flatMap(k => [k.term.toLowerCase(), k.path.toLowerCase()]))); const inWord = /[\p{L}\p{N}_.]/u;
-  const has = (t: string) => { const s = t.toLowerCase(); return !all.length || all.some(x => { for (let i = s.indexOf(x); i >= 0; i = s.indexOf(x, i + 1)) if (!inWord.test(s[i - 1] || ' ') && !/[\p{L}\p{N}_]/u.test(s[i + x.length] || ' ')) return true; return false; }); };
+  const all = Array.from(new Set(known.flatMap(k => [k.term.toLowerCase(), k.path.toLowerCase()]))); const inWord = new RegExp('[\\p{L}\\p{N}_.]', 'u'), after = new RegExp('[\\p{L}\\p{N}_]', 'u');
+  const has = (t: string) => { const s = t.toLowerCase(); return !all.length || all.some(x => { for (let i = s.indexOf(x); i >= 0; i = s.indexOf(x, i + 1)) if (!inWord.test(s[i - 1] || ' ') && !after.test(s[i + x.length] || ' ')) return true; return false; }); };
   /** A whole cell of the table with its formula in words; as stored when there is no word in it, so "A/B" stays a value. */
   const cellWords = (t: string) => { const bare = (x: string) => signs(x).replace(/\s/g, ''); const w = toWords(t); return bare(w) !== bare(t) && bare(toPaths(w)) === bare(t) ? w : t; };
   /** A result: a number, yes / no, "quoted text", or a word (or a formula of words) that is worked out. */

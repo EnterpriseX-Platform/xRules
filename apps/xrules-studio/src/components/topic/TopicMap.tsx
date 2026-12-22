@@ -109,6 +109,7 @@ export function TopicMap({ projectId, topic, canWrite, onSimulate }: { projectId
       { id: 'a:outcome', name: so.decision ? label(so.decision) : 'Outcome', sub: 'outcome', from: [] },
       ...(so.result ? [{ id: 'a:sent', name: label(so.result), sub: 'outcome sent as', from: [] }] : []),
       { id: 'a:reasons', name: so.reasons ? label(so.reasons) : 'Reasons', sub: 'reasons', from: [] },
+      ...(so.reasonText ? [{ id: 'a:reasonText', name: label(so.reasonText), sub: 'reason text', from: [] }] : []),
     ];
     const taken = new Set(['outcome', 'decisionResult', 'reasons', 'reason', 'reasonText', ...Object.values(so).filter(Boolean).map(String)].map(x => x.toLowerCase()));
     const shown = new Set(Array.from(o.values()).flatMap(x => x.name.split(' · ').map(n => n.toLowerCase())));

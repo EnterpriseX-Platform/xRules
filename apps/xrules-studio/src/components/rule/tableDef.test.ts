@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as t from './tableDef';
-import { linesFromSheet, sheetLines } from './tableSheet';
+import { findTexts, linesFromSheet, sheetLines, sheetOfLines } from './tableSheet';
 
 // a rule with everything the table does not show
 const full = (): t.TableDef => ({
@@ -121,6 +121,30 @@ test('a line says beside its cells what else decides it', () => {
 });
 test('lines split by a range of dates are not called overlapping', () => {
   const d = { ...dates(), rules: [dates().rules![0], { id: 'c', inputs: ['>= 20240701', '> 5'], more: [{ name: 'opened', cell: '<= 20241231' }] }] }; assert.deepEqual(t.lineFindings(d, n => n, (_, v) => String(v)), []);
+});
+test('a range of dates goes to Excel whole and comes back as the same two conditions', () => {
+  const d = dates(); const o = { label: (p: string) => p, terms: [] }; const sheet = sheetOfLines(d, o.label);
+  assert.deepEqual(sheet, [['No.', 'opened', 'age', 'Reasons'], [1, '2024-01-01 to 2024-06-30', '> 5', ''], [2, '-', '> 1', '']]);
+  assert.deepEqual(linesFromSheet(d, sheet, 'replace', o).def!.rules, d.rules!.map((r, i) => ({ ...r, outputs: [], reasons: [], ...(i === 0 && { more: r.more }) })));
+  const added = linesFromSheet({ ...d, rules: [] }, sheet, 'add', o).def!.rules!; assert.deepEqual(added[0].inputs, ['>= 20240101', '> 5']); assert.deepEqual(added[0].more, [{ name: 'opened', cell: '<= 20240630' }]); assert.equal('more' in added[1], false);
+  // another range, or none, replaces the old one with its end; a column the sheet leaves out keeps its range
+  const one = (cells: any[][], def = d) => linesFromSheet(def, [['No.', 'opened'], ...cells], 'replace', o).def!.rules![0];
+  assert.deepEqual(one([[1, 'over 1/3/2024 to under 1/4/2024']]).more, [{ name: 'age', cell: '< 9' }, { name: 'opened', cell: '< 20240401' }]); assert.deepEqual(one([[1, '-']]).more, [{ name: 'age', cell: '< 9' }]); assert.deepEqual(one([[1, '>= 2025-01-01']]).inputs, ['>= 2025-01-01', '> 5']);
+  assert.deepEqual(linesFromSheet(d, [['No.', 'age'], [1, '> 6']], 'replace', o).def!.rules![0], { ...d.rules![0], inputs: ['>= 20240101', '> 6'], outputs: [] });
+  // any one condition is enough: such a line cannot hold a range, so the text stays and the table marks it
+  const any = { ...d, rules: [{ id: 'a', match: 'any', inputs: ['-', '> 5'] }] }; assert.deepEqual(one([[1, '2024-01-01 to 2024-06-30']], any).inputs, ['2024-01-01 to 2024-06-30', '> 5']); assert.equal('more' in one([[1, '-']], any), false);
+  assert.deepEqual(linesFromSheet({ inputs: [{ name: 'x', type: 'number' }] }, [['x'], ['20 to 30']], 'add', o).def!.rules![0].inputs, ['20 to 30']);
+});
+test('Find takes a date as the table shows it', () => {
+  const d = dates(); const texts = findTexts(d, ['one', 'two']); for (const q of ['2024-01-01', '2024-06-30', '2024-01-01 to 2024-06-30', '20240101']) assert.deepEqual(t.findLines(d.rules!, q, texts), [0], q);
+  assert.deepEqual(t.findLines(d.rules!, '2024-05-01', texts), []); assert.deepEqual(t.findLines(d.rules!, 'two', texts), [1]);
+});
+test('no gap between two days that follow each other, and dates read as dates in what is found', () => {
+  const of = (type: string | undefined, ...cells: string[]) => t.lineFindings({ hitPolicy: 'FIRST', inputs: [{ name: 'd', type }], outputs: [], rules: cells.map(c => ({ inputs: [c] })) }, n => n, (_, v) => v.toLocaleString('en-US')).map(f => f.text).filter(x => !/not given/.test(x));
+  for (const type of ['date', 'string', undefined]) { assert.deepEqual(of(type, '<= 20240630', '>= 20240701'), [], type); assert.deepEqual(of(type, '<= 20240229', '>= 20240301'), []); assert.deepEqual(of(type, '<= 20241231', '>= 20250101'), []); }
+  assert.deepEqual(of('date', '<= 20240630', '>= 20240702'), ['No line covers d over 2024-06-30 up to, not including, 2024-07-02']); assert.deepEqual(of('date', '<= 20240630', '> 20240701'), ['No line covers d over 2024-06-30 to 2024-07-01']); assert.deepEqual(of('date', '< 20240630', '> 20240630'), ['No line covers d = 2024-06-30']);
+  assert.deepEqual(of('date', '<= 20240630', '>= 20240601'), ['Lines 1 and 2 both match when d from 2024-06-01 to 2024-06-30 · the first one is used']);
+  assert.deepEqual(of('number', '<= 20240630', '>= 20240701'), ['No line covers d over 20,240,630 up to, not including, 20,240,701']); assert.deepEqual(of('string', '<= 5', '>= 6'), ['No line covers d over 5 up to, not including, 6']);
 });
 test('a line found stays while it is edited, until the search changes', () => {
   const rules: t.Line[] = [{ id: 'a' }, { id: 'b' }, { id: 'c' }]; const held = new Set<string>();

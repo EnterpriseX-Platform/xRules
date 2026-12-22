@@ -20,8 +20,9 @@ import { useTestAddress } from './kept';
 
 const expOf = (c: any) => (Array.isArray(c.expectations) ? c.expectations : []).filter((e: any) => e?.kind === 'equals' && e.path && e.path !== '$').map((e: any) => ({ path: strip(e.path), value: e.value }));
 
-export function TestPanel({ projectId, rule, topic, canWrite = true, headSlot, onSaveBaseline }: { projectId: string; rule?: any; topic?: any;
+export function TestPanel({ projectId, rule, topic, canWrite = true, canWriteProduct = canWrite, headSlot, onSaveBaseline }: { projectId: string; rule?: any; topic?: any;
   /** may add and change cases; everyone may run them */ canWrite?: boolean;
+  /** the same for the product's cases on the page of a rule: a scorecard belongs to the models, its product does not */ canWriteProduct?: boolean;
   /** the place in the page's head for this tab's one filled button; without it the button is in the toolbar */ headSlot?: HTMLElement | null; onSaveBaseline?: () => void }) {
   const { label } = useTerms(projectId); const qc = useQueryClient(); const addr = useTestAddress();
   const topicId: string | undefined = rule ? rule.topicId || undefined : topic?.id;
@@ -60,7 +61,7 @@ export function TestPanel({ projectId, rule, topic, canWrite = true, headSlot, o
 
   if (topicId) return (
     <div className="space-y-8">
-      <TopicTests projectId={projectId} topicId={topicId} canWrite={canWrite} address own={try_} switcher={switcher} headSlot={headSlot} decisions={topic?.decisions} onRun={ownCases.length ? () => runRule.mutate() : undefined}
+      <TopicTests projectId={projectId} topicId={topicId} canWrite={canWriteProduct} address own={try_} switcher={switcher} headSlot={headSlot} decisions={topic?.decisions} onRun={ownCases.length ? () => runRule.mutate() : undefined}
         outputs={(topic?.decisions || (rule ? [rule] : [])).flatMap(madeBy).map((n: string) => ({ path: n, name: n }))} />
       {failed}
       {rule && ownCases.length > 0 && <section><h2 className="m-0 mb-2 text-[16px] text-[#161616]">Cases of this rule alone</h2>{sheet}</section>}

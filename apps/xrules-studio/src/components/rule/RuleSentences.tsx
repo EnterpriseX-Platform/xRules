@@ -9,7 +9,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { ValueCombo } from './ValueCombo';
 import { parseCellExpression, formatCellExpression, LIST_KIND, COUNT_OPS, whereParts, whereCell, fieldWord } from './operators';
 import { valueCode, valueLabel, type Term } from '@/lib/terms';
-import { argText, exactOf, kindOf, readArg, readList, type Names } from './cellText';
+import { argText, exactOf, kindOf, listed, readArg, readList, type Names } from './cellText';
 import { plainNum } from './plainValue';
 import { FmtInput } from '@/components/ui/FmtInput';
 import { AddToList, isNewValue } from './AddToList';
@@ -231,7 +231,7 @@ export function RuleSentences({ def, onChange, shown, first, label, term, terms,
     const isDate = !isList && isDateWord(name, term(name));
     const known = isList ? { ...about(name), kind: 'text' as const } : about(name);
     // what is typed, as the server reads it; text no comparison can use is kept as text
-    const arg = (op: string, v: string) => { const r = readArg(op, v, known); return 'arg' in r ? r.arg : v.trim(); };
+    const arg = (op: string, v: string) => { const r = readArg(op, /^!?=$/.test(op) ? listed(v, known) ?? v : v, known); return 'arg' in r ? r.arg : v.trim(); };
     // between is for numbers: a range of dates is two conditions, "is at least" and "is at most"
     const ops = OP_TH.filter(o => ((!HALF_OPEN.includes(o.value) && (known.kind !== 'date' || !o.value.includes('BTW'))) || o.value === operator) && (isList ? LIST_OPS.includes(o.value) : !o.value.includes('C IN') && (isText || !TEXT_OPS.includes(o.value)) && (isDate || !DATE_OPS.includes(o.value))));
     const spec = OP_TH.find(o => o.value === operator) || ops[0];

@@ -134,6 +134,9 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
   const perms = usePerms();
   const me = useAuth(s => s.user);
   const [note, setNote] = useState('');
+  // undefined: as this person left it on the last request
+  const [panelOpen, setPanelOpen] = useState<boolean | undefined>(undefined);
+  const askReason = () => { setPanelOpen(true); requestAnimationFrame(() => document.getElementById('rv-note')?.focus()); };
   const { label } = useTerms(r.projectId);
   const snap = r.snapshot || {}; const pending = r.status === 'PENDING';
   const { parts, ready } = useParts(r, label);
@@ -203,7 +206,6 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
         <section><H3>Why</H3>{r.note ? <div className="whitespace-pre-wrap break-words">{r.note}</div> : <div className="text-[#525252]">No reason was given</div>}</section>
         <section><H3>Checks</H3>
           <div className="space-y-2">
-            {pending && wrong.length > 0 && <div id="rv-blocks" data-testid="approve-blocked" className="text-[#da1e28]">Cannot be approved yet:<ul className="m-0 pl-4 list-disc">{wrong.map(b => <li key={b}>{b}</li>)}</ul></div>}
             {r.targetType !== 'api_spec' && (!cases.length && evCases?.some((c: any) => c.total != null)
               ? (() => { const t = evCases.reduce((k: number, c: any) => k + (c.total || 0), 0); const ok = evCases.reduce((k: number, c: any) => k + (c.passed ?? c.passedAfter ?? 0), 0); return <div><PassCount pass={ok} total={t} suffix="product cases pass" /></div>; })()
               : <div className="text-[#525252]">{!fresh ? 'Running test cases on this change' : !cases.length ? 'No test cases' : <PassCount pass={cases.length - failing.length} total={cases.length} suffix="test cases pass" />}</div>)}
@@ -229,16 +231,17 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
   return (
     <>
       <PageHead title={<span title={r.title} className={r.title?.length > 70 ? 'line-clamp-2 text-[20px] leading-7' : undefined}>{r.title}</span>} status={<StateOf r={r} />}
-        sub={<><button ref={back} type="button" className={link} onClick={onClose}>All approvals</button> · {facts}</>}
+        sub={<><button ref={back} type="button" className={link} onClick={onClose}>All approvals</button> · {facts}
+          {pending && wrong.length > 0 && <div id="rv-blocks" data-testid="approve-blocked" className="mt-1 text-[#da1e28]">{`Cannot be approved yet: ${wrong.join(' · ')}`}</div>}</>}
         more={!alone && mayWithdraw ? [{ label: 'Withdraw', disabled: busy, onClick: () => withdraw.mutate() }] : undefined}
         actions={<>
           {alone && mayWithdraw && <Btn kind="ghost" disabled={busy} onClick={() => withdraw.mutate()}>Withdraw</Btn>}
-          {canDecide && <Btn kind="tertiary" disabled={busy || !note.trim()} title={note.trim() ? undefined : 'Write the reason first'} onClick={() => decide.mutate(false)}>Send back</Btn>}
+          {canDecide && <Btn kind="tertiary" disabled={busy} title={note.trim() ? undefined : 'Write the reason first'} onClick={() => (note.trim() ? decide.mutate(false) : askReason())}>Send back</Btn>}
         </>}
         primary={canSignOff ? <Btn disabled={busy} onClick={() => signOff.mutate()}>Sign off</Btn>
           : canDecide ? <Btn disabled={busy || !gate || blocks.length > 0} aria-describedby={blocks.length ? 'rv-blocks' : undefined} title={blocks.length ? blocks.join(' · ') : undefined} onClick={() => decide.mutate(true)}>{approveLabel(r, fmtTime)}</Btn> : undefined} />
       {err && <div className="mb-4" role="alert"><Notice kind="error">{err}</Notice></div>}
-      <WorkArea width={320} asideTitle="Checks and discussion" closable="review" asideFlush aside={panel}>
+      <WorkArea width={320} asideTitle="Checks and discussion" closable="review" open={panelOpen} onOpenChange={setPanelOpen} asideFlush aside={panel}>
         <div className="space-y-8">
           <section><H2>What changes{total && <span className="text-[14px] text-[#525252]"> · {total}</span>}</H2>
             {!ready ? <div className="h-40 bg-white border border-[#e0e0e0]" aria-busy="true" />

@@ -20,9 +20,9 @@ import { LookupTable } from '@/components/rule/LookupTable';
 import { TableLine, KIND_NAME } from '@/components/rule/TableLine';
 import { SplitLine } from '@/components/rule/SplitLine';
 import { evalTable, formulaAsTable, newTable, tableSummary, tableWords, type RuleTable } from '@/lib/ruleTables';
-import { lineToFormula, lineToTable, nameLine as named, setAt, type CalcLine as Line } from './calcLines';
+import { lineToFormula, lineToTable, loadLines, nameLine as named, noteOf, setAt, setNote, type CalcLine as Line } from './calcLines';
 import { readPath, withValues } from './caseValues';
-import { FIELD } from './EditText';
+import { EditText, FIELD } from './EditText';
 import { MenuButton, type Entry } from './MenuButton';
 import { useOpenCase } from './useOpenCase';
 import { ValuesFrom } from './ValuesFrom';
@@ -136,7 +136,7 @@ const slug = (s: string, i: number) => { const a = s.toLowerCase().replace(/[^a-
 export function CalcDesigner({ rule, projectId, onChange }: { rule: any; projectId: string; onChange: (def: any) => void }) {
   const qc = useQueryClient();
   const [dev] = useDevMode();
-  const [lines, setLines] = useState<Line[]>(() => (Array.isArray(rule.definition?.lines) && rule.definition.lines.length ? rule.definition.lines : [{ name: '', expr: '' }]));
+  const [lines, setLines] = useState<Line[]>(() => loadLines(rule.definition));
   const { terms: vocab, label, term } = useTerms(projectId);
   // result names that are not words yet ("line total") read the same in every formula as words do: written with
   // their name, kept as their data name, so another line using them never breaks
@@ -280,6 +280,8 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
           </div> : <span className="flex-1 min-w-0 truncate px-2 text-[14px] text-[#525252]">{l.table ? KIND_NAME[l.table.kind] : 'Lookup table'}</span>}
           {note && !noteOpen && <span className="shrink-0 text-[13px]" title={note}><span className="st st-attn !mr-0"><span aria-hidden className="st-mark" /><span className="sr-only">{note}</span></span></span>}
           <span className="w-24 shrink-0 text-right text-[14px] tabular-nums text-[#161616] truncate" title={shown ? `${nameOf(l)} = ${l.table ? tableSummary(l.table, label) : wordsInline(l.expr, label, terms.map(t => t.path))} = ${shown}` : undefined}>{shown}</span>
+          <div className="flex-[0.35_1_0px] min-w-[64px]"><EditText value={noteOf(l)} aria-label={`Note, line ${n}`} title={noteOf(l) || undefined} placeholder={readOnly ? undefined : 'Note'}
+            className={`${FIELD} !h-10 truncate placeholder:text-transparent group-hover:placeholder:text-[#6f6f6f] group-focus-within:placeholder:text-[#6f6f6f]`} onDone={t => emit(ls => setNote(ls, i, t))} /></div>
           {!readOnly && <MenuButton label={`Change line ${n}`} className="h-8 w-8 shrink-0 flex items-center justify-center text-[#161616] hover:bg-[#e8e8e8] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 aria-expanded:opacity-100"
             items={() => [
               { label: 'Turn into a table', onClick: () => toTable(i), hidden: !!l.table || !l.expr.trim() || !formulaAsTable(l.expr, l.name) },

@@ -22,7 +22,7 @@ import { MenuButton } from './MenuButton';
 import { RuleSentences } from './RuleSentences';
 import { ColumnForm, TableDesigner } from './TableDesigner';
 import { addLine, copyLine, findLines, keepFound, lineChanges, lineFindings, lineParam, newId, PAGE, pageOf, policyOf, removeLines, restoreLines, setPerItem, undoImport, withColumns, withIds, type Line, type Side, type TableDef } from './tableDef';
-import { exportLines } from './tableSheet';
+import { exportLines, findTexts } from './tableSheet';
 import { useOpenCase } from './useOpenCase';
 
 const VIEW_KEY = 'xrules:table-view';
@@ -76,7 +76,7 @@ export function DecisionTableView({ rule, projectId, onChange }: { rule: any; pr
   const [find, setFind] = useState(''); const [changedOnly, setChangedOnly] = useState(false); const [page, setPage] = useState(0);
   const changes = useMemo(() => lineChanges(def, live), [def, live]);
   const only = changedOnly && live ? changes.of : null;
-  const texts = useMemo(() => (find.trim() ? tableSentences(def, label) : []), [find, def, label]);
+  const texts = useMemo(() => (find.trim() ? findTexts(def, tableSentences(def, label)) : []), [find, def, label]);
   // a line found stays until the search changes: an edit that no longer matches must not take the line (and the focus) away
   const search = find.trim() || only ? `${changedOnly} ${find.trim()}` : ''; const found = useRef({ search: '', ids: new Set<string>() });
   const matched = useMemo(() => {
