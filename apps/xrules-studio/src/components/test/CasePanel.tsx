@@ -84,6 +84,7 @@ export function CasePanel({ projectId, topicId, rule, decisions, runs, caseId, o
   const pass = cases.filter(c => c.lastStatus === 'PASS').length; const ran = cases.some(c => isFailing(c) || c.lastStatus === 'PASS');
   const { broken, passing, waiting } = sortCases(cases, c => appliedIn(c, rule.id));
   const errors = brokenLines(cases); const total = broken.here.length + broken.other.length;
+  const own = decisions?.find(d => d.id === rule.id)?.tests as { total?: number; fail?: number } | undefined;
   const name = (c: any, k = '') => <button type="button" data-case={c.id} onClick={() => go(c.id)} className={`block w-full text-left text-[14px] leading-5 text-[#161616] hover:underline break-words ${k}`}>{c.name}</button>;
   const H = 'm-0 mt-4 mb-1 text-[13px] font-semibold text-[#525252]';
   const group = (title: string, xs: any[]) => xs.length > 0 && <section>
@@ -105,6 +106,7 @@ export function CasePanel({ projectId, topicId, rule, decisions, runs, caseId, o
         : !ran ? <Status tone="draft">{cases.length} case{cases.length === 1 ? '' : 's'}, not run yet</Status>
         : <Status tone={pass === cases.length ? 'pass' : 'attn'}>{pass} of {cases.length} pass</Status>}</div>
       {stale && ran && !running && <div className="text-[13px] text-[#525252] mt-1">From before the last change</div>}
+      {!!own?.total && <button type="button" onClick={onCases} className="block mt-1 text-[13px] text-[#0f62fe] hover:underline">{own.total} case{own.total === 1 ? '' : 's'} of this rule alone{own.fail ? `, ${own.fail} fail${own.fail === 1 ? 's' : ''}` : ''}</button>}
       {errors.length > 0 && <section className="mt-3 border-l-[3px] border-[#da1e28] bg-[#fff1f1] px-3 py-2 text-[13px]">
         <h3 className="m-0 text-[13px] font-semibold text-[#161616]">{errors.length} line{errors.length === 1 ? ' has' : 's have'} an error, so cases cannot run</h3>
         {errors.slice(0, 5).map((e, i) => <div key={i} className="mt-1 break-words">{place(e.ruleId, e.name, e.line)}<div className="text-[#a2191f]">{e.error}{dev && e.detail ? ` (${e.detail})` : ''}</div></div>)}

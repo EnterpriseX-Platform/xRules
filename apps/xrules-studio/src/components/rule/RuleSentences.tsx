@@ -75,7 +75,7 @@ function Chip({ children, className = '', title }: { children: React.ReactNode; 
 const plain = 'h-8 bg-transparent outline-none border-b-2 border-[#0f62fe] text-[#0f62fe] px-1 text-[15px] focus:bg-[#edf5ff]';
 
 /** Takes something off the line: sits on the corner of what it removes, so nothing moves when it shows. */
-const X = 'absolute -top-1 -right-2 z-[5] h-5 w-5 flex items-center justify-center bg-white border border-[#8d8d8d] text-[14px] leading-none text-[#525252] hover:text-white hover:bg-[#da1e28] hover:border-[#da1e28] opacity-0 group-hover/c:opacity-100 group-focus-within/c:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#0f62fe]';
+const X = 'absolute -top-2 -right-4 z-[5] h-5 w-5 flex items-center justify-center bg-white border border-[#8d8d8d] text-[14px] leading-none text-[#525252] hover:text-white hover:bg-[#da1e28] hover:border-[#da1e28] opacity-0 group-hover/c:opacity-100 group-focus-within/c:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#0f62fe]';
 const part = 'group/c relative inline-flex flex-wrap items-center gap-x-1.5';
 
 type Reason = { code: string; text: string; outcome: string; priority: number };
@@ -335,7 +335,7 @@ export function RuleSentences({ def, onChange, shown, first, label, term, terms,
           ...outputs.flatMap((o, oi) => {
             const t = term(o.name); const cell = r.outputs?.[oi];
             if (noResult(cell) && !shownOut.has(`${r.id}:${o.name}`)) return [];
-            const kind = resultKind(cell); const also = alsoSetBy?.(o.name);
+            const kind = resultKind(cell, o.type); const also = alsoSetBy?.(o.name);
             return [{ key: `o${oi}`, node: <>
               <Chip title={also ? `Also set by ${also.names.join(', ')} · the later step wins (${also.wins})` : undefined}
                 className={also ? '!border-[#f1c21b]' : ''}>{label(o.name)}</Chip><span>=</span>

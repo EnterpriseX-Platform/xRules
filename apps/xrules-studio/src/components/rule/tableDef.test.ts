@@ -143,7 +143,7 @@ test('no gap between two days that follow each other, and dates read as dates in
   const of = (type: string | undefined, ...cells: string[]) => t.lineFindings({ hitPolicy: 'FIRST', inputs: [{ name: 'd', type }], outputs: [], rules: cells.map(c => ({ inputs: [c] })) }, n => n, (_, v) => v.toLocaleString('en-US')).map(f => f.text).filter(x => !/not given/.test(x));
   for (const type of ['date', 'string', undefined]) { assert.deepEqual(of(type, '<= 20240630', '>= 20240701'), [], type); assert.deepEqual(of(type, '<= 20240229', '>= 20240301'), []); assert.deepEqual(of(type, '<= 20241231', '>= 20250101'), []); }
   assert.deepEqual(of('date', '<= 20240630', '>= 20240702'), ['No line covers d over 2024-06-30 up to, not including, 2024-07-02']); assert.deepEqual(of('date', '<= 20240630', '> 20240701'), ['No line covers d over 2024-06-30 to 2024-07-01']); assert.deepEqual(of('date', '< 20240630', '> 20240630'), ['No line covers d = 2024-06-30']);
-  assert.deepEqual(of('date', '<= 20240630', '>= 20240601'), ['Lines 1 and 2 both match when d from 2024-06-01 to 2024-06-30 · the first one is used']);
+  assert.deepEqual(of('date', '<= 20240630', '>= 20240601'), []);
   assert.deepEqual(of('number', '<= 20240630', '>= 20240701'), ['No line covers d over 20,240,630 up to, not including, 20,240,701']); assert.deepEqual(of('string', '<= 5', '>= 6'), ['No line covers d over 5 up to, not including, 6']);
 });
 test('a line found stays while it is edited, until the search changes', () => {
@@ -159,4 +159,12 @@ test('Undo of an import: added lines go and later edits stay, replaced lines com
   const back = t.undoImport(t.setCell(added, 1, 'outputs', 0, 99), before, added, 'add'); assert.equal(back.inputs!.length, 2); assert.deepEqual(back.rules!.map(r => r.id), ['a', 'b', 'z']); assert.deepEqual(back.rules![1].outputs, [99]); assert.deepEqual(back.rules![0], before.rules![0]);
   const replaced = linesFromSheet(before, [['income', 'limit'], ['> 1', 7], ['', ''], ['> 2', 8]], 'replace', o).def!; assert.equal(replaced.rules!.length, 2); assert.deepEqual(t.undoImport({ ...replaced, hitPolicy: 'ARRAY' }, before, replaced, 'replace'), { ...before, hitPolicy: 'ARRAY' });
   assert.equal(sheetLines([['income'], ['> 1'], [null], [' '], ['> 2']]).length, 2);
+});
+test('first match: a ladder of limits is no finding, a line that is never reached is', () => {
+  const of = (hitPolicy: string, ...lines: string[][]) => t.lineFindings({ hitPolicy, inputs: [{ name: 'segment', type: 'string' }, { name: 'score', type: 'number' }], outputs: [], rules: lines.map(inputs => ({ inputs })) }, n => n, (_, v) => String(v));
+  assert.deepEqual(of('FIRST', ['= NTC', '>= 550'], ['= NTC', '-'], ['-', '>= 720'], ['-', '>= 660'], ['-', '-']), []);
+  const f = of('FIRST', ['-', '>= 600'], ['-', '>= 720'], ['-', '-'], ['= NTC', '-']);
+  assert.deepEqual(f.map(x => [x.kind, x.rows, x.text]), [['unused', [1, 2], 'Line 2 is never used: line 1 matches first'], ['unused', [3, 4], 'Line 4 is never used: line 3 matches first']]); assert.equal(t.findingsText(f), '2 lines never used');
+  assert.equal(of('UNIQUE', ['-', '>= 600'], ['-', '>= 720']).filter(x => x.kind === 'overlap').length, 1);
+  assert.deepEqual(of('COLLECT', ['-', '>= 600'], ['-', '>= 720']), []);
 });

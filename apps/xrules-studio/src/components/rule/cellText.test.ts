@@ -97,7 +97,7 @@ test('results: words are linked, codes keep their zeros, text stays quoted', () 
   const w = lineWords([{ term: 'monthly income', path: 'income' }], [{ label: 'max loan', path: 'max_loan' }]);
   assert.equal(w.toResult('15,000'), 15000); assert.equal(w.toResult('001'), '"001"'); assert.equal(w.toResult('0'), 0); assert.equal(w.toResult('0.5'), 0.5); assert.equal(w.toResult('true'), true); assert.equal(w.toResult(''), null); assert.equal(w.toResult('1,5'), '1,5'); assert.equal(w.resultKind('1,5'), 'unknown');
   assert.equal(w.toResult('Max loan'), 'max_loan'); assert.equal(w.toResult('monthly income × 2'), 'income * 2'); assert.equal(w.toResult('"Reject"'), '"Reject"');
-  assert.equal(w.resultText('max_loan'), 'max loan'); assert.equal(w.resultText('income * 2'), 'monthly income × 2'); assert.equal(w.resultKind('nope'), 'unknown'); assert.equal(w.resultKind(3), null);
+  assert.equal(w.resultText('max_loan'), 'max loan'); assert.equal(w.resultText('income * 2'), 'monthly income × 2'); assert.equal(w.resultKind('nope'), 'unknown'); assert.equal(w.resultKind('A', 'string'), 'text'); assert.equal(w.resultKind('nope', 'number'), 'unknown'); assert.equal(w.resultKind(3), null);
   assert.equal(w.toPaths('monthly income'), 'monthly income'); assert.equal(w.toPaths('monthly income * 2'), 'income * 2');
   assert.equal(w.cellWords('> income * 2'), '> monthly income × 2'); assert.equal(w.cellWords('A/B'), 'A/B'); assert.equal(w.cellWords('income'), 'income');
 });

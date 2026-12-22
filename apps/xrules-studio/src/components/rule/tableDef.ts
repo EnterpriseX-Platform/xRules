@@ -189,6 +189,6 @@ export function lineFindings(def: TableDef, label: (n: string) => string, fmt: (
 }
 /** "2 gaps, 1 repeat" */
 export function findingsText(fs: Finding[]): string {
-  const g = fs.filter(f => f.kind === 'gap').length, o = fs.length - g;
-  return [g ? `${g} gap${g === 1 ? '' : 's'}` : '', o ? `${o} overlap${o === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ');
+  const n = (k: Finding['kind']) => fs.filter(f => f.kind === k).length; const g = n('gap'), u = n('unused'), o = n('overlap');
+  return [g ? `${g} gap${g === 1 ? '' : 's'}` : '', o ? `${o} overlap${o === 1 ? '' : 's'}` : '', u ? `${u} line${u === 1 ? '' : 's'} never used` : ''].filter(Boolean).join(', ');
 }

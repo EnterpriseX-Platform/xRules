@@ -95,7 +95,7 @@ export function TableDesigner({ definition, onChange, shown, label = (k: string)
                   <CondCell text={cellOf(r, ci)} name={`${label(colName(c))}, line ${n}`} values={valuesOf?.(colName(c)) || []} names={names(colName(c))} wrong={cellWrong(r.inputs?.[ci], names(colName(c)), closes(r, ci))}
                     read={t => read(ri, ci, t)} onDone={x => latestChange.current(setCond(latest.current, ri, ci, x.cell, x.upTo))} /></td>)}
                 {hasOr && <td className={`${td} !px-2 text-[#525252]`}><span className="block truncate max-w-[260px]" title={say(r)}>{say(r)}</span></td>}
-                {outputs.map((c, ci) => { const v = r.outputs?.[ci]; const odd = w.resultKind(v) === 'unknown' && !!words;
+                {outputs.map((c, ci) => { const v = r.outputs?.[ci]; const odd = w.resultKind(v, c?.type) === 'unknown' && !!words;
                   return <td key={ci} className={`${td} ${ci === 0 ? 'border-l-2 border-l-[#8d8d8d]' : ''}`}>
                     <EditText value={resultOf(v)} aria-label={`${label(colName(c))}, line ${n}`} title={odd ? 'Not a word: put text in quotes, or type the name of a word' : resultOf(v) || undefined}
                       className={`${FIELD} !h-10 ${typeof v === 'number' ? 'text-right' : ''} ${odd ? '!text-[#da1e28]' : ''}`} onDone={t => onChange(setCell(latest.current, ri, 'outputs', ci, w.toResult(t)))} /></td>; })}

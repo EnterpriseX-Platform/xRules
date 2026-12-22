@@ -28,9 +28,9 @@ export function lineWords(terms: Word[], made: { label: string; path: string }[]
     return signs(o);
   };
   const resultText = (c: any): string => { if (c === null || c === undefined) return ''; if (typeof c !== 'string') return String(c); const w = known.find(k => k.path === c); return w ? w.term : toWords(c); };
-  /** How a typed result is read, shown beside it. */
-  const resultKind = (c: any): 'text' | 'word' | 'formula' | 'unknown' | null => { if (typeof c !== 'string' || !c.trim()) return null; if (/^".*"$/.test(c.trim())) return 'text';
-    if (known.some(k => k.path === c)) return 'word'; if (/[*/+()]|\s-\s|^if\b/i.test(c)) return 'formula'; return 'unknown'; };
+  /** How a typed result is read, shown beside it. `type` = what the result holds: in a text result a plain word such as A or Refer is that text. */
+  const resultKind = (c: any, type?: string): 'text' | 'word' | 'formula' | 'unknown' | null => { if (typeof c !== 'string' || !c.trim()) return null; if (/^".*"$/.test(c.trim())) return 'text';
+    if (known.some(k => k.path === c)) return 'word'; if (/[*/+()]|\s-\s|^if\b/i.test(c)) return 'formula'; return /^(string|text)$/i.test(type || '') ? 'text' : 'unknown'; };
   return { has, toWords, toPaths, cellWords, toResult, resultText, resultKind };
 }
 export type LineWords = ReturnType<typeof lineWords>;

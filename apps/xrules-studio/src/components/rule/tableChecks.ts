@@ -6,7 +6,7 @@ import { setOf } from '@/lib/terms';
 
 type Num = { k: 'num'; lo: number; loIn: boolean; hi: number; hiIn: boolean };
 type Cond = { k: 'any' } | Num | { k: 'set'; vals: string[]; neg: boolean } | { k: 'null'; neg: boolean } | { k: '?' };
-export type Finding = { kind: 'overlap' | 'gap'; rows: number[]; text: string };
+export type Finding = { kind: 'overlap' | 'gap' | 'unused'; rows: number[]; text: string };
 
 const INF = Infinity;
 const toNum = (v: any) => (v === '' || v === null || v === undefined || isNaN(Number(String(v).replace(/,/g, ''))) ? NaN : Number(String(v).replace(/,/g, '')));
@@ -123,8 +123,17 @@ function plainChecks(def: any, label: (name: string) => string, fmt: (name: stri
   // "every line that matches" collects: a case no line covers simply adds nothing, so gaps are not reported
   const collects = !first && !unique;
 
-  // overlaps: every column has a common value (lines that collect are meant to overlap)
-  if (!collects) for (let i = 0; i < rows.length; i++) for (let j = i + 1; j < rows.length; j++) {
+  // first match: lines overlap on purpose (720, then 660, then 600); told is only the line that can never be reached
+  if (first) for (let j = 1; j < rows.length; j++) {
+    if (grouped(j)) continue;
+    const i = rows.findIndex((_, x) => x < j && !grouped(x) && cols.every((_c, k) => { const m = meet(grid[x][k], grid[j][k]); return !!m && JSON.stringify(m) === JSON.stringify(grid[j][k]); }));
+    if (i < 0) continue;
+    out.push(JSON.stringify(rows[i].inputs) === JSON.stringify(rows[j].inputs) ? { kind: 'overlap', rows: [i + 1, j + 1], text: `Lines ${i + 1} and ${j + 1} have the same conditions` }
+      : { kind: 'unused', rows: [i + 1, j + 1], text: `Line ${j + 1} is never used: line ${i + 1} matches first` });
+  }
+
+  // only one may match: every column has a common value (lines that collect are meant to overlap)
+  if (unique) for (let i = 0; i < rows.length; i++) for (let j = i + 1; j < rows.length; j++) {
     if (allAny(i) || allAny(j) || grouped(i) || grouped(j)) continue;
     const common: (Cond | null | undefined)[] = cols.map((_, c) => meet(grid[i][c], grid[j][c]));
     if (common.some(c => c === null || c === undefined)) continue;
@@ -132,7 +141,7 @@ function plainChecks(def: any, label: (name: string) => string, fmt: (name: stri
     const same = JSON.stringify(rows[i].inputs) === JSON.stringify(rows[j].inputs);
     out.push({ kind: 'overlap', rows: [i + 1, j + 1], text: same
       ? `Lines ${i + 1} and ${j + 1} have the same conditions`
-      : `Lines ${i + 1} and ${j + 1} both match ${where ? 'when ' + where : 'every case'}${first ? ' · the first one is used' : unique ? ' · only one may match' : ''}` });
+      : `Lines ${i + 1} and ${j + 1} both match ${where ? 'when ' + where : 'every case'} · only one may match` });
   }
 
   // gaps: only when every row constrains the same one column (others any) — then the union on that column is exact
