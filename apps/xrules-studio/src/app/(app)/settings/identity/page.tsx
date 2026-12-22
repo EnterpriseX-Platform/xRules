@@ -1,18 +1,32 @@
 'use client';
 // Organization settings > Identity provider: single sign-on through an OpenID Connect provider (the built-in xRules IdP by default, or AD FS, Keycloak, …).
 // One setting for the whole installation; System Administrators change it. The client secret is write-only.
+// Tab Connector (?tab=connector): sign-in with the organization's own portal, for platform operators.
 import { Suspense, useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { PageContent } from '@/components/layout/AppShell';
 import { Panel, Btn, Input, Notice, fmtTime } from '@/components/pipeline/ui';
 import { OrgTabs } from '@/components/layout/OrgTabs';
 import { api, tenantApi } from '@/lib/api';
+import { useAddress } from '@/lib/address';
 
 export default function IdentityPageWrapper() { return <Suspense><IdentityPage /></Suspense>; }
 
 function IdentityPage() {
   const { data: t } = useQuery({ queryKey: ['tenant'], queryFn: tenantApi.current });
-  return <PageContent><OrgTabs title={t?.name}><div className="space-y-4"><Identity />{t?.slug && <ConnectorPanel tenant={t.slug} />}</div></OrgTabs></PageContent>;
+  const at = useAddress(); const slug = t?.slug || '';
+  // the answer is refused to everyone but platform operators: then there is one page and no tabs
+  const { data: connector } = useQuery({ ...connectorQuery(slug), enabled: !!slug });
+  const tab = connector && at.get('tab') === 'connector' ? 'connector' : 'provider';
+  return (
+    <PageContent>
+      <OrgTabs {...(connector ? { tabs: [{ key: 'provider', label: 'Identity provider' }, { key: 'connector', label: 'Connector' }], tab, onTab: (k: string) => at.set({ tab: k === 'connector' ? k : null }) } : {})}>
+        {/* both stay on the page, so what was typed in one is still there after a look at the other */}
+        <div hidden={tab !== 'provider'}><Identity /></div>
+        {connector && <div hidden={tab !== 'connector'}><ConnectorPanel tenant={slug} /></div>}
+      </OrgTabs>
+    </PageContent>
+  );
 }
 
 type Form = { override?: boolean; enabled: boolean; label: string; issuer: string; clientId: string; scopes: string; groupsClaim: string; clientSecret: string; clearSecret?: boolean };
@@ -116,9 +130,11 @@ function Check({ label, on, onChange }: { label: string; on: boolean; onChange: 
   return <label className="flex items-center gap-2 text-[14px]"><input type="checkbox" checked={on} onChange={e => onChange(e.target.checked)} />{label}</label>;
 }
 
+const connectorQuery = (tenant: string) => ({ queryKey: ['connector', tenant], retry: false, queryFn: () => api.get<any>(`/auth/connector/${tenant}/settings`) });
+
 function ConnectorPanel({ tenant }: { tenant: string }) {
   const qc = useQueryClient();
-  const { data: s, error } = useQuery({ queryKey: ['connector', tenant], retry: false, queryFn: () => api.get<any>(`/auth/connector/${tenant}/settings`) });
+  const { data: s, error } = useQuery(connectorQuery(tenant));
   const [f, setF] = useState<CForm | null>(null);
   useEffect(() => { if (s) setF(toForm(s.settings)); }, [s]);
   const test = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/auth/connector/${tenant}/test`, {}) });

@@ -93,14 +93,14 @@ refused. A new write path uses these; `assertProjectAccess(..., 'write')` alone 
 
 | App | For | Pages |
 |---|---|---|
-| Decision | Authors | Products, rules, shared rules, data, settings, simulations, compare |
-| Model Lab | Modelers, validators | Models, scorecards, adaptive, backtests, sign-off |
-| Approvals | Approvers | Waiting for me, decided, test results |
-| Integration | Architects | Decision APIs, flows, connections, triggers, keys |
-| Release Center | Operators | Releases, environments, ready to go live, units, export / import, live settings |
-| Monitor | Everyone | Live decisions, drift, alerts, traffic |
-| Audit | Auditors | Change history, decision traces, evidence pack |
-| Admin | Administrators | Teams, members, sign-in, testing mode, deleted items |
+| Decision | Authors | Products, Rules, Shared rules, Data, Test results, Simulations. More: Compare products, Settings, Data sets, Next best offer, Strategy optimiser, Why this result, Rule templates, Dependency map, Tools, Project settings |
+| Model Lab | Modelers, validators | Models, Scorecards, Adaptive, Backtests, Sign-off |
+| Approvals | Approvers | Approvals; Test results for a reviewer without Decision |
+| Integration | Architects | Decision APIs, Flows, Data sets, Connections, Triggers, API keys, Webhooks. More: Jobs |
+| Release Center | Operators | Releases (with the environments), Live settings. More: Ready to go live?, Release units, Export / Import |
+| Monitor | Everyone | Overview, Live decisions, Dashboards, Data health, Alerts, API traffic. More: Executions across projects |
+| Audit | Auditors | Change history, Decision traces, Evidence pack, All calls |
+| Admin | Administrators | Projects, People, Teams, Sign-in, Safety, AI models. More: Organization, Areas and actions, Apps, Deleted items |
 
 My work collects what waits for the person, over all apps. Menus come from `lib/apps.ts`.
 

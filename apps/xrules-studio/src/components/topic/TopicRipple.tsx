@@ -1,20 +1,30 @@
 'use client';
-import { PassCount } from '@/components/ui/frame';
-// Request approval as a chain: what you changed → what that changes → what it reaches; then Checked, Not changed, Who decides.
-import { useState } from 'react';
+// The Approval step: what is sent, line by line against live (the same table the approver reads), why, and what still stops it.
+// Submitting always sends the whole product; the button stays in view under the page head. What it reaches and what did not
+// change are folded under the lines, past requests under those.
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useTerms } from '@/lib/terms';
 import { kindName } from '@/lib/kinds';
-import { tableSentences } from '@/components/review/sentences';
-import { fmtTime } from '@/components/pipeline/ui';
+import { toastChanged } from '@/lib/listRemove';
+import { PassCount, Status, WorkArea } from '@/components/ui/frame';
+import { Notice, fmtTime } from '@/components/pipeline/ui';
+import { ChangedLines, changesInAll, type ChangedPart } from '@/components/review/ChangedLines';
+import { changeOf, type Content } from '@/components/review/changes';
+import { useLive } from '@/components/review/useLive';
 import { Chip } from '@/components/links/Links';
 import { useCan } from '@/lib/perms';
 import type { Journey } from './TopicJourney';
 
-const H = ({ children }: { children: React.ReactNode }) => <h3 className="m-0 mb-2 text-[12px] font-semibold tracking-[.4px] text-[#525252]">{children}</h3>;
-const ST: Record<string, string> = { PENDING: 'In review', APPROVED: 'Approved', REJECTED: 'Sent back', WITHDRAWN: 'Withdrawn' };
+const ST: Record<string, [any, string]> = { PENDING: ['attn', 'In review'], APPROVED: ['pass', 'Approved'], REJECTED: ['fail', 'Sent back'], WITHDRAWN: ['draft', 'Withdrawn'] };
+const H3 = ({ children }: { children: React.ReactNode }) => <h3 className="m-0 mb-1 text-[14px] font-semibold text-[#161616]">{children}</h3>;
+const link = 'text-[#0f62fe] hover:underline';
+// what was typed is still there after a look at the cases
+const kept = (id: string) => `xrules:why:${id}`;
+const readWhy = (id: string) => { try { return sessionStorage.getItem(kept(id)) || ''; } catch { return ''; } };
+const keepWhy = (id: string, v: string) => { try { if (v) sessionStorage.setItem(kept(id), v); else sessionStorage.removeItem(kept(id)); } catch {} };
 
 export function TopicRipple({ projectId, topic, onCases, onGoLive, journey }: { projectId: string; topic: any; onCases?: () => void; onGoLive?: () => void; journey?: Journey }) {
   const maySubmit = useCan({ projectId })('products', 'submit', { product: topic.product, topicId: topic.id });
@@ -22,88 +32,130 @@ export function TopicRipple({ projectId, topic, onCases, onGoLive, journey }: { 
   const ds: any[] = topic.decisions || [];
   const changed = ds.filter(d => d.status !== 'published' && d.reviewState !== 'PENDING');
   const waiting = ds.filter(d => d.reviewState === 'PENDING');
-  const { data: info } = useQuery({ queryKey: ['ripple', topic.id, ds.map(d => d.id + d.updatedAt).join()],
-    queryFn: async () => {
-      const m: Record<string, any> = {};
-      await Promise.all(ds.map(async d => {
-        const links = await api.get<any>(`/platform/links/${d.kind === 'flow' ? 'flow' : 'rule'}/${d.id}`).catch(() => null);
-        let diff: { added: number; removed: number } | null = null;
-        if (d.kind === 'rule' && d.type === 'DECISION_TABLE' && changed.includes(d)) {
-          const vs = await api.get<any[]>(`/rules/${d.id}/versions`).catch(() => []);
-          const lv = (vs || []).find((v: any) => String(v.status).toUpperCase() === 'PUBLISHED'); const before = lv?.definition ? tableSentences(lv.definition, label) : []; const after = tableSentences(d.definition, label);
-          diff = { added: after.filter(t => !before.includes(t)).length, removed: before.filter(t => !after.includes(t)).length };
-        }
-        m[d.id] = { links, diff };
-      }));
-      return m;
-    } });
-  const { data: reviews = [] } = useQuery({ queryKey: ['reviews', projectId], queryFn: () => api.get<any[]>(`/platform/reviews?project_id=${projectId}`) });
-  const mine = (reviews as any[]).filter(r => ds.some(d => d.id === r.targetId));
+  const kindOf = (d: any): 'flow' | 'rule' => (d.kind === 'flow' ? 'flow' : 'rule'); const hrefOf = (d: any) => `/p/${projectId}/${d.kind === 'flow' ? 'flows' : 'rules'}/${d.id}`;
+  const asked = topic.approval?.review; const stamp = [topic.updatedAt, asked?.id, ...(topic.approval?.changes || []), ...ds.map(d => `${d.id}${d.updatedAt}${d.reviewState}`)].join();
 
-  const { data: ready } = useQuery({ queryKey: ['topic-ready', topic.id, ds.map(d => d.id + d.updatedAt + d.reviewState).join()], queryFn: () => api.get<any>(`/platform/topics/${topic.id}/readiness`) });
+  const { live, ready: liveKnown } = useLive(changed.map(d => ({ id: d.id, kind: kindOf(d), stamp: String(d.updatedAt) })));
+  const parts = useMemo<ChangedPart[]>(() => changed.map(d => { const l = live?.[d.id]; const now: Content = l?.now || (d.kind === 'flow' ? { graph: d.graph || {} } : { definition: d.definition });
+    return { key: d.id, title: d.name, href: hrefOf(d), change: changeOf(d.type, l?.live, now, label), ...(d.kind !== 'flow' && { lineHref: (no: string) => `${hrefOf(d)}?line=${no}` }) }; }), [stamp, live, label]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { data: links } = useQuery({ queryKey: ['ripple', topic.id, ds.map(d => d.id + d.updatedAt).join()],
+    queryFn: async () => Object.fromEntries(await Promise.all(ds.map(async d => [d.id, await api.get<any>(`/platform/links/${kindOf(d)}/${d.id}`).catch(() => null)] as const))) as Record<string, any> });
+  const { data: reviews = [] } = useQuery({ queryKey: ['reviews', projectId], queryFn: () => api.get<any[]>(`/platform/reviews?project_id=${projectId}`) });
+  const mine = (reviews as any[]).filter(r => ds.some(d => d.id === r.targetId) || (r.targetType === 'topic' && r.targetId === topic.id)); const open = mine.filter(r => r.status === 'PENDING'); const past = mine.filter(r => r.status !== 'PENDING');
+
+  const { data: ready } = useQuery({ queryKey: ['topic-ready', topic.id, stamp], queryFn: () => api.get<any>(`/platform/topics/${topic.id}/readiness`) });
+  // the product itself (its steps, settings, reasons and lists) waits for approval as one item; changed after it was asked for, it is sent again
+  const itself: boolean = ready?.product ? !!ready.product.changed : !!topic.approval?.changed && !asked; const ownChanges: string[] = itself ? ready?.product?.changes || topic.approval?.changes || [] : [];
   const ids = new Set(changed.map(d => d.id));
   // words the changed boxes work out (results, calculation lines): a box reading one of them changes too
   const madeWords = new Set<string>(changed.flatMap(d => [...(d.definition?.outputs || []).map((x: any) => x?.name), ...(d.type === 'FORMULA' ? (d.definition?.lines || []).map((x: any) => x?.name) : [])]).filter(Boolean));
-  const affected = ds.filter(d => !ids.has(d.id) && (info?.[d.id]?.links?.uses || []).some((u: any) => ids.has(u.id) || (u.kind === 'word' && madeWords.has(u.id))));
+  const affected = ds.filter(d => !ids.has(d.id) && (links?.[d.id]?.uses || []).some((u: any) => ids.has(u.id) || (u.kind === 'word' && madeWords.has(u.id))));
   const reach = new Map<string, any>();
-  [...changed, ...affected].forEach(d => (info?.[d.id]?.links?.usedBy || []).forEach((u: any) => { if (!ds.some(x => x.id === u.id)) reach.set(u.id, u); }));
+  [...changed, ...affected].forEach(d => (links?.[d.id]?.usedBy || []).forEach((u: any) => { if (!ds.some(x => x.id === u.id)) reach.set(u.id, u); }));
   const untouched = ds.filter(d => !ids.has(d.id) && !affected.includes(d));
   const tests = ready?.tests || { total: 0, pass: 0 };
   const sim = topic.lastSimulation;
-  const item = (d: any) => ({ kind: d.kind === 'flow' ? 'strategy' : d.question === 'amount' ? 'amount' : 'qualify', id: d.id, name: d.name, href: d.kind === 'flow' ? `/p/${projectId}/flows/${d.id}` : `/p/${projectId}/rules/${d.id}` });
-  const what = (d: any) => { const x = info?.[d.id]?.diff; return x ? [x.added && `${x.added} new or changed line${x.added === 1 ? '' : 's'}`, x.removed && `${x.removed} removed`].filter(Boolean).join(' · ') || 'same lines, other settings changed' : d.version > 1 || d.status === 'published' ? 'changed' : 'new, not approved before'; };
+  const item = (d: any) => ({ kind: d.kind === 'flow' ? 'strategy' : d.question === 'amount' ? 'amount' : 'qualify', id: d.id, name: d.name, href: hrefOf(d) });
 
-  const [sent, setSent] = useState(false);
+  const [why, setWhyState] = useState(() => readWhy(topic.id)); const setWhy = (v: string) => { setWhyState(v); keepWhy(topic.id, v); };
+  // what was sent stays sent until the product says something new, so a second press cannot send it again
+  const [sent, setSent] = useState('');
   // the server decides whether it can be submitted: steps present and not empty, product cases exist and pass
   const blocks: string[] = ready?.blocks || [];
-  const send = useMutation({ meta: { silent: true }, mutationFn: () => api.post(`/platform/topics/${topic.id}/submit`, {}),
-    onSuccess: () => { setSent(true); qc.invalidateQueries({ queryKey: ['topic', topic.id] }); qc.invalidateQueries({ queryKey: ['reviews'] }); qc.invalidateQueries({ queryKey: ['topic-ready', topic.id] }); qc.invalidateQueries({ queryKey: ['journey'] }); } });
+  const send = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/platform/topics/${topic.id}/submit`, why.trim() ? { note: why.trim() } : {}),
+    onSuccess: (r: any) => { setSent(stamp); setWhy('');
+      toastChanged(`Sent ${topic.name} for approval`, r?.reviews?.[0] ? { href: `/p/${projectId}/approvals?review=${r.reviews[0]}`, label: 'Open' } : undefined);
+      qc.invalidateQueries({ queryKey: ['topic', topic.id] }); qc.invalidateQueries({ queryKey: ['reviews'] }); qc.invalidateQueries({ queryKey: ['topic-ready', topic.id] }); qc.invalidateQueries({ queryKey: ['journey'] }); qc.invalidateQueries({ queryKey: ['home'] }); } });
 
+  const requests = (rs: any[]) => (
+    <div className="bg-white border border-[#e0e0e0]">
+      {rs.map(r => (
+        <Link key={r.id} href={`/p/${projectId}/approvals?review=${r.id}`} className="flex flex-wrap items-center gap-x-4 px-4 min-h-10 py-2 border-b border-[#e0e0e0] last:border-b-0 text-[14px] hover:bg-[#e8e8e8] hover:no-underline">
+          <span className="flex-1 min-w-[200px] text-[#0f62fe]">{r.title}</span>
+          <span className="text-[#525252]">{r.submittedBy}</span>
+          <span className="w-[100px]"><Status tone={ST[r.status]?.[0] || 'draft'}>{ST[r.status]?.[1] || r.status}</Status></span>
+          <span className="text-[#525252] w-[160px]">{fmtTime(r.createdAt)}</span>
+        </Link>))}
+    </div>
+  );
+  const history = past.length ? requests(past) : undefined; const historyLabel = `Past requests (${past.length})`;
+  const waitN = waiting.length + (asked ? 1 : 0);
+  const waitingBlock = waitN > 0 && <section><h2 className="m-0 mb-2 text-[16px] text-[#161616]">Waiting for approval · {waitN}{journey?.steps.approval.waitingOn && <span className="text-[14px] text-[#525252]"> · waiting on {journey.steps.approval.waitingOn}</span>}</h2>
+    {open.length ? requests(open) : <div className="bg-white border border-[#e0e0e0] px-4 py-3 text-[14px]">{[...(asked ? ['The product itself'] : []), ...waiting.map(d => d.name)].join(', ')}</div>}</section>;
+
+  if (!changed.length && !itself) return (
+    <WorkArea history={history} historyLabel={historyLabel}>
+      {waitingBlock || <div className="bg-white border border-[#e0e0e0] px-4 py-4 text-[14px] text-[#525252]">{!ds.length ? 'Nothing to approve: this product has no rules yet'
+        : <>Everything in this product is approved.{onGoLive && <> <button type="button" className={link} onClick={onGoLive}>Go live</button></>}</>}</div>}
+    </WorkArea>
+  );
+
+  const flowsN = changed.filter(d => d.kind === 'flow').length; const rulesN = changed.length - flowsN;
+  const sends = [rulesN && `${rulesN} changed rule${rulesN === 1 ? '' : 's'}`, flowsN && `${flowsN} changed flow${flowsN === 1 ? '' : 's'}`,
+    itself && `${ownChanges.length || ''} change${ownChanges.length === 1 ? '' : 's'} of the product itself`.trim()].filter(Boolean).join(' and ');
+  const total = changesInAll(parts); const casesBlock = blocks.some(b => /case/.test(b));
+  const side = (
+    <div className="space-y-5 text-[14px]">
+      <div><label htmlFor="ap-why" className="block mb-1 font-semibold text-[#161616]">Why</label>
+        {maySubmit ? <textarea id="ap-why" rows={4} value={why} onChange={e => setWhy(e.target.value)} className="block w-full px-3 py-2 bg-[#f4f4f4] border-b border-[#8d8d8d] text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2" />
+          : <div className="text-[#525252]">Written by the person who submits</div>}</div>
+      <section><H3>Checks</H3>
+        <div className="space-y-2">
+          <div>{tests.total ? <PassCount pass={tests.pass} total={tests.total} suffix="test cases pass" /> : <span className="text-[#525252]">No test cases yet</span>}</div>
+          {onCases && casesBlock && <div><button type="button" className={link} onClick={onCases}>Open cases</button></div>}
+          {sim && <div className="text-[#525252]">Tried{sim.dataset ? ` on ${sim.dataset}` : ''}{sim.at ? ` · ${fmtTime(sim.at)}` : ''}{sim.draft?.picked != null ? ` · ${sim.draft.picked} picked` : ''}{sim.draft?.dropped != null ? ` · ${sim.draft.dropped} not` : ''}</div>}
+        </div></section>
+      <section><H3>Who decides</H3><div>{journey?.approvers ? journey.approvers[0].toUpperCase() + journey.approvers.slice(1) : '—'}</div></section>
+    </div>
+  );
   return (
-    <div className="space-y-8">
-      {changed.length > 0 ? (
-        <section className="bg-white border border-[#e0e0e0]">
-          <div className="grid md:grid-cols-3">
-            <div className="px-5 py-4 border-b md:border-b-0 md:border-r border-[#e0e0e0]"><H>YOU CHANGED</H>
-              <ul className="m-0 p-0 list-none space-y-2 text-[14px]">{changed.map(d => <li key={d.id}><Chip item={item(d)} /><div className="text-[13px] text-[#525252]">{what(d)}</div></li>)}</ul></div>
-            <div className="px-5 py-4 border-b md:border-b-0 md:border-r border-[#e0e0e0]"><H>WHICH CHANGES</H>
-              {affected.length ? <ul className="m-0 p-0 list-none space-y-2 text-[14px]">{affected.map(d => <li key={d.id}><Chip item={item(d)} /><div className="text-[13px] text-[#525252]">{kindName(d.type)} · uses what you changed{d.reviewState === 'PENDING' ? ' · already waiting for approval' : ''}</div></li>)}</ul> : <div className="text-[14px] text-[#6f6f6f]">Nothing else in this product uses it</div>}
-              {sim?.draft && <div className="mt-3 text-[13px] text-[#525252]">Last try{sim.dataset ? ` on ${sim.dataset}` : ''}: {sim.draft.picked != null ? `${sim.draft.picked} picked` : ''}{sim.draft.dropped != null ? ` · ${sim.draft.dropped} not` : ''}</div>}</div>
-            <div className="px-5 py-4"><H>WHICH REACHES</H>
-              {reach.size ? <ul className="m-0 p-0 list-none space-y-2 text-[14px]">{Array.from(reach.values()).map(u => <li key={u.id}><Chip item={u} /><div className="text-[13px] text-[#525252]">{u.kind === 'api' ? `API${u.note ? ` · ${u.note}` : ''}` : 'flow'}</div></li>)}</ul> : <div className="text-[14px] text-[#6f6f6f]">No system calls it yet</div>}</div>
-          </div>
-          <div className="grid md:grid-cols-3 border-t border-[#e0e0e0]">
-            <div className="px-5 py-4 md:border-r border-[#e0e0e0]"><H>CHECKED</H>
-              <div className="text-[14px]">{tests.total ? <PassCount pass={tests.pass} total={tests.total} suffix="test cases pass" /> : <span className="text-[#6f6f6f]">No test cases yet</span>}</div>
-              {sim && <div className="text-[13px] text-[#525252] mt-1">Tried{sim.dataset ? ` on ${sim.dataset}` : ''}{sim.at ? ` · ${fmtTime(sim.at)}` : ''}</div>}</div>
-            <div className="px-5 py-4 md:border-r border-[#e0e0e0]"><H>NOT CHANGED</H>
-              {untouched.length ? <div className="text-[14px] flex flex-wrap gap-x-3 gap-y-1">{untouched.map(d => <Chip key={d.id} item={item(d)} />)}</div> : <div className="text-[14px] text-[#6f6f6f]">Everything else in this product is part of the change</div>}</div>
-            <div className="px-5 py-4"><H>WHO DECIDES</H><div className="text-[14px]">{journey?.approvers ? journey.approvers[0].toUpperCase() + journey.approvers.slice(1) : '—'}</div></div>
-          </div>
-          <div className="px-5 py-4 border-t border-[#e0e0e0] flex items-center gap-4">
-            {maySubmit && <button type="button" data-kind="primary" className="h-10 pl-4 pr-8 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:opacity-40" disabled={send.isPending || sent || !ready?.canSubmit} onClick={() => send.mutate()}>Submit for approval</button>}
-            {!maySubmit && journey && <span className="text-[14px] text-[#525252]">Waiting on <b className="font-semibold text-[#161616]">{journey.steps.approval.waitingOn}</b> to submit it</span>}
-            {blocks.length > 0 && <span data-testid="submit-blocked" className="text-[14px] text-[#da1e28]">Cannot submit: {blocks.join(' · ')}{onCases && blocks.some(b => /case/.test(b)) && <> · <button type="button" className="text-[#0f62fe] hover:underline" onClick={onCases}>Open cases</button></>}</span>}
-            {send.error && <span className="text-[14px] text-[#da1e28]">{String((send.error as any).message)}</span>}
-          </div>
-        </section>
-      ) : <div className="bg-white border border-[#e0e0e0] px-5 py-6 text-[14px] text-[#525252]">{waiting.length ? <>{waiting.length} change{waiting.length === 1 ? '' : 's'} waiting for approval{journey && <>. Waiting on <b className="font-semibold text-[#161616]">{journey.steps.approval.waitingOn}</b></>}</>
-        : !ds.length ? 'Nothing to approve: this product has no rules yet'
-        : <>Everything in this product is approved.{onGoLive && <> <button type="button" className="text-[#0f62fe] hover:underline" onClick={onGoLive}>Go live</button></>}</>}</div>}
-
-      <section>
-        <h2 className="text-[16px] mb-2">Requests</h2>
-        <div className="bg-white border border-[#e0e0e0]">
-          {mine.map(r => (
-            <Link key={r.id} href={`/p/${projectId}/approvals?review=${r.id}`} className="flex flex-wrap items-center gap-x-6 px-5 py-3 border-b border-[#e0e0e0] last:border-b-0 hover:bg-[#f4f4f4] hover:no-underline">
-              <span className="flex-1 min-w-[220px] text-[15px] text-[#161616]">{r.title}</span>
-              <span className="text-[13px] text-[#525252]">{r.submittedBy}</span>
-              <span className={`text-[13px] w-[100px] ${r.status === 'REJECTED' ? 'text-[#da1e28]' : r.status === 'APPROVED' ? 'text-[#198038]' : 'text-[#0043ce]'}`}>{ST[r.status] || r.status}</span>
-              <span className="text-[12px] text-[#6f6f6f] w-[150px]">{fmtTime(r.createdAt)}</span>
-            </Link>))}
-          {!mine.length && <div className="px-5 py-6 text-[14px] text-[#525252]">No approval requests for this product</div>}
+    <>
+      {/* 48px, under the page head: what is sent, what still stops it and the button that sends it, in view beside every line */}
+      <div className="sticky top-[var(--head-h,0px)] z-10 min-h-12 mb-2 py-1 flex flex-wrap items-center gap-x-4 gap-y-1 bg-[#f4f4f4]">
+        <h2 className="m-0 text-[16px] text-[#161616]">What you send</h2>
+        <div className="flex-1 min-w-[200px] text-[14px] leading-5 text-[#525252]">The whole product: {sends}{total && ` · lines: ${total}`}
+          {blocks.length > 0 && <div id="ap-blocks" data-testid="submit-blocked" className="text-[#da1e28]">{`Cannot be submitted yet: ${blocks.join(' · ')}`}</div>}</div>
+        {!maySubmit && journey && <span className="text-[14px] text-[#525252]">Waiting on <b className="font-semibold text-[#161616]">{journey.steps.approval.waitingOn}</b> to submit it</span>}
+        {maySubmit && <button type="button" data-kind="primary" className="h-10 pl-4 pr-8 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:opacity-40" disabled={send.isPending || sent === stamp || !ready?.canSubmit}
+          aria-describedby={blocks.length ? 'ap-blocks' : undefined} title={blocks.length ? blocks.join(' · ') : undefined} onClick={() => send.mutate()}>Submit for approval</button>}
+      </div>
+      {send.error && <div className="mb-4" role="alert"><Notice kind="error">{String((send.error as any).message)}</Notice></div>}
+      <WorkArea width={320} asideTitle="Before you submit" closable="submit" aside={side} history={history} historyLabel={historyLabel}>
+        <div className="space-y-6" style={{ ['--bar-h' as any]: '48px' }}>
+          {ownChanges.length > 0 && <OwnChanges changes={ownChanges} />}
+          {changed.length > 0 && (liveKnown ? <ChangedLines parts={parts} /> : <div className="h-40 bg-white border border-[#e0e0e0]" aria-busy="true" />)}
+          {waitingBlock}
+          {changed.length > 0 && <div className="text-[14px]">
+            <Fold title={`What else changes with it (${affected.length})`} empty="Nothing else in this product uses it" count={affected.length}>
+              {affected.map(d => <li key={d.id}><Chip item={item(d)} /> <span className="text-[#525252]">{kindName(d.type)}{d.reviewState === 'PENDING' ? ' · already waiting for approval' : ''}</span></li>)}</Fold>
+            <Fold title={`What it reaches (${reach.size})`} empty="No system calls it yet" count={reach.size}>
+              {Array.from(reach.values()).map(u => <li key={u.id}><Chip item={u} /> <span className="text-[#525252]">{u.kind === 'api' ? `API${u.note ? ` · ${u.note}` : ''}` : 'Flow'}</span></li>)}</Fold>
+            <Fold title={`Not changed (${untouched.length})`} empty="Everything else in this product is part of the change" count={untouched.length}>
+              {untouched.map(d => <li key={d.id}><Chip item={item(d)} /></li>)}</Fold>
+          </div>}
         </div>
-      </section>
+      </WorkArea>
+    </>
+  );
+}
+
+/** What changed in the product's steps, settings, reasons and lists, one line each. */
+function OwnChanges({ changes }: { changes: string[] }) {
+  const [all, setAll] = useState(false); const shown = all ? changes : changes.slice(0, 20);
+  return (
+    <section><h3 className="m-0 mb-2 text-[14px] font-semibold text-[#161616]">The product itself</h3>
+      <ul className="m-0 p-0 list-none bg-white border border-[#e0e0e0] text-[14px]">{shown.map((c, i) => <li key={i} className="px-4 py-2 border-b border-[#e0e0e0] last:border-b-0 break-words">{c}</li>)}
+        {shown.length < changes.length && <li className="px-4"><button type="button" className={`h-10 ${link}`} onClick={() => setAll(true)}>Show all {changes.length}</button></li>}</ul></section>
+  );
+}
+
+/** One line with its count; its list on demand. */
+function Fold({ title, count, empty, children }: { title: string; count: number; empty: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="border-t border-[#e0e0e0] last:border-b">
+      {count ? <button type="button" aria-expanded={open} className={`h-10 w-full text-left ${link}`} onClick={() => setOpen(o => !o)}>{open ? 'Hide' : 'Show'}: {title}</button> : <div className="h-10 flex items-center text-[#525252]">{empty}</div>}
+      {open && count > 0 && <ul className="m-0 mb-2 p-0 list-none space-y-1">{children}</ul>}
     </div>
   );
 }

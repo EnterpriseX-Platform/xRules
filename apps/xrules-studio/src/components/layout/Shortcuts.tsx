@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { X } from 'lucide-react';
 import { useProject } from '@/lib/store';
+import { leave } from '@/lib/leave';
 
 const typing = (t: EventTarget | null) => { const el = t as HTMLElement | null; return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable || !!el.closest?.('.monaco-editor')); };
 
@@ -22,7 +23,7 @@ export function Shortcuts() {
         g.current = 0;
         const to: Record<string, string> = { h: '/', m: '/my-work', p: '/projects', a: projectId ? `/p/${projectId}/approvals` : '/approvals',
           ...(projectId ? { t: `/p/${projectId}/topics`, r: `/p/${projectId}/rules`, f: `/p/${projectId}/flows?kind=DECISION`, v: `/p/${projectId}/vocabulary` } : {}) };
-        if (to[e.key]) { e.preventDefault(); router.push(to[e.key]); }
+        if (to[e.key]) { e.preventDefault(); const go = to[e.key]; leave(() => router.push(go)); }
       }
     };
     window.addEventListener('keydown', on);

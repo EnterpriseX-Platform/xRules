@@ -1,81 +1,152 @@
 'use client';
+// Alerts: what is firing, with Acknowledge in the row, then what was resolved. Tab Rules: the conditions, each with its own
+// threshold, window and web addresses. An address for all of them is asked for and confirmed; an empty one changes nothing.
 import { useState } from 'react';
 import { useParams } from 'next/navigation';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '@/lib/api';
 import Link from 'next/link';
-import { PageHead, Table, Td, Tag, Btn, Panel, Input, Modal, fmtTime } from '@/components/pipeline/ui';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ChevronDown } from 'lucide-react';
+import { api, projectsApi } from '@/lib/api';
+import { useAddress } from '@/lib/address';
+import { toastChanged, useListRemove } from '@/lib/listRemove';
+import { useCan } from '@/lib/perms';
+import { pageBase } from '@/lib/project-switch';
+import { addressesOf, alertRows, causeOf, isDecisionAlert, readAddresses, readThreshold, sendAllTo, thresholdLabel, thresholdShown, thresholdTyped, windowText, withAddresses, type AlertRow, type AlertRule, type Message } from '@/lib/monitor';
+import { PageHead, Table, Td, Tag, Btn, Input, Modal, Notice, TextArea, fmtTime } from '@/components/pipeline/ui';
+import { OverflowMenu } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 
 const METRICS = [
-  { value: 'decision_psi', label: 'Score PSI', unit: '', def: '0.25' },
-  { value: 'decision_csi', label: 'Highest input CSI', unit: '', def: '0.25' },
-  { value: 'decision_approval_shift', label: 'Approval rate change (points)', unit: 'points', def: '5' },
-  { value: 'decision_limit_change', label: 'Average limit change (%)', unit: '%', def: '10' },
-  { value: 'decision_volume_change', label: 'Volume change (%)', unit: '%', def: '50' },
-  { value: 'decision_bad_rate_gap', label: 'Bad rate gap to expected (points)', unit: 'points', def: '2' },
+  { value: 'decision_psi', label: 'Score PSI', def: '0.25' },
+  { value: 'decision_csi', label: 'Highest input CSI', def: '0.25' },
+  { value: 'decision_approval_shift', label: 'Approval rate change (points)', def: '5' },
+  { value: 'decision_limit_change', label: 'Average limit change (%)', def: '10' },
+  { value: 'decision_volume_change', label: 'Volume change (%)', def: '50' },
+  { value: 'decision_bad_rate_gap', label: 'Bad rate gap to expected (points)', def: '2' },
 ];
 const WINDOWS = [{ value: '60', label: 'Last hour' }, { value: '360', label: 'Last 6 hours' }, { value: '1440', label: 'Last 24 hours' }, { value: '10080', label: 'Last 7 days' }];
+const none = (text: string, more?: React.ReactNode) => <div className="px-4 py-4 flex flex-wrap items-center gap-4 text-[14px] text-[#525252]">{text}{more}</div>;
+const textBtn = 'h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]';
 
 export default function AlertsPage() {
   const { projectId } = useParams<{ projectId: string }>();
-  const qc = useQueryClient();
-  const { data } = useQuery({ queryKey: ['alerts', projectId], queryFn: () => api.get<any>(`/platform/alerts?project_id=${projectId}`), refetchInterval: 30000 });
-  const [hook, setHook] = useState('');
-  const upd = useMutation({ mutationFn: ({ id, body }: any) => api.put(`/platform/alerts/${id}`, body), onSuccess: () => qc.invalidateQueries({ queryKey: ['alerts', projectId] }) });
-  const ack = useMutation({ mutationFn: (id: string) => api.post(`/platform/alerts/events/${id}/ack`), onSuccess: () => qc.invalidateQueries({ queryKey: ['alerts', projectId] }) });
+  const qc = useQueryClient(); const at = useAddress();
+  const tab = at.get('tab') === 'rules' ? 'rules' : 'alerts'; const past = at.get('resolved') === 'open';
+  const key = ['alerts', projectId]; const again = () => qc.invalidateQueries({ queryKey: key });
+  const { data, error } = useQuery({ queryKey: key, queryFn: () => api.get<any>(`/platform/alerts?project_id=${projectId}`), refetchInterval: 30000 });
   const { data: inbox } = useQuery({ queryKey: ['mon-inbox'], queryFn: () => api.get<any>('/platform/monitor/inbox'), refetchInterval: 30000 });
-  const read = useMutation({ mutationFn: (id?: string) => api.post('/platform/monitor/inbox/read', id ? { id } : {}), onSuccess: () => qc.invalidateQueries({ queryKey: ['mon-inbox'] }) });
-  const del = useMutation({ mutationFn: (id: string) => api.post(`/platform/alerts/${id}/remove`), onSuccess: () => qc.invalidateQueries({ queryKey: ['alerts', projectId] }) });
-  const [adding, setAdding] = useState(false);
-  const evalNow = useMutation({ mutationFn: () => api.post('/platform/alerts/evaluate'), onSuccess: () => setTimeout(() => qc.invalidateQueries({ queryKey: ['alerts', projectId] }), 2000) });
-  if (!data) return <div className="page-pad" />;
+  const [form, setForm] = useState<{ kind: 'add' | 'all' } | { kind: 'edit'; rule: AlertRule } | null>(null);
+  const upd = useMutation({ mutationFn: ({ id, body }: { id: string; body: any }) => api.put(`/platform/alerts/${id}`, body), onSettled: again });
+  const ack = useMutation({ mutationFn: (id: string) => api.post(`/platform/alerts/events/${id}/ack`), onSettled: again });
+  const read = useMutation({ mutationFn: (ids: (string | undefined)[]) => Promise.all(ids.map(id => api.post('/platform/monitor/inbox/read', { id }))), onSettled: () => qc.invalidateQueries({ queryKey: ['mon-inbox'] }) });
+  const remove = useListRemove<AlertRule>({ queryKey: key, noun: 'alert', name: r => `"${r.name}"`, remove: r => api.post(`/platform/alerts/${r.id}/remove`) });
+  // conditions live in the integration hub: the right is asked there, as the server does
+  const hub: string | undefined = data?.rules?.[0]?.projectId;
+  const { data: hubRow, isFetched: hubKnown } = useQuery({ queryKey: ['project', hub], queryFn: () => projectsApi.get(hub!), enabled: !!hub, staleTime: 60_000, retry: false });
+  const mayEdit = useCan({ projectId: hub })('integration') && hubKnown;
+  const mayAck = hubRow?.myRole ? hubRow.myRole !== 'VIEWER' : mayEdit;      // "seen" is no change of the condition: whoever works in the hub
+  const evalNow = useMutation({ mutationFn: () => api.post('/platform/alerts/evaluate'), onSuccess: () => { toastChanged('Checking every condition now'); setTimeout(again, 2000); } });
+  if (error && !data) return <div className="page-pad"><PageHead title="Alerts" /><Notice kind="error">{(error as Error).message}</Notice></div>;
+  if (!data) return <div className="page-pad"><PageHead title="Alerts" /></div>;
+
+  const rules: AlertRule[] = data.rules; const base = pageBase(projectId);
+  const { firing, resolved, others } = alertRows(data.events, (inbox?.items || []) as Message[]);
+  const add = mayEdit && <Btn onClick={() => setForm({ kind: 'add' })}>Add decision alert</Btn>;
+  const eventRow = (e: AlertRow) => {
+    const why = causeOf(e, base); const seen = () => { if (e.unread.length) read.mutate(e.unread); };
+    return (
+      <tr key={e.id}>
+        <Td className={`!whitespace-normal min-w-[200px] ${e.unread.length ? 'font-semibold' : ''}`}>{why ? <Link href={why.href} onClick={seen} className="text-[#0f62fe]">{e.rule.name}</Link> : e.rule.name}{e.unread.length > 0 && <span className="sr-only"> (unread)</span>}</Td>
+        <Td>{e.status === 'FIRING' ? <Tag tone="red">Firing</Tag> : <Tag tone="green">Resolved</Tag>}</Td>
+        <Td className="!whitespace-normal py-2">{e.message}</Td>
+        <Td>{fmtTime(e.startedAt)}</Td>
+        {e.status !== 'FIRING' && <Td>{fmtTime(e.resolvedAt)}</Td>}
+        <Td className="!whitespace-normal">{e.ackBy ? <span className="text-[#525252]">{e.ackBy}</span> : e.status === 'FIRING' && mayAck ? <button type="button" disabled={ack.isPending} aria-label={`Acknowledge ${e.rule.name}`} className={`${textBtn} -ml-3`} onClick={() => { ack.mutate(e.id); seen(); }}>Acknowledge</button> : '—'}</Td>
+        <Td className="!px-2 w-12"><OverflowMenu small label={`More for ${e.rule.name}`} items={[{ label: why?.label || '', href: why?.href, hidden: !why }, { label: 'Mark read', onClick: seen, hidden: !e.unread.length }]} /></Td>
+      </tr>);
+  };
+
   return (
     <div className="page-pad">
-      <PageHead title="Alerts" actions={<Btn onClick={() => evalNow.mutate()}>Evaluate now</Btn>} />
-      <h2 className="text-[20px] mb-3">Inbox{inbox?.unread ? ` · ${inbox.unread} unread` : ''}</h2>
-      <div className="bg-white border border-[#e0e0e0] mb-8">
-        {(inbox?.items || []).slice(0, 10).map((i: any) => (
-          <div key={i.id} className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 px-4 py-2.5 border-b border-[#e0e0e0] last:border-b-0">
-            <div className="min-w-0"><div className={`text-[14px] ${i.read ? 'text-[#525252]' : 'text-[#161616] font-semibold'}`}>{i.read ? '' : 'Unread · '}{i.title}</div>
-              <div className="text-[13px] text-[#525252]">{i.body} · {fmtTime(i.at)}</div></div>
-            <div className="flex items-center gap-1">{i.href && <Link href={i.href} onClick={() => !i.read && read.mutate(i.id)} className="h-8 px-3 flex items-center text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">See decisions</Link>}
-              {!i.read && <button className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => read.mutate(i.id)}>Mark read</button>}</div>
-          </div>))}
-        {!inbox?.items?.length && <div className="px-4 py-6 text-[14px] text-[#525252]">Nothing in the inbox</div>}
-      </div>
-      <div className="flex items-center justify-between mb-3"><h2 className="text-[20px]">Decision alerts</h2><Btn onClick={() => setAdding(true)}>Add decision alert</Btn></div>
-      <Table head={['Condition', 'Threshold', 'Window', 'Compared with', 'Send to', 'Enabled', '']} empty={!data.rules.some((r: any) => r.metric.startsWith('decision_')) ? <div className="px-4 py-6 text-[14px] text-[#525252]">No decision alerts yet</div> : undefined}>
-        {data.rules.filter((r: any) => r.metric.startsWith('decision_')).map((r: any) => <tr key={r.id}><Td>{r.name}</Td><Td className="tabular-nums">{r.threshold}{METRICS.find(m => m.value === r.metric)?.unit === '%' ? '%' : METRICS.find(m => m.value === r.metric)?.unit ? ' points' : ''}</Td><Td>{showWindow(r.windowMin)}</Td>
-          <Td>{r.config?.baseline === 'expected' ? 'Expected' : 'The 7 days before'}</Td><Td className="text-[13px]">Inbox, webhooks{(r.channels || []).length ? ` and ${(r.channels || []).map((c: any) => c.url).join(', ')}` : ''}</Td>
-          <Td><input type="checkbox" checked={r.enabled} onChange={e => upd.mutate({ id: r.id, body: { enabled: e.target.checked } })} /></Td>
-          <Td><button className="h-8 px-3 text-[#da1e28] hover:bg-[#e8e8e8]" onClick={() => del.mutate(r.id)}>Remove</button></Td></tr>)}
-      </Table>
-      {adding && <AddAlert topics={data.topics || []} onClose={() => setAdding(false)} onDone={() => { setAdding(false); qc.invalidateQueries({ queryKey: ['alerts', projectId] }); }} />}
-      <h2 className="text-[20px] mt-8 mb-3">Service alerts</h2>
-      <Panel title="Send alerts to" className="mb-4">
-        <div className="flex items-end gap-3 max-w-[720px]"><div className="flex-1">
-          <Input id="al-hook" label="Webhook URL (applies to every condition)" mono value={hook} onChange={setHook} placeholder="https://…" /></div>
-          <Btn onClick={() => data.rules.forEach((r: any) => upd.mutate({ id: r.id, body: { channels: hook ? [{ kind: 'webhook', url: hook }] : [] } }))}>Save</Btn>
-        </div>
-      </Panel>
-      <Table head={['Condition', 'Threshold', 'Window', 'Send to', 'Enabled']}>
-        {data.rules.filter((r: any) => !r.metric.startsWith('decision_')).map((r: any) => <tr key={r.id}><Td>{r.name}</Td><Td>{showThreshold(r)}</Td><Td>{showWindow(r.windowMin)}</Td><Td className="text-[13px]">{(r.channels || []).length ? (r.channels || []).map((c: any) => c.url).join(', ') : <span className="text-[#525252]">This screen only</span>}</Td>
-          <Td><input type="checkbox" checked={r.enabled} onChange={e => upd.mutate({ id: r.id, body: { enabled: e.target.checked } })} /></Td></tr>)}
-      </Table>
-      <h2 className="text-[20px] mt-8 mb-3">Alert history</h2>
-      <Table head={['Condition', 'Status', 'Details', 'Started', 'Resolved', 'Action']} empty={!data.events.length ? <div className="px-4 py-6 text-[14px] text-[#525252]">No alerts yet</div> : null}>
-        {data.events.map((e: any) => <tr key={e.id}><Td>{e.rule.name}</Td><Td>{e.status === 'FIRING' ? <Tag tone="red">Firing</Tag> : <Tag tone="green">Resolved</Tag>}</Td><Td className="!whitespace-normal text-[13px]">{e.message}{e.details?.href && <> · <Link href={e.details.href} className="text-[#0f62fe]">See decisions</Link></>}</Td><Td>{fmtTime(e.startedAt)}</Td><Td>{fmtTime(e.resolvedAt)}</Td>
-          <Td>{e.status === 'FIRING' && !e.ackBy ? <button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => ack.mutate(e.id)}>Acknowledge</button> : e.ackBy ? <span className="text-[12px] text-[#525252]">Acknowledged by {e.ackBy}</span> : null}</Td></tr>)}
-      </Table>
+      <PageHead title="Alerts" tab={tab} onTab={k => at.set({ tab: k === 'rules' ? k : null })} primary={add}
+        tabs={[{ key: 'alerts', label: 'Alerts', count: firing.length || undefined }, { key: 'rules', label: 'Rules' }]}
+        more={[{ label: 'Evaluate now', onClick: () => evalNow.mutate(), disabled: evalNow.isPending }, { label: 'Send all to one address', onClick: () => setForm({ kind: 'all' }), hidden: !mayEdit },
+          { label: 'Mark all messages read', onClick: () => read.mutate([undefined]), hidden: !inbox?.unread }]} />
+      {tab === 'alerts' ? <>
+        <h2 className="sr-only">Firing</h2>
+        <Table search={false} head={['Condition', 'Status', 'What happened', 'Started', 'Acknowledged by', '']} empty={firing.length ? null : none('No alert is firing', <Btn kind="ghost" onClick={() => at.set({ tab: 'rules' })}>See the rules</Btn>)}>{firing.map(eventRow)}</Table>
+        {others.length > 0 && <>
+          <h2 className="text-[16px] mt-6 mb-2">Messages</h2>
+          <Table head={['Message', 'Details', 'Received', '']}>{others.map(m => (
+            <tr key={m.id}>
+              <Td className={`!whitespace-normal ${m.read ? '' : 'font-semibold'}`}>{m.href ? <Link href={m.href} onClick={() => { if (!m.read) read.mutate([m.id]); }} className="text-[#0f62fe]">{m.title}</Link> : m.title}{!m.read && <span className="sr-only"> (unread)</span>}</Td>
+              <Td className="!whitespace-normal py-2">{m.body}</Td><Td>{fmtTime(m.at)}</Td>
+              <Td>{!m.read && <button type="button" aria-label={`Mark read: ${m.title}`} className={textBtn} onClick={() => read.mutate([m.id])}>Mark read</button>}</Td>
+            </tr>))}</Table>
+        </>}
+        {resolved.length > 0 && <>
+          <h2 className="mt-6"><button type="button" aria-expanded={past} onClick={() => at.set({ resolved: past ? null : 'open' })} className="h-10 flex items-center gap-2 text-[16px]"><ChevronDown aria-hidden className={`h-4 w-4 ${past ? '' : '-rotate-90'}`} />Resolved ({resolved.length})</button></h2>
+          {past && <Table head={['Condition', 'Status', 'What happened', 'Started', 'Resolved', 'Acknowledged by', '']}>{resolved.map(eventRow)}</Table>}
+        </>}
+      </> : (['Decisions', 'Service'] as const).map((group, i) => { const list = rules.filter(r => isDecisionAlert(r) === (i === 0)); return (
+        <section key={group} className={i ? 'mt-6' : ''}>
+          <h2 className="text-[16px] mb-2">{group}</h2>
+          <Table head={['Condition', 'Threshold', 'Window', ...(i ? [] : ['Compared with']), 'Send to', 'On', ...(mayEdit ? [''] : [])]} empty={list.length ? null : none(i ? 'No service alerts' : 'No decision alerts yet', i || !mayEdit ? null : <Btn kind="ghost" onClick={() => setForm({ kind: 'add' })}>Add decision alert</Btn>)}>
+            {list.map(r => (
+              <tr key={r.id}>
+                <Td className="!whitespace-normal min-w-[200px]">{mayEdit ? <button type="button" className="text-left text-[#0f62fe] hover:underline" onClick={() => setForm({ kind: 'edit', rule: r })}>{r.name}</button> : r.name}</Td>
+                <Td>{thresholdShown(r)}</Td><Td>{windowText(r.windowMin)}</Td>
+                {i === 0 && <Td>{r.config?.baseline === 'expected' ? 'Expected' : 'The 7 days before'}</Td>}
+                {/* decision alerts always go to the inbox and the organization's webhooks as well */}
+                <Td className="!whitespace-normal break-all">{[...(i ? [] : ['Inbox', 'webhooks']), ...addressesOf(r)].join(', ') || 'This page only'}</Td>
+                <Td><input type="checkbox" aria-label={`${r.name} is on`} checked={r.enabled} disabled={!mayEdit || upd.isPending} onChange={e => upd.mutate({ id: r.id, body: { enabled: e.target.checked } })} /></Td>
+                {mayEdit && <Td className="!px-2 w-12"><OverflowMenu small label={`More for ${r.name}`} items={[{ label: 'Edit', onClick: () => setForm({ kind: 'edit', rule: r }) }, { label: 'Delete', danger: true, hidden: i > 0, disabled: remove.isBusy(r), onClick: () => remove.request(r) }]} /></Td>}
+              </tr>))}
+          </Table>
+        </section>); })}
+      {form?.kind === 'add' && <AddAlert topics={data.topics || []} onClose={() => setForm(null)} onDone={() => { setForm(null); again(); at.set({ tab: 'rules' }); toastChanged('Alert added'); }} />}
+      {form?.kind === 'edit' && <EditAlert rule={form.rule} onClose={() => setForm(null)} onDone={() => { setForm(null); again(); }} />}
+      {form?.kind === 'all' && <SendAll rules={rules} onClose={() => setForm(null)} onDone={() => { setForm(null); again(); }} onFail={again} />}
+      {remove.confirm}
     </div>
   );
 }
 
-function showWindow(m: number) { return m >= 1440 && m % 1440 === 0 ? `${m / 1440} day${m === 1440 ? '' : 's'}` : m >= 60 && m % 60 === 0 ? `${m / 60} hour${m === 60 ? '' : 's'}` : `${m} min`; }
-function showThreshold(r: any) {
-  const n = /rate/i.test(r.name) ? `${Math.round(Number(r.threshold) * 1000) / 10}%` : /p95|response/i.test(r.name) ? `${Number(r.threshold) / 1000} s` : /older|hours| h /i.test(r.name) ? `${r.threshold} hours` : /expires|days/i.test(r.name) ? `${r.threshold} days` : String(r.threshold);
-  return n;
+/** One rule: its threshold, window and web addresses. Only this rule is saved. */
+function EditAlert({ rule, onClose, onDone }: { rule: AlertRule; onClose: () => void; onDone: () => void }) {
+  const [threshold, setThreshold] = useState(thresholdTyped(rule)); const [windowMin, setWindow] = useState(String(rule.windowMin)); const [to, setTo] = useState(addressesOf(rule).join('\n'));
+  const [err, setErr] = useState<string | null>(null);
+  const save = useMutation({ mutationFn: (body: any) => api.put(`/platform/alerts/${rule.id}`, body), onSuccess: onDone, onError: (e: any) => setErr(e.message) });
+  const submit = () => {
+    const limit = readThreshold(rule.metric, threshold); const { urls, bad } = readAddresses(to);
+    if (limit === null) return setErr('The threshold must be a number above 0');
+    if (bad.length) return setErr(`Not a web address: ${bad.join(', ')}`);
+    setErr(null); save.mutate({ threshold: limit, windowMin: Number(windowMin), channels: withAddresses(rule, urls) });
+  };
+  const windows = WINDOWS.some(w => w.value === String(rule.windowMin)) ? WINDOWS : [{ value: String(rule.windowMin), label: `Last ${windowText(rule.windowMin)}` }, ...WINDOWS];
+  return (
+    <Modal title={rule.name} onClose={onClose} onSubmit={submit} submitLabel="Save" error={err} submitDisabled={save.isPending}>
+      <Input id="ae-th" label={thresholdLabel(rule.metric)} value={threshold} onChange={setThreshold} />
+      <div><label htmlFor="ae-win" className="block text-[12px] text-[#525252] mb-1.5">Over</label><Dropdown id="ae-win" value={windowMin} onChange={setWindow} options={windows} /></div>
+      <TextArea id="ae-to" label="Web addresses, one per line" rows={3} value={to} onChange={setTo} />
+    </Modal>
+  );
+}
+
+/** One web address for every rule, with what it replaces shown before it is saved. */
+function SendAll({ rules, onClose, onDone, onFail }: { rules: AlertRule[]; onClose: () => void; onDone: () => void; onFail: () => void }) {
+  const [url, setUrl] = useState(''); const [err, setErr] = useState<string | null>(null);
+  const plan = sendAllTo(rules, url); const typed = readAddresses(url); const replaced = plan.filter(p => p.was.length);
+  const save = useMutation({
+    mutationFn: async () => { const back = await Promise.allSettled(plan.map(p => api.put(`/platform/alerts/${p.id}`, { channels: p.channels }))); const failed = plan.filter((_, i) => back[i].status === 'rejected'); if (failed.length) throw new Error(`Not changed: ${failed.map(f => f.name).join(', ')}. ${(back.find(b => b.status === 'rejected') as PromiseRejectedResult).reason?.message || ''}`); },
+    onSuccess: () => { toastChanged(`${plan.length} alert rule${plan.length === 1 ? '' : 's'} changed`); onDone(); }, onError: (e: any) => { setErr(e.message); onFail(); } });
+  return (
+    <Modal title="Send all alerts to one address" onClose={onClose} onSubmit={() => { setErr(null); save.mutate(); }} submitLabel={plan.length ? `Change ${plan.length} rule${plan.length === 1 ? '' : 's'}` : 'Change rules'} submitDisabled={!plan.length || save.isPending} error={err}>
+      <Input id="al-hook" label="Web address" mono value={url} onChange={setUrl} placeholder="https://" />
+      {typed.urls.length === 1 && !typed.bad.length && !plan.length && <Notice>Every rule already sends to this address.</Notice>}
+      {replaced.length > 0 && <Notice kind="warning">These addresses are replaced:<ul className="mt-2 space-y-1">{replaced.map(p => <li key={p.id}>{p.name}: <span className="font-mono text-[13px] break-all">{p.was.join(', ')}</span></li>)}</ul></Notice>}
+    </Modal>
+  );
 }
 
 function AddAlert({ topics, onClose, onDone }: { topics: any[]; onClose: () => void; onDone: () => void }) {
@@ -85,16 +156,17 @@ function AddAlert({ topics, onClose, onDone }: { topics: any[]; onClose: () => v
   const [windowMin, setWindow] = useState('60');
   const [baseline, setBaseline] = useState('previous');
   const [err, setErr] = useState<string | null>(null);
-  const add = useMutation({ mutationFn: () => api.post('/platform/alerts/decision', { topicId, metric, threshold: Number(threshold), windowMin: Number(windowMin), baseline }), onSuccess: onDone, onError: (e: any) => setErr(e.message) });
+  const add = useMutation({ mutationFn: (limit: number) => api.post('/platform/alerts/decision', { topicId, metric, threshold: limit, windowMin: Number(windowMin), baseline }), onSuccess: onDone, onError: (e: any) => setErr(e.message) });
+  const submit = () => { const limit = readThreshold(metric, threshold); if (limit === null) return setErr('The threshold must be a number above 0'); setErr(null); add.mutate(limit); };
+  const pick = (id: string, label: string, value: string, onChange: (v: string) => void, options: { value: string; label: string }[]) => <div><label htmlFor={id} className="block text-[12px] text-[#525252] mb-1.5">{label}</label><Dropdown id={id} value={value} onChange={onChange} options={options} /></div>;
   return (
-    <Modal title="Add decision alert" onClose={onClose} onSubmit={() => add.mutate()} submitLabel="Add" error={err} submitDisabled={!topicId || add.isPending}>
-      <div className="space-y-4">
-        <label className="block text-[12px] text-[#525252]">Product<div className="mt-1.5"><Dropdown value={topicId} onChange={setTopic} options={topics.map(t => ({ value: t.id, label: t.product ? `${t.product} · ${t.name}` : t.name }))} /></div></label>
-        <label className="block text-[12px] text-[#525252]">Watch<div className="mt-1.5"><Dropdown value={metric} onChange={v => { setMetric(v); setThreshold(METRICS.find(m => m.value === v)!.def); }} options={METRICS} /></div></label>
-        <Input id="al-th" label="Alert when above" value={threshold} onChange={setThreshold} />
-        <label className="block text-[12px] text-[#525252]">Over<div className="mt-1.5"><Dropdown value={windowMin} onChange={setWindow} options={WINDOWS} /></div></label>
-        <label className="block text-[12px] text-[#525252]">Compared with<div className="mt-1.5"><Dropdown value={baseline} onChange={setBaseline} options={[{ value: 'previous', label: 'The 7 days before' }, { value: 'expected', label: 'Expected (test cases or backtest)' }]} /></div></label>
-      </div>
+    <Modal title="Add decision alert" onClose={onClose} onSubmit={submit} submitLabel="Add" error={err} submitDisabled={!topicId || add.isPending}>
+      {!topics.length && <Notice>There is no product to watch in this project yet.</Notice>}
+      {pick('al-topic', 'Product', topicId, setTopic, topics.map(t => ({ value: t.id, label: t.product ? `${t.product} · ${t.name}` : t.name })))}
+      {pick('al-metric', 'Watch', metric, v => { setMetric(v); setThreshold(METRICS.find(m => m.value === v)!.def); }, METRICS)}
+      <Input id="al-th" label={thresholdLabel(metric)} value={threshold} onChange={setThreshold} />
+      {pick('al-win', 'Over', windowMin, setWindow, WINDOWS)}
+      {pick('al-base', 'Compared with', baseline, setBaseline, [{ value: 'previous', label: 'The 7 days before' }, { value: 'expected', label: 'Expected (test cases or backtest)' }])}
     </Modal>
   );
 }

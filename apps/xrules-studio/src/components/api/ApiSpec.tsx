@@ -5,6 +5,8 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCan } from '@/lib/perms';
+import { ReadOnly } from '@/components/rule/ReadOnly';
 import { api, downloadFile, activeTenant } from '@/lib/api';
 import { Table, Td, Btn, Input, TextArea, Panel, Notice, Tabs, Modal, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
@@ -91,6 +93,7 @@ type Where = { kind: 'op'; id: string; side: 'requestSchema' | 'responseSchema' 
 export function SpecTab({ specId }: { specId: string }) {
   const qc = useQueryClient();
   const { data: s } = useSpecView(specId);
+  const mayEdit = useCan({ projectId: s?.projectId })('integration');
   const [where, setWhere] = useState<Where | null>(null);
   const [work, setWork] = useState<{ ops: Record<string, any>; products: Record<string, any>; components: any } | null>(null);
   const [sel, setSel] = useState<string[] | null>(null);
@@ -141,18 +144,19 @@ export function SpecTab({ specId }: { specId: string }) {
           <Dropdown value={key} onChange={v => { const [k, id] = [v.slice(0, v.indexOf(':')), v.slice(v.indexOf(':') + 1)]; setSel(null); setWhere(k === 'op' ? { kind: 'op', id, side: 'requestSchema' } : { kind: k as any, id }); }} options={choices} /></div>
         {where.kind === 'op' && <div className="pb-0"><Tabs tabs={['Request', 'Response']} value={where.side === 'requestSchema' ? 'Request' : 'Response'} onChange={t => { setSel(null); setWhere({ ...where, side: t === 'Request' ? 'requestSchema' : 'responseSchema' }); }} /></div>}
         <div className="ml-auto flex gap-2 flex-wrap">
-          {(where.kind === 'op' && op?.target?.type === 'product') || (where.kind === 'product' && gwOp) ? <Btn kind="ghost" onClick={() => gen.mutate(where.kind === 'op' ? where.id : gwOp.id)} disabled={gen.isPending}>{gen.isPending ? 'Making a draft…' : 'Draft from product'}</Btn> : null}
-          <Btn kind="ghost" onClick={() => setImp('')}>Import</Btn>
+          {mayEdit && ((where.kind === 'op' && op?.target?.type === 'product') || (where.kind === 'product' && gwOp)) ? <Btn kind="ghost" onClick={() => gen.mutate(where.kind === 'op' ? where.id : gwOp.id)} disabled={gen.isPending}>{gen.isPending ? 'Making a draft…' : 'Draft from product'}</Btn> : null}
+          {mayEdit && <Btn kind="ghost" onClick={() => setImp('')}>Import</Btn>}
           <Btn kind="ghost" onClick={() => downloadFile(`/platform/specs/${specId}/openapi31.yaml`, `${exportName}.yaml`)}>Export YAML</Btn>
           <Btn kind="ghost" onClick={() => downloadFile(`/platform/specs/${specId}/openapi31.json`, `${exportName}.json`)}>Export JSON</Btn>
-          <Btn kind="ghost" onClick={() => setNewComp('')}>New shared schema</Btn>
-          {s.draft && <Btn kind="ghost" onClick={() => discard.mutate()}>Discard draft</Btn>}
-          <Btn kind="tertiary" onClick={() => save.mutate()} disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save draft'}</Btn>
+          {mayEdit && <Btn kind="ghost" onClick={() => setNewComp('')}>New shared schema</Btn>}
+          {mayEdit && s.draft && <Btn kind="ghost" onClick={() => discard.mutate()}>Discard draft</Btn>}
+          {mayEdit && <Btn kind="tertiary" onClick={() => save.mutate()} disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save draft'}</Btn>}
         </div>
       </div>
       {(save.error || gen.error || discard.error) && <Notice kind="error">{errText(save.error || gen.error || discard.error)}</Notice>}
       {save.isSuccess && !save.isPending && <Notice kind="success">Draft saved{s.status === 'published' ? '; it goes live when the API is published after approval' : ''}</Notice>}
 
+      <ReadOnly when={!mayEdit} className="space-y-4">
       {meta && op && <Panel title="Operation">
         <div className="grid gap-4 lg:grid-cols-[1fr_1fr_160px_auto] items-end">
           <Input id="m-path" label="Path" mono value={meta.publicPath} onChange={(v: string) => setMeta({ publicPath: v.toLowerCase() })} />
@@ -204,6 +208,7 @@ export function SpecTab({ specId }: { specId: string }) {
             : <Panel title="Field"><div className="text-[14px] text-[#525252]">Choose a field</div></Panel>}
         </div>
       </div>
+      </ReadOnly>
       {imp !== null && <Modal title="Import OpenAPI or JSON Schema" onClose={() => setImp(null)} wide onSubmit={() => doImport.mutate()} submitLabel="Import" submitDisabled={!imp.trim() || doImport.isPending} error={errText(doImport.error)}>
         <TextArea id="imp" label="OpenAPI (JSON or YAML) or JSON Schema" rows={14} value={imp} onChange={setImp} />
       </Modal>}

@@ -1,13 +1,13 @@
 'use client';
 // A "steps" topic: ordered, named stages (Policy → Income → … → Final), each holding decisions and calculations.
-// Steps are edited on the map: a step opens beside the map like a box does.
+// Steps are edited from the "..." menu of the list of rules, or opened from there and from the map (StagePanel).
 import { useState } from 'react';
 import Link from 'next/link';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, X } from 'lucide-react';
 import { api } from '@/lib/api';
 import { kindName } from '@/lib/kinds';
-import { Btn, Input, Modal } from '@/components/pipeline/ui';
+import { Btn, Input } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { toastRemoved } from '@/lib/listRemove';
 
@@ -48,18 +48,18 @@ export function useStages(topic: any) {
   };
 }
 
-/** Adding a step, at the foot of the map's middle column. */
+/** Adding a step, at the foot of the list of rules and in the product's set-up. */
 export function AddStep({ topic }: { topic: any }) {
   const s = useStages(topic); const [name, setName] = useState('');
   return (
     <form className="flex items-end gap-2" onSubmit={e => { e.preventDefault(); if (name.trim()) { s.add(name.trim()); setName(''); } }}>
       <Input id="st-new" label="New step" className="flex-1" value={name} onChange={setName} placeholder="Verification" />
-      <Btn type="submit" disabled={!name.trim() || s.save.isPending}>Add step</Btn>
+      <Btn kind="tertiary" type="submit" disabled={!name.trim() || s.save.isPending}>Add step</Btn>
     </form>
   );
 }
 
-/** One step opened beside the map: rename, move, what it holds, add or take out, remove. */
+/** One step opened beside the list of steps: rename, move, what it holds, add or take out, remove. */
 export function StagePanel({ projectId, topic, stageId, canWrite, onPick, onClose, onAdd }: {
   projectId: string; topic: any; stageId: string; canWrite: boolean; onPick: (id: string) => void; onClose: () => void;
   onAdd: (type: 'DECISION_TABLE' | 'FORMULA', stageId: string) => void;
@@ -83,7 +83,7 @@ export function StagePanel({ projectId, topic, stageId, canWrite, onPick, onClos
               </form>}
           <div className="text-[13px] text-[#525252] mt-1">{stageCounts(st, ds)}</div>
         </div>
-        <button aria-label="Back to map" onClick={onClose} className="h-8 px-2 flex items-center gap-1 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]"><X className="h-4 w-4" />Back to map</button>
+        <button type="button" onClick={onClose} className="h-8 px-2 flex items-center gap-1 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] whitespace-nowrap"><X aria-hidden className="h-4 w-4" />All rules</button>
       </div>
       <div className="px-6 py-5">
         <h3 className="m-0 mb-2 text-[12px] font-semibold tracking-[.4px] text-[#525252]">IN THIS STEP</h3>

@@ -1,27 +1,32 @@
 'use client';
 // Calculations in business words: each line is "result = expression", built from vocabulary terms and a few
-// functions. Results become terms other rules can use. A sample panel works the lines out as you type.
+// functions. Results become terms other rules can use. Beside each line stands what it comes to: for a rule of a product
+// with the values of the open case, for any other with values typed in the panel.
 import { Locked, useReadOnly } from './ReadOnly';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useTerms, showValue, type Term } from '@/lib/terms';
 import { InputFields } from '@/components/test/FieldsEditor';
-import { useQueryClient } from '@tanstack/react-query';
 import { RequestData } from '@/components/topic/RequestData';
+import { WorkArea } from '@/components/ui/frame';
 import { compileExpr, getter, pathsOf, asWordValue } from '@/lib/expr';
 import { wordsInline } from '@/lib/formulaWords';
 import { useLocalRemove, RemovedRow } from '@/lib/listRemove';
 import { useTopicMakes } from '@/lib/topicMakes';
-import { Fragment } from 'react';
 import { useDevMode } from '@/lib/devmode';
 import { asLookup } from '@/lib/lookupFormula';
 import { LookupTable } from '@/components/rule/LookupTable';
 import { TableLine, KIND_NAME } from '@/components/rule/TableLine';
 import { SplitLine } from '@/components/rule/SplitLine';
-import { evalTable, formulaAsTable, newTable, tableSummary, tableWords, valText, type RuleTable } from '@/lib/ruleTables';
+import { evalTable, formulaAsTable, newTable, tableSummary, tableWords, type RuleTable } from '@/lib/ruleTables';
+import { lineToFormula, lineToTable, loadLines, nameLine as named, noteOf, setAt, setNote, type CalcLine as Line } from './calcLines';
+import { readPath, withValues } from './caseValues';
+import { EditText, FIELD } from './EditText';
+import { MenuButton, type Entry } from './MenuButton';
+import { useOpenCase } from './useOpenCase';
+import { ValuesFrom } from './ValuesFrom';
 
-type Line = { name: string; expr: string; label?: string; id?: string; table?: RuleTable; formula?: string };
 const lid = () => `l${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 const FUNCS: { name: string; insert: string; label: string; help?: string }[] = [
   { name: 'SUM', insert: 'SUM(', label: 'Sum' }, { name: 'AVERAGE', insert: 'AVERAGE(', label: 'Average' }, { name: 'COUNT', insert: 'COUNT(', label: 'Count' },
@@ -100,13 +105,7 @@ function toDate(v: any): Date | null {
   if (v instanceof Date) return v; if (v === null || v === undefined || v === '') return null;
   const m = String(v).trim().match(/^(\d{4})-?(\d{2})-?(\d{2})/); return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null;
 }
-const getPath = (o: any, p: string) => (p in (o || {}) ? o[p] : p.split('.').reduce((a, k) => (a == null ? undefined : a[k]), o));
-function nest(flat: Record<string, any>) {
-  const o: any = {};
-  Object.entries(flat).forEach(([k, v]) => { const ks = k.split('.'); let c = o; ks.slice(0, -1).forEach(x => { c[x] = c[x] && typeof c[x] === 'object' ? c[x] : {}; c = c[x]; }); c[ks[ks.length - 1]] = v; });
-  return o;
-}
-const js = (e: string) => e.replace(/−/g, '-').replace(/×/g, '*').replace(/÷/g, '/').replace(/≥/g, '>=').replace(/≤/g, '<=').replace(/≠/g, '!=').replace(/(^|[^=!<>])=(?!=)/g, '$1==');
+const getPath = readPath;
 // the same formula language as the API: if … then … else, quoted text, words with dots and spaces
 function evaluate(expr: string, scope: Record<string, any>, words: string[] = []) {
   const code = compileExpr(expr, [...words, ...pathsOf(scope)], Object.keys(F));
@@ -137,7 +136,7 @@ const slug = (s: string, i: number) => { const a = s.toLowerCase().replace(/[^a-
 export function CalcDesigner({ rule, projectId, onChange }: { rule: any; projectId: string; onChange: (def: any) => void }) {
   const qc = useQueryClient();
   const [dev] = useDevMode();
-  const [lines, setLines] = useState<Line[]>(() => (Array.isArray(rule.definition?.lines) && rule.definition.lines.length ? rule.definition.lines : [{ name: '', expr: '' }]));
+  const [lines, setLines] = useState<Line[]>(() => loadLines(rule.definition));
   const { terms: vocab, label, term } = useTerms(projectId);
   // result names that are not words yet ("line total") read the same in every formula as words do: written with
   // their name, kept as their data name, so another line using them never breaks
@@ -146,9 +145,11 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
   const tm = useTopicMakes(rule.topicId, rule.id);
   const gone = useLocalRemove<Line>(l => l.id || '');
   const [adding, setAddingWord] = useState<{ i: number; error?: string } | null>(null);
-  const [focus, setFocus] = useState(0);
+  const [focus, setFocus] = useState(-1);
   const refs = useRef<(HTMLInputElement | null)[]>([]);
-  const [sample, setSample] = useState<Record<string, any>>({});
+  // the values the lines are worked out with: the open case, or own ones typed over it
+  const oc = useOpenCase(rule.topicId, rule.id); const [typed, setTyped] = useState<Record<string, any> | null>(null); const [showValues, setShowValues] = useState(false);
+  const sample = useMemo(() => withValues(oc.values, typed), [oc.values, typed]);
   const latest = useRef(lines); latest.current = lines;
   const emit = (ls: Line[] | ((cur: Line[]) => Line[])) => { const next = typeof ls === 'function' ? ls(latest.current) : ls; latest.current = next; setLines(next); onChange({ ...(rule.definition || {}), lines: next }); };
   // what is typed in the focused formula box stays as typed; it is read into words when it is saved
@@ -168,8 +169,8 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
     emit(ls => [...ls, { id: lid(), name: path, label: path.replace(/_/g, ' '), expr: '', table: newTable(kind, path) }]); setFocusResult(latest.current.length - 1);
   };
   /** "Turn into a table": the IF chain becomes the table it is; the formula is kept to go back to. */
-  const toTable = (i: number) => emit(ls => ls.map((l, j) => { if (j !== i) return l; const t = formulaAsTable(l.expr, l.name); return t ? { ...l, table: t, formula: l.expr, expr: '' } : l; }));
-  const toFormula = (i: number) => emit(ls => ls.map((l, j) => { if (j !== i || !l.formula) return l; const { table, formula, ...rest } = l; return { ...rest, expr: formula }; }));
+  const toTable = (i: number) => emit(ls => { const t = ls[i] && formulaAsTable(ls[i].expr, ls[i].name); return t ? lineToTable(ls, i, t) : ls; });
+  const toFormula = (i: number) => emit(ls => lineToFormula(ls, i));
   const produced = lines.map(l => l.name).filter(Boolean);
   const used = useMemo(() => {
     const set = new Set<string>();
@@ -183,11 +184,11 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
     const cur = latest.current[i];
     if (cur?.name && (t === nameOf(cur) || t === cur.name)) return;
     const existing = vocab.find(x => x.term.toLowerCase() === t.toLowerCase() || x.path === t);
-    if (existing) { emit(ls => ls.map((l, j) => (j === i ? { name: existing.path, expr: l.expr } : l))); return; }
+    if (existing) { emit(ls => named(ls, i, existing.path)); return; }
     // not a word yet: kept on the line under a name of its own
     const taken = (p: string) => terms.some(x => x.path === p) || latest.current.some((l, j) => j !== i && l.name === p);
     let path = slug(t, i); let n = 2; while (taken(path)) path = `${slug(t, i)}_${n++}`;
-    emit(ls => ls.map((l, j) => (j === i ? { ...l, name: path, label: t } : l)));
+    emit(ls => named(ls, i, path, t));
   }
   async function addWord(i: number) {
     const l = latest.current[i]; if (!l?.name) return;
@@ -200,24 +201,30 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
   const removeLine = (i: number) => {
     const withIds = latest.current.map(l => (l.id ? l : { ...l, id: lid() }));
     const l = withIds[i]; const text = `${nameOf(l) || 'Result'} = ${l.table ? tableSummary(l.table, label) : toLabels(l.expr, terms)}`;
+    (globalThis as any).__xrUndoShown = true; setTimeout(() => { (globalThis as any).__xrUndoShown = false; }, 50);   // the greyed row has the Undo
     emit(gone.remove(withIds, i, text));
   };
   const undoLine = (key: string) => emit(ls => gone.restore(ls, key));
-  const insert = (text: string) => {
-    const el = refs.current[focus]; const cur = draft?.i === focus ? draft.text : toLabels(lines[focus]?.expr || '', terms);
-    const at = el && document.activeElement === el ? el.selectionStart ?? cur.length : cur.length;
+  // the caret where the formula was left: the menu takes the focus, what is picked goes back to that place
+  const caret = useRef<{ i: number; pos: number } | null>(null);
+  const insert = (i: number, text: string) => {
+    const el = refs.current[i]; const cur = toLabels(latest.current[i]?.expr || '', terms);
+    const at = caret.current?.i === i ? Math.min(caret.current.pos, cur.length) : cur.length;
     const before = cur.slice(0, at) + (at && !/\s$/.test(cur.slice(0, at)) && /^\w/.test(text) ? ' ' : '') + text;
-    const next = before + cur.slice(at);
-    emit(ls => ls.map((l, j) => (j === focus ? { ...l, expr: toPaths(next, terms) } : l)));
-    if (draft?.i === focus) setDraft({ i: focus, text: next });
+    emit(ls => setAt(ls, i, { expr: toPaths(before + cur.slice(at), terms) }));
     // the caret goes right after what was put in, measured in the text as it will be shown
-    const pos = draft?.i === focus ? before.length : toLabels(toPaths(before, terms), terms).length;
-    setTimeout(() => { el?.focus(); el?.setSelectionRange(pos, pos); }, 0);
+    const pos = toLabels(toPaths(before, terms), terms).length; caret.current = { i, pos };
+    setTimeout(() => { el?.focus(); requestAnimationFrame(() => el?.setSelectionRange(pos, pos)); }, 0);
   };
+  const insertItems = (i: number): Entry[] => [
+    ...terms.filter(t => !produced.includes(t.path) || lines.findIndex(l => l.name === t.path) < i).map(t => ({ group: 'Fields', label: t.term, hint: t.path, onClick: () => insert(i, t.term) })),
+    ...FUNCS.map(fn => ({ group: 'Functions', label: fn.label, hint: fn.help || fn.name, onClick: () => insert(i, fn.insert) })),
+    ...OPS.map(o => ({ group: 'Signs', label: o, onClick: () => insert(i, ` ${o} `) })),
+  ];
 
   const readOnly = useReadOnly();
   // work the sample through the lines
-  const scope: Record<string, any> = { ...nest(sample), ...sample };
+  const scope: Record<string, any> = { ...sample };
   const failed = new Set<string>();
   const tableGet = (w: string) => { const v = getPath(scope, w); return v === undefined || v === '' ? undefined : asWordValue(v, term(w)?.type); };
   const results = lines.map(l => {
@@ -237,100 +244,95 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
     catch (e: any) { failed.add(l.name); return { ok: false, error: String(e?.message || e) }; }
   });
 
-  return (
-    <div className="grid gap-6 2xl:grid-cols-[minmax(0,1fr)_320px]">
-      <Locked className="space-y-3">
-        <div className="bg-white border border-[#e0e0e0]">
-          {gone.after(null).map(g => <RemovedRow key={`gone-${g.key}`} text={g.text} onUndo={() => undoLine(g.key)} />)}
-          {lines.map((l, i) => (
-            <Fragment key={l.id || i}>
-            <div data-calc-line={i} className="flex flex-wrap items-center gap-2 px-4 py-3 border-b border-[#e0e0e0] last:border-b-0">
-              <ResultName key={i} index={i} inputRef={el => { resultRefs.current[i] = el; }} missing={!l.name && !!l.expr.trim()} name={nameOf(l)} onDone={t => nameLine(i, t)} />
-              <span className="text-[18px] text-[#525252]">=</span>
-              {l.table && l.table.kind !== 'split' ? <div className="flex-1 basis-[420px] min-w-[260px]"><TableLine onBackToFormula={l.formula ? () => toFormula(i) : undefined} table={l.table} name={l.name} label={label} words={terms.map(t => ({ path: t.path, term: t.term }))}
-                get={used.length > 0 && Object.keys(sample).length > 0 ? tableGet : undefined} onChange={t => emit(ls => ls.map((y, j) => (j === i ? { ...y, table: t } : y)))} /></div> :
-              l.table ? <span className="text-[15px] text-[#525252] flex-1 basis-[200px]">{KIND_NAME[l.table.kind]}</span> :
-              !dev && draft?.i !== i && asLookup(l.expr) ? <div className="flex-1 basis-[420px] min-w-[260px]"><LookupTable expr={l.expr} label={label} result={l.name}
-                onChange={x => emit(ls => ls.map((y, j) => (j === i ? { ...y, expr: x } : y)))} /></div> :
-              <input ref={el => { refs.current[i] = el; }} aria-label={`Formula ${i + 1}`}
-                onFocus={() => { setFocus(i); setDraft({ i, text: toLabels(latest.current[i]?.expr || '', terms) }); }}
-                onBlur={() => setDraft(d => (d?.i === i ? null : d))}
-                onKeyDown={e => { if (selectAllKey(e)) return; if (e.key === 'Enter') { e.preventDefault(); if (i === latest.current.length - 1) addLine(); else setFocusResult(i + 1); } }}
-                className={`h-10 flex-1 basis-[420px] min-w-[260px] px-3 bg-[#f4f4f4] border-b ${l.name && !l.expr.trim() ? 'border-[#da1e28] border-b-2' : 'border-[#8d8d8d]'} text-[15px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2`}
-                value={draft?.i === i ? draft.text : toLabels(l.expr, terms)} placeholder="monthly payment ÷ monthly income × 100"
-                onChange={e => { const v = e.target.value; setDraft({ i, text: v }); emit(ls => ls.map((x, j) => (j === i ? { ...x, expr: toPaths(v, terms) } : x))); }} />}
-              <span className="w-[150px] text-right text-[14px] tabular-nums text-[#161616]">
-                {results[i]?.ok && results[i].value !== undefined ? showValue(typeof results[i].value === 'number' ? Math.round(results[i].value * 1e6) / 1e6 : results[i].value, term(l.name)) : ''}
-              </span>
-              <button type="button" tabIndex={-1} aria-label={`Remove line ${i + 1}`} disabled={lines.length === 1} onClick={() => removeLine(i)}
-                className="h-10 w-10 flex items-center justify-center text-[#525252] hover:bg-[#e8e8e8] disabled:opacity-30"><Trash2 className="h-4 w-4" /></button>
-              {/* what is wrong with the line, on the line: one row kept on every line so nothing moves when it appears */}
-              {(() => {
-                const also = l.name ? tm.alsoSetBy(l.name) : null;
-                const msg = results[i] && !results[i].ok ? (results[i] as any).error : l.name && !l.expr.trim() && !l.table ? 'No formula' : !l.name && (l.expr.trim() || l.table) ? 'No result name' : '';
-                const convertible = !l.table && !!l.expr.trim() && !!formulaAsTable(l.expr, l.name);
-                const notWord = !msg && !also && !!l.name && !isWord(l.name);
-                if (!msg && !convertible && !also && !notWord && !(l.table && l.formula && l.table.kind === 'split') && focus !== i) return null;
-                return (
-                  <div role="status" className="basis-full h-6 flex items-center gap-3 text-[13px] min-w-0 overflow-hidden whitespace-nowrap">
-                    {msg && <span className="text-[#da1e28] truncate" title={msg}>{msg}</span>}
-                    {convertible && <button type="button" tabIndex={-1} data-edit className="h-6 px-2 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => toTable(i)}>Turn into a table</button>}
-                    {l.table && l.formula && l.table.kind === 'split' && <button type="button" tabIndex={-1} data-edit className="h-6 px-2 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => toFormula(i)}>Back to the formula</button>}
-                    {!msg && also && <span className="text-[#8e6a00] truncate">Also set by {also.names.join(', ')} · the later step wins ({also.wins})</span>}
-                    {!msg && !also && l.name && !isWord(l.name) && <>
-                      <span className="text-[#525252] truncate">“{nameOf(l)}” is not a word yet</span>
-                      <button type="button" tabIndex={-1} data-edit disabled={adding?.i === i && !adding.error} className="h-6 px-2 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" onMouseDown={e => e.preventDefault()} onClick={() => addWord(i)}>{adding?.i === i && !adding.error ? 'Adding' : 'Add word'}</button>
-                      {adding?.i === i && adding.error && <span className="text-[#da1e28] truncate">Couldn&apos;t add — {adding.error}</span>}
-                    </>}
-                  </div>
-                );
-              })()}
-              {l.table && l.table.kind === 'split' && <div className="basis-full"><SplitLine table={l.table} name={l.name} label={label} words={terms.map(t => ({ path: t.path, term: t.term }))} onChange={t => emit(ls => ls.map((y, j) => (j === i ? { ...y, table: t } : y)))} /></div>}
-            </div>
-            {gone.after(l.id || '').map(g => <RemovedRow key={`gone-${g.key}`} text={g.text} onUndo={() => undoLine(g.key)} />)}
-            </Fragment>
-          ))}
-          {gone.orphans(lines).map(g => <RemovedRow key={`gone-${g.key}`} text={g.text} onUndo={() => undoLine(g.key)} />)}
-          {!readOnly && <div className="flex flex-wrap">
-            <button type="button" className="h-10 px-4 text-left text-[14px] text-[#0f62fe] hover:bg-[#f4f4f4] flex items-center gap-1" onClick={addLine}><Plus className="h-4 w-4" /> Add line</button>
-            {(['points', 'lookup', 'grid', 'split'] as const).map(k => <button key={k} type="button" className="h-10 px-4 text-left text-[14px] text-[#0f62fe] hover:bg-[#f4f4f4] flex items-center gap-1" onClick={() => addTable(k)}><Plus className="h-4 w-4" /> Add {KIND_NAME[k].toLowerCase()}</button>)}
-          </div>}
+  // for the panel: the values the lines use, as far as they are known
+  const plainValue = (v: any) => v !== undefined && (v === null || typeof v !== 'object');
+  const given: Record<string, any> = { ...Object.fromEntries(used.map(n => [n, readPath(sample, n)] as [string, any]).filter(x => plainValue(x[1]))), ...(typed || {}) };
+  const values = <InputFields title="" label={label} fields={used.map(name => ({ name, type: term(name)?.type === 'text' ? 'string' : 'number' }))} value={given} onChange={setTyped} />;
+  const hasValues = Object.keys(sample).length > 0; const words = terms.map(t => ({ path: t.path, term: t.term }));
+  const worth = (l: Line, i: number) => { const v = results[i]?.ok ? results[i].value : undefined; return v === undefined ? '' : showValue(typeof v === 'number' ? Math.round(v * 1e6) / 1e6 : v, term(l.name)); };
+  const inProduct = !!rule.topicId;
+
+  const line = (l: Line, i: number) => {
+    const n = i + 1; const also = l.name ? tm.alsoSetBy(l.name) : null; const isSplit = l.table?.kind === 'split';
+    const error = results[i] && !results[i].ok ? (results[i] as any).error : l.name && !l.expr.trim() && !l.table ? 'No formula' : !l.name && (l.expr.trim() || l.table) ? 'No result name' : '';
+    const notWord = !!l.name && !isWord(l.name);
+    const note = error ? '' : also ? `Also set by ${also.names.join(', ')}. The later step wins (${also.wins}).` : notWord ? `"${nameOf(l)}" is not a word yet` : '';
+    // a note is a mark on the line, and in full while the line is being worked on; an error is always in full
+    const noteOpen = !!note && (focus === i || adding?.i === i);
+    const lookup = !l.table && !dev && draft?.i !== i && !!asLookup(l.expr);
+    const plain = !l.table && !lookup; const shown = worth(l, i);
+    return (
+      <div data-calc-line={i} data-row={n} role="group" aria-label={`Line ${n}`} className="group border-b border-[#e0e0e0] last:border-b-0 outline-none">
+        <div className="flex items-center gap-1 min-h-12 pl-3 pr-1">
+          <span className="min-w-6 shrink-0 text-right pr-1 text-[13px] text-[#6f6f6f] tabular-nums">{n}</span>
+          <ResultName index={i} inputRef={el => { resultRefs.current[i] = el; }} missing={!l.name && !!l.expr.trim()} name={nameOf(l)} onDone={t => nameLine(i, t)} onFocus={() => setFocus(i)} />
+          <span aria-hidden className="shrink-0 px-1 text-[16px] text-[#525252]">=</span>
+          {plain ? <div className="relative flex-1 min-w-0">
+            <input ref={el => { refs.current[i] = el; }} aria-label={`Formula ${n}`} title={draft?.i === i ? undefined : toLabels(l.expr, terms) || undefined}
+              onFocus={() => { setFocus(i); setDraft({ i, text: toLabels(latest.current[i]?.expr || '', terms) }); }}
+              onBlur={e => { caret.current = { i, pos: e.currentTarget.selectionStart ?? e.currentTarget.value.length }; setDraft(d => (d?.i === i ? null : d)); }}
+              onKeyDown={e => { if (selectAllKey(e)) return; if (e.key === 'Enter') { e.preventDefault(); if (i === latest.current.length - 1) addLine(); else setFocusResult(i + 1); } }}
+              className={`${FIELD} !h-10 !text-[15px] group-focus-within:pr-[88px] ${l.name && !l.expr.trim() ? 'border-b-2 border-[#da1e28]' : ''}`}
+              value={draft?.i === i ? draft.text : toLabels(l.expr, terms)} placeholder="monthly payment ÷ monthly income × 100"
+              onChange={e => { const v = e.target.value; setDraft({ i, text: v }); emit(ls => setAt(ls, i, { expr: toPaths(v, terms) })); }} />
+            {!readOnly && <MenuButton label={`Insert into formula ${n}`} text="Insert" find keepFocus items={() => insertItems(i)}
+              className="absolute right-0 top-1 h-8 px-2 inline-flex items-center gap-1 bg-white text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] opacity-0 pointer-events-none group-focus-within:opacity-100 group-focus-within:pointer-events-auto aria-expanded:opacity-100" />}
+          </div> : <span className="flex-1 min-w-0 truncate px-2 text-[14px] text-[#525252]">{l.table ? KIND_NAME[l.table.kind] : 'Lookup table'}</span>}
+          {note && !noteOpen && <span className="shrink-0 text-[13px]" title={note}><span className="st st-attn !mr-0"><span aria-hidden className="st-mark" /><span className="sr-only">{note}</span></span></span>}
+          <span className="w-24 shrink-0 text-right text-[14px] tabular-nums text-[#161616] truncate" title={shown ? `${nameOf(l)} = ${l.table ? tableSummary(l.table, label) : wordsInline(l.expr, label, terms.map(t => t.path))} = ${shown}` : undefined}>{shown}</span>
+          <div className="flex-[0.35_1_0px] min-w-[64px]"><EditText value={noteOf(l)} aria-label={`Note, line ${n}`} title={noteOf(l) || undefined} placeholder={readOnly ? undefined : 'Note'}
+            className={`${FIELD} !h-10 truncate placeholder:text-transparent group-hover:placeholder:text-[#6f6f6f] group-focus-within:placeholder:text-[#6f6f6f]`} onDone={t => emit(ls => setNote(ls, i, t))} /></div>
+          {!readOnly && <MenuButton label={`Change line ${n}`} className="h-8 w-8 shrink-0 flex items-center justify-center text-[#161616] hover:bg-[#e8e8e8] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 aria-expanded:opacity-100"
+            items={() => [
+              { label: 'Turn into a table', onClick: () => toTable(i), hidden: !!l.table || !l.expr.trim() || !formulaAsTable(l.expr, l.name) },
+              { label: 'Back to the formula', onClick: () => toFormula(i), hidden: !l.table || !l.formula },
+              { label: 'Add as a word', onClick: () => { void addWord(i); }, hidden: !notWord },
+              { label: 'Remove line', onClick: () => removeLine(i), danger: true, disabled: lines.length === 1 },
+            ]} />}
         </div>
-        {!readOnly && <div className="space-y-2">
-          <div className="flex flex-wrap gap-1">
-            {OPS.map(o => <button key={o} type="button" tabIndex={-1} onMouseDown={e => e.preventDefault()} onClick={() => insert(` ${o} `)} className="h-8 w-9 text-[14px] border border-[#c6c6c6] bg-white hover:bg-[#e8e8e8]">{o}</button>)}
-            {FUNCS.map(fn => <button key={fn.name} type="button" tabIndex={-1} onMouseDown={e => e.preventDefault()} onClick={() => insert(fn.insert)} className="h-8 px-2 text-[13px] border border-[#c6c6c6] bg-white hover:bg-[#e8e8e8]" title={fn.help || fn.name}>{fn.label}</button>)}
-          </div>
-          <div className="flex flex-wrap gap-1 max-h-[180px] overflow-y-auto">
-            {terms.filter(t => !produced.includes(t.path) || lines.findIndex(l => l.name === t.path) < focus).map(t => (
-              <button key={t.id} type="button" tabIndex={-1} onMouseDown={e => e.preventDefault()} onClick={() => insert(t.term)} title={t.path} className="h-8 px-2 text-[13px] border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#edf5ff]">{t.term}</button>
-            ))}
-            <RequestData projectId={projectId} ruleId={rule.id} />
-          </div>
+        {(error || noteOpen) && <div role="status" className="flex flex-wrap items-center gap-x-3 pl-10 pr-3 pb-2 text-[13px] leading-5">
+          {error ? <span className="text-[#da1e28] break-words min-w-0">{error}</span> : <span className="text-[#525252]">{note}</span>}
+          {!error && notWord && !also && <><button type="button" data-edit disabled={adding?.i === i && !adding.error} className="h-6 px-2 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" onMouseDown={e => e.preventDefault()} onClick={() => addWord(i)}>{adding?.i === i && !adding.error ? 'Adding' : 'Add word'}</button>
+            {adding?.i === i && adding.error && <span className="text-[#da1e28]">Couldn&apos;t add: {adding.error}</span>}</>}
         </div>}
-      </Locked>
-      <div className="bg-white border border-[#e0e0e0] p-4 h-fit">
-        <div className="text-[14px] text-[#161616] mb-3">Try with</div>
-        <InputFields title="" label={label} fields={used.map(name => ({ name, type: term(name)?.type === 'text' ? 'string' : 'number' }))} value={sample} onChange={setSample} />
-        <div className="mt-4 border-t border-[#e0e0e0] pt-3 space-y-2 text-[14px]">
-          {lines.map((l, i) => l.table && l.name && results[i]?.ok && results[i].value !== undefined ? (
-            <div key={i}><span className="text-[#525252]">{label(l.name)}</span> = <span className="text-[#525252]">{tableSummary(l.table, label)}</span> = <b className="font-semibold tabular-nums">{valText(results[i].value)}</b></div>
-          ) : l.name && l.expr.trim() && results[i]?.ok && results[i].value !== undefined ? (
-            <div key={i}><span className="text-[#525252]">{label(l.name)}</span> = <span className="text-[#525252]">{wordsInline(l.expr, label, terms.map(t => t.path))}</span> = <b className="font-semibold tabular-nums">{showValue(typeof results[i].value === 'number' ? Math.round(results[i].value * 1e6) / 1e6 : results[i].value, term(l.name))}</b></div>
-          ) : null)}
-        </div>
+        {l.table && !isSplit && <div className="pl-10 pr-3 pb-3"><TableLine onBackToFormula={l.formula ? () => toFormula(i) : undefined} table={l.table} name={l.name} label={label} words={words}
+          get={used.length > 0 && hasValues ? tableGet : undefined} onChange={t => emit(ls => setAt(ls, i, { table: t }))} /></div>}
+        {l.table && l.table.kind === 'split' && <div className="pl-10 pr-3 pb-3"><SplitLine table={l.table} name={l.name} label={label} words={words} onChange={t => emit(ls => setAt(ls, i, { table: t }))} /></div>}
+        {lookup && <div className="pl-10 pr-3 pb-3"><LookupTable expr={l.expr} label={label} result={l.name} onChange={x => emit(ls => setAt(ls, i, { expr: x }))} /></div>}
       </div>
-    </div>
+    );
+  };
+  const removed = (g: { key: string; text: string }) => <RemovedRow key={`gone-${g.key}`} text={g.text} onUndo={() => undoLine(g.key)} />;
+  const link = 'h-10 px-3 shrink-0 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] whitespace-nowrap';
+  const work = (
+    <>
+      <div className="sticky top-[var(--head-h,0px)] z-10 h-12 flex items-center gap-1 pl-3 pr-1 bg-white border border-[#e0e0e0]">
+        {inProduct && <><ValuesFrom oc={oc} own={!!typed} onCase={() => setTyped(null)} onOwn={() => { setTyped(given); setShowValues(true); }} />
+          <button type="button" aria-expanded={showValues} className={link} onClick={() => setShowValues(o => !o)}>{showValues ? 'Hide values' : 'Show values'}</button></>}
+        <span className="flex-1" />
+        <span className="shrink-0 px-2 text-[13px] text-[#525252] tabular-nums whitespace-nowrap">{lines.length} line{lines.length === 1 ? '' : 's'}</span>
+        {!readOnly && <><RequestData projectId={projectId} ruleId={rule.id} className="!h-10 !px-3 !text-[14px] shrink-0 whitespace-nowrap" />
+          <MenuButton label="Add" text="Add" keepFocus items={[{ label: 'Line', onClick: addLine }, ...(['points', 'lookup', 'grid', 'split'] as const).map(k => ({ label: KIND_NAME[k], onClick: () => addTable(k) }))]} /></>}
+      </div>
+      {inProduct && showValues && <div className="bg-white border border-t-0 border-[#e0e0e0] p-4 max-h-[280px] overflow-y-auto">{used.length || typed ? values : <span className="text-[14px] text-[#525252]">The lines use no values yet</span>}</div>}
+      <div className="bg-white border border-t-0 border-[#e0e0e0]"><Locked>
+        {gone.after(null).map(removed)}
+        {lines.map((l, i) => <Fragment key={l.id || i}>{line(l, i)}{!!l.id && gone.after(l.id).map(removed)}</Fragment>)}
+        {gone.orphans(lines).map(removed)}
+      </Locked></div>
+    </>
   );
+  // a rule of a product has its cases beside it; any other gets a panel of its own to type values in
+  return inProduct ? work : <WorkArea width={320} asideTitle="Try with" closable="calc-values" aside={used.length || typed ? values : <span className="text-[14px] text-[#525252]">The lines use no values yet</span>}>{work}</WorkArea>;
 }
 
 /** The result's name: typed freely (cmd+A selects it), read on leaving the box or Enter; shows the saved name
  *  again when the saved name changes and the box is not being typed in. */
-function ResultName({ index, name, onDone, inputRef, missing }: { index: number; name: string; onDone: (text: string) => void; inputRef?: (el: HTMLInputElement | null) => void; missing?: boolean }) {
+function ResultName({ index, name, onDone, inputRef, missing, onFocus }: { index: number; name: string; onDone: (text: string) => void; inputRef?: (el: HTMLInputElement | null) => void; missing?: boolean; onFocus?: () => void }) {
   const [text, setText] = useState<string | null>(null);
   return (
-    <input ref={inputRef} aria-label={`Result ${index + 1}`} aria-invalid={missing || undefined} className={`h-10 w-[220px] px-3 bg-[#f4f4f4] border-b ${missing ? 'border-[#da1e28] border-b-2' : 'border-[#8d8d8d]'} text-[15px] text-[#0f62fe] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2`}
-      value={text ?? name} placeholder="Result" onFocus={() => setText(name)} onChange={e => setText(e.target.value)}
+    <input ref={inputRef} aria-label={`Result ${index + 1}`} aria-invalid={missing || undefined} className={`${FIELD} !h-10 !w-[180px] shrink-0 !text-[15px] !text-[#0f62fe] ${missing ? 'border-b-2 border-[#da1e28]' : ''}`} title={text === null ? name || undefined : undefined}
+      value={text ?? name} placeholder="Result" onFocus={() => { setText(name); onFocus?.(); }} onChange={e => setText(e.target.value)}
       onKeyDown={e => { if (selectAllKey(e)) return; if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } if (e.key === 'Escape') { setText(name); } }}
       onBlur={() => { const t = text; setText(null); if (t !== null && t.trim() !== name) onDone(t); }} />
   );

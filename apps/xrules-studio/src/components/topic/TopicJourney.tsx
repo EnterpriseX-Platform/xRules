@@ -31,7 +31,7 @@ export interface JourneyStage { done: boolean; missing: string[]; waitingOn: str
 export interface Journey {
   steps: Record<JourneyStep, JourneyStage>;
   state: { key: 'draft' | 'testing' | 'review' | 'approved' | 'released' | 'live'; label: string; environment: string | null; liveIn: string | null; waitingOn: string | null };
-  notReleased: { id: string; kind: string; name: string; version: number }[]; release: { id: string; name: string; createdAt: string } | null;
+  notReleased: { id: string; kind: string; name: string; version: number }[]; release: { id: string; name: string; createdAt: string; /** where this kind of release is opened */ href?: string } | null;
   environments: { name: string; approval: boolean; release: { id: string; name: string } | null; since: string | null; holds: boolean; current: boolean }[]; promotionPath: boolean;
   next: { kind: string; label: string; href: string | null; allowed: boolean; waitingOn: string } | null; may: { edit: boolean; submit: boolean; release: boolean }; approvers: string;
 }
@@ -52,10 +52,10 @@ export function journeyDone(t: any, words: number, reasons: number, cases: numbe
   };
 }
 
-/** Plain numbered text: current step bold, done steps marked. */
+/** The guided steps of a new product, inside the page head. Plain numbered text: current step bold, done steps marked. */
 export function StepBar({ current, done, onPick }: { current: JourneyStep; done: Record<JourneyStep, boolean>; onPick: (s: JourneyStep) => void }) {
   return (
-    <nav aria-label="Steps" className="flex flex-wrap items-center gap-x-1 gap-y-1 text-[14px] border-b border-[#e0e0e0] pb-3 mb-6">
+    <nav aria-label="Steps" className="flex flex-wrap items-center gap-x-1 gap-y-1 text-[14px] border-b border-[#e0e0e0] pb-1">
       {JOURNEY.map((s, i) => (
         <span key={s.id} className="inline-flex items-center">
           {i > 0 && <span className="px-2 text-[#c6c6c6]" aria-hidden>›</span>}
@@ -69,18 +69,25 @@ export function StepBar({ current, done, onPick }: { current: JourneyStep; done:
   );
 }
 
-/** Next is never blocked: what the step still misses is said beside it. */
+/** What a step still misses and who it waits for; the Go live step says all of this itself. */
+export function StepMissing({ step, stage, className = '' }: { step: string; stage?: JourneyStage; className?: string }) {
+  const missing = step === 'golive' ? [] : stage?.missing || [];
+  if (!missing.length) return null;
+  return (
+    <div className={`text-[14px] text-[#525252] ${className}`} data-testid="step-missing">
+      {missing.map(m => <div key={m}>{m}</div>)}
+      {stage && stage.waitingOn !== 'you' && <div>Waiting on <b className="font-semibold text-[#161616]">{stage.waitingOn}</b></div>}
+    </div>
+  );
+}
+
+/** Next is never blocked: what the step still misses is said beside it. Only while a new product has no rules. */
 export function NextBar({ step, onPick, stage }: { step: JourneyStep; onPick: (s: JourneyStep) => void; stage?: JourneyStage }) {
   const i = JOURNEY.findIndex(s => s.id === step); const next = JOURNEY[i + 1]; const prev = JOURNEY[i - 1];
-  // the Go live step says all of this itself
-  const missing = step === 'golive' ? [] : stage?.missing || [];
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-6 pt-4 border-t border-[#e0e0e0]">
       {prev && <button type="button" className="h-10 px-4 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => onPick(prev.id)}>Back: {prev.label}</button>}
-      <div className="flex-1 min-w-[200px] text-[14px] text-[#525252]" data-testid="step-missing">
-        {missing.map(m => <div key={m}>{m}</div>)}
-        {missing.length > 0 && stage && stage.waitingOn !== 'you' && <div>Waiting on <b className="font-semibold text-[#161616]">{stage.waitingOn}</b></div>}
-      </div>
+      <div className="flex-1 min-w-[200px]"><StepMissing step={step} stage={stage} /></div>
       {next && <button type="button" data-kind="primary" className="h-10 pl-4 pr-8 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9]" onClick={() => onPick(next.id)}>Next: {next.label}</button>}
     </div>
   );
@@ -255,12 +262,12 @@ export function OutcomesTable({ topic, reasons, canWrite }: { topic: any; reason
   );
 }
 
-/** 3 · The ordered steps (Policy, Income, …) and what product and date they run for. */
-export function StepsStep({ topic, canWrite, settings, onOpenRules }: { topic: any; canWrite: boolean; settings: React.ReactNode; onOpenRules: () => void }) {
+/** 3 · The ordered steps (Policy, Income, …) and, for a new product, what product and date they run for. */
+export function StepsStep({ topic, canWrite, settings, onOpenRules }: { topic: any; canWrite: boolean; settings?: React.ReactNode; onOpenRules: () => void }) {
   const s = useStages(topic); const ds: any[] = topic.decisions || [];
   const [ren, setRen] = useState<{ id: string; name: string } | null>(null);
   return (
-    <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px]">
+    <div className={settings ? 'grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px]' : 'max-w-[720px]'}>
       <section className="min-w-0">
         <H>Steps · {s.stages.length}</H>
         {topic.shape !== 'steps' ? <div className="bg-white border border-[#e0e0e0] px-4 py-4 text-[14px] text-[#525252]">Rules are grouped by question (who qualifies, how much, which one)</div> : (
@@ -286,7 +293,7 @@ export function StepsStep({ topic, canWrite, settings, onOpenRules }: { topic: a
         )}
         {ds.length > 0 && <button type="button" className="mt-2 h-8 text-[14px] text-[#0f62fe] hover:underline" onClick={onOpenRules}>Rules in each step</button>}
       </section>
-      <aside className="min-w-0"><H>Product</H>{settings}</aside>
+      {settings && <aside className="min-w-0"><H>Product</H>{settings}</aside>}
     </div>
   );
 }

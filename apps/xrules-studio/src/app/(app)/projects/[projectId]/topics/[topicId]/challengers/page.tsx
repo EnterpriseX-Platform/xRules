@@ -9,6 +9,8 @@ import { api } from '@/lib/api';
 import { Table, Td, Btn, Input, Panel, Notice, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useCan } from '@/lib/perms';
+import { afterGoLive } from '@/lib/after-live';
+import { useAuth } from '@/lib/store';
 
 const STATUS: Record<string, string> = { DRAFT: 'Not live', RUNNING: 'Live split', PAUSED: 'Stopped', PROMOTION_PENDING: 'Waiting for approval to promote', PROMOTED: 'Promoted to champion', ROLLED_BACK: 'Rolled back', STOPPED: 'Stopped' };
 const pc = (x?: number | null) => (x == null ? '—' : `${(x * 100).toFixed(1)}%`);
@@ -20,6 +22,7 @@ export default function ChallengersPage() {
   const { data: topic } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`) });
   const { data: list = [] } = useQuery({ queryKey: ['experiments', topicId], queryFn: () => api.get<any[]>(`/experiments?topic_id=${topicId}`) });
   const mayEdit = can('products', 'edit', { product: topic?.product }), maySubmit = can('products', 'submit', { product: topic?.product });
+  const me = useAuth(s => s.user); const mayApprove = !!topic && can('products', 'approve', { product: topic.product });
   const [sel, setSel] = useState('');
   const id = sel || (list as any[])[0]?.id || '';
   const { data: e } = useQuery({ queryKey: ['experiment', id], queryFn: () => api.get<any>(`/experiments/${id}`), enabled: !!id });
@@ -34,7 +37,7 @@ export default function ChallengersPage() {
   const bt = useMutation({ mutationFn: (source: string) => api.post<any>(`/experiments/${id}/backtest`, { source, n: Number(n) || 1000 }), onSuccess: refresh });
   const [percent, setPercent] = useState(''); const [sticky, setSticky] = useState('');
   const ask = useMutation({ mutationFn: (b: any) => api.post(`/experiments/${id}/request`, b), onSuccess: refresh });
-  const decide = useMutation({ mutationFn: (b: { review: string; decision: string }) => api.post(`/experiments/reviews/${b.review}/decide`, { decision: b.decision }), onSuccess: refresh });
+  const decide = useMutation({ mutationFn: (b: { review: string; decision: string }) => api.post(`/experiments/reviews/${b.review}/decide`, { decision: b.decision }), onSuccess: () => { refresh(); afterGoLive(qc, projectId); } });
 
   const decisions: any[] = topic?.decisions || [];
   const changes = Object.entries<any>(e?.changes || {});
@@ -101,7 +104,7 @@ export default function ChallengersPage() {
               {(e.reviews || []).map((r: any) => (
                 <tr key={r.id}><Td>{r.title}</Td><Td>{r.submittedBy}</Td><Td>{fmtTime(r.createdAt)}</Td>
                   <Td>{r.status === 'PENDING' ? 'Waiting' : r.status === 'APPROVED' ? `Approved by ${r.reviewedBy}` : r.status === 'REJECTED' ? `Rejected by ${r.reviewedBy}` : 'Replaced'}</Td>
-                  <Td>{r.status === 'PENDING' && r.id === pending?.id && <span className="flex gap-2"><Btn kind="ghost" onClick={() => decide.mutate({ review: r.id, decision: 'APPROVED' })}>Approve</Btn><Btn kind="ghost" onClick={() => decide.mutate({ review: r.id, decision: 'REJECTED' })}>Reject</Btn></span>}</Td></tr>
+                  <Td>{r.status !== 'PENDING' || r.id !== pending?.id ? null : !mayApprove || r.submittedBy === (me?.email || me?.id) ? <Link href={`/p/${projectId}/approvals?review=${r.id}`} className="text-[#0f62fe] hover:underline">Open request</Link> : <span className="flex gap-2"><Btn kind="ghost" onClick={() => decide.mutate({ review: r.id, decision: 'APPROVED' })}>Approve</Btn><Btn kind="ghost" onClick={() => decide.mutate({ review: r.id, decision: 'REJECTED' })}>Reject</Btn></span>}</Td></tr>
               ))}
             </Table>
           </Panel>

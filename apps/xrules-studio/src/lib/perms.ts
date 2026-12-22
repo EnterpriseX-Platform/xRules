@@ -12,13 +12,15 @@ export interface Perms { admin: boolean; integrate: boolean; write: boolean; app
   customAreas?: { key: string; base: string; members: Record<string, string[]> }[];
   /** fix session, or an administrator in testing mode: nothing is refused */
   everything?: boolean;
+  /** approval is off: nothing is sent, the same button puts the change live */
+  approvalOff?: boolean;
   /** system capabilities the API grants this user (access model custom actions map to them) */
   capabilities?: Record<string, boolean> }
 const NONE: Perms = { admin: false, integrate: false, write: false, approve: false, tune: false };
 
 export function usePerms(): Perms {
   const { data } = useQuery({ queryKey: ['tenant'], queryFn: tenantApi.current, staleTime: 60_000 });
-  return data?.perms ? { tune: false, ...data.perms, role: data.role, teams: data.access?.teams || [], rights: data.access?.rights || {}, capabilities: data.access?.capabilities || {}, customAreas: data.access?.customAreas || [], everything: !!data.access?.everything } : NONE;
+  return data?.perms ? { tune: false, ...data.perms, role: data.role, teams: data.access?.teams || [], rights: data.access?.rights || {}, capabilities: data.access?.capabilities || {}, customAreas: data.access?.customAreas || [], everything: !!data.access?.everything, approvalOff: (data as any).requireApproval === false } : NONE;
 }
 
 /** The environment this studio runs in (QA, UAT, PRODUCTION). Production is read-only except live parameters and rollback. */
@@ -49,14 +51,17 @@ export interface Where { projectId?: string; product?: string | null; topicId?: 
   /** the person's role in the project (ADMIN, EDITOR, VIEWER): it is checked first, a team never widens it */
   role?: string | null }
 
-/** People in no team: the organization role, and for changes the project role (services/access.service byRole). */
+/** People in no team: the organization role, and for changes the project role (services/access.service byRole). Releases and
+ *  changes to integration are also for the administrator of the project (platform/teams assertRight); sending for approval
+ *  asks the organization role alone (services/governance.service submit), putting live without approval does not (assertPublisher). */
 function byRole(p: Perms, area: Area, action: Act, role?: string | null): boolean {
   if (p.admin || action === 'view' || action === 'use') return true;
   if (action === 'approve' || action === 'validate') return p.approve;
   if (area === 'live_params') return action === 'propose' && p.tune;
-  if (area === 'release') return !!p.release;
+  if (area === 'release') return !!p.release || role === 'ADMIN';
   if (area === 'audit' || (action !== 'edit' && action !== 'submit')) return false;
-  if (area === 'integration') return p.integrate;
+  if (area === 'integration') return p.integrate || (role === 'ADMIN' && (action === 'edit' || !!p.approvalOff));
+  if (action === 'submit' && !p.approvalOff) return p.write;
   return role ? role !== 'VIEWER' : p.write;
 }
 
@@ -86,14 +91,17 @@ export function useCan(base: Where = {}) {
     return mayDo(p, area, action, { ...base, ...at, projectId: here ? pr?.id || pid : at.projectId, role: at.role ?? (here ? pr?.myRole : undefined) });
   };
 }
-/** Flows and their runs. In a team: that team's right on the flow. In no team: the project role decides, as in the API (services/flows.service). */
+/** Flows and their runs. In a team: that team's right on the flow. In no team: the project role decides, as in the API (services/flows.service);
+ *  only sending one for approval asks for the area of the flow (services/governance.service submit). */
 export function useCanFlow(projectId: string) {
   const p = usePerms(); const can = useCan({ projectId });
   return (flow: FlowRef, action: 'edit' | 'submit' = 'edit', product?: string | null) =>
-    can(flowAreaFor(p, flow), action, { product, topicId: flow.topicId || undefined, flowId: flow.id, tags: flow.tags || [] });
+    can(flowAreaFor(p, flow, action), action, { product, topicId: flow.topicId || undefined, flowId: flow.id, tags: flow.tags || [] });
 }
 type FlowRef = { id?: string; kind?: string | null; topicId?: string | null; tags?: string[] };
-export const flowAreaFor = (p: Perms, f: FlowRef): Area => (p.teams?.length ? flowArea(f) : 'products');
+export const flowAreaFor = (p: Perms, f: FlowRef, action: 'edit' | 'submit' = 'edit'): Area => (p.teams?.length || (action === 'submit' && !p.approvalOff) ? flowArea(f) : 'products');
+/** Test events go to a real stream: in no team that takes the organization role, not only the project's (routes/events.routes). For people who may edit the trigger. */
+export const sendsEvents = (p: Perms): boolean => p.integrate || !!p.everything || !!p.teams?.length;
 /** Putting a model version live is an approval in teams; in no team whoever works on models does it, as before. */
 export const publishModelAct = (p: Perms): Act => (p.teams?.length ? 'approve' : 'edit');
 /** The area a rule is decided in: scorecards with the models, a rule in a product with the product, else shared rules. */

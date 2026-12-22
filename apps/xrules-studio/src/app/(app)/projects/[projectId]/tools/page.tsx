@@ -34,6 +34,7 @@ export default function ToolsPage() {
           { label: 'Rules',  value: rules.length },
           { label: 'Tables', value: tableRules.length },
         ]}
+        more={[{ label: 'Speed test', href: `/p/${projectId}/bench` }]}
       />
 
       <div className="flex items-center gap-3 mb-3">

@@ -3,15 +3,16 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { useApps, appOfPath, rememberApp, appHref } from '@/lib/apps';
+import { useApps, appForPath, rememberApp, appHref } from '@/lib/apps';
+import { usePerms } from '@/lib/perms';
 import { AppIcon } from './AppIcon';
 
 export function AppSwitcher() {
   const [open, setOpen] = useState(false);
   const pathname = usePathname() || '/';
-  const { apps } = useApps();
+  const { apps } = useApps(); const perms = usePerms();
   const ref = useRef<HTMLDivElement>(null);
-  const cur = apps.find(a => a.id === appOfPath(pathname));
+  const cur = appForPath(pathname, apps, perms);
   useEffect(() => { if (cur) rememberApp(cur.id); }, [cur?.id]);
   useEffect(() => {
     if (!open) return;

@@ -1,111 +1,88 @@
 'use client';
-import { GroupedList } from '@/components/ui/GroupedList';
-import { PassCount } from '@/components/ui/frame';
-// Every run of every rule's and product's cases: when, how many pass, which values match and what changed since the run
-// before, with each team's "Ready to go live?" status per product release. Each row opens that rule's or product's Test tab.
-import { useState } from 'react';
+// Which rules and products fail now: the latest run of each (or every run), failing first. Beside the list, the names of
+// the failing cases of the chosen one, those broken since the run before on top; a name opens that case in its Test tab.
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { PageHead, Table, Td, fmtTime } from '@/components/pipeline/ui';
+import { useAddress } from '@/lib/address';
+import { casesHref, fieldsOff, openRun, runBefore, runsShown, sinceBefore, sinceText, targetKey, type CaseResult, type CaseRun } from '@/lib/test-runs';
+import { GroupedList } from '@/components/ui/GroupedList';
+import { PassCount, WorkArea } from '@/components/ui/frame';
+import { Btn, Notice, PageHead, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
-
-type CaseRun = { id: string; targetType: 'topic' | 'rule'; targetId: string; topicId?: string; projectId?: string; name: string; createdAt: string; total: number; passed: number; failed: number; fields?: Record<string, [number, number]>; results?: { id: string; name: string; pass: boolean; checks?: string[] }[] };
-
-// one short line: how many fields match in every case, then the fields that do not (worst first)
-function FieldsLine({ fields }: { fields?: Record<string, [number, number]> }) {
-  const all = Object.entries(fields || {});
-  if (!all.length) return <>—</>;
-  const off = all.filter(([, [ok, n]]) => ok < n).sort((a, b) => (a[1][0] / a[1][1]) - (b[1][0] / b[1][1]));
-  return <span title={all.map(([f, [ok, n]]) => `${f} ${ok}/${n}`).join('\n')}>
-    {all.length - off.length} of {all.length} fields match in every case{off.length > 0 && <span className="text-[#525252]"> · {off.slice(0, 3).map(([f, [ok, n]]) => `${f} ${ok}/${n}`).join(' · ')}{off.length > 3 ? ` · ${off.length - 3} more` : ''}</span>}
-  </span>;
-}
 
 export default function TestResultsPage() {
   const { projectId } = useParams<{ projectId: string }>();
-  const [open, setOpen] = useState<string | null>(null);
-  const [kind, setKind] = useState('');
-  const { data: caseRuns = [], isFetched } = useQuery({ queryKey: ['case-runs', projectId], queryFn: () => api.get<CaseRun[]>(`/platform/test-runs?kind=topic&project_id=${projectId}`), refetchInterval: 10000 });
+  const at = useAddress();
+  const { data: caseRuns = [], isFetched, error, refetch } = useQuery({ queryKey: ['case-runs', projectId], queryFn: () => api.get<CaseRun[]>(`/platform/test-runs?kind=topic&project_id=${projectId}`), refetchInterval: 10000 });
   const all = caseRuns as CaseRun[];
-  const key = (r: CaseRun) => `${r.targetType}:${r.targetId}`;
-  // one row per rule or product (its latest run) unless every run is asked for
-  const [every, setEvery] = useState(false);
-  const firstOf = new Set<string>();
-  const list = all.filter(r => !kind || r.targetType === kind).filter(r => every || (!firstOf.has(key(r)) && !!firstOf.add(key(r))));
-  // the run before this one of the same rule or product
-  const before = (r: CaseRun) => all.slice(all.indexOf(r) + 1).find(x => key(x) === key(r));
-  const changed = (r: CaseRun) => {
-    const b = before(r); if (!b?.results || !r.results) return null;
-    const was = new Map(b.results.map(x => [x.id, x.pass]));
-    return { fixed: r.results.filter(x => x.pass && was.get(x.id) === false).length, broken: r.results.filter(x => !x.pass && was.get(x.id) === true).length };
-  };
-  const testTab = (r: CaseRun) => r.targetType === 'rule' ? `/p/${r.projectId || projectId}/rules/${r.targetId}/tests` : `/p/${r.projectId || projectId}/topics/${r.targetId}?step=cases`;
+  const kind = at.get('kind'); const every = at.get('every') === '1';
+  const list = runsShown(all, kind, every);
+  const sel = openRun(list, at.get('open'));
+  const oneProject = !projectId.startsWith('_');
 
   return (
     <div className="page-pad">
-      <PageHead title="Test results" />
-      <GoLiveByTeam projectId={projectId} />
-      <div className="flex items-end gap-4 mt-8 mb-3">
-        <h2 className="m-0 flex-1 text-[16px] text-[#161616]">Runs</h2>
-        <button type="button" role="switch" aria-checked={every} onClick={() => setEvery(v => !v)} className="h-10 px-3 flex items-center gap-2 text-[14px] hover:bg-[#e8e8e8] whitespace-nowrap">
-          <span aria-hidden className={`w-8 h-4 rounded-full relative ${every ? 'bg-[#0f62fe]' : 'bg-[#8d8d8d]'}`}><span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white ${every ? 'left-[18px]' : 'left-0.5'}`} /></span>Every run
-        </button>
-        <div className="w-[200px]"><Dropdown id="tr-kind" value={kind} onChange={setKind} options={[{ value: '', label: 'Rules and products' }, { value: 'topic', label: 'Products' }, { value: 'rule', label: 'Rules' }]} /></div>
-      </div>
-      <GroupedList listKey="tests" groupDefault="status" isLoading={!isFetched}
-        rows={list.map(r => ({ ...r, id: r.id, name: r.name, product: r.targetType === 'topic' ? r.name : null, status: r.failed ? 'Failing' : 'Passing', updatedAt: r.createdAt, tags: [r.targetType === 'rule' ? 'Rule' : 'Product'] }))}
-        emptyText="No runs yet"
-        hrefFor={(r: any) => testTab(r)}
-        columns={[
-          { header: 'Rule or product', cell: (r: any) => <span>{r.name}<span className="ml-2 text-[13px] text-[#6f6f6f]">{r.targetType === 'rule' ? 'Rule' : 'Product'}</span></span> },
-          { header: 'Cases', cell: (r: any) => <PassCount pass={r.passed} total={r.total} /> },
-          { header: 'Values that match', cell: (r: any) => <FieldsLine fields={r.fields} /> },
-          { header: 'Since the run before', cell: (r: any) => { const c = changed(r); return c ? `${c.fixed} fixed · ${c.broken} broken` : 'First run'; } },
-          { header: 'When', cell: (r: any) => fmtTime(r.createdAt) },
-        ]} />
+      <PageHead title="Test results" actions={oneProject ? <Link href={`/p/${projectId}/go-live`} className="h-10 px-4 inline-flex items-center text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">Ready to go live?</Link> : undefined} />
+      {error && !all.length ? <><Notice kind="error">{String((error as any).message || error)}</Notice><Btn kind="tertiary" className="mt-4" onClick={() => refetch()}>Try again</Btn></> : (
+      <WorkArea width={360} asideTitle={sel?.name} asideKey={sel ? (every ? sel.id : targetKey(sel)) : undefined} onClose={() => at.set({ open: 'none' })}
+        aside={sel && <RunDetail r={sel} before={runBefore(all, sel)} projectId={projectId} />}>
+        <GroupedList listKey="tests" groupDefault="status" closedGroups={['Passing']} isLoading={!isFetched} activeId={sel?.id}
+          rows={list.map(r => ({ ...r, product: r.targetType === 'topic' ? r.name : null, status: r.failed ? 'Failing' : 'Passing', updatedAt: r.createdAt, tags: [r.targetType === 'rule' ? 'Rule' : 'Product'] }))}
+          emptyText={kind || every ? 'No runs match' : 'No runs yet. A run is kept each time the cases of a rule or product are run.'}
+          emptyCta={kind ? <Btn kind="tertiary" onClick={() => at.set({ kind: null })}>Show rules and products</Btn> : oneProject ? <Link href={`/p/${projectId}/topics`} className="h-10 px-4 inline-flex items-center text-[14px] border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white hover:no-underline">Open products</Link> : undefined}
+          onRowClick={(r: any) => at.set({ open: every ? r.id : targetKey(r) })}
+          primary={<>
+            <button type="button" role="switch" aria-checked={every} onClick={() => at.set({ every: every ? null : '1', open: null })} className="px-3 flex items-center gap-2 text-[14px] hover:bg-[#e8e8e8] whitespace-nowrap">
+              <span aria-hidden className={`w-8 h-4 rounded-full relative ${every ? 'bg-[#0f62fe]' : 'bg-[#8d8d8d]'}`}><span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white ${every ? 'left-[18px]' : 'left-0.5'}`} /></span>Every run
+            </button>
+            <div className="w-[180px]"><Dropdown id="tr-kind" value={kind} onChange={v => at.set({ kind: v, open: null })} options={[{ value: '', label: 'Rules and products' }, { value: 'topic', label: 'Products' }, { value: 'rule', label: 'Rules' }]} /></div>
+          </>}
+          columns={[
+            // the name opens the cases themselves; a press elsewhere in the row shows them beside the list
+            { header: 'Rule or product', minWidth: 200, value: (r: any) => r.name, cell: (r: any) => <><Link href={casesHref(r, projectId)} onClick={e => e.stopPropagation()} title={r.name} className="text-[#0f62fe] hover:underline">{r.name}</Link><span className="ml-2 text-[13px] text-[#6f6f6f]">{r.targetType === 'rule' ? 'Rule' : 'Product'}</span></> },
+            { header: 'Cases', minWidth: 210, priority: 1, cell: (r: any) => <PassCount pass={r.passed} total={r.total} /> },
+            { header: 'Since the run before', minWidth: 170, priority: 2, cell: (r: any) => { const b = runBefore(all, r); const s = sinceText(sinceBefore(r, b), b); return <span title={s}>{s}</span>; } },
+            { header: 'When', minWidth: 170, priority: 3, cell: (r: any) => fmtTime(r.createdAt) },
+          ]} />
+      </WorkArea>)}
     </div>
   );
 }
 
-/** Per product release, each team's checks from "Ready to go live?": passing, failing, or not checked yet. */
-function GoLiveByTeam({ projectId }: { projectId: string }) {
-  const { data: topics = [] } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`), enabled: !projectId.startsWith('_') });
-  const products = Array.from(new Set((topics as any[]).map(t => t.product).filter(Boolean))) as string[];
-  const gates = useQueries({ queries: products.map(p => ({ queryKey: ['gate', projectId, p], queryFn: () => api.get<any>(`/platform/gate?project_id=${projectId}&product=${encodeURIComponent(p)}`).catch(() => null), staleTime: 30_000 })) });
-  // team order is the organization's own (Settings › Teams), not a fixed list
-  const { data: accessCfg } = useQuery({ queryKey: ['access'], queryFn: () => api.get<any>('/tenant/access'), retry: false });
-  const teamOrder: string[] = Array.from(new Set([...(((accessCfg as any)?.teams || []) as any[]).map((t: any) => t.name)]));
-  if (!products.length) return null;
-  const rows = products.map((p, i) => ({ p, g: gates[i]?.data }));
-  const teams = teamOrder.filter(t => rows.some(r => (r.g?.results || []).some((x: any) => x.team === t)));
-  const cell = (g: any, team: string) => {
-    const xs = (g?.results || []).filter((x: any) => x.team === team);
-    if (!xs.length) return <span className="text-[#8d8d8d]">—</span>;
-    if (!g.lastRun) return <span className="text-[#525252]">Not checked</span>;
-    const bad = xs.filter((x: any) => !x.ok && x.blocking).length; const ok = xs.filter((x: any) => x.ok).length;
-    return <span className={bad ? 'text-[#da1e28]' : 'text-[#198038]'}>{bad ? `${bad} blocking` : `${ok} of ${xs.length}`}</span>;
-  };
+function Cases({ title, cases, r, projectId }: { title: string; cases: CaseResult[]; r: CaseRun; projectId: string }) {
+  if (!cases.length) return null;
   return (
-    <div>
-      <h2 className="m-0 mb-3 text-[16px] text-[#161616]">Ready to go live?</h2>
-      <div className="bg-white border border-[#e0e0e0] overflow-x-auto">
-        <table className="w-full text-[14px] border-collapse min-w-[720px]">
-          <thead><tr className="bg-[#e0e0e0] text-left">
-            <th className="h-10 px-4 font-semibold text-[12px]">Product release</th>
-            <th className="h-10 px-4 font-semibold text-[12px]">Status</th>
-            {teams.map(t => <th key={t} className="h-10 px-4 font-semibold text-[12px] whitespace-nowrap">{t}</th>)}
-          </tr></thead>
-          <tbody>{rows.map(({ p, g }) => (
-            <tr key={p} className="border-t border-[#e0e0e0]">
-              <td className="h-11 px-4"><Link href={`/p/${projectId}/go-live?product=${encodeURIComponent(p)}`} className="text-[#0f62fe] hover:underline">{p}</Link></td>
-              <td className={`px-4 ${!g?.lastRun ? 'text-[#525252]' : g.ready && !g.stale ? 'text-[#198038]' : 'text-[#da1e28]'}`}>{!g ? '—' : !g.lastRun ? 'Not checked yet' : g.ready ? (g.stale ? 'Changed since checked' : 'Ready') : 'Not ready'}</td>
-              {teams.map(t => <td key={t} className="px-4 whitespace-nowrap tabular-nums">{cell(g, t)}</td>)}
-            </tr>))}
-          </tbody>
-        </table>
-      </div>
+    <section>
+      <h3 className="m-0 mb-1 text-[14px] font-semibold text-[#161616]">{title} <span className="font-normal text-[#525252] tabular-nums">{cases.length}</span></h3>
+      <ul className="m-0 p-0 list-none border-t border-[#e0e0e0]">{cases.map(c => (
+        <li key={c.id} className="border-b border-[#e0e0e0]"><Link prefetch={false} href={casesHref(r, projectId, c.id)} className="block py-2 hover:bg-[#e8e8e8] hover:no-underline">
+          <span className="block text-[14px] text-[#0f62fe] break-words">{c.name}</span>
+          {(c.checks || []).slice(0, 2).map((m, i) => <span key={i} className="block text-[13px] text-[#525252] break-words">{m}</span>)}
+          {(c.checks || []).length > 2 && <span className="block text-[13px] text-[#525252]">and {(c.checks || []).length - 2} more</span>}
+        </Link></li>))}</ul>
+    </section>
+  );
+}
+
+function RunDetail({ r, before, projectId }: { r: CaseRun; before?: CaseRun; projectId: string }) {
+  const s = sinceBefore(r, before);
+  const off = fieldsOff(r.fields); const fields = Object.keys(r.fields || {}).length;
+  const list = (title: string, cases: CaseResult[]) => <Cases title={title} cases={cases} r={r} projectId={projectId} />;
+  return (
+    <div className="space-y-5 text-[14px] text-[#161616]">
+      <div className="text-[13px] text-[#525252]">Run {fmtTime(r.createdAt)} · <span className="tabular-nums">{r.passed} of {r.total}</span> cases pass</div>
+      {s ? <>{list('Broken since the run before', s.broken)}{list('Failing, not in the run before', s.fresh)}{list('Still failing', s.still)}</>
+        : r.results ? list('Failing cases', r.results.filter(c => !c.pass))
+        : r.failed > 0 && <div>This run kept the counts only. <Link href={casesHref(r, projectId)} className="text-[#0f62fe] hover:underline">Open its failing cases</Link></div>}
+      {s && s.fixed.length > 0 && <details><summary className="h-8 flex items-center cursor-pointer text-[#0f62fe]">Fixed since the run before, {s.fixed.length}</summary><ul className="m-0 p-0 list-none">{s.fixed.map(c => <li key={c.id} className="py-1 break-words">{c.name}</li>)}</ul></details>}
+      {fields > 0 && (
+        <section>
+          <h3 className="m-0 mb-1 text-[14px] font-semibold">Values that match</h3>
+          {off.length > 0 && <dl className="m-0 border-t border-[#e0e0e0]">{off.map(([f, [ok, n]]) => <div key={f} className="flex gap-3 py-1.5 border-b border-[#e0e0e0]"><dt className="flex-1 min-w-0 break-words">{f}</dt><dd className="m-0 tabular-nums">{ok} of {n}</dd></div>)}</dl>}
+          <div className="mt-1 text-[13px] text-[#525252]">{off.length ? `${fields - off.length} of ${fields} fields match in every case` : fields === 1 ? 'The field matches in every case' : `All ${fields} fields match in every case`}</div>
+        </section>)}
     </div>
   );
 }
