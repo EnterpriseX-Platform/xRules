@@ -10,6 +10,7 @@ import type { AuthUser } from '../middleware/auth.js';
 import { evaluateTable, expandForEngine, usesGroupsOrReasons, DATE_FUNCS, withTopicDate } from './table-eval.js';
 import { compileExpr, getter, pathsOf, asWordValue } from './expr.js';
 import { evalTable, tableWords } from './rule-tables.js';
+import { failedSteps, isServing, servedRule, StepFailedError } from '../platform/served.js';
 export { asWordValue };
 
 /** The project's reason codes, for tables whose lines add reasons. */
@@ -54,16 +55,17 @@ async function resolveRuleByAny(slugOrId: string) {
 }
 
 // In-process executors for rule kinds that don't go through the Rust engine:
-// AI Agent (LLM), Scorecard, Scripting Rule, Lookup Table.
-export async function tryLocalExecutor(rule: any, input: any, context: any, words?: string[]): Promise<any | null> {
+// AI Agent (LLM), Scorecard, Scripting Rule, Lookup Table. undefined = not one of these, ask the engine; null is an answer
+// (a lookup with no such row, a script that returns nothing).
+export async function tryLocalExecutor(rule: any, input: any, context: any, words?: string[]): Promise<any | null | undefined> {
   switch (rule.type) {
     case 'AI_AGENT': return callAIAgent(rule.definition, {
       input, ruleVariables: rule.ruleVariables, outputSchema: rule.outputSchema, projectId: rule.projectId,
     });
     case 'SCORECARD': return runScorecard(rule.definition, input);
-    case 'DECISION_TREE': return rule.definition?.root ? runDecisionTree(rule.definition.root, input) : null;
-    case 'SCRIPT':    return runScripting(rule.definition, input, rule.ruleVariables);
-    case 'FORMULA':   return runFormula(rule.definition, input, rule.ruleVariables, Array.isArray(rule.definition?.lines) && rule.projectId ? words ?? await wordPaths(rule.projectId) : []);
+    case 'DECISION_TREE': return rule.definition?.root ? runDecisionTree(rule.definition.root, input) : undefined;
+    case 'SCRIPT':    return (await runScripting(rule.definition, input, rule.ruleVariables)) ?? null;
+    case 'FORMULA':   return (await runFormula(rule.definition, input, rule.ruleVariables, Array.isArray(rule.definition?.lines) && rule.projectId ? words ?? await wordPaths(rule.projectId) : [])) ?? null;
     case 'LOOKUP':    return runLookup(rule.definition, input);
     case 'NEXT_BEST_OFFER': {
       // { setId, record? } — the offer set's ranked offers with reasons
@@ -85,14 +87,14 @@ export async function tryLocalExecutor(rule: any, input: any, context: any, word
     }
     case 'RULE_FLOW': {
       const graph = (rule.definition && rule.definition.graph) || rule.definition;
-      return runFlow(graph, input, async (slug, payload) => {
+      return (await runFlow(graph, input, async (slug, payload) => {
         const target = await resolveRuleByAny(slug);
         if (!target) throw new Error(`RULE_FLOW: rule '${slug}' not found`);
         const result = await executeRule(target.id, payload || {}, {}, SYSTEM_USER);
         return (result as any).output;
-      }, { projectId: rule.projectId });
+      }, { projectId: rule.projectId })) ?? null;
     }
-    default: return null;
+    default: return undefined;
   }
 }
 
@@ -183,6 +185,8 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
   // each line on its own: a line that fails, or has no name or formula, is reported with its message; a line that
   // uses a failed word says which, and the lines that do not depend on it still work out
   const errors: Record<string, { error: string; line: number; dependsOn?: string; detail?: string }> = {}; const bad = new Set<string>();
+  // a word worked out in several lines keeps the error of the line that failed first, not "depends on" itself
+  const waits = (name: string, i: number, dep: string) => { errors[name] ||= { error: `depends on ${dep} (error)`, line: i + 1, dependsOn: dep }; bad.add(name); };
   // one scope for every line of this run (it reads ctx through get, so later lines see earlier results)
   const scope = { __get: get, ...CALC_FUNCS, ASSIGN: assignFn(ctx), Math, __blank: (w: string) => { const x = raw(w); return x === null || x === undefined || x === ''; } };
   (def.lines || []).forEach((line: any, i: number) => {
@@ -191,7 +195,7 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
     if (line?.table && typeof line.table === 'object') {
       if (!name) { errors[`line ${i + 1}`] = { error: 'has a table but no result name', line: i + 1 }; return; }
       const dep = tableWords(line.table).find(w => bad.has(w));
-      if (dep) { errors[name] = { error: `depends on ${dep} (error)`, line: i + 1, dependsOn: dep }; bad.add(name); return; }
+      if (dep) { waits(name, i, dep); return; }
       try {
         const r = evalTable(line.table, get, name);
         for (const [k, v] of Object.entries(r.outputs)) { made.add(k); ctx[k] = v; out[k] = v; }
@@ -207,7 +211,7 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
     const blankExpr = expr.replace(/\bISBLANK\(\s*([A-Za-z_][\w.\- ]*?)\s*\)/g, (_m, w) => `__blank(${JSON.stringify(w)})`);
     try { code = compileExpr(blankExpr, paths, calcNames ||= CALC_NAMES()); } catch (e: any) { errors[name] = plainCalcError(e, expr, i + 1); bad.add(name); return; }
     const dep = Array.from(bad).find(b => code.includes(`__get(${JSON.stringify(b)})`));
-    if (dep) { errors[name] = { error: `depends on ${dep} (error)`, line: i + 1, dependsOn: dep }; bad.add(name); return; }
+    if (dep) { waits(name, i, dep); return; }
     try {
       const v = evalExpression(code, scope);
       made.add(name); ctx[name] = v; out[name] = v;
@@ -282,10 +286,16 @@ function treeCondition(c: any, input: any): boolean {
 // Lookup: { primaryKey, columns, rows: [{...}] } — exact match by primaryKey
 function runLookup(def: any, input: any): any {
   const pk = def?.primaryKey;
-  if (!pk) return null;
+  if (!pk) throw new Error('Lookup has no key column');
   const key = input[pk];
   const found = (def?.rows || []).find((r: any) => r[pk] === key);
   return found || null;
+}
+
+/** Served on its own (by a flow, a script, the rule routes): a calculation with a failed line is not an answer. */
+export function assertWorkedOut(rule: any, output: any) {
+  const failed = failedSteps([{ name: rule.name, lineErrors: output?._errors }]);
+  if (failed.length) throw new StepFailedError(failed, [], '');
 }
 
 /** Runs a rule with its topic's decision date (or the case's own) unless a topic run already set one. */
@@ -325,6 +335,8 @@ async function executeRuleIn(ruleId: string, input: any, context: any, user: Aut
   }
   // a topic run hands over the definition it works with; settings are filled for the product this run is for
   if (context?.__definition) { rule = { ...rule, definition: context.__definition }; const { __definition, ...rest } = context; context = rest; }
+  // called by a served run (a flow, a script, a bulk run): the published version, never the working copy
+  else if (!inline && isServing()) rule = await servedRule(rule);
   if (!filled) rule = await (await import('../platform/product-settings.js')).withSettings(rule, input);
 
   // System user (used by DR.solve chained calls) skips membership check —
@@ -349,7 +361,7 @@ async function executeRuleIn(ruleId: string, input: any, context: any, user: Aut
       : rule.type === 'DECISION_TABLE' && String((rule.definition as any)?.hitPolicy).toUpperCase() === 'EVALUATE_ALL'
       ? executeDmnLocally(rule, input)
       : await tryLocalExecutor(rule, input, context, words);
-    if (local !== null) {
+    if (local !== undefined) {
       output = local;
     } else
     // 2) Rust engine for everything else (Decision Table / Tree / Flow primitives)
@@ -377,20 +389,27 @@ async function executeRuleIn(ruleId: string, input: any, context: any, user: Aut
     } catch (engineError: any) {
       // Only fallback to local DMN for connection errors, not for all errors
       const isConnectionError = engineError?.code === 'ECONNREFUSED' || engineError?.code === 'ENOTFOUND' || engineError?.code === 'ETIMEDOUT';
+      // the fallback only compares for equality ("> 60" never matches): fine to look at in the Studio, never an answer for a caller
+      if ((isConnectionError || (engineError?.isAxiosError && !engineError.response)) && isServing()) throw Object.assign(new Error('The rules engine did not answer'), { callerText: 'the rules engine did not answer' });
       if (isConnectionError && rule.type === 'DECISION_TABLE') {
         console.log('[Execute] Engine Hub unavailable, using local DMN fallback');
         output = applyElseRow(rule, executeDmnLocally(rule, input));
       } else {
         // Re-throw engine errors (validation, execution errors)
         const message = engineError?.response?.data?.message || engineError?.message || 'Engine execution failed';
+        if (noUniqueMatch(rule, message)) output = applyElseRow(rule, null);
+        else {
         // a missing input field is the caller's mistake: say which field, as a 400, not "Internal server error"
         const missing = /Path not found: ([\w.\[\]]+)/.exec(message);
         if (missing) throw new ValidationError(`Input is missing field "${missing[1]}"`);
         if (/Validation error/i.test(message)) throw new ValidationError(message.replace(/^.*Validation error:\s*/i, ''));
         throw new Error(message);
+        }
       }
     }
 
+    // a calculation line that failed: a product run reads it from the output; a rule called by itself fails as a whole
+    if (!inline && isServing()) assertWorkedOut(rule, output);
     const duration = Date.now() - startTime;
     if (inline) return { id: null, ruleId: rule.id, version: rule.version, input, output, success: true, duration, executedAt: new Date().toISOString() };
 
@@ -399,7 +418,7 @@ async function executeRuleIn(ruleId: string, input: any, context: any, user: Aut
         ruleId: rule.id,
         ruleVersion: rule.version,
         input: input as object,
-        output: output as object,
+        output: (output ?? undefined) as object,
         status: 'SUCCESS',
         duration,
       },
@@ -463,6 +482,8 @@ export function engineHitPolicy(p?: string): string {
   const k = String(p || 'FIRST').toUpperCase();
   return HIT_POLICY_TO_DMN[k] ?? k;
 }
+/** A "unique" table where no row matched: the engine calls it an error, here it is no answer (its Else row, or nothing), as in the other hit policies. Two or more matches stay an error. */
+export const noUniqueMatch = (rule: any, message: any) => rule.type === 'DECISION_TABLE' && /UNIQUE policy: expected 1 match, got 0\b/.test(String(message || ''));
 const isElseCell = (c: any) => typeof c === 'string' && ['else', '_else_'].includes(c.trim().toLowerCase());
 function isElseRow(r: any): boolean { return Array.isArray(r?.inputs) && r.inputs.length > 0 && r.inputs.some(isElseCell); }
 // Decision Table Else row: its results are the answer when no other row matched.

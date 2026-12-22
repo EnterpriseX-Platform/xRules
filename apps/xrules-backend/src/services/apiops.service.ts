@@ -119,7 +119,7 @@ export async function saveDraft(specId: string, body: Draft, user: AuthUser) {
       const ok = [...path.map((x: any) => String(x.name || x)), ...envs.flatMap(e => [e.name, e.slug])].some(n => n.toLowerCase() === String(m.environment).toLowerCase());
       if (!ok) throw new ValidationError(`Environment '${m.environment}' is not a stage of the promotion path`);
     }
-    if (m.releaseId && !(await prisma.release.findFirst({ where: { id: m.releaseId, projectId: s.projectId } }))) throw new ValidationError('Pick a release of this project');
+    if (m.releaseId && !(await prisma.release.findFirst({ where: { id: m.releaseId, projectId: s.projectId, status: 'PUBLISHED' } }))) throw new ValidationError('Pick an approved release of this project');
     if (m.rateLimitPerMin !== undefined && m.rateLimitPerMin !== null && !(Number.isInteger(m.rateLimitPerMin) && m.rateLimitPerMin > 0)) throw new ValidationError('Rate limit: a whole number of calls a minute');
     if (d.requestSchema) compiles(d.requestSchema, comps, `${o.method} request`);
     if (d.responseSchema) compiles(d.responseSchema, comps, `${o.method} response`);
@@ -305,9 +305,11 @@ export async function moveOperation(opId: string, toSpecId: string, user: AuthUs
 
 // ---- OpenAPI 3.1
 const ERR = { type: 'object', required: ['error'], properties: { error: { type: 'object', required: ['code', 'message'], properties: {
-  code: { type: 'string', examples: ['INVALID_REQUEST'] }, message: { type: 'string' }, requestId: { type: 'string' },
-  details: { type: 'array', items: { type: 'object', properties: { field: { type: 'string', examples: ['Application.AgeInYear'] }, message: { type: 'string', examples: ['must be number'] } } } } } } } };
+  code: { type: 'string', examples: ['INVALID_REQUEST', 'STEP_FAILED', 'NOT_PUBLISHED'] }, message: { type: 'string' }, requestId: { type: 'string' },
+  details: { type: 'array', description: 'What was wrong: the fields of the request, or the steps of the decision', items: { type: 'object', properties: { field: { type: 'string', examples: ['Application.AgeInYear'] }, step: { type: 'string', description: 'STEP_FAILED, NOT_PUBLISHED: the step of the decision', examples: ['Affordability'] }, message: { type: 'string', examples: ['must be number'] } } } } } } } };
 const DECISION_READ = { type: 'object', properties: { id: { type: 'string' }, status: { type: 'string', enum: ['SUCCESS', 'FAILED', 'PENDING', 'RUNNING'] }, output: {}, error: { type: 'string' }, durationMs: { type: 'integer' }, requestId: { type: 'string' }, createTime: { type: 'string', format: 'date-time' } } };
+/** Fail closed: what a caller gets instead of a decision. */
+export const NO_DECISION = 'No decision. STEP_FAILED: a step could not be worked out (details names it); NOT_PUBLISHED: the product has rules nobody published yet; FLOW_ERROR: another part of the API failed. Not kept for Idempotency-Key: the same key may be sent again';
 const errResp = (d: string) => ({ description: d, content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } });
 
 /** OpenAPI 3.1 for one API, or for every published API of a tenant and version (specIds undefined). */
@@ -338,7 +340,7 @@ export async function openapi31(opts: { tenant: string; version: number; specIds
         responses: {
           200: { description: 'The decision', content: { 'application/json': { schema: o.responseSchema ? to31(o.responseSchema) : { type: 'object' }, ...(ex.response !== undefined ? { examples: { default: { value: ex.response } } } : {}) } } },
           400: errResp('The request does not match the schema; details lists each field'), 401: errResp('Missing or invalid API key'), 404: errResp('Not found (or not this key’s tenant)'),
-          429: errResp(`Too many requests${o.rateLimitPerMin ? ` (${o.rateLimitPerMin} a minute)` : ''}`), 500: errResp('The decision failed'), ...errs,
+          429: errResp(`Too many requests${o.rateLimitPerMin ? ` (${o.rateLimitPerMin} a minute)` : ''}`), 500: errResp(NO_DECISION), ...errs,
         },
         ...(o.rateLimitPerMin ? { 'x-rate-limit-per-minute': o.rateLimitPerMin } : {}),
       } };

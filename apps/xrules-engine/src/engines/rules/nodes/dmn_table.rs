@@ -56,6 +56,12 @@ impl NodeExecutor for DmnTableNode {
                         EngineError::Validation("Invalid DMN input count".to_string())
                     })?;
 
+                    // "any value" does not read the field: a request without an optional field still matches
+                    let cell = rule_input.trim();
+                    if cell == "-" || cell.is_empty() {
+                        continue;
+                    }
+
                     let actual_value = extract_value(input, &dmn_in.name)?;
 
                     if !evaluate_feel(&actual_value, rule_input)? {

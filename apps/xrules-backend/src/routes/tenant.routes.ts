@@ -46,6 +46,11 @@ r.put('/', h(async (req, res) => {
   if (name !== undefined && !String(name).trim()) throw new ValidationError('Name is required');
   const cur = await prisma.workspace.findUnique({ where: { id: req.tenant!.id }, select: { settings: true } });
   if (requireApproval !== undefined) await riskyToggle(req, 'requireApproval', (cur?.settings as any)?.requireApproval !== false, !!requireApproval);
+  // switched on: steps that ran without approval until now keep running as they are today, as a version
+  if (requireApproval && (cur?.settings as any)?.requireApproval === false) {
+    const kept = await (await import('../platform/served.js')).keepWhatRuns(req.tenant!.id, req.user!.userId);
+    if (kept.rules.length || kept.flows.length) await prisma.auditLog.create({ data: { workspaceId: req.tenant!.id, userId: req.user!.userId, action: 'tenant.approval_on.kept_live', resource: 'workspace', resourceId: req.tenant!.id, details: kept as any } as any });
+  }
   // locale (dates, numbers) and currency (money words in templates) are the organization's own
   if (locale !== undefined) { try { new Intl.DateTimeFormat(String(locale)); } catch { throw new ValidationError(`"${locale}" is not a locale`); } }
   const touched = requireApproval !== undefined || locale !== undefined || currency !== undefined;

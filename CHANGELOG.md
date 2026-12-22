@@ -4,8 +4,31 @@ All notable changes to XRules will be documented in this file. The format follow
 
 ## [Unreleased]
 
+### Changed
+
+- **API callers: approved versions only.** With no release live, a call ran the working copy of a product's rules, so an edit nobody had approved answered callers. It now runs the latest published version of each rule and flow; a product with rules that were never published answers `NOT_PUBLISHED` instead of deciding. The same goes for bulk and batch runs, decide-from-database, a rule or flow called by its own name (`/api/v1/rules/{id}/execute`, `/v/{version}/execute`, `/api/v1/flows/{slug}/execute`) and the rules a flow or script calls. Studio test runs keep reading drafts
+- **API callers: no decision when a step fails.** A failed step was only noted in the trace and the call still answered 200, often "Approve". It now answers 500 `STEP_FAILED` with the steps in `error.details`, and the execution is recorded as failed. An API flow can answer it with the product step's "If it fails" line
+- Upgrading: the migration `20261222090000_served_versions` gives every published rule and flow without an up-to-date version the one it is running today. **Open drafts are not published by it:** a rule with an open draft, and a flow edited after it was published, go back to their last published version, and a product with a rule that was never published answers `NOT_PUBLISHED` until that rule is approved. `docs/api-reference.md` ("Upgrading") has a query that lists them, and the rules whose variables an open draft may have changed; run it first. Installations that use `prisma db push` run that file by hand. Deploy the engine together with the API
+- A project release holds the approved version of each rule and flow instead of the working copies, and an API pinned to a release answers only while that release is approved
+- A "For each" step in a flow stops a call when one of its items fails; the step has a setting to go on with the others. Before, the call answered 200 with an empty place for that item
+- A call with a list of inputs (`/api/v1/rules/{id}/execute`, scorecards) answers per item: one that failed is `{ error, code, details }`
+- An approval of a rule covers its variables and its input and output schemas as well as its content; an approval of an API covers the environment and release it is pinned to
+- Errors sent to callers no longer name addresses, hosts or users; the recorded trace keeps them
+- When the rules engine cannot be reached a call is refused. Studio test runs keep the simple comparison in the API as a stand-in
+- A library step changed for one product (a line switched off, "Extend" to "Use") becomes a draft of that product and goes live with its own approval; an approved library version still goes live in every step that follows it. A decision moved to the library is approved there only when it was live where it came from
+- A challenger that answers live calls cannot be edited, and an approval covers the challenger as it was when the split was asked for
+
 ### Fixed
 
+- Approved changes that left no published version: a restored version published again, a promoted or rolled back challenger, an approved split, library steps, imported releases
+- Discarding a draft or restoring a version also puts back the rule's variables and how it uses its library item
+- A challenger is compared with what is live, not with a draft that is open; "Live" in simulations and in Optimise is what callers get
+- A rollback puts back what the release held also when the open draft already looks like it, and never publishes a draft's variables or schemas
+- A rule taken out of use (archived) stays out of use when its library item gets a new approved version
+- Failed calls that left no record do now: a rule or flow called by its own name, items of `/batch`, decide by product id and from a database
+- A flow or API that is deleted and restored comes back with its versions
+- A lookup without a matching row, a script without a result and a "unique" table without a matching row give no answer instead of an error; the Else row of a "unique" table is used
+- A decision table no longer fails on a missing field when the row accepts any value there (engine)
 - Side menu links under a sub-path went to `/xrules/xrules/...` (404); sign-in, toast and platform links that left the sub-path out keep it
 - A project's API keys (and webhooks) failed to load when no API runs that project's flows, and the page said "No keys yet"; it now lists the keys that can call the project, says how many organization keys cannot, and shows a failed load as an error
 - Models › Train lists the project's own data sets with the shared ones; Data sets names the project of each data set

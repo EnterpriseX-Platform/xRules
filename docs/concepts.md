@@ -27,6 +27,8 @@ Every rule has `inputSchema` + `outputSchema` (JSON Schema 2020-12) which genera
 ### Rule lifecycle
 `DRAFT → READY → PUBLISHED → ARCHIVED`. Publishing creates an immutable `RuleVersion` snapshot that's pinnable in releases.
 
+The API runs published versions only; the working copy is for the Studio. See [What runs, and when there is no decision](api-reference.md#what-runs-and-when-there-is-no-decision).
+
 ## Flow
 Orchestrates rules. Two kinds:
 - `DECISION` — synchronous, hard timeout, no jobs.

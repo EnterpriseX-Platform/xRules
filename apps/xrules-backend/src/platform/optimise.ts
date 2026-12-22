@@ -8,6 +8,7 @@
 // Evaluation goes through an Evaluator. The default compiles the topic once per candidate (compileTopic, the engine's
 // batch path) and decides the rows in process. The large-scale simulation service can be put in its place
 // (setEvaluator) without touching the search.
+import type { ServedPlan } from './served.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertProjectAccess } from '../services/_access.js';
@@ -27,7 +28,8 @@ export interface OptimiseConfig {
   topicId: string; dataset: string; badField: string; limitField?: string | null; approve: string[];
   params: Param[]; targets: Targets; economics?: Economics; budget?: number; sample?: number;
 }
-export interface Candidate { definitions: Record<string, any>; settings: Record<string, Record<string, any>> }
+/** plan: what is live (approved versions with their variables, and flows); definitions are put on top of it */
+export interface Candidate { definitions: Record<string, any>; settings: Record<string, Record<string, any>>; plan?: ServedPlan }
 export interface RowOutcome { outcome: any; output: any; error?: string }
 export interface Evaluator { name: string; evaluate(topicId: string, c: Candidate, rows: any[]): Promise<RowOutcome[]> }
 export interface Metrics { n: number; approved: number; approvalRate: number; bads: number; badRate: number; totalLimit: number; profit: number; errors: number }
@@ -41,7 +43,7 @@ export const inlineEvaluator: Evaluator = {
     const { compileTopic } = await import('./topic-run.js');
     const { settingOverrides } = await import('./product-settings.js');
     return settingOverrides.run(c.settings, async () => {
-      const t = await compileTopic(topicId, { overrides: c.definitions });
+      const t = await compileTopic(topicId, { overrides: c.definitions, plan: c.plan });
       const out: RowOutcome[] = new Array(rows.length);
       for (let i = 0; i < rows.length; i++) {
         try { const r = await t.decide(rows[i]); out[i] = { outcome: r.output?.outcome, output: r.output }; }
@@ -97,15 +99,18 @@ export async function numbers(topicId: string, user: AuthUser) {
   };
 }
 
-/** What runs as Live: the release serving the product, else the working copies. */
-async function baseDefinitions(t: any): Promise<{ overrides: Record<string, any>; release: string | null }> {
-  const served = await (await import('./units.js')).servingOverrides(t).catch(() => null);
-  return { overrides: served?.overrides || {}, release: served?.release || null };
+type Base = { overrides: Record<string, any>; release: string | null; plan?: ServedPlan };
+/** What runs as Live: the release serving the product, else the latest approved versions; the working copies while nothing is approved. */
+async function baseDefinitions(t: any): Promise<Base> {
+  const { planOrNull, planOverrides } = await import('./served.js');
+  const plan = await planOrNull(t);
+  return { overrides: planOverrides(plan), release: plan?.release?.name || null, plan: plan || undefined };
 }
 
 /** A candidate: Live with the chosen numbers put in. */
-async function buildCandidate(t: any, params: Param[], values: number[], base: Record<string, any>): Promise<Candidate> {
-  const definitions: Record<string, any> = { ...base };
+async function buildCandidate(t: any, params: Param[], values: number[], base: Base): Promise<Candidate> {
+  // with a plan only the changed rules are given: the others keep the variables they were approved with
+  const definitions: Record<string, any> = base.plan ? {} : { ...base.overrides };
   const settings: Record<string, Record<string, any>> = {};
   const byRule = new Map<string, { p: Param; v: number }[]>();
   params.forEach((p, i) => {
@@ -113,11 +118,12 @@ async function buildCandidate(t: any, params: Param[], values: number[], base: R
     else { const a = byRule.get(p.ruleId!) || []; a.push({ p, v: values[i] }); byRule.set(p.ruleId!, a); }
   });
   for (const [ruleId, list] of byRule) {
-    const src = definitions[ruleId] ?? (await prisma.rule.findUnique({ where: { id: ruleId }, select: { definition: true } }))?.definition;
+    const src = base.overrides[ruleId] ?? (await prisma.rule.findUnique({ where: { id: ruleId }, select: { definition: true } }))?.definition;
     definitions[ruleId] = patch(src, list);
   }
-  return { definitions, settings };
+  return { definitions, settings, plan: base.plan };
 }
+const liveCandidate = (base: Base): Candidate => ({ definitions: base.plan ? {} : base.overrides, settings: {}, plan: base.plan });
 
 /** Put values into a definition: per text, right to left so earlier positions stay where they are. */
 export function patch(def: any, list: { p: Param; v: number }[]) {
@@ -276,8 +282,8 @@ async function run(simId: string, t: any, config: OptimiseConfig) {
   const t0 = Date.now();
   const rows = await loadRows(t.projectId, config.dataset, config.sample);
   const base = await baseDefinitions(t);
-  const evalAt = async (values: number[]) => measure(await evaluator.evaluate(t.id, await buildCandidate(t, config.params, values, base.overrides), rows), rows, config);
-  const live = measure(await evaluator.evaluate(t.id, { definitions: base.overrides, settings: {} }, rows), rows, config);
+  const evalAt = async (values: number[]) => measure(await evaluator.evaluate(t.id, await buildCandidate(t, config.params, values, base), rows), rows, config);
+  const live = measure(await evaluator.evaluate(t.id, liveCandidate(base), rows), rows, config);
   const budget = Math.max(10, Math.min(Number(config.budget || 150), 1000));
   const progress = async (done: number, total: number) => { await prisma.simulation.update({ where: { id: simId }, data: { result: { progress: { done, total } } as any } }); };
   const s = await search(config.params, config.targets, budget, evalAt, progress);
@@ -316,7 +322,7 @@ export async function compare(id: string, index: number, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: c.topicId } }); if (!t) throw new NotFoundError('Product');
   const rows = await loadRows(t.projectId, c.dataset, c.sample);
   const base = await baseDefinitions(t);
-  const [a, b] = [await evaluator.evaluate(t.id, { definitions: base.overrides, settings: {} }, rows), await evaluator.evaluate(t.id, await buildCandidate(t, c.params, pt.v, base.overrides), rows)];
+  const [a, b] = [await evaluator.evaluate(t.id, liveCandidate(base), rows), await evaluator.evaluate(t.id, await buildCandidate(t, c.params, pt.v, base), rows)];
   const ok = new Set((c.approve?.length ? c.approve : ['Approve']).map(x => String(x).toLowerCase()));
   const app = (x: RowOutcome) => !x.error && ok.has(String(x.outcome ?? '').toLowerCase());
   let nowApproved = 0, nowDeclined = 0, badsIn = 0, badsOut = 0, limitUp = 0, limitDown = 0;
@@ -369,6 +375,6 @@ export async function candidateOverrides(id: string, index: number, user: AuthUs
   const pt = r?.points?.[index]; if (!pt) throw new NotFoundError('Candidate');
   const t = await prisma.topic.findFirst({ where: { id: c.topicId } }); if (!t) throw new NotFoundError('Product');
   const base = await baseDefinitions(t);
-  const cand = await buildCandidate(t, c.params, pt.v, base.overrides);
+  const cand = await buildCandidate(t, c.params, pt.v, base);
   return { ...cand, label: `${s.name} · candidate ${index + 1}` };
 }

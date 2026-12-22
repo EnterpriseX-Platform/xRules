@@ -612,3 +612,22 @@ fn test_dmn_unknown_hit_policy() {
     let result = run_dmn_test(&config, json!({"x": 1}));
     assert!(result.is_err());
 }
+
+#[test]
+fn test_dmn_any_cell_does_not_need_the_field() {
+    let config = json!({
+        "hit_policy": "FIRST",
+        "inputs": [{"name": "score", "expression": ""}, {"name": "note", "expression": ""}],
+        "outputs": [{"name": "y"}],
+        "rules": [
+            {"inputs": [">= 700", "-"], "outputs": ["yes"]},
+            {"inputs": ["-", ""], "outputs": ["no"]}
+        ]
+    });
+
+    // the optional field is not sent: rows that accept anything still match
+    assert_eq!(run_dmn_test(&config, json!({"score": 720})).unwrap()["y"], "yes");
+    assert_eq!(run_dmn_test(&config, json!({"score": 600})).unwrap()["y"], "no");
+    // a row that does test a missing field is still an error
+    assert!(run_dmn_test(&config, json!({"note": "x"})).is_err());
+}

@@ -25,7 +25,7 @@ export const ENVELOPE = {
   type: 'object', title: 'Decision',
   properties: {
     product: { type: 'string', description: 'The product that decided' },
-    release: { type: 'object', nullable: true, properties: { id: { type: 'string' }, name: { type: 'string' } }, description: "The release that answered (null while it runs drafts)" },
+    release: { type: 'object', nullable: true, properties: { id: { type: 'string' }, name: { type: 'string' } }, description: "The release that answered (null when no release is live: the latest published version of each rule answered)" },
     releaseScope: { type: 'string', enum: ['product', 'environment'], nullable: true, description: 'product: the release pinned for this product; environment: no product pin, the environment-wide release answered' },
     outcome: { description: 'Final decision' },
     reasons: { type: 'array', items: { type: 'string' }, description: 'Every reason code raised, in the order raised' },

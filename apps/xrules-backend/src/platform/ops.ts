@@ -5,6 +5,7 @@
 // name, topic name, rule / flow / API slug), never by database id, so it reads the same in every environment and in Git.
 import JSZip from 'jszip';
 import YAML from 'yaml';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertProjectAccess } from '../services/_access.js';
@@ -25,6 +26,8 @@ export interface Bundle {
   format: 'xrules-bundle'; version: 1; exportedAt: string;
   source: { projectId: string; project: string; environment: string; release?: string | null; product?: string | null };
   parts: Partial<Record<Kind, any[]>>;
+  /** rules and flows nobody had approved when the release was made: it does not hold them */
+  notApproved?: { kind: Kind; key: string; name: string }[];
   /** values that differ per environment (each environment's overrides), so an import can map them; optional */
   envValues?: { environment: string; values: Record<string, any> }[];
 }
@@ -51,7 +54,9 @@ export function topicKeys(topics: { id: string; name: string; product: string | 
 const uniqueKeys = (items: any[]) => { const seen = new Map<string, number>(); for (const it of items) { const n = (seen.get(it.key) || 0) + 1; seen.set(it.key, n); if (n > 1) it.key = `${it.key} #${n}`; } return items; };
 
 // ---------------------------------------------------------------------------------------------- build
-async function build(projectId: string, opts: { product?: string | null; kinds?: Kind[] } = {}) {
+/** approved: what a release holds. Each rule and flow as it was last approved, never a draft that happens to be open;
+ *  one that was never approved is left out (without approval in the organization it goes in as it is). */
+async function build(projectId: string, opts: { product?: string | null; kinds?: Kind[]; approved?: boolean } = {}) {
   const kinds = opts.kinds || [...KINDS];
   const want = (k: Kind) => kinds.includes(k);
   const stamps = new Map<string, Date>();
@@ -63,9 +68,11 @@ async function build(projectId: string, opts: { product?: string | null; kinds?:
   const topics = product ? topicsAll.filter(t => t.product === product) : topicsAll;
   const topicName = topicKeys(topicsAll);
   const topicIds = new Set(topics.map(t => t.id));
-  const rulesAll = await prisma.rule.findMany({ where: { projectId }, orderBy: { createdAt: 'asc' } });
+  let rulesAll = await prisma.rule.findMany({ where: { projectId }, orderBy: { createdAt: 'asc' } });
+  let flowsAll = await prisma.flow.findMany({ where: { projectId }, orderBy: { createdAt: 'asc' } });
+  let notApproved: { kind: Kind; key: string; name: string }[] = [];
+  if (opts.approved) ({ rules: rulesAll, flows: flowsAll, notApproved } = await approvedOnly(projectId, rulesAll, flowsAll));
   const rules = product ? rulesAll.filter(r => r.library || (r.topicId && topicIds.has(r.topicId))) : rulesAll;
-  const flowsAll = await prisma.flow.findMany({ where: { projectId }, orderBy: { createdAt: 'asc' } });
   const flows = product ? flowsAll.filter(f => f.topicId && topicIds.has(f.topicId)) : flowsAll;
   const ruleSlug = new Map(rulesAll.map(r => [r.id, r.slug])); const flowSlug = new Map(flowsAll.map(f => [f.id, f.slug]));
 
@@ -81,7 +88,7 @@ async function build(projectId: string, opts: { product?: string | null; kinds?:
   if (want('topics')) parts.topics = topics.map(t => { const k = topicName.get(t.id)!; stamp('topics', k, t.updatedAt); return { key: k, name: t.name, description: t.description, goal: t.goal, shape: t.shape, stages: t.stages, product: t.product, settings: t.settings }; });
   if (want('rules')) parts.rules = rules.map(r => { stamp('rules', r.slug, r.updatedAt); return {
     key: r.slug, name: r.name, alias: r.alias, description: r.description, type: r.type, topic: r.topicId ? topicName.get(r.topicId) || null : null,
-    library: r.library, libraryRef: r.libraryRef, definition: r.definition, inputSchema: r.inputSchema, outputSchema: r.outputSchema, tags: r.tags, status: r.status, version: r.version }; });
+    library: r.library, libraryRef: r.libraryRef, definition: r.definition, ruleVariables: r.ruleVariables, inputSchema: r.inputSchema, outputSchema: r.outputSchema, tags: r.tags, status: r.status, version: r.version }; });
   if (want('flows')) parts.flows = flows.map(f => { stamp('flows', f.slug, f.updatedAt); return {
     key: f.slug, name: f.name, kind: f.kind, description: f.description, topic: f.topicId ? topicName.get(f.topicId) || null : null,
     graph: f.graph, inputSchema: f.inputSchema, outputSchema: f.outputSchema, schedule: f.schedule, status: f.status, version: f.version }; });
@@ -101,7 +108,24 @@ async function build(projectId: string, opts: { product?: string | null; kinds?:
   if (want('connections') && !product) parts.connections = (await prisma.connection.findMany({ where: { projectId }, orderBy: { slug: 'asc' } }))
     .map(c => { stamp('connections', c.slug, c.updatedAt); return { key: c.slug, name: c.name, type: c.type }; });
   for (const k of Object.keys(parts) as Kind[]) parts[k] = strip(parts[k]);
-  return { parts, stamps };
+  return { parts, stamps, notApproved };
+}
+
+async function approvedOnly<R extends any[], F extends any[]>(projectId: string, rules: R, flows: F): Promise<{ rules: R; flows: F; notApproved: { kind: Kind; key: string; name: string }[] }> {
+  const { reviewRequired } = await import('../services/governance.service.js'); const required = await reviewRequired(projectId);
+  const { contentOf, refOfVersion } = await import('../services/live-version.js');
+  const rv = await prisma.ruleVersion.findMany({ where: { rule: { projectId }, status: 'PUBLISHED' }, orderBy: { version: 'asc' } });
+  const fv = await prisma.flowVersion.findMany({ where: { flow: { projectId }, status: 'PUBLISHED' }, orderBy: { version: 'asc' } });
+  const ruleLive = new Map(rv.map(v => [v.ruleId, v])); const flowLive = new Map(fv.map(v => [v.flowId, v]));   // the last one of each wins: the highest
+  const notApproved: { kind: Kind; key: string; name: string }[] = [];
+  const out = (kind: Kind, x: any) => { if (!required) return [x]; notApproved.push({ kind, key: x.slug, name: x.name }); return []; };
+  const inUse = (x: any) => String(x.status) !== 'ARCHIVED';                 // an archived rule runs nowhere
+  return { notApproved,
+    rules: rules.filter(inUse).flatMap(r => { const v = ruleLive.get(r.id); if (!v) return out('rules', r);
+      const ref = refOfVersion(v); return [{ ...r, ...contentOf(v), version: v.version, status: 'PUBLISHED', ...(ref !== undefined && { libraryRef: ref }) }]; }) as R,
+    flows: flows.filter(inUse).flatMap(f => { const v = flowLive.get(f.id); if (!v) return out('flows', f);
+      return [{ ...f, graph: v.graph, inputSchema: v.inputSchema, outputSchema: v.outputSchema, version: v.version, status: 'PUBLISHED' }]; }) as F,
+  };
 }
 
 export async function exportBundle(q: { projectId?: string; product?: string; releaseId?: string; parts?: string }, user: AuthUser): Promise<Bundle> {
@@ -164,8 +188,16 @@ function validateShape(b: any) {
 // ---------------------------------------------------------------------------------------------- compare
 const same = (a: any, b: any) => JSON.stringify(norm(a)) === JSON.stringify(norm(b));
 // compare content, not bookkeeping: version and status move on every publish
-function norm(o: any): any { if (!o || typeof o !== 'object') return o; if (Array.isArray(o)) return o.map(norm); const { version: _v, status: _s, ...rest } = o; return Object.fromEntries(Object.keys(rest).sort().map(k => [k, norm(rest[k])])); }
-function fieldsChanged(a: any, b: any) { const ks = new Set([...Object.keys(a || {}), ...Object.keys(b || {})]); return Array.from(ks).filter(k => k !== 'key' && k !== 'version' && k !== 'status' && JSON.stringify(norm(a?.[k])) !== JSON.stringify(norm(b?.[k]))); }
+// and what is empty is empty, however it was stored; where a library line came from is worked out again, not content
+const none = (v: any) => v == null || (typeof v === 'object' && !Object.keys(v).length);
+function norm(o: any): any {
+  if (!o || typeof o !== 'object') return o; if (Array.isArray(o)) return o.map(norm);
+  const { version: _v, status: _s, ...rest } = o;
+  for (const k of ['ruleVariables', 'inputSchema', 'outputSchema', 'libraryRef']) if (none(rest[k])) delete rest[k];
+  if (rest.libraryRef?.itemId) { const { origins: _o, version: _lv, diff, ...ref } = rest.libraryRef; rest.libraryRef = { ...ref, ...(!none(diff) && { diff }) }; }
+  return Object.fromEntries(Object.keys(rest).sort().map(k => [k, norm(rest[k])]));
+}
+function fieldsChanged(a: any, b: any) { const x = norm(a || {}), y = norm(b || {}); return Array.from(new Set([...Object.keys(x), ...Object.keys(y)])).filter(k => k !== 'key' && JSON.stringify(x[k]) !== JSON.stringify(y[k])); }
 
 export function diff(from: Bundle['parts'], to: Bundle['parts']) {
   const out: { kind: Kind; key: string; change: 'added' | 'removed' | 'changed'; fields?: string[] }[] = [];
@@ -204,6 +236,22 @@ export async function previewImport(projectId: string, bundle: Bundle, user: Aut
 }
 
 // ---------------------------------------------------------------------------------------------- apply
+/** Going live: what callers get counts, not the working copy. The rules and flows whose approved content is not the bundle's. */
+async function notLive(projectId: string, kind: Kind, items: any[]): Promise<string[]> {
+  const { contentOf, liveVersionOf } = await import('../services/live-version.js'); const out: string[] = [];
+  for (const x of items) {
+    if (kind === 'rules') {
+      const r = await prisma.rule.findFirst({ where: { projectId, slug: x.key }, select: { id: true } }); const v = r && await liveVersionOf(r.id);
+      if (v && !same({ ...contentOf(v) }, { ...contentOf(v), ...Object.fromEntries(['definition', 'ruleVariables', 'inputSchema', 'outputSchema'].filter(k => k in x).map(k => [k, x[k]])) })) out.push(x.key);
+    } else {
+      const f = await prisma.flow.findFirst({ where: { projectId, slug: x.key }, select: { id: true } });
+      const v = f && await prisma.flowVersion.findFirst({ where: { flowId: f.id, status: 'PUBLISHED' }, orderBy: { version: 'desc' } });
+      if (v && !same(v.graph, x.graph)) out.push(x.key);
+    }
+  }
+  return out;
+}
+
 /**
  * Write a bundle into a project: create or update by key, never delete. `skip` = "kind:key" left as they are
  * (conflicts the user chose to keep). `publish` = changed rules and flows go live (rollback, promote).
@@ -213,12 +261,14 @@ export async function applyBundle(projectId: string, bundle: Bundle, user: AuthU
   // going live needs an approval: an approved rollback / fix-session revert says so; a plain import where the project
   // requires review brings everything in as drafts (each one then goes through approval like any edit)
   const gov = await import('../services/governance.service.js');
+  const { liveVersionOf } = await import('../services/live-version.js'); const { refFor } = await import('./library.js');
   const publishAsked = !!opts.publish;
   opts = { ...opts, publish: publishAsked && (!!opts.approved || !(await gov.reviewRequired(p.id))) };
   const keptDraft: string[] = [];
   const skip = new Set(opts.skip || []);
   const preview = await previewImport(p.id, bundle, user);
   const todo = new Set(preview.rows.filter(r => r.change === 'added' || r.change === 'changed' || r.change === 'conflict').map(r => `${r.kind}:${r.key}`).filter(k => !skip.has(k)));
+  if (opts.publish) for (const k of ['rules', 'flows'] as Kind[]) for (const x of await notLive(p.id, k, bundle.parts[k] || [])) if (!skip.has(`${k}:${x}`)) todo.add(`${k}:${x}`);
   const go = (k: Kind, key: string) => todo.has(`${k}:${key}`);
   const done: string[] = [];
   const P = bundle.parts;
@@ -260,18 +310,21 @@ export async function applyBundle(projectId: string, bundle: Bundle, user: AuthU
   const topicId = new Map(Array.from(topicKeys(await prisma.topic.findMany({ where: { projectId: p.id, deletedAt: null }, orderBy: { createdAt: 'asc' } }))).map(([id, k]) => [k, id]));
   for (const r of P.rules || []) if (go('rules', r.key)) {
     const hit = await prisma.rule.findFirst({ where: { projectId: p.id, slug: r.key } });
-    const data: any = { name: r.name || r.key, description: r.description ?? null, type: r.type, topicId: r.topic ? topicId.get(r.topic) || null : null, library: !!r.library, libraryRef: r.libraryRef ?? undefined,
-      definition: r.definition ?? {}, inputSchema: r.inputSchema ?? undefined, outputSchema: r.outputSchema ?? undefined, tags: r.tags || [] };
+    const data: any = { name: r.name || r.key, description: r.description ?? null, type: r.type, topicId: r.topic ? topicId.get(r.topic) || null : null, library: !!r.library, definition: r.definition ?? {}, tags: r.tags || [] };
+    // what the bundle does not hold (one from before variables were kept): going live, that comes from what is live now,
+    // never from a draft someone has open; as an import it stays as it is
+    const liveNow: any = hit && opts.publish ? await liveVersionOf(hit.id) : null;
+    for (const k of ['ruleVariables', 'inputSchema', 'outputSchema'] as const) if (k in r || liveNow) data[k] = (k in r ? r[k] : liveNow[k]) ?? Prisma.DbNull;
+    if ('libraryRef' in r) data.libraryRef = (await refFor(r.type, r.libraryRef, data.definition)) ?? Prisma.DbNull;
     // a rollback restores what was live: a decision that was never live keeps its own lines (its newer work is not
     // the release's to take back); it is listed so whoever rolled back can see it
-    if (hit && opts.publish && !(await prisma.ruleVersion.findFirst({ where: { ruleId: hit.id, status: 'PUBLISHED' as any }, select: { id: true } }))) { keptDraft.push(r.key); continue; }
+    if (hit && opts.publish && !liveNow) { keptDraft.push(r.key); continue; }
     let rule;
     if (hit) rule = await prisma.rule.update({ where: { id: hit.id }, data: { ...data, version: hit.version + 1, status: 'DRAFT' } });
     else rule = await prisma.rule.create({ data: { ...data, projectId: p.id, slug: r.key, createdById: user.userId } });
     if (opts.publish) {
-      await prisma.ruleVersion.create({ data: { ruleId: rule.id, version: rule.version, definition: rule.definition as any, inputSchema: rule.inputSchema as any, outputSchema: rule.outputSchema as any, status: 'PUBLISHED', message: opts.message || 'Imported', createdById: user.userId } }).catch(() => {});
-      await prisma.rule.update({ where: { id: rule.id }, data: { status: 'PUBLISHED' } });
-      await gov.audit(p.id, user, 'rule.publish', 'rule', rule.id, { version: rule.version, via: opts.message || 'import' });
+      const version = await (await import('../services/live-version.js')).writeLive(rule, { message: opts.message || 'Imported', userId: user.userId });
+      await gov.audit(p.id, user, 'rule.publish', 'rule', rule.id, { version, via: opts.message || 'import' });
     }
     done.push(`rules:${r.key}`);
   }
@@ -321,10 +374,10 @@ export async function applyBundle(projectId: string, bundle: Bundle, user: AuthU
 /** The full snapshot a new release keeps (immutable: a release is never edited, only revoked). */
 export async function snapshotFor(projectId: string, name: string): Promise<Bundle> {
   const p = await prisma.project.findUnique({ where: { id: projectId } });
-  const { parts } = await build(projectId);
+  const { parts, notApproved } = await build(projectId, { approved: true });
   const envs = await prisma.environment.findMany({ where: { projectId }, select: { name: true, overrides: true } });
   const envValues = envs.filter(e => e.overrides && Object.keys(e.overrides as any).length).map(e => ({ environment: e.name, values: e.overrides as any }));
-  return { format: 'xrules-bundle', version: 1, exportedAt: new Date().toISOString(), source: { projectId, project: p?.name || '', environment: currentEnvironment(), release: name }, parts, ...(envValues.length ? { envValues } : {}) };
+  return { format: 'xrules-bundle', version: 1, exportedAt: new Date().toISOString(), source: { projectId, project: p?.name || '', environment: currentEnvironment(), release: name }, parts, ...(notApproved.length && { notApproved }), ...(envValues.length ? { envValues } : {}) };
 }
 
 export async function compareReleases(aId: string, bId: string, user: AuthUser) {

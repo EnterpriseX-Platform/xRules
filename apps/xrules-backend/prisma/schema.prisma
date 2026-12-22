@@ -871,6 +871,8 @@ model Execution {
   flow        Flow?   @relation(fields: [flowId], references: [id], onDelete: Cascade)
   flowVersion Int?
   environment String?
+  /// a product decided or refused by its id, without a rule or flow of its own: the project it belongs to
+  projectId   String?
 
   trace    Json?
   // Decision flows: findings returned to the caller and which data snapshots were read.

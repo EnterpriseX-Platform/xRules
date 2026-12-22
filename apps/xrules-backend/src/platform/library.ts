@@ -12,6 +12,7 @@ import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertProjectAccess } from '../services/_access.js';
 import { generateSlug } from '../utils/slug.js';
 import type { AuthUser } from '../middleware/auth.js';
+import { isLiveContent, keepRef, liveVersionOf, refOfVersion, writeLive } from '../services/live-version.js';
 
 export type Mode = 'use' | 'extend' | 'own';
 export type Diff = { off?: string[]; added?: { after: string | null; line: any; replaces?: string }[]; props?: Record<string, any> };
@@ -77,7 +78,7 @@ export async function baseOf(item: { id: string; definition: any; version: numbe
   const v = pin === 'latest'
     ? await prisma.ruleVersion.findFirst({ where: { ruleId: item.id, status: 'PUBLISHED' as any }, orderBy: { version: 'desc' } })
     : await prisma.ruleVersion.findFirst({ where: { ruleId: item.id, version: Number(pin) } });
-  return v ? { definition: v.definition as any, version: v.version } : { definition: item.definition as any, version: item.version };
+  return v ? { definition: v.definition as any, version: v.version, approved: String(v.status) === 'PUBLISHED' } : { definition: item.definition as any, version: item.version, approved: false };
 }
 async function latestApproved(itemId: string) {
   return (await prisma.ruleVersion.findFirst({ where: { ruleId: itemId, status: 'PUBLISHED' as any }, orderBy: { version: 'desc' }, select: { version: true } }))?.version ?? null;
@@ -88,20 +89,74 @@ async function productOf(r: { topicId: string | null }) {
   return t?.product || t?.name || '';
 }
 
-/** Work a reference out again from its library item (after the item is approved, the pin moves or the difference changes). */
-export async function refresh(ruleId: string) {
+/**
+ * Work a reference out again from its library item (after the item is approved, the pin moves or the difference changes).
+ * An approved library version goes live in the step at once. local = the product's own difference changed: that waits for approval.
+ */
+export async function refresh(ruleId: string, o: { local?: boolean } = {}) {
   const r = await prisma.rule.findUnique({ where: { id: ruleId } }); const ref = refOf(r);
   if (!r || !ref || ref.mode === 'own') return r;
   const item = await prisma.rule.findUnique({ where: { id: ref.itemId } }); if (!item) return r;
-  const base = await baseOf(item, ref.pin);
-  const m = materialize(r.type, base, ref.mode === 'extend' ? ref.diff : undefined, await productOf(r));
-  return prisma.rule.update({ where: { id: r.id }, data: { definition: m.definition, libraryRef: { ...ref, version: base.version, origins: m.origins } as any } });
+  const base = await baseOf(item, ref.pin); const product = await productOf(r);
+  const m = materialize(r.type, base, ref.mode === 'extend' ? ref.diff : undefined, product);
+  const out = await prisma.rule.update({ where: { id: r.id }, data: { definition: m.definition, libraryRef: { ...ref, version: base.version, origins: m.origins } as any } });
+  if (o.local || !base.approved) return out;
+  if (out.status === 'PUBLISHED') await writeLive(out, { message: `Library ${item.name} v${base.version}`, userId: r.createdById });
+  else await refreshLive(out, item);
+  return prisma.rule.findUnique({ where: { id: r.id } });
+}
+
+/**
+ * A draft is open on the step: what is live takes the approved library version and keeps the difference that was approved,
+ * the draft stays a draft. It goes by the reference the live version was made from, not by the draft's: a live version
+ * that was fixed to one library version, or is from before references were kept with versions, stays as it is.
+ */
+async function refreshLive(r: any, item: any) {
+  const live = await liveVersionOf(r.id); const ref = refOfVersion(live) as Ref | null | undefined;
+  if (!live || !ref || ref.itemId !== item.id || ref.mode === 'own' || ref.pin !== 'latest') return;
+  const base = await baseOf(item, 'latest'); if (!base.approved || base.version === ref.version) return;
+  await writeLive(r, { message: `Library ${item.name} v${base.version}`, userId: r.createdById, libraryRef: { ...ref, version: base.version },
+    definition: materialize(r.type, base, ref.mode === 'extend' ? ref.diff : undefined, '').definition });
+}
+
+/** The reference that gives this definition: the difference against the library version it was made from. */
+export async function refFor(type: string, ref: any, definition: any): Promise<any> {
+  if (!ref?.itemId || ref.mode === 'own') return ref ?? null;
+  const item = await prisma.rule.findUnique({ where: { id: ref.itemId } }); if (!item) return ref;
+  const base = await baseOf(item, ref.version ?? ref.pin); const diff = deriveDiff(type, base.definition, definition);
+  return { ...ref, version: base.version, mode: emptyDiff(diff) ? 'use' : 'extend', diff, origins: materialize(type, base, diff, '').origins };
+}
+/** The reference to put back with a version's content (draft discarded, version restored). A version from before references
+ *  were kept: the library version it is closest to, fixed there. Nobody knows what it followed, and following the latest
+ *  would put a mix live that nobody approved; the step can be set to follow the latest again. */
+export async function refOfContent(rule: any, version: any): Promise<any> {
+  const kept = refOfVersion(version);
+  if (kept !== undefined) return kept && refFor(rule.type, kept, version.definition);
+  const ref = refOf(rule); if (!ref || ref.mode === 'own') return rule.libraryRef ?? null;
+  const versions = await prisma.ruleVersion.findMany({ where: { ruleId: ref.itemId, status: 'PUBLISHED' as any }, orderBy: { version: 'desc' } });
+  let best: { version: number; n: number } | null = null;
+  for (const v of versions) { const d = deriveDiff(rule.type, v.definition, version.definition); const n = (d.off?.length || 0) + (d.added?.length || 0) + Object.keys(d.props || {}).length;
+    if (!best || n < best.n) best = { version: v.version, n }; }
+  return best ? refFor(rule.type, { ...ref, pin: best.version, version: best.version }, version.definition) : ref;
+}
+
+
+/** The product's own difference changed: a step that was live becomes a draft; its published version keeps running. */
+async function asDraft(ruleId: string) {
+  const r = await prisma.rule.findUnique({ where: { id: ruleId } }); if (!r || String(r.status) !== 'PUBLISHED') return;
+  const live = await liveVersionOf(ruleId);
+  await prisma.rule.update({ where: { id: ruleId }, data: { status: 'DRAFT', ...(live && { version: Math.max(r.version, live.version) + 1 }) } });
 }
 
 /** Every reference that follows the latest approved version takes the item's new version. */
 export async function refreshUsers(itemId: string) {
   const refs = await usersOf(itemId);
-  for (const r of refs) if (refOf(r)!.mode !== 'own' && refOf(r)!.pin === 'latest') await refresh(r.id);
+  const item = await prisma.rule.findUnique({ where: { id: itemId } });
+  for (const r of refs) {
+    if (String(r.status) === 'ARCHIVED') continue;                              // out of use: it takes the newest version when it is published again
+    if (refOf(r)!.mode !== 'own' && refOf(r)!.pin === 'latest') await refresh(r.id);
+    else if (item && String(r.status) !== 'PUBLISHED') await refreshLive(r, item);   // the draft left the library, what is live follows it
+  }
   return refs.length;
 }
 async function usersOf(itemId: string) {
@@ -117,7 +172,7 @@ export async function onLocalEdit(ruleId: string) {
   const diff = deriveDiff(r.type, base.definition, r.definition);
   const mode: Mode = emptyDiff(diff) ? 'use' : 'extend';
   await prisma.rule.update({ where: { id: r.id }, data: { libraryRef: { ...ref, mode, diff } as any } });
-  await refresh(r.id);
+  await refresh(r.id, { local: true });
 }
 
 async function newSlug(projectId: string, name: string) {
@@ -126,12 +181,15 @@ async function newSlug(projectId: string, name: string) {
   return slug;
 }
 
-/** Put a copy of a decision into the library as its first approved version (it is live already where it came from). */
+/** Put a copy of a decision into the library. It is approved there only when it is live already where it came from (or the
+ *  organization works without approval); a draft becomes a draft item, approved like any other library change. */
 async function newItem(src: any, user: AuthUser) {
+  const { reviewRequired } = await import('../services/governance.service.js');
+  const approved = (await isLiveContent(src)) || !(await reviewRequired(src.projectId));
   const slug = await newSlug(src.projectId, `${src.name} library`);
   const item = await prisma.rule.create({ data: { projectId: src.projectId, name: src.name, slug, alias: slug, type: src.type, definition: src.definition || {}, ruleVariables: src.ruleVariables ?? undefined,
-    description: src.description, library: true, status: 'PUBLISHED', version: 1, createdById: user.userId } });
-  await prisma.ruleVersion.create({ data: { ruleId: item.id, version: 1, definition: item.definition as any, status: 'PUBLISHED', message: `Moved to library from ${src.name}`, createdById: user.userId } });
+    description: src.description, library: true, status: approved ? 'PUBLISHED' : 'DRAFT', version: 1, createdById: user.userId } });
+  if (approved) await writeLive(item, { message: `Moved to library from ${src.name}`, userId: user.userId });
   return item;
 }
 /** Point a rule at an item; what it holds beyond the item is kept as its difference. */
@@ -139,6 +197,7 @@ async function attach(ruleId: string, itemId: string) {
   const r = await prisma.rule.findUnique({ where: { id: ruleId } }); if (!r) return;
   await prisma.rule.update({ where: { id: ruleId }, data: { libraryRef: { itemId, mode: 'use', pin: 'latest' } as any } });
   await onLocalEdit(ruleId);
+  await keepRef(ruleId, r.createdById);
 }
 
 /** Move to library: the first decision becomes the item; each one given switches to Use (or Extend when it differs). */
@@ -203,8 +262,13 @@ export async function setRef(ruleId: string, data: { mode?: Mode; pin?: 'latest'
     if (ref.mode === 'own') next.diff = deriveDiff(r.type, (await baseOf(item, next.pin)).definition, r.definition);
     next.mode = 'extend'; delete next.copiedFrom;
   }
+  // another approved library version goes live as it always did; other lines than the approved ones wait for approval
+  const base = await baseOf(item, next.pin); const lines = (x: Ref) => (x.mode === 'extend' ? x.diff : undefined);
+  const local = next.mode !== 'own' && (!base.approved || JSON.stringify(materialize(r.type, base, lines(next), '').definition) !== JSON.stringify(materialize(r.type, base, lines(ref.mode === 'own' ? { ...ref, mode: 'extend', diff: deriveDiff(r.type, base.definition, r.definition) } : ref), '').definition));
+  if (local) await asDraft(r.id);
   await prisma.rule.update({ where: { id: r.id }, data: { libraryRef: next as any } });
-  await refresh(r.id);
+  await refresh(r.id, { local });
+  if (!local) await keepRef(r.id, user.userId);
   return info(r.id, user);
 }
 
@@ -215,8 +279,9 @@ export async function toggleLine(ruleId: string, data: { key: string; off: boole
   await assertProjectAccess(r.projectId, user, 'write');
   const off = new Set(ref.diff?.off || []); if (data.off) off.add(data.key); else off.delete(data.key);
   const diff: Diff = { ...(ref.diff || {}), off: Array.from(off) };
+  await asDraft(r.id);
   await prisma.rule.update({ where: { id: r.id }, data: { libraryRef: { ...ref, diff, mode: emptyDiff(diff) ? 'use' : 'extend' } as any } });
-  await refresh(r.id);
+  await refresh(r.id, { local: true });
   return info(r.id, user);
 }
 
@@ -244,7 +309,9 @@ export async function info(ruleId: string, user: AuthUser) {
     out.lines = lines.map((l, i) => ({ key: keys[i], line: l, from: 'Own' }));
     return out;
   }
-  const origins = ref.origins || [];
+  // not kept with a version or a release: worked out again when it is missing
+  const origins = ref.origins?.length === lines.length ? ref.origins
+    : materialize(r.type, await baseOf(item, ref.version ?? ref.pin), ref.mode === 'extend' ? ref.diff : undefined, await productOf(r)).origins || [];
   out.lines = lines.map((l, i) => ({ key: keys[i], line: l, from: origins[i] || '', local: !/^Library/.test(origins[i] || '') }));
   const base = await baseOf(item, ref.pin); const bl = linesOf(r.type, base.definition); const bk = keysOf(r.type, bl);
   out.off = (ref.diff?.off || []).map(k => ({ key: k, line: bl[bk.indexOf(k)] })).filter(x => x.line);
@@ -416,7 +483,9 @@ export async function newProduct(data: { topicId: string; product: string; name?
         ...(ref && { libraryRef: { itemId: ref.itemId, mode: 'own', pin: ref.pin, copiedFrom: { id: ref.itemId, name: r.name, version: ref.version ?? 1 } } as any }) } });
       map.set(r.id, c.id);
     } else {
-      const c = await prisma.rule.create({ data: { projectId: src.projectId, topicId: t.id, name: r.name, slug, alias: slug, type: r.type, definition: r.definition || {}, ruleVariables: r.ruleVariables ?? undefined, createdById: user.userId, status: 'PUBLISHED',
+      const c = await prisma.rule.create({ data: { projectId: src.projectId, topicId: t.id, name: r.name, slug, alias: slug, type: r.type, definition: r.definition || {}, ruleVariables: r.ruleVariables ?? undefined, createdById: user.userId,
+        // the source's own lines come along; when they were never approved there, they are not approved here either
+        status: mode === 'extend' && !(await isLiveContent(r)) ? 'DRAFT' : 'PUBLISHED',
         libraryRef: { itemId: ref.itemId, mode, pin: ref.pin, diff: mode === 'extend' ? ref.diff || {} : {} } as any } });
       await refresh(c.id); map.set(r.id, c.id);
     }

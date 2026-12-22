@@ -17,11 +17,11 @@ export default function ExecutionDetailPage() {
   return (
     <div className="page-pad">
       <PageHead title={`${e.name}${e.input?.context?.action ? ` · ${e.input.context.action}` : ''}`}
-        sub={<span className="inline-flex flex-wrap items-center gap-2">{fmtTime(e.createdAt)} · {e.duration} ms{e.environment ? ` · ${e.environment}` : ''}<span className="inline-flex gap-2 items-center">{s.error ? <Tag tone="red">{s.error} error{s.error === 1 ? '' : 's'}</Tag> : <Tag tone="green">Passed</Tag>}{s.warning ? <Tag tone="orange">{s.warning} warning{s.warning === 1 ? '' : 's'}</Tag> : null}{s.skipped ? <Tag>{s.skipped} skipped</Tag> : null}</span></span>} />
+        sub={<span className="inline-flex flex-wrap items-center gap-2">{fmtTime(e.createdAt)} · {e.duration} ms{e.environment ? ` · ${e.environment}` : ''}<span className="inline-flex gap-2 items-center">{e.status === 'FAILED' ? <Tag tone="red">Failed: no decision</Tag> : s.error ? <Tag tone="red">{s.error} error{s.error === 1 ? '' : 's'}</Tag> : <Tag tone="green">Passed</Tag>}{s.warning ? <Tag tone="orange">{s.warning} warning{s.warning === 1 ? '' : 's'}</Tag> : null}{s.skipped ? <Tag>{s.skipped} skipped</Tag> : null}</span></span>} />
       <div className="grid gap-4 items-start lg:grid-cols-[1fr_360px]">
         <div className="bg-white">
           <div className="px-4 h-12 flex items-center text-[16px] border-b border-[#e0e0e0]">Findings returned to the caller</div>
-          {findings.length === 0 && <div className="px-4 py-6 text-[14px] text-[#525252]">No findings</div>}
+          {findings.length === 0 && <div className="px-4 py-6 text-[14px] text-[#525252]">{e.status === 'FAILED' && e.error ? e.error : 'No findings'}</div>}
           {findings.map((f, i) => (
             <div key={i} className="px-4 py-3 border-b border-[#e0e0e0] flex gap-4">
               <div className="w-[88px] shrink-0"><Tag tone={SEV[f.severity] || 'gray'}>{f.severity}</Tag></div>

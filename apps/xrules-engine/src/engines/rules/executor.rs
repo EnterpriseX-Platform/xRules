@@ -101,6 +101,12 @@ impl<'a> RulesExecutor<'a> {
                     EngineError::Validation("Invalid DMN input count".to_string())
                 })?;
 
+                // "any value" does not read the field: a request without an optional field still matches
+                let cell = rule_input.trim();
+                if cell == "-" || cell.is_empty() {
+                    continue;
+                }
+
                 let actual_value = self.extract_value(input, &dmn_input.name)?;
 
                 if !self.evaluate_feel(&actual_value, rule_input)? {

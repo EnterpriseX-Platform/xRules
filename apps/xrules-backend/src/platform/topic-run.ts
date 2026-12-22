@@ -4,6 +4,7 @@
 import { prisma } from '../config/database.js';
 import { NotFoundError } from '../utils/errors.js';
 import { tableWords } from '../services/rule-tables.js';
+import { callerText, failedSteps, inMode, runMode, runnable, servedPlan, StepFailedError, type ServedPlan } from './served.js';
 
 const SYSTEM = { userId: '__system__', email: 'test@xrules', tenantId: '*', roles: ['OWNER'] } as any;
 const REASON_KEYS = new Set(['reasons', 'reason', 'reasonText', 'outcome', 'decisionResult', 'clear', 'setDecision', '_errors', '_trace', '_unknown']);
@@ -44,49 +45,74 @@ export function clearReasons(codes: string[], specs: string[], info: (c: string)
   gone.forEach(c => codes.splice(codes.indexOf(c), 1)); return gone;
 }
 
-export async function runTopic(topicId: string, input: any, opts: { overrides?: Record<string, any>; cacheMs?: number; serve?: boolean } = {}) {
+/**
+ * serve: a decision for a caller (the API, bulk runs, decide-from-database). It runs approved versions only, and a step that
+ * fails gives a StepFailedError instead of a decision (platform/served.ts). Without it, or inside a draft run of an API or a
+ * flow in the Studio, the working copies run and a failed step shows in the trace.
+ */
+type ServeOptions = { overrides?: Record<string, any>; serve?: boolean; plan?: ServedPlan };
+
+/** What a run works with: the plan of a served run, else the live release for a draft API run, else the working copies. */
+async function sourcesOf(t: any, opts: ServeOptions, cacheMs = 0) {
+  const extra = opts.overrides || {};
+  if (opts.plan || (opts.serve && runMode() !== 'draft')) {
+    const plan = opts.plan || await (cacheMs ? cached(`p|${t.id}|${await servingKey()}`, cacheMs, () => servedPlan(t)) : servedPlan(t));
+    return { plan, overrides: extra, release: plan.release };
+  }
+  const live = opts.serve ? await (await import('./units.js')).servingOverrides(t) : null;
+  return { plan: null, overrides: live ? { ...live.overrides, ...extra } : extra, release: live ? { id: live.releaseId, name: live.release, scope: live.scope || 'product' as const } : null };
+}
+/** The operation's pinned environment or release: two operations of one product may serve different releases. */
+async function servingKey() { const p = (await import('./units.js')).servingPin.getStore(); return `${p?.environment ?? ''}|${p?.releaseId ?? ''}`; }
+
+export async function runTopic(topicId: string, input: any, opts: ServeOptions & { cacheMs?: number; scorecards?: boolean } = {}) {
   const t = opts.cacheMs ? await cached(`t|${topicId}`, opts.cacheMs, () => prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }))
     : await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
   if (!t) throw new NotFoundError('Topic');
   const { withDecisionDate, decisionDateIn } = await import('../services/table-eval.js');
   const set = topicSettings(t);
+  const { plan, overrides, release } = await sourcesOf(t, opts, opts.cacheMs);
   // a case's own decision date wins over the topic's
-  // serving runs the release live in this environment (platform/units.ts); studio and test runs keep reading drafts
-  const served = opts.serve ? await (await import('./units.js')).servingOverrides(t) : null;
-  const overrides = served ? { ...served.overrides, ...(opts.overrides || {}) } : (opts.overrides || {});
-  const res: any = await withDecisionDate(decisionDateIn(input) || set.decisionDate, () => runSteps(t, input, set, overrides, opts.cacheMs || 0));
+  const res: any = await inMode(plan ? 'served' : 'draft', () => withDecisionDate(decisionDateIn(input) || set.decisionDate, () => runSteps(t, input, set, overrides, opts.cacheMs || 0, plan)));
+  if (plan) assertDecided(res.trace, t.id, release);
   // live decisions keep each library scorecard's own answer for the model validation report (never blocks the decision)
-  if (opts.serve) import('./scorecard-results.js').then(m => m.recordScorecards(t.id, res.trace, served?.release)).catch(() => {});
-  return served ? Object.assign(res, { release: { id: served.releaseId, name: served.release, scope: served.scope || 'product' } }) : res;
+  if (opts.serve && opts.scorecards !== false) import('./scorecard-results.js').then(m => m.recordScorecards(t.id, res.trace, release?.name)).catch(() => {});
+  return release ? Object.assign(res, { release }) : res;
 }
 
-/** A topic loaded once for many rows (batch runs): the release it serves, its rules per product, the catalogue and words.
+/** Fail closed: a decision with a failed step is not given, because the step could have declined or cut the amount. */
+function assertDecided(trace: any[], topicId: string, release: any) {
+  const failed = failedSteps(trace);
+  if (failed.length) throw new StepFailedError(failed, trace, topicId, release);
+}
+
+/** A topic loaded once for many rows (batch runs): what it serves, its rules per product, the catalogue and words.
  *  decide() gives the same answer as runTopic() but reads nothing from the database after the first row of each product. */
-export async function compileTopic(topicId: string, opts: { serve?: boolean; overrides?: Record<string, any> } = {}) {
+export async function compileTopic(topicId: string, opts: ServeOptions = {}) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
   if (!t) throw new NotFoundError('Topic');
   const { withDecisionDate, decisionDateIn } = await import('../services/table-eval.js');
   const set = topicSettings(t);
-  const served = opts.serve ? await (await import('./units.js')).servingOverrides(t as any) : null;
-  const overrides = served ? { ...served.overrides, ...(opts.overrides || {}) } : (opts.overrides || {});
+  const { plan, overrides, release } = await sourcesOf(t, opts);
   const preps = new Map<string, Promise<PreparedSteps>>();
   const prepFor = (product: string | null) => {
-    let p = preps.get(product ?? ''); if (!p) { p = prepareSteps(t, product, overrides, 0); preps.set(product ?? '', p); p.catch(() => preps.delete(product ?? '')); }
+    let p = preps.get(product ?? ''); if (!p) { p = prepareSteps(t, product, overrides, 0, undefined, plan); preps.set(product ?? '', p); p.catch(() => preps.delete(product ?? '')); }
     return p;
   };
-  const release = served ? { id: served.releaseId, name: served.release } : null;
   return {
-    topic: t, set, release,
+    topic: t, set, release: release ? { id: release.id, name: release.name } : null,
     async decide(input: any, o: { lines?: boolean } = {}): Promise<{ output: any; trace: any[] }> {
       const product = typeof input?.product === 'string' && input.product.trim() ? input.product.trim() : t.product || null;
       const prep = await prepFor(product);
-      return withDecisionDate(decisionDateIn(input) || set.decisionDate, () => execSteps(prep, input, set, o));
+      const res = await inMode(plan ? 'served' : 'draft', () => withDecisionDate(decisionDateIn(input) || set.decisionDate, () => execSteps(prep, input, set, o)));
+      if (plan) assertDecided(res.trace, t.id, release);
+      return res;
     },
   };
 }
 
 // API calls (topicCall node) read the topic's decisions, settings and reason list through a short cache:
-// an edit reaches the API within cacheMs; Test runs and Studio runs never use it.
+// a newly published version reaches the API within cacheMs; Test runs and Studio runs never use it.
 const hot = new Map<string, { at: number; v: Promise<any> }>();
 function cached<T>(key: string, ms: number, load: () => Promise<T>): Promise<T> {
   const c = hot.get(key);
@@ -95,28 +121,39 @@ function cached<T>(key: string, ms: number, load: () => Promise<T>): Promise<T> 
   return v;
 }
 
-async function runSteps(t: any, input: any, set: ReturnType<typeof topicSettings>, overrides: Record<string, any>, cacheMs = 0) {
+async function runSteps(t: any, input: any, set: ReturnType<typeof topicSettings>, overrides: Record<string, any>, cacheMs = 0, plan: ServedPlan | null = null) {
   const product = typeof input?.product === 'string' && input.product.trim() ? input.product.trim() : t.product || null;
-  return execSteps(await prepareSteps(t, product, overrides, cacheMs, input), input, set);
+  return execSteps(await prepareSteps(t, product, overrides, cacheMs, input, plan), input, set);
 }
 
 /** Everything a topic run reads from the database, loaded once: the rules (settings filled for one product), flows,
  *  the order they run in, the reason catalogue and the project's words. Pure data, so a batch can reuse it for every row. */
-export type PreparedSteps = { t: any; rules: any[]; flows: any[]; order: string[]; base: any; words: string[] };
-export async function prepareSteps(t: any, product: string | null, overrides: Record<string, any>, cacheMs = 0, input?: any): Promise<PreparedSteps> {
+export type PreparedSteps = { t: any; rules: any[]; flows: any[]; order: string[]; base: any; words: string[]; plan?: ServedPlan | null };
+export async function prepareSteps(t: any, product: string | null, overrides: Record<string, any>, cacheMs = 0, input?: any, plan: ServedPlan | null = null): Promise<PreparedSteps> {
   const topicId = t.id;
   const { withSettings } = await import('./product-settings.js');
   // a decision replaced for this run (approval ripple, a newer library version) and settings filled for the product
   const stages: any[] = Array.isArray(t.stages) ? (t.stages as any[]) : [];
   // an archived decision never runs; once the topic has steps, a decision taken out of every step does not run either
-  const staged = new Set(stages.flatMap((s: any) => (s?.items || []).map(String)));
+  const canRun = runnable(t);
+  // a served run takes each rule from the plan (approved versions); a rule that is not in it does not run
+  const inPlan = (r: any) => {
+    if (overrides[r.id]) return overrides[r.id].__notInRelease ? null : { ...r, ...(plan?.rules[r.id] || {}), definition: overrides[r.id], libraryRef: null };
+    if (!plan) return r;
+    const p = plan.rules[r.id]; if (!p) return null;
+    return { ...r, definition: p.definition, ruleVariables: p.ruleVariables, inputSchema: p.inputSchema, outputSchema: p.outputSchema, ...(p.version !== undefined && { version: p.version }), status: 'PUBLISHED',
+      // where each line came from is kept for the working copy only
+      libraryRef: r.libraryRef && typeof r.libraryRef === 'object' ? { ...r.libraryRef, origins: undefined } : r.libraryRef };
+  };
   const loadRules = async () => Promise.all((await prisma.rule.findMany({ where: { topicId, status: { not: 'ARCHIVED' as any } }, orderBy: { createdAt: 'asc' } }))
-    .filter(r => t.shape !== 'steps' || !stages.length || staged.has(r.id))
-    .map(r => { const x = overrides[r.id] ? { ...r, definition: overrides[r.id], libraryRef: null } : r; return withSettings(x, input, product).catch((e: any) => ({ ...x, settingError: String(e?.message || e) })); }));
-  const loadFlows = () => prisma.flow.findMany({ where: { topicId, status: { not: 'ARCHIVED' as any } }, orderBy: { createdAt: 'asc' } });
+    .filter(r => canRun(r.id)).map(inPlan).filter(Boolean)
+    .map((x: any) => withSettings(x, input, product).catch((e: any) => ({ ...x, settingError: String(e?.message || e) }))));
+  const loadFlows = async () => (await prisma.flow.findMany({ where: { topicId, status: { not: 'ARCHIVED' as any } }, orderBy: { createdAt: 'asc' } })).filter(f => !plan || f.id in plan.flows);
   const useCache = cacheMs > 0 && !Object.keys(overrides).length;
+  // served and draft runs never share an entry, nor do two sets of versions
+  const what = plan ? `served|${planKey(plan)}` : 'draft';
   const [rules, flows] = useCache
-    ? await Promise.all([cached(`r|${topicId}|${product ?? ''}`, cacheMs, loadRules), cached(`f|${topicId}`, cacheMs, loadFlows)])
+    ? await Promise.all([cached(`r|${topicId}|${product ?? ''}|${what}`, cacheMs, loadRules), cached(`f|${topicId}|${what}`, cacheMs, loadFlows)])
     : await Promise.all([loadRules(), loadFlows()]);
   const order: string[] = [];
   // within a step, a rule that works out a word runs before the rules that use it; else the step's own order
@@ -126,14 +163,15 @@ export async function prepareSteps(t: any, product: string | null, overrides: Re
   const { reasonCatalogue, wordPaths } = await import('../services/execute.service.js');
   const [base, words] = await Promise.all([useCache ? cached(`c|${t.projectId}`, cacheMs, () => reasonCatalogue(t.projectId)) : reasonCatalogue(t.projectId),
     useCache ? cached(`w|${t.projectId}`, cacheMs, () => wordPaths(t.projectId)) : wordPaths(t.projectId)]);
-  return { t, rules, flows, order, base, words };
+  return { t, rules, flows, order, base, words, plan };
 }
+const planKey = (p: ServedPlan) => `${p.release?.id ?? ''}|${Object.entries(p.rules).map(([id, r]) => `${id}@${r.version ?? ''}`).join(',')}|${Object.entries(p.flows).map(([id, v]) => `${id}@${v.version ?? (v.graph ? 'release' : 'working')}`).join(',')}`;
 
 /** Run the steps on one input with what prepareSteps loaded: no database reads for decisions, tables and calculations. */
 // loaded once: a dynamic import per row goes through the module loader every time (slow in the compiled build)
 let stepMods: Promise<[typeof import('../services/execute.service.js'), typeof import('../services/table-eval.js')]> | null = null;
 export async function execSteps(prep: PreparedSteps, input: any, set: ReturnType<typeof topicSettings>, opts: { lines?: boolean } = {}) {
-  const { t, rules, flows, order, base, words } = prep;
+  const { t, rules, flows, order, base, words, plan } = prep;
   const [{ executeRule }, { evaluateTable, rowMatches, usesGroupsOrReasons }] = await (stepMods ||= Promise.all([import('../services/execute.service.js'), import('../services/table-eval.js')]));
   // the list is shared between runs: each run gets its own copy to hang noReason on
   const catalogue = Object.assign([...base], { project: base.project, noReason: set.noReason });
@@ -180,8 +218,9 @@ export async function execSteps(prep: PreparedSteps, input: any, set: ReturnType
         o = r.type === 'DECISION_TABLE' && usesGroupsOrReasons(def) ? evaluateTable(def, ctx, catalogue) : ((await executeRule(r.id, ctx, { __definition: def, __rule: r, __words: words, __filled: true }, SYSTEM)) as any).output;
       } else {
         const { runArtifact } = await import('./runner.js');
-        const res = await runArtifact(t.projectId, f!.id, ctx, { draft: true });
-        if (res.error) throw new Error(res.error);
+        const p = plan?.flows[f!.id];
+        const res = await runArtifact(t.projectId, f!.id, ctx, !p ? { draft: true } : p.graph ? { graph: p.graph } : p.version ? { version: p.version } : { workingGraph: true });
+        if (res.error) throw Object.assign(new Error(res.error), { callerText: res.callerText });
         o = res.output;
       }
       take(o);
@@ -195,9 +234,13 @@ export async function execSteps(prep: PreparedSteps, input: any, set: ReturnType
         ...(step.errors && { lineErrors: step.errors }), ...(step.overrides && { overrides: step.overrides }) });
     } catch (e: any) {
       soFar();
-      trace.push({ id, name: r?.name || f?.name, error: String(e?.response?.data?.error?.message || e?.message || e) });
+      // the trace keeps the error as it was; a caller of the API reads callerText
+      const error = String(e?.response?.data?.error?.message || e?.message || e); const text = callerText(e);
+      trace.push({ id, name: r?.name || f?.name, error, ...(text !== error && { callerText: text }) });
     }
   }
+  // steps nobody approved yet did not run: the trace says so
+  for (const x of plan?.left || []) if (!rules.some(r => r.id === x.id) && !flows.some(y => y.id === x.id)) trace.push({ id: x.id, name: x.name, skipped: x.why });
   const top = topOf(codes);
   const d = decision as { value: string; step: string } | null;
   const final: any = { ...out, reasons: codes, reason: top?.code ?? null, // no reason raised: the catalogue's default entry (e.g. RF00 "Approve") gives the final reason text

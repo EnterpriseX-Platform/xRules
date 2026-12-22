@@ -152,7 +152,7 @@ async function runRuleDef(rule: any, definition: any, input: any) {
   const { evaluateTable, usesGroupsOrReasons } = await import('../services/table-eval.js');
   const local = r.type === 'DECISION_TABLE' && usesGroupsOrReasons(definition) ? evaluateTable(definition, input, await (await import('../services/execute.service.js')).reasonCatalogue(rule.projectId))
     : r.type === 'DECISION_TABLE' && String(definition?.hitPolicy).toUpperCase() === 'EVALUATE_ALL' ? executeDmnLocally(r, input) : await tryLocalExecutor(r, input, {});
-  if (local != null) return local;
+  if (local !== undefined) return local;
   const axios = (await import('axios')).default; const { env } = await import('../config/env.js');
   const resp = await axios.post(`${env.engineHubUrl}/api/v1/execute`, { rule: { type: rule.type, engine: rule.engine || 'rules', definition: transformDefinitionForEngine(r) }, input, context: { rule_id: rule.id } }, { timeout: 30000 });
   let out = resp.data && typeof resp.data === 'object' && 'output' in resp.data ? resp.data.output : resp.data;

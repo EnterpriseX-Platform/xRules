@@ -12,6 +12,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import { prisma } from '../config/database.js';
 import { validateApiKey } from '../services/apikeys.service.js';
 import { isReservedTenant, publicOrigin, GATEWAY_NAME, isCuid } from '../utils/public-url.js';
+import { callerText } from '../platform/served.js';
 import { handler as gateway, allow } from './gateway.routes.js';
 
 const r = Router();
@@ -88,7 +89,7 @@ async function decide(req: Request, res: Response, next: NextFunction, name: str
     if (p == null) {
       // no API under that name: a published rule with that name (slug or alias) answers, as /api/v1/rules/{id}/execute did
       if (name === GATEWAY_NAME) return notFound(res);
-      const rule = await prisma.rule.findFirst({ where: { status: 'PUBLISHED', OR: [{ slug: name }, { alias: name }], project: { workspace: { slug: req.params.tenant } } } as any, select: { id: true } });
+      const rule = await prisma.rule.findFirst({ where: { status: { not: 'ARCHIVED' }, versions: { some: { status: 'PUBLISHED' } }, OR: [{ slug: name }, { alias: name }], project: { workspace: { slug: req.params.tenant } } } as any, select: { id: true } });
       if (!rule) return notFound(res);
       const k = await keyOf(req, res); if (!k) return;
       req.url = `/v1/rules/${rule.id}/execute`;                  // handed on to publicExecute.routes (mounted at /api/v1)
@@ -139,15 +140,15 @@ r.get('/:tenant/:ver/decisions/:id', urlTenant, async (req, res, next) => {
   try {
     const k = await keyOf(req, res); if (!k) return;
     if (!isCuid(req.params.id)) return notFound(res);
-    const e: any = await prisma.execution.findUnique({ where: { id: req.params.id }, select: { id: true, status: true, output: true, error: true, duration: true, createdAt: true, requestId: true, apiKeyId: true, ruleId: true, flowId: true } });
+    const e: any = await prisma.execution.findUnique({ where: { id: req.params.id }, select: { id: true, status: true, output: true, error: true, lineage: true, projectId: true, duration: true, createdAt: true, requestId: true, apiKeyId: true, ruleId: true, flowId: true } });
     if (!e) return notFound(res);
-    const pid = e.ruleId ? (await prisma.rule.findUnique({ where: { id: e.ruleId }, select: { projectId: true } }))?.projectId
+    const pid = e.projectId ? e.projectId : e.ruleId ? (await prisma.rule.findUnique({ where: { id: e.ruleId }, select: { projectId: true } }))?.projectId
       : e.flowId ? (await prisma.flow.findUnique({ where: { id: e.flowId }, select: { projectId: true } }))?.projectId : null;
     const ws = pid ? (await prisma.project.findUnique({ where: { id: pid }, select: { workspaceId: true } }))?.workspaceId : null;
     if (ws !== k.workspaceId) return notFound(res);
     // the key that made the decision may read it back; other keys need the read scope
     if (e.apiKeyId !== k.keyId && !k.scopes?.includes('read')) return notFound(res);
-    res.json({ id: e.id, status: e.status, output: e.output, error: e.error || undefined, durationMs: e.duration, requestId: e.requestId, createTime: e.createdAt });
+    res.json({ id: e.id, status: e.status, output: e.output, error: e.error ? (e.lineage as any)?.callerText || callerText(new Error(e.error)) : undefined, durationMs: e.duration, requestId: e.requestId, createTime: e.createdAt });
   } catch (err) { next(err); }
 });
 

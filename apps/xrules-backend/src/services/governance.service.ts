@@ -1,5 +1,6 @@
 // Reviews / approvals. Publishing is blocked until an approved review exists when the project
 // requires review (project setting via env XRULES_REQUIRE_REVIEW=1 for now, per environment).
+import { contentOf } from './live-version.js';
 import { prisma } from '../config/database.js';
 import { AppError, ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertProjectAccess } from './_access.js';
@@ -17,6 +18,15 @@ export async function reviewRequired(projectId: string) {
 // here ({ method, path, graph }) never equalled the stored one and an approved API could not go live
 const stable = (v: any): any => Array.isArray(v) ? v.map(stable) : v && typeof v === 'object' && !(v instanceof Date) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, stable(v[k])])) : v;
 function content(snap: any) { return JSON.stringify(stable(snap?.definition ?? snap?.graph ?? snap?.operations ?? null)); }
+// a rule goes live with its variables and schemas too: an approval covers them. A request from before they were kept with
+// it covers them only while they are what is live already.
+const extras = (x: any) => { const { definition: _d, ...rest } = contentOf(x); return JSON.stringify(stable(rest)); };
+function covers(approved: any, now: any) {
+  if (content(approved) !== content(now)) return false;
+  if (!now || !('ruleVariables' in now)) return true;                                       // a flow or an API: all of it is in content()
+  if (approved && 'ruleVariables' in approved) return extras(approved) === extras(now);
+  return !now.liveExtras || extras(now.liveExtras) === extras(now);
+}
 
 export async function assertPublishable(projectId: string, targetType: string, targetId: string, _user: AuthUser) {
   const { assertTestsPass } = await import('../platform/testing.js');
@@ -28,7 +38,7 @@ export async function assertPublishable(projectId: string, targetType: string, t
   // an approval counts only for what was approved: any edit after it needs a new one
   const ok = await prisma.reviewRequest.findFirst({ where: { projectId, targetType, targetId, status: 'APPROVED' }, orderBy: { decidedAt: 'desc' } });
   const now = await snapshotOf(targetType, targetId).catch(() => null);
-  if (!ok || !now || content(ok.snapshot) !== content(now.snapshot)) throw new ForbiddenError('Request approval first: someone else must approve this change before it goes live');
+  if (!ok || !now || !covers(ok.snapshot, now.snapshot)) throw new ForbiddenError('Request approval first: someone else must approve this change before it goes live');
 }
 
 async function setState(targetType: string, targetId: string, state: string) {
@@ -39,11 +49,15 @@ async function setState(targetType: string, targetId: string, state: string) {
 
 async function snapshotOf(targetType: string, targetId: string): Promise<{ projectId: string; title: string; snapshot: any }> {
   if (targetType === 'rule') { const r = await prisma.rule.findUnique({ where: { id: targetId } }); if (!r) throw new NotFoundError('Rule');
-    const live = await prisma.ruleVersion.findFirst({ where: { ruleId: r.id, status: 'PUBLISHED' } as any, orderBy: { createdAt: 'desc' } }).catch(() => null);
-    return { projectId: r.projectId, title: r.name, snapshot: { type: r.type, definition: r.definition, version: r.version, live: (live as any)?.definition ?? null, liveVersion: (live as any)?.version ?? null } }; }
+    const live = await prisma.ruleVersion.findFirst({ where: { ruleId: r.id, status: 'PUBLISHED' } as any, orderBy: { version: 'desc' } }).catch(() => null);
+    return { projectId: r.projectId, title: r.name, snapshot: { type: r.type, definition: r.definition, ruleVariables: r.ruleVariables ?? null, inputSchema: r.inputSchema ?? null, outputSchema: r.outputSchema ?? null, version: r.version,
+      liveExtras: live ? { ruleVariables: live.ruleVariables ?? null, inputSchema: live.inputSchema ?? null, outputSchema: live.outputSchema ?? null } : null, live: (live as any)?.definition ?? null, liveVersion: (live as any)?.version ?? null } }; }
   if (targetType === 'decision_flow') { const f = await prisma.flow.findUnique({ where: { id: targetId } }); if (!f) throw new NotFoundError('Flow'); return { projectId: f.projectId, title: f.name, snapshot: { graph: f.graph, version: f.version } }; }
   if (targetType === 'api_spec') { const s = await prisma.apiSpec.findUnique({ where: { id: targetId }, include: { operations: { include: { flow: true } } } }); if (!s) throw new NotFoundError('API Spec');
-    return { projectId: s.projectId, title: s.name, snapshot: { operations: s.operations.map(o => ({ method: o.method, path: o.path, graph: o.flow.graph })) } }; }
+    return { projectId: s.projectId, title: s.name, snapshot: { operations: s.operations.map(o => {
+      // where it is pinned decides which rules answer: part of what is approved (the draft's own choice, not yet applied)
+      const pin: any = { environment: (o as any).environment, releaseId: (o as any).releaseId, ...((s.draft as any)?.ops?.[o.id]?.meta || {}) };
+      return { method: o.method, path: o.path, graph: o.flow.graph, ...(pin.environment && { environment: pin.environment }), ...(pin.releaseId && { releaseId: pin.releaseId }) }; }) } }; }
   throw new ValidationError(`unknown targetType ${targetType}`);
 }
 
@@ -192,7 +206,7 @@ export async function approvalGate(r: any, user: AuthUser, workspaceId: string, 
   // what is approved is the snapshot taken at submit: an item that changed since is not what was submitted
   if (['rule', 'decision_flow', 'api_spec'].includes(r.targetType)) {
     const now = await snapshotOf(r.targetType, r.targetId).catch(() => null);
-    if (!now || content(now.snapshot) !== content(r.snapshot)) blocks.push('it changed after it was submitted; withdraw and submit again');
+    if (!now || !covers(r.snapshot, now.snapshot)) blocks.push('it changed after it was submitted; withdraw and submit again');
   }
   return { blocks, tests };
 }

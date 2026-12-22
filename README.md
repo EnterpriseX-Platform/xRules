@@ -159,7 +159,7 @@ DRAFT  →  READY  →  PUBLISHED  →  ARCHIVED
               POST /api/v1/{env}/rules/{slug}/execute
 ```
 
-Every Save creates a new immutable RuleVersion. Publishing pins it to an Environment.
+Publishing creates an immutable RuleVersion, and the API runs published versions only. An edit starts a new draft that callers do not see until it is published.
 
 ## API
 

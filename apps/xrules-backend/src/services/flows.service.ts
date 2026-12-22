@@ -99,7 +99,7 @@ export async function updateFlow(id: string, data: any, user: AuthUser) {
 }
 
 export async function deleteFlow(id: string, user: AuthUser) {
-  const flow = await prisma.flow.findUnique({ where: { id } });
+  const flow = await prisma.flow.findUnique({ where: { id }, include: { versions: true } });
   if (!flow) throw new NotFoundError('Flow');
   await assertProjectAccess(flow.projectId, user, 'write');
   (await import('./lock.js')).assertEditable(flow as any, 'This decision flow');

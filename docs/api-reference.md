@@ -57,6 +57,60 @@ POST /api/v1/rules/:slugOrId/v/:version/execute   # pin version
 }
 ```
 
+### What runs, and when there is no decision
+
+A call runs approved versions only. A product (its API, a batch or a bulk run) runs the release live in the environment, else the latest **published** version of each rule and flow. A rule or a flow called by its own name runs its latest published version, whatever release is live. An edit made in the Studio reaches callers when it is published, not when it is saved. Test runs in the Studio keep reading the working copies. "Try it" on an API runs the draft of its flow, and its product step runs the release that is live, else the working copies. A simulation runs the version you choose.
+
+A project release holds the approved version of each rule and flow, not a draft that is open when the release is made. A step that was never approved is not in it: a product whose steps were all approved once goes on without the new step, any other product answers `NOT_PUBLISHED` and names the step. An API pinned to a release answers only while that release is approved.
+
+When a decision cannot be given, the answer is an error and never an outcome:
+
+| Status | `error.code` | When |
+|---|---|---|
+| 500 | `STEP_FAILED` | A step of the product could not be worked out (a field a table needs is missing, a service did not answer, a formula failed). `error.details` lists `{ step, message }` |
+| 500 | `NOT_PUBLISHED` | The product has rules nobody published yet, or its API is pinned to a release that is not approved. `error.details` names the rules |
+| 500 | `FLOW_ERROR` | Another part of the API's flow failed |
+| 400 | `NOT_PUBLISHED` | A rule or a flow called by its own name has no published version |
+| 404 | `NOT_FOUND` | The version in the address is not a published version |
+
+```json
+{ "error": { "code": "STEP_FAILED", "message": "No decision: step \"Affordability\" failed (Input is missing field \"monthly_income\")",
+  "details": [ { "step": "Affordability", "message": "Input is missing field \"monthly_income\"" } ], "requestId": "..." } }
+```
+
+- The call is recorded as failed, with its trace (Monitor › Executions). An error is not kept for `Idempotency-Key`: the same key may be sent again.
+- A flow can answer a failed product itself: draw the product step's **If it fails** line, for example to a response that refers the case to a person.
+- In `/batch`, and in a call to a rule or a scorecard with a list of inputs, an item that failed is `{ "error", "code", "details" }`; the other items are answered. In a bulk run the row is an error and nothing is written back for it.
+- Once every step of a product was published and the product answered a call, a rule added later waits for its own approval: callers get the product without it, and the trace says it was left out. Before that, the product is refused.
+- A **For each** step stops the call when an item fails, unless the step is set to go on: then the failed items are in `<name>_errors`.
+- When the organization works without approval (Organization settings), a rule that was never published runs as it is; a published rule still hides its open draft. Switching approval on publishes what the rules of a product that answered calls run at that moment, so the product keeps its answers. A rule or a flow that is called by its own name and was never published answers `NOT_PUBLISHED` from then on: publish it first.
+- `error.message` and `error.details` never name an address, a host or a user. The full error is in the recorded trace.
+- Not versioned yet, so an edit shows at once unless a release is live: a topic's steps and settings, reason codes, words, value sets and product settings.
+
+#### Upgrading from a version that ran working copies
+
+Callers used to get the working copy of a product without a live release. After the upgrade they get the last published version, so before upgrading look at what is open:
+
+```sql
+-- working copies callers can get today, and will not get after the upgrade until they are approved
+SELECT p.name AS project, coalesce(t.name, '(called by its own name)') AS product, x.kind, x.name, x.status, x.last_published, x.variables
+FROM (
+  SELECT 'rule' AS kind, r.name, r.status::text, r."projectId", r."topicId", (SELECT max(v.version) FROM rule_versions v WHERE v."ruleId" = r.id AND v.status = 'PUBLISHED') AS last_published,
+    r."ruleVariables" IS NOT NULL AS variables
+  FROM rules r WHERE r.status NOT IN ('PUBLISHED', 'ARCHIVED')
+  UNION ALL
+  SELECT 'flow', f.name, f.status::text, f."projectId", f."topicId", l.version, false
+  FROM flows f LEFT JOIN LATERAL (SELECT v.version, v.graph FROM flow_versions v WHERE v."flowId" = f.id AND v.status = 'PUBLISHED' ORDER BY v.version DESC LIMIT 1) l ON true
+  WHERE f.status::text <> 'ARCHIVED' AND (f.status::text <> 'PUBLISHED' OR l.graph IS DISTINCT FROM f.graph)
+) x JOIN projects p ON p.id = x."projectId" LEFT JOIN topics t ON t.id = x."topicId" ORDER BY 1, 2, 3, 4;
+```
+
+- `last_published` filled: callers go back to that version. Approve the draft first if it should stay live.
+- `last_published` empty: the product answers `NOT_PUBLISHED` until the rule or flow is approved and published, or archived. With approval switched off it keeps running. A published flow without any version is listed too; the migration gives it one.
+- `variables` true: versions did not hold a rule's variables before, so the published version gets the ones the rule has now, also when an open draft changed them. Check these before upgrading.
+- The migration `20261222090000_served_versions` keeps approved changes that had left no version. It publishes no open draft, apart from the variables named above.
+- Make a new project release after the upgrade: older ones can hold drafts that were open when they were made.
+
 ### Batch execute
 
 ```

@@ -568,7 +568,7 @@ return { discountPercent: pct, discountAmount, subtotal, tax, total, freeShippin
   // shows entries and version-pinning works against seed data.
   const publishedRules = await prisma.rule.findMany({
     where: { status: 'PUBLISHED' },
-    select: { id: true, version: true, definition: true, inputSchema: true, outputSchema: true },
+    select: { id: true, version: true, definition: true, inputSchema: true, outputSchema: true, ruleVariables: true },
   });
   for (const r of publishedRules) {
     await prisma.ruleVersion.upsert({
@@ -582,11 +582,17 @@ return { discountPercent: pct, discountAmount, subtotal, tax, total, freeShippin
         definition: r.definition as object,
         inputSchema: r.inputSchema as object | null,
         outputSchema: r.outputSchema as object | null,
+        ruleVariables: (r.ruleVariables ?? undefined) as object | undefined,
         createdById: admin.id,
       },
     });
   }
   console.log(`Snapshotted ${publishedRules.length} published rules into RuleVersion`);
+
+  // The API runs published versions only: the seeded flows get theirs too
+  for (const f of await prisma.flow.findMany({ where: { status: 'PUBLISHED', versions: { none: { status: 'PUBLISHED' } } } }))
+    await prisma.flowVersion.create({ data: { flowId: f.id, version: f.version, status: 'PUBLISHED', message: 'Initial seed snapshot', graph: f.graph as object,
+      inputSchema: (f.inputSchema ?? undefined) as object | undefined, outputSchema: (f.outputSchema ?? undefined) as object | undefined } });
 
   console.log('Seeding completed!');
   console.log('');

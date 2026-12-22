@@ -8,6 +8,8 @@ import { prisma } from '../config/database.js';
 import { validateApiKey } from '../services/apikeys.service.js';
 import { runArtifact, newRequestId } from '../platform/runner.js';
 import { runBatch } from '../platform/bulk.js';
+import { callerText, REFUSALS } from '../platform/served.js';
+import { servingPin } from '../platform/units.js';
 
 const r = Router();
 
@@ -104,7 +106,8 @@ export const handler = async (req: Request, res: Response, next: any) => {
         const bad = items.findIndex((it: any) => !v(it));
         if (bad >= 0) return err(res, 400, 'INVALID_REQUEST', `items[${bad}] does not match the schema`, { details: fieldErrors(v.errors).map(d => ({ ...d, field: `items[${bad}].${d.field}` })) });
       }
-      const results = await runBatch(route.projectId, route.flowId, items, 8);
+      const results = await servingPin.run({ environment: route.environment, releaseId: route.releaseId }, () => runBatch(route.projectId, route.flowId, items, 8,
+        { onlyFailures: true, targetType: 'operation', operationId: route.opId, requestId, apiKeyId: key.keyId, ip: req.ip, ua: req.headers['user-agent'] as string }));
       return res.json({ count: results.length, results });
     }
 
@@ -112,13 +115,13 @@ export const handler = async (req: Request, res: Response, next: any) => {
     const ik = idemKey ? `${key.keyId}|${route.opId}|${idemKey}` : null;
     if (ik && idem.has(ik)) { const h = idem.get(ik)!; res.setHeader('Idempotent-Replay', 'true'); return res.status(h.status).json(h.body); }
 
-    const { servingPin } = await import('../platform/units.js');
     const result = await servingPin.run({ environment: route.environment, releaseId: route.releaseId }, () => runArtifact(route.projectId, route.flowId, { params, query: req.query, body: req.body ?? {}, headers: { 'x-request-id': requestId } }, {
       record: { targetType: 'operation', operationId: route.opId, requestId, apiKeyId: key.keyId, ip: req.ip, ua: req.headers['user-agent'] as string },
     }));
     res.setHeader('Server-Timing', `app;dur=${result.ms}`);
     let status = 200; let body: any = result.output;
-    if (result.error) { status = 500; body = { error: { code: 'FLOW_ERROR', message: result.error, requestId } }; }
+    // no decision: a failed step or a product that is not published says which (details), and is never kept for a replay
+    if (result.error) { status = 500; body = { error: { code: result.failure?.code || 'FLOW_ERROR', message: result.callerText ?? result.error, ...(result.failure?.details && { details: result.failure.details }), requestId } }; }
     else if (result.output?.__apiResponse) { status = result.output.status; body = result.output.body; for (const [h, v] of Object.entries(result.output.headers || {})) res.setHeader(h, String(v)); }
     if (body && typeof body === 'object' && !Array.isArray(body) && result.executionId) res.setHeader('X-Execution-Id', result.executionId);
     // outside production the answer is checked against the response schema too (header X-Response-Check)
@@ -130,7 +133,8 @@ export const handler = async (req: Request, res: Response, next: any) => {
     if (ik && status < 500) idem.set(ik, { at: Date.now(), status, body });
     res.status(status).json(body);
   } catch (e: any) {
-    err(res, 500, 'INTERNAL_ERROR', e?.message || 'Gateway error', { requestId });
+    console.error('[Gateway]', requestId, e);
+    err(res, 500, REFUSALS.has(e?.code) ? e.code : 'INTERNAL_ERROR', callerText(e) || 'Gateway error', { requestId });
   }
 };
 r.all('/:tenant/:base/:ver/*', handler);

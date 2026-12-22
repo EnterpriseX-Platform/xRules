@@ -165,7 +165,7 @@ r.get('/audit', authMiddleware, h(req => gov.trail(String(req.query.project_id),
 r.get('/executions/:id/trace', authMiddleware, h(async req => {
   const e = await prisma.execution.findUnique({ where: { id: req.params.id }, include: { flow: true, rule: true } });
   if (!e) throw new NotFoundError('Execution');
-  await (await import('../platform/scope.js')).assertInScope((e.flow || e.rule)?.projectId, req.query.project_id as string | undefined, req.user, 'Execution');
+  await (await import('../platform/scope.js')).assertInScope((e.flow || e.rule)?.projectId ?? e.projectId, req.query.project_id as string | undefined, req.user, 'Execution');
   const shown = await (await import('../services/access.service.js')).inputsVisible(req.user, e);
   if (!shown) return { id: e.id, full: null, trace: null, findings: e.findings, lineage: null, ms: e.duration, status: e.status, error: e.error, targetType: e.targetType, requestId: e.requestId, inputHidden: true };
   return { id: e.id, full: e.traceFull, trace: e.trace, findings: e.findings, lineage: e.lineage, ms: e.duration, status: e.status, error: e.error, targetType: e.targetType, requestId: e.requestId };

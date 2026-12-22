@@ -6,6 +6,7 @@
 // chunks (FOR UPDATE SKIP LOCKED) and decides them on its own worker threads. A thread decides a slice both ways and
 // returns only the totals, so nothing per row is written. A finished chunk stores its totals; the run is the sum of
 // its chunks. Cancel / pause are read once per page; resume queues only the chunks that have no totals yet.
+import type { ServedPlan } from './served.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,15 +24,16 @@ const who = (u: AuthUser) => u.email || u.userId;
 
 // ------------------------------------------------------------------------------------------- versions
 type Ref = string; // draft | live | baseline | release:<id> | candidate:<optimisation id>:<index>
-async function resolveVersion(t: any, ref: Ref, user?: AuthUser): Promise<{ overrides: Record<string, any>; label: string; settings?: Record<string, Record<string, any>> }> {
+async function resolveVersion(t: any, ref: Ref, user?: AuthUser): Promise<{ overrides: Record<string, any>; label: string; settings?: Record<string, Record<string, any>>; plan?: ServedPlan }> {
   const cm = ref.match(/^candidate:([^:]+):(\d+)$/);
-  if (cm) { const c = await (await import('./optimise.js')).candidateOverrides(cm[1], Number(cm[2]), user!); return { overrides: c.definitions, settings: c.settings, label: c.label }; }
+  if (cm) { const c = await (await import('./optimise.js')).candidateOverrides(cm[1], Number(cm[2]), user!); return { overrides: c.definitions, settings: c.settings, label: c.label, plan: c.plan }; }
   const rules = await prisma.rule.findMany({ where: { topicId: t.id, status: { not: 'ARCHIVED' as any } }, select: { id: true, type: true, definition: true } });
   if (ref === 'draft') return { overrides: Object.fromEntries(rules.map(r => [r.id, r.definition])), label: 'Draft' };
   if (ref === 'live') {
-    const s = await (await import('./units.js')).servingOverrides(t);
-    if (!s) throw new ValidationError('Nothing is live for this product in this environment: pick a release or the baseline instead');
-    return { overrides: { ...Object.fromEntries(rules.map(r => [r.id, r.definition])), ...s.overrides }, label: `Live (${s.release})` };
+    // what callers get: the release that is live, else the latest approved versions, with their variables and flows
+    const plan = await (await import('./served.js')).planOrNull(t);
+    if (!plan) throw new ValidationError('Nothing is live for this product in this environment: pick a release or the baseline instead');
+    return { overrides: {}, label: plan.release ? `Live (${plan.release.name})` : 'Live (approved versions)', plan };
   }
   if (ref === 'baseline') {
     const kept = await prisma.topicBaseline.findUnique({ where: { topicId: t.id } });
@@ -51,11 +53,12 @@ export async function options(topicId: string, user: AuthUser) {
   await assertProjectAccess(t.projectId, user);
   const U = await import('./units.js');
   const served = await U.servingOverrides(t as any).catch(() => null);
+  const approved = served ? null : await (await import('./served.js')).planOrNull(t).catch(() => null);
   const product = t.product || t.name;
   const releases = await prisma.release.findMany({ where: { projectId: t.projectId, manifest: { path: ['unit'], equals: `product:${product}` } }, orderBy: { createdAt: 'desc' }, take: 30, select: { id: true, name: true, createdAt: true } });
   const baseline = await prisma.topicBaseline.findUnique({ where: { topicId: t.id }, select: { takenAt: true } });
   const versions = [
-    ...(served ? [{ ref: 'live', label: `Live (${served.release})` }] : []),
+    ...(served ? [{ ref: 'live', label: `Live (${served.release})` }] : approved ? [{ ref: 'live', label: 'Live (approved versions)' }] : []),
     { ref: 'draft', label: 'Draft' },
     ...(baseline || (t.settings as any)?.baseline ? [{ ref: 'baseline', label: 'Baseline' }] : []),
     ...releases.map(r => ({ ref: `release:${r.id}`, label: `Release ${r.name}` })),
@@ -298,7 +301,7 @@ export async function create(data: CreateSim, user: AuthUser) {
     lineField: data.lineField || null, riskField: data.riskField || null, segments,
     mask: Array.from(new Set([...mask, ...(data.mask || [])])),
     chunkSize, chunks, stream: src.kind !== 'dataset', threads: data.threads ? Math.max(1, Math.min(Number(data.threads), 8)) : null,
-    overridesA: A.overrides, overridesB: B.overrides,
+    overridesA: A.overrides, overridesB: B.overrides, planA: (A as any).plan ?? null, planB: (B as any).plan ?? null,
     // what each row keeps for the result dashboards: input words seen in the first rows, and per version its answer words
     columns: { inputs: keepInputs(sample, data.keep), outputs: Array.from(new Set([sim0line(data), sim0risk(data), 'decisionResult', ...(data.outputs || [])].filter(Boolean) as string[])).slice(0, 12) },
   };
@@ -307,7 +310,7 @@ export async function create(data: CreateSim, user: AuthUser) {
     const { buildPlan } = await import('./sim-plan.js');
     const { settingOverrides } = await import('./product-settings.js');
     // a candidate's live settings fill the rules as that candidate has them
-    const ps = await Promise.all(V.map((v: any) => (v.recorded ? Promise.resolve({ plan: { recorded: true, steps: [] } } as any) : v.settings && Object.keys(v.settings).length ? settingOverrides.run(v.settings, () => buildPlan(t, v.overrides, sample)) : buildPlan(t, v.overrides, sample))));
+    const ps = await Promise.all(V.map((v: any) => (v.recorded ? Promise.resolve({ plan: { recorded: true, steps: [] } } as any) : v.settings && Object.keys(v.settings).length ? settingOverrides.run(v.settings, () => buildPlan(t, v.overrides, sample, v.plan)) : buildPlan(t, v.overrides, sample, v.plan))));
     if (ps.every(p => p.plan)) {
       const plans = ps.map(p => p.plan);
       const r = await enginePost('/sim/plans', await planBody(src, { ...sim, engine: { versions: plans } })).catch((e: any) => ({ status: 0, j: { error: String(e?.message || e) }, t: '' }));
@@ -362,7 +365,7 @@ const pools = new Map<string, { pool: Pool; users: number; idle?: NodeJS.Timeout
 function poolFor(runId: string, t: any, sim: any) {
   let p = pools.get(runId);
   if (!p) {
-    const spec: SimSpec = { topicId: t.id, overridesA: sim.overridesA, overridesB: sim.overridesB, approve: sim.approve, lineField: sim.lineField, riskField: sim.riskField, segments: sim.segments, mask: sim.mask, samplesPerSlice: 5 };
+    const spec: SimSpec = { topicId: t.id, overridesA: sim.overridesA, overridesB: sim.overridesB, planA: sim.planA, planB: sim.planB, approve: sim.approve, lineField: sim.lineField, riskField: sim.riskField, segments: sim.segments, mask: sim.mask, samplesPerSlice: 5 };
     const threads = threadCount(sim);
     p = { pool: new Pool(threads, spec), users: 0, threads }; pools.set(runId, p);
   }
@@ -709,7 +712,7 @@ export async function check(data: { topicId: string; ref: Ref; dataset?: string;
     rows = rows.slice(0, n);
   }
   const { buildPlan } = await import('./sim-plan.js');
-  const p = await buildPlan(t, V.overrides, rows);
+  const p = await buildPlan(t, V.overrides, rows, V.plan);
   if (!p.plan) return { version: V.label, path: 'api', why: p.why };
   const sim = { approve: ['Approve'], lineField: null, riskField: null, segments: [], mask: [] };
   // a made-up dataset: the engine makes the rows itself, and they are compared with the rows the API makes
@@ -718,7 +721,7 @@ export async function check(data: { topicId: string; ref: Ref; dataset?: string;
   const key = `check:${(await import('node:crypto')).createHash('sha1').update(body).digest('hex')}`;
   const r = await engineCall(key, async () => body, '/sim/decide', virt ? { side: 'a', from, to: from + rows.length } : { side: 'a', from, rows });
   const inputsSame = virt ? rows.filter((x, i) => JSON.stringify(x) === JSON.stringify(r[i]?.input)).length : null;
-  const c = await (await import('./topic-run.js')).compileTopic(t.id, { overrides: V.overrides });
+  const c = await (await import('./topic-run.js')).compileTopic(t.id, { overrides: V.overrides, plan: V.plan });
   const close = (a: any, b: any): boolean => {
     if (typeof a === 'number' && typeof b === 'number') return a === b || Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
     if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => close(x, b[i]));

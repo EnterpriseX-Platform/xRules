@@ -40,7 +40,7 @@ const H = {
   review: { m: 'reviewRequest' }, bulk: { m: 'bulkRun' }, testCase: { m: 'testCase' }, term: { m: 'vocabularyTerm' },
   alert: { m: 'alertRule' }, fileTemplate: { m: 'fileTemplate' },
   op: { m: 'apiOperation', sel: { specId: true }, via: (r: any) => prisma.apiSpec.findUnique({ where: { id: r.specId }, select: { projectId: true } }).then(s => s?.projectId ?? null) },
-  execution: { m: 'execution', sel: { ruleId: true, flowId: true }, via: async (r: any) => (await ruleOf(r.ruleId)) ?? flowOf(r.flowId) },
+  execution: { m: 'execution', sel: { ruleId: true, flowId: true, projectId: true }, via: async (r: any) => (await ruleOf(r.ruleId)) ?? (await flowOf(r.flowId)) ?? r.projectId ?? null },
   alertEvent: { m: 'alertEvent', sel: { ruleId: true }, via: (r: any) => prisma.alertRule.findUnique({ where: { id: r.ruleId }, select: { projectId: true } }).then(a => a?.projectId ?? null) },
 } satisfies Record<string, Hop>;
 

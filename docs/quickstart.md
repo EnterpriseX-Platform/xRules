@@ -34,7 +34,7 @@ cd xrules
 2. **Build → Rules → New Rule** — pick **Decision Table**.
 3. Add 2 input columns (`amount`, `country`), 1 output column (`decision`), and a row:
    `amount > 1000 ∧ country = "US"` → `"approve"`.
-4. **Publish** — version 1 is now executable.
+4. **Publish** — version 1 is now executable. Someone else approves it first, unless approval is switched off in Organization settings. Later edits reach callers when they are published too.
 5. **Integrate → API Keys → New** — create a key.
 6. **Test it:**
 

@@ -9,6 +9,8 @@ import { assertProjectAccess } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { runTopic } from './topic-run.js';
 import { pickArm } from '../services/split.js';
+import { liveVersionOf, refOfVersion, stable, writeLive } from '../services/live-version.js';
+import { planOrNull } from './served.js';
 
 const db = prisma as any;
 const who = (u: AuthUser) => u.email || u.userId;
@@ -34,13 +36,19 @@ export async function get(id: string, user: AuthUser) {
   return { ...e, reviews };
 }
 
+/** The champion's side of a decision: what answers callers now, or the working copy while nothing is approved yet. */
+async function championOf(topicId: string): Promise<(r: any) => any> {
+  const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); const plan = t ? await planOrNull(t) : null;
+  return r => plan?.rules[r.id]?.definition ?? r.definition;
+}
+
 /** A new challenger: copies of the chosen decisions, exactly as the champion has them. */
 export async function create(data: { topicId: string; name?: string; ruleIds?: string[]; settings?: any }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
   await assertProjectAccess(t.projectId, user, 'write');
   const rules = await prisma.rule.findMany({ where: { topicId: t.id, id: { in: (data.ruleIds || []).map(String) } } });
-  const changes: any = {};
-  for (const r of rules as any[]) changes[r.id] = { name: r.name, type: r.type, champion: r.definition, challenger: r.definition };
+  const changes: any = {}; const now = await championOf(t.id);
+  for (const r of rules as any[]) changes[r.id] = { name: r.name, type: r.type, champion: now(r), challenger: now(r) };
   const e = await db.experiment.create({ data: { projectId: t.projectId, topicId: t.id, name: String(data.name || 'Challenger').slice(0, 120), changes, salt: crypto.randomBytes(8).toString('hex'), settings: data.settings ?? undefined, createdBy: who(user), percent: 10 } });
   await audit(e, user, 'experiment.create', { rules: rules.map((r: any) => r.name) });
   return e;
@@ -50,13 +58,15 @@ export async function create(data: { topicId: string; name?: string; ruleIds?: s
 export async function change(id: string, data: { ruleId: string; definition?: any; remove?: boolean; name?: string; settings?: any; stickyBy?: string | null }, user: AuthUser) {
   const e = await load(id); await assertProjectAccess(e.projectId, user, 'write');
   if (['PROMOTED', 'ROLLED_BACK', 'PROMOTION_PENDING'].includes(e.status)) throw new ValidationError(`This challenger is ${e.status.toLowerCase().replace('_', ' ')}; make a new one to change it`);
+  // it answers live calls: what was approved with the split is what runs
+  if (e.status === 'RUNNING' && data.ruleId) throw new ValidationError('This challenger is answering live calls: stop the split first, change it, then ask for the split again');
   const changes: any = { ...(e.changes || {}) };
   if (data.ruleId) {
     if (data.remove) delete changes[data.ruleId];
     else {
       const r = await prisma.rule.findFirst({ where: { id: data.ruleId, topicId: e.topicId } }); if (!r) throw new NotFoundError('Decision');
-      const prev = changes[r.id];
-      changes[r.id] = { name: r.name, type: r.type, champion: prev?.champion ?? r.definition, challenger: data.definition ?? prev?.challenger ?? r.definition };
+      const prev = changes[r.id]; const now = (await championOf(e.topicId))(r);
+      changes[r.id] = { name: r.name, type: r.type, champion: now, challenger: data.definition ?? prev?.challenger ?? now };
     }
   }
   const upd: any = { changes };
@@ -116,11 +126,13 @@ export async function backtest(id: string, data: { source?: 'cases' | 'synthetic
   const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: e.topicId }, orderBy: { createdAt: 'asc' } });
   const base = cases.map((c: any) => ({ name: c.name, input: c.input as any }));
   const set = data.source === 'synthetic' ? synthetic(base.map((b: any) => b.input), Math.min(Math.max(Number(data.n) || 1000, 1), 5000), data.seed || e.salt).map((input: any, i: number) => ({ name: input['Application.ApplicantId'] || `Synthetic ${i + 1}`, input })) : base;
+  // both sides as live calls would run them; while nothing is approved yet, on the working copies
+  const t = await prisma.topic.findFirst({ where: { id: e.topicId, deletedAt: null } }); const plan = (t && await planOrNull(t)) || undefined;
   const ov = overridesOf(e);
   const t0 = Date.now(); const champ: any[] = []; const chall: any[] = []; const differ: any[] = [];
   for (const c of set) {
-    const a = await runTopic(e.topicId, c.input).catch((x: any) => ({ output: { outcome: 'Error', error: String(x?.message || x) }, trace: [] }));
-    const b = await runTopic(e.topicId, c.input, { overrides: ov }).catch((x: any) => ({ output: { outcome: 'Error', error: String(x?.message || x) }, trace: [] }));
+    const a = await runTopic(e.topicId, c.input, { plan }).catch((x: any) => ({ output: { outcome: 'Error', error: String(x?.message || x) }, trace: [] }));
+    const b = await runTopic(e.topicId, c.input, { plan, overrides: ov }).catch((x: any) => ({ output: { outcome: 'Error', error: String(x?.message || x) }, trace: [] }));
     const ra = { outcome: a.output?.outcome, line: read(a.output, st.line) }; const rb = { outcome: b.output?.outcome, line: read(b.output, st.line) };
     champ.push(ra); chall.push(rb);
     if (ra.outcome !== rb.outcome || Number(ra.line) !== Number(rb.line) || a.output?.reason !== b.output?.reason) {
@@ -156,15 +168,15 @@ export async function decide(topicId: string, input: any, o: { key?: string; arm
   const e = await running(topicId);
   if (!e) { const r = await runTopic(topicId, input, { cacheMs: o.cacheMs ?? 5000, serve: true } as any); return { output: r.output, trace: r.trace, experiment: null, release: r.release }; }
   const pick = armFor(e, input, o.key); const arm = o.arm || pick.arm;
-  const t0 = Date.now(); let r: any; let error: string | undefined;
-  try { r = await runTopic(topicId, input, arm === 'challenger' ? { overrides: overridesOf(e), serve: true } as any : ({ cacheMs: o.cacheMs ?? 5000, serve: true } as any)); }
-  catch (x: any) { error = String(x?.message || x); }
+  const t0 = Date.now(); let r: any; let failed: any;
+  try { r = await runTopic(topicId, input, { cacheMs: o.cacheMs ?? 5000, serve: true, ...(arm === 'challenger' && { overrides: overridesOf(e) }) }); }
+  catch (x: any) { failed = x || new Error('Decision failed'); }
   const st = settingsOf(e);
   const output = { ...(r?.output || {}) };
-  if (st.arm) output[st.arm] = arm === 'challenger' ? 'Challenger' : 'Champion';
+  if (st.arm && !failed) output[st.arm] = arm === 'challenger' ? 'Challenger' : 'Champion';
   db.experimentDecision.create({ data: { experimentId: e.id, arm, key: pick.key.slice(0, 200), outcome: output.outcome ?? null, result: output.decisionResult != null ? String(output.decisionResult) : null,
-    line: Number.isFinite(Number(read(output, st.line))) ? Number(read(output, st.line)) : null, ms: Date.now() - t0, error } }).catch(() => {});
-  if (error) throw new Error(error);
+    line: Number.isFinite(Number(read(output, st.line))) ? Number(read(output, st.line)) : null, ms: Date.now() - t0, error: failed ? String(failed?.message || failed) : undefined } }).catch(() => {});
+  if (failed) throw failed;   // as it is: which step failed travels to the caller
   return { output, trace: r.trace, experiment: { id: e.id, name: e.name, arm }, release: r?.release };
 }
 
@@ -197,11 +209,17 @@ export async function request(id: string, data: { action: string; percent?: numb
   }
   if (action === 'promote' && !['DRAFT', 'RUNNING', 'PAUSED', 'PROMOTION_PENDING'].includes(e.status)) throw new ValidationError(`Cannot promote a challenger that is ${e.status.toLowerCase()}`);
   if (action === 'rollback' && e.status !== 'PROMOTED') throw new ValidationError('Only a promoted challenger can be rolled back');
+  if (action === 'split' || action === 'promote') {
+    // the approver compares with what is live today, not with what was live when the challenger was made
+    const now = await championOf(e.topicId); const changes: any = { ...(e.changes || {}) };
+    for (const r of await prisma.rule.findMany({ where: { id: { in: Object.keys(changes) } } })) changes[r.id] = { ...changes[r.id], champion: now(r) };
+    if (JSON.stringify(stable(changes)) !== JSON.stringify(stable(e.changes))) { await db.experiment.update({ where: { id }, data: { changes } }); e.changes = changes; }
+  }
   await prisma.reviewRequest.updateMany({ where: { targetType: 'experiment', targetId: id, status: 'PENDING' }, data: { status: 'WITHDRAWN', decidedAt: new Date() } });
   const title = action === 'split' ? `${e.name}: send ${data.percent}% of calls to the challenger` : action === 'pause' ? `${e.name}: stop the split` : action === 'promote' ? `${e.name}: make the challenger the champion` : `${e.name}: roll back the promotion`;
   const r = await prisma.reviewRequest.create({ data: { projectId: e.projectId, targetType: 'experiment', targetId: id, title, submittedBy: who(user), note: data.note,
     evidence: (e.lastBacktest ? { backtest: { champion: e.lastBacktest.champion, challenger: e.lastBacktest.challenger, cases: e.lastBacktest.cases, at: e.lastBacktest.at } } : undefined) as any,
-    snapshot: { action, percent: data.percent, stickyBy: data.stickyBy, changes: action === 'promote' ? e.changes : undefined } as any } });
+    snapshot: { action, percent: data.percent, stickyBy: data.stickyBy, changes: action === 'promote' || action === 'split' ? e.changes : undefined } as any } });
   if (action === 'promote') await db.experiment.update({ where: { id }, data: { status: 'PROMOTION_PENDING', promotedBy: who(user) } });
   await audit(e, user, `experiment.request.${action}`, { reviewId: r.id, percent: data.percent });
   return r;
@@ -214,6 +232,8 @@ export async function onDecision(review: any, approved: boolean, approver: AuthU
   if (!approved) { if (s.action === 'promote' && e.status === 'PROMOTION_PENDING') await db.experiment.update({ where: { id: e.id }, data: { status: 'PAUSED' } }); return { action: s.action, applied: false }; }
   let res: any = { action: s.action, applied: true };
   if (s.action === 'split') {
+    // the approval covers the challenger as it was when the split was asked for
+    if (s.changes && Number(s.percent) > 0 && JSON.stringify(stable(s.changes)) !== JSON.stringify(stable(e.changes))) throw new ValidationError('The challenger changed after the split was asked for: ask again');
     await db.experiment.updateMany({ where: { topicId: e.topicId, status: 'RUNNING', id: { not: e.id } }, data: { status: 'PAUSED' } });
     await db.experiment.update({ where: { id: e.id }, data: { status: Number(s.percent) > 0 ? 'RUNNING' : 'PAUSED', percent: Number(s.percent), ...(s.stickyBy !== undefined ? { stickyBy: s.stickyBy || null } : {}), approvedBy: who(approver) } });
   } else if (s.action === 'pause') {
@@ -224,9 +244,11 @@ export async function onDecision(review: any, approved: boolean, approver: AuthU
     const before: any = {}; const done: string[] = []; const changes = s.changes || e.changes || {};
     for (const [ruleId, c] of Object.entries<any>(changes)) {
       const r = await prisma.rule.findUnique({ where: { id: ruleId } }); if (!r) continue;
-      before[ruleId] = { name: r.name, definition: r.definition, version: r.version };
-      await updateRule(ruleId, { definition: c.challenger }, actor);
-      await keepVersion(ruleId, actor, `Challenger "${e.name}" promoted (approved by ${who(approver)})`);
+      // a rollback goes back to what the API ran, not to a draft that was open at the time
+      const was = await liveVersionOf(ruleId);
+      before[ruleId] = { name: r.name, definition: was?.definition ?? r.definition, version: was?.version ?? r.version };
+      await updateRule(ruleId, { definition: c.challenger }, actor, { splitsApproved: true }); await dropSplitRequests(ruleId);
+      await keepVersion(ruleId, c.challenger, actor, `Challenger "${e.name}" promoted (approved by ${who(approver)})`);
       done.push(r.name);
     }
     await db.experiment.update({ where: { id: e.id }, data: { status: 'PROMOTED', before, promotedAt: new Date(), approvedBy: who(approver) } });
@@ -235,7 +257,7 @@ export async function onDecision(review: any, approved: boolean, approver: AuthU
     const { updateRule } = await import('../services/rules.service.js');
     const actor = await submitter(review, approver);
     const done: string[] = [];
-    for (const [ruleId, b] of Object.entries<any>(e.before || {})) { await updateRule(ruleId, { definition: b.definition }, actor); await keepVersion(ruleId, actor, `Promotion of "${e.name}" rolled back (approved by ${who(approver)})`); done.push(b.name); }
+    for (const [ruleId, b] of Object.entries<any>(e.before || {})) { await updateRule(ruleId, { definition: b.definition }, actor, { splitsApproved: true }); await dropSplitRequests(ruleId); await keepVersion(ruleId, b.definition, actor, `Promotion of "${e.name}" rolled back (approved by ${who(approver)})`); done.push(b.name); }
     await db.experiment.update({ where: { id: e.id }, data: { status: 'ROLLED_BACK', rolledBackAt: new Date() } });
     res = { ...res, decisions: done };
   }
@@ -275,6 +297,9 @@ async function audit(e: any, user: AuthUser, action: string, meta: any) {
 // ---------------------------------------------------------------- split lines on released rules
 const splitsOf = (def: any): Record<string, any> => Object.fromEntries((def?.lines || []).filter((l: any) => l?.table?.kind === 'split' && l.name).map((l: any) => [String(l.name), l.table]));
 
+/** The whole decision was replaced with approval: a split change asked for before that no longer has lines to change. */
+const dropSplitRequests = (ruleId: string) => prisma.reviewRequest.updateMany({ where: { targetType: 'split_change', targetId: ruleId, status: 'PENDING' }, data: { status: 'WITHDRAWN', decidedAt: new Date() } });
+
 /** A rule that has been released keeps its split lines as they are; the change waits for approval. Mutates updateData. */
 export async function holdSplitChanges(rule: any, updateData: any, user: AuthUser) {
   const before = splitsOf(rule.definition); const after = splitsOf(updateData.definition);
@@ -300,8 +325,14 @@ async function applySplitChange(review: any, approved: boolean, approver: AuthUs
   const r = await prisma.rule.findUnique({ where: { id: review.targetId } }); if (!r) throw new NotFoundError('Rule');
   const lines = (review.snapshot as any)?.lines || {};
   const def: any = r.definition || {};
-  const next = { ...def, lines: (def.lines || []).map((l: any) => (lines[String(l?.name)] ? { ...l, table: lines[String(l.name)] } : l)) };
-  await prisma.rule.update({ where: { id: r.id }, data: { definition: next } });
+  const withLines = (d: any) => ({ ...d, lines: (d?.lines || []).map((l: any) => (lines[String(l?.name)] ? { ...l, table: lines[String(l.name)] } : l)) });
+  const next = withLines(def);
+  const { refFor } = await import('./library.js');
+  await prisma.rule.update({ where: { id: r.id }, data: { definition: next, ...((r as any).libraryRef && { libraryRef: await refFor(r.type, r.libraryRef, next) }) } });
+  // approved: the shares go live on what the API runs now; other edits in the draft keep waiting for their own approval
+  const was = await liveVersionOf(r.id);
+  if (was) { const live = withLines(was.definition);
+    await writeLive(await prisma.rule.findUniqueOrThrow({ where: { id: r.id } }), { message: `Split approved by ${who(approver)}`, userId: r.createdById, definition: live, libraryRef: await refFor(r.type, refOfVersion(was) ?? r.libraryRef, live) }); }
   const { audit } = await import('../services/governance.service.js');
   await audit(r.projectId, approver, 'split.approved', 'rule', r.id, { reviewId: review.id, requestedBy: review.submittedBy, lines: Object.keys(lines) });
   return { action: 'split_change', applied: true, lines: Object.keys(lines) };
@@ -314,12 +345,10 @@ async function submitter(review: any, approver: AuthUser): Promise<AuthUser> {
   return u ? { userId: u.id, email: u.email } : approver;
 }
 
-/** Promotions and rollbacks always leave a numbered version of the rule, also when the rule is still a draft. */
-async function keepVersion(ruleId: string, actor: AuthUser, message: string) {
+/** An approved promotion or rollback goes live: the approval covers the definition, so variables or schemas that someone
+ *  has open in a draft stay behind in that draft. A rule that was never live goes live as it is. */
+async function keepVersion(ruleId: string, definition: any, actor: AuthUser, message: string) {
   const r = await prisma.rule.findUnique({ where: { id: ruleId } }); if (!r) return;
-  const last = await prisma.ruleVersion.findFirst({ where: { ruleId }, orderBy: { version: 'desc' }, select: { version: true } });
-  const version = Math.max(r.version, last?.version ?? 0) + 1;
-  await prisma.ruleVersion.create({ data: { ruleId, version, definition: r.definition as any, inputSchema: (r as any).inputSchema ?? undefined, outputSchema: (r as any).outputSchema ?? undefined,
-    status: r.status as any, message, createdById: actor.userId } as any });
-  await prisma.rule.update({ where: { id: ruleId }, data: { version } });
+  const live = await liveVersionOf(ruleId); const { refFor } = await import('./library.js');
+  await writeLive(r, { message, userId: actor.userId, ...(live && { definition, libraryRef: await refFor(r.type, r.libraryRef, definition) }) });
 }

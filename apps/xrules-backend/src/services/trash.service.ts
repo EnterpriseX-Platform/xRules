@@ -7,6 +7,14 @@ import type { AuthUser } from '../middleware/auth.js';
 
 const who = (u?: AuthUser) => (u as any)?.email || u?.userId || null;
 
+/** A flow with its versions: the API runs the published ones. An item deleted before versions were kept gets one from what it was running. */
+async function restoreFlow(tx: any, s: any) {
+  const { versions, ...flow } = s;
+  await tx.flow.create({ data: flow });
+  if (versions?.length) await tx.flowVersion.createMany({ data: versions, skipDuplicates: true });
+  else if (versions === undefined && flow.status === 'PUBLISHED') await tx.flowVersion.create({ data: { flowId: flow.id, version: flow.version, graph: flow.graph, inputSchema: flow.inputSchema ?? undefined, outputSchema: flow.outputSchema ?? undefined, status: 'PUBLISHED', message: 'Restored' } });
+}
+
 export async function snapshotRule(id: string) {
   const rule = await prisma.rule.findUnique({ where: { id }, include: { versions: true, testCases: true, dependsOn: true, dependedBy: true } });
   if (!rule) throw new NotFoundError('Rule');
@@ -57,11 +65,11 @@ export async function restore(workspaceId: string, ref: string, user?: AuthUser)
       for (const dep of deps) { const both = await tx.rule.count({ where: { id: { in: [dep.fromId, dep.toId] } } }); if (both === 2) await tx.ruleDependency.createMany({ data: [dep], skipDuplicates: true }); }
     });
   } else if (d.kind === 'flow') {
-    await prisma.flow.create({ data: s });
+    await prisma.$transaction(tx => restoreFlow(tx, s));
   } else if (d.kind === 'api_spec') {
     const { operations = [], flows = [], ...spec } = s;
     await prisma.$transaction(async tx => {
-      for (const f of flows) await tx.flow.create({ data: f });
+      for (const f of flows) await restoreFlow(tx, f);
       await tx.apiSpec.create({ data: spec });
       for (const o of operations) await (tx as any).apiOperation.create({ data: o });
     });

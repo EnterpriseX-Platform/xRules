@@ -8,7 +8,7 @@ let ready: Promise<[any, any]> | null = null;
 
 parentPort!.on('message', async (m: { id: number; rows: any[]; base: number }) => {
   try {
-    ready ||= (async () => { const { compileTopic } = await import('./topic-run.js'); return Promise.all([compileTopic(spec.topicId, { overrides: spec.overridesA }), compileTopic(spec.topicId, { overrides: spec.overridesB })]); })();
+    ready ||= (async () => { const { compileTopic } = await import('./topic-run.js'); return Promise.all([compileTopic(spec.topicId, { overrides: spec.overridesA, plan: spec.planA || undefined }), compileTopic(spec.topicId, { overrides: spec.overridesB, plan: spec.planB || undefined })]); })();
     const [A, B] = await ready;
     parentPort!.postMessage({ id: m.id, result: await aggregateSlice(spec, A, B, m.rows, m.base) });
   } catch (e: any) {

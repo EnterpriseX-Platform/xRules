@@ -40,11 +40,11 @@ const eventsSql = (all = false) => `
     COALESCE(e.environment, 'default') AS environment, '${NONE}'::text AS run, NULL::text AS run_name,
     e.status::text AS status, e.status::text = 'FAILED' AS error, e.duration AS ms,
     ${outcomeOf('e.output', `e.status::text = 'FAILED'`)} AS outcome, ${reasonOf('e.output', 'e.findings')} AS reason,
-    COALESCE(r."projectId", f."projectId") AS project
+    COALESCE(r."projectId", f."projectId", e."projectId") AS project
   FROM executions e
     LEFT JOIN rules r ON r.id = e."ruleId" LEFT JOIN flows f ON f.id = e."flowId"
     LEFT JOIN topics t ON t.id = COALESCE(r."topicId", f."topicId", e.lineage->>'topicId')
-  WHERE ${all ? 'COALESCE(r."projectId", f."projectId") IS NOT NULL' : 'COALESCE(r."projectId", f."projectId") = ANY($1)'} AND e."createdAt" >= ${F} AND e."createdAt" < ${T}
+  WHERE ${all ? 'COALESCE(r."projectId", f."projectId", e."projectId") IS NOT NULL' : 'COALESCE(r."projectId", f."projectId", e."projectId") = ANY($1)'} AND e."createdAt" >= ${F} AND e."createdAt" < ${T}
     AND e."targetType" IS DISTINCT FROM 'test'
   UNION ALL
   SELECT * FROM (
@@ -256,7 +256,8 @@ export async function event(kind: string, id: string, user: AuthUser) {
   if (kind === 'decision') {
     const e = await prisma.execution.findUnique({ where: { id }, include: { rule: { select: { projectId: true, slug: true, name: true, topicId: true } }, flow: { select: { projectId: true, slug: true, name: true, topicId: true } } } });
     if (e) {
-    await guard(e.rule?.projectId || e.flow?.projectId || '', await topicProduct((e.rule as any)?.topicId ?? (e.flow as any)?.topicId), user);
+    const topicId = (e.rule as any)?.topicId ?? (e.flow as any)?.topicId ?? (e.lineage as any)?.topicId;
+    await guard(e.rule?.projectId || e.flow?.projectId || e.projectId || '', await topicProduct(topicId), user);
     return { kind, id, at: e.createdAt, name: e.rule?.name || e.flow?.name, input: e.input, output: e.output, error: e.error, ms: e.duration, trace: e.trace, findings: e.findings, executionPage: true };
     }
   }

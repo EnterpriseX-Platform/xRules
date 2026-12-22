@@ -3,8 +3,8 @@ export class AppError extends Error {
     public code: string,
     message: string,
     public statusCode: number = 500,
-    /** which fields (or rows) are wrong, when known: [{ field, message, row? }] */
-    public details?: Array<{ field: string; message: string; row?: number }>,
+    /** what is wrong, when known: a field (or row) of the request, or a step of the decision */
+    public details?: Array<{ field?: string; step?: string; message: string; row?: number }>,
   ) {
     super(message);
     this.name = 'AppError';

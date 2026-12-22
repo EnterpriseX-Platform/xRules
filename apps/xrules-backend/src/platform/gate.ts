@@ -6,6 +6,7 @@
 // Ops / Release (performance, smoke, rollback drill) and Audit (evidence report).
 // Runs are kept in the audit log (gate.run), with a hash per artifact: a run re-checks only artifacts that changed.
 // Submit is refused while a blocking check fails, naming the team that must fix it.
+import { failedSteps } from './served.js';
 import { createHash } from 'crypto';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError, AppError, ForbiddenError } from '../utils/errors.js';
@@ -286,12 +287,12 @@ const SUITES: Record<string, Suite[]> = {
       const timed = async (input: any, overrides?: any) => { const t0 = Date.now(); const r: any = await Promise.race([runTopic(a.id, input, { overrides }).catch((e: any) => ({ error: e.message })), new Promise(res => setTimeout(() => res({ timeout: true }), limit))]); return { r, ms: Date.now() - t0 }; };
       // bureau data missing (bureau down): the product still answers, within the time limit
       const noBureau = Object.fromEntries(Object.entries(first.input || {}).filter(([k]) => !/^CreditBureau\./i.test(k)));
-      const b = await timed(noBureau);
-      // one step failing (a dependency throwing): the others still answer and the failure is named
+      const b = await timed(noBureau); const noBureauFails = failedSteps(b.r.trace).map(s => s.step);
+      // one step failing (a dependency throwing): the run ends in time and names it; the API then gives an error, not a decision
       const scoreStep = (first.trace || []).find((s: any) => /score/i.test(s.name || '')) || (first.trace || [])[0];
       const f = scoreStep ? await timed(first.input, { [scoreStep.id]: { lines: [{ name: '__fail', expr: 'UNKNOWN_FUNCTION(1)' }] } }) : null;
       return [
-        { ok: !b.r.timeout && !b.r.error && b.r.output !== undefined, name: `Bureau data missing: answers in ${b.ms} ms (limit ${limit} ms)${b.r.output ? ` with ${b.r.output.outcome ?? 'an outcome'}` : ''}`, detail: b.r.error || (b.r.timeout ? 'timed out' : undefined) },
+        { ok: !b.r.timeout && !b.r.error && b.r.output !== undefined, name: `Bureau data missing: answers in ${b.ms} ms (limit ${limit} ms)${!b.r.output ? '' : noBureauFails.length ? `; the API gives an error and no decision (${noBureauFails.join(', ')} failed)` : ` with ${b.r.output.outcome ?? 'an outcome'}`}`, detail: b.r.error || (b.r.timeout ? 'timed out' : undefined) },
         ...(f ? [{ ok: !f.r.timeout && !f.r.error && (f.r.trace || []).some((s: any) => s.error || (s.lineErrors && Object.keys(s.lineErrors).length)), name: `${scoreStep.name} failing: the run finishes in ${f.ms} ms and names the failed step`, detail: f.r.error || (f.r.timeout ? 'timed out' : undefined) }] : []),
       ];
     } },

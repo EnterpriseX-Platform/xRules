@@ -64,8 +64,9 @@ export default function ChallengersPage() {
         {e && <div className="space-y-4">
           <Panel title={e.name} actions={<span className="text-[14px] text-[#525252]">{STATUS[e.status] || e.status}</span>}>
             <div className="text-[14px] text-[#525252] mb-3">Made by {e.createdBy} on {fmtTime(e.createdAt)}{e.approvedBy ? ` · approved by ${e.approvedBy}` : ''}{e.promotedAt ? ` · promoted ${fmtTime(e.promotedAt)}` : ''}</div>
-            {changes.map(([rid, c]) => <RuleEdit key={rid} c={c} canEdit={!!perms.write && ['DRAFT', 'PAUSED', 'RUNNING'].includes(e.status)} onSave={(definition: any) => save.mutate({ ruleId: rid, definition })} onRemove={() => save.mutate({ ruleId: rid, remove: true })} />)}
-            {perms.write && ['DRAFT', 'PAUSED', 'RUNNING'].includes(e.status) && <div className="w-80 mt-3"><div className="text-[12px] text-[#525252] mb-1.5">Add another rule</div>
+            {changes.map(([rid, c]) => <RuleEdit key={rid} c={c} canEdit={!!perms.write && ['DRAFT', 'PAUSED'].includes(e.status)} onSave={(definition: any) => save.mutate({ ruleId: rid, definition })} onRemove={() => save.mutate({ ruleId: rid, remove: true })} />)}
+            {perms.write && e.status === 'RUNNING' && <div className="text-[14px] text-[#525252] mt-3">It is answering live calls. To change it, ask approval to stop the split first.</div>}
+            {perms.write && ['DRAFT', 'PAUSED'].includes(e.status) && <div className="w-80 mt-3"><div className="text-[12px] text-[#525252] mb-1.5">Add another rule</div>
               <Dropdown value="" onChange={v => addRule.mutate(v)} options={decisions.filter((d: any) => !e.changes?.[d.id]).map((d: any) => ({ value: d.id, label: d.name }))} /></div>}
           </Panel>
 

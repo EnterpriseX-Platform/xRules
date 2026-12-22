@@ -3,7 +3,7 @@
 import os from 'node:os';
 import { prisma } from '../config/database.js';
 
-type Handler = (payload: any, job: { id: string; attempts: number }) => Promise<void>;
+type Handler = (payload: any, job: { id: string; attempts: number; last: boolean }) => Promise<void>;
 const handlers = new Map<string, Handler>();
 const WORKER_ID = `${os.hostname()}:${process.pid}`;
 
@@ -52,7 +52,7 @@ async function tick() {
   for (const j of jobs) {
     running++;
     (async () => {
-      try { await handlers.get(j.queue)!(j.payload, { id: j.id, attempts: j.attempts }); await finish(j.id); }
+      try { await handlers.get(j.queue)!(j.payload, { id: j.id, attempts: j.attempts, last: j.attempts >= j.maxAttempts }); await finish(j.id); }
       catch (e) { await fail(j, e); }
       finally { running--; }
     })();

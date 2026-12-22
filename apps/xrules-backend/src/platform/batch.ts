@@ -8,10 +8,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { prisma } from '../config/database.js';
+import { NotPublishedError, servedPlan, StepFailedError, type ServedPlan } from './served.js';
 
 export type TraceMode = 'none' | 'errors' | 'sample' | 'all';
 export interface BatchOptions { workers?: number; pageSize?: number; traces?: TraceMode; sampleEvery?: number; keepRows?: 'all' | 'sample' }
-export interface BatchSetup { topicId: string; overrides: Record<string, any>; mapping?: any; columns?: Record<string, any> | null; traces: TraceMode; sampleEvery: number; runId: string; version: string; topic: string }
+export interface BatchSetup { topicId: string; plan: ServedPlan; mapping?: any; columns?: Record<string, any> | null; traces: TraceMode; sampleEvery: number; runId: string; version: string; topic: string }
 export interface RowResult { ok: boolean; ms: number; outcome?: any; decisionResult?: any; reason?: any; error?: string; written?: Record<string, any>; keep?: { input: any; output: any } }
 
 const sampled = (s: BatchSetup, idx: number) => s.traces === 'all' || (s.traces === 'sample' && idx % Math.max(1, s.sampleEvery) === 0);
@@ -27,6 +28,8 @@ function applyMapping(row: any, mapping: any): any {
   return render(mapping);
 }
 
+const whyOf = (trace: any[]) => (trace || []).map((x: any) => ({ name: x.name, added: x.added, cleared: x.cleared, decision: x.decision, error: x.error, lines: x.lines, lineErrors: x.lineErrors }));
+
 /** Decide a slice of rows with a compiled topic. Runs inside a worker thread (or inline when workers = 0). */
 export async function decideRows(c: { decide: (input: any, o?: { lines?: boolean }) => Promise<{ output: any; trace: any[] }> }, s: BatchSetup, rows: any[], base: number): Promise<RowResult[]> {
   const { newTraceId } = await import('./integration.js');
@@ -40,13 +43,13 @@ export async function decideRows(c: { decide: (input: any, o?: { lines?: boolean
     try {
       const r = await c.decide(input, { lines: keepTrace });
       const ms = performance.now() - t0;
-      const why = keepTrace ? (r.trace || []).map((x: any) => ({ name: x.name, added: x.added, cleared: x.cleared, decision: x.decision, error: x.error, lines: x.lines })) : null;
+      const why = keepTrace ? whyOf(r.trace) : null;
       const o = r.output || {};
       out[k] = { ok: true, ms, outcome: o.outcome, decisionResult: o.decisionResult, reason: o.reason,
         ...(s.columns && { written: renderColumns(s.columns, { input, output: o, trace: why, traceId: newTraceId(), runId: s.runId, version: s.version, decidedAt, status: 'PASSED', topic: s.topic }) }),
         ...(keepTrace && { keep: { input, output: { ...o, _why: why } } }) };
     } catch (e: any) {
-      out[k] = { ok: false, ms: performance.now() - t0, error: String(e?.message || e), ...(s.traces !== 'none' && { keep: { input, output: null } }) };
+      out[k] = { ok: false, ms: performance.now() - t0, error: String(e?.message || e), ...(s.traces !== 'none' && { keep: { input, output: e instanceof StepFailedError ? { _why: whyOf(e.trace) } : null } }) };
     }
   }
   return out;
@@ -107,9 +110,10 @@ async function streamSource(projectId: string, source: any, pageSize: number, on
 }
 
 /** Run a topic over a whole source as a batch. Called by the bulk queue for runs created with source.batch. */
-export async function runTopicBatch(runId: string, beat?: () => Promise<void>) {
+/** last: the queue will not try this job again. */
+export async function runTopicBatch(runId: string, beat?: () => Promise<void>, last = true) {
   let run = await prisma.bulkRun.findUnique({ where: { id: runId } });
-  if (!run || ['COMPLETED', 'CANCELLED', 'PAUSED'].includes(run.status)) return;
+  if (!run || ['COMPLETED', 'CANCELLED', 'PAUSED', 'FAILED'].includes(run.status)) return;
   const src: any = run.source || {};
   const o: BatchOptions = src.batch || {};
   // threads run the compiled build (dist/*.js); run from source (tsx) the rows are decided on this thread
@@ -123,15 +127,24 @@ export async function runTopicBatch(runId: string, beat?: () => Promise<void>) {
 
   const t = await prisma.topic.findFirst({ where: { id: run.targetId, deletedAt: null } });
   if (!t) throw new Error('Topic not found');
-  const served = await (await import('./units.js')).servingOverrides(t as any);
+  // what this run serves, worked out once: every thread runs the same versions, also when someone publishes meanwhile
+  // a product nobody approved is refused for good; any other error is tried again while the queue still will
+  let plan: ServedPlan;
+  try { plan = await servedPlan(t as any); } catch (e: any) {
+    const refused = e instanceof NotPublishedError;
+    if (refused || last) await prisma.bulkRun.update({ where: { id: runId }, data: { status: 'FAILED', finishedAt: new Date(), summary: { error: String(e?.message || e) } as any } });
+    if (refused) return;
+    throw e;
+  }
+  const served = plan.release;
   const { liveVersion } = await import('./integration.js');
-  const setup: BatchSetup = { topicId: t.id, overrides: served?.overrides || {}, mapping: run.mapping, columns: wb?.columns || null, traces, sampleEvery: Number(o.sampleEvery || 1000),
-    runId, version: served?.release || await liveVersion(run.projectId), topic: t.name };
+  const setup: BatchSetup = { topicId: t.id, plan, mapping: run.mapping, columns: wb?.columns || null, traces, sampleEvery: Number(o.sampleEvery || 1000),
+    runId, version: served?.name || await liveVersion(run.projectId), topic: t.name };
 
   if (run.status === 'QUEUED') run = await prisma.bulkRun.update({ where: { id: runId }, data: { status: 'RUNNING', startedAt: run.startedAt ?? new Date() } });
   const started = Date.now();
   const pool = workers > 0 ? new Pool(workers, setup) : null;
-  const inline = pool ? null : await (await import('./topic-run.js')).compileTopic(t.id, { overrides: setup.overrides });
+  const inline = pool ? null : await (await import('./topic-run.js')).compileTopic(t.id, { plan });
   const rc = wb ? await (await import('../services/connections.service.js')).resolveBySlug(run.projectId, wb.connection) : null;
   const { writeRows } = await import('../data/writers.js');
 
@@ -177,7 +190,7 @@ export async function runTopicBatch(runId: string, beat?: () => Promise<void>) {
 
   const secs = (Date.now() - started) / 1000;
   const summary = {
-    batch: { workers, pageSize, traces, sampleEvery: setup.sampleEvery, release: served ? { id: served.releaseId, name: served.release } : null,
+    batch: { workers, pageSize, traces, sampleEvery: setup.sampleEvery, release: served ? { id: served.id, name: served.name } : null,
       seconds: Math.round(secs * 10) / 10, rowsPerSecond: Math.round(stats.processed / Math.max(secs, 0.001)),
       avgMs: stats.processed ? Math.round((stats.decideMs / stats.processed) * 1000) / 1000 : 0, maxMs: Math.round(stats.maxMs * 10) / 10,
       readSeconds: Math.round(stats.readMs / 100) / 10, writeSeconds: Math.round(stats.writeMs / 100) / 10, cpus: os.availableParallelism() },

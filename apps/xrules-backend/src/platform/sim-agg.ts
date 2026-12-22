@@ -3,6 +3,8 @@
 
 export interface SimSpec {
   topicId: string; overridesA: Record<string, any>; overridesB: Record<string, any>;
+  /** version A / B is what is live: the approved versions it runs, with their variables and flows */
+  planA?: any; planB?: any;
   approve: string[]; lineField: string | null; riskField: string | null;
   segments: { field: string; bands?: number[] }[]; mask: string[]; samplesPerSlice: number;
 }

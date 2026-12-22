@@ -116,9 +116,9 @@ r.get('/executions/:id', authMiddleware, async (req, res, next) => {
   try {
     const e = await prisma.execution.findUnique({ where: { id: req.params.id }, include: { flow: true, rule: true } });
     if (!e) throw new NotFoundError('Execution');
-    await (await import('../platform/scope.js')).assertInScope((e.flow || e.rule)?.projectId, req.query.project_id as string | undefined, req.user!, 'Execution');
+    await (await import('../platform/scope.js')).assertInScope((e.flow || e.rule)?.projectId ?? e.projectId, req.query.project_id as string | undefined, req.user!, 'Execution');
     const shown = await (await import('../services/access.service.js')).inputsVisible(req.user!, e);
-    ok(res, { ...e, ...(!shown && { input: null, trace: null, traceFull: null, lineage: null, inputHidden: true }), createdAt: e.createdAt.toISOString(), name: e.flow?.name || e.rule?.name, slug: e.flow?.slug || e.rule?.slug });
+    ok(res, { ...e, ...(!shown && { input: null, trace: null, traceFull: null, lineage: null, inputHidden: true }), createdAt: e.createdAt.toISOString(), name: e.flow?.name || e.rule?.name || (e.projectId && (e.lineage as any)?.topicId ? (await prisma.topic.findUnique({ where: { id: (e.lineage as any).topicId }, select: { name: true } }))?.name : undefined), slug: e.flow?.slug || e.rule?.slug });
   } catch (err) { next(err); }
 });
 
@@ -130,7 +130,7 @@ r.get('/flow-executions', authMiddleware, async (req, res, next) => {
     const env = LQ.wantsEnvelope(req.query as any);
     const page = env ? await LQ.runList<any>(prisma.execution, LQ.parseList(LQ.SPECS.decisions, req.query as any, { flow: { projectId: { in: ids } } }), { include: { flow: { select: { name: true, slug: true } } } }) : null;
     const rows: any[] = page ? page.items : await prisma.execution.findMany({ where: { flow: { projectId: { in: ids } } }, include: { flow: { select: { name: true, slug: true } } }, orderBy: { createdAt: 'desc' }, take: 100 });
-    const items = rows.map(e => ({ id: e.id, flow: e.flow?.name, slug: e.flow?.slug, version: e.flowVersion, at: e.createdAt.toISOString(), ms: e.duration,
+    const items = rows.map(e => ({ id: e.id, flow: e.flow?.name, slug: e.flow?.slug, version: e.flowVersion, status: e.status, at: e.createdAt.toISOString(), ms: e.duration,
       summary: (e.output as any)?.summary || null, passed: (e.output as any)?.passed ?? null, environment: e.environment }));
     ok(res, page ? { ...page, items } : items);
   } catch (err) { next(err); }

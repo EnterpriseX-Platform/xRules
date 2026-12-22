@@ -1,3 +1,5 @@
+import { Prisma } from '@prisma/client';
+import { contentOf, stable, writeLive } from './live-version.js';
 import { assertProjectAccess } from './_access.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ForbiddenError, ValidationError } from '../utils/errors.js';
@@ -262,6 +264,8 @@ export async function updateRule(
     engine?: string;
   },
   user: AuthUser,
+  /** splitsApproved: the split shares in it were approved with the change itself (a challenger promoted or rolled back) */
+  opts: { splitsApproved?: boolean } = {},
 ) {
   const rule = await prisma.rule.findUnique({
     where: { id },
@@ -299,14 +303,17 @@ export async function updateRule(
   // going live is publish (tests + approval), never a status edit
   if (updateData.status === 'PUBLISHED' && rule.status !== 'PUBLISHED') throw new ValidationError('Publish puts a rule live (after approval); it cannot be set as a status');
   // version = the definition currently in the rule. Editing a published rule starts the next version as a draft.
-  const changesLogic = ['definition', 'inputSchema', 'outputSchema', 'engine', 'ruleVariables', 'strategy'].some(k => k in updateData);
-  if (changesLogic && rule.status === 'PUBLISHED' && updateData.status !== 'PUBLISHED') {
+  const LOGIC = ['definition', 'inputSchema', 'outputSchema', 'engine', 'ruleVariables', 'strategy'];
+  const changesLogic = LOGIC.some(k => k in updateData);
+  // sending status "published" along does not put an edit live: only publish does
+  const edited = updateData.status !== 'PUBLISHED' || LOGIC.some(k => k in updateData && JSON.stringify(stable(updateData[k])) !== JSON.stringify(stable((rule as any)[k])));
+  if (changesLogic && rule.status === 'PUBLISHED' && edited) {
     updateData.version = rule.version + 1;
     updateData.status = 'DRAFT';
   }
 
   // split shares on a released rule change only with approval: the old split stays until someone approves
-  const held = updateData.definition ? await (await import('../platform/experiments.js')).holdSplitChanges(rule, updateData, user) : null;
+  const held = updateData.definition && !opts.splitsApproved ? await (await import('../platform/experiments.js')).holdSplitChanges(rule, updateData, user) : null;
   const updated = await prisma.rule.update({
     where: { id },
     data: updateData,
@@ -361,26 +368,11 @@ export async function publishRule(id: string, user: AuthUser) {
   const { assertPublishable } = await import('./governance.service.js');
   await assertPublishable(rule.projectId, 'rule', rule.id, user);
 
-  // Snapshot this version (once) and mark it live; the version number does not move on publish
-  const already = await prisma.ruleVersion.findFirst({ where: { ruleId: rule.id, version: rule.version } });
-  if (!already) await prisma.ruleVersion.create({
-    data: {
-      version: rule.version,
-      definition: (rule.definition || {}) as any,
-      inputSchema: rule.inputSchema as any,
-      outputSchema: rule.outputSchema as any,
-      status: 'PUBLISHED',
-      message: `Version ${rule.version}`,
-      ruleId: rule.id,
-      createdById: user.userId,
-    },
-  });
+  // the approved content becomes the version the API runs. A number already used for other content (an older version
+  // restored, an archived rule edited) is never reused: the content gets the next number.
+  await writeLive(rule, { message: `Version ${rule.version}`, userId: user.userId });
 
-  const updated = await prisma.rule.update({
-    where: { id },
-    data: { status: 'PUBLISHED' },
-    include: { createdBy: true },
-  });
+  const updated = await prisma.rule.findUniqueOrThrow({ where: { id }, include: { createdBy: true } });
   // an approved library item flows into every step that follows its latest version
   if ((rule as any).library) await (await import('../platform/library.js')).refreshUsers(rule.id);
 
@@ -417,12 +409,19 @@ export async function getRuleVersions(id: string, user: AuthUser) {
       author: { id: v.createdBy.id, name: v.createdBy.name, email: v.createdBy.email },
       createdAt: v.createdAt.toISOString(),
       timestamp: v.createdAt.toISOString(),
-      changeStats: v.changeStats || { added: 0, modified: 0, deleted: 0 },
+      changeStats: { added: 0, modified: 0, deleted: 0, ...((v.changeStats as any) || {}) },
       isActive: v.version === rule.version && rule.status === 'PUBLISHED',
     })),
   ];
 
   return result;
+}
+
+/** Everything a version holds, put back in the rule: also its variables, and how it uses its library item. */
+async function contentOfVersion(rule: any, version: any) {
+  const c = contentOf(version); const none = Prisma.DbNull;
+  const ref = await (await import('../platform/library.js')).refOfContent(rule, version);
+  return { definition: c.definition as any, inputSchema: c.inputSchema ?? none, outputSchema: c.outputSchema ?? none, ruleVariables: c.ruleVariables ?? none, libraryRef: ref ?? none };
 }
 
 /** Throw away the draft of a rule that was live: the rule goes back to the last live version, which stays live. */
@@ -438,7 +437,7 @@ export async function discardDraft(id: string, user: AuthUser) {
   if (!live) throw new ValidationError('This rule was never live: there is no live version to go back to');
   const updated = await prisma.rule.update({
     where: { id },
-    data: { definition: live.definition as any, inputSchema: live.inputSchema as any, outputSchema: live.outputSchema as any, version: live.version, status: 'PUBLISHED', reviewState: 'NONE' as any },
+    data: { ...(await contentOfVersion(rule, live)), version: live.version, status: 'PUBLISHED', reviewState: 'NONE' as any },
     include: { createdBy: true },
   });
   await (await import('./governance.service.js')).audit(rule.projectId, user, 'rule.discard_draft', 'rule', id, { draftVersion: rule.version, backTo: live.version });
@@ -468,12 +467,7 @@ export async function restoreRuleVersion(id: string, version: number, user: Auth
 
   const updated = await prisma.rule.update({
     where: { id },
-    data: {
-      definition: ruleVersion.definition as any,
-      inputSchema: ruleVersion.inputSchema as any,
-      outputSchema: ruleVersion.outputSchema as any,
-      status: 'DRAFT',
-    },
+    data: { ...(await contentOfVersion(rule, ruleVersion)), status: 'DRAFT' },
     include: { createdBy: true },
   });
 

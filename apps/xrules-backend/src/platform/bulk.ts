@@ -7,6 +7,7 @@ import { assertProjectAccess } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { enqueue, registerHandler } from './queue.js';
 import { loadFlow, runArtifact } from './runner.js';
+import { inMode, servedRule, StepFailedError } from './served.js';
 import { readSheet } from '../data/files.js';
 import { resolveBySlug } from '../services/connections.service.js';
 import { query } from '../data/connectors.js';
@@ -59,7 +60,9 @@ export async function createBulkRun(data: { projectId: string; name?: string; ta
     if (!t) throw new NotFoundError('Product'); targetId = t.id;
   } else if (data.targetType === 'rule') {
     const r = await prisma.rule.findFirst({ where: { projectId: p.id, OR: [{ id: data.target }, { slug: data.target }] } });
-    if (!r) throw new NotFoundError('Rule'); targetId = r.id; targetVersion = r.version;
+    if (!r) throw new NotFoundError('Rule'); targetId = r.id;
+    // rows run the published version; a rule nobody published is refused here, not row by row (source.draft runs the working copy)
+    targetVersion = (data.source?.draft ? r : await servedRule(r)).version;
   } else {
     let flowRef = data.target;
     if (data.targetType === 'operation') { const op = await prisma.apiOperation.findUnique({ where: { id: data.target } }); if (!op) throw new NotFoundError('Operation'); flowRef = op.flowId; }
@@ -98,37 +101,41 @@ export async function createBulkRun(data: { projectId: string; name?: string; ta
   return run;
 }
 
+const why = (trace: any[]) => (trace || []).map((s: any) => ({ name: s.name, added: s.added, cleared: s.cleared, decision: s.decision, error: s.error, lines: s.lines, lineErrors: s.lineErrors }));
+
 async function runOne(run: any, input: any): Promise<{ output: any; status: string; error?: string; ms: number }> {
   const t0 = Date.now();
   try {
     let output: any;
     if (run.targetType === 'topic') {
       const { runTopic } = await import('./topic-run.js');
-      const r: any = await runTopic(run.targetId, input, { serve: true });
+      const r: any = await runTopic(run.targetId, input, { serve: true, cacheMs: 5000 });
       // the steps are kept with the row so the dashboard can show why without running it again
-      output = { ...r.output, _why: (r.trace || []).map((s: any) => ({ name: s.name, added: s.added, cleared: s.cleared, decision: s.decision, error: s.error, lines: s.lines })) };
+      output = { ...r.output, _why: why(r.trace) };
       return { output, status: 'PASSED', ms: Date.now() - t0 };
     } else if (run.targetType === 'rule') {
       const { executeRule } = await import('../services/execute.service.js');
-      output = (await executeRule(run.targetId, input, {}, { userId: '__system__', email: 'bulk@xrules', tenantId: '*', roles: ['OWNER'] } as any) as any).output;
+      output = (await inMode(run.source?.draft ? 'draft' : 'served', () => executeRule(run.targetId, input, {}, { userId: '__system__', email: 'bulk@xrules', tenantId: '*', roles: ['OWNER'] } as any)) as any).output;
     } else {
       const body = run.targetType === 'operation' ? { params: {}, query: {}, body: input } : input;
       const r = await runArtifact(run.projectId, run.targetId, body, run.source?.draft ? { draft: true } : { version: run.targetVersion ?? undefined });
-      if (r.error) throw new Error(r.error);
+      // which step failed is kept with the row
+      if (r.error) return { output: r.failure?.details ? { _why: r.failure.details.map(d => ({ name: d.step, error: d.message })) } : null, status: 'ERROR', error: r.error, ms: Date.now() - t0 };
       output = r.output?.__apiResponse ? r.output.body : r.output;
     }
     const passed = output?.passed !== false && output?.pass !== false && output?.valid !== false;
     return { output, status: passed ? 'PASSED' : 'FAILED', ms: Date.now() - t0 };
   } catch (e: any) {
-    return { output: null, status: 'ERROR', error: e?.message || String(e), ms: Date.now() - t0 };
+    // no decision: the row keeps its steps (which one failed), never an outcome
+    return { output: e instanceof StepFailedError ? { _why: why(e.trace) } : null, status: 'ERROR', error: e?.message || String(e), ms: Date.now() - t0 };
   }
 }
 
-async function processRun(runId: string, job?: { id: string }) {
+async function processRun(runId: string, job?: { id: string; last?: boolean }) {
   let run = await prisma.bulkRun.findUnique({ where: { id: runId } });
   if (run && (run.source as any)?.batch) {
     const { runTopicBatch } = await import('./batch.js'); const { heartbeat } = await import('./queue.js');
-    await runTopicBatch(runId, job ? () => heartbeat(job.id) : undefined); return;
+    await runTopicBatch(runId, job ? () => heartbeat(job.id) : undefined, job?.last ?? true); return;
   }
   if (!run || ['COMPLETED', 'CANCELLED', 'PAUSED'].includes(run.status)) return;
   if (run.status === 'QUEUED') run = await prisma.bulkRun.update({ where: { id: runId }, data: { status: 'RUNNING', startedAt: run.startedAt ?? new Date() } });
@@ -249,12 +256,12 @@ export async function compare(id: string, otherId: string, user: AuthUser) {
 }
 
 /** Synchronous batch for the gateway: up to 1,000 items, run with limited concurrency. */
-export async function runBatch(projectId: string, flowId: string, items: any[], concurrency = 8) {
+export async function runBatch(projectId: string, flowId: string, items: any[], concurrency = 8, record?: NonNullable<Parameters<typeof runArtifact>[3]>['record']) {
   const out: any[] = new Array(items.length); let i = 0;
   await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, async () => {
     for (;;) { const k = i++; if (k >= items.length) return;
-      const r = await runArtifact(projectId, flowId, { params: {}, query: {}, body: items[k] });
-      out[k] = r.error ? { error: r.error } : r.output?.__apiResponse ? r.output.body : r.output; }
+      const r = await runArtifact(projectId, flowId, { params: {}, query: {}, body: items[k] }, { record });
+      out[k] = r.error ? { error: r.callerText ?? r.error, ...(r.executionId && { executionId: r.executionId }), ...(r.failure && { code: r.failure.code, details: r.failure.details }) } : r.output?.__apiResponse ? r.output.body : r.output; }
   }));
   return out;
 }

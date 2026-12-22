@@ -350,9 +350,10 @@ export async function capable(user: AuthUser, cap: Capability, ctx: Ctx & { area
 }
 
 /** May the user see the decision inputs of an execution (capability view_inputs, area of its rule / flow). */
-export async function inputsVisible(user: AuthUser, e: { ruleId?: string | null; flowId?: string | null }): Promise<boolean> {
-  const ty = e.ruleId ? 'rule' : e.flowId ? 'decision_flow' : '';
-  const id = (e.ruleId || e.flowId) as string | undefined;
+export async function inputsVisible(user: AuthUser, e: { ruleId?: string | null; flowId?: string | null; lineage?: any }): Promise<boolean> {
+  const topicId = e.lineage?.topicId;                                          // a product called by its id has no rule or flow
+  const ty = e.ruleId ? 'rule' : e.flowId ? 'decision_flow' : topicId ? 'topic' : '';
+  const id = (e.ruleId || e.flowId || topicId) as string | undefined;
   if (!ty || !id) return true;
   const a = await areaOf(ty, id);
   return (await capable(user, 'view_inputs', { area: a.area, projectId: a.projectId, product: a.product, topicId: a.topicId ?? null, tags: a.tags, resourceType: ty, resourceId: id })).allowed;

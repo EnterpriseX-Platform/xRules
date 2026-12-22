@@ -4,6 +4,7 @@
 // same JavaScript text the API runs. The engine parses that text and runs it with JavaScript's meaning.
 // What the engine does not do (flows, scorecards, lists with [], aggregates, value sets, per-item tables, tables
 // that go to the DMN engine) is named in `why`, and the simulation then stays on the API's own path.
+import type { ServedPlan } from './served.js';
 import { compileExpr, compileExprWith, wordsSig, pathsOf } from '../services/expr.js';
 import { CALC_FUNCS, transformDefinitionForEngine, engineHitPolicy } from '../services/execute.service.js';
 import { DATE_FUNCS, isFormulaArg, usesGroupsOrReasons, whereParts } from '../services/table-eval.js';
@@ -29,10 +30,10 @@ function labelsToPaths(text: string, words: { term: string; path: string }[]): s
 export interface PlanResult { plan?: any; why?: string }
 
 /** One version of a topic as an engine plan. `sample` rows give the words a formula may name (with dots or spaces). */
-export async function buildPlan(t: any, overrides: Record<string, any>, sample: any[] = []): Promise<PlanResult> {
+export async function buildPlan(t: any, overrides: Record<string, any>, sample: any[] = [], plan?: ServedPlan): Promise<PlanResult> {
   const set = topicSettings(t);
   const product = t.product || null;
-  const prep = await prepareSteps(t, product, overrides, 0);
+  const prep = await prepareSteps(t, product, overrides, 0, undefined, plan ?? null);
   if (prep.flows.length) return { why: `the product runs ${prep.flows.length} flow${prep.flows.length === 1 ? '' : 's'}` };
   const project: any = (prep.base as any).project || { words: [], aggs: {}, sets: {} };
   const terms: { term: string; path: string }[] = project.words || [];

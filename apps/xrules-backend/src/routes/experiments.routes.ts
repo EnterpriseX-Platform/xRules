@@ -31,12 +31,13 @@ decideRoutes.post('/topics/:topicId/decide', h(async req => {
   const t: any = await prisma.topic.findFirst({ where: { id: req.params.topicId, deletedAt: null } });
   if (!t) throw new NotFoundError('Topic');
   t.project = await prisma.project.findUnique({ where: { id: t.projectId }, select: { workspaceId: true } });
-  const key = req.headers['x-api-key'];
+  const key = req.headers['x-api-key']; let apiKeyId: string | undefined;
   if (key) {
     const { validateApiKey } = await import('../services/apikeys.service.js');
     const k: any = await validateApiKey(String(key));
     if (!k) throw new UnauthorizedError('Invalid or expired API key');
     if (k.workspaceId !== t.project.workspaceId) throw new ForbiddenError('This key belongs to another tenant');
+    apiKeyId = k.keyId;
   } else {
     const a = String(req.headers.authorization || '');
     if (!a.startsWith('Bearer ')) throw new UnauthorizedError('X-API-Key header is required');
@@ -45,6 +46,7 @@ decideRoutes.post('/topics/:topicId/decide', h(async req => {
   }
   const b = req.body || {};
   const input = b.input && typeof b.input === 'object' ? b.input : b;
-  const res = await x.decide(t.id, input, { key: b.key ? String(b.key) : undefined });
+  const t0 = Date.now();
+  const res = await x.decide(t.id, input, { key: b.key ? String(b.key) : undefined }).catch(async e => { await (await import('../platform/served.js')).recordRefusal(e, { topicId: t.id, input, ms: Date.now() - t0, apiKeyId }); throw e; });
   return { ...res.output, _experiment: res.experiment };
 }));

@@ -1,4 +1,5 @@
 // API Specs: an API has operations (method + path); each operation owns one flow (kind API).
+import { NO_DECISION } from './apiops.service.js';
 import { publicOrigin, apiPath } from '../utils/public-url.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
@@ -87,7 +88,7 @@ export async function remove(id: string, user: AuthUser) {
   if (!s) throw new NotFoundError('API Spec');
   await assertProjectAccess(s.projectId, user, 'write');
   (await import('./lock.js')).assertEditable(s as any, 'This API');
-  const flows = await prisma.flow.findMany({ where: { id: { in: s.operations.map(o => o.flowId) } } });
+  const flows = await prisma.flow.findMany({ where: { id: { in: s.operations.map(o => o.flowId) } }, include: { versions: true } });
   const { operations, ...spec } = s as any;
   const ws = (await prisma.project.findUnique({ where: { id: s.projectId }, select: { workspaceId: true } }))!.workspaceId;
   const del = await (await import('./trash.service.js')).record(ws, 'api_spec', { id, name: s.name, projectId: s.projectId }, { ...spec, operations, flows }, user);
@@ -212,7 +213,7 @@ export async function openapi(specId: string, origin?: string) {
     paths[p][op.method.toLowerCase()] = {
       summary: op.summary || `${op.method} ${op.path}`, operationId: op.id, parameters: params,
       ...(op.requestSchema && op.method !== 'GET' ? { requestBody: { required: true, content: { 'application/json': { schema: byProduct(op.requestSchema) } } } } : {}),
-      responses: { 200: { description: 'OK', content: { 'application/json': { schema: op.responseSchema || { type: 'object' } } } }, 400: { description: 'Invalid request' }, 401: { description: 'Missing or invalid API key' }, 403: { description: 'Key may not call this API' }, 429: { description: 'Too many requests' } },
+      responses: { 200: { description: 'OK', content: { 'application/json': { schema: op.responseSchema || { type: 'object' } } } }, 400: { description: 'Invalid request' }, 401: { description: 'Missing or invalid API key' }, 403: { description: 'Key may not call this API' }, 429: { description: 'Too many requests' }, 500: { description: NO_DECISION } },
     };
   }
   const post = s.operations.find(o => o.method === 'POST');

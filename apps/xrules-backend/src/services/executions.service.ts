@@ -15,7 +15,7 @@ export async function listExecutions(
   // always scoped first: the selected project, or (tenant-level page) every project the user can see in this tenant
   if (!tenant && !query.project_id) throw new ForbiddenError('Choose a project');
   const ids = query.project_id ? await (await import('../platform/scope.js')).projectScope(String(query.project_id), user) : await visibleProjectIds(user.userId, tenant!);
-  where.OR = [{ rule: { projectId: { in: ids } } }, { flow: { projectId: { in: ids } } }];
+  where.OR = [{ rule: { projectId: { in: ids } } }, { flow: { projectId: { in: ids } } }, { projectId: { in: ids } }];
 
   if (query.rule_id) {
     const rule = await prisma.rule.findUnique({
@@ -44,7 +44,7 @@ export async function listExecutions(
   }
   // data table (server mode): search by rule or flow name, column filters, sort
   if (query.q) where.AND = [...(where.AND || []), { OR: [{ rule: { name: { contains: String(query.q), mode: 'insensitive' } } }, { flow: { name: { contains: String(query.q), mode: 'insensitive' } } }, { requestId: { contains: String(query.q) } }, { id: String(query.q) }] }];
-  if (query.project_id && !String(query.project_id).startsWith('_')) where.AND = [...(where.AND || []), { OR: [{ rule: { projectId: String(query.project_id) } }, { flow: { projectId: String(query.project_id) } }] }];
+  if (query.project_id && !String(query.project_id).startsWith('_')) where.AND = [...(where.AND || []), { OR: [{ rule: { projectId: String(query.project_id) } }, { flow: { projectId: String(query.project_id) } }, { projectId: String(query.project_id) }] }];
   let fl: any[] = []; try { fl = JSON.parse(String(query.f || '[]')); } catch {}
   for (const f of fl) {
     if (f.col === 'Status' && f.values?.length) where.status = { in: f.values.map((v: string) => String(v).toUpperCase()) };
@@ -66,16 +66,21 @@ export async function listExecutions(
   ]);
 
   const { inputsVisible } = await import('./access.service.js');
+  // a product called by its id has no rule or flow: it shows under the product's name
+  const topicOf = (e: any) => (!e.ruleId && !e.flowId ? (e.lineage as any)?.topicId as string | undefined : undefined);
+  const topicIds = Array.from(new Set(executions.map(topicOf).filter(Boolean))) as string[];
+  const products = new Map(topicIds.length ? (await prisma.topic.findMany({ where: { id: { in: topicIds } }, select: { id: true, name: true } })).map(t => [t.id, t.name]) : []);
+  const keyOf = (e: any) => `${e.ruleId || ''}:${e.flowId || ''}:${topicOf(e) || ''}`;
   const seen = new Map<string, boolean>();
-  for (const e of executions) { const k = `${e.ruleId || ''}:${(e as any).flowId || ''}`; if (!seen.has(k)) seen.set(k, await inputsVisible(user, e as any)); }
+  for (const e of executions) { const k = keyOf(e); if (!seen.has(k)) seen.set(k, await inputsVisible(user, e as any)); }
   return {
     data: executions.map((e) => ({
       id: e.id,
       ruleId: e.ruleId,
-      ruleName: e.rule?.name ?? (e as any).flow?.name ?? 'Flow',
+      ruleName: e.rule?.name ?? (e as any).flow?.name ?? products.get(topicOf(e) || '') ?? 'Flow',
       ruleType: e.rule?.type.toLowerCase() ?? 'flow',
-      input: seen.get(`${e.ruleId || ''}:${(e as any).flowId || ''}`) ? e.input : null,
-      inputHidden: !seen.get(`${e.ruleId || ''}:${(e as any).flowId || ''}`),
+      input: seen.get(keyOf(e)) ? e.input : null,
+      inputHidden: !seen.get(keyOf(e)),
       output: e.output,
       status: e.status.toLowerCase(),
       duration: e.duration,

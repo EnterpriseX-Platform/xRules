@@ -5,6 +5,8 @@
 // Versions are the item's rule versions; an approved version is PUBLISHED (approved by Model Validation).
 // At run time a product runs the scorecard in its own release, in-process (the step is a library reference);
 // Risk can also call it on its own: POST /{tenant}/v1/scores/<scorecard>?v=<version> (see scorecardApi below).
+import { keepRef } from '../services/live-version.js';
+import { asRowError, StepFailedError } from './served.js';
 import { scoreUrl } from '../utils/public-url.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError, ForbiddenError } from '../utils/errors.js';
@@ -39,14 +41,16 @@ export function inputWords(def: any): string[] {
 const pad = (n: number) => { const s = String(Math.floor(Math.abs(n))); return (n < 0 ? '-' : '') + (s.length < 4 ? '0'.repeat(4 - s.length) + s : s); };
 
 /** Run one version of a scorecard on an input, in-process. */
-export async function evaluate(item: any, version: number | 'latest' | 'draft', input: any) {
+export async function evaluate(item: any, version: number | 'latest' | 'draft', input: any, approvedOnly = false) {
   const c = C(item); if (!c) throw new ValidationError(`${item?.name || 'This'} is not a scorecard`);
-  const { runCalc, wordPaths } = await import('../services/execute.service.js');
+  const { runCalc, wordPaths, assertWorkedOut } = await import('../services/execute.service.js');
   const words = await wordPaths(item.projectId).catch(() => [] as string[]);
   // the segment picks the version (a segment without one runs the version asked for)
   let segment: string | null = null; let v = version;
   for (const s of c.segments || []) {
     const r = runCalc({ lines: [{ name: '__segment', expr: s.when }] }, input, words);
+    // for a caller: a condition that cannot be worked out would quietly score with the version of another segment
+    if (approvedOnly && r._errors?.__segment) throw new StepFailedError([{ step: `${item.name}, segment ${s.label}`, message: String(r._errors.__segment.error) }], [], '');
     if (r.__segment === true || r.__segment === 1) { segment = s.label; if (s.version && version !== 'draft') v = s.version; break; }
   }
   let def: any; let ver: number;
@@ -54,11 +58,12 @@ export async function evaluate(item: any, version: number | 'latest' | 'draft', 
   else {
     const rv = v === 'latest'
       ? await prisma.ruleVersion.findFirst({ where: { ruleId: item.id, status: 'PUBLISHED' as any }, orderBy: { version: 'desc' } })
-      : await prisma.ruleVersion.findFirst({ where: { ruleId: item.id, version: Number(v) } });
+      : await prisma.ruleVersion.findFirst({ where: { ruleId: item.id, version: Number(v), ...(approvedOnly && { status: 'PUBLISHED' as any }) } });
     if (!rv) throw new NotFoundError(`Scorecard version ${v}`);
     def = rv.definition; ver = rv.version;
   }
   const out = runCalc(def, input, words);
+  if (approvedOnly) assertWorkedOut(item, out);
   const score = out[c.outputs.score]; const band = c.outputs.band ? out[c.outputs.band] : null;
   const reasons = (c.outputs.reasons || []).filter(w => out[w] === 1 || out[w] === true || (Array.isArray(out[w]) && out[w].length)).flatMap(w => (Array.isArray(out[w]) ? out[w] : [w]));
   const id = band != null && typeof score === 'number' ? `${band}:${pad(score)}` : null;
@@ -128,6 +133,7 @@ export async function create(data: { ruleId: string; code: string; name?: string
   const v = (await prisma.ruleVersion.findFirst({ where: { ruleId: itemId, status: 'PUBLISHED' as any }, orderBy: { version: 'desc' } }))?.version ?? 1;
   for (const u of await prisma.rule.findMany({ where: { libraryRef: { path: ['itemId'], equals: itemId } } as any })) {
     const x: any = u.libraryRef; if (x.pin === 'latest') await prisma.rule.update({ where: { id: u.id }, data: { libraryRef: { ...x, pin: v } as any } });
+    await keepRef(u.id, user.userId);
   }
   return get(itemId, user);
 }
@@ -228,10 +234,15 @@ export async function score(idOrCode: string, version: string | undefined, input
     const rows = await prisma.rule.findMany({ where: { library: true, project: { workspaceId: scope.workspaceId }, OR: [{ id: idOrCode }, { slug: idOrCode }, { outputSchema: { path: ['x-contract', 'code'], equals: idOrCode } }] } as any });
     it = rows.find(x => C(x)); if (!it) throw new NotFoundError('Scorecard');
   }
+  // a caller with an API key gets approved versions only; the draft is for the Studio
+  if (!scope.user && version === 'draft') throw new ValidationError('v must be a version number');
   const v = version === undefined || version === '' || version === 'latest' ? 'latest' : version === 'draft' ? 'draft' : Number(version);
   if (v !== 'latest' && v !== 'draft' && isNaN(v as number)) throw new ValidationError('v must be a version number');
   const rows = Array.isArray(input) ? input : [input];
-  const out = []; for (const x of rows) { const r = await evaluate(it, v as any, x || {}); const { words, ...rest } = r; out.push(rest); }
+  const out = []; for (const x of rows) {
+    try { const { words, ...rest } = await evaluate(it, v as any, x || {}, !scope.user); out.push(rest); }
+    catch (e: any) { if (!Array.isArray(input) || !(e instanceof StepFailedError)) throw e; out.push(asRowError(e)); }   // one row of many: its own error
+  }
   return Array.isArray(input) ? out : out[0];
 }
 

@@ -19,6 +19,7 @@ import * as strategy from './strategy.js';
 import * as datasets from '../data/datasets-runtime.js';
 import { checkFile, type Finding, type TemplateSpec } from '../data/files.js';
 import { prisma } from '../config/database.js';
+import { callerText, failedSteps, isServing, NotPublishedError, StepFailedError } from '../platform/served.js';
 
 // Decision-flow data nodes (Data Layer):
 //   enrich    { dataset, forEach?: "input.items", key: ["{{item.itemCode}}","{{input.context.fiscalYear}}"],
@@ -58,6 +59,14 @@ function stepLabel(node: any): string | undefined {
   if (d.flowSlug) return d.flowSlug;
   if (d.ruleCode) return d.ruleCode;
   return undefined;
+}
+/** The steps of a product that failed to decide, for the Rule Trace: which one failed and what the others worked out. */
+function decisionSteps(trace: any[]): TraceStep[] {
+  return (trace || []).map((x: any, i: number) => {
+    const bad = failedSteps([x]);
+    return { seq: i + 1, nodeId: String(x.id), kind: 'step', label: x.name, ms: 0, status: x.skipped ? 'skipped' as const : bad.length ? 'error' as const : 'ok' as const,
+      ...(x.output !== undefined && { output: clip(x.output) }), ...((bad.length || x.skipped) && { note: x.skipped || bad.map(b => b.message).join('; ') }) };
+  });
 }
 function pushTrace(opts: FlowOptions, node: any, kind: string, t0: number, status: TraceStep['status'], extra: Partial<TraceStep> = {}) {
   if (!opts.trace) return;
@@ -309,7 +318,8 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         if (data.merge && ctx[data.merge] && typeof ctx[data.merge] === 'object' && !Array.isArray(ctx[data.merge])) mapped = { ...mapped, ...ctx[data.merge] };
         // a product's own extra rules before its decision; their answers join the request
         for (const slug of ctx.route?.before || []) { const o = await solve(String(slug), mapped); if (o && typeof o === 'object' && !Array.isArray(o)) mapped = { ...mapped, ...o }; }
-        // a running champion / challenger split on the product decides which side answers (recorded per call)
+        // a running champion / challenger split on the product decides which side answers (recorded per call);
+        // a served decision with a failed step throws here: the flow stops, or takes this step's "If it fails" line
         const { decide } = await import('../platform/experiments.js');
         const r: any = await decide(String(topicId), mapped, { cacheMs: Number(data.cacheMs ?? 10_000) });
         ctx[data.outputAs || 'decision'] = r.output;
@@ -395,16 +405,18 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         const url = renderTemplate(String(data.url), ctx);
         const body = method === 'GET' || data.body == null ? undefined
           : typeof data.body === 'string' ? renderTemplate(data.body, ctx) : JSON.stringify(renderObject(data.body, ctx));
+        // errors name the address without its user, password and query string: those can hold a key or a customer's id
+        const shown = url.replace(/^(\w+:\/\/)[^/@]*@/, '$1').replace(/[?#].*$/, '');
         const ac = new AbortController(); const timer = setTimeout(() => ac.abort(), Number(data.timeoutMs) || 10_000);
         try {
           const r = await fetch(url, { method, body, signal: ac.signal, headers: { 'Content-Type': 'application/json', ...(data.headers || {}) } });
           const text = await r.text();
           let parsed: any = text; try { parsed = JSON.parse(text); } catch {}
-          if (!r.ok) throw new Error(`HTTP step '${cur.id}': ${method} ${url} answered ${r.status}`);
+          if (!r.ok) throw new Error(`HTTP step '${cur.id}': ${method} ${shown} answered ${r.status}`);
           ctx[data.outputAs || 'http'] = parsed;
           stepOut = { status: r.status };
         } catch (e: any) {
-          throw e?.name === 'AbortError' ? new Error(`HTTP step '${cur.id}': ${method} ${url} timed out`) : e;
+          throw e?.name === 'AbortError' ? new Error(`HTTP step '${cur.id}': ${method} ${shown} timed out`) : e;
         } finally { clearTimeout(timer); }
         break;
       }
@@ -570,7 +582,8 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
 
       case 'cache': {
         // keep a value for a while under a key (this server), or read it back
-        const key = `${opts.projectId || ''}|${renderTemplate(String(data.key || ''), ctx)}`;
+        // a Studio run of the draft never leaves a value the API would read
+        const key = `${isServing() ? 'served' : 'draft'}|${opts.projectId || ''}|${renderTemplate(String(data.key || ''), ctx)}`;
         if (data.mode === 'set') {
           FLOW_CACHE.set(key, { at: Date.now(), ttl: (Number(data.ttlSeconds) || 300) * 1000, v: readPath(ctx, String(data.from || 'decision')) });
           if (FLOW_CACHE.size > 5000) FLOW_CACHE.delete(FLOW_CACHE.keys().next().value as string);
@@ -649,7 +662,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         const need = jd.wait === 'any' ? 1 : jd.wait === 'first' ? Math.max(1, Math.min(children.length, Number(jd.n) || 1)) : children.length;
         const limit = Math.max(1, Number(data.limit) || children.length);
         const branchName = (c: { target: string; sourceHandle?: string }) => stepLabel(nodeById.get(c.target)) || c.target;
-        type Res = { name: string; order: number; ok: boolean; added?: any; error?: string; ms: number };
+        type Res = { name: string; order: number; ok: boolean; added?: any; error?: string; said?: string; ms: number };
         const done: Res[] = [];
         const result = await new Promise<Res[]>(resolve => {
           let next = 0; let running = 0; let finished = false;
@@ -666,7 +679,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
                   for (const [k, v] of Object.entries(bctx)) if (k !== 'input' && snapshot[k] !== v) added[k] = v;
                   done.push({ name: branchName(c), order: i, ok: true, added, ms: Date.now() - tb });
                 })
-                .catch((e: any) => done.push({ name: branchName(c), order: i, ok: false, error: String(e?.message || e), ms: Date.now() - tb }))
+                .catch((e: any) => done.push({ name: branchName(c), order: i, ok: false, error: String(e?.message || e), said: callerText(e), ms: Date.now() - tb }))
                 .finally(() => { running--; if (done.filter(x => x.ok).length >= need || done.length === children.length) finish(); else launch(); });
             }
           };
@@ -688,7 +701,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
           branches: Object.fromEntries(ok.map(r => [r.name, flat(r)])),
           list: ok.map(r => ({ branch: r.name, ...(typeof flat(r) === 'object' && flat(r) ? flat(r) : { value: flat(r) }) })),
           ...(strategy === 'combine' ? { combined } : { picked: pick ? { branch: pick.name, value: flat(pick) } : null }),
-          errors: [...failed.map(r => ({ branch: r.name, message: r.error })), ...missing.map(m => ({ branch: m.name, message: jd.timeoutMs && result.length < children.length ? 'did not answer in time' : 'not waited for' }))],
+          errors: [...failed.map(r => ({ branch: r.name, message: r.said })), ...missing.map(m => ({ branch: m.name, message: jd.timeoutMs && result.length < children.length ? 'did not answer in time' : 'not waited for' }))],
         };
         const key = jd.outputAs || data.outputAs || 'parallel';
         ctx[key] = out;
@@ -697,7 +710,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         // a branch that failed: the Parallel's "If it fails" line when there is one, or stop when the Join says every answer is needed
         const onErr = (childrenOf.get(cur.id) || []).find(c => c.sourceHandle === 'error');
         if (failed.length && onErr) { ctx.error = { step: stepLabel(cur) || cur.id, message: out.errors.map((e: any) => `${e.branch}: ${e.message}`).join('; ') }; cur = nodeById.get(onErr.target); continue; }
-        if (failed.length && jd.onError === 'stop') throw new Error(`Parallel: ${failed.map(f => `${f.name}: ${f.error}`).join('; ')}`);
+        if (failed.length && jd.onError === 'stop') throw Object.assign(new Error(`Parallel: ${failed.map(f => `${f.name}: ${f.error}`).join('; ')}`), { callerText: `Parallel: ${failed.map(f => `${f.name}: ${f.said}`).join('; ')}` });
         if (join) pushTrace(opts, join, 'join', t0, 'ok', { output: { strategy, answered: ok.map(r => r.name) } });
         const after = join ? (childrenOf.get(join.id) || [])[0] : undefined;
         cur = after ? nodeById.get(after.target) : null;
@@ -711,7 +724,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         const max = Math.min(list.length, Number(data.max) || 1000);
         const limit = Math.max(1, Number(data.limit) || 4);
         const as = data.itemAs || 'item';
-        const outv: any[] = new Array(max); const errs: any[] = [];
+        const outv: any[] = new Array(max); const errs: { index: number; message: string; said: string; e: any }[] = [];
         let i = 0;
         const worker = async () => {
           while (i < max) {
@@ -722,13 +735,23 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
                 : data.rule ? await solve(String(data.rule), payload)
                 : data.topicId ? (await (await import('../platform/experiments.js')).decide(String(data.topicId), { ...payload, ...(typeof list[k] === 'object' ? list[k] : {}) })).output
                 : list[k];
-            } catch (e: any) { errs.push({ index: k, message: String(e?.message || e) }); outv[k] = null; }
+            } catch (e: any) { errs.push({ index: k, message: String(e?.message || e), said: callerText(e), e }); outv[k] = null; }
           }
         };
         await Promise.all(Array.from({ length: Math.min(limit, max) }, worker));
         ctx[data.outputAs || 'results'] = outv;
         stepOut = { items: max, failed: errs.length };
-        if (errs.length) { stepNote = errs.slice(0, 5).map(e => `#${e.index + 1}: ${e.message}`).join('; '); if (data.onError === 'stop') throw new Error(`For each: ${stepNote}`); }
+        if (errs.length) {
+          errs.sort((a, b) => a.index - b.index);
+          const list = (k: 'message' | 'said') => errs.slice(0, 5).map(e => `#${e.index + 1}: ${e[k]}`).join('; ');
+          stepNote = list('message');
+          // an item without an answer is not an answer: a call fails unless the author chose to go on with the others
+          if (data.onItemError !== 'continue' && (isServing() || data.onItemError === 'stop' || data.onError === 'stop')) {
+            const known = errs.find(e => e.e instanceof StepFailedError || e.e instanceof NotPublishedError);
+            throw known ? known.e : Object.assign(new Error(`For each: ${stepNote}`), { callerText: `For each: ${list('said')}` });
+          }
+          ctx[`${data.outputAs || 'results'}_errors`] = errs.map(e => ({ index: e.index, message: e.said }));
+        }
         break;
       }
 
@@ -796,10 +819,11 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         await new Promise(r => setTimeout(r, Math.min(10_000, Number(data.retryWaitMs) || 200)));
         visited.delete(cur.id); step--; continue;
       }
-      pushTrace(opts, cur, kind, t0, 'error', { note: err?.message });
+      // a product that could not decide: the trace keeps its steps; its half-made answer goes nowhere
+      pushTrace(opts, cur, kind, t0, 'error', { note: err?.message, ...(err instanceof StepFailedError && { output: { ...(err.topicId && { topicId: err.topicId }), failedSteps: err.steps.map(s => s.step) }, ...(err.trace.length && { children: decisionSteps(err.trace) }) }) });
       // a step with an "If it fails" line goes there instead of stopping the flow
       const onErr = (childrenOf.get(cur.id) || []).find(c => c.sourceHandle === 'error');
-      if (onErr && nodeById.get(onErr.target)) { ctx.error = { step: stepLabel(cur) || cur.id, message: String(err?.message || err) }; cur = nodeById.get(onErr.target); continue; }
+      if (onErr && nodeById.get(onErr.target)) { ctx.error = { step: stepLabel(cur) || cur.id, message: callerText(err) }; cur = nodeById.get(onErr.target); continue; }
       throw err;
     }
     if (kind === 'enrich' || kind === 'filecheck') stepOut = { findings: dataCtx(ctx).findings.length };

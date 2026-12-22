@@ -32,7 +32,7 @@ export default function ExecutionsPage() {
             {flowRuns.map((r: any) => (
               <tr key={r.id} className="hover:bg-[#e8e8e8]">
                 <Td><Link className="text-[#0f62fe] hover:underline" href={`/p/${projectId}/executions/${r.id}`}>{r.flow}</Link> <span className="text-[13px] text-[#525252]">v{r.version}</span></Td>
-                <Td><span className="flex gap-1">{r.summary?.error ? <Tag tone="red">ERROR {r.summary.error}</Tag> : <Tag tone="green">Passed</Tag>}{r.summary?.warning ? <Tag tone="orange">WARNING {r.summary.warning}</Tag> : null}{r.summary?.skipped ? <Tag>SKIPPED {r.summary.skipped}</Tag> : null}</span></Td>
+                <Td><span className="flex gap-1">{r.status === 'FAILED' ? <Tag tone="red">Failed</Tag> : r.summary?.error ? <Tag tone="red">ERROR {r.summary.error}</Tag> : <Tag tone="green">Passed</Tag>}{r.summary?.warning ? <Tag tone="orange">WARNING {r.summary.warning}</Tag> : null}{r.summary?.skipped ? <Tag>SKIPPED {r.summary.skipped}</Tag> : null}</span></Td>
                 <Td>{fmtTime(r.at)}</Td>
                 <Td mono>{r.ms} ms</Td>
               </tr>

@@ -43,12 +43,14 @@ export async function create(
   const flows = await prisma.flow.findMany({ where: { projectId: data.projectId, status: 'PUBLISHED' } });
   const models = await prisma.model.findMany({ where: { projectId: data.projectId, status: 'ACTIVE' } });
 
+  // the approved configuration as it is now: serve, compare, export and roll back from this; a release is never edited
+  const bundle: any = await (await import('../platform/ops.js')).snapshotFor(data.projectId, data.name);
+  const held = (list: any[] | undefined, slug: string) => (list || []).find(x => x.key === slug)?.version;
   const manifest = {
-    rules: rules.map(r => ({ ruleId: r.id, slug: r.slug, version: r.version })),
-    flows: flows.map(f => ({ flowId: f.id, slug: f.slug, version: f.version })),
+    rules: rules.flatMap(r => { const version = held(bundle.parts.rules, r.slug); return version === undefined ? [] : [{ ruleId: r.id, slug: r.slug, version }]; }),
+    flows: flows.flatMap(f => { const version = held(bundle.parts.flows, f.slug); return version === undefined ? [] : [{ flowId: f.id, slug: f.slug, version }]; }),
     models: models.map(m => ({ modelId: m.id, slug: m.slug, version: m.version })),
-    // the whole configuration as it is now: compare, export and roll back from this; a release is never edited
-    bundle: await (await import('../platform/ops.js')).snapshotFor(data.projectId, data.name),
+    bundle,
     rolledBackFrom: data.rolledBackFrom || null,
   };
 

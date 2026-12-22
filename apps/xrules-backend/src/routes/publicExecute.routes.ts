@@ -5,12 +5,15 @@ import { env } from '../config/env.js';
 import { apiKeyAuthMiddleware } from '../middleware/apiKeyAuth.js';
 import { NotFoundError } from '../utils/errors.js';
 import { parseSolverHeaders } from '../middleware/solverHeaders.js';
-import { tryLocalExecutor, engineHitPolicy, applyElseRow, shapeByHitPolicy, executeDmnLocally, reasonCatalogue } from '../services/execute.service.js';
+import { assertWorkedOut, tryLocalExecutor, noUniqueMatch, engineHitPolicy, applyElseRow, shapeByHitPolicy, executeDmnLocally, reasonCatalogue } from '../services/execute.service.js';
 import { evaluateTable, expandForEngine, usesGroupsOrReasons } from '../services/table-eval.js';
 import { runFlow } from '../services/flow-runtime.service.js';
 import { dispatch as dispatchWebhook } from '../services/webhooks.service.js';
+import { asRowError, atVersion, inMode, NotPublishedError, servedRule } from '../platform/served.js';
 
 const router = Router();
+// one row of an array: its error stands in its place (the engine's own message says which field was wrong)
+const rowError = (e: any) => (e?.response?.data?.message ? { error: String(e.response.data.message), code: 'ENGINE_ERROR' } : asRowError(e));
 
 // Resolve a flow by id OR slug within a workspace.
 async function resolveFlow(idOrSlug: string, workspaceId: string) {
@@ -50,6 +53,15 @@ async function resolveRule(idOrAlias: string, workspaceId: string) {
 // Single-row solve (extracted to share with bulk).
 async function solveOne(rule: any, input: any, context: any, headers: ReturnType<typeof parseSolverHeaders>, apiKey: any, req: Request) {
   const startTime = Date.now();
+  try { return await solveRow(rule, input, context, headers, apiKey, req, startTime); } catch (e: any) {
+    // a call without an answer is recorded too
+    const error = String(e?.response?.data?.message || e?.message || e); const duration = Date.now() - startTime;
+    const failed = headers.audit ? await prisma.execution.create({ data: { ruleId: rule.id, ruleVersion: rule.version, input: (input || {}) as object, status: 'FAILED', error, duration, apiKeyId: (apiKey?.id as any) || null, ipAddress: req.ip, userAgent: req.headers['user-agent'] } }).catch(() => null) : null;
+    dispatchWebhook('execute.error', { executionId: failed?.id, ruleId: rule.id, ruleSlug: rule.slug, ruleVersion: rule.version, input, error, duration }, { workspaceId: rule.project.workspaceId, ruleId: rule.id });
+    throw e;
+  }
+}
+async function solveRow(rule: any, input: any, context: any, headers: ReturnType<typeof parseSolverHeaders>, apiKey: any, req: Request, startTime: number) {
   const strategy = headers.strategy || rule.strategy || 'STANDARD';
   const fullContext = {
     ...context,
@@ -69,7 +81,7 @@ async function solveOne(rule: any, input: any, context: any, headers: ReturnType
     : rule.type === 'DECISION_TABLE' && String((rule.definition as any)?.hitPolicy).toUpperCase() === 'EVALUATE_ALL'
     ? executeDmnLocally(rule, input || {})
     : await tryLocalExecutor(rule, input, fullContext);
-  if (local !== null) {
+  if (local !== undefined) {
     output = local;
   } else {
     // 2) Rust engine for DECISION_TABLE / DECISION_TREE / etc.
@@ -82,10 +94,11 @@ async function solveOne(rule: any, input: any, context: any, headers: ReturnType
         context: fullContext,
       },
       { timeout: 30000 },
-    );
+    ).catch((e: any) => { if (noUniqueMatch(rule, e?.response?.data?.message)) return { data: { output: null } }; throw e; });
     // same hit-policy handling as the Studio path: Else row fallback, ARRAY reshaped into columns
-    output = shapeByHitPolicy(rule, applyElseRow(rule, engineResponse.data.output ?? engineResponse.data));
+    output = shapeByHitPolicy(rule, applyElseRow(rule, engineResponse.data && typeof engineResponse.data === 'object' && 'output' in engineResponse.data ? engineResponse.data.output : engineResponse.data));
   }
+  assertWorkedOut(rule, output);
   const duration = Date.now() - startTime;
 
   // Audit gate — skip Execution row if X-Audit=false.
@@ -94,7 +107,7 @@ async function solveOne(rule: any, input: any, context: any, headers: ReturnType
     const exec = await prisma.execution.create({
       data: {
         ruleId: rule.id, ruleVersion: rule.version,
-        input: (input || {}) as object, output: output as object,
+        input: (input || {}) as object, output: (output ?? undefined) as object,
         status: 'SUCCESS', duration,
         apiKeyId: (apiKey?.id as any) || null,
         ipAddress: req.ip,
@@ -128,29 +141,21 @@ router.post('/rules/:idOrAlias/v/:version/execute', apiKeyAuthMiddleware, async 
     if (rule.project.workspaceId !== req.apiKey!.workspaceId) {
       res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Rule not in API key workspace' } }); return;
     }
-    // Pin to a specific version by overlaying the RuleVersion snapshot.
+    // the version asked for, as it was approved: only a published version answers, also when it is the newest one
     const targetVersion = Number(req.params.version);
-    if (Number.isFinite(targetVersion) && targetVersion !== rule.version) {
-      const snap = await prisma.ruleVersion.findUnique({
-        where: { ruleId_version: { ruleId: rule.id, version: targetVersion } },
-      });
-      if (!snap) {
-        res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: `Version ${targetVersion} not found for rule` } }); return;
-      }
-      // Overlay the snapshotted definition + schemas onto the rule object
-      (rule as any).definition  = snap.definition;
-      (rule as any).inputSchema = snap.inputSchema;
-      (rule as any).outputSchema= snap.outputSchema;
-      (rule as any).version     = snap.version;
+    const snap = Number.isInteger(targetVersion) && String(rule.status) !== 'ARCHIVED' ? await prisma.ruleVersion.findUnique({ where: { ruleId_version: { ruleId: rule.id, version: targetVersion } } }) : null;
+    if (!snap || snap.status !== 'PUBLISHED') {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: `Version ${req.params.version} is not a published version of this rule` } }); return;
     }
+    const pinned = atVersion(rule, snap);
     const headers = parseSolverHeaders(req);
     const data = req.body?.data ?? req.body?.input;
     const isBulk = Array.isArray(data);
     if (isBulk) {
-      const results = await Promise.all(data.map((row: any) => solveOne(rule, row, req.body?.context, headers, req.apiKey, req)));
+      const results = await Promise.all(data.map((row: any) => inMode('served', () => solveOne(pinned, row, req.body?.context, headers, req.apiKey, req)).catch(rowError)));
       res.json(results);
     } else {
-      res.json(await solveOne(rule, data, req.body?.context, headers, req.apiKey, req));
+      res.json(await inMode('served', () => solveOne(pinned, data, req.body?.context, headers, req.apiKey, req)));
     }
   } catch (err: any) {
     if (err?.response?.data?.message) {
@@ -176,15 +181,16 @@ router.post('/rules/:id/execute', apiKeyAuthMiddleware, async (req: Request, res
       res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Rule not in API key workspace' } });
       return;
     }
+    const live = await servedRule(rule);   // the latest published version; a newer draft waits for its approval
     const headers = parseSolverHeaders(req);
     // Accept both DR-style { data } and legacy { input } body shapes.
     const data = req.body?.input ?? req.body?.data;
     const isBulk = Array.isArray(data);
     if (isBulk) {
-      const results = await Promise.all(data.map((row: any) => solveOne(rule, row, req.body?.context, headers, req.apiKey, req)));
+      const results = await Promise.all(data.map((row: any) => inMode('served', () => solveOne(live, row, req.body?.context, headers, req.apiKey, req)).catch(rowError)));
       res.json(results);
     } else {
-      res.json(await solveOne(rule, data, req.body?.context, headers, req.apiKey, req));
+      res.json(await inMode('served', () => solveOne(live, data, req.body?.context, headers, req.apiKey, req)));
     }
   } catch (err: any) {
     if (err?.response?.data?.message) {
@@ -217,22 +223,27 @@ router.post('/flows/:slug/execute', apiKeyAuthMiddleware, async (req: Request, r
       res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Flow not in API key workspace' } });
       return;
     }
-    if (flow.status !== 'PUBLISHED') {
-      res.status(400).json({ success: false, error: { code: 'NOT_PUBLISHED', message: `Flow '${flow.slug}' is ${flow.status.toLowerCase()}; publish to expose as endpoint` } });
-      return;
-    }
+    // the published version runs; edits made since then wait for their own publish
+    const live = String(flow.status) === 'ARCHIVED' ? null : await prisma.flowVersion.findFirst({ where: { flowId: flow.id, status: 'PUBLISHED' }, orderBy: { version: 'desc' } });
+    if (!live) throw new NotPublishedError(`Flow '${flow.slug}' is ${flow.status.toLowerCase()}; publish to expose as endpoint`);
+    flow.graph = live.graph; flow.version = live.version;
     const startTime = Date.now();
     const input = req.body?.input ?? req.body ?? {};
     const { executeRule } = await import('../services/execute.service.js');
     const SYSTEM_USER = { userId: '__system__', email: 'system@xrules', tenantId: '*', roles: ['OWNER'] } as any;
-    const output = await runFlow(flow.graph as any, input, async (slug: string, payload: any) => {
+    const trace: any[] = [];
+    const output = await inMode('served', () => runFlow(flow.graph as any, input, async (slug: string, payload: any) => {
       const r = /^[a-z0-9]{20,30}$/i.test(slug)
         ? await prisma.rule.findUnique({ where: { id: slug } })
         : await prisma.rule.findFirst({ where: { OR: [{ slug }, { alias: slug }], project: { workspaceId: req.apiKey!.workspaceId } } });
       if (!r) throw new Error(`Flow node references unknown rule '${slug}'`);
       const result = await executeRule(r.id, payload, {}, SYSTEM_USER);
       return (result as any).output;
-    }, { projectId: flow.projectId });
+    }, { projectId: flow.projectId, trace })).catch(async (e: any) => {
+      await prisma.execution.create({ data: { flowId: flow.id, flowVersion: flow.version, input: input as object, status: 'FAILED', error: String(e?.message || e), duration: Date.now() - startTime, trace: trace as any, traceFull: true,
+        ...(e?.topicId && { lineage: { topicId: e.topicId } }), environment: process.env.XRULES_ENV || null, apiKeyId: ((req.apiKey as any)?.id) || null, ipAddress: req.ip, userAgent: req.headers['user-agent'] } as any }).catch(() => {});
+      throw e;
+    });
     const duration = Date.now() - startTime;
 
     // Decision flows that return findings are always recorded, so every verdict can be traced and replayed.

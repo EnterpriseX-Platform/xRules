@@ -6,6 +6,8 @@ import crypto from 'node:crypto';
 import { prisma } from '../config/database.js';
 import { runFlow, type TraceStep } from '../services/flow-runtime.service.js';
 import { resolveRef } from './scope.js';
+import { callerLineage, callerText, inMode, NotPublishedError, REFUSALS, runMode, type FailedStep } from './served.js';
+import { AppError } from '../utils/errors.js';
 
 const SYSTEM_USER = { userId: '__system__', email: 'system@xrules', tenantId: '*', roles: ['OWNER'] } as any;
 const TRACE_SAMPLE = Number(process.env.XRULES_TRACE_SAMPLE ?? 0.1);
@@ -16,20 +18,21 @@ const ARTIFACT_TTL = 30_000;
 
 export function invalidateArtifacts() { artifactCache.clear(); }
 
-export async function loadFlow(projectId: string, slugOrId: string, opts: { version?: number; draft?: boolean } = {}) {
+export async function loadFlow(projectId: string, slugOrId: string, opts: { version?: number; draft?: boolean; graph?: any } = {}) {
   const ck = `${projectId}|${slugOrId}|${opts.version ?? (opts.draft ? 'draft' : 'live')}`;
-  const c = artifactCache.get(ck);
+  const c = opts.graph ? null : artifactCache.get(ck);
   if (c && Date.now() - c.at < ARTIFACT_TTL) return c;
   const flow = await resolveRef<any>('flow', projectId, slugOrId);   // same project, then elsewhere in the tenant
   if (!flow) throw new Error(`Flow '${slugOrId}' not found`);
   let graph: any = flow.graph; let version = flow.version;
-  if (!opts.draft) {
+  if (opts.graph) graph = opts.graph;                                        // the graph a release holds
+  else if (!opts.draft) {
     const v = await prisma.flowVersion.findFirst({ where: { flowId: flow.id, status: 'PUBLISHED', ...(opts.version ? { version: opts.version } : {}) }, orderBy: { version: 'desc' } });
-    if (!v) throw new Error(`Flow '${flow.slug}' has no published version`);
+    if (!v) throw new NotPublishedError(`Flow '${flow.slug}' has no published version`);
     graph = v.graph; version = v.version;
   }
   const art = { at: Date.now(), version, graph, slug: flow.slug, projectId: flow.projectId, kind: flow.kind, id: flow.id };
-  artifactCache.set(ck, art);
+  if (!opts.graph) artifactCache.set(ck, art);
   return art;
 }
 
@@ -47,38 +50,53 @@ function stepSummary(t: TraceStep): any {
   const n = o && typeof o === 'object' ? [o.rows, o.written].find(v => typeof v === 'number') : undefined;
   return { id: t.nodeId, label: t.label, k: t.kind, s: t.status, ms: t.ms, ...(n !== undefined ? { n } : {}), ...((t as any).note ? { note: (t as any).note } : {}) };
 }
-export interface RunResult { output: any; trace: TraceStep[]; ms: number; version: number; flowId: string; executionId?: string; error?: string }
+export interface RunResult { output: any; trace: TraceStep[]; ms: number; version: number; flowId: string; executionId?: string; error?: string;
+  /** a served decision that was refused: the code (STEP_FAILED, NOT_PUBLISHED) and the steps that are the reason */
+  failure?: { code: string; details?: FailedStep[] };
+  /** the error in words a caller may read (hosts, keys and users stay in error and the trace) */
+  callerText?: string }
 
-/** Run a flow (published unless draft) and return output + trace. Nested decision flows are traced as children. */
-export async function runArtifact(projectId: string, slugOrId: string, input: any, o: { version?: number; draft?: boolean; subflow?: boolean; record?: { targetType: string; operationId?: string; bulkRunId?: string; requestId?: string; apiKeyId?: string; forceTrace?: boolean; ip?: string; ua?: string } } = {}): Promise<RunResult> {
-  const art = await loadFlow(projectId, slugOrId, { version: o.version, draft: o.draft });
+/**
+ * Run a flow (published unless draft) and return output + trace. Nested decision flows are traced as children.
+ * graph / workingGraph: a step of a served product whose flow comes from the live release, or was never published while
+ * approval is off. Only this graph is taken from there: the run stays a served one, so what it calls is approved.
+ */
+export async function runArtifact(projectId: string, slugOrId: string, input: any, o: { version?: number; draft?: boolean; graph?: any; workingGraph?: boolean; subflow?: boolean; record?: { onlyFailures?: boolean; targetType: string; operationId?: string; bulkRunId?: string; requestId?: string; apiKeyId?: string; forceTrace?: boolean; ip?: string; ua?: string } } = {}): Promise<RunResult> {
+  const art = await loadFlow(projectId, slugOrId, { version: o.version, draft: o.draft || o.workingGraph, graph: o.graph });
   const trace: TraceStep[] = [];
   const t0 = Date.now();
-  let output: any; let error: string | undefined;
+  let output: any; let error: string | undefined; let failure: RunResult['failure']; let text: string | undefined;
   try {
     const home = art.projectId;   // rules, data sets and sub-flows resolve from the flow's own project
-    output = await runFlow(art.graph, input, (slug, payload) => solveRule(home, slug, payload), {
+    // everything this run reaches (products, rules by slug, scripts) runs approved versions, or working copies in a draft run
+    // (a sub-flow of a draft run runs its published graph, and what it reaches stays a draft run)
+    const m = o.draft || runMode() === 'draft' ? 'draft' : 'served';
+    output = await inMode(m, () => runFlow(art.graph, input, (slug, payload) => solveRule(home, slug, payload), {
       projectId: home, trace,
       callFlow: async (slug, sub) => {
-        const r = await runArtifact(home, slug, sub, { subflow: !o.draft });
+        const r = await runArtifact(home, slug, sub, { subflow: m === 'served' });
         trace.push({ seq: trace.length + 1, nodeId: `flow:${slug}`, kind: 'subflow', label: slug, status: r.error ? 'error' : 'ok', ms: r.ms, children: r.trace, output: r.output?.summary });
-        if (r.error) throw new Error(r.error);
+        if (r.error) throw r.failure ? new AppError(r.failure.code, r.error, 500, r.failure.details) : Object.assign(new Error(r.error), { callerText: r.callerText });
         return r.output;
       },
-    });
-  } catch (e: any) { error = e?.message || String(e); }
+    }));
+  } catch (e: any) {
+    error = e?.message || String(e); text = callerText(e);
+    if (e instanceof AppError && REFUSALS.has(e.code)) failure = { code: e.code, ...(e.details?.length && { details: e.details as FailedStep[] }) };
+  }
   const ms = Date.now() - t0;
   let executionId: string | undefined;
-  if (o.record) {
+  if (o.record && (error || !o.record.onlyFailures)) {
     const findings = output && Array.isArray(output.findings) ? output.findings : (output?.body && Array.isArray(output.body.findings) ? output.body.findings : null);
     const failed = !!error || (output && (output.passed === false || output.body?.passed === false));
     const keepTrace = o.record.forceTrace || failed || (findings?.length ?? 0) > 0 || trace.some(t => t.status !== 'ok') || Math.random() < TRACE_SAMPLE;
     // the product the flow decided for (a gateway's Product decision step), so logs and Explore can group by product
     const topicId = trace.find((t: any) => t.output?.topicId)?.output?.topicId;
     const lin = output?.lineage ?? output?.body?.lineage;
+    const lineage = { ...(lin || {}), ...(topicId && { topicId }), ...callerLineage(error, text) };
     const ex = await prisma.execution.create({ data: {
       flowId: art.id, flowVersion: art.version, input: input ?? {}, output: output ?? undefined,
-      findings: findings ?? undefined, lineage: topicId ? { ...(lin || {}), topicId } : lin ?? undefined,
+      findings: findings ?? undefined, lineage: Object.keys(lineage).length ? lineage : undefined,
       status: error ? 'FAILED' : 'SUCCESS', error, duration: ms,
       environment: process.env.XRULES_ENV || null,
       targetType: o.record.targetType, operationId: o.record.operationId, bulkRunId: o.record.bulkRunId, requestId: o.record.requestId,
@@ -89,7 +107,7 @@ export async function runArtifact(projectId: string, slugOrId: string, input: an
     executionId = ex.id;
   }
   maybeChallenger(projectId, art.id, input, output, executionId, o).catch(() => {});
-  return { output, trace, ms, version: art.version, flowId: art.id, executionId, error };
+  return { output, trace, ms, version: art.version, flowId: art.id, executionId, error, failure, ...(error && { callerText: text }) };
 }
 
 // ---------------------------------------------------------------- champion / challenger
@@ -99,6 +117,7 @@ const fingerprint = (out: any) => {
 };
 async function maybeChallenger(projectId: string, flowId: string, input: any, champion: any, championExecutionId: string | undefined, o: any) {
   if (o.draft || o.record?.targetType === 'challenger' || (!o.record && !o.subflow)) return;
+  if (o.record?.onlyFailures) return;                                          // an item of a batch: no champion row to compare with
   const f = await prisma.flow.findUnique({ where: { id: flowId }, select: { challenger: true } });
   const c: any = f?.challenger;
   if (!c || (c.until && new Date(c.until) < new Date()) || Math.random() >= Number(c.sampleRate ?? 0.1)) return;

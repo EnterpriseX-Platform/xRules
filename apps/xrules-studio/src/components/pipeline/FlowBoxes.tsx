@@ -217,6 +217,7 @@ export function MoreSettings({ k, d, set, projectId, end }: { k: string; d: any;
         <div className="space-y-1.5"><Lbl>Each item is called</Lbl><In label="Item name" mono value={d.itemAs ?? 'item'} onChange={v => set({ itemAs: v })} /></div>
         <div className="space-y-1.5"><Lbl>For each item run a rule (slug)</Lbl><In label="Rule" mono value={d.rule} onChange={v => set({ rule: v })} /></div>
         <div className="space-y-1.5"><Lbl>At most this many at once</Lbl><In label="Limit" value={d.limit ?? 4} onChange={v => set({ limit: Math.max(1, Number(v) || 1) })} /></div>
+        <div className="space-y-1.5"><Lbl>When an item fails</Lbl><Dropdown value={d.onItemError || 'stop'} onChange={v => set({ onItemError: v })} options={[{ value: 'stop', label: 'Stop the flow' }, { value: 'continue', label: 'Go on with the other items' }]} /></div>
         {saveAs('results')}
       </>}
       {k === 'aggregate' && <>
