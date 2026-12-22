@@ -81,7 +81,7 @@ export default function ApprovalsPage() {
     { header: 'Decided on', width: '170px', priority: 2, type: 'date', value: r => r.decidedAt, cell: r => fmtTime(r.decidedAt) },
     { header: 'Reason', minWidth: 160, priority: 3, value: r => r.decisionNote, cell: r => <span title={r.decisionNote || undefined}>{r.decisionNote || '—'}</span> }, ...shared]
     : [change, { header: 'Status', width: '130px', priority: 0, cell: r => <StateOf r={r} /> }, ...shared,
-      { header: 'Age', width: '80px', priority: 1, type: 'number', value: r => (Date.now() - +new Date(r.createdAt)) / 36e5, cell: r => ageOf(r.createdAt) },
+      { header: 'Age', width: '96px', priority: 1, type: 'number', value: r => (Date.now() - +new Date(r.createdAt)) / 36e5, cell: r => ageOf(r.createdAt) },
       { header: 'When', width: '170px', priority: 7, type: 'date', value: r => r.createdAt, cell: r => fmtTime(r.createdAt) }];
   const setTab = (t: string) => router.replace(`?${tabAddress(sp?.toString() || '', t as ReviewTab)}`, { scroll: false });
   return (
