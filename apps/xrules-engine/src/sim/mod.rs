@@ -34,17 +34,27 @@ fn err(code: StatusCode, m: impl Into<String>) -> axum::response::Response {
 pub fn load(body: &Value) -> Result<Sim, String> {
     let plans: Vec<topic::Plan> = match body.get("versions").and_then(|v| v.as_array()) {
         Some(vs) => vs.iter().map(topic::Plan::load).collect::<Result<_, _>>()?,
-        None => vec![topic::Plan::load(body.get("a").ok_or("plan a missing")?)?, topic::Plan::load(body.get("b").ok_or("plan b missing")?)?],
+        None => vec![
+            topic::Plan::load(body.get("a").ok_or("plan a missing")?)?,
+            topic::Plan::load(body.get("b").ok_or("plan b missing")?)?,
+        ],
     };
     if plans.is_empty() || plans.len() > 4 {
         return Err("run 1 to 4 versions".into());
     }
     let spec = agg::Spec::load(body.get("spec").unwrap_or(&Value::Null));
-    let virt = body.get("virtual").filter(|v| !v.is_null()).map(|v| agg::Virtual {
-        seeds: v.get("seeds").and_then(|s| s.as_array()).cloned().unwrap_or_default(),
-        spread: v.get("spread").and_then(|x| x.as_f64()).unwrap_or(0.15),
-        seed: v.get("seed").and_then(|x| x.as_f64()).unwrap_or(42.0),
-    });
+    let virt = body
+        .get("virtual")
+        .filter(|v| !v.is_null())
+        .map(|v| agg::Virtual {
+            seeds: v
+                .get("seeds")
+                .and_then(|s| s.as_array())
+                .cloned()
+                .unwrap_or_default(),
+            spread: v.get("spread").and_then(|x| x.as_f64()).unwrap_or(0.15),
+            seed: v.get("seed").and_then(|x| x.as_f64()).unwrap_or(42.0),
+        });
     if virt.as_ref().map_or(false, |v| v.seeds.is_empty()) {
         return Err("the made-up dataset has no seed rows".into());
     }
@@ -76,7 +86,9 @@ pub async fn post_plan(body: axum::body::Bytes) -> axum::response::Response {
 }
 
 fn threads(want: Option<u64>) -> usize {
-    let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+    let n = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
     want.map(|w| (w as usize).clamp(1, 64)).unwrap_or(n).min(64)
 }
 
@@ -89,7 +101,10 @@ fn rows_of(sim: &Sim, body: &Value) -> Result<(usize, Vec<Value>, usize), String
     if sim.virt.is_none() {
         return Err("send rows or load a made-up dataset".into());
     }
-    let to = body.get("to").and_then(|x| x.as_u64()).unwrap_or(from as u64) as usize;
+    let to = body
+        .get("to")
+        .and_then(|x| x.as_u64())
+        .unwrap_or(from as u64) as usize;
     Ok((from, vec![], to.max(from)))
 }
 
@@ -99,21 +114,28 @@ pub fn run(sim: &Sim, body: &Value) -> Result<Value, String> {
     let t0 = std::time::Instant::now();
     let per = (to - from + n - 1) / n.max(1);
     let results: Vec<Result<(agg::Agg, Vec<Value>, agg::Cols), String>> = std::thread::scope(|s| {
-        let hs: Vec<_> = (0..n).map(|k| {
-            let (a, b) = (from + k * per, (from + (k + 1) * per).min(to));
-            let sent = &sent;
-            s.spawn(move || {
-                let mut it: Box<dyn Iterator<Item = (usize, js::V)>> = if sent.is_empty() {
-                    let v = sim.virt.as_ref().unwrap();
-                    Box::new((a..b).map(move |i| (i, v.row(i))))
-                } else {
-                    Box::new((a..b).map(move |i| (i, js::from_json(&sent[i - from]))))
-                };
-                let plans: Vec<&topic::Plan> = sim.plans.iter().collect();
-                agg::aggregate(&plans, &sim.spec, &mut *it)
+        let hs: Vec<_> = (0..n)
+            .map(|k| {
+                let (a, b) = (from + k * per, (from + (k + 1) * per).min(to));
+                let sent = &sent;
+                s.spawn(move || {
+                    let mut it: Box<dyn Iterator<Item = (usize, js::V)>> = if sent.is_empty() {
+                        let v = sim.virt.as_ref().unwrap();
+                        Box::new((a..b).map(move |i| (i, v.row(i))))
+                    } else {
+                        Box::new((a..b).map(move |i| (i, js::from_json(&sent[i - from]))))
+                    };
+                    let plans: Vec<&topic::Plan> = sim.plans.iter().collect();
+                    agg::aggregate(&plans, &sim.spec, &mut *it)
+                })
             })
-        }).collect();
-        hs.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("a simulation thread stopped".into()))).collect()
+            .collect();
+        hs.into_iter()
+            .map(|h| {
+                h.join()
+                    .unwrap_or_else(|_| Err("a simulation thread stopped".into()))
+            })
+            .collect()
     });
     let mut g = agg::Agg::new(sim.plans.len());
     let mut samples = vec![];
@@ -123,18 +145,36 @@ pub fn run(sim: &Sim, body: &Value) -> Result<Value, String> {
         agg::merge(&mut g, &x);
         samples.extend(s);
         // the threads hold consecutive rows: their columns join in order
-        if cols.is_empty() { cols = c; } else { for (i, (_, vals)) in c.into_iter().enumerate() { cols[i].1.extend(vals); } }
+        if cols.is_empty() {
+            cols = c;
+        } else {
+            for (i, (_, vals)) in c.into_iter().enumerate() {
+                cols[i].1.extend(vals);
+            }
+        }
     }
-    let columns: serde_json::Map<String, Value> = cols.into_iter().map(|(k, v)| (k, Value::Array(v))).collect();
-    Ok(json!({ "agg": agg::to_json(&g), "samples": samples, "columns": columns, "threads": n, "seconds": t0.elapsed().as_secs_f64() }))
+    let columns: serde_json::Map<String, Value> = cols
+        .into_iter()
+        .map(|(k, v)| (k, Value::Array(v)))
+        .collect();
+    Ok(
+        json!({ "agg": agg::to_json(&g), "samples": samples, "columns": columns, "threads": n, "seconds": t0.elapsed().as_secs_f64() }),
+    )
 }
 
-async fn with_sim(body: axum::body::Bytes, f: fn(&Sim, &Value) -> Result<Value, String>) -> axum::response::Response {
+async fn with_sim(
+    body: axum::body::Bytes,
+    f: fn(&Sim, &Value) -> Result<Value, String>,
+) -> axum::response::Response {
     let parsed: Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(e) => return err(StatusCode::BAD_REQUEST, e.to_string()),
     };
-    let id = parsed.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let id = parsed
+        .get("id")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
     let cached = cache().lock().unwrap().get(&id).cloned();
     let sim = match cached {
         Some(s) => s,
@@ -173,11 +213,19 @@ pub async fn post_run(body: axum::body::Bytes) -> axum::response::Response {
 /// full answers of one side, for the API's row-by-row check
 pub fn decide(sim: &Sim, body: &Value) -> Result<Value, String> {
     let (from, sent, to) = rows_of(sim, body)?;
-    let side = match body.get("side") { Some(Value::String(x)) if x == "b" => 1, Some(Value::Number(n)) => n.as_u64().unwrap_or(0) as usize, _ => 0 };
+    let side = match body.get("side") {
+        Some(Value::String(x)) if x == "b" => 1,
+        Some(Value::Number(n)) => n.as_u64().unwrap_or(0) as usize,
+        _ => 0,
+    };
     let plan = sim.plans.get(side).ok_or("no such version")?;
     let mut out = vec![];
     for i in from..to {
-        let row = if sent.is_empty() { sim.virt.as_ref().unwrap().row(i) } else { js::from_json(&sent[i - from]) };
+        let row = if sent.is_empty() {
+            sim.virt.as_ref().unwrap().row(i)
+        } else {
+            js::from_json(&sent[i - from])
+        };
         out.push(match plan.decide(&row) {
             Ok(o) => json!({ "input": js::to_json(&row), "output": js::to_json(&js::V::O(std::rc::Rc::new(o))) }),
             Err(e) => json!({ "input": js::to_json(&row), "error": e }),
@@ -219,7 +267,9 @@ mod tests {
     #[test]
     fn decides_like_the_api() {
         let p = topic::Plan::load(&plan()).expect("plan loads");
-        let row = js::from_json(&json!({ "income": "20000", "score": 650, "debt": 15000, "dob": "1990-06-15" }));
+        let row = js::from_json(
+            &json!({ "income": "20000", "score": 650, "debt": 15000, "dob": "1990-06-15" }),
+        );
         let o = p.decide(&row).unwrap();
         let get = |k: &str| js::to_json(o.get(k).unwrap_or(&js::V::U));
         assert_eq!(get("line"), json!(60000));
@@ -231,7 +281,11 @@ mod tests {
         assert_eq!(get("outcome"), json!("Refer"));
         assert_eq!(get("decisionResult"), json!("Refer"));
         assert_eq!(get("flag"), json!("refer"));
-        let o = p.decide(&js::from_json(&json!({ "income": 50000, "score": 720, "debt": 0 }))).unwrap();
+        let o = p
+            .decide(&js::from_json(
+                &json!({ "income": 50000, "score": 720, "debt": 0 }),
+            ))
+            .unwrap();
         assert_eq!(js::to_json(o.get("outcome").unwrap()), json!("Approve"));
         assert_eq!(js::to_json(o.get("decisionResult").unwrap()), json!("AP"));
         assert_eq!(js::to_json(o.get("flag").unwrap()), json!("none"));
@@ -247,15 +301,30 @@ mod tests {
         assert_eq!(num_to_string(1e-7), "1e-7");
         assert_eq!(js_round(-2.5), -2.0);
         assert_eq!(js_round(2.5), 3.0);
-        assert!(str_to_num(" 12 ") == 12.0 && str_to_num("").eq(&0.0) && str_to_num("1,2").is_nan());
+        assert!(
+            str_to_num(" 12 ") == 12.0 && str_to_num("").eq(&0.0) && str_to_num("1,2").is_nan()
+        );
     }
 
     #[test]
     fn made_up_rows_match_the_api() {
         // simulation.ts virtualRow({ seeds: [{a: 100, b: 'x', flag: 1}, {a: 250.5, b: 'y', flag: 0}], spread: 0.15, seed: 7 }, 0)
-        let v = agg::Virtual { seeds: vec![json!({ "a": 100, "b": "x", "flag": 1, "c": { "d": 5.25, "e": "2024-01-01" } }), json!({ "a": 250.5, "b": "y", "flag": 0, "c": { "d": 7, "e": "z" } })], spread: 0.15, seed: 7.0 };
-        let rows: Vec<Value> = [0, 1, 2, 99].iter().map(|i| js::to_json(&v.row(*i))).collect();
+        let v = agg::Virtual {
+            seeds: vec![
+                json!({ "a": 100, "b": "x", "flag": 1, "c": { "d": 5.25, "e": "2024-01-01" } }),
+                json!({ "a": 250.5, "b": "y", "flag": 0, "c": { "d": 7, "e": "z" } }),
+            ],
+            spread: 0.15,
+            seed: 7.0,
+        };
+        let rows: Vec<Value> = [0, 1, 2, 99]
+            .iter()
+            .map(|i| js::to_json(&v.row(*i)))
+            .collect();
         let want = json!([{"a":252.8748,"b":"y","flag":0,"c":{"d":7,"e":"2024-01-01"}},{"a":241.8935,"b":"y","flag":0,"c":{"d":7,"e":"z"}},{"a":274.6554,"b":"y","flag":0,"c":{"d":7,"e":"z"}},{"a":244.2191,"b":"y","flag":0,"c":{"d":7,"e":"z"}}]);
-        assert_eq!(serde_json::to_string(&Value::Array(rows)).unwrap(), serde_json::to_string(&want).unwrap());
+        assert_eq!(
+            serde_json::to_string(&Value::Array(rows)).unwrap(),
+            serde_json::to_string(&want).unwrap()
+        );
     }
 }

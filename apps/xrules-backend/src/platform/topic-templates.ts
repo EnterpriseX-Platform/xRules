@@ -11,8 +11,37 @@ type Tpl = {
   terms: T[];
   rules: { name: string; type: 'DECISION_TABLE' | 'FORMULA'; definition: any; tests: { name: string; input: any; expect: Record<string, any> }[] }[];
   strategy?: { name: string; steps: [string, any][]; tests: { name: string; input: any; expect: Record<string, any> }[] };
-  sample?: { slug: string; rows: any[] };
+  sample?: { slug: string; key: string[]; rows: any[] };
+  /** cases for the whole product (a product goes to approval only with passing cases of its own) */
+  cases?: { name: string; input: any; expected: Record<string, any> }[];
+  /** reason codes the template's lines raise, added to the project's catalogue when missing */
+  reasons?: { code: string; text: string; outcome: string; priority: number }[];
+  product?: string;
 };
+
+const T = (code: string, text: string, outcome: string, priority: number) => ({ code, text, outcome, priority });
+const APPLICANTS = [
+  { application_id: 'UL-001', age: 34, monthly_income: 65000, monthly_debt: 9000, blacklisted: 'N', worst_dpd_12m: 0, customer_type: 'existing', bureau_record: 'hit', pre_approved: 'Y', credit_score: 745 },
+  { application_id: 'UL-002', age: 28, monthly_income: 32000, monthly_debt: 7000, blacklisted: 'N', worst_dpd_12m: 0, customer_type: 'new', bureau_record: 'hit', pre_approved: 'N', credit_score: 671 },
+  { application_id: 'UL-003', age: 23, monthly_income: 18000, monthly_debt: 0, blacklisted: 'N', worst_dpd_12m: 0, customer_type: 'new', bureau_record: 'no_hit', pre_approved: 'N', credit_score: 582 },
+  { application_id: 'UL-004', age: 41, monthly_income: 45000, monthly_debt: 35000, blacklisted: 'N', worst_dpd_12m: 30, customer_type: 'existing', bureau_record: 'hit', pre_approved: 'N', credit_score: 630 },
+  { application_id: 'UL-005', age: 19, monthly_income: 16000, monthly_debt: 0, blacklisted: 'N', worst_dpd_12m: 0, customer_type: 'new', bureau_record: 'no_hit', pre_approved: 'N', credit_score: 560 },
+  { application_id: 'UL-006', age: 37, monthly_income: 52000, monthly_debt: 12000, blacklisted: 'N', worst_dpd_12m: 120, customer_type: 'new', bureau_record: 'hit', pre_approved: 'N', credit_score: 540 },
+  { application_id: 'UL-007', age: 45, monthly_income: 120000, monthly_debt: 20000, blacklisted: 'Y', worst_dpd_12m: 0, customer_type: 'existing', bureau_record: 'hit', pre_approved: 'Y', credit_score: 760 },
+  { application_id: 'UL-008', age: 30, monthly_income: 27000, monthly_debt: 5000, blacklisted: 'N', worst_dpd_12m: 0, customer_type: 'new', bureau_record: 'hit', pre_approved: 'N', credit_score: 590 },
+];
+
+// what each sample applicant must get, as cases of the product
+const APPLICANT_CASES = ([
+  ['Existing customer with an offer', { outcome: 'Approve', segment: 'ETB pre-approved', approved_line: 325000, interest_rate: 16 }],
+  ['New customer, grade B', { outcome: 'Approve', risk_grade: 'B', approved_line: 77000, interest_rate: 20 }],
+  ['New to credit', { outcome: 'Approve', segment: 'NTC', approved_line: 8000, interest_rate: 25 }],
+  ['Debt ratio above 70%', { outcome: 'Refer', reason: 'UL08' }],
+  ['Under 20', { outcome: 'Decline', reason: 'UL01' }],
+  ['90 or more days past due', { outcome: 'Decline', reason: 'UL05' }],
+  ['Blacklisted, even with an offer', { outcome: 'Decline', reason: 'UL04' }],
+  ['Score below the cut-off', { outcome: 'Decline', reason: 'UL07' }],
+] as [string, Record<string, any>][]).map(([name, expected], i) => ({ name, input: APPLICANTS[i], expected }));
 
 const BUDGET_REQUESTS = [
   { name: 'Rural road repair', request_amount: 4_000_000, readiness: 'ready', strategic_fit: 5, impact: 8, urgency: 4 },
@@ -54,6 +83,100 @@ export const TEMPLATES: Tpl[] = [
     ], tests: [{ name: 'Ten million ceiling', input: { ceiling: 10_000_000, requests: BUDGET_REQUESTS }, expect: { 'allocation.used': 8_300_000 } }] },
   },
   {
+    key: 'unsecured', name: 'Unsecured lending', product: 'Personal loan', goal: 'Reject the clear cases at once, pre-approve existing customers, give new-to-credit applicants their own cut-off, and keep every line inside the BOT income limit',
+    words: /unsecured|personal loan|pre-?approv|fast reject|new to credit|ไม่มีหลักประกัน|สินเชื่อบุคคล|บัตรเครดิต/i,
+    terms: [
+      { term: 'age', path: 'age', type: 'number', unit: 'years' },
+      { term: 'monthly income', path: 'monthly_income', type: 'number', unit: 'THB' },
+      { term: 'monthly debt', path: 'monthly_debt', type: 'number', unit: 'THB' },
+      { term: 'blacklisted', path: 'blacklisted', type: 'text', values: ['Y', 'N'] },
+      { term: 'worst days past due in 12 months', path: 'worst_dpd_12m', type: 'number', unit: 'days' },
+      { term: 'customer type', path: 'customer_type', type: 'text', values: ['existing', 'new'] },
+      { term: 'bureau record', path: 'bureau_record', type: 'text', values: ['hit', 'no_hit'] },
+      { term: 'pre-approved offer', path: 'pre_approved', type: 'text', values: ['Y', 'N'] },
+      { term: 'credit score', path: 'credit_score', type: 'number' },
+      { term: 'segment', path: 'segment', type: 'text', values: ['ETB pre-approved', 'ETB', 'NTB', 'NTC'] },
+      { term: 'journey', path: 'journey', type: 'text', values: ['Express', 'Standard', 'Full documents'] },
+      { term: 'debt service ratio', path: 'dsr', type: 'number', unit: '%' },
+      { term: 'BOT income multiple', path: 'bot_multiple', type: 'number', unit: 'x' },
+      { term: 'maximum line by income', path: 'max_line', type: 'number', unit: 'THB' },
+      { term: 'risk grade', path: 'risk_grade', type: 'text', values: ['A', 'B', 'C', 'D'] },
+      { term: 'line factor', path: 'line_factor', type: 'number' },
+      { term: 'interest rate', path: 'interest_rate', type: 'number', unit: '% a year' },
+      { term: 'approved line', path: 'approved_line', type: 'number', unit: 'THB' },
+    ],
+    reasons: [
+      T('UL01', 'Applicant is under 20', 'Decline', 1), T('UL02', 'Applicant is over 60', 'Decline', 2),
+      T('UL03', 'Monthly income below 15,000', 'Decline', 3), T('UL04', 'On the internal blacklist', 'Decline', 4),
+      T('UL05', '90 or more days past due in the last 12 months', 'Decline', 5),
+      T('UL06', 'New to credit, alternative score below 550', 'Decline', 6), T('UL07', 'Credit score below the cut-off for the segment', 'Decline', 7),
+      T('UL08', 'Debt service ratio above 70%: underwriter to review', 'Refer', 20),
+    ],
+    rules: [
+      { name: 'Fast reject', type: 'DECISION_TABLE', definition: { hitPolicy: 'STANDARD',
+          inputs: [{ name: 'age', type: 'number' }, { name: 'monthly_income', type: 'number' }, { name: 'blacklisted', type: 'string' }, { name: 'worst_dpd_12m', type: 'number' }], outputs: [],
+          rules: [
+            { id: 'r1', inputs: ['< 20', '-', '-', '-'], outputs: [], reasons: ['UL01'] },
+            { id: 'r2', inputs: ['> 60', '-', '-', '-'], outputs: [], reasons: ['UL02'] },
+            { id: 'r3', inputs: ['-', '< 15000', '-', '-'], outputs: [], reasons: ['UL03'] },
+            { id: 'r4', inputs: ['-', '-', '= Y', '-'], outputs: [], reasons: ['UL04'] },
+            { id: 'r5', inputs: ['-', '-', '-', '>= 90'], outputs: [], reasons: ['UL05'] },
+          ] },
+        tests: [{ name: 'Clean applicant passes', input: { age: 34, monthly_income: 65000, blacklisted: 'N', worst_dpd_12m: 0 }, expect: { reasons: [] } },
+                { name: 'Blacklisted applicant', input: { age: 45, monthly_income: 120000, blacklisted: 'Y', worst_dpd_12m: 0 }, expect: { 'reasons.0': 'UL04' } }] },
+      { name: 'Customer segment and journey', type: 'DECISION_TABLE', definition: { hitPolicy: 'FIRST',
+          inputs: [{ name: 'customer_type', type: 'string' }, { name: 'bureau_record', type: 'string' }, { name: 'pre_approved', type: 'string' }],
+          outputs: [{ name: 'segment', type: 'string' }, { name: 'journey', type: 'string' }],
+          rules: [
+            { id: 'r1', inputs: ['= existing', '-', '= Y'], outputs: ['ETB pre-approved', 'Express'] },
+            { id: 'r2', inputs: ['= existing', '-', '-'], outputs: ['ETB', 'Standard'] },
+            { id: 'r3', inputs: ['= new', '= no_hit', '-'], outputs: ['NTC', 'Full documents'] },
+            { id: 'else', inputs: ['else', 'else', 'else'], outputs: ['NTB', 'Standard'] },
+          ] },
+        tests: [{ name: 'Existing customer with an offer', input: { customer_type: 'existing', bureau_record: 'hit', pre_approved: 'Y' }, expect: { segment: 'ETB pre-approved', journey: 'Express' } },
+                { name: 'New to credit', input: { customer_type: 'new', bureau_record: 'no_hit', pre_approved: 'N' }, expect: { segment: 'NTC', journey: 'Full documents' } }] },
+      { name: 'Debt ratio and BOT limit', type: 'FORMULA', definition: { lines: [
+          { name: 'dsr', expr: 'ROUND(monthly_debt / monthly_income * 100, 1)' },
+          { name: 'bot_multiple', expr: 'IF(monthly_income < 30000, 1.5, IF(monthly_income < 50000, 3, 5))' },
+          { name: 'max_line', expr: 'monthly_income * bot_multiple' },
+        ] },
+        tests: [{ name: 'Income 32,000', input: { monthly_income: 32000, monthly_debt: 7000 }, expect: { dsr: 21.9, bot_multiple: 3, max_line: 96000 } },
+                { name: 'Income 65,000', input: { monthly_income: 65000, monthly_debt: 9000 }, expect: { bot_multiple: 5, max_line: 325000 } }] },
+      { name: 'Risk grade and cut-off', type: 'DECISION_TABLE', definition: { hitPolicy: 'FIRST',
+          inputs: [{ name: 'segment', type: 'string' }, { name: 'credit_score', type: 'number' }], outputs: [{ name: 'risk_grade', type: 'string' }],
+          rules: [
+            { id: 'r1', inputs: ['= NTC', '>= 550'], outputs: ['C'] },
+            { id: 'r2', inputs: ['= NTC', '-'], outputs: ['D'], reasons: ['UL06'] },
+            { id: 'r3', inputs: ['-', '>= 720'], outputs: ['A'] },
+            { id: 'r4', inputs: ['-', '>= 660'], outputs: ['B'] },
+            { id: 'r5', inputs: ['-', '>= 600'], outputs: ['C'] },
+            { id: 'r6', inputs: ['-', '-'], outputs: ['D'], reasons: ['UL07'] },
+          ] },
+        tests: [{ name: 'Score 745', input: { segment: 'ETB pre-approved', credit_score: 745 }, expect: { risk_grade: 'A' } },
+                { name: 'New to credit at 582', input: { segment: 'NTC', credit_score: 582 }, expect: { risk_grade: 'C' } },
+                { name: 'Below cut-off', input: { segment: 'NTB', credit_score: 590 }, expect: { risk_grade: 'D', 'reasons.0': 'UL07' } }] },
+      { name: 'Line factor and interest rate', type: 'DECISION_TABLE', definition: { hitPolicy: 'FIRST',
+          inputs: [{ name: 'risk_grade', type: 'string' }, { name: 'segment', type: 'string' }], outputs: [{ name: 'line_factor', type: 'number' }, { name: 'interest_rate', type: 'number' }],
+          rules: [
+            { id: 'r1', inputs: ['= A', '-'], outputs: [1, 16] },
+            { id: 'r2', inputs: ['= B', '-'], outputs: [0.8, 20] },
+            { id: 'r3', inputs: ['= C', '= NTC'], outputs: [0.3, 25] },
+            { id: 'r4', inputs: ['= C', '-'], outputs: [0.5, 25] },
+            { id: 'else', inputs: ['else', 'else'], outputs: [0, 0] },
+          ] },
+        tests: [{ name: 'Grade A', input: { risk_grade: 'A', segment: 'ETB' }, expect: { line_factor: 1, interest_rate: 16 } },
+                { name: 'New to credit, grade C', input: { risk_grade: 'C', segment: 'NTC' }, expect: { line_factor: 0.3, interest_rate: 25 } }] },
+      { name: 'Approved line', type: 'FORMULA', definition: { lines: [{ name: 'approved_line', expr: 'MIN(ROUND(max_line * line_factor / 1000, 0) * 1000, 1500000)' }] },
+        tests: [{ name: 'Grade A on 325,000', input: { max_line: 325000, line_factor: 1 }, expect: { approved_line: 325000 } },
+                { name: 'New to credit on 27,000', input: { max_line: 27000, line_factor: 0.3 }, expect: { approved_line: 8000 } }] },
+      { name: 'Affordability', type: 'DECISION_TABLE', definition: { hitPolicy: 'STANDARD',
+          inputs: [{ name: 'dsr', type: 'number' }], outputs: [], rules: [{ id: 'r1', inputs: ['> 70'], outputs: [], reasons: ['UL08'] }] },
+        tests: [{ name: 'Debt ratio 77.8%', input: { dsr: 77.8 }, expect: { 'reasons.0': 'UL08' } }] },
+    ],
+    sample: { slug: 'unsecured-applicants', key: ['application_id'], rows: APPLICANTS },
+    cases: APPLICANT_CASES,
+  },
+  {
     key: 'loan', name: 'Loan approval', goal: 'Approve loans people can repay and set a safe limit', words: /loan|credit|lend|กู้|สินเชื่อ|เครดิต/i,
     terms: [
       { term: 'monthly income', path: 'monthly_income', type: 'number', unit: '{currency}' },
@@ -88,7 +211,7 @@ export const TEMPLATES: Tpl[] = [
 ];
 
 export function list() { return TEMPLATES.map(t => ({ key: t.key, name: t.name, goal: t.goal, decisions: t.rules.length + (t.strategy ? 1 : 0), terms: t.terms.length })); }
-export function match(description: string) { const d = String(description || ''); return (TEMPLATES.find(t => t.words.test(d)) || TEMPLATES[2]).key; }
+export function match(description: string) { const d = String(description || ''); return (TEMPLATES.find(t => t.words.test(d)) || TEMPLATES.find(t => t.key === 'eligibility')!).key; }
 
 const expectations = (e: Record<string, any>) => Object.entries(e).map(([path, value]) => ({ kind: 'equals' as const, path, value }));
 
@@ -103,7 +226,13 @@ export async function start(data: { projectId: string; template?: string; descri
   const { createFlow } = await import('../services/flows.service.js');
   const { createCase } = await import('./testing.js');
 
-  const topic = await prisma.topic.create({ data: { projectId: p.id, name: (data.name || '').trim() || tpl.name, goal: tpl.goal, description: data.description?.trim() || null, createdById: user.userId } });
+  const topic = await prisma.topic.create({ data: { projectId: p.id, name: (data.name || '').trim() || tpl.name, goal: tpl.goal, description: data.description?.trim() || null, createdById: user.userId, product: tpl.product || null } });
+  if (tpl.reasons?.length) {
+    // codes the project already has keep their own text and outcome
+    const have = new Set((await prisma.reasonCode.findMany({ where: { projectId: p.id, deletedAt: null }, select: { code: true } })).map(x => x.code));
+    const rows = tpl.reasons.filter(r => !have.has(r.code));
+    if (rows.length) await (await import('./reasons.js')).bulk({ projectId: p.id, rows }, user);
+  }
   // existing terms are kept; a placeholder term (named like its field) gets the template's business name
   const have = new Map((await prisma.vocabularyTerm.findMany({ where: { projectId: p.id }, select: { id: true, path: true, term: true } })).map(x => [x.path, x]));
   for (const t of tpl.terms) {
@@ -124,6 +253,14 @@ export async function start(data: { projectId: string; template?: string; descri
     await prisma.flow.update({ where: { id: f.id }, data: { topicId: topic.id } });
     for (const c of s.tests) await createCase({ name: c.name, targetType: 'decision_flow', targetId: f.id, input: c.input, expectations: expectations(c.expect) }, user).catch(() => {});
   }
+  if (tpl.sample) {
+    const ds = await import('../data/datasets-runtime.js');
+    if (!(await ds.findDataset(p.id, tpl.sample.slug))) {
+      const d = await ds.ensureDataset(p.id, tpl.sample.slug, tpl.sample.key);
+      const snap = await ds.writeSnapshot(d.id, null, tpl.sample.rows, tpl.sample.key, [], { source: 'template' }, 0);
+      await ds.activate(d.id, snap.id);
+    }
+  }
   if (tpl.key === 'budget') {
     // sample requests as a data set, so Simulate has something to run on
     const ds = await import('../data/datasets-runtime.js');
@@ -134,8 +271,10 @@ export async function start(data: { projectId: string; template?: string; descri
       await ds.activate(d.id, snap.id);
     }
   }
+  if (tpl.cases?.length) await (await import('./topic-run.js')).importCases({ topicId: topic.id, rows: tpl.cases }, user);
   // run the new test cases so the topic opens with real results
   const { runForTarget } = await import('./testing.js');
+  if (tpl.cases?.length) await runForTarget('topic', topic.id).catch(() => {});
   const rs = await prisma.rule.findMany({ where: { topicId: topic.id }, select: { id: true } });
   const fs = await prisma.flow.findMany({ where: { topicId: topic.id }, select: { id: true } });
   for (const r of rs) await runForTarget('rule', r.id).catch(() => {});

@@ -74,7 +74,9 @@ impl<'a> RulesExecutor<'a> {
         info!("RulesEngine executing rule: {}", rule.id);
 
         // a table line (points, lookup, grid) sent on its own: { table, name }
-        if let Some(out) = crate::engines::rules::tables::execute_table_rule(&rule.definition, &input) {
+        if let Some(out) =
+            crate::engines::rules::tables::execute_table_rule(&rule.definition, &input)
+        {
             return Ok(out);
         }
 

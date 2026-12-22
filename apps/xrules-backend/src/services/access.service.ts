@@ -367,9 +367,13 @@ export async function assertCapable(user: AuthUser, cap: Capability, ctx: Ctx & 
 /** What the signed-in user may do, area by area (for menus and buttons). */
 export async function mine(workspaceId: string, user: AuthUser) {
   const cfg = await getConfig(workspaceId);
-  const out: Record<string, Action[]> = {};
-  for (const a of areaKeys(cfg.model)) { out[a] = []; for (const x of actionKeys(cfg.model)) if ((await can(user, a as Area, x as Action, { workspaceId })).allowed) out[a].push(x as Action); }
   const teams = await teamsOf(workspaceId, user, cfg);
+  // same answers as can() for every area and action, with the member, fix session and testing mode read once
+  const m = await prisma.workspaceMember.findFirst({ where: { workspaceId, userId: user.userId } });
+  const fix = m ? await (await import('./breakglass.service.js')).activeSession(workspaceId, user.userId).catch(() => null) : null;
+  const all = !!fix || await (await import('./testmode.service.js')).adminBypass(user, workspaceId);
+  const out: Record<string, Action[]> = {};
+  for (const a of areaKeys(cfg.model)) out[a] = (actionKeys(cfg.model) as Action[]).filter(x => all || (!!m && decide(m as any, teams, cfg.model, a as Area, x, { workspaceId }).allowed));
   const capabilities: Record<string, boolean> = {};
   for (const c of CAPABILITIES) capabilities[c.key] = (await capable(user, c.key, { workspaceId })).allowed;
   return { enabled: cfg.enabled, teams: teams.map(t => ({ id: t.id, name: t.name, products: t.products })), rights: out, capabilities };
