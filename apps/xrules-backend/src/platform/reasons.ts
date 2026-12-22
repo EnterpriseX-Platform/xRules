@@ -47,18 +47,20 @@ export async function save(data: { id?: string; projectId: string; code: string;
 }
 
 /** Many reasons in one call (import): a code already in the catalogue is updated, a new one added. */
-export async function bulk(data: { projectId: string; rows: { code: string; text: string; outcome?: string; result?: string | null; priority?: number | string }[] }, user: AuthUser) {
+export async function bulk(data: { projectId: string; rows: { code: string; text?: string; outcome?: string; result?: string | null; priority?: number | string; noFinal?: boolean }[] }, user: AuthUser) {
   const p = await assertEdit(data.projectId, user, 'data');
+  const have = await prisma.reasonCode.findMany({ where: { projectId: p.id, deletedAt: null } });
   const rows = (Array.isArray(data.rows) ? data.rows : []).map((r, i) => {
     const code = String(r?.code ?? '').trim(); const text = String(r?.text ?? '').trim();
-    if (!code || !text) throw new ValidationError(`Row ${i + 1}: a reason needs a code and a text`);
-    return { code, text, outcome: outcomeOf(r.outcome), result: resultOf(r.result), priority: priorityOf(r.priority) };
+    // a reason that leaves the final decision empty stays that way unless the row names an outcome
+    const noFinal = r?.noFinal === true || (r?.noFinal !== false && !String(r?.outcome ?? '').trim() && have.some(x => x.code === code && x.outcome === ''));
+    if (!code || (!text && !noFinal)) throw new ValidationError(`Row ${i + 1}: a reason needs a code and a text`);
+    return { code, text, outcome: noFinal ? '' : outcomeOf(r.outcome), result: resultOf(r.result), priority: priorityOf(r.priority) };
   });
   if (!rows.length) throw new ValidationError('Nothing to import');
   if (rows.length > 2000) throw new ValidationError('At most 2,000 reasons in one import');
   const dup = rows.find((r, i) => rows.findIndex(x => x.code === r.code) !== i);
   if (dup) throw new ValidationError(`${dup.code} is in the import twice`);
-  const have = await prisma.reasonCode.findMany({ where: { projectId: p.id, deletedAt: null } });
   let created = 0, updated = 0;
   await prisma.$transaction(rows.map(r => {
     const h = have.find(x => x.code === r.code);

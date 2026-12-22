@@ -3,6 +3,7 @@
 // approved is refused, and a decision with a failed step is an error. Studio runs keep reading the working copies.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { env } from '../config/env.js';
 import { prisma } from '../config/database.js';
 import { compileTopic, runTopic } from '../platform/topic-run.js';
 import { invalidateArtifacts, runArtifact } from '../platform/runner.js';
@@ -396,7 +397,8 @@ test('a word made in several lines keeps the error of the line that failed first
   assert.deepEqual(failedSteps([{ name: 'C', lineErrors: { x: { error: 'depends on x (error)', line: 3, dependsOn: 'x' } } }]), [{ step: 'C', message: 'line 3, x: depends on x (error)' }], 'never "no failure" when a line has an error');
 });
 
-test('the rules engine does not answer: no decision for a caller', async () => {
+test('the rules engine does not answer: no decision for a caller', async (c) => {
+  const at = env.engineHubUrl; (env as any).engineHubUrl = 'http://127.0.0.1:1'; c.after(() => { (env as any).engineHubUrl = at; });   // whatever runs on this machine
   const t = await addRule({ name: 'Table', type: 'DECISION_TABLE', definition: { hitPolicy: 'FIRST_MATCH', inputs: [{ name: 'score' }], outputs: [{ name: 'rate' }], rules: [{ id: '1', inputs: ['> 60'], outputs: [9] }] } });
   await writeLive(t, { message: 'v1', userId: 'u1' }); await writeLive(rule, { message: 'v1', userId: 'u1' });
   await assert.rejects(runTopic(topic.id, { score: 700 }, SERVE), (e: any) => e instanceof StepFailedError && e.steps[0].step === 'Table');

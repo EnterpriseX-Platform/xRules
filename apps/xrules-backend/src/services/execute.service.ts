@@ -382,11 +382,11 @@ async function executeRuleIn(rule: any, input: any, context: any, user: AuthUser
     } catch (engineError: any) {
       // Only fallback to local DMN for connection errors, not for all errors
       const isConnectionError = engineError?.code === 'ECONNREFUSED' || engineError?.code === 'ENOTFOUND' || engineError?.code === 'ETIMEDOUT';
-      // the fallback only compares for equality ("> 60" never matches): fine to look at in the Studio, never an answer for a caller
+      // a caller gets an error, never an answer worked out another way; the Studio goes on with the table evaluator of the API
       if ((isConnectionError || (engineError?.isAxiosError && !engineError.response)) && isServing()) throw Object.assign(new Error('The rules engine did not answer'), { callerText: 'the rules engine did not answer' });
       if (isConnectionError && rule.type === 'DECISION_TABLE') {
-        console.log('[Execute] Engine Hub unavailable, using local DMN fallback');
-        output = applyElseRow(rule, executeDmnLocally(rule, input));
+        console.log('[Execute] Engine Hub unavailable: table worked out in the API');
+        output = executeDmnLocally(rule, input);
       } else {
         // Re-throw engine errors (validation, execution errors)
         const message = engineError?.response?.data?.message || engineError?.message || 'Engine execution failed';
@@ -575,53 +575,11 @@ export function transformDefinitionForEngine(rule: any): any {
 }
 
 export function executeDmnLocally(rule: any, input: any): any {
-  if (rule.type !== 'DECISION_TABLE') {
-    return { message: 'Execution not implemented for this rule type (Engine Hub unavailable)', input };
-  }
-
-  const definition = rule.definition as {
-    hitPolicy?: string;
-    inputs?: Array<{ name: string; type: string }>;
-    outputs?: Array<{ name: string; type: string }>;
-    rules?: Array<{ inputs: unknown[]; outputs: unknown[] }>;
-  };
-
-  const rules = definition.rules || [];
-  const inputKeys = definition.inputs?.map((i) => i.name) || [];
-  const outputKeys = definition.outputs?.map((o) => o.name) || [];
-
-  const results: Record<string, unknown>[] = [];
-  const evaluated: Record<string, unknown>[] = [];
-
-  for (const r of rules) {
-    let matches = true;
-    for (let i = 0; i < inputKeys.length; i++) {
-      const expected = r.inputs[i];
-      const actual = input[inputKeys[i]];
-
-      if (expected !== '-' && expected !== '' && expected !== null && expected !== undefined) {
-        if (String(expected) !== String(actual)) {
-          matches = false;
-          break;
-        }
-      }
-    }
-
-    if (matches) {
-      const result: Record<string, unknown> = {};
-      for (let i = 0; i < outputKeys.length; i++) {
-        result[outputKeys[i]] = r.outputs[i];
-      }
-      results.push(result);
-
-      if (['FIRST', 'FIRST_MATCH', 'UNIQUE'].includes(String(definition.hitPolicy || 'FIRST').toUpperCase())) break;
-    }
-    if (String(definition.hitPolicy).toUpperCase() === 'EVALUATE_ALL') {
-      const row: Record<string, unknown> = { _match: matches };
-      outputKeys.forEach((k, i) => { row[k] = r.outputs[i]; });
-      evaluated.push(row);
-    }
-  }
-  if (String(definition.hitPolicy).toUpperCase() === 'EVALUATE_ALL') return evaluated;
-  return shapeByHitPolicy(rule, results.length === 1 && ['FIRST', 'FIRST_MATCH', 'UNIQUE', 'ANY', undefined, ''].includes(String(definition.hitPolicy || '').toUpperCase() || undefined) ? results[0] : results);
+  if (rule.type !== 'DECISION_TABLE') throw new Error('The rules engine did not answer');
+  const columns = (listed: any, schema: any) => listed?.length ? listed : Object.keys(schema?.properties || {}).map(name => ({ name, type: schema.properties[name]?.type || 'string' }));
+  const def = { ...(rule.definition as any), inputs: columns(rule.definition?.inputs, rule.inputSchema), outputs: columns(rule.definition?.outputs, rule.outputSchema) };
+  // the engine refuses a table when the request does not hold one of its columns; so does this
+  for (const c of def.inputs) if (String(c.name).split('.').reduce((v: any, k) => (v === null || v === undefined ? undefined : v[k]), input) === undefined && input?.[c.name] === undefined && !/^(any|all):|\[/.test(String(c.name))) throw new ValidationError(`Input is missing field "${c.name}"`);
+  // a table without a hit policy stops at its first line, as the engine does
+  return evaluateTable({ ...def, hitPolicy: def.hitPolicy || 'FIRST' }, input);
 }

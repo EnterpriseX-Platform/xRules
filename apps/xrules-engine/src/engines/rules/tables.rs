@@ -62,18 +62,23 @@ fn text(v: &Value) -> String {
 }
 
 fn num_field(c: &Map<String, Value>, k: &str) -> Option<f64> {
-    c.get(k).and_then(|v| if v.is_null() { None } else { v.as_f64() })
+    c.get(k)
+        .and_then(|v| if v.is_null() { None } else { v.as_f64() })
 }
 
 fn in_list(c: &Map<String, Value>) -> Option<&Vec<Value>> {
-    c.get("in").and_then(|v| v.as_array()).filter(|a| !a.is_empty())
+    c.get("in")
+        .and_then(|v| v.as_array())
+        .filter(|a| !a.is_empty())
 }
 
 /// A cell that takes any value.
 pub fn is_any(c: &Value) -> bool {
     match c.as_object() {
         None => true,
-        Some(m) => in_list(m).is_none() && num_field(m, "lo").is_none() && num_field(m, "hi").is_none(),
+        Some(m) => {
+            in_list(m).is_none() && num_field(m, "lo").is_none() && num_field(m, "hi").is_none()
+        }
     }
 }
 
@@ -143,7 +148,9 @@ fn number(x: f64) -> Value {
     if x.fract() == 0.0 && x.abs() < 9e15 {
         Value::from(x as i64)
     } else {
-        serde_json::Number::from_f64(x).map(Value::Number).unwrap_or(Value::Null)
+        serde_json::Number::from_f64(x)
+            .map(Value::Number)
+            .unwrap_or(Value::Null)
     }
 }
 
@@ -151,7 +158,9 @@ fn number(x: f64) -> Value {
 pub fn eval_table(t: &Value, input: &Value, name: &str) -> TableResult {
     let kind = t.get("kind").and_then(|k| k.as_str()).unwrap_or("");
     let empty = vec![];
-    let arr = |v: Option<&Value>| -> Vec<Value> { v.and_then(|x| x.as_array()).cloned().unwrap_or_default() };
+    let arr = |v: Option<&Value>| -> Vec<Value> {
+        v.and_then(|x| x.as_array()).cloned().unwrap_or_default()
+    };
     let mut outputs = Map::new();
     match kind {
         "points" => {
@@ -159,20 +168,40 @@ pub fn eval_table(t: &Value, input: &Value, name: &str) -> TableResult {
             let mut reasons = vec![];
             for a in t.get("attrs").and_then(|x| x.as_array()).unwrap_or(&empty) {
                 let v = get_word(input, a.get("word").and_then(|w| w.as_str()).unwrap_or(""));
-                if let Some(b) = a.get("bins").and_then(|x| x.as_array()).unwrap_or(&empty).iter().find(|b| match_cond(b.get("when").unwrap_or(&Value::Null), v)) {
+                if let Some(b) = a
+                    .get("bins")
+                    .and_then(|x| x.as_array())
+                    .unwrap_or(&empty)
+                    .iter()
+                    .find(|b| match_cond(b.get("when").unwrap_or(&Value::Null), v))
+                {
                     total += b.get("points").and_then(|p| p.as_f64()).unwrap_or(0.0);
-                    if let Some(r) = b.get("reason").and_then(|r| r.as_str()).filter(|r| !r.is_empty()) {
+                    if let Some(r) = b
+                        .get("reason")
+                        .and_then(|r| r.as_str())
+                        .filter(|r| !r.is_empty())
+                    {
                         reasons.push(r.to_string());
                     }
                 }
             }
             let v = number(round9(total));
             outputs.insert(name.to_string(), v.clone());
-            TableResult { value: v, outputs, reasons }
+            TableResult {
+                value: v,
+                outputs,
+                reasons,
+            }
         }
         "lookup" => {
-            let inputs: Vec<String> = arr(t.get("inputs")).iter().map(|x| x.as_str().unwrap_or("").to_string()).collect();
-            let mut outs: Vec<String> = arr(t.get("outputs")).iter().map(|x| x.as_str().unwrap_or("").to_string()).collect();
+            let inputs: Vec<String> = arr(t.get("inputs"))
+                .iter()
+                .map(|x| x.as_str().unwrap_or("").to_string())
+                .collect();
+            let mut outs: Vec<String> = arr(t.get("outputs"))
+                .iter()
+                .map(|x| x.as_str().unwrap_or("").to_string())
+                .collect();
             if outs.is_empty() {
                 outs.push(name.to_string());
             }
@@ -186,7 +215,8 @@ pub fn eval_table(t: &Value, input: &Value, name: &str) -> TableResult {
                     break;
                 }
                 let when = arr(r.get("when"));
-                let ok = (0..inputs.len()).all(|j| match_cond(when.get(j).unwrap_or(&Value::Null), vals[j]));
+                let ok = (0..inputs.len())
+                    .all(|j| match_cond(when.get(j).unwrap_or(&Value::Null), vals[j]));
                 if !ok {
                     continue;
                 }
@@ -205,7 +235,11 @@ pub fn eval_table(t: &Value, input: &Value, name: &str) -> TableResult {
             }
             let v = outputs.get(&outs[0]).cloned().unwrap_or(Value::Null);
             outputs.insert(name.to_string(), v.clone());
-            TableResult { value: v, outputs, reasons: vec![] }
+            TableResult {
+                value: v,
+                outputs,
+                reasons: vec![],
+            }
         }
         "grid" => {
             let rv = get_word(input, t.get("row").and_then(|x| x.as_str()).unwrap_or(""));
@@ -213,20 +247,36 @@ pub fn eval_table(t: &Value, input: &Value, name: &str) -> TableResult {
             let r = arr(t.get("rows")).iter().position(|c| match_cond(c, rv));
             let c = arr(t.get("cols")).iter().position(|x| match_cond(x, cv));
             let v = match (r, c) {
-                (Some(r), Some(c)) => t.get("values").and_then(|x| x.get(r)).and_then(|x| x.get(c)).cloned().unwrap_or(Value::Null),
+                (Some(r), Some(c)) => t
+                    .get("values")
+                    .and_then(|x| x.get(r))
+                    .and_then(|x| x.get(c))
+                    .cloned()
+                    .unwrap_or(Value::Null),
                 _ => t.get("otherwise").cloned().unwrap_or(Value::Null),
             };
             outputs.insert(name.to_string(), v.clone());
-            TableResult { value: v, outputs, reasons: vec![] }
+            TableResult {
+                value: v,
+                outputs,
+                reasons: vec![],
+            }
         }
-        _ => TableResult { value: Value::Null, outputs, reasons: vec![] },
+        _ => TableResult {
+            value: Value::Null,
+            outputs,
+            reasons: vec![],
+        },
     }
 }
 
 /// A rule whose definition is `{ table, name? }` runs here: the output is the table's outputs.
 pub fn execute_table_rule(definition: &Value, input: &Value) -> Option<Value> {
     let t = definition.get("table")?;
-    let name = definition.get("name").and_then(|n| n.as_str()).unwrap_or("result");
+    let name = definition
+        .get("name")
+        .and_then(|n| n.as_str())
+        .unwrap_or("result");
     let r = eval_table(t, input, name);
     let mut out = r.outputs;
     if !r.reasons.is_empty() {
@@ -242,7 +292,8 @@ mod tests {
     /// The fixture the API's tests run too: both evaluators must give the same values.
     #[test]
     fn shared_fixture() {
-        let fx: Value = serde_json::from_str(include_str!("../../../tests/fixtures/rule_tables.json")).unwrap();
+        let fx: Value =
+            serde_json::from_str(include_str!("../../../tests/fixtures/rule_tables.json")).unwrap();
         let cases = fx["cases"].as_array().unwrap();
         assert!(cases.len() >= 10);
         for c in cases {
@@ -252,12 +303,25 @@ mod tests {
                 (Some(x), Some(y)) => (x - y).abs() < 1e-9,
                 _ => a == b,
             };
-            assert!(same(&r.value, &c["value"]), "{} {} -> {:?}", c["table"], c["input"], r.value);
+            assert!(
+                same(&r.value, &c["value"]),
+                "{} {} -> {:?}",
+                c["table"],
+                c["input"],
+                r.value
+            );
             for (k, v) in c["outputs"].as_object().unwrap() {
-                assert!(same(r.outputs.get(k).unwrap_or(&Value::Null), v), "{} output {} {}", c["table"], k, c["input"]);
+                assert!(
+                    same(r.outputs.get(k).unwrap_or(&Value::Null), v),
+                    "{} output {} {}",
+                    c["table"],
+                    k,
+                    c["input"]
+                );
             }
             if let Some(rs) = c.get("reasons").and_then(|x| x.as_array()) {
-                let want: Vec<String> = rs.iter().map(|x| x.as_str().unwrap().to_string()).collect();
+                let want: Vec<String> =
+                    rs.iter().map(|x| x.as_str().unwrap().to_string()).collect();
                 assert_eq!(r.reasons, want);
             }
         }

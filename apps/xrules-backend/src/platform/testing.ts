@@ -233,7 +233,7 @@ export async function stampCases(ids: any, user: AuthUser, remove: boolean) {
 }
 export async function createCase(data: { projectId?: string; name: string; targetType: string; targetId: string; input: any; expectations: Expectation[]; suiteIds?: string[] }, user: AuthUser) {
   checkExpectations(data.expectations);
-  if (!['rule', 'decision_flow', 'operation'].includes(data.targetType)) throw new ValidationError('targetType must be rule, decision_flow or operation');
+  if (!['rule', 'decision_flow', 'operation', 'topic'].includes(data.targetType)) throw new ValidationError('targetType must be rule, decision_flow, operation or topic');
   // the case lives with its target, so it can be created from the tenant-level Testing screen
   const t: any = (user as any).tenant;
   const inTenant = t ? { project: { workspaceId: t.id } } : {};
@@ -241,6 +241,7 @@ export async function createCase(data: { projectId?: string; name: string; targe
   if (data.targetType === 'decision_flow') { const f = await prisma.flow.findFirst({ where: { ...inTenant, OR: [{ id: targetId }, { slug: targetId }] } }); if (!f) throw new NotFoundError('Flow'); targetId = f.id; owner = f.projectId; }
   if (data.targetType === 'rule') { const r = await prisma.rule.findFirst({ where: { ...inTenant, OR: [{ id: targetId }, { slug: targetId }] } }); if (!r) throw new NotFoundError('Rule'); targetId = r.id; owner = r.projectId; }
   if (data.targetType === 'operation') { const o = await prisma.apiOperation.findUnique({ where: { id: targetId }, include: { spec: { select: { projectId: true } } } }); if (!o) throw new NotFoundError('Operation'); owner = o.spec.projectId; }
+  if (data.targetType === 'topic') { const tp = await prisma.topic.findFirst({ where: { id: targetId, deletedAt: null } }); if (!tp) throw new NotFoundError('Topic'); owner = tp.projectId; }
   const p = await assertCaseEdit({ targetType: data.targetType, targetId, projectId: owner }, user);
   return prisma.testCase.create({ data: { name: data.name, projectId: p.id, targetType: data.targetType, targetId, ruleId: data.targetType === 'rule' ? targetId : null, input: data.input ?? {}, expectations: data.expectations as any, suiteIds: data.suiteIds || [] } });
 }

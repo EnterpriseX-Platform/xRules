@@ -46,7 +46,11 @@ pub struct Agg {
 }
 impl Agg {
     pub fn new(k: usize) -> Agg {
-        Agg { v: vec![Side::default(); k], sw: vec![Swap::default(); k], ..Default::default() }
+        Agg {
+            v: vec![Side::default(); k],
+            sw: vec![Swap::default(); k],
+            ..Default::default()
+        }
     }
 }
 
@@ -67,17 +71,65 @@ pub struct Spec {
 }
 impl Spec {
     pub fn load(s: &Value) -> Spec {
-        let arr = |k: &str| s.get(k).and_then(|x| x.as_array()).cloned().unwrap_or_default();
+        let arr = |k: &str| {
+            s.get(k)
+                .and_then(|x| x.as_array())
+                .cloned()
+                .unwrap_or_default()
+        };
         Spec {
-            approve: arr("approve").iter().map(|x| js::to_string(&js::from_json(x)).to_lowercase()).collect(),
-            line_field: s.get("lineField").and_then(|x| x.as_str()).map(String::from).filter(|x| !x.is_empty()),
-            risk_field: s.get("riskField").and_then(|x| x.as_str()).map(String::from).filter(|x| !x.is_empty()),
-            segments: arr("segments").iter().map(|x| (x.get("field").and_then(|f| f.as_str()).unwrap_or("").to_string(), x.get("bands").and_then(|b| b.as_array()).map(|b| b.iter().filter_map(|n| n.as_f64()).collect()).unwrap_or_default())).collect(),
-            mask: arr("mask").iter().map(|x| js::to_string(&js::from_json(x)).to_lowercase()).collect(),
-            samples: s.get("samplesPerSlice").and_then(|x| x.as_u64()).unwrap_or(5) as usize,
+            approve: arr("approve")
+                .iter()
+                .map(|x| js::to_string(&js::from_json(x)).to_lowercase())
+                .collect(),
+            line_field: s
+                .get("lineField")
+                .and_then(|x| x.as_str())
+                .map(String::from)
+                .filter(|x| !x.is_empty()),
+            risk_field: s
+                .get("riskField")
+                .and_then(|x| x.as_str())
+                .map(String::from)
+                .filter(|x| !x.is_empty()),
+            segments: arr("segments")
+                .iter()
+                .map(|x| {
+                    (
+                        x.get("field")
+                            .and_then(|f| f.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        x.get("bands")
+                            .and_then(|b| b.as_array())
+                            .map(|b| b.iter().filter_map(|n| n.as_f64()).collect())
+                            .unwrap_or_default(),
+                    )
+                })
+                .collect(),
+            mask: arr("mask")
+                .iter()
+                .map(|x| js::to_string(&js::from_json(x)).to_lowercase())
+                .collect(),
+            samples: s
+                .get("samplesPerSlice")
+                .and_then(|x| x.as_u64())
+                .unwrap_or(5) as usize,
             columns: s.get("columns").filter(|c| !c.is_null()).map(|c| {
-                let l = |k: &str| c.get(k).and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
-                Columns { inputs: l("inputs"), outputs: l("outputs") }
+                let l = |k: &str| {
+                    c.get(k)
+                        .and_then(|x| x.as_array())
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|x| x.as_str().map(String::from))
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                };
+                Columns {
+                    inputs: l("inputs"),
+                    outputs: l("outputs"),
+                }
             }),
         }
     }
@@ -100,7 +152,11 @@ fn num(v: &V) -> Option<f64> {
         V::S(s) if !s.trim().is_empty() => js::str_to_num(s),
         _ => f64::NAN,
     };
-    if x.is_finite() { Some(x) } else { None }
+    if x.is_finite() {
+        Some(x)
+    } else {
+        None
+    }
 }
 fn add(m: &mut HashMap<String, f64>, k: String) {
     *m.entry(k).or_insert(0.0) += 1.0;
@@ -116,7 +172,11 @@ fn fmt(x: f64) -> String {
             }
             out.push(c);
         }
-        if r < 0 { format!("-{}", out) } else { out }
+        if r < 0 {
+            format!("-{}", out)
+        } else {
+            out
+        }
     } else {
         js::num_to_string(js::js_round(x * 100.0) / 100.0)
     }
@@ -138,24 +198,63 @@ pub fn band_of(v: &V, bands: &[f64]) -> String {
             return format!("≥ {}", fmt(bands[bands.len() - 1]));
         }
     }
-    let s = match v { V::A(_) | V::O(_) => serde_json::to_string(&js::to_json(v)).unwrap_or_default(), _ => js::to_string(v) };
+    let s = match v {
+        V::A(_) | V::O(_) => serde_json::to_string(&js::to_json(v)).unwrap_or_default(),
+        _ => js::to_string(v),
+    };
     let u: Vec<u16> = s.encode_utf16().take(60).collect();
     String::from_utf16_lossy(&u)
 }
 /// a field that holds personal data, by its name (the API's isPersonalKey)
 pub fn is_personal_key(k: &str) -> bool {
     static T: OnceLock<Regex> = OnceLock::new();
-    let flat: String = k.to_lowercase().chars().filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit()).collect();
-    ["name", "surname", "idcard", "citizen", "nationalid", "passport", "phone", "mobile", "email", "address", "accountno", "accountnumber", "taxid"].iter().any(|w| flat.contains(w))
-        || T.get_or_init(|| Regex::new(r"(?i)(^|_|(?-u:\b))tel($|_|(?-u:\b))").unwrap()).is_match(k)
+    let flat: String = k
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        .collect();
+    [
+        "name",
+        "surname",
+        "idcard",
+        "citizen",
+        "nationalid",
+        "passport",
+        "phone",
+        "mobile",
+        "email",
+        "address",
+        "accountno",
+        "accountnumber",
+        "taxid",
+    ]
+    .iter()
+    .any(|w| flat.contains(w))
+        || T.get_or_init(|| Regex::new(r"(?i)(^|_|(?-u:\b))tel($|_|(?-u:\b))").unwrap())
+            .is_match(k)
 }
 pub fn mask_row(v: &V, extra: &HashSet<String>) -> V {
     match v {
         V::A(a) => V::A(Rc::new(a.iter().map(|x| mask_row(x, extra)).collect())),
-        V::O(o) => V::O(Rc::new(o.iter().map(|(k, x)| {
-            let hide = extra.contains(&k.to_lowercase()) || is_personal_key(k);
-            (k.clone(), if hide { if x.is_nullish() || x.is_empty_str() { x.clone() } else { V::s("••••") } } else { mask_row(x, extra) })
-        }).collect())),
+        V::O(o) => V::O(Rc::new(
+            o.iter()
+                .map(|(k, x)| {
+                    let hide = extra.contains(&k.to_lowercase()) || is_personal_key(k);
+                    (
+                        k.clone(),
+                        if hide {
+                            if x.is_nullish() || x.is_empty_str() {
+                                x.clone()
+                            } else {
+                                V::s("••••")
+                            }
+                        } else {
+                            mask_row(x, extra)
+                        },
+                    )
+                })
+                .collect(),
+        )),
         _ => v.clone(),
     }
 }
@@ -176,21 +275,35 @@ fn scalar(v: &V) -> Value {
         V::B(b) => Value::Bool(*b),
         V::S(s) => Value::String(s.to_string()),
         V::D(_) => js::to_json(v),
-        V::A(_) | V::O(_) => Value::String(serde_json::to_string(&js::to_json(v)).unwrap_or_default()),
+        V::A(_) | V::O(_) => {
+            Value::String(serde_json::to_string(&js::to_json(v)).unwrap_or_default())
+        }
     }
 }
 
 /// Decide each row with every version and add them up; with spec.columns, also keep the row's columns.
-pub fn aggregate(plans: &[&Plan], spec: &Spec, rows: &mut dyn Iterator<Item = (usize, V)>) -> Result<(Agg, Vec<Value>, Cols), String> {
+pub fn aggregate(
+    plans: &[&Plan],
+    spec: &Spec,
+    rows: &mut dyn Iterator<Item = (usize, V)>,
+) -> Result<(Agg, Vec<Value>, Cols), String> {
     let k = plans.len();
     let mut g = Agg::new(k);
     let mut samples = vec![];
     let mut room = vec![(0usize, 0usize); k];
     let mut cols: Cols = vec![];
     if let Some(c) = &spec.columns {
-        for p in &c.inputs { cols.push((format!("in.{}", p), vec![])); }
+        for p in &c.inputs {
+            cols.push((format!("in.{}", p), vec![]));
+        }
         for v in 0..k {
-            for w in ["outcome", "reason", "approved"].iter().map(|x| x.to_string()).chain(c.outputs.iter().cloned()) { cols.push((format!("v{}.{}", v + 1, w), vec![])); }
+            for w in ["outcome", "reason", "approved"]
+                .iter()
+                .map(|x| x.to_string())
+                .chain(c.outputs.iter().cloned())
+            {
+                cols.push((format!("v{}.{}", v + 1, w), vec![]));
+            }
         }
     }
     let t0 = std::time::Instant::now();
@@ -209,13 +322,21 @@ pub fn aggregate(plans: &[&Plan], spec: &Spec, rows: &mut dyn Iterator<Item = (u
             let ov = o.map(|x| V::O(Rc::new(x)));
             let outcome = match &ov {
                 None => "(error)".to_string(),
-                Some(v) => match v.prop("outcome") { V::U | V::N => "(none)".into(), V::S(s) if s.is_empty() => "(none)".into(), x => js::to_string(&x) },
+                Some(v) => match v.prop("outcome") {
+                    V::U | V::N => "(none)".into(),
+                    V::S(s) if s.is_empty() => "(none)".into(),
+                    x => js::to_string(&x),
+                },
             };
             let approved = ov.is_some() && spec.approve.contains(&outcome.to_lowercase());
             let pick = |f: &Option<String>| -> Option<f64> {
                 f.as_ref().and_then(|f| {
                     let x = ov.as_ref().map(|o| get_path(o, f)).unwrap_or(V::U);
-                    let x = if x.is_nullish() { get_path(&input, f) } else { x };
+                    let x = if x.is_nullish() {
+                        get_path(&input, f)
+                    } else {
+                        x
+                    };
                     num(&x)
                 })
             };
@@ -229,7 +350,14 @@ pub fn aggregate(plans: &[&Plan], spec: &Spec, rows: &mut dyn Iterator<Item = (u
             add(&mut side.outcomes, outcome);
             if let Some(v) = &ov {
                 let r = v.prop("reason");
-                add(&mut side.top, if r.is_nullish() { "(no reason)".into() } else { js::to_string(&r) });
+                add(
+                    &mut side.top,
+                    if r.is_nullish() {
+                        "(no reason)".into()
+                    } else {
+                        js::to_string(&r)
+                    },
+                );
                 if let V::A(rs) = v.prop("reasons") {
                     for r in rs.iter() {
                         add(&mut side.reasons, js::to_string(r));
@@ -247,28 +375,56 @@ pub fn aggregate(plans: &[&Plan], spec: &Spec, rows: &mut dyn Iterator<Item = (u
                     }
                 }
             }
-            sides.push(Decided { o: ov, approved, line, risk });
+            sides.push(Decided {
+                o: ov,
+                approved,
+                line,
+                risk,
+            });
         }
         g.n += 1.0;
-        let oc = |d: &Decided| d.o.as_ref().map(|o| match o.prop("outcome") { V::U => "undefined".to_string(), x => js::to_string(&x) }).unwrap_or_else(|| "undefined".into());
+        let oc = |d: &Decided| {
+            d.o.as_ref()
+                .map(|o| match o.prop("outcome") {
+                    V::U => "undefined".to_string(),
+                    x => js::to_string(&x),
+                })
+                .unwrap_or_else(|| "undefined".into())
+        };
         let first = &sides[0];
         for (v, y) in sides.iter().enumerate().skip(1) {
-            let dir = if first.approved && !y.approved { Some("ad") } else if !first.approved && y.approved { Some("da") } else { None };
-            match dir { Some("ad") => g.sw[v].ad += 1.0, Some(_) => g.sw[v].da += 1.0, None => {} }
+            let dir = if first.approved && !y.approved {
+                Some("ad")
+            } else if !first.approved && y.approved {
+                Some("da")
+            } else {
+                None
+            };
+            match dir {
+                Some("ad") => g.sw[v].ad += 1.0,
+                Some(_) => g.sw[v].da += 1.0,
+                None => {}
+            }
             if oc(first) != oc(y) {
                 g.sw[v].changed += 1.0;
             }
             // samples: the first versions pair that moves, a few each way per call
             if let Some(d) = dir {
-                let r = if d == "ad" { &mut room[v].0 } else { &mut room[v].1 };
+                let r = if d == "ad" {
+                    &mut room[v].0
+                } else {
+                    &mut room[v].1
+                };
                 if *r < spec.samples {
                     *r += 1;
-                    let pick = |s: &Decided| json!({
-                        "outcome": s.o.as_ref().map(|o| js::to_json(&o.prop("outcome"))).unwrap_or(Value::Null),
-                        "reason": s.o.as_ref().map(|o| js::to_json(&o.prop("reason"))).unwrap_or(Value::Null),
-                        "line": s.line.map(js::num_json).unwrap_or(Value::Null),
-                        "reasons": s.o.as_ref().map(|o| match o.prop("reasons") { V::A(xs) => Value::Array(xs.iter().map(|x| Value::String(js::to_string(x))).collect()), _ => json!([]) }).unwrap_or(json!([])),
-                    });
+                    let pick = |s: &Decided| {
+                        json!({
+                            "outcome": s.o.as_ref().map(|o| js::to_json(&o.prop("outcome"))).unwrap_or(Value::Null),
+                            "reason": s.o.as_ref().map(|o| js::to_json(&o.prop("reason"))).unwrap_or(Value::Null),
+                            "line": s.line.map(js::num_json).unwrap_or(Value::Null),
+                            "reasons": s.o.as_ref().map(|o| match o.prop("reasons") { V::A(xs) => Value::Array(xs.iter().map(|x| Value::String(js::to_string(x))).collect()), _ => json!([]) }).unwrap_or(json!([])),
+                        })
+                    };
                     samples.push(json!({ "idx": idx, "dir": d, "vs": v, "input": js::to_json(&mask_row(&input, &spec.mask)), "a": pick(first), "b": pick(y), "all": sides.iter().map(pick).collect::<Vec<_>>() }));
                 }
             }
@@ -278,7 +434,17 @@ pub fn aggregate(plans: &[&Plan], spec: &Spec, rows: &mut dyn Iterator<Item = (u
                 Some(f) => first.o.as_ref().map(|o| get_path(o, f)).unwrap_or(V::U),
                 None => get_path(&input, field),
             };
-            let c = g.seg.entry(field.clone()).or_default().entry(band_of(&val, bands)).or_insert_with(|| SegCell { n: 0.0, ap: vec![0.0; k], line: vec![0.0; k], el: vec![0.0; k] });
+            let c = g
+                .seg
+                .entry(field.clone())
+                .or_default()
+                .entry(band_of(&val, bands))
+                .or_insert_with(|| SegCell {
+                    n: 0.0,
+                    ap: vec![0.0; k],
+                    line: vec![0.0; k],
+                    el: vec![0.0; k],
+                });
             c.n += 1.0;
             for (v, x) in sides.iter().enumerate() {
                 if x.approved {
@@ -290,15 +456,26 @@ pub fn aggregate(plans: &[&Plan], spec: &Spec, rows: &mut dyn Iterator<Item = (u
         }
         if let Some(c) = &spec.columns {
             let mut i = 0;
-            for p in &c.inputs { cols[i].1.push(scalar(&get_path(&input, p))); i += 1; }
+            for p in &c.inputs {
+                cols[i].1.push(scalar(&get_path(&input, p)));
+                i += 1;
+            }
             for x in sides.iter() {
                 let o = x.o.clone().unwrap_or(V::U);
-                cols[i].1.push(scalar(&o.prop("outcome"))); i += 1;
-                cols[i].1.push(scalar(&o.prop("reason"))); i += 1;
-                cols[i].1.push(Value::Bool(x.approved)); i += 1;
+                cols[i].1.push(scalar(&o.prop("outcome")));
+                i += 1;
+                cols[i].1.push(scalar(&o.prop("reason")));
+                i += 1;
+                cols[i].1.push(Value::Bool(x.approved));
+                i += 1;
                 for w in &c.outputs {
                     let v = get_path(&o, w);
-                    cols[i].1.push(scalar(&if v.is_nullish() { get_path(&input, w) } else { v })); i += 1;
+                    cols[i].1.push(scalar(&if v.is_nullish() {
+                        get_path(&input, w)
+                    } else {
+                        v
+                    }));
+                    i += 1;
                 }
             }
         }
@@ -341,7 +518,12 @@ pub fn merge(to: &mut Agg, f: &Agg) {
     for (field, m) in &f.seg {
         let t = to.seg.entry(field.clone()).or_default();
         for (key, c) in m {
-            let x = t.entry(key.clone()).or_insert_with(|| SegCell { n: 0.0, ap: vec![0.0; c.ap.len()], line: vec![0.0; c.ap.len()], el: vec![0.0; c.ap.len()] });
+            let x = t.entry(key.clone()).or_insert_with(|| SegCell {
+                n: 0.0,
+                ap: vec![0.0; c.ap.len()],
+                line: vec![0.0; c.ap.len()],
+                el: vec![0.0; c.ap.len()],
+            });
             x.n += c.n;
             for i in 0..c.ap.len() {
                 x.ap[i] += c.ap[i];
@@ -360,7 +542,10 @@ pub fn to_json(g: &Agg) -> Value {
     for (f, m) in &g.seg {
         let mut o = Map::new();
         for (key, c) in m {
-            o.insert(key.clone(), json!({ "n": c.n, "ap": c.ap, "line": c.line, "el": c.el }));
+            o.insert(
+                key.clone(),
+                json!({ "n": c.n, "ap": c.ap, "line": c.line, "el": c.el }),
+            );
         }
         seg.insert(f.clone(), Value::Object(o));
     }
@@ -389,7 +574,11 @@ fn date_like() -> &'static Regex {
 }
 fn perturb(v: &Value, o: Option<&Value>, spread: f64, r: &mut Rng, i: usize, key: &str) -> V {
     if is_personal_key(key) && !v.is_null() && v.as_str() != Some("") {
-        return if v.is_number() { V::F(i as f64) } else { V::s(&format!("Synthetic {}", i)) };
+        return if v.is_number() {
+            V::F(i as f64)
+        } else {
+            V::s(&format!("Synthetic {}", i))
+        };
     }
     match v {
         Value::Number(n) => {
@@ -402,7 +591,11 @@ fn perturb(v: &Value, o: Option<&Value>, spread: f64, r: &mut Rng, i: usize, key
                     return V::F(x);
                 }
                 if x.abs() < 10.0 {
-                    return V::F(if r.next() < 0.1 { (x + if r.next() < 0.5 { -1.0 } else { 1.0 }).max(0.0) } else { x });
+                    return V::F(if r.next() < 0.1 {
+                        (x + if r.next() < 0.5 { -1.0 } else { 1.0 }).max(0.0)
+                    } else {
+                        x
+                    });
                 }
                 return V::F(js::js_round(x * (1.0 + (r.next() * 2.0 - 1.0) * spread)));
             }
@@ -416,11 +609,33 @@ fn perturb(v: &Value, o: Option<&Value>, spread: f64, r: &mut Rng, i: usize, key
             }
             V::s(s)
         }
-        Value::Array(a) => V::A(Rc::new(a.iter().enumerate().map(|(k, x)| perturb(x, o.and_then(|o| o.as_array()).and_then(|oa| oa.get(k)), spread, r, i, key)).collect())),
-        Value::Object(m) => V::O(Rc::new(m.iter().map(|(k, x)| {
-            let other = match o { Some(Value::Object(om)) => om.get(k), Some(Value::Array(oa)) => k.parse::<usize>().ok().and_then(|n| oa.get(n)), _ => None };
-            (Rc::from(k.as_str()), perturb(x, other, spread, r, i, k))
-        }).collect())),
+        Value::Array(a) => V::A(Rc::new(
+            a.iter()
+                .enumerate()
+                .map(|(k, x)| {
+                    perturb(
+                        x,
+                        o.and_then(|o| o.as_array()).and_then(|oa| oa.get(k)),
+                        spread,
+                        r,
+                        i,
+                        key,
+                    )
+                })
+                .collect(),
+        )),
+        Value::Object(m) => V::O(Rc::new(
+            m.iter()
+                .map(|(k, x)| {
+                    let other = match o {
+                        Some(Value::Object(om)) => om.get(k),
+                        Some(Value::Array(oa)) => k.parse::<usize>().ok().and_then(|n| oa.get(n)),
+                        _ => None,
+                    };
+                    (Rc::from(k.as_str()), perturb(x, other, spread, r, i, k))
+                })
+                .collect(),
+        )),
         Value::Bool(b) => V::B(*b),
         Value::Null => V::N,
     }
