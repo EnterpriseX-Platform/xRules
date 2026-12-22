@@ -333,7 +333,7 @@ async function applySplitChange(review: any, approved: boolean, approver: AuthUs
   // approved: the shares go live on what the API runs now; other edits in the draft keep waiting for their own approval
   const was = await liveVersionOf(r.id);
   if (was) { const live = withLines(was.definition);
-    await writeLive(await prisma.rule.findUniqueOrThrow({ where: { id: r.id } }), { message: `Split approved by ${who(approver)}`, userId: r.createdById, definition: live, libraryRef: await refFor(r.type, refOfVersion(was) ?? r.libraryRef, live) }); }
+    await writeLive(await prisma.rule.findUniqueOrThrow({ where: { id: r.id } }), { message: `Split approved by ${who(approver)}`, userId: r.createdById, definition: live, libraryRef: await refFor(r.type, refOfVersion(was) ?? r.libraryRef, live, r.projectId) }); }
   const { audit } = await import('../services/governance.service.js');
   await audit(r.projectId, approver, 'split.approved', 'rule', r.id, { reviewId: review.id, requestedBy: review.submittedBy, lines: Object.keys(lines) });
   return { action: 'split_change', applied: true, lines: Object.keys(lines) };
