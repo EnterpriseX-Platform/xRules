@@ -7,7 +7,7 @@ import { invalidateRoutes } from './gateway.routes.js';
 import { prisma } from '../config/database.js';
 import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
 import { assertEditAny, WORK_AREAS } from '../services/edit-any.js';
-import { NotFoundError, ValidationError } from '../utils/errors.js';
+import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import * as bulk from '../platform/bulk.js';
 import { runTrigger, triggerConfig } from '../platform/triggers.js';
 import { enqueue } from '../platform/queue.js';
@@ -130,8 +130,8 @@ r.post('/topics/:id/remove', authMiddleware, h(async req => (await import('../pl
 r.post('/topics/assign', authMiddleware, h(async req => (await import('../platform/topics.js')).assign(req.body, req.user)));
 // the products a project's decision gateway routes to (slug → the topic that answers it), for Try request
 r.get('/gateway/products', authMiddleware, h(async req => { const pid = String(req.query.project_id || ''); await assertProjectAccess(pid, req.user); return [...(await (await import('../platform/gateway-flow.js')).routes(pid)).values()].map(x => ({ product: x.product, topicId: x.topicId, name: x.name })); }));
-r.post('/topics/:id/run', authMiddleware, h(async req => { const t = await prisma.topic.findFirst({ where: { id: req.params.id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic'); await assertProjectAccess(t.projectId, req.user); return (await import('../platform/topic-run.js')).runTopic(t.id, req.body?.input || {}); }));
-r.post('/topics/:id/tests/run', authMiddleware, h(async req => { const t = await prisma.topic.findFirst({ where: { id: req.params.id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic'); await assertProjectAccess(t.projectId, req.user); const m = await import('../platform/testing.js'); return req.query.wait === '1' ? m.runForTarget('topic', t.id, req.user?.userId) : m.startRun('topic', t.id, req.user?.userId); }));
+r.post('/topics/:id/run', authMiddleware, h(async req => { const t = await prisma.topic.findFirst({ where: { id: req.params.id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic'); await mayRunTests('topic', t.id, t.projectId, req.user); return (await import('../platform/topic-run.js')).runTopic(t.id, req.body?.input || {}); }));
+r.post('/topics/:id/tests/run', authMiddleware, h(async req => { const t = await prisma.topic.findFirst({ where: { id: req.params.id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic'); await mayRunTests('topic', t.id, t.projectId, req.user); const m = await import('../platform/testing.js'); return req.query.wait === '1' ? m.runForTarget('topic', t.id, req.user?.userId) : m.startRun('topic', t.id, req.user?.userId); }));
 r.get('/topics/:id/tests/run', authMiddleware, h(async req => { const t = await prisma.topic.findFirst({ where: { id: req.params.id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic'); await assertProjectAccess(t.projectId, req.user); return (await import('../platform/testing.js')).runState('topic', t.id); }));
 r.post('/tests/remove', authMiddleware, h(async req => (await import('../platform/topic-run.js')).stampCases(req.body?.ids, req.user, true)));
 r.post('/tests/restore', authMiddleware, h(async req => (await import('../platform/topic-run.js')).stampCases(req.body?.ids, req.user, false)));
@@ -248,12 +248,13 @@ r.post('/tests', authMiddleware, h(async req => (await import('../platform/testi
 r.post('/tests/sheet', authMiddleware, h(async req => (await import('../platform/testing.js')).saveSheet(req.body, req.user)));
 r.get('/tests/target/:type/:id', authMiddleware, h(async req => (await import('../platform/testing.js')).listForTarget(req.params.type, req.params.id, req.user)));
 r.put('/tests/:id', authMiddleware, h(async req => (await import('../platform/testing.js')).updateCase(req.params.id, req.body, req.user)));
-// running tests changes no configuration: open to everyone who can open the project of what is tested
+// running tests changes no configuration: open to everyone who can open the project of what is tested, unless it writes to another system
 async function mayRunTests(type: string, id: string, projectId: string | null | undefined, user: any) {
   const own = projectId ?? (type === 'project' ? id : type === 'operation' ? (await prisma.apiOperation.findUnique({ where: { id }, select: { spec: { select: { projectId: true } } } }))?.spec.projectId
     : (await (await import('../services/access.service.js')).areaOf(type === 'flow' ? 'decision_flow' : type, id)).projectId);
   if (!own) throw new NotFoundError('Test');
   await assertProjectAccess(own, user);
+  if (await (await import('../platform/testing.js')).testsReachOut(type, id)) await assertProjectAccess(own, user, 'write').catch(() => { throw new ForbiddenError('This writes to another system or sends something: it needs the editor role in the project'); });
 }
 r.post('/tests/:id/run', authMiddleware, h(async req => {
   const c = await prisma.testCase.findUnique({ where: { id: req.params.id }, select: { projectId: true, targetType: true, targetId: true, ruleId: true } }); if (!c) throw new NotFoundError('Test case');

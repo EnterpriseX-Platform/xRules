@@ -44,7 +44,9 @@ const H = {
   alertEvent: { m: 'alertEvent', sel: { ruleId: true }, via: (r: any) => prisma.alertRule.findUnique({ where: { id: r.ruleId }, select: { projectId: true } }).then(a => a?.projectId ?? null) },
 } satisfies Record<string, Hop>;
 
-const PATTERNS: Array<[RegExp, Hop]> = [
+// Express takes the fixed words of an address in any case (/Rules/x is /rules/x), so these do too
+const anyCase = (list: Array<[RegExp, Hop]>) => list.map(([re, hop]): [RegExp, Hop] => [new RegExp(re.source, 'i'), hop]);
+const PATTERNS = anyCase([
   [/^\/rules\/(?!compare|by-alias)([^/]+)/, H.rule],
   [/^\/flows\/([^/]+)/, H.flow],
   [/^\/folders\/([^/]+)/, H.folder],
@@ -81,10 +83,10 @@ const PATTERNS: Array<[RegExp, Hop]> = [
   [/^\/data\/executions\/([^/]+)/, H.execution],
   [/^\/data\/flows\/([^/]+)/, H.flow],
   [/^\/data\/file-templates\/([^/]+)/, H.fileTemplate],
-];
+]);
 // second entity in the same path (e.g. bulk compare) must live in the same tenant too
-const SECOND: Array<[RegExp, Hop]> = [[/^\/platform\/bulk\/[^/]+\/compare\/([^/]+)/, H.bulk]];
-const PROJECT_PATH = /^\/(?:projects|tools\/drd|jobs\/cancelAll\/space)\/([^/]+)/;
+const SECOND = anyCase([[/^\/platform\/bulk\/[^/]+\/compare\/([^/]+)/, H.bulk]]);
+const PROJECT_PATH = /^\/(?:projects|tools\/drd|jobs\/cancelAll\/space)\/([^/]+)/i;
 
 async function projectOfEntity(hop: Hop, id: string): Promise<string | null | undefined> {
   const d = (prisma as any)[hop.m];
@@ -136,11 +138,11 @@ export async function resolveTenant(user: AuthUser, wanted?: string): Promise<Te
   return { id: pick.workspace.id, slug: pick.workspace.slug, name: pick.workspace.name, role: pick.role as TenantRole, canApprove: pick.canApprove || pick.role === 'OWNER' || pick.role === 'ADMIN', canTune: (pick as any).canTune || pick.role === 'OWNER' || pick.role === 'ADMIN' };
 }
 
-/** Running tests changes nothing a reader may not change, unless what is tested writes to another system or sends something. */
+/** Running tests changes nothing a reader may not change, unless what is tested writes to another system or sends something (the route asks again). */
 async function readerRunsTests(path: string): Promise<boolean> {
   const m = /^\/platform\/tests\/(?:target\/([^/]+)\/([^/]+)|([^/]+))\/run$/.exec(path);
   if (!m) return false;
-  const c = m[3] ? await prisma.testCase.findUnique({ where: { id: decodeURIComponent(m[3]) }, select: { targetType: true, targetId: true } }) : { targetType: m[1], targetId: decodeURIComponent(m[2]) };
+  const c = m[3] ? await prisma.testCase.findUnique({ where: { id: decodeURIComponent(m[3]) }, select: { targetType: true, targetId: true } }) : { targetType: decodeURIComponent(m[1]), targetId: decodeURIComponent(m[2]) };
   return !(await (await import('../platform/testing.js')).testsReachOut(c?.targetType || 'rule', c?.targetId || ''));
 }
 
@@ -189,7 +191,7 @@ export async function tenantGuard(req: Request, res: Response, next: NextFunctio
     }
     if (!ids.size) return next();                             // tenant-level endpoint; services scope by req.tenant
 
-    const need: ProjectRole = /^\/projects\/[^/]+(\/members|\/?$)/.test(path) && !['GET', 'HEAD'].includes(req.method) ? 'ADMIN'
+    const need: ProjectRole = /^\/projects\/[^/]+(\/members|\/?$)/i.test(path) && !['GET', 'HEAD'].includes(req.method) ? 'ADMIN'
       : ['GET', 'HEAD'].includes(req.method) || /^\/platform\/reviews\/[^/]+\/(approve|reject|signoff|withdraw|comments)$/.test(path)
         // teams are checked in the gate and scorecard services (Policy Approver signs off, Model Validation approves, any team runs checks)
         || /^\/platform\/(gate\/(run|record)|scorecards\/[^/]+\/(versions\/\d+\/decide|impact|score))$/.test(path)

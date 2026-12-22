@@ -14,7 +14,8 @@
 import crypto from 'node:crypto';
 import { Kafka, logLevel, type Consumer, type Producer, type Admin, type SASLOptions } from 'kafkajs';
 import { prisma } from '../config/database.js';
-import { decrypt } from '../services/connections.service.js';
+import { resolved } from '../services/connections.service.js';
+import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { runArtifact } from './runner.js';
 import { triggerConfig } from './triggers.js';
 
@@ -51,18 +52,19 @@ export const groupOf = (flow: { id: string; slug: string }, cfg: EventConfig) =>
 /** A kafkajs client from a KAFKA connection's settings for this environment (UAT settings when there are none for it). */
 export function kafkaFrom(conf: any) {
   const brokers = String(conf.brokers || '').split(/[,\s]+/).filter(Boolean);
-  if (!brokers.length) throw new Error('The Kafka connection has no brokers');
+  if (!brokers.length) throw new ValidationError('The Kafka connection has no brokers');
   const user = conf.username || conf.sasl?.username;
   const sasl = user ? ({ mechanism: String(conf.saslMechanism || conf.sasl?.mechanism || 'plain').toLowerCase(), username: user, password: conf.password || conf.sasl?.password || '' } as SASLOptions) : undefined;
   return new Kafka({ clientId: conf.clientId || 'xrules', brokers, ssl: conf.ssl === true || conf.ssl === 'true', sasl, logLevel: logLevel.NOTHING, connectionTimeout: 5000, requestTimeout: 15000 });
 }
 
+/** A KAFKA connection of this project, by id or slug. */
+const kafkaOf = (projectId: string, ref: string) => ({ type: 'KAFKA' as const, projectId, OR: [{ id: ref }, { slug: ref }] });
 async function clusterOf(projectId: string, ref: string) {
-  const c = await prisma.connection.findFirst({ where: { type: 'KAFKA', OR: [{ id: ref }, { projectId, slug: ref }] } });
-  if (!c) throw new Error(`Kafka connection '${ref}' not found`);
-  const raw = JSON.parse(decrypt(c.configEnc));
-  const { resolveConfig, currentEnv } = await import('../data/connectors.js');
-  let rc; try { rc = resolveConfig('kafka', raw, currentEnv()); } catch { rc = resolveConfig('kafka', raw, 'UAT'); }
+  if (!ref) throw new ValidationError('Pick a Kafka connection first');
+  const c = await prisma.connection.findFirst({ where: kafkaOf(projectId, ref) });
+  if (!c) throw new NotFoundError(`Kafka connection '${ref}'`);
+  let rc; try { rc = resolved(c); } catch { rc = resolved(c, 'UAT'); }
   return { kafka: kafkaFrom(rc.cfg), conn: c };
 }
 
@@ -159,7 +161,7 @@ async function reconcile() {
   const ids = new Set(want.map(w => w.flow.id));
   for (const id of [...running.keys()]) if (!ids.has(id)) await stop(id);
   for (const { flow, cfg } of want) {
-    const conn = await prisma.connection.findFirst({ where: { type: 'KAFKA', OR: [{ id: cfg.connection }, { projectId: flow.projectId, slug: cfg.connection }] }, select: { updatedAt: true } });
+    const conn = await prisma.connection.findFirst({ where: kafkaOf(flow.projectId, cfg.connection), select: { updatedAt: true } });
     const hash = crypto.createHash('sha1').update(JSON.stringify([cfg, flow.version, conn?.updatedAt])).digest('hex');
     if (running.get(flow.id)?.hash === hash) continue;
     await stop(flow.id);

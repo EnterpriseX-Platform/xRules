@@ -47,7 +47,9 @@ POST /api/v1/rules/:slugOrId/v/:version/execute   # pin version
 { "output": { … }, "duration_ms": 12, "version": 7, "correlation_id": "cor-…" }
 ```
 
-The rule or flow is looked up by id, alias or slug inside the key's organization and, for a key limited to projects, inside those projects. Anything else answers 404 `NOT_FOUND`, the same as a name nobody has.
+The rule or flow is looked up by id, alias or slug inside the key's organization and, for a key limited to projects, inside those projects. Anything else answers 404 `NOT_FOUND`, the same as a name nobody has. The rule catalogue (`GET /api/v1/rules` and its versions), a rule's `openapi.json`, scorecards and past decisions keep to the same limits.
+
+A key limited to chosen APIs or operations reads the past decisions of those only, plus the ones it made itself, and finds only those APIs in `GET /{tenant}/v{n}/openapi.json`. An outcome sent for a decision outside the key's reach comes back as `not_found`. On a published API, an operation of the organization that the key does not name answers 403 `FORBIDDEN`; one of another organization answers 404.
 
 ### Decide a product, rank offers, send outcomes
 
@@ -82,7 +84,7 @@ When a decision cannot be given, the answer is an error and never an outcome:
 | 500 | `UNKNOWN_REFERENCE` | A script or a step names a rule, flow, product or offer set that this organization does not have. The answer is the same when another organization has it |
 | 500 | `CALL_LOOP` | A rule, flow or product ends up calling itself. The message names the chain: `The rule "Limit" ends up calling itself: Limit → Score → Limit` |
 | 500 | `CALL_TOO_DEEP` | More than 20 rules, flows and products call one another in a row. The message names them |
-| 500 | `FLOW_ERROR` | Another part of the API's flow failed |
+| 500 | `FLOW_ERROR` | Another part of the flow failed, for example a connection that is not set up on this server (it was a 404 or 400 on `/api/v1/flows/{slug}/execute`) |
 | 400 | `NOT_PUBLISHED` | A rule or a flow called by its own name has no published version |
 | 404 | `NOT_FOUND` | The version in the address is not a published version |
 
@@ -167,7 +169,7 @@ These power Studio. Auth via `Authorization: Bearer <jwt>`. Not intended for pro
 
 ## Rate limiting & quotas
 
-Calls a minute are set per API key (Settings › API Keys); a key without a number of its own gets 600. The count is one per key, for all of these together: published APIs and the gateway, `/api/v1/rules/{id}/execute` with its version and batch forms, `/api/v1/flows/{slug}/execute`, `/api/v1/topics/{id}/decide`, `/api/v1/offer-sets/{id}/decide`, `/api/v1/adaptive/outcomes`, `/{tenant}/v{n}/scores/{name}` and `/{tenant}/v{n}/predictions/{model}`. A call with a list of inputs is one call. An operation of an API can have a limit of its own on top.
+Calls a minute are set per API key (Settings › API Keys); a key without a number of its own gets 600. The count is one per key, for all of these together: published APIs and the gateway, `/api/v1/rules/{id}/execute` with its version and batch forms, `/api/v1/flows/{slug}/execute`, `/api/v1/topics/{id}/decide`, `/api/v1/offer-sets/{id}/decide`, `/api/v1/adaptive/outcomes`, `/api/v1/score/{name}`, `/{tenant}/v{n}/scores/{name}`, `/{tenant}/v{n}/predictions/{model}`, `/{tenant}/v{n}/outcomes`, the rule catalogue (`GET /api/v1/rules` and its versions) and `/api/v1/rules/{id}/openapi.json`. Reading a past decision or the tenant's OpenAPI is not counted. A call with a list of inputs is one call. An operation of an API can have a limit of its own on top.
 
 | Header | On | What |
 |---|---|---|
@@ -178,7 +180,7 @@ Calls a minute are set per API key (Settings › API Keys); a key without a numb
 
 Over the limit the answer is 429 `RATE_LIMITED`. When the key and the operation both have a limit, the headers tell about the one that ends first. Each copy of the API counts for itself: with two copies a key can get up to twice its number.
 
-A key that may only call chosen REST APIs or operations answers 403 `KEY_LIMITED_TO_APIS` on rules (also with a version), flows, products, offer sets and their outcomes, scores and predictions.
+A key that may only call chosen REST APIs or operations answers 403 `KEY_LIMITED_TO_APIS` on rules (also with a version, the catalogue and their OpenAPI), flows, products, offer sets and their outcomes, scores and predictions. `/{tenant}/v{n}/outcomes` stays open to it.
 
 ## SDKs
 

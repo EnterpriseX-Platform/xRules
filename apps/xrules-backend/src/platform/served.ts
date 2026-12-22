@@ -137,7 +137,7 @@ export async function servedPlan(row: { id: string; projectId: string; product: 
   if (kept && released?.scope === 'product') t = asApproved(row, await inRelease({ ...kept, rev: 0 }, released.releaseId, row.id));
   const canRun = runnable(t);
   // a step stays the product's until the product is approved without it, wherever its rule or flow is now
-  const approved = new Map((kept?.items || []).map(x => [x.id, x])); const ofRelease = kept ? (released?.items || []).filter((x: any) => x.id && x.topic === row.id).map((x: any) => String(x.id)) : [];
+  const approved = new Map((kept?.items || []).map(x => [x.id, x])); const ofRelease = kept ? [...(released?.items || []).filter((x: any) => x.topic === row.id), ...(released?.scope === 'product' ? released.flows || [] : [])].filter((x: any) => x.id).map((x: any) => String(x.id)) : [];
   const here = { topicId: t.id, status: { not: 'ARCHIVED' as any } }; const where = kept ? { OR: [here, { id: { in: [...approved.keys(), ...ofRelease] } }] } : here;
   let [ruleRows, flowRows] = await Promise.all([
     prisma.rule.findMany({ where, select: { id: true, name: true, slug: true, type: true, definition: true, inputSchema: true, outputSchema: true, ruleVariables: true, version: true } }),

@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { prisma } from '../config/database.js';
 import { apiKeyAuthMiddleware } from '../middleware/apiKeyAuth.js';
+import { keyReach, keyRefusal } from '../services/apikeys.service.js';
 
 /**
  * Read-only catalogue for systems that call xRules with an API key.
@@ -21,16 +22,9 @@ import { apiKeyAuthMiddleware } from '../middleware/apiKeyAuth.js';
 const router = Router();
 
 function requireRead(req: Request, res: Response): boolean {
-  const key = req.apiKey as any;
-  if (!key?.scopes?.includes('read')) {
-    res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'API key does not have read scope' } });
-    return false;
-  }
-  if (key.specIds?.length) {
-    res.status(403).json({ success: false, error: { code: 'KEY_LIMITED_TO_APIS', message: 'This API key may only call its REST APIs' } });
-    return false;
-  }
-  return true;
+  const no = keyRefusal(req, res, req.apiKey!, { scope: 'read' });
+  if (no) res.status(no.status).json({ success: false, error: { code: no.code, message: no.message } });
+  return !no;
 }
 
 const ruleSelect = {
@@ -47,9 +41,9 @@ function ruleView(r: any) {
   };
 }
 
-// Rule by id, else by alias, else by slug — always inside the key's workspace.
-async function findRule(idOrAlias: string, workspaceId: string) {
-  const inWs = { project: { workspaceId } };
+// Rule by id, else by alias, else by slug — always inside the key's organization and projects.
+async function findRule(idOrAlias: string, key: any) {
+  const inWs = keyReach(key);
   return (await prisma.rule.findFirst({ where: { id: idOrAlias, ...inWs }, select: ruleSelect }))
     || (await prisma.rule.findFirst({ where: { alias: idOrAlias, ...inWs }, select: ruleSelect }))
     || (await prisma.rule.findFirst({ where: { slug: idOrAlias, ...inWs }, select: ruleSelect }));
@@ -59,7 +53,7 @@ router.get('/rules', apiKeyAuthMiddleware, async (req: Request, res: Response, n
   try {
     if (!requireRead(req, res)) return;
     const where: any = {
-      project: { workspaceId: req.apiKey!.workspaceId },
+      ...keyReach(req.apiKey!),
       versions: { some: {} },
     };
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
@@ -88,7 +82,7 @@ router.get('/rules', apiKeyAuthMiddleware, async (req: Request, res: Response, n
 router.get('/rules/:idOrAlias/versions', apiKeyAuthMiddleware, async (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!requireRead(req, res)) return;
-    const rule = await findRule(req.params.idOrAlias, req.apiKey!.workspaceId);
+    const rule = await findRule(req.params.idOrAlias, req.apiKey);
     if (!rule) { res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Rule not found' } }); return; }
     const versions = await prisma.ruleVersion.findMany({
       where: { ruleId: rule.id },
@@ -106,7 +100,7 @@ router.get('/rules/:idOrAlias/versions/:version', apiKeyAuthMiddleware, async (r
     if (!Number.isInteger(version) || version < 1) {
       res.status(400).json({ success: false, error: { code: 'BAD_VERSION', message: 'Version must be a positive whole number' } }); return;
     }
-    const rule = await findRule(req.params.idOrAlias, req.apiKey!.workspaceId);
+    const rule = await findRule(req.params.idOrAlias, req.apiKey);
     if (!rule) { res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Rule not found' } }); return; }
     const v = await prisma.ruleVersion.findUnique({
       where: { ruleId_version: { ruleId: rule.id, version } },

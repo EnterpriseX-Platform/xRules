@@ -14,13 +14,13 @@ import crypto from 'node:crypto';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEditItem, assertProjectAccess } from '../services/_access.js';
-import { assertReleaser, assertStageOpen, isNamed, pathOf, placeOf } from './promotion.js';
+import { assertReleaser, assertStageOpen, pathOf, placeOf } from './promotion.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { pickArm } from '../services/split.js';
 import { localStamp } from '../utils/stamp';
 import { NotPublishedError, REFUSALS } from './served.js';
 import { liveVersionOf } from '../services/live-version.js';
-import { reviewRequired } from '../services/governance.service.js';
+import { reviewRequired, rollbackChanges } from '../services/governance.service.js';
 
 const who = (u: AuthUser) => u.email || u.userId;
 export const UNIT_KINDS = ['product', 'scorecard', 'model', 'shared_rule', 'api_rule', 'integration'] as const;
@@ -301,6 +301,14 @@ async function scorecardOverrides(projectId: string, env: any | null) {
   return o;
 }
 
+/** What a product release would change for callers, in the sentences of a request of the product: its steps, settings and values. Reasons, words, lists and the values of other products are not in a release. */
+export async function notApprovedYet(topicId: string, product: string): Promise<string[]> {
+  const s = await (await import('./product-live.js')).snapshotOfProduct(topicId); if (!s.changes.length) return [];
+  const out = [s.approved, s.working].flatMap((c: any) => [...(c?.reasons || []).map((r: any) => `Reason ${r.code}`), ...(c?.words || []).map((w: any) => `Word ${w.term}`), ...(c?.lists || []).map((l: any) => `List ${l.name}`),
+    ...(c?.values || []).flatMap((v: any) => Object.keys(v.values || {}).filter(p => p !== product).map(p => `Setting ${v.name} for ${p}:`))]);
+  return s.changes.filter((c: string) => !out.some(x => c === x || c.startsWith(x.endsWith(':') ? x : `${x} `) || c.startsWith(`${x}:`)));
+}
+
 export async function createRelease(data: { projectId: string; unit: string; note?: string; envKeys?: string[]; overridable?: string[]; sharedFrom?: string }, user: AuthUser) {
   const u = parseUnit(data.unit);
   const p = await mustRelease(user, data.projectId, u);
@@ -333,12 +341,14 @@ export async function createRelease(data: { projectId: string; unit: string; not
       if (u.kind === 'shared_rule') cases = users.map(x => ({ product: x.name }));
     }
   } catch (e: any) { cases = { error: String(e?.message || e) }; }
+  // it holds the product as it is being worked on: the approver reads what callers do not get yet, as in the request of the product itself
+  const changes: string[] = []; if (u.kind === 'product') for (const t of content.topics || []) changes.push(...await notApprovedYet(t.id, u.key));
   const label = `${content.name} r${version}`;
   const manifest = { ...body, checksum, keyId: keyId(), signature: sign(checksum), diff, cases, createdBy: who(user), sharedFrom: shared ? { releaseId: shared.releaseId, name: shared.name, version: shared.version } : null,
     // the release list of the whole project leaves unit releases out (rules/flows lists stay empty)
     rules: [], flows: [], models: [] };
   const r = await prisma.release.create({ data: { projectId: p.id, name: label, description: data.note || null, manifest: manifest as any, status: 'DRAFT', createdById: user.userId } });
-  const review = await prisma.reviewRequest.create({ data: { projectId: p.id, targetType: 'unit_release', targetId: r.id, title: `Release ${label}`, submittedBy: who(user), note: data.note, evidence: { diff, cases } as any, snapshot: { unit: u.id, area: AREA[u.kind], checksum } as any } });
+  const review = await prisma.reviewRequest.create({ data: { projectId: p.id, targetType: 'unit_release', targetId: r.id, title: `Release ${label}`, submittedBy: who(user), note: data.note, evidence: { diff, cases, ...(changes.length && { changes }) } as any, snapshot: { unit: u.id, area: AREA[u.kind], checksum, ...(u.kind === 'product' && { changes }) } as any } });
   await audit(p.id, user, 'unit.release.create', r.id, { unit: u.id, version, checksum, review: review.id });
   // a shared rule release tells only the products that use it
   if (u.kind === 'shared_rule') {
@@ -461,7 +471,7 @@ async function assertPathOrder(r: { id: string; name: string; projectId: string;
   if (i < 0) return;
   await assertStageOpen(r.projectId, path[i], user, at && at > new Date() ? at : new Date(), anyone);
   if (i === 0) return;
-  const pe = (await prisma.environment.findMany({ where: { projectId: r.projectId } })).find(x => isNamed(x, path[i - 1].name));
+  const pe = (await prisma.environment.findMany({ where: { projectId: r.projectId } })).find(x => placeOf(path, x) === i - 1);
   if (!pe && r.manifest?.imported) return;
   if (!pe) throw new ValidationError(`${r.name} is not live in ${path[i - 1].name} yet: this project has no environment ${path[i - 1].name}. Make it and put the release live there first (promotion path ${path.map(s => s.name).join(' → ')})`);
   if (stateOf(pe).units[unit]?.releaseId !== r.id) throw new ValidationError(`${r.name} is not live in ${pe.name} yet: put it live there first (promotion path ${path.map(s => s.name).join(' → ')})`);
@@ -483,7 +493,10 @@ export async function requestRollback(data: { projectId: string; env: string; un
   if (target.status !== 'PUBLISHED') throw new ValidationError(`${target.name} is revoked`);
   // back = to a release that ran here; any other one is an activation, with its order and checks
   if (!(pin.history || []).some((h: any) => h.releaseId === to)) throw new ValidationError(`${target.name} never ran in ${e.name}: put it live instead`);
-  const review = await prisma.reviewRequest.create({ data: { projectId: p.id, targetType: 'unit_rollback', targetId: target.id, title: `Roll back ${u.id} in ${e.name} to ${target.name}`, submittedBy: who(user), note: data.note, snapshot: { unit: u.id, area: AREA[u.kind], env: e.id, envName: e.name, from: pin.releaseId, to: target.id } as any } });
+  // what it changes, as it is now: a decided request still shows it
+  const snapshot = { unit: u.id, area: AREA[u.kind], env: e.id, envName: e.name, from: pin.releaseId, to: target.id };
+  const changes = await rollbackChanges({ targetType: 'unit_rollback', targetId: target.id, projectId: p.id, snapshot }).catch(() => null);
+  const review = await prisma.reviewRequest.create({ data: { projectId: p.id, targetType: 'unit_rollback', targetId: target.id, title: `Roll back ${u.id} in ${e.name} to ${target.name}`, submittedBy: who(user), note: data.note, snapshot: { ...snapshot, ...(changes && { changes }) } as any } });
   await audit(p.id, user, 'unit.rollback.request', target.id, { unit: u.id, env: e.name, from: pin.releaseId });
   return { review: review.id, unit: u.id, env: e.name, to: target.name };
 }

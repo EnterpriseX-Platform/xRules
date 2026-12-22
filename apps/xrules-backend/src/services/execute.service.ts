@@ -11,6 +11,7 @@ import { engineAnswers, evaluateTable, expandForEngine, isElseCell, rowMatches, 
 import { compileExpr, copiedWord, textArgs, getter, pathsOf, asWordValue } from './expr.js';
 import { evalTable, tableWords } from './rule-tables.js';
 import { failedSteps, isServing, servedRule, StepFailedError } from '../platform/served.js';
+import { approvedCatalogue, approvedWords } from '../platform/product-live.js';
 import { enterCall, ownItem, UnknownReferenceError } from '../platform/call-chain.js';
 import { resolveRef } from '../platform/scope.js';
 import { assertProjectAccess } from './_access.js';
@@ -18,6 +19,8 @@ export { asWordValue };
 
 /** The project's reason codes, for tables whose lines add reasons. */
 export async function reasonCatalogue(projectId: string) {
+  // called from a step of a product that answers a caller: the reasons, words and lists approved with that product
+  const approved = approvedCatalogue(projectId); if (approved) return approved;
   const [list, words, sets] = await Promise.all([
     prisma.reasonCode.findMany({ where: { projectId, deletedAt: null }, select: { code: true, text: true, outcome: true, result: true, priority: true } }),
     prisma.vocabularyTerm.findMany({ where: { projectId, deletedAt: null }, select: { term: true, path: true, aggregate: true, valueSetId: true } }).catch(() => [] as any[]),
@@ -227,6 +230,7 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
 // the project's words change rarely: read once per 10 s per project (a query per calculation per decision before)
 const wordCache = new Map<string, { at: number; v: Promise<string[]> }>();
 export function wordPaths(projectId: string): Promise<string[]> {
+  const approved = approvedWords(projectId); if (approved) return Promise.resolve(approved);
   const c = wordCache.get(projectId);
   if (c && Date.now() - c.at < 10_000) return c.v;
   const v = loadWordPaths(projectId); wordCache.set(projectId, { at: Date.now(), v }); v.catch(() => wordCache.delete(projectId));

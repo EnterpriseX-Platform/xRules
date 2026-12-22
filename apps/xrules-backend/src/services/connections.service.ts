@@ -70,7 +70,8 @@ function openConfig(c: any): any {
   const cfg = configOf(c); if (!cfg) throw new ValidationError(`The stored settings of ${c.name} cannot be read on this server: enter all of them again, with the passwords`);
   return cfg;
 }
-const resolved = (c: any, env?: string) => { const cfg = openConfig(c); try { return resolveConfig(c.type, cfg, env); } catch (e: any) { throw new ValidationError(`${c.name}: ${e?.message || e}`); } };
+/** The settings a connection has in an environment, ready to connect with; what is wrong with them is a 400 that names the connection. */
+export const resolved = (c: any, env?: string): ResolvedConfig => { const cfg = openConfig(c); try { return resolveConfig(c.type, cfg, env); } catch (e: any) { throw new ValidationError(`${c.name}: ${e?.message || e}`); } };
 
 const ADDRESS = /host|url|uri$|server|broker|endpoint|address|proxy|dsn|connect(ion)?_?string|^port$|_port$|Port$/i;
 /** Where a configuration connects to in an environment ('' = settings outside one): every host, port and URL, never a secret. */
@@ -180,10 +181,11 @@ export async function remove(id: string, user: AuthUser) {
 // ---- Data Layer helpers (no user check: callers run inside an already-authorized flow)
 import { resolveConfig, test as testConnector, type ResolvedConfig } from '../data/connectors.js';
 
+/** The connection a step names. A fault in it is this server's, not the caller's: they hear callerText, the trace keeps the rest. */
 export async function resolveBySlug(projectId: string, slug: string): Promise<ResolvedConfig> {
   const c = await prisma.connection.findUnique({ where: { projectId_slug: { projectId, slug } } });
-  if (!c) throw new NotFoundError(`Connection '${slug}'`);
-  return resolved(c);
+  try { if (!c) throw new NotFoundError(`Connection '${slug}'`); return resolved(c); }
+  catch (e) { throw Object.assign(e as Error, { callerText: 'a connection this step uses is not set up' }); }
 }
 
 /** Resolve by id for a caller that may work in the connection's project (Data Sets › From SQL; the caller checks the right on data). */

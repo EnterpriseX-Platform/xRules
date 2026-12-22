@@ -309,9 +309,9 @@ export async function approvalGate(r: any, user: AuthUser, workspaceId: string, 
     if (!(await same.catch(() => false))) blocks.push('it changed after it was submitted; withdraw and submit again');
   }
   if (r.targetType === 'experiment') {
-    const s: any = r.snapshot || {}; const e = await prisma.experiment.findUnique({ where: { id: r.targetId }, select: { changes: true, deletedAt: true } });
+    const s: any = r.snapshot || {}; const e = await prisma.experiment.findUnique({ where: { id: r.targetId }, select: { changes: true, settings: true, deletedAt: true } });
     if (!e || e.deletedAt) blocks.push('the challenger was removed');
-    else if (s.action === 'split' && s.changes && Number(s.percent) > 0 && JSON.stringify(stable(s.changes)) !== JSON.stringify(stable(e.changes))) blocks.push('the challenger changed after the split was asked for; ask again');
+    else if ((await import('../platform/experiments.js')).splitChanged(s, e)) blocks.push('the challenger changed after the split was asked for; ask again');
   }
   // a release unit: the order of the path, freeze days, what it needs in the environment (not said twice to somebody who may not approve)
   if (r.targetType.startsWith('unit_') && ok.allowed) {
@@ -337,25 +337,65 @@ const inRequest = (kind: string, d: any, changes: string[]) => {
   const names = [d.name, d.renamedFrom, ...(d.words || []), ...(d.changes || []).map((c: any) => c?.code)].filter(Boolean).map(String); const products = kind === 'Setting' ? (d.changes || []).map((c: any) => c?.product).filter(Boolean) : [];
   return names.some(n => changes.some(c => c.startsWith(`${kind} ${n}`) && /^( |:|$)/.test(c.slice(kind.length + 1 + n.length)) && (!products.length || !c.startsWith(`Setting ${n} for `) || c.startsWith(`Setting ${n} for this product`) || products.some((p: string) => c.startsWith(`Setting ${n} for ${p}:`))))) || (!!d.created && changes.some(c => /^Reason .* added/.test(c)));
 };
+// what takes a rule or a flow out of a product, or brings it back; an update counts when it set the status and did not just open a new draft
+const PLACED = ['rule.update', 'rule.delete', 'rule.restore', 'flow.update', 'flow.archive', 'flow.restore', 'flow.delete'];
+const setStatus = (d: any) => { const f = d.fields || d.changed; return !Array.isArray(f) || (f.includes('status') && !f.includes('version')); };
+/** The rules and flows a request on a product puts in or takes out. */
+const movedIn = (s: any): any[] => { const a: any[] = s?.approved?.items || [], b: any[] = s?.working?.items || []; const not = (xs: any[], ys: any[]) => xs.filter(x => !ys.some(y => y.id === x.id)); return [...not(a, b), ...not(b, a)]; };
+
+const PARTS: Record<string, string> = { reasonCodes: 'Reason', words: 'Word', valueSets: 'List', productSettings: 'Setting' };
+/** Did an import write the product `keys` stand for, or a reason, word, list or setting the request lists? */
+const imported = (items: any[], keys: string[], changes: string[]) => (items || []).map(String).some(i => { const at = i.indexOf(':'), part = i.slice(0, at), key = i.slice(at + 1); return keys.some(k => i === k || (k.startsWith('topics:') && i.startsWith(`${k} · `))) || (!!PARTS[part] && inRequest(PARTS[part], { name: key }, changes)); });
+
 /** Did this person change what the request holds since it was last approved? Whoever wrote it does not approve it, whoever pressed Submit. */
-async function editedBy(r: any, user: AuthUser, workspaceId: string): Promise<boolean> {
-  const actions = EDITS[r.targetType]; if (!actions) return false;
-  const rule = r.targetType === 'rule', flow = r.targetType === 'decision_flow', topic = r.targetType === 'topic'; const where = { id: r.targetId as string }, select = { slug: true } as const;
+async function editedBy(r: any, user: AuthUser, workspaceId: string): Promise<boolean> { return r.targetType === 'unit_release' ? wroteUnit(r, user, workspaceId) : !!(await lastEdit(r, user, workspaceId)); }
+/** The same for a version of a scorecard, which has no request: edits after it was made (`until`) belong to the next one. */
+export const wroteRule = async (ruleId: string, projectId: string, user: AuthUser, workspaceId: string, until: Date) => !!(await lastEdit({ targetType: 'rule', targetId: ruleId, projectId }, user, workspaceId, until));
+
+/**
+ * A release of one unit holds the working rules, flows, steps and settings as they were when it was made. Whoever changed one of them
+ * does not approve it, unless the change was approved before: on its own, or with an earlier release of the unit.
+ */
+async function wroteUnit(r: any, user: AuthUser, workspaceId: string): Promise<boolean> {
+  const rel = await prisma.release.findUnique({ where: { id: r.targetId }, select: { createdAt: true, manifest: true } }); const m: any = rel?.manifest, c = m?.content; if (!rel || !c) return false;
+  if (m.imported) return m.createdBy === (user.email || user.userId);                             // written in another installation
+  const until = rel.createdAt, projectId = r.projectId as string; const slugs = (c.apis || []).map((x: any) => x.key);
+  const specs = slugs.length ? await prisma.apiSpec.findMany({ where: { projectId, slug: { in: slugs } }, select: { id: true } }) : [];
+  const topics = c.kind === 'product' && c.topics?.length ? await prisma.topic.findMany({ where: { id: { in: c.topics.map((t: any) => t.id) } }, select: { id: true, approved: true } }) : [];
+  const items = [...(c.rules || []), ...(c.flows || [])].map((x: any) => ({ id: x.id, name: x.name }));
+  const { notApprovedYet } = await import('../platform/units.js');
+  const parts: any[] = [...(c.rules || []).map((x: any) => ({ targetType: 'rule', targetId: x.id })), ...(c.flows || []).map((x: any) => ({ targetType: 'decision_flow', targetId: x.id })), ...specs.map(x => ({ targetType: 'api_spec', targetId: x.id })),
+    ...await Promise.all(topics.map(async t => { const was = (t.approved as any)?.items; return { targetType: 'topic', targetId: t.id, snapshot: { approved: was && { items: was }, working: was && { items },
+      // nothing approved yet: every value in it is new
+      changes: was ? r.snapshot?.changes ?? await notApprovedYet(t.id, c.key) : (c.settings || []).filter((s: any) => !s.tunable).map((s: any) => `Setting ${s.name} for ${c.key}: new`) } }; }))];
+  let last = 0; for (const x of parts) last = Math.max(last, await lastEdit({ ...x, projectId }, user, workspaceId, until)); if (!last) return false;
+  const before = (await prisma.release.findMany({ where: { projectId, status: 'PUBLISHED', createdAt: { lt: until }, manifest: { path: ['unit'], equals: m.unit } }, orderBy: { createdAt: 'desc' }, take: 5, select: { createdAt: true, manifest: true } })).find(x => !(x.manifest as any)?.imported);
+  return last > +(before?.createdAt ?? 0);
+}
+
+/** When this person last changed what the request holds, as far as nobody approved it since; 0 = not at all. `until`: what came later does not count. */
+async function lastEdit(r: any, user: AuthUser, workspaceId: string, until?: Date): Promise<number> {
+  const actions = EDITS[r.targetType]; if (!actions) return 0;
+  const rule = r.targetType === 'rule', flow = r.targetType === 'decision_flow', topic = r.targetType === 'topic'; const where = { id: r.targetId as string }, select = { slug: true } as const; const upTo = until ? { lte: until } : undefined; const moved = topic ? movedIn(r.snapshot) : [];
   const slug = rule ? (await prisma.rule.findUnique({ where, select }))?.slug : flow ? (await prisma.flow.findUnique({ where, select }))?.slug : r.targetType === 'api_spec' ? (await prisma.apiSpec.findUnique({ where, select }))?.slug : undefined;
+  // what an import calls this product and what is moved in it
+  const keys = !topic ? [] : [`topics:${(await prisma.topic.findUnique({ where, select: { name: true } }))?.name}`, ...(moved.length ? await Promise.all([prisma.rule.findMany({ where: { id: { in: moved.map(x => String(x.id)) } }, select }), prisma.flow.findMany({ where: { id: { in: moved.map(x => String(x.id)) } }, select })]).then(([a, b]) => [...a.map(x => `rules:${x.slug}`), ...b.map(x => `flows:${x.slug}`)]) : [])];
   const ops = r.targetType === 'api_spec' ? await prisma.apiOperation.findMany({ where: { specId: r.targetId }, select: { flowId: true } }) : [];
-  const mine = (await prisma.auditLog.findMany({ where: { workspaceId, userId: user.userId, OR: [{ resourceId: r.targetId, action: { in: actions } }, ...(ops.length ? [{ resourceId: { in: ops.map(o => o.flowId) }, action: 'flow.update' }] : []), ...(topic ? [{ resource: { in: Object.keys(SHARED) } }] : []), ...(slug ? [{ resourceId: r.projectId as string, action: 'bundle.import' }] : [])] }, select: { action: true, resource: true, details: true, createdAt: true } })).filter(a => {
-    const d: any = a.details || {}; if (SHARED[a.resource]) return d.projectId === r.projectId && inRequest(SHARED[a.resource], d, r.snapshot?.changes || []); if (a.action === 'bundle.import') return (d.items || []).includes(`${rule ? 'rules' : flow ? 'flows' : 'apis'}:${slug}`);
+  const mine = (await prisma.auditLog.findMany({ where: { workspaceId, userId: user.userId, createdAt: upTo, OR: [{ resourceId: r.targetId, action: { in: actions } }, ...(moved.length ? [{ resourceId: { in: moved.map(x => String(x.id)) }, action: { in: PLACED } }, { action: 'product.assign' }] : []), ...(ops.length ? [{ resourceId: { in: ops.map(o => o.flowId) }, action: 'flow.update' }] : []), ...(topic ? [{ resource: { in: Object.keys(SHARED) } }] : []), ...(slug || topic ? [{ resourceId: r.projectId as string, action: 'bundle.import' }] : [])] }, select: { action: true, resource: true, resourceId: true, details: true, createdAt: true } })).filter(a => {
+    const d: any = a.details || {}; if (topic && a.resourceId !== r.targetId && PLACED.includes(a.action)) return setStatus(d);
+    if (a.action === 'product.assign') return a.resourceId === r.targetId || (d.projectId === r.projectId && moved.some(x => x.name === d.name));   // logged on the product it went to
+    if (SHARED[a.resource]) return d.projectId === r.projectId && inRequest(SHARED[a.resource], d, r.snapshot?.changes || []); if (a.action === 'bundle.import') return d.published ? false : topic ? imported(d.items, keys, r.snapshot?.changes || []) : (d.items || []).includes(`${rule ? 'rules' : flow ? 'flows' : 'apis'}:${slug}`);
     const named = d.fields || (topic ? null : d.changed); return !Array.isArray(named) || named.some((x: string) => HELD.has(x)); });
-  if (!mine.length) return false;
+  if (!mine.length) return 0;
   const [approved, versions, other, copy] = await Promise.all([
-    prisma.reviewRequest.findFirst({ where: { targetType: r.targetType, targetId: r.targetId, status: 'APPROVED' }, orderBy: { decidedAt: 'desc' }, select: { decidedAt: true } }),
-    rule ? prisma.ruleVersion.findMany({ where: { ruleId: r.targetId, status: 'PUBLISHED' }, orderBy: { version: 'desc' }, select: { createdAt: true, message: true } }) : flow ? prisma.flowVersion.findMany({ where: { flowId: r.targetId, status: 'PUBLISHED' }, orderBy: { version: 'desc' }, take: 1, select: { createdAt: true, message: true } }) : [],
-    prisma.auditLog.findFirst({ where: { workspaceId, resourceId: r.targetId, action: { in: ['rule.discard_draft', 'api.publish'] } }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } }),
-    topic ? (await import('../platform/product-live.js')).productChanged(r.targetId).then(c => (c.approvedAt ? new Date(c.approvedAt) : null)) : null]);
+    prisma.reviewRequest.findFirst({ where: { targetType: r.targetType, targetId: r.targetId, status: 'APPROVED', decidedAt: upTo }, orderBy: { decidedAt: 'desc' }, select: { decidedAt: true } }),
+    rule ? prisma.ruleVersion.findMany({ where: { ruleId: r.targetId, status: 'PUBLISHED', createdAt: upTo }, orderBy: { version: 'desc' }, select: { createdAt: true, message: true } }) : flow ? prisma.flowVersion.findMany({ where: { flowId: r.targetId, status: 'PUBLISHED', createdAt: upTo }, orderBy: { version: 'desc' }, take: 1, select: { createdAt: true, message: true } }) : [],
+    prisma.auditLog.findFirst({ where: { workspaceId, resourceId: r.targetId, action: { in: ['rule.discard_draft', 'api.publish'] }, createdAt: upTo }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } }),
+    topic ? (await import('../platform/product-live.js')).productChanged(r.targetId).then(c => (c.approvedAt && (!until || new Date(c.approvedAt) <= until) ? new Date(c.approvedAt) : null)) : null]);
   // a version the library or a split put live left the open draft as it was: it approved nothing of that draft
   const version = versions.find(v => !/^(Library |Split approved)/.test(v.message || ''));
   const since = Math.max(0, ...[approved?.decidedAt, version?.createdAt, other?.createdAt, copy].map(d => (d ? +d : 0)));
-  return mine.some(a => +a.createdAt > since);
+  return Math.max(0, ...mine.map(a => +a.createdAt).filter(at => at > since));
 }
 
 /** For the Approve button: the same reasons the server applies. */
@@ -370,31 +410,37 @@ export async function gate(id: string, user: AuthUser) {
 
 /**
  * The one count of approvals waiting (launcher, sidebar, home, inbox): pending requests, one per item (the newest),
- * in the projects this person can see. `forMe` / `toDecide` are the ones this person may approve and did not request.
+ * in the projects this person can see. `forMe` / `toDecide` are the ones this person did not request and may approve, or has to
+ * sign off first (Validation, where a team has that right).
  */
 export async function pending(projectIdOrSlug: string, user: AuthUser) {
   const { projectScope } = await import('../platform/scope.js');
   const ids = await projectScope(projectIdOrSlug, user);
   const open = { projectId: { in: ids }, status: 'PENDING' };
   // the snapshots are large and only a few kinds of request are placed by theirs
-  const [rows, held] = await Promise.all([prisma.reviewRequest.findMany({ where: open, orderBy: { createdAt: 'desc' }, select: { id: true, targetType: true, targetId: true, title: true, status: true, submittedBy: true, projectId: true, createdAt: true } }),
+  const [rows, held] = await Promise.all([prisma.reviewRequest.findMany({ where: open, orderBy: { createdAt: 'desc' }, select: { id: true, targetType: true, targetId: true, title: true, status: true, submittedBy: true, projectId: true, createdAt: true, signedOffAt: true } }),
     prisma.reviewRequest.findMany({ where: { ...open, OR: [{ targetType: { startsWith: 'unit_' } }, { targetType: 'param_change' }] }, select: { id: true, snapshot: true } }).then(xs => new Map(xs.map(x => [x.id, x.snapshot])))]);
   const seen = new Set<string>(); const one = rows.filter(r => { const k = `${r.targetType}:${r.targetId}`; if (seen.has(k)) return false; seen.add(k); return true; });
   const me = user.email || user.userId; const others = one.filter(r => r.submittedBy !== me).map(r => ({ ...r, snapshot: held.get(r.id) }));
   const { rightsFor } = await import('../platform/teams.js');
-  const may = await rightsFor(others.length ? await prisma.project.findMany({ where: { id: { in: Array.from(new Set(others.map(r => r.projectId))) } }, select: { id: true, workspaceId: true, visibility: true, kind: true } }) : [], user);
+  const projects = others.length ? await prisma.project.findMany({ where: { id: { in: Array.from(new Set(others.map(r => r.projectId))) } }, select: { id: true, workspaceId: true, visibility: true, kind: true } }) : [];
+  const may = await rightsFor(projects, user); const org = new Map(projects.map(p => [p.id, p.workspaceId]));
   const areas = await areasOf(others);
-  const mine = new Set(others.filter((r, i) => productsOf(r, areas[i]).every(product => may.can(r.projectId, areas[i].area, 'approve', { ...areas[i], product }))).map(r => r.id));
+  // Validation signs off before an approver can approve: the teams are read once per organization
+  const { getConfig, needsSignOff } = await import('./access.service.js'); const teams = new Map(await Promise.all(Array.from(new Set(org.values())).map(async ws => [ws, await getConfig(ws)] as const)));
+  const needs = (projectId: string, area: Area) => { const ws = org.get(projectId); return !!ws && needsSignOff(ws, area, teams.get(ws)); };
+  const signs = await Promise.all(others.map(async (r, i) => !r.signedOffAt && may.can(r.projectId, areas[i].area, 'validate', areas[i]) && await needs(r.projectId, areas[i].area)));
+  const mine = new Set(others.filter((r, i) => signs[i] || productsOf(r, areas[i]).every(product => may.can(r.projectId, areas[i].area, 'approve', { ...areas[i], product }))).map(r => r.id));
   const toDecide = one.filter(r => mine.has(r.id));
   return { rows: one, toDecide, waiting: one.length, forMe: toDecide.length, mine: one.filter(r => r.submittedBy === me).length };
 }
 const OF_PROJECT: Record<string, Area> = { api_spec: 'integration', model: 'models', release: 'release', rollback: 'release' };
 /** areaOf() (access.service) for many requests: the same answers from a fixed number of queries. */
 export async function areasOf(rows: { targetType: string; targetId: string; projectId: string; snapshot?: any }[]): Promise<AreaRef[]> {
-  const { areaOf, AREAS } = await import('./access.service.js');
+  const { areaOf, AREAS, isCard } = await import('./access.service.js');
   const get = async (types: string[], find: (where: { id: { in: string[] } }) => Promise<any[]>, more: string[] = []) => { const ids = Array.from(new Set([...rows.filter(r => types.includes(r.targetType)).map(r => r.targetId), ...more].filter(Boolean))); return new Map<string, any>(ids.length ? (await find({ id: { in: ids } })).map(x => [x.id, x]) : []); };
   const [rules, flows, tests] = await Promise.all([
-    get(['rule', 'split_change'], where => prisma.rule.findMany({ where, select: { id: true, topicId: true, type: true, tags: true } })),
+    get(['rule', 'split_change'], where => prisma.rule.findMany({ where, select: { id: true, topicId: true, type: true, tags: true, library: true, outputSchema: true } })),
     get(['decision_flow'], where => prisma.flow.findMany({ where, select: { id: true, topicId: true, kind: true, tags: true } })),
     get(['experiment'], where => prisma.experiment.findMany({ where, select: { id: true, topicId: true } })),
   ]);
@@ -404,7 +450,7 @@ export async function areasOf(rows: { targetType: string; targetId: string; proj
     const { projectId, targetId: id } = r;
     if (r.targetType === 'rule' || r.targetType === 'split_change') {
       const x = rules.get(id); if (!x) return { area: 'products' }; const ref = { projectId, tags: x.tags, resourceType: 'rule', resourceId: id };
-      return String(x.type).toUpperCase().includes('SCORECARD') ? { area: 'models', ...ref } : x.topicId ? { ...inProduct(x.topicId), ...ref } : { area: 'shared_rules', ...ref };
+      return isCard(x) ? { area: 'models', ...ref } : x.topicId ? { ...inProduct(x.topicId), ...ref } : { area: 'shared_rules', ...ref };
     }
     if (r.targetType === 'decision_flow') { const x = flows.get(id); const ref = { projectId, tags: x?.tags, resourceType: 'decision_flow', resourceId: id }; return x?.topicId && x.kind === 'DECISION' ? { ...inProduct(x.topicId), ...ref } : { area: 'integration', ...ref }; }
     if (r.targetType === 'topic') return { ...inProduct(id), projectId };

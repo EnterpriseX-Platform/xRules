@@ -5,7 +5,7 @@
 // Versions are the item's rule versions; an approved version is PUBLISHED (approved by Model Validation).
 // At run time a product runs the scorecard in its own release, in-process (the step is a library reference);
 // Risk can also call it on its own: POST /{tenant}/v1/scores/<scorecard>?v=<version> (see scorecardApi below).
-import { keepRef } from '../services/live-version.js';
+import { keepRef, stable } from '../services/live-version.js';
 import { asRowError, StepFailedError } from './served.js';
 import { scoreUrl } from '../utils/public-url.js';
 import { prisma } from '../config/database.js';
@@ -147,6 +147,8 @@ export async function update(id: string, data: { outputs?: Contract['outputs']; 
   const next: Contract = { ...c, ...(data.outputs ? { outputs: data.outputs } : {}), ...(data.segments ? { segments: data.segments } : {}), ...(data.description !== undefined ? { description: data.description } : {}) };
   const def = data.definition ?? it.definition;
   await prisma.rule.update({ where: { id: it.id }, data: { definition: def, inputSchema: { words: inputWords(def) } as any, outputSchema: { ...((it.outputSchema as any) || {}), 'x-contract': next } as any } });
+  const differs = (a: any, b: any) => JSON.stringify(stable(a ?? null)) !== JSON.stringify(stable(b ?? null)); const fields = [...(differs(def, it.definition) ? ['definition'] : []), ...(differs([next.outputs, next.segments], [c.outputs, c.segments]) ? ['outputSchema'] : []), ...(next.description !== c.description ? ['description'] : [])];
+  if (fields.length) await (await import('../services/governance.service.js')).audit(it.projectId, user, 'rule.update', 'rule', it.id, { name: it.name, scorecard: c.code, fields });
   return get(it.id, user);
 }
 
@@ -169,7 +171,9 @@ export async function decide(id: string, version: number, data: { decision: 'app
   const v = await prisma.ruleVersion.findFirst({ where: { ruleId: it.id, version: Number(version) } }); if (!v) throw new NotFoundError('Version');
   { const tm = await import('../services/testmode.service.js'); const ws = (await prisma.project.findUnique({ where: { id: it.projectId }, select: { workspaceId: true } }))?.workspaceId;
     await tm.assertActAsApprovalAllowed(user, ws);
-    if (v.createdById === user.userId && !(await tm.sodBypass(user, ws, 'own scorecard version'))) throw new ForbiddenError('You made this version; someone else approves it'); }
+    if (v.createdById === user.userId && !(await tm.sodBypass(user, ws, 'own scorecard version'))) throw new ForbiddenError('You made this version; someone else approves it');
+    // a colleague may have made the version out of this person's edits
+    if (data.decision === 'approve' && v.createdById !== user.userId && ws && await (await import('../services/governance.service.js')).wroteRule(it.id, it.projectId, user, ws, v.createdAt) && !(await tm.sodBypass(user, ws, 'own change'))) throw new ForbiddenError('You changed this scorecard since it was last approved; someone else approves it'); }
   const approve = data.decision === 'approve';
   await prisma.ruleVersion.update({ where: { id: v.id }, data: { status: (approve ? 'PUBLISHED' : 'ARCHIVED') as any, changeStats: { ...((v as any).changeStats || {}), approvedBy: user.email, approvedAt: new Date().toISOString(), note: data.note } as any } as any });
   if (approve) {
@@ -230,11 +234,11 @@ export async function adopt(id: string, data: { topicId: string; version: number
 }
 
 /** Score one input (studio "Try", and the standalone API for Risk backtesting / validation). */
-export async function score(idOrCode: string, version: string | undefined, input: any, scope: { projectId?: string; workspaceId?: string; user?: AuthUser }) {
+export async function score(idOrCode: string, version: string | undefined, input: any, scope: { projectId?: string; workspaceId?: string; projectIds?: string[]; user?: AuthUser }) {
   let it: any;
   if (scope.user) { it = await itemOf(idOrCode, scope.projectId); await assertProjectAccess(it.projectId, scope.user); }
   else {
-    const rows = await prisma.rule.findMany({ where: { library: true, project: { workspaceId: scope.workspaceId }, OR: [{ id: idOrCode }, { slug: idOrCode }, { outputSchema: { path: ['x-contract', 'code'], equals: idOrCode } }] } as any });
+    const rows = await prisma.rule.findMany({ where: { library: true, project: { workspaceId: scope.workspaceId }, ...(scope.projectIds?.length && { projectId: { in: scope.projectIds } }), OR: [{ id: idOrCode }, { slug: idOrCode }, { outputSchema: { path: ['x-contract', 'code'], equals: idOrCode } }] } as any });
     it = rows.find(x => C(x)); if (!it) throw new NotFoundError('Scorecard');
   }
   // a caller with an API key gets approved versions only; the draft is for the Studio

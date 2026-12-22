@@ -130,6 +130,32 @@ test('outcomes of a limited key: only for decisions of its own APIs and projects
   } finally { Object.defineProperty(prisma, '$queryRawUnsafe', { value: q, configurable: true }); }
 });
 
+// ---------------------------------------------------------------- the other public routes use the same check
+test('the catalogue, scorecards, a past decision, its outcome and the address with the tenant keep to the same limits', async () => {
+  const [{ default: read }, { default: tenant }, { default: spec }, { pub }] = await Promise.all([import('../routes/publicRead.routes.js'), import('../routes/publicTenant.routes.js'), import('../routes/openapi.routes.js'), import('../routes/gate.routes.js')]);
+  const apis = { op: prisma.apiOperation.findMany, spec: prisma.apiSpec.findFirst }; Object.assign(prisma.apiOperation, { findMany: async () => [] }); Object.assign(prisma.apiSpec, { findFirst: async () => null });   // no API is published here
+  const SCORE = { lines: [{ name: 'score', expr: '650' }] };
+  const id = (n: number) => `c${String(n).padStart(24, '0')}`; const ws = prisma.workspace as any; const slug = 'bank-one'; const was = ws.findUnique, rules = prisma.rule as any, first = rules.findFirst;
+  rules.findFirst = (a: any) => { const { versions: _v, ...where } = a.where; return first({ ...a, where }); };   // every rule here has a published version
+  ws.findUnique = async () => ({ id: 'ws1', suspended: false });
+  try {
+    for (const [p, n] of [['p1', 'mine'], ['p2', 'loans'], ['x1', 'theirs']] as const) { rule(`r-${n}`, n, { projectId: p }); rule(`sc-${n}`, n, { projectId: p, library: true, type: 'FORMULA', definition: SCORE, outputSchema: { 'x-contract': { code: `sc-${n}`, outputs: { score: 'score' } } } }); }
+    db('execution').push({ id: id(1), projectId: 'p1', operationId: 'o1', apiKeyId: 'maker', status: 'SUCCESS', output: {}, ...at() }, { id: id(2), projectId: 'p2', operationId: null, apiKeyId: 'maker', status: 'SUCCESS', output: {}, ...at() });
+    const scopes = ['read', 'execute']; const one = key('one', { projectIds: ['p1'], scopes }), all = key('all', { scopes }), api = key('api', { operationIds: ['o1'], scopes }), other = key('other', { operationIds: ['o9'], scopes }), maker = key('maker', { projectIds: ['p9'] });
+    const go = async (router: any, method: string, url: string, k: string, body: any = {}) => (await call(router, url, { key: k, body, method })).status;
+    for (const [router, method, url] of [[read, 'GET', (n: string) => `/rules/r-${n}/versions`], [spec, 'GET', (n: string) => `/rules/r-${n}/openapi.json`], [pub, 'POST', (n: string) => `/score/sc-${n}`], [tenant, 'POST', (n: string) => `/${slug}/v1/scores/sc-${n}`]] as [any, string, (n: string) => string][]) {
+      assert.notEqual(await go(router, method, url('mine'), one), 404, url('mine')); assert.notEqual(await go(router, method, url('loans'), all), 404, url('loans'));
+      assert.deepEqual([await go(router, method, url('loans'), one), await go(router, method, url('theirs'), all), await go(router, method, url('nobody'), all)], [404, 404, 404], url('loans'));
+      assert.equal(await go(router, method, url('mine'), api), 403, url('mine'));
+    }
+    const past = (n: number, k: string) => go(tenant, 'GET', `/${slug}/v1/decisions/${id(n)}`, k);
+    assert.deepEqual([await past(1, one), await past(1, api), await past(1, maker), await past(2, all)], [200, 200, 200, 200]);
+    assert.deepEqual([await past(2, one), await past(1, other), await past(2, api), await past(9, all)], [404, 404, 404, 404]);
+    assert.equal(await go(tenant, 'POST', `/${slug}/v1/decisions/r-loans`, one), 404); assert.equal(await go(tenant, 'POST', `/${slug}/v1/decisions/r-mine`, api), 403);
+    const slow = key('slow', { rateLimitPerMin: 1, scopes }); assert.deepEqual([await go(read, 'GET', '/rules/r-mine/versions', slow), await go(tenant, 'POST', `/${slug}/v1/outcomes`, slow, { decisionId: 'x', outcome: 'good' })], [200, 429]);
+  } finally { ws.findUnique = was; rules.findFirst = first; Object.assign(prisma.apiOperation, { findMany: apis.op }); Object.assign(prisma.apiSpec, { findFirst: apis.spec }); }
+});
+
 // ---------------------------------------------------------------- bringing an archived flow back
 test('an archived flow comes back with the right where it was and where it goes', async () => {
   const cp = person('cp'), arch = person('arch'), gold = person('gold'), both = person('both');

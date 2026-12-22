@@ -82,7 +82,7 @@ export async function options(topicId: string, user: AuthUser) {
 
 /** Fields of a dataset (from its first rows) with suggested bands for numbers. */
 export async function fields(projectId: string, slug: string, user: AuthUser, source?: any) {
-  const p = await assertProjectAccess(projectId, user);
+  const p = await assertProjectAccess(projectId, user, source?.kind === 'sql' ? 'write' : 'read');   // a query typed here reads another system
   if (source && source.kind && source.kind !== 'dataset') return { fields: fieldsOf((await sourceSample(p.id, source.kind === 'traffic' ? { ...source, days: Math.max(1, Math.min(Number(source.days || 7), 90)), until: new Date().toISOString() } : source)).rows).filter(f => !f.field.startsWith('__recorded')) };
   const ds = await prisma.dataset.findFirst({ where: { projectId: p.id, slug } }); if (!ds?.activeSnapshotId) throw new NotFoundError('Dataset');
   const rows = (await readRows(ds.activeSnapshotId, 0, Math.min(2000, ds.rowCount || 2000))).map(r => r.data as any);
@@ -156,10 +156,10 @@ export function* csvRows(text: string): Generator<Record<string, string>> {
 }
 const jsonSafe = (v: any): any => (typeof v === 'bigint' ? Number(v) : v instanceof Date ? v.toISOString() : v instanceof Uint8Array ? null : Array.isArray(v) ? v.map(jsonSafe) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, jsonSafe(x)])) : v);
 async function fileBytes(id: string) { const f = await prisma.simFile.findUnique({ where: { id } }); if (!f) throw new NotFoundError('File'); return f; }
-/** every row of a streamed source in pages, from row `skip` on; returns how many rows it has */
+/** every row of a streamed source of this project in pages, from row `skip` on; returns how many rows it has */
 async function streamSource(projectId: string, src: any, page: number, onPage: (rows: any[], base: number) => Promise<boolean>): Promise<number> {
   if (src.kind === 'file') {
-    const f = await fileBytes(src.fileId);
+    const f = await fileBytes(String(src.fileId ?? '')); if (f.projectId !== projectId) throw new NotFoundError('File');
     if (f.format === 'parquet') {
       const { parquetMetadata, parquetReadObjects } = await import('hyparquet');
       const ab = new Uint8Array(f.bytes).buffer; const meta = parquetMetadata(ab); const total = Number(meta.num_rows);
@@ -172,6 +172,7 @@ async function streamSource(projectId: string, src: any, page: number, onPage: (
     return n;
   }
   if (src.kind === 'traffic') {
+    if (!(await prisma.topic.findFirst({ where: { id: String(src.topicId ?? ''), projectId }, select: { id: true } }))) throw new NotFoundError('Product');
     // live decisions of the product in the window (requests to its rules, flows or API), oldest first; each row
     // carries what was answered then in __recorded, so "Live answers" can be one of the versions compared
     const since = new Date(new Date(src.until).getTime() - src.days * 864e5); const until = new Date(src.until);
@@ -704,7 +705,7 @@ export async function fileDone(id: string, user: AuthUser) {
  *  Used to prove the engine path gives the API's answers (a sample of a run, or any rows of a dataset). */
 export async function check(data: { topicId: string; ref: Ref; dataset?: string; source?: Source; from?: number; rows?: number }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
-  await assertProjectAccess(t.projectId, user);
+  await assertProjectAccess(t.projectId, user, (data.source as any)?.kind === 'sql' ? 'write' : 'read');
   const V = await resolveVersion(t, data.ref || 'draft', user);
   const n = Math.max(1, Math.min(Number(data.rows || 200), 2000)); const from = Math.max(0, Number(data.from || 0));
   const want: any = data.source || { kind: 'dataset', dataset: data.dataset };

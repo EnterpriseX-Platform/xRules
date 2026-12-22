@@ -65,7 +65,7 @@ export async function get(id: string, user: AuthUser) {
   const settingsOut: any = { ...((t.settings as any) || {}) };
   if (kept) settingsOut.baseline = { at: kept.takenAt.toISOString(), by: kept.takenBy, note: kept.note, rules: Object.fromEntries(Object.entries((kept.rules as any) || {}).map(([k, v]: [string, any]) => [k, { name: v?.name }])) };
   // what callers do not get yet: changes of the product itself, and the request they wait in
-  const own = await productChanged(t.id); const asked = await prisma.reviewRequest.findFirst({ where: { targetType: 'topic', targetId: t.id, status: 'PENDING' }, orderBy: { createdAt: 'desc' }, select: { id: true, submittedBy: true, createdAt: true } });
+  const own = await productChanged(t); const asked = await prisma.reviewRequest.findFirst({ where: { targetType: 'topic', targetId: t.id, status: 'PENDING' }, orderBy: { createdAt: 'desc' }, select: { id: true, submittedBy: true, createdAt: true } });
   const approval = { ...own, review: asked && { id: asked.id, by: asked.submittedBy, at: asked.createdAt } };
   return { id: t.id, projectId: t.projectId, name: t.name, description: t.description, goal: t.goal, product: t.product, approval, settings: settingsOut, shape: t.shape, stages, createdAt: t.createdAt, updatedAt: t.updatedAt, lastSimulation: t.lastSimulation, decisions, outcomes, outcomesSaved: saved };
 }
@@ -185,7 +185,9 @@ export async function assign(data: { topicId: string | null; kind: 'rule' | 'flo
   } catch (e) { await moved({ kind: data.kind, id: x.id }, data.topicId, x.topicId); throw e; }
   if ((x.topicId ?? null) !== (data.topicId ?? null)) {
     const of = async (id: string | null) => (id ? (await prisma.topic.findUnique({ where: { id }, select: { name: true } }))?.name ?? null : null);
-    await log(x.projectId, user, 'product.assign', String(data.topicId || x.topicId), { kind: data.kind, name: x.name, from: await of(x.topicId), to: await of(data.topicId) });
+    // it changes both products: each one's approver may not be the person who moved it
+    const meta = { kind: data.kind, name: x.name, from: await of(x.topicId), to: await of(data.topicId) };
+    for (const id of [x.topicId, data.topicId]) if (id) await log(x.projectId, user, 'product.assign', id, meta);
   }
   return { ok: true };
 }

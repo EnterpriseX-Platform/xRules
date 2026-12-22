@@ -12,11 +12,18 @@ import { callsFrom } from '../platform/runner.js';
 import { enterCall } from '../platform/call-chain.js';
 import { keyReach, keyRefusal } from '../services/apikeys.service.js';
 import { dispatch as dispatchWebhook } from '../services/webhooks.service.js';
-import { asRowError, atVersion, inMode, NotPublishedError, servedRule } from '../platform/served.js';
+import { asRowError, atVersion, callerLineage, callerText, inMode, NotPublishedError, servedRule } from '../platform/served.js';
 
 const router = Router();
 // one row of an array: its error stands in its place (the engine's own message says which field was wrong)
 const rowError = (e: any) => (e?.response?.data?.message ? { error: String(e.response.data.message), code: 'ENGINE_ERROR' } : asRowError(e));
+
+/** A run without an answer. What is wrong on this server (a connection that is not set up) is a 500 in words for callers, never a 404 or 400 of theirs. */
+function failed(res: Response, next: NextFunction, e: any, code: string) {
+  const engine = e?.response?.data?.message;
+  if (!engine && !e?.callerText) return next(e);
+  res.status((engine && e.response.status) || 500).json({ success: false, error: { code: engine ? code : 'FLOW_ERROR', message: engine || e.callerText } });
+}
 
 // What a key may name: by id, else by alias or slug (a rule as GET /api/v1/rules finds it), always inside the key's organization
 // and, for a key that has them, its projects. Anything else is not found, also when another organization has it.
@@ -139,11 +146,7 @@ router.post('/rules/:idOrAlias/v/:version/execute', apiKeyAuthMiddleware, async 
     } else {
       res.json(await inMode('served', () => solveOne(pinned, data, req.body?.context, headers, req.apiKey, req)));
     }
-  } catch (err: any) {
-    if (err?.response?.data?.message) {
-      res.status(err.response.status || 500).json({ success: false, error: { code: 'ENGINE_ERROR', message: err.response.data.message } });
-    } else { next(err); }
-  }
+  } catch (e) { failed(res, next, e, 'ENGINE_ERROR'); }
 });
 
 // batch-execute is the same call with its rows in { inputs: [...] }
@@ -165,16 +168,7 @@ router.post(['/rules/:id/execute', '/rules/:id/batch-execute'], apiKeyAuthMiddle
     } else {
       res.json(await inMode('served', () => solveOne(live, data, req.body?.context, headers, req.apiKey, req)));
     }
-  } catch (err: any) {
-    if (err?.response?.data?.message) {
-      res.status(err.response.status || 500).json({
-        success: false,
-        error: { code: 'ENGINE_ERROR', message: err.response.data.message },
-      });
-    } else {
-      next(err);
-    }
-  }
+  } catch (e) { failed(res, next, e, 'ENGINE_ERROR'); }
 });
 
 // Public flow execute — POST /api/v1/flows/:slug/execute
@@ -193,8 +187,9 @@ router.post('/flows/:slug/execute', apiKeyAuthMiddleware, async (req: Request, r
     const trace: any[] = [];
     const { solve, callFlow } = callsFrom(flow.projectId, trace);
     const output = await enterCall({ kind: 'flow', id: flow.id, name: flow.name || flow.slug }, () => inMode('served', () => runFlow(flow.graph as any, input, solve, { projectId: flow.projectId, trace, callFlow }))).catch(async (e: any) => {
+      const lineage = { ...(e?.topicId && { topicId: e.topicId }), ...callerLineage(String(e?.message || e), callerText(e)) };
       await prisma.execution.create({ data: { flowId: flow.id, flowVersion: flow.version, input: input as object, status: 'FAILED', error: String(e?.message || e), duration: Date.now() - startTime, trace: trace as any, traceFull: true,
-        ...(e?.topicId && { lineage: { topicId: e.topicId } }), environment: process.env.XRULES_ENV || null, apiKeyId: ((req.apiKey as any)?.id) || null, ipAddress: req.ip, userAgent: req.headers['user-agent'] } as any }).catch(() => {});
+        ...(Object.keys(lineage).length && { lineage }), environment: process.env.XRULES_ENV || null, apiKeyId: ((req.apiKey as any)?.id) || null, ipAddress: req.ip, userAgent: req.headers['user-agent'] } as any }).catch(() => {});
       throw e;
     });
     const duration = Date.now() - startTime;
@@ -250,13 +245,7 @@ router.post('/flows/:slug/execute', apiKeyAuthMiddleware, async (req: Request, r
     }, { workspaceId: flow.project.workspaceId });
 
     res.json({ output, duration_ms: duration, flow: flow.slug, version: flow.version, execution_id: executionId });
-  } catch (err: any) {
-    if (err?.response?.data?.message) {
-      res.status(err.response.status || 500).json({ success: false, error: { code: 'FLOW_ERROR', message: err.response.data.message } });
-    } else {
-      next(err);
-    }
-  }
+  } catch (e) { failed(res, next, e, 'FLOW_ERROR'); }
 });
 
 function transformForEngine(rule: any): any {

@@ -239,6 +239,12 @@ export async function request(id: string, data: { action: string; percent?: numb
   return r;
 }
 
+/** A split runs the challenger as it was when the split was asked for: is it (its decisions or its settings) another one now? For the Approve button and for the decision. */
+export function splitChanged(s: any, e: { changes?: any; settings?: any }): boolean {
+  const differs = (a: any, b: any) => JSON.stringify(stable(a ?? null)) !== JSON.stringify(stable(b ?? null));
+  return s?.action === 'split' && Number(s.percent) > 0 && ((!!s.changes && differs(s.changes, e.changes)) || (s.settings !== undefined && differs(s.settings, e.settings)));
+}
+
 /** Called by governance when an approver approves (or rejects) an experiment review. */
 export async function onDecision(review: any, approved: boolean, approver: AuthUser) {
   if (review.targetType === 'split_change') return applySplitChange(review, approved, approver);
@@ -246,9 +252,7 @@ export async function onDecision(review: any, approved: boolean, approver: AuthU
   if (!approved) { if (s.action === 'promote' && e.status === 'PROMOTION_PENDING') await db.experiment.update({ where: { id: e.id }, data: { status: 'PAUSED' } }); return { action: s.action, applied: false }; }
   let res: any = { action: s.action, applied: true };
   if (s.action === 'split') {
-    // the approval covers the challenger as it was when the split was asked for
-    const differs = (a: any, b: any) => JSON.stringify(stable(a ?? null)) !== JSON.stringify(stable(b ?? null));
-    if (Number(s.percent) > 0 && ((s.changes && differs(s.changes, e.changes)) || (s.settings !== undefined && differs(s.settings, e.settings)))) throw new ValidationError('The challenger changed after the split was asked for: ask again');
+    if (splitChanged(s, e)) throw new ValidationError('The challenger changed after the split was asked for: ask again');
     await db.experiment.updateMany({ where: { topicId: e.topicId, status: 'RUNNING', id: { not: e.id } }, data: { status: 'PAUSED' } });
     await db.experiment.update({ where: { id: e.id }, data: { status: Number(s.percent) > 0 ? 'RUNNING' : 'PAUSED', percent: Number(s.percent), ...(s.stickyBy !== undefined ? { stickyBy: s.stickyBy || null } : {}), approvedBy: who(approver) } });
   } else if (s.action === 'pause') {

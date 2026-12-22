@@ -10,11 +10,10 @@
 // An unknown tenant, a key of another tenant, or an X-Tenant header that differs from the URL all answer 404.
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { prisma } from '../config/database.js';
-import { validateApiKey } from '../services/apikeys.service.js';
+import { keyReach, keyReaches, keyRefusal, validateApiKey } from '../services/apikeys.service.js';
 import { isReservedTenant, publicOrigin, GATEWAY_NAME, isCuid } from '../utils/public-url.js';
 import { callerText } from '../platform/served.js';
 import { handler as gateway } from './gateway.routes.js';
-import { overLimit, RATE_LIMITED } from '../middleware/rateLimit.js';
 
 const r = Router();
 const notFound = (res: Response) => res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Not found' } });
@@ -52,12 +51,17 @@ async function keyOf(req: Request, res: Response) {
 }
 
 /** The key of a call that runs something: Execute scope, not limited to chosen REST APIs, and inside its calls a minute. */
-async function keyToRun(req: Request, res: Response) {
+async function keyToRun(req: Request, res: Response, o?: Parameters<typeof keyRefusal>[3]) {
   const k = await keyOf(req, res); if (!k) return null;
-  const no = (status: number, error: { code: string; message: string }) => { res.status(status).json({ error }); return null; };
-  if (!k.scopes?.includes('execute')) return no(403, { code: 'FORBIDDEN', message: 'API key needs the execute scope' });
-  if (k.specIds?.length || k.operationIds?.length) return no(403, { code: 'KEY_LIMITED_TO_APIS', message: 'This API key may only call its REST APIs' });
-  return overLimit(req, res, k) ? no(429, RATE_LIMITED) : k;
+  const no = keyRefusal(req, res, k, o);
+  if (no) { res.status(no.status).json({ error: { code: no.code, message: no.message } }); return null; }
+  return k;
+}
+/** The APIs a key limited to some may call; undefined = not limited. */
+async function specsOf(k: any): Promise<string[] | undefined> {
+  if (!k.specIds?.length && !k.operationIds?.length) return undefined;
+  const byOp = k.operationIds?.length ? await prisma.apiOperation.findMany({ where: { id: { in: k.operationIds } }, select: { specId: true } }) : [];
+  return [...new Set<string>([...(k.specIds || []), ...byOp.map(o => o.specId)])];
 }
 
 const origin = (req: Request) => publicOrigin(`${req.protocol}://${req.get('host')}`);
@@ -67,10 +71,10 @@ async function docs(req: Request, res: Response, next: NextFunction, apiKey?: st
   try {
     const k = await keyOf(req, res); if (!k) return;
     const A = await import('../services/apiops.service.js');
-    let specIds: string[] | undefined; let title: string | undefined;
+    let specIds = await specsOf(k); let title: string | undefined;
     if (apiKey) {
       const sp = await prisma.apiSpec.findFirst({ where: { workspaceId: k.workspaceId, version: Number(req.params.ver.slice(1)), status: 'PUBLISHED', OR: [{ slug: apiKey }, { basePath: apiKey }, { id: apiKey }] }, select: { id: true, name: true } });
-      if (!sp) return notFound(res);
+      if (!sp || (specIds && !specIds.includes(sp.id))) return notFound(res);
       specIds = [sp.id]; title = `${sp.name} v${req.params.ver.slice(1)}`;
     }
     const doc = await A.openapi31({ tenant: req.params.tenant, version: Number(req.params.ver.slice(1)), specIds, onlyPublished: true, origin: origin(req), title });
@@ -100,8 +104,8 @@ async function decide(req: Request, res: Response, next: NextFunction, name: str
       // no API under that name: a published rule with that name (slug or alias) answers, as /api/v1/rules/{id}/execute did
       if (name === GATEWAY_NAME) return notFound(res);
       // the key first: without one the answer does not tell which names exist
-      const k = await keyOf(req, res); if (!k) return;
-      const rule = await prisma.rule.findFirst({ where: { status: { not: 'ARCHIVED' }, versions: { some: { status: 'PUBLISHED' } }, OR: [{ slug: name }, { alias: name }], project: { workspace: { slug: req.params.tenant } } } as any, select: { id: true } });
+      const k = await keyToRun(req, res); if (!k) return;
+      const rule = await prisma.rule.findFirst({ where: { status: { not: 'ARCHIVED' }, versions: { some: { status: 'PUBLISHED' } }, OR: [{ slug: name }, { alias: name }], ...keyReach(k) } as any, select: { id: true } });
       if (!rule) return notFound(res);
       req.url = `/v1/rules/${rule.id}/execute`;                  // handed on to publicExecute.routes (mounted at /api/v1)
       return next();
@@ -151,14 +155,17 @@ r.get('/:tenant/:ver/decisions/:id', urlTenant, async (req, res, next) => {
   try {
     const k = await keyOf(req, res); if (!k) return;
     if (!isCuid(req.params.id)) return notFound(res);
-    const e: any = await prisma.execution.findUnique({ where: { id: req.params.id }, select: { id: true, status: true, output: true, error: true, lineage: true, projectId: true, duration: true, createdAt: true, requestId: true, apiKeyId: true, ruleId: true, flowId: true } });
+    const e: any = await prisma.execution.findUnique({ where: { id: req.params.id }, select: { id: true, status: true, output: true, error: true, lineage: true, projectId: true, duration: true, createdAt: true, requestId: true, apiKeyId: true, operationId: true, ruleId: true, flowId: true } });
     if (!e) return notFound(res);
     const pid = e.projectId ? e.projectId : e.ruleId ? (await prisma.rule.findUnique({ where: { id: e.ruleId }, select: { projectId: true } }))?.projectId
       : e.flowId ? (await prisma.flow.findUnique({ where: { id: e.flowId }, select: { projectId: true } }))?.projectId : null;
-    const ws = pid ? (await prisma.project.findUnique({ where: { id: pid }, select: { workspaceId: true } }))?.workspaceId : null;
-    if (ws !== k.workspaceId) return notFound(res);
-    // the key that made the decision may read it back; other keys need the read scope
-    if (e.apiKeyId !== k.keyId && !k.scopes?.includes('read')) return notFound(res);
+    if (!(await keyReaches({ workspaceId: k.workspaceId }, pid))) return notFound(res);
+    // the key that made the decision may read it back; other keys need the read scope, and stay inside their projects and APIs
+    if (e.apiKeyId !== k.keyId) {
+      if (!k.scopes?.includes('read') || !(await keyReaches(k, pid))) return notFound(res);
+      if ((k.specIds?.length || k.operationIds?.length) && !k.operationIds?.includes(e.operationId)
+        && !(e.operationId && k.specIds?.includes((await prisma.apiOperation.findUnique({ where: { id: e.operationId }, select: { specId: true } }))?.specId))) return notFound(res);
+    }
     res.json({ id: e.id, status: e.status, output: e.output, error: e.error ? (e.lineage as any)?.callerText || callerText(new Error(e.error)) : undefined, durationMs: e.duration, requestId: e.requestId, createTime: e.createdAt });
   } catch (err) { next(err); }
 });
@@ -167,11 +174,10 @@ r.get('/:tenant/:ver/decisions/:id', urlTenant, async (req, res, next) => {
 // One { decisionId, outcome, date } or { outcomes: [...] }; decisionId is the X-Execution-Id of the decision (or its request id).
 r.post('/:tenant/:ver/outcomes', urlTenant, async (req, res, next) => {
   try {
-    const k = await keyOf(req, res); if (!k) return;
-    if (!k.scopes?.includes('execute')) { res.status(403).json({ error: { code: 'FORBIDDEN', message: 'API key needs the execute scope' } }); return; }
+    const k = await keyToRun(req, res, { apis: true }); if (!k) return;   // a key of chosen APIs reports on what those decided
     const items = Array.isArray(req.body?.outcomes) ? req.body.outcomes : Array.isArray(req.body) ? req.body : [req.body];
     const { recordOutcomes } = await import('../platform/decision-monitor.js');
-    res.json(await recordOutcomes(k.workspaceId, items));
+    res.json(await recordOutcomes(k.workspaceId, items, k));
   } catch (e: any) {
     if (e?.status === 400 || e?.statusCode === 400) { res.status(400).json({ error: { code: 'INVALID_REQUEST', message: e.message } }); return; }
     next(e);
@@ -183,7 +189,7 @@ r.post('/:tenant/:ver/scores/:name', urlTenant, async (req, res, next) => {
     const k = await keyToRun(req, res); if (!k) return;
     const S = await import('../platform/scorecards.js');
     const body = req.body?.input ?? req.body?.data ?? req.body;
-    res.json(await S.score(req.params.name, req.query.v as string, body, { workspaceId: k.workspaceId }));
+    res.json(await S.score(req.params.name, req.query.v as string, body, { workspaceId: k.workspaceId, projectIds: k.projectIds }));
   } catch (e) { next(e); }
 });
 

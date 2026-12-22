@@ -13,6 +13,7 @@ import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_ac
 import { assertEditAny, RULE_AREAS } from '../services/edit-any.js';
 import { changesOf } from '../utils/changes.js';
 import type { AuthUser } from '../middleware/auth.js';
+import { keepLive } from './product-live.js';
 
 export interface Term { term: string; path: string; type: string; values: string[] }
 type Operand = { kind: 'term'; term: string; path: string } | { kind: 'value'; value: any } | { kind: 'list'; values: any[] };
@@ -148,12 +149,14 @@ export async function upsertTerm(data: { id?: string; projectId: string; term: s
   if (data.id) {
     if (clash) throw new ValidationError(`"${fields.term}" is already a term`);
     const t = await prisma.vocabularyTerm.findFirst({ where: { id: data.id, projectId: p.id, deletedAt: null } }); if (!t) throw new NotFoundError('Term');
+    await keepLive(p.id);                                                      // live products go on with the word they were approved with
     // a removed term may still hold the name: free it
     await prisma.vocabularyTerm.updateMany({ where: { projectId: p.id, term: fields.term, NOT: { deletedAt: null } }, data: { term: `${fields.term} (removed ${Date.now()})` } });
     const out = await prisma.vocabularyTerm.update({ where: { id: t.id }, data: fields });
     await log(p.id, user, 'word.update', t.id, { name: out.term, changes: changesOf(t, out, FIELDS) });
     return out;
   }
+  await keepLive(p.id);
   const out = await prisma.vocabularyTerm.upsert({ where: { projectId_term: { projectId: p.id, term: fields.term } }, create: { projectId: p.id, ...fields }, update: { ...fields, deletedAt: null } });
   await log(p.id, user, clash ? 'word.update' : 'word.create', out.id, { name: out.term, path: out.path, ...(clash && { changes: changesOf(clash, out, FIELDS) }) });
   return out;
@@ -165,7 +168,7 @@ export async function ensureTerms(data: { projectId: string; fields: { path: str
   const have = all.filter(t => !t.deletedAt);
   const typeOf = (t?: string) => t === 'number' || t === 'integer' ? 'number' : t === 'boolean' ? 'boolean' : t === 'date' ? 'date' : 'text';
   const missing = (data.fields || []).map(f => ({ ...f, path: String(f.path || '').trim() })).filter(f => f.path && !/\s/.test(f.path) && !have.some(t => t.path === f.path));
-  if (missing.length) await mayAdd(p.id, user);
+  if (missing.length) { await mayAdd(p.id, user); await keepLive(p.id); }
   for (const f of missing) {
     const path = f.path; if (have.some(t => t.path === path)) continue;
     let term = path, i = 2; while (all.some(t => t.term === term)) term = `${path} ${i++}`;
@@ -177,7 +180,8 @@ export async function ensureTerms(data: { projectId: string; fields: { path: str
 /** Removing a term stamps it; rules that use its path keep working and show the field name. */
 export async function deleteTerm(id: string, user: AuthUser) {
   const t = await prisma.vocabularyTerm.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Term');
-  await assertEdit(t.projectId, user, 'data'); await prisma.vocabularyTerm.update({ where: { id }, data: { deletedAt: new Date() } });
+  await assertEdit(t.projectId, user, 'data'); await keepLive(t.projectId);
+  await prisma.vocabularyTerm.update({ where: { id }, data: { deletedAt: new Date() } });
   await log(t.projectId, user, 'word.remove', id, { name: t.term, path: t.path });
 }
 /** Create or update many terms in one call (Import). Same rules as one term; a term name already used updates that term. */
@@ -188,6 +192,7 @@ export async function bulkTerms(data: { projectId: string; terms: { term: string
   if (bad.length) throw new ValidationError(`${bad.length} row${bad.length === 1 ? '' : 's'} need a term and a data path without spaces`);
   const names = new Set<string>(); for (const t of list) { if (names.has(t.term)) throw new ValidationError(`"${t.term}" is used twice`); names.add(t.term); }
   if (list.length > 2000) throw new ValidationError('At most 2,000 terms at once');
+  await keepLive(p.id);
   const done = await prisma.$transaction(list.map(t => prisma.vocabularyTerm.upsert({ where: { projectId_term: { projectId: p.id, term: t.term } }, create: { projectId: p.id, ...t }, update: { ...t, deletedAt: null } })));
   await log(p.id, user, 'word.import', p.id, { count: done.length, words: list.slice(0, 50).map(t => t.term) });
   return { created: done.length };
@@ -248,7 +253,7 @@ export async function addValue(data: { projectId: string; path: string; value: s
     const vs = await prisma.valueSet.findFirst({ where: { id: t.valueSetId, projectId: p.id, deletedAt: null } });
     if (!vs) throw new NotFoundError('List of values');
     const rows = ((vs.rows as any[]) || []);
-    if (!rows.some(r => String(r.code) === value)) await prisma.valueSet.update({ where: { id: vs.id }, data: { rows: [...rows, { code: value, label: value, extra: Object.fromEntries((vs.columns || []).map(c => [c, null])) }] as any, version: vs.version + 1 } });
+    if (!rows.some(r => String(r.code) === value)) { await keepLive(p.id); await prisma.valueSet.update({ where: { id: vs.id }, data: { rows: [...rows, { code: value, label: value, extra: Object.fromEntries((vs.columns || []).map(c => [c, null])) }] as any, version: vs.version + 1 } }); }
     await log(p.id, user, 'word.value_add', t.id, { name: t.term, list: vs.name, value });
     return { added: value, list: vs.name, word: t.term };
   }

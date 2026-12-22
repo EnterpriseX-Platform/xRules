@@ -1,5 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import * as svc from '../services/flows.service.js';
+import { prisma } from '../config/database.js';
 import { authMiddleware } from '../middleware/auth.js';
 import type { TraceStep } from '../services/flow-runtime.service.js';
 
@@ -19,6 +20,14 @@ r.get('/:id/uses', authMiddleware, async (req, res, next) => {
 });
 r.get('/:id/used-by', authMiddleware, async (req, res, next) => {
   try { const { usedBy } = await import('../platform/scope.js'); res.json({ success: true, data: await usedBy('flow', req.params.id) }); } catch (e) { next(e); }
+});
+
+// what was published, newest first: an approval shows the live steps beside the new ones
+r.get('/:id/versions', authMiddleware, async (req, res, next) => {
+  try {
+    const f = await svc.getFlow(req.params.id, req.user!);
+    res.json({ success: true, data: await prisma.flowVersion.findMany({ where: { flowId: f.id }, orderBy: { version: 'desc' }, select: { version: true, status: true, graph: true, message: true, createdAt: true } }) });
+  } catch (e) { next(e); }
 });
 
 r.get('/:id', authMiddleware, async (req, res, next) => {

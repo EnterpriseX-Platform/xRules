@@ -71,8 +71,8 @@ export const handler = async (req: Request, res: Response, next: any) => {
     const key: any = await validateApiKey(raw);
     if (!key) return err(res, 401, 'INVALID_API_KEY', 'Invalid, expired or disabled API key');
     (req as any).apiKeyPrefix = key.prefix; if (!(req as any).apiTenant) (req as any).apiTenant = key.workspaceSlug;
-    // tenant in the URL: a key of another tenant gets 404 (existence is not leaked)
-    if (key.workspaceId !== route.workspaceId) return req.params.tenant ? err(res, 404, 'NOT_FOUND', 'Not found') : err(res, 403, 'FORBIDDEN', 'This key belongs to another tenant');
+    // a key of another tenant gets 404 (existence is not leaked)
+    if (key.workspaceId !== route.workspaceId) return err(res, 404, 'NOT_FOUND', 'Not found');
     // a key names whole APIs (specIds) or single operations (operationIds)
     if (!(key.specIds || []).includes(route.specId) && !(key.operationIds || []).includes(route.opId)) return err(res, 403, 'FORBIDDEN', 'This key may not call this operation');
     if (route.rateLimitPerMin) { const o = tellLimit(res, allow(`${key.keyId}|${route.opId}`, route.rateLimitPerMin)); if (!o.ok) return err(res, 429, 'RATE_LIMITED', `This operation takes ${route.rateLimitPerMin} calls a minute`); }

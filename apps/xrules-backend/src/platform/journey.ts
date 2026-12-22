@@ -21,7 +21,7 @@ const sorted = (v: any): any => (Array.isArray(v) ? v.map(sorted) : v && typeof 
 const hash = (v: any) => crypto.createHash('sha1').update(JSON.stringify(sorted(v))).digest('hex');
 
 // ---------------------------------------------------------------------------------------------- what is approved
-interface Item { id: string; kind: 'rule' | 'flow'; name: string; slug: string; type: string; status: string; reviewState: string | null; topicId: string | null; projectId: string; version: number; approved: { version: number; mark?: string; asIs: boolean } | null }
+interface Item { id: string; kind: 'rule' | 'flow'; name: string; slug: string; type: string; status: string; reviewState: string | null; topicId: string | null; projectId: string; version: number; approved: { version: number; at?: Date; mark?: string; asIs: boolean } | null }
 const LIGHT = { id: true, name: true, slug: true, status: true, reviewState: true, topicId: true, projectId: true, version: true, createdAt: true } as const;
 
 /** The rules and flows in use, each with the number of its last approved version; the content stays in the database (see mark). */
@@ -29,12 +29,12 @@ async function itemsOf(where: { topicId?: string; projectId?: { in: string[] } }
   const live = { ...where, status: { not: 'ARCHIVED' as any } };
   const [rules, flows] = await Promise.all([prisma.rule.findMany({ where: live, orderBy: { createdAt: 'asc' }, select: { ...LIGHT, type: true } }), prisma.flow.findMany({ where: live, orderBy: { createdAt: 'asc' }, select: LIGHT })]);
   const [rv, fv] = await Promise.all([
-    rules.length ? prisma.ruleVersion.findMany({ where: { ruleId: { in: rules.map(r => r.id) }, status: 'PUBLISHED' }, orderBy: { version: 'desc' }, distinct: ['ruleId'], select: { ruleId: true, version: true } }) : [],
-    flows.length ? prisma.flowVersion.findMany({ where: { flowId: { in: flows.map(f => f.id) }, status: 'PUBLISHED' }, orderBy: { version: 'desc' }, distinct: ['flowId'], select: { flowId: true, version: true } }) : [],
+    rules.length ? prisma.ruleVersion.findMany({ where: { ruleId: { in: rules.map(r => r.id) }, status: 'PUBLISHED' }, orderBy: { version: 'desc' }, distinct: ['ruleId'], select: { ruleId: true, version: true, createdAt: true } }) : [],
+    flows.length ? prisma.flowVersion.findMany({ where: { flowId: { in: flows.map(f => f.id) }, status: 'PUBLISHED' }, orderBy: { version: 'desc' }, distinct: ['flowId'], select: { flowId: true, version: true, createdAt: true } }) : [],
   ]);
-  const last = new Map<string, number>(); for (const [id, v] of [...rv.map(v => [v.ruleId, v.version] as const), ...fv.map(v => [v.flowId, v.version] as const)]) if (!last.has(id)) last.set(id, v);   // the first of each is the highest
+  const last = new Map<string, { version: number; at: Date }>(); for (const [id, v] of [...rv.map(v => [v.ruleId, { version: v.version, at: v.createdAt }] as const), ...fv.map(v => [v.flowId, { version: v.version, at: v.createdAt }] as const)]) if (!last.has(id)) last.set(id, v);   // the first of each is the highest
   const row = (x: any, kind: 'rule' | 'flow'): Item => ({ id: x.id, kind, name: x.name, slug: x.slug, type: String(x.type || 'FLOW').toUpperCase(), status: String(x.status).toUpperCase(), reviewState: x.reviewState ?? null, topicId: x.topicId ?? null, projectId: x.projectId, version: x.version,
-    approved: last.has(x.id) ? { version: last.get(x.id)!, asIs: false } : null });
+    approved: last.has(x.id) ? { ...last.get(x.id)!, asIs: false } : null });
   return [...rules.map(r => row(r, 'rule')), ...flows.map(f => row(f, 'flow'))];
 }
 // the content of an approved version never changes: its mark is worked out once
@@ -118,7 +118,7 @@ const nameThem = (teams: string[], action: Action) => (teams.length ? Array.from
 
 // ---------------------------------------------------------------------------------------------- the journey
 export async function journey(topicId: string, user: AuthUser) {
-  const row = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!row) throw new NotFoundError('Product');
+  const row = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null }, select: { id: true, projectId: true, name: true, product: true } }); if (!row) throw new NotFoundError('Product');
   const p = await assertProjectAccess(row.projectId, user);
   const ctx = { workspaceId: p.workspaceId, projectId: p.id, product: row.product, topicId: row.id };
   const settings: any = (await prisma.workspace.findUnique({ where: { id: p.workspaceId }, select: { settings: true } }))?.settings || {};
@@ -154,7 +154,7 @@ export async function journey(topicId: string, user: AuthUser) {
   const waiting = items.filter(i => i.reviewState === 'PENDING'), changed = items.filter(i => i.status !== 'PUBLISHED' && i.reviewState !== 'PENDING');
   // the steps, settings, reasons and lists of the product have an approval of their own
   const ownAsked = pending.rows.find(r => r.targetType === 'topic' && r.targetId === row.id);
-  const ownChanged = !ownAsked && (await (await import('./product-live.js')).productChanged(row.id)).changed;
+  const ownChanged = !ownAsked && t.approval.changed;
   const names = { sent: [...(ownAsked ? ['The product itself'] : []), ...waiting.map(i => i.name)], open: [...(ownChanged ? ['The product itself (steps, settings, reasons, lists)'] : []), ...changed.map(i => i.name)] };
 
   // a request is decided in the area of the item (a scorecard in a product belongs to Models)
@@ -266,12 +266,15 @@ export async function releaseWork(projects: { id: string; name: string; workspac
   for (const p of mine) {
     const r = newest.get(p.id); const whole = may.release(p.id, [...topicsIn(p.id), ...(r?.topics || [])].map(productOf));
     const free = left.get(p.id)!.filter(i => whole || !i.topicId || may.release(p.id, [productOf(of.get(i.topicId)!)])).filter(i => { const u = own(i); return !(u && holds(u, i) === 'same'); });
-    if (free.length) toRelease.push({ projectId: p.id, project: p.name, count: free.length, items: free.slice(0, 5).map(i => i.name),
+    if (free.length) toRelease.push({ projectId: p.id, project: p.name, count: free.length, items: free.slice(0, 5).map(i => i.name), oldest: free.reduce((a, b) => (+(b.approved!.at ?? 0) < +(a.approved!.at ?? 0) ? b : a)),
       products: Array.from(new Map(free.filter(i => i.topicId).map(i => [i.topicId!, { id: i.topicId!, name: of.get(i.topicId!)!.name }])).values()) });
     const { stages, set } = pathOf(p.id, orgs.find(o => o.id === p.workspaceId)?.settings, envsIn(p.id));
     if (!r || !set || !whole) continue;
     const at = stages.reduce((a, s, k) => (envFor(envsIn(p.id), s.name)?.releaseId === r.id ? k : a), -1); const to = stages[at + 1];
     if (to && may.named(p.id, promotersOf(to))) toPromote.push({ projectId: p.id, project: p.name, releaseId: r.id, release: r.name, createdAt: r.createdAt, from: at >= 0 ? stages[at].name : null, to: to.name });
   }
-  return { toRelease, toPromote };
+  // waiting since the oldest approval no release holds, and who gave it
+  const ids = toRelease.map(r => r.oldest.id); const approver = new Map<string, string | null>();
+  if (ids.length) for (const r of await prisma.reviewRequest.findMany({ where: { targetId: { in: ids }, targetType: { in: ['rule', 'decision_flow'] }, status: 'APPROVED' }, orderBy: { decidedAt: 'desc' }, select: { targetId: true, reviewedBy: true } })) if (!approver.has(r.targetId)) approver.set(r.targetId, r.reviewedBy);
+  return { toRelease: toRelease.map(({ oldest, ...r }) => ({ ...r, since: oldest.approved.at ?? null, by: approver.get(oldest.id) ?? null })), toPromote };
 }

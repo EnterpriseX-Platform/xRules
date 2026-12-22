@@ -5,7 +5,7 @@ import { prisma } from '../config/database.js';
 import { NotFoundError } from '../utils/errors.js';
 import { tableWords } from '../services/rule-tables.js';
 import { callerText, failedSteps, inMode, runMode, runnable, servedPlan, StepFailedError, type ServedPlan } from './served.js';
-import { answering, asApproved, catalogueOf, settingRows } from './product-live.js';
+import { answering, asApproved, besideCopy, callsOthers, catalogueOf, settingRows } from './product-live.js';
 
 const SYSTEM = { userId: '__system__', email: 'test@xrules', tenantId: '*', roles: ['OWNER'] } as any;
 const REASON_KEYS = new Set(['reasons', 'reason', 'reasonText', 'outcome', 'decisionResult', 'clear', 'setDecision', '_errors', '_trace', '_unknown']);
@@ -130,7 +130,7 @@ async function runSteps(t: any, input: any, set: ReturnType<typeof topicSettings
 
 /** Everything a topic run reads from the database, loaded once: the rules (settings filled for one product), flows,
  *  the order they run in, the reason catalogue and the project's words. Pure data, so a batch can reuse it for every row. */
-export type PreparedSteps = { t: any; rules: any[]; flows: any[]; order: string[]; base: any; words: string[]; plan?: ServedPlan | null };
+export type PreparedSteps = { t: any; rules: any[]; flows: any[]; order: string[]; base: any; words: string[]; called?: string[]; plan?: ServedPlan | null };
 export async function prepareSteps(row: any, product: string | null, overrides: Record<string, any>, cacheMs = 0, input?: any, plan: ServedPlan | null = null): Promise<PreparedSteps> {
   const approved = plan?.product ?? null; const t = approved ? asApproved(row, approved) : row;
   const topicId = t.id;
@@ -168,10 +168,11 @@ export async function prepareSteps(row: any, product: string | null, overrides: 
   for (const r of rules) if (!order.includes(r.id)) order.push(r.id);
   for (const f of flows) if (!order.includes(f.id)) order.push(f.id);
   const { reasonCatalogue, wordPaths } = await import('../services/execute.service.js');
-  const own = approved && catalogueOf(approved);
+  const beside = approved && callsOthers(rules, flows) ? await (useCache ? cached(`n|${t.projectId}`, cacheMs, () => besideCopy(t.projectId)) : besideCopy(t.projectId)) : null;
+  const own = approved && catalogueOf(approved, beside);
   const [base, words] = own ? [own.base, own.words] : await Promise.all([useCache ? cached(`c|${t.projectId}`, cacheMs, () => reasonCatalogue(t.projectId)) : reasonCatalogue(t.projectId),
     useCache ? cached(`w|${t.projectId}`, cacheMs, () => wordPaths(t.projectId)) : wordPaths(t.projectId)]);
-  return { t, rules, flows, order, base, words, plan };
+  return { t, rules, flows, order, base, words, ...(own?.called && { called: own.called }), plan };
 }
 const planKey = (p: ServedPlan) => `${p.release?.id ?? ''}|${p.product?.rev ?? ''}|${Object.entries(p.rules).map(([id, r]) => `${id}@${r.version ?? ''}`).join(',')}|${Object.entries(p.flows).map(([id, v]) => `${id}@${v.version ?? (v.graph ? 'release' : 'working')}`).join(',')}`;
 
@@ -179,7 +180,7 @@ const planKey = (p: ServedPlan) => `${p.release?.id ?? ''}|${p.product?.rev ?? '
 // loaded once: a dynamic import per row goes through the module loader every time (slow in the compiled build)
 let stepMods: Promise<[typeof import('../services/execute.service.js'), typeof import('../services/table-eval.js')]> | null = null;
 export const execSteps = (prep: PreparedSteps, input: any, set: ReturnType<typeof topicSettings>, opts: { lines?: boolean } = {}) =>
-  answering({ projectId: prep.t.projectId, product: prep.plan?.product, base: prep.base }, () => stepsOf(prep, input, set, opts));
+  answering({ projectId: prep.t.projectId, product: prep.plan?.product, base: prep.base, words: prep.called }, () => stepsOf(prep, input, set, opts));
 async function stepsOf(prep: PreparedSteps, input: any, set: ReturnType<typeof topicSettings>, opts: { lines?: boolean }) {
   const { t, rules, flows, order, base, words, plan } = prep;
   const [{ executeRule }, { evaluateTable, rowMatches, usesGroupsOrReasons }] = await (stepMods ||= Promise.all([import('../services/execute.service.js'), import('../services/table-eval.js')]));
@@ -241,7 +242,7 @@ async function stepsOf(prep: PreparedSteps, input: any, set: ReturnType<typeof t
       const from = origins && lines ? lines.map(n => origins[n - 1] || '') : origins && r?.type === 'FORMULA' ? origins : undefined;
       trace.push({ id, name: r?.name || f?.name, ...(r && { version: (r as any).version, state: String((r as any).status || '').toLowerCase() }), lines, output: o, ...(from && { from }), ...((r as any)?.libraryRef?.itemId && { origin: (r as any).libraryRef.mode }),
         ...(step.added.length && { added: step.added }), ...(step.cleared.length && { cleared: step.cleared }), ...(decision && decision !== before ? { decision: (decision as any).value } : {}),
-        ...(step.errors && { lineErrors: step.errors }), ...(step.overrides && { overrides: step.overrides }) });
+        ...(step.errors && { lineErrors: step.errors }), ...((o as any)?._warnings?.length && { warnings: (o as any)._warnings }), ...(step.overrides && { overrides: step.overrides }) });
     } catch (e: any) {
       soFar();
       // the trace keeps the error as it was; a caller of the API reads callerText

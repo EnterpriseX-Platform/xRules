@@ -2,6 +2,7 @@
 import { Router } from 'express';
 import { authMiddleware } from '../middleware/auth.js';
 import { apiKeyAuthMiddleware } from '../middleware/apiKeyAuth.js';
+import { keyRefusal } from '../services/apikeys.service.js';
 
 const ok = (res: any, data: any, status = 200) => res.status(status).json({ success: true, data });
 const h = (fn: (req: any) => Promise<any>, status = 200) => async (req: any, res: any, next: any) => { try { ok(res, await fn(req), status); } catch (e) { next(e); } };
@@ -34,8 +35,9 @@ studio.post('/scorecards/:id/score', authMiddleware, h(async req => (await S()).
 export const pub = Router();
 pub.post('/score/:scorecard', apiKeyAuthMiddleware, async (req: any, res: any, next: any) => {
   try {
-    if (!req.apiKey?.scopes?.includes('execute')) { res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'API key needs the execute scope' } }); return; }
+    const no = keyRefusal(req, res, req.apiKey);
+    if (no) { res.status(no.status).json({ success: false, error: { code: no.code, message: no.message } }); return; }
     const body = req.body?.input ?? req.body?.data ?? req.body;
-    ok(res, await (await S()).score(req.params.scorecard, req.query.v as string, body, { workspaceId: req.apiKey.workspaceId }));
+    ok(res, await (await S()).score(req.params.scorecard, req.query.v as string, body, { workspaceId: req.apiKey.workspaceId, projectIds: req.apiKey.projectIds }));
   } catch (e) { next(e); }
 });

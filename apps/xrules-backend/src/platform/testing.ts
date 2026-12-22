@@ -42,8 +42,11 @@ function check(exp: Expectation, r: { status: number; body: any; ms: number }): 
   return { ok: false, message: `unknown expectation ${(exp as any).kind}` };
 }
 
+/** What a run says without failing: a split pinned to something that is none of its arms. The case keeps its pass or fail. */
+const notes = (warnings: any, step?: { id: string; name: string }) => (Array.isArray(warnings) ? warnings : []).map((w: any) => ({ ok: true, note: true, ...(step && { step: step.id }), word: w.word, message: `${step ? `${step.name}: ` : ''}${w.message}` }));
 /** Steps of a topic run that failed: each fails on its own, the other steps and fields are still judged. */
 const stepErrors = (trace: any[]) => (trace || []).flatMap((x: any) => [
+  ...notes(x.warnings ?? x.output?._warnings, x),
   ...(x.error ? [{ ok: false, step: x.id, message: `${x.name}: ${x.error}` }] : []),
   // a calculation line that failed names its word; lines that depend on it say so
   ...Object.entries(x.lineErrors || {}).map(([w, e]: [string, any]) => ({ ok: false, step: x.id, word: w, message: `${x.name} · line ${e?.line ?? ''} ${w}: ${e?.error ?? e}` })),
@@ -58,7 +61,7 @@ async function execute(c: any): Promise<{ status: number; body: any; ms: number;
   const t0 = Date.now();
   if (c.targetType === 'rule' || (!c.targetType && c.ruleId)) {
     const { executeRule } = await import('../services/execute.service.js');
-    try { const out = (await executeRule(c.ruleId || c.targetId, c.input, {}, { userId: '__system__', email: 'test@xrules', tenantId: '*', roles: ['OWNER'] } as any) as any).output; return { status: 200, body: out, ms: Date.now() - t0 }; }
+    try { const out = (await executeRule(c.ruleId || c.targetId, c.input, {}, { userId: '__system__', email: 'test@xrules', tenantId: '*', roles: ['OWNER'] } as any) as any).output; return { status: 200, body: out, ms: Date.now() - t0, steps: notes(out?._warnings) }; }
     catch (e: any) { return { status: 500, body: null, ms: Date.now() - t0, error: e.message }; }
   }
   if (c.targetType === 'topic') {
@@ -126,7 +129,7 @@ const kindOf = (n: any) => String(n?.type || n?.data?.kind || '').toLowerCase();
 /** A step that sends or writes something a test run does not take back. */
 const sends = (n: any) => { const d = n?.data || {}; const k = kindOf(n);
   return k === 'dbwrite' || (k === 'dblookup' && !!d.sql && !/^\s*(select|with)\b/i.test(String(d.sql))) || (k === 'http' && String(d.method || 'GET').toUpperCase() !== 'GET') || ((k === 'notify' || k === 'notifystep') && !!d.url) || (k === 'decisionlog' && !!d.webhook) || (k === 'nextbestoffer' && d.record !== false); };
-/** A test run is a real run. Do the tests of this flow, API operation or API write to a database, call another system or send a message? */
+/** A test run is a real run. Do the tests of this product, flow, API operation or API write to a database, call another system or send a message? */
 export async function testsReachOut(targetType: string, targetId: string): Promise<boolean> {
   const seen = new Set<string>();
   const flow = async (id: string | null | undefined, sub = false): Promise<boolean> => {
@@ -136,12 +139,22 @@ export async function testsReachOut(targetType: string, targetId: string): Promi
     // a sub-flow runs its published graph, the flow itself its working copy
     const graph: any = sub ? (await prisma.flowVersion.findFirst({ where: { flowId: id, status: 'PUBLISHED' }, orderBy: { version: 'desc' }, select: { graph: true } }))?.graph : f.graph;
     if ((graph?.nodes || []).some(sends)) return true;
+    for (const n of (graph?.nodes || []).filter((x: any) => kindOf(x) === 'topiccall')) {
+      const id = n.data?.topicId || n.data?.topic;                             // none named: a gateway, which may run any product of the project
+      if (await topic(id ? { topicId: String(id) } : { topicId: { not: null }, projectId: f.projectId })) return true;
+    }
     const refs = [...refsInGraph(graph).filter(r => r.kind === 'flow').map(r => r.ref), ...(graph?.nodes || []).filter((n: any) => kindOf(n) === 'foreach' && n.data?.flow).map((n: any) => String(n.data.flow))];
     for (const ref of refs) if (await flow((await resolveRef<any>('flow', f.projectId, ref).catch(() => null))?.id, true)) return true;
     return false;
   };
+  // the flows among a product's steps run too
+  const topic = async (where: { topicId: any; projectId?: string }): Promise<boolean> => {
+    for (const f of await prisma.flow.findMany({ where: { ...where, status: { not: 'ARCHIVED' } }, select: { id: true } })) if (await flow(f.id)) return true;
+    return false;
+  };
   if (targetType === 'decision_flow' || targetType === 'flow') return flow(targetId);
-  if (targetType !== 'operation' && targetType !== 'api_spec') return false;
+  if (targetType === 'topic') return topic({ topicId: targetId });
+  if (targetType !== 'operation' && targetType !== 'api_spec') return targetType !== 'rule' && targetType !== 'project';   // a kind nobody knows is not taken for harmless
   for (const o of await prisma.apiOperation.findMany({ where: targetType === 'operation' ? { id: targetId } : { specId: targetId }, select: { flowId: true } })) if (await flow(o.flowId)) return true;
   return false;
 }
@@ -155,7 +168,7 @@ export function runState(targetType: string, targetId: string): RunState | { run
   return runs.get(`${targetType}:${targetId}`) || { running: false, id: 0 };
 }
 /** A finished run of a topic's or a rule's cases is kept in the history (Test results) with what passed per expected value. */
-async function recordRun(targetType: string, targetId: string, userId: string | undefined, startedAt: string, results: { id: string; name: string; pass: boolean; checks?: { ok: boolean; message: string }[] }[]) {
+async function recordRun(targetType: string, targetId: string, userId: string | undefined, startedAt: string, results: { id: string; name: string; pass: boolean; checks?: { ok: boolean; message: string; note?: boolean }[] }[]) {
   if (!['topic', 'rule'].includes(targetType) || !userId || !results.length) return;
   const t = targetType === 'topic'
     ? await prisma.topic.findFirst({ where: { id: targetId }, select: { id: true, name: true, projectId: true } })
@@ -163,7 +176,7 @@ async function recordRun(targetType: string, targetId: string, userId: string | 
   const proj = t && await prisma.project.findFirst({ where: { id: t.projectId }, select: { id: true, workspaceId: true } });
   if (!t || !proj) return;
   const fields: Record<string, [number, number]> = {};
-  for (const r of results) for (const c of r.checks || []) { const f = String(c.message).split(' ')[0]; const x = (fields[f] ||= [0, 0]); x[1]++; if (c.ok) x[0]++; }
+  for (const r of results) for (const c of (r.checks || []).filter(x => !x.note)) { const f = String(c.message).split(' ')[0]; const x = (fields[f] ||= [0, 0]); x[1]++; if (c.ok) x[0]++; }
   const passed = results.filter(r => r.pass).length;
   await prisma.auditLog.create({ data: { workspaceId: proj.workspaceId, userId, action: `${targetType}.cases.run`, resource: targetType, resourceId: t.id,
     details: { projectId: proj.id, [targetType]: t.name, startedAt, finishedAt: new Date().toISOString(), total: results.length, passed, failed: results.length - passed, fields,

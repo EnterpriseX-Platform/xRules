@@ -261,6 +261,9 @@ export function customAreaFor(m: AccessModel, ctx: Ctx): CustomArea | undefined 
   return undefined;
 }
 
+/** A scorecard: by its type, or a calculation of the library with a contract (platform/scorecards.ts). Risk Modeling owns it, wherever it is used. */
+export const isCard = (r: any): boolean => String(r?.type).toUpperCase().includes('SCORECARD') || !!(r?.library && r.outputSchema?.['x-contract']);
+
 const UNIT_AREA: Record<string, Area> = { product: 'products', scorecard: 'models', model: 'models', shared_rule: 'shared_rules', api_rule: 'products', integration: 'integration' };
 /** Which area a governed object belongs to, and its product. */
 export interface AreaRef { area: Area; projectId?: string; product?: string | null; topicId?: string | null; tags?: string[]; resourceType?: string; resourceId?: string }
@@ -279,8 +282,7 @@ export async function areaOf(targetType: string, targetId: string, snapshot?: an
   if (targetType === 'rule') {
     const r = await prisma.rule.findUnique({ where: { id: targetId }, select: { projectId: true, topicId: true, type: true, tags: true, library: true, outputSchema: true } });
     if (!r) return { area: 'products' };
-    // a calculation with a contract in the library is a scorecard too (platform/scorecards.ts)
-    if (String(r.type).toUpperCase().includes('SCORECARD') || (r.library && (r.outputSchema as any)?.['x-contract'])) return { area: 'models', projectId: r.projectId, tags: r.tags, resourceType: 'rule', resourceId: targetId };
+    if (isCard(r)) return { area: 'models', projectId: r.projectId, tags: r.tags, resourceType: 'rule', resourceId: targetId };
     if (!r.topicId) return { area: 'shared_rules', projectId: r.projectId, tags: r.tags, resourceType: 'rule', resourceId: targetId };
     const t = await prisma.topic.findUnique({ where: { id: r.topicId }, select: { product: true } });
     return { area: 'products', projectId: r.projectId, product: t?.product ?? null, topicId: r.topicId, tags: r.tags, resourceType: 'rule', resourceId: targetId };
@@ -439,7 +441,7 @@ export async function teamNames(workspaceId: string, user: AuthUser): Promise<st
 }
 
 /** Validation sign-off is a separate step before approval in an area when any team of the tenant holds "validate" there. */
-export async function needsSignOff(workspaceId: string, area: Area): Promise<boolean> {
-  const cfg = await getConfig(workspaceId);
+export async function needsSignOff(workspaceId: string, area: Area, read?: AccessConfig): Promise<boolean> {
+  const cfg = read ?? await getConfig(workspaceId);
   return !!cfg.enabled && cfg.teams.some(t => rightsIn(t, area).includes('validate'));
 }

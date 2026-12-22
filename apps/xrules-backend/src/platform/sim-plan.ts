@@ -9,6 +9,7 @@ import { compileExpr, compileExprWith, wordsSig, pathsOf } from '../services/exp
 import { CALC_FUNCS, plainTable } from '../services/execute.service.js';
 import { DATE_FUNCS, isFormulaArg, usesGroupsOrReasons, whereParts } from '../services/table-eval.js';
 import { RUN_WORDS, topicSettings, prepareSteps } from './topic-run.js';
+import { asApproved } from './product-live.js';
 
 const CALC_NAMES = [...Object.keys(CALC_FUNCS), 'ASSIGN', '__blank'];
 const FORMULA_FUNCS = [...Object.keys(DATE_FUNCS), '__of', '__agg', 'IF', 'MIN', 'MAX', 'ROUND', 'OR', 'AND', 'SUM'];
@@ -31,6 +32,7 @@ export interface PlanResult { plan?: any; why?: string }
 
 /** One version of a topic as an engine plan. `sample` rows give the words a formula may name (with dots or spaces). */
 export async function buildPlan(t: any, overrides: Record<string, any>, sample: any[] = [], plan?: ServedPlan): Promise<PlanResult> {
+  if (plan?.product) t = asApproved(t, plan.product);                          // what callers get: the approved name, steps and settings
   const set = topicSettings(t);
   const product = t.product || null;
   const prep = await prepareSteps(t, product, overrides, 0, undefined, plan ?? null);

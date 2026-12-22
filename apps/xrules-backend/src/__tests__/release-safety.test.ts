@@ -112,9 +112,9 @@ test('import: callers of a live product keep the approved steps and settings; an
 });
 
 // ---------------------------------------------------------------- the promotion path (A12, T5)
-test('an environment that has something live or planned, or is a stage of the path, is not deleted', async () => {
+test('an environment that answers callers with something live or planned, or is a stage of the path, is not deleted', async () => {
   release('R1'); env('e1', 'One', { releaseId: 'R1' }); for (const [id, pin] of [['e2', { releaseId: 'u' }], ['e3', { canary: { releaseId: 'u' } }], ['e4', { scheduled: { releaseId: 'u' } }]] as const) env(id, id, { overrides: { units: { 'product:Gold Card': pin } } });
-  for (const id of ['e1', 'e2', 'e3', 'e4']) for (const who of [P.ops, P.admin]) await refused(envs.remove(id, who), /has a release live or planned/, 409);
+  for (const id of ['e1', 'e2', 'e3', 'e4']) { process.env.XRULES_ENV = get('environment', id).name; for (const who of [P.ops, P.admin]) await refused(envs.remove(id, who), /has a release live or planned/, 409); } delete process.env.XRULES_ENV;
   path(); env('uat', 'UAT', { overrides: { units: { 'product:Gold Card': { history: [] } } } }); await refused(envs.remove('uat', P.ops), /UAT is a stage of the promotion path \(UAT → PROD\)/, 409); assert.equal(db('environment').length, 5);
   settings({ promotionPath: [] }); await envs.remove('uat', P.ops); assert.equal(get('environment', 'uat'), undefined);
 });

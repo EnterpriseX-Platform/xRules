@@ -4,6 +4,7 @@
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertEditItem } from './_access.js';
+import { isCard } from './access.service.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 const who = (u?: AuthUser) => (u as any)?.email || u?.userId || null;
@@ -48,9 +49,15 @@ async function assertMayRestore(d: { kind: string; itemId: string; projectId: st
   const projectId = s?.projectId || d.projectId; if (!projectId) throw new NotFoundError('Project');
   const at = { tags: s.tags || [], topicId: s.topicId ?? null, resourceId: d.itemId };
   const ofProduct = async () => assertEdit(projectId, user, 'products', { ...at, resourceType: d.kind === 'rule' ? 'rule' : 'decision_flow', product: (await prisma.topic.findUnique({ where: { id: s.topicId }, select: { product: true } }))?.product ?? null });
-  if (d.kind === 'rule') return String(s.type).toUpperCase().includes('SCORECARD') ? assertEdit(projectId, user, 'models', { ...at, resourceType: 'rule' }) : s.topicId ? ofProduct() : assertEdit(projectId, user, 'shared_rules', { ...at, resourceType: 'rule' });
+  if (d.kind === 'rule') return isCard(s) ? assertEdit(projectId, user, 'models', { ...at, resourceType: 'rule' }) : s.topicId ? ofProduct() : assertEdit(projectId, user, 'shared_rules', { ...at, resourceType: 'rule' });
   if (d.kind === 'flow') return s.topicId && s.kind === 'DECISION' ? ofProduct() : assertEdit(projectId, user, 'integration', { ...at, resourceType: 'decision_flow' });
   return assertEdit(projectId, user, 'integration');
+}
+
+/** A rule or flow with an approved version comes back into a live product: it waits for that product like one that is moved in. */
+async function holdBack(x: any, versions: any[]) {
+  if (!x.topicId || !versions.some(v => v.status === 'PUBLISHED')) return;
+  const live = await import('../platform/product-live.js'); await live.keepLive(x.projectId, x.topicId); await live.holdIn(x.topicId, x.id);
 }
 
 export async function restore(workspaceId: string, ref: string, user: AuthUser) {
@@ -70,6 +77,7 @@ export async function restore(workspaceId: string, ref: string, user: AuthUser) 
     if (rule.folderId && !(await prisma.folder.findUnique({ where: { id: rule.folderId } }))) rule.folderId = null;
     if (await prisma.rule.findFirst({ where: { projectId: rule.projectId, slug: rule.slug } })) rule.slug = `${rule.slug}-restored-${Date.now().toString(36)}`;
     if (rule.alias && await prisma.rule.findFirst({ where: { projectId: rule.projectId, alias: rule.alias } })) rule.alias = null;
+    await holdBack(rule, versions);
     await prisma.$transaction(async tx => {
       await tx.rule.create({ data: rule });
       if (versions.length) await tx.ruleVersion.createMany({ data: versions, skipDuplicates: true });
@@ -78,6 +86,7 @@ export async function restore(workspaceId: string, ref: string, user: AuthUser) 
       for (const dep of deps) { const both = await tx.rule.count({ where: { id: { in: [dep.fromId, dep.toId] } } }); if (both === 2) await tx.ruleDependency.createMany({ data: [dep], skipDuplicates: true }); }
     });
   } else if (d.kind === 'flow') {
+    await holdBack(s, s.versions || []);
     await prisma.$transaction(tx => restoreFlow(tx, s));
   } else if (d.kind === 'api_spec') {
     const { operations = [], flows = [], ...spec } = s;

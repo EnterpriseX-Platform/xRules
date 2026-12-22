@@ -143,3 +143,30 @@ test('the feed holds only projects the person can open', async () => {
   product(); db('project').find(p => p.id === 'p1').visibility = 'PRIVATE';
   assert.deepEqual((await home(person('out'))).topics, []); assert.equal((await home(person('boss', 'OWNER'))).topics.length, 1);
 });
+
+test('my work: how long an approval waits for a release and who gave it, with the project on every row', async () => {
+  const { cp, ops } = teams(); const { topic, rule } = product(); const at = new Date('2026-04-01T08:00:00Z'); Object.assign(db('ruleVersion').find(v => v.ruleId === rule.id), { createdAt: at });
+  const later = { ...structuredClone(rule), id: 'later', slug: 'later', name: 'Later' }; db('rule').push(later); db('ruleVersion').push({ id: 'rv-later', ruleId: 'later', version: 1, status: 'PUBLISHED', definition: def, createdAt: new Date('2026-05-01T08:00:00Z') }); topic.stages[0].items.push('later');
+  const rq = (id: string, targetId: string, reviewedBy: string) => db('reviewRequest').push({ id, projectId: 'p1', title: 'Age', targetType: 'rule', targetId, status: 'APPROVED', submittedBy: 'cp@x', reviewedBy, createdAt: at, decidedAt: at }); rq('q1', rule.id, 'pa@x'); rq('q2', 'later', 'other@x');
+  const [r] = (await home(ops)).toRelease; assert.deepEqual([r.count, r.since, r.by, 'oldest' in r], [2, at, 'pa@x', false]);
+  db('dataRequest').push({ id: 'd', projectId: 'p1', term: 'income', status: 'DONE', requestedBy: 'cp@x', doneAt: new Date(), deletedAt: null, createdAt: new Date() });
+  const h = await home(cp); assert.deepEqual([h.myRequests[0].project, h.dataReady[0].project], ['Cards', 'Cards']);
+});
+
+test('my work shows every product with open work, not only those changed last', async () => {
+  const { cp } = teams(); const old = new Date('2020-01-01');
+  const failing = product(), draft = product({ status: 'DRAFT' }), sent = product(), itself = product(), quiet = product(), away = product();
+  for (const x of [failing, draft, sent, itself, quiet, away]) x.topic.updatedAt = old; for (let i = 0; i < 12; i++) product();
+  db('testCase').find(c => c.targetId === failing.topic.id).lastStatus = 'FAIL'; sent.rule.reviewState = 'PENDING';
+  db('reviewRequest').push({ id: 'own', projectId: 'p1', title: 'Gold', targetType: 'topic', targetId: itself.topic.id, status: 'PENDING', submittedBy: 'cp@x', createdAt: new Date() });
+  // an archived rule is no work
+  db('rule').push({ ...structuredClone(away.rule), id: 'gone', slug: 'gone', status: 'ARCHIVED' });
+  const h = await home(cp); const of = (x: any) => h.topics.find((t: any) => t.id === x.topic.id) as any;
+  assert.equal(h.topics.length, 16); assert.deepEqual([of(failing).tests.fail, of(draft).state, of(sent).state, of(itself).state, of(quiet), of(away)], [1, 'draft', 'review', 'review', undefined, undefined]);
+});
+
+test('a failing case of a scorecard kept as a library calculation goes to Models', async () => {
+  const { cp, risk } = teams(); db('rule').push({ id: 'pd', projectId: 'p1', topicId: null, name: 'PD', slug: 'pd', type: 'FORMULA', library: true, outputSchema: { 'x-contract': { code: 'PD' } }, status: 'PUBLISHED', version: 1, definition: {}, tags: [], updatedAt: new Date() });
+  db('testCase').push({ id: 'c', projectId: 'p1', targetType: 'rule', targetId: 'pd', name: 'c', lastStatus: 'FAIL', deletedAt: null, updatedAt: new Date() });
+  assert.deepEqual([(await home(risk)).failingTests.length, (await home(cp)).failingTests.length], [1, 0]);
+});

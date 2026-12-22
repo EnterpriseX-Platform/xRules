@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { contentOf, stable, writeLive } from './live-version.js';
 import { assertEdit, assertEditItem, assertProjectAccess } from './_access.js';
+import { isCard } from './access.service.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ForbiddenError, ValidationError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
@@ -212,11 +213,14 @@ type NewRule = {
   folder_id?: string;
 };
 
+/** Before a rule goes to or comes from the archive: a live product keeps what callers get now until it is approved again (platform/product-live.ts). */
+const keepProduct = async (r: { projectId: string; topicId: string | null }) => { if (r.topicId) await (await import('../platform/product-live.js')).keepLive(r.projectId, r.topicId); };
+
 /** The area a rule belongs to once it is made (as areaOf reads it back): a scorecard is a model, a rule of a product the product's, any other a shared rule. */
 export async function assertNewRule(projectId: string, d: { type?: string; topicId?: string | null; tags?: string[] }, user: AuthUser) {
   const t = d.topicId ? await prisma.topic.findFirst({ where: { id: d.topicId, deletedAt: null }, select: { projectId: true, product: true } }) : null;
   if (d.topicId && !t) throw new NotFoundError('Topic');
-  const models = String(d.type || '').toUpperCase().includes('SCORECARD');
+  const models = isCard(d);
   const p = await assertEdit(projectId, user, models ? 'models' : t ? 'products' : 'shared_rules', { product: models ? null : t?.product ?? null, topicId: models ? null : d.topicId ?? null, tags: d.tags });
   if (t && t.projectId !== p.id) throw new ValidationError('The product is in another project');
   return p;
@@ -308,6 +312,9 @@ export async function updateRule(
   // tags can put a rule in another area: the person needs the right there too
   if (!opts.approved && (data as any).tags !== undefined) await (await import('../platform/listviews.js')).assertTags('rule', id, (data as any).tags, user);
 
+  // a contract makes a library calculation a scorecard: that is the right of Models, whoever owns it now
+  if (!opts.approved && data.output_schema && isCard({ library: rule.library, outputSchema: data.output_schema })) await assertEdit(rule.projectId, user, 'models', { tags: rule.tags, resourceType: 'rule', resourceId: id });
+
   const updateData: any = {};
   if (data.name) updateData.name = data.name;
   if (data.description !== undefined) updateData.description = data.description;
@@ -338,12 +345,14 @@ export async function updateRule(
 
   // split shares on a released rule change only with approval: the old split stays until someone approves
   const held = updateData.definition && !opts.approved ? await (await import('../platform/experiments.js')).holdSplitChanges(rule, updateData, user) : null;
+  const moves = updateData.status && updateData.status !== rule.status && [updateData.status, rule.status].includes('ARCHIVED');
+  if (moves) await keepProduct(rule);
   const updated = await prisma.rule.update({
     where: { id },
     data: updateData,
     include: { createdBy: true },
   });
-  await (await import('./governance.service.js')).audit(rule.projectId, user, 'rule.update', 'rule', id, { version: updated.version, fields: Object.keys(updateData) });
+  await (await import('./governance.service.js')).audit(rule.projectId, user, 'rule.update', 'rule', id, { version: updated.version, fields: Object.keys(updateData), ...(moves && { status: updateData.status, topicId: rule.topicId }) });
   // a step that uses a library item keeps only its difference from the library
   if (data.definition && (rule as any).libraryRef) {
     await (await import('../platform/library.js')).onLocalEdit(id);
@@ -366,6 +375,7 @@ export async function deleteRule(id: string, user: AuthUser) {
   // for administrators of the project, as before, and in a team only with the right in the rule's area
   await assertEditItem('rule', id, user, { perm: 'admin' });
   (await import('./lock.js')).assertEditable(rule as any, 'This rule');
+  await (await import('../platform/product-live.js')).assertNotLive(rule.projectId, id, rule.topicId);
   // stamped soft delete: snapshot (rule, versions, cases, links) kept in Deleted items; Undo or an admin restores it
   const trash = await import('./trash.service.js');
   const del = await trash.record(rule.project.workspaceId, 'rule', { id, name: rule.name, projectId: rule.projectId }, await trash.snapshotRule(id), user);
@@ -400,6 +410,7 @@ export async function publishRule(id: string, user: AuthUser) {
 
   // the approved content becomes the version the API runs. A number already used for other content (an older version
   // restored, an archived rule edited) is never reused: the content gets the next number.
+  if (String(rule.status) === 'ARCHIVED') await keepProduct(rule);
   await writeLive(rule, { message: `Version ${rule.version}`, userId: user.userId });
 
   const updated = await prisma.rule.findUniqueOrThrow({ where: { id }, include: { createdBy: true } });
@@ -464,6 +475,7 @@ export async function discardDraft(id: string, user: AuthUser) {
   if (rule.status === 'PUBLISHED') throw new ValidationError('There is no draft to discard');
   const live = await prisma.ruleVersion.findFirst({ where: { ruleId: id, status: 'PUBLISHED' as any }, orderBy: { version: 'desc' } });
   if (!live) throw new ValidationError('This rule was never live: there is no live version to go back to');
+  if (String(rule.status) === 'ARCHIVED') await keepProduct(rule);
   const updated = await prisma.rule.update({
     where: { id },
     data: { ...(await contentOfVersion(rule, live)), version: live.version, status: 'PUBLISHED', reviewState: 'NONE' as any },
@@ -493,6 +505,7 @@ export async function restoreRuleVersion(id: string, version: number, user: Auth
   if (!ruleVersion) {
     throw new NotFoundError('Rule version');
   }
+  if (String(rule.status) === 'ARCHIVED') await keepProduct(rule);
 
   const updated = await prisma.rule.update({
     where: { id },

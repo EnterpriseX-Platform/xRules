@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertProjectAccess } from '../services/_access.js';
-import { assertReleaser } from './promotion.js';
+import { assertProjectReleaser, assertReleaser } from './promotion.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { resolveBySlug } from '../services/connections.service.js';
 import { query } from '../data/connectors.js';
@@ -80,13 +80,15 @@ export async function decide(topicId: string, body: { input?: any; inputFrom?: I
 
 /** Publish a bundle (a release, or the current project) into a table the core system reads. */
 export async function publishToDb(data: { projectId: string; releaseId?: string; product?: string; parts?: string; connection: string; table: string }, user: AuthUser) {
-  const p = await assertReleaser(data.projectId, user, data.product);   // the core system runs what is in the table: a release
+  // the core system runs what is in the table: a release. A kept release goes in whole, whatever product is named with it
+  const rel = data.releaseId ? await prisma.release.findUnique({ where: { id: data.releaseId }, select: { name: true, status: true, projectId: true, manifest: true } }) : null;
+  const p = data.product && !data.releaseId ? await assertReleaser(data.projectId, user, data.product) : await assertProjectReleaser(data.projectId, user, rel?.manifest);
+  if (data.releaseId && rel?.projectId !== p.id) throw new NotFoundError('Release');
   if (!data.connection || !data.table) throw new ValidationError('connection and table are required');
   const rc = await resolveBySlug(p.id, data.connection);
   try { assertWritable(rc, data.table); } catch (e: any) { throw new ValidationError(e.message); }
   const { exportBundle } = await import('./ops.js');
   const bundle = await exportBundle({ projectId: p.id, releaseId: data.releaseId, product: data.product, parts: data.parts }, user);
-  const rel = data.releaseId ? await prisma.release.findUnique({ where: { id: data.releaseId }, select: { name: true, status: true } }) : null;
   if (rel && rel.status !== 'PUBLISHED') throw new ValidationError(`Release ${rel.name} is ${rel.status.toLowerCase()}: only published releases can be deployed`);
   const json = JSON.stringify(bundle);
   // checksum over the content only (not the export time): the same rules give the same checksum
