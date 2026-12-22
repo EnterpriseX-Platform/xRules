@@ -170,7 +170,12 @@ r.post('/datasets/:id/snapshots/:sid/activate', authMiddleware, async (req, res,
 });
 
 r.get('/datasets/:id/snapshots/:sid/rows', authMiddleware, async (req, res, next) => {
-  try { await datasetFor(req.params.id, req.user!); ok(res, await ds.previewRows(req.params.sid, Math.min(Number(req.query.limit) || 100, 1000))); } catch (e) { next(e); }
+  try {
+    const d = await datasetFor(req.params.id, req.user!);
+    const snap = await prisma.datasetSnapshot.findFirst({ where: { id: req.params.sid, datasetId: d.id }, select: { id: true } });
+    if (!snap) throw new NotFoundError('Snapshot');
+    ok(res, await ds.previewRows(snap.id, Math.min(Number(req.query.limit) || 100, 1000)));
+  } catch (e) { next(e); }
 });
 
 r.get('/datasets/:id/lookup', authMiddleware, async (req, res, next) => {

@@ -1,7 +1,7 @@
 // Adaptive models and next-best-offer (see platform/adaptive.ts).
 import { Router } from 'express';
 import { authMiddleware } from '../middleware/auth.js';
-import { UnauthorizedError, ForbiddenError } from '../utils/errors.js';
+import { UnauthorizedError, ForbiddenError, NotFoundError } from '../utils/errors.js';
 import { assertProjectAccess } from '../services/_access.js';
 import { prisma } from '../config/database.js';
 
@@ -41,7 +41,8 @@ const sameTenant = async (ws: string, projectId: string) => {
 adaptivePublic.post('/offer-sets/:id/decide', h(async req => {
   const ws = await keyWorkspace(req);
   const m = await prisma.model.findUnique({ where: { id: req.params.id }, select: { projectId: true } });
-  if (m) await sameTenant(ws, m.projectId);
+  const p = m && await prisma.project.findUnique({ where: { id: m.projectId }, select: { workspaceId: true } });
+  if (!p || p.workspaceId !== ws) throw new NotFoundError('Offer set');
   return (await A()).decide(req.params.id, req.body?.input ?? req.body ?? {});
 }));
 adaptivePublic.post('/adaptive/outcomes', h(async req => {

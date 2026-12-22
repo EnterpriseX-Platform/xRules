@@ -96,9 +96,11 @@ export async function dryRunTopic(topicId: string, overrides: Record<string, any
   return out;
 }
 
-export async function runCase(caseId: string) {
+/** `user`: the person who asked; left out by the server's own runs (gate, suites, nightly), which checked before. */
+export async function runCase(caseId: string, user?: AuthUser) {
   const c = await prisma.testCase.findUnique({ where: { id: caseId } });
   if (!c) throw new NotFoundError('Test case');
+  if (user) { if (!c.projectId) throw new NotFoundError('Test case'); await assertProjectAccess(c.projectId, user); }
   const exps: Expectation[] = (c.expectations as any) || (c.expected ? [{ kind: 'equals', path: '$', value: c.expected }] : []);
   const r = await execute(c);
   const { checks, pass } = judge(exps, r);
@@ -113,8 +115,26 @@ async function casesFor(targetType: string, targetId: string) {
   return prisma.testCase.findMany({ where: { deletedAt: null, targetType, targetId } });
 }
 
+/** The caller may open the project the target is in; false for a target that never has cases (a release, a setting change). */
+async function assertTarget(targetType: string, targetId: string, user: AuthUser): Promise<boolean> {
+  const q: any = { where: { id: String(targetId) }, select: { projectId: true } };
+  let t: { projectId: string } | null | undefined;
+  switch (targetType) {
+    case 'rule': t = await prisma.rule.findUnique(q) as any; break;
+    case 'topic': t = await prisma.topic.findUnique(q) as any; break;
+    case 'flow': case 'decision_flow': t = await prisma.flow.findUnique(q) as any; break;
+    case 'api_spec': t = await prisma.apiSpec.findUnique(q) as any; break;
+    case 'operation': t = (await prisma.apiOperation.findUnique({ where: q.where, select: { spec: { select: { projectId: true } } } }))?.spec; break;
+    case 'project': t = { projectId: q.where.id }; break;
+    default: return false;
+  }
+  if (!t) throw new NotFoundError('Test target');
+  return (await assertProjectAccess(t.projectId, user)).id === t.projectId;   // a project may be asked for by its slug: no cases are kept under that
+}
+
+/** `userId`: the person who asked (their access is checked and the run is kept in the history); none for the server's own runs. */
 export async function runForTarget(targetType: string, targetId: string, userId?: string) {
-  const cases = await casesFor(targetType, targetId);
+  const cases = userId && !(await assertTarget(targetType, targetId, { userId } as AuthUser)) ? [] : await casesFor(targetType, targetId);
   const results = []; const startedAt = new Date().toISOString();
   for (const c of cases) results.push(await runCase(c.id));
   await recordRun(targetType, targetId, userId, startedAt, results);
@@ -204,6 +224,12 @@ async function caseOwner(targetType: string, targetId: string, user: AuthUser) {
   const ar = targetType === 'operation' ? { area: 'integration' as const, product: null } : await ac.areaOf(targetType, targetId);
   await ac.assertCan(user, ar.area, 'edit', { projectId: (ar as any).projectId, product: ar.product, workspaceId: (user as any).tenant?.id });
 }
+/** A case joins suites of its own organization only: a suite runs every case that names it. */
+async function assertSuites(ids: any, projectId: string) {
+  const want = Array.from(new Set((Array.isArray(ids) ? ids : []).map(String))); if (!want.length) return;
+  const own = await prisma.testSuite.findMany({ where: { id: { in: want }, project: { workspace: { projects: { some: { id: projectId } } } } }, select: { id: true } });
+  if (own.length !== want.length) throw new NotFoundError('Test suite');
+}
 export async function createCase(data: { projectId?: string; name: string; targetType: string; targetId: string; input: any; expectations: Expectation[]; suiteIds?: string[] }, user: AuthUser) {
   checkExpectations(data.expectations);
   if (!['rule', 'decision_flow', 'operation'].includes(data.targetType)) throw new ValidationError('targetType must be rule, decision_flow or operation');
@@ -216,6 +242,7 @@ export async function createCase(data: { projectId?: string; name: string; targe
   if (data.targetType === 'operation') { const o = await prisma.apiOperation.findUnique({ where: { id: targetId }, include: { spec: { select: { projectId: true } } } }); if (!o) throw new NotFoundError('Operation'); owner = o.spec.projectId; }
   const p = await assertProjectAccess(owner!, user, 'write');
   await caseOwner(data.targetType, targetId, user);
+  await assertSuites(data.suiteIds, p.id);
   return prisma.testCase.create({ data: { name: data.name, projectId: p.id, targetType: data.targetType, targetId, ruleId: data.targetType === 'rule' ? targetId : null, input: data.input ?? {}, expectations: data.expectations as any, suiteIds: data.suiteIds || [] } });
 }
 export async function listCases(projectIdOrSlug: string, user: AuthUser, f: { targetType?: string; targetId?: string; suiteId?: string }) {
@@ -227,6 +254,7 @@ export async function updateCase(id: string, data: any, user: AuthUser) {
   await assertProjectAccess(c.projectId, user, 'write');
   if (c.targetType && c.targetId) await caseOwner(c.targetType, c.targetId, user);
   if (data.expectations !== undefined) checkExpectations(data.expectations);
+  if (Array.isArray(data.suiteIds)) await assertSuites(data.suiteIds.filter((x: any) => !(c.suiteIds || []).includes(x)), c.projectId);
   const u: any = {}; for (const k of ['name', 'input', 'expectations', 'suiteIds']) if (data[k] !== undefined) u[k] = data[k];
   return prisma.testCase.update({ where: { id }, data: u });
 }
@@ -234,6 +262,8 @@ export async function updateCase(id: string, data: any, user: AuthUser) {
 /** Save a whole test sheet for one target: rows with an id are updated, rows without are created,
  *  and ids listed in `removed` are stamped deleted (kept, not erased). */
 export async function saveSheet(data: { targetType: string; targetId: string; rows: any[]; removed?: string[] }, user: AuthUser) {
+  // a new row may name its rule or flow by slug (createCase finds it): then only the saved count goes back
+  const known = await assertTarget(data.targetType, data.targetId, user).catch(e => { if (e instanceof NotFoundError && data.rows?.length) return false; throw e; });
   const saved: any[] = [];
   for (const row of data.rows || []) {
     const name = String(row.name || '').trim();
@@ -248,12 +278,12 @@ export async function saveSheet(data: { targetType: string; targetId: string; ro
     await assertProjectAccess(c.projectId, user, 'write');
     await prisma.testCase.update({ where: { id }, data: { deletedAt: new Date(), deletedBy: (user as any).userId } });
   }
-  return { saved: saved.length, cases: await casesFor(data.targetType, data.targetId) };
+  return { saved: saved.length, cases: known ? await casesFor(data.targetType, data.targetId) : [] };
 }
 
 export async function listForTarget(targetType: string, targetId: string, user: AuthUser) {
+  if (!(await assertTarget(targetType, targetId, user))) return [];
   const cases = await casesFor(targetType, targetId);
-  const pid = cases[0]?.projectId; if (pid) await assertProjectAccess(pid, user);
   return cases.sort((a, b) => a.createdAt < b.createdAt ? -1 : 1);
 }
 
@@ -263,7 +293,8 @@ export async function runSuite(suiteId: string, user: AuthUser | null) {
   if (!suite) throw new NotFoundError('Test suite');
   if (user) await assertProjectAccess(suite.projectId, user);
   const run = await prisma.testRun.create({ data: { testSuiteId: suiteId, status: 'RUNNING', startedAt: new Date() } });
-  const cases = await prisma.testCase.findMany({ where: { suiteIds: { has: suiteId } } });
+  const own = await prisma.project.findMany({ where: { workspace: { projects: { some: { id: suite.projectId } } } }, select: { id: true } });
+  const cases = await prisma.testCase.findMany({ where: { suiteIds: { has: suiteId }, projectId: { in: own.map(p => p.id) } } });
   const results = []; for (const c of cases) results.push(await runCase(c.id));
   const passed = results.filter(r => r.pass).length;
   return prisma.testRun.update({ where: { id: run.id }, data: { status: passed === results.length ? 'SUCCESS' : 'FAILED', passed, failed: results.length - passed, totalRows: results.length, finishedAt: new Date(), coverage: { results } as any } });

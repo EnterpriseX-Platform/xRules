@@ -35,7 +35,7 @@ async function context(user: AuthUser, wanted?: string) {
 export async function users(user: AuthUser, wanted?: string) {
   const { t } = await context(user, wanted);
   const acc = await import('./access.service.js');
-  const ms = await prisma.workspaceMember.findMany({ where: { workspaceId: t.id, user: { disabled: false } }, include: { user: true }, orderBy: { createdAt: 'asc' } });
+  const ms = await prisma.workspaceMember.findMany({ where: { workspaceId: t.id, user: { disabled: false, isSystemAdmin: false } }, include: { user: true }, orderBy: { createdAt: 'asc' } });
   return Promise.all(ms.map(async m => ({ userId: m.userId, email: m.user.email, name: m.user.name, role: m.role,
     teams: await acc.teamNames(t.id, { userId: m.userId, email: m.user.email } as AuthUser) })));
 }
@@ -50,6 +50,7 @@ export async function start(user: AuthUser, userId: string, wanted?: string) {
   if (userId === actor.userId) return back(user, wanted);
   const m = await prisma.workspaceMember.findFirst({ where: { workspaceId: t.id, userId }, include: { user: true } });
   if (!m || m.user.disabled) throw new NotFoundError('User in this tenant');
+  if (m.user.isSystemAdmin) throw new ForbiddenError('A system administrator cannot be acted as');
   const teams = await (await import('./access.service.js')).teamNames(t.id, { userId, email: m.user.email } as AuthUser);
   await prisma.auditLog.create({ data: { workspaceId: t.id, userId: actor.userId, action: 'auth.act_as.start', resource: 'member', resourceId: userId, details: { target: m.user.email, teams, ttl: TTL } } });
   return { access_token: sign(m.user, t.slug, m.role, actor), expires_in: TTL, actor,

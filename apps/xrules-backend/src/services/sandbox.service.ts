@@ -1,67 +1,64 @@
-// Sandboxed JS execution for Scripting Rules + Custom Code flow nodes.
-// Uses Node's built-in `vm` module — sufficient for AGPL self-host without native deps.
-// Runs in a fresh context with a timeout. NOT a true security boundary against
-// determined attackers; for hostile multi-tenant SaaS, swap to isolated-vm.
-import { Script, createContext } from 'node:vm';
+// Code written by users: Scripting Rules (a whole script, in a process of its own: sandbox-pool.ts) and single
+// expressions of formulas and flow steps (read and worked out here without making code of them: sandbox-expr.ts).
+// node:vm alone keeps nobody in: an object of this program in its context leads back to everything the program can do.
+import { Script } from 'node:vm';
+import { readExpression, type Read } from './sandbox-expr.js';
+import { runInProcess } from './sandbox-pool.js';
 
-const DEFAULT_TIMEOUT_MS = 5000;
+export { readExpression };
+const DEFAULT_TIMEOUT_MS = 5000, MAX_TIMEOUT_MS = 60_000;
 
 interface ScriptingDefinition {
   source: string;
   language?: 'javascript';
   timeoutMs?: number;
 }
+/** Who the script runs for; handed on to the rules it calls. */
+export type ScriptOptions = { projectId?: string; userId?: string; depth?: number };
 
 // Optional `solve` callback so SCRIPT rules can invoke other rules
 // asynchronously via `await DR.solve(slugOrId, input)`. The runner wires
 // this via setSolveResolver to avoid a circular import on execute.service.
-type SolveFn = (slugOrId: string, input: any) => Promise<any>;
+type SolveFn = (slugOrId: string, input: any, opts?: ScriptOptions) => Promise<any>;
 let solveResolver: SolveFn | null = null;
 export function setSolveResolver(fn: SolveFn) {
   solveResolver = fn;
 }
 
-// Returns a Promise — the inner script is wrapped in an `async function`
-// so callers can `await DR.solve(...)` etc.
-export function runScripting(def: ScriptingDefinition, input: any, ruleVariables?: any): Promise<any> {
+// Returns a Promise — the script is the body of an `async function`,
+// so it can `await DR.solve(...)` etc.
+export function runScripting(def: ScriptingDefinition, input: any, ruleVariables?: any, opts?: ScriptOptions): Promise<any> {
   if (!def?.source) throw new Error('Scripting rule has no source');
-  const wrapped = `
-    (async function() {
-      ${def.source}
-    })()
-  `;
-  const sandbox: Record<string, any> = {
-    input,
-    ruleVariables: ruleVariables || {},
-    DR: {
-      solve: async (slugOrId: string, payload: any) => {
-        if (!solveResolver) throw new Error('DR.solve() not available — solve resolver not registered');
-        return solveResolver(slugOrId, payload);
-      },
-    },
-    Math, Date, JSON, Number, String, Array, Object, Boolean, Promise,
-    parseInt, parseFloat, isNaN, isFinite,
-    console: { log: (..._a: any[]) => {} }, // muted
-  };
-  const ctx = createContext(sandbox, { name: 'xrules-sandbox' });
-  const script = new Script(wrapped, { filename: 'rule.js' });
-  return script.runInContext(ctx, { timeout: def.timeoutMs ?? DEFAULT_TIMEOUT_MS, displayErrors: true });
+  const ms = Number(def.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  return runInProcess(String(def.source), input, ruleVariables || {}, ms > 0 ? Math.min(Math.ceil(ms), MAX_TIMEOUT_MS) : DEFAULT_TIMEOUT_MS, async (slugOrId, payload) => {
+    if (!solveResolver) throw new Error('DR.solve() not available — solve resolver not registered');
+    return solveResolver(slugOrId, payload, opts);
+  }, opts?.projectId);
 }
 
-// Evaluate a single expression that returns a value. Used by Transform nodes
-// in flows and Formula rules. Same sandbox; expression auto-wrapped.
-// Each distinct expression is compiled once into a function in one shared sandbox context and then called with
-// its scope; a new context per call cost about a millisecond each and made topic runs slow. Expressions come from
-// the formula language (one expression, no statements), so the per-call timeout is kept only for the first run.
-const exprCtx = createContext({}, { name: 'xrules-expr' });
-const exprFns = new Map<string, (scope: any) => any>();
+// Evaluate a single expression that returns a value. Used by Transform nodes in flows and Formula rules.
+// Each distinct expression is read once and then worked out with the scope of each call.
+const read = new Map<string, Read>();
 export function evalExpression(expr: string, scope: Record<string, any>, timeoutMs = 1000): any {
-  let fn = exprFns.get(expr);
+  let fn = read.get(expr);
   if (!fn) {
-    const script = new Script(`(function (__scope) { with (__scope) { return (${expr}); } })`, { filename: 'expr.js' });
-    fn = script.runInContext(exprCtx, { timeout: timeoutMs, displayErrors: true }) as (scope: any) => any;
-    if (exprFns.size > 20_000) exprFns.clear();
-    exprFns.set(expr, fn);
+    fn = readExpression(expr);
+    if (read.size > 20_000) read.clear();
+    read.set(expr, fn);
   }
-  return fn(scope);
+  return fn(scope, timeoutMs);
+}
+
+/** Why an expression that is good JavaScript, and worked before the reader, is not read any more; null = it is read, or never was right. */
+export function noLongerRead(expr: string): string | null {
+  try { readExpression(expr); return null; } catch (e: any) { try { new Script(`(${expr}\n)`); return e.message; } catch { return null; } }   // compiled, never run
+}
+/** A condition of a flow: what cannot be worked out counts as no. One that only stopped being allowed is an error: as "no" it would change the decision in silence. */
+const GONE = /^(Array|Set|Map|RegExp|Intl|Symbol|BigInt) is not defined$|^Array is not a function$|\b(push|pop|shift|unshift|splice|fill|copyWithin) is not a function$/;
+export function holds(expr: string, scope: Record<string, any>): boolean {
+  try { return !!evalExpression(expr, scope); } catch (e: any) {
+    const why = GONE.test(e?.message) ? e.message : noLongerRead(expr);
+    if (why) throw new Error(`The condition "${expr.length > 80 ? `${expr.slice(0, 80)}...` : expr}" is not allowed any more: ${why}`);
+    return false;
+  }
 }

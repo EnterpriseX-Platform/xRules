@@ -7,7 +7,7 @@ const router = Router();
 router.post('/', authMiddleware, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { rule_id, input, context } = req.body;
-    const result = await executeService.executeRule(rule_id, input, context, req.user!);
+    const result = await executeService.executeRule(rule_id, input, executeService.callerContext(context), req.user!);
     res.json({ success: true, data: result });
   } catch (err) { next(err); }
 });

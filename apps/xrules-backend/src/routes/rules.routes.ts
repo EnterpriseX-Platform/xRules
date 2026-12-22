@@ -111,7 +111,7 @@ router.get('/by-alias/:alias', authMiddleware, async (req, res, next) => {
 });
 
 router.get('/:id/used-by', authMiddleware, async (req: Request, res: Response, next: NextFunction) => {
-  try { const { usedBy } = await import('../platform/scope.js'); res.json({ success: true, data: await usedBy('rule', req.params.id) }); } catch (err) { next(err); }
+  try { const { usedBy } = await import('../platform/scope.js'); res.json({ success: true, data: await usedBy('rule', req.params.id, req.user!) }); } catch (err) { next(err); }
 });
 
 export default router;

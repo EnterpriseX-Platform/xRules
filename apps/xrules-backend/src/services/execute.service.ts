@@ -1,15 +1,16 @@
 import axios from 'axios';
 import { env } from '../config/env.js';
 import { prisma } from '../config/database.js';
-import { NotFoundError, ForbiddenError, ValidationError } from '../utils/errors.js';
+import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { callAIAgent } from './llm.service.js';
-import { runScripting, evalExpression, setSolveResolver } from './sandbox.service.js';
+import { runScripting, evalExpression, noLongerRead, setSolveResolver } from './sandbox.service.js';
 import { runFlow } from './flow-runtime.service.js';
 import { dispatch as dispatchWebhook } from './webhooks.service.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { evaluateTable, expandForEngine, usesGroupsOrReasons, DATE_FUNCS, withTopicDate } from './table-eval.js';
 import { compileExpr, getter, pathsOf, asWordValue } from './expr.js';
 import { evalTable, tableWords } from './rule-tables.js';
+import { assertModelReach, canOpen, deeper, ruleInReach, type Run } from '../platform/scope.js';
 export { asWordValue };
 
 /** The project's reason codes, for tables whose lines add reasons. */
@@ -30,39 +31,37 @@ export async function reasonCatalogue(projectId: string) {
 }
 
 // Wire DR.solve() in the sandbox so SCRIPT rules can chain into other rules.
-// We resolve by id, slug, or alias (project-scoped via the originating rule).
-// System user is used because the script runs server-side without a JWT.
+// We resolve by id, slug, or alias from the originating rule's project, then its organization.
+// System user is used because the script runs server-side without a JWT; the person it runs for travels along (Run).
 const SYSTEM_USER: AuthUser = { userId: '__system__', email: 'system@xrules', tenantId: '*', roles: ['OWNER'] } as any;
 let solveResolverWired = false;
 function ensureSolveResolver() {
   if (solveResolverWired) return;
   solveResolverWired = true;
-  setSolveResolver(async (slugOrId: string, payload: any) => {
-    const target = await resolveRuleByAny(slugOrId);
-    if (!target) throw new Error(`DR.solve: rule '${slugOrId}' not found`);
-    const result = await executeRule(target.id, payload || {}, {}, SYSTEM_USER);
-    return (result as any).output;
+  setSolveResolver(async (slugOrId: string, payload: any, opts?: Run) => {
+    if (!opts?.projectId) throw new Error('DR.solve: this run belongs to no project');
+    return solveIn(opts, String(slugOrId), payload, `DR.solve: rule '${slugOrId}' not found`);
   });
 }
-async function resolveRuleByAny(slugOrId: string) {
-  const looksLikeId = /^[a-z0-9]{20,30}$/i.test(slugOrId);
-  if (looksLikeId) {
-    const r = await prisma.rule.findUnique({ where: { id: slugOrId } });
-    if (r) return r;
-  }
-  return prisma.rule.findFirst({ where: { OR: [{ slug: slugOrId }, { alias: slugOrId }] } });
+/** Run a rule that a script or a flow names, for the run that names it. */
+export async function solveIn(run: Run, ref: string, payload: any, missing: string) {
+  const by = deeper(run);
+  const target = await ruleInReach(run, ref);
+  if (!target) throw new Error(missing);
+  return ((await executeRule(target.id, payload || {}, {}, SYSTEM_USER, { by })) as any).output;
 }
 
 // In-process executors for rule kinds that don't go through the Rust engine:
 // AI Agent (LLM), Scorecard, Scripting Rule, Lookup Table.
-export async function tryLocalExecutor(rule: any, input: any, context: any, words?: string[]): Promise<any | null> {
+export async function tryLocalExecutor(rule: any, input: any, context: any, words?: string[], by: Run = {}): Promise<any | null> {
+  const run = { projectId: rule.projectId as string, userId: by.userId ?? undefined, depth: by.depth || 0 };
   switch (rule.type) {
     case 'AI_AGENT': return callAIAgent(rule.definition, {
       input, ruleVariables: rule.ruleVariables, outputSchema: rule.outputSchema, projectId: rule.projectId,
     });
     case 'SCORECARD': return runScorecard(rule.definition, input);
     case 'DECISION_TREE': return rule.definition?.root ? runDecisionTree(rule.definition.root, input) : null;
-    case 'SCRIPT':    return runScripting(rule.definition, input, rule.ruleVariables);
+    case 'SCRIPT':    ensureSolveResolver(); return runScripting(rule.definition, input, rule.ruleVariables, run);
     case 'FORMULA':   return runFormula(rule.definition, input, rule.ruleVariables, Array.isArray(rule.definition?.lines) && rule.projectId ? words ?? await wordPaths(rule.projectId) : []);
     case 'LOOKUP':    return runLookup(rule.definition, input);
     case 'NEXT_BEST_OFFER': {
@@ -70,7 +69,7 @@ export async function tryLocalExecutor(rule: any, input: any, context: any, word
       const d: any = rule.definition || {};
       if (!d.setId) throw new Error('Next best offer rule needs definition.setId (the offer set)');
       const { decide } = await import('../platform/adaptive.js');
-      return decide(String(d.setId), input || {}, { record: d.record !== false });
+      return decide(String(d.setId), input || {}, { record: d.record !== false, run });
     }
     case 'MODEL_CALL': {
       // { model: "<slug>", version?: 3, forEach?: "items", fields?: [...] } — predictions from the pinned version, else the published one
@@ -79,18 +78,14 @@ export async function tryLocalExecutor(rule: any, input: any, context: any, word
       const pick = (o: any) => (Array.isArray(d.fields) && d.fields.length ? Object.fromEntries(d.fields.map((f: string) => [f, o?.[f]])) : o);
       const list = d.forEach ? String(d.forEach).split('.').reduce((o: any, k: string) => o?.[k], input) : null;
       const rows = Array.isArray(list) ? list.map(pick) : [pick(input)];
+      await assertModelReach(run, String(d.model));
       const { predict } = await import('../platform/ml.js');
       const r = await predict(rule.projectId, String(d.model), rows, d.version ? { version: Number(d.version) } : {});
       return Array.isArray(list) ? { model: r.model, version: r.version, results: r.results } : { model: r.model, version: r.version, ...r.results[0] };
     }
     case 'RULE_FLOW': {
       const graph = (rule.definition && rule.definition.graph) || rule.definition;
-      return runFlow(graph, input, async (slug, payload) => {
-        const target = await resolveRuleByAny(slug);
-        if (!target) throw new Error(`RULE_FLOW: rule '${slug}' not found`);
-        const result = await executeRule(target.id, payload || {}, {}, SYSTEM_USER);
-        return (result as any).output;
-      }, { projectId: rule.projectId });
+      return runFlow(graph, input, (slug, payload) => solveIn(run, slug, payload, `RULE_FLOW: rule '${slug}' not found`), run);
     }
     default: return null;
   }
@@ -235,7 +230,8 @@ function runFormula(def: any, input: any, vars?: any, words?: string[]): any {
   const src = def?.source ?? def?.expression;
   if (!src) throw new Error('Formula rule has no source');
   // fields are reachable both as input.x and as bare x
-  return evalExpression(String(src), { ...(input || {}), input, ruleVariables: vars || {}, Math, Date, JSON, parseInt, parseFloat, isNaN, isFinite });
+  try { return evalExpression(String(src), { ...(input || {}), input, ruleVariables: vars || {}, Math, Date, JSON, parseInt, parseFloat, isNaN, isFinite }); }
+  catch (e) { const why = noLongerRead(String(src)); throw why ? new ValidationError(`The formula is not allowed any more: ${why}`) : e; }
 }
 
 // Decision Tree as the studio designs it: { root: { type:'if', conditions, orGroups, then, else } | { type:'then', outputs } }.
@@ -288,55 +284,44 @@ function runLookup(def: any, input: any): any {
   return found || null;
 }
 
-/** Runs a rule with its topic's decision date (or the case's own) unless a topic run already set one. */
-export async function executeRule(ruleId: string, input: any, context: any, user: AuthUser) {
-  return withTopicDate(input, async () => {
-    const r = ruleId ? await prisma.rule.findFirst({ where: { OR: [{ id: ruleId }, { slug: ruleId }, { alias: ruleId }] }, select: { topicId: true } }).catch(() => null) : null;
-    const t = r?.topicId ? await prisma.topic.findFirst({ where: { id: r.topicId }, select: { settings: true } }).catch(() => null) : null;
-    return (t?.settings as any)?.decisionDate || null;
-  }, () => executeRuleIn(ruleId, input, context, user));
+/** The context a caller sent, without the names the server keeps for itself. */
+export const callerContext = (c: any): Record<string, any> => (c && typeof c === 'object' && !Array.isArray(c) ? Object.fromEntries(Object.entries(c).filter(([k]) => !k.startsWith('__'))) : {});
+
+/** The rule a request names. A person: by id, slug or alias, among the rules they may open. The server names rules by id. */
+async function ruleNamed(ref: string, user: AuthUser) {
+  const include = { project: { include: { workspace: true } } };
+  const server = user.userId === SYSTEM_USER.userId; const person = String(user.userId);
+  const hit = await prisma.rule.findUnique({ where: { id: ref }, include });
+  if (hit || server) return hit && (server || await canOpen(hit.projectId, person)) ? hit : null;
+  const tenant = (user as any).tenant?.id;
+  const found = await prisma.rule.findMany({ where: { OR: [{ slug: ref }, { alias: ref }], project: tenant ? { workspaceId: tenant } : { workspace: { members: { some: { userId: person } } } } }, include, orderBy: { createdAt: 'asc' } });
+  for (const r of found) if (await canOpen(r.projectId, person)) return r;
+  return null;
 }
-async function executeRuleIn(ruleId: string, input: any, context: any, user: AuthUser) {
-  ensureSolveResolver();
+
+/** What the server's own code hands over with a run, apart from the caller's context: the rule row it already holds
+ *  (then the caller keeps its own record: no lookup, no execution row, no webhook), and who the run is for. */
+export interface Handed { rule?: any; definition?: any; words?: string[]; filled?: boolean; by?: Run }
+
+/** Runs a rule with its topic's decision date (or the case's own) unless a topic run already set one. */
+export async function executeRule(ruleId: string, input: any, context: any, user: AuthUser, handed: Handed = {}) {
   if (!ruleId || !input) {
     throw new ValidationError('Rule ID and input are required');
   }
-
-  // a topic run hands over the rule row it already holds and keeps its own record: no lookup, no execution row, no webhook
-  const inline = context?.__rule;
-  let words: string[] | undefined; let filled = false;
-  if (inline) { const { __rule, __words, __filled, ...rest } = context; context = rest; words = __words; filled = !!__filled; }
-  // Accept id, slug, or alias
-  const looksLikeId = /^[a-z0-9]{20,30}$/i.test(ruleId);
-  let rule: any = inline ? inline : looksLikeId
-    ? await prisma.rule.findUnique({
-        where: { id: ruleId },
-        include: { project: { include: { workspace: true } } },
-      })
-    : null;
-  if (!rule) {
-    rule = await prisma.rule.findFirst({
-      where: { OR: [{ slug: ruleId }, { alias: ruleId }] },
-      include: { project: { include: { workspace: true } } },
-    });
-  }
+  const rule: any = handed.rule ?? await ruleNamed(String(ruleId), user);
   if (!rule) {
     throw new NotFoundError('Rule');
   }
+  return withTopicDate(input, async () => {
+    const t = rule.topicId ? await prisma.topic.findFirst({ where: { id: rule.topicId, projectId: rule.projectId }, select: { settings: true } }).catch(() => null) : null;
+    return (t?.settings as any)?.decisionDate || null;
+  }, () => executeRuleIn(rule, input, callerContext(context), user, handed));
+}
+async function executeRuleIn(rule: any, input: any, context: any, user: AuthUser, { rule: inline, definition, words, filled, by }: Handed) {
   // a topic run hands over the definition it works with; settings are filled for the product this run is for
-  if (context?.__definition) { rule = { ...rule, definition: context.__definition }; const { __definition, ...rest } = context; context = rest; }
+  if (definition) rule = { ...rule, definition };
   if (!filled) rule = await (await import('../platform/product-settings.js')).withSettings(rule, input);
-
-  // System user (used by DR.solve chained calls) skips membership check —
-  // the originating call already validated the caller, so we trust the chain.
-  if (user.userId !== '__system__') {
-    const membership = await prisma.workspaceMember.findFirst({
-      where: { workspaceId: rule.project.workspaceId, userId: user.userId },
-    });
-    if (!membership) {
-      throw new ForbiddenError('Access denied');
-    }
-  }
+  const run: Run = by ?? { userId: user.userId === SYSTEM_USER.userId ? undefined : String(user.userId) };
 
   const startTime = Date.now();
 
@@ -348,7 +333,7 @@ async function executeRuleIn(ruleId: string, input: any, context: any, user: Aut
       ? evaluateTable(rule.definition, input, await reasonCatalogue(rule.projectId))
       : rule.type === 'DECISION_TABLE' && String((rule.definition as any)?.hitPolicy).toUpperCase() === 'EVALUATE_ALL'
       ? executeDmnLocally(rule, input)
-      : await tryLocalExecutor(rule, input, context, words);
+      : await tryLocalExecutor(rule, input, context, words, run);
     if (local !== null) {
       output = local;
     } else
@@ -375,6 +360,7 @@ async function executeRuleIn(ruleId: string, input: any, context: any, user: Aut
 
       output = shapeByHitPolicy(rule, applyElseRow(rule, engineResponse.data && typeof engineResponse.data === 'object' && 'output' in engineResponse.data ? engineResponse.data.output : engineResponse.data));
     } catch (engineError: any) {
+      if (engineError instanceof ValidationError) throw engineError;
       // Only fallback to local DMN for connection errors, not for all errors
       const isConnectionError = engineError?.code === 'ECONNREFUSED' || engineError?.code === 'ENOTFOUND' || engineError?.code === 'ETIMEDOUT';
       if (isConnectionError && rule.type === 'DECISION_TABLE') {
@@ -486,6 +472,15 @@ export function shapeByHitPolicy(rule: any, out: any): any {
   return cols;
 }
 
+// A tree kept as a step graph runs in the engine, which only works things out: a step there that calls an address,
+// a model or another rule would skip the checks those steps have here (flow-runtime).
+const ENGINE_STEPS = new Set(['apiInput', 'condition', 'transform', 'decisionTable']);
+export function engineSteps(def: any): any {
+  const other = (Array.isArray(def?.nodes) ? def.nodes : []).find((n: any) => !ENGINE_STEPS.has(String(n?.type)));
+  if (other) throw new ValidationError(`Step '${other?.type}' does not run inside this kind of rule; use a flow`);
+  return def;
+}
+
 export function transformDefinitionForEngine(rule: any): any {
   const def = rule.definition as any;
 
@@ -557,7 +552,7 @@ export function transformDefinitionForEngine(rule: any): any {
   }
 
   // For other types, pass definition as-is
-  return def;
+  return engineSteps(def);
 }
 
 export function executeDmnLocally(rule: any, input: any): any {

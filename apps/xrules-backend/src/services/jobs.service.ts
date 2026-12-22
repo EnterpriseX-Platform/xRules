@@ -5,6 +5,7 @@ import { env } from '../config/env.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertProjectAccess } from './_access.js';
+import { engineSteps } from './execute.service.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 const fmt = (j: any) => ({
@@ -35,7 +36,7 @@ async function runAsync(jobId: string) {
     const resp = await axios.post(
       `${env.engineHubUrl}/api/v1/execute`,
       {
-        rule: { type: 'WORKFLOW', engine: 'flow', definition: job.flow.graph },
+        rule: { type: 'WORKFLOW', engine: 'flow', definition: engineSteps(job.flow.graph) },
         input: job.input,
         context: { flow_id: job.flowId, version: job.flowVersion, correlation_id: job.correlationId },
       },

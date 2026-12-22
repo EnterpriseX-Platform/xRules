@@ -18,9 +18,10 @@ const fan = (join: any, slugs = ['a', 'b', 'c'], extra: any[] = [], extraEdges: 
 
 test('parallel runs the lines at the same time and the join keeps them in line order', async () => {
   await runFlow(fan({}), {}, solve);   // warm up (first run loads modules)
-  const t0 = Date.now(); const trace: any[] = [];
-  const out = await runFlow(fan({ strategy: 'priority' }), {}, solve, { trace });
-  assert.ok(Date.now() - t0 < 90, 'ran together, not one after another');
+  let now = 0, most = 0; const trace: any[] = [];   // counted, not timed: a busy machine is slow but still runs them together
+  const counted = async (slug: string) => { most = Math.max(most, ++now); try { return await solve(slug); } finally { now--; } };
+  const out = await runFlow(fan({ strategy: 'priority' }), {}, counted, { trace });
+  assert.equal(most, 3, 'ran together, not one after another');
   assert.deepEqual(out.parallel.list.map((x: any) => x.branch), ['a', 'b', 'c']);
   assert.equal(out.summary.approved, 2);
   assert.equal(out.summary.best.branch, 'c');

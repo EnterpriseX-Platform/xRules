@@ -14,11 +14,14 @@
 // Anything else is a no-op (visited but doesn't change context). This lets us
 // render fancy node palettes in the UI without breaking execution.
 
-import { evalExpression } from './sandbox.service.js';
+import { evalExpression, holds } from './sandbox.service.js';
 import * as strategy from './strategy.js';
 import * as datasets from '../data/datasets-runtime.js';
 import { checkFile, type Finding, type TemplateSpec } from '../data/files.js';
 import { prisma } from '../config/database.js';
+import { NotFoundError } from '../utils/errors.js';
+import { safeFetch } from '../utils/safe-fetch.js';
+import { assertModelReach, assertReach, deeper, tooDeep, type Run } from '../platform/scope.js';
 
 // Decision-flow data nodes (Data Layer):
 //   enrich    { dataset, forEach?: "input.items", key: ["{{item.itemCode}}","{{input.context.fiscalYear}}"],
@@ -30,6 +33,9 @@ import { prisma } from '../config/database.js';
 //   output.findings[]  or  output.pass === false / output.valid === false (+ message, severity, lineId, field)
 export interface FlowOptions {
   projectId?: string;
+  /** the person the flow runs for, and how far down a chain of rules and flows it is (platform/scope.ts Run) */
+  userId?: string;
+  depth?: number;
   /** run another (published) flow by slug — used by the callDecisionFlow step */
   callFlow?: (slug: string, input: any) => Promise<any>;
   /** collect a step-by-step trace (Rule Trace) */
@@ -74,6 +80,21 @@ function dataCtx(ctx: any): DataCtx {
   return ctx.__data;
 }
 
+const runOf = (o: FlowOptions): Run => ({ projectId: o.projectId, userId: o.userId, depth: o.depth });
+/** The flow's project; without one a step that names something of a project does not run. */
+function home(o: FlowOptions, step: string): string { if (!o.projectId) throw new Error(`${step} needs a project`); return o.projectId; }
+/** A data set may sit in another project of the organization: the person the flow runs for must be able to open that one. */
+async function assertDataset(slug: string, o: FlowOptions) {
+  if (!o.projectId || !o.userId) return;
+  const d = await datasets.findDataset(o.projectId, slug);
+  if (d) await assertReach(d.projectId, runOf(o), `Data Set '${slug}'`);
+}
+/** Run a product for a flow: one of the flow's own organization only. */
+async function decideProduct(topicId: string, input: any, o: FlowOptions, cacheMs?: number): Promise<any> {
+  const { decide } = await import('../platform/experiments.js');
+  return decide(topicId, input, { ...(cacheMs !== undefined && { cacheMs }), run: deeper(runOf(o)) });
+}
+
 async function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   let t: NodeJS.Timeout;
   return Promise.race([p, new Promise<T>((_, rej) => { t = setTimeout(() => rej(new Error(`timeout after ${ms} ms`)), ms); })]).finally(() => clearTimeout(t));
@@ -85,6 +106,7 @@ async function runEnrich(data: any, ctx: any, opts: FlowOptions) {
   const items: any[] = data.forEach ? (readPath(ctx, String(data.forEach)) || []) : [null];
   const timeoutMs = Number(data.timeoutMs || process.env.XRULES_LOOKUP_TIMEOUT_MS || 2000);   // per lookup; a miss becomes a SKIPPED finding
   try {
+    await assertDataset(String(data.dataset), opts);
     await withTimeout(Promise.all(items.map(async (item) => {
       const scope = item === null ? ctx : { ...ctx, item };
       const key = (data.key || []).map((k: string) => { const v = renderTemplate(k, scope); return v == null ? '' : String(v).trim(); }).join('|');
@@ -174,15 +196,17 @@ function renderTemplate(tpl: any, ctx: Record<string, any>): any {
   });
 }
 
+// own fields only: what every object inherits (its constructor) is not data
+const own = (o: any, k: string) => (o !== null && o !== undefined && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined);
 function readPath(obj: any, path: string): any {
   const parts = path.split('.');
   let cur = obj;
   for (const p of parts) {
     if (cur == null) return undefined;
     // a rule that returns one matching row gives [ {…} ] — "result.decision" reads into that row
-    if (Array.isArray(cur) && !/^\d+$/.test(p)) cur = cur.length === 1 ? cur[0] : cur.map((x: any) => x?.[p]);
+    if (Array.isArray(cur) && !/^\d+$/.test(p)) cur = cur.length === 1 ? cur[0] : cur.map((x: any) => own(x, p));
     if (Array.isArray(cur) && !/^\d+$/.test(p)) return cur;
-    cur = cur?.[p];
+    cur = own(cur, p);
   }
   return cur;
 }
@@ -310,8 +334,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         // a product's own extra rules before its decision; their answers join the request
         for (const slug of ctx.route?.before || []) { const o = await solve(String(slug), mapped); if (o && typeof o === 'object' && !Array.isArray(o)) mapped = { ...mapped, ...o }; }
         // a running champion / challenger split on the product decides which side answers (recorded per call)
-        const { decide } = await import('../platform/experiments.js');
-        const r: any = await decide(String(topicId), mapped, { cacheMs: Number(data.cacheMs ?? 10_000) });
+        const r: any = await decideProduct(String(topicId), mapped, opts, Number(data.cacheMs ?? 10_000));
         ctx[data.outputAs || 'decision'] = r.output;
         if (r.release) ctx.release = r.release;
         for (const slug of ctx.route?.after || []) { const o = await solve(String(slug), { ...mapped, ...r.output }); if (o && typeof o === 'object' && !Array.isArray(o)) ctx[data.outputAs || 'decision'] = { ...ctx[data.outputAs || 'decision'], ...o }; }
@@ -340,16 +363,16 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         // the run itself is recorded with the call; a webhook, when set, gets the envelope (not awaited)
         const gw = await import('../platform/gateway-flow.js');
         ctx.envelope = gw.envelope(ctx);
-        if (data.webhook) fetch(String(data.webhook), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(ctx.envelope) }).catch(() => {});
+        if (data.webhook) safeFetch(String(data.webhook), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(ctx.envelope) }).catch(() => {});
         stepOut = { product: ctx.envelope.product, outcome: ctx.envelope.outcome, ...(ctx.__fired ? { branches: ctx.__fired.map((f: any) => `${f.step}: ${f.branch}`) } : {}) };
         break;
       }
 
       case 'lookup': {
         // single key lookup into a Data Set: { dataset, key: [...templates], outputAs }
-        if (!opts.projectId) throw new Error('lookup needs a project');
+        const project = home(opts, 'lookup'); await assertDataset(String(data.dataset), opts);
         const key = (data.key || []).map((k: string) => { const v = renderTemplate(k, ctx); return v == null ? '' : String(v).trim(); }).join('|');
-        const r = await datasets.lookup(opts.projectId, String(data.dataset), key);
+        const r = await datasets.lookup(project, String(data.dataset), key);
         dataCtx(ctx).lineage[String(data.dataset)] = r.snapshotAt || '';
         ctx[data.outputAs || 'found'] = r.found ? r.data : null;
         stepOut = { key, found: r.found };
@@ -397,7 +420,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
           : typeof data.body === 'string' ? renderTemplate(data.body, ctx) : JSON.stringify(renderObject(data.body, ctx));
         const ac = new AbortController(); const timer = setTimeout(() => ac.abort(), Number(data.timeoutMs) || 10_000);
         try {
-          const r = await fetch(url, { method, body, signal: ac.signal, headers: { 'Content-Type': 'application/json', ...(data.headers || {}) } });
+          const r = await safeFetch(url, { method, body, signal: ac.signal, headers: { 'Content-Type': 'application/json', ...(data.headers || {}) } });
           const text = await r.text();
           let parsed: any = text; try { parsed = JSON.parse(text); } catch {}
           if (!r.ok) throw new Error(`HTTP step '${cur.id}': ${method} ${url} answered ${r.status}`);
@@ -409,7 +432,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         break;
       }
 
-      case 'items': stepOut = await strategy.items(data, ctx, opts.projectId); break;
+      case 'items': if (data.dataset) await assertDataset(String(data.dataset), opts); stepOut = await strategy.items(data, ctx, opts.projectId); break;
       case 'screen': stepOut = strategy.filter(data, ctx, stepLabel(cur) || 'Filter'); break;
       case 'score': stepOut = await strategy.score(data, ctx, solve); break;
       case 'rank': stepOut = strategy.rank(data, ctx); break;
@@ -437,7 +460,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         if (!data.setId) throw new Error(`Next best offer step '${stepLabel(cur) || cur.id}' has no offer set`);
         const customer = data.from ? readPath(ctx, String(data.from)) : (ctx.input?.body ?? ctx.input);
         const { decide } = await import('../platform/adaptive.js');
-        const r = await decide(String(data.setId), customer || {}, { record: data.record !== false });
+        const r = await decide(String(data.setId), customer || {}, { record: data.record !== false, run: runOf(opts) });
         ctx[data.outputAs || 'offers'] = r; stepOut = { decisionId: r.decisionId, offered: r.offers.map((o: any) => o.offer) };
         break;
       }
@@ -448,8 +471,9 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         const row = Array.isArray(data.fields) && data.fields.length
           ? Object.fromEntries(data.fields.filter((f: any) => f?.name).map((f: any) => [f.name, readPath(ctx, String(f.from || `input.body.${f.name}`))]))
           : (ctx.input?.body ?? ctx.input);
+        await assertModelReach(runOf(opts), String(data.model));
         const { predict } = await import('../platform/ml.js');
-        const r: any = await predict(opts.projectId!, String(data.model), [row]);
+        const r: any = await predict(home(opts, 'model'), String(data.model), [row]);
         const first = { ...(r?.results?.[0] || {}), model: r?.model, version: r?.version };
         ctx[data.outputAs || 'model'] = first; stepOut = first;
         break;
@@ -482,7 +506,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         if (!data.connection || !data.sql) { if (data.optional) { stepStatus = 'skipped'; stepNote = 'not set up'; break; } throw new Error(`Data lookup '${stepLabel(cur) || cur.id}' needs a connection and a query`); }
         const { resolveBySlug } = await import('./connections.service.js');
         const { query } = await import('../data/connectors.js');
-        const rc = await resolveBySlug(opts.projectId!, String(data.connection));
+        const rc = await resolveBySlug(home(opts, 'Data lookup'), String(data.connection));
         const params: any[] = [];
         const sql = String(data.sql).replace(/\{\{\s*([^}]+?)\s*\}\}/g, (_m: string, p: string) => { params.push(readPath(ctx, p)); return rc.type === 'oracle' ? `:${params.length}` : rc.type === 'mysql' ? '?' : `$${params.length}`; });
         const rows = await query(rc, sql, params, data.many ? 1000 : 1, Number(data.timeoutMs) || 5000);
@@ -495,7 +519,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         if (!data.connection || !data.table) { if (data.optional) { stepStatus = 'skipped'; stepNote = 'not set up'; break; } throw new Error(`Write to database '${stepLabel(cur) || cur.id}' needs a connection and a table`); }
         const { resolveBySlug } = await import('./connections.service.js');
         const { writeRows } = await import('../data/writers.js');
-        const rc = await resolveBySlug(opts.projectId!, String(data.connection));
+        const rc = await resolveBySlug(home(opts, 'Write to database'), String(data.connection));
         const row = Object.fromEntries((data.fields || []).filter((f: any) => f?.column).map((f: any) => [f.column, f.from ? readPath(ctx, String(f.from)) : f.value]));
         const n = await writeRows(rc, String(data.table), [row], { key: data.key?.length ? data.key : undefined });
         stepOut = { written: n };
@@ -543,7 +567,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         // rows of when → set values; first match (or every match, later rows win)
         const scope = { ...ctx, Math, Date, JSON };
         const rows: any[] = (data.rows || []).filter((r: any) => r);
-        const hits = rows.filter(r => { if (!String(r.when || '').trim()) return true; try { return !!evalExpression(String(r.when), scope); } catch { return false; } });
+        const hits = rows.filter(r => { if (!String(r.when || '').trim()) return true; return holds(String(r.when), scope); });
         const used = data.hit === 'all' ? hits : hits.slice(0, 1);
         const out: any = {}; for (const r of used) for (const f of (r.set || [])) if (f?.name) out[f.name] = f.from ? readPath(ctx, String(f.from)) : f.value;
         ctx[data.outputAs || 'table'] = out; stepOut = { matched: used.length, ...out };
@@ -553,7 +577,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
       case 'filterlist': {
         const list = readPath(ctx, String(data.from || 'input.body.items'));
         if (!Array.isArray(list)) throw new Error(`Filter list '${stepLabel(cur) || cur.id}': ${data.from || 'input.body.items'} is not a list`);
-        const kept = list.filter(x => { if (!data.where) return true; try { return !!evalExpression(String(data.where), { ...(typeof x === 'object' ? x : {}), item: x, Math, Date, JSON }); } catch { return false; } });
+        const kept = list.filter(x => { if (!data.where) return true; return holds(String(data.where), { ...(typeof x === 'object' ? x : {}), item: x, Math, Date, JSON }); });
         ctx[data.outputAs || 'kept'] = kept; stepOut = { from: list.length, kept: kept.length };
         break;
       }
@@ -587,7 +611,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         // a webhook (Teams / Slack incoming webhook or any URL) gets the message; not awaited unless asked
         if (!data.url) { stepStatus = 'skipped'; stepNote = 'no address set'; break; }
         const text = renderTemplate(String(data.message || '{{decision.outcome}}'), ctx);
-        const p = fetch(String(data.url), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, ...(data.withData ? { data: ctx.envelope ?? ctx.decision ?? null } : {}) }) });
+        const p = safeFetch(String(data.url), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, ...(data.withData ? { data: ctx.envelope ?? ctx.decision ?? null } : {}) }) });
         if (data.wait) { const r = await p; stepOut = { status: r.status }; } else { p.catch(() => {}); stepOut = { sent: true }; }
         break;
       }
@@ -605,20 +629,20 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         // ordered branches, the first that matches wins; each branch is its own out port, "else" when none match
         const branches: any[] = Array.isArray(data.branches) ? data.branches : [];
         const scope = { ...ctx, Math, Date, JSON };
-        const hit = branches.find(b => { try { return b?.condition ? !!evalExpression(String(b.condition), scope) : false; } catch { return false; } });
+        const hit = branches.find(b => { return b?.condition ? holds(String(b.condition), scope) : false; });
         pickedHandle = hit ? String(hit.id) : 'else';
         const fired = { step: data.label || 'Condition', branch: hit ? (hit.label || hit.condition) : 'Otherwise' };
         (ctx.__fired = ctx.__fired || []).push(fired);
         // a branch that names a product sends the request to that product's decision
         if (hit?.product) {
           const gw = await import('../platform/gateway-flow.js');
-          const r = (await gw.routes(opts.projectId!)).get(String(hit.product));
+          const r = (await gw.routes(home(opts, 'A branch to a product'))).get(String(hit.product));
           if (r) ctx.route = r; else stepNote = `No product '${hit.product}' on this gateway`;
         }
         if (!hit && data.gateway) {
           const gw = await import('../platform/gateway-flow.js');
           const asked = String(ctx.input?.params?.product ?? ctx.input?.body?.product ?? '');
-          ctx.unknownProduct = { error: { code: 'UNKNOWN_PRODUCT', message: asked ? `No product '${asked}' on this gateway` : 'Name the product in the path', products: [...(await gw.routes(opts.projectId!)).keys()] } };
+          ctx.unknownProduct = { error: { code: 'UNKNOWN_PRODUCT', message: asked ? `No product '${asked}' on this gateway` : 'Name the product in the path', products: [...(await gw.routes(home(opts, 'A gateway'))).keys()] } };
         }
         stepOut = { branch: fired.branch, ...(ctx.route ? { product: ctx.route.product } : {}) };
         break;
@@ -675,6 +699,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         // deterministic: answers in the order of the lines, whatever finished first
         const ok = result.filter(r => r.ok).sort((x, y) => x.order - y.order);
         const failed = result.filter(r => !r.ok).sort((x, y) => x.order - y.order);
+        const circle = failed.find(r => tooDeep(r.error)); if (circle) throw new Error(circle.error);
         const missing = children.map((c, i) => ({ name: branchName(c), order: i })).filter(x => !result.some(r => r.order === x.order));
         // a line's answer: the one value it made (bookkeeping such as the release or the fired branches left aside)
         const META = new Set(['release', '__fired', 'route', 'envelope', 'arm']);
@@ -720,9 +745,9 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
             try {
               outv[k] = data.flow && opts.callFlow ? await opts.callFlow(String(data.flow), payload)
                 : data.rule ? await solve(String(data.rule), payload)
-                : data.topicId ? (await (await import('../platform/experiments.js')).decide(String(data.topicId), { ...payload, ...(typeof list[k] === 'object' ? list[k] : {}) })).output
+                : data.topicId ? (await decideProduct(String(data.topicId), { ...payload, ...(typeof list[k] === 'object' ? list[k] : {}) }, opts)).output
                 : list[k];
-            } catch (e: any) { errs.push({ index: k, message: String(e?.message || e) }); outv[k] = null; }
+            } catch (e: any) { if (tooDeep(e)) throw e; errs.push({ index: k, message: String(e?.message || e) }); outv[k] = null; }
           }
         };
         await Promise.all(Array.from({ length: Math.min(limit, max) }, worker));
@@ -740,7 +765,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
           const r: any = {};
           for (const m of (data.measures || [{ name: 'count', op: 'count' }])) {
             if (!m?.name) continue;
-            const keep = m.where ? rs.filter(x => { try { return !!evalExpression(String(m.where), { ...x, row: x, Math, Date, JSON }); } catch { return false; } }) : rs;
+            const keep = m.where ? rs.filter(x => { return holds(String(m.where), { ...x, row: x, Math, Date, JSON }); }) : rs;
             const vals = keep.map(x => Number(readPath(x, String(m.field || 'value')))).filter(v => Number.isFinite(v));
             switch (m.op) {
               case 'count': r[m.name] = keep.length; break;
@@ -788,6 +813,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
     }
 
     } catch (err: any) {
+      if (tooDeep(err)) { pushTrace(opts, cur, kind, t0, 'error', { note: err.message }); throw err; }
       // "Try again": a failing step runs again up to data.retries times, waiting data.retryWaitMs between tries
       const tries = (attempts.get(cur.id) || 0);
       if (Number(data.retries) > tries) {
@@ -826,6 +852,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
 
 function setPath(obj: any, path: string, val: any) {
   const parts = path.split('.');
+  if (parts.includes('__proto__')) throw new Error(`'${path}' is not a name for a value`);   // it would change every object of the server
   let cur = obj;
   for (let i = 0; i < parts.length - 1; i++) {
     const k = parts[i];

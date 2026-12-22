@@ -5,10 +5,12 @@ import crypto from 'crypto';
 import { prisma } from '../config/database.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
+import { requestCtx } from './testmode.service.js';
 
 export const tempPassword = () => 'Xr-' + crypto.randomBytes(6).toString('hex');
 
 export async function assertSystemAdmin(userId: string) {
+  if (requestCtx.getStore()?.actor) throw new ForbiddenError('Return to your own account first');
   const u = await prisma.user.findUnique({ where: { id: userId }, select: { isSystemAdmin: true, disabled: true } });
   if (!u?.isSystemAdmin || u.disabled) throw new ForbiddenError('System admins only');
 }

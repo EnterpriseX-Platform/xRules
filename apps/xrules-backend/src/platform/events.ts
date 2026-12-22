@@ -11,6 +11,7 @@
 // Idempotency: each event id is recorded once per flow (queue_jobs.dedupeKey `evt:{flowId}:{eventId}`, kept 7 days);
 // a redelivered event that already finished is skipped and counted as a duplicate.
 // Every API copy runs consumers in the same group, so Kafka spreads partitions across copies.
+import { safeSockets } from '../utils/safe-fetch.js';
 import crypto from 'node:crypto';
 import { Kafka, logLevel, type Consumer, type Producer, type Admin, type SASLOptions } from 'kafkajs';
 import { prisma } from '../config/database.js';
@@ -54,11 +55,13 @@ export function kafkaFrom(conf: any) {
   if (!brokers.length) throw new Error('The Kafka connection has no brokers');
   const user = conf.username || conf.sasl?.username;
   const sasl = user ? ({ mechanism: String(conf.saslMechanism || conf.sasl?.mechanism || 'plain').toLowerCase(), username: user, password: conf.password || conf.sasl?.password || '' } as SASLOptions) : undefined;
-  return new Kafka({ clientId: conf.clientId || 'xrules', brokers, ssl: conf.ssl === true || conf.ssl === 'true', sasl, logLevel: logLevel.NOTHING, connectionTimeout: 5000, requestTimeout: 15000 });
+  return new Kafka({ clientId: conf.clientId || 'xrules', brokers, ssl: conf.ssl === true || conf.ssl === 'true', sasl, logLevel: logLevel.NOTHING, connectionTimeout: 5000, requestTimeout: 15000, socketFactory: safeSockets as any });
 }
 
+// a slug names a connection of the project; an id may name one of another project of the same organization (the shared hub)
+const kafkaRef = (projectId: string, ref: string) => ({ type: 'KAFKA' as const, OR: [{ id: ref, project: { workspace: { projects: { some: { id: projectId } } } } }, { projectId, slug: ref }] });
 async function clusterOf(projectId: string, ref: string) {
-  const c = await prisma.connection.findFirst({ where: { type: 'KAFKA', OR: [{ id: ref }, { projectId, slug: ref }] } });
+  const c = await prisma.connection.findFirst({ where: kafkaRef(projectId, ref) });
   if (!c) throw new Error(`Kafka connection '${ref}' not found`);
   const raw = JSON.parse(decrypt(c.configEnc));
   const { resolveConfig, currentEnv } = await import('../data/connectors.js');
@@ -159,7 +162,7 @@ async function reconcile() {
   const ids = new Set(want.map(w => w.flow.id));
   for (const id of [...running.keys()]) if (!ids.has(id)) await stop(id);
   for (const { flow, cfg } of want) {
-    const conn = await prisma.connection.findFirst({ where: { type: 'KAFKA', OR: [{ id: cfg.connection }, { projectId: flow.projectId, slug: cfg.connection }] }, select: { updatedAt: true } });
+    const conn = await prisma.connection.findFirst({ where: kafkaRef(flow.projectId, cfg.connection), select: { updatedAt: true } });
     const hash = crypto.createHash('sha1').update(JSON.stringify([cfg, flow.version, conn?.updatedAt])).digest('hex');
     if (running.get(flow.id)?.hash === hash) continue;
     await stop(flow.id);

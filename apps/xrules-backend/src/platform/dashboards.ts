@@ -390,8 +390,10 @@ export async function reportText(d: any, user: AuthUser): Promise<string> {
   }
   return lines.join('\n') || 'No figures in this period';
 }
+/** `user`: the person who asked; none when the schedule sends it. */
 export async function sendReport(id: string, user?: AuthUser) {
   const d = await prisma.dashboard.findUnique({ where: { id } }); if (!d) throw new NotFoundError('Dashboard');
+  if (user) { await assertProjectAccess(d.projectId, user); if (!d.shared && d.owner !== who(user)) throw new NotFoundError('Dashboard'); }
   const proj = await prisma.project.findUnique({ where: { id: d.projectId } }); if (!proj) return;
   const owner = await prisma.user.findFirst({ where: { email: d.owner || '' } });
   const actor: AuthUser = user || ({ userId: owner?.id || '__system__', email: d.owner || 'report', tenantId: '*', roles: ['OWNER'] } as any);

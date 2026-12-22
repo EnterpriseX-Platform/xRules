@@ -132,7 +132,7 @@ export async function listMembers(workspaceId: string, user: AuthUser) {
   const membership = await prisma.workspaceMember.findFirst({
     where: { workspaceId: workspace.id, userId: user.userId },
   });
-  if (!membership) throw new ForbiddenError('Access denied');
+  if (!membership) throw new NotFoundError('Tenant');
 
   const members = await prisma.workspaceMember.findMany({
     where: { workspaceId: workspace.id },
@@ -151,22 +151,41 @@ export async function listMembers(workspaceId: string, user: AuthUser) {
   }));
 }
 
-export async function updateMemberRole(workspaceId: string, memberId: string, role: string, user: AuthUser) {
+const ROLES = ['VIEWER', 'MEMBER', 'INTEGRATOR', 'ADMIN', 'OWNER'];
+
+/** The membership a person may change or remove: one of this tenant, and never of someone above their own role. */
+async function memberToChange(workspaceId: string, memberId: string, user: AuthUser, what: string) {
   const workspace = await prisma.workspace.findFirst({
     where: { OR: [{ id: workspaceId }, { slug: workspaceId }] },
   });
   if (!workspace) throw new NotFoundError('Tenant');
 
-  const myMembership = await prisma.workspaceMember.findFirst({
+  const mine = await prisma.workspaceMember.findFirst({
     where: { workspaceId: workspace.id, userId: user.userId },
   });
-  if (!myMembership || !['OWNER', 'ADMIN'].includes(myMembership.role)) {
-    throw new ForbiddenError('Only OWNER/ADMIN can change roles');
-  }
+  if (!mine) throw new NotFoundError('Tenant');
+  if (!['OWNER', 'ADMIN'].includes(mine.role)) throw new ForbiddenError(`Only OWNER/ADMIN can ${what}`);
+
+  const member = await prisma.workspaceMember.findFirst({ where: { id: memberId, workspaceId: workspace.id } });
+  if (!member) throw new NotFoundError('Member');
+  if (member.role === 'OWNER' && mine.role !== 'OWNER') throw new ForbiddenError('Only an owner can change owners');
+  return { mine, member };
+}
+
+async function assertNotLastOwner(member: { workspaceId: string; role: string }) {
+  if (member.role === 'OWNER' && (await prisma.workspaceMember.count({ where: { workspaceId: member.workspaceId, role: 'OWNER' } })) <= 1) throw new ValidationError('A tenant needs at least one owner');
+}
+
+export async function updateMemberRole(workspaceId: string, memberId: string, role: string, user: AuthUser) {
+  const { mine, member } = await memberToChange(workspaceId, memberId, user, 'change roles');
+  const next = String(role ?? '').toUpperCase();
+  if (!ROLES.includes(next)) throw new ValidationError(`Role must be one of ${ROLES.join(', ')}`);
+  if (ROLES.indexOf(next) > ROLES.indexOf(mine.role)) throw new ForbiddenError('You cannot give a role above your own');
+  if (next !== 'OWNER') await assertNotLastOwner(member);
 
   const updated = await prisma.workspaceMember.update({
-    where: { id: memberId },
-    data: { role: role.toUpperCase() as any },
+    where: { id: member.id },
+    data: { role: next as any },
     include: { user: { select: { id: true, name: true, email: true } } },
   });
 
@@ -174,17 +193,7 @@ export async function updateMemberRole(workspaceId: string, memberId: string, ro
 }
 
 export async function removeMember(workspaceId: string, memberId: string, user: AuthUser) {
-  const workspace = await prisma.workspace.findFirst({
-    where: { OR: [{ id: workspaceId }, { slug: workspaceId }] },
-  });
-  if (!workspace) throw new NotFoundError('Tenant');
-
-  const myMembership = await prisma.workspaceMember.findFirst({
-    where: { workspaceId: workspace.id, userId: user.userId },
-  });
-  if (!myMembership || !['OWNER', 'ADMIN'].includes(myMembership.role)) {
-    throw new ForbiddenError('Only OWNER/ADMIN can remove members');
-  }
-
-  await prisma.workspaceMember.delete({ where: { id: memberId } });
+  const { member } = await memberToChange(workspaceId, memberId, user, 'remove members');
+  await assertNotLastOwner(member);
+  await prisma.workspaceMember.delete({ where: { id: member.id } });
 }

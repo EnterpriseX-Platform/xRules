@@ -5,7 +5,7 @@ import { env } from '../config/env.js';
 import { apiKeyAuthMiddleware } from '../middleware/apiKeyAuth.js';
 import { NotFoundError } from '../utils/errors.js';
 import { parseSolverHeaders } from '../middleware/solverHeaders.js';
-import { tryLocalExecutor, engineHitPolicy, applyElseRow, shapeByHitPolicy, executeDmnLocally, reasonCatalogue } from '../services/execute.service.js';
+import { tryLocalExecutor, engineHitPolicy, applyElseRow, shapeByHitPolicy, executeDmnLocally, reasonCatalogue, callerContext, engineSteps, solveIn } from '../services/execute.service.js';
 import { evaluateTable, expandForEngine, usesGroupsOrReasons } from '../services/table-eval.js';
 import { runFlow } from '../services/flow-runtime.service.js';
 import { dispatch as dispatchWebhook } from '../services/webhooks.service.js';
@@ -14,8 +14,8 @@ const router = Router();
 
 // Resolve a flow by id OR slug within a workspace.
 async function resolveFlow(idOrSlug: string, workspaceId: string) {
-  let flow = await prisma.flow.findUnique({
-    where: { id: idOrSlug },
+  let flow = await prisma.flow.findFirst({
+    where: { id: idOrSlug, project: { workspaceId } },
     include: { project: { include: { workspace: true } } },
   });
   if (!flow) {
@@ -29,10 +29,10 @@ async function resolveFlow(idOrSlug: string, workspaceId: string) {
   return flow;
 }
 
-// Resolve a rule by id OR alias within a project (alias precedence after id miss).
+// Resolve a rule by id OR alias within the key's organization (alias precedence after id miss).
 async function resolveRule(idOrAlias: string, workspaceId: string) {
-  let rule = await prisma.rule.findUnique({
-    where: { id: idOrAlias },
+  let rule = await prisma.rule.findFirst({
+    where: { id: idOrAlias, project: { workspaceId } },
     include: { project: { include: { workspace: true } } },
   });
   if (!rule) {
@@ -52,7 +52,7 @@ async function solveOne(rule: any, input: any, context: any, headers: ReturnType
   const startTime = Date.now();
   const strategy = headers.strategy || rule.strategy || 'STANDARD';
   const fullContext = {
-    ...context,
+    ...callerContext(context),
     rule_id: rule.id, version: rule.version,
     api_key_id: apiKey?.keyId,
     correlation_id: headers.correlationId,
@@ -125,9 +125,6 @@ router.post('/rules/:idOrAlias/v/:version/execute', apiKeyAuthMiddleware, async 
     }
     const rule = await resolveRule(req.params.idOrAlias, req.apiKey!.workspaceId);
     if (!rule) throw new NotFoundError('Rule');
-    if (rule.project.workspaceId !== req.apiKey!.workspaceId) {
-      res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Rule not in API key workspace' } }); return;
-    }
     // Pin to a specific version by overlaying the RuleVersion snapshot.
     const targetVersion = Number(req.params.version);
     if (Number.isFinite(targetVersion) && targetVersion !== rule.version) {
@@ -172,10 +169,6 @@ router.post('/rules/:id/execute', apiKeyAuthMiddleware, async (req: Request, res
     }
     const rule = await resolveRule(req.params.id, req.apiKey!.workspaceId);
     if (!rule) throw new NotFoundError('Rule');
-    if (rule.project.workspaceId !== req.apiKey!.workspaceId) {
-      res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Rule not in API key workspace' } });
-      return;
-    }
     const headers = parseSolverHeaders(req);
     // Accept both DR-style { data } and legacy { input } body shapes.
     const data = req.body?.input ?? req.body?.data;
@@ -213,26 +206,15 @@ router.post('/flows/:slug/execute', apiKeyAuthMiddleware, async (req: Request, r
     }
     const flow = await resolveFlow(req.params.slug, req.apiKey!.workspaceId);
     if (!flow) throw new NotFoundError('Flow');
-    if (flow.project.workspaceId !== req.apiKey!.workspaceId) {
-      res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Flow not in API key workspace' } });
-      return;
-    }
     if (flow.status !== 'PUBLISHED') {
       res.status(400).json({ success: false, error: { code: 'NOT_PUBLISHED', message: `Flow '${flow.slug}' is ${flow.status.toLowerCase()}; publish to expose as endpoint` } });
       return;
     }
     const startTime = Date.now();
     const input = req.body?.input ?? req.body ?? {};
-    const { executeRule } = await import('../services/execute.service.js');
-    const SYSTEM_USER = { userId: '__system__', email: 'system@xrules', tenantId: '*', roles: ['OWNER'] } as any;
-    const output = await runFlow(flow.graph as any, input, async (slug: string, payload: any) => {
-      const r = /^[a-z0-9]{20,30}$/i.test(slug)
-        ? await prisma.rule.findUnique({ where: { id: slug } })
-        : await prisma.rule.findFirst({ where: { OR: [{ slug }, { alias: slug }], project: { workspaceId: req.apiKey!.workspaceId } } });
-      if (!r) throw new Error(`Flow node references unknown rule '${slug}'`);
-      const result = await executeRule(r.id, payload, {}, SYSTEM_USER);
-      return (result as any).output;
-    }, { projectId: flow.projectId });
+    // the key was checked against the flow: the flow's steps run for the server, from the flow's own project
+    const run = { projectId: flow.projectId };
+    const output = await runFlow(flow.graph as any, input, (slug: string, payload: any) => solveIn(run, slug, payload, `Flow node references unknown rule '${slug}'`), run);
     const duration = Date.now() - startTime;
 
     // Decision flows that return findings are always recorded, so every verdict can be traced and replayed.
@@ -333,7 +315,7 @@ function transformForEngine(rule: any): any {
     };
   }
 
-  return def;
+  return engineSteps(def);
 }
 
 export default router;

@@ -4,7 +4,7 @@ import jwt from 'jsonwebtoken';
 import { authMiddleware } from '../middleware/auth.js';
 import { env } from '../config/env.js';
 import { prisma } from '../config/database.js';
-import { NotFoundError, UnauthorizedError, ForbiddenError } from '../utils/errors.js';
+import { NotFoundError, UnauthorizedError } from '../utils/errors.js';
 import { assertProjectAccess } from '../services/_access.js';
 import * as x from '../platform/experiments.js';
 
@@ -36,7 +36,7 @@ decideRoutes.post('/topics/:topicId/decide', h(async req => {
     const { validateApiKey } = await import('../services/apikeys.service.js');
     const k: any = await validateApiKey(String(key));
     if (!k) throw new UnauthorizedError('Invalid or expired API key');
-    if (k.workspaceId !== t.project.workspaceId) throw new ForbiddenError('This key belongs to another tenant');
+    if (k.workspaceId !== t.project.workspaceId) throw new NotFoundError('Topic');
   } else {
     const a = String(req.headers.authorization || '');
     if (!a.startsWith('Bearer ')) throw new UnauthorizedError('X-API-Key header is required');

@@ -139,9 +139,12 @@ export async function remove(id: string, user: AuthUser) {
 
 /** Put a rule or a decision flow into a topic (topicId null takes it out). */
 export async function assign(data: { topicId: string | null; kind: 'rule' | 'flow'; id: string }, user: AuthUser) {
-  if (data.topicId) { const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Topic'); await assertProjectAccess(t.projectId, user, 'write'); }
-  if (data.kind === 'rule') { const r = await prisma.rule.findUnique({ where: { id: data.id } }); if (!r) throw new NotFoundError('Rule'); await assertProjectAccess(r.projectId, user, 'write'); await prisma.rule.update({ where: { id: r.id }, data: { topicId: data.topicId } }); }
-  else { const f = await prisma.flow.findUnique({ where: { id: data.id } }); if (!f) throw new NotFoundError('Flow'); await assertProjectAccess(f.projectId, user, 'write'); await prisma.flow.update({ where: { id: f.id }, data: { topicId: data.topicId } }); }
+  const t = data.topicId ? await prisma.topic.findFirst({ where: { id: String(data.topicId), deletedAt: null } }) : null;
+  if (data.topicId) { if (!t) throw new NotFoundError('Topic'); await assertProjectAccess(t.projectId, user, 'write'); }
+  // a topic holds the rules and flows of its own project
+  const place = (projectId: string) => { if (t && t.projectId !== projectId) throw new NotFoundError('Topic'); return { topicId: t?.id ?? null }; };
+  if (data.kind === 'rule') { const r = await prisma.rule.findUnique({ where: { id: data.id } }); if (!r) throw new NotFoundError('Rule'); await assertProjectAccess(r.projectId, user, 'write'); await prisma.rule.update({ where: { id: r.id }, data: place(r.projectId) }); }
+  else { const f = await prisma.flow.findUnique({ where: { id: data.id } }); if (!f) throw new NotFoundError('Flow'); await assertProjectAccess(f.projectId, user, 'write'); await prisma.flow.update({ where: { id: f.id }, data: place(f.projectId) }); }
   return { ok: true };
 }
 
@@ -225,7 +228,7 @@ export async function simulate(id: string, data: { decisionId: string; dataset?:
   result = { ...result, decisionId: data.decisionId, dataset: data.dataset || null, ms: Date.now() - started, at: new Date().toISOString(), by: user.email || user.userId };
   await prisma.topic.update({ where: { id }, data: { lastSimulation: result } }).catch(() => {});
   if (data.attach) {
-    const rv = await prisma.reviewRequest.findFirst({ where: { targetId: data.decisionId, status: 'PENDING' }, orderBy: { createdAt: 'desc' } });
+    const rv = await prisma.reviewRequest.findFirst({ where: { projectId: t.projectId, targetId: (rule ?? flow)!.id, status: 'PENDING' }, orderBy: { createdAt: 'desc' } });
     if (rv) await prisma.reviewRequest.update({ where: { id: rv.id }, data: { evidence: { ...((rv.evidence as any) || {}), simulation: result } } });
     result.attachedTo = rv?.id || null;
   }

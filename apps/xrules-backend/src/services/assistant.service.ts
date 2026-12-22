@@ -93,7 +93,7 @@ export async function task(
     const c = cases.find(x => x.name.toLowerCase() === q.toLowerCase()) || cases.find(x => x.name.toLowerCase().includes(q.toLowerCase()));
     if (!c) throw new ValidationError(`No case named '${q}' in this topic`);
     const { runTopic } = await import('../platform/topic-run.js');
-    const r = await runTopic(t.id, c.input || {});
+    const r = await runTopic(t.id, c.input || {}, { run: { projectId: t.projectId, userId: user.userId } });
     const failed = (((c.lastResult as any)?.checks) || []).filter((x: any) => !x.ok).map((x: any) => x.message);
     const steps = r.trace.map((s: any) => {
       const bits = [s.name];

@@ -41,6 +41,7 @@ const delegate = (k: Kind) => (k === 'flow' ? prisma.flow : k === 'rule' ? prism
  * Returns the row (with id + projectId) or null.
  */
 export async function resolveRef<T = any>(kind: Kind, projectId: string, ref: string, extraWhere: any = {}): Promise<T | null> {
+  if (!projectId) throw new NotFoundError('Project');   // an empty project would match every organization's
   const d = delegate(kind);
   const byKey = (k: string) => (kind === 'dataset' ? [{ slug: k }] : [{ id: k }, { slug: k }, { alias: k }]);
   // explicit "<project>/<slug>"
@@ -77,6 +78,53 @@ export async function sameOrganization(a: string | null | undefined, b: string |
   if (a === b) return true;
   const ps = await prisma.project.findMany({ where: { id: { in: [a, b] } }, select: { workspaceId: true } });
   return ps.length === 2 && ps[0].workspaceId === ps[1].workspaceId;
+}
+
+// ---------------------------------------------------------------- what a run may reach
+/** Who a run works for: what it names is looked up from this project, and only what this person may open runs
+ *  (no person: the server itself, for a request that was checked where it came in). */
+export interface Run { projectId?: string | null; userId?: string | null; depth?: number }
+
+const MAX_DEPTH = 20;
+const TOO_DEEP = `Rules and flows call each other in a circle, or more than ${MAX_DEPTH} deep`;
+/** One call further down; a circle ends here. */
+export function deeper<T extends Run>(run: T): T {
+  const depth = (Number(run.depth) || 0) + 1;
+  if (depth >= MAX_DEPTH) throw new ValidationError(TOO_DEEP);
+  return { ...run, depth };
+}
+/** Read from the text: the error may have come back through a script or a nested flow. No step tries again after it. */
+export const tooDeep = (e: any) => { const m = String(e?.message ?? e); return m.includes(TOO_DEEP) || m.includes('rules call each other too deep'); };   // the second: scripts (sandbox-pool.ts)
+
+export async function canOpen(projectId: string, userId: string | null | undefined): Promise<boolean> {
+  if (userId === undefined || userId === null) return true;
+  const p = await assertProjectAccess(projectId, { userId } as AuthUser).catch((e: any) => { if ([403, 404].includes(e?.statusCode)) return null; throw e; });
+  return p?.id === projectId;   // assertProjectAccess also takes a slug; here only the project itself counts
+}
+
+/** Something a run names by id: of its own organization, and open to the person it runs for; else it does not exist. */
+export async function assertReach(itemProjectId: string | null | undefined, run: Run, what: string) {
+  if (!(await sameOrganization(itemProjectId, run.projectId)) || !(await canOpen(itemProjectId!, run.userId))) throw new NotFoundError(what);
+}
+
+/** The rule a script or a flow names (id, slug or alias): the run's own project first, then its organization (the oldest first). */
+export async function ruleInReach(run: Run, ref: string): Promise<{ id: string; projectId: string } | null> {
+  if (!run.projectId || !ref) return null;
+  const where = { OR: [{ id: ref }, { slug: ref }, { alias: ref }] }; const select = { id: true, projectId: true };
+  const own = await prisma.rule.findFirst({ where: { projectId: run.projectId, ...where }, select });
+  const found = own ? [own] : await prisma.rule.findMany({ where: { ...where, project: { workspaceId: await tenantOf(run.projectId) } }, select, orderBy: { createdAt: 'asc' } });
+  for (const r of found) if (await canOpen(r.projectId, run.userId)) return r;
+  return null;
+}
+
+/** A model is looked up in the run's project, then its organization (platform/ml.ts); a person's run stops at a project closed to them. */
+export async function assertModelReach(run: Run, ref: string) {
+  if (!run.projectId) throw new NotFoundError(`Model ${ref}`);
+  if (run.userId === undefined || run.userId === null) return;
+  const where = { OR: [{ id: ref }, { slug: ref }] }; const select = { projectId: true };
+  const m = await prisma.model.findFirst({ where: { projectId: run.projectId, ...where }, select })
+    ?? await prisma.model.findFirst({ where: { ...where, project: { workspace: { projects: { some: { id: run.projectId } } } } }, select });
+  if (m) await assertReach(m.projectId, run, `Model ${ref}`);
 }
 
 /** A single item fetched by id must belong to the project the caller is looking at: otherwise it does not exist for them (404). */
@@ -131,9 +179,9 @@ const brief = async (kind: 'rule' | 'flow', row: any) => {
 };
 
 /** What a flow calls: rules and decision flows, resolved from the flow's own project. */
-export async function flowUses(flowId: string) {
+export async function flowUses(flowId: string, user?: AuthUser) {
   const f = await prisma.flow.findUnique({ where: { id: flowId } });
-  if (!f) throw new NotFoundError('Flow');
+  if (!f || !(await canOpen(f.projectId, user?.userId))) throw new NotFoundError('Flow');
   const seen = new Set<string>(); const items: any[] = []; const missing: string[] = [];
   for (const r of refsInGraph(f.graph)) {
     const key = `${r.kind}:${r.ref}`; if (seen.has(key)) continue; seen.add(key);
@@ -144,9 +192,9 @@ export async function flowUses(flowId: string) {
 }
 
 /** Who calls a rule or flow: flows anywhere in the tenant (draft graph), plus REST API operations running those flows. */
-export async function usedBy(kind: 'rule' | 'flow', id: string) {
+export async function usedBy(kind: 'rule' | 'flow', id: string, user?: AuthUser) {
   const target = kind === 'rule' ? await prisma.rule.findUnique({ where: { id } }) : await prisma.flow.findUnique({ where: { id } });
-  if (!target) throw new NotFoundError(kind === 'rule' ? 'Rule' : 'Flow');
+  if (!target || !(await canOpen(target.projectId, user?.userId))) throw new NotFoundError(kind === 'rule' ? 'Rule' : 'Flow');
   const home = await prisma.project.findUnique({ where: { id: target.projectId }, select: { workspaceId: true, slug: true } });
   const flows = await prisma.flow.findMany({ where: { project: { workspaceId: home!.workspaceId }, id: { not: kind === 'flow' ? id : undefined } },
     select: { id: true, slug: true, name: true, status: true, kind: true, projectId: true, graph: true } });

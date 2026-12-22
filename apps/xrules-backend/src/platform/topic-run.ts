@@ -4,6 +4,7 @@
 import { prisma } from '../config/database.js';
 import { NotFoundError } from '../utils/errors.js';
 import { tableWords } from '../services/rule-tables.js';
+import { assertReach, deeper, tooDeep, type Run } from './scope.js';
 
 const SYSTEM = { userId: '__system__', email: 'test@xrules', tenantId: '*', roles: ['OWNER'] } as any;
 const REASON_KEYS = new Set(['reasons', 'reason', 'reasonText', 'outcome', 'decisionResult', 'clear', 'setDecision', '_errors', '_trace', '_unknown']);
@@ -44,17 +45,18 @@ export function clearReasons(codes: string[], specs: string[], info: (c: string)
   gone.forEach(c => codes.splice(codes.indexOf(c), 1)); return gone;
 }
 
-export async function runTopic(topicId: string, input: any, opts: { overrides?: Record<string, any>; cacheMs?: number; serve?: boolean } = {}) {
+export async function runTopic(topicId: string, input: any, opts: { overrides?: Record<string, any>; cacheMs?: number; serve?: boolean; run?: Run } = {}) {
   const t = opts.cacheMs ? await cached(`t|${topicId}`, opts.cacheMs, () => prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }))
     : await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
   if (!t) throw new NotFoundError('Topic');
+  if (opts.run) await assertReach(t.projectId, opts.run, 'Topic');   // asked for by a flow or a person: within their reach only
   const { withDecisionDate, decisionDateIn } = await import('../services/table-eval.js');
   const set = topicSettings(t);
   // a case's own decision date wins over the topic's
   // serving runs the release live in this environment (platform/units.ts); studio and test runs keep reading drafts
   const served = opts.serve ? await (await import('./units.js')).servingOverrides(t) : null;
   const overrides = served ? { ...served.overrides, ...(opts.overrides || {}) } : (opts.overrides || {});
-  const res: any = await withDecisionDate(decisionDateIn(input) || set.decisionDate, () => runSteps(t, input, set, overrides, opts.cacheMs || 0));
+  const res: any = await withDecisionDate(decisionDateIn(input) || set.decisionDate, () => runSteps(t, input, set, overrides, opts.cacheMs || 0, opts.run));
   // live decisions keep each library scorecard's own answer for the model validation report (never blocks the decision)
   if (opts.serve) import('./scorecard-results.js').then(m => m.recordScorecards(t.id, res.trace, served?.release)).catch(() => {});
   return served ? Object.assign(res, { release: { id: served.releaseId, name: served.release, scope: served.scope || 'product' } }) : res;
@@ -95,25 +97,26 @@ function cached<T>(key: string, ms: number, load: () => Promise<T>): Promise<T> 
   return v;
 }
 
-async function runSteps(t: any, input: any, set: ReturnType<typeof topicSettings>, overrides: Record<string, any>, cacheMs = 0) {
+async function runSteps(t: any, input: any, set: ReturnType<typeof topicSettings>, overrides: Record<string, any>, cacheMs = 0, run?: Run) {
   const product = typeof input?.product === 'string' && input.product.trim() ? input.product.trim() : t.product || null;
-  return execSteps(await prepareSteps(t, product, overrides, cacheMs, input), input, set);
+  return execSteps(await prepareSteps(t, product, overrides, cacheMs, input), input, set, { run });
 }
 
 /** Everything a topic run reads from the database, loaded once: the rules (settings filled for one product), flows,
  *  the order they run in, the reason catalogue and the project's words. Pure data, so a batch can reuse it for every row. */
 export type PreparedSteps = { t: any; rules: any[]; flows: any[]; order: string[]; base: any; words: string[] };
 export async function prepareSteps(t: any, product: string | null, overrides: Record<string, any>, cacheMs = 0, input?: any): Promise<PreparedSteps> {
-  const topicId = t.id;
+  // steps come from the topic's own project only: an item of another project that names this topic is no step of it
+  const topicId = t.id; const steps = { topicId, projectId: t.projectId, status: { not: 'ARCHIVED' as any } };
   const { withSettings } = await import('./product-settings.js');
   // a decision replaced for this run (approval ripple, a newer library version) and settings filled for the product
   const stages: any[] = Array.isArray(t.stages) ? (t.stages as any[]) : [];
   // an archived decision never runs; once the topic has steps, a decision taken out of every step does not run either
   const staged = new Set(stages.flatMap((s: any) => (s?.items || []).map(String)));
-  const loadRules = async () => Promise.all((await prisma.rule.findMany({ where: { topicId, status: { not: 'ARCHIVED' as any } }, orderBy: { createdAt: 'asc' } }))
+  const loadRules = async () => Promise.all((await prisma.rule.findMany({ where: steps, orderBy: { createdAt: 'asc' } }))
     .filter(r => t.shape !== 'steps' || !stages.length || staged.has(r.id))
     .map(r => { const x = overrides[r.id] ? { ...r, definition: overrides[r.id], libraryRef: null } : r; return withSettings(x, input, product).catch((e: any) => ({ ...x, settingError: String(e?.message || e) })); }));
-  const loadFlows = () => prisma.flow.findMany({ where: { topicId, status: { not: 'ARCHIVED' as any } }, orderBy: { createdAt: 'asc' } });
+  const loadFlows = () => prisma.flow.findMany({ where: steps, orderBy: { createdAt: 'asc' } });
   const useCache = cacheMs > 0 && !Object.keys(overrides).length;
   const [rules, flows] = useCache
     ? await Promise.all([cached(`r|${topicId}|${product ?? ''}`, cacheMs, loadRules), cached(`f|${topicId}`, cacheMs, loadFlows)])
@@ -132,8 +135,9 @@ export async function prepareSteps(t: any, product: string | null, overrides: Re
 /** Run the steps on one input with what prepareSteps loaded: no database reads for decisions, tables and calculations. */
 // loaded once: a dynamic import per row goes through the module loader every time (slow in the compiled build)
 let stepMods: Promise<[typeof import('../services/execute.service.js'), typeof import('../services/table-eval.js')]> | null = null;
-export async function execSteps(prep: PreparedSteps, input: any, set: ReturnType<typeof topicSettings>, opts: { lines?: boolean } = {}) {
+export async function execSteps(prep: PreparedSteps, input: any, set: ReturnType<typeof topicSettings>, opts: { lines?: boolean; run?: Run } = {}) {
   const { t, rules, flows, order, base, words } = prep;
+  const by = deeper({ projectId: t.projectId as string, userId: opts.run?.userId, depth: opts.run?.depth });
   const [{ executeRule }, { evaluateTable, rowMatches, usesGroupsOrReasons }] = await (stepMods ||= Promise.all([import('../services/execute.service.js'), import('../services/table-eval.js')]));
   // the list is shared between runs: each run gets its own copy to hang noReason on
   const catalogue = Object.assign([...base], { project: base.project, noReason: set.noReason });
@@ -177,10 +181,10 @@ export async function execSteps(prep: PreparedSteps, input: any, set: ReturnType
         const def: any = r.definition || {};
         // which lines matched, for the trace (a batch row whose trace is not kept skips it)
         if (r.type === 'DECISION_TABLE' && opts.lines !== false) lines = (def.rules || []).map((row: any, i: number) => (rowMatches(def, row, ctx) ? i + 1 : 0)).filter(Boolean);
-        o = r.type === 'DECISION_TABLE' && usesGroupsOrReasons(def) ? evaluateTable(def, ctx, catalogue) : ((await executeRule(r.id, ctx, { __definition: def, __rule: r, __words: words, __filled: true }, SYSTEM)) as any).output;
+        o = r.type === 'DECISION_TABLE' && usesGroupsOrReasons(def) ? evaluateTable(def, ctx, catalogue) : ((await executeRule(r.id, ctx, {}, SYSTEM, { rule: r, definition: def, words, filled: true, by })) as any).output;
       } else {
         const { runArtifact } = await import('./runner.js');
-        const res = await runArtifact(t.projectId, f!.id, ctx, { draft: true });
+        const res = await runArtifact(t.projectId, f!.id, ctx, { draft: true, userId: by.userId, depth: by.depth });
         if (res.error) throw new Error(res.error);
         o = res.output;
       }
@@ -194,6 +198,7 @@ export async function execSteps(prep: PreparedSteps, input: any, set: ReturnType
         ...(step.added.length && { added: step.added }), ...(step.cleared.length && { cleared: step.cleared }), ...(decision && decision !== before ? { decision: (decision as any).value } : {}),
         ...(step.errors && { lineErrors: step.errors }), ...(step.overrides && { overrides: step.overrides }) });
     } catch (e: any) {
+      if (tooDeep(e)) throw e;
       soFar();
       trace.push({ id, name: r?.name || f?.name, error: String(e?.response?.data?.error?.message || e?.message || e) });
     }

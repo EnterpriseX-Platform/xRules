@@ -5,7 +5,8 @@ import { cuid } from '../utils/cuid.js';
 import crypto from 'node:crypto';
 import { prisma } from '../config/database.js';
 import { runFlow, type TraceStep } from '../services/flow-runtime.service.js';
-import { resolveRef } from './scope.js';
+import { canOpen, deeper, resolveRef, type Run } from './scope.js';
+import { NotFoundError } from '../utils/errors.js';
 
 const SYSTEM_USER = { userId: '__system__', email: 'system@xrules', tenantId: '*', roles: ['OWNER'] } as any;
 const TRACE_SAMPLE = Number(process.env.XRULES_TRACE_SAMPLE ?? 0.1);
@@ -33,11 +34,12 @@ export async function loadFlow(projectId: string, slugOrId: string, opts: { vers
   return art;
 }
 
-async function solveRule(projectId: string, slug: string, payload: any) {
+async function solveRule(projectId: string, slug: string, payload: any, run: Run) {
+  const by = deeper(run);
   const { executeRule } = await import('../services/execute.service.js');
   const r = await resolveRef<any>('rule', projectId, slug);
-  if (!r) throw new Error(`Rule '${slug}' not found`);
-  const result = await executeRule(r.id, payload, {}, SYSTEM_USER);
+  if (!r || !(await canOpen(r.projectId, run.userId))) throw new Error(`Rule '${slug}' not found`);
+  const result = await executeRule(r.id, payload, {}, SYSTEM_USER, { by });
   return (result as any).output;
 }
 
@@ -50,17 +52,19 @@ function stepSummary(t: TraceStep): any {
 export interface RunResult { output: any; trace: TraceStep[]; ms: number; version: number; flowId: string; executionId?: string; error?: string }
 
 /** Run a flow (published unless draft) and return output + trace. Nested decision flows are traced as children. */
-export async function runArtifact(projectId: string, slugOrId: string, input: any, o: { version?: number; draft?: boolean; subflow?: boolean; record?: { targetType: string; operationId?: string; bulkRunId?: string; requestId?: string; apiKeyId?: string; forceTrace?: boolean; ip?: string; ua?: string } } = {}): Promise<RunResult> {
+export async function runArtifact(projectId: string, slugOrId: string, input: any, o: { version?: number; draft?: boolean; subflow?: boolean; userId?: string | null; depth?: number; record?: { targetType: string; operationId?: string; bulkRunId?: string; requestId?: string; apiKeyId?: string; forceTrace?: boolean; ip?: string; ua?: string } } = {}): Promise<RunResult> {
   const art = await loadFlow(projectId, slugOrId, { version: o.version, draft: o.draft });
+  if (!(await canOpen(art.projectId, o.userId))) throw new NotFoundError(`Flow '${slugOrId}'`);
   const trace: TraceStep[] = [];
   const t0 = Date.now();
   let output: any; let error: string | undefined;
   try {
     const home = art.projectId;   // rules, data sets and sub-flows resolve from the flow's own project
-    output = await runFlow(art.graph, input, (slug, payload) => solveRule(home, slug, payload), {
-      projectId: home, trace,
+    const run = { projectId: home, userId: o.userId ?? undefined, depth: o.depth };
+    output = await runFlow(art.graph, input, (slug, payload) => solveRule(home, slug, payload, run), {
+      ...run, trace,
       callFlow: async (slug, sub) => {
-        const r = await runArtifact(home, slug, sub, { subflow: !o.draft });
+        const r = await runArtifact(home, slug, sub, { subflow: !o.draft, userId: run.userId, depth: deeper(run).depth });
         trace.push({ seq: trace.length + 1, nodeId: `flow:${slug}`, kind: 'subflow', label: slug, status: r.error ? 'error' : 'ok', ms: r.ms, children: r.trace, output: r.output?.summary });
         if (r.error) throw new Error(r.error);
         return r.output;
@@ -103,7 +107,7 @@ async function maybeChallenger(projectId: string, flowId: string, input: any, ch
   const c: any = f?.challenger;
   if (!c || (c.until && new Date(c.until) < new Date()) || Math.random() >= Number(c.sampleRate ?? 0.1)) return;
   // runs after the champion already answered; never changes the response
-  const r = await runArtifact(projectId, flowId, input, { ...(c.draft ? { draft: true } : { version: c.version }) });
+  const r = await runArtifact(projectId, flowId, input, { ...(c.draft ? { draft: true } : { version: c.version }), userId: o.userId, depth: deeper({ depth: o.depth }).depth });
   await prisma.execution.create({ data: {
     flowId, flowVersion: r.version, input: input ?? {}, output: r.output ?? undefined, status: r.error ? 'FAILED' : 'SUCCESS', error: r.error, duration: r.ms,
     targetType: 'challenger', lineage: { championExecutionId, same: !r.error && fingerprint(r.output) === fingerprint(champion), champion: JSON.parse(fingerprint(champion)), challenger: JSON.parse(fingerprint(r.output)) } as any,

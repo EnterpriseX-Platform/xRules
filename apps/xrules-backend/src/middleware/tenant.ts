@@ -4,7 +4,9 @@
 //    The caller must be a member, otherwise 403. Result goes on req.tenant.
 // 2. The project a request touches is resolved from ?projectId / ?project_id / body.projectId,
 //    /projects/:id, or the entity id in the path (rule, flow, spec, bulk run, …).
-//    A project in another tenant answers 404 (existence is not leaked).
+//    A project in another tenant answers 404 (existence is not leaked), and so does an id or slug that is
+//    not found: a path the guard knows never goes on without a project.
+//    Paths are read the way the router reads them: any letter case, repeated and trailing slashes.
 // 3. Effective project role: tenant OWNER/ADMIN → ADMIN; explicit project member → that role;
 //    WORKSPACE-visible project → MEMBER=EDITOR, VIEWER=VIEWER; PRIVATE project → no access.
 //    GET/HEAD need VIEWER, other methods need EDITOR, project settings/members need ADMIN.
@@ -27,72 +29,95 @@ declare global {
 const RANK: Record<ProjectRole, number> = { VIEWER: 1, EDITOR: 2, ADMIN: 3 };
 
 /** Paths that are not tenant-scoped (public, health, tenant management itself). */
-const EXEMPT = [/^\/auth\//, /^\/api\//, /^\/hooks\//, /^\/ready$/, /^\/metrics$/, /^\/health$/, /^\/workspaces(\/|$)/];
+const EXEMPT = [/^\/auth\//i, /^\/api\//i, /^\/hooks\//i, /^\/ready$/i, /^\/metrics$/i, /^\/health$/i, /^\/workspaces(\/|$)/i];
 
 // path pattern → how to find the owning project.  `m` = prisma delegate, `via` = parent hop.
-type Hop = { m: string; via?: (row: any) => Promise<string | null>; sel?: Record<string, true> };
+// `slug` = Studio URLs may carry the slug (or alias): it is resolved inside the tenant.
+type Hop = { m: string; via?: (row: any) => Promise<string | null>; sel?: Record<string, true>; slug?: Array<'slug' | 'alias'> };
 const flowOf = (id: string | null) => id ? prisma.flow.findUnique({ where: { id }, select: { projectId: true } }).then(r => r?.projectId ?? null) : Promise.resolve(null);
 const ruleOf = (id: string | null) => id ? prisma.rule.findUnique({ where: { id }, select: { projectId: true } }).then(r => r?.projectId ?? null) : Promise.resolve(null);
 const H = {
-  rule: { m: 'rule' }, flow: { m: 'flow' }, folder: { m: 'folder' }, testSuite: { m: 'testSuite' }, dataset: { m: 'dataset' },
-  scenario: { m: 'scenario' }, connection: { m: 'connection' }, model: { m: 'model' }, release: { m: 'release' },
-  environment: { m: 'environment' }, simulation: { m: 'simulation' }, job: { m: 'job' }, spec: { m: 'apiSpec' },
-  review: { m: 'reviewRequest' }, bulk: { m: 'bulkRun' }, testCase: { m: 'testCase' }, term: { m: 'vocabularyTerm' },
+  rule: { m: 'rule', slug: ['slug', 'alias'] }, flow: { m: 'flow', slug: ['slug', 'alias'] }, folder: { m: 'folder' }, testSuite: { m: 'testSuite', slug: ['slug'] },
+  dataset: { m: 'dataset', slug: ['slug'] }, scenario: { m: 'scenario', slug: ['slug'] }, connection: { m: 'connection', slug: ['slug'] }, model: { m: 'model', slug: ['slug'] },
+  release: { m: 'release' }, environment: { m: 'environment', slug: ['slug'] }, simulation: { m: 'simulation' }, job: { m: 'job' }, spec: { m: 'apiSpec', slug: ['slug'] },
+  review: { m: 'reviewRequest' }, bulk: { m: 'bulkRun' }, term: { m: 'vocabularyTerm' }, topic: { m: 'topic' }, dashboard: { m: 'dashboard' },
   alert: { m: 'alertRule' }, fileTemplate: { m: 'fileTemplate' },
+  testCase: { m: 'testCase', sel: { projectId: true, ruleId: true }, via: async (r: any) => r.projectId ?? ruleOf(r.ruleId) },
+  modelVersion: { m: 'modelVersion', sel: { modelId: true }, via: (r: any) => prisma.model.findUnique({ where: { id: r.modelId }, select: { projectId: true } }).then(x => x?.projectId ?? null) },
   op: { m: 'apiOperation', sel: { specId: true }, via: (r: any) => prisma.apiSpec.findUnique({ where: { id: r.specId }, select: { projectId: true } }).then(s => s?.projectId ?? null) },
   execution: { m: 'execution', sel: { ruleId: true, flowId: true }, via: async (r: any) => (await ruleOf(r.ruleId)) ?? flowOf(r.flowId) },
   alertEvent: { m: 'alertEvent', sel: { ruleId: true }, via: (r: any) => prisma.alertRule.findUnique({ where: { id: r.ruleId }, select: { projectId: true } }).then(a => a?.projectId ?? null) },
 } satisfies Record<string, Hop>;
 
-const PATTERNS: Array<[RegExp, Hop]> = [
-  [/^\/rules\/(?!compare|by-alias)([^/]+)/, H.rule],
-  [/^\/flows\/([^/]+)/, H.flow],
-  [/^\/folders\/([^/]+)/, H.folder],
-  [/^\/test-suites\/([^/]+)/, H.testSuite],
-  [/^\/datasets\/([^/]+)/, H.dataset],
-  [/^\/scenarios\/([^/]+)/, H.scenario],
-  [/^\/connections\/([^/]+)/, H.connection],
-  [/^\/models\/([^/]+)/, H.model],
-  [/^\/releases\/([^/]+)/, H.release],
-  [/^\/environments\/([^/]+)/, H.environment],
-  [/^\/simulations\/([^/]+)/, H.simulation],
-  [/^\/executions\/([^/]+)/, H.execution],
-  [/^\/jobs\/(?:start|cancelAll\/rule)\/([^/]+)/, H.flow],
-  [/^\/jobs\/(?:cancel\/)?(?!start|cancel|cancelAll)([^/]+)/, H.job],
-  [/^\/tools\/(?:duplicates|dependencies)\/([^/]+)/, H.rule],
-  [/^\/platform\/specs\/([^/]+)/, H.spec],
-  [/^\/platform\/operations\/([^/]+)/, H.op],
-  [/^\/platform\/reviews\/([^/]+)/, H.review],
-  [/^\/platform\/executions\/([^/]+)/, H.execution],
-  [/^\/platform\/bulk\/([^/]+)/, H.bulk],
-  [/^\/platform\/flows\/([^/]+)/, H.flow],
-  [/^\/platform\/tests\/target\/rule\/([^/]+)/, H.rule],
-  [/^\/platform\/tests\/target\/[^/]+\/([^/]+)/, H.flow],
-  [/^\/platform\/tests\/([^/]+)/, H.testCase],
-  [/^\/platform\/suites\/([^/]+)/, H.testSuite],
-  [/^\/platform\/vocabulary\/(?!suggest|check|rules)([^/]+)/, H.term],
-  [/^\/platform\/alerts\/events\/([^/]+)/, H.alertEvent],
-  [/^\/platform\/alerts\/(?!events|evaluate)([^/]+)/, H.alert],
-  [/^\/platform\/triggers\/([^/]+)/, H.flow],
-  [/^\/data\/connections\/([^/]+)/, H.connection],
-  [/^\/data\/datasets\/([^/]+)/, H.dataset],
-  [/^\/data\/executions\/([^/]+)/, H.execution],
-  [/^\/data\/flows\/([^/]+)/, H.flow],
-  [/^\/data\/file-templates\/([^/]+)/, H.fileTemplate],
+// Names of the routes themselves (not ids) are left out one whole segment at a time.
+// `own` = the service decides who may change it; the guard asks only that the project can be seen.
+const PATTERNS: Array<[RegExp, Hop, 'own'?]> = [
+  [/^\/rules\/(?!(?:compare|by-alias)(?:\/|$))([^/]+)/i, H.rule],
+  [/^\/flows\/([^/]+)/i, H.flow],
+  [/^\/folders\/(?!move-item$)([^/]+)/i, H.folder],
+  [/^\/test-suites\/([^/]+)/i, H.testSuite],
+  [/^\/datasets\/([^/]+)/i, H.dataset],
+  [/^\/scenarios\/([^/]+)/i, H.scenario],
+  [/^\/connections\/([^/]+)/i, H.connection],
+  [/^\/models\/versions\/([^/]+)/i, H.modelVersion, 'own'],
+  [/^\/models\/(?!(?:ml|versions)(?:\/|$))([^/]+)/i, H.model],
+  [/^\/releases\/([^/]+)/i, H.release],
+  [/^\/environments\/([^/]+)/i, H.environment],
+  [/^\/simulations\/(?!(?:diff|replay|sweep)$)([^/]+)/i, H.simulation],
+  [/^\/executions\/([^/]+)/i, H.execution],
+  [/^\/jobs\/(?:start|cancelAll\/rule)\/([^/]+)/i, H.flow],
+  [/^\/jobs\/cancel\/([^/]+)/i, H.job],
+  [/^\/jobs\/(?!(?:start|cancel|cancelAll)(?:\/|$))([^/]+)/i, H.job],
+  [/^\/tools\/(?:duplicates|dependencies)\/([^/]+)/i, H.rule],
+  [/^\/platform\/specs\/([^/]+)/i, H.spec],
+  [/^\/platform\/operations\/([^/]+)/i, H.op],
+  [/^\/platform\/reviews\/(?!counts$)([^/]+)/i, H.review],
+  [/^\/platform\/executions\/([^/]+)/i, H.execution],
+  [/^\/platform\/bulk\/([^/]+)/i, H.bulk],
+  [/^\/platform\/flows\/([^/]+)/i, H.flow],
+  [/^\/platform\/topics\/(?!(?:templates|start|assign)$)([^/]+)/i, H.topic, 'own'],
+  [/^\/platform\/monitor\/live\/([^/]+)\/(?:settings|expected)$/i, H.topic, 'own'],
+  [/^\/migrate\/topics\/([^/]+)/i, H.topic, 'own'],
+  [/^\/platform\/dashboards\/(?!(?:templates|home|pinned|pref|fields|query|values|marks|export)$|starter(?::|%3a))([^/]+)/i, H.dashboard, 'own'],
+  [/^\/platform\/tests\/target\/rule\/([^/]+)/i, H.rule],
+  [/^\/platform\/tests\/target\/(?:flow|decision_flow)\/([^/]+)/i, H.flow],
+  [/^\/platform\/tests\/target\/topic\/([^/]+)/i, H.topic, 'own'],
+  [/^\/platform\/tests\/target\/api_spec\/([^/]+)/i, H.spec, 'own'],
+  [/^\/platform\/tests\/target\/operation\/([^/]+)/i, H.op, 'own'],
+  [/^\/platform\/tests\/(?!target\/|(?:remove|restore|import|sheet)$)([^/]+)/i, H.testCase],
+  [/^\/platform\/suites\/([^/]+)/i, H.testSuite],
+  [/^\/platform\/vocabulary\/(?!(?:suggest|check|rules|bulk|ensure|add-value)$)([^/]+)/i, H.term],
+  [/^\/platform\/alerts\/events\/([^/]+)/i, H.alertEvent],
+  [/^\/platform\/alerts\/(?!(?:events|evaluate|decision)$)([^/]+)/i, H.alert],
+  [/^\/platform\/triggers\/([^/]+)/i, H.flow],
+  [/^\/data\/connections\/([^/]+)/i, H.connection],
+  [/^\/data\/datasets\/(?!(?:upload|query)$)([^/]+)/i, H.dataset],
+  [/^\/data\/executions\/([^/]+)/i, H.execution],
+  [/^\/data\/flows\/([^/]+)/i, H.flow],
+  [/^\/data\/file-templates\/([^/]+)/i, H.fileTemplate],
 ];
 // second entity in the same path (e.g. bulk compare) must live in the same tenant too
-const SECOND: Array<[RegExp, Hop]> = [[/^\/platform\/bulk\/[^/]+\/compare\/([^/]+)/, H.bulk]];
-const PROJECT_PATH = /^\/(?:projects|tools\/drd|jobs\/cancelAll\/space)\/([^/]+)/;
+const SECOND: typeof PATTERNS = [[/^\/platform\/bulk\/[^/]+\/compare\/([^/]+)/i, H.bulk]];
+const PROJECT_PATH = /^\/(?:projects(?!\/_deleted$)|migrate\/projects|tools\/drd|jobs\/cancelAll\/space|platform\/tests\/target\/project)\/([^/]+)/i;
+const PROJECT_PATH_OWN = /^\/platform\/tests\/target\//i;
+
+/** The path as the router reads it: repeated slashes count once, a slash at the end does not count. */
+export const cleanPath = (p: string) => p.replace(/\/{2,}/g, '/').replace(/(.)\/$/, '$1');
 
 async function projectOfEntity(hop: Hop, id: string): Promise<string | null | undefined> {
   const d = (prisma as any)[hop.m];
-  const row = await d.findUnique({ where: { id }, select: hop.sel ?? { projectId: true } }).catch(() => null);
-  if (!row) return undefined;                 // unknown id → let the route answer 404
+  const row = await d.findUnique({ where: { id }, select: hop.sel ?? { projectId: true } });
+  if (!row) return undefined;
   return hop.via ? hop.via(row) : row.projectId;
 }
 
 function deny(res: Response, status: number, code: string, message: string) {
   res.status(status).json({ success: false, error: { code, message } });
+}
+
+/** An id from the path as the route will see it; null when it cannot be one. */
+function decoded(s: string): string | null {
+  try { const v = decodeURIComponent(s); return v.includes('\0') ? null : v; } catch { return null; }
 }
 
 function readUser(req: Request): AuthUser | null {
@@ -135,7 +160,7 @@ export async function resolveTenant(user: AuthUser, wanted?: string): Promise<Te
 }
 
 export async function tenantGuard(req: Request, res: Response, next: NextFunction) {
-  const path = req.path;
+  const path = cleanPath(req.path);
   if (req.method === 'OPTIONS' || EXEMPT.some(re => re.test(path))) return next();
   const user = readUser(req);
   if (!user) return next();                                   // the route's own authMiddleware answers 401
@@ -155,46 +180,56 @@ export async function tenantGuard(req: Request, res: Response, next: NextFunctio
     (user as any).tenant = tenant;                             // services resolve tenant-wide scopes from the user
 
     // which project(s) does this request touch?
-    const ids = new Set<string>();
-    const direct = (req.query.projectId || req.query.project_id || (req.body && typeof req.body === 'object' ? (req.body.projectId ?? req.body.project_id) : undefined)) as string | undefined;
-    if (direct) ids.add(direct);
+    const notFound = () => deny(res, 404, 'NOT_FOUND', 'Not found');
+    const query = /\?.*$/s.exec(req.url)?.[0] ?? '';
+    if (path !== req.path) req.url = path + query;             // what follows reads the same path
+    const need: ProjectRole = /^\/projects\/[^/]+(\/members|$)/i.test(path) && !['GET', 'HEAD'].includes(req.method) ? 'ADMIN'
+      : ['GET', 'HEAD'].includes(req.method) || /^\/platform\/reviews\/[^/]+\/(approve|reject|signoff|withdraw|comments)$/i.test(path)
+        // teams are checked in the gate and scorecard services (Policy Approver signs off, Model Validation approves, any team runs checks)
+        || /^\/platform\/(gate\/(run|record)|scorecards\/[^/]+\/(versions\/\d+\/decide|impact|score))$/i.test(path)
+        // Explore reads by POST (filters in the body); products-area rights are checked in the explore service
+        || /^\/platform\/explore\/(query|labels)$/i.test(path) ? 'VIEWER'   // approvers are checked in the review service
+      : 'EDITOR';
+    const ids = new Map<string, ProjectRole>(); const named = new Set<string>();    // named = by the path: it must exist
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    for (const v of [req.query.projectId, req.query.project_id, body.projectId, body.project_id]) {
+      if (!v) continue;
+      if (typeof v !== 'string') return deny(res, 400, 'INVALID_INPUT', 'projectId must be one id');
+      ids.set(v, need);
+    }
     const pp = PROJECT_PATH.exec(path);
-    if (pp) ids.add(pp[1]);
+    if (pp) {
+      const id = decoded(pp[1]); if (id === null) return notFound();
+      named.add(id); if (!ids.has(id)) ids.set(id, PROJECT_PATH_OWN.test(path) ? 'VIEWER' : need);
+    }
     for (const list of [PATTERNS, SECOND]) {
-      for (const [re, hop] of list) {
+      for (const [re, hop, own] of list) {
         const m = re.exec(path);
         if (!m) continue;
-        let key = decodeURIComponent(m[1]);
+        const key = decoded(m[1]); if (key === null) return notFound();
         let pid = await projectOfEntity(hop, key);
-        if (pid === undefined && (hop === H.rule || hop === H.flow)) {
+        if (pid === undefined && hop.slug) {
           // Studio URLs carry slugs: resolve slug/alias inside this tenant and rewrite the path to the id
-          const d = (prisma as any)[hop.m];
-          const hit = await d.findFirst({ where: { OR: [{ slug: key }, { alias: key }], project: { workspaceId: tenant.id } }, select: { id: true, projectId: true } });
-          if (hit) { req.url = req.url.replace(`/${m[1]}`, `/${hit.id}`); pid = hit.projectId; key = hit.id; }
+          const hit = await (prisma as any)[hop.m].findFirst({ where: { OR: hop.slug.map(k => ({ [k]: key })), project: { workspaceId: tenant.id } }, select: { id: true, projectId: true } });
+          if (hit) { const at = m[0].lastIndexOf(m[1]); req.url = path.slice(0, at) + hit.id + path.slice(at + m[1].length) + query; pid = hit.projectId; }
         }
-        if (pid === null) return deny(res, 404, 'NOT_FOUND', 'Not found');
-        if (pid) ids.add(pid);
+        if (!pid) return notFound();
+        named.add(pid); if (!own) ids.set(pid, need); else if (!ids.has(pid)) ids.set(pid, 'VIEWER');
         break;
       }
     }
     if (!ids.size) return next();                             // tenant-level endpoint; services scope by req.tenant
 
-    const need: ProjectRole = /^\/projects\/[^/]+(\/members|\/?$)/.test(path) && !['GET', 'HEAD'].includes(req.method) ? 'ADMIN'
-      : ['GET', 'HEAD'].includes(req.method) || /^\/platform\/reviews\/[^/]+\/(approve|reject|signoff|withdraw|comments)$/.test(path)
-        // teams are checked in the gate and scorecard services (Policy Approver signs off, Model Validation approves, any team runs checks)
-        || /^\/platform\/(gate\/(run|record)|scorecards\/[^/]+\/(versions\/\d+\/decide|impact|score))$/.test(path)
-        // Explore reads by POST (filters in the body); products-area rights are checked in the explore service
-        || /^\/platform\/explore\/(query|labels)$/.test(path) ? 'VIEWER'   // approvers are checked in the review service
-      : 'EDITOR';
     let role: ProjectRole | null = null;
-    for (const id of ids) {
+    for (const [id, need] of ids) {
       if (id === '_all') continue;                               // tenant-wide list: services scope via projectScope()
       if (id === '_integration') {                               // the tenant's shared hub, created on first use
         const { integrationProject } = await import('../platform/scope.js');
         await integrationProject(tenant.id);
       }
-      const project = await prisma.project.findFirst({ where: { OR: [{ id }, { slug: id, workspaceId: tenant.id }] }, select: { id: true, workspaceId: true, visibility: true, kind: true } });
-      if (!project) continue;                                 // route answers 404 / validation
+      const select = { id: true, workspaceId: true, visibility: true, kind: true } as const;   // by id first: a slug that reads like another project's id must not stand in for it
+      const project = await prisma.project.findUnique({ where: { id }, select }) ?? await prisma.project.findFirst({ where: { slug: id, workspaceId: tenant.id }, select });
+      if (!project) { if (named.has(id)) return notFound(); continue; }        // sent beside the path: the route answers 404 / validation
       if (project.workspaceId !== tenant.id) return deny(res, 404, 'NOT_FOUND', 'Not found');
       const r = await projectRoleFor(user.userId, project, tenant.role);
       if (!r) return deny(res, 404, 'NOT_FOUND', 'Not found');

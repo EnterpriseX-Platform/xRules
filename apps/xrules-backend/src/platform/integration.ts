@@ -66,7 +66,7 @@ export async function decide(topicId: string, body: { input?: any; inputFrom?: I
   const { runTopic } = await import('./topic-run.js');
   const traceId = newTraceId();
   const decidedAt = new Date().toISOString();
-  const r: any = await runTopic(t.id, input, { serve: true });
+  const r: any = await runTopic(t.id, input, { serve: true, run: { projectId: t.projectId, userId: user.userId } });
   // the release that answered (unit release live in this environment), else the project's live version name
   const version = r.release?.name || await liveVersion(t.projectId);
   let written = 0;

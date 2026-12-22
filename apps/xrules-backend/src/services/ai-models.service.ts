@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import axios from 'axios';
 import { prisma } from '../config/database.js';
 import { ValidationError } from '../utils/errors.js';
+import { assertOutbound, safeAgents } from '../utils/safe-fetch.js';
 import { encrypt, decrypt } from './connections.service.js';
 
 export const USES = ['assistant', 'explain_case', 'draft_rule', 'summarise_failures', 'ai_rules'] as const;
@@ -91,9 +92,13 @@ export async function workspaceOfProject(projectId?: string | null) {
 /** One chat call in any provider's format; returns the text. */
 export async function chat(cfg: ModelConfig, system: string, messages: { role: string; content: string }[], opts: { json?: boolean; temperature?: number } = {}): Promise<string> {
   const msgs = messages.filter(m => m.role !== 'system');
+  // an address from an organization's settings is checked; the operator's own model server may be named there too
+  const own = { allow: [URL.canParse(process.env.LLM_BASE_URL || '') ? new URL(process.env.LLM_BASE_URL!).hostname : undefined] };
+  const guard = cfg.source === 'settings' ? safeAgents(own) : {};
+  if (cfg.source === 'settings') await assertOutbound(cfg.baseUrl, own);
   if (cfg.provider === 'anthropic') {
     const r = await axios.post(`${cfg.baseUrl || 'https://api.anthropic.com/v1'}/messages`, { model: cfg.model, max_tokens: cfg.maxTokens, system, messages: msgs, temperature: opts.temperature ?? 0 },
-      { headers: { 'x-api-key': cfg.apiKey, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' }, timeout: cfg.timeoutMs });
+      { headers: { 'x-api-key': cfg.apiKey, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' }, timeout: cfg.timeoutMs, ...guard });
     return String((r.data?.content || []).find((c: any) => c.type === 'text')?.text || '').trim();
   }
   const azure = cfg.provider === 'azure_openai';
@@ -101,7 +106,7 @@ export async function chat(cfg: ModelConfig, system: string, messages: { role: s
   const url = azure ? `${cfg.baseUrl}/openai/deployments/${encodeURIComponent(cfg.model)}/chat/completions?api-version=${encodeURIComponent(cfg.apiVersion || '2024-06-01')}` : `${cfg.baseUrl}/chat/completions`;
   const headers: any = { 'Content-Type': 'application/json', ...(cfg.apiKey && (azure ? { 'api-key': cfg.apiKey } : { Authorization: `Bearer ${cfg.apiKey}` })) };
   const r = await axios.post(url, { ...(!azure && { model: cfg.model }), messages: [{ role: 'system', content: system }, ...msgs], temperature: opts.temperature ?? 0, max_tokens: cfg.maxTokens,
-    ...(opts.json && { response_format: { type: 'json_object' } }) }, { headers, timeout: cfg.timeoutMs });
+    ...(opts.json && { response_format: { type: 'json_object' } }) }, { headers, timeout: cfg.timeoutMs, ...guard });
   return String(r.data?.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
 }
 

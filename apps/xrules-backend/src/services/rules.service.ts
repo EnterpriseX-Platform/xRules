@@ -69,7 +69,7 @@ export async function setLock(id: string, locked: boolean, user: AuthUser) {
 export async function findByAlias(projectId: string, alias: string, user: AuthUser) {
   const project = await prisma.project.findUnique({ where: { id: projectId } });
   if (!project) throw new NotFoundError('Project');
-  await checkMembership(project.workspaceId, user.userId);
+  await checkMembership(project.workspaceId, user.userId, undefined, 'Project');
   const rule = await prisma.rule.findUnique({
     where: { projectId_alias: { projectId, alias } },
     include: { project: { include: { workspace: true } }, createdBy: true, _count: { select: { executions: true } } },
@@ -94,13 +94,20 @@ export async function setAlias(id: string, alias: string, user: AuthUser) {
   return formatRule(updated);
 }
 
-async function checkMembership(workspaceId: string, userId: string, requiredRoles?: string[]) {
+/** The topic and folder a rule or flow is put in belong to its own project; any other id does not exist for it. */
+export async function assertOwnPlace(projectId: string, at: { topicId?: unknown; folderId?: unknown }) {
+  if (at.topicId && !(await prisma.topic.findFirst({ where: { id: String(at.topicId), projectId }, select: { id: true } }))) throw new NotFoundError('Topic');
+  if (at.folderId && !(await prisma.folder.findFirst({ where: { id: String(at.folderId), projectId }, select: { id: true } }))) throw new NotFoundError('Folder');
+}
+
+async function checkMembership(workspaceId: string, userId: string, requiredRoles?: string[], what = 'Rule') {
   const membership = await prisma.workspaceMember.findFirst({
     where: { workspaceId, userId },
   });
 
+  // someone else's organization: the same answer as an id that does not exist
   if (!membership) {
-    throw new ForbiddenError('Access denied');
+    throw new NotFoundError(what);
   }
 
   if (requiredRoles && !requiredRoles.includes(membership.role)) {
@@ -121,7 +128,7 @@ export async function listRules(projectIdOrSlug: string, user: AuthUser, statusF
     throw new NotFoundError('Project');
   }
 
-  await checkMembership(project.workspaceId, user.userId);
+  await checkMembership(project.workspaceId, user.userId, undefined, 'Project');
 
   const where: any = { projectId: project.id };
   if (statusFilter) {
@@ -208,6 +215,7 @@ export async function createRule(
   // id or slug; checks tenant membership and project EDITOR role
   const project = await assertProjectAccess(data.project_id, user, 'write');
   data = { ...data, project_id: project.id };
+  await assertOwnPlace(project.id, { topicId: (data as any).topic_id, folderId: (data as any).folder_id });
 
   const baseSlug = generateSlug(data.name);
   let slug = baseSlug;
@@ -272,6 +280,7 @@ export async function updateRule(
     throw new NotFoundError('Rule');
   }
 
+  await checkMembership(rule.project.workspaceId, user.userId);
   if (rule.locked && rule.lockedById !== user.userId) {
     throw new ValidationError('Rule is locked. Unlock it before editing.');
   }
@@ -293,6 +302,7 @@ export async function updateRule(
   }
   if ((data as any).strategy) updateData.strategy = String((data as any).strategy).toUpperCase();
   if ((data as any).ruleVariables !== undefined) updateData.ruleVariables = (data as any).ruleVariables;
+  await assertOwnPlace(rule.projectId, { folderId: (data as any).folderId });
   if ((data as any).folderId !== undefined) updateData.folderId = (data as any).folderId;
   if ((data as any).tags !== undefined) updateData.tags = (data as any).tags;
   if (data.status) updateData.status = data.status.toUpperCase();
@@ -351,6 +361,7 @@ export async function publishRule(id: string, user: AuthUser) {
   if (!rule) {
     throw new NotFoundError('Rule');
   }
+  await checkMembership(rule.project.workspaceId, user.userId);
   // an AI rule without a model would only fail when it runs: say so now
   if (rule.type === 'AI_AGENT') {
     const ai = await import('./ai-models.service.js');
@@ -429,6 +440,7 @@ export async function getRuleVersions(id: string, user: AuthUser) {
 export async function discardDraft(id: string, user: AuthUser) {
   const rule = await prisma.rule.findUnique({ where: { id }, include: { project: true } });
   if (!rule) throw new NotFoundError('Rule');
+  await checkMembership(rule.project.workspaceId, user.userId);
   if (rule.locked && rule.lockedById !== user.userId) throw new ValidationError('Rule is locked. Unlock it before editing.');
   (await import('./lock.js')).assertEditable(rule as any, 'This rule');
   await checkMembership(rule.project.workspaceId, user.userId, ['OWNER', 'ADMIN', 'INTEGRATOR', 'MEMBER']);
@@ -454,6 +466,7 @@ export async function restoreRuleVersion(id: string, version: number, user: Auth
   if (!rule) {
     throw new NotFoundError('Rule');
   }
+  await checkMembership(rule.project.workspaceId, user.userId);
   (await import('./lock.js')).assertEditable(rule as any, 'This rule');
 
   await checkMembership(rule.project.workspaceId, user.userId, ['OWNER', 'ADMIN']);

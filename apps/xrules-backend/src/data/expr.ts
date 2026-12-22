@@ -1,11 +1,10 @@
-// Compile an expression once and call it many times (per row) inside one vm context.
+// Compile an expression once and call it many times (per row); read by our own reader, it is never run as JavaScript.
 // Variables available: row fields directly (unitPrice), `row`, plus anything in `extra`.
-import { Script, createContext } from 'node:vm';
+import { readExpression } from '../services/sandbox-expr.js';
 
 export function compile(expr: string): (row: Record<string, any>, extra?: Record<string, any>) => any {
-  const ctx = createContext({ Math, Date, JSON, Number, String, Boolean, Array, Object, isNaN, parseFloat, parseInt });
-  const fn = new Script(`(function(__s){ with(__s){ return (${expr}); } })`, { filename: 'data-expr.js' }).runInContext(ctx, { timeout: 1000 });
-  return (row, extra) => fn({ ...(extra || {}), ...row, row });
+  const run = readExpression(expr);
+  return (row, extra) => run({ ...(extra || {}), ...row, row });
 }
 
 export function keyOf(row: Record<string, any>, fields: string[]): string {

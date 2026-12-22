@@ -30,10 +30,12 @@ export async function assertWorkspaceAccess(workspaceId: string, user: AuthUser,
 
 export async function assertProjectAccess(idOrSlug: string, user: AuthUser, perm: Permission = 'read') {
   // id, or slug inside a tenant the user belongs to (slugs are only unique per tenant)
+  // the id of an existing project means that project only, never one whose slug happens to be the same text
+  const byId = await prisma.project.findUnique({ where: { id: idOrSlug }, select: { id: true } });
   const candidates = await prisma.project.findMany({
-    where: { OR: [{ id: idOrSlug }, { slug: idOrSlug }], workspace: { members: { some: { userId: user.userId } } } },
+    where: { ...(byId ? { id: idOrSlug } : { slug: idOrSlug }), workspace: { members: { some: { userId: user.userId } } } },
   });
-  const project = candidates.find(p => p.id === idOrSlug) ?? candidates[0];
+  const project = candidates[0];
   if (!project) throw new NotFoundError('Project');
   const m = await assertWorkspaceAccess(project.workspaceId, user, 'read');
   const role = await projectRoleFor(user.userId, project, m.role as any);

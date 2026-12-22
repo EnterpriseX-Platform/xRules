@@ -14,10 +14,10 @@ r.get('/', authMiddleware, async (req, res, next) => {
 });
 
 r.get('/:id/uses', authMiddleware, async (req, res, next) => {
-  try { const { flowUses } = await import('../platform/scope.js'); res.json({ success: true, data: await flowUses(req.params.id) }); } catch (e) { next(e); }
+  try { const { flowUses } = await import('../platform/scope.js'); res.json({ success: true, data: await flowUses(req.params.id, req.user!) }); } catch (e) { next(e); }
 });
 r.get('/:id/used-by', authMiddleware, async (req, res, next) => {
-  try { const { usedBy } = await import('../platform/scope.js'); res.json({ success: true, data: await usedBy('flow', req.params.id) }); } catch (e) { next(e); }
+  try { const { usedBy } = await import('../platform/scope.js'); res.json({ success: true, data: await usedBy('flow', req.params.id, req.user!) }); } catch (e) { next(e); }
 });
 
 r.get('/:id', authMiddleware, async (req, res, next) => {
@@ -54,19 +54,12 @@ r.post('/:id/run', authMiddleware, async (req, res, next) => {
     const graph = req.body?.graph || flow.graph;
     const input = req.body?.input ?? {};
     const { runFlow } = await import('../services/flow-runtime.service.js');
-    const { executeRule } = await import('../services/execute.service.js');
-    const { prisma } = await import('../config/database.js');
-    const wsId = flow.project?.workspaceId;
+    const { solveIn } = await import('../services/execute.service.js');
+    const run = { projectId: flow.projectId, userId: req.user!.userId };
     const trace: any[] = [];
     const t0 = Date.now();
     try {
-      const output = await runFlow(graph, input, async (slug: string, payload: any) => {
-        const rule = /^[a-z0-9]{20,30}$/i.test(slug)
-          ? await prisma.rule.findUnique({ where: { id: slug } })
-          : await prisma.rule.findFirst({ where: { OR: [{ slug }, { alias: slug }], ...(wsId ? { project: { workspaceId: wsId } } : {}) } });
-        if (!rule) throw new Error(`Step uses a rule that does not exist: '${slug}'`);
-        return ((await executeRule(rule.id, payload, {}, req.user!)) as any).output;
-      }, { projectId: flow.projectId, trace });
+      const output = await runFlow(graph, input, (slug: string, payload: any) => solveIn(run, slug, payload, `Step uses a rule that does not exist: '${slug}'`), { ...run, trace });
       res.json({ success: true, data: { output, trace, duration_ms: Date.now() - t0 } });
     } catch (e: any) {
       res.json({ success: true, data: { error: e?.message || String(e), trace, duration_ms: Date.now() - t0 } });

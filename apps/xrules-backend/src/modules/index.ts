@@ -29,7 +29,7 @@ const READ_LIKE = /\/(run|try|trace|compare|simulate|execute|test|tests\/run|pre
 /** Express middleware: in production, writes to Decisions / Data / Models / Integration are refused. */
 export function productionReadOnly(req: any, res: any, next: any) {
   if (!isProduction() || req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
-  const m = moduleOf(req.path);
-  if (!m || m.editableInProduction || READ_LIKE.test(req.path)) return next();
+  const path = req.path.replace(/\/{2,}/g, '/').toLowerCase(); const m = moduleOf(path);
+  if (!m || m.editableInProduction || READ_LIKE.test(path)) return next();
   res.status(403).json({ success: false, error: { code: 'PRODUCTION_READ_ONLY', message: 'Production is read-only: make the change in UAT and promote a release, or use Live parameters' } });
 }

@@ -159,10 +159,10 @@ router.put('/connector/:tenant/settings', authMiddleware, async (req, res, next)
 router.post('/connector/:tenant/test', authMiddleware, async (req, res, next) => {
   try {
     await (await import('../services/admin.service.js')).assertSystemAdmin(req.user!.userId);
-    const c = await (await CN()).get(String(req.params.tenant));
+    const cn = await CN(); const c = await cn.get(String(req.params.tenant));
     if (!c?.jwksUrl) { res.json({ success: true, data: { ok: false, message: 'No keys address (JWKS) yet' } }); return; }
     try {
-      const r = await fetch(c.jwksUrl, { signal: AbortSignal.timeout(8000) }); const j: any = await r.json().catch(() => null);
+      const r = await (await import('../utils/safe-fetch.js')).safeFetch(c.jwksUrl, { signal: AbortSignal.timeout(8000) }, cn.portalHosts()); const j: any = await r.json().catch(() => null);
       const n = Array.isArray(j?.keys) ? j.keys.length : 0;
       res.json({ success: true, data: { ok: r.ok && n > 0, message: r.ok ? (n ? `Connected: ${n} signing key(s)` : 'The address answered but listed no keys') : `The keys address answered ${r.status}` } });
     } catch { res.json({ success: true, data: { ok: false, message: 'Could not reach the keys address' } }); }

@@ -3,8 +3,7 @@
 // Connections stay read-only unless their config lists `writeTargets` (e.g. ["DEMO.DECISION_RESULTS"]).
 // Only those tables can be written, only with INSERT (or upsert on a key), and every value is a bind
 // parameter, so a write-back can never run other SQL.
-import pg from 'pg';
-import type { ResolvedConfig } from './connectors.js';
+import { oracleConn, pgClient, type ResolvedConfig } from './connectors.js';
 
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/;
 const COL = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -29,10 +28,7 @@ export async function writeRows(rc: ResolvedConfig, table: string, rows: Record<
   for (const k of opts.key || []) if (!cols.includes(k)) throw new Error(`Key column ${k} has no value`);
 
   if (rc.type === 'postgres') {
-    const c = new pg.Client(rc.cfg.url ? { connectionString: rc.cfg.url } : {
-      host: rc.cfg.host, port: Number(rc.cfg.port || 5432), user: rc.cfg.user, password: rc.cfg.password, database: rc.cfg.database,
-      ssl: rc.cfg.ssl ? { rejectUnauthorized: false } : undefined,
-    });
+    const c = pgClient(rc.cfg);
     await c.connect();
     try {
       await c.query('BEGIN');
@@ -52,9 +48,7 @@ export async function writeRows(rc: ResolvedConfig, table: string, rows: Record<
   }
 
   if (rc.type === 'oracle') {
-    const oracledb: any = (await import('oracledb')).default;
-    const connectString = rc.cfg.connectString || `${rc.cfg.host}:${rc.cfg.port || 1521}/${rc.cfg.serviceName || rc.cfg.service || rc.cfg.database}`;
-    const c = await oracledb.getConnection({ user: rc.cfg.user, password: rc.cfg.password, connectString });
+    const c = await oracleConn(rc.cfg);
     try {
       const up = (s: string) => s.toUpperCase();
       const sql = opts.key?.length

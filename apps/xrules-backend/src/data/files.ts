@@ -1,5 +1,6 @@
 // Read Excel/CSV files and check them against a FileTemplate (TOR 4.4.1.7).
 import ExcelJS from 'exceljs';
+import { safeFetch } from '../utils/safe-fetch.js';
 
 export interface Finding {
   ruleCode: string; severity: 'ERROR' | 'WARNING' | 'SKIPPED' | 'INFO';
@@ -14,7 +15,7 @@ export interface TemplateSpec {
 export async function fetchFile(f: { url?: string; contentBase64?: string }): Promise<Buffer> {
   if (f.contentBase64) return Buffer.from(f.contentBase64, 'base64');
   if (!f.url || !/^https?:\/\//i.test(f.url)) throw new Error('file needs url (http/https) or contentBase64');
-  const res = await fetch(f.url, { signal: AbortSignal.timeout(15000) });
+  const res = await safeFetch(f.url, { signal: AbortSignal.timeout(15000) });
   if (!res.ok) throw new Error(`download failed: HTTP ${res.status}`);
   return Buffer.from(await res.arrayBuffer());
 }

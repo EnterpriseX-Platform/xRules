@@ -2,6 +2,7 @@ import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
 import { assertProjectAccess } from './_access.js';
+import { assertOwnPlace } from './rules.service.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 function format(flow: any) {
@@ -51,7 +52,9 @@ export async function createFlow(
   user: AuthUser,
 ) {
   if (!data.name || !data.projectId) throw new ValidationError('name, projectId required');
-  await assertProjectAccess(data.projectId, user, 'write');
+  const project = await assertProjectAccess(data.projectId, user, 'write');
+  data = { ...data, projectId: project.id };
+  await assertOwnPlace(project.id, { topicId: (data as any).topicId, folderId: (data as any).folderId });
   const baseSlug = generateSlug(data.name);
   let slug = baseSlug;
   let counter = 1;
@@ -124,6 +127,7 @@ export async function restoreFlow(id: string, was: { status?: string; topicId?: 
   if (!flow) throw new NotFoundError('Flow');
   await assertProjectAccess(flow.projectId, user, 'write');
   if (String(flow.status) !== 'ARCHIVED') return { restored: id };
+  await assertOwnPlace(flow.projectId, { topicId: was?.topicId });
   const status = was?.status && was.status !== 'ARCHIVED' ? was.status : 'DRAFT';
   await prisma.flow.update({ where: { id }, data: { status: status as any, topicId: was?.topicId ?? null } });
   return { restored: id };

@@ -1,26 +1,36 @@
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertProjectAccess } from './_access.js';
+import { assertReach } from '../platform/scope.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 // Run a rule at a specific historical version (no execution log written — simulation is dry-run)
 // version 'draft' (or a version with no snapshot) runs the rule as it is being edited now
 type Ver = number | 'draft';
-async function executeAtVersion(ruleId: string, version: Ver, input: any, user: AuthUser, scope: 'rule' | 'topic' = 'rule'): Promise<{ output: any }> {
-  const rule = await prisma.rule.findUnique({ where: { id: ruleId }, include: { project: { include: { workspace: true } } } });
+// the person's access is checked once, on the rule (simulated); the run itself carries who it is for
+const SERVER = { userId: '__system__', email: 'simulation@xrules' } as AuthUser;
+/** The rule a simulation of this project names: of the same organization, and open to the person; else it does not exist. */
+async function simulated(ruleId: unknown, projectId: string, user: AuthUser) {
+  const rule = await prisma.rule.findUnique({ where: { id: String(ruleId) }, include: { project: { include: { workspace: true } } } });
   if (!rule) throw new NotFoundError('Rule');
-  const rv = version === 'draft' ? null : await prisma.ruleVersion.findUnique({ where: { ruleId_version: { ruleId, version: Number(version) } } });
+  await assertReach(rule.projectId, { projectId, userId: user.userId }, 'Rule');
+  return rule;
+}
+type SimRule = Awaited<ReturnType<typeof simulated>>;
+async function executeAtVersion(rule: SimRule, version: Ver, input: any, user: AuthUser, scope: 'rule' | 'topic' = 'rule'): Promise<{ output: any }> {
+  const run = { projectId: rule.projectId, userId: user.userId };
+  const rv = version === 'draft' ? null : await prisma.ruleVersion.findUnique({ where: { ruleId_version: { ruleId: rule.id, version: Number(version) } } });
   if (version !== 'draft' && !rv) throw new NotFoundError(`Version ${version}`);
   // the same execution path as the Test tab, with that version's content; inline, so no execution row is written
   const row: any = rv ? { ...rule, definition: rv.definition, ruleVariables: rv.ruleVariables ?? rule.ruleVariables, version: rv.version } : rule;
   // a topic case is the topic's input: run the whole topic with this rule at that version, so the rule gets what earlier steps work out
   if (scope === 'topic' && rule.topicId) {
     const { runTopic } = await import('../platform/topic-run.js');
-    const res: any = await runTopic(rule.topicId, input ?? {}, { overrides: { [rule.id]: row.definition } });
+    const res: any = await runTopic(rule.topicId, input ?? {}, { overrides: { [rule.id]: row.definition }, run });
     return { output: res?.output };
   }
   const { executeRule } = await import('./execute.service.js');
-  const res: any = await executeRule(rule.id, input ?? {}, { __rule: row, __definition: row.definition }, user);
+  const res: any = await executeRule(rule.id, input ?? {}, {}, SERVER, { rule: row, by: run });
   return { output: res?.output };
 }
 
@@ -31,12 +41,12 @@ interface ReplayConfig { ruleId: string; versionA: Ver; versionB: Ver; sampleSiz
 interface SweepConfig { ruleId: string; version: Ver; baseInput: any; axis: string; values: any[]; scope?: 'rule' | 'topic' }
 
 // run every case on A and B; one row per case, changed when the outputs differ
-async function compareCases(ruleId: string, a: Ver, b: Ver, cases: SimCase[], user: AuthUser) {
+async function compareCases(rule: SimRule, a: Ver, b: Ver, cases: SimCase[], user: AuthUser) {
   const rows: any[] = [];
   for (const c of cases.slice(0, 500)) {
     const [ra, rb] = await Promise.all([
-      executeAtVersion(ruleId, a, c.input ?? {}, user, c.scope).catch(e => ({ error: String(e?.response?.data?.error?.message || e?.message || e) })),
-      executeAtVersion(ruleId, b, c.input ?? {}, user, c.scope).catch(e => ({ error: String(e?.response?.data?.error?.message || e?.message || e) })),
+      executeAtVersion(rule, a, c.input ?? {}, user, c.scope).catch(e => ({ error: String(e?.response?.data?.error?.message || e?.message || e) })),
+      executeAtVersion(rule, b, c.input ?? {}, user, c.scope).catch(e => ({ error: String(e?.response?.data?.error?.message || e?.message || e) })),
     ]);
     const oa = (ra as any).output, ob = (rb as any).output;
     const keys = Array.from(new Set([...Object.keys(oa && typeof oa === 'object' ? oa : {}), ...Object.keys(ob && typeof ob === 'object' ? ob : {})]));
@@ -72,7 +82,8 @@ export async function get(id: string, user: AuthUser) {
 
 // DIFF: same input, two versions, side-by-side output
 export async function runDiff(projectId: string, name: string, config: DiffConfig, user: AuthUser) {
-  await assertProjectAccess(projectId, user, 'write');
+  projectId = (await assertProjectAccess(projectId, user, 'write')).id;
+  const rule = await simulated(config?.ruleId, projectId, user);
   const sim = await prisma.simulation.create({
     data: { name, kind: 'DIFF', config: config as any, status: 'RUNNING', startedAt: new Date(), projectId },
   });
@@ -80,12 +91,12 @@ export async function runDiff(projectId: string, name: string, config: DiffConfi
   try {
     const cases = validCases(config.cases);
     if (cases) {
-      const result = await compareCases(config.ruleId, config.versionA, config.versionB, cases, user);
+      const result = await compareCases(rule, config.versionA, config.versionB, cases, user);
       return fmt(await prisma.simulation.update({ where: { id: sim.id }, data: { status: 'SUCCESS', result, finishedAt: new Date() } }));
     }
     const [outA, outB] = await Promise.all([
-      executeAtVersion(config.ruleId, config.versionA, config.input, user).catch(e => ({ error: e.message })),
-      executeAtVersion(config.ruleId, config.versionB, config.input, user).catch(e => ({ error: e.message })),
+      executeAtVersion(rule, config.versionA, config.input, user).catch(e => ({ error: e.message })),
+      executeAtVersion(rule, config.versionB, config.input, user).catch(e => ({ error: e.message })),
     ]);
     const result = {
       input: config.input,
@@ -107,19 +118,20 @@ export async function runDiff(projectId: string, name: string, config: DiffConfi
 
 // REPLAY: take last N production executions, run new version, compare
 export async function runReplay(projectId: string, name: string, config: ReplayConfig, user: AuthUser) {
-  await assertProjectAccess(projectId, user, 'write');
+  projectId = (await assertProjectAccess(projectId, user, 'write')).id;
+  const rule = await simulated(config?.ruleId, projectId, user);
   const sim = await prisma.simulation.create({
     data: { name, kind: 'REPLAY', config: config as any, status: 'RUNNING', startedAt: new Date(), projectId },
   });
 
   const cases = validCases(config.cases);
   if (cases) {
-    const result = await compareCases(config.ruleId, config.versionA, config.versionB, cases, user);
+    const result = await compareCases(rule, config.versionA, config.versionB, cases, user);
     return fmt(await prisma.simulation.update({ where: { id: sim.id }, data: { status: 'SUCCESS', result, finishedAt: new Date() } }));
   }
   const sample = config.sampleSize ?? 100;
   const recent = await prisma.execution.findMany({
-    where: { ruleId: config.ruleId, status: 'SUCCESS' },
+    where: { ruleId: rule.id, status: 'SUCCESS' },
     orderBy: { createdAt: 'desc' },
     take: sample,
   });
@@ -129,8 +141,8 @@ export async function runReplay(projectId: string, name: string, config: ReplayC
   for (const ex of recent) {
     try {
       const [a, b] = await Promise.all([
-        executeAtVersion(config.ruleId, config.versionA, ex.input, user).catch(() => null),
-        executeAtVersion(config.ruleId, config.versionB, ex.input, user).catch(() => null),
+        executeAtVersion(rule, config.versionA, ex.input, user).catch(() => null),
+        executeAtVersion(rule, config.versionB, ex.input, user).catch(() => null),
       ]);
       const ao = JSON.stringify((a as any)?.output);
       const bo = JSON.stringify((b as any)?.output);
@@ -154,20 +166,22 @@ export async function runReplay(projectId: string, name: string, config: ReplayC
 
 // SWEEP: vary one axis of input, plot output curve
 export async function runSweep(projectId: string, name: string, config: SweepConfig, user: AuthUser) {
-  await assertProjectAccess(projectId, user, 'write');
+  projectId = (await assertProjectAccess(projectId, user, 'write')).id;
+  const rule = await simulated(config?.ruleId, projectId, user);
+  if (String(config.axis).split('.').includes('__proto__')) throw new ValidationError('axis must name an input field');   // it would change every object of the server
   const sim = await prisma.simulation.create({
     data: { name, kind: 'SWEEP', config: config as any, status: 'RUNNING', startedAt: new Date(), projectId },
   });
 
-  const points: any[] = [];
+  const points: any[] = []; const axis = String(config.axis).split('.');
   for (const value of config.values) {
     // a dotted axis (InternalRecord.EntityGBI) sets the nested field
     const input = JSON.parse(JSON.stringify(config.baseInput ?? {}));
-    const path = String(config.axis).split('.'); let o = input;
-    for (const k of path.slice(0, -1)) o = (o[k] = o[k] && typeof o[k] === 'object' ? o[k] : {});
-    o[path[path.length - 1]] = value;
+    let o = input;
+    for (const k of axis.slice(0, -1)) o = (o[k] = o[k] && typeof o[k] === 'object' ? o[k] : {});
+    o[axis[axis.length - 1]] = value;
     try {
-      const out = await executeAtVersion(config.ruleId, config.version, input, user, config.scope === 'topic' ? 'topic' : 'rule');
+      const out = await executeAtVersion(rule, config.version, input, user, config.scope === 'topic' ? 'topic' : 'rule');
       points.push({ value, output: (out as any)?.output });
     } catch (e: any) {
       points.push({ value, error: e.message });
