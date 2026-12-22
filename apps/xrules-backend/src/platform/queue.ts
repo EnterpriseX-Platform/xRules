@@ -41,10 +41,13 @@ async function fail(job: any, err: any) {
 }
 
 let running = 0;
+let stopping = false;
+/** A copy being shut down takes no new job (it could be cut off half-way, or run it with the version being replaced). */
+export function stopWorkers() { stopping = true; }
 const MAX_PARALLEL = Number(process.env.XRULES_WORKER_PARALLEL || 4);
 
 async function tick() {
-  if (running >= MAX_PARALLEL) return;
+  if (stopping || running >= MAX_PARALLEL) return;
   const jobs = await claim([...handlers.keys()], MAX_PARALLEL - running);
   for (const j of jobs) {
     running++;

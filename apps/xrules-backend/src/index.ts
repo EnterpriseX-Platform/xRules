@@ -6,7 +6,7 @@ import { env } from './config/env.js';
 import routes from './routes/index.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { startScheduler } from './data/dataflow.service.js';
-import { startWorkers } from './platform/queue.js';
+import { startWorkers, stopWorkers } from './platform/queue.js';
 import { startTriggerScheduler } from './platform/triggers.js';
 import './platform/bulk.js';
 import './platform/simulation.js';
@@ -80,8 +80,10 @@ function startBackground() {
   import('./platform/events.js').then(m => m.startEventConsumers()).catch(() => {});
   console.log('[xrules-backend] Background schedules and workers started in this copy');
 }
+let draining = false;
 const ME = `${process.env.HOSTNAME || 'local'}:${process.pid}`;
 async function holdLease() {
+  if (draining) return;
   const { prisma } = await import("./config/database.js");
   const rows = await prisma.$queryRawUnsafe<any[]>(`
     INSERT INTO system_settings (key, value, "updatedAt") VALUES ('background-lease', jsonb_build_object('holder', $1::text, 'until', (now() + interval '90 seconds')::text), now())
@@ -101,12 +103,18 @@ const server = app.listen(env.port, () => {
   console.log(`[xrules-backend] Environment: ${env.nodeEnv}`);
 });
 
+/** Hand the background work over at once instead of after the lease runs out. */
+async function releaseLease() {
+  const { prisma } = await import('./config/database.js');
+  await prisma.$executeRawUnsafe(`UPDATE system_settings SET value = jsonb_set(value, '{until}', to_jsonb(now()::text)) WHERE key = 'background-lease' AND value->>'holder' = $1::text`, ME);
+}
+
 // Rollouts: on SIGTERM keep answering while the pod is taken out of the Service (health says 503), then let
 // in-flight requests finish before exiting. Without this a rollout cut requests off and the ingress answered 502.
-let draining = false;
 app.set('draining', () => draining);
 process.once('SIGTERM', () => {
   draining = true;
+  stopWorkers(); releaseLease().catch(() => {});
   console.log('[xrules-backend] SIGTERM: draining');
   setTimeout(() => { server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 20_000).unref(); }, Number(process.env.DRAIN_MS || 12_000)).unref();
 });
