@@ -201,7 +201,9 @@ function checkExpectations(list: any) {
 /** Cases belong to the team that owns their artifact: only those who may edit the artifact edit its cases. */
 async function caseOwner(targetType: string, targetId: string, user: AuthUser) {
   const ac = await import('../services/access.service.js');
-  const ar = targetType === 'operation' ? { area: 'integration' as const, product: null } : await ac.areaOf(targetType, targetId);
+  const ar = targetType === 'operation'
+    ? { area: 'integration' as const, product: null, projectId: (await prisma.apiOperation.findUnique({ where: { id: targetId }, select: { spec: { select: { projectId: true } } } }))?.spec.projectId }
+    : await ac.areaOf(targetType, targetId);
   await ac.assertCan(user, ar.area, 'edit', { projectId: (ar as any).projectId, product: ar.product, workspaceId: (user as any).tenant?.id });
 }
 export async function createCase(data: { projectId?: string; name: string; targetType: string; targetId: string; input: any; expectations: Expectation[]; suiteIds?: string[] }, user: AuthUser) {
