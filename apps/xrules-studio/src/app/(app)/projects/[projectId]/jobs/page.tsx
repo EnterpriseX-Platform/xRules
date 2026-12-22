@@ -5,9 +5,11 @@ import { Briefcase, Ban } from 'lucide-react';
 import { PageContent, PageHeader } from '@/components/layout/AppShell';
 import { EntityTable, Pill } from '@/components/EntityList';
 import { api } from '@/lib/api';
+import { useCanFlow } from '@/lib/perms';
 
 export default function JobsPage() {
   const { projectId } = useParams<{ projectId: string }>();
+  const mayStop = useCanFlow(projectId)({ kind: 'integration' });
   const qc = useQueryClient();
   const { data: rows = [], isLoading } = useQuery({
     queryKey: ['jobs', projectId],
@@ -50,8 +52,8 @@ export default function JobsPage() {
           {
             header: '', align: 'right',
             cell: (j: any) =>
-              ['WAITING', 'RUNNING'].includes(j.state)
-                ? <button className="btn-ghost text-danger text-xs" onClick={(e) => { e.stopPropagation(); cancel.mutate(j.id); }}>
+              mayStop && ['WAITING', 'RUNNING'].includes(j.state)
+                ? <button className="btn-ghost text-danger text-xs" title="Stop" aria-label={`Stop job ${j.id.slice(0, 8)}`} onClick={(e) => { e.stopPropagation(); cancel.mutate(j.id); }}>
                     <Ban className="h-3 w-3" />
                   </button>
                 : null,

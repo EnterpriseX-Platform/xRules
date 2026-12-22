@@ -15,7 +15,7 @@ import { PageContent, PageHeader } from '@/components/layout/AppShell';
 import { StatusPill, Pill } from '@/components/ui/Pill';
 import { rulesApi, api } from '@/lib/api';
 import { NewRuleDialog } from '@/components/rule/NewRuleDialog';
-import { usePerms } from '@/lib/perms';
+import { useCan } from '@/lib/perms';
 import { Select } from '@/components/ui/Select';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { FolderPanel, flatten, subtreeIds, DRAG_TYPE } from '@/components/rule/FolderPanel';
@@ -52,8 +52,9 @@ const TYPE_ICON_CLS: Record<string, string> = {
 };
 
 export default function RulesPage() {
-  const perms = usePerms();
   const { projectId } = useParams<{ projectId: string }>();
+  // a rule made here is in no product: a shared rule, or a scorecard (kept with the models)
+  const can = useCan({ projectId }); const mayAdd = can('shared_rules') || can('models');
   const sp = useSearchParams();
   const router = useRouter();
   const typeFilter = sp.get('type') || '';
@@ -115,14 +116,14 @@ export default function RulesPage() {
         <div className="ml-auto flex items-center gap-1 shrink-0">
           <Link href={`/p/${projectId}/templates`} className="h-9 px-3 text-[14px] text-[#161616] hover:bg-[#e8e8e8] flex items-center gap-1.5"><Sparkles className="h-4 w-4" />Templates</Link>
           <Link href={`/p/${projectId}/drd`} className="h-9 px-3 text-[14px] text-[#161616] hover:bg-[#e8e8e8] flex items-center gap-1.5"><Network className="h-4 w-4" />Graph</Link>
-          {perms.write && <button className="h-9 pl-3 pr-4 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] flex items-center gap-1.5 whitespace-nowrap" onClick={() => setShowCreate(true)}><Plus className="h-4 w-4" />New rule</button>}
+          {mayAdd && <button className="h-9 pl-3 pr-4 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] flex items-center gap-1.5 whitespace-nowrap" onClick={() => setShowCreate(true)}><Plus className="h-4 w-4" />New rule</button>}
         </div>
       </div>
 
       <GroupedList listKey="rules" tagKind="rule" isLoading={isLoading} server={{ total: rulePage?.total ?? 0, distinct: distinctFrom(`/rules?project_id=${projectId}&${listParams}`) }}
         rows={((rulePage?.items || []) as any[]).map(r => ({ ...r, product: topicName(r.topicId), project: projectName, owner: r.createdBy?.email || r.createdBy?.name || null }))}
         emptyText="No rules"
-        emptyCta={perms.write ? <button className="h-9 pl-3 pr-4 text-[14px] bg-[#0f62fe] text-white inline-flex items-center gap-1.5" onClick={() => setShowCreate(true)}><Plus className="h-4 w-4" />New rule</button> : undefined}
+        emptyCta={mayAdd ? <button className="h-9 pl-3 pr-4 text-[14px] bg-[#0f62fe] text-white inline-flex items-center gap-1.5" onClick={() => setShowCreate(true)}><Plus className="h-4 w-4" />New rule</button> : undefined}
         hrefFor={(r) => `/p/${projectId}/rules/${r.id}`}
         columns={[
           { header: 'Rule', serverKey: 'name', value: (r: any) => r.name, cell: (r: any) => <span className="text-[14px] text-[#161616]">{r.name}</span> },
@@ -133,7 +134,7 @@ export default function RulesPage() {
         ]}
       />
 
-      {showCreate && (
+      {showCreate && mayAdd && (
         <NewRuleDialog
           projectId={projectId}
           folderId={folderId}

@@ -43,7 +43,7 @@ export function SchemaFields({ fields, onChange }: { fields: SField[]; onChange:
             onClick={() => onChange(fields.filter((_, j) => j !== i))}><Trash2 className="h-3.5 w-3.5" /></button>
         </div>
       ))}
-      <button type="button" className="m-2 h-8 px-2 text-[13px] text-[#0f62fe] hover:bg-[#e8e8e8] flex items-center gap-1"
+      <button type="button" data-edit className="m-2 h-8 px-2 text-[13px] text-[#0f62fe] hover:bg-[#e8e8e8] flex items-center gap-1"
         onClick={() => onChange([...fields, { name: '', type: 'string', required: false }])}><Plus className="h-4 w-4" /> Add field</button>
     </div>
   );

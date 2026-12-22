@@ -6,7 +6,9 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { PageContent } from '@/components/layout/AppShell';
 import { PageHead, Panel, Table, Td, Notice, Tag, Input, Btn } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
-import { projectsApi, projectAccessApi, api } from '@/lib/api';
+import { projectsApi, projectAccessApi, tenantApi, api } from '@/lib/api';
+import { usePerms } from '@/lib/perms';
+import { peopleHere } from '@/lib/people-here';
 import { useAuth } from '@/lib/store';
 
 const INHERIT = 'INHERIT';
@@ -22,7 +24,7 @@ export default function ProjectAccessPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const qc = useQueryClient();
   const router = useRouter();
-  const user = useAuth(s => s.user);
+  const user = useAuth(s => s.user); const perms = usePerms();
   const { data: p } = useQuery({ queryKey: ['project', projectId], queryFn: () => projectsApi.get(projectId) });
   const { data: members = [] } = useQuery({ queryKey: ['project-members', projectId], queryFn: () => projectAccessApi.members(projectId) });
   const [err, setErr] = useState<string | null>(null);
@@ -86,7 +88,33 @@ export default function ProjectAccessPage() {
             );
           })}
         </Table>
+        {perms.admin && p && <PeopleHere projectId={p.id} roles={members as any[]} />}
       </div>
     </PageContent>
+  );
+}
+
+/** Project role and teams put together, per person: what they may change, approve and release in this project. */
+function PeopleHere({ projectId, roles }: { projectId: string; roles: any[] }) {
+  const { data: access } = useQuery({ queryKey: ['access'], queryFn: () => api.get<any>('/tenant/access') });
+  const { data: members } = useQuery({ queryKey: ['tenant-members'], queryFn: tenantApi.members });
+  if (!access || !members) return null;
+  const rows = peopleHere(projectId, members as any[], roles, access);
+  const byGroup = access.enabled ? (access.teams as any[]).filter(t => t.ssoGroups?.length).map(t => t.name) : [];
+  const words = (l: string[]) => l.join(', ') || <span className="text-[#6f6f6f]">Nothing</span>;
+  return (
+    <div>
+      <h2 className="text-[16px] text-[#161616] mt-6 mb-2">What people can do here</h2>
+      {byGroup.length > 0 && <div className="mb-2"><Notice>{byGroup.join(', ')} also take members from directory groups. Those people are listed with their role only, because their groups are read when they sign in.</Notice></div>}
+      <Table head={['Person', 'Role here', 'Teams', 'Can change', 'Can approve', 'Can release']}>
+        {rows.map(r => (
+          <tr key={r.userId}>
+            <Td><span title={r.email}>{r.name}</span></Td>
+            <Td>{r.role ? cap(r.role) : <span className="text-[#6f6f6f]">No access</span>}</Td>
+            {[r.teams.join(', ') || <span className="text-[#6f6f6f]">None</span>, words(r.change), words(r.approve), r.release.length ? 'Yes' : <span className="text-[#6f6f6f]">No</span>].map((c, i) => <Td key={i} className="!whitespace-normal py-2 align-top">{c}</Td>)}
+          </tr>
+        ))}
+      </Table>
+    </div>
   );
 }

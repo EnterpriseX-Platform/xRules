@@ -1,5 +1,6 @@
 'use client';
-import { usePerms } from '@/lib/perms';
+import { useCan, usePerms, ruleArea } from '@/lib/perms';
+import { useAuth } from '@/lib/store';
 import { rememberTopic } from '@/lib/carry';
 import { browserPath } from '@/lib/tenant-path';
 import { toastRemoved, toastChanged } from '@/lib/listRemove';
@@ -39,6 +40,7 @@ import { ScorecardDesigner } from '@/components/rule/ScorecardDesigner';
 import { RuleFlowDesigner } from '@/components/rule/RuleFlowDesigner';
 import { SchemaFields, toFields, toSchema, type SField } from '@/components/rule/SchemaFields';
 import { PendingLock } from '@/components/PendingLock';
+import { Locked, ReadOnly, useReadOnly } from '@/components/rule/ReadOnly';
 
 const MonacoEditor = dynamic(() => import('@monaco-editor/react'), { ssr: false });
 
@@ -52,6 +54,16 @@ const TABS: { key: TabKey; label: string; icon: any }[] = [
   { key: 'versions',   label: 'Versions',   icon: History },
   { key: 'settings',   label: 'Settings',   icon: Settings },
 ];
+
+/** What this person may do with this rule: its area, its product and its own id decide. */
+function useRuleRights(rule: any, projectId: string) {
+  const { data: topic } = useQuery({ queryKey: ['topic', rule?.topicId], queryFn: () => api.get<any>(`/platform/topics/${rule.topicId}`), enabled: !!rule?.topicId });
+  const can = useCan({ projectId: rule?.projectId || projectId });
+  const at = { product: topic?.product, topicId: rule?.topicId || undefined, ruleId: rule?.id, tags: rule?.tags || [] };
+  // the product is not known yet: nothing is offered before it is
+  const known = !!rule && (!rule.topicId || !!topic); const area = ruleArea(rule || {});
+  return { topic, mayEdit: known && can(area, 'edit', at), maySubmit: known && can(area, 'submit', at) };
+}
 
 export default function RuleDetailPage() {
   const { projectId, ruleId } = useParams<{ projectId: string; ruleId: string }>();
@@ -85,14 +97,21 @@ export default function RuleDetailPage() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['rule', ruleId] }),
   });
 
+  const { topic, mayEdit, maySubmit } = useRuleRights(rule, projectId);
+  const me = useAuth(s => s.user);
+
   if (loadError) return <PageContent><div className="bg-white px-5 py-6 text-[14px] text-[#161616]">This rule is not there or you have no access to its project. <Link href={`/p/${projectId}/rules`}>Rules</Link></div></PageContent>;
   if (isLoading || !rule) {
     return <PageContent><div className="h-9 w-64 bg-[#e0e0e0] mb-4" /><div className="h-64 bg-white" /></PageContent>;
   }
 
+  // read-only: waiting for approval, locked, or not this person's to change (the server refuses the same)
+  // a lock binds everybody but the person who set it
+  const lockedOut = !!rule.locked && rule.lockedById !== (me as any)?.id;
+  const readOnly = rule.reviewState === 'PENDING' || lockedOut || !mayEdit;
   return (
     <PageContent>
-      <RuleHead rule={rule} projectId={projectId} onTests={() => setTab('test')} publish={() => publish.mutate()} publishing={publish.isPending} />
+      <RuleHead rule={rule} projectId={projectId} topic={topic} readOnly={readOnly} mayEdit={mayEdit} maySubmit={maySubmit} onTests={() => setTab('test')} publish={() => publish.mutate()} publishing={publish.isPending} />
 
       <CompareModal ruleId={rule.id} currentVersion={rule.version} />
 
@@ -106,18 +125,17 @@ export default function RuleDetailPage() {
       </div>
 
       {rule.reviewState === 'PENDING' && <PendingLock projectId={projectId} targetType="rule" targetId={rule.id} invalidate={['rule', rule.id]} />}
-      {/* Tab content: read-only while waiting for approval (the server refuses edits too) */}
-      <fieldset disabled={rule.reviewState === 'PENDING'} className="m-0 p-0 border-0 min-w-0" data-locked={rule.reviewState === 'PENDING' || undefined}>
+      <ReadOnly when={readOnly} fields={false}>
       {tab === 'definition' && <DefinitionTab key={defRev} rule={rule} projectId={projectId} />}
       {tab === 'schemas'    && <SchemasTab    rule={rule} />}
-      </fieldset>
+      </ReadOnly>
       {/* kept mounted so what was typed survives switching tabs */}
       <div className={tab === 'test' ? '' : 'hidden'}>
         <TestPanel projectId={projectId} rule={rule} />
       </div>
       {tab === 'api'        && <ApiTab        rule={rule} />}
       {tab === 'versions'   && <VersionsTab   ruleId={ruleId} />}
-      {tab === 'settings'   && <fieldset disabled={rule.reviewState === 'PENDING'} className="m-0 p-0 border-0 min-w-0"><SettingsTab rule={rule} /></fieldset>}
+      {tab === 'settings'   && <ReadOnly when={readOnly}><SettingsTab rule={rule} /></ReadOnly>}
     </PageContent>
   );
 }
@@ -131,6 +149,7 @@ function DefinitionTab({ rule, projectId }: { rule: any; projectId: string }) {
     onSuccess: () => { setSaves(n => n + 1); qc.invalidateQueries({ queryKey: ['rule', rule.id] }); },
   });
   const [saves, setSaves] = useState(0);
+  const readOnly = useReadOnly();
   // beside a topic's decision or calculation: the topic's test cases, run again after each save
   const withTests = (el: React.ReactNode) => rule.topicId
     ? <div>
@@ -150,6 +169,7 @@ function DefinitionTab({ rule, projectId }: { rule: any; projectId: string }) {
   const lastDef = useRef<any>(rule.definition);
   const count = (x: any): number => Array.isArray(x) ? x.length + x.reduce((a, y) => a + count(y), 0) : x && typeof x === 'object' ? Object.values(x).reduce((a: number, y) => a + count(y), 0) : 0;
   const mut = { mutate: (patch: any) => {
+    if (readOnly) return;   // nobody can be made to save what the screen does not let them change
     if (patch.definition !== undefined) {
       const prev = lastDef.current; lastDef.current = patch.definition;
       if (prev && count(patch.definition) < count(prev) && !(globalThis as any).__xrUndoShown) {
@@ -165,12 +185,12 @@ function DefinitionTab({ rule, projectId }: { rule: any; projectId: string }) {
   }
   if (t === 'DECISION_TREE') {
     return (
-      <TreeDesigner
+      <Locked><TreeDesigner
         definition={rule.definition}
         inputSchema={rule.inputSchema}
         outputSchema={rule.outputSchema}
         onChange={(def) => mut.mutate({ definition: def })}
-      />
+      /></Locked>
     );
   }
   if (t === 'FORMULA' && (Array.isArray(rule.definition?.lines) || !rule.definition?.code)) {
@@ -222,8 +242,8 @@ function DefinitionTab({ rule, projectId }: { rule: any; projectId: string }) {
     );
   }
 
-  if (t === 'NEXT_BEST_OFFER') return <NextBestOfferDefinition rule={rule} projectId={projectId} onSave={(d) => mut.mutate({ definition: d })} saving={save.isPending} />;
-  if (t === 'MODEL_CALL') return <ModelCallDefinition rule={rule} projectId={projectId} onSave={(d) => mut.mutate({ definition: d })} saving={save.isPending} />;
+  if (t === 'NEXT_BEST_OFFER') return <Locked><NextBestOfferDefinition rule={rule} projectId={projectId} onSave={(d) => mut.mutate({ definition: d })} saving={save.isPending} /></Locked>;
+  if (t === 'MODEL_CALL') return <Locked><ModelCallDefinition rule={rule} projectId={projectId} onSave={(d) => mut.mutate({ definition: d })} saving={save.isPending} /></Locked>;
 
   // Fallback raw JSON for any other type
   return <RawJsonDefinition rule={rule} onSave={(d) => mut.mutate({ definition: d })} />;
@@ -237,7 +257,7 @@ function NextBestOfferDefinition({ rule, projectId, onSave, saving }: { rule: an
       <div className="text-[12px] text-[#525252]">Offer set</div>
       <Dropdown value={setId} placeholder="Choose an offer set" onChange={setSetId} options={(sets as any[]).map(x => ({ value: x.id, label: x.name, hint: `${x.offers} offers · top ${x.topN}` }))} />
       {setId && <Link className="text-[14px] text-[#0f62fe] hover:underline" href={`/p/${projectId}/offers?id=${setId}`}>Open the offer set</Link>}
-      <div><button type="button" disabled={saving || !setId || setId === rule.definition?.setId} onClick={() => onSave({ ...(rule.definition || {}), setId })} className="h-10 px-4 bg-[#0f62fe] text-white text-[14px] disabled:opacity-40">Save</button></div>
+      <div data-edit><button type="button" disabled={saving || !setId || setId === rule.definition?.setId} onClick={() => onSave({ ...(rule.definition || {}), setId })} className="h-10 px-4 bg-[#0f62fe] text-white text-[14px] disabled:opacity-40">Save</button></div>
     </div>
   );
 }
@@ -273,29 +293,30 @@ function ModelCallDefinition({ rule, projectId, onSave, saving }: { rule: any; p
         <div><label htmlFor="mc-each" className="label-section block mb-1.5">Predict for each item in (optional)</label><input id="mc-each" className="input w-full font-mono" value={d.forEach} onChange={e => setD({ ...d, forEach: e.target.value })} placeholder="items" /></div>
         <div><label htmlFor="mc-fields" className="label-section block mb-1.5">Input fields (comma separated, optional)</label><input id="mc-fields" className="input w-full font-mono" value={d.fields} onChange={e => setD({ ...d, fields: e.target.value })} placeholder="amount, qty, strategy" /></div>
       </div>
-      <button className="btn-primary disabled:opacity-50" disabled={!d.model || saving}
+      <button data-edit className="btn-primary disabled:opacity-50" disabled={!d.model || saving}
         onClick={() => onSave({ model: d.model, ...(d.version ? { version: Number(d.version) } : {}), ...(d.forEach ? { forEach: d.forEach } : {}), ...(d.fields.trim() ? { fields: d.fields.split(',').map((x: string) => x.trim()).filter(Boolean) } : {}) })}>Save</button>
     </div>
   );
 }
 
 function RawJsonDefinition({ rule, onSave }: { rule: any; onSave: (d: any) => void }) {
+  const readOnly = useReadOnly();
   const [val, setVal] = useState(JSON.stringify(rule.definition || {}, null, 2));
   const [error, setError] = useState<string | null>(null);
   return (
     <div className="card overflow-hidden">
       <div className="px-4 py-2.5 border-b border-border flex items-center justify-between">
         <span className="label-section">{rule.type?.toLowerCase().replace('_', ' ')} · raw json</span>
-        <button className="btn-ghost text-xs" onClick={() => {
+        {!readOnly && <button className="btn-ghost text-xs" onClick={() => {
           try { onSave(JSON.parse(val)); setError(null); } catch (e: any) { setError(e.message); }
-        }}>Save</button>
+        }}>Save</button>}
       </div>
       <MonacoEditor
         height="540px"
         language="json"
         value={val}
         onChange={(v) => setVal(v || '')}
-        options={{ minimap: { enabled: false }, fontSize: 13 }}
+        options={{ readOnly, minimap: { enabled: false }, fontSize: 13 }}
       />
       {error && <div className="px-4 py-2 pill pill-danger m-3">{error}</div>}
     </div>
@@ -304,6 +325,7 @@ function RawJsonDefinition({ rule, onSave }: { rule: any; onSave: (d: any) => vo
 
 function SchemasTab({ rule }: { rule: any }) {
   const qc = useQueryClient();
+  const readOnly = useReadOnly();
   const [inF, setInF] = useState<SField[]>(() => toFields(rule.inputSchema));
   const [outF, setOutF] = useState<SField[]>(() => toFields(rule.outputSchema));
   const [mode, setMode] = useState<'fields' | 'json'>('fields');
@@ -330,8 +352,8 @@ function SchemasTab({ rule }: { rule: any }) {
   const box = (title: string, f: SField[], setF: (x: SField[]) => void, j: string, setJ: (x: string) => void) => (
     <div className="card overflow-hidden">
       <div className="px-4 h-11 flex items-center border-b border-border text-[14px] font-semibold text-[#161616]">{title}</div>
-      {mode === 'fields' ? <SchemaFields fields={f} onChange={x => { setF(x); setSavedAt(null); }} />
-        : <MonacoEditor height="420px" language="json" value={j} onChange={v => { setJ(v || ''); setSavedAt(null); }} options={{ minimap: { enabled: false }, fontSize: 13 }} />}
+      {mode === 'fields' ? <Locked><SchemaFields fields={f} onChange={x => { setF(x); setSavedAt(null); }} /></Locked>
+        : <MonacoEditor height="420px" language="json" value={j} onChange={v => { setJ(v || ''); setSavedAt(null); }} options={{ readOnly, minimap: { enabled: false }, fontSize: 13 }} />}
     </div>
   );
   return (
@@ -345,7 +367,7 @@ function SchemasTab({ rule }: { rule: any }) {
         {err && <span className="text-[13px] text-[#da1e28] truncate">{err}</span>}
         <div className="ml-auto flex items-center gap-3">
           {savedAt && !mut.isPending && <span className="text-[13px] text-[#24a148] flex items-center gap-1"><Check className="h-4 w-4" /> Saved</span>}
-          <button className="btn-primary" onClick={() => mut.mutate()} disabled={mut.isPending}><Save className="h-3.5 w-3.5" />{mut.isPending ? 'Saving' : 'Save'}</button>
+          {!readOnly && <button className="btn-primary" onClick={() => mut.mutate()} disabled={mut.isPending}><Save className="h-3.5 w-3.5" />{mut.isPending ? 'Saving' : 'Save'}</button>}
         </div>
       </div>
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
@@ -440,19 +462,19 @@ function SettingsTab({ rule }: { rule: any }) {
         <label htmlFor="rs-tags" className="label-section block mb-1.5">Tags</label>
         <div className="flex gap-2 max-w-md">
           <input id="rs-tags" className="input flex-1" placeholder="e.g. pricing, kyc" value={tags} onChange={e => setTags(e.target.value)} />
-          <button className="btn-primary disabled:opacity-40" disabled={!tagsDirty || saveTags.isPending} onClick={() => saveTags.mutate()}>Save tags</button>
+          <button data-edit className="btn-primary disabled:opacity-40" disabled={!tagsDirty || saveTags.isPending} onClick={() => saveTags.mutate()}>Save tags</button>
         </div>
       </div>
       <div className="pt-4 border-t border-border flex items-center gap-2">
         {archived ? (
           <><span className="text-sm text-subtle">This rule is archived.</span>
-            <button className="btn-outline" onClick={() => setStatus.mutate('draft')} disabled={setStatus.isPending}>Restore as draft</button></>
+            <button data-edit className="btn-outline" onClick={() => setStatus.mutate('draft')} disabled={setStatus.isPending}>Restore as draft</button></>
         ) : confirm ? (
           <><span className="text-sm">Archive {rule.name}? Flows that call it keep their pinned version.</span>
             <button className="btn-outline text-danger border-danger/30 hover:bg-danger/10" onClick={() => setStatus.mutate('archived')} disabled={setStatus.isPending}>Archive</button>
             <button className="btn-ghost" onClick={() => setConfirm(false)}>Cancel</button></>
         ) : (
-          <button className="btn-outline text-danger border-danger/30 hover:bg-danger/10" onClick={() => setConfirm(true)}>Archive rule</button>
+          <button data-edit className="btn-outline text-danger border-danger/30 hover:bg-danger/10" onClick={() => setConfirm(true)}>Archive rule</button>
         )}
         {setStatus.error && <span className="pill pill-danger">{(setStatus.error as any).message}</span>}
       </div>
@@ -523,10 +545,8 @@ function DiscardDraft({ rule }: { rule: any }) {
 }
 
 const KIND: Record<string, string> = { DECISION_TABLE: 'Who qualifies', DECISION_TREE: 'Who qualifies', FORMULA: 'Calculation', SCORECARD: 'Scorecard', SCRIPT: 'Script', LOOKUP: 'Lookup', MODEL_CALL: 'Model', AI_AGENT: 'AI agent' };
-function RuleHead({ rule, projectId, onTests, publish, publishing }: { rule: any; projectId: string; onTests: () => void; publish: () => void; publishing: boolean }) {
-  const perms = usePerms();
-  const qc = useQueryClient();
-  const { data: topic } = useQuery({ queryKey: ['topic', rule.topicId], queryFn: () => api.get<any>(`/platform/topics/${rule.topicId}`), enabled: !!rule.topicId });
+function RuleHead({ rule, projectId, topic, readOnly, mayEdit, maySubmit, onTests, publish, publishing }: { rule: any; projectId: string; topic?: any; readOnly: boolean; mayEdit: boolean; maySubmit: boolean; onTests: () => void; publish: () => void; publishing: boolean }) {
+  const qc = useQueryClient(); const perms = usePerms(); const me = useAuth(s => s.user);
   const st = String(rule.status).toLowerCase();
   // models (scorecards, model calls): Validation signs off before the approver decides
   const { data: revs = [] } = useQuery({ queryKey: ['reviews', projectId], queryFn: () => api.get<any[]>(`/platform/reviews?project_id=${projectId}`), enabled: rule.reviewState === 'PENDING' });
@@ -541,7 +561,7 @@ function RuleHead({ rule, projectId, onTests, publish, publishing }: { rule: any
       </div>
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="flex-1 min-w-[min(100%,320px)]">
-          <h1 className="m-0 text-[28px] leading-9 font-normal text-[#161616] break-words"><EditableName name={rule.name} label="Rule name" className="text-[28px] leading-9"
+          <h1 className="m-0 text-[28px] leading-9 font-normal text-[#161616] break-words"><EditableName name={rule.name} canEdit={!readOnly} label="Rule name" className="text-[28px] leading-9"
             onSave={async n => { await rulesApi.update(rule.id, { name: n }); qc.invalidateQueries({ queryKey: ['rule', rule.id] }); if (rule.topicId) qc.invalidateQueries({ queryKey: ['topic', rule.topicId] }); }} /></h1>
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-[#525252]">
             <span>{kindName(rule.type)}</span><span className="text-[#c6c6c6]">|</span>
@@ -551,11 +571,11 @@ function RuleHead({ rule, projectId, onTests, publish, publishing }: { rule: any
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           {!rule.topicId && <TestBadge targetType="rule" targetId={rule.id} onOpen={onTests} changedAt={rule.updatedAt} />}
-          {st === 'draft' && !rule.locked && <DiscardDraft rule={rule} />}
+          {mayEdit && st === 'draft' && !rule.locked && rule.reviewState !== 'PENDING' && <DiscardDraft rule={rule} />}
           <OverflowMenu items={[
             { label: 'Compare versions', onClick: () => window.dispatchEvent(new CustomEvent('xrules:open-compare', { detail: { ruleId: rule.id } })) },
-            { label: rule.locked ? 'Unlock' : 'Lock', onClick: async () => { await api.patch(rule.locked ? `/rules/${rule.id}/unlock` : `/rules/${rule.id}/lock`); qc.invalidateQueries({ queryKey: ['rule', rule.id] }); } },
-            { label: 'Delete rule', danger: true, hidden: !perms.admin, onClick: async () => {
+            { label: rule.locked ? 'Unlock' : 'Lock', hidden: rule.locked && rule.lockedById !== (me as any)?.id ? !perms.admin : !mayEdit, onClick: async () => { await api.patch(rule.locked ? `/rules/${rule.id}/unlock` : `/rules/${rule.id}/lock`); qc.invalidateQueries({ queryKey: ['rule', rule.id] }); } },
+            { label: 'Delete rule', danger: true, hidden: !mayEdit || !perms.admin, onClick: async () => {
               const r: any = await api.del<any>(`/rules/${rule.id}`); qc.invalidateQueries({ queryKey: ['rules'] });
               const ref = r?.deletedItem;
               const here = window.location.href;
@@ -565,8 +585,8 @@ function RuleHead({ rule, projectId, onTests, publish, publishing }: { rule: any
           ]} />
           <div className="min-w-[180px] flex justify-end">
           {rule.topicId && st !== 'published' && rule.reviewState !== 'PENDING'
-            ? <Link href={`/p/${projectId}/topics/${rule.topicId}?step=approval`} className="h-10 pl-4 pr-8 inline-flex items-center text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] hover:no-underline">Submit for approval</Link>
-            : <GoLive submitLabel={/SCORECARD|MODEL/.test(String(rule.type).toUpperCase()) ? 'Submit for validation' : 'Submit for approval'} targetType="rule" targetId={rule.id} reviewState={rule.reviewState} onPublish={publish} publishing={publishing} disabled={rule.locked} invalidate={[['rule', rule.id]]} />}
+            ? maySubmit && <Link href={`/p/${projectId}/topics/${rule.topicId}?step=approval`} className="h-10 pl-4 pr-8 inline-flex items-center text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] hover:no-underline">Submit for approval</Link>
+            : (maySubmit || rule.reviewState === 'PENDING') && <GoLive submitLabel={/SCORECARD|MODEL/.test(String(rule.type).toUpperCase()) ? 'Submit for validation' : 'Submit for approval'} targetType="rule" targetId={rule.id} reviewState={rule.reviewState} onPublish={publish} publishing={publishing} disabled={rule.locked} invalidate={[['rule', rule.id]]} />}
           </div>
         </div>
       </div>

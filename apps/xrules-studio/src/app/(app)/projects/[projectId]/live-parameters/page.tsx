@@ -7,7 +7,7 @@ import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { PageHead, Panel, Btn, Input, fmtTime } from '@/components/pipeline/ui';
-import { usePerms } from '@/lib/perms';
+import { usePerms, useCan } from '@/lib/perms';
 import { DateTimeField } from '@/components/ui/DateTimeField';
 
 const key = (id: string, p: string) => `${id}|${p}`;
@@ -15,7 +15,7 @@ const stateOf = (r: any) => r.status === 'APPROVED' ? (r.snapshot?.applied ? `Li
 
 export default function LiveParametersPage() {
   const { projectId } = useParams<{ projectId: string }>();
-  const perms = usePerms(); const qc = useQueryClient();
+  const perms = usePerms(); const can = useCan({ projectId }); const mayPropose = (product: string) => can('live_params', 'propose', { product }); const qc = useQueryClient();
   const { data } = useQuery({ queryKey: ['live-params', projectId], queryFn: () => api.get<any>(`/platform/live-params?project_id=${projectId}`) });
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [when, setWhen] = useState('');
@@ -60,17 +60,17 @@ export default function LiveParametersPage() {
               <tr key={r.id} className="border-b border-[#e0e0e0]">
                 <td className="px-4 h-10">{r.name}</td>
                 {products.map(p => { const k = key(r.id, p); const now = r.values?.[p]; const v = edits[k] ?? (now ?? ''); const changed = k in edits && String(edits[k]) !== String(now ?? '');
-                  return <td key={p} className={`p-0 ${changed ? 'bg-[#edf5ff]' : ''}`}>{perms.tune
+                  return <td key={p} className={`p-0 ${changed ? 'bg-[#edf5ff]' : ''}`}>{mayPropose(p)
                     ? <input aria-label={`${r.name} ${p}`} className={box} placeholder="—" value={String(v)} onChange={e => setEdits({ ...edits, [k]: e.target.value })} />
                     : <div className="px-3 h-10 flex items-center justify-end">{String(now ?? '—')}</div>}</td>; })}
               </tr>
             ))}
-            {!tunable.length && <tr><td colSpan={products.length + 1} className="px-4 py-8 text-[#525252]">No live parameters yet</td></tr>}
+            {!tunable.length && <tr><td colSpan={products.length + 1} className="px-4 py-8 text-[#525252]">No live parameters yet{perms.admin && !marking && <Btn kind="tertiary" className="mt-3" onClick={() => setMarking(true)}>Choose live parameters</Btn>}</td></tr>}
           </tbody>
         </table>
       </div>
 
-      {perms.tune && changes.length > 0 && (
+      {changes.length > 0 && (
         <Panel title={`${changes.length} change${changes.length === 1 ? '' : 's'}`} className="mb-4">
           <div className="grid gap-4 sm:grid-cols-2 max-w-[720px] mb-3">
             <div><label htmlFor="lp-when" className="block text-[12px] text-[#525252] mb-1.5">Effective from</label><DateTimeField id="lp-when" value={when} onChange={setWhen} /></div>
@@ -106,7 +106,7 @@ export default function LiveParametersPage() {
                 <td className="px-4 py-2">{(r.snapshot?.changes || []).map((c: any, i: number) => <div key={i}>{c.name} · {c.product}: {String(c.from ?? '—')} → {String(c.to)}</div>)}{r.note && <div className="text-[12px] text-[#525252]">{r.note}</div>}</td>
                 <td className="px-4 py-2 whitespace-nowrap">{r.submittedBy}<div className="text-[12px] text-[#525252]">{fmtTime(r.createdAt)}</div></td>
                 <td className="px-4 py-2 whitespace-nowrap">{r.reviewedBy || '—'}</td>
-                <td className="px-4 py-2 whitespace-nowrap">{stateOf(r)}{r.status === 'PENDING' && <div><Link className="text-[13px] text-[#0f62fe] hover:underline" href={`/p/${projectId}/approvals`}>Approvals</Link></div>}</td>
+                <td className="px-4 py-2 whitespace-nowrap">{stateOf(r)}{r.status === 'PENDING' && <div><Link className="text-[13px] text-[#0f62fe] hover:underline" href={`/p/${projectId}/approvals?review=${r.id}`}>{can('live_params', 'approve') ? 'Review' : 'Open request'}</Link></div>}</td>
               </tr>
             ))}</tbody>
           </table>

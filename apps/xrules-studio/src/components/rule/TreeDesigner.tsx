@@ -54,11 +54,11 @@ function NodeView({ node, onChange, inputSchema, outputSchema, depth }: {
   if (!node) {
     return (
       <div className="ml-2">
-        <button
+        <button data-edit
           className="text-xs font-mono text-subtle hover:text-accent border border-dashed border-border rounded px-2 py-1"
           onClick={() => onChange(newIf())}
         >+ Add IF block</button>
-        <button
+        <button data-edit
           className="text-xs font-mono text-subtle hover:text-accent border border-dashed border-border rounded px-2 py-1 ml-2"
           onClick={() => onChange(newThen())}
         >+ Outcome</button>
@@ -115,7 +115,7 @@ function IfView({ node, onChange, inputSchema, outputSchema, depth }: {
                 <CondList conds={group} fields={fields} onChange={(c) => setOrGroup(i, c)} />
               </div>
             ))}
-            <button className="btn-ghost text-xs" onClick={addOrGroup}>
+            <button data-edit className="btn-ghost text-xs" onClick={addOrGroup}>
               <Plus className="h-3 w-3" /> OR group
             </button>
           </div>
@@ -165,7 +165,7 @@ function CondList({ conds, fields, onChange }: { conds: Cond[]; fields: string[]
           </button>
         </div>
       ))}
-      <button className="btn-ghost text-[11px]" onClick={() => onChange([...conds, newCond()])}>
+      <button data-edit className="btn-ghost text-[11px]" onClick={() => onChange([...conds, newCond()])}>
         <Plus className="h-3 w-3" /> condition
       </button>
     </>

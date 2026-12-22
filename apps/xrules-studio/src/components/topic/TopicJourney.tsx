@@ -1,6 +1,6 @@
 'use client';
-// Setting up a product decision in order: Data → Reasons & outcomes → Steps → Rules → Cases → Approval.
-// One screen per step with only what it needs, and one "Next" button at the foot.
+// Setting up a product decision in order: Data → Reasons & outcomes → Steps → Rules → Test → Approval → Go live.
+// One screen per step with only what it needs, and one "Next" button at the foot that also says what the step still misses.
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -10,6 +10,10 @@ import { useTerms } from '@/lib/terms';
 import { kindName } from '@/lib/kinds';
 import { useReasons } from '@/components/vocab/ReasonCodes';
 import { RequestData } from './RequestData';
+import { ImportTerms } from '@/components/vocab/ImportTerms';
+import { Btn, Input, Modal } from '@/components/pipeline/ui';
+import { Dropdown } from '@/components/pipeline/Dropdown';
+import { useCan } from '@/lib/perms';
 import { AddStep, stageCounts, useStages } from './TopicStages';
 
 export const JOURNEY = [
@@ -19,10 +23,24 @@ export const JOURNEY = [
   { id: 'rules', label: 'Rules' },
   { id: 'cases', label: 'Test' },
   { id: 'approval', label: 'Approval' },
+  { id: 'golive', label: 'Go live' },
 ] as const;
 export type JourneyStep = typeof JOURNEY[number]['id'];
 
-/** What each step has, to mark it done in the bar. */
+export interface JourneyStage { done: boolean; missing: string[]; waitingOn: string }
+export interface Journey {
+  steps: Record<JourneyStep, JourneyStage>;
+  state: { key: 'draft' | 'testing' | 'review' | 'approved' | 'released' | 'live'; label: string; environment: string | null; liveIn: string | null; waitingOn: string | null };
+  notReleased: { id: string; kind: string; name: string; version: number }[]; release: { id: string; name: string; createdAt: string } | null;
+  environments: { name: string; approval: boolean; release: { id: string; name: string } | null; since: string | null; holds: boolean; current: boolean }[]; promotionPath: boolean;
+  next: { kind: string; label: string; href: string | null; allowed: boolean; waitingOn: string } | null; may: { edit: boolean; submit: boolean; release: boolean }; approvers: string;
+}
+/** What is done, what is missing and who it waits for, from the data to live. Asked again when anything on the page changes. */
+export function useJourney(topicId: string, changes = '') {
+  return useQuery({ queryKey: ['journey', topicId, changes], queryFn: () => api.get<Journey>(`/platform/journey/${topicId}`), enabled: !!topicId, placeholderData: (p: Journey | undefined) => p, retry: false }).data;
+}
+
+/** What each step has, from what the page already holds: marks the bar until the journey arrives. */
 export function journeyDone(t: any, words: number, reasons: number, cases: number): Record<JourneyStep, boolean> {
   const ds: any[] = t.decisions || [];
   return {
@@ -30,6 +48,7 @@ export function journeyDone(t: any, words: number, reasons: number, cases: numbe
     // rules are done only when every step has a rule (or is marked Not used), not when any rule exists
     rules: ds.length > 0 && (t.shape !== 'steps' || (t.stages || []).every((st: any) => (st.items || []).length > 0 || st.notUsed)), cases: cases > 0,
     approval: ds.length > 0 && ds.every(d => d.status === 'published' || d.reviewState === 'PENDING'),
+    golive: false,
   };
 }
 
@@ -50,13 +69,19 @@ export function StepBar({ current, done, onPick }: { current: JourneyStep; done:
   );
 }
 
-export function NextBar({ step, onPick, extra }: { step: JourneyStep; onPick: (s: JourneyStep) => void; extra?: React.ReactNode }) {
+/** Next is never blocked: what the step still misses is said beside it. */
+export function NextBar({ step, onPick, stage }: { step: JourneyStep; onPick: (s: JourneyStep) => void; stage?: JourneyStage }) {
   const i = JOURNEY.findIndex(s => s.id === step); const next = JOURNEY[i + 1]; const prev = JOURNEY[i - 1];
+  // the Go live step says all of this itself
+  const missing = step === 'golive' ? [] : stage?.missing || [];
   return (
-    <div className="flex flex-wrap items-center gap-2 mt-6 pt-4 border-t border-[#e0e0e0]">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-6 pt-4 border-t border-[#e0e0e0]">
       {prev && <button type="button" className="h-10 px-4 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => onPick(prev.id)}>Back: {prev.label}</button>}
-      <span className="flex-1" />{extra}
-      {next && <button type="button" className="h-10 pl-4 pr-8 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9]" onClick={() => onPick(next.id)}>Next: {next.label}</button>}
+      <div className="flex-1 min-w-[200px] text-[14px] text-[#525252]" data-testid="step-missing">
+        {missing.map(m => <div key={m}>{m}</div>)}
+        {missing.length > 0 && stage && stage.waitingOn !== 'you' && <div>Waiting on <b className="font-semibold text-[#161616]">{stage.waitingOn}</b></div>}
+      </div>
+      {next && <button type="button" data-kind="primary" className="h-10 pl-4 pr-8 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9]" onClick={() => onPick(next.id)}>Next: {next.label}</button>}
     </div>
   );
 }
@@ -84,8 +109,34 @@ export function topicWords(topic: any, links: Record<string, any> | undefined) {
 const H = ({ children, right }: { children: React.ReactNode; right?: React.ReactNode }) => <div className="flex items-center gap-4 mb-2"><h2 className="m-0 flex-1 text-[16px] text-[#161616]">{children}</h2>{right}</div>;
 const PAGE = 25;
 
+const TYPES = [{ value: 'text', label: 'Text' }, { value: 'number', label: 'Number' }, { value: 'money', label: 'Money' }, { value: 'date', label: 'Date' }, { value: 'boolean', label: 'Yes / no' }];
+/** Adding data where it is missing: one word, or the fields of a sample file. */
+function AddData({ projectId, known }: { projectId: string; known: any[] }) {
+  const qc = useQueryClient();
+  const [open, setOpen] = useState<'' | 'word' | 'sample'>('');
+  const [f, setF] = useState({ term: '', path: '', type: 'number' });
+  const save = useMutation({ meta: { silent: true }, mutationFn: () => api.post('/platform/vocabulary', { projectId, term: f.term.trim(), path: f.path.trim(), type: f.type }),
+    onSuccess: () => { ['vocab', 'vocab-sug', 'journey'].forEach(k => qc.invalidateQueries({ queryKey: [k] })); setOpen(''); } });
+  // the path follows the name until it is typed over
+  const path = (n: string) => n.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+  const start = () => { save.reset(); setF({ term: '', path: '', type: 'number' }); setOpen('word'); };
+  return (
+    <>
+      <Btn kind="tertiary" onClick={start}>Add data</Btn>
+      <Btn kind="tertiary" onClick={() => setOpen('sample')}>Import from a sample</Btn>
+      {open === 'sample' && <ImportTerms projectId={projectId} known={known} onClose={() => { setOpen(''); qc.invalidateQueries({ queryKey: ['journey'] }); }} />}
+      {open === 'word' && <Modal title="Add data" onClose={() => setOpen('')} onSubmit={() => save.mutate()} submitLabel="Add" submitDisabled={!f.term.trim() || !f.path.trim() || save.isPending} error={save.error ? String((save.error as any).message) : null}>
+        <Input id="dt-term" label="Name" value={f.term} onChange={(v: string) => setF(x => ({ ...x, term: v, path: !x.path || x.path === path(x.term) ? path(v) : x.path }))} placeholder="Monthly income" />
+        <Input id="dt-path" label="Data path" mono value={f.path} onChange={(v: string) => setF({ ...f, path: v })} placeholder="customer.income" />
+        <div><div className="text-[12px] text-[#525252] mb-1.5">Type</div><Dropdown value={f.type} onChange={v => setF({ ...f, type: v })} options={TYPES} /></div>
+      </Modal>}
+    </>
+  );
+}
+
 /** 1 · The data the decision reads, and asking IT for data that is missing. */
 export function DataStep({ projectId, topic, canWrite }: { projectId: string; topic: any; canWrite: boolean }) {
+  const can = useCan({ projectId }); const mayAdd = can('data');
   const { data: links } = useTopicLinks(topic);
   const { terms, label } = useTerms(projectId);
   const words = useMemo(() => topicWords(topic, links), [topic, links]);
@@ -94,7 +145,7 @@ export function DataStep({ projectId, topic, canWrite }: { projectId: string; to
   const term = (name: string) => terms.find(t => t.term === name || t.path === name);
   return (
     <section>
-      <H right={canWrite && <RequestData projectId={projectId} topicId={topic.id} className="h-10 px-4 text-[14px]" />}>Data the rules read · {words.length}</H>
+      <H right={<span className="flex items-center gap-2">{canWrite && <RequestData projectId={projectId} topicId={topic.id} className="h-10 px-4 text-[14px]" />}{mayAdd && words.length > 0 && <AddData projectId={projectId} known={terms as any[]} />}</span>}>Data the rules read · {words.length}</H>
       <div className="bg-white border border-[#e0e0e0]">
         <div className="px-4 py-2 border-b border-[#e0e0e0]"><input aria-label="Find data" placeholder="Find data" value={q} onChange={e => { setQ(e.target.value); setPage(0); }}
           className="h-10 w-full max-w-[360px] bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2" /></div>
@@ -107,7 +158,11 @@ export function DataStep({ projectId, topic, canWrite }: { projectId: string; to
               <td className="px-4 py-2 text-[#525252]">{w.by.join(', ')}</td>
             </tr>); })}</tbody>
         </table>
-        {links && !words.length && <div className="px-4 py-4 text-[14px] text-[#6f6f6f]">No rule reads any data yet</div>}
+        {links && !words.length && <div className="px-4 py-4 text-[14px] text-[#525252]">
+          <div>{terms.length ? `No rule reads any data yet. ${terms.length} ${terms.length === 1 ? 'field is' : 'fields are'} ready to use.` : 'No data in this project yet'}</div>
+          {mayAdd && <div className="mt-3 flex flex-wrap gap-2"><AddData projectId={projectId} known={terms as any[]} />
+            {!terms.length && <Link href="/projects/templates" className="h-10 px-4 inline-flex items-center text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">Start from a template</Link>}</div>}
+        </div>}
         {shown.length > PAGE && <div className="flex items-center gap-2 px-4 h-10 text-[13px] text-[#525252]"><span className="flex-1">{page * PAGE + 1}–{Math.min(shown.length, page * PAGE + PAGE)} of {shown.length}</span>
           <button type="button" disabled={!page} className="h-8 px-2 text-[#0f62fe] disabled:text-[#c6c6c6]" onClick={() => setPage(p => p - 1)}>Previous</button>
           <button type="button" disabled={(page + 1) * PAGE >= shown.length} className="h-8 px-2 text-[#0f62fe] disabled:text-[#c6c6c6]" onClick={() => setPage(p => p + 1)}>Next page</button></div>}
@@ -120,7 +175,7 @@ export function DataStep({ projectId, topic, canWrite }: { projectId: string; to
 /** 2 · The outcomes the product gives (one set: sent as, which reasons lead to it, order) and the reasons. */
 export function ReasonsStep({ projectId, topic, settings, canWrite }: { projectId: string; topic: any; settings: React.ReactNode; canWrite?: boolean }) {
   const { data: reasons = [] } = useReasons(projectId);
-  const [all, setAll] = useState(false);
+  const [all, setAll] = useState(false); const mayReasons = useCan({ projectId })('data');
   const raised = useMemo(() => {
     const s = new Set<string>(); const txt = JSON.stringify((topic.decisions || []).map((d: any) => d.definition || {}));
     (reasons as any[]).forEach(r => { if (r.code && txt.includes(`"${r.code}"`)) s.add(r.code); }); return s;
@@ -132,7 +187,7 @@ export function ReasonsStep({ projectId, topic, settings, canWrite }: { projectI
       <div className="min-w-0 space-y-8">
         <OutcomesTable topic={topic} reasons={list} canWrite={!!canWrite} />
         <section className="min-w-0">
-          <H right={<Link href={`/p/${projectId}/vocabulary/reasons`} className="text-[14px]">Edit reasons</Link>}>Reasons · {list.length}</H>
+          <H right={<Link href={`/p/${projectId}/vocabulary/reasons`} className="text-[14px]">{mayReasons ? 'Edit reasons' : 'All reasons'}</Link>}>Reasons · {list.length}</H>
           <div className="bg-white border border-[#e0e0e0]">
             <table className="w-full text-[14px]">
               <thead><tr className="bg-[#e0e0e0]"><th className="text-left font-semibold px-4 h-10 w-[90px]">Reason</th><th className="text-left font-semibold px-4 h-10">Text</th><th className="text-left font-semibold px-4 h-10 w-[110px]">Outcome</th><th className="text-left font-semibold px-4 h-10 w-[150px]">In this product</th></tr></thead>
@@ -142,7 +197,7 @@ export function ReasonsStep({ projectId, topic, settings, canWrite }: { projectI
                   <td className="px-4 py-2 text-[#525252]">{raised.has(r.code) ? 'Given by a rule' : '—'}</td>
                 </tr>))}</tbody>
             </table>
-            {!list.length && <div className="px-4 py-4 text-[14px] text-[#6f6f6f]">No reasons yet</div>}
+            {!list.length && <div className="px-4 py-4 text-[14px] text-[#6f6f6f]">No reasons yet. <Link href={`/p/${projectId}/vocabulary/reasons`} className="text-[#0f62fe]">Add reasons</Link></div>}
             {list.length > 10 && <button type="button" className="w-full text-left px-4 h-10 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setAll(a => !a)}>{all ? 'Show first 10' : `Show all ${list.length}`}</button>}
           </div>
         </section>

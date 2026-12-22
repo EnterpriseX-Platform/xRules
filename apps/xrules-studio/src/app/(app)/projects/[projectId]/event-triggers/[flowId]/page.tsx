@@ -11,16 +11,17 @@ import { api } from '@/lib/api';
 import { PageHead, Table, Td, Tag, Btn, Input, Panel, Tabs, Notice, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { GoLive } from '@/components/GoLive';
-import { usePerms } from '@/lib/perms';
+import { useCan } from '@/lib/perms';
+import { ReadOnly } from '@/components/rule/ReadOnly';
 
 type Cfg = { type: 'kafka'; connection?: string; topic?: string; groupId?: string; idPath?: string; mapping?: Record<string, string>; outputTopic?: string; dlqTopic?: string; retry?: { maxAttempts?: number; backoffMs?: number }; enabled?: boolean };
 const n0 = (v: any) => (v == null ? '—' : Number(v).toLocaleString(appLocale()));
 
 export default function EventTriggerPage() {
   const { projectId, flowId } = useParams<{ projectId: string; flowId: string }>();
-  const perms = usePerms();
   const qc = useQueryClient();
   const { data: flow } = useQuery({ queryKey: ['flow', flowId], queryFn: () => api.get<any>(`/flows/${flowId}`) });
+  const can = useCan({ projectId: flow?.projectId || projectId });
   const { data: conns = [] } = useQuery({ queryKey: ['connections', flow?.projectId], queryFn: () => api.get<any[]>(`/connections?project_id=${flow.projectId}`), enabled: !!flow?.projectId });
   const kafkaConns = conns.filter((c: any) => c.type === 'kafka');
   const start = useMemo(() => (flow?.graph?.nodes || []).find((n: any) => n.type === 'trigger'), [flow]);
@@ -54,7 +55,9 @@ export default function EventTriggerPage() {
     onSuccess: () => setTimeout(() => { qc.invalidateQueries({ queryKey: ['event-stats', flowId] }); refetchPeek(); }, 4000) });
 
   if (!flow) return <div className="page-pad" />;
-  const canEdit = perms.integrate;
+  const at = { flowId, tags: flow.tags || [] };
+  const mayEdit = can('integration', 'edit', at), maySubmit = can('integration', 'submit', at); const pending = flow.reviewState === 'PENDING';
+  const canEdit = mayEdit && !pending;   // the server refuses a change while a request is open
   const set = (k: keyof Cfg, v: any) => setCfg(c => ({ ...c, [k]: v }));
   const maxPerMin = Math.max(1, ...(st?.perMinute || []).map((m: any) => m.events));
   const back = projectId.startsWith('_') ? '/triggers' : `/p/${projectId}/triggers`;
@@ -63,14 +66,14 @@ export default function EventTriggerPage() {
     <div className="page-pad">
       <div className="text-[13px] mb-2"><Link href={back} className="text-[#0f62fe] hover:underline">Triggers</Link></div>
       <PageHead title={flow.name} sub={<span className="font-mono text-[12px]">{flow.slug} · v{flow.version}</span>}
-        actions={canEdit ? <>
-          <button className="h-10 px-4 text-[14px] border border-[#8d8d8d] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d] disabled:border-[#e0e0e0]" disabled={!dirty || save.isPending} onClick={() => save.mutate()}>Save</button>
+        actions={<>
+          {canEdit && <button className="h-10 px-4 text-[14px] border border-[#8d8d8d] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d] disabled:border-[#e0e0e0]" disabled={!dirty || save.isPending} onClick={() => save.mutate()}>Save</button>}
           <Link href={projectId.startsWith('_') ? `/triggers/${flowId}` : `/p/${projectId}/flows/${flowId}`} className="h-10 px-4 text-[14px] border border-[#8d8d8d] hover:bg-[#e8e8e8] inline-flex items-center">Open flow</Link>
-          <GoLive targetType="decision_flow" targetId={flowId} reviewState={flow.reviewState} disabled={dirty} onPublish={() => publish.mutate()} publishing={publish.isPending} publishLabel={`Publish v${flow.version + 1}`} invalidate={[['flow', flowId]]} />
-        </> : undefined} />
+          {(maySubmit || pending) && <GoLive targetType="decision_flow" targetId={flowId} reviewState={flow.reviewState} disabled={dirty} onPublish={() => publish.mutate()} publishing={publish.isPending} publishLabel={`Publish v${flow.version + 1}`} invalidate={[['flow', flowId]]} />}
+        </>} />
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <Panel title="Event source">
+        <Panel title="Event source"><ReadOnly when={!canEdit}>
           <div className="grid gap-4 md:grid-cols-2">
             <div><div className="text-[12px] text-[#525252] mb-1.5">Kafka connection</div>
               <Dropdown value={cfg.connection} onChange={v => set('connection', v)} placeholder={kafkaConns.length ? 'Choose' : 'No Kafka connections'} options={kafkaConns.map((c: any) => ({ value: c.slug, label: c.name }))} /></div>
@@ -91,13 +94,13 @@ export default function EventTriggerPage() {
               <tr key={i}>
                 <Td><input aria-label="Flow input field" className="input w-full font-mono" value={m.field} onChange={e => setMaps(ms => ms.map((x, j) => j === i ? { ...x, field: e.target.value } : x))} /></Td>
                 <Td><input aria-label="Event field" className="input w-full font-mono" value={m.path} onChange={e => setMaps(ms => ms.map((x, j) => j === i ? { ...x, path: e.target.value } : x))} /></Td>
-                <Td><button className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1]" onClick={() => setMaps(ms => ms.filter((_, j) => j !== i))}>Remove</button></Td>
+                <Td><button aria-label="Remove field" className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1]" onClick={() => setMaps(ms => ms.filter((_, j) => j !== i))}>Remove</button></Td>
               </tr>
             ))}
           </Table>
           {canEdit && <button className="mt-2 h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setMaps(ms => [...ms, { field: '', path: '' }])}>Add field</button>}
           {dirty && <div className="mt-4"><Notice kind="warning">Unsaved changes</Notice></div>}
-        </Panel>
+        </ReadOnly></Panel>
 
         <Panel title="Throughput and lag" actions={st ? (st.running ? <Tag tone="green">Consuming</Tag> : live ? <Tag tone="orange">Not consuming</Tag> : <Tag>Draft</Tag>) : undefined}>
           {stErr ? <Notice kind="error">{String((stErr as any).message)}</Notice> : !st ? null : <>
@@ -123,7 +126,7 @@ export default function EventTriggerPage() {
         </Panel>
       </div>
 
-      {canEdit && live && <div className="mt-6"><Panel title="Send test events">
+      {mayEdit && live && <div className="mt-6"><Panel title="Send test events">
         <div className="flex flex-wrap items-end gap-4">
           <div className="w-[260px]"><div className="text-[12px] text-[#525252] mb-1.5">Event</div>
             <Dropdown value={send.kind} onChange={v => setSend({ ...send, kind: v })} options={[{ value: 'payment_missed', label: 'Card payment missed' }, { value: 'card_transaction', label: 'Card transaction' }]} /></div>

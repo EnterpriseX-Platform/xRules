@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { PageHead, Table, Td, Tag, Btn, fmtTime } from '@/components/pipeline/ui';
+import { useCan } from '@/lib/perms';
 import { PreparePanel } from '@/components/pipeline/Prepare';
 
 const TABS = ['Snapshots', 'Preview', 'Prepare', 'Lookup', 'Used by'] as const;
@@ -12,6 +13,7 @@ const STATUS: Record<string, any> = { ACTIVE: ['green', 'Active'], KEPT: ['gray'
 
 export default function DataSetDetailPage() {
   const { projectId, datasetId } = useParams<{ projectId: string; datasetId: string }>();
+  const mayEdit = useCan({ projectId })('data');
   const qc = useQueryClient();
   const [tab, setTab] = useState<(typeof TABS)[number]>('Snapshots');
   const { data } = useQuery({ queryKey: ['dataset-snaps', datasetId], queryFn: () => api.get<any>(`/data/datasets/${datasetId}/snapshots`) });
@@ -24,7 +26,7 @@ export default function DataSetDetailPage() {
   return (
     <div className="page-pad">
       <PageHead title={ds.slug} sub={<>Key <span className="font-mono">{ds.keyFields.join(' + ') || '—'}</span> · {ds.rowCount.toLocaleString()} rows · keeps {ds.retention} snapshots{src?.kind === 'sql' && <> · from SQL on <span className="font-mono">{src.connection}</span></>}</>}
-        actions={src?.kind === 'sql' ? <Btn onClick={() => refresh.mutate()} disabled={refresh.isPending}>Run query again</Btn> : undefined} />
+        actions={mayEdit && src?.kind === 'sql' ? <Btn onClick={() => refresh.mutate()} disabled={refresh.isPending}>Run query again</Btn> : undefined} />
       {refresh.error && <div className="mb-4 px-4 py-3 text-[14px] border-l-[3px] bg-[#fff1f1] border-[#da1e28]">{(refresh.error as any).message}</div>}
       {refresh.data && <div className="mb-4 px-4 py-3 text-[14px] border-l-[3px] bg-[#defbe6] border-[#24a148]">New snapshot active · {refresh.data.rows.toLocaleString()} rows{refresh.data.truncated ? ' (row limit reached)' : ''} · the previous snapshot is kept</div>}
       {src?.kind === 'sql' && tab === 'Snapshots' && <pre className="mb-4 bg-white border border-[#e0e0e0] px-4 py-3 text-[12px] font-mono whitespace-pre-wrap">{src.sql}</pre>}
@@ -40,13 +42,13 @@ export default function DataSetDetailPage() {
               <Td mono>{s.rejectedCount}</Td>
               <Td className="text-[13px] text-[#525252]">{s.qualityReport?.error ? <span className="text-[#a2191f]">{s.qualityReport.error}</span> : s.qualityReport?.byCheck ? Object.entries(s.qualityReport.byCheck).map(([k, v]) => `${k}: ${v}`).join(' · ') || 'all passed' : '—'}</Td>
               <Td><Tag tone={(STATUS[s.status] || ['gray'])[0]}>{(STATUS[s.status] || [s.status])[1]}</Tag></Td>
-              <Td>{['KEPT', 'VALIDATED'].includes(s.status) && <button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => activate.mutate(s.id)}>Use this snapshot</button>}</Td>
+              <Td>{mayEdit && ['KEPT', 'VALIDATED'].includes(s.status) && <button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => activate.mutate(s.id)}>Use this snapshot</button>}</Td>
             </tr>
           ))}
         </Table>
       )}
       {tab === 'Preview' && <PreviewTab datasetId={datasetId} snapshotId={active?.id} />}
-      {tab === 'Prepare' && <PrepareTab datasetId={datasetId} snapshotId={active?.id} />}
+      {tab === 'Prepare' && <PrepareTab datasetId={datasetId} snapshotId={active?.id} mayEdit={mayEdit} />}
       {tab === 'Lookup' && <LookupTab datasetId={datasetId} keyFields={ds.keyFields} />}
       {tab === 'Used by' && <UsedBy datasetId={datasetId} projectId={projectId} />}
     </div>
@@ -61,14 +63,14 @@ function PreviewTab({ datasetId, snapshotId }: { datasetId: string; snapshotId?:
   return <Table head={cols}>{rows.map((r: any, i: number) => <tr key={i}>{cols.map(c => <Td key={c} mono>{String(r[c] ?? '')}</Td>)}</tr>)}</Table>;
 }
 
-function PrepareTab({ datasetId, snapshotId }: { datasetId: string; snapshotId?: string }) {
+function PrepareTab({ datasetId, snapshotId, mayEdit }: { datasetId: string; snapshotId?: string; mayEdit: boolean }) {
   const { data } = useQuery({ queryKey: ['ds-rows', snapshotId, 'cols'], queryFn: () => api.get<any[]>(`/data/datasets/${datasetId}/snapshots/${snapshotId}/rows?limit=20`), enabled: !!snapshotId });
   const [done, setDone] = useState<any>(null);   // survives the panel re-mount on the new snapshot
   if (!snapshotId) return <div className="text-[14px] text-[#525252]">No active snapshot yet</div>;
   const cols = Array.from(new Set((data || []).flatMap((r: any) => Object.keys(r.data || {}))));
   return <div className="space-y-4">
     {done && <div className="px-4 py-3 text-[14px] border-l-[3px] bg-[#defbe6] border-[#24a148]">New snapshot active · {done.rows.toLocaleString()} rows · the previous snapshot is kept</div>}
-    {cols.length ? <PreparePanel key={snapshotId} datasetId={datasetId} columns={cols} onApplied={setDone} /> : null}
+    {cols.length ? <PreparePanel key={snapshotId} datasetId={datasetId} columns={cols} onApplied={setDone} mayApply={mayEdit} /> : null}
   </div>;
 }
 

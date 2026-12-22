@@ -6,7 +6,9 @@ import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { Btn, Notice, PageHead, Table, Td, TextArea, fmtTime } from '@/components/pipeline/ui';
+import { Btn, Input, Modal, Notice, PageHead, Table, Td, TextArea, fmtTime } from '@/components/pipeline/ui';
+import { Dropdown } from '@/components/pipeline/Dropdown';
+import { useCan } from '@/lib/perms';
 import { LifecycleBar } from '@/components/ui/Lifecycle';
 
 const pc = (x?: number | null) => (x == null ? '—' : `${(x * 100).toFixed(1)}%`);
@@ -14,7 +16,7 @@ const n2 = (x?: number | null) => (x == null ? '—' : (Math.round(x * 100) / 10
 
 export default function OffersPage() {
   const { projectId } = useParams<{ projectId: string }>();
-  const search = useSearchParams(); const qc = useQueryClient();
+  const search = useSearchParams(); const qc = useQueryClient(); const mayEdit = useCan({ projectId })('products'); const [adding, setAdding] = useState(false);
   const { data: list = [], isSuccess: listed } = useQuery({ queryKey: ['offer-sets', projectId], queryFn: () => api.get<any[]>(`/adaptive/offer-sets?project_id=${projectId}`) });
   const [sel, setSel] = useState(search.get('id') || '');
   const id = sel || (list as any[])[0]?.id || '';
@@ -29,9 +31,11 @@ export default function OffersPage() {
     <div className="page-pad max-w-[1280px]">
       <PageHead title={set ? `Next best offer · ${set.name}` : 'Next best offer'}
         primary={set ? <Btn disabled={run.isPending} onClick={() => run.mutate(true)}>Test</Btn> : undefined}
+        actions={mayEdit && (list as any[]).length ? <Btn kind="tertiary" onClick={() => setAdding(true)}>New offer set</Btn> : undefined}
         lifecycle={set ? <LifecycleBar stage={set.offers.every((o: any) => !o.modelId || o.live) ? 'Live' : 'Waiting approval'} waitingOn={set.offers.every((o: any) => !o.modelId || o.live) ? undefined : 'Validation'} /> : undefined} />
       {err && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
-      {listed && !(list as any[]).length && <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">No offer sets in this project yet</div>}
+      {listed && !(list as any[]).length && <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">No offer sets in this project yet{mayEdit && <div className="mt-3"><Btn onClick={() => setAdding(true)}>New offer set</Btn></div>}</div>}
+      {adding && <NewOfferSet projectId={projectId} onClose={() => setAdding(false)} onMade={x => { setAdding(false); qc.invalidateQueries({ queryKey: ['offer-sets', projectId] }); setSel(x); run.reset(); }} />}
       <div className="grid gap-4 lg:grid-cols-[280px_1fr] items-start">
         <div className="bg-white">
           {(list as any[]).map((x: any) => (
@@ -78,7 +82,7 @@ export default function OffersPage() {
                           <div className="text-[13px] tabular-nums text-[#525252]">{o.eligible ? `priority ${n2(o.priority)} · propensity ${pc(o.propensity)}` : ''}</div>
                         </div>
                         <ul className="mt-1 text-[13px] text-[#525252]">{o.reasons.map((r: string, i: number) => <li key={i}>{r}</li>)}</ul>
-                        {o.presented && d.decisionId && <div className="flex gap-1 mt-2">
+                        {mayEdit && o.presented && d.decisionId && <div className="flex gap-1 mt-2">
                           {['accepted', 'rejected'].map(x => <Btn key={x} kind="ghost" disabled={report.isPending || report.data?.decisionId === d.decisionId} onClick={() => report.mutate({ decisionId: d.decisionId, outcome: x, offer: o.offer })}>{x === 'accepted' ? 'Accepted' : 'Rejected'}</Btn>)}
                         </div>}
                       </div>
@@ -101,5 +105,34 @@ export default function OffersPage() {
         </div>}
       </div>
     </div>
+  );
+}
+
+/** A new offer set: its offers with value and cost, how many are shown, and the field that names the customer. */
+function NewOfferSet({ projectId, onClose, onMade }: { projectId: string; onClose: () => void; onMade: (id: string) => void }) {
+  const blank = { name: '', eligibility: '', value: '', cost: '', modelId: '' };
+  const [name, setName] = useState(''); const [keyPath, setKeyPath] = useState('customerId'); const [topN, setTopN] = useState('1');
+  const [offers, setOffers] = useState([blank]);
+  const { data: models = [] } = useQuery({ queryKey: ['adaptive', projectId], queryFn: () => api.get<any[]>(`/adaptive/models?project_id=${projectId}`) });
+  const put = (i: number, k: keyof typeof blank, v: string) => setOffers(offers.map((o, j) => (j === i ? { ...o, [k]: v } : o)));
+  const named = offers.filter(o => o.name.trim());
+  const make = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/adaptive/offer-sets', { projectId, name: name.trim(), keyPath: keyPath.trim(), topN: Number(topN) || 1,
+    offers: named.map(o => ({ code: o.name.trim().toUpperCase().replace(/[^\p{L}\p{N}]+/gu, '_'), name: o.name.trim(), eligibility: o.eligibility.trim() || undefined, value: Number(o.value) || 0, cost: Number(o.cost) || 0, modelId: o.modelId || undefined })) }), onSuccess: (x: any) => onMade(x.id) });
+  return (
+    <Modal title="New offer set" wide onClose={onClose} onSubmit={() => make.mutate()} submitLabel="Create" submitDisabled={!name.trim() || !named.length || make.isPending} error={make.error ? String((make.error as any).message) : null}>
+      <div className="grid gap-4 md:grid-cols-3">
+        <Input id="os-name" label="Name" value={name} onChange={setName} />
+        <Input id="os-key" label="Customer key" mono value={keyPath} onChange={setKeyPath} />
+        <Input id="os-top" label="Offers shown" value={topN} onChange={setTopN} />
+      </div>
+      {offers.map((o, i) => <div key={i} className="grid gap-3 md:grid-cols-5 mt-4 pt-4 border-t border-[#e0e0e0]">
+        <Input id={`os-n${i}`} label="Offer" value={o.name} onChange={(v: string) => put(i, 'name', v)} />
+        <Input id={`os-e${i}`} label="Eligible when" mono value={o.eligibility} onChange={(v: string) => put(i, 'eligibility', v)} />
+        <Input id={`os-v${i}`} label="Value" value={o.value} onChange={(v: string) => put(i, 'value', v)} />
+        <Input id={`os-c${i}`} label="Cost" value={o.cost} onChange={(v: string) => put(i, 'cost', v)} />
+        <div><div className="text-[12px] text-[#525252] mb-1.5">Propensity from</div><Dropdown value={o.modelId} onChange={v => put(i, 'modelId', v)} options={[{ value: '', label: 'No model' }, ...(models as any[]).map((m: any) => ({ value: m.id, label: m.name }))]} /></div>
+      </div>)}
+      <button type="button" className="mt-3 h-8 px-2 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setOffers([...offers, blank])}>+ Offer</button>
+    </Modal>
   );
 }

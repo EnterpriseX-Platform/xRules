@@ -8,20 +8,22 @@ import { api, tenantApi } from '@/lib/api';
 import { PageHead, Table, Td, Tag, Btn, Input, TextArea, Panel, Notice, Tabs, Modal } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { TraceView } from '@/components/pipeline/TraceView';
-import { usePerms } from '@/lib/perms';
+import { useCan } from '@/lib/perms';
+import { ReadOnly } from '@/components/rule/ReadOnly';
 import { useRouter } from 'next/navigation';
 import { OperationsTab, SpecTab, DocsTab, VersionsTab } from '@/components/api/ApiSpec';
 import { AddressFields, addressErrors, callUrl, UrlCopy, type ApiAddress } from '@/components/pipeline/ApiAddress';
 
 
 export default function SpecPage() {
-  const perms = usePerms();
   const { projectId, specId } = useParams<{ projectId: string; specId: string }>();
   const qc = useQueryClient();
   const [tab, setTab] = useState('Operations');
   // "API from a topic" could not publish (e.g. approval needed): say why it is still a draft
   const notLive = useSearchParams().get('not_live');
   const { data: s } = useQuery({ queryKey: ['spec', specId], queryFn: () => api.get<any>(`/platform/specs/${specId}`) });
+  const can = useCan({ projectId: s?.projectId || projectId });
+  const mayEdit = !!s && can('integration') && s.reviewState !== 'PENDING', maySubmit = !!s && can('integration', 'submit');
   const { data: tenant } = useQuery<any>({ queryKey: ['tenant'], queryFn: tenantApi.current });
   const refresh = () => qc.invalidateQueries({ queryKey: ['spec', specId] });
   const publish = useMutation({ meta: { silent: true }, mutationFn: () => api.post(`/platform/specs/${specId}/publish`, {}), onSuccess: refresh });
@@ -42,8 +44,8 @@ export default function SpecPage() {
     <div className="page-pad">
       <PageHead title={s.name} lifecycle={<LifecycleBar stage={stageOf({ status: s.status, pendingReview: s.reviewState === 'PENDING', approved: s.reviewState === 'APPROVED' })} waitingOn={s.reviewState === 'PENDING' ? 'approver' : undefined} />} sub={<><span className="font-mono">{callUrl(s.url)}</span> · {s.status === 'published' ? `live rev ${s.revision - 1}` : 'draft'}{s.reviewState !== 'NONE' && ` · review: ${s.reviewState.toLowerCase()}`}</>}
         actions={<>
-          {perms.integrate && <Btn kind="ghost" onClick={openAddr}>Rename or move</Btn>}
-          {s.reviewState === 'PENDING' ? null : s.reviewState === 'APPROVED' || tenant?.requireApproval === false
+          {mayEdit && <Btn kind="ghost" onClick={openAddr}>Rename or move</Btn>}
+          {s.reviewState === 'PENDING' || !maySubmit ? null : s.reviewState === 'APPROVED' || tenant?.requireApproval === false
             ? <Btn onClick={() => publish.mutate()} disabled={publish.isPending}>Publish</Btn>
             : <Btn onClick={() => submit.mutate()} disabled={submit.isPending}>Submit for review</Btn>}
         </>} />
@@ -62,7 +64,7 @@ export default function SpecPage() {
       )}
       {s.sunsetAt && <div className="mb-4"><Notice kind="warning">Deprecated version: it answers until {new Date(s.sunsetAt).toLocaleDateString(appLocale(), { day: 'numeric', month: 'short', year: 'numeric' })}</Notice></div>}
       <Tabs tabs={['Operations', 'Spec', 'Docs', 'Versions', 'Test']} value={tab} onChange={setTab} />
-      {tab === 'Operations' && <OperationsTab specId={specId} projectId={projectId} />}
+      {tab === 'Operations' && <ReadOnly when={!mayEdit}><OperationsTab specId={specId} projectId={projectId} /></ReadOnly>}
       {tab === 'Spec' && <SpecTab specId={specId} />}
       {tab === 'Docs' && <DocsTab specId={specId} />}
       {tab === 'Versions' && <VersionsTab specId={specId} projectId={projectId} />}

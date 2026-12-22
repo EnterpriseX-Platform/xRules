@@ -6,6 +6,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, downloadFile } from '@/lib/api';
 import { PageHead, Table, Td, Btn, Input, Modal, Tabs, DropZone, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
+import { useCan } from '@/lib/perms';
+import { KeptLive } from '@/components/pipeline/KeptLive';
 import { DateTimeField } from '@/components/ui/DateTimeField';
 
 const P = '/platform/units';
@@ -35,6 +37,8 @@ function unitWords(ref: string, units: any[]): string {
 export default function UnitsPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const qc = useQueryClient();
+  const mayRelease = useCan({ projectId })('release', 'release');
+  const [kept, setKept] = useState<any[]>([]);
   const [tab, setTab] = useState('Units');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const { data: ov } = useQuery({ queryKey: ['units', projectId], queryFn: () => api.get<any>(`${P}?project_id=${projectId}`) });
@@ -57,7 +61,7 @@ export default function UnitsPage() {
   const [liveOpen, setLiveOpen] = useState<any>(null); const [env, setEnv] = useState(''); const [at, setAt] = useState(''); const [canary, setCanary] = useState(''); const [auto, setAuto] = useState('no');
   const live = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`${P}/activate`, { releaseId: liveOpen.id, env, at: at || undefined, canaryPercent: canary ? Number(canary) : undefined, autoRollback: auto === 'yes' }),
     onSuccess: (r: any) => { setLiveOpen(null); done(`${r.release} → ${r.envName} is waiting for approval${r.check.warnings.length ? ` · ${r.check.warnings.join('; ')}` : ''}`); }, onError: fail });
-  const rollback = useMutation({ meta: { silent: true }, mutationFn: (e: string) => api.post<any>(`${P}/rollback`, { projectId, env: e, unit: pick }), onSuccess: (r: any) => done(`Rollback of ${unitWords(r.unit, units)} in ${r.env} to ${r.to} is waiting for approval`), onError: fail });
+  const rollback = useMutation({ meta: { silent: true }, mutationFn: (e: string) => api.post<any>(`${P}/rollback`, { projectId, env: e, unit: pick }), onSuccess: (r: any) => { setKept(r?.keptLive || r?.snapshot?.keptLive || []); done(`Rollback of ${unitWords(r.unit, units)} in ${r.env} to ${r.to} is waiting for approval`); }, onError: fail });
   const complete = useMutation({ meta: { silent: true }, mutationFn: (e: string) => api.post<any>(`${P}/canary/complete`, { projectId, env: e, unit: pick }), onSuccess: (r: any) => done(`${r.release} takes all calls in ${r.env}`), onError: fail });
   const sendAll = useMutation({ meta: { silent: true }, mutationFn: (id: string) => api.post<any>(`${P}/releases/${id}/send-to-all`, {}), onSuccess: (r: any) => done(`${r.shared} sent to ${r.products.map((p: any) => `${p.product} (${p.release || p.error})`).join(', ')}`), onError: fail });
   const adopt = useMutation({ meta: { silent: true }, mutationFn: (x: { product: string; releaseId: string }) => api.post<any>(`${P}/adopt`, { projectId, product: x.product, sharedReleaseId: x.releaseId }), onSuccess: (r: any) => done(`${r.name} made with the new shared rule · waiting for approval`), onError: fail });
@@ -80,28 +84,29 @@ export default function UnitsPage() {
     <div className="page-pad max-w-[1200px]">
       <PageHead title="Release units" />
       {msg && <div className={`mb-3 text-[14px] ${msg.ok ? 'text-[#198038]' : 'text-[#da1e28]'}`}>{msg.text}</div>}
-      <Tabs tabs={['Units', 'Releases', 'Dependencies', 'Environment values', 'Import']} value={tab} onChange={t => { setTab(t); setMsg(null); }} />
+      {kept.length > 0 && <div className="mb-6"><KeptLive items={kept} /></div>}
+      <Tabs tabs={['Units', 'Releases', 'Dependencies', 'Environment values', 'Import']} value={tab} onChange={t => { setTab(t); setMsg(null); setKept([]); }} />
 
       {tab === 'Units' && (<>
         <div className="flex flex-wrap items-center gap-2 mb-2 min-h-10">
           <span className="flex-1 text-[14px] text-[#525252]">{unit ? `${unit.label} · ${unit.name}` : 'Pick a unit'}</span>
-          <button className={act} disabled={!unit} onClick={() => { setMkOpen(true); setNote(''); setEnvKeys(''); setOverr(''); mk.reset(); }}>New release</button>
-          <button className={act} disabled={!unit?.latest} onClick={() => { setLiveOpen(unit.latest); setEnv(envOpts[0]?.value || ''); setAt(''); setCanary(''); setAuto('no'); }}>Put live</button>
+          {mayRelease && <><button className={act} disabled={!unit} onClick={() => { setMkOpen(true); setNote(''); setEnvKeys(''); setOverr(''); mk.reset(); }}>New release</button>
+          <button className={act} disabled={!unit?.latest} onClick={() => { setLiveOpen(unit.latest); setEnv(envOpts[0]?.value || ''); setAt(''); setCanary(''); setAuto('no'); }}>Put live</button></>}
           <button className={act} disabled={!unit} onClick={() => { setTab('Releases'); }}>Releases</button>
         </div>
         <Table head={['Unit', 'Kind', ...envs.map(e => e.name), 'Latest release']}>
           {units.map(u => (
             <tr key={u.id} aria-selected={pick === u.id} className={`cursor-pointer align-top ${pick === u.id ? 'bg-[#edf5ff]' : 'hover:bg-[#e8e8e8]'}`} onClick={() => setPick(p => (p === u.id ? null : u.id))}>
-              <Td><div className="font-semibold">{u.name}</div>{u.updates?.map((x: any) => <div key={x.unit} className="text-[12px] text-[#8a3800]">{x.unit.slice(12)} v{x.version} available{x.current != null ? ` (runs v${x.current})` : ''} · <button className="underline" onClick={e => { e.stopPropagation(); adopt.mutate({ product: u.name, releaseId: x.releaseId }); }}>Adopt</button></div>)}</Td>
+              <Td><div className="font-semibold">{u.name}</div>{u.updates?.map((x: any) => <div key={x.unit} className="text-[12px] text-[#8a3800]">{x.unit.slice(12)} v{x.version} available{x.current != null ? ` (runs v${x.current})` : ''}{mayRelease && <> · <button className="underline" onClick={e => { e.stopPropagation(); adopt.mutate({ product: u.name, releaseId: x.releaseId }); }}>Adopt</button></>}</div>)}</Td>
               <Td>{u.label}</Td>
               {envs.map(e => { const l = u.live[e.name] || {}; return (
                 <Td key={e.id}><div>{l.release || <span className="text-[#8d8d8d]">nothing</span>}</div>
-                  {l.canary && <div className="text-[12px]">canary {l.canary.percent}% {l.canary.release}{pick === u.id && <> · <button className="underline" onClick={ev => { ev.stopPropagation(); complete.mutate(e.name); }}>All calls</button></>}</div>}
+                  {l.canary && <div className="text-[12px]">canary {l.canary.percent}% {l.canary.release}{mayRelease && pick === u.id && <> · <button className="underline" onClick={ev => { ev.stopPropagation(); complete.mutate(e.name); }}>All calls</button></>}</div>}
                   {l.scheduled && <div className="text-[12px]">{l.scheduled.release} at {fmtTime(l.scheduled.at)}</div>}
                   {l.smoke && <div className="text-[12px] text-[#525252]">smoke {l.smoke.error ? 'failed' : `${l.smoke.passed}/${l.smoke.total}`}</div>}
                   {l.watch && !l.watch.ended && <div className="text-[12px] text-[#525252]">watching until {fmtTime(l.watch.until)}</div>}
                   {l.watch?.alerts?.length > 0 && <div className="text-[12px] text-[#da1e28]">{l.watch.alerts[l.watch.alerts.length - 1].message}</div>}
-                  {pick === u.id && l.history?.length > 1 && <button className="text-[12px] underline" onClick={ev => { ev.stopPropagation(); rollback.mutate(e.name); }}>Roll back</button>}
+                  {mayRelease && pick === u.id && l.history?.length > 1 && <button className="text-[12px] underline" onClick={ev => { ev.stopPropagation(); rollback.mutate(e.name); }}>Roll back</button>}
                 </Td>); })}
               <Td>{u.latest ? <><div>{u.latest.name}</div><div className="text-[12px] text-[#525252]">{u.latest.status}</div></> : <span className="text-[#8d8d8d]">none</span>}</Td>
             </tr>))}
@@ -123,10 +128,10 @@ export default function UnitsPage() {
         <div>
           {!relDetail ? <div className="text-[14px] text-[#525252]">Pick a release</div> : (() => { const r = relDetail.release; return (<div className="text-[14px]">
             <div className="flex flex-wrap gap-2 mb-3">
-              <button className={act} onClick={() => { setLiveOpen(r); setEnv(envOpts[0]?.value || ''); setAt(''); setCanary(''); setAuto('no'); }}>Put live</button>
+              {mayRelease && <button className={act} onClick={() => { setLiveOpen(r); setEnv(envOpts[0]?.value || ''); setAt(''); setCanary(''); setAuto('no'); }}>Put live</button>}
               <button className={act} onClick={() => downloadFile(`${P}/releases/${r.id}/export`, `${r.name}.xrb`).catch(fail)}>Export .xrb</button>
               <button className={act} onClick={() => downloadFile(`${P}/releases/${r.id}/report?format=md`, `release-report-${r.name}.md`).catch(fail)}>Report</button>
-              {r.kind === 'shared_rule' && <button className={act} disabled={r.status !== 'approved'} onClick={() => sendAll.mutate(r.id)}>Send to all products using it</button>}
+              {mayRelease && r.kind === 'shared_rule' && <button className={act} disabled={r.status !== 'approved'} onClick={() => sendAll.mutate(r.id)}>Send to all products using it</button>}
             </div>
             <div className="font-semibold text-[16px]">{r.name}</div>
             <div className="text-[12px] text-[#525252] mb-3 font-mono break-all">{r.checksum}</div>
@@ -153,14 +158,14 @@ export default function UnitsPage() {
         {valEnv && <>
           <Table head={['Key', 'Value', 'Secret', 'Differs per environment', '']}>
             {(vals?.values || []).map((v: any) => <tr key={v.key}><Td mono>{v.key}</Td><Td mono>{v.secretRef ? '' : val(v.value)}</Td><Td>{v.secretRef ? `${v.secretRef} · ${v.secretSet === false ? 'not set here' : 'set'}` : ''}</Td><Td>{v.override ? 'yes' : ''}</Td>
-              <Td><button className="underline text-[14px]" onClick={() => saveVal.mutate({ key: v.key, remove: true })}>Remove</button></Td></tr>)}
+              <Td>{mayRelease && <button className="underline text-[14px]" onClick={() => saveVal.mutate({ key: v.key, remove: true })}>Remove</button>}</Td></tr>)}
           </Table>
-          <div className="flex flex-wrap items-end gap-2 mt-3">
+          {mayRelease && <div className="flex flex-wrap items-end gap-2 mt-3">
             <Input label="Key" value={vk} onChange={setVk} placeholder="bureau.url" />
             <Input label="Value" value={vv} onChange={setVv} />
             <Input label="Secret reference" value={vs} onChange={setVs} placeholder="k8s:xrules-secret/BUREAU_TOKEN" />
             <Btn disabled={!vk} onClick={() => saveVal.mutate(vs ? { key: vk, secretRef: vs } : { key: vk, value: vv })}>Save</Btn>
-          </div>
+          </div>}
         </>}
       </>)}
 
@@ -171,7 +176,7 @@ export default function UnitsPage() {
         {!file ? <DropZone accept=".xrb,.json" label="Drop a release file (.xrb) here or click to choose" onFile={f => f.text().then(text => { setFile({ name: f.name, text }); setImp(null); })} />
           : <div className="flex items-center gap-2 mb-3 text-[14px]"><span className="flex-1">{file.name}</span><button className={act} onClick={() => { setFile(null); setImp(null); }}>Another file</button>
             <button className={act} disabled={!impEnv} onClick={() => doImport.mutate(false)}>Dry run</button>
-            <button className={act} disabled={!impEnv || !imp?.ok || imp?.applied} onClick={() => doImport.mutate(true)}>Import and ask to go live</button></div>}
+            {mayRelease && <button className={act} disabled={!impEnv || !imp?.ok || imp?.applied} onClick={() => doImport.mutate(true)}>Import and ask to go live</button>}</div>}
         {imp && <Table head={['Step', 'Result', '']}>
           {imp.steps.map((s: any, i: number) => <tr key={i} className="align-top"><Td>{s.step}</Td><Td>{s.ok ? 'passed' : 'blocked'}</Td>
             <Td><div className="whitespace-normal text-[12px] font-mono max-w-[480px] break-all">{Array.isArray(s.detail) ? (s.detail.length ? s.detail.map(lineText).join(' · ') : 'no changes') : typeof s.detail === 'string' ? s.detail : detailWords(s.detail)}</div></Td></tr>)}

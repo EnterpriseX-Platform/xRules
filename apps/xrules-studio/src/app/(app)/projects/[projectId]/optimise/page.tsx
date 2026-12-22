@@ -8,6 +8,7 @@ import { useParams } from 'next/navigation';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ZAxis } from 'recharts';
 import { api } from '@/lib/api';
+import { useCan } from '@/lib/perms';
 import { PageHead, Panel, Btn, Input, fmtTime } from '@/components/pipeline/ui';
 import { Select } from '@/components/ui/Select';
 
@@ -26,6 +27,7 @@ function defaultRange(v: number) {
 
 export default function OptimisePage() {
   const { projectId } = useParams<{ projectId: string }>();
+  const can = useCan({ projectId });
   const [runId, setRunId] = useState<string | null>(null);
   const runs = useQuery({ queryKey: ['optimisations', projectId], queryFn: () => api.get<any[]>(`/optimisations?project_id=${projectId}`) });
   const topics = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
@@ -137,7 +139,7 @@ export default function OptimisePage() {
             ))}
           </div>
           <div className="flex items-center gap-3 mt-4">
-            <Btn onClick={() => start.mutate()} disabled={start.isPending || !params.length || !dataset}>{start.isPending ? 'Starting' : 'Optimise'}</Btn>
+            <Btn onClick={() => start.mutate()} disabled={start.isPending || !params.length || !dataset || !can('products')}>{start.isPending ? 'Starting' : 'Optimise'}</Btn>
             {start.error && <span className="text-[14px] text-[#da1e28]">{String((start.error as any).message)}</span>}
           </div>
         </Panel>
@@ -150,6 +152,7 @@ export default function OptimisePage() {
 
 function RunView({ id, projectId }: { id: string; projectId: string }) {
   const run = useQuery({ queryKey: ['optimisation', id], queryFn: () => api.get<any>(`/optimisations/${id}`), refetchInterval: q => (q.state.data?.status === 'running' ? 2000 : false) });
+  const can = useCan({ projectId });
   const [pick, setPick] = useState<number | null>(null);
   const r = run.data?.result; const c = run.data?.config;
   useEffect(() => { setPick(r?.best ?? null); }, [id, r?.best]);
@@ -230,7 +233,7 @@ function RunView({ id, projectId }: { id: string; projectId: string }) {
             </div>
           </div>
           <div className="flex items-center gap-3 mt-4">
-            <Btn onClick={() => draft.mutate()} disabled={draft.isPending || !!r.draft}>{draft.isPending ? 'Writing the draft' : 'Create draft from this'}</Btn>
+            {can('products', 'edit', { topicId: c.topicId }) && <Btn onClick={() => draft.mutate()} disabled={draft.isPending || !!r.draft}>{draft.isPending ? 'Writing the draft' : 'Create draft from this'}</Btn>}
             {draft.error && <span className="text-[14px] text-[#da1e28]">{String((draft.error as any).message)}</span>}
           </div>
           {r.draft && (

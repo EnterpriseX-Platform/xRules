@@ -1,5 +1,5 @@
 'use client';
-// "Request this data": ask a developer for a term the decision needs; until it arrives, test with a sample value.
+// Ask the people who bring data in for a field the decision needs; until it arrives, test with a sample value.
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
@@ -15,7 +15,7 @@ export function RequestData({ projectId, topicId, ruleId, className = '' }: { pr
       // the term exists right away so rules and tests can use it with the sample value
       const path = f.term.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
       if (/^[a-z]/.test(path)) await api.post('/platform/vocabulary', { projectId, term: f.term.trim(), path, type: f.sampleValue && isNaN(Number(f.sampleValue.replace(/,/g, ''))) ? 'text' : 'number', description: 'Requested, not yet supplied' }).catch(() => {});
-      qc.invalidateQueries({ queryKey: ['vocab', projectId] }); qc.invalidateQueries({ queryKey: ['home'] });
+      qc.invalidateQueries({ queryKey: ['vocab', projectId] }); qc.invalidateQueries({ queryKey: ['home'] }); qc.invalidateQueries({ queryKey: ['journey'] });
       setOpen(false); setSent(true);
     } });
   return (

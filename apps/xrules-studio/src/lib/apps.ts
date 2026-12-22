@@ -7,7 +7,8 @@ import { tenantApi } from './api';
 import { usePerms, effectiveRights, type Perms } from './perms';
 
 export type Need = [string, string[]][];           // any of: [area, any of actions]
-export interface NavItem { label: string; path: string; project?: boolean; need?: Need }
+/** more: used less, folded under More; admin: administrators only */
+export interface NavItem { label: string; path: string; project?: boolean; need?: Need; more?: boolean; admin?: boolean }
 export interface AppDef { id: string; name: string; purpose: string; path: string; need: Need; adminOnly?: boolean; nav: NavItem[] }
 
 const ANY_AREA = ['products', 'shared_rules', 'models', 'integration', 'release', 'live_params'];
@@ -18,9 +19,20 @@ export const DEFAULT_APPS: AppDef[] = [
     nav: [
       { label: 'Products', path: 'topics', project: true },
       { label: 'Rules', path: 'rules', project: true },
+      { label: 'Shared rules', path: 'library', project: true },
       { label: 'Data', path: 'vocabulary', project: true },
       { label: 'Test results', path: 'test-results', project: true },
       { label: 'Simulations', path: 'simulations', project: true },
+      { label: 'Compare products', path: 'compare', project: true, more: true },
+      { label: 'Settings', path: 'product-settings', project: true, more: true },
+      { label: 'Data sets', path: 'data-sets', project: true, more: true },
+      { label: 'Next best offer', path: 'offers', project: true, more: true },
+      { label: 'Strategy optimiser', path: 'optimise', project: true, more: true },
+      { label: 'Why this result', path: 'why', project: true, more: true },
+      { label: 'Rule templates', path: 'templates', project: true, more: true },
+      { label: 'Dependency map', path: 'drd', project: true, more: true },
+      { label: 'Tools', path: 'tools', project: true, more: true },
+      { label: 'Project settings', path: 'access', project: true, more: true, admin: true },
     ] },
   { id: 'models', name: 'Model Lab', purpose: 'Models, PMML, adaptive models, backtests and sign-off', path: 'models',
     need: [['models', ['view', 'edit', 'validate', 'approve']]],
@@ -30,6 +42,7 @@ export const DEFAULT_APPS: AppDef[] = [
       { label: 'Adaptive', path: 'adaptive', project: true },
       { label: 'Backtests', path: 'bulk', project: true },
       { label: 'Sign-off', path: 'approvals', project: true, need: [['models', ['validate', 'approve']]] },
+      { label: 'Speed test', path: 'bench', project: true, more: true },
     ] },
   { id: 'approvals', name: 'Approvals', purpose: 'Changes waiting for review and approval', path: 'approvals',
     need: ANY_AREA.map(a => [a, ['approve', 'validate', 'submit', 'propose']] as [string, string[]]).concat([['audit', ['view']]]),
@@ -43,9 +56,12 @@ export const DEFAULT_APPS: AppDef[] = [
     nav: [
       { label: 'Decision APIs', path: 'apis' },
       { label: 'Flows', path: 'flows?kind=DECISION', project: true },
+      { label: 'Data sets', path: 'data-sets' },
       { label: 'Connections', path: 'connections' },
       { label: 'Triggers', path: 'triggers' },
       { label: 'API keys', path: 'settings/api-keys' },
+      { label: 'Webhooks', path: 'settings/webhooks', more: true },
+      { label: 'Jobs', path: 'jobs', project: true, more: true },
     ] },
   { id: 'release', name: 'Release Center', purpose: 'Releases, environments, promote, rollback and live parameters', path: 'release',
     need: [['release', ['release', 'approve']], ['live_params', ['view', 'propose', 'approve']]],
@@ -54,6 +70,8 @@ export const DEFAULT_APPS: AppDef[] = [
       { label: 'Environments', path: 'environments', project: true },
       { label: 'Ready to go live?', path: 'go-live', project: true },
       { label: 'Live settings', path: 'live-parameters', project: true },
+      { label: 'Release units', path: 'units', project: true, more: true },
+      { label: 'Export / Import', path: 'bundles', project: true, more: true },
     ] },
   { id: 'monitor', name: 'Monitor', purpose: 'Live decisions, drift and alerts', path: 'monitor',
     need: [['products', ['view']], ['models', ['view']], ['release', ['release']], ['integration', ['edit']]],
@@ -76,6 +94,7 @@ export const DEFAULT_APPS: AppDef[] = [
   { id: 'admin', name: 'Admin', purpose: 'Teams, users, rights, sign-in and AI models', path: 'admin', need: [], adminOnly: true,
     nav: [
       { label: 'Organization', path: 'settings/tenant' },
+      { label: 'Projects', path: 'projects' },
       { label: 'Teams', path: 'settings/teams' },
       { label: 'Access model', path: 'settings/access-model' },
       { label: 'Identity provider', path: 'settings/identity' },
@@ -93,17 +112,22 @@ export const DEFAULT_APPS: AppDef[] = [
 
 const hasNeed = (rights: Record<string, string[]>, need: Need) => need.some(([area, acts]) => acts.some(a => rights[area]?.includes(a)));
 
+/** Someone in no team who may change nothing can still read: the reading apps stay open to them. */
+const rightsFor = (perms: Perms) => {
+  const r = effectiveRights(perms);
+  return perms.teams?.length || !perms.role || Object.values(r).some(l => l.length) ? r : { products: ['view'], shared_rules: ['view'], models: ['view'] };
+};
 /** The apps this person may open, in launcher order, with the tenant's overrides applied. */
 export function visibleApps(perms: Perms, override?: Partial<Record<string, { need?: Need; hidden?: boolean }>>): AppDef[] {
-  const rights = effectiveRights(perms);
+  const rights = rightsFor(perms);
   return DEFAULT_APPS
     .map(a => ({ ...a, ...(override?.[a.id]?.need ? { need: override[a.id]!.need! } : {}) }))
     .filter(a => !override?.[a.id]?.hidden)
     .filter(a => perms.admin || (!a.adminOnly && hasNeed(rights, a.need)));
 }
 export function navOf(app: AppDef, perms: Perms): NavItem[] {
-  const rights = effectiveRights(perms);
-  return app.nav.filter(n => perms.admin || !n.need || hasNeed(rights, n.need));
+  const rights = rightsFor(perms);
+  return app.nav.filter(n => perms.admin || (!n.admin && (!n.need || hasNeed(rights, n.need))));
 }
 
 export function useApps(): { apps: AppDef[]; loading: boolean } {
@@ -112,21 +136,22 @@ export function useApps(): { apps: AppDef[]; loading: boolean } {
   return { apps: data ? visibleApps(perms, (data as any).apps) : [], loading: isLoading };
 }
 
-/** Which app a page belongs to, from its path (old URLs keep working and still light up their app). */
+/** Which app a page belongs to, from its path (old URLs keep working and still light up their app). My work and the launcher belong to none. */
 export function appOfPath(path: string): string | null {
-  const p = path.replace(/^\/p\/[^/]+/, '').replace(/^\/projects\/[^/]+/, '') || '/';
-  const first = p.split('/')[1] || '';
-  if (['studio', 'models', 'approvals', 'integration', 'release', 'monitor', 'audit', 'admin'].includes(first) && !path.startsWith('/p/')) return first;
-  if (['topics', 'rules', 'vocabulary', 'library', 'test-results', 'simulations', 'compare', 'product-settings', 'why', 'templates', 'drd', 'units'].includes(first)) return first === 'test-results' && !path.startsWith('/p/') ? 'approvals' : 'studio';
-  if (['models', 'scorecards', 'adaptive', 'offers', 'bulk', 'bench', 'optimise'].includes(first)) return 'models';
+  const p = path.replace(/^\/p\/[^/]+/, '').replace(/^\/projects\/(?!import|templates)[^/]+/, '') || '/';
+  const first = p.split('/')[1] || ''; const inProject = path.startsWith('/p/');
+  if (['studio', 'models', 'approvals', 'integration', 'release', 'monitor', 'audit', 'admin'].includes(first) && !inProject) return first === 'monitor' && p.startsWith('/monitor/explore') ? 'audit' : first;
+  if (first === 'test-results' && !inProject) return 'approvals';
+  if (first === 'data-sets') return inProject ? 'studio' : 'integration';
+  if (['topics', 'rules', 'vocabulary', 'library', 'test-results', 'simulations', 'compare', 'product-settings', 'why', 'templates', 'drd', 'offers', 'optimise', 'tools', 'access'].includes(first)) return 'studio';
+  if (['models', 'scorecards', 'adaptive', 'bulk', 'bench'].includes(first)) return 'models';
   if (first === 'approvals') return 'approvals';
-  if (['apis', 'flows', 'connections', 'triggers', 'event-triggers', 'data-sets', 'datasets', 'data-flows', 'integrations', 'api-docs'].includes(first) || path.startsWith('/settings/api-keys') || path.startsWith('/settings/webhooks')) return 'integration';
-  if (['releases', 'environments', 'go-live', 'live-parameters', 'bundles'].includes(first)) return 'release';
+  if (['apis', 'flows', 'connections', 'triggers', 'event-triggers', 'datasets', 'data-flows', 'integrations', 'api-docs', 'jobs'].includes(first) || path.startsWith('/settings/api-keys') || path.startsWith('/settings/webhooks')) return 'integration';
+  if (['releases', 'environments', 'go-live', 'live-parameters', 'bundles', 'units'].includes(first)) return 'release';
   if (first === 'dashboards') return 'monitor';
-  if (first === 'monitor' && p.startsWith('/monitor/explore')) return 'audit';
-  if (first === 'monitor') return 'monitor';
+  if (first === 'monitor') return p.startsWith('/monitor/explore') ? 'audit' : 'monitor';
   if (['audit-trail', 'audit', 'evidence-pack', 'executions'].includes(first)) return 'audit';
-  if (first === 'settings' || first === 'access' || path === '/projects' || path.startsWith('/projects/')) return 'admin';
+  if (first === 'settings' || path === '/projects' || path.startsWith('/projects/')) return 'admin';
   return null;
 }
 

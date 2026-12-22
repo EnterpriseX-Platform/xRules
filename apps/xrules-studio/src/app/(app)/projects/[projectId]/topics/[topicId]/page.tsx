@@ -3,19 +3,20 @@ import { toastChanged } from '@/lib/listRemove';
 import { appLocale } from '@/lib/locale';
 import { OverflowMenu, Status, PassCount } from '@/components/ui/frame';
 import { EnvLine } from '@/components/DraftLine';
-// One topic, set up in order: a step bar (Data → Reasons & outcomes → Steps → Rules → Cases → Approval), one screen per step.
+// One product, set up in order: a step bar (Data → Reasons & outcomes → Steps → Rules → Test → Approval → Go live), one screen per step.
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, rulesApi, flowsApi } from '@/lib/api';
 import { Btn, Input, Modal } from '@/components/pipeline/ui';
-import { usePerms } from '@/lib/perms';
+import { useCan } from '@/lib/perms';
 import { TestPanel } from '@/components/test/TestPanel';
 import { TopicMap, type AddKind } from '@/components/topic/TopicMap';
+import { GoLiveStep } from '@/components/topic/GoLive';
 import { TopicRipple } from '@/components/topic/TopicRipple';
 import { TopicTestsLine } from '@/components/topic/TopicTests';
-import { JOURNEY, type JourneyStep, StepBar, NextBar, DataStep, ReasonsStep, StepsStep, caseSummary, journeyDone, topicWords, useTopicLinks } from '@/components/topic/TopicJourney';
+import { JOURNEY, type JourneyStep, StepBar, NextBar, DataStep, ReasonsStep, StepsStep, caseSummary, journeyDone, topicWords, useJourney, useTopicLinks } from '@/components/topic/TopicJourney';
 import { useReasons } from '@/components/vocab/ReasonCodes';
 import { EditableName } from '@/components/ui/EditableName';
 import { ValueCombo } from '@/components/rule/ValueCombo';
@@ -39,7 +40,7 @@ export default function TopicPage() {
   const toTest = seg === 'simulate' || seg === 'tests' || sp?.get('view') === 'simulate';
   useEffect(() => { if (toTest) router.replace(`${base}?step=cases`, { scroll: false }); else if (seg) router.replace(OLD_VIEW[seg] ? `${base}?view=${OLD_VIEW[seg]}` : base, { scroll: false }); }, [seg, base, router, toTest]);
   const view = (OLD_VIEW[seg || ''] || sp?.get('view') || 'map') as 'map' | 'approval';
-  const qc = useQueryClient(); const perms = usePerms();
+  const qc = useQueryClient(); const canDo = useCan({ projectId });
   const { data: t } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`) });
   useEffect(() => { try { localStorage.setItem(`xr-last-topic:${projectId}`, topicId); } catch {} }, [projectId, topicId]);
   const [creating, setCreating] = useState<AddKind | null>(null);
@@ -61,49 +62,52 @@ export default function TopicPage() {
       return { kind: 'rule', r };
     },
     onSuccess: ({ kind, r }: any) => { qc.invalidateQueries({ queryKey: ['topic', topicId] }); setCreating(null); router.push(kind === 'flow' ? `/p/${projectId}/flows/${r.id}` : `/p/${projectId}/rules/${r.id}`); } });
+  const items: any[] = t?.decisions || [];
+  const journey = useJourney(topicId, [t?.updatedAt, ...items.map(d => `${d.id}${d.updatedAt}${d.status}${d.reviewState}`), ...(cases as any[]).map(c => `${c.id}${c.lastStatus}`)].join());
   if (!t) return null;
-  const ds: any[] = t.decisions || [];
+  const ds: any[] = items;
+  const may = canDo('products', 'edit', { product: t.product, topicId });
   const NEW_LABEL = { DECISION_TABLE: 'New rule · check and give reasons', FORMULA: 'New rule · work out a value', STRATEGY: 'New rule · choose' };
   // ?step= accepts the step's id or the word on its tab (outcomes, test, tests, cases…)
-  const STEP_ALIAS: Record<string, string> = { outcomes: 'reasons', 'outcomes-reasons': 'reasons', reasons: 'reasons', test: 'cases', tests: 'cases', cases: 'cases', data: 'data', steps: 'steps', rules: 'rules', approval: 'approval', approvals: 'approval' };
+  const STEP_ALIAS: Record<string, string> = { outcomes: 'reasons', 'outcomes-reasons': 'reasons', reasons: 'reasons', test: 'cases', tests: 'cases', cases: 'cases', data: 'data', steps: 'steps', rules: 'rules', approval: 'approval', approvals: 'approval', golive: 'golive', 'go-live': 'golive', live: 'golive', release: 'golive' };
   const asked = STEP_ALIAS[String(sp?.get('step') || '').toLowerCase()] || sp?.get('step') || '';
   const step: JourneyStep = (JOURNEY.some(j => j.id === asked) ? asked : view === 'approval' ? 'approval' : ds.length ? 'rules' : 'data') as JourneyStep;
   const pick = (s: JourneyStep) => router.replace(`${base}?step=${s}`, { scroll: false });
   const products = Array.from(new Set(((allTopics as any[]) || []).map((x: any) => x.product).filter(Boolean))) as string[];
-  const form = (parts: Part[]) => <TopicSettingsForm parts={parts} projectId={projectId} topic={t} canWrite={!!perms.write} products={products}
+  const form = (parts: Part[]) => <TopicSettingsForm parts={parts} projectId={projectId} topic={t} canWrite={may} products={products}
     onProduct={v => setProduct.mutate(v)} onSave={v => setSettings.mutate(v)} error={setSettings.error ? String((setSettings.error as any).message) : null} />;
   const cs = caseSummary(cases as any[]);
-  const done = journeyDone(t, (topicWords(t, links)).length, (reasons as any[]).length, cs.total);
+  // the journey says what is done; until it arrives, what the page already knows
+  const done = journey ? (Object.fromEntries(JOURNEY.map(s => [s.id, journey.steps[s.id].done])) as Record<JourneyStep, boolean>) : journeyDone(t, (topicWords(t, links)).length, (reasons as any[]).length, cs.total);
   const outputs = ds.flatMap((d: any) => [...(d.definition?.outputs || []), ...(d.type === 'FORMULA' ? d.definition?.lines || [] : [])]).map((o: any) => o?.name).filter(Boolean).map((n: string) => ({ path: n, name: n }));
 
   return (
     <div className="page-pad">
       <div className="page-head !pb-2">
       {(() => {
-        const live = ds.length > 0 && ds.every((d: any) => String(d.status).toLowerCase() === 'published');
-        const waiting = ds.some((d: any) => d.reviewState === 'PENDING');
-        const stage = live ? 'Live' : waiting ? 'Waiting approval' : cs.run ? 'Testing' : 'Draft';
-        // one Submit, on the Approval step; the header shows state only
-        const next = null as null | { label: string; go: () => void };
+        const st = journey?.state;
+        // where it is on its way to live, from the same answer as the steps; publishing alone is not live
+        const tone = !st ? 'draft' : st.key === 'live' ? 'pass' : st.key === 'draft' ? 'draft' : 'attn';
         return (<>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <h1 className="text-[24px] leading-8 text-[#161616] min-w-0"><EditableName name={t.name} canEdit={!!perms.write} label="Product name" className="text-[24px] leading-8" onSave={async n => { await api.post(`/platform/topics/${topicId}/update`, { name: n }); qc.invalidateQueries({ queryKey: ['topic', topicId] }); }} /></h1>
-            <Status tone={live ? 'pass' : waiting ? 'attn' : 'draft'}>{stage}</Status>
-            {!live && <span className="text-[13px] text-[#525252]">Waiting on <b className="font-semibold text-[#161616]">{waiting ? 'approver' : 'you'}</b></span>}
+      <h1 className="text-[24px] leading-8 text-[#161616] min-w-0"><EditableName name={t.name} canEdit={may} label="Product name" className="text-[24px] leading-8" onSave={async n => { await api.post(`/platform/topics/${topicId}/update`, { name: n }); qc.invalidateQueries({ queryKey: ['topic', topicId] }); }} /></h1>
+            {st && <Status tone={tone}>{st.label}</Status>}
+            {st?.liveIn && <span className="text-[13px] text-[#525252]">An earlier version is live in {st.liveIn}</span>}
+            {st?.waitingOn && <span className="text-[13px] text-[#525252]">Waiting on <b className="font-semibold text-[#161616]">{st.waitingOn}</b></span>}
             <div className="ml-auto flex items-center gap-2">
               <OverflowMenu items={[
                 { label: 'Champion and challenger', href: `/p/${projectId}/topics/${topicId}/challengers` },
                 { label: 'What if', href: `/p/${projectId}/topics/${topicId}/impact` },
                 { label: 'Simulation', href: `/p/${projectId}/topics/${topicId}/simulation` },
                 { label: 'Ready to go live?', href: `/p/${projectId}/go-live?product=${encodeURIComponent(t.product || '')}`, hidden: !t.product },
-                { label: 'Retire product', danger: true, hidden: !perms.write, onClick: async () => {
+                { label: 'New product from this', hidden: !canDo('products'), onClick: () => setCloning(true) },
+                { label: 'Retire product', danger: true, hidden: !may, onClick: async () => {
                   await api.post(`/platform/topics/${topicId}/remove`, {}); qc.invalidateQueries({ queryKey: ['topics', projectId] });
                   // Undo brings it back from Deleted items (its rules and flows re-attached)
                   toastChanged(`Retired ${t.name}`, { href: '/settings/deleted', label: 'Deleted items' }, async () => { const del = await api.get<any[]>('/tenant/deleted').catch(() => [] as any[]); const hit = del.find((d: any) => d.kind === 'topic' && d.name === t.name); if (hit) await api.post('/tenant/deleted/restore', { ref: hit.ref }); qc.invalidateQueries({ queryKey: ['topics', projectId] }); });
                   router.push(`/p/${projectId}/topics`);
                 } },
               ]} />
-              {next && <button type="button" data-kind="primary" onClick={next.go} className="h-10 pl-4 pr-8 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9]">{next.label}</button>}
             </div>
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[13px] text-[#525252]">
@@ -115,13 +119,19 @@ export default function TopicPage() {
       <div className="mt-3"><StepBar current={step} done={done} onPick={pick} /></div>
       </div>
 
-      {step === 'data' && <DataStep projectId={projectId} topic={t} canWrite={!!perms.write} />}
-      {step === 'reasons' && <ReasonsStep projectId={projectId} topic={t} canWrite={!!perms.write} settings={form(['noReason', 'outputs'])} />}
-      {step === 'steps' && <StepsStep topic={t} canWrite={!!perms.write} settings={form(['product', 'date'])} onOpenRules={() => pick('rules')} />}
-      {step === 'rules' && <TopicMap projectId={projectId} topic={t} canWrite={!!perms.write} onAdd={k => { setName(''); setCreating(k); }} onSimulate={() => pick('cases')} />}
-      {step === 'cases' && <TestPanel projectId={projectId} topic={t} />}
-      {step === 'approval' && <TopicRipple projectId={projectId} topic={t} onCases={() => pick('cases')} />}
-      <NextBar step={step} onPick={pick} />
+      {step === 'data' && <DataStep projectId={projectId} topic={t} canWrite={may} />}
+      {step === 'reasons' && <ReasonsStep projectId={projectId} topic={t} canWrite={may} settings={form(['noReason', 'outputs'])} />}
+      {step === 'steps' && <StepsStep topic={t} canWrite={may} settings={form(['product', 'date'])} onOpenRules={() => pick('rules')} />}
+      {step === 'rules' && <TopicMap projectId={projectId} topic={t} canWrite={may} onAdd={k => { setName(''); setCreating(k); }} onSimulate={() => pick('cases')} />}
+      {step === 'cases' && <>
+        <div className="flex flex-wrap items-center gap-x-2 mb-4 text-[14px]">
+          <Link href={`${base}/simulation`} className="h-10 px-4 inline-flex items-center border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white hover:no-underline">Simulate on past requests</Link>
+          <Link href={`${base}/impact`} className="h-10 px-4 inline-flex items-center text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">What if</Link>
+        </div>
+        <TestPanel projectId={projectId} topic={t} /></>}
+      {step === 'approval' && <TopicRipple projectId={projectId} topic={t} journey={journey} onCases={() => pick('cases')} onGoLive={() => pick('golive')} />}
+      {step === 'golive' && <GoLiveStep projectId={projectId} topic={t} journey={journey} onPick={pick} />}
+      <NextBar step={step} onPick={pick} stage={journey?.steps[step]} />
 
       {cloning && <NewProductFrom topic={t} onClose={() => setCloning(false)} onMade={id => { setCloning(false); qc.invalidateQueries({ queryKey: ['topics', projectId] }); router.push(`/p/${projectId}/topics/${id}`); }} />}
       {creating && (

@@ -10,12 +10,14 @@ import { api } from '@/lib/api';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { healthOf, HealthLight } from '@/components/model/Health';
 import { useListRemove } from '@/lib/listRemove';
+import { useCan } from '@/lib/perms';
 
 const MODEL_TONE: Record<string, any> = { ML: 'info', LLM: 'warn', PMML: 'mint' };
 
 export default function ModelsPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const qc = useQueryClient();
+  const mayEdit = useCan({ projectId })('models');
   const [showCreate, setShowCreate] = useState(false);
 
   const { data: rows = [], isLoading } = useQuery({
@@ -31,7 +33,7 @@ export default function ModelsPage() {
         title="Models"
         description="Train, evaluate and publish models · used by Model Call rules"
         stats={[{ label: 'Total', value: rows.length }]}
-        actions={<button className="btn-primary" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />Register model</button>}
+        actions={mayEdit ? <button className="btn-primary" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />Register model</button> : undefined}
       />
       <EntityTable
         rows={rows}
@@ -40,7 +42,7 @@ export default function ModelsPage() {
         emptyText="No models yet"
         emptyIcon={Brain}
         emptyBody="Register an ML or PMML artifact, then call it from a Rule of type MODEL_CALL."
-        emptyCta={undefined}
+        emptyCta={mayEdit ? <button className="btn-primary" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />Register model</button> : undefined}
         columns={[
           {
             header: 'Model',
@@ -54,12 +56,12 @@ export default function ModelsPage() {
           { header: 'Status',  cell: (m: any) => <StatusPill status={m.status} /> },
           ...((rows as any[]).some((m: any) => m.type?.toUpperCase() === 'ML') ? [{ header: 'Health', cell: (m: any) => m.type?.toUpperCase() === 'ML' ? <HealthLight h={healthOf(m.health)} /> : <span className="text-[13px] text-[#6f6f6f]">Not tracked</span> }] : []),
           { header: 'Version', cell: (m: any) => <span className="font-mono text-xs text-subtle tabular-nums">{m.version}</span>, align: 'right' },
-          {
-            header: 'Action', align: 'right',
+          ...(mayEdit ? [{
+            header: 'Action', align: 'right' as const,
             cell: (m: any) => (
               <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={(e) => { e.stopPropagation(); remove.request(m); }}>Remove</button>
             ),
-          },
+          }] : []),
         ]}
       />
       {showCreate && (

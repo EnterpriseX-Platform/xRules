@@ -12,7 +12,9 @@ import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { PageHead, Table, Td, Tabs, Notice, fmtTime } from '@/components/pipeline/ui';
-import { usePerms, effectiveRights } from '@/lib/perms';
+import { usePerms, useCan } from '@/lib/perms';
+import { mayOn } from '@/lib/review-area';
+import { KeptLive } from '@/components/pipeline/KeptLive';
 import { useAuth } from '@/lib/store';
 import { useTerms } from '@/lib/terms';
 import { tableSentences } from '@/components/review/sentences';
@@ -27,24 +29,27 @@ const ST: Record<string, [any, string]> = { PENDING: ['blue', 'In review'], APPR
 
 export default function ApprovalsPage() {
   const { projectId } = useParams<{ projectId: string }>();
-  const [tab, setTab] = useState('In review');
-  const [open, setOpen0] = useState<any>(null);
-  // one URL per approval (?review=<id>): reload and shared links keep it open
+  // the tab and the open request live in the address (?tab=History, ?review=<id>): menu links, reload and shared links open them
   const sp2 = useSearchParams(); const router2 = useRouter();
-  const setOpen = (r: any) => { setOpen0(r); const q = new URLSearchParams(sp2?.toString() || ''); if (r) q.set('review', r.id); else q.delete('review'); router2.replace(`?${q}`, { scroll: false }); };
+  const go = (k: string, v: string | null) => { const q = new URLSearchParams(sp2?.toString() || ''); if (v) q.set(k, v); else q.delete(k); router2.replace(`?${q}`, { scroll: false }); };
+  const tab = /^history$/i.test(sp2?.get('tab') || '') ? 'History' : 'In review';
+  const setTab = (t: string) => go('tab', t === 'History' ? t : null);
+  const openId = sp2?.get('review') || null;
+  const setOpen = (r: any) => go('review', r?.id || null);
   const { data: rows = [], isFetched: fetched } = useQuery({ queryKey: ['reviews', projectId], queryFn: () => api.get<any[]>(`/platform/reviews?project_id=${projectId}`) });
   const org = projectId === '_all';
   const { data: projects = [] } = useQuery({ queryKey: ['projects'], queryFn: projectsApi.list, enabled: org });
   const pname = (id: string) => (projects as any[]).find(p => p.id === id)?.name || '';
   // one row per request: asking again for the same change replaces the older request in the list
   const seen = new Set<string>();
-  useEffect(() => { const id = sp2?.get('review'); if (id && !open) { const r = (rows as any[]).find(x => x.id === id); if (r) setOpen0(r); } }, [rows]);
+  const open = openId ? (rows as any[]).find(x => x.id === openId) : null;
   const list = (rows as any[]).filter(r => tab === 'In review' ? r.status === 'PENDING' : r.status !== 'PENDING')
     .filter(r => { const k = `${r.status === 'PENDING' ? 'p' : r.id}:${r.targetType}:${r.targetId}`; if (seen.has(k)) return false; seen.add(k); return true; });
   const qc = useQueryClient();
-  const perms = usePerms();
+  const can = useCan({ projectId });
   const pick = useSelection<string>();
-  const bulk = tab === 'In review' && (perms.approve || Object.values(effectiveRights(perms)).some((l: any) => (l || []).includes('approve')));
+  // offered when the person approves in the area of at least one request; the server checks each one
+  const bulk = tab === 'In review' && list.some(r => mayOn(can, r, 'approve'));
   const approveSelected = async (given?: string[]) => {
     const ids = given || Array.from(pick.sel); let ok = 0; const failed: string[] = [];
     for (const id of ids) { try { await api.post(`/platform/reviews/${id}/approve`, {}); ok++; } catch (e: any) { failed.push(e?.message || id); } }
@@ -53,11 +58,12 @@ export default function ApprovalsPage() {
   };
   // after a decision the next change waiting opens (Next item), until the inbox is empty
   const nextAfter = (id: string) => { const i = list.findIndex(x => x.id === id); return tab === 'In review' ? (list[i + 1] || list.find(x => x.id !== id) || null) : null; };
-  if (open) return <div className="page-pad"><Review r={open} onClose={() => setOpen(null)} onDone={() => setOpen(nextAfter(open.id))} /></div>;
+  if (open) return <div className="page-pad"><Review key={open.id} r={open} onClose={() => setOpen(null)} onDone={() => setOpen(nextAfter(open.id))} /></div>;
   return (
     <div className="page-pad">
       <PageHead title={org ? 'Approvals inbox' : 'Approvals'} />
       <Tabs tabs={['In review', 'History']} value={tab} onChange={setTab} />
+      {openId && fetched && !open && <div className="mb-4"><Notice>This request is not in this list</Notice></div>}
       <GroupedList listKey="approvals" defaultSort={{ col: 'When', dir: 'asc' }} groupDefault={org ? 'project' : 'none'} isLoading={!fetched}
         rows={list.map((r: any) => ({ ...r, name: r.title, project: org ? pname(r.projectId) : null, owner: r.submittedBy, updatedAt: r.createdAt, status: r.status === 'PENDING' ? (r.signedOffAt ? 'Signed off' : 'Waiting') : ST[r.status]?.[1] || r.status }))}
         emptyText={tab === 'In review' ? 'No changes waiting' : 'No decisions yet'}
@@ -108,16 +114,24 @@ function Review({ r, onClose, onDone }: { r: any; onClose: () => void; onDone?: 
   // testing mode (QA): a tenant admin may decide their own request; the audit trail marks it "self-approved in testing mode"
   const { data: testing } = useQuery({ queryKey: ['tenant-testing'], queryFn: () => api.get<any>('/tenant/testing').catch(() => null), staleTime: 60_000 });
   const selfOk = !!testing?.testingMode && !!perms.admin;
-  // approvers come from team rights (any area with approve) or the tenant role's approver flag; the server checks the exact area
-  const mayApprove = perms.approve || Object.values(effectiveRights(perms)).some((l: any) => (l || []).includes('approve'));
-  const canDecide = pending && (mayApprove || selfOk) && (!own || selfOk);
+  // the area of the request decides who approves and who signs off: its rule or flow, and the product that holds it
+  const can = useCan({ projectId: r.projectId });
+  const isRule = ['rule', 'split_change'].includes(r.targetType); const isFlow = r.targetType === 'decision_flow';
+  const { data: item0, isFetched: itemKnown } = useQuery<any>({ queryKey: isFlow ? ['flow', r.targetId] : ['rule', r.targetId], enabled: isRule || isFlow, retry: false, queryFn: () => isFlow ? api.get<any>(`/flows/${r.targetId}`) : rulesApi.get(r.targetId) });
+  const topicId = r.targetType === 'topic' ? r.targetId : item0?.topicId;
+  const { data: topic, isFetched: topicKnown } = useQuery<any>({ queryKey: ['topic', topicId], enabled: !!topicId, retry: false, queryFn: () => api.get<any>(`/platform/topics/${topicId}`) });
+  const item = { type: item0?.type, kind: item0?.kind, tags: item0?.tags, topicId, topic }; const known = (!(isRule || isFlow) || itemKnown) && (!topicId || topicKnown);
   // the server's own reasons it would refuse (tests, sign-off, self-approval, changed since submit)
   const { data: gate } = useQuery({ queryKey: ['review-gate', r.id, fresh], queryFn: () => api.get<any>(`/platform/reviews/${r.id}/gate`), enabled: pending && fresh });
   const blocks: string[] = gate?.blocks || [];
+  const mayApprove = gate ? !blocks.some(b => /not an approver/.test(b)) : known && mayOn(can, r, 'approve', item);
+  const canDecide = pending && (mayApprove || selfOk) && (!own || selfOk);
   // Validation signs off on the evidence; the approver approves after (separate steps, separate people)
   const withdraw = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/platform/reviews/${r.id}/withdraw`, { note }),
     onSuccess: () => { toastRemoved(`Withdrew ${r.title} · it is a draft again`); qc.invalidateQueries({ queryKey: ['reviews'] }); onClose(); } });
-  const canSignOff = pending && !r.signedOffAt && !own && Object.values(perms.rights || {}).some((l: any) => (l || []).includes('validate'));
+  // asked for only where a team signs off that area
+  const wantsSignOff = pending && !r.signedOffAt && blocks.some(b => /signed off/i.test(b));
+  const canSignOff = wantsSignOff && !own && known && mayOn(can, r, 'validate', item);
   const signOff = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/platform/reviews/${r.id}/signoff`, { note }),
     onSuccess: () => { toastRemoved(`Signed off ${r.title} · now waiting on the approver`); qc.invalidateQueries({ queryKey: ['reviews'] }); (onDone || onClose)(); } });
 
@@ -138,16 +152,16 @@ function Review({ r, onClose, onDone }: { r: any; onClose: () => void; onDone?: 
           <div className="text-[14px] text-[#525252] mt-1">Requested by {r.submittedBy} · {fmtTime(r.createdAt)}{pending ? ' · goes live on approval' : ''}{snap.liveVersion ? ` · live now v${snap.liveVersion}` : ''}</div>
         </div>
         {pending && (own || perms.admin) && <button type="button" className={`${btn} text-[#0f62fe] hover:bg-[#e8e8e8]`} disabled={withdraw.isPending} onClick={() => withdraw.mutate()}>Withdraw</button>}
-        {canSignOff && !canDecide && <div className="flex gap-2">
+        {canSignOff && <div className="flex gap-2">
           <button type="button" className={`${btn} bg-[#0f62fe] text-white hover:bg-[#0353e9]`} disabled={signOff.isPending} onClick={() => signOff.mutate()}>Sign off</button>
         </div>}
         {canDecide && <div className="flex gap-2">
           <button type="button" className={`${btn} border border-[#da1e28] text-[#da1e28] hover:bg-[#fff1f1]`} disabled={decide.isPending} onClick={() => decide.mutate(false)}>Send back</button>
-          <button type="button" className={`${btn} bg-[#0f62fe] text-white hover:bg-[#0353e9]`} disabled={decide.isPending || !gate || blocks.length > 0} onClick={() => decide.mutate(true)}>Approve and go live</button>
+          {!canSignOff && <button type="button" className={`${btn} bg-[#0f62fe] text-white hover:bg-[#0353e9]`} disabled={decide.isPending || !gate || blocks.length > 0} onClick={() => decide.mutate(true)}>Approve and go live</button>}
         </div>}
       </div>
-      {pending && blocks.length > 0 && <div data-testid="approve-blocked" className="mt-2 text-[14px] text-[#da1e28]">Cannot approve: {blocks.join(' · ')}</div>}
-      {pending && <div className="mt-2 text-[14px]">{r.signedOffAt ? <span className="st st-pass"><span aria-hidden className="st-mark" />Signed off by {r.signedOffBy}{r.signOffNote ? ` · ${r.signOffNote}` : ''}</span> : <span className="st st-attn"><span aria-hidden className="st-mark" />Not signed off by Validation yet</span>}</div>}
+      {pending && (mayApprove || selfOk) && blocks.length > 0 && <div data-testid="approve-blocked" className="mt-2 text-[14px] text-[#da1e28]">Cannot approve: {blocks.join(' · ')}</div>}
+      {pending && (r.signedOffAt || wantsSignOff) && <div className="mt-2 text-[14px]">{r.signedOffAt ? <span className="st st-pass"><span aria-hidden className="st-mark" />Signed off by {r.signedOffBy}{r.signOffNote ? ` · ${r.signOffNote}` : ''}</span> : <span className="st st-attn"><span aria-hidden className="st-mark" />Not signed off by Validation yet</span>}</div>}
       {(err || signOff.error || withdraw.error) && <div className="mt-4"><Notice kind="error">{err || String(((signOff.error || withdraw.error) as any).message)}</Notice></div>}
 
       <div className="grid gap-8 mt-6 lg:grid-cols-[minmax(0,1fr)_300px]">
@@ -168,6 +182,7 @@ function Review({ r, onClose, onDone }: { r: any; onClose: () => void; onDone?: 
             evDiff || evCases ? <EvidenceView diff={evDiff} cases={evCases} />
             : <div className="text-[14px] text-[#525252]">{r.targetType === 'api_spec' ? `${(snap.operations || []).length} operation${(snap.operations || []).length === 1 ? '' : 's'} in this change` : snap.graph ? `${(snap.graph.nodes || []).length} steps in this change` : `${(snap.definition?.lines || snap.definition?.rules || []).length} lines in this version`}</div>
           )}
+          <KeptLive items={snap.keptLive || r.evidence?.keptLive} />
           {r.targetType === 'rule' && <Impact r={r} />}
           {sim && <div><div className="text-[14px] font-semibold text-[#161616] mb-2">Tried on real data · {fmtTime(sim.at)}{sim.dataset ? ` · ${sim.dataset}` : ''}</div><SimResult r={sim} label={label} /></div>}
         </div>
@@ -179,6 +194,7 @@ function Review({ r, onClose, onDone }: { r: any; onClose: () => void; onDone?: 
           {r.targetType === 'rule' && <div><div className="text-[14px] font-semibold text-[#161616] mb-2">Evidence</div>
             <Link href={`/p/${r.projectId}/rules/${r.targetId}/tests?compare=live`} className="text-[#0f62fe] hover:underline">Draft against Live, case by case</Link></div>}
           <AttachSim review={r} />
+          <ReviewComments id={r.id} />
           {pending && (own && !selfOk ? <div className="text-[#525252]">You requested this change, so someone else approves it.</div>
             : !mayApprove && !selfOk && !canSignOff ? <div className="text-[#525252]">Only approvers can decide.</div>
             : <div><label htmlFor="rv-note" className="block text-[14px] font-semibold text-[#161616] mb-2">Reason, sent with your decision</label>

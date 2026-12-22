@@ -4,10 +4,11 @@
 import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { BookOpen, Sparkles } from 'lucide-react';
 import { PageContent, PageHeader } from '@/components/layout/AppShell';
 import { Pill } from '@/components/ui/Pill';
 import { rulesApi } from '@/lib/api';
+import { useCan } from '@/lib/perms';
+import { kindName } from '@/lib/kinds';
 import { TEMPLATES, type Template } from '@/lib/templates';
 
 const TYPE_TONE: Record<string, any> = {
@@ -24,6 +25,7 @@ const TYPE_TONE: Record<string, any> = {
 export default function TemplatesPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const router = useRouter();
+  const mayAdd = useCan({ projectId })('shared_rules');
   const [category, setCategory] = useState<string>('all');
 
   const filtered = TEMPLATES.filter(t => category === 'all' || t.category === category);
@@ -45,7 +47,7 @@ export default function TemplatesPage() {
   return (
     <PageContent>
       <PageHeader
-        title="Templates"
+        title="Rule templates"
         description="Pre-built rules you can drop into your project. Production-ready starting points."
         stats={[{ label: 'Templates', value: TEMPLATES.length }]}
       />
@@ -64,20 +66,20 @@ export default function TemplatesPage() {
         {filtered.map(tpl => (
           <div key={tpl.slug} className="card p-4 flex flex-col">
             <div className="flex items-start justify-between mb-2">
-              <Pill tone={TYPE_TONE[tpl.type] || 'subtle'}>{tpl.type.replace('_', ' ')}</Pill>
+              <Pill tone={TYPE_TONE[tpl.type] || 'subtle'}>{kindName(tpl.type)}</Pill>
               <Pill tone="subtle">{tpl.category}</Pill>
             </div>
             <h3 className="font-bold text-base mb-1">{tpl.name}</h3>
             <p className="text-xs text-subtle leading-snug mb-4 flex-1">{tpl.description}</p>
             <div className="flex items-center justify-between border-t border-border/50 pt-3 mt-auto">
               <span className="font-mono text-[10px] text-subtle">{Object.keys(tpl.inputSchema?.properties || {}).length} inputs · {Object.keys(tpl.outputSchema?.properties || {}).length} outputs</span>
-              <button
+              {mayAdd && <button
                 className="h-8 px-3 text-[13px] border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white inline-flex items-center gap-1"
                 onClick={() => useTemplate.mutate(tpl)}
                 disabled={useTemplate.isPending}
               >
                 Use
-              </button>
+              </button>}
             </div>
           </div>
         ))}

@@ -1,0 +1,28 @@
+// npx tsx --test src/lib/review-area.test.ts
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mayDo, type Act, type Area, type Perms, type Where } from './perms';
+import { mayOn, requestAreas } from './review-area';
+
+const can = (rights: Perms['rights'], products: string[] = []) => {
+  const p: Perms = { admin: false, integrate: false, write: true, approve: false, tune: false, teams: [{ id: 't', name: 'T', products, projects: [], rights: rights! }] };
+  return (area: Area, act: Act = 'edit', at: Where = {}) => mayDo(p, area, act, at);
+};
+const req = (targetType: string, snapshot: any = {}) => ({ targetType, targetId: 'x', projectId: 'p1', snapshot });
+
+test('a request is decided in the area of the thing it changes', () => {
+  const area = (r: any, item?: any) => requestAreas(r, item)[0].area;
+  assert.equal(area(req('rule', { type: 'SCORECARD' })), 'models'); assert.equal(area(req('rule'), { type: 'FORMULA', topicId: 't1' }), 'products'); assert.equal(area(req('rule'), { type: 'FORMULA' }), 'shared_rules');
+  assert.equal(area(req('decision_flow'), { kind: 'decision', topicId: 't1' }), 'products'); assert.equal(area(req('decision_flow'), { kind: 'integration' }), 'integration');
+  assert.equal(area(req('unit_activate', { unit: 'model:churn' })), 'models'); assert.equal(area(req('unit_release', { unit: 'product:Gold', area: 'products' })), 'products');
+  assert.equal(area(req('rollback')), 'release'); assert.equal(area(req('api_spec')), 'integration'); assert.equal(area(req('model')), 'models');
+});
+test('sign off shows to the people who validate that area, not to people who validate another', () => {
+  const validator = can({ models: ['validate'] });
+  assert.equal(mayOn(validator, req('model'), 'validate'), true); assert.equal(mayOn(validator, req('rule', { type: 'scorecard' }), 'validate'), true);
+  assert.equal(mayOn(validator, req('rule'), 'validate', { type: 'FORMULA', topicId: 't1', topic: { product: 'Gold' } }), false);
+});
+test('a live setting of two products needs the right on both', () => {
+  const gold = can({ live_params: ['approve'] }, ['Gold']); const change = (...p: string[]) => req('param_change', { changes: p.map(product => ({ product })) });
+  assert.equal(mayOn(gold, change('Gold'), 'approve'), true); assert.equal(mayOn(gold, change('Gold', 'Silver'), 'approve'), false);
+});

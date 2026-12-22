@@ -20,7 +20,7 @@ export function Shortcuts() {
       if (e.key === 'g') { g.current = Date.now(); return; }
       if (Date.now() - g.current < 1200) {
         g.current = 0;
-        const to: Record<string, string> = { h: '/', p: '/projects', a: projectId ? `/p/${projectId}/approvals` : '/approvals',
+        const to: Record<string, string> = { h: '/', m: '/my-work', p: '/projects', a: projectId ? `/p/${projectId}/approvals` : '/approvals',
           ...(projectId ? { t: `/p/${projectId}/topics`, r: `/p/${projectId}/rules`, f: `/p/${projectId}/flows?kind=DECISION`, v: `/p/${projectId}/vocabulary` } : {}) };
         if (to[e.key]) { e.preventDefault(); router.push(to[e.key]); }
       }
@@ -30,7 +30,7 @@ export function Shortcuts() {
   }, [projectId, router]);
   if (!open) return null;
   const rows: [string, string][] = [['⌘ K', 'Search and actions'], ['⌘ ;', 'Assistant'], ['?', 'This list'], ['Esc', 'Close'],
-    ['g  h', 'Home'], ['g  p', 'Projects'], ['g  t', 'Topics'], ['g  r', 'Rules'], ['g  f', 'Decision flows'], ['g  v', 'Vocabulary'], ['g  a', 'Approvals']];
+    ['g  m', 'My work'], ['g  h', 'Apps'], ['g  p', 'Projects'], ['g  t', 'Products'], ['g  r', 'Rules'], ['g  f', 'Flows'], ['g  v', 'Data'], ['g  a', 'Approvals']];
   return (
     <div className="fixed inset-0 z-[70] bg-[#161616]/50 flex items-center justify-center p-4" onClick={() => setOpen(false)}>
       <div role="dialog" aria-label="Keyboard shortcuts" className="bg-white w-full max-w-[440px]" onClick={e => e.stopPropagation()}>

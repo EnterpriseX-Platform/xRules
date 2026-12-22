@@ -4,11 +4,12 @@ import { useParams, useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { PageHead, Table, Td, Tag, Btn, fmtTime, cronText } from '@/components/pipeline/ui';
-import { usePerms } from '@/lib/perms';
+import { useCan, useCanFlow } from '@/lib/perms';
 
 export default function DataFlowsPage() {
-  const perms = usePerms();
   const { projectId } = useParams<{ projectId: string }>();
+  const can = useCan({ projectId }); const mayEdit = can('integration');
+  const canFlow = useCanFlow(projectId); const mayRun = canFlow({ kind: 'data' }) || can('data');   // a run fills a data set: whoever keeps the data may start it too
   const router = useRouter(); const qc = useQueryClient();
   const { data: flows } = useQuery({ queryKey: ['data-flows', projectId], queryFn: () => api.get<any[]>(`/data/flows?project_id=${projectId}`) });
   const create = useMutation({
@@ -26,9 +27,9 @@ export default function DataFlowsPage() {
   return (
     <div className="page-pad">
       <PageHead title="Data Flows" sub={`${flows?.length ?? 0} flows${failed ? ` · failed ${failed} in the latest run` : ''}`}
-        actions={perms.integrate ? (<Btn onClick={() => create.mutate()} disabled={create.isPending}>New Data Flow</Btn>) : undefined} />
+        actions={mayEdit ? (<Btn onClick={() => create.mutate()} disabled={create.isPending}>New Data Flow</Btn>) : undefined} />
       <Table head={['Name', 'Source → target', 'Schedule', 'Last run', 'Rows', 'Next run', '']}
-        empty={flows && !flows.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No Data Flows yet</div> : null}>
+        empty={flows && !flows.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No Data Flows yet{mayEdit && <Btn kind="tertiary" className="mt-3" onClick={() => create.mutate()} disabled={create.isPending}>New Data Flow</Btn>}</div> : null}>
         {(flows || []).map(f => (
           <tr key={f.id} className="hover:bg-[#e8e8e8] cursor-pointer" onClick={() => router.push(`/p/${projectId}/data-flows/${f.id}`)}>
             <Td><div className="font-semibold">{f.name}</div><div className="font-mono text-[12px] text-[#525252]">{f.slug}{f.status !== 'published' && ' · draft'}</div></Td>
@@ -38,7 +39,7 @@ export default function DataFlowsPage() {
               <span className={`text-[12px] mt-0.5 whitespace-nowrap ${f.lastRun.state === 'ERROR' ? 'text-[#a2191f]' : 'text-[#525252]'}`}>{f.lastRun.state === 'ERROR' ? f.lastRun.error?.slice(0, 60) : `${fmtTime(f.lastRun.at)}${f.lastRun.ms != null ? ` · ${(f.lastRun.ms / 1000).toFixed(1)} s` : ''}`}</span></div> : '—'}</Td>
             <Td mono>{f.lastRun?.rows?.toLocaleString() ?? '—'}{f.lastRun?.rejected ? <span className="text-[#8a3800]"> (rejected {f.lastRun.rejected})</span> : null}</Td>
             <Td>{fmtTime(f.nextRunAt)}</Td>
-            <Td><button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e0e0e0] disabled:opacity-40" disabled={f.status !== 'published' || run.isPending} onClick={e => { e.stopPropagation(); run.mutate(f.id); }}>Run</button></Td>
+            <Td>{mayRun && <button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e0e0e0] disabled:opacity-40" disabled={f.status !== 'published' || run.isPending} onClick={e => { e.stopPropagation(); run.mutate(f.id); }}>Run</button>}</Td>
           </tr>
         ))}
       </Table>

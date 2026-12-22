@@ -1,4 +1,5 @@
 'use client';
+import { Locked } from './ReadOnly';
 import { toastRemoved } from '@/lib/listRemove';
 // Scorecard designer.
 // Definition shape:
@@ -189,7 +190,7 @@ export function ScorecardDesigner({
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-[1fr_300px] gap-3">
-      <div className="space-y-3">
+      <Locked className="space-y-3">
         {/* ATTRIBUTES */}
         <div className="card p-3">
           <div className="flex items-center justify-between mb-3">
@@ -198,7 +199,7 @@ export function ScorecardDesigner({
               <span className="label-section">Attributes</span>
               <span className="font-mono text-[10px] text-subtle">{attributes.length}</span>
             </div>
-            <button className="btn-ghost text-xs" onClick={addAttribute}><Plus className="h-3 w-3" /> Attribute</button>
+            <button data-edit className="btn-ghost text-xs" onClick={addAttribute}><Plus className="h-3 w-3" /> Attribute</button>
           </div>
 
           <div className="space-y-2">
@@ -232,7 +233,7 @@ export function ScorecardDesigner({
                       onRemove={() => removeBand(ai, bi)}
                     />
                   ))}
-                  <button className="btn-ghost text-[11px] text-subtle hover:text-text" onClick={() => addBand(ai)}>
+                  <button data-edit className="btn-ghost text-[11px] text-subtle hover:text-text" onClick={() => addBand(ai)}>
                     <Plus className="h-3 w-3" /> Band
                   </button>
                 </div>
@@ -248,7 +249,7 @@ export function ScorecardDesigner({
               <span className="label-section">Thresholds (score → decision)</span>
               <span className="font-mono text-[10px] text-subtle">{thresholds.length}</span>
             </div>
-            <button className="btn-ghost text-xs" onClick={addThreshold}><Plus className="h-3 w-3" /> Threshold</button>
+            <button data-edit className="btn-ghost text-xs" onClick={addThreshold}><Plus className="h-3 w-3" /> Threshold</button>
           </div>
 
           <table className="w-full font-mono text-xs">
@@ -296,7 +297,7 @@ export function ScorecardDesigner({
             </tbody>
           </table>
         </div>
-      </div>
+      </Locked>
 
       {/* RIGHT — LIVE TEST */}
       <div className="space-y-3">

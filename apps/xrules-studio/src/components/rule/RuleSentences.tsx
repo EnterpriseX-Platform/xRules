@@ -2,6 +2,7 @@
 // A decision table read and edited as business sentences:
 //   1  If monthly income is less than 15,000 THB then approved limit = 0 THB
 // Same definition as the table view ({ inputs, outputs, rules }); only the presentation differs.
+import { Locked, useReadOnly } from './ReadOnly';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { Dropdown } from '@/components/pipeline/Dropdown';
@@ -267,6 +268,7 @@ export function RuleSentences({ def, onChange, label, term, terms, onAddTerm, re
     }, 150);
     return () => clearTimeout(h);
   }, [focusAt]);
+  const readOnly = useReadOnly();
   const setOrCell = (ri: number, gi: number, name: string, v: any) => {
     const or = [...(rules[ri].or || [])]; const when = { ...(or[gi]?.when || {}) };
     if (v === '-') delete when[name]; else when[name] = v;
@@ -370,7 +372,7 @@ export function RuleSentences({ def, onChange, label, term, terms, onAddTerm, re
         {live && <button type="button" aria-pressed={changedOnly} onClick={() => { setChangedOnly(!changedOnly); setPage(0); }} className={`h-10 px-4 text-[14px] border ${changedOnly ? 'bg-[#161616] text-white border-[#161616]' : 'border-[#8d8d8d] text-[#161616] hover:bg-[#e8e8e8]'}`}>Changed only · {change.m.size}</button>}
         <span className="flex-1" />
         <span className="text-[13px] text-[#525252] tabular-nums">{rules.length.toLocaleString()} line{rules.length === 1 ? '' : 's'}{change.removed ? ` · ${change.removed} removed` : ''}</span>
-        <button type="button" className="h-10 px-4 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setImporting(!importing)}>Import Excel</button>
+        {!readOnly && <button type="button" className="h-10 px-4 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setImporting(!importing)}>Import Excel</button>}
         <button type="button" className="h-10 px-4 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={exportXlsx}>Export Excel</button>
       </div>
       {importing && <div className="space-y-2"><DropZone accept=".xlsx,.csv" label="Drop an Excel file with the same columns as Export Excel, or click to choose" onFile={f => importXlsx(f, 'replace')} />
@@ -389,6 +391,7 @@ export function RuleSentences({ def, onChange, label, term, terms, onAddTerm, re
         </div>}
         {importErr && <div className="text-[14px] text-[#da1e28]">{importErr}</div>}</div>}
       <div className="bg-white border border-[#e0e0e0]">
+        <Locked>
         {pg === 0 && gone.after(null).map(g => <RemovedRow key={`gone-${g.key}`} text={g.text} onUndo={() => emit({ rules: gone.restore(rules, g.key) })} />)}
         {shown.map(ri => { const r = rules[ri];
           const seq: string[] = r.seq || [];
@@ -418,7 +421,7 @@ export function RuleSentences({ def, onChange, label, term, terms, onAddTerm, re
                   <span key={`x${k}`} className="inline-flex flex-wrap items-center gap-x-1.5"><span>{join}</span>{condEditor(`x${k}`, m.name, m.cell, v => setRow(ri, { more: v === '-' ? (r.more || []).filter((_: any, j: number) => j !== k) : (r.more || []).map((x: any, j: number) => (j === k ? { ...x, cell: v } : x)) }), ri)}</span>
                 ))}
                 {open === 'and' ? picker(ri, 'and', [])
-                  : <button type="button" className={word} onClick={() => setAdding({ ri, to: 'and' })}>{conds.length ? `+ ${join}` : '+ condition'}</button>}
+                  : <button type="button" data-edit className={word} onClick={() => setAdding({ ri, to: 'and' })}>{conds.length ? `+ ${join}` : '+ condition'}</button>}
                 {groups.map((g, gi) => {
                   const cells = Object.entries(g.when || {});
                   const gj = g.match === 'any' ? 'or' : 'and';
@@ -427,11 +430,11 @@ export function RuleSentences({ def, onChange, label, term, terms, onAddTerm, re
                       <span className="font-semibold">or</span>
                       {cells.length > 1 && modeToggle(g.match, m => { const or = [...groups]; or[gi] = { ...g, match: m === 'any' ? 'any' : undefined }; setRow(ri, { or }); })}
                       {cells.map(([name, cell], k) => <span key={name} className="inline-flex flex-wrap items-center gap-x-1.5">{k > 0 && <span>{gj}</span>}{condEditor(`g${gi}${name}`, name, cell, v => setOrCell(ri, gi, name, v), ri)}</span>)}
-                      {open === gi ? picker(ri, gi, cells.map(([n]) => n)) : <button type="button" className={word} onClick={() => setAdding({ ri, to: gi })}>+ {gj}</button>}
+                      {open === gi ? picker(ri, gi, cells.map(([n]) => n)) : <button type="button" data-edit className={word} onClick={() => setAdding({ ri, to: gi })}>+ {gj}</button>}
                     </span>
                   );
                 })}
-                {!nothing && join === 'and' && (open === 'or' ? picker(ri, 'or', []) : <button type="button" className={word} onClick={() => setAdding({ ri, to: 'or' })}>+ or</button>)}
+                {!nothing && join === 'and' && (open === 'or' ? picker(ri, 'or', []) : <button type="button" data-edit className={word} onClick={() => setAdding({ ri, to: 'or' })}>+ or</button>)}
                 <span className="mx-1">then</span>
                 {outputs.map((o, oi) => {
                   const t = term(o.name); const cell = r.outputs?.[oi];
@@ -482,10 +485,10 @@ export function RuleSentences({ def, onChange, label, term, terms, onAddTerm, re
                   ? <TermPicker placeholder="Choose reason" emptyText="No reason codes yet (Words › Reason codes)" onClose={() => setAdding(null)} onPick={code => { setAdding(null); setRow(ri, { reasons: Array.from(new Set([...rowReasons, code])) }); }}
                       options={reasons.filter(x => !rowReasons.includes(x.code)).map(x => ({ value: x.code, label: `${x.code} ${x.text}` }))} />
                   : <>
-                      <button type="button" className={`${word} ${outputs.length || rowReasons.length ? 'opacity-0 group-hover:opacity-100 focus:opacity-100' : ''}`} onClick={() => { if (!r.id) setRow(ri, { id: nid() }); setAdding({ ri, to: 'result' }); }}>+ result</button>
-                      <button type="button" className={`${word} ${outputs.length || rowReasons.length ? 'opacity-0 group-hover:opacity-100' : ''}`} onClick={() => setAdding({ ri, to: 'reason' })}>+ add reason</button>
-                      <button type="button" className={`${word} opacity-0 group-hover:opacity-100 focus:opacity-100`} onClick={() => setAdding({ ri, to: 'clear' })}>+ clear reasons</button>
-                      {!r.decision && <button type="button" className={`${word} opacity-0 group-hover:opacity-100 focus:opacity-100`} onClick={() => setAdding({ ri, to: 'decision' })}>+ set decision</button>}
+                      <button type="button" data-edit className={`${word} ${outputs.length || rowReasons.length ? 'opacity-0 group-hover:opacity-100 focus:opacity-100' : ''}`} onClick={() => { if (!r.id) setRow(ri, { id: nid() }); setAdding({ ri, to: 'result' }); }}>+ result</button>
+                      <button type="button" data-edit className={`${word} ${outputs.length || rowReasons.length ? 'opacity-0 group-hover:opacity-100' : ''}`} onClick={() => setAdding({ ri, to: 'reason' })}>+ add reason</button>
+                      <button type="button" data-edit className={`${word} opacity-0 group-hover:opacity-100 focus:opacity-100`} onClick={() => setAdding({ ri, to: 'clear' })}>+ clear reasons</button>
+                      {!r.decision && <button type="button" data-edit className={`${word} opacity-0 group-hover:opacity-100 focus:opacity-100`} onClick={() => setAdding({ ri, to: 'decision' })}>+ set decision</button>}
                     </>}
               </div>
               {change.m.has(ri) && <span className={`shrink-0 text-[13px] pt-px ${change.m.get(ri) === 'New' ? 'text-[#198038]' : 'text-[#0043ce]'}`}>{change.m.get(ri)}</span>}
@@ -498,6 +501,7 @@ export function RuleSentences({ def, onChange, label, term, terms, onAddTerm, re
         })}
         {gone.orphans(rules).map(g => <RemovedRow key={`gone-${g.key}`} text={g.text} onUndo={() => emit({ rules: gone.restore(rules, g.key) })} />)}
         {!shown.length && <div className="px-4 py-6 text-[14px] text-[#525252]">No lines match</div>}
+        </Locked>
         {pages > 1 && (
           <div className="flex items-center gap-3 px-4 h-10 border-t border-[#e0e0e0] text-[13px] text-[#525252] tabular-nums">
             <span className="flex-1">Showing {(pg * PAGE + 1).toLocaleString()}–{Math.min(matched.length, pg * PAGE + PAGE).toLocaleString()} of {matched.length.toLocaleString()}</span>
@@ -506,9 +510,9 @@ export function RuleSentences({ def, onChange, label, term, terms, onAddTerm, re
             <button type="button" disabled={pg >= pages - 1} className="h-8 px-3 text-[#0f62fe] disabled:text-[#c6c6c6] hover:bg-[#e8e8e8]" onClick={() => setPage(pg + 1)}>Next</button>
           </div>
         )}
-        <div className="border-t border-[#e0e0e0]"><button type="button" className="h-10 px-4 text-[14px] text-[#0f62fe] hover:bg-[#f4f4f4] text-left inline-flex items-center gap-1" onClick={addRow}>
+        {!readOnly && <div className="border-t border-[#e0e0e0]"><button type="button" className="h-10 px-4 text-[14px] text-[#0f62fe] hover:bg-[#f4f4f4] text-left inline-flex items-center gap-1" onClick={addRow}>
           <Plus className="h-4 w-4" /> Add line
-        </button></div>
+        </button></div>}
       </div>
       {findings.length > 0 && (
         <div className="space-y-1">

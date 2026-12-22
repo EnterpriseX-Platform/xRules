@@ -63,7 +63,7 @@ export default function DecisionsPage() {
       <PageHead title="Live decisions" actions={<Btn kind="secondary" onClick={() => { api.post('/platform/monitor/live/rollup').catch(() => {}).then(() => { setTick(x => x + 1); qc.invalidateQueries({ queryKey: ['dm-topics', projectId] }); }); }}>Refresh</Btn>} />
       <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)] gap-4 mb-3">
         <label className="block text-[12px] text-[#525252]">Product<div className="mt-1.5">
-          <Dropdown value={topic} onChange={setTopic} placeholder="Choose a topic" options={(topics || []).map(x => ({ value: x.id, label: x.product ? `${x.product} · ${x.name}` : x.name, hint: x.decisions30d ? `${n0(x.decisions30d)} in 30 days` : 'no live decisions' }))} /></div></label>
+          <Dropdown value={topic} onChange={setTopic} placeholder="Choose a product" options={(topics || []).map(x => ({ value: x.id, label: x.product ? `${x.product} · ${x.name}` : x.name, hint: x.decisions30d ? `${n0(x.decisions30d)} in 30 days` : 'no live decisions' }))} /></div></label>
         <label className="block text-[12px] text-[#525252]">Period<div className="mt-1.5">
           <Dropdown value={range} onChange={setRange} options={[...RANGES.map(r => ({ value: r[0], label: r[1] })), { value: 'custom', label: 'From … to …' }]} /></div></label>
         <label className="block text-[12px] text-[#525252]">Compare with<div className="mt-1.5">
@@ -130,7 +130,7 @@ export default function DecisionsPage() {
       </>)}
 
       {old && (<>
-        <h2 className="text-[20px] mt-10 mb-3">All decision flows · 7 days</h2>
+        <h2 className="text-[20px] mt-10 mb-3">All flows · 7 days</h2>
         <Table head={['Product', 'Decisions', 'Failed', 'Average time']} empty={!old.byProduct?.length ? <div className="px-4 py-6 text-[14px] text-[#525252]">No decisions in these 7 days</div> : undefined}>
           {(old.byProduct || []).map((a: any) => <tr key={a.product || '-'}><Td>{a.product || 'Not tied to a product'}</Td><Td>{a.n.toLocaleString()}</Td><Td>{a.failed} ({pct(a.failed, a.n)}%)</Td><Td>{a.avg_ms ?? '—'} ms</Td></tr>)}
         </Table>

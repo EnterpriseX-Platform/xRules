@@ -62,11 +62,11 @@ export default function DrdPage() {
         ]}
       />
       <div className="card overflow-hidden h-[calc(100vh-220px)] min-h-[500px]">
-        {isLoading && <div className="p-12 text-center text-subtle text-xs font-mono">Loading graph…</div>}
+        {isLoading && <div className="p-12 text-center text-subtle text-xs font-mono">Loading the map</div>}
         {!isLoading && !data?.nodes.length && (
           <div className="p-12 text-center">
             <ListTree className="h-12 w-12 mx-auto text-subtle/40 mb-3" />
-            <div className="text-sm text-subtle">No rules or flows yet — create some to see the DRD.</div>
+            <div className="text-sm text-subtle">No rules or flows yet. <Link href={`/p/${projectId}/topics`} className="text-[#0f62fe] hover:underline">Open products</Link></div>
           </div>
         )}
         {!isLoading && (data?.nodes.length || 0) > 0 && (

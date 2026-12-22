@@ -244,6 +244,9 @@ export const environmentsApi = {
 export const connectionsApi = {
   list: (projectId: string) => api.get<any[]>(`/connections?project_id=${projectId}`),
   create: (body: any) => api.post<any>('/connections', body),
+  get: (id: string) => api.get<any>(`/connections/${id}`),
+  update: (id: string, body: any) => api.put<any>(`/connections/${id}`, body),
+  test: (id: string, env?: string) => api.post<any>(`/data/connections/${id}/test${env ? `?env=${encodeURIComponent(env)}` : ''}`),
 };
 
 export const apiKeysApi = {

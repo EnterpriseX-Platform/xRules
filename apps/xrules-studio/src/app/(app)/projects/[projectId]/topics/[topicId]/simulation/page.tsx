@@ -50,7 +50,7 @@ function Progress({ step, reach, onGo }: { step: number; reach: number; onGo: (i
 
 export default function SimulationPage() {
   const { projectId, topicId } = useParams<{ projectId: string; topicId: string }>();
-  const sp = useSearchParams(); const router = useRouter(); const perms = usePerms(); const qc = useQueryClient();
+  const sp = useSearchParams(); const router = useRouter(); const perms = usePerms(); const qc = useQueryClient();   // a run changes nothing: anyone who may open the project; a query needs the right to change it
   const runId = sp.get('run');
   const { data: o } = useQuery({ queryKey: ['sim-options', topicId], queryFn: () => api.get<any>(`/platform/sim-runs/options?topic_id=${topicId}`) });
   const { data: runs = [] } = useQuery({ queryKey: ['sim-runs', projectId, topicId], queryFn: () => api.get<any[]>(`/platform/sim-runs?project_id=${projectId}&topic_id=${topicId}`), refetchInterval: 10000 });
@@ -111,7 +111,7 @@ export default function SimulationPage() {
           <Input id="sim-limit" label="Sample size (all rows when empty)" value={limit} onChange={setLimit} mono />
           {srcKind === 'sql' && <div className="md:col-span-3"><TextArea id="sim-sql" label="Query (read only)" rows={3} value={sql} onChange={setSql} /></div>}
         </div>
-        {srcKind === 'file' && perms.write && <div className="mt-4 max-w-[640px]"><UploadFile projectId={projectId} topicId={topicId} onDone={id => setFileId(id)} /></div>}
+        {srcKind === 'file' && <div className="mt-4 max-w-[640px]"><UploadFile projectId={projectId} topicId={topicId} onDone={id => setFileId(id)} /></div>}
         <div className="flex gap-2 mt-6"><Btn kind="ghost" onClick={() => setStep(0)}>Back</Btn><Btn onClick={() => setStep(2)} disabled={!dataReady}>Next</Btn></div>
       </Panel>}
 
@@ -135,7 +135,7 @@ export default function SimulationPage() {
             <button type="button" className="h-10 px-3 text-[14px] text-[#0f62fe]" onClick={() => setCustom(custom.filter((_, j) => j !== i))}>Remove</button></div>)}
           <button type="button" className="text-[14px] text-[#0f62fe] hover:underline" onClick={() => setCustom([...custom, { name: `measure${custom.length + 1}`, expr: '' }])}>+ Custom measure</button></div>
         {start.error && <div className="mt-4"><Notice kind="error">{String((start.error as any).message)}</Notice></div>}
-        <div className="flex gap-2 mt-6"><Btn kind="ghost" onClick={() => setStep(1)}>Back</Btn><Btn onClick={() => { setStep(3); start.mutate(); }} disabled={start.isPending || !perms.write}>Run simulation</Btn></div>
+        <div className="flex gap-2 mt-6"><Btn kind="ghost" onClick={() => setStep(1)}>Back</Btn><Btn onClick={() => { setStep(3); start.mutate(); }} disabled={start.isPending || (srcKind === 'sql' && !perms.write)}>Run simulation</Btn></div>
       </Panel>}
 
       {step === 3 && <Panel title="Run">

@@ -53,8 +53,8 @@ export default function ImportPage() {
                 label={fieldMap ? `Field map: ${fieldMap.name} (${(fieldMap.map?.inputs || []).length} inputs, ${(fieldMap.map?.outputs || []).length} outputs)` : 'Field map (optional): drop a JSON file that pairs your words with the legacy data names'} />
               <Input label="Project name" id="imp-name" value={name} onChange={(e: any) => setName(e.target.value)} placeholder={p?.name || 'Imported strategy'} />
               <div className="flex gap-2 flex-wrap">
-                <Btn kind="secondary" disabled={!file || preview.isPending} onClick={() => preview.mutate()}>{preview.isPending ? 'Reading…' : 'Read file'}</Btn>
-                <Btn disabled={!file || create.isPending} onClick={() => create.mutate()}>{create.isPending ? 'Creating project…' : 'Create project'}</Btn>
+                <Btn kind="secondary" disabled={!file || preview.isPending} onClick={() => preview.mutate()}>{preview.isPending ? 'Reading' : 'Read file'}</Btn>
+                <Btn disabled={!file || create.isPending} onClick={() => create.mutate()}>{create.isPending ? 'Creating project' : 'Create project'}</Btn>
               </div>
               <div className="text-[14px] text-[#525252]">AI-assisted mapping: {ai?.connected ? <span className="text-[#161616]">{ai.model}</span> : <span className="text-[#161616]">No AI model connected</span>}</div>
             </div>
@@ -132,7 +132,7 @@ function Results({ done }: { done: { projectId: string; topics: { id: string; na
         const rows = (c?.rows || []).filter(r => only === 'All' || r.diffs.length || r.error);
         return (
           <Panel key={t.id} title={t.name} actions={<span className="flex gap-4 text-[14px]">
-            <Link href={`/p/${done.projectId}/topics/${t.id}`} className="text-[#0f62fe] hover:underline">Open topic</Link>
+            <Link href={`/p/${done.projectId}/topics/${t.id}`} className="text-[#0f62fe] hover:underline">Open product</Link>
             <button type="button" onClick={async () => { const x = await fetchDmn(t.id); if (x) download(`${t.name}.dmn`, x); else setErr('Could not export DMN'); }} className="text-[#0f62fe] hover:underline">Export DMN</button>
           </span>}>
             <div className="space-y-4">

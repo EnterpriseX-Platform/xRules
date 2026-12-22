@@ -4,35 +4,26 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import {
-  LayoutDashboard, FolderKanban, FileText, Brain, FlaskConical,
-  Activity, KeyRound, Plug, Webhook, ScrollText, Settings,
-  ChevronDown, Workflow, Briefcase, ListTree, Zap,
+  LayoutDashboard, FolderKanban, FileText, Activity, KeyRound, Webhook, ScrollText, Settings, ChevronDown, Workflow, Zap,
   Database, Layers, Network, BookA, Rows3, GitCompare, BadgeCheck, Timer, ListChecks, Gauge, PieChart, HeartPulse, Bell, History,
-  UserCog, Lock, Box, Trash2, Building2, Shield, ChevronLeft, Library, Table2, GitBranch, Search,
+  UserCog, Lock, Box, Trash2, Building2, Shield, ChevronLeft, Library, Table2, GitBranch, Search, Wrench,
 } from 'lucide-react';
-import { MODULES, TEAM_MENU } from '@/lib/modules';
-import { Logo } from '@/components/ui/Logo';
 import { useProject } from '@/lib/store';
 import { useQuery } from '@tanstack/react-query';
 import { projectsApi, api } from '@/lib/api';
 import { cn } from '@/lib/cn';
-import { usePerms, effectiveRights } from '@/lib/perms';
-import { useApps, appOfPath, navOf } from '@/lib/apps';
-import { useDevMode } from '@/lib/devmode';
+import { usePerms } from '@/lib/perms';
+import { useApps, appHref, appOfPath, navOf } from '@/lib/apps';
 
-const ICONS: Record<string, any> = { LayoutDashboard, FolderKanban, FileText, Library, Table2, BookA, ListTree, ListChecks, Layers, Box, FlaskConical, Rows3, GitCompare, Zap, Workflow, Database, Timer, BadgeCheck, ScrollText, Gauge, GitBranch, Network, Activity, PieChart, HeartPulse, Bell, History, Search };
+// one icon per page, by its path under the project or the organization
+const NAV_ICON: Record<string, any> = { topics: FolderKanban, rules: FileText, library: Library, vocabulary: BookA, 'test-results': ListChecks, simulations: Rows3, compare: GitCompare, 'product-settings': Table2, 'data-sets': Layers, offers: Rows3, optimise: Gauge, why: Search, templates: FileText, drd: Network, tools: Wrench, access: Lock,
+  models: Box, scorecards: Layers, adaptive: Activity, bulk: Rows3, bench: Gauge, approvals: BadgeCheck, apis: Zap, flows: Workflow, connections: Database, triggers: Timer, jobs: Timer, releases: ScrollText, environments: Network, 'go-live': ListChecks, 'live-parameters': Gauge, units: GitBranch, bundles: GitBranch,
+  monitor: Gauge, 'monitor/decisions': PieChart, 'monitor/data-health': HeartPulse, 'monitor/alerts': Bell, 'monitor/traffic': Activity, 'monitor/explore': Search, dashboards: Gauge, 'audit-trail': History, 'evidence-pack': FileText, executions: History, settings: Settings, projects: FolderKanban,
+  'settings/tenant': Building2, 'settings/teams': UserCog, 'settings/access-model': Shield, 'settings/identity': KeyRound, 'settings/api-keys': KeyRound, 'settings/webhooks': Webhook, 'settings/apps': LayoutDashboard, 'settings/deleted': Trash2 };
+const iconOf = (path: string) => { const p = path.split('?')[0]; return NAV_ICON[p] || NAV_ICON[p.split('/')[0]] || FileText; };
+const APP_ICON: Record<string, any> = { studio: FolderKanban, models: Box, approvals: BadgeCheck, integration: Workflow, release: ScrollText, monitor: Gauge, audit: History, admin: Settings };
 
 interface NavItem { href: string; label: string; icon: any; count?: number }
-
-// Persisted collapse state — survives reloads.
-const COLLAPSE_KEY = 'xrules:sidebar:collapsed';
-function readCollapsed(): Record<string, boolean> {
-  if (typeof window === 'undefined') return {};
-  try { return JSON.parse(localStorage.getItem(COLLAPSE_KEY) || '{}'); } catch { return {}; }
-}
-function writeCollapsed(v: Record<string, boolean>) {
-  try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify(v)); } catch {}
-}
 
 export function Sidebar() {
   // phones: the menu is a drawer opened from the top bar
@@ -62,10 +53,8 @@ export function Sidebar() {
   }, [projects, project, setProject, pathname]);
 
   const currentProject = projects?.find((p: any) => p.id === project);
-  const projBase = `/p/${currentProject?.id || project || '_'}`;
 
   const perms = usePerms();
-  void useDevMode;
 
   // Which level the page belongs to: system (/admin), project (/p/<cuid>) or organization (everything else)
   const level: 'system' | 'project' | 'org' = pathname.startsWith('/admin') ? 'system' : pathname.startsWith('/p/') ? 'project' : 'org';
@@ -80,10 +69,7 @@ export function Sidebar() {
   const { data: pinnedViews = [] } = useQuery({ queryKey: ['pinned-views'], queryFn: () => api.get<any[]>('/platform/list-views/pinned'), retry: false, staleTime: 60_000 });
   const dashScope = currentProject?.id || project;
   const { data: pinnedDash = [] } = useQuery({ queryKey: ['pinned-dash', dashScope], queryFn: () => api.get<any[]>(`/platform/dashboards/pinned?project_id=${dashScope}`), enabled: !!dashScope && level === 'project', retry: false, staleTime: 60_000 });
-  // what this person's teams may do (union); admins see all
-  const rightsAll = effectiveRights(perms);
-  const has = (area: string, acts: string[]) => perms.admin || acts.some(a => rightsAll[area]?.includes(a));
-  let areas: { id: string; label: string; items: NavItem[] }[] = [];
+  let areas: { id: string; label: string; items: NavItem[]; fold?: boolean }[] = [];
   let title = '';
   let foot: NavItem | null = null;
   if (level === 'system' && !(me as any)?.isSystemAdmin) {
@@ -100,66 +86,19 @@ export function Sidebar() {
       { href: '/admin/settings', label: 'Settings', icon: Settings },
     ] }];
     foot = { href: '/projects', label: 'Back to app', icon: ChevronLeft };
-  } else if (level === 'project') {
-    title = currentProject?.name || '';
-    // business users see Decisions, Data & vocabulary, Testing, Release & governance (and Monitor when permitted);
-    // developer items show in developer view or for integrators
-    // developer view is the user's switch (on by default for integrators); business view is five places
-    // one menu source: TEAM_MENU filtered by team rights (team × area × action). People in several teams see the union;
-    // people without a team get the rights of their tenant role. Hidden, not disabled. Admins may switch to every page.
-    const rights = effectiveRights(perms);
-    const all = perms.admin;  // admins see every page by their rights; to see a team's view use View as team… in the profile menu
-    areas = !all ? [{ id: 'team', label: perms.teams?.length ? perms.teams.map(t => t.name).join(' · ') : '', items: TEAM_MENU
-        .filter(it => !it.need || it.need.some(([area, acts]) => acts.some(a => area === '*' ? Object.values(rights).some(l => l?.includes(a)) : rights[area]?.includes(a))))
-        .map(it => ({ href: it.org ? it.path : `${projBase}/${it.path}`, label: it.label, icon: ICONS[it.icon] || FileText })) }]
-      : MODULES.map(m => ({ id: m.id, label: m.label, items: m.items
-        .map(it => ({ href: `${projBase}/${it.path}`, label: it.label, icon: ICONS[it.icon] || FileText })) }))
-      .filter(a => a.items.length);
-    areas = [
-      ...areas,
-      ...(perms.admin ? [{ id: 'pset', label: '', items: [{ href: `${projBase}/access`, label: 'Project settings', icon: Lock }] }] : []),
-    ];
-    foot = { href: '/projects', label: 'Organization', icon: ChevronLeft };
   } else {
-    title = '';
-    areas = [
-      { id: 'home', label: '', items: [
-        { href: '/', label: 'Home', icon: LayoutDashboard },
-      ] },
-      ...(!has('integration', ['edit', 'approve']) ? [] : [{ id: 'shared', label: 'Shared', items: [
-        { href: '/apis',        label: 'REST APIs',   icon: Zap },
-        { href: '/triggers',    label: 'Triggers',    icon: Timer },
-        { href: '/data-sets',   label: 'Data sets',   icon: Layers },
-        { href: '/connections', label: 'Connections', icon: Database },
-      ] }]),
-      ...(!(has('models', ['edit', 'approve', 'validate']) || has('products', ['edit', 'approve']) || has('integration', ['edit'])) ? [] : [{ id: 'testing', label: 'Testing', items: [
-        { href: '/test-results', label: 'Test results', icon: ListChecks },
-        { href: '/simulations', label: 'Simulations', icon: Rows3 },
-      ] }]),
-      ...(!(['models', 'products', 'shared_rules', 'integration', 'release', 'live_params'].some(a => has(a, ['submit', 'approve', 'validate', 'propose'])) || has('audit', ['view'])) ? [] : [{ id: 'approvals', label: '', items: [
-        { href: '/approvals', label: 'Approvals', icon: BadgeCheck },
-      ] }]),
-      ...(!(has('release', ['release']) || has('integration', ['edit']) || has('models', ['edit', 'approve'])) ? [] : [{ id: 'monitor', label: 'Monitor', items: [
-        { href: '/monitor',             label: 'Overview',    icon: Gauge },
-        { href: '/monitor/traffic',     label: 'API traffic', icon: Activity },
-        { href: '/monitor/explore',     label: 'Explore',     icon: Search },
-        { href: '/monitor/decisions',   label: 'Decisions',   icon: PieChart },
-        { href: '/monitor/data-health', label: 'Data health', icon: HeartPulse },
-        { href: '/monitor/alerts',      label: 'Alerts',      icon: Bell },
-        { href: '/executions',          label: 'Executions',  icon: History },
-      ] }])
-    ];
-    if (perms.admin) foot = { href: '/settings', label: 'Organization settings', icon: Settings };
+    // a page of no app (My work, the launcher) or of an app this person does not have: their work and their apps
+    areas = [{ id: 'me', label: '', items: [{ href: '/my-work', label: 'My work', icon: ListChecks }] },
+      { id: 'apps', label: 'Apps', items: appsVisible.map(a => ({ href: appHref(a.id), label: a.name, icon: APP_ICON[a.id] || FolderKanban })) }].filter(a => a.items.length);
+    if (level === 'project') title = currentProject?.name || '';
   }
   // inside an app (Decision, Model Lab, …): that app's own 4-6 pages, filtered by the same rights
   const appHere = level !== 'system' ? appsVisible.find(a => a.id === appOfPath(pathname)) : undefined;
   if (appHere) {
-    const NAV_ICON: Record<string, any> = { topics: FolderKanban, rules: FileText, vocabulary: BookA, 'test-results': ListChecks, simulations: Rows3, models: Box, scorecards: Layers, adaptive: Activity, bulk: Rows3, approvals: BadgeCheck, apis: Zap, flows: Workflow, connections: Database, triggers: Timer, releases: ScrollText, environments: Network, 'go-live': ListChecks, 'live-parameters': Gauge, monitor: Gauge, 'audit-trail': History, 'evidence-pack': FileText, executions: History, settings: Settings, projects: FolderKanban,
-      'settings/tenant': Building2, 'settings/teams': UserCog, 'settings/access-model': Shield, 'settings/identity': KeyRound, 'settings/apps': LayoutDashboard, 'settings/deleted': Trash2 };
     const pid = currentProject?.id || project;
-    areas = [{ id: 'app', label: appHere.name, items: navOf(appHere, perms)
-      .filter(n => !n.project || pid)
-      .map(n => ({ href: n.project ? `/p/${pid}/${n.path}` : `/${n.path}`, label: n.label, icon: NAV_ICON[n.path] || NAV_ICON[n.path.split(/[/?]/)[0] === 'monitor' && n.path !== 'monitor' ? 'monitor' : n.path.split(/[/?]/)[0]] || NAV_ICON[n.path.split('/')[0]] || FileText })) }];
+    const nav = navOf(appHere, perms).filter(n => !n.project || pid);
+    const item = (n: typeof nav[number]) => ({ href: n.project ? `/p/${pid}/${n.path}` : `/${n.path}`, label: n.label, icon: iconOf(n.path) });
+    areas = [{ id: 'app', label: appHere.name, items: nav.filter(n => !n.more).map(item) }];
     // saved views pinned to this app's lists sit under its pages
     const LIST_PATH: Record<string, string> = { rules: 'rules', flows: 'flows', apis: 'apis', scorecards: 'scorecards', products: 'topics', tests: 'test-results' };
     const navPaths = navOf(appHere, perms).map(n => n.path.split('?')[0]);
@@ -167,6 +106,8 @@ export function Sidebar() {
     // dashboards pinned to the side menu
     if (pinnedDash.length && pid) areas.push({ id: 'dash', label: 'Dashboards', items: pinnedDash.filter((x: any) => x.pins?.nav).map((x: any) => ({ href: `/p/${pid}/dashboards/${x.id}`, label: x.name, icon: Gauge })) });
     if (views.length) areas.push({ id: 'views', label: 'Views', items: views.map(v => { const n = navOf(appHere, perms).find(x => x.path.split('?')[0] === LIST_PATH[v.list])!; const base = n.project ? `/p/${pid}/${LIST_PATH[v.list]}` : `/${LIST_PATH[v.list]}`; return { href: `${base}?view=${v.id}`, label: v.name, icon: Search }; }) });
+    const more = nav.filter(n => n.more).map(item);
+    if (more.length) areas.push({ id: `more-${appHere.id}`, label: 'More', fold: true, items: more });
     title = appHere.nav.some(n => n.project) ? (currentProject?.name || '') : '';
     foot = null;  // project switching lives in the header (project menu, All projects) and the launcher
   }
@@ -174,7 +115,6 @@ export function Sidebar() {
   ALL_ITEMS = [];
   areas.forEach(a => a.items.forEach(it => ALL_ITEMS.push(it)));
   if (foot) ALL_ITEMS.push(foot);
-  void me;
   // narrow screens: icons only
   return (
     <>
@@ -189,8 +129,9 @@ export function Sidebar() {
       <div className="flex-1 py-2">
         {areas.map((a, i) => (
           <div key={a.id} className={cn(i > 0 && 'mt-3 pt-3 border-t border-[#e0e0e0] md:border-0 md:pt-0')}>
-            {a.label && <div className="px-4 pb-1 text-[12px] text-[#6f6f6f]">{a.label}</div>}
-            {a.items.map(it => <NavRow key={it.href} item={it} pathname={pathname} />)}
+            {a.fold ? <NavSection id={a.id} label={a.label} items={a.items} pathname={pathname} /> : <>
+              {a.label && <div className="px-4 pb-1 text-[12px] text-[#6f6f6f]">{a.label}</div>}
+              {a.items.map(it => <NavRow key={it.href} item={it} pathname={pathname} />)}</>}
           </div>
         ))}
       </div>
@@ -204,24 +145,19 @@ export function Sidebar() {
   );
 }
 
-function NavSection({ id, label, items, pathname }: {
-  id: string; label: string; items: NavItem[]; pathname: string;
-}) {
-  const here = items.some(it => it.href.split('?')[0] !== '/' && pathname.startsWith(it.href.split('?')[0]));
-  const [open, setOpen] = useState<boolean>(() => {
-    try { const v = localStorage.getItem(`xrules-nav-${id}`); return v === null ? true : v === '1'; } catch { return true; }
-  });
-  useEffect(() => { if (here) setOpen(true); }, [here]);
-  if (!items.length) return null;
-  const toggle = () => setOpen(o => { try { localStorage.setItem(`xrules-nav-${id}`, o ? '0' : '1'); } catch {} return !o; });
+/** Pages used less: closed until opened, or until one of them is the page on screen. */
+function NavSection({ id, label, items, pathname }: { id: string; label: string; items: NavItem[]; pathname: string }) {
+  const here = items.some(it => bestHref(pathname) === it.href);
+  const key = `xrules-nav-${id}`;
+  const [open, setOpen] = useState(false);
+  useEffect(() => { try { setOpen(here || localStorage.getItem(key) === '1'); } catch { setOpen(here); } }, [here, key]);
+  const toggle = () => { try { localStorage.setItem(key, open ? '0' : '1'); } catch {} setOpen(!open); };
   return (
-    <div className="space-y-0.5">
-      <button type="button" onClick={toggle} aria-expanded={open}
-        className="w-full px-4 pt-1 pb-0.5 flex items-center justify-between text-[12px] font-semibold text-[#525252] hover:text-[#161616]">
-        <span>{label}</span>
-        <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', !open && '-rotate-90')} />
+    <div>
+      <button type="button" onClick={toggle} aria-expanded={open} className="w-full px-4 h-8 flex items-center justify-between text-[12px] text-[#6f6f6f] hover:text-[#161616] hover:bg-[#e8e8e8]">
+        <span>{label}</span><ChevronDown className={cn('h-3.5 w-3.5', !open && '-rotate-90')} />
       </button>
-      {open && <div className="px-2">{items.map((it) => <NavRow key={it.href} item={it} pathname={pathname} />)}</div>}
+      {open && items.map(it => <NavRow key={it.href} item={it} pathname={pathname} />)}
     </div>
   );
 }

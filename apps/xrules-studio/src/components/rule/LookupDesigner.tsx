@@ -1,6 +1,7 @@
 'use client';
 // Lookup Table designer — primary key column locked to the left + arbitrary value columns.
 // Definition shape: { primaryKey: 'colName', columns: [{name,type}], rows: [{col1,col2,...}] }
+import { Locked, useReadOnly } from './ReadOnly';
 import { useMemo, useState } from 'react';
 import { Plus, Trash2, Upload, Search } from 'lucide-react';
 import { Select } from '@/components/ui/Select';
@@ -8,6 +9,7 @@ import { Select } from '@/components/ui/Select';
 interface Col { name: string; type: 'string' | 'number' | 'boolean' }
 
 export function LookupDesigner({ definition, onChange }: { definition: any; onChange: (next: any) => void }) {
+  const readOnly = useReadOnly();
   const [primaryKey, setPrimaryKey] = useState<string>(definition?.primaryKey || 'id');
   const [columns, setColumns] = useState<Col[]>(definition?.columns || [{ name: 'id', type: 'string' }, { name: 'value', type: 'string' }]);
   const [rows, setRows] = useState<Record<string, any>[]>(definition?.rows || []);
@@ -96,7 +98,7 @@ export function LookupDesigner({ definition, onChange }: { definition: any; onCh
     <div className="space-y-3">
       <div className="card p-3 flex items-center gap-3 flex-wrap">
         <span className="label-section">Primary Key</span>
-        <Select className="input h-8 text-xs" value={primaryKey} onChange={(e) => { setPrimaryKey(e.target.value); emit({ primaryKey: e.target.value }); }}>
+        <Select disabled={readOnly} className="input h-8 text-xs" value={primaryKey} onChange={(e) => { setPrimaryKey(e.target.value); emit({ primaryKey: e.target.value }); }}>
           {columns.map(c => <option key={c.name}>{c.name}</option>)}
         </Select>
 
@@ -107,16 +109,16 @@ export function LookupDesigner({ definition, onChange }: { definition: any; onCh
 
         <span className="font-mono text-[11px] text-subtle">{filtered.length} rows</span>
 
-        <label className="btn-outline text-xs cursor-pointer">
+        {!readOnly && <><label className="btn-outline text-xs cursor-pointer">
           <Upload className="h-3 w-3" />
           Import CSV/JSON
           <input type="file" accept=".csv,.json" className="hidden" onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
         </label>
         <button className="btn-ghost text-xs" onClick={addColumn}><Plus className="h-3 w-3" /> Column</button>
-        <button className="btn-primary text-xs" onClick={addRow}><Plus className="h-3 w-3" /> Row</button>
+        <button className="btn-primary text-xs" onClick={addRow}><Plus className="h-3 w-3" /> Row</button></>}
       </div>
 
-      <div className="card overflow-x-auto">
+      <Locked className="card overflow-x-auto">
         <table className="w-full font-mono text-xs">
           <thead className="bg-muted/30">
             <tr className="border-b border-border">
@@ -177,7 +179,7 @@ export function LookupDesigner({ definition, onChange }: { definition: any; onCh
             })}
           </tbody>
         </table>
-      </div>
+      </Locked>
 
       {filtered.length > PAGE_SIZE && (
         <div className="flex items-center justify-between text-xs font-mono text-subtle">

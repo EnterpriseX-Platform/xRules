@@ -10,9 +10,11 @@ import { datasetsApi, api } from '@/lib/api';
 import { Select } from '@/components/ui/Select';
 import { DropZone } from '@/components/pipeline/ui';
 import { useListRemove } from '@/lib/listRemove';
+import { useCan } from '@/lib/perms';
 
 export default function DatasetsPage() {
   const { projectId } = useParams<{ projectId: string }>();
+  const mayEdit = useCan({ projectId })('data');
   const qc = useQueryClient();
   const [showCreate, setShowCreate] = useState(false);
 
@@ -28,7 +30,7 @@ export default function DatasetsPage() {
       <PageHeader
         title="Datasets"
         stats={[{ label: 'Datasets', value: rows.length }]}
-        actions={<button className="btn-primary" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />Upload data set</button>}
+        actions={mayEdit ? <button className="btn-primary" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />Upload data set</button> : undefined}
       />
       <EntityTable
         rows={rows}
@@ -36,7 +38,7 @@ export default function DatasetsPage() {
         emptyText="No datasets yet"
         emptyIcon={Database}
         emptyBody="Upload a CSV or JSONL of input rows. Datasets feed test suites, simulation replay, and bulk solve."
-        emptyCta={<button className="btn-primary text-sm" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />Upload your first dataset</button>}
+        emptyCta={mayEdit ? <button className="btn-primary text-sm" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />Upload your first dataset</button> : undefined}
         columns={[
           {
             header: 'Dataset',
@@ -51,8 +53,8 @@ export default function DatasetsPage() {
           { header: 'Rows',   cell: (d: any) => <span className="font-mono text-xs text-subtle tabular-nums">{d.rowCount}</span>, align: 'right' },
           {
             header: '', align: 'right',
-            cell: (d: any) => (
-              <button
+            cell: (d: any) => mayEdit && (
+              <button title="Remove" aria-label={`Remove ${d.name}`}
                 className="btn-ghost text-danger"
                 onClick={(e) => { e.stopPropagation(); remove.request(d); }}
               >
