@@ -251,7 +251,7 @@ async function runTool(name: string, args: any, projectId: string, user: AuthUse
       const ref = String(args?.slug || '');
       const looksLikeId = /^[a-z0-9]{20,30}$/i.test(ref);
       const rule = looksLikeId
-        ? await prisma.rule.findUnique({ where: { id: ref } })
+        ? await prisma.rule.findFirst({ where: { id: ref, projectId } })
         : await prisma.rule.findFirst({ where: { OR: [{ slug: ref }, { alias: ref }], projectId } });
       if (!rule) return { error: `Rule '${ref}' not found in project` };
       return {

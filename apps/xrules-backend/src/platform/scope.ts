@@ -71,6 +71,14 @@ export async function projectScope(idOrSlug: string | undefined, user: AuthUser)
   return [p.id];
 }
 
+/** Are both projects in one organization? Anything named by id across projects is used only then. */
+export async function sameOrganization(a: string | null | undefined, b: string | null | undefined): Promise<boolean> {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const ps = await prisma.project.findMany({ where: { id: { in: [a, b] } }, select: { workspaceId: true } });
+  return ps.length === 2 && ps[0].workspaceId === ps[1].workspaceId;
+}
+
 /** A single item fetched by id must belong to the project the caller is looking at: otherwise it does not exist for them (404). */
 export async function assertInScope(itemProjectId: string | null | undefined, requested: string | undefined, user: AuthUser, what = 'Item') {
   if (!itemProjectId) throw new NotFoundError(what);

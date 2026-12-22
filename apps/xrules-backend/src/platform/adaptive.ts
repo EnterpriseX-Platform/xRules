@@ -170,23 +170,34 @@ function checkSet(c: any): NboCfg {
   return { kind: 'nbo', offers: c.offers, topN: Math.max(1, Number(c.topN) || 1), contact: c.contact || {}, keyPath: c.keyPath || 'customerId' };
 }
 
+/** The models an offer set may use: adaptive models of its own organization. */
+const offerModels = async (projectId: string, offers: Offer[]) => {
+  const ids = offers.map(o => o.modelId || '').filter(Boolean); if (!ids.length) return [];
+  return prisma.model.findMany({ where: { id: { in: ids }, project: { workspace: { projects: { some: { id: projectId } } } } }, select: { id: true, name: true } });
+};
+async function checkModels(projectId: string, set: NboCfg): Promise<NboCfg> {
+  const have = await offerModels(projectId, set.offers);
+  for (const o of set.offers) if (o.modelId && !have.some(m => m.id === o.modelId)) throw new NotFoundError(`Offer ${o.code}: model`);
+  return set;
+}
+
 export async function createSet(body: { projectId: string; name: string } & Partial<NboCfg>, user: AuthUser) {
   if (!body?.projectId || !body?.name) throw new ValidationError('projectId and name are required');
   await assertProjectAccess(body.projectId, user, 'write');
-  const m = await prisma.model.create({ data: { projectId: body.projectId, name: body.name, slug: `${slug(body.name)}-${Date.now().toString(36)}`, type: 'ML', config: checkSet(body) as any, createdById: user.userId, status: 'ACTIVE' } });
+  const m = await prisma.model.create({ data: { projectId: body.projectId, name: body.name, slug: `${slug(body.name)}-${Date.now().toString(36)}`, type: 'ML', config: (await checkModels(body.projectId, checkSet(body))) as any, createdById: user.userId, status: 'ACTIVE' } });
   return getSet(m.id, user);
 }
 
 export async function updateSet(id: string, body: Partial<NboCfg> & { name?: string }, user: AuthUser) {
   const m = await modelOf(id, 'nbo'); await assertProjectAccess(m.projectId, user, 'write');
-  await prisma.model.update({ where: { id }, data: { name: body.name || m.name, config: checkSet({ ...cfgOf(m), ...body }) as any } });
+  await prisma.model.update({ where: { id }, data: { name: body.name || m.name, config: (await checkModels(m.projectId, checkSet({ ...cfgOf(m), ...body }))) as any } });
   return getSet(id, user);
 }
 
 export async function getSet(id: string, user: AuthUser) {
   const m = await modelOf(id, 'nbo'); await assertProjectAccess(m.projectId, user);
   const c = cfgOf(m) as NboCfg;
-  const models = await prisma.model.findMany({ where: { id: { in: c.offers.map(o => o.modelId || '').filter(Boolean) } }, select: { id: true, name: true } });
+  const models = await offerModels(m.projectId, c.offers);
   const live = await prisma.modelVersion.findMany({ where: { modelId: { in: models.map(x => x.id) }, status: 'PUBLISHED' }, select: { modelId: true, version: true } });
   const recent = await prisma.adaptiveDecision.findMany({ where: { setId: id }, orderBy: { createdAt: 'desc' }, take: 20 });
   return { id: m.id, name: m.name, topN: c.topN ?? 1, contact: c.contact || {}, keyPath: c.keyPath || 'customerId',
@@ -219,7 +230,7 @@ export async function decide(id: string, input: any, opts: { record?: boolean; u
   const shown = (code: string, d: number) => past.filter(p => p.createdAt.getTime() >= Date.now() - d * 86400000 && ((p.offers as any[]) || []).some(o => o.presented && o.offer === code)).length;
   const contacts = past.filter(p => p.createdAt.getTime() >= Date.now() - days * 86400000 && ((p.offers as any[]) || []).some(o => o.presented)).length;
 
-  const rows: any[] = [];
+  const rows: any[] = []; const usable = new Set((await offerModels(m.projectId, c.offers)).map(x => x.id));
   for (const o of c.offers) {
     const reasons: string[] = [];
     // 1 eligibility
@@ -231,14 +242,14 @@ export async function decide(id: string, input: any, opts: { record?: boolean; u
     } else reasons.push('Eligible: no conditions');
     if (!eligible) { rows.push({ offer: o.code, name: o.name || o.code, eligible: false, priority: null, propensity: null, reasons }); continue; }
     // 2 score
-    const p = o.modelId ? await propensity(o.modelId, input) : null;
+    const p = o.modelId && usable.has(o.modelId) ? await propensity(o.modelId, input) : null;
     const prop = p ? p.propensity : 1;
     const value = calc(o.value, 0), cost = calc(o.cost, 0), lever = calc(o.lever, 0);
     const priority = prop * value - cost + lever;
     if (p) reasons.push(`Propensity ${pc(prop)} ${p.liveVersion ? `(${p.model} snapshot v${p.liveVersion})` : '(starting propensity: no approved snapshot yet)'} · learning ${pc(p.learning)}`);
     reasons.push(`Priority ${fmt(prop)} × value ${fmt(value)} − cost ${fmt(cost)}${lever ? ` + lever ${fmt(lever)}` : ''} = ${fmt(priority)}`);
     if (p?.parts.length) reasons.push(`Strongest predictors: ${[...p.parts].sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight)).slice(0, 3).map(x => `${x.predictor} ${x.bin} (${x.weight > 0 ? '+' : ''}${x.weight})`).join(', ')}`);
-    rows.push({ offer: o.code, name: o.name || o.code, eligible: true, propensity: prop, learning: p?.learning ?? null, liveVersion: p?.liveVersion ?? null, value, cost, lever, priority, modelId: o.modelId || null, reasons });
+    rows.push({ offer: o.code, name: o.name || o.code, eligible: true, propensity: prop, learning: p?.learning ?? null, liveVersion: p?.liveVersion ?? null, value, cost, lever, priority, modelId: p ? o.modelId : null, reasons });
   }
 
   // 3 arbitration
@@ -274,6 +285,6 @@ export async function outcome(body: { decisionId: string; outcome: string; offer
   const at = body.at ? new Date(body.at) : new Date();
   if (Number.isNaN(at.getTime())) throw new ValidationError('at must be a date-time');
   await prisma.adaptiveDecision.update({ where: { id: d.id }, data: { outcome: String(body.outcome).toLowerCase(), offer: o.offer, outcomeAt: at } });
-  const learnt = o.modelId ? await learnRows(o.modelId, [{ input: d.input, outcome: body.outcome }]) : null;
+  const learnt = o.modelId && (await offerModels(d.projectId, [o])).length ? await learnRows(o.modelId, [{ input: d.input, outcome: body.outcome }]) : null;
   return { decisionId: d.id, offer: o.offer, outcome: String(body.outcome).toLowerCase(), at, model: learnt };
 }
