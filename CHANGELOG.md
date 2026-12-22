@@ -36,6 +36,7 @@ All notable changes to XRules will be documented in this file. The format follow
 - A promotion path from before the setting "Checks" is read as it was: its last stage asks for all checks only where Approval was ticked, and where the organization needs no approval that tick asks for no second person
 - Running test cases, a comparison or an impact sends nothing outside for a person who may not edit what is run; the result names what was not performed. Deciding with a product or an offer set in the Studio needs an editor when it sends
 - Comparing and exporting releases needs the View right on releases
+- The go-live check stops a step and stands in for models, tables and scripts whatever the type of the rule. Before, only calculations were replaced, so "Integration with mocks" could pass without a stand-in and "Resilience" could fail for a product whose first step is a table: run the check again
 - The Studio says Live only for the version callers get: an approved rule reads "Approved v2, live v1", and "Approved v2" where that is not known
 - A challenger that answers live calls cannot be edited, and an approval covers the challenger as it was when the split was asked for
 
