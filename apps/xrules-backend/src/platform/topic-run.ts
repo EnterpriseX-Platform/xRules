@@ -18,7 +18,7 @@ export const topicSettings = (t: any) => {
   const outcomes: OutcomeRow[] | null = Array.isArray(s.outcomes) && s.outcomes.length ? s.outcomes : null;
   const nrOutcome = s.noReason?.outcome || 'Approve';
   const row = outcomes?.find(o => String(o.name).toLowerCase() === String(nrOutcome).toLowerCase());
-  return { decisionDate: s.decisionDate || null, outputs: { result: s.outputs?.result || null, decision: s.outputs?.decision || null, reasons: s.outputs?.reasons || null } as Record<'result' | 'decision' | 'reasons', string | null>,
+  return { decisionDate: s.decisionDate || null, outputs: { result: s.outputs?.result || null, decision: s.outputs?.decision || null, reasons: s.outputs?.reasons || null, reasonText: s.outputs?.reasonText || null } as Record<'result' | 'decision' | 'reasons' | 'reasonText', string | null>,
     outcomes, noReason: { outcome: nrOutcome, result: row ? row.sentAs || row.name : s.noReason?.result || nrOutcome, code: (s.noReason?.code as string) || null } };
 };
 /** The code other systems receive for an outcome: the topic's outcome table, else the outcome itself. */
@@ -252,10 +252,12 @@ export async function execSteps(prep: PreparedSteps, input: any, set: ReturnType
   if (set.outputs.result && !Object.prototype.hasOwnProperty.call(out, set.outputs.result)) final[set.outputs.result] = final.decisionResult;
   if (set.outputs.decision) final[set.outputs.decision] = final.outcome;
   if (set.outputs.reasons) final[set.outputs.reasons] = codes;
+  if (set.outputs.reasonText) final[set.outputs.reasonText] = final.reasonText;
   return { output: final, trace };
 }
 
-/** Bring in many cases at once: each row has input words and expected results (by data path). */
+/** Bring in many cases at once: each row has input words and expected results (by data path).
+ *  An expected null is checked as "must be blank"; '' (an empty cell) is not checked. */
 export async function importCases(data: { projectId?: string; topicId?: string; rows: { name?: string; input: any; expected: Record<string, any> }[]; replace?: boolean }, user: any) {
   const { assertProjectAccess } = await import('../services/_access.js');
   let projectId = data.projectId; let targetType = 'project'; let targetId: string | undefined = undefined;
@@ -267,7 +269,7 @@ export async function importCases(data: { projectId?: string; topicId?: string; 
   let created = 0, updated = 0;
   for (const [i, row] of (data.rows || []).entries()) {
     const name = String(row.name || `Case ${i + 1}`).trim().slice(0, 200);
-    const expectations = Object.entries(row.expected || {}).filter(([, v]) => v !== '' && v !== null && v !== undefined).map(([path, value]) => ({ kind: 'equals', path, value }));
+    const expectations = Object.entries(row.expected || {}).filter(([, v]) => v !== '' && v !== undefined).map(([path, value]) => ({ kind: 'equals', path, value }));
     const hit = existing.find(e => e.name === name);
     if (hit) { await prisma.testCase.update({ where: { id: hit.id }, data: { input: row.input ?? {}, expectations: expectations as any, lastStatus: 'PENDING' } }); updated++; }
     else { await prisma.testCase.create({ data: { name, projectId: p.id, targetType, targetId, input: row.input ?? {}, expectations: expectations as any } }); created++; }
