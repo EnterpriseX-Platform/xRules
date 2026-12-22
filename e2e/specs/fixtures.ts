@@ -25,7 +25,7 @@ export { expect };
 
 export async function login(page: Page) {
   await page.goto('login');
-  await page.locator('input[type=email]').fill(EMAIL);
+  await page.locator('#login-email').fill(EMAIL);
   await page.locator('input[type=password]').fill(PASSWORD);
   await page.getByRole('button', { name: 'Sign in' }).click();
   await page.waitForURL(u => !u.pathname.endsWith('/login'));

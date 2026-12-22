@@ -25,7 +25,7 @@ async function signIn(browser: Browser, email: string, tenantName: string) {
   const ctx = await browser.newContext({ storageState: undefined });
   const p = await ctx.newPage();
   await p.goto('login');
-  await p.locator('input[type=email]').fill(email);
+  await p.locator('#login-email').fill(email);
   await p.locator('input[type=password]').fill(PW);
   await p.getByRole('button', { name: 'Sign in' }).click();
   await p.waitForURL(u => !u.pathname.endsWith('/login'));

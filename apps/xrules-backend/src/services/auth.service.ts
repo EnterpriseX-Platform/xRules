@@ -16,29 +16,20 @@ export interface JWTPayload {
   aud: string;
 }
 
-export async function login(email: string, password: string) {
-  const user = await prisma.user.findUnique({
-    where: { email },
-    include: {
-      workspaces: {
-        include: { workspace: true },
-      },
-    },
-  });
+const REFUSED = 'Username or password is incorrect';
+/** A full e-mail names one account; a username is the part before the @, and names an account only when exactly one has it. */
+export async function accountOf(typed: string) {
+  const v = String(typed || '').trim().toLowerCase();
+  if (!v) return null;
+  if (v.includes('@')) return prisma.user.findFirst({ where: { email: { equals: v, mode: 'insensitive' } } });
+  const near = await prisma.user.findMany({ where: { email: { startsWith: `${v}@`, mode: 'insensitive' }, disabled: false }, take: 50 });
+  const same = near.filter(u => u.email.toLowerCase().split('@')[0] === v);
+  return same.length === 1 ? same[0] : null;
+}
 
-  if (!user) {
-    throw new UnauthorizedError('Invalid email or password');
-  }
-
-  if (!user.password) {
-    throw new UnauthorizedError('Account has no password set');
-  }
-
-  const passwordValid = await bcrypt.compare(password, user.password);
-  if (!passwordValid) {
-    throw new UnauthorizedError('Invalid email or password');
-  }
-
+export async function login(username: string, password: string) {
+  const user = await accountOf(username);
+  if (!user?.password || !(await bcrypt.compare(String(password), user.password))) throw new UnauthorizedError(REFUSED);
   if (user.disabled) throw new ForbiddenError('This account is disabled');
   return issueTokens(user.id);
 }

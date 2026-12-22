@@ -1,6 +1,6 @@
 // @ts-check
 // The IdP's pages: server-rendered HTML with no script, in the Studio login's look (static/idp.css). English only.
-// Sign-in is one screen: e-mail and password together; a wrong pair gets one line that never
+// Sign-in is one screen: username (or e-mail) and password together; a wrong pair gets one line that never
 // tells which accounts exist. Operators then give their 2FA code.
 
 import { createHash } from "node:crypto";
@@ -11,67 +11,30 @@ const CSS_V = createHash("sha256").update(readFileSync(new URL("../static/idp.cs
 /** @param {unknown} s */
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] || c);
 
-const ARROW = `<svg viewBox="0 0 32 32" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M18 6l-1.43 1.39L24.15 15H4v2h20.15l-7.58 7.57L18 26l10-10z"/></svg>`;
-const LOGO_SM = `<svg viewBox="0 0 32 32" width="20" height="20" fill="none" aria-hidden="true"><rect x="2" y="2" width="28" height="28" rx="7" fill="#0f62fe"/><path d="M10 10 L16 16 M22 10 L10 22 M16 16 L22 22" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const LOGO = `<svg viewBox="0 0 32 32" width="32" height="32" fill="none" aria-hidden="true"><rect x="2" y="2" width="28" height="28" rx="7" fill="#0f62fe"/><path d="M10 10 L16 16 M22 10 L10 22 M16 16 L22 22" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 /** @param {{ prefix: string, title: string, body: string }} o */
 function page(o) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(o.title)} · xRules</title><link rel="stylesheet" href="${esc(o.prefix)}/static/idp.css?v=${CSS_V}"></head>
-<body><header class="shell">${LOGO_SM}<span>x<b>Rules</b></span></header>
-<main class="wrap"><div class="card">
+<body><main class="wrap"><div class="brand">${LOGO}<span>xRules</span></div>
+<div class="card">
 ${o.body}</div></main></body></html>`;
 }
 
-/** One screen: e-mail and password together. Focus on Password when the e-mail is already known (login_hint).
+/** One screen: username (or e-mail) and password together. Focus on Password when the e-mail is already known (login_hint).
  * @param {{ prefix: string, uid: string, app: string, email?: string, error?: string }} o */
 export function signinPage(o) {
-  const action = `${o.prefix}/signin/${o.uid}`;
   const known = !!o.email;
+  const bad = o.error ? ' aria-invalid="true" aria-describedby="err"' : "";
   return page({ prefix: o.prefix, title: "Sign in", body: `
-<form method="post" action="${esc(action)}" class="login">
-  <div class="pad">
-  <h1>Log in to xRules</h1>
-  <input type="hidden" name="step" value="password">
-  <div class="stack">
-  <div><label for="email">Email</label>
-  <input id="email" name="email" type="email" required autocomplete="username"${known ? "" : " autofocus"} value="${esc(o.email)}"></div>
+<h1>Sign in</h1>
+<form method="post" action="${esc(`${o.prefix}/signin/${o.uid}`)}" class="stack">
+  <div><label for="email">Username or e-mail</label>
+  <input id="email" name="email" type="text" inputmode="email" autocapitalize="none" spellcheck="false" required autocomplete="username"${known ? "" : " autofocus"} value="${esc(o.email)}"${bad}></div>
   <div><label for="password">Password</label>
-  <input id="password" name="password" type="password" required autocomplete="current-password"${known ? " autofocus" : ""}${o.error ? ' aria-invalid="true" aria-describedby="err"' : ""}>
-  </div>
+  <input id="password" name="password" type="password" required autocomplete="current-password"${known ? " autofocus" : ""}${bad}></div>
   ${o.error ? `<p id="err" class="notice" role="alert">${esc(o.error)}</p>` : ""}
-  </div></div>
-  <button type="submit" class="go"><span>Sign in</span>${ARROW}</button>
-</form>` });
-}
-
-/** Step 1: the e-mail. @param {{ prefix: string, uid: string, app: string, email?: string, error?: string }} o */
-export function identifyPage(o) {
-  const action = `${o.prefix}/signin/${o.uid}`;
-  return page({ prefix: o.prefix, title: "Sign in", body: `
-<h1>Sign in</h1>
-<form method="post" action="${esc(action)}" class="stack">
-  <input type="hidden" name="step" value="identify">
-  <div><label for="email">Email</label>
-  <input id="email" name="email" type="email" required autocomplete="username" autofocus value="${esc(o.email)}"${o.error ? ' aria-invalid="true" aria-describedby="err"' : ""}>
-  ${o.error ? `<p id="err" class="error" role="alert">${esc(o.error)}</p>` : ""}</div>
-  <button type="submit" class="primary">Continue</button>
-</form>` });
-}
-
-/** Step 2: the password; the e-mail as text with Change. @param {{ prefix: string, uid: string, app: string, email: string, error?: string }} o */
-export function passwordPage(o) {
-  const action = `${o.prefix}/signin/${o.uid}`;
-  return page({ prefix: o.prefix, title: "Sign in", body: `
-<h1>Sign in</h1>
-<p class="who">${esc(o.email)} <a href="${esc(action)}?change=${encodeURIComponent(o.email)}">Change</a></p>
-<form method="post" action="${esc(action)}" class="stack">
-  <input type="hidden" name="step" value="password">
-  <input type="hidden" name="email" value="${esc(o.email)}" autocomplete="username">
-  <div><label for="password">Password</label>
-  <input id="password" name="password" type="password" required autocomplete="current-password" autofocus${o.error ? ' aria-invalid="true" aria-describedby="err"' : ""}>
-  ${o.error ? `<p id="err" class="error" role="alert">${esc(o.error)}</p>` : ""}</div>
   <button type="submit" class="primary">Sign in</button>
 </form>` });
 }
