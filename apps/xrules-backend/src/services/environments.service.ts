@@ -1,8 +1,8 @@
 import { prisma } from '../config/database.js';
-import { NotFoundError, ValidationError } from '../utils/errors.js';
+import { AppError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
 import { assertProjectAccess } from './_access.js';
-import { assertReleaser, assertReleaseMove } from '../platform/promotion.js';
+import { assertReleaser, assertReleaseMove, pathOf, placeOf } from '../platform/promotion.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 const log = async (e: { id: string; projectId: string }, user: AuthUser, action: string, meta: any) =>
@@ -60,6 +60,10 @@ export async function remove(id: string, user: AuthUser) {
   const e = await prisma.environment.findUnique({ where: { id }, include: { release: { select: { name: true } } } });
   if (!e) throw new NotFoundError('Environment');
   await assertReleaser(e.projectId, user);
+  // without it the next stage would have nothing to wait for, and what runs here would stop
+  if (e.releaseId || Object.values<any>((e.overrides as any)?.units || {}).some(u => u?.releaseId || u?.canary?.releaseId || u?.scheduled?.releaseId)) throw new AppError('CONFLICT', `${e.name} has a release live or planned, so it cannot be deleted`, 409);
+  const path = await pathOf(e.projectId);
+  if (placeOf(path, e) >= 0) throw new AppError('CONFLICT', `${e.name} is a stage of the promotion path (${path.map(s => s.name).join(' → ')}): an administrator takes it off the path first`, 409);
   await prisma.environment.delete({ where: { id } });
   await log(e, user, 'environment.remove', { environment: e.name, release: e.release?.name ?? null });
 }

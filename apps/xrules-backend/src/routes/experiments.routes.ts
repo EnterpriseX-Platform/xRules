@@ -4,12 +4,13 @@ import jwt from 'jsonwebtoken';
 import { authMiddleware } from '../middleware/auth.js';
 import { env } from '../config/env.js';
 import { prisma } from '../config/database.js';
-import { NotFoundError, UnauthorizedError, ForbiddenError } from '../utils/errors.js';
+import { NotFoundError, UnauthorizedError } from '../utils/errors.js';
 import { assertProjectAccess } from '../services/_access.js';
+import { keyReaches, keyToRun } from '../services/apikeys.service.js';
 import * as x from '../platform/experiments.js';
 
 const ok = (res: any, data: any, status = 200) => res.status(status).json({ success: true, data });
-const h = (fn: (req: any) => Promise<any>, status = 200) => async (req: any, res: any, next: any) => { try { ok(res, await fn(req), status); } catch (e) { next(e); } };
+const h = (fn: (req: any, res: any) => Promise<any>, status = 200) => async (req: any, res: any, next: any) => { try { ok(res, await fn(req, res), status); } catch (e) { next(e); } };
 
 /** Signed-in routes, mounted at /experiments. */
 export const experimentsRoutes = Router();
@@ -27,26 +28,21 @@ r.post('/:id/remove', authMiddleware, h(req => x.remove(req.params.id, req.user)
 /** Decide API, mounted at /api/v1: POST /topics/:topicId/decide { input, key? } with X-API-Key or a sign-in token.
  *  Answers with the topic's output and which side (champion / challenger) answered. */
 export const decideRoutes = Router();
-decideRoutes.post('/topics/:topicId/decide', h(async req => {
-  const t: any = await prisma.topic.findFirst({ where: { id: req.params.topicId, deletedAt: null } });
-  if (!t) throw new NotFoundError('Topic');
-  t.project = await prisma.project.findUnique({ where: { id: t.projectId }, select: { workspaceId: true } });
-  const key = req.headers['x-api-key']; let apiKeyId: string | undefined;
-  if (key) {
-    const { validateApiKey } = await import('../services/apikeys.service.js');
-    const k: any = await validateApiKey(String(key));
-    if (!k) throw new UnauthorizedError('Invalid or expired API key');
-    if (k.workspaceId !== t.project.workspaceId) throw new ForbiddenError('This key belongs to another tenant');
-    apiKeyId = k.keyId;
-  } else {
+decideRoutes.post('/topics/:topicId/decide', h(async (req, res) => {
+  // who calls comes first, and a product out of their reach is not found: the answer never tells that an id exists
+  let apiKeyId: string | undefined; let reaches: (projectId: string) => Promise<boolean>;
+  if (req.headers['x-api-key']) { const k = await keyToRun(req, res); apiKeyId = k.keyId; reaches = pid => keyReaches(k, pid); }
+  else {
     const a = String(req.headers.authorization || '');
     if (!a.startsWith('Bearer ')) throw new UnauthorizedError('X-API-Key header is required');
     let u: any; try { u = jwt.verify(a.slice(7), env.jwtSecret); } catch { throw new UnauthorizedError('Invalid or expired token'); }
-    await assertProjectAccess(t.projectId, u);
+    reaches = pid => assertProjectAccess(pid, u).then(() => true, e => { if (e?.statusCode) return false; throw e; });
   }
+  const t = await prisma.topic.findFirst({ where: { id: req.params.topicId, deletedAt: null } });
+  if (!t || !(await reaches(t.projectId))) throw new NotFoundError('Topic');
   const b = req.body || {};
   const input = b.input && typeof b.input === 'object' ? b.input : b;
   const t0 = Date.now();
-  const res = await x.decide(t.id, input, { key: b.key ? String(b.key) : undefined }).catch(async e => { await (await import('../platform/served.js')).recordRefusal(e, { topicId: t.id, input, ms: Date.now() - t0, apiKeyId }); throw e; });
-  return { ...res.output, _experiment: res.experiment };
+  const out = await x.decide(t.id, input, { key: b.key ? String(b.key) : undefined }).catch(async e => { await (await import('../platform/served.js')).recordRefusal(e, { topicId: t.id, input, ms: Date.now() - t0, apiKeyId }); throw e; });
+  return { ...out.output, _experiment: out.experiment };
 }));

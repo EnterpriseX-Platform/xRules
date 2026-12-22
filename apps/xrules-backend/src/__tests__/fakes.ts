@@ -73,7 +73,7 @@ export function person(id: string, role = 'MEMBER', o: { canApprove?: boolean; c
 /** Turn teams on. A standard team's rights are used when only its name and members are given. */
 export function setTeams(teams: (Partial<Team> & { name: string })[], model: any = {}) {
   const std = defaultTeams(); const ws = db('workspace').find(w => w.id === 'ws1');
-  ws.settings = { ...ws.settings, access: { enabled: true, model, teams: teams.map(t => ({ ssoGroups: [], members: [], products: [], ...(std.find(s => s.name === t.name) || { id: t.name.toLowerCase(), rights: {} }), ...t })) } };
+  ws.settings = { ...ws.settings, access: { enabled: true, model, teams: teams.map(t => ({ ...(std.find(s => s.name === t.name) || { id: t.name.toLowerCase(), ssoGroups: [], members: [], products: [], rights: {} }), ...t })) } };
 }
 export function reset() {
   for (const k of Object.keys(T)) delete T[k];

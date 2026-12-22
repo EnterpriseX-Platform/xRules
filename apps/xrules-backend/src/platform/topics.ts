@@ -1,10 +1,11 @@
 // Business topics (เรื่อง): what business users open and work in. A topic groups the rules and decision flows
 // that answer its questions, and reports their tests, approvals and live state in one place.
 import { prisma } from '../config/database.js';
-import { NotFoundError, ValidationError } from '../utils/errors.js';
+import { AppError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
 import { changesOf } from '../utils/changes.js';
 import type { AuthUser } from '../middleware/auth.js';
+import { keepLive, keptOf, moved, productChanged } from './product-live.js';
 
 const log = async (projectId: string, user: AuthUser, action: string, topicId: string, meta: any) => (await import('../services/governance.service.js')).audit(projectId, user, action, 'topic', topicId, meta);
 
@@ -24,7 +25,7 @@ export async function testsFor(targetType: string, ids: string[]) {
 
 export async function list(projectIdOrSlug: string, user: AuthUser) {
   const p = await assertProjectAccess(projectIdOrSlug, user);
-  const topics = await prisma.topic.findMany({ where: { projectId: p.id, deletedAt: null }, orderBy: { createdAt: 'asc' } });
+  const topics = await prisma.topic.findMany({ where: { projectId: p.id, deletedAt: null }, orderBy: { createdAt: 'asc' }, select: { id: true, name: true, description: true, goal: true, product: true, updatedAt: true, shape: true, stages: true } });
   const rules = await prisma.rule.findMany({ where: { projectId: p.id, topicId: { in: topics.map(t => t.id) } }, select: { id: true, topicId: true, status: true, reviewState: true, updatedAt: true } });
   // when the topic's cases last ran (a run updates every case), to tell a pass count that an edit made out of date
   const lastRun = new Map((await prisma.testCase.groupBy({ by: ['targetId'], where: { deletedAt: null, targetType: 'topic', targetId: { in: topics.map(t => t.id) } }, _max: { updatedAt: true } })).map((g: any) => [g.targetId, g._max.updatedAt as Date | null]));
@@ -63,7 +64,10 @@ export async function get(id: string, user: AuthUser) {
   const kept = await prisma.topicBaseline.findUnique({ where: { topicId: t.id } });
   const settingsOut: any = { ...((t.settings as any) || {}) };
   if (kept) settingsOut.baseline = { at: kept.takenAt.toISOString(), by: kept.takenBy, note: kept.note, rules: Object.fromEntries(Object.entries((kept.rules as any) || {}).map(([k, v]: [string, any]) => [k, { name: v?.name }])) };
-  return { id: t.id, projectId: t.projectId, name: t.name, description: t.description, goal: t.goal, product: t.product, settings: settingsOut, shape: t.shape, stages, createdAt: t.createdAt, updatedAt: t.updatedAt, lastSimulation: t.lastSimulation, decisions, outcomes, outcomesSaved: saved };
+  // what callers do not get yet: changes of the product itself, and the request they wait in
+  const own = await productChanged(t.id); const asked = await prisma.reviewRequest.findFirst({ where: { targetType: 'topic', targetId: t.id, status: 'PENDING' }, orderBy: { createdAt: 'desc' }, select: { id: true, submittedBy: true, createdAt: true } });
+  const approval = { ...own, review: asked && { id: asked.id, by: asked.submittedBy, at: asked.createdAt } };
+  return { id: t.id, projectId: t.projectId, name: t.name, description: t.description, goal: t.goal, product: t.product, approval, settings: settingsOut, shape: t.shape, stages, createdAt: t.createdAt, updatedAt: t.updatedAt, lastSimulation: t.lastSimulation, decisions, outcomes, outcomesSaved: saved };
 }
 
 // a "steps" topic: an ordered list of named stages, each holding decisions and calculations
@@ -104,6 +108,7 @@ export async function insertTopic(projectId: string, data: { name: string; descr
 export async function setStages(id: string, data: { stages: any[] }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
   await assertEditItem('topic', id, user);
+  cleanStages(data.stages); await keepLive(t.projectId, id);
   const out = await writeStages(id, data);
   const of = (l: Stage[]) => l.map(s => `${s.name} (${s.items.length})`);
   await log(t.projectId, user, 'product.steps', id, { name: t.name, from: of(stagesOf(t)), to: of(out.stages) });
@@ -122,7 +127,11 @@ export async function update(id: string, data: { name?: string; description?: st
   // another product name can belong to another team: the person needs the right for the old name and for the new one
   const product = data.product === undefined ? t.product : String(data.product || '').trim() || null;
   if (product !== t.product) await assertEdit(t.projectId, user, 'products', { product, topicId: id, resourceType: 'topic', resourceId: id });
-  const out = await prisma.topic.update({ where: { id }, data: { ...(data.name !== undefined && { name: String(data.name).trim() || t.name }), ...(data.description !== undefined && { description: data.description }), ...(data.goal !== undefined && { goal: data.goal }), ...(data.product !== undefined && { product: String(data.product || '').trim() || null }), ...(data.settings !== undefined && { settings: settingsOf(data.settings, t.settings) }) } });
+  const settings = data.settings !== undefined ? settingsOf(data.settings, t.settings) : undefined;
+  await keepLive(t.projectId, id);
+  // the settings of the product go along with its new name
+  if (product && t.product && product !== t.product) await (await import('./product-settings.js')).renameColumn(t.projectId, t.product, product, !!keptOf(await prisma.topic.findUnique({ where: { id } })));
+  const { approved: _a, approvedVersion: _v, ...out }: any = await prisma.topic.update({ where: { id }, data: { ...(data.name !== undefined && { name: String(data.name).trim() || t.name }), ...(data.description !== undefined && { description: data.description }), ...(data.goal !== undefined && { goal: data.goal }), ...(data.product !== undefined && { product: String(data.product || '').trim() || null }), ...(settings !== undefined && { settings }) } });
   const changes = [...changesOf(t, out, ['name', 'description', 'goal', 'product']), ...changesOf(t.settings, out.settings, ['decisionDate', 'outputs', 'noReason', 'outcomes'])];
   if (changes.length) await log(t.projectId, user, 'product.update', id, { name: out.name, changes });
   return out;
@@ -167,8 +176,13 @@ export async function assign(data: { topicId: string | null; kind: 'rule' | 'flo
   const x = data.kind === 'rule' ? await prisma.rule.findUnique({ where: { id: data.id } }) : await prisma.flow.findUnique({ where: { id: data.id } });
   if (!x) throw new NotFoundError(data.kind === 'rule' ? 'Rule' : 'Flow');
   await assertEditItem(data.kind === 'rule' ? 'rule' : 'decision_flow', x.id, user);
-  if (data.kind === 'rule') await prisma.rule.update({ where: { id: x.id }, data: { topicId: data.topicId } });
-  else await prisma.flow.update({ where: { id: x.id }, data: { topicId: data.topicId } });
+  // what is approved goes on where it runs and does not start where it goes, until each live product is approved
+  for (const t of new Set([x.topicId, data.topicId])) if (t) await keepLive(x.projectId, t);
+  await moved({ kind: data.kind, id: x.id }, x.topicId, data.topicId);
+  try {
+    if (data.kind === 'rule') await prisma.rule.update({ where: { id: x.id }, data: { topicId: data.topicId } });
+    else await prisma.flow.update({ where: { id: x.id }, data: { topicId: data.topicId } });
+  } catch (e) { await moved({ kind: data.kind, id: x.id }, data.topicId, x.topicId); throw e; }
   if ((x.topicId ?? null) !== (data.topicId ?? null)) {
     const of = async (id: string | null) => (id ? (await prisma.topic.findUnique({ where: { id }, select: { name: true } }))?.name ?? null : null);
     await log(x.projectId, user, 'product.assign', String(data.topicId || x.topicId), { kind: data.kind, name: x.name, from: await of(x.topicId), to: await of(data.topicId) });
@@ -346,16 +360,23 @@ export async function readiness(id: string, user: AuthUser) {
   else if (tests.pass < tests.total) blocks.push(`${tests.total - tests.pass} of ${tests.total} test cases fail`);
   const changed = ds.filter(d => d.status !== 'published' && d.reviewState !== 'PENDING');
   const waiting = ds.filter(d => d.reviewState === 'PENDING');
-  if (!changed.length) blocks.push(waiting.length ? 'already waiting for approval' : 'nothing changed since it went live');
-  return { canSubmit: !blocks.length, blocks, tests, changed: changed.map(d => d.id), waiting: waiting.map(d => d.id) };
+  // its steps, settings, reasons and lists wait for approval as one item of their own; changed after it was asked for, it is asked for again
+  const itself = { changed: t.approval.changed && !(t.approval.review && await asAskedNow(t.approval.review.id, id)), changes: t.approval.changes as string[], review: t.approval.review?.id ?? null };
+  if (!changed.length && !itself.changed) blocks.push(waiting.length || itself.review ? 'already waiting for approval' : 'nothing changed since it went live');
+  return { canSubmit: !blocks.length, blocks, tests, changed: changed.map(d => d.id), waiting: waiting.map(d => d.id), product: itself };
+}
+async function asAskedNow(reviewId: string, topicId: string) {
+  const r = await prisma.reviewRequest.findUnique({ where: { id: reviewId }, select: { snapshot: true } });
+  return (await import('./product-live.js')).productAsAsked(topicId, r?.snapshot);
 }
 
 export async function submitProduct(id: string, data: { note?: string }, user: AuthUser) {
   const r = await readiness(id, user);
-  if (!r.canSubmit) { const { AppError } = await import('../utils/errors.js'); throw new AppError('SUBMIT_BLOCKED', `Cannot submit: ${r.blocks.join('; ')}`, 409); }
+  if (!r.canSubmit) throw new AppError('SUBMIT_BLOCKED', `Cannot submit: ${r.blocks.join('; ')}`, 409);
   const t: any = await get(id, user);
   const gov = await import('../services/governance.service.js');
   const out = [];
   for (const d of (t.decisions as any[]).filter(x => r.changed.includes(x.id))) out.push(await gov.submit({ targetType: d.kind === 'flow' ? 'decision_flow' : 'rule', targetId: d.id, note: data.note, evidence: { product: { id: t.id, name: t.name }, tests: r.tests } }, user));
+  if (r.product.changed) out.push(await gov.submit({ targetType: 'topic', targetId: id, note: data.note, evidence: { product: { id: t.id, name: t.name }, tests: r.tests, changes: r.product.changes } }, user));
   return { submitted: out.length, reviews: out.map(x => x.id) };
 }

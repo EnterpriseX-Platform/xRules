@@ -83,11 +83,11 @@ const status = (e: any) => e?.statusCode ?? e?.status;
 const written = () => JSON.stringify(['topic', 'rule', 'ruleVersion', 'flow', 'vocabularyTerm', 'valueSet', 'reasonCode', 'productSetting', 'testCase', 'dataset', 'folder', 'scenario', 'testSuite', 'experiment', 'bulkRun', 'reviewRequest', 'decisionMonitorProfile', 'auditLog'].map(t => db(t)));
 
 /** Tried by everyone: `may` = the teams that get through; people in no team always do, a viewer never. */
-function change(name: string, may: string[], run: (user: any) => Promise<any>, o: { before?: () => void; audit?: string; past?: number } = {}) {
+function change(name: string, may: string[], run: (user: any) => Promise<any>, o: { before?: () => void; audit?: string; past?: number; role?: boolean } = {}) {
   test(name, async () => {
     for (const who of [...Object.keys(TEAMS), 'none', 'viewer']) {
       world(); o.before?.(); const was = written();
-      if (may.includes(who) || who === 'none') {
+      if (may.includes(who) || (who === 'none' && !o.role)) {
         await run(P[who]).catch((e: any) => { if (!o.past || status(e) !== o.past) throw new Error(`${who} should be allowed: ${e.stack}`); });
         if (o.audit) assert.ok(db('auditLog').some(a => a.action === o.audit), `${who}: ${o.audit} is in the audit trail, found ${db('auditLog').map(a => a.action)}`);
       } else {
@@ -210,10 +210,10 @@ test('settings: an approved change is applied by the system on its date', async 
 const kase = (targetType: string, targetId: string) => ({ projectId: 'p1', name: 'x', targetType, targetId, input: {}, expectations: [{ kind: 'equals', path: 'approved', value: true }] }) as any;
 for (const [what, type, id, may, c] of [['rule', 'rule', 'calc', ['policy', 'gold'], 'c-rule'], ['shared rule', 'rule', 'free', ['policy', 'shared'], 'c-free'], ['flow of a product', 'decision_flow', 'f1', ['policy', 'gold'], 'c-flow'],
   ['product', 'topic', 't1', ['policy', 'gold'], 'c-topic'], ['operation', 'operation', 'o1', ['integration'], 'c-op']] as [string, string, string, string[], string][]) {
-  if (type !== 'topic') change(`tests of a ${what}: add`, may, u => testing.createCase(kase(type, id), u));
-  change(`tests of a ${what}: change`, may, u => testing.updateCase(c, { name: 'y' }, u));
-  change(`tests of a ${what}: remove`, may, u => topicRun.stampCases([c], u, true), { audit: 'case.remove' });
-  change(`tests of a ${what}: restore`, may, u => topicRun.stampCases([c], u, false), { audit: 'case.restore' });
+  if (type !== 'topic') change(`tests of a ${what}: add`, may, u => testing.createCase(kase(type, id), u), { role: type === 'operation' });
+  change(`tests of a ${what}: change`, may, u => testing.updateCase(c, { name: 'y' }, u), { role: type === 'operation' });
+  change(`tests of a ${what}: remove`, may, u => topicRun.stampCases([c], u, true), { audit: 'case.remove', role: type === 'operation' });
+  change(`tests of a ${what}: restore`, may, u => topicRun.stampCases([c], u, false), { audit: 'case.restore', role: type === 'operation' });
 }
 change('tests: a selection over two products asks for both', ['policy'], u => topicRun.stampCases(['c-rule', 'c-free'], u, true));
 change('tests: import', ['policy', 'gold'], u => topicRun.importCases({ topicId: 't1', rows: [{ name: 'a', input: {}, expected: { approved: true } }], replace: true } as any, u), { audit: 'case.import' });

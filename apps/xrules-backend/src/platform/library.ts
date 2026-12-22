@@ -254,10 +254,11 @@ export async function reference(data: { topicId: string; stageId?: string; itemI
   const mode: Mode = data.mode === 'own' || data.mode === 'extend' ? data.mode : 'use';
   const pin = data.pin && data.pin !== 'latest' ? Number(data.pin) : 'latest';
   const base = await baseOf(item, pin);
-  const slug = await newSlug(t.projectId, `${item.name} ${t.product || t.name}`);
+  const slug = await newSlug(t.projectId, `${item.name} ${t.product || t.name}`); const live = await import('./product-live.js'); await live.keepLive(t.projectId, t.id);
   const ref: Ref = mode === 'own' ? { itemId: item.id, mode, pin, copiedFrom: { id: item.id, name: item.name, version: base.version } } : { itemId: item.id, mode, pin };
   const r = await prisma.rule.create({ data: { projectId: t.projectId, topicId: t.id, name: item.name, slug, alias: slug, type: item.type, definition: base.definition || {}, ruleVariables: item.ruleVariables ?? undefined,
     status: mode === 'own' ? 'DRAFT' : 'PUBLISHED', createdById: user.userId, libraryRef: ref as any } });
+  if (mode !== 'own') await live.holdIn(t.id, r.id);                             // approved in the library, not in this product yet
   await refresh(r.id);
   if (data.stageId && Array.isArray(t.stages)) {
     const stages = (t.stages as any[]).map(s => (s?.id === data.stageId ? { ...s, items: [...(s.items || []), r.id] } : s));

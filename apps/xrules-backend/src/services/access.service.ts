@@ -277,9 +277,10 @@ export async function areaOf(targetType: string, targetId: string, snapshot?: an
   }
   if (targetType === 'split_change') return areaOf('rule', targetId);
   if (targetType === 'rule') {
-    const r = await prisma.rule.findUnique({ where: { id: targetId }, select: { projectId: true, topicId: true, type: true, tags: true } });
+    const r = await prisma.rule.findUnique({ where: { id: targetId }, select: { projectId: true, topicId: true, type: true, tags: true, library: true, outputSchema: true } });
     if (!r) return { area: 'products' };
-    if (String(r.type).toUpperCase().includes('SCORECARD')) return { area: 'models', projectId: r.projectId, tags: r.tags, resourceType: 'rule', resourceId: targetId };
+    // a calculation with a contract in the library is a scorecard too (platform/scorecards.ts)
+    if (String(r.type).toUpperCase().includes('SCORECARD') || (r.library && (r.outputSchema as any)?.['x-contract'])) return { area: 'models', projectId: r.projectId, tags: r.tags, resourceType: 'rule', resourceId: targetId };
     if (!r.topicId) return { area: 'shared_rules', projectId: r.projectId, tags: r.tags, resourceType: 'rule', resourceId: targetId };
     const t = await prisma.topic.findUnique({ where: { id: r.topicId }, select: { product: true } });
     return { area: 'products', projectId: r.projectId, product: t?.product ?? null, topicId: r.topicId, tags: r.tags, resourceType: 'rule', resourceId: targetId };

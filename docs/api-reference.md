@@ -47,7 +47,25 @@ POST /api/v1/rules/:slugOrId/v/:version/execute   # pin version
 { "output": { … }, "duration_ms": 12, "version": 7, "correlation_id": "cor-…" }
 ```
 
-The rule or flow is looked up by id, alias or slug inside the key's organization. One of another organization answers 404 `NOT_FOUND`, the same as a name nobody has.
+The rule or flow is looked up by id, alias or slug inside the key's organization and, for a key limited to projects, inside those projects. Anything else answers 404 `NOT_FOUND`, the same as a name nobody has.
+
+### Decide a product, rank offers, send outcomes
+
+```
+POST /api/v1/topics/:productId/decide        { "input": {…}, "key": "…" }   # also with a sign-in token
+POST /api/v1/offer-sets/:id/decide           { "input": {…} }
+POST /api/v1/adaptive/outcomes               { "decisionId": "…", "outcome": "accepted" }, or { "outcomes": [ … ] }
+```
+
+The key is checked before the id is looked up, the same way as for a rule:
+
+| Status | `error.code` | When |
+|---|---|---|
+| 401 | `UNAUTHORIZED`, `INVALID_API_KEY` | No key, or one that is unknown, expired or disabled |
+| 403 | `FORBIDDEN` | The key has no `execute` scope |
+| 403 | `KEY_LIMITED_TO_APIS` | The key may only call chosen REST APIs or operations |
+| 404 | `NOT_FOUND` | The product, offer set or decision does not exist, or is outside the key's organization or projects (this was 403 for another organization) |
+| 429 | `RATE_LIMITED` | Over the key's calls a minute |
 
 ### What runs, and when there is no decision
 
@@ -149,7 +167,7 @@ These power Studio. Auth via `Authorization: Bearer <jwt>`. Not intended for pro
 
 ## Rate limiting & quotas
 
-Calls a minute are set per API key (Settings › API Keys); a key without a number of its own gets 600. The count is one per key, for all of these together: published APIs and the gateway, `/api/v1/rules/{id}/execute` with its version and batch forms, `/api/v1/flows/{slug}/execute`, `/{tenant}/v{n}/scores/{name}` and `/{tenant}/v{n}/predictions/{model}`. A call with a list of inputs is one call. An operation of an API can have a limit of its own on top.
+Calls a minute are set per API key (Settings › API Keys); a key without a number of its own gets 600. The count is one per key, for all of these together: published APIs and the gateway, `/api/v1/rules/{id}/execute` with its version and batch forms, `/api/v1/flows/{slug}/execute`, `/api/v1/topics/{id}/decide`, `/api/v1/offer-sets/{id}/decide`, `/api/v1/adaptive/outcomes`, `/{tenant}/v{n}/scores/{name}` and `/{tenant}/v{n}/predictions/{model}`. A call with a list of inputs is one call. An operation of an API can have a limit of its own on top.
 
 | Header | On | What |
 |---|---|---|
@@ -160,7 +178,7 @@ Calls a minute are set per API key (Settings › API Keys); a key without a numb
 
 Over the limit the answer is 429 `RATE_LIMITED`. When the key and the operation both have a limit, the headers tell about the one that ends first. Each copy of the API counts for itself: with two copies a key can get up to twice its number.
 
-A key that may only call chosen REST APIs or operations answers 403 `KEY_LIMITED_TO_APIS` on rules (also with a version), flows, scores and predictions.
+A key that may only call chosen REST APIs or operations answers 403 `KEY_LIMITED_TO_APIS` on rules (also with a version), flows, products, offer sets and their outcomes, scores and predictions.
 
 ## SDKs
 

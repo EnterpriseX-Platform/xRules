@@ -67,6 +67,8 @@ const PATTERNS: Array<[RegExp, Hop]> = [
   [/^\/platform\/bulk\/([^/]+)/, H.bulk],
   [/^\/platform\/flows\/([^/]+)/, H.flow],
   [/^\/platform\/tests\/target\/rule\/([^/]+)/, H.rule],
+  [/^\/platform\/tests\/target\/operation\/([^/]+)/, H.op],
+  [/^\/platform\/tests\/target\/api_spec\/([^/]+)/, H.spec],
   [/^\/platform\/tests\/target\/[^/]+\/([^/]+)/, H.flow],
   [/^\/platform\/tests\/([^/]+)/, H.testCase],
   [/^\/platform\/suites\/([^/]+)/, H.testSuite],
@@ -134,6 +136,14 @@ export async function resolveTenant(user: AuthUser, wanted?: string): Promise<Te
   return { id: pick.workspace.id, slug: pick.workspace.slug, name: pick.workspace.name, role: pick.role as TenantRole, canApprove: pick.canApprove || pick.role === 'OWNER' || pick.role === 'ADMIN', canTune: (pick as any).canTune || pick.role === 'OWNER' || pick.role === 'ADMIN' };
 }
 
+/** Running tests changes nothing a reader may not change, unless what is tested writes to another system or sends something. */
+async function readerRunsTests(path: string): Promise<boolean> {
+  const m = /^\/platform\/tests\/(?:target\/([^/]+)\/([^/]+)|([^/]+))\/run$/.exec(path);
+  if (!m) return false;
+  const c = m[3] ? await prisma.testCase.findUnique({ where: { id: decodeURIComponent(m[3]) }, select: { targetType: true, targetId: true } }) : { targetType: m[1], targetId: decodeURIComponent(m[2]) };
+  return !(await (await import('../platform/testing.js')).testsReachOut(c?.targetType || 'rule', c?.targetId || ''));
+}
+
 export async function tenantGuard(req: Request, res: Response, next: NextFunction) {
   const path = req.path;
   if (req.method === 'OPTIONS' || EXEMPT.some(re => re.test(path))) return next();
@@ -184,7 +194,10 @@ export async function tenantGuard(req: Request, res: Response, next: NextFunctio
         // teams are checked in the gate and scorecard services (Policy Approver signs off, Model Validation approves, any team runs checks)
         || /^\/platform\/(gate\/(run|record)|scorecards\/[^/]+\/(versions\/\d+\/decide|impact|score))$/.test(path)
         // Explore reads by POST (filters in the body); products-area rights are checked in the explore service
-        || /^\/platform\/explore\/(query|labels)$/.test(path) ? 'VIEWER'   // approvers are checked in the review service
+        || /^\/platform\/explore\/(query|labels)$/.test(path)
+        // a simulation is open to readers: the fields of its data and the file it runs on belong to it. A query typed here reads another system
+        || (/^\/platform\/sim-runs\/(fields|files(\/[^/]+\/(part|done))?)$/.test(path) && req.body?.source?.kind !== 'sql')
+        || await readerRunsTests(req.path) ? 'VIEWER'   // approvers are checked in the review service
       : 'EDITOR';
     let role: ProjectRole | null = null;
     for (const id of ids) {

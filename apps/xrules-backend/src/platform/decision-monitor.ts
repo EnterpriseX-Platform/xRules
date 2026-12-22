@@ -5,7 +5,7 @@
 //   · bad rate against expected once outcomes come back (POST /{tenant}/v1/outcomes).
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
-import { assertEditItem, assertProjectAccess } from '../services/_access.js';
+import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { projectScope } from './scope.js';
 import { assertCapable } from '../services/access.service.js';
@@ -332,16 +332,18 @@ export async function takeExpected(topicId: string, source: 'tests' | 'backtest'
 // ---------------------------------------------------------------- outcomes
 export interface OutcomeIn { decisionId: string; outcome: string; date?: string; bad?: boolean }
 
-/** Outcomes fed back for decisions of one tenant. Unknown or other-tenant decision ids are reported, not stored. */
-export async function recordOutcomes(workspaceId: string, items: OutcomeIn[]) {
+/** Outcomes fed back for decisions of one tenant. Unknown or other-tenant decision ids are reported, not stored; for a key with
+ *  limits the same goes for decisions outside its projects, or not made by the APIs it may call. */
+export async function recordOutcomes(workspaceId: string, items: OutcomeIn[], key?: { projectIds?: string[]; specIds?: string[]; operationIds?: string[] }) {
   if (!Array.isArray(items) || !items.length) throw new ValidationError('Send decisionId, outcome and date (or a list under "outcomes")');
   if (items.length > 1000) throw new ValidationError('At most 1,000 outcomes per call');
   const ids = items.map(i => String(i?.decisionId || '')).filter(Boolean);
-  const ex = await prisma.$queryRawUnsafe<any[]>(`SELECT e.id, e."requestId" AS req, e."createdAt" AS at, e.output, COALESCE(e.lineage->>'topicId', f."topicId") AS topic, p."workspaceId" AS ws
-    FROM executions e LEFT JOIN flows f ON f.id = e."flowId" LEFT JOIN projects p ON p.id = f."projectId"
+  const ex = await prisma.$queryRawUnsafe<any[]>(`SELECT e.id, e."requestId" AS req, e."createdAt" AS at, e.output, COALESCE(e.lineage->>'topicId', f."topicId") AS topic, p."workspaceId" AS ws, p.id AS project, e."operationId" AS op, o."specId" AS spec
+    FROM executions e LEFT JOIN flows f ON f.id = e."flowId" LEFT JOIN projects p ON p.id = f."projectId" LEFT JOIN api_operations o ON o.id = e."operationId"
     WHERE e.id = ANY($1) OR e."requestId" = ANY($1)`, ids);
   const byId = new Map<string, any>(); for (const e of ex) byId.set(e.id, e);
   const byReq = new Map<string, any>(); for (const e of ex) if (e.req) byReq.set(e.req, e);
+  const byApi = !!(key?.specIds?.length || key?.operationIds?.length);
   const results: { decisionId: string; status: 'stored' | 'not_found' | 'invalid'; error?: string }[] = [];
   for (const it of items) {
     const id = String(it?.decisionId || '');
@@ -351,6 +353,8 @@ export async function recordOutcomes(workspaceId: string, items: OutcomeIn[]) {
     if (isNaN(date.getTime())) { results.push({ decisionId: id, status: 'invalid', error: 'date is not a date (use YYYY-MM-DD)' }); continue; }
     if (!e || e.ws !== workspaceId || !e.topic) { results.push({ decisionId: id, status: 'not_found' }); continue; }
     const p = await profileOf(e.topic);
+    // an API lives in a project of its own at times: the flow's project or the product's, either one is the key's
+    if ((byApi && !key!.specIds?.includes(e.spec) && !key!.operationIds?.includes(e.op)) || (key?.projectIds?.length && ![e.project, p?.projectId].some(x => key!.projectIds!.includes(x)))) { results.push({ decisionId: id, status: 'not_found' }); continue; }
     const cut = p?.cuts?.__score as Cut | undefined;
     const scoreBin = cut && p.scoreField ? binOf(cut, answer(e.output).get(p.scoreField)) : null;
     const data = { topicId: e.topic, projectId: p?.projectId || '', outcome: String(it.outcome).slice(0, 60), bad: isBad(it.outcome, it.bad), outcomeDate: date, decidedAt: new Date(e.at), scoreBin };
@@ -463,7 +467,7 @@ export async function addAlert(body: any, user: AuthUser) {
   const ws = (await prisma.project.findUnique({ where: { id: t.projectId }, select: { workspaceId: true } }))!.workspaceId;
   const { integrationProject } = await import('./scope.js');
   const hub = await integrationProject(ws);
-  await assertProjectAccess(hub.id, user, 'write');
+  await assertEdit(hub.id, user, 'integration');
   const threshold = Number(body.threshold);
   if (!Number.isFinite(threshold) || threshold <= 0) throw new ValidationError('Threshold must be a number above 0');
   const m = DECISION_METRICS[body.metric];

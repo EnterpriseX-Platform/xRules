@@ -3,6 +3,8 @@
 // person of each team: the right teams get through, the others get 403 and nothing is written, people in no team work as before.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import kafka from 'kafkajs';
 import { db, person, reset, setTeams } from './fakes.js';
 import { prisma } from '../config/database.js';
 import * as gov from '../services/governance.service.js';
@@ -40,7 +42,7 @@ const defaults: Record<string, any> = { flow: { status: 'DRAFT', version: 0, rev
 for (const [t, d] of Object.entries(defaults)) { const make = (prisma as any)[t].create; Object.assign((prisma as any)[t], { create: (a: any) => make({ ...a, data: { ...d, ...a.data } }) }); }
 for (const k of ['findMany', 'findFirst']) { const find = (prisma.apiOperation as any)[k]; Object.assign(prisma.apiOperation, { [k]: async (a: any = {}) => { const { spec, ...where } = a.where || {}; if (!spec) return find(a); const ids = await prisma.apiSpec.findMany({ where: spec }); return find({ ...a, where: { ...where, specId: { in: ids.map(x => x.id) } } }); } }); }
 function world() {
-  reset(); process.env.XRULES_REQUIRE_REVIEW = ''; delete process.env.XRULES_ENV;
+  reset(); process.env.XRULES_REQUIRE_REVIEW = ''; process.env.XRULES_SIGNING_KEY = 'a-key-for-tests-only'; delete process.env.XRULES_ENV;
   P = Object.fromEntries(Object.keys(TEAM).map(k => [k, person(k)]));
   // in no team: a member (editor of the project), a viewer and an administrator
   P.none = person('none'); P.viewer = person('viewer', 'VIEWER'); P.admin = person('admin', 'ADMIN');
@@ -67,15 +69,20 @@ const written = () => JSON.stringify(TABLES.map(t => db(t)));
 const EVERY = [...Object.keys(TEAM), 'none', 'viewer', 'admin'];
 /**
  * Tried by everyone. `may` = the teams that get through; `alone` = who does without a team: an editor and the administrators
- * ('write'), or the administrators only ('admin'). `past` = a status that means "past the right, stopped by something else".
+ * ('write'), or the administrators only ('admin'). `past` = what the person is told who gets past the right and is stopped by the
+ * request itself (a 400 or 404, never a crash); without it the change must work. `made` checks what an allowed person leaves behind.
  */
-function change(name: string, may: string[], run: (user: any) => Promise<any>, o: { before?: () => void; audit?: string; past?: (number | undefined)[]; alone?: 'write' | 'admin' } = {}) {
+function change(name: string, may: string[], run: (user: any) => Promise<any>, o: { before?: () => void; audit?: string; past?: RegExp; made?: (out: any, who: string) => void; alone?: 'write' | 'admin' } = {}) {
   test(name, async () => {
     const ok = [...may, 'admin', ...(o.alone === 'admin' ? [] : ['none'])];
-    for (const who of EVERY) {
-      world(); o.before?.(); const was = written();
+    // the last three once more in an organization that has no teams at all
+    for (const [who, teams] of [...EVERY.map(w => [w, true]), ['none', false], ['viewer', false], ['admin', false]] as [string, boolean][]) {
+      world(); if (!teams) get('workspace', 'ws1').settings.access.enabled = false; o.before?.(); const was = written();
       if (ok.includes(who)) {
-        await run(P[who]).catch((e: any) => { if (!o.past?.includes(status(e))) throw new Error(`${who} should be allowed: ${e.stack}`); });
+        let out: any, told: any = null; await run(P[who]).then(x => { out = x; }, e => { told = e; });
+        if (o.past) { assert.ok(told, `${who}: stopped by the request itself`); assert.ok([400, 404].includes(status(told)), told.stack); assert.match(told.message, o.past); }
+        else if (told) throw new Error(`${who} should be allowed: ${told.stack}`);
+        o.made?.(out, who);
         if (o.audit) assert.ok(db('auditLog').some(a => a.action === o.audit), `${who}: ${o.audit} is in the audit trail, found ${db('auditLog').map(a => a.action)}`);
       } else {
         await assert.rejects(run(P[who]), (e: any) => { assert.equal(status(e), 403, `${who}: ${e.stack}`); return true; }, `${who} should be refused`);
@@ -109,20 +116,21 @@ change('flow: challenger', ['arch'], u => route(platformRoutes, 'put', '/flows/:
 change('API: create', ['arch'], u => specs.create({ projectId: 'p1', name: 'New API' }, u), { audit: 'api.create' });
 change('API: change', ['arch'], u => specs.update('a1', { name: 'API 1' }, u), { audit: 'api.update' });
 change('API: remove', ['arch'], u => specs.remove('a1', u), { audit: 'api.delete' });
-change('API: draft', ['arch'], u => apiops.saveDraft('a1', {} as any, u), { past: [400] });
+change('API: draft', ['arch'], u => apiops.saveDraft('a1', {} as any, u));
 change('API: throw the draft away', ['arch'], u => apiops.discardDraft('a1', u), { audit: 'api.draft_discard' });
 change('API: details', ['arch'], u => apiops.saveDetails('a1', { description: 'x' }, u), { audit: 'api.update' });
 change('operation: add', ['arch'], u => specs.addOperation('a1', { method: 'POST', path: '/y' }, u), { audit: 'operation.create' });
 change('operation: change', ['arch'], u => specs.updateOperation('o1', { summary: 'x' }, u), { audit: 'operation.update' });
 change('operation: remove', ['arch'], u => specs.removeOperation('o1', u), { audit: 'operation.delete' });
 change('operation: move', ['arch'], u => apiops.moveOperation('o1', 'a2', u), { audit: 'operation.move' });
-change('product behind an API', ['arch'], u => topicApi.exposeTopic('t1', { mode: 'own' }, u), { past: [400] });
-change('product behind the gateway API', ['arch'], u => gateway.addToGateway('t1', {}, u), { past: [400] });
+change('product behind an API', ['arch'], u => topicApi.exposeTopic('t1', { mode: 'own' }, u));
+change('product behind the gateway API', ['arch'], u => gateway.addToGateway('t1', {}, u));
 change('trigger: start by hand', ['arch'], u => route(platformRoutes, 'post', '/triggers/:id/run', { params: { id: 'call' }, user: u }), { audit: 'trigger.run' });
 change('data flow: start by hand (also those who keep the data)', ['arch', 'cp'], u => route(platformRoutes, 'post', '/triggers/:id/run', { params: { id: 'load' }, user: u }), { audit: 'trigger.run' });
 change('alert: change', ['arch'], u => route(platformRoutes, 'put', '/alerts/:id', { params: { id: 'al1' }, body: { threshold: 9 }, user: u }), { audit: 'alert.update' , before: hubMembers });
 change('alert: remove', ['arch'], u => route(platformRoutes, 'post', '/alerts/:id/remove', { params: { id: 'al1' }, user: u }), { audit: 'alert.delete', before: () => { hubMembers(); Object.assign(get('alertRule', 'al1'), { metric: 'decision_approval_rate', target: 't1' }); } });
-change('events: test a Kafka address', ['arch'], u => route(eventsRoutes, 'post', '/kafka/test', { body: { projectId: 'p1' }, user: u }), { past: [400, 404, undefined] });   // there is no such connection here
+change('events: test a Kafka address', ['arch'], u => route(eventsRoutes, 'post', '/kafka/test', { body: { projectId: 'p1', connection: 'bus' }, user: u }), { before: () => { db('connection').push({ ...get('connection', 'c1'), id: 'k1', slug: 'bus', type: 'KAFKA', configEnc: conns.encrypt('{"brokers":"127.0.0.1:1"}') }); }, made: o => assert.equal(o.error, 'nobody answers') });
+Object.assign(kafka.Kafka.prototype, { admin: () => ({ connect: async () => { throw new Error('nobody answers'); }, disconnect: async () => {} }) });   // no broker is reached
 /** The integration project is open for changing to its own members only: make everyone one, so the team decides. */
 function hubMembers() { for (const id of EVERY) if (id !== 'viewer') db('projectMember').push({ id: `h-${id}`, projectId: 'hub', userId: id, role: 'EDITOR' }); }
 
@@ -142,16 +150,16 @@ test('an approved flow goes live for the person who submitted it, although the a
 
 change('connection: create', ['arch'], u => conns.create({ projectId: 'p1', name: 'N', type: 'HTTP', config: { host: 'h', password: 'S3cret-9' } }, u), { alone: 'admin', audit: 'connection.create' });
 change('connection: change', ['arch'], u => conns.update('c1', { name: 'Core 2' }, u), { alone: 'admin', audit: 'connection.update' });
-change('connection: test it', ['arch'], u => conns.testConnection('c1', u), { alone: 'admin', past: [400, 502, undefined], before: () => { get('connection', 'c1').configEnc = conns.encrypt('{}'); } });
+change('connection: test it', ['arch'], u => conns.testConnection('c1', u), { alone: 'admin', before: () => { get('connection', 'c1').configEnc = conns.encrypt('{}'); } });
 change('connection: remove', ['arch'], u => conns.remove('c1', u), { alone: 'admin', audit: 'connection.delete' });
-test('connection: a blank, masked or missing password keeps the stored one; the answer says which are set, never what they are', async () => {
+test('connection: a blank, masked or missing password keeps the stored one while the address stays; the answer says which are set, never what they are', async () => {
   for (const password of ['', '   ', conns.MASK, undefined]) {
     world();
-    const out: any = await conns.update('c1', { config: { host: 'new.local', user: 'app', password, envs: { UAT: { host: 'uat.local' } } } }, P.arch);
-    assert.equal(secret().host, 'new.local'); assert.equal(secret().password, 'S3cret-1'); assert.equal(secret().envs.UAT.password, 'S3cret-2');
+    const out: any = await conns.update('c1', { config: { host: 'db.local', user: 'app2', password, envs: { UAT: { host: 'uat.local' } } } }, P.arch);
+    assert.equal(secret().user, 'app2'); assert.equal(secret().password, 'S3cret-1'); assert.equal(secret().envs.UAT.password, 'S3cret-2');
     assert.deepEqual(out.secretsSet.sort(), ['UAT.password', 'password']);
     assert.ok(!JSON.stringify(out).includes('S3cret')); assert.ok(!JSON.stringify(db('auditLog')).includes('S3cret'));
-    assert.deepEqual(db('auditLog').at(-1).details?.changed ?? db('auditLog').at(-1).meta?.changed, ['host']);
+    assert.deepEqual(db('auditLog').at(-1).details?.changed ?? db('auditLog').at(-1).meta?.changed, ['user']);
   }
   const out: any = await conns.update('c1', { config: { host: 'new.local', password: 'S3cret-3', envs: { UAT: { password: null } } } }, P.arch);
   assert.equal(secret().password, 'S3cret-3'); assert.equal(secret().envs.UAT.password, undefined); assert.deepEqual(out.secretsSet, ['password']);
@@ -169,27 +177,27 @@ change('model: create', ['risk'], u => models.createModel({ projectId: 'p1', nam
 change('model: change', ['risk'], u => models.updateModel('m1', { name: 'Score 2' } as any, u), { audit: 'model.update' });
 change('model: pass mark', ['risk'], u => ml.setGate('m1', { metric: 'auc', min: 0.7 }, u), { audit: 'model.gate' });
 change('model: input names', ['risk'], u => ml.setInputMap('m1', { a: 'b' }, u), { audit: 'model.input_map' });
-change('model: train', ['risk'], u => ml.train('m1', { datasetId: 'd1', target: 'y', algorithm: 'logistic', features: ['a'] }, u), { past: [400] });
+change('model: train', ['risk'], u => ml.train('m1', { datasetId: 'd1', target: 'y', algorithm: 'logistic', features: ['a'] }, u), { past: /no active snapshot yet/ });
 change('model: remove', ['risk'], u => models.deleteModel('m1', u), { audit: 'model.delete' });
-change('training data: prepare', ['risk', 'cp', 'arch'], u => ml.prepareDataset('d1', { steps: [{ kind: 'drop', column: 'a' }] }, u), { past: [400, 502, 503] });
-change('adaptive model: create', ['risk'], u => adaptive.create({ projectId: 'p1', name: 'A', predictors: [{ key: 'age', type: 'number' }] as any }, u), { past: [400] });
-change('offer set: create', ['risk'], u => adaptive.createSet({ projectId: 'p1', name: 'A', offers: [] } as any, u), { past: [400] });
+change('training data: prepare', ['risk', 'cp', 'arch'], u => ml.prepareDataset('d1', { steps: [{ kind: 'drop', column: 'a' }] }, u), { past: /no active snapshot yet/ });
+change('adaptive model: create', ['risk'], u => adaptive.create({ projectId: 'p1', name: 'A', predictors: [{ key: 'age', type: 'number' }] as any }, u));
+change('offer set: create', ['risk'], u => adaptive.createSet({ projectId: 'p1', name: 'A', offers: [] } as any, u), { past: /at least one offer/ });
 const ADAPTIVE = () => { const at = { createdAt: new Date(), updatedAt: new Date() }; const state = { pos: 1, neg: 3, preds: {} };
   db('model').push({ id: 'ad', projectId: 'p1', slug: 'ad', name: 'Offers', type: 'ADAPTIVE', status: 'ACTIVE', version: '1', config: { kind: 'adaptive', predictors: [] }, metadata: { state }, createdById: 'risk', ...at }, { id: 'nb', projectId: 'p1', slug: 'nb', name: 'Set', type: 'NBO', status: 'ACTIVE', version: '1', config: { kind: 'nbo', offers: [] }, createdById: 'risk', ...at });
   db('modelVersion').push({ id: 'sn', modelId: 'ad', version: 1, status: 'READY', config: { kind: 'adaptive-snapshot', predictors: [] }, report: {}, createdById: 'risk', artifact: Buffer.from(JSON.stringify(state)), ...at }); };
-const past = { before: ADAPTIVE, past: [400, undefined] };   // past the right: what the small learning state here cannot do is not the question
-change('adaptive model: learn from rows', ['risk'], u => adaptive.learnFromApi('ad', [], u), past);
+const past = { before: ADAPTIVE };
+change('adaptive model: learn from rows', ['risk'], u => adaptive.learnFromApi('ad', [], u), { ...past, past: /rows: / });
 change('adaptive model: take a snapshot', ['risk'], u => adaptive.snapshot('ad', {}, u), past);
-change('offer set: change', ['risk'], u => adaptive.updateSet('nb', { name: 'Set 2' }, u), past);
+change('offer set: change', ['risk'], u => adaptive.updateSet('nb', { name: 'Set 2' }, u), { ...past, past: /at least one offer/ });
 test('adaptive model: a snapshot is decided by who may validate, never by who took it, and not on the versions page', async () => {
   ADAPTIVE(); for (const u of [P.risk, P.cp, P.appr, P.none, P.viewer]) await refused(adaptive.decideSnapshot('ad', 1, { decision: 'reject' }, u), /may sign off models/);
   get('modelVersion', 'sn').createdById = 'mv'; await refused(adaptive.decideSnapshot('ad', 1, { decision: 'reject' }, P.mv), /You took this snapshot/);
   await refused(ml.publish('sn', P.appr), /Adaptive models/, 400);
   get('modelVersion', 'sn').createdById = 'risk'; await adaptive.decideSnapshot('ad', 1, { decision: 'reject' }, P.mv).catch(e => { if (status(e)) throw e; }); assert.equal(get('modelVersion', 'sn').status, 'FAILED');
 });
-change('training data: from a file', ['risk', 'cp', 'arch'], u => ml.uploadDataset({ projectId: 'p1', name: 'N', fileName: 'a.csv', contentBase64: 'YQ==' }, u), { past: [400, undefined] });
-change('training data: from SQL', ['risk', 'cp', 'arch'], u => ml.queryDataset({ projectId: 'p1', name: 'N', connectionId: 'c1', sql: 'select 1' }, u), { past: [400, 502, undefined] });
-change('training data: a look at a query, also when no project is named', ['risk', 'cp', 'arch'], u => ml.queryDataset({ connectionId: 'c1', sql: 'select 1', preview: true } as any, u), { past: [400, 502, undefined] });
+change('training data: from a file', ['risk', 'cp', 'arch'], u => ml.uploadDataset({ projectId: 'p1', name: 'N', fileName: 'a.csv', contentBase64: 'YQ==' }, u), { past: /no data rows/ });
+change('training data: from SQL', ['risk', 'cp', 'arch'], u => ml.queryDataset({ projectId: 'p1', name: 'N', connectionId: 'c1', sql: 'select 1' }, u), { past: /SQL is not supported for http/ });
+change('training data: a look at a query, also when no project is named', ['risk', 'cp', 'arch'], u => ml.queryDataset({ connectionId: 'c1', sql: 'select 1', preview: true } as any, u), { past: /SQL is not supported for http/ });
 test('a trained model is not put live by writing its state', async () => {
   await refused(models.updateModel('m1', { status: 'active' } as any, P.risk), /Publish a version/, 400);
   assert.equal(get('model', 'm1').status, 'DRAFT');
@@ -236,9 +244,16 @@ const unitRelease = (id: string, unit = 'product:Gold Card', o: any = {}) => { c
 const UNITS = () => { env('eu', 'UAT', { 'product:Gold Card': { releaseId: 'r1', history: [{ releaseId: 'r0' }, { releaseId: 'r1' }] } }); env('ep', 'PROD'); unitRelease('r0'); unitRelease('r1'); unitRelease('r2'); };
 const path = (o: any = {}, uat: any = {}) => settings({ promotionPath: [{ name: 'UAT', ...uat }, { name: 'PROD', ...o }] });
 
-change('unit: make a release', ['ops'], u => units.createRelease({ projectId: 'p1', unit: 'product:Gold Card' }, u), { alone: 'admin', past: [400], before: UNITS });
-change('unit: import a release file', ['ops'], u => units.importRelease({ projectId: 'p1', env: 'UAT', file: { format: 'xrules-release-bundle', body: { unit: 'product:Gold Card' } } }, u), { alone: 'admin', past: [400], before: UNITS });
-change('unit: send a shared rule to every product', ['ops'], u => units.sendToAll('sh', u), { alone: 'admin', past: [400], before: () => { UNITS(); unitRelease('sh', 'shared_rule:free'); } });
+/** The release and the request for its approval are there: the change was made, not stopped on the way. */
+const asked = (type: string) => (out: any, who: string) => { const q = db('reviewRequest').find(x => x.id === out.review); assert.deepEqual([q?.targetType, q?.status, q?.submittedBy], [type, 'PENDING', `${who}@x`]); assert.ok(get('release', q.targetId)); };
+/** A release file as another installation with the same signing key writes it. */
+const file = (o: any = {}, unit = 'product:Gold Card') => { const [kind, key] = unit.split(':'); const body = { format: 'xrules-unit-release', unit, kind, key, unitVersion: 7, content: { kind, key, name: key, topics: [], rules: [], flows: [], contract: { inputs: [], outputs: [] } }, pins: [], requiredEnv: [], overridable: [] };
+  const sign = (t: string) => crypto.createHmac('sha256', process.env.XRULES_SIGNING_KEY!).update(t).digest('hex'); const checksum = units.checksumOf(body);
+  return { format: 'xrules-release-bundle', release: { name: 'Gold Card r7', approved: true, createdBy: 'them@x' }, body, checksum, signature: sign(checksum), approval: sign(`${checksum}|approved`), ...o }; };
+change('unit: make a release', ['ops'], u => units.createRelease({ projectId: 'p1', unit: 'product:Gold Card' }, u), { alone: 'admin', before: UNITS, audit: 'unit.release.create', made: asked('unit_release') });
+change('unit: import a release file', ['ops'], u => units.importRelease({ projectId: 'p1', env: 'UAT', file: file(), apply: true }, u), { alone: 'admin', before: UNITS, audit: 'unit.import.apply', made: asked('unit_activate') });
+change('unit: send a shared rule to every product', ['ops'], u => units.sendToAll('sh', u), { alone: 'admin', audit: 'unit.shared.send-to-all', made: (o, who) => { assert.deepEqual(o.products.map((x: any) => [x.product, x.error]), [['Gold Card', undefined]]); asked('unit_release')(o.products[0], who); },
+  before: () => { UNITS(); unitRelease('sh', 'shared_rule:free'); get('release', 'sh').manifest.content = { key: 'free', rules: [{ key: 'free', definition: calc(600) }] }; get('rule', 'free').library = true; get('rule', 'calc').libraryRef = { itemId: 'free', mode: 'same', pin: 'latest' }; } });
 change('unit: ask to put a release live', ['ops'], u => units.requestActivate({ releaseId: 'r2', env: 'UAT' }, u), { alone: 'admin', before: UNITS });
 change('unit: ask to roll back', ['ops'], u => units.requestRollback({ projectId: 'p1', env: 'UAT', unit: 'product:Gold Card' }, u), { alone: 'admin', before: UNITS });
 change('unit: finish a canary', ['ops'], u => units.completeCanary({ projectId: 'p1', env: 'UAT', unit: 'product:Gold Card' }, u), { alone: 'admin', before: () => { UNITS(); get('environment', 'eu').overrides.units['product:Gold Card'].canary = { releaseId: 'r2', percent: 10 }; } });
@@ -298,7 +313,7 @@ for (const [how, go] of [['change the release', (u: any, to: string) => envs.pin
     path({ freeze: localStamp().slice(0, 10) }); await refused(go(P.ops, 'PROD'), /PROD is frozen today/, 400);
     path({ promoters: 'Policy Approver; lead@x' }); await refused(go(P.ops, 'PROD'), /Only Policy Approver, lead@x may promote to PROD/); await refused(go(P.admin, 'PROD'), /may promote to PROD/);
     path({ promoters: 'lead@x, OPS / release' }); await go(P.ops, 'PROD');
-    path({ approval: true }); await refused(go(P.ops, 'PROD'), /PROD needs (Gold|Silver) Card to pass Ready to go live/, 400);
+    path({ approval: true }); db('auditLog').length = 0; await refused(go(P.ops, 'PROD'), /PROD needs (Gold|Silver) Card to pass Ready to go live/, 400);   // as if it never ran there
     path(); get('release', 'R1').status = 'REVOKED'; await refused(go(P.ops, 'UAT'), /is revoked/, 400);
   });
 test('environment outside the path has no order; a release of one unit is not pinned as a whole', async () => {
@@ -349,14 +364,15 @@ const LIVE = (o: any = {}) => {
 };
 const old = () => bundle({ productSettings: [{ key: 'max DSR', values: { 'Gold Card': 0.5, 'Silver Card': 0.3 }, tunable: false }] }, { exportedAt: new Date(Date.now() - 86_400_000).toISOString(), source: { projectId: 'p1', project: 'Cards', environment: 'UAT', product: null } });
 const KEPT = [{ name: 'max DSR', product: 'Gold Card', value: 0.6, inRelease: 0.5 }];
-test('import: a value approved through Live settings is not put back by an older release', async () => {
-  LIVE(); const p: any = await ops.previewImport('p1', old(), P.ops); assert.deepEqual(p.keptLive, KEPT);
+const noApproval = () => settings({ requireApproval: false });
+test('import: a value approved through Live settings is not put back by an older release, also where nothing needs approval', async () => {
+  LIVE(); noApproval(); const p: any = await ops.previewImport('p1', old(), P.ops); assert.deepEqual(p.keptLive, KEPT);
   const out: any = await ops.applyBundle('p1', old(), P.ops); assert.deepEqual(out.keptLive, KEPT);
   assert.deepEqual(get('productSetting', 'ps').values, { 'Gold Card': 0.6, 'Silver Card': 0.3 }); assert.equal(get('productSetting', 'ps').tunable, true);
 });
-test('import: a value nobody approved, or a release made after the approval, is written', async () => {
-  LIVE({ status: 'PENDING' }); assert.deepEqual(((await ops.applyBundle('p1', old(), P.ops)) as any).keptLive, []); assert.equal(get('productSetting', 'ps').values['Gold Card'], 0.5);
-  world(); LIVE(); const b = { ...old(), exportedAt: new Date(Date.now() + 60_000).toISOString() }; await ops.applyBundle('p1', b, P.ops); assert.equal(get('productSetting', 'ps').values['Gold Card'], 0.5);
+test('import where nothing needs approval: a value nobody approved, or a release made after the approval, is written', async () => {
+  LIVE({ status: 'PENDING' }); noApproval(); assert.deepEqual(((await ops.applyBundle('p1', old(), P.ops)) as any).keptLive, []); assert.equal(get('productSetting', 'ps').values['Gold Card'], 0.5);
+  world(); LIVE(); noApproval(); const b = { ...old(), exportedAt: new Date(Date.now() + 60_000).toISOString() }; await ops.applyBundle('p1', b, P.ops); assert.equal(get('productSetting', 'ps').values['Gold Card'], 0.5);
 });
 test('rollback: the approver sees the live values that stay, and they stay', async () => {
   LIVE(); env('eu', 'UAT'); release('R1', { manifest: { rules: [], flows: [], models: [], bundle: old() } });
@@ -369,16 +385,16 @@ test('rollback: the approver sees the live values that stay, and they stay', asy
 const DMN = `<?xml version="1.0"?><definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/" id="d" name="Loan" namespace="x"><inputData id="i2" name="Income"><variable name="Income" typeRef="number"/></inputData>
   <decision id="limit" name="Limit"><variable name="Limit" typeRef="number"/><informationRequirement id="r1"><requiredInput href="#i2"/></informationRequirement><literalExpression id="le"><text>min(Income * 5, 100000)</text></literalExpression></decision></definitions>`;
 // ---------------------------------------------------------------- 9. jobs, bulk runs, writing to other systems
-change('job: start a flow', ['arch'], u => jobs.start('call', undefined, {}, undefined, u), { past: [400] });
+change('job: start a flow', ['arch'], u => jobs.start('call', undefined, {}, undefined, u), { past: /Only Integration Flows/ });
 change('job: stop one', ['arch'], u => jobs.cancel('j1', u), { before: () => { db('job').push({ id: 'j1', projectId: 'p1', flowId: 'call', flowVersion: 1, state: 'RUNNING', input: {}, createdAt: new Date(), updatedAt: new Date() }); } });
 change('job: stop every job of a flow', ['arch'], u => jobs.cancelAllForFlow('call', undefined, u));
 change('job: stop every job of the project', ['arch'], u => jobs.cancelAllInSpace('p1', u), { alone: 'admin' });
-change('decide and write the result into another system', ['arch'], u => integration.decide('t1', { input: {}, writeBack: { connection: 'core', table: 't', columns: { a: 'b' } } as any }, u), { past: [400, 404, 422] });
-change('publish a bundle into a table of the core system', ['ops'], u => integration.publishToDb({ projectId: 'p1', connection: 'core', table: 't' }, u), { alone: 'admin', past: [400] });
-change('bulk run: results written into another system', ['arch'], u => bulk.createBulkRun({ projectId: 'p1', targetType: 'decision_flow', target: 'call', source: { kind: 'inline', rows: [] }, writeBack: { connection: 'core', table: 't', columns: { a: 'b' } } } as any, u), { past: [400, 404] });
-change('bulk run: any team that works in the project', Object.keys(TEAM), u => bulk.createBulkRun({ projectId: 'p1', targetType: 'decision_flow', target: 'call', source: { kind: 'inline', rows: [{ a: 1 }] } } as any, u), { past: [400] });
+change('decide and write the result into another system', ['arch'], u => integration.decide('t1', { input: {}, writeBack: { connection: 'core', table: 't', columns: { a: 'b' } } as any }, u), { past: /read-only: add the table/ });
+change('publish a bundle into a table of the core system', ['ops'], u => integration.publishToDb({ projectId: 'p1', connection: 'core', table: 't' }, u), { alone: 'admin', past: /read-only: add the table/ });
+change('bulk run: results written into another system', ['arch'], u => bulk.createBulkRun({ projectId: 'p1', targetType: 'decision_flow', target: 'call', source: { kind: 'inline', rows: [] }, writeBack: { connection: 'core', table: 't', columns: { a: 'b' } } } as any, u), { past: /read-only: add the table/ });
+change('bulk run: any team that works in the project', Object.keys(TEAM), u => bulk.createBulkRun({ projectId: 'p1', targetType: 'decision_flow', target: 'call', source: { kind: 'inline', rows: [{ a: 1 }] } } as any, u), { past: /no published version/ });
 change('migration: a file of another system', ['cp'], u => migrate.importFile({ projectId: 'p1', text: DMN, name: 'Loan' } as any, u, { id: 'ws1', role: 'MEMBER' } as any), { audit: 'project.import' });
-change('migration: run the old cases and keep them', ['cp'], u => migrate.compare('t1', { cases: [] }, u), { past: [400] });
+change('migration: run the old cases and keep them', ['cp'], u => migrate.compare('t1', { cases: [] }, u), { past: /No cases/ });
 change('test suite: create', ['risk', 'cp', 'arch'], u => route(platformRoutes, 'post', '/suites', { body: { projectId: 'p1', name: 'S' }, user: u }));
 test('tests run for people who can open the project, not for another organization', async () => {
   db('testCase').push({ id: 'tc', projectId: 'x1', name: 'a', targetType: 'rule', targetId: 'zz', input: {}, expectations: [], deletedAt: null });

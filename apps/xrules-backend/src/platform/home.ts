@@ -4,29 +4,21 @@
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertProjectAccess } from '../services/_access.js';
-import { can, type Area } from '../services/access.service.js';
+import type { Area } from '../services/access.service.js';
 import type { AuthUser } from '../middleware/auth.js';
+import { rightsFor } from './teams.js';
 import { testsFor } from './topics.js';
 
 /** The projects this person can open, not every project of the organization. */
 async function projectIds(user: AuthUser) {
   const ids = await (await import('./scope.js')).projectScope('_all', user);
-  return prisma.project.findMany({ where: { id: { in: ids }, deletedAt: null }, select: { id: true, name: true, workspaceId: true, kind: true } });
-}
-/** Asked once per project, area and product. */
-function rights(user: AuthUser) {
-  const known = new Map<string, Promise<boolean>>();
-  const once = (k: string, f: () => Promise<boolean>) => { if (!known.has(k)) known.set(k, f().catch(() => false)); return known.get(k)!; };
-  return {
-    edit: (projectId: string, area: Area, product?: string | null) => once(`${projectId}|${area}|${product || ''}`, () => assertEdit(projectId, user, area, { product }).then(() => true)),
-    integration: (p: { id: string; workspaceId: string }) => once(`${p.id}|it`, () => can(user, 'integration', 'edit', { projectId: p.id, workspaceId: p.workspaceId }).then(r => r.allowed)),
-  };
+  return prisma.project.findMany({ where: { id: { in: ids }, deletedAt: null }, select: { id: true, name: true, workspaceId: true, kind: true, visibility: true } });
 }
 
 export async function home(user: AuthUser) {
   const ps = await projectIds(user); const ids = ps.map(p => p.id); const pname = new Map(ps.map(p => [p.id, p.name]));
-  const me = user.email || user.userId; const may = rights(user);
-  const itIds = (await Promise.all(ps.map(async p => ((await may.integration(p)) ? p.id : '')))).filter(Boolean);
+  const me = user.email || user.userId; const may = await rightsFor(ps, user);
+  const itIds = ids.filter(id => may.edit(id, 'integration'));                                      // as closeRequest asks it
   const [topics, failing, reviews, mine, requests, errors] = await Promise.all([
     prisma.topic.findMany({ where: { projectId: { in: ids }, deletedAt: null }, orderBy: { updatedAt: 'desc' }, take: 12 }),
     prisma.testCase.findMany({ where: { projectId: { in: ids }, deletedAt: null, lastStatus: 'FAIL' }, orderBy: { updatedAt: 'desc' }, take: 300, select: { id: true, name: true, targetType: true, targetId: true, projectId: true, updatedAt: true } }),
@@ -65,8 +57,8 @@ export async function home(user: AuthUser) {
   const ready = await prisma.dataRequest.findMany({ where: { projectId: { in: ids }, deletedAt: null, status: { in: ['DONE', 'DECLINED'] }, requestedBy: me, doneAt: { gte: new Date(Date.now() - 14 * 864e5) } }, orderBy: { doneAt: 'desc' }, take: 10 }).catch(() => []);
   const asked = await prisma.dataRequest.findMany({ where: { projectId: { in: ids }, deletedAt: null, status: 'OPEN', requestedBy: me }, orderBy: { createdAt: 'asc' }, take: 20 });
   const behind = await (await import('./library.js')).behind(ids).catch(() => []);
-  const fixable = []; for (const f of byTarget.values()) { const x = rn.get(f.targetId!); if (x && (await may.edit(f.projectId!, x.area, x.product))) fixable.push({ ...f, target: x.name, project: pname.get(f.projectId!) }); }
-  const { toRelease, toPromote } = await (await import('./journey.js')).releaseWork(ps.filter(p => p.kind !== 'INTEGRATION'), user);
+  const fixable = []; for (const f of byTarget.values()) { const x = rn.get(f.targetId!); if (x && may.edit(f.projectId!, x.area, { product: x.product })) fixable.push({ ...f, target: x.name, project: pname.get(f.projectId!) }); }
+  const { toRelease, toPromote } = await (await import('./journey.js')).releaseWork(ps.filter(p => p.kind !== 'INTEGRATION'), may);
   return {
     libraryBehind: behind,
     topics: topics.map(t => ({ id: t.id, name: t.name, goal: t.goal, projectId: t.projectId, project: pname.get(t.projectId), updatedAt: t.updatedAt, shape: t.shape, ...sum(t) })),

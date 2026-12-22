@@ -9,7 +9,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertProjectAccess } from '../services/_access.js';
-import { assertReleaseMove, assertReleaser, isNamed, pathOf, placeOf } from './promotion.js';
+import { assertProjectReleaser, assertReleaseMove, isNamed, pathOf, placeOf } from './promotion.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { currentEnvironment } from '../modules/index.js';
 import { localStamp } from '../utils/stamp';
@@ -215,14 +215,14 @@ export function diff(from: Bundle['parts'], to: Bundle['parts']) {
 }
 
 /** What an import would do: added / changed / unchanged, and conflicts (changed here after the bundle was exported);
- *  what this person may not import, what waits for approval here, and the live values that stay. */
+ *  what this person may not import, what waits for approval or is locked here, and the live values and APIs that stay. */
 export async function previewImport(projectId: string, bundle: Bundle, user: AuthUser) {
   const p = await assertProjectAccess(projectId, user, 'write');
   const out = await previewOf(p, bundle);
-  const waiting = await waitingHere(p.id, bundle); const keptLive = await keptLiveOf(p.id, bundle);
-  const todo = out.rows.filter(r => WRITES.has(r.change) && !waiting.has(`${r.kind}:${r.key}`));
-  return { ...out, rows: out.rows.map(r => (WRITES.has(r.change) && waiting.has(`${r.kind}:${r.key}`) ? { ...r, waiting: true, note: 'Waiting for approval here: it is left as it is' } : r)),
-    waiting: Array.from(waiting), keptLive, notAllowed: await notAllowed(p, bundle, new Set(todo.map(r => `${r.kind}:${r.key}`)), user) };
+  const waiting = await waitingHere(p.id, bundle), locked = await lockedHere(p.id, bundle, user); const approval = await needsApproval(p.id);
+  const todo = out.rows.filter(r => WRITES.has(r.change) && !waiting.has(`${r.kind}:${r.key}`) && !locked.has(`${r.kind}:${r.key}`));
+  return { ...out, rows: out.rows.map(r => { const k = `${r.kind}:${r.key}`; return !WRITES.has(r.change) ? r : waiting.has(k) ? { ...r, waiting: true, note: 'Waiting for approval here: it is left as it is' } : locked.has(k) ? { ...r, locked: true, note: 'Locked here by somebody else: it is left as it is' } : r; }),
+    waiting: Array.from(waiting), locked: Array.from(locked), keptLive: await keptLiveOf(p.id, bundle, approval), keptTunable: approval ? await keptTunableOf(p.id, bundle) : [], keptApis: approval ? await keptApisOf(p.id, bundle) : [], notAllowed: await notAllowed(p, bundle, new Set(todo.map(r => `${r.kind}:${r.key}`)), user) };
 }
 const WRITES = new Set<string>(['added', 'changed', 'conflict']);
 
@@ -233,6 +233,34 @@ async function waitingHere(projectId: string, bundle: Bundle): Promise<Set<strin
     for (const x of await d.findMany({ where: { projectId, reviewState: 'PENDING' }, select: { slug: true } })) if (keys.includes(x.slug)) out.add(`${kind}:${x.slug}`); };
   await pending('rules', prisma.rule); await pending('flows', prisma.flow); await pending('apis', prisma.apiSpec);
   return out;
+}
+
+const needsApproval = async (projectId: string) => (await import('../services/governance.service.js')).reviewRequired(projectId);
+
+/** Rules and flows of the bundle that somebody else locked here (an API has no lock; a flow does not say who locked it). */
+async function lockedHere(projectId: string, bundle: Bundle, user: AuthUser): Promise<Set<string>> {
+  const has = (kind: Kind, slug: string) => (bundle.parts[kind] || []).some(x => x.key === slug);
+  const rules = (await prisma.rule.findMany({ where: { projectId, locked: true }, select: { slug: true, lockedById: true } })).filter(r => r.lockedById !== user.userId && has('rules', r.slug));
+  const flows = (await prisma.flow.findMany({ where: { projectId, locked: true }, select: { slug: true } })).filter(f => has('flows', f.slug));
+  return new Set([...rules.map(r => `rules:${r.slug}`), ...flows.map(f => `flows:${f.slug}`)]);
+}
+
+/** Live settings the bundle would take the live mark off. */
+async function keptTunableOf(projectId: string, bundle: Bundle): Promise<string[]> {
+  const off = (bundle.parts.productSettings || []).filter(s => !s.tunable).map(s => String(s.key).toLowerCase()); if (!off.length) return [];
+  return (await prisma.productSetting.findMany({ where: { projectId, deletedAt: null, tunable: true }, select: { name: true } })).map(r => r.name).filter(n => off.includes(n.toLowerCase()));
+}
+
+/** What the bundle would change for the callers of a live API: its address, the flow behind an operation, a new operation. In words. */
+async function keptApisOf(projectId: string, bundle: Bundle): Promise<{ key: string; kept: string[] }[]> {
+  const inBundle = bundle.parts.apis || []; if (!inBundle.length) return [];
+  const live = await prisma.apiSpec.findMany({ where: { projectId, status: 'PUBLISHED' }, include: { operations: true } });
+  const slugs = new Map((await prisma.flow.findMany({ where: { projectId }, select: { id: true, slug: true } })).map(f => [f.id, f.slug]));
+  return inBundle.flatMap(s => { const h = live.find(x => x.slug === s.key); if (!h) return []; const kept: string[] = [];
+    if ((s.basePath && s.basePath !== h.basePath) || (s.version || 1) !== h.version) kept.push(`the address stays /${h.basePath}/v${h.version}`);
+    for (const o of s.operations || []) { const op = h.operations.find(x => x.method === o.method && x.path === o.path);
+      if (!op) kept.push(`${o.method} ${o.path} is not added`); else if (o.flow && o.flow !== slugs.get(op.flowId)) kept.push(`${o.method} ${o.path} still runs ${slugs.get(op.flowId)}, not ${o.flow}`); }
+    return kept.length ? [{ key: s.key, kept }] : []; });
 }
 
 const KIND_NAME: Record<Kind, string> = { words: 'words', valueSets: 'lists', reasonCodes: 'reasons', productSettings: 'product values', topics: 'products', rules: 'rules', flows: 'flows', apis: 'APIs', testCases: 'test cases', connections: 'connections' };
@@ -284,9 +312,11 @@ async function notAllowed(p: { id: string; workspaceId: string }, bundle: Bundle
 /**
  * Values approved through Live settings that a bundle would put back: they stay. A setting that may be changed live belongs to
  * the approval that set it, not to a release made before it (or in another installation, which does not know of it).
+ * `held`: an import where approval is required changes no value of a live setting at all, whatever its file says of its own date
+ * and origin; it only gives a first value to a product that has none, as the settings table does.
  */
 export interface KeptLive { name: string; product: string; value: any; inRelease: any }
-export async function keptLiveOf(projectId: string, bundle: Bundle): Promise<KeptLive[]> {
+export async function keptLiveOf(projectId: string, bundle: Bundle, held = false): Promise<KeptLive[]> {
   const inBundle = bundle.parts.productSettings || []; if (!inBundle.length) return [];
   const rows = (await prisma.productSetting.findMany({ where: { projectId, deletedAt: null } })).filter(r => (r as any).tunable); if (!rows.length) return [];
   const asked = await prisma.reviewRequest.findMany({ where: { projectId, targetType: 'param_change', status: 'APPROVED' } });
@@ -299,7 +329,8 @@ export async function keptLiveOf(projectId: string, bundle: Bundle): Promise<Kep
     const row = rows.find(r => r.name.toLowerCase() === String(s.key).toLowerCase()); if (!row) continue;
     for (const [product, value] of Object.entries<any>((row.values as any) || {})) {
       const live = last.get(`${row.id}|${product}`); const inRelease = s.values?.[product] ?? null;
-      if (!live || JSON.stringify(live.to) !== JSON.stringify(value) || newer(live.at) || JSON.stringify(inRelease) === JSON.stringify(value)) continue;
+      if (JSON.stringify(inRelease) === JSON.stringify(value)) continue;
+      if (held ? value == null || value === '' : !live || JSON.stringify(live.to) !== JSON.stringify(value) || newer(live.at)) continue;
       if (bundle.source?.product && !(product in (s.values || {}))) continue;                  // a bundle of one product does not touch the others
       out.push({ name: row.name, product, value, inRelease });
     }
@@ -362,21 +393,30 @@ export async function applyBundle(projectId: string, bundle: Bundle, user: AuthU
   const { liveVersionOf } = await import('../services/live-version.js'); const { refFor } = await import('./library.js');
   const publishAsked = !!opts.publish;
   opts = { ...opts, publish: publishAsked && (!!opts.approved || !(await gov.reviewRequired(p.id))) };
+  // what is live and has its own approval (live settings, a published API) is not changed by a file somebody uploads
+  const held = !opts.approved && await gov.reviewRequired(p.id);
   const keptDraft: string[] = [];
   const skip = new Set(opts.skip || []);
   const preview = await previewOf(p, bundle);
   const todo = new Set(preview.rows.filter(r => r.change === 'added' || r.change === 'changed' || r.change === 'conflict').map(r => `${r.kind}:${r.key}`).filter(k => !skip.has(k)));
   if (opts.publish) for (const k of ['rules', 'flows'] as Kind[]) for (const x of await notLive(p.id, k, bundle.parts[k] || [])) if (!skip.has(`${k}:${x}`)) todo.add(`${k}:${x}`);
-  const waiting: string[] = [];
+  const waiting: string[] = [], locked: string[] = [];
   if (!opts.approved) {
     for (const k of await waitingHere(p.id, bundle)) if (todo.delete(k)) waiting.push(k);
+    for (const k of await lockedHere(p.id, bundle, user)) if (todo.delete(k)) locked.push(k);
     const no = await notAllowed(p, bundle, todo, user);
     if (no.length) throw new ForbiddenError(`Nothing was imported. You may not change: ${no.map(x => `${KIND_NAME[x.kind]} (${x.keys.length}): ${x.why}`).join('; ')}. Leave these parts out, or ask someone with the release right to import the bundle`);
   }
-  const keptLive = (await keptLiveOf(p.id, bundle)).filter(k => Array.from(todo).some(t => t.startsWith('productSettings:') && t.slice(16).toLowerCase() === k.name.toLowerCase()));
+  const writes = (name: string) => Array.from(todo).some(t => t.startsWith('productSettings:') && t.slice(16).toLowerCase() === name.toLowerCase());
+  const keptLive = (await keptLiveOf(p.id, bundle, held)).filter(k => writes(k.name));
+  const keptTunable = held ? (await keptTunableOf(p.id, bundle)).filter(writes) : [];
+  const keptApis = held ? (await keptApisOf(p.id, bundle)).filter(a => todo.has(`apis:${a.key}`)) : [];
   const go = (k: Kind, key: string) => todo.has(`${k}:${key}`);
   const done: string[] = [];
   const P = bundle.parts;
+  // callers keep the approved steps, reasons, lists and values of a live product until what is imported is approved
+  const { keepLive, moved, approveAsIs } = await import('./product-live.js');
+  if (todo.size) await keepLive(p.id);
 
   for (const v of P.valueSets || []) if (go('valueSets', v.key)) {
     const hit = await prisma.valueSet.findFirst({ where: { projectId: p.id, name: v.key, deletedAt: null } });
@@ -402,7 +442,7 @@ export async function applyBundle(projectId: string, bundle: Bundle, user: AuthU
     const values = bundle.source?.product && hit ? { ...((hit.values as any) || {}), ...(s.values || {}) } : { ...(s.values || {}) };
     const stay = hit ? keptLive.filter(k => k.name === hit.name) : [];
     for (const k of stay) values[k.product] = k.value;
-    if (hit) await prisma.productSetting.update({ where: { id: hit.id }, data: { values, tunable: !!s.tunable || !!stay.length } as any });
+    if (hit) await prisma.productSetting.update({ where: { id: hit.id }, data: { values, tunable: !!s.tunable || !!stay.length || (held && !!hit.tunable) } as any });
     else await prisma.productSetting.create({ data: { projectId: p.id, name: s.key, values, tunable: !!s.tunable, position: await prisma.productSetting.count({ where: { projectId: p.id, deletedAt: null } }) } as any });
     done.push(`productSettings:${s.key}`);
   }
@@ -429,6 +469,7 @@ export async function applyBundle(projectId: string, bundle: Bundle, user: AuthU
     let rule;
     if (hit) rule = await prisma.rule.update({ where: { id: hit.id }, data: { ...data, version: hit.version + 1, status: 'DRAFT' } });
     else rule = await prisma.rule.create({ data: { ...data, projectId: p.id, slug: r.key, createdById: user.userId } });
+    if (hit) await moved({ kind: 'rule', id: rule.id }, hit.topicId, rule.topicId);
     if (opts.publish) {
       const version = await (await import('../services/live-version.js')).writeLive(rule, { message: opts.message || 'Imported', userId: user.userId });
       await gov.audit(p.id, user, 'rule.publish', 'rule', rule.id, { version, via: opts.message || 'import' });
@@ -439,6 +480,7 @@ export async function applyBundle(projectId: string, bundle: Bundle, user: AuthU
     const hit = await prisma.flow.findFirst({ where: { projectId: p.id, slug: f.key } });
     const data: any = { name: f.name || f.key, kind: f.kind || 'DECISION', description: f.description ?? null, topicId: f.topic ? topicId.get(f.topic) || null : null, graph: f.graph ?? {}, inputSchema: f.inputSchema ?? undefined, outputSchema: f.outputSchema ?? undefined, schedule: f.schedule ?? undefined };
     let flow = hit ? await prisma.flow.update({ where: { id: hit.id }, data: { ...data, status: 'DRAFT' } }) : await prisma.flow.create({ data: { ...data, projectId: p.id, slug: f.key } });
+    if (hit) await moved({ kind: 'flow', id: flow.id }, hit.topicId, flow.topicId);
     if (opts.publish) {
       const v = flow.version + 1;
       await prisma.flowVersion.create({ data: { flowId: flow.id, version: v, graph: flow.graph as any, inputSchema: flow.inputSchema as any, outputSchema: flow.outputSchema as any, status: 'PUBLISHED', message: opts.message || 'Imported' } });
@@ -449,6 +491,7 @@ export async function applyBundle(projectId: string, bundle: Bundle, user: AuthU
   const flowId = new Map((await prisma.flow.findMany({ where: { projectId: p.id } })).map(f => [f.slug, f.id]));
   for (const s of P.apis || []) if (go('apis', s.key)) {
     let spec = await prisma.apiSpec.findFirst({ where: { projectId: p.id, slug: s.key } });
+    if (held && spec?.status === 'PUBLISHED') { await draftOfLive(spec, s, flowId, user); done.push(`apis:${s.key}`); continue; }
     const data = { name: s.name || s.key, basePath: s.basePath, version: s.version || 1, description: s.description ?? null };
     spec = spec ? await prisma.apiSpec.update({ where: { id: spec.id }, data: { ...data, revision: spec.revision + 1 } }) : await prisma.apiSpec.create({ data: { ...data, projectId: p.id, workspaceId: p.workspaceId, slug: s.key } });
     for (const o of s.operations || []) {
@@ -470,11 +513,27 @@ export async function applyBundle(projectId: string, bundle: Bundle, user: AuthU
     if (hit) await prisma.testCase.update({ where: { id: hit.id }, data }); else await prisma.testCase.create({ data: { ...data, projectId: p.id, name: c.name, targetType: c.targetType, targetId: target, ruleId: c.targetType === 'rule' ? target : null } });
     done.push(`testCases:${c.key}`);
   }
+  if (opts.approved) await approveAsIs((P.topics || []).map((t: any) => topicId.get(t.key)).filter((id: any): id is string => !!id), user);
   if (opts.publish) { const { invalidateArtifacts } = await import('./runner.js'); invalidateArtifacts(); }
   const { audit } = await import('../services/governance.service.js');
-  await audit(p.id, user, 'bundle.import', 'project', p.id, { source: bundle.source, exportedAt: bundle.exportedAt, applied: done.length, skipped: Array.from(skip), published: !!opts.publish, keptDraft, ...(waiting.length && { waiting }), ...(keptLive.length && { keptLive }) });
+  await audit(p.id, user, 'bundle.import', 'project', p.id, { source: bundle.source, exportedAt: bundle.exportedAt, applied: done.length, skipped: Array.from(skip), published: !!opts.publish, keptDraft, ...(waiting.length && { waiting }), ...(locked.length && { locked }), ...(keptLive.length && { keptLive }), ...(keptTunable.length && { keptTunable }), ...(keptApis.length && { keptApis }) });
   return { applied: done, skipped: Array.from(skip), notImported: preview.rows.filter(r => r.change === 'not imported'), published: !!opts.publish,
-    ...(publishAsked && !opts.publish && { note: 'Imported as drafts: this project needs approval before anything goes live' }), ...(keptDraft.length && { keptDraft }), waiting, keptLive };
+    ...(publishAsked && !opts.publish && { note: 'Imported as drafts: this project needs approval before anything goes live' }), ...(keptDraft.length && { keptDraft }), waiting, locked, keptLive, keptTunable, keptApis };
+}
+
+/** An API that callers use: its name and description change at once, the schemas of its operations wait in its draft for approval, the rest stays. */
+async function draftOfLive(spec: { id: string; draft: any; reviewState: string | null; name: string; description: string | null }, s: any, flowId: Map<string, string>, user: AuthUser) {
+  const sorted = (v: any): any => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : v ?? null);
+  const differs = (a: any, b: any) => JSON.stringify(sorted(a)) !== JSON.stringify(sorted(b));
+  const ops: Record<string, any> = { ...(spec.draft?.ops || {}) }; let n = 0;
+  for (const op of await prisma.apiOperation.findMany({ where: { specId: spec.id } })) {
+    const o = (s.operations || []).find((x: any) => x.method === op.method && x.path === op.path); if (!o || (o.flow && flowId.get(o.flow) !== op.flowId)) continue;
+    const next: any = Object.fromEntries((['requestSchema', 'responseSchema'] as const).filter(k => o[k] && differs(o[k], op[k])).map(k => [k, o[k]]));
+    const summary = 'summary' in o && differs(o.summary, op.summary) ? { summary: o.summary ?? null } : null;
+    if (summary || Object.keys(next).length) { ops[op.id] = { ...(ops[op.id] || {}), ...next, meta: { ...(ops[op.id]?.meta || {}), ...summary } }; n++; }
+  }
+  await prisma.apiSpec.update({ where: { id: spec.id }, data: { name: s.name || spec.name, description: s.description ?? spec.description,
+    ...(n && { draft: { ...(spec.draft || {}), ops, savedAt: new Date().toISOString(), savedBy: user.email || user.userId } as any, ...(spec.reviewState === 'APPROVED' && { reviewState: 'NONE' }) }) } });
 }
 
 // ---------------------------------------------------------------------------------------------- releases
@@ -502,7 +561,7 @@ export async function compareReleases(aId: string, bId: string, user: AuthUser) 
 /** Ask to roll back: an approver must agree; approving restores the old release and makes a new release equal to it. */
 export async function requestRollback(releaseId: string, note: string | undefined, user: AuthUser) {
   const rel = await prisma.release.findUnique({ where: { id: releaseId } }); if (!rel) throw new NotFoundError('Release');
-  await assertReleaser(rel.projectId, user);
+  await assertProjectReleaser(rel.projectId, user, rel.manifest);
   if (!(rel.manifest as any)?.bundle) throw new ValidationError(`Release ${rel.name} lists versions only, so it cannot be restored`);
   // the approver sees which approved live values stay as they are
   const keptLive = await keptLiveOf(rel.projectId, (rel.manifest as any).bundle);
@@ -663,17 +722,17 @@ export async function runSuites(projectId: string, user: AuthUser, failOn: 'any'
  */
 export async function promote(data: { releaseId: string; to: string }, user: AuthUser) {
   const rel = await prisma.release.findUnique({ where: { id: data.releaseId } }); if (!rel) throw new NotFoundError('Release');
-  await assertReleaser(rel.projectId, user);
+  await assertProjectReleaser(rel.projectId, user, rel.manifest);
   const path = await pathOf(rel.projectId);
   if (!path.length) throw new ValidationError('Set up the promotion path first (Release Center)');
   const want = String(data.to || ''); const i = placeOf(path, { name: want, slug: want });
   if (i < 0) throw new ValidationError(`Promote to ${path.map(s => s.name).join(', ')}`);
   const to = path[i].name.toUpperCase();
-  const { tests } = await assertReleaseMove(rel, { name: path[i].name, slug: path[i].name }, user);
   let env = (await prisma.environment.findMany({ where: { projectId: rel.projectId } })).find(e => isNamed(e, path[i].name));
+  const { tests } = await assertReleaseMove(rel, env || { name: path[i].name, slug: path[i].name }, user);
   if (!env) env = await prisma.environment.create({ data: { projectId: rel.projectId, name: path[i].name, slug: to.toLowerCase() } });
   await prisma.environment.update({ where: { id: env.id }, data: { releaseId: rel.id } });
   const { audit } = await import('../services/governance.service.js');
-  await audit(rel.projectId, user, 'release.promote', 'release', rel.id, { to });
+  await audit(rel.projectId, user, 'release.promote', 'release', rel.id, { to, environmentId: env.id, from: env.releaseId });
   return { release: rel.name, environment: to, tests: { total: tests!.total, passed: tests!.passed } };
 }

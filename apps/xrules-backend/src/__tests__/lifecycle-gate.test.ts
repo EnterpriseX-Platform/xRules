@@ -20,7 +20,7 @@ const fake: Record<string, any> = {
   ruleVersion: { findFirst: async () => null },
   topic: { findUnique: async () => null },
   testCase: { findMany: async () => cases },
-  auditLog: { create: async () => ({}) },
+  auditLog: { create: async () => ({}), findMany: async () => [] },
 };
 for (const [k, v] of Object.entries(fake)) Object.defineProperty(prisma, k, { value: v, configurable: true });
 const review = (over: any = {}) => ({ id: 'rv', projectId: P, targetType: 'rule', targetId: 'r1', status: 'PENDING', submittedBy: 'someone@x', signedOffAt: null,

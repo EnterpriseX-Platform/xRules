@@ -5,6 +5,7 @@ import { prisma } from '../config/database.js';
 import { NotFoundError } from '../utils/errors.js';
 import { tableWords } from '../services/rule-tables.js';
 import { callerText, failedSteps, inMode, runMode, runnable, servedPlan, StepFailedError, type ServedPlan } from './served.js';
+import { answering, asApproved, catalogueOf, settingRows } from './product-live.js';
 
 const SYSTEM = { userId: '__system__', email: 'test@xrules', tenantId: '*', roles: ['OWNER'] } as any;
 const REASON_KEYS = new Set(['reasons', 'reason', 'reasonText', 'outcome', 'decisionResult', 'clear', 'setDecision', '_errors', '_trace', '_unknown']);
@@ -66,12 +67,13 @@ async function sourcesOf(t: any, opts: ServeOptions, cacheMs = 0) {
 async function servingKey() { const p = (await import('./units.js')).servingPin.getStore(); return `${p?.environment ?? ''}|${p?.releaseId ?? ''}`; }
 
 export async function runTopic(topicId: string, input: any, opts: ServeOptions & { cacheMs?: number; scorecards?: boolean } = {}) {
-  const t = opts.cacheMs ? await cached(`t|${topicId}`, opts.cacheMs, () => prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }))
+  const row = opts.cacheMs ? await cached(`t|${topicId}`, opts.cacheMs, () => prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }))
     : await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
-  if (!t) throw new NotFoundError('Topic');
+  if (!row) throw new NotFoundError('Topic');
   const { withDecisionDate, decisionDateIn } = await import('../services/table-eval.js');
-  const set = topicSettings(t);
-  const { plan, overrides, release } = await sourcesOf(t, opts, opts.cacheMs);
+  const { plan, overrides, release } = await sourcesOf(row, opts, opts.cacheMs);
+  // a caller gets the approved steps and settings, the Studio the ones being worked on
+  const t = plan?.product ? asApproved(row, plan.product) : row; const set = topicSettings(t);
   // a case's own decision date wins over the topic's
   const res: any = await inMode(plan ? 'served' : 'draft', () => withDecisionDate(decisionDateIn(input) || set.decisionDate, () => runSteps(t, input, set, overrides, opts.cacheMs || 0, plan)));
   if (plan) assertDecided(res.trace, t.id, release);
@@ -89,11 +91,11 @@ function assertDecided(trace: any[], topicId: string, release: any) {
 /** A topic loaded once for many rows (batch runs): what it serves, its rules per product, the catalogue and words.
  *  decide() gives the same answer as runTopic() but reads nothing from the database after the first row of each product. */
 export async function compileTopic(topicId: string, opts: ServeOptions = {}) {
-  const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
-  if (!t) throw new NotFoundError('Topic');
+  const row = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
+  if (!row) throw new NotFoundError('Topic');
   const { withDecisionDate, decisionDateIn } = await import('../services/table-eval.js');
-  const set = topicSettings(t);
-  const { plan, overrides, release } = await sourcesOf(t, opts);
+  const { plan, overrides, release } = await sourcesOf(row, opts);
+  const t = plan?.product ? asApproved(row, plan.product) : row; const set = topicSettings(t);
   const preps = new Map<string, Promise<PreparedSteps>>();
   const prepFor = (product: string | null) => {
     let p = preps.get(product ?? ''); if (!p) { p = prepareSteps(t, product, overrides, 0, undefined, plan); preps.set(product ?? '', p); p.catch(() => preps.delete(product ?? '')); }
@@ -129,9 +131,10 @@ async function runSteps(t: any, input: any, set: ReturnType<typeof topicSettings
 /** Everything a topic run reads from the database, loaded once: the rules (settings filled for one product), flows,
  *  the order they run in, the reason catalogue and the project's words. Pure data, so a batch can reuse it for every row. */
 export type PreparedSteps = { t: any; rules: any[]; flows: any[]; order: string[]; base: any; words: string[]; plan?: ServedPlan | null };
-export async function prepareSteps(t: any, product: string | null, overrides: Record<string, any>, cacheMs = 0, input?: any, plan: ServedPlan | null = null): Promise<PreparedSteps> {
+export async function prepareSteps(row: any, product: string | null, overrides: Record<string, any>, cacheMs = 0, input?: any, plan: ServedPlan | null = null): Promise<PreparedSteps> {
+  const approved = plan?.product ?? null; const t = approved ? asApproved(row, approved) : row;
   const topicId = t.id;
-  const { withSettings } = await import('./product-settings.js');
+  const { OF_THIS, withSettings } = await import('./product-settings.js');
   // a decision replaced for this run (approval ripple, a newer library version) and settings filled for the product
   const stages: any[] = Array.isArray(t.stages) ? (t.stages as any[]) : [];
   // an archived decision never runs; once the topic has steps, a decision taken out of every step does not run either
@@ -145,10 +148,14 @@ export async function prepareSteps(t: any, product: string | null, overrides: Re
       // where each line came from is kept for the working copy only
       libraryRef: r.libraryRef && typeof r.libraryRef === 'object' ? { ...r.libraryRef, origins: undefined } : r.libraryRef };
   };
-  const loadRules = async () => Promise.all((await prisma.rule.findMany({ where: { topicId, status: { not: 'ARCHIVED' as any } }, orderBy: { createdAt: 'asc' } }))
-    .filter(r => canRun(r.id)).map(inPlan).filter(Boolean)
-    .map((x: any) => withSettings(x, input, product).catch((e: any) => ({ ...x, settingError: String(e?.message || e) }))));
-  const loadFlows = async () => (await prisma.flow.findMany({ where: { topicId, status: { not: 'ARCHIVED' as any } }, orderBy: { createdAt: 'asc' } })).filter(f => !plan || f.id in plan.flows);
+  // an approved step runs until the product is approved without it, also when it is archived or in another product now
+  const whereOf = (ids: string[]) => { const here = { topicId, status: { not: 'ARCHIVED' as any } }; return approved ? { OR: [here, { id: { in: ids } }] } : here; };
+  const loadRules = async () => {
+    const rs: any[] = (await prisma.rule.findMany({ where: whereOf(Object.keys(plan?.rules || {})), orderBy: { createdAt: 'asc' } })).filter(r => canRun(r.id)).map(inPlan).filter(Boolean);
+    const rows = approved && rs.some(r => JSON.stringify(r.definition ?? null).includes(OF_THIS)) ? await settingRows(t.projectId, approved) : undefined;
+    return Promise.all(rs.map(x => withSettings(x, input, product, rows).catch((e: any) => ({ ...x, settingError: String(e?.message || e) }))));
+  };
+  const loadFlows = async () => (await prisma.flow.findMany({ where: whereOf(Object.keys(plan?.flows || {})), orderBy: { createdAt: 'asc' } })).filter(f => !plan || f.id in plan.flows);
   const useCache = cacheMs > 0 && !Object.keys(overrides).length;
   // served and draft runs never share an entry, nor do two sets of versions
   const what = plan ? `served|${planKey(plan)}` : 'draft';
@@ -161,16 +168,19 @@ export async function prepareSteps(t: any, product: string | null, overrides: Re
   for (const r of rules) if (!order.includes(r.id)) order.push(r.id);
   for (const f of flows) if (!order.includes(f.id)) order.push(f.id);
   const { reasonCatalogue, wordPaths } = await import('../services/execute.service.js');
-  const [base, words] = await Promise.all([useCache ? cached(`c|${t.projectId}`, cacheMs, () => reasonCatalogue(t.projectId)) : reasonCatalogue(t.projectId),
+  const own = approved && catalogueOf(approved);
+  const [base, words] = own ? [own.base, own.words] : await Promise.all([useCache ? cached(`c|${t.projectId}`, cacheMs, () => reasonCatalogue(t.projectId)) : reasonCatalogue(t.projectId),
     useCache ? cached(`w|${t.projectId}`, cacheMs, () => wordPaths(t.projectId)) : wordPaths(t.projectId)]);
   return { t, rules, flows, order, base, words, plan };
 }
-const planKey = (p: ServedPlan) => `${p.release?.id ?? ''}|${Object.entries(p.rules).map(([id, r]) => `${id}@${r.version ?? ''}`).join(',')}|${Object.entries(p.flows).map(([id, v]) => `${id}@${v.version ?? (v.graph ? 'release' : 'working')}`).join(',')}`;
+const planKey = (p: ServedPlan) => `${p.release?.id ?? ''}|${p.product?.rev ?? ''}|${Object.entries(p.rules).map(([id, r]) => `${id}@${r.version ?? ''}`).join(',')}|${Object.entries(p.flows).map(([id, v]) => `${id}@${v.version ?? (v.graph ? 'release' : 'working')}`).join(',')}`;
 
 /** Run the steps on one input with what prepareSteps loaded: no database reads for decisions, tables and calculations. */
 // loaded once: a dynamic import per row goes through the module loader every time (slow in the compiled build)
 let stepMods: Promise<[typeof import('../services/execute.service.js'), typeof import('../services/table-eval.js')]> | null = null;
-export async function execSteps(prep: PreparedSteps, input: any, set: ReturnType<typeof topicSettings>, opts: { lines?: boolean } = {}) {
+export const execSteps = (prep: PreparedSteps, input: any, set: ReturnType<typeof topicSettings>, opts: { lines?: boolean } = {}) =>
+  answering({ projectId: prep.t.projectId, product: prep.plan?.product, base: prep.base }, () => stepsOf(prep, input, set, opts));
+async function stepsOf(prep: PreparedSteps, input: any, set: ReturnType<typeof topicSettings>, opts: { lines?: boolean }) {
   const { t, rules, flows, order, base, words, plan } = prep;
   const [{ executeRule }, { evaluateTable, rowMatches, usesGroupsOrReasons }] = await (stepMods ||= Promise.all([import('../services/execute.service.js'), import('../services/table-eval.js')]));
   // the list is shared between runs: each run gets its own copy to hang noReason on
@@ -290,7 +300,7 @@ export async function adoptProjectCases(projectId: string, topicId: string) {
 }
 
 /** Words a rule works out, and the text it reads them from. */
-function makes(r: any): string[] {
+export function makes(r: any): string[] {
   const d: any = r?.definition || {};
   if (Array.isArray(d.lines)) return d.lines.flatMap((l: any) => [String(l?.name || ''), ...(l?.table?.kind === 'lookup' ? (l.table.outputs || []).map(String) : [])]).filter(Boolean);
   return (d.outputs || []).map((o: any) => String(o?.name || '')).filter(Boolean);

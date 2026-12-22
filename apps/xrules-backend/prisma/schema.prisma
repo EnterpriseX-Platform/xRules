@@ -1281,6 +1281,10 @@ model Topic {
   // { decisionDate?: "2025-11-26", noReason?: { outcome, result } } — the as-of date for Today / days since,
   // and what the topic answers when no reason code fires
   settings    Json?
+  // what callers get while approval is required: the approved steps, settings, reasons, words, lists and settings-table values
+  // (platform/product-live.ts); approvedVersion counts every write of it
+  approved    Json?
+  approvedVersion Int     @default(0)
   deletedAt   DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt

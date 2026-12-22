@@ -63,11 +63,48 @@ export async function assertRight(projectId: string, user: AuthUser, area: Area,
   return assertEdit(p.id, user, area, { ...ctx, action, perm: write ? 'write' : alone });
 }
 
+const RANK = { VIEWER: 1, EDITOR: 2, ADMIN: 3 } as const; const NEEDS = { read: 1, write: 2, admin: 3 } as const;
 /**
- * Who may put a flow or an API live: whoever may submit or edit it. An approved request is the authority by itself: it goes live
+ * can(), assertEdit and assertReleaser for many projects at once: who the person is in each organization and project is read once
+ * (a fixed number of queries), the rest is decided in memory. For counts and feeds; a change itself still asks its own check.
+ */
+export async function rightsFor(projects: { id: string; workspaceId: string; visibility: string; kind: string }[], user: AuthUser) {
+  const acc = await import('../services/access.service.js'); const tm = await import('../services/testmode.service.js'); const bg = await import('../services/breakglass.service.js');
+  const at = new Map(projects.map(p => [p.id, p]));
+  const roles = new Map((projects.length ? await prisma.projectMember.findMany({ where: { userId: user.userId, projectId: { in: [...at.keys()] } }, select: { projectId: true, role: true } }) : []).map(m => [m.projectId, m.role as keyof typeof RANK]));
+  const orgs = new Map(await Promise.all(Array.from(new Set(projects.map(p => p.workspaceId))).map(async id => {
+    const [m, cfg, fix, testing] = await Promise.all([prisma.workspaceMember.findFirst({ where: { workspaceId: id, userId: user.userId } }), acc.getConfig(id), bg.activeSession(id, user.userId).catch(() => null), tm.adminBypass(user, id)]);
+    return [id, { m, model: cfg.model, teams: await acc.teamsOf(id, user, cfg), fix: !!fix, free: !!fix || testing }] as const;
+  })));
+  const orgOf = (projectId: string) => orgs.get(at.get(projectId)?.workspaceId || '');
+  const roleIn = (projectId: string): keyof typeof RANK | null => {                                 // as projectRoleFor (middleware/tenant)
+    const p = at.get(projectId), m = orgOf(projectId)?.m; if (!p || !m) return null;
+    if (m.role === 'OWNER' || m.role === 'ADMIN') return 'ADMIN';
+    if (p.kind === 'INTEGRATION') return String(m.role) === 'INTEGRATOR' ? 'EDITOR' : roles.get(p.id) ?? 'VIEWER';
+    return roles.get(p.id) ?? (p.visibility === 'PRIVATE' ? null : m.role === 'VIEWER' ? 'VIEWER' : 'EDITOR');
+  };
+  const may = (projectId: string, area: Area, action: Action, ctx: Ctx = {}) => { const o = orgOf(projectId); return !!o?.m && (o.free || acc.decide(o.m as any, o.teams, o.model, area, action, { ...ctx, projectId }).allowed); };
+  const edit = (projectId: string, area: Area, o: Ctx & { action?: Action; perm?: Permission } = {}) => {
+    const { action = 'edit', perm = 'write', ...ctx } = o; const role = roleIn(projectId);
+    return !!role && RANK[role] >= NEEDS[perm] && (!orgOf(projectId)!.teams.length || may(projectId, area, action, ctx));
+  };
+  /** `of` = the products the release holds: a team that works for some products releases only those. */
+  const release = (projectId: string, of: string[] = []) => {
+    const o = orgOf(projectId); if (!o || !edit(projectId, 'release', { action: 'release', perm: o.teams.length || o.fix ? 'write' : 'admin' })) return false;
+    const mine = o.teams.filter(t => acc.rightsIn(t, 'release').includes('release') && (!t.projects?.length || t.projects.includes(projectId)));
+    return o.free || !o.teams.length || of.every(x => mine.some(t => !t.products.length || t.products.includes(x)));
+  };
+  /** Is the person one of these promoters of a stage (team names or e-mail addresses; nobody named = everyone who releases)? */
+  const named = (projectId: string, names: string[]) => { const o = orgOf(projectId); const low = names.map(n => n.toLowerCase());
+    return !low.length || !!o && (o.free || low.includes(String(user.email || '').toLowerCase()) || o.teams.some(t => (!t.projects?.length || t.projects.includes(projectId)) && low.includes(t.name.toLowerCase()))); };
+  return { can: may, edit, release, named };
+}
+
+/**
+ * Who may put a rule, a flow or an API live: whoever may submit or edit it. An approved request is the authority by itself: it goes live
  * on behalf of the person who submitted it, also when their team changed while it waited (assertPublishable checks what was approved).
  */
-export async function assertPublisher(targetType: 'decision_flow' | 'api_spec', targetId: string, projectId: string, user: AuthUser) {
+export async function assertPublisher(targetType: 'rule' | 'decision_flow' | 'api_spec', targetId: string, projectId: string, user: AuthUser) {
   const { reviewRequired } = await import('../services/governance.service.js');
   if (await reviewRequired(projectId)) {
     const ok = await prisma.reviewRequest.findFirst({ where: { projectId, targetType, targetId, status: 'APPROVED' }, orderBy: { decidedAt: 'desc' }, select: { submittedBy: true } });

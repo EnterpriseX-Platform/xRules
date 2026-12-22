@@ -5,6 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { prisma } from '../config/database.js';
 import { AppError } from '../utils/errors.js';
 import { contentOf } from '../services/live-version.js';
+import { asApproved, contentFor, dropCopy, inRelease, keptOf, type ServedProduct } from './product-live.js';
 
 // ---------------------------------------------------------------- served or draft
 // Set where a run starts (runArtifact, a served topic) and read by whatever it reaches: a product step, a sub-flow,
@@ -79,6 +80,8 @@ export interface ServedPlan {
   flows: Record<string, { version?: number; graph?: any }>;
   /** steps that do not run because nobody approved them yet, or because the release that is live does not hold them */
   left: { id: string; name: string; why: string }[];
+  /** the approved steps, settings, reasons and lists (platform/product-live.ts); none while the organization works without approval */
+  product?: ServedProduct;
 }
 /** named: the release that is live names this step, so it is not a later addition that can wait */
 type Step = { id: string; name: string; live: boolean; named?: boolean };
@@ -123,21 +126,41 @@ async function setMark(mark: Mark, topicId: string) {
   marked.add(key);
 }
 
-export async function servedPlan(t: { id: string; projectId: string; product: string | null; name: string }): Promise<ServedPlan> {
+export async function servedPlan(row: { id: string; projectId: string; product: string | null; name: string }, o: { force?: boolean; tries?: number } = {}): Promise<ServedPlan> {
   const { servingOverrides } = await import('./units.js');
+  const { reviewRequired } = await import('../services/governance.service.js');
+  // force: approval is being switched on (keepWhatRuns)
+  const approval = o.force || await reviewRequired(row.projectId); const kept = approval ? keptOf(row) : null;
+  if (!approval && keptOf(row)) await dropCopy(row).catch(() => {});
+  let t: any = kept ? asApproved(row, kept) : row;
   const released = await servingOverrides(t);
+  if (kept && released?.scope === 'product') t = asApproved(row, await inRelease({ ...kept, rev: 0 }, released.releaseId, row.id));
   const canRun = runnable(t);
-  const [ruleRows, flowRows] = await Promise.all([
-    prisma.rule.findMany({ where: { topicId: t.id, status: { not: 'ARCHIVED' as any } }, select: { id: true, name: true, slug: true, definition: true, inputSchema: true, outputSchema: true, ruleVariables: true, version: true } }),
-    prisma.flow.findMany({ where: { topicId: t.id, status: { not: 'ARCHIVED' as any } }, select: { id: true, name: true, slug: true } }),
+  // a step stays the product's until the product is approved without it, wherever its rule or flow is now
+  const approved = new Map((kept?.items || []).map(x => [x.id, x])); const ofRelease = kept ? (released?.items || []).filter((x: any) => x.id && x.topic === row.id).map((x: any) => String(x.id)) : [];
+  const here = { topicId: t.id, status: { not: 'ARCHIVED' as any } }; const where = kept ? { OR: [here, { id: { in: [...approved.keys(), ...ofRelease] } }] } : here;
+  let [ruleRows, flowRows] = await Promise.all([
+    prisma.rule.findMany({ where, select: { id: true, name: true, slug: true, type: true, definition: true, inputSchema: true, outputSchema: true, ruleVariables: true, version: true } }),
+    prisma.flow.findMany({ where, select: { id: true, name: true, slug: true } }),
   ]);
   const plan: ServedPlan = { release: released ? { id: released.releaseId, name: released.release, scope: released.scope || 'product' } : null, rules: {}, flows: {}, left: [] };
+  // a release of the whole project holds a step that moved out since: it still answers here
+  const overrides: Record<string, any> = { ...released?.overrides }; const whole = released?.scope === 'environment';
+  if (kept && whole) for (const r of ruleRows) if (approved.has(r.id) && !(r.id in overrides)) { const x = (released!.items || []).find((i: any) => i.key === r.slug); if (x) overrides[r.id] = x.definition; }
+  if (kept && (!released || whole)) {
+    const gone = released ? [] : kept.items.filter(x => (x.kind === 'flow' || canRun(x.id)) && ![...ruleRows, ...flowRows].some(r => r.id === x.id));
+    if (gone.length) throw new NotPublishedError(`${t.product || t.name} cannot decide: ${gone.map(x => `"${x.name}"`).join(', ')} ${gone.length === 1 ? 'was' : 'were'} deleted. Bring ${gone.length === 1 ? 'it' : 'them'} back, or have the product approved without ${gone.length === 1 ? 'it' : 'them'}`, gone.map(x => ({ step: x.name, message: 'deleted' })));
+    // moved in, or put in a step: it starts when the product is approved with it
+    const working = runnable(row); const waits = [...ruleRows.filter(r => !approved.has(r.id) && (kept.held.includes(r.id) || (!canRun(r.id) && working(r.id)))), ...flowRows.filter(f => !approved.has(f.id) && kept.held.includes(f.id))];
+    plan.left.push(...waits.map(x => ({ id: x.id, name: x.name, why: 'waits for the approval of the product' })));
+    ruleRows = ruleRows.filter(r => !waits.includes(r)); flowRows = flowRows.filter(f => !waits.includes(f as any));
+  }
   // with a release live, what it holds runs; only a scorecard (it has its own release) runs from its own approved version
   const scorecards = new Set(released?.scorecards || []); const NOT_HELD = 'not in the release that is live';
   const open: string[] = [];                                                   // steps nobody had approved when the release was made
   const own: typeof ruleRows = []; const held: typeof ruleRows = [];
   for (const r of ruleRows.filter(x => canRun(x.id))) {
-    const o = released?.overrides[r.id];
+    const o = overrides[r.id];
     if (o && !o.__notInRelease) held.push(r);
     else if (!released || (!o && scorecards.has(r.slug))) own.push(r);
     else { plan.left.push({ id: r.id, name: r.name, why: NOT_HELD }); if (released.notApproved?.has(r.slug)) open.push(r.name); }
@@ -159,14 +182,16 @@ export async function servedPlan(t: { id: string; projectId: string; product: st
     ask.length ? prisma.ruleVersion.groupBy({ by: ['ruleId'], where: { ruleId: { in: ask.map(r => r.id) }, status: 'PUBLISHED' as any }, _max: { version: true } }) : [],
     ownFlows.length ? prisma.flowVersion.groupBy({ by: ['flowId'], where: { flowId: { in: ownFlows.map(f => f.id) }, status: 'PUBLISHED' as any }, _max: { version: true } }) : [],
   ]);
+  // a step that left for another product runs the version that was approved here
+  for (const x of rv) x._max.version = approved.get(x.ruleId)?.pin ?? x._max.version;
+  for (const x of fv) x._max.version = approved.get(x.flowId)?.pin ?? x._max.version;
   const versions = rv.length ? await prisma.ruleVersion.findMany({ where: { OR: rv.map(x => ({ ruleId: x.ruleId, version: x._max.version! })) } }) : [];
   const liveOf = new Map(versions.map(v => [v.ruleId, v])); const flowLive = new Map(fv.map(x => [x.flowId, x._max.version!]));
-  for (const r of held) plan.rules[r.id] = { ...contentOf(noExtra.includes(r) ? liveOf.get(r.id) : extra.get(r.slug)), definition: released!.overrides[r.id] };
+  for (const r of held) plan.rules[r.id] = { ...contentOf(noExtra.includes(r) ? liveOf.get(r.id) : extra.get(r.slug)), definition: overrides[r.id] };
   const steps: Step[] = [...own.map(r => ({ id: r.id, name: r.name, live: liveOf.has(r.id), named: !!released })), ...ownFlows.map(f => ({ id: f.id, name: f.name, live: flowLive.has(f.id), named: !!released }))];
   const complete = steps.every(s => s.live);
-  const { reviewRequired } = await import('../services/governance.service.js');
-  const required = complete || (await reviewRequired(t.projectId));
-  const { run, left } = settleUnpublished(steps, { required, settled: complete || (!released && await hasMark('served-complete', t.id)), product: t.product || t.name });
+  const required = complete || approval;
+  const { run, left } = settleUnpublished(steps, { required, settled: complete || (!released && !!kept) || (!released && await hasMark('served-complete', t.id)), product: t.product || t.name });
   plan.left.push(...left.map(({ id, name }) => ({ id, name, why: 'not published yet' })));
   for (const r of own) {
     const v = liveOf.get(r.id);
@@ -178,6 +203,14 @@ export async function servedPlan(t: { id: string; projectId: string; product: st
   // every step approved: from now on a step added later waits for its own approval without stopping the product
   if (complete && !released) await setMark('served-complete', t.id).catch(() => {});
   if (!required) await setMark('served-open', t.id).catch(() => {});
+  if (!approval) return plan;
+  const content = await contentFor(row, plan, ruleRows.map(r => ({ id: r.id, type: String(r.type), name: r.name })).concat(flowRows.map(f => ({ id: f.id, type: 'FLOW', name: f.name }))));
+  if (!content) {                                                              // the copy was written meanwhile: once more, from what it is now
+    const fresh = await prisma.topic.findFirst({ where: { id: row.id, deletedAt: null } });
+    if (!fresh || (o.tries ?? 0) > 4) throw new AppError('CONFLICT', `${t.product || t.name} is being changed: try again`, 409);
+    return servedPlan(fresh, { ...o, tries: (o.tries ?? 0) + 1 });
+  }
+  plan.product = released?.scope === 'product' ? await inRelease(content, released.releaseId, row.id) : content;
   return plan;
 }
 
@@ -215,8 +248,9 @@ export async function keepWhatRuns(workspaceId: string, userId: string): Promise
   const message = 'Live when approval was switched on';
   // a topic row has no relation to its project: the organization's projects are read first
   const projects = await prisma.project.findMany({ where: { workspaceId }, select: { id: true } });
-  for (const t of await prisma.topic.findMany({ where: { deletedAt: null, projectId: { in: projects.map(p => p.id) } }, select: { id: true, shape: true, stages: true } })) {
+  for (const t of await prisma.topic.findMany({ where: { deletedAt: null, projectId: { in: projects.map(p => p.id) } } })) {
     const canRun = runnable(t);
+    if (keptOf(t)) await dropCopy(t);                                          // from when approval was on before: not what callers get now
     if (!(await hasMark('served-complete', t.id)) && !(await hasMark('served-open', t.id))) continue;
     for (const r of await prisma.rule.findMany({ where: { topicId: t.id, status: { not: 'ARCHIVED' as any } } }))
       if (canRun(r.id) && !(await liveVersionOf(r.id))) { await writeLive(r, { message, userId }); done.rules.push(r.name); }
@@ -227,6 +261,9 @@ export async function keepWhatRuns(workspaceId: string, userId: string): Promise
       await prisma.flowVersion.create({ data: { flowId: f.id, version, graph: f.graph as any, inputSchema: f.inputSchema as any, outputSchema: f.outputSchema as any, status: 'PUBLISHED', message } });
       await prisma.flow.update({ where: { id: f.id }, data: { status: 'PUBLISHED', version } }); done.flows.push(f.name);
     }
+    // and so do its steps, settings, reasons and lists
+    const now = await prisma.topic.findFirst({ where: { id: t.id } });
+    try { if (now) await servedPlan(now, { force: true }); } catch (e) { if (!(e instanceof AppError)) throw e; }
   }
   return done;
 }

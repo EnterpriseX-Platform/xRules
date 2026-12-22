@@ -10,7 +10,7 @@ import { evaluateTable, expandForEngine, usesGroupsOrReasons } from '../services
 import { runFlow } from '../services/flow-runtime.service.js';
 import { callsFrom } from '../platform/runner.js';
 import { enterCall } from '../platform/call-chain.js';
-import { overLimit, RATE_LIMITED } from '../middleware/rateLimit.js';
+import { keyReach, keyRefusal } from '../services/apikeys.service.js';
 import { dispatch as dispatchWebhook } from '../services/webhooks.service.js';
 import { asRowError, atVersion, inMode, NotPublishedError, servedRule } from '../platform/served.js';
 
@@ -20,25 +20,21 @@ const rowError = (e: any) => (e?.response?.data?.message ? { error: String(e.res
 
 // What a key may name: by id, else by alias or slug (a rule as GET /api/v1/rules finds it), always inside the key's organization
 // and, for a key that has them, its projects. Anything else is not found, also when another organization has it.
-const reach = (k: any) => ({ project: { workspaceId: k.workspaceId as string }, ...(k.projectIds?.length && { projectId: { in: k.projectIds as string[] } }) });
 const WITH_PROJECT = { project: { include: { workspace: true } } } as const;
 async function resolveFlow(ref: string, key: any) {
-  const by = (where: any) => prisma.flow.findFirst({ where: { ...where, ...reach(key) }, orderBy: { createdAt: 'asc' }, include: WITH_PROJECT });
+  const by = (where: any) => prisma.flow.findFirst({ where: { ...where, ...keyReach(key) }, orderBy: { createdAt: 'asc' }, include: WITH_PROJECT });
   return await by({ id: ref }) ?? await by({ slug: ref }) ?? by({ alias: ref });
 }
 async function resolveRule(ref: string, key: any) {
-  const by = (where: any) => prisma.rule.findFirst({ where: { ...where, ...reach(key) }, orderBy: { createdAt: 'asc' }, include: WITH_PROJECT });
+  const by = (where: any) => prisma.rule.findFirst({ where: { ...where, ...keyReach(key) }, orderBy: { createdAt: 'asc' }, include: WITH_PROJECT });
   return await by({ id: ref }) ?? await by({ alias: ref }) ?? by({ slug: ref });
 }
 
 /** May this key run a rule or a flow by its name, and is it inside its calls a minute? Answers the refusal itself. A list of inputs is one call. */
 function mayRun(req: Request, res: Response): boolean {
-  const k = req.apiKey as any;
-  const no = (status: number, error: { code: string; message: string }) => { res.status(status).json({ success: false, error }); return false; };
-  if (!k.scopes.includes('execute')) return no(403, { code: 'FORBIDDEN', message: 'API key does not have execute scope' });
-  // a key limited to chosen REST APIs may call only those, never a rule or a flow directly
-  if (k.specIds?.length || k.operationIds?.length) return no(403, { code: 'KEY_LIMITED_TO_APIS', message: 'This API key may only call its REST APIs' });
-  return overLimit(req, res, k) ? no(429, RATE_LIMITED) : true;
+  const no = keyRefusal(req, res, req.apiKey!);
+  if (no) res.status(no.status).json({ success: false, error: { code: no.code, message: no.message } });
+  return !no;
 }
 
 // Single-row solve (extracted to share with bulk).

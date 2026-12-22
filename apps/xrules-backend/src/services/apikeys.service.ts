@@ -1,7 +1,9 @@
 import crypto from 'crypto';
+import type { Request, Response } from 'express';
 import { prisma } from '../config/database.js';
-import { NotFoundError, ForbiddenError, ValidationError } from '../utils/errors.js';
+import { AppError, NotFoundError, ForbiddenError, UnauthorizedError, ValidationError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
+import { overLimit, RATE_LIMITED } from '../middleware/rateLimit.js';
 
 const KEY_PREFIX = 'xr_live_';
 
@@ -196,4 +198,38 @@ export async function validateApiKey(rawKey: string) {
     rateLimitPerMin: apiKey.rateLimitPerMin,
     prefix: apiKey.prefix,
   };
+}
+
+// ---------------------------------------------------------------- what a key may do: the one check of every public route
+/** The limits an admin set on a key (validateApiKey gives them). Empty lists = no limit. */
+export interface KeyLimits { keyId: string; workspaceId: string; scopes: string[]; specIds?: string[]; operationIds?: string[]; projectIds?: string[]; rateLimitPerMin?: number | null }
+
+/**
+ * May this key make this call: its scope, not limited to chosen REST APIs (`apis`: a route those keys may use too), and inside
+ * its calls a minute? null = yes. Asked before anything is looked up, so a refusal does not tell which names exist.
+ */
+export function keyRefusal(req: Request, res: Response, k: KeyLimits, o: { scope?: 'execute' | 'read'; apis?: boolean } = {}): { status: number; code: string; message: string } | null {
+  const scope = o.scope ?? 'execute';
+  if (!k.scopes?.includes(scope)) return { status: 403, code: 'FORBIDDEN', message: `API key does not have ${scope} scope` };
+  if (!o.apis && (k.specIds?.length || k.operationIds?.length)) return { status: 403, code: 'KEY_LIMITED_TO_APIS', message: 'This API key may only call its REST APIs' };
+  return overLimit(req, res, k) ? { status: 429, ...RATE_LIMITED } : null;
+}
+
+/** What a key may name, as a filter on rows with a project: inside its organization and, for a key that has them, its projects. Anything else is not found. */
+export const keyReach = (k: Pick<KeyLimits, 'workspaceId' | 'projectIds'>) => ({ project: { workspaceId: k.workspaceId }, ...(k.projectIds?.length && { projectId: { in: k.projectIds } }) });
+/** The same for something known by its project's id (a product, a decision). */
+export async function keyReaches(k: Pick<KeyLimits, 'workspaceId' | 'projectIds'>, projectId: string | null | undefined): Promise<boolean> {
+  if (!projectId || (k.projectIds?.length && !k.projectIds.includes(projectId))) return false;
+  return (await prisma.project.findUnique({ where: { id: projectId }, select: { workspaceId: true } }))?.workspaceId === k.workspaceId;
+}
+
+/** The key of this request, once it may make the call; throws the refusal. */
+export async function keyToRun(req: Request, res: Response, o?: Parameters<typeof keyRefusal>[3]): Promise<KeyLimits> {
+  const raw = req.headers['x-api-key'];
+  if (!raw) throw new UnauthorizedError('X-API-Key header is required');
+  const k = await validateApiKey(String(raw));
+  if (!k) throw new AppError('INVALID_API_KEY', 'Invalid or expired API key', 401);
+  const no = keyRefusal(req, res, k, o);
+  if (no) throw new AppError(no.code, no.message, no.status);
+  return k;
 }

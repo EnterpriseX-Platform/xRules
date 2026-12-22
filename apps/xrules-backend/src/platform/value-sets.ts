@@ -5,6 +5,7 @@ import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertProjectAccess } from '../services/_access.js';
 import { changesOf } from '../utils/changes.js';
 import type { AuthUser } from '../middleware/auth.js';
+import { keepLive } from './product-live.js';
 
 const log = async (projectId: string, user: AuthUser, action: string, id: string, meta: any) => (await import('../services/governance.service.js')).audit(projectId, user, action, 'value_set', id, meta);
 /** What changed in the values: codes added, removed, and the ones with another label or column (from → to). */
@@ -44,6 +45,7 @@ export async function saveSet(data: any, user: AuthUser) {
   if (clash) throw new ValidationError(`"${f.name}" is already a value set`);
   if (data.id) {
     const s = await prisma.valueSet.findFirst({ where: { id: data.id, projectId: p.id } }); if (!s) throw new NotFoundError('Value set');
+    await keepLive(p.id);                                                      // live products go on with the list they were approved with
     const out = await prisma.valueSet.update({ where: { id: s.id }, data: { ...f, rows: f.rows as any, groups: f.groups as any, deletedAt: null, version: s.version + 1 } });
     await log(p.id, user, 'list.update', s.id, { name: out.name, version: out.version, changes: changesOf(s, out, ['name', 'columns', 'groups']), values: rowChanges(s.rows as any[], f.rows) });
     return out;
@@ -54,13 +56,13 @@ export async function saveSet(data: any, user: AuthUser) {
 }
 export async function removeSet(id: string, user: AuthUser) {
   const s = await prisma.valueSet.findFirst({ where: { id, deletedAt: null } }); if (!s) throw new NotFoundError('Value set');
-  await assertEdit(s.projectId, user, 'data');
+  await assertEdit(s.projectId, user, 'data'); await keepLive(s.projectId);
   await prisma.valueSet.update({ where: { id }, data: { deletedAt: new Date() } });
   await log(s.projectId, user, 'list.remove', id, { name: s.name });
 }
 export async function restoreSet(id: string, user: AuthUser) {
   const s = await prisma.valueSet.findFirst({ where: { id } }); if (!s) throw new NotFoundError('Value set');
-  await assertEdit(s.projectId, user, 'data');
+  await assertEdit(s.projectId, user, 'data'); await keepLive(s.projectId);
   const out = await prisma.valueSet.update({ where: { id }, data: { deletedAt: null } });
   await log(s.projectId, user, 'list.restore', id, { name: s.name });
   return out;

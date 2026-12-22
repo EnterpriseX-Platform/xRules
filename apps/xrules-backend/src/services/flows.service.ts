@@ -14,6 +14,23 @@ async function assertInProduct(topicId: string, projectId: string, user: AuthUse
   await assertEditItem('topic', topicId, user);
 }
 
+/** The product an archived flow was a step of. Archiving takes the flow out of it, so it is read from the entry the archive left
+ *  in the audit trail: what the caller says it was is not proof. */
+async function archivedFrom(flow: { id: string; topicId: string | null }) {
+  const entry = flow.topicId ? null : await prisma.auditLog.findFirst({ where: { action: 'flow.archive', resource: 'decision_flow', resourceId: flow.id }, orderBy: { createdAt: 'desc' }, select: { details: true } });
+  const id = flow.topicId ?? (entry?.details as any)?.topicId;
+  return id ? prisma.topic.findUnique({ where: { id: String(id) }, select: { id: true, deletedAt: true } }) : null;
+}
+/** An archived flow comes back into somebody's hands: the right is asked where it was and where it goes (a product, else integration). */
+async function assertComesBack(flow: any, was: string | null, to: string | null, user: AuthUser) {
+  if (to) await assertInProduct(to, flow.projectId, user);
+  const { areaOf } = await import('./access.service.js');
+  for (const topicId of new Set([was, to])) {
+    const { area, projectId: _p, ...ref } = topicId && flow.kind === 'DECISION' ? await areaOf('topic', topicId) : { area: 'integration' as const, projectId: null, topicId: null };
+    await assertEdit(flow.projectId, user, area, { ...ref, tags: flow.tags, resourceType: 'decision_flow', resourceId: flow.id });
+  }
+}
+
 function format(flow: any) {
   return {
     id: flow.id,
@@ -114,12 +131,14 @@ export async function updateFlow(id: string, data: any, user: AuthUser) {
     update.status = data.status.toUpperCase();
     // only publishing (after approval) makes a flow live
     if (update.status === 'PUBLISHED' && flow.status !== 'PUBLISHED') throw new ValidationError('Publish the flow to put it live');
+    if (String(flow.status) === 'ARCHIVED' && update.status !== 'ARCHIVED') await assertComesBack(flow, (await archivedFrom(flow))?.id ?? null, flow.topicId, user);
   }
   const updated = await prisma.flow.update({ where: { id }, data: update });
   const { invalidateArtifacts } = await import('../platform/runner.js');
   invalidateArtifacts();
   const changed = Object.keys(update).filter(k => JSON.stringify(update[k] ?? null) !== JSON.stringify((flow as any)[k] ?? null));
   if (changed.length) await log(updated, user, 'flow.update', { changed });
+  if (update.status === 'ARCHIVED' && changed.includes('status')) await log(updated, user, 'flow.archive', { topicId: flow.topicId });
   return format(updated);
 }
 
@@ -142,7 +161,7 @@ export async function archiveFlow(id: string, user: AuthUser) {
   await assertEditItem('decision_flow', id, user);
   (await import('./lock.js')).assertEditable(flow as any, 'This decision flow');
   await prisma.flow.update({ where: { id }, data: { status: 'ARCHIVED' as any, topicId: null } });
-  await log(flow, user, 'flow.archive');
+  await log(flow, user, 'flow.archive', { topicId: flow.topicId });
   return { archived: id, was: { status: flow.status, topicId: flow.topicId } };
 }
 
@@ -150,14 +169,14 @@ export async function archiveFlow(id: string, user: AuthUser) {
 export async function restoreFlow(id: string, was: { status?: string; topicId?: string | null }, user: AuthUser) {
   const flow = await prisma.flow.findUnique({ where: { id } });
   if (!flow) throw new NotFoundError('Flow');
-  // archiving took a decision flow out of its product: putting it back is the product's right
-  if (was?.topicId) await assertInProduct(was.topicId, flow.projectId, user);
-  if (!was?.topicId || flow.kind !== 'DECISION') await assertEditItem('decision_flow', id, user);
-  if (String(flow.status) !== 'ARCHIVED') return { restored: id };
+  if (String(flow.status) !== 'ARCHIVED') { await assertEditItem('decision_flow', id, user); return { restored: id }; }
+  // no place named: back where it was, when that product is still there
+  const from = await archivedFrom(flow); const topicId = was?.topicId === undefined ? (from && !from.deletedAt ? from.id : null) : was.topicId ? String(was.topicId) : null;
+  await assertComesBack(flow, from?.id ?? null, topicId, user);
   // live again only when a published version is there; the status asked for by the caller is not an approval
   const live = was?.status === 'PUBLISHED' && !!(await prisma.flowVersion.findFirst({ where: { flowId: id, status: 'PUBLISHED' }, select: { id: true } }));
-  const status = live ? 'PUBLISHED' : was?.status && !['ARCHIVED', 'PUBLISHED'].includes(was.status) ? was.status : 'DRAFT';
-  await prisma.flow.update({ where: { id }, data: { status: status as any, topicId: was?.topicId ?? null } });
+  const status = live ? 'PUBLISHED' : was?.status && !['ARCHIVED', 'PUBLISHED'].includes(String(was.status).toUpperCase()) ? String(was.status) : 'DRAFT';
+  await prisma.flow.update({ where: { id }, data: { status: status as any, topicId } });
   await log(flow, user, 'flow.restore', { status: String(status).toLowerCase() });
   return { restored: id };
 }

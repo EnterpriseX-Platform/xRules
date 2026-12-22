@@ -1,10 +1,11 @@
-import { projectScope } from './scope.js';
+import { projectScope, refsInGraph, resolveRef } from './scope.js';
 // Test cases for every target (rule, decision flow, API operation), suites, the publish gate
 // and the nightly run. Cases run against the DRAFT — the thing that is about to be published.
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError, AppError } from '../utils/errors.js';
 import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
+import type { Ctx } from '../services/access.service.js';
 import { runArtifact } from './runner.js';
 import { enqueue, registerHandler, outbox } from './queue.js';
 
@@ -121,6 +122,30 @@ export async function runForTarget(targetType: string, targetId: string, userId?
   return { total: results.length, passed: results.filter(r => r.pass).length, results };
 }
 
+const kindOf = (n: any) => String(n?.type || n?.data?.kind || '').toLowerCase();
+/** A step that sends or writes something a test run does not take back. */
+const sends = (n: any) => { const d = n?.data || {}; const k = kindOf(n);
+  return k === 'dbwrite' || (k === 'dblookup' && !!d.sql && !/^\s*(select|with)\b/i.test(String(d.sql))) || (k === 'http' && String(d.method || 'GET').toUpperCase() !== 'GET') || ((k === 'notify' || k === 'notifystep') && !!d.url) || (k === 'decisionlog' && !!d.webhook) || (k === 'nextbestoffer' && d.record !== false); };
+/** A test run is a real run. Do the tests of this flow, API operation or API write to a database, call another system or send a message? */
+export async function testsReachOut(targetType: string, targetId: string): Promise<boolean> {
+  const seen = new Set<string>();
+  const flow = async (id: string | null | undefined, sub = false): Promise<boolean> => {
+    if (!id || seen.has(id)) return false; seen.add(id);
+    const f = await prisma.flow.findUnique({ where: { id }, select: { kind: true, graph: true, projectId: true } }); if (!f) return false;
+    if (f.kind !== 'DECISION' && f.kind !== 'API') return true;
+    // a sub-flow runs its published graph, the flow itself its working copy
+    const graph: any = sub ? (await prisma.flowVersion.findFirst({ where: { flowId: id, status: 'PUBLISHED' }, orderBy: { version: 'desc' }, select: { graph: true } }))?.graph : f.graph;
+    if ((graph?.nodes || []).some(sends)) return true;
+    const refs = [...refsInGraph(graph).filter(r => r.kind === 'flow').map(r => r.ref), ...(graph?.nodes || []).filter((n: any) => kindOf(n) === 'foreach' && n.data?.flow).map((n: any) => String(n.data.flow))];
+    for (const ref of refs) if (await flow((await resolveRef<any>('flow', f.projectId, ref).catch(() => null))?.id, true)) return true;
+    return false;
+  };
+  if (targetType === 'decision_flow' || targetType === 'flow') return flow(targetId);
+  if (targetType !== 'operation' && targetType !== 'api_spec') return false;
+  for (const o of await prisma.apiOperation.findMany({ where: targetType === 'operation' ? { id: targetId } : { specId: targetId }, select: { flowId: true } })) if (await flow(o.flowId)) return true;
+  return false;
+}
+
 /** Runs of a target started from the studio: the request returns at once and the page asks for the state, so a long run
  *  (many cases, a proxy that cuts slow requests) never leaves the page waiting on a request that will not answer. */
 type RunState = { id: number; running: boolean; startedAt: string; finishedAt?: string; total: number; done: number; passed: number; error?: string; again?: boolean };
@@ -202,10 +227,15 @@ type CaseRef = { targetType?: string | null; targetId?: string | null; ruleId?: 
 /** Cases belong to the team that owns what they test: only those who may edit the rule, flow, product or operation change its cases. */
 export async function assertCaseEdit(c: CaseRef, user: AuthUser) {
   const type = c.targetType || (c.ruleId ? 'rule' : 'project'); const id = String(c.targetId || c.ruleId || c.projectId || '');
-  if (type === 'operation') { const o = await prisma.apiOperation.findUnique({ where: { id }, include: { spec: { select: { projectId: true } } } }); if (o) return assertEdit(o.spec.projectId, user, 'integration'); }
-  else if (type !== 'project' && (await (await import('../services/access.service.js')).areaOf(type, id)).projectId) return assertEditItem(type, id, user);
+  const ac = await import('../services/access.service.js');
+  // cases of flows and APIs: people in no team need the integration role as well, an editor of the project is not enough
+  const integration = async (projectId: string, ctx: Omit<Ctx, 'projectId' | 'workspaceId'> = {}) => {
+    const p = await assertEdit(projectId, user, 'integration', ctx); await ac.assertCan(user, 'integration', 'edit', { ...ctx, projectId: p.id, workspaceId: p.workspaceId }); return p;
+  };
+  if (type === 'operation') { const o = await prisma.apiOperation.findUnique({ where: { id }, include: { spec: { select: { projectId: true } } } }); if (o) return integration(o.spec.projectId); }
+  else if (type !== 'project') { const { area, projectId, ...ctx } = await ac.areaOf(type, id); if (projectId) return area === 'integration' ? integration(projectId, ctx) : assertEditItem(type, id, user); }
   if (!c.projectId) throw new NotFoundError('Test case');
-  return assertEdit(c.projectId, user, type === 'operation' || type === 'decision_flow' ? 'integration' : 'products');   // the project's own cases, or what it tested is gone
+  return type === 'operation' || type === 'decision_flow' ? integration(c.projectId) : assertEdit(c.projectId, user, 'products');   // the project's own cases, or what it tested is gone
 }
 /** Several cases at once: every different thing they test is checked, once. */
 export async function assertCasesEdit(cases: CaseRef[], user: AuthUser) {

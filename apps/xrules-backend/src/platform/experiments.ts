@@ -8,7 +8,7 @@ import { prisma } from '../config/database.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEditItem, assertProjectAccess } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
-import { runTopic } from './topic-run.js';
+import { makes, runTopic, topicSettings } from './topic-run.js';
 import { pickArm } from '../services/split.js';
 import { liveVersionOf, refOfVersion, stable, writeLive } from '../services/live-version.js';
 import { planOrNull } from './served.js';
@@ -43,6 +43,17 @@ async function championOf(topicId: string): Promise<(r: any) => any> {
   return r => plan?.rules[r.id]?.definition ?? r.definition;
 }
 
+/** The arm is written into the answer under this name: over a word the product answers with, callers would lose its value. */
+async function assertArm(topicId: string, settings: any, changes: any) {
+  const arm = settings?.arm; if (arm === undefined || arm === null || arm === '') return;
+  if (typeof arm !== 'string' || arm.length > 80) throw new ValidationError('The name of the arm in the answer is a text of at most 80 characters');
+  const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); const plan = t && await planOrNull(t);
+  const rules = await prisma.rule.findMany({ where: { topicId, status: { not: 'ARCHIVED' as any } }, select: { definition: true } });
+  const own = ['reasons', 'reason', 'reasonText', 'outcome', 'decisionResult', ...[t?.settings, plan?.product?.settings].flatMap(s => Object.values(topicSettings({ settings: s }).outputs)),
+    ...[...rules, ...Object.values(plan?.rules || {}), ...Object.values<any>(changes || {}).map(c => ({ definition: c.challenger }))].flatMap(makes)];
+  if (own.some(w => String(w ?? '').toLowerCase() === arm.trim().toLowerCase())) throw new ValidationError(`"${arm}" is already part of the answer of this product: name the arm something else`);
+}
+
 /** A new challenger: copies of the chosen decisions, exactly as the champion has them. */
 export async function create(data: { topicId: string; name?: string; ruleIds?: string[]; settings?: any }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
@@ -50,6 +61,7 @@ export async function create(data: { topicId: string; name?: string; ruleIds?: s
   const rules = await prisma.rule.findMany({ where: { topicId: t.id, id: { in: (data.ruleIds || []).map(String) } } });
   const changes: any = {}; const now = await championOf(t.id);
   for (const r of rules as any[]) changes[r.id] = { name: r.name, type: r.type, champion: now(r), challenger: now(r) };
+  await assertArm(t.id, data.settings, changes);
   const e = await db.experiment.create({ data: { projectId: t.projectId, topicId: t.id, name: String(data.name || 'Challenger').slice(0, 120), changes, salt: crypto.randomBytes(8).toString('hex'), settings: data.settings ?? undefined, createdBy: who(user), percent: 10 } });
   await audit(e, user, 'experiment.create', { rules: rules.map((r: any) => r.name) });
   return e;
@@ -60,7 +72,7 @@ export async function change(id: string, data: { ruleId: string; definition?: an
   const e = await load(id); await assertEditItem('topic', e.topicId, user);
   if (['PROMOTED', 'ROLLED_BACK', 'PROMOTION_PENDING'].includes(e.status)) throw new ValidationError(`This challenger is ${e.status.toLowerCase().replace('_', ' ')}; make a new one to change it`);
   // it answers live calls: what was approved with the split is what runs
-  if (e.status === 'RUNNING' && data.ruleId) throw new ValidationError('This challenger is answering live calls: stop the split first, change it, then ask for the split again');
+  if (e.status === 'RUNNING' && (data.ruleId || data.settings || data.stickyBy !== undefined)) throw new ValidationError('This challenger is answering live calls: stop the split first, change it, then ask for the split again');
   const changes: any = { ...(e.changes || {}) };
   if (data.ruleId) {
     if (data.remove) delete changes[data.ruleId];
@@ -72,7 +84,7 @@ export async function change(id: string, data: { ruleId: string; definition?: an
   }
   const upd: any = { changes };
   if (data.name) upd.name = String(data.name).slice(0, 120);
-  if (data.settings) upd.settings = { ...(e.settings || {}), ...data.settings };
+  if (data.settings) { upd.settings = { ...(e.settings || {}), ...data.settings }; await assertArm(e.topicId, data.settings, changes); }
   if (data.stickyBy !== undefined) upd.stickyBy = data.stickyBy || null;
   const out = await db.experiment.update({ where: { id }, data: upd });
   await audit(e, user, 'experiment.change', { rule: data.ruleId ? changes[data.ruleId]?.name ?? data.ruleId : undefined, removed: !!data.remove });
@@ -207,6 +219,7 @@ export async function request(id: string, data: { action: string; percent?: numb
   if (action === 'split') {
     const p = Number(data.percent); if (!(p >= 0 && p <= 100)) throw new ValidationError('percent must be between 0 and 100');
     if (!Object.keys(e.changes || {}).length) throw new ValidationError('The challenger has no decisions to differ in yet');
+    if (p > 0) await assertArm(e.topicId, e.settings, e.changes);
   }
   if (action === 'promote' && !['DRAFT', 'RUNNING', 'PAUSED', 'PROMOTION_PENDING'].includes(e.status)) throw new ValidationError(`Cannot promote a challenger that is ${e.status.toLowerCase()}`);
   if (action === 'rollback' && e.status !== 'PROMOTED') throw new ValidationError('Only a promoted challenger can be rolled back');
@@ -220,7 +233,7 @@ export async function request(id: string, data: { action: string; percent?: numb
   const title = action === 'split' ? `${e.name}: send ${data.percent}% of calls to the challenger` : action === 'pause' ? `${e.name}: stop the split` : action === 'promote' ? `${e.name}: make the challenger the champion` : `${e.name}: roll back the promotion`;
   const r = await prisma.reviewRequest.create({ data: { projectId: e.projectId, targetType: 'experiment', targetId: id, title, submittedBy: who(user), note: data.note,
     evidence: (e.lastBacktest ? { backtest: { champion: e.lastBacktest.champion, challenger: e.lastBacktest.challenger, cases: e.lastBacktest.cases, at: e.lastBacktest.at } } : undefined) as any,
-    snapshot: { action, percent: data.percent, stickyBy: data.stickyBy, changes: action === 'promote' || action === 'split' ? e.changes : undefined } as any } });
+    snapshot: { action, percent: data.percent, stickyBy: action === 'split' && data.stickyBy === undefined ? e.stickyBy ?? null : data.stickyBy, settings: action === 'split' ? e.settings ?? null : undefined, changes: action === 'promote' || action === 'split' ? e.changes : undefined } as any } });
   if (action === 'promote') await db.experiment.update({ where: { id }, data: { status: 'PROMOTION_PENDING', promotedBy: who(user) } });
   await audit(e, user, `experiment.request.${action}`, { reviewId: r.id, percent: data.percent });
   return r;
@@ -234,7 +247,8 @@ export async function onDecision(review: any, approved: boolean, approver: AuthU
   let res: any = { action: s.action, applied: true };
   if (s.action === 'split') {
     // the approval covers the challenger as it was when the split was asked for
-    if (s.changes && Number(s.percent) > 0 && JSON.stringify(stable(s.changes)) !== JSON.stringify(stable(e.changes))) throw new ValidationError('The challenger changed after the split was asked for: ask again');
+    const differs = (a: any, b: any) => JSON.stringify(stable(a ?? null)) !== JSON.stringify(stable(b ?? null));
+    if (Number(s.percent) > 0 && ((s.changes && differs(s.changes, e.changes)) || (s.settings !== undefined && differs(s.settings, e.settings)))) throw new ValidationError('The challenger changed after the split was asked for: ask again');
     await db.experiment.updateMany({ where: { topicId: e.topicId, status: 'RUNNING', id: { not: e.id } }, data: { status: 'PAUSED' } });
     await db.experiment.update({ where: { id: e.id }, data: { status: Number(s.percent) > 0 ? 'RUNNING' : 'PAUSED', percent: Number(s.percent), ...(s.stickyBy !== undefined ? { stickyBy: s.stickyBy || null } : {}), approvedBy: who(approver) } });
   } else if (s.action === 'pause') {

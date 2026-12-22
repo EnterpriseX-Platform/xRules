@@ -283,7 +283,7 @@ export async function decide(id: string, input: any, opts: { record?: boolean; u
 /** An outcome for a decision: stored, then learnt by the model of the offer it is about (the top offer when not named). */
 export async function outcome(body: { decisionId: string; outcome: string; offer?: string; at?: string }, check?: (projectId: string) => Promise<void>) {
   if (!body?.decisionId || !body?.outcome) throw new ValidationError('decisionId and outcome are required');
-  const d = await prisma.adaptiveDecision.findUnique({ where: { id: body.decisionId } });
+  const d = await prisma.adaptiveDecision.findUnique({ where: { id: String(body.decisionId) } });
   if (!d) throw new NotFoundError('Decision');
   if (check) await check(d.projectId);
   if (d.outcome) throw new ValidationError(`Decision ${d.id} already has outcome ${d.outcome}`);

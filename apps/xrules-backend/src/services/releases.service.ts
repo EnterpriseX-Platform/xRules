@@ -1,7 +1,7 @@
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertProjectAccess } from './_access.js';
-import { assertReleaser } from '../platform/promotion.js';
+import { assertProjectReleaser, assertReleaser } from '../platform/promotion.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 const fmt = (r: any) => ({
@@ -36,7 +36,7 @@ export async function create(
 ) {
   if (!data.projectId || !data.name) throw new ValidationError('projectId, name required');
   // `skipAccess`: the release a rollback or an emergency revert leaves behind, approved already
-  if (!opts.skipAccess) data = { ...data, projectId: (await assertReleaser(data.projectId, user)).id };
+  if (!opts.skipAccess) data = { ...data, projectId: (await assertProjectReleaser(data.projectId, user)).id };
 
   // Snapshot rules: pick named or all PUBLISHED
   const ruleWhere: any = { projectId: data.projectId };
@@ -67,10 +67,14 @@ export async function create(
   return fmt(r);
 }
 
+/** The release right on what the release holds: one unit, or the whole project. */
+const assertMine = (r: { projectId: string; manifest: any }, user: AuthUser) => (r.manifest?.format === 'xrules-unit-release'
+  ? assertReleaser(r.projectId, user, r.manifest.kind === 'product' ? r.manifest.key : null) : assertProjectReleaser(r.projectId, user, r.manifest));
+
 export async function revoke(id: string, user: AuthUser) {
   const r = await prisma.release.findUnique({ where: { id } });
   if (!r) throw new NotFoundError('Release');
-  await assertReleaser(r.projectId, user);
+  await assertMine(r, user);
   // A release that an environment runs cannot be revoked: pin another release there first.
   const live = (await prisma.environment.findMany({ where: { projectId: r.projectId } }))
     .filter(e => e.releaseId === id || Object.values<any>((e.overrides as any)?.units || {}).some(u => u?.releaseId === id || u?.canary?.releaseId === id));
@@ -85,11 +89,12 @@ export async function revoke(id: string, user: AuthUser) {
 export async function restore(id: string, user: AuthUser, to?: string) {
   const r = await prisma.release.findUnique({ where: { id } });
   if (!r) throw new NotFoundError('Release');
-  await assertReleaser(r.projectId, user);
+  await assertMine(r, user);
   if (r.status !== 'REVOKED') return fmt(r);
   // the release of a unit that was sent back is revoked too: only one that was approved comes back
-  if ((r.manifest as any)?.format === 'xrules-unit-release' && !(r.manifest as any).imported && !(await prisma.reviewRequest.findFirst({ where: { targetType: 'unit_release', targetId: id, status: 'APPROVED' }, select: { id: true } })))
-    throw new ValidationError(`${r.name} was never approved: make a new release and ask for approval`);
+  // (an imported one that was approved where it was made has no request here)
+  if ((r.manifest as any)?.format === 'xrules-unit-release') { const asked = await prisma.reviewRequest.findMany({ where: { targetType: 'unit_release', targetId: id }, select: { status: true } });
+    if (!asked.some(q => q.status === 'APPROVED') && (asked.length || !(r.manifest as any).imported)) throw new ValidationError(`${r.name} was never approved: make a new release and ask for approval`); }
   const status = to === 'DRAFT' ? 'DRAFT' : 'PUBLISHED';
   const out = fmt(await prisma.release.update({ where: { id }, data: { status } }));
   await (await import('./governance.service.js')).audit(r.projectId, user, 'release.restore', 'release', id, { name: r.name, to: status });

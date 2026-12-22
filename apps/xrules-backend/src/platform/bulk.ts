@@ -7,6 +7,7 @@ import { assertEdit, assertProjectAccess } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { enqueue, registerHandler } from './queue.js';
 import { loadFlow, runArtifact } from './runner.js';
+import { UnknownReferenceError } from './call-chain.js';
 import { inMode, servedRule, StepFailedError } from './served.js';
 import { readSheet } from '../data/files.js';
 import { resolveBySlug } from '../services/connections.service.js';
@@ -27,35 +28,51 @@ function applyMapping(row: any, mapping: any): any {
 }
 
 /** Whose past inputs may be read: one named operation or flow of this project, never everything recorded. */
-async function pastRunsOf(projectId: string, source: any): Promise<{ operationId: string } | { flowId: string }> {
+async function pastRunsOf(projectId: string, source: any): Promise<{ where: { operationId: string } | { flowId: string }; flowId: string }> {
   const id = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
   if (id(source.operationId)) {
-    const o = await prisma.apiOperation.findFirst({ where: { id: id(source.operationId), spec: { projectId } }, select: { id: true } });
-    if (!o) throw new NotFoundError('Operation'); return { operationId: o.id };
+    const o = await prisma.apiOperation.findFirst({ where: { id: id(source.operationId), spec: { projectId } }, select: { id: true, flowId: true } });
+    if (!o) throw new NotFoundError('Operation'); return { where: { operationId: o.id }, flowId: o.flowId };
   }
   if (!id(source.flowId)) throw new ValidationError('Past inputs: name a flow (flowId) or an API operation (operationId) of this project');
   const f = await prisma.flow.findFirst({ where: { projectId, OR: [{ id: id(source.flowId) }, { slug: id(source.flowId) }] }, select: { id: true } });
-  if (!f) throw new NotFoundError('Flow'); return { flowId: f.id };
+  if (!f) throw new NotFoundError('Flow'); return { where: { flowId: f.id }, flowId: f.id };
+}
+/** Recorded inputs are what the Executions pages show: the same right to see them is asked. */
+async function assertSeesInputs(flowId: string, user: AuthUser) {
+  const { assertCapable, areaOf } = await import('../services/access.service.js');
+  await assertCapable(user, 'view_inputs', { ...(await areaOf('decision_flow', flowId)), resourceType: 'decision_flow', resourceId: flowId });
+}
+/** A data set another project shares is used only by people who can open that project. */
+async function dataSetOf(projectId: string, slug: any, user: AuthUser) {
+  const { findDataset } = await import('../data/datasets-runtime.js');
+  const ds = await findDataset(projectId, String(slug ?? ''));
+  if (ds && ds.projectId !== projectId) await assertProjectAccess(ds.projectId, user).catch(() => { throw new NotFoundError(`Data Set '${slug}'`); });
+  if (!ds?.activeSnapshotId) throw new ValidationError(`Data Set '${slug}' has no active snapshot`);
+  return ds;
 }
 
-async function loadRows(projectId: string, source: any): Promise<any[]> {
-  if (source.kind === 'rows') return source.rows || [];
+async function loadRows(projectId: string, source: any, user: AuthUser): Promise<any[]> {
+  if (source.kind === 'rows') { if (source.rows && !Array.isArray(source.rows)) throw new ValidationError('source.rows must be a list'); return source.rows || []; }
+  if (source.kind === 'file' && !source.contentBase64) throw new ValidationError('source.contentBase64 must hold the file');
   if (source.kind === 'file') return readSheet(Buffer.from(source.contentBase64, 'base64'), source.name || 'file.xlsx', source.sheet, source.headerRow || 1);
   if (source.kind === 'dataset') {
-    const { findDataset } = await import('../data/datasets-runtime.js');
-    const ds = await findDataset(projectId, source.dataset);
-    if (!ds?.activeSnapshotId) throw new ValidationError(`Data Set '${source.dataset}' has no active snapshot`);
-    const rows = await prisma.datasetRow.findMany({ where: { snapshotId: ds.activeSnapshotId }, take: source.limit || MAX_ROWS, orderBy: { idx: 'asc' }, select: { data: true } });
+    const ds = await dataSetOf(projectId, source.dataset, user);
+    const rows = await prisma.datasetRow.findMany({ where: { snapshotId: ds.activeSnapshotId! }, take: source.limit || MAX_ROWS, orderBy: { idx: 'asc' }, select: { data: true } });
     return rows.map(r => r.data);
   }
   if (source.kind === 'executions') {
     // past real inputs: of a flow (decision flow) or of an API operation (request body)
-    const where: any = { createdAt: { gte: source.since ? new Date(source.since) : new Date(Date.now() - 30 * 86400_000) }, targetType: { not: 'challenger' }, ...(await pastRunsOf(projectId, source)) };
+    const from = await pastRunsOf(projectId, source);
+    const since = source.since ? new Date(source.since) : new Date(Date.now() - 30 * 86400_000);
+    if (isNaN(since.getTime())) throw new ValidationError('source.since must be a date');
+    const where: any = { createdAt: { gte: since }, targetType: { not: 'challenger' }, ...from.where };
     const ex = await prisma.execution.findMany({ where, orderBy: { createdAt: 'desc' }, take: source.limit || 5000, select: { input: true } });
+    await assertSeesInputs(from.flowId, user);
     return ex.map(e => (source.operationId ? (e.input as any)?.body : e.input));
   }
   if (source.kind === 'sql') return query(await resolveBySlug(projectId, source.connection), source.sql, source.params || [], source.limit);
-  throw new ValidationError('source.kind must be rows, file, dataset or sql');
+  throw new ValidationError('source.kind must be rows, file, dataset, executions or sql');
 }
 
 export async function createBulkRun(data: { projectId: string; name?: string; targetType: 'decision_flow' | 'rule' | 'operation' | 'topic'; target: string; source: any; mapping?: any; concurrency?: number; compareToId?: string; writeBack?: any }, user: AuthUser) {
@@ -64,6 +81,7 @@ export async function createBulkRun(data: { projectId: string; name?: string; ta
   const p = await assertProjectAccess(data.projectId, user, 'write');
   if (data.writeBack) await assertEdit(p.id, user, 'integration');
   if (!['decision_flow', 'rule', 'operation', 'topic'].includes(data.targetType)) throw new ValidationError('targetType must be decision_flow, rule, operation or topic');
+  if (!data.source || typeof data.source !== 'object') throw new ValidationError('source says where the rows come from: { kind: rows, file, dataset, executions or sql }');
   const { checkWriteBack } = await import('./integration.js');
   const writeBack = checkWriteBack(data.writeBack);
   if (writeBack) { const { assertWritable } = await import('../data/writers.js'); try { assertWritable(await resolveBySlug(p.id, writeBack.connection), writeBack.table); } catch (e: any) { throw new ValidationError(e.message); } }
@@ -80,12 +98,16 @@ export async function createBulkRun(data: { projectId: string; name?: string; ta
   } else {
     let flowRef = data.target;
     if (data.targetType === 'operation') { const op = await prisma.apiOperation.findUnique({ where: { id: data.target } }); if (!op) throw new NotFoundError('Operation'); flowRef = op.flowId; }
-    const art = await loadFlow(p.id, flowRef, { draft: !!data.source?.draft }); targetId = art.id; targetVersion = data.source?.draft ? undefined : art.version;
+    // found anywhere in the organization; one of another organization, or of a project this person cannot open, is the same as none
+    const art = await loadFlow(p.id, flowRef, { draft: !!data.source?.draft }).catch(e => { throw e instanceof UnknownReferenceError ? new NotFoundError(data.targetType === 'operation' ? 'Operation' : 'Flow') : e; });
+    if (art.projectId !== p.id) await assertProjectAccess(art.projectId, user).catch(() => { throw new NotFoundError(data.targetType === 'operation' ? 'Operation' : 'Flow'); });
+    targetId = art.id; targetVersion = data.source?.draft ? undefined : art.version;
   }
   // a topic batch (source.batch): rows stream from the source while it runs; nothing is copied into bulk_run_rows first
   if (data.source?.batch) {
     if (data.targetType !== 'topic') throw new ValidationError('Batch mode runs a topic');
     if (!['sql', 'dataset', 'rows'].includes(data.source.kind)) throw new ValidationError('Batch mode reads a database query, a Data Set or rows');
+    if (data.source.kind === 'dataset') await dataSetOf(p.id, data.source.dataset, user);
     let total = data.source.kind === 'rows' ? (data.source.rows || []).length : 0;
     if (data.source.kind === 'sql') {
       const n = await query(await resolveBySlug(p.id, data.source.connection), `SELECT count(*) AS n FROM (${String(data.source.sql).trim().replace(/;+\s*$/, '')}) q`, data.source.params || []).catch(() => null);
@@ -98,7 +120,7 @@ export async function createBulkRun(data: { projectId: string; name?: string; ta
     await enqueue('bulk.run', { runId: run.id }, { dedupeKey: `bulk:${run.id}:start`, maxAttempts: 1 });
     return run;
   }
-  const rows = await loadRows(p.id, data.source);
+  const rows = await loadRows(p.id, data.source, user);
   if (!rows.length) throw new ValidationError('No rows to run');
   if (rows.length > MAX_ROWS) throw new ValidationError(`At most ${MAX_ROWS} rows per run`);
   const { contentBase64: _drop, rows: _r, ...rest } = data.source || {};
@@ -221,6 +243,11 @@ async function runFor(id: string, user: AuthUser, perm: 'read' | 'write' = 'read
   await assertProjectAccess(run.projectId, user, perm);
   return run;
 }
+/** The rows of a run, read by a person: rows that came from recorded calls follow the right to see their inputs. */
+async function rowsFor(id: string, user: AuthUser) {
+  const run = await runFor(id, user); const s = run.source as any;
+  if (s?.kind === 'executions') await assertSeesInputs((await pastRunsOf(run.projectId, s).catch(() => null))?.flowId ?? run.targetId, user);
+}
 export async function list(projectIdOrSlug: string, user: AuthUser) {
   const p = await assertProjectAccess(projectIdOrSlug, user);
   return prisma.bulkRun.findMany({ where: { projectId: p.id, targetType: { not: 'simulation' } }, orderBy: { createdAt: 'desc' }, take: 100 });
@@ -228,6 +255,8 @@ export async function list(projectIdOrSlug: string, user: AuthUser) {
 export const get = (id: string, user: AuthUser) => runFor(id, user);
 export async function setStatus(id: string, action: 'pause' | 'resume' | 'cancel' | 'retry_errors', user: AuthUser) {
   const run = await runFor(id, user, 'write');
+  if (run.targetType === 'simulation') throw new NotFoundError('Bulk run');   // kept in the same table, with rights of its own (/platform/sim-runs)
+  if ((action === 'resume' || action === 'retry_errors') && (run.source as any)?.writeBack) await assertEdit(run.projectId, user, 'integration');
   if (action === 'pause' && run.status === 'RUNNING') return prisma.bulkRun.update({ where: { id }, data: { status: 'PAUSED' } });
   if (action === 'cancel' && !['COMPLETED', 'CANCELLED'].includes(run.status)) return prisma.bulkRun.update({ where: { id }, data: { status: 'CANCELLED', finishedAt: new Date() } });
   if (action === 'resume' && run.status === 'PAUSED') { await prisma.bulkRun.update({ where: { id }, data: { status: 'RUNNING' } }); await enqueue('bulk.run', { runId: id }); return runFor(id, user); }
@@ -239,13 +268,13 @@ export async function setStatus(id: string, action: 'pause' | 'resume' | 'cancel
   throw new ValidationError(`Cannot ${action} a ${run.status.toLowerCase()} run`);
 }
 export async function rows(id: string, user: AuthUser, o: { status?: string; offset?: number; limit?: number }) {
-  await runFor(id, user);
+  await rowsFor(id, user);
   return prisma.bulkRunRow.findMany({ where: { runId: id, ...(o.status ? { status: o.status } : {}) }, orderBy: { idx: 'asc' }, skip: o.offset || 0, take: Math.min(o.limit || 100, 1000) });
 }
 const csvCell = (v: any) => { const s = v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 /** CSV: original columns + result, error and finding codes. Streamed in pages. */
 export async function* resultsCsv(id: string, user: AuthUser) {
-  await runFor(id, user);
+  await rowsFor(id, user);
   const first = await prisma.bulkRunRow.findFirst({ where: { runId: id }, orderBy: { idx: 'asc' } });
   const cols = Object.keys((first?.input as any) || {});
   yield '﻿' + [...cols, 'result', 'error', 'findings'].map(csvCell).join(',') + '\n';
@@ -259,7 +288,7 @@ export async function* resultsCsv(id: string, user: AuthUser) {
 }
 /** Rows whose result differs between two runs over the same input order. */
 export async function compare(id: string, otherId: string, user: AuthUser) {
-  await runFor(id, user); await runFor(otherId, user);
+  await rowsFor(id, user); await runFor(otherId, user);
   const diff = await prisma.$queryRawUnsafe<any[]>(`
     SELECT a.idx, a.status AS "now", b.status AS "before", a.input
     FROM bulk_run_rows a JOIN bulk_run_rows b ON b."runId" = $2 AND b.idx = a.idx

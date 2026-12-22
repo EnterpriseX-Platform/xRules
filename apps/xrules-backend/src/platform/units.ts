@@ -452,16 +452,18 @@ export async function requestActivate(data: { releaseId: string; env: string; at
 
 /**
  * The organization's promotion path (or the project's own) applies to release units too: a release goes live in a stage
- * only after it is live in the stage before it, when the project has that earlier environment; a frozen stage refuses (on the
- * day it goes live), and so does a stage whose promoters this person is not one of. Environments not on the path are not ordered.
+ * only after it is live in the stage before it; a frozen stage refuses (on the day it goes live), and so does a stage whose
+ * promoters this person is not one of. Environments not on the path are not ordered. A release from another installation went
+ * through its earlier stages there: it waits here only for a stage this project has.
  */
-async function assertPathOrder(r: { id: string; name: string; projectId: string }, unit: string, e: { name: string; slug: string }, user: AuthUser, at?: Date | null, anyone = false) {
+async function assertPathOrder(r: { id: string; name: string; projectId: string; manifest: any }, unit: string, e: { name: string; slug: string }, user: AuthUser, at?: Date | null, anyone = false) {
   const path = await pathOf(r.projectId); const i = placeOf(path, e);
   if (i < 0) return;
   await assertStageOpen(r.projectId, path[i], user, at && at > new Date() ? at : new Date(), anyone);
   if (i === 0) return;
   const pe = (await prisma.environment.findMany({ where: { projectId: r.projectId } })).find(x => isNamed(x, path[i - 1].name));
-  if (!pe) return;
+  if (!pe && r.manifest?.imported) return;
+  if (!pe) throw new ValidationError(`${r.name} is not live in ${path[i - 1].name} yet: this project has no environment ${path[i - 1].name}. Make it and put the release live there first (promotion path ${path.map(s => s.name).join(' → ')})`);
   if (stateOf(pe).units[unit]?.releaseId !== r.id) throw new ValidationError(`${r.name} is not live in ${pe.name} yet: put it live there first (promotion path ${path.map(s => s.name).join(' → ')})`);
 }
 
@@ -708,19 +710,22 @@ export async function exportRelease(id: string, user: AuthUser) {
   // environment values never travel: only the names of the keys the release needs
   const file = { format: 'xrules-release-bundle', formatVersion: 1, release: { name: r.name, unit: m.unit, kind: m.kind, key: m.key, unitVersion: m.unitVersion, approved: r.status === 'PUBLISHED', createdAt: r.createdAt, createdBy: m.createdBy },
     body: { format: m.format, unit: m.unit, kind: m.kind, key: m.key, unitVersion: m.unitVersion, content: m.content, pins: m.pins, requiredEnv: m.requiredEnv, overridable: m.overridable },
-    checksum: m.checksum, signature: m.signature, keyId: m.keyId, diff: m.diff, cases: m.cases };
+    checksum: m.checksum, signature: m.signature, keyId: m.keyId, diff: m.diff, cases: m.cases,
+    // that it was approved is signed too: the word "approved" alone could be written into the file by anyone
+    approval: r.status === 'PUBLISHED' ? sign(`${m.checksum}|approved`) : null };
   await audit(r.projectId, user, 'unit.export', r.id, { checksum: m.checksum });
   return file;
 }
 
 export async function importRelease(data: { projectId: string; env: string; file: any; fileName?: string; apply?: boolean; at?: string; canaryPercent?: number; autoRollback?: boolean; note?: string }, user: AuthUser) {
-  const f = typeof data.file === 'string' ? JSON.parse(data.file) : data.file;
-  if (!f || f.format !== 'xrules-release-bundle' || !f.body) throw new ValidationError('Not an xRules release file (.xrb)');
+  let f = data.file; if (typeof f === 'string') { try { f = JSON.parse(f); } catch { f = null; } }
+  if (!f || f.format !== 'xrules-release-bundle' || !f.body?.content) throw new ValidationError('Not an xRules release file (.xrb)');
   const u = parseUnit(f.body.unit); const p = await mustRelease(user, data.projectId, u);
   const steps: { step: string; ok: boolean; detail?: any }[] = [];
   // 1 signature and checksum
   const sum = checksumOf(f.body); const sumOk = sum === f.checksum;
-  let sigOk = false; try { sigOk = !!f.signature && crypto.timingSafeEqual(Buffer.from(sign(sum), 'hex'), Buffer.from(String(f.signature), 'hex')); } catch { sigOk = false; }
+  const signed = (text: string, by: any) => { try { return !!by && crypto.timingSafeEqual(Buffer.from(sign(text), 'hex'), Buffer.from(String(by), 'hex')); } catch { return false; } };
+  const sigOk = signed(sum, f.signature); const approvedAtSource = signed(`${sum}|approved`, f.approval);
   steps.push({ step: 'Checksum', ok: sumOk, detail: sumOk ? sum : `File says ${f.checksum}, content is ${sum}` });
   steps.push({ step: 'Signature', ok: sigOk, detail: sigOk ? `key ${f.keyId}` : `Not signed by this installation's key (file key ${f.keyId || 'none'}, here ${keyId()})` });
   const e = await envOf(p.id, data.env); const st = stateOf(e);
@@ -747,10 +752,17 @@ export async function importRelease(data: { projectId: string; env: string; file
   if (!ok) throw new ValidationError(`Import blocked: ${steps.filter(s => !s.ok).map(s => s.step).join(', ')}`);
   // 6 keep the release (same checksum = same release), then 7 approval to activate (scheduled / canary)
   let r = (await unitReleases(p.id, u.id)).find(x => (x.manifest as any).checksum === sum);
+  // one that nobody approved where it was made is approved here first, like a release made here
   if (!r) {
+    const waits = !approvedAtSource && await reviewRequired(p.id);
     const name = await (async () => { let n = `${f.release?.name || u.key} (imported)`; for (let i = 2; await prisma.release.findFirst({ where: { projectId: p.id, name: n } }); i++) n = `${f.release?.name || u.key} (imported ${i})`; return n; })();
-    r = await prisma.release.create({ data: { projectId: p.id, name, description: data.note || null, status: 'PUBLISHED', createdById: user.userId,
-      manifest: { ...f.body, checksum: sum, keyId: f.keyId, signature: f.signature, diff, cases: f.cases || null, createdBy: f.release?.createdBy, imported: { file: data.fileName || null, by: who(user), at: new Date().toISOString(), from: f.release?.name, approvedAtSource: !!f.release?.approved }, rules: [], flows: [], models: [] } as any } });
+    r = await prisma.release.create({ data: { projectId: p.id, name, description: data.note || null, status: waits ? 'DRAFT' : 'PUBLISHED', createdById: user.userId,
+      manifest: { ...f.body, checksum: sum, keyId: f.keyId, signature: f.signature, diff, cases: f.cases || null, createdBy: f.release?.createdBy, imported: { file: data.fileName || null, by: who(user), at: new Date().toISOString(), from: f.release?.name, approvedAtSource }, rules: [], flows: [], models: [] } as any } });
+    if (waits) {
+      const review = await prisma.reviewRequest.create({ data: { projectId: p.id, targetType: 'unit_release', targetId: r.id, title: `Release ${r.name}`, submittedBy: who(user), note: data.note || `Import of ${data.fileName || f.release?.name}`, evidence: { diff, cases: f.cases || null, dryRun: dry } as any, snapshot: { unit: u.id, area: AREA[u.kind], checksum: sum } as any } });
+      await audit(p.id, user, 'unit.release.create', r.id, { unit: u.id, version: f.body.unitVersion, checksum: sum, review: review.id, imported: true });
+      return { ...result, applied: true, releaseId: r.id, releaseName: r.name, review: review.id, waiting: `${r.name} was not approved where it was made: it waits for approval here, then ask to put it live in ${e.name}` };
+    }
   }
   const act = await requestActivate({ releaseId: r.id, env: e.name, at: data.at, canaryPercent: data.canaryPercent, autoRollback: data.autoRollback, note: data.note || `Import of ${data.fileName || f.release?.name}` }, user);
   return { ...result, applied: true, releaseId: r.id, releaseName: r.name, review: act.review };

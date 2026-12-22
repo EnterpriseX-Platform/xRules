@@ -47,21 +47,43 @@ export function secretsSet(cfg: any, at: string[] = []): string[] {
   if (!isObj(cfg)) return [];
   return Object.entries(cfg).flatMap(([k, v]) => { const p = k === 'envs' && !at.length ? at : [...at, k]; return isSecret(k) && !isObj(v) ? (v === '' || v == null ? [] : [p.join('.')]) : secretsSet(v, p); });
 }
-/** The new configuration with the stored secrets put back where the form sent none, a blank or the mask. null takes a secret away. */
-export function keepSecrets(next: any, prev: any): any {
-  if (typeof next === 'string') { const was = typeof prev === 'string' ? URL_PASS.exec(prev)?.[2] : undefined; return next.replace(URL_PASS, (all, a, p, z) => (isMask(p) ? (was ? `${a}${was}${z}` : `${a.slice(0, -1)}${z}`) : all)); }
+/**
+ * The new configuration with the stored secrets put back where the form sent none, a blank or the mask. null takes a secret away.
+ * `asked` collects the places that were left to the store; `had` = there was one to put back.
+ */
+export function keepSecrets(next: any, prev: any, asked: { at: string[]; had: boolean }[] = [], at: string[] = []): any {
+  if (typeof next === 'string') { const was = typeof prev === 'string' ? URL_PASS.exec(prev)?.[2] : undefined; return next.replace(URL_PASS, (all, a, p, z) => { if (!isMask(p)) return all; asked.push({ at, had: !!was }); return was ? `${a}${was}${z}` : `${a.slice(0, -1)}${z}`; }); }
   if (!isObj(next)) return next;
   const old = isObj(prev) ? prev : {}; const out: any = {};
   for (const [k, v] of Object.entries(next)) {
-    if (!isSecret(k) || isObj(v)) { out[k] = keepSecrets(v, old[k]); continue; }
+    if (!isSecret(k) || isObj(v)) { out[k] = keepSecrets(v, old[k], asked, [...at, k]); continue; }
     if (v === null) continue;
-    if (v === undefined || isMask(v) || String(v).trim() === '') { if (old[k] !== undefined && !isObj(old[k])) out[k] = old[k]; continue; }
+    if (v === undefined || isMask(v) || String(v).trim() === '') { const had = old[k] !== undefined && !isObj(old[k]); asked.push({ at: [...at, k], had: had && old[k] !== null && old[k] !== '' }); if (had) out[k] = old[k]; continue; }
     out[k] = v;
   }
-  for (const [k, v] of Object.entries(old)) if (!(k in next) && isSecret(k) && !isObj(v)) out[k] = v;
+  for (const [k, v] of Object.entries(old)) if (!(k in next) && isSecret(k) && !isObj(v)) { asked.push({ at: [...at, k], had: v !== null && v !== '' }); out[k] = v; }
   return out;
 }
 const configOf = (c: any) => { try { return JSON.parse(decrypt(c.configEnc)); } catch { return null; } };   // another key on this server: nothing to show
+/** The configuration for use: without it there is nothing to connect with. */
+function openConfig(c: any): any {
+  const cfg = configOf(c); if (!cfg) throw new ValidationError(`The stored settings of ${c.name} cannot be read on this server: enter all of them again, with the passwords`);
+  return cfg;
+}
+const resolved = (c: any, env?: string) => { const cfg = openConfig(c); try { return resolveConfig(c.type, cfg, env); } catch (e: any) { throw new ValidationError(`${c.name}: ${e?.message || e}`); } };
+
+const ADDRESS = /host|url|uri$|server|broker|endpoint|address|proxy|dsn|connect(ion)?_?string|^port$|_port$|Port$/i;
+/** Where a configuration connects to in an environment ('' = settings outside one): every host, port and URL, never a secret. */
+function addressOf(cfg: any, env: string): string {
+  if (!isObj(cfg)) return String(masked(cfg) ?? '');
+  const { envs, ...rest } = cfg; const out: string[] = [];
+  const walk = (x: any, at: string) => { for (const [k, v] of Object.entries<any>(isObj(x) ? x : {})) {
+    if (isObj(v)) { walk(v, `${at}${k}.`); continue; }
+    if (v == null || v === '' || isSecret(k)) continue;
+    const s = String(masked(Array.isArray(v) ? v.join(',') : String(v))).trim();
+    if (ADDRESS.test(k) || /^[a-z][a-z0-9+.-]*:\/\//i.test(s)) out.push(`${at}${k}=${s}`); } };
+  walk(env ? envs?.[env] : rest, ''); return out.sort().join('\n');
+}
 
 /** Who may change a connection: people in teams with the integration edit right, else an administrator of the project. */
 async function assertManage(projectId: string, user: AuthUser) {
@@ -76,7 +98,7 @@ const fmt = (c: any, includeSecret = false) => ({
   id: c.id, name: c.name, slug: c.slug,
   type: c.type.toLowerCase(),
   meta: c.meta,
-  config: includeSecret ? JSON.parse(decrypt(c.configEnc)) : undefined,
+  config: includeSecret ? openConfig(c) : undefined,
   projectId: c.projectId,
   createdAt: c.createdAt.toISOString(), updatedAt: c.updatedAt.toISOString(),
 });
@@ -128,10 +150,18 @@ export async function update(id: string, data: any, user: AuthUser) {
   const c = await prisma.connection.findUnique({ where: { id } });
   if (!c) throw new NotFoundError('Connection');
   await assertManage(c.projectId, user);
-  const u: any = {}; const before = JSON.parse(decrypt(c.configEnc)); let after = before;
+  const u: any = {}; const stored = configOf(c), before = stored ?? {}; let after = before;
   if (data.name) u.name = data.name;
   if (data.meta !== undefined) u.meta = data.meta;
-  if (data.config) { after = keepSecrets(data.config, before); u.configEnc = encrypt(JSON.stringify(after)); }
+  if (data.config) {
+    const asked: { at: string[]; had: boolean }[] = []; after = keepSecrets(data.config, before, asked);
+    const again = (why: string, of: typeof asked) => { const names = of.map(a => (a.at[0] === 'envs' ? a.at.slice(1) : a.at).join('.')); if (names.length) throw new ValidationError(`${why}: enter ${names.join(', ')} again`, names.map(field => ({ field, message: 'Enter it again' }))); };
+    if (!stored) again(`The stored settings of ${c.name} cannot be read on this server`, asked);
+    // a stored password goes only to the address it was given for: whoever types another address knows its password
+    const env = (a: { at: string[] }) => (a.at[0] === 'envs' ? a.at[1] || '' : '');
+    again(`The address of ${c.name} is another one and the stored secret is not sent there`, asked.filter(a => a.had && addressOf(before, env(a)) !== addressOf(after, env(a))));
+    u.configEnc = encrypt(JSON.stringify(after));
+  }
   const out = await prisma.connection.update({ where: { id }, data: u });
   const flat = (x: any, at = ''): Record<string, string> => (isObj(x) ? Object.assign({}, ...Object.entries(x).map(([k, v]) => flat(v, at ? `${at}.${k}` : k))) : { [at]: JSON.stringify(x ?? null) });
   const a = flat(before), b = flat(after); const changed = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => a[k] !== b[k]);
@@ -152,8 +182,8 @@ import { resolveConfig, test as testConnector, type ResolvedConfig } from '../da
 
 export async function resolveBySlug(projectId: string, slug: string): Promise<ResolvedConfig> {
   const c = await prisma.connection.findUnique({ where: { projectId_slug: { projectId, slug } } });
-  if (!c) throw new Error(`Connection '${slug}' not found`);
-  return resolveConfig(c.type, JSON.parse(decrypt(c.configEnc)));
+  if (!c) throw new NotFoundError(`Connection '${slug}'`);
+  return resolved(c);
 }
 
 /** Resolve by id for a caller that may work in the connection's project (Data Sets › From SQL; the caller checks the right on data). */
@@ -161,7 +191,7 @@ export async function resolveForUser(id: string, user: AuthUser, perm: 'read' | 
   const c = await prisma.connection.findFirst({ where: { OR: [{ id }, { slug: id }] } });
   if (!c) throw new NotFoundError('Connection');
   await assertProjectAccess(c.projectId, user, perm);
-  return { connection: c, rc: resolveConfig(c.type, JSON.parse(decrypt(c.configEnc))) };
+  return { connection: c, rc: resolved(c) };
 }
 
 /** Test the connection and record whether the account was verified read-only. */
@@ -169,7 +199,7 @@ export async function testConnection(id: string, user: AuthUser, env?: string) {
   const c = await prisma.connection.findUnique({ where: { id } });
   if (!c) throw new NotFoundError('Connection');
   await assertManage(c.projectId, user);
-  const rc = resolveConfig(c.type, JSON.parse(decrypt(c.configEnc)), env);
+  const rc = resolved(c, env);
   const result = await testConnector(rc);
   const meta: any = { ...(c.meta as any || {}) };
   meta.lastTest = { at: new Date().toISOString(), env: rc.env, ok: result.ok, ms: result.ms, error: result.error, readOnly: result.readOnly };

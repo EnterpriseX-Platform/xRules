@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import * as svc from '../services/flows.service.js';
 import { authMiddleware } from '../middleware/auth.js';
+import type { TraceStep } from '../services/flow-runtime.service.js';
 
 const r = Router();
 
@@ -50,27 +51,21 @@ r.post('/:id/publish', authMiddleware, async (req, res, next) => {
 // Try the flow as it is on screen (draft graph from the body, or the saved one) without publishing or an API key.
 r.post('/:id/run', authMiddleware, async (req, res, next) => {
   try {
-    const flow: any = await svc.getFlow(req.params.id, req.user!);
-    const graph = req.body?.graph || flow.graph;
-    const input = req.body?.input ?? {};
-    const { runFlow } = await import('../services/flow-runtime.service.js');
-    const { executeRule } = await import('../services/execute.service.js');
-    const { prisma } = await import('../config/database.js');
-    const wsId = flow.project?.workspaceId;
-    const trace: any[] = [];
-    const t0 = Date.now();
-    try {
-      const output = await runFlow(graph, input, async (slug: string, payload: any) => {
-        const rule = /^[a-z0-9]{20,30}$/i.test(slug)
-          ? await prisma.rule.findUnique({ where: { id: slug } })
-          : await prisma.rule.findFirst({ where: { OR: [{ slug }, { alias: slug }], ...(wsId ? { project: { workspaceId: wsId } } : {}) } });
-        if (!rule) throw new Error(`Step uses a rule that does not exist: '${slug}'`);
-        return ((await executeRule(rule.id, payload, {}, req.user!)) as any).output;
-      }, { projectId: flow.projectId, trace });
-      res.json({ success: true, data: { output, trace, duration_ms: Date.now() - t0 } });
-    } catch (e: any) {
-      res.json({ success: true, data: { error: e?.message || String(e), trace, duration_ms: Date.now() - t0 } });
-    }
+    const flow = await svc.getFlow(req.params.id, req.user!);
+    // the way it is served, on the working copies: names are looked up from the flow's own project, sub-flows run, a circle ends
+    const { callsFrom } = await import('../platform/runner.js'); const { runFlow } = await import('../services/flow-runtime.service.js');
+    const { enterCall, UnknownReferenceError } = await import('../platform/call-chain.js'); const { inMode } = await import('../platform/served.js');
+    const { resolveRef } = await import('../platform/scope.js'); const { assertProjectAccess } = await import('../services/_access.js');
+    const trace: TraceStep[] = []; const calls = callsFrom(flow.projectId, trace); const t0 = Date.now();
+    // the graph comes from the screen: what it names in another project must be open to the person who tries it
+    const open = async (kind: 'rule' | 'flow', ref: string) => {
+      const x = await resolveRef(kind, flow.projectId, String(ref));
+      if (x && x.projectId !== flow.projectId) await assertProjectAccess(x.projectId, req.user!).catch(() => { throw new UnknownReferenceError(kind === 'rule' ? 'Rule' : 'Flow', String(ref)); });
+    };
+    const done = await enterCall({ kind: 'flow', id: flow.id, name: flow.name }, () => inMode('draft', () => runFlow(req.body?.graph || flow.graph, req.body?.input ?? {},
+      async (ref, payload) => { await open('rule', ref); return calls.solve(ref, payload); },
+      { projectId: flow.projectId, trace, callFlow: async (ref, sub) => { await open('flow', ref); return calls.callFlow(ref, sub); } }))).then(output => ({ output }), (e: any) => ({ error: e?.message || String(e) }));
+    res.json({ success: true, data: { ...done, trace, duration_ms: Date.now() - t0 } });
   } catch (e) { next(e); }
 });
 

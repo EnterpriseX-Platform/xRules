@@ -391,11 +391,11 @@ export async function publishRule(id: string, user: AuthUser) {
 
   const { assertPublishable, reviewRequired } = await import('./governance.service.js');
   // With an approval the approval is the authority: the rule goes live on behalf of whoever submitted it, so the team's right
-  // is not asked again (assertPublishable below refuses without one). Without approvals, whoever may submit here publishes.
+  // is not asked again (assertPublishable below refuses without one). Without approvals, whoever may submit or edit here publishes.
   if (await reviewRequired(rule.projectId)) {
     const m = await checkMembership(rule.project.workspaceId, user.userId);
     if (!['OWNER', 'ADMIN', 'INTEGRATOR', 'MEMBER'].includes(m.role)) await assertProjectAccess(rule.projectId, user, 'write');
-  } else await assertEditItem('rule', id, user, { action: 'submit' });
+  } else await (await import('../platform/teams.js')).assertPublisher('rule', id, rule.projectId, user);
   await assertPublishable(rule.projectId, 'rule', rule.id, user);
 
   // the approved content becomes the version the API runs. A number already used for other content (an older version

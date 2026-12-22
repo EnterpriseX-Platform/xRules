@@ -5,6 +5,7 @@ import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertProjectAccess } from '../services/_access.js';
 import { changesOf } from '../utils/changes.js';
 import type { AuthUser } from '../middleware/auth.js';
+import { keepLive } from './product-live.js';
 
 const log = async (projectId: string, user: AuthUser, action: string, id: string, meta: any) => (await import('../services/governance.service.js')).audit(projectId, user, action, 'reason', id, meta);
 const FIELDS = ['code', 'text', 'outcome', 'result', 'priority'];
@@ -37,10 +38,12 @@ export async function save(data: { id?: string; projectId: string; code: string;
   const fields = { code, text, outcome, result: resultOf(data.result), priority };
   if (data.id) {
     const r = await prisma.reasonCode.findFirst({ where: { id: data.id, projectId: p.id, deletedAt: null } }); if (!r) throw new NotFoundError('Reason');
+    await keepLive(p.id);                                                      // live products go on with the reason they were approved with
     const out = await prisma.reasonCode.update({ where: { id: r.id }, data: fields });
     await log(p.id, user, 'reason.update', r.id, { name: out.code, changes: changesOf(r, out, FIELDS) });
     return out;
   }
+  await keepLive(p.id);
   const made = await prisma.reasonCode.create({ data: { projectId: p.id, ...fields } });
   await log(p.id, user, 'reason.create', made.id, { name: code, text, outcome });
   return made;
@@ -61,7 +64,7 @@ export async function bulk(data: { projectId: string; rows: { code: string; text
   if (rows.length > 2000) throw new ValidationError('At most 2,000 reasons in one import');
   const dup = rows.find((r, i) => rows.findIndex(x => x.code === r.code) !== i);
   if (dup) throw new ValidationError(`${dup.code} is in the import twice`);
-  let created = 0, updated = 0;
+  let created = 0, updated = 0; await keepLive(p.id);
   await prisma.$transaction(rows.map(r => {
     const h = have.find(x => x.code === r.code);
     if (h) { updated++; return prisma.reasonCode.update({ where: { id: h.id }, data: r }); }
@@ -75,7 +78,7 @@ export async function bulk(data: { projectId: string; rows: { code: string; text
 /** Removing a reason stamps it; lines that raise it still return the code. */
 export async function remove(id: string, user: AuthUser) {
   const r = await prisma.reasonCode.findFirst({ where: { id, deletedAt: null } }); if (!r) throw new NotFoundError('Reason');
-  await assertEdit(r.projectId, user, 'data');
+  await assertEdit(r.projectId, user, 'data'); await keepLive(r.projectId);
   await prisma.reasonCode.update({ where: { id }, data: { deletedAt: new Date() } });
   await log(r.projectId, user, 'reason.remove', id, { name: r.code, text: r.text });
   return { removed: id };

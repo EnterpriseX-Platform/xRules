@@ -3,6 +3,7 @@
 // with deletedAt. One list, one Restore.
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
+import { assertEdit, assertEditItem } from './_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 const who = (u?: AuthUser) => (u as any)?.email || u?.userId || null;
@@ -41,13 +42,25 @@ export async function list(workspaceId: string) {
   ].sort((a, b) => +new Date(b.deletedAt!) - +new Date(a.deletedAt!));
 }
 
-export async function restore(workspaceId: string, ref: string, user?: AuthUser) {
+/** The edit right where the item belongs, as for deleting it. The item is gone, so its place is read from the snapshot. */
+async function assertMayRestore(d: { kind: string; itemId: string; projectId: string | null }, s: any, user: AuthUser) {
+  if (d.kind === 'topic') return assertEditItem('topic', d.itemId, user);
+  const projectId = s?.projectId || d.projectId; if (!projectId) throw new NotFoundError('Project');
+  const at = { tags: s.tags || [], topicId: s.topicId ?? null, resourceId: d.itemId };
+  const ofProduct = async () => assertEdit(projectId, user, 'products', { ...at, resourceType: d.kind === 'rule' ? 'rule' : 'decision_flow', product: (await prisma.topic.findUnique({ where: { id: s.topicId }, select: { product: true } }))?.product ?? null });
+  if (d.kind === 'rule') return String(s.type).toUpperCase().includes('SCORECARD') ? assertEdit(projectId, user, 'models', { ...at, resourceType: 'rule' }) : s.topicId ? ofProduct() : assertEdit(projectId, user, 'shared_rules', { ...at, resourceType: 'rule' });
+  if (d.kind === 'flow') return s.topicId && s.kind === 'DECISION' ? ofProduct() : assertEdit(projectId, user, 'integration', { ...at, resourceType: 'decision_flow' });
+  return assertEdit(projectId, user, 'integration');
+}
+
+export async function restore(workspaceId: string, ref: string, user: AuthUser) {
   const [type, id] = ref.split(':');
   if (type === 'project') { await prisma.project.updateMany({ where: { id, workspaceId }, data: { deletedAt: null, deletedBy: null } }); return { restored: ref }; }
   if (type !== 'item') throw new ValidationError('Unknown item');
   const d = await prisma.deletedItem.findFirst({ where: { id, workspaceId, restoredAt: null } });
   if (!d) throw new NotFoundError('Deleted item');
   const s: any = d.snapshot;
+  await assertMayRestore(d, s, user);
   if (d.kind === 'topic') {
     await prisma.topic.update({ where: { id: d.itemId }, data: { deletedAt: null } });
     if (s.ruleIds?.length) await prisma.rule.updateMany({ where: { id: { in: s.ruleIds }, topicId: null }, data: { topicId: d.itemId } });
@@ -75,6 +88,6 @@ export async function restore(workspaceId: string, ref: string, user?: AuthUser)
     });
   } else throw new ValidationError(`Cannot restore ${d.kind}`);
   await prisma.deletedItem.update({ where: { id }, data: { restoredAt: new Date() } });
-  await prisma.auditLog.create({ data: { workspaceId, userId: user?.userId || null, action: `${d.kind}.restore`, resource: d.kind === 'api_spec' ? 'api_spec' : d.kind, resourceId: d.itemId, details: { name: d.name, projectId: d.projectId } } as any }).catch(() => {});
+  await prisma.auditLog.create({ data: { workspaceId, userId: user.userId, action: `${d.kind}.restore`, resource: d.kind === 'api_spec' ? 'api_spec' : d.kind, resourceId: d.itemId, details: { name: d.name, projectId: d.projectId } } as any }).catch(() => {});
   return { restored: ref, itemId: d.itemId };
 }

@@ -24,17 +24,25 @@ const inFix = async (workspaceId: string, user: AuthUser) => !!(await (await imp
 
 /**
  * May this person work with releases here: the release right for people in teams, an administrator of the project otherwise.
- * With `product` (a release unit of one product), a team that works for some products releases only those.
+ * With `product` (what the release holds), a team that works for some products releases only those.
  */
-export async function assertReleaser(projectId: string, user: AuthUser, product?: string | null) {
+export async function assertReleaser(projectId: string, user: AuthUser, product?: string | string[] | null) {
   const p = await assertRight(projectId, user, 'release', 'release');
-  if (!product) return p;
+  const of = (Array.isArray(product) ? product : [product]).filter(Boolean) as string[]; if (!of.length) return p;
   const { rightsIn, teamsOf } = await import('../services/access.service.js');
-  const mine = await teamsOf(p.workspaceId, user);
-  if (!mine.length || mine.some(t => rightsIn(t, 'release').includes('release') && (!t.projects?.length || t.projects.includes(p.id)) && (!t.products.length || t.products.includes(product)))) return p;
+  const mine = await teamsOf(p.workspaceId, user); if (!mine.length) return p;
+  const releasing = mine.filter(t => rightsIn(t, 'release').includes('release') && (!t.projects?.length || t.projects.includes(p.id)));
+  const not = of.filter(x => !releasing.some(t => !t.products.length || t.products.includes(x))); if (!not.length) return p;
   // a fix session or testing mode is not limited by teams
-  if (await inFix(p.workspaceId, user) || await (await import('../services/testmode.service.js')).sodBypass(user, p.workspaceId, `release:${product}`)) return p;
-  throw new ForbiddenError(`${mine.map(t => t.name).join(', ')} cannot release ${product}`);
+  if (await inFix(p.workspaceId, user) || await (await import('../services/testmode.service.js')).sodBypass(user, p.workspaceId, `release:${not.join(', ')}`)) return p;
+  throw new ForbiddenError(`${mine.map(t => t.name).join(', ')} cannot release ${not.join(', ')}`);
+}
+
+/** The same for a release of the whole project: it changes every product, those of the project now and those the release holds (`manifest`). */
+export async function assertProjectReleaser(projectId: string, user: AuthUser, manifest?: any) {
+  const p = await assertReleaser(projectId, user);
+  const topics = await prisma.topic.findMany({ where: { projectId: p.id, deletedAt: null }, select: { product: true, name: true } });
+  return assertReleaser(p.id, user, Array.from(new Set([...topics, ...(manifest?.bundle?.parts?.topics || [])].map(t => String(t.product || t.name)))));
 }
 
 /** Is this stage open now, and for this person? A fix session passes both: that is what it is for. `anyone` = freeze days only. */
@@ -53,19 +61,30 @@ export async function assertStageOpen(projectId: string, stage: Stage, user: Aut
   throw new ForbiddenError(`Only ${names.join(', ')} may promote to ${stage.name}`);
 }
 
+/** Did this release run in this environment before? The audit trail knows: put there (pinned, promoted, rolled back), or replaced there by another. */
+async function ranHere(workspaceId: string, rel: { id: string; name: string }, env: { id?: string; name: string; slug: string }) {
+  if (!env.id) return false;                                                 // not made yet
+  const has = (key: string, equals: string) => ({ details: { path: [key], equals } });
+  if (await prisma.auditLog.findFirst({ where: { workspaceId, action: 'environment.pin', resourceId: env.id, OR: [has('releaseId', rel.id), has('from', rel.id), has('from', rel.name)] }, select: { id: true } })) return true;
+  const moves = await prisma.auditLog.findMany({ where: { workspaceId, action: 'release.promote', OR: [{ resourceId: rel.id }, has('from', rel.id)] }, select: { resourceId: true, details: true } });
+  return moves.some(m => { const d: any = m.details || {}; return d.environmentId ? d.environmentId === env.id : m.resourceId === rel.id && isNamed(env, String(d.to || '')); });
+}
+
 /**
  * The one check before a release of the whole project goes into an environment (promote and pin): the release right, not revoked,
  * and when the environment is a stage of the path: open for this person today, live in the stage before it, every product ready
- * to go live where the stage needs approval, and no test that passed before fails now.
+ * to go live where the stage needs approval, and no test that passed before fails now. A release that ran in this environment before
+ * goes back at once: the order and the checks of today's drafts say nothing about it.
  */
-export async function assertReleaseMove(rel: { id: string; name: string; projectId: string; status: string; manifest: any }, env: { name: string; slug: string }, user: AuthUser) {
-  const p = await assertReleaser(rel.projectId, user);
+export async function assertReleaseMove(rel: { id: string; name: string; projectId: string; status: string; manifest: any }, env: { id?: string; name: string; slug: string }, user: AuthUser) {
+  const p = await assertProjectReleaser(rel.projectId, user, rel.manifest);
   if (rel.status === 'REVOKED') throw new ValidationError(`${rel.name} is revoked: undo the revoke first`);
   if (rel.manifest?.format === 'xrules-unit-release') throw new ValidationError(`${rel.name} is the release of one unit: put it live from Release units`);
   const path = await pathOf(p.id); const i = placeOf(path, env);
   if (i < 0) return { stage: null, tests: null };
   const stage = path[i];
   await assertStageOpen(p.id, stage, user);
+  if (await ranHere(p.workspaceId, rel, env)) return { stage, tests: { ok: true, total: 0, passed: 0, regressions: 0 } };
   if (i > 0) {
     const before = path[i - 1]; const pe = (await prisma.environment.findMany({ where: { projectId: p.id } })).find(e => isNamed(e, before.name));
     if (pe?.releaseId !== rel.id) throw new ValidationError(`${rel.name} is not live in ${before.name} yet: promote it there first`);
