@@ -18,6 +18,7 @@ import { home } from '../platform/home.js';
 import { buildPlan } from '../platform/sim-plan.js';
 import { runTopic } from '../platform/topic-run.js';
 import { planOrNull } from '../platform/served.js';
+import { forgetEnvironments } from '../platform/units.js';
 
 for (const [t, k] of [['ruleVersion', 'ruleId'], ['flowVersion', 'flowId']] as const) Object.assign((prisma as any)[t], { groupBy: async (a: any) => {
   const m = new Map<string, number>(); for (const r of await (prisma as any)[t].findMany({ where: a.where })) m.set(r[k], Math.max(m.get(r[k]) ?? 0, r.version));
@@ -52,7 +53,7 @@ const flowsOf = async () => Object.keys((await planOrNull(T()))!.flows);
 let cp: any, appr: any, arch: any, risk: any, boss: any;
 
 beforeEach(() => {
-  reset(); process.env.XRULES_REQUIRE_REVIEW = ''; delete process.env.XRULES_ENV;
+  reset(); forgetEnvironments(); process.env.XRULES_REQUIRE_REVIEW = ''; delete process.env.XRULES_ENV;
   [cp, appr, arch, risk] = ['cp', 'appr', 'arch', 'risk'].map(x => person(x)); boss = person('boss', 'ADMIN');
   setTeams([['Credit Policy', 'cp'], ['Policy Approver', 'appr'], ['Architecture', 'arch'], ['Risk Modeling', 'risk']].map(([name, m]) => ({ name, members: [m] })));
   approval(true);

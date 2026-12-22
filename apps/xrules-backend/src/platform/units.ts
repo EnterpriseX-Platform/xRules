@@ -883,6 +883,8 @@ async function hasUnitContent(id: string) {
 }
 const legacy = new Map<string, Promise<any>>();
 const envCache = new Map<string, { at: number; v: Promise<any> }>();
+/** Tests start from nothing: what an environment holds is remembered for three seconds. */
+export const forgetEnvironments = () => envCache.clear();
 function cachedEnv(projectId: string, name: string) {
   const k = `${projectId}|${name}`; const c = envCache.get(k);
   if (c && Date.now() - c.at < 3000) return c.v;

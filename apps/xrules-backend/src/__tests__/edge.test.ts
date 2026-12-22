@@ -128,8 +128,8 @@ test('connections and webhooks of an organization: refused addresses, and ordina
   await assert.rejects(hook('http://engine-svc:50051/'), no); assert.equal(made.length, 0);
   await hook('https://outside.test/in'); await hook('http://office.test/in'); assert.equal(made.length, 2);
   await assert.rejects(hooks.update('h', { url: 'http://127.0.0.1/' }, { userId: 'u1' } as any), no); await hooks.update('h', { active: false }, { userId: 'u1' } as any);
-  const deliver = async (url: string) => { hits = []; stub('webhook', { findMany: async () => [{ id: 'h', url, secret: 's', ruleIds: [] }] }); hooks.dispatch('execute.success', { a: 1 }, { workspaceId: 'w1' }); await new Promise(ok => setTimeout(ok, 150)); return hits.length; };
-  setEnv({}); assert.equal(await deliver(`http://inside.test:${port}/in`), 1); assert.match(hits[0].headers['x-xrules-signature'], /^sha256=/); assert.equal(JSON.parse(hits[0].body).data.a, 1);
+  const deliver = async (url: string, want = 0) => { hits = []; stub('webhook', { findMany: async () => [{ id: 'h', url, secret: 's', ruleIds: [] }] }); hooks.dispatch('execute.success', { a: 1 }, { workspaceId: 'w1' }); for (let i = 0; i < 40 && !(want ? hits.length : i >= 3); i++) await new Promise(ok => setTimeout(ok, 50)); return hits.length; };
+  setEnv({}); assert.equal(await deliver(`http://inside.test:${port}/in`, 1), 1); assert.match(hits[0].headers['x-xrules-signature'], /^sha256=/); assert.equal(JSON.parse(hits[0].body).data.a, 1);
   setEnv(LIVE); assert.equal(await deliver(`http://inside.test:${port}/in`), 0);
   setEnv({}); assert.deepEqual(await httpGet({ type: 'http', cfg: { baseUrl: `http://inside.test:${port}` } } as any, '/a'), { ok: true, got: '' });
 });
