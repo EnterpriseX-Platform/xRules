@@ -81,7 +81,7 @@ export async function setLock(id: string, locked: boolean, user: AuthUser) {
 export async function findByAlias(projectId: string, alias: string, user: AuthUser) {
   const project = await prisma.project.findUnique({ where: { id: projectId } });
   if (!project) throw new NotFoundError('Project');
-  await checkMembership(project.workspaceId, user.userId);
+  await checkMembership(project.workspaceId, user.userId, undefined, 'Project');
   const rule = await prisma.rule.findUnique({
     where: { projectId_alias: { projectId, alias } },
     include: { project: { include: { workspace: true } }, createdBy: true, _count: { select: { executions: true } } },
@@ -106,13 +106,20 @@ export async function setAlias(id: string, alias: string, user: AuthUser) {
   return formatRule(updated);
 }
 
-async function checkMembership(workspaceId: string, userId: string, requiredRoles?: string[]) {
+/** The topic and folder a rule or flow is put in belong to its own project; any other id does not exist for it. */
+export async function assertOwnPlace(projectId: string, at: { topicId?: unknown; folderId?: unknown }) {
+  if (at.topicId && !(await prisma.topic.findFirst({ where: { id: String(at.topicId), projectId }, select: { id: true } }))) throw new NotFoundError('Topic');
+  if (at.folderId && !(await prisma.folder.findFirst({ where: { id: String(at.folderId), projectId }, select: { id: true } }))) throw new NotFoundError('Folder');
+}
+
+async function checkMembership(workspaceId: string, userId: string, requiredRoles?: string[], what = 'Rule') {
   const membership = await prisma.workspaceMember.findFirst({
     where: { workspaceId, userId },
   });
 
+  // someone else's organization: the same answer as an id that does not exist
   if (!membership) {
-    throw new ForbiddenError('Access denied');
+    throw new NotFoundError(what);
   }
 
   if (requiredRoles && !requiredRoles.includes(membership.role)) {
@@ -133,7 +140,7 @@ export async function listRules(projectIdOrSlug: string, user: AuthUser, statusF
     throw new NotFoundError('Project');
   }
 
-  await checkMembership(project.workspaceId, user.userId);
+  await checkMembership(project.workspaceId, user.userId, undefined, 'Project');
 
   const where: any = { projectId: project.id };
   if (statusFilter) {
@@ -222,7 +229,7 @@ export async function assertNewRule(projectId: string, d: { type?: string; topic
   if (d.topicId && !t) throw new NotFoundError('Topic');
   const models = isCard(d);
   const p = await assertEdit(projectId, user, models ? 'models' : t ? 'products' : 'shared_rules', { product: models ? null : t?.product ?? null, topicId: models ? null : d.topicId ?? null, tags: d.tags });
-  if (t && t.projectId !== p.id) throw new ValidationError('The product is in another project');
+  if (t && t.projectId !== p.id) throw new NotFoundError('Topic');
   return p;
 }
 
@@ -231,6 +238,7 @@ export async function createRule(data: NewRule, user: AuthUser) {
     throw new ValidationError('Project ID and name are required');
   }
   const project = await assertNewRule(data.project_id, { type: data.type, topicId: data.topic_id }, user);
+  await assertOwnPlace(project.id, { topicId: data.topic_id, folderId: data.folder_id });
   const rule = await insertRule({ ...data, project_id: project.id }, user);
   await (await import('./governance.service.js')).audit(project.id, user, 'rule.create', 'rule', rule.id, { name: rule.name, type: rule.type });
   return rule;
@@ -304,10 +312,10 @@ export async function updateRule(
     throw new NotFoundError('Rule');
   }
 
+  if (!opts.approved) await assertEditItem('rule', id, user);
   if (rule.locked && rule.lockedById !== user.userId) {
     throw new ValidationError('Rule is locked. Unlock it before editing.');
   }
-  if (!opts.approved) await assertEditItem('rule', id, user);
   (await import('./lock.js')).assertEditable(rule as any, 'This rule', data as any);
   // tags can put a rule in another area: the person needs the right there too
   if (!opts.approved && (data as any).tags !== undefined) await (await import('../platform/listviews.js')).assertTags('rule', id, (data as any).tags, user);
@@ -328,6 +336,7 @@ export async function updateRule(
   }
   if ((data as any).strategy) updateData.strategy = String((data as any).strategy).toUpperCase();
   if ((data as any).ruleVariables !== undefined) updateData.ruleVariables = (data as any).ruleVariables;
+  await assertOwnPlace(rule.projectId, { folderId: (data as any).folderId });
   if ((data as any).folderId !== undefined) updateData.folderId = (data as any).folderId;
   if ((data as any).tags !== undefined) updateData.tags = (data as any).tags;
   if (data.status) updateData.status = data.status.toUpperCase();
@@ -393,12 +402,6 @@ export async function publishRule(id: string, user: AuthUser) {
   if (!rule) {
     throw new NotFoundError('Rule');
   }
-  // an AI rule without a model would only fail when it runs: say so now
-  if (rule.type === 'AI_AGENT') {
-    const ai = await import('./ai-models.service.js');
-    if (!(await ai.resolve(rule.project.workspaceId, 'ai_rules'))) throw new ValidationError('No AI model connected: this AI rule cannot go live until one is connected');
-  }
-
   const { assertPublishable, reviewRequired } = await import('./governance.service.js');
   // With an approval the approval is the authority: the rule goes live on behalf of whoever submitted it, so the team's right
   // is not asked again (assertPublishable below refuses without one). Without approvals, whoever may submit or edit here publishes.
@@ -406,6 +409,11 @@ export async function publishRule(id: string, user: AuthUser) {
     const m = await checkMembership(rule.project.workspaceId, user.userId);
     if (!['OWNER', 'ADMIN', 'INTEGRATOR', 'MEMBER'].includes(m.role)) await assertProjectAccess(rule.projectId, user, 'write');
   } else await (await import('../platform/teams.js')).assertPublisher('rule', id, rule.projectId, user);
+  // an AI rule without a model would only fail when it runs: say so now
+  if (rule.type === 'AI_AGENT') {
+    const ai = await import('./ai-models.service.js');
+    if (!(await ai.resolve(rule.project.workspaceId, 'ai_rules'))) throw new ValidationError('No AI model connected: this AI rule cannot go live until one is connected');
+  }
   await assertPublishable(rule.projectId, 'rule', rule.id, user);
 
   // the approved content becomes the version the API runs. A number already used for other content (an older version
@@ -445,7 +453,7 @@ export async function getRuleVersions(id: string, user: AuthUser) {
     ...(draftOnTop ? [{ id: `draft-${rule.id}`, version: (latest?.version ?? 0) + 1, ruleId: rule.id, status: 'DRAFT', message: 'Draft, not live yet', definition: rule.definition,
       author: { id: rule.createdBy.id, name: rule.createdBy.name, email: rule.createdBy.email }, createdAt: rule.updatedAt.toISOString(), timestamp: rule.updatedAt.toISOString(), changeStats: { added: 0, modified: 0, deleted: 0 }, isActive: false }] : []),
     ...versions.map((v) => ({
-      id: v.id, version: v.version, ruleId: v.ruleId, status: v.status, definition: v.definition,
+      id: v.id, version: v.version, ruleId: v.ruleId, status: v.status, definition: v.definition, ruleVariables: v.ruleVariables ?? null, inputSchema: v.inputSchema ?? null, outputSchema: v.outputSchema ?? null,
       message: v.message || '',
       author: { id: v.createdBy.id, name: v.createdBy.name, email: v.createdBy.email },
       createdAt: v.createdAt.toISOString(),

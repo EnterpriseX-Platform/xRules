@@ -5,7 +5,7 @@ import { cuid } from '../utils/cuid.js';
 import crypto from 'node:crypto';
 import { prisma } from '../config/database.js';
 import { runFlow, type TraceStep } from '../services/flow-runtime.service.js';
-import { resolveRef } from './scope.js';
+import { canOpen, deeper, resolveRef, type Run } from './scope.js';
 import { callerLineage, callerText, inMode, isServing, NotPublishedError, REFUSALS, runMode, type FailedStep } from './served.js';
 import { enterCall, UnknownReferenceError } from './call-chain.js';
 import { AppError } from '../utils/errors.js';
@@ -36,11 +36,11 @@ export async function loadFlow(projectId: string, slugOrId: string, opts: { vers
   return art;
 }
 
-/** What a running flow calls, seen from its own project: rules by id, slug or alias, and other flows (traced as children). */
-export const callsFrom = (projectId: string, trace: TraceStep[]) => ({
-  solve: async (ref: string, payload: any) => (await import('../services/execute.service.js')).callRule(projectId, ref, payload),
+/** What a running flow calls, seen from its own project and by the person it runs for: rules by id, slug or alias, and other flows (traced as children). */
+export const callsFrom = (run: Run & { projectId: string }, trace: TraceStep[]) => ({
+  solve: async (ref: string, payload: any) => (await import('../services/execute.service.js')).callRule(run, ref, payload),
   callFlow: async (slug: string, sub: any) => {
-    const r = await runArtifact(projectId, slug, sub, { subflow: isServing() });
+    const r = await runArtifact(run.projectId, slug, sub, { subflow: isServing(), userId: run.userId, depth: deeper(run).depth });
     trace.push({ seq: trace.length + 1, nodeId: `flow:${slug}`, kind: 'subflow', label: slug, status: r.error ? 'error' : 'ok', ms: r.ms, children: r.trace, output: r.output?.summary });
     if (r.error) throw r.failure ? new AppError(r.failure.code, r.error, 500, r.failure.details) : Object.assign(new Error(r.error), { callerText: r.callerText });
     return r.output;
@@ -64,8 +64,9 @@ export interface RunResult { output: any; trace: TraceStep[]; ms: number; versio
  * graph / workingGraph: a step of a served product whose flow comes from the live release, or was never published while
  * approval is off. Only this graph is taken from there: the run stays a served one, so what it calls is approved.
  */
-export async function runArtifact(projectId: string, slugOrId: string, input: any, o: { version?: number; draft?: boolean; graph?: any; workingGraph?: boolean; subflow?: boolean; record?: { onlyFailures?: boolean; targetType: string; operationId?: string; bulkRunId?: string; requestId?: string; apiKeyId?: string; forceTrace?: boolean; ip?: string; ua?: string } } = {}): Promise<RunResult> {
+export async function runArtifact(projectId: string, slugOrId: string, input: any, o: { version?: number; draft?: boolean; graph?: any; workingGraph?: boolean; subflow?: boolean; userId?: string | null; depth?: number; record?: { onlyFailures?: boolean; targetType: string; operationId?: string; bulkRunId?: string; requestId?: string; apiKeyId?: string; forceTrace?: boolean; ip?: string; ua?: string } } = {}): Promise<RunResult> {
   const art = await loadFlow(projectId, slugOrId, { version: o.version, draft: o.draft || o.workingGraph, graph: o.graph });
+  if (!(await canOpen(art.projectId, o.userId))) throw new UnknownReferenceError('Flow', slugOrId);   // as one that does not exist
   const trace: TraceStep[] = [];
   const t0 = Date.now();
   let output: any; let error: string | undefined; let failure: RunResult['failure']; let text: string | undefined;
@@ -74,8 +75,9 @@ export async function runArtifact(projectId: string, slugOrId: string, input: an
     // everything this run reaches (products, rules by slug, scripts) runs approved versions, or working copies in a draft run
     // (a sub-flow of a draft run runs its published graph, and what it reaches stays a draft run)
     const m = o.draft || runMode() === 'draft' ? 'draft' : 'served';
-    const { solve, callFlow } = callsFrom(home, trace);
-    output = await enterCall({ kind: 'flow', id: art.id, name: art.name }, () => inMode(m, () => runFlow(art.graph, input, solve, { projectId: home, trace, callFlow })));
+    const run = { projectId: home, userId: o.userId ?? undefined, depth: o.depth };
+    const { solve, callFlow } = callsFrom(run, trace);
+    output = await enterCall({ kind: 'flow', id: art.id, name: art.name }, () => inMode(m, () => runFlow(art.graph, input, solve, { ...run, trace, callFlow })));
   } catch (e: any) {
     error = e?.message || String(e); text = callerText(e);
     if (e instanceof AppError && REFUSALS.has(e.code)) failure = { code: e.code, ...(e.details?.length && { details: e.details as FailedStep[] }) };
@@ -118,7 +120,7 @@ async function maybeChallenger(projectId: string, flowId: string, input: any, ch
   const c: any = f?.challenger;
   if (!c || (c.until && new Date(c.until) < new Date()) || Math.random() >= Number(c.sampleRate ?? 0.1)) return;
   // runs after the champion already answered; never changes the response
-  const r = await runArtifact(projectId, flowId, input, { ...(c.draft ? { draft: true } : { version: c.version }) });
+  const r = await runArtifact(projectId, flowId, input, { ...(c.draft ? { draft: true } : { version: c.version }), userId: o.userId, depth: deeper({ depth: o.depth }).depth });
   await prisma.execution.create({ data: {
     flowId, flowVersion: r.version, input: input ?? {}, output: r.output ?? undefined, status: r.error ? 'FAILED' : 'SUCCESS', error: r.error, duration: r.ms,
     targetType: 'challenger', lineage: { championExecutionId, same: !r.error && fingerprint(r.output) === fingerprint(champion), champion: JSON.parse(fingerprint(champion)), challenger: JSON.parse(fingerprint(r.output)) } as any,

@@ -5,7 +5,7 @@ import { env } from '../config/env.js';
 import { apiKeyAuthMiddleware } from '../middleware/apiKeyAuth.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { parseSolverHeaders } from '../middleware/solverHeaders.js';
-import { assertWorkedOut, tryLocalExecutor, noUniqueMatch, engineHitPolicy, applyElseRow, shapeByHitPolicy, executeDmnLocally, reasonCatalogue } from '../services/execute.service.js';
+import { assertWorkedOut, tryLocalExecutor, noUniqueMatch, engineHitPolicy, applyElseRow, shapeByHitPolicy, executeDmnLocally, reasonCatalogue, callerContext, engineSteps } from '../services/execute.service.js';
 import { evaluateTable, expandForEngine, usesGroupsOrReasons } from '../services/table-eval.js';
 import { runFlow } from '../services/flow-runtime.service.js';
 import { callsFrom } from '../platform/runner.js';
@@ -58,7 +58,7 @@ async function solveOne(rule: any, input: any, context: any, headers: ReturnType
 async function solveRow(rule: any, input: any, context: any, headers: ReturnType<typeof parseSolverHeaders>, apiKey: any, req: Request, startTime: number) {
   const strategy = headers.strategy || rule.strategy || 'STANDARD';
   const fullContext = {
-    ...context,
+    ...callerContext(context),
     rule_id: rule.id, version: rule.version,
     api_key_id: apiKey?.keyId,
     correlation_id: headers.correlationId,
@@ -185,7 +185,8 @@ router.post('/flows/:slug/execute', apiKeyAuthMiddleware, async (req: Request, r
     const startTime = Date.now();
     const input = req.body?.input ?? req.body ?? {};
     const trace: any[] = [];
-    const { solve, callFlow } = callsFrom(flow.projectId, trace);
+    // the key was checked against the flow: its steps run for the server, from the flow's own project
+    const { solve, callFlow } = callsFrom({ projectId: flow.projectId }, trace);
     const output = await enterCall({ kind: 'flow', id: flow.id, name: flow.name || flow.slug }, () => inMode('served', () => runFlow(flow.graph as any, input, solve, { projectId: flow.projectId, trace, callFlow }))).catch(async (e: any) => {
       const lineage = { ...(e?.topicId && { topicId: e.topicId }), ...callerLineage(String(e?.message || e), callerText(e)) };
       await prisma.execution.create({ data: { flowId: flow.id, flowVersion: flow.version, input: input as object, status: 'FAILED', error: String(e?.message || e), duration: Date.now() - startTime, trace: trace as any, traceFull: true,
@@ -286,7 +287,7 @@ function transformForEngine(rule: any): any {
     };
   }
 
-  return def;
+  return engineSteps(def);
 }
 
 export default router;

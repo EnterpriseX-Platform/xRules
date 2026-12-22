@@ -47,6 +47,16 @@ app.get('/health', (_req, res) => {
   res.json({ status: 'ok', service: 'xrules-backend', timestamp: new Date().toISOString() });
 });
 
+// Webhook triggers: the address says which organization (POST /hooks/{slug} alone stays in the routes for earlier callers)
+app.post('/hooks/:organization/:slug', async (req, res, next) => {
+  try {
+    const { webhook } = await import('./platform/triggers.js');
+    const r = await webhook(req.params.slug, req.header('x-hook-token'), req.body, req.params.organization);
+    const said: Record<number, string> = { 401: 'invalid token', 404: 'not found', 409: 'two triggers of this organization have this address and secret' };
+    res.status(r.status).json(r.status === 202 ? { accepted: true, jobId: (r as any).jobId } : { error: said[r.status] });
+  } catch (e) { next(e); }
+});
+
 // API routes
 app.use('/', routes);
 
@@ -98,6 +108,7 @@ const server = app.listen(env.port, () => {
     holdLease().catch(e => { console.error('[xrules-backend] background lease', e?.message || e); startBackground(); });
     setInterval(() => holdLease().catch(() => {}), 30_000).unref();
   }
+  if (process.env.XRULES_BACKGROUND !== 'off') setTimeout(async () => (await import('./services/expression-check.js')).report().catch(e => console.error('[expressions]', e?.message || e)), 15_000).unref();
   console.log(`[xrules-backend] Running on http://localhost:${env.port}`);
   console.log(`[xrules-backend] Engine Hub: ${env.engineHubUrl}`);
   console.log(`[xrules-backend] Environment: ${env.nodeEnv}`);

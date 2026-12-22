@@ -13,7 +13,8 @@ async function hybridAuth(req: any, res: any, next: any) {
   return authMiddleware(req, res, next);
 }
 
-r.get('/rules/:id/openapi.json', hybridAuth, async (req, res, next) => {
+// the .public address is kept for links already handed out: it asks for the same key or sign-in
+r.get(['/rules/:id/openapi.json', '/rules/:id/openapi.public.json'], hybridAuth, async (req, res, next) => {
   try {
     // a key that may run the rule or read the catalogue may read what it takes and returns
     const no = req.apiKey && keyRefusal(req, res, req.apiKey, { scope: req.apiKey.scopes.includes('read') ? 'read' : 'execute' });
@@ -21,14 +22,6 @@ r.get('/rules/:id/openapi.json', hybridAuth, async (req, res, next) => {
     const baseUrl = `${req.protocol}://${req.get('host')}`;
     // When auth came via API key, req.user is undefined — pass apiKey context.
     res.json(await ruleOpenapi(req.params.id, req.user, baseUrl, req.apiKey));
-  } catch (e) { next(e); }
-});
-
-// Public, no auth at all — minimal spec for embedding in external docs
-r.get('/rules/:id/openapi.public.json', async (req, res, next) => {
-  try {
-    const baseUrl = `${req.protocol}://${req.get('host')}`;
-    res.json(await ruleOpenapi(req.params.id, undefined, baseUrl));
   } catch (e) { next(e); }
 });
 

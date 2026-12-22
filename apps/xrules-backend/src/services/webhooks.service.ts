@@ -4,6 +4,7 @@ import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertWorkspaceAccess } from './_access.js';
 import type { AuthUser } from '../middleware/auth.js';
+import { assertOutbound, isRefused, safeFetch } from '../utils/safe-fetch.js';
 
 const RETRY_DELAYS_MS = [1_000, 5_000, 30_000, 5 * 60_000, 30 * 60_000]; // 5 attempts: 1s, 5s, 30s, 5m, 30m
 const DELIVERY_TIMEOUT = Number(process.env.WEBHOOK_DELIVERY_TIMEOUT_MS || 10_000);
@@ -55,6 +56,7 @@ export async function create(
     throw new ValidationError('workspaceId, name, url, events required');
   }
   await assertManage(data.workspaceId, data.ruleIds, user);
+  await assertOutbound(data.url, { unknownOk: true });
   const secret = 'whsec_' + crypto.randomBytes(24).toString('base64url');
   const w = await prisma.webhook.create({
     data: {
@@ -71,6 +73,7 @@ export async function update(id: string, data: any, user: AuthUser) {
   if (!w) throw new NotFoundError('Webhook');
   await assertManage(w.workspaceId, w.ruleIds, user);
   if (data.ruleIds !== undefined) await assertManage(w.workspaceId, data.ruleIds, user);   // the rules it will listen to as well
+  if (data.url !== undefined && data.url !== w.url) await assertOutbound(data.url, { unknownOk: true });
   const u: any = {};
   for (const k of ['name', 'url', 'events', 'active', 'ruleIds']) if (data[k] !== undefined) u[k] = data[k];
   return fmt(await prisma.webhook.update({ where: { id }, data: u }));
@@ -115,7 +118,7 @@ async function deliverWithRetry(hook: any, event: string, payload: any) {
     try {
       const ctrl = new AbortController();
       const tmr = setTimeout(() => ctrl.abort(), DELIVERY_TIMEOUT);
-      const res = await fetch(hook.url, {
+      const res = await safeFetch(hook.url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -128,6 +131,7 @@ async function deliverWithRetry(hook: any, event: string, payload: any) {
         signal: ctrl.signal,
       });
       clearTimeout(tmr);
+      await res.body?.cancel();
       if (res.ok) return;
       // Treat 4xx other than 408/429 as terminal — don't retry validation errors.
       if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
@@ -136,6 +140,7 @@ async function deliverWithRetry(hook: any, event: string, payload: any) {
       }
       throw new Error(`HTTP ${res.status}`);
     } catch (e: any) {
+      if (isRefused(e)) { console.warn(`[webhook] ${hook.id}: ${e.message}; not retrying`); return; }
       if (attempt === RETRY_DELAYS_MS.length - 1) {
         console.error(`[webhook] ${hook.url} failed after ${RETRY_DELAYS_MS.length} attempts: ${e.message}`);
         return;

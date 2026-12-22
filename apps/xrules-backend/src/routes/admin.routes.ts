@@ -1,14 +1,18 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { authMiddleware } from '../middleware/auth.js';
 import * as admin from '../services/admin.service.js';
+import { ForbiddenError } from '../utils/errors.js';
 
 const router = Router();
 router.use(authMiddleware, async (req: Request, _res: Response, next: NextFunction) => {
+  if ((req.user as any).actor) { next(new ForbiddenError('Return to your own account first')); return; }
   try { await admin.assertSystemAdmin(req.user!.userId); next(); } catch (e) { next(e); }
 });
 const h = (fn: (req: Request) => Promise<any>, code = 200) => async (req: Request, res: Response, next: NextFunction) => {
   try { res.status(code).json({ success: true, data: await fn(req) }); } catch (e) { next(e); }
 };
+/** Saved formulas and conditions written in JavaScript that is not read any more. */
+router.get('/expressions', h(async () => (await import('../services/expression-check.js')).unreadable()));
 router.get('/orgs', h(() => admin.listOrgs()));
 router.post('/orgs', h(req => admin.createOrg(req.body), 201));
 router.get('/orgs/:id', h(req => admin.getOrg(req.params.id)));

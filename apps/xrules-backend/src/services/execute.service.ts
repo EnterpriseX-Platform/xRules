@@ -1,9 +1,9 @@
 import axios from 'axios';
 import { env } from '../config/env.js';
 import { prisma } from '../config/database.js';
-import { NotFoundError, ForbiddenError, ValidationError } from '../utils/errors.js';
+import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { callAIAgent } from './llm.service.js';
-import { runScripting, evalExpression } from './sandbox.service.js';
+import { runScripting, evalExpression, noLongerRead, setSolveResolver } from './sandbox.service.js';
 import { runFlow } from './flow-runtime.service.js';
 import { dispatch as dispatchWebhook } from './webhooks.service.js';
 import type { AuthUser } from '../middleware/auth.js';
@@ -13,7 +13,7 @@ import { evalTable, tableWords } from './rule-tables.js';
 import { failedSteps, isServing, servedRule, StepFailedError } from '../platform/served.js';
 import { approvedCatalogue, approvedWords } from '../platform/product-live.js';
 import { enterCall, ownItem, UnknownReferenceError } from '../platform/call-chain.js';
-import { resolveRef } from '../platform/scope.js';
+import { assertModelReach, canOpen, deeper, resolveRef, type Run } from '../platform/scope.js';
 import { assertProjectAccess } from './_access.js';
 export { asWordValue };
 
@@ -36,25 +36,33 @@ export async function reasonCatalogue(projectId: string) {
   return Object.assign(list, { project });
 }
 
-// The system runs what a request reaches: the person or the key was checked where the request came in.
+// The system runs what a request reaches: the person or the key was checked where the request came in, and the person travels along (Run).
 const SYSTEM_USER: AuthUser = { userId: '__system__', email: 'system@xrules', tenantId: '*', roles: ['OWNER'] } as any;
 /**
  * A rule that calls another one (DR.solve in a script, a step of a rule flow or of a flow) by id, slug or alias. It is looked up
- * from the caller's project: there first, then in the rest of the organization, never outside it.
+ * from the caller's project: there first, then in the rest of the organization, never outside it, and only what the person it
+ * runs for may open.
  */
-export async function callRule(projectId: string | undefined, ref: string, payload: any): Promise<any> {
-  const target = projectId && ref ? await resolveRef<any>('rule', projectId, String(ref)) : null;
-  if (!target) throw new UnknownReferenceError('Rule', String(ref));
-  return ((await executeRule(target.id, payload || {}, {}, SYSTEM_USER)) as any).output;
+export async function callRule(run: Run, ref: string, payload: any): Promise<any> {
+  const by = deeper(run);
+  const target = run.projectId && ref ? await resolveRef<any>('rule', run.projectId, String(ref)) : null;
+  if (!target || !(await canOpen(target.projectId, run.userId))) throw new UnknownReferenceError('Rule', String(ref));
+  return ((await executeRule(target.id, payload || {}, {}, SYSTEM_USER, { by })) as any).output;
+}
+let solveResolverWired = false;
+function ensureSolveResolver() {
+  if (solveResolverWired) return;
+  solveResolverWired = true;
+  setSolveResolver((ref, payload, opts) => callRule(opts || {}, String(ref), payload));
 }
 
 // In-process executors for rule kinds that don't go through the Rust engine:
 // AI Agent (LLM), Scorecard, Scripting Rule, Lookup Table. undefined = not one of these, ask the engine; null is an answer
 // (a lookup with no such row, a script that returns nothing).
-export async function tryLocalExecutor(rule: any, input: any, context: any, words?: string[]): Promise<any | null | undefined> {
+export async function tryLocalExecutor(rule: any, input: any, context: any, words?: string[], by: Run = {}): Promise<any | null | undefined> {
   // the two kinds that call other rules: each is a link of the chain, and what it calls is seen from its own project
-  const calling = (run: () => Promise<any>) => enterCall({ kind: 'rule', id: String(rule.id ?? ''), name: String(rule.name || rule.slug || 'rule') }, run);
-  const solve = (ref: string, payload: any) => callRule(rule.projectId, ref, payload);
+  const calling = (fn: () => Promise<any>) => enterCall({ kind: 'rule', id: String(rule.id ?? ''), name: String(rule.name || rule.slug || 'rule') }, fn);
+  const run = { projectId: rule.projectId as string, userId: by.userId ?? undefined, depth: by.depth || 0 };
   switch (rule.type) {
     case 'AI_AGENT': return callAIAgent(rule.definition, {
       input, ruleVariables: rule.ruleVariables, outputSchema: rule.outputSchema, projectId: rule.projectId,
@@ -63,7 +71,7 @@ export async function tryLocalExecutor(rule: any, input: any, context: any, word
     // every path to the engine asks here first: it only gets the tables it reads as the API does
     case 'DECISION_TABLE': return engineAnswers(plainTable(rule), input || {}) ? undefined : executeDmnLocally(rule, input);
     case 'DECISION_TREE': return rule.definition?.root ? runDecisionTree(rule.definition.root, input) : undefined;
-    case 'SCRIPT':    return (await calling(() => runScripting(rule.definition, input, rule.ruleVariables, solve))) ?? null;
+    case 'SCRIPT':    ensureSolveResolver(); return (await calling(() => runScripting(rule.definition, input, rule.ruleVariables, run))) ?? null;
     case 'FORMULA':   return (await runFormula(rule.definition, input, rule.ruleVariables, Array.isArray(rule.definition?.lines) && rule.projectId ? words ?? await wordPaths(rule.projectId) : [])) ?? null;
     case 'LOOKUP':    return runLookup(rule.definition, input);
     case 'NEXT_BEST_OFFER': {
@@ -72,7 +80,7 @@ export async function tryLocalExecutor(rule: any, input: any, context: any, word
       if (!d.setId) throw new Error('Next best offer rule needs definition.setId (the offer set)');
       await ownItem('model', rule.projectId, String(d.setId));
       const { decide } = await import('../platform/adaptive.js');
-      return decide(String(d.setId), input || {}, { record: d.record !== false });
+      return decide(String(d.setId), input || {}, { record: d.record !== false, run });
     }
     case 'MODEL_CALL': {
       // { model: "<slug>", version?: 3, forEach?: "items", fields?: [...] } — predictions from the pinned version, else the published one
@@ -81,13 +89,14 @@ export async function tryLocalExecutor(rule: any, input: any, context: any, word
       const pick = (o: any) => (Array.isArray(d.fields) && d.fields.length ? Object.fromEntries(d.fields.map((f: string) => [f, o?.[f]])) : o);
       const list = d.forEach ? String(d.forEach).split('.').reduce((o: any, k: string) => o?.[k], input) : null;
       const rows = Array.isArray(list) ? list.map(pick) : [pick(input)];
+      await assertModelReach(run, String(d.model));
       const { predict } = await import('../platform/ml.js');
       const r = await predict(rule.projectId, String(d.model), rows, d.version ? { version: Number(d.version) } : {});
       return Array.isArray(list) ? { model: r.model, version: r.version, results: r.results } : { model: r.model, version: r.version, ...r.results[0] };
     }
     case 'RULE_FLOW': {
       const graph = (rule.definition && rule.definition.graph) || rule.definition;
-      return (await calling(() => runFlow(graph, input, solve, { projectId: rule.projectId }))) ?? null;
+      return (await calling(() => runFlow(graph, input, (ref, payload) => callRule(run, ref, payload), run))) ?? null;
     }
     default: return undefined;
   }
@@ -246,7 +255,8 @@ function runFormula(def: any, input: any, vars?: any, words?: string[]): any {
   const src = def?.source ?? def?.expression;
   if (!src) throw new Error('Formula rule has no source');
   // fields are reachable both as input.x and as bare x
-  return evalExpression(String(src), { ...(input || {}), input, ruleVariables: vars || {}, Math, Date, JSON, parseInt, parseFloat, isNaN, isFinite });
+  try { return evalExpression(String(src), { ...(input || {}), input, ruleVariables: vars || {}, Math, Date, JSON, parseInt, parseFloat, isNaN, isFinite }); }
+  catch (e) { const why = noLongerRead(String(src)); throw why ? new ValidationError(`The formula is not allowed any more: ${why}`) : e; }
 }
 
 // Decision Tree as the studio designs it: { root: { type:'if', conditions, orGroups, then, else } | { type:'then', outputs } }.
@@ -305,14 +315,19 @@ export function assertWorkedOut(rule: any, output: any) {
   if (failed.length) throw new StepFailedError(failed, [], '');
 }
 
-const WITH_PROJECT = { project: { include: { workspace: true } } } as const;
-/** The rule a call names. The system hands over an id it looked up itself; a person's rule is one of their organization (id, slug or alias). */
-async function ruleOf(ref: string, user: AuthUser): Promise<any> {
-  if (user.userId === '__system__') return prisma.rule.findUnique({ where: { id: ref }, include: WITH_PROJECT });
-  const tenant = (user as any).tenant?.id as string | undefined;
-  const mine = { project: { ...(tenant && { workspaceId: tenant }), workspace: { members: { some: { userId: user.userId } } } } };
-  return await prisma.rule.findFirst({ where: { id: ref, ...mine }, include: WITH_PROJECT })
-    ?? prisma.rule.findFirst({ where: { OR: [{ slug: ref }, { alias: ref }], ...mine }, orderBy: { createdAt: 'asc' }, include: WITH_PROJECT });
+/** The context a caller sent, without the names the server keeps for itself. */
+export const callerContext = (c: any): Record<string, any> => (c && typeof c === 'object' && !Array.isArray(c) ? Object.fromEntries(Object.entries(c).filter(([k]) => !k.startsWith('__'))) : {});
+
+/** The rule a request names. A person: by id, slug or alias, among the rules they may open. The server names rules by id. */
+async function ruleNamed(ref: string, user: AuthUser) {
+  const include = { project: { include: { workspace: true } } };
+  const server = user.userId === SYSTEM_USER.userId; const person = String(user.userId);
+  const hit = await prisma.rule.findUnique({ where: { id: ref }, include });
+  if (hit || server) return hit && (server || await canOpen(hit.projectId, person)) ? hit : null;
+  const tenant = (user as any).tenant?.id;
+  const found = await prisma.rule.findMany({ where: { OR: [{ slug: ref }, { alias: ref }], project: tenant ? { workspaceId: tenant } : { workspace: { members: { some: { userId: person } } } } }, include, orderBy: { createdAt: 'asc' } });
+  for (const r of found) if (await canOpen(r.projectId, person)) return r;
+  return null;
 }
 
 /**
@@ -322,43 +337,36 @@ async function ruleOf(ref: string, user: AuthUser): Promise<any> {
 export async function runRuleAs(ref: string, input: any, context: any, user: AuthUser, projectId?: string) {
   if (!ref || !input) throw new ValidationError('Rule ID and input are required');
   const home = projectId ? await assertProjectAccess(projectId, user) : null;
-  const rule = home ? await resolveRef<any>('rule', home.id, String(ref)) : await ruleOf(String(ref), user);
-  if (!rule) throw new NotFoundError('Rule');
-  await assertProjectAccess(rule.projectId, user);
-  const plain = context && typeof context === 'object' ? Object.fromEntries(Object.entries(context).filter(([k]) => !k.startsWith('__'))) : {};
-  return executeRule(rule.id, input, plain, user);
+  const rule = home ? await resolveRef<any>('rule', home.id, String(ref)) : await ruleNamed(String(ref), user);
+  if (!rule || !(await canOpen(rule.projectId, String(user.userId)))) throw new NotFoundError('Rule');
+  return executeRule(rule.id, input, callerContext(context), user);
 }
 
+/** What the server's own code hands over with a run, apart from the caller's context: the rule row it already holds
+ *  (then the caller keeps its own record: no lookup, no execution row, no webhook), and who the run is for. */
+export interface Handed { rule?: any; definition?: any; words?: string[]; filled?: boolean; by?: Run }
+
 /** Runs a rule with its topic's decision date (or the case's own) unless a topic run already set one. */
-export async function executeRule(ruleId: string, input: any, context: any, user: AuthUser) {
-  if (!ruleId || !input) throw new ValidationError('Rule ID and input are required');
-  const rule = context?.__rule ?? await ruleOf(ruleId, user);
-  if (!rule) throw new NotFoundError('Rule');
+export async function executeRule(ruleId: string, input: any, context: any, user: AuthUser, handed: Handed = {}) {
+  if (!ruleId || !input) {
+    throw new ValidationError('Rule ID and input are required');
+  }
+  const rule: any = handed.rule ?? await ruleNamed(String(ruleId), user);
+  if (!rule) {
+    throw new NotFoundError('Rule');
+  }
   return withTopicDate(input, async () => {
-    const t = rule.topicId ? await prisma.topic.findFirst({ where: { id: rule.topicId }, select: { settings: true } }).catch(() => null) : null;
+    const t = rule.topicId ? await prisma.topic.findFirst({ where: { id: rule.topicId, projectId: rule.projectId }, select: { settings: true } }).catch(() => null) : null;
     return (t?.settings as any)?.decisionDate || null;
-  }, () => executeRuleIn(rule, input, context, user));
+  }, () => executeRuleIn(rule, input, callerContext(context), user, handed));
 }
-async function executeRuleIn(rule: any, input: any, context: any, user: AuthUser) {
-  // a topic run hands over the rule row it already holds and keeps its own record: no lookup, no execution row, no webhook
-  const inline = context?.__rule;
-  let words: string[] | undefined; let filled = false;
-  if (inline) { const { __rule, __words, __filled, ...rest } = context; context = rest; words = __words; filled = !!__filled; }
+async function executeRuleIn(rule: any, input: any, context: any, user: AuthUser, { rule: inline, definition, words, filled, by }: Handed) {
   // a topic run hands over the definition it works with; settings are filled for the product this run is for
-  if (context?.__definition) { rule = { ...rule, definition: context.__definition }; const { __definition, ...rest } = context; context = rest; }
+  if (definition) rule = { ...rule, definition };
   // called by a served run (a flow, a script, a bulk run): the published version, never the working copy
   else if (!inline && isServing()) rule = await servedRule(rule);
   if (!filled) rule = await (await import('../platform/product-settings.js')).withSettings(rule, input);
-
-  // the system skips the membership check: the call that led here was checked, and callRule stays in its organization
-  if (user.userId !== '__system__') {
-    const membership = await prisma.workspaceMember.findFirst({
-      where: { workspaceId: rule.project.workspaceId, userId: user.userId },
-    });
-    if (!membership) {
-      throw new ForbiddenError('Access denied');
-    }
-  }
+  const run: Run = by ?? { userId: user.userId === SYSTEM_USER.userId ? undefined : String(user.userId) };
 
   const startTime = Date.now();
 
@@ -370,7 +378,7 @@ async function executeRuleIn(rule: any, input: any, context: any, user: AuthUser
       ? evaluateTable(rule.definition, input, await reasonCatalogue(rule.projectId))
       : rule.type === 'DECISION_TABLE' && String((rule.definition as any)?.hitPolicy).toUpperCase() === 'EVALUATE_ALL'
       ? executeDmnLocally(rule, input)
-      : await tryLocalExecutor(rule, input, context, words);
+      : await tryLocalExecutor(rule, input, context, words, run);
     if (local !== undefined) {
       output = local;
     } else
@@ -397,6 +405,7 @@ async function executeRuleIn(rule: any, input: any, context: any, user: AuthUser
 
       output = shapeByHitPolicy(rule, applyElseRow(rule, engineResponse.data && typeof engineResponse.data === 'object' && 'output' in engineResponse.data ? engineResponse.data.output : engineResponse.data));
     } catch (engineError: any) {
+      if (engineError instanceof ValidationError) throw engineError;
       // Only fallback to local DMN for connection errors, not for all errors
       const isConnectionError = engineError?.code === 'ECONNREFUSED' || engineError?.code === 'ENOTFOUND' || engineError?.code === 'ETIMEDOUT';
       // a caller gets an error, never an answer worked out another way; the Studio goes on with the table evaluator of the API
@@ -516,6 +525,15 @@ export function shapeByHitPolicy(rule: any, out: any): any {
   return cols;
 }
 
+// A tree kept as a step graph runs in the engine, which only works things out: a step there that calls an address,
+// a model or another rule would skip the checks those steps have here (flow-runtime).
+const ENGINE_STEPS = new Set(['apiInput', 'condition', 'transform', 'decisionTable']);
+export function engineSteps(def: any): any {
+  const other = (Array.isArray(def?.nodes) ? def.nodes : []).find((n: any) => !ENGINE_STEPS.has(String(n?.type)));
+  if (other) throw new ValidationError(`Step '${other?.type}' does not run inside this kind of rule; use a flow`);
+  return def;
+}
+
 export function transformDefinitionForEngine(rule: any): any {
   const def = rule.definition as any;
 
@@ -587,7 +605,7 @@ export function transformDefinitionForEngine(rule: any): any {
   }
 
   // For other types, pass definition as-is
-  return def;
+  return engineSteps(def);
 }
 
 /** A plain table as it is worked out: columns from the schemas when it lists none; without a hit policy it stops at its first line. */

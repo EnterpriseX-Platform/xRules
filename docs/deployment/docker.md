@@ -195,6 +195,8 @@ POSTGRES_PASSWORD=postgres
 POSTGRES_DB=xrules
 ```
 
+What the API server may call (`XRULES_OUTBOUND_ALLOW`, `XRULES_OUTBOUND_PRIVATE`) and the address of webhook triggers: see [Settings for operators](../self-hosting.md).
+
 ## Deployment Commands
 
 ### Development

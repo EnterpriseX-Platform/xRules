@@ -153,11 +153,13 @@ export function textArgs(code: string): string {
   return out;
 }
 
-/** Read a word: a flat key ("Application.Call Type") or a path through nested objects. */
+/** Read a word: a flat key ("Application.Call Type") or a path through nested objects. Only what the data itself
+ *  holds is read, never what every object brings along. */
 export function getter(scope: any) {
+  const own = (o: any, k: string) => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined);
   return (p: string) => {
-    if (scope && typeof scope === 'object' && p in scope) return scope[p];
-    return String(p).split('.').reduce((a: any, k) => (a == null ? undefined : a[k]), scope);
+    if (scope && typeof scope === 'object' && Object.prototype.hasOwnProperty.call(scope, p)) return scope[p];
+    return String(p).split('.').reduce((a: any, k) => (a == null ? undefined : own(a, k)), scope);
   };
 }
 

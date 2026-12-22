@@ -14,6 +14,7 @@ const fits = (row: any, where: any): boolean => Object.entries(where || {}).ever
   if (k === 'NOT') return !(Array.isArray(w) ? w : [w]).some((x: any) => fits(row, x));
   if (k === 'project' && w && typeof w === 'object') return fits(db('project').find(p => p.id === row.projectId) || {}, w.is || w);
   if (k === 'workspace' && w?.members?.some) return db('workspaceMember').some(m => m.workspaceId === row.workspaceId && fits(m, w.members.some));
+  if (k === 'workspace' && w?.projects?.some) return db('project').some(p => p.workspaceId === row.workspaceId && fits(p, w.projects.some));
   if (k.includes('_') && w && typeof w === 'object' && !(k in row)) return fits(row, w);                 // compound key
   const v = row[k];
   if (w === null || typeof w !== 'object' || w instanceof Date) return same(v, w);

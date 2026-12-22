@@ -18,6 +18,7 @@ import { compile, keyOf } from './expr.js';
 import { fetchFile, readSheet } from './files.js';
 import * as ds from './datasets-runtime.js';
 import { cronMatches } from './cron.js';
+import { safeFetch } from '../utils/safe-fetch.js';
 
 type Node = { id: string; type?: string; data?: any };
 type Graph = { nodes: Node[]; edges: Array<{ source: string; target: string; sourceHandle?: string }> };
@@ -101,7 +102,7 @@ export async function runDataFlow(flowId: string, opts: RunOptions = {}) {
     }
     await prisma.job.update({ where: { id: job!.id }, data: { state: 'ERROR', statusCode: 'JOB_ERROR', error: msg, finishedAt: new Date(), trace } });
     await prisma.flow.update({ where: { id: flow.id }, data: { lastRunAt: new Date() } });
-    for (const n of notify) if (n.data?.url) fetch(n.data.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event: 'dataflow.failed', flow: flow.slug, jobId: job!.id, error: msg }) }).catch(() => {});
+    for (const n of notify) if (n.data?.url) safeFetch(String(n.data.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event: 'dataflow.failed', flow: flow.slug, jobId: job!.id, error: msg }) }).then(r => r.body?.cancel()).catch(() => {});
     return { ok: false, jobId: job!.id, error: msg };
   }
 }

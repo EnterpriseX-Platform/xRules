@@ -172,10 +172,12 @@ export async function remove(id: string, user: AuthUser) {
 /** Put a rule or a decision flow into a topic (topicId null takes it out). It moves into another team's hands, so the right is
  *  asked on both sides: where it is now (its product, or the shared rules / integration when it is in none) and the product it joins. */
 export async function assign(data: { topicId: string | null; kind: 'rule' | 'flow'; id: string }, user: AuthUser) {
-  if (data.topicId) { const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Topic'); await assertEditItem('topic', t.id, user); }
+  const to = data.topicId ? await prisma.topic.findFirst({ where: { id: String(data.topicId), deletedAt: null } }) : null;
+  if (data.topicId) { if (!to) throw new NotFoundError('Topic'); await assertEditItem('topic', to.id, user); }
   const x = data.kind === 'rule' ? await prisma.rule.findUnique({ where: { id: data.id } }) : await prisma.flow.findUnique({ where: { id: data.id } });
   if (!x) throw new NotFoundError(data.kind === 'rule' ? 'Rule' : 'Flow');
   await assertEditItem(data.kind === 'rule' ? 'rule' : 'decision_flow', x.id, user);
+  if (to && to.projectId !== x.projectId) throw new NotFoundError('Topic');   // a product holds the rules and flows of its own project
   // what is approved goes on where it runs and does not start where it goes, until each live product is approved
   for (const t of new Set([x.topicId, data.topicId])) if (t) await keepLive(x.projectId, t);
   await moved({ kind: data.kind, id: x.id }, x.topicId, data.topicId);
@@ -274,7 +276,7 @@ export async function simulate(id: string, data: { decisionId: string; dataset?:
   result = { ...result, decisionId: data.decisionId, dataset: data.dataset || null, ms: Date.now() - started, at: new Date().toISOString(), by: user.email || user.userId };
   if (await assertEditItem('topic', id, user).then(() => true, () => false)) await prisma.topic.update({ where: { id }, data: { lastSimulation: result } }).catch(() => {});
   if (data.attach) {
-    const rv = await prisma.reviewRequest.findFirst({ where: { targetId: data.decisionId, status: 'PENDING' }, orderBy: { createdAt: 'desc' } });
+    const rv = await prisma.reviewRequest.findFirst({ where: { projectId: t.projectId, targetId: (rule ?? flow)!.id, status: 'PENDING' }, orderBy: { createdAt: 'desc' } });
     if (rv) await prisma.reviewRequest.update({ where: { id: rv.id }, data: { evidence: { ...((rv.evidence as any) || {}), simulation: result } } });
     result.attachedTo = rv?.id || null;
   }

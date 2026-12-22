@@ -3,17 +3,19 @@
 //  - The portal's access token is taken from the gateway: the forwarded header (X-Forwarded-Access-Token, when xRules
 //    sits behind the gateway) or by asking the gateway's sign-in check (oauth2-proxy /oauth2/auth) with the browser's
 //    cookies. Either way the token is trusted only on its signature (issuer JWKS), expiry, issuer and an allowed client.
-//  - The person is found by e-mail; on first sign-in the account is created when the connector allows it.
+//  - The person is found by e-mail; on first sign-in the account is created when the connector allows it. An account
+//    that exists already is never taken in by the connector alone: an administrator of the organization invites it.
 //  - Roles/groups in the token are mapped to the organization role (first matching rule wins), kept in step at every
 //    sign-in. No matching rule and no default role = refused.
 // Stored as system setting `connector.<tenant>` (client secrets are not needed: no code exchange). All values are
 // configuration; nothing about a particular customer is in the code. Password sign-in (?local=1) stays for operators.
 import crypto from 'node:crypto';
-import axios from 'axios';
+import axios, { type AxiosRequestConfig } from 'axios';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
 import { prisma } from '../config/database.js';
 import { ValidationError, NotFoundError } from '../utils/errors.js';
+import { assertOutbound, safeAgents } from '../utils/safe-fetch.js';
 
 const ROLES = ['ADMIN', 'INTEGRATOR', 'MEMBER', 'VIEWER'] as const; // OWNER is never handed out by a connector
 type Role = typeof ROLES[number];
@@ -118,11 +120,17 @@ export async function save(tenant: string, body: any, by: { userId: string; emai
 }
 
 // ---- token
+/** The portal is often served from the installation's own public address or signs in with the same provider: these are let through. */
+export const portalHosts = () => ({ allow: [process.env.XRULES_PUBLIC_URL, process.env.XRULES_PUBLIC_API_URL, process.env.SSO_ISSUER].map(u => { try { return new URL(u || '').hostname; } catch { return undefined; } }) });
+async function ask(url: string, o: AxiosRequestConfig) {
+  await assertOutbound(url, portalHosts());
+  return axios.get(url, { ...o, ...safeAgents(portalHosts()) });
+}
 const jwksCache = new Map<string, { at: number; keys: any[] }>();
 async function keyFor(uri: string, kid?: string) {
   let c = jwksCache.get(uri);
   if (!c || Date.now() - c.at > 10 * 60_000 || (kid && !c.keys.some(k => k.kid === kid))) {
-    const { data } = await axios.get(uri, { timeout: 8000 });
+    const { data } = await ask(uri, { timeout: 8000 });
     c = { at: Date.now(), keys: data?.keys || [] }; jwksCache.set(uri, c);
   }
   const jwk = c.keys.find(k => (!kid || k.kid === kid) && (k.use || 'sig') === 'sig' && k.kty === 'RSA');
@@ -160,7 +168,7 @@ export function rolesOf(claims: any, paths: string[]): string[] {
 
 /** Roles answered by the portal's roles address for this token (empty when none is set). A failing address refuses
  *  the sign-in rather than signing in with fewer roles. */
-export async function rolesFromUrl(c: Pick<Connector, 'rolesUrl' | 'rolesUrlPaths'>, token: string, get = (u: string, h: any) => axios.get(u, { timeout: 8000, headers: h }).then(r => r.data)): Promise<string[]> {
+export async function rolesFromUrl(c: Pick<Connector, 'rolesUrl' | 'rolesUrlPaths'>, token: string, get = (u: string, h: any) => ask(u, { timeout: 8000, headers: h }).then(r => r.data)): Promise<string[]> {
   if (!c.rolesUrl) return [];
   const data = await get(c.rolesUrl, { Authorization: `Bearer ${token}`, Accept: 'application/json' });
   return rolesOf(data, c.rolesUrlPaths?.length ? c.rolesUrlPaths : ['roles']);
@@ -183,7 +191,7 @@ export async function portalToken(c: Connector, headers: Record<string, any>): P
   const cookie = String(headers.cookie || '');
   if (!c.gatewayAuthUrl || !cookie) return null;
   try {
-    const r = await axios.get(c.gatewayAuthUrl, { timeout: 5000, maxRedirects: 0, validateStatus: () => true, headers: { Cookie: cookie } });
+    const r = await ask(c.gatewayAuthUrl, { timeout: 5000, maxRedirects: 0, validateStatus: () => true, headers: { Cookie: cookie } });
     if (r.status < 200 || r.status >= 300) return null;
     return String(r.headers['x-auth-request-access-token'] || '').trim() || null;
   } catch { return null; }
@@ -211,6 +219,10 @@ export async function signIn(tenant: string, headers: Record<string, any>) {
     await audit(ws.id, user?.id, 'auth.connector.refused', { email, roles, reason: 'no_role' });
     return { error: 'no_role', email };
   }
+  if (user && !(await mayEnter(user, ws.id, !!member))) {
+    await audit(ws.id, user.id, 'auth.connector.refused', { email, roles, reason: 'existing_account' });
+    return { error: 'no_account', email, message: member ? 'This account cannot sign in through the portal. Sign in with your e-mail and password, or ask an administrator for one.' : 'This e-mail already has an account. Ask an administrator of the organization for an invitation.' };
+  }
   if (!member && !c.autoProvision) return { error: 'no_account', email };
   if (!user) {
     const name = String(at(claims, c.nameClaim) || claims.name || claims.preferred_username || '').trim() || null;
@@ -221,6 +233,14 @@ export async function signIn(tenant: string, headers: Record<string, any>) {
   await audit(ws.id, user.id, 'auth.connector.login', { issuer: c.issuer, roles, role, created: !member });
   const ticket = jwt.sign({ u: user.id, g: roles.map(r => r.toLowerCase()), w: ws.id }, env.jwtSecret, { expiresIn: '60s', audience: 'xrules-sso-ticket' });
   return { ticket };
+}
+
+/** May the connector of this organization sign in to an account that exists? The portal's word for an e-mail address
+ *  counts inside its own organization only: members of it, and accounts without a password that signed in here before. */
+async function mayEnter(user: { id: string; password: string | null; isSystemAdmin: boolean }, workspaceId: string, member: boolean) {
+  if (user.isSystemAdmin || await prisma.workspaceMember.findFirst({ where: { userId: user.id, NOT: { workspaceId } }, select: { id: true } })) return false;
+  if (member) return true;
+  return !user.password && !!(await prisma.auditLog.findFirst({ where: { workspaceId, userId: user.id, action: 'auth.connector.login' }, select: { id: true } }));
 }
 
 const audit = (workspaceId: string, userId: string | undefined, action: string, details: any) => userId

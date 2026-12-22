@@ -166,8 +166,8 @@ test('a line of a Parallel that leads back to the Parallel does not start it aga
 test('the same rule may be called many times side by side; a long chain is refused at the limit and names its links', async () => {
   says('leaf', 'ok');
   assert.equal(await run(rule('many', 'SCRIPT', { source: 'const r = []; for (let i = 0; i < 50; i++) r.push(await DR.solve("leaf", input)); return r.filter(x => x === "ok").length' })), 50);
-  const chainOf = (len: number) => { const p = `c${len}-`; for (let i = 1; i < len; i++) calls(`${p}${i}`, i + 1 < len ? `${p}${i + 1}` : 'leaf'); return db('rule').find(r => r.slug === `${p}1`); };
-  assert.equal(await run(chainOf(MAX_CALL_DEPTH)), 'ok');
+  const chainOf = (len: number) => { const p = `c${len}-`; for (let i = 1; i < len; i++) rule(`${p}${i}`, 'RULE_FLOW', { nodes: [{ id: 'in', type: 'input' }, { id: 's', type: 'ruleCall', data: { ruleSlug: i + 1 < len ? `${p}${i + 1}` : 'leaf', outputAs: 'got' } }], edges: [{ source: 'in', target: 's' }] }); return db('rule').find(r => r.slug === `${p}1`); };
+  assert.match(JSON.stringify(await run(chainOf(MAX_CALL_DEPTH))), /"ok"/);
   await assert.rejects(run(chainOf(MAX_CALL_DEPTH + 1)), (e: any) => e.code === 'CALL_TOO_DEEP' && e.message.startsWith(`More than ${MAX_CALL_DEPTH} rules and flows`) && /c21-1 → c21-2/.test(e.message));
   assert.equal(enterCall({ kind: 'rule', id: 'a', name: 'a' }, () => 1), 1, 'nothing is left over for the next request');
 });
@@ -188,20 +188,17 @@ test('a flow cut off half-way is an error, not an answer', async () => {
 });
 
 // ---------------------------------------------------------------- 4. time
-test('a script is stopped: a loop, an answer that never comes, calls without end', async () => {
-  await assert.rejects(runScripting({ source: 'while (true) {}', timeoutMs: 50 }, {}), /ran longer than 0.1 seconds/);
-  await assert.rejects(runScripting({ source: 'await new Promise(() => {})' }, {}, {}, undefined, 60), /did not finish in 0.1 seconds/);
-  let made = 0; const solve = async () => { made++; await new Promise(r => setTimeout(r, 2)); return 1; };
-  await assert.rejects(runScripting({ source: 'while (true) { try { await DR.solve("x") } catch {} }' }, {}, {}, solve, 60), /did not finish/);
-  const then = made; await new Promise(r => setTimeout(r, 30)); assert.ok(made <= then + 1, 'no more calls once it was stopped');
+// how a script is stopped (a loop, an answer that never comes, calls without end): sandbox.test.ts
+test('a script that calls a refused rule ends with that refusal, its code included; its own errors keep their words', async () => {
+  const loop = calls('loop', 'loop');
+  await assert.rejects(run(loop), (e: any) => e.code === 'CALL_LOOP' && /ends up calling itself/.test(e.message));
+  await assert.rejects(run(calls('nowhere', 'gone')), (e: any) => e.code === 'UNKNOWN_REFERENCE');
   await assert.rejects(runScripting({ source: 'throw new TypeError("no rate")' }, {}), (e: any) => e instanceof Error && e.message === 'no rate');
   assert.equal(await runScripting({ source: 'return input.a', timeoutMs: 0 }, { a: 5 }), 5);
 });
 
-test('a formula with a loop in it is stopped, also when it ran before; others give the same answers', () => {
-  const sum = '(function () { let s = 0; for (let i = 0; i < n || n < 0; i++) s += i; return s; })()';
-  assert.equal(evalExpression(sum, { n: 4 }), 6);
-  assert.throws(() => evalExpression(sum, { n: -1 }), /The formula ran longer than 1 seconds/);
+test('a formula holds no loop of its own; words that look like one are fine', () => {
+  assert.throws(() => evalExpression('(function () { let s = 0; for (let i = 0; i < n; i++) s += i; return s; })()', { n: 4 }));
   assert.equal(evalExpression('purpose === "loan for a car" ? 1 : 2', { purpose: 'loan for a car' }), 1);
 });
 
@@ -286,5 +283,5 @@ test('served runs still run published versions when a script calls on', async ()
   const leaf = says('limit', 'published'); leaf.definition = { source: 'return "draft"' };
   const top = calls('top', 'limit');
   assert.equal(await inMode('served', () => run(top)), 'published'); assert.equal(await run(top), 'draft');
-  assert.equal(await inMode('served', () => callRule('p1', 'limit', {})), 'published');
+  assert.equal(await inMode('served', () => callRule({ projectId: 'p1' }, 'limit', {})), 'published');
 });

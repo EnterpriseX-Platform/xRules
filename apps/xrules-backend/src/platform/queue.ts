@@ -2,6 +2,7 @@
 // Plus an outbox for webhooks / notifications. Workers run in-process unless XRULES_WORKERS=off.
 import os from 'node:os';
 import { prisma } from '../config/database.js';
+import { safeFetch } from '../utils/safe-fetch.js';
 
 type Handler = (payload: any, job: { id: string; attempts: number; last: boolean }) => Promise<void>;
 const handlers = new Map<string, Handler>();
@@ -74,7 +75,9 @@ async function deliverOutbox() {
   for (const it of items) {
     try {
       if (it.kind === 'webhook') {
-        const r = await fetch(it.target, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(it.payload), signal: AbortSignal.timeout(10_000) });
+        const r = await safeFetch(it.target, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(it.payload), signal: AbortSignal.timeout(10_000) },
+          it.target === process.env.NIGHTLY_ALERT_URL ? { allow: [new URL(it.target).hostname] } : {});   // the operator's own address
+        await r.body?.cancel();
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
       }
       await prisma.outbox.update({ where: { id: it.id }, data: { sentAt: new Date(), attempts: it.attempts + 1 } });

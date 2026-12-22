@@ -3,6 +3,7 @@ import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
 import { assertEdit, assertEditItem, assertProjectAccess } from './_access.js';
 import { assertNotLive, keepLive, moved } from '../platform/product-live.js';
+import { assertOwnPlace } from './rules.service.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 const log = async (flow: { id: string; projectId: string; name: string; kind?: any }, user: AuthUser, action: string, meta: any = {}) =>
@@ -84,6 +85,7 @@ export async function createFlow(
   // a decision flow made as a step of a product belongs to the product; every other flow is integration
   if (topicId) await assertInProduct(topicId, p.id, user);
   if (!topicId || kind !== 'DECISION') await assertEdit(p.id, user, 'integration', { tags: data.tags });
+  await assertOwnPlace(p.id, { topicId, folderId: (data as any).folderId });
   const baseSlug = generateSlug(data.name);
   let slug = baseSlug;
   let counter = 1;
@@ -179,6 +181,7 @@ export async function restoreFlow(id: string, was: { status?: string; topicId?: 
   // no place named: back where it was, when that product is still there
   const from = await archivedFrom(flow); const topicId = was?.topicId === undefined ? (from && !from.deletedAt ? from.id : null) : was.topicId ? String(was.topicId) : null;
   await assertComesBack(flow, from?.id ?? null, topicId, user);
+  await assertOwnPlace(flow.projectId, { topicId });
   // live again only when a published version is there; the status asked for by the caller is not an approval
   const live = was?.status === 'PUBLISHED' && !!(await prisma.flowVersion.findFirst({ where: { flowId: id, status: 'PUBLISHED' }, select: { id: true } }));
   const status = live ? 'PUBLISHED' : was?.status && !['ARCHIVED', 'PUBLISHED'].includes(String(was.status).toUpperCase()) ? String(was.status) : 'DRAFT';

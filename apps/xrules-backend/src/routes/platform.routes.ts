@@ -130,7 +130,7 @@ r.post('/topics/:id/remove', authMiddleware, h(async req => (await import('../pl
 r.post('/topics/assign', authMiddleware, h(async req => (await import('../platform/topics.js')).assign(req.body, req.user)));
 // the products a project's decision gateway routes to (slug → the topic that answers it), for Try request
 r.get('/gateway/products', authMiddleware, h(async req => { const pid = String(req.query.project_id || ''); await assertProjectAccess(pid, req.user); return [...(await (await import('../platform/gateway-flow.js')).routes(pid)).values()].map(x => ({ product: x.product, topicId: x.topicId, name: x.name })); }));
-r.post('/topics/:id/run', authMiddleware, h(async req => { const t = await prisma.topic.findFirst({ where: { id: req.params.id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic'); await mayRunTests('topic', t.id, t.projectId, req.user); return (await import('../platform/topic-run.js')).runTopic(t.id, req.body?.input || {}); }));
+r.post('/topics/:id/run', authMiddleware, h(async req => { const t = await prisma.topic.findFirst({ where: { id: req.params.id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic'); await mayRunTests('topic', t.id, t.projectId, req.user); return (await import('../platform/topic-run.js')).runTopic(t.id, req.body?.input || {}, { run: { projectId: t.projectId, userId: req.user.userId } }); }));
 r.post('/topics/:id/tests/run', authMiddleware, h(async req => { const t = await prisma.topic.findFirst({ where: { id: req.params.id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic'); await mayRunTests('topic', t.id, t.projectId, req.user); const m = await import('../platform/testing.js'); return req.query.wait === '1' ? m.runForTarget('topic', t.id, req.user?.userId) : m.startRun('topic', t.id, req.user?.userId); }));
 r.get('/topics/:id/tests/run', authMiddleware, h(async req => { const t = await prisma.topic.findFirst({ where: { id: req.params.id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic'); await assertProjectAccess(t.projectId, req.user); return (await import('../platform/testing.js')).runState('topic', t.id); }));
 r.post('/tests/remove', authMiddleware, h(async req => (await import('../platform/topic-run.js')).stampCases(req.body?.ids, req.user, true)));
@@ -259,7 +259,7 @@ async function mayRunTests(type: string, id: string, projectId: string | null | 
 r.post('/tests/:id/run', authMiddleware, h(async req => {
   const c = await prisma.testCase.findUnique({ where: { id: req.params.id }, select: { projectId: true, targetType: true, targetId: true, ruleId: true } }); if (!c) throw new NotFoundError('Test case');
   await mayRunTests(c.targetType || 'rule', String(c.targetId || c.ruleId || ''), c.projectId, req.user);
-  return (await import('../platform/testing.js')).runCase(req.params.id);
+  return (await import('../platform/testing.js')).runCase(req.params.id, req.user);
 }));
 r.post('/tests/target/:type/:id/run', authMiddleware, h(async req => { await mayRunTests(req.params.type, req.params.id, null, req.user); return (await import('../platform/testing.js')).runForTarget(req.params.type, req.params.id, req.user?.userId); }));
 r.get('/test-runs', authMiddleware, h(async req => {
@@ -415,7 +415,7 @@ r.get('/triggers', authMiddleware, h(async req => {
     return { id: f.id, name: f.name, slug: f.slug, kind: f.kind.toLowerCase(), status: f.status.toLowerCase(), version: f.version,
       type: f.kind === 'DATA' ? 'data_sync' : (c.type || 'manual'), cron: c.cron || null, enabled: c.enabled !== false, lastRunAt: f.lastRunAt?.toISOString() ?? null,
       last: last ? { ok: last.status === 'SUCCESS', at: last.createdAt.toISOString(), ms: last.duration, error: last.error } : job ? { ok: job.state === 'COMPLETED', at: job.createdAt.toISOString(), error: job.error } : null,
-      webhookPath: c.type === 'webhook' ? `/hooks/${f.slug}` : null, topic: c.type === 'kafka' ? c.topic || null : null };
+      webhookPath: c.type === 'webhook' ? `/hooks/${req.tenant!.slug}/${f.slug}` : null, topic: c.type === 'kafka' ? c.topic || null : null };
   }));
 }));
 r.post('/triggers/:id/run', authMiddleware, h(async req => {

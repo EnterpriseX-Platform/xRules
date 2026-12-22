@@ -16,10 +16,10 @@ r.get('/', authMiddleware, async (req, res, next) => {
 });
 
 r.get('/:id/uses', authMiddleware, async (req, res, next) => {
-  try { const { flowUses } = await import('../platform/scope.js'); res.json({ success: true, data: await flowUses(req.params.id) }); } catch (e) { next(e); }
+  try { const { flowUses } = await import('../platform/scope.js'); res.json({ success: true, data: await flowUses(req.params.id, req.user!) }); } catch (e) { next(e); }
 });
 r.get('/:id/used-by', authMiddleware, async (req, res, next) => {
-  try { const { usedBy } = await import('../platform/scope.js'); res.json({ success: true, data: await usedBy('flow', req.params.id) }); } catch (e) { next(e); }
+  try { const { usedBy } = await import('../platform/scope.js'); res.json({ success: true, data: await usedBy('flow', req.params.id, req.user!) }); } catch (e) { next(e); }
 });
 
 // what was published, newest first: an approval shows the live steps beside the new ones
@@ -61,19 +61,14 @@ r.post('/:id/publish', authMiddleware, async (req, res, next) => {
 r.post('/:id/run', authMiddleware, async (req, res, next) => {
   try {
     const flow = await svc.getFlow(req.params.id, req.user!);
-    // the way it is served, on the working copies: names are looked up from the flow's own project, sub-flows run, a circle ends
+    // the way it is served, on the working copies: names are looked up from the flow's own project, sub-flows run, a circle ends.
+    // The graph comes from the screen: what it names in another project must be open to the person who tries it (callsFrom)
     const { callsFrom } = await import('../platform/runner.js'); const { runFlow } = await import('../services/flow-runtime.service.js');
-    const { enterCall, UnknownReferenceError } = await import('../platform/call-chain.js'); const { inMode } = await import('../platform/served.js');
-    const { resolveRef } = await import('../platform/scope.js'); const { assertProjectAccess } = await import('../services/_access.js');
-    const trace: TraceStep[] = []; const calls = callsFrom(flow.projectId, trace); const t0 = Date.now();
-    // the graph comes from the screen: what it names in another project must be open to the person who tries it
-    const open = async (kind: 'rule' | 'flow', ref: string) => {
-      const x = await resolveRef(kind, flow.projectId, String(ref));
-      if (x && x.projectId !== flow.projectId) await assertProjectAccess(x.projectId, req.user!).catch(() => { throw new UnknownReferenceError(kind === 'rule' ? 'Rule' : 'Flow', String(ref)); });
-    };
-    const done = await enterCall({ kind: 'flow', id: flow.id, name: flow.name }, () => inMode('draft', () => runFlow(req.body?.graph || flow.graph, req.body?.input ?? {},
-      async (ref, payload) => { await open('rule', ref); return calls.solve(ref, payload); },
-      { projectId: flow.projectId, trace, callFlow: async (ref, sub) => { await open('flow', ref); return calls.callFlow(ref, sub); } }))).then(output => ({ output }), (e: any) => ({ error: e?.message || String(e) }));
+    const { enterCall } = await import('../platform/call-chain.js'); const { inMode } = await import('../platform/served.js');
+    const run = { projectId: flow.projectId, userId: req.user!.userId };
+    const trace: TraceStep[] = []; const { solve, callFlow } = callsFrom(run, trace); const t0 = Date.now();
+    const done = await enterCall({ kind: 'flow', id: flow.id, name: flow.name }, () => inMode('draft', () => runFlow(req.body?.graph || flow.graph, req.body?.input ?? {}, solve, { ...run, trace, callFlow })))
+      .then(output => ({ output }), (e: any) => ({ error: e?.message || String(e) }));
     res.json({ success: true, data: { ...done, trace, duration_ms: Date.now() - t0 } });
   } catch (e) { next(e); }
 });

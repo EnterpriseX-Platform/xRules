@@ -155,11 +155,11 @@ export function* csvRows(text: string): Generator<Record<string, string>> {
   }
 }
 const jsonSafe = (v: any): any => (typeof v === 'bigint' ? Number(v) : v instanceof Date ? v.toISOString() : v instanceof Uint8Array ? null : Array.isArray(v) ? v.map(jsonSafe) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, jsonSafe(x)])) : v);
-async function fileBytes(id: string) { const f = await prisma.simFile.findUnique({ where: { id } }); if (!f) throw new NotFoundError('File'); return f; }
-/** every row of a streamed source of this project in pages, from row `skip` on; returns how many rows it has */
+async function fileBytes(id: string, projectId?: string) { const f = await prisma.simFile.findUnique({ where: { id } }); if (!f || (projectId && f.projectId !== projectId)) throw new NotFoundError('File'); return f; }
+/** every row of a streamed source in pages, from row `skip` on; returns how many rows it has */
 async function streamSource(projectId: string, src: any, page: number, onPage: (rows: any[], base: number) => Promise<boolean>): Promise<number> {
   if (src.kind === 'file') {
-    const f = await fileBytes(String(src.fileId ?? '')); if (f.projectId !== projectId) throw new NotFoundError('File');
+    const f = await fileBytes(String(src.fileId ?? ''), projectId);
     if (f.format === 'parquet') {
       const { parquetMetadata, parquetReadObjects } = await import('hyparquet');
       const ab = new Uint8Array(f.bytes).buffer; const meta = parquetMetadata(ab); const total = Number(meta.num_rows);
@@ -202,7 +202,7 @@ async function sourceSample(projectId: string, src: any, n = 2000): Promise<{ ro
   let rows: any[] = [];
   await streamSource(projectId, src, n, async r => { rows = r; return false; });
   let total: number | null = null;
-  if (src.kind === 'file') total = (await fileBytes(src.fileId)).rows;
+  if (src.kind === 'file') total = (await fileBytes(String(src.fileId), projectId)).rows;
   if (src.kind === 'traffic') {
     const r: any[] = await prisma.$queryRawUnsafe(`SELECT count(*)::int AS n FROM executions e LEFT JOIN rules r ON r.id = e."ruleId" LEFT JOIN flows f ON f.id = e."flowId"
       WHERE COALESCE(r."topicId", f."topicId", e.lineage->>'topicId') = $1 AND e."createdAt" >= $2 AND e."createdAt" < $3 AND e.status::text = 'SUCCESS' AND e."targetType" IS DISTINCT FROM 'test' AND e."ruleId" IS NULL`,
@@ -274,7 +274,7 @@ export async function create(data: CreateSim, user: AuthUser) {
     sample = rows ? (await readRows(ds.activeSnapshotId, 0, Math.min(2000, rows))).map(r => r.data as any) : [];
     mask = ds.piiFields || [];
   } else if (want.kind === 'file') {
-    const f = await fileBytes(String(want.fileId)); if (f.projectId !== t.projectId || f.status !== 'READY') throw new ValidationError('Pick an uploaded file that is ready');
+    const f = await fileBytes(String(want.fileId), t.projectId); if (f.status !== 'READY') throw new ValidationError('Pick an uploaded file that is ready');
     src = { kind: 'file', fileId: f.id, datasetName: f.name, format: f.format };
     const s0 = await sourceSample(t.projectId, src); sample = s0.rows; rows = Math.min(s0.total || 0, limit);
   } else if (want.kind === 'traffic') {

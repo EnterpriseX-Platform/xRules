@@ -338,7 +338,7 @@ const inRequest = (kind: string, d: any, changes: string[]) => {
   return names.some(n => changes.some(c => c.startsWith(`${kind} ${n}`) && /^( |:|$)/.test(c.slice(kind.length + 1 + n.length)) && (!products.length || !c.startsWith(`Setting ${n} for `) || c.startsWith(`Setting ${n} for this product`) || products.some((p: string) => c.startsWith(`Setting ${n} for ${p}:`))))) || (!!d.created && changes.some(c => /^Reason .* added/.test(c)));
 };
 // what takes a rule or a flow out of a product, or brings it back; an update counts when it set the status and did not just open a new draft
-const PLACED = ['rule.update', 'rule.delete', 'rule.restore', 'flow.update', 'flow.archive', 'flow.restore', 'flow.delete'];
+const PLACED = ['rule.update', 'rule.delete', 'rule.restore', 'rule.discard_draft', 'rule.restore_version', 'flow.update', 'flow.archive', 'flow.restore', 'flow.delete'];
 const setStatus = (d: any) => { const f = d.fields || d.changed; return !Array.isArray(f) || (f.includes('status') && !f.includes('version')); };
 /** The rules and flows a request on a product puts in or takes out. */
 const movedIn = (s: any): any[] => { const a: any[] = s?.approved?.items || [], b: any[] = s?.working?.items || []; const not = (xs: any[], ys: any[]) => xs.filter(x => !ys.some(y => y.id === x.id)); return [...not(a, b), ...not(b, a)]; };

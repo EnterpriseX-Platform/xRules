@@ -17,6 +17,7 @@ import { assertEditItem, assertProjectAccess } from '../services/_access.js';
 import { assertReleaser, assertStageOpen, pathOf, placeOf } from './promotion.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { pickArm } from '../services/split.js';
+import { sameOrganization } from './scope.js';
 import { localStamp } from '../utils/stamp';
 import { NotPublishedError, REFUSALS } from './served.js';
 import { liveVersionOf } from '../services/live-version.js';
@@ -258,6 +259,8 @@ const rel = (r: any) => { const m = r.manifest || {}; return { id: r.id, name: r
   diff: m.diff || [], cases: m.cases || null, imported: m.imported || null, sharedFrom: m.sharedFrom || null, createdBy: m.createdBy, createdAt: r.createdAt }; };
 const unitReleases = (projectId: string, unit?: string) => prisma.release.findMany({ where: { projectId, ...(unit ? { manifest: { path: ['unit'], equals: unit } } : { manifest: { path: ['format'], equals: 'xrules-unit-release' } }) }, orderBy: { createdAt: 'desc' } });
 const contentOf = (r: any) => (r?.manifest as any)?.content || null;
+/** a release named by id, only when it is one of this project */
+async function releaseIn(projectId: string, id: string, what = 'Release') { const r = await prisma.release.findFirst({ where: { id: String(id), projectId } }); if (!r) throw new NotFoundError(what); return r; }
 
 /** runtime overrides (rule id → definition) for a product's topics from a release's content; rules of the topic that are not in the release do not run */
 async function overridesFrom(projectId: string, content: any, extra: Record<string, any> = {}) {
@@ -273,8 +276,10 @@ async function overridesFrom(projectId: string, content: any, extra: Record<stri
   return { ...o, ...extra };
 }
 /** rule overrides for running a topic as one release has it (large-scale simulation: any two versions) */
-export async function releaseOverrides(projectId: string, releaseId: string) { const r = await prisma.release.findUnique({ where: { id: releaseId } }); const c = contentOf(r); if (!r || r.projectId !== projectId || !c) throw new NotFoundError('Release'); return { overrides: await overridesFrom(projectId, c), name: r.name }; }
+export async function releaseOverrides(projectId: string, releaseId: string) { const r = await releaseIn(projectId, releaseId); const c = contentOf(r); if (!c) throw new NotFoundError('Release'); return { overrides: await overridesFrom(projectId, c), name: r.name }; }
 const mainTopic = (content: any) => { const ts = content?.topics || []; return ts.find((t: any) => t.product === content.key && Array.isArray(t.stages) && t.stages.length) || ts.find((t: any) => t.product === content.key) || ts[0] || null; };
+/** The topic a release runs. Its content may come from a file, so the topic counts only inside the project's organization. */
+async function topicOf(projectId: string, content: any) { const t = mainTopic(content); const hit = t && await prisma.topic.findUnique({ where: { id: String(t.id) }, select: { projectId: true } }); return hit && await sameOrganization(hit.projectId, projectId) ? t : null; }
 
 /** cases of every product a change touches, before and after: which cases change result */
 async function caseImpact(projectId: string, topics: { id: string; name: string }[], before: Record<string, any>, after: Record<string, any>) {
@@ -295,7 +300,7 @@ async function scorecardOverrides(projectId: string, env: any | null) {
   const pins = (env.overrides as any)?.units || {};
   for (const [unit, pin] of Object.entries<any>(pins)) {
     if (!unit.startsWith('scorecard:') || !pin?.releaseId) continue;
-    const r = await prisma.release.findUnique({ where: { id: pin.releaseId } }); const c = contentOf(r); if (!c) continue;
+    const r = await prisma.release.findFirst({ where: { id: pin.releaseId, projectId } }); const c = contentOf(r); if (!c) continue;
     const live = await prisma.rule.findFirst({ where: { projectId, slug: c.rules?.[0]?.key } }); if (live) o[live.id] = c.rules[0].definition;
   }
   return o;
@@ -313,7 +318,7 @@ export async function createRelease(data: { projectId: string; unit: string; not
   const u = parseUnit(data.unit);
   const p = await mustRelease(user, data.projectId, u);
   let shared: any = undefined;
-  if (data.sharedFrom) { const s = await prisma.release.findUnique({ where: { id: data.sharedFrom } }); const sc = contentOf(s); if (!s || !sc || (s.manifest as any).kind !== 'shared_rule') throw new NotFoundError('Shared rule release');
+  if (data.sharedFrom) { const s = await releaseIn(p.id, data.sharedFrom, 'Shared rule release'); const sc = contentOf(s); if (!sc || (s.manifest as any).kind !== 'shared_rule') throw new NotFoundError('Shared rule release');
     const item = await prisma.rule.findFirst({ where: { projectId: p.id, slug: sc.key } }); if (!item) throw new NotFoundError('Library item');
     shared = { itemId: item.id, definition: sc.rules[0].definition, version: (s.manifest as any).unitVersion, releaseId: s.id, name: s.name }; }
   const { content, pins } = await contentFor(p.id, u.id, { sharedOverride: shared });
@@ -489,7 +494,7 @@ export async function requestRollback(data: { projectId: string; env: string; un
   if (!pin?.releaseId) throw new ValidationError(`${u.id} has nothing live in ${e.name}`);
   const to = data.toReleaseId || (pin.history || []).filter((h: any) => h.releaseId !== pin.releaseId).slice(-1)[0]?.releaseId;
   if (!to) throw new ValidationError(`${u.id} has no earlier release in ${e.name}`);
-  const target = await prisma.release.findUnique({ where: { id: to } }); if (!target || target.projectId !== p.id || (target.manifest as any)?.unit !== u.id) throw new NotFoundError('Release');
+  const target = await releaseIn(p.id, to); if ((target.manifest as any)?.unit !== u.id) throw new NotFoundError('Release');
   if (target.status !== 'PUBLISHED') throw new ValidationError(`${target.name} is revoked`);
   // back = to a release that ran here; any other one is an activation, with its order and checks
   if (!(pin.history || []).some((h: any) => h.releaseId === to)) throw new ValidationError(`${target.name} never ran in ${e.name}: put it live instead`);
@@ -529,7 +534,7 @@ const slots = new Map<string, Promise<Slot>>();
 const slotKey = (envId: string, unit: string, releaseId: string) => `${envId}|${unit}|${releaseId}`;
 async function loadSlot(projectId: string, envId: string, unit: string, releaseId: string): Promise<Slot> {
   const k = slotKey(envId, unit, releaseId); const hit = slots.get(k); if (hit) return hit;
-  const p = (async () => { const r = await prisma.release.findUnique({ where: { id: releaseId } }); const c = contentOf(r); if (!c) throw new NotFoundError('Release'); const env = await prisma.environment.findUnique({ where: { id: envId } });
+  const p = (async () => { const c = contentOf(await releaseIn(projectId, releaseId)); if (!c) throw new NotFoundError('Release'); const env = await prisma.environment.findUnique({ where: { id: envId } });
     return { releaseId, content: c, overrides: await overridesFrom(projectId, c, await scorecardOverrides(projectId, env)), loadedAt: Date.now() }; })();
   slots.set(k, p); p.catch(() => slots.delete(k)); return p;
 }
@@ -552,7 +557,7 @@ async function activate(envId: string, s: any, user: AuthUser) {
 
 async function switchPin(envId: string, unit: string, releaseId: string, user: AuthUser, why: 'activate' | 'rollback' | 'auto-rollback' | 'canary-complete', meta: any = {}) {
   const e = await prisma.environment.findUnique({ where: { id: envId } }); if (!e) throw new NotFoundError('Environment');
-  const r = await prisma.release.findUnique({ where: { id: releaseId } }); if (!r) throw new NotFoundError('Release');
+  const r = await releaseIn(e.projectId, releaseId);
   if (unit.startsWith('product:')) await loadSlot(e.projectId, e.id, unit, releaseId);
   const st = stateOf(e); const pin = st.units[unit] || { history: [] };
   const from = pin.releaseId || null;
@@ -581,7 +586,7 @@ async function afterSwitch(envId: string, unit: string, releaseId: string, user:
   let smoke: any = null;
   try {
     const r = await prisma.release.findUnique({ where: { id: releaseId } }); const c = contentOf(r);
-    if (unit.startsWith('product:')) { const slot = await loadSlot(e.projectId, e.id, unit, releaseId); const { dryRunTopic } = await import('./testing.js'); const t = mainTopic(c);
+    if (unit.startsWith('product:')) { const slot = await loadSlot(e.projectId, e.id, unit, releaseId); const { dryRunTopic } = await import('./testing.js'); const t = await topicOf(e.projectId, c);
       const res = t ? await dryRunTopic(t.id, slot.overrides) : []; smoke = { at: new Date().toISOString(), total: res.length, passed: res.filter(x => x.pass).length, failed: res.filter(x => !x.pass).map(x => x.name).slice(0, 20) }; }
     else smoke = { at: new Date().toISOString(), total: 0, passed: 0, failed: [], note: 'No product cases for this unit' };
   } catch (err: any) { smoke = { at: new Date().toISOString(), error: String(err?.message || err) }; }
@@ -656,7 +661,7 @@ export async function decide(data: { projectId: string; env: string; product: st
   const values: Record<string, any> = {}; const used: string[] = [];
   for (const [k, v] of Object.entries<any>(st.values)) { if (v.secretRef) continue; values[`env.${k}`] = v.value; used.push(k); }
   const input = { ...(data.input || {}), ...values };
-  const t = mainTopic(slot.content); if (!t) throw new ValidationError('The release has no topic to run');
+  const t = await topicOf(p.id, slot.content); if (!t) throw new ValidationError('The release has no topic to run');
   const { runTopic } = await import('./topic-run.js');
   const releaseName = (await prisma.release.findUnique({ where: { id: releaseId }, select: { name: true } }))?.name || releaseId;
   const t0 = Date.now(); let out: any = null; let failed: any = null;
@@ -704,6 +709,7 @@ export async function adopt(data: { projectId: string; product: string; sharedRe
 export async function sendToAll(releaseId: string, user: AuthUser) {
   const s = await prisma.release.findUnique({ where: { id: releaseId } }); const m: any = s?.manifest;
   if (!s || m?.kind !== 'shared_rule') throw new NotFoundError('Shared rule release');
+  await assertProjectAccess(s.projectId, user, 'write');
   if (s.status !== 'PUBLISHED') throw new ValidationError(`${s.name} is not approved yet`);
   await assertReleaser(s.projectId, user);                                  // each product is asked again when its release is made
   const { units, P } = await discover(s.projectId);
@@ -754,7 +760,7 @@ export async function importRelease(data: { projectId: string; env: string; file
   steps.push({ step: 'Environment values', ok: !missingKeys.length, detail: { required: f.body.requiredEnv, missing: missingKeys } });
   // 5 dry run on the target: the release's logic with this environment's scorecards, not exposed to callers
   let dry: any = null;
-  try { if (u.kind === 'product') { const o = await overridesFrom(p.id, f.body.content, await scorecardOverrides(p.id, e)); const t = mainTopic(f.body.content); const { dryRunTopic } = await import('./testing.js'); const res = t ? await dryRunTopic(t.id, o) : []; dry = { total: res.length, passed: res.filter(x => x.pass).length, failed: res.filter(x => !x.pass).map(x => x.name) }; }
+  try { if (u.kind === 'product') { const o = await overridesFrom(p.id, f.body.content, await scorecardOverrides(p.id, e)); const t = await topicOf(p.id, f.body.content); const { dryRunTopic } = await import('./testing.js'); const res = t ? await dryRunTopic(t.id, o) : []; dry = { total: res.length, passed: res.filter(x => x.pass).length, failed: res.filter(x => !x.pass).map(x => x.name) }; }
     else dry = { total: 0, passed: 0, failed: [], note: 'Dry run covers products; this unit is checked through the products that use it after approval' };
     steps.push({ step: 'Dry run on target', ok: !dry.failed?.length, detail: dry });
   } catch (err: any) { steps.push({ step: 'Dry run on target', ok: false, detail: String(err?.message || err) }); }
@@ -842,7 +848,7 @@ export async function servingOverrides(t: { id: string; projectId: string; produ
   const unit = `product:${productOf(t)}`; const pin = op?.releaseId ? { releaseId: op.releaseId } : stateOf(e).units[unit];
   let project = (e?.releaseId ?? null) as string | null; const envId = e?.id ?? '';
   if (pin?.releaseId) {
-    const r = await prisma.release.findUnique({ where: { id: pin.releaseId }, select: { name: true, status: true } });
+    const r = await prisma.release.findFirst({ where: { id: pin.releaseId, projectId: t.projectId }, select: { name: true, status: true } });
     // an operation names its release itself: one that waits for approval, or was revoked, answers nobody
     if (op?.releaseId && r?.status !== 'PUBLISHED') throw new NotPublishedError(`The release this API is pinned to${r ? ` (${r.name})` : ''} is not approved`);
     if (op?.releaseId && !(await hasUnitContent(op.releaseId))) project = op.releaseId;                   // a whole-project release
@@ -854,7 +860,7 @@ export async function servingOverrides(t: { id: string; projectId: string; produ
   }
   if (project) {
     const k = `legacy|${envId}|${project}|${t.id}`; let hit = legacy.get(k);
-    if (!hit) { hit = (async () => { const r = await prisma.release.findUnique({ where: { id: project! } }); const bundle = (r?.manifest as any)?.bundle; const parts = bundle?.parts || {}; const rules = (parts.rules || []) as any[]; if (!rules.length) return null;
+    if (!hit) { hit = (async () => { const r = await prisma.release.findFirst({ where: { id: project!, projectId: t.projectId } }); const bundle = (r?.manifest as any)?.bundle; const parts = bundle?.parts || {}; const rules = (parts.rules || []) as any[]; if (!rules.length) return null;
       const live = await prisma.rule.findMany({ where: { projectId: t.projectId, topicId: t.id }, select: { id: true, slug: true, type: true } });
       const bySlug = new Map(rules.map(x => [x.key, x])); const o: Record<string, any> = {};
       for (const lr of live) { const x = bySlug.get(lr.slug); o[lr.id] = x ? x.definition : emptyDef(lr.type); }

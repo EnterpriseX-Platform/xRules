@@ -10,7 +10,7 @@ export async function ruleOpenapi(id: string, user?: AuthUser, baseUrl?: string,
     where: { id },
     include: { project: { include: { workspace: true } } },
   });
-  if (!rule) throw new NotFoundError('Rule');
+  if (!rule || (!user && !apiKey)) throw new NotFoundError('Rule');
   if (user) await assertProjectAccess(rule.projectId, user);
   if (apiKey && !(await keyReaches(apiKey, rule.projectId))) throw new NotFoundError('Rule');
 

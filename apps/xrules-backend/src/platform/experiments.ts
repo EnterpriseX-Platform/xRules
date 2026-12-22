@@ -9,6 +9,7 @@ import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.
 import { assertEditItem, assertProjectAccess } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { makes, runTopic, topicSettings } from './topic-run.js';
+import { assertReach, type Run } from './scope.js';
 import { pickArm } from '../services/split.js';
 import { liveVersionOf, refOfVersion, stable, writeLive } from '../services/live-version.js';
 import { planOrNull } from './served.js';
@@ -58,7 +59,7 @@ async function assertArm(topicId: string, settings: any, changes: any) {
 export async function create(data: { topicId: string; name?: string; ruleIds?: string[]; settings?: any }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
   await assertEditItem('topic', t.id, user);
-  const rules = await prisma.rule.findMany({ where: { topicId: t.id, id: { in: (data.ruleIds || []).map(String) } } });
+  const rules = await prisma.rule.findMany({ where: { topicId: t.id, projectId: t.projectId, id: { in: (data.ruleIds || []).map(String) } } });
   const changes: any = {}; const now = await championOf(t.id);
   for (const r of rules as any[]) changes[r.id] = { name: r.name, type: r.type, champion: now(r), challenger: now(r) };
   await assertArm(t.id, data.settings, changes);
@@ -77,7 +78,7 @@ export async function change(id: string, data: { ruleId: string; definition?: an
   if (data.ruleId) {
     if (data.remove) delete changes[data.ruleId];
     else {
-      const r = await prisma.rule.findFirst({ where: { id: data.ruleId, topicId: e.topicId } }); if (!r) throw new NotFoundError('Decision');
+      const r = await prisma.rule.findFirst({ where: { id: String(data.ruleId), topicId: e.topicId, projectId: e.projectId } }); if (!r) throw new NotFoundError('Decision');
       const prev = changes[r.id]; const now = (await championOf(e.topicId))(r);
       changes[r.id] = { name: r.name, type: r.type, champion: now, challenger: data.definition ?? prev?.challenger ?? now };
     }
@@ -141,11 +142,11 @@ export async function backtest(id: string, data: { source?: 'cases' | 'synthetic
   const set = data.source === 'synthetic' ? synthetic(base.map((b: any) => b.input), Math.min(Math.max(Number(data.n) || 1000, 1), 5000), data.seed || e.salt).map((input: any, i: number) => ({ name: input['Application.ApplicantId'] || `Synthetic ${i + 1}`, input })) : base;
   // both sides as live calls would run them; while nothing is approved yet, on the working copies
   const t = await prisma.topic.findFirst({ where: { id: e.topicId, deletedAt: null } }); const plan = (t && await planOrNull(t)) || undefined;
-  const ov = overridesOf(e);
+  const ov = overridesOf(e); const run: Run = { projectId: e.projectId, userId: user.userId };
   const t0 = Date.now(); const champ: any[] = []; const chall: any[] = []; const differ: any[] = [];
   for (const c of set) {
-    const a = await runTopic(e.topicId, c.input, { plan }).catch((x: any) => ({ output: { outcome: 'Error', error: String(x?.message || x) }, trace: [] }));
-    const b = await runTopic(e.topicId, c.input, { plan, overrides: ov }).catch((x: any) => ({ output: { outcome: 'Error', error: String(x?.message || x) }, trace: [] }));
+    const a = await runTopic(e.topicId, c.input, { plan, run }).catch((x: any) => ({ output: { outcome: 'Error', error: String(x?.message || x) }, trace: [] }));
+    const b = await runTopic(e.topicId, c.input, { plan, overrides: ov, run }).catch((x: any) => ({ output: { outcome: 'Error', error: String(x?.message || x) }, trace: [] }));
     const ra = { outcome: a.output?.outcome, line: read(a.output, st.line) }; const rb = { outcome: b.output?.outcome, line: read(b.output, st.line) };
     champ.push(ra); chall.push(rb);
     if (ra.outcome !== rb.outcome || Number(ra.line) !== Number(rb.line) || a.output?.reason !== b.output?.reason) {
@@ -176,13 +177,14 @@ export function armFor(e: any, input: any, key?: string) {
   return { key: String(k), arm: pickArm([{ name: 'champion', percent: 100 - e.percent }, { name: 'challenger', percent: e.percent }], String(k), e.salt) };
 }
 
-/** Decide one applicant through the topic, honouring a running split. Used by the decide API. */
-export async function decide(topicId: string, input: any, o: { key?: string; arm?: 'champion' | 'challenger'; cacheMs?: number } = {}) {
-  const e = await running(topicId);
-  if (!e) { const r = await runTopic(topicId, input, { cacheMs: o.cacheMs ?? 5000, serve: true } as any); return { output: r.output, trace: r.trace, experiment: null, release: r.release }; }
+/** Decide one applicant through the topic, honouring a running split. Used by the decide API (which checks the caller)
+ *  and by flows, which say who they run for: the topic must be within that run's reach, before anything is recorded. */
+export async function decide(topicId: string, input: any, o: { key?: string; arm?: 'champion' | 'challenger'; cacheMs?: number; run?: Run } = {}) {
+  const e = await running(topicId); if (e && o.run) await assertReach(e.projectId, o.run, 'Topic');
+  if (!e) { const r = await runTopic(topicId, input, { cacheMs: o.cacheMs ?? 5000, serve: true, run: o.run }); return { output: r.output, trace: r.trace, experiment: null, release: r.release }; }
   const pick = armFor(e, input, o.key); const arm = o.arm || pick.arm;
   const t0 = Date.now(); let r: any; let failed: any;
-  try { r = await runTopic(topicId, input, { cacheMs: o.cacheMs ?? 5000, serve: true, ...(arm === 'challenger' && { overrides: overridesOf(e) }) }); }
+  try { r = await runTopic(topicId, input, { cacheMs: o.cacheMs ?? 5000, serve: true, run: o.run, ...(arm === 'challenger' && { overrides: overridesOf(e) }) }); }
   catch (x: any) { failed = x || new Error('Decision failed'); }
   const st = settingsOf(e);
   const output = { ...(r?.output || {}) };

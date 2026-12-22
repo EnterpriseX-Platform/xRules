@@ -15,6 +15,7 @@ import { NotFoundError, ValidationError, ForbiddenError } from '../utils/errors.
 import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import * as L from './adaptive-learner.js';
+import { assertReach, type Run } from './scope.js';
 
 type AdaptiveCfg = { kind: 'adaptive'; offer?: string; predictors: L.Predictor[]; positives?: string[]; prior?: number };
 type Offer = { code: string; name?: string; eligibility?: string; value?: number | string; cost?: number | string; lever?: number | string; modelId?: string };
@@ -217,9 +218,10 @@ const fmt = (n: number) => (Math.round(n * 100) / 100).toLocaleString('en-US');
 const pc = (n: number) => `${(n * 100).toFixed(1)}%`;
 const getPath = L.get;
 
-/** Run the offer set for one customer. record=false runs it without counting it as a contact. */
-export async function decide(id: string, input: any, opts: { record?: boolean; user?: AuthUser; key?: string } = {}) {
-  const m = await modelOf(id, 'nbo'); if (opts.user) await assertProjectAccess(m.projectId, opts.user);
+/** Run the offer set for one customer. record=false runs it without counting it as a contact.
+ *  A rule or a flow says which run it is for: only an offer set within that run's reach answers. */
+export async function decide(id: string, input: any, opts: { record?: boolean; user?: AuthUser; key?: string; run?: Run } = {}) {
+  const m = await modelOf(id, 'nbo'); if (opts.run) await assertReach(m.projectId, opts.run, 'Offer set'); if (opts.user) await assertProjectAccess(m.projectId, opts.user);
   const c = cfgOf(m) as NboCfg; const topN = c.topN ?? 1;
   const { runCalc, wordPaths } = await import('../services/execute.service.js');
   const words = await wordPaths(m.projectId).catch(() => [] as string[]);

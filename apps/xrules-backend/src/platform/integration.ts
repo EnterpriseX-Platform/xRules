@@ -68,7 +68,7 @@ export async function decide(topicId: string, body: { input?: any; inputFrom?: I
   const traceId = newTraceId();
   const decidedAt = new Date().toISOString();
   const t0 = Date.now();
-  const r: any = await runTopic(t.id, input, { serve: true }).catch(async e => { await (await import('./served.js')).recordRefusal(e, { topicId: t.id, input, ms: Date.now() - t0 }); throw e; });
+  const r: any = await runTopic(t.id, input, { serve: true, run: { projectId: t.projectId, userId: user.userId } }).catch(async e => { await (await import('./served.js')).recordRefusal(e, { topicId: t.id, input, ms: Date.now() - t0 }); throw e; });
   // the release that answered (unit release live in this environment), else the project's live version name
   const version = r.release?.name || await liveVersion(t.projectId);
   let written = 0;

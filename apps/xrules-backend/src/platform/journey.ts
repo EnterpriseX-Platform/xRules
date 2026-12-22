@@ -264,8 +264,8 @@ export async function releaseWork(projects: { id: string; name: string; workspac
   const own = (i: Item) => { const t = i.topicId ? of.get(i.topicId) : null; return units(i.projectId).find(r => (t && r.unit === `product:${productOf(t)}`) || r.unit!.split(':')[1] === i.slug); };
   await mark([...left.values()].flat().filter(own));
   for (const p of mine) {
-    const r = newest.get(p.id); const whole = may.release(p.id, [...topicsIn(p.id), ...(r?.topics || [])].map(productOf));
-    const free = left.get(p.id)!.filter(i => whole || !i.topicId || may.release(p.id, [productOf(of.get(i.topicId)!)])).filter(i => { const u = own(i); return !(u && holds(u, i) === 'same'); });
+    const r = newest.get(p.id); const whole = may.release(p.id, [...topicsIn(p.id), ...(r?.topics || [])].map(t => t.product).filter((x): x is string => !!x));
+    const free = left.get(p.id)!.filter(i => whole || !i.topicId || may.release(p.id, [of.get(i.topicId)!.product].filter((x): x is string => !!x))).filter(i => { const u = own(i); return !(u && holds(u, i) === 'same'); });
     if (free.length) toRelease.push({ projectId: p.id, project: p.name, count: free.length, items: free.slice(0, 5).map(i => i.name), oldest: free.reduce((a, b) => (+(b.approved!.at ?? 0) < +(a.approved!.at ?? 0) ? b : a)),
       products: Array.from(new Map(free.filter(i => i.topicId).map(i => [i.topicId!, { id: i.topicId!, name: of.get(i.topicId!)!.name }])).values()) });
     const { stages, set } = pathOf(p.id, orgs.find(o => o.id === p.workspaceId)?.settings, envsIn(p.id));

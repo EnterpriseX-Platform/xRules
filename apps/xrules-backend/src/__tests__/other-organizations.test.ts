@@ -25,7 +25,7 @@ const stub = (model: string, fns: Record<string, any>) => Object.assign((prisma 
 
 before(() => {
   const member = { id: 'm', userId: 'u1', workspaceId: 'w1', role: 'OWNER' };
-  stub('project', { findMany: async (q: any) => projects.filter(p => q.where.id ? q.where.id.in.includes(p.id) : p.workspaceId === 'w1' && q.where.OR.some((o: any) => o.id === p.id || o.slug === p.slug)), findUnique: async (q: any) => projects.find(p => p.id === q.where.id) || null, findFirst: async (q: any) => projects.find(p => p.id === q.where.id) || null });
+  stub('project', { findMany: async (q: any) => projects.filter(p => q.where.id?.in ? q.where.id.in.includes(p.id) : p.workspaceId === 'w1' && (q.where.id ? q.where.id === p.id : q.where.slug === p.slug)), findUnique: async (q: any) => projects.find(p => p.id === q.where.id) || null, findFirst: async (q: any) => projects.find(p => p.id === q.where.id) || null });
   stub('workspaceMember', { findUnique: async () => member, findFirst: async () => member, findMany: async () => [member] });
   stub('workspace', { findUnique: async () => ({ id: 'w1', slug: 'w', settings: {} }), findFirst: async () => ({ id: 'w1', slug: 'w', settings: {} }) });
   stub('projectMember', { findUnique: async () => null, findFirst: async () => null, findMany: async () => [] });

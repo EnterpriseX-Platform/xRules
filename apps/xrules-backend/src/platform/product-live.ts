@@ -177,7 +177,7 @@ export async function contentFor(row: any, plan: ServedPlan, defs: Defs): Promis
       lists: { words, sets: { ...Object.fromEntries(Object.entries(got.lists.sets).filter(([id]) => words.some(w => w.set === id))), ...kept.lists.sets } },
       values: [...values, ...got.values.filter(v => !values.some(x => low(x.name) === low(v.name)))] };
   }
-  let unsaved = false;
+  let unsaved = false as boolean;
   if (!(await save(row, next).catch(() => { unsaved = true; return true; }))) return null;
   if (!kept && !unsaved) await othersOf(row).then(o => shareColumn(next.product, next.values, o)).catch(() => {});
   return { ...next, rev: (row.approvedVersion ?? 0) + 1, ...(unsaved && { unsaved }) };

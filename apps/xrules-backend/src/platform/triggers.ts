@@ -51,12 +51,18 @@ export function startTriggerScheduler() {
   setTimeout(() => { tick().catch(() => {}); setInterval(() => tick().catch(() => {}), 60_000); }, 60_000 - (Date.now() % 60_000) + 1000);
 }
 
-/** Webhook trigger: POST /hooks/{flowSlug} with X-Hook-Token equal to the trigger's secret. */
-export async function webhook(slug: string, token: string | undefined, body: any) {
-  const flow = await prisma.flow.findFirst({ where: { slug, kind: 'TRIGGER', status: 'PUBLISHED' } });
-  if (!flow) return { status: 404 };
-  const c = triggerConfig(flow);
-  if (c.type !== 'webhook' || !c.secret || !token || !crypto.timingSafeEqual(Buffer.from(c.secret), Buffer.from(token.padEnd(c.secret.length).slice(0, c.secret.length)))) return { status: 401 };
-  const job = await enqueue('trigger.run', { flowId: flow.id, reason: 'webhook', payload: body });
+const digest = (v: unknown) => crypto.createHash('sha256').update(String(v)).digest();
+
+/** Webhook trigger: POST /hooks/{organization}/{flowSlug} with X-Hook-Token equal to the trigger's secret.
+ *  Without the organization (the address of earlier versions) it answers only while one published trigger of the
+ *  whole installation has that slug. */
+export async function webhook(slug: string, token: string | undefined, body: any, organization?: string) {
+  const flows = await prisma.flow.findMany({ where: { slug, kind: 'TRIGGER', status: 'PUBLISHED', ...(organization === undefined ? {} : { project: { workspace: { slug: organization } } }) } });
+  if (!flows.length || (organization === undefined && flows.length > 1)) return { status: 404 };
+  const sent = typeof token === 'string' && token ? digest(token) : null;
+  const hits = flows.filter(f => { const c = triggerConfig(f); return c.type === 'webhook' && c.secret && sent && crypto.timingSafeEqual(digest(c.secret), sent); });
+  if (!hits.length) return { status: 401 };
+  if (hits.length > 1) return { status: 409 };                 // two projects of the organization: same slug, same secret
+  const job = await enqueue('trigger.run', { flowId: hits[0].id, reason: 'webhook', payload: body });
   return { status: 202, jobId: job.id };
 }

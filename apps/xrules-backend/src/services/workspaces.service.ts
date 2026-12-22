@@ -118,9 +118,13 @@ export async function addMember(workspaceId: string, data: { email: string; role
     where: { workspaceId, userId: user.userId },
   });
 
-  if (!membership || (membership.role !== 'OWNER' && membership.role !== 'ADMIN')) {
+  if (!membership) throw new NotFoundError('Workspace');
+  if (membership.role !== 'OWNER' && membership.role !== 'ADMIN') {
     throw new ForbiddenError('Insufficient permissions');
   }
+  const role = String(data.role || 'MEMBER').toUpperCase() as any;
+  if (!['OWNER', 'ADMIN', 'INTEGRATOR', 'MEMBER', 'VIEWER'].includes(role)) throw new ValidationError('Unknown role');
+  if (role === 'OWNER' && membership.role !== 'OWNER') throw new ForbiddenError('Only an owner can add owners');
 
   const email = String(data.email || '').trim().toLowerCase();
   if (!email) throw new ValidationError('Email is required');
@@ -141,8 +145,6 @@ export async function addMember(workspaceId: string, data: { email: string; role
     throw new ValidationError('User is already a member');
   }
   if (!tempPassword) await (await import('./admin.service.js')).assertNoOtherOrg(targetUser.id, email);
-
-  const role = (data.role?.toUpperCase() || 'MEMBER') as any;
 
   const member = await prisma.workspaceMember.create({
     data: { workspaceId, userId: targetUser.id, role },

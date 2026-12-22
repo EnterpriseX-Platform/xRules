@@ -108,6 +108,13 @@ async function baseDefinitions(t: any): Promise<Base> {
   return { overrides: planOverrides(plan), release: plan?.release?.name || null, plan: plan || undefined };
 }
 
+/** A rule named by a number to vary: one of the product's own project. */
+async function ruleOf(id: string, projectId: string) {
+  const r = await prisma.rule.findFirst({ where: { id: String(id), projectId }, select: { id: true, name: true, definition: true, locked: true, lockedById: true, reviewState: true } });
+  if (!r) throw new NotFoundError('Rule');
+  return r;
+}
+
 /** A candidate: Live with the chosen numbers put in. */
 async function buildCandidate(t: any, params: Param[], values: number[], base: Base): Promise<Candidate> {
   // with a plan only the changed rules are given: the others keep the variables they were approved with
@@ -119,7 +126,7 @@ async function buildCandidate(t: any, params: Param[], values: number[], base: B
     else { const a = byRule.get(p.ruleId!) || []; a.push({ p, v: values[i] }); byRule.set(p.ruleId!, a); }
   });
   for (const [ruleId, list] of byRule) {
-    const src = base.overrides[ruleId] ?? (await prisma.rule.findUnique({ where: { id: ruleId }, select: { definition: true } }))?.definition;
+    const src = base.overrides[ruleId] ?? (await ruleOf(ruleId, t.projectId)).definition;
     definitions[ruleId] = patch(src, list);
   }
   return { definitions, settings, plan: base.plan };
@@ -274,6 +281,7 @@ export async function start(projectId: string, name: string, config: OptimiseCon
   const p = await assertProjectAccess(projectId, user, 'write');   // a search is a heavy run that changes nothing: the project role is enough, in any team
   checkConfig(config);
   const t = await prisma.topic.findFirst({ where: { id: config.topicId, projectId: p.id, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
+  for (const id of new Set(config.params.filter(x => x.kind !== 'setting').map(x => x.ruleId!))) await ruleOf(id, p.id);
   const sim = await prisma.simulation.create({ data: { name: name || `Optimise ${t.name}`, kind: 'OPTIMISE' as any, config: config as any, status: 'RUNNING', startedAt: new Date(), projectId: p.id } });
   run(sim.id, t, config).catch(async e => { await prisma.simulation.update({ where: { id: sim.id }, data: { status: 'FAILED', finishedAt: new Date(), result: { error: String(e?.message || e) } } }).catch(() => {}); });
   return fmt(sim);
@@ -320,7 +328,7 @@ export async function get(id: string, user: AuthUser) { return fmt(await load(id
 export async function compare(id: string, index: number, user: AuthUser) {
   const s = await load(id, user); const c = s.config as any as OptimiseConfig; const r: any = s.result;
   const pt = r?.points?.[index]; if (!pt) throw new NotFoundError('Candidate');
-  const t = await prisma.topic.findFirst({ where: { id: c.topicId } }); if (!t) throw new NotFoundError('Product');
+  const t = await prisma.topic.findFirst({ where: { id: c.topicId, projectId: s.projectId } }); if (!t) throw new NotFoundError('Product');
   const rows = await loadRows(t.projectId, c.dataset, c.sample);
   const base = await baseDefinitions(t);
   const [a, b] = [await evaluator.evaluate(t.id, liveCandidate(base), rows), await evaluator.evaluate(t.id, await buildCandidate(t, c.params, pt.v, base), rows)];
@@ -357,7 +365,7 @@ export async function createDraft(id: string, index: number, user: AuthUser) {
   // check every rule first, so a draft is either written whole or not at all
   const planned: { ruleId: string; name: string; def: any; changes: any[] }[] = [];
   for (const [ruleId, list] of byRule) {
-    const rule = await prisma.rule.findUnique({ where: { id: ruleId }, select: { id: true, name: true, definition: true, locked: true, lockedById: true, reviewState: true } }); if (!rule) throw new NotFoundError('Rule');
+    const rule = await ruleOf(ruleId, s.projectId);
     await assertRuleChange(rule, user);
     const def = patch(rule.definition, list);
     planned.push({ ruleId, name: rule.name, def, changes: list.map(x => ({ label: x.p.label, from: x.p.current, to: x.v })) });
@@ -376,7 +384,7 @@ export async function createDraft(id: string, index: number, user: AuthUser) {
 export async function candidateOverrides(id: string, index: number, user: AuthUser): Promise<Candidate & { label: string }> {
   const s = await load(id, user); const c = s.config as any as OptimiseConfig; const r: any = s.result;
   const pt = r?.points?.[index]; if (!pt) throw new NotFoundError('Candidate');
-  const t = await prisma.topic.findFirst({ where: { id: c.topicId } }); if (!t) throw new NotFoundError('Product');
+  const t = await prisma.topic.findFirst({ where: { id: c.topicId, projectId: s.projectId } }); if (!t) throw new NotFoundError('Product');
   const base = await baseDefinitions(t);
   const cand = await buildCandidate(t, c.params, pt.v, base);
   return { ...cand, label: `${s.name} · candidate ${index + 1}` };

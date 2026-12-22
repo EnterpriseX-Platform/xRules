@@ -11,6 +11,7 @@
 // Idempotency: each event id is recorded once per flow (queue_jobs.dedupeKey `evt:{flowId}:{eventId}`, kept 7 days);
 // a redelivered event that already finished is skipped and counted as a duplicate.
 // Every API copy runs consumers in the same group, so Kafka spreads partitions across copies.
+import { safeSockets } from '../utils/safe-fetch.js';
 import crypto from 'node:crypto';
 import { Kafka, logLevel, type Consumer, type Producer, type Admin, type SASLOptions } from 'kafkajs';
 import { prisma } from '../config/database.js';
@@ -55,11 +56,11 @@ export function kafkaFrom(conf: any) {
   if (!brokers.length) throw new ValidationError('The Kafka connection has no brokers');
   const user = conf.username || conf.sasl?.username;
   const sasl = user ? ({ mechanism: String(conf.saslMechanism || conf.sasl?.mechanism || 'plain').toLowerCase(), username: user, password: conf.password || conf.sasl?.password || '' } as SASLOptions) : undefined;
-  return new Kafka({ clientId: conf.clientId || 'xrules', brokers, ssl: conf.ssl === true || conf.ssl === 'true', sasl, logLevel: logLevel.NOTHING, connectionTimeout: 5000, requestTimeout: 15000 });
+  return new Kafka({ clientId: conf.clientId || 'xrules', brokers, ssl: conf.ssl === true || conf.ssl === 'true', sasl, logLevel: logLevel.NOTHING, connectionTimeout: 5000, requestTimeout: 15000, socketFactory: safeSockets as any });
 }
 
-/** A KAFKA connection of this project, by id or slug. */
-const kafkaOf = (projectId: string, ref: string) => ({ type: 'KAFKA' as const, projectId, OR: [{ id: ref }, { slug: ref }] });
+/** A KAFKA connection of this project, by id or slug, or by id one of the organization's shared hub (platform/scope.ts integrationProject). */
+const kafkaOf = (projectId: string, ref: string) => ({ type: 'KAFKA' as const, OR: [{ projectId, id: ref }, { projectId, slug: ref }, { id: ref, project: { kind: 'INTEGRATION' as const, workspace: { projects: { some: { id: projectId } } } } }] });
 async function clusterOf(projectId: string, ref: string) {
   if (!ref) throw new ValidationError('Pick a Kafka connection first');
   const c = await prisma.connection.findFirst({ where: kafkaOf(projectId, ref) });

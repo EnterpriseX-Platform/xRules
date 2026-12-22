@@ -9,6 +9,8 @@
 // SQL is checked against allowedObjects, and `test()` verifies the account itself
 // cannot write (privilege check), so a misconfigured write-capable account is refused.
 import pg from 'pg';
+import { ValidationError } from '../utils/errors.js';
+import { assertOutbound, safeFetch, SafeSocket } from '../utils/safe-fetch.js';
 
 export type ConnType = 'oracle' | 'postgres' | 'mysql' | 'http' | 'redis' | 'kafka' | 's3';
 
@@ -69,16 +71,31 @@ export function assertReadOnlySql(sql: string, allowedObjects: string[]) {
 // ---------------------------------------------------------------- drivers
 type Row = Record<string, any>;
 
-async function oracleConn(cfg: any) {
+/** Hosts (host:port) an Oracle connect string leads to: Easy Connect or a full descriptor, its proxy included. */
+export function oracleHosts(connectString: string): string[] {
+  const s = String(connectString).replace(/\s+/g, ''); const strip = (h: string) => h.replace(/^["']|["']$/g, '');
+  const out = [...s.matchAll(/https_proxy=([^)&]+)/gi)].map(m => strip(m[1]));
+  if (s.startsWith('(')) {
+    const hosts = [...s.matchAll(/\(host=([^)]*)\)/gi)].map(m => strip(m[1]));
+    if (!hosts.length || hosts.length !== (s.match(/host=/gi) || []).length) throw new ValidationError('The Oracle connect string has no host');
+    return [...out, ...hosts];
+  }
+  const list = s.replace(/\?.*$/, '').replace(/^([a-z0-9]+:)?\/\//i, '').split('/')[0].split(/[,;]/).filter(Boolean);
+  if (!list.length || !list.every(h => /^(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(:\d*)?(:(dedicated|shared|pooled))?$/i.test(h))) throw new ValidationError('The Oracle connect string has no host');
+  return [...out, ...list.map(h => h.replace(/:(dedicated|shared|pooled)$/i, '').replace(/:$/, ''))];
+}
+export async function oracleConn(cfg: any) {
   const oracledb: any = (await import('oracledb')).default;
   oracledb.outFormat = oracledb.OUT_FORMAT_OBJECT;
   const connectString = cfg.connectString || `${cfg.host}:${cfg.port || 1521}/${cfg.serviceName || cfg.service || cfg.database}`;
+  for (const h of oracleHosts(connectString)) await assertOutbound(`tcp://${h}`);
   return oracledb.getConnection({ user: cfg.user, password: cfg.password, connectString });
 }
 
-function pgClient(cfg: any) {
-  return new pg.Client(cfg.url ? { connectionString: cfg.url } : {
-    host: cfg.host, port: Number(cfg.port || 5432), user: cfg.user, password: cfg.password, database: cfg.database,
+export function pgClient(cfg: any) {
+  const stream: any = () => new SafeSocket();
+  return new pg.Client(cfg.url ? { connectionString: cfg.url, stream } : {
+    stream, host: cfg.host, port: Number(cfg.port || 5432), user: cfg.user, password: cfg.password, database: cfg.database,
     ssl: cfg.ssl ? { rejectUnauthorized: false } : undefined,
   });
 }
@@ -159,7 +176,7 @@ export async function httpGet(rc: ResolvedConfig, path: string, opts: { method?:
   const url = /^https?:/i.test(path) ? path : `${base}${path.startsWith('/') ? '' : '/'}${path}`;
   const headers: any = { Accept: 'application/json', ...(rc.cfg.headers || {}), ...(opts.headers || {}) };
   if (rc.cfg.token) headers.Authorization = `Bearer ${rc.cfg.token}`;
-  const res = await fetch(url, { method: opts.method || 'GET', headers, body: opts.body ? JSON.stringify(opts.body) : undefined, signal: AbortSignal.timeout(Number(rc.cfg.timeoutMs || 30000)) });
+  const res = await safeFetch(url, { method: opts.method || 'GET', headers, body: opts.body ? JSON.stringify(opts.body) : undefined, signal: AbortSignal.timeout(Number(rc.cfg.timeoutMs || 30000)) });
   if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
   const ct = res.headers.get('content-type') || '';
   return ct.includes('json') ? res.json() : Buffer.from(await res.arrayBuffer());
@@ -208,6 +225,7 @@ export async function test(rc: ResolvedConfig): Promise<TestResult> {
       } finally { await c.end(); }
     }
     if (rc.type === 'kafka') {
+      for (const b of String(rc.cfg.brokers || '').split(/[,\s]+/).filter(Boolean)) await assertOutbound(`tcp://${b}`);
       const { kafkaProbe } = await import('../platform/events.js');
       await kafkaProbe(rc.cfg);
       return { ok: true, env: rc.env, ms: Date.now() - t0, readOnly: { verified: true, problems: [] } };

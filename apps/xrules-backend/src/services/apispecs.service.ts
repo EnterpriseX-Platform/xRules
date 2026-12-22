@@ -213,9 +213,10 @@ export async function tryOperation(opId: string, req: { params?: any; query?: an
 // a gateway operation keeps one schema per product: OpenAPI shows them as oneOf, one per product
 const byProduct = (s: any) => s?.['x-products'] ? { oneOf: Object.entries(s['x-products']).map(([k, v]: any) => ({ ...v, 'x-product': k })), description: 'The fields of the product named in the path' } : s;
 
-export async function openapi(specId: string, origin?: string) {
+export async function openapi(specId: string, origin?: string, user?: AuthUser) {
   const s = await prisma.apiSpec.findUnique({ where: { id: specId }, include: { project: { select: { workspace: { select: { slug: true } } } }, operations: true } });
   if (!s) throw new NotFoundError('API Spec');
+  if (user) await assertProjectAccess(s.projectId, user);
   const paths: any = {};
   for (const op of s.operations) {
     const p = op.path.replace(/:(\w+)/g, '{$1}');
