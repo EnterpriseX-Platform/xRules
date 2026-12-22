@@ -12,6 +12,8 @@ type Tpl = {
   rules: { name: string; type: 'DECISION_TABLE' | 'FORMULA'; definition: any; tests: { name: string; input: any; expect: Record<string, any> }[] }[];
   strategy?: { name: string; steps: [string, any][]; tests: { name: string; input: any; expect: Record<string, any> }[] };
   sample?: { slug: string; key: string[]; rows: any[] };
+  /** cases for the whole product (a product goes to approval only with passing cases of its own) */
+  cases?: { name: string; input: any; expected: Record<string, any> }[];
   /** reason codes the template's lines raise, added to the project's catalogue when missing */
   reasons?: { code: string; text: string; outcome: string; priority: number }[];
   product?: string;
@@ -28,6 +30,18 @@ const APPLICANTS = [
   { application_id: 'UL-007', age: 45, monthly_income: 120000, monthly_debt: 20000, blacklisted: 'Y', worst_dpd_12m: 0, customer_type: 'existing', bureau_record: 'hit', pre_approved: 'Y', credit_score: 760 },
   { application_id: 'UL-008', age: 30, monthly_income: 27000, monthly_debt: 5000, blacklisted: 'N', worst_dpd_12m: 0, customer_type: 'new', bureau_record: 'hit', pre_approved: 'N', credit_score: 590 },
 ];
+
+// what each sample applicant must get, as cases of the product
+const APPLICANT_CASES = ([
+  ['Existing customer with an offer', { outcome: 'Approve', segment: 'ETB pre-approved', approved_line: 325000, interest_rate: 16 }],
+  ['New customer, grade B', { outcome: 'Approve', risk_grade: 'B', approved_line: 77000, interest_rate: 20 }],
+  ['New to credit', { outcome: 'Approve', segment: 'NTC', approved_line: 8000, interest_rate: 25 }],
+  ['Debt ratio above 70%', { outcome: 'Refer', reason: 'UL08' }],
+  ['Under 20', { outcome: 'Decline', reason: 'UL01' }],
+  ['90 or more days past due', { outcome: 'Decline', reason: 'UL05' }],
+  ['Blacklisted, even with an offer', { outcome: 'Decline', reason: 'UL04' }],
+  ['Score below the cut-off', { outcome: 'Decline', reason: 'UL07' }],
+] as [string, Record<string, any>][]).map(([name, expected], i) => ({ name, input: APPLICANTS[i], expected }));
 
 const BUDGET_REQUESTS = [
   { name: 'Rural road repair', request_amount: 4_000_000, readiness: 'ready', strategic_fit: 5, impact: 8, urgency: 4 },
@@ -160,6 +174,7 @@ export const TEMPLATES: Tpl[] = [
         tests: [{ name: 'Debt ratio 77.8%', input: { dsr: 77.8 }, expect: { 'reasons.0': 'UL08' } }] },
     ],
     sample: { slug: 'unsecured-applicants', key: ['application_id'], rows: APPLICANTS },
+    cases: APPLICANT_CASES,
   },
   {
     key: 'loan', name: 'Loan approval', goal: 'Approve loans people can repay and set a safe limit', words: /loan|credit|lend|กู้|สินเชื่อ|เครดิต/i,
@@ -256,8 +271,10 @@ export async function start(data: { projectId: string; template?: string; descri
       await ds.activate(d.id, snap.id);
     }
   }
+  if (tpl.cases?.length) await (await import('./topic-run.js')).importCases({ topicId: topic.id, rows: tpl.cases }, user);
   // run the new test cases so the topic opens with real results
   const { runForTarget } = await import('./testing.js');
+  if (tpl.cases?.length) await runForTarget('topic', topic.id).catch(() => {});
   const rs = await prisma.rule.findMany({ where: { topicId: topic.id }, select: { id: true } });
   const fs = await prisma.flow.findMany({ where: { topicId: topic.id }, select: { id: true } });
   for (const r of rs) await runForTarget('rule', r.id).catch(() => {});
