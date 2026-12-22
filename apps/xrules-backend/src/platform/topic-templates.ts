@@ -62,16 +62,9 @@ export const TEMPLATES: Tpl[] = [
       { term: 'impact', path: 'impact', type: 'number', unit: 'of 10' },
       { term: 'urgency', path: 'urgency', type: 'number', unit: 'of 5' },
       { term: 'budget ceiling', path: 'ceiling', type: 'number', unit: '{currency}' },
-      { term: 'eligible', path: 'eligible', type: 'boolean' },
       { term: 'priority score', path: 'priority_score', type: 'number' },
     ],
-    rules: [
-      { name: 'Ready to fund', type: 'DECISION_TABLE', definition: { hitPolicy: 'FIRST', inputs: [{ name: 'readiness', type: 'string' }, { name: 'strategic_fit', type: 'number' }], outputs: [{ name: 'eligible', type: 'boolean' }],
-          rules: [{ id: 'r1', inputs: ['= ready', '>= 3'], outputs: [true] }, { id: 'else', inputs: ['else', 'else'], outputs: [false] }] },
-        tests: [{ name: 'Ready and fits strategy', input: { readiness: 'ready', strategic_fit: 4 }, expect: { eligible: true } }, { name: 'Still in design', input: { readiness: 'design', strategic_fit: 5 }, expect: { eligible: false } }] },
-      { name: 'Priority score', type: 'FORMULA', definition: { lines: [{ name: 'priority_score', expr: 'impact * 10 + strategic_fit * 5' }] },
-        tests: [{ name: 'High impact request', input: { impact: 8, strategic_fit: 5 }, expect: { priority_score: 105 } }] },
-    ],
+    rules: [],   // the strategy screens and scores each request itself
     strategy: { name: 'Budget allocation', steps: [
       ['input', { label: 'Requests' }],
       ['items', { label: 'Requests', from: 'input.requests' }],
@@ -81,6 +74,10 @@ export const TEMPLATES: Tpl[] = [
       ['pick', { label: 'Allocate', mode: 'budget', budget: 'ceiling', cost: 'request_amount' }],
       ['output', { label: 'Result' }],
     ], tests: [{ name: 'Ten million ceiling', input: { ceiling: 10_000_000, requests: BUDGET_REQUESTS }, expect: { 'allocation.used': 8_300_000 } }] },
+    cases: [
+      { name: 'Ten million ceiling', input: { ceiling: 10_000_000, requests: BUDGET_REQUESTS }, expected: { 'allocation.used': 8_300_000 } },
+      { name: 'Two million ceiling', input: { ceiling: 2_000_000, requests: BUDGET_REQUESTS }, expected: { 'allocation.used': 1_800_000 } },
+    ],
   },
   {
     key: 'unsecured', name: 'Unsecured lending', product: 'Personal loan', goal: 'Reject the clear cases at once, pre-approve existing customers, give new-to-credit applicants their own cut-off, and keep every line inside the BOT income limit',
@@ -193,6 +190,12 @@ export const TEMPLATES: Tpl[] = [
           rules: [{ id: 'r1', inputs: ['>= 650', '<= 40'], outputs: [true] }, { id: 'else', inputs: ['else', 'else'], outputs: [false] }] },
         tests: [{ name: 'Good score, low debt', input: { credit_score: 700, debt_ratio: 25 }, expect: { approved: true } }, { name: 'Low score', input: { credit_score: 580, debt_ratio: 20 }, expect: { approved: false } }] },
     ],
+    cases: [
+      { name: 'Good score, low debt', input: { monthly_income: 30000, monthly_debt: 6000, credit_score: 700 }, expected: { debt_ratio: 20, loan_limit: 300000, approved: true } },
+      { name: 'Debt ratio 50%', input: { monthly_income: 30000, monthly_debt: 15000, credit_score: 720 }, expected: { debt_ratio: 50, approved: false } },
+      { name: 'Low score', input: { monthly_income: 45000, monthly_debt: 5000, credit_score: 580 }, expected: { approved: false } },
+      { name: 'High income reaches the ceiling', input: { monthly_income: 250000, monthly_debt: 50000, credit_score: 760 }, expected: { loan_limit: 2000000, approved: true } },
+    ],
   },
   {
     key: 'eligibility', name: 'Benefit eligibility', goal: 'Decide who receives the benefit and how much', words: /eligib|benefit|welfare|สวัสดิการ|สิทธิ|เบี้ย/i,
@@ -206,6 +209,12 @@ export const TEMPLATES: Tpl[] = [
       { name: 'Who receives the benefit', type: 'DECISION_TABLE', definition: { hitPolicy: 'FIRST', inputs: [{ name: 'age', type: 'number' }, { name: 'annual_income', type: 'number' }], outputs: [{ name: 'eligible', type: 'boolean' }, { name: 'monthly_benefit', type: 'number' }],
           rules: [{ id: 'r1', inputs: ['>= 80', '<= 100000'], outputs: [true, 1000] }, { id: 'r2', inputs: ['>= 60', '<= 100000'], outputs: [true, 600] }, { id: 'else', inputs: ['else', 'else'], outputs: [false, 0] }] },
         tests: [{ name: 'Aged 82, low income', input: { age: 82, annual_income: 50000 }, expect: { eligible: true, monthly_benefit: 1000 } }, { name: 'Aged 45', input: { age: 45, annual_income: 50000 }, expect: { eligible: false } }] },
+    ],
+    cases: [
+      { name: 'Aged 82, low income', input: { age: 82, annual_income: 50000 }, expected: { eligible: true, monthly_benefit: 1000 } },
+      { name: 'Aged 65, low income', input: { age: 65, annual_income: 50000 }, expected: { eligible: true, monthly_benefit: 600 } },
+      { name: 'Aged 82, income above the limit', input: { age: 82, annual_income: 150000 }, expected: { eligible: false } },
+      { name: 'Aged 45', input: { age: 45, annual_income: 50000 }, expected: { eligible: false } },
     ],
   },
 ];

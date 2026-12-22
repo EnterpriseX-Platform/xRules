@@ -15,16 +15,15 @@ function cacheSet(k: string, v: any) {
 const dsCache = new Map<string, { at: number; row: any }>();
 export async function findDataset(projectId: string, slug: string) {
   const k = `${projectId}|${slug}`; const c = dsCache.get(k);
-  if (c && Date.now() - c.at < 30_000) {
+  if (c?.row && Date.now() - c.at < 30_000) {
     // the active snapshot can change (sync / activate) — re-read just that field
-    if (!c.row) return null;
     const fresh = await prisma.dataset.findUnique({ where: { id: c.row.id } });
     if (fresh) { c.row = fresh; return fresh; }
   }
   // own project first, then the tenant's shared Integration hub (or <project>/<slug>)
   const { resolveRef } = await import('../platform/scope.js');
   const row = await resolveRef<any>('dataset', projectId, slug);
-  dsCache.set(k, { at: Date.now(), row });
+  if (row) dsCache.set(k, { at: Date.now(), row }); else dsCache.delete(k);   // "not there" is never remembered: the next step may create it
   return row;
 }
 

@@ -47,3 +47,7 @@ test('sample applicants get the expected decisions', () => {
     if (line !== undefined) assert.equal(d.approved_line, line, app.application_id);
   }
 });
+
+test('every template opens with cases for the whole product', () => {
+  for (const t of TEMPLATES) assert.ok(t.cases?.length, `${t.key} has product cases`);
+});
