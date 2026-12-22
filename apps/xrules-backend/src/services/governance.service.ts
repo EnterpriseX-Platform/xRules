@@ -66,7 +66,7 @@ export async function submit(data: { targetType: string; targetId: string; note?
   await assertProjectAccess(t.projectId, user, 'write');
   const { areaOf, assertCan } = await import('./access.service.js');
   const ar = await areaOf(data.targetType, data.targetId);
-  await assertCan(user, ar.area, 'submit', { projectId: t.projectId, product: ar.product });
+  await assertCan(user, ar.area, 'submit', { ...ar, projectId: t.projectId });
   await prisma.reviewRequest.updateMany({ where: { targetType: data.targetType, targetId: data.targetId, status: 'PENDING' }, data: { status: 'WITHDRAWN', decidedAt: new Date() } });
   const r = await prisma.reviewRequest.create({ data: { projectId: t.projectId, targetType: data.targetType, targetId: data.targetId, title: t.title, submittedBy: user.email || user.userId, note: data.note, evidence: data.evidence, snapshot: t.snapshot } });
   await setState(data.targetType, data.targetId, 'PENDING');
@@ -114,8 +114,8 @@ export async function signOff(id: string, note: string | undefined, user: AuthUs
   if (r.signedOffAt) throw new ValidationError(`already signed off by ${r.signedOffBy}`);
   const p = await prisma.project.findUnique({ where: { id: r.projectId }, select: { workspaceId: true } });
   const { areaOf, can } = await import('./access.service.js');
-  const ar = await areaOf(r.targetType, r.targetId);
-  const ok = await can(user, ar.area, 'validate', { workspaceId: p!.workspaceId, projectId: r.projectId, product: ar.product });
+  const ar = await areaOf(r.targetType, r.targetId, r.snapshot);
+  const ok = await can(user, ar.area, 'validate', { ...ar, workspaceId: p!.workspaceId, projectId: r.projectId });
   if (!ok.allowed) throw new ForbiddenError(`You cannot sign off here: ${ok.reason}`);
   if (r.submittedBy === (user.email || user.userId)) throw new ForbiddenError('You cannot sign off your own submission');
   const out = await prisma.reviewRequest.update({ where: { id }, data: { signedOffBy: user.email || user.userId, signedOffAt: new Date(), signOffNote: note ?? null } });
@@ -130,9 +130,9 @@ export async function decide(id: string, decision: 'APPROVED' | 'REJECTED', note
   await assertProjectAccess(r.projectId, user, 'read');
   const p = await prisma.project.findUnique({ where: { id: r.projectId }, select: { workspaceId: true } });
   // who may approve comes from the organization's teams and permissions (or the tenant role when none are set)
-  const { areaOf, can } = await import('./access.service.js');
-  const ar = await areaOf(r.targetType, r.targetId);
-  const ok = await can(user, ar.area, 'approve', { workspaceId: p!.workspaceId, projectId: r.projectId, product: ar.product });
+  const { areaOf } = await import('./access.service.js');
+  const ar = await areaOf(r.targetType, r.targetId, r.snapshot);
+  const ok = await mayApprove(r, ar, user, p!.workspaceId);
   if (!ok.allowed) throw new ForbiddenError(`You are not an approver here: ${ok.reason}`);
   if (r.status !== 'PENDING') throw new ValidationError(`review is ${r.status.toLowerCase()}`);
   await (await import('./testmode.service.js')).assertActAsApprovalAllowed(user, p!.workspaceId);
@@ -168,6 +168,14 @@ export async function decide(id: string, decision: 'APPROVED' | 'REJECTED', note
   return out;
 }
 
+/** The approve right on what the request changes; a change of live values for several products needs it for each of them. */
+async function mayApprove(r: any, ar: any, user: AuthUser, workspaceId: string) {
+  const { can } = await import('./access.service.js');
+  const of = r.targetType === 'param_change' ? Array.from(new Set((((r.snapshot as any)?.changes || []) as any[]).map(c => String(c?.product || '')).filter(Boolean))) : [];
+  for (const product of of.length ? of : [ar.product]) { const ok = await can(user, ar.area, 'approve', { ...ar, workspaceId, projectId: r.projectId, product }); if (!ok.allowed) return ok; }
+  return { allowed: true, reason: undefined as string | undefined };
+}
+
 const TESTED = new Set(['rule', 'decision_flow']);
 
 /**
@@ -178,10 +186,10 @@ const TESTED = new Set(['rule', 'decision_flow']);
 export async function approvalGate(r: any, user: AuthUser, workspaceId: string, ar?: any, apply = false) {
   const blocks: string[] = [];
   const tm = await import('./testmode.service.js');
-  const { areaOf, can, needsSignOff } = await import('./access.service.js');
-  ar ||= await areaOf(r.targetType, r.targetId);
+  const { areaOf, needsSignOff } = await import('./access.service.js');
+  ar ||= await areaOf(r.targetType, r.targetId, r.snapshot);
   if (r.status !== 'PENDING') return { blocks: [`it is ${String(r.status).toLowerCase()}`], tests: null };
-  const ok = await can(user, ar!.area, 'approve', { workspaceId, projectId: r.projectId, product: ar!.product });
+  const ok = await mayApprove(r, ar!, user, workspaceId);
   if (!ok.allowed) blocks.push('you are not an approver here');
   const me = user.email || user.userId;
   const creator = r.targetType === 'rule' ? (await prisma.rule.findUnique({ where: { id: r.targetId }, select: { createdById: true } }))?.createdById : undefined;
@@ -223,7 +231,7 @@ export async function gate(id: string, user: AuthUser) {
 
 /**
  * The one count of approvals waiting (launcher, sidebar, home, inbox): pending requests, one per item (the newest),
- * in the projects this person can see. `forMe` leaves out the ones they requested.
+ * in the projects this person can see. `forMe` / `toDecide` are the ones this person may approve and did not request.
  */
 export async function pending(projectIdOrSlug: string, user: AuthUser) {
   const { projectScope } = await import('../platform/scope.js');
@@ -231,7 +239,16 @@ export async function pending(projectIdOrSlug: string, user: AuthUser) {
   const rows = await prisma.reviewRequest.findMany({ where: { projectId: { in: ids }, status: 'PENDING' }, orderBy: { createdAt: 'desc' } });
   const seen = new Set<string>(); const one = rows.filter(r => { const k = `${r.targetType}:${r.targetId}`; if (seen.has(k)) return false; seen.add(k); return true; });
   const me = user.email || user.userId;
-  return { rows: one, waiting: one.length, forMe: one.filter(r => r.submittedBy !== me).length, mine: one.filter(r => r.submittedBy === me).length };
+  const ws = new Map((await prisma.project.findMany({ where: { id: { in: Array.from(new Set(one.map(r => r.projectId))) } }, select: { id: true, workspaceId: true } })).map(p => [p.id, p.workspaceId]));
+  const { areaOf } = await import('./access.service.js'); const known = new Map<string, Promise<boolean>>(); const toDecide: typeof one = [];
+  for (const r of one) {
+    if (r.submittedBy === me) continue;
+    const ar = await areaOf(r.targetType, r.targetId, r.snapshot).catch(() => null); if (!ar) continue;
+    const k = r.targetType === 'param_change' ? r.id : JSON.stringify([r.projectId, ar]);
+    if (!known.has(k)) known.set(k, mayApprove(r, ar, user, ws.get(r.projectId)!).then(x => x.allowed, () => false));
+    if (await known.get(k)) toDecide.push(r);
+  }
+  return { rows: one, toDecide, waiting: one.length, forMe: toDecide.length, mine: one.filter(r => r.submittedBy === me).length };
 }
 export async function counts(projectIdOrSlug: string, user: AuthUser) { const { waiting, forMe, mine } = await pending(projectIdOrSlug, user); return { waiting, forMe, mine }; }
 

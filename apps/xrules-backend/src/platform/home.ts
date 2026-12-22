@@ -18,7 +18,7 @@ export async function home(user: AuthUser) {
   const [topics, failing, reviews, mine, requests, errors] = await Promise.all([
     prisma.topic.findMany({ where: { projectId: { in: ids }, deletedAt: null }, orderBy: { updatedAt: 'desc' }, take: 12 }),
     prisma.testCase.findMany({ where: { projectId: { in: ids }, deletedAt: null, lastStatus: 'FAIL' }, orderBy: { updatedAt: 'desc' }, take: 300, select: { id: true, name: true, targetType: true, targetId: true, projectId: true, updatedAt: true } }),
-    (await import('../services/governance.service.js')).pending('_all', user).then(x => x.rows),
+    (await import('../services/governance.service.js')).pending('_all', user).then(x => x.toDecide),
     prisma.reviewRequest.findMany({ where: { projectId: { in: ids }, submittedBy: me }, orderBy: { createdAt: 'desc' }, take: 8 }),
     prisma.dataRequest.findMany({ where: { projectId: { in: ids }, deletedAt: null, status: 'OPEN' }, orderBy: { createdAt: 'asc' }, take: 20 }),
     prisma.execution.findMany({ where: { OR: [{ rule: { projectId: { in: ids } } }, { flow: { projectId: { in: ids } } }], status: 'FAILED' as any, createdAt: { gte: new Date(Date.now() - 7 * 864e5) } }, orderBy: { createdAt: 'desc' }, take: 10, select: { id: true, error: true, createdAt: true, ruleId: true, flowId: true, rule: { select: { name: true, projectId: true } }, flow: { select: { name: true, projectId: true } } } }).catch(() => []),

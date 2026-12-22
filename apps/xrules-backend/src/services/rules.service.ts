@@ -282,7 +282,7 @@ export async function updateRule(
   (await import('./lock.js')).assertEditable(rule as any, 'This rule', data as any);
 
   await checkMembership(rule.project.workspaceId, user.userId, ['OWNER', 'ADMIN', 'INTEGRATOR', 'MEMBER']);
-  { const ac = await import('./access.service.js'); const ar = await ac.areaOf('rule', id); await ac.assertCan(user, ar.area, 'edit', { projectId: rule.projectId, product: ar.product }); }
+  { const ac = await import('./access.service.js'); const ar = await ac.areaOf('rule', id); await ac.assertCan(user, ar.area, 'edit', { ...ar, projectId: rule.projectId }); }
 
   const updateData: any = {};
   if (data.name) updateData.name = data.name;
@@ -431,7 +431,7 @@ export async function discardDraft(id: string, user: AuthUser) {
   if (rule.locked && rule.lockedById !== user.userId) throw new ValidationError('Rule is locked. Unlock it before editing.');
   (await import('./lock.js')).assertEditable(rule as any, 'This rule');
   await checkMembership(rule.project.workspaceId, user.userId, ['OWNER', 'ADMIN', 'INTEGRATOR', 'MEMBER']);
-  { const ac = await import('./access.service.js'); const ar = await ac.areaOf('rule', id); await ac.assertCan(user, ar.area, 'edit', { projectId: rule.projectId, product: ar.product }); }
+  { const ac = await import('./access.service.js'); const ar = await ac.areaOf('rule', id); await ac.assertCan(user, ar.area, 'edit', { ...ar, projectId: rule.projectId }); }
   if (rule.status === 'PUBLISHED') throw new ValidationError('There is no draft to discard');
   const live = await prisma.ruleVersion.findFirst({ where: { ruleId: id, status: 'PUBLISHED' as any }, orderBy: { version: 'desc' } });
   if (!live) throw new ValidationError('This rule was never live: there is no live version to go back to');

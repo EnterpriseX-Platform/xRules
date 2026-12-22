@@ -25,7 +25,11 @@ export async function hasTeam(user: AuthUser, projectId: string, team: string, p
     const cfg = await acc.getConfig(ws);
     const mine = cfg.enabled ? await acc.teamsOf(ws, user, cfg) : [];
     // a member of named teams acts for those teams only
-    if (mine.length && mine.some((t: any) => t.name === team)) return true;
+    const here = mine.filter((t: any) => !t.projects?.length || t.projects.includes(projectId));
+    if (here.some((t: any) => t.name === team)) return true;
+    // an organization with its own team names: whoever holds the right that defines the role acts for it
+    const [ar, ac] = RIGHT[team] || ['products', 'view'];
+    if (mine.length && !cfg.teams.some((t: any) => t.name === team) && (await acc.can(user, ar, ac, { workspaceId: ws, projectId, product })).allowed) return true;
     if (mine.length) {   // testing mode: owners/admins act for every team
       const tm = await import('../services/testmode.service.js');
       if (await tm.adminBypass(user, ws)) { tm.noteBypass(`team:${team}`); return true; }

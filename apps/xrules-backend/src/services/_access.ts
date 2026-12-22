@@ -3,6 +3,7 @@ import { prisma } from '../config/database.js';
 import { ForbiddenError, NotFoundError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { projectRoleFor } from '../middleware/tenant.js';
+import type { Action, Area, Ctx } from './access.service.js';
 
 export type Permission = 'read' | 'write' | 'admin';
 
@@ -39,8 +40,27 @@ export async function assertProjectAccess(idOrSlug: string, user: AuthUser, perm
   const role = await projectRoleFor(user.userId, project, m.role as any);
   if (!role) throw new NotFoundError('Project');
   const need = perm === 'admin' ? 3 : perm === 'write' ? 2 : 1;
-  if (({ VIEWER: 1, EDITOR: 2, ADMIN: 3 } as const)[role] < need) throw new ForbiddenError('Insufficient permissions');
+  if (({ VIEWER: 1, EDITOR: 2, ADMIN: 3 } as const)[role] < need) throw new ForbiddenError(`Your role in this project (${role.toLowerCase()}) cannot do this`);
   return project;
+}
+
+/**
+ * The one check for a change inside a project: the project role, then the team's right in the area.
+ *   assertEdit(projectId, user, 'products', { product })            edit (default)
+ *   assertEdit(projectId, user, 'models', { action: 'approve' })    another action
+ * People in no team are decided by the project role alone.
+ */
+export async function assertEdit(idOrSlug: string, user: AuthUser, area: Area, o: Omit<Ctx, 'projectId' | 'workspaceId'> & { action?: Action; perm?: Permission } = {}) {
+  const { action = 'edit', perm = 'write', ...ctx } = o;
+  const p = await assertProjectAccess(idOrSlug, user, perm);
+  await (await import('./access.service.js')).assertTeam(user, area, action, { ...ctx, projectId: p.id, workspaceId: p.workspaceId });
+  return p;
+}
+/** assertEdit for a rule, flow, topic, model or API: area, product and custom area are looked up from the item. */
+export async function assertEditItem(targetType: string, targetId: string, user: AuthUser, o: { action?: Action; perm?: Permission } = {}) {
+  const { area, projectId, ...ctx } = await (await import('./access.service.js')).areaOf(targetType, targetId);
+  if (!projectId) throw new NotFoundError('Item');
+  return assertEdit(projectId, user, area, { ...ctx, ...o });
 }
 
 // Resolve to canonical project id. Returns null if not found / no access.
