@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react';
 import { Logo } from '@/components/ui/Logo';
 import { Btn, Input } from '@/components/pipeline/ui';
+import { browserPath } from '@/lib/tenant-path';
 
 const BACKEND = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
 
@@ -27,7 +28,7 @@ export function RootGate() {
       const to: string | null = j?.data?.signIn || null;
       if (!to) { setError("We couldn't sign you in with that e-mail. Check it or ask your administrator."); return; }
       try { localStorage.setItem('xrules_last_email', v); } catch {}
-      window.location.href = `${to}?login_hint=${encodeURIComponent(v)}`;
+      window.location.href = `${browserPath(to, null)}?login_hint=${encodeURIComponent(v)}`;
     } catch { setError('The sign-in service is not reachable'); } finally { setBusy(false); }
   }
   return (

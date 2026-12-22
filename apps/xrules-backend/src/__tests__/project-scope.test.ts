@@ -54,6 +54,17 @@ test('API keys seen from a project: only keys that may call that project', async
   await assert.rejects(listApiKeys('demo', user, B), /not found/i);
 });
 
+test('a project no API runs for still lists its keys (PostgreSQL refuses a NUL character in the query)', async () => {
+  const ops = (prisma as any).apiOperation;
+  Object.defineProperty(prisma, 'apiOperation', { configurable: true, value: { findMany: async () => [{ specId: 'specB', flow: { projectId: B } }] } });
+  const { listApiKeys } = await import('../services/apikeys.service.js');
+  await listApiKeys('demo', user, A);
+  assert.deepEqual(lastExecWhere.OR[1], { specIds: { hasSome: [] } });
+  assert.deepEqual(lastExecWhere.OR[2], { AND: [{ projectIds: { isEmpty: true } }, { specIds: { isEmpty: true } }] });
+  assert.ok(!JSON.stringify(lastExecWhere).includes('\\u0000'));
+  Object.defineProperty(prisma, 'apiOperation', { configurable: true, value: ops });
+});
+
 test('webhooks seen from a project: that project\'s and tenant-wide ones only', async () => {
   const wh = (prisma as any).webhook; let where: any = null;
   Object.defineProperty(prisma, 'webhook', { configurable: true, value: { ...wh, findMany: async (a: any) => { if (!a.select) where = a.where; return wh.findMany(a); }, count: async () => 2 } });

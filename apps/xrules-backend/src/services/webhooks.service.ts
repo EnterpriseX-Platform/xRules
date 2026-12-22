@@ -25,7 +25,7 @@ export async function list(workspaceId: string, user: AuthUser, projectIdOrSlug?
     const [pid] = await (await import('../platform/scope.js')).projectScope(projectIdOrSlug, user);
     const all = await prisma.webhook.findMany({ where: { workspaceId }, select: { ruleIds: true } });
     const mine = (await prisma.rule.findMany({ where: { projectId: pid, id: { in: all.flatMap(w => w.ruleIds) } }, select: { id: true } })).map(r => r.id);
-    where = { workspaceId, OR: [{ ruleIds: { isEmpty: true } }, { ruleIds: { hasSome: mine.length ? mine : ['\u0000'] } }] };
+    where = { workspaceId, OR: [{ ruleIds: { isEmpty: true } }, { ruleIds: { hasSome: mine } }] };
   }
   const LQ = await import('../platform/listquery.js');
   if (LQ.wantsEnvelope(q)) { const r = await LQ.runList<any>(prisma.webhook, LQ.parseList(LQ.SPECS.webhooks, q, where)); return { ...r, items: r.items.map(w => fmt(w)) }; }

@@ -18,7 +18,7 @@ const LABEL: Record<string, string> = {
   'release.promote': 'Promoted release', 'environment.pin': 'Set release in environment',
   'rollback.request': 'Requested rollback',
   'live_param.request': 'Requested live setting change', 'live_param.apply': 'Live setting change applied',
-  'bundle.import': 'Imported bundle', 'member.add': 'Added member', 'member.update': 'Changed member role', 'member.remove': 'Removed member',
+  'bundle.import': 'Imported bundle', 'member.add': 'Added member', 'member.update': 'Changed member role', 'member.remove': 'Removed member', 'api_key.delete': 'Deleted API key',
   'emergency.fix': 'Emergency fix in PROD', 'emergency.revert': 'Emergency revert in PROD', 'fixsession.summary': 'Fix session summary', 'access.update': 'Changed teams and permissions',
   'cowork.draft': 'Drafted with assistant', 'cowork.apply': 'Applied assistant draft', 'topic.cases.run': 'Ran cases',
   'fixsession.request': 'Asked for a fix session', 'fixsession.confirm': 'Confirmed fix session', 'fixsession.start': 'Started fix session',
@@ -51,6 +51,7 @@ function baseDetail(a: any, d: any): string {
   if (a.action?.startsWith('live_param.')) return (d.changes || []).map((c: any) => `${c.name} · ${c.product}: ${c.from ?? '-'} to ${c.to}`).join('; ');
   if (a.action === 'fixsession.summary') return `${d.reason}${d.ticket ? ` · ${d.ticket}` : ''} · ${d.summary?.changes?.length ?? 0} changes · owners told: ${(d.summary?.notify || []).join(', ')}`;
   if (d.fixSession) return `Fix session: ${d.reason}`;
+  if (a.action === 'api_key.delete') return [d.name, d.prefix, d.systemName].filter(Boolean).join(' · ');
   if (a.action === 'rule.update') return d.version ? `version ${d.version}` : '';
   return '';
 }

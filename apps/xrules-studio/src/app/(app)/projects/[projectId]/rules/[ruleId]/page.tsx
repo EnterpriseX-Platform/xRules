@@ -1,6 +1,7 @@
 'use client';
 import { usePerms } from '@/lib/perms';
 import { rememberTopic } from '@/lib/carry';
+import { browserPath } from '@/lib/tenant-path';
 import { toastRemoved, toastChanged } from '@/lib/listRemove';
 import { OverflowMenu } from '@/components/ui/frame';
 import { LifecycleBar, stageOf } from '@/components/ui/Lifecycle';
@@ -559,7 +560,7 @@ function RuleHead({ rule, projectId, onTests, publish, publishing }: { rule: any
               const ref = r?.deletedItem;
               const here = window.location.href;
               toastChanged(`Deleted rule ${rule.name}`, undefined, ref ? async () => { await api.post('/tenant/deleted/restore', { ref }); window.location.href = here; } : undefined);
-              window.history.length > 1 ? window.history.back() : (window.location.href = '/');
+              window.history.length > 1 ? window.history.back() : (window.location.href = browserPath('/'));
             } },
           ]} />
           <div className="min-w-[180px] flex justify-end">

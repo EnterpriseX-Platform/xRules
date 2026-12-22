@@ -2,6 +2,7 @@
 // An API: its operations (method | path | target | status), the field-level spec of each operation, Swagger-style docs
 // with Try it and code samples, and the versions with their changes. Changes are a draft until the API is published
 // after approval; a breaking change to a live version is refused and needs a new version.
+import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, downloadFile, activeTenant } from '@/lib/api';
@@ -277,7 +278,7 @@ export function VersionsTab({ specId, projectId }: { specId: string; projectId: 
     <div className="space-y-4">
       <Table head={['Version', 'Status', 'Sunset']}>
         {[{ id: s.id, version: s.version, status: s.status, sunsetAt: s.sunsetAt, me: true }, ...s.otherVersions].sort((a: any, b: any) => a.version - b.version).map((v: any) => (
-          <tr key={v.id}><Td mono>{v.me ? `v${v.version} (this one)` : <a className="text-[#0f62fe] hover:underline" href={`/${s.tenant}/p/${v.projectId || projectId}/apis/${v.id}`}>v{v.version}</a>}</Td><Td>{String(v.status).toLowerCase()}</Td><Td>{v.sunsetAt ? fmtTime(v.sunsetAt) : '—'}</Td></tr>))}
+          <tr key={v.id}><Td mono>{v.me ? `v${v.version} (this one)` : <Link className="text-[#0f62fe] hover:underline" href={`/${s.tenant}/p/${v.projectId || projectId}/apis/${v.id}`}>v{v.version}</Link>}</Td><Td>{String(v.status).toLowerCase()}</Td><Td>{v.sunsetAt ? fmtTime(v.sunsetAt) : '—'}</Td></tr>))}
       </Table>
       {s.changes?.length > 0 && <Changes changes={s.changes} />}
       <h2 className="text-[20px]">Published revisions of v{s.version}</h2>

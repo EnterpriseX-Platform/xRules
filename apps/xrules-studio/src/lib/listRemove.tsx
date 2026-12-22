@@ -4,7 +4,8 @@
 //    so no row ever moves under the pointer; without Undo it leaves at once after the confirm dialog;
 //  - while the call is in flight the row's buttons are disabled and a second click is ignored;
 //  - with a restore (soft-deleted rows) a toast offers Undo; without one, the app's own dialog asks first, naming the item.
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
+import Link from 'next/link';
 import { create } from 'zustand';
 import { useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { X } from 'lucide-react';
@@ -36,7 +37,7 @@ export function RemoveToasts() {
       {list.map(t => (
         <div key={t.id} className={`flex items-center gap-3 px-4 py-3 text-[14px] shadow-[0_2px_6px_rgba(0,0,0,.2)] ${t.error ? 'bg-[#fff1f1] border-l-[3px] border-[#da1e28] text-[#161616]' : 'bg-[#262626] text-[#f4f4f4]'}`}>
           <span className="flex-1">{t.message}</span>
-          {t.link && <a href={t.link.href} className="h-8 px-2 leading-8 text-[#78a9ff] hover:underline whitespace-nowrap">{t.link.label}</a>}
+          {t.link && <Link href={t.link.href} className="h-8 px-2 leading-8 text-[#78a9ff] hover:underline whitespace-nowrap">{t.link.label}</Link>}
           {t.undo && (
             <button type="button" disabled={undoing === t.id} className="h-8 px-2 text-[#78a9ff] hover:underline disabled:text-[#8d8d8d]"
               onClick={async () => { setUndoing(t.id); try { await t.undo!(); drop(t.id); } catch (e: any) { drop(t.id); push({ error: true, message: `Couldn't undo — ${e?.message || 'request failed'}` }); } finally { setUndoing(null); } }}>
@@ -50,9 +51,11 @@ export function RemoveToasts() {
   );
 }
 
-export function useListRemove<T extends { id: string }>({ queryKey, also = [], noun, name, remove, restore }: {
+export function useListRemove<T extends { id: string }>({ queryKey, also = [], noun, name, remove, restore, effect }: {
   queryKey: QueryKey; also?: QueryKey[]; noun: string; name: (row: T) => string;
   remove: (row: T) => Promise<unknown>; restore?: (row: T) => Promise<unknown>;
+  /** what the removal does, above "This cannot be undone." in the confirm dialog */
+  effect?: (row: T) => ReactNode;
 }) {
   const qc = useQueryClient();
   const push = useToasts(s => s.push);
@@ -79,6 +82,7 @@ export function useListRemove<T extends { id: string }>({ queryKey, also = [], n
   const request = (row: T) => { if (busy.has(row.id) || (row as any)._removed) return; if (restore) run(row); else setAsk(row); };
   const confirm = ask ? (
     <Modal title={`Delete ${noun} ${name(ask)}?`} danger submitLabel="Delete" onClose={() => setAsk(null)} onSubmit={() => { const r = ask; setAsk(null); run(r); }}>
+      {effect && <div className="text-[14px] text-[#161616]">{effect(ask)}</div>}
       <p className="text-[14px] text-[#525252]">This cannot be undone.</p>
     </Modal>
   ) : null;

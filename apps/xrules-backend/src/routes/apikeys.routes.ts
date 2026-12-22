@@ -20,12 +20,12 @@ router.post('/', authMiddleware, async (req: Request, res: Response, next: NextF
 });
 
 router.put('/:id', authMiddleware, async (req: Request, res: Response, next: NextFunction) => {
-  try { res.json({ success: true, data: await apikeysService.updateApiKey(req.params.id, req.body, req.user!) }); } catch (err) { next(err); }
+  try { res.json({ success: true, data: await apikeysService.updateApiKey(req.params.id, req.body, req.user!, req.tenant?.id) }); } catch (err) { next(err); }
 });
 
 router.delete('/:id', authMiddleware, async (req: Request, res: Response, next: NextFunction) => {
   try {
-    await apikeysService.revokeApiKey(req.params.id, req.user!);
+    await apikeysService.deleteApiKey(req.params.id, req.user!, req.tenant?.id);
     res.json({ success: true });
   } catch (err) { next(err); }
 });

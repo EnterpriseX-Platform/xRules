@@ -1,7 +1,7 @@
 // Thin fetch wrapper around the xrules-backend Studio API.
 // All paths are relative to NEXT_PUBLIC_API_URL.
 
-import { tenantOfPath } from './tenant-path';
+import { appPath, browserPath, tenantOfPath } from './tenant-path';
 
 const BASE_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
 
@@ -133,10 +133,10 @@ async function request<T>(path: string, init?: RequestInit, _retried = false): P
     const fresh = await tryRefresh();
     if (fresh) return request<T>(path, init, true);
     if (accountChanged()) { announceAccountChange(); throw new ApiError('Signed out in another tab.', 409, 'ACCOUNT_CHANGED'); }
-    if (typeof window !== 'undefined' && !/^\/(?:[^/]+\/)?(?:login|idp)/.test(window.location.pathname)) {
+    if (typeof window !== 'undefined' && !/^\/(?:[^/]+\/)?(?:login|idp)/.test(appPath(window.location.pathname))) {
       const t = activeTenant();
-      const next = encodeURIComponent(window.location.pathname + window.location.search);
-      window.location.href = `${t ? `/${t}/idp` : '/'}?next=${next}`;
+      const next = encodeURIComponent(appPath(window.location.pathname) + window.location.search);
+      window.location.href = `${browserPath(t ? `/${t}/idp` : '/', null)}?next=${next}`;
     }
   }
 

@@ -2,6 +2,7 @@
 // Platform › Users: every person, one row per tenant they are in, on the shared data table.
 // Row …: view, reset password (a one-time link copied, never shown), disable/enable, remove from tenant (with Undo),
 // open in tenant (Enter tenant). Primary: Invite user (tenant + team). Clicking a row opens the person on the right.
+import Link from 'next/link';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -62,7 +63,7 @@ export function PlatformUsers({ meId }: { meId?: string }) {
           <dt className="text-[#525252]">Last active</dt><dd className="m-0">{sel.lastActive ? fmtTime(sel.lastActive) : 'Never'}</dd>
           <dt className="text-[#525252]">2FA</dt><dd className="m-0">{sel.twoFactor}</dd>
         </dl>
-        {sel.tenantCode && <div className="mt-4"><a href={`/admin/tenants/${sel.tenantCode}`}>Open the tenant (Enter tenant to see their activity)</a></div>}
+        {sel.tenantCode && <div className="mt-4"><Link href={`/admin/tenants/${sel.tenantCode}`}>Open the tenant (Enter tenant to see their activity)</Link></div>}
       </aside>}
       {inviting && <Modal title="Invite user" onClose={() => setInviting(false)} onSubmit={() => invite.mutate()} submitLabel={invite.isPending ? 'Inviting' : 'Invite'} submitDisabled={!f.email.trim() || !f.workspaceId || invite.isPending} error={invite.error ? String((invite.error as any).message) : null}>
         <div className="grid gap-4">

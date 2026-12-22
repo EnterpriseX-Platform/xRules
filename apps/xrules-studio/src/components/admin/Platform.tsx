@@ -1,6 +1,7 @@
 'use client';
 // Platform administration (/admin): tenants, health, operators, audit and Enter tenant. Management data only.
 import Link from 'next/link';
+import { browserPath } from '@/lib/tenant-path';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -83,7 +84,7 @@ export function TenantDetail({ code }: { code: string }) {
   const [enter, setEnter] = useState<{ reason: string; ticket: string; minutes: string } | null>(null);
   const save = useMutation({ meta: { silent: true }, mutationFn: () => api.put<any>(`/admin/tenants/${code}`, edit), onSuccess: () => { setEdit(null); qc.invalidateQueries({ queryKey: ['admin-tenant', code] }); qc.invalidateQueries({ queryKey: ['admin-tenants'] }); } });
   const go = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/admin/tenants/${code}/enter`, { ...enter, minutes: Number(enter?.minutes) || 60 }),
-    onSuccess: (e: any) => { setEnter(null); qc.invalidateQueries({ queryKey: ['admin-tenant', code] }); if (e.status === 'ACTIVE') window.location.href = `/${code}`; } });
+    onSuccess: (e: any) => { setEnter(null); qc.invalidateQueries({ queryKey: ['admin-tenant', code] }); if (e.status === 'ACTIVE') window.location.href = browserPath(`/${code}`, null); } });
   const approve = useMutation({ mutationFn: (id: string) => api.post(`/admin/tenants/${code}/enter/${id}/approve`, {}), onSuccess: () => qc.invalidateQueries({ queryKey: ['admin-tenant', code] }) });
   if (!t) return <div className="page-pad" />;
   const q = t.quotas;
@@ -181,7 +182,7 @@ export function Audit() {
 export function OperatorBanner() {
   const qc = useQueryClient();
   const { data: e } = useQuery({ queryKey: ['platform-entry'], queryFn: () => api.get<any>('/tenant/platform-entry'), refetchInterval: 60000, retry: false, meta: { silent: true } });
-  const end = useMutation({ mutationFn: () => api.post('/tenant/platform-entry/end', {}), onSuccess: () => { qc.clear(); window.location.href = '/admin/tenants'; } });
+  const end = useMutation({ mutationFn: () => api.post('/tenant/platform-entry/end', {}), onSuccess: () => { qc.clear(); window.location.href = browserPath('/admin/tenants', null); } });
   if (!e) return null;
   return (
     <div className="bg-[#fcf4d6] border-b border-[#f1c21b] px-6 py-2 text-[14px] text-[#161616] flex items-center gap-4">

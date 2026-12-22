@@ -35,7 +35,7 @@ export async function listApiKeys(workspaceSlug: string, user: AuthUser, project
     projectIdsOf = new Map();
     for (const o of ops) { const s = projectIdsOf.get(o.specId) ?? new Set<string>(); if (o.flow?.projectId) s.add(o.flow.projectId); projectIdsOf.set(o.specId, s); }
     const specs = [...projectIdsOf].filter(([, s]) => s.has(pid)).map(([id]) => id);
-    where = { workspaceId: workspace.id, OR: [{ projectIds: { has: pid } }, { specIds: { hasSome: specs.length ? specs : ['\u0000'] } }, { AND: [{ projectIds: { isEmpty: true } }, { specIds: { isEmpty: true } }] }] };
+    where = { workspaceId: workspace.id, OR: [{ projectIds: { has: pid } }, { specIds: { hasSome: specs } }, { AND: [{ projectIds: { isEmpty: true } }, { specIds: { isEmpty: true } }] }] };
   }
   const LQ = await import('../platform/listquery.js');
   const res = LQ.wantsEnvelope(q) ? await LQ.runList<any>(prisma.apiKey, LQ.parseList(LQ.SPECS.apiKeys, q, where), { include: { createdBy: { select: { id: true, name: true, email: true } } } }) : null;
@@ -119,38 +119,37 @@ export async function createApiKey(
   };
 }
 
-/** Change which APIs a key may call, its limit, expiry, or switch it on/off. */
-export async function updateApiKey(id: string, data: { specIds?: string[]; operationIds?: string[]; rateLimitPerMin?: number; active?: boolean; systemName?: string; expiresAt?: string | null; name?: string }, user: AuthUser) {
-  forgetApiKeys();
-  const apiKey = await prisma.apiKey.findUnique({ where: { id } });
+/** A key of the tenant the request is in, for a user who may manage keys. A key of another tenant is not found. */
+async function managedKey(id: string, user: AuthUser, tenantId: string | undefined, verb: string) {
+  const apiKey = tenantId ? await prisma.apiKey.findFirst({ where: { id, workspaceId: tenantId } }) : null;
   if (!apiKey) throw new NotFoundError('API Key');
   const membership = await prisma.workspaceMember.findFirst({ where: { workspaceId: apiKey.workspaceId, userId: user.userId } });
-  if (!membership || !['OWNER', 'ADMIN'].includes(membership.role)) throw new ForbiddenError('Only OWNER/ADMIN can change API keys');
+  if (!membership) throw new NotFoundError('API Key');
+  if (!['OWNER', 'ADMIN'].includes(membership.role)) throw new ForbiddenError(`Only OWNER/ADMIN can ${verb} API keys`);
   await (await import('./access.service.js')).assertCapable(user, 'manage_api_keys', { workspaceId: apiKey.workspaceId });
+  return apiKey;
+}
+
+/** Change which APIs a key may call, its limit, expiry, or switch it on/off. */
+export async function updateApiKey(id: string, data: { specIds?: string[]; operationIds?: string[]; rateLimitPerMin?: number; active?: boolean; systemName?: string; expiresAt?: string | null; name?: string }, user: AuthUser, tenantId?: string) {
+  await managedKey(id, user, tenantId, 'change');
   const u: any = {};
   for (const k of ['specIds', 'operationIds', 'rateLimitPerMin', 'active', 'systemName', 'name'] as const) if ((data as any)[k] !== undefined) u[k] = (data as any)[k];
   if (data.expiresAt !== undefined) u.expiresAt = data.expiresAt ? new Date(data.expiresAt) : null;
   const k = await prisma.apiKey.update({ where: { id }, data: u });
+  forgetApiKeys();
   return { id: k.id, name: k.name, prefix: k.prefix, specIds: k.specIds, operationIds: (k as any).operationIds || [], rateLimitPerMin: k.rateLimitPerMin, active: k.active, systemName: k.systemName, expiresAt: k.expiresAt?.toISOString() || null, lastUsedAt: k.lastUsedAt?.toISOString() || null };
 }
 
-export async function revokeApiKey(id: string, user: AuthUser) {
+/** Delete a key for good. The key and its audit entry go together: no entry, no deletion. */
+export async function deleteApiKey(id: string, user: AuthUser, tenantId?: string) {
+  const k = await managedKey(id, user, tenantId, 'delete');
+  await prisma.$transaction([
+    prisma.apiKey.delete({ where: { id: k.id } }),
+    prisma.auditLog.create({ data: { workspaceId: k.workspaceId, userId: user.userId, action: 'api_key.delete', resource: 'member', resourceId: k.id,
+      details: { name: k.name, prefix: k.prefix, systemName: k.systemName, scopes: k.scopes, active: k.active, lastUsedAt: k.lastUsedAt?.toISOString() || null, createdAt: k.createdAt.toISOString() } } }),
+  ]);
   forgetApiKeys();
-  const apiKey = await prisma.apiKey.findUnique({
-    where: { id },
-    include: { workspace: true },
-  });
-  if (!apiKey) throw new NotFoundError('API Key');
-
-  const membership = await prisma.workspaceMember.findFirst({
-    where: { workspaceId: apiKey.workspaceId, userId: user.userId },
-  });
-  if (!membership || !['OWNER', 'ADMIN'].includes(membership.role)) {
-    throw new ForbiddenError('Only OWNER/ADMIN can revoke API keys');
-  }
-  await (await import('./access.service.js')).assertCapable(user, 'manage_api_keys', { workspaceId: apiKey.workspaceId });
-
-  await prisma.apiKey.delete({ where: { id } });
 }
 
 /**

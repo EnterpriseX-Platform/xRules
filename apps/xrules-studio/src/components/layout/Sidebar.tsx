@@ -180,11 +180,8 @@ export function Sidebar() {
     <>
     {navOpen && <div className="fixed inset-0 top-12 z-30 bg-[#161616]/40 sm:hidden" onClick={() => setNavOpen(false)} />}
     <aside onClick={e => {
-        // go first, then close: closing the drawer in the same tick sometimes swallowed the navigation
-        const a = (e.target as HTMLElement).closest('a') as HTMLAnchorElement | null; if (!a) return;
-        const href = a.getAttribute('href');
-        if (href && href.startsWith('/') && !e.metaKey && !e.ctrlKey && !e.shiftKey && a.target !== '_blank') { e.preventDefault(); router.push(href); }
-        setTimeout(() => setNavOpen(false), 0);
+        // the link itself navigates; the drawer closes after it (closing in the same tick sometimes swallowed the navigation)
+        if ((e.target as HTMLElement).closest('a')) setTimeout(() => setNavOpen(false), 0);
       }}
       className={cn('shrink-0 w-[220px] bg-[#f4f4f4] border-r border-[#e0e0e0] flex-col overflow-y-auto overflow-x-hidden',
         navOpen ? 'flex fixed top-12 bottom-0 left-0 z-40 sm:static' : 'hidden sm:flex')}>

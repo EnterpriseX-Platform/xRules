@@ -6,6 +6,8 @@ All notable changes to XRules will be documented in this file. The format follow
 
 ### Fixed
 
+- Side menu links under a sub-path went to `/xrules/xrules/...` (404); sign-in, toast and platform links that left the sub-path out keep it
+- A project's API keys (and webhooks) failed to load when no API runs that project's flows, and the page said "No keys yet"; it now lists the keys that can call the project, says how many organization keys cannot, and shows a failed load as an error
 - Models › Train lists the project's own data sets with the shared ones; Data sets names the project of each data set
 - Training settings (parameters, values to try, test share) are checked before a version is made, on their own field in the form and as `error.details` in the API
 - A prediction with a value of the wrong kind names its row and field; faults of the ML service are no longer shown as input errors
@@ -14,6 +16,7 @@ All notable changes to XRules will be documented in this file. The format follow
 
 ### Added
 
+- Delete an API key (organization and project API keys pages): owners and admins of the key's own organization, after a confirm dialog, written to the audit trail with the key's name (never its secret)
 - Preparation steps of a data set are part of the model version: learned on the training rows, repeated for every prediction, so callers send raw columns. Rows removed as outliers are left out of training only
 - Random parameter search (number of rounds) next to grid search
 - `POST /{tenant}/v{n}/predictions/{model}`: a published model called with an API key (Execute scope); address, inputs, request and response on the version
