@@ -4,6 +4,12 @@
 // URLs are always lowercase: name a-z 0-9 and single dashes. The operation path stays inside the API (not in the address).
 import { useState } from 'react';
 import { Input } from '@/components/pipeline/ui';
+import { BASE } from '@/lib/tenant-path';
+
+// The site root serves /{tenant}/v{n}/... only where the Studio is at the root. Under a sub-path (/xrules) the public API
+// is behind the API's own prefix: /xrules-api/api/{tenant}/v{n}/...
+const BACKEND = (process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000').replace(/\/$/, '');
+const PUBLIC_BASE = BASE || /^https?:/.test(BACKEND) ? `${BACKEND}/api` : '';
 
 export type ApiAddress = { name: string; basePath: string; version: string; operationPath: string };
 
@@ -23,9 +29,9 @@ export function addressErrors(a: ApiAddress, withOp = true): Record<string, stri
 /** Public path of an API: /{tenant}/v{n}/decisions[/{name}]. */
 export const apiPath = (tenant: string, name: string, version: string | number) => `/${tenant}/v${version}/decisions${name === 'decisions' ? '' : `/${name}`}`;
 
-/** The full address a caller uses: this host + a public path (/{tenant}/v{n}/...). */
+/** The full address a caller uses, from a public path (/{tenant}/v{n}/...). */
 export function callUrl(path: string) {
-  return (typeof window !== 'undefined' ? window.location.origin : '') + path;
+  return (/^https?:/.test(PUBLIC_BASE) || typeof window === 'undefined' ? '' : window.location.origin) + PUBLIC_BASE + path;
 }
 
 /** The full address in a box with Copy. */

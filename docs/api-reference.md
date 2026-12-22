@@ -11,6 +11,7 @@
 | Published API | `POST /{tenant}/v{n}/decisions/{name}` (name and version set on the API page) |
 | Past decision | `GET /{tenant}/v{n}/decisions/{decisionId}` |
 | Scorecard | `POST /{tenant}/v{n}/scores/{name}` |
+| Published model | `POST /{tenant}/v{n}/predictions/{model}` with `{ "rows": [ {...} ] }` (`?v=N` = version N) |
 | OpenAPI | `GET /{tenant}/v{n}/openapi.json` |
 | Studio backend (internal) | `/_studio/...` |
 

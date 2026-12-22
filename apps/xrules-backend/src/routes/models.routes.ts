@@ -49,6 +49,7 @@ const ml = () => import('../platform/ml.js');
 const h = (fn: (req: Request) => Promise<any>, code = 200) => (req: Request, res: Response, next: NextFunction) => fn(req).then(d => res.status(code).json({ success: true, data: d })).catch(next);
 router.get('/ml/catalogue', authMiddleware, h(async () => (await ml()).catalogue()));
 router.get('/versions/:vid', authMiddleware, h(async req => (await ml()).getVersion(req.params.vid, req.user!)));
+router.get('/versions/:vid/api', authMiddleware, h(async req => (await ml()).versionApi(req.params.vid, req.user!)));
 router.get('/versions/:vid/report.html', authMiddleware, async (req, res, next) => { try { res.type('html').send(await (await ml()).reportHtml(req.params.vid, req.user!)); } catch (e) { next(e); } });
 router.post('/versions/:vid/publish', authMiddleware, h(async req => (await ml()).publish(req.params.vid, req.user!)));
 router.post('/versions/:vid/predict', authMiddleware, h(async req => (await ml()).tryPredict(req.params.vid, req.body?.rows || [], req.user!)));

@@ -2,16 +2,22 @@
 // Model — Train (Data Set, algorithm, parameters, search) · Versions (evaluation, report, gate, publish) · Try (predict).
 import { healthOf, HealthLight } from '@/components/model/Health';
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { usePerms } from '@/lib/perms';
 import { PageHead, Panel, Table, Td, Tag, Btn, Input, TextArea, Notice, Tabs, fmtTime, DropZone, fileToBase64 } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
+import { StepList, describeStep, opLabel } from '@/components/pipeline/Prepare';
+import { UrlCopy, callUrl } from '@/components/pipeline/ApiAddress';
+import { CopyButton } from '@/components/ui/frame';
+import { settingError, parseSearch } from '@/lib/ml-settings';
 
 const BASE = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
 const fmt = (v: any) => typeof v === 'number' ? (Math.abs(v) >= 1000 ? v.toLocaleString('en-US', { maximumFractionDigits: 0 }) : Number(v.toFixed(4)).toString()) : v ?? '—';
 const HEADLINE: Record<string, string> = { classification: 'f1', regression: 'r2', clustering: 'silhouette' };
+const FieldError = ({ children }: { children?: string | null }) => children ? <div role="alert" className="mt-1 text-[12px] text-[#da1e28]">{children}</div> : null;
 const STATUS_TONE: Record<string, any> = { training: 'blue', ready: 'gray', published: 'green', failed: 'red', retired: 'gray' };
 
 export default function ModelPage() {
@@ -31,38 +37,57 @@ export default function ModelPage() {
       {t === 'Import' && <ImportTab model={m} onDone={() => setTab('Inputs and outputs')} />}
       {t === 'Inputs and outputs' && <IoTab model={m} versions={versions} />}
       {t === 'Train' && <TrainTab modelId={m.id} projectId={projectId} onStarted={() => setTab('Versions')} last={versions[0]} />}
-      {t === 'Versions' && <VersionsTab model={m} versions={versions} />}
+      {t === 'Versions' && <VersionsTab model={m} versions={versions} projectId={projectId} />}
       {t === 'Test' && <TryTab versions={versions} />}
     </div>
   );
 }
 
+/** Three example values around a parameter's default. */
+const sampleValues = (p: any) => { const d = Number(p?.default ?? 1); return p?.type === 'int' ? [Math.max(p.min ?? 1, Math.round(d / 2)), d, d * 2].join(', ') : [d / 10, d, ...(p?.max === undefined || d * 10 <= p.max ? [d * 10] : [])].map(x => Number(x.toPrecision(3))).join(', '); };
+
 function TrainTab({ modelId, projectId, onStarted, last }: { modelId: string; projectId: string; onStarted: () => void; last?: any }) {
   const qc = useQueryClient(); const perms = usePerms();
   const { data: cat } = useQuery({ queryKey: ['ml-catalogue'], queryFn: () => api.get<any>('/models/ml/catalogue'), retry: false });
-  const { data: sets = [] } = useQuery({ queryKey: ['data-sets', '_integration'], queryFn: () => api.get<any[]>(`/data/datasets?project_id=_integration`) });
+  const { data: sets = [] } = useQuery({ queryKey: ['data-sets', projectId, 'with-shared'], queryFn: () => api.get<any[]>(`/data/datasets?project_id=${projectId}&shared=1`) });
   const prev = last?.config || {};
-  const [f, setF] = useState<any>({ dataset: prev.dataset || '', algorithm: prev.algorithm || '', target: prev.target || '', features: prev.features || [], params: prev.params || {}, scaler: prev.scaler || 'standard', testSize: String(prev.testSize ?? 0.2), search: '' });
-  const ds = (sets as any[]).find(d => d.slug === f.dataset);
+  const [f, setF] = useState<any>({ datasetId: prev.datasetId || '', algorithm: prev.algorithm || '', target: prev.target || '', features: prev.features || [], params: prev.params || {}, scaler: prev.scaler || 'standard', testSize: String(prev.testSize ?? 0.2), search: '', searchType: 'grid', rounds: '10' });
+  const own = (sets as any[]).filter(d => !d.shared); const shared = (sets as any[]).filter(d => d.shared);
+  const ds = (sets as any[]).find(d => d.id === f.datasetId);
+  const { data: prep } = useQuery({ queryKey: ['ds-preparation', ds?.active?.id], queryFn: () => api.get<any>(`/data/datasets/${ds.id}/preparation`), enabled: !!ds?.active?.id });
   const { data: sample } = useQuery({ queryKey: ['ds-rows', ds?.active?.id, 'train'], queryFn: () => api.get<any[]>(`/data/datasets/${ds.id}/snapshots/${ds.active.id}/rows?limit=20`), enabled: !!ds?.active?.id });
   const columns = useMemo(() => Array.from(new Set((sample || []).flatMap((r: any) => Object.keys(r.data || {})))), [sample]);
   const algo = cat?.algorithms?.find((a: any) => a.id === f.algorithm);
   useEffect(() => { if (algo) setF((x: any) => ({ ...x, params: Object.fromEntries(Object.entries(algo.params).map(([k, p]: any) => [k, x.params?.[k] ?? p.default])) })); }, [f.algorithm]); // eslint-disable-line
+  // each setting against its own limits; the message sits on the field
+  const clustering = algo?.task === 'clustering';
+  const grid = algo && !clustering ? parseSearch(f.search, algo.params, algo.label) : { values: null, error: null };
+  const errs: Record<string, string | null> = {
+    testSize: algo && !clustering ? settingError(f.testSize, cat?.limits?.testSize ?? { type: 'float', min: 0.05, max: 0.5 }) : null,
+    'search.iterations': grid.values && f.searchType === 'random' ? settingError(f.rounds, cat?.limits?.iterations ?? { type: 'int', min: 1, max: 200 }) : null,
+    search: grid.error,
+    ...Object.fromEntries(Object.entries(algo?.params || {}).filter(([k]) => f.params[k] !== undefined).map(([k, p]: any) => [`params.${k}`, settingError(f.params[k], p)])),
+  };
   const train = useMutation({
+    meta: { silent: true },
     mutationFn: () => {
-      let search: any = null;
-      if (f.search.trim()) { const g = JSON.parse(f.search); search = { type: 'grid', params: g, cv: 3 }; }
-      return api.post(`/models/${modelId}/train`, { dataset: f.dataset, algorithm: f.algorithm, target: algo?.task === 'clustering' ? null : f.target, features: f.features, params: f.params, scaler: f.scaler, testSize: Number(f.testSize), search });
+      const search = grid.values ? { type: f.searchType, params: grid.values, cv: 3, ...(f.searchType === 'random' && { iterations: Number(f.rounds) }) } : null;
+      return api.post(`/models/${modelId}/train`, { datasetId: f.datasetId, algorithm: f.algorithm, target: algo?.task === 'clustering' ? null : f.target, features: f.features, params: f.params, scaler: f.scaler, testSize: Number(f.testSize), search });
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['model-versions', modelId] }); onStarted(); },
   });
+  // what only the API can tell (a feature calculated from the target, too many combinations) goes to its field too
+  const refused: any[] = (train.error as any)?.details || [];
+  const said = (field: string) => errs[field] ?? refused.find(d => d.field === field || (field === 'search' && /^search\.(?!iterations)/.test(d.field)))?.message;
+  const elsewhere = train.error && !refused.some(d => /^(params\.|search|testSize$|features$)/.test(d.field));
+  const limit = cat?.limits?.testSize ?? { min: 0.05, max: 0.5 };
   if (cat === undefined) return <Notice kind="warning">The ML service is not reachable — training is unavailable</Notice>;
   return (
     <div className="space-y-4">
       <Panel title="1 · Data">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div><div className="text-[12px] text-[#525252] mb-1.5">Data Set</div><Dropdown value={f.dataset} onChange={v => setF({ ...f, dataset: v, target: '', features: [] })} placeholder="Choose a Data Set"
-            options={(sets as any[]).map(d => ({ value: d.slug, label: d.slug, hint: `${d.rowCount.toLocaleString()} rows` }))} /></div>
+          <div><div className="text-[12px] text-[#525252] mb-1.5">Data Set</div><Dropdown value={ds ? f.datasetId : ''} onChange={v => { train.reset(); setF({ ...f, datasetId: v, target: '', features: [] }); }} placeholder="Choose a Data Set"
+            options={[...own, ...shared].map(d => ({ value: d.id, label: d.name || d.slug, hint: `${d.shared ? 'Shared' : 'This project'} · ${d.rowCount.toLocaleString()} rows` }))} /></div>
           {algo?.task !== 'clustering' && <div><div className="text-[12px] text-[#525252] mb-1.5">Target (what to predict)</div><Dropdown value={f.target} onChange={v => setF({ ...f, target: v, features: f.features.filter((x: string) => x !== v) })} placeholder="Choose a column" options={columns.map(c => ({ value: c, label: c }))} /></div>}
         </div>
         {columns.length > 0 && <div className="mt-4"><div className="text-[12px] text-[#525252] mb-1.5">Features (inputs)</div>
@@ -70,30 +95,35 @@ function TrainTab({ modelId, projectId, onStarted, last }: { modelId: string; pr
             const on = f.features.includes(c);
             return <button key={c} type="button" aria-pressed={on} onClick={() => setF({ ...f, features: on ? f.features.filter((x: string) => x !== c) : [...f.features, c] })}
               className={`h-8 px-3 text-[13px] font-mono border ${on ? 'bg-[#0f62fe] text-white border-[#0f62fe]' : 'bg-white border-[#c6c6c6] hover:bg-[#e8e8e8]'}`}>{c}</button>;
-          })}</div></div>}
+          })}</div><FieldError>{said('features')}</FieldError></div>}
+        {ds && prep?.steps?.length > 0 && <div className="mt-4"><div className="text-[12px] text-[#525252] mb-1.5">Preparation (part of the model)</div>
+          <StepList steps={prep.steps.map((s: any) => ({ label: opLabel(s.op), text: describeStep(s) }))} /></div>}
       </Panel>
       <Panel title="2 · Model and parameters">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div><div className="text-[12px] text-[#525252] mb-1.5">Algorithm</div><Dropdown value={f.algorithm} onChange={v => setF({ ...f, algorithm: v })} placeholder="Choose an algorithm"
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
+          <div><div className="text-[12px] text-[#525252] mb-1.5">Algorithm</div><Dropdown value={f.algorithm} onChange={v => { train.reset(); setF({ ...f, algorithm: v }); }} placeholder="Choose an algorithm"
             options={(cat?.algorithms || []).map((a: any) => ({ value: a.id, label: a.label, hint: a.task }))} /></div>
           <div><div className="text-[12px] text-[#525252] mb-1.5">Scaling</div><Dropdown value={f.scaler} onChange={v => setF({ ...f, scaler: v })}
             options={[{ value: 'standard', label: 'Standard' }, { value: 'minmax', label: 'Min-Max' }, { value: 'robust', label: 'Robust' }, { value: 'center', label: 'Centering only' }, { value: 'none', label: 'None' }]} /></div>
-          {algo?.task !== 'clustering' && <Input id="tr-test" label="Test share (0–0.5)" mono value={f.testSize} onChange={(v: string) => setF({ ...f, testSize: v })} />}
+          {!clustering && <div><Input id="tr-test" label={`Test share (${limit.min}–${limit.max})`} mono value={f.testSize} onChange={(v: string) => setF({ ...f, testSize: v })} /><FieldError>{said('testSize')}</FieldError></div>}
           {algo && Object.entries(algo.params).map(([k, p]: any) => (
-            <Input key={k} id={`tr-p-${k}`} label={`${k} (${p.type})`} mono value={String(f.params[k] ?? '')} onChange={(v: string) => setF({ ...f, params: { ...f.params, [k]: v } })} />
+            <div key={k}><Input id={`tr-p-${k}`} label={`${k} (${p.type})`} mono value={String(f.params[k] ?? '')} onChange={(v: string) => setF({ ...f, params: { ...f.params, [k]: v } })} /><FieldError>{said(`params.${k}`)}</FieldError></div>
           ))}
         </div>
-        {algo && Object.keys(algo.params).length > 0 && algo.task !== 'clustering' && <div className="mt-4">
-          <TextArea id="tr-search" label='Parameter search (optional) — values to try, e.g. { "max_depth": [3, 6, 10] }' rows={3} value={f.search} onChange={(v: string) => setF({ ...f, search: v })} />
+        {algo && Object.keys(algo.params).length > 0 && algo.task !== 'clustering' && <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
+          <div><div className="text-[12px] text-[#525252] mb-1.5">Parameter search</div><Dropdown id="tr-search-type" value={f.searchType} onChange={v => setF({ ...f, searchType: v })}
+            options={[{ value: 'grid', label: 'Grid', hint: 'every combination' }, { value: 'random', label: 'Random', hint: 'a number of rounds' }]} />
+            {f.searchType === 'random' && <div className="mt-4"><Input id="tr-rounds" label="Rounds" mono value={f.rounds} onChange={(v: string) => setF({ ...f, rounds: v })} /><FieldError>{said('search.iterations')}</FieldError></div>}</div>
+          <div className="md:col-span-2"><TextArea id="tr-search" label={`Values to try (optional), e.g. { "${Object.keys(algo.params)[0]}": [${sampleValues(Object.values(algo.params)[0])}] }`} rows={3} value={f.search} onChange={(v: string) => setF({ ...f, search: v })} /><FieldError>{said('search')}</FieldError></div>
         </div>}
       </Panel>
-      {train.error && <Notice kind="error">{(train.error as any).message}</Notice>}
-      {perms.write && <Btn onClick={() => train.mutate()} disabled={!f.dataset || !f.algorithm || !f.features.length || (algo?.task !== 'clustering' && !f.target) || train.isPending}>Start training</Btn>}
+      {elsewhere && <Notice kind="error">{(train.error as any).message}</Notice>}
+      {perms.write && <Btn onClick={() => train.mutate()} disabled={!ds || Object.values(errs).some(Boolean) || !f.algorithm || !f.features.length || (algo?.task !== 'clustering' && !f.target) || train.isPending}>Start training</Btn>}
     </div>
   );
 }
 
-function VersionsTab({ model, versions }: { model: any; versions: any[] }) {
+function VersionsTab({ model, versions, projectId }: { model: any; versions: any[]; projectId: string }) {
   const qc = useQueryClient(); const perms = usePerms();
   const [open, setOpen] = useState<string | null>(versions[0]?.id ?? null);
   const gate0 = model.config?.gate;
@@ -144,7 +174,35 @@ function VersionsTab({ model, versions }: { model: any; versions: any[] }) {
         {sel.report && !sel.config?.kind && <Evaluation r={sel.report} />}
         {sel.config?.kind && <ModelFacts r={sel.report} />}
       </Panel>}
+      {sel && ['published', 'retired'].includes(sel.status) && <CallPanel version={sel} projectId={projectId} />}
     </div>
+  );
+}
+
+/** How another system calls this version: address, key, and a request with the answer it gives. */
+function CallPanel({ version, projectId }: { version: any; projectId: string }) {
+  const { data: a, error } = useQuery({ queryKey: ['model-version-api', version.id, version.status], queryFn: () => api.get<any>(`/models/versions/${version.id}/api`), retry: false });
+  if (error) return <Panel title="Call from another system"><Notice kind="error">{(error as any).message}</Notice></Panel>;
+  if (!a?.path) return null;
+  const pinned = `${callUrl(a.path)}?v=${a.version}`; const url = a.live ? callUrl(a.path) : pinned;
+  const request = JSON.stringify(a.request, null, 2); const response = a.response ? JSON.stringify(a.response, null, 2) : null;
+  const curl = `curl -X POST '${url}' \\\n  -H 'X-API-Key: YOUR_KEY' \\\n  -H 'Content-Type: application/json' \\\n  -d '${JSON.stringify(a.request).replace(/'/g, `'\\''`)}'`;
+  const box = (title: string, text: string) => (
+    <div className="min-w-0"><div className="h-8 flex items-center justify-between text-[12px] text-[#525252]"><span>{title}</span><CopyButton value={text} label="Copy" /></div>
+      <pre className="bg-[#f4f4f4] px-3 py-2 text-[13px] font-mono overflow-auto max-h-80">{text}</pre></div>
+  );
+  const field = (label: string, value: React.ReactNode) => <div className="grid grid-cols-1 md:grid-cols-[180px_1fr] gap-x-4 gap-y-1 items-center"><div className="text-[14px] text-[#525252]">{label}</div><div className="min-w-0 text-[14px]">{value}</div></div>;
+  return (
+    <Panel title={`Call from another system · version ${a.version}`}>
+      <div className="space-y-3">
+        {a.live && field('Published version', <UrlCopy url={url} />)}
+        {field('This version only', <UrlCopy url={pinned} />)}
+        {field('Authentication', <>Header <span className="font-mono text-[13px]">X-API-Key</span> · <Link className="text-[#0f62fe] hover:underline" href={`/p/${projectId}/integrations/api-keys`}>API key</Link> with the Execute scope, not limited to chosen APIs</>)}
+        {field('Inputs', <span className="font-mono text-[13px] break-words">{a.inputs.map((i: any) => i.type ? `${i.name} (${i.type})` : i.name).join(', ')}</span>)}
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">{box('Request', request)}{response && box('Response', response)}</div>
+        {box('cURL', curl)}
+      </div>
+    </Panel>
   );
 }
 
@@ -152,7 +210,11 @@ function Evaluation({ r }: { r: any }) {
   return (
     <div className="space-y-4">
       <Table head={Object.keys(r.metrics || {})}><tr>{Object.values(r.metrics || {}).map((v, i) => <Td key={i} mono>{fmt(v)}</Td>)}</tr></Table>
-      <div className="text-[13px] text-[#525252]">{r.rows} rows{r.split ? ` · ${r.split.train} train / ${r.split.test} test` : ''} · scaling {r.scaler} · {Object.entries(r.params || {}).map(([k, v]) => `${k}=${v}`).join(', ') || 'default parameters'}{r.search ? ` · search tried ${r.search.tried}, best ${JSON.stringify(r.search.best)}` : ''}</div>
+      <div className="text-[13px] text-[#525252]">{r.rows} rows{r.split ? ` · ${r.split.train} train / ${r.split.test} test` : ''}{r.removedRows ? ` · ${r.removedRows} outlier row${r.removedRows === 1 ? '' : 's'} left out of training` : ''} · scaling {r.scaler} · {Object.entries(r.params || {}).map(([k, v]) => `${k}=${v}`).join(', ') || 'default parameters'}{r.search ? ` · ${r.search.type} search tried ${r.search.tried}, best ${JSON.stringify(r.search.best)}` : ''}</div>
+      {r.preparation?.length > 0 && <div>
+        <div className="text-[14px] font-semibold mb-2">Preparation</div>
+        <StepList steps={r.preparation} />
+      </div>}
       {r.confusion && <div>
         <div className="text-[14px] font-semibold mb-2">Confusion matrix</div>
         <table className="text-[13px] font-mono"><thead><tr><th className="px-3 py-1 text-left font-normal text-[#525252]">actual \ predicted</th>{r.confusion.labels.map((l: string) => <th key={l} className="px-3 py-1 font-normal text-[#525252]">{l}</th>)}</tr></thead>
@@ -172,9 +234,11 @@ function TryTab({ versions }: { versions: any[] }) {
   const usable = versions.filter(v => ['published', 'ready', 'retired'].includes(v.status));
   const [vid, setVid] = useState(usable.find(v => v.status === 'published')?.id || usable[0]?.id || '');
   const v = versions.find(x => x.id === vid);
-  const example = v ? JSON.stringify([Object.fromEntries((v.config.features || []).map((f: string) => [f, '']))], null, 2) : '[]';
+  // a row the model takes, with typical values from its training data
+  const { data: a } = useQuery({ queryKey: ['model-version-api', vid, v?.status], queryFn: () => api.get<any>(`/models/versions/${vid}/api`), enabled: !!vid, retry: false });
+  const example = a ? JSON.stringify(a.request.rows, null, 2) : '[]';
   const [rows, setRows] = useState(example);
-  useEffect(() => setRows(example), [vid]); // eslint-disable-line
+  useEffect(() => setRows(example), [vid, example]);
   const run = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/models/versions/${vid}/predict`, { rows: JSON.parse(rows) }) });
   if (!usable.length) return <div className="text-[14px] text-[#525252]">Train a version first</div>;
   return (

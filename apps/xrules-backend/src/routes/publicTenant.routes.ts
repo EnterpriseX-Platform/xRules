@@ -3,6 +3,7 @@
 //   POST /{tenant}/v{n}/decisions/{name}       an API the user published under that name and version, else a published rule with that name
 //   GET  /{tenant}/v{n}/decisions/{decisionId} one past decision (CUID from the execution record)
 //   POST /{tenant}/v{n}/scores/{name}          a scorecard
+//   POST /{tenant}/v{n}/predictions/{model}    a published model: { rows: [...] } (?v=N = version N)
 //   POST /{tenant}/v{n}/outcomes               outcomes of past decisions (good / bad, date) for monitoring
 //   GET  /{tenant}/v{n}/openapi.json           OpenAPI of the APIs the key may call
 // The ingress sends /{tenant}/v{n}/... here as /api/{tenant}/v{n}/... (see deploy/qa/k8s.yaml).
@@ -11,7 +12,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import { prisma } from '../config/database.js';
 import { validateApiKey } from '../services/apikeys.service.js';
 import { isReservedTenant, publicOrigin, GATEWAY_NAME, isCuid } from '../utils/public-url.js';
-import { handler as gateway } from './gateway.routes.js';
+import { handler as gateway, allow } from './gateway.routes.js';
 
 const r = Router();
 const notFound = (res: Response) => res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Not found' } });
@@ -173,6 +174,28 @@ r.post('/:tenant/:ver/scores/:name', urlTenant, async (req, res, next) => {
     const body = req.body?.input ?? req.body?.data ?? req.body;
     res.json(await S.score(req.params.name, req.query.v as string, body, { workspaceId: k.workspaceId }));
   } catch (e) { next(e); }
+});
+
+const MAX_PREDICT_ROWS = 10_000;
+r.post('/:tenant/:ver/predictions/:name', urlTenant, async (req, res, next) => {
+  const fail = (status: number, code: string, message: string, details?: any) => { res.status(status).json({ error: { code, message, ...(details?.length && { details }) } }); };
+  try {
+    const k = await keyOf(req, res); if (!k) return;
+    if (!k.scopes?.includes('execute')) return fail(403, 'FORBIDDEN', 'API key needs the execute scope');
+    // a key limited to chosen REST APIs may call only those, as for rules and flows
+    if (k.specIds?.length || k.operationIds?.length) return fail(403, 'KEY_LIMITED_TO_APIS', 'This API key may only call its REST APIs');
+    const rl = allow(k.keyId, k.rateLimitPerMin || 600);
+    res.setHeader('X-RateLimit-Remaining', String(rl.left));
+    if (!rl.ok) return fail(429, 'RATE_LIMITED', 'Too many requests, try again next minute');
+    const rows = req.body?.rows;
+    if (!Array.isArray(rows) || !rows.length) return fail(400, 'INVALID_REQUEST', 'Body must be { "rows": [ { field: value } ] }');
+    if (rows.length > MAX_PREDICT_ROWS) return fail(413, 'TOO_MANY_ITEMS', `At most ${MAX_PREDICT_ROWS.toLocaleString('en-US')} rows per call`);
+    const { publicPredict } = await import('../platform/ml.js');
+    res.json(await publicPredict(k.workspaceId, req.params.name, req.query.v as string | undefined, rows, k.projectIds));
+  } catch (e: any) {
+    if (e?.statusCode) return fail(e.statusCode, e.code, e.message, e.details);
+    next(e);
+  }
 });
 
 export default r;

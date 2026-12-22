@@ -5,7 +5,6 @@ import { test, expect, shot, pick, stamp, PROJECT } from './fixtures';
 
 const s = stamp();
 const DS = `ml requests ${s}`;
-const DS_SLUG = DS.replace(/[^a-z0-9]+/g, '-');
 const MODEL = `e2e alignment ${s}`;
 test.describe.configure({ mode: 'serial' });
 
@@ -56,12 +55,18 @@ test('Model: train with parameter search, evaluate, report (4.13.1.4–4.13.1.7)
   await page.waitForURL(/\/models\/[^/]+$/);
 
   await page.getByRole('button', { name: 'Choose a Data Set' }).click();
-  await page.getByRole('button', { name: new RegExp(`^${DS_SLUG}`) }).click();
+  await page.getByRole('button', { name: new RegExp(`^${DS}`) }).click();
   await page.getByRole('button', { name: 'Choose an algorithm' }).click();
   await page.getByRole('button', { name: /^Random forest\s*classification/ }).click();
   await page.getByRole('button', { name: 'Choose a column' }).click();
   await page.getByRole('button', { name: /^aligned$/ }).first().click();
   for (const f of ['amount', 'qty', 'strategy', 'priorRate', 'perUnit']) await page.getByRole('button', { name: f, exact: true }).click();
+  // a wrong value is told on its own field and training cannot start
+  await page.locator('#tr-p-max_depth').fill('abc');
+  await expect(page.getByText('Enter a whole number from 1 to 100')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Start training' })).toBeDisabled();
+  await page.locator('#tr-p-max_depth').fill('8');
+  await expect(page.getByText('perUnit = amount / qty')).toBeVisible();
   await page.locator('#tr-search').fill('{ "max_depth": [3, 6, 10] }');
   await shot(page, '07-train-form');
   await page.getByRole('button', { name: 'Start training' }).click();
@@ -94,8 +99,13 @@ test('Model: gate blocks a weak version, publish passes (publish gate)', async (
   await page.getByRole('button', { name: /^Save$/ }).click();
   await page.locator('tr', { hasText: 'v1' }).getByRole('button', { name: 'Publish' }).click();
   await expect(page.locator('tr', { hasText: 'v1' }).getByText('published')).toBeVisible();
-  await page.getByRole('button', { name: 'Try' }).click();
-  await page.locator('#try-rows').fill(JSON.stringify([{ amount: 1200000, qty: 4, strategy: 'S1', priorRate: 0.8, perUnit: 300000 }]));
+  await expect(page.getByText('Call from another system')).toBeVisible();
+  await expect(page.getByText(/\/v1\/predictions\//).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Test', exact: true }).click();
+  await page.locator('#try-rows').fill(JSON.stringify([{ amount: 'abc', qty: 4, strategy: 'S1', priorRate: 0.8 }]));
+  await page.getByRole('button', { name: 'Predict' }).click();
+  await expect(page.getByText('Row 1: amount must be a number (got "abc")')).toBeVisible();
+  await page.locator('#try-rows').fill(JSON.stringify([{ amount: 1200000, qty: 4, strategy: 'S1', priorRate: 0.8 }]));
   await page.getByRole('button', { name: 'Predict' }).click();
   await expect(page.locator('tr').filter({ hasText: /^1/ }).getByText(/yes|no/)).toBeVisible();
   await shot(page, '07-try');

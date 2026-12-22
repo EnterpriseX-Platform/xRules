@@ -6,10 +6,17 @@ All notable changes to XRules will be documented in this file. The format follow
 
 ### Fixed
 
+- Models › Train lists the project's own data sets with the shared ones; Data sets names the project of each data set
+- Training settings (parameters, values to try, test share) are checked before a version is made, on their own field in the form and as `error.details` in the API
+- A prediction with a value of the wrong kind names its row and field; faults of the ML service are no longer shown as input errors
+- Addresses shown in the Studio are right when it runs under a sub-path (`/xrules-api/api/{tenant}/v{n}/...`)
 - Public execute API (`/api/v1/rules/{id}/execute`, `/v/{version}/execute`) failed with "Unknown hit policy: STANDARD" for decision tables: it now translates Studio hit policies the same way as the Studio test run (STANDARD/ARRAY to COLLECT, FIRST_MATCH to FIRST, EVALUATE_ALL in the API), applies the Else row and reshapes ARRAY output
 
 ### Added
 
+- Preparation steps of a data set are part of the model version: learned on the training rows, repeated for every prediction, so callers send raw columns. Rows removed as outliers are left out of training only
+- Random parameter search (number of rounds) next to grid search
+- `POST /{tenant}/v{n}/predictions/{model}`: a published model called with an API key (Execute scope); address, inputs, request and response on the version
 - Read-only catalogue for calling systems (API key with `read` scope): `GET /api/v1/rules`, `GET /api/v1/rules/{idOrAlias}/versions`, `GET /api/v1/rules/{idOrAlias}/versions/{version}` (input/output schema per published version); API key form chooses scopes
 - AGPL-3.0 license
 - README, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY documents

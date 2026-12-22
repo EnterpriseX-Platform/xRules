@@ -67,7 +67,7 @@ export default function ApiKeysPage() {
                 <Td><div className="font-semibold">{k.name}</div><div className="font-mono text-[12px] text-[#525252]">{k.prefix}</div></Td>
                 <Td>{k.systemName || '—'}</Td>
                 <Td className="!whitespace-normal text-[13px]">{(k.scopes || []).join(', ')}</Td>
-                <Td className="!whitespace-normal text-[13px]">{(k.specIds || []).map((id: string) => specName[id] || 'Removed API').join(', ') || <span className="whitespace-nowrap text-[#525252]">None yet</span>}</Td>
+                <Td className="!whitespace-normal text-[13px]">{(k.specIds || []).map((id: string) => specName[id] || 'Removed API').join(', ') || <span className="text-[#525252]">{(k.scopes || []).includes('execute') ? 'Rules, scorecards and models' : 'None yet'}</span>}</Td>
                 <Td mono>{k.rateLimitPerMin}</Td>
                 <Td className="whitespace-nowrap">{k.expiresAt ? <span className={expiring ? 'text-[#8a3800]' : ''}>{fmtDay(k.expiresAt)}</span> : 'Never'}</Td>
                 <Td className="whitespace-nowrap">{k.lastUsedAt ? fmtDay(k.lastUsedAt) : '—'}</Td>

@@ -41,7 +41,7 @@ async function routes() {
 
 // ---- rate limit: fixed window per key per minute (in-process; Redis when scaled out)
 const windows = new Map<string, { m: number; n: number }>();
-function allow(keyId: string, limit: number) {
+export function allow(keyId: string, limit: number) {
   const m = Math.floor(Date.now() / 60_000);
   const w = windows.get(keyId);
   if (!w || w.m !== m) { windows.set(keyId, { m, n: 1 }); return { ok: true, left: limit - 1 }; }

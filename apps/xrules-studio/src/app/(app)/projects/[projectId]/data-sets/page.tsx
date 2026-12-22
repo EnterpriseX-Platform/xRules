@@ -38,7 +38,7 @@ export default function DataSetsPage() {
         {(sets || []).map(d => (
           <tr key={d.id} className="hover:bg-[#e8e8e8] cursor-pointer" onClick={() => router.push(`/p/${d.project ? d.projectId : projectId}/data-sets/${d.id}`)}>
             <Td><span className="font-semibold">{d.name || d.slug}</span></Td>
-            <Td>{d.project || 'Shared'}</Td>
+            <Td>{d.shared ? 'Shared' : d.projectName}</Td>
             <Td mono>{d.keyFields.join(' + ') || '—'}</Td>
             <Td mono>{d.rowCount.toLocaleString()}</Td>
             <Td>{d.active ? <span className="flex items-center gap-2">{fmtTime(d.active.at)}{d.stale && <Tag tone="orange">stale</Tag>}</span> : <Tag>None</Tag>}</Td>

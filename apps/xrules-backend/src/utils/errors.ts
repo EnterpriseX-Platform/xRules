@@ -3,6 +3,8 @@ export class AppError extends Error {
     public code: string,
     message: string,
     public statusCode: number = 500,
+    /** which fields (or rows) are wrong, when known: [{ field, message, row? }] */
+    public details?: Array<{ field: string; message: string; row?: number }>,
   ) {
     super(message);
     this.name = 'AppError';
@@ -28,7 +30,7 @@ export class NotFoundError extends AppError {
 }
 
 export class ValidationError extends AppError {
-  constructor(message: string) {
-    super('INVALID_INPUT', message, 400);
+  constructor(message: string, details?: AppError['details']) {
+    super('INVALID_INPUT', message, 400, details);
   }
 }

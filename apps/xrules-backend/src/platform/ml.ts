@@ -1,11 +1,14 @@
 // ML inside the existing structure (TOR 4.13):
 //   Data Sets › Prepare  — profile (stats, outliers, correlation, relevance) and prepare steps → new snapshot
-//   Models › Train       — algorithm + parameters (+ grid/random search) on a Data Set → model version + report
+//   Models › Train       — algorithm + parameters (+ grid/random search) on a Data Set → model version + report;
+//                          the Data Set's preparation steps are learned again on the training rows and kept in the version,
+//                          so a prediction takes raw columns and goes through the same steps
 //   Models › Publish     — evaluation gate (metric ≥ threshold) and approval, like rules
 //   Rules › Model Call   — predictions inside decision flows → REST APIs
+//   POST /{tenant}/v1/predictions/{model} — a published version called directly with an API key (publicTenant.routes.ts)
 // The maths runs in apps/xrules-ml (scikit-learn) at XRULES_ML_URL; this module owns data, versions and access.
 import { prisma } from '../config/database.js';
-import { NotFoundError, ValidationError } from '../utils/errors.js';
+import { AppError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertProjectAccess } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { registerHandler, enqueue } from './queue.js';
@@ -19,7 +22,9 @@ async function ml<T = any>(path: string, body: any, timeoutMs = 600_000): Promis
   const r = await fetch(`${ML()}${path}`, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(timeoutMs) })
     .catch((e: any) => { throw new ValidationError(`ML service unavailable (${e?.message || e})`); });
   const data: any = await r.json().catch(() => ({}));
-  if (!r.ok && r.status !== 409) throw new ValidationError(typeof data?.detail === 'string' ? data.detail : data?.detail?.[0]?.msg || `ML service error ${r.status}`);
+  if (r.status >= 500) throw new AppError('ML_SERVICE_ERROR', `The ML service failed (${r.status}). The request was not the cause; try again or check the service log`, 502);
+  // 4xx = the data or settings sent: the service says which row or field
+  if (!r.ok && r.status !== 409) { const d = data?.detail; throw new ValidationError(typeof d === 'string' ? d : d?.message || d?.[0]?.msg || `The ML service refused the request (${r.status})`, d?.errors); }
   return { status: r.status, data };
 }
 
@@ -39,6 +44,29 @@ export async function profileDataset(datasetId: string, body: { target?: string;
   const { ds, rows } = await datasetRows(datasetId);
   await assertProjectAccess(ds.projectId, user);
   return (await ml('/profile', { rows, target: body.target || null, outlier: body.outlier || 'iqr' })).data;
+}
+
+/** The preparation behind a snapshot: its steps in order, and the oldest snapshot they start from (steps applied one Apply after another are joined).
+ *  complete=false when an earlier snapshot is no longer kept: the steps before it cannot be repeated on raw rows. */
+async function preparationOf(snapshotId: string): Promise<{ baseSnapshotId: string; steps: any[]; complete: boolean }> {
+  let id = snapshotId; let steps: any[] = [];
+  for (let i = 0; i < 100; i++) {
+    const s = await prisma.datasetSnapshot.findUnique({ where: { id }, select: { datasetId: true, qualityReport: true } });
+    const p = (s?.qualityReport as any)?.prepared;
+    if (!p?.from || !Array.isArray(p.steps)) return { baseSnapshotId: id, steps, complete: true };
+    const from = await prisma.datasetSnapshot.findUnique({ where: { id: p.from }, select: { datasetId: true } });
+    if (from?.datasetId !== s!.datasetId) return { baseSnapshotId: id, steps, complete: false };
+    steps = [...p.steps, ...steps]; id = p.from;
+  }
+  return { baseSnapshotId: id, steps, complete: false };
+}
+
+/** Preparation steps of the active snapshot (Models › Train shows what goes into the model). */
+export async function datasetPreparation(datasetId: string, user: AuthUser) {
+  const ds = await prisma.dataset.findUnique({ where: { id: datasetId } });
+  if (!ds) throw new NotFoundError('Data Set');
+  await assertProjectAccess(ds.projectId, user);
+  return ds.activeSnapshotId ? preparationOf(ds.activeSnapshotId) : { baseSnapshotId: null, steps: [], complete: true };
 }
 
 /** preview=true returns the first 50 rows and the fitted values; otherwise writes and activates a new snapshot. */
@@ -79,19 +107,31 @@ export async function getVersion(versionId: string, user: AuthUser) {
   return { ...fmtVersion(v), model: { id: v.model.id, slug: v.model.slug, name: v.model.name, config: v.model.config } };
 }
 
+/** Settings named in a one-line message (the form shows the message on the field itself). */
+const SETTING_NAME: Record<string, string> = { testSize: 'Test share: ', seed: 'Seed: ', 'search.iterations': 'Rounds: ', 'search.cv': 'Search folds: ' };
+
 /** Start a training run; the queue worker calls the ML service and stores report + artifact. */
 export async function train(modelId: string, body: any, user: AuthUser) {
   const m = await modelFor(modelId, user, 'write');
-  if (!body.dataset) throw new ValidationError('Choose a Data Set');
+  if (!body.dataset && !body.datasetId) throw new ValidationError('Choose a Data Set');
   if (!body.algorithm) throw new ValidationError('Choose an algorithm');
   if (!Array.isArray(body.features) || !body.features.length) throw new ValidationError('Choose at least one feature');
-  const ds = await resolveRef<any>('dataset', m.projectId, String(body.dataset));
-  if (!ds) throw new NotFoundError(`Data Set ${body.dataset}`);
+  // by id (the same name may exist in the project and in the shared ones) or by name, seen from the model's project
+  const ds = body.datasetId ? await prisma.dataset.findUnique({ where: { id: String(body.datasetId) } }) : await resolveRef<any>('dataset', m.projectId, String(body.dataset));
+  if (!ds) throw new NotFoundError(`Data Set ${body.dataset || body.datasetId}`);
+  const [home, owner] = await Promise.all([m.projectId, ds.projectId].map(id => prisma.project.findUnique({ where: { id }, select: { workspaceId: true } })));
+  if (home?.workspaceId !== owner?.workspaceId) throw new NotFoundError(`Data Set ${body.dataset || body.datasetId}`);
+  await assertProjectAccess(ds.projectId, user);
   if (!ds.activeSnapshotId) throw new ValidationError(`Data Set ${ds.slug} has no active snapshot yet`);
+  const prep = await preparationOf(ds.activeSnapshotId);
+  const settings = { algorithm: body.algorithm, target: body.target || null, features: body.features, params: body.params || {}, scaler: body.scaler || 'standard',
+    testSize: body.testSize ?? 0.2, search: body.search && Object.keys(body.search.params || {}).length ? body.search : null, seed: body.seed ?? 42, steps: prep.steps };
+  // wrong settings are refused here, before a version exists
+  const { errors } = (await ml<any>('/validate', settings, 30_000)).data;
+  if (errors?.length) throw new ValidationError(errors.map((e: any) => `${SETTING_NAME[e.field] ?? (/^params\./.test(e.field) ? `${e.field.slice(7)}: ` : '')}${e.message}`).join('; '), errors);
   const last = await prisma.modelVersion.findFirst({ where: { modelId: m.id }, orderBy: { version: 'desc' } });
-  const config = { dataset: ds.slug, datasetId: ds.id, snapshotId: ds.activeSnapshotId, algorithm: body.algorithm, target: body.target || null,
-    features: body.features, params: body.params || {}, scaler: body.scaler || 'standard', testSize: Number(body.testSize ?? 0.2),
-    search: body.search && Object.keys(body.search.params || {}).length ? body.search : null, seed: Number(body.seed ?? 42) };
+  const config = { dataset: ds.slug, datasetId: ds.id, snapshotId: ds.activeSnapshotId, rawSnapshotId: prep.baseSnapshotId, preparationComplete: prep.complete,
+    ...settings, testSize: Number(settings.testSize), seed: Number(settings.seed) };
   const v = await prisma.modelVersion.create({ data: { modelId: m.id, version: (last?.version ?? 0) + 1, status: 'TRAINING', config, createdById: user.userId } });
   await enqueue('ml.train', { versionId: v.id });
   return fmtVersion(v);
@@ -102,8 +142,8 @@ registerHandler('ml.train', async ({ versionId }: { versionId: string }) => {
   if (!v || v.status !== 'TRAINING') return;
   const c: any = v.config;
   try {
-    const { rows } = await datasetRows(c.datasetId, c.snapshotId);
-    const r = await ml<any>('/train', { rows, algorithm: c.algorithm, target: c.target, features: c.features, params: c.params, scaler: c.scaler, testSize: c.testSize, search: c.search, seed: c.seed });
+    const { rows } = await datasetRows(c.datasetId, c.rawSnapshotId || c.snapshotId);
+    const r = await ml<any>('/train', { rows, algorithm: c.algorithm, target: c.target, features: c.features, params: c.params, scaler: c.scaler, testSize: c.testSize, search: c.search, seed: c.seed, steps: c.steps || [] });
     await prisma.modelVersion.update({ where: { id: v.id }, data: { status: 'READY', report: r.data.report, artifact: Buffer.from(r.data.artifact, 'base64'), trainedAt: new Date() } });
   } catch (e: any) {
     await prisma.modelVersion.update({ where: { id: v.id }, data: { status: 'FAILED', error: String(e?.message || e).slice(0, 2000) } });
@@ -140,6 +180,13 @@ export async function setGate(modelId: string, gate: { metric?: string; min?: nu
   return { gate: cfg.gate ?? null };
 }
 
+/** Call the ML service about one version; the artifact goes along only when the service does not have it yet. */
+async function onVersion(v: { id: string; version: number; status: string; artifact: any }, path: string, body: any = {}) {
+  if (!v.artifact) throw new ValidationError(`Version ${v.version} is ${v.status.toLowerCase()}`);
+  const r = await ml<any>(path, { ...body, versionId: v.id }, 60_000);
+  return r.status === 409 ? ml<any>(path, { ...body, versionId: v.id, artifact: Buffer.from(v.artifact).toString('base64') }, 60_000) : r;
+}
+
 /** Predict with the published version (or a given one). Used by Model Call rules and the Try panel. */
 export async function predict(projectId: string, modelRef: string, rows: any[], o: { versionId?: string; version?: number } = {}) {
   // own project first, then anywhere in the tenant
@@ -155,8 +202,7 @@ export async function predict(projectId: string, modelRef: string, rows: any[], 
   // imported files (PMML / pickle): model input name ← word or field name, from model.config.inputMap
   const map: Record<string, string> = (m.config as any)?.inputMap || {};
   if ((v.config as any)?.kind && Object.keys(map).length) rows = rows.map(r => ({ ...r, ...Object.fromEntries(Object.entries(map).filter(([, f]) => f).map(([k, f]) => [k, pathGet(r, f)])) }));
-  let r = await ml<any>('/predict', { versionId: v.id, rows }, 60_000);
-  if (r.status === 409) r = await ml<any>('/predict', { versionId: v.id, rows, artifact: Buffer.from(v.artifact as any).toString('base64') }, 60_000);
+  const r = await onVersion(v, '/predict', { rows });
   return { model: m.slug, version: v.version, results: r.data.results };
 }
 
@@ -197,21 +243,55 @@ export async function tryPredict(versionId: string, rows: any[], user: AuthUser)
   return predict(v.model.projectId, v.model.id, rows, { versionId });
 }
 
+/** What a model is called in its public address: the slug. When projects of a tenant share a slug it stays with the model that had it
+ *  first (its callers keep working); the others are called by id. */
+async function publicName(m: { id: string; slug: string }, workspaceId: string) {
+  const first = await prisma.model.findFirst({ where: { slug: m.slug, project: { workspaceId } }, orderBy: { createdAt: 'asc' }, select: { id: true } });
+  return first?.id === m.id ? m.slug : m.id;
+}
+
+/** Predictions for a caller outside the Studio (API key of the tenant): the published version, or ?v=N for one that was published before. */
+export async function publicPredict(workspaceId: string, name: string, version: string | undefined, rows: any[], projectIds: string[] = []) {
+  const hits = await prisma.model.findMany({ where: { OR: [{ id: name }, { slug: name }], project: { workspaceId }, ...(projectIds.length && { projectId: { in: projectIds } }) }, select: { id: true, projectId: true }, orderBy: { createdAt: 'asc' } });
+  const m = hits.find(x => x.id === name) ?? hits[0];
+  if (!m) throw new NotFoundError('Model');
+  if (version !== undefined && !/^[1-9]\d*$/.test(version)) throw new ValidationError('v must be a version number');
+  return predict(m.projectId, m.id, rows, version ? { version: Number(version) } : {});
+}
+
+/** How another system calls this version: address, the inputs it takes, and a request with the answer it really gives. */
+export async function versionApi(versionId: string, user: AuthUser) {
+  const v = await prisma.modelVersion.findUnique({ where: { id: versionId }, include: { model: { include: { project: { include: { workspace: { select: { slug: true } } } } } } } });
+  if (!v) throw new NotFoundError('Model version');
+  await assertProjectAccess(v.model.projectId, user);
+  const map: Record<string, string> = (v.config as any)?.kind ? (v.model.config as any)?.inputMap || {} : {};
+  const inputs: any[] = (await onVersion(v, '/describe')).data.inputs.map((i: any) => ({ ...i, name: map[i.name] || i.name }));
+  const row: any = {};
+  for (const i of inputs) row[i.name] = i.example ?? (i.type === 'text' ? '' : 0);
+  const request = { rows: [row] };
+  const response = await predict(v.model.projectId, v.model.id, request.rows, { versionId }).catch(() => null);
+  // the address answers for versions that are or were published
+  const callable = ['PUBLISHED', 'RETIRED'].includes(v.status);
+  return { path: callable ? `/${v.model.project.workspace.slug}/v1/predictions/${await publicName(v.model, v.model.project.workspaceId)}` : null, live: v.status === 'PUBLISHED', version: v.version, inputs, request, response };
+}
+
 /** Printable evaluation report (browser → Save as PDF). */
 export async function reportHtml(versionId: string, user: AuthUser) {
   const v = await getVersion(versionId, user);
   const r: any = v.report || {}; const c: any = v.config;
   const esc = (x: any) => String(x ?? '').replace(/[&<>]/g, s => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' } as any)[s]);
-  const num = (x: any) => (typeof x === 'number' ? (Math.abs(x) >= 1000 ? x.toLocaleString('en-US', { maximumFractionDigits: 0 }) : x.toFixed(4)) : esc(x));
+  const num = (x: any) => (typeof x === 'number' ? (Math.abs(x) >= 1000 ? x.toLocaleString('en-US', { maximumFractionDigits: 0 }) : Number.isInteger(x) ? String(x) : x.toFixed(4)) : esc(x));
   const rows = (o: any) => Object.entries(o || {}).map(([k, x]) => `<tr><th>${esc(k)}</th><td>${num(x)}</td></tr>`).join('');
   const conf = r.confusion ? `<h2>Confusion matrix</h2><table><tr><th>actual \\ predicted</th>${r.confusion.labels.map((l: any) => `<th>${esc(l)}</th>`).join('')}</tr>${r.confusion.matrix.map((row: any[], i: number) => `<tr><th>${esc(r.confusion.labels[i])}</th>${row.map(x => `<td>${x}</td>`).join('')}</tr>`).join('')}</table>` : '';
   const imp = r.importance?.length ? `<h2>Feature importance</h2><table>${r.importance.map((f: any) => `<tr><th>${esc(f.feature)}</th><td>${(f.score * 100).toFixed(1)}%</td></tr>`).join('')}</table>` : '';
   return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(v.model.name)} v${v.version} — evaluation</title>
 <style>body{font:14px/1.5 -apple-system,Segoe UI,sans-serif;color:#161616;max-width:860px;margin:32px auto;padding:0 16px}h1{font-size:24px;font-weight:400}h2{font-size:16px;margin-top:28px}table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid #e0e0e0;padding:6px 8px;text-align:left}th{font-weight:600;background:#f4f4f4}.muted{color:#525252}</style></head><body>
 <h1>${esc(v.model.name)} · version ${v.version}</h1>
-<p class="muted">Status ${esc(v.status)} · trained ${esc(v.trainedAt)} · ${esc(r.rows)} rows (${r.split ? `${r.split.train} train / ${r.split.test} test` : 'all rows'})</p>
-<h2>Setup</h2><table>${rows({ 'Data Set': c.dataset, Algorithm: c.algorithm, Task: r.task, Target: c.target ?? '—', Features: (c.features || []).join(', '), Scaling: c.scaler, ...Object.fromEntries(Object.entries(r.params || {}).map(([k, x]) => [`param ${k}`, x])) })}</table>
-${r.search ? `<h2>Parameter search</h2><table>${rows({ Type: r.search.type, Tried: r.search.tried, 'Best CV score': r.search.bestScore, ...Object.fromEntries(Object.entries(r.search.best).map(([k, x]) => [`best ${k}`, x])) })}</table>` : ''}
+<p class="muted">Status ${esc(v.status)} · trained ${esc(v.trainedAt)} · ${esc(r.rows)} rows (${r.split ? `${r.split.train} train / ${r.split.test} test${r.removedRows ? ` / ${r.removedRows} outlier row${r.removedRows === 1 ? '' : 's'} left out of training` : ''}` : 'all rows'})</p>
+<h2>Setup</h2><table>${rows({ 'Data Set': c.dataset, Algorithm: c.algorithm, Task: r.task, Target: c.target ?? '—', Features: (c.features || []).join(', '), ...(r.inputs?.length && { Inputs: r.inputs.map((i: any) => `${i.name} (${i.type})`).join(', ') }), Scaling: c.scaler, ...Object.fromEntries(Object.entries(r.params || {}).map(([k, x]) => [`param ${k}`, x])) })}</table>
+${r.preparation?.length ? `<h2>Preparation</h2><table>${r.preparation.map((s: any, i: number) => `<tr><th>${i + 1}. ${esc(s.label)}</th><td>${esc(s.text)}</td></tr>`).join('')}</table>` : ''}
+${c.preparationComplete === false ? '<p class="muted">Earlier preparation steps were applied before the oldest snapshot still kept; they are not part of this version</p>' : ''}
+${r.search ? `<h2>Parameter search</h2><table>${rows({ Type: r.search.type === 'random' ? 'Random' : 'Grid', ...(r.search.iterations && { Rounds: r.search.iterations }), Tried: r.search.tried, 'Best CV score': r.search.bestScore, ...Object.fromEntries(Object.entries(r.search.best).map(([k, x]) => [`best ${k}`, x])) })}</table>` : ''}
 <h2>Metrics</h2><table>${rows(r.metrics)}</table>${conf}${imp}
 ${r.clusters ? `<h2>Clusters</h2><table>${r.clusters.map((k: any) => `<tr><th>cluster ${k.cluster}</th><td>${k.size} rows</td></tr>`).join('')}</table>` : ''}
 </body></html>`;

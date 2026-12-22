@@ -53,6 +53,9 @@ r.post('/datasets/:id/profile', authMiddleware, async (req, res, next) => {
 r.post('/datasets/:id/prepare', authMiddleware, async (req, res, next) => {
   try { ok(res, await (await import('../platform/ml.js')).prepareDataset(req.params.id, req.body || {}, req.user!)); } catch (e) { next(e); }
 });
+r.get('/datasets/:id/preparation', authMiddleware, async (req, res, next) => {
+  try { ok(res, await (await import('../platform/ml.js')).datasetPreparation(req.params.id, req.user!)); } catch (e) { next(e); }
+});
 r.post('/connections/:id/test', authMiddleware, async (req, res, next) => {
   try { ok(res, await testConnection(req.params.id, req.user!, (req.query.env as string) || req.body?.env)); } catch (e) { next(e); }
 });
@@ -83,8 +86,11 @@ r.get('/flows', authMiddleware, async (req, res, next) => {
 r.get('/datasets', authMiddleware, async (req, res, next) => {
   try {
     const p = await assertProjectAccess(String(req.query.project_id), req.user!);
+    // shared=1 (a project's own lists): its data sets plus those of the shared hub
     // all=1 (the shared Data Sets page): the hub's data sets and those of every project the caller can open
     let ids = [p.id]; const names = new Map<string, string>([[p.id, p.name]]);
+    const hub = p.kind === 'INTEGRATION' ? p : await prisma.project.findFirst({ where: { workspaceId: p.workspaceId, kind: 'INTEGRATION' } });
+    if (req.query.shared === '1' && hub && hub.id !== p.id) { ids.push(hub.id); names.set(hub.id, hub.name); }
     if (req.query.all === '1') {
       const others = await prisma.project.findMany({ where: { workspaceId: p.workspaceId, NOT: { id: p.id } }, select: { id: true, name: true } });
       for (const o of others) { try { await assertProjectAccess(o.id, req.user!); ids.push(o.id); names.set(o.id, o.name); } catch { /* not visible */ } }
@@ -93,7 +99,7 @@ r.get('/datasets', authMiddleware, async (req, res, next) => {
     const out = await Promise.all(sets.map(async d => {
       const latest = await prisma.datasetSnapshot.findFirst({ where: { datasetId: d.id }, orderBy: { createdAt: 'desc' } });
       const active = d.activeSnapshotId ? await prisma.datasetSnapshot.findUnique({ where: { id: d.activeSnapshotId } }) : null;
-      return { id: d.id, projectId: d.projectId, project: d.projectId === p.id ? null : names.get(d.projectId), slug: d.slug, name: d.name, keyFields: d.keyFields, rowCount: d.rowCount, format: d.format,
+      return { id: d.id, projectId: d.projectId, project: d.projectId === p.id ? null : names.get(d.projectId), projectName: names.get(d.projectId), shared: d.projectId === hub?.id, slug: d.slug, name: d.name, keyFields: d.keyFields, rowCount: d.rowCount, format: d.format,
         active: active ? { id: active.id, at: active.createdAt.toISOString() } : null,
         latest: latest ? { id: latest.id, status: latest.status, at: latest.createdAt.toISOString() } : null,
         stale: !!latest && !!active && latest.id !== active.id && latest.status === 'REJECTED' };

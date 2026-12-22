@@ -8,10 +8,13 @@ const BASE_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
 export class ApiError extends Error {
   status: number;
   code?: string;
-  constructor(message: string, status: number, code?: string) {
+  /** which fields (or rows) are wrong, when the API says so */
+  details?: Array<{ field: string; message: string; row?: number }>;
+  constructor(message: string, status: number, code?: string, details?: ApiError['details']) {
     super(message);
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -140,7 +143,7 @@ async function request<T>(path: string, init?: RequestInit, _retried = false): P
   const json = await res.json().catch(() => ({}));
   if (!res.ok || json.success === false) {
     const err = json.error || {};
-    throw new ApiError(err.message || res.statusText, res.status, err.code);
+    throw new ApiError(err.message || res.statusText, res.status, err.code, err.details);
   }
   return json.data as T;
 }

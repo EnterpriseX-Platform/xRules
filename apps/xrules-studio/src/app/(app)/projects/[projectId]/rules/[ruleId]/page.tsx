@@ -4,7 +4,7 @@ import { rememberTopic } from '@/lib/carry';
 import { toastRemoved, toastChanged } from '@/lib/listRemove';
 import { OverflowMenu } from '@/components/ui/frame';
 import { LifecycleBar, stageOf } from '@/components/ui/Lifecycle';
-import { UrlCopy } from '@/components/pipeline/ApiAddress';
+import { UrlCopy, callUrl } from '@/components/pipeline/ApiAddress';
 import { DraftLine } from '@/components/DraftLine';
 import { kindName } from '@/lib/kinds';
 import { LinksBar } from '@/components/links/Links';
@@ -359,11 +359,10 @@ function ApiTab({ rule }: { rule: any }) {
   // Outside systems call a rule through a REST API (Integration › REST APIs) with a key that may call that API.
   const { data } = useQuery({ queryKey: ['used-by', 'rule', rule.id], queryFn: () => api.get<any>(`/rules/${rule.id}/used-by`) });
   const [tenant] = useState(() => { try { return JSON.parse(localStorage.getItem('xrules-auth') || '{}')?.state?.workspace?.slug || ''; } catch { return ''; } });
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const sample: Record<string, any> = {};
   ((rule.definition as any)?.inputs || []).forEach((c: any) => { if (c?.name) sample[c.name] = c.type === 'number' ? 0 : ''; });
   const ops: any[] = data?.operations || [];
-  const direct = `${origin}/${tenant}/v1/decisions/${rule.alias || rule.slug}`;
+  const direct = callUrl(`/${tenant}/v1/decisions/${rule.alias || rule.slug}`);
   return (
     <div className="space-y-4">
       {String(rule.status).toUpperCase() === 'PUBLISHED' && <div className="card p-4"><UrlCopy url={direct} /></div>}
@@ -374,7 +373,7 @@ function ApiTab({ rule }: { rule: any }) {
         </div>
       )}
       {ops.map((o: any) => {
-        const url = `${origin}/${tenant}/v${o.spec.version}/decisions${o.spec.basePath === 'decisions' ? '' : `/${o.spec.basePath}`}`;
+        const url = callUrl(`/${tenant}/v${o.spec.version}/decisions${o.spec.basePath === 'decisions' ? '' : `/${o.spec.basePath}`}`);
         const curl = `curl -X ${o.method} '${url}' \\\n  -H 'Content-Type: application/json' \\\n  -H 'X-API-Key: YOUR_API_KEY'${o.method === 'GET' ? '' : ` \\\n  -d '${JSON.stringify(sample)}'`}`;
         return (
           <div key={o.id} className="card p-4 space-y-3">

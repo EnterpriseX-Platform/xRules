@@ -6,15 +6,19 @@ by version id, so the API sends the artifact only when the service asks for it (
 
   POST /profile   column stats, outliers (IQR / z), correlation matrix, feature relevance to a target
   POST /prepare   apply steps (minmax, standard, robust, center, outliers, drop, keep, derive) → rows + fitted params
-  POST /train     preprocessing + algorithm in one sklearn Pipeline, split, optional grid/random search → metrics, artifact
-  POST /predict   rows → predictions (+ probabilities / cluster) using a cached artifact (joblib or PMML)
+  POST /validate  check a training request (settings, search, preparation steps) → errors per field, raw inputs needed
+  POST /train     preparation steps + scaling + algorithm, split, optional grid/random search → metrics, artifact
+  POST /predict   raw rows → same preparation → predictions (+ probabilities / cluster) using a cached artifact (joblib or PMML)
+  POST /describe  the inputs a model version takes (name, type, example)
   POST /pmml/inspect  describe an imported PMML file (see pmml.py)
 """
 from __future__ import annotations
 
 import base64
 import io
+import json
 import math
+import re
 import time
 from typing import Any
 
@@ -22,6 +26,7 @@ import joblib
 import numpy as np
 import pandas as pd
 from fastapi import FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sklearn.cluster import KMeans
@@ -37,24 +42,51 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import MinMaxScaler, OneHotEncoder, RobustScaler, StandardScaler
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
+import recipe
 from pmml import PmmlError, PmmlModel
 
-app = FastAPI(title="xrules-ml", version="1.0.0")
+app = FastAPI(title="xrules-ml", version="1.1.0")
+
+
+@app.exception_handler(recipe.RecipeError)
+async def _recipe_error(_req, e: recipe.RecipeError):
+    return JSONResponse({"detail": str(e)}, status_code=400)
+
+
+@app.exception_handler(RequestValidationError)
+async def _request_error(_req, e: RequestValidationError):
+    """Which row or field of the request is wrong, in words ("Row 2 must be a set of fields")."""
+    d = e.errors()[0]
+    loc = [x for x in d.get("loc", ()) if x != "body"]
+    if len(loc) >= 2 and loc[0] == "rows" and isinstance(loc[1], int):
+        msg = f"Row {loc[1] + 1} must be a set of fields, e.g. {{\"field\": value}}"
+    elif loc[:1] == ["rows"]:
+        msg = "rows must be a list of rows"
+    else:
+        msg = f"{'.'.join(str(x) for x in loc) or 'Request'}: {d.get('msg')}"
+    return JSONResponse({"detail": msg}, status_code=422)
 
 # ---------------------------------------------------------------- catalogue (UI builds its forms from this)
 ALGORITHMS: dict[str, dict[str, Any]] = {
     "linear_regression":   {"task": "regression",     "label": "Linear regression",   "cls": LinearRegression, "params": {}},
     "ridge":               {"task": "regression",     "label": "Ridge regression",    "cls": Ridge, "params": {"alpha": {"type": "float", "default": 1.0, "min": 0}}},
-    "decision_tree_reg":   {"task": "regression",     "label": "Decision tree",       "cls": DecisionTreeRegressor, "params": {"max_depth": {"type": "int", "default": 5, "min": 1}, "min_samples_leaf": {"type": "int", "default": 1, "min": 1}}},
-    "random_forest_reg":   {"task": "regression",     "label": "Random forest",       "cls": RandomForestRegressor, "params": {"n_estimators": {"type": "int", "default": 200, "min": 10}, "max_depth": {"type": "int", "default": 8, "min": 1}}},
-    "gradient_boosting_reg": {"task": "regression",   "label": "Gradient boosting",   "cls": GradientBoostingRegressor, "params": {"n_estimators": {"type": "int", "default": 200, "min": 10}, "learning_rate": {"type": "float", "default": 0.05, "min": 0.001}, "max_depth": {"type": "int", "default": 3, "min": 1}}},
-    "logistic_regression": {"task": "classification", "label": "Logistic regression", "cls": LogisticRegression, "params": {"C": {"type": "float", "default": 1.0, "min": 0.0001}, "max_iter": {"type": "int", "default": 1000, "min": 100}}},
-    "decision_tree":       {"task": "classification", "label": "Decision tree",       "cls": DecisionTreeClassifier, "params": {"max_depth": {"type": "int", "default": 5, "min": 1}, "min_samples_leaf": {"type": "int", "default": 1, "min": 1}}},
-    "random_forest":       {"task": "classification", "label": "Random forest",       "cls": RandomForestClassifier, "params": {"n_estimators": {"type": "int", "default": 200, "min": 10}, "max_depth": {"type": "int", "default": 8, "min": 1}}},
-    "gradient_boosting":   {"task": "classification", "label": "Gradient boosting",   "cls": GradientBoostingClassifier, "params": {"n_estimators": {"type": "int", "default": 200, "min": 10}, "learning_rate": {"type": "float", "default": 0.05, "min": 0.001}, "max_depth": {"type": "int", "default": 3, "min": 1}}},
-    "kmeans":              {"task": "clustering",     "label": "K-means clustering",  "cls": KMeans, "params": {"n_clusters": {"type": "int", "default": 4, "min": 2}}},
+    "decision_tree_reg":   {"task": "regression",     "label": "Decision tree",       "cls": DecisionTreeRegressor, "params": {"max_depth": {"type": "int", "default": 5, "min": 1, "max": 100}, "min_samples_leaf": {"type": "int", "default": 1, "min": 1, "max": 100000}}},
+    "random_forest_reg":   {"task": "regression",     "label": "Random forest",       "cls": RandomForestRegressor, "params": {"n_estimators": {"type": "int", "default": 200, "min": 10, "max": 2000}, "max_depth": {"type": "int", "default": 8, "min": 1, "max": 100}}},
+    "gradient_boosting_reg": {"task": "regression",   "label": "Gradient boosting",   "cls": GradientBoostingRegressor, "params": {"n_estimators": {"type": "int", "default": 200, "min": 10, "max": 2000}, "learning_rate": {"type": "float", "default": 0.05, "min": 0.001, "max": 1}, "max_depth": {"type": "int", "default": 3, "min": 1, "max": 100}}},
+    "logistic_regression": {"task": "classification", "label": "Logistic regression", "cls": LogisticRegression, "params": {"C": {"type": "float", "default": 1.0, "min": 0.0001}, "max_iter": {"type": "int", "default": 1000, "min": 100, "max": 100000}}},
+    "decision_tree":       {"task": "classification", "label": "Decision tree",       "cls": DecisionTreeClassifier, "params": {"max_depth": {"type": "int", "default": 5, "min": 1, "max": 100}, "min_samples_leaf": {"type": "int", "default": 1, "min": 1, "max": 100000}}},
+    "random_forest":       {"task": "classification", "label": "Random forest",       "cls": RandomForestClassifier, "params": {"n_estimators": {"type": "int", "default": 200, "min": 10, "max": 2000}, "max_depth": {"type": "int", "default": 8, "min": 1, "max": 100}}},
+    "gradient_boosting":   {"task": "classification", "label": "Gradient boosting",   "cls": GradientBoostingClassifier, "params": {"n_estimators": {"type": "int", "default": 200, "min": 10, "max": 2000}, "learning_rate": {"type": "float", "default": 0.05, "min": 0.001, "max": 1}, "max_depth": {"type": "int", "default": 3, "min": 1, "max": 100}}},
+    "kmeans":              {"task": "clustering",     "label": "K-means clustering",  "cls": KMeans, "params": {"n_clusters": {"type": "int", "default": 4, "min": 2, "max": 100}}},
 }
 SCALERS = {"minmax": MinMaxScaler, "standard": StandardScaler, "robust": RobustScaler, "center": lambda: StandardScaler(with_std=False), "none": None}
+LIMITS = {   # training settings that are the same for every algorithm (the form checks them before sending)
+    "testSize": {"type": "float", "default": 0.2, "min": 0.05, "max": 0.5},
+    "iterations": {"type": "int", "default": 10, "min": 1, "max": 200},
+    "cv": {"type": "int", "default": 3, "min": 2, "max": 10},
+    "seed": {"type": "int", "default": 42, "min": 0, "max": 2**32 - 1},
+}
+MAX_COMBINATIONS = 500
 
 
 @app.get("/health")
@@ -65,7 +97,7 @@ def health():
 @app.get("/catalogue")
 def catalogue():
     return {"algorithms": [{"id": k, "task": v["task"], "label": v["label"], "params": v["params"]} for k, v in ALGORITHMS.items()],
-            "scalers": list(SCALERS.keys())}
+            "scalers": list(SCALERS.keys()), "limits": {**LIMITS, "combinations": {"type": "int", "max": MAX_COMBINATIONS}}}
 
 
 def _clean(v: Any) -> Any:
@@ -148,80 +180,176 @@ class PrepareIn(BaseModel):
 
 @app.post("/prepare")
 def prepare(body: PrepareIn):
-    df = _frame(body.rows)
-    fitted: list[dict] = []
-    for st in body.steps:
-        cols = [c for c in st.columns if c in df.columns]
-        if st.op in ("minmax", "standard", "robust", "center"):
-            if not cols:
-                raise HTTPException(400, f"{st.op}: choose numeric columns")
-            sc = SCALERS[st.op]()
-            df[cols] = sc.fit_transform(df[cols])
-            p: dict[str, Any] = {"op": st.op, "columns": cols}
-            for attr in ("data_min_", "data_max_", "mean_", "scale_", "center_"):
-                if hasattr(sc, attr) and getattr(sc, attr) is not None:
-                    p[attr.rstrip("_")] = np.asarray(getattr(sc, attr)).tolist()
-            fitted.append(p)
-        elif st.op == "outliers":
-            keep = pd.Series(True, index=df.index); flag = pd.Series(False, index=df.index)
-            for c in cols:
-                s = df[c]
-                if (st.method or "iqr") == "zscore":
-                    mu, sd = s.mean(), (s.std() or 1); lo, hi = mu - 3 * sd, mu + 3 * sd
-                else:
-                    q1, q3 = s.quantile(0.25), s.quantile(0.75); iqr = q3 - q1; lo, hi = q1 - 1.5 * iqr, q3 + 1.5 * iqr
-                out = (s < lo) | (s > hi)
-                if st.action == "clip":
-                    df[c] = s.clip(lo, hi)
-                elif st.action == "flag":
-                    flag |= out
-                else:
-                    keep &= ~out
-                fitted.append({"op": "outliers", "column": c, "low": lo, "high": hi, "found": int(out.sum()), "action": st.action or "remove"})
-            if st.action == "flag":
-                df["_outlier"] = flag
-            df = df[keep].reset_index(drop=True)
-        elif st.op == "drop":
-            df = df.drop(columns=cols)
-        elif st.op == "keep":
-            df = df[cols]
-        elif st.op == "fillna":
-            for c in cols:
-                v = 0 if st.method == "zero" else (df[c].median() if st.method == "median" else df[c].mean())
-                df[c] = df[c].fillna(v)
-        elif st.op == "derive":
-            if not st.name or not st.expr:
-                raise HTTPException(400, "derive needs name and expr")
-            try:
-                df[st.name] = df.eval(st.expr, engine="python")
-            except Exception as e:  # noqa: BLE001
-                raise HTTPException(400, f"derive {st.name}: {e}")
-        else:
-            raise HTTPException(400, f"Unknown step {st.op}")
-    return _clean({"rows": df.replace({np.nan: None}).to_dict(orient="records"), "columns": list(df.columns), "fitted": fitted})
+    df, fitted, _removed = recipe.fit(_frame(body.rows), [st.model_dump() for st in body.steps])
+    return _clean({"rows": df.astype(object).where(df.notna(), None).to_dict(orient="records"), "columns": list(df.columns), "fitted": recipe.summary(fitted)})
 
 
 # ---------------------------------------------------------------- train + evaluate (4.13.1.4 – 4.13.1.7)
-class TrainIn(BaseModel):
-    rows: list[dict]
+class TrainSettings(BaseModel):
+    """Everything about a training run except the rows. Values are checked by _check (not by type), so each
+    mistake is reported on its own field instead of failing the run."""
     algorithm: str
     target: str | None = None
     features: list[str]
+    steps: list[Step] = Field(default_factory=list)   # preparation steps of the Data Set, learned on the training rows
     params: dict[str, Any] = Field(default_factory=dict)
     scaler: str = "standard"                 # minmax | standard | robust | center | none
-    testSize: float = 0.2
+    testSize: Any = None
     search: dict[str, Any] | None = None     # {"type": "grid"|"random", "params": {"max_depth": [3,5,8]}, "cv": 3, "iterations": 10}
-    seed: int = 42
+    seed: Any = None
 
 
-def _cast_params(algo: dict, params: dict) -> dict:
-    out = {}
-    for k, v in params.items():
-        spec = algo["params"].get(k)
-        if spec is None or v in (None, ""):
+class TrainIn(TrainSettings):
+    rows: list[dict]
+
+
+_NUM = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?")
+
+
+def _to_number(v: Any) -> float | None:
+    """A finite number, also when written as text ("12.5"); None when it is not one."""
+    if isinstance(v, bool) or v is None:
+        return None
+    if isinstance(v, str):
+        v = v.strip()
+        if not _NUM.fullmatch(v):
+            return None
+    try:
+        x = float(v)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return x if math.isfinite(x) else None
+
+
+def _setting(v: Any, spec: dict) -> tuple[Any, str | None]:
+    """(value, None) or (None, what to enter instead)."""
+    x = _to_number(v)
+    lo, hi, whole = spec.get("min"), spec.get("max"), spec["type"] == "int"
+    if x is not None and (lo is None or x >= lo) and (hi is None or x <= hi) and (not whole or x.is_integer()):
+        return (int(x) if whole else x), None
+    span = f" from {lo} to {hi}" if lo is not None and hi is not None else f", {lo} or more" if lo is not None else ""
+    return None, f"Enter a {'whole ' if whole else ''}number{span}"
+
+
+def _check(b: TrainSettings) -> tuple[list[dict], dict]:
+    """Every wrong setting as { field, message }, and the settings as numbers."""
+    errors: list[dict] = []
+    val: dict[str, Any] = {"params": {}, "search": None}
+
+    def bad(field: str, message: str):
+        errors.append({"field": field, "message": message})
+
+    algo = ALGORITHMS.get(b.algorithm)
+    if not algo:
+        bad("algorithm", f"Unknown algorithm {b.algorithm}")
+        return errors, val
+    clustering = algo["task"] == "clustering"
+    if b.scaler not in SCALERS:
+        bad("scaler", f"Scaling must be one of {', '.join(SCALERS)}")
+    for k, v in b.params.items():
+        if v is None:
             continue
-        out[k] = int(v) if spec["type"] == "int" else float(v)
+        if k not in algo["params"]:
+            bad(f"params.{k}", f"{algo['label']} has no parameter {k}")
+            continue
+        val["params"][k], msg = _setting(v, algo["params"][k])
+        if msg:
+            bad(f"params.{k}", msg)
+    for k in ("testSize", "seed"):
+        raw = getattr(b, k)
+        val[k], msg = _setting(LIMITS[k]["default"] if raw is None else raw, LIMITS[k])
+        if msg and not (k == "testSize" and clustering):
+            bad(k, msg)
+    if not b.features:
+        bad("features", "Choose at least one feature")
+    if not clustering and not b.target:
+        bad("target", "Choose the target column")
+
+    sp = (b.search or {}).get("params")
+    if sp and clustering:
+        bad("search", "Parameter search needs a target to compare results")
+    elif sp:
+        grid: dict[str, list] = {}
+        combos = 1
+        if not isinstance(sp, dict):
+            bad("search", 'List the values to try per parameter, e.g. { "max_depth": [3, 6, 10] }')
+            sp = {}
+        for k, vs in sp.items():
+            if k not in algo["params"]:
+                bad(f"search.{k}", f"{algo['label']} has no parameter {k}")
+                continue
+            if not isinstance(vs, list) or not vs:
+                bad(f"search.{k}", f"{k} needs a list of values, e.g. [{algo['params'][k]['default']}]")
+                continue
+            grid[k] = []
+            for v in vs:
+                x, msg = _setting(v, algo["params"][k])
+                if msg:
+                    bad(f"search.{k}", f"{k}: {msg[0].lower()}{msg[1:]} (got {json.dumps(v, ensure_ascii=False, default=str)[:60]})")
+                    break
+                grid[k].append(x)
+            combos *= len(vs)
+        kind = b.search.get("type") or "grid"
+        if kind not in ("grid", "random"):
+            bad("search.type", "Search type must be grid or random")
+        cv, msg = _setting(b.search["cv"] if b.search.get("cv") is not None else LIMITS["cv"]["default"], LIMITS["cv"])
+        if msg:
+            bad("search.cv", msg)
+        it, msg = _setting(b.search["iterations"] if b.search.get("iterations") is not None else LIMITS["iterations"]["default"], LIMITS["iterations"])
+        if msg and kind == "random":
+            bad("search.iterations", msg)
+        if kind == "grid" and combos > MAX_COMBINATIONS:
+            bad("search", f"{combos:,} combinations is more than {MAX_COMBINATIONS}; try fewer values or a random search")
+        val["search"] = {"type": kind, "params": grid, "cv": cv, "iterations": it}
+
+    steps = [st.model_dump() for st in b.steps]
+    val["inputs"] = recipe.required(steps, b.features)
+    if b.target:
+        for f in b.features:
+            if f == b.target:
+                bad("features", f"{f} is the target and cannot also be a feature")
+            elif b.target in recipe.required(steps, [f]):
+                bad("features", f"{f} is calculated from {b.target}, the target, which is not known when predicting")
+    return errors, val
+
+
+@app.post("/validate")
+def validate(body: TrainSettings):
+    errors, val = _check(body)
+    return {"errors": errors, "inputs": val.get("inputs", [])}
+
+
+def _model_columns(df: pd.DataFrame, features: list[str]) -> pd.DataFrame:
+    """The columns the pipeline takes: numbers as float, everything else as text, blanks as missing."""
+    X = pd.DataFrame(index=df.index)
+    for c in features:
+        s = df[c]
+        X[c] = s.astype(float) if pd.api.types.is_numeric_dtype(s) else s.map(lambda v: np.nan if pd.isna(v) else str(v)).astype(object)
+    return X
+
+
+def _describe_inputs(df: pd.DataFrame, names: list[str]) -> list[dict]:
+    """Name, type and a typical value (middle number / most frequent text) of each raw input."""
+    out = []
+    for c in names:
+        s = df[c].dropna()
+        number = pd.api.types.is_numeric_dtype(df[c])
+        ex: Any = None
+        if len(s):
+            ex = float(s.astype(float).quantile(0.5, interpolation="nearest")) if number else str(s.mode().iloc[0])
+            if number and float(ex).is_integer():
+                ex = int(ex)
+        out.append({"name": c, "type": "number" if number else "text", "example": ex})
     return out
+
+
+def _run(what: str, fn, *args):
+    """scikit-learn raises ValueError / TypeError for data it cannot use: that is the caller's data, not a server fault."""
+    try:
+        return fn(*args)
+    except (ValueError, TypeError) as e:
+        text = (str(e).strip().splitlines() or [type(e).__name__])[0][:300]
+        raise HTTPException(400, f"{what}: {text}") from None
 
 
 def _pipeline(df: pd.DataFrame, features: list[str], scaler: str, model) -> Pipeline:
@@ -257,56 +385,77 @@ def _importance(pipe: Pipeline, features: list[str]) -> list[dict]:
 @app.post("/train")
 def train(body: TrainIn):
     t0 = time.time()
-    algo = ALGORITHMS.get(body.algorithm)
-    if not algo:
-        raise HTTPException(400, f"Unknown algorithm {body.algorithm}")
+    errors, val = _check(body)
+    if errors:
+        raise HTTPException(400, "; ".join(f"{e['field'].split('.')[-1]}: {e['message']}" if e["field"].startswith("params.") else e["message"] for e in errors))
+    algo = ALGORITHMS[body.algorithm]
+    task, features, steps = algo["task"], list(dict.fromkeys(body.features)), [st.model_dump() for st in body.steps]
     df = _frame(body.rows)
-    missing = [c for c in body.features + ([body.target] if body.target else []) if c not in df.columns]
+    raw = recipe.required(steps, features)
+    missing = [c for c in dict.fromkeys(raw + ([] if task == "clustering" else recipe.required(steps, [body.target]))) if c not in df.columns]
     if missing:
         raise HTTPException(400, f"Columns not in the data: {', '.join(missing)}")
-    task = algo["task"]
-    if task != "clustering" and not body.target:
-        raise HTTPException(400, "Choose the target column")
-    df = df.dropna(subset=[body.target]) if body.target else df
-    if len(df) < 10:
-        raise HTTPException(400, f"Need at least 10 rows with a target value (have {len(df)})")
-    params = _cast_params(algo, body.params)
-    if task in ("classification", "clustering") or body.algorithm in ("random_forest_reg", "gradient_boosting_reg", "decision_tree_reg"):
-        if "random_state" in algo["cls"]().get_params():
-            params.setdefault("random_state", body.seed)
+    params = dict(val["params"])
+    if "random_state" in algo["cls"]().get_params() and (task in ("classification", "clustering") or body.algorithm != "ridge"):
+        params.setdefault("random_state", val["seed"])
     if body.algorithm == "kmeans":
         params.setdefault("n_init", 10)
-    pipe = _pipeline(df, body.features, body.scaler, algo["cls"](**params))
-    X = df[body.features]
-    report: dict[str, Any] = {"task": task, "algorithm": body.algorithm, "rows": len(df), "features": body.features, "scaler": body.scaler, "params": params}
+    report: dict[str, Any] = {"task": task, "algorithm": body.algorithm, "features": features, "scaler": body.scaler, "params": params}
 
     if task == "clustering":
-        pipe.fit(X)
+        prepared, fitted, removed = recipe.fit(df, steps)
+        if len(prepared) < 10:
+            raise HTTPException(400, f"Need at least 10 rows after preparation (have {len(prepared)})")
+        if params.get("n_clusters", 8) >= len(prepared):
+            raise HTTPException(400, f"n_clusters must be smaller than the number of rows ({len(prepared)})")
+        X = _model_columns(prepared, features)
+        pipe = _pipeline(X, features, body.scaler, algo["cls"](**params))
+        _run("Training", pipe.fit, X)
         labels = pipe.named_steps["model"].labels_
         Xt = pipe.named_steps["prep"].transform(X)
-        report["metrics"] = {"silhouette": float(silhouette_score(Xt, labels)) if len(set(labels)) > 1 else None, "inertia": float(pipe.named_steps["model"].inertia_)}
+        report["rows"] = len(df)
+        report["metrics"] = {"silhouette": float(silhouette_score(Xt, labels)) if 1 < len(set(labels)) < len(labels) else None, "inertia": float(pipe.named_steps["model"].inertia_)}
         report["clusters"] = [{"cluster": int(k), "size": int(v)} for k, v in zip(*np.unique(labels, return_counts=True))]
     else:
-        y = df[body.target]
-        if task == "classification":
-            y = y.astype(str)
+        # which rows have a target (and which class) once prepared; the learned values below come from the training rows only
+        whole, _, _ = recipe.fit(df, [s for s in steps if not (s["op"] == "outliers" and (s.get("action") or "remove") == "remove")])
+        if body.target not in whole.columns:
+            raise HTTPException(400, f"Columns not in the data: {body.target}")
+        y = whole[body.target].dropna()
+        if len(y) < 10:
+            raise HTTPException(400, f"Need at least 10 rows with a target value (have {len(y)})")
+        if task == "regression" and not pd.api.types.is_numeric_dtype(y):
+            raise HTTPException(400, f"{body.target} is text; {algo['label']} ({task}) needs a numeric target")
+        as_y = (lambda s: s.astype(str)) if task == "classification" else (lambda s: s.astype(float))
+        y = as_y(y)
+        if task == "classification" and y.nunique() < 2:
+            raise HTTPException(400, f"{body.target} has one value only; a classification needs at least two")
         strat = y if task == "classification" and y.value_counts().min() >= 2 else None
-        Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=body.testSize, random_state=body.seed, stratify=strat)
-        if body.search and body.search.get("params"):
-            grid = {f"model__{k}": v for k, v in body.search["params"].items()}
-            cv = int(body.search.get("cv", 3))
+        tr, te = _run("Test share", lambda: train_test_split(y.index, test_size=val["testSize"], random_state=val["seed"], stratify=strat))
+        ptr, fitted, removed = recipe.fit(df.loc[tr], steps)
+        ptr = ptr.dropna(subset=[body.target])
+        if len(ptr) < 5:
+            raise HTTPException(400, f"Only {len(ptr)} training rows are left after the preparation steps")
+        pte = recipe.apply(df.loc[te], fitted).dropna(subset=[body.target])
+        Xtr, Xte, ytr, yte = _model_columns(ptr, features), _model_columns(pte, features), as_y(ptr[body.target]), as_y(pte[body.target])
+        pipe = _pipeline(Xtr, features, body.scaler, algo["cls"](**params))
+        search = val["search"]
+        if search:
+            grid = {f"model__{k}": v for k, v in search["params"].items()}
             scoring = "f1_weighted" if task == "classification" else "r2"
-            if body.search.get("type") == "random":
-                s = RandomizedSearchCV(pipe, grid, n_iter=int(body.search.get("iterations", 10)), cv=cv, scoring=scoring, random_state=body.seed)
+            if search["type"] == "random":
+                s = RandomizedSearchCV(pipe, grid, n_iter=min(search["iterations"], math.prod(len(v) for v in grid.values())), cv=search["cv"], scoring=scoring, random_state=val["seed"])
             else:
-                s = GridSearchCV(pipe, grid, cv=cv, scoring=scoring)
-            s.fit(Xtr, ytr)
+                s = GridSearchCV(pipe, grid, cv=search["cv"], scoring=scoring)
+            _run("Parameter search", s.fit, Xtr, ytr)
             pipe = s.best_estimator_
-            report["search"] = {"type": body.search.get("type", "grid"), "best": {k.replace("model__", ""): v for k, v in s.best_params_.items()}, "bestScore": float(s.best_score_), "tried": len(s.cv_results_["params"])}
+            report["search"] = {"type": search["type"], "best": {k.replace("model__", ""): v for k, v in s.best_params_.items()}, "bestScore": float(s.best_score_), "tried": len(s.cv_results_["params"]),
+                                "combinations": math.prod(len(v) for v in grid.values()), "cv": search["cv"], **({"iterations": search["iterations"]} if search["type"] == "random" else {})}
             report["params"] = {**params, **report["search"]["best"]}
         else:
-            pipe.fit(Xtr, ytr)
-        pred = pipe.predict(Xte)
+            _run("Training", pipe.fit, Xtr, ytr)
+        pred = _run("Evaluation", pipe.predict, Xte)
+        report["rows"] = len(y)
         report["split"] = {"train": len(Xtr), "test": len(Xte)}
         if task == "classification":
             labels = sorted(y.unique().tolist())
@@ -320,11 +469,13 @@ def train(body: TrainIn):
             report["metrics"] = m
             report["confusion"] = {"labels": labels, "matrix": confusion_matrix(yte, pred, labels=labels).tolist()}
         else:
-            report["metrics"] = {"mae": mean_absolute_error(yte, pred), "rmse": math.sqrt(mean_squared_error(yte, pred)), "r2": r2_score(yte, pred)}
+            report["metrics"] = {"mae": mean_absolute_error(yte, pred), "rmse": math.sqrt(mean_squared_error(yte, pred)), "r2": r2_score(yte, pred) if len(yte) > 1 else None}
             report["samples"] = [{"actual": float(a), "predicted": float(p)} for a, p in list(zip(yte.tolist(), pred.tolist()))[:200]]
-        report["importance"] = _importance(pipe, body.features)
+        report["importance"] = _importance(pipe, features)
+    inputs = _describe_inputs(df, raw)
+    report.update(inputs=inputs, preparation=recipe.describe(fitted), removedRows=removed)
     report["trainMs"] = int((time.time() - t0) * 1000)
-    buf = io.BytesIO(); joblib.dump({"pipeline": pipe, "features": body.features, "task": task}, buf)
+    buf = io.BytesIO(); joblib.dump({"pipeline": pipe, "features": features, "task": task, "recipe": fitted, "inputs": inputs}, buf)
     return JSONResponse(_clean({"report": report, "artifact": base64.b64encode(buf.getvalue()).decode()}))
 
 
@@ -332,18 +483,19 @@ def train(body: TrainIn):
 _cache: dict[str, dict] = {}
 
 
-class PredictIn(BaseModel):
+class VersionIn(BaseModel):
     versionId: str
-    rows: list[dict]
     artifact: str | None = None
 
 
-@app.post("/predict")
-def predict(body: PredictIn):
+class PredictIn(VersionIn):
+    rows: list[dict]
+
+
+def _version(body: VersionIn) -> dict | None:
+    """The loaded model version; None = the API has to send the artifact (409 need_artifact)."""
     m = _cache.get(body.versionId)
-    if m is None:
-        if not body.artifact:
-            return JSONResponse({"error": "need_artifact"}, status_code=409)
+    if m is None and body.artifact:
         raw = base64.b64decode(body.artifact)
         if raw.lstrip()[:1] == b"<":
             try:
@@ -355,19 +507,94 @@ def predict(body: PredictIn):
         if len(_cache) > 50:
             _cache.pop(next(iter(_cache)))
         _cache[body.versionId] = m
+    return m
+
+
+def _inputs_of(m: dict) -> list[dict]:
+    """Inputs of a loaded version. Versions trained before inputs were kept: read from the pipeline's own imputers."""
     if "pmml" in m:
-        try:
-            return {"results": [m["pmml"].score(r) for r in body.rows]}  # full precision: scores are compared with the reference scorer
-        except PmmlError as e:
-            raise HTTPException(400, str(e))
-    df = _frame(body.rows)
-    missing = [c for c in m["features"] if c not in df.columns]
+        return [{"name": i["name"], "type": "text" if i.get("optype") == "categorical" or i.get("dataType") == "string" else "number", "example": None} for i in m["pmml"].inputs]
+    if m.get("inputs"):
+        return m["inputs"]
+    known: dict[str, dict] = {}
+    prep = m["pipeline"].named_steps.get("prep") if isinstance(m["pipeline"], Pipeline) else None
+    for name, tr, cols in getattr(prep, "transformers_", []):
+        if name in ("num", "cat") and hasattr(tr, "named_steps"):
+            for c, v in zip(cols, tr.named_steps["impute"].statistics_):
+                known[c] = {"name": c, "type": "number" if name == "num" else "text", "example": v}
+    return [known.get(f, {"name": f, "type": None, "example": None}) for f in m["features"]]
+
+
+def _input_frame(rows: list[dict], inputs: list[dict]) -> pd.DataFrame:
+    """Rows as the model takes them; a value of the wrong kind is reported with its row and field."""
+    if not rows:
+        raise HTTPException(400, "Send at least one row")
+    missing = [i["name"] for i in inputs if not any(i["name"] in r for r in rows)]
     if missing:
         raise HTTPException(400, f"Missing input fields: {', '.join(missing)}")
+    errors, cols = [], {}
+    for i in inputs:
+        name, vals = i["name"], []
+        for n, r in enumerate(rows):
+            v = r.get(name)
+            if v is None or v == "" or (isinstance(v, float) and math.isnan(v)):
+                v = np.nan
+            elif i["type"] == "number":
+                x = float(v) if isinstance(v, bool) else _to_number(v)
+                if x is None:
+                    errors.append({"row": n + 1, "field": name, "message": f"must be a number (got {json.dumps(v, ensure_ascii=False)[:60]})"})
+                    x = np.nan
+                v = x
+            elif i["type"] == "text":
+                if isinstance(v, (dict, list)):
+                    errors.append({"row": n + 1, "field": name, "message": "must be a single value"})
+                    v = np.nan
+                else:
+                    v = str(v)
+            vals.append(v)
+        cols[name] = pd.Series(vals, dtype=float if i["type"] == "number" else object)
+    if errors:
+        errors.sort(key=lambda e: e["row"])
+        text = "; ".join(f"Row {e['row']}: {e['field']} {e['message']}" for e in errors[:5]) + (f"; and {len(errors) - 5} more" if len(errors) > 5 else "")
+        raise HTTPException(400, {"message": text, "errors": errors[:100]})
+    df = pd.DataFrame(cols)
+    for i in inputs:
+        if i["type"] is None:    # a plain scikit-learn file does not say what its inputs are
+            c = df[i["name"]]
+            num = pd.to_numeric(c, errors="coerce")
+            df[i["name"]] = num if num.notna().equals(c.notna()) else c
+    return df
+
+
+@app.post("/describe")
+def describe(body: VersionIn):
+    m = _version(body)
+    if m is None:
+        return JSONResponse({"error": "need_artifact"}, status_code=409)
+    return _clean({"inputs": _inputs_of(m)})
+
+
+@app.post("/predict")
+def predict(body: PredictIn):
+    m = _version(body)
+    if m is None:
+        return JSONResponse({"error": "need_artifact"}, status_code=409)
+    if "pmml" in m:
+        out = []
+        for n, r in enumerate(body.rows):   # full precision: scores are compared with the reference scorer
+            try:
+                out.append(m["pmml"].score(r))
+            except (PmmlError, OverflowError) as e:
+                raise HTTPException(400, f"{f'Row {n + 1}: ' if len(body.rows) > 1 else ''}{e if isinstance(e, PmmlError) else 'the values are out of range'}")
+        return {"results": out}
+    df = _input_frame(body.rows, _inputs_of(m))
+    if m.get("recipe"):
+        df = recipe.apply(df, m["recipe"], want=m["features"])
+    X = _model_columns(df, m["features"]) if "inputs" in m else df[m["features"]]
     pipe: Pipeline = m["pipeline"]
-    pred = pipe.predict(df[m["features"]])
+    pred = _run("The model could not use these rows", pipe.predict, X)
     out = []
-    proba = pipe.predict_proba(df[m["features"]]) if m["task"] == "classification" and hasattr(pipe, "predict_proba") else None
+    proba = pipe.predict_proba(X) if m["task"] == "classification" and hasattr(pipe, "predict_proba") else None
     classes = list(pipe.classes_) if proba is not None else None
     for i, p in enumerate(pred):
         r: dict[str, Any] = {"prediction": p.item() if hasattr(p, "item") else p}

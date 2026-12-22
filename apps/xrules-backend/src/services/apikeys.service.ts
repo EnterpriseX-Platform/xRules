@@ -193,7 +193,7 @@ export async function validateApiKey(rawKey: string) {
     workspaceId: apiKey.workspace.id,
     workspaceSlug: apiKey.workspace.slug,
     scopes: apiKey.scopes,
-    specIds: apiKey.specIds, operationIds: (apiKey as any).operationIds || [],
+    specIds: apiKey.specIds, operationIds: (apiKey as any).operationIds || [], projectIds: apiKey.projectIds,
     rateLimitPerMin: apiKey.rateLimitPerMin,
     prefix: apiKey.prefix,
   };

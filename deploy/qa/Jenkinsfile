@@ -27,6 +27,7 @@ pipeline {
         string(name: 'PERF_SPEC_ID',             defaultValue: 'cmx3xr5fp04mqm6qs2ykbfx3s', description: 'Decision API to load-test')
         string(name: 'LOADTEST_RATE',            defaultValue: '40',                  description: 'Requests per second')
         string(name: 'LOADTEST_DURATION',        defaultValue: '5m',                  description: 'k6 duration')
+        booleanParam(name: 'ML_CHECK',           defaultValue: false,                 description: 'After the rollout: models end to end inside an API pod (temporary project, removed afterwards)')
         booleanParam(name: 'DEPLOY',             defaultValue: true,                  description: 'Deploy after the images are pushed')
         string(name: 'IMAGE_REPO',               defaultValue: 'avalantoneweb',       description: 'Docker Hub namespace; images become <repo>/xrules-<part>:<tag>')
         string(name: 'KUBE_NAMESPACE',           defaultValue: 'xrules',              description: 'Kubernetes namespace')
@@ -310,6 +311,18 @@ pipeline {
                 done
                 exit 1
                 '''
+            }
+        }
+
+        stage('ML check') {
+            when { expression { params.ML_CHECK } }
+            steps {
+                withCredentials([file(credentialsId: params.KUBECONFIG_CREDENTIAL_ID, variable: 'KUBECONFIG')]) {
+                    sh '''
+                    POD=$(kubectl -n "$KUBE_NAMESPACE" get pods -l app=xrules-api --field-selector=status.phase=Running --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[-1:].metadata.name}')
+                    kubectl -n "$KUBE_NAMESPACE" exec "$POD" -c xrules-api -- node scripts/qa-ml-check.mjs
+                    '''
+                }
             }
         }
     }

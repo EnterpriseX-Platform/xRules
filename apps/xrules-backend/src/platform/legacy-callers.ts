@@ -67,7 +67,7 @@ export function legacyHeaders(req: Request, res: Response, next: NextFunction) {
   if (!p.startsWith('/api/')) return next();
   // new public paths arrive from the ingress as /api/{tenant}/v{n}/...; anything else under /api is an old address
   const parts = p.split('/');
-  if (!viaOldPrefix && /^v\d+$/.test(parts[3] || '') && !/^v\d+$/.test(parts[2] || '') && ['decisions', 'scores', 'openapi.json'].includes(parts[4] || '')) return next();
+  if (!viaOldPrefix && /^v\d+$/.test(parts[3] || '') && !/^v\d+$/.test(parts[2] || '') && ['decisions', 'scores', 'predictions', 'openapi.json'].includes(parts[4] || '')) return next();
   if (!viaOldPrefix && parts[2] === 'v1') return next();
   res.setHeader('Deprecation', 'true');
   res.setHeader('Sunset', new Date(`${LEGACY_SUNSET}T00:00:00Z`).toUTCString());

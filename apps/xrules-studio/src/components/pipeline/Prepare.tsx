@@ -20,7 +20,7 @@ const OPS = [
   { value: 'drop', label: 'Remove columns' },
   { value: 'keep', label: 'Keep only columns' },
 ];
-const opLabel = (op: string) => OPS.find(o => o.value === op)?.label ?? op;
+export const opLabel = (op: string) => OPS.find(o => o.value === op)?.label ?? op;
 const fmt = (v: any) => typeof v === 'number' ? (Math.abs(v) >= 1000 ? v.toLocaleString('en-US', { maximumFractionDigits: 0 }) : Number(v.toFixed(4)).toString()) : v ?? '—';
 
 function ColumnPicker({ columns, value, onChange, numericOnly, profile }: { columns: string[]; value: string[]; onChange: (v: string[]) => void; numericOnly?: boolean; profile?: any }) {
@@ -36,6 +36,16 @@ function ColumnPicker({ columns, value, onChange, numericOnly, profile }: { colu
   );
 }
 
+/** One step in a line: the columns and what is done, or the formula. */
+export const describeStep = (s: any) => s.op === 'derive' ? `${s.name} = ${s.expr}` : `${s.columns.join(', ')}${s.op === 'outliers' ? ` · ${s.method} · ${s.action}` : s.op === 'fillna' ? ` · ${s.method}` : ''}`;
+
+/** Preparation steps as a numbered list (same look as while building them). */
+export function StepList({ steps }: { steps: { label: string; text: string }[] }) {
+  return <ol className="space-y-1">{steps.map((s, i) => (
+    <li key={i} className="flex items-start gap-3 min-h-10 px-3 py-2.5 bg-[#f4f4f4] text-[14px] leading-5"><span className="text-[#525252] w-5 shrink-0">{i + 1}</span><span className="font-semibold w-44 shrink-0">{s.label}</span><span className="font-mono text-[13px] flex-1 min-w-0 break-words">{s.text}</span></li>
+  ))}</ol>;
+}
+
 export function PreparePanel({ datasetId, columns, onApplied }: { datasetId: string; columns: string[]; onApplied?: (r: any) => void }) {
   const qc = useQueryClient();
   const [target, setTarget] = useState('');
@@ -48,7 +58,6 @@ export function PreparePanel({ datasetId, columns, onApplied }: { datasetId: str
   const cols = preview.data?.columns ?? columns;
   const needsCols = !['derive'].includes(draft.op);
   const canAdd = draft.op === 'derive' ? !!draft.name && !!draft.expr : draft.columns.length > 0;
-  const describe = (s: any) => s.op === 'derive' ? `${s.name} = ${s.expr}` : `${s.columns.join(', ')}${s.op === 'outliers' ? ` · ${s.method} · ${s.action}` : s.op === 'fillna' ? ` · ${s.method}` : ''}`;
 
   return (
     <div className="space-y-4">
@@ -84,7 +93,7 @@ export function PreparePanel({ datasetId, columns, onApplied }: { datasetId: str
       <Panel title="Preparation steps">
         <div className="space-y-3">
           {steps.length > 0 && <ol className="space-y-1">{steps.map((s, i) => (
-            <li key={i} className="flex items-center gap-3 h-10 px-3 bg-[#f4f4f4] text-[14px]"><span className="text-[#525252] w-5">{i + 1}</span><span className="font-semibold w-44">{opLabel(s.op)}</span><span className="font-mono text-[13px] flex-1 truncate">{describe(s)}</span>
+            <li key={i} className="flex items-center gap-3 h-10 px-3 bg-[#f4f4f4] text-[14px]"><span className="text-[#525252] w-5">{i + 1}</span><span className="font-semibold w-44">{opLabel(s.op)}</span><span className="font-mono text-[13px] flex-1 truncate">{describeStep(s)}</span>
               <button aria-label={`Remove step ${i + 1}`} className="h-8 w-8 flex items-center justify-center hover:bg-[#e0e0e0]" onClick={() => setSteps(steps.filter((_, k) => k !== i))}><X className="h-4 w-4" /></button></li>
           ))}</ol>}
           <div className="grid grid-cols-1 md:grid-cols-[220px_1fr] gap-3 items-start">
@@ -114,7 +123,7 @@ export function PreparePanel({ datasetId, columns, onApplied }: { datasetId: str
 
       {preview.data && <Panel title={`Preview · ${preview.data.total.toLocaleString()} rows after preparation`}>
         {preview.data.fitted.length > 0 && <div className="mb-3 text-[13px] text-[#525252] space-y-0.5">{preview.data.fitted.map((f: any, i: number) => (
-          <div key={i} className="font-mono">{f.op === 'outliers' ? `${f.column}: ${f.found} outside ${fmt(f.low)} … ${fmt(f.high)} → ${f.action}` : `${opLabel(f.op)} ${f.columns.join(', ')}${f.data_min ? ` · min ${f.data_min.map(fmt).join('/')} max ${f.data_max.map(fmt).join('/')}` : f.mean ? ` · mean ${f.mean.map(fmt).join('/')}` : ''}`}</div>
+          <div key={i} className="font-mono">{f.op === 'outliers' ? `${f.column}: ${f.found} outside ${fmt(f.low)} … ${fmt(f.high)} → ${f.action}` : `${opLabel(f.op)} ${f.columns.join(', ')}${f.values ? ` · ${f.method} ${f.values.map(fmt).join('/')}` : f.data_min ? ` · min ${f.data_min.map(fmt).join('/')} max ${f.data_max.map(fmt).join('/')}` : f.mean ? ` · mean ${f.mean.map(fmt).join('/')}` : ''}`}</div>
         ))}</div>}
         <Table head={preview.data.columns}>
           {preview.data.rows.slice(0, 20).map((r: any, i: number) => <tr key={i}>{preview.data.columns.map((c: string) => <Td key={c} mono>{fmt(r[c])}</Td>)}</tr>)}
