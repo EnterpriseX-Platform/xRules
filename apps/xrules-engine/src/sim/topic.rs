@@ -33,7 +33,13 @@ impl Catalogue {
     pub fn info(&self, c: &str) -> Reason {
         match self.by_code.get(c) {
             Some(i) => self.list[*i].clone(),
-            None => Reason { code: c.into(), text: Some(c.into()), outcome: "Decline".into(), result: None, priority: 9007199254740991.0 },
+            None => Reason {
+                code: c.into(),
+                text: Some(c.into()),
+                outcome: "Decline".into(),
+                result: None,
+                priority: 9007199254740991.0,
+            },
         }
     }
 }
@@ -44,7 +50,9 @@ pub struct CalcLine {
     pub uses: Vec<String>,
 }
 pub enum Step {
-    Calc { lines: Vec<CalcLine> },
+    Calc {
+        lines: Vec<CalcLine>,
+    },
     Table(Box<Table>),
     /// a plain table the API sends to this engine's DMN executor: the same executor runs here, then the API's
     /// Else row and ARRAY shaping
@@ -66,29 +74,93 @@ impl Dmn {
     fn load(st: &Value) -> Dmn {
         let def = st.get("engineDef").cloned().unwrap_or(Value::Null);
         let now = chrono::Utc::now();
-        let rule = crate::hub::router::Rule { id: "sim".into(), name: "sim".into(), rule_type: "DECISION_TABLE".into(), definition: def, status: "ACTIVE".into(), project_id: String::new(), engine: "rules".into(), created_at: now, updated_at: now };
-        let else_value = st.get("elseRow").and_then(|e| e.as_array()).map(|a| a.iter().map(|x| (x.get("name").map(|n| js::to_string(&js::from_json(n))).unwrap_or_default(), x.get("value").cloned().unwrap_or(Value::Null))).collect());
-        Dmn { rule, else_value, collect: st.get("dmnPolicy").and_then(|p| p.as_str()) == Some("COLLECT"), array: st.get("hitPolicy").and_then(|p| p.as_str()).map(|p| p.to_uppercase()) == Some("ARRAY".into()) }
+        let rule = crate::hub::router::Rule {
+            id: "sim".into(),
+            name: "sim".into(),
+            rule_type: "DECISION_TABLE".into(),
+            definition: def,
+            status: "ACTIVE".into(),
+            project_id: String::new(),
+            engine: "rules".into(),
+            created_at: now,
+            updated_at: now,
+        };
+        let else_value = st.get("elseRow").and_then(|e| e.as_array()).map(|a| {
+            a.iter()
+                .map(|x| {
+                    (
+                        x.get("name")
+                            .map(|n| js::to_string(&js::from_json(n)))
+                            .unwrap_or_default(),
+                        x.get("value").cloned().unwrap_or(Value::Null),
+                    )
+                })
+                .collect()
+        });
+        Dmn {
+            rule,
+            else_value,
+            collect: st.get("dmnPolicy").and_then(|p| p.as_str()) == Some("COLLECT"),
+            array: st
+                .get("hitPolicy")
+                .and_then(|p| p.as_str())
+                .map(|p| p.to_uppercase())
+                == Some("ARRAY".into()),
+        }
     }
     fn run(&self, input: &Obj) -> Option<V> {
         let inp = js::to_json(&V::O(Rc::new(input.clone())));
-        let out = REG.with(|reg| RT.with(|rt| rt.block_on(crate::engines::rules::executor::RulesExecutor::new_stateless(reg).execute(&self.rule, inp)))).ok()?;
+        let out = REG
+            .with(|reg| {
+                RT.with(|rt| {
+                    rt.block_on(
+                        crate::engines::rules::executor::RulesExecutor::new_stateless(reg)
+                            .execute(&self.rule, inp),
+                    )
+                })
+            })
+            .ok()?;
         // applyElseRow: nothing matched → the Else row's results
-        let empty = match &out { Value::Null => true, Value::Array(a) => a.is_empty(), Value::Object(o) => o.values().all(|v| v.is_null()), _ => false };
+        let empty = match &out {
+            Value::Null => true,
+            Value::Array(a) => a.is_empty(),
+            Value::Object(o) => o.values().all(|v| v.is_null()),
+            _ => false,
+        };
         let out = match (&self.else_value, empty) {
             (Some(ev), true) => {
                 let v = Value::Object(ev.iter().map(|(k, x)| (k.clone(), x.clone())).collect());
-                if self.collect || out.is_array() { Value::Array(vec![v]) } else { v }
+                if self.collect || out.is_array() {
+                    Value::Array(vec![v])
+                } else {
+                    v
+                }
             }
             _ => out,
         };
         // shapeByHitPolicy: ARRAY gives each output as a column of values
         let out = if self.array {
-            let rows: Vec<Value> = match out { Value::Array(a) => a, Value::Object(o) => vec![Value::Object(o)], _ => vec![] };
+            let rows: Vec<Value> = match out {
+                Value::Array(a) => a,
+                Value::Object(o) => vec![Value::Object(o)],
+                _ => vec![],
+            };
             let mut cols: serde_json::Map<String, Value> = serde_json::Map::new();
-            for r in rows { if let Value::Object(o) = r { for (k, v) in o { if let Value::Array(a) = cols.entry(k).or_insert_with(|| Value::Array(vec![])) { a.push(v); } } } }
+            for r in rows {
+                if let Value::Object(o) = r {
+                    for (k, v) in o {
+                        if let Value::Array(a) =
+                            cols.entry(k).or_insert_with(|| Value::Array(vec![]))
+                        {
+                            a.push(v);
+                        }
+                    }
+                }
+            }
             Value::Object(cols)
-        } else { out };
+        } else {
+            out
+        };
         Some(js::from_json(&out))
     }
 }
@@ -140,21 +212,36 @@ impl Plan {
         let mut steps = vec![];
         for st in arr(p.get("steps")) {
             let kind = st.get("kind").and_then(|k| k.as_str()).unwrap_or("");
-            let name = st.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
+            let name = st
+                .get("name")
+                .and_then(|n| n.as_str())
+                .unwrap_or("")
+                .to_string();
             match kind {
                 "calc" => {
                     let mut lines = vec![];
                     for l in arr(st.get("lines")) {
-                        let ln = l.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
+                        let ln = l
+                            .get("name")
+                            .and_then(|n| n.as_str())
+                            .unwrap_or("")
+                            .to_string();
                         let code = match l.get("code").and_then(|c| c.as_str()) {
-                            Some(c) => Some(expr::parse(c, Flavor::Calc).map_err(|e| format!("{} · {}: {}", name, ln, e))?),
+                            Some(c) => Some(
+                                expr::parse(c, Flavor::Calc)
+                                    .map_err(|e| format!("{} · {}: {}", name, ln, e))?,
+                            ),
                             None => None,
                         };
                         let mut uses = vec![];
                         if let Some(c) = &code {
                             gets(c, &mut uses);
                         }
-                        lines.push(CalcLine { name: ln, code, uses });
+                        lines.push(CalcLine {
+                            name: ln,
+                            code,
+                            uses,
+                        });
                     }
                     steps.push(Step::Calc { lines });
                 }
@@ -162,22 +249,42 @@ impl Plan {
                     let mut fx = HashMap::new();
                     if let Some(m) = st.get("formulas").and_then(|f| f.as_object()) {
                         for (k, c) in m {
-                            fx.insert(k.clone(), expr::parse(c.as_str().unwrap_or(""), Flavor::Cell).map_err(|e| format!("{} · {}: {}", name, k, e))?);
+                            fx.insert(
+                                k.clone(),
+                                expr::parse(c.as_str().unwrap_or(""), Flavor::Cell)
+                                    .map_err(|e| format!("{} · {}: {}", name, k, e))?,
+                            );
                         }
                     }
                     let mut res = HashMap::new();
                     if let Some(m) = st.get("results").and_then(|f| f.as_object()) {
                         for (k, r) in m {
                             let code = r.get("code").and_then(|c| c.as_str()).unwrap_or("");
-                            res.insert(k.clone(), (expr::parse(code, Flavor::Cell).map_err(|e| format!("{} · {}: {}", name, k, e))?, r.get("namesWord").and_then(|b| b.as_bool()).unwrap_or(false)));
+                            res.insert(
+                                k.clone(),
+                                (
+                                    expr::parse(code, Flavor::Cell)
+                                        .map_err(|e| format!("{} · {}: {}", name, k, e))?,
+                                    r.get("namesWord")
+                                        .and_then(|b| b.as_bool())
+                                        .unwrap_or(false),
+                                ),
+                            );
                         }
                     }
                     let def = st.get("def").cloned().unwrap_or(Value::Null);
-                    steps.push(Step::Table(Box::new(Table::load(&def, &fx, res).map_err(|e| format!("{}: {}", name, e))?)));
+                    steps.push(Step::Table(Box::new(
+                        Table::load(&def, &fx, res).map_err(|e| format!("{}: {}", name, e))?,
+                    )));
                 }
                 "fails" => steps.push(Step::Fails),
                 "dmn" => steps.push(Step::Dmn(Box::new(Dmn::load(&st)))),
-                other => return Err(format!("{}: a {} step is not in the batch path", name, other)),
+                other => {
+                    return Err(format!(
+                        "{}: a {} step is not in the batch path",
+                        name, other
+                    ))
+                }
             }
         }
         let mut list = vec![];
@@ -190,18 +297,49 @@ impl Plan {
                 text: s_of(r.get("text")),
                 outcome: s_of(r.get("outcome")).unwrap_or_else(|| "undefined".into()),
                 result: s_of(r.get("result")),
-                priority: r.get("priority").and_then(|x| x.as_f64()).unwrap_or(f64::NAN),
+                priority: r
+                    .get("priority")
+                    .and_then(|x| x.as_f64())
+                    .unwrap_or(f64::NAN),
             });
         }
         let t = p.get("topic").cloned().unwrap_or(Value::Null);
         let nr = t.get("noReason").cloned().unwrap_or(Value::Null);
-        let outcomes = t.get("outcomes").and_then(|o| o.as_array()).filter(|a| !a.is_empty()).map(|a| a.iter().map(|o| (s_of(o.get("name")).unwrap_or_default(), s_of(o.get("sentAs")).filter(|x| !x.is_empty()))).collect());
+        let outcomes = t
+            .get("outcomes")
+            .and_then(|o| o.as_array())
+            .filter(|a| !a.is_empty())
+            .map(|a| {
+                a.iter()
+                    .map(|o| {
+                        (
+                            s_of(o.get("name")).unwrap_or_default(),
+                            s_of(o.get("sentAs")).filter(|x| !x.is_empty()),
+                        )
+                    })
+                    .collect()
+            });
         let outs = t.get("outputs").cloned().unwrap_or(Value::Null);
-        let types = p.get("types").and_then(|x| x.as_object()).map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string())).collect()).unwrap_or_default();
+        let types = p
+            .get("types")
+            .and_then(|x| x.as_object())
+            .map(|m| {
+                m.iter()
+                    .map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string()))
+                    .collect()
+            })
+            .unwrap_or_default();
         Ok(Plan {
             recorded: p.get("recorded").and_then(|r| r.as_bool()).unwrap_or(false),
             steps,
-            cat: Catalogue { list, by_code, no_reason: NoReason { outcome: s_of(nr.get("outcome")), result: s_of(nr.get("result")) } },
+            cat: Catalogue {
+                list,
+                by_code,
+                no_reason: NoReason {
+                    outcome: s_of(nr.get("outcome")),
+                    result: s_of(nr.get("result")),
+                },
+            },
             types,
             decision_date: t.get("decisionDate").cloned().filter(|d| !d.is_null()),
             today: p.get("today").and_then(|x| x.as_f64()).unwrap_or(0.0),
@@ -209,14 +347,21 @@ impl Plan {
             nr_outcome: s_of(nr.get("outcome")).unwrap_or_else(|| "Approve".into()),
             nr_result: nr.get("result").cloned().unwrap_or(Value::Null),
             nr_code: s_of(nr.get("code")).filter(|c| !c.is_empty()),
-            outputs: [s_of(outs.get("result")), s_of(outs.get("decision")), s_of(outs.get("reasons"))],
+            outputs: [
+                s_of(outs.get("result")),
+                s_of(outs.get("decision")),
+                s_of(outs.get("reasons")),
+            ],
             product: s_of(p.get("product")),
         })
     }
 
     fn sent_as(&self, outcome: &str) -> V {
         if let Some(os) = &self.outcomes {
-            if let Some(r) = os.iter().find(|o| o.0.to_lowercase() == outcome.to_lowercase()) {
+            if let Some(r) = os
+                .iter()
+                .find(|o| o.0.to_lowercase() == outcome.to_lowercase())
+            {
                 return V::s(r.1.as_deref().unwrap_or(&r.0));
             }
         }
@@ -226,13 +371,22 @@ impl Plan {
     /// the decision date of a row: its own "decision date" word, else the topic's, else today
     fn today_for(&self, input: &Obj) -> f64 {
         static R: OnceLock<Regex> = OnceLock::new();
-        let r = R.get_or_init(|| Regex::new(r"(?i)^(_|as[ _-]?of[ _-]?)?decision[ _-]?date$|^as[ _-]?of$").unwrap());
+        let r = R.get_or_init(|| {
+            Regex::new(r"(?i)^(_|as[ _-]?of[ _-]?)?decision[ _-]?date$|^as[ _-]?of$").unwrap()
+        });
         static WS: OnceLock<Regex> = OnceLock::new();
         let ws = WS.get_or_init(|| Regex::new(r"\s+").unwrap());
-        let own = input.iter().find(|(k, _)| r.is_match(&ws.replace_all(k, " "))).map(|(_, v)| v.clone());
+        let own = input
+            .iter()
+            .find(|(k, _)| r.is_match(&ws.replace_all(k, " ")))
+            .map(|(_, v)| v.clone());
         let d = match own {
             Some(v) if v.truthy() => Some(v),
-            _ => self.decision_date.as_ref().map(js::from_json).filter(|v| v.truthy()),
+            _ => self
+                .decision_date
+                .as_ref()
+                .map(js::from_json)
+                .filter(|v| v.truthy()),
         };
         match d {
             Some(v) => js::to_date(&v).unwrap_or(self.today),
@@ -243,12 +397,26 @@ impl Plan {
     /// One applicant through every step. Returns the final output (outcome, reason, reasons and every word set).
     pub fn decide(&self, input: &V) -> Result<Obj, String> {
         if self.recorded {
-            return match input.prop("__recorded") { V::O(o) => Ok((*o).clone()), _ => Err("no recorded answer".into()) };
+            return match input.prop("__recorded") {
+                V::O(o) => Ok((*o).clone()),
+                _ => Err("no recorded answer".into()),
+            };
         }
-        let input_obj: Obj = match input { V::O(o) => (**o).clone(), _ => Obj::new() };
-        if let Some(p) = input_obj.get("product").and_then(|p| p.as_str()).map(|p| p.trim()).filter(|p| !p.is_empty()) {
+        let input_obj: Obj = match input {
+            V::O(o) => (**o).clone(),
+            _ => Obj::new(),
+        };
+        if let Some(p) = input_obj
+            .get("product")
+            .and_then(|p| p.as_str())
+            .map(|p| p.trim())
+            .filter(|p| !p.is_empty())
+        {
             if self.product.as_deref() != Some(p) {
-                return Err(format!("product {} has its own settings: not in the batch path", p));
+                return Err(format!(
+                    "product {} has its own settings: not in the batch path",
+                    p
+                ));
             }
         }
         let today = self.today_for(&input_obj);
@@ -258,7 +426,11 @@ impl Plan {
         let mut decision: Option<String> = None;
         let so_far = |ctx: &mut Obj, codes: &Vec<String>| {
             let infos: Vec<Reason> = codes.iter().map(|c| self.cat.info(c)).collect();
-            let top = infos.iter().min_by(|a, b| a.priority.partial_cmp(&b.priority).unwrap_or(std::cmp::Ordering::Equal));
+            let top = infos.iter().min_by(|a, b| {
+                a.priority
+                    .partial_cmp(&b.priority)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
             let mut outs: Vec<V> = vec![];
             let mut seen = HashSet::new();
             for i in &infos {
@@ -266,10 +438,19 @@ impl Plan {
                     outs.push(V::s(&i.outcome));
                 }
             }
-            ctx.insert(Rc::from("reasons so far"), V::A(Rc::new(codes.iter().map(|c| V::s(c)).collect())));
+            ctx.insert(
+                Rc::from("reasons so far"),
+                V::A(Rc::new(codes.iter().map(|c| V::s(c)).collect())),
+            );
             ctx.insert(Rc::from("outcomes so far"), V::A(Rc::new(outs)));
-            ctx.insert(Rc::from("top reason so far"), top.map(|t| V::s(&t.code)).unwrap_or(V::N));
-            ctx.insert(Rc::from("top outcome so far"), top.map(|t| V::s(&t.outcome)).unwrap_or(V::N));
+            ctx.insert(
+                Rc::from("top reason so far"),
+                top.map(|t| V::s(&t.code)).unwrap_or(V::N),
+            );
+            ctx.insert(
+                Rc::from("top outcome so far"),
+                top.map(|t| V::s(&t.outcome)).unwrap_or(V::N),
+            );
         };
         so_far(&mut ctx, &codes);
         for st in &self.steps {
@@ -286,15 +467,34 @@ impl Plan {
         }
         // the final answer
         let infos: Vec<Reason> = codes.iter().map(|c| self.cat.info(c)).collect();
-        let top = infos.iter().min_by(|a, b| a.priority.partial_cmp(&b.priority).unwrap_or(std::cmp::Ordering::Equal)).cloned();
+        let top = infos
+            .iter()
+            .min_by(|a, b| {
+                a.priority
+                    .partial_cmp(&b.priority)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .cloned();
         let set_by_step: HashSet<String> = out.keys().map(|k| k.to_string()).collect();
         let mut fin = out;
-        fin.insert(Rc::from("reasons"), V::A(Rc::new(codes.iter().map(|c| V::s(c)).collect())));
-        fin.insert(Rc::from("reason"), top.as_ref().map(|t| V::s(&t.code)).unwrap_or(V::N));
+        fin.insert(
+            Rc::from("reasons"),
+            V::A(Rc::new(codes.iter().map(|c| V::s(c)).collect())),
+        );
+        fin.insert(
+            Rc::from("reason"),
+            top.as_ref().map(|t| V::s(&t.code)).unwrap_or(V::N),
+        );
         // no reason raised: the catalogue's default entry (the topic's "no reason" code) gives the text
         let rtext = match top.as_ref().and_then(|t| t.text.as_deref()) {
             Some(t) => V::s(t),
-            None => self.nr_code.as_ref().and_then(|c| self.cat.by_code.get(c)).and_then(|i| self.cat.list[*i].text.as_deref()).map(V::s).unwrap_or(V::N),
+            None => self
+                .nr_code
+                .as_ref()
+                .and_then(|c| self.cat.by_code.get(c))
+                .and_then(|i| self.cat.list[*i].text.as_deref())
+                .map(V::s)
+                .unwrap_or(V::N),
         };
         fin.insert(Rc::from("reasonText"), rtext);
         let outcome = match (&decision, &top) {
@@ -303,20 +503,47 @@ impl Plan {
             (None, None) => V::s(&self.nr_outcome),
         };
         let dres = match (&decision, &top) {
-            (Some(d), _) => if self.outcomes.is_some() { self.sent_as(d) } else { V::s(d) },
-            (None, Some(t)) => match t.result.as_deref().filter(|r| !r.is_empty()) { Some(r) => V::s(r), None => self.sent_as(&t.outcome) },
+            (Some(d), _) => {
+                if self.outcomes.is_some() {
+                    self.sent_as(d)
+                } else {
+                    V::s(d)
+                }
+            }
+            (None, Some(t)) => match t.result.as_deref().filter(|r| !r.is_empty()) {
+                Some(r) => V::s(r),
+                None => self.sent_as(&t.outcome),
+            },
             (None, None) => js::from_json(&self.nr_result),
         };
         fin.insert(Rc::from("outcome"), outcome.clone());
         fin.insert(Rc::from("decisionResult"), dres.clone());
         // a step that sets the result word itself keeps its value (topic-run.ts, 37a8d2f)
-        if let Some(k) = &self.outputs[0] { if !set_by_step.contains(k.as_str()) { fin.insert(Rc::from(k.as_str()), dres); } }
-        if let Some(k) = &self.outputs[1] { fin.insert(Rc::from(k.as_str()), outcome); }
-        if let Some(k) = &self.outputs[2] { fin.insert(Rc::from(k.as_str()), V::A(Rc::new(codes.iter().map(|c| V::s(c)).collect()))); }
+        if let Some(k) = &self.outputs[0] {
+            if !set_by_step.contains(k.as_str()) {
+                fin.insert(Rc::from(k.as_str()), dres);
+            }
+        }
+        if let Some(k) = &self.outputs[1] {
+            fin.insert(Rc::from(k.as_str()), outcome);
+        }
+        if let Some(k) = &self.outputs[2] {
+            fin.insert(
+                Rc::from(k.as_str()),
+                V::A(Rc::new(codes.iter().map(|c| V::s(c)).collect())),
+            );
+        }
         Ok(fin)
     }
 
-    fn take(&self, o: &V, ctx: &mut Obj, out: &mut Obj, codes: &mut Vec<String>, decision: &mut Option<String>) {
+    fn take(
+        &self,
+        o: &V,
+        ctx: &mut Obj,
+        out: &mut Obj,
+        codes: &mut Vec<String>,
+        decision: &mut Option<String>,
+    ) {
         match o {
             V::A(xs) => {
                 for x in xs.iter() {
@@ -349,7 +576,21 @@ impl Plan {
                             }
                         }
                     }
-                    if matches!(k, "reasons" | "reason" | "reasonText" | "outcome" | "decisionResult" | "clear" | "setDecision" | "_errors" | "_trace" | "_unknown" | "lines" | "_match") {
+                    if matches!(
+                        k,
+                        "reasons"
+                            | "reason"
+                            | "reasonText"
+                            | "outcome"
+                            | "decisionResult"
+                            | "clear"
+                            | "setDecision"
+                            | "_errors"
+                            | "_trace"
+                            | "_unknown"
+                            | "lines"
+                            | "_match"
+                    ) {
                         if k == "lines" {
                             self.take(v, ctx, out, codes, decision);
                         }
@@ -365,7 +606,13 @@ impl Plan {
 
     fn run_calc(&self, lines: &[CalcLine], input: &Obj, today: f64) -> V {
         // the step's own results sit over the run's words (no copy of every word per step)
-        let mut sc = CalcScope { base: input, ctx: Obj::new(), made: HashSet::new(), types: &self.types, today };
+        let mut sc = CalcScope {
+            base: input,
+            ctx: Obj::new(),
+            made: HashSet::new(),
+            types: &self.types,
+            today,
+        };
         let mut out = Obj::new();
         let mut bad: HashSet<String> = HashSet::new();
         for l in lines {
@@ -427,7 +674,11 @@ impl<'a> CalcScope<'a> {
             return self.base.get(p).cloned().unwrap_or(V::U);
         }
         let first = p.split('.').next().unwrap_or("");
-        let root = if self.ctx.contains_key(first) { &self.ctx } else { self.base };
+        let root = if self.ctx.contains_key(first) {
+            &self.ctx
+        } else {
+            self.base
+        };
         table::getter(root, p)
     }
     /// every word as one map (ASSIGN without a key reads them all)
@@ -442,7 +693,17 @@ impl<'a> CalcScope<'a> {
 impl<'a> Scope for CalcScope<'a> {
     fn get(&self, p: &str) -> V {
         let raw = self.raw(p);
-        if self.made.contains(p) { raw } else { table::as_word_value(raw, self.types.get(p).map(|s| s.as_str()).filter(|s| !s.is_empty())) }
+        if self.made.contains(p) {
+            raw
+        } else {
+            table::as_word_value(
+                raw,
+                self.types
+                    .get(p)
+                    .map(|s| s.as_str())
+                    .filter(|s| !s.is_empty()),
+            )
+        }
     }
     fn blank(&self, p: &str) -> bool {
         let x = self.raw(p);
@@ -457,8 +718,15 @@ impl<'a> Scope for CalcScope<'a> {
         // JSON.stringify(Object.fromEntries(Object.entries(ctx).filter(([p]) => p.includes('.')).sort()))
         let mut ks: Vec<(&Rc<str>, &V)> = all.iter().filter(|(k, _)| k.contains('.')).collect();
         ks.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
-        let o: serde_json::Map<String, Value> = ks.into_iter().filter(|(_, v)| !matches!(v, V::U)).map(|(k, v)| (k.to_string(), js::to_json(v))).collect();
-        (pinned, serde_json::to_string(&Value::Object(o)).unwrap_or_default())
+        let o: serde_json::Map<String, Value> = ks
+            .into_iter()
+            .filter(|(_, v)| !matches!(v, V::U))
+            .map(|(k, v)| (k.to_string(), js::to_json(v)))
+            .collect();
+        (
+            pinned,
+            serde_json::to_string(&Value::Object(o)).unwrap_or_default(),
+        )
     }
     fn today(&self) -> f64 {
         self.today

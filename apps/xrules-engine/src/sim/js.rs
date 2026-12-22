@@ -61,7 +61,10 @@ impl V {
                 if k == "length" {
                     return V::F(a.len() as f64);
                 }
-                k.parse::<usize>().ok().and_then(|i| a.get(i).cloned()).unwrap_or(V::U)
+                k.parse::<usize>()
+                    .ok()
+                    .and_then(|i| a.get(i).cloned())
+                    .unwrap_or(V::U)
             }
             V::S(s) if k == "length" => V::F(s.encode_utf16().count() as f64),
             _ => V::U,
@@ -77,7 +80,11 @@ pub fn from_json(v: &Value) -> V {
         Value::Number(n) => V::F(n.as_f64().unwrap_or(f64::NAN)),
         Value::String(s) => V::s(s),
         Value::Array(a) => V::A(Rc::new(a.iter().map(from_json).collect())),
-        Value::Object(o) => V::O(Rc::new(o.iter().map(|(k, x)| (Rc::from(k.as_str()), from_json(x))).collect())),
+        Value::Object(o) => V::O(Rc::new(
+            o.iter()
+                .map(|(k, x)| (Rc::from(k.as_str()), from_json(x)))
+                .collect(),
+        )),
     }
 }
 /// JSON.stringify's view: undefined keys are dropped, NaN/Infinity become null, dates become ISO text
@@ -88,8 +95,19 @@ pub fn to_json(v: &V) -> Value {
         V::F(f) => num_json(*f),
         V::S(s) => Value::String(s.to_string()),
         V::A(a) => Value::Array(a.iter().map(to_json).collect()),
-        V::O(o) => Value::Object(o.iter().filter(|(_, x)| !matches!(x, V::U)).map(|(k, x)| (k.to_string(), to_json(x))).collect()),
-        V::D(t) => if t.is_nan() { Value::Null } else { Value::String(iso(*t)) },
+        V::O(o) => Value::Object(
+            o.iter()
+                .filter(|(_, x)| !matches!(x, V::U))
+                .map(|(k, x)| (k.to_string(), to_json(x)))
+                .collect(),
+        ),
+        V::D(t) => {
+            if t.is_nan() {
+                Value::Null
+            } else {
+                Value::String(iso(*t))
+            }
+        }
     }
 }
 pub fn num_json(f: f64) -> Value {
@@ -99,7 +117,9 @@ pub fn num_json(f: f64) -> Value {
     if f.fract() == 0.0 && f.abs() < 9.007e15 {
         return Value::from(f as i64);
     }
-    serde_json::Number::from_f64(f).map(Value::Number).unwrap_or(Value::Null)
+    serde_json::Number::from_f64(f)
+        .map(Value::Number)
+        .unwrap_or(Value::Null)
 }
 
 // ------------------------------------------------------------------ Number() and String()
@@ -120,7 +140,13 @@ pub fn str_to_num(s: &str) -> f64 {
     let lower = t.to_ascii_lowercase();
     for (p, radix) in [("0x", 16), ("0o", 8), ("0b", 2)] {
         if let Some(r) = lower.strip_prefix(p) {
-            return if !r.is_empty() && r.chars().all(|c| c.is_digit(radix)) { i64::from_str_radix(r, radix).map(|x| x as f64).unwrap_or(f64::NAN) } else { f64::NAN };
+            return if !r.is_empty() && r.chars().all(|c| c.is_digit(radix)) {
+                i64::from_str_radix(r, radix)
+                    .map(|x| x as f64)
+                    .unwrap_or(f64::NAN)
+            } else {
+                f64::NAN
+            };
         }
     }
     // decimal literal: digits, one point, optional exponent (no "inf", "nan" or "1_000")
@@ -129,7 +155,10 @@ pub fn str_to_num(s: &str) -> f64 {
         Some(i) => (&b[..i], Some(&b[i + 1..])),
         None => (b, None),
     };
-    let mant_ok = !mant.is_empty() && mant != "." && mant.chars().all(|c| c.is_ascii_digit() || c == '.') && mant.matches('.').count() <= 1;
+    let mant_ok = !mant.is_empty()
+        && mant != "."
+        && mant.chars().all(|c| c.is_ascii_digit() || c == '.')
+        && mant.matches('.').count() <= 1;
     let exp_ok = exp.map_or(true, |e| {
         let e = e.strip_prefix(['+', '-']).unwrap_or(e);
         !e.is_empty() && e.chars().all(|c| c.is_ascii_digit())
@@ -145,7 +174,13 @@ pub fn to_number(v: &V) -> f64 {
     match v {
         V::U => f64::NAN,
         V::N => 0.0,
-        V::B(b) => if *b { 1.0 } else { 0.0 },
+        V::B(b) => {
+            if *b {
+                1.0
+            } else {
+                0.0
+            }
+        }
         V::F(f) => *f,
         V::S(s) => str_to_num(s),
         V::D(t) => *t,
@@ -159,7 +194,11 @@ pub fn num_to_string(f: f64) -> String {
         return "NaN".into();
     }
     if f.is_infinite() {
-        return if f > 0.0 { "Infinity".into() } else { "-Infinity".into() };
+        return if f > 0.0 {
+            "Infinity".into()
+        } else {
+            "-Infinity".into()
+        };
     }
     if f == 0.0 {
         return "0".into();
@@ -187,9 +226,25 @@ pub fn to_string(v: &V) -> String {
         V::B(b) => b.to_string(),
         V::F(f) => num_to_string(*f),
         V::S(s) => s.to_string(),
-        V::A(a) => a.iter().map(|x| if x.is_nullish() { String::new() } else { to_string(x) }).collect::<Vec<_>>().join(","),
+        V::A(a) => a
+            .iter()
+            .map(|x| {
+                if x.is_nullish() {
+                    String::new()
+                } else {
+                    to_string(x)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(","),
         V::O(_) => "[object Object]".into(),
-        V::D(t) => if t.is_nan() { "Invalid Date".into() } else { date_string(*t) },
+        V::D(t) => {
+            if t.is_nan() {
+                "Invalid Date".into()
+            } else {
+                date_string(*t)
+            }
+        }
     }
 }
 
@@ -325,21 +380,47 @@ pub fn parts(t: f64) -> (i64, i64, i64) {
 pub fn iso(t: f64) -> String {
     let (y, m, d) = parts(t);
     let ms = t.rem_euclid(DAY) as i64;
-    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z", y, m + 1, d, ms / 3_600_000, (ms / 60_000) % 60, (ms / 1000) % 60, ms % 1000)
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+        y,
+        m + 1,
+        d,
+        ms / 3_600_000,
+        (ms / 60_000) % 60,
+        (ms / 1000) % 60,
+        ms % 1000
+    )
 }
 fn date_string(t: f64) -> String {
     // the container runs in UTC: "Wed Jan 15 2025 00:00:00 GMT+0000 (Coordinated Universal Time)"
     const WD: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
-    const MO: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const MO: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
     let (y, m, d) = parts(t);
     let ms = t.rem_euclid(DAY) as i64;
     let wd = ((t / DAY).floor() as i64).rem_euclid(7) as usize;
-    format!("{} {} {:02} {:04} {:02}:{:02}:{:02} GMT+0000 (Coordinated Universal Time)", WD[wd], MO[m as usize], d, y, ms / 3_600_000, (ms / 60_000) % 60, (ms / 1000) % 60)
+    format!(
+        "{} {} {:02} {:04} {:02}:{:02}:{:02} GMT+0000 (Coordinated Universal Time)",
+        WD[wd],
+        MO[m as usize],
+        d,
+        y,
+        ms / 3_600_000,
+        (ms / 60_000) % 60,
+        (ms / 1000) % 60
+    )
 }
 /// `toDate`: 20250115, "2025-01-15…", "15/1/2025" or a date; None when it is not one
 pub fn to_date(v: &V) -> Option<f64> {
     match v {
-        V::D(t) => if t.is_nan() { None } else { Some(*t) },
+        V::D(t) => {
+            if t.is_nan() {
+                None
+            } else {
+                Some(*t)
+            }
+        }
         V::U | V::N => None,
         _ => {
             let s0 = to_string(v);
@@ -348,7 +429,14 @@ pub fn to_date(v: &V) -> Option<f64> {
                 return None;
             }
             let b = s.as_bytes();
-            let dig = |r: std::ops::Range<usize>| -> Option<f64> { let x = s.get(r)?; if x.bytes().all(|c| c.is_ascii_digit()) { x.parse().ok() } else { None } };
+            let dig = |r: std::ops::Range<usize>| -> Option<f64> {
+                let x = s.get(r)?;
+                if x.bytes().all(|c| c.is_ascii_digit()) {
+                    x.parse().ok()
+                } else {
+                    None
+                }
+            };
             if b.len() == 8 && b.iter().all(|c| c.is_ascii_digit()) {
                 let t = utc(dig(0..4)?, dig(4..6)? - 1.0, dig(6..8)?);
                 return if t.is_nan() { None } else { Some(t) };
@@ -360,8 +448,17 @@ pub fn to_date(v: &V) -> Option<f64> {
                 }
             }
             let p: Vec<&str> = s.split('/').collect();
-            if p.len() == 3 && (1..=2).contains(&p[0].len()) && (1..=2).contains(&p[1].len()) && p[2].len() == 4 && p.iter().all(|x| x.bytes().all(|c| c.is_ascii_digit())) {
-                return Some(utc(p[2].parse().ok()?, p[1].parse::<f64>().ok()? - 1.0, p[0].parse().ok()?));
+            if p.len() == 3
+                && (1..=2).contains(&p[0].len())
+                && (1..=2).contains(&p[1].len())
+                && p[2].len() == 4
+                && p.iter().all(|x| x.bytes().all(|c| c.is_ascii_digit()))
+            {
+                return Some(utc(
+                    p[2].parse().ok()?,
+                    p[1].parse::<f64>().ok()? - 1.0,
+                    p[0].parse().ok()?,
+                ));
             }
             None
         }

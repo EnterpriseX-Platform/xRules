@@ -26,11 +26,61 @@ pub enum Flavor {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum F {
-    Sum, Avg, Count, Min, Max, Round, RoundDown, RoundUp, Ln, Exp, Or, And, Not, If,
-    Today, Date, Days, Months, Years, AddDays, Left, Right, Mid, Len, Upper, Lower, Trim, StartsWith, EndsWith,
-    Split, Item, Has, Contains, Worst, CountAtLeast, Text, Zip, AnyPair, CountPairs, Assign, Blank,
+    Sum,
+    Avg,
+    Count,
+    Min,
+    Max,
+    Round,
+    RoundDown,
+    RoundUp,
+    Ln,
+    Exp,
+    Or,
+    And,
+    Not,
+    If,
+    Today,
+    Date,
+    Days,
+    Months,
+    Years,
+    AddDays,
+    Left,
+    Right,
+    Mid,
+    Len,
+    Upper,
+    Lower,
+    Trim,
+    StartsWith,
+    EndsWith,
+    Split,
+    Item,
+    Has,
+    Contains,
+    Worst,
+    CountAtLeast,
+    Text,
+    Zip,
+    AnyPair,
+    CountPairs,
+    Assign,
+    Blank,
     // Math.*
-    MFloor, MCeil, MRound, MAbs, MMin, MMax, MPow, MSqrt, MLog, MExp, MTrunc, MSign, MLog10,
+    MFloor,
+    MCeil,
+    MRound,
+    MAbs,
+    MMin,
+    MMax,
+    MPow,
+    MSqrt,
+    MLog,
+    MExp,
+    MTrunc,
+    MSign,
+    MLog10,
 }
 
 #[derive(Debug, Clone)]
@@ -53,15 +103,51 @@ pub enum E {
 fn func(name: &str, fl: Flavor) -> Option<F> {
     use F::*;
     let common = match name {
-        "TODAY" => Some(Today), "DATE" => Some(Date), "DAYS" => Some(Days), "MONTHS" => Some(Months), "YEARS" => Some(Years),
-        "ADD_DAYS" => Some(AddDays), "LEFT" => Some(Left), "RIGHT" => Some(Right), "MID" => Some(Mid), "LEN" => Some(Len),
-        "UPPER" => Some(Upper), "LOWER" => Some(Lower), "TRIM" => Some(Trim), "STARTSWITH" => Some(StartsWith), "ENDSWITH" => Some(EndsWith),
-        "SPLIT" => Some(Split), "ITEM" => Some(Item), "__has" => Some(Has), "CONTAINS" => Some(Contains), "WORST" => Some(Worst),
-        "COUNT_AT_LEAST" => Some(CountAtLeast), "TEXT" => Some(Text), "ZIP" => Some(Zip), "ANY_PAIR" => Some(AnyPair), "COUNT_PAIRS" => Some(CountPairs),
-        "IF" => Some(If), "MIN" => Some(Min), "MAX" => Some(Max), "ROUND" => Some(Round), "OR" => Some(Or), "AND" => Some(And), "SUM" => Some(Sum),
-        "Math.floor" => Some(MFloor), "Math.ceil" => Some(MCeil), "Math.round" => Some(MRound), "Math.abs" => Some(MAbs), "Math.min" => Some(MMin),
-        "Math.max" => Some(MMax), "Math.pow" => Some(MPow), "Math.sqrt" => Some(MSqrt), "Math.log" => Some(MLog), "Math.exp" => Some(MExp),
-        "Math.trunc" => Some(MTrunc), "Math.sign" => Some(MSign), "Math.log10" => Some(MLog10),
+        "TODAY" => Some(Today),
+        "DATE" => Some(Date),
+        "DAYS" => Some(Days),
+        "MONTHS" => Some(Months),
+        "YEARS" => Some(Years),
+        "ADD_DAYS" => Some(AddDays),
+        "LEFT" => Some(Left),
+        "RIGHT" => Some(Right),
+        "MID" => Some(Mid),
+        "LEN" => Some(Len),
+        "UPPER" => Some(Upper),
+        "LOWER" => Some(Lower),
+        "TRIM" => Some(Trim),
+        "STARTSWITH" => Some(StartsWith),
+        "ENDSWITH" => Some(EndsWith),
+        "SPLIT" => Some(Split),
+        "ITEM" => Some(Item),
+        "__has" => Some(Has),
+        "CONTAINS" => Some(Contains),
+        "WORST" => Some(Worst),
+        "COUNT_AT_LEAST" => Some(CountAtLeast),
+        "TEXT" => Some(Text),
+        "ZIP" => Some(Zip),
+        "ANY_PAIR" => Some(AnyPair),
+        "COUNT_PAIRS" => Some(CountPairs),
+        "IF" => Some(If),
+        "MIN" => Some(Min),
+        "MAX" => Some(Max),
+        "ROUND" => Some(Round),
+        "OR" => Some(Or),
+        "AND" => Some(And),
+        "SUM" => Some(Sum),
+        "Math.floor" => Some(MFloor),
+        "Math.ceil" => Some(MCeil),
+        "Math.round" => Some(MRound),
+        "Math.abs" => Some(MAbs),
+        "Math.min" => Some(MMin),
+        "Math.max" => Some(MMax),
+        "Math.pow" => Some(MPow),
+        "Math.sqrt" => Some(MSqrt),
+        "Math.log" => Some(MLog),
+        "Math.exp" => Some(MExp),
+        "Math.trunc" => Some(MTrunc),
+        "Math.sign" => Some(MSign),
+        "Math.log10" => Some(MLog10),
         _ => None,
     };
     if common.is_some() {
@@ -69,9 +155,17 @@ fn func(name: &str, fl: Flavor) -> Option<F> {
     }
     if fl == Flavor::Calc {
         return match name {
-            "AVG" | "AVERAGE" => Some(Avg), "COUNT" => Some(Count), "ROUNDDOWN" | "ROUND_DOWN" => Some(RoundDown), "ROUNDUP" | "ROUND_UP" => Some(RoundUp),
-            "LN" => Some(Ln), "EXP" => Some(Exp), "NOT" => Some(Not), "MINIMUM" | "LOWEST" => Some(Min), "MAXIMUM" | "HIGHEST" => Some(Max),
-            "ASSIGN" => Some(Assign), "__blank" => Some(Blank),
+            "AVG" | "AVERAGE" => Some(Avg),
+            "COUNT" => Some(Count),
+            "ROUNDDOWN" | "ROUND_DOWN" => Some(RoundDown),
+            "ROUNDUP" | "ROUND_UP" => Some(RoundUp),
+            "LN" => Some(Ln),
+            "EXP" => Some(Exp),
+            "NOT" => Some(Not),
+            "MINIMUM" | "LOWEST" => Some(Min),
+            "MAXIMUM" | "HIGHEST" => Some(Max),
+            "ASSIGN" => Some(Assign),
+            "__blank" => Some(Blank),
             _ => None,
         };
     }
@@ -91,7 +185,10 @@ fn lex(src: &str) -> Result<Vec<T>, String> {
     let c: Vec<char> = src.chars().collect();
     let mut i = 0;
     let mut out = vec![];
-    const PUNCT: [&str; 25] = ["===", "!==", "==", "!=", "<=", ">=", "&&", "||", "<", ">", "+", "-", "*", "/", "%", "!", "?", ":", "(", ")", ",", "[", "]", ".", "**"];
+    const PUNCT: [&str; 25] = [
+        "===", "!==", "==", "!=", "<=", ">=", "&&", "||", "<", ">", "+", "-", "*", "/", "%", "!",
+        "?", ":", "(", ")", ",", "[", "]", ".", "**",
+    ];
     while i < c.len() {
         let ch = c[i];
         if ch.is_whitespace() {
@@ -129,17 +226,30 @@ fn lex(src: &str) -> Result<Vec<T>, String> {
                 if c[i] == '\\' && i + 1 < c.len() {
                     i += 1;
                     match c[i] {
-                        'n' => s.push('\n'), 't' => s.push('\t'), 'r' => s.push('\r'), 'b' => s.push('\u{8}'), 'f' => s.push('\u{c}'),
+                        'n' => s.push('\n'),
+                        't' => s.push('\t'),
+                        'r' => s.push('\r'),
+                        'b' => s.push('\u{8}'),
+                        'f' => s.push('\u{c}'),
                         'u' if i + 4 < c.len() => {
                             let h: String = c[i + 1..i + 5].iter().collect();
                             let cp = u32::from_str_radix(&h, 16).map_err(|_| "bad escape")?;
                             i += 4;
                             // a surrogate pair written as two \u escapes
-                            if (0xD800..0xDC00).contains(&cp) && i + 6 < c.len() && c[i + 1] == '\\' && c[i + 2] == 'u' {
+                            if (0xD800..0xDC00).contains(&cp)
+                                && i + 6 < c.len()
+                                && c[i + 1] == '\\'
+                                && c[i + 2] == 'u'
+                            {
                                 let h2: String = c[i + 3..i + 7].iter().collect();
                                 if let Ok(lo) = u32::from_str_radix(&h2, 16) {
                                     if (0xDC00..0xE000).contains(&lo) {
-                                        s.push(char::from_u32(0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)).unwrap_or('\u{fffd}'));
+                                        s.push(
+                                            char::from_u32(
+                                                0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00),
+                                            )
+                                            .unwrap_or('\u{fffd}'),
+                                        );
                                         i += 6;
                                         i += 1;
                                         continue;
@@ -204,7 +314,11 @@ impl<'a> P<'a> {
         }
     }
     fn expect(&mut self, p: &str) -> Result<(), String> {
-        if self.eat(p) { Ok(()) } else { Err(format!("expected {}", p)) }
+        if self.eat(p) {
+            Ok(())
+        } else {
+            Err(format!("expected {}", p))
+        }
     }
     fn cond(&mut self) -> Result<E, String> {
         let c = self.or()?;
@@ -439,20 +553,35 @@ pub fn eval(e: &E, s: &dyn Scope, fl: Flavor) -> V {
         E::Pos(x) => V::F(js::to_number(&eval(x, s, fl))),
         E::And(a, b) => {
             let x = eval(a, s, fl);
-            if x.truthy() { eval(b, s, fl) } else { x }
+            if x.truthy() {
+                eval(b, s, fl)
+            } else {
+                x
+            }
         }
         E::Or(a, b) => {
             let x = eval(a, s, fl);
-            if x.truthy() { x } else { eval(b, s, fl) }
+            if x.truthy() {
+                x
+            } else {
+                eval(b, s, fl)
+            }
         }
         E::Cond(c, a, b) => {
-            if eval(c, s, fl).truthy() { eval(a, s, fl) } else { eval(b, s, fl) }
+            if eval(c, s, fl).truthy() {
+                eval(a, s, fl)
+            } else {
+                eval(b, s, fl)
+            }
         }
         E::Member(o, k) => eval(o, s, fl).prop(k),
         E::Index(o, i) => {
             let o = eval(o, s, fl);
             let i = eval(i, s, fl);
-            let k = match &i { V::F(f) if f.fract() == 0.0 && *f >= 0.0 => format!("{}", *f as i64), _ => js::to_string(&i) };
+            let k = match &i {
+                V::F(f) if f.fract() == 0.0 && *f >= 0.0 => format!("{}", *f as i64),
+                _ => js::to_string(&i),
+            };
             o.prop(&k)
         }
         E::Bin(op, a, b) => {
@@ -526,7 +655,11 @@ fn txt(v: &V) -> String {
 }
 fn cnt(n: &V, d: f64) -> f64 {
     let x = js::to_number(n);
-    if matches!(n, V::U | V::N) || n.is_empty_str() || x.is_nan() { d } else { x.floor().max(0.0) }
+    if matches!(n, V::U | V::N) || n.is_empty_str() || x.is_nan() {
+        d
+    } else {
+        x.floor().max(0.0)
+    }
 }
 fn utf16(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
@@ -541,20 +674,37 @@ fn slice(s: &str, a: f64, b: Option<f64>) -> String {
     let norm = |x: f64| -> usize { (if x < 0.0 { (n + x).max(0.0) } else { x.min(n) }) as usize };
     let a = norm(a);
     let b = norm(b.unwrap_or(n));
-    if a >= b { String::new() } else { from16(&u[a..b]) }
+    if a >= b {
+        String::new()
+    } else {
+        from16(&u[a..b])
+    }
 }
 fn as_list(v: &V) -> Vec<V> {
     match v {
         V::A(a) => a.as_ref().clone(),
-        _ => txt_or_empty(v).split(':').map(|s| s.trim()).filter(|s| !s.is_empty()).map(V::s).collect(),
+        _ => txt_or_empty(v)
+            .split(':')
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(V::s)
+            .collect(),
     }
 }
 fn txt_or_empty(v: &V) -> String {
     // String(v ?? '')
-    if v.is_nullish() { String::new() } else { js::to_string(v) }
+    if v.is_nullish() {
+        String::new()
+    } else {
+        js::to_string(v)
+    }
 }
 fn today_or(s: &dyn Scope, b: &V) -> Option<f64> {
-    if matches!(b, V::U) { Some(s.today()) } else { js::to_date(b) }
+    if matches!(b, V::U) {
+        Some(s.today())
+    } else {
+        js::to_date(b)
+    }
 }
 pub fn days(s: &dyn Scope, a: &V, b: &V) -> Option<f64> {
     let x = js::to_date(a)?;
@@ -572,8 +722,16 @@ fn opt(x: Option<f64>) -> V {
 fn hist_digits(t: &V, n: &V) -> Vec<f64> {
     let s = txt(t);
     let len = s.encode_utf16().count() as f64;
-    let k = if matches!(n, V::U | V::N) || n.is_empty_str() { len } else { cnt(n, len) };
-    slice(&s, 0.0, Some(k)).chars().filter(|c| c.is_ascii_digit()).map(|c| (c as u8 - b'0') as f64).collect()
+    let k = if matches!(n, V::U | V::N) || n.is_empty_str() {
+        len
+    } else {
+        cnt(n, len)
+    };
+    slice(&s, 0.0, Some(k))
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .map(|c| (c as u8 - b'0') as f64)
+        .collect()
 }
 fn pair_hits(s: &dyn Scope, codes: &V, dates: &V, which: &V, dys: &V) -> f64 {
     let cs = as_list(codes);
@@ -582,23 +740,43 @@ fn pair_hits(s: &dyn Scope, codes: &V, dates: &V, which: &V, dys: &V) -> f64 {
     let mut win: Vec<(String, Option<f64>)> = vec![];
     let ws: Vec<String> = match which {
         V::A(a) => a.iter().map(js::to_string).collect(),
-        _ => txt_or_empty(which).split(|c: char| c == ',' || c.is_whitespace()).map(|x| x.to_string()).collect(),
+        _ => txt_or_empty(which)
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .map(|x| x.to_string())
+            .collect(),
     };
     for w in ws.into_iter().filter(|w| !w.is_empty()) {
         let mut it = w.splitn(2, '=');
         let c = it.next().unwrap_or("").trim().to_string();
         let lim = match it.next() {
             Some(d) => Some(js::str_to_num(d)),
-            None => if no_days { None } else { Some(js::to_number(dys)) },
+            None => {
+                if no_days {
+                    None
+                } else {
+                    Some(js::to_number(dys))
+                }
+            }
         };
-        if let Some(e) = win.iter_mut().find(|e| e.0 == c) { e.1 = lim; } else { win.push((c, lim)); }
+        if let Some(e) = win.iter_mut().find(|e| e.0 == c) {
+            e.1 = lim;
+        } else {
+            win.push((c, lim));
+        }
     }
     let mut n = 0.0;
     for (i, c) in cs.iter().enumerate() {
         let key = js::to_string(c).trim().to_string();
         let lim = if !win.is_empty() {
-            match win.iter().find(|e| e.0 == key) { Some(e) => e.1, None => continue }
-        } else if matches!(dys, V::U) { None } else { Some(js::to_number(dys)) };
+            match win.iter().find(|e| e.0 == key) {
+                Some(e) => e.1,
+                None => continue,
+            }
+        } else if matches!(dys, V::U) {
+            None
+        } else {
+            Some(js::to_number(dys))
+        };
         match lim {
             None => n += 1.0,
             Some(l) if l.is_nan() => n += 1.0,
@@ -648,7 +826,10 @@ pub fn call(f: F, a: &[V], s: &dyn Scope, fl: Flavor) -> V {
             if small {
                 // SMALL_FUNCS.SUM: one level of lists, each value read as a word value
                 let mut t = 0.0;
-                for x in a.iter().flat_map(|x| match x { V::A(xs) => xs.as_ref().clone(), _ => vec![x.clone()] }) {
+                for x in a.iter().flat_map(|x| match x {
+                    V::A(xs) => xs.as_ref().clone(),
+                    _ => vec![x.clone()],
+                }) {
                     let n = js::to_number(&as_word_value_untyped(x));
                     t += if n.is_nan() || n == 0.0 { 0.0 } else { n };
                 }
@@ -657,81 +838,205 @@ pub fn call(f: F, a: &[V], s: &dyn Scope, fl: Flavor) -> V {
                 V::F(nums(a).iter().sum())
             }
         }
-        Avg => { let xs = nums(a); V::F(if xs.is_empty() { 0.0 } else { xs.iter().sum::<f64>() / xs.len() as f64 }) }
+        Avg => {
+            let xs = nums(a);
+            V::F(if xs.is_empty() {
+                0.0
+            } else {
+                xs.iter().sum::<f64>() / xs.len() as f64
+            })
+        }
         Count => {
             if a.len() == 1 {
-                V::F(match &a[0] { V::A(x) => x.len() as f64, x if x.is_nullish() || x.is_empty_str() => 0.0, _ => 1.0 })
+                V::F(match &a[0] {
+                    V::A(x) => x.len() as f64,
+                    x if x.is_nullish() || x.is_empty_str() => 0.0,
+                    _ => 1.0,
+                })
             } else {
-                V::F(values(a).iter().filter(|x| !x.is_nullish() && !x.is_empty_str()).count() as f64)
+                V::F(
+                    values(a)
+                        .iter()
+                        .filter(|x| !x.is_nullish() && !x.is_empty_str())
+                        .count() as f64,
+                )
             }
         }
         Min | Max => {
             if small {
                 let mut xs = vec![];
-                for x in a { match x { V::A(v) => xs.extend(v.iter().map(js::to_number)), _ => xs.push(js::to_number(x)) } }
+                for x in a {
+                    match x {
+                        V::A(v) => xs.extend(v.iter().map(js::to_number)),
+                        _ => xs.push(js::to_number(x)),
+                    }
+                }
                 return V::F(minmax(&xs, f == Max));
             }
             let xs = nums(a);
-            V::F(if xs.is_empty() { 0.0 } else { minmax(&xs, f == Max) })
+            V::F(if xs.is_empty() {
+                0.0
+            } else {
+                minmax(&xs, f == Max)
+            })
         }
         Round | RoundDown | RoundUp => {
-            let d = match a.get(1) { None | Some(V::U) => 0.0, Some(x) => js::to_number(x) };
+            let d = match a.get(1) {
+                None | Some(V::U) => 0.0,
+                Some(x) => js::to_number(x),
+            };
             let p = 10f64.powf(d);
-            let x = if small { js::to_number(&arg(a, 0)) } else { let n = num(&arg(a, 0)); if n.is_nan() || n == 0.0 { 0.0 } else { n } };
+            let x = if small {
+                js::to_number(&arg(a, 0))
+            } else {
+                let n = num(&arg(a, 0));
+                if n.is_nan() || n == 0.0 {
+                    0.0
+                } else {
+                    n
+                }
+            };
             let y = x * p;
-            V::F(match f { RoundDown => y.floor(), RoundUp => y.ceil(), _ => js::js_round(y) } / p)
+            V::F(
+                match f {
+                    RoundDown => y.floor(),
+                    RoundUp => y.ceil(),
+                    _ => js::js_round(y),
+                } / p,
+            )
         }
-        Ln => { let n = num(&arg(a, 0)); if n > 0.0 { V::F(n.ln()) } else { V::N } }
-        Exp => { let n = num(&arg(a, 0)); if n.is_nan() { V::N } else { V::F(n.exp()) } }
+        Ln => {
+            let n = num(&arg(a, 0));
+            if n > 0.0 {
+                V::F(n.ln())
+            } else {
+                V::N
+            }
+        }
+        Exp => {
+            let n = num(&arg(a, 0));
+            if n.is_nan() {
+                V::N
+            } else {
+                V::F(n.exp())
+            }
+        }
         Or => V::B(a.iter().any(|x| x.truthy())),
         And => V::B(a.iter().all(|x| x.truthy())),
         Not => V::B(!arg(a, 0).truthy()),
-        If => if arg(a, 0).truthy() { arg(a, 1) } else { arg(a, 2) },
+        If => {
+            if arg(a, 0).truthy() {
+                arg(a, 1)
+            } else {
+                arg(a, 2)
+            }
+        }
         Today => V::D(s.today()),
         Date => js::to_date(&arg(a, 0)).map(V::D).unwrap_or(V::N),
         Days => opt(days(s, &arg(a, 0), &arg(a, 1))),
         Months => opt(months(s, &arg(a, 0), &arg(a, 1))),
         Years => opt(months(s, &arg(a, 0), &arg(a, 1)).map(|m| (m / 12.0).floor())),
-        AddDays => match js::to_date(&arg(a, 0)) { Some(x) => V::D(x + js::to_number(&arg(a, 1)) * js::DAY), None => V::N },
+        AddDays => match js::to_date(&arg(a, 0)) {
+            Some(x) => V::D(x + js::to_number(&arg(a, 1)) * js::DAY),
+            None => V::N,
+        },
         Left => V::s(&slice(&txt(&arg(a, 0)), 0.0, Some(cnt(&arg(a, 1), 1.0)))),
-        Right => { let t = txt(&arg(a, 0)); let k = cnt(&arg(a, 1), 1.0); V::s(&if k > 0.0 { slice(&t, -k, None) } else { String::new() }) }
+        Right => {
+            let t = txt(&arg(a, 0));
+            let k = cnt(&arg(a, 1), 1.0);
+            V::s(&if k > 0.0 {
+                slice(&t, -k, None)
+            } else {
+                String::new()
+            })
+        }
         Mid => {
             let t = txt(&arg(a, 0));
             let st = cnt(&arg(a, 1), 1.0).max(1.0);
-            V::s(&if matches!(arg(a, 2), V::U) { slice(&t, st - 1.0, None) } else { slice(&t, st - 1.0, Some(st - 1.0 + cnt(&arg(a, 2), 0.0))) })
+            V::s(&if matches!(arg(a, 2), V::U) {
+                slice(&t, st - 1.0, None)
+            } else {
+                slice(&t, st - 1.0, Some(st - 1.0 + cnt(&arg(a, 2), 0.0)))
+            })
         }
-        Len => match &arg(a, 0) { V::A(x) => V::F(x.len() as f64), x => V::F(txt(x).encode_utf16().count() as f64) },
+        Len => match &arg(a, 0) {
+            V::A(x) => V::F(x.len() as f64),
+            x => V::F(txt(x).encode_utf16().count() as f64),
+        },
         Upper => V::s(&txt(&arg(a, 0)).to_uppercase()),
         Lower => V::s(&txt(&arg(a, 0)).to_lowercase()),
-        Trim => V::s(&txt(&arg(a, 0)).split_whitespace().collect::<Vec<_>>().join(" ")),
+        Trim => V::s(
+            &txt(&arg(a, 0))
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+        ),
         StartsWith => V::B(txt(&arg(a, 0)).starts_with(&txt(&arg(a, 1)))),
         EndsWith => V::B(txt(&arg(a, 0)).ends_with(&txt(&arg(a, 1)))),
         Split => match &arg(a, 0) {
             V::A(x) => V::A(x.clone()),
             v => {
                 let sep = sep_of(a.get(1));
-                V::A(Rc::new(txt(v).split(sep.as_str()).map(|x| x.trim()).filter(|x| !x.is_empty()).map(V::s).collect()))
+                V::A(Rc::new(
+                    txt(v)
+                        .split(sep.as_str())
+                        .map(|x| x.trim())
+                        .filter(|x| !x.is_empty())
+                        .map(V::s)
+                        .collect(),
+                ))
             }
         },
         Item => {
-            let xs: Vec<V> = match &arg(a, 0) { V::A(x) => x.as_ref().clone(), v => { let sep = sep_of(a.get(2)); txt(v).split(sep.as_str()).map(|x| V::s(x.trim())).collect() } };
+            let xs: Vec<V> = match &arg(a, 0) {
+                V::A(x) => x.as_ref().clone(),
+                v => {
+                    let sep = sep_of(a.get(2));
+                    txt(v).split(sep.as_str()).map(|x| V::s(x.trim())).collect()
+                }
+            };
             let k = js::to_number(&arg(a, 1));
             if !k.is_nan() && k >= 1.0 {
-                if k.fract() != 0.0 { return V::N; }
-                xs.get(k as usize - 1).cloned().filter(|x| !matches!(x, V::U)).unwrap_or(V::N)
+                if k.fract() != 0.0 {
+                    return V::N;
+                }
+                xs.get(k as usize - 1)
+                    .cloned()
+                    .filter(|x| !matches!(x, V::U))
+                    .unwrap_or(V::N)
             } else if k < 0.0 {
-                if k.fract() != 0.0 { return V::N; }
+                if k.fract() != 0.0 {
+                    return V::N;
+                }
                 let i = xs.len() as f64 + k;
-                if i < 0.0 { V::N } else { xs.get(i as usize).cloned().filter(|x| !matches!(x, V::U)).unwrap_or(V::N) }
+                if i < 0.0 {
+                    V::N
+                } else {
+                    xs.get(i as usize)
+                        .cloned()
+                        .filter(|x| !matches!(x, V::U))
+                        .unwrap_or(V::N)
+                }
             } else {
                 V::N
             }
         }
         Has => {
-            let have: Vec<String> = match &arg(a, 0) { V::A(x) => x.iter().map(|y| txt(y).trim().to_lowercase()).collect(), _ => vec![] };
+            let have: Vec<String> = match &arg(a, 0) {
+                V::A(x) => x.iter().map(|y| txt(y).trim().to_lowercase()).collect(),
+                _ => vec![],
+            };
             let mut want = vec![];
-            for x in &a[1.min(a.len())..] { match x { V::A(xs) => want.extend(xs.iter().cloned()), _ => want.push(x.clone()) } }
-            V::B(want.iter().any(|x| have.contains(&txt(x).trim().to_lowercase())))
+            for x in &a[1.min(a.len())..] {
+                match x {
+                    V::A(xs) => want.extend(xs.iter().cloned()),
+                    _ => want.push(x.clone()),
+                }
+            }
+            V::B(
+                want.iter()
+                    .any(|x| have.contains(&txt(x).trim().to_lowercase())),
+            )
         }
         Contains => {
             let l = arg(a, 0);
@@ -741,24 +1046,60 @@ pub fn call(f: F, a: &[V], s: &dyn Scope, fl: Flavor) -> V {
                 V::A(xs) => xs.iter().any(|x| txt(x).trim() == v),
                 _ => {
                     let t = txt(&l);
-                    if t.contains(':') || t.contains(',') { t.split([':', ',']).any(|x| x.trim() == v) } else { t.contains(&txt(&arg(a, 1))) }
+                    if t.contains(':') || t.contains(',') {
+                        t.split([':', ',']).any(|x| x.trim() == v)
+                    } else {
+                        t.contains(&txt(&arg(a, 1)))
+                    }
                 }
             })
         }
-        Worst => V::F(hist_digits(&arg(a, 0), &arg(a, 1)).into_iter().fold(0.0, f64::max)),
-        CountAtLeast => { let lv = js::to_number(&arg(a, 1)); V::F(hist_digits(&arg(a, 0), &arg(a, 2)).into_iter().filter(|d| *d >= lv).count() as f64) }
-        Text => match &arg(a, 0) { V::D(t) => V::s(&js::iso(*t)[..10].replace('-', "")), x => V::s(&txt_or_empty(x)) },
+        Worst => V::F(
+            hist_digits(&arg(a, 0), &arg(a, 1))
+                .into_iter()
+                .fold(0.0, f64::max),
+        ),
+        CountAtLeast => {
+            let lv = js::to_number(&arg(a, 1));
+            V::F(
+                hist_digits(&arg(a, 0), &arg(a, 2))
+                    .into_iter()
+                    .filter(|d| *d >= lv)
+                    .count() as f64,
+            )
+        }
+        Text => match &arg(a, 0) {
+            V::D(t) => V::s(&js::iso(*t)[..10].replace('-', "")),
+            x => V::s(&txt_or_empty(x)),
+        },
         Zip => {
             let x = as_list(&arg(a, 0));
             let y = as_list(&arg(a, 1));
-            let na = match a.get(2) { None | Some(V::U) => "code".to_string(), Some(v) => js::to_string(v) };
-            let nb = match a.get(3) { None | Some(V::U) => "date".to_string(), Some(v) => js::to_string(v) };
-            V::A(Rc::new(x.into_iter().enumerate().map(|(i, v)| {
-                let mut o = super::js::Obj::new();
-                o.insert(Rc::from(na.as_str()), v);
-                o.insert(Rc::from(nb.as_str()), y.get(i).cloned().filter(|z| !matches!(z, V::U)).unwrap_or(V::N));
-                V::O(Rc::new(o))
-            }).collect()))
+            let na = match a.get(2) {
+                None | Some(V::U) => "code".to_string(),
+                Some(v) => js::to_string(v),
+            };
+            let nb = match a.get(3) {
+                None | Some(V::U) => "date".to_string(),
+                Some(v) => js::to_string(v),
+            };
+            V::A(Rc::new(
+                x.into_iter()
+                    .enumerate()
+                    .map(|(i, v)| {
+                        let mut o = super::js::Obj::new();
+                        o.insert(Rc::from(na.as_str()), v);
+                        o.insert(
+                            Rc::from(nb.as_str()),
+                            y.get(i)
+                                .cloned()
+                                .filter(|z| !matches!(z, V::U))
+                                .unwrap_or(V::N),
+                        );
+                        V::O(Rc::new(o))
+                    })
+                    .collect(),
+            ))
         }
         AnyPair => V::B(pair_hits(s, &arg(a, 0), &arg(a, 1), &arg(a, 2), &arg(a, 3)) > 0.0),
         CountPairs => V::F(pair_hits(s, &arg(a, 0), &arg(a, 1), &arg(a, 2), &arg(a, 3))),
@@ -775,34 +1116,68 @@ pub fn call(f: F, a: &[V], s: &dyn Scope, fl: Flavor) -> V {
             if !pinned.is_nullish() && !pinned.is_empty_str() {
                 return V::s(&js::to_string(&pinned));
             }
-            let key = match &arg(a, 1) { V::U | V::N => String::new(), x @ (V::A(_) | V::O(_)) => serde_json::to_string(&js::to_json(x)).unwrap_or_default(), x => js::to_string(x) };
+            let key = match &arg(a, 1) {
+                V::U | V::N => String::new(),
+                x @ (V::A(_) | V::O(_)) => {
+                    serde_json::to_string(&js::to_json(x)).unwrap_or_default()
+                }
+                x => js::to_string(x),
+            };
             let k = if key.is_empty() { whole } else { key };
             V::s(&pick_arm(&arms, &k, &n))
         }
-        Blank => { let p = txt_or_empty(&arg(a, 0)); V::B(s.blank(&p)) }
+        Blank => {
+            let p = txt_or_empty(&arg(a, 0));
+            V::B(s.blank(&p))
+        }
         MFloor => V::F(js::to_number(&arg(a, 0)).floor()),
         MCeil => V::F(js::to_number(&arg(a, 0)).ceil()),
         MRound => V::F(js::js_round(js::to_number(&arg(a, 0)))),
         MAbs => V::F(js::to_number(&arg(a, 0)).abs()),
         MTrunc => V::F(js::to_number(&arg(a, 0)).trunc()),
-        MSign => { let x = js::to_number(&arg(a, 0)); V::F(if x.is_nan() { x } else if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { x }) }
+        MSign => {
+            let x = js::to_number(&arg(a, 0));
+            V::F(if x.is_nan() {
+                x
+            } else if x > 0.0 {
+                1.0
+            } else if x < 0.0 {
+                -1.0
+            } else {
+                x
+            })
+        }
         MSqrt => V::F(js::to_number(&arg(a, 0)).sqrt()),
         MLog => V::F(js::to_number(&arg(a, 0)).ln()),
         MLog10 => V::F(js::to_number(&arg(a, 0)).log10()),
         MExp => V::F(js::to_number(&arg(a, 0)).exp()),
         MPow => V::F(js::to_number(&arg(a, 0)).powf(js::to_number(&arg(a, 1)))),
-        MMin | MMax => { let xs: Vec<f64> = a.iter().map(js::to_number).collect(); V::F(minmax(&xs, f == MMax)) }
+        MMin | MMax => {
+            let xs: Vec<f64> = a.iter().map(js::to_number).collect();
+            V::F(minmax(&xs, f == MMax))
+        }
     }
 }
 fn sep_of(v: Option<&V>) -> String {
     match v {
         None | Some(V::U) => ":".into(),
-        Some(x) => { let t = txt(x); if t.is_empty() { ":".into() } else { t } }
+        Some(x) => {
+            let t = txt(x);
+            if t.is_empty() {
+                ":".into()
+            } else {
+                t
+            }
+        }
     }
 }
 /// Math.min / Math.max: NaN wins, no values give ±Infinity
 fn minmax(xs: &[f64], max: bool) -> f64 {
-    let mut r = if max { f64::NEG_INFINITY } else { f64::INFINITY };
+    let mut r = if max {
+        f64::NEG_INFINITY
+    } else {
+        f64::INFINITY
+    };
     for &x in xs {
         if x.is_nan() {
             return f64::NAN;

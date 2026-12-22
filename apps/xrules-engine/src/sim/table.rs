@@ -22,17 +22,29 @@ macro_rules! rx {
     };
 }
 rx!(rx_ci, r"(?i)^(!?C IN|!?C TXT)\s*([\s\S]*)$");
-rx!(rx_within, r"(?i)^WITHIN\s+(?:(DAY|MONTH|YEAR)S?\s+)?(-?\d+(?:\.\d+)?)\s*(?:(DAY|MONTH|YEAR)S?)?$");
-rx!(rx_since, r"(?i)^SINCE\s+(DAY|MONTH|YEAR)S?\s*(>=|<=|!=|>|<|=)\s*(-?\d+(?:\.\d+)?)$");
+rx!(
+    rx_within,
+    r"(?i)^WITHIN\s+(?:(DAY|MONTH|YEAR)S?\s+)?(-?\d+(?:\.\d+)?)\s*(?:(DAY|MONTH|YEAR)S?)?$"
+);
+rx!(
+    rx_since,
+    r"(?i)^SINCE\s+(DAY|MONTH|YEAR)S?\s*(>=|<=|!=|>|<|=)\s*(-?\d+(?:\.\d+)?)$"
+);
 rx!(rx_starts, r"(?i)^STARTS\s*([\s\S]*)$");
-rx!(rx_btw, r"(?i)^(!?BTW(?:\s+LO|\s+RO)?)\s*([\s\S]*?)\s+AND\s*([\s\S]*)$");
+rx!(
+    rx_btw,
+    r"(?i)^(!?BTW(?:\s+LO|\s+RO)?)\s*([\s\S]*?)\s+AND\s*([\s\S]*)$"
+);
 rx!(rx_op, r"(?i)^(>=|<=|!=|>|<|=|!IN|IN)\s*([\s\S]*)$");
 rx!(rx_rel, r"^(\d+)\s*(day|week|month|year)s?\s+ago$");
 rx!(rx_rel_in, r"^in\s+(\d+)\s*(day|week|month|year)s?$");
 rx!(rx_formula1, r"[*/+×÷()]|\s-\s");
 rx!(rx_formula2, r"^[A-Z_]+\(");
 rx!(rx_letter, r"[A-Za-z_]");
-rx!(rx_plain_number, r"^-?(?:0|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*)(?:\.\d+)?$|^-?0?\.\d+$");
+rx!(
+    rx_plain_number,
+    r"^-?(?:0|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*)(?:\.\d+)?$|^-?0?\.\d+$"
+);
 
 /// table-eval `num`: blank is not a number; commas are dropped
 pub fn tnum(v: &V) -> f64 {
@@ -43,7 +55,11 @@ pub fn tnum(v: &V) -> f64 {
     }
 }
 fn tnum_s(s: &str) -> f64 {
-    if s.is_empty() { f64::NAN } else { js::str_to_num(&s.replace(',', "")) }
+    if s.is_empty() {
+        f64::NAN
+    } else {
+        js::str_to_num(&s.replace(',', ""))
+    }
 }
 fn unq(s: &str) -> String {
     let t = s.trim();
@@ -75,12 +91,22 @@ pub fn is_else(c: &Value) -> bool {
 }
 /// expr.ts `asWordValue`
 pub fn as_word_value(v: V, ty: Option<&str>) -> V {
-    let numeric = matches!(ty, Some("number" | "money" | "integer" | "decimal" | "percent"));
+    let numeric = matches!(
+        ty,
+        Some("number" | "money" | "integer" | "decimal" | "percent")
+    );
     if numeric {
         return match &v {
             V::U | V::N => V::F(0.0),
             V::S(s) if s.is_empty() => V::F(0.0),
-            V::S(s) => { let n = expr::num(&V::s(s)); if n.is_nan() { v } else { V::F(n) } }
+            V::S(s) => {
+                let n = expr::num(&V::s(s));
+                if n.is_nan() {
+                    v
+                } else {
+                    V::F(n)
+                }
+            }
             _ => v,
         };
     }
@@ -101,7 +127,13 @@ fn rel_date(s: &str) -> Option<(i64, char)> {
     if t == "today" {
         return Some((0, 'd'));
     }
-    let (m, sign) = if let Some(m) = rx_rel().captures(&t) { (m, -1) } else if let Some(m) = rx_rel_in().captures(&t) { (m, 1) } else { return None };
+    let (m, sign) = if let Some(m) = rx_rel().captures(&t) {
+        (m, -1)
+    } else if let Some(m) = rx_rel_in().captures(&t) {
+        (m, 1)
+    } else {
+        return None;
+    };
     let n: i64 = m[1].parse().ok()?;
     Some((sign * n, m[2].chars().next().unwrap()))
 }
@@ -120,7 +152,9 @@ pub fn is_formula_arg(arg: &str, op: &str) -> bool {
     if a.is_empty() || !tnum_s(a).is_nan() || rel_date(a).is_some() {
         return false;
     }
-    rx_formula1().is_match(a) || rx_formula2().is_match(a) || (matches!(op, ">" | ">=" | "<" | "<=") && rx_letter().is_match(a))
+    rx_formula1().is_match(a)
+        || rx_formula2().is_match(a)
+        || (matches!(op, ">" | ">=" | "<" | "<=") && rx_letter().is_match(a))
 }
 
 /// A cell read once.
@@ -128,21 +162,55 @@ pub fn is_formula_arg(arg: &str, op: &str) -> bool {
 pub enum Cell {
     Any,
     Raw(Value),
-    CIn { neg: bool, want: String, text: bool },
-    Within { unit: char, n: f64 },
-    Since { unit: char, rest: Box<Cell> },
+    CIn {
+        neg: bool,
+        want: String,
+        text: bool,
+    },
+    Within {
+        unit: char,
+        n: f64,
+    },
+    Since {
+        unit: char,
+        rest: Box<Cell>,
+    },
     Starts(String),
     /// a cell whose list form differs ("!= x" over a list is "none is x")
-    Text { s: String, kind: Box<Kind>, pos: Option<Box<Cell>>, neg: bool, nullish: bool },
+    Text {
+        s: String,
+        kind: Box<Kind>,
+        pos: Option<Box<Cell>>,
+        neg: bool,
+        nullish: bool,
+    },
 }
 #[derive(Debug)]
 pub enum Kind {
     Null,
     NotNull,
-    Btw { op: String, a: f64, b: f64 },
-    Eq { neg: bool, arg: String, f: Option<E> },
-    In { neg: bool, items: Vec<String> },
-    Rel { op: String, arg: String, rel: Option<(i64, char)>, f: Option<E>, date8: Option<f64>, n: f64 },
+    Btw {
+        op: String,
+        a: f64,
+        b: f64,
+    },
+    Eq {
+        neg: bool,
+        arg: String,
+        f: Option<E>,
+    },
+    In {
+        neg: bool,
+        items: Vec<String>,
+    },
+    Rel {
+        op: String,
+        arg: String,
+        rel: Option<(i64, char)>,
+        f: Option<E>,
+        date8: Option<f64>,
+        n: f64,
+    },
     Same(String),
 }
 
@@ -154,7 +222,10 @@ pub fn parse_cell(c: &Value, fx: &HashMap<String, E>) -> Result<Cell, String> {
     if blank(c) || is_else(c) {
         return Ok(Cell::Any);
     }
-    let s = match c { Value::String(s) => s.trim().to_string(), _ => return Ok(Cell::Raw(c.clone())) };
+    let s = match c {
+        Value::String(s) => s.trim().to_string(),
+        _ => return Ok(Cell::Raw(c.clone())),
+    };
     parse_text(&s, fx)
 }
 fn parse_text(s: &str, fx: &HashMap<String, E>) -> Result<Cell, String> {
@@ -162,20 +233,46 @@ fn parse_text(s: &str, fx: &HashMap<String, E>) -> Result<Cell, String> {
     if let Some(m) = rx_ci().captures(s) {
         let k = m[1].to_uppercase();
         let w = m[2].trim();
-        let w = if (w.starts_with('"') && w.ends_with('"') && w.len() >= 2) || (w.starts_with('\'') && w.ends_with('\'') && w.len() >= 2) { &w[1..w.len() - 1] } else { w };
-        return Ok(Cell::CIn { neg: k.starts_with('!'), want: w.to_lowercase(), text: k.ends_with("TXT") });
+        let w = if (w.starts_with('"') && w.ends_with('"') && w.len() >= 2)
+            || (w.starts_with('\'') && w.ends_with('\'') && w.len() >= 2)
+        {
+            &w[1..w.len() - 1]
+        } else {
+            w
+        };
+        return Ok(Cell::CIn {
+            neg: k.starts_with('!'),
+            want: w.to_lowercase(),
+            text: k.ends_with("TXT"),
+        });
     }
     if let Some(m) = rx_within().captures(s) {
-        let unit = m.get(1).or(m.get(3)).map(|x| x.as_str().to_uppercase()).unwrap_or_else(|| "DAY".into());
-        return Ok(Cell::Within { unit: unit.chars().next().unwrap(), n: m[2].parse().unwrap_or(f64::NAN) });
+        let unit = m
+            .get(1)
+            .or(m.get(3))
+            .map(|x| x.as_str().to_uppercase())
+            .unwrap_or_else(|| "DAY".into());
+        return Ok(Cell::Within {
+            unit: unit.chars().next().unwrap(),
+            n: m[2].parse().unwrap_or(f64::NAN),
+        });
     }
     if let Some(m) = rx_since().captures(s) {
         let rest = parse_text(&format!("{} {}", &m[2], &m[3]), fx)?;
-        return Ok(Cell::Since { unit: m[1].to_uppercase().chars().next().unwrap(), rest: Box::new(rest) });
+        return Ok(Cell::Since {
+            unit: m[1].to_uppercase().chars().next().unwrap(),
+            rest: Box::new(rest),
+        });
     }
     if let Some(m) = rx_starts().captures(s) {
         let w = m[1].trim();
-        let w = if (w.starts_with('"') && w.ends_with('"') && w.len() >= 2) || (w.starts_with('\'') && w.ends_with('\'') && w.len() >= 2) { &w[1..w.len() - 1] } else { w };
+        let w = if (w.starts_with('"') && w.ends_with('"') && w.len() >= 2)
+            || (w.starts_with('\'') && w.ends_with('\'') && w.len() >= 2)
+        {
+            &w[1..w.len() - 1]
+        } else {
+            w
+        };
         return Ok(Cell::Starts(w.to_lowercase()));
     }
     if s.to_uppercase().starts_with("GROUP:") || s.contains("GROUP:") {
@@ -188,7 +285,11 @@ fn parse_text(s: &str, fx: &HashMap<String, E>) -> Result<Cell, String> {
     };
     // over a list: "!= x" / "!IN a,b" ask whether none of the items is
     let pos = if neg && !nullish {
-        let p = if s.starts_with("!=") { format!("={}", &s[2..]) } else { format!("IN{}", &s[3..]) };
+        let p = if s.starts_with("!=") {
+            format!("={}", &s[2..])
+        } else {
+            format!("IN{}", &s[3..])
+        };
         Some(Box::new(parse_text(&p, fx)?))
     } else {
         None
@@ -198,30 +299,65 @@ fn parse_text(s: &str, fx: &HashMap<String, E>) -> Result<Cell, String> {
     } else if u == "!NULL" || u == "NOT NULL" {
         Kind::NotNull
     } else if let Some(m) = rx_btw().captures(s) {
-        Kind::Btw { op: m[1].to_uppercase().split_whitespace().collect::<Vec<_>>().join(" "), a: tnum_s(&m[2]), b: tnum_s(&m[3]) }
+        Kind::Btw {
+            op: m[1]
+                .to_uppercase()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+            a: tnum_s(&m[2]),
+            b: tnum_s(&m[3]),
+        }
     } else if let Some(m) = rx_op().captures(s) {
         let op = m[1].to_uppercase();
         let arg = m[2].to_string();
         let formula = |op: &str| -> Result<Option<E>, String> {
             if is_formula_arg(&arg, op) {
-                fx.get(arg.as_str()).cloned().map(Some).ok_or_else(|| format!("no compiled formula for \"{}\"", arg))
+                fx.get(arg.as_str())
+                    .cloned()
+                    .map(Some)
+                    .ok_or_else(|| format!("no compiled formula for \"{}\"", arg))
             } else {
                 Ok(None)
             }
         };
         match op.as_str() {
-            "=" | "!=" => Kind::Eq { neg: op == "!=", f: formula(&op)?, arg },
-            "IN" | "!IN" => Kind::In { neg: op == "!IN", items: list(&arg) },
+            "=" | "!=" => Kind::Eq {
+                neg: op == "!=",
+                f: formula(&op)?,
+                arg,
+            },
+            "IN" | "!IN" => Kind::In {
+                neg: op == "!IN",
+                items: list(&arg),
+            },
             _ => {
                 let digits = arg.chars().filter(|c| c.is_ascii_digit()).count();
-                let date8 = if digits == 8 { js::to_date(&V::s(&arg)) } else { None };
-                Kind::Rel { rel: rel_date(&arg), f: formula(&op)?, date8, n: tnum_s(&arg), op, arg }
+                let date8 = if digits == 8 {
+                    js::to_date(&V::s(&arg))
+                } else {
+                    None
+                };
+                Kind::Rel {
+                    rel: rel_date(&arg),
+                    f: formula(&op)?,
+                    date8,
+                    n: tnum_s(&arg),
+                    op,
+                    arg,
+                }
             }
         }
     } else {
         Kind::Same(s.to_string())
     };
-    Ok(Cell::Text { s: s.to_string(), kind: Box::new(kind), pos, neg, nullish })
+    Ok(Cell::Text {
+        s: s.to_string(),
+        kind: Box::new(kind),
+        pos,
+        neg,
+        nullish,
+    })
 }
 
 /// the scope a formula in a cell reads: the table's input (words read as word values)
@@ -279,12 +415,33 @@ pub fn match_cell(c: &Cell, actual: &V, sc: &CellScope) -> bool {
                 false
             } else {
                 match actual {
-                    V::A(xs) => xs.iter().any(|x| (if x.is_nullish() { String::new() } else { js::to_string(x) }).trim().to_lowercase() == *want),
-                    V::S(s) if s.contains(':') || s.contains(',') => s.split([':', ',']).any(|x| x.trim().to_lowercase() == *want),
-                    x => (if x.is_nullish() { String::new() } else { js::to_string(x) }).to_lowercase().contains(want.as_str()),
+                    V::A(xs) => xs.iter().any(|x| {
+                        (if x.is_nullish() {
+                            String::new()
+                        } else {
+                            js::to_string(x)
+                        })
+                        .trim()
+                        .to_lowercase()
+                            == *want
+                    }),
+                    V::S(s) if s.contains(':') || s.contains(',') => s
+                        .split([':', ','])
+                        .any(|x| x.trim().to_lowercase() == *want),
+                    x => (if x.is_nullish() {
+                        String::new()
+                    } else {
+                        js::to_string(x)
+                    })
+                    .to_lowercase()
+                    .contains(want.as_str()),
                 }
             };
-            if *neg { !has } else { has }
+            if *neg {
+                !has
+            } else {
+                has
+            }
         }
         Cell::Within { unit, n } if !matches!(actual, V::A(_)) => match ago(*unit, actual, sc) {
             Some(a) => a >= 0.0 && a <= *n,
@@ -294,12 +451,31 @@ pub fn match_cell(c: &Cell, actual: &V, sc: &CellScope) -> bool {
             Some(a) => match_cell(rest, &V::F(a), sc),
             None => false,
         },
-        Cell::Starts(w) => !w.is_empty() && (if actual.is_nullish() { String::new() } else { js::to_string(actual) }).to_lowercase().starts_with(w.as_str()),
+        Cell::Starts(w) => {
+            !w.is_empty()
+                && (if actual.is_nullish() {
+                    String::new()
+                } else {
+                    js::to_string(actual)
+                })
+                .to_lowercase()
+                .starts_with(w.as_str())
+        }
         Cell::Within { .. } | Cell::Since { .. } => {
             // over a list: any item
-            if let V::A(xs) = actual { xs.iter().any(|x| match_cell(c, x, sc)) } else { false }
+            if let V::A(xs) = actual {
+                xs.iter().any(|x| match_cell(c, x, sc))
+            } else {
+                false
+            }
         }
-        Cell::Text { s, kind, pos, neg, nullish } => {
+        Cell::Text {
+            s,
+            kind,
+            pos,
+            neg,
+            nullish,
+        } => {
             // a list (the reasons so far): "is" / "is one of" hold when any item does, "is not" when none does
             if let V::A(xs) = actual {
                 if !*nullish {
@@ -309,7 +485,12 @@ pub fn match_cell(c: &Cell, actual: &V, sc: &CellScope) -> bool {
                 }
             }
             let _ = s;
-            let empty = match actual { V::U | V::N => true, V::S(x) => x.is_empty(), V::A(x) => x.is_empty(), _ => false };
+            let empty = match actual {
+                V::U | V::N => true,
+                V::S(x) => x.is_empty(),
+                V::A(x) => x.is_empty(),
+                _ => false,
+            };
             match kind.as_ref() {
                 Kind::Null => empty,
                 Kind::NotNull => !empty,
@@ -318,24 +499,66 @@ pub fn match_cell(c: &Cell, actual: &V, sc: &CellScope) -> bool {
                     if v.is_nan() {
                         return op.starts_with('!');
                     }
-                    let inside = match op.trim_start_matches('!') { "BTW LO" => v > *a && v <= *b, "BTW RO" => v >= *a && v < *b, _ => v >= *a && v <= *b };
-                    if op.starts_with('!') { !inside } else { inside }
+                    let inside = match op.trim_start_matches('!') {
+                        "BTW LO" => v > *a && v <= *b,
+                        "BTW RO" => v >= *a && v < *b,
+                        _ => v >= *a && v <= *b,
+                    };
+                    if op.starts_with('!') {
+                        !inside
+                    } else {
+                        inside
+                    }
                 }
                 Kind::Eq { neg, arg, f } => {
-                    let hit = match f { Some(e) => same(actual, &js::to_string(&formula_value(e, sc))), None => same(actual, arg) };
-                    if *neg { !hit } else { hit }
+                    let hit = match f {
+                        Some(e) => same(actual, &js::to_string(&formula_value(e, sc))),
+                        None => same(actual, arg),
+                    };
+                    if *neg {
+                        !hit
+                    } else {
+                        hit
+                    }
                 }
                 Kind::In { neg, items } => {
                     let hit = items.iter().any(|x| same(actual, x));
-                    if *neg { !hit } else { hit }
+                    if *neg {
+                        !hit
+                    } else {
+                        hit
+                    }
                 }
-                Kind::Rel { op, rel, f, date8, n, .. } => {
-                    let rd = rel.map(|r| rel_to_time(r, sc.today)).or_else(|| f.as_ref().and_then(|e| if let V::D(t) = formula_value(e, sc) { Some(t) } else { None }));
+                Kind::Rel {
+                    op,
+                    rel,
+                    f,
+                    date8,
+                    n,
+                    ..
+                } => {
+                    let rd = rel.map(|r| rel_to_time(r, sc.today)).or_else(|| {
+                        f.as_ref().and_then(|e| {
+                            if let V::D(t) = formula_value(e, sc) {
+                                Some(t)
+                            } else {
+                                None
+                            }
+                        })
+                    });
                     let ad = js::to_date(actual);
                     if rd.is_some() || (ad.is_some() && date8.is_some()) {
-                        let x = match ad { Some(x) => x, None => return false };
+                        let x = match ad {
+                            Some(x) => x,
+                            None => return false,
+                        };
                         let y = rd.or(*date8).unwrap();
-                        return match op.as_str() { ">" => x > y, ">=" => x >= y, "<" => x < y, _ => x <= y };
+                        return match op.as_str() {
+                            ">" => x > y,
+                            ">=" => x >= y,
+                            "<" => x < y,
+                            _ => x <= y,
+                        };
                     }
                     let mut a = *n;
                     if a.is_nan() {
@@ -347,7 +570,12 @@ pub fn match_cell(c: &Cell, actual: &V, sc: &CellScope) -> bool {
                     if v.is_nan() || a.is_nan() {
                         return false;
                     }
-                    match op.as_str() { ">" => v > a, ">=" => v >= a, "<" => v < a, _ => v <= a }
+                    match op.as_str() {
+                        ">" => v > a,
+                        ">=" => v >= a,
+                        "<" => v < a,
+                        _ => v <= a,
+                    }
                 }
                 Kind::Same(x) => same(actual, x),
             }
@@ -399,22 +627,73 @@ fn cond_of(name: &str, cell: &Value, fx: &HashMap<String, E>) -> Result<Cond, St
         return Err("lists with [] and aggregates are not in the batch path".into());
     }
     let (q, path) = match name.split_once(':') {
-        Some((k, p)) if matches!(k, "any" | "all" | "count") => (Some(k.to_string()), p.to_string()),
+        Some((k, p)) if matches!(k, "any" | "all" | "count") => {
+            (Some(k.to_string()), p.to_string())
+        }
         _ => (None, name.to_string()),
     };
-    let text = match cell { Value::String(s) => s.clone(), Value::Null => String::new(), x => x.to_string() };
+    let text = match cell {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        x => x.to_string(),
+    };
     let where_ = regex_where().is_match(&text);
     if let Some(k) = &q {
         if k == "count" || where_ || path.contains('+') {
-            let (conds, count) = if where_ { where_parts(&text) } else { (vec![], if k == "count" { text.clone() } else { String::new() }) };
-            let conds = conds.into_iter().map(|(f, c)| Ok((f, parse_text(c.trim(), fx)?))).collect::<Result<Vec<_>, String>>()?;
-            let count = parse_text(if count.is_empty() { "> 0" } else { count.trim() }, fx)?;
-            return Ok(Cond { name: name.into(), cell: Cell::Any, list: Some(ListCond { kind: k.clone(), path, conds, count, is_where: where_ }) });
+            let (conds, count) = if where_ {
+                where_parts(&text)
+            } else {
+                (
+                    vec![],
+                    if k == "count" {
+                        text.clone()
+                    } else {
+                        String::new()
+                    },
+                )
+            };
+            let conds = conds
+                .into_iter()
+                .map(|(f, c)| Ok((f, parse_text(c.trim(), fx)?)))
+                .collect::<Result<Vec<_>, String>>()?;
+            let count = parse_text(
+                if count.is_empty() {
+                    "> 0"
+                } else {
+                    count.trim()
+                },
+                fx,
+            )?;
+            return Ok(Cond {
+                name: name.into(),
+                cell: Cell::Any,
+                list: Some(ListCond {
+                    kind: k.clone(),
+                    path,
+                    conds,
+                    count,
+                    is_where: where_,
+                }),
+            });
         }
         // any:/all: over a plain list word
-        return Ok(Cond { name: name.into(), cell: parse_cell(cell, fx)?, list: Some(ListCond { kind: k.clone(), path, conds: vec![], count: Cell::Any, is_where: false }) });
+        return Ok(Cond {
+            name: name.into(),
+            cell: parse_cell(cell, fx)?,
+            list: Some(ListCond {
+                kind: k.clone(),
+                path,
+                conds: vec![],
+                count: Cell::Any,
+                is_where: false,
+            }),
+        });
     }
-    Ok(Cond { name: name.into(), cell: parse_cell(cell, fx)?, list: None })
+    Ok(Cond {
+        name: name.into(),
+        cell: parse_cell(cell, fx)?,
+        list: None,
+    })
 }
 fn regex_where() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
@@ -422,18 +701,27 @@ fn regex_where() -> &'static Regex {
 }
 fn where_parts(cell: &str) -> (Vec<(String, String)>, String) {
     static W: OnceLock<Regex> = OnceLock::new();
-    let body = W.get_or_init(|| re(r"(?i)^WHERE\b\s*")).replace(cell.trim(), "").to_string();
+    let body = W
+        .get_or_init(|| re(r"(?i)^WHERE\b\s*"))
+        .replace(cell.trim(), "")
+        .to_string();
     let mut conds = vec![];
     let mut count = String::new();
     static C: OnceLock<Regex> = OnceLock::new();
     static Q: OnceLock<Regex> = OnceLock::new();
     static S: OnceLock<Regex> = OnceLock::new();
     for part in body.split(';').map(|x| x.trim()).filter(|x| !x.is_empty()) {
-        if let Some(m) = C.get_or_init(|| re(r"(?i)^COUNT\s*([\s\S]*)$")).captures(part) {
+        if let Some(m) = C
+            .get_or_init(|| re(r"(?i)^COUNT\s*([\s\S]*)$"))
+            .captures(part)
+        {
             count = m[1].trim().to_string();
             continue;
         }
-        let m = Q.get_or_init(|| re(r#"^"([^"]+)"\s*([\s\S]*)$"#)).captures(part).or_else(|| S.get_or_init(|| re(r"^(\S+)\s*([\s\S]*)$")).captures(part));
+        let m = Q
+            .get_or_init(|| re(r#"^"([^"]+)"\s*([\s\S]*)$"#))
+            .captures(part)
+            .or_else(|| S.get_or_init(|| re(r"^(\S+)\s*([\s\S]*)$")).captures(part));
         if let Some(m) = m {
             conds.push((m[1].to_string(), m[2].to_string()));
         }
@@ -442,21 +730,51 @@ fn where_parts(cell: &str) -> (Vec<(String, String)>, String) {
 }
 
 impl Table {
-    pub fn load(def: &Value, formulas: &HashMap<String, E>, results: HashMap<String, (E, bool)>) -> Result<Table, String> {
-        if def.get("perItem").and_then(|p| p.get("list")).map_or(false, |l| !l.is_null()) {
+    pub fn load(
+        def: &Value,
+        formulas: &HashMap<String, E>,
+        results: HashMap<String, (E, bool)>,
+    ) -> Result<Table, String> {
+        if def
+            .get("perItem")
+            .and_then(|p| p.get("list"))
+            .map_or(false, |l| !l.is_null())
+        {
             return Err("tables run per list item are not in the batch path".into());
         }
         let arr = |v: Option<&Value>| v.and_then(|x| x.as_array()).cloned().unwrap_or_default();
-        let cols: Vec<String> = arr(def.get("inputs")).iter().map(|c| c.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string()).collect();
-        let outs: Vec<String> = arr(def.get("outputs")).iter().map(|c| c.get("name").map(|n| js::to_string(&js::from_json(n))).unwrap_or_default()).collect();
-        let policy = def.get("hitPolicy").and_then(|p| p.as_str()).unwrap_or("STANDARD").to_uppercase();
+        let cols: Vec<String> = arr(def.get("inputs"))
+            .iter()
+            .map(|c| {
+                c.get("name")
+                    .and_then(|n| n.as_str())
+                    .unwrap_or("")
+                    .to_string()
+            })
+            .collect();
+        let outs: Vec<String> = arr(def.get("outputs"))
+            .iter()
+            .map(|c| {
+                c.get("name")
+                    .map(|n| js::to_string(&js::from_json(n)))
+                    .unwrap_or_default()
+            })
+            .collect();
+        let policy = def
+            .get("hitPolicy")
+            .and_then(|p| p.as_str())
+            .unwrap_or("STANDARD")
+            .to_uppercase();
         let first = matches!(policy.as_str(), "FIRST" | "FIRST_MATCH" | "UNIQUE" | "ANY");
         let mut rows = vec![];
         let mut uses_reasons = false;
         for r in arr(def.get("rules")) {
             let inputs = arr(r.get("inputs"));
             let is_else_row = inputs.iter().any(is_else);
-            let mut main = Group { any: r.get("match").and_then(|m| m.as_str()) == Some("any"), cells: vec![] };
+            let mut main = Group {
+                any: r.get("match").and_then(|m| m.as_str()) == Some("any"),
+                cells: vec![],
+            };
             for (i, c) in cols.iter().enumerate() {
                 let cell = inputs.get(i).cloned().unwrap_or(Value::Null);
                 if blank(&cell) || is_else(&cell) {
@@ -465,7 +783,10 @@ impl Table {
                 main.cells.push(cond_of(c, &cell, formulas)?);
             }
             for m in arr(r.get("more")) {
-                let name = m.get("name").map(|n| js::to_string(&js::from_json(n))).unwrap_or_default();
+                let name = m
+                    .get("name")
+                    .map(|n| js::to_string(&js::from_json(n)))
+                    .unwrap_or_default();
                 let cell = m.get("cell").cloned().unwrap_or(Value::Null);
                 if name.is_empty() || name == "undefined" || blank(&cell) {
                     continue;
@@ -477,7 +798,10 @@ impl Table {
                 groups.push(main);
             }
             for g in arr(r.get("or")) {
-                let mut gg = Group { any: g.get("match").and_then(|m| m.as_str()) == Some("any"), cells: vec![] };
+                let mut gg = Group {
+                    any: g.get("match").and_then(|m| m.as_str()) == Some("any"),
+                    cells: vec![],
+                };
                 if let Some(w) = g.get("when").and_then(|w| w.as_object()) {
                     for (name, cell) in w {
                         if blank(cell) {
@@ -490,33 +814,68 @@ impl Table {
                     groups.push(gg);
                 }
             }
-            let strs = |k: &str| arr(r.get(k)).iter().map(|x| js::to_string(&js::from_json(x))).collect::<Vec<_>>();
+            let strs = |k: &str| {
+                arr(r.get(k))
+                    .iter()
+                    .map(|x| js::to_string(&js::from_json(x)))
+                    .collect::<Vec<_>>()
+            };
             let reasons = strs("reasons");
             let clear = strs("clear");
-            let decision = r.get("decision").and_then(|d| d.as_str()).map(|d| d.trim().to_string()).filter(|d| !d.is_empty());
+            let decision = r
+                .get("decision")
+                .and_then(|d| d.as_str())
+                .map(|d| d.trim().to_string())
+                .filter(|d| !d.is_empty());
             if !reasons.is_empty() || !clear.is_empty() || decision.is_some() {
                 uses_reasons = true;
             }
             for c in arr(r.get("outputs")).iter() {
                 if let Value::String(s) = c {
                     let t = s.trim();
-                    if !t.is_empty() && tnum_s(t).is_nan() && !(t.len() >= 2 && ((t.starts_with('"') && t.ends_with('"')) || (t.starts_with('\'') && t.ends_with('\'')))) && !results.contains_key(t) {
+                    if !t.is_empty()
+                        && tnum_s(t).is_nan()
+                        && !(t.len() >= 2
+                            && ((t.starts_with('"') && t.ends_with('"'))
+                                || (t.starts_with('\'') && t.ends_with('\''))))
+                        && !results.contains_key(t)
+                    {
                         return Err(format!("no compiled result for \"{}\"", t));
                     }
                 }
             }
-            rows.push(Row { groups, outputs: arr(r.get("outputs")), reasons, clear, decision, is_else: is_else_row });
+            rows.push(Row {
+                groups,
+                outputs: arr(r.get("outputs")),
+                reasons,
+                clear,
+                decision,
+                is_else: is_else_row,
+            });
         }
-        Ok(Table { outs, policy, first, rows, uses_reasons, results })
+        Ok(Table {
+            outs,
+            policy,
+            first,
+            rows,
+            uses_reasons,
+            results,
+        })
     }
 
     fn result_value(&self, cell: &Value, sc: &CellScope) -> V {
-        let s = match cell { Value::String(s) => s, _ => return js::from_json(cell) };
+        let s = match cell {
+            Value::String(s) => s,
+            _ => return js::from_json(cell),
+        };
         let t = s.trim();
         if t.is_empty() || !tnum_s(t).is_nan() {
             return js::from_json(cell);
         }
-        if t.len() >= 2 && ((t.starts_with('"') && t.ends_with('"') && !t[1..t.len() - 1].contains('"')) || (t.starts_with('\'') && t.ends_with('\'') && !t[1..t.len() - 1].contains('\''))) {
+        if t.len() >= 2
+            && ((t.starts_with('"') && t.ends_with('"') && !t[1..t.len() - 1].contains('"'))
+                || (t.starts_with('\'') && t.ends_with('\'') && !t[1..t.len() - 1].contains('\'')))
+        {
             return V::s(&t[1..t.len() - 1]);
         }
         match self.results.get(t) {
@@ -525,7 +884,11 @@ impl Table {
             Some((e, names_word)) => {
                 let v = formula_value(e, sc);
                 if matches!(v, V::U) || matches!(v, V::F(f) if f.is_nan()) {
-                    if *names_word { V::N } else { js::from_json(cell) }
+                    if *names_word {
+                        V::N
+                    } else {
+                        js::from_json(cell)
+                    }
                 } else {
                     v
                 }
@@ -579,17 +942,30 @@ impl Table {
         let result = if eval_all {
             V::A(Rc::new(all))
         } else if self.first {
-            hits.first().map(|h| V::O(Rc::new(self.value(&self.rows[*h], &sc)))).unwrap_or(V::N)
+            hits.first()
+                .map(|h| V::O(Rc::new(self.value(&self.rows[*h], &sc))))
+                .unwrap_or(V::N)
         } else if self.policy == "ARRAY" {
             let mut cols: Vec<(Rc<str>, Vec<V>)> = vec![];
             for h in &hits {
                 for (k, v) in self.value(&self.rows[*h], &sc) {
-                    match cols.iter_mut().find(|c| c.0 == k) { Some(c) => c.1.push(v), None => cols.push((k, vec![v])) }
+                    match cols.iter_mut().find(|c| c.0 == k) {
+                        Some(c) => c.1.push(v),
+                        None => cols.push((k, vec![v])),
+                    }
                 }
             }
-            V::O(Rc::new(cols.into_iter().map(|(k, v)| (k, V::A(Rc::new(v)))).collect()))
+            V::O(Rc::new(
+                cols.into_iter()
+                    .map(|(k, v)| (k, V::A(Rc::new(v))))
+                    .collect(),
+            ))
         } else {
-            V::A(Rc::new(hits.iter().map(|h| V::O(Rc::new(self.value(&self.rows[*h], &sc)))).collect()))
+            V::A(Rc::new(
+                hits.iter()
+                    .map(|h| V::O(Rc::new(self.value(&self.rows[*h], &sc))))
+                    .collect(),
+            ))
         };
         if !self.uses_reasons {
             return result;
@@ -608,23 +984,59 @@ impl Table {
                 }
             }
         }
-        let decided = hits.iter().rev().find_map(|h| self.rows[*h].decision.clone());
+        let decided = hits
+            .iter()
+            .rev()
+            .find_map(|h| self.rows[*h].decision.clone());
         let mut o = Obj::new();
-        let top = codes.iter().map(|c| cat.info(c)).min_by(|a, b| a.priority.partial_cmp(&b.priority).unwrap_or(std::cmp::Ordering::Equal));
+        let top = codes.iter().map(|c| cat.info(c)).min_by(|a, b| {
+            a.priority
+                .partial_cmp(&b.priority)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         let none = &cat.no_reason;
         let reasons = V::A(Rc::new(codes.iter().map(|c| V::s(c)).collect()));
         let mut extra: Vec<(&str, V)> = vec![];
         if !clears.is_empty() {
-            extra.push(("clear", V::A(Rc::new(clears.iter().map(|c| V::s(c)).collect()))));
+            extra.push((
+                "clear",
+                V::A(Rc::new(clears.iter().map(|c| V::s(c)).collect())),
+            ));
         }
         if let Some(d) = decided {
             extra.push(("setDecision", V::s(&d)));
         }
         let (reason, rtext, outcome, dres) = match &top {
-            Some(t) => (V::s(&t.code), t.text.as_deref().map(V::s).unwrap_or(V::N), V::s(&t.outcome), if t.result.as_deref().map_or(false, |r| !r.is_empty()) { V::s(t.result.as_deref().unwrap()) } else { V::s(&t.outcome) }),
-            None => (V::N, V::N, V::s(none.outcome.as_deref().unwrap_or("Approve")), V::s(none.result.as_deref().filter(|r| !r.is_empty()).or(none.outcome.as_deref()).unwrap_or("Approve"))),
+            Some(t) => (
+                V::s(&t.code),
+                t.text.as_deref().map(V::s).unwrap_or(V::N),
+                V::s(&t.outcome),
+                if t.result.as_deref().map_or(false, |r| !r.is_empty()) {
+                    V::s(t.result.as_deref().unwrap())
+                } else {
+                    V::s(&t.outcome)
+                },
+            ),
+            None => (
+                V::N,
+                V::N,
+                V::s(none.outcome.as_deref().unwrap_or("Approve")),
+                V::s(
+                    none.result
+                        .as_deref()
+                        .filter(|r| !r.is_empty())
+                        .or(none.outcome.as_deref())
+                        .unwrap_or("Approve"),
+                ),
+            ),
         };
-        let fields = [("reasons", reasons), ("reason", reason), ("reasonText", rtext), ("outcome", outcome), ("decisionResult", dres)];
+        let fields = [
+            ("reasons", reasons),
+            ("reason", reason),
+            ("reasonText", rtext),
+            ("outcome", outcome),
+            ("decisionResult", dres),
+        ];
         if self.outs.is_empty() {
             for (k, v) in fields {
                 o.insert(Rc::from(k), v);
@@ -658,7 +1070,12 @@ fn as_items(v: V) -> Vec<V> {
         V::A(a) => a.as_ref().clone(),
         V::U | V::N => vec![],
         V::S(s) if s.is_empty() => vec![],
-        V::S(s) => s.split([':', ',']).map(|x| x.trim()).filter(|x| !x.is_empty()).map(V::s).collect(),
+        V::S(s) => s
+            .split([':', ','])
+            .map(|x| x.trim())
+            .filter(|x| !x.is_empty())
+            .map(V::s)
+            .collect(),
         x => vec![x],
     }
 }
@@ -666,15 +1083,27 @@ fn list_items(path: &str, input: &Obj) -> Vec<V> {
     if path.contains('+') {
         let ps: Vec<&str> = path.split('+').map(|p| p.trim()).collect();
         let cols: Vec<Vec<V>> = ps.iter().map(|p| as_items(word(input, p))).collect();
-        let keys: Vec<&str> = ps.iter().map(|p| p.rsplit('.').next().unwrap_or(p)).collect();
+        let keys: Vec<&str> = ps
+            .iter()
+            .map(|p| p.rsplit('.').next().unwrap_or(p))
+            .collect();
         let n = cols.iter().map(|c| c.len()).max().unwrap_or(0);
-        return (0..n).map(|i| {
-            let mut o = Obj::new();
-            for (j, k) in keys.iter().enumerate() {
-                o.insert(Rc::from(*k), cols[j].get(i).cloned().filter(|x| !matches!(x, V::U)).unwrap_or(V::N));
-            }
-            V::O(Rc::new(o))
-        }).collect();
+        return (0..n)
+            .map(|i| {
+                let mut o = Obj::new();
+                for (j, k) in keys.iter().enumerate() {
+                    o.insert(
+                        Rc::from(*k),
+                        cols[j]
+                            .get(i)
+                            .cloned()
+                            .filter(|x| !matches!(x, V::U))
+                            .unwrap_or(V::N),
+                    );
+                }
+                V::O(Rc::new(o))
+            })
+            .collect();
     }
     as_items(word(input, path.trim_end_matches("[]")))
 }
@@ -688,7 +1117,10 @@ fn item_field(item: &V, f: &str) -> V {
             if let Some(v) = o.get(last) {
                 return v.clone();
             }
-            let rel = match f.find("[].") { Some(i) => &f[i + 3..], None => f };
+            let rel = match f.find("[].") {
+                Some(i) => &f[i + 3..],
+                None => f,
+            };
             getter(o, rel)
         }
         x => x.clone(),
@@ -699,17 +1131,29 @@ fn cell_holds(c: &Cond, input: &Obj, sc: &CellScope) -> bool {
         None => match_cell(&c.cell, &word(input, &c.name), sc),
         Some(l) if l.kind == "count" || l.is_where || l.path.contains('+') => {
             let items = list_items(&l.path, input);
-            let ok = |it: &V| l.conds.iter().all(|(f, cell)| match_cell(cell, &item_field(it, f), sc));
+            let ok = |it: &V| {
+                l.conds
+                    .iter()
+                    .all(|(f, cell)| match_cell(cell, &item_field(it, f), sc))
+            };
             match l.kind.as_str() {
                 "all" => !items.is_empty() && items.iter().all(ok),
                 "any" => items.iter().any(ok),
-                _ => match_cell(&l.count, &V::F(items.iter().filter(|x| ok(x)).count() as f64), sc),
+                _ => match_cell(
+                    &l.count,
+                    &V::F(items.iter().filter(|x| ok(x)).count() as f64),
+                    sc,
+                ),
             }
         }
         Some(l) => {
             // any:/all: over the word's items as resolveAll gives them (a plain path: one value)
             let es = vec![word(input, &l.path)];
-            if l.kind == "all" { es.iter().all(|e| match_cell(&c.cell, e, sc)) } else { es.iter().any(|e| match_cell(&c.cell, e, sc)) }
+            if l.kind == "all" {
+                es.iter().all(|e| match_cell(&c.cell, e, sc))
+            } else {
+                es.iter().any(|e| match_cell(&c.cell, e, sc))
+            }
         }
     }
 }
@@ -717,5 +1161,11 @@ fn row_matches(r: &Row, input: &Obj, sc: &CellScope) -> bool {
     if r.groups.is_empty() {
         return true;
     }
-    r.groups.iter().any(|g| if g.any { g.cells.iter().any(|c| cell_holds(c, input, sc)) } else { g.cells.iter().all(|c| cell_holds(c, input, sc)) })
+    r.groups.iter().any(|g| {
+        if g.any {
+            g.cells.iter().any(|c| cell_holds(c, input, sc))
+        } else {
+            g.cells.iter().all(|c| cell_holds(c, input, sc))
+        }
+    })
 }
