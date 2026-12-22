@@ -1,25 +1,31 @@
 'use client';
+// Three addresses, one file: Organization (/settings), People (/settings/members), and what each role may do (/settings/roles).
 import Link from 'next/link';
-import { appLocale } from '@/lib/locale';
 import { Suspense, useEffect, useState } from 'react';
 import { useSearchParams, usePathname } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { ChevronDown } from 'lucide-react';
 import { PageContent } from '@/components/layout/AppShell';
-import { PageHead, Panel, Table, Td, Btn, Tabs, Input, Notice, Tag, Modal } from '@/components/pipeline/ui';
+import { Panel, Table, Td, Btn, Input, Notice, Modal, Tag, fmtTime } from '@/components/pipeline/ui';
+import { OverflowMenu, WorkArea } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
-import { tenantApi, api } from '@/lib/api';
-import { useAuth } from '@/lib/store';
+import { Tick } from '@/components/settings/Tick';
 import { OrgTabs } from '@/components/layout/OrgTabs';
-import { SafetyConfirm, Switch } from '@/components/SafetyConfirm';
+import { tenantApi, api } from '@/lib/api';
+import { useAddress } from '@/lib/address';
+import { appLocale } from '@/lib/locale';
+import { useAuth } from '@/lib/store';
+import { saveTeamsOf, teamsOf, type TeamRow } from '@/lib/team-members';
 
 const ROLE_OPTS = [
   { value: 'OWNER', label: 'Owner', hint: 'full control' },
-  { value: 'ADMIN', label: 'Admin', hint: 'members, all projects' },
+  { value: 'ADMIN', label: 'Admin', hint: 'people, all projects' },
   { value: 'INTEGRATOR', label: 'Integrator', hint: 'rules + Integration' },
   { value: 'MEMBER', label: 'Member', hint: 'rules and flows' },
   { value: 'VIEWER', label: 'Viewer', hint: 'read only' },
 ];
 const roleLabel = (r: string) => ROLE_OPTS.find(o => o.value === r)?.label ?? r;
+const fieldLabel = 'block text-[12px] text-[#525252] mb-1.5';
 
 export default function TenantSettingsPageWrapper() {
   return <Suspense><TenantSettingsPage /></Suspense>;
@@ -29,195 +35,165 @@ function TenantSettingsPage() {
   const sp = useSearchParams();
   const path = usePathname() || '';
   const q = sp.get('tab');
-  const tab = path.endsWith('/members') || q === 'Members' ? 'Members' : path.endsWith('/roles') || q === 'Roles' ? 'Roles' : 'General';
   const { data: t } = useQuery({ queryKey: ['tenant'], queryFn: tenantApi.current });
-  const admin = t && (t.role === 'OWNER' || t.role === 'ADMIN');
+  const admin = !!t && (t.role === 'OWNER' || t.role === 'ADMIN');
   return (
     <PageContent>
-      <OrgTabs title={t?.name}>
-      <div>{t && (tab === 'General' ? <General t={t} admin={!!admin} /> : tab === 'Roles' ? <Roles /> : <Members me={t} admin={!!admin} />)}</div>
-      </OrgTabs>
+      {path.endsWith('/roles') || q === 'Roles' ? <Roles /> : !t ? <OrgTabs /> : path.endsWith('/members') || q === 'Members' ? <People me={t} admin={admin} /> : <General t={t} admin={admin} />}
     </PageContent>
   );
 }
 
+/** Name, description, and the locale and currency the organization writes in: one form, one Save. */
 function General({ t, admin }: { t: any; admin: boolean }) {
   const qc = useQueryClient();
   const setWorkspace = useAuth(s => s.setWorkspace);
-  const [f, setF] = useState({ name: t.name, description: t.description ?? '' });
-  useEffect(() => setF({ name: t.name, description: t.description ?? '' }), [t.name, t.description]);
-  const save = useMutation({
-    mutationFn: () => tenantApi.update(f),
+  const was = { name: t.name as string, description: (t.description ?? '') as string, locale: (t.locale || 'en-GB') as string, currency: (t.currency || '') as string };
+  const [f, setF] = useState(was); const set = (k: keyof typeof was) => (v: string) => setF(x => ({ ...x, [k]: v }));
+  useEffect(() => setF(was), [was.name, was.description, was.locale, was.currency]); // eslint-disable-line react-hooks/exhaustive-deps
+  // only what was changed is sent
+  const changed = Object.fromEntries((Object.keys(was) as (keyof typeof was)[]).filter(k => f[k] !== was[k]).map(k => [k, f[k]]));
+  const dirty = Object.keys(changed).length > 0;
+  const save = useMutation({ meta: { silent: true },
+    mutationFn: () => tenantApi.update(changed),
     onSuccess: (u: any) => { setWorkspace({ id: u.id, slug: u.slug, name: u.name }); qc.invalidateQueries({ queryKey: ['tenant'] }); qc.invalidateQueries({ queryKey: ['tenants'] }); },
   });
-  const [askApproval, setAskApproval] = useState(false);
-  const approval = useMutation({ mutationFn: (on: boolean) => tenantApi.update({ requireApproval: on, confirm: true } as any), onSuccess: () => { setAskApproval(false); qc.invalidateQueries({ queryKey: ['tenant'] }); } });
-  const dirty = f.name !== t.name || f.description !== (t.description ?? '');
+  let sample = 'Not a locale'; try { sample = `${new Date().toLocaleString(f.locale, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })} · ${(12345.6).toLocaleString(f.locale)}`; } catch {}
+  const facts: [string, React.ReactNode][] = [['Slug', <span key="s" className="font-mono text-[13px]">{t.slug}</span>], ['API address', <span key="a" className="font-mono text-[13px] break-all">/{t.slug}/v&#123;n&#125;/decisions/&#123;name&#125;</span>], ['Your role', roleLabel(t.role)], ['Projects', t.projectCount], ['People', t.memberCount], ['API keys', t.apiKeyCount], ['Created', new Date(t.createdAt).toLocaleDateString(appLocale())]];
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,640px)_1fr] gap-4">
-      <Panel title="Details">
-        <div className="space-y-4">
-          <Input label="Name" id="t-name" value={f.name} onChange={(v: string) => setF({ ...f, name: v })} />
-          <Input label="Description" id="t-desc" value={f.description} onChange={(v: string) => setF({ ...f, description: v })} />
-          <div>
-            <div className="text-[12px] text-[#525252] mb-1">Slug</div>
-            <div className="font-mono text-[14px]">{t.slug}</div>
+    <OrgTabs primary={admin && <Btn disabled={!dirty || save.isPending} onClick={() => save.mutate()}>Save</Btn>}>
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,640px)_minmax(0,1fr)] gap-4 items-start">
+        <Panel title={<h2>Details</h2>}>
+          <div className="space-y-4">
+            {!admin && <Notice>Only owners and admins can change these details.</Notice>}
+            <Input label="Name" id="t-name" value={f.name} onChange={set('name')} disabled={!admin} />
+            <Input label="Description" id="t-desc" value={f.description} onChange={set('description')} disabled={!admin} />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Input label="Locale (dates and numbers)" id="t-locale" value={f.locale} onChange={set('locale')} disabled={!admin} />
+              <Input label="Currency (money words in templates)" id="t-currency" value={f.currency} onChange={set('currency')} disabled={!admin} />
+            </div>
+            <div className="text-[14px] text-[#525252]">Shows as: {sample}</div>
+            {save.error && <Notice kind="error">{(save.error as any).message}</Notice>}
+            {save.isSuccess && !dirty && <Notice kind="success">Saved</Notice>}
           </div>
-          {save.error && <Notice kind="error">{(save.error as any).message}</Notice>}
-          {save.isSuccess && !dirty && <Notice kind="success">Saved</Notice>}
-          {admin ? <Btn disabled={!dirty || save.isPending} onClick={() => save.mutate()}>Save</Btn>
-            : <Notice>Only owners and admins can change these details.</Notice>}
-        </div>
-      </Panel>
-      <Panel title="Going live">
-        <label className="flex items-center justify-between gap-4 text-[14px]">
-          <span>Require approval from another person</span>
-          <Switch label="Require approval from another person" on={t.requireApproval !== false} disabled={!admin || approval.isPending} onClick={() => setAskApproval(true)} />
-        </label>
-        {askApproval && <SafetyConfirm title={t.requireApproval !== false ? 'Stop requiring approval?' : 'Require approval?'} what={t.requireApproval !== false ? 'Changes will go live without a second person approving them.' : 'Every change will need another person to approve it before it goes live.'}
-          busy={approval.isPending} error={approval.error ? String((approval.error as any).message) : null} onClose={() => setAskApproval(false)} onConfirm={() => approval.mutate(!(t.requireApproval !== false))} />}
-      </Panel>
-      <LocalePanel t={t} admin={admin} />
-      <Panel title="Summary">
-        <dl className="grid grid-cols-[160px_1fr] gap-y-3 text-[14px]">
-          <dt className="text-[#525252]">Your role</dt><dd>{roleLabel(t.role)}</dd>
-          <dt className="text-[#525252]">Projects</dt><dd className="tabular-nums">{t.projectCount}</dd>
-          <dt className="text-[#525252]">Members</dt><dd className="tabular-nums">{t.memberCount}</dd>
-          <dt className="text-[#525252]">API keys</dt><dd className="tabular-nums">{t.apiKeyCount}</dd>
-          <dt className="text-[#525252]">API address</dt><dd className="font-mono text-[13px] break-all">/{t.slug}/v&#123;n&#125;/decisions/&#123;name&#125;</dd>
-          <dt className="text-[#525252]">Created</dt><dd>{new Date(t.createdAt).toLocaleDateString(appLocale())}</dd>
-        </dl>
-      </Panel>
-    </div>
-  );
-}
-
-/** Dates and numbers (locale) and the currency money words use: the organization's own. */
-function LocalePanel({ t, admin }: { t: any; admin: boolean }) {
-  const qc = useQueryClient();
-  const [loc, setLoc] = useState<string>(t.locale || 'en-GB'); const [cur, setCur] = useState<string>(t.currency || '');
-  const m = useMutation({ meta: { silent: true }, mutationFn: () => tenantApi.update({ locale: loc, currency: cur } as any), onSuccess: () => qc.invalidateQueries({ queryKey: ['tenant'] }) });
-  const dirty = loc !== (t.locale || 'en-GB') || cur !== (t.currency || '');
-  let sample = ''; try { sample = new Date().toLocaleString(loc, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' · ' + (12345.6).toLocaleString(loc); } catch { sample = 'Not a locale'; }
-  return (
-    <Panel title="Locale and currency">
-      <div className="grid gap-4 sm:grid-cols-2 max-w-[640px]">
-        <label className="block"><span className="block text-[12px] text-[#525252] mb-1.5">Locale (dates and numbers)</span><input disabled={!admin} value={loc} onChange={e => setLoc(e.target.value)} placeholder="th-TH" className="w-full h-10 px-3 bg-[#f4f4f4] border-b border-[#8d8d8d] text-[14px] outline-none" /></label>
-        <label className="block"><span className="block text-[12px] text-[#525252] mb-1.5">Currency (money words in templates)</span><input disabled={!admin} value={cur} onChange={e => setCur(e.target.value)} placeholder="THB" className="w-full h-10 px-3 bg-[#f4f4f4] border-b border-[#8d8d8d] text-[14px] outline-none" /></label>
+        </Panel>
+        <Panel title={<h2>Summary</h2>}>
+          <dl className="grid grid-cols-[120px_minmax(0,1fr)] gap-y-3 text-[14px] tabular-nums">{facts.map(([k, v]) => <div key={k} className="contents"><dt className="text-[#525252]">{k}</dt><dd>{v}</dd></div>)}</dl>
+        </Panel>
       </div>
-      <div className="mt-2 text-[13px] text-[#525252]">Shows as: {sample}</div>
-      {m.error && <div className="mt-2 text-[13px] text-[#da1e28]">{String((m.error as any).message)}</div>}
-      {admin && <button type="button" disabled={!dirty || m.isPending} onClick={() => m.mutate()} className="mt-3 h-10 px-4 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:opacity-40">Save</button>}
-    </Panel>
+    </OrgTabs>
   );
 }
 
-function Members({ me, admin }: { me: any; admin: boolean }) {
-  const qc = useQueryClient();
+const teamTicks = (teams: TeamRow[], on: string[], set: (ids: string[]) => void, disabled = false) => (
+  <ul>{teams.map(t => <li key={t.id} className="flex items-center gap-1 text-[14px]"><Tick label={t.name} disabled={disabled} checked={on.includes(t.id)} onChange={() => set(on.includes(t.id) ? on.filter(x => x !== t.id) : [...on, t.id])} /><span className="truncate" aria-hidden>{t.name}</span></li>)}</ul>);
+
+/** Everyone in the organization; the chosen person's role and teams in the panel. ?person= is the open one. */
+function People({ me, admin }: { me: any; admin: boolean }) {
+  const qc = useQueryClient(); const at = useAddress();
   const user = useAuth(s => s.user);
-  const { data: members = [] } = useQuery({ queryKey: ['tenant-members'], queryFn: tenantApi.members });
-  const inv = () => { qc.invalidateQueries({ queryKey: ['tenant-members'] }); qc.invalidateQueries({ queryKey: ['tenant'] }); };
-  const [add, setAdd] = useState({ email: '', role: 'MEMBER' });
-  const [open, setOpen] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const onErr = (e: any) => setErr(e.message);
-  const [issued, setIssued] = useState<{ email: string; password: string } | null>(null);
-  const addM = useMutation({ mutationFn: () => tenantApi.addMember(add), onSuccess: (m: any) => { setIssued(m?.tempPassword ? { email: m.email, password: m.tempPassword } : null); setAdd({ email: '', role: 'MEMBER' }); setErr(null); setOpen(false); inv(); }, onError: onErr });
-  const tuneM = useMutation({ mutationFn: (v: { userId: string; canTune: boolean }) => api.put(`/tenant/members/${v.userId}`, { canTune: v.canTune }), onSuccess: () => { setErr(null); inv(); }, onError: onErr });
-  const approveM = useMutation({ mutationFn: (v: { userId: string; canApprove: boolean }) => api.put(`/tenant/members/${v.userId}`, { canApprove: v.canApprove }), onSuccess: () => { setErr(null); inv(); }, onError: onErr });
-  const { data: accessCfg } = useQuery({ queryKey: ['access'], queryFn: () => api.get<any>('/tenant/access'), retry: false });
-  const teamsOn = !!(accessCfg as any)?.enabled;
-  const teamsOf = (userId: string) => (((accessCfg as any)?.teams || []) as any[]).filter(t => (t.members || []).includes(userId)).map(t => t.name);
-  const roleM = useMutation({ mutationFn: (v: { userId: string; role: string }) => tenantApi.setRole(v.userId, v.role), onSuccess: () => { setErr(null); inv(); }, onError: onErr });
-  const delM = useMutation({ mutationFn: (userId: string) => tenantApi.removeMember(userId), onSuccess: () => { setErr(null); setRemoving(null); inv(); qc.invalidateQueries({ queryKey: ['tenant-removed'] }); }, onError: onErr });
-  const [removing, setRemoving] = useState<any>(null);
-  const [showRemoved, setShowRemoved] = useState(false);
+  const { data: members = [], isFetched } = useQuery({ queryKey: ['tenant-members'], queryFn: tenantApi.members });
+  const { data: access } = useQuery({ queryKey: ['access'], queryFn: () => api.get<any>('/tenant/access'), retry: false });
   const { data: removed = [] } = useQuery({ queryKey: ['tenant-removed'], queryFn: () => api.get<any[]>('/tenant/members/removed'), enabled: admin });
-  const restoreM = useMutation({ mutationFn: (id: string) => api.post(`/tenant/members/removed/${id}/restore`, {}), onSuccess: () => { setErr(null); inv(); qc.invalidateQueries({ queryKey: ['tenant-removed'] }); }, onError: onErr });
+  // rights come from the teams when this is on, else from the role with Approver and Can tune; owners and admins keep everything
+  const teamsOn = !!access?.enabled; const teams: TeamRow[] = access?.teams || [];
+  const inv = () => { for (const k of ['tenant-members', 'tenant', 'tenant-removed', 'access']) qc.invalidateQueries({ queryKey: [k] }); };
+  const [adding, setAdding] = useState(false); const [removing, setRemoving] = useState<any>(null); const [showRemoved, setShowRemoved] = useState(false);
+  const [issued, setIssued] = useState<{ email: string; password: string } | null>(null); const [err, setErr] = useState<string | null>(null);
+  const onErr = (e: any) => setErr(e.message);
+  const delM = useMutation({ mutationFn: (userId: string) => tenantApi.removeMember(userId), onSuccess: () => { setErr(null); setRemoving(null); at.set({ person: null }); inv(); }, onError: onErr });
+  const restoreM = useMutation({ mutationFn: (id: string) => api.post(`/tenant/members/removed/${id}/restore`, {}), onSuccess: () => { setErr(null); inv(); }, onError: onErr });
   const opts = me.role === 'OWNER' ? ROLE_OPTS : ROLE_OPTS.filter(o => o.value !== 'OWNER');
-
+  const mayEdit = (m: any) => admin && (me.role === 'OWNER' || m.role !== 'OWNER'); const always = (m: any) => m.role === 'OWNER' || m.role === 'ADMIN';
+  const open = (members as any[]).find(m => m.userId === at.get('person'));
+  const teamNames = (m: any) => teamsOf(teams, m.userId).map(t => t.name).join(', ');
+  const also = (m: any) => [!always(m) && m.canApprove && 'Approve', !always(m) && m.canTune && 'Tune live settings'].filter(Boolean).join(', ');
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <span className="text-[13px] text-[#525252] tabular-nums">{members.length} members</span>
-        {admin && <Btn onClick={() => { setErr(null); setOpen(true); }}>Add member</Btn>}
-      </div>
-      {issued && (
-        <div className="border-l-4 border-[#0f62fe] bg-[#edf5ff] px-4 py-3 text-[14px]">
-          New account <span className="font-mono">{issued.email}</span> · temporary password <span className="font-mono font-semibold select-all">{issued.password}</span>
-          <button type="button" className="ml-3 text-[#0f62fe] hover:underline" onClick={() => navigator.clipboard?.writeText(issued.password)}>Copy</button>
-          <button type="button" className="ml-3 text-[#525252] hover:underline" onClick={() => setIssued(null)}>Hide</button>
-        </div>
-      )}
-      {open && (
-        <Modal title="Add member" onClose={() => setOpen(false)} onSubmit={() => addM.mutate()} submitLabel="Add" submitDisabled={!add.email.trim() || addM.isPending} error={err}>
-          <Input label="Email" id="m-email" value={add.email} onChange={(v: string) => setAdd({ ...add, email: v })} placeholder="name@company.com" />
-          <div>
-            <div className="text-[12px] text-[#525252] mb-1">Role</div>
-            <Dropdown id="m-role" value={add.role} options={opts} onChange={v => setAdd({ ...add, role: v })} />
-          </div>
-        </Modal>
-      )}
+    <OrgTabs primary={admin && <Btn onClick={() => setAdding(true)}>Add person</Btn>} more={[{ label: 'What each role may do', href: '/settings/roles' }]}>
+      {issued && <div className="mb-4"><Notice>
+        New account <span className="font-mono">{issued.email}</span> · temporary password <span className="font-mono font-semibold select-all">{issued.password}</span>
+        <button type="button" className="ml-3 text-[#0f62fe] hover:underline" onClick={() => navigator.clipboard?.writeText(issued.password)}>Copy</button>
+        <button type="button" className="ml-3 text-[#0f62fe] hover:underline" onClick={() => setIssued(null)}>Hide</button>
+      </Notice></div>}
+      {err && !removing && <div className="mb-4"><Notice kind="error">{err}</Notice></div>}
+      <WorkArea width={360} asideTitle={open ? open.name || open.email : undefined} asideKey={open?.userId} onClose={() => at.set({ person: null })}
+        aside={open && <Person key={`${open.userId}:${teamsOf(teams, open.userId).map(t => t.id).join()}`} m={open} self={open.userId === user?.id} mayEdit={mayEdit(open)} always={always(open)} opts={opts} teams={teams} teamsOn={teamsOn} admin={admin} onSaved={() => { setErr(null); inv(); }} />}>
+        <Table head={['Person', 'Email', 'Role', 'Teams', ...(teamsOn ? [] : ['Also may']), '']} empty={isFetched ? null : <></>}>
+          {(members as any[]).map(m => { const self = m.userId === user?.id; const name = m.name || m.email; return (
+            <tr key={m.userId} aria-current={open?.userId === m.userId ? 'true' : undefined}>
+              <Td className="!whitespace-normal"><button type="button" className="text-left text-[#0f62fe] hover:underline" onClick={() => at.set({ person: m.userId })}>{name}</button>{self && <span className="text-[#525252]"> (you)</span>}</Td>
+              <Td className="!whitespace-normal break-all">{m.email}</Td>
+              <Td>{roleLabel(m.role)}</Td>
+              <Td className="!whitespace-normal">{teamNames(m) || (teamsOn && !always(m) ? <Tag tone="orange">No team</Tag> : '—')}</Td>
+              {!teamsOn && <Td className="!whitespace-normal">{also(m) || '—'}</Td>}
+              <Td className="!px-2 w-12"><OverflowMenu small label={`More for ${name}`} items={[{ label: 'Open', onClick: () => at.set({ person: m.userId }) }, { label: self ? 'Leave' : 'Remove', danger: true, hidden: !(mayEdit(m) || self), onClick: () => { setErr(null); setRemoving({ ...m, self }); } }]} /></Td>
+            </tr>); })}
+        </Table>
+        {admin && (removed as any[]).length > 0 && <>
+          <h2 className="mt-6"><button type="button" aria-expanded={showRemoved} onClick={() => setShowRemoved(v => !v)} className="h-10 flex items-center gap-2 text-[16px]"><ChevronDown aria-hidden className={`h-4 w-4 ${showRemoved ? '' : '-rotate-90'}`} />Removed people ({(removed as any[]).length})</button></h2>
+          {showRemoved && <Table head={['Person', 'Email', 'Role', 'Removed', '']}>
+            {(removed as any[]).map(r => <tr key={r.id}><Td>{r.name || r.email}</Td><Td className="!whitespace-normal break-all">{r.email}</Td><Td>{roleLabel(r.role)}</Td><Td className="!whitespace-normal">{fmtTime(r.removedAt)}{r.removedBy ? ` by ${r.removedBy}` : ''}</Td>
+              <Td><button type="button" aria-label={`Restore ${r.name || r.email}`} disabled={restoreM.isPending} className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => restoreM.mutate(r.id)}>Restore</button></Td></tr>)}
+          </Table>}
+        </>}
+      </WorkArea>
+      {adding && <AddPerson opts={opts} teams={teams} teamsOn={teamsOn} onClose={() => setAdding(false)}
+        onDone={(m, teamError) => { setAdding(false); setIssued(m?.tempPassword ? { email: m.email, password: m.tempPassword } : null); setErr(teamError); inv(); }} />}
       {removing && (
-        <Modal title={removing.self ? 'Leave organization' : 'Remove member'} onClose={() => setRemoving(null)} danger
+        <Modal title={removing.self ? 'Leave organization' : 'Remove person'} onClose={() => { setRemoving(null); setErr(null); }} danger
           onSubmit={() => delM.mutate(removing.userId)} submitLabel={removing.self ? 'Leave' : 'Remove'} submitDisabled={delM.isPending} error={err}>
-          <div>{removing.name || removing.email} <span className="font-mono text-[13px] text-[#525252]">{removing.email}</span></div>
+          <div>{removing.name || removing.email} <span className="text-[#525252]">{removing.email}</span></div>
         </Modal>
       )}
+    </OrgTabs>
+  );
+}
 
-      {err && !open && <Notice kind="error">{err}</Notice>}
-      <div className="bg-white border border-[#e0e0e0]">
-        {members.map((m: any) => {
-          const self = m.userId === user?.id;
-          const canEdit = admin && (me.role === 'OWNER' || m.role !== 'OWNER');
-          const always = m.role === 'OWNER' || m.role === 'ADMIN';
-          return (
-            <div key={m.userId} className="grid grid-cols-[minmax(200px,1fr)_160px_110px_210px_90px] items-center gap-x-4 px-4 py-3 border-b border-[#e0e0e0] last:border-b-0 max-md:grid-cols-1 max-md:gap-y-2">
-              <div className="min-w-0">
-                <div className="text-[14px] text-[#161616]">{m.name || m.email}{self && <span className="ml-2 text-[12px] text-[#525252]">(you)</span>}</div>
-                <div className="text-[12px] text-[#525252] font-mono truncate">{m.email}</div>
-              </div>
-              {teamsOn ? <div className="col-span-3 flex flex-wrap items-center gap-2 text-[13px]">
-                {/* one permission model: rights come from teams (Settings › Teams); owners and admins keep everything */}
-                {always && <span className="inline-flex h-6 px-2 items-center bg-[#e0e0e0]">{roleLabel(m.role)}</span>}
-                {teamsOf(m.userId).map((t: string) => <span key={t} className="inline-flex h-6 px-2 items-center bg-[#e0e0e0]">{t}</span>)}
-                {!always && !teamsOf(m.userId).length && <span className="text-[#525252]">No team</span>}
-                <Link href="/settings/teams" className="text-[#0f62fe]">Teams</Link>
-              </div> : <>
-              <div>{canEdit && !self ? <Dropdown value={m.role} options={opts} onChange={v => v !== m.role && roleM.mutate({ userId: m.userId, role: v })} /> : <span className="block px-4 text-[14px]">{roleLabel(m.role)}</span>}</div>
-              <div>{!always && (canEdit ? <label className="flex items-center gap-2 text-[13px] text-[#525252] cursor-pointer"><input type="checkbox" aria-label={`Approver ${m.email}`} checked={!!m.canApprove} onChange={e => approveM.mutate({ userId: m.userId, canApprove: e.target.checked })} />Approver</label>
-                : m.canApprove ? <span className="text-[13px] text-[#525252]">Approver</span> : null)}</div>
-              <div>{!always && (canEdit ? <label className="flex items-center gap-2 text-[13px] text-[#525252] cursor-pointer"><input type="checkbox" aria-label={`Can tune live parameters ${m.email}`} checked={!!m.canTune} onChange={e => tuneM.mutate({ userId: m.userId, canTune: e.target.checked })} />Can tune live parameters</label>
-                : m.canTune ? <span className="text-[13px] text-[#525252]">Can tune live parameters</span> : null)}</div>
-              </>}
-              <div className="text-right">{(canEdit || self) && <Btn kind="ghost" onClick={() => { setErr(null); setRemoving({ ...m, self }); }}>{self ? 'Leave' : 'Remove'}</Btn>}</div>
-            </div>
-          );
-        })}
+/** Role, teams, and (while rights come from roles) the two extra rights of one person. */
+function Person({ m, self, mayEdit, always, opts, teams, teamsOn, admin, onSaved }: { m: any; self: boolean; mayEdit: boolean; always: boolean; opts: typeof ROLE_OPTS; teams: TeamRow[]; teamsOn: boolean; admin: boolean; onSaved: () => void }) {
+  const saved = teamsOf(teams, m.userId).map(t => t.id);
+  const [on, setOn] = useState(saved); const [err, setErr] = useState<string | null>(null);
+  const done = { onSuccess: () => { setErr(null); onSaved(); }, onError: (e: any) => setErr(e.message) };
+  const put = useMutation({ mutationFn: (body: { role?: string; canApprove?: boolean; canTune?: boolean }) => api.put(`/tenant/members/${m.userId}`, body), ...done });
+  const team = useMutation({ mutationFn: () => saveTeamsOf(m.userId, on), ...done });
+  const dirty = on.length !== saved.length || on.some(x => !saved.includes(x));
+  const extra = (k: 'canApprove' | 'canTune', label: string) => <div className="flex items-center gap-1 text-[14px]"><Tick label={label} disabled={!mayEdit || always || put.isPending} checked={!!m[k]} onChange={() => put.mutate({ [k]: !m[k] })} /><span aria-hidden>{label}</span></div>;
+  return (
+    <div className="space-y-5">
+      <div className="text-[14px] text-[#525252] break-all">{m.email}</div>
+      <div>
+        <div className="flex items-baseline justify-between"><label htmlFor="p-role" className={fieldLabel}>Role</label><Link href="/settings/roles" className="text-[12px] text-[#0f62fe]">What each role may do</Link></div>
+        {mayEdit && !self ? <Dropdown id="p-role" value={m.role} options={opts} disabled={put.isPending} onChange={role => role !== m.role && put.mutate({ role })} /> : <div className="text-[14px]">{roleLabel(m.role)}</div>}
       </div>
-      {admin && (removed as any[]).length > 0 && (
-        <div>
-          <button type="button" className="h-8 text-[13px] text-[#0f62fe] hover:underline" onClick={() => setShowRemoved(v => !v)} aria-expanded={showRemoved}>
-            {showRemoved ? '▾' : '▸'} Removed members ({(removed as any[]).length})
-          </button>
-          {showRemoved && (
-            <div className="bg-white border border-[#e0e0e0]">
-              {(removed as any[]).map((r: any) => (
-                <div key={r.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 border-b border-[#e0e0e0] last:border-b-0">
-                  <div className="flex-1 min-w-[200px]">
-                    <div className="text-[14px] text-[#525252]">{r.name || r.email}</div>
-                    <div className="text-[12px] text-[#6f6f6f] font-mono truncate">{r.email}</div>
-                  </div>
-                  <span className="text-[13px] text-[#525252] w-[150px]">{roleLabel(r.role)}</span>
-                  <span className="text-[12px] text-[#6f6f6f]">Removed {new Date(r.removedAt).toLocaleString(appLocale(), { dateStyle: 'medium', timeStyle: 'short' })}{r.removedBy ? ` by ${r.removedBy}` : ''}</span>
-                  <Btn kind="ghost" onClick={() => restoreM.mutate(r.id)}>Restore</Btn>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+      {!teamsOn && <div><h3 className={fieldLabel}>Also may</h3>{extra('canApprove', 'Approve')}{extra('canTune', 'Tune live settings')}</div>}
+      <div>
+        <div className="flex items-baseline justify-between"><h3 className={fieldLabel}>Teams{teamsOn ? '' : ' (rights come from the role)'}</h3><Link href="/settings/teams" className="text-[12px] text-[#0f62fe]">Open teams</Link></div>
+        {teams.length ? teamTicks(teams, on, setOn, !admin) : <div className="text-[14px] text-[#525252]">No teams yet</div>}
+        {admin && dirty && <div className="mt-2 flex gap-2"><Btn kind="tertiary" disabled={team.isPending} onClick={() => team.mutate()}>Save teams</Btn><Btn kind="ghost" onClick={() => setOn(saved)}>Undo</Btn></div>}
+      </div>
+      {err && <Notice kind="error">{err}</Notice>}
     </div>
+  );
+}
+
+/** Email, teams and role in one form. The person is added first; when only the teams fail, that is said and nothing is undone. */
+function AddPerson({ opts, teams, teamsOn, onClose, onDone }: { opts: typeof ROLE_OPTS; teams: TeamRow[]; teamsOn: boolean; onClose: () => void; onDone: (m: any, teamError: string | null) => void }) {
+  const [email, setEmail] = useState(''); const [role, setRole] = useState('MEMBER'); const [on, setOn] = useState<string[]>([]); const [err, setErr] = useState<string | null>(null);
+  const add = useMutation({
+    mutationFn: async () => {
+      const m = await tenantApi.addMember({ email, role });
+      try { if (on.length) await saveTeamsOf(m.userId, on); return { m, teamError: null }; }
+      catch (e: any) { return { m, teamError: `${m.email || email} was added, but not to the teams: ${e.message}` }; }
+    }, onSuccess: r => onDone(r.m, r.teamError), onError: (e: any) => setErr(e.message) });
+  return (
+    <Modal title="Add person" onClose={onClose} onSubmit={() => { setErr(null); add.mutate(); }} submitLabel="Add" submitDisabled={!email.trim() || add.isPending} error={err}>
+      <Input label="Email" id="m-email" value={email} onChange={setEmail} placeholder="name@company.com" />
+      {teams.length > 0 && <fieldset><legend className={fieldLabel}>Teams{teamsOn ? '' : ' (rights come from the role)'}</legend>{teamTicks(teams, on, setOn)}</fieldset>}
+      <div>
+        <div className="flex items-baseline justify-between"><label htmlFor="m-role" className={fieldLabel}>Role</label><Link href="/settings/roles" className="text-[12px] text-[#0f62fe]">What each role may do</Link></div>
+        <Dropdown id="m-role" value={role} options={opts} onChange={setRole} />
+      </div>
+    </Modal>
   );
 }
 
@@ -229,26 +205,15 @@ const CAN: [string, (boolean | 'flag')[]][] = [
   ['Approve changes',                          [true, true, 'flag', 'flag', false]],
   ['REST APIs, triggers, data sets, connections', [true, true, true, false, false]],
   ['Projects and project access',              [true, true, false, false, false]],
-  ['Members, API keys, webhooks',              [true, true, false, false, false]],
+  ['People, API keys, webhooks',              [true, true, false, false, false]],
   ['Organization details, add owners',         [true, false, false, false, false]],
 ];
 function Roles() {
   return (
-    <div className="bg-white border border-[#e0e0e0] overflow-x-auto">
-      <table className="w-full min-w-[520px] text-[14px]">
-        <thead><tr className="h-11 border-b border-[#e0e0e0] text-left text-[12px] text-[#525252]">
-          <th className="px-4 font-normal">Permission</th>
-          {ROLE_OPTS.map(r => <th key={r.value} className="px-3 font-normal text-center w-[76px]">{r.label}</th>)}
-        </tr></thead>
-        <tbody>
-          {CAN.map(([what, v]) => (
-            <tr key={what} className="h-11 border-b border-[#f4f4f4]">
-              <td className="px-4 text-[#161616]">{what}</td>
-              {v.map((ok, i) => <td key={i} className="text-center">{ok === 'flag' ? <span className="text-[12px] text-[#525252]">if Approver</span> : ok ? <span className="text-[#161616]">✓</span> : <span className="text-[#c6c6c6]">—</span>}</td>)}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <OrgTabs actions={<Link href="/settings/members" className="h-10 px-4 flex items-center text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">People</Link>}>
+      <Table search={false} head={['Permission', ...ROLE_OPTS.map(r => r.label)]}>
+        {CAN.map(([what, v]) => <tr key={what}><Td className="!whitespace-normal">{what}</Td>{v.map((ok, i) => <Td key={i}>{ok === 'flag' ? 'If Approver' : ok ? 'Yes' : <span className="text-[#6f6f6f]">No</span>}</Td>)}</tr>)}
+      </Table>
+    </OrgTabs>
   );
 }

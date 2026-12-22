@@ -1,0 +1,75 @@
+// The Approvals list and the words on its buttons: which requests wait for this person, in which order they show, what the
+// address says, and what an approval really does for each kind of request (services/governance.service decide).
+import type { Act, Area, Where } from './perms';
+import { mayOn, type RequestItem } from './review-area';
+
+export type ReviewTab = 'me' | 'waiting' | 'decided';
+/** ?tab= as it is and as it was: History (and "In review") are in menus, saved links and mails. */
+export const tabOf = (q?: string | null): ReviewTab => (/^(history|decided)$/i.test(q || '') ? 'decided' : /^(waiting|all|all waiting|in review)$/i.test(q || '') ? 'waiting' : 'me');
+const ADDRESS: Record<ReviewTab, string | null> = { me: null, waiting: 'waiting', decided: 'History' };
+/** The address of another tab: the search stays; sort, page and filters go, they name columns the other tab does not have. */
+export function tabAddress(search: string, tab: ReviewTab): string {
+  const q = new URLSearchParams(search); ['approvals.sort', 'approvals.dir', 'approvals.page', 'approvals.f', 'approvals.group', 'view', 'review'].forEach(k => q.delete(k));
+  const t = ADDRESS[tab]; if (t) q.set('tab', t); else q.delete('tab'); return q.toString();
+}
+
+/** What the request itself says about its area, before the rule is loaded: a request of a product names the product. */
+export const itemOf = (r: any): RequestItem => { const p = r?.evidence?.product; return { type: r?.snapshot?.type, topicId: p?.id, topic: p?.id ? { id: p.id } : undefined }; };
+type Can = (area: Area, action?: Act, at?: Where) => boolean;
+/** Does it wait for this person: to approve (the server's own list, from the home feed) or to sign off. approveIds null: not known. */
+export function waitsFor(r: any, me: string | undefined, approveIds: Set<string> | null, can: Can): boolean {
+  if (r.status !== 'PENDING') return false;
+  if (r.forMe !== undefined) return !!r.forMe;
+  if (r.submittedBy === me) return false;
+  if (approveIds ? approveIds.has(r.id) : mayOn(can, r, 'approve', itemOf(r))) return true;
+  return !r.signedOffAt && mayOn(can, r, 'validate', itemOf(r));
+}
+const at = (s?: string | null) => (s ? +new Date(s) : 0);
+/** One row per thing waiting (its newest request), oldest first; decided requests newest decision first. */
+export function rowsOf<T extends { id: string; status: string; targetType: string; targetId: string; createdAt: string; decidedAt?: string | null }>(rows: T[], tab: ReviewTab, forMe: (r: T) => boolean): T[] {
+  if (tab === 'decided') return rows.filter(r => r.status !== 'PENDING').sort((a, b) => at(b.decidedAt || b.createdAt) - at(a.decidedAt || a.createdAt));
+  const one = new Map<string, T>();
+  for (const r of rows) if (r.status === 'PENDING') { const k = `${r.targetType}:${r.targetId}`; const x = one.get(k); if (!x || at(r.createdAt) > at(x.createdAt)) one.set(k, r); }
+  return Array.from(one.values()).filter(r => tab === 'waiting' || forMe(r)).sort((a, b) => at(a.createdAt) - at(b.createdAt));
+}
+/** The next request to open after a decision: the one after it in the list, else the first that is left. */
+export const nextAfter = <T extends { id: string }>(list: T[], id: string): T | null => { const i = list.findIndex(x => x.id === id); return (i >= 0 ? list[i + 1] : null) || list.find(x => x.id !== id) || null; };
+
+export const ageOf = (iso: string, now = Date.now()) => { const h = Math.max(0, Math.round((now - +new Date(iso)) / 36e5)); return h < 24 ? `${h} h` : `${Math.round(h / 24)} d`; };
+
+const later = (iso: string | null | undefined, now: number) => !!iso && +new Date(iso) > now;
+/** The approve button, by what approving does: some requests take effect at once, some later, some only allow a next step. */
+export function approveLabel(r: { targetType: string; snapshot?: any }, time: (iso: string) => string, now = Date.now()): string {
+  const s = r.snapshot || {}; const env = s.envName || s.environment;
+  switch (r.targetType) {
+    case 'param_change': return later(s.effectiveAt, now) ? `Approve, live from ${time(s.effectiveAt)}` : 'Approve and put live';
+    case 'unit_activate': return later(s.at, now) ? `Approve, live from ${time(s.at)}` : s.canaryPercent ? `Approve for ${s.canaryPercent}% of calls` : `Approve and put live${env ? ` in ${env}` : ''}`;
+    case 'unit_rollback': case 'rollback': return `Approve and roll back${env ? ` ${env}` : ''}`;
+    case 'split_change': return 'Approve and change the split';
+    case 'experiment': case 'experiment_promote': return s.action === 'pause' ? 'Approve and stop the split' : s.action === 'promote' ? 'Approve and make it the champion' : s.action === 'rollback' ? 'Approve and roll back' : s.action === 'split' ? 'Approve and start the split' : 'Approve';
+    default: return 'Approve';
+  }
+}
+/** What the two columns of "What changes" really hold: a release is compared with the release before it, not with what runs. */
+export function sidesOf(r: { targetType: string; snapshot?: any; evidence?: any }): [string, string] {
+  if (r.targetType === 'unit_release' || (r.targetType === 'unit_activate' && r.evidence?.base !== 'live')) return ['Previous release', 'This release'];
+  if (r.targetType === 'experiment' && r.snapshot?.action === 'split') return ['Champion', 'Challenger'];
+  return ['Live now', 'After approval'];
+}
+/** What was done, in the message after the decision. */
+export function approvedWords(r: { targetType: string; title: string; snapshot?: any }, time: (iso: string) => string, now = Date.now()): string {
+  const s = r.snapshot || {}; const env = s.envName || s.environment; const done = `Approved ${r.title}`;
+  switch (r.targetType) {
+    case 'rule': case 'decision_flow': case 'api_spec': return `${done} · it is the approved version now`;
+    case 'unit_release': return `${done} · it can be put live now`;
+    case 'param_change': return `${done} · ${later(s.effectiveAt, now) ? `live from ${time(s.effectiveAt)}` : 'the new value is live'}`;
+    case 'unit_activate': return `${done} · ${later(s.at, now) ? `goes live ${time(s.at)}` : s.canaryPercent ? `it takes ${s.canaryPercent}% of calls${env ? ` in ${env}` : ''}` : `live${env ? ` in ${env}` : ''}`}`;
+    case 'unit_rollback': case 'rollback': return `${done} · ${env || 'the environment'} is rolled back`;
+    default: return done;
+  }
+}
+/** What the request asks for in time and place, for the line under its title. */
+export function whenWords(r: { targetType: string; snapshot?: any }, time: (iso: string) => string, now = Date.now()): string | null {
+  const s = r.snapshot || {}; const env = s.envName || (r.targetType === 'rollback' ? s.environment : null); const t = r.targetType === 'param_change' ? s.effectiveAt : r.targetType === 'unit_activate' ? s.at : null;
+  return [env && `in ${env}`, later(t, now) && `from ${time(t)}`, r.targetType === 'unit_activate' && s.canaryPercent && `${s.canaryPercent}% of calls`].filter(Boolean).join(', ') || null;
+}

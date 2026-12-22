@@ -1,16 +1,29 @@
 'use client';
-// Decision table as sentences (default) or as a grid; both edit the same definition.
-import { Locked } from './ReadOnly';
-import { useState } from 'react';
-import { TableDesigner } from './TableDesigner';
-import { RuleSentences } from './RuleSentences';
-import { Dropdown } from '@/components/pipeline/Dropdown';
-import { useTerms } from '@/lib/terms';
+// Decision table as sentences (default) or as a table. This holds the one definition both show and change; each view only
+// says what changed. Finding, paging, which line wins, import and export are here once, for both.
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '@/lib/api';
-import { useReasons } from '@/components/vocab/ReasonCodes';
+import { Dropdown } from '@/components/pipeline/Dropdown';
+import { Modal } from '@/components/pipeline/ui';
+import { BulkBar, OverflowMenu, useSelection } from '@/components/ui/frame';
+import { tableSentences } from '@/components/review/sentences';
 import { AggregateWord, listsOf } from '@/components/vocab/AggregateWord';
+import { useReasons } from '@/components/vocab/ReasonCodes';
+import { api } from '@/lib/api';
+import { toastRemoved, useLocalRemove } from '@/lib/listRemove';
+import { showValue, useTerms } from '@/lib/terms';
 import { useTopicMakes } from '@/lib/topicMakes';
+import { useReadOnly } from './ReadOnly';
+import { FindingsLine } from './FindingsLine';
+import { ImportLines } from './ImportLines';
+import { lineWords } from './lineWords';
+import { MenuButton } from './MenuButton';
+import { RuleSentences } from './RuleSentences';
+import { ColumnForm, TableDesigner } from './TableDesigner';
+import { addLine, copyLine, findLines, lineChanges, lineFindings, lineParam, newId, PAGE, pageOf, policyOf, removeLines, restoreLines, setPerItem, withColumns, type Line, type Side, type TableDef } from './tableDef';
+import { exportLines } from './tableSheet';
+import { useOpenCase } from './useOpenCase';
 
 const VIEW_KEY = 'xrules:table-view';
 const POLICY_TH = [
@@ -19,20 +32,27 @@ const POLICY_TH = [
   { value: 'ARRAY', label: 'Every match, as a list' },
   { value: 'EVALUATE_ALL', label: 'Every line with its result' },
 ];
+/** The page offers its own Undo for anything removed; here the row or our own message has it. */
+const ownUndo = () => { (globalThis as any).__xrUndoShown = true; setTimeout(() => { (globalThis as any).__xrUndoShown = false; }, 50); };
 
 export function DecisionTableView({ rule, projectId, onChange }: { rule: any; projectId: string; onChange: (def: any) => void }) {
+  const readOnly = useReadOnly(); const sp = useSearchParams();
   const [view, setView] = useState<'sentence' | 'table'>(() => { try { return localStorage.getItem(VIEW_KEY) === 'table' ? 'table' : 'sentence'; } catch { return 'sentence'; } });
-  const [def, setDef] = useState<any>(() => rule.definition || {});
-  const [gen, setGen] = useState(0);   // remount the grid when the sentences changed the definition
-  const fields = [...(def.inputs || []), ...(def.outputs || [])].map((c: any) => ({ path: c.name, type: c.type }));
-  const { label, term, terms } = useTerms(projectId, fields);
-  const change = (d: any) => { setDef(d); onChange(d); };
+  const [def, setDef] = useState<TableDef>(() => rule.definition || {});
+  // Undo is pressed later: it works on the definition as it is then
+  const latest = useRef(def);
+  const change = (d: TableDef) => { latest.current = d; setDef(d); onChange(d); };
+  const rules: Line[] = useMemo(() => def.rules || [], [def]);
+  const { label, term, terms } = useTerms(projectId, [...(def.inputs || []), ...(def.outputs || [])].map((c: any) => ({ path: c.name, type: c.type })));
   const qc = useQueryClient();
   const { data: reasons = [] } = useReasons(projectId);
   const { data: versions } = useQuery({ queryKey: ['rule-versions', rule.id], queryFn: () => api.get<any[]>(`/rules/${rule.id}/versions`), enabled: !!rule.id });
   const live = (versions as any[] | undefined)?.find(v => String(v.status).toUpperCase() === 'PUBLISHED')?.definition || null;
-  // a new term typed in "Choose data": its path is the name in snake case
   const tm = useTopicMakes(rule.topicId, rule.id);
+  const oc = useOpenCase(rule.topicId, rule.id);
+  const words = useMemo(() => lineWords(terms, tm.made), [terms, tm.made.map(m => m.path + m.label).join('|')]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // a new term typed in "Choose data": its path is the name in snake case
   const addTerm = async (name: string) => {
     // a name another calculation or decision of the topic works out links to that result (a worked-out word, not an input)
     const lc = name.trim().toLowerCase();
@@ -47,40 +67,109 @@ export function DecisionTableView({ rule, projectId, onChange }: { rule: any; pr
     if (!terms.some(t => t.path === path)) { await api.post<any>('/platform/vocabulary', { projectId, term: name, path, type: 'number' }); await qc.invalidateQueries({ queryKey: ['vocab', projectId] }); }
     return path;
   };
-  const [aggOpen, setAggOpen] = useState(false);
   const lists = listsOf(terms.filter(t => !t.derived && !t.path.startsWith('@')));
-  const per = def.perItem?.list || '';
-  const pick = (v: 'sentence' | 'table') => { setView(v); setGen(g => g + 1); try { localStorage.setItem(VIEW_KEY, v); } catch { /* per-viewer only */ } };
+  const per: string = def.perItem?.list || '';
+  const [open, setOpen] = useState<'setup' | 'total' | 'import' | null>(null);
+  const [column, setColumn] = useState<{ side: Side; ci: number | null } | null>(null);
+
+  // many lines: find, changed only, paging; what changed since the live version
+  const [find, setFind] = useState(''); const [changedOnly, setChangedOnly] = useState(false); const [page, setPage] = useState(0);
+  const changes = useMemo(() => lineChanges(def, live), [def, live]);
+  const only = changedOnly && live ? changes.of : null;
+  const texts = useMemo(() => (find.trim() ? tableSentences(def, label) : []), [find, def, label]);
+  const matched = useMemo(() => findLines(rules, find, texts, only), [rules, find, texts, only]);
+  const pages = Math.max(1, Math.ceil(matched.length / PAGE)); const pg = Math.min(page, pages - 1);
+  const shown = matched.slice(pg * PAGE, pg * PAGE + PAGE);
+  const findings = useMemo(() => lineFindings(def, label, (n, v) => showValue(v, term(n))), [def, label]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // a line asked for: the filters go, its page opens, and the focus lands on it
+  const [goTo, setGoTo] = useState<{ ri: number; at: number } | null>(null);
+  const reveal = (ri: number) => { setFind(''); setChangedOnly(false); setPage(Math.max(0, pageOf((latest.current.rules || []).map((_, i) => i), ri))); };
+  const goLine = (ri: number) => { reveal(ri); setGoTo({ ri, at: Date.now() }); };
+  useEffect(() => {
+    if (!goTo) return;
+    const t = setTimeout(() => { const el = document.querySelector<HTMLElement>(`[data-row="${goTo.ri + 1}"]`); if (el) { el.tabIndex = -1; el.scrollIntoView({ block: 'center' }); el.focus({ preventScroll: true }); } setGoTo(null); }, 60);
+    return () => clearTimeout(t);
+  }, [goTo]);
+  // ?line=120: the page scrolls to the line once it is drawn; here its page of lines is opened
+  const asked = sp?.get('line');
+  useEffect(() => { const ri = lineParam(asked, (latest.current.rules || []).length); if (ri !== null) reveal(ri); }, [asked]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const gone = useLocalRemove<Line>(r => r.id || '');
+  const sel = useSelection<string>();
+  const add = (kind: 'line' | 'else' = 'line') => { const r = addLine(withColumns(latest.current, view === 'table' ? rule.inputSchema : undefined, view === 'table' ? rule.outputSchema : undefined), kind); if (r.def !== latest.current) change(r.def); sel.clear(); goLine(r.at); };
+  const copy = (ri: number) => { change(copyLine(latest.current, ri)); sel.clear(); goLine(ri + 1); };
+  // among sentences the line leaves a greyed row with Undo in its place; in the table a message has the Undo
+  const removeSentence = (ri: number) => {
+    const all = rules.map(r => (r.id ? r : { ...r, id: newId() })); const text = tableSentences({ ...def, rules: all }, label)[ri] || `Line ${ri + 1}`;
+    ownUndo(); sel.clear(); change({ ...def, rules: gone.remove(all, ri, `${ri + 1}  ${text}`) });
+    // the line that had the focus is gone: the one now in its place takes it
+    setTimeout(() => { const el = document.querySelector<HTMLElement>(`[data-row="${Math.min(ri + 1, all.length - 1)}"]`); if (el) { el.tabIndex = -1; el.focus({ preventScroll: true }); } }, 60);
+  };
+  const restore = (key: string) => change({ ...latest.current, rules: gone.restore(latest.current.rules || [], key) });
+  const removeRows = (at: number[]) => {
+    const r = removeLines(latest.current, at); ownUndo(); sel.clear(); change(r.def);
+    toastRemoved(at.length === 1 ? `Removed line ${at[0] + 1}` : `Removed ${at.length} lines`, async () => { sel.clear(); change(restoreLines(latest.current, r.gone)); });
+  };
+  const pick = (v: 'sentence' | 'table') => { setView(v); sel.clear(); try { localStorage.setItem(VIEW_KEY, v); } catch { /* per-viewer only */ } };
+
+  const about = `${POLICY_TH.find(p => p.value === policyOf(def))?.label || policyOf(def)}${per ? `, for each ${label(per)}, ${def.perItem?.rollup === 'first' ? 'stopping at the first item that matches' : 'keeping every item that matches'}` : ''}`;
+  const hit = useMemo(() => new Set(oc.named ? oc.lines.map(n => n - 1) : []), [oc.named, oc.lines]);
+  const none = !rules.length ? 'No lines yet' : 'No lines match';
+  const seg = (v: 'sentence' | 'table', name: string) => <button key={v} type="button" aria-pressed={view === v} onClick={() => pick(v)} className={`h-8 px-3 text-[14px] ${view === v ? 'bg-[#161616] text-white' : 'text-[#161616] hover:bg-[#e8e8e8]'}`}>{name}</button>;
 
   return (
-    <div>
-      <div className="flex flex-wrap items-center gap-3 mb-4">
-        <Locked className="flex flex-wrap items-center gap-3">
-        {(
-          <div className="w-[240px]"><Dropdown value={String(def.hitPolicy || 'STANDARD').toUpperCase() === 'FIRST' ? 'FIRST_MATCH' : String(def.hitPolicy || 'STANDARD').toUpperCase()}
-            options={POLICY_TH} onChange={v => change({ ...def, hitPolicy: v })} /></div>
-        )}
-        {lists.length > 0 && <>
-          <span className="text-[14px] text-[#525252]">Run</span>
-          <div className="w-[240px]"><Dropdown value={per} onChange={v => change({ ...def, perItem: v ? { list: v, rollup: def.perItem?.rollup || 'all' } : undefined })}
-            options={[{ value: '', label: 'Once for the request' }, ...lists.map(l => ({ value: l, label: `For each ${label(l)}` }))]} /></div>
-          {per && <div className="w-[220px]"><Dropdown value={def.perItem?.rollup || 'all'} onChange={v => change({ ...def, perItem: { list: per, rollup: v } })}
-            options={[{ value: 'all', label: 'Keep every item that matches' }, { value: 'first', label: 'Stop at the first item that matches' }]} /></div>}
-          <button type="button" data-edit className="h-8 px-2 text-[14px] text-[#0f62fe] hover:underline whitespace-nowrap" onClick={() => setAggOpen(true)}>Add a total over a list</button>
-        </>}
-        </Locked>
-        {aggOpen && <AggregateWord projectId={projectId} onClose={() => setAggOpen(false)} />}
-        <div className="flex-1" />
-        <div className="flex border border-[#8d8d8d]" role="tablist" aria-label="View">
-          {(['sentence', 'table'] as const).map(v => (
-            <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => pick(v)}
-              className={`h-8 px-4 text-[14px] ${view === v ? 'bg-[#161616] text-white' : 'text-[#161616] hover:bg-[#e8e8e8]'}`}>{v === 'sentence' ? 'Sentences' : 'Table'}</button>
-          ))}
-        </div>
-      </div>
+    <div style={{ '--bar-h': '48px' } as React.CSSProperties}>
+      {sel.size > 0 && !readOnly
+        ? <BulkBar count={sel.size} onCancel={sel.clear} actions={[{ label: 'Remove', onClick: () => removeRows(Array.from(sel.sel).map(Number)) }]} />
+        : <div className="sticky top-[var(--head-h,0px)] z-10 h-12 flex items-center gap-2 pl-1 pr-1 bg-white border border-[#e0e0e0]">
+          <input type="search" value={find} onChange={e => { setFind(e.target.value); setPage(0); }} placeholder="Find lines" aria-label="Find lines" className="flex-1 min-w-[100px] h-10 px-3 text-[14px] bg-white outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2" />
+          {live && <button type="button" aria-pressed={changedOnly} title="Show only the lines that differ from the live version" onClick={() => { setChangedOnly(!changedOnly); setPage(0); }} className={`h-8 px-3 shrink-0 text-[14px] whitespace-nowrap ${changedOnly ? 'bg-[#161616] text-white' : 'text-[#161616] hover:bg-[#e8e8e8]'}`}>Changed only ({changes.of.size})</button>}
+          <div className="flex shrink-0 border border-[#8d8d8d]" role="group" aria-label="View">{seg('sentence', 'Sentences')}{seg('table', 'Table')}</div>
+          <span role="status" className="shrink-0 px-1 text-[13px] text-[#525252] tabular-nums whitespace-nowrap">{matched.length === rules.length ? '' : `${matched.length.toLocaleString()} of `}{rules.length.toLocaleString()} line{rules.length === 1 ? '' : 's'}{changes.removed ? `, ${changes.removed} removed` : ''}</span>
+          {!readOnly && (view === 'sentence'
+            ? <button type="button" className="h-10 px-3 shrink-0 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] whitespace-nowrap" onClick={() => add()}>Add line</button>
+            : <MenuButton label="Add" text="Add" keepFocus items={[{ label: 'Line', onClick: () => add() }, { label: 'Else line', onClick: () => add('else') }, { label: 'Condition', onClick: () => setColumn({ side: 'inputs', ci: null }) }, { label: 'Result', onClick: () => setColumn({ side: 'outputs', ci: null }) }]} />)}
+          <OverflowMenu label="More for this table" items={[
+            { label: lists.length ? 'Which line wins, run for each' : 'Which line wins', onClick: () => setOpen('setup'), hidden: readOnly },
+            { label: 'Add a total over a list', onClick: () => setOpen('total'), hidden: readOnly || !lists.length },
+            { label: 'Import from Excel', onClick: () => setOpen('import'), hidden: readOnly },
+            { label: 'Export to Excel', onClick: () => { void exportLines(def, label); } },
+          ]} />
+        </div>}
+      <FindingsLine about={about} onAbout={readOnly ? undefined : () => setOpen('setup')} findings={findings} onLine={goLine} used={oc.named ? { name: oc.open?.name || 'The open case', lines: oc.lines } : null} />
       {view === 'sentence'
-        ? <RuleSentences def={def} onChange={change} label={label} term={term} terms={terms} onAddTerm={addTerm} reasons={reasons} live={live} made={tm.made} alsoSetBy={tm.alsoSetBy} onLinkMade={linkMade} />
-        : <TableDesigner key={gen} definition={def} inputSchema={rule.inputSchema} outputSchema={rule.outputSchema} onChange={change} hidePolicy label={label} reasons={reasons} valuesOf={(n: string) => term(n)?.values || []} />}
+        ? <RuleSentences def={def} onChange={change} shown={shown} first={pg === 0} label={label} term={term} terms={terms} words={words} onAddTerm={addTerm} reasons={reasons} changed={changes.of} hit={hit} gone={gone} onRestore={restore} onRemoveLine={removeSentence} onCopyLine={copy} made={tm.made} alsoSetBy={tm.alsoSetBy} onLinkMade={linkMade} />
+        : <TableDesigner definition={withColumns(def, rule.inputSchema, rule.outputSchema)} onChange={change} shown={shown} label={label} words={words} reasons={reasons} valuesOf={(n: string) => term(n)?.values || []} changed={changes.of} hit={hit} sel={sel} onColumn={(side, ci) => setColumn({ side, ci })} onCopyLine={copy} onRemoveLines={removeRows} />}
+      {!shown.length && <div className="px-4 py-6 bg-white border border-t-0 border-[#e0e0e0] text-[14px] text-[#161616]"><p className="m-0 mb-3">{none}</p>
+        {rules.length ? <button type="button" className="h-8 px-4 border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white" onClick={() => { setFind(''); setChangedOnly(false); }}>Show all lines</button>
+          : !readOnly && <button type="button" className="h-8 px-4 border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white" onClick={() => add()}>Add line</button>}</div>}
+      {pages > 1 && (
+        <div className="flex items-center gap-3 px-4 h-10 bg-white border border-t-0 border-[#e0e0e0] text-[13px] text-[#525252] tabular-nums">
+          <span className="flex-1">Showing {(pg * PAGE + 1).toLocaleString()}–{Math.min(matched.length, pg * PAGE + PAGE).toLocaleString()} of {matched.length.toLocaleString()}</span>
+          <button type="button" disabled={pg === 0} className="h-8 px-3 text-[#0f62fe] disabled:text-[#c6c6c6] hover:bg-[#e8e8e8]" onClick={() => setPage(pg - 1)}>Previous</button>
+          <span>Page {pg + 1} of {pages}</span>
+          <button type="button" disabled={pg >= pages - 1} className="h-8 px-3 text-[#0f62fe] disabled:text-[#c6c6c6] hover:bg-[#e8e8e8]" onClick={() => setPage(pg + 1)}>Next</button>
+        </div>
+      )}
+      {open === 'setup' && <Setup def={def} lists={lists} label={label} onClose={() => setOpen(null)} onSave={p => { change(setPerItem({ ...latest.current, hitPolicy: p.policy }, p.list, p.rollup)); setOpen(null); }} />}
+      {open === 'total' && <AggregateWord projectId={projectId} onClose={() => setOpen(null)} />}
+      {open === 'import' && <ImportLines def={def} label={label} terms={terms} toPaths={words.toPaths} onAddTerm={addTerm} onClose={() => setOpen(null)} onDone={d => { sel.clear(); setPage(0); change(d); }} />}
+      {column && <ColumnForm def={withColumns(def, rule.inputSchema, rule.outputSchema)} {...column} schema={column.side === 'inputs' ? rule.inputSchema : rule.outputSchema} label={label} terms={terms} onClose={() => setColumn(null)} onSave={change} />}
     </div>
+  );
+}
+
+function Setup({ def, lists, label, onSave, onClose }: { def: TableDef; lists: string[]; label: (p: string) => string; onSave: (p: { policy: string; list: string; rollup: string }) => void; onClose: () => void }) {
+  const [policy, setPolicy] = useState(policyOf(def)); const [list, setList] = useState<string>(def.perItem?.list || ''); const [rollup, setRollup] = useState<string>(def.perItem?.rollup || 'all');
+  // a list the rule already runs over stays a choice even when the words no longer hold it
+  const all = list && !lists.includes(list) ? [...lists, list] : def.perItem?.list && !lists.includes(def.perItem.list) ? [...lists, def.perItem.list] : lists;
+  const name = 'block text-[12px] text-[#525252] mb-1.5';
+  return (
+    <Modal title="How the lines are read" onClose={onClose} onSubmit={() => onSave({ policy, list, rollup })}>
+      <div><label htmlFor="dt-wins" className={name}>Which line wins</label><Dropdown id="dt-wins" value={policy} options={POLICY_TH} onChange={setPolicy} /></div>
+      {all.length > 0 && <div><label htmlFor="dt-run" className={name}>Run</label><Dropdown id="dt-run" value={list} onChange={setList} options={[{ value: '', label: 'Once for the request' }, ...all.map(l => ({ value: l, label: `For each ${label(l)}` }))]} /></div>}
+      {list && <div><label htmlFor="dt-keep" className={name}>Keep</label><Dropdown id="dt-keep" value={rollup} onChange={setRollup} options={[{ value: 'all', label: 'Every item that matches' }, { value: 'first', label: 'The first item that matches' }]} /></div>}
+    </Modal>
   );
 }

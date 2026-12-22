@@ -7,7 +7,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { Table, Td, Btn, Panel, Notice, Tabs, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
-import { usePerms } from '@/lib/perms';
+import { useCan } from '@/lib/perms';
+import { useAuth } from '@/lib/store';
 
 export const pc = (x?: number | null) => (x == null ? '—' : `${(x * 100).toFixed(1)}%`);
 export const n0 = (x?: number | null) => (x == null ? '—' : Math.round(x).toLocaleString('en-US'));
@@ -26,7 +27,7 @@ export function progressText(r: any) {
 }
 
 export function SimRun({ id, projectId }: { id: string; projectId: string }) {
-  const perms = usePerms(); const qc = useQueryClient();
+  const me = useAuth(s => s.user?.email); const can = useCan({ projectId }); const qc = useQueryClient();
   const { data: r, error } = useQuery({ queryKey: ['sim-run', id], queryFn: () => api.get<any>(`/platform/sim-runs/${id}`),
     refetchInterval: q => (['QUEUED', 'RUNNING'].includes((q.state.data as any)?.status) ? 2000 : false) });
   const act = useMutation({ mutationFn: (a: string) => api.post<any>(`/platform/sim-runs/${id}/${a}`, {}), onSuccess: () => qc.invalidateQueries({ queryKey: ['sim-run', id] }) });
@@ -39,10 +40,11 @@ export function SimRun({ id, projectId }: { id: string; projectId: string }) {
   const s = r.summary; const A = s?.A; const B = s?.B;
   const segs = s?.segments || []; const curSeg = segs.find((x: any) => x.field === seg) || segs[0];
   const live = ['QUEUED', 'RUNNING'].includes(r.status);
+  const mayControl = (!!me && r.createdBy === me) || can('products', 'edit', { topicId: r.topicId });   // your own run, or one of a product you may edit
 
   return (
     <div className="space-y-4">
-      <Panel title={r.name} actions={perms.write && <div className="flex gap-2">
+      <Panel title={r.name} actions={mayControl && <div className="flex gap-2">
         {live && <Btn kind="ghost" onClick={() => act.mutate('pause')} disabled={act.isPending}>Pause</Btn>}
         {live && <Btn kind="ghost" onClick={() => act.mutate('cancel')} disabled={act.isPending}>Cancel</Btn>}
         {['PAUSED', 'CANCELLED', 'FAILED'].includes(r.status) && <Btn kind="tertiary" onClick={() => act.mutate('resume')} disabled={act.isPending}>Resume</Btn>}

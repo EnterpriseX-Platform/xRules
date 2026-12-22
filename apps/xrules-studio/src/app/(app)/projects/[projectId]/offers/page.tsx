@@ -16,7 +16,7 @@ const n2 = (x?: number | null) => (x == null ? '—' : (Math.round(x * 100) / 10
 
 export default function OffersPage() {
   const { projectId } = useParams<{ projectId: string }>();
-  const search = useSearchParams(); const qc = useQueryClient(); const mayEdit = useCan({ projectId })('products'); const [adding, setAdding] = useState(false);
+  const search = useSearchParams(); const qc = useQueryClient(); const mayEdit = useCan({ projectId })('models'); const [adding, setAdding] = useState(false);
   const { data: list = [], isSuccess: listed } = useQuery({ queryKey: ['offer-sets', projectId], queryFn: () => api.get<any[]>(`/adaptive/offer-sets?project_id=${projectId}`) });
   const [sel, setSel] = useState(search.get('id') || '');
   const id = sel || (list as any[])[0]?.id || '';

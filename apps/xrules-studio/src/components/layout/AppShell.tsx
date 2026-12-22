@@ -17,7 +17,8 @@ import { CommandPalette } from './CommandPalette';
 import { Shortcuts } from './Shortcuts';
 import { AssistantPanel } from '@/components/assistant/AssistantPanel';
 import { ScopeBar } from './ScopeBar';
-import { FrameHead } from '@/components/ui/frame';
+import { FrameHead, type FrameHeadProps } from '@/components/ui/frame';
+import { watchHead } from '@/lib/frame-size';
 import { BesideProvider } from '@/components/links/Links';
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -36,6 +37,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     m.addEventListener('scroll', on, { passive: true });
     return () => m.removeEventListener('scroll', on);
   }, [pathname]);
+  // the sticky head's height, measured here once for every page (--head-h), and the room left under it (--view-h):
+  // column names, bulk bars and side panels stick under the head whatever it holds
+  useEffect(() => (mainRef.current ? watchHead(mainRef.current) : undefined), []);
   return (
     <BesideProvider>
     <div className="flex flex-col h-screen overflow-hidden bg-bg">
@@ -59,10 +63,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function PageHeader(p: {
-  title: string; description?: string; actions?: React.ReactNode; status?: React.ReactNode; primary?: React.ReactNode;
-  more?: any[]; lifecycle?: React.ReactNode; stats?: { label: string; value: string | number }[];
-}) {
+/** FrameHead for pages with a plain title: every prop of FrameHead (tabs, tab and onTab too); `description` is not shown. */
+export function PageHeader(p: Omit<FrameHeadProps, 'title' | 'sub'> & { title: string; description?: string }) {
   // page titles carry no explanation line
   const { description: _d, ...rest } = p; void _d;
   return <FrameHead {...rest} />;

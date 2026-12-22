@@ -1,220 +1,119 @@
 'use client';
-// Decision Tree designer — IF / OR-group / THEN / ELSE blocks with visual nesting.
-// Definition shape:
-// { root: TreeNode } where TreeNode = { type:'if', conditions:[{field,op,value,...}], orGroups:[[...]], then:{...}|null, else:{...}|null }
-//                                  | { type:'then', outputs:{name:value, ...} }
-//                                  | { type:'else', outputs:{...} }
-import { useState } from 'react';
-import { Plus, Trash2, ChevronRight, ChevronDown } from 'lucide-react';
-import { OPERATORS, formatCellExpression } from './operators';
-import { cn } from '@/lib/cn';
+// Decision tree as an outline: one row per question and per answer, indented under the question it follows from, with
+// Yes or No before it. Pressing a row opens it for changes right there. The rows the open case goes through are marked.
+//   { root } where a node is { type: 'if', conditions, orGroups, then, else } or an answer { type: 'then', outputs }
+import { useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Select } from '@/components/ui/Select';
+import { toastRemoved } from '@/lib/listRemove';
+import { useTerms } from '@/lib/terms';
+import { readPath } from './caseValues';
+import { BOXED, EditText } from './EditText';
+import { MenuButton } from './MenuButton';
+import { readValue, setAt, valueText, without } from './plainValue';
+import { Locked, useReadOnly } from './ReadOnly';
+import { answerNames, isQuestion, keyOf, newAnswer, newCond, newQuestion, nodeAt, nodeWords, pathOf, putNode, setNode, TREE_OPS, treeRows, type Cond, type Path, type TreeNode } from './treeDef';
+import { useOpenCase, useOpenRule } from './useOpenCase';
+import { ValueCombo } from './ValueCombo';
+import { ValuesFrom } from './ValuesFrom';
 
-interface Cond { field: string; op: string; value?: any; value2?: any }
-interface IfBlock { type: 'if'; conditions: Cond[]; orGroups: Cond[][]; then: TreeNode | null; else: TreeNode | null }
-interface ThenBlock { type: 'then'; outputs: Record<string, any> }
-type TreeNode = IfBlock | ThenBlock;
+const link = 'h-8 px-2 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]';
 
-const newCond = (): Cond => ({ field: '', op: '=', value: '' });
-const newIf = (): IfBlock => ({ type: 'if', conditions: [newCond()], orGroups: [], then: null, else: null });
-const newThen = (): ThenBlock => ({ type: 'then', outputs: {} });
+export function TreeDesigner({ definition, inputSchema, outputSchema, onChange }: { definition: any; inputSchema?: any; outputSchema?: any; onChange: (next: any) => void }) {
+  const readOnly = useReadOnly(); const { projectId, ruleId, topicId } = useOpenRule(); const { label, terms } = useTerms(projectId || undefined);
+  const [def, setDef] = useState<any>(() => ({ ...(definition || {}), root: definition?.root || newQuestion() })); const latest = useRef(def);
+  const root: TreeNode = def.root;
+  const put = (r: TreeNode) => { const d = { ...latest.current, root: r }; latest.current = d; setDef(d); onChange(d); };
+  const [closed, setClosed] = useState<Set<string>>(() => new Set()); const [open, setOpen] = useState<string | null>(definition?.root ? null : '-');
+  const rows = treeRows(root, closed); const all = useMemo(() => treeRows(root), [root]);
+  const oc = useOpenCase(topicId, ruleId); const path = useMemo(() => (oc.open ? pathOf(root, p => readPath(oc.values, p)) : new Set<string>()), [root, oc.open, oc.values]);
 
-export function TreeDesigner({
-  definition, inputSchema, outputSchema, onChange,
-}: {
-  definition: any;
-  inputSchema?: any;
-  outputSchema?: any;
-  onChange: (next: any) => void;
-}) {
-  const [root, setRoot] = useState<TreeNode>(definition?.root || newIf());
+  const set = (at: Path, node: TreeNode) => put(setNode(latest.current.root, at, node));
+  const add = (at: Path, node: TreeNode) => { set(at, node); setOpen(keyOf(at)); setTimeout(() => document.querySelector<HTMLElement>(`[data-node="${keyOf(at)}"] [data-editor] input`)?.focus(), 60); };
+  const remove = (at: Path) => {
+    const node = nodeAt(latest.current.root, at); if (!node) return; const under = treeRows(node).filter(r => r.node).length - 1; setOpen(null);
+    (globalThis as any).__xrUndoShown = true; setTimeout(() => { (globalThis as any).__xrUndoShown = false; }, 50);
+    put(setNode(latest.current.root, at, null));
+    toastRemoved(isQuestion(node) ? `Removed a question${under ? ` and the ${under} row${under === 1 ? '' : 's'} under it` : ''}` : 'Removed an answer', async () => { const back = putNode(latest.current.root, at, node); if (!back) throw new Error('the question it was under is gone'); put(back); });
+  };
+  const fold = (key: string) => setClosed(c => { const n = new Set(c); if (n.has(key)) n.delete(key); else n.add(key); return n; });
 
-  function update(node: TreeNode | null) {
-    const next = node || newIf();
-    setRoot(next); onChange({ root: next });
-  }
-
-  // every outcome offers the same fields: the output schema plus any name already used in the tree
-  const names = new Set<string>(outputSchema?.properties ? Object.keys(outputSchema.properties) : []);
-  (function walk(n: any) { if (!n) return; if (n.type === 'then') Object.keys(n.outputs || {}).forEach(k => names.add(k)); else { walk(n.then); walk(n.else); } })(root);
-  const fieldsSchema = { properties: Object.fromEntries(Array.from(names).map(k => [k, {}])) };
-
+  // every answer offers the same values: the output schema plus any name already used in the tree
+  const names = Array.from(new Set([...Object.keys(outputSchema?.properties || {}), ...answerNames(root)]));
+  const fields = useMemo(() => { const m = new Map<string, string>(); [...Object.keys(inputSchema?.properties || {}), ...terms.filter(t => !t.derived && !t.path.startsWith('@')).map(t => t.path)].forEach(p => { const l = label(p); if (!m.has(l)) m.set(l, p); }); return m; }, [inputSchema, terms, label]);
+  const questions = all.filter(r => isQuestion(r.node)).length, answers = all.filter(r => r.node && !isQuestion(r.node)).length, empty = all.filter(r => !r.node).length;
+  const foldable = all.filter(r => r.depth > 0 && isQuestion(r.node)).map(r => r.key);
   return (
-    <div className="card p-4 space-y-3">
-      <NodeView node={root} onChange={update} inputSchema={inputSchema} outputSchema={fieldsSchema} depth={0} />
-    </div>
-  );
-}
-
-function NodeView({ node, onChange, inputSchema, outputSchema, depth }: {
-  node: TreeNode | null;
-  onChange: (n: TreeNode | null) => void;
-  inputSchema?: any; outputSchema?: any; depth: number;
-}) {
-  if (!node) {
-    return (
-      <div className="ml-2">
-        <button data-edit
-          className="text-xs font-mono text-subtle hover:text-accent border border-dashed border-border rounded px-2 py-1"
-          onClick={() => onChange(newIf())}
-        >+ Add IF block</button>
-        <button data-edit
-          className="text-xs font-mono text-subtle hover:text-accent border border-dashed border-border rounded px-2 py-1 ml-2"
-          onClick={() => onChange(newThen())}
-        >+ Outcome</button>
+    <div>
+      <div className="sticky top-[var(--head-h,0px)] z-10 h-12 flex items-center gap-2 pl-4 pr-1 bg-white border border-[#e0e0e0]">
+        <span className="flex-1 min-w-0 truncate text-[14px] text-[#525252] tabular-nums">{questions} question{questions === 1 ? '' : 's'}, {answers} answer{answers === 1 ? '' : 's'}{empty ? `, ${empty} without an answer` : ''}</span>
+        <ValuesFrom oc={oc} />
+        {foldable.length > 0 && <button type="button" className="h-10 px-3 shrink-0 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setClosed(closed.size ? new Set() : new Set(foldable))}>{closed.size ? 'Open all' : 'Close all'}</button>}
       </div>
-    );
-  }
-  if (node.type === 'then') return <ThenView node={node} onChange={onChange} outputSchema={outputSchema} />;
-  return <IfView node={node} onChange={onChange} inputSchema={inputSchema} outputSchema={outputSchema} depth={depth} />;
-}
-
-function IfView({ node, onChange, inputSchema, outputSchema, depth }: {
-  node: IfBlock; onChange: (n: TreeNode | null) => void;
-  inputSchema?: any; outputSchema?: any; depth: number;
-}) {
-  const [expanded, setExpanded] = useState(true);
-  const fields = inputSchema?.properties ? Object.keys(inputSchema.properties) : [];
-  const indent = { paddingLeft: `${Math.min(depth * 12, 60)}px` };
-
-  function setConds(conds: Cond[]) { onChange({ ...node, conditions: conds }); }
-  function setOrGroup(idx: number, conds: Cond[]) {
-    const next = [...node.orGroups];
-    next[idx] = conds;
-    onChange({ ...node, orGroups: next });
-  }
-  function addOrGroup() { onChange({ ...node, orGroups: [...node.orGroups, [newCond()]] }); }
-  function removeOrGroup(idx: number) { onChange({ ...node, orGroups: node.orGroups.filter((_, i) => i !== idx) }); }
-
-  return (
-    <div className="border border-info/30 rounded bg-info/[0.03]" style={indent}>
-      <div className="flex items-center gap-2 px-3 py-2 border-b border-info/20">
-        <button className="btn-ghost p-0" onClick={() => setExpanded(!expanded)}>
-          {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-        </button>
-        <span className="font-mono text-[10px] uppercase tracking-label text-info">if</span>
-        <button title="Remove" aria-label="Remove" className="ml-auto btn-ghost text-xs text-danger" onClick={() => onChange(null)}>
-          <Trash2 className="h-3 w-3" />
-        </button>
-      </div>
-      {expanded && (
-        <div className="p-3 grid grid-cols-2 gap-3">
-          {/* LHS: conditions + OR groups */}
-          <div className="space-y-2">
-            <div className="label-section">conditions (AND)</div>
-            <CondList conds={node.conditions} fields={fields} onChange={setConds} />
-
-            {node.orGroups.map((group, i) => (
-              <div key={i} className="space-y-1.5 border border-warn/30 bg-warn/5 rounded p-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-[10px] uppercase tracking-label text-warn">OR group {i + 1}</span>
-                  <button title="Remove" aria-label="Remove" className="btn-ghost p-0 text-danger" onClick={() => removeOrGroup(i)}>
-                    <Trash2 className="h-3 w-3" />
-                  </button>
-                </div>
-                <CondList conds={group} fields={fields} onChange={(c) => setOrGroup(i, c)} />
+      <ul className="m-0 p-0 list-none bg-white border border-t-0 border-[#e0e0e0] text-[14px] text-[#161616]">
+        {rows.map((r, i) => { const { node, key } = r; const q = isQuestion(node); const on = path.has(key); const branch = r.depth ? (r.path[r.depth - 1] === 'then' ? 'Yes' : 'No') : '';
+          const words = nodeWords(node, label); const editing = open === key && !!node; const shut = closed.has(key);
+          return (
+            <li key={key} data-node={key} data-row={i + 1} aria-label={`${branch ? `${branch}: ` : ''}${words || 'no answer yet'}`} className={`border-b border-[#e0e0e0] last:border-b-0 ${on ? 'shadow-[inset_3px_0_0_#0f62fe]' : ''}`}>
+              <div className={`group flex items-start min-h-10 pr-1 ${editing ? 'bg-[#e0e0e0]' : on ? 'bg-[#edf5ff]' : 'hover:bg-[#e8e8e8]'}`} style={{ paddingLeft: 8 + r.depth * 24 }}>
+                {q ? <button type="button" aria-expanded={!shut} aria-label={`${shut ? 'Open' : 'Close'} what is under ${words}`} className="h-10 w-6 shrink-0 flex items-center justify-center" onClick={() => fold(key)}>{shut ? <ChevronRight aria-hidden className="h-4 w-4" /> : <ChevronDown aria-hidden className="h-4 w-4" />}</button> : <span className="w-6 shrink-0" />}
+                {branch && <span className="w-9 shrink-0 leading-10 font-semibold">{branch}</span>}
+                {node ? <button type="button" aria-expanded={editing} className="flex-1 min-w-0 min-h-10 py-2 text-left leading-6 break-words" onClick={() => setOpen(editing ? null : key)}>{q ? `${words}?` : words}{on && <span className="sr-only">, on the path of the open case</span>}</button>
+                  : <span className="flex-1 min-w-0 flex flex-wrap items-center gap-x-1 min-h-10"><span className="text-[#8e6a00] pr-2">No answer yet</span>{!readOnly && <><button type="button" className={link} onClick={() => add(r.path, newAnswer())}>Add answer</button><button type="button" className={link} onClick={() => add(r.path, newQuestion())}>Add question</button></>}</span>}
+                {node && !readOnly && <MenuButton label={`Change ${q ? 'question' : 'answer'} ${words}`} className="h-10 w-10 shrink-0 flex items-center justify-center hover:bg-[#d1d1d1] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 aria-expanded:opacity-100"
+                  items={[{ label: 'Change', onClick: () => setOpen(key) }, { label: 'Ask another question first', onClick: () => add(r.path, { ...newQuestion(), then: node }) }, { label: q ? 'Remove question and what is under it' : 'Remove answer', onClick: () => remove(r.path), danger: true }]} />}
               </div>
-            ))}
-            <button data-edit className="btn-ghost text-xs" onClick={addOrGroup}>
-              <Plus className="h-3 w-3" /> OR group
-            </button>
-          </div>
-
-          {/* RHS: THEN / ELSE */}
-          <div className="space-y-2">
-            <div className="label-section text-ok">then</div>
-            <NodeView node={node.then} onChange={(t) => onChange({ ...node, then: t })}
-              inputSchema={inputSchema} outputSchema={outputSchema} depth={depth + 1} />
-
-            <div className="label-section text-danger pt-2">else</div>
-            <NodeView node={node.else} onChange={(t) => onChange({ ...node, else: t })}
-              inputSchema={inputSchema} outputSchema={outputSchema} depth={depth + 1} />
-          </div>
-        </div>
-      )}
+              {editing && <Locked className="block border-t border-[#c6c6c6]"><div data-editor className="py-3 pr-3 space-y-2" style={{ paddingLeft: 32 + r.depth * 24 }}>
+                {q ? <Question node={node!} label={label} fields={fields} onChange={n => set(r.path, n)} /> : <Answer node={node!} label={label} names={names} onChange={n => set(r.path, n)} />}
+                <button type="button" className={`${link} -ml-2`} onClick={() => setOpen(null)}>Done</button></div></Locked>}
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }
 
-function CondList({ conds, fields, onChange }: { conds: Cond[]; fields: string[]; onChange: (c: Cond[]) => void }) {
-  function set(i: number, patch: Partial<Cond>) {
-    onChange(conds.map((c, idx) => idx === i ? { ...c, ...patch } : c));
-  }
+function Question({ node, label, fields, onChange }: { node: TreeNode; label: (p: string) => string; fields: Map<string, string>; onChange: (n: TreeNode) => void }) {
+  const groups = node.orGroups || [];
+  const setGroup = (gi: number, cs: Cond[]) => onChange({ ...node, orGroups: groups.map((g, i) => (i === gi ? cs : g)) });
   return (
     <>
-      {conds.map((c, i) => (
-        <div key={i} className="flex items-center gap-1.5 font-mono text-[11px]">
-          {fields.length > 0 ? (
-            <Select
-              className="input h-7 text-[11px] py-0 px-1.5 flex-1 min-w-0"
-              value={c.field}
-              onChange={(e) => set(i, { field: e.target.value })}
-            >
-              <option value="">field…</option>
-              {fields.map(f => <option key={f} value={f}>{f}</option>)}
-            </Select>
-          ) : (
-            <input className="input h-7 text-[11px] py-0 px-1.5 flex-1" placeholder="field" value={c.field} onChange={(e) => set(i, { field: e.target.value })} />
-          )}
-          <Select className="input h-7 text-[11px] py-0 px-1 w-16" value={c.op} onChange={(e) => set(i, { op: e.target.value })}>
-            {OPERATORS.map(o => <option key={o.code} value={o.code}>{o.code}</option>)}
-          </Select>
-          <input className="input h-7 text-[11px] py-0 px-1.5 flex-1 min-w-0" placeholder="value" value={c.value ?? ''} onChange={(e) => set(i, { value: e.target.value })} />
-          <button title="Remove" aria-label="Remove" className="btn-ghost p-0.5 text-danger" onClick={() => onChange(conds.filter((_, x) => x !== i))}>
-            <Trash2 className="h-3 w-3" />
-          </button>
-        </div>
-      ))}
-      <button data-edit className="btn-ghost text-[11px]" onClick={() => onChange([...conds, newCond()])}>
-        <Plus className="h-3 w-3" /> condition
-      </button>
+      <Conds conds={node.conditions || []} label={label} fields={fields} onChange={cs => onChange({ ...node, conditions: cs })} name="Condition" />
+      {groups.map((g, gi) => <div key={gi} className="pl-3 border-l-2 border-[#8d8d8d] space-y-2"><div className="flex items-center gap-2"><span className="font-semibold">or</span><button type="button" aria-label={`Remove "or" group ${gi + 1}`} className={link} onClick={() => onChange({ ...node, orGroups: without(groups, gi) })}>Remove group</button></div>
+        <Conds conds={g} label={label} fields={fields} onChange={cs => setGroup(gi, cs)} name={`Group ${gi + 1}, condition`} /></div>)}
+      <button type="button" data-edit className={`${link} -ml-2 mr-2`} onClick={() => onChange({ ...node, orGroups: [...groups, [newCond()]] })}>Add &quot;or&quot; group</button>
     </>
   );
 }
 
-function ThenView({ node, onChange, outputSchema }: {
-  node: ThenBlock; onChange: (n: TreeNode | null) => void; outputSchema?: any;
-}) {
-  const fields: string[] = Array.from(new Set([...(outputSchema?.properties ? Object.keys(outputSchema.properties) : []), ...Object.keys(node.outputs)]));
-  const [newField, setNewField] = useState('');
-  function set(field: string, value: string) {
-    let coerced: any = value;
-    if (value === 'true') coerced = true;
-    else if (value === 'false') coerced = false;
-    else if (/^-?\d+(\.\d+)?$/.test(value)) coerced = Number(value);
-    onChange({ ...node, outputs: { ...node.outputs, [field]: coerced } });
-  }
+function Conds({ conds, label, fields, onChange, name }: { conds: Cond[]; label: (p: string) => string; fields: Map<string, string>; onChange: (c: Cond[]) => void; name: string }) {
   return (
-    <div className="border border-ok/30 rounded bg-ok/[0.03] p-2">
-      <div className="flex items-center gap-2 mb-1.5">
-        <span className="font-mono text-[10px] uppercase tracking-label text-ok">outcome</span>
-        <button title="Remove" aria-label="Remove" className="ml-auto btn-ghost p-0 text-danger" onClick={() => onChange(null)}>
-          <Trash2 className="h-3 w-3" />
-        </button>
-      </div>
-      <div className="space-y-1.5">
-        {fields.map(f => (
-          <div key={f} className="flex items-center gap-1.5 font-mono text-[11px]">
-            <span className="text-subtle min-w-[80px] truncate">{f}</span>
-            <span className="text-subtle">=</span>
-            <input
-              className="input h-7 text-[11px] py-0 px-1.5 flex-1"
-              value={node.outputs[f] === undefined ? '' : String(node.outputs[f])}
-              onChange={(e) => set(f, e.target.value)}
-            />
-          </div>
-        ))}
-        <div className="flex items-center gap-1.5 font-mono text-[11px]">
-          <input
-            className="input h-7 text-[11px] py-0 px-1.5 min-w-[80px] w-[120px]"
-            placeholder="+ field"
-            value={newField}
-            onChange={(e) => setNewField(e.target.value.replace(/[^A-Za-z0-9_]/g, ''))}
-            onKeyDown={(e) => { if (e.key === 'Enter' && newField) { set(newField, ''); setNewField(''); } }}
-            onBlur={() => { if (newField) { set(newField, ''); setNewField(''); } }}
-          />
-        </div>
-      </div>
-    </div>
+    <>
+      {conds.map((c, i) => { const op = TREE_OPS.find(o => o.op === String(c.op || '=').toUpperCase()); const n = `${name} ${i + 1}`; const patch = (p: Partial<Cond>) => onChange(setAt(conds, i, p));
+        const val = (k: 'value' | 'value2') => <span className="w-[120px]"><EditText className={BOXED} aria-label={`${n}, ${k === 'value' ? 'value' : 'to'}`} placeholder="value" value={c[k] === undefined || c[k] === null ? '' : String(c[k])} onDone={t => patch({ [k]: t })} /></span>;
+        return (
+          <div key={i} className="flex flex-wrap items-center gap-1">{i > 0 && <span className="w-8 text-[#525252]">and</span>}
+            <span className="w-[180px]"><ValueCombo block className={BOXED} value={c.field ? label(c.field) : ''} placeholder="Choose data" values={Array.from(fields.keys())} ariaLabel={`${n}, data`} onChange={v => patch({ field: fields.get(v) || v.trim() })} /></span>
+            <span className="w-[200px]"><Select aria-label={`${n}, comparison`} className="h-8 w-full text-[14px]" value={op?.op ?? c.op} onChange={e => patch({ op: e.target.value })}>{!op && <option value={c.op}>{c.op}</option>}{TREE_OPS.map(o => <option key={o.op} value={o.op}>{o.label}</option>)}</Select></span>
+            {(op?.args ?? 1) >= 1 && val('value')}{op?.args === 2 && <><span className="px-1 text-[#525252]">and</span>{val('value2')}</>}
+            <button type="button" aria-label={`Remove ${n.toLowerCase()}`} title="Remove" className="h-8 w-8 text-[18px] leading-none text-[#525252] hover:bg-[#e8e8e8]" onClick={() => onChange(without(conds, i))}>×</button>
+          </div>); })}
+      <button type="button" data-edit className={`${link} -ml-2`} onClick={() => onChange([...conds, newCond()])}>Add condition</button>
+    </>
+  );
+}
+
+function Answer({ node, label, names, onChange }: { node: TreeNode; label: (p: string) => string; names: string[]; onChange: (n: TreeNode) => void }) {
+  const outputs = node.outputs || {}; const [fresh, setFresh] = useState<string[]>([]);
+  const all = Array.from(new Set([...names, ...Object.keys(outputs), ...fresh]));
+  // a value left empty is not set by this answer
+  const set = (k: string, t: string) => { if (t.trim() === '') { const { [k]: v, ...rest } = outputs; void v; onChange({ ...node, outputs: rest }); } else onChange({ ...node, outputs: { ...outputs, [k]: readValue(t) } }); };
+  return (
+    <>
+      {all.map(k => <label key={k} className="flex items-center gap-2"><span className="w-[180px] shrink-0 truncate" title={k}>{label(k)}</span><span className="text-[#525252]">=</span>
+        <span className="flex-1 max-w-[320px]"><EditText className={BOXED} aria-label={label(k)} value={valueText(outputs[k])} placeholder="not set" onDone={t => set(k, t)} /></span></label>)}
+      <EditText data-edit className={`${BOXED} !w-[180px]`} aria-label="Name of another value to set" placeholder="Add a value to set" value="" onDone={t => { const k = t.trim().replace(new RegExp('[^\\p{L}\\p{N}_]+', 'gu'), '_').replace(/^_+|_+$/g, ''); if (k) setFresh(f => [...f, k]); }} />
+    </>
   );
 }

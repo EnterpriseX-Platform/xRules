@@ -1,266 +1,268 @@
 'use client';
-import { GroupedList, useListParams, distinctFrom } from '@/components/ui/GroupedList';
-// Releases: immutable snapshots of the whole configuration. Compare any two, see what is live per environment,
-// promote to the next environment, export one, or ask to roll back to one (an approver agrees; that makes a new release).
-import { useEffect, useState } from 'react';
+// Releases: a release is a frozen copy of everything approved in the project. On the left the stages of the promotion
+// path with what runs in each, then what is ready to release and the history. On the right the chosen move: what blocks
+// it, what it changes there. The move and the tab live in the address (?to=UAT&release=…, ?changes=…, ?env=…, ?tab=history).
+import { useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useParams, useRouter } from 'next/navigation';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, downloadFile, releasesApi, environmentsApi, tenantApi } from '@/lib/api';
-import { OverflowMenu, Status, PassCount } from '@/components/ui/frame';
-import { PageHead, Table, Td, Btn, Input, Modal, Tabs, fmtTime } from '@/components/pipeline/ui';
+import { appLocale } from '@/lib/locale';
+import { useAddress } from '@/lib/address';
+import { envOf, firstWithout, moveAddress, openMove, promoteChecks, stageRows, whyOff, type Env, type Gate, type Rel, type Stage, type StageRow, type TestResult } from '@/lib/release-moves';
+import { GroupedList, useListParams, distinctFrom } from '@/components/ui/GroupedList';
+import { OverflowMenu, Status, PassCount, TabRow, WorkArea, type Tone } from '@/components/ui/frame';
+import { PageHead, Table, Td, Btn, Input, Modal, Notice, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { usePerms, useCan, useEnvironment } from '@/lib/perms';
 import { KeptLive } from '@/components/pipeline/KeptLive';
+import { PathEditor } from './PathEditor';
+import { MoveChecks, ReleaseChanges, contents } from './MovePanel';
 
-const KIND_LABEL: Record<string, string> = { words: 'Words', valueSets: 'Value sets', reasonCodes: 'Reason codes', productSettings: 'Settings', topics: 'Topics', rules: 'Rules', flows: 'Flows', apis: 'APIs', testCases: 'Test cases', connections: 'Connections' };
-const ONE: Record<string, string> = { topics: 'topic', rules: 'rule', flows: 'flow', apis: 'API', testCases: 'test case' };
-const many = (n: number, k: string) => `${n} ${n === 1 ? ONE[k] : k === 'apis' ? 'APIs' : KIND_LABEL[k].toLowerCase()}`;
-const contents = (r: any) => r.manifest?.counts
-  ? ['topics', 'rules', 'flows', 'apis', 'testCases'].filter(k => r.manifest.counts[k]).map(k => many(r.manifest.counts[k], k)).join(' · ')
-  : `${many(r.manifest?.rules?.length ?? 0, 'rules')} · ${many(r.manifest?.flows?.length ?? 0, 'flows')} · versions only`;
-// ids in a description mean nothing to a reader: drop them
-const readable = (t: string) => t.replace(/\s*\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '').replace(/\s*\bc[a-z0-9]{24}\b/g, '').trim();
+const relCols = [{ header: 'Release', serverKey: 'name' }, { header: 'Made', serverKey: 'createdAt', type: 'date' }];
+const STATE: Record<StageRow['state'], [Tone, string]> = { empty: ['draft', 'Nothing yet'], behind: ['attn', 'Behind'], frozen: ['attn', 'Frozen today'], current: ['pass', 'Up to date'], off: ['draft', 'Off the path'] };
+// the year only when it is another one: release and date fit in one row beside the panel
+const shortTime = (s?: string | null) => { if (!s) return '—'; const d = new Date(s); return d.toLocaleString(appLocale(), { day: 'numeric', month: 'short', ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }), hour: '2-digit', minute: '2-digit' }); };
+const ghost = 'h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#c6c6c6] whitespace-nowrap';
+type Said = { text: string; tone: 'success' | 'warning' | 'error'; /** when it went live: its decisions since then */ since?: string };
 
 export default function ReleasesPage() {
   const { projectId } = useParams<{ projectId: string }>();
-  const qc = useQueryClient();
+  const qc = useQueryClient(); const router = useRouter(); const at = useAddress();
   const perms = usePerms(); const can = useCan({ projectId });
   const env = useEnvironment();
-  const { data: rows = [] } = useQuery({ queryKey: ['releases', projectId], queryFn: () => releasesApi.list(projectId) });
-  const { data: envs = [] } = useQuery({ queryKey: ['environments', projectId], queryFn: () => environmentsApi.list(projectId) });
-  const [creating, setCreating] = useState(false);
-  const [name, setName] = useState('');
-  const [note, setNote] = useState('');
-  const [rollback, setRollback] = useState<any>(null);
-  const [kept, setKept] = useState<any[]>([]);
-  const [to, setTo] = useState('');
-  const [cmp, setCmp] = useState<{ from?: string; to?: string }>({});
-  const [msg, setMsg] = useState<string | null>(null); const [msgTone, setMsgTone] = useState<'pass' | 'attn'>('pass');
-  const [undo, setUndo] = useState<{ id: string; name: string; from?: string; at: string } | null>(null);
-  const revoke = useMutation({ meta: { silent: true }, mutationFn: (r: any) => api.post<any>(`/releases/${r.id}/revoke`, {}),
-    onSuccess: (out: any, r: any) => { setUndo({ id: r.id, name: r.name, from: out?.revokedFrom, at: new Date().toISOString() }); setMsg(null); inv(); },
-    onError: (e: any) => setMsg(e.message) });
-  const restore = useMutation({ meta: { silent: true }, mutationFn: (u: { id: string; from?: string }) => api.post<any>(`/releases/${u.id}/restore`, { to: u.from }),
-    onSuccess: () => { setUndo(null); inv(); }, onError: (e: any) => setMsg(e.message) });
-  const inv = () => { qc.invalidateQueries({ queryKey: ['releases', projectId] }); qc.invalidateQueries({ queryKey: ['environments', projectId] }); };
-
-  const create = useMutation({ meta: { silent: true }, mutationFn: () => releasesApi.create({ projectId, name: name.trim() }), onSuccess: () => { setCreating(false); setName(''); inv(); } });
-  const askRollback = useMutation({ meta: { silent: true }, mutationFn: () => api.post('/platform/ops/rollback', { releaseId: rollback.id, note }), onSuccess: (r: any) => { setKept(r?.keptLive || r?.snapshot?.keptLive || []); setMsg(`Rollback to ${rollback.name} is waiting for approval`); setRollback(null); setNote(''); qc.invalidateQueries({ queryKey: ['reviews'] }); } });
-  const doPromote = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/platform/ops/promote', { releaseId: pRel, to }), onSuccess: (r: any) => { setMsg(`${r.release} is live in ${r.environment} · ${r.tests.passed} of ${r.tests.total} tests pass${r.tests.total > r.tests.passed ? ` · ${r.tests.total - r.tests.passed} failing` : ''}`); setMsgTone(r.tests.total > r.tests.passed ? 'attn' : 'pass'); setPStep(0); inv(); } });
-  const { data: diff, error: diffErr } = useQuery({ queryKey: ['release-compare', cmp.from, cmp.to], enabled: !!cmp.from && !!cmp.to && cmp.from !== cmp.to, queryFn: () => api.get<any>(`/platform/ops/compare?from=${cmp.from}&to=${cmp.to}`) });
-
-  const liveIn = (id: string) => (envs as any[]).filter(e => e.releaseId === id).map(e => e.name).join(', ');
-  const opts = (rows as any[]).map(r => ({ value: r.id, label: r.name }));
+  const { data: relRows, error: relErr } = useQuery({ queryKey: ['releases', projectId], queryFn: () => releasesApi.list(projectId) });
+  const { data: envRows, error: envErr } = useQuery({ queryKey: ['environments', projectId], queryFn: () => environmentsApi.list(projectId) });
+  const { data: tenant } = useQuery({ queryKey: ['tenant'], queryFn: tenantApi.current, staleTime: 60_000 });
+  const releases = (relRows || []) as Rel[]; const envs = (envRows || []) as Env[];
+  const loaded = !!relRows && !!envRows && !!tenant;
+  // the promotion path is configuration (this project's own, else the organization's); nothing is assumed
+  const ownPath = (tenant as any)?.promotionPathByProject?.[projectId] as Stage[] | undefined;
+  const stages: Stage[] = ownPath || (tenant as any)?.promotionPath || [];
+  const server = String((tenant as any)?.environment || '');
+  const rows = stageRows(stages, envs, releases, server);
   // release, promote and roll back follow the release right (people in no team: organization administrators)
   const mayRelease = can('release', 'release'); const canRelease = !env.production && mayRelease;
-  // only environments this project has, in lane order (QA, UAT, PROD, then the rest)
-  const { data: tenant } = useQuery({ queryKey: ['tenant'], queryFn: tenantApi.current, staleTime: 60_000 });
-  const LANES_ALL: string[] = (((tenant as any)?.promotionPathByProject?.[projectId] || (tenant as any)?.promotionPath || []) as any[]).map((x: any) => String(x.name).toUpperCase());
-  const rank = (n: string) => { const i = LANES_ALL.indexOf(String(n).toUpperCase()); return i < 0 ? 99 : i; };
-  // promotion path editor (admins): stages in order with their rules; for the organization or just this project
-  const [pathEdit, setPathEdit] = useState<null | { scope: 'tenant' | 'project'; stages: any[] }>(null);
-  const openPath = () => { const cur = ((tenant as any)?.promotionPathByProject?.[projectId] || (tenant as any)?.promotionPath || []) as any[];
-    setPathEdit({ scope: (tenant as any)?.promotionPathByProject?.[projectId] ? 'project' : 'tenant', stages: cur.length ? cur.map(x => ({ ...x })) : [{ name: 'QA', gateTests: true }, { name: 'UAT', gateTests: true, approval: true }, { name: 'PROD', gateTests: true, approval: true }] }); };
-  const savePath = useMutation({ meta: { silent: true }, mutationFn: () => api.put('/tenant/promotion-path', { stages: pathEdit!.stages, ...(pathEdit!.scope === 'project' ? { projectId } : {}) }), onSuccess: () => { setPathEdit(null); qc.invalidateQueries({ queryKey: ['tenant'] }); } });
-  const nextEnvs = [...(envs as any[])].sort((a, b) => rank(a.name) - rank(b.name)).map((e: any) => ({ value: String(e.name).toUpperCase(), label: e.name }));
 
-  const [promoting, setPromoting] = useState(false);
-  const relCols = [{ header: 'Release', serverKey: 'name' }, { header: 'Made', serverKey: 'createdAt', type: 'date' }];
-  const relParams = useListParams('releases', relCols);
-  const { data: relPage } = useQuery({ queryKey: ['releases-page', projectId, relParams], queryFn: () => api.get<any>(`/releases?project_id=${projectId}&${relParams}`), placeholderData: (p: any) => p });
-  const { data: projRules = [] } = useQuery({ queryKey: ['rules', projectId], queryFn: () => api.get<any[]>(`/rules?project_id=${projectId}`) });
-  const { data: projFlows = [] } = useQuery({ queryKey: ['flows', projectId], queryFn: () => api.get<any[]>(`/flows?project_id=${projectId}`) });
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState('');
+  const [envName, setEnvName] = useState('');
+  // in the address, so a product's "Add an environment" opens it (?new=environment)
+  const adding = mayRelease && at.get('new') === 'environment'; const setAdding = (v: boolean) => at.set({ new: v ? 'environment' : null });
+  const [editPath, setEditPath] = useState(false);
+  const [rollback, setRollback] = useState<Rel | null>(null);
+  const [note, setNote] = useState('');
+  const [kept, setKept] = useState<any[]>([]);
+  const [confirming, setConfirming] = useState(false);
+  const [msg, setMsg] = useState<Said | null>(null);
+  const [undo, setUndo] = useState<{ id: string; name: string; from?: string; at: string } | null>(null);
+  const failed = (e: any) => setMsg({ text: String(e?.message || e), tone: 'error' });
+  const inv = () => { for (const k of ['releases', 'releases-page', 'environments']) qc.invalidateQueries({ queryKey: [k, projectId] }); qc.invalidateQueries({ queryKey: ['home'] }); };
+
+  // ---- the open move
+  const move = loaded ? openMove(at.get, rows, releases) : null;
+  const go = (m: Parameters<typeof moveAddress>[0]) => { setMsg(null); doPromote.reset(); change.reset(); at.set(moveAddress(m)); };
+  const promoteTo = (to: string, release?: string) => go({ to, release });
+  const row = move?.kind === 'promote' ? rows.find(r => r.key === move.to) : undefined;
+  const moveKey = move?.kind === 'promote' ? `${move.release.id}:${move.to}` : '';
+  const needGates = !!row?.stage?.approval;
+  const { data: topics, isError: noTopics } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`), enabled: needGates });
+  const products = Array.from(new Set(((topics || []) as any[]).map(t => t.product).filter(Boolean))) as string[];
+  const gates = useQueries({ queries: (needGates ? products : []).map(p => ({ queryKey: ['gate', projectId, p], queryFn: () => api.get<any>(`/platform/gate?project_id=${projectId}&product=${encodeURIComponent(p)}`).catch(() => null), staleTime: 30_000 })) });
+  // the project's cases; each result belongs to the move it was asked for
+  const testRun = useMutation({ meta: { silent: true }, mutationFn: async (_key: string): Promise<TestResult> => { try { return await api.post<any>('/platform/ops/test', { projectId, failOn: 'regressions' }); } catch (e: any) { return { ok: false, error: e.message }; } } });
+  const checks = move?.kind === 'promote' && row ? promoteChecks({ release: move.release, row, rows, tests: testRun.variables === moveKey ? testRun.data : undefined,
+    products: topics ? Object.fromEntries(products.map((p, i) => [p, gates[i]?.data as Gate | null | undefined])) : noTopics ? {} : undefined }) : [];
+  const off = whyOff(checks);
+  const doPromote = useMutation({ meta: { silent: true }, mutationFn: async (m: { releaseId: string; to: string }) => { const since = new Date().toISOString(); return { since, r: await api.post<any>('/platform/ops/promote', m) }; },
+    onSuccess: ({ since, r }, m) => { const bad = (r.tests?.total || 0) - (r.tests?.passed || 0); setConfirming(false);
+      // the move stays open and shows as done: the button for the next stage never takes the place of the one just pressed
+      at.set(moveAddress({ to: m.to, release: m.releaseId }));
+      setMsg({ text: `${r.release} is live in ${r.environment}${r.tests?.total ? ` · ${r.tests.passed} of ${r.tests.total} tests pass${bad ? ` · ${bad} failing` : ''}` : ''}`, tone: bad ? 'warning' : 'success', since }); inv(); } });
+  const change = useMutation({ meta: { silent: true }, mutationFn: (m: { env: string; release: string }) => environmentsApi.pin(m.env, m.release),
+    onSuccess: () => { setConfirming(false); setMsg({ text: `${move?.kind === 'pin' ? `${move.env.name} runs ${move.release?.name}` : 'The release is changed'}`, tone: 'success' }); inv(); } });
+
+  const create = useMutation({ meta: { silent: true }, mutationFn: () => releasesApi.create({ projectId, name: name.trim() }), onSuccess: () => { setCreating(false); setName(''); at.set(moveAddress()); inv(); } });
+  const add = useMutation({ meta: { silent: true }, mutationFn: (n: string) => environmentsApi.create({ projectId, name: n.trim() }), onSuccess: () => { setAdding(false); setEnvName(''); inv(); } });
+  const askRollback = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/platform/ops/rollback', { releaseId: rollback!.id, note }), onSuccess: (r: any) => { setKept(r?.keptLive || r?.snapshot?.keptLive || []); setMsg({ text: `Rollback to ${rollback!.name} is waiting for approval`, tone: 'success' }); setRollback(null); setNote(''); qc.invalidateQueries({ queryKey: ['reviews'] }); } });
+  const revoke = useMutation({ meta: { silent: true }, mutationFn: (r: any) => api.post<any>(`/releases/${r.id}/revoke`, {}),
+    onSuccess: (out: any, r: any) => { setUndo({ id: r.id, name: r.name, from: out?.revokedFrom, at: new Date().toISOString() }); setMsg(null); inv(); }, onError: failed });
+  const restore = useMutation({ meta: { silent: true }, mutationFn: (u: { id: string; from?: string }) => api.post<any>(`/releases/${u.id}/restore`, { to: u.from }), onSuccess: () => { setUndo(null); inv(); }, onError: failed });
+
+  // ---- what is ready to release: rules and flows that differ from the newest release
+  const { data: projRules } = useQuery({ queryKey: ['rules', projectId], queryFn: () => api.get<any[]>(`/rules?project_id=${projectId}`) });
+  const { data: projFlows } = useQuery({ queryKey: ['flows', projectId], queryFn: () => api.get<any[]>(`/flows?project_id=${projectId}`) });
   const { data: projCases = [] } = useQuery({ queryKey: ['project-cases', projectId], queryFn: () => api.get<any[]>(`/platform/tests?project_id=${projectId}`) });
   const { data: reviews = [] } = useQuery({ queryKey: ['reviews', projectId], queryFn: () => api.get<any[]>(`/platform/reviews?project_id=${projectId}`) });
-  const { data: members = [] } = useQuery({ queryKey: ['tenant-members'], queryFn: tenantApi.members });
-  const [pick, setPick] = useState<string | null>(null);
-  const sel = (rows as any[]).find(r => r.id === pick) || null;
-  // promote in order: 1 release → 2 tests → 3 approval → 4 promote
-  const [pStep, setPStep] = useState(0);
-  const [pRel, setPRel] = useState<string | undefined>();
-  // default: the first environment that does not run the picked release yet
-  useEffect(() => {
-    if (!nextEnvs.length) return;
-    if (nextEnvs.some(o => o.value === to) && !(envs as any[]).some((e: any) => String(e.name).toUpperCase() === to && e.release?.id === pRel)) return;
-    const first = [...(envs as any[])].sort((a, b) => rank(a.name) - rank(b.name)).find((e: any) => e.release?.id !== pRel);
-    setTo(first ? String(first.name).toUpperCase() : nextEnvs[0].value);
-  }, [envs, pRel]);
-  const pr = (rows as any[]).find(r => r.id === pRel);
-  const testRun = useMutation({ meta: { silent: true }, mutationFn: async () => { try { return await api.post<any>('/platform/ops/test', { projectId, failOn: 'regressions' }); } catch (e: any) { return { ok: false, error: e.message }; } } });
-  const prevEnv = LANES_ALL[LANES_ALL.indexOf(to) - 1];
-  const prevOk = !prevEnv || !(envs as any[]).some(e => String(e.slug || e.name).toUpperCase() === prevEnv) || (envs as any[]).some(e => String(e.slug || e.name).toUpperCase() === prevEnv && e.releaseId === pRel);
-  const tests: any = testRun.data;
-  const STEPS = ['Release', 'Tests', 'Approval', 'Promote'];
-  const doneTo = [!!pRel, !!tests && tests.ok !== false, prevOk && canRelease, false];
-  const act = 'h-10 px-4 text-[14px] border border-[#8d8d8d] text-[#161616] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d] disabled:border-[#c6c6c6] disabled:hover:bg-transparent';
-  const primary = 'h-10 px-4 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:bg-[#c6c6c6]';
-
-  // ---- Release Center: pipeline (QA → UAT → PROD), what is ready to release, history
-  // the promotion path is configuration (this project's own, else the organization's); nothing is assumed
-  const stages: any[] = (tenant as any)?.promotionPathByProject?.[projectId] || (tenant as any)?.promotionPath || [];
-  const LANES = stages.map(s => String(s.name).toUpperCase());
-  const stageName = (lane: string) => stages.find(s => String(s.name).toUpperCase() === lane)?.name || lane;
-  const envOf = (lane: string) => (envs as any[]).find(e => String(e.slug || e.name).toUpperCase() === lane || String(e.name).toUpperCase() === lane);
-  const relName = (id?: string | null) => (rows as any[]).find(r => r.id === id)?.name;
-  const byId = (members as any[]).reduce((m: any, x: any) => (m[x.userId] = x.email, m), {} as Record<string, string>);
-  const latest = (rows as any[]).find(r => r.status !== 'revoked');
+  const latest = releases.find(r => r.status !== 'revoked');
   const inLatest = new Map<string, number>(((latest?.manifest?.rules || []) as any[]).map((x: any) => [x.ruleId, x.version]));
   const flowInLatest = new Map<string, number>(((latest?.manifest?.flows || []) as any[]).map((x: any) => [x.flowId, x.version]));
   const caseBy = (id: string) => (projCases as any[]).filter(c => c.targetId === id || c.ruleId === id);
   const items = [
-    ...(projRules as any[]).map(r => ({ id: r.id, kind: 'Rule', name: r.name, href: `/p/${projectId}/rules/${r.id}`, changed: !latest || inLatest.get(r.id) !== r.version, approved: r.status === 'published' || r.reviewState === 'APPROVED', waiting: r.reviewState === 'PENDING', cases: caseBy(r.id) })),
-    ...(projFlows as any[]).filter(f => String(f.kind || '').toUpperCase() !== 'INTEGRATION').map(f => ({ id: f.id, kind: 'Flow', name: f.name, href: `/p/${projectId}/flows/${f.id}`, changed: !latest || flowInLatest.get(f.id) !== f.version, approved: String(f.status).toLowerCase() === 'published' || f.reviewState === 'APPROVED', waiting: f.reviewState === 'PENDING', cases: caseBy(f.id) })),
+    ...((projRules || []) as any[]).map(r => ({ id: r.id, kind: 'Rule', name: r.name, href: `/p/${projectId}/rules/${r.id}`, changed: !latest || inLatest.get(r.id) !== r.version, approved: r.status === 'published' || r.reviewState === 'APPROVED', waiting: r.reviewState === 'PENDING', cases: caseBy(r.id) })),
+    ...((projFlows || []) as any[]).filter(f => String(f.kind || '').toUpperCase() !== 'INTEGRATION').map(f => ({ id: f.id, kind: 'Flow', name: f.name, href: `/p/${projectId}/flows/${f.id}`, changed: !latest || flowInLatest.get(f.id) !== f.version, approved: String(f.status).toLowerCase() === 'published' || f.reviewState === 'APPROVED', waiting: f.reviewState === 'PENDING', cases: caseBy(f.id) })),
   ];
-  const changedItems = items.filter(i => i.changed);
-  const readyN = changedItems.filter(i => i.approved).length;
+  const itemsRead = !!relRows && !!projRules && !!projFlows;
+  const ready = items.filter(i => i.changed && i.approved), notReady = items.filter(i => i.changed && !i.approved);
   // the newest request of the item, waiting or already approved, says whether Validation signed it off
   const signedOff = (id: string) => !!(reviews as any[]).filter(r => r.targetId === id && ['PENDING', 'APPROVED'].includes(r.status)).sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))[0]?.signedOffAt;
-  const openPromote = (rel: string | undefined, lane: string) => { setPRel(rel); setTo(lane); setPStep(0); testRun.reset(); doPromote.reset(); setPromoting(true); };
-  const box = 'bg-white border border-[#e0e0e0]';
+
+  // ---- history
+  const relParams = useListParams('releases', relCols);
+  const tab = at.get('tab').toLowerCase() === 'history' ? 'history' : 'ready';
+  const { data: relPage } = useQuery({ queryKey: ['releases-page', projectId, relParams], queryFn: () => api.get<any>(`/releases?project_id=${projectId}&${relParams}`), placeholderData: (p: any) => p, enabled: tab === 'history' });
+  const { data: members = [] } = useQuery({ queryKey: ['tenant-members'], queryFn: tenantApi.members });
+  const byId = (members as any[]).reduce((m: any, x: any) => (m[x.userId] = x.email, m), {} as Record<string, string>);
+  const liveIn = (id: string) => envs.filter(e => e.releaseId === id).map(e => e.name).join(', ');
+  const madeBefore = (r: Rel) => releases[releases.findIndex(x => x.id === r.id) + 1];
+  const relById = (id?: string | null) => releases.find(r => r.id === id);
+  const opts = releases.map(r => ({ value: r.id, label: r.name, hint: r.status === 'revoked' ? 'revoked' : liveIn(r.id) ? `live in ${liveIn(r.id)}` : undefined }));
+
+  const startCreate = () => { create.reset(); setName(new Date().toLocaleDateString('en-CA')); setCreating(true); };
+  const startRollback = (r: Rel) => { askRollback.reset(); setNote(''); setRollback(r); };
+  const startPin = (e?: Env) => { const x = e || rows.find(r => r.env)?.env; if (x) go({ env: x.id }); };
+  const createLabel = ready.length ? `Create release from ${ready.length} approved change${ready.length === 1 ? '' : 's'}` : 'New release';
+  const isProd = (n?: string) => /^prod/i.test(n || '');
+  const promote = () => { if (move?.kind !== 'promote') return; doPromote.mutate({ releaseId: move.release.id, to: move.to }); };
+  const samePin = move?.kind === 'pin' && (!move.release || move.release.id === move.env.releaseId);
+  const primary = canRelease && move?.kind === 'promote' && row
+    ? <Btn disabled={!!off || doPromote.isPending} title={off || undefined} aria-describedby={off ? 'move-off' : undefined} onClick={() => { doPromote.reset(); if (isProd(row.env?.slug || row.name)) setConfirming(true); else promote(); }}>{doPromote.isPending ? 'Promoting' : `Promote to ${row.name}`}</Btn>
+    : mayRelease && move?.kind === 'pin' ? <Btn disabled={samePin} onClick={() => { change.reset(); setConfirming(true); }}>{`Change release of ${move.env.name}`}</Btn>
+    : canRelease && loaded ? <Btn onClick={startCreate}>{createLabel}</Btn> : undefined;
+  const moveOpen = move?.kind === 'promote' || move?.kind === 'pin';
+  // the usual stages not made yet, one press each
+  const lanes = stages.map(s => String(s.name)).filter(l => !envOf(envs, l));
+
+  const aside = !move ? null : (
+    <div className="space-y-5 text-[14px] text-[#161616]">
+      {move.kind === 'promote' && row && <>
+        <div className="grid grid-cols-2 gap-3">
+          <div className="min-w-0"><div className="text-[12px] text-[#525252] mb-1.5">Release</div><Dropdown id="mv-release" value={move.release.id} onChange={v => promoteTo(move.to, v)} options={opts} /></div>
+          <div className="min-w-0"><div className="text-[12px] text-[#525252] mb-1.5">To</div><Dropdown id="mv-to" value={move.to} onChange={v => promoteTo(v, move.release.id)} options={rows.filter(r => r.stage).map(r => ({ value: r.key, label: r.name }))} /></div>
+        </div>
+        {canRelease && off && <div id="move-off"><Notice kind={checks.some(c => c.state === 'fail') && row.env?.releaseId !== move.release.id ? 'error' : 'info'}>{row.env?.releaseId === move.release.id ? `${move.release.name} runs in ${row.name}` : off === 'Reading the checks' ? off : `Promote is off: ${off}`}</Notice></div>}
+        {doPromote.error && !confirming && <Notice kind="error">{String((doPromote.error as any).message)}</Notice>}
+        <MoveChecks checks={checks.filter(c => c.key !== 'same')} projectId={projectId} promoters={row.stage?.promoters}
+          action={canRelease && row.stage?.gateTests !== false ? <button type="button" className={ghost} disabled={testRun.isPending} onClick={() => testRun.mutate(moveKey)}>{testRun.isPending ? 'Running the tests' : testRun.data && testRun.variables === moveKey ? 'Run tests again' : 'Run tests now'}</button> : undefined} />
+        <ReleaseChanges title={`What changes in ${row.name}`} from={row.release} to={move.release} none={`The first release in ${row.name}`} />
+      </>}
+      {move.kind === 'pin' && <>
+        <div><div className="text-[12px] text-[#525252] mb-1.5">Environment</div><Dropdown id="pin-env" value={move.env.id} onChange={v => go({ env: v, release: move.release?.id })} options={rows.filter(r => r.env).map(r => ({ value: r.env!.id, label: r.name, hint: r.release?.name }))} /></div>
+        <div><div className="text-[12px] text-[#525252] mb-1.5">Release</div><Dropdown id="pin-release" value={move.release?.id || ''} onChange={v => go({ env: move.env.id, release: v })} options={opts} placeholder="Choose a release" /></div>
+        <div>{move.env.name} runs {relById(move.env.releaseId)?.name || 'no release'} now.</div>
+        {move.release && <ReleaseChanges title={`What changes in ${move.env.name}`} from={relById(move.env.releaseId)} to={move.release} none={`The first release in ${move.env.name}`} />}
+      </>}
+      {move.kind === 'changes' && <>
+        <dl className="m-0 grid grid-cols-[88px_minmax(0,1fr)] gap-y-1"><dt className="text-[#525252]">Made</dt><dd className="m-0 break-words">{fmtTime(move.release.createdAt)}{byId[(move.release as any).createdById] ? ` by ${byId[(move.release as any).createdById]}` : ''}</dd>
+          <dt className="text-[#525252]">Live in</dt><dd className="m-0">{liveIn(move.release.id) || 'Nowhere'}</dd><dt className="text-[#525252]">Contents</dt><dd className="m-0">{contents(move.release)}</dd></dl>
+        <ReleaseChanges title="What changed" from={madeBefore(move.release)} to={move.release} none="The first release of this project" />
+      </>}
+    </div>);
+  const asideTitle = !move ? undefined : move.kind === 'promote' ? `${move.release.name} to ${row?.name || move.to}` : move.kind === 'pin' ? 'Choose another release' : move.release.name;
 
   return (
-    <div className="page-pad max-w-[1280px]">
-      <PageHead title="Releases" primary={canRelease ? <Btn onClick={() => { setName(new Date().toLocaleDateString('en-CA')); setCreating(true); }}>{readyN ? `Create release from ${readyN} approved change${readyN === 1 ? '' : 's'}` : 'New release'}</Btn> : undefined} />
-      {msg && <div className={`mb-3 text-[14px] ${msgTone === 'attn' ? 'text-[#8a3800]' : 'text-[#198038]'}`}>{msg}</div>}
+    <div className="page-pad">
+      <PageHead title="Releases" primary={primary}
+        actions={canRelease && moveOpen ? <Btn kind="tertiary" onClick={startCreate}>{createLabel}</Btn> : undefined}
+        more={[
+          { label: 'New environment', hidden: !mayRelease, onClick: () => { add.reset(); setEnvName(''); setAdding(true); } },
+          { label: 'Choose another release', hidden: !mayRelease || !envs.length || !releases.length, onClick: () => startPin(move?.kind === 'promote' ? row?.env : undefined) },
+          { label: 'Promotion path', hidden: !perms.admin, onClick: () => setEditPath(true) },
+          { label: 'Ready to go live?', href: `/p/${projectId}/go-live` },
+        ]} />
+      {msg && <div className="mb-4" role="status"><Notice kind={msg.tone}>{msg.text}{msg.since && <> · <button type="button" className="text-[#0f62fe] underline" onClick={() => router.push(`/monitor/decisions?from=${encodeURIComponent(msg.since!)}&to=${encodeURIComponent(new Date(Math.max(Date.now(), +new Date(msg.since!) + 60_000)).toISOString())}`)}>See live decisions since then</button></>}</Notice></div>}
+      {(relErr || envErr) && <div className="mb-4"><Notice kind="error">{String(((relErr || envErr) as any).message)}</Notice></div>}
       {kept.length > 0 && <div className="mb-6"><KeptLive items={kept} /></div>}
       {undo && <div className="mb-3 text-[14px] text-[#161616]">Revoked {undo.name} · {fmtTime(undo.at)} · <button type="button" className="underline" disabled={restore.isPending} onClick={() => restore.mutate(undo)}>Undo</button></div>}
 
-      <div className="flex items-baseline gap-3 mb-2"><h2 className="text-[16px] text-[#161616] flex-1">Where each release is</h2>{perms.admin && stages.length > 0 && <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => openPath()}>Edit promotion path</button>}</div>
-      {!stages.length ? <div className={`${box} mb-8 px-4 py-6 flex flex-wrap items-center gap-4`}><span className="flex-1 text-[14px] text-[#161616]">Set up your promotion path: the stages a release goes through, in order.</span>{perms.admin ? <Btn kind="tertiary" onClick={() => openPath()}>Set up promotion path</Btn> : <span className="text-[13px] text-[#525252]">An admin sets it up</span>}</div> : (
-      <div className="grid gap-px bg-[#e0e0e0] border border-[#e0e0e0] mb-8" style={{ gridTemplateColumns: `repeat(${Math.min(LANES.length, 4)}, minmax(0, 1fr))` }}>
-        {LANES.map((lane, i) => { const e = envOf(lane); const next = LANES[i + 1]; const nextEnv = next ? envOf(next) : null;
-          const older = e?.releaseId ? (rows as any[]).filter(r => r.status !== 'revoked' && new Date(r.createdAt) < new Date((rows as any[]).find(x => x.id === e.releaseId)?.createdAt || 0))[0] : null;
-          return (
-          <div key={lane} className="bg-white p-4 min-h-[150px] flex flex-col">
-            <div className="text-[12px] text-[#525252]">{i + 1} · {stageName(lane)}{stages[i]?.approval ? ' · approval' : ''}{stages[i]?.gateTests === false ? '' : ' · tests gate'}</div>
-            {!e ? <>
-              <div className="mt-2 text-[14px] text-[#525252] flex-1">Nothing released here yet</div>
-              {canRelease && <button type="button" className="self-start h-8 px-3 text-[14px] border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white" onClick={() => environmentsApi.create({ projectId, name: stageName(lane) }).then(inv)}>Add {stageName(lane)} environment</button>}
-            </> : <>
-              <div className="mt-2 text-[16px] text-[#161616]">{relName(e.releaseId) || 'Nothing released'}</div>
-              {e.releaseId && <div className="text-[13px] text-[#525252]">live since {fmtTime(e.updatedAt)}</div>}
-              <div className="flex-1" />
-              <div className="flex flex-wrap gap-2 mt-3">
-                {canRelease && i === 0 && latest && e.releaseId !== latest.id && <button type="button" className="h-8 px-3 text-[14px] border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white text-left" onClick={() => openPromote(latest.id, lane)}>Promote {latest.name} here</button>}
-                {canRelease && nextEnv && e.releaseId && nextEnv.releaseId !== e.releaseId && <button type="button" className="h-8 px-3 text-[14px] border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white text-left" onClick={() => openPromote(e.releaseId, next!)}>Promote to {stageName(next!)}</button>}
-                {mayRelease && older?.manifest?.full && <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => { setRollback(older); askRollback.reset(); }}>Roll back to {older.name}</button>}
-              </div>
-            </>}
-          </div>); })}
-      </div>)}
+      <WorkArea width={400} asideTitle={asideTitle} asideKey={move ? `${move.kind}:${move.kind === 'promote' ? moveKey : move.kind === 'pin' ? move.env.id : move.release.id}` : undefined} onClose={() => go({ move: 'none' })} aside={aside}>
+        <h2 className="sr-only">Stages</h2>
+        {loaded && !stages.length && (
+          <div className="bg-white border border-[#e0e0e0] mb-4 px-4 py-4 flex flex-wrap items-center gap-4"><span className="flex-1 text-[14px] text-[#161616]">No promotion path yet: the stages a release goes through, in order.</span>{perms.admin ? <Btn kind="tertiary" onClick={() => setEditPath(true)}>Set up promotion path</Btn> : <span className="text-[14px] text-[#525252]">An administrator sets it up</span>}</div>)}
+        {!loaded ? (relErr || envErr ? null : <div className="space-y-px" aria-busy="true">{[0, 1, 2, 3].map(i => <div key={i} className="h-10 bg-white" />)}</div>) : rows.length > 0 && (
+          <Table search={false} head={[{ label: 'Stage', width: '18%' }, 'Live release', { label: 'Since', width: '118px' }, { label: 'State', width: '126px' }, { label: 'Move', width: '134px' }]}>
+            {rows.map(r => { const press = r.stage ? () => promoteTo(r.key) : mayRelease ? () => startPin(r.env) : undefined;
+              const on = move?.kind === 'promote' ? move.to === r.key : move?.kind === 'pin' ? move.env.id === r.env?.id : false; return (
+              <tr key={r.key} aria-current={on ? 'true' : undefined} className={press ? 'cursor-pointer hover:bg-[#e8e8e8]' : ''} onClick={e => { if (press && !(e.target as HTMLElement).closest('a, button')) press(); }}>
+                <Td className="max-w-0 truncate"><span title={r.here ? `${r.name}: this server` : r.name}>{r.name}</span></Td>
+                <Td className="max-w-0 truncate font-semibold"><span title={r.release?.name}>{r.release?.name || <span className="font-normal text-[#525252]">None</span>}</span></Td>
+                <Td className="text-[#525252]"><span title={r.env?.releaseId ? fmtTime(r.env.updatedAt) : undefined}>{r.env?.releaseId ? shortTime(r.env.updatedAt) : '—'}</span></Td>
+                <Td><Status tone={STATE[r.state][0]}>{STATE[r.state][1]}</Status></Td>
+                <Td className="!px-1"><span className="flex items-center justify-end">
+                  {press && <button type="button" className={ghost} aria-label={r.next ? `See move of ${r.next.name} to ${r.name}` : `Open ${r.name}`} title={r.next ? `${r.next.name} can move here` : undefined} onClick={press}>{r.next ? 'See move' : 'Open'}</button>}
+                  <OverflowMenu small label={`More actions for ${r.name}`} items={[
+                    { label: `What changed in ${r.release?.name}`, hidden: !r.release, onClick: () => go({ changes: r.release!.id }) },
+                    { label: 'Choose another release', hidden: !mayRelease || !r.env || !releases.length, onClick: () => startPin(r.env) },
+                    { label: `Add ${r.name} environment`, hidden: !canRelease || !!r.env, onClick: () => { environmentsApi.create({ projectId, name: r.name }).then(inv, failed); } },
+                    // a roll back always acts on the environment this server runs, so only its row offers it
+                    { label: `Roll back to ${r.back?.name}`, hidden: !mayRelease || !r.here || !r.back, onClick: () => startRollback(r.back!) },
+                  ]} />
+                </span></Td>
+              </tr>); })}
+          </Table>)}
 
-      <div className="flex items-baseline gap-3 mb-2"><h2 className="text-[16px] text-[#161616]">Ready to release</h2><span className="text-[13px] text-[#525252]">{latest ? `changes since ${latest.name}` : 'nothing released yet'}</span></div>
-      <div className={`${box} mb-8`}>
-        {!changedItems.length ? <div className="px-4 py-5 text-[14px] text-[#525252]">{items.length ? `Nothing has changed since ${latest?.name || 'the last release'}` : 'No rules or flows in this project yet'}</div> : (
-          <table className="w-full text-[14px] table-fixed">
-            <thead><tr className="bg-[#e0e0e0] text-left"><th className="h-10 px-4 font-semibold">Item</th><th className="px-4 font-semibold w-[120px]">Approved</th><th className="px-4 font-semibold w-[200px]">Tests</th><th className="px-4 font-semibold w-[140px]">Signed off</th></tr></thead>
-            <tbody>{changedItems.filter(it => it.approved).map(it => { const pass = it.cases.filter((c: any) => c.lastStatus === 'PASS').length; return (
-              <tr key={it.id} className="border-t border-[#e0e0e0]">
-                <td className="h-11 px-4 truncate"><Link href={it.href}>{it.name}</Link> <span className="text-[12px] text-[#6f6f6f]">{it.kind}</span></td>
-                <td className="px-4">{it.approved ? <Status tone="pass">Approved</Status> : it.waiting ? <Status tone="attn">Waiting</Status> : <Status tone="draft">Draft</Status>}</td>
-                <td className="px-4">{it.cases.length ? <PassCount pass={pass} total={it.cases.length} /> : <span className="text-[#6f6f6f]">No cases</span>}</td>
-                <td className="px-4">{signedOff(it.id) ? <Status tone="pass">Signed off</Status> : <span className="text-[#6f6f6f]">—</span>}</td>
-              </tr>); })}</tbody>
-          </table>)}
-        {changedItems.some(it => !it.approved) && <details className="border-t border-[#e0e0e0]"><summary className="h-10 px-4 flex items-center cursor-pointer text-[14px]">Not ready · {changedItems.filter(it => !it.approved).length}</summary>
-          <ul className="m-0 px-4 pb-3 list-none space-y-1 text-[14px]">{changedItems.filter(it => !it.approved).map(it => <li key={it.id} className="flex gap-3"><Link href={it.href} className="truncate">{it.name}</Link><span className="text-[#525252]">{it.waiting ? 'waiting for approval' : 'draft, not submitted'}</span></li>)}</ul></details>}
-      </div>
+        <div className="mt-6 mb-4"><TabRow tabs={[{ key: 'ready', label: 'Ready to release', count: itemsRead ? ready.length : undefined }, { key: 'history', label: 'History' }]} tab={tab} onTab={k => at.set({ tab: k === 'history' ? k : null })} /></div>
+        {tab === 'ready' && (<>
+          <h2 className="sr-only">Ready to release</h2>
+          {!itemsRead ? <div className="h-40 bg-white" aria-busy="true" /> : (
+            <Table head={[{ label: latest ? `Changed since ${latest.name}` : 'Not released yet', width: '46%' }, 'Tests', { label: 'Signed off', width: '130px' }]}
+              empty={ready.length ? undefined : <div className="px-4 py-6 flex flex-wrap items-center gap-4 text-[14px] text-[#525252]"><span className="flex-1">{!items.length ? 'No rules or flows in this project yet' : notReady.length ? 'Nothing approved is waiting for a release' : `Nothing has changed since ${latest?.name || 'the last release'}`}</span>{!items.length && <Link href={`/p/${projectId}/topics`} className="h-10 px-4 inline-flex items-center border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white hover:no-underline">Open products</Link>}</div>}>
+              {ready.map(it => (
+                <tr key={it.id}>
+                  <Td className="max-w-0 truncate"><Link href={it.href} title={it.name} className="text-[#0f62fe] hover:underline">{it.name}</Link> <span className="text-[13px] text-[#6f6f6f]">{it.kind}</span></Td>
+                  <Td>{it.cases.length ? <PassCount pass={it.cases.filter((c: any) => c.lastStatus === 'PASS').length} total={it.cases.length} /> : <span className="text-[#6f6f6f]">No cases</span>}</Td>
+                  <Td>{signedOff(it.id) ? <Status tone="pass">Signed off</Status> : <span className="text-[#6f6f6f]">—</span>}</Td>
+                </tr>))}
+            </Table>)}
+          {itemsRead && notReady.length > 0 && <details className="bg-white border-t border-[#e0e0e0]"><summary className="h-10 px-4 flex items-center cursor-pointer text-[14px] text-[#0f62fe]">Changed, not approved, {notReady.length}</summary>
+            <ul className="m-0 px-4 pb-3 list-none space-y-1 text-[14px]">{notReady.map(it => <li key={it.id} className="flex gap-3"><Link href={it.href} className="truncate text-[#0f62fe] hover:underline">{it.name}</Link><span className="text-[#525252] whitespace-nowrap">{it.waiting ? 'waiting for approval' : 'draft, not submitted'}</span></li>)}</ul></details>}
+        </>)}
+        {tab === 'history' && (<>
+          <h2 className="sr-only">History</h2>
+          <GroupedList listKey="releases" groupDefault="none" server={{ total: relPage?.total ?? 0, distinct: distinctFrom(`/releases?project_id=${projectId}&${relParams}`) }} isLoading={!relPage}
+            rows={((relPage?.items || []) as any[]).map((r: any) => ({ ...r, owner: byId[r.createdById] || null, updatedAt: r.createdAt, status: r.status === 'revoked' ? 'revoked' : liveIn(r.id) ? 'Live' : 'Made' }))}
+            activeId={move?.kind === 'changes' ? move.release.id : null} onRowClick={(r: any) => go({ changes: r.id })}
+            emptyText="No release yet. A release is a frozen copy of everything approved in this project."
+            emptyCta={canRelease ? <Btn kind="tertiary" onClick={startCreate}>Make the first release</Btn> : undefined}
+            columns={[
+              { header: 'Release', serverKey: 'name', minWidth: 170, value: (r: any) => r.name, cell: (r: any) => <><span className="font-semibold" title={r.name}>{r.name}</span>{r.status === 'revoked' && <span className="ml-2"><Status tone="draft">Revoked</Status></span>}</> },
+              { header: 'Live in', minWidth: 110, priority: 1, cell: (r: any) => liveIn(r.id) || '—' },
+              { header: 'Made', minWidth: 200, priority: 2, serverKey: 'createdAt', type: 'date', value: (r: any) => r.createdAt, cell: (r: any) => { const s = `${fmtTime(r.createdAt)}${r.owner ? ` · ${r.owner}` : ''}`; return <span title={s}>{s}</span>; } },
+              { header: 'Contents', minWidth: 220, priority: 3, cell: (r: any) => <span title={contents(r)}>{contents(r)}</span> },
+            ]}
+            rowActions={(r: any) => [
+              { label: 'Promote…', hidden: !canRelease || r.status === 'revoked' || !stages.length, onClick: () => promoteTo(firstWithout(rows, r.id) || '', r.id) },
+              { label: 'What changed', onClick: () => go({ changes: r.id }) },
+              { label: 'Export', hidden: !r.manifest?.full, onClick: () => { downloadFile(`/platform/ops/export?release_id=${r.id}&format=zip`, `${r.name}.zip`).catch(failed); } },
+              { label: `Roll back ${server || 'this server'} to this`, hidden: !mayRelease || !r.manifest?.full, onClick: () => startRollback(r) },
+              { label: 'Revoke', danger: true, hidden: !canRelease || r.status === 'revoked' || !!liveIn(r.id), onClick: () => revoke.mutate(r) },
+            ]} />
+        </>)}
+      </WorkArea>
 
-      <h2 className="text-[16px] text-[#161616] mb-2">History</h2>
-      <GroupedList listKey="releases" groupDefault="none" server={{ total: relPage?.total ?? 0, distinct: distinctFrom(`/releases?project_id=${projectId}&${relParams}`) }} isLoading={!relPage}
-        rows={((relPage?.items || []) as any[]).map((r: any) => ({ ...r, owner: byId[r.createdById] || null, updatedAt: r.createdAt, status: r.status === 'revoked' ? 'Revoked' : liveIn(r.id) ? 'Live' : 'Made' }))}
-        emptyText="No release yet. A release is a frozen copy of everything approved in this project."
-        emptyCta={canRelease ? <Btn kind="tertiary" onClick={() => { setName(new Date().toLocaleDateString('en-CA')); setCreating(true); }}>Make the first release</Btn> : undefined}
-        columns={[
-          { header: 'Release', serverKey: 'name', value: (r: any) => r.name, cell: (r: any) => <><span className="font-semibold">{r.name}</span>{r.status === 'revoked' && <span className="ml-2"><Status tone="draft">Revoked</Status></span>}</> },
-          { header: 'Contents', cell: (r: any) => { const idx = (rows as any[]).findIndex(x => x.id === r.id); const prev = (rows as any[])[idx + 1]; return <span title={contents(r)}>{contents(r)}{prev && <> · <button type="button" className="text-[#0f62fe] hover:underline" onClick={e => { e.stopPropagation(); setCmp({ from: prev.id, to: r.id }); }}>what changed</button></>}</span>; } },
-          { header: 'Made', width: '24%', serverKey: 'createdAt', type: 'date', value: (r: any) => r.createdAt, cell: (r: any) => `${fmtTime(r.createdAt)}${r.owner ? ` · ${r.owner}` : ''}` },
-          { header: 'Live in', width: '14%', cell: (r: any) => liveIn(r.id) || '—' },
-        ]}
-        rowActions={(r: any) => [
-          { label: 'Promote…', hidden: !canRelease || r.status === 'revoked' || !(envs as any[]).length, onClick: () => openPromote(r.id, nextEnvs[0]?.value || '') },
-          { label: 'Export', hidden: !r.manifest?.full, onClick: () => { downloadFile(`/platform/ops/export?release_id=${r.id}&format=zip`, `${r.name}.zip`).catch(e => setMsg(e.message)); } },
-          { label: 'Roll back to this', hidden: !mayRelease || !r.manifest?.full, onClick: () => { setRollback(r); askRollback.reset(); } },
-          { label: 'Revoke', danger: true, hidden: !canRelease || r.status === 'revoked' || !!liveIn(r.id), onClick: () => revoke.mutate(r) },
-        ]} />
-
-      {cmp.from && cmp.to && (
-        <div className={`${box} p-4 mt-4`}>
-          <div className="flex items-center mb-2"><h3 className="m-0 flex-1 text-[14px] font-semibold">{relName(cmp.from)} → {relName(cmp.to)}</h3><button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setCmp({})}>Close</button></div>
-          {diffErr && <div className="text-[14px] text-[#da1e28]">{String((diffErr as any).message)}</div>}
-          {diff && (diff.changes.length === 0 ? <div className="text-[14px]">The same</div> : (
-            <table className="w-full text-[14px] border-collapse">
-              <thead><tr className="bg-[#e0e0e0] text-[12px] font-semibold text-[#525252] text-left"><th className="px-4 h-10">What</th><th className="px-4">Name</th><th className="px-4">Change</th></tr></thead>
-              <tbody>{diff.changes.map((c: any) => (
-                <tr key={`${c.kind}:${c.key}`} className="border-b border-[#e0e0e0]"><td className="px-4 h-10">{KIND_LABEL[c.kind] || c.kind}</td><td className="px-4">{c.name || c.key}</td>
-                  <td className="px-4">{c.change === 'changed' ? `Changed: ${(c.fields || []).join(', ')}` : c.change === 'added' ? 'Added' : 'Removed'}</td></tr>
-              ))}</tbody>
-            </table>
-          ))}
-        </div>
-      )}
-
-      {promoting && (
-        <Modal title={`Promote ${pr?.name || ''} to ${stageName(to)}`} wide onClose={() => setPromoting(false)}>
-          <ol className="flex m-0 p-0 list-none border-b border-[#e0e0e0] mb-4">
-            {STEPS.map((t, i) => <li key={t}><button type="button" disabled={i > 0 && !doneTo.slice(0, i).every(Boolean)} onClick={() => setPStep(i)}
-              className={`h-10 px-4 text-[14px] ${pStep === i ? 'border-b-2 border-[#0f62fe] text-[#161616] font-semibold' : 'text-[#525252] hover:bg-[#e8e8e8] disabled:text-[#c6c6c6]'}`}>{i + 1} {t}</button></li>)}
-          </ol>
-          <div className="space-y-4 text-[14px]">
-            {pStep === 0 && (<>
-              <div><div className="text-[12px] text-[#525252] mb-1.5">Release</div><Dropdown value={pRel} onChange={v => { setPRel(v); testRun.reset(); }} options={opts} /></div>
-              <div><div className="text-[12px] text-[#525252] mb-1.5">To</div><Dropdown value={to} onChange={setTo} options={nextEnvs} /></div>
-              {pr && <div className="text-[#525252]">{contents(pr)}{liveIn(pr.id) ? ` · live in ${liveIn(pr.id)}` : ''}</div>}
-            </>)}
-            {pStep === 1 && (<>
-              <div>The project&apos;s test cases run; cases that passed before must still pass.</div>
-              {tests && (tests.error ? <div className="text-[#da1e28]">{tests.error}</div> : <PassCount pass={tests.passed ?? 0} total={tests.total ?? 0} suffix="cases pass" />)}
-              <button className={act} disabled={testRun.isPending} onClick={() => testRun.mutate()}>{testRun.isPending ? 'Running…' : tests ? 'Run again' : 'Run tests'}</button>
-            </>)}
-            {pStep === 2 && <div className={prevOk ? 'text-[#198038]' : 'text-[#da1e28]'}>{prevEnv ? (prevOk ? `${pr?.name} is live in ${prevEnv}` : `${pr?.name} is not live in ${prevEnv} yet: promote it there first`) : `${to} is the first environment`}</div>}
-            {pStep === 3 && (<>
-              <div>Put <b className="font-semibold">{pr?.name}</b> live in <b className="font-semibold">{stageName(to)}</b></div>
-              {doPromote.error && <div className="text-[#da1e28]">{String((doPromote.error as any).message)}</div>}
-              <button className={primary} disabled={doPromote.isPending || !pr} onClick={() => doPromote.mutate(undefined, { onSuccess: () => setPromoting(false) })}>{doPromote.isPending ? 'Promoting' : 'Promote'}</button>
-            </>)}
-            <div className="flex gap-2 pt-2 border-t border-[#e0e0e0]">
-              <button className={act} disabled={pStep === 0} onClick={() => setPStep(s => s - 1)}>Back</button>
-              {pStep < 3 && <button className={primary} disabled={!doneTo[pStep]} onClick={() => setPStep(s => s + 1)}>Next</button>}
-            </div>
-          </div>
-        </Modal>
-      )}
-      {pathEdit && <Modal title="Promotion path" wide onClose={() => setPathEdit(null)} onSubmit={() => savePath.mutate()} submitLabel={savePath.isPending ? 'Saving' : 'Save path'} submitDisabled={savePath.isPending || !pathEdit.stages.some(x => String(x.name || '').trim())} error={savePath.error ? String((savePath.error as any).message) : null}>
-        <div className="mb-3 w-[260px]"><div className="text-[12px] text-[#525252] mb-1.5">Applies to</div><Dropdown value={pathEdit.scope} onChange={v => setPathEdit({ ...pathEdit, scope: v as any })} options={[{ value: 'tenant', label: 'Every project' }, { value: 'project', label: 'This project only' }]} /></div>
-        <table className="w-full text-[14px] table-fixed">
-          <thead><tr className="bg-[#e0e0e0] text-left"><th className="w-10 px-2">#</th><th className="h-10 px-2 font-semibold">Stage</th><th className="px-2 font-semibold w-[110px]">Tests gate</th><th className="px-2 font-semibold w-[100px]">Approval</th><th className="px-2 font-semibold">Who may promote</th><th className="px-2 font-semibold">Freeze dates</th><th className="w-[120px]" /></tr></thead>
-          <tbody>{pathEdit.stages.map((st, i) => { const set = (p: any) => setPathEdit({ ...pathEdit, stages: pathEdit.stages.map((x, j) => j === i ? { ...x, ...p } : x) });
-            const move = (d: number) => { const a = [...pathEdit.stages]; const [x] = a.splice(i, 1); a.splice(i + d, 0, x); setPathEdit({ ...pathEdit, stages: a }); };
-            const inp = 'w-full h-8 px-2 bg-[#f4f4f4] border-b border-[#8d8d8d] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]';
-            return <tr key={i} className="border-t border-[#e0e0e0]">
-              <td className="px-2 tabular-nums">{i + 1}</td>
-              <td className="px-2 py-1"><input aria-label={`Stage ${i + 1} name`} className={inp} value={st.name || ''} onChange={e => set({ name: e.target.value })} /></td>
-              <td className="px-2"><input type="checkbox" aria-label={`Stage ${i + 1} tests gate`} checked={st.gateTests !== false} onChange={e => set({ gateTests: e.target.checked })} /></td>
-              <td className="px-2"><input type="checkbox" aria-label={`Stage ${i + 1} approval`} checked={!!st.approval} onChange={e => set({ approval: e.target.checked })} /></td>
-              <td className="px-2 py-1"><input aria-label={`Stage ${i + 1} promoters`} placeholder="Ops / Release" className={inp} value={st.promoters || ''} onChange={e => set({ promoters: e.target.value })} /></td>
-              <td className="px-2 py-1"><input aria-label={`Stage ${i + 1} freeze`} placeholder="2026-12-24, 2026-12-31" className={inp} value={st.freeze || ''} onChange={e => set({ freeze: e.target.value })} /></td>
-              <td className="px-1 whitespace-nowrap"><button type="button" aria-label="Move up" disabled={!i} className="h-8 px-2 disabled:opacity-30 hover:bg-[#e8e8e8]" onClick={() => move(-1)}>↑</button><button type="button" aria-label="Move down" disabled={i === pathEdit.stages.length - 1} className="h-8 px-2 disabled:opacity-30 hover:bg-[#e8e8e8]" onClick={() => move(1)}>↓</button><button type="button" className="h-8 px-2 text-[#da1e28] hover:bg-[#fff1f1]" onClick={() => setPathEdit({ ...pathEdit, stages: pathEdit.stages.filter((_, j) => j !== i) })}>Remove</button></td>
-            </tr>; })}</tbody>
-        </table>
-        <button type="button" className="mt-2 h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setPathEdit({ ...pathEdit, stages: [...pathEdit.stages, { name: '', gateTests: true }] })}>Add stage</button>
-      </Modal>}
+      {confirming && move?.kind === 'promote' && row && (
+        <Modal title={`Promote to ${row.name}`} danger onClose={() => setConfirming(false)} onSubmit={promote} submitLabel={doPromote.isPending ? 'Promoting' : 'Promote'} submitDisabled={doPromote.isPending} error={doPromote.error ? String((doPromote.error as any).message) : null}>
+          <p>{row.name} runs {move.release.name} instead of {row.release?.name || 'no release'}.</p>
+        </Modal>)}
+      {confirming && move?.kind === 'pin' && move.release && (
+        <Modal title={`Change the release of ${move.env.name}`} danger={isProd(move.env.slug || move.env.name)} onClose={() => setConfirming(false)} onSubmit={() => change.mutate({ env: move.env.id, release: move.release!.id })} submitLabel="Change release" submitDisabled={change.isPending} error={change.error ? String((change.error as any).message) : null}>
+          <p>{move.env.name} runs {move.release.name} instead of {relById(move.env.releaseId)?.name || 'no release'}.</p>
+        </Modal>)}
+      {editPath && <PathEditor projectId={projectId} own={!!ownPath} stages={stages} onClose={() => setEditPath(false)} />}
+      {adding && (
+        <Modal title="New environment" onClose={() => setAdding(false)} onSubmit={() => add.mutate(envName)} submitLabel={add.isPending ? 'Adding…' : 'Add'} submitDisabled={!envName.trim() || add.isPending} error={add.error ? String((add.error as any).message) : null}>
+          <Input id="env-name" label="Name" value={envName} onChange={setEnvName} placeholder="UAT" />
+          {lanes.length > 0 && <div className="mt-3 flex flex-wrap gap-2">{lanes.map(l => <button key={l} type="button" className="h-8 px-3 border border-[#8d8d8d] text-[14px] hover:bg-[#e8e8e8]" onClick={() => setEnvName(l)}>{l}</button>)}</div>}
+        </Modal>)}
       {creating && (
         <Modal title="New release" onClose={() => setCreating(false)} onSubmit={() => create.mutate()} submitLabel={create.isPending ? 'Making' : 'Make release'} submitDisabled={!name.trim() || create.isPending} error={create.error ? String((create.error as any).message) : null}>
           <Input id="rel-name" label="Name" value={name} onChange={setName} />
-        </Modal>
-      )}
+        </Modal>)}
       {rollback && (
         <Modal title={`Roll back to ${rollback.name}`} onClose={() => setRollback(null)} onSubmit={() => askRollback.mutate()} submitLabel={askRollback.isPending ? 'Sending' : 'Submit for approval'} submitDisabled={askRollback.isPending} danger error={askRollback.error ? String((askRollback.error as any).message) : null}>
-          <div className="text-[14px] mb-3">Once approved, everything goes back to {rollback.name} and a new release equal to it is made.</div>
+          <div className="text-[14px] mb-3">Once approved, everything in {server || 'the environment of this server'} goes back to {rollback.name} and a new release equal to it is made.</div>
           <Input id="rb-note" label="Why" value={note} onChange={setNote} />
-        </Modal>
-      )}
+        </Modal>)}
     </div>
   );
 }

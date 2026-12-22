@@ -2,32 +2,45 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   LayoutDashboard, FolderKanban, FileText, Activity, KeyRound, Webhook, ScrollText, Settings, ChevronDown, Workflow, Zap,
   Database, Layers, Network, BookA, Rows3, GitCompare, BadgeCheck, Timer, ListChecks, Gauge, PieChart, HeartPulse, Bell, History,
-  UserCog, Lock, Box, Trash2, Building2, Shield, ChevronLeft, Library, Table2, GitBranch, Search, Wrench,
+  UserCog, Lock, Box, Trash2, Building2, Shield, ChevronLeft, Library, Table2, GitBranch, Search, Wrench, Users, Sparkles, MoreHorizontal, PanelLeftClose, PanelLeftOpen,
 } from 'lucide-react';
-import { useProject } from '@/lib/store';
+import { useAuth, useProject } from '@/lib/store';
 import { useQuery } from '@tanstack/react-query';
 import { projectsApi, api } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { usePerms } from '@/lib/perms';
 import { useApps, appHref, appOfPath, navOf } from '@/lib/apps';
+import { isAllProjects } from '@/lib/project-switch';
 
 // one icon per page, by its path under the project or the organization
 const NAV_ICON: Record<string, any> = { topics: FolderKanban, rules: FileText, library: Library, vocabulary: BookA, 'test-results': ListChecks, simulations: Rows3, compare: GitCompare, 'product-settings': Table2, 'data-sets': Layers, offers: Rows3, optimise: Gauge, why: Search, templates: FileText, drd: Network, tools: Wrench, access: Lock,
   models: Box, scorecards: Layers, adaptive: Activity, bulk: Rows3, bench: Gauge, approvals: BadgeCheck, apis: Zap, flows: Workflow, connections: Database, triggers: Timer, jobs: Timer, releases: ScrollText, environments: Network, 'go-live': ListChecks, 'live-parameters': Gauge, units: GitBranch, bundles: GitBranch,
-  monitor: Gauge, 'monitor/decisions': PieChart, 'monitor/data-health': HeartPulse, 'monitor/alerts': Bell, 'monitor/traffic': Activity, 'monitor/explore': Search, dashboards: Gauge, 'audit-trail': History, 'evidence-pack': FileText, executions: History, settings: Settings, projects: FolderKanban,
-  'settings/tenant': Building2, 'settings/teams': UserCog, 'settings/access-model': Shield, 'settings/identity': KeyRound, 'settings/api-keys': KeyRound, 'settings/webhooks': Webhook, 'settings/apps': LayoutDashboard, 'settings/deleted': Trash2 };
+  monitor: Gauge, 'monitor/decisions': PieChart, 'monitor/data-health': HeartPulse, 'monitor/alerts': Bell, 'monitor/traffic': Activity, 'monitor/explore': Search, dashboards: Gauge, 'audit-trail': History, 'evidence-pack': FileText, executions: History, projects: FolderKanban,
+  settings: Building2, 'settings/members': Users, 'settings/safety': Lock, 'settings/ai-models': Sparkles, 'settings/audit': History, 'settings/teams': UserCog, 'settings/access-model': Shield, 'settings/identity': KeyRound, 'settings/api-keys': KeyRound, 'settings/webhooks': Webhook, 'settings/apps': LayoutDashboard, 'settings/deleted': Trash2 };
 const iconOf = (path: string) => { const p = path.split('?')[0]; return NAV_ICON[p] || NAV_ICON[p.split('/')[0]] || FileText; };
 const APP_ICON: Record<string, any> = { studio: FolderKanban, models: Box, approvals: BadgeCheck, integration: Workflow, release: ScrollText, monitor: Gauge, audit: History, admin: Settings };
 
-interface NavItem { href: string; label: string; icon: any; count?: number }
+/** `also`: other addresses of the same place, which light up this item */
+interface NavItem { href: string; label: string; icon: any; count?: number; also?: string[] }
+
+/** The menu folded to its icons. The person decides; no page folds it. Kept in this browser for each account. */
+function useFolded(): [boolean, () => void] {
+  const user = useAuth(s => s.user?.id || s.user?.email || '');
+  const key = `xrules:menu-folded:${user}`;
+  const [folded, setFolded] = useState(false);
+  useEffect(() => { try { setFolded(localStorage.getItem(key) === '1'); } catch {} }, [key]);
+  return [folded, () => setFolded(f => { try { if (f) localStorage.removeItem(key); else localStorage.setItem(key, '1'); } catch {} return !f; })];
+}
 
 export function Sidebar() {
   // phones: the menu is a drawer opened from the top bar
   const [navOpen, setNavOpen] = useState(false);
+  const [foldedByPerson, toggleFold] = useFolded();
+  const folded = foldedByPerson && !navOpen;      // the drawer on phones always shows the names
   useEffect(() => { const t = () => setNavOpen(o => !o); window.addEventListener('xrules:nav', t); return () => window.removeEventListener('xrules:nav', t); }, []);
   useEffect(() => { if (!navOpen) return; const k = (e: KeyboardEvent) => { if (e.key === 'Escape') setNavOpen(false); }; document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k); }, [navOpen]);
   const pathname = usePathname();
@@ -97,7 +110,8 @@ export function Sidebar() {
   if (appHere) {
     const pid = currentProject?.id || project;
     const nav = navOf(appHere, perms).filter(n => !n.project || pid);
-    const item = (n: typeof nav[number]) => ({ href: n.project ? `/p/${pid}/${n.path}` : `/${n.path}`, label: n.label, icon: iconOf(n.path) });
+    const at = (n: typeof nav[number], path: string) => (n.project ? `/p/${pid}/${path}` : `/${path}`);
+    const item = (n: typeof nav[number]) => ({ href: at(n, n.path), label: n.label, icon: iconOf(n.path), also: n.also?.map(x => at(n, x)) });
     areas = [{ id: 'app', label: appHere.name, items: nav.filter(n => !n.more).map(item) }];
     // saved views pinned to this app's lists sit under its pages
     const LIST_PATH: Record<string, string> = { rules: 'rules', flows: 'flows', apis: 'apis', scorecards: 'scorecards', products: 'topics', tests: 'test-results' };
@@ -108,45 +122,49 @@ export function Sidebar() {
     if (views.length) areas.push({ id: 'views', label: 'Views', items: views.map(v => { const n = navOf(appHere, perms).find(x => x.path.split('?')[0] === LIST_PATH[v.list])!; const base = n.project ? `/p/${pid}/${LIST_PATH[v.list]}` : `/${LIST_PATH[v.list]}`; return { href: `${base}?view=${v.id}`, label: v.name, icon: Search }; }) });
     const more = nav.filter(n => n.more).map(item);
     if (more.length) areas.push({ id: `more-${appHere.id}`, label: 'More', fold: true, items: more });
-    title = appHere.nav.some(n => n.project) ? (currentProject?.name || '') : '';
+    // pages of all projects say so; the name of one project stands over pages and links of that project
+    title = isAllProjects(pathname) ? 'All projects' : appHere.nav.some(n => n.project) ? (currentProject?.name || '') : '';
     foot = null;  // project switching lives in the header (project menu, All projects) and the launcher
   }
   areas.forEach(a => a.items.forEach(it => { if (/\/approvals$/.test(it.href)) it.count = pending; }));
   ALL_ITEMS = [];
   areas.forEach(a => a.items.forEach(it => ALL_ITEMS.push(it)));
   if (foot) ALL_ITEMS.push(foot);
-  // narrow screens: icons only
   return (
     <>
     {navOpen && <div className="fixed inset-0 top-12 z-30 bg-[#161616]/40 sm:hidden" onClick={() => setNavOpen(false)} />}
-    <aside onClick={e => {
+    <aside aria-label="Menu" onClick={e => {
         // the link itself navigates; the drawer closes after it (closing in the same tick sometimes swallowed the navigation)
         if ((e.target as HTMLElement).closest('a')) setTimeout(() => setNavOpen(false), 0);
       }}
-      className={cn('shrink-0 w-[220px] bg-[#f4f4f4] border-r border-[#e0e0e0] flex-col overflow-y-auto overflow-x-hidden',
+      className={cn('shrink-0 bg-[#f4f4f4] border-r border-[#e0e0e0] flex-col', folded ? 'w-[48px]' : 'w-[220px]',
         navOpen ? 'flex fixed top-12 bottom-0 left-0 z-40 sm:static' : 'hidden sm:flex')}>
-      {title && <div className="sticky top-0 z-10 bg-[#f4f4f4] px-4 pt-4 pb-2 text-[14px] font-semibold text-[#161616] truncate" title={title}>{title}</div>}
-      <div className="flex-1 py-2">
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+      {title && !folded && <div className="sticky top-0 z-10 bg-[#f4f4f4] px-4 pt-4 pb-2 text-[14px] font-semibold text-[#161616] truncate" title={title}>{title}</div>}
+      <div className="py-2">
         {areas.map((a, i) => (
-          <div key={a.id} className={cn(i > 0 && 'mt-3 pt-3 border-t border-[#e0e0e0] md:border-0 md:pt-0')}>
-            {a.fold ? <NavSection id={a.id} label={a.label} items={a.items} pathname={pathname} /> : <>
-              {a.label && <div className="px-4 pb-1 text-[12px] text-[#6f6f6f]">{a.label}</div>}
-              {a.items.map(it => <NavRow key={it.href} item={it} pathname={pathname} />)}</>}
+          <div key={a.id} className={cn(i > 0 && (folded ? 'mt-2 pt-2 border-t border-[#e0e0e0]' : 'mt-3 pt-3 border-t border-[#e0e0e0] md:border-0 md:pt-0'))}>
+            {a.fold ? <NavSection id={a.id} label={a.label} items={a.items} pathname={pathname} folded={folded} /> : <>
+              {a.label && !folded && <div className="px-4 pb-1 text-[12px] text-[#6f6f6f]">{a.label}</div>}
+              {a.items.map(it => <NavRow key={it.href} item={it} pathname={pathname} folded={folded} />)}</>}
           </div>
         ))}
       </div>
-      {foot && (
-        <div className="py-2 border-t border-[#e0e0e0]">
-          <NavRow item={foot} pathname={pathname} />
-        </div>
-      )}
+      </div>
+      <div className="shrink-0 border-t border-[#e0e0e0]">
+        {foot && <NavRow item={foot} pathname={pathname} folded={folded} />}
+        <button type="button" aria-expanded={!folded} aria-label={folded ? 'Open menu' : 'Fold menu'} title={folded ? 'Open menu' : undefined} onClick={toggleFold}
+          className={cn('w-full h-10 hidden sm:flex items-center gap-2.5 text-[14px] text-[#525252] hover:text-[#161616] hover:bg-[#e8e8e8]', folded ? 'justify-center' : 'px-4')}>
+          {folded ? <PanelLeftOpen aria-hidden className="h-4 w-4 shrink-0" /> : <><PanelLeftClose aria-hidden className="h-4 w-4 shrink-0" />Fold menu</>}
+        </button>
+      </div>
     </aside>
     </>
   );
 }
 
 /** Pages used less: closed until opened, or until one of them is the page on screen. */
-function NavSection({ id, label, items, pathname }: { id: string; label: string; items: NavItem[]; pathname: string }) {
+function NavSection({ id, label, items, pathname, folded }: { id: string; label: string; items: NavItem[]; pathname: string; folded: boolean }) {
   const here = items.some(it => bestHref(pathname) === it.href);
   const key = `xrules-nav-${id}`;
   const [open, setOpen] = useState(false);
@@ -154,10 +172,10 @@ function NavSection({ id, label, items, pathname }: { id: string; label: string;
   const toggle = () => { try { localStorage.setItem(key, open ? '0' : '1'); } catch {} setOpen(!open); };
   return (
     <div>
-      <button type="button" onClick={toggle} aria-expanded={open} className="w-full px-4 h-8 flex items-center justify-between text-[12px] text-[#6f6f6f] hover:text-[#161616] hover:bg-[#e8e8e8]">
-        <span>{label}</span><ChevronDown className={cn('h-3.5 w-3.5', !open && '-rotate-90')} />
+      <button type="button" onClick={toggle} aria-expanded={open} aria-label={label} title={folded ? label : undefined} className={cn('w-full h-8 flex items-center text-[12px] text-[#6f6f6f] hover:text-[#161616] hover:bg-[#e8e8e8]', folded ? 'justify-center' : 'px-4 justify-between')}>
+        {folded ? <MoreHorizontal aria-hidden className="h-4 w-4" /> : <><span>{label}</span><ChevronDown aria-hidden className={cn('h-3.5 w-3.5', !open && '-rotate-90')} /></>}
       </button>
-      {open && items.map(it => <NavRow key={it.href} item={it} pathname={pathname} />)}
+      {open && items.map(it => <NavRow key={it.href} item={it} pathname={pathname} folded={folded} />)}
     </div>
   );
 }
@@ -167,8 +185,9 @@ function bestHref(pathname: string): string | null {
   const kind = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('kind') : null;
   let best: NavItem | null = null; let bestScore = -1;
   for (const it of ALL_ITEMS) {
-    const [path, qs] = it.href.split('?');
-    if (!(pathname === path || pathname.startsWith(path + '/'))) continue;
+    const [main, qs] = it.href.split('?');
+    const path = [main, ...(it.also || [])].find(p => pathname === p || pathname.startsWith(p + '/'));
+    if (!path) continue;
     const itKind = qs ? new URLSearchParams(qs).get('kind') : null;
     if (itKind && kind && itKind.toLowerCase() !== kind.toLowerCase()) continue;
     const score = path.length * 2 + (itKind && kind ? 1 : 0);
@@ -181,94 +200,16 @@ function bestHref(pathname: string): string | null {
   return best?.href ?? null;
 }
 
-function NavRow({ item, pathname }: { item: NavItem; pathname: string }) {
+function NavRow({ item, pathname, folded }: { item: NavItem; pathname: string; folded: boolean }) {
   if (!ALL_ITEMS.includes(item) && !ALL_ITEMS.some(i => i.href === item.href)) ALL_ITEMS.push(item);
   const active = bestHref(pathname) === item.href;
-  const Icon = item.icon;
+  const Icon = item.icon; const waiting = item.count ? `${item.count} waiting` : '';
   return (
-    <Link prefetch={false} href={item.href} className={cn('nav-row', active && 'nav-row-active')}>
-      <Icon className="h-4 w-4 shrink-0" />
-      <span className="flex-1 truncate">{item.label}</span>
-      {!!item.count && <span className="text-[12px] tabular-nums" aria-label={`${item.count} waiting`}>{item.count}</span>}
+    <Link prefetch={false} href={item.href} aria-current={active ? 'page' : undefined} title={folded ? [item.label, waiting].filter(Boolean).join(', ') : undefined} aria-label={folded ? [item.label, waiting].filter(Boolean).join(', ') : undefined}
+      className={cn('nav-row', active && 'nav-row-active', folded && '!px-0 !gap-0.5 justify-center')}>
+      <Icon aria-hidden className="h-4 w-4 shrink-0" />
+      {!folded && <span className="flex-1 truncate">{item.label}</span>}
+      {!!item.count && (folded ? <span aria-hidden className="text-[11px] tabular-nums">{item.count}</span> : <span className="text-[12px] tabular-nums" aria-label={waiting}>{item.count}</span>)}
     </Link>
-  );
-}
-
-export function ProjectPicker({ projects, current, onPick }: {
-  projects: any[];
-  current: any;
-  onPick: (p: any) => void;
-}) {
-  const router = useRouter();
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const onDoc = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
-    if (open) { document.addEventListener('mousedown', onDoc); document.addEventListener('keydown', onKey); }
-    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey); };
-  }, [open]);
-
-  function pick(p: any) {
-    onPick(p);
-    setOpen(false);
-    router.push(`/p/${p.id}/topics`);
-  }
-
-  return (
-    <div className="relative" ref={ref}>
-      <button
-        type="button"
-        className="w-full flex items-center gap-2 h-8 px-2 rounded-md border border-border/60 bg-surface hover:border-accent/50 transition-colors text-left"
-        onClick={() => setOpen((v) => !v)}
-      >
-        <span
-          className="h-2.5 w-2.5 rounded shrink-0"
-          style={{ background: current?.color || 'rgb(var(--c-mint))' }}
-        />
-        <span className="font-medium text-[13px] truncate">{current?.name || 'No project'}</span>
-        <ChevronDown className={cn('ml-auto h-3 w-3 text-subtle transition-transform', open && 'rotate-180')} />
-      </button>
-      {open && (
-        <div className="absolute z-30 left-0 right-0 mt-1 rounded-md border border-border/60 bg-surface shadow-lg max-h-72 overflow-y-auto">
-          <button type="button" onClick={() => { setOpen(false); router.push('/projects'); }} className="w-full flex items-center px-2 h-9 text-left text-[14px] text-[#0f62fe] border-b border-[#e0e0e0] hover:bg-[#e8e8e8]">All projects</button>
-          {projects.length === 0 && (
-            <div className="px-3 py-2 text-xs text-subtle">No projects</div>
-          )}
-          {projects.map((p) => {
-            const active = p.id === current?.id;
-            return (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => pick(p)}
-                className={cn(
-                  'w-full flex items-center gap-2 px-2 py-1.5 text-left text-sm',
-                  active ? 'bg-accent/10 text-accent' : 'hover:bg-muted/60',
-                )}
-              >
-                <span
-                  className="h-2.5 w-2.5 rounded-full shrink-0"
-                  style={{ background: p.color || 'rgb(var(--c-mint))' }}
-                />
-                <span className="font-medium truncate">{p.name}</span>
-                <span className="ml-auto font-mono text-[10px] text-subtle">{p.slug}</span>
-              </button>
-            );
-          })}
-          <div className="border-t border-border/60">
-            <Link
-              href={`/projects`}
-              className="block px-2 py-1.5 text-xs text-accent hover:bg-muted/60"
-              onClick={() => setOpen(false)}
-            >
-              Manage projects →
-            </Link>
-          </div>
-        </div>
-      )}
-    </div>
   );
 }

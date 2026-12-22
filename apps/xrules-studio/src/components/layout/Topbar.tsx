@@ -8,7 +8,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTheme, useAuth, useProject } from '@/lib/store';
 import { api, projectsApi } from '@/lib/api';
 import { Logo } from '@/components/ui/Logo';
-import { ProjectPicker } from './Sidebar';
+import { ProjectPicker } from './ProjectPicker';
+import { isAllProjects } from '@/lib/project-switch';
 import { TenantSwitcher } from './TenantSwitcher';
 import { usePerms, useEnvironment } from '@/lib/perms';
 import { useDevMode } from '@/lib/devmode';
@@ -42,7 +43,8 @@ export function Topbar() {
   const name = user?.name || user?.email?.split('@')[0] || '';
   const initials = name.slice(0, 2).toUpperCase() || 'A';
   const role = perms.role ? perms.role[0] + perms.role.slice(1).toLowerCase() : '';
-  const tenantWide = !pathname.startsWith('/p/');
+  // pages of one project, and those that show every project's rows, have the project menu
+  const byProject = pathname.startsWith('/p/') ? !!current : isAllProjects(pathname) && (projects as any[]).length > 0;
   const { name: envName, production: envProd } = useEnvironment();
 
   return (
@@ -56,11 +58,9 @@ export function Topbar() {
       </Link>
       <nav className="h-full flex items-center pl-2 min-w-0 shrink" aria-label="Location">
         {pathname.startsWith('/admin') ? <span className="h-8 px-2 flex items-center text-[14px] text-white">Platform</span> : <TenantSwitcher />}
-        {!tenantWide && current && <>
+        {byProject && <>
           <ChevronRight className="h-4 w-4 text-[#6f6f6f] shrink-0" />
-          <div className="w-52 min-w-0 [&>div>button>span:first-child]:hidden [&>div>button]:h-8 [&>div>button]:border [&>div>button]:border-[#525252] [&>div>button]:bg-[#262626] [&>div>button]:text-white [&>div>button:hover]:bg-[#262626] [&>div>button]:rounded-none">
-            <ProjectPicker projects={projects as any[]} current={current} onPick={(p) => setProject(p.id)} />
-          </div>
+          <ProjectPicker projects={projects as any[]} current={current} onPick={(p) => setProject(p.id)} />
         </>}
         {envName && <span className={`ml-3 pl-3 border-l border-[#393939] text-[12px] font-semibold tracking-wide whitespace-nowrap ${envProd ? 'text-[#ff8389]' : 'text-[#c6c6c6]'}`} title={envProd ? 'Production: read-only except Live parameters and rollback' : undefined}>{envName}</span>}
       </nav>

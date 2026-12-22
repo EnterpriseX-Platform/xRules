@@ -3,7 +3,8 @@
 // primary action at top-right, secondary actions as tertiary/ghost, rare ones in a "…" menu.
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { MoreHorizontal } from 'lucide-react';
+import { MoreHorizontal, PanelRightOpen, X } from 'lucide-react';
+import { measureHead, menuStep, panelHeight } from '@/lib/frame-size';
 
 /** Status words → one of five meanings. Colour is never the only signal: the word is always shown. */
 export type Tone = 'action' | 'pass' | 'attn' | 'fail' | 'draft';
@@ -22,29 +23,62 @@ export function Status({ tone, children }: { tone: Tone; children: React.ReactNo
   return <span className={`st st-${tone}`}><span aria-hidden className="st-mark" />{children}</span>;
 }
 
-export function OverflowMenu({ items, label = 'More actions' }: { items: { label: string; onClick?: () => void; href?: string; danger?: boolean; hidden?: boolean }[]; label?: string }) {
+export type MenuItem = { label: string; onClick?: () => void; href?: string; danger?: boolean; hidden?: boolean; disabled?: boolean };
+/**
+ * The "…" menu for rare actions.
+ * - `items`: label with `onClick` or `href`; `danger` (red), `hidden`, `disabled`.  - `label`: its name for screen readers.
+ * - `small`: a 32px button, for 40px table rows.
+ * Keys: opening puts the focus on the first item, arrows move, Escape closes and returns to the button.
+ */
+export function OverflowMenu({ items, label = 'More actions', small }: { items: MenuItem[]; label?: string; small?: boolean }) {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+  const ref = useRef<HTMLDivElement>(null); const btn = useRef<HTMLButtonElement>(null); const menu = useRef<HTMLDivElement>(null);
+  const entries = () => Array.from(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') || []);
   useEffect(() => {
     if (!open) return;
+    entries()[0]?.focus();
     const off = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
-    document.addEventListener('mousedown', off); document.addEventListener('keydown', esc);
-    return () => { document.removeEventListener('mousedown', off); document.removeEventListener('keydown', esc); };
+    // heard first (capture) and marked as used, so the same Escape does not also close the panel or dialog around the menu
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); setOpen(false); btn.current?.focus(); } };
+    document.addEventListener('mousedown', off); document.addEventListener('keydown', esc, true);
+    return () => { document.removeEventListener('mousedown', off); document.removeEventListener('keydown', esc, true); };
   }, [open]);
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === 'Tab') { setOpen(false); return; }
+    const all = entries(); const to = menuStep(e.key, all.indexOf(document.activeElement as HTMLElement), all.length);
+    if (to >= 0) { e.preventDefault(); all[to].focus(); }
+  };
   const shown = items.filter(i => !i.hidden);
   if (!shown.length) return null;
+  const row = (i: MenuItem) => `w-full text-left px-4 h-10 text-[14px] hover:bg-[#e8e8e8] disabled:opacity-40 ${i.danger ? 'text-[#da1e28]' : 'text-[#161616]'}`;
   return (
     <div ref={ref} className="relative">
-      <button type="button" aria-label={label} title={label} aria-expanded={open} onClick={() => setOpen(o => !o)}
-        className="h-10 w-10 flex items-center justify-center text-[#161616] hover:bg-[#e8e8e8]"><MoreHorizontal className="h-4 w-4" /></button>
+      <button ref={btn} type="button" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}
+        className={`${small ? 'h-8 w-8' : 'h-10 w-10'} flex items-center justify-center text-[#161616] hover:bg-[#e8e8e8]`}><MoreHorizontal className="h-4 w-4" /></button>
       {open && (
-        <div role="menu" className="absolute right-0 top-10 z-40 min-w-[200px] bg-white shadow-[0_2px_6px_rgba(0,0,0,0.3)] py-1">
-          {shown.map(i => i.href
-            ? <Link key={i.label} role="menuitem" href={i.href} onClick={() => setOpen(false)} className={`block px-4 h-10 leading-10 text-[14px] hover:bg-[#e8e8e8] ${i.danger ? 'text-[#da1e28]' : 'text-[#161616]'}`}>{i.label}</Link>
-            : <button key={i.label} role="menuitem" type="button" onClick={() => { setOpen(false); i.onClick?.(); }} className={`w-full text-left px-4 h-10 text-[14px] hover:bg-[#e8e8e8] ${i.danger ? 'text-[#da1e28]' : 'text-[#161616]'}`}>{i.label}</button>)}
+        <div ref={menu} role="menu" aria-label={label} onKeyDown={onKey} className={`absolute right-0 ${small ? 'top-8' : 'top-10'} z-40 min-w-[200px] bg-white shadow-[0_2px_6px_rgba(0,0,0,0.3)] py-1`}>
+          {shown.map(i => i.href && !i.disabled
+            ? <Link key={i.label} role="menuitem" href={i.href} onClick={() => setOpen(false)} className={`block leading-10 ${row(i)}`}>{i.label}</Link>
+            : <button key={i.label} role="menuitem" type="button" disabled={i.disabled} onClick={() => { setOpen(false); btn.current?.focus(); i.onClick?.(); }} className={row(i)}>{i.label}</button>)}
         </div>
       )}
+    </div>
+  );
+}
+
+export type HeadTab = string | { key: string; label: string; count?: number; href?: string; hidden?: boolean };
+/** The row of underlined tabs, used by FrameHead and by Tabs (pipeline/ui). A tab with `href` is a link, else `onTab(key)` runs. */
+export function TabRow({ tabs, tab, onTab }: { tabs: HeadTab[]; tab?: string; onTab?: (key: string) => void }) {
+  return (
+    <div className="tabs-row">
+      {tabs.map(x => typeof x === 'string' ? { key: x, label: x } as Exclude<HeadTab, string> : x).filter(t => !t.hidden).map(t => {
+        const on = tab === t.key; const text = t.count === undefined ? t.label : `${t.label} (${t.count.toLocaleString()})`;
+        const c = `h-10 px-4 text-[14px] whitespace-nowrap ${on ? 'border-b-2 border-[#0f62fe] text-[#161616] font-semibold' : 'text-[#525252] hover:bg-[#e8e8e8]'}`;
+        // the bold text holds the width, so choosing a tab does not move the others
+        const inside = <span className="inline-grid"><span aria-hidden className="col-start-1 row-start-1 invisible font-semibold">{text}</span><span className="col-start-1 row-start-1">{text}</span></span>;
+        return t.href ? <Link key={t.key} href={t.href} aria-current={on ? 'page' : undefined} className={`flex items-center hover:no-underline ${c}`}>{inside}</Link>
+          : <button key={t.key} type="button" aria-current={on ? 'page' : undefined} onClick={() => onTab?.(t.key)} className={c}>{inside}</button>;
+      })}
     </div>
   );
 }
@@ -53,16 +87,23 @@ export function OverflowMenu({ items, label = 'More actions' }: { items: { label
  * The page header every screen uses. Sticky inside the scrolling <main>, so the primary action never scrolls away.
  * - `primary`: the one filled blue button. Any other filled button placed in `actions` is shown as tertiary (CSS).
  * - `actions`: secondary, tertiary/ghost.  - `more`: rare actions, in the "…" menu.  - `status`: shown after the title.
+ * - `tabs`, `tab`, `onTab`: the page's tabs, drawn inside the head so they stay in view. `tabs` is a list of names or
+ *   { key, label, count?, href?, hidden? }; `tab` is the key of the open one; `onTab(key)` runs on a press (not for href tabs).
+ *   Keep the open tab in the address. About 105px high with tabs, 65px without; PageHead and PageHeader take the same three.
+ * - `sub`, `stats`, `lifecycle`: extra lines under the title; each makes the head taller, so leave them out beside tabs.
+ * AppShell measures the head and publishes its height as --head-h; nothing on a page needs to know the figure.
  */
-export function FrameHead({ title, status, sub, stats, actions, primary, more, lifecycle }: {
+export type FrameHeadProps = {
   title: React.ReactNode; status?: React.ReactNode; sub?: React.ReactNode;
   stats?: { label: string; value: string | number }[];
-  actions?: React.ReactNode; primary?: React.ReactNode; more?: Parameters<typeof OverflowMenu>[0]['items'];
+  actions?: React.ReactNode; primary?: React.ReactNode; more?: MenuItem[];
   lifecycle?: React.ReactNode;
-}) {
+  tabs?: HeadTab[]; tab?: string; onTab?: (key: string) => void;
+};
+export function FrameHead({ title, status, sub, stats, actions, primary, more, lifecycle, tabs, tab, onTab }: FrameHeadProps) {
   const hasActions = true; void (actions || primary || more);
   return (
-    <div className="page-head">
+    <div className={`page-head ${tabs?.length ? 'page-head-tabs' : ''}`}>
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="flex-1 min-w-[min(100%,360px)]">
           <div className="flex flex-wrap items-baseline gap-x-3">
@@ -86,23 +127,105 @@ export function FrameHead({ title, status, sub, stats, actions, primary, more, l
         )}
       </div>
       {lifecycle && <div className="mt-3">{lifecycle}</div>}
+      {tabs && tabs.length > 0 && <nav aria-label="Views of this page" className="mt-2"><TabRow tabs={tabs} tab={tab} onTab={onTab} /></nav>}
     </div>
   );
 }
 
-/** Main work area with an optional right context/results panel and a bottom history drawer. */
-export function WorkArea({ children, aside, history, historyLabel = 'History' }: { children: React.ReactNode; aside?: React.ReactNode; history?: React.ReactNode; historyLabel?: string }) {
-  const [open, setOpen] = useState(false);
+const readClosed = (key?: string) => { try { return !!key && localStorage.getItem(`xrules:panel:${key}`) === 'closed'; } catch { return false; } };
+/**
+ * Work on the left, evidence on the right (`aside`), and a folded history under both (`history`).
+ * From a 1280px window the panel stands beside the work, stays under the page head and scrolls inside itself; its last
+ * line is always on screen. In a smaller window it comes under the work at its full height.
+ * - `aside`: the panel's content; null or false = no panel, and the work takes the full width.
+ * - `width`: 320 for facts, 360 (default) for results, 400 for a trace or review evidence.
+ * - `asideTitle`: draws the panel as a white box with a 48px heading; without it (and without onClose or closable) the
+ *   content is placed as it is, e.g. your own <Panel>.  - `asideActions`: buttons in that heading.  - `asideFlush`: no padding.
+ * Closing, one of two:
+ * - `onClose`: the panel shows the item chosen on the left. Close and Escape call it; clear the choice there. The focus
+ *   goes back to where it was. Give the item's id as `asideKey`: a new item starts at its top, and in a small window comes into view.
+ * - `closable="some-key"`: the panel belongs to the page. Closing folds it to a narrow button that opens it again, remembered
+ *   in this browser under that key. Add `open` and `onOpenChange` only when the page itself must open or close it.
+ */
+export function WorkArea({ children, aside, width = 360, asideTitle, asideActions, asideFlush, asideKey, onClose, closable, open: openProp, onOpenChange, history, historyLabel = 'History' }: {
+  children: React.ReactNode; aside?: React.ReactNode; width?: 320 | 360 | 400;
+  asideTitle?: string; asideActions?: React.ReactNode; asideFlush?: boolean; asideKey?: string;
+  onClose?: () => void; closable?: string; open?: boolean; onOpenChange?: (open: boolean) => void;
+  history?: React.ReactNode; historyLabel?: string;
+}) {
+  const [past, setPast] = useState(false);
+  const [mine, setMine] = useState(() => !readClosed(closable));
+  const grid = useRef<HTMLDivElement>(null); const panel = useRef<HTMLElement>(null); const body = useRef<HTMLDivElement>(null);
+  const closeBtn = useRef<HTMLButtonElement>(null); const openBtn = useRef<HTMLButtonElement>(null);
+  const from = useRef<HTMLElement | null>(null); const lastKey = useRef(asideKey);
+  const has = !!aside; const open = openProp ?? (closable ? mine : true); const shown = has && open;
+  const name = asideTitle || 'Details'; const boxed = !!(asideTitle || onClose || closable);
+
+  // the room between where the panel starts now and the foot of the page; it grows as the page scrolls
+  useEffect(() => {
+    const g = grid.current; const main = g?.closest('main');
+    if (!shown || !g || !main) return;
+    const fit = () => { const box = main.getBoundingClientRect();
+      panel.current?.style.setProperty('--panel-h', `${panelHeight({ view: main.clientHeight, head: measureHead(main), top: g.getBoundingClientRect().top - box.top })}px`); };
+    fit();
+    const ro = new ResizeObserver(fit); ro.observe(main); Array.from(main.children).forEach(c => ro.observe(c));
+    main.addEventListener('scroll', fit, { passive: true });
+    return () => { ro.disconnect(); main.removeEventListener('scroll', fit); };
+  }, [shown]);
+  // another item chosen: start at its top; when the panel is under the work, bring it into view
+  useEffect(() => {
+    if (lastKey.current === asideKey) return;
+    lastKey.current = asideKey; if (!asideKey) return;
+    if (!panel.current?.contains(document.activeElement)) from.current = document.activeElement as HTMLElement | null;
+    body.current?.scrollTo({ top: 0 });
+    if (!window.matchMedia('(min-width: 1280px)').matches) panel.current?.scrollIntoView({ block: 'start' });
+  }, [asideKey]);
+
+  const setOpen = (v: boolean) => {
+    setMine(v); onOpenChange?.(v);
+    try { if (closable) { if (v) localStorage.removeItem(`xrules:panel:${closable}`); else localStorage.setItem(`xrules:panel:${closable}`, 'closed'); } } catch {}
+    // the pressed button is gone: the focus goes to the one that undoes it
+    requestAnimationFrame(() => (v ? closeBtn : openBtn).current?.focus());
+  };
+  const close = () => {
+    if (!onClose) { setOpen(false); return; }
+    onClose(); const back = from.current;
+    requestAnimationFrame(() => { if (back?.isConnected) back.focus(); });
+  };
+  // Escape closes the chosen item only when nothing nearer uses the key: a dialog, an open menu, a field being typed in
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Escape' || !onClose || !shown || e.defaultPrevented) return;
+    const t = e.target as HTMLElement;
+    if (t.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [aria-expanded="true"]') || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+    e.preventDefault(); close();
+  };
   return (
-    <div className="min-w-0">
-      <div className={aside ? 'grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(320px,420px)] items-start' : ''}>
+    <div className="min-w-0" onKeyDown={onKey}>
+      <div ref={grid} className={!has ? '' : open ? `work-beside work-${width}` : 'work-beside work-folded'}>
         <div className="min-w-0">{children}</div>
-        {aside && <aside className="min-w-0 lg:sticky lg:top-[var(--head-h,96px)]">{aside}</aside>}
+        {shown && (
+          <aside ref={panel} aria-label={name} className={`work-aside min-w-0 ${boxed ? 'bg-white border border-[#e0e0e0]' : ''}`}>
+            {boxed && (
+              <div className="h-12 shrink-0 pl-4 pr-1 flex items-center gap-2 border-b border-[#e0e0e0]">
+                <h2 className="flex-1 min-w-0 truncate text-[16px] text-[#161616]" title={name}>{name}</h2>
+                {asideActions}
+                {(onClose || closable) && <button ref={closeBtn} type="button" aria-label={`Close ${name}`} title="Close" onClick={close} className="h-10 w-10 shrink-0 flex items-center justify-center text-[#525252] hover:bg-[#e8e8e8]"><X className="h-4 w-4" /></button>}
+              </div>
+            )}
+            {/* in the tab order, so the arrow keys can scroll it */}
+            <div ref={body} tabIndex={0} role="group" aria-label={name} className={`work-aside-body ${boxed && !asideFlush ? 'p-4' : ''}`}>{aside}</div>
+          </aside>
+        )}
+        {has && !open && (
+          <button ref={openBtn} type="button" aria-expanded={false} aria-label={`Show ${name}`} title={`Show ${name}`} onClick={() => setOpen(true)} className="work-open text-[14px] text-[#0f62fe] bg-white border border-[#e0e0e0] hover:bg-[#e8e8e8]">
+            <PanelRightOpen aria-hidden className="h-4 w-4" /><span className="xl:hidden">Show {name}</span>
+          </button>
+        )}
       </div>
       {history && (
         <div className="mt-8 border-t border-[#e0e0e0]">
-          <button type="button" aria-expanded={open} onClick={() => setOpen(o => !o)} className="h-10 px-0 text-[14px] text-[#0f62fe] hover:underline">{open ? `Hide ${historyLabel.toLowerCase()}` : historyLabel}</button>
-          {open && <div className="pt-2">{history}</div>}
+          <button type="button" aria-expanded={past} onClick={() => setPast(o => !o)} className="h-10 px-0 text-[14px] text-[#0f62fe] hover:underline">{past ? `Hide ${historyLabel.toLowerCase()}` : historyLabel}</button>
+          {past && <div className="pt-2">{history}</div>}
         </div>
       )}
     </div>
@@ -177,6 +300,7 @@ export function SelectBox({ checked, onChange, label }: { checked: boolean; onCh
     </button>
   );
 }
+/** Replaces a list's toolbar while rows are selected; stays under the page head. Set --bar-h: 48px on the table under it. */
 export function BulkBar({ count, actions, onCancel }: { count: number; actions: { label: string; onClick: () => void; disabled?: boolean }[]; onCancel: () => void }) {
   if (!count) return null;
   return (

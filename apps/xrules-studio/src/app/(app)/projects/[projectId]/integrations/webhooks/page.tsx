@@ -1,149 +1,78 @@
 'use client';
-import { Modal } from '@/components/pipeline/ui';
-import { OrgTabs } from '@/components/layout/OrgTabs';
-import { useParams as useOrgParams } from 'next/navigation';
-import { useParams } from 'next/navigation';
+// Webhooks: signed callbacks (HMAC-SHA256, up to 5 tries) when chosen events occur. One page for the organization
+// (/settings/webhooks, in Integration) and for a project, which shows the ones about its rules and the ones about all rules.
 import { useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Webhook, Plus, Trash2, Copy, Lock } from 'lucide-react';
-import { PageContent, PageHeader } from '@/components/layout/AppShell';
-import { EntityTable, Pill } from '@/components/EntityList';
+import { useParams } from 'next/navigation';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useCan } from '@/lib/perms';
 import { useListRemove } from '@/lib/listRemove';
+import { Btn, Input, Modal, Notice, PageHead, Table, Td } from '@/components/pipeline/ui';
+import { CopyButton, OverflowMenu } from '@/components/ui/frame';
 
 const EVENTS = [
-  { id: 'execute.success',   label: 'Execute → success' },
-  { id: 'execute.error',     label: 'Execute → error' },
-  { id: 'rule.published',    label: 'Rule published' },
-  { id: 'rule.archived',     label: 'Rule archived' },
-  { id: 'job.completed',     label: 'Job completed' },
-  { id: 'job.failed',        label: 'Job failed' },
-  { id: 'monitoring.alert',  label: 'Decision monitoring alert' },
+  { id: 'execute.success',   label: 'A call succeeded' },
+  { id: 'execute.error',     label: 'A call failed' },
+  { id: 'rule.published',    label: 'A rule was published' },
+  { id: 'rule.archived',     label: 'A rule was archived' },
+  { id: 'job.completed',     label: 'A job completed' },
+  { id: 'job.failed',        label: 'A job failed' },
+  { id: 'monitoring.alert',  label: 'A decision alert started or ended' },
 ];
+const eventLabel = (id: string) => EVENTS.find(e => e.id === id)?.label || id;
 
 export default function WebhooksPage() {
   const qc = useQueryClient();
-  const [showCreate, setShowCreate] = useState(false);
-  const [revealedSecret, setRevealedSecret] = useState<string | null>(null);
-
-  const scopeId = String(useOrgParams<any>()?.projectId || '');
-  const mayEdit = useCan({ projectId: scopeId && !scopeId.startsWith('_') ? scopeId : undefined })('integration');
-  const { data: hooks = [], isLoading } = useQuery({
-    queryKey: ['webhooks', scopeId],
-    queryFn: () => api.get<any[]>(scopeId && !scopeId.startsWith('_') ? `/webhooks?project_id=${scopeId}` : '/webhooks'),
-  });
-
-  const remove = useListRemove<any>({ queryKey: ['webhooks'], noun: 'webhook', name: r => `"${r.name}"`, remove: r => api.del(`/webhooks/${r.id}`) });
-
-  const orgLevel = String(useOrgParams<any>()?.projectId || '').startsWith('_');
+  const { projectId } = useParams<{ projectId: string }>(); const orgLevel = projectId.startsWith('_');
+  const mayEdit = useCan({ projectId: orgLevel ? undefined : projectId })('integration');
+  const { data: hooks = [], isSuccess, error } = useQuery({ queryKey: ['webhooks', projectId], queryFn: () => api.get<any[]>(orgLevel ? '/webhooks' : `/webhooks?project_id=${projectId}`) });
+  const [form, setForm] = useState<any>(null); const [secret, setSecret] = useState<{ name: string; value: string } | null>(null);
+  const inv = () => qc.invalidateQueries({ queryKey: ['webhooks'] });
+  const upd = useMutation({ mutationFn: ({ id, body }: { id: string; body: any }) => api.put(`/webhooks/${id}`, body), onSettled: inv });
+  const remove = useListRemove<any>({ queryKey: ['webhooks', projectId], also: [['webhooks']], noun: 'webhook', name: r => `"${r.name}"`, remove: r => api.del(`/webhooks/${r.id}`) });
+  const add = mayEdit && <Btn onClick={() => setForm({})}>New webhook</Btn>;
   return (
-    <PageContent>
-      <OrgTabs off={!orgLevel}>
-      {!orgLevel && <PageHeader
-        title="Webhooks"
-        description="HMAC-SHA256 signed callbacks delivered when chosen events occur. Retried with exponential backoff up to 5 times."
-        stats={[{ label: 'Active', value: hooks.filter((h: any) => h.active).length }, { label: 'Total', value: hooks.length }]}
-        actions={mayEdit ? (<button className="btn-primary" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />New webhook</button>) : undefined}
-      />}
-
-      {revealedSecret && (
-        <div className="card p-4 mb-4 border-warn/40 bg-warn/5">
-          <div className="label-section text-warn mb-2 flex items-center gap-1.5"><Lock className="h-3 w-3" />Save this secret — it's shown only once</div>
-          <div className="flex items-center gap-2">
-            <code className="flex-1 font-mono text-sm bg-surface p-2 rounded break-all">{revealedSecret}</code>
-            <button className="btn-ghost" onClick={() => navigator.clipboard.writeText(revealedSecret)}><Copy className="h-3.5 w-3.5" /></button>
-            <button className="btn-outline" onClick={() => setRevealedSecret(null)}>Dismiss</button>
-          </div>
-        </div>
-      )}
-
-      <EntityTable
-        rows={hooks}
-        isLoading={isLoading}
-        emptyText="No webhooks yet"
-        emptyIcon={Webhook}
-        columns={[
-          { header: 'Webhook', cell: (h: any) => (
-            <div>
-              <div className="text-sm font-medium">{h.name}</div>
-              <code className="text-[11px] font-mono text-subtle truncate max-w-[280px] inline-block">{h.url}</code>
-            </div>
-          ) },
-          { header: 'Events', cell: (h: any) => <div className="flex gap-1 flex-wrap">
-            {(h.events || []).slice(0, 3).map((e: string) => <Pill key={e} tone="info">{e}</Pill>)}
-            {h.events?.length > 3 && <span className="text-[11px] text-subtle font-mono">+{h.events.length - 3}</span>}
-          </div> },
-          { header: 'Status', cell: (h: any) => h.active ? <Pill tone="ok" dot>active</Pill> : <Pill tone="subtle" dot>paused</Pill> },
-          {
-            header: '', align: 'right',
-            cell: (h: any) => mayEdit && (
-              <button title="Remove" aria-label={`Remove ${h.name}`} className="btn-ghost text-danger" onClick={() => {
-                remove.request(h);
-              }}>
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            ),
-          },
-        ]}
-      />
-
-      {showCreate && (
-        <CreateDialog
-          onClose={() => setShowCreate(false)}
-          onCreated={(secret) => {
-            setRevealedSecret(secret);
-            qc.invalidateQueries({ queryKey: ['webhooks'] });
-          }}
-        />
-      )}
+    <div className="page-pad">
+      <PageHead title="Webhooks" primary={add} />
+      {secret && <div className="mb-4"><Notice kind="warning">
+        Copy the secret of {secret.name} now. It is not shown again.
+        <div className="mt-2 flex items-center gap-2"><code className="flex-1 min-w-0 bg-white px-2 py-1 font-mono text-[13px] break-all select-all">{secret.value}</code><CopyButton value={secret.value} label="Copy secret" /><Btn kind="ghost" onClick={() => setSecret(null)}>Close</Btn></div>
+      </Notice></div>}
+      {error && <div className="mb-4"><Notice kind="error">{(error as Error).message}</Notice></div>}
+      <Table head={['Name', 'Address', 'Sent when', 'On', ...(mayEdit ? [''] : [])]}
+        empty={hooks.length ? null : isSuccess ? <div className="px-4 py-4 flex flex-wrap items-center gap-4 text-[14px] text-[#525252]">No webhooks yet{mayEdit && <Btn kind="ghost" onClick={() => setForm({})}>New webhook</Btn>}</div> : <></>}>
+        {(hooks as any[]).map(h => (
+          <tr key={h.id}>
+            <Td className="!whitespace-normal">{mayEdit ? <button type="button" className="text-left text-[#0f62fe] hover:underline" onClick={() => setForm(h)}>{h.name}</button> : h.name}</Td>
+            <Td mono className="!whitespace-normal break-all">{h.url}</Td>
+            <Td className="!whitespace-normal py-2">{(h.events || []).map(eventLabel).join(', ')}</Td>
+            <Td><input type="checkbox" aria-label={`${h.name} is on`} checked={!!h.active} disabled={!mayEdit || upd.isPending} onChange={e => upd.mutate({ id: h.id, body: { active: e.target.checked } })} /></Td>
+            {mayEdit && <Td className="!px-2 w-12"><OverflowMenu small label={`More for ${h.name}`} items={[{ label: 'Edit', onClick: () => setForm(h) }, { label: 'Delete', danger: true, disabled: remove.isBusy(h), onClick: () => remove.request(h) }]} /></Td>}
+          </tr>))}
+      </Table>
+      {form && <WebhookForm hook={form} onClose={() => setForm(null)} onDone={(name, value) => { setForm(null); if (value) setSecret({ name, value }); inv(); }} />}
       {remove.confirm}
-      </OrgTabs>
-    </PageContent>
+    </div>
   );
 }
 
-function CreateDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (secret: string) => void }) {
-  const [name, setName] = useState('');
-  const [url, setUrl] = useState('https://');
-  const [events, setEvents] = useState<string[]>(['execute.success', 'execute.error']);
+function WebhookForm({ hook, onClose, onDone }: { hook: any; onClose: () => void; onDone: (name: string, secret?: string) => void }) {
+  const [name, setName] = useState<string>(hook.name || ''); const [url, setUrl] = useState<string>(hook.url || 'https://');
+  const [events, setEvents] = useState<string[]>(hook.events || ['execute.success', 'execute.error']);
   const [error, setError] = useState<string | null>(null);
-
-  const mut = useMutation({
-    mutationFn: () => api.post<any>('/webhooks', { name, url, events, active: true }),
-    onSuccess: (res: any) => {
-      onCreated(res.secret);
-      onClose();
-    },
-    onError: (e: any) => setError(e.message),
-  });
-
-  function toggle(id: string) {
-    setEvents(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
-  }
-
+  const save = useMutation({ mutationFn: () => (hook.id ? api.put<any>(`/webhooks/${hook.id}`, { name, url, events }) : api.post<any>('/webhooks', { name, url, events, active: true })),
+    onSuccess: res => onDone(name, hook.id ? undefined : res.secret), onError: (e: any) => setError(e.message) });
+  const known = [...EVENTS, ...events.filter(id => !EVENTS.some(e => e.id === id)).map(id => ({ id, label: id }))];
   return (
-    <Modal title="New webhook" onClose={onClose} onSubmit={() => { mut.mutate(); }} submitLabel={mut.isPending ? 'Creating' : 'Create webhook'} submitDisabled={mut.isPending || !events.length} error={error}>
-          <div>
-            <label className="label-section block mb-1.5">Name</label>
-            <input required className="input w-full" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
-          </div>
-          <div>
-            <label className="label-section block mb-1.5">Endpoint URL</label>
-            <input required type="url" className="input w-full font-mono text-xs" placeholder="https://example.com/webhooks/xrules" value={url} onChange={(e) => setUrl(e.target.value)} />
-          </div>
-          <div>
-            <label className="label-section block mb-1.5">Events ({events.length})</label>
-            <div className="border border-border rounded p-2 space-y-1">
-              {EVENTS.map(e => (
-                <label key={e.id} className="flex items-center gap-2 px-2 py-1 text-sm cursor-pointer hover:bg-muted/40 rounded">
-                  <input type="checkbox" checked={events.includes(e.id)} onChange={() => toggle(e.id)} />
-                  <span className="font-mono text-xs">{e.id}</span>
-                  <span className="text-subtle text-xs ml-auto">{e.label}</span>
-                </label>
-              ))}
-            </div>
-          </div>
+    <Modal title={hook.id ? hook.name : 'New webhook'} onClose={onClose} onSubmit={() => { setError(null); save.mutate(); }} submitLabel={hook.id ? 'Save' : 'Create webhook'} submitDisabled={save.isPending || !name.trim() || !/^https?:\/\/[^\s/]/.test(url.trim()) || !events.length} error={error}>
+      <Input id="wh-name" label="Name" value={name} onChange={setName} />
+      <Input id="wh-url" label="Web address" type="url" mono value={url} onChange={setUrl} placeholder="https://example.com/webhooks/xrules" />
+      <fieldset><legend className="text-[12px] text-[#525252] mb-1.5">Send when</legend>
+        {known.map(e => (
+          <label key={e.id} className="h-10 flex items-center gap-2 text-[14px] cursor-pointer">
+            <input type="checkbox" checked={events.includes(e.id)} onChange={() => setEvents(x => (x.includes(e.id) ? x.filter(y => y !== e.id) : [...x, e.id]))} />{e.label}<span className="ml-auto font-mono text-[12px] text-[#525252]">{e.id}</span>
+          </label>))}
+      </fieldset>
     </Modal>
   );
 }

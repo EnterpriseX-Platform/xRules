@@ -1,24 +1,49 @@
 // What a person can act on, from GET /platform/home. The feed holds only what they have the right to do, so the launcher,
 // the bell and My work show it as it comes.
-export interface Need { key: string; title: string; sub?: string; href: string; act: string; bad?: boolean }
+export interface Need { key: string; title: string; sub?: string; href: string; bad?: boolean;
+  /** the kind of work, in the word of the button that finishes it */ type: string; project?: string; /** who asked */ from?: string; /** waiting since */ since?: string }
 const n = (k: number, one: string, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
-/** one per change, like the Approvals list counts them */
-export const waitingOf = (h: any): number => new Set(((h?.toApprove || []) as any[]).map(r => `${r.targetType}:${r.targetId}`)).size;
+const time = (s?: string | null) => (s ? +new Date(s) || 0 : 0);
+/** one per change, like the Approvals list counts them: asking again for the same change replaces the older request */
+const changesWaiting = (h: any): any[] => {
+  const by = new Map<string, any>();
+  for (const r of (h?.toApprove || []) as any[]) { const k = `${r.targetType}:${r.targetId}`; const x = by.get(k); if (!x || time(r.createdAt) > time(x.createdAt)) by.set(k, r); }
+  return Array.from(by.values());
+};
+export const waitingOf = (h: any): number => changesWaiting(h).length;
+/** Oldest first. What has no date in the feed keeps its place after the dated ones. */
+export const oldestFirst = <T extends { since?: string }>(rows: T[]): T[] => [...rows].sort((a, b) => (time(a.since) || Infinity) === (time(b.since) || Infinity) ? 0 : (time(a.since) || Infinity) - (time(b.since) || Infinity));
 
+/** One row per real item, each opening the item itself. */
 export function needsOf(h: any, signOff = false): Need[] {
-  const waiting = waitingOf(h);
-  return [
-    ...((h?.failingTests || []) as any[]).map(c => ({ key: `f${c.id}`, title: c.count > 1 ? `${c.count} cases fail` : 'A case fails', sub: c.count > 1 ? [c.target, c.project].filter(Boolean).join(' · ') : `${c.target} · ${c.name}`, bad: true, act: 'Open',
-      href: c.targetType === 'rule' ? `/p/${c.projectId}/rules/${c.targetId}/tests` : c.targetType === 'topic' ? `/p/${c.projectId}/topics/${c.targetId}?step=cases` : `/p/${c.projectId}/flows/${c.targetId}` })),
-    ...(waiting ? [{ key: 'approve', title: `${waiting} waiting for ${signOff ? 'your sign-off' : 'you'}`, href: '/approvals', act: 'Open approvals' }] : []),
-    ...((h?.toRelease || []) as any[]).map(r => ({ key: `r${r.projectId}`, title: `${n(r.count, 'approved change')} not in a release`, sub: [r.project, (r.products?.length ? r.products.map((p: any) => p.name) : r.items || []).slice(0, 3).join(', ')].filter(Boolean).join(' · '), href: `/p/${r.projectId}/releases`, act: 'Open releases' })),
-    ...((h?.toPromote || []) as any[]).map(r => ({ key: `p${r.releaseId}`, title: `${r.release} can go to ${r.to}`, sub: `${r.project} · ${r.from ? `live in ${r.from}` : 'not live anywhere yet'}`, href: `/p/${r.projectId}/releases`, act: 'Open releases' })),
-    ...((h?.dataReady || []) as any[]).map(d => (d.status === 'DECLINED'
-      ? { key: `d${d.id}`, title: `"${d.term}" will not come`, sub: d.answer || undefined, href: `/p/${d.projectId}/vocabulary`, act: 'Open data', bad: true }
-      : { key: `d${d.id}`, title: `"${d.term}" is ready`, sub: d.answer || undefined, href: `/p/${d.projectId}/vocabulary`, act: 'Open data' })),
-    ...((h?.myRequests || []) as any[]).filter(r => r.status === 'APPROVED' || r.status === 'REJECTED').slice(0, 3).map(r => ({ key: `m${r.id}`, title: `${r.title} ${r.status === 'APPROVED' ? 'approved' : 'sent back'}`, sub: r.decisionNote || undefined, href: `/p/${r.projectId}/approvals?review=${r.id}`, act: 'Open', bad: r.status === 'REJECTED' })),
-  ];
+  // the cases step takes ?case=<id> (that case open) and failing=1 (only the failing ones)
+  const cases = (c: any) => { const q = `${c.count > 1 ? '' : `case=${c.id}&`}failing=1`;
+    return c.targetType === 'rule' ? `/p/${c.projectId}/rules/${c.targetId}/tests?${q}` : c.targetType === 'topic' ? `/p/${c.projectId}/topics/${c.targetId}?step=cases&${q}` : `/p/${c.projectId}/flows/${c.targetId}`; };
+  return oldestFirst([
+    ...((h?.failingTests || []) as any[]).map((c): Need => ({ key: `f${c.id}`, type: 'Fix cases', title: c.count > 1 ? `${c.target}: ${c.count} cases fail` : `${c.target}: 1 case fails`, sub: c.count > 1 ? undefined : c.name, bad: true, project: c.project, since: c.updatedAt, href: cases(c) })),
+    ...changesWaiting(h).map((r): Need => ({ key: `a${r.id}`, type: signOff ? 'Sign off' : 'Approve', title: r.title, href: `/approvals?review=${r.id}`, project: r.project, from: r.submittedBy || undefined, since: r.createdAt })),
+    ...((h?.toRelease || []) as any[]).map((r): Need => ({ key: `r${r.projectId}`, type: 'Release', title: `${n(r.count, 'approved change')} not in a release`, sub: (r.products?.length ? r.products.map((p: any) => p.name) : r.items || []).slice(0, 3).join(', ') || undefined, project: r.project, from: r.by || undefined, since: r.since, href: `/p/${r.projectId}/releases?tab=ready` })),
+    ...((h?.toPromote || []) as any[]).map((r): Need => ({ key: `p${r.releaseId}`, type: 'Promote', title: `${r.release} can go to ${r.to}`, sub: r.from ? `live in ${r.from}` : 'not live anywhere yet', project: r.project, since: r.createdAt, href: `/p/${r.projectId}/releases?to=${encodeURIComponent(String(r.to || '').toUpperCase())}&release=${r.releaseId}` })),
+  ]);
 }
+
+export interface Asked { key: string; title: string; state: string; tone: 'pass' | 'attn' | 'fail'; note?: string; project?: string; href: string; at?: string }
+/** What came of this person's own requests: changes they submitted and data they asked for. Sent back and declined first, then waiting. */
+export function myRequestsOf(h: any): Asked[] {
+  const names = new Map<string, string>();
+  for (const l of ['topics', 'toApprove', 'failingTests', 'dataRequests', 'myDataRequests', 'toRelease', 'toPromote']) for (const x of (h?.[l] || []) as any[]) if (x?.projectId && x.project) names.set(x.projectId, x.project);
+  const at = (x: any): string | undefined => x.project || names.get(x.projectId);
+  const REVIEW: Record<string, [string, Asked['tone']]> = { REJECTED: ['Sent back', 'fail'], PENDING: ['Waiting for approval', 'attn'], APPROVED: ['Approved', 'pass'] };
+  const rank = { fail: 0, attn: 1, pass: 2 };
+  return [
+    ...((h?.myRequests || []) as any[]).filter(r => REVIEW[r.status]).map((r): Asked => ({ key: `m${r.id}`, title: r.title, state: REVIEW[r.status][0], tone: REVIEW[r.status][1], note: r.decisionNote || undefined, project: at(r), href: `/p/${r.projectId}/approvals?review=${r.id}`, at: r.createdAt })),
+    ...((h?.myDataRequests || []) as any[]).map((d): Asked => ({ key: `o${d.id}`, title: `Data: ${d.term}`, state: 'No answer yet', tone: 'attn', project: at(d), href: `/p/${d.projectId}/vocabulary`, at: d.createdAt })),
+    ...((h?.dataReady || []) as any[]).map((d): Asked => ({ key: `d${d.id}`, title: `Data: ${d.term}`, state: d.status === 'DECLINED' ? 'Will not come' : 'Ready', tone: d.status === 'DECLINED' ? 'fail' : 'pass', note: d.answer || undefined, project: at(d), href: `/p/${d.projectId}/vocabulary`, at: d.doneAt || d.createdAt })),
+  ].sort((a, b) => rank[a.tone] - rank[b.tone] || time(b.at) - time(a.at));
+}
+
+/** Products with something open: a draft, changes not approved yet, a review or a failing case. The failing ones first. */
+export const openProducts = (h: any): any[] => ((h?.topics || []) as any[]).filter(t => t.state !== 'live' || t.changes > 0 || t.tests?.fail > 0).sort((a, b) => (b.tests?.fail || 0) - (a.tests?.fail || 0));
 
 /** The open work of one app, in words, for its place in the launcher. */
 export function openWork(app: string, h: any): string {

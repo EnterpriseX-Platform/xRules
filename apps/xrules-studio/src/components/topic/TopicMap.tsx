@@ -1,14 +1,20 @@
 'use client';
-import { OverflowMenu } from '@/components/ui/frame';
-import { TopicTestsLine } from './TopicTests';
-import { EditableName } from '@/components/ui/EditableName';
-import { useQueryClient } from '@tanstack/react-query';
-// A topic opens on its map: what comes in (words) → what is decided here (numbered boxes) → what goes out.
-// Clicking a box picks it: the rules it uses and the rules using it stay, the rest fade; Open (or double-click) opens it beside the shrunken map.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+// A product's rules: a list by step to find and open them, or the same rules as a map: what comes in (words), what is decided
+// (numbered boxes), what goes out. In the map a press on a box keeps the rules it uses and those using it, the rest fade.
+// Find, the filter, List or Map, the rule in focus and the opened rule or step are in the address, so Back returns to them.
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { X } from 'lucide-react';
+import { OverflowMenu, WorkArea } from '@/components/ui/frame';
+import { EditableName } from '@/components/ui/EditableName';
+import { Btn } from '@/components/pipeline/ui';
+import { Segments } from '@/components/test/Segments';
+import { useAddress } from '@/lib/address';
+import { productGroups, type Group, type Numbered as Box } from '@/lib/rule-lines';
+import { TopicTestsLine } from './TopicTests';
+import { AddRule, type AddStart } from './AddRule';
+import { RuleList, RuleReads, type ReadsLinks } from './RuleList';
 import { api } from '@/lib/api';
 import { useTerms } from '@/lib/terms';
 import { kindName } from '@/lib/kinds';
@@ -17,8 +23,8 @@ import { tableSentences } from '@/components/review/sentences';
 import { Chip, type LinkItem } from '@/components/links/Links';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { StrategySteps } from './StrategySteps';
-import { AddStep, StagePanel, useStages } from './TopicStages';
-import { FromLibrary, LibrarySection, originListsLines, originOf } from './Library';
+import { StagePanel, useStages } from './TopicStages';
+import { LibrarySection, originListsLines, originOf } from './Library';
 import { FormulaWords } from '@/components/rule/FormulaWords';
 import { LookupTable } from '@/components/rule/LookupTable';
 import { TableLine } from '@/components/rule/TableLine';
@@ -26,9 +32,6 @@ import { asLookup } from '@/lib/lookupFormula';
 
 export type AddKind = { type: 'DECISION_TABLE' | 'FORMULA' | 'STRATEGY'; question?: string; stageId?: string };
 
-const Q_LABEL: Record<string, string> = { qualify: 'Who qualifies', amount: 'How much', choose: 'Which one' };
-type Box = { n: number; d: any; group: string };
-type Group = { title: string; boxes: Box[]; q?: string; stageId?: string };
 type Word = { id: string; name: string; note?: string; requested: boolean; href?: string; by: string[] };
 type Out = { id: string; name: string; sub: string; item?: LinkItem; from: string[] };
 
@@ -37,32 +40,27 @@ const state = (d: any) => String(d.status).toLowerCase() === 'archived' ? 'archi
 const tests = (d: any) => d.tests?.total ? `tests ${d.tests.pass}/${d.tests.total}` : '';
 const href = (pid: string, d: any) => d.kind === 'flow' ? `/p/${pid}/flows/${d.id}` : `/p/${pid}/rules/${d.id}`;
 
-export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { projectId: string; topic: any; canWrite: boolean; onAdd: (k: AddKind) => void; onSimulate: () => void }) {
+export function TopicMap({ projectId, topic, canWrite, onSimulate }: { projectId: string; topic: any; canWrite: boolean; /** not used any more: Add rule asks for the kind and the step itself */ onAdd?: (k: AddKind) => void; onSimulate: () => void }) {
   const { label } = useTerms(projectId);
   // an archived decision does not run, so it is not on the map (Settings › Restore brings it back where it was)
   const ds: any[] = useMemo(() => (topic.decisions || []).filter((d: any) => String(d.status).toLowerCase() !== 'archived'), [topic.decisions]);
-  const [open, setOpenBox] = useState<string | null>(null);
-  const [openStage, setOpenStage] = useState<string | null>(null);
-  const setOpen = (id: string | null) => { setOpenStage(null); setOpenBox(id); };
-  const pickStage = (id: string) => { setOpenBox(null); setOpenStage(id); };
-  const st = useStages(topic);
+  const st = useStages(topic); const at = useAddress();
+  // the rule or the step whose full view is open
+  const show = at.get('show'); const openStage = topic.shape === 'steps' && st.stages.some(s => s.id === show) ? show : null; const open = show && !openStage ? show : null;
+  const setOpen = (id: string | null) => at.set({ show: id }); const pickStage = (id: string) => at.set({ show: id });
+  const onMap = at.get('map') === '1' && !at.get('find') && at.get('failing') !== '1'; const failing = at.get('failing') === '1';
+  // Find answers while typing; the address follows a moment later
+  const [find, setFind] = useState(() => at.get('find')); const q = useDeferredValue(find); const setAt = useRef(at.set); setAt.current = at.set;
+  const kept = at.get('find'); const list = !onMap || !!find.trim();   // what is found is lines, so it is a list
+  useEffect(() => { if (find.trim() === kept) return; const h = setTimeout(() => setAt.current({ find: find.trim() }), 300); return () => clearTimeout(h); }, [find, kept]);
+  const [adding, setAdding] = useState<AddStart | null>(null);
   // focus: a rule, a data item or an answer picked on the map; lines are drawn for it only
   const [focus, setFocus] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const [allWords, setAllWords] = useState(false);
 
   // numbered boxes, grouped by question or by step
-  const groups = useMemo(() => {
-    let n = 0;
-    if (topic.shape === 'steps') {
-      const placed = new Set<string>();
-      const gs: Group[] = (topic.stages || []).map((st: any, i: number) => ({ title: `${i + 1} · ${st.name}`, stageId: st.id, boxes: st.items.map((id: string) => ds.find(d => d.id === id)).filter(Boolean).map((d: any) => { placed.add(d.id); return { n: ++n, d, group: st.name } as Box; }) }));
-      const loose = ds.filter(d => !placed.has(d.id));
-      if (loose.length) gs.push({ title: 'Not in a step', boxes: loose.map(d => ({ n: ++n, d, group: '' })) });
-      return gs;
-    }
-    return ['qualify', 'amount', 'choose'].map((q, i): Group => ({ title: `${i + 1} · ${Q_LABEL[q]}`, q, boxes: ds.filter(d => d.question === q).map(d => ({ n: ++n, d, group: Q_LABEL[q] } as Box)) }));
-  }, [topic, ds]);
+  const groups: Group[] = useMemo(() => productGroups(topic, ds), [topic, ds]);
   const boxes = groups.flatMap(g => g.boxes);
   const numOf = (id: string) => boxes.find(b => b.d.id === id)?.n;
 
@@ -70,7 +68,7 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
   const { data: links } = useQuery({ queryKey: ['topic-links', topic.id, ds.map(d => d.id).join()],
     queryFn: async () => { const m: Record<string, any> = {}; await Promise.all(ds.map(async d => { m[d.id] = await api.get<any>(`/platform/links/${d.kind === 'flow' ? 'flow' : 'rule'}/${d.id}`).catch(() => null); })); return m; } });
 
-  const { words, outs, inner } = useMemo(() => {
+  const { words, outs, inner, made } = useMemo(() => {
     const w = new Map<string, Word>(); const o = new Map<string, Out>(); const inner: [string, string][] = [];
     const inTopic = new Set<string>(ds.map(d => d.id));
     const usedInside = new Set<string>();
@@ -115,7 +113,7 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
     const shown = new Set(Array.from(o.values()).flatMap(x => x.name.split(' · ').map(n => n.toLowerCase())));
     const checked = Array.from(new Set((cases as any[]).filter(c => !c._removed).flatMap(c => (c.expectations || []).map((e: any) => String(e?.path || '').replace(/^\$\.?/, ''))).filter(Boolean)));
     for (const p of checked) if (!taken.has(p.toLowerCase()) && !shown.has(label(p).toLowerCase())) answer.push({ id: `c:${p}`, name: label(p), sub: 'checked by cases', from: [] });
-    return { words: Array.from(w.values()), outs: [...answer, ...Array.from(o.values())], inner };
+    return { words: Array.from(w.values()), outs: [...answer, ...Array.from(o.values())], inner, made };
   }, [ds, links, label, topic.settings, cases]);
 
   // what the focus touches: the rules it uses (up) and the rules that use it (down)
@@ -161,7 +159,7 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
   const [paths, setPaths] = useState<string[]>([]);
   const last = useRef('');
   useLayoutEffect(() => {
-    const el = wrap.current; if (!el || open || openStage) return;
+    const el = wrap.current; if (!el || open || openStage || list) return;
     const draw = () => {
       const out: string[] = [];
       // an answer can come from many rules: highlighting says it, lines would only cross the cards
@@ -178,7 +176,7 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
       const sig = JSON.stringify(out); if (sig !== last.current) { last.current = sig; setPaths(out); }
     };
     draw(); const ro = new ResizeObserver(draw); ro.observe(el); return () => ro.disconnect();
-  }, [rel, open, openStage, allWords]);
+  }, [rel, open, openStage, allWords, list]);
 
   // how a node reads when something is picked: picked = thick solid, uses/used = thick dashed, the rest faded
   const look = (k: string) => !rel ? '' : focus === k ? 'border-2 !border-[#0f62fe]' : rel.nodes.has(k) ? 'border-2 border-dashed !border-[#0f62fe]' : 'opacity-40';
@@ -186,17 +184,14 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
 
   const sel = boxes.find(b => b.d.id === open);
 
-  const addFor = (g: Group) => g.stageId ? [{ label: '+ Check and give reasons', k: { type: 'DECISION_TABLE', stageId: g.stageId } }, { label: '+ Work out a value', k: { type: 'FORMULA', stageId: g.stageId } }]
-    : g.q === 'qualify' ? [{ label: '+ Decision', k: { type: 'DECISION_TABLE', question: 'qualify' } }] : g.q === 'amount' ? [{ label: '+ Calculation', k: { type: 'FORMULA', question: 'amount' } }] : g.q === 'choose' ? [{ label: '+ Strategy', k: { type: 'STRATEGY', question: 'choose' } }] : [];
-  const [fromLib, setFromLib] = useState<string | null | undefined>(undefined);
-  const adds = (g: Group) => canWrite && addFor(g).length > 0 && <div className="flex flex-wrap gap-x-3">{addFor(g).map(a => <button key={a.label} type="button" className="h-8 text-[14px] text-[#0f62fe] hover:underline" onClick={() => onAdd(a.k as AddKind)}>{a.label}</button>)}
-    {(g.stageId || g.q !== 'choose') && <button type="button" className="h-8 text-[14px] text-[#0f62fe] hover:underline" onClick={() => setFromLib(g.stageId || null)}>+ Use a shared rule</button>}</div>;
-  const libModal = fromLib !== undefined && <FromLibrary projectId={projectId} topicId={topic.id} stageId={fromLib || undefined} onClose={() => setFromLib(undefined)} />;
+  // products by question: the question says the kind
+  const add = (stageId?: string, q?: string) => setAdding({ stageId, kind: q === 'amount' ? 'FORMULA' : q === 'choose' ? 'STRATEGY' : undefined });
+  const adder = adding && <AddRule projectId={projectId} topic={topic} start={adding} onClose={() => setAdding(null)} />;
   const groupTitle = (g: Group, cls: string) => g.stageId ? <button type="button" className={`${cls} text-left hover:text-[#0f62fe] hover:underline`} onClick={() => pickStage(g.stageId!)}>{g.title}</button> : <div className={cls}>{g.title}</div>;
 
   if (sel || openStage) return (
     <div className="grid gap-6 lg:grid-cols-[280px_minmax(0,1fr)]">
-      <nav aria-label="Map" className="bg-white border border-[#e0e0e0] text-[14px] self-start">
+      <nav aria-label="Rules" className="bg-white border border-[#e0e0e0] text-[14px] self-start">
         <button className="w-full text-left px-4 py-3 border-b border-[#e0e0e0] text-[#525252] hover:bg-[#f4f4f4]" onClick={() => setOpen(null)}>Data in{words.length ? ` (${words.length})` : ''}</button>
         {groups.map(g => (
           <div key={g.title} className="border-b border-[#e0e0e0]">
@@ -209,12 +204,30 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
       </nav>
       {sel ? <BoxPanel usedHere={inner.filter(([a]) => a === sel.d.id).map(([, b]) => ds.find(x => x.id === b)).filter(Boolean)} topicId={topic.id} canWriteBox={canWrite} projectId={projectId} box={sel} links={links?.[sel.d.id]} label={label} numOf={numOf} onPick={setOpen} onClose={() => setOpen(null)} onSimulate={onSimulate} ds={ds}
           stage={topic.shape === 'steps' ? { canWrite, stages: st.stages, place: st.place, takeOut: st.takeOut, open: pickStage } : undefined} />
-        : <StagePanel projectId={projectId} topic={topic} stageId={openStage!} canWrite={canWrite} onPick={setOpen} onClose={() => setOpenStage(null)} onAdd={(type, stageId) => onAdd({ type, stageId })} />}
+        : <StagePanel projectId={projectId} topic={topic} stageId={openStage!} canWrite={canWrite} onPick={setOpen} onClose={() => setOpen(null)} onAdd={(type, stageId) => setAdding({ kind: type, stageId })} />}
+      {adder}
     </div>
   );
 
-  return (
-    <div ref={wrap} className="relative grid gap-x-10 gap-y-4 lg:grid-cols-[180px_minmax(0,1fr)_200px] overflow-hidden" onClick={e => { if (!(e.target as HTMLElement).closest('[data-node],button,a')) setFocus(null); }}>
+  // what the rule in focus reads (data, or a value another rule here works out) and who reads it
+  const inFocus = ds.find(d => d.id === at.get('rule')); const l = inFocus && links?.[inFocus.id];
+  const reads: ReadsLinks = { loaded: !!l, reads: ((l?.uses || []) as LinkItem[]).map(u => {
+      const maker = u.kind === 'word' ? made.get(u.id) : undefined; const from = maker && maker !== inFocus?.id ? ds.find(d => d.id === maker) : undefined;
+      return { key: `${u.kind}${u.id}`, name: u.name, from, href: u.href, note: u.kind === 'word' ? (u.note === 'requested' ? 'asked from IT' : undefined) : u.kind === 'data' ? 'data set' : 'rule' }; }),
+    readBy: !inFocus ? [] : [...inner.filter(([a]) => a === inFocus.id).map(([, b]) => ds.find(d => d.id === b)).filter(Boolean).map((d: any) => ({ key: d.id, name: d.name, note: 'rule in this product', href: href(projectId, d) })),
+      ...((l?.usedBy || []) as LinkItem[]).filter(u => !ds.some(d => d.id === u.id)).map(u => ({ key: `${u.kind}${u.id}`, name: u.name, href: u.href, note: u.kind === 'api' ? `API${u.note ? ` · ${u.note}` : ''}` : u.kind === 'decision' ? 'rule' : 'flow' }))] };
+  const reset = () => { setFind(''); at.set({ find: null, failing: null }); };
+  const bar = (
+    <div className="sticky top-[var(--head-h,0px)] z-10 h-12 bg-white border-b border-[#e0e0e0] flex items-center gap-2 pr-1" role="toolbar" aria-label="Rules">
+      <input type="search" aria-label="Find a rule, field or number" placeholder="Find a rule, field or number" value={find} onChange={e => setFind(e.target.value)} className="flex-1 min-w-0 h-12 px-4 text-[14px] bg-white outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2" />
+      <button type="button" role="switch" aria-checked={failing} onClick={() => at.set({ failing: failing ? null : '1' })} className="h-10 px-2 shrink-0 flex items-center gap-2 text-[14px] whitespace-nowrap hover:bg-[#e8e8e8]">
+        <span aria-hidden className={`w-8 h-4 rounded-full relative ${failing ? 'bg-[#0f62fe]' : 'bg-[#8d8d8d]'}`}><span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white ${failing ? 'left-[18px]' : 'left-0.5'}`} /></span>Failing only</button>
+      <Segments label="Rules as" value={list ? 'list' : 'map'} options={[{ value: 'list', label: 'List' }, { value: 'map', label: 'Map' }]} onChange={v => { if (v === 'map') { setFind(''); at.set({ map: '1', find: null, failing: null }); } else at.set({ map: null }); }} />
+      {canWrite && <Btn type="button" className="!pr-4 shrink-0 whitespace-nowrap" onClick={() => add()}>Add rule</Btn>}
+    </div>);
+
+  const map = (
+    <div ref={wrap} className="relative mt-4 grid gap-x-10 gap-y-4 lg:grid-cols-[180px_minmax(0,1fr)_200px] overflow-hidden" onClick={e => { if (!(e.target as HTMLElement).closest('[data-node],button,a')) setFocus(null); }}>
       <svg className="absolute inset-0 w-full h-full pointer-events-none hidden lg:block" aria-hidden>
         {paths.map((p, i) => <path key={i} d={p} fill="none" stroke="#0f62fe" strokeWidth={1.5} />)}
       </svg>
@@ -233,7 +246,7 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
         </div>
       </section>
       <section className="relative min-w-0">
-        <h2 className="m-0 mb-2 text-[12px] font-semibold tracking-[.4px] text-[#525252]">RULES</h2>
+        <h2 className="m-0 mb-2 text-[14px] font-semibold text-[#161616]">Rules</h2>
         <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(210px,1fr))]">
           {groups.map(g => (
             <div key={g.title} className="min-w-0">
@@ -245,7 +258,7 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
                   const bad = (b.d.tests?.fail || 0) > 0; const k = `b:${b.d.id}`; const on = focus === k; const r = role(b.d.id);
                   const rest = [tests(b.d), state(b.d)].filter(Boolean).join(' · ');
                   return (
-                    <div key={b.d.id} data-node={k} onClick={e => { if (!(e.target as HTMLElement).closest('button')) pick(k); }} onDoubleClick={() => setOpen(b.d.id)}
+                    <div key={b.d.id} data-node={k} onClick={e => { if (!(e.target as HTMLElement).closest('button,a')) pick(k); }} onDoubleClick={() => setOpen(b.d.id)}
                       title={meta} className={`relative w-full text-left bg-white border px-2 py-1.5 grid grid-cols-[22px_minmax(0,1fr)] cursor-pointer hover:border-[#0f62fe] border-[#8d8d8d] ${look(k)} ${flash === b.d.id ? 'outline outline-2 outline-offset-2 outline-[#0f62fe]' : ''}`}>
                       <span className="text-[13px] text-[#525252] tabular-nums">{b.n}</span>
                       <span className="min-w-0">
@@ -254,22 +267,19 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
                           {/* one plain status; the details (shared rule, lines, uses) are in the tooltip and the rule itself */}
                           {bad ? tests(b.d) : String(b.d.status).toLowerCase() === 'archived' ? 'Archived' : b.d.reviewState === 'PENDING' ? 'Waiting approval' : b.d.status === 'published' ? 'Live' : 'Draft'}
                         </span>
-                        {on && <button type="button" onClick={() => setOpen(b.d.id)} className="mt-1 h-6 text-[13px] text-[#0f62fe] hover:underline">Open</button>}
+                        {on && <span className="mt-1 flex gap-4"><Link href={href(projectId, b.d)} className="h-6 text-[13px] text-[#0f62fe] hover:underline">Open</Link><button type="button" onClick={() => setOpen(b.d.id)} className="h-6 text-[13px] text-[#0f62fe] hover:underline">Details</button></span>}
                       </span>
                     </div>
                   );
                 })}
-                {!g.boxes.length && !canWrite && <div className="text-[14px] text-[#6f6f6f]">Nothing yet</div>}
-                <div className="relative bg-[#f4f4f4]">{adds(g)}</div>
+                {!g.boxes.length && <div className="text-[14px] text-[#6f6f6f]">Nothing yet</div>}
               </div>
             </div>
           ))}
-          {topic.shape === 'steps' && canWrite && <AddStep topic={topic} />}
-          {libModal}
         </div>
       </section>
       <section className="min-w-0">
-        <h2 className="m-0 mb-2 text-[12px] font-semibold tracking-[.4px] text-[#525252]">ANSWER</h2>
+        <h2 className="m-0 mb-2 text-[14px] font-semibold text-[#161616]">Answer</h2>
         <div className="space-y-1">
           {outs.map(o => (
             <div key={o.id} data-node={`o:${o.id}`} onClick={e => { if (!(e.target as HTMLElement).closest('a,button')) pick(`o:${o.id}`); }} onKeyDown={e => { if (e.key === 'Enter' && e.target === e.currentTarget) pick(`o:${o.id}`); }} tabIndex={0} aria-pressed={focus === `o:${o.id}`} aria-label={`Show rules that give ${o.name}`}
@@ -283,6 +293,17 @@ export function TopicMap({ projectId, topic, canWrite, onAdd, onSimulate }: { pr
       </section>
     </div>
   );
+  // one frame for both, so the Find box keeps the focus when typing in it turns the map into the list
+  return (<>
+    <WorkArea width={320} asideTitle={list ? inFocus?.name : undefined} asideKey={list ? inFocus?.id : undefined} onClose={() => at.set({ rule: null })}
+      aside={list && inFocus && <RuleReads key={inFocus.id} projectId={projectId} d={inFocus} links={reads} label={label} onShow={() => setOpen(inFocus.id)} />}>
+      <div style={{ ['--bar-h' as any]: '48px' }}>{bar}
+        {list ? <RuleList projectId={projectId} topic={topic} groups={groups} cases={cases as any[]} label={label} q={q} failing={failing} focus={inFocus?.id} canWrite={canWrite} st={st}
+          onFocus={id => at.set({ rule: id })} onShow={setOpen} onAdd={add} onAll={reset} onFailingCases={() => at.set({ step: 'cases', failing: '1', find: null, rule: null, map: null })} /> : map}
+      </div>
+    </WorkArea>
+    {adder}
+  </>);
 }
 
 type StageOps = { canWrite: boolean; stages: { id: string; name: string; items: string[] }[]; place: (stageId: string, id: string) => void; takeOut: (id: string) => void; open: (id: string) => void };
@@ -304,7 +325,7 @@ function BoxPanel({ usedHere = [], topicId, projectId, box, links, label, numOf,
             : d.name}</h2>
           <div className="text-[13px] text-[#525252] mt-1">{[kindName(d.type), originOf(d), state(d)].filter(Boolean).join(' · ')}</div>
         </div>
-        <button aria-label="Back to map" onClick={onClose} className="h-8 px-2 flex items-center gap-1 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]"><X className="h-4 w-4" />Back to map</button>
+        <button type="button" onClick={onClose} className="h-8 px-2 flex items-center gap-1 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] whitespace-nowrap"><X aria-hidden className="h-4 w-4" />All rules</button>
       </div>
       <div className="grid gap-8 px-6 py-5 xl:grid-cols-[minmax(0,1fr)_280px]">
         <div className="min-w-0">

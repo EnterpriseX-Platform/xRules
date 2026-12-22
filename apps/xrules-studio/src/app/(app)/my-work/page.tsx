@@ -1,123 +1,114 @@
 'use client';
-// My work: what needs this person now, from the one feed (GET /platform/home) that holds only what they can act on.
-// Their products, data others asked them for, API errors, and what came of their own requests.
+// My work: what waits for this person now, one row per real item, oldest first, and the row opens the item itself.
+// All of it comes from one feed (GET /platform/home) that holds only what they can act on.
+// Below: what came of their own requests, and their products with something open.
 import { useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { Modal, PageHead, TextArea, fmtTime } from '@/components/pipeline/ui';
+import { Btn, Modal, Notice, PageHead, Table, Td, TextArea, fmtTime } from '@/components/pipeline/ui';
 import { usePerms, useCan, effectiveRights } from '@/lib/perms';
-import { Status, PassCount } from '@/components/ui/frame';
+import { appHref, useApps } from '@/lib/apps';
+import { Status } from '@/components/ui/frame';
 import { NewerVersion } from '@/components/topic/Library';
-import { needsOf } from '@/lib/work';
+import { myRequestsOf, needsOf, oldestFirst, openProducts, type Need } from '@/lib/work';
 
-function Section({ title, count, children, empty }: { title: string; count?: number; children: React.ReactNode; empty: string }) {
-  const has = (count ?? 0) > 0;
-  return (
-    <section>
-      <div className="flex items-baseline gap-2 mb-2"><h2 className="text-[16px] text-[#161616]">{title}</h2>{count ? <span className="text-[13px] text-[#6f6f6f] tabular-nums">{count}</span> : null}</div>
-      <div className="bg-white border border-[#e0e0e0]">{has ? children : <div className="px-5 py-6 text-[14px] text-[#525252]">{empty}</div>}</div>
-    </section>
-  );
+const link = 'text-[#0f62fe] hover:underline';
+// long names are cut, the full text in the tooltip, so the columns keep their width
+const cut = 'max-w-0 truncate';
+
+/** A row that opens its item. The name is the link, for the keyboard; a press anywhere else in the row does the same. */
+function OpenRow({ href, children }: { href: string; children: React.ReactNode }) {
+  const router = useRouter();
+  return <tr className="cursor-pointer hover:bg-[#e8e8e8]" onClick={e => { if (!(e.target as HTMLElement).closest('a, button, [role="dialog"]')) router.push(href); }}>{children}</tr>;
 }
-const Row = ({ href, children }: { href: string; children: React.ReactNode }) => (
-  <Link prefetch={false} href={href} className="flex flex-wrap items-center gap-x-6 gap-y-1 px-5 py-3.5 border-b border-[#e0e0e0] last:border-b-0 hover:bg-[#f4f4f4]">{children}</Link>
+const Name = ({ href, title, sub, bad }: { href: string; title: string; sub?: string; bad?: boolean }) => (
+  <Td className={cut}><span title={[title, sub].filter(Boolean).join(' · ')}><Link prefetch={false} href={href} className={bad ? 'text-[#da1e28] hover:underline' : link}>{title}</Link>{sub && <span className="ml-2 text-[13px] text-[#525252]">{sub}</span>}</span></Td>
 );
 
 export default function MyWorkPage() {
   const perms = usePerms();
   const rights = effectiveRights(perms);
   const can = useCan();
+  const { apps } = useApps();
   const qc = useQueryClient();
-  const { data: h } = useQuery({ queryKey: ['home'], queryFn: () => api.get<any>('/platform/home') });
+  const { data: h, error, refetch } = useQuery({ queryKey: ['home'], queryFn: () => api.get<any>('/platform/home') });
   const [answer, setAnswer] = useState<{ d: any; status: 'DONE' | 'DECLINED'; text: string } | null>(null);
   const close = useMutation({ meta: { silent: true }, mutationFn: (a: NonNullable<typeof answer>) => api.post(`/platform/data-requests/${a.d.id}/close`, { status: a.status, answer: a.text }), onSuccess: () => { setAnswer(null); qc.invalidateQueries({ queryKey: ['home'] }); qc.invalidateQueries({ queryKey: ['journey'] }); } });
+  const head = <PageHead title="My work" actions={apps.some(a => a.id === 'studio') ? <Link prefetch={false} href={appHref('studio')} className="h-10 px-4 inline-flex items-center text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">All products</Link> : undefined} />;
   if (!h) return (
-    <div className="page-pad max-w-[1200px]" aria-busy="true">
-      <div className="h-9 w-48 bg-[#e0e0e0] mb-6" />
-      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">{[0, 1].map(i => <div key={i} className="space-y-px">{[0, 1, 2, 3, 4].map(j => <div key={j} className="h-12 bg-white" />)}</div>)}</div>
+    <div className="page-pad">
+      {head}
+      {error ? <><Notice kind="error">{String((error as any).message || error)}</Notice><Btn kind="tertiary" className="mt-4" onClick={() => refetch()}>Try again</Btn></>
+        : <div className="space-y-px" aria-busy="true">{[0, 1, 2, 3, 4, 5].map(i => <div key={i} className="h-10 bg-white" />)}</div>}
     </div>
   );
-  const requests = (h.dataRequests || []) as any[], errors = (h.apiErrors || []) as any[], behind = (h.libraryBehind || []) as any[];
   const acts = Object.values(rights);
-  const needs = needsOf(h, acts.some(l => l.includes('validate')) && !acts.some(l => l.includes('approve')));
+  const signOff = acts.some(l => l.includes('validate')) && !acts.some(l => l.includes('approve'));
   const mayEdit = can('products') || can('shared_rules');
-  const it = can('integration');
-  const STATE: Record<string, string> = { live: 'Approved', draft: 'Draft', review: 'In review', empty: 'Empty' };
-  // group by project: a product name appears once per project
-  const groups = new Map<string, any[]>();
-  for (const t of h.topics as any[]) { const k = t.project || 'Other'; groups.set(k, [...(groups.get(k) || []), t]); }
-  const stTone = (t: any) => t.state === 'live' ? 'pass' : t.state === 'review' ? 'attn' : 'draft';
+  type Row = Need & { data?: any; behind?: any };
+  const rows: Row[] = oldestFirst<Row>([
+    ...needsOf(h, signOff),
+    ...((h.dataRequests || []) as any[]).map((d): Row => ({ key: `q${d.id}`, type: 'Data', title: d.term, sub: d.note || undefined, project: d.project, from: d.requestedBy, since: d.createdAt, data: d,
+      href: d.ruleId ? `/p/${d.projectId}/rules/${d.ruleId}` : d.topicId ? `/p/${d.projectId}/topics/${d.topicId}` : `/p/${d.projectId}/vocabulary` })),
+    ...(mayEdit ? (h.libraryBehind || []) as any[] : []).map((b): Row => ({ key: `l${b.ruleId}`, type: 'Shared rule', title: `${b.name} v${b.latest} is approved`, sub: `${b.product || b.topic} stays on v${b.pin}`, project: b.project, behind: b, href: `/p/${b.projectId}/rules/${b.ruleId}` })),
+  ]);
+  const hasActions = rows.some(r => r.data || r.behind);
+  const mine = myRequestsOf(h);
+  const mayProducts = ['products', 'shared_rules'].some(a => perms.admin || (rights[a] || []).some(x => ['edit', 'approve', 'submit'].includes(x)));
+  const products = mayProducts ? openProducts(h) : [];
+  const ask = (d: any, status: 'DONE' | 'DECLINED') => { close.reset(); setAnswer({ d, status, text: '' }); };
 
   return (
-    <div className="page-pad max-w-[1200px]">
-      <PageHead title="My work" />
-      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">
-        {['products', 'shared_rules'].some(a => perms.admin || (rights[a] || []).some(x => ['edit', 'approve', 'submit'].includes(x))) ? (
-          <section>
-            <h2 className="text-[16px] text-[#161616] mb-2">My products</h2>
-            <div className="bg-white border border-[#e0e0e0]">
-              <div className="grid grid-cols-[minmax(0,1fr)_200px_190px] px-5 h-10 items-center text-[12px] font-semibold text-[#525252] bg-[#e0e0e0]"><span>Product</span><span>State</span><span className="text-right">Tests passed</span></div>
-              {Array.from(groups).map(([proj, ts]) => (<div key={proj}>
-                <div className="px-5 h-8 flex items-center text-[12px] text-[#525252] bg-[#f4f4f4] border-b border-[#e0e0e0]">{proj}</div>
-                {ts.map((t: any) => (
-                <Link prefetch={false} key={t.id} href={`/p/${t.projectId}/topics/${t.id}`} className="grid grid-cols-[minmax(0,1fr)_200px_190px] items-center px-5 py-3 border-b border-[#e0e0e0] last:border-b-0 hover:bg-[#f4f4f4] hover:no-underline">
-                  <span className="min-w-0"><span className="block text-[15px] text-[#161616]">{t.name}</span>{t.goal && <span className="block text-[12px] text-[#525252] truncate">{t.goal}</span>}</span>
-                  <span><Status tone={stTone(t)}>{STATE[t.state] || ''}{t.changes ? ` · ${t.changes} not approved yet` : ''}</Status></span>
-                  <span className="text-right text-[14px] tabular-nums">{t.tests?.total ? <PassCount pass={t.tests.pass} total={t.tests.total} /> : ''}</span>
-                </Link>))}
-              </div>))}
-              {!h.topics.length && <div className="px-5 py-6 text-[14px] text-[#525252]">No products yet. <Link href="/projects" className="text-[#0f62fe]">Open a project</Link></div>}
-            </div>
-          </section>
-        ) : <div />}
-        <section>
-          <h2 className="text-[16px] text-[#161616] mb-2">Needs you</h2>
-          <div className="bg-white border border-[#e0e0e0]">
-            {needs.map(n => (
-              <div key={n.key} className="flex items-start gap-4 px-5 py-3 border-b border-[#e0e0e0] last:border-b-0">
-                <div className="flex-1 min-w-0"><Link prefetch={false} href={n.href} className={`text-[14px] hover:underline ${n.bad ? 'text-[#da1e28]' : 'text-[#0f62fe]'}`}>{n.title}</Link>{n.sub && <div className="text-[12px] text-[#525252] truncate">{n.sub}</div>}</div>
-              </div>))}
-            {mayEdit && behind.map((b: any) => (
-              <div key={`l${b.ruleId}`} className="flex flex-wrap items-start gap-x-4 gap-y-1 px-5 py-3 border-b border-[#e0e0e0] last:border-b-0">
-                <div className="flex-1 min-w-[180px]"><div className="text-[14px] text-[#161616]">{b.name} v{b.latest} is approved</div><div className="text-[12px] text-[#525252] truncate">{b.product || b.topic} stays on v{b.pin}</div></div>
-                <NewerVersion row={b} onDone={() => qc.invalidateQueries({ queryKey: ['home'] })} />
-              </div>))}
-            {!needs.length && !(mayEdit && behind.length) && <div className="px-5 py-6 text-[14px] text-[#525252]">Nothing needs you</div>}
-          </div>
-        </section>
-      </div>
-      <div className="grid gap-8 lg:grid-cols-2 mt-8">
-        {(it || requests.length > 0) && (
-          <Section title="Data asked for" count={requests.length} empty="No open data requests">
-            {requests.map((d: any) => (
-              <div key={d.id} className="flex flex-wrap items-center gap-x-6 gap-y-1 px-5 py-3.5 border-b border-[#e0e0e0] last:border-b-0">
-                <div className="flex-1 min-w-[200px]"><div className="text-[15px]">{d.term}</div><div className="text-[12px] text-[#525252]">{[d.note, d.project].filter(Boolean).join(' · ')}</div></div>
-                <span className="text-[13px] text-[#525252]">{d.requestedBy}</span>
-                <span className="text-[12px] text-[#6f6f6f] w-[140px]">{fmtTime(d.createdAt)}</span>
-                <span className="flex">
-                  <button type="button" aria-label={`${d.term} is ready`} className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => { close.reset(); setAnswer({ d, status: 'DONE', text: '' }); }}>Done</button>
-                  <button type="button" aria-label={`Decline ${d.term}`} className="h-8 px-3 text-[14px] text-[#da1e28] hover:bg-[#e8e8e8]" onClick={() => { close.reset(); setAnswer({ d, status: 'DECLINED', text: '' }); }}>Decline</button>
-                </span>
-              </div>))}
-          </Section>
-        )}
-        {(h.myDataRequests || []).length > 0 && (
-          <Section title="Data you asked for" count={h.myDataRequests.length} empty="">
-            {(h.myDataRequests as any[]).map((d: any) => (
-              <Row key={d.id} href={`/p/${d.projectId}/vocabulary`}><div className="flex-1 min-w-[200px] text-[15px]">{d.term}</div><span className="text-[13px] text-[#525252]">{d.project}</span><span className="text-[12px] text-[#6f6f6f] w-[140px]">{fmtTime(d.createdAt)}</span></Row>))}
-          </Section>
-        )}
-        {(it || errors.length > 0) && (
-          <Section title="API errors, last 7 days" count={new Set(errors.map((e: any) => `${e.kind}:${e.targetId}`)).size} empty="No errors">
-            {Object.values(errors.reduce((g: Record<string, any>, e: any) => { const k = `${e.kind}:${e.targetId}`; g[k] = g[k] ? { ...g[k], n: g[k].n + 1 } : { ...e, n: 1 }; return g; }, {})).map((e: any) => (
-              <Row key={e.id} href={e.kind === 'rule' ? `/p/${e.projectId}/rules/${e.targetId}` : `/p/${e.projectId}/flows/${e.targetId}`}>
-                <div className="flex-1 min-w-[200px]"><div className="text-[15px]">{e.name}{e.n > 1 ? <span className="text-[13px] text-[#525252]"> · {e.n} errors</span> : null}</div><div className="text-[12px] text-[#a2191f] truncate">{e.error}</div></div>
-                <span className="text-[12px] text-[#6f6f6f] w-[140px]">{fmtTime(e.at)}</span>
-              </Row>))}
-          </Section>
-        )}
-      </div>
+    <div className="page-pad">
+      {head}
+      <h2 className="text-[16px] text-[#161616] mb-2">Waiting for you{rows.length > 0 && <span className="ml-2 text-[14px] text-[#525252] tabular-nums">{rows.length}</span>}</h2>
+      <Table search={rows.length > 12} head={[{ label: 'What', width: '40%' }, { label: 'To do', width: '110px' }, { label: 'Project', width: '14%' }, { label: 'From', width: '16%' }, { label: 'Since', width: '170px' }, ...(hasActions ? [{ label: '', width: rows.some(r => r.behind) ? '260px' : '170px' }] : [])]}
+        empty={rows.length ? undefined : <div className="px-4 py-6 text-[14px] text-[#525252]">Nothing is waiting for you</div>}>
+        {rows.map(r => (
+          <OpenRow key={r.key} href={r.href}>
+            <Name href={r.href} title={r.title} sub={r.sub} bad={r.bad} />
+            <Td>{r.type}</Td>
+            <Td className={cut}><span title={r.project}>{r.project || '—'}</span></Td>
+            <Td className={cut}><span title={r.from}>{r.from || '—'}</span></Td>
+            <Td className="text-[#525252]">{fmtTime(r.since)}</Td>
+            {hasActions && <Td className="!px-2">{r.data ? (
+              <span className="flex justify-end">
+                <button type="button" aria-label={`${r.data.term} is ready`} className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#c6c6c6]" onClick={() => ask(r.data, 'DONE')}>Done</button>
+                <button type="button" aria-label={`Decline ${r.data.term}`} className="h-8 px-3 text-[14px] text-[#da1e28] hover:bg-[#c6c6c6]" onClick={() => ask(r.data, 'DECLINED')}>Decline</button>
+              </span>) : r.behind ? <span className="flex justify-end px-2 whitespace-normal" onClick={e => e.stopPropagation()}><NewerVersion row={r.behind} onDone={() => qc.invalidateQueries({ queryKey: ['home'] })} /></span> : null}</Td>}
+          </OpenRow>))}
+      </Table>
+
+      {(mine.length > 0 || products.length > 0) && (
+        <div className={`grid gap-8 mt-8 items-start ${mine.length && products.length ? 'xl:grid-cols-2' : ''}`}>
+          {mine.length > 0 && (
+            <section className="min-w-0">
+              <h2 className="text-[16px] text-[#161616] mb-2">Your requests</h2>
+              <Table search={false} head={[{ label: 'What', width: '58%' }, { label: 'State', width: '180px' }, { label: 'Project', width: '24%' }]}>
+                {mine.map(r => (
+                  <OpenRow key={r.key} href={r.href}>
+                    <Name href={r.href} title={r.title} sub={r.note} />
+                    <Td><span title={fmtTime(r.at)}><Status tone={r.tone}>{r.state}</Status></span></Td>
+                    <Td className={cut}><span title={r.project}>{r.project || '—'}</span></Td>
+                  </OpenRow>))}
+              </Table>
+            </section>)}
+          {products.length > 0 && (
+            <section className="min-w-0">
+              <h2 className="text-[16px] text-[#161616] mb-2">Your products with open work</h2>
+              <Table search={false} head={[{ label: 'Product', width: '52%' }, { label: 'State', width: '190px' }, { label: 'Failing cases', right: true, width: '120px' }]}>
+                {products.map((t: any) => { const href = `/p/${t.projectId}/topics/${t.id}`; const fail = t.tests?.fail || 0; return (
+                  <OpenRow key={t.id} href={href}>
+                    <Name href={href} title={t.name} sub={t.project} />
+                    <Td>{t.state === 'review' ? <Status tone="attn">In review</Status> : t.changes ? <Status tone="draft">{t.changes} not approved yet</Status> : t.state === 'live' ? <Status tone="pass">Approved</Status> : t.state === 'empty' ? <Status tone="draft">No rules yet</Status> : <Status tone="draft">Draft</Status>}</Td>
+                    <Td className="text-right">{fail ? <Link prefetch={false} href={`${href}?step=cases&failing=1`} aria-label={`${fail} failing cases of ${t.name}`} className="text-[#da1e28] hover:underline">{fail} of {t.tests.total}</Link> : <span className="text-[#525252]">{t.tests?.total ? 'None' : 'No cases'}</span>}</Td>
+                  </OpenRow>); })}
+              </Table>
+            </section>)}
+        </div>
+      )}
       {answer && (
         <Modal title={answer.status === 'DONE' ? `${answer.d.term} is ready` : `Decline ${answer.d.term}`} onClose={() => setAnswer(null)} onSubmit={() => close.mutate(answer)} submitLabel={answer.status === 'DONE' ? 'Done' : 'Decline'} danger={answer.status === 'DECLINED'}
           submitDisabled={close.isPending || (answer.status === 'DECLINED' && !answer.text.trim())} error={close.error ? String((close.error as any).message) : null}>
