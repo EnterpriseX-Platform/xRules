@@ -12,6 +12,9 @@ import { PageHead } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useReasons } from '@/components/vocab/ReasonCodes';
 import { topicWords, useTopicLinks } from '@/components/topic/TopicJourney';
+import { StepLinks } from '@/components/test/SetBy';
+import { linkCls, stepHref } from '@/components/topic/step-link';
+import { answerRows, gaveReason, isBlank, setBy } from '@/lib/product-test';
 
 const show = (v: any) => v === null || v === undefined || v === '' ? '—' : Array.isArray(v) ? (v.length ? v.join(', ') : '—') : typeof v === 'number' ? (Math.round(v * 1e4) / 1e4).toLocaleString('en-US') : typeof v === 'object' ? JSON.stringify(v) : String(v);
 const flat = (o: any, pre = ''): [string, any][] => !o || typeof o !== 'object' || Array.isArray(o) ? [[pre, o]] : Object.entries(o).flatMap(([k, v]) => v && typeof v === 'object' && !Array.isArray(v) ? flat(v, pre ? `${pre}.${k}` : k) : [[pre ? `${pre}.${k}` : k, v] as [string, any]]);
@@ -43,7 +46,7 @@ export default function WhyPage() {
   const tryPaste = () => { try { const v = JSON.parse(paste); setPasteErr(null); setInput(v); go({}); run.mutate(v); } catch { setPasteErr('This is not application data in JSON'); } };
 
   return (
-    <div className="page-pad max-w-[1200px]">
+    <div className="page-pad">
       <PageHead title="Why this result" />
       <div className="grid gap-8 lg:grid-cols-[320px_minmax(0,1fr)]">
         <section className="min-w-0 space-y-3">
@@ -72,14 +75,14 @@ export default function WhyPage() {
         </section>
         <section className="min-w-0">
           {!input && <div className="bg-white border border-[#e0e0e0] px-5 py-6 text-[14px] text-[#525252]">Pick a case or paste application data</div>}
-          {input && topic && <Trace projectId={projectId} topic={topic} input={input} res={run.data} running={run.isPending} error={run.error ? String((run.error as any).message) : null} expected={picked?.expectations} name={picked?.name} />}
+          {input && topic && <Trace projectId={projectId} topic={topic} input={input} res={run.data} running={run.isPending} error={run.error ? String((run.error as any).message) : null} expected={picked?.expectations} name={picked?.name} caseId={picked?.id} />}
         </section>
       </div>
     </div>
   );
 }
 
-function Trace({ projectId, topic, input, res, running, error, expected, name }: { projectId: string; topic: any; input: any; res: any; running: boolean; error: string | null; expected?: any[]; name?: string }) {
+function Trace({ projectId, topic, input, res, running, error, expected, name, caseId }: { projectId: string; topic: any; input: any; res: any; running: boolean; error: string | null; expected?: any[]; name?: string; caseId?: string }) {
   const { label, terms } = useTerms(projectId);
   const { data: reasons = [] } = useReasons(projectId);
   const { data: links } = useTopicLinks(topic);
@@ -106,8 +109,13 @@ function Trace({ projectId, topic, input, res, running, error, expected, name }:
   const H = ({ children }: { children: React.ReactNode }) => <h2 className="m-0 mb-2 text-[16px] text-[#161616]">{children}</h2>;
   const shownIn = allIn ? used.hit : used.hit.slice(0, 10);
   const [detail, setDetail] = useState(false);
-  // one line per step: reasons given or taken back, the outcome set, and the named values it worked out (not helpers)
   const named = (k: string) => terms.some(x => x.path === k || x.term === k) || exp.some((e: any) => String(e.path).replace(/^\$\.?/, '') === k);
+  // each value of the answer with the rule line that set it, as the trace holds it
+  const at = { projectId, decisions: ds, caseId }; const [allOut, setAllOut] = useState(false);
+  const row = 'flex gap-3 px-4 py-2 border-b border-[#e0e0e0] last:border-b-0'; const name0 = 'w-[140px] shrink-0 text-[#525252]';
+  const from = (path: string) => { const by = trace.length ? setBy(trace, path) : []; return by.length > 0 && <div className="text-[13px] text-[#525252]">Set by <StepLinks steps={by} path={path} {...at} /></div>; };
+  const worked = answerRows(out).filter(([k, v]) => !['outcome', 'decisionResult', 'reasons', 'reasonText', 'reason', 'clear', 'setDecision', 'lines'].includes(k) && !isBlank(v) && named(k));
+  // one line per step: reasons given or taken back, the outcome set, and the named values it worked out (not helpers)
   const lines = useMemo(() => {
     const groups: { name: string; items: any[] }[] = [];
     for (const t of trace) { const g = stepOf(t.id) || t.name; const last = groups[groups.length - 1]; if (last && last.name === g) last.items.push(t); else groups.push({ name: g, items: [t] }); }
@@ -128,6 +136,25 @@ function Trace({ projectId, topic, input, res, running, error, expected, name }:
   return (
     <div className="space-y-6">
       {name && <div className="text-[14px] text-[#525252]">Case {name}</div>}
+      {running && <div className="text-[14px] text-[#525252]">Running</div>}
+      {error && <div className="text-[14px] text-[#da1e28]">{error}</div>}
+      {res && <div>
+        <H>{exp.length ? 'Outcome against expected' : 'Outcome'}</H>
+        <div className="bg-white border border-[#e0e0e0] text-[14px]">
+          <div className={row}><span className={name0}>Outcome</span><span className="min-w-0"><span className="font-semibold">{show(out.outcome)}</span>{out.decisionResult && out.decisionResult !== out.outcome && <span className="text-[#525252]"> sent as {show(out.decisionResult)}</span>}{from('outcome')}</span></div>
+          <div className={row}><span className={name0}>Reasons</span><span className="min-w-0">{(out.reasons || []).length ? (out.reasons as string[]).map(r => { const by = gaveReason(trace, r); return <div key={r}>{rtext(r)}{by.length > 0 && <span className="text-[13px] text-[#525252]"> · <StepLinks steps={by} path="reasons" {...at} /></span>}</div>; }) : 'None'}</span></div>
+          {exp.map((e: any, i: number) => { const g = got(e.path); const ok = same(g, e.value); const miss = Array.isArray(e.value) && Array.isArray(g) ? (e.value as any[]).filter(x => !g.map(String).includes(String(x))) : []; const extra = Array.isArray(e.value) && Array.isArray(g) ? g.filter((x: any) => !(e.value as any[]).map(String).includes(String(x))) : [];
+            return <div key={i} className={row}><span className={name0}>Expected {label(String(e.path).replace(/^\$\.?/, ''))}</span>
+              <span className="min-w-0"><span className={ok ? 'text-[#198038]' : 'text-[#da1e28]'}>{ok ? `${show(e.value)} · matches` : <>{show(e.value)} · got {show(g)}{miss.length ? <div>Missing {miss.map(String).map(rtext).join(' · ')}</div> : null}{extra.length ? <div>Not expected {extra.map(String).map(rtext).join(' · ')}</div> : null}</>}</span>{!['outcome', 'reasons'].includes(String(e.path).replace(/^\$\.?/, '')) && from(e.path)}</span></div>; })}
+        </div>
+      </div>}
+      {worked.length > 0 && <div>
+        <H>Values worked out · {worked.length}</H>
+        <div className="bg-white border border-[#e0e0e0] text-[14px]">
+          {(allOut ? worked : worked.slice(0, 8)).map(([k, v]) => <div key={k} className={row}><span className="w-[220px] shrink-0 text-[#525252] break-words" title={k}>{label(k)}</span><span className="w-[160px] shrink-0 tabular-nums break-words">{show(v)}</span><span className="min-w-0 text-[13px] text-[#525252] break-words"><StepLinks steps={setBy(trace, k)} path={k} {...at} /></span></div>)}
+        </div>
+        {worked.length > 8 && <button type="button" className="mt-1 h-8 text-[14px] text-[#0f62fe] hover:underline" onClick={() => setAllOut(x => !x)}>{allOut ? 'Show fewer' : `Show all ${worked.length}`}</button>}
+      </div>}
       <div>
         <H>What came in · {used.hit.length} of {used.total} values used</H>
         <div className="bg-white border border-[#e0e0e0] grid sm:grid-cols-2">
@@ -138,8 +165,6 @@ function Trace({ projectId, topic, input, res, running, error, expected, name }:
       </div>
       <div>
         <H>What happened · {lines.length} step{lines.length === 1 ? '' : 's'}</H>
-        {running && <div className="text-[14px] text-[#525252]">Running…</div>}
-        {error && <div className="text-[14px] text-[#da1e28]">{error}</div>}
         <ol className="m-0 p-0 list-none bg-white border border-[#e0e0e0]">
           {lines.map((l, i) => (
             <li key={l.name + i} className="flex gap-3 px-4 py-2 border-b border-[#e0e0e0] last:border-b-0 text-[14px] leading-6">
@@ -153,21 +178,11 @@ function Trace({ projectId, topic, input, res, running, error, expected, name }:
         {detail && <ol className="m-0 p-0 list-none bg-white border border-[#e0e0e0]">
           {trace.map((t, i) => { const vals = valuesOf(t.output); return (
             <li key={t.id + i} className="px-4 py-2 border-b border-[#e0e0e0] last:border-b-0 text-[13px] leading-5">
-              <Link href={href(t.id)} className="font-semibold">{t.name}</Link> <span className="text-[#525252]">{t.error ? `stopped: ${t.error}` : t.lines ? (t.lines.length ? `line ${t.lines.join(', ')}` : 'no line applied') : ''}</span>
+              <Link href={href(t.id)} className="font-semibold">{t.name}</Link> <span className="text-[#525252]">{t.error ? `stopped: ${t.error}` : t.lines ? (t.lines.length ? <>line {t.lines.slice(0, 12).map((n: number, k: number) => <span key={n}>{k > 0 && ', '}<Link href={stepHref(projectId, t.id, ds, n, caseId)} className={linkCls}>{n}</Link></span>)}</> : 'no line applied') : ''}</span>
               {vals.length > 0 && <div className="text-[#525252]">{vals.map(([k, v]) => `${label(k)} ${show(v)}`).join(' · ')}</div>}
             </li>); })}
         </ol>}
       </div>
-      {res && <div>
-        <H>Outcome against expected</H>
-        <div className="bg-white border border-[#e0e0e0] text-[14px]">
-          <div className="flex gap-3 px-4 h-10 items-center border-b border-[#e0e0e0]"><span className="w-[140px] text-[#525252]">Outcome</span><span className="font-semibold">{show(out.outcome)}</span>{out.decisionResult && out.decisionResult !== out.outcome && <span className="text-[#525252]">sent as {show(out.decisionResult)}</span>}</div>
-          <div className="flex gap-3 px-4 py-2 border-b border-[#e0e0e0]"><span className="w-[140px] shrink-0 text-[#525252]">Reasons</span><span>{(out.reasons || []).length ? (out.reasons as string[]).map(rtext).join(' · ') : 'None'}</span></div>
-          {exp.map((e: any, i: number) => { const g = got(e.path); const ok = same(g, e.value); const miss = Array.isArray(e.value) && Array.isArray(g) ? (e.value as any[]).filter(x => !g.map(String).includes(String(x))) : []; const extra = Array.isArray(e.value) && Array.isArray(g) ? g.filter((x: any) => !(e.value as any[]).map(String).includes(String(x))) : [];
-            return <div key={i} className="flex gap-3 px-4 py-2 border-b border-[#e0e0e0] last:border-b-0"><span className="w-[140px] shrink-0 text-[#525252]">Expected {label(String(e.path).replace(/^\$\.?/, ''))}</span>
-              <span className={ok ? 'text-[#198038]' : 'text-[#da1e28]'}>{ok ? `${show(e.value)} · matches` : <>{show(e.value)} · got {show(g)}{miss.length ? <div>Missing {miss.map(String).map(rtext).join(' · ')}</div> : null}{extra.length ? <div>Not expected {extra.map(String).map(rtext).join(' · ')}</div> : null}</>}</span></div>; })}
-        </div>
-      </div>}
     </div>
   );
 }

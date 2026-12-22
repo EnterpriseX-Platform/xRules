@@ -12,7 +12,7 @@ import { useDevMode } from '@/lib/devmode';
 import { Status } from '@/components/ui/frame';
 import { appliedIn, brokenLines, useTopicRun } from '@/components/topic/TopicTests';
 import { CaseDetail } from '@/components/topic/CaseDetail';
-import { checksOf, isFailing, setBy, showValue, type Checked } from '@/lib/product-test';
+import { checksOf, isFailing, setBy, showValue, type Checked, linesFor } from '@/lib/product-test';
 import { isStale, sortCases, withCase } from '@/lib/case-results';
 
 export type CaseRuns = { cases: any[]; loaded: boolean; running: boolean; stale: boolean; run: () => void };
@@ -71,14 +71,12 @@ export function CasePanel({ projectId, topicId, rule, decisions, runs, caseId, o
     const d = decisions?.find(x => x.id === id);
     return <Link key={id} className={`${link} block break-words`} href={d?.kind === 'flow' ? `/p/${projectId}/flows/${id}` : withCase(`/p/${projectId}/rules/${id}${line ? `?line=${line}` : ''}`, caseOf)}>{name}{line ? `, line ${line}` : ''}</Link>;
   };
-  // a table says which lines matched; a calculation's line is the one that works the value out
-  const lineOf = (t: any, path: string): number | undefined => { if (t.lines?.length) return t.lines[0]; const i = (decisions?.find(d => d.id === t.id)?.definition?.lines || []).findIndex((l: any) => l?.name === path); return i >= 0 ? i + 1 : undefined; };
   const failure = (x: Checked, i: number, c: any) => (
     <div key={i} className="text-[13px] leading-5 mt-1 break-words">
       {!x.path ? <div className="text-[#da1e28]">{x.message || 'A check failed'}</div> : <>
         <div className="text-[#525252]">{label(x.path)}</div>
         <div><span className="text-[#da1e28]">Got {showValue(x.got)}</span>, expected {showValue(x.expected)}</div>
-        {setBy(c.lastResult?.output?._trace, x.path).slice(0, 2).map(t => place(t.id, t.name, lineOf(t, x.path), c.id))}</>}
+        {setBy(c.lastResult?.output?._trace, x.path).slice(0, 2).map(t => place(t.id, t.name, linesFor(t, x.path, decisions)[0], c.id))}</>}
     </div>);
 
   const pass = cases.filter(c => c.lastStatus === 'PASS').length; const ran = cases.some(c => isFailing(c) || c.lastStatus === 'PASS');

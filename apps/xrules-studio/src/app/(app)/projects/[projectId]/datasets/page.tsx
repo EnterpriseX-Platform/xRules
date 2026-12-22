@@ -1,10 +1,8 @@
 'use client';
-import { Modal } from '@/components/pipeline/ui';
+import { Btn, Modal, PageHead } from '@/components/pipeline/ui';
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Database, Plus, Trash2 } from 'lucide-react';
-import { PageContent, PageHeader } from '@/components/layout/AppShell';
 import { EntityTable, Pill } from '@/components/EntityList';
 import { datasetsApi, api } from '@/lib/api';
 import { Select } from '@/components/ui/Select';
@@ -23,25 +21,19 @@ export default function DatasetsPage() {
     queryFn: () => datasetsApi.list(projectId),
   });
 
-  const remove = useListRemove<any>({ queryKey: ['datasets', projectId], noun: 'dataset', name: r => `"${r.name}"`, remove: r => api.del(`/datasets/${r.id}`) });
+  const remove = useListRemove<any>({ queryKey: ['datasets', projectId], noun: 'file', name: r => `"${r.name}"`, remove: r => api.del(`/datasets/${r.id}`) });
 
   return (
-    <PageContent>
-      <PageHeader
-        title="Datasets"
-        stats={[{ label: 'Datasets', value: rows.length }]}
-        actions={mayEdit ? <button className="btn-primary" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />Upload data set</button> : undefined}
-      />
+    <div className="page-pad">
+      <PageHead title="Case files" primary={mayEdit && <Btn onClick={() => setShowCreate(true)}>Upload a file</Btn>} />
       <EntityTable
         rows={rows}
         isLoading={isLoading}
-        emptyText="No datasets yet"
-        emptyIcon={Database}
-        emptyBody="Upload a CSV or JSONL of input rows. Datasets feed test suites, simulation replay, and bulk solve."
-        emptyCta={mayEdit ? <button className="btn-primary text-sm" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />Upload your first dataset</button> : undefined}
+        emptyText="No files yet. Upload past cases, one row for each, to run them through a rule or a simulation"
+        emptyCta={mayEdit ? <Btn kind="tertiary" onClick={() => setShowCreate(true)}>Upload a file</Btn> : undefined}
         columns={[
           {
-            header: 'Dataset',
+            header: 'File',
             cell: (d: any) => (
               <div>
                 <div className="text-sm font-medium">{d.name}</div>
@@ -54,12 +46,7 @@ export default function DatasetsPage() {
           {
             header: '', align: 'right',
             cell: (d: any) => mayEdit && (
-              <button title="Remove" aria-label={`Remove ${d.name}`}
-                className="btn-ghost text-danger"
-                onClick={(e) => { e.stopPropagation(); remove.request(d); }}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
+              <button type="button" aria-label={`Remove ${d.name}`} className="h-8 px-3 text-[14px] text-[#da1e28] hover:bg-[#fff1f1]" onClick={(e) => { e.stopPropagation(); remove.request(d); }}>Remove</button>
             ),
           },
         ]}
@@ -72,7 +59,7 @@ export default function DatasetsPage() {
         />
       )}
       {remove.confirm}
-    </PageContent>
+    </div>
   );
 }
 
@@ -107,7 +94,7 @@ function UploadDialog({ projectId, onClose, onCreated }: { projectId: string; on
   })();
 
   return (
-    <Modal title="Upload data set" wide onClose={onClose} onSubmit={() => { mut.mutate(); }} submitLabel={mut.isPending ? 'Uploading' : `Upload (${previewRows} rows)`} submitDisabled={mut.isPending || !previewRows} error={error}>
+    <Modal title="Upload a file" wide onClose={onClose} onSubmit={() => { mut.mutate(); }} submitLabel={mut.isPending ? 'Uploading' : `Upload (${previewRows} rows)`} submitDisabled={mut.isPending || !previewRows} error={error}>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="label-section block mb-1.5">Name</label>

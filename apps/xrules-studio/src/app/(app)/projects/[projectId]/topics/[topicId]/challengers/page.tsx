@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { Table, Td, Btn, Input, Panel, Notice, fmtTime } from '@/components/pipeline/ui';
+import { Table, Td, Btn, Input, Modal, PageHead, Panel, Notice, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useCan } from '@/lib/perms';
 import { afterGoLive } from '@/lib/after-live';
@@ -20,7 +20,7 @@ export default function ChallengersPage() {
   const { projectId, topicId } = useParams<{ projectId: string; topicId: string }>();
   const can = useCan({ projectId, topicId }); const qc = useQueryClient();
   const { data: topic } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`) });
-  const { data: list = [] } = useQuery({ queryKey: ['experiments', topicId], queryFn: () => api.get<any[]>(`/experiments?topic_id=${topicId}`) });
+  const { data: list = [], isFetched } = useQuery({ queryKey: ['experiments', topicId], queryFn: () => api.get<any[]>(`/experiments?topic_id=${topicId}`) });
   const mayEdit = can('products', 'edit', { product: topic?.product }), maySubmit = can('products', 'submit', { product: topic?.product });
   const me = useAuth(s => s.user); const mayApprove = !!topic && can('products', 'approve', { product: topic.product });
   const [sel, setSel] = useState('');
@@ -29,8 +29,8 @@ export default function ChallengersPage() {
   const { data: res } = useQuery({ queryKey: ['experiment-results', id], queryFn: () => api.get<any>(`/experiments/${id}/results`), enabled: !!id, refetchInterval: 10000 });
   const refresh = () => { qc.invalidateQueries({ queryKey: ['experiments', topicId] }); qc.invalidateQueries({ queryKey: ['experiment', id] }); qc.invalidateQueries({ queryKey: ['experiment-results', id] }); };
 
-  const [name, setName] = useState(''); const [rule, setRule] = useState('');
-  const create = useMutation({ mutationFn: () => api.post<any>('/experiments', { topicId, name: name || 'Challenger', ruleIds: rule ? [rule] : [] }), onSuccess: (x: any) => { setSel(x.id); setName(''); refresh(); } });
+  const [name, setName] = useState(''); const [rule, setRule] = useState(''); const [making, setMaking] = useState(false); const make = () => { create.reset(); setMaking(true); };
+  const create = useMutation({ mutationFn: () => api.post<any>('/experiments', { topicId, name: name || 'Challenger', ruleIds: rule ? [rule] : [] }), onSuccess: (x: any) => { setSel(x.id); setName(''); setRule(''); setMaking(false); refresh(); } });
   const addRule = useMutation({ mutationFn: (ruleId: string) => api.post(`/experiments/${id}/change`, { ruleId }), onSuccess: refresh });
   const save = useMutation({ mutationFn: (b: any) => api.post(`/experiments/${id}/change`, b), onSuccess: refresh });
   const [n, setN] = useState('1000');
@@ -43,28 +43,28 @@ export default function ChallengersPage() {
   const changes = Object.entries<any>(e?.changes || {});
   const b = e?.lastBacktest;
   const pending = (e?.reviews || []).find((r: any) => r.status === 'PENDING');
-  const err = (create.error || save.error || bt.error || decide.error || addRule.error) as any; const asked = ask.error as any; const running = e?.status === 'RUNNING';
+  const err = (save.error || bt.error || decide.error || addRule.error) as any; const asked = ask.error as any; const running = e?.status === 'RUNNING';
   // shown under the buttons that ask, which are far below the head
   const askError = (split: boolean) => (asked && (ask.variables?.action === 'split' || ask.variables?.action === 'pause') === split ? <div className="mt-3" role="alert"><Notice kind="error">{String(asked.message || asked)}</Notice></div> : null);
 
   return (
-    <div className="page-pad max-w-[1280px]">
-      <div className="text-[13px] mb-1"><Link href={`/p/${projectId}/topics/${topicId}`} className="text-[#0f62fe] hover:underline">{topic?.name || 'Product'}</Link></div>
-      <h1 className="text-[28px] leading-9 text-[#161616] mb-4">Champion and challenger</h1>
+    <div className="page-pad">
+      <PageHead title="Champion and challenger" status={<Link href={`/p/${projectId}/topics/${topicId}`} className="text-[14px] text-[#0f62fe] hover:underline">{topic?.name || 'Product'}</Link>}
+        primary={mayEdit && <Btn onClick={make}>New challenger</Btn>} />
+      {making && <Modal title="New challenger" onClose={() => setMaking(false)} onSubmit={() => create.mutate()} submitLabel="Create" submitDisabled={!rule || create.isPending} error={create.error ? String((create.error as any).message) : null}>
+        <Input id="ch-name" label="Name" value={name} onChange={setName} placeholder="Higher line multiplier" />
+        <div><label htmlFor="ch-rule" className="block text-[12px] text-[#525252] mb-1.5">Rule to change</label><Dropdown id="ch-rule" value={rule} onChange={setRule} placeholder="Choose a rule" options={decisions.map((d: any) => ({ value: d.id, label: d.name }))} /></div>
+      </Modal>}
       {err && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
 
-      <div className="grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)] items-start">
+      {isFetched && !(list as any[]).length ? <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">No challengers yet. A challenger is a copy of one rule with your change; both answer the same cases, side by side{mayEdit && <Btn kind="tertiary" className="mt-3" onClick={make}>New challenger</Btn>}</div>
+      : <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)] items-start">
         <Panel title="Challengers">
           {(list as any[]).map((x: any) => (
             <button key={x.id} type="button" onClick={() => setSel(x.id)} className={`block w-full text-left px-3 py-2 border-l-2 ${x.id === id ? 'border-[#0f62fe] bg-[#e8e8e8]' : 'border-transparent hover:bg-[#f4f4f4]'}`}>
               <div className="text-[14px]">{x.name}</div><div className="text-[12px] text-[#525252]">{STATUS[x.status] || x.status}{x.status === 'RUNNING' ? ` · ${x.percent}% of calls` : ''}</div>
             </button>
           ))}
-          {mayEdit && <div className="mt-4 space-y-3 border-t border-[#e0e0e0] pt-4">
-            <Input id="ch-name" label="New challenger" value={name} onChange={setName} placeholder="Higher line multiplier" />
-            <div><div className="text-[12px] text-[#525252] mb-1.5">Rule to change</div><Dropdown value={rule} onChange={setRule} options={decisions.map((d: any) => ({ value: d.id, label: d.name }))} /></div>
-            <Btn onClick={() => create.mutate()} disabled={create.isPending}>Make challenger</Btn>
-          </div>}
         </Panel>
 
         {e && <div className="space-y-4">
@@ -78,7 +78,7 @@ export default function ChallengersPage() {
 
           <Panel title="Compare on cases">
             <div className="flex flex-wrap items-end gap-3">
-              <Btn onClick={() => bt.mutate('cases')} disabled={bt.isPending}>Run on the product's cases</Btn>
+              <Btn kind="tertiary" onClick={() => bt.mutate('cases')} disabled={bt.isPending}>Run on the product's cases</Btn>
               <Input id="bt-n" label="Made-up cases" mono value={n} onChange={setN} className="w-32" />
               <Btn kind="tertiary" onClick={() => bt.mutate('synthetic')} disabled={bt.isPending}>Run on made-up cases</Btn>
               {bt.isPending && <span className="text-[14px] text-[#525252]">Running</span>}
@@ -90,8 +90,8 @@ export default function ChallengersPage() {
             <div className="text-[14px] mb-3">{e.status === 'RUNNING' ? `${e.percent}% of calls go to the challenger, ${100 - e.percent}% to the champion.` : 'No calls go to the challenger.'} {e.stickyBy ? `The same ${e.stickyBy} always gets the same side.` : 'The same request data always gets the same side.'}</div>
             {maySubmit && ['DRAFT', 'PAUSED', 'RUNNING'].includes(e.status) && <div className="flex flex-wrap items-end gap-3">
               <Input id="sp-p" label="Challenger share (%)" mono value={percent} onChange={setPercent} placeholder={String(e.percent)} className="w-40" />
-              <Input id="sp-k" label="Same side for" mono value={running ? '' : sticky} onChange={setSticky} disabled={running} placeholder={e.stickyBy || 'Application.ApplicantId'} className="w-72" />
-              <Btn onClick={() => ask.mutate({ action: 'split', percent: Number(percent || e.percent), stickyBy: (!running && sticky) || e.stickyBy })}>{running ? 'Ask approval to change the share' : 'Ask approval to start'}</Btn>
+              <Input id="sp-k" label="Same side for" mono value={running ? '' : sticky} onChange={setSticky} disabled={running} placeholder={e.stickyBy || 'applicant number'} className="w-72" />
+              <Btn kind="tertiary" onClick={() => ask.mutate({ action: 'split', percent: Number(percent || e.percent), stickyBy: (!running && sticky) || e.stickyBy })}>{running ? 'Ask approval to change the share' : 'Ask approval to start'}</Btn>
               {e.status === 'RUNNING' && <Btn kind="ghost" onClick={() => ask.mutate({ action: 'pause' })}>Ask approval to stop</Btn>}
             </div>}
             {askError(true)}
@@ -100,7 +100,7 @@ export default function ChallengersPage() {
 
           <Panel title="Promotion">
             <div className="flex flex-wrap gap-3 items-center">
-              {maySubmit && ['DRAFT', 'RUNNING', 'PAUSED'].includes(e.status) && <Btn onClick={() => ask.mutate({ action: 'promote' })}>Ask approval to promote</Btn>}
+              {maySubmit && ['DRAFT', 'RUNNING', 'PAUSED'].includes(e.status) && <Btn kind="tertiary" onClick={() => ask.mutate({ action: 'promote' })}>Ask approval to promote</Btn>}
               {maySubmit && e.status === 'PROMOTED' && <Btn kind="tertiary" onClick={() => ask.mutate({ action: 'rollback' })}>Ask approval to roll back</Btn>}
             </div>
             {askError(false)}
@@ -113,7 +113,7 @@ export default function ChallengersPage() {
             </Table>
           </Panel>
         </div>}
-      </div>
+      </div>}
     </div>
   );
 }
@@ -125,7 +125,7 @@ function RuleEdit({ c, canEdit, onSave, onRemove }: { c: any; canEdit: boolean; 
   return (
     <div className="border-t border-[#e0e0e0] py-3">
       <div className="flex items-center justify-between mb-2"><div className="text-[16px]">{c.name}</div>
-        {canEdit && <div className="flex gap-2">{dirty && <Btn onClick={() => onSave(d)}>Save challenger</Btn>}<Btn kind="ghost" onClick={onRemove}>Take out</Btn></div>}</div>
+        {canEdit && <div className="flex gap-2">{dirty && <Btn kind="tertiary" onClick={() => onSave(d)}>Save challenger</Btn>}<Btn kind="ghost" onClick={onRemove}>Take out</Btn></div>}</div>
       {Array.isArray(d?.lines) ? (
         <Table head={['Result', 'Champion', 'Challenger']}>
           {d.lines.map((l: any, i: number) => { const was = champ.lines?.[i]?.expr; return (
@@ -156,7 +156,7 @@ function Backtest({ b }: { b: any }) {
       {b.examples?.length > 0 && <div className="mt-3"><Table head={['Case', 'Champion', 'Challenger', 'Why']}>
         {b.examples.slice(0, 50).map((x: any) => (
           <tr key={x.case}><Td>{x.case}</Td><Td mono>{x.champion.outcome} {money(x.champion.line)}</Td><Td mono>{x.challenger.outcome} {money(x.challenger.line)}</Td>
-            <Td className="whitespace-normal text-[13px]">{x.why.map((w: any) => `${w.step}: ${w.words.slice(0, 3).map((y: any) => `${y.word} ${y.champion ?? '—'} → ${y.challenger ?? '—'}`).join(', ')}`).join(' · ')}</Td></tr>
+            <Td className="whitespace-normal text-[13px]">{x.why.map((w: any) => `${w.step}: ${w.words.slice(0, 3).map((y: any) => `${y.word} ${y.champion ?? '—'} to ${y.challenger ?? '—'}`).join(', ')}`).join(' · ')}</Td></tr>
         ))}
       </Table></div>}
     </div>

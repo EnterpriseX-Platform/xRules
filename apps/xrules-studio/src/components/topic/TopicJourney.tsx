@@ -30,10 +30,12 @@ export type JourneyStep = typeof JOURNEY[number]['id'];
 export interface JourneyStage { done: boolean; missing: string[]; waitingOn: string }
 export interface Journey {
   steps: Record<JourneyStep, JourneyStage>;
-  state: { key: 'draft' | 'testing' | 'review' | 'approved' | 'released' | 'live'; label: string; environment: string | null; liveIn: string | null; waitingOn: string | null };
+  state: { key: 'draft' | 'testing' | 'review' | 'approved' | 'released' | 'live'; label: string; environment: string | null; /** callers get some version of it */ live?: boolean; liveIn: string | null; waitingOn: string | null };
+  /** what callers get: the release that is live, or each version as soon as it is approved */ served?: { by: 'approval' | 'release'; release: { id: string; name: string } | null; environment: string | null };
+  items?: { id: string; kind: string; name: string; approved: number | null; live: number | null }[];
   notReleased: { id: string; kind: string; name: string; version: number }[]; release: { id: string; name: string; createdAt: string; /** where this kind of release is opened */ href?: string } | null;
   environments: { name: string; approval: boolean; release: { id: string; name: string } | null; since: string | null; holds: boolean; current: boolean }[]; promotionPath: boolean;
-  next: { kind: string; label: string; href: string | null; allowed: boolean; waitingOn: string } | null; may: { edit: boolean; submit: boolean; release: boolean }; approvers: string;
+  next: { kind: string; label: string; href: string | null; allowed: boolean; waitingOn: string; /** nothing waits for it */ optional?: boolean } | null; may: { edit: boolean; submit: boolean; release: boolean }; approvers: string;
 }
 /** What is done, what is missing and who it waits for, from the data to live. Asked again when anything on the page changes. */
 export function useJourney(topicId: string, changes = '') {

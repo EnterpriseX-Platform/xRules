@@ -11,6 +11,7 @@ import { useCan } from '@/lib/perms';
 import { readTable } from '@/lib/termImport';
 import { useListRemove, RemovedCell } from '@/lib/listRemove';
 import { afterSharedSave } from '@/lib/saved-note';
+import { mayCell } from '@/lib/settings-cells';
 
 type Row = { id?: string; key: string; name: string; values: Record<string, any>; _removed?: boolean };
 const nk = () => `n${Math.random().toString(36).slice(2, 9)}`;
@@ -28,6 +29,10 @@ export default function ProductSettingsPage() {
   if (!data) return null;
   const products: string[] = Array.from(new Set([...(data.products || []), ...extraCols]));
   const rows: Row[] = [...(saved as any[]).map(r => draft[r.id] || { id: r.id, key: r.id, name: r.name, values: r.values || {}, _removed: r._removed }), ...added];
+  const may = (product: string) => can('products', 'edit', { product });
+  // the name is judged by what is saved: a value typed or cleared here does not change who reads it
+  const mayAt = (r: Row, ci: number) => mayCell(may, products, ci || !r.id ? r : { ...r, values: (saved as any[]).find(x => x.id === r.id)?.values || {} }, ci);
+  const addCol = () => { const p = newCol.trim(); if (!p || !may(p)) return; setExtraCols(c => [...c, p]); setNewCol(''); };
   const dirty = Object.keys(draft).length > 0 || added.length > 0;
   const edit = (r: Row, next: Row) => { if (r.id) setDraft(d => ({ ...d, [r.id!]: next })); else setAdded(a => a.map(x => (x.key === r.key ? next : x))); };
   const cell = (r: Row, ci: number) => (ci === 0 ? r.name : String(r.values[products[ci - 1]] ?? ''));
@@ -35,13 +40,13 @@ export default function ProductSettingsPage() {
 
   /** Rows from a table whose first row names the products (first column = setting). */
   const takeTable = (t: any[][]) => {
-    const head = (t[0] || []).map(h => String(h ?? '').trim()); const cols = head.slice(1).filter(Boolean);
+    const head = (t[0] || []).map(h => String(h ?? '').trim()); const cols = head.slice(1).filter(h => h && may(h));
     setExtraCols(c => Array.from(new Set([...c, ...cols])));
     const byName = new Map(rows.map(r => [r.name.trim().toLowerCase(), r]));
     const fresh: Row[] = [];
     for (const line of t.slice(1)) {
       const name = String(line[0] ?? '').trim(); if (!name) continue;
-      const values: Record<string, any> = {}; head.slice(1).forEach((h, i) => { if (h && line[i + 1] !== undefined && line[i + 1] !== null && String(line[i + 1]).trim() !== '') values[h] = line[i + 1]; });
+      const values: Record<string, any> = {}; head.slice(1).forEach((h, i) => { if (h && may(h) && line[i + 1] !== undefined && line[i + 1] !== null && String(line[i + 1]).trim() !== '') values[h] = line[i + 1]; });
       const hit = byName.get(name.toLowerCase());
       if (hit) edit(hit, { ...hit, values: { ...hit.values, ...values } }); else fresh.push({ key: nk(), name, values });
     }
@@ -55,7 +60,7 @@ export default function ProductSettingsPage() {
     if (ri === 0 && ci === 0 && block[0].length > 1 && block[0].slice(1).every(h => products.includes(h.trim()) || isNaN(Number(h)))) { takeTable(block); return; }
     const all = [...rows]; const fresh: Row[] = [];
     block.forEach((line, dr) => { let r = all[ri + dr]; const isNew = !r; if (!r) r = { key: nk(), name: '', values: {} };
-      line.forEach((v, dc) => { if (ci + dc <= products.length) r = withCell(r, ci + dc, v.trim()); });
+      line.forEach((v, dc) => { if (ci + dc <= products.length && mayAt(r, ci + dc)) r = withCell(r, ci + dc, v.trim()); });
       if (isNew) fresh.push(r); else edit(all[ri + dr], r); });
     if (fresh.length) setAdded(a => [...a, ...fresh]);
   }
@@ -88,19 +93,19 @@ export default function ProductSettingsPage() {
             <th className="h-10 px-3 border-b border-r border-[#e0e0e0] min-w-[260px]">Setting</th>
             {products.map(p => <th key={p} className="h-10 px-3 border-b border-r border-[#e0e0e0] min-w-[140px]">{p}</th>)}
             {!ro && <th className="h-10 px-2 border-b border-[#e0e0e0] min-w-[200px]"><span className="flex items-center gap-2"><input aria-label="New product column" className="h-8 w-[140px] px-2 bg-white border-b border-[#8d8d8d] text-[13px] font-normal outline-none focus:border-[#0f62fe]" placeholder="Add product" value={newCol} onChange={e => setNewCol(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter' && newCol.trim()) { e.preventDefault(); setExtraCols(c => [...c, newCol.trim()]); setNewCol(''); } }} />
-              <button type="button" className="h-8 px-2 text-[#0f62fe] font-normal hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" disabled={!newCol.trim()} onClick={() => { setExtraCols(c => [...c, newCol.trim()]); setNewCol(''); }}>Add</button></span></th>}
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addCol(); } }} />
+              <button type="button" className="h-8 px-2 text-[#0f62fe] font-normal hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" disabled={!newCol.trim() || !may(newCol.trim())} onClick={addCol}>Add</button></span></th>}
           </tr></thead>
           <tbody>
             {rows.map((r, ri) => (
               <tr key={r.key} className={r._removed ? 'text-[#8d8d8d]' : ''}>
                 {[0, ...products.map((_, i) => i + 1)].map(ci => (
                   <td key={ci} className={`border-b border-r border-[#e0e0e0] p-0 ${ci > 0 ? 'tabular-nums' : ''}`}>
-                    {ro || r._removed ? <span className="block px-3 h-10 leading-10">{cell(r, ci)}</span>
+                    {ro || r._removed || !mayAt(r, ci) ? <span className="block px-3 h-10 leading-10">{cell(r, ci)}</span>
                       : <input aria-label={ci === 0 ? 'Setting name' : `${products[ci - 1]} value`} className={box} value={cell(r, ci)} onChange={e => edit(r, withCell(r, ci, e.target.value))} onPaste={e => onPaste(e, ri, ci)} />}
                   </td>))}
                 {!ro && <td className="border-b border-[#e0e0e0] px-2 whitespace-nowrap">
-                  {r._removed ? <RemovedCell onUndo={() => del.undo(r as any)} /> : r.id ? <button type="button" disabled={del.isBusy(r as any)} className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => del.request(r as any)}>Remove</button>
+                  {r._removed ? <RemovedCell onUndo={() => del.undo(r as any)} /> : r.id ? mayAt(r, 0) && <button type="button" disabled={del.isBusy(r as any)} className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => del.request(r as any)}>Remove</button>
                     : <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setAdded(a => a.filter(x => x.key !== r.key))}>Remove</button>}
                 </td>}
               </tr>))}

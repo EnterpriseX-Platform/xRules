@@ -4,12 +4,13 @@
 //   • Flow endpoint  → POST /api/v1/flows/<slug>/execute (integration flow,
 //                     supports fan-out/fan-in via parallel nodes)
 // Per-endpoint OpenAPI 3.1 + ready-to-paste curl/TS/Python snippets.
+import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Zap, Copy, Check, BookOpen, Workflow } from 'lucide-react';
+import { Copy, Check, BookOpen, Workflow } from 'lucide-react';
 import { PageContent, PageHeader } from '@/components/layout/AppShell';
-import { StatusPill, Pill } from '@/components/ui/Pill';
+import { ItemState, Pill } from '@/components/ui/Pill';
 import { rulesApi, flowsApi } from '@/lib/api';
 import { cn } from '@/lib/cn';
 
@@ -82,9 +83,9 @@ export default function EndpointsPage() {
           <div className="max-h-[600px] overflow-y-auto">
             
             {!isLoading && items.length === 0 && (
-              <div className="p-6 text-center text-subtle text-sm">
-                <Zap className="h-8 w-8 mx-auto opacity-40 mb-2" />
-                No rules yet — create one in Build → Rules
+              <div className="p-4 text-[14px] text-[#525252]">
+                {tab === 'rule' ? 'No rules yet. Make one first, then other systems can call it here' : 'No flows yet'}
+                <Link href={`/p/${projectId}/${tab === 'rule' ? 'rules?new=1' : 'flows'}`} className="mt-3 block text-[#0f62fe] hover:underline">{tab === 'rule' ? 'New rule' : 'Open flows'}</Link>
               </div>
             )}
             {items.map((it: any) => (
@@ -101,7 +102,7 @@ export default function EndpointsPage() {
                     {tab === 'flow' && <Workflow className="h-3 w-3 text-warn" />}
                     {it.name}
                   </div>
-                  <StatusPill status={it.status} />
+                  <ItemState of={it} />
                 </div>
                 <div className="text-[11px] font-mono text-subtle truncate">{it.alias || it.slug}</div>
                 <div className="text-[10px] font-mono text-subtle/60 mt-1">
@@ -173,7 +174,7 @@ console.log(output);`;
         <div className="flex items-center gap-2 mb-1">
           <Workflow className="h-4 w-4 text-warn" />
           <h3 className="font-semibold">{flow.name}</h3>
-          <StatusPill status={flow.status} />
+          <ItemState of={flow} />
           <span className="pill pill-warn ml-1">integration</span>
           {fanoutCount > 0 && <span className="pill pill-info ml-1">{fanoutCount} fan-out</span>}
         </div>
@@ -284,7 +285,7 @@ print(result["output"])`;
       <div className="px-5 py-4 border-b border-border">
         <div className="flex items-center gap-2 mb-1">
           <h3 className="text-lg font-bold truncate">{rule.name}</h3>
-          <StatusPill status={rule.status} />
+          <ItemState of={rule} />
           <Pill tone="info">v{rule.version}</Pill>
           <Pill tone="subtle">{rule.type?.replace('_', ' ')}</Pill>
         </div>

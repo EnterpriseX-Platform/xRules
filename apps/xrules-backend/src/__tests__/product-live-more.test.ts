@@ -43,7 +43,8 @@ const list = (id: string, north: string[]) => db('valueSet').push({ id, projectI
 const word = (o: any = {}) => db('vocabularyTerm').push({ id: 'w', projectId: 'p1', term: 'Branch', path: 'branch', type: 'text', aggregate: null, values: [], unit: null, valueSetId: 'vs', deletedAt: null, ...now(), ...o });
 const approval = (on: boolean) => { const w = row('workspace', 'ws1'); w.settings = { ...w.settings, requireApproval: on }; };
 const ask = async (input: any = { score: 100 }, topicId = 't1') => (await runTopic(topicId, input, { serve: true, scorecards: false })).output;
-const approve = async () => live.approveProduct('t1', ((await gov.submit({ targetType: 'topic', targetId: 't1' }, cp)) as any).id, appr);
+const closed = () => { for (const q of db('reviewRequest')) if (q.targetType === 'topic' && q.status === 'PENDING') q.status = 'APPROVED'; };   // as Approvals closes the request: an open one keeps the product as it was sent
+const approve = async () => { await live.approveProduct('t1', ((await gov.submit({ targetType: 'topic', targetId: 't1' }, cp)) as any).id, appr); closed(); };
 const changes = async () => (await live.productChanged('t1')).changes;
 const stages = (a: string[], b: string[]) => ({ stages: [{ id: 'a', name: 'Policy', items: a }, { id: 'b', name: 'Score', items: b }] });
 const refused = (status: number, words: RegExp) => (e: any) => { assert.equal(e.statusCode, status, e.message); assert.match(e.message, words); return true; };

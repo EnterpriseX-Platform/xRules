@@ -1,19 +1,39 @@
 // The promotion path (Settings › Release path): which environments a release goes through, in what order, who may put it there
 // and when. One set of rules for promoting a release, pinning it to an environment and putting a release unit live.
 import { prisma } from '../config/database.js';
-import { ForbiddenError, ValidationError } from '../utils/errors.js';
+import { AppError, ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { localStamp } from '../utils/stamp.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { assertRight } from './teams.js';
 
 /** `promoters` = names of teams or e-mail addresses, comma separated; empty = anyone with the release right. */
-export interface Stage { name: string; approval?: boolean; gateTests?: boolean; promoters?: string; freeze?: string }
+export interface Stage { name: string; approval?: boolean; gate?: StageGate; gateTests?: boolean; promoters?: string; freeze?: string }
+/** What is checked before a release goes into a stage: nothing, the test cases, or every check of Ready to go live as well. */
+export const GATES = ['none', 'tests', 'all'] as const;
+export type StageGate = typeof GATES[number];
+/** A path saved before `gate` said only whether tests are asked, and a tick at Approval asked for every check of Ready to go live. It is
+ *  read as it was, for the last stage only: a load test or a rollback drill can only be done in the stages before it. */
+export function gateOf(path: Stage[], i: number): StageGate {
+  const s = path[i]; if (GATES.includes(s.gate as any)) return s.gate!;
+  return s.approval && i === path.length - 1 ? 'all' : s.gateTests === false ? 'none' : 'tests';
+}
+/** A path with the gate of every stage, and gateTests for those who still read that. `settings` = of the organization: a tick at Approval from
+ *  before `gate` asked for no second person, so it asks for one only where the organization needs approval. */
+export const withGates = (path: Stage[], settings?: any): Stage[] => path.map((s, i) => { const gate = gateOf(path, i); const old = settings && !s.gate && (settings.requireApproval === false || process.env.XRULES_REQUIRE_REVIEW === '0');
+  return { ...s, gate, gateTests: gate !== 'none', ...(old && s.approval && { approval: false }) }; });
+/** The path as it is saved, from what was sent. */
+export function cleanPath(stages: any[]): Stage[] {
+  const out = stages.map((s: any) => ({ name: String(s?.name || '').trim(), approval: !!s?.approval, gate: s?.gate ?? undefined, gateTests: s?.gateTests !== false, promoters: String(s?.promoters || '').trim(), freeze: String(s?.freeze || '').trim() })).filter(s => s.name);
+  const bad = out.find(s => s.gate !== undefined && !GATES.includes(s.gate)); if (bad) throw new ValidationError(`${bad.name}: the check before a stage is none, tests or all`);
+  if (new Set(out.map(s => s.name.toUpperCase())).size !== out.length) throw new ValidationError('Stage names must be different');
+  return withGates(out);
+}
 
 /** The project's promotion path: its own, else the organization's, else none. */
 export async function pathOf(projectId: string): Promise<Stage[]> {
   const p = await prisma.project.findUnique({ where: { id: projectId }, select: { workspace: { select: { settings: true } } } });
   const st: any = p?.workspace?.settings || {};
-  return st.promotionPathByProject?.[projectId] || st.promotionPath || [];
+  return withGates(st.promotionPathByProject?.[projectId] || st.promotionPath || [], st);
 }
 /** "production" is PROD, as serving finds it (units.ts › cachedEnv). */
 const norm = (s: any) => String(s || '').trim().toLowerCase().replace(/[\s_-]+/g, '-').replace(/^production$/, 'prod');
@@ -74,32 +94,94 @@ async function ranHere(workspaceId: string, rel: { id: string; name: string }, e
   return moves.some(m => { const d: any = m.details || {}; return d.environmentId ? d.environmentId === env.id : m.resourceId === rel.id && isNamed(env, String(d.to || '')); });
 }
 
+/** One test case that does not pass stops the move, with its name; how it did before does not count. */
+function casesPass(stage: Stage, t: { total: number; failed: number; results: { name: string }[] }) {
+  if (t.failed) throw new ValidationError(`${stage.name} needs the test cases to pass: ${t.failed} of ${t.total} fail${t.failed === 1 ? 's' : ''} (${t.results.slice(0, 3).map(r => r.name).join(', ')}${t.failed > 3 ? ', …' : ''})`);
+}
+async function productsReady(stage: Stage, projectId: string, products: string[]) {
+  const { assertReady } = await import('./gate.js');
+  for (const pr of products) { try { await assertReady(projectId, pr); } catch (e: any) { throw new ValidationError(`${stage.name} needs ${pr} to pass Ready to go live: ${e?.message || e}`); } }
+}
+
+type Rel = { id: string; name: string; projectId: string; status: string; manifest: any };
+type Env = { id?: string; name: string; slug: string };
 /**
  * The one check before a release of the whole project goes into an environment (promote and pin): the release right, not revoked,
- * and when the environment is a stage of the path: open for this person today, live in the stage before it, every product ready
- * to go live where the stage needs approval, and no test that passed before fails now. A release that ran in this environment before
- * goes back at once: the order and the checks of today's drafts say nothing about it.
+ * and when the environment is a stage of the path: open for this person today, live in the stage before it, and what the stage asks for
+ * (its gate). A stage ticked Approval is reached by a request that somebody else decides (askToMove): the person is checked when it is
+ * asked for (`ask`), everything else again for the approver (`decide`, without running the cases) and when it happens (`apply`).
+ * A release that ran in this environment before goes back at once: the order and the checks of today's drafts say nothing about it.
  */
-export async function assertReleaseMove(rel: { id: string; name: string; projectId: string; status: string; manifest: any }, env: { id?: string; name: string; slug: string }, user: AuthUser) {
-  const p = await assertProjectReleaser(rel.projectId, user, rel.manifest);
+export async function assertReleaseMove(rel: Rel, env: Env, user: AuthUser, step?: 'ask' | 'decide' | 'apply') {
+  const asked = step === 'decide' || step === 'apply';
+  const p = asked ? await prisma.project.findUniqueOrThrow({ where: { id: rel.projectId } }) : await assertProjectReleaser(rel.projectId, user, rel.manifest);
   if (rel.status === 'REVOKED') throw new ValidationError(`${rel.name} is revoked: undo the revoke first`);
   if (rel.manifest?.format === 'xrules-unit-release') throw new ValidationError(`${rel.name} is the release of one unit: put it live from Release units`);
   const path = await pathOf(p.id); const i = placeOf(path, env);
   if (i < 0) return { stage: null, tests: null };
-  const stage = path[i];
-  await assertStageOpen(p.id, stage, user);
-  if (await ranHere(p.workspaceId, rel, env)) return { stage, tests: { ok: true, total: 0, passed: 0, regressions: 0 } };
+  const stage = path[i]; const none = { ok: true, total: 0, passed: 0, regressions: 0 };
+  await assertStageOpen(p.id, stage, user, new Date(), asked);
+  if (await ranHere(p.workspaceId, rel, env)) return { stage, tests: none };
   if (i > 0) {
     const before = path[i - 1]; const pe = (await prisma.environment.findMany({ where: { projectId: p.id } })).find(e => placeOf(path, e) === i - 1);
     if (pe?.releaseId !== rel.id) throw new ValidationError(`${rel.name} is not live in ${before.name} yet: promote it there first`);
   }
-  // a stage that needs approval also needs every product of the project to be Ready to go live (the go-live checks)
-  if (stage.approval) {
-    const products = Array.from(new Set((await prisma.topic.findMany({ where: { projectId: p.id, deletedAt: null }, select: { product: true } })).map(t => t.product).filter(Boolean))) as string[];
-    const { assertReady } = await import('./gate.js');
-    for (const pr of products) { try { await assertReady(p.id, pr); } catch (e: any) { throw new ValidationError(`${stage.name} needs ${pr} to pass Ready to go live: ${e?.message || e}`); } }
-  }
-  const tests = stage.gateTests === false ? { ok: true, total: 0, passed: 0, regressions: 0 } : await (await import('./ops.js')).runSuites(p.id, user, 'regressions');
-  if (!tests.ok) throw new ValidationError(`Tests regressed: ${tests.regressions} case${tests.regressions === 1 ? '' : 's'} that passed before fail now`);
+  if (stage.approval && !step) throw new AppError('APPROVAL_NEEDED', `${stage.name} needs approval: ask for it, and somebody else decides`, 409);
+  const gate = gateOf(path, i);
+  if (gate === 'all') await productsReady(stage, p.id, Array.from(new Set((await prisma.topic.findMany({ where: { projectId: p.id, deletedAt: null }, select: { product: true } })).map(t => t.product).filter(Boolean))) as string[]);
+  if (gate === 'none' || step === 'decide') return { stage, tests: none };
+  const tests = await (await import('./ops.js')).runSuites(p.id, user);
+  casesPass(stage, tests);
   return { stage, tests };
+}
+
+/** Does this move wait for somebody else: a stage ticked Approval, for a release that did not run there before. */
+export async function needsApproval(rel: Rel, env: Env) {
+  const path = await pathOf(rel.projectId); const i = placeOf(path, env); if (i < 0 || !path[i].approval) return false;
+  const p = await prisma.project.findUniqueOrThrow({ where: { id: rel.projectId }, select: { workspaceId: true } }); return !(await ranHere(p.workspaceId, rel, env));
+}
+/** The release, the stage and its environment (if it has one yet) of a move to the stage named `to`. */
+async function moveOf(releaseId: string, to: string) {
+  const rel = await prisma.release.findUnique({ where: { id: releaseId } }); if (!rel) throw new NotFoundError('Release');
+  const path = await pathOf(rel.projectId); const i = placeOf(path, { name: to, slug: to }); if (i < 0) throw new ValidationError(path.length ? `Promote to ${path.map(s => s.name).join(', ')}` : 'Set up the release path first');
+  const env = (await prisma.environment.findMany({ where: { projectId: rel.projectId } })).find(e => placeOf(path, e) === i);
+  return { rel, stage: path[i], env, at: env || { name: path[i].name, slug: path[i].name } };
+}
+/** What a request to move a release says, after the person and the release passed every check of the stage. */
+export async function askToMove(releaseId: string, to: string, user: AuthUser) {
+  const m = await moveOf(releaseId, to); const { tests } = await assertReleaseMove(m.rel, m.at, user, 'ask');
+  if (!(await needsApproval(m.rel, m.at))) throw new ValidationError(`${m.stage.name} needs no approval for ${m.rel.name}: promote it`);
+  const from = m.env?.releaseId ? await prisma.release.findUnique({ where: { id: m.env.releaseId }, select: { id: true, name: true } }) : null;
+  return { projectId: m.rel.projectId, title: `${m.rel.name} to ${m.stage.name}`, snapshot: { stage: m.stage.name, release: m.rel.name, from: from?.id ?? null, fromName: from?.name ?? null }, evidence: tests!.total ? { tests: { total: tests!.total, passed: tests!.passed } } : undefined };
+}
+/** Why a move that was asked for cannot happen now, if there is a reason. */
+export async function assertMoveOpen(review: { targetId: string; snapshot?: any }, user: AuthUser) { const m = await moveOf(review.targetId, String(review.snapshot?.stage || '')); await assertReleaseMove(m.rel, m.at, user, 'decide'); }
+/** The move was approved. */
+export async function move(review: { targetId: string; submittedBy: string; snapshot?: any }, user: AuthUser) {
+  const { rel, stage, env, at } = await moveOf(review.targetId, String(review.snapshot?.stage || '')); await assertReleaseMove(rel, at, user, 'apply');
+  return place(rel, stage, env, user, { requestedBy: review.submittedBy });
+}
+/** Put a release into the environment of a stage; it is made when the project has none for it yet. */
+export async function place(rel: Rel, stage: Stage, env: { id: string; releaseId: string | null } | undefined, user: AuthUser, more: any = {}) {
+  const to = stage.name.toUpperCase(); env ||= await prisma.environment.create({ data: { projectId: rel.projectId, name: stage.name, slug: to.toLowerCase() } });
+  await prisma.environment.update({ where: { id: env.id }, data: { releaseId: rel.id } });
+  await (await import('../services/governance.service.js')).audit(rel.projectId, user, 'release.promote', 'release', rel.id, { to, environmentId: env.id, from: env.releaseId ?? null, ...more });
+  return { release: rel.name, environment: to };
+}
+
+/**
+ * The same gate for the release of one unit (platform/units.ts): its product passes what the stage asks for. Every check belongs to a
+ * product, so another unit goes by the test cases of what it holds. One that ran here before goes back at once, and one from another
+ * installation was checked there. `cases: false` = without running them (the Approve button reads this).
+ */
+export async function assertUnitReady(rel: Rel, env: { name: string; slug: string; overrides?: any }, o: { cases?: boolean } = {}) {
+  const path = await pathOf(rel.projectId); const i = placeOf(path, env); const m = rel.manifest || {}; const gate = i < 0 ? 'none' : gateOf(path, i);
+  if (gate === 'none' || m.imported || (env.overrides?.units?.[m.unit]?.history || []).some((h: any) => h.releaseId === rel.id)) return;
+  if (gate === 'all' && m.kind === 'product') await productsReady(path[i], rel.projectId, [m.key]);
+  if (o.cases === false) return;
+  const ids = (xs: any) => ((xs || []) as any[]).map(x => String(x.id)); const c = m.content || {};
+  const cases = await prisma.testCase.findMany({ where: { projectId: rel.projectId, deletedAt: null, OR: [{ targetType: 'topic', targetId: { in: ids(c.topics) } }, { targetType: 'rule', targetId: { in: ids(c.rules) } }, { targetType: 'decision_flow', targetId: { in: ids(c.flows) } }] }, select: { id: true, name: true } });
+  const { runCase } = await import('./testing.js'); const failed: { name: string }[] = [];
+  for (const x of cases) if (!(await runCase(x.id).catch(() => null))?.pass) failed.push({ name: x.name });
+  casesPass(path[i], { total: cases.length, failed: failed.length, results: failed });
 }

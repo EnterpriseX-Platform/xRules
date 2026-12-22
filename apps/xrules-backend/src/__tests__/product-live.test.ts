@@ -39,7 +39,7 @@ const approval = (on: boolean) => { const w = row('workspace', 'ws1'); w.setting
 const ask = async (input: any = { score: 100 }, topicId = 't1') => (await runTopic(topicId, input, { serve: true, scorecards: false })).output;
 const studio = async (input: any = { score: 100 }) => (await runTopic('t1', input)).output;
 const submit = (user = cp) => gov.submit({ targetType: 'topic', targetId: 't1' }, user);
-const yes = (id: string, user = appr) => live.approveProduct('t1', id, user);
+const yes = async (id: string, user = appr) => { await live.approveProduct('t1', id, user); row('reviewRequest', id).status = 'APPROVED'; };   // Approvals closes the request
 const refused = (status: number, words: RegExp) => (e: any) => { assert.equal(e.statusCode, status, e.message); assert.match(e.message, words); return true; };
 const changes = async (id = 't1') => (await live.productChanged(id)).changes;
 let cp: any, appr: any, arch: any, risk: any;
@@ -158,7 +158,8 @@ test('a library item used in a live product waits like a rule that is moved in',
 
 test('an approval covers what was asked for: refused when the product changed since', async () => {
   await ask(); await topics.update('t1', { settings: { noReason: { outcome: 'Refer' } } }, cp); const r = await submit();
-  await topics.update('t1', { settings: { noReason: { outcome: 'VIP' } } }, cp);
+  // the product stays as it was sent; when it changed all the same, nothing goes live
+  await assert.rejects(topics.update('t1', { settings: { noReason: { outcome: 'VIP' } } }, cp), refused(409, /waiting for approval/)); T().settings = { ...T().settings, noReason: { outcome: 'VIP' } };
   await assert.rejects(yes(r.id), refused(409, /changed after this approval was asked for/)); assert.equal((await ask()).outcome, 'Approve');
   await assert.rejects(live.approveProduct('t1', 'nothing', appr), refused(404, /not found/));
   const again = await submit(); await yes(again.id); await yes(again.id); assert.equal((await ask()).outcome, 'VIP');

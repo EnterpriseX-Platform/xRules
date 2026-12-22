@@ -167,17 +167,17 @@ export async function assertAliasFree(rule: { id: string; projectId: string; nam
   if (theirs.length) throw new AppError('IN_USE', `${quote(next)} is the name of another rule: ${needs(theirs, ' by this name')}, and would find this one instead. Pick another name`, 409);
 }
 
-/** Settings that get another name. The name a live product reads is in its approved rules, and the value of a live setting is not in its copy;
- *  nor is any setting of another project whose rule it calls. */
-export async function assertSettingNames(projectId: string, renamed: { name: string; tunable: boolean }[]) {
-  if (!renamed.length || !(await required(projectId))) return;
+/** Live settings that get another name or are removed. The name a live product reads is in its approved rules, and the value of a live setting is
+ *  read when a call comes in; the value of any other one was kept with the approval, so that one may change its name or go. */
+export async function assertSettingNames(projectId: string, settings: { name: string; tunable: boolean }[], does: 'rename' | 'remove' = 'rename') {
+  const mine = settings.filter(s => s.tunable); if (!mine.length || !(await required(projectId))) return;
   const all = [...new Set((await prisma.productSetting.findMany({ where: { projectId, deletedAt: null }, select: { name: true } })).map(s => s.name.toLowerCase()))].sort((a, b) => b.length - a.length);
   const { runs } = await inUse(projectId); const { OF_THIS } = await import('./product-settings.js');
   // the longest names first, as the run fills them in: "score" is not read in "min score of this product"
   const reads = (b: Body) => { let t = JSON.stringify(b.content ?? null).toLowerCase(); const out = new Set<string>(); for (const n of all) { const k = `${JSON.stringify(n).slice(1, -1)}${OF_THIS}`; if (t.includes(k)) { out.add(n); t = t.split(k).join('\n'); } } return out; };
   const here = runs.filter(r => r.body.projectId === projectId).map(r => ({ ...r, names: reads(r.body) }));
-  for (const s of renamed) { const hit = here.find(r => (s.tunable || r.product.projectId !== projectId) && r.names.has(s.name.toLowerCase())); if (!hit) continue;
-    throw new AppError('LIVE_SETTING', `${quote(s.name)} is ${s.tunable ? 'a live setting' : 'a setting'} that ${hit.product.label}${hit.product.where} reads (in ${quote(hit.body.name)}) while it answers callers, so its name stays. ${s.tunable && hit.product.projectId === projectId ? 'Take the live mark off first, or have' : 'Have'} the rule approved without it, then rename it`, 409); }
+  for (const s of mine) { const hit = here.find(r => r.names.has(s.name.toLowerCase())); if (!hit) continue;
+    throw new AppError('LIVE_SETTING', `${quote(s.name)} is a live setting that ${hit.product.label}${hit.product.where} reads (in ${quote(hit.body.name)}) while it answers callers, so ${does === 'remove' ? 'it' : 'its name'} stays. ${hit.product.projectId === projectId ? 'Take the live mark off first, or have' : 'Have'} the rule approved without it, then ${does} it`, 409); }
 }
 
 /** A product that answers callers is not removed: every call would be refused from that moment. */

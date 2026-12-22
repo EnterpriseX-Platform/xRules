@@ -10,6 +10,8 @@ export function toFix(checks: GateCheck[], mine: string[], order: string[]): { t
   return Array.from(by.keys()).sort((a, b) => place(a) - place(b) || a.localeCompare(b))
     .map(team => ({ team, mine: mine.includes(team), checks: [...by.get(team)!].sort((a, b) => Number(b.blocking) - Number(a.blocking)) }));
 }
+/** All checks are of one rule, scorecard or API: its name on every row says nothing. */
+export const oneItem = (checks: GateCheck[]): boolean => new Set(checks.map(c => c.artifact)).size < 2;
 /** What is wrong, in one line: the first failing line and how many more. */
 export function wrongIn(c: GateCheck): string {
   const bad = c.lines.filter(l => !l.ok); if (!bad.length) return '';

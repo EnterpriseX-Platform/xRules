@@ -13,7 +13,7 @@ import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_ac
 import { assertEditAny, RULE_AREAS } from '../services/edit-any.js';
 import { changesOf } from '../utils/changes.js';
 import type { AuthUser } from '../middleware/auth.js';
-import { keepLive } from './product-live.js';
+import { keepLive, keptNote } from './product-live.js';
 
 export interface Term { term: string; path: string; type: string; values: string[] }
 type Operand = { kind: 'term'; term: string; path: string } | { kind: 'value'; value: any } | { kind: 'list'; values: any[] };
@@ -195,7 +195,7 @@ export async function bulkTerms(data: { projectId: string; terms: { term: string
   await keepLive(p.id);
   const done = await prisma.$transaction(list.map(t => prisma.vocabularyTerm.upsert({ where: { projectId_term: { projectId: p.id, term: t.term } }, create: { projectId: p.id, ...t }, update: { ...t, deletedAt: null } })));
   await log(p.id, user, 'word.import', p.id, { count: done.length, words: list.slice(0, 50).map(t => t.term) });
-  return { created: done.length };
+  return { created: done.length, note: await keptNote(p.id) };
 }
 /** Suggest paths that have no term yet, from the inputs of test cases and recent executions. */
 export async function suggest(projectIdOrSlug: string, user: AuthUser) {
@@ -227,8 +227,11 @@ export async function saveRule(data: { projectId: string; name: string; sentence
   const r = parse(data.sentence, await terms(p.id));
   if (!r.ast) throw new ValidationError(r.errors.map(e => e.message).join(' · '));
   const definition = { language: 'rule-sentence', sentence: verbalize(r.ast), ast: r.ast, source: compile(r.ast) };
-  const slug = data.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `rule-${Date.now()}`;
-  const existing = await prisma.rule.findFirst({ where: { projectId: p.id, slug } });
+  const base = data.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `rule-${Date.now()}`; let slug = base;
+  let existing = await prisma.rule.findFirst({ where: { projectId: p.id, slug } });
+  // a name under which a live product calls a rule of another project is not taken here: this one gets a number, and is found by it the next time
+  const { nameInUse } = await import('./live-use.js');
+  for (let n = 2; !existing && await nameInUse(p.id, 'rule', slug); n++) { slug = `${base}-${n}`; existing = await prisma.rule.findFirst({ where: { projectId: p.id, slug, name: data.name } }); }
   const R = await import('../services/rules.service.js');
   if (existing) {
     // it goes through the same door as any edit: right on that rule, locks, a live rule keeps running while this is its draft
@@ -255,9 +258,9 @@ export async function addValue(data: { projectId: string; path: string; value: s
     const rows = ((vs.rows as any[]) || []);
     if (!rows.some(r => String(r.code) === value)) { await keepLive(p.id); await prisma.valueSet.update({ where: { id: vs.id }, data: { rows: [...rows, { code: value, label: value, extra: Object.fromEntries((vs.columns || []).map(c => [c, null])) }] as any, version: vs.version + 1 } }); }
     await log(p.id, user, 'word.value_add', t.id, { name: t.term, list: vs.name, value });
-    return { added: value, list: vs.name, word: t.term };
+    return { added: value, list: vs.name, word: t.term, note: await keptNote(p.id) };
   }
   if (!t.values.includes(value)) await prisma.vocabularyTerm.update({ where: { id: t.id }, data: { values: [...t.values, value] } });
   await log(p.id, user, 'word.value_add', t.id, { name: t.term, value });
-  return { added: value, list: t.term, word: t.term };
+  return { added: value, list: t.term, word: t.term, note: await keptNote(p.id) };
 }

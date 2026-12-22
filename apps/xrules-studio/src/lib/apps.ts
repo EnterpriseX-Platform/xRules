@@ -1,5 +1,5 @@
 'use client';
-// The eight apps of the studio (approved design: poc/aycap/ux-mocks/LAUNCHER.md).
+// The eight apps of the studio.
 // Which apps a person sees comes from their team rights (team × area × action); the mapping below is the default and a
 // tenant admin can override it (Organization settings › Apps, stored in the tenant's settings as `apps`).
 import { useQuery } from '@tanstack/react-query';
@@ -59,6 +59,7 @@ export const DEFAULT_APPS: AppDef[] = [
       { label: 'Decision APIs', path: 'apis' },
       { label: 'Flows', path: 'flows?kind=DECISION', project: true },
       { label: 'Data sets', path: 'data-sets' },
+      { label: 'Data flows', path: 'data-flows', project: true },
       { label: 'Connections', path: 'connections' },
       { label: 'Triggers', path: 'triggers' },
       { label: 'API keys', path: 'settings/api-keys' },
@@ -111,21 +112,16 @@ export const DEFAULT_APPS: AppDef[] = [
 
 const hasNeed = (rights: Record<string, string[]>, need: Need) => need.some(([area, acts]) => acts.some(a => rights[area]?.includes(a)));
 
-/** Someone in no team who may change nothing can still read: the reading apps stay open to them. */
-const rightsFor = (perms: Perms) => {
-  const r = effectiveRights(perms);
-  return perms.teams?.length || !perms.role || Object.values(r).some(l => l.length) ? r : { products: ['view'], shared_rules: ['view'], models: ['view'] };
-};
 /** The apps this person may open, in launcher order, with the tenant's overrides applied. */
 export function visibleApps(perms: Perms, override?: Partial<Record<string, { need?: Need; hidden?: boolean }>>): AppDef[] {
-  const rights = rightsFor(perms);
+  const rights = effectiveRights(perms);
   return DEFAULT_APPS
     .map(a => ({ ...a, ...(override?.[a.id]?.need ? { need: override[a.id]!.need! } : {}) }))
     .filter(a => !override?.[a.id]?.hidden)
     .filter(a => perms.admin || (!a.adminOnly && hasNeed(rights, a.need)));
 }
 export function navOf(app: AppDef, perms: Perms): NavItem[] {
-  const rights = rightsFor(perms);
+  const rights = effectiveRights(perms);
   return app.nav.filter(n => (perms.admin || (!n.admin && (!n.need || hasNeed(rights, n.need)))) && !(n.unless && (perms.admin || hasNeed(rights, n.unless))));
 }
 

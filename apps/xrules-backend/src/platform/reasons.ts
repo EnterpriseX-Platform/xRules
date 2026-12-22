@@ -5,7 +5,7 @@ import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertProjectAccess } from '../services/_access.js';
 import { changesOf } from '../utils/changes.js';
 import type { AuthUser } from '../middleware/auth.js';
-import { keepLive } from './product-live.js';
+import { keepLive, keptNote } from './product-live.js';
 
 const log = async (projectId: string, user: AuthUser, action: string, id: string, meta: any) => (await import('../services/governance.service.js')).audit(projectId, user, action, 'reason', id, meta);
 const FIELDS = ['code', 'text', 'outcome', 'result', 'priority'];
@@ -41,12 +41,12 @@ export async function save(data: { id?: string; projectId: string; code: string;
     await keepLive(p.id);                                                      // live products go on with the reason they were approved with
     const out = await prisma.reasonCode.update({ where: { id: r.id }, data: fields });
     await log(p.id, user, 'reason.update', r.id, { name: out.code, changes: changesOf(r, out, FIELDS) });
-    return out;
+    return { ...out, note: await keptNote(p.id) };
   }
   await keepLive(p.id);
   const made = await prisma.reasonCode.create({ data: { projectId: p.id, ...fields } });
   await log(p.id, user, 'reason.create', made.id, { name: code, text, outcome });
-  return made;
+  return { ...made, note: await keptNote(p.id) };
 }
 
 /** Many reasons in one call (import): a code already in the catalogue is updated, a new one added. */
@@ -72,7 +72,7 @@ export async function bulk(data: { projectId: string; rows: { code: string; text
   }));
   const changed = rows.flatMap(r => { const h = have.find(x => x.code === r.code); return h ? changesOf(h, r, FIELDS).map(c => ({ ...c, code: r.code })) : []; });
   await log(p.id, user, 'reason.import', p.id, { created, updated, changes: changed.slice(0, 200) });
-  return { created, updated };
+  return { created, updated, note: await keptNote(p.id) };
 }
 
 /** Removing a reason stamps it; lines that raise it still return the code. */

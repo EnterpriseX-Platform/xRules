@@ -123,10 +123,10 @@ test('flow steps run products and offer sets of their own organization only, and
   assert.equal((await run(product('t1'))).decision.limit, 10);
   assert.equal((await run(product('t3'))).decision.limit, 30);
   db.experiment = [{ id: 'e1', projectId: 'x1', topicId: 'tx', status: 'RUNNING', deletedAt: null, percent: 0, salt: 's', changes: {} }];
-  for (const s of [product('tx'), { type: 'decisionEngine', data: { topicId: 'tx' } }]) await assert.rejects(run(s), /(Topic|Product 'tx') not found/);
+  for (const s of [product('tx'), { type: 'decisionEngine', data: { topicId: 'tx' } }]) await assert.rejects(run(s), /Product( 'tx')? not found/);
   assert.equal((db.experimentDecision || []).length, 0);
   const each = await run({ type: 'forEach', data: { topicId: 'tx' } }); assert.deepEqual(each.results, [null]);
-  await assert.rejects(run(product('t3'), { userId: 'u1' }), /(Topic|Product 'tx') not found/);
+  await assert.rejects(run(product('t3'), { userId: 'u1' }), /Product( 'tx')? not found/);
   await assert.rejects(run(product('t1'), { projectId: undefined }), /not found/);
   const nbo = (setId: string) => ({ type: 'nextBestOffer', data: { setId } });
   assert.equal((await run(nbo('n1'))).offers.offers[0].offer, 'MINE');

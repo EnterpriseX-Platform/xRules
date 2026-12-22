@@ -6,7 +6,7 @@ import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useCan, usePerms, ruleArea } from '@/lib/perms';
+import { useCan, useEnvironment, usePerms, ruleArea } from '@/lib/perms';
 import { useAuth } from '@/lib/store';
 import { rememberTopic } from '@/lib/carry';
 import { browserPath } from '@/lib/tenant-path';
@@ -18,7 +18,8 @@ import { Status, WorkArea } from '@/components/ui/frame';
 import { EditableName } from '@/components/ui/EditableName';
 import { Modal, Notice, PageHead } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
-import { DraftLine } from '@/components/DraftLine';
+import { headState } from '@/lib/rule-status';
+import { useJourney } from '@/components/topic/TopicJourney';
 import { GoLive } from '@/components/GoLive';
 import { PendingLock } from '@/components/PendingLock';
 import { TestPanel } from '@/components/test/TestPanel';
@@ -94,6 +95,8 @@ function RulePage({ rule, projectId }: { rule: any; projectId: string }) {
   const [tested, setTested] = useState(tab === 'test'); useEffect(() => { if (tab === 'test') setTested(true); }, [tab]);
   const [testSlot, setTestSlot] = useState<HTMLElement | null>(null);
 
+  // approved is not live: a release may hold an older version
+  const now = useJourney(rule.topicId || '', `${rule.version}${rule.status}${rule.reviewState}`)?.items?.find(x => x.id === rule.id);
   // read-only: waiting for approval, locked, or not this person's to change (the server refuses the same)
   // a lock binds everybody but the person who set it
   const lockedOut = !!rule.locked && rule.lockedById !== (me as any)?.id;
@@ -106,7 +109,7 @@ function RulePage({ rule, projectId }: { rule: any; projectId: string }) {
   };
   const num = (k: string) => { const n = Number(sp?.get(k)); return Number.isInteger(n) && n > 0 ? n : undefined; };
   return (<>
-    <RuleHead rule={rule} projectId={projectId} topic={topic} readOnly={readOnly} mayEdit={mayEdit} maySubmit={maySubmit} tab={tab} onTab={go}
+    <RuleHead rule={rule} projectId={projectId} topic={topic} now={now} readOnly={readOnly} mayEdit={mayEdit} maySubmit={maySubmit} tab={tab} onTab={go}
       onDetails={() => go(tab, { details: 'about' })} onCompare={compare} testSlot={tab === 'test' ? setTestSlot : undefined} />
     {rule.reviewState === 'PENDING' && <PendingLock projectId={projectId} targetType="rule" targetId={rule.id} invalidate={['rule', rule.id]} />}
 
@@ -122,15 +125,15 @@ function RulePage({ rule, projectId }: { rule: any; projectId: string }) {
         </div>}>{editor}</WorkArea>
     ))}
     {(tested || tab === 'test') && <div className={tab === 'test' ? '' : 'hidden'}><TestPanel projectId={projectId} rule={rule} canWrite={mayEdit} canWriteProduct={mayCases} headSlot={testSlot} /></div>}
-    {tab === 'versions' && <RuleHistory rule={rule} projectId={projectId} from={num('from')} to={num('to')} onCompare={x => go('versions', x ? { from: x.from, to: x.to } : { from: null, to: null })} />}
+    {tab === 'versions' && <RuleHistory rule={rule} projectId={projectId} live={now?.live} from={num('from')} to={num('to')} onCompare={x => go('versions', x ? { from: x.from, to: x.to } : { from: null, to: null })} />}
     {details && <RuleDetails rule={rule} projectId={projectId} part={details} readOnly={readOnly} onPart={p => go(tab, { details: p })} onClose={() => go(tab)} />}
   </>);
 }
 
 /** One filled button per page: beside the submit button, the Test tab's own is drawn as a second one. */
 const OUTLINED = '[&_button]:!bg-transparent [&_button]:!text-[#0f62fe] [&_button]:!shadow-[inset_0_0_0_1px_#0f62fe]';
-function RuleHead({ rule, projectId, topic, readOnly, mayEdit, maySubmit, tab, onTab, onDetails, onCompare, testSlot }: {
-  rule: any; projectId: string; topic?: any; readOnly: boolean; mayEdit: boolean; maySubmit: boolean; tab: RuleTab; onTab: (t: RuleTab) => void;
+function RuleHead({ rule, projectId, topic, now, readOnly, mayEdit, maySubmit, tab, onTab, onDetails, onCompare, testSlot }: {
+  rule: any; projectId: string; topic?: any; /** what is approved and what callers get, from the journey of the product */ now?: { approved: number | null; live: number | null }; readOnly: boolean; mayEdit: boolean; maySubmit: boolean; tab: RuleTab; onTab: (t: RuleTab) => void;
   onDetails: () => void; onCompare: () => void; /** where the Test tab puts its own button */ testSlot?: (el: HTMLElement | null) => void;
 }) {
   const qc = useQueryClient(); const perms = usePerms(); const me = useAuth(s => s.user);
@@ -140,12 +143,13 @@ function RuleHead({ rule, projectId, topic, readOnly, mayEdit, maySubmit, tab, o
   // models (scorecards, model calls): Validation signs off before the approver decides
   const { data: revs = [] } = useQuery({ queryKey: ['reviews', projectId], queryFn: () => api.get<any[]>(`/platform/reviews?project_id=${projectId}`), enabled: pending });
   const state = ruleState(rule, !!(revs as any[]).find(r => r.targetId === rule.id && r.status === 'PENDING')?.signedOffAt);
-  // a draft of a rule that was live can be thrown away: the rule goes back to the live version
+  // a draft of a rule that was approved can be thrown away: the rule goes back to the approved version
   const { data: versions = [] } = useQuery({ queryKey: ['rule-versions', rule.id], queryFn: () => rulesApi.versions(rule.id), staleTime: 30_000 });
-  const live = liveVersion(versions as any[]); const [discard, setDiscard] = useState(false);
+  const approved = liveVersion(versions as any[]); const [discard, setDiscard] = useState(false);
+  const env = useEnvironment(); const head = headState(rule, versions as any[], now, env.production);
   const drop = useMutation({ mutationFn: () => api.post<any>(`/rules/${rule.id}/discard-draft`, {}), onSuccess: async () => {
     setDiscard(false); qc.invalidateQueries({ queryKey: ['rule-versions', rule.id] }); if (rule.topicId) qc.invalidateQueries({ queryKey: ['topic', rule.topicId] });
-    await qc.invalidateQueries({ queryKey: ['rule', rule.id] }); window.dispatchEvent(new CustomEvent('xrules:def-restored'));   // the editor shows the live version again
+    await qc.invalidateQueries({ queryKey: ['rule', rule.id] }); window.dispatchEvent(new CustomEvent('xrules:def-restored'));   // the editor shows the approved version again
   } });
   const lock = useMutation({ meta: { silent: true }, mutationFn: () => api.patch(rule.locked ? `/rules/${rule.id}/unlock` : `/rules/${rule.id}/lock`), onSuccess: () => { qc.invalidateQueries({ queryKey: ['rule', rule.id] }); } });
   // a rule that answers callers cannot be deleted: the page says which product or release holds it
@@ -163,12 +167,12 @@ function RuleHead({ rule, projectId, topic, readOnly, mayEdit, maySubmit, tab, o
         <span aria-hidden className="text-[#6f6f6f]">/</span>
         <EditableName name={rule.name} canEdit={!readOnly} label="Rule name" className="text-[20px] leading-7" onSave={async n => { await rulesApi.update(rule.id, { name: n }); again(); }} />
       </span>}
-      status={<Status tone={state.tone}>{state.words}{state.words && state.live ? ' · ' : ''}{state.live && <DraftLine ruleId={rule.id} status={st} version={rule.version} />}</Status>}
+      status={<Status tone={state.words ? state.tone : head.tone}>{[state.words, state.live && head.words].filter(Boolean).join(' · ')}</Status>}
       actions={<>{testSlot && <span ref={testSlot} className={`flex ${submits ? OUTLINED : ''}`} />}{!rule.topicId && <TestBadge targetType="rule" targetId={rule.id} onOpen={() => onTab('test')} changedAt={rule.updatedAt} />}</>}
       more={[
         { label: 'Details', onClick: onDetails },
         { label: 'Compare versions', onClick: onCompare },
-        { label: 'Discard draft', hidden: !(mayEdit && st === 'draft' && !rule.locked && !pending && live), onClick: () => { drop.reset(); setDiscard(true); } },
+        { label: 'Discard draft', hidden: !(mayEdit && st === 'draft' && !rule.locked && !pending && approved), onClick: () => { drop.reset(); setDiscard(true); } },
         { label: rule.locked ? 'Unlock' : 'Lock', hidden: rule.locked && rule.lockedById !== (me as any)?.id ? !perms.admin : !mayEdit, onClick: () => { erase.reset(); lock.mutate(); } },
         { label: 'Delete rule', danger: true, hidden: !mayEdit || !perms.admin, disabled: erase.isPending, onClick: () => { lock.reset(); erase.mutate(); } },
       ]}
@@ -179,7 +183,7 @@ function RuleHead({ rule, projectId, topic, readOnly, mayEdit, maySubmit, tab, o
       tabs={[{ key: 'definition', label: 'Edit' }, { key: 'test', label: 'Test' }, { key: 'versions', label: 'History' }]} tab={tab} onTab={k => onTab(k as RuleTab)} />
     {refused && <div className="mb-4" role="alert"><Notice kind="error">{refused}</Notice></div>}
     {discard && <Modal title="Discard draft" danger onClose={() => setDiscard(false)} onSubmit={() => drop.mutate()} submitLabel={drop.isPending ? 'Discarding' : 'Discard draft'} submitDisabled={drop.isPending} error={drop.error ? String((drop.error as any).message) : null}>
-      <p>The changes since v{live} are removed and {rule.name} goes back to v{live}, which stays live.</p>
+      <p>The changes since v{approved} are removed and {rule.name} goes back to v{approved}. Callers notice nothing.</p>
     </Modal>}
   </>);
 }

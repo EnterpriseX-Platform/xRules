@@ -109,7 +109,7 @@ export async function setAlias(id: string, alias: string, user: AuthUser) {
 
 /** The topic and folder a rule or flow is put in belong to its own project; any other id does not exist for it. */
 export async function assertOwnPlace(projectId: string, at: { topicId?: unknown; folderId?: unknown }) {
-  if (at.topicId && !(await prisma.topic.findFirst({ where: { id: String(at.topicId), projectId }, select: { id: true } }))) throw new NotFoundError('Topic');
+  if (at.topicId && !(await prisma.topic.findFirst({ where: { id: String(at.topicId), projectId }, select: { id: true } }))) throw new NotFoundError('Product');
   if (at.folderId && !(await prisma.folder.findFirst({ where: { id: String(at.folderId), projectId }, select: { id: true } }))) throw new NotFoundError('Folder');
 }
 
@@ -227,10 +227,10 @@ const keepProduct = async (r: { projectId: string; topicId: string | null }) => 
 /** The area a rule belongs to once it is made (as areaOf reads it back): a scorecard is a model, a rule of a product the product's, any other a shared rule. */
 export async function assertNewRule(projectId: string, d: { type?: string; topicId?: string | null; tags?: string[] }, user: AuthUser) {
   const t = d.topicId ? await prisma.topic.findFirst({ where: { id: d.topicId, deletedAt: null }, select: { projectId: true, product: true } }) : null;
-  if (d.topicId && !t) throw new NotFoundError('Topic');
+  if (d.topicId && !t) throw new NotFoundError('Product');
   const models = isCard(d);
   const p = await assertEdit(projectId, user, models ? 'models' : t ? 'products' : 'shared_rules', { product: models ? null : t?.product ?? null, topicId: models ? null : d.topicId ?? null, tags: d.tags });
-  if (t && t.projectId !== p.id) throw new NotFoundError('Topic');
+  if (t && t.projectId !== p.id) throw new NotFoundError('Product');
   return p;
 }
 
@@ -401,7 +401,8 @@ export async function deleteRule(id: string, user: AuthUser) {
   return { deletedItem: `item:${del.id}` };
 }
 
-export async function publishRule(id: string, user: AuthUser) {
+/** approved: carried out for a request that somebody just approved, so the rights of whoever it is done for are not asked again. */
+export async function publishRule(id: string, user: AuthUser, o: { approved?: boolean } = {}) {
   const rule = await prisma.rule.findUnique({
     where: { id },
     include: { project: true, createdBy: true },
@@ -413,7 +414,8 @@ export async function publishRule(id: string, user: AuthUser) {
   const { assertPublishable, reviewRequired } = await import('./governance.service.js');
   // With an approval the approval is the authority: the rule goes live on behalf of whoever submitted it, so the team's right
   // is not asked again (assertPublishable below refuses without one). Without approvals, whoever may submit or edit here publishes.
-  if (await reviewRequired(rule.projectId)) {
+  if (o.approved) { /* the approval was checked where it was given */ }
+  else if (await reviewRequired(rule.projectId)) {
     const m = await checkMembership(rule.project.workspaceId, user.userId);
     if (!['OWNER', 'ADMIN', 'INTEGRATOR', 'MEMBER'].includes(m.role)) await assertProjectAccess(rule.projectId, user, 'write');
   } else await (await import('../platform/teams.js')).assertPublisher('rule', id, rule.projectId, user);

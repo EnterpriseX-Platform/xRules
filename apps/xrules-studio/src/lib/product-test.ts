@@ -89,6 +89,15 @@ export function setBy(trace: any[] | undefined, path: string): any[] {
   return p === 'outcome' && decided.length ? [decided[decided.length - 1]] : said;
 }
 
+/** The lines of a step that set a value, for a link: a table says which lines applied, a calculation has one line for each value. */
+export function linesFor(t: any, path: string, decisions?: any[]): number[] {
+  if (t?.lines?.length) return t.lines;
+  const i = (decisions?.find(d => d.id === t?.id)?.definition?.lines || []).findIndex((l: any) => l?.name === strip(path));
+  return i >= 0 ? [i + 1] : [];
+}
+/** The steps that gave a reason. */
+export const gaveReason = (trace: any[] | undefined, code: string): any[] => (trace || []).filter(t => t?.added?.map(String).includes(String(code)));
+
 /** What a step worked out, the values asked about first. */
 export function stepValues(t: any, first: string[] = []): [string, any][] {
   const xs = values(t?.output).filter(([, v]) => !isBlank(v)); const on = new Set(first.map(p => strip(p).split('.')[0]));

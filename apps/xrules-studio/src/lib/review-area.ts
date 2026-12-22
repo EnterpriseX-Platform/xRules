@@ -20,9 +20,9 @@ export function requestAreas(r: RequestLike, item?: RequestItem | null): { area:
   if (t === 'rule' || t === 'split_change') return [{ area: ruleArea({ type: item?.type ?? s.type, topicId }), at: { ...base, product, topicId, ruleId: r.targetId, tags } }];
   if (t === 'topic' || t === 'experiment') return [{ area: 'products', at: { ...base, product, topicId: t === 'topic' ? r.targetId : topicId } }];
   if (t === 'decision_flow') return [{ area: flowArea({ kind: item?.kind, topicId }), at: { ...base, product, topicId, flowId: r.targetId, tags } }];
-  if (t === 'model') return [{ area: 'models', at: base }];
+  if (t === 'model' || t === 'model_change' || t === 'model_version' || t === 'adaptive_snapshot' || t === 'scorecard_version') return [{ area: 'models', at: base }];
   if (t === 'api_spec') return [{ area: 'integration', at: base }];
-  if (t === 'release' || t === 'rollback') return [{ area: 'release', at: base }];
+  if (t === 'release' || t === 'rollback' || t === 'release_promote') return [{ area: 'release', at: base }];
   if (t === 'param_change') {
     const of = Array.from(new Set(((s.changes || []) as any[]).map(c => String(c?.product || '')).filter(Boolean)));
     return (of.length ? of : [null]).map(p => ({ area: 'live_params' as Area, at: { ...base, product: p } }));

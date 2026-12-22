@@ -5,16 +5,10 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useDevMode } from '@/lib/devmode';
 import { checksOf, leafPaths, readPath, setBy, showValue, stepActed, stepErrors, stepValues, type Checked } from '@/lib/product-test';
+import { SetRows } from '@/components/test/SetBy';
+import { linkCls, stepHref } from './step-link';
 
-export const linkCls = 'text-[#0f62fe] hover:underline';
 type Label = (p: string) => string;
-/** The address of a rule or flow of the product, at a line when one is known; `caseId` opens the same case beside the rule. */
-export function stepHref(projectId: string, id: string, decisions?: any[], line?: number, caseId?: string) {
-  if (decisions?.find(d => d.id === id)?.kind === 'flow') return `/p/${projectId}/flows/${id}`;
-  const q = [line ? `line=${line}` : '', caseId ? `case=${caseId}` : ''].filter(Boolean).join('&');
-  return `/p/${projectId}/rules/${id}${q ? `?${q}` : ''}`;
-}
-
 /** A section that starts closed: "Show 4 that match". */
 export function Fold({ title, children }: { title: string; children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -85,7 +79,7 @@ export function CaseDetail({ projectId, topicId, c, label, decisions }: { projec
       {notes.length > 0 && <ul className="m-0 p-0 list-none text-[13px] text-[#6f6f6f]">{notes.map((k, i) => <li key={i} className="py-0.5 break-words">{k.message}</li>)}</ul>}
       <StepList projectId={projectId} trace={trace} label={label} decisions={decisions} caseId={c.id} about={failed.map(k => k.path).filter(Boolean)} />
       <div>
-        {matched.length > 0 && <Fold title={`${matched.length} that match${matched.length === 1 ? 'es' : ''}`}><ValueRows label={label} rows={matched.map(k => [k.path || k.message, k.path ? k.got : 'matches'])} /></Fold>}
+        {matched.length > 0 && <Fold title={`${matched.length} that match${matched.length === 1 ? 'es' : ''}`}><SetRows projectId={projectId} decisions={decisions} caseId={c.id} trace={trace} label={label} rows={matched.map(k => [k.path || k.message, k.path ? k.got : 'matches'])} /></Fold>}
         {inputs.length > 0 && <Fold title={`${inputs.length} input${inputs.length === 1 ? '' : 's'}`}><ValueRows label={label} rows={inputs.map(k => [k, readPath(c.input, k)])} /></Fold>}
         {/* before a case has run it still says what it expects */}
         {!failed.length && !matched.length && (c.expectations || []).some((e: any) => e?.path) && <Fold title="what it expects"><ValueRows label={label} rows={(c.expectations || []).filter((e: any) => e?.path).map((e: any) => [String(e.path).replace(/^\$\.?/, ''), e.value])} /></Fold>}

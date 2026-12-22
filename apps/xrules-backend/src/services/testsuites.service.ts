@@ -5,6 +5,7 @@ import { assertProjectAccess } from './_access.js';
 import { assertEditAny, WORK_AREAS } from './edit-any.js';
 import type { AuthUser } from '../middleware/auth.js';
 
+const log = async (s: { id: string; projectId: string; name: string }, user: AuthUser, action: string, meta: any = {}) => (await import('./governance.service.js')).audit(s.projectId, user, action, 'test_suite', s.id, { name: s.name, ...meta });
 function format(s: any) {
   return {
     id: s.id, name: s.name, slug: s.slug, description: s.description,
@@ -50,6 +51,7 @@ export async function createSuite(
     },
     include: { rules: true },
   });
+  await log(s, user, 'suite.create');
   return format(s);
 }
 
@@ -64,6 +66,7 @@ export async function updateSuite(id: string, data: any, user: AuthUser) {
     update.rules = { create: data.ruleIds.map((r: any) => ({ ruleId: r.ruleId, version: r.version })) };
   }
   const updated = await prisma.testSuite.update({ where: { id }, data: update, include: { rules: true } });
+  await log(updated, user, 'suite.update', { ...(updated.name !== s.name && { from: s.name }), changed: Object.keys(update) });
   return format(updated);
 }
 
@@ -72,6 +75,7 @@ export async function deleteSuite(id: string, user: AuthUser) {
   if (!s) throw new NotFoundError('TestSuite');
   await assertEditAny(s.projectId, user, WORK_AREAS);
   await prisma.testSuite.delete({ where: { id } });
+  await log(s, user, 'suite.remove');
 }
 
 // Run a suite — actually executes each rule against each dataset row.

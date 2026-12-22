@@ -53,7 +53,7 @@ async function artifactsOf(projectId: string, product: string): Promise<{ topics
 
 // ---------- shared per-run work: every case of a topic run once, with its trace and time
 type CaseRun = { id: string; name: string; input: any; exps: any[]; output: any; trace: any[]; ms: number; error?: string };
-function runner() {
+function runner(userId?: string) {
   const memo = new Map<string, Promise<CaseRun[]>>();
   return (topicId: string) => {
     if (!memo.has(topicId)) memo.set(topicId, (async () => {
@@ -62,7 +62,7 @@ function runner() {
       const out: CaseRun[] = [];
       for (const c of cases) {
         const t0 = Date.now();
-        try { const r = await runTopic(topicId, c.input); out.push({ id: c.id, name: c.name, input: c.input, exps: (c.expectations as any) || [], output: r.output, trace: r.trace, ms: Date.now() - t0 }); }
+        try { const r = await runTopic(topicId, c.input, userId ? { run: { projectId: c.projectId, userId } } : {}); out.push({ id: c.id, name: c.name, input: c.input, exps: (c.expectations as any) || [], output: r.output, trace: r.trace, ms: Date.now() - t0 }); }
         catch (e: any) { out.push({ id: c.id, name: c.name, input: c.input, exps: (c.expectations as any) || [], output: null, trace: [], ms: Date.now() - t0, error: String(e?.message || e) }); }
       }
       return out;
@@ -211,8 +211,8 @@ const SUITES: Record<string, Suite[]> = {
     } },
   ],
   topic: [
-    { suite: 'Expected results', team: TEAMS.CP, blocking: true, run: async (a) => {
-      const r = await (await import('./testing.js')).runForTarget('topic', a.id);
+    { suite: 'Expected results', team: TEAMS.CP, blocking: true, run: async (a, x) => {
+      const r = await (await import('./testing.js')).runForTarget('topic', a.id, undefined, x.user.userId);
       const failed = r.results.filter((x: any) => !x.pass);
       return [{ ok: r.total > 0 && !failed.length, name: `${r.passed} of ${r.total} cases give the expected result on every field`, detail: failed.slice(0, 6).map((x: any) => `${x.name}: ${(x.checks || []).filter((c: any) => !c.ok).slice(0, 2).map((c: any) => c.message).join('; ')}`).join(' · ') || undefined }];
     } },
@@ -347,6 +347,10 @@ function schemaErrors(s: any, v: any, at = '$'): string[] {
   return out;
 }
 
+/** The product a team's limit is about: the page may name a product without one by its id, and that belongs to no team in particular. */
+const limitOf = async (projectId: string, product: string) => { const t = await prisma.topic.findFirst({ where: { projectId, deletedAt: null, id: product }, select: { product: true } }); return t ? t.product : product; };
+const labelsOf = async (projectId: string) => (await import('./teams.js')).teamLabels(await wsOf(projectId));
+
 // ---------- state in the audit log
 async function wsOf(projectId: string) { return (await prisma.project.findUnique({ where: { id: projectId }, select: { workspaceId: true } }))!.workspaceId; }
 async function latest(action: string, k: string, take = 1) {
@@ -380,13 +384,26 @@ export async function gate(projectIdOrSlug: string, product: string, user: AuthU
   const results: SuiteResult[] = results0.map((r: any) => ({ ...r, team: L[r.team] || r.team }));
   return { projectId: p.id, product, artifacts: list.map(a => ({ id: a.id, type: a.type, name: a.name, changed: changed.includes(a.id), pin: a.pin ?? null })),
     lastRun: s.run ? { at: s.run.at, by: s.run.by, ms: s.run.ms, rerun: s.run.rerun } : null, results, ...summary(results), stale: changed.length > 0 || !s.run,
-    signoffs: s.signoffs, loadtest: s.loadtest, drill: s.drill, config: s.cfg, myTeams: (await teamsFor(user, p.id)).map(t => L[t] || t),
+    signoffs: s.signoffs, loadtest: s.loadtest, drill: s.drill, config: s.cfg, myTeams: (await teamsFor(user, p.id, await limitOf(p.id, product))).map(t => L[t] || t),
     submitted: (await latest('gate.submitted', key(p.id, product)))[0]?.createdAt ?? null, running: running.has(key(p.id, product)), runError: lastError.get(key(p.id, product)) || null };
 }
 
 const running = new Map<string, Promise<any>>(); const lastError = new Map<string, string>();
-/** Run the checks. Artifacts whose hash did not change keep their last results unless `all`. */
-export async function run(data: { projectId: string; product: string; all?: boolean; only?: string[]; wait?: boolean }, user: AuthUser) {
+type RunAsk = { projectId: string; product: string; all?: boolean; only?: string[]; wait?: boolean };
+/** Run the checks: they run the cases for real, so a product that writes or sends asks for the right a test run asks for. */
+export async function run(data: RunAsk, user: AuthUser) {
+  const p = await assertProjectAccess(data.projectId, user); const { mayRunTests } = await import('./reach-out.js');
+  for (const a of (await artifactsOf(p.id, data.product)).list) if (a.type === 'topic') await mayRunTests('topic', a.id, p.id, user);
+  return runNow(data, user);
+}
+/** The checks after a sign-off or a recorded result: whoever gave it may only read, and then nothing is sent. */
+export async function runQuietly(data: RunAsk, user: AuthUser) {
+  const p = await assertProjectAccess(data.projectId, user); const { mayRunTests, rehearse } = await import('./reach-out.js'); let may = true;
+  for (const a of (await artifactsOf(p.id, data.product)).list) if (a.type === 'topic') may &&= await mayRunTests('topic', a.id, p.id, user).then(() => true, () => false);
+  return may ? runNow(data, user) : rehearse(new Set(), () => runNow(data, user));
+}
+/** Artifacts whose hash did not change keep their last results unless `all`. */
+async function runNow(data: RunAsk, user: AuthUser) {
   const p = await assertProjectAccess(data.projectId, user);
   const k = key(p.id, data.product);
   // the run goes on in the background; the page asks for the gate until running is false
@@ -397,7 +414,7 @@ export async function run(data: { projectId: string; product: string; all?: bool
     const { list } = await artifactsOf(p.id, data.product);
     const s = await state(p.id, data.product);
     const prev: SuiteResult[] = s.run?.results || [];
-    const x: any = { projectId: p.id, product: data.product, runs: runner(), cfg: s.cfg, prev: s.run, signoffs: s.signoffs, user, loadtest: s.loadtest, drill: s.drill };
+    const x: any = { projectId: p.id, product: data.product, runs: runner(user.userId), cfg: s.cfg, prev: s.run, signoffs: s.signoffs, user, loadtest: s.loadtest, drill: s.drill };
     const results: SuiteResult[] = []; const rerun: string[] = [];
     // topics first: the regression and impact suites read the case results the expected-results suite writes
     for (const a of [...list.filter(a => a.type === 'topic'), ...list.filter(a => a.type !== 'topic')]) {
@@ -434,25 +451,25 @@ export async function run(data: { projectId: string; product: string; all?: bool
 export async function record(data: { projectId: string; product: string; kind: 'signoff' | 'loadtest' | 'drill' | 'config'; artifact?: string; suite?: string; values?: any; note?: string }, user: AuthUser) {
   const p = await assertProjectAccess(data.projectId, user);
   const k = key(p.id, data.product); const ws = await wsOf(p.id);
-  let details: any;
+  let details: any; const L = await labelsOf(p.id); const of = await limitOf(p.id, data.product);
   if (data.kind === 'signoff') {
-    if (!(await hasTeam(user, p.id, TEAMS.APPROVER, data.product))) throw new ForbiddenError('Only Policy Approver signs off the impact');
+    if (!(await hasTeam(user, p.id, TEAMS.APPROVER, of))) throw new ForbiddenError(`Only ${L[TEAMS.APPROVER]} signs off the impact${of ? ` of ${of}` : ''}`);
     const s = await state(p.id, data.product);
     const r = (s.run?.results || []).find((x: any) => x.artifact === data.artifact && x.suite === 'Impact');
     if (!r) throw new ValidationError('Run the checks first');
     details = { suite: 'Impact', artifact: data.artifact, hash: r.lines[1]?.value?.hash, by: user.email, note: data.note };
   } else if (data.kind === 'loadtest' || data.kind === 'drill') {
-    if (!(await hasTeam(user, p.id, TEAMS.OPS))) throw new ForbiddenError('Only Ops / Release records load tests and rollback drills');
+    if (!(await hasTeam(user, p.id, TEAMS.OPS))) throw new ForbiddenError(`Only ${L[TEAMS.OPS]} records load tests and rollback drills`);
     details = { ...(data.values || {}), note: data.note, by: user.email };
   } else {
     const owner = Object.values(SUITES).flat().find(s => Object.keys(data.values || {}).length && s.suite === data.suite)?.team;
-    if (owner && !(await hasTeam(user, p.id, owner))) throw new ForbiddenError(`Only ${owner} sets these thresholds`);
+    if (owner && !(await hasTeam(user, p.id, owner, of))) throw new ForbiddenError(`Only ${L[owner] || owner} sets these thresholds`);
     const cur = (await latest('gate.config', k))[0]?.details || {};
     details = { ...(cur as any), ...(data.values || {}) };
   }
   await prisma.auditLog.create({ data: { workspaceId: ws, userId: user.userId, action: `gate.${data.kind}`, resource: 'product', resourceId: k, details } });
   // a sign-off or a recorded result changes those lines at once
-  return data.kind === 'config' ? gate(p.id, data.product, user) : run({ projectId: p.id, product: data.product }, user);
+  return data.kind === 'config' ? gate(p.id, data.product, user) : runQuietly({ projectId: p.id, product: data.product }, user);
 }
 
 /** Refuse a release while a blocking check fails; the message names the teams. The release agent calls this too. */
@@ -463,7 +480,7 @@ export async function assertReady(projectId: string, product: string) {
   const stale = list.filter(a => s.run.hashes?.[a.id] !== a.hash);
   if (stale.length) throw new AppError('GATE_STALE', `Changed since the last check: ${stale.map(a => a.name).join(', ')}. Run the checks again`, 409);
   const sum = summary(s.run.results || []);
-  if (!sum.ready) throw new AppError('GATE_BLOCKED', `Not ready to go live: ${sum.blockingFailed} blocking check${sum.blockingFailed > 1 ? 's' : ''} fail. To fix: ${sum.teams.join(', ')}`, 409);
+  if (!sum.ready) { const L = await labelsOf(projectId); throw new AppError('GATE_BLOCKED', `Not ready to go live: ${sum.blockingFailed} blocking check${sum.blockingFailed > 1 ? 's' : ''} fail. To fix: ${sum.teams.map(t => L[t] || t).join(', ')}`, 409); }
   return sum;
 }
 

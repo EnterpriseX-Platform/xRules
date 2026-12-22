@@ -16,6 +16,7 @@ import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_ac
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { enqueue, registerHandler, heartbeat } from './queue.js';
+import { mayRunTests } from './reach-out.js';
 import { emptyAgg, mergeAgg, summarise, getPath, isPersonalKey, type Agg, type Sample, type SimSpec } from './sim-agg.js';
 
 const KIND = 'simulation';
@@ -49,7 +50,7 @@ async function resolveVersion(t: any, ref: Ref, user?: AuthUser): Promise<{ over
 
 /** What the Simulation page offers: the versions, the datasets and the fields to break results down by. */
 export async function options(topicId: string, user: AuthUser) {
-  const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
+  const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
   await assertProjectAccess(t.projectId, user);
   const U = await import('./units.js');
   const served = await U.servingOverrides(t as any).catch(() => null);
@@ -255,10 +256,11 @@ function keepInputs(sample: any[], named?: string[]) {
   return fieldsOf(sample).filter(f => !f.field.startsWith('__recorded') && !isPersonalKey(f.field.split('.').pop() || '') && (f.numeric || f.distinct <= 2000)).map(f => f.field).slice(0, 40);
 }
 export async function create(data: CreateSim, user: AuthUser) {
-  const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
-  // running is open to everyone who can open the project: it changes nothing. A query typed here reads another system through
-  // the project's connection, so that source still needs a role that may edit.
+  const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
+  // running asks for what a test run asks for. A query typed here reads another system through the project's connection, so
+  // that source needs a role that may edit.
   await assertProjectAccess(t.projectId, user, (data.source as any)?.kind === 'sql' ? 'write' : 'read');
+  await mayRunTests('topic', t.id, t.projectId, user);
   const refs: Ref[] = (data.versions?.length ? data.versions : [data.a, data.b]).filter(Boolean) as Ref[];
   if (refs.length < 1 || refs.length > 4) throw new ValidationError('Run 1 to 4 versions');
   if (new Set(refs).size !== refs.length) throw new ValidationError('Pick different versions');
@@ -299,6 +301,7 @@ export async function create(data: CreateSim, user: AuthUser) {
     segments = segments.map(s => (s.bands || s.field.startsWith('out.') ? s : { field: s.field, ...(f.get(s.field)?.numeric && { bands: f.get(s.field)!.bands }) }));
   }
   const sim: any = {
+    by: user.userId,                                                           // every row is decided for this person
     a: { ref: refs[0], label: A.label }, b: refs[1] ? { ref: refs[1], label: B.label } : null, versions: refs.map((r, i) => ({ ref: r, label: V[i].label })),
     approve: (data.approve?.length ? data.approve : [((t.settings as any)?.noReason?.outcome) || 'Approve']).map(String),
     lineField: data.lineField || null, riskField: data.riskField || null, segments,
@@ -338,7 +341,7 @@ async function enqueueChunks(runId: string, sim: any, done: Set<number>, stamp: 
 class Pool {
   private ws: Worker[] = []; private next = 0; private seq = 0; private dead: Error | null = null;
   private wait = new Map<number, { ok: (r: any) => void; no: (e: Error) => void }>();
-  constructor(n: number, spec: SimSpec) {
+  constructor(n: number, spec: SimSpec & { by?: string }) {
     // the compiled build runs sim-worker.js; from source (tests, tsx) the same file runs through the loader
     const file = path.join(__dirname, __filename.endsWith('.ts') ? 'sim-worker.ts' : 'sim-worker.js');
     for (let i = 0; i < n; i++) {
@@ -349,7 +352,7 @@ class Pool {
       this.ws.push(w);
     }
   }
-  send(rows: any[], base: number): Promise<{ agg: Agg; samples: Sample[] }> {
+  send(rows: any[], base: number): Promise<{ agg: Agg; samples: Sample[]; notPerformed: string[] }> {
     if (this.dead) return Promise.reject(this.dead);
     const id = ++this.seq; const w = this.ws[this.next++ % this.ws.length];
     return new Promise((ok, no) => { this.wait.set(id, { ok, no }); w.postMessage({ id, rows, base }); });
@@ -368,7 +371,7 @@ const pools = new Map<string, { pool: Pool; users: number; idle?: NodeJS.Timeout
 function poolFor(runId: string, t: any, sim: any) {
   let p = pools.get(runId);
   if (!p) {
-    const spec: SimSpec = { topicId: t.id, overridesA: sim.overridesA, overridesB: sim.overridesB, planA: sim.planA, planB: sim.planB, approve: sim.approve, lineField: sim.lineField, riskField: sim.riskField, segments: sim.segments, mask: sim.mask, samplesPerSlice: 5 };
+    const spec: SimSpec & { by?: string } = { by: sim.by, topicId: t.id, overridesA: sim.overridesA, overridesB: sim.overridesB, planA: sim.planA, planB: sim.planB, approve: sim.approve, lineField: sim.lineField, riskField: sim.riskField, segments: sim.segments, mask: sim.mask, samplesPerSlice: 5 };
     const threads = threadCount(sim);
     p = { pool: new Pool(threads, spec), users: 0, threads }; pools.set(runId, p);
   }
@@ -384,7 +387,7 @@ function releasePool(runId: string, now = false) {
 
 // ------------------------------------------------------------------------------------------- one chunk
 /** Decide one page of rows with the engine (rows sent, or a range of a made-up dataset) or with the API's threads. */
-async function decidePage(run: any, t: any, rows: any[] | null, base: number, n: number): Promise<{ agg: Agg; samples: Sample[]; threads: number; where: string; columns?: Record<string, any[]> }> {
+async function decidePage(run: any, t: any, rows: any[] | null, base: number, n: number): Promise<{ agg: Agg; samples: Sample[]; threads: number; where: string; columns?: Record<string, any[]>; notPerformed?: string[] }> {
   const src: any = run.source; const sim = src.sim;
   if (sim.engine) {
     const r = await engineCall(run.id, () => planBody(src, sim), '/sim/run', rows ? { from: base, rows } : { from: base, to: base + n });
@@ -394,11 +397,11 @@ async function decidePage(run: any, t: any, rows: any[] | null, base: number, n:
   try {
     if (!rows) rows = (await readRows(src.snapshotId, base, base + n)).map(r => r.data);
     const slice = Math.max(100, Math.ceil(rows.length / (P.threads * 2)));
-    const agg = emptyAgg(); const samples: Sample[] = [];
-    const parts: Promise<{ agg: Agg; samples: Sample[] }>[] = [];
+    const agg = emptyAgg(); const samples: Sample[] = []; const left = new Set<string>();
+    const parts: ReturnType<Pool['send']>[] = [];
     for (let i = 0; i < rows.length; i += slice) parts.push(P.pool.send(rows.slice(i, i + slice), base + i));
-    for (const r of await Promise.all(parts)) { mergeAgg(agg, r.agg); samples.push(...r.samples); }
-    return { agg, samples, threads: P.threads, where: os.hostname() };
+    for (const r of await Promise.all(parts)) { mergeAgg(agg, r.agg); samples.push(...r.samples); r.notPerformed.forEach(x => left.add(x)); }
+    return { agg, samples, threads: P.threads, where: os.hostname(), notPerformed: [...left] };
   } finally { releasePool(run.id); }
 }
 
@@ -408,9 +411,9 @@ async function runChunk(runId: string, chunk: number, jobId?: string) {
   if (!run || run.targetType !== KIND || ['COMPLETED', 'CANCELLED', 'PAUSED', 'FAILED'].includes(run.status)) return;
   const src: any = run.source; const sim = src.sim; const nv = (sim.versions || [1, 2]).length;
   if (chunk >= 0 && await prisma.bulkRunRow.findUnique({ where: { runId_idx: { runId, idx: CHUNK_ROW(chunk) } }, select: { id: true } })) return finishIfDone(runId);
-  const t = await prisma.topic.findFirst({ where: { id: run.targetId } }); if (!t) throw new NotFoundError('Topic');
+  const t = await prisma.topic.findFirst({ where: { id: run.targetId } }); if (!t) throw new NotFoundError('Product');
   if (run.status === 'QUEUED') await prisma.bulkRun.updateMany({ where: { id: runId, status: 'QUEUED' }, data: { status: 'RUNNING', startedAt: new Date() } });
-  let lastBeat = Date.now(); let counted = 0;
+  let lastBeat = Date.now(); let counted = 0; const left = new Set<string>();
   // progress, pause / cancel and the heartbeat once per page; false = stop
   const tick = async (rows: number) => {
     counted += rows;
@@ -420,7 +423,7 @@ async function runChunk(runId: string, chunk: number, jobId?: string) {
   };
   const undo = () => prisma.$executeRawUnsafe(`UPDATE bulk_runs SET processed = GREATEST(0, processed - $2) WHERE id = $1 AND status <> 'COMPLETED'`, runId, counted);
   const save = (c: number, from: number, to: number, agg: Agg, samples: Sample[], threads: number, where: string, secs: number) =>
-    prisma.bulkRunRow.create({ data: { runId, idx: CHUNK_ROW(c), status: 'CHUNK', input: { from, to, host: where, threads, seconds: secs } as any, output: { agg, samples: samples.slice(0, 60) } as any, ms: Math.round(secs * 1000) } }).catch(() => {});
+    prisma.bulkRunRow.create({ data: { runId, idx: CHUNK_ROW(c), status: 'CHUNK', input: { from, to, host: where, threads, seconds: secs } as any, output: { agg, samples: samples.slice(0, 60), notPerformed: [...left] } as any, ms: Math.round(secs * 1000) } }).catch(() => {});
   try {
     if (chunk >= 0) {
       // a chunk of a Data Set: rows [from, to)
@@ -431,7 +434,7 @@ async function runChunk(runId: string, chunk: number, jobId?: string) {
       const cols: Record<string, any[]> = {};
       for (let at = from; at < to; at += page) {
         const n = Math.min(page, to - at);
-        const r = await decidePage(run, t, null, at, n);
+        const r = await decidePage(run, t, null, at, n); r.notPerformed?.forEach(x => left.add(x));
         mergeAgg(agg, r.agg); if (samples.length < 60) samples.push(...r.samples.slice(0, 60 - samples.length)); threads = r.threads; where = r.where;
         keepCols(cols, r.columns);
         if (!(await tick(n))) { await undo(); return; }
@@ -458,7 +461,7 @@ async function runChunk(runId: string, chunk: number, jobId?: string) {
         const idx = base + i; const c = Math.floor(idx / sim.chunkSize); const end = Math.min((c + 1) * sim.chunkSize - base, rows.length);
         if (c !== cur) { await flush(idx); cur = c; agg = emptyAgg(nv); samples = []; cols = {}; from = idx; t0 = Date.now(); }
         if (!done.has(c)) {
-          const r = await decidePage(run, t, rows.slice(i, end), idx, end - i);
+          const r = await decidePage(run, t, rows.slice(i, end), idx, end - i); r.notPerformed?.forEach(x => left.add(x));
           mergeAgg(agg, r.agg); if (samples.length < 60) samples.push(...r.samples.slice(0, 60 - samples.length)); threads = r.threads; where = r.where;
           keepCols(cols, r.columns);
           if (!(await tick(end - i))) { stopped = true; return false; }
@@ -482,16 +485,16 @@ async function finishIfDone(runId: string) {
   const parts = await prisma.bulkRunRow.findMany({ where: { runId, status: 'CHUNK' }, select: { input: true, output: true } });
   if (parts.length < sim.chunks) return;
   const nv = (sim.versions || [1, 2]).length;
-  const g = emptyAgg(nv); const all: Sample[] = []; const hosts = new Map<string, { chunks: number; rows: number; seconds: number; threads: number }>();
+  const g = emptyAgg(nv); const all: Sample[] = []; const left = new Set<string>(); const hosts = new Map<string, { chunks: number; rows: number; seconds: number; threads: number }>();
   for (const p of parts) {
-    const o: any = p.output; const i: any = p.input; mergeAgg(g, o.agg); all.push(...(o.samples || []));
+    const o: any = p.output; const i: any = p.input; mergeAgg(g, o.agg); all.push(...(o.samples || [])); (o.notPerformed || []).forEach((x: string) => left.add(x));
     const h = hosts.get(i.host) || { chunks: 0, rows: 0, seconds: 0, threads: i.threads }; h.chunks++; h.rows += i.to - i.from; h.seconds += i.seconds; hosts.set(i.host, h);
   }
   const finishedAt = new Date(); const secs = Math.max(0.001, (finishedAt.getTime() - (run.startedAt || run.createdAt).getTime()) / 1000);
   const s = summarise(g, !!sim.riskField);
   const labels: string[] = (sim.versions || [sim.a, sim.b]).map((v: any) => v.label);
   const out = { ...s, versions: s.versions.map((v, i) => ({ label: labels[i], ...v })), A: { label: labels[0], ...s.versions[0] }, B: { label: labels[1], ...s.versions[1] },
-    swaps: s.swaps.map(w => ({ ...w, label: labels[w.vs] })),
+    swaps: s.swaps.map(w => ({ ...w, label: labels[w.vs] })), notPerformed: [...left],
     speed: { seconds: Math.round(secs * 10) / 10, rowsPerSecond: Math.round((g.n - Number(sim.resumedAt || 0)) / secs), decisionsPerSecond: Math.round((nv * (g.n - Number(sim.resumedAt || 0))) / secs), cpuMsPerRow: g.n ? Math.round((g.ms / g.n) * 1000) / 1000 : 0,
       replicas: Array.from(hosts.entries()).map(([host, h]) => ({ host, ...h, seconds: Math.round(h.seconds) })) } };
   // swap samples: kept as rows of the run (personal fields masked already), at most 100 each way
@@ -572,8 +575,9 @@ export async function setStatus(id: string, action: 'pause' | 'resume' | 'cancel
   if (action === 'cancel' && ['QUEUED', 'RUNNING', 'PAUSED'].includes(r.status)) await prisma.bulkRun.update({ where: { id }, data: { status: 'CANCELLED', finishedAt: new Date() } });
   if (action === 'pause' && ['QUEUED', 'RUNNING'].includes(r.status)) await prisma.bulkRun.update({ where: { id }, data: { status: 'PAUSED' } });
   if (action === 'resume' && ['PAUSED', 'CANCELLED', 'FAILED'].includes(r.status)) {
+    await mayRunTests('topic', r.targetId, r.projectId, user);                 // a run of someone else, or a product that sends since
     // the rows of finished chunks count; the others run again
-    const sim = (r.source as any).sim;
+    const sim = { ...(r.source as any).sim }; sim.by ??= user.userId;
     const doneParts = await prisma.bulkRunRow.findMany({ where: { runId: id, status: 'CHUNK' }, select: { idx: true, input: true } });
     const doneSet = new Set(doneParts.map(p => -1 - p.idx));
     const already = doneParts.reduce((s, p: any) => s + (p.input.to - p.input.from), 0);
@@ -622,7 +626,7 @@ export async function scaleDataset(data: { projectId: string; name: string; rows
     if (src?.activeSnapshotId) seeds = (await readRows(src.activeSnapshotId, 0, Math.min(src.rowCount || 0, 20_000))).map(r => r.data);
     else if (Array.isArray(src?.inline)) seeds = (src!.inline as any[]).slice(0, 20_000);   // a small dataset kept inline (json)
   } else {
-    const t = await prisma.topic.findFirst({ where: { id: data.fromTopic, projectId: p.id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
+    const t = await prisma.topic.findFirst({ where: { id: data.fromTopic, projectId: p.id, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
     seeds = (await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: t.id }, select: { input: true } })).map(c => c.input);
   }
   seeds = seeds.filter(s => s && typeof s === 'object');
@@ -704,7 +708,7 @@ export async function fileDone(id: string, user: AuthUser) {
 /** The same rows decided by the API's evaluator and by the engine, one version: every word of every answer compared.
  *  Used to prove the engine path gives the API's answers (a sample of a run, or any rows of a dataset). */
 export async function check(data: { topicId: string; ref: Ref; dataset?: string; source?: Source; from?: number; rows?: number }, user: AuthUser) {
-  const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
+  const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
   await assertProjectAccess(t.projectId, user, (data.source as any)?.kind === 'sql' ? 'write' : 'read');
   const V = await resolveVersion(t, data.ref || 'draft', user);
   const n = Math.max(1, Math.min(Number(data.rows || 200), 2000)); const from = Math.max(0, Number(data.from || 0));

@@ -1,7 +1,7 @@
 // npx tsx --test src/lib/perms.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mayDo, ruleArea, flowArea, flowAreaFor, publishModelAct, sendsEvents, type Perms } from './perms';
+import { mayDo, effectiveRights, ruleArea, flowArea, flowAreaFor, publishModelAct, sendsEvents, type Perms } from './perms';
 
 const none: Perms = { admin: false, integrate: false, write: true, approve: false, tune: false };
 const team = (rights: Record<string, string[]>, o: object = {}): Perms => ({ ...none, teams: [{ id: 't', name: 'T', products: [], projects: [], rights, ...o }] });
@@ -73,4 +73,9 @@ test('without a team, a flow in no product is submitted as integration', () => {
 test('test events are sent by whoever the API lets write to the stream', () => {
   assert.equal(sendsEvents(none), false); assert.equal(sendsEvents({ ...none, integrate: true }), true); assert.equal(sendsEvents({ ...none, everything: true }), true);
   assert.equal(sendsEvents(team({ integration: ['edit'] })), true);   // the team's own right is checked with the page's edit right
+});
+test('without a team, everyone of the organization may read products, rules and models', () => {
+  assert.deepEqual(effectiveRights({ ...none, write: false, role: 'MEMBER' }), { products: ['view'], shared_rules: ['view'], models: ['view'] });
+  assert.ok(effectiveRights({ ...none, approve: true, role: 'MEMBER' }).products.includes('view'));
+  assert.deepEqual(effectiveRights({ ...none, write: false }), {});                                  // not signed in to an organization yet
 });

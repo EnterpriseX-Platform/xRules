@@ -25,20 +25,15 @@ export async function hasTeam(user: AuthUser, projectId: string, team: string, p
     const path = '../services/access.service.js'; const acc: any = await import(path);
     const ws = p.workspaceId;
     const cfg = await acc.getConfig(ws);
-    const mine = cfg.enabled ? await acc.teamsOf(ws, user, cfg) : [];
-    // a member of named teams acts for those teams only
-    const here = mine.filter((t: any) => !t.projects?.length || t.projects.includes(projectId));
-    if (here.some((t: any) => t.name === team)) return true;
-    // an organization with its own team names: whoever holds the right that defines the role acts for it
-    const [ar, ac] = RIGHT[team] || ['products', 'view'];
-    if (mine.length && !cfg.teams.some((t: any) => t.name === team) && (await acc.can(user, ar, ac, { workspaceId: ws, projectId, product })).allowed) return true;
-    if (mine.length) {   // testing mode: owners/admins act for every team
-      const tm = await import('../services/testmode.service.js');
-      if (await tm.adminBypass(user, ws)) { tm.noteBypass(`team:${team}`); return true; }
-      return false;
-    }
-    const [area, action] = RIGHT[team] || ['products', 'view'];
-    return (await acc.can(user, area, action, { workspaceId: ws, projectId, product })).allowed;
+    // a role is the right that defines it, whatever the team that holds it is called: a team of some products acts for those
+    const [area, action] = RIGHT[team] || ['models', 'edit'];
+    if (RIGHT[team] || !cfg.teams.some((t: any) => t.name === team)) return (await acc.can(user, area, action, { workspaceId: ws, projectId, product })).allowed;
+    // a scorecard can name another team of the organization as its owner: its members, and nobody else while that team exists
+    const mine = await acc.teamsOf(ws, user, cfg);
+    if (mine.some((t: any) => t.name === team && (!t.projects?.length || t.projects.includes(projectId)))) return true;
+    if (!mine.length || await (await import('../services/breakglass.service.js')).activeSession(ws, user.userId).catch(() => null)) return (await acc.can(user, area, action, { workspaceId: ws, projectId, product })).allowed;
+    const tm = await import('../services/testmode.service.js'); if (!(await tm.adminBypass(user, ws))) return false;
+    tm.noteBypass(`team:${team}`); return true;
   } catch {
     // before the permission model: owners/admins act for every team, approvers for the approving teams, writers for the rest
     const m = await prisma.workspaceMember.findFirst({ where: { workspaceId: p.workspaceId, userId: user.userId } });
@@ -105,18 +100,18 @@ export async function rightsFor(projects: { id: string; workspaceId: string; vis
  * on behalf of the person who submitted it, also when their team changed while it waited (assertPublishable checks what was approved).
  */
 export async function assertPublisher(targetType: 'rule' | 'decision_flow' | 'api_spec', targetId: string, projectId: string, user: AuthUser) {
-  const { reviewRequired } = await import('../services/governance.service.js');
+  const { askedBy, reviewRequired } = await import('../services/governance.service.js');
   if (await reviewRequired(projectId)) {
-    const ok = await prisma.reviewRequest.findFirst({ where: { projectId, targetType, targetId, status: 'APPROVED' }, orderBy: { decidedAt: 'desc' }, select: { submittedBy: true } });
-    if (ok && ok.submittedBy === (user.email || user.userId)) { await assertProjectAccess(projectId, user, 'write'); return; }
+    const ok = await prisma.reviewRequest.findFirst({ where: { projectId, targetType, targetId, status: 'APPROVED' }, orderBy: { decidedAt: 'desc' }, select: { submittedBy: true, submittedById: true } });
+    if (ok && askedBy(ok, user)) { await assertProjectAccess(projectId, user, 'write'); return; }
   }
   await assertEditItem(targetType, targetId, user, { action: 'submit' }).catch(() => assertEditItem(targetType, targetId, user));
 }
 
-/** The teams a user acts for in a project (for buttons on the gate). */
-export async function teamsFor(user: AuthUser, projectId: string): Promise<string[]> {
+/** The teams a user acts for in a project, for one product of it (for buttons on the gate). */
+export async function teamsFor(user: AuthUser, projectId: string, product?: string | null): Promise<string[]> {
   const out: string[] = [];
-  for (const t of Object.values(TEAMS)) if (await hasTeam(user, projectId, t)) out.push(t);
+  for (const t of Object.values(TEAMS)) if (await hasTeam(user, projectId, t, product)) out.push(t);
   return out;
 }
 

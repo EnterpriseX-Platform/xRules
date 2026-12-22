@@ -10,6 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { PageHead, Btn, Input, Modal, fmtTime } from '@/components/pipeline/ui';
 import { useCan } from '@/lib/perms';
+import { listStage } from '@/lib/product-stage';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { NewProductFrom } from '@/components/topic/Library';
 import { useReasons } from '@/components/vocab/ReasonCodes';
@@ -29,8 +30,11 @@ export default function TopicsPage() {
   const { data: tpls = [] } = useQuery({ queryKey: ['topic-templates'], queryFn: () => api.get<any[]>('/platform/topics/templates'), enabled: open });
   const productsCols = [{ header: 'Product', serverKey: 'name' }, { header: 'Stage', serverKey: 'live' }, { header: 'Changed', serverKey: 'updatedAt', type: 'date' }];
   const productsParams = useListParams('products', productsCols);
-  const { data: productsPage } = useQuery({ queryKey: ['products-page', projectId, productsParams], queryFn: () => api.get<any>(`/platform/topics?project_id=${projectId}&${productsParams}`), placeholderData: (p: any) => p });
-  const { data: topics = [], isFetched } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
+  const { data: productsPage } = useQuery({ queryKey: ['products-page', projectId, productsParams], queryFn: () => api.get<any>(`/platform/topics?project_id=${projectId}&${productsParams}`), placeholderData: (p: any) => p, meta: { page: true } });
+  const { data: topics = [], isSuccess: isFetched } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`), meta: { page: true } });
+  // where each product is and its next step, as its own page says it
+  const { data: ways = [] } = useQuery({ queryKey: ['journey', 'all', projectId], queryFn: () => api.get<any[]>(`/platform/journeys?project_id=${projectId}`), retry: false });
+  const wayOf = (id: string) => (ways as any[]).find(w => w.topicId === id);
   const start = (from = 'blank') => { create.reset(); setF({ name: '', goal: '', from, description: '', product: '', source: '' }); setOpen(true); };
   const create = useMutation({ meta: { silent: true }, mutationFn: () => f.from === 'existing' ? api.get<any>(`/platform/topics/${f.source}`) : f.from === 'blank' || f.from === 'steps' ? api.post<any>('/platform/topics', { projectId, name: f.name, goal: f.goal, product: f.product || undefined, shape: f.from === 'steps' ? 'steps' : 'questions' })
       : api.post<any>('/platform/topics/start', { projectId, name: f.name, ...(f.from === 'describe' ? { description: f.description } : { template: f.from }) }),
@@ -52,8 +56,6 @@ export default function TopicsPage() {
   const first = steps.find(x => !x.done && x.may);
   const products = Array.from(new Set((topics as any[]).map(t => t.product).filter(Boolean))) as string[];
   const empty = isFetched && !(topics as any[]).length;
-  // approved is not live yet: where each environment stands is on the product's Go live step
-  const stageOf = (t: any) => (t.inReview ? 'In review' : t.live ? 'Approved' : t.tests?.run ? 'Testing' : 'Draft');
 
   return (
     <div className="page-pad">
@@ -71,7 +73,7 @@ export default function TopicsPage() {
             </li>))}</ol>
         </section>
       ) : <GroupedList primary={mayMake ? <Btn onClick={() => start()}>New product</Btn> : undefined} listKey="products" tagKind="product" isLoading={!productsPage} server={{ total: productsPage?.total ?? 0, distinct: distinctFrom(`/platform/topics?project_id=${projectId}&${productsParams}`) }}
-        rows={((productsPage?.items || []) as any[]).map(t => ({ ...t, product: t.product || null, status: stageOf(t) }))}
+        rows={((productsPage?.items || []) as any[]).map(t => ({ ...t, product: t.product || null, status: listStage(t, wayOf(t.id)).words }))}
         emptyText="No products yet"
         emptyCta={mayMake ? <Btn onClick={() => start()}>New product</Btn> : undefined}
         hrefFor={(t) => `/p/${projectId}/topics/${t.id}`}
@@ -79,7 +81,9 @@ export default function TopicsPage() {
           { header: 'Product', serverKey: 'name', value: (t: any) => t.name, cell: (t: any) => <><div className="text-[15px] text-[#161616]">{t.name}</div>{t.goal && <div title={t.goal} className="text-[13px] text-[#525252] line-clamp-1">{t.goal}</div>}</> },
           { header: 'Rules', cell: (t: any) => <span className="text-[13px] text-[#525252] tabular-nums whitespace-nowrap">{t.shape === 'steps' ? `${t.stages} step${t.stages === 1 ? '' : 's'} · ` : ''}{t.decisions} rule{t.decisions === 1 ? '' : 's'}</span> },
           { header: 'Tests', cell: (t: any) => <span className="text-[13px] whitespace-nowrap"><PassCount pass={t.tests.pass} total={t.tests.total} ran={!!t.tests.run} suffix="cases pass" /></span> },
-          { header: 'Stage', cell: (t: any) => { const st = stageOf(t); return <Status tone={st === 'Approved' ? 'pass' : st === 'In review' ? 'attn' : 'draft'}>{st}{st === 'Approved' && t.live < t.decisions ? ` · ${t.decisions - t.live} not approved yet` : ''}</Status>; } },
+          { header: 'Stage', cell: (t: any) => { const st = listStage(t, wayOf(t.id)); return <Status tone={st.tone}>{st.words}</Status>; } },
+          // what the product needs next, and the tab where it is done
+          { header: 'Next step', value: (t: any) => wayOf(t.id)?.next?.label, cell: (t: any) => { const n = wayOf(t.id)?.next; return n ? <Link href={`/p/${projectId}/topics/${t.id}?step=${n.step}`} onClick={e => e.stopPropagation()} className="text-[13px] text-[#0f62fe] hover:underline">{n.label}</Link> : <span className="text-[13px] text-[#525252]">{wayOf(t.id) ? 'Nothing' : '—'}</span>; } },
           { header: 'Changed', serverKey: 'updatedAt', type: 'date', value: (t: any) => t.updatedAt, cell: (t: any) => <span className="text-[12px] text-[#6f6f6f] whitespace-nowrap">{fmtTime(t.updatedAt)}</span> },
         ]}
       />}

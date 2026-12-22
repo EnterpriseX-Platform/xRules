@@ -126,7 +126,7 @@ export async function runTopicBatch(runId: string, beat?: () => Promise<void>, l
   const keepAll = !wb || o.keepRows === 'all';   // without a results table every row keeps its summary in bulk_run_rows
 
   const t = await prisma.topic.findFirst({ where: { id: run.targetId, deletedAt: null } });
-  if (!t) throw new Error('Topic not found');
+  if (!t) throw new Error('Product not found');
   // what this run serves, worked out once: every thread runs the same versions, also when someone publishes meanwhile
   // a product nobody approved is refused for good; any other error is tried again while the queue still will
   let plan: ServedPlan;

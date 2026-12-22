@@ -33,7 +33,7 @@ export default function MyWorkPage() {
   const can = useCan();
   const { apps } = useApps();
   const qc = useQueryClient();
-  const { data: h, error, refetch } = useQuery({ queryKey: ['home'], queryFn: () => api.get<any>('/platform/home') });
+  const { data: h, error, refetch } = useQuery({ queryKey: ['home'], queryFn: () => api.get<any>('/platform/home'), meta: { silent: true } });   // says itself that it could not be read
   const [answer, setAnswer] = useState<{ d: any; status: 'DONE' | 'DECLINED'; text: string } | null>(null);
   const close = useMutation({ meta: { silent: true }, mutationFn: (a: NonNullable<typeof answer>) => api.post(`/platform/data-requests/${a.d.id}/close`, { status: a.status, answer: a.text }), onSuccess: () => { setAnswer(null); qc.invalidateQueries({ queryKey: ['home'] }); qc.invalidateQueries({ queryKey: ['journey'] }); } });
   const head = <PageHead title="My work" actions={apps.some(a => a.id === 'studio') ? <Link prefetch={false} href={appHref('studio')} className="h-10 px-4 inline-flex items-center text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">All products</Link> : undefined} />;

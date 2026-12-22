@@ -55,7 +55,7 @@ export function SplitLine({ table, name, label, words = [], onChange, readOnly }
       </table>
       {!ro && <div className="flex flex-wrap gap-1 mt-2">
         <button type="button" className={link} onClick={() => set({ ...t, arms: [...arms, { id: rid(), label: `Side ${arms.length + 1}`, percent: 0 }] })}><Plus className="h-4 w-4" /> Add side</button>
-        {adding ? <span className="w-64"><Pick value="" words={words} label={label} aria="Word each side sets" onChange={p => { if (p) set({ ...t, arms: arms.map(a => ({ ...a, sets: { ...(a.sets || {}), [p]: (a.sets || {})[p] ?? null } })) }); setAdding(false); }} /></span>
+        {adding ? <span className="w-64"><Pick value="" words={words} label={label} aria="Data each side sets" onChange={p => { if (p) set({ ...t, arms: arms.map(a => ({ ...a, sets: { ...(a.sets || {}), [p]: (a.sets || {})[p] ?? null } })) }); setAdding(false); }} /></span>
           : <button type="button" className={link} onClick={() => setAdding(true)}><Plus className="h-4 w-4" /> Each side also sets</button>}
         {extra.map(w => <button key={w} type="button" className={link} onClick={() => set({ ...t, arms: arms.map(a => { const s = { ...(a.sets || {}) }; delete s[w]; return { ...a, sets: s }; }) })}>Stop setting {label(w)}</button>)}
       </div>}

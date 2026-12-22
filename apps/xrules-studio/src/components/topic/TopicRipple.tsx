@@ -86,7 +86,7 @@ export function TopicRipple({ projectId, topic, onCases, onGoLive, journey }: { 
   if (!changed.length && !itself) return (
     <WorkArea history={history} historyLabel={historyLabel}>
       {waitingBlock || <div className="bg-white border border-[#e0e0e0] px-4 py-4 text-[14px] text-[#525252]">{!ds.length ? 'Nothing to approve: this product has no rules yet'
-        : <>Everything in this product is approved.{onGoLive && <> <button type="button" className={link} onClick={onGoLive}>Go live</button></>}</>}</div>}
+        : <>Everything in this product is approved{journey?.state.key === 'live' ? ' and live' : ''}.{onGoLive && <> <button type="button" className={link} onClick={onGoLive}>Go live</button></>}</>}</div>}
     </WorkArea>
   );
 

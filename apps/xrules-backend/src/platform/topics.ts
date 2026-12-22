@@ -2,12 +2,14 @@
 // that answer its questions, and reports their tests, approvals and live state in one place.
 import { prisma } from '../config/database.js';
 import { AppError, NotFoundError, ValidationError } from '../utils/errors.js';
-import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
+import { assertEdit, assertEditItem, assertNotWaiting, assertProjectAccess } from '../services/_access.js';
 import { changesOf } from '../utils/changes.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { keepLive, keptOf, moved, productChanged } from './product-live.js';
 import { assertAddressFree, invalidateGateway, keepAddress, productSlug } from './gateway-flow.js';
 import { assertProductNotLive } from './live-use.js';
+import { mayRunTests, rehearse } from './reach-out.js';
+import type { Run } from './scope.js';
 
 const log = async (projectId: string, user: AuthUser, action: string, topicId: string, meta: any) => (await import('../services/governance.service.js')).audit(projectId, user, action, 'topic', topicId, meta);
 
@@ -45,9 +47,10 @@ export async function list(projectIdOrSlug: string, user: AuthUser) {
   });
 }
 
-export async function get(id: string, user: AuthUser) {
-  const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } });
-  if (!t) throw new NotFoundError('Topic');
+/** row: the product when the caller just read it, so that its approved copy, which can be large, is not read twice. */
+export async function get(id: string, user: AuthUser, row?: Awaited<ReturnType<typeof prisma.topic.findFirst>>) {
+  const t = row ?? await prisma.topic.findFirst({ where: { id, deletedAt: null } });
+  if (!t) throw new NotFoundError('Product');
   await assertProjectAccess(t.projectId, user);
   const rules = await prisma.rule.findMany({ where: { topicId: t.id }, select: { id: true, name: true, slug: true, type: true, status: true, reviewState: true, version: true, updatedAt: true, definition: true, library: true, libraryRef: true }, orderBy: { createdAt: 'asc' } });
   const flows = await prisma.flow.findMany({ where: { topicId: t.id, status: { not: 'ARCHIVED' as any } }, select: { id: true, name: true, status: true, reviewState: true, version: true, updatedAt: true, kind: true, graph: true }, orderBy: { createdAt: 'asc' } });
@@ -98,7 +101,7 @@ export async function create(data: { projectId: string; name: string; descriptio
 }
 /** The new product itself, without the check: for a project that is being filled by the system (template, import). */
 export async function insertTopic(projectId: string, data: { name: string; description?: string; goal?: string; shape?: string; stages?: string[]; product?: string }, user: AuthUser) {
-  const name = String(data.name || '').trim(); if (!name) throw new ValidationError('A topic needs a name');
+  const name = String(data.name || '').trim(); if (!name) throw new ValidationError('A product needs a name');
   const shape = data.shape === 'steps' ? 'steps' : 'questions';
   const stages = shape === 'steps' ? cleanStages((data.stages?.length ? data.stages : DEFAULT_STAGES).map(n => ({ name: n }))) : undefined;
   const t = await prisma.topic.create({ data: { projectId, name, description: data.description?.trim() || null, goal: data.goal?.trim() || null, product: data.product?.trim() || null, createdById: user.userId, shape, ...(stages && { stages: stages as any }) } });
@@ -108,8 +111,8 @@ export async function insertTopic(projectId: string, data: { name: string; descr
 
 /** Replace the ordered steps of a steps topic (names, order and which decisions each holds). */
 export async function setStages(id: string, data: { stages: any[] }, user: AuthUser) {
-  const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
-  await assertEditItem('topic', id, user);
+  const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
+  await assertEditItem('topic', id, user); await assertNotWaiting({ topicIds: [id] });
   cleanStages(data.stages); await keepLive(t.projectId, id);
   const out = await writeStages(id, data);
   const of = (l: Stage[]) => l.map(s => `${s.name} (${s.items.length})`);
@@ -124,12 +127,14 @@ export async function writeStages(id: string, data: { stages: any[] }) {
 }
 
 export async function update(id: string, data: { name?: string; description?: string; goal?: string; product?: string | null; settings?: any }, user: AuthUser) {
-  const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
+  const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
   await assertEditItem('topic', id, user);
   // another product name can belong to another team: the person needs the right for the old name and for the new one
   const product = data.product === undefined ? t.product : String(data.product || '').trim() || null;
   if (product !== t.product) await assertEdit(t.projectId, user, 'products', { product, topicId: id, resourceType: 'topic', resourceId: id });
   const settings = data.settings !== undefined ? settingsOf(data.settings, t.settings) : undefined;
+  // the goal and the description are not part of what is approved
+  if (settings || product !== t.product || (data.name !== undefined && (String(data.name).trim() || t.name) !== t.name)) await assertNotWaiting({ topicIds: [id] });
   await keepLive(t.projectId, id); const kept = keptOf(await prisma.topic.findUnique({ where: { id } }));
   // the address behind the gateway goes with the approved name; the one callers use now goes on answering after that
   const name = data.name !== undefined ? String(data.name).trim() || t.name : t.name; const address = keepAddress(settings ?? t.settings, kept, { name, product });
@@ -162,9 +167,9 @@ function settingsOf(v: any, prev: any) {
 
 /** Removing a topic stamps it; its rules and flows stay, unassigned. */
 export async function remove(id: string, user: AuthUser) {
-  const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
+  const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
   await assertEditItem('topic', id, user);
-  await assertProductNotLive(t);
+  await assertNotWaiting({ topicIds: [id] }); await assertProductNotLive(t);
   const ruleIds = (await prisma.rule.findMany({ where: { topicId: id }, select: { id: true } })).map(r => r.id);
   const flowIds = (await prisma.flow.findMany({ where: { topicId: id }, select: { id: true } })).map(f => f.id);
   const ws = (await prisma.project.findUnique({ where: { id: t.projectId }, select: { workspaceId: true } }))!.workspaceId;
@@ -180,11 +185,12 @@ export async function remove(id: string, user: AuthUser) {
  *  asked on both sides: where it is now (its product, or the shared rules / integration when it is in none) and the product it joins. */
 export async function assign(data: { topicId: string | null; kind: 'rule' | 'flow'; id: string }, user: AuthUser) {
   const to = data.topicId ? await prisma.topic.findFirst({ where: { id: String(data.topicId), deletedAt: null } }) : null;
-  if (data.topicId) { if (!to) throw new NotFoundError('Topic'); await assertEditItem('topic', to.id, user); }
+  if (data.topicId) { if (!to) throw new NotFoundError('Product'); await assertEditItem('topic', to.id, user); }
   const x = data.kind === 'rule' ? await prisma.rule.findUnique({ where: { id: data.id } }) : await prisma.flow.findUnique({ where: { id: data.id } });
   if (!x) throw new NotFoundError(data.kind === 'rule' ? 'Rule' : 'Flow');
   await assertEditItem(data.kind === 'rule' ? 'rule' : 'decision_flow', x.id, user);
-  if (to && to.projectId !== x.projectId) throw new NotFoundError('Topic');   // a product holds the rules and flows of its own project
+  if ((x.topicId ?? null) !== (data.topicId ?? null)) await assertNotWaiting({ topicIds: [x.topicId, data.topicId] });
+  if (to && to.projectId !== x.projectId) throw new NotFoundError('Product');   // a product holds the rules and flows of its own project
   // what is approved goes on where it runs and does not start where it goes, until each live product is approved
   for (const t of new Set([x.topicId, data.topicId])) if (t) await keepLive(x.projectId, t);
   await moved({ kind: data.kind, id: x.id }, x.topicId, data.topicId);
@@ -202,12 +208,12 @@ export async function assign(data: { topicId: string | null; kind: 'rule' | 'flo
 }
 
 // ---- Simulation in business terms: run the live version and the draft over the same data, then summarise
-async function runRuleDef(rule: any, definition: any, input: any) {
+async function runRuleDef(rule: any, definition: any, input: any, run: Run) {
   const { tryLocalExecutor, applyElseRow, shapeByHitPolicy, transformDefinitionForEngine, executeDmnLocally } = await import('../services/execute.service.js');
   const r = { ...rule, definition };
   const { evaluateTable, usesGroupsOrReasons } = await import('../services/table-eval.js');
   const local = r.type === 'DECISION_TABLE' && usesGroupsOrReasons(definition) ? evaluateTable(definition, input, await (await import('../services/execute.service.js')).reasonCatalogue(rule.projectId))
-    : r.type === 'DECISION_TABLE' && String(definition?.hitPolicy).toUpperCase() === 'EVALUATE_ALL' ? executeDmnLocally(r, input) : await tryLocalExecutor(r, input, {});
+    : r.type === 'DECISION_TABLE' && String(definition?.hitPolicy).toUpperCase() === 'EVALUATE_ALL' ? executeDmnLocally(r, input) : await tryLocalExecutor(r, input, {}, undefined, run);
   if (local !== undefined) return local;
   const axios = (await import('axios')).default; const { env } = await import('../config/env.js');
   const resp = await axios.post(`${env.engineHubUrl}/api/v1/execute`, { rule: { type: rule.type, engine: rule.engine || 'rules', definition: transformDefinitionForEngine(r) }, input, context: { rule_id: rule.id } }, { timeout: 30000 });
@@ -227,14 +233,23 @@ function summarise(outs: any[]) {
   return fields;
 }
 const nameOf = (it: any) => it?.name ?? it?.title ?? it?.project ?? it?.code ?? it?.id;
+/** The rows a simulation reads. A data set another project shares is used only by people who can open that project. */
+async function simulatedRows(projectId: string, slug: string, user: AuthUser, take: number): Promise<any[]> {
+  const ds = await (await import('../data/datasets-runtime.js')).findDataset(projectId, slug);
+  if (ds && ds.projectId !== projectId) await assertProjectAccess(ds.projectId, user).catch(() => { throw new NotFoundError(`Data set '${slug}'`); });
+  if (!ds?.activeSnapshotId) throw new ValidationError(`Data set '${slug}' has no data yet`);
+  return (await prisma.datasetRow.findMany({ where: { snapshotId: ds.activeSnapshotId }, take, orderBy: { idx: 'asc' }, select: { data: true } })).map(r => r.data as any);
+}
 
 export async function simulate(id: string, data: { decisionId: string; dataset?: string; input?: any; limit?: number; attach?: boolean }, user: AuthUser) {
-  const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
+  const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
   // running is open to everyone who can open the project; what it leaves behind (the product's last result, evidence on an approval) needs edit
   await assertProjectAccess(t.projectId, user);
+  const run = { projectId: t.projectId, userId: user.userId }; const left = new Set<string>();   // the person it runs for, and what was not performed
   const rule = await prisma.rule.findFirst({ where: { id: data.decisionId, topicId: id } });
   const flow = rule ? null : await prisma.flow.findFirst({ where: { id: data.decisionId, topicId: id } });
   if (!rule && !flow) throw new NotFoundError('Decision');
+  await mayRunTests(rule ? 'rule' : 'decision_flow', data.decisionId, t.projectId, user);
   if (data.attach) await assertEditItem(rule ? 'rule' : 'decision_flow', data.decisionId, user);
   const started = Date.now(); let result: any;
 
@@ -244,16 +259,14 @@ export async function simulate(id: string, data: { decisionId: string; dataset?:
     const input: any = { ...(data.input || {}) };
     // a data set fills the list the strategy's Items step reads
     if (data.dataset) {
-      const ds = await (await import('../data/datasets-runtime.js')).findDataset(t.projectId, data.dataset);
-      if (!ds?.activeSnapshotId) throw new ValidationError(`Data set '${data.dataset}' has no data yet`);
-      const rows = (await prisma.datasetRow.findMany({ where: { snapshotId: ds.activeSnapshotId }, take: 5000, orderBy: { idx: 'asc' }, select: { data: true } })).map(r => r.data as any);
+      const rows = await simulatedRows(t.projectId, data.dataset, user, 5000);
       const itemsNode = ((flow.graph as any)?.nodes || []).find((n: any) => n.type === 'items');
       const path = String(itemsNode?.data?.from || 'input.items').replace(/^input\./, '');
       input[path] = rows;
     }
-    const draft = await runArtifact(t.projectId, flow.id, input, { draft: true });
+    const draft = await rehearse(left, () => runArtifact(t.projectId, flow.id, input, { draft: true, userId: run.userId }));
     const hasLive = !!(await prisma.flowVersion.findFirst({ where: { flowId: flow.id, status: 'PUBLISHED' } }));
-    const live = hasLive ? await runArtifact(t.projectId, flow.id, input, {}) : null;
+    const live = hasLive ? await rehearse(left, () => runArtifact(t.projectId, flow.id, input, { userId: run.userId })) : null;
     const side = (r: any) => r ? { error: r.error, picked: (r.output?.picked || []).length, dropped: (r.output?.dropped || []).length, allocation: r.output?.allocation || null, chosen: (r.output?.picked || []).map(nameOf) } : null;
     const d = side(draft), l = side(live);
     const now = new Set(d?.chosen || []), before = new Set(l?.chosen || []);
@@ -263,16 +276,14 @@ export async function simulate(id: string, data: { decisionId: string; dataset?:
   } else {
     // a rule runs per row of the data set
     if (!data.dataset) throw new ValidationError('Choose a data set to simulate on');
-    const ds = await (await import('../data/datasets-runtime.js')).findDataset(t.projectId, data.dataset);
-    if (!ds?.activeSnapshotId) throw new ValidationError(`Data set '${data.dataset}' has no data yet`);
-    const rows = (await prisma.datasetRow.findMany({ where: { snapshotId: ds.activeSnapshotId }, take: Math.min(Number(data.limit) || 2000, 5000), orderBy: { idx: 'asc' }, select: { data: true } })).map(r => r.data as any);
+    const rows = await simulatedRows(t.projectId, data.dataset, user, Math.min(Number(data.limit) || 2000, 5000));
     const pub = await prisma.ruleVersion.findFirst({ where: { ruleId: rule!.id, status: 'PUBLISHED' as any }, orderBy: { version: 'desc' } });
     const dOut: any[] = [], lOut: any[] = []; const changed: any[] = []; let errors = 0; let firstError: string | null = null;
     for (const row of rows) {
-      const a = await (async () => { const { executeRule } = await import('../services/execute.service.js'); return ((await executeRule(rule!.id, row, {}, { userId: '__system__', email: 'simulation@xrules', tenantId: '*', roles: ['OWNER'] } as any)) as any).output; })().catch(e => { errors++; firstError ||= String(e?.response?.data?.error?.message || e?.response?.data?.error || e?.message || e); return { error: e.message }; });
+      const a = await (async () => { const { executeRule } = await import('../services/execute.service.js'); return ((await rehearse(left, () => executeRule(rule!.id, row, {}, { userId: '__system__', email: 'simulation@xrules', tenantId: '*', roles: ['OWNER'] } as any, { rule, by: run }))) as any).output; })().catch(e => { errors++; firstError ||= String(e?.response?.data?.error?.message || e?.response?.data?.error || e?.message || e); return { error: e.message }; });
       dOut.push(a);
       if (pub) {
-        const b = await runRuleDef(rule, pub.definition, row).catch(e => ({ error: e.message }));
+        const b = await rehearse(left, () => runRuleDef(rule, pub.definition, row, run)).catch(e => ({ error: e.message }));
         lOut.push(b);
         if (JSON.stringify(a) !== JSON.stringify(b) && changed.length < 50) changed.push({ name: nameOf(row), input: row, live: b, draft: a });
       }
@@ -280,7 +291,7 @@ export async function simulate(id: string, data: { decisionId: string; dataset?:
     result = { kind: 'rule', rows: rows.length, errors, firstError, draft: summarise(dOut), live: pub ? summarise(lOut) : null, liveVersion: pub?.version ?? null,
       changedCount: pub ? dOut.filter((o, i) => JSON.stringify(o) !== JSON.stringify(lOut[i])).length : null, changed };
   }
-  result = { ...result, decisionId: data.decisionId, dataset: data.dataset || null, ms: Date.now() - started, at: new Date().toISOString(), by: user.email || user.userId };
+  result = { ...result, notPerformed: [...left], decisionId: data.decisionId, dataset: data.dataset || null, ms: Date.now() - started, at: new Date().toISOString(), by: user.email || user.userId };
   if (await assertEditItem('topic', id, user).then(() => true, () => false)) await prisma.topic.update({ where: { id }, data: { lastSimulation: result } }).catch(() => {});
   if (data.attach) {
     const rv = await prisma.reviewRequest.findFirst({ where: { projectId: t.projectId, targetId: (rule ?? flow)!.id, status: 'PENDING' }, orderBy: { createdAt: 'desc' } });
@@ -295,7 +306,7 @@ const EMPTY_DEF: Record<string, any> = { DECISION_TABLE: { inputs: [], outputs: 
 
 /** Keep the topic's decisions as they are now as the baseline the next change is compared with. */
 export async function takeBaseline(id: string, data: { note?: string }, user: AuthUser) {
-  const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
+  const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
   await assertEditItem('topic', id, user);
   const rules = await prisma.rule.findMany({ where: { topicId: id, status: { not: 'ARCHIVED' as any } }, select: { id: true, name: true, definition: true } });
   const row = { projectId: t.projectId, takenBy: user.email || user.userId, note: data?.note || null, stages: (t.stages ?? undefined) as any, rules: Object.fromEntries(rules.map(r => [r.id, { name: r.name, definition: r.definition }])) as any, takenAt: new Date() };
@@ -306,8 +317,9 @@ export async function takeBaseline(id: string, data: { note?: string }, user: Au
 }
 
 export async function impact(id: string, data: { lineWord?: string; approveOutcome?: string }, user: AuthUser) {
-  const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
-  await assertProjectAccess(t.projectId, user);
+  const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
+  await mayRunTests('topic', id, t.projectId, user);
+  const run = { projectId: t.projectId, userId: user.userId }; const left = new Set<string>();
   // the baseline has its own record; an older one kept inside the topic settings still counts
   const kept = await prisma.topicBaseline.findUnique({ where: { topicId: id } });
   const base: any = kept ? { at: kept.takenAt.toISOString(), by: kept.takenBy, rules: kept.rules } : (t.settings as any)?.baseline;
@@ -330,7 +342,7 @@ export async function impact(id: string, data: { lineWord?: string; approveOutco
   const fail = (e: any) => ({ out: { outcome: 'Error', line: null, reasons: String(e?.message || e) }, steps: new Map() });
   const rows: any[] = [];
   for (const c of cases) {
-    const [b, a]: any[] = await Promise.all([runTopic(id, c.input, { overrides: over }).then(one).catch(fail), runTopic(id, c.input).then(one).catch(fail)]);
+    const [b, a]: any[] = await rehearse(left, () => Promise.all([runTopic(id, c.input, { overrides: over, run }).then(one).catch(fail), runTopic(id, c.input, { run }).then(one).catch(fail)]));
     const changed = JSON.stringify(b.out) !== JSON.stringify(a.out);
     const why: any[] = [];
     if (changed) for (const name of new Set([...b.steps.keys(), ...a.steps.keys()])) {
@@ -351,7 +363,7 @@ export async function impact(id: string, data: { lineWord?: string; approveOutco
     const mix: Record<string, number> = {}; xs.forEach((x: any) => { const o = String(x.outcome ?? 'error'); mix[o] = (mix[o] || 0) + 1; });
     return { cases: xs.length, approved: approved.length, approvalRate: xs.length ? approved.length / xs.length : 0, avgApprovedLine: lines.length ? lines.reduce((s: number, v: number) => s + v, 0) / lines.length : null, totalApprovedLine: lines.reduce((s: number, v: number) => s + v, 0), outcomes: mix };
   };
-  return { baselineAt: base.at, baselineBy: base.by, changedDecisions, before: sideStats('before'), after: sideStats('after'), changed: rows.filter(r => r.changed), lineWord };
+  return { baselineAt: base.at, baselineBy: base.by, changedDecisions, before: sideStats('before'), after: sideStats('after'), changed: rows.filter(r => r.changed), lineWord, notPerformed: [...left] };
 }
 
 /** Can this product be submitted: the one check behind the product's single Submit (and the server). */

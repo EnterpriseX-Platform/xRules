@@ -10,10 +10,11 @@ import { asRowError, StepFailedError } from './served.js';
 import { scoreUrl } from '../utils/public-url.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError, ForbiddenError } from '../utils/errors.js';
-import { assertEdit, assertProjectAccess } from '../services/_access.js';
+import { assertEdit, assertProjectAccess, assertView } from '../services/_access.js';
 import { assertRuleChange } from '../services/edit-any.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { hasTeam, TEAMS } from './teams.js';
+import { askFor, decideVersion, endRequest, usesRequests } from './version-requests.js';
 import { tableWords } from '../services/rule-tables.js';
 
 export type Contract = {
@@ -23,6 +24,14 @@ export type Contract = {
   description?: string;
 };
 const C = (r: any): Contract | null => (r?.outputSchema && typeof r.outputSchema === 'object' && (r.outputSchema as any)['x-contract']) || null;
+const sameJson = (a: any, b: any) => JSON.stringify(stable(a ?? null)) === JSON.stringify(stable(b ?? null));
+/** The part of the contract that decides an answer: which words are given back, and which version a segment runs. */
+const decides = (c: Contract) => [c.outputs, c.segments || []];
+/** A version from before the contract was kept with it takes the one that is in force, before that one is edited. */
+async function keepContract(item: any) {
+  const c = C(item); if (!c) return;
+  for (const v of await prisma.ruleVersion.findMany({ where: { ruleId: item.id }, select: { id: true, outputSchema: true } })) if (!C(v)) await prisma.ruleVersion.update({ where: { id: v.id }, data: { outputSchema: { ...((v.outputSchema as any) || {}), 'x-contract': c } as any } });
+}
 const FUNCS = new Set(['IF', 'SUM', 'AVG', 'MIN', 'MAX', 'COUNT', 'ROUND', 'ROUNDDOWN', 'ROUNDUP', 'LN', 'EXP', 'ITEM', 'ABS', 'AND', 'OR', 'NOT', 'ASSIGN', 'TODAY', 'DAYS', 'MONTHS', 'YEARS', 'LEN', 'UPPER', 'LOWER', 'TRUE', 'FALSE']);
 
 /** The words a calculation reads that none of its lines works out: the scorecard's inputs. */
@@ -46,27 +55,28 @@ export async function evaluate(item: any, version: number | 'latest' | 'draft', 
   const c = C(item); if (!c) throw new ValidationError(`${item?.name || 'This'} is not a scorecard`);
   const { runCalc, wordPaths, assertWorkedOut } = await import('../services/execute.service.js');
   const words = await wordPaths(item.projectId).catch(() => [] as string[]);
-  // the segment picks the version (a segment without one runs the version asked for)
-  let segment: string | null = null; let v = version;
-  for (const s of c.segments || []) {
+  const find = (v: number | 'latest') => (v === 'latest'
+    ? prisma.ruleVersion.findFirst({ where: { ruleId: item.id, status: 'PUBLISHED' as any }, orderBy: { version: 'desc' } })
+    : prisma.ruleVersion.findFirst({ where: { ruleId: item.id, version: Number(v), ...(approvedOnly && { status: 'PUBLISHED' as any }) } }));
+  // the segment picks the version (a segment without one runs the version asked for). Which segments there are was approved with that version
+  let segment: string | null = null; let v = version; const asked = version === 'draft' ? null : await find(version);
+  for (const s of (C(asked) || c).segments || []) {
     const r = runCalc({ lines: [{ name: '__segment', expr: s.when }] }, input, words);
     // for a caller: a condition that cannot be worked out would quietly score with the version of another segment
     if (approvedOnly && r._errors?.__segment) throw new StepFailedError([{ step: `${item.name}, segment ${s.label}`, message: String(r._errors.__segment.error) }], [], '');
     if (r.__segment === true || r.__segment === 1) { segment = s.label; if (s.version && version !== 'draft') v = s.version; break; }
   }
-  let def: any; let ver: number;
+  let def: any; let ver: number; let outputs = c.outputs;
   if (v === 'draft') { def = item.definition; ver = item.version; }
   else {
-    const rv = v === 'latest'
-      ? await prisma.ruleVersion.findFirst({ where: { ruleId: item.id, status: 'PUBLISHED' as any }, orderBy: { version: 'desc' } })
-      : await prisma.ruleVersion.findFirst({ where: { ruleId: item.id, version: Number(v), ...(approvedOnly && { status: 'PUBLISHED' as any }) } });
+    const rv = v === version ? asked : await find(v);
     if (!rv) throw new NotFoundError(`Scorecard version ${v}`);
-    def = rv.definition; ver = rv.version;
+    def = rv.definition; ver = rv.version; outputs = (C(rv) || c).outputs;                     // as they were approved with the version that answers
   }
   const out = runCalc(def, input, words);
   if (approvedOnly) assertWorkedOut(item, out);
-  const score = out[c.outputs.score]; const band = c.outputs.band ? out[c.outputs.band] : null;
-  const reasons = (c.outputs.reasons || []).filter(w => out[w] === 1 || out[w] === true || (Array.isArray(out[w]) && out[w].length)).flatMap(w => (Array.isArray(out[w]) ? out[w] : [w]));
+  const score = out[outputs.score]; const band = outputs.band ? out[outputs.band] : null;
+  const reasons = (outputs.reasons || []).filter(w => out[w] === 1 || out[w] === true || (Array.isArray(out[w]) && out[w].length)).flatMap(w => (Array.isArray(out[w]) ? out[w] : [w]));
   const id = band != null && typeof score === 'number' ? `${band}:${pad(score)}` : null;
   return { scorecard: c.code, version: ver, segment, score, band, reasons, scorecardId: id, errors: (out as any)._errors, words: out };
 }
@@ -84,15 +94,25 @@ async function consumers(item: any) {
     return { ruleId: r.id, topicId: r.topicId, topic: t?.name || '', product: t?.product || t?.name || '', pin: ref.pin, version: ref.version ?? null, mode: ref.mode }; });
 }
 
-function view(item: any, versions: any[], users: any[], canEdit: boolean, tenant = '') {
+/** The requests of versions, by version. Validation has to sign off only where a team does that. */
+async function asked(item: any, versions: any[]) {
+  const waits = new Set(versions.filter(v => v.status === 'DRAFT').map(v => v.id));                                          // a decided version keeps who signed it off
+  const all = await prisma.reviewRequest.findMany({ where: { targetType: 'scorecard_version', targetId: { in: versions.map(v => v.id) } }, select: { id: true, targetId: true, status: true, signedOffBy: true, signedOffAt: true }, orderBy: { createdAt: 'asc' } });
+  // the last request says how a version ended: its maker took it back, or it was refused
+  const last = new Map(all.map(r => [r.targetId, r.status])); for (const v of versions) if (v.status === 'ARCHIVED') v.takenBack = String(last.get(v.id)) === 'WITHDRAWN';
+  const rows = all.filter(r => (waits.has(r.targetId) ? r.status === 'PENDING' : r.signedOffAt)); if (!rows.length) return new Map<string, any>();
+  const ws = (await prisma.project.findUnique({ where: { id: item.projectId }, select: { workspaceId: true } }))!.workspaceId; const signs = await (await import('../services/access.service.js')).needsSignOff(ws, 'models');
+  return new Map(rows.map(r => [r.targetId, { id: r.id, signedOffBy: r.signedOffBy, signedOffAt: r.signedOffAt, waitsFor: signs && !r.signedOffAt ? 'Waiting for Model Validation' : 'Waiting for approval' }]));
+}
+function view(item: any, versions: any[], users: any[], canEdit: boolean, tenant = '', open = new Map<string, any>()) {
   const c = C(item)!;
   const approved = versions.filter(v => v.status === 'PUBLISHED');
   const latest = approved[0]?.version ?? null;
   return {
     id: item.id, name: item.name, code: c.code, description: c.description || item.description || '', ownerTeam: c.ownerTeam, approverTeam: c.approverTeam,
     inputs: ((item.inputSchema as any)?.words as string[]) || inputWords(item.definition), outputs: c.outputs, segments: c.segments || [],
-    latestApproved: latest, draftVersion: item.version, draftChanged: !approved[0] || JSON.stringify(approved[0].definition) !== JSON.stringify(item.definition),
-    versions: versions.map(v => ({ version: v.version, status: v.status === 'PUBLISHED' ? 'Approved' : v.status === 'ARCHIVED' ? 'Sent back' : 'Waiting for Model Validation', note: v.message, at: v.createdAt, by: v.createdById, approvedBy: (v.changeStats as any)?.approvedBy || null, approvedAt: (v.changeStats as any)?.approvedAt || null })),
+    latestApproved: latest, draftVersion: item.version, draftChanged: !approved[0] || !sameJson(approved[0].definition, item.definition) || !sameJson(decides(C(approved[0]) || c), decides(c)),
+    versions: versions.map(v => ({ version: v.version, status: v.status === 'PUBLISHED' ? 'Approved' : v.status === 'ARCHIVED' ? v.takenBack ? 'Withdrawn' : 'Sent back' : open.get(v.id)?.waitsFor ?? 'Waiting for Model Validation', review: open.has(v.id) ? { id: open.get(v.id).id, signedOffBy: open.get(v.id).signedOffBy, signedOffAt: open.get(v.id).signedOffAt } : null, note: v.message, at: v.createdAt, by: v.createdById, approvedBy: (v.changeStats as any)?.approvedBy || null, approvedAt: (v.changeStats as any)?.approvedAt || null })),
     products: users.map(u => ({ ...u, behind: latest != null && u.pin !== 'latest' && Number(u.pin) < latest })),
     // the inside is shown only to the owning team
     internals: canEdit ? { type: item.type, lines: (item.definition as any)?.lines?.length ?? 0, definition: item.definition } : null,
@@ -102,17 +122,18 @@ function view(item: any, versions: any[], users: any[], canEdit: boolean, tenant
 }
 
 export async function list(projectIdOrSlug: string, user: AuthUser) {
-  const p = await assertProjectAccess(projectIdOrSlug, user);
+  const p = await assertView(projectIdOrSlug, user, 'models');
   const items = (await prisma.rule.findMany({ where: { projectId: p.id, library: true } as any, orderBy: { name: 'asc' } })).filter(C);
   const out = [];
-  for (const it of items) out.push(view(it, await prisma.ruleVersion.findMany({ where: { ruleId: it.id }, orderBy: { version: 'desc' } }), await consumers(it), false, (user as any).tenant?.slug));
+  for (const it of items) { const vs = await prisma.ruleVersion.findMany({ where: { ruleId: it.id }, orderBy: { version: 'desc' } }); out.push(view(it, vs, await consumers(it), false, (user as any).tenant?.slug, await asked(it, vs))); }
   return out;
 }
 
 export async function get(id: string, user: AuthUser) {
-  const it = await itemOf(id); await assertProjectAccess(it.projectId, user);
+  const it = await itemOf(id); await assertView(it.projectId, user, 'models');
   const canEdit = await hasTeam(user, it.projectId, C(it)!.ownerTeam);
-  return view(it, await prisma.ruleVersion.findMany({ where: { ruleId: it.id }, orderBy: { version: 'desc' } }), await consumers(it), canEdit, (user as any).tenant?.slug);
+  const vs = await prisma.ruleVersion.findMany({ where: { ruleId: it.id }, orderBy: { version: 'desc' } });
+  return view(it, vs, await consumers(it), canEdit, (user as any).tenant?.slug, await asked(it, vs));
 }
 
 /** Make a scorecard from a product's calculation: it goes to the library (approved v1) and the product pins v1. */
@@ -130,12 +151,14 @@ export async function create(data: { ruleId: string; code: string; name?: string
   const item = await prisma.rule.findUniqueOrThrow({ where: { id: itemId } });
   const contract: Contract = { code: String(data.code), ownerTeam: data.ownerTeam || TEAMS.RISK, approverTeam: TEAMS.MV, outputs: data.outputs, segments: data.segments || [], description: data.description };
   await prisma.rule.update({ where: { id: itemId }, data: { name: data.name || item.name, inputSchema: { words: inputWords(item.definition) } as any, outputSchema: { ...((item.outputSchema as any) || {}), 'x-contract': contract } as any } });
+  await keepContract(await prisma.rule.findUniqueOrThrow({ where: { id: itemId } }));
   // the product stays on the version it runs today
   const v = (await prisma.ruleVersion.findFirst({ where: { ruleId: itemId, status: 'PUBLISHED' as any }, orderBy: { version: 'desc' } }))?.version ?? 1;
   for (const u of await prisma.rule.findMany({ where: { libraryRef: { path: ['itemId'], equals: itemId } } as any })) {
     const x: any = u.libraryRef; if (x.pin === 'latest') await prisma.rule.update({ where: { id: u.id }, data: { libraryRef: { ...x, pin: v } as any } });
     await keepRef(u.id, user.userId);
   }
+  await log({ ...item, name: data.name || item.name, outputSchema: { 'x-contract': contract } }, user, 'scorecard.create', { ownerTeam: contract.ownerTeam });
   return get(itemId, user);
 }
 
@@ -146,42 +169,54 @@ export async function update(id: string, data: { outputs?: Contract['outputs']; 
   if (!(await hasTeam(user, it.projectId, c.ownerTeam))) throw new ForbiddenError(`Only ${c.ownerTeam} changes this scorecard; products see its contract`);
   const next: Contract = { ...c, ...(data.outputs ? { outputs: data.outputs } : {}), ...(data.segments ? { segments: data.segments } : {}), ...(data.description !== undefined ? { description: data.description } : {}) };
   const def = data.definition ?? it.definition;
+  await keepContract(it);                                                     // callers keep the outputs and segments of the version they get
   await prisma.rule.update({ where: { id: it.id }, data: { definition: def, inputSchema: { words: inputWords(def) } as any, outputSchema: { ...((it.outputSchema as any) || {}), 'x-contract': next } as any } });
   const differs = (a: any, b: any) => JSON.stringify(stable(a ?? null)) !== JSON.stringify(stable(b ?? null)); const fields = [...(differs(def, it.definition) ? ['definition'] : []), ...(differs([next.outputs, next.segments], [c.outputs, c.segments]) ? ['outputSchema'] : []), ...(next.description !== c.description ? ['description'] : [])];
   if (fields.length) await (await import('../services/governance.service.js')).audit(it.projectId, user, 'rule.update', 'rule', it.id, { name: it.name, scorecard: c.code, fields });
   return get(it.id, user);
 }
 
+const log = async (it: any, user: AuthUser, action: string, meta: any = {}) => (await import('../services/governance.service.js')).audit(it.projectId, user, action, 'rule', it.id, { name: it.name, scorecard: C(it)?.code, ...meta });
+
 /** A new version from the draft, sent to Model Validation. */
 export async function newVersion(id: string, data: { note?: string }, user: AuthUser) {
   const it = await itemOf(id); await assertProjectAccess(it.projectId, user, 'write');
   if (!(await hasTeam(user, it.projectId, C(it)!.ownerTeam))) throw new ForbiddenError(`Only ${C(it)!.ownerTeam} makes a new version`);
   const last = await prisma.ruleVersion.findFirst({ where: { ruleId: it.id }, orderBy: { version: 'desc' } });
-  const version = (last?.version || 0) + 1;
-  await prisma.ruleVersion.create({ data: { ruleId: it.id, version, definition: it.definition as any, status: 'DRAFT' as any, message: data.note || `Version ${version}`, createdById: user.userId } });
+  const version = (last?.version || 0) + 1; await keepContract(it);
+  const v = await prisma.ruleVersion.create({ data: { ruleId: it.id, version, definition: it.definition as any, outputSchema: it.outputSchema as any, status: 'DRAFT' as any, message: data.note || `Version ${version}`, createdById: user.userId } });
   await prisma.rule.update({ where: { id: it.id }, data: { version } });
+  await log(it, user, 'scorecard.version', { version, note: data.note || null });
+  if (await usesRequests(it.projectId)) await askFor('scorecard_version', v.id, user, data.note);
   return get(it.id, user);
 }
 
-/** Model Validation approves (never the person who made the version). Products pinned to older versions are told. */
+/** With teams: Validation signs off, then an approver decides (version-requests.ts). Without: Model Validation approves, never the person who made the version. */
 export async function decide(id: string, version: number, data: { decision: 'approve' | 'reject'; note?: string }, user: AuthUser) {
   const it = await itemOf(id); await assertProjectAccess(it.projectId, user);
-  const c = C(it)!;
+  const c = C(it)!; const v = await prisma.ruleVersion.findFirst({ where: { ruleId: it.id, version: Number(version) } }); if (!v) throw new NotFoundError('Version');
+  if (await usesRequests(it.projectId)) { await decideVersion('scorecard_version', v.id, data, user); return get(it.id, user); }
   if (!(await hasTeam(user, it.projectId, c.approverTeam))) throw new ForbiddenError(`Only ${c.approverTeam} approves scorecard versions`);
-  const v = await prisma.ruleVersion.findFirst({ where: { ruleId: it.id, version: Number(version) } }); if (!v) throw new NotFoundError('Version');
   { const tm = await import('../services/testmode.service.js'); const ws = (await prisma.project.findUnique({ where: { id: it.projectId }, select: { workspaceId: true } }))?.workspaceId;
     await tm.assertActAsApprovalAllowed(user, ws);
     if (v.createdById === user.userId && !(await tm.sodBypass(user, ws, 'own scorecard version'))) throw new ForbiddenError('You made this version; someone else approves it');
     // a colleague may have made the version out of this person's edits
     if (data.decision === 'approve' && v.createdById !== user.userId && ws && await (await import('../services/governance.service.js')).wroteRule(it.id, it.projectId, user, ws, v.createdAt) && !(await tm.sodBypass(user, ws, 'own change'))) throw new ForbiddenError('You changed this scorecard since it was last approved; someone else approves it'); }
-  const approve = data.decision === 'approve';
-  await prisma.ruleVersion.update({ where: { id: v.id }, data: { status: (approve ? 'PUBLISHED' : 'ARCHIVED') as any, changeStats: { ...((v as any).changeStats || {}), approvedBy: user.email, approvedAt: new Date().toISOString(), note: data.note } as any } as any });
+  await settle(v.id, data.decision === 'approve', data.note, user); await endRequest('scorecard_version', v.id, it.projectId, data.decision === 'approve', data.note, user);
+  return get(it.id, user);
+}
+
+/** The version is approved, or sent back. Products pinned to older versions are told of an approved one. Sending back changes a version only
+ *  while it waits: what callers get by now, or what is gone, is not touched by the end of an old request. */
+export async function settle(versionId: string, approve: boolean, note: string | null | undefined, user: AuthUser) {
+  const v = await prisma.ruleVersion.findUnique({ where: { id: versionId } }); if (!approve && v?.status !== 'DRAFT') return; if (!v) throw new NotFoundError('Scorecard version'); const it = await prisma.rule.findUniqueOrThrow({ where: { id: v.ruleId } }); const c = C(it)!;
+  await prisma.ruleVersion.update({ where: { id: v.id }, data: { status: (approve ? 'PUBLISHED' : 'ARCHIVED') as any, changeStats: { ...((v as any).changeStats || {}), approvedBy: user.email, approvedAt: new Date().toISOString(), note } as any } as any });
   if (approve) {
     const proj = await prisma.project.findUnique({ where: { id: it.projectId }, select: { workspaceId: true } });
     for (const u of await consumers(it)) if (u.pin !== 'latest' && Number(u.pin) < v.version)
       await prisma.auditLog.create({ data: { workspaceId: proj!.workspaceId, userId: user.userId, action: 'scorecard.new_version', resource: 'topic', resourceId: u.topicId || '', details: { projectId: it.projectId, scorecard: c.code, scorecardId: it.id, version: v.version, pinned: u.pin, product: u.product } as any } }).catch(() => {});
   }
-  return get(it.id, user);
+  await log(it, user, approve ? 'scorecard.approve' : 'scorecard.reject', { version: v.version, note: note || null });
 }
 
 /** What a product would see on another version: its cases on the pinned version and on the new one, side by side. */
@@ -189,6 +224,9 @@ export async function impact(id: string, data: { topicId: string; version?: numb
   const it = await itemOf(id); await assertProjectAccess(it.projectId, user);
   const ref = (await prisma.rule.findMany({ where: { topicId: data.topicId, libraryRef: { path: ['itemId'], equals: it.id } } as any }))[0];
   if (!ref) throw new NotFoundError('This product does not use the scorecard');
+  const run = { projectId: ref.projectId as string, userId: user.userId };
+  if (!(await (await import('./scope.js')).canOpen(ref.projectId, user.userId))) throw new NotFoundError('Product');
+  const { rehearse } = await import('./reach-out.js'); const left = new Set<string>();
   const lib = await import('./library.js');
   const r: any = ref.libraryRef; const product = (await prisma.topic.findUnique({ where: { id: data.topicId } }))?.product || '';
   const target = data.version ?? (await prisma.ruleVersion.findFirst({ where: { ruleId: it.id }, orderBy: { version: 'desc' } }))?.version ?? it.version;
@@ -201,15 +239,15 @@ export async function impact(id: string, data: { topicId: string; version?: numb
   let approvedOld = 0, approvedNew = 0;
   const approved = (o: any) => /^approve/i.test(String(o?.outcome ?? o?.FinalDecision ?? ''));
   for (const k of cases) {
-    const a = await runTopic(data.topicId, k.input, { overrides: { [ref.id]: defOf(from) } }).catch((e: any) => ({ output: { error: e.message } } as any));
-    const b = await runTopic(data.topicId, k.input, { overrides: { [ref.id]: defOf(to) } }).catch((e: any) => ({ output: { error: e.message } } as any));
+    const a = await rehearse(left, () => runTopic(data.topicId, k.input, { overrides: { [ref.id]: defOf(from) }, run })).catch((e: any) => ({ output: { error: e.message } } as any));
+    const b = await rehearse(left, () => runTopic(data.topicId, k.input, { overrides: { [ref.id]: defOf(to) }, run })).catch((e: any) => ({ output: { error: e.message } } as any));
     if (approved(a.output)) approvedOld++; if (approved(b.output)) approvedNew++;
     const sa = a.output?.[c.outputs.score], sb = b.output?.[c.outputs.score];
     const changed = JSON.stringify([a.output?.outcome, a.output?.[c.outputs.band || '']]) !== JSON.stringify([b.output?.outcome, b.output?.[c.outputs.band || '']]);
     rows.push({ id: k.id, name: k.name, scoreBefore: sa, scoreAfter: sb, bandBefore: a.output?.[c.outputs.band || ''], bandAfter: b.output?.[c.outputs.band || ''], outcomeBefore: a.output?.outcome, outcomeAfter: b.output?.outcome, changed });
   }
   return { scorecard: c.code, from: from.version, to: to.version, total: rows.length, approvalBefore: rows.length ? approvedOld / rows.length : null, approvalAfter: rows.length ? approvedNew / rows.length : null,
-    changed: rows.filter(x => x.changed).length, rows };
+    changed: rows.filter(x => x.changed).length, rows, notPerformed: [...left] };
 }
 
 /** Adopt: the product takes the version (its cases must pass, see library.takeNew). */
@@ -224,13 +262,12 @@ export async function adopt(id: string, data: { topicId: string; version: number
   const t = await prisma.topic.findUnique({ where: { id: data.topicId } });
   const next = lib.materialize(ref.type, { definition: v.definition, version: v.version }, r.mode === 'extend' ? r.diff : undefined, t?.product || '').definition;
   const { dryRunTopic } = await import('./testing.js');
-  const cases = await dryRunTopic(data.topicId, { [ref.id]: next });
+  const cases = await dryRunTopic(data.topicId, { [ref.id]: next }, user.userId);
   const failed = cases.filter(c => !c.pass);
   if (failed.length && !data.force) return { adopted: false, version: v.version, total: cases.length, failed: failed.map(c => ({ name: c.name, checks: c.checks.filter(x => !x.ok).map(x => x.message) })) };
-  await prisma.rule.update({ where: { id: ref.id }, data: { libraryRef: { ...r, pin: v.version } as any } });
-  await lib.refresh(ref.id);
-  await (await import('../services/governance.service.js')).audit(ref.projectId, user, 'library.take', 'rule', ref.id, { name: ref.name, from: r.pin, to: v.version, failedCases: failed.length });
-  return { adopted: true, version: v.version, total: cases.length, failed: failed.length };
+  const waits = await lib.takeVersion(ref, { ...r, pin: v.version }, next);
+  await (await import('../services/governance.service.js')).audit(ref.projectId, user, 'library.take', 'rule', ref.id, { name: ref.name, from: r.pin, to: v.version, failedCases: failed.length, ...(waits && { waits }) });
+  return { adopted: true, waits, version: v.version, total: cases.length, failed: failed.length };
 }
 
 /** Score one input (studio "Try", and the standalone API for Risk backtesting / validation). */

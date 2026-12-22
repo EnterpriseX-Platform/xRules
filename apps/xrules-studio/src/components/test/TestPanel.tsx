@@ -3,6 +3,7 @@
 // Compare (what a change does to the answers). On a product everything runs the whole product; on a rule the product's cases
 // still run the product, while the rule's own cases and typed values run the rule alone.
 import { useMemo } from 'react';
+import Link from 'next/link';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useTerms } from '@/lib/terms';
@@ -56,12 +57,15 @@ export function TestPanel({ projectId, rule, topic, canWrite = true, canWritePro
   const switcher = <Segments label="Test view" value={addr.compare ? 'compare' : 'cases'} options={[{ value: 'cases', label: 'Cases' }, { value: 'compare', label: 'Compare' }]}
     onChange={v => addr.set({ compare: v === 'cases' ? null : topic ? 'baseline' : 'rule', case: null, ...(v === 'cases' && { rule: null, now: null, with: null, data: null }) })} />;
 
+  // many rows at once: the simulation of the product (Compare has its own link)
+  const views = topic ? <>{switcher}<Link href={`/p/${projectId}/topics/${topicId}/simulation`} className="h-10 px-4 inline-flex items-center text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">Simulation</Link></> : switcher;
+
   if (addr.compare) return <ComparePanel projectId={projectId} rule={rule} topic={topic} rules={rules} saved={saved} casesKnown={casesKnown} own={own} fields={fields} label={label} switcher={switcher} headSlot={headSlot} onSaveBaseline={onSaveBaseline} />;
   const failed = runRule.error ? <div className="mb-4"><Notice kind="error">{String((runRule.error as any).message)}</Notice></div> : null;
 
   if (topicId) return (
     <div className="space-y-8">
-      <TopicTests projectId={projectId} topicId={topicId} canWrite={canWriteProduct} address own={try_} switcher={switcher} headSlot={headSlot} decisions={topic?.decisions} onRun={ownCases.length ? () => runRule.mutate() : undefined}
+      <TopicTests projectId={projectId} topicId={topicId} canWrite={canWriteProduct} address own={try_} switcher={views} headSlot={headSlot} decisions={topic?.decisions} onRun={ownCases.length ? () => runRule.mutate() : undefined}
         outputs={(topic?.decisions || (rule ? [rule] : [])).flatMap(madeBy).map((n: string) => ({ path: n, name: n }))} />
       {failed}
       {rule && ownCases.length > 0 && <section><h2 className="m-0 mb-2 text-[16px] text-[#161616]">Cases of this rule alone</h2>{sheet}</section>}

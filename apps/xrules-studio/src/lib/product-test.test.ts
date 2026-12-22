@@ -1,7 +1,7 @@
 // npx tsx --test src/lib/product-test.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { answerRows, appliedIn, brokenLines, changedFirst, checksOf, expectedFrom, failingFirst, leafPaths, nextFailing, productFields, readPath, setBy, showValue, sideText, stampOf, stepErrors, stepValues, whyParts } from './product-test';
+import { answerRows, appliedIn, brokenLines, changedFirst, checksOf, expectedFrom, failingFirst, leafPaths, nextFailing, productFields, readPath, setBy, showValue, sideText, stampOf, stepErrors, stepValues, whyParts, gaveReason, linesFor } from './product-test';
 
 const c = (id: string, lastStatus: string, o: object = {}) => ({ id, name: id, lastStatus, ...o });
 const eq = (path: string, value: any) => ({ kind: 'equals', path, value });
@@ -44,6 +44,16 @@ test('what set a value: the last step that worked it out, or every step behind t
   assert.deepEqual(setBy(trace, 'outcome').map(t => t.id), ['r2']); assert.deepEqual(setBy(trace, 'SentAs').map(t => t.id), ['r2']);
   assert.deepEqual(setBy([...trace, { id: 'r6', name: 'Final', decision: 'Refer', output: {} }], 'outcome').map(t => t.id), ['r6']);
   assert.deepEqual(setBy(undefined, 'outcome'), []);
+});
+test('a value leads to its line: the lines of a table that applied, the line of a calculation that works it out', () => {
+  const ds = [{ id: 'r2', definition: { rules: [] } }, { id: 'r3', definition: { lines: [{ name: 'Income' }, { name: 'Limit' }] } }];
+  assert.deepEqual(linesFor(trace[1], 'outcome', ds), [3]); assert.deepEqual(linesFor(trace[2], 'Limit', ds), [2]);
+  // nothing in the trace says which line: the rule itself is opened, never a guessed line
+  assert.deepEqual(linesFor(trace[2], 'Other', ds), []); assert.deepEqual(linesFor(trace[0], 'Income', undefined), []);
+});
+test('a reason leads to the steps that gave it', () => {
+  const t = [...trace, { id: 'r7', name: 'Second', lines: [1], added: ['X9'], output: {} }];
+  assert.deepEqual(gaveReason(t, 'X9').map(x => x.id), ['r7']); assert.deepEqual(gaveReason(t, 'M01').map(x => x.id), ['r2']); assert.deepEqual(gaveReason(undefined, 'M01'), []);
 });
 test('a step that did nothing is known, and a rule that applied', () => {
   const k = { lastResult: { output: { _trace: trace } } };

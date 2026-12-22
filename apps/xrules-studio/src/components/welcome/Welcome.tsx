@@ -106,7 +106,7 @@ const CSS = `
 const INDEX: [string, string[]][] = [
   ['Write', ['Plain-language rules', 'Decision tables and lookups', 'Multi-step decisions on one map: policy, income, affordability, score, line, final', 'Reason codes and outcomes', 'Lists and nested data: any, every, count', 'Value sets', 'Models as words in rules, with model health']],
   ['Prove', ['Test cases, field by field', 'Impact before approval', 'Why this result, step by step', 'Simulation and what-if', 'Champion and challenger', 'Backtest on history', 'Decision date, reproducible runs']],
-  ['Release', ['Draft kept apart from production', 'Versions, compare, roll back', 'Approvals and audit trail', 'QA, UAT, PROD promotion', 'Live parameters with approval', 'Shared library, per-product settings', 'Roles: business, developer, approver']],
+  ['Release', ['Draft kept apart from production', 'Versions, compare, roll back', 'Approvals and audit trail', 'QA, UAT, PROD promotion', 'Live settings with approval', 'Shared library, per-product settings', 'Roles: business, developer, approver']],
   ['Run', ['OpenAPI 3 for every decision', 'Low-code decision flows', 'Export and import config bundles', 'CI/CD: validate, test, promote', 'Monitor traffic, decisions, data health', 'Alerts', 'On-premises or private cloud, on Kubernetes']],
 ];
 
@@ -389,7 +389,7 @@ export function Welcome() {
           <div className="w chap">
             <div>
               <div className="num mono">04 · Tuned in production</div>
-              <h2 className="h2" style={{ marginTop: 16 }}>Live parameters, <span className="serif">still approved</span>.</h2>
+              <h2 className="h2" style={{ marginTop: 16 }}>Live settings, <span className="serif">still approved</span>.</h2>
               <p style={P}>Some numbers move weekly. They change in production without a release, and every change still waits for a second person.</p>
             </div>
             <div className="paperpanel" style={{ padding: '8px 0' }}>

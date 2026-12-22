@@ -24,6 +24,7 @@ import { enterCall, isCallLoop, ownItem } from '../platform/call-chain.js';
 import { NotFoundError } from '../utils/errors.js';
 import { safeFetch } from '../utils/safe-fetch.js';
 import { assertModelReach, assertReach, deeper, tooDeep, type Run } from '../platform/scope.js';
+import { leaveOut, rehearsing, sendsWhat } from '../platform/reach-out.js';
 
 // Decision-flow data nodes (Data Layer):
 //   enrich    { dataset, forEach?: "input.items", key: ["{{item.itemCode}}","{{input.context.fiscalYear}}"],
@@ -281,6 +282,11 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
     let pickedHandle: string | undefined;
     const t0 = Date.now();
     let stepOut: any = undefined; let stepStatus: TraceStep['status'] = 'ok'; let stepNote: string | undefined;
+    // in a simulation a step that writes or sends is named in the result, not performed
+    const left = () => {
+      const what = rehearsing() ? sendsWhat(cur) : null; if (!what) return false;
+      leaveOut(stepLabel(cur) || cur.id, what); stepStatus = 'skipped'; stepNote = 'not performed in a simulation'; return true;
+    };
 
     try {
     switch (kind) {
@@ -382,7 +388,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         // the run itself is recorded with the call; a webhook, when set, gets the envelope (not awaited)
         const gw = await import('../platform/gateway-flow.js');
         ctx.envelope = gw.envelope(ctx);
-        if (data.webhook) safeFetch(String(data.webhook), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(ctx.envelope), signal: AbortSignal.timeout(NOTICE_MS) }).catch(() => {});
+        if (data.webhook && !left()) safeFetch(String(data.webhook), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(ctx.envelope), signal: AbortSignal.timeout(NOTICE_MS) }).catch(() => {});
         stepOut = { product: ctx.envelope.product, outcome: ctx.envelope.outcome, ...(ctx.__fired ? { branches: ctx.__fired.map((f: any) => `${f.step}: ${f.branch}`) } : {}) };
         break;
       }
@@ -433,6 +439,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
       case 'http': {
         // { method, url, body?, outputAs } — url and body may use {{...}} from the flow; the JSON reply is kept
         if (!data.url) throw new Error(`HTTP step '${cur.id}' has no URL`);
+        if (left()) { ctx[data.outputAs || 'http'] = null; break; }
         const method = String(data.method || 'GET').toUpperCase();
         const url = renderTemplate(String(data.url), ctx);
         const body = method === 'GET' || data.body == null ? undefined
@@ -482,7 +489,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         const customer = data.from ? readPath(ctx, String(data.from)) : (ctx.input?.body ?? ctx.input);
         await ownItem('model', opts.projectId, String(data.setId));
         const { decide } = await import('../platform/adaptive.js');
-        const r = await decide(String(data.setId), customer || {}, { record: data.record !== false, run: runOf(opts) });
+        const r = await decide(String(data.setId), customer || {}, { record: data.record !== false && !left(), run: runOf(opts) });
         ctx[data.outputAs || 'offers'] = r; stepOut = { decisionId: r.decisionId, offered: r.offers.map((o: any) => o.offer) };
         break;
       }
@@ -527,6 +534,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
       case 'dblookup': {
         // one query on a connection; {{...}} in the query come from the flow as parameters; the first row (or all rows) is kept
         if (!data.connection || !data.sql) { if (data.optional) { stepStatus = 'skipped'; stepNote = 'not set up'; break; } throw new Error(`Data lookup '${stepLabel(cur) || cur.id}' needs a connection and a query`); }
+        if (left()) { ctx[data.outputAs || 'found'] = null; break; }
         const { resolveBySlug } = await import('./connections.service.js');
         const { query } = await import('../data/connectors.js');
         const rc = await resolveBySlug(home(opts, 'Data lookup'), String(data.connection));
@@ -540,6 +548,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
       case 'dbwrite': {
         // one row to a table: [{ column, from | value }], upsert on key columns when given
         if (!data.connection || !data.table) { if (data.optional) { stepStatus = 'skipped'; stepNote = 'not set up'; break; } throw new Error(`Write to database '${stepLabel(cur) || cur.id}' needs a connection and a table`); }
+        if (left()) break;
         const { resolveBySlug } = await import('./connections.service.js');
         const { writeRows } = await import('../data/writers.js');
         const rc = await resolveBySlug(home(opts, 'Write to database'), String(data.connection));
@@ -617,8 +626,8 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
 
       case 'cache': {
         // keep a value for a while under a key (this server), or read it back
-        // a Studio run of the draft never leaves a value the API would read
-        const key = `${isServing() ? 'served' : 'draft'}|${opts.projectId || ''}|${renderTemplate(String(data.key || ''), ctx)}`;
+        // a Studio run of the draft, or a simulation, never leaves a value the API would read
+        const key = `${rehearsing() ? 'simulation' : isServing() ? 'served' : 'draft'}|${opts.projectId || ''}|${renderTemplate(String(data.key || ''), ctx)}`;
         if (data.mode === 'set') {
           FLOW_CACHE.set(key, { at: Date.now(), ttl: (Number(data.ttlSeconds) || 300) * 1000, v: readPath(ctx, String(data.from || 'decision')) });
           if (FLOW_CACHE.size > 5000) FLOW_CACHE.delete(FLOW_CACHE.keys().next().value as string);
@@ -634,6 +643,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
       case 'notify': {
         // a webhook (Teams / Slack incoming webhook or any URL) gets the message; not awaited unless asked
         if (!data.url) { stepStatus = 'skipped'; stepNote = 'no address set'; break; }
+        if (left()) break;
         const text = renderTemplate(String(data.message || '{{decision.outcome}}'), ctx);
         const p = safeFetch(String(data.url), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, ...(data.withData ? { data: ctx.envelope ?? ctx.decision ?? null } : {}) }), signal: AbortSignal.timeout(NOTICE_MS) });
         if (data.wait) { const r = await p; stepOut = { status: r.status }; } else { p.catch(() => {}); stepOut = { sent: true }; }
@@ -653,7 +663,9 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         // ordered branches, the first that matches wins; each branch is its own out port, "else" when none match
         const branches: any[] = Array.isArray(data.branches) ? data.branches : [];
         const scope = { ...ctx, Math, Date, JSON };
-        const hit = branches.find(b => { return b?.condition ? holds(String(b.condition), scope) : false; });
+        let hit = branches.find(b => { return b?.condition ? holds(String(b.condition), scope) : false; });
+        // a product asked for by another of its addresses: the branch may still name it by the old one
+        if (!hit && data.gateway && opts.projectId) hit = await (await import('../platform/gateway-flow.js')).branchFor(opts.projectId, branches, ctx.input);
         pickedHandle = hit ? String(hit.id) : 'else';
         const fired = { step: data.label || 'Condition', branch: hit ? (hit.label || hit.condition) : 'Otherwise' };
         (ctx.__fired = ctx.__fired || []).push(fired);
@@ -697,7 +709,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         const need = jd.wait === 'any' ? 1 : jd.wait === 'first' ? Math.max(1, Math.min(children.length, Number(jd.n) || 1)) : children.length;
         const limit = Math.max(1, Number(data.limit) || children.length);
         const branchName = (c: { target: string; sourceHandle?: string }) => stepLabel(nodeById.get(c.target)) || c.target;
-        type Res = { name: string; order: number; ok: boolean; added?: any; error?: string; said?: string; ms: number };
+        type Res = { name: string; order: number; ok: boolean; added?: any; error?: string; said?: string; e?: any; ms: number };
         const done: Res[] = [];
         const result = await new Promise<Res[]>(resolve => {
           let next = 0; let running = 0; let finished = false;
@@ -714,7 +726,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
                   for (const [k, v] of Object.entries(bctx)) if (k !== 'input' && snapshot[k] !== v) added[k] = v;
                   done.push({ name: branchName(c), order: i, ok: true, added, ms: Date.now() - tb });
                 })
-                .catch((e: any) => done.push({ name: branchName(c), order: i, ok: false, error: String(e?.message || e), said: callerText(e), ms: Date.now() - tb }))
+                .catch((e: any) => done.push({ name: branchName(c), order: i, ok: false, error: String(e?.message || e), said: callerText(e), e, ms: Date.now() - tb }))
                 .finally(() => { running--; if (done.filter(x => x.ok).length >= need || done.length === children.length) finish(); else launch(); });
             }
           };
@@ -723,7 +735,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         // deterministic: answers in the order of the lines, whatever finished first
         const ok = result.filter(r => r.ok).sort((x, y) => x.order - y.order);
         const failed = result.filter(r => !r.ok).sort((x, y) => x.order - y.order);
-        const circle = failed.find(r => tooDeep(r.error)); if (circle) throw new Error(circle.error);
+        const circle = failed.find(r => tooDeep(r.e)); if (circle) throw circle.e;   // as it is: its code tells the caller what is wrong
         const missing = children.map((c, i) => ({ name: branchName(c), order: i })).filter(x => !result.some(r => r.order === x.order));
         // a line's answer: the one value it made (bookkeeping such as the release or the fired branches left aside)
         const META = new Set(['release', '__fired', 'route', 'envelope', 'arm']);

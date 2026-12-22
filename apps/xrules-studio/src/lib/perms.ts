@@ -37,6 +37,7 @@ export function effectiveRights(p: Perms): Record<string, string[]> {
   if (p.teams?.length) return { ...(p.rights || {}), cap: Object.keys(p.capabilities || {}).filter(k => p.capabilities![k]) };
   const r: Record<string, string[]> = {};
   const add = (area: string, ...acts: string[]) => { r[area] = Array.from(new Set([...(r[area] || []), ...acts])); };
+  if (p.role) for (const a of ['products', 'shared_rules', 'models']) add(a, 'view');   // everyone of the organization may read these
   if (p.write) { add('products', 'edit', 'submit'); add('shared_rules', 'edit', 'submit'); add('models', 'edit', 'submit'); add('data', 'edit'); add('live_params', 'propose'); }
   if (p.approve) { add('products', 'approve'); add('shared_rules', 'approve'); add('models', 'approve'); add('integration', 'approve'); add('live_params', 'approve'); }
   if (p.integrate) add('integration', 'edit', 'submit');
@@ -46,7 +47,7 @@ export function effectiveRights(p: Perms): Record<string, string[]> {
 }
 
 export type Area = 'products' | 'shared_rules' | 'models' | 'data' | 'integration' | 'release' | 'live_params' | 'audit';
-export type Act = 'view' | 'use' | 'edit' | 'submit' | 'validate' | 'approve' | 'release' | 'propose';
+export type Act = 'view' | 'edit' | 'submit' | 'validate' | 'approve' | 'release' | 'propose';
 export interface Where { projectId?: string; product?: string | null; topicId?: string | null; ruleId?: string; flowId?: string; tags?: string[];
   /** the person's role in the project (ADMIN, EDITOR, VIEWER): it is checked first, a team never widens it */
   role?: string | null }
@@ -55,7 +56,7 @@ export interface Where { projectId?: string; product?: string | null; topicId?: 
  *  changes to integration are also for the administrator of the project (platform/teams assertRight); sending for approval
  *  asks the organization role alone (services/governance.service submit), putting live without approval does not (assertPublisher). */
 function byRole(p: Perms, area: Area, action: Act, role?: string | null): boolean {
-  if (p.admin || action === 'view' || action === 'use') return true;
+  if (p.admin || action === 'view') return true;
   if (action === 'approve' || action === 'validate') return p.approve;
   if (area === 'live_params') return action === 'propose' && p.tune;
   if (area === 'release') return !!p.release || role === 'ADMIN';
@@ -67,7 +68,7 @@ function byRole(p: Perms, area: Area, action: Act, role?: string | null): boolea
 
 /** May this person do this here? The same decision as the API (services/access.service decide), for buttons and fields. */
 export function mayDo(p: Perms, area: Area, action: Act = 'edit', at: Where = {}): boolean {
-  if (at.role === 'VIEWER' && !['view', 'use', 'approve', 'validate'].includes(action)) return false;
+  if (at.role === 'VIEWER' && !['view', 'approve', 'validate'].includes(action)) return false;
   if (p.everything) return true;
   if (!p.teams?.length) return byRole(p, area, action, at.role);
   let key: string = area;

@@ -9,12 +9,13 @@
 // The maths runs in apps/xrules-ml (scikit-learn) at XRULES_ML_URL; this module owns data, versions and access.
 import { prisma } from '../config/database.js';
 import { AppError, ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
-import { assertEditItem, assertProjectAccess } from '../services/_access.js';
+import { assertEditItem, assertProjectAccess, assertView } from '../services/_access.js';
 import { assertEditAny } from '../services/edit-any.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { registerHandler, enqueue } from './queue.js';
 import { writeSnapshot, activate } from '../data/datasets-runtime.js';
 import { resolveRef } from './scope.js';
+import { askFor, endRequest, usesRequests } from './version-requests.js';
 
 // training data is made by whoever keeps the data, and by the people who make the models from it
 const mayMakeData = (projectId: string, user: AuthUser) => assertEditAny(projectId, user, ['data', 'models']);
@@ -97,7 +98,7 @@ const fmtVersion = (v: any) => ({ id: v.id, modelId: v.modelId, version: v.versi
 async function modelFor(id: string, user: AuthUser, perm: 'read' | 'edit' = 'read') {
   const m = await prisma.model.findFirst({ where: { OR: [{ id }, { slug: id }] } });
   if (!m) throw new NotFoundError('Model');
-  await (perm === 'edit' ? assertEditItem('model', m.id, user) : assertProjectAccess(m.projectId, user));
+  await (perm === 'edit' ? assertEditItem('model', m.id, user) : assertView(m.projectId, user, 'models'));
   return m;
 }
 
@@ -111,7 +112,7 @@ export async function listVersions(modelId: string, user: AuthUser) {
 export async function getVersion(versionId: string, user: AuthUser) {
   const v = await prisma.modelVersion.findUnique({ where: { id: versionId }, include: { model: true } });
   if (!v) throw new NotFoundError('Model version');
-  await assertProjectAccess(v.model.projectId, user);
+  await assertView(v.model.projectId, user, 'models');
   return { ...fmtVersion(v), signOff: (v.report as any)?.signOff || null, publishBlocks: (await publishRules(v.model, user))(v), model: { id: v.model.id, slug: v.model.slug, name: v.model.name, config: v.model.config } };
 }
 
@@ -173,8 +174,8 @@ async function publishRules(m: { id: string; projectId: string }, user: AuthUser
   const ws = (await prisma.project.findUnique({ where: { id: m.projectId }, select: { workspaceId: true } }))!.workspaceId;
   const review = await reviewRequired(m.projectId);
   const right = async (action: 'approve' | 'edit') => (await acc.can(user, 'models', action, { workspaceId: ws, projectId: m.projectId })).allowed;
-  // no approval in this organization: whoever makes models puts them live, as before
-  const may = !(await acc.teamsOf(ws, user)).length ? await assertProjectAccess(m.projectId, user, 'write').then(() => true, () => false) : await right('approve') || (!review && await right('edit'));
+  // no approval in this organization: whoever makes models puts them live, as before. Where a version goes live by a request, the approve right decides
+  const may = await usesRequests(m.projectId) ? await right('approve') : !(await acc.teamsOf(ws, user)).length ? await assertProjectAccess(m.projectId, user, 'write').then(() => true, () => false) : await right('approve') || (!review && await right('edit'));
   const signOff = review && await acc.needsSignOff(ws, 'models');
   const ownOk = async () => (!tm.isProd() && !!(await bg.activeSession(ws, user.userId).catch(() => null)) && await bg.allowSelfApprove(ws)) || (apply ? await tm.sodBypass(user, ws, 'own model version') : await tm.adminBypass(user, ws));
   const bypass = review ? await ownOk() : true;
@@ -182,6 +183,7 @@ async function publishRules(m: { id: string; projectId: string }, user: AuthUser
     ...(may ? [] : ['you are not an approver of models here']),
     ...(review && v.createdById === user.userId && !bypass ? ['you made this version, so someone else publishes it'] : []),
     ...(signOff && !v.report?.signOff ? ['Validation has not signed off'] : []),
+    ...(signOff && v.report?.signOff?.userId === user.userId && !bypass ? ['you signed it off, so someone else publishes it'] : []),
   ];
 }
 
@@ -197,10 +199,30 @@ export async function signOffVersion(versionId: string, note: string | undefined
   const rep: any = v.report || {};
   if (rep.signOff) throw new ValidationError(`already signed off by ${rep.signOff.by}`);
   if (v.createdById === user.userId && !(await (await import('../services/testmode.service.js')).sodBypass(user, p.workspaceId, 'own model version'))) throw new ForbiddenError('You made this version; someone else signs it off');
-  const signOff = { by: user.email || user.userId, userId: user.userId, at: new Date().toISOString(), note: String(note || '').trim().slice(0, 2000) || null };
-  await prisma.modelVersion.update({ where: { id: v.id }, data: { report: { ...rep, signOff } } });
-  await logModel(v.model, user, 'model.signoff', { version: v.version, note: signOff.note });
+  // with teams the sign-off is a step of the request in Approvals, which writes it here as well
+  if (await usesRequests(p.id)) await (await import('../services/governance.service.js')).signOff((await askFor('model_version', v.id, user, undefined, true)).id, note, user);
+  else await markSigned(v.id, note, user);
   return getVersion(v.id, user);
+}
+export async function markSigned(versionId: string, note: string | undefined, user: AuthUser) {
+  const v = await prisma.modelVersion.findUniqueOrThrow({ where: { id: versionId }, include: { model: true } });
+  const signOff = { by: user.email || user.userId, userId: user.userId, at: new Date().toISOString(), note: String(note || '').trim().slice(0, 2000) || null };
+  await prisma.modelVersion.update({ where: { id: v.id }, data: { report: { ...((v.report as any) || {}), signOff } } });
+  await logModel(v.model, user, 'model.signoff', { version: v.version, note: signOff.note });
+}
+
+/** A request that is sent back or withdrawn takes its sign-off along: what went wrong is looked at again. A version that is live keeps it. */
+export async function clearSignOff(versionId: string) {
+  const v = await prisma.modelVersion.findUnique({ where: { id: versionId }, select: { status: true, report: true } }); if (!v || v.status === 'PUBLISHED' || !(v.report as any)?.signOff) return;
+  const { signOff: _ended, ...report } = v.report as any; await prisma.modelVersion.update({ where: { id: versionId }, data: { report } });
+}
+
+/** The headline number of a version against the pass mark of its model. */
+function marks(v: { report?: any; model: { config?: any } }) { const gate = v.model.config?.gate; const metric = gate?.metric || HEADLINE[v.report?.task]; return { gate, metric, value: v.report?.metrics?.[metric] }; }
+/** Why the evaluation does not let this version go live; null = it does. */
+export function belowGate(v: { report?: any; model: { config?: any } }): string | null {
+  const { gate, metric, value } = marks(v);
+  return gate?.min !== undefined && (value === undefined || value === null || Number(value) < Number(gate.min)) ? `Evaluation gate: ${metric} ${value ?? 'n/a'} is below ${gate.min}` : null;
 }
 
 /** Publish one version: the rules above, and the model's evaluation gate (model.config.gate = { metric, min }). */
@@ -213,19 +235,22 @@ export async function publish(versionId: string, user: AuthUser) {
   if (blocks.length) throw new ForbiddenError(`Cannot publish: ${blocks.join('; ')}`);
   await (await import('../services/testmode.service.js')).assertActAsApprovalAllowed(user, (await prisma.project.findUnique({ where: { id: v.model.projectId }, select: { workspaceId: true } }))!.workspaceId);
   if (v.status !== 'READY' && v.status !== 'RETIRED') throw new ValidationError(`Version ${v.version} is ${v.status.toLowerCase()}`);
-  const rep: any = v.report || {};
-  const gate: any = (v.model.config as any)?.gate;
-  const metric = gate?.metric || HEADLINE[rep.task];
-  const value = rep.metrics?.[metric];
-  if (gate?.min !== undefined && (value === undefined || value === null || Number(value) < Number(gate.min)))
-    throw new ValidationError(`Evaluation gate: ${metric} ${value ?? 'n/a'} is below ${gate.min}`);
+  const below = belowGate(v); if (below) throw new ValidationError(below);       // before a request is made that nobody could approve
+  // with teams a version goes live by the approval of a request, the same one as in Approvals
+  if (await usesRequests(v.model.projectId)) await (await import('../services/governance.service.js')).decide((await askFor('model_version', v.id, user, undefined, true)).id, 'APPROVED', undefined, user);
+  else { await putLive(v.id, user); await endRequest('model_version', v.id, v.model.projectId, true, null, user); }
+  return getVersion(v.id, user);
+}
+/** The version goes live in place of the one before it, when its evaluation is good enough. */
+export async function putLive(versionId: string, user: AuthUser) {
+  const v = await prisma.modelVersion.findUniqueOrThrow({ where: { id: versionId }, include: { model: true } }); const rep: any = v.report || {}; const { metric, value } = marks(v);
+  const below = belowGate(v); if (below) throw new ValidationError(below);
   await prisma.$transaction([
     prisma.modelVersion.updateMany({ where: { modelId: v.modelId, status: 'PUBLISHED' }, data: { status: 'RETIRED' } }),
     prisma.modelVersion.update({ where: { id: v.id }, data: { status: 'PUBLISHED', publishedAt: new Date() } }),
     prisma.model.update({ where: { id: v.modelId }, data: { status: 'ACTIVE', version: String(v.version) } }),
   ]);
   await logModel(v.model, user, 'model.publish', { version: v.version, ...(value !== undefined ? { [metric]: value } : {}), ...(rep.signOff ? { signedOffBy: rep.signOff.by } : {}) });
-  return getVersion(v.id, user);
 }
 
 export async function setGate(modelId: string, gate: { metric?: string; min?: number | null }, user: AuthUser) {
@@ -289,6 +314,7 @@ export async function importArtifact(modelId: string, body: { fileName?: string;
 export async function setInputMap(modelId: string, map: Record<string, string>, user: AuthUser) {
   const m = await modelFor(modelId, user, 'edit');
   const clean = Object.fromEntries(Object.entries(map || {}).filter(([k, v]) => k && typeof v === 'string' && v.trim()).map(([k, v]) => [k, v.trim()]));
+  if (await (await import('./model-changes.js')).holdChange(m as any, { inputMap: clean }, user)) return { inputMap: (m.config as any)?.inputMap || {}, waiting: clean };
   await prisma.model.update({ where: { id: m.id }, data: { config: { ...(m.config as any || {}), inputMap: clean } } });
   await logModel(m, user, 'model.input_map', { from: (m.config as any)?.inputMap ?? null, to: clean });
   return { inputMap: clean };
@@ -297,7 +323,7 @@ export async function setInputMap(modelId: string, map: Record<string, string>, 
 export async function tryPredict(versionId: string, rows: any[], user: AuthUser) {
   const v = await prisma.modelVersion.findUnique({ where: { id: versionId }, include: { model: true } });
   if (!v) throw new NotFoundError('Model version');
-  await assertProjectAccess(v.model.projectId, user);
+  await assertView(v.model.projectId, user, 'models');
   return predict(v.model.projectId, v.model.id, rows, { versionId });
 }
 
@@ -321,7 +347,7 @@ export async function publicPredict(workspaceId: string, name: string, version: 
 export async function versionApi(versionId: string, user: AuthUser) {
   const v = await prisma.modelVersion.findUnique({ where: { id: versionId }, include: { model: { include: { project: { include: { workspace: { select: { slug: true } } } } } } } });
   if (!v) throw new NotFoundError('Model version');
-  await assertProjectAccess(v.model.projectId, user);
+  await assertView(v.model.projectId, user, 'models');
   const map: Record<string, string> = (v.config as any)?.kind ? (v.model.config as any)?.inputMap || {} : {};
   const inputs: any[] = (await onVersion(v, '/describe')).data.inputs.map((i: any) => ({ ...i, name: map[i.name] || i.name }));
   const row: any = {};

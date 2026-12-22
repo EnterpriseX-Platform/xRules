@@ -11,6 +11,7 @@ import { afterSharedSave } from '@/lib/saved-note';
 import { readTable } from '@/lib/termImport';
 import { useCan } from '@/lib/perms';
 import { ReadOnly } from '@/components/rule/ReadOnly';
+import type { FrameHeadProps } from '@/components/ui/frame';
 
 type Row = { code: string; label: string; extra: Record<string, any> };
 type VSet = { id: string; name: string; columns: string[]; rows: Row[]; groups: Record<string, string[]>; version: number; words?: { id: string; term: string }[] };
@@ -27,17 +28,17 @@ export function rowsFromTable(table: any[][]): { columns: string[]; rows: Row[] 
   return { columns, rows };
 }
 
-export function ValueSets({ projectId }: { projectId: string }) {
+export function ValueSets({ projectId, head }: { projectId: string; head?: (h: Pick<FrameHeadProps, 'primary' | 'actions' | 'more'>) => React.ReactNode }) {
   const { data: sets = [] } = useQuery({ queryKey: ['value-sets', projectId], queryFn: () => api.get<VSet[]>(`/platform/value-sets?project_id=${projectId}`) });
   const mayEdit = useCan({ projectId })('data');
   const [open, setOpen] = useState<VSet | 'new' | null>(null);
-  const del = useListRemove<VSet>({ queryKey: ['value-sets', projectId], also: [['vocab', projectId]], noun: 'value set', name: s => `"${s.name}"`,
+  const del = useListRemove<VSet>({ queryKey: ['value-sets', projectId], also: [['vocab', projectId]], noun: 'list of values', name: s => `"${s.name}"`,
     remove: s => api.post(`/platform/value-sets/${s.id}/remove`, {}), restore: s => api.post(`/platform/value-sets/${s.id}/restore`, {}) });
   return (
     <div className="space-y-4">
-      {mayEdit && <div className="flex gap-2"><Btn onClick={() => setOpen('new')}>Add value set</Btn></div>}
+      {head?.({ primary: mayEdit && <Btn onClick={() => setOpen('new')}>Add list of values</Btn> })}
       {open && <SetForm projectId={projectId} mayEdit={mayEdit} set={open === 'new' ? null : open} onClose={() => setOpen(null)} />}
-      <Table head={['Value set', 'Values', 'Extra columns', 'Groups', 'Words using it', 'Version', '']} empty={(sets as VSet[]).length ? undefined : <span className="text-[#6f6f6f]">No value sets yet</span>}>
+      <Table head={['List', 'Values', 'Extra columns', 'Groups', 'Used by', 'Version', '']} empty={(sets as VSet[]).length ? undefined : <span className="text-[#6f6f6f]">No lists of values yet</span>}>
         {(sets as VSet[]).map(s => (
           <tr key={s.id} className={del.isRemoved(s) ? 'text-[#8d8d8d] [&>td:not(:last-child)]:line-through' : 'cursor-pointer hover:bg-[#f4f4f4]'} onClick={() => !del.isBusy(s) && !del.isRemoved(s) && setOpen(s)}>
             <Td>{s.name}</Td>
@@ -80,7 +81,7 @@ function SetForm({ projectId, mayEdit, set, onClose }: { projectId: string; mayE
   const dup = rows.map(r => r.code.trim()).filter((c, i, a) => c && a.indexOf(c) !== i);
   const th = 'h-10 px-2 text-left text-[12px] font-semibold bg-[#e0e0e0] whitespace-nowrap';
   return (
-    <Modal title={set ? `Value set ${set.name}` : 'Add value set'} wide="xl" onClose={onClose} onSubmit={mayEdit ? () => save.mutate() : undefined} submitLabel={set ? 'Save' : 'Add'}
+    <Modal title={set ? set.name : 'Add list of values'} wide="xl" onClose={onClose} onSubmit={mayEdit ? () => save.mutate() : undefined} submitLabel={set ? 'Save' : 'Add'}
       submitDisabled={!name.trim() || !rows.length || dup.length > 0 || save.isPending} error={save.error ? String((save.error as any).message) : err}>
       <ReadOnly when={!mayEdit} className="space-y-4">
       <Input id="vs-name" label="Name" value={name} onChange={setName} placeholder="Business types" />
@@ -127,9 +128,9 @@ function SetForm({ projectId, mayEdit, set, onClose }: { projectId: string; mayE
       </ReadOnly>
       {set && <div>
         <div className="text-[14px] mb-2">Where used</div>
-        {!usage ? null : !usage.words.length ? <span className="text-[#6f6f6f]">No word uses this set yet</span> : <div className="space-y-1 text-[14px]">
-          <div>Words: {usage.words.map((w: any) => w.term).join(', ')}</div>
-          <div className="flex flex-wrap gap-x-3 gap-y-1 items-center">Decisions: {usage.decisions.length ? usage.decisions.map((d: any) => <Chip key={d.id} item={{ kind: 'decision', id: d.id, name: d.name, href: d.href }} />) : <span className="text-[#6f6f6f]">none yet</span>}</div>
+        {!usage ? null : !usage.words.length ? <span className="text-[#6f6f6f]">Not used yet</span> : <div className="space-y-1 text-[14px]">
+          <div>Data: {usage.words.map((w: any) => w.term).join(', ')}</div>
+          <div className="flex flex-wrap gap-x-3 gap-y-1 items-center">Rules: {usage.decisions.length ? usage.decisions.map((d: any) => <Chip key={d.id} item={{ kind: 'decision', id: d.id, name: d.name, href: d.href }} />) : <span className="text-[#6f6f6f]">none yet</span>}</div>
         </div>}
       </div>}
     </Modal>

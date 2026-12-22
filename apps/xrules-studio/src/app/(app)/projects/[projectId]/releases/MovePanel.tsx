@@ -7,10 +7,10 @@ import { api } from '@/lib/api';
 import { Status, type Tone } from '@/components/ui/frame';
 import { byKind, type Change, type Check, type Rel } from '@/lib/release-moves';
 
-const KIND_LABEL: Record<string, string> = { words: 'Words', valueSets: 'Value sets', reasonCodes: 'Reason codes', productSettings: 'Settings', topics: 'Topics', rules: 'Rules', flows: 'Flows', apis: 'APIs', testCases: 'Test cases', connections: 'Connections' };
-const ONE: Record<string, string> = { topics: 'topic', rules: 'rule', flows: 'flow', apis: 'API', testCases: 'test case' };
+const KIND_LABEL: Record<string, string> = { words: 'Data', valueSets: 'Lists of values', reasonCodes: 'Reasons', productSettings: 'Settings', topics: 'Products', rules: 'Rules', flows: 'Flows', apis: 'APIs', testCases: 'Test cases', connections: 'Connections' };
+const ONE: Record<string, string> = { topics: 'product', rules: 'rule', flows: 'flow', apis: 'API', testCases: 'test case' };
 const many = (n: number, k: string) => `${n} ${n === 1 ? ONE[k] : k === 'apis' ? 'APIs' : KIND_LABEL[k].toLowerCase()}`;
-/** "3 topics · 12 rules · 2 flows" */
+/** "3 products · 12 rules · 2 flows" */
 export const contents = (r: any) => r.manifest?.counts
   ? ['topics', 'rules', 'flows', 'apis', 'testCases'].filter(k => r.manifest.counts[k]).map(k => many(r.manifest.counts[k], k)).join(' · ')
   : `${many(r.manifest?.rules?.length ?? 0, 'rules')} · ${many(r.manifest?.flows?.length ?? 0, 'flows')} · versions only`;

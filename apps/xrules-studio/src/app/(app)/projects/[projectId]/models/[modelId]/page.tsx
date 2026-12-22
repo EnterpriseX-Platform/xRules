@@ -103,7 +103,7 @@ function TrainTab({ modelId, projectId, onStarted, last }: { modelId: string; pr
         {ds && prep?.steps?.length > 0 && <div className="mt-4"><div className="text-[12px] text-[#525252] mb-1.5">Preparation (part of the model)</div>
           <StepList steps={prep.steps.map((s: any) => ({ label: opLabel(s.op), text: describeStep(s) }))} /></div>}
       </Panel>
-      <Panel title="2 · Model and parameters">
+      <Panel title="2 · Model and settings">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
           <div><div className="text-[12px] text-[#525252] mb-1.5">Algorithm</div><Dropdown value={f.algorithm} onChange={v => { train.reset(); setF({ ...f, algorithm: v }); }} placeholder="Choose an algorithm"
             options={(cat?.algorithms || []).map((a: any) => ({ value: a.id, label: a.label, hint: a.task }))} /></div>
@@ -115,7 +115,7 @@ function TrainTab({ modelId, projectId, onStarted, last }: { modelId: string; pr
           ))}
         </div>
         {algo && Object.keys(algo.params).length > 0 && algo.task !== 'clustering' && <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
-          <div><div className="text-[12px] text-[#525252] mb-1.5">Parameter search</div><Dropdown id="tr-search-type" value={f.searchType} onChange={v => setF({ ...f, searchType: v })}
+          <div><div className="text-[12px] text-[#525252] mb-1.5">Settings search</div><Dropdown id="tr-search-type" value={f.searchType} onChange={v => setF({ ...f, searchType: v })}
             options={[{ value: 'grid', label: 'Grid', hint: 'every combination' }, { value: 'random', label: 'Random', hint: 'a number of rounds' }]} />
             {f.searchType === 'random' && <div className="mt-4"><Input id="tr-rounds" label="Rounds" mono value={f.rounds} onChange={(v: string) => setF({ ...f, rounds: v })} /><FieldError>{said('search.iterations')}</FieldError></div>}</div>
           <div className="md:col-span-2"><TextArea id="tr-search" label={`Values to try (optional), e.g. { "${Object.keys(algo.params)[0]}": [${sampleValues(Object.values(algo.params)[0])}] }`} rows={3} value={f.search} onChange={(v: string) => setF({ ...f, search: v })} /><FieldError>{said('search')}</FieldError></div>
@@ -230,7 +230,7 @@ function Evaluation({ r }: { r: any }) {
   return (
     <div className="space-y-4">
       <Table head={Object.keys(r.metrics || {})}><tr>{Object.values(r.metrics || {}).map((v, i) => <Td key={i} mono>{fmt(v)}</Td>)}</tr></Table>
-      <div className="text-[13px] text-[#525252]">{r.rows} rows{r.split ? ` · ${r.split.train} train / ${r.split.test} test` : ''}{r.removedRows ? ` · ${r.removedRows} outlier row${r.removedRows === 1 ? '' : 's'} left out of training` : ''} · scaling {r.scaler} · {Object.entries(r.params || {}).map(([k, v]) => `${k}=${v}`).join(', ') || 'default parameters'}{r.search ? ` · ${r.search.type} search tried ${r.search.tried}, best ${JSON.stringify(r.search.best)}` : ''}</div>
+      <div className="text-[13px] text-[#525252]">{r.rows} rows{r.split ? ` · ${r.split.train} train / ${r.split.test} test` : ''}{r.removedRows ? ` · ${r.removedRows} outlier row${r.removedRows === 1 ? '' : 's'} left out of training` : ''} · scaling {r.scaler} · {Object.entries(r.params || {}).map(([k, v]) => `${k}=${v}`).join(', ') || 'default settings'}{r.search ? ` · ${r.search.type} search tried ${r.search.tried}, best ${JSON.stringify(r.search.best)}` : ''}</div>
       {r.preparation?.length > 0 && <div>
         <div className="text-[14px] font-semibold mb-2">Preparation</div>
         <StepList steps={r.preparation} />
@@ -311,19 +311,20 @@ function IoTab({ model, versions }: { model: any; versions: any[] }) {
   const qc = useQueryClient(); const can = useModelRights();
   const v = versions.find(x => x.status === 'published') || versions[0];
   const [map, setMap] = useState<Record<string, string>>(model.config?.inputMap || {});
-  const save = useMutation({ mutationFn: () => api.post(`/models/${model.id}/input-map`, { inputMap: map }), onSuccess: () => qc.invalidateQueries({ queryKey: ['model', model.id] }) });
+  const save = useMutation({ mutationFn: () => api.post<any>(`/models/${model.id}/input-map`, { inputMap: map }), onSuccess: () => qc.invalidateQueries({ queryKey: ['model', model.id] }) });
   if (!v?.report) return <div className="text-[14px] text-[#525252]">Import a model file first</div>;
   const r = v.report; const terms: Record<string, number> = Object.fromEntries((r.coefficients?.[0]?.terms || []).map((t: any) => [t.input, t.weight]));
   return (
     <div className="space-y-4">
       <Panel title={`Inputs the model needs · v${v.version}`} actions={can('models') ? <Btn kind="tertiary" onClick={() => save.mutate()} disabled={save.isPending}>Save</Btn> : undefined}>
-        <Table head={['Model input', 'Type', 'Weight', 'Taken from (word or input field)', 'If empty']}>
+        <Table head={['Model input', 'Type', 'Weight', 'Taken from (data or input field)', 'If empty']}>
           {(r.inputs || []).map((i: any) => <tr key={i.name}><Td mono>{i.name}</Td><Td>{i.type === 'double' || i.type === 'float' || i.type === 'integer' ? 'Number' : i.type ? i.type[0].toUpperCase() + i.type.slice(1) : 'Text'}</Td>
             <Td mono>{terms[i.name] !== undefined ? fmt(terms[i.name]) : '—'}</Td>
             <Td><input className="h-8 w-full min-w-[320px] px-2 border-b border-[#8d8d8d] bg-[#f4f4f4] font-mono text-[13px]" value={map[i.name] || ''} placeholder={i.name} disabled={!can('models')} onChange={e => setMap({ ...map, [i.name]: e.target.value })} /></Td>
             <Td>{i.missing ?? 'required'}</Td></tr>)}
         </Table>
         {save.error && <div className="mt-3"><Notice kind="error">{(save.error as any).message}</Notice></div>}
+        {save.data?.waiting && <div className="mt-3"><Notice>The new names wait for approval; callers keep the ones from before until then</Notice></div>}
       </Panel>
       <Panel title="What the model returns">
         <Table head={['Output', 'Meaning']}>

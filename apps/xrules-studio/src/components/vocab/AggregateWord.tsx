@@ -61,7 +61,7 @@ export function AggregateWord({ projectId, onClose, onMade, word }: { projectId:
           <div><div className="text-[12px] text-[#525252] mb-1.5">Only items where</div><Dropdown value={wField} onChange={setWField} options={[{ value: '', label: 'Every item' }, ...fields]} /></div>
           <Input id="ag-cell" label="Is" value={wCell} onChange={setWCell} placeholder="> 30" />
         </div>
-        <Input id="ag-name" label="Word" value={name} onChange={setName} placeholder={list ? aggregateText({ fn, list, field, where: wField && wCell ? { field: wField, cell: wCell } : null }, label) : 'late payments in 24 months'} />
+        <Input id="ag-name" label="Name" value={name} onChange={setName} placeholder={list ? aggregateText({ fn, list, field, where: wField && wCell ? { field: wField, cell: wCell } : null }, label) : 'late payments in 24 months'} />
       </div>
     </Modal>
   );

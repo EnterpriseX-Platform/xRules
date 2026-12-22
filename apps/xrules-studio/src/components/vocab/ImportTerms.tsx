@@ -34,8 +34,8 @@ export function ImportTerms({ projectId, known, onClose }: { projectId: string; 
   const td = 'px-3 h-11 border-b border-[#e0e0e0] align-middle';
 
   return (
-    <Modal title="Import terms" wide="xl" onClose={onClose} onSubmit={rows ? () => save.mutate() : undefined}
-      submitLabel={rows ? `Add ${picked.length} term${picked.length === 1 ? '' : 's'}` : 'Add'} submitDisabled={!rows || !picked.length || save.isPending || dup.size > 0 || taken.length > 0 || picked.some(r => !r.term.trim())}
+    <Modal title="Import data" wide="xl" onClose={onClose} onSubmit={rows ? () => save.mutate() : undefined}
+      submitLabel={rows ? `Add ${picked.length} field${picked.length === 1 ? '' : 's'}` : 'Add'} submitDisabled={!rows || !picked.length || save.isPending || dup.size > 0 || taken.length > 0 || picked.some(r => !r.term.trim())}
       error={save.error ? String((save.error as any).message) : err}>
       {!rows ? (
         <div className="grid gap-4">
@@ -51,19 +51,19 @@ export function ImportTerms({ projectId, known, onClose }: { projectId: string; 
             <button type="button" className="text-[#0f62fe] hover:underline" onClick={() => setRows(rs => rs!.map(r => ({ ...r, keep: false })))}>Clear</button>
             <button type="button" className="text-[#0f62fe] hover:underline" onClick={() => setRows(null)}>Other sample</button>
           </div>
-          {taken.length > 0 && <Notice kind="error">Already a term for another field: {taken.join(', ')}</Notice>}
-          {dup.size > 0 && <Notice kind="error">Two selected rows have the same term: {Array.from(dup).join(', ')}</Notice>}
+          {taken.length > 0 && <Notice kind="error">Already the name of another field: {taken.join(', ')}</Notice>}
+          {dup.size > 0 && <Notice kind="error">Two selected rows have the same name: {Array.from(dup).join(', ')}</Notice>}
           <div className="max-h-[56vh] overflow-auto border border-[#e0e0e0] bg-white">
             <table className="w-full text-[14px]">
-              <thead className="sticky top-0 z-10"><tr><th className={`${th} w-10`} /><th className={th}>Term</th><th className={th}>Data path</th><th className={`${th} w-[180px]`}>Type</th><th className={th}>Sample values</th></tr></thead>
+              <thead className="sticky top-0 z-10"><tr><th className={`${th} w-10`} /><th className={th}>Name</th><th className={th}>Data path</th><th className={`${th} w-[180px]`}>Type</th><th className={th}>Sample values</th></tr></thead>
               <tbody>
                 {rows.map((r, i) => {
                   const exists = known.some(k => k.path === r.path);
                   return (
                     <tr key={r.path} className={r.keep ? '' : 'text-[#8d8d8d]'}>
                       <td className={td}><Tick className="h-4 w-4 accent-[#161616]" aria-label={`Import ${r.path}`} checked={r.keep} onSet={on => set(i, { keep: on })} /></td>
-                      <td className={td}><input aria-label={`Term for ${r.path}`} className="h-8 w-full min-w-[180px] px-2 bg-[#f4f4f4] border-b border-[#8d8d8d] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2" value={r.term} onChange={e => set(i, { term: e.target.value })} /></td>
-                      <td className={`${td} font-mono text-[13px]`}>{r.path}{exists && <span className="ml-2 font-sans text-[12px] text-[#6f6f6f]">has a term</span>}</td>
+                      <td className={td}><input aria-label={`Name for ${r.path}`} className="h-8 w-full min-w-[180px] px-2 bg-[#f4f4f4] border-b border-[#8d8d8d] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2" value={r.term} onChange={e => set(i, { term: e.target.value })} /></td>
+                      <td className={`${td} font-mono text-[13px]`}>{r.path}{exists && <span className="ml-2 font-sans text-[12px] text-[#6f6f6f]">already in the data list</span>}</td>
                       <td className={td}><Dropdown value={r.type} options={TYPES} onChange={v => set(i, { type: v })} /></td>
                       <td className={`${td} text-[13px] text-[#525252] max-w-[280px] truncate`} title={r.type === 'enum' ? r.values.join(', ') : r.samples.join(', ')}>{r.type === 'enum' ? r.values.join(', ') : r.samples.join(', ')}</td>
                     </tr>

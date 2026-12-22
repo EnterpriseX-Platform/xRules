@@ -50,7 +50,7 @@ async function solveOne(rule: any, input: any, context: any, headers: ReturnType
   try { return await solveRow(rule, input, context, headers, apiKey, req, startTime); } catch (e: any) {
     // a call without an answer is recorded too
     const error = String(e?.response?.data?.message || e?.message || e); const duration = Date.now() - startTime;
-    const failed = headers.audit ? await prisma.execution.create({ data: { ruleId: rule.id, ruleVersion: rule.version, input: (input || {}) as object, status: 'FAILED', error, duration, apiKeyId: (apiKey?.id as any) || null, ipAddress: req.ip, userAgent: req.headers['user-agent'] } }).catch(() => null) : null;
+    const failed = headers.audit ? await prisma.execution.create({ data: { ruleId: rule.id, ruleVersion: rule.version, input: (input || {}) as object, status: 'FAILED', error, duration, apiKeyId: apiKey?.keyId || null, ipAddress: req.ip, userAgent: req.headers['user-agent'] } }).catch(() => null) : null;
     dispatchWebhook('execute.error', { executionId: failed?.id, ruleId: rule.id, ruleSlug: rule.slug, ruleVersion: rule.version, input, error, duration }, { workspaceId: rule.project.workspaceId, ruleId: rule.id });
     throw e;
   }
@@ -103,7 +103,7 @@ async function solveRow(rule: any, input: any, context: any, headers: ReturnType
         ruleId: rule.id, ruleVersion: rule.version,
         input: (input || {}) as object, output: (output ?? undefined) as object,
         status: 'SUCCESS', duration,
-        apiKeyId: (apiKey?.id as any) || null,
+        apiKeyId: apiKey?.keyId || null,
         ipAddress: req.ip,
         userAgent: req.headers['user-agent'],
       },
@@ -132,7 +132,8 @@ router.post('/rules/:idOrAlias/v/:version/execute', apiKeyAuthMiddleware, async 
     if (!rule) throw new NotFoundError('Rule');
     // the version asked for, as it was approved: only a published version answers, also when it is the newest one
     const targetVersion = Number(req.params.version);
-    const snap = Number.isInteger(targetVersion) && String(rule.status) !== 'ARCHIVED' ? await prisma.ruleVersion.findUnique({ where: { ruleId_version: { ruleId: rule.id, version: targetVersion } } }) : null;
+    const snap = Number.isInteger(targetVersion) && String(rule.status) !== 'ARCHIVED' ? await prisma.ruleVersion.findUnique({ where: { ruleId_version: { ruleId: rule.id, version: targetVersion } },
+      select: { id: true, ruleId: true, version: true, status: true, definition: true, inputSchema: true, outputSchema: true, ruleVariables: true, createdAt: true, changeStats: true, readsAt: true } }) : null;   // not what it reads: that can be large, and is kept in memory
     if (!snap || snap.status !== 'PUBLISHED') {
       res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: `Version ${req.params.version} is not a published version of this rule` } }); return;
     }
@@ -190,7 +191,7 @@ router.post('/flows/:slug/execute', apiKeyAuthMiddleware, async (req: Request, r
     const output = await enterCall({ kind: 'flow', id: flow.id, name: flow.name || flow.slug }, () => inMode('served', () => runFlow(flow.graph as any, input, solve, { projectId: flow.projectId, trace, callFlow }))).catch(async (e: any) => {
       const lineage = { ...(e?.topicId && { topicId: e.topicId }), ...callerLineage(String(e?.message || e), callerText(e)) };
       await prisma.execution.create({ data: { flowId: flow.id, flowVersion: flow.version, input: input as object, status: 'FAILED', error: String(e?.message || e), duration: Date.now() - startTime, trace: trace as any, traceFull: true,
-        ...(Object.keys(lineage).length && { lineage }), environment: process.env.XRULES_ENV || null, apiKeyId: ((req.apiKey as any)?.id) || null, ipAddress: req.ip, userAgent: req.headers['user-agent'] } as any }).catch(() => {});
+        ...(Object.keys(lineage).length && { lineage }), environment: process.env.XRULES_ENV || null, apiKeyId: req.apiKey?.keyId || null, ipAddress: req.ip, userAgent: req.headers['user-agent'] } as any }).catch(() => {});
       throw e;
     });
     const duration = Date.now() - startTime;
@@ -207,7 +208,7 @@ router.post('/flows/:slug/execute', apiKeyAuthMiddleware, async (req: Request, r
           findings: (output as any).findings, lineage,
           status: 'SUCCESS', duration,
           environment: process.env.XRULES_ENV || null,
-          apiKeyId: ((req.apiKey as any)?.id) || null, ipAddress: req.ip, userAgent: req.headers['user-agent'],
+          apiKeyId: req.apiKey?.keyId || null, ipAddress: req.ip, userAgent: req.headers['user-agent'],
         },
       });
       executionId = ex.id;
@@ -232,7 +233,7 @@ router.post('/flows/:slug/execute', apiKeyAuthMiddleware, async (req: Request, r
             output: output as object,
             status: 'SUCCESS',
             duration,
-            apiKeyId: ((req.apiKey as any)?.id) || null,
+            apiKeyId: req.apiKey?.keyId || null,
             ipAddress: req.ip,
             userAgent: req.headers['user-agent'],
           },

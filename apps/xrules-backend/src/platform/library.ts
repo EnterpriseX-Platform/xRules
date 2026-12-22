@@ -13,7 +13,7 @@ import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_ac
 import { assertRuleChange } from '../services/edit-any.js';
 import { generateSlug } from '../utils/slug.js';
 import type { AuthUser } from '../middleware/auth.js';
-import { isLiveContent, keepRef, liveVersionOf, refOfVersion, writeLive } from '../services/live-version.js';
+import { isLiveContent, keepRef, liveVersionOf, refOfVersion, stable, writeLive } from '../services/live-version.js';
 
 // Two areas meet here. The library item is a shared rule; the step that uses it belongs to its product. Whoever changes the item
 // needs the shared rules, whoever changes how a product uses it (use, extend, own, a line off, another version) needs that product.
@@ -159,6 +159,18 @@ async function asDraft(ruleId: string) {
   await prisma.rule.update({ where: { id: ruleId }, data: { status: 'DRAFT', ...(live && { version: Math.max(r.version, live.version) + 1 }) } });
 }
 
+/** Another version of the library in a step is another answer for the callers of the product. Where changes need approval it waits like one. */
+async function waitsWith(r: any, definition: any): Promise<boolean> {
+  if (!(await (await import('../services/governance.service.js')).reviewRequired(r.projectId))) return false;
+  const live = await liveVersionOf(r.id); return !!live && JSON.stringify(stable(live.definition)) !== JSON.stringify(stable(definition));
+}
+/** A step takes a version its product tried out on the cases. true = it waits for approval, callers keep what they have. */
+export async function takeVersion(r: any, ref: any, definition: any): Promise<boolean> {
+  const waits = await waitsWith(r, definition); if (waits) await asDraft(r.id);
+  await prisma.rule.update({ where: { id: r.id }, data: { libraryRef: ref } });
+  await refresh(r.id, { local: waits }); return waits;
+}
+
 /** Every reference that follows the latest approved version takes the item's new version. */
 export async function refreshUsers(itemId: string) {
   const refs = await usersOf(itemId);
@@ -250,7 +262,7 @@ export async function rename(itemId: string, data: { name?: string }, user: Auth
 
 /** A step takes a library item: Use, Extend or Own. */
 export async function reference(data: { topicId: string; stageId?: string; itemId: string; mode?: Mode; pin?: 'latest' | number }, user: AuthUser) {
-  const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
+  const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
   await assertEditItem('topic', t.id, user);
   const item = await prisma.rule.findFirst({ where: { id: data.itemId, library: true, projectId: t.projectId } }); if (!item) throw new NotFoundError('Library item');
   const mode: Mode = data.mode === 'own' || data.mode === 'extend' ? data.mode : 'use';
@@ -285,15 +297,16 @@ export async function setRef(ruleId: string, data: { mode?: Mode; pin?: 'latest'
     if (ref.mode === 'own') next.diff = deriveDiff(r.type, (await baseOf(item, next.pin)).definition, r.definition);
     next.mode = 'extend'; delete next.copiedFrom;
   }
-  // another approved library version goes live as it always did; other lines than the approved ones wait for approval
+  // other lines than the approved ones wait for approval; another approved library version does where the organization needs approval
   const base = await baseOf(item, next.pin); const lines = (x: Ref) => (x.mode === 'extend' ? x.diff : undefined);
-  const local = next.mode !== 'own' && (!base.approved || JSON.stringify(materialize(r.type, base, lines(next), '').definition) !== JSON.stringify(materialize(r.type, base, lines(ref.mode === 'own' ? { ...ref, mode: 'extend', diff: deriveDiff(r.type, base.definition, r.definition) } : ref), '').definition));
+  const local = next.mode !== 'own' && (!base.approved || JSON.stringify(materialize(r.type, base, lines(next), '').definition) !== JSON.stringify(materialize(r.type, base, lines(ref.mode === 'own' ? { ...ref, mode: 'extend', diff: deriveDiff(r.type, base.definition, r.definition) } : ref), '').definition)
+    || await waitsWith(r, materialize(r.type, base, lines(next), await productOf(r)).definition));
   if (local) await asDraft(r.id);
   await prisma.rule.update({ where: { id: r.id }, data: { libraryRef: next as any } });
   await refresh(r.id, { local });
   if (!local) await keepRef(r.id, user.userId);
   await log(r.projectId, user, 'library.link', r.id, { name: r.name, from: { mode: ref.mode, pin: ref.pin }, to: { mode: next.mode, pin: next.pin } });
-  return info(r.id, user);
+  return { ...(await info(r.id, user)), ...(local && { waits: true }) };
 }
 
 /** Switch one library line off (or on again) for this product. */
@@ -374,8 +387,10 @@ export async function ripple(itemId: string, user: AuthUser) {
   const users = await usersOf(item.id);
   const topics = await prisma.topic.findMany({ where: { id: { in: users.map(u => u.topicId).filter(Boolean) as string[] } } });
   const { dryRunTopic } = await import('./testing.js');
-  const products: any[] = [];
+  const { canOpen } = await import('./scope.js'); const { lookAt } = await import('./reach-out.js');
+  const products: any[] = []; const left = new Set<string>();
   for (const u of users) {
+    if (!(await canOpen(u.projectId, user.userId))) { products.push({ ruleId: u.id, topicId: null, topic: '', product: 'A product you cannot open', mode: refOf(u)!.mode, pin: refOf(u)!.pin, affected: refOf(u)!.mode !== 'own' && refOf(u)!.pin === 'latest', why: 'In a project that is not open to you' }); continue; }
     const ref = refOf(u)!; const t = topics.find(x => x.id === u.topicId);
     const row: any = { ruleId: u.id, topicId: u.topicId, topic: t?.name || '', product: t?.product || t?.name || '', mode: ref.mode, pin: ref.pin };
     if (ref.mode === 'own') { row.affected = false; row.why = `Own copy of v${ref.copiedFrom?.version ?? '?'}: not changed`; products.push(row); continue; }
@@ -383,7 +398,7 @@ export async function ripple(itemId: string, user: AuthUser) {
     row.affected = true;
     const next = materialize(u.type, draft, ref.mode === 'extend' ? ref.diff : undefined, row.product).definition;
     if (t) {
-      const before = await dryRunTopic(t.id, {}); const after = await dryRunTopic(t.id, { [u.id]: next });
+      const [before, after] = await lookAt('topic', t.id, t.projectId, user, left, async () => [await dryRunTopic(t.id, {}, user.userId), await dryRunTopic(t.id, { [u.id]: next }, user.userId)]);
       row.tests = { total: after.length, passBefore: before.filter(c => c.pass).length, pass: after.filter(c => c.pass).length };
       row.cases = after.map((c, i) => ({ name: c.name, pass: c.pass, wasPass: before[i]?.pass ?? null, changed: JSON.stringify(c.result) !== JSON.stringify(before[i]?.result), result: c.result, was: before[i]?.result, checks: c.checks }))
         .filter(c => c.changed || c.pass !== c.wasPass);
@@ -395,7 +410,7 @@ export async function ripple(itemId: string, user: AuthUser) {
   const all = await (await import('./product-settings.js')).productsOf(p.id);
   return { id: item.id, name: item.name, latest, draftVersion: item.version, changed, status: String(item.status).toLowerCase(), reviewState: item.reviewState,
     lines: { live: linesOf(item.type, live.definition).length, draft: linesOf(item.type, draft.definition).length },
-    products, notChanged: all.filter(x => !using.has(x)) };
+    products, notChanged: all.filter(x => !using.has(x)), ...(left.size && { notPerformed: [...left] }) };
 }
 
 /** Take the newer version for a step pinned to an older one; the product's tests run first and must pass (unless forced). */
@@ -408,14 +423,13 @@ export async function takeNew(ruleId: string, data: { force?: boolean }, user: A
   const base = await baseOf(item, latest);
   const next = materialize(r.type, base, ref.mode === 'extend' ? ref.diff : undefined, await productOf(r)).definition;
   const { dryRunTopic } = await import('./testing.js');
-  const cases = r.topicId ? await dryRunTopic(r.topicId, { [r.id]: next }) : [];
+  const cases = r.topicId ? await dryRunTopic(r.topicId, { [r.id]: next }, user.userId) : [];
   const failed = cases.filter(c => !c.pass);
   if (failed.length && !data.force) return { taken: false, version: latest, total: cases.length, failed: failed.map(c => ({ name: c.name, checks: c.checks })) };
-  await prisma.rule.update({ where: { id: r.id }, data: { libraryRef: { ...ref, pin: latest } as any } });
-  await refresh(r.id);
-  await log(r.projectId, user, 'library.take', r.id, { name: r.name, from: ref.pin, to: latest, failedCases: failed.length });
-  if (r.topicId) await (await import('./testing.js')).runForTarget('topic', r.topicId).catch(() => null);
-  return { taken: true, version: latest, total: cases.length, failed: failed.map(c => ({ name: c.name, checks: c.checks })) };
+  const waits = await takeVersion(r, { ...ref, pin: latest }, next);
+  await log(r.projectId, user, 'library.take', r.id, { name: r.name, from: ref.pin, to: latest, failedCases: failed.length, ...(waits && { waits }) });
+  if (r.topicId) await (await import('./testing.js')).runForTarget('topic', r.topicId, undefined, user.userId).catch(() => null);
+  return { taken: true, waits, version: latest, total: cases.length, failed: failed.map(c => ({ name: c.name, checks: c.checks })) };
 }
 
 /** See the difference between the version a step is on and the newest one. */
@@ -489,10 +503,10 @@ export async function duplicates(projectIdOrSlug: string, user: AuthUser) {
 
 // ---- New product from <product>: each step Use / Extend / Own; settings and test cases copied
 export async function newProduct(data: { topicId: string; product: string; name?: string; modes?: Record<string, Mode>; copyCases?: boolean }, user: AuthUser) {
-  const src = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!src) throw new NotFoundError('Topic');
+  const src = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!src) throw new NotFoundError('Product');
   const product = String(data.product || '').trim(); if (!product) throw new ValidationError('Name the new product');
   await assertEdit(src.projectId, user, 'products', { product });
-  if (await prisma.topic.findFirst({ where: { projectId: src.projectId, deletedAt: null, product, name: data.name?.trim() || src.name } })) throw new ValidationError(`${product} already has a topic named ${data.name?.trim() || src.name}`);
+  if (await prisma.topic.findFirst({ where: { projectId: src.projectId, deletedAt: null, product, name: data.name?.trim() || src.name } })) throw new ValidationError(`${product} already has a product named ${data.name?.trim() || src.name}`);
   const rules = await prisma.rule.findMany({ where: { topicId: src.id } });
   // a rule both products will share and that is not in the library yet moves there first: that changes the source product and
   // the shared rules, so both are asked before anything is made

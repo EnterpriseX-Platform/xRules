@@ -273,7 +273,7 @@ export async function testConnection(projectId: string, ref: string) {
   finally { await admin.disconnect().catch(() => {}); }
 }
 
-/** Synthetic AYCAP-style card events for the demo (no client data): payments missed and card transactions. */
+/** Made-up card events for the demo (no client data): payments missed and card transactions. */
 export function sampleEvents(kind: 'payment_missed' | 'card_transaction', count: number, seed = Date.now()) {
   let s = seed % 2147483647 || 1; const rnd = () => (s = (s * 48271) % 2147483647) / 2147483647;
   const out: any[] = [];

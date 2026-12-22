@@ -43,6 +43,10 @@ export function myRequestsOf(h: any): Asked[] {
   ].sort((a, b) => rank[a.tone] - rank[b.tone] || time(b.at) - time(a.at));
 }
 
+/** Fix sessions that changed something in a project of this person: told once, in the bell. The audit trail is only for who may read it. */
+export const fixNews = (h: any, readsAudit: (projectId: string) => boolean = () => true): { id: string; text: string; href: string; at?: string }[] => ((h?.fixSessions || []) as any[]).map(s => ({ id: `fix:${s.id}:${s.projectId}`,
+  text: `${s.by ? `${s.by} changed ${n(s.actions, 'thing')}` : `${n(s.actions, 'thing')} changed`} in ${s.project} in a fix session${s.reason ? `: ${s.reason}` : ''}`, href: `/p/${s.projectId}${readsAudit(s.projectId) ? '/audit-trail' : ''}`, at: s.endedAt }));
+
 /** Products with something open: a draft, changes not approved yet, a review or a failing case. The failing ones first. */
 export const openProducts = (h: any): any[] => ((h?.topics || []) as any[]).filter(t => t.state !== 'live' || t.changes > 0 || t.tests?.fail > 0).sort((a, b) => (b.tests?.fail || 0) - (a.tests?.fail || 0));
 

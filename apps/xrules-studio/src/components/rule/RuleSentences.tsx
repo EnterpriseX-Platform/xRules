@@ -13,6 +13,7 @@ import { argText, exactOf, kindOf, listed, readArg, readList, type Names } from 
 import { plainNum } from './plainValue';
 import { FmtInput } from '@/components/ui/FmtInput';
 import { AddToList, isNewValue } from './AddToList';
+import { rankName } from '@/lib/suggest';
 import { RemovedRow, toastChanged, type useLocalRemove } from '@/lib/listRemove';
 import type { Made } from '@/lib/topicMakes';
 import { MenuButton } from './MenuButton';
@@ -82,20 +83,18 @@ type Reason = { code: string; text: string; outcome: string; priority: number };
 const word = 'h-8 px-1 text-[14px] text-[#0f62fe] hover:underline';
 
 /** Choose a term, or type a new name and add it as a term. */
-function TermPicker({ options, onPick, onCreate, placeholder = 'Choose data', onClose, emptyText = 'Type a name to add a term' }: {
-  options: { value: string; label: string }[]; onPick: (v: string) => void; onCreate?: (name: string) => Promise<string | null>; placeholder?: string; onClose: () => void; emptyText?: string;
+function TermPicker({ options, onPick, onCreate, onAsk, placeholder = 'Choose data', onClose, emptyText = 'Type a name to add data' }: {
+  options: { value: string; label: string }[]; onPick: (v: string) => void; onCreate?: (name: string) => Promise<string | null>; /** ask IT for the data; its path once it is asked for */ onAsk?: (name: string) => Promise<string | null>; placeholder?: string; onClose: () => void; emptyText?: string;
 }) {
   const [q, setQ] = useState('');
   const [busy, setBusy] = useState(false);
+  const make = async (how: (name: string) => Promise<string | null>) => { setBusy(true); const p = await how(q.trim()).catch(() => null); setBusy(false); if (p) onPick(p); else box.current?.focus(); };
   // focus after the box left behind has finished its blur, so nothing typed lands in the old value
   const box = useRef<HTMLInputElement>(null);
   useEffect(() => { const h = setTimeout(() => box.current?.focus(), 140); box.current?.focus(); return () => clearTimeout(h); }, []);
   // exact first, then names that start with what is typed, then a word inside that starts with it, then anywhere
   const ql = q.trim().toLowerCase();
-  const rank = (o: { value: string; label: string }) => { const l = o.label.toLowerCase(), v = o.value.toLowerCase();
-    if (!ql) return 0; if (l === ql || v === ql) return 0; if (l.startsWith(ql) || v.startsWith(ql)) return 1;
-    if (l.split(/[\s_.:\-]+/).some(w => w.startsWith(ql))) return 2; if (l.includes(ql) || v.includes(ql)) return 3; return 9; };
-  const shown = options.map(o => ({ o, r: rank(o) })).filter(x => x.r < 9).sort((a, b) => a.r - b.r || a.o.label.length - b.o.label.length).slice(0, 40);
+  const shown = options.map(o => ({ o, r: rankName(ql, o.label, o.value) })).filter(x => x.r < 9).sort((a, b) => a.r - b.r || a.o.label.length - b.o.label.length).slice(0, 40);
   const exact = options.some(o => o.label.toLowerCase() === ql);
   // Enter takes the highlighted one; a hit only somewhere inside a name is never taken without the arrow keys
   const [hi, setHi] = useState(0);
@@ -115,17 +114,18 @@ function TermPicker({ options, onPick, onCreate, placeholder = 'Choose data', on
         {shown.map(({ o }, k) => <button key={o.value} id={`tp-${k}`} role="option" aria-selected={k === hi} tabIndex={-1} type="button" className={`block w-full text-left px-3 min-h-9 py-2 leading-5 hover:bg-[#e8e8e8] whitespace-normal break-words ${k === hi ? 'bg-[#e0e0e0]' : ''}`} onMouseEnter={() => setHi(k)} onMouseDown={e => { e.preventDefault(); e.stopPropagation(); if (e.button === 0) onPick(o.value); }}>{o.label}</button>)}
         {onCreate && q.trim() && !exact && (
           <button type="button" tabIndex={-1} className="block w-full text-left px-3 h-9 text-[#0f62fe] hover:bg-[#e8e8e8] border-t border-[#e0e0e0] truncate" disabled={busy} onMouseDown={e => e.preventDefault()}
-            onClick={async () => { setBusy(true); const p = await onCreate(q.trim()).catch(() => null); setBusy(false); if (p) onPick(p); }}>Add term &ldquo;{q.trim()}&rdquo;</button>
+            onClick={() => make(onCreate)}>Add data &ldquo;{q.trim()}&rdquo;</button>
         )}
+        {onAsk && q.trim() && !exact && <button type="button" tabIndex={-1} className="block w-full text-left px-3 h-9 text-[#0f62fe] hover:bg-[#e8e8e8] truncate" disabled={busy} onMouseDown={e => e.preventDefault()} onClick={() => make(onAsk)}>Ask IT for this data</button>}
         {!shown.length && !q.trim() && <span className="block px-3 py-2 text-[#6f6f6f]">{emptyText}</span>}
       </span>
     </span>
   );
 }
 
-export function RuleSentences({ def, onChange, shown, first, label, term, terms, words, onAddTerm, reasons = [], changed, hit, gone, onRestore, onRemoveLine, onCopyLine, made = [], alsoSetBy, onLinkMade }: {
+export function RuleSentences({ def, onChange, shown, first, label, term, terms, words, onAddTerm, onAskFor, reasons = [], changed, hit, gone, onRestore, onRemoveLine, onCopyLine, made = [], alsoSetBy, onLinkMade }: {
   def: Def; onChange: (d: Def) => void; /** the lines of this page, by index */ shown: number[]; first: boolean; label: (path: string) => string; term: (path: string) => Term | undefined; terms: Term[]; words: LineWords;
-  onAddTerm?: (name: string) => Promise<string | null>; reasons?: Reason[]; changed: Map<number, 'New' | 'Changed'>; /** lines the open case used */ hit: Set<number>;
+  onAddTerm?: (name: string) => Promise<string | null>; onAskFor?: (name: string) => Promise<string | null>; reasons?: Reason[]; changed: Map<number, 'New' | 'Changed'>; /** lines the open case used */ hit: Set<number>;
   gone: ReturnType<typeof useLocalRemove<Line>>; onRestore: (key: string) => void; onRemoveLine: (ri: number) => void; onCopyLine: (ri: number) => void;
   made?: Made[]; alsoSetBy?: (path: string) => { names: string[]; wins: string } | null; onLinkMade?: (path: string, name: string) => Promise<string>;
 }) {
@@ -290,7 +290,7 @@ export function RuleSentences({ def, onChange, shown, first, label, term, terms,
   // results worked out by the topic's other calculations and decisions come first; picking one that is not a word yet makes it
   // a worked-out word with the calculation's own name (never a new input word)
   const picker = (ri: number, to: 'and' | 'or' | number, exclude: string[]) => (
-    <TermPicker onClose={() => setAdding(null)} onCreate={onAddTerm}
+    <TermPicker onClose={() => setAdding(null)} onCreate={onAddTerm} onAsk={onAskFor}
       onPick={async p => { if (!p) return; const m = madeLabel(p); if (m && onLinkMade) await onLinkMade(p, m).catch(() => null); addCondition(ri, p, to); }}
       options={[...made.map(m => m.path).filter((p, i, a) => a.indexOf(p) === i && !exclude.includes(p) && !outputs.some(o => o.name === p)).map(p => { const m = made.find(x => x.path === p)!; return { value: p, label: `${madeLabel(p) || label(p)} · worked out by ${m.by}` }; }),
         ...[...inputs.map(c => c.name).filter(n => !/^(any|all|count):/.test(n)), ...terms.map(t => t.path), ...RUN_WORDS].filter(p => !made.some(m => m.path === p)).filter((p, i, a) => a.indexOf(p) === i && !exclude.includes(p) && !outputs.some(o => o.name === p)).map(p => ({ value: p, label: label(p) })),
@@ -311,7 +311,7 @@ export function RuleSentences({ def, onChange, shown, first, label, term, terms,
       options={Array.from(new Set(['Approve', ...reasons.map(x => x.outcome).filter(Boolean)])).map(o => ({ value: o, label: o }))} />;
     if (open === 'result') return <TermPicker placeholder="Choose result" onClose={done} onCreate={onAddTerm} onPick={p => addResult(p, ri)}
       options={[...outputs.map(o => o.name).filter((_, oi) => noResult(r.outputs?.[oi])), ...terms.map(t => t.path).filter(p => !outputs.some(o => o.name === p) && !inputs.some(c => c.name === p))].map(p => { const a = alsoSetBy?.(p); return { value: p, label: a ? `${label(p)} · also set by ${a.names.join(', ')}` : label(p) }; })} />;
-    if (open === 'reason') return <TermPicker placeholder="Choose reason" emptyText="No reason codes yet (Words › Reason codes)" onClose={done} onPick={code => { done(); setRow(ri, { reasons: Array.from(new Set([...own, code])) }); }}
+    if (open === 'reason') return <TermPicker placeholder="Choose reason" emptyText="No reasons yet (Data, tab Reasons)" onClose={done} onPick={code => { done(); setRow(ri, { reasons: Array.from(new Set([...own, code])) }); }}
       options={reasons.filter(x => !own.includes(x.code)).map(x => ({ value: x.code, label: `${x.code} ${x.text}` }))} />;
     return null;
   };
@@ -340,7 +340,7 @@ export function RuleSentences({ def, onChange, shown, first, label, term, terms,
               <Chip title={also ? `Also set by ${also.names.join(', ')} · the later step wins (${also.wins})` : undefined}
                 className={also ? '!border-[#f1c21b]' : ''}>{label(o.name)}</Chip><span>=</span>
               <LeaveBox className={`${plain} text-right ${kind === 'unknown' ? '!text-[#da1e28] !border-[#da1e28]' : kind === 'word' ? 'underline' : ''}`} value={resultText(cell)} aria-label={`${label(o.name)} result`}
-                title={kind === 'unknown' ? 'Not a word: put text in quotes, or pick a word' : kind === 'word' ? 'The value of this word' : kind === 'text' ? 'Text' : undefined}
+                title={kind === 'unknown' ? 'No data with this name: put text in quotes, or pick from the list' : kind === 'word' ? 'The value of this data' : kind === 'text' ? 'Text' : undefined}
                 onDone={v => setCell(ri, 'outputs', oi, toResult(v))} />
               {t?.unit && <span className="text-[#525252]">{t.unit}</span>}
               <button type="button" data-edit aria-label={`Do not set ${label(o.name)} on this line`} className={X}

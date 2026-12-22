@@ -40,16 +40,16 @@ export default function AuditTrailPage() {
   const params = useListParams('audit', AUDIT_COLS);
   const [noise, setNoise] = useState(false);
   const [sel, setSel] = useState<any>(null);
-  const { data: pg } = useQuery({ queryKey: ['audit-trail', projectId, params], queryFn: () => api.get<any>(`/platform/audit?project_id=${projectId}&${params}`), placeholderData: (p: any) => p });
+  const { data: pg, isError } = useQuery({ meta: { page: true }, queryKey: ['audit-trail', projectId, params], queryFn: () => api.get<any>(`/platform/audit?project_id=${projectId}&${params}`), placeholderData: (p: any) => p });
   const isNoise = (a: any) => /^auth\./.test(String(a.action)) || /login|sign_?in|logout/.test(String(a.action));
   const items = ((pg?.items || []) as any[]).filter(a => noise || !isNoise(a));
   return (
     <PageContent>
       <PageHeader title="Audit trail" actions={<button type="button" role="switch" aria-checked={noise} onClick={() => setNoise(v => !v)} className="h-10 px-3 flex items-center gap-2 text-[14px] text-[#161616] hover:bg-[#e8e8e8] whitespace-nowrap">
         <span aria-hidden className={`w-8 h-4 rounded-full relative ${noise ? 'bg-[#0f62fe]' : 'bg-[#8d8d8d]'}`}><span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white ${noise ? 'left-[18px]' : 'left-0.5'}`} /></span>Show sign-ins</button>} />
-      <GroupedList listKey={'audit' as any} groupDefault="none" server={{ total: pg?.total ?? 0, nextCursor: pg?.nextCursor ?? null, distinct: distinctFrom(`/platform/audit?project_id=${projectId}&${params}`) }} isLoading={!pg}
+      <GroupedList listKey={'audit' as any} groupDefault="none" server={{ total: pg?.total ?? 0, nextCursor: pg?.nextCursor ?? null, distinct: distinctFrom(`/platform/audit?project_id=${projectId}&${params}`) }} isLoading={!pg && !isError}
         rows={items.map(a => ({ ...a, name: label(a.action), owner: a.by, updatedAt: a.at, status: null }))}
-        emptyText="No entries"
+        emptyText={isError ? 'The audit trail could not be read' : 'No entries'}
         onRowClick={(a: any) => setSel(a)}
         columns={[
           { header: 'When', width: '170px', serverKey: 'createdAt', type: 'date', value: (a: any) => a.at, cell: (a: any) => fmtTime(a.at) },

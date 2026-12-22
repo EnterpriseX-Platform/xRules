@@ -1,10 +1,18 @@
 // Releases: what runs in each stage, which release can move next, and what stops a move. The checks are the ones the
 // server makes when a release is promoted (platform/ops promote), read early so the reason shows before the press.
-export interface Stage { name: string; gateTests?: boolean; approval?: boolean; promoters?: string; /** dates, e.g. "2026-12-24, 2026-12-31" */ freeze?: string }
+/** What a release has to pass before it comes to a stage: nothing, the test cases, or every go-live check as well. */
+export type Gate3 = 'none' | 'tests' | 'all';
+export interface Stage { name: string; gate?: Gate3; /** a path from before `gate` */ gateTests?: boolean; /** somebody else approves each move to it */ approval?: boolean; promoters?: string; /** dates, e.g. "2026-12-24, 2026-12-31" */ freeze?: string }
 export interface Env { id: string; name: string; slug?: string; releaseId?: string | null; updatedAt?: string }
 export interface Rel { id: string; name: string; status?: string; createdAt: string; manifest?: any }
 export interface Gate { lastRun?: unknown; ready?: boolean; stale?: boolean; blockingFailed?: number; results?: { team: string; ok: boolean; blocking: boolean }[] }
 export interface TestResult { ok?: boolean; total?: number; passed?: number; regressions?: number; error?: string }
+
+export const gateOf = (s?: Stage): Gate3 => (s?.gate && ['none', 'tests', 'all'].includes(s.gate) ? s.gate : s?.gateTests === false ? 'none' : 'tests');
+/** A path to start from: the environments the project has, else the usual names. A load test or a drill can only be done once a release runs somewhere, so only the last stage asks for everything. */
+export const firstPath = (envs: { name: string }[]): Stage[] => (envs.length ? envs.map(e => e.name) : ['QA', 'UAT', 'PROD']).map((name, i, all) => ({ name, gate: i === all.length - 1 ? 'all' : 'tests' }));
+/** With gateTests as well, for a server that does not know `gate` yet. */
+export const gateToSend = (s: Stage): Stage => { const gate = gateOf(s); return { ...s, gate, gateTests: gate !== 'none' }; };
 
 const up = (s?: string | null) => String(s || '').trim().toUpperCase();
 const PROD = ['PROD', 'PRODUCTION'];
@@ -59,7 +67,8 @@ export function promoteChecks(q: { release: Rel; row: StageRow; rows: StageRow[]
   const i = rows.indexOf(row); const prev = i > 0 && rows[i - 1].stage ? rows[i - 1] : undefined;
   if (prev) add('previous', prev.env?.releaseId === release.id ? 'ok' : 'fail', prev.env?.releaseId === release.id ? `Live in ${prev.name}` : `${release.name} is not live in ${prev.name} yet: promote it there first`);
   if (row.stage?.freeze) add('freeze', frozen(row.stage, q.day) ? 'fail' : 'ok', frozen(row.stage, q.day) ? `${row.name} is frozen today` : 'Today is not a freeze date');
-  if (row.stage?.approval) {
+  const gate = row.stage ? gateOf(row.stage) : 'none';
+  if (gate === 'all') {
     if (!q.products) add('products', 'wait', 'Reading the go-live checks');
     for (const [product, g] of Object.entries(q.products || {})) {
       const more = { product };
@@ -70,15 +79,21 @@ export function promoteChecks(q: { release: Rel; row: StageRow; rows: StageRow[]
       add(`gate:${product}`, g.stale ? 'fail' : 'ok', g.stale ? `${product} changed since its last check` : `${product} is ready to go live`, more);
     }
   }
-  if (row.stage && row.stage.gateTests !== false) {
+  if (gate !== 'none') {
     const t = q.tests;
     if (!t) add('tests', 'later', 'The test cases run when you promote');
     else if (t.error) add('tests', 'fail', `The test cases could not run: ${t.error}`);
-    else if (t.ok === false) add('tests', 'fail', `${t.regressions ?? 0} test case${t.regressions === 1 ? '' : 's'} that passed before fail${t.regressions === 1 ? 's' : ''} now`);
-    else add('tests', 'ok', `${t.passed ?? 0} of ${t.total ?? 0} test cases pass, none broken`);
+    else if (failing(t)) add('tests', 'fail', `${failing(t)} of ${t.total ?? 0} test cases fail`);
+    else add('tests', 'ok', `${t.passed ?? 0} of ${t.total ?? 0} test cases pass`);
   }
+  if (row.stage?.approval) add('approval', 'later', 'Somebody else approves the move');
   return out;
 }
+/** Every failing case stops a move, also one that failed before. */
+const failing = (t: TestResult) => (t.total !== undefined && t.passed !== undefined ? t.total - t.passed : t.ok === false ? t.regressions ?? 1 : 0);
+/** The open request to move this release to this stage. */
+export const askedMove = <T extends { targetType: string; targetId: string; status: string; snapshot?: any }>(reviews: T[], releaseId: string, stage: string): T | undefined =>
+  reviews.find(r => r.targetType === 'release_promote' && r.targetId === releaseId && r.status === 'PENDING' && up(r.snapshot?.stage) === up(stage));
 /** "Risk 2, Validation 1": the blocking checks that fail, by the team that owns them. */
 export function teamsToFix(g: Gate): string {
   const by = new Map<string, number>();

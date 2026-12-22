@@ -50,7 +50,7 @@ const TYPES: RuleTypeCard[] = [
     icon: Code2, tone: 'subtle',
   },
   {
-    type: 'LOOKUP', label: 'Lookup table', tagline: 'key → value',
+    type: 'LOOKUP', label: 'Lookup table', tagline: 'find a row by its key',
     description: 'Primary-key based reference data. Currency rates, country mappings, etc.',
     icon: BookMarked, tone: 'subtle',
   },
@@ -61,12 +61,12 @@ const TYPES: RuleTypeCard[] = [
   },
   {
     type: 'RULE_FLOW', label: 'Rule flow', tagline: 'visual orchestration',
-    description: 'Chain rules together visually — input → call rules → branch / map → output. Sync, fast.',
+    description: 'Chain rules together visually: take the values, call rules, branch, give the answer.',
     icon: Workflow, tone: 'mint',
   },
   {
-    type: 'MODEL_CALL', label: 'Model call', tagline: 'ML / PMML',
-    description: 'Call an uploaded ML or PMML model artifact. Score with trained predictors.',
+    type: 'MODEL_CALL', label: 'Model score', tagline: 'a trained model',
+    description: 'Give the values of a case to a trained or imported model and use its score in the product.',
     icon: Brain, tone: 'danger',
   },
   {

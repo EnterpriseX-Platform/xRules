@@ -7,13 +7,14 @@ import { runScripting, evalExpression, noLongerRead, setSolveResolver } from './
 import { runFlow } from './flow-runtime.service.js';
 import { dispatch as dispatchWebhook } from './webhooks.service.js';
 import type { AuthUser } from '../middleware/auth.js';
-import { engineAnswers, evaluateTable, expandForEngine, isElseCell, rowMatches, usesGroupsOrReasons, DATE_FUNCS, withTopicDate } from './table-eval.js';
+import { engineAnswers, evaluateTable, expandForEngine, isElseCell, rowMatches, usesGroupsOrReasons, DATE_FUNCS, withTopicDate, isNoting, notedAs, noting } from './table-eval.js';
 import { compileExpr, copiedWord, textArgs, getter, pathsOf, asWordValue } from './expr.js';
 import { evalTable, tableWords } from './rule-tables.js';
 import { failedSteps, isServing, servedRule, StepFailedError } from '../platform/served.js';
 import { approvedCatalogue, approvedWords, calledWith } from '../platform/product-live.js';
 import { enterCall, ownItem, UnknownReferenceError } from '../platform/call-chain.js';
 import { assertModelReach, canOpen, deeper, resolveRef, type Run } from '../platform/scope.js';
+import { leaveOut, rehearsing } from '../platform/reach-out.js';
 import { assertProjectAccess } from './_access.js';
 export { asWordValue };
 
@@ -28,7 +29,9 @@ export async function reasonCatalogue(projectId: string, rule?: any) {
     prisma.valueSet.findMany({ where: { projectId, deletedAt: null } }).catch(() => [] as any[]),
   ]);
   // aggregate words and value sets travel with the catalogue to the table evaluator
-  const project = { aggs: {} as Record<string, any>, sets: {} as Record<string, any>, words: (words as any[]).map(w => ({ term: String(w.term || ''), path: String(w.path || '') })) };
+  // an approved rule that answers a caller by itself: what is missing in its lists is an error, as in a product
+  const strict = isServing() && await (await import('./governance.service.js')).reviewRequired(projectId);
+  const project = { ...(strict && { strict }), aggs: {} as Record<string, any>, sets: {} as Record<string, any>, words: (words as any[]).map(w => ({ term: String(w.term || ''), path: String(w.path || '') })) };
   for (const w of words as any[]) {
     if (w.aggregate) project.aggs[w.path] = w.aggregate;
     const vs = w.valueSetId && (sets as any[]).find(s => s.id === w.valueSetId);
@@ -81,7 +84,8 @@ export async function tryLocalExecutor(rule: any, input: any, context: any, word
       if (!d.setId) throw new Error('Next best offer rule needs definition.setId (the offer set)');
       await ownItem('model', rule.projectId, String(d.setId));
       const { decide } = await import('../platform/adaptive.js');
-      return decide(String(d.setId), input || {}, { record: d.record !== false, run });
+      const record = d.record !== false; if (record && rehearsing()) leaveOut(rule.name || rule.slug || 'Next best offer', 'records the offers it made');
+      return decide(String(d.setId), input || {}, { record: record && !rehearsing(), run });
     }
     case 'MODEL_CALL': {
       // { model: "<slug>", version?: 3, forEach?: "items", fields?: [...] } — predictions from the pinned version, else the published one
@@ -360,13 +364,20 @@ export async function executeRule(ruleId: string, input: any, context: any, user
   return withTopicDate(input, async () => {
     const t = rule.topicId ? await prisma.topic.findFirst({ where: { id: rule.topicId, projectId: rule.projectId }, select: { settings: true } }).catch(() => null) : null;
     return (t?.settings as any)?.decisionDate || null;
-  }, () => executeRuleIn(rule, input, callerContext(context), user, handed));
+  }, async () => {
+    // a rule tried by itself says which groups and words nobody holds; inside a product its step does
+    if (handed.rule || isServing() || isNoting()) return executeRuleIn(rule, input, callerContext(context), user, handed);
+    const notes = new Set<string>(); const res: any = await noting(notes, () => executeRuleIn(rule, input, callerContext(context), user, handed));
+    if (notes.size && res.output && typeof res.output === 'object') Object.defineProperty(res.output, '_warnings', { value: [...(res.output._warnings || []), ...notedAs(notes)] });
+    return res;
+  });
 }
 async function executeRuleIn(rule: any, input: any, context: any, user: AuthUser, { rule: inline, definition, words, filled, by }: Handed) {
   // a topic run hands over the definition it works with; settings are filled for the product this run is for
   if (definition) rule = { ...rule, definition };
   // called by a served run (a flow, a script, a bulk run): the published version, never the working copy
-  else if (!inline && isServing()) rule = await servedRule(rule);
+  // and what was approved with it goes along into the product that is answering: also the reasons of a script, which reads no list itself
+  else if (!inline && isServing()) { rule = await servedRule(rule); await calledWith(rule); }
   if (!filled) rule = await (await import('../platform/product-settings.js')).withSettings(rule, input);
   const run: Run = by ?? { userId: user.userId === SYSTEM_USER.userId ? undefined : String(user.userId) };
 

@@ -86,7 +86,7 @@ export function LibrarySection({ projectId, d, label, canWrite }: { projectId: s
   const key = ['library-ref', d.id, d.updatedAt];
   const { data: info } = useQuery({ queryKey: key, queryFn: () => api.get<any>(`/platform/library/ref/${d.id}`), enabled: d.kind === 'rule' });
   const done = () => { qc.invalidateQueries({ queryKey: ['library-ref', d.id] }); qc.invalidateQueries({ queryKey: ['topic'] }); qc.invalidateQueries({ queryKey: ['library'] }); };
-  const set = useMutation({ meta: { failLabel: "Couldn't change" }, mutationFn: (b: any) => api.post(`/platform/library/ref/${d.id}`, b), onSuccess: done });
+  const set = useMutation({ meta: { failLabel: "Couldn't change" }, mutationFn: (b: any) => api.post<any>(`/platform/library/ref/${d.id}`, b), onSuccess: done });
   const line = useMutation({ meta: { failLabel: "Couldn't change the line" }, mutationFn: (b: any) => api.post(`/platform/library/ref/${d.id}/line`, b), onSuccess: done });
   const move = useMutation({ meta: { failLabel: "Couldn't share the rule" }, mutationFn: () => api.post('/platform/library/move', { ruleIds: [d.id] }), onSuccess: done });
   const [compare, setCompare] = useState(false);
@@ -165,6 +165,7 @@ export function LibrarySection({ projectId, d, label, canWrite }: { projectId: s
       <div className="mt-2 text-[14px] text-[#525252]">{MODES.find(m => m.v === info.mode)?.means}</div>
       {casePick && <div className="mt-3">{casePick}</div>}
       {info.mode !== 'own' && info.pin !== 'latest' && info.latest > info.pin && <div className="mt-2 text-[14px]">v{info.latest} is approved · <Link href="/my-work">see it in My work</Link></div>}
+      {set.data?.waits && <div className="mt-2 text-[14px]" role="status">Callers get this version once the product is approved</div>}
       {info.mode === 'own' && <div className="mt-2 text-[14px]">{info.differ ? `${info.differ} line${info.differ === 1 ? '' : 's'} differ from the shared rule v${info.compare?.libraryVersion}` : `Same lines as the shared rule v${info.compare?.libraryVersion}`}{info.differ > 0 && <> · <button type="button" className="text-[#0f62fe] hover:underline" onClick={() => setCompare(c => !c)}>{compare ? 'Hide compare' : 'Compare'}</button></>}</div>}
       {compare && info.compare && (
         <div className="mt-3 grid gap-4 md:grid-cols-2 text-[14px]">
@@ -224,7 +225,7 @@ export function NewerVersion({ row, onDone }: { row: any; onDone: () => void }) 
       {view === 'take' && <Modal title={`Take v${row.latest} for ${row.product || row.topic}`} onClose={() => setView(null)}
         onSubmit={res && !res.taken ? () => take.mutate(true) : undefined} submitLabel="Take it anyway" error={take.error ? String((take.error as any).message) : null}>
         {take.isPending && <div className="text-[#6f6f6f]">Running {row.product || row.topic} test cases</div>}
-        {res?.taken && <div className="text-[#198038]">Taken · {res.total} test case{res.total === 1 ? '' : 's'}{res.failed.length ? `, ${res.failed.length} fail` : ', all pass'}</div>}
+        {res?.taken && <div className="text-[#198038]">Taken · {res.total} test case{res.total === 1 ? '' : 's'}{res.failed.length ? `, ${res.failed.length} fail` : ', all pass'}{res.waits ? ' · callers get it once the product is approved' : ''}</div>}
         {res && !res.taken && <><div className="text-[#da1e28]">{res.failed.length} of {res.total} test cases fail with v{res.version}; the step stays on v{row.pin}</div>
           {res.failed.map((f: any) => <div key={f.name} className="py-1 border-b border-[#e0e0e0]"><div>{f.name}</div><div className="text-[12px] text-[#525252]">{f.checks.filter((c: any) => !c.ok).map((c: any) => c.message).join(' · ')}</div></div>)}</>}
       </Modal>}

@@ -167,10 +167,10 @@ const contract = { code: 'C', ownerTeam: 'Risk Modeling', approverTeam: 'Model V
 const card = () => rule('card', { library: true, definition: calc('score'), outputSchema: { 'x-contract': contract } });
 test('whoever edited a scorecard does not approve the version a colleague made of it', async () => {
   card(); await cards.update('card', { definition: calc('score * 9') } as any, P.both); assert.deepEqual(db('auditLog').find(a => a.action === 'rule.update' && a.resourceId === 'card')?.details.fields, ['definition']);
-  await cards.newVersion('card', {}, P.risk); await refused(cards.decide('card', 2, { decision: 'approve' }, P.both), /You changed this scorecard since it was last approved; someone else approves it/);
-  assert.equal(db('ruleVersion').find(v => v.ruleId === 'card' && v.version === 2).status, 'DRAFT'); await cards.decide('card', 2, { decision: 'approve' }, P.mv);
+  await cards.newVersion('card', {}, P.risk); await refused(cards.decide('card', 2, { decision: 'approve' }, P.both), /You changed this version, so someone else signs it off/);
+  assert.equal(db('ruleVersion').find(v => v.ruleId === 'card' && v.version === 2).status, 'DRAFT'); for (const who of [P.mv, P.pa]) await cards.decide('card', 2, { decision: 'approve' }, who);
   // approved: the next version is somebody else's work
-  await cards.update('card', { definition: calc('score * 10') } as any, P.risk); await cards.newVersion('card', {}, P.risk); await cards.decide('card', 3, { decision: 'approve' }, P.both);
+  await cards.update('card', { definition: calc('score * 10') } as any, P.risk); await cards.newVersion('card', {}, P.risk); for (const who of [P.both, P.pa]) await cards.decide('card', 3, { decision: 'approve' }, who);
 });
 
 // ---------------------------------------------------------------- live settings, scorecards, splits, rollback, counts (R23, R24, R26)
@@ -181,6 +181,13 @@ test('a value approved in Live settings reaches callers after the setting is mar
 test('a value that waits for approval does not go live because the setting is marked live', async () => {
   usesSetting(); setting({ 'Gold Card': 650 }, { tunable: false }); await served(); get('productSetting', 's1').values = { 'Gold Card': 50 }; assert.equal(await served(600), false);
   await ops.markTunable({ projectId: 'p1', ids: ['s1'], tunable: true }, P.admin).catch(e => { assert.equal(e.statusCode, 409); }); assert.equal(await served(600), false);
+});
+test('Live settings says which release or person a value came from', async () => {
+  setting({ 'Gold Card': 650 }, { tunable: true }); const at = (d: string) => new Date(d); const log = (o: any) => db('auditLog').push({ id: `h${db('auditLog').length}`, workspaceId: 'ws1', userId: 'admin', ...o });
+  log({ action: 'bundle.import', resource: 'project', resourceId: 'p1', createdAt: at('2026-02-01'), details: { source: { release: 'R7', environment: 'UAT' }, items: ['productSettings:cut', 'rules:x'], applied: 2 } }); log({ action: 'setting.update', resource: 'setting', resourceId: 's1', createdAt: at('2026-03-01'), details: { name: 'cut', changes: [{ product: 'Gold Card', from: 600, to: 650 }] } });
+  log({ action: 'bundle.import', resource: 'project', resourceId: 'p2', createdAt: at('2026-04-01'), details: {} }); log({ action: 'setting.update', resource: 'setting', resourceId: 'other', createdAt: at('2026-04-01'), details: {} });
+  const h = (await ops.liveParams('p1', P.admin)).history; assert.deepEqual(h.map(x => [x.action, x.by, x.settingId]), [['setting.update', 'admin@x', 's1'], ['bundle.import', 'admin@x', 'p1']]);
+  assert.equal(h[0].details.changes![0].to, 650); assert.deepEqual([h[1].details.release, h[1].details.environment, h[1].details.items], ['R7', 'UAT', ['productSettings:cut']]);
 });
 test('a library scorecard waits for the approvers of models, not of shared rules', async () => {
   card(); person('ma'); person('sa'); setTeams([team('Model approvers', ['ma'], { rights: { models: ['view', 'approve'] } }), team('Rule approvers', ['sa'], { rights: { shared_rules: ['view', 'approve'] } })]);

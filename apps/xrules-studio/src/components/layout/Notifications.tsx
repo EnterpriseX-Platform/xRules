@@ -1,18 +1,19 @@
 'use client';
 // Header bell: what this person can act on (approvals, releases, promotions, data requests: the same feed as My work),
-// what happened to what they asked for, and alerts firing.
+// what happened to what they asked for, fix sessions in their projects, and alerts firing.
 // The number is the approvals waiting for this person, the same as in the side menu, until they are decided; "new" beside it
 // says something else happened. Plain text, no coloured badge. Seen items are remembered in this browser.
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { changesWaiting, waitingOf } from '@/lib/work';
+import { mayDo, usePerms } from '@/lib/perms';
+import { changesWaiting, fixNews, waitingOf } from '@/lib/work';
 
 const SEEN = 'xrules:notes-seen';
 export function Notifications() {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+  const ref = useRef<HTMLDivElement>(null); const perms = usePerms();
   const { data: h } = useQuery({ queryKey: ['home'], queryFn: () => api.get<any>('/platform/home'), refetchInterval: 60_000, retry: false });
   const { data: alerts } = useQuery({ queryKey: ['notes-alerts'], queryFn: () => api.get<any>('/platform/alerts/events?project_id=_all&size=10&f.status=FIRING').catch(() => null), refetchInterval: 120_000, retry: false });
   useEffect(() => { if (!open) return; const off = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); }; document.addEventListener('mousedown', off); return () => document.removeEventListener('mousedown', off); }, [open]);
@@ -23,6 +24,7 @@ export function Notifications() {
     ...((h?.toPromote || []) as any[]).map(r => ({ id: `p:${r.releaseId}:${r.to}`, text: `${r.release} can go to ${r.to}`, href: `/p/${r.projectId}/releases?to=${encodeURIComponent(String(r.to || '').toUpperCase())}&release=${r.releaseId}`, at: r.createdAt })),
     ...((h?.dataRequests || []) as any[]).map(d => ({ id: `d:${d.id}`, text: `Data asked for: ${d.term}`, href: '/my-work', at: d.createdAt })),
     ...((h?.dataReady || []) as any[]).map(d => ({ id: `dr:${d.id}`, text: d.status === 'DECLINED' ? `${d.term} will not come: ${d.answer || 'no answer given'}` : `${d.term} is ready to use`, href: d.status === 'DECLINED' ? '/my-work' : `/p/${d.projectId}/vocabulary`, at: d.doneAt })),
+    ...fixNews(h, projectId => mayDo(perms, 'audit', 'view', { projectId })),
     ...(((alerts as any)?.items || []) as any[]).map(a => ({ id: `al:${a.id}`, text: `Alert: ${a.rule?.name || a.message || 'fired'}`, href: '/monitor/alerts', at: a.startedAt })),
   ];
   let seen: string[] = []; try { seen = JSON.parse(localStorage.getItem(SEEN) || '[]'); } catch {}

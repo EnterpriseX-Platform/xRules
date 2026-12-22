@@ -12,10 +12,11 @@
 //   /api/v1/adaptive/outcomes with an API key) — stored on the decision and learnt by that offer's model.
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError, ForbiddenError } from '../utils/errors.js';
-import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
+import { assertEdit, assertEditItem, assertProjectAccess, assertView } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import * as L from './adaptive-learner.js';
 import { assertReach, type Run } from './scope.js';
+import { askFor, decideVersion, endRequest, usesRequests } from './version-requests.js';
 
 type AdaptiveCfg = { kind: 'adaptive'; offer?: string; predictors: L.Predictor[]; positives?: string[]; prior?: number };
 type Offer = { code: string; name?: string; eligibility?: string; value?: number | string; cost?: number | string; lever?: number | string; modelId?: string };
@@ -39,7 +40,7 @@ async function modelOf(id: string, kind: 'adaptive' | 'nbo') {
 // ---------------------------------------------------------------- adaptive models
 
 export async function list(projectId: string, user: AuthUser) {
-  await assertProjectAccess(projectId, user);
+  await assertView(projectId, user, 'models');
   const ms = await prisma.model.findMany({ where: { projectId }, orderBy: { name: 'asc' } });
   const out: any[] = [];
   for (const m of ms.filter(m => cfgOf(m).kind === 'adaptive')) {
@@ -60,18 +61,22 @@ export async function create(body: { projectId: string; name: string; offer?: st
 }
 
 export async function get(id: string, user: AuthUser) {
-  const m = await modelOf(id, 'adaptive'); await assertProjectAccess(m.projectId, user);
+  const m = await modelOf(id, 'adaptive'); await assertView(m.projectId, user, 'models');
   const c = cfgOf(m) as AdaptiveCfg; const s = stateOf(m);
   const snaps = await prisma.modelVersion.findMany({ where: { modelId: m.id }, orderBy: { version: 'desc' }, select: { id: true, version: true, status: true, report: true, createdById: true, createdAt: true, publishedAt: true, error: true } });
   const users = await prisma.user.findMany({ where: { id: { in: snaps.flatMap(x => [x.createdById || '', (x.report as any)?.approvedById || '']).filter(Boolean) } }, select: { id: true, email: true } });
   const email = (uid?: string | null) => users.find(u => u.id === uid)?.email || null;
   const live = snaps.find(x => x.status === 'PUBLISHED');
+  const waits = new Set(snaps.filter(x => x.status === 'READY').map(x => x.id));                          // a decided one keeps who signed it off
+  const all = await prisma.reviewRequest.findMany({ where: { targetType: 'adaptive_snapshot', targetId: { in: snaps.map(x => x.id) } }, select: { id: true, targetId: true, status: true, signedOffBy: true, signedOffAt: true }, orderBy: { createdAt: 'asc' } });
+  const last = new Map(all.map(r => [r.targetId, String(r.status)]));                                     // how it ended: taken back by its maker, or refused
+  const open = new Map(all.filter(r => (waits.has(r.targetId) ? r.status === 'PENDING' : r.signedOffAt)).map(r => [r.targetId, { id: r.id, signedOffBy: r.signedOffBy, signedOffAt: r.signedOffAt }]));
   return {
     id: m.id, projectId: m.projectId, name: m.name, offer: c.offer || null, positives: c.positives || ['accepted', 'good'], prior: c.prior ?? 0.05,
     mode: live ? 'live' : 'shadow', liveVersion: live?.version ?? null,
     learning: L.summary(s), curve: s.curve, predictors: L.predictorReport(s, c.predictors),
-    snapshots: snaps.map(x => ({ version: x.version, status: x.status === 'PUBLISHED' ? 'Live' : x.status === 'READY' ? 'Waiting for Model Validation' : x.status === 'RETIRED' ? 'Replaced' : x.status === 'FAILED' ? 'Sent back' : x.status,
-      ...((x.report as any)?.summary || {}), madeBy: email(x.createdById), madeAt: x.createdAt, approvedBy: email((x.report as any)?.approvedById), approvedAt: x.publishedAt, note: (x.report as any)?.note || x.error || null })),
+    snapshots: snaps.map(x => ({ version: x.version, status: x.status === 'PUBLISHED' ? 'Live' : x.status === 'READY' ? open.get(x.id)?.signedOffAt ? 'Waiting for approval' : 'Waiting for Model Validation' : x.status === 'RETIRED' ? 'Replaced' : x.status === 'FAILED' ? last.get(x.id) === 'WITHDRAWN' ? 'Withdrawn' : 'Sent back' : x.status,
+      ...((x.report as any)?.summary || {}), madeBy: email(x.createdById), madeAt: x.createdAt, approvedBy: email((x.report as any)?.approvedById), approvedAt: x.publishedAt, review: open.get(x.id) ?? null, note: (x.report as any)?.note || x.error || null })),
     canApprove: await may(user, m.projectId, 'validate'), canEdit: await may(user, m.projectId, 'edit'),
   };
 }
@@ -112,35 +117,44 @@ export async function snapshot(modelId: string, body: { note?: string }, user: A
   if (!(s.pos + s.neg)) throw new ValidationError('The model has not learnt from any outcome yet');
   const last = await prisma.modelVersion.findFirst({ where: { modelId }, orderBy: { version: 'desc' } });
   const version = (last?.version || 0) + 1;
-  await prisma.modelVersion.create({ data: { modelId, version, status: 'READY', createdById: user.userId, trainedAt: new Date(),
+  const v = await prisma.modelVersion.create({ data: { modelId, version, status: 'READY', createdById: user.userId, trainedAt: new Date(),
     config: { kind: 'adaptive-snapshot', predictors: c.predictors, prior: c.prior ?? 0.05 } as any,
     report: { summary: L.summary(s), predictors: L.predictorReport(s, c.predictors).map(p => ({ name: p.name, auc: p.auc, active: p.active })), note: body?.note || null } as any,
     artifact: Buffer.from(JSON.stringify(s)) } });
   await log(m, user, 'model.snapshot', { version });
+  if (await usesRequests(m.projectId)) await askFor('adaptive_snapshot', v.id, user, body?.note);
   return get(modelId, user);
 }
 
-/** Model Validation approves (never the person who took it) or sends back a snapshot. Approved = live. */
+/** With teams: Validation signs off, then an approver decides (version-requests.ts). Without: Model Validation decides, never the person who took it. Approved = live. */
 export async function decideSnapshot(modelId: string, version: number, body: { decision: 'approve' | 'reject'; note?: string }, user: AuthUser) {
   const m = await modelOf(modelId, 'adaptive'); await assertProjectAccess(m.projectId, user);
-  if (!(await may(user, m.projectId, 'validate'))) throw new ForbiddenError('Only someone who may sign off models decides on a snapshot');
   const v = await prisma.modelVersion.findFirst({ where: { modelId, version: Number(version) } });
   if (!v) throw new NotFoundError('Snapshot');
+  if (await usesRequests(m.projectId)) { await decideVersion('adaptive_snapshot', v.id, body, user); return get(modelId, user); }
+  if (!(await may(user, m.projectId, 'validate'))) throw new ForbiddenError('Only someone who may sign off models decides on a snapshot');
   if (v.status !== 'READY') throw new ValidationError(`Snapshot ${v.version} is not waiting for approval`);
   const ws = (await prisma.project.findUnique({ where: { id: m.projectId }, select: { workspaceId: true } }))?.workspaceId;
   if (v.createdById === user.userId && !(await (await import('../services/testmode.service.js')).sodBypass(user, ws, 'own snapshot'))) throw new ForbiddenError('You took this snapshot; someone else approves it');
-  const report = { ...((v.report as any) || {}), approvedById: user.userId, note: body?.note || (v.report as any)?.note || null };
-  if (body?.decision === 'approve') {
+  await settle(v.id, body?.decision === 'approve', body?.note, user); await endRequest('adaptive_snapshot', v.id, m.projectId, body?.decision === 'approve', body?.note, user);
+  return get(modelId, user);
+}
+
+/** The snapshot goes live in place of the one before it, or is sent back. Sending back changes it only while it waits: a live one, or one
+ *  that is gone, is not touched by the end of an old request. */
+export async function settle(versionId: string, approve: boolean, note: string | null | undefined, user: AuthUser) {
+  const v = await prisma.modelVersion.findUnique({ where: { id: versionId }, select: { id: true, modelId: true, version: true, status: true, report: true } }); if (!approve && v?.status !== 'READY') return; if (!v) throw new NotFoundError('Snapshot'); const m = await modelOf(v.modelId, 'adaptive');
+  const report = { ...((v.report as any) || {}), approvedById: user.userId, note: note || (v.report as any)?.note || null };
+  if (approve) {
     // one step: the old snapshot never leaves live without the new one taking its place
     await prisma.$transaction([
-      prisma.modelVersion.updateMany({ where: { modelId, status: 'PUBLISHED' }, data: { status: 'RETIRED' } }),
+      prisma.modelVersion.updateMany({ where: { modelId: v.modelId, status: 'PUBLISHED' }, data: { status: 'RETIRED' } }),
       prisma.modelVersion.update({ where: { id: v.id }, data: { status: 'PUBLISHED', publishedAt: new Date(), report: report as any } }),
     ]);
   } else {
-    await prisma.modelVersion.update({ where: { id: v.id }, data: { status: 'FAILED', error: body?.note || 'Sent back by Model Validation', report: report as any } });
+    await prisma.modelVersion.update({ where: { id: v.id }, data: { status: 'FAILED', error: note || 'Sent back', report: report as any } });
   }
-  await log(m, user, body?.decision === 'approve' ? 'model.publish' : 'model.reject', { version: v.version, note: body?.note || null });
-  return get(modelId, user);
+  await log(m, user, approve ? 'model.publish' : 'model.reject', { version: v.version, note: note || null });
 }
 
 // live snapshot states, cached by version id
@@ -165,7 +179,7 @@ export async function propensity(modelId: string, input: any) {
 // ---------------------------------------------------------------- next-best-offer
 
 export async function listSets(projectId: string, user: AuthUser) {
-  await assertProjectAccess(projectId, user);
+  await assertView(projectId, user, 'models');
   const ms = await prisma.model.findMany({ where: { projectId }, orderBy: { name: 'asc' } });
   return ms.filter(m => cfgOf(m).kind === 'nbo').map(m => ({ id: m.id, name: m.name, offers: (cfgOf(m).offers || []).length, topN: cfgOf(m).topN ?? 1 }));
 }
@@ -198,18 +212,22 @@ export async function createSet(body: { projectId: string; name: string } & Part
 
 export async function updateSet(id: string, body: Partial<NboCfg> & { name?: string }, user: AuthUser) {
   const m = await modelOf(id, 'nbo'); await assertEditItem('model', id, user);
-  await prisma.model.update({ where: { id }, data: { name: body.name || m.name, config: (await checkModels(m.projectId, checkSet({ ...cfgOf(m), ...body }))) as any } });
-  await log(m, user, 'model.update', { changed: Object.keys(body) });
+  const next = await checkModels(m.projectId, checkSet({ ...cfgOf(m), ...body }));
+  // offers that callers get change with an approval; the name is not part of an answer
+  const waits = await (await import('./model-changes.js')).holdChange(m, next as any, user); if (waits && (!body.name || body.name === m.name)) return getSet(id, user);
+  await prisma.model.update({ where: { id }, data: { name: body.name || m.name, ...(!waits && { config: next as any }) } });
+  await log(m, user, 'model.update', { changed: waits ? ['name'] : Object.keys(body) });
   return getSet(id, user);
 }
 
 export async function getSet(id: string, user: AuthUser) {
-  const m = await modelOf(id, 'nbo'); await assertProjectAccess(m.projectId, user);
+  const m = await modelOf(id, 'nbo'); await assertView(m.projectId, user, 'models');
   const c = cfgOf(m) as NboCfg;
   const models = await offerModels(m.projectId, c.offers);
   const live = await prisma.modelVersion.findMany({ where: { modelId: { in: models.map(x => x.id) }, status: 'PUBLISHED' }, select: { modelId: true, version: true } });
+  const waiting = await (await import('./model-changes.js')).waitingChange(id);
   const recent = await prisma.adaptiveDecision.findMany({ where: { setId: id }, orderBy: { createdAt: 'desc' }, take: 20 });
-  return { id: m.id, name: m.name, topN: c.topN ?? 1, contact: c.contact || {}, keyPath: c.keyPath || 'customerId',
+  return { id: m.id, name: m.name, topN: c.topN ?? 1, contact: c.contact || {}, keyPath: c.keyPath || 'customerId', waiting: waiting && { reviewId: waiting.id, by: waiting.submittedBy, at: waiting.createdAt, change: (waiting.snapshot as any)?.after },
     offers: c.offers.map(o => ({ ...o, model: models.find(x => x.id === o.modelId)?.name || null, live: live.find(x => x.modelId === o.modelId)?.version ?? null })),
     recent: recent.map(d => ({ id: d.id, key: d.key, at: d.createdAt, presented: ((d.offers as any[]) || []).filter(o => o.presented).map(o => o.offer), outcome: d.outcome, offer: d.offer, outcomeAt: d.outcomeAt })) };
 }

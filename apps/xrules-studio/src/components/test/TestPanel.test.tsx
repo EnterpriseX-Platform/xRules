@@ -24,3 +24,9 @@ test('the cases of the product follow the right on the product, the cases of the
   assert.deepEqual(tab({ canWrite: true, canWriteProduct: false }), { product: false, rule: true });
   assert.deepEqual(tab({ canWrite: false }), { product: false, rule: false });
 });
+
+test('the cases of a product lead to its simulation without going through Compare', () => {
+  const qc = new QueryClient(); qc.setQueryData(['topic-tests', 't1'], []);
+  const html = renderToStaticMarkup(<AppRouterContext.Provider value={{} as any}><QueryClientProvider client={qc}><TestPanel projectId="p1" topic={{ id: 't1', name: 'Card', decisions: [] }} /></QueryClientProvider></AppRouterContext.Provider>); qc.clear();
+  assert.match(html, /href="[^"]*\/p\/p1\/topics\/t1\/simulation"[^>]*>Simulation</);
+});

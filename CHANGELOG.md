@@ -29,6 +29,14 @@ All notable changes to XRules will be documented in this file. The format follow
 - Errors sent to callers no longer name addresses, hosts or users; the recorded trace keeps them
 - When the rules engine cannot be reached a call is refused. Studio test runs keep the simple comparison in the API as a stand-in
 - A library step changed for one product (a line switched off, "Extend" to "Use") becomes a draft of that product and goes live with its own approval; an approved library version still goes live in every step that follows it. A decision moved to the library is approved there only when it was live where it came from
+- **More changes wait where an organization needs approval.** A step that takes another version of a shared rule or a scorecard becomes a draft of its product; a change of an offer set, or of the names a model reads its input by, waits as a request of its own (`model_change`) once callers use it. An approved version of a shared rule still goes live at once in the steps that follow the latest
+- What a scorecard version gives back, and the version each of its segments runs, belong to that version and are approved with it
+- A model version goes live through a request wherever approval is needed. A request ends with the version it is about: a decision on the page of the version closes it, deleting the model withdraws it, and a refused or withdrawn one takes its sign-off along
+- Who asked and who signed off is kept as the person, not as the e-mail address (migration `20261223100000_review_people`)
+- A promotion path from before the setting "Checks" is read as it was: its last stage asks for all checks only where Approval was ticked, and where the organization needs no approval that tick asks for no second person
+- Running test cases, a comparison or an impact sends nothing outside for a person who may not edit what is run; the result names what was not performed. Deciding with a product or an offer set in the Studio needs an editor when it sends
+- Comparing and exporting releases needs the View right on releases
+- The Studio says Live only for the version callers get: an approved rule reads "Approved v2, live v1", and "Approved v2" where that is not known
 - A challenger that answers live calls cannot be edited, and an approval covers the challenger as it was when the split was asked for
 
 ### Fixed

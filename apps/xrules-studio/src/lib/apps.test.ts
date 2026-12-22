@@ -38,6 +38,12 @@ test('someone in no team who only reads still has the reading apps', () => {
   assert.deepEqual(visibleApps({ ...none, role: 'VIEWER' }).map(a => a.id), ['studio', 'models', 'monitor']);
   assert.deepEqual(visibleApps(none).map(a => a.id), []);                                          // not signed in to an organization yet
 });
+test('Monitor is open to a member and an approver in no team', () => {
+  for (const p of [{ write: true }, { approve: true }]) assert.ok(visibleApps({ ...none, ...p, role: 'MEMBER' }).some(a => a.id === 'monitor'));
+});
+test('the list of data flows has a place in the menu of Integration', () => {
+  assert.ok(labels(team({ integration: ['view'] }), 'integration').includes('Data flows'));
+});
 test('the work shown is the work in the feed', () => {
   const h = { toRelease: [{ projectId: 'p1', project: 'Cards', count: 2, products: [{ id: 't', name: 'Gold card' }], items: ['A', 'B'] }], toPromote: [{ projectId: 'p1', project: 'Cards', releaseId: 'r', release: 'R1', from: 'DEV', to: 'PROD' }], dataRequests: [{ id: 'd' }] };
   assert.equal(openWork('release', h), '2 changes to release · 1 release to promote'); assert.equal(openWork('integration', h), '1 data request'); assert.equal(openWork('studio', h), 'No open items');

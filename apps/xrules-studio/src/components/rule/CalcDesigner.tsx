@@ -9,6 +9,8 @@ import { api } from '@/lib/api';
 import { useTerms, showValue, type Term } from '@/lib/terms';
 import { InputFields } from '@/components/test/FieldsEditor';
 import { RequestData } from '@/components/topic/RequestData';
+import { AskForData } from '@/components/vocab/AskForData';
+import { missingName, putField, suggest, take, type Offer, type Suggestion } from '@/lib/suggest';
 import { WorkArea } from '@/components/ui/frame';
 import { compileExpr, getter, pathsOf, asWordValue } from '@/lib/expr';
 import { wordsInline } from '@/lib/formulaWords';
@@ -216,8 +218,33 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
     const pos = toLabels(toPaths(before, terms), terms).length; caret.current = { i, pos };
     setTimeout(() => { el?.focus(); requestAnimationFrame(() => el?.setSelectionRange(pos, pos)); }, 0);
   };
+  /** What a line may use: the data, and the results of the lines above it. */
+  const usable = (i: number) => terms.filter(t => !produced.includes(t.path) || lines.findIndex(l => l.name === t.path) < i);
+  // names offered under the formula while one is typed; `unknown`: nothing fits, so it can be asked for
+  const [offer, setOffer] = useState<{ i: number; caret: number; s: Suggestion | null; unknown: string } | null>(null);
+  const [ask, setAsk] = useState<{ i: number; name: string; /** as the line holds it */ held: string } | null>(null);
+  const offerAt = (i: number, text: string, caret: number) => {
+    const all: Offer[] = [...usable(i).map(t => ({ label: t.term, insert: t.term, kind: 'Field' as const, also: t.path })), ...FUNCS.map(fn => ({ label: fn.label, insert: fn.insert, kind: 'Function' as const, also: fn.name, hint: fn.help }))];
+    const s = suggest(text, caret, all); const unknown = s ? '' : missingName(text, caret, all);
+    setOffer(s || unknown ? { i, caret, s, unknown } : null);
+  };
+  const takeOffer = (o: Offer) => {
+    if (!offer?.s || draft?.i !== offer.i) return; const i = offer.i;
+    const r = take(draft.text, offer.caret, offer.s, o); setDraft({ i, text: r.text }); emit(ls => setAt(ls, i, { expr: toPaths(r.text, terms) })); setOffer(null);
+    requestAnimationFrame(() => refs.current[i]?.setSelectionRange(r.at, r.at));
+  };
+  /** Up, down, Enter and Escape while names are offered; false when the key is not for the list. */
+  const offerKey = (e: React.KeyboardEvent, i: number): boolean => {
+    if (offer?.i !== i) return false;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setOffer(null); return true; }
+    const s = offer.s; if (!s) return false;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setOffer({ ...offer, s: { ...s, hi: e.key === 'ArrowDown' ? Math.min(s.items.length - 1, s.hi + 1) : Math.max(0, s.hi - 1) } }); return true; }
+    if (e.key === 'Enter' && s.items[s.hi]) { e.preventDefault(); takeOffer(s.items[s.hi]); return true; }
+    if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) setOffer(null);
+    return false;
+  };
   const insertItems = (i: number): Entry[] => [
-    ...terms.filter(t => !produced.includes(t.path) || lines.findIndex(l => l.name === t.path) < i).map(t => ({ group: 'Fields', label: t.term, hint: t.path, onClick: () => insert(i, t.term) })),
+    ...usable(i).map(t => ({ group: 'Fields', label: t.term, hint: t.path, onClick: () => insert(i, t.term) })),
     ...FUNCS.map(fn => ({ group: 'Functions', label: fn.label, hint: fn.help || fn.name, onClick: () => insert(i, fn.insert) })),
     ...OPS.map(o => ({ group: 'Signs', label: o, onClick: () => insert(i, ` ${o} `) })),
   ];
@@ -256,7 +283,7 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
     const n = i + 1; const also = l.name ? tm.alsoSetBy(l.name) : null; const isSplit = l.table?.kind === 'split';
     const error = results[i] && !results[i].ok ? (results[i] as any).error : l.name && !l.expr.trim() && !l.table ? 'No formula' : !l.name && (l.expr.trim() || l.table) ? 'No result name' : '';
     const notWord = !!l.name && !isWord(l.name);
-    const note = error ? '' : also ? `Also set by ${also.names.join(', ')}. The later step wins (${also.wins}).` : notWord ? `"${nameOf(l)}" is not a word yet` : '';
+    const note = error ? '' : also ? `Also set by ${also.names.join(', ')}. The later step wins (${also.wins}).` : notWord ? `"${nameOf(l)}" is not in the data list yet` : '';
     // a note is a mark on the line, and in full while the line is being worked on; an error is always in full
     const noteOpen = !!note && (focus === i || adding?.i === i);
     const lookup = !l.table && !dev && draft?.i !== i && !!asLookup(l.expr);
@@ -270,11 +297,18 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
           {plain ? <div className="relative flex-1 min-w-0">
             <input ref={el => { refs.current[i] = el; }} aria-label={`Formula ${n}`} title={draft?.i === i ? undefined : toLabels(l.expr, terms) || undefined}
               onFocus={() => { setFocus(i); setDraft({ i, text: toLabels(latest.current[i]?.expr || '', terms) }); }}
-              onBlur={e => { caret.current = { i, pos: e.currentTarget.selectionStart ?? e.currentTarget.value.length }; setDraft(d => (d?.i === i ? null : d)); }}
-              onKeyDown={e => { if (selectAllKey(e)) return; if (e.key === 'Enter') { e.preventDefault(); if (i === latest.current.length - 1) addLine(); else setFocusResult(i + 1); } }}
+              onMouseDown={() => setOffer(null)}
+              onBlur={e => { setOffer(null); caret.current = { i, pos: e.currentTarget.selectionStart ?? e.currentTarget.value.length }; setDraft(d => (d?.i === i ? null : d)); }}
+              role="combobox" aria-autocomplete="list" aria-expanded={offer?.i === i} aria-controls={offer?.i === i ? `fx-${i}` : undefined} aria-activedescendant={offer?.i === i && offer.s && offer.s.hi >= 0 ? `fx-${i}-${offer.s.hi}` : undefined}
+              onKeyDown={e => { if (selectAllKey(e) || offerKey(e, i)) return; if (e.key === 'Enter') { e.preventDefault(); if (i === latest.current.length - 1) addLine(); else setFocusResult(i + 1); } }}
               className={`${FIELD} !h-10 !text-[15px] group-focus-within:pr-[88px] ${l.name && !l.expr.trim() ? 'border-b-2 border-[#da1e28]' : ''}`}
               value={draft?.i === i ? draft.text : toLabels(l.expr, terms)} placeholder="monthly payment ÷ monthly income × 100"
-              onChange={e => { const v = e.target.value; setDraft({ i, text: v }); emit(ls => setAt(ls, i, { expr: toPaths(v, terms) })); }} />
+              onChange={e => { const v = e.target.value; setDraft({ i, text: v }); emit(ls => setAt(ls, i, { expr: toPaths(v, terms) })); offerAt(i, v, e.target.selectionStart ?? v.length); }} />
+            {offer?.i === i && !readOnly && <div id={`fx-${i}`} role="listbox" aria-label="Fields and functions" className="absolute left-0 top-full z-30 w-[360px] max-w-full max-h-[280px] overflow-y-auto bg-white shadow-[0_2px_6px_rgba(0,0,0,.3)] text-[14px]">
+              {offer.s?.items.map((o, k) => <button key={`${o.kind}${o.also || o.label}`} id={`fx-${i}-${k}`} type="button" role="option" aria-selected={k === offer.s!.hi} tabIndex={-1} title={o.hint} onMouseDown={e => { e.preventDefault(); if (e.button === 0) takeOffer(o); }}
+                className={`w-full min-h-9 px-3 py-1.5 flex items-baseline gap-3 text-left hover:bg-[#e8e8e8] ${k === offer.s!.hi ? 'bg-[#e0e0e0]' : ''}`}><span className="flex-1 min-w-0 break-words">{o.label}</span><span className="shrink-0 text-[12px] text-[#525252]">{o.kind === 'Field' ? 'Data' : o.also}</span></button>)}
+              {offer.unknown && <button type="button" tabIndex={-1} className="w-full h-9 px-3 text-left text-[#0f62fe] hover:bg-[#e8e8e8] truncate" onMouseDown={e => { e.preventDefault(); if (e.button === 0) { setAsk({ i, name: offer.unknown, held: toPaths(offer.unknown, terms) }); setOffer(null); } }}>Ask IT for &ldquo;{offer.unknown}&rdquo;</button>}
+            </div>}
             {!readOnly && <MenuButton label={`Insert into formula ${n}`} text="Insert" find keepFocus items={() => insertItems(i)}
               className="absolute right-0 top-1 h-8 px-2 inline-flex items-center gap-1 bg-white text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] opacity-0 pointer-events-none group-focus-within:opacity-100 group-focus-within:pointer-events-auto aria-expanded:opacity-100" />}
           </div> : <span className="flex-1 min-w-0 truncate px-2 text-[14px] text-[#525252]">{l.table ? KIND_NAME[l.table.kind] : 'Lookup table'}</span>}
@@ -286,13 +320,13 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
             items={() => [
               { label: 'Turn into a table', onClick: () => toTable(i), hidden: !!l.table || !l.expr.trim() || !formulaAsTable(l.expr, l.name) },
               { label: 'Back to the formula', onClick: () => toFormula(i), hidden: !l.table || !l.formula },
-              { label: 'Add as a word', onClick: () => { void addWord(i); }, hidden: !notWord },
+              { label: 'Add to the data list', onClick: () => { void addWord(i); }, hidden: !notWord },
               { label: 'Remove line', onClick: () => removeLine(i), danger: true, disabled: lines.length === 1 },
             ]} />}
         </div>
         {(error || noteOpen) && <div role="status" className="flex flex-wrap items-center gap-x-3 pl-10 pr-3 pb-2 text-[13px] leading-5">
           {error ? <span className="text-[#da1e28] break-words min-w-0">{error}</span> : <span className="text-[#525252]">{note}</span>}
-          {!error && notWord && !also && <><button type="button" data-edit disabled={adding?.i === i && !adding.error} className="h-6 px-2 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" onMouseDown={e => e.preventDefault()} onClick={() => addWord(i)}>{adding?.i === i && !adding.error ? 'Adding' : 'Add word'}</button>
+          {!error && notWord && !also && <><button type="button" data-edit disabled={adding?.i === i && !adding.error} className="h-6 px-2 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" onMouseDown={e => e.preventDefault()} onClick={() => addWord(i)}>{adding?.i === i && !adding.error ? 'Adding' : 'Add to the data list'}</button>
             {adding?.i === i && adding.error && <span className="text-[#da1e28]">Couldn&apos;t add: {adding.error}</span>}</>}
         </div>}
         {l.table && !isSplit && <div className="pl-10 pr-3 pb-3"><TableLine onBackToFormula={l.formula ? () => toFormula(i) : undefined} table={l.table} name={l.name} label={label} words={words}
@@ -315,6 +349,8 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
           <MenuButton label="Add" text="Add" keepFocus items={[{ label: 'Line', onClick: addLine }, ...(['points', 'lookup', 'grid', 'split'] as const).map(k => ({ label: KIND_NAME[k], onClick: () => addTable(k) }))]} /></>}
       </div>
       {inProduct && showValues && <div className="bg-white border border-t-0 border-[#e0e0e0] p-4 max-h-[280px] overflow-y-auto">{used.length || typed ? values : <span className="text-[14px] text-[#525252]">The lines use no values yet</span>}</div>}
+      {ask && <AskForData projectId={projectId} topicId={rule.topicId || undefined} ruleId={rule.id} name={ask.name} onClose={() => setAsk(null)}
+        onDone={path => { emit(ls => setAt(ls, ask.i, { expr: putField(ls[ask.i].expr, ask.held, path) })); setAsk(null); }} />}
       <div className="bg-white border border-t-0 border-[#e0e0e0]"><Locked>
         {gone.after(null).map(removed)}
         {lines.map((l, i) => <Fragment key={l.id || i}>{line(l, i)}{!!l.id && gone.after(l.id).map(removed)}</Fragment>)}

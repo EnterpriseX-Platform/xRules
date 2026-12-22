@@ -12,6 +12,7 @@ test('old ?step= and ?view= values open the same place', () => {
 });
 test('without a step: the rules, or the first set-up step of a new product', () => {
   assert.equal(stepOf(null, null, true), 'rules'); assert.equal(stepOf(null, null, false), 'data'); assert.equal(stepOf('nonsense', 'map', true), 'rules');
+  assert.equal(stepOf(null, null, true, 'approval'), 'approval'); assert.equal(stepOf('rules', null, true, 'approval'), 'rules'); assert.equal(stepOf(null, null, false, 'approval'), 'data');
   assert.equal(stepOf('details', null, true), 'details'); assert.equal(stepOf('details', null, false), 'steps');
 });
 test('a patch keeps what it does not name', () => {

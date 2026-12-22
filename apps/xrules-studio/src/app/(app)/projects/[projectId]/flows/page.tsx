@@ -6,7 +6,8 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus, Workflow, Zap, GitBranch } from 'lucide-react';
 import { PageContent, PageHeader } from '@/components/layout/AppShell';
-import { EntityTable, StatusPill, Pill } from '@/components/EntityList';
+import { EntityTable, Pill } from '@/components/EntityList';
+import { ItemState } from '@/components/ui/Pill';
 import { flowsApi, api } from '@/lib/api';
 import { Select } from '@/components/ui/Select';
 import { FolderPanel, flatten, subtreeIds, DRAG_TYPE } from '@/components/rule/FolderPanel';
@@ -114,7 +115,7 @@ export default function FlowsPage() {
         columns={[
           { header: 'Flow', cell: (f: any) => <span className="text-[14px] text-[#161616]">{f.name}</span> },
           { header: 'Tags', cell: (f: any) => <span className="text-[13px] text-[#525252]">{(f.tags || []).join(', ') || '—'}</span> },
-          { header: 'Status', cell: (f: any) => <StatusPill status={f.status} /> },
+          { header: 'Status', cell: (f: any) => <ItemState of={f} /> },
           { header: 'Nodes', cell: (f: any) => <span className="text-xs text-subtle tabular-nums">{(f.graph?.nodes?.length ?? 0)}</span>, align: 'right' },
           { header: 'Version', cell: (f: any) => <span className="text-xs text-subtle tabular-nums">v{f.version}</span>, align: 'right' },
         ]}

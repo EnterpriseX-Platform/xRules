@@ -1,6 +1,6 @@
 'use client';
 // Organization settings > Access model: the areas and actions the Teams grid shows. System areas/actions are used by
-// every check, so only their label and description change. Custom areas hold chosen projects, products, topics, flows
+// every check, so only their label and description change. Custom areas hold chosen projects, products, flows
 // or tags; custom actions map to capabilities the API checks (access.service capable()). Saved with the teams.
 import { Suspense, useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -239,9 +239,9 @@ function Editor({ edit, caps, sysAreas, res, products, nameOf, taken, onClose, o
           <div className="text-[12px] text-[#525252] mb-1.5">In place of</div>
           <Dropdown id="am-base" value={it.base} options={sysAreas.filter((a: any) => ['models', 'shared_rules', 'products', 'integration'].includes(a.key)).map((a: any) => ({ value: a.key, label: a.label }))} onChange={v => setIt({ ...it, base: v })} />
         </div>
-        {pick('products', 'Products', products.map((p: string) => ({ value: p, label: p })))}
+        {pick('products', 'Product names', products.map((p: string) => ({ value: p, label: p })))}
         {pick('projects', 'Projects', res.projects.map((p: any) => ({ value: p.id, label: p.name })))}
-        {pick('topics', 'Topics', res.topics.map((p: any) => ({ value: p.id, label: p.name, hint: proj(p.projectId) })))}
+        {pick('topics', 'Products', res.topics.map((p: any) => ({ value: p.id, label: p.name, hint: proj(p.projectId) })))}
         {pick('rules', 'Rules', (res.rules || []).map((p: any) => ({ value: p.id, label: p.name, hint: proj(p.projectId) })))}
         {pick('flows', 'Flows', res.flows.map((p: any) => ({ value: p.id, label: p.name, hint: proj(p.projectId) })))}
         <div>

@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { prisma } from '../config/database.js';
 import { runFlow, type TraceStep } from '../services/flow-runtime.service.js';
 import { canOpen, deeper, resolveRef, type Run } from './scope.js';
+import { rehearsing } from './reach-out.js';
 import { callerLineage, callerText, inMode, isServing, NotPublishedError, REFUSALS, runMode, type FailedStep } from './served.js';
 import { enterCall, UnknownReferenceError } from './call-chain.js';
 import { AppError } from '../utils/errors.js';
@@ -114,6 +115,7 @@ const fingerprint = (out: any) => {
   return JSON.stringify({ passed: b?.passed, codes: (b?.findings || []).map((f: any) => `${f.severity}:${f.ruleCode}`).sort() });
 };
 async function maybeChallenger(projectId: string, flowId: string, input: any, champion: any, championExecutionId: string | undefined, o: any) {
+  if (rehearsing()) return;                                                     // its run would be kept as one of a real call
   if (o.draft || o.record?.targetType === 'challenger' || (!o.record && !o.subflow)) return;
   if (o.record?.onlyFailures) return;                                          // an item of a batch: no champion row to compare with
   const f = await prisma.flow.findUnique({ where: { id: flowId }, select: { challenger: true } });

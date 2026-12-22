@@ -3,6 +3,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import { prisma } from '../config/database.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
+import { cleanPath, withGates } from '../platform/promotion.js';
 
 const r = Router();
 const ROLES = ['OWNER', 'ADMIN', 'INTEGRATOR', 'MEMBER', 'VIEWER'] as const;
@@ -27,7 +28,7 @@ r.get('/', h(async (req, res) => {
     perms.release = has('release', 'release'); perms.models = has('models', 'edit'); perms.audit = has('audit', 'view');
   } else { perms.release = perms.admin; perms.models = perms.integrate; perms.audit = true; }
   res.json({ success: true, data: { id: w!.id, slug: w!.slug, name: w!.name, description: w!.description, plan: w!.plan.toLowerCase(), role: t.role, perms, access, environment: (process.env.XRULES_ENV || 'UAT').toUpperCase(),
-    requireApproval: (w!.settings as any)?.requireApproval !== false, apps: (w!.settings as any)?.apps || null, locale: (w!.settings as any)?.locale || 'en-GB', currency: (w!.settings as any)?.currency || '', promotionPath: (w!.settings as any)?.promotionPath || null, promotionPathByProject: (w!.settings as any)?.promotionPathByProject || {}, testing: await (await import('../services/testmode.service.js')).flags(w!.id), actor: (req.user as any)?.actor || null, projectCount: w!._count.projects, memberCount: w!._count.members, apiKeyCount: w!._count.apiKeys, createdAt: w!.createdAt.toISOString() } });
+    requireApproval: (w!.settings as any)?.requireApproval !== false, approvalDays: (w!.settings as any)?.approvalDays ?? null, apps: (w!.settings as any)?.apps || null, locale: (w!.settings as any)?.locale || 'en-GB', currency: (w!.settings as any)?.currency || '', promotionPath: (w!.settings as any)?.promotionPath ? withGates((w!.settings as any).promotionPath, w!.settings) : null, promotionPathByProject: Object.fromEntries(Object.entries<any>((w!.settings as any)?.promotionPathByProject || {}).map(([k, v]) => [k, v && withGates(v, w!.settings)])), testing: await (await import('../services/testmode.service.js')).flags(w!.id), actor: (req.user as any)?.actor || null, projectCount: w!._count.projects, memberCount: w!._count.members, apiKeyCount: w!._count.apiKeys, createdAt: w!.createdAt.toISOString() } });
 }));
 
 /**
@@ -43,6 +44,9 @@ async function riskyToggle(req: any, name: string, before: boolean, after: boole
 r.put('/', h(async (req, res) => {
   needAdmin(req);
   const { name, description, requireApproval, locale, currency } = req.body ?? {};
+  // days until a request for approval is due; null = no date
+  const days = req.body?.approvalDays === undefined ? undefined : req.body.approvalDays === null || req.body.approvalDays === '' ? null : Number(req.body.approvalDays);
+  if (days != null && !(Number.isInteger(days) && days >= 1 && days <= 90)) throw new ValidationError('A request for approval is due after 1 to 90 days, or never');
   if (name !== undefined && !String(name).trim()) throw new ValidationError('Name is required');
   const cur = await prisma.workspace.findUnique({ where: { id: req.tenant!.id }, select: { settings: true } });
   if (requireApproval !== undefined) await riskyToggle(req, 'requireApproval', (cur?.settings as any)?.requireApproval !== false, !!requireApproval);
@@ -53,10 +57,11 @@ r.put('/', h(async (req, res) => {
   }
   // locale (dates, numbers) and currency (money words in templates) are the organization's own
   if (locale !== undefined) { try { new Intl.DateTimeFormat(String(locale)); } catch { throw new ValidationError(`"${locale}" is not a locale`); } }
-  const touched = requireApproval !== undefined || locale !== undefined || currency !== undefined;
-  const settings = !touched ? undefined : { ...((cur?.settings as any) || {}), ...(requireApproval !== undefined && { requireApproval: !!requireApproval }), ...(locale !== undefined && { locale: String(locale) }), ...(currency !== undefined && { currency: String(currency).trim().toUpperCase().slice(0, 8) }) };
+  const touched = days !== undefined || requireApproval !== undefined || locale !== undefined || currency !== undefined;
+  const settings = !touched ? undefined : { ...((cur?.settings as any) || {}), ...(requireApproval !== undefined && { requireApproval: !!requireApproval }), ...(days !== undefined && { approvalDays: days }), ...(locale !== undefined && { locale: String(locale) }), ...(currency !== undefined && { currency: String(currency).trim().toUpperCase().slice(0, 8) }) };
   const w = await prisma.workspace.update({ where: { id: req.tenant!.id }, data: { ...(name !== undefined && { name: String(name).trim() }), ...(description !== undefined && { description }), ...(settings && { settings }) } });
-  res.json({ success: true, data: { id: w.id, slug: w.slug, name: w.name, description: w.description, requireApproval: (w.settings as any)?.requireApproval !== false } });
+  const was = (cur?.settings as any)?.approvalDays ?? null; if (days !== undefined && days !== was) await prisma.auditLog.create({ data: { workspaceId: req.tenant!.id, userId: req.user!.userId, action: 'tenant.approval_days', resource: 'member', resourceId: req.tenant!.id, details: { before: was, after: days } } }).catch(() => {});
+  res.json({ success: true, data: { id: w.id, slug: w.slug, name: w.name, description: w.description, requireApproval: (w.settings as any)?.requireApproval !== false, approvalDays: (w.settings as any)?.approvalDays ?? null } });
 }));
 
 // ---- Deleted items (Organization settings › Deleted items): every soft-deleted project, product, rule, flow and API, with Restore.
@@ -77,15 +82,14 @@ r.put('/promotion-path', h(async (req, res) => {
   needAdmin(req);
   const stages = Array.isArray(req.body?.stages) ? req.body.stages : null;
   if (!stages) throw new ValidationError('stages must be a list');
-  const clean = stages.map((s: any) => ({ name: String(s?.name || '').trim(), approval: !!s?.approval, gateTests: s?.gateTests !== false, promoters: String(s?.promoters || '').trim(), freeze: String(s?.freeze || '').trim() })).filter((s: any) => s.name);
-  if (new Set(clean.map((s: any) => s.name.toUpperCase())).size !== clean.length) throw new ValidationError('Stage names must be different');
+  const clean = cleanPath(stages);
   const cur = await prisma.workspace.findUnique({ where: { id: req.tenant!.id }, select: { settings: true } });
   const st: any = { ...((cur?.settings as any) || {}) };
   const projectId = req.body?.projectId ? String(req.body.projectId) : '';
   if (projectId) st.promotionPathByProject = { ...(st.promotionPathByProject || {}), [projectId]: clean.length ? clean : undefined };
   else st.promotionPath = clean;
   await prisma.workspace.update({ where: { id: req.tenant!.id }, data: { settings: st } });
-  await prisma.auditLog.create({ data: { workspaceId: req.tenant!.id, userId: req.user!.userId, action: 'tenant.promotion_path.update', resource: 'member', resourceId: req.tenant!.id, details: { projectId: projectId || null, stages: clean } } });
+  await prisma.auditLog.create({ data: { workspaceId: req.tenant!.id, userId: req.user!.userId, action: 'tenant.promotion_path.update', resource: 'member', resourceId: req.tenant!.id, details: { projectId: projectId || null, stages: clean as any } } });
   res.json({ success: true, data: clean });
 }));
 

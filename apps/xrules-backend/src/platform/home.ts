@@ -24,7 +24,7 @@ export async function home(user: AuthUser) {
     prisma.topic.findMany({ where: { projectId: { in: ids }, deletedAt: null }, orderBy: { updatedAt: 'desc' }, select: { id: true, name: true, goal: true, product: true, projectId: true, updatedAt: true, shape: true } }),
     prisma.testCase.findMany({ where: { projectId: { in: ids }, deletedAt: null, lastStatus: 'FAIL' }, orderBy: { updatedAt: 'desc' }, take: 2000, select: { id: true, name: true, targetType: true, targetId: true, projectId: true, updatedAt: true } }),
     (await import('../services/governance.service.js')).pending('_all', user),
-    prisma.reviewRequest.findMany({ where: { projectId: { in: ids }, submittedBy: me }, orderBy: { createdAt: 'desc' }, take: 8 }),
+    prisma.reviewRequest.findMany({ where: { projectId: { in: ids }, OR: [{ submittedById: user.userId }, { submittedById: null, submittedBy: me }] }, orderBy: { createdAt: 'desc' }, take: 8 }),
     itIds.length ? prisma.dataRequest.findMany({ where: { projectId: { in: itIds }, deletedAt: null, status: 'OPEN' }, orderBy: { createdAt: 'asc' }, take: 20 }) : [],
     !itIds.length ? [] : prisma.execution.findMany({ where: { OR: [{ rule: { projectId: { in: itIds } } }, { flow: { projectId: { in: itIds } } }], status: 'FAILED' as any, createdAt: { gte: new Date(Date.now() - 7 * 864e5) } }, orderBy: { createdAt: 'desc' }, take: 10, select: { id: true, error: true, createdAt: true, ruleId: true, flowId: true, rule: { select: { name: true, projectId: true } }, flow: { select: { name: true, projectId: true } } } }).catch(() => []),
   ]);
@@ -62,18 +62,29 @@ export async function home(user: AuthUser) {
   const behind = await (await import('./library.js')).behind(ids).catch(() => []);
   const fixable = []; for (const f of byTarget.values()) { const x = rn.get(f.targetId!); if (x && may.edit(f.projectId!, x.area, { product: x.product })) fixable.push({ ...f, target: x.name, project: pname.get(f.projectId!) }); }
   const { toRelease, toPromote } = await (await import('./journey.js')).releaseWork(ps.filter(p => p.kind !== 'INTEGRATION'), may);
+  // a move that waits for approval is with the approver now
+  const moving = new Set(pend.rows.filter(r => r.targetType === 'release_promote').map(r => r.targetId));
+  const fixSessions = await endedFixSessions(user, ps, pname);
   return {
+    fixSessions,
     libraryBehind: behind.map(b => ({ ...b, project: pname.get(b.projectId) })),
     topics: topics.map(t => ({ id: t.id, name: t.name, goal: t.goal, projectId: t.projectId, project: pname.get(t.projectId), updatedAt: t.updatedAt, shape: t.shape, ...sum(t) })),
     dataReady: (ready as any[]).map(d => ({ id: d.id, term: d.term, projectId: d.projectId, project: pname.get(d.projectId), createdAt: d.createdAt, status: d.status, doneBy: d.doneBy, doneAt: d.doneAt, answer: d.answer })),
     failingTests: fixable,
-    toRelease, toPromote,
+    toRelease, toPromote: toPromote.filter((r: any) => !moving.has(r.releaseId)),
     toApprove: pend.toDecide.map(r => ({ id: r.id, title: r.title, targetType: r.targetType, targetId: r.targetId, projectId: r.projectId, project: pname.get(r.projectId), submittedBy: r.submittedBy, createdAt: r.createdAt })),
     myRequests: mine.map(r => ({ id: r.id, title: r.title, status: r.status, projectId: r.projectId, project: pname.get(r.projectId), createdAt: r.createdAt, decidedAt: r.decidedAt, decisionNote: r.decisionNote })),
     dataRequests: requests.map(d => ({ ...d, project: pname.get(d.projectId) })),
     myDataRequests: waiting.map(d => ({ id: d.id, term: d.term, note: d.note, projectId: d.projectId, project: pname.get(d.projectId), createdAt: d.createdAt })),
     apiErrors: (errors as any[]).map(e => ({ id: e.id, error: e.error, at: e.createdAt, name: e.rule?.name || e.flow?.name, projectId: e.rule?.projectId || e.flow?.projectId, kind: e.ruleId ? 'rule' : 'flow', targetId: e.ruleId || e.flowId })),
   };
+}
+
+/** Fix sessions that changed something in a project of this person and ended in the last two weeks, for the owners named in their summary. */
+async function endedFixSessions(user: AuthUser, projects: { id: string; workspaceId: string }[], name: Map<string, string>) {
+  const rows = await prisma.auditLog.findMany({ where: { workspaceId: { in: Array.from(new Set(projects.map(p => p.workspaceId))) }, action: 'fixsession.summary', createdAt: { gte: new Date(Date.now() - 14 * 864e5) } }, orderBy: { createdAt: 'desc' }, take: 100, include: { user: { select: { email: true } } } });
+  return rows.filter(r => { const d: any = r.details || {}; return r.userId !== user.userId && name.has(d.projectId) && (d.summary?.projects || []).some((p: any) => p.id === d.projectId && (p.owners || []).includes(user.email)); }).slice(0, 10)
+    .map(r => { const d: any = r.details; return { id: r.resourceId, projectId: d.projectId as string, project: name.get(d.projectId), reason: d.reason as string, by: r.user?.email ?? null, endedAt: r.createdAt, actions: (d.summary?.changes || []).length as number }; });
 }
 
 export async function requestData(data: { projectId: string; term: string; path?: string; note?: string; sampleValue?: string; ruleId?: string; topicId?: string }, user: AuthUser) {

@@ -7,7 +7,8 @@ import { appLocale } from '@/lib/locale';
 import './dash.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { api } from '@/lib/api';
+import { useQuery } from '@tanstack/react-query';
+import { api, projectsApi } from '@/lib/api';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { GroupedBars, Lines } from './charts';
 import { AGGS, Dash, DashVar, Field, Measure, OPS, Pos, Report, Result, Rule, SOURCES, Widget, WIDGET_TYPES, Annotation, Calc } from './model';
@@ -20,13 +21,19 @@ const overlap = (a: Pos, b: Pos) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < 
 const fmtNum = (v: unknown, rate = false): string => (typeof v === 'number' ? (rate ? `${(v * 100).toFixed(1)}%` : v.toLocaleString('en-US', { maximumFractionDigits: Math.abs(v) < 10 ? 3 : 0 })) : v == null || v === '' ? '—' : String(v));
 const isRate = (label: string, w: Widget) => /rate|share/i.test(label) || (w.measures || []).some(m => m.agg === 'rate' && label.startsWith(m.label));
 
+/** Dashboards are kept by whoever may change the project, a viewer only looks (platform/dashboards save asks the same). */
+export function useMayKeep(projectId: string) {
+  const { data } = useQuery({ queryKey: ['project', projectId], queryFn: () => projectsApi.get(projectId), enabled: !!projectId && !projectId.startsWith('_'), staleTime: 60_000 });
+  return !!(data as any)?.myRole && (data as any).myRole !== 'VIEWER';
+}
+
 export function Dashboard({ projectId, initial, embedded, onSaved, runs, versions }: {
   projectId: string; initial: Dash; embedded?: boolean; onSaved?: (d: Dash) => void;
   /** simulation results: runs to compare with (same product) and how many versions the run has */
   runs?: { value: string; label: string }[]; versions?: number;
 }) {
   const [d, setD] = useState<Dash>(() => ({ ...initial, widgets: layout(initial.widgets || []) }));
-  const [edit, setEdit] = useState(false);
+  const [edit, setEdit] = useState(false); const mayKeep = useMayKeep(projectId);
   const [sel, setSel] = useState(-1);
   const [tab, setTab] = useState<'widgets' | 'settings'>('widgets');
   const [dirty, setDirty] = useState(false);
@@ -133,7 +140,7 @@ export function Dashboard({ projectId, initial, embedded, onSaved, runs, version
         </div>
         <span className="fb-sp" />
         {msg && <span className="small" style={{ color: 'var(--st-pass)' }}>{msg}</span>}
-        <div className="fb-seg db-noprint"><button className={!edit ? 'on' : ''} onClick={() => { setEdit(false); setSel(-1); }}>View</button><button className={edit ? 'on' : ''} onClick={() => setEdit(true)}>Edit</button></div>
+        {mayKeep && <div className="fb-seg db-noprint"><button className={!edit ? 'on' : ''} onClick={() => { setEdit(false); setSel(-1); }}>View</button><button className={edit ? 'on' : ''} onClick={() => setEdit(true)}>Edit</button></div>}
         {edit ? <>
           {d.id && !d.starter && <button className="btn-s" onClick={() => save(true)}>Save as new</button>}
           <button className="h-10 px-4 bg-[#0f62fe] text-white text-[14px] disabled:opacity-40" disabled={!dirty && !d.starter && !!d.id} onClick={() => save(false)}>Save</button>

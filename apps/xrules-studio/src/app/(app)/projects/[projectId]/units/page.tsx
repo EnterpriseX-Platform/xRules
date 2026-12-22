@@ -7,7 +7,7 @@ import { api, downloadFile } from '@/lib/api';
 import { PageHead, Table, Td, Btn, Input, Modal, Tabs, DropZone, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { afterGoLive } from '@/lib/after-live';
-import { useCan } from '@/lib/perms';
+import { useCan, usePerms } from '@/lib/perms';
 import { KeptLive } from '@/components/pipeline/KeptLive';
 import { DateTimeField } from '@/components/ui/DateTimeField';
 
@@ -39,10 +39,11 @@ export default function UnitsPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const qc = useQueryClient();
   const mayRelease = useCan({ projectId })('release', 'release');
+  const mayExport = usePerms().capabilities?.export_data !== false;
   const [kept, setKept] = useState<any[]>([]);
   const [tab, setTab] = useState('Units');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const { data: ov } = useQuery({ queryKey: ['units', projectId], queryFn: () => api.get<any>(`${P}?project_id=${projectId}`) });
+  const { data: ov } = useQuery({ queryKey: ['units', projectId], queryFn: () => api.get<any>(`${P}?project_id=${projectId}`), meta: { page: true } });
   const { data: rels = [] } = useQuery({ queryKey: ['unit-releases', projectId], queryFn: () => api.get<any[]>(`${P}/releases?project_id=${projectId}`) });
   const inv = () => afterGoLive(qc, projectId);
   const done = (text: string) => { setMsg({ ok: true, text }); inv(); };
@@ -130,7 +131,7 @@ export default function UnitsPage() {
           {!relDetail ? <div className="text-[14px] text-[#525252]">Pick a release</div> : (() => { const r = relDetail.release; return (<div className="text-[14px]">
             <div className="flex flex-wrap gap-2 mb-3">
               {mayRelease && <button className={act} onClick={() => { setLiveOpen(r); setEnv(envOpts[0]?.value || ''); setAt(''); setCanary(''); setAuto('no'); }}>Put live</button>}
-              <button className={act} onClick={() => downloadFile(`${P}/releases/${r.id}/export`, `${r.name}.xrb`).catch(fail)}>Export .xrb</button>
+              {mayExport && <button className={act} onClick={() => downloadFile(`${P}/releases/${r.id}/export`, `${r.name}.xrb`).catch(fail)}>Export .xrb</button>}
               <button className={act} onClick={() => downloadFile(`${P}/releases/${r.id}/report?format=md`, `release-report-${r.name}.md`).catch(fail)}>Report</button>
               {mayRelease && r.kind === 'shared_rule' && <button className={act} disabled={r.status !== 'approved'} onClick={() => sendAll.mutate(r.id)}>Send to all products using it</button>}
             </div>

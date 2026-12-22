@@ -6,9 +6,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, projectsApi, rulesApi } from '@/lib/api';
+import { api, projectsApi, releasesApi, rulesApi } from '@/lib/api';
 import { afterGoLive } from '@/lib/after-live';
-import { ageOf, approveLabel, approvedWords, nextAfter, notYet, rowsOf, sidesOf, tabAddress, tabOf, waitsFor, whenWords, type ReviewTab } from '@/lib/approvals';
+import { ageOf, alsoTaken, approveLabel, approvedWords, dueOf, isVersion, contractRows, versionRows, withdrawnWords, nextAfter, notYet, rowsOf, sidesOf, tabAddress, tabOf, waitsFor, whenWords, type ReviewTab } from '@/lib/approvals';
 import { usePerms, useCan } from '@/lib/perms';
 import { mayOn } from '@/lib/review-area';
 import { useAuth } from '@/lib/store';
@@ -18,6 +18,7 @@ import { toastRemoved, toastChanged } from '@/lib/listRemove';
 import { GroupedList, type GLColumn } from '@/components/ui/GroupedList';
 import { PassCount, Status, WorkArea } from '@/components/ui/frame';
 import { Btn, Notice, PageHead, fmtTime } from '@/components/pipeline/ui';
+import { ReleaseChanges } from '../releases/MovePanel';
 import { KeptLive } from '@/components/pipeline/KeptLive';
 import { ChangedLines, changesInAll, type ChangedPart } from '@/components/review/ChangedLines';
 import { changeOf, listedRows, productChange, rollbackList, type Content } from '@/components/review/changes';
@@ -26,7 +27,8 @@ import { SimResult } from '@/components/topic/TopicSimulate';
 import { AttachSim } from '@/components/simulation/AttachSim';
 
 const TYPE: Record<string, string> = { rule: 'Rule', decision_flow: 'Decision flow', api_spec: 'REST API', release: 'Release', rollback: 'Roll back', topic: 'Product',
-  param_change: 'Live setting', unit_release: 'Release', unit_activate: 'Put live', unit_rollback: 'Roll back', experiment: 'Champion / challenger', experiment_promote: 'Champion / challenger', model: 'Model', scorecard: 'Scorecard', library: 'Shared rule', fix_session: 'Fix session', split_change: 'Champion / challenger split', trigger: 'Trigger', operation: 'REST API' };
+  param_change: 'Live setting', unit_release: 'Release', unit_activate: 'Put live', unit_rollback: 'Roll back', experiment: 'Champion / challenger', experiment_promote: 'Champion / challenger', model: 'Model', scorecard: 'Scorecard', library: 'Shared rule', fix_session: 'Fix session', split_change: 'Champion / challenger split', trigger: 'Trigger', operation: 'REST API',
+  scorecard_version: 'Scorecard version', model_version: 'Model version', adaptive_snapshot: 'Model version', model_change: 'Model change', release_promote: 'Promotion' };
 const typeName = (t: string) => TYPE[t] || (t ? (t.replace(/_/g, ' ')[0].toUpperCase() + t.replace(/_/g, ' ').slice(1)) : '—');
 const ST: Record<string, [any, string]> = { PENDING: ['attn', 'Waiting'], APPROVED: ['pass', 'Approved'], REJECTED: ['fail', 'Sent back'], WITHDRAWN: ['draft', 'Withdrawn'] };
 const stateOf = (r: any): string => (r.status === 'PENDING' && r.signedOffAt ? 'Signed off' : ST[r.status]?.[1] || r.status);
@@ -39,7 +41,7 @@ export default function ApprovalsPage() {
   const tab = tabOf(sp?.get('tab')); const openId = sp?.get('review') || null;
   const org = projectId === '_all';
   const me = useAuth(s => s.user); const mine = me?.email || me?.id;
-  const { data: rows = [], isFetched: listKnown } = useQuery({ queryKey: ['reviews', projectId], queryFn: () => api.get<any[]>(`/platform/reviews?project_id=${projectId}`) });
+  const { data: rows = [], isSuccess: listKnown } = useQuery({ queryKey: ['reviews', projectId], queryFn: () => api.get<any[]>(`/platform/reviews?project_id=${projectId}`), meta: { page: true } });
   // the server's own list of what this person may approve: the same feed as the bell and My work
   const { data: home, isFetched: feedKnown } = useQuery({ queryKey: ['home'], queryFn: () => api.get<any>('/platform/home'), retry: false });
   const approveIds = useMemo(() => (home?.toApprove ? new Set<string>((home.toApprove as any[]).map(r => r.id)) : null), [home]);
@@ -73,7 +75,7 @@ export default function ApprovalsPage() {
   const shared: GLColumn<any>[] = [
     ...(org ? [{ header: 'Project', width: '140px', priority: 4, cell: (r: any) => <span title={r.project}>{r.project}</span> }] : []),
     { header: 'Type', width: '140px', priority: 5, value: r => typeName(r.targetType), cell: r => typeName(r.targetType) },
-    { header: 'Requested by', width: '170px', priority: tab === 'decided' ? 6 : 2, cell: r => <span title={r.submittedBy}>{r.submittedBy}</span> },
+    { header: 'Requested by', minWidth: 190, priority: tab === 'decided' ? 6 : 2, cell: r => <span title={r.submittedBy}>{r.submittedBy}</span> },
   ];
   const columns: GLColumn<any>[] = tab === 'decided' ? [change,
     { header: 'Status', width: '130px', priority: 0, cell: r => <StateOf r={r} /> },
@@ -81,7 +83,9 @@ export default function ApprovalsPage() {
     { header: 'Decided on', width: '170px', priority: 2, type: 'date', value: r => r.decidedAt, cell: r => fmtTime(r.decidedAt) },
     { header: 'Reason', minWidth: 160, priority: 3, value: r => r.decisionNote, cell: r => <span title={r.decisionNote || undefined}>{r.decisionNote || '—'}</span> }, ...shared]
     : [change, { header: 'Status', width: '130px', priority: 0, cell: r => <StateOf r={r} /> }, ...shared,
-      { header: 'Age', width: '96px', priority: 1, type: 'number', value: r => (Date.now() - +new Date(r.createdAt)) / 36e5, cell: r => ageOf(r.createdAt) },
+      ...(list.some(r => r.due || r.dueAt) ? [{ header: 'Due', width: '130px', priority: 1, type: 'date' as const, value: (r: any) => r.due || r.dueAt, cell: (r: any) => { const d = dueOf(r); return !d ? '—' : <span title={fmtTime(r.due || r.dueAt)}>{d.late ? <Status tone="fail">{d.words}</Status> : d.words}</span>; } }] : []),
+      ...(list.some(r => r.hasEvidence !== undefined) ? [{ header: 'Evidence', width: '120px', priority: 6, value: (r: any) => (r.hasEvidence ? 'Attached' : 'None'), cell: (r: any) => (r.hasEvidence ? 'Attached' : '—') }] : []),
+      { header: 'Age', width: '112px', priority: 1, type: 'number', value: r => (Date.now() - +new Date(r.createdAt)) / 36e5, cell: r => ageOf(r.createdAt) },
       { header: 'When', width: '170px', priority: 7, type: 'date', value: r => r.createdAt, cell: r => fmtTime(r.createdAt) }];
   const setTab = (t: string) => router.replace(`?${tabAddress(sp?.toString() || '', t as ReviewTab)}`, { scroll: false });
   return (
@@ -115,6 +119,11 @@ function useParts(r: any, label: (p: string) => string): { parts: ChangedPart[] 
     if (isFlow && snap.graph) return one(changeOf('FLOW', 'live' in snap ? (snap.live ? { graph: snap.live } : null) : live?.[r.targetId]?.live, { graph: snap.graph }, label));
     if (t === 'api_spec' && snap.operations) return one(changeOf('API', 'live' in snap ? (snap.live ? { operations: snap.live } : null) : undefined, { operations: snap.operations }, label));
     if (t === 'topic') return productChange(snap)?.details ?? null;
+    if (t === 'scorecard_version' && snap.definition) {
+      const gives = contractRows(r); const points = one(changeOf(snap.type, snap.live ? { definition: snap.live } : null, { definition: snap.definition }, label));
+      return gives.length ? [{ key: 'gives', title: 'What it gives', change: { state: 'compared', rows: listedRows(gives, label) } }, { ...points[0], title: 'Points and formulas' }] : points;
+    }
+    const figures = versionRows(r); if (figures) return one({ state: 'compared', rows: listedRows(figures, label) });
     if (t === 'split_change' && snap.lines) { const of = (x: any): Content => ({ definition: { lines: Object.entries(x || {}).map(([name, table]) => ({ name, table })) } }); return one(changeOf('FORMULA', of(snap.before), of(snap.lines), label)); }
     if (/^experiment/.test(t) && snap.changes) return Object.entries<any>(snap.changes).map(([id, c]) => ({ key: id, title: c?.name || 'Rule', href: `/p/${r.projectId}/rules/${id}`, change: changeOf(c?.type, c?.champion ? { definition: c.champion } : null, { definition: c?.challenger }, label) }));
     // releases, roll backs and live settings carry the list of what changed
@@ -146,9 +155,10 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
   const back = useRef<HTMLButtonElement>(null);
   useEffect(() => { back.current?.closest('main')?.scrollTo({ top: 0 }); back.current?.focus({ preventScroll: true }); }, []);
 
-  const { data: cases = [] } = useQuery({ queryKey: ['test-sheet', r.targetType, r.targetId], queryFn: () => api.get<any[]>(`/platform/tests/target/${r.targetType}/${r.targetId}`), enabled: r.targetType !== 'api_spec' });
+  const hasCases = r.targetType !== 'api_spec' && r.targetType !== 'release_promote' && r.targetType !== 'model_change' && !isVersion(r.targetType);
+  const { data: cases = [] } = useQuery({ queryKey: ['test-sheet', r.targetType, r.targetId], queryFn: () => api.get<any[]>(`/platform/tests/target/${r.targetType}/${r.targetId}`), enabled: hasCases });
   // the result shown must be for the change under review, not an older run
-  const [fresh, setFresh] = useState(r.targetType === 'api_spec' || !pending);
+  const [fresh, setFresh] = useState(!hasCases || !pending);
   useEffect(() => {
     if (fresh) return;
     api.post(`/platform/tests/target/${r.targetType}/${r.targetId}/run`, {}).catch(() => {}).finally(() => { qc.invalidateQueries({ queryKey: ['test-sheet', r.targetType, r.targetId] }); setFresh(true); });
@@ -161,7 +171,7 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
       again(); if (res?.publishError) return;
       const tp = `/${tenantOfPath(window.location.pathname) || ''}`.replace(/\/$/, '');
       const href = r.targetType === 'rule' ? `${tp}/p/${r.projectId}/rules/${r.targetId}` : r.targetType === 'topic' ? `${tp}/p/${r.projectId}/topics/${r.targetId}` : r.targetType === 'decision_flow' ? `${tp}/p/${r.projectId}/flows/${r.targetId}` : `${tp}/p/${r.projectId}/approvals?review=${r.id}`;
-      toastChanged(ok ? approvedWords(r, fmtTime) : `Sent back ${r.title} to ${r.submittedBy}`, { href, label: 'Open' }); onDone();
+      toastChanged(ok ? approvedWords(r, fmtTime, Date.now(), atOnce) : `Sent back ${r.title} to ${r.submittedBy}`, { href, label: 'Open' }); onDone();
     } });
   // testing mode (QA): a tenant admin may decide their own request; the audit trail marks it "self-approved in testing mode"
   const { data: testing } = useQuery({ queryKey: ['tenant-testing'], queryFn: () => api.get<any>('/tenant/testing').catch(() => null), staleTime: 60_000 });
@@ -173,6 +183,9 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
   const topicId = r.targetType === 'topic' ? r.targetId : item0?.topicId;
   const { data: topic, isFetched: topicKnown } = useQuery<any>({ queryKey: ['topic', topicId], enabled: !!topicId, retry: false, queryFn: () => api.get<any>(`/platform/topics/${topicId}`) });
   const item = { type: item0?.type, kind: item0?.kind, tags: item0?.tags, topicId, topic }; const known = (!(isRule || isFlow) || itemKnown) && (!topicId || topicKnown);
+  // does approving reach callers at once? In a product its journey says so; a rule or flow by itself answers with its last approved version
+  const { data: way } = useQuery<any>({ queryKey: ['journey', topicId, 'approve'], enabled: pending && !!topicId, retry: false, queryFn: () => api.get<any>(`/platform/journey/${topicId}`) });
+  const atOnce: boolean | undefined = topicId ? way?.served && way.served.by === 'approval' : (isFlow || r.targetType === 'rule') && item0 && !item0.library ? true : undefined;
   // the server's own reasons it would refuse (tests, sign-off, self-approval, changed since submit)
   const { data: gate } = useQuery({ queryKey: ['review-gate', r.id, fresh], queryFn: () => api.get<any>(`/platform/reviews/${r.id}/gate`), enabled: pending && fresh });
   const blocks: string[] = gate?.blocks || [];
@@ -180,7 +193,7 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
   const canDecide = pending && (mayApprove || selfOk) && (!own || selfOk);
   // Validation signs off on the evidence; the approver approves after (separate steps, separate people)
   const withdraw = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/platform/reviews/${r.id}/withdraw`, { note: note.trim() || undefined }),
-    onSuccess: () => { toastRemoved(`Withdrew ${r.title} · it is a draft again`); again(); onClose(); } });
+    onSuccess: () => { toastRemoved(withdrawnWords(r)); again(); onClose(); } });
   // asked for only where a team signs off that area
   const wantsSignOff = pending && !r.signedOffAt && blocks.some(b => /signed off/i.test(b));
   const canSignOff = wantsSignOff && !own && known && mayOn(can, r, 'validate', item);
@@ -198,7 +211,9 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
   const failed = (decide.data as any)?.publishError; const busy = decide.isPending || signOff.isPending || withdraw.isPending;
   const err = decide.error ? msg(decide.error) : failed ? `Approved, but it did not take effect: ${failed}` : signOff.error || withdraw.error ? msg(signOff.error || withdraw.error) : null;
   const product = r.targetType === 'topic' ? productChange(snap) : null;
-  const waitsStill = notYet(r);
+  const waitsStill = notYet(r); const taken = alsoTaken(r);
+  // the page of the version itself: its trials, its history
+  const versionHref = r.targetType === 'scorecard_version' && snap.ruleId ? `/p/${r.projectId}/scorecards?id=${snap.ruleId}` : r.targetType === 'model_change' && snap.after?.offers ? `/p/${r.projectId}/offers?id=${r.targetId}` : (isVersion(r.targetType) || r.targetType === 'model_change') && snap.modelId ? `/p/${r.projectId}/models/${snap.modelId}` : null;
   const total = product ? `${product.sentences.length} change${product.sentences.length === 1 ? '' : 's'}` : parts ? changesInAll(parts) : ''; const casesHref = r.targetType === 'rule' ? `/p/${r.projectId}/rules/${r.targetId}/tests` : r.targetType === 'topic' ? `/p/${r.projectId}/topics/${r.targetId}?step=cases` : isFlow ? `/p/${r.projectId}/flows/${r.targetId}` : null;
   const facts = [`Requested by ${r.submittedBy}`, fmtTime(r.createdAt), project, whenWords(r, fmtTime), snap.liveVersion && `live now v${snap.liveVersion}`].filter(Boolean).join(' · ');
 
@@ -209,12 +224,13 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
         <section><H3>Why</H3>{r.note ? <div className="whitespace-pre-wrap break-words">{r.note}</div> : <div className="text-[#525252]">No reason was given</div>}</section>
         <section><H3>Checks</H3>
           <div className="space-y-2">
-            {r.targetType !== 'api_spec' && (!cases.length && evCases?.some((c: any) => c.total != null)
+            {hasCases && (!cases.length && evCases?.some((c: any) => c.total != null)
               ? (() => { const t = evCases.reduce((k: number, c: any) => k + (c.total || 0), 0); const ok = evCases.reduce((k: number, c: any) => k + (c.passed ?? c.passedAfter ?? 0), 0); return <div><PassCount pass={ok} total={t} suffix="product cases pass" /></div>; })()
               : <div className="text-[#525252]">{!fresh ? 'Running test cases on this change' : !cases.length ? 'No test cases' : <PassCount pass={cases.length - failing.length} total={cases.length} suffix="test cases pass" />}</div>)}
             {fresh && failing.length > 0 && <ul className="m-0 p-0 list-none">{failing.slice(0, 20).map(c => <li key={c.id} className="break-words">{casesHref ? <Link href={casesHref} className={link}>{c.name}</Link> : c.name}</li>)}{failing.length > 20 && <li className="text-[#525252]">and {failing.length - 20} more</li>}</ul>}
             {(r.signedOffAt || wantsSignOff) && <div>{r.signedOffAt ? <><Status tone="pass">Signed off</Status><div className="text-[#525252] break-words">{r.signedOffBy} · {fmtTime(r.signedOffAt)}{r.signOffNote ? ` · ${r.signOffNote}` : ''}</div></> : <Status tone="attn">Not signed off by Validation yet</Status>}</div>}
             {r.targetType === 'rule' && <div><Link href={`/p/${r.projectId}/rules/${r.targetId}/tests?compare=live`} className={link}>Draft against Live, case by case</Link></div>}
+            {versionHref && <div><Link href={versionHref} className={link}>Open the {r.targetType === 'scorecard_version' ? 'scorecard' : snap.after?.offers ? 'offer set' : 'model'}</Link></div>}
             {effect && <div className="text-[#da1e28] break-words">The effect on the cases could not be worked out: {String(effect)}</div>}
           </div></section>
         <AttachSim review={r} />
@@ -242,18 +258,20 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
           {canDecide && <Btn kind="tertiary" disabled={busy} title={note.trim() ? undefined : 'Write the reason first'} onClick={() => (note.trim() ? decide.mutate(false) : askReason())}>Send back</Btn>}
         </>}
         primary={canSignOff ? <Btn disabled={busy} onClick={() => signOff.mutate()}>Sign off</Btn>
-          : canDecide ? <Btn disabled={busy || !gate || blocks.length > 0} aria-describedby={blocks.length ? 'rv-blocks' : undefined} title={blocks.length ? blocks.join(' · ') : undefined} onClick={() => decide.mutate(true)}>{approveLabel(r, fmtTime)}</Btn> : undefined} />
+          : canDecide ? <Btn disabled={busy || !gate || blocks.length > 0} aria-describedby={blocks.length ? 'rv-blocks' : undefined} title={blocks.length ? blocks.join(' · ') : undefined} onClick={() => decide.mutate(true)}>{approveLabel(r, fmtTime, Date.now(), atOnce)}</Btn> : undefined} />
       {err && <div className="mb-4" role="alert"><Notice kind="error">{err}</Notice></div>}
       <WorkArea width={320} asideTitle="Checks and discussion" closable="review" open={panelOpen} onOpenChange={setPanelOpen} asideFlush aside={panel}>
         <div className="space-y-8">
           <section><H2>What changes{total && <span className="text-[14px] text-[#525252]"> · {total}</span>}</H2>
             {!ready ? <div className="h-40 bg-white border border-[#e0e0e0]" aria-busy="true" />
+              : r.targetType === 'release_promote' ? <PromotedRelease r={r} />
               : product ? <div className="space-y-4"><Sentences of={product.sentences} />
                 {product.details.length > 0 && <ChangedLines parts={product.details} sides={sidesOf(r)} />}</div>
               : parts ? <ChangedLines parts={parts} sides={sidesOf(r)} />
               : <div className="bg-white border border-[#e0e0e0] px-4 py-4 text-[14px] text-[#525252]">This request does not hold what it changes.{/rollback|^unit_|^release$/.test(r.targetType) && <> <Link href={`/p/${r.projectId}/releases`} className={link}>Open releases</Link></>}</div>}
           </section>
           <KeptLive items={snap.keptLive || r.evidence?.keptLive} />
+          {taken.length > 0 && <section><H2>Also taken along</H2><Sentences of={taken} /></section>}
           {waitsStill.length > 0 && <section><H2>Changes callers do not get yet</H2><Sentences of={waitsStill} /></section>}
           {evCases && <ProductCases cases={evCases} sides={sidesOf(r)} />}
           {r.targetType === 'rule' && <Impact r={r} />}
@@ -262,6 +280,16 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
       </WorkArea>
     </>
   );
+}
+
+/** A release that asks to go to a stage: what changes there against the release that runs in it. */
+function PromotedRelease({ r }: { r: any }) {
+  const { data: rels } = useQuery({ queryKey: ['releases', r.projectId], queryFn: () => releasesApi.list(r.projectId) });
+  const by = (id?: string | null) => (rels as any[] | undefined)?.find(x => x.id === id); const to = by(r.targetId); const s = r.snapshot || {}; const t = r.evidence?.tests;
+  return <div className="bg-white border border-[#e0e0e0] p-4 text-[14px] space-y-4">
+    <div>{s.release || 'The release'} goes to {s.stage || 'the next stage'}{s.fromName ? ` in place of ${s.fromName}` : ''}.{t && <span className="text-[#525252]"> {t.passed} of {t.total} test cases passed when it was asked.</span>}</div>
+    {to ? <ReleaseChanges title={`What changes in ${s.stage || 'the stage'}`} from={by(s.from)} to={to} none="The first release there" /> : rels ? <div className="text-[#525252]">The release cannot be found any more</div> : <div className="h-8 bg-[#f4f4f4]" aria-busy="true" />}
+  </div>;
 }
 
 /** Who else the change reaches: the cases of every product decision that runs this rule (its own topic, and the topics

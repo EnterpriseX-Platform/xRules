@@ -110,7 +110,7 @@ const groupOf = (name: string) => (String(name).match(/^\D*?(?=\s*\d|$)/)?.[0] |
 
 /** Run each case through a topic, compare with its expected values; also saves the cases as the topic's test cases. */
 export async function compare(topicId: string, body: { cases: { name?: string; scenario?: string; input: any; expected: Record<string, any> }[]; fields?: string[]; keep?: boolean }, user: AuthUser) {
-  const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
+  const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
   await assertEditItem('topic', t.id, user);
   const cases = Array.isArray(body.cases) ? body.cases.slice(0, 2000) : []; if (!cases.length) throw new ValidationError('No cases');
   const { runTopic, importCases } = await import('../topic-run.js');
@@ -138,7 +138,7 @@ export async function compare(topicId: string, body: { cases: { name?: string; s
 }
 
 export async function lastCompare(topicId: string, user: AuthUser) {
-  const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
+  const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
   await assertProjectAccess(t.projectId, user);
   return (t.settings as any)?.migrationCompare || null;
 }
@@ -175,7 +175,7 @@ export async function aiSuggest(body: { words: string[]; legacy: string[]; works
 
 // ---------- export
 export async function exportTopicDmn(topicId: string, user: AuthUser) {
-  const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
+  const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
   await assertProjectAccess(t.projectId, user);
   const stages: any[] = Array.isArray(t.stages) ? (t.stages as any[]) : [];
   const order = stages.flatMap((s: any) => (s?.items || []).map(String));

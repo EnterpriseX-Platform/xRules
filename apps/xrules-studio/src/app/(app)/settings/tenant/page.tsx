@@ -89,6 +89,13 @@ function General({ t, admin }: { t: any; admin: boolean }) {
 const teamTicks = (teams: TeamRow[], on: string[], set: (ids: string[]) => void, disabled = false) => (
   <ul>{teams.map(t => <li key={t.id} className="flex items-center gap-1 text-[14px]"><Tick label={t.name} disabled={disabled} checked={on.includes(t.id)} onChange={() => set(on.includes(t.id) ? on.filter(x => x !== t.id) : [...on, t.id])} /><span className="truncate" aria-hidden>{t.name}</span></li>)}</ul>);
 
+const TeamTags = ({ of }: { of: TeamRow[] }) => <span className="inline-flex flex-wrap gap-1">{of.map(t => <Tag key={t.id}>{t.name}</Tag>)}</span>;
+/** While the teams give the rights, the only thing left of the role is who runs the organization. */
+function RunsIt({ role, owner, disabled, onChange }: { role: string; owner: boolean; disabled: boolean; onChange: (role: string) => void }) {
+  const one = (r: string, label: string) => <div className="flex items-center gap-1 text-[14px]"><Tick label={label} disabled={disabled} checked={role === r} onChange={() => onChange(role === r ? 'MEMBER' : r)} /><span aria-hidden>{label}</span></div>;
+  return <div><h3 className={fieldLabel}>Runs the organization</h3>{one('ADMIN', 'Admin: people and all projects')}{(owner || role === 'OWNER') && one('OWNER', 'Owner: everything')}</div>;
+}
+
 /** Everyone in the organization; the chosen person's role and teams in the panel. ?person= is the open one. */
 function People({ me, admin }: { me: any; admin: boolean }) {
   const qc = useQueryClient(); const at = useAddress();
@@ -110,7 +117,7 @@ function People({ me, admin }: { me: any; admin: boolean }) {
   const teamNames = (m: any) => teamsOf(teams, m.userId).map(t => t.name).join(', ');
   const also = (m: any) => [!always(m) && m.canApprove && 'Approve', !always(m) && m.canTune && 'Tune live settings'].filter(Boolean).join(', ');
   return (
-    <OrgTabs primary={admin && <Btn onClick={() => setAdding(true)}>Add person</Btn>} more={[{ label: 'What each role may do', href: '/settings/roles' }]}>
+    <OrgTabs primary={admin && <Btn onClick={() => setAdding(true)}>Add person</Btn>} more={teamsOn ? undefined : [{ label: 'What each role may do', href: '/settings/roles' }]}>
       {issued && <div className="mb-4"><Notice>
         New account <span className="font-mono">{issued.email}</span> · temporary password <span className="font-mono font-semibold select-all">{issued.password}</span>
         <button type="button" className="ml-3 text-[#0f62fe] hover:underline" onClick={() => navigator.clipboard?.writeText(issued.password)}>Copy</button>
@@ -119,13 +126,13 @@ function People({ me, admin }: { me: any; admin: boolean }) {
       {err && !removing && <div className="mb-4"><Notice kind="error">{err}</Notice></div>}
       <WorkArea width={360} asideTitle={open ? open.name || open.email : undefined} asideKey={open?.userId} onClose={() => at.set({ person: null })}
         aside={open && <Person key={open.userId} m={open} self={open.userId === user?.id} mayEdit={mayEdit(open)} always={always(open)} opts={opts} teams={teams} teamsOn={teamsOn} admin={admin} onSaved={() => { setErr(null); return inv(); }} />}>
-        <Table head={['Person', 'Email', 'Role', 'Teams', ...(teamsOn ? [] : ['Also may']), '']} empty={isFetched ? null : <></>}>
+        <Table head={['Person', 'Email', ...(teamsOn ? [] : ['Role']), 'Teams', ...(teamsOn ? [] : ['Also may']), '']} empty={isFetched ? null : <></>}>
           {(members as any[]).map(m => { const self = m.userId === user?.id; const name = m.name || m.email; return (
             <tr key={m.userId} aria-current={open?.userId === m.userId ? 'true' : undefined}>
               <Td className="!whitespace-normal"><button type="button" className="text-left text-[#0f62fe] hover:underline" onClick={() => at.set({ person: m.userId })}>{name}</button>{self && <span className="text-[#525252]"> (you)</span>}</Td>
               <Td className="!whitespace-normal break-all">{m.email}</Td>
-              <Td>{roleLabel(m.role)}</Td>
-              <Td className="!whitespace-normal">{teamNames(m) || (teamsOn && !always(m) ? <Tag tone="orange">No team</Tag> : '—')}</Td>
+              {!teamsOn && <Td>{roleLabel(m.role)}</Td>}
+              <Td className="!whitespace-normal">{teamsOn && always(m) ? <Tag>{roleLabel(m.role)}: everything</Tag> : null}{teamsOn ? <TeamTags of={teamsOf(teams, m.userId)} /> : teamNames(m) || '—'}{teamsOn && !always(m) && !teamNames(m) && <Tag tone="orange">{`No team, rights as ${roleLabel(m.role)}`}</Tag>}</Td>
               {!teamsOn && <Td className="!whitespace-normal">{also(m) || '—'}</Td>}
               <Td className="!px-2 w-12"><OverflowMenu small label={`More for ${name}`} items={[{ label: 'Open', onClick: () => at.set({ person: m.userId }) }, { label: self ? 'Leave' : 'Remove', danger: true, hidden: !(mayEdit(m) || self), onClick: () => { setErr(null); setRemoving({ ...m, self }); } }]} /></Td>
             </tr>); })}
@@ -173,15 +180,16 @@ function Person({ m, self, mayEdit, always, opts, teams, teamsOn, admin, onSaved
   return (
     <div className="space-y-5">
       <div className="text-[14px] text-[#525252] break-all">{m.email}</div>
-      <div>
+      {!teamsOn && <div>
         <div className="flex items-baseline justify-between"><label htmlFor="p-role" className={fieldLabel}>Role</label><Link href="/settings/roles" className="text-[12px] text-[#0f62fe]">What each role may do</Link></div>
         {mayEdit && !self ? <Dropdown id="p-role" value={m.role} options={opts} disabled={put.isPending} onChange={role => role !== m.role && put.mutate({ role })} /> : <div className="text-[14px]">{roleLabel(m.role)}</div>}
-      </div>
+      </div>}
       {!teamsOn && <div><h3 className={fieldLabel}>Also may</h3>{extra('canApprove', 'Approve')}{extra('canTune', 'Tune live settings')}</div>}
       <div>
         <div className="flex items-baseline justify-between"><h3 className={fieldLabel}>Teams{teamsOn ? '' : ' (rights come from the role)'}</h3><Link href="/settings/teams" className="text-[12px] text-[#0f62fe]">Open teams</Link></div>
         {teams.length ? teamTicks(teams, on, ids => { const t = teams.find(x => ids.includes(x.id) !== on.includes(x.id)); if (t) setTeam(t, ids.includes(t.id)); }, !admin) : <div className="text-[14px] text-[#525252]">No teams yet</div>}
       </div>
+      {teamsOn && <RunsIt role={m.role} owner={opts.some(o => o.value === 'OWNER')} disabled={!mayEdit || self || put.isPending} onChange={role => put.mutate({ role })} />}
       {err && <Notice kind="error">{err}</Notice>}
     </div>
   );
@@ -200,10 +208,10 @@ function AddPerson({ opts, teams, teamsOn, onClose, onDone }: { opts: typeof ROL
     <Modal title="Add person" onClose={onClose} onSubmit={() => { setErr(null); add.mutate(); }} submitLabel="Add" submitDisabled={!email.trim() || add.isPending} error={err}>
       <Input label="Email" id="m-email" value={email} onChange={setEmail} placeholder="name@company.com" />
       {teams.length > 0 && <fieldset><legend className={fieldLabel}>Teams{teamsOn ? '' : ' (rights come from the role)'}</legend>{teamTicks(teams, on, setOn)}</fieldset>}
-      <div>
+      {teamsOn ? <RunsIt role={role} owner={opts.some(o => o.value === 'OWNER')} disabled={false} onChange={setRole} /> : <div>
         <div className="flex items-baseline justify-between"><label htmlFor="m-role" className={fieldLabel}>Role</label><Link href="/settings/roles" className="text-[12px] text-[#0f62fe]">What each role may do</Link></div>
         <Dropdown id="m-role" value={role} options={opts} onChange={setRole} />
-      </div>
+      </div>}
     </Modal>
   );
 }

@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { PageHead, Table, Td, Tag, Btn, fmtTime, cronText } from '@/components/pipeline/ui';
 import { useCan, useCanFlow } from '@/lib/perms';
+import { Status } from '@/components/ui/frame';
 
 export default function DataFlowsPage() {
   const { projectId } = useParams<{ projectId: string }>();
@@ -26,13 +27,13 @@ export default function DataFlowsPage() {
 
   return (
     <div className="page-pad">
-      <PageHead title="Data Flows" sub={`${flows?.length ?? 0} flows${failed ? ` · failed ${failed} in the latest run` : ''}`}
-        actions={mayEdit ? (<Btn onClick={() => create.mutate()} disabled={create.isPending}>New Data Flow</Btn>) : undefined} />
+      <PageHead title="Data flows" status={failed > 0 && <Status tone="fail">{failed} failed in the latest run</Status>}
+        primary={mayEdit && <Btn onClick={() => create.mutate()} disabled={create.isPending}>New data flow</Btn>} />
       <Table head={['Name', 'Source → target', 'Schedule', 'Last run', 'Rows', 'Next run', '']}
-        empty={flows && !flows.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No Data Flows yet{mayEdit && <Btn kind="tertiary" className="mt-3" onClick={() => create.mutate()} disabled={create.isPending}>New Data Flow</Btn>}</div> : null}>
+        empty={flows && !flows.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No data flows yet. A data flow fills a data set from a connection, on a schedule{mayEdit && <Btn kind="tertiary" className="mt-3" onClick={() => create.mutate()} disabled={create.isPending}>New data flow</Btn>}</div> : null}>
         {(flows || []).map(f => (
           <tr key={f.id} className="hover:bg-[#e8e8e8] cursor-pointer" onClick={() => router.push(`/p/${projectId}/data-flows/${f.id}`)}>
-            <Td><div className="font-semibold">{f.name}</div><div className="font-mono text-[12px] text-[#525252]">{f.slug}{f.status !== 'published' && ' · draft'}</div></Td>
+            <Td><span title={f.slug}>{f.name}</span>{f.status !== 'published' && <span className="text-[#525252]"> · draft</span>}</Td>
             <Td><span className="inline-flex items-center gap-2"><Tag>{f.source || '—'}</Tag>→{f.target ? <Link onClick={e => e.stopPropagation()} href={`/p/${projectId}/data-sets?slug=${f.target}`}><Tag tone="green">{f.target}</Tag></Link> : '—'}</span></Td>
             <Td><span title={f.schedule?.cron || ''}>{cronText(f.schedule?.cron)}</span>{f.schedule?.events?.length ? <span className="text-[12px] text-[#525252]"> · {f.schedule.events.join(', ')}</span> : null}</Td>
             <Td>{f.lastRun ? <div className="flex flex-col py-1"><span>{f.lastRun.state === 'COMPLETED' ? <Tag tone="green">Succeeded</Tag> : f.lastRun.state === 'ERROR' ? <Tag tone="red">Failed</Tag> : <Tag tone="blue">{f.lastRun.state.toLowerCase()}</Tag>}</span>

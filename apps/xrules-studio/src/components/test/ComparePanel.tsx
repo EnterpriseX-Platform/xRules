@@ -2,6 +2,7 @@
 // Test > Compare: what a change does to the answers, and why. The whole product as it is now against its saved baseline, or
 // one rule, version against version: on the saved cases, on the last live calls, with one field varied, or on typed values.
 // What changed is listed; what gives the same answer is one line with its count. Results stay until something is edited.
+import { NotPerformed } from '@/components/simulation/NotPerformed';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
@@ -11,7 +12,8 @@ import { Btn, Notice, Table, TableBox, Td, fmtTime } from '@/components/pipeline
 import { Status, WorkArea } from '@/components/ui/frame';
 import { FmtInput } from '@/components/ui/FmtInput';
 import { HeadButton } from '@/components/topic/TopicTests';
-import { Fold, ValueRows, linkCls, stepHref } from '@/components/topic/CaseDetail';
+import { Fold, ValueRows } from '@/components/topic/CaseDetail';
+import { linkCls, stepHref } from '@/components/topic/step-link';
 import { answerRows, changedFirst, leafPaths, readPath, showValue, sideText, stampOf, strip, whyParts } from '@/lib/product-test';
 import { againstOf, type CompareData, type Ver } from '@/lib/product-address';
 import { fromText, toText, type Field } from './FieldsEditor';
@@ -74,6 +76,7 @@ function Baseline({ projectId, topic, saved, label, headSlot, bar, onSaveBaselin
         : !r ? empty('Not compared yet, or something changed since', btn('tertiary')) : <>
         <div className="mb-3 text-[14px] text-[#161616]"><span className="font-semibold">{r.changed.length} of {r.before.cases} cases changed</span> · approval {pc(r.before.approvalRate)} to {pc(r.after.approvalRate)} · average credit line {money(r.before.avgApprovedLine)} to {money(r.after.avgApprovedLine)}
           <div className="text-[13px] text-[#525252]">Rules changed since the baseline: {r.changedDecisions.length ? r.changedDecisions.map((d: any) => `${d.name} (${d.change === 'added' ? 'new' : 'edited'})`).join(', ') : 'none'}</div></div>
+        <NotPerformed of={r.notPerformed} />
         <WorkArea width={400} asideTitle={sel ? sel.name : 'Before and after'} asideKey={sel?.id} onClose={sel ? () => a.set({ case: null }) : undefined} closable={sel ? undefined : 'product-compare'} asideFlush={!sel}
           aside={sel ? <ChangedCase projectId={projectId} topic={topic} c={sel} line={r.lineWord} label={label} />
             : <Table search={false} head={['', { label: 'Baseline', right: true }, { label: 'Now', right: true }, { label: 'Change', right: true }]}>
@@ -166,6 +169,7 @@ function RuleVersions({ projectId, rule, saved, casesKnown, own, fields, label, 
       {(data === 'own' || (data === 'vary' && base.id === 'own')) && <OwnRow fields={fields} own={own} label={label} />}
       {k.error && <div className="mb-4"><Notice kind="error">{k.error}</Notice></div>}
       {!res && !k.error && <div className="bg-white px-4 py-6 text-[14px] text-[#161616]">{k.running ? 'Running' : data === 'saved' && !saved.length ? <>No cases to run<div className="mt-3"><Btn kind="tertiary" onClick={() => adr.set({ compare: null, case: null })}>Go to cases</Btn></div></> : 'Not run yet, or something changed since'}</div>}
+      <NotPerformed of={(res as any)?.r?.notPerformed} />
       {res?.kind === 'cases' && <Rows res={res} live={live} label={label} sel={adr.caseId} onSel={id => adr.set({ case: id })} rows={(res.r?.cases || []).map((c: any, i: number) => ({ ...c, id: res.list[i]?.id || String(i), expect: res.list[i]?.expect || [], status: res.b === 'draft' ? saved.find(x => x.id === res.list[i]?.id)?.status : undefined }))} total={res.r?.total || 0} what="cases" />}
       {res?.kind === 'recent' && (res.r?.total ? <Rows res={res} live={live} label={label} sel={adr.caseId} onSel={id => adr.set({ case: id })} rows={(res.r.samples || []).map((s: any, i: number) => ({ ...s, id: String(s.executionId || i), name: String(s.executionId || i + 1).slice(0, 10), changed: true, expect: [] }))} total={res.r.total} count={res.r.diverged} what="recent live calls" />
         : <div className="bg-white px-4 py-6 text-[14px] text-[#161616]">No live calls of this rule yet</div>)}

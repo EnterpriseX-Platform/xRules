@@ -63,7 +63,7 @@ export function Topbar() {
           <ChevronRight className="h-4 w-4 text-[#6f6f6f] shrink-0" />
           <ProjectPicker projects={projects as any[]} current={current} onPick={(p) => setProject(p.id)} />
         </>}
-        {envName && <span className={`ml-3 pl-3 border-l border-[#393939] text-[12px] font-semibold tracking-wide whitespace-nowrap ${envProd ? 'text-[#ff8389]' : 'text-[#c6c6c6]'}`} title={envProd ? 'Production: read-only except Live parameters and rollback' : undefined}>{envName}</span>}
+        {envName && <span className={`ml-3 pl-3 border-l border-[#393939] text-[12px] font-semibold tracking-wide whitespace-nowrap ${envProd ? 'text-[#ff8389]' : 'text-[#c6c6c6]'}`} title={envProd ? 'Production: read-only except live settings and rollback' : undefined}>{envName}</span>}
       </nav>
 
       <div className="flex-1 min-w-0 flex justify-center px-4">

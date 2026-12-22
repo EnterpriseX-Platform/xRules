@@ -207,7 +207,7 @@ Returns:
 }
 ```
 
-Every published rule auto-generates an OpenAPI 3.1 spec at `GET /api/v1/rules/{slug}/openapi.json`. Drop it into Swagger UI, Postman, or any code generator.
+Every published rule auto-generates an OpenAPI 3.1 spec at `GET /api/v1/rules/{slug}/openapi.json` (with an API key or a sign-in). Drop it into Swagger UI, Postman, or any code generator.
 
 ### SDKs
 

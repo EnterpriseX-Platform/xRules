@@ -189,9 +189,9 @@ const past = { before: ADAPTIVE };
 change('adaptive model: learn from rows', ['risk'], u => adaptive.learnFromApi('ad', [], u), { ...past, past: /rows: / });
 change('adaptive model: take a snapshot', ['risk'], u => adaptive.snapshot('ad', {}, u), past);
 change('offer set: change', ['risk'], u => adaptive.updateSet('nb', { name: 'Set 2' }, u), { ...past, past: /at least one offer/ });
-test('adaptive model: a snapshot is decided by who may validate, never by who took it, and not on the versions page', async () => {
-  ADAPTIVE(); for (const u of [P.risk, P.cp, P.appr, P.none, P.viewer]) await refused(adaptive.decideSnapshot('ad', 1, { decision: 'reject' }, u), /may sign off models/);
-  get('modelVersion', 'sn').createdById = 'mv'; await refused(adaptive.decideSnapshot('ad', 1, { decision: 'reject' }, P.mv), /You took this snapshot/);
+test('adaptive model: a snapshot is decided by who may sign off or approve, never by who took it, and not on the versions page', async () => {
+  ADAPTIVE(); for (const u of [P.risk, P.cp, P.none, P.viewer]) await refused(adaptive.decideSnapshot('ad', 1, { decision: 'reject' }, u), /may sign off models/);
+  get('modelVersion', 'sn').createdById = 'mv'; await refused(adaptive.decideSnapshot('ad', 1, { decision: 'reject' }, P.mv), /your own submission/); db('reviewRequest').length = 0;
   await refused(ml.publish('sn', P.appr), /Adaptive models/, 400);
   get('modelVersion', 'sn').createdById = 'risk'; await adaptive.decideSnapshot('ad', 1, { decision: 'reject' }, P.mv).catch(e => { if (status(e)) throw e; }); assert.equal(get('modelVersion', 'sn').status, 'FAILED');
 });
@@ -225,7 +225,7 @@ test('model version: approver and maker in one person, and the validator who mad
 test('model version: nobody signs off here, and people in no team', async () => {
   setTeams([{ name: 'Risk Modeling', members: ['risk'] }, { name: 'Policy Approver', members: ['appr'] }]);
   await refused(ml.publish('v1', P.risk), /not an approver/); await ml.publish('v1', P.appr); assert.equal(get('model', 'm1').status, 'ACTIVE');
-  world(); setTeams([{ name: 'Risk Modeling', members: ['risk'] }]); await ml.publish('v1', P.none); assert.equal(get('model', 'm1').status, 'ACTIVE');
+  world(); setTeams([{ name: 'Risk Modeling', members: ['risk'] }]); await refused(ml.publish('v1', P.none), /not an approver/); P.lead = person('lead', 'MEMBER', { canApprove: true }); await ml.publish('v1', P.lead); assert.equal(get('model', 'm1').status, 'ACTIVE');
   world(); setTeams([{ name: 'Risk Modeling', members: ['risk'] }]); await refused(ml.publish('v1', P.viewer), /./);
 });
 test('model version: an organization without approval works as before', async () => {
@@ -313,7 +313,7 @@ for (const [how, go] of [['change the release', (u: any, to: string) => envs.pin
     path({ freeze: localStamp().slice(0, 10) }); await refused(go(P.ops, 'PROD'), /PROD is frozen today/, 400);
     path({ promoters: 'Policy Approver; lead@x' }); await refused(go(P.ops, 'PROD'), /Only Policy Approver, lead@x may promote to PROD/); await refused(go(P.admin, 'PROD'), /may promote to PROD/);
     path({ promoters: 'lead@x, OPS / release' }); await go(P.ops, 'PROD');
-    path({ approval: true }); db('auditLog').length = 0; await refused(go(P.ops, 'PROD'), /PROD needs (Gold|Silver) Card to pass Ready to go live/, 400);   // as if it never ran there
+    path({ gate: 'all' }); db('auditLog').length = 0; await refused(go(P.ops, 'PROD'), /PROD needs (Gold|Silver) Card to pass Ready to go live/, 400);   // as if it never ran there
     path(); get('release', 'R1').status = 'REVOKED'; await refused(go(P.ops, 'UAT'), /is revoked/, 400);
   });
 test('environment outside the path has no order; a release of one unit is not pinned as a whole', async () => {
@@ -353,7 +353,7 @@ test('an approved rollback is written without the rights of the person it is don
 });
 test('export: the capability is asked in the service, for a release and for a unit too', async () => {
   release('R1', { manifest: { bundle: { parts: {} } } }); unitRelease('u1');
-  setTeams([{ name: 'Exporters', members: ['ops'], rights: { products: ['view', 'take_out'] as any } }, { name: 'Credit Policy', members: ['cp'] }], { actions: [{ key: 'take_out', label: 'Take out', capabilities: ['export_data'] }] });
+  setTeams([{ name: 'Exporters', members: ['ops'], rights: { products: ['view', 'take_out'] as any, release: ['view'] } }, { name: 'Credit Policy', members: ['cp'] }], { actions: [{ key: 'take_out', label: 'Take out', capabilities: ['export_data'] }] });
   for (const go of [(u: any) => ops.exportBundle({ releaseId: 'R1' }, u), (u: any) => ops.exportBundle({ projectId: 'p1' }, u), (u: any) => units.exportRelease('u1', u)]) { await refused(go(P.cp), /You need Take out/); await go(P.ops); await go(P.none); }
 });
 

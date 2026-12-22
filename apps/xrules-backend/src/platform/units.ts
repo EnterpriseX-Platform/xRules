@@ -13,8 +13,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
-import { assertEditItem, assertProjectAccess } from '../services/_access.js';
-import { assertReleaser, assertStageOpen, pathOf, placeOf } from './promotion.js';
+import { assertEditItem, assertProjectAccess, assertView } from '../services/_access.js';
+import { assertReleaser, assertStageOpen, assertUnitReady, pathOf, placeOf } from './promotion.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { pickArm } from '../services/split.js';
 import { sameOrganization } from './scope.js';
@@ -58,6 +58,7 @@ export async function assertDecidable(review: any, approver: AuthUser) {
   if (!r || !e) throw new NotFoundError('Release or environment');
   // the approver need not be a promoter (the person who asked was), but the order and the freeze days hold until it goes live
   await assertPathOrder(r, s.unit, e, approver, s.at ? new Date(s.at) : null, true);
+  await assertUnitReady(r, e, { cases: false });
   const check = await checkCompatibility(r.projectId, r, e); if (!check.ok) throw new ValidationError(`Blocked: ${check.blockers.join('; ')}`);
 }
 
@@ -282,12 +283,11 @@ const mainTopic = (content: any) => { const ts = content?.topics || []; return t
 async function topicOf(projectId: string, content: any) { const t = mainTopic(content); const hit = t && await prisma.topic.findUnique({ where: { id: String(t.id) }, select: { projectId: true } }); return hit && await sameOrganization(hit.projectId, projectId) ? t : null; }
 
 /** cases of every product a change touches, before and after: which cases change result */
-async function caseImpact(projectId: string, topics: { id: string; name: string }[], before: Record<string, any>, after: Record<string, any>) {
-  const { dryRunTopic } = await import('./testing.js');
+async function caseImpact(projectId: string, topics: { id: string; name: string }[], before: Record<string, any>, after: Record<string, any>, user: AuthUser) {
+  const { dryRunTopic } = await import('./testing.js'); const { lookAt } = await import('./reach-out.js');
   const out: any[] = [];
   for (const t of topics) {
-    const a = await dryRunTopic(t.id, before); if (!a.length) continue;
-    const b = await dryRunTopic(t.id, after);
+    const [a, b] = await lookAt('topic', t.id, projectId, user, new Set(), async () => [await dryRunTopic(t.id, before, user.userId), await dryRunTopic(t.id, after, user.userId)]); if (!a.length) continue;
     const changed = b.map((c, i) => ({ name: c.name, pass: c.pass, wasPass: a[i]?.pass ?? null, result: c.result, was: a[i]?.result })).filter(c => JSON.stringify(c.result) !== JSON.stringify(c.was) || c.pass !== c.wasPass);
     out.push({ topic: t.name, total: b.length, passed: b.filter(c => c.pass).length, passedBefore: a.filter(c => c.pass).length, changed });
   }
@@ -308,7 +308,7 @@ async function scorecardOverrides(projectId: string, env: any | null) {
 
 /** What a product release would change for callers, in the sentences of a request of the product: its steps, settings and values. Reasons, words, lists and the values of other products are not in a release. */
 export async function notApprovedYet(topicId: string, product: string): Promise<string[]> {
-  const s = await (await import('./product-live.js')).snapshotOfProduct(topicId); if (!s.changes.length) return [];
+  const s = await (await import('./product-live.js')).snapshotOfProduct(topicId, true); if (!s.changes.length) return [];
   const out = [s.approved, s.working].flatMap((c: any) => [...(c?.reasons || []).map((r: any) => `Reason ${r.code}`), ...(c?.words || []).map((w: any) => `Word ${w.term}`), ...(c?.lists || []).map((l: any) => `List ${l.name}`),
     ...(c?.values || []).flatMap((v: any) => Object.keys(v.values || {}).filter(p => p !== product).map(p => `Setting ${v.name} for ${p}:`))]);
   return s.changes.filter((c: string) => !out.some(x => c === x || c.startsWith(x.endsWith(':') ? x : `${x} `) || c.startsWith(`${x}:`)));
@@ -336,13 +336,13 @@ export async function createRelease(data: { projectId: string; unit: string; not
     if (u.kind === 'product') {
       const before = prev ? await overridesFrom(p.id, contentOf(prev)) : {};
       const after = await overridesFrom(p.id, content);
-      cases = await caseImpact(p.id, content.topics || [], before, after);
+      cases = await caseImpact(p.id, content.topics || [], before, after, user);
     } else if (u.kind === 'scorecard' || u.kind === 'shared_rule') {
       const { units, P } = await discover(p.id);
       const users = edgesOf(units, P).filter(e => e.to === u.id).map(e => units.find(x => x.id === e.from)!).filter(Boolean);
       const live = await prisma.rule.findFirst({ where: { projectId: p.id, slug: u.key } });
       const prevDef = contentOf(prev)?.rules?.[0]?.definition;
-      if (live && u.kind === 'scorecard') cases = await caseImpact(p.id, users.flatMap(x => (x.parts.topics || []).map(id => ({ id, name: P.topics.find(t => t.id === id)!.name }))), prevDef ? { [live.id]: prevDef } : {}, { [live.id]: content.rules[0].definition });
+      if (live && u.kind === 'scorecard') cases = await caseImpact(p.id, users.flatMap(x => (x.parts.topics || []).map(id => ({ id, name: P.topics.find(t => t.id === id)!.name }))), prevDef ? { [live.id]: prevDef } : {}, { [live.id]: content.rules[0].definition }, user);
       if (u.kind === 'shared_rule') cases = users.map(x => ({ product: x.name }));
     }
   } catch (e: any) { cases = { error: String(e?.message || e) }; }
@@ -353,7 +353,7 @@ export async function createRelease(data: { projectId: string; unit: string; not
     // the release list of the whole project leaves unit releases out (rules/flows lists stay empty)
     rules: [], flows: [], models: [] };
   const r = await prisma.release.create({ data: { projectId: p.id, name: label, description: data.note || null, manifest: manifest as any, status: 'DRAFT', createdById: user.userId } });
-  const review = await prisma.reviewRequest.create({ data: { projectId: p.id, targetType: 'unit_release', targetId: r.id, title: `Release ${label}`, submittedBy: who(user), note: data.note, evidence: { diff, cases, ...(changes.length && { changes }) } as any, snapshot: { unit: u.id, area: AREA[u.kind], checksum, ...(u.kind === 'product' && { changes }) } as any } });
+  const review = await prisma.reviewRequest.create({ data: { projectId: p.id, targetType: 'unit_release', targetId: r.id, title: `Release ${label}`, submittedBy: who(user), submittedById: user.userId, note: data.note, evidence: { diff, cases, ...(changes.length && { changes }) } as any, snapshot: { unit: u.id, area: AREA[u.kind], checksum, ...(u.kind === 'product' && { changes }) } as any } });
   await audit(p.id, user, 'unit.release.create', r.id, { unit: u.id, version, checksum, review: review.id });
   // a shared rule release tells only the products that use it
   if (u.kind === 'shared_rule') {
@@ -365,12 +365,12 @@ export async function createRelease(data: { projectId: string; unit: string; not
 }
 
 export async function listReleases(projectIdOrSlug: string, user: AuthUser, unit?: string) {
-  const p = await assertProjectAccess(projectIdOrSlug, user);
+  const p = await assertView(projectIdOrSlug, user, 'release');
   return (await unitReleases(p.id, unit)).map(rel);
 }
 export async function getRelease(id: string, user: AuthUser) {
   const r = await prisma.release.findUnique({ where: { id } }); if (!r || (r.manifest as any)?.format !== 'xrules-unit-release') throw new NotFoundError('Release');
-  await assertProjectAccess(r.projectId, user);
+  await assertView(r.projectId, user, 'release');
   return { ...rel(r), content: contentOf(r) };
 }
 
@@ -456,11 +456,12 @@ export async function requestActivate(data: { releaseId: string; env: string; at
   const e = await envOf(r.projectId, data.env);
   const at = data.at ? new Date(data.at) : null; if (at && isNaN(at.getTime())) throw new ValidationError('Effective time is not a date');
   await assertPathOrder(r, m.unit, e, user, at);
+  await assertUnitReady(r, e);
   const check = await checkCompatibility(r.projectId, r, e);
   if (!check.ok) throw new ValidationError(`Blocked: ${check.blockers.join('; ')}`);
   const pct = data.canaryPercent != null ? Number(data.canaryPercent) : null; if (pct != null && !(pct > 0 && pct < 100)) throw new ValidationError('Canary share is between 1 and 99 percent');
   const snapshot = { releaseId: r.id, release: r.name, unit: m.unit, area: AREA[m.kind as UnitKind], env: e.id, envName: e.name, at: at?.toISOString() || null, canaryPercent: pct, autoRollback: !!data.autoRollback, thresholds: data.thresholds || null, checksum: m.checksum };
-  const review = await prisma.reviewRequest.create({ data: { projectId: r.projectId, targetType: 'unit_activate', targetId: r.id, title: `${r.name} live in ${e.name}${pct ? ` (canary ${pct}%)` : ''}${at ? ` at ${localStamp(at)}` : ''}`, submittedBy: who(user), note: data.note, evidence: { check, diff: m.diff, cases: m.cases } as any, snapshot: snapshot as any } });
+  const review = await prisma.reviewRequest.create({ data: { projectId: r.projectId, targetType: 'unit_activate', targetId: r.id, title: `${r.name} live in ${e.name}${pct ? ` (canary ${pct}%)` : ''}${at ? ` at ${localStamp(at)}` : ''}`, submittedBy: who(user), submittedById: user.userId, note: data.note, evidence: { check, diff: m.diff, cases: m.cases } as any, snapshot: snapshot as any } });
   await audit(r.projectId, user, 'unit.activate.request', r.id, snapshot);
   return { review: review.id, check, ...snapshot };
 }
@@ -501,7 +502,7 @@ export async function requestRollback(data: { projectId: string; env: string; un
   // what it changes, as it is now: a decided request still shows it
   const snapshot = { unit: u.id, area: AREA[u.kind], env: e.id, envName: e.name, from: pin.releaseId, to: target.id };
   const changes = await rollbackChanges({ targetType: 'unit_rollback', targetId: target.id, projectId: p.id, snapshot }).catch(() => null);
-  const review = await prisma.reviewRequest.create({ data: { projectId: p.id, targetType: 'unit_rollback', targetId: target.id, title: `Roll back ${u.id} in ${e.name} to ${target.name}`, submittedBy: who(user), note: data.note, snapshot: { ...snapshot, ...(changes && { changes }) } as any } });
+  const review = await prisma.reviewRequest.create({ data: { projectId: p.id, targetType: 'unit_rollback', targetId: target.id, title: `Roll back ${u.id} in ${e.name} to ${target.name}`, submittedBy: who(user), submittedById: user.userId, note: data.note, snapshot: { ...snapshot, ...(changes && { changes }) } as any } });
   await audit(p.id, user, 'unit.rollback.request', target.id, { unit: u.id, env: e.name, from: pin.releaseId });
   return { review: review.id, unit: u.id, env: e.name, to: target.name };
 }
@@ -661,12 +662,15 @@ export async function decide(data: { projectId: string; env: string; product: st
   const values: Record<string, any> = {}; const used: string[] = [];
   for (const [k, v] of Object.entries<any>(st.values)) { if (v.secretRef) continue; values[`env.${k}`] = v.value; used.push(k); }
   const input = { ...(data.input || {}), ...values };
-  const t = await topicOf(p.id, slot.content); if (!t) throw new ValidationError('The release has no topic to run');
+  const t = await topicOf(p.id, slot.content); if (!t) throw new ValidationError('The release has no product to run');
+  // it is a real run: where the product, or the release, sends something or writes to another system it needs the editor role
+  const { mayRunTests, sendsWhat } = await import('./reach-out.js'); await mayRunTests('topic', t.id, p.id, user, true);
+  if ((slot.content.flows || []).some((f: any) => (f.graph?.nodes || []).some(sendsWhat))) await assertProjectAccess(p.id, user, 'write');
   const { runTopic } = await import('./topic-run.js');
   const releaseName = (await prisma.release.findUnique({ where: { id: releaseId }, select: { name: true } }))?.name || releaseId;
   const t0 = Date.now(); let out: any = null; let failed: any = null;
   // this environment's release, served as the API would: a failed step is an error, never a decision
-  try { out = (await servingPin.run({ environment: e.name, releaseId }, () => runTopic(t.id, input, { serve: true, scorecards: false }))).output; } catch (err: any) { failed = err; }
+  try { out = (await servingPin.run({ environment: e.name, releaseId }, () => runTopic(t.id, input, { serve: true, scorecards: false, run: { projectId: p.id, userId: user.userId } }))).output; } catch (err: any) { failed = err; }
   const error = failed ? String(failed?.message || failed) : null;
   const ms = Date.now() - t0;
   const ex = await prisma.execution.create({ data: { input, output: out ?? undefined, status: error ? 'FAILED' : 'SUCCESS', duration: ms, error, ...(failed?.trace && { trace: failed.trace, traceFull: true }), environment: e.name, targetType: 'release', lineage: { releaseId, release: releaseName, unit, arm, checksum: undefined } as any } }).catch(() => null);
@@ -778,7 +782,7 @@ export async function importRelease(data: { projectId: string; env: string; file
     r = await prisma.release.create({ data: { projectId: p.id, name, description: data.note || null, status: waits ? 'DRAFT' : 'PUBLISHED', createdById: user.userId,
       manifest: { ...f.body, checksum: sum, keyId: f.keyId, signature: f.signature, diff, cases: f.cases || null, createdBy: f.release?.createdBy, imported: { file: data.fileName || null, by: who(user), at: new Date().toISOString(), from: f.release?.name, approvedAtSource }, rules: [], flows: [], models: [] } as any } });
     if (waits) {
-      const review = await prisma.reviewRequest.create({ data: { projectId: p.id, targetType: 'unit_release', targetId: r.id, title: `Release ${r.name}`, submittedBy: who(user), note: data.note || `Import of ${data.fileName || f.release?.name}`, evidence: { diff, cases: f.cases || null, dryRun: dry } as any, snapshot: { unit: u.id, area: AREA[u.kind], checksum: sum } as any } });
+      const review = await prisma.reviewRequest.create({ data: { projectId: p.id, targetType: 'unit_release', targetId: r.id, title: `Release ${r.name}`, submittedBy: who(user), submittedById: user.userId, note: data.note || `Import of ${data.fileName || f.release?.name}`, evidence: { diff, cases: f.cases || null, dryRun: dry } as any, snapshot: { unit: u.id, area: AREA[u.kind], checksum: sum } as any } });
       await audit(p.id, user, 'unit.release.create', r.id, { unit: u.id, version: f.body.unitVersion, checksum: sum, review: review.id, imported: true });
       return { ...result, applied: true, releaseId: r.id, releaseName: r.name, review: review.id, waiting: `${r.name} was not approved where it was made: it waits for approval here, then ask to put it live in ${e.name}` };
     }

@@ -9,11 +9,16 @@ import { evalExpression } from './sandbox.service.js';
 import { compileExprWith, wordsSig, getter, pathsOf, asWordValue } from './expr.js';
 import { AppError } from '../utils/errors.js';
 
-/** A condition names a group or a counted word the lists in use do not hold: a caller gets an error, never "no match". The Studio shows no match. */
+/** A condition names a group or a counted word the lists in use do not hold: a run on approved content (strict) stops, never "no match".
+ *  Any other run goes on with no match and notes it, so a test run says it before a caller meets it. */
 class NotHeldError extends AppError { constructor(what: string) { super('NOT_HELD', `${what} is not among the lists and words this decision is worked out with`, 500); } }
-let serving = () => false;
-/** Tells this file whether a caller is being answered (platform/served.ts; it imports this file, not the other way round). */
-export const whenServing = (is: () => boolean) => { serving = is; };
+const NOTED = new AsyncLocalStorage<Set<string>>();
+/** Collects in `notes` what conditions name and nobody holds, also in the rules that are called from here. */
+export const noting = <T>(notes: Set<string>, fn: () => T): T => NOTED.run(notes, fn);
+export const isNoting = () => !!NOTED.getStore();
+/** The notes as warnings of a step (platform/testing.ts shows those). */
+export const notedAs = (notes: Set<string>) => [...notes].map(what => ({ line: 0, word: '', message: `${what} is not among the lists and words, so its condition never matches` }));
+function notHeld(what: string) { if (!CTX) return; if (CTX.strict) throw new NotHeldError(what); NOTED.getStore()?.add(what); }
 
 // The decision date: "today", "days since", "N days ago" read it; a topic or a test case sets it, else the real date.
 const AS_OF = new AsyncLocalStorage<{ asOf: Date | null }>();
@@ -42,7 +47,8 @@ const plainGet = (o: any, path: string) => (o && typeof o === 'object' && path i
 // "any:" / "all:" columns over a list, tables run per item of a list, and value sets (codes, groups, extra columns).
 type Entry = { v: any; at: string[] };
 type Frame = { list: string; item: any; at: string[] };
-type ProjectCtx = { words?: { term: string; path: string }[]; aggs: Record<string, any>; sets: Record<string, { name: string; rows: any[]; groups: Record<string, string[]>; columns: string[] }> };
+/** strict: approved content, so what is missing in it is an error. */
+type ProjectCtx = { strict?: boolean; words?: { term: string; path: string }[]; aggs: Record<string, any>; sets: Record<string, { name: string; rows: any[]; groups: Record<string, string[]>; columns: string[] }> };
 let CTX: ProjectCtx | null = null; let ROOT: any = null; let FRAMES: Frame[] = []; let FIRED: string[][] = [];
 const singular = (k: string) => k.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/[_\-]+/g, ' ').toLowerCase().replace(/ies$/, 'y').replace(/(?<!s)s$/, '');
 /** Every value at a path, each with the list items it came through ("bureau account 3", "payment 5"). */
@@ -66,7 +72,7 @@ function resolveAll(path: string): Entry[] {
 }
 const hasList = (p: string) => p.includes('[]');
 function aggValue(path: string, must = true): any {
-  const a = CTX?.aggs?.[path]; if (!a || !a.list) { if (must && CTX && serving()) throw new NotHeldError(`The word "${path.replace(/^@/, '')}"`); return undefined; }
+  const a = CTX?.aggs?.[path]; if (!a || !a.list) { if (must) notHeld(`The word "${path.replace(/^@/, '')}"`); return undefined; }
   const list = String(a.list).endsWith('[]') ? String(a.list) : `${a.list}[]`;
   const rel = (f: string) => (f.startsWith(list + '.') ? f.slice(list.length + 1) : f);
   const vals: number[] = [];
@@ -109,7 +115,7 @@ const get = (o: any, path: string): any => {
   return v;
 };
 const inGroup = (actual: any, g: string) => {
-  const sets = Object.values(CTX?.sets || {}); if (CTX && !sets.some(s => s.groups?.[g]) && serving()) throw new NotHeldError(`The group "${g}"`);
+  const sets = Object.values(CTX?.sets || {}); if (!sets.some(s => s.groups?.[g])) notHeld(`The group "${g}"`);
   return sets.some(s => (s.groups?.[g] || []).map(String).includes(String(actual)));
 };
 const num = (v: any) => (v === '' || v === null || v === undefined ? NaN : Number(String(v).replace(/,/g, '')));
@@ -416,6 +422,19 @@ export const usesGroupsOrReasons = (def: any) => usesOwnOps(def) || usesFormulas
 export const usesReasons = (def: any) => (def?.rules || []).some((r: any) => (Array.isArray(r?.reasons) && r.reasons.length) || (Array.isArray(r?.clear) && r.clear.length) || (typeof r?.decision === 'string' && r.decision.trim()));
 
 const isElseRow = (r: any) => Array.isArray(r?.inputs) && r.inputs.some(isElseCell);
+/** The groups and counted words the conditions of a table name and the catalogue does not hold: read from the table, no input needed. */
+export function namesMissing(def: any, catalogue: any): { groups: string[]; words: string[] } {
+  const ctx: ProjectCtx = catalogue?.project || { aggs: {}, sets: {} }; const groups = new Set<string>(), words = new Set<string>(), seen = new Set<string>();
+  const held = (g: string) => Object.values(ctx.sets).some(s => s.groups?.[g]);
+  const word = (name: string) => { const a = ctx.aggs[name]; if (!a?.list) { words.add(name.slice(1)); return; } if (seen.has(name)) return; seen.add(name);
+    for (const w of [a.where].flat()) if (w?.field) { text(String(w.field)); text(w.cell); } text(String(a.field || '')); };
+  const text = (c: any) => { if (typeof c !== 'string') return;
+    // "IN GROUP: North, B7": a list of values; "= GROUP: A, B": one name with a comma in it
+    for (const rest of c.split(/GROUP:/i).slice(1)) { const whole = rest.split(';')[0]; const names = [whole, whole.split(',')[0]].map(unq); if (!names.some(held)) groups.add(names[1]); }
+    for (const m of c.matchAll(/(?<![\w.])@[A-Za-z_]\w*/g)) word(m[0]); };
+  for (const r of def?.rules || []) { if (isElseRow(r)) continue; for (const g of groupsOf(def, r)) for (const c of g.cells) { text(c.name); text(c.cell); } }
+  return { groups: [...groups], words: [...words] };
+}
 // What the engine's table executor (executor.rs `evaluate_feel`) reads as matchCell does: a blank, a number compared by
 // size, "is" / "is not" a text. It knows no BTW, IN, null or dates, finds 5 and 5.0 different, and stops on a value that is no number.
 const ENGINE_SIZE = /^(?:>=|<=|>|<)\s*(-?\d+(?:\.\d+)?)$/;

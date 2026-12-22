@@ -5,7 +5,7 @@ import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertProjectAccess } from '../services/_access.js';
 import { changesOf } from '../utils/changes.js';
 import type { AuthUser } from '../middleware/auth.js';
-import { keepLive } from './product-live.js';
+import { keepLive, keptNote } from './product-live.js';
 
 const log = async (projectId: string, user: AuthUser, action: string, id: string, meta: any) => (await import('../services/governance.service.js')).audit(projectId, user, action, 'value_set', id, meta);
 /** What changed in the values: codes added, removed, and the ones with another label or column (from → to). */
@@ -48,7 +48,7 @@ export async function saveSet(data: any, user: AuthUser) {
     await keepLive(p.id);                                                      // live products go on with the list they were approved with
     const out = await prisma.valueSet.update({ where: { id: s.id }, data: { ...f, rows: f.rows as any, groups: f.groups as any, deletedAt: null, version: s.version + 1 } });
     await log(p.id, user, 'list.update', s.id, { name: out.name, version: out.version, changes: changesOf(s, out, ['name', 'columns', 'groups']), values: rowChanges(s.rows as any[], f.rows) });
-    return out;
+    return { ...out, note: await keptNote(p.id) };
   }
   const made = await prisma.valueSet.create({ data: { projectId: p.id, ...f, rows: f.rows as any, groups: f.groups as any } });
   await log(p.id, user, 'list.create', made.id, { name: made.name, values: f.rows.length });

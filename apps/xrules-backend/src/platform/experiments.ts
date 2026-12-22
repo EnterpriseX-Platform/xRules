@@ -13,6 +13,8 @@ import { assertReach, type Run } from './scope.js';
 import { pickArm } from '../services/split.js';
 import { liveVersionOf, refOfVersion, stable, writeLive } from '../services/live-version.js';
 import { planOrNull } from './served.js';
+import { readsBeyond } from './product-live.js';
+import { rehearse, rehearsing } from './reach-out.js';
 
 const db = prisma as any;
 const who = (u: AuthUser) => u.email || u.userId;
@@ -27,7 +29,7 @@ const overridesOf = (e: any) => Object.fromEntries(Object.entries(e.changes || {
 const settingsOf = (e: any) => ({ line: 'linetotal', arm: null as string | null, approve: 'Approve', ...(e.settings || {}) });
 
 export async function list(topicId: string, user: AuthUser) {
-  const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
+  const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
   await assertProjectAccess(t.projectId, user);
   return db.experiment.findMany({ where: { topicId, deletedAt: null }, orderBy: { createdAt: 'desc' } });
 }
@@ -44,12 +46,18 @@ async function championOf(topicId: string): Promise<(r: any) => any> {
   return r => plan?.rules[r.id]?.definition ?? r.definition;
 }
 
+/** What the challenger's decisions read that callers of the product do not get yet: approved together with them. null = nothing, or no approved content. */
+async function beyondOf(e: { topicId: string; projectId: string }, changes: any) {
+  const t = await prisma.topic.findFirst({ where: { id: e.topicId, deletedAt: null } }); const p = t && (await planOrNull(t))?.product;
+  return p ? readsBeyond(e.projectId, p, Object.values<any>(changes || {}).map(c => ({ type: String(c.type), definition: c.challenger }))) : null;
+}
+
 /** The arm is written into the answer under this name: over a word the product answers with, callers would lose its value. */
 async function assertArm(topicId: string, settings: any, changes: any) {
   const arm = settings?.arm; if (arm === undefined || arm === null || arm === '') return;
   if (typeof arm !== 'string' || arm.length > 80) throw new ValidationError('The name of the arm in the answer is a text of at most 80 characters');
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); const plan = t && await planOrNull(t);
-  const rules = await prisma.rule.findMany({ where: { topicId, status: { not: 'ARCHIVED' as any } }, select: { definition: true } });
+  const rules = await prisma.rule.findMany({ where: { topicId, projectId: t?.projectId, status: { not: 'ARCHIVED' as any } }, select: { definition: true } });
   const own = ['reasons', 'reason', 'reasonText', 'outcome', 'decisionResult', ...[t?.settings, plan?.product?.settings].flatMap(s => Object.values(topicSettings({ settings: s }).outputs)),
     ...[...rules, ...Object.values(plan?.rules || {}), ...Object.values<any>(changes || {}).map(c => ({ definition: c.challenger }))].flatMap(makes)];
   if (own.some(w => String(w ?? '').toLowerCase() === arm.trim().toLowerCase())) throw new ValidationError(`"${arm}" is already part of the answer of this product: name the arm something else`);
@@ -57,7 +65,7 @@ async function assertArm(topicId: string, settings: any, changes: any) {
 
 /** A new challenger: copies of the chosen decisions, exactly as the champion has them. */
 export async function create(data: { topicId: string; name?: string; ruleIds?: string[]; settings?: any }, user: AuthUser) {
-  const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
+  const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
   await assertEditItem('topic', t.id, user);
   const rules = await prisma.rule.findMany({ where: { topicId: t.id, projectId: t.projectId, id: { in: (data.ruleIds || []).map(String) } } });
   const changes: any = {}; const now = await championOf(t.id);
@@ -133,7 +141,7 @@ function metrics(rows: { outcome: any; line: any }[], approve: string) {
   return { cases: n, approved: ap.length, approvalRate: n ? ap.length / n : 0, avgLine: lines.length ? lines.reduce((s, x) => s + x, 0) / lines.length : 0, totalLine: lines.reduce((s, x) => s + x, 0), byOutcome };
 }
 
-/** Run champion and challenger side by side on the topic's cases ("cases") or on n synthetic cases made from them. */
+/** Run champion and challenger side by side on the topic's cases ("cases") or on n synthetic cases made from them. A simulation: nothing is sent. */
 export async function backtest(id: string, data: { source?: 'cases' | 'synthetic'; n?: number; seed?: string }, user: AuthUser) {
   const e = await load(id); await assertProjectAccess(e.projectId, user);
   const st = settingsOf(e);
@@ -142,11 +150,11 @@ export async function backtest(id: string, data: { source?: 'cases' | 'synthetic
   const set = data.source === 'synthetic' ? synthetic(base.map((b: any) => b.input), Math.min(Math.max(Number(data.n) || 1000, 1), 5000), data.seed || e.salt).map((input: any, i: number) => ({ name: input['Application.ApplicantId'] || `Synthetic ${i + 1}`, input })) : base;
   // both sides as live calls would run them; while nothing is approved yet, on the working copies
   const t = await prisma.topic.findFirst({ where: { id: e.topicId, deletedAt: null } }); const plan = (t && await planOrNull(t)) || undefined;
-  const ov = overridesOf(e); const run: Run = { projectId: e.projectId, userId: user.userId };
-  const t0 = Date.now(); const champ: any[] = []; const chall: any[] = []; const differ: any[] = [];
+  const ov = overridesOf(e); const reads = plan?.product && (await beyondOf(e, e.changes))?.reads; const run: Run = { projectId: e.projectId, userId: user.userId };
+  const t0 = Date.now(); const champ: any[] = []; const chall: any[] = []; const differ: any[] = []; const left = new Set<string>();
   for (const c of set) {
-    const a = await runTopic(e.topicId, c.input, { plan, run }).catch((x: any) => ({ output: { outcome: 'Error', error: String(x?.message || x) }, trace: [] }));
-    const b = await runTopic(e.topicId, c.input, { plan, overrides: ov, run }).catch((x: any) => ({ output: { outcome: 'Error', error: String(x?.message || x) }, trace: [] }));
+    const a = await rehearse(left, () => runTopic(e.topicId, c.input, { plan, run })).catch((x: any) => ({ output: { outcome: 'Error', error: String(x?.message || x) }, trace: [] }));
+    const b = await rehearse(left, () => runTopic(e.topicId, c.input, { plan, overrides: ov, reads, run })).catch((x: any) => ({ output: { outcome: 'Error', error: String(x?.message || x) }, trace: [] }));
     const ra = { outcome: a.output?.outcome, line: read(a.output, st.line) }; const rb = { outcome: b.output?.outcome, line: read(b.output, st.line) };
     champ.push(ra); chall.push(rb);
     if (ra.outcome !== rb.outcome || Number(ra.line) !== Number(rb.line) || a.output?.reason !== b.output?.reason) {
@@ -156,7 +164,7 @@ export async function backtest(id: string, data: { source?: 'cases' | 'synthetic
   const moves: Record<string, number> = {};
   champ.forEach((r, i) => { if (r.outcome !== chall[i].outcome) { const k = `${r.outcome} → ${chall[i].outcome}`; moves[k] = (moves[k] || 0) + 1; } });
   const result = { at: new Date().toISOString(), by: who(user), source: data.source || 'cases', cases: set.length, ms: Date.now() - t0, lineWord: st.line,
-    champion: metrics(champ, st.approve), challenger: metrics(chall, st.approve), outcomeChanges: moves, differing: differ.length, examples: differ.slice(0, 200) };
+    champion: metrics(champ, st.approve), challenger: metrics(chall, st.approve), outcomeChanges: moves, differing: differ.length, examples: differ.slice(0, 200), notPerformed: [...left] };
   await db.experiment.update({ where: { id }, data: { lastBacktest: result as any } });
   return result;
 }
@@ -167,6 +175,9 @@ const live = new Map<string, { at: number; e: any }>();
 async function running(topicId: string) {
   const c = live.get(topicId); if (c && Date.now() - c.at < 5000) return c.e;
   const e = await db.experiment.findFirst({ where: { topicId, status: 'RUNNING', deletedAt: null }, orderBy: { updatedAt: 'desc' } });
+  // what its decisions read beyond the product is as it was when the split was asked for and approved
+  const asked = e && await prisma.reviewRequest.findFirst({ where: { targetType: 'experiment', targetId: e.id, status: 'APPROVED', snapshot: { path: ['action'], equals: 'split' } }, orderBy: { decidedAt: 'desc' }, select: { snapshot: true } });
+  if (e) e.reads = (asked?.snapshot as any)?.reads ?? null;
   live.set(topicId, { at: Date.now(), e }); return e;
 }
 export const forget = (topicId?: string) => (topicId ? live.delete(topicId) : live.clear());
@@ -180,16 +191,16 @@ export function armFor(e: any, input: any, key?: string) {
 /** Decide one applicant through the topic, honouring a running split. Used by the decide API (which checks the caller)
  *  and by flows, which say who they run for: the topic must be within that run's reach, before anything is recorded. */
 export async function decide(topicId: string, input: any, o: { key?: string; arm?: 'champion' | 'challenger'; cacheMs?: number; run?: Run } = {}) {
-  const e = await running(topicId); if (e && o.run) await assertReach(e.projectId, o.run, 'Topic');
+  const e = await running(topicId); if (e && o.run) await assertReach(e.projectId, o.run, 'Product');
   if (!e) { const r = await runTopic(topicId, input, { cacheMs: o.cacheMs ?? 5000, serve: true, run: o.run }); return { output: r.output, trace: r.trace, experiment: null, release: r.release }; }
   const pick = armFor(e, input, o.key); const arm = o.arm || pick.arm;
   const t0 = Date.now(); let r: any; let failed: any;
-  try { r = await runTopic(topicId, input, { cacheMs: o.cacheMs ?? 5000, serve: true, run: o.run, ...(arm === 'challenger' && { overrides: overridesOf(e) }) }); }
+  try { r = await runTopic(topicId, input, { cacheMs: o.cacheMs ?? 5000, serve: true, run: o.run, ...(arm === 'challenger' && { overrides: overridesOf(e), reads: e.reads }) }); }
   catch (x: any) { failed = x || new Error('Decision failed'); }
   const st = settingsOf(e);
   const output = { ...(r?.output || {}) };
   if (st.arm && !failed) output[st.arm] = arm === 'challenger' ? 'Challenger' : 'Champion';
-  db.experimentDecision.create({ data: { experimentId: e.id, arm, key: pick.key.slice(0, 200), outcome: output.outcome ?? null, result: output.decisionResult != null ? String(output.decisionResult) : null,
+  if (!rehearsing()) db.experimentDecision.create({ data: { experimentId: e.id, arm, key: pick.key.slice(0, 200), outcome: output.outcome ?? null, result: output.decisionResult != null ? String(output.decisionResult) : null,
     line: Number.isFinite(Number(read(output, st.line))) ? Number(read(output, st.line)) : null, ms: Date.now() - t0, error: failed ? String(failed?.message || failed) : undefined } }).catch(() => {});
   if (failed) throw failed;   // as it is: which step failed travels to the caller
   return { output, trace: r.trace, experiment: { id: e.id, name: e.name, arm }, release: r?.release };
@@ -233,9 +244,11 @@ export async function request(id: string, data: { action: string; percent?: numb
   }
   await prisma.reviewRequest.updateMany({ where: { targetType: 'experiment', targetId: id, status: 'PENDING' }, data: { status: 'WITHDRAWN', decidedAt: new Date() } });
   const title = action === 'split' ? `${e.name}: send ${data.percent}% of calls to the challenger` : action === 'pause' ? `${e.name}: stop the split` : action === 'promote' ? `${e.name}: make the challenger the champion` : `${e.name}: roll back the promotion`;
-  const r = await prisma.reviewRequest.create({ data: { projectId: e.projectId, targetType: 'experiment', targetId: id, title, submittedBy: who(user), note: data.note,
-    evidence: (e.lastBacktest ? { backtest: { champion: e.lastBacktest.champion, challenger: e.lastBacktest.challenger, cases: e.lastBacktest.cases, at: e.lastBacktest.at } } : undefined) as any,
-    snapshot: { action, percent: data.percent, stickyBy: action === 'split' && data.stickyBy === undefined ? e.stickyBy ?? null : data.stickyBy, settings: action === 'split' ? e.settings ?? null : undefined, changes: action === 'promote' || action === 'split' ? e.changes : undefined } as any } });
+  const beyond = action === 'promote' || (action === 'split' && Number(data.percent) > 0) ? await beyondOf(e, e.changes) : null; const b = e.lastBacktest;
+  const evidence = { ...(b && { backtest: { champion: b.champion, challenger: b.challenger, cases: b.cases, at: b.at } }), ...(beyond?.changes.length && { readsChanged: beyond.changes }) };
+  const r = await prisma.reviewRequest.create({ data: { projectId: e.projectId, targetType: 'experiment', targetId: id, title, submittedBy: who(user), submittedById: user.userId, note: data.note,
+    evidence: (Object.keys(evidence).length ? evidence : undefined) as any,
+    snapshot: { action, percent: data.percent, stickyBy: action === 'split' && data.stickyBy === undefined ? e.stickyBy ?? null : data.stickyBy, settings: action === 'split' ? e.settings ?? null : undefined, changes: action === 'promote' || action === 'split' ? e.changes : undefined, ...(action === 'split' && beyond && { reads: beyond.reads }) } as any } });
   if (action === 'promote') await db.experiment.update({ where: { id }, data: { status: 'PROMOTION_PENDING', promotedBy: who(user) } });
   await audit(e, user, `experiment.request.${action}`, { reviewId: r.id, percent: data.percent });
   return r;
@@ -291,11 +304,11 @@ export async function onDecision(review: any, approved: boolean, approver: AuthU
 export async function approve(reviewId: string, decision: 'APPROVED' | 'REJECTED', note: string | undefined, user: AuthUser) {
   const r = await prisma.reviewRequest.findUnique({ where: { id: reviewId } });
   if (!r || r.targetType !== 'experiment') throw new NotFoundError('Review');
-  if (r.submittedBy === who(user)) {
+  const gov = await import('../services/governance.service.js');
+  if (gov.askedBy(r, user)) {
     const ws = (await prisma.project.findUnique({ where: { id: r.projectId }, select: { workspaceId: true } }))?.workspaceId;
     if (!(await (await import('../services/testmode.service.js')).sodBypass(user, ws, 'own request'))) throw new ForbiddenError('You cannot approve your own request');
   }
-  const gov = await import('../services/governance.service.js');
   const out: any = await gov.decide(reviewId, decision, note, user);
   // governance applies experiment decisions itself when it knows them; otherwise apply here
   if (out && out.experiment === undefined && out.publishError === undefined) out.experiment = await onDecision({ ...r, status: decision }, decision === 'APPROVED', user);
@@ -335,7 +348,7 @@ export async function holdSplitChanges(rule: any, updateData: any, user: AuthUse
   await prisma.reviewRequest.updateMany({ where: { targetType: 'split_change', targetId: rule.id, status: 'PENDING' }, data: { status: 'WITHDRAWN', decidedAt: new Date() } });
   const words = (t: any) => (t.arms || []).map((a: any) => `${a.label} ${a.percent}%`).join(' / ');
   const r = await prisma.reviewRequest.create({ data: { projectId: rule.projectId, targetType: 'split_change', targetId: rule.id, title: `${rule.name}: ${changed.map(n => `${n} ${words(before[n])} → ${words(after[n])}`).join('; ')}`,
-    submittedBy: who(user), snapshot: { lines: Object.fromEntries(changed.map(n => [n, after[n]])), before: Object.fromEntries(changed.map(n => [n, before[n]])) } as any } });
+    submittedBy: who(user), submittedById: user.userId, snapshot: { lines: Object.fromEntries(changed.map(n => [n, after[n]])), before: Object.fromEntries(changed.map(n => [n, before[n]])) } as any } });
   const { audit } = await import('../services/governance.service.js');
   await audit(rule.projectId, user, 'split.request', 'rule', rule.id, { reviewId: r.id, lines: changed });
   return { reviewId: r.id, lines: changed, message: 'The new split waits for approval; the current split stays until then' };
@@ -362,7 +375,7 @@ async function applySplitChange(review: any, approved: boolean, approver: AuthUs
 /** The approval is the authority: the change is written on behalf of the person who asked (whose edit rights cover
  *  the rules); an approver may be read-only elsewhere. The audit names the approver. */
 async function submitter(review: any, approver: AuthUser): Promise<AuthUser> {
-  const u = await prisma.user.findFirst({ where: { OR: [{ email: review.submittedBy }, { id: review.submittedBy }] }, select: { id: true, email: true } });
+  const u = await (await import('../services/governance.service.js')).askerOf(review);
   return u ? { userId: u.id, email: u.email } : approver;
 }
 

@@ -16,6 +16,8 @@ import { TopicTestsLine } from './TopicTests';
 import { AddRule, type AddStart } from './AddRule';
 import { onAddress } from './find-box';
 import { RuleList, RuleReads, type ReadsLinks } from './RuleList';
+import type { Journey } from './TopicJourney';
+import { listState } from '@/lib/rule-status';
 import { api } from '@/lib/api';
 import { useTerms } from '@/lib/terms';
 import { kindName } from '@/lib/kinds';
@@ -35,12 +37,13 @@ type Word = { id: string; name: string; note?: string; requested: boolean; href?
 type Out = { id: string; name: string; sub: string; item?: LinkItem; from: string[] };
 
 const linesOf = (d: any) => d.type === 'DECISION_TABLE' ? (d.definition?.rules || []).length : d.type === 'FORMULA' ? (d.definition?.lines || []).length : null;
-const state = (d: any) => String(d.status).toLowerCase() === 'archived' ? 'archived · does not run' : d.reviewState === 'PENDING' ? 'waiting for approval' : d.status === 'published' ? `live v${d.version}` : 'draft';
+const stateText = (d: any, now?: Journey['items']) => { const w = listState(d, now?.find(x => x.id === d.id)).words; return w[0].toLowerCase() + w.slice(1); };
 const tests = (d: any) => d.tests?.total ? `tests ${d.tests.pass}/${d.tests.total}` : '';
 const href = (pid: string, d: any) => d.kind === 'flow' ? `/p/${pid}/flows/${d.id}` : `/p/${pid}/rules/${d.id}`;
 
-export function TopicMap({ projectId, topic, canWrite, onSimulate }: { projectId: string; topic: any; canWrite: boolean; onSimulate: () => void }) {
+export function TopicMap({ projectId, topic, now, canWrite, onSimulate }: { projectId: string; topic: any; /** what is approved and what callers get, per rule */ now?: Journey['items']; canWrite: boolean; onSimulate: () => void }) {
   const { label } = useTerms(projectId);
+  const state = (d: any) => stateText(d, now);
   // an archived decision does not run, so it is not on the map (Settings › Restore brings it back where it was)
   const ds: any[] = useMemo(() => (topic.decisions || []).filter((d: any) => String(d.status).toLowerCase() !== 'archived'), [topic.decisions]);
   const st = useStages(topic); const at = useAddress();
@@ -204,7 +207,7 @@ export function TopicMap({ projectId, topic, canWrite, onSimulate }: { projectId
         ))}
         <button className="w-full text-left px-4 py-3 text-[#525252] hover:bg-[#f4f4f4]" onClick={() => setOpen(null)}>Answer · {outs.length}</button>
       </nav>
-      {sel ? <BoxPanel usedHere={inner.filter(([a]) => a === sel.d.id).map(([, b]) => ds.find(x => x.id === b)).filter(Boolean)} topicId={topic.id} canWriteBox={canWrite} projectId={projectId} box={sel} links={links?.[sel.d.id]} label={label} numOf={numOf} onPick={setOpen} onClose={() => setOpen(null)} onSimulate={onSimulate} ds={ds}
+      {sel ? <BoxPanel now={now} usedHere={inner.filter(([a]) => a === sel.d.id).map(([, b]) => ds.find(x => x.id === b)).filter(Boolean)} topicId={topic.id} canWriteBox={canWrite} projectId={projectId} box={sel} links={links?.[sel.d.id]} label={label} numOf={numOf} onPick={setOpen} onClose={() => setOpen(null)} onSimulate={onSimulate} ds={ds}
           stage={topic.shape === 'steps' ? { canWrite, stages: st.stages, place: st.place, takeOut: st.takeOut, open: pickStage } : undefined} />
         : <StagePanel projectId={projectId} topic={topic} stageId={openStage!} canWrite={canWrite} onPick={setOpen} onClose={() => setOpen(null)} onAdd={(type, stageId) => setAdding({ kind: type, stageId })} />}
       {adder}
@@ -267,7 +270,7 @@ export function TopicMap({ projectId, topic, canWrite, onSimulate }: { projectId
                         <button type="button" data-pick aria-pressed={on} onClick={() => pick(k)} className="block w-full text-left text-[14px] leading-5 text-[#161616] truncate focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#0f62fe]">{b.d.name}{r && <span className="sr-only"> ({r})</span>}</button>
                         <span className={`block text-[12px] leading-4 line-clamp-2 ${bad ? 'text-[#da1e28]' : 'text-[#525252]'}`}>
                           {/* one plain status; the details (shared rule, lines, uses) are in the tooltip and the rule itself */}
-                          {bad ? tests(b.d) : String(b.d.status).toLowerCase() === 'archived' ? 'Archived' : b.d.reviewState === 'PENDING' ? 'Waiting approval' : b.d.status === 'published' ? 'Live' : 'Draft'}
+                          {bad ? tests(b.d) : listState(b.d, now?.find(x => x.id === b.d.id)).words}
                         </span>
                         {on && <span className="mt-1 flex gap-4"><Link href={href(projectId, b.d)} className="h-6 text-[13px] text-[#0f62fe] hover:underline">Open</Link><button type="button" onClick={() => setOpen(b.d.id)} className="h-6 text-[13px] text-[#0f62fe] hover:underline">Details</button></span>}
                       </span>
@@ -300,7 +303,7 @@ export function TopicMap({ projectId, topic, canWrite, onSimulate }: { projectId
     <WorkArea width={320} asideTitle={list ? inFocus?.name : undefined} asideKey={list ? inFocus?.id : undefined} onClose={() => at.set({ rule: null })}
       aside={list && inFocus && <RuleReads key={inFocus.id} projectId={projectId} d={inFocus} links={reads} label={label} onShow={() => setOpen(inFocus.id)} />}>
       <div style={{ ['--bar-h' as any]: '48px' }}>{bar}
-        {list ? <RuleList projectId={projectId} topic={topic} groups={groups} cases={cases as any[]} label={label} q={q} failing={failing} focus={inFocus?.id} canWrite={canWrite} st={st}
+        {list ? <RuleList projectId={projectId} topic={topic} now={now} groups={groups} cases={cases as any[]} label={label} q={q} failing={failing} focus={inFocus?.id} canWrite={canWrite} st={st}
           onFocus={id => at.set({ rule: id })} onShow={setOpen} onAdd={add} onAll={reset} onFailingCases={() => at.set({ step: 'cases', failing: '1', find: null, rule: null, map: null })} /> : map}
       </div>
     </WorkArea>
@@ -309,7 +312,7 @@ export function TopicMap({ projectId, topic, canWrite, onSimulate }: { projectId
 }
 
 type StageOps = { canWrite: boolean; stages: { id: string; name: string; items: string[] }[]; place: (stageId: string, id: string) => void; takeOut: (id: string) => void; open: (id: string) => void };
-function BoxPanel({ usedHere = [], topicId, projectId, box, links, label, numOf, onPick, onClose, onSimulate, ds, stage, canWriteBox }: { topicId?: string; canWriteBox?: boolean; projectId: string; box: Box; links: any; label: (p: string) => string; numOf: (id: string) => number | undefined; onPick: (id: string) => void; onClose: () => void; onSimulate: () => void; ds: any[]; stage?: StageOps; usedHere?: any[] }) {
+function BoxPanel({ usedHere = [], topicId, projectId, box, links, label, numOf, onPick, onClose, onSimulate, ds, stage, canWriteBox, now }: { now?: Journey['items']; topicId?: string; canWriteBox?: boolean; projectId: string; box: Box; links: any; label: (p: string) => string; numOf: (id: string) => number | undefined; onPick: (id: string) => void; onClose: () => void; onSimulate: () => void; ds: any[]; stage?: StageOps; usedHere?: any[] }) {
   const d = box.d; const [dev] = useDevMode(); const qc = useQueryClient(); const [allUses, setAllUses] = useState(false);
   const lines = d.type === 'DECISION_TABLE' ? tableSentences(d.definition, label) : [];
   const own = originListsLines(d, !!stage?.canWrite || !!canWriteBox);
@@ -325,7 +328,7 @@ function BoxPanel({ usedHere = [], topicId, projectId, box, links, label, numOf,
           <h2 className="m-0 text-[22px] leading-8 text-[#161616]">{d.kind === 'rule'
             ? <EditableName name={d.name} canEdit={!!canWriteBox} label="Decision name" className="text-[22px] leading-8" onSave={async n => { await api.put(`/rules/${d.id}`, { name: n }); qc.invalidateQueries({ queryKey: ['topic', topicId] }); }} />
             : d.name}</h2>
-          <div className="text-[13px] text-[#525252] mt-1">{[kindName(d.type), originOf(d), state(d)].filter(Boolean).join(' · ')}</div>
+          <div className="text-[13px] text-[#525252] mt-1">{[kindName(d.type), originOf(d), stateText(d, now)].filter(Boolean).join(' · ')}</div>
         </div>
         <button type="button" onClick={onClose} className="h-8 px-2 flex items-center gap-1 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] whitespace-nowrap"><X aria-hidden className="h-4 w-4" />All rules</button>
       </div>

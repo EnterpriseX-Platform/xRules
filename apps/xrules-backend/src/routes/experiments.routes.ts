@@ -39,7 +39,7 @@ decideRoutes.post('/topics/:topicId/decide', h(async (req, res) => {
     reaches = pid => assertProjectAccess(pid, u).then(() => true, e => { if (e?.statusCode) return false; throw e; });
   }
   const t = await prisma.topic.findFirst({ where: { id: req.params.topicId, deletedAt: null } });
-  if (!t || !(await reaches(t.projectId))) throw new NotFoundError('Topic');
+  if (!t || !(await reaches(t.projectId))) throw new NotFoundError('Product');
   const b = req.body || {};
   const input = b.input && typeof b.input === 'object' ? b.input : b;
   const t0 = Date.now();

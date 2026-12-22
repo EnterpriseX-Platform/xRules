@@ -34,7 +34,7 @@ test('psi: same population is stable, shifted population is not', () => {
 });
 
 test('evidence PDF: valid structure, pages, xref offsets', () => {
-  const pack: any = { title: 'Evidence pack', project: { id: 'p', name: 'AYCAP PoC (test)', slug: 'poc' }, tenant: 'T', period: { from: '2026-12-01T00:00:00.000Z', to: '2026-12-01T23:59:59.999Z' },
+  const pack: any = { title: 'Evidence pack', project: { id: 'p', name: 'Card PoC (test)', slug: 'poc' }, tenant: 'T', period: { from: '2026-12-01T00:00:00.000Z', to: '2026-12-01T23:59:59.999Z' },
     generatedAt: '2026-12-01T10:00:00.000Z', note: 'n', summary: { changes: 1, approved: 1, rejected: 0, pending: 0, releases: 0, rollbacks: 0, breakGlass: 0, decisions: 3, products: 1, models: 0, validated: 0, alerts: 0 },
     changes: Array.from({ length: 80 }, (_, i) => ({ raised: '2026-12-01T01:00:00Z', item: `Rule ${i} (x)`, kind: 'rule', requester: 'a@x', reason: 'why — because', status: 'APPROVED', approver: 'b@x', decided: '2026-12-01T02:00:00Z', evidence: 'Tests 5/5' })),
     releases: [], releaseEvents: [], breakGlass: [], breakGlassEvents: [], decisions: [{ product: 'Card', total: 3, avgMs: 5, outcomes: [{ outcome: 'Approve', n: 3 }] }], inventory: [], alerts: [] };

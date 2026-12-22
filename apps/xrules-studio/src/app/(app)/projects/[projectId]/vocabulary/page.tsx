@@ -1,7 +1,7 @@
 'use client';
 import { useCan } from '@/lib/perms';
 import { ReadOnly } from '@/components/rule/ReadOnly';
-import { BulkBar, SelectBox, useSelection } from '@/components/ui/frame';
+import { BulkBar, SelectBox, useSelection, type FrameHeadProps } from '@/components/ui/frame';
 import { useSearchParams } from 'next/navigation';
 import { useDevMode } from '@/lib/devmode';
 import { Chip } from '@/components/links/Links';
@@ -13,9 +13,10 @@ import { wordName } from '@/lib/terms';
 import { ReasonCodes } from '@/components/vocab/ReasonCodes';
 import { ValueSets } from '@/components/vocab/ValueSets';
 import { AggregateWord } from '@/components/vocab/AggregateWord';
+import { PAGE, Pager } from '@/components/vocab/Pager';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { PageHead, Table, Td, Tag, Btn, Input, TextArea, Panel, Notice, Tabs, DropZone, Modal } from '@/components/pipeline/ui';
+import { PageHead, Table, Td, Tag, Btn, Input, TextArea, Panel, Notice, DropZone, Modal } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useListRemove, RemovedCell } from '@/lib/listRemove';
 import { afterSharedSave } from '@/lib/saved-note';
@@ -28,13 +29,15 @@ export default function VocabularyPage() {
   const seg = pathname.split('/')[4] || '';
   const tab = TABS.find(t => t.key === seg) || TABS[0];
   const [devView] = useDevMode();
+  // each tab puts its own Add button at the top right of the one page head
+  const head = (h: Pick<FrameHeadProps, 'primary' | 'actions' | 'more'> = {}) => <PageHead title="Data" {...h} tabs={TABS.map(t => ({ key: t.key, label: t.label, hidden: !(devView || !t.dev || t.key === seg) }))} tab={tab.key}
+    onTab={k => router.replace(`/p/${projectId}/vocabulary${k ? `/${k}` : ''}`, { scroll: false })} />;
   return (
     <div className="page-pad">
-      <PageHead title="Data" />
-      <Tabs tabs={TABS.filter(t => devView || !t.dev || t.key === seg).map(t => t.label)} value={tab.label} onChange={l => { const k = TABS.find(t => t.label === l)!.key; router.replace(`/p/${projectId}/vocabulary${k ? `/${k}` : ''}`, { scroll: false }); }} />
-      {tab.key === '' && <Terms projectId={projectId} />}
-      {tab.key === 'values' && <ValueSets projectId={projectId} />}
-      {tab.key === 'reasons' && <ReasonCodes projectId={projectId} />}
+      {(tab.key === 'write' || tab.key === 'cowork') && head()}
+      {tab.key === '' && <Terms projectId={projectId} head={head} />}
+      {tab.key === 'values' && <ValueSets projectId={projectId} head={head} />}
+      {tab.key === 'reasons' && <ReasonCodes projectId={projectId} head={head} />}
       {tab.key === 'write' && <Writer projectId={projectId} />}
       {tab.key === 'cowork' && <Cowork projectId={projectId} />}
     </div>
@@ -66,7 +69,7 @@ function Writer({ projectId }: { projectId: string }) {
           {save.error && <Notice kind="error">{String((save.error as any).message)}</Notice>}
         </div> : <div className="mt-4 space-y-2">{check.data.errors.map((e: any, i: number) => <Notice key={i} kind="error">{e.message}{e.suggestions?.length ? <div className="mt-1 flex flex-wrap gap-1">{e.suggestions.map((s: string) => <button key={s} className="h-6 px-2 text-[12px] bg-white border border-[#c6c6c6]" onClick={() => insert(s)}>{s}</button>)}</div> : null}</Notice>)}</div>)}
       </Panel>
-      <Panel title="Available terms">
+      <Panel title="Data">
         <div className="space-y-1">{(terms as any[]).map(t => <button key={t.id} className="w-full text-left h-8 px-2 hover:bg-[#e8e8e8] text-[14px] flex justify-between" onClick={() => insert(t.term)}><span>{t.term}</span><span className="font-mono text-[11px] text-[#6f6f6f]">{t.type}</span></button>)}</div>
       </Panel>
     </div>
@@ -94,7 +97,7 @@ function Cowork({ projectId }: { projectId: string }) {
       </Panel>
       {d && <>
         {d.questions.length > 0 && <Notice kind="warning"><b>The AI needs answers first:</b><ul className="list-disc ml-5 mt-1">{d.questions.map((q: string, i: number) => <li key={i}>{q}</li>)}</ul></Notice>}
-        {d.newTerms.length > 0 && <Table head={['', 'New term', 'Means', 'Type']}>{d.newTerms.map((t: any, i: number) => <tr key={i}><Td><SelectBox checked={!!pick[`n${i}`]} onChange={() => setPick({ ...pick, [`n${i}`]: !pick[`n${i}`] })} label="Include" /></Td><Td>{t.term}</Td><Td mono>{t.path}</Td><Td>{t.type}</Td></tr>)}</Table>}
+        {d.newTerms.length > 0 && <Table head={['', 'New data', 'Means', 'Type']}>{d.newTerms.map((t: any, i: number) => <tr key={i}><Td><SelectBox checked={!!pick[`n${i}`]} onChange={() => setPick({ ...pick, [`n${i}`]: !pick[`n${i}`] })} label="Include" /></Td><Td>{t.term}</Td><Td mono>{t.path}</Td><Td>{t.type}</Td></tr>)}</Table>}
         <Table head={['', 'Rule', 'Sentence', 'Source', 'Check']}>{d.rules.map((r: any, i: number) => <tr key={i}><Td>{r.ok ? <SelectBox checked={!!pick[`r${i}`]} onChange={() => setPick({ ...pick, [`r${i}`]: !pick[`r${i}`] })} label={`Include ${r.name}`} /> : null}</Td><Td>{r.name}</Td><Td className="!whitespace-normal text-[13px]">{r.canonical || r.sentence}</Td><Td className="!whitespace-normal text-[12px] text-[#525252]">{r.source}</Td><Td>{r.ok ? <Tag tone="green">Valid</Tag> : <span title={(r.errors || []).map((e: any) => e.message).join('\n')}><Tag tone="red">Needs fixing</Tag></span>}</Td></tr>)}</Table>
         {d.tests.length > 0 && <Table head={['', 'Test case', 'Expects']}>{d.tests.map((t: any, i: number) => <tr key={i}><Td><SelectBox checked={!!pick[`t${i}`]} onChange={() => setPick({ ...pick, [`t${i}`]: !pick[`t${i}`] })} label="Include" /></Td><Td>{t.name}</Td><Td className="text-[12px]">{(t.expectations || []).map((x: any) => `${x.kind} ${x.code || x.path || ''}`).join(' · ')}</Td></tr>)}</Table>}
         {mayEdit && <Panel>
@@ -102,14 +105,14 @@ function Cowork({ projectId }: { projectId: string }) {
             <div><div className="text-[12px] text-[#525252] mb-1.5">Attach test cases to decision flow</div><Dropdown value={flow} onChange={setFlow} options={(flows as any[]).filter(f => f.kind === 'decision').map(f => ({ value: f.slug, label: f.name }))} /></div>
             <Btn onClick={() => apply.mutate()} disabled={apply.isPending}>Save selected as drafts</Btn>
           </div>
-          {apply.data && <div className="mt-3"><Notice kind="success">Terms {apply.data.terms} · draft rules {apply.data.rules.length} · test cases {apply.data.tests}{apply.data.errors.length ? ` · Errors ${apply.data.errors.join(', ')}` : ''}</Notice></div>}
+          {apply.data && <div className="mt-3"><Notice kind="success">Data {apply.data.terms} · draft rules {apply.data.rules.length} · test cases {apply.data.tests}{apply.data.errors.length ? ` · Errors ${apply.data.errors.join(', ')}` : ''}</Notice></div>}
         </Panel>}
       </>}
     </div>
   );
 }
 
-function Terms({ projectId }: { projectId: string }) {
+function Terms({ projectId, head }: { projectId: string; head: (h: Pick<FrameHeadProps, 'primary' | 'actions' | 'more'>) => React.ReactNode }) {
   const qc = useQueryClient();
   const [addOpen, setAddOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -119,16 +122,18 @@ function Terms({ projectId }: { projectId: string }) {
   const { data: sets = [] } = useQuery({ queryKey: ['value-sets', projectId], queryFn: () => api.get<any[]>(`/platform/value-sets?project_id=${projectId}`) });
   const blankT = { id: '', term: '', path: '', type: 'text', values: '', unit: '', valueSetId: '' };
   const [f, setF] = useState<any>(blankT);
-  const { data: terms = [] } = useQuery({ queryKey: ['vocab', projectId], queryFn: () => api.get<any[]>(`/platform/vocabulary?project_id=${projectId}`) });
+  const { data: terms = [], isSuccess } = useQuery({ queryKey: ['vocab', projectId], queryFn: () => api.get<any[]>(`/platform/vocabulary?project_id=${projectId}`) });
   const { data: sug = [] } = useQuery({ queryKey: ['vocab-sug', projectId], queryFn: () => api.get<any[]>(`/platform/vocabulary/suggest?project_id=${projectId}`) });
   const save = useMutation({ meta: { silent: true }, mutationFn: (t: any) => api.post('/platform/vocabulary', { projectId, ...t }), onSuccess: r => { setAddOpen(false); afterSharedSave(qc, r); qc.invalidateQueries({ queryKey: ['vocab', projectId] }); qc.invalidateQueries({ queryKey: ['vocab-sug', projectId] }); setF(blankT); } });
-  const [dev] = useDevMode(); const [q, setQ] = useState('');
+  const [dev] = useDevMode(); const [q, setQ] = useState(''); const [page, setPage] = useState(0);
   const { data: usage } = useQuery({ queryKey: ['vocab-usage', projectId], queryFn: () => api.get<any>(`/platform/vocabulary-usage?project_id=${projectId}`) });
   // a tree that follows the data: a list, then its fields and inner lists; totals over lists last
   const depth = (p: string) => (p.startsWith('@') ? 0 : (p.match(/\[\]\./g) || []).length);
   const sortKey = (p: string) => (p.startsWith('@') ? `~${p}` : p.replace(/\[\]/g, '\u0001'));
   const shown = (terms as any[]).filter(t => !q || `${t.term} ${t.path} ${t.description || ''}`.toLowerCase().includes(q.toLowerCase())).sort((a, b) => Number(a.path.startsWith('@')) - Number(b.path.startsWith('@')) || (sortKey(a.path) < sortKey(b.path) ? -1 : sortKey(a.path) > sortKey(b.path) ? 1 : 0));
-  const del = useListRemove<any>({ queryKey: ['vocab', projectId], also: [['vocab-sug', projectId]], noun: 'word', name: t => `"${t.term}"`,
+  // removing the last field of the last page must not leave an empty page
+  const at = Math.min(page, Math.max(0, Math.ceil(shown.length / PAGE) - 1));
+  const del = useListRemove<any>({ queryKey: ['vocab', projectId], also: [['vocab-sug', projectId]], noun: 'field', name: t => `"${t.term}"`,
     remove: t => api.del(`/platform/vocabulary/${t.id}`),
     restore: t => api.post('/platform/vocabulary', { projectId, term: t.term, path: t.path, type: t.type, unit: t.unit, description: t.description, values: t.labels ? [] : t.values || [], valueSetId: t.valueSetId || null, aggregate: t.aggregate || null }) });
   const can = useCan({ projectId }); const mayEdit = can('data');
@@ -138,7 +143,8 @@ function Terms({ projectId }: { projectId: string }) {
   const edit = (t: any) => { if (t.aggregate) { if (mayEdit) setAggOpen(t); return; } save.reset(); setF({ id: t.id, term: t.term, path: t.path, type: t.type, unit: t.unit || '', values: t.labels ? '' : (t.values || []).join(', '), description: t.description, valueSetId: t.valueSetId || '' }); setAddOpen(true); };
   return (
     <div className="space-y-4">
-      {mayAdd && <div className="flex gap-2"><Btn onClick={() => { setF(blankT); setAddOpen(true); }}>Add data</Btn>{mayEdit && <Btn kind="tertiary" onClick={() => setImportOpen(true)}>Import Excel</Btn>}<Btn kind="tertiary" onClick={() => setAggOpen({})}>Add a total over a list</Btn></div>}
+      {head({ primary: mayAdd && <Btn onClick={() => { setF(blankT); setAddOpen(true); }}>Add data</Btn>, actions: mayEdit && <Btn kind="tertiary" onClick={() => setImportOpen(true)}>Import Excel</Btn>,
+        more: mayAdd ? [{ label: 'Add a total over a list', onClick: () => setAggOpen({}) }] : undefined })}
       {aggOpen && <AggregateWord projectId={projectId} word={aggOpen.id ? aggOpen : undefined} onClose={() => setAggOpen(null)} />}
       {importOpen && mayEdit && <ImportTerms projectId={projectId} known={terms as any[]} onClose={() => setImportOpen(false)} />}
       {addOpen && <Modal title={f.id && !mayEdit ? f.term : f.id ? 'Edit data' : 'Add data'} onClose={() => setAddOpen(false)} wide onSubmit={(f.id ? !mayEdit : !mayAdd) ? undefined : () => save.mutate({ id: f.id || undefined, term: f.term, path: f.path, type: f.type, unit: f.unit, description: f.description, values: f.valueSetId ? [] : String(f.values || '').split(',').map((s: string) => s.trim()).filter(Boolean), valueSetId: f.valueSetId || null, ...(f.valueSetId ? { type: 'enum' } : {}) })} submitLabel={f.id ? 'Save' : 'Add'} submitDisabled={!f.term || !f.path} error={save.error ? String((save.error as any).message) : null}>
@@ -152,12 +158,15 @@ function Terms({ projectId }: { projectId: string }) {
         </ReadOnly>
       </Modal>}
       <div className="flex items-center gap-3">
-        <input value={q} onChange={e => setQ(e.target.value)} placeholder="Find data" aria-label="Find data" className="h-10 w-[280px] px-4 bg-white border-b border-[#8d8d8d] text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" />
+        <input value={q} onChange={e => { setQ(e.target.value); setPage(0); }} placeholder="Find data" aria-label="Find data" className="h-10 w-[280px] px-4 bg-white border-b border-[#8d8d8d] text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" />
         <span className="text-[13px] text-[#525252] tabular-nums">{shown.length.toLocaleString()} {shown.length === 1 ? "field" : "fields"}</span>
+        <div className="flex-1"><Pager page={at} count={shown.length} onPage={setPage} noun="fields" /></div>
       </div>
       {mayEdit && <BulkBar count={pick2.size} actions={[{ label: 'Remove selected', onClick: () => { (shown as any[]).filter(t => pick2.has(t.id)).forEach(t => del.request(t)); pick2.clear(); } }]} onCancel={pick2.clear} />}
-      <Table head={[...(mayEdit ? [''] : []), 'Data', 'Type', 'Comes from', 'Used by', 'Action']}>
-        {shown.map(t => {
+      <Table head={[...(mayEdit ? [''] : []), 'Data', 'Type', 'Comes from', 'Used by', 'Action']} search={false}
+        empty={!isSuccess || shown.length ? undefined : q ? <span className="flex items-center gap-4">No data matches &ldquo;{q}&rdquo;<Btn kind="tertiary" onClick={() => setQ('')}>Clear search</Btn></span>
+          : <span className="flex items-center gap-4">No data yet. Import a sample request or a sheet to name the fields your rules read{mayEdit && <Btn kind="tertiary" onClick={() => setImportOpen(true)}>Import</Btn>}</span>}>
+        {shown.slice(at * PAGE, (at + 1) * PAGE).map(t => {
           const by = (usage as any)?.[t.path] || [];
           const requested = String(t.description || '').startsWith('Requested');
           return (

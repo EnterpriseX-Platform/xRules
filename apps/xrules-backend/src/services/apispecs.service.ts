@@ -7,6 +7,7 @@ import { generateSlug } from '../utils/slug.js';
 import { assertEdit, assertEditItem, assertProjectAccess } from './_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { invalidateArtifacts, runArtifact } from '../platform/runner.js';
+import { assertNotCalled, nameInUse } from '../platform/live-use.js';
 
 const log = async (s: { id: string; projectId: string; name: string; version?: number }, user: AuthUser, action: string, meta: any = {}) =>
   (await import('./governance.service.js')).audit(s.projectId, user, action, 'api_spec', s.id, { name: s.name, version: s.version, ...meta });
@@ -93,6 +94,7 @@ export async function remove(id: string, user: AuthUser) {
   if (!s) throw new NotFoundError('API Spec');
   await assertEditItem('api_spec', id, user);
   (await import('./lock.js')).assertEditable(s as any, 'This API');
+  for (const o of s.operations) await assertNotCalled(s.projectId, 'flow', o.flowId, 'delete');   // a live product may call the flow behind an operation
   const flows = await prisma.flow.findMany({ where: { id: { in: s.operations.map(o => o.flowId) } }, include: { versions: true } });
   const { operations, ...spec } = s as any;
   const ws = (await prisma.project.findUnique({ where: { id: s.projectId }, select: { workspaceId: true } }))!.workspaceId;
@@ -135,7 +137,7 @@ export async function addOperation(specId: string, data: { method: string; path:
   if (await prisma.apiOperation.findUnique({ where: { specId_method_path: { specId, method, path } } })) throw new ValidationError(`${method} ${path} already exists`);
   const slugBase = generateSlug(`${s.slug}-${method}-${path}`) || `${s.slug}-op`;
   let slug = slugBase, n = 1;
-  while (await prisma.flow.findUnique({ where: { projectId_slug: { projectId: s.projectId, slug } } })) slug = `${slugBase}-${++n}`;
+  while (await prisma.flow.findUnique({ where: { projectId_slug: { projectId: s.projectId, slug } } }) || await nameInUse(s.projectId, 'flow', slug)) slug = `${slugBase}-${++n}`;
   const flow = await prisma.flow.create({ data: {
     projectId: s.projectId, name: `${method} ${path}`, slug, kind: 'API',
     graph: { nodes: [
@@ -169,16 +171,18 @@ export async function removeOperation(opId: string, user: AuthUser) {
   if (!op) throw new NotFoundError('Operation');
   await assertEditItem('api_spec', op.specId, user);
   (await import('./lock.js')).assertEditable(op.spec as any, 'This API');
+  await assertNotCalled(op.spec.projectId, 'flow', op.flowId, 'delete');
   await prisma.flow.delete({ where: { id: op.flowId } });
   invalidateArtifacts();
   await log(op.spec, user, 'operation.delete', { operation: `${op.method} ${op.path}`, operationId: opId });
 }
 
 /** Publish: every operation flow gets a published version; the spec becomes live. */
-export async function publish(specId: string, user: AuthUser, message?: string) {
+/** approved: carried out for a request that somebody just approved, so the rights of whoever it is done for are not asked again. */
+export async function publish(specId: string, user: AuthUser, message?: string, o: { approved?: boolean } = {}) {
   const s = await prisma.apiSpec.findUnique({ where: { id: specId }, include: { project: { select: { workspace: { select: { slug: true } } } }, operations: { include: { flow: true } } } });
   if (!s) throw new NotFoundError('API Spec');
-  await (await import('../platform/teams.js')).assertPublisher('api_spec', specId, s.projectId, user);
+  if (!o.approved) await (await import('../platform/teams.js')).assertPublisher('api_spec', specId, s.projectId, user);
   if (!s.operations.length) throw new ValidationError('Add at least one operation before publishing');
   const { assertPublishable } = await import('./governance.service.js');
   await assertPublishable(s.projectId, 'api_spec', s.id, user);
@@ -203,9 +207,9 @@ export async function publish(specId: string, user: AuthUser, message?: string) 
 export async function tryOperation(opId: string, req: { params?: any; query?: any; body?: any; headers?: any }, user: AuthUser) {
   const op = await prisma.apiOperation.findUnique({ where: { id: opId }, include: { spec: true } });
   if (!op) throw new NotFoundError('Operation');
-  await assertProjectAccess(op.spec.projectId, user);
+  await (await import('../platform/reach-out.js')).mayRunTests('operation', op.id, op.spec.projectId, user);
   const r = await runArtifact(op.spec.projectId, op.flowId, { params: req.params || {}, query: req.query || {}, body: req.body ?? {}, headers: req.headers || {} },
-    { draft: true, record: { targetType: 'test', operationId: op.id, forceTrace: true } });
+    { draft: true, userId: user.userId, record: { targetType: 'test', operationId: op.id, forceTrace: true } });
   const resp = r.output?.__apiResponse ? r.output : { status: r.error ? 500 : 200, body: r.error ? { error: r.error } : r.output };
   return { status: resp.status, body: resp.body, ms: r.ms, trace: r.trace, executionId: r.executionId, error: r.error };
 }

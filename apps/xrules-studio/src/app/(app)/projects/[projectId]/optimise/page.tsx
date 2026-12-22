@@ -2,6 +2,7 @@
 // Strategy optimiser: choose the numbers in a product's rules that may vary (cut-offs, multipliers, caps, live settings),
 // their ranges and steps, and the targets; the run tries settings over past applications with a bad flag and shows the
 // efficient frontier, the best candidates, one candidate against Live, and Create draft (working copies; tests and approval follow).
+import { NotPerformed } from '@/components/simulation/NotPerformed';
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
@@ -86,7 +87,7 @@ export default function OptimisePage() {
           <div><label className="block text-[12px] text-[#525252] mb-1.5">Product</label>
             <Select aria-label="Product" value={topicId} onChange={e => setTopicId(e.target.value)} className="w-full h-10"><option value="">Choose</option>{(topics.data || []).map((t: any) => <option key={t.id} value={t.id}>{t.name}</option>)}</Select></div>
           <div><label className="block text-[12px] text-[#525252] mb-1.5">Past applications</label>
-            <Select aria-label="Dataset" value={dataset} onChange={e => setDataset(e.target.value)} className="w-full h-10"><option value="">Choose</option>{(datasets.data || []).map((d: any) => <option key={d.id} value={d.id}>{d.name} · {n0(d.rowCount || 0)} rows</option>)}</Select></div>
+            <Select aria-label="Past applications" value={dataset} onChange={e => setDataset(e.target.value)} className="w-full h-10"><option value="">Choose</option>{(datasets.data || []).map((d: any) => <option key={d.id} value={d.id}>{d.name} · {n0(d.rowCount || 0)} rows</option>)}</Select></div>
           <Input id="o-bad" label="Bad flag column" value={badField} onChange={setBadField} mono />
           <Input id="o-ok" label="Approved outcomes" value={approve} onChange={setApprove} />
           <Input id="o-limit" label="Limit in the result" value={limitField} onChange={setLimitField} mono placeholder="linetotal" />
@@ -172,6 +173,7 @@ function RunView({ id, projectId }: { id: string; projectId: string }) {
   return (
     <>
       <Panel title={run.data.name} className="mb-4">
+        <NotPerformed of={r.notPerformed} />
         <div className="text-[14px] text-[#525252] mb-3">{r.evaluated} settings tried over {n0(r.rows)} applications in {r.seconds}s · {r.method === 'grid' ? 'every combination' : 'coordinate search then evolutionary search'} · Live is {r.live?.release || 'the working copies'}{tgt.maxBadRate != null ? ` · bad rate at most ${pc(tgt.maxBadRate)}` : ''}{tgt.minApproval != null ? ` · approval at least ${pc(tgt.minApproval)}` : ''}</div>
         <div className="h-[340px]">
           <ResponsiveContainer width="100%" height="100%">

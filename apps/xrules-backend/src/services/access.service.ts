@@ -7,7 +7,7 @@
 //   HTTP: GET /access/can?area=&action=&projectId=&resourceType=&resourceId=  -> { allowed, reason, teams }
 //
 // Areas: models · shared_rules · products · data · integration · release · live_params · audit
-// Actions: view · use · edit · submit · approve · release · propose
+// Actions: view · edit · submit · validate · approve · release · propose
 // When the organization has no teams configured, or the user belongs to no team, the tenant role decides
 // (OWNER/ADMIN everything; INTEGRATOR integration; MEMBER products/shared rules; VIEWER view; canApprove/canTune flags).
 // The project role (who sees a project, who may change anything in it) is checked first; a team never widens it.
@@ -16,7 +16,7 @@ import { ForbiddenError, ValidationError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 export const AREAS = ['models', 'shared_rules', 'products', 'data', 'integration', 'release', 'live_params', 'audit'] as const;
-export const ACTIONS = ['view', 'use', 'edit', 'submit', 'validate', 'approve', 'release', 'propose'] as const;
+export const ACTIONS = ['view', 'edit', 'submit', 'validate', 'approve', 'release', 'propose'] as const;
 export type Area = typeof AREAS[number];
 export type Action = typeof ACTIONS[number];
 
@@ -55,7 +55,7 @@ export interface Removed { kind: 'area' | 'action'; item: any; removedAt: string
 export interface AccessModel { labels: Record<string, { label?: string; description?: string }>; areas: CustomArea[]; actions: CustomAction[]; removed: Removed[] }
 const emptyModel = (): AccessModel => ({ labels: {}, areas: [], actions: [], removed: [] });
 const BUILTIN_AREA_LABEL: Record<Area, string> = { models: 'Models', shared_rules: 'Shared rules', products: 'Products', data: 'Data', integration: 'Integration', release: 'Release', live_params: 'Live parameters', audit: 'Audit' };
-const BUILTIN_ACTION_LABEL: Record<Action, string> = { view: 'View', use: 'Use', edit: 'Edit', submit: 'Submit', validate: 'Sign off', approve: 'Approve', release: 'Release', propose: 'Propose' };
+const BUILTIN_ACTION_LABEL: Record<Action, string> = { view: 'View', edit: 'Edit', submit: 'Submit', validate: 'Sign off', approve: 'Approve', release: 'Release', propose: 'Propose' };
 const keyOf = (v: any) => String(v || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40);
 const strs = (v: any) => (Array.isArray(v) ? v : []).map((x: any) => String(x).trim()).filter(Boolean);
 
@@ -144,7 +144,7 @@ export function defaultTeams(): Team[] {
   return [
     t('risk-modeling', 'Risk Modeling', { models: ['view', 'edit', 'submit'], shared_rules: V, products: V, data: V, integration: V, release: V, live_params: V }),
     t('model-validation', 'Model Validation', { models: ['view', 'validate'], shared_rules: V, products: V, data: V, integration: V, release: V, live_params: V }),
-    t('credit-policy', 'Credit Policy', { models: ['view', 'use'], shared_rules: ['view', 'edit', 'submit'], products: ['view', 'edit', 'submit'], data: ['view', 'edit'], integration: V, release: V, live_params: ['view', 'propose'] }),
+    t('credit-policy', 'Credit Policy', { models: V, shared_rules: ['view', 'edit', 'submit'], products: ['view', 'edit', 'submit'], data: ['view', 'edit'], integration: V, release: V, live_params: ['view', 'propose'] }),
     // rollbacks are requested by Ops / Release and signed off by the policy approver (someone other than the requester)
     t('policy-approver', 'Policy Approver', { models: ['view', 'approve'], shared_rules: ['view', 'approve'], products: ['view', 'approve'], data: V, integration: V, release: ['view', 'approve'], live_params: ['view', 'approve'] }),
     t('architecture', 'Architecture', { models: V, shared_rules: V, products: V, data: ['view', 'edit'], integration: ['view', 'edit', 'submit', 'approve'], release: V, live_params: V }),
@@ -192,6 +192,16 @@ export async function resourcesIn(workspaceId: string) {
   return { projects, topics, flows, rules };
 }
 
+/** What a save changes in the teams, for the audit trail: teams that came and went, rights before and after, and who joined or left. */
+async function changesOfTeams(before: Team[], after: Team[]) {
+  const gone = before.filter(t => !after.some(x => x.id === t.id)), pairs = [...after.map(t => [before.find(x => x.id === t.id), t] as const), ...gone.map(t => [t, undefined] as const)];
+  const known = (l: string[]) => l.filter(x => x !== 'use');                                       // an action of older versions that never had an effect
+  const rights = pairs.flatMap(([a, b]) => Array.from(new Set([...Object.keys(a?.rights || {}), ...Object.keys(b?.rights || {})])).map(area => ({ team: (b || a)!.name, area, from: a ? known(rightsIn(a, area)) : [], to: b ? rightsIn(b, area) : [] })).filter(r => [...r.from].sort().join() !== [...r.to].sort().join()));
+  const moved = pairs.map(([a, b]) => ({ team: (b || a)!.name, added: (b?.members || []).filter(m => !a?.members.includes(m)), removed: (a?.members || []).filter(m => !b?.members.includes(m)) })).filter(m => m.added.length || m.removed.length);
+  const people = new Map((moved.length ? await prisma.user.findMany({ where: { id: { in: moved.flatMap(m => [...m.added, ...m.removed]) } }, select: { id: true, email: true } }) : []).map(u => [u.id, u.email])); const mail = (l: string[]) => l.map(id => people.get(id) || id);
+  return { rights, added: after.filter(t => !before.some(x => x.id === t.id)).map(t => t.name), removed: gone.map(t => t.name), members: moved.map(m => ({ team: m.team, added: mail(m.added), removed: mail(m.removed) })) };
+}
+
 export async function saveConfig(workspaceId: string, body: any, user: AuthUser): Promise<AccessConfig> {
   const prev = await getConfig(workspaceId);
   const model = body?.model === undefined ? prev.model : cleanModel(body.model, prev.model);
@@ -223,9 +233,13 @@ export async function saveConfig(workspaceId: string, body: any, user: AuthUser)
   const cur = await prisma.workspace.findUnique({ where: { id: workspaceId }, select: { settings: true } });
   const before = (cur?.settings as any)?.access;
   const access = { enabled: !!body?.enabled, teams, model };
-  await prisma.workspace.update({ where: { id: workspaceId }, data: { settings: { ...((cur?.settings as any) || {}), access } as any } });
+  // a stage of the release path names its promoters by team: a new name goes along
+  const st: any = { ...((cur?.settings as any) || {}) }; const named = new Map<string, string>(); for (const t of teams as Team[]) { const was = prev.teams.find(x => x.id === t.id)?.name; if (was && was !== t.name) named.set(was.toLowerCase(), t.name); }
+  const renamed = (path: any) => (Array.isArray(path) ? path.map((s: any) => (!s?.promoters ? s : { ...s, promoters: String(s.promoters).split(/([,;\n])/).map(x => { const to = named.get(x.trim().toLowerCase()); return to ? x.replace(x.trim(), () => to) : x; }).join('') })) : path);
+  if (named.size) { st.promotionPath = renamed(st.promotionPath); if (st.promotionPathByProject) st.promotionPathByProject = Object.fromEntries(Object.entries(st.promotionPathByProject).map(([k, v]) => [k, renamed(v)])); }
+  await prisma.workspace.update({ where: { id: workspaceId }, data: { settings: { ...st, access } as any } });
   await prisma.auditLog.create({ data: { workspaceId, userId: user.userId, action: 'access.update', resource: 'member', resourceId: workspaceId,
-    details: { enabled: access.enabled, teams: teams.map((t: Team) => ({ name: t.name, members: t.members.length, products: t.products, projects: t.projects, ssoGroups: t.ssoGroups })), wasEnabled: !!before?.enabled } } }).catch(() => {});
+    details: { enabled: access.enabled, ...(await changesOfTeams(prev.teams, teams)), teams: teams.map((t: Team) => ({ name: t.name, members: t.members.length, products: t.products, projects: t.projects, ssoGroups: t.ssoGroups })), wasEnabled: !!before?.enabled } } }).catch(() => {});
   if (body?.model !== undefined) {
     const d = (a: any[], b: any[]) => ({ added: b.filter(x => !a.some(y => y.key === x.key)).map(x => x.key), removed: a.filter(x => !b.some(y => y.key === x.key)).map(x => x.key),
       changed: b.filter(x => a.some(y => y.key === x.key && JSON.stringify(y) !== JSON.stringify(x))).map(x => x.key) });
@@ -279,6 +293,9 @@ export async function areaOf(targetType: string, targetId: string, snapshot?: an
     return e ? { ...(await areaOf('topic', e.topicId)), projectId: e.projectId } : { area: 'products' };
   }
   if (targetType === 'split_change') return areaOf('rule', targetId);
+  if (targetType === 'model_change') return areaOf('model', targetId);
+  if (targetType === 'scorecard_version') { const v = await prisma.ruleVersion.findUnique({ where: { id: targetId }, select: { ruleId: true } }); return v ? areaOf('rule', v.ruleId) : { area: 'models' }; }
+  if (targetType === 'adaptive_snapshot' || targetType === 'model_version') { const v = await prisma.modelVersion.findUnique({ where: { id: targetId }, select: { modelId: true } }); return v ? areaOf('model', v.modelId) : { area: 'models' }; }
   if (targetType === 'rule') {
     const r = await prisma.rule.findUnique({ where: { id: targetId }, select: { projectId: true, topicId: true, type: true, tags: true, library: true, outputSchema: true } });
     if (!r) return { area: 'products' };
@@ -301,7 +318,7 @@ export async function areaOf(targetType: string, targetId: string, snapshot?: an
     const of = Array.from(new Set(((snapshot?.changes || []) as any[]).map(c => String(c?.product || '')).filter(Boolean)));
     return { area: 'live_params', projectId: targetId, product: of.length === 1 ? of[0] : null };
   }
-  if (targetType === 'rollback' || targetType === 'release') { const r = await prisma.release.findUnique({ where: { id: targetId }, select: { projectId: true } }); return { area: 'release', projectId: r?.projectId }; }
+  if (['rollback', 'release', 'release_promote'].includes(targetType)) { const r = await prisma.release.findUnique({ where: { id: targetId }, select: { projectId: true } }); return { area: 'release', projectId: r?.projectId }; }
   return { area: 'products' };
 }
 
@@ -313,7 +330,7 @@ async function workspaceOf(ctx: Ctx): Promise<string | undefined> {
 
 function byRole(role: string, m: { canApprove?: boolean; canTune?: boolean }, area: Area, action: Action): boolean {
   if (role === 'OWNER' || role === 'ADMIN') return true;
-  if (action === 'view' || action === 'use') return true;
+  if (action === 'view') return true;
   if (action === 'approve' || action === 'validate') return !!m.canApprove;
   if (area === 'live_params') return action === 'propose' && !!m.canTune;
   if (area === 'release') return false;
@@ -364,7 +381,9 @@ export function decide(m: { role: string; canApprove?: boolean; canTune?: boolea
   if (!here.length) return { allowed: false, reason: `${names.join(', ')} does not work in this project`, teams: names };
   // product scoping: a team limited to some products acts only on those
   const scopedArea = cfg.model.areas.find(a => a.key === area)?.base || area;
-  const scoped = here.filter(t => rightsIn(t, area).includes(action) && (!(scopedArea === 'products' || scopedArea === 'live_params') || !ctx.product || !t.products.length || t.products.includes(ctx.product)));
+  // whoever may do something in an area may see it
+  const has = (t: Team) => { const l = rightsIn(t, area); return l.includes(action) || (action === 'view' && l.length > 0); };
+  const scoped = here.filter(t => has(t) && (!(scopedArea === 'products' || scopedArea === 'live_params') || !ctx.product || !t.products.length || t.products.includes(ctx.product)));
   if (scoped.length) return { allowed: true, teams: names };
   return { allowed: false, reason: `${names.join(', ')} cannot ${action} in ${area.replace('_', ' ')}${ctx.product ? ` for ${ctx.product}` : ''}`, teams: names };
 }

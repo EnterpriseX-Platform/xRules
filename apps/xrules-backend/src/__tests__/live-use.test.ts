@@ -46,7 +46,8 @@ function flow(id: string, topicId: string | null, graph: any = graphOf(), o: any
 const setting = (id: string, name: string, values: any, tunable = true) => db('productSetting').push({ id, projectId: 'p1', name, values, tunable, position: 0, deletedAt: null, ...now() });
 const approval = (on: boolean) => { const w = row('workspace', 'ws1'); w.settings = { ...w.settings, requireApproval: on }; };
 const ask = async (input: any = { score: 100 }, topicId = 't1') => { invalidateArtifacts(); return (await runTopic(topicId, input, { serve: true, scorecards: false })).output; };
-const approve = async (id = 't1') => { await live.approveProduct(id, ((await gov.submit({ targetType: 'topic', targetId: id }, cp)) as any).id, appr); gateway.invalidateGateway(); };
+const closed = () => { for (const q of db('reviewRequest')) if (q.targetType === 'topic' && q.status === 'PENDING') q.status = 'APPROVED'; };   // as Approvals closes the request: an open one keeps the product as it was sent
+const approve = async (id = 't1') => { await live.approveProduct(id, ((await gov.submit({ targetType: 'topic', targetId: id }, cp)) as any).id, appr); closed(); gateway.invalidateGateway(); };
 const step = (...items: string[]) => { const s = T().stages.find((x: any) => x.id === 'b'); s.items.push(...items); };
 const refused = (words: RegExp, status = 409) => (e: any) => { assert.equal(e.statusCode, status, e.stack); assert.match(e.message, words); return true; };
 const bundle = (parts: any): any => ({ format: 'xrules-bundle', version: 1, exportedAt: new Date().toISOString(), source: { projectId: 'elsewhere', project: 'x', environment: 'UAT' }, parts });

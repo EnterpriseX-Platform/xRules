@@ -102,7 +102,7 @@ export function StagePanel({ projectId, topic, stageId, canWrite, onPick, onClos
         </div>
         {canWrite && (
           <div className="flex flex-wrap items-center gap-2 mt-3">
-            <button type="button" className="h-8 px-2 text-[14px] text-[#0f62fe] hover:underline" onClick={() => onAdd('DECISION_TABLE', st.id)}>+ Decision</button>
+            <button type="button" className="h-8 px-2 text-[14px] text-[#0f62fe] hover:underline" onClick={() => onAdd('DECISION_TABLE', st.id)}>Add a rule</button>
             <button type="button" className="h-8 px-2 text-[14px] text-[#0f62fe] hover:underline" onClick={() => onAdd('FORMULA', st.id)}>+ Calculation</button>
             {ds.some(d => !st.items.includes(d.id)) && <span className="w-[280px]"><Dropdown value="" placeholder="Put an existing one here" options={ds.filter(d => !st.items.includes(d.id)).map(d => ({ value: d.id, label: d.name, hint: kindName(d.type) }))} onChange={v => v && s.place(st.id, v)} /></span>}
           </div>

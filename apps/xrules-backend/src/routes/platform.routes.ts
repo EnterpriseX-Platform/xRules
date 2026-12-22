@@ -7,10 +7,11 @@ import { invalidateRoutes } from './gateway.routes.js';
 import { prisma } from '../config/database.js';
 import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
 import { assertEditAny, WORK_AREAS } from '../services/edit-any.js';
-import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
+import { NotFoundError, ValidationError } from '../utils/errors.js';
 import * as bulk from '../platform/bulk.js';
 import { runTrigger, triggerConfig } from '../platform/triggers.js';
 import { enqueue } from '../platform/queue.js';
+import { mayRunCases, mayRunTests } from '../platform/reach-out.js';
 
 import { projectScope, integrationProject, listAcross } from '../platform/scope.js';
 const r = Router();
@@ -79,7 +80,7 @@ r.get('/ops/export', authMiddleware, async (req: any, res: any, next: any) => {
 r.post('/ops/preview', authMiddleware, h(async req => { const o = await OPS(); return o.previewImport(String(req.body.projectId), await o.readBundle(req.body), req.user); }));
 r.post('/ops/import', authMiddleware, h(async req => { const o = await OPS(); return o.applyBundle(String(req.body.projectId), await o.readBundle(req.body), req.user, { skip: req.body.skip, publish: !!req.body.publish, message: req.body.message }); }));
 r.post('/ops/validate', authMiddleware, h(async req => { const o = await OPS(); return o.validate(req.body.projectId, await o.readBundle(req.body), req.user); }));
-r.post('/ops/test', authMiddleware, async (req: any, res: any, next: any) => { try { const out = await (await OPS()).runSuites(String(req.body.projectId), req.user, req.body.failOn === 'regressions' ? 'regressions' : 'any'); res.status(out.ok ? 200 : 422).json({ success: out.ok, data: out }); } catch (e) { next(e); } });
+r.post('/ops/test', authMiddleware, async (req: any, res: any, next: any) => { try { await mayRunCases({ projectId: (await assertProjectAccess(String(req.body.projectId), req.user)).id }, req.user); const out = await (await OPS()).runSuites(String(req.body.projectId), req.user, req.body.failOn === 'regressions' ? 'regressions' : 'any'); res.status(out.ok ? 200 : 422).json({ success: out.ok, data: out }); } catch (e) { next(e); } });
 r.post('/ops/promote', authMiddleware, h(async req => (await OPS()).promote(req.body, req.user)));
 r.post('/ops/publish', authMiddleware, h(async req => (await import('../platform/integration.js')).publishToDb(req.body, req.user), 201));
 r.get('/ops/compare', authMiddleware, h(async req => (await OPS()).compareReleases(String(req.query.from), String(req.query.to), req.user)));
@@ -130,9 +131,9 @@ r.post('/topics/:id/remove', authMiddleware, h(async req => (await import('../pl
 r.post('/topics/assign', authMiddleware, h(async req => (await import('../platform/topics.js')).assign(req.body, req.user)));
 // the products a project's decision gateway routes to (slug → the topic that answers it), for Try request
 r.get('/gateway/products', authMiddleware, h(async req => { const pid = String(req.query.project_id || ''); await assertProjectAccess(pid, req.user); return [...(await (await import('../platform/gateway-flow.js')).routes(pid)).values()].map(x => ({ product: x.product, topicId: x.topicId, name: x.name })); }));
-r.post('/topics/:id/run', authMiddleware, h(async req => { const t = await prisma.topic.findFirst({ where: { id: req.params.id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic'); await mayRunTests('topic', t.id, t.projectId, req.user); return (await import('../platform/topic-run.js')).runTopic(t.id, req.body?.input || {}, { run: { projectId: t.projectId, userId: req.user.userId } }); }));
-r.post('/topics/:id/tests/run', authMiddleware, h(async req => { const t = await prisma.topic.findFirst({ where: { id: req.params.id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic'); await mayRunTests('topic', t.id, t.projectId, req.user); const m = await import('../platform/testing.js'); return req.query.wait === '1' ? m.runForTarget('topic', t.id, req.user?.userId) : m.startRun('topic', t.id, req.user?.userId); }));
-r.get('/topics/:id/tests/run', authMiddleware, h(async req => { const t = await prisma.topic.findFirst({ where: { id: req.params.id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic'); await assertProjectAccess(t.projectId, req.user); return (await import('../platform/testing.js')).runState('topic', t.id); }));
+r.post('/topics/:id/run', authMiddleware, h(async req => { const t = await prisma.topic.findFirst({ where: { id: req.params.id, deletedAt: null } }); if (!t) throw new NotFoundError('Product'); await mayRunTests('topic', t.id, t.projectId, req.user); return (await import('../platform/topic-run.js')).runTopic(t.id, req.body?.input || {}, { run: { projectId: t.projectId, userId: req.user.userId } }); }));
+r.post('/topics/:id/tests/run', authMiddleware, h(async req => { const t = await prisma.topic.findFirst({ where: { id: req.params.id, deletedAt: null } }); if (!t) throw new NotFoundError('Product'); await mayRunTests('topic', t.id, t.projectId, req.user); const m = await import('../platform/testing.js'); return req.query.wait === '1' ? m.runForTarget('topic', t.id, req.user?.userId) : m.startRun('topic', t.id, req.user?.userId); }));
+r.get('/topics/:id/tests/run', authMiddleware, h(async req => { const t = await prisma.topic.findFirst({ where: { id: req.params.id, deletedAt: null } }); if (!t) throw new NotFoundError('Product'); await assertProjectAccess(t.projectId, req.user); return (await import('../platform/testing.js')).runState('topic', t.id); }));
 r.post('/tests/remove', authMiddleware, h(async req => (await import('../platform/topic-run.js')).stampCases(req.body?.ids, req.user, true)));
 r.post('/tests/restore', authMiddleware, h(async req => (await import('../platform/topic-run.js')).stampCases(req.body?.ids, req.user, false)));
 r.post('/tests/import', authMiddleware, h(async req => (await import('../platform/topic-run.js')).importCases(req.body, req.user), 201));
@@ -248,14 +249,6 @@ r.post('/tests', authMiddleware, h(async req => (await import('../platform/testi
 r.post('/tests/sheet', authMiddleware, h(async req => (await import('../platform/testing.js')).saveSheet(req.body, req.user)));
 r.get('/tests/target/:type/:id', authMiddleware, h(async req => (await import('../platform/testing.js')).listForTarget(req.params.type, req.params.id, req.user)));
 r.put('/tests/:id', authMiddleware, h(async req => (await import('../platform/testing.js')).updateCase(req.params.id, req.body, req.user)));
-// running tests changes no configuration: open to everyone who can open the project of what is tested, unless it writes to another system
-async function mayRunTests(type: string, id: string, projectId: string | null | undefined, user: any) {
-  const own = projectId ?? (type === 'project' ? id : type === 'operation' ? (await prisma.apiOperation.findUnique({ where: { id }, select: { spec: { select: { projectId: true } } } }))?.spec.projectId
-    : (await (await import('../services/access.service.js')).areaOf(type === 'flow' ? 'decision_flow' : type, id)).projectId);
-  if (!own) throw new NotFoundError('Test');
-  await assertProjectAccess(own, user);
-  if (await (await import('../platform/testing.js')).testsReachOut(type, id)) await assertProjectAccess(own, user, 'write').catch(() => { throw new ForbiddenError('This writes to another system or sends something: it needs the editor role in the project'); });
-}
 r.post('/tests/:id/run', authMiddleware, h(async req => {
   const c = await prisma.testCase.findUnique({ where: { id: req.params.id }, select: { projectId: true, targetType: true, targetId: true, ruleId: true } }); if (!c) throw new NotFoundError('Test case');
   await mayRunTests(c.targetType || 'rule', String(c.targetId || c.ruleId || ''), c.projectId, req.user);
@@ -276,16 +269,23 @@ r.post('/suites', authMiddleware, h(async req => {
   const p = req.body.projectId && req.body.projectId !== '_all' ? await assertEditAny(req.body.projectId, req.user, WORK_AREAS)
     : await assertEditAny((await integrationProject((req.user as any).tenant.id)).id, req.user, WORK_AREAS);
   const slug = String(req.body.name).toLowerCase().replace(/[^a-z0-9]+/g, '-') || `suite-${Date.now()}`;
-  return prisma.testSuite.create({ data: { projectId: p.id, name: req.body.name, slug, description: req.body.description } });
+  const s = await prisma.testSuite.create({ data: { projectId: p.id, name: req.body.name, slug, description: req.body.description } });
+  await gov.audit(p.id, req.user, 'suite.create', 'test_suite', s.id, { name: s.name });
+  return s;
 }, 201));
 r.post('/suites/:id/remove', authMiddleware, h(async req => {
   // stamped, not erased: the suite and its past runs stay; it no longer lists or runs at night
   const s = await prisma.testSuite.findUnique({ where: { id: req.params.id } }); if (!s) throw new Error('Suite not found');
   await assertEditAny(s.projectId, req.user, WORK_AREAS);
   await prisma.testSuite.update({ where: { id: s.id }, data: { deletedAt: new Date() } });
+  await gov.audit(s.projectId, req.user, 'suite.remove', 'test_suite', s.id, { name: s.name });
   return { removed: s.id };
 }));
-r.post('/suites/:id/run', authMiddleware, h(async req => (await import('../platform/testing.js')).runSuite(req.params.id, req.user)));
+r.post('/suites/:id/run', authMiddleware, h(async req => {
+  const s = await prisma.testSuite.findUnique({ where: { id: req.params.id }, select: { projectId: true } }); if (!s) throw new NotFoundError('Test suite');
+  await assertProjectAccess(s.projectId, req.user); await mayRunCases({ suiteIds: { has: req.params.id } }, req.user);
+  return (await import('../platform/testing.js')).runSuite(req.params.id, req.user);
+}));
 
 // ---- Vocabulary + Rule Cowork
 r.get('/vocabulary', authMiddleware, h(async req => (await import('../platform/vocabulary.js')).listTerms(String(req.query.project_id), req.user)));
@@ -303,7 +303,10 @@ r.post('/reasons/:id/remove', authMiddleware, h(async req => (await import('../p
 r.post('/topics/:id/stages', authMiddleware, h(async req => (await import('../platform/topics.js')).setStages(req.params.id, req.body, req.user)));
 r.post('/vocabulary/ensure', authMiddleware, h(async req => (await import('../platform/vocabulary.js')).ensureTerms(req.body, req.user)));
 r.post('/vocabulary/add-value', authMiddleware, h(async req => (await import('../platform/vocabulary.js')).addValue(req.body, req.user)));
-r.post('/vocabulary', authMiddleware, h(async req => (await import('../platform/vocabulary.js')).upsertTerm(req.body, req.user), 201));
+r.post('/vocabulary', authMiddleware, h(async req => {
+  const w = await (await import('../platform/vocabulary.js')).upsertTerm(req.body, req.user);
+  return { ...w, note: await (await import('../platform/product-live.js')).keptNote(w.projectId) };
+}, 201));
 r.delete('/vocabulary/:id', authMiddleware, h(async req => { await (await import('../platform/vocabulary.js')).deleteTerm(req.params.id, req.user); return null; }));
 r.post('/vocabulary/check', authMiddleware, h(async req => (await import('../platform/vocabulary.js')).check(req.body.projectId, req.body.sentence, req.user)));
 r.post('/vocabulary/rules', authMiddleware, h(async req => (await import('../platform/vocabulary.js')).saveRule(req.body, req.user), 201));

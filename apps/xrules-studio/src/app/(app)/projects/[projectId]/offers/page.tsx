@@ -32,9 +32,10 @@ export default function OffersPage() {
       <PageHead title={set ? `Next best offer · ${set.name}` : 'Next best offer'}
         primary={set ? <Btn disabled={run.isPending} onClick={() => run.mutate(true)}>Test</Btn> : undefined}
         actions={mayEdit && (list as any[]).length ? <Btn kind="tertiary" onClick={() => setAdding(true)}>New offer set</Btn> : undefined}
+        status={set?.waiting ? <Link href={`/p/${projectId}/approvals?review=${set.waiting.reviewId}`} className="text-[14px] text-[#0f62fe] hover:underline">A change of the offers waits for approval</Link> : undefined}
         lifecycle={set ? <LifecycleBar stage={set.offers.every((o: any) => !o.modelId || o.live) ? 'Live' : 'Waiting approval'} waitingOn={set.offers.every((o: any) => !o.modelId || o.live) ? undefined : 'Validation'} /> : undefined} />
       {err && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
-      {listed && !(list as any[]).length && <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">No offer sets in this project yet{mayEdit && <div className="mt-3"><Btn onClick={() => setAdding(true)}>New offer set</Btn></div>}</div>}
+      {listed && !(list as any[]).length && <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">No offer sets yet. An offer set ranks the offers a customer can get{mayEdit && <div className="mt-3"><Btn kind="tertiary" onClick={() => setAdding(true)}>New offer set</Btn></div>}</div>}
       {adding && <NewOfferSet projectId={projectId} onClose={() => setAdding(false)} onMade={x => { setAdding(false); qc.invalidateQueries({ queryKey: ['offer-sets', projectId] }); setSel(x); run.reset(); }} />}
       <div className="grid gap-4 lg:grid-cols-[280px_1fr] items-start">
         <div className="bg-white">

@@ -1,3 +1,4 @@
+import { listState } from '@/lib/rule-status';
 import { Status, toneOf, type Tone as Meaning } from './frame';
 
 type Tone = 'ok' | 'warn' | 'danger' | 'info' | 'mint' | 'subtle';
@@ -10,6 +11,8 @@ export function Pill({ tone = 'subtle', className, children }: { tone?: Tone; do
 
 const WORD: Record<string, string> = { published: 'Live', active: 'Active', ok: 'OK', success: 'Succeeded', pass: 'Passed', draft: 'Draft', pending: 'Waiting approval', running: 'Running',
   failed: 'Failed', error: 'Error', fail: 'Failed', revoked: 'Revoked', ready: 'Ready', info: 'Info', archived: 'Archived', retired: 'Retired', training: 'Training' };
+/** A rule or flow in a list: approved is said, not live, because the list does not know which version callers get. */
+export function ItemState({ of }: { of: any }) { const s = listState({ ...of, version: undefined }); return <Status tone={s.words === 'Approved' ? 'pass' : s.tone}>{s.words}</Status>; }
 export function StatusPill({ status }: { status: string }) {
   const s = String(status ?? '').toLowerCase();
   const w = WORD[s] || (s ? s[0].toUpperCase() + s.slice(1).replace(/_/g, ' ') : '—');

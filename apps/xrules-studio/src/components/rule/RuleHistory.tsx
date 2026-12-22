@@ -1,19 +1,20 @@
 'use client';
 // The versions of a rule, and beside them what changed between two of them, in the words the editor uses.
 // The two versions are in the address (?from=, ?to=), so a comparison can be sent to somebody.
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, rulesApi } from '@/lib/api';
 import { useTerms } from '@/lib/terms';
-import { compareWith, liveVersion } from '@/lib/rule-page';
-import { changeOf, countWords, type Row, type RowKind } from '@/components/review/changes';
+import { compareWith } from '@/lib/rule-page';
+import { versionState } from '@/lib/rule-status';
+import { changeOf, countWords, wordDiff, type Bit, type Row, type RowKind } from '@/components/review/changes';
 import { Table, Td, fmtTime } from '@/components/pipeline/ui';
 import { Select } from '@/components/ui/Select';
 import { Status, WorkArea } from '@/components/ui/frame';
 
 const fold = 'h-8 text-left text-[14px] text-[#0f62fe] hover:underline';
 
-export function RuleHistory({ rule, projectId, from, to, onCompare }: { rule: any; projectId: string; from?: number; to?: number; /** null closes the comparison */ onCompare: (x: { from: number; to: number } | null) => void }) {
+export function RuleHistory({ rule, projectId, live, from, to, onCompare }: { rule: any; projectId: string; /** the version callers get, where that is known */ live?: number | null; from?: number; to?: number; /** null closes the comparison */ onCompare: (x: { from: number; to: number } | null) => void }) {
   const { data: versions } = useQuery({ queryKey: ['rule-versions', rule.id], queryFn: () => rulesApi.versions(rule.id) });
   const [all, setAll] = useState(false);
   const vs = useMemo(() => ([...((versions as any[]) || [])]).sort((a, b) => b.version - a.version), [versions]);
@@ -24,8 +25,7 @@ export function RuleHistory({ rule, projectId, from, to, onCompare }: { rule: an
   const key = (v: any) => JSON.stringify(v.definition ?? null);
   const rows = vs.map((v, i) => ({ ...v, same: vs.slice(i + 1).find(o => v.definition !== undefined && key(o) === key(v))?.version }));
   const isPub = (v: any) => String(v.status).toLowerCase() === 'published';
-  // only the newest published version is live; the older published ones were live before it
-  const live = liveVersion(vs); const st = String(rule.status).toLowerCase();
+  const st = String(rule.status).toLowerCase();
   const shown = all ? rows : rows.filter(r => !r.same || isPub(r)); const hidden = rows.length - shown.length;
   const nums = Array.from(new Set([rule.version as number, ...vs.map(v => Number(v.version))])).sort((a, b) => b - a);
   const open = (v: number) => { const w = compareWith(v, vs, st === 'published' ? undefined : rule.version); const other = w ?? nums.find(n => n !== v); if (other) onCompare({ from: other, to: v }); };
@@ -35,11 +35,11 @@ export function RuleHistory({ rule, projectId, from, to, onCompare }: { rule: an
     <WorkArea width={400} asideTitle={comparing ? 'What changed' : undefined} asideKey={comparing ? `${from}-${to}` : undefined} onClose={() => onCompare(null)}
       aside={comparing && <Compare rule={rule} projectId={projectId} from={from!} to={to!} nums={nums} onCompare={onCompare} />}>
       <Table search={false} head={[{ label: 'Version', width: '96px' }, { label: 'State', width: '130px' }, 'Change', { label: 'When', width: '180px', right: true }]}>
-        {draft !== undefined && <tr aria-current={to === draft ? 'true' : undefined}><Td>{name(draft)}</Td><Td><Status tone="draft">Draft</Status></Td><Td>Not published yet</Td><Td className="text-right">{fmtTime(rule.updatedAt)}</Td></tr>}
+        {draft !== undefined && <tr aria-current={to === draft ? 'true' : undefined}><Td>{name(draft)}</Td><Td><Status tone="draft">Draft</Status></Td><Td>Not approved yet</Td><Td className="text-right">{fmtTime(rule.updatedAt)}</Td></tr>}
         {shown.map((v: any) => <tr key={v.id} aria-current={to === v.version ? 'true' : undefined}>
           <Td>{name(v.version)}</Td>
-          <Td>{isPub(v) ? v.version === live ? <Status tone="pass">Live</Status> : <Status tone="draft">Was live</Status> : <Status tone="draft">{String(v.status || '').toLowerCase().replace(/^./, c => c.toUpperCase())}</Status>}</Td>
-          <Td className="!whitespace-normal py-2 break-words">{v.same ? `Same content as v${v.same}` : v.message && !/^Version \d+$/.test(v.message) ? v.message : isPub(v) ? `Went live${v.author?.name ? ` · ${v.author.name}` : ''}` : '—'}</Td>
+          <Td>{(s => <Status tone={s.tone}>{s.words}</Status>)(versionState(v, live))}</Td>
+          <Td className="!whitespace-normal py-2 break-words">{v.same ? `Same content as v${v.same}` : v.message && !/^Version \d+$/.test(v.message) ? v.message : isPub(v) ? `Approved${v.author?.name ? ` · ${v.author.name}` : ''}` : '—'}</Td>
           <Td className="text-right">{fmtTime(v.createdAt)}</Td></tr>)}
       </Table>
       {(hidden > 0 || all) && <button type="button" className={`${fold} mt-2`} onClick={() => setAll(!all)}>{all ? 'Hide versions with no change' : `Show ${hidden} version${hidden === 1 ? '' : 's'} with no change`}</button>}
@@ -78,15 +78,19 @@ function Compare({ rule, projectId, from, to, nums, onCompare }: { rule: any; pr
 }
 const side = (v: any) => ({ definition: v.definition, inputSchema: v.inputSchema, outputSchema: v.outputSchema });
 
-function Line({ r, from, to }: { r: Row; from: number; to: number }) {
+/** The part of a line that differs is marked, the same way as in an approval; the rest is read as it was. */
+const Bits = ({ bits, as: As }: { bits: Bit[]; as: 'del' | 'ins' }) => <>{bits.map((b, i) => b.diff
+  ? <As key={i} className={As === 'del' ? 'bg-[#ffd7d9] text-[#750e13] line-through' : 'bg-[#a7f0ba] text-[#044317] underline underline-offset-2'}>{b.text}</As> : <Fragment key={i}>{b.text}</Fragment>)}</>;
+export function Line({ r, from, to }: { r: Row; from: number; to: number }) {
   const at = [r.where, r.no ? `line ${r.no}` : r.oldNo ? `line ${r.oldNo}` : ''].filter(Boolean).join(', ');
   const text = `m-0 text-[13px] leading-5 break-words ${r.code ? 'font-mono whitespace-pre-wrap' : ''}`;
+  const [old, now] = r.kind === 'changed' && r.before !== null && r.after !== null ? wordDiff(r.before, r.after) : [null, null];
   return (
     <li className="py-2 border-t border-[#e0e0e0]">
       <div className="text-[13px] font-semibold text-[#161616]">{WORD[r.kind]}{at && `: ${at}`}{r.kind === 'moved' && r.oldNo && r.oldNo !== r.no ? `, was line ${r.oldNo}` : ''}</div>
       {r.kind === 'moved' ? <p className={text}>{r.after}</p> : <dl className="m-0 mt-1 grid grid-cols-[40px_minmax(0,1fr)] gap-y-1">
-        {r.before !== null && <><dt className="text-[13px] leading-5 text-[#525252]">v{from}</dt><dd className={`${text} ${r.kind === 'removed' ? 'text-[#a2191f]' : 'text-[#525252]'}`}>{r.before}</dd></>}
-        {r.after !== null && <><dt className="text-[13px] leading-5 text-[#525252]">v{to}</dt><dd className={`${text} text-[#161616]`}>{r.after}</dd></>}
+        {r.before !== null && <><dt className="text-[13px] leading-5 text-[#525252]">v{from}</dt><dd className={`${text} ${r.kind === 'removed' ? 'text-[#a2191f]' : 'text-[#525252]'}`}>{old ? <Bits as="del" bits={old} /> : r.before}</dd></>}
+        {r.after !== null && <><dt className="text-[13px] leading-5 text-[#525252]">v{to}</dt><dd className={`${text} text-[#161616]`}>{now ? <Bits as="ins" bits={now} /> : r.after}</dd></>}
       </dl>}
     </li>);
 }

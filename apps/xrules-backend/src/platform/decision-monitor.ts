@@ -33,9 +33,9 @@ async function sampleOf(topicId: string): Promise<{ input: any; output: any }[]>
     ORDER BY e."createdAt" DESC LIMIT 1000`, topicId, LIVE_TARGETS);
   if (live.length >= 200) return live;
   const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: topicId }, take: 300, select: { input: true } });
-  const { runTopic } = await import('./topic-run.js');
+  const { runTopic } = await import('./topic-run.js'); const { rehearse } = await import('./reach-out.js');   // opening the page sends nothing
   const out = [...live];
-  for (const c of cases) { try { out.push({ input: c.input, output: (await runTopic(topicId, c.input)).output }); } catch { /* a case that fails to run says nothing about the distribution */ } }
+  for (const c of cases) { try { out.push({ input: c.input, output: (await rehearse(new Set(), () => runTopic(topicId, c.input))).output }); } catch { /* a case that fails to run says nothing about the distribution */ } }
   return out;
 }
 
@@ -210,7 +210,7 @@ async function baselineOf(topicId: string, p: any, w: Window): Promise<{ total: 
 /** Everything the Decisions page shows for one topic in one window. */
 export async function live(topicId: string, w: Window, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null }, select: { id: true, name: true, product: true, projectId: true } });
-  if (!t) throw new NotFoundError('Topic');
+  if (!t) throw new NotFoundError('Product');
   await assertProjectAccess(t.projectId, user);
   await assertCapable(user, 'view_monitoring', { area: 'products', projectId: t.projectId, product: t.product, topicId: t.id });
   const p = await profileOf(topicId);
@@ -281,7 +281,7 @@ export async function topics(projectIdOrSlug: string, user: AuthUser) {
 
 // ---------------------------------------------------------------- settings
 export async function setProfile(topicId: string, body: any, user: AuthUser) {
-  const p = await profileOf(topicId); if (!p) throw new NotFoundError('Topic');
+  const p = await profileOf(topicId); if (!p) throw new NotFoundError('Product');
   await assertEditItem('topic', topicId, user);
   const data: any = {};
   for (const k of ['scoreField', 'limitField']) if (body[k] !== undefined) data[k] = body[k] || null;
@@ -307,12 +307,12 @@ export async function setProfile(topicId: string, body: any, user: AuthUser) {
 
 /** The expectation baseline: the topic's test cases run now, or the latest backtest (bulk run) of the topic. */
 export async function takeExpected(topicId: string, source: 'tests' | 'backtest', user: AuthUser) {
-  const p = await profileOf(topicId); if (!p) throw new NotFoundError('Topic');
+  const p = await profileOf(topicId); if (!p) throw new NotFoundError('Product');
   await assertEditItem('topic', topicId, user);
   const prof = toProfile(p); const r = emptyRollup(); let name: string | undefined;
   if (source === 'backtest') {
     const run = await prisma.bulkRun.findFirst({ where: { targetType: 'topic', targetId: topicId, status: 'COMPLETED' }, orderBy: { createdAt: 'desc' } });
-    if (!run) throw new ValidationError('This topic has no finished backtest yet');
+    if (!run) throw new ValidationError('This product has no finished backtest yet');
     name = run.name || run.id;
     let skip = 0;
     for (;;) {
@@ -322,7 +322,7 @@ export async function takeExpected(topicId: string, source: 'tests' | 'backtest'
     }
   } else {
     const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: topicId }, take: 5000, select: { input: true } });
-    if (!cases.length) throw new ValidationError('This topic has no test cases yet');
+    if (!cases.length) throw new ValidationError('This product has no test cases yet');
     const { runTopic } = await import('./topic-run.js');
     for (const c of cases) { try { addDecision(r, prof, c.input, (await runTopic(topicId, c.input)).output, false); } catch { addDecision(r, prof, c.input, null, true); } }
   }
@@ -381,7 +381,7 @@ export const DECISION_METRICS: Record<string, { label: string; unit: string }> =
 export async function measureDecision(rule: any): Promise<{ value: number; message: string; details?: any }> {
   const topicId = rule.target;
   const t = topicId ? await prisma.topic.findUnique({ where: { id: topicId }, select: { id: true, name: true, product: true, projectId: true } }) : null;
-  if (!t) return { value: 0, message: 'Topic not found' };
+  if (!t) return { value: 0, message: 'Product not found' };
   const cfg = (rule.config || {}) as { baseline?: BaselineMode; minDecisions?: number };
   // whole hours inside the window (rollups are hourly): the last hour at 16:05 is 16:00–16:05, never 15:00–16:05
   const to = new Date(); const start = to.getTime() - Math.max(60, rule.windowMin) * 60_000; const from = new Date(Math.ceil(start / HOUR) * HOUR);
@@ -465,7 +465,7 @@ export async function markRead(user: AuthUser, id?: string) {
 export async function addAlert(body: any, user: AuthUser) {
   if (!DECISION_METRICS[body.metric]) throw new ValidationError('Choose what to watch');
   const t = await prisma.topic.findFirst({ where: { id: String(body.topicId || ''), deletedAt: null } });
-  if (!t) throw new NotFoundError('Topic');
+  if (!t) throw new NotFoundError('Product');
   await assertProjectAccess(t.projectId, user);
   const ws = (await prisma.project.findUnique({ where: { id: t.projectId }, select: { workspaceId: true } }))!.workspaceId;
   const { integrationProject } = await import('./scope.js');

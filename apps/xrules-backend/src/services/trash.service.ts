@@ -9,8 +9,12 @@ import type { AuthUser } from '../middleware/auth.js';
 
 const who = (u?: AuthUser) => (u as any)?.email || u?.userId || null;
 
-/** The name a restored rule or flow comes back with: its own, unless somebody else has it now, or a live product calls another one by it. */
-const nameTaken = async (kind: 'rule' | 'flow', projectId: string, name: string) => (await import('../platform/live-use.js')).nameInUse(projectId, kind, name);
+/** The names a restored rule or flow comes back with: its own, unless somebody else has them now, or a live product calls another one by them. */
+async function freeNames(kind: 'rule' | 'flow', x: any) {
+  const taken = async (by: 'slug' | 'alias') => !!(await (prisma[kind] as any).findFirst({ where: { projectId: x.projectId, [by]: x[by] } })) || (await import('../platform/live-use.js')).nameInUse(x.projectId, kind, x[by]);
+  if (await taken('slug')) x.slug = `${x.slug}-restored-${Date.now().toString(36)}`;
+  if (x.alias && await taken('alias')) x.alias = null;
+}
 
 /** A flow with its versions: the API runs the published ones. An item deleted before versions were kept gets one from what it was running. */
 async function restoreFlow(tx: any, s: any) {
@@ -78,8 +82,7 @@ export async function restore(workspaceId: string, ref: string, user: AuthUser) 
   } else if (d.kind === 'rule') {
     const { versions = [], testCases = [], dependsOn = [], dependedBy = [], project: _p, folder: _f, ...rule } = s;
     if (rule.folderId && !(await prisma.folder.findUnique({ where: { id: rule.folderId } }))) rule.folderId = null;
-    if (await prisma.rule.findFirst({ where: { projectId: rule.projectId, slug: rule.slug } }) || await nameTaken('rule', rule.projectId, rule.slug)) rule.slug = `${rule.slug}-restored-${Date.now().toString(36)}`;
-    if (rule.alias && (await prisma.rule.findFirst({ where: { projectId: rule.projectId, alias: rule.alias } }) || await nameTaken('rule', rule.projectId, rule.alias))) rule.alias = null;
+    await freeNames('rule', rule);
     await holdBack(rule, versions);
     await prisma.$transaction(async tx => {
       await tx.rule.create({ data: rule });
@@ -89,12 +92,12 @@ export async function restore(workspaceId: string, ref: string, user: AuthUser) 
       for (const dep of deps) { const both = await tx.rule.count({ where: { id: { in: [dep.fromId, dep.toId] } } }); if (both === 2) await tx.ruleDependency.createMany({ data: [dep], skipDuplicates: true }); }
     });
   } else if (d.kind === 'flow') {
-    if (await nameTaken('flow', s.projectId, s.slug)) s.slug = `${s.slug}-restored-${Date.now().toString(36)}`;
-    if (s.alias && await nameTaken('flow', s.projectId, s.alias)) s.alias = null;
+    await freeNames('flow', s);
     await holdBack(s, s.versions || []);
     await prisma.$transaction(tx => restoreFlow(tx, s));
   } else if (d.kind === 'api_spec') {
     const { operations = [], flows = [], ...spec } = s;
+    for (const f of flows) await freeNames('flow', f);
     await prisma.$transaction(async tx => {
       for (const f of flows) await restoreFlow(tx, f);
       await tx.apiSpec.create({ data: spec });

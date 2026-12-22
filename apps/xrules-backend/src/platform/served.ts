@@ -5,7 +5,6 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { prisma } from '../config/database.js';
 import { AppError } from '../utils/errors.js';
 import { contentOf } from '../services/live-version.js';
-import { whenServing } from '../services/table-eval.js';
 import { asApproved, contentFor, dropCopy, inRelease, keptOf, versionTag, type ServedProduct } from './product-live.js';
 
 // ---------------------------------------------------------------- served or draft
@@ -15,7 +14,6 @@ export type RunMode = 'served' | 'draft';
 const mode = new AsyncLocalStorage<RunMode>();
 export const runMode = () => mode.getStore();
 export const isServing = () => mode.getStore() === 'served';
-whenServing(isServing);
 export const inMode = <T>(m: RunMode, fn: () => T): T => mode.run(m, fn);
 
 // ---------------------------------------------------------------- errors
@@ -142,17 +140,21 @@ export async function servedPlan(row: { id: string; projectId: string; product: 
   const canRun = runnable(t);
   // a step stays the product's until the product is approved without it, wherever its rule or flow is now
   const approved = new Map((kept?.items || []).map(x => [x.id, x])); const ofRelease = kept ? [...(released?.items || []).filter((x: any) => x.topic === row.id), ...(released?.scope === 'product' ? released.flows || [] : [])].filter((x: any) => x.id).map((x: any) => String(x.id)) : [];
-  const here = { topicId: t.id, status: { not: 'ARCHIVED' as any } }; const where = kept ? { OR: [here, { id: { in: [...approved.keys(), ...ofRelease] } }] } : here;
+  // of its own project only: an item of another project that names this product is no step of it
+  const here = { topicId: t.id, projectId: row.projectId, status: { not: 'ARCHIVED' as any } }; const where = kept ? { OR: [here, { id: { in: [...approved.keys(), ...ofRelease] }, projectId: row.projectId }] } : here;
   let [ruleRows, flowRows] = await Promise.all([
     prisma.rule.findMany({ where, select: { id: true, name: true, slug: true, type: true, definition: true, inputSchema: true, outputSchema: true, ruleVariables: true, version: true } }),
     prisma.flow.findMany({ where, select: { id: true, name: true, slug: true } }),
   ]);
+  // a copy written before that was checked may name such an item: it is left out, not missed
+  const absent = [...approved.values()].filter(x => ![...ruleRows, ...flowRows].some(r => r.id === x.id)).map(x => x.id); const elsewhere = { where: { id: { in: absent }, projectId: { not: row.projectId } }, select: { id: true } } as const;
+  const foreign = absent.length ? (await Promise.all([prisma.rule.findMany(elsewhere), prisma.flow.findMany(elsewhere)])).flat().map(x => x.id) : [];
   const plan: ServedPlan = { release: released ? { id: released.releaseId, name: released.release, scope: released.scope || 'product' } : null, rules: {}, flows: {}, left: [] };
   // a release of the whole project holds a step that moved out since: it still answers here
   const overrides: Record<string, any> = { ...released?.overrides }; const whole = released?.scope === 'environment';
   if (kept && whole) for (const r of ruleRows) if (approved.has(r.id) && !(r.id in overrides)) { const x = (released!.items || []).find((i: any) => i.key === r.slug); if (x) overrides[r.id] = x.definition; }
   if (kept && (!released || whole)) {
-    const gone = released ? [] : kept.items.filter(x => (x.kind === 'flow' || canRun(x.id)) && ![...ruleRows, ...flowRows].some(r => r.id === x.id));
+    const gone = released ? [] : kept.items.filter(x => !foreign.includes(x.id) && (x.kind === 'flow' || canRun(x.id)) && ![...ruleRows, ...flowRows].some(r => r.id === x.id));
     if (gone.length) throw new NotPublishedError(`${t.product || t.name} cannot decide: ${gone.map(x => `"${x.name}"`).join(', ')} ${gone.length === 1 ? 'was' : 'were'} deleted. Bring ${gone.length === 1 ? 'it' : 'them'} back, or have the product approved without ${gone.length === 1 ? 'it' : 'them'}`, gone.map(x => ({ step: x.name, message: 'deleted' })));
     // moved in, or put in a step: it starts when the product is approved with it
     const working = runnable(row); const waits = [...ruleRows.filter(r => !approved.has(r.id) && (kept.held.includes(r.id) || (!canRun(r.id) && working(r.id)))), ...flowRows.filter(f => !approved.has(f.id) && kept.held.includes(f.id))];
@@ -208,7 +210,7 @@ export async function servedPlan(row: { id: string; projectId: string; product: 
   if (complete && !released) await setMark('served-complete', t.id).catch(() => {});
   if (!required) await setMark('served-open', t.id).catch(() => {});
   if (!approval) return plan;
-  const content = await contentFor(row, plan, ruleRows.map(r => ({ id: r.id, type: String(r.type), name: r.name })).concat(flowRows.map(f => ({ id: f.id, type: 'FLOW', name: f.name }))));
+  const content = await contentFor(row, plan, ruleRows.map(r => ({ id: r.id, type: String(r.type), name: r.name })).concat(flowRows.map(f => ({ id: f.id, type: 'FLOW', name: f.name }))), foreign);
   if (!content) {                                                              // the copy was written meanwhile: once more, from what it is now
     const fresh = await prisma.topic.findFirst({ where: { id: row.id, deletedAt: null } });
     if (!fresh || (o.tries ?? 0) > 4) throw new AppError('CONFLICT', `${t.product || t.name} is being changed: try again`, 409);
@@ -256,9 +258,9 @@ export async function keepWhatRuns(workspaceId: string, userId: string): Promise
     const canRun = runnable(t);
     if (keptOf(t)) await dropCopy(t);                                          // from when approval was on before: not what callers get now
     if (!(await hasMark('served-complete', t.id)) && !(await hasMark('served-open', t.id))) continue;
-    for (const r of await prisma.rule.findMany({ where: { topicId: t.id, status: { not: 'ARCHIVED' as any } } }))
+    for (const r of await prisma.rule.findMany({ where: { topicId: t.id, projectId: t.projectId, status: { not: 'ARCHIVED' as any } } }))
       if (canRun(r.id) && !(await liveVersionOf(r.id))) { await writeLive(r, { message, userId }); done.rules.push(r.name); }
-    for (const f of await prisma.flow.findMany({ where: { topicId: t.id, status: { not: 'ARCHIVED' as any } } })) {
+    for (const f of await prisma.flow.findMany({ where: { topicId: t.id, projectId: t.projectId, status: { not: 'ARCHIVED' as any } } })) {
       const vs = await prisma.flowVersion.findMany({ where: { flowId: f.id }, orderBy: { version: 'desc' } });
       if (vs.some(v => String(v.status) === 'PUBLISHED')) continue;
       const version = Math.max(f.version, (vs[0]?.version ?? 0) + 1);

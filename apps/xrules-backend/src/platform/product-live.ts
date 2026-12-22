@@ -5,7 +5,9 @@
 // - A live product without a copy gets one from what is live, when it answers a caller or right before the first edit.
 // - A rule or flow that is approved later brings along what it newly uses: its own approval covers that.
 // - A rule that is called from a step (a script, a rule flow, a flow; also one of another project) has its own approval, so what
-//   it reads is kept with its version (rule_versions.reads): at the first call or right before the first edit after the approval.
+//   it reads is kept with its version (rule_versions.reads) when it is approved, else at the first call or right before the first edit.
+//   What the product's own copy holds counts first: an edit that waits for the product does not go live with a rule.
+// - A reason that neither the copy nor a called rule was approved with is unknown to callers, whatever the live rows say.
 // - An organization that works without approval has no copy: every edit is live at once.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
@@ -79,12 +81,12 @@ function settingsIn(t: string, all: string[]): Set<string> {
 }
 const names = (t: string, word: any) => { const w = JSON.stringify(String(word ?? '')).slice(1, -1).toLowerCase(); return !!w.trim() && t.includes(w); };
 
-type Catalogue = Pick<ProductContent, 'reasons' | 'lists' | 'values'>;
+export type Catalogue = Pick<ProductContent, 'reasons' | 'lists' | 'values'>;
 const liveRows = (projectId: string) => { const where = { projectId, deletedAt: null }; return Promise.all([
-  prisma.reasonCode.findMany({ where, select: { code: true, text: true, outcome: true, result: true, priority: true, updatedAt: true } }),
-  prisma.vocabularyTerm.findMany({ where, select: { term: true, path: true, type: true, aggregate: true, valueSetId: true, updatedAt: true } }),
-  prisma.valueSet.findMany({ where, select: { id: true, name: true, groups: true, columns: true, updatedAt: true } }),
-  prisma.productSetting.findMany({ where, select: { name: true, values: true, tunable: true, updatedAt: true } }),
+  prisma.reasonCode.findMany({ where, select: { code: true, text: true, outcome: true, result: true, priority: true } }),
+  prisma.vocabularyTerm.findMany({ where, select: { term: true, path: true, type: true, aggregate: true, valueSetId: true } }),
+  prisma.valueSet.findMany({ where, select: { id: true, name: true, groups: true, columns: true } }),
+  prisma.productSetting.findMany({ where, select: { name: true, values: true, tunable: true } }),
 ]); };
 /** The live reasons, words, lists and settings-table rows a product uses; what `known` holds counts as used. */
 async function gather(projectId: string, settings: any, use: Use, known?: Catalogue, from = liveRows(projectId)): Promise<Catalogue> {
@@ -126,7 +128,7 @@ const staged = (t: any) => t.shape === 'steps' && Array.isArray(t.stages) && t.s
 /** The rules and flows of the product as it is being worked on. A new rule of a product without steps, and a new flow, start to
  *  run with their own approval, so they are no change of the product; one that was published elsewhere and moved in is. */
 async function itemsNow(row: any, part: (id: string) => boolean): Promise<(Item & { type: string })[]> {
-  const where = { topicId: row.id, status: { not: 'ARCHIVED' as any } }; const runs = runnable(row);
+  const where = { topicId: row.id, projectId: row.projectId, status: { not: 'ARCHIVED' as any } }; const runs = runnable(row);
   const [rules, flows] = await Promise.all([prisma.rule.findMany({ where, select: { id: true, name: true, type: true }, orderBy: { createdAt: 'asc' } }), prisma.flow.findMany({ where, select: { id: true, name: true }, orderBy: { createdAt: 'asc' } })]);
   return [...rules.filter(r => runs(r.id) && (staged(row) || part(r.id))).map(r => ({ id: r.id, kind: 'rule' as const, name: r.name, type: String(r.type) })), ...flows.filter(f => part(f.id)).map(f => ({ id: f.id, kind: 'flow' as const, name: f.name, type: 'FLOW' }))];
 }
@@ -144,7 +146,7 @@ async function versionsOf(items: { id: string; kind: 'rule' | 'flow' }[]): Promi
 /** What a copy says of the items of a product: what callers get (runs: also what a release holds without a version), the steps still without
  *  a version, and what is archived: when that comes back, it waits like a rule that is moved in. */
 async function sorted(row: any, all: Item[], runs: (id: string) => boolean = () => false): Promise<{ items: Item[]; drafts: Item[]; held: string[] }> {
-  const where = { topicId: row.id, status: 'ARCHIVED' as any }, select = { id: true } as const;
+  const where = { topicId: row.id, projectId: row.projectId, status: 'ARCHIVED' as any }, select = { id: true } as const;
   const [rules, flows] = await Promise.all([prisma.rule.findMany({ where, select }), prisma.flow.findMany({ where, select })]);
   const away = [...rules.map(x => ({ id: x.id, kind: 'rule' as const })), ...flows.map(x => ({ id: x.id, kind: 'flow' as const }))]; const v = await versionsOf([...all, ...away]);
   const live = (x: Item) => v.has(x.id) || runs(x.id);
@@ -165,8 +167,9 @@ async function workingOf(row: any, kept: Kept, drafts = false): Promise<ProductC
 const tagsOf = (plan: ServedPlan) => ({ rules: Object.entries(plan.rules).map(([id, r]) => [id, `${id}@${r.version ?? plan.release?.id ?? ''}`]), flows: Object.entries(plan.flows).map(([id, f]) => [id, `${id}@${f.version ?? plan.release?.id ?? ''}`]) });
 
 /** The approved copy a served plan answers with (called by servedPlan): made from what is live the first time, and with what a rule
- *  approved since then brings along. null = the copy was written by someone else meanwhile: work the plan out again. */
-export async function contentFor(row: any, plan: ServedPlan, defs: Defs): Promise<ServedProduct | null> {
+ *  approved since then brings along. foreign: items of the copy that belong to another project, which go out of it.
+ *  null = the copy was written by someone else meanwhile: work the plan out again. */
+export async function contentFor(row: any, plan: ServedPlan, defs: Defs, foreign: string[] = []): Promise<ServedProduct | null> {
   const kept = keptOf(row); const tags = tagsOf(plan); let next: Kept;
   const def = (id: string) => ({ type: defs.find(d => d.id === id)?.type ?? '', definition: plan.rules[id]?.definition });
   if (!kept) {
@@ -177,13 +180,13 @@ export async function contentFor(row: any, plan: ServedPlan, defs: Defs): Promis
     const isNew = ([, tag]: string[]) => !kept.seen.includes(tag); const rules = tags.rules.filter(isNew), flows = tags.flows.filter(isNew);
     // a step of its own approval joins the product; a release says what it holds, an older one brings no step back
     const joins = plan.release ? [] : [...tags.rules.map(([id]) => ({ id, kind: 'rule' as const })), ...tags.flows.map(([id]) => ({ id, kind: 'flow' as const }))].filter(x => !kept.items.some(y => y.id === x.id));
-    if (!rules.length && !flows.length && !joins.length) return { ...kept, rev: row.approvedVersion ?? 0 };
+    if (!rules.length && !flows.length && !joins.length && !foreign.length) return { ...kept, rev: row.approvedVersion ?? 0 };
     const got = await gather(row.projectId, kept.settings, useOf(rules.map(([id]) => def(id)), !!flows.length));
     // only what the copy does not hold yet: a changed row waits for the approval of the product. Of a column the copy leaves empty the
     // rule brings the value, not the one of another live product
     const own = got.values.some(v => kept.values.some(x => low(x.name) === low(v.name))) ? ownColumn(kept, await othersOf(row)) : undefined;
     next = { ...kept, seen: [...kept.seen, ...rules.map(x => x[1]), ...flows.map(x => x[1])].slice(-1000),
-      items: [...kept.items, ...joins.map(x => ({ ...x, name: defs.find(d => d.id === x.id)?.name ?? x.id }))], drafts: (kept.drafts || []).filter(d => !joins.some(x => x.id === d.id)),
+      items: [...kept.items.filter(x => !foreign.includes(x.id)), ...joins.map(x => ({ ...x, name: defs.find(d => d.id === x.id)?.name ?? x.id }))], drafts: (kept.drafts || []).filter(d => !joins.some(x => x.id === d.id)),
       ...filled(kept, got, { own }) };
   }
   let unsaved = false as boolean;
@@ -205,101 +208,158 @@ export async function inRelease(p: ServedProduct, releaseId: string, topicId: st
 }
 
 // ---------------------------------------------------------------- what a called rule reads
-/** at: when the version was approved. late: something it reads was edited between that and the keeping (a version from before this was kept). */
-type Reads = Catalogue & { at: string; late?: boolean };
+/** at: when the version was approved. */
+type Reads = Catalogue & { at: string };
 type Version = { id: string; at: string; kept: Date | null };
 const scorecardAt = (v: any) => (v.changeStats && typeof v.changeStats === 'object' ? v.changeStats.approvedAt : null);
 /** What served.ts puts on a rule that runs an approved version. */
 export const versionTag = (v: any): Version => ({ id: v.id, at: new Date(scorecardAt(v) || v.createdAt || 0).toISOString(), kept: v.readsAt ?? null });
 
-/** What a version reads, from the live rows: right as long as nothing was edited since its approval. */
-async function readNow(projectId: string, v: { type: string; definition: any; at: string }, from = liveRows(projectId)): Promise<Reads> {
-  const use = useOf([v], false); const got = await gather(projectId, null, { ...use, all: false }, undefined, from); const [reasons, terms, sets, values] = await from;
+/** What rules read, from the live rows. */
+async function readNow(projectId: string, defs: { type: string; definition: any }[], from = liveRows(projectId)): Promise<Catalogue> {
+  const use = useOf(defs, false); const got = await gather(projectId, null, { ...use, all: false }, undefined, from);
   // a script can raise any reason; its words and lists are read by the rules it calls
-  if (use.all) got.reasons = reasons.map(({ updatedAt: _t, ...r }) => ({ ...r, result: r.result ?? null }));
-  const at = +new Date(v.at); const since = (rows: any[], used: (r: any) => boolean) => rows.some(r => +new Date(r.updatedAt) > at && used(r));
-  const late = since(reasons, r => got.reasons.some(x => x.code === r.code)) || since(terms, w => got.lists.words.some(x => x.term === w.term)) || since(sets, s => s.id in got.lists.sets) || since(values, x => !x.tunable && got.values.some(y => y.name === x.name));
-  return { ...got, at: v.at, ...(late && { late }) };
+  if (use.all) got.reasons = (await from)[0].map(r => ({ ...r, result: r.result ?? null }));
+  return got;
+}
+/** What a version reads that has nothing kept yet. No approver was asked about its lists (a split, a library item, a version from before this
+ *  was kept): what the version before it was approved with stays, and the live rows give only what that one did not read. */
+async function firstReads(projectId: string, v: { ruleId: string; version: number; type: string; definition: any; at: string }, from?: ReturnType<typeof liveRows>): Promise<Reads> {
+  const [now, was] = await Promise.all([readNow(projectId, [v], from), prisma.ruleVersion.findFirst({ where: { ruleId: v.ruleId, status: 'PUBLISHED', version: { lt: v.version } }, orderBy: { version: 'desc' }, select: { reads: true, readsAt: true } })]);
+  return { ...(was?.readsAt ? filled(was.reads as any, now) : now), at: v.at };
 }
 /** Kept once: whoever writes first wins, because an edit waits until its own keeping is done. */
 async function keepOne(id: string, reads: Reads): Promise<{ reads: Reads; kept: Date }> {
   const kept = new Date(); const { count } = await prisma.ruleVersion.updateMany({ where: { id, readsAt: null }, data: { reads, readsAt: kept } as any }); if (count) return { reads, kept };
   const v = await prisma.ruleVersion.findUnique({ where: { id }, select: { reads: true, readsAt: true } }); return v?.readsAt ? { reads: v.reads as any, kept: v.readsAt } : { reads, kept };
 }
-const liveVersions = async (projectId: string) => {
+/** Kept content is remembered under its time, so changed content gets a later one. */
+const later = (was: Date | null) => new Date(Math.max(Date.now(), was ? +new Date(was) + 1 : 0));
+type LiveVersion = { id: string; ruleId: string; version: number; readsAt: Date | null; type: string; reads?: Reads };
+const liveVersions = async (projectId: string): Promise<LiveVersion[]> => {
   const rules = await prisma.rule.findMany({ where: { projectId }, select: { id: true, type: true } }); if (!rules.length) return [];
-  const rows = await prisma.ruleVersion.findMany({ where: { ruleId: { in: rules.map(r => r.id) }, status: 'PUBLISHED' }, orderBy: { version: 'desc' }, distinct: ['ruleId'], select: { id: true, ruleId: true, readsAt: true } });
+  const rows = await prisma.ruleVersion.findMany({ where: { ruleId: { in: rules.map(r => r.id) }, status: 'PUBLISHED' }, orderBy: { version: 'desc' }, distinct: ['ruleId'], select: { id: true, ruleId: true, version: true, readsAt: true } });
   const first = new Map<string, (typeof rows)[number]>(); for (const v of rows) if (!first.has(v.ruleId)) first.set(v.ruleId, v);
   return [...first.values()].map(v => ({ ...v, type: String(rules.find(r => r.id === v.ruleId)!.type) }));
 };
 /** Every live version of the project has what it reads. look: for a run, which goes on when it cannot be written. */
-async function keepReads(projectId: string, look = false) {
-  const live = await liveVersions(projectId); const todo = live.filter(v => !v.readsAt); const now = new Map<string, Reads>();
+async function keepReads(projectId: string, look = false): Promise<LiveVersion[]> {
+  const live = await liveVersions(projectId); const todo = live.filter(v => !v.readsAt);
   if (todo.length) {
     const from = liveRows(projectId); const rows = await prisma.ruleVersion.findMany({ where: { id: { in: todo.map(v => v.id) } }, select: { id: true, definition: true, createdAt: true, changeStats: true } });
-    for (const r of rows) { const v = todo.find(x => x.id === r.id)!; const reads = await readNow(projectId, { type: v.type, definition: r.definition, at: versionTag(r).at }, from);
-      try { const x = await keepOne(r.id, reads); v.readsAt = x.kept; now.set(r.id, x.reads); } catch (e) { if (!look) throw e; now.set(r.id, reads); } }
+    for (const r of rows) { const v = todo.find(x => x.id === r.id)!; const reads = await firstReads(projectId, { ...v, definition: r.definition, at: versionTag(r).at }, from);
+      try { const x = await keepOne(r.id, reads); v.readsAt = x.kept; v.reads = x.reads; } catch (e) { if (!look) throw e; v.reads = reads; } }
   }
-  return live.map(v => ({ ...v, reads: now.get(v.id) }));
+  return live;
 }
-/** An approver approved the rule again without a change in it: what it reads now is what was approved. */
-export async function readAgain(ruleId: string): Promise<void> {
-  const v = await liveVersionOf(ruleId); const r = v && await prisma.rule.findUnique({ where: { id: ruleId }, select: { projectId: true, type: true } }); if (!r || !(await required(r.projectId))) return;
-  const reads = await readNow(r.projectId, { type: String(r.type), definition: v.definition, at: new Date().toISOString() }); delete reads.late;
-  await prisma.ruleVersion.update({ where: { id: v.id }, data: { reads, readsAt: new Date() } as any });
+type Slim = { at: string; words: { path: string; type: string }[]; values: Value[] };
+const slims = new Map<string, Slim>();                                         // without the lists, which can be long
+/** What the live versions read, without the lists: read from the database once for each write. */
+async function slimReads(live: LiveVersion[]): Promise<Map<string, Slim>> {
+  const slim = (r: Reads): Slim => ({ at: r.at, words: r.lists.words.map(w => ({ path: w.path, type: w.type })), values: r.values });
+  const key = (v: LiveVersion) => `${v.id}@${+new Date(v.readsAt ?? 0)}`; const got = new Map<string, Slim>();
+  for (const v of live) { const x = v.reads ? slim(v.reads) : slims.get(key(v)); if (x) got.set(v.id, x); }
+  const todo = live.filter(v => !got.has(v.id));
+  for (let i = 0; i < todo.length; i += 50) for (const r of await prisma.ruleVersion.findMany({ where: { id: { in: todo.slice(i, i + 50).map(v => v.id) } }, select: { id: true, reads: true } })) got.set(r.id, slim(r.reads as any));
+  if (slims.size > 5000) slims.clear(); for (const v of live) if (v.readsAt && got.has(v.id)) slims.set(key(v), got.get(v.id)!);
+  return got;
 }
+/** Kept settings follow the live mark of the row: one that stops being a live setting keeps the value it has now, one that becomes it is approved
+ *  in Live settings from now on, unless it holds a value nobody approved: that one waits for the next approval first. */
+const followed = (values: Value[], live: Map<string, any>): Value[] => values.map(v => { const r = live.get(low(v.name)); return !r || !!r.tunable === v.tunable || (r.tunable && !same(r.values, v.values)) ? v : { name: v.name, values: r.values || {}, tunable: !!r.tunable }; });
+async function followMarks(projectId: string, live: LiveVersion[]) {
+  const rows = new Map((await settingRows(projectId)).map(r => [low(r.name), r])); if (!rows.size) return;
+  const slim = await slimReads(live);
+  for (const v of live) { const was = slim.get(v.id)?.values || []; const values = followed(was, rows); if (values.every((x, i) => x === was[i])) continue;
+    const full = await prisma.ruleVersion.findUnique({ where: { id: v.id }, select: { reads: true } });
+    await prisma.ruleVersion.updateMany({ where: { id: v.id, readsAt: v.readsAt }, data: { reads: { ...(full!.reads as any), values }, readsAt: later(v.readsAt) } as any }); }
+}
+/** An approver approved these rules (each on its own, or all of them with a rollback): what they read now is approved with them, also when the
+ *  rule itself did not change and no version was made. */
+export async function readAgain(ruleIds: string | string[]): Promise<void> {
+  const from = new Map<string, ReturnType<typeof liveRows>>();
+  for (const r of await prisma.rule.findMany({ where: { id: { in: [ruleIds].flat() } }, select: { id: true, projectId: true, type: true } })) {
+    const v = await liveVersionOf(r.id); if (!v || !(await required(r.projectId))) continue; if (!from.has(r.projectId)) from.set(r.projectId, liveRows(r.projectId));
+    const reads: Reads = { ...(await readNow(r.projectId, [{ type: String(r.type), definition: v.definition }], from.get(r.projectId))), at: new Date().toISOString() };
+    await prisma.ruleVersion.update({ where: { id: v.id }, data: { reads, readsAt: later(v.readsAt) } as any });
+  }
+}
+
+const asContent = (c: Catalogue): ProductContent => ({ name: '', product: null, shape: 'questions', stages: null, settings: {}, items: [], reasons: c.reasons, lists: c.lists, values: c.values });
+const every: Own = () => true;
+/** What an approval of this rule takes along: how the reasons, words, lists and settings it reads changed since it was last approved, in plain
+ *  sentences, and a checksum of all it reads. null: the project works without approval. */
+export async function readsOfRequest(ruleId: string): Promise<{ changes: string[]; mark: string } | null> {
+  const r = await prisma.rule.findUnique({ where: { id: ruleId }, select: { id: true, projectId: true, type: true, definition: true } }); if (!r || !(await required(r.projectId))) return null;
+  const def = { type: String(r.type), definition: r.definition }; const from = liveRows(r.projectId); const [now, v] = await Promise.all([readNow(r.projectId, [def], from), liveVersionOf(ruleId)]);
+  const mark = createHash('sha1').update(text(checksOf(asContent(now), every))).digest('hex'); if (!v) return { changes: [], mark };
+  const was: Catalogue = v.readsAt ? v.reads : await firstReads(r.projectId, { ...def, ruleId, version: v.version, definition: v.definition, at: '' }, from);
+  // what the rule does not read any more is no change; what it still names and is gone, is
+  const use = useOf([def], false); const read = settingsIn(use.text, was.values.map(x => low(x.name)));
+  const before: Catalogue = { reasons: was.reasons.filter(x => use.all || now.reasons.some(y => y.code === x.code) || names(use.text, x.code)),
+    lists: { sets: was.lists.sets, words: was.lists.words.filter(w => now.lists.words.some(x => x.term === w.term) || names(use.text, w.path) || names(use.text, w.term)) },
+    values: was.values.filter(x => read.has(low(x.name)) || now.values.some(y => low(y.name) === low(x.name))) };
+  return { changes: sentences(asContent(before), asContent(now), [], every), mark };
+}
+/** The approver saw what the rule read when the approval was asked for: anything else is a new request. */
+export async function assertReadsAsAsked(ruleId: string, name: string, snapshot: any): Promise<void> {
+  const now = snapshot?.readsMark ? await readsOfRequest(ruleId) : null;
+  if (now && now.mark !== snapshot.readsMark) throw new AppError('CHANGED_SINCE_REQUEST', `The lists, reasons or settings that ${name} reads changed after this approval was asked for: withdraw the request and submit it again`, 409);
+}
+
+/** What these definitions (of a challenger) read and the approved content of the product does not hold: only that, with sentences for the approver. null = nothing. */
+export async function readsBeyond(projectId: string, p: ProductContent, defs: { type: string; definition: any }[]): Promise<{ reads: Catalogue; changes: string[] } | null> {
+  const all = filled(p, await readNow(projectId, defs), { own: (_setting, column) => column === p.product });
+  const sets = Object.fromEntries(Object.entries(all.lists.sets).flatMap(([id, s]): [string, List][] => { const x = p.lists.sets[id]; if (!x) return [[id, s]];
+    const groups = Object.fromEntries(Object.entries(s.groups).filter(([g]) => !(g in x.groups))); return Object.keys(groups).length ? [[id, { ...x, rows: [], groups }]] : []; }));
+  const reads: Catalogue = { reasons: all.reasons.filter(r => !p.reasons.some(x => x.code === r.code)), values: all.values.filter(v => !p.values.some(x => low(x.name) === low(v.name) && same(x, v))),
+    lists: { sets, words: all.lists.words.filter(w => w.set && w.set in sets || !p.lists.words.some(x => x.term === w.term && x.set === w.set)) } };
+  if (!reads.reasons.length && !reads.values.length && !reads.lists.words.length && !Object.keys(sets).length) return null;
+  return { reads, changes: sentences(p, { ...p, ...all }, [], every) };
+}
+/** The plan with content that was approved together with a challenger; what the product holds itself stays. */
+export const bringing = (plan: ServedPlan, reads?: Catalogue | null): ServedPlan => (plan.product && reads ? { ...plan, product: { ...plan.product, ...filled(plan.product, reads) } } : plan);
 
 // kept content only changes together with readsAt, which every call reads with its version: remembered under both
 const keptReads = new Map<string, Promise<Reads>>();
 function readsOf(rule: any): Promise<Reads> {
   const { id, at, kept }: Version = rule.approval;
-  if (!kept) return readNow(rule.projectId, { type: String(rule.type), definition: rule.definition, at }).then(reads => keepOne(id, reads).then(x => x.reads, () => reads));
+  if (!kept) return firstReads(rule.projectId, { ruleId: rule.id, version: rule.version, type: String(rule.type), definition: rule.definition, at }).then(reads => keepOne(id, reads).then(x => x.reads, () => reads));
   const key = `${id}@${+new Date(kept)}`; let v = keptReads.get(key); if (v) return v;
   v = prisma.ruleVersion.findUniqueOrThrow({ where: { id }, select: { reads: true } }).then(x => x.reads as any); if (keptReads.size >= 200) keptReads.clear();
   keptReads.set(key, v); v.catch(() => keptReads.delete(key)); return v;
 }
 type Called = Catalogue & { base: any; paths: string[]; brings: Reason[] };
 const built = new WeakMap<object, Map<string, Promise<Called>>>();
-/** What a rule reads that is called while a product answers: what was approved with its version. Of the product's own project the approval that
- *  came last counts, the one of the rule or the one of the product; a settings value is the product's, if it has one. null = no such call. */
+/** What a rule reads that is called while a product answers. Of the product's own project its approved copy counts, and what was approved with the
+ *  version of the rule fills in what the copy lacks; a rule of another project reads only what was approved with it. null = no such call. */
 export async function calledWith(rule: any): Promise<Called | null> {
   const x = running.getStore(); const v: Version | undefined = rule?.approval; if (!x?.product || !v) return null;
   const p = x.product; let m = built.get(p); if (!m) built.set(p, m = new Map());
   const key = `${v.id}@${v.kept ? +new Date(v.kept) : ''}`; let c = m.get(key);
-  if (!c) { c = readsOf(rule).then(r => { const mine = x.projectId === rule.projectId; const newer = !r.late && +new Date(r.at) > +new Date(p.at ?? 0);
-    const got = mine ? { ...(newer ? filled(r, p, { called: true }) : filled(p, r, { called: true })), values: filled(p, r).values } : { reasons: r.reasons, lists: r.lists, values: r.values };
+  if (!c) { c = readsOf(rule).then(r => { const mine = x.projectId === rule.projectId; const got: Catalogue = mine ? filled(p, r, { called: true }) : { reasons: r.reasons, lists: r.lists, values: r.values };
     const { base, words } = catalogueOf(got as any); return { ...got, base, paths: words, brings: mine ? r.reasons.filter(y => !p.reasons.some(z => z.code === y.code)) : [] }; }); m.set(key, c); c.catch(() => m!.delete(key)); }
   const out = await c; for (const r of out.brings) x.brought?.set(r.code, r); return out;
 }
 /** A reason the product's copy does not hold, as approved with the rule that was called in this run. */
 export const broughtReason = (code: string): Reason | undefined => running.getStore()?.brought?.get(code);
 
-/** What the rules a flow or a script calls may raise and name, beyond the copy: as approved with the rule, the last approval first. A reason no
- *  approved rule names (a flow that is called can raise it) is read as it is. null = every step tells what it uses, and calls nothing. */
-type Beside = { reasons: Reason[]; words: { path: string; type: string }[] };
+/** The words the rules a flow or a script calls may name, beyond the copy: as approved with those rules, the last approval first. Their reasons
+ *  come with the rule that is called (broughtReason). null = every step tells what it uses, and calls nothing. */
+type Beside = { words: { path: string; type: string }[] };
 export const callsOthers = (rules: { type: any }[], flows: any[]) => useOf(rules.map(r => ({ type: r.type, definition: null })), flows.length > 0).all;
-const besides = new Map<string, Beside & { at: string }>();                    // without the lists, which can be long
 export async function besideCopy(projectId: string): Promise<Beside> {
-  const slim = (r: Reads) => ({ at: r.at, reasons: r.reasons, words: r.lists.words.map(w => ({ path: w.path, type: w.type })) });
-  const [live, rows] = await Promise.all([keepReads(projectId, true), prisma.reasonCode.findMany({ where: { projectId, deletedAt: null }, select: { code: true, text: true, outcome: true, result: true, priority: true } })]);
-  const key = (v: { id: string; readsAt: Date | null }) => `${v.id}@${+new Date(v.readsAt ?? 0)}`; const got = new Map<string, Beside & { at: string }>();
-  for (const v of live) { const x = v.reads ? slim(v.reads) : besides.get(key(v)); if (x) got.set(v.id, x); }
-  const todo = live.filter(v => !got.has(v.id));
-  for (let i = 0; i < todo.length; i += 50) for (const r of await prisma.ruleVersion.findMany({ where: { id: { in: todo.slice(i, i + 50).map(v => v.id) } }, select: { id: true, reads: true } })) got.set(r.id, slim(r.reads as any));
-  if (besides.size > 5000) besides.clear(); for (const v of live) if (v.readsAt && got.has(v.id)) besides.set(key(v), got.get(v.id)!);
-  const reasons = new Map<string, Reason>(), words = new Map<string, { path: string; type: string }>();
-  for (const x of [...got.values()].sort((a, b) => b.at.localeCompare(a.at))) { for (const r of x.reasons) if (!reasons.has(r.code)) reasons.set(r.code, r); for (const w of x.words) if (!words.has(w.path)) words.set(w.path, w); }
-  for (const r of rows) if (!reasons.has(r.code)) reasons.set(r.code, { ...r, result: r.result ?? null });
-  return { reasons: [...reasons.values()], words: [...words.values()] };
+  const got = await slimReads(await keepReads(projectId, true)); const words = new Map<string, { path: string; type: string }>();
+  for (const x of [...got.values()].sort((a, b) => b.at.localeCompare(a.at))) for (const w of x.words) if (!words.has(w.path)) words.set(w.path, w);
+  return { words: [...words.values()] };
 }
 /** The reason catalogue with the words and lists of the project, as execute.service.ts › reasonCatalogue gives it, and the word paths: of the
  *  product, and (called) those the rules it calls read. */
 export function catalogueOf(p: ProductContent, beside?: Beside | null): { base: any; words: string[]; called?: string[] } {
-  const project = { aggs: {} as Record<string, any>, sets: {} as Record<string, any>, words: p.lists.words.map(w => ({ term: w.term, path: w.path })) };
+  const project = { strict: true, aggs: {} as Record<string, any>, sets: {} as Record<string, any>, words: p.lists.words.map(w => ({ term: w.term, path: w.path })) };
   for (const w of p.lists.words) { if (w.aggregate) project.aggs[w.path] = w.aggregate; const s = w.set && p.lists.sets[w.set]; if (s) project.sets[w.path] = s; }
   const pathsOf = (ws: { path: string; type: string }[]) => Object.assign(ws.map(w => w.path), { types: Object.fromEntries(ws.map(w => [w.path, w.type])) });
-  const reasons = [...p.reasons, ...(beside?.reasons || []).filter(r => !p.reasons.some(x => x.code === r.code))];
-  return { base: Object.assign(reasons.map(r => ({ ...r })), { project }), words: pathsOf(p.lists.words), ...(beside && { called: pathsOf([...p.lists.words, ...beside.words.filter(w => !p.lists.words.some(x => x.path === w.path))]) }) };
+  return { base: Object.assign(p.reasons.map(r => ({ ...r })), { project }), words: pathsOf(p.lists.words), ...(beside && { called: pathsOf([...p.lists.words, ...beside.words.filter(w => !p.lists.words.some(x => x.path === w.path))]) }) };
 }
 
 /** The settings-table rows a run reads: the approved ones. A live setting (tunable) has its own approval, so its value is the live one. */
@@ -326,14 +386,15 @@ export const approvedWords = (projectId: string): string[] | null => here(projec
 export async function keepLive(projectId: string, topicId?: string): Promise<void> {
   const on = await required(projectId); const topics = await prisma.topic.findMany({ where: { projectId, deletedAt: null, ...(topicId && { id: topicId }) } });
   // what the approved rules read, for the products that call them. Without approval every edit is live: nothing old may come back later
-  if (!topicId) { if (on) await keepReads(projectId); else { const kept = (await liveVersions(projectId)).filter(v => v.readsAt); if (kept.length) await prisma.ruleVersion.updateMany({ where: { id: { in: kept.map(v => v.id) } }, data: { readsAt: null } }); } }
+  if (!topicId) { if (on) await followMarks(projectId, await keepReads(projectId)); else await prisma.ruleVersion.updateMany({ where: { ruleId: { in: (await prisma.rule.findMany({ where: { projectId }, select: { id: true } })).map(r => r.id) }, readsAt: { not: null } }, data: { readsAt: null } }); }
   const rows = on && topics.length ? await settingRows(projectId) : [];
   for (const t of topics) if (on) await keepRow(t, { rows }); else if (keptOf(t)) await dropCopy(t);
 }
 /** One product: the row with its copy of what callers get now. look: it is only shown, so a copy that cannot be written is worked out and not kept. */
 async function keepRow(t: any, o: { rows?: any[]; look?: boolean } = {}): Promise<any> {
   // an error of the product itself (nothing published, a release that lacks a rule): callers get no answer, so there is nothing to keep
-  const plan = async () => { try { return await planOrNull(t); } catch (e) { if (e instanceof AppError) return null; throw e; } };
+  // (somebody else writing the copy at this moment is none of those: an edit waits for it)
+  const plan = async () => { try { return await planOrNull(t); } catch (e) { if (e instanceof AppError && (o.look || e.code !== 'CONFLICT')) return null; throw e; } };
   let p = await plan();
   if (!p && !keptOf(t)) {
     const { servingPin } = await import('./units.js'); const unit = `product:${label(t)}`;
@@ -342,11 +403,9 @@ async function keepRow(t: any, o: { rows?: any[]; look?: boolean } = {}): Promis
   const c = p?.product;
   if (c?.unsaved && !o.look) throw new AppError('NOT_KEPT', `The approved content of ${label(t)} could not be kept, so nothing was changed: try again`, 409);
   const row = c?.unsaved ? { ...t, approved: c.whole ?? c } : c && c.rev !== (t.approvedVersion ?? 0) ? await rowOf(t.id) : t;
-  // a setting that stops being a live setting keeps the value it has now; one that becomes it is approved in Live settings from now on
   const kept = keptOf(row); if (!kept?.values.length) return row;
   const live = new Map((o.rows ?? await settingRows(t.projectId) as any[]).map((r: any) => [low(r.name), r]));
-  // marked live with values nobody approved: those wait for the approval of the product first
-  const now = (k: Kept) => k.values.map(v => { const r = live.get(low(v.name)); return !r || !!r.tunable === v.tunable || (r.tunable && !same(r.values, v.values)) ? v : { name: v.name, values: r.values || {}, tunable: !!r.tunable }; });
+  const now = (k: Kept) => followed(k.values, live);
   if (now(kept).every((v, i) => v === kept.values[i])) return row;
   const shown = { ...row, approved: { ...kept, values: now(kept) } }; if (c?.unsaved) return shown;
   try { await changeCopy(t.id, k => ({ ...k, values: now(k) })); } catch (e) { if (o.look) return shown; throw e; }
@@ -459,7 +518,7 @@ function sentences(a: ProductContent, b: ProductContent, others: Other[], own: O
 interface Compared { row: any; kept: Kept | null; off?: boolean; working?: ProductContent; others?: Other[]; own?: Own; changes?: string[]; checks?: Record<string, string> }
 /** look: only to show it (see keepRow). The product is given by id, or by its row when that was just read. */
 async function compare(topic: string | Record<string, any>, look = false): Promise<Compared> {
-  const first: any = typeof topic === 'string' ? await rowOf(topic) : topic; if (!first) throw new NotFoundError('Topic');
+  const first: any = typeof topic === 'string' ? await rowOf(topic) : topic; if (!first) throw new NotFoundError('Product');
   if (!(await required(first.projectId))) return { row: first, kept: null, off: true };
   const row = await keepRow(first, { look }); const copy = keptOf(row); if (!copy) return { row, kept: null };
   const [working, others] = await Promise.all([workingOf(row, copy), othersOf(row)]);
@@ -477,9 +536,55 @@ export async function productChanged(topic: string | Record<string, any>): Promi
   return { changed: changes.length > 0, changes, version: kept?.version ?? null, approvedAt: kept?.at ?? null, approvedBy: kept?.by ?? null };
 }
 
-/** What a review request of a product holds: both sides for the difference, and the checksums the approval is held to. */
-export async function snapshotOfProduct(topicId: string): Promise<any> {
-  const { row, kept, working, own, changes = [], checks } = await compare(topicId);
+/** For the answer of a save: the live products with changes nobody approved yet, whether this save made them or an earlier one. null = none. */
+export async function keptNote(projectId: string): Promise<string | null> {
+  if (!(await required(projectId))) return null; const named: string[] = [];
+  // the save is done: a sentence that cannot be worked out never makes it look failed
+  try { for (const t of await prisma.topic.findMany({ where: { projectId, deletedAt: null } })) { const c = await compare(t, true); if (c.kept && c.changes!.length) named.push(label(c.kept)); } } catch { return null; }
+  return named.length ? `Saved. Callers of ${named.join(', ')} keep the approved content until ${named.length > 1 ? 'their' : 'its'} changes are approved` : null;
+}
+
+/** What a script or a step graph calls by name. A script that works a name out may mean any text in it. */
+function calledNames(b: { type: string; definition: any }): { kind: 'rule' | 'flow'; ref: string }[] {
+  const d: any = b.definition; const of = (kind: 'rule' | 'flow', refs: any[]) => [...new Set(refs.filter(x => x && typeof x === 'string'))].map(ref => ({ kind, ref: ref as string }));
+  if (d?.source !== undefined) { const code = String(d.source); const plain = [...code.matchAll(/\bsolve\s*\(\s*(["'`])([\w\-/]+)\1/g)].map(m => m[2]); const uses = (code.match(/\bsolve\b/g) || []).length;
+    return of('rule', uses > plain.length ? [...code.matchAll(/["'`]([\w\-/]+)["'`]/g)].map(m => m[1]) : plain); }
+  const steps = ((d?.graph || d)?.nodes || []).map((n: any) => n?.data || {});
+  return [...of('rule', steps.flatMap((x: any) => [x.rule, x.ruleSlug, x.slug, ...(Array.isArray(x.rules) ? x.rules : [])])), ...of('flow', steps.flatMap((x: any) => [x.flow, x.flowSlug]))];
+}
+/**
+ * The groups and counted words that conditions of a product name and no list or word holds, one plain sentence each: of its working rules, and of the
+ * approved rules they call. Once approved, a call that gets to such a condition stops; without approval the condition never matches.
+ */
+export async function namesNotHeld(projectId: string, topicId: string): Promise<string[]> {
+  const row = await prisma.topic.findFirst({ where: { id: topicId, projectId, deletedAt: null }, select: { shape: true, stages: true } }); if (!row) return [];
+  const { resolveRef } = await import('./scope.js'); const { namesMissing } = await import('../services/table-eval.js');
+  const where = { topicId, projectId, status: { not: 'ARCHIVED' as any } }; const runs = runnable(row);
+  type Body = { id: string; name: string; type: string; projectId: string; definition: any; reads?: Catalogue };
+  const [rules, flows] = await Promise.all([prisma.rule.findMany({ where, select: { id: true, name: true, type: true, projectId: true, definition: true } }), prisma.flow.findMany({ where, select: { id: true, name: true, projectId: true, graph: true } })]);
+  const queue: Body[] = [...rules.filter(r => runs(r.id)).map(r => ({ ...r, type: String(r.type) })), ...flows.map(f => ({ id: f.id, name: f.name, projectId: f.projectId, type: 'FLOW', definition: f.graph }))];
+  const seen = new Set(queue.map(b => b.id)), out = new Set<string>(), bases = new Map<string, Promise<any>>();
+  // the groups are enough: the values of the lists can be thousands
+  const held = (pid: string) => { let b = bases.get(pid); if (!b) bases.set(pid, b = liveRows(pid).then(([, terms, sets]) => ({ project: { aggs: Object.fromEntries(terms.filter(w => w.aggregate).map(w => [w.path, w.aggregate])), sets: Object.fromEntries(terms.flatMap(w => { const s = sets.find(x => x.id === w.valueSetId); return s ? [[w.path, { groups: s.groups || {} }]] : []; })) } }))); return b; };
+  for (let b = queue.shift(); b; b = queue.shift()) {
+    if (b.type === 'DECISION_TABLE' && /GROUP:|@/i.test(JSON.stringify(b.definition ?? null))) {
+      const m = namesMissing(b.definition, await held(b.projectId)); const kept = b.reads && namesMissing(b.definition, catalogueOf(asContent(b.reads)).base);
+      for (const g of m.groups) if (!kept || kept.groups.includes(g)) out.add(`"${b.name}" uses the group "${g}", which is in none of the lists`);
+      for (const w of m.words) if (!kept || kept.words.includes(w)) out.add(`"${b.name}" counts with the word "${w}", which does not exist`);
+    }
+    if (TELLS.has(b.type)) continue;
+    for (const { kind, ref } of calledNames(b)) {
+      const x: any = await resolveRef<any>(kind, b.projectId, ref).catch(() => null); if (!x || seen.has(x.id)) continue; seen.add(x.id);
+      const v: any = kind === 'rule' ? await liveVersionOf(x.id) : await prisma.flowVersion.findFirst({ where: { flowId: x.id, status: 'PUBLISHED' }, orderBy: { version: 'desc' } });
+      queue.push({ id: x.id, name: x.name, projectId: x.projectId, type: kind === 'rule' ? String(x.type) : 'FLOW', definition: (kind === 'rule' ? v?.definition : v?.graph) ?? x.definition ?? x.graph, ...(v?.readsAt && { reads: v.reads }) });
+    }
+  }
+  return [...out];
+}
+
+/** What a review request of a product holds: both sides for the difference, and the checksums the approval is held to. look: only to show it, so it does not fail when the copy cannot be written. */
+export async function snapshotOfProduct(topicId: string, look = false): Promise<any> {
+  const { row, kept, working, own, changes = [], checks } = await compare(topicId, look);
   // a new step is often approved right before the product: what its draft brings along is no change since the request
   const later = kept ? checksOf(await workingOf(row, kept, true), own!) : null;
   // a long list travels only when it changed
@@ -511,13 +616,15 @@ export async function approveProduct(topicId: string, reviewId: string, user: Au
 }
 
 async function approve(c: { row: any; kept: Kept; working: ProductContent; others: Other[]; own: Own }, by: string | null, reviewId?: string) {
-  const { row, kept, working, others } = c; const own = ownColumn(working, others);
+  const { row, kept, working, others } = c; const own = ownColumn(working, others); const gateway = await import('./gateway-flow.js');
+  await gateway.noteAddress(row.id);                                          // callers go on using the address of the name before
   // the column of another live product stays as it was approved there
   const values = working.values.map(v => { const was = kept.values.find(x => low(x.name) === low(v.name)); if (!was || v.tunable) return v;
     const cols = [...new Set([...Object.keys(v.values), ...Object.keys(was.values)])]; return { ...v, values: Object.fromEntries(cols.map(p => [p, (own(v.name, p) ? v : was).values[p]]).filter(([, x]) => x !== undefined)) }; });
   const next: Kept = { ...working, ...(await sorted(row, working.items)), values, version: kept.version + 1, at: new Date().toISOString(), by, ...(reviewId && { reviewId }), seen: kept.seen, ...(kept.before && { before: kept.before }) };
   if (!(await save(row, next))) throw new AppError('CHANGED_SINCE_REQUEST', `${label(row)} changed while it was being approved: try again`, 409);
   await shareColumn(working.product, values, others);
+  gateway.invalidateGateway();                     // an approved name is an address of the gateway at once
 }
 /** A call may name another product: the column approved for this one is the approved one in the copies of the others too. */
 async function shareColumn(mine: string | null, values: Value[], others: Other[]) {

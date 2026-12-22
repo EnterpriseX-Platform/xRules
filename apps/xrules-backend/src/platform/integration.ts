@@ -59,8 +59,9 @@ async function loadInput(projectId: string, f: InputFrom): Promise<any> {
 /** One decision: input from the body, a Data Set row or a SQL row; result optionally written back. */
 export async function decide(topicId: string, body: { input?: any; inputFrom?: InputFrom; writeBack?: WriteBack }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
-  if (!t) throw new NotFoundError('Topic');
+  if (!t) throw new NotFoundError('Product');
   await (body.writeBack ? assertEdit(t.projectId, user, 'integration') : assertProjectAccess(t.projectId, user));   // writing into another system is integration work
+  await (await import('./reach-out.js')).mayRunTests('topic', t.id, t.projectId, user, true);
   const wb = checkWriteBack(body.writeBack);
   if (wb) { try { assertWritable(await resolveBySlug(t.projectId, wb.connection), wb.table); } catch (e: any) { throw new ValidationError(e.message); } }
   const input = body.inputFrom ? { ...(await loadInput(t.projectId, body.inputFrom)), ...(body.input || {}) } : (body.input || {});

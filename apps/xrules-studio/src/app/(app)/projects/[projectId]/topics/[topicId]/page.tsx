@@ -12,6 +12,8 @@ import { api } from '@/lib/api';
 import { afterGoLive } from '@/lib/after-live';
 import { Modal, Notice, PageHead, fmtTime } from '@/components/pipeline/ui';
 import { useCan } from '@/lib/perms';
+import { startStep } from '@/lib/product-stage';
+import { ProductBar } from '@/components/topic/ProductBar';
 import { TestPanel } from '@/components/test/TestPanel';
 import { Segments } from '@/components/test/Segments';
 import { SETUP_STEPS, patchQuery, stepOf, type ProductStep } from '@/lib/product-address';
@@ -38,7 +40,7 @@ export default function TopicPage() {
   useEffect(() => { if (toTest) router.replace(`${base}?${patchQuery(sp?.toString() || '', { step: 'cases', view: null })}`, { scroll: false }); else if (seg) router.replace(OLD_VIEW[seg] ? `${base}?view=${OLD_VIEW[seg]}` : base, { scroll: false }); }, [seg, base, router, toTest]); // eslint-disable-line react-hooks/exhaustive-deps
   const view = (OLD_VIEW[seg || ''] || sp?.get('view') || 'map') as 'map' | 'approval';
   const qc = useQueryClient(); const canDo = useCan({ projectId });
-  const { data: t } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`) });
+  const { data: t } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`), meta: { page: true } });
   useEffect(() => { try { localStorage.setItem(`xr-last-topic:${projectId}`, topicId); } catch {} }, [projectId, topicId]);
   const { data: allTopics = [] } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
   const setProduct = useMutation({ mutationFn: (product: string) => api.post(`/platform/topics/${topicId}/update`, { product }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['topic', topicId] }); qc.invalidateQueries({ queryKey: ['topics', projectId] }); } });
@@ -64,7 +66,8 @@ export default function TopicPage() {
   const ds: any[] = items;
   const may = canDo('products', 'edit', { product: t.product, topicId });
   const hasRules = ds.length > 0;
-  const step = stepOf(sp?.get('step'), view, hasRules);
+  // without a tab in the address: the one the person's team works on; a rule or a search in the address belongs to Rules
+  const step = stepOf(sp?.get('step'), view, hasRules, ['find', 'failing', 'show', 'map'].some(k => sp?.get(k)) ? 'rules' : startStep((area, act) => canDo(area, act, { product: t.product, topicId })));
   const pick = (s: ProductStep) => router.replace(`${base}?step=${s}`, { scroll: false });
   const setup = hasRules && SETUP_STEPS.includes(step); const jstep = (step === 'details' ? 'steps' : step) as JourneyStep;
   const products = Array.from(new Set(((allTopics as any[]) || []).map((x: any) => x.product).filter(Boolean))) as string[];
@@ -82,10 +85,9 @@ export default function TopicPage() {
     <div className="page-pad">
       <PageHead title={<EditableName name={t.name} canEdit={may} label="Product name" onSave={async n => { await api.post(`/platform/topics/${topicId}/update`, { name: n }); qc.invalidateQueries({ queryKey: ['topic', topicId] }); }} />}
         status={<>
-          {st && <Status tone={tone}>{st.label}</Status>}
-          {st?.liveIn && <span className="text-[13px] text-[#525252]">An earlier version is live in {st.liveIn}</span>}
+          {st && !hasRules && <Status tone={tone}>{st.label}</Status>}
           {hasRules && <NotApprovedStatus approval={t.approval} projectId={projectId} onOpen={() => pick('approval')} />}
-          {st?.waitingOn && !(t.approval?.changed && t.approval.review) && <span className="text-[13px] text-[#525252]">Waiting on <b className="font-semibold text-[#161616]">{st.waitingOn}</b></span>}
+          {st?.waitingOn && !hasRules && !(t.approval?.changed && t.approval.review) && <span className="text-[13px] text-[#525252]">Waiting on <b className="font-semibold text-[#161616]">{st.waitingOn}</b></span>}
           {cs.total ? <PassCount pass={cs.pass} total={cs.total} ran={!!cs.run} suffix="cases pass" /> : <span className="text-[13px] text-[#525252]">No cases</span>}
           {/* every run is made as of this date: said wherever the answers are read; today is not worth a word */}
           {t.settings?.decisionDate && <span className="text-[13px] text-[#525252]">Decision date {fmtDate(t.settings.decisionDate)}</span>}
@@ -102,7 +104,7 @@ export default function TopicPage() {
         ]}
         primary={step === 'cases' ? <span ref={setHeadSlot} className="flex" /> : undefined}
         tabs={hasRules ? tabs : undefined} tab={setup ? 'setup' : step} onTab={k => pick(k === 'setup' ? step : k as ProductStep)}
-        lifecycle={hasRules ? undefined : <StepBar current={jstep} done={done} onPick={pick} />} />
+        lifecycle={hasRules ? journey && <ProductBar journey={journey} onPick={pick} /> : <StepBar current={jstep} done={done} onPick={pick} />} />
       {retire.error && <div className="mb-4" role="alert"><Notice kind="error">{`${t.name} was not retired: ${String((retire.error as any).message)}`}</Notice></div>}
 
       {setup && <div className="mb-4"><Segments label="Set up" value={step} onChange={pick} options={[{ value: 'data', label: 'Data' }, { value: 'reasons', label: 'Outcomes & reasons' }, { value: 'steps', label: 'Steps' }, { value: 'details', label: 'Product details' }]} /></div>}
@@ -114,7 +116,7 @@ export default function TopicPage() {
         {form(['product', 'date'])}
         <div className="mt-3 text-[14px] text-[#525252]"><EnvLine projectId={projectId} /></div>
       </section>}
-      {step === 'rules' && <TopicMap projectId={projectId} topic={t} canWrite={may} onSimulate={() => pick('cases')} />}
+      {step === 'rules' && <TopicMap projectId={projectId} topic={t} now={journey?.items} canWrite={may} onSimulate={() => pick('cases')} />}
       {step === 'cases' && <TestPanel projectId={projectId} topic={t} canWrite={may} headSlot={headSlot} onSaveBaseline={may ? () => { keepBaseline.reset(); setBaselining(true); } : undefined} />}
       {step === 'approval' && <TopicRipple projectId={projectId} topic={t} journey={journey} onCases={() => pick('cases')} onGoLive={() => pick('golive')} />}
       {step === 'golive' && <GoLiveStep projectId={projectId} topic={t} journey={journey} onPick={pick} />}

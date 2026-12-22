@@ -2,11 +2,12 @@
 // earlier ones worked out. Reason codes raised in any step are collected; the final reason is the one with the
 // best priority in the project's catalogue. Used by topic test cases and by the test strip beside an editor.
 import { prisma } from '../config/database.js';
-import { NotFoundError } from '../utils/errors.js';
+import { AppError, NotFoundError } from '../utils/errors.js';
 import { tableWords } from '../services/rule-tables.js';
-import { callerText, failedSteps, inMode, runMode, runnable, servedPlan, StepFailedError, type ServedPlan } from './served.js';
-import { answering, asApproved, besideCopy, callsOthers, catalogueOf, settingRows } from './product-live.js';
+import { callerText, failedSteps, inMode, runMode, runnable, REFUSALS, servedPlan, StepFailedError, type ServedPlan } from './served.js';
+import { answering, asApproved, besideCopy, bringing, broughtReason, callsOthers, catalogueOf, settingRows, type Catalogue } from './product-live.js';
 import { assertReach, deeper, tooDeep, type Run } from './scope.js';
+import { rehearsing } from './reach-out.js';
 
 const SYSTEM = { userId: '__system__', email: 'test@xrules', tenantId: '*', roles: ['OWNER'] } as any;
 const REASON_KEYS = new Set(['reasons', 'reason', 'reasonText', 'outcome', 'decisionResult', 'clear', 'setDecision', '_errors', '_trace', '_unknown']);
@@ -52,15 +53,16 @@ export function clearReasons(codes: string[], specs: string[], info: (c: string)
  * fails gives a StepFailedError instead of a decision (platform/served.ts). Without it, or inside a draft run of an API or a
  * flow in the Studio, the working copies run and a failed step shows in the trace.
  */
-/** run: who asks for it (a flow or a person): products within their reach only. */
-type ServeOptions = { run?: Run; overrides?: Record<string, any>; serve?: boolean; plan?: ServedPlan };
+/** run: who asks for it (a flow or a person): products within their reach only.
+ *  reads: what the overrides read beyond the approved content, approved together with them (a challenger). */
+type ServeOptions = { run?: Run; overrides?: Record<string, any>; reads?: Catalogue | null; serve?: boolean; plan?: ServedPlan };
 
 /** What a run works with: the plan of a served run, else the live release for a draft API run, else the working copies. */
 async function sourcesOf(t: any, opts: ServeOptions, cacheMs = 0) {
   const extra = opts.overrides || {};
   if (opts.plan || (opts.serve && runMode() !== 'draft')) {
     const plan = opts.plan || await (cacheMs ? cached(`p|${t.id}|${await servingKey()}`, cacheMs, () => servedPlan(t)) : servedPlan(t));
-    return { plan, overrides: extra, release: plan.release };
+    return { plan: bringing(plan, opts.reads), overrides: extra, release: plan.release };
   }
   const live = opts.serve ? await (await import('./units.js')).servingOverrides(t) : null;
   return { plan: null, overrides: live ? { ...live.overrides, ...extra } : extra, release: live ? { id: live.releaseId, name: live.release, scope: live.scope || 'product' as const } : null };
@@ -71,8 +73,8 @@ async function servingKey() { const p = (await import('./units.js')).servingPin.
 export async function runTopic(topicId: string, input: any, opts: ServeOptions & { cacheMs?: number; scorecards?: boolean } = {}) {
   const row = opts.cacheMs ? await cached(`t|${topicId}`, opts.cacheMs, () => prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }))
     : await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
-  if (!row) throw new NotFoundError('Topic');
-  if (opts.run) await assertReach(row.projectId, opts.run, 'Topic');
+  if (!row) throw new NotFoundError('Product');
+  if (opts.run) await assertReach(row.projectId, opts.run, 'Product');
   const { withDecisionDate, decisionDateIn } = await import('../services/table-eval.js');
   const { plan, overrides, release } = await sourcesOf(row, opts, opts.cacheMs);
   // a caller gets the approved steps and settings, the Studio the ones being worked on
@@ -81,7 +83,7 @@ export async function runTopic(topicId: string, input: any, opts: ServeOptions &
   const res: any = await inMode(plan ? 'served' : 'draft', () => withDecisionDate(decisionDateIn(input) || set.decisionDate, () => runSteps(t, input, set, overrides, opts.cacheMs || 0, plan, opts.run)));
   if (plan) assertDecided(res.trace, t.id, release);
   // live decisions keep each library scorecard's own answer for the model validation report (never blocks the decision)
-  if (opts.serve && opts.scorecards !== false) import('./scorecard-results.js').then(m => m.recordScorecards(t.id, res.trace, release?.name)).catch(() => {});
+  if (opts.serve && opts.scorecards !== false && !rehearsing()) import('./scorecard-results.js').then(m => m.recordScorecards(t.id, res.trace, release?.name)).catch(() => {});
   return release ? Object.assign(res, { release }) : res;
 }
 
@@ -95,7 +97,7 @@ function assertDecided(trace: any[], topicId: string, release: any) {
  *  decide() gives the same answer as runTopic() but reads nothing from the database after the first row of each product. */
 export async function compileTopic(topicId: string, opts: ServeOptions = {}) {
   const row = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
-  if (!row) throw new NotFoundError('Topic');
+  if (!row) throw new NotFoundError('Product');
   const { withDecisionDate, decisionDateIn } = await import('../services/table-eval.js');
   const { plan, overrides, release } = await sourcesOf(row, opts);
   const t = plan?.product ? asApproved(row, plan.product) : row; const set = topicSettings(t);
@@ -188,12 +190,13 @@ export const execSteps = (prep: PreparedSteps, input: any, set: ReturnType<typeo
 async function stepsOf(prep: PreparedSteps, input: any, set: ReturnType<typeof topicSettings>, opts: { lines?: boolean; run?: Run }) {
   const { t, rules, flows, order, base, words, plan } = prep;
   const by = deeper({ projectId: t.projectId as string, userId: opts.run?.userId, depth: opts.run?.depth });
-  const [{ executeRule }, { evaluateTable, rowMatches, usesGroupsOrReasons }] = await (stepMods ||= Promise.all([import('../services/execute.service.js'), import('../services/table-eval.js')]));
+  const [{ executeRule }, { evaluateTable, notedAs, noting, rowMatches, usesGroupsOrReasons }] = await (stepMods ||= Promise.all([import('../services/execute.service.js'), import('../services/table-eval.js')]));
   // the list is shared between runs: each run gets its own copy to hang noReason on
   const catalogue = Object.assign([...base], { project: base.project, noReason: set.noReason });
   const ctx: any = JSON.parse(JSON.stringify(input || {}));
   const out: Record<string, any> = {}; const codes: string[] = []; const trace: any[] = [];
-  const info = (c: string) => catalogue.find((x: any) => x.code === c) || { code: c, text: c, outcome: 'Decline', result: null, priority: Number.MAX_SAFE_INTEGER };
+  // the rule that raised it in this run says what it means, else the approved copy; a code neither holds is not approved yet
+  const info = (c: string) => broughtReason(c) || catalogue.find((x: any) => x.code === c) || { code: c, text: c, outcome: 'Decline', result: null, priority: Number.MAX_SAFE_INTEGER };
   const topOf = (cs: string[]) => [...cs.map(info)].sort((a: any, b: any) => a.priority - b.priority)[0] as any;
   // what earlier steps raised, readable by the later steps as words
   const soFar = () => { const top = topOf(codes); ctx['reasons so far'] = [...codes]; ctx['outcomes so far'] = Array.from(new Set(codes.map(c => String(info(c).outcome)))); ctx['top reason so far'] = top?.code ?? null; ctx['top outcome so far'] = top?.outcome ?? null; };
@@ -224,6 +227,8 @@ async function stepsOf(prep: PreparedSteps, input: any, set: ReturnType<typeof t
     const f = r ? null : flows.find(x => x.id === id);
     if (!r && !f) continue;
     step = { added: [], cleared: [] }; const before = decision; stepName = r?.name || f?.name || id;
+    // approved content stops at what is missing; any other run goes on, and the step says it
+    const notes = new Set<string>(); const note = <T>(fn: () => T): T => (plan?.product ? fn() : noting(notes, fn));
     try {
       let o: any; let lines: number[] | undefined;
       if ((r as any)?.settingError) throw new Error((r as any).settingError);
@@ -231,11 +236,11 @@ async function stepsOf(prep: PreparedSteps, input: any, set: ReturnType<typeof t
         const def: any = r.definition || {};
         // which lines matched, for the trace (a batch row whose trace is not kept skips it)
         if (r.type === 'DECISION_TABLE' && opts.lines !== false) lines = (def.rules || []).map((row: any, i: number) => (rowMatches(def, row, ctx) ? i + 1 : 0)).filter(Boolean);
-        o = r.type === 'DECISION_TABLE' && usesGroupsOrReasons(def) ? evaluateTable(def, ctx, catalogue) : ((await executeRule(r.id, ctx, {}, SYSTEM, { rule: r, definition: def, words, filled: true, by })) as any).output;
+        o = r.type === 'DECISION_TABLE' && usesGroupsOrReasons(def) ? note(() => evaluateTable(def, ctx, catalogue)) : ((await note(() => executeRule(r.id, ctx, {}, SYSTEM, { rule: r, definition: def, words, filled: true, by }))) as any).output;
       } else {
         const { runArtifact } = await import('./runner.js');
         const p = plan?.flows[f!.id];
-        const res = await runArtifact(t.projectId, f!.id, ctx, { ...(!p ? { draft: true } : p.graph ? { graph: p.graph } : p.version ? { version: p.version } : { workingGraph: true }), userId: by.userId, depth: by.depth });
+        const res = await note(() => runArtifact(t.projectId, f!.id, ctx, { ...(!p ? { draft: true } : p.graph ? { graph: p.graph } : p.version ? { version: p.version } : { workingGraph: true }), userId: by.userId, depth: by.depth }));
         if (res.error) throw Object.assign(new Error(res.error), { callerText: res.callerText });
         o = res.output;
       }
@@ -247,9 +252,10 @@ async function stepsOf(prep: PreparedSteps, input: any, set: ReturnType<typeof t
       const from = origins && lines ? lines.map(n => origins[n - 1] || '') : origins && r?.type === 'FORMULA' ? origins : undefined;
       trace.push({ id, name: r?.name || f?.name, ...(r && { version: (r as any).version, state: String((r as any).status || '').toLowerCase() }), lines, output: o, ...(from && { from }), ...((r as any)?.libraryRef?.itemId && { origin: (r as any).libraryRef.mode }),
         ...(step.added.length && { added: step.added }), ...(step.cleared.length && { cleared: step.cleared }), ...(decision && decision !== before ? { decision: (decision as any).value } : {}),
-        ...(step.errors && { lineErrors: step.errors }), ...((o as any)?._warnings?.length && { warnings: (o as any)._warnings }), ...(step.overrides && { overrides: step.overrides }) });
+        ...(step.errors && { lineErrors: step.errors }), ...((notes.size || (o as any)?._warnings?.length) && { warnings: [...((o as any)?._warnings || []), ...notedAs(notes)] }), ...(step.overrides && { overrides: step.overrides }) });
     } catch (e: any) {
-      if (tooDeep(e)) throw e;
+      // through a flow or a script the error comes back as a text: callers and the record of the refusal need its code
+      if (tooDeep(e)) throw REFUSALS.has(e?.code) ? e : new AppError(/ends up calling itself/.test(String(e?.message)) ? 'CALL_LOOP' : 'CALL_TOO_DEEP', String(e?.message || e), 500);
       soFar();
       // the trace keeps the error as it was; a caller of the API reads callerText
       const error = String(e?.response?.data?.error?.message || e?.message || e); const text = callerText(e);
@@ -278,7 +284,7 @@ async function stepsOf(prep: PreparedSteps, input: any, set: ReturnType<typeof t
 export async function importCases(data: { projectId?: string; topicId?: string; rows: { name?: string; input: any; expected: Record<string, any> }[]; replace?: boolean }, user: any) {
   const { assertEdit, assertEditItem } = await import('../services/_access.js');
   let projectId = data.projectId; let targetType = 'project'; let targetId: string | undefined = undefined;
-  if (data.topicId) { const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Topic'); projectId = t.projectId; targetType = 'topic'; targetId = t.id; }
+  if (data.topicId) { const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product'); projectId = t.projectId; targetType = 'topic'; targetId = t.id; }
   const p = targetId ? await assertEditItem('topic', targetId, user) : await assertEdit(String(projectId), user, 'products');
   targetId ||= p.id;
   const gone = data.replace ? await prisma.testCase.findMany({ where: { deletedAt: null, targetType, targetId }, select: { id: true } }) : [];

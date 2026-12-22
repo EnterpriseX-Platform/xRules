@@ -15,7 +15,7 @@ test('a request is decided in the area of the thing it changes', () => {
   assert.equal(area(req('rule', { type: 'SCORECARD' })), 'models'); assert.equal(area(req('rule'), { type: 'FORMULA', topicId: 't1' }), 'products'); assert.equal(area(req('rule'), { type: 'FORMULA' }), 'shared_rules');
   assert.equal(area(req('decision_flow'), { kind: 'decision', topicId: 't1' }), 'products'); assert.equal(area(req('decision_flow'), { kind: 'integration' }), 'integration');
   assert.equal(area(req('unit_activate', { unit: 'model:churn' })), 'models'); assert.equal(area(req('unit_release', { unit: 'product:Gold', area: 'products' })), 'products');
-  assert.equal(area(req('rollback')), 'release'); assert.equal(area(req('api_spec')), 'integration'); assert.equal(area(req('model')), 'models');
+  assert.equal(area(req('rollback')), 'release'); assert.equal(area(req('api_spec')), 'integration'); assert.equal(area(req('model')), 'models'); assert.equal(area(req('model_change')), 'models');
 });
 test('sign off shows to the people who validate that area, not to people who validate another', () => {
   const validator = can({ models: ['validate'] });

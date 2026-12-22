@@ -13,7 +13,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
   const [failures, setFailures] = useState<Failure[]>([]);
   // Any save that fails and isn't handled by its own screen is shown — never lost silently.
   const [client] = useState(() => new QueryClient({
-    defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false } },
+    defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false,
+      // a refusal (4xx) stays one when asked again
+      retry: (n: number, e: any) => !(e?.status >= 400 && e?.status < 500) && n < 3 } },
     mutationCache: new MutationCache({
       onError: (err: any, _v, _c, mutation) => {
         if (mutation.options.onError || mutation.meta?.silent) return;

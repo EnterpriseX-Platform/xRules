@@ -95,9 +95,9 @@ function TeamsPage() {
       <OrgTabs tabs={[{ key: 'team', label: 'Teams' }, { key: 'compare', label: 'Compare teams' }]} tab={compare ? 'compare' : 'team'} onTab={k => at.set({ view: k === 'compare' ? k : null })}
         actions={admin && dirty && <><Tag tone="orange">Unsaved changes</Tag><Btn kind="ghost" disabled={save.isPending} onClick={() => { save.reset(); setGone(null); load(data); }}>Undo changes</Btn></>}
         primary={admin && <Btn onClick={() => save.mutate(strip(cfg))} disabled={!dirty || save.isPending}>{save.isPending ? 'Saving' : 'Save'}</Btn>}
-        more={admin ? [{ label: cfg.enabled ? 'Use tenant roles instead' : 'Use teams for permissions', onClick: () => { save.reset(); setAskModel(true); } }] : []}>
+        more={admin ? [{ label: cfg.enabled ? 'Use organization roles instead' : 'Use teams for permissions', onClick: () => { save.reset(); setAskModel(true); } }] : []}>
       {save.isError && !askModel && <div className="mb-3"><Notice kind="error">{(save.error as any)?.message || 'Not saved'}</Notice></div>}
-      {!cfg.enabled && <div className="mb-3"><Notice kind="warning">Permissions come from each person's tenant role now. What is set here has no effect until teams are used for permissions.</Notice></div>}
+      {!cfg.enabled && <div className="mb-3"><Notice kind="warning">Permissions come from each person's organization role now. What is set here has no effect until teams are used for permissions.</Notice></div>}
 
       {compare ? <Compare teams={live} areas={areas} actions={actions} projectName={projectName} onOpen={x => at.set({ team: idOf(x), view: null })} /> : (
       <div className="grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)] items-start">
@@ -176,8 +176,8 @@ function TeamsPage() {
       </div>
       )}
       {edited && <Details key={edited._key} team={edited} ro={ro} onClose={() => setEditing(null)} onDone={p => { patch(edited._key, p); setEditing(null); }} />}
-      {askModel && <SafetyConfirm title={cfg.enabled ? 'Use tenant roles for permissions?' : 'Use teams for permissions?'} onClose={() => setAskModel(false)} busy={save.isPending} error={save.isError ? (save.error as any)?.message : null}
-        what={cfg.enabled ? 'Everyone\'s rights will come from their tenant role (Owner, Admin, Member, Viewer). Team rights stop applying.' : 'Everyone\'s rights will come from the teams they are in. People in no team keep their tenant role.'}
+      {askModel && <SafetyConfirm title={cfg.enabled ? 'Use organization roles for permissions?' : 'Use teams for permissions?'} onClose={() => setAskModel(false)} busy={save.isPending} error={save.isError ? (save.error as any)?.message : null}
+        what={cfg.enabled ? 'Everyone\'s rights will come from their organization role (Owner, Admin, Member, Viewer). Team rights stop applying.' : 'Everyone\'s rights will come from the teams they are in. People in no team keep their organization role.'}
         onConfirm={() => save.mutate({ ...strip({ ...cfg, enabled: !cfg.enabled }), confirm: true }, { onSuccess: () => setAskModel(false) })} />}
       </OrgTabs>
     </PageContent>

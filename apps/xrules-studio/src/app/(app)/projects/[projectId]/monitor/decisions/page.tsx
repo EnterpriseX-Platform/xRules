@@ -12,6 +12,7 @@ import { appLocale } from '@/lib/locale';
 import { lastTopic } from '@/lib/carry';
 import { toastChanged } from '@/lib/listRemove';
 import { pageBase } from '@/lib/project-switch';
+import { useCan } from '@/lib/perms';
 import { liveQuery, movedMost, psiWord, readLive, tracesHref, type LiveView, type Moved } from '@/lib/monitor';
 import { PageHead, Table, Td, Tag, Btn, Panel, Input, Modal, Notice, TextArea, pct, fmtTime } from '@/components/pipeline/ui';
 import { WorkArea } from '@/components/ui/frame';
@@ -52,6 +53,9 @@ export default function DecisionsPage() {
   const { data: flows } = useQuery({ queryKey: ['mon-dec', projectId], queryFn: () => api.get<any>(`/platform/monitor/decisions?project_id=${projectId}&hours=168`), enabled: v.tab === 'flows' });
   const refresh = useMutation({ mutationFn: () => api.post('/platform/monitor/live/rollup').catch(() => null), onSuccess: () => { setTick(x => x + 1); qc.invalidateQueries({ queryKey: ['dm-topics', projectId] }); } });
 
+  // the settings belong to the product: the server asks for the right to change it
+  const can = useCan({ projectId: projectId?.startsWith('_') ? undefined : projectId });
+  const maySet = !!d && can('products', 'edit', { projectId: d.topic.projectId || undefined, product: d.topic.product, topicId: d.topic.id });
   const moved: Moved[] = d ? movedMost(d) : []; const chosen = moved.find(m => m.key === v.item) || moved[0];
   const pickRange = (r: string) => go(r === 'custom' ? { range: r, from: win.from, to: win.to } : { range: r, from: '', to: '' });
   const pickBase = (b: string) => { const len = +new Date(win.to) - +new Date(win.from); go(b === 'custom' ? { baseline: b, baseFrom: new Date(+new Date(win.from) - len).toISOString(), baseTo: win.from } : { baseline: b, baseFrom: '', baseTo: '' }); };
@@ -62,7 +66,7 @@ export default function DecisionsPage() {
     <div className="page-pad">
       <PageHead title="Live decisions" tab={v.tab} onTab={tab => go({ tab })} tabs={[{ key: 'now', label: 'Compared' }, { key: 'outcomes', label: 'Outcomes' }, { key: 'flows', label: 'All flows, 7 days' }]}
         actions={d && v.tab !== 'flows' && <Link href={tracesHref(base, { ...win, topic: d.topic.name })} className="h-10 px-4 flex items-center text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">See these decisions</Link>}
-        more={[{ label: 'Refresh', onClick: () => refresh.mutate(), disabled: refresh.isPending }, { label: 'Monitoring settings', onClick: () => setSettings(true), disabled: !d || v.tab === 'flows' }]} />
+        more={[{ label: 'Refresh', onClick: () => refresh.mutate(), disabled: refresh.isPending }, { label: 'Monitoring settings', onClick: () => setSettings(true), hidden: !maySet || v.tab === 'flows' }]} />
       {v.tab === 'flows' ? (
         <Table head={['Product', { label: 'Decisions', right: true }, { label: 'Failed', right: true }, { label: 'Average time', right: true }]} empty={flows && !flows.byProduct?.length ? <div className={line}>No decisions in these 7 days</div> : flows ? null : <></>}>
           {(flows?.byProduct || []).map((a: any) => <tr key={a.product || '-'}><Td>{a.product || 'Not tied to a product'}</Td><Td className="text-right">{a.n.toLocaleString()}</Td><Td className="text-right">{a.failed} ({pct(a.failed, a.n)}%)</Td><Td className="text-right">{a.avg_ms ?? '—'} ms</Td></tr>)}
@@ -90,7 +94,7 @@ export default function DecisionsPage() {
               </button></li>))}
               {!moved.length && <li className="px-4 py-4 text-[14px] text-[#525252]">No score, input field or reason is counted yet</li>}</ul>}>
             <div className="space-y-4">
-              {!d.score.field && <Notice><span className="flex flex-wrap items-center justify-between gap-2">The score of this product is not chosen, so it is not compared.<button type="button" className="text-[#0f62fe] hover:underline" onClick={() => setSettings(true)}>Choose the score</button></span></Notice>}
+              {!d.score.field && <Notice><span className="flex flex-wrap items-center justify-between gap-2">The score of this product is not chosen, so it is not compared.{maySet && <button type="button" className="text-[#0f62fe] hover:underline" onClick={() => setSettings(true)}>Choose the score</button>}</span></Notice>}
               {chosen && <Chosen d={d} item={chosen} href={tracesHref(base, { ...win, topic: d.topic.name, item: chosen.key })} onPick={item => go({ item })} />}
               <div className="grid grid-cols-1 2xl:grid-cols-2 gap-4">
                 <Panel title={<h2>Decisions over time</h2>}><HourBars rows={d.series} /></Panel>
@@ -205,8 +209,8 @@ function Settings({ d, onClose, onSaved }: { d: any; onClose: () => void; onSave
   return (
     <Modal title={`Monitoring settings for ${d.topic.product || d.topic.name}`} wide onClose={onClose} onSubmit={() => { setErr(null); setMsg(null); save.mutate(); }} submitDisabled={save.isPending} error={err}>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <Input id="dm-score" label="Score word (answer)" mono value={score} onChange={setScore} />
-        <Input id="dm-limit" label="Limit word (answer)" mono value={limit} onChange={setLimit} />
+        <Input id="dm-score" label="Score (name in the answer)" mono value={score} onChange={setScore} />
+        <Input id="dm-limit" label="Limit (name in the answer)" mono value={limit} onChange={setLimit} />
       </div>
       <Input id="dm-appr" label="Outcomes that count as approved" value={approve} onChange={setApprove} />
       <TextArea id="dm-keys" label="Input fields to watch (one per line)" rows={6} value={keys} onChange={setKeys} />

@@ -7,8 +7,9 @@ import { SchedulePicker } from '@/components/pipeline/SchedulePicker';
 import { PageHead, Table, Td, Tag, Btn, Input, Panel, fmtTime, cronText, Modal } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useCan, useCanFlow } from '@/lib/perms';
+import { useProject } from '@/lib/store';
 
-const TYPE: Record<string, string> = { schedule: 'Schedule', webhook: 'Webhook', manual: 'Manual', kafka: 'Event stream (Kafka)', data_sync: 'Data Set sync' };
+const TYPE: Record<string, string> = { schedule: 'Schedule', webhook: 'Webhook', manual: 'Manual', kafka: 'Event stream (Kafka)', data_sync: 'Data flow (fills a data set)' };
 
 export default function TriggersPage() {
   const { projectId } = useParams<{ projectId: string }>();
@@ -16,13 +17,15 @@ export default function TriggersPage() {
   const mayRun = (t: any) => canFlow({ id: t.id, kind: t.kind }) || (t.kind === 'data' && can('data'));   // a data flow fills data sets: whoever keeps the data may start it
   const router = useRouter(); const qc = useQueryClient();
   const [open, setOpen] = useState(false);
+  // data flows belong to a project: from the triggers of every project, the project last worked in
+  const current = useProject(s => s.currentProjectId); const flowsHome = !projectId.startsWith('_') ? `/p/${projectId}/data-flows` : current && !current.startsWith('_') ? `/p/${current}/data-flows` : '/projects';
   const eventPage = (id: string) => projectId.startsWith('_') ? `/triggers/events/${id}` : `/p/${projectId}/event-triggers/${id}`;
   const [f, setF] = useState({ name: '', type: 'schedule', cron: '0 23 * * *' });
   const { data: rows = [] } = useQuery({ queryKey: ['triggers', projectId], queryFn: () => api.get<any[]>(`/platform/triggers?project_id=${projectId}`), refetchInterval: 10000 });
   const run = useMutation({ meta: { failLabel: "Couldn't run" }, mutationFn: (id: string) => api.post(`/platform/triggers/${id}/run`), onSettled: () => setTimeout(() => qc.invalidateQueries({ queryKey: ['triggers', projectId] }), 2500) });
   const create = useMutation({
     mutationFn: async () => {
-      if (f.type === 'data_sync') { router.push(projectId.startsWith('_') ? '/data-sets' : `/p/${projectId}/data-flows`); return null; }
+      if (f.type === 'data_sync') { router.push(flowsHome); return null; }
       return api.post<any>('/flows', { name: f.name, projectId, kind: 'TRIGGER', graph: { nodes: [
         { id: 'trigger', type: 'trigger', position: { x: 40, y: 60 }, data: { label: TYPE[f.type], type: f.type, cron: f.type === 'schedule' ? f.cron : undefined, secret: f.type === 'webhook' ? Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2) : undefined,
           ...(f.type === 'kafka' ? { label: 'Event stream', idPath: 'eventId', retry: { maxAttempts: 3, backoffMs: 500 }, enabled: true } : {}) } }],
@@ -32,9 +35,9 @@ export default function TriggersPage() {
   });
   return (
     <div className="page-pad">
-      <PageHead title="Triggers" sub={`${rows.length} trigger${rows.length === 1 ? '' : 's'}`} actions={mayEdit ? (<Btn onClick={() => setOpen(true)}>New trigger</Btn>) : undefined} />
+      <PageHead title="Triggers" primary={mayEdit && <Btn onClick={() => setOpen(true)}>New trigger</Btn>} />
       {open && (
-        <Modal title="New trigger" onClose={() => setOpen(false)} wide onSubmit={() => create.mutate()} submitLabel={create.isPending ? 'Creating…' : 'Create'} submitDisabled={(!f.name && f.type !== 'data_sync') || create.isPending}>
+        <Modal title="New trigger" onClose={() => setOpen(false)} wide onSubmit={() => create.mutate()} submitLabel={f.type === 'data_sync' ? 'Open data flows' : 'Create'} submitDisabled={(!f.name && f.type !== 'data_sync') || create.isPending}>
           <div className="grid gap-4 md:grid-cols-3">
             <Input id="tr-name" label="Name" value={f.name} onChange={(v: string) => setF({ ...f, name: v })} />
             <div><div className="text-[12px] text-[#525252] mb-1.5">Starts on</div><Dropdown value={f.type} onChange={v => setF({ ...f, type: v })} options={Object.entries(TYPE).map(([value, label]) => ({ value, label }))} /></div>
@@ -42,10 +45,10 @@ export default function TriggersPage() {
           </div>
         </Modal>
       )}
-      <Table head={['Name', 'Starts on', 'Status', 'Last run', '']} empty={!rows.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No triggers yet{mayEdit && <Btn kind="tertiary" className="mt-3" onClick={() => setOpen(true)}>New trigger</Btn>}</div> : null}>
+      <Table head={['Name', 'Starts on', 'Status', 'Last run', '']} empty={!rows.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No triggers yet. A trigger starts a flow on a schedule, on a call or on an event{mayEdit && <Btn kind="tertiary" className="mt-3" onClick={() => setOpen(true)}>New trigger</Btn>}</div> : null}>
         {rows.map((t: any) => (
           <tr key={t.id} className="hover:bg-[#e8e8e8] cursor-pointer" onClick={() => router.push(t.type === 'kafka' ? eventPage(t.id) : projectId.startsWith('_') ? (t.kind === 'data' ? `/data-sets/syncs/${t.id}` : `/triggers/${t.id}`) : (t.kind === 'data' ? `/p/${projectId}/data-flows/${t.id}` : `/p/${projectId}/flows/${t.id}`))}>
-            <Td><div className="font-semibold">{t.name}</div><div className="font-mono text-[12px] text-[#525252]">{t.slug}</div></Td>
+            <Td><span title={t.slug}>{t.name}</span></Td>
             <Td>{TYPE[t.type] || t.type}{t.cron && <span className="text-[#525252]"> · {cronText(t.cron)}</span>}{t.webhookPath && <span className="font-mono text-[12px] text-[#525252]"> · POST {t.webhookPath}</span>}{t.topic && <span className="font-mono text-[12px] text-[#525252]"> · {t.topic}</span>}</Td>
             <Td>{t.status === 'published' ? (t.enabled ? <Tag tone="green">Enabled</Tag> : <Tag>Disabled</Tag>) : <Tag>Draft</Tag>}</Td>
             <Td>{t.last ? <span className="flex items-center gap-2">{t.last.ok ? <Tag tone="green">Succeeded</Tag> : <Tag tone="red">Failed</Tag>}<span className="text-[12px] text-[#525252]">{fmtTime(t.last.at)}</span></span> : '—'}</Td>

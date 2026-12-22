@@ -3,10 +3,11 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { db, person, reset, setTeams } from './fakes.js';
-import { journey } from '../platform/journey.js';
+import { journey, journeys } from '../platform/journey.js';
 import { closeRequest, home } from '../platform/home.js';
+import routes from '../routes/journey.routes.js';
 
-beforeEach(reset);
+beforeEach(() => { reset(); process.env.XRULES_ENV = 'DEV'; });                  // the environment this server answers for
 const refused = (p: Promise<any>, why: RegExp) => assert.rejects(p, (e: any) => { assert.equal(e.statusCode ?? e.status, 403); assert.match(e.message, why); return true; });
 let n = 0;                                                                     // releases are remembered by id (they never change): new ids per test
 const def = { inputs: [{ name: 'customer.age' }], outputs: [{ name: 'eligible' }], rules: [{ when: {} }] };
@@ -22,7 +23,7 @@ function product(o: { status?: string; reviewState?: string; approved?: boolean 
   return { topic, rule };
 }
 function release(rule: any, name = 'R1', version = 1) {
-  const r = { id: `rel${++n}`, projectId: 'p1', name, status: 'PUBLISHED', createdAt: new Date(Date.now() + n * 1000), manifest: { rules: [{ ruleId: rule.id, slug: rule.slug, version }], flows: [] } }; db('release').push(r); return r;
+  const r = { id: `rel${++n}`, projectId: 'p1', name, status: 'PUBLISHED', createdAt: new Date(Date.now() + n * 1000), manifest: { rules: [{ ruleId: rule.id, slug: rule.slug, version }], flows: [], bundle: { parts: { rules: [{ id: rule.id, key: rule.slug, definition: def }], flows: [] } } } as any }; db('release').push(r); return r;
 }
 const path = () => { const ws = db('workspace').find(w => w.id === 'ws1'); ws.settings = { ...ws.settings, promotionPath: [{ name: 'DEV' }, { name: 'PROD' }] }; };
 const env = (name: string, releaseId: string | null) => { const e = { id: `e-${name}-${++n}`, projectId: 'p1', name, slug: name.toLowerCase(), releaseId, overrides: null, createdAt: new Date(), updatedAt: new Date() }; db('environment').push(e); return e; };
@@ -52,7 +53,7 @@ test('a change waits for its editors, then for the approvers by team name', asyn
 test('approved, released, live: the next action belongs to the team that releases', async () => {
   const { cp, ops } = teams(); path(); const { topic, rule } = product();
   let j = await journey(topic.id, cp);
-  assert.equal(j.state.label, 'Approved'); assert.equal(j.steps.approval.done, true); assert.deepEqual(j.notReleased.map(x => x.name), ['Age']);
+  assert.equal(j.state.label, 'Live'); assert.equal(j.steps.approval.done, true); assert.deepEqual(j.notReleased.map(x => x.name), ['Age']);
   assert.deepEqual([j.next!.kind, j.next!.allowed, j.next!.waitingOn], ['release', false, 'Ops / Release']);
   assert.equal((await journey(topic.id, ops)).next!.allowed, true);
 
@@ -71,15 +72,77 @@ test('a release with an older version does not count as holding what is approved
   const { ops } = teams(); path(); const { topic, rule } = product(); const r1 = release(rule); env('DEV', r1.id); env('PROD', r1.id);
   db('ruleVersion').push({ id: 'rv-new', ruleId: rule.id, version: 2, status: 'PUBLISHED', definition: { ...def, rules: [] } });
   const j = await journey(topic.id, ops);
-  assert.equal(j.release, null); assert.equal(j.state.label, 'Approved'); assert.equal(j.state.liveIn, 'PROD'); assert.equal(j.next!.kind, 'release'); assert.equal(j.environments[1].current, false);
+  assert.equal(j.release, null); assert.equal(j.state.label, 'Approved'); assert.equal(j.state.liveIn, 'DEV'); assert.equal(j.next!.kind, 'release'); assert.equal(j.environments[1].current, false);
 });
 
 test('a product that ships alone is live where its own release runs', async () => {
   const { ops } = teams(); path(); const { topic, rule } = product();
-  const u = { id: `rel${++n}`, projectId: 'p1', name: 'Gold 1', status: 'PUBLISHED', createdAt: new Date(), manifest: { format: 'xrules-unit-release', unit: 'product:Gold', content: { rules: [{ id: rule.id, key: rule.slug, definition: def }], flows: [] } } };
+  const u = { id: `rel${++n}`, projectId: 'p1', name: 'Gold 1', status: 'PUBLISHED', createdAt: new Date(), manifest: { format: 'xrules-unit-release', unit: 'product:Gold', content: { topics: [{ id: topic.id }], rules: [{ id: rule.id, key: rule.slug, definition: def }], flows: [] } } };
   db('release').push(u); env('DEV', null).overrides = { units: { 'product:Gold': { releaseId: u.id, since: '2026-02-02T00:00:00.000Z' } } } as any;
   const j = await journey(topic.id, ops);
   assert.equal(j.state.label, 'Live in DEV'); assert.equal(j.release!.name, 'Gold 1'); assert.match(j.next!.href!, /\/units$/); assert.equal(j.environments[0].since!.toISOString(), '2026-02-02T00:00:00.000Z');
+});
+
+test('with no release live callers get each approval at once: the product is live and nothing is missing', async () => {
+  const { ops } = teams(); path(); const { topic, rule } = product(); env('DEV', null); env('PROD', null);
+  let j = await journey(topic.id, ops);
+  assert.deepEqual([j.state.key, j.state.label, j.state.waitingOn], ['live', 'Live', null]); assert.deepEqual(j.steps.golive, { done: true, missing: [], waitingOn: 'you' });
+  assert.deepEqual(j.served, { by: 'approval', release: null, environment: 'DEV' }); assert.deepEqual(j.items.map(i => [i.id, i.approved, i.live]), [[rule.id, 1, 1]]);
+  assert.deepEqual([j.next!.kind, j.next!.optional], ['release', true]);                            // a release is a choice here, not a gap
+  // a draft on top of an approved version: callers go on with that version
+  Object.assign(db('rule').find(r => r.id === rule.id), { status: 'DRAFT', version: 2 }); j = await journey(topic.id, ops);
+  assert.deepEqual([j.state.label, j.state.live, j.items[0].live], ['Testing', true, 1]);
+});
+
+test('a rule nobody approved is live nowhere', async () => {
+  const { cp } = teams(); const { topic } = product({ status: 'DRAFT', approved: false }); const j = await journey(topic.id, cp);
+  assert.deepEqual([j.state.live, j.items[0].approved, j.items[0].live], [false, null, null]);
+});
+
+test('with a release live, what is approved after it waits for the next one', async () => {
+  const { ops } = teams(); path(); const { topic, rule } = product(); const r1 = release(rule); env('DEV', r1.id); env('PROD', null);
+  db('ruleVersion').push({ id: `rv-b${++n}`, ruleId: rule.id, version: 2, status: 'PUBLISHED', definition: { ...def, rules: [] } });
+  const later = { ...structuredClone(rule), id: `x${++n}`, slug: `x-${n}`, name: 'Later' }; db('rule').push(later); db('ruleVersion').push({ id: `rv-c${n}`, ruleId: later.id, version: 1, status: 'PUBLISHED', definition: def });
+  const j = await journey(topic.id, ops);
+  assert.deepEqual(j.served, { by: 'release', release: { id: r1.id, name: 'R1' }, environment: 'DEV' });
+  assert.deepEqual(j.items.map(i => [i.name, i.approved, i.live]), [['Age', 2, 1], ['Later', 1, null]]); assert.equal(j.steps.golive.done, false); assert.equal(j.next!.optional, undefined);
+});
+
+test('a release that lists versions only does not answer callers', async () => {
+  const { ops } = teams(); path(); const { topic, rule } = product(); const r1 = release(rule); delete r1.manifest.bundle; env('DEV', r1.id);
+  const j = await journey(topic.id, ops); assert.deepEqual([j.served.by, j.state.key, j.items[0].live], ['approval', 'live', 1]);
+});
+
+test('a release of the product alone wins over the release of the project, and its version is found by its content', async () => {
+  const { ops } = teams(); path(); const { topic, rule } = product(); const r2 = release(rule, 'R2', 2);
+  db('ruleVersion').push({ id: `rv-d${++n}`, ruleId: rule.id, version: 2, status: 'PUBLISHED', definition: { ...def, rules: [] } });
+  const u = { id: `rel${++n}`, projectId: 'p1', name: 'Gold 1', status: 'PUBLISHED', createdAt: new Date(), manifest: { format: 'xrules-unit-release', unit: 'product:Gold', content: { topics: [{ id: topic.id }], rules: [{ id: rule.id, key: rule.slug, definition: def }], flows: [] } } };
+  db('release').push(u); env('DEV', r2.id).overrides = { units: { 'product:Gold': { releaseId: u.id } } } as any;
+  const j = await journey(topic.id, ops); assert.deepEqual([j.served.release!.name, j.items[0].approved, j.items[0].live], ['Gold 1', 2, 1]);
+});
+
+test('the list of products says the same as the product, with the next step of each', async () => {
+  const { cp } = teams(); path(); const live = product(), draft = product({ status: 'DRAFT', approved: false }), failing = product(), sent = product({ status: 'DRAFT', approved: false, reviewState: 'PENDING' });
+  db('testCase').find(c => c.targetId === failing.topic.id).lastStatus = 'FAIL';
+  db('topic').push({ id: 'new', projectId: 'p1', name: 'New', product: null, shape: 'steps', stages: [], settings: {}, deletedAt: null, createdAt: new Date(), updatedAt: new Date() });
+  const rows = await journeys('p1', cp); const of = (id: string) => rows.find(r => r.topicId === id)!;
+  for (const x of [live, draft, failing, sent]) assert.equal(of(x.topic.id).state.label, (await journey(x.topic.id, cp)).state.label);
+  assert.deepEqual([live.topic.id, draft.topic.id, failing.topic.id, sent.topic.id, 'new'].map(id => of(id).next && [of(id).next!.label, of(id).next!.step]),
+    [null, ['Send for approval', 'approval'], ['Fix 1 failing case', 'cases'], ['Waits for approval', 'approval'], ['Add rules', 'rules']]);
+  const r1 = release(live.rule); env('DEV', r1.id);
+  assert.deepEqual((await journeys('p1', cp)).find(r => r.topicId === live.topic.id)!.next, { label: 'Promote to PROD', step: 'golive' });
+  db('project').find(p => p.id === 'p1').visibility = 'PRIVATE'; await assert.rejects(journeys('p1', person('out')), (e: any) => (e.statusCode ?? e.status) === 404);
+});
+
+test('a condition on a group that is in none of the lists is missing in the rules', async () => {
+  const { topic, rule } = product(); const d = { inputs: [{ id: 'i', name: 'customer.age' }], outputs: [{ id: 'o', name: 'eligible' }], rules: [{ id: 'l', inputs: ['GROUP: East'], outputs: ['yes'] }] };
+  db('rule').find(r => r.id === rule.id).definition = d; const j = await journey(topic.id, person('cp'));
+  assert.deepEqual(j.steps.rules.missing, ['"Age" uses the group "East", which is in none of the lists']); assert.equal(j.steps.rules.done, false);
+});
+
+test('the server answers the list of products', async () => {
+  const { topic } = product(); const l = (routes as any).stack.find((x: any) => x.route?.path === '/journeys'); assert.ok(l);
+  const body: any = await new Promise((ok, no) => l.route.stack.at(-1).handle({ query: { project_id: 'p1' }, user: person('cp') }, { json: ok }, no)); assert.deepEqual(body.data.map((r: any) => r.topicId), [topic.id]);
 });
 
 test('the journey is for people who can open the project', async () => {
@@ -107,6 +170,12 @@ test('a stage that names its promoters waits for them, not for everyone who rele
   assert.deepEqual((await home(ops)).toPromote, []);
   stage.promoters = 'Architecture, Ops / Release';
   assert.equal((await journey(topic.id, ops)).next!.allowed, true); assert.equal((await home(ops)).toPromote.length, 1);
+});
+
+test('the checks of a stage and its approval are two things; the last stage of an older path asks for every check where Approval was ticked', async () => {
+  const { ops } = teams(); path(); const { topic } = product(); const set = (s: any) => { db('workspace').find(w => w.id === 'ws1').settings.promotionPath = [{ name: 'DEV', approval: true }, { name: 'UAT', approval: true, gate: 'tests' }, { name: 'PROD', ...s }]; };
+  set({ gate: 'all' }); assert.deepEqual((await journey(topic.id, ops)).environments.map(e => [e.approval, e.checks]), [[true, false], [true, false], [false, true]]);
+  set({ approval: true }); assert.equal((await journey(topic.id, ops)).environments[2].checks, true); set({ gateTests: true }); assert.equal((await journey(topic.id, ops)).environments[2].checks, false); set({ gateTests: false }); assert.equal((await journey(topic.id, ops)).environments[2].checks, false);
 });
 
 test('a team limited to another project gets no work from this one', async () => {

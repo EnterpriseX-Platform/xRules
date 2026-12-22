@@ -1,10 +1,8 @@
 'use client';
-import { Modal } from '@/components/pipeline/ui';
+import { Btn, Modal, PageHead } from '@/components/pipeline/ui';
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Brain, Plus } from 'lucide-react';
-import { PageContent, PageHeader } from '@/components/layout/AppShell';
 import { EntityTable, StatusPill, Pill } from '@/components/EntityList';
 import { api } from '@/lib/api';
 import { Dropdown } from '@/components/pipeline/Dropdown';
@@ -20,7 +18,8 @@ export default function ModelsPage() {
   const mayEdit = useCan({ projectId })('models');
   const [showCreate, setShowCreate] = useState(false);
 
-  const { data: rows = [], isLoading } = useQuery({
+  const { data: rows = [], isLoading, isSuccess } = useQuery({
+    meta: { page: true },
     queryKey: ['models', projectId],
     queryFn: () => api.get<any[]>(`/models?project_id=${projectId}`),
   });
@@ -28,21 +27,14 @@ export default function ModelsPage() {
   const remove = useListRemove<any>({ queryKey: ['models', projectId], noun: 'model', name: r => `"${r.name}"`, remove: r => api.del(`/models/${r.id}`) });
 
   return (
-    <PageContent>
-      <PageHeader
-        title="Models"
-        description="Train, evaluate and publish models · used by Model Call rules"
-        stats={[{ label: 'Total', value: rows.length }]}
-        actions={mayEdit ? <button className="btn-primary" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />Register model</button> : undefined}
-      />
+    <div className="page-pad">
+      <PageHead title="Models" primary={mayEdit && <Btn onClick={() => setShowCreate(true)}>Register model</Btn>} />
       <EntityTable
         rows={rows}
         isLoading={isLoading}
         hrefFor={(m: any) => `/p/${projectId}/models/${m.id}`}
-        emptyText="No models yet"
-        emptyIcon={Brain}
-        emptyBody="Register an ML or PMML artifact, then call it from a Rule of type MODEL_CALL."
-        emptyCta={mayEdit ? <button className="btn-primary" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />Register model</button> : undefined}
+        emptyText={isSuccess ? 'No models yet. Register one, train it or import a PMML file, then use it as a step of a product' : 'The models could not be read'}
+        emptyCta={isSuccess && mayEdit ? <Btn kind="tertiary" onClick={() => setShowCreate(true)}>Register model</Btn> : undefined}
         columns={[
           {
             header: 'Model',
@@ -72,7 +64,7 @@ export default function ModelsPage() {
         />
       )}
       {remove.confirm}
-    </PageContent>
+    </div>
   );
 }
 

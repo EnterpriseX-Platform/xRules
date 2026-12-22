@@ -5,6 +5,7 @@ import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertWorkspaceAccess } from './_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { assertOutbound, isRefused, safeFetch } from '../utils/safe-fetch.js';
+import { rehearsing } from '../platform/reach-out.js';
 
 const RETRY_DELAYS_MS = [1_000, 5_000, 30_000, 5 * 60_000, 30 * 60_000]; // 5 attempts: 1s, 5s, 30s, 5m, 30m
 const DELIVERY_TIMEOUT = Number(process.env.WEBHOOK_DELIVERY_TIMEOUT_MS || 10_000);
@@ -89,14 +90,15 @@ export async function remove(id: string, user: AuthUser) {
 // Dispatcher: send an event to all matching webhooks. Fire-and-forget.
 // Caller should NOT await this — it spawns background tasks.
 export function dispatch(event: string, payload: any, opts: { workspaceId: string; ruleId?: string }) {
+  if (rehearsing()) return;                                                    // a simulation decided nothing that anybody should hear of
   setImmediate(async () => {
     try {
       const hooks = await prisma.webhook.findMany({
         where: { workspaceId: opts.workspaceId, active: true, events: { has: event } },
       });
       for (const hook of hooks) {
-        // Filter by ruleIds if specified
-        if (hook.ruleIds.length && opts.ruleId && !hook.ruleIds.includes(opts.ruleId)) continue;
+        // limited to rules: an event that names no rule is not for this one
+        if (hook.ruleIds.length && !(opts.ruleId && hook.ruleIds.includes(opts.ruleId))) continue;
         deliverWithRetry(hook, event, payload).catch(e => console.error('[webhook]', e));
       }
     } catch (e) {

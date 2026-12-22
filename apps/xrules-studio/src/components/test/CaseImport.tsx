@@ -29,16 +29,16 @@ const ROLES: { value: Col['role']; label: string }[] = [{ value: 'input', label:
 function WordPick({ value, create, head, options, onChange }: { value: string; create?: boolean; head: string; options: [string, string][]; onChange: (p: { path: string; create?: boolean }) => void }) {
   const [open, setOpen] = useState(false); const [q, setQ] = useState(''); const [hi, setHi] = useState(0);
   const box = useRef<HTMLInputElement>(null); const [at, setAt] = useState<{ left: number; top: number; width: number } | null>(null);
-  const cur = create ? `${head} (new word)` : options.find(([p]) => p === value)?.[1] || '';
+  const cur = create ? `${head} (new)` : options.find(([p]) => p === value)?.[1] || '';
   const n = norm(q);
   const hits = options.filter(([p, name]) => !n || norm(name).includes(n) || norm(p).includes(n)).slice(0, 60);
-  const items: { path: string; label: string; create?: boolean }[] = [{ path: pathFor(q || head), label: `Create word "${(q || head).trim()}"`, create: true }, ...hits.map(([p, name]) => ({ path: p, label: name }))];
+  const items: { path: string; label: string; create?: boolean }[] = [{ path: pathFor(q || head), label: `Add data "${(q || head).trim()}"`, create: true }, ...hits.map(([p, name]) => ({ path: p, label: name }))];
   const place = () => { const r = box.current?.getBoundingClientRect(); if (r) setAt({ left: r.left, top: r.bottom, width: Math.max(r.width, 260) }); };
   const pick = (it: typeof items[number]) => { onChange(it.create ? { path: it.path, create: true } : { path: it.path }); setOpen(false); setQ(''); };
   return (
     <div className="relative">
       <input ref={box} className="w-full h-10 px-3 bg-[#f4f4f4] border-b border-[#8d8d8d] text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2"
-        role="combobox" aria-expanded={open} aria-label={`Word for ${head}`} placeholder="Choose a word" value={open ? q : cur}
+        role="combobox" aria-expanded={open} aria-label={`Data for ${head}`} placeholder="Choose data" value={open ? q : cur}
         onFocus={() => { place(); setOpen(true); setHi(0); }} onBlur={() => setTimeout(() => setOpen(false), 120)}
         onChange={e => { setQ(e.target.value); setHi(0); setOpen(true); place(); }}
         onKeyDown={e => {
@@ -158,12 +158,12 @@ export function CaseImport({ projectId, topicId, outputs = [], onClose }: { proj
         </div>
       ) : (
         <div className="grid gap-3">
-          <div className="text-[14px] text-[#161616]">{rows.length} case{rows.length === 1 ? '' : 's'} · {used.filter(c => c.role === 'input').length} data · {nExp} expected · {cols.filter(c => c.role === 'name').length} name · {cols.filter(c => c.role === 'skip').length} left out
+          <div className="text-[14px] text-[#161616]">{rows.length} case{rows.length === 1 ? '' : 's'} · {used.filter(c => c.role === 'input').length} data · {nExp} expected · {cols.some(c => c.role === 'name') ? '1 name' : `named like "${caseRows(cols, rows.slice(0, 200), blank)[0]?.name}"`} · {cols.filter(c => c.role === 'skip').length} left out
             {' · '}<button type="button" className="text-[#0f62fe] hover:underline" onClick={() => setAllCols(a => !a)}>{allCols ? 'Show only the ones to check' : 'Change'}</button></div>
           {!allCols && <div className="text-[14px] text-[#525252]">{ask.length ? `${cols.length - ask.length} of ${cols.length} columns matched by name. Check these ${ask.length}:` : `All ${cols.length} columns matched by name.`}</div>}
           <div className="max-h-[52vh] overflow-auto border border-[#e0e0e0]">
             <table className="w-full text-[14px]">
-              <thead className="sticky top-0"><tr><th className={th}>Column</th><th className={th}>Example</th><th className={th}>Is</th><th className={th}>Word</th></tr></thead>
+              <thead className="sticky top-0"><tr><th className={th}>Column</th><th className={th}>Example</th><th className={th}>Is</th><th className={th}>Data</th></tr></thead>
               <tbody>{cols.map((c, i) => (allCols || ask.includes(c)) && (
                 <tr key={i} className={c.role === 'skip' ? 'text-[#8d8d8d]' : ''}>
                   <td className={td}>{c.head || `Column ${i + 1}`}{c.conf && c.conf !== 'sure' && c.path ? <div className="text-[12px] text-[#525252]">{c.conf === 'likely' ? 'Likely match' : 'Best guess'}</div> : !c.path && c.role !== 'name' ? <div className="text-[12px] text-[#525252]">No match</div> : null}</td>
@@ -176,7 +176,7 @@ export function CaseImport({ projectId, topicId, outputs = [], onClose }: { proj
               ))}</tbody>
             </table>
           </div>
-          {fresh.length > 0 && <div className="text-[14px] text-[#161616]">{fresh.length} new word{fresh.length === 1 ? '' : 's'} will be made: {fresh.map(c => c.head).join(', ')}</div>}
+          {fresh.length > 0 && <div className="text-[14px] text-[#161616]">Added to the data list: {fresh.map(c => c.head).join(', ')}</div>}
           {nExp > 0 && <label className="justify-self-start min-h-8 flex items-center gap-2 text-[14px] text-[#161616]"><Tick checked={blank} onSet={setBlank} />Empty cells must be blank</label>}
           <button type="button" className="justify-self-start h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => { setTable(null); setCols([]); }}>Read other rows</button>
         </div>

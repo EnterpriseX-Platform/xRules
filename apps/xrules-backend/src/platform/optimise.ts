@@ -13,6 +13,7 @@ import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertProjectAccess } from '../services/_access.js';
 import { assertRuleChange } from '../services/edit-any.js';
+import { rehearse } from './reach-out.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 // ------------------------------------------------------------------------------------------------ types
@@ -39,7 +40,7 @@ export interface Point { values: number[]; metrics: Metrics; feasible: boolean; 
 // ------------------------------------------------------------------------------------------------ evaluator
 /** In-process: the compiled topic (same as a batch thread) decides every row; settings come from the run's overrides. */
 export const inlineEvaluator: Evaluator = {
-  name: 'compiled topic (in process)',
+  name: 'compiled product (in process)',
   async evaluate(topicId, c, rows) {
     const { compileTopic } = await import('./topic-run.js');
     const { settingOverrides } = await import('./product-settings.js');
@@ -283,11 +284,12 @@ export async function start(projectId: string, name: string, config: OptimiseCon
   const t = await prisma.topic.findFirst({ where: { id: config.topicId, projectId: p.id, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
   for (const id of new Set(config.params.filter(x => x.kind !== 'setting').map(x => x.ruleId!))) await ruleOf(id, p.id);
   const sim = await prisma.simulation.create({ data: { name: name || `Optimise ${t.name}`, kind: 'OPTIMISE' as any, config: config as any, status: 'RUNNING', startedAt: new Date(), projectId: p.id } });
-  run(sim.id, t, config).catch(async e => { await prisma.simulation.update({ where: { id: sim.id }, data: { status: 'FAILED', finishedAt: new Date(), result: { error: String(e?.message || e) } } }).catch(() => {}); });
+  const left = new Set<string>();                                              // a search decides every row many times: no step writes or sends
+  rehearse(left, () => run(sim.id, t, config, left)).catch(async e => { await prisma.simulation.update({ where: { id: sim.id }, data: { status: 'FAILED', finishedAt: new Date(), result: { error: String(e?.message || e) } } }).catch(() => {}); });
   return fmt(sim);
 }
 
-async function run(simId: string, t: any, config: OptimiseConfig) {
+async function run(simId: string, t: any, config: OptimiseConfig, left: Set<string>) {
   const t0 = Date.now();
   const rows = await loadRows(t.projectId, config.dataset, config.sample);
   const base = await baseDefinitions(t);
@@ -304,7 +306,7 @@ async function run(simId: string, t: any, config: OptimiseConfig) {
     evaluator: evaluator.name, live: { release: base.release, metrics: live },
     current: config.params.map(p => p.current),
     points: s.points.map(pt => ({ v: pt.values, m: pt.metrics, f: pt.feasible, h: pt.how })),
-    frontier: front, candidates: top.slice(0, 25), best: ranked.find(x => x.pt.feasible)?.i ?? null,
+    frontier: front, candidates: top.slice(0, 25), best: ranked.find(x => x.pt.feasible)?.i ?? null, notPerformed: [...left],
   };
   await prisma.simulation.update({ where: { id: simId }, data: { status: 'SUCCESS', finishedAt: new Date(), result: result as any } });
 }
@@ -331,7 +333,8 @@ export async function compare(id: string, index: number, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: c.topicId, projectId: s.projectId } }); if (!t) throw new NotFoundError('Product');
   const rows = await loadRows(t.projectId, c.dataset, c.sample);
   const base = await baseDefinitions(t);
-  const [a, b] = [await evaluator.evaluate(t.id, liveCandidate(base), rows), await evaluator.evaluate(t.id, await buildCandidate(t, c.params, pt.v, base), rows)];
+  const left = new Set<string>();
+  const [a, b] = await rehearse(left, async () => [await evaluator.evaluate(t.id, liveCandidate(base), rows), await evaluator.evaluate(t.id, await buildCandidate(t, c.params, pt.v, base), rows)]);
   const ok = new Set((c.approve?.length ? c.approve : ['Approve']).map(x => String(x).toLowerCase()));
   const app = (x: RowOutcome) => !x.error && ok.has(String(x.outcome ?? '').toLowerCase());
   let nowApproved = 0, nowDeclined = 0, badsIn = 0, badsOut = 0, limitUp = 0, limitDown = 0;
@@ -346,7 +349,7 @@ export async function compare(id: string, index: number, user: AuthUser) {
     values: c.params.map((p, i) => ({ label: p.label, live: p.current, candidate: pt.v[i] })),
     live: measure(a, rows, c), candidate: measure(b, rows, c), stored: pt.m,
     moves: { nowApproved, nowDeclined, badsIn, badsOut, limitUp, limitDown },
-    outcomes: { live: outcomes(a), candidate: outcomes(b) },
+    outcomes: { live: outcomes(a), candidate: outcomes(b) }, notPerformed: [...left],
   };
 }
 

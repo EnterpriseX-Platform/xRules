@@ -12,6 +12,7 @@ test('actions the server puts together from two parts have their own words', () 
     ...['requireApproval', 'testingMode', 'allowActAs', 'actAsApprovalsCount', 'useTeams'].map(x => `tenant.safety.${x}`),
     ...['project', 'topic', 'rule', 'flow', 'api_spec'].map(x => `${x}.restore`),
   ];
+  codes.push('scorecard.create', 'scorecard.version', 'scorecard.approve', 'scorecard.reject', 'case.create', 'case.update', 'suite.create', 'suite.update', 'suite.remove', 'tenant.approval_days');
   assert.deepEqual(codes.filter(c => !hasAuditLabel(c)), []);
   assert.equal(auditLabel('unit.auto-rollback'), 'Unit rolled back by its checks');
 });

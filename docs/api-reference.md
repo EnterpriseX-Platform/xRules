@@ -125,6 +125,8 @@ FROM (
 - `variables` true: versions did not hold a rule's variables before, so the published version gets the ones the rule has now, also when an open draft changed them. Check these before upgrading.
 - The migration `20261222090000_served_versions` keeps approved changes that had left no version. It publishes no open draft, apart from the variables named above.
 - Make a new project release after the upgrade: older ones can hold drafts that were open when they were made.
+- The migration `20261223100000_review_people` adds who asked and who signed off to approval requests. Open requests are filled in by e-mail address.
+- Where approval is needed, these answer as before but no longer take effect at once: `POST /models/:id/input-map` and a change of an offer set (`waiting` in the answer), taking another version of a shared rule or a scorecard in a step (`waits: true`). A script that relied on them needs the approval as a next step.
 
 #### What a rule or flow may call
 
@@ -147,7 +149,7 @@ Returns a list in input order, each item as for one input, or `{ "error", "code"
 GET /api/v1/rules/:slugOrId/openapi.json
 ```
 
-Auto-generated from the rule's input/output schemas. Drop into any OpenAPI tooling.
+Auto-generated from the rule's input/output schemas. Drop into any OpenAPI tooling. It asks for an API key (`X-API-Key`) or a signed-in user, also at the older address `/openapi.public.json`.
 
 ## Internal / UI API — auth via JWT
 

@@ -1,6 +1,7 @@
 'use client';
 // One simulation run: progress as text while it runs, then A against B (approval rate, average limit, loss proxy),
 // segments, the swap set with a masked sample, and reasons.
+import { NotPerformed } from '@/components/simulation/NotPerformed';
 import { useState } from 'react';
 import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -55,6 +56,7 @@ export function SimRun({ id, projectId }: { id: string; projectId: string }) {
       </Panel>
 
       {s && <>
+        <NotPerformed of={s.notPerformed} className="" />
         <Panel title="A against B">
           <Table head={['', `A · ${A.label}`, `B · ${B.label}`, 'Change']}>
             <tr><Td>Approved</Td><Td mono>{n0(A.approved)}</Td><Td mono>{n0(B.approved)}</Td><Td mono>{diff(A.approved, B.approved)}</Td></tr>

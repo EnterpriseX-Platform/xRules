@@ -105,7 +105,7 @@ export async function createBulkRun(data: { projectId: string; name?: string; ta
   }
   // a topic batch (source.batch): rows stream from the source while it runs; nothing is copied into bulk_run_rows first
   if (data.source?.batch) {
-    if (data.targetType !== 'topic') throw new ValidationError('Batch mode runs a topic');
+    if (data.targetType !== 'topic') throw new ValidationError('Batch mode runs a product');
     if (!['sql', 'dataset', 'rows'].includes(data.source.kind)) throw new ValidationError('Batch mode reads a database query, a Data Set or rows');
     if (data.source.kind === 'dataset') await dataSetOf(p.id, data.source.dataset, user);
     let total = data.source.kind === 'rows' ? (data.source.rows || []).length : 0;

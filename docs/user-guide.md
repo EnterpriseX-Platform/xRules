@@ -4,10 +4,24 @@ For the people who write, approve, release and explain decisions. One page for e
 
 - [Change a cut-off and send it for approval](#change-a-cut-off-and-send-it-for-approval) (author)
 - [Decide on a change](#decide-on-a-change) (approver)
+- [When does a change reach callers?](#when-does-a-change-reach-callers) (everybody)
 - [Put a release live](#put-a-release-live) (release manager)
 - [Find why a decision was made](#find-why-a-decision-was-made) (reader)
 
 The number beside **Approvals** in the side menu and the number on the bell are the same: the changes that wait for you.
+
+The line under the name of a product shows the way to live: **Draft**, **Test**, **Approval**, **Live**. The step it is at is marked, with who has to act. Press a step to open it. The list **Products** shows the same for every product, with its **Next step**.
+
+---
+
+## When does a change reach callers?
+
+There are two ways, and the tab **Go live** of the product says which one you have.
+
+- **No release is live.** Callers get each approval at once. The approver's button says **Approve and go live**.
+- **A release is live.** Callers get the versions in that release. A rule approved after it says, for example, **Approved v2, live v1**. Version 2 reaches callers when a release that holds it goes live. A shared rule says only **Approved v2**: each product decides which version it uses.
+
+To choose the moment yourself, [put a release live](#put-a-release-live). From then on callers get what is in the release.
 
 ---
 
@@ -16,8 +30,8 @@ The number beside **Approvals** in the side menu and the number on the bell are 
 Example: the lowest income for a product goes from 15,000 to 18,000.
 
 1. Open the app **Decision**, then **Products**, and choose the product.
-2. On the tab **Rules**, open the rule that holds the cut-off.
-3. On the tab **Edit** of the rule, change the value. It is saved as a draft: callers still get the live version.
+2. On the tab **Rules**, open the rule that holds the cut-off. If another tab is open, choose **Rules** first: a product opens on the tab your team works in.
+3. On the tab **Edit** of the rule, change the value. It is saved as a draft: callers still get the live version. The list of rules then says, for example, **Draft, live v1**.
 4. Go back to the product and open the tab **Test**. Press **Run all**. Switch on **Failing only** to see what is left.
    - Choose a case to see the value it expected, the value it got, and the step that set it.
    - Grey text on a case is a note, for example that no value came in for a word. It is not a failure.
@@ -38,20 +52,23 @@ What happens next: the product waits for an approver. You cannot approve your ow
 
 ## Decide on a change
 
-1. Open the app **Approvals**. **For me** holds what waits for you, the oldest first. **All waiting** and **Decided** hold the rest.
+1. Open the app **Approvals**. **For me** holds what waits for you, the oldest first. **All waiting** and **Decided** hold the rest. If your organization set a time for approvals, the column **Due** says when, and what is overdue.
 2. Open a request. **What changes** shows what is live beside what it becomes, line by line.
    - A new release may also show **Changes callers do not get yet**: changes to a product that nobody approved so far. Approving the release does not approve them.
+   - **Also taken along** lists shared content, such as a list or a reason, that changed since the last approval and goes with this one.
+   - A new version of a model or a scorecard shows its figures or lines beside the live version.
+   - **Model change** holds new offers, or new names of the data a model reads. Callers get it when it is approved.
    - A roll back names both releases over the two columns.
 3. In the panel **Checks and discussion**, read **Why**, the test cases and any simulation. A red line **Cannot be approved yet** says what is missing.
 4. Decide with the buttons at the top right:
-   - **Approve**. The button says when approving does more, for example **Approve and put live**.
+   - **Approve**. The button says when approving does more: **Approve and go live** when callers get the change at once, **Approve and put live** for a release.
    - **Send back**. Write the reason first, in **Reason or comment**.
    - **Sign off**, for the validation team, where a sign-off comes before the approval.
    - **Comment**, under the text box, asks a question without deciding.
 
-What happens next: the next request that waits for you opens. An approved rule or product is the approved version from now on. Callers get it when a release that holds it is put live.
+What happens next: the next request that waits for you opens. With no release live, callers get an approved rule or product at once. With a release live, they get it when a release that holds it goes live. See [When does a change reach callers?](#when-does-a-change-reach-callers)
 
-The person who asked can take a request back with **Withdraw**.
+The person who asked can take a request back with **Withdraw**. A rule or product is a draft again; for a scorecard or a learning model, make a new version to ask again.
 
 ---
 
@@ -60,17 +77,17 @@ The person who asked can take a request back with **Withdraw**.
 1. Open the app **Release Center**, then **Releases**.
 2. **Ready to release** lists what is approved and in no release yet. Press **Create release from … approved changes**, check the name, and press **Make release**.
 3. In the table of stages, find the stage to fill, for example UAT. Press **See move** in its row.
-4. Read what changes there and the **Checks**. A check marked **Blocks** has to be solved first. A link on a check opens the product.
-5. Press **Promote to …**.
+4. Read what changes there and the **Checks**. A check marked **Blocks** has to be solved first. A link on a check opens the product. **Promotion path** says what each stage checks: **No checks**, **Test cases** or **All checks**.
+5. Press **Promote to …**. Where the stage has **Approval** ticked on the promotion path, the button says **Ask to promote to …**: somebody else decides under **Approvals**, and the release goes live there when it is approved.
 6. Do the same for the next stage, up to production. Production asks you to confirm.
 
 The state **Up to date** says that a stage has the newest release of the stage before it, **Behind** that a newer one can move there.
 
-To see one product only, open it and choose the tab **Go live**: **Approved, not in a release**, **Release that holds it**, **Next**, and the release in each environment.
+To see one product only, open it and choose the tab **Go live**: **What callers get**, **Next**, the release that holds it, and the release in each environment. With a release live it also lists **Approved, not in a release**.
 
 **Going back.** On **Releases**, open the menu **…** in the row of the environment, choose **Roll back to …**, write **Why**, and press **Submit for approval**. An approver decides. The older release answers callers after that.
 
-**From another server.** Open **More**, **Export / Import**. Before you import, the page lists what is new, what changes, and under **Stays as it is** what the import leaves alone, such as live settings.
+**From another server.** Open **More**, **Export / Import**. Before you import, the page lists what is new, what changes, and under **Stays as it is** what the import leaves alone, such as live settings. Tick **Leave out** on a row you do not want. A red line on a row says why it cannot be imported.
 
 ---
 

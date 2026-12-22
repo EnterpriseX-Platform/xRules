@@ -1,5 +1,5 @@
 'use client';
-import { BulkBar, SelectBox, useSelection } from '@/components/ui/frame';
+import { BulkBar, SelectBox, useSelection, type FrameHeadProps } from '@/components/ui/frame';
 import { useSearchParams } from 'next/navigation';
 // The project's reason codes: code, text, outcome and priority (1 = most important). Decision lines add them
 // with "then add reason"; the decision returns every code raised, the top one and its outcome.
@@ -43,7 +43,7 @@ function ImportReasons({ projectId, have, onClose }: { projectId: string; have: 
     onSuccess: r => { qc.invalidateQueries({ queryKey: ['reasons', projectId] }); afterSharedSave(qc, r); onClose(); } });
   const neu = ok.filter(r => !have.some(h => h.code === r.code)).length;
   return (
-    <Modal title="Import reason codes" wide="xl" onClose={onClose} onSubmit={rows ? () => go.mutate() : () => read(paste)}
+    <Modal title="Import reasons" wide="xl" onClose={onClose} onSubmit={rows ? () => go.mutate() : () => read(paste)}
       submitLabel={rows ? [neu ? `Add ${neu}` : '', ok.length - neu ? `update ${ok.length - neu}` : ''].filter(Boolean).join(', ').replace(/^u/, 'U') || 'Import' : 'Read rows'}
       submitDisabled={rows ? !ok.length || go.isPending : !paste.trim()} error={err || (go.error ? String((go.error as any).message) : null)}>
       {!rows ? (
@@ -77,7 +77,7 @@ function OutcomeInput({ value, onChange, label = 'Outcome', placeholder = 'Decli
   );
 }
 
-export function ReasonCodes({ projectId }: { projectId: string }) {
+export function ReasonCodes({ projectId, head }: { projectId: string; head?: (h: Pick<FrameHeadProps, 'primary' | 'actions' | 'more'>) => React.ReactNode }) {
   const qc = useQueryClient(); const mayEdit = useCan({ projectId })('data');
   const pickR = useSelection<string>();
   const { data: rows = [] } = useReasons(projectId);
@@ -94,7 +94,7 @@ export function ReasonCodes({ projectId }: { projectId: string }) {
   const edit = (r: Reason) => { save.reset(); setF({ ...r, result: r.result || '', priority: String(r.priority) }); };
   return (
     <div className="space-y-4">
-      {mayEdit && <div className="flex gap-2"><Btn onClick={() => { save.reset(); setF(blank); }}>Add reason</Btn><Btn kind="tertiary" onClick={() => setImporting(true)}>Import Excel</Btn></div>}
+      {head?.({ primary: mayEdit && <Btn onClick={() => { save.reset(); setF(blank); }}>Add reason</Btn>, actions: mayEdit && <Btn kind="tertiary" onClick={() => setImporting(true)}>Import Excel</Btn> })}
       {importing && mayEdit && <ImportReasons projectId={projectId} have={rows} onClose={() => setImporting(false)} />}
       {mayEdit && <BulkBar count={pickR.size} actions={[{ label: 'Remove selected', onClick: () => { (rows as any[]).filter((r: any) => pickR.has(r.id)).forEach((r: any) => remove.request(r)); pickR.clear(); } }]} onCancel={pickR.clear} />}
       <Table head={[...(mayEdit ? [''] : []), 'Code', 'Reason', 'Outcome', 'Sent as', 'Order', '']}>

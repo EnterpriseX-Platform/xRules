@@ -82,18 +82,18 @@ export async function task(
   user: AuthUser,
 ) {
   const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } });
-  if (!t) throw new ValidationError('Topic not found');
+  if (!t) throw new ValidationError('Product not found');
   await assertProjectAccess(t.projectId, user);
   let ctx = await topicContext(t.id, t.projectId);
-  let ask = '';
+  let ask = ''; const left = new Set<string>();
   if (data.task === 'explain_case') {
     const q = String(data.text || '').trim();
     if (!q) throw new ValidationError('Type the case name, for example New12');
     const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: t.id }, select: { id: true, name: true, input: true, lastResult: true } });
     const c = cases.find(x => x.name.toLowerCase() === q.toLowerCase()) || cases.find(x => x.name.toLowerCase().includes(q.toLowerCase()));
-    if (!c) throw new ValidationError(`No case named '${q}' in this topic`);
-    const { runTopic } = await import('../platform/topic-run.js');
-    const r = await runTopic(t.id, c.input || {}, { run: { projectId: t.projectId, userId: user.userId } });
+    if (!c) throw new ValidationError(`No case named '${q}' in this product`);
+    const { runTopic } = await import('../platform/topic-run.js'); const { rehearse } = await import('../platform/reach-out.js');
+    const r = await rehearse(left, () => runTopic(t.id, c.input || {}, { run: { projectId: t.projectId, userId: user.userId } }));   // looking at a case sends nothing
     const failed = (((c.lastResult as any)?.checks) || []).filter((x: any) => !x.ok).map((x: any) => x.message);
     const steps = r.trace.map((s: any) => {
       const bits = [s.name];
@@ -119,7 +119,7 @@ export async function task(
   } else throw new ValidationError('Unknown task');
   const system = TASK_SYSTEM.replace('{{CTX}}', ctx);
   const out = await complete(system, [{ role: 'user', content: ask }], t.projectId, user, { use: data.task });
-  return { ...out, task: data.task };
+  return { ...out, task: data.task, ...(left.size && { notPerformed: [...left] }) };
 }
 
 /** Steps, decisions (with their lines in short form), reason codes and the last test run of a topic. */

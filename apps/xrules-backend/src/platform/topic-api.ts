@@ -80,7 +80,7 @@ export async function exposeTopic(topicId: string, body: { basePath?: string; na
   // by default a product joins the common decision gateway; mode "own" (or an own address) gives it a flow of its own
   if (body.mode !== 'own' && !body.basePath && !body.operationPath && body.version === undefined) return (await import('./gateway-flow.js')).addToGateway(topicId, { publish: body.publish }, user);
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
-  if (!t) throw new NotFoundError('Topic');
+  if (!t) throw new NotFoundError('Product');
   await assertEdit(t.projectId, user, 'integration');
   // what the user typed is checked as typed (lowercase, a-z 0-9 dashes); without it the topic name gives the default
   const OP_PATH = specs.checkOpPath(body.operationPath ? String(body.operationPath) : 'decide');
@@ -117,7 +117,7 @@ export async function exposeTopic(topicId: string, body: { basePath?: string; na
     const ws = (await prisma.project.findUnique({ where: { id: t.projectId } }))!.workspaceId;
     let bp = basePath;
     if (!bp) { const base = generateSlug(t.name) || 'decision'; bp = base; let n = 1; while (await prisma.apiSpec.findFirst({ where: { basePath: bp, version: version || 1, workspaceId: ws } })) bp = `${base}-${++n}`; }
-    const s = await specs.create({ projectId: t.projectId, name: body.name || `${t.name} decision API`, basePath: bp, version: version || 1, description: `Runs the topic "${t.name}" on the applicant data and returns the decision.` }, user);
+    const s = await specs.create({ projectId: t.projectId, name: body.name || `${t.name} decision API`, basePath: bp, version: version || 1, description: `Runs the product "${t.name}" on the applicant data and returns the decision.` }, user);
     specId = s.id;
     const op = await specs.addOperation(specId, { method: 'POST', path: OP_PATH, summary: `Decide ${t.name}`, requestSchema, responseSchema }, user);
     opId = op.id;

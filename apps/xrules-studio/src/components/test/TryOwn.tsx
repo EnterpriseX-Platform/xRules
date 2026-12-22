@@ -5,7 +5,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, simulationsApi } from '@/lib/api';
 import { FmtInput } from '@/components/ui/FmtInput';
-import { Fold, StepList, ValueRows } from '@/components/topic/CaseDetail';
+import { Fold, StepList } from '@/components/topic/CaseDetail';
+import { SetRows } from './SetBy';
 import { answerRows, expectedFrom, readPath, stepErrors } from '@/lib/product-test';
 import { fromText, toText, type Field } from './FieldsEditor';
 import { useKeptState } from './kept';
@@ -57,8 +58,8 @@ export function TryOwnBody({ own, fields, label, decisions, names, canKeep = tru
         {out?.error && <div className="text-[14px] text-[#da1e28] break-words">{out.error}</div>}
         {out && !out.error && <div className="space-y-4">
           <section><h3 className="m-0 mb-1 text-[14px] font-semibold text-[#161616]">Answer</h3>
-            <ValueRows label={label} rows={own.ruleId ? rows : rows.filter(([k]) => ['outcome', 'decisionResult', 'reasons', 'reasonText'].includes(k))} />
-            {!own.ruleId && rows.length > 0 && <Fold title={`all ${rows.length} values`}><ValueRows label={label} rows={rows} /></Fold>}</section>
+            <SetRows projectId={own.projectId} trace={out.trace} decisions={decisions} label={label} rows={own.ruleId ? rows : rows.filter(([k]) => ['outcome', 'decisionResult', 'reasons', 'reasonText'].includes(k))} />
+            {!own.ruleId && rows.length > 0 && <Fold title={`all ${rows.length} values`}><SetRows projectId={own.projectId} trace={out.trace} decisions={decisions} label={label} rows={rows} /></Fold>}</section>
           {out.trace && <StepList projectId={own.projectId} trace={out.trace} label={label} decisions={decisions} />}
           {canKeep && <KeepAsCase own={own} names={names} />}
         </div>}

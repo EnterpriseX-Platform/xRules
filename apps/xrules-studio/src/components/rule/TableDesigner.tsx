@@ -97,7 +97,7 @@ export function TableDesigner({ definition, onChange, shown, label = (k: string)
                 {hasOr && <td className={`${td} !px-2 text-[#525252]`}><span className="block truncate max-w-[260px]" title={say(r)}>{say(r)}</span></td>}
                 {outputs.map((c, ci) => { const v = r.outputs?.[ci]; const odd = w.resultKind(v, c?.type) === 'unknown' && !!words;
                   return <td key={ci} className={`${td} ${ci === 0 ? 'border-l-2 border-l-[#8d8d8d]' : ''}`}>
-                    <EditText value={resultOf(v)} aria-label={`${label(colName(c))}, line ${n}`} title={odd ? 'Not a word: put text in quotes, or type the name of a word' : resultOf(v) || undefined}
+                    <EditText value={resultOf(v)} aria-label={`${label(colName(c))}, line ${n}`} title={odd ? 'No data with this name: put text in quotes, or type the name of the data' : resultOf(v) || undefined}
                       className={`${FIELD} !h-10 ${typeof v === 'number' ? 'text-right' : ''} ${odd ? '!text-[#da1e28]' : ''}`} onDone={t => onChange(setCell(latest.current, ri, 'outputs', ci, w.toResult(t)))} /></td>; })}
                 {hasWhy && <td className={`${td} !px-2`}><span className="block truncate max-w-[260px]" title={why(r)}>{why(r)}</span></td>}
                 {hasState && <td className={`${td} !px-2 text-[13px] ${changed!.get(ri) === 'New' ? 'text-[#198038]' : 'text-[#0043ce]'}`}>{changed!.get(ri) || ''}</td>}
@@ -165,9 +165,11 @@ function CondCell({ text, name, values, names, wrong, read, onDone }: { text: st
 }
 
 /** The field and type of a column, for a new one (`ci` null) and for one that is there. */
-export function ColumnForm({ def, side, ci, schema, label, terms, onSave, onClose }: {
+export function ColumnForm({ def, side, ci, schema, label, terms, onSave, onClose, ask }: {
   def: TableDef; side: Side; ci: number | null; schema?: any; label: (p: string) => string; terms: { path: string; type: string }[]; onSave: (d: TableDef) => void; onClose: () => void;
+  /** draws the request to IT for a name that is no data yet */ ask?: (name: string, onDone: (path: string) => void, onClose: () => void) => React.ReactNode;
 }) {
+  const [asking, setAsking] = useState(false);
   const col = ci === null ? null : (def[side] || [])[ci];
   const [name, setName] = useState(col ? colName(col) : ''); const [type, setType] = useState<string>(col?.type || 'string'); const [err, setErr] = useState('');
   const paths = Array.from(new Set([...Object.keys(schema?.properties || {}), ...terms.map(t => t.path)]));
@@ -179,10 +181,14 @@ export function ColumnForm({ def, side, ci, schema, label, terms, onSave, onClos
     const base = ci === null ? addColumn(def, side, n) : def; const next = setColumn(base, side, ci ?? (base[side] || []).length - 1, { name: n, type });
     if (next) { onSave(next); onClose(); }
   };
+  // a column read from data nobody sends yet: ask for it here and go on with the column
+  const unknown = !!ask && side === 'inputs' && !!name.trim() && !paths.includes(name.trim());
+  if (asking && ask) return <>{ask(name.trim(), path => { setName(path); setAsking(false); }, () => setAsking(false))}</>;
   const what = side === 'inputs' ? 'condition' : 'result'; const cap = 'block text-[12px] text-[#525252] mb-1.5';
   return (
     <Modal title={col ? `Change column ${label(colName(col))}` : `Add ${what}`} submitLabel={col ? 'Save' : 'Add'} onClose={onClose} onSubmit={save} error={err || null}>
-      <div><label htmlFor="col-field" className={cap}>Field</label><ValueCombo id="col-field" block value={label(name) || name} values={Array.from(byWord.keys())} placeholder="Choose or type a field" onChange={pick} className="input w-full" /></div>
+      <div><label htmlFor="col-field" className={cap}>Field</label><ValueCombo id="col-field" block value={label(name) || name} values={Array.from(byWord.keys())} placeholder="Choose or type a field" onChange={pick} className="input w-full" />
+        {unknown && <button type="button" className="mt-1 h-8 text-[14px] text-[#0f62fe] hover:underline" onClick={() => setAsking(true)}>Ask IT for this data</button>}</div>
       <div><span className={cap}>Type</span><Select aria-label="Type" value={type} onChange={e => setType(e.target.value)}>{!TYPES.some(t => t[0] === type) && <option value={type}>{type}</option>}{TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></div>
     </Modal>
   );

@@ -1117,11 +1117,14 @@ model ReviewRequest {
   // PENDING | APPROVED | REJECTED | WITHDRAWN
   status       String    @default("PENDING")
   submittedBy  String
+  // the person behind submittedBy: an e-mail address can change while the request waits
+  submittedById String?
   reviewedBy   String?
   note         String?
   decisionNote String?
   // validation sign-off on the evidence, before approval (models area)
   signedOffBy  String?
+  signedOffById String?
   signedOffAt  DateTime?
   signOffNote  String?
   // test run and simulation results attached when submitting

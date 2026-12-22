@@ -53,7 +53,7 @@ export async function routes(projectId: string): Promise<Routes> {
   const hit = table.find(x => x.projectId === projectId && Date.now() - x.at < 10_000);
   if (hit) return hit.map;
   const ts = await prisma.topic.findMany({ where: { projectId, deletedAt: null }, orderBy: { createdAt: 'asc' } });
-  const approval = await reviewRequired(projectId); const map = new Routes(approval);
+  const approval = await reviewRequired(projectId); const map = new Routes(approval); const waiting: [string, Route][] = [];
   for (const row of ts) {
     const g = (row.settings as any)?.gateway;
     if (!g?.enabled) continue;
@@ -62,7 +62,10 @@ export async function routes(projectId: string): Promise<Routes> {
     const slug = productSlug(t); const r: Route = { product: slug, topicId: t.id, name: t.product || t.name, requestSchema: g.requestSchema, before: g.before || [], after: g.after || [] };
     if (!map.has(slug)) map.set(slug, r);
     for (const a of (g.aliases || []) as string[]) if (a !== slug && !map.old.has(a)) map.old.set(a, r);
+    // renamed before the approved address was noted: callers may use the new name already, so it answers too, unless another product has it
+    if (kept && !(g.aliases || []).includes(slug) && productSlug(row) !== slug) waiting.push([productSlug(row), r]);
   }
+  for (const [name, r] of waiting) if (!map.has(name) && !map.old.has(name)) map.old.set(name, r);
   table = [...table.filter(x => x.projectId !== projectId), { at: Date.now(), projectId, map }];
   return map;
 }
@@ -74,6 +77,11 @@ export function keepAddress(settings: any, kept: ProductContent | null, next: Na
   const g = settings?.gateway; const now = kept && productSlug(kept);
   if (!g?.enabled || !now || now === productSlug(next) || (g.aliases || []).includes(now)) return null;
   return { ...settings, gateway: { ...g, aliases: [...(g.aliases || []), now] } };
+}
+/** Just before a new name is approved: the address in use is kept for a product that was renamed before addresses were noted. */
+export async function noteAddress(topicId: string) {
+  const t = await prisma.topic.findUnique({ where: { id: topicId } }); const settings = t && keepAddress(t.settings, keptOf(t), t);
+  if (settings) await prisma.topic.update({ where: { id: topicId }, data: { settings } });
 }
 /** An address that callers still use for a renamed product is not given to another one. */
 export async function assertAddressFree(projectId: string, topicId: string, slug: string) {
@@ -147,7 +155,7 @@ async function findGateway(projectId: string) {
 /** Add a topic to the project's decision gateway (creating the gateway the first time) and publish it. */
 export async function addToGateway(topicId: string, body: { requestSchema?: any; before?: string[]; after?: string[]; publish?: boolean }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
-  if (!t) throw new NotFoundError('Topic');
+  if (!t) throw new NotFoundError('Product');
   await assertEdit(t.projectId, user, 'integration');
   const { schemasFor } = await import('./topic-api.js');
   const { requestSchema } = await schemasFor(t);

@@ -74,7 +74,7 @@ function valueArg(text: string, n: Names): Arg {
   if (n.kind === 'date' && !formula) return date8(t) ? { arg: /\//.test(t) ? dateText(t) : t } : bad(REL.test(t) ? 'Use >=, > , <= or < with this date' : 'Not a date, such as 2024-01-31');
   if (n.kind === 'boolean') { const b = /^(yes|y|true)$/i.test(t) ? 'true' : /^(no|n|false)$/i.test(t) ? 'false' : ''; return b ? { arg: b } : bad('Yes or no'); }
   if (formula || sum) return { arg: (n.toPaths || (x => x))(t) };
-  if (/[*×÷]/.test(t) && /[A-Za-z]/.test(t)) return bad('No word of this name. Put text in quotes');
+  if (/[*×÷]/.test(t) && /[A-Za-z]/.test(t)) return bad('No data with this name. Put text in quotes');
   return { arg: isNumText(t) ? plainNum(t) : quoted(t) };
 }
 /** What "at least", "more than", "at most" and "less than" compare with: a number, a date, a word or a small formula. */
@@ -84,7 +84,7 @@ function orderArg(text: string, n: Names): Arg {
   if (isNumText(t)) return n.kind === 'date' ? bad('Not a date, such as 2024-01-31') : { arg: plainNum(t) };
   const words = /[A-Za-z\u0080-\uffff]/.test(t) && !/^\d+[A-Za-z]/.test(t);
   if ((words && hasWord(t, n)) || (/[*/+()×÷]|\s-\s/.test(t) && /^[\d\s.,*/+()×÷-]+$/.test(t))) return { arg: (n.toPaths || (x => x))(t) };
-  return bad(words ? 'No word of this name' : n.kind === 'date' ? 'Not a date, such as 2024-01-31' : n.kind === 'number' ? 'Not a number' : 'Not a number or a date');
+  return bad(words ? 'No data with this name' : n.kind === 'date' ? 'Not a date, such as 2024-01-31' : n.kind === 'number' ? 'Not a number' : 'Not a number or a date');
 }
 /** The values of "is any of", for a box that takes only such values and for a condition typed whole. */
 export function readList(text: string, n: Names = {}): { list: string[] } | Problem {

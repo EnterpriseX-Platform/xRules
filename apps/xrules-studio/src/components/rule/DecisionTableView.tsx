@@ -12,6 +12,7 @@ import { AggregateWord, listsOf } from '@/components/vocab/AggregateWord';
 import { useReasons } from '@/components/vocab/ReasonCodes';
 import { api } from '@/lib/api';
 import { toastRemoved, useLocalRemove } from '@/lib/listRemove';
+import { AskForData } from '@/components/vocab/AskForData';
 import { showValue, useTerms } from '@/lib/terms';
 import { useTopicMakes } from '@/lib/topicMakes';
 import { useReadOnly } from './ReadOnly';
@@ -63,6 +64,9 @@ export function DecisionTableView({ rule, projectId, onChange }: { rule: any; pr
     await qc.invalidateQueries({ queryKey: ['vocab', projectId] });
     return t?.path || path;
   };
+  // a name nobody has: the request to IT is opened with it, and the line goes on with the data once it is sent
+  const [ask, setAsk] = useState<{ name: string; done: (path: string | null) => void } | null>(null);
+  const askFor = (name: string) => new Promise<string | null>(done => setAsk({ name, done }));
   const linkMade = async (path: string, name: string) => {
     if (!terms.some(t => t.path === path)) { await api.post<any>('/platform/vocabulary', { projectId, term: name, path, type: 'number' }); await qc.invalidateQueries({ queryKey: ['vocab', projectId] }); }
     return path;
@@ -150,7 +154,7 @@ export function DecisionTableView({ rule, projectId, onChange }: { rule: any; pr
         </div>}
       <FindingsLine about={about} onAbout={readOnly ? undefined : () => setOpen('setup')} removed={changes.removed} findings={findings} onLine={goLine} used={oc.named ? { name: oc.open?.name || 'The open case', lines: oc.lines } : null} />
       {view === 'sentence'
-        ? <RuleSentences def={def} onChange={change} shown={shown} first={pg === 0} label={label} term={term} terms={terms} words={words} onAddTerm={addTerm} reasons={reasons} changed={changes.of} hit={hit} gone={gone} onRestore={restore} onRemoveLine={removeSentence} onCopyLine={copy} made={tm.made} alsoSetBy={tm.alsoSetBy} onLinkMade={linkMade} />
+        ? <RuleSentences def={def} onChange={change} shown={shown} first={pg === 0} label={label} term={term} terms={terms} words={words} onAddTerm={addTerm} onAskFor={askFor} reasons={reasons} changed={changes.of} hit={hit} gone={gone} onRestore={restore} onRemoveLine={removeSentence} onCopyLine={copy} made={tm.made} alsoSetBy={tm.alsoSetBy} onLinkMade={linkMade} />
         : <TableDesigner definition={withColumns(def, rule.inputSchema, rule.outputSchema)} onChange={change} shown={shown} label={label} words={words} reasons={reasons} valuesOf={(n: string) => term(n)?.values || []} changed={changes.of} hit={hit} sel={sel} onColumn={(side, ci) => setColumn({ side, ci })} onCopyLine={copy} onRemoveLines={removeRows} />}
       {!shown.length && <div className="px-4 py-6 bg-white border border-t-0 border-[#e0e0e0] text-[14px] text-[#161616]"><p className="m-0 mb-3">{none}</p>
         {rules.length ? <button type="button" className="h-8 px-4 border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white" onClick={() => { setFind(''); setChangedOnly(false); }}>Show all lines</button>
@@ -166,7 +170,8 @@ export function DecisionTableView({ rule, projectId, onChange }: { rule: any; pr
       {open === 'setup' && <Setup def={def} lists={lists} label={label} onClose={() => setOpen(null)} onSave={p => { change(setPerItem({ ...latest.current, hitPolicy: p.policy }, p.list, p.rollup)); setOpen(null); }} />}
       {open === 'total' && <AggregateWord projectId={projectId} onClose={() => setOpen(null)} />}
       {open === 'import' && <ImportLines def={def} label={label} terms={terms} toPaths={words.toPaths} onAddTerm={addTerm} onClose={() => setOpen(null)} onDone={imported} />}
-      {column && <ColumnForm def={withColumns(def, rule.inputSchema, rule.outputSchema)} {...column} schema={column.side === 'inputs' ? rule.inputSchema : rule.outputSchema} label={label} terms={terms} onClose={() => setColumn(null)} onSave={change} />}
+      {column && <ColumnForm def={withColumns(def, rule.inputSchema, rule.outputSchema)} {...column} schema={column.side === 'inputs' ? rule.inputSchema : rule.outputSchema} label={label} terms={terms} onClose={() => setColumn(null)} onSave={change} ask={(name, onDone, onClose) => <AskForData projectId={projectId} topicId={rule.topicId || undefined} ruleId={rule.id} name={name} onDone={onDone} onClose={onClose} />} />}
+      {ask && <AskForData projectId={projectId} topicId={rule.topicId || undefined} ruleId={rule.id} name={ask.name} onDone={path => { setAsk(null); ask.done(path); }} onClose={() => { setAsk(null); ask.done(null); }} />}
     </div>
   );
 }

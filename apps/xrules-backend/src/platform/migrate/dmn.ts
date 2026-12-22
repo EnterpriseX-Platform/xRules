@@ -110,7 +110,7 @@ export const dmn: Importer = {
       }
     }
     for (const x of all(defs, 'businessKnowledgeModel')) row(x.attrs.name || x.attrs.id, 'business knowledge model', '-', 'unmapped', 'BKMs are not imported; inline the logic in the decision');
-    for (const x of all(defs, 'decisionService')) row(x.attrs.name || x.attrs.id, 'decision service', '-', 'unmapped', 'the topic API serves the whole topic');
+    for (const x of all(defs, 'decisionService')) row(x.attrs.name || x.attrs.id, 'decision service', '-', 'unmapped', 'the product API serves the whole product');
     for (const x of all(defs, 'inputData')) row(x.attrs.name, 'input data', `word "${x.attrs.name}"`, 'mapped');
     for (const x of all(defs, 'knowledgeSource')) row(x.attrs.name || x.attrs.id, 'knowledge source', '-', 'partial', 'kept in the report only');
     // DRD order: required decisions first

@@ -40,8 +40,8 @@ export function ImportLines({ def, onDone, label, terms, toPaths, onAddTerm, onC
       <div className="flex flex-wrap gap-px"><button type="button" disabled={!ready} className={`${btn} bg-[#0f62fe]`} onClick={() => run(src, 'add')}>{n ? `Add to the ${n.toLocaleString()} line${n === 1 ? '' : 's'}` : 'Add the lines'}</button>
         {n > 0 && <button type="button" disabled={!ready} className={`${btn} bg-[#393939]`} onClick={() => run(src, 'replace')}>Replace {n === 1 ? 'the line' : `all ${n.toLocaleString()} lines`}</button>}</div>
       {unknown && <Notice kind="warning"><div className="flex flex-wrap items-center gap-2">
-        <span className="flex-1 min-w-[240px]">No word for {unknown.names.map(x => `"${x}"`).join(', ')}</span>
-        {onAddTerm && <button type="button" disabled={making} className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" onClick={make}>{making ? 'Creating' : `Create ${unknown.names.length === 1 ? 'the word' : `${unknown.names.length} words`}`}</button>}
+        <span className="flex-1 min-w-[240px]">No data named {unknown.names.map(x => `"${x}"`).join(', ')}</span>
+        {onAddTerm && <button type="button" disabled={making} className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" onClick={make}>{making ? 'Adding' : `Add ${unknown.names.length === 1 ? 'it' : `all ${unknown.names.length}`}`}</button>}
         <button type="button" className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => run(unknown.src, unknown.mode, {}, true)}>Leave them out</button></div></Notice>}
     </Modal>
   );

@@ -21,7 +21,7 @@ export function ruleHref(base: string, tab: RuleTab, now: { get(k: string): stri
   return `${base}${tab === 'definition' ? '' : tab === 'test' ? '/tests' : '/versions'}${q ? `?${q}` : ''}`;
 }
 
-export type RuleState = { tone: 'pass' | 'attn' | 'draft'; words: string; /** followed by which version is live (DraftLine) */ live: boolean };
+export type RuleState = { tone: 'pass' | 'attn' | 'draft'; words: string; /** followed by what is approved and what callers get (headState) */ live: boolean };
 /** One state: what stops the rule or who it waits for first, else draft or live. */
 export function ruleState(r: { status?: string | null; reviewState?: string | null; locked?: boolean; type?: string | null }, signedOff?: boolean): RuleState {
   const st = String(r.status || '').toLowerCase(), rv = String(r.reviewState || '').toUpperCase();
@@ -35,8 +35,9 @@ export function ruleState(r: { status?: string | null; reviewState?: string | nu
 }
 
 type Version = { version: number; status?: string; definition?: any };
+/** The newest approved version: a draft that is thrown away goes back to it. What callers get is with the product's journey. */
 export const liveVersion = (vs: Version[]) => Math.max(0, ...vs.filter(v => String(v.status).toLowerCase() === 'published').map(v => Number(v.version)));
-/** The version to compare one with when nobody chose: the live one for a draft, else the last one before it whose content differs. */
+/** The version to compare one with when nobody chose: the approved one for a draft, else the last one before it whose content differs. */
 export function compareWith(v: number, vs: Version[], draft?: number): number | null {
   const live = liveVersion(vs); if (v === draft && live && live !== v) return live;
   const older = vs.filter(x => Number(x.version) < v).sort((a, b) => b.version - a.version); const me = vs.find(x => Number(x.version) === v);

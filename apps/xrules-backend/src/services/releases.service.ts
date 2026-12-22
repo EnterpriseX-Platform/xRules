@@ -1,6 +1,6 @@
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
-import { assertProjectAccess } from './_access.js';
+import { assertView } from './_access.js';
 import { assertProjectReleaser, assertReleaser } from '../platform/promotion.js';
 import type { AuthUser } from '../middleware/auth.js';
 
@@ -16,7 +16,7 @@ const fmt = (r: any) => ({
 });
 
 export async function list(projectIdOrSlug: string, user: AuthUser) {
-  const project = await assertProjectAccess(projectIdOrSlug, user);
+  const project = await assertView(projectIdOrSlug, user, 'release');
   const rows = await prisma.release.findMany({ where: { projectId: project.id }, orderBy: { createdAt: 'desc' } });
   // unit releases have their own page (Release units)
   return rows.filter(r => (r.manifest as any)?.format !== 'xrules-unit-release').map(fmt);
@@ -25,7 +25,7 @@ export async function list(projectIdOrSlug: string, user: AuthUser) {
 export async function get(id: string, user: AuthUser) {
   const r = await prisma.release.findUnique({ where: { id }, include: { pinnedIn: true } });
   if (!r) throw new NotFoundError('Release');
-  await assertProjectAccess(r.projectId, user);
+  await assertView(r.projectId, user, 'release');
   return { ...fmt(r), pinnedIn: r.pinnedIn.map(e => ({ id: e.id, slug: e.slug, name: e.name })) };
 }
 

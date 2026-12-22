@@ -196,10 +196,11 @@ export async function restoreFlow(id: string, was: { status?: string; topicId?: 
   return { restored: id };
 }
 
-export async function publishFlow(id: string, message: string | undefined, user: AuthUser) {
+/** approved: carried out for a request that somebody just approved, so the rights of whoever it is done for are not asked again. */
+export async function publishFlow(id: string, message: string | undefined, user: AuthUser, o: { approved?: boolean } = {}) {
   const flow = await prisma.flow.findUnique({ where: { id } });
   if (!flow) throw new NotFoundError('Flow');
-  await (await import('../platform/teams.js')).assertPublisher('decision_flow', id, flow.projectId, user);
+  if (!o.approved) await (await import('../platform/teams.js')).assertPublisher('decision_flow', id, flow.projectId, user);
   // decision, trigger and API flows go live only through approval, as rules do
   if (flow.kind === 'DECISION' || flow.kind === 'TRIGGER' || flow.kind === 'API') {
     const { assertPublishable } = await import('./governance.service.js');

@@ -10,14 +10,15 @@ import { Btn, Input, Modal, TableBox } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { OverflowMenu, Status, type MenuItem } from '@/components/ui/frame';
 import { AddStep, type useStages } from './TopicStages';
+import type { Journey } from './TopicJourney';
 
 export const ruleHrefOf = (projectId: string, d: any, line?: number) => d.kind === 'flow' ? `/p/${projectId}/flows/${d.id}` : `/p/${projectId}/rules/${d.id}${line ? `?line=${line}` : ''}`;
 const lastKey = (topicId: string) => `xr-rule-opened:${topicId}`;
 const A = 'text-[#0f62fe] hover:underline';
 const FEW = 5;
 
-export function RuleList({ projectId, topic, groups, cases, label, q, failing, focus, canWrite, st, onFocus, onShow, onAdd, onAll, onFailingCases }: {
-  projectId: string; topic: any; groups: Group[]; cases: any[]; label: (p: string) => string; /** what is typed in Find */ q: string; failing: boolean;
+export function RuleList({ projectId, topic, groups, cases, now, label, q, failing, focus, canWrite, st, onFocus, onShow, onAdd, onAll, onFailingCases }: {
+  projectId: string; topic: any; groups: Group[]; cases: any[]; /** what is approved and what callers get, per rule */ now?: Journey['items']; label: (p: string) => string; /** what is typed in Find */ q: string; failing: boolean;
   focus?: string; canWrite: boolean; st: ReturnType<typeof useStages>; onFocus: (id: string) => void; /** opens the full view of a rule or a step */ onShow: (id: string) => void;
   onAdd: (stageId?: string, q?: string) => void; /** clears Find and Failing only */ onAll: () => void; onFailingCases: () => void;
 }) {
@@ -68,7 +69,7 @@ export function RuleList({ projectId, topic, groups, cases, label, q, failing, f
       <div role="status" className="sr-only">{q.trim() ? `${lines} line${lines === 1 ? '' : 's'} in ${rules} rule${rules === 1 ? '' : 's'}` : failing ? `${rules} rule${rules === 1 ? '' : 's'} with failing cases` : ''}</div>
       <div className="bg-white"><TableBox label="Rules">
         <table className="w-full min-w-[640px] table-fixed text-[14px] tabular-nums">
-          <thead><tr><th scope="col" className={th}>Name</th><th scope="col" className={`${th} w-[24%]`}>Gives</th><th scope="col" className={`${th} w-[72px] !text-right !pl-0`}>Lines</th><th scope="col" className={`${th} w-[124px]`}>Cases</th><th scope="col" className={`${th} w-[124px]`}>State</th><th scope="col" className="w-12 h-10 bg-[#e0e0e0]"><span className="sr-only">Actions</span></th></tr></thead>
+          <thead><tr><th scope="col" className={th}>Name</th><th scope="col" className={`${th} w-[20%]`}>Gives</th><th scope="col" className={`${th} w-[72px] !text-right !pl-0`}>Lines</th><th scope="col" className={`${th} w-[108px]`}>Cases</th><th scope="col" className={`${th} w-[200px]`}>State</th><th scope="col" className="w-12 h-10 bg-[#e0e0e0]"><span className="sr-only">Actions</span></th></tr></thead>
           {shown.map(({ g, boxes }) => { const menu = stepMenu(g); return (
             <tbody key={g.stageId || g.title}>
               <tr className="bg-[#f4f4f4]">
@@ -77,14 +78,14 @@ export function RuleList({ projectId, topic, groups, cases, label, q, failing, f
                   {!g.boxes.length && (canWrite ? <button type="button" className={`${A} h-7 font-normal`} onClick={() => onAdd(g.stageId, g.q)}>Add a rule<span className="sr-only"> to {g.title}</span></button> : <span className="font-normal text-[#525252]">No rules yet</span>)}</span></th>
                 <td className="h-8 px-2 border-b border-[#e0e0e0]">{(g.stageId || g.q) && <OverflowMenu small label={`Actions for ${g.title}`} items={menu} />}</td>
               </tr>
-              {boxes.map(({ n, d }) => { const f = found.get(d.id); const s = listState(d); const size = lineCount(d); const all = more.has(d.id); const gives = givesText(d, label); const on = focus === d.id;
+              {boxes.map(({ n, d }) => { const f = found.get(d.id); const s = listState(d, now?.find(x => x.id === d.id)); const size = lineCount(d); const all = more.has(d.id); const gives = givesText(d, label); const on = focus === d.id;
                 return [
                   <tr key={d.id} data-rule={d.id} aria-current={on ? 'true' : undefined} onClick={e => { if (!(e.target as HTMLElement).closest('a,button,[role="menu"]')) onFocus(d.id); }} className={`cursor-pointer ${on ? 'bg-[#edf5ff]' : 'hover:bg-[#f4f4f4]'}`}>
                     <td className={cell} title={d.name}><span className="inline-block w-7 text-[13px] text-[#525252]">{n}</span><Link className={A} href={ruleHrefOf(projectId, d)} onClick={() => opened(d.id)}><Marked text={d.name} q={q} /></Link></td>
                     <td className={`${cell} text-[#525252]`} title={gives || undefined}>{gives || kindName(d.type)}</td>
                     <td className={`${cell} text-right !pl-0`}>{size === null ? '—' : size.toLocaleString('en-US')}</td>
                     <td className={cell}>{casesText(counts.get(d.id))}</td>
-                    <td className={cell}><Status tone={s.tone}>{s.words}</Status></td>
+                    <td className={cell} title={s.words}><Status tone={s.tone}>{s.words}</Status></td>
                     <td className="px-2 h-10 border-b border-[#e0e0e0]"><OverflowMenu small label={`Actions for ${d.name}`} items={ruleMenu(d)} /></td>
                   </tr>,
                   ...(!f ? [] : [...(all ? f.lines : f.lines.slice(0, FEW)).map((l, i) => (

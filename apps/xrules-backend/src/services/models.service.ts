@@ -1,7 +1,7 @@
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
-import { assertEdit, assertEditItem, assertProjectAccess } from './_access.js';
+import { assertEdit, assertEditItem, assertView } from './_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 function formatModel(model: any) {
@@ -30,7 +30,7 @@ const log = async (m: { id: string; projectId: string; name: string }, user: Aut
   (await import('./governance.service.js')).audit(m.projectId, user, action, 'model', m.id, { name: m.name, ...meta });
 
 export async function listModels(projectIdOrSlug: string, user: AuthUser) {
-  const project = await assertProjectAccess(projectIdOrSlug, user);
+  const project = await assertView(projectIdOrSlug, user, 'models');
   const models = await prisma.model.findMany({
     where: { projectId: project.id },
     orderBy: { updatedAt: 'desc' },
@@ -50,7 +50,7 @@ export async function getModel(id: string, user: AuthUser) {
     include: { project: { include: { workspace: true } }, createdBy: true },
   });
   if (!model) throw new NotFoundError('Model');
-  await assertProjectAccess(model.projectId, user);
+  await assertView(model.projectId, user, 'models');
   return formatModel(model);
 }
 
@@ -133,6 +133,9 @@ export async function deleteModel(id: string, user: AuthUser) {
   const model = await prisma.model.findUnique({ where: { id } });
   if (!model) throw new NotFoundError('Model');
   await assertEditItem('model', id, user);
+  const versions = (await prisma.modelVersion.findMany({ where: { modelId: id }, select: { id: true } })).map(v => v.id);
   await prisma.model.delete({ where: { id } });
+  // nobody can decide on what is gone
+  await prisma.reviewRequest.updateMany({ where: { OR: [{ targetType: { in: ['model_version', 'adaptive_snapshot'] }, targetId: { in: versions } }, { targetType: 'model_change', targetId: id }], status: 'PENDING' }, data: { status: 'WITHDRAWN', reviewedBy: user.email || user.userId, decisionNote: 'The model was deleted', decidedAt: new Date() } });
   await log(model, user, 'model.delete', { version: model.version });
 }

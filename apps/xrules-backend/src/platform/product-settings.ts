@@ -4,9 +4,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { prisma } from '../config/database.js';
 import { AppError, NotFoundError, ValidationError } from '../utils/errors.js';
-import { assertEdit, assertProjectAccess } from '../services/_access.js';
+import { assertEdit, assertNotWaiting, assertProjectAccess } from '../services/_access.js';
 import { assertRuleChange } from '../services/edit-any.js';
-import { approvedHere, calledWith, keepLive, settingRows } from './product-live.js';
+import { approvedHere, calledWith, keepLive, keptNote, settingRows } from './product-live.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 export const OF_THIS = ' of this product';
@@ -44,6 +44,7 @@ function changedValues(before: any, after: any): ValueChange[] {
  *  the new value (platform/ops.ts writes it on the agreed date): only a first value, for a product that has none, is given here. */
 async function assertValues(projectId: string, s: { name: string; tunable?: boolean }, changes: ValueChange[], user: AuthUser) {
   for (const c of changes) await assertEdit(projectId, user, 'products', { product: c.product });
+  await assertNotWaiting({ projectId, products: changes.map(c => c.product) });                  // what it waits with stays as it was sent
   const live = s.tunable ? changes.find(c => c.from !== null) : null;
   if (live && await (await import('../services/governance.service.js')).reviewRequired(projectId))
     throw new AppError('LIVE_SETTING', `"${s.name}" is a live setting: its value for ${live.product} is not changed here. Ask for the change in Live settings, where it is approved first.`, 409);
@@ -70,13 +71,14 @@ export async function save(data: { projectId: string; rows: { id?: string; name:
     const name = String(r.name).trim(); const changes = changedValues(hit?.values, values);
     await assertValues(p.id, hit || { name }, changes, user);
     // another name changes what every product with a value reads
-    if (hit && hit.name !== name) for (const product of Object.keys((hit.values as any) || {})) await assertEdit(p.id, user, 'products', { product });
+    if (hit && hit.name !== name) { for (const product of Object.keys((hit.values as any) || {})) await assertEdit(p.id, user, 'products', { product }); await assertNotWaiting({ projectId: p.id, products: Object.keys((hit.values as any) || {}) }); }
     const was = before.find(e => (e as any).tunable && e.id !== hit?.id && e.name.toLowerCase() === name.toLowerCase());
     if (was) throw new ValidationError(`"${was.name}" is the name of a live setting: rename that one first, then save, or pick another name`);
     plan.push({ hit, name, values, changes, position: i });
   }
   // a live product finds a live setting by its name: that name does not go away under it
-  await (await import('./live-use.js')).assertSettingNames(p.id, plan.filter(x => x.hit && x.hit.name.toLowerCase() !== x.name.toLowerCase()).map(x => ({ name: x.hit!.name, tunable: !!x.hit!.tunable })));
+  const { assertSettingNames } = await import('./live-use.js'); await assertSettingNames(p.id, gone as any[], 'remove');
+  await assertSettingNames(p.id, plan.filter(x => x.hit && x.hit.name.toLowerCase() !== x.name.toLowerCase()).map(x => ({ name: x.hit!.name, tunable: !!x.hit!.tunable })));
   await keepLive(p.id);                                                        // live products go on with the values they were approved with
   if (gone.length) await prisma.productSetting.updateMany({ where: { id: { in: gone.map(g => g.id) } }, data: { deletedAt: new Date(), deletedBy: user.userId } });
   for (const g of gone) await log(p.id, user, 'setting.remove', g.id, { name: g.name, values: g.values });
@@ -85,13 +87,14 @@ export async function save(data: { projectId: string; rows: { id?: string; name:
     if (!hit) await log(p.id, user, 'setting.create', row.id, { name, values });
     else if (changes.length || hit.name !== name) await log(p.id, user, 'setting.update', row.id, { name, ...(hit.name !== name && { renamedFrom: hit.name }), changes });
   }
-  return list(p.id, user);
+  return { ...(await list(p.id, user)), note: await keptNote(p.id) };
 }
 
 export async function remove(ids: string[], user: AuthUser) {
   const rows = await prisma.productSetting.findMany({ where: { id: { in: ids || [] }, deletedAt: null } });
   for (const pid of new Set(rows.map(r => r.projectId))) await assertEdit(pid, user, 'products');
   for (const r of rows) await assertValues(r.projectId, r, changedValues(r.values, {}), user);
+  for (const pid of new Set(rows.map(r => r.projectId))) await (await import('./live-use.js')).assertSettingNames(pid, rows.filter(r => r.projectId === pid) as any[], 'remove');
   for (const pid of new Set(rows.map(r => r.projectId))) await keepLive(pid);
   await prisma.productSetting.updateMany({ where: { id: { in: rows.map(r => r.id) } }, data: { deletedAt: new Date(), deletedBy: user.userId } });
   for (const r of rows) await log(r.projectId, user, 'setting.remove', r.id, { name: r.name, values: r.values });
@@ -103,6 +106,7 @@ export async function restore(ids: string[], user: AuthUser) {
   for (const pid of new Set(rows.map(r => r.projectId))) await assertEdit(pid, user, 'products');
   for (const r of rows) {
     for (const product of Object.keys((r.values as any) || {})) await assertEdit(r.projectId, user, 'products', { product });
+    await assertNotWaiting({ projectId: r.projectId, products: Object.keys((r.values as any) || {}) });
     if (await prisma.productSetting.findFirst({ where: { projectId: r.projectId, deletedAt: null, name: { equals: r.name, mode: 'insensitive' } } })) throw new ValidationError(`There is a setting named "${r.name}" now: rename or remove it first`);
   }
   for (const pid of new Set(rows.map(r => r.projectId))) await keepLive(pid);

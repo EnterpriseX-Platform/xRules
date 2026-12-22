@@ -255,7 +255,7 @@ export function countWords(rows: Row[]): string {
 }
 
 // ---------------------------------------------------------------------------------------------- what a request keeps with it
-const KIND: Record<string, string> = { valueSets: 'Value set', words: 'Word', reasonCodes: 'Reason code', productSettings: 'Setting', topics: 'Product', rules: 'Rule', flows: 'Flow', apis: 'API', testCases: 'Test case', connections: 'Connection' };
+const KIND: Record<string, string> = { valueSets: 'List of values', words: 'Data', reasonCodes: 'Reason', productSettings: 'Setting', topics: 'Product', rules: 'Rule', flows: 'Flow', apis: 'API', testCases: 'Test case', connections: 'Connection' };
 /** The change list of a release, a roll back or a live setting, as rows of the same table. */
 export function listedRows(list: any[], label: Label): Row[] {
   const part = (v: any, full: boolean): string | null => { if (v === undefined) return null; if (!isObj(v)) return say(v);

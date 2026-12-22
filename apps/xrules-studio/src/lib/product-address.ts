@@ -10,12 +10,12 @@ export const SETUP_STEPS: readonly ProductStep[] = ['data', 'reasons', 'steps', 
 const ALIAS: Record<string, ProductStep> = { outcomes: 'reasons', 'outcomes-reasons': 'reasons', reasons: 'reasons', test: 'cases', tests: 'cases', cases: 'cases', compare: 'cases', impact: 'cases', 'what-if': 'cases',
   data: 'data', setup: 'data', 'set-up': 'data', steps: 'steps', details: 'details', settings: 'details', rules: 'rules', approval: 'approval', approvals: 'approval', golive: 'golive', 'go-live': 'golive', live: 'golive', release: 'golive' };
 
-/** The step the address asks for; without one, the rules, or the first set-up step of a product that has none yet. */
-export function stepOf(asked: string | null | undefined, view: string | null | undefined, hasRules: boolean): ProductStep {
+/** The step the address asks for; without one, the tab the person's team works on (start), or the first set-up step of a product that has no rules yet. */
+export function stepOf(asked: string | null | undefined, view: string | null | undefined, hasRules: boolean, start: ProductStep = 'rules'): ProductStep {
   const step = ALIAS[String(asked || '').toLowerCase()];
   // the guided steps of a new product show its details beside the steps
   if (step) return step === 'details' && !hasRules ? 'steps' : step;
-  return view === 'approval' ? 'approval' : hasRules ? 'rules' : 'data';
+  return view === 'approval' ? 'approval' : hasRules ? start : 'data';
 }
 
 type Params = { get(k: string): string | null } | null | undefined;

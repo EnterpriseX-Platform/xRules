@@ -1,160 +1,182 @@
 'use client';
-import { GroupedList } from '@/components/ui/GroupedList';
-import { lastVersion, rememberVersion } from '@/lib/carry';
-import { LifecycleBar } from '@/components/ui/Lifecycle';
-import { Status } from '@/components/ui/frame';
-// Scorecards: the contract products see (inputs, outputs, version, owner, approval), the versions Model Validation
-// approves, the products that pin a version, and the impact of a new version on each product before it adopts.
+// Scorecards: the list on the left, the chosen card beside it. Its tabs: what it takes and gives, its versions (Model
+// Validation signs off, then an approver decides), the products that use it with the effect of a new version, and a try-out.
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useParams, useSearchParams } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { lastVersion, rememberVersion } from '@/lib/carry';
 import { api } from '@/lib/api';
-import { Btn, Input, Notice, Table, Td, TextArea, fmtTime } from '@/components/pipeline/ui';
-import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useCan } from '@/lib/perms';
+import { listState } from '@/lib/rule-status';
+import { useTerms } from '@/lib/terms';
+import { Status, TabRow } from '@/components/ui/frame';
+import { Btn, Input, Modal, Notice, PageHead, Table, Td, fmtTime } from '@/components/pipeline/ui';
+import { Dropdown } from '@/components/pipeline/Dropdown';
+import { InputFields } from '@/components/test/FieldsEditor';
+import { useVersionDecision } from '@/components/models/useVersionDecision';
 
 const pc = (x?: number | null) => (x == null ? '—' : `${(x * 100).toFixed(1)}%`);
 const r2 = (x: any) => (typeof x === 'number' ? Math.round(x * 100) / 100 : x ?? '—');
+const link = 'text-[#0f62fe] hover:underline';
+const toneOfVersion = (s: string) => (s === 'Approved' ? 'pass' : /^Waiting/.test(s) ? 'attn' : /Sent back/.test(s) ? 'fail' : 'draft') as any;
+const H3 = ({ children }: { children: React.ReactNode }) => <h3 className="m-0 mb-2 text-[14px] font-semibold text-[#161616]">{children}</h3>;
 
 export default function ScorecardsPage() {
-  const { projectId } = useParams<{ projectId: string }>();
-  const search = useSearchParams(); const qc = useQueryClient();
-  const { data: list = [] } = useQuery({ queryKey: ['scorecards', projectId], queryFn: () => api.get<any[]>(`/platform/scorecards?project_id=${projectId}`) });
-  const [sel, setSel] = useState(search.get('id') || '');
-  const urlSel = useSearchParams()?.get('sel') || '';
-  const { data: scRules = [] } = useQuery({ queryKey: ['rules', projectId, 'scorecards'], queryFn: () => api.get<any[]>(`/rules?project_id=${projectId}`).then(rs => rs.filter((r: any) => String(r.type).toUpperCase() === 'SCORECARD')) });
-  const id = urlSel || sel || (list as any[])[0]?.id || '';
+  const { projectId } = useParams<{ projectId: string }>(); const router = useRouter();
+  const search = useSearchParams(); const qc = useQueryClient(); const can = useCan({ projectId }); const { label } = useTerms(projectId);
+  const { data: list = [], isSuccess: listed, error: listErr } = useQuery({ queryKey: ['scorecards', projectId], queryFn: () => api.get<any[]>(`/platform/scorecards?project_id=${projectId}`) });
+  // a scorecard made inside one product is a scorecard too; it opens as the rule it is
+  const { data: scRules = [], isSuccess: ruled } = useQuery({ queryKey: ['rules', projectId, 'scorecards'], queryFn: () => api.get<any[]>(`/rules?project_id=${projectId}`).then(rs => rs.filter((r: any) => String(r.type).toUpperCase() === 'SCORECARD')) });
+  const inProducts = (scRules as any[]).filter(r => !(list as any[]).some(x => x.id === r.id));
+  const id = search.get('sel') || search.get('id') || (list as any[])[0]?.id || '';
+  const tab = ['versions', 'products', 'try'].includes(search.get('tab') || '') ? search.get('tab')! : 'about';
+  const at = (sel: string, t = tab) => `/p/${projectId}/scorecards?sel=${sel}${t === 'about' ? '' : `&tab=${t}`}`;
   const { data: sc, error: loadErr } = useQuery({ queryKey: ['scorecard', id], queryFn: () => api.get<any>(`/platform/scorecards/${id}`), enabled: !!id });
-  const can = useCan({ projectId }); const mayDecide = can('models', 'validate');   // the API asks for the team that validates models
   const refresh = () => { qc.invalidateQueries({ queryKey: ['scorecards', projectId] }); qc.invalidateQueries({ queryKey: ['scorecard', id] }); };
-  const [note, setNote] = useState('');
-  const newVersion = useMutation({ mutationFn: () => api.post(`/platform/scorecards/${id}/versions`, { note }), onSuccess: () => { setNote(''); refresh(); } });
-  const decide = useMutation({ mutationFn: (b: { v: number; decision: string }) => api.post(`/platform/scorecards/${id}/versions/${b.v}/decide`, { decision: b.decision }), onSuccess: refresh });
-  const [impactFor, setImpactFor] = useState<{ topicId: string; version: number } | null>(null);
-  const impact = useMutation({ mutationFn: (b: { topicId: string; version: number }) => api.post<any>(`/platform/scorecards/${id}/impact`, b) });
-  const adopt = useMutation({ mutationFn: (b: { topicId: string; version: number; force?: boolean }) => api.post<any>(`/platform/scorecards/${id}/adopt`, b), onSuccess: refresh });
-  const [tryIn, setTryIn] = useState('{\n  "CreditBureau.BureauScore": 939\n}'); const [tryV, setTryV0] = useState('');
-  // the version last tried on this scorecard comes back when you return
-  const setTryV = (v: string) => { setTryV0(v); if (id) rememberVersion(id, v); };
-  useEffect(() => { if (id) setTryV0(lastVersion(id)); }, [id]);
-  const tryIt = useMutation({ mutationFn: () => api.post<any>(`/platform/scorecards/${id}/score?v=${tryV}`, { input: JSON.parse(tryIn) }) });
-  const err = (loadErr || newVersion.error || decide.error || impact.error || adopt.error || tryIt.error) as any;
-  const approvedVersions = (sc?.versions || []).filter((v: any) => v.status === 'Approved').map((v: any) => v.version);
 
+  const [making, setMaking] = useState(false); const [note, setNote] = useState('');
+  const newVersion = useMutation({ meta: { silent: true }, mutationFn: () => api.post(`/platform/scorecards/${id}/versions`, { note }), onSuccess: () => { setNote(''); setMaking(false); refresh(); router.replace(at(id, 'versions'), { scroll: false }); } });
+  const waiting = (sc?.versions || []).find((v: any) => /^Waiting/.test(v.status));
+  const turn = useVersionDecision({ v: waiting, name: sc?.name || '', url: `/platform/scorecards/${id}/versions/${waiting?.version}/decide`, mayValidate: can('models', 'validate', { ruleId: id }), onDone: refresh });
+  const make = sc?.canEdit && sc.draftChanged ? <Btn kind={turn.primary ? 'tertiary' : undefined} onClick={() => { newVersion.reset(); setMaking(true); }}>Make a version</Btn> : null;
+
+  if (listed && ruled && !(list as any[]).length && !inProducts.length) return (
+    <div className="page-pad"><PageHead title="Scorecards" />
+      <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">No scorecards yet. Make one as a rule first; it can be shared between products after that
+        <Link href={`/p/${projectId}/rules?new=1&type=SCORECARD`} className="mt-3 h-10 pl-4 pr-8 w-fit flex items-center border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white hover:no-underline">New scorecard</Link></div></div>
+  );
+  const err = (listErr || loadErr) as any;
+  const row = (on: boolean) => `block px-4 py-3 border-l-2 hover:no-underline ${on ? 'border-[#0f62fe] bg-[#e8e8e8]' : 'border-transparent hover:bg-[#f4f4f4]'}`;
   return (
-    <div className="page-pad max-w-[1280px]">
-      <div className="page-head"><h1 className="text-[28px] leading-9 text-[#161616]">Scorecards</h1></div>
+    <div className="page-pad">
+      <PageHead title="Scorecards" actions={turn.primary ? <>{make}{turn.sendBack}</> : undefined} primary={turn.primary || make || undefined} />
+      {turn.dialog}
+      {making && <Modal title={`New version of ${sc.name}`} onClose={() => setMaking(false)} onSubmit={() => newVersion.mutate()} submitLabel="Make version" submitDisabled={newVersion.isPending || !note.trim()} error={newVersion.error ? String((newVersion.error as any).message) : null}>
+        <Input id="sc-note" label="What changed" value={note} onChange={setNote} />
+      </Modal>}
       {err && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
-            <div className="mb-4"><GroupedList listKey="scorecards" groupDefault="tag"
-        rows={[...(list as any[]).map((x: any) => ({ ...x, name: `${x.code} · ${x.name}`, tags: [x.ownerTeam].filter(Boolean), product: x.products?.[0]?.product || null, status: x.latestApproved ? 'Approved' : 'Draft' })),
-          // scorecard rules made in products (not yet a shared scorecard) are scorecards too
-          ...(scRules as any[]).filter(r => !(list as any[]).some((x: any) => x.id === r.id)).map(r => ({ id: r.id, name: r.name, products: [], latestApproved: r.status === 'published' ? r.version : null, status: r.status === 'published' ? 'Live' : 'Draft', tags: ['In a product'], _rule: true }))]}
-        emptyText="No scorecards in this project yet"
-        hrefFor={(x: any) => x._rule ? `/p/${projectId}/rules/${x.id}` : `/p/${projectId}/scorecards?sel=${x.id}`}
-        columns={[
-          { header: 'Scorecard', cell: (x: any) => <span className={x.id === id ? 'font-semibold' : ''}>{x.name}</span> },
-          { header: 'Approved', cell: (x: any) => <span className="text-[13px] text-[#525252]">v{x.latestApproved ?? '—'}</span> },
-          { header: 'Products', cell: (x: any) => <span className="text-[13px] text-[#525252] tabular-nums">{x.products.length}</span>, align: 'right' },
-        ]} /></div>
-      <div className="grid gap-4 items-start">
+      <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)] items-start">
+        <nav aria-label="Scorecards" className="bg-white">
+          {(list as any[]).map(x => <Link key={x.id} href={at(x.id)} scroll={false} aria-current={x.id === id ? 'true' : undefined} className={row(x.id === id)}>
+            <div className="text-[14px] text-[#161616] break-words">{x.name}</div>
+            <div className="text-[12px] text-[#525252]">{x.versions?.some((v: any) => /^Waiting/.test(v.status)) ? 'Waiting · ' : ''}{x.latestApproved ? `version ${x.latestApproved}` : 'not approved yet'} · {x.products.length} product{x.products.length === 1 ? '' : 's'}</div>
+          </Link>)}
+          {inProducts.length > 0 && <><div className="px-4 pt-3 pb-1 text-[12px] text-[#525252]">Used in one product</div>
+            {inProducts.map(r => <Link key={r.id} href={`/p/${projectId}/rules/${r.id}`} className={row(false)}><div className="text-[14px] text-[#161616] break-words">{r.name}</div><div className="text-[12px] text-[#525252]">{listState(r).words}</div></Link>)}</>}
+        </nav>
 
-        {sc && <div className="space-y-4">
-          <div className="bg-white p-4">
-            <div className="text-[20px]">Scorecard {sc.code} · {sc.name}</div>
-            <div className="mt-2">{(() => {
-              const last = sc.versions?.[0]; const waiting = last?.status === 'Waiting for Model Validation';
-              const stage = sc.draftChanged ? 'Draft' : waiting ? 'Waiting approval' : sc.products?.length && sc.latestApproved ? 'Live' : sc.latestApproved ? 'Ready' : 'Draft';
-              return <LifecycleBar stage={stage} waitingOn={waiting ? sc.approverTeam : sc.draftChanged ? sc.ownerTeam : undefined} />;
-            })()}</div>
-            <div className="text-[13px] text-[#525252] mt-1">Owner {sc.ownerTeam} · approved by {sc.approverTeam} · latest approved v{sc.latestApproved ?? '—'}{sc.draftChanged ? ' · draft has changes not in a version' : ''}</div>
-            <div className="grid md:grid-cols-2 gap-6 mt-4">
-              <div>
-                <div className="text-[14px] font-semibold mb-2">Inputs ({sc.inputs.length})</div>
-                <div className="font-mono text-[13px] leading-6">{sc.inputs.map((w: string) => <div key={w}>{w}</div>)}</div>
-              </div>
-              <div>
-                <div className="text-[14px] font-semibold mb-2">Outputs</div>
-                <table className="text-[13px]"><tbody>
-                  <tr><td className="pr-4 py-1 text-[#525252]">score</td><td className="font-mono">{sc.outputs.score}</td></tr>
-                  <tr><td className="pr-4 py-1 text-[#525252]">band</td><td className="font-mono">{sc.outputs.band || '—'}</td></tr>
-                  <tr><td className="pr-4 py-1 text-[#525252]">reason codes</td><td className="font-mono">{(sc.outputs.reasons || []).join(', ') || '—'}</td></tr>
-                  <tr><td className="pr-4 py-1 text-[#525252]">scorecard id</td><td className="font-mono">band:score, e.g. 10:1076</td></tr>
-                </tbody></table>
-                {sc.segments?.length > 0 && <>
-                  <div className="text-[14px] font-semibold mt-4 mb-2">Segments</div>
-                  {sc.segments.map((s: any, i: number) => <div key={i} className="text-[13px]"><span className="font-mono">{s.when}</span> → {s.label}{s.version ? ` (v${s.version})` : ''}</div>)}
-                </>}
-                <div className="text-[14px] font-semibold mt-4 mb-1">API for Risk</div>
-                <div className="font-mono text-[13px]">POST {sc.api}</div>
-              </div>
-            </div>
-            {!sc.canEdit && <div className="text-[13px] text-[#525252] mt-4">The inside (points, bins, formulas) is owned by {sc.ownerTeam}. Products see this contract.</div>}
-            {sc.canEdit && sc.internals && <div className="text-[13px] mt-4"><Link className="text-[#0f62fe] hover:underline" href={`/p/${projectId}/rules/${sc.id}`}>Open the inside ({sc.internals.lines} lines)</Link></div>}
+        {sc && <div className="bg-white min-w-0">
+          <div className="px-4 pt-4">
+            <h2 className="m-0 text-[20px] leading-7 font-normal text-[#161616]">{sc.name}</h2>
+            <div className="mt-1 text-[14px] text-[#525252]">Owner {sc.ownerTeam} · {sc.latestApproved ? `version ${sc.latestApproved} is approved` : 'no approved version yet'}{sc.draftChanged ? ' · the draft has changes that are in no version' : ''}</div>
+            {waiting && <div className="mt-2 text-[14px]"><Status tone="attn">Version {waiting.version}: {waiting.status.charAt(0).toLowerCase() + waiting.status.slice(1)}</Status>
+              {waiting.review?.signedOffAt && <span className="text-[#525252]"> · signed off by {waiting.review.signedOffBy}, {fmtTime(waiting.review.signedOffAt)}</span>}
+              {turn.why && <span className="text-[#525252]"> · {turn.why}</span>}</div>}
           </div>
-
-          <div className="bg-white">
-            <div className="h-12 px-4 flex items-center justify-between border-b border-[#e0e0e0]"><div className="text-[16px]">Versions</div></div>
-            <Table head={['Version', 'Status', 'Note', 'Made', 'Approved', '']}>
-              {sc.versions.map((v: any) => (
-                <tr key={v.version}>
-                  <Td>v{v.version}</Td><Td><Status tone={v.status === 'Approved' ? 'pass' : /^Waiting/.test(v.status) ? 'attn' : /Reject|Sent back/.test(v.status) ? 'fail' : 'draft'}>{v.status}</Status></Td><Td className="whitespace-normal">{v.note}</Td><Td>{fmtTime(v.at)}</Td>
-                  <Td>{v.approvedBy ? `${v.approvedBy} · ${fmtTime(v.approvedAt)}` : '—'}</Td>
-                  <Td>{mayDecide && v.status === 'Waiting for Model Validation' && <div className="flex gap-1"><Btn kind="ghost" onClick={() => decide.mutate({ v: v.version, decision: 'approve' })}>Approve</Btn><Btn kind="ghost" onClick={() => decide.mutate({ v: v.version, decision: 'reject' })}>Send back</Btn></div>}</Td>
-                </tr>
-              ))}
-            </Table>
-            {sc.canEdit && <div className="p-4 flex items-end gap-2 border-t border-[#e0e0e0]">
-              <div className="flex-1"><Input id="sc-note" label="New version from the draft" value={note} onChange={setNote} placeholder="What changed" /></div>
-              <Btn disabled={newVersion.isPending} onClick={() => newVersion.mutate()}>Make version</Btn>
-            </div>}
-          </div>
-
-          <div className="bg-white">
-            <div className="h-12 px-4 flex items-center border-b border-[#e0e0e0] text-[16px]">Products using it</div>
-            <Table head={['Product', 'Step', 'Pinned', '', '']}>
-              {sc.products.map((u: any) => (
-                <tr key={u.ruleId}>
-                  <Td>{u.product}</Td><Td>{u.topic}</Td><Td>{u.pin === 'latest' ? 'Latest' : `v${u.pin}`}{u.behind ? ` · v${sc.latestApproved} available` : ''}</Td>
-                  <Td>{sc.versions[0] && <Btn kind="ghost" disabled={impact.isPending} onClick={() => { const b = { topicId: u.topicId, version: sc.versions[0].version }; setImpactFor(b); impact.mutate(b); }}>Impact of v{sc.versions[0].version}</Btn>}</Td>
-                  <Td><Link className="text-[#0f62fe] hover:underline" href={`/p/${projectId}/go-live?product=${encodeURIComponent(u.product)}`}>Ready to go live?</Link></Td>
-                </tr>
-              ))}
-            </Table>
-          </div>
-
-          {impactFor && <div className="bg-white p-4">
-            <div className="text-[16px] mb-1">Impact on {sc.products.find((u: any) => u.topicId === impactFor.topicId)?.product}: v{impact.data?.from ?? '…'} → v{impact.data?.to ?? impactFor.version}</div>
-            {impact.isPending && <div className="text-[14px] text-[#525252]">Running the product's cases on both versions…</div>}
-            {impact.data && <>
-              <div className="text-[14px] mb-3">{impact.data.total} cases · approval rate {pc(impact.data.approvalBefore)} → {pc(impact.data.approvalAfter)} · {impact.data.changed} changed</div>
-              <Table head={['Case', 'Score before', 'Score after', 'Band', 'Outcome']}>
-                {impact.data.rows.filter((r: any) => r.changed || r.scoreBefore !== r.scoreAfter).slice(0, 50).map((r: any) => (
-                  <tr key={r.id}><Td>{r.name}</Td><Td>{r2(r.scoreBefore)}</Td><Td>{r2(r.scoreAfter)}</Td><Td>{r.bandBefore} → {r.bandAfter}</Td><Td>{r.outcomeBefore} → {r.outcomeAfter}</Td></tr>
-                ))}
-              </Table>
-              <div className="flex gap-2 mt-3">
-                {can('products', 'edit', { product: sc.products.find((u: any) => u.topicId === impactFor.topicId)?.product, topicId: impactFor.topicId }) && <Btn disabled={adopt.isPending || !approvedVersions.includes(impactFor.version)} onClick={() => adopt.mutate(impactFor)} title={!approvedVersions.includes(impactFor.version) ? 'Model Validation has not approved this version' : undefined}>Adopt v{impactFor.version}</Btn>}
-                <Link className="h-10 px-4 flex items-center text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" href={`/p/${projectId}/topics/${impactFor.topicId}/challengers`}>Run as challenger</Link>
-              </div>
-              {adopt.data && <div className="mt-3"><Notice kind={adopt.data.adopted ? 'success' : 'warning'}>{adopt.data.adopted ? `Adopted v${adopt.data.version}` : `Not adopted: ${adopt.data.failed.length} of ${adopt.data.total} cases fail on v${adopt.data.version}`}</Notice></div>}
-            </>}
-          </div>}
-
-          <div className="bg-white p-4">
-            <div className="text-[16px] mb-3">Test</div>
-            <div className="grid md:grid-cols-2 gap-4">
-              <div>
-                <TextArea id="sc-try" label="Input" value={tryIn} onChange={setTryIn} rows={8} />
-                <div className="flex items-end gap-2 mt-2">
-                  <div className="w-[200px]"><div className="text-[12px] text-[#525252] mb-1.5">Version</div><Dropdown id="sc-v" value={tryV} onChange={setTryV} options={[{ value: '', label: 'Latest approved' }, ...sc.versions.map((v: any) => ({ value: String(v.version), label: `v${v.version}` }))]} /></div>
-                  <Btn disabled={tryIt.isPending} onClick={() => tryIt.mutate()}>Score</Btn>
-                </div>
-              </div>
-              <pre className="bg-[#f4f4f4] p-3 text-[12px] overflow-auto max-h-[260px]">{tryIt.data ? JSON.stringify({ ...tryIt.data, errors: undefined }, null, 2) : ''}</pre>
-            </div>
-          </div>
+          <div className="mt-2 border-b border-[#e0e0e0]"><TabRow tab={tab} tabs={[{ key: 'about', label: 'What it does', href: at(sc.id, 'about') }, { key: 'versions', label: 'Versions', count: sc.versions.length, href: at(sc.id, 'versions') },
+            { key: 'products', label: 'Products', count: sc.products.length, href: at(sc.id, 'products') }, { key: 'try', label: 'Try it', href: at(sc.id, 'try') }]} /></div>
+          {tab === 'about' && <About sc={sc} projectId={projectId} label={label} />}
+          {tab === 'versions' && <Table head={['Version', 'Status', 'What changed', 'Made', 'Signed off', 'Approved']} empty={!sc.versions.length ? <div className="px-4 py-6 text-[14px] text-[#525252]">No versions yet</div> : null}>
+            {sc.versions.map((v: any) => <tr key={v.version}>
+              <Td>{v.version}</Td><Td><Status tone={toneOfVersion(v.status)}>{v.status}</Status></Td><Td className="whitespace-normal">{v.note}</Td><Td>{fmtTime(v.at)}</Td>
+              <Td>{v.review?.signedOffAt ? <>{v.review.signedOffBy}<div className="text-[12px] text-[#525252]">{fmtTime(v.review.signedOffAt)}</div></> : '—'}</Td>
+              <Td>{v.status === 'Approved' && v.approvedBy ? <>{v.approvedBy}<div className="text-[12px] text-[#525252]">{fmtTime(v.approvedAt)}</div></> : '—'}</Td>
+            </tr>)}
+          </Table>}
+          {tab === 'products' && <Products key={sc.id} sc={sc} projectId={projectId} onAdopted={refresh} />}
+          {tab === 'try' && <TryIt key={sc.id} sc={sc} label={label} />}
         </div>}
+      </div>
+    </div>
+  );
+}
+
+/** What it reads and what it gives back; the points and formulas are for the team that owns it. */
+function About({ sc, projectId, label }: { sc: any; projectId: string; label: (p: string) => string }) {
+  const gives: [string, string][] = [['Score', sc.outputs.score], ['Band', sc.outputs.band], ['Reasons', (sc.outputs.reasons || []).map(label).join(', ')]];
+  return (
+    <div className="p-4 grid gap-8 md:grid-cols-2 text-[14px]">
+      <section><H3>Data it reads ({sc.inputs.length})</H3>
+        <ul className="m-0 p-0 list-none">{sc.inputs.map((w: string) => <li key={w} title={w} className="py-1 break-words">{label(w)}</li>)}</ul></section>
+      <div className="space-y-6">
+        <section><H3>What it gives</H3>
+          <dl className="m-0">{gives.map(([k, v]) => <div key={k} className="grid grid-cols-[96px_minmax(0,1fr)] py-1"><dt className="text-[#525252]">{k}</dt><dd className="m-0 break-words" title={k === 'Reasons' ? undefined : v}>{!v ? '—' : k === 'Reasons' ? v : label(v)}</dd></div>)}</dl></section>
+        {sc.segments?.length > 0 && <section><H3>Segments</H3>
+          {sc.segments.map((s: any, i: number) => <div key={i} className="py-1 break-words">{s.label}{s.version ? ` (version ${s.version})` : ''}<div className="font-mono text-[13px] text-[#525252]">{s.when}</div></div>)}</section>}
+        <section><H3>Points and formulas</H3>
+          {sc.canEdit && sc.internals ? <Link className={link} href={`/p/${projectId}/rules/${sc.id}`}>Open the points ({sc.internals.lines} lines)</Link> : <div className="text-[#525252]">Only {sc.ownerTeam} sees and changes them</div>}</section>
+        <section><H3>Address for other systems</H3><div className="font-mono text-[13px] break-all">POST {sc.api}</div></section>
+      </div>
+    </div>
+  );
+}
+
+/** Who uses which version, and what a newer one would change on that product's own cases before it is taken. */
+function Products({ sc, projectId, onAdopted }: { sc: any; projectId: string; onAdopted: () => void }) {
+  const can = useCan({ projectId });
+  // a version that was sent back or withdrawn is not one a product could take
+  const newest = sc.versions.find((v: any) => !/^(Sent back|Withdrawn)$/.test(v.status))?.version; const approved = sc.versions.filter((v: any) => v.status === 'Approved').map((v: any) => v.version);
+  const [on, setOn] = useState<any>(null);
+  const impact = useMutation({ meta: { silent: true }, mutationFn: (u: any) => api.post<any>(`/platform/scorecards/${sc.id}/impact`, { topicId: u.topicId, version: newest }) });
+  const adopt = useMutation({ meta: { silent: true }, mutationFn: (u: any) => api.post<any>(`/platform/scorecards/${sc.id}/adopt`, { topicId: u.topicId, version: newest }), onSuccess: onAdopted });
+  const d = impact.data; const moved = (d?.rows || []).filter((r: any) => r.changed || r.scoreBefore !== r.scoreAfter);
+  const err = (impact.error || adopt.error) as any;
+  if (!sc.products.length) return <div className="px-4 py-6 text-[14px] text-[#525252]">No product uses this scorecard yet. Open a product, choose New rule there and take it from the library
+    <Link href={`/p/${projectId}/topics`} className={`mt-3 w-fit block ${link}`}>Open products</Link></div>;
+  return (
+    <div>
+      <Table head={['Product', 'Uses version', '']}>
+        {sc.products.map((u: any) => <tr key={u.ruleId} aria-current={on?.ruleId === u.ruleId ? 'true' : undefined}>
+          <Td><Link href={`/p/${projectId}/topics/${u.topicId}`} className={link}>{u.product}</Link>{u.topic && u.topic !== u.product && <div className="text-[12px] text-[#525252]">{u.topic}</div>}</Td>
+          <Td>{u.pin === 'latest' ? 'The latest' : u.pin}{u.behind ? <span className="text-[#525252]"> · version {sc.latestApproved} is available</span> : ''}</Td>
+          <Td className="text-right">{newest && <button type="button" disabled={impact.isPending} onClick={() => { setOn(u); adopt.reset(); impact.mutate(u); }} className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:opacity-40">What version {newest} changes</button>}</Td>
+        </tr>)}
+      </Table>
+      {err && <div className="p-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
+      {on && !impact.error && <section className="p-4 border-t border-[#e0e0e0]" aria-live="polite">
+        <H3>{on.product}: version {d?.from ?? on.pin} to version {newest}</H3>
+        {impact.isPending && <div className="text-[14px] text-[#525252]">Running the cases of the product on both versions</div>}
+        {d && <>
+          <div className="text-[14px] mb-3">{d.total ? `${d.changed} of ${d.total} cases change · approval rate ${pc(d.approvalBefore)} to ${pc(d.approvalAfter)}` : 'This product has no cases yet, so the effect cannot be shown'}</div>
+          {moved.length > 0 && <Table head={['Case', { label: 'Score before', right: true }, { label: 'Score after', right: true }, 'Band', 'Outcome']}>
+            {moved.slice(0, 50).map((r: any) => <tr key={r.id}><Td className="whitespace-normal">{r.name}</Td><Td className="text-right">{r2(r.scoreBefore)}</Td><Td className="text-right">{r2(r.scoreAfter)}</Td>
+              <Td>{r.bandBefore === r.bandAfter ? r.bandAfter ?? '—' : `${r.bandBefore ?? '—'} to ${r.bandAfter ?? '—'}`}</Td><Td>{r.outcomeBefore === r.outcomeAfter ? r.outcomeAfter ?? '—' : `${r.outcomeBefore ?? '—'} to ${r.outcomeAfter ?? '—'}`}</Td></tr>)}
+          </Table>}
+          {moved.length > 50 && <div className="mt-1 text-[13px] text-[#525252]">The first 50 of {moved.length} cases that change</div>}
+          <div className="flex flex-wrap items-center gap-2 mt-3">
+            {can('products', 'edit', { product: on.product, topicId: on.topicId }) && (approved.includes(newest)
+              ? <Btn kind="tertiary" disabled={adopt.isPending} onClick={() => adopt.mutate(on)}>Use version {newest} in {on.product}</Btn>
+              : <span className="text-[14px] text-[#525252]">Version {newest} can be used after it is approved</span>)}
+            <Link className="h-10 px-4 flex items-center text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline" href={`/p/${projectId}/topics/${on.topicId}/challengers`}>Run as challenger</Link>
+          </div>
+          {adopt.data && <div className="mt-3"><Notice kind={adopt.data.adopted ? 'success' : 'warning'}>{adopt.data.adopted ? adopt.data.waits ? `${on.product} has version ${adopt.data.version} as a draft: callers get it once the product is approved` : `${on.product} uses version ${adopt.data.version} now` : `Not changed: ${adopt.data.failed.length} of ${adopt.data.total} cases fail on version ${adopt.data.version}`}</Notice></div>}
+        </>}
+      </section>}
+    </div>
+  );
+}
+
+/** Values in, the score beside them. */
+function TryIt({ sc, label }: { sc: any; label: (p: string) => string }) {
+  const [input, setInput] = useState<Record<string, any>>({}); const [v, setV] = useState('');
+  // the version last tried comes back, when this card still has it
+  useEffect(() => { const was = lastVersion(sc.id); if (sc.versions.some((x: any) => String(x.version) === was)) setV(was); }, [sc.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const run = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/platform/scorecards/${sc.id}/score?v=${v}`, { input }) });
+  const o = run.data; const wrong = Object.entries(o?.errors || {});
+  return (
+    <div className="p-4 grid gap-8 lg:grid-cols-[minmax(0,1fr)_280px] items-start">
+      <InputFields value={input} onChange={x => { setInput(x); run.reset(); }} fields={sc.inputs.map((name: string) => ({ name }))} label={label} title="Values" />
+      <div className="lg:sticky lg:top-[calc(var(--head-h,105px)+16px)]">
+        <label htmlFor="sc-v" className="block text-[12px] text-[#525252] mb-1.5">Version</label>
+        <Dropdown id="sc-v" value={v} onChange={x => { setV(x); rememberVersion(sc.id, x); run.reset(); }} options={[{ value: '', label: 'Latest approved' }, ...sc.versions.map((x: any) => ({ value: String(x.version), label: `Version ${x.version}` }))]} />
+        <div className="mt-3"><Btn kind="tertiary" disabled={run.isPending} onClick={() => run.mutate()}>Score</Btn></div>
+        <div className="mt-4 text-[14px]" aria-live="polite">
+          {run.error && <div className="text-[#da1e28] break-words">{String((run.error as any).message || run.error)}</div>}
+          {o && <dl className="m-0">{([['Score', r2(o.score)], ['Band', o.band ?? '—'], ['Reasons', (o.reasons || []).map(label).join(', ') || '—'], ...(o.segment ? [['Segment', o.segment]] : []), ['Version', o.version]] as [string, any][]).map(([k, x]) =>
+            <div key={k} className="grid grid-cols-[96px_minmax(0,1fr)] py-1 border-b border-[#e0e0e0]"><dt className="text-[#525252]">{k}</dt><dd className="m-0 break-words tabular-nums">{String(x)}</dd></div>)}</dl>}
+          {wrong.length > 0 && <div className="mt-2 text-[#da1e28] break-words">Could not be worked out: {wrong.map(([k]) => label(k)).join(', ')}</div>}
+        </div>
       </div>
     </div>
   );

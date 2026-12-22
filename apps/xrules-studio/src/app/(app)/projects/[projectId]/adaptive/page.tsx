@@ -1,12 +1,16 @@
 'use client';
 // Adaptive models: each learns from offer outcomes as they arrive. Predictor performance (AUC and bins), the learning
-// curve, and the snapshots Model Validation approves — only an approved snapshot answers live decisions.
+// curve, and the snapshots (Model Validation signs off, an approver decides) — only an approved snapshot answers live decisions.
 import { Fragment, useState } from 'react';
+import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { Btn, Input, Notice, PageHead, Table, Td, fmtTime } from '@/components/pipeline/ui';
+import { Btn, Input, Modal, Notice, PageHead, Table, Td, fmtTime } from '@/components/pipeline/ui';
 import { LifecycleBar } from '@/components/ui/Lifecycle';
+import { Status } from '@/components/ui/frame';
+import { useAuth } from '@/lib/store';
+import { useVersionDecision } from '@/components/models/useVersionDecision';
 
 const pc = (x?: number | null) => (x == null ? '—' : `${(x * 100).toFixed(1)}%`);
 const a3 = (x?: number | null) => (x == null ? '—' : x.toFixed(3));
@@ -37,24 +41,28 @@ export default function AdaptivePage() {
   const id = sel || (list as any[])[0]?.id || '';
   const { data: m, error: loadErr } = useQuery({ queryKey: ['adaptive-model', id], queryFn: () => api.get<any>(`/adaptive/models/${id}`), enabled: !!id });
   const refresh = () => { qc.invalidateQueries({ queryKey: ['adaptive', projectId] }); qc.invalidateQueries({ queryKey: ['adaptive-model', id] }); };
-  const [note, setNote] = useState('');
-  const [open, setOpen] = useState<string | null>(null);
-  const snap = useMutation({ mutationFn: () => api.post(`/adaptive/models/${id}/snapshots`, { note }), onSuccess: () => { setNote(''); refresh(); } });
-  const decide = useMutation({ mutationFn: (b: { v: number; decision: string }) => api.post(`/adaptive/models/${id}/snapshots/${b.v}/decide`, { decision: b.decision }), onSuccess: refresh });
-  const err = (loadErr || snap.error || decide.error) as any;
+  const [note, setNote] = useState(''); const [taking, setTaking] = useState(false);
+  const [open, setOpen] = useState<string | null>(null); const me = useAuth(s => s.user?.email); const myId = useAuth(s => s.user?.id);
+  const snap = useMutation({ mutationFn: () => api.post(`/adaptive/models/${id}/snapshots`, { note }), onSuccess: () => { setNote(''); setTaking(false); refresh(); } });
+  const waiting = m?.snapshots?.find((x: any) => /^Waiting/.test(x.status));
+  const turn = useVersionDecision({ v: waiting && { ...waiting, by: waiting.madeBy === me ? myId : waiting.madeBy }, name: m?.name || '', url: `/adaptive/models/${id}/snapshots/${waiting?.version}/decide`, mayValidate: !!m?.canApprove, onDone: refresh });
+  const err = loadErr as any;
 
   return (
-    <div className="page-pad max-w-[1280px]">
+    <div className="page-pad">
       {(() => {
-        const waiting = m?.snapshots?.find((x: any) => x.status === 'Waiting for Model Validation');
         const stage = waiting ? 'Waiting approval' : m?.mode === 'live' ? 'Live' : m?.learning?.outcomes ? 'Testing' : 'Draft';
-        const primary = !m ? undefined : waiting && m.canApprove ? <Btn disabled={decide.isPending} onClick={() => decide.mutate({ v: waiting.version, decision: 'approve' })}>Approve snapshot v{waiting.version}</Btn>
-          : m.canEdit ? <Btn disabled={snap.isPending} onClick={() => snap.mutate()}>Take snapshot</Btn> : undefined;
-        return <PageHead title={m ? `Adaptive models · ${m.name}` : 'Adaptive models'} primary={primary}
-          lifecycle={m ? <LifecycleBar stage={stage as any} waitingOn={waiting ? 'Validation' : undefined} /> : undefined} />;
+        const primary = !m ? undefined : turn.primary ? turn.primary
+          : m.canEdit ? <Btn onClick={() => { snap.reset(); setTaking(true); }}>Take snapshot</Btn> : undefined;
+        return <PageHead title={m ? `Adaptive models · ${m.name}` : 'Adaptive models'} primary={primary} actions={turn.sendBack}
+          lifecycle={m ? <LifecycleBar stage={stage as any} waitingOn={waiting ? (waiting.review?.signedOffAt ? 'an approver' : 'Model Validation') : undefined} /> : undefined} />;
       })()}
       {err && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
-      {listed && !(list as any[]).length && <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">No adaptive models in this project yet</div>}
+      {turn.dialog}
+      {listed && !(list as any[]).length && <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">No adaptive models yet. An offer set makes one for each offer that learns from its outcomes<Link href={`/p/${projectId}/offers`} className="mt-3 h-10 pl-4 pr-8 w-fit flex items-center border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white hover:no-underline">Open offers</Link></div>}
+      {taking && m && <Modal title={`Take a snapshot of ${m.name}`} onClose={() => setTaking(false)} onSubmit={() => snap.mutate()} submitLabel="Take snapshot" submitDisabled={snap.isPending} error={snap.error ? String((snap.error as any).message) : null}>
+        <Input id="ad-note" label="Note for Model Validation" value={note} onChange={setNote} />
+      </Modal>}
       <div className="grid gap-4 lg:grid-cols-[280px_1fr] items-start">
         <div className="bg-white">
           {(list as any[]).map((x: any) => (
@@ -105,20 +113,15 @@ export default function AdaptivePage() {
 
           <div className="bg-white">
             <div className="h-12 px-4 flex items-center border-b border-[#e0e0e0] text-[16px]">Snapshots</div>
-            <Table head={['Snapshot', 'Status', 'Outcomes', 'AUC', 'Taken', 'Approved', 'Note', '']}>
+            <Table head={['Snapshot', 'Status', 'Outcomes', 'AUC', 'Taken', 'Signed off', 'Approved', 'Note']}>
               {m.snapshots.map((s: any) => (
                 <tr key={s.version}>
-                  <Td>v{s.version}</Td><Td>{s.status}</Td><Td>{(s.outcomes ?? 0).toLocaleString()}</Td><Td>{a3(s.auc)}</Td>
-                  <Td>{s.madeBy ? `${s.madeBy} · ` : ''}{fmtTime(s.madeAt)}</Td><Td>{s.approvedBy ? `${s.approvedBy} · ${fmtTime(s.approvedAt)}` : '—'}</Td>
+                  <Td>v{s.version}</Td><Td><Status tone={s.status === 'Live' ? 'pass' : /^Waiting/.test(s.status) ? 'attn' : s.status === 'Sent back' ? 'fail' : 'draft'}>{s.status}</Status></Td><Td>{(s.outcomes ?? 0).toLocaleString()}</Td><Td>{a3(s.auc)}</Td>
+                  <Td>{s.madeBy ? `${s.madeBy} · ` : ''}{fmtTime(s.madeAt)}</Td><Td>{s.review?.signedOffAt ? `${s.review.signedOffBy} · ${fmtTime(s.review.signedOffAt)}` : '—'}</Td><Td>{s.approvedBy ? `${s.approvedBy} · ${fmtTime(s.approvedAt)}` : '—'}</Td>
                   <Td className="whitespace-normal">{s.note || ''}</Td>
-                  <Td>{s.status === 'Waiting for Model Validation' && m.canApprove && <div className="flex gap-1"><Btn kind="ghost" disabled={decide.isPending} onClick={() => decide.mutate({ v: s.version, decision: 'approve' })}>Approve</Btn><Btn kind="ghost" disabled={decide.isPending} onClick={() => decide.mutate({ v: s.version, decision: 'reject' })}>Send back</Btn></div>}</Td>
                 </tr>
               ))}
             </Table>
-            {m.canEdit && <div className="p-4 flex items-end gap-2 border-t border-[#e0e0e0]">
-              <div className="flex-1"><Input id="ad-note" label="Snapshot of what the model has learnt" value={note} onChange={setNote} placeholder="Note for Model Validation" /></div>
-              <Btn kind="tertiary" disabled={snap.isPending} onClick={() => snap.mutate()}>Take snapshot</Btn>
-            </div>}
           </div>
         </div>}
       </div>
