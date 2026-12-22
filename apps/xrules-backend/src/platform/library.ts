@@ -86,6 +86,11 @@ export async function baseOf(item: { id: string; definition: any; version: numbe
     : await prisma.ruleVersion.findFirst({ where: { ruleId: item.id, version: Number(pin) } });
   return v ? { definition: v.definition as any, version: v.version, approved: String(v.status) === 'PUBLISHED' } : { definition: item.definition as any, version: item.version, approved: false };
 }
+/** The library item a reference names, only when it is in the rule's own organization. */
+async function itemFor(itemId: string, projectId: string) {
+  const item = await prisma.rule.findUnique({ where: { id: itemId } });
+  return item && (await (await import('./scope.js')).sameOrganization(item.projectId, projectId)) ? item : null;
+}
 async function latestApproved(itemId: string) {
   return (await prisma.ruleVersion.findFirst({ where: { ruleId: itemId, status: 'PUBLISHED' as any }, orderBy: { version: 'desc' }, select: { version: true } }))?.version ?? null;
 }
@@ -102,7 +107,7 @@ async function productOf(r: { topicId: string | null }) {
 export async function refresh(ruleId: string, o: { local?: boolean } = {}) {
   const r = await prisma.rule.findUnique({ where: { id: ruleId } }); const ref = refOf(r);
   if (!r || !ref || ref.mode === 'own') return r;
-  const item = await prisma.rule.findUnique({ where: { id: ref.itemId } }); if (!item) return r;
+  const item = await itemFor(ref.itemId, r.projectId); if (!item) return r;
   const base = await baseOf(item, ref.pin); const product = await productOf(r);
   const m = materialize(r.type, base, ref.mode === 'extend' ? ref.diff : undefined, product);
   const out = await prisma.rule.update({ where: { id: r.id }, data: { definition: m.definition, libraryRef: { ...ref, version: base.version, origins: m.origins } as any } });
@@ -126,9 +131,9 @@ async function refreshLive(r: any, item: any) {
 }
 
 /** The reference that gives this definition: the difference against the library version it was made from. */
-export async function refFor(type: string, ref: any, definition: any): Promise<any> {
+export async function refFor(type: string, ref: any, definition: any, projectId: string): Promise<any> {
   if (!ref?.itemId || ref.mode === 'own') return ref ?? null;
-  const item = await prisma.rule.findUnique({ where: { id: ref.itemId } }); if (!item) return ref;
+  const item = await itemFor(ref.itemId, projectId); if (!item) return ref;
   const base = await baseOf(item, ref.version ?? ref.pin); const diff = deriveDiff(type, base.definition, definition);
   return { ...ref, version: base.version, mode: emptyDiff(diff) ? 'use' : 'extend', diff, origins: materialize(type, base, diff, '').origins };
 }
@@ -137,13 +142,13 @@ export async function refFor(type: string, ref: any, definition: any): Promise<a
  *  would put a mix live that nobody approved; the step can be set to follow the latest again. */
 export async function refOfContent(rule: any, version: any): Promise<any> {
   const kept = refOfVersion(version);
-  if (kept !== undefined) return kept && refFor(rule.type, kept, version.definition);
+  if (kept !== undefined) return kept && refFor(rule.type, kept, version.definition, rule.projectId);
   const ref = refOf(rule); if (!ref || ref.mode === 'own') return rule.libraryRef ?? null;
   const versions = await prisma.ruleVersion.findMany({ where: { ruleId: ref.itemId, status: 'PUBLISHED' as any }, orderBy: { version: 'desc' } });
   let best: { version: number; n: number } | null = null;
   for (const v of versions) { const d = deriveDiff(rule.type, v.definition, version.definition); const n = (d.off?.length || 0) + (d.added?.length || 0) + Object.keys(d.props || {}).length;
     if (!best || n < best.n) best = { version: v.version, n }; }
-  return best ? refFor(rule.type, { ...ref, pin: best.version, version: best.version }, version.definition) : ref;
+  return best ? refFor(rule.type, { ...ref, pin: best.version, version: best.version }, version.definition, rule.projectId) : ref;
 }
 
 
@@ -173,7 +178,7 @@ async function usersOf(itemId: string) {
 export async function onLocalEdit(ruleId: string) {
   const r = await prisma.rule.findUnique({ where: { id: ruleId } }); const ref = refOf(r);
   if (!r || !ref || ref.mode === 'own') return;
-  const item = await prisma.rule.findUnique({ where: { id: ref.itemId } }); if (!item) return;
+  const item = await itemFor(ref.itemId, r.projectId); if (!item) return;
   const base = await baseOf(item, ref.pin);
   const diff = deriveDiff(r.type, base.definition, r.definition);
   const mode: Mode = emptyDiff(diff) ? 'use' : 'extend';
@@ -267,7 +272,7 @@ export async function setRef(ruleId: string, data: { mode?: Mode; pin?: 'latest'
   const r = await prisma.rule.findUnique({ where: { id: ruleId } }); const ref = refOf(r);
   if (!r || !ref) throw new NotFoundError('Library reference');
   await assertRuleChange(r, user);
-  const item = await prisma.rule.findUnique({ where: { id: ref.itemId } }); if (!item) throw new NotFoundError('Library item');
+  const item = await itemFor(ref.itemId, r.projectId); if (!item) throw new NotFoundError('Library item');
   const next: Ref = { ...ref };
   if (data.pin !== undefined) next.pin = data.pin === 'latest' ? 'latest' : Number(data.pin);
   if (data.mode === 'own') { const base = await baseOf(item, ref.pin); Object.assign(next, { mode: 'own', copiedFrom: { id: item.id, name: item.name, version: ref.version ?? base.version } }); delete next.diff; delete next.origins; }
@@ -312,7 +317,7 @@ export async function info(ruleId: string, user: AuthUser) {
     return { kind: 'item', id: r.id, name: r.name, latest, draft: r.status !== 'PUBLISHED', users: await describeUsers(users, latest) };
   }
   if (!ref) return { kind: 'none' };
-  const item = await prisma.rule.findUnique({ where: { id: ref.itemId } });
+  const item = await itemFor(ref.itemId, r.projectId);
   if (!item) return { kind: 'missing', mode: ref.mode };
   const latest = await latestApproved(item.id);
   const versions = await prisma.ruleVersion.findMany({ where: { ruleId: item.id, status: 'PUBLISHED' as any }, orderBy: { version: 'desc' }, select: { version: true, createdAt: true, message: true } });
@@ -395,7 +400,7 @@ export async function takeNew(ruleId: string, data: { force?: boolean }, user: A
   const r = await prisma.rule.findUnique({ where: { id: ruleId } }); const ref = refOf(r);
   if (!r || !ref || ref.mode === 'own') throw new NotFoundError('Library reference');
   await assertRuleChange(r, user);
-  const item = await prisma.rule.findUnique({ where: { id: ref.itemId } }); if (!item) throw new NotFoundError('Library item');
+  const item = await itemFor(ref.itemId, r.projectId); if (!item) throw new NotFoundError('Library item');
   const latest = await latestApproved(item.id); if (latest == null) throw new ValidationError('The library item has no approved version');
   const base = await baseOf(item, latest);
   const next = materialize(r.type, base, ref.mode === 'extend' ? ref.diff : undefined, await productOf(r)).definition;
@@ -415,7 +420,7 @@ export async function versionDiff(ruleId: string, user: AuthUser) {
   const r = await prisma.rule.findUnique({ where: { id: ruleId } }); const ref = refOf(r);
   if (!r || !ref) throw new NotFoundError('Library reference');
   await assertProjectAccess(r.projectId, user);
-  const item = await prisma.rule.findUnique({ where: { id: ref.itemId } }); if (!item) throw new NotFoundError('Library item');
+  const item = await itemFor(ref.itemId, r.projectId); if (!item) throw new NotFoundError('Library item');
   const latest = await latestApproved(item.id);
   const from = await baseOf(item, ref.pin === 'latest' ? (ref.version ?? 'latest') : ref.pin); const to = await baseOf(item, 'latest');
   const d = deriveDiff(r.type, from.definition, to.definition);

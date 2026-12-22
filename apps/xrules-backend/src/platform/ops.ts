@@ -422,7 +422,7 @@ export async function applyBundle(projectId: string, bundle: Bundle, user: AuthU
     // never from a draft someone has open; as an import it stays as it is
     const liveNow: any = hit && opts.publish ? await liveVersionOf(hit.id) : null;
     for (const k of ['ruleVariables', 'inputSchema', 'outputSchema'] as const) if (k in r || liveNow) data[k] = (k in r ? r[k] : liveNow[k]) ?? Prisma.DbNull;
-    if ('libraryRef' in r) data.libraryRef = (await refFor(r.type, r.libraryRef, data.definition)) ?? Prisma.DbNull;
+    if ('libraryRef' in r) data.libraryRef = (await refFor(r.type, r.libraryRef, data.definition, p.id)) ?? Prisma.DbNull;
     // a rollback restores what was live: a decision that was never live keeps its own lines (its newer work is not
     // the release's to take back); it is listed so whoever rolled back can see it
     if (hit && opts.publish && !liveNow) { keptDraft.push(r.key); continue; }

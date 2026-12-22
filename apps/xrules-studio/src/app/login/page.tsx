@@ -4,7 +4,8 @@ import { lastApp } from '@/lib/apps';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Logo } from '@/components/ui/Logo';
+import { SignInFrame, SignInError } from '@/components/auth/SignInFrame';
+import { Btn, Input } from '@/components/pipeline/ui';
 import { authApi } from '@/lib/api';
 import { useAuth } from '@/lib/store';
 import { withTenant, currentTenant } from '@/lib/tenant-path';
@@ -70,7 +71,7 @@ export default function LoginPage() {
     try {
       const res = await authApi.login(email, password);
       const tenant = res.user?.tenantId || 'default';
-      try { localStorage.setItem('xrules_last_email', email); } catch {}
+      try { localStorage.setItem('xrules_last_email', res.user?.email || email); } catch {}
       setAuth(
         res.access_token || res.token,
         res.user,
@@ -88,62 +89,23 @@ export default function LoginPage() {
     }
   }
 
+  // on the way to the sign-in service: nothing to read or press yet
+  if (mode === 'wait') return <div className="min-h-screen bg-[#f4f4f4]" aria-busy="true" />;
+  if (mode === 'error') return (
+    <SignInFrame title="Sign in">
+      <SignInError>{SSO_ERRORS[ssoError || ''] || SSO_ERRORS.failed}</SignInError>
+      <Btn type="button" onClick={startSso} className="w-full !h-12">Try again</Btn>
+    </SignInFrame>
+  );
   return (
-    <div className="min-h-screen bg-bg flex items-center justify-center p-6">
-      <div className="card w-full max-w-md p-8 space-y-6 relative">
-        <div className="flex items-center gap-2.5">
-          <Logo className="h-8 w-8" />
-          <span className="text-lg font-semibold tracking-tight">xRules</span>
-        </div>
-
-        <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight">Sign in</h1>
-          <p className="text-sm text-subtle">Open-source decision management platform</p>
-        </div>
-
-        {mode === 'error' && (
-          <>
-            <div className="pill pill-danger">{SSO_ERRORS[ssoError || ''] || SSO_ERRORS.failed}</div>
-            <button type="button" onClick={startSso} className="btn-primary w-full justify-center">Try again</button>
-          </>
-        )}
-
-        {mode === 'local' && <form onSubmit={submit} className="space-y-4">
-          <div>
-            <label htmlFor="login-email" className="label-section block mb-1.5">Email</label>
-            <input id="login-email"
-              type="email"
-              required
-              className="input w-full"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </div>
-          <div>
-            <label htmlFor="login-password" className="label-section block mb-1.5">Password</label>
-            <input id="login-password"
-              type="password"
-              required
-              className="input w-full"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-          </div>
-
-          {error && (
-            <div className="pill pill-danger">{error}</div>
-          )}
-
-          <button type="submit" disabled={loading} className="btn-primary w-full justify-center disabled:opacity-50">
-            {loading ? 'Signing in…' : 'Sign in'}
-          </button>
-        </form>}
-
-        {mode === 'local' && signupOpen && <div className="text-center text-sm text-subtle">
-          No account?{' '}
-          <Link href="/signup" className="text-accent hover:underline">Sign up</Link>
-        </div>}
-      </div>
-    </div>
+    <SignInFrame title="Sign in">
+      <form onSubmit={submit} className="space-y-4">
+        <Input id="login-email" label="Username or e-mail" autoComplete="username" autoFocus={!email} value={email} onChange={setEmail} />
+        <Input id="login-password" label="Password" type="password" autoComplete="current-password" value={password} onChange={setPassword} />
+        {error && <SignInError>{error}</SignInError>}
+        <Btn type="submit" disabled={loading || !email.trim() || !password} className="w-full !h-12 !mt-6">Sign in</Btn>
+      </form>
+      {signupOpen && <div className="text-[14px] text-[#525252]">No account? <Link href="/signup" className="text-[#0f62fe] hover:underline">Create one</Link></div>}
+    </SignInFrame>
   );
 }

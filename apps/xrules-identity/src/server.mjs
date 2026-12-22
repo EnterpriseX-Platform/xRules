@@ -28,10 +28,11 @@ import Provider from "oidc-provider";
 import pg from "pg";
 import bcrypt from "bcryptjs";
 import { createStore } from "./store.mjs";
+import { findAccount, checkPassword, needsCode, refusal } from "./accounts.mjs";
 import * as totp from "./totp.mjs";
 import { pgBackend } from "./adapter-pg.mjs";
 import { memoryBackend } from "./adapter-memory.mjs";
-import { signinPage, identifyPage, passwordPage, problemPage, codePage, enrolPage, setupPage } from "./pages.mjs";
+import { signinPage, problemPage, codePage, enrolPage, setupPage } from "./pages.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const log = (/** @type {Record<string, unknown>} */ o) => process.stdout.write(JSON.stringify({ t: new Date().toISOString(), ...o }) + "\n");
@@ -88,20 +89,6 @@ async function person(id) {
     for (const t of a.teams) if (Array.isArray(t?.members) && t.members.includes(id) && t.name) teams.add(String(t.name));
   }
   return { id: u.id, email: u.email, name: u.name || u.email, roles, orgRole: m.rows[0] ? String(m.rows[0].role) : null, groups: [...teams] };
-}
-
-const DUMMY = bcrypt.hashSync(crypto.randomBytes(16).toString("hex"), 10);
-/** @param {string} email @param {string} password @returns {Promise<{ id: string | null, reason?: string }>} the user id, or why not (logged, never shown) */
-async function checkPassword(email, password) {
-  const { rows } = await db.query(`select id, password, disabled from users where lower(email) = lower($1) limit 1`, [email]);
-  const u = rows[0];
-  // compare against a dummy hash when there is no user, so the answer takes the same time
-  const ok = await bcrypt.compare(password, u?.password || DUMMY);
-  if (!u) return { id: null, reason: "unknown_user" };
-  if (!u.password) return { id: null, reason: "no_password_set" };
-  if (!ok) return { id: null, reason: "wrong_password" };
-  if (u.disabled) return { id: null, reason: "disabled" };
-  return { id: u.id };
 }
 
 // ---- clients
@@ -207,10 +194,12 @@ async function providerFor(scope) {
   }
   const p = makeProvider(scope); providers.set(scope, p); return p;
 }
+/** @param {string} id */
+async function isOperator(id) { return (await db.query(`select 1 from users where id = $1 and "isSystemAdmin"`, [id])).rows.length > 0; }
 /** May this account sign in here? (tenant: a member; admin: a platform operator) @param {string} scope @param {string} id */
 async function allowedIn(scope, id) {
   if (!scope) return true;
-  if (scope === "admin") { const { rows } = await db.query(`select 1 from users where id = $1 and "isSystemAdmin"`, [id]); return rows.length > 0; }
+  if (scope === "admin") return isOperator(id);
   const { rows } = await db.query(`select 1 from workspace_members m join workspaces w on w.id = m."workspaceId" where m."userId" = $1 and w.slug = $2`, [id, scope]);
   return rows.length > 0;
 }
@@ -252,39 +241,39 @@ async function signin(req, res, uid, P) {
   const app = client?.client_name || "xRules";
   if (req.method === "GET") {
     const hint = String(details.params.login_hint ?? "").slice(0, 200);
-    // one screen: e-mail and password together; an e-mail already given (login_hint) is filled in and Password has the focus
+    // one screen: username and password together; an e-mail already given (login_hint) is filled in and Password has the focus
     send(res, 200, signinPage({ prefix, uid, app, email: /^[^\s@]+@[^\s@]+$/.test(hint) ? hint : "" }));
     return;
   }
   if (!sameOrigin(req)) { log({ level: "info", msg: "sign-in refused", reason: "cross_site" }); send(res, 403, problemPage({ prefix, title: "This sign-in was refused", back: `${origin}/login` })); return; }
   const f = await form(req);
   if (f.get("cancel")) { await provider.interactionFinished(req, res, { error: "access_denied", error_description: "cancelled" }, { mergeWithLastSubmission: false }); return; }
-  if (scope === "admin" && (f.get("step") === "code" || f.get("step") === "enrol" || f.get("step") === "skip")) { await secondStep(req, res, P, uid, details, f); return; }
+  if (["code", "enrol", "skip"].includes(String(f.get("step")))) { await secondStep(req, res, P, uid, details, f); return; }
   const email = String(f.get("email") || "").trim().slice(0, 200);
-  // step 1: any well-formed e-mail goes on to the password, so the page never tells which accounts exist
-  if (f.get("step") === "identify") { send(res, 200, signinPage({ prefix, uid, app, email })); return; }
   const password = String(f.get("password") || "");
-  if (!email || !password) { send(res, 400, signinPage({ prefix, uid, app, email, error: "Email or password is incorrect" })); return; }
+  if (!email || !password) { send(res, 400, signinPage({ prefix, uid, app, email, error: refusal(email) })); return; }
   const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
-  const key = `${ip}|${email.toLowerCase()}`;
+  const account = await findAccount(db, email, scope);
+  const key = `${ip}|${String(account?.email || email).toLowerCase()}`;
   if (limited(key)) { log({ level: "info", msg: "sign-in refused", reason: "rate_limited" }); send(res, 429, signinPage({ prefix, uid, app, email, error: "Too many tries, wait a few minutes" })); return; }
-  const r = password ? await checkPassword(email, password) : { id: null, reason: "no_password" };
+  const r = await checkPassword(account, password);
   const id = r.id && (await person(r.id)) && (await allowedIn(scope, r.id)) ? r.id : null;
   if (!id) {
     attempts.get(key).push(Date.now());
     log({ level: "info", msg: "sign-in refused", reason: r.id ? "no_account" : r.reason });
-    send(res, 401, signinPage({ prefix, uid, app, email, error: "Email or password is incorrect" }));
+    send(res, 401, signinPage({ prefix, uid, app, email, error: refusal(email) }));
     return;
   }
   attempts.delete(key);
   // platform operators: a code from an authenticator app as well (OPERATOR_2FA: required | optional | off).
   // An unconfirmed key is never stored: each setup screen shows a new one until a code confirms it.
-  if (scope === "admin" && OPERATOR_2FA !== "off") {
-    const secret = await totpSecret(id);
-    const pending = totp.seal(sealKey, { uid, id, email, exp: Date.now() + 5 * 60_000, ...(secret ? {} : { enrol: totp.newSecret() }) });
-    if (secret) { send(res, 200, codePage({ prefix, uid, pending, email })); return; }
+  const operator = OPERATOR_2FA !== "off" && await isOperator(id);
+  const secret = operator ? await totpSecret(id) : null;
+  if (needsCode({ mode: OPERATOR_2FA, operator, enrolled: !!secret, scope })) {
+    const pending = totp.seal(sealKey, { uid, id, email: account.email, exp: Date.now() + 5 * 60_000, ...(secret ? {} : { enrol: totp.newSecret() }) });
+    if (secret) { send(res, 200, codePage({ prefix, uid, pending, email: account.email })); return; }
     const p = totp.unseal(sealKey, pending);
-    send(res, 200, enrolPage({ prefix, uid, pending, email, secret: p.enrol, uri: totp.otpauth(p.enrol, email), canSkip: OPERATOR_2FA === "optional" })); return;
+    send(res, 200, enrolPage({ prefix, uid, pending, email: account.email, secret: p.enrol, uri: totp.otpauth(p.enrol, account.email), canSkip: OPERATOR_2FA === "optional" })); return;
   }
   log({ level: "info", msg: "signed in", client: details.params.client_id });
   await provider.interactionFinished(req, res, { login: { accountId: id, amr: ["pwd"] } }, { mergeWithLastSubmission: false });
@@ -294,12 +283,12 @@ async function signin(req, res, uid, P) {
 async function secondStep(req, res, P, uid, details, f) {
   const { provider, prefix } = P;
   const p = totp.unseal(sealKey, String(f.get("pending") || ""));
-  if (!p || p.uid !== uid || p.exp < Date.now()) { send(res, 400, problemPage({ prefix, title: "This sign-in has expired", back: `${origin}/admin/idp` })); return; }
+  if (!p || p.uid !== uid || p.exp < Date.now()) { send(res, 400, problemPage({ prefix, title: "This sign-in has expired", back: `${origin}${prefix}` })); return; }
   const key = `totp|${p.id}`;
-  if (limited(key)) { send(res, 429, problemPage({ prefix, title: "Too many tries, wait a few minutes", back: `${origin}/admin/idp` })); return; }
+  if (limited(key)) { send(res, 429, problemPage({ prefix, title: "Too many tries, wait a few minutes", back: `${origin}${prefix}` })); return; }
   const given = String(f.get("code") || "");
   if (f.get("step") === "skip") {
-    if (OPERATOR_2FA !== "optional" || !p.enrol) { send(res, 403, problemPage({ prefix, title: "Sign-in codes are required", back: `${origin}/admin/idp` })); return; }
+    if (OPERATOR_2FA !== "optional" || !p.enrol) { send(res, 403, problemPage({ prefix, title: "Sign-in codes are required", back: `${origin}${prefix}` })); return; }
     log({ level: "info", msg: "operator skipped sign-in codes" });
     await provider.interactionFinished(req, res, { login: { accountId: p.id, amr: ["pwd"] } }, { mergeWithLastSubmission: false });
     return;

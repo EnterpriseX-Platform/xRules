@@ -26,6 +26,18 @@ function applyMapping(row: any, mapping: any): any {
   return render(mapping);
 }
 
+/** Whose past inputs may be read: one named operation or flow of this project, never everything recorded. */
+async function pastRunsOf(projectId: string, source: any): Promise<{ operationId: string } | { flowId: string }> {
+  const id = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  if (id(source.operationId)) {
+    const o = await prisma.apiOperation.findFirst({ where: { id: id(source.operationId), spec: { projectId } }, select: { id: true } });
+    if (!o) throw new NotFoundError('Operation'); return { operationId: o.id };
+  }
+  if (!id(source.flowId)) throw new ValidationError('Past inputs: name a flow (flowId) or an API operation (operationId) of this project');
+  const f = await prisma.flow.findFirst({ where: { projectId, OR: [{ id: id(source.flowId) }, { slug: id(source.flowId) }] }, select: { id: true } });
+  if (!f) throw new NotFoundError('Flow'); return { flowId: f.id };
+}
+
 async function loadRows(projectId: string, source: any): Promise<any[]> {
   if (source.kind === 'rows') return source.rows || [];
   if (source.kind === 'file') return readSheet(Buffer.from(source.contentBase64, 'base64'), source.name || 'file.xlsx', source.sheet, source.headerRow || 1);
@@ -38,8 +50,7 @@ async function loadRows(projectId: string, source: any): Promise<any[]> {
   }
   if (source.kind === 'executions') {
     // past real inputs: of a flow (decision flow) or of an API operation (request body)
-    const where: any = { createdAt: { gte: source.since ? new Date(source.since) : new Date(Date.now() - 30 * 86400_000) }, targetType: { not: 'challenger' } };
-    if (source.operationId) where.operationId = source.operationId; else where.flowId = source.flowId;
+    const where: any = { createdAt: { gte: source.since ? new Date(source.since) : new Date(Date.now() - 30 * 86400_000) }, targetType: { not: 'challenger' }, ...(await pastRunsOf(projectId, source)) };
     const ex = await prisma.execution.findMany({ where, orderBy: { createdAt: 'desc' }, take: source.limit || 5000, select: { input: true } });
     return ex.map(e => (source.operationId ? (e.input as any)?.body : e.input));
   }

@@ -329,7 +329,7 @@ async function applySplitChange(review: any, approved: boolean, approver: AuthUs
   const withLines = (d: any) => ({ ...d, lines: (d?.lines || []).map((l: any) => (lines[String(l?.name)] ? { ...l, table: lines[String(l.name)] } : l)) });
   const next = withLines(def);
   const { refFor } = await import('./library.js');
-  await prisma.rule.update({ where: { id: r.id }, data: { definition: next, ...((r as any).libraryRef && { libraryRef: await refFor(r.type, r.libraryRef, next) }) } });
+  await prisma.rule.update({ where: { id: r.id }, data: { definition: next, ...((r as any).libraryRef && { libraryRef: await refFor(r.type, r.libraryRef, next, r.projectId) }) } });
   // approved: the shares go live on what the API runs now; other edits in the draft keep waiting for their own approval
   const was = await liveVersionOf(r.id);
   if (was) { const live = withLines(was.definition);
@@ -351,5 +351,5 @@ async function submitter(review: any, approver: AuthUser): Promise<AuthUser> {
 async function keepVersion(ruleId: string, definition: any, actor: AuthUser, message: string) {
   const r = await prisma.rule.findUnique({ where: { id: ruleId } }); if (!r) return;
   const live = await liveVersionOf(ruleId); const { refFor } = await import('./library.js');
-  await writeLive(r, { message, userId: actor.userId, ...(live && { definition, libraryRef: await refFor(r.type, r.libraryRef, definition) }) });
+  await writeLive(r, { message, userId: actor.userId, ...(live && { definition, libraryRef: await refFor(r.type, r.libraryRef, definition, r.projectId) }) });
 }

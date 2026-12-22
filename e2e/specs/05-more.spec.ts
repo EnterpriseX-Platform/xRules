@@ -77,7 +77,7 @@ test('Approvals: author submits, a second reviewer (switching tenant) approves',
   const ctx = await browser.newContext({ storageState: undefined });
   const rp = await ctx.newPage();
   await rp.goto('login');
-  await rp.locator('input[type=email]').fill(reviewer);
+  await rp.locator('#login-email').fill(reviewer);
   await rp.locator('input[type=password]').fill(pw);
   await rp.getByRole('button', { name: 'Sign in' }).click();
   await rp.waitForURL(u => !u.pathname.endsWith('/login'));
