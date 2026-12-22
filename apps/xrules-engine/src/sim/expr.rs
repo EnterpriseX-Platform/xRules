@@ -530,11 +530,27 @@ pub fn parse(src: &str, fl: Flavor) -> Result<E, String> {
 /// What a formula reads: words, blank checks, ASSIGN's context and the decision date.
 pub trait Scope {
     fn get(&self, path: &str) -> V;
+    /// a word handed to a text function: a text word keeps its text
+    fn text(&self, path: &str) -> V {
+        self.get(path)
+    }
     fn blank(&self, path: &str) -> bool;
     fn assign_ctx(&self, _name: &str) -> (V, String) {
         (V::U, String::new())
     }
     fn today(&self) -> f64;
+}
+
+/// The arguments of a function that are text; the others are positions, lengths and levels (expr.ts `TEXT_ARGS`)
+fn text_arg(f: F, i: usize) -> bool {
+    use F::*;
+    match f {
+        Left | Right | Mid | Len | Upper | Lower | Trim | Text | Worst | CountAtLeast => i == 0,
+        StartsWith | EndsWith | Contains | Split | Zip => i < 2,
+        Item => i == 0 || i == 2,
+        AnyPair | CountPairs => i < 3,
+        _ => false,
+    }
 }
 
 pub fn eval(e: &E, s: &dyn Scope, fl: Flavor) -> V {
@@ -603,7 +619,14 @@ pub fn eval(e: &E, s: &dyn Scope, fl: Flavor) -> V {
         }
         E::Call(f, args) => {
             // IF evaluates both sides in JavaScript too (it is a plain function), so no short cut
-            let a: Vec<V> = args.iter().map(|x| eval(x, s, fl)).collect();
+            let a: Vec<V> = args
+                .iter()
+                .enumerate()
+                .map(|(i, x)| match x {
+                    E::Get(p) if text_arg(*f, i) => s.text(p),
+                    _ => eval(x, s, fl),
+                })
+                .collect();
             call(*f, &a, s, fl)
         }
     }

@@ -8,7 +8,7 @@
 //   { in: [..], not? }                   one of the values (text or numbers); not: none of them
 // A value is a number or text (null: nothing).
 
-import { pickArm } from './split.js';
+import { pickArm, pinWarning } from './split.js';
 export type Cond = { lo?: number | null; hi?: number | null; loInc?: boolean; hiInc?: boolean; in?: (string | number)[]; not?: boolean };
 export type Val = number | string | null;
 export type PointsTable = { kind: 'points'; base?: number; attrs: { word: string; bins: { when: Cond; points: number; reason?: string }[] }[] };
@@ -44,7 +44,7 @@ export function matchCond(c: Cond | null | undefined, v: any): boolean {
 
 const specificity = (cs: Cond[]) => cs.filter(c => !isAnyCond(c)).length;
 
-export type TableResult = { value: Val; outputs: Record<string, Val>; hit: { row?: number; col?: number; bins?: (number | null)[]; otherwise?: boolean }; reasons?: string[] };
+export type TableResult = { value: Val; outputs: Record<string, Val>; hit: { row?: number; col?: number; bins?: (number | null)[]; otherwise?: boolean }; reasons?: string[]; warning?: string };
 
 /** Work out a table line. `get` reads a word (the same way the formulas read it); `name` is the line's result. */
 export function evalTable(t: RuleTable, get: (word: string) => any, name: string): TableResult {
@@ -59,7 +59,8 @@ export function evalTable(t: RuleTable, get: (word: string) => any, name: string
       : pickArm(arms.map(a => ({ name: String(a.label), percent: Number(a.percent) || 0 })), k === undefined || k === null ? '' : String(k), seed);
     const at = arms.findIndex(a => String(a.label) === label);
     const outputs: Record<string, Val> = { ...((at >= 0 && arms[at].sets) || {}), [name]: label };
-    return { value: label, outputs, hit: at >= 0 ? { row: at } : { otherwise: true } };
+    const warning = hasPin ? pinWarning(seed, label, arms.map(a => String(a.label))) : undefined;
+    return { value: label, outputs, hit: at >= 0 ? { row: at } : { otherwise: true }, ...(warning && { warning }) };
   }
   if (t.kind === 'points') {
     let total = Number(t.base) || 0; const bins: (number | null)[] = []; const reasons: string[] = [];

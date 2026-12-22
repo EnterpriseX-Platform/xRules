@@ -291,6 +291,97 @@ mod tests {
         assert_eq!(js::to_json(o.get("flag").unwrap()), json!("none"));
     }
 
+    fn decide_one(step: Value, types: Value, row: Value) -> Value {
+        let mut p = plan();
+        p["steps"] = json!([step]);
+        p["types"] = types;
+        let p = topic::Plan::load(&p).expect("plan loads");
+        js::to_json(&js::V::O(std::rc::Rc::new(
+            p.decide(&js::from_json(&row)).unwrap(),
+        )))
+    }
+
+    // the same cases as src/__tests__/table-conditions.test.ts of the API
+    #[test]
+    fn conditions_of_a_plain_table() {
+        let hit = |cell: &str, x: Value| {
+            let def = json!({ "strict": true, "hitPolicy": "FIRST", "inputs": [{ "name": "x" }], "outputs": [{ "name": "hit" }, { "name": "why" }],
+                "rules": [{ "inputs": [cell], "outputs": [1, "w"] }, { "inputs": ["else"], "outputs": [0, ""] }] });
+            let step =
+                json!({ "kind": "table", "name": "t", "formulas": {}, "results": {}, "def": def });
+            decide_one(step, json!({}), json!({ "x": x }))
+        };
+        for (cell, x, want) in [
+            ("= 5", json!(5), 1),
+            ("BTW 20 AND 30", json!(25), 1),
+            ("> 5", json!(null), 0),
+            ("> 5", json!("1,200"), 1),
+            ("= 2024-01-01", json!("20240101"), 1),
+            ("!= 20240101", json!("2024-01-01"), 0),
+            ("IN 20240101, 2024-02-01", json!(20240201), 1),
+            ("BTW 2024-01-01 AND 2024-12-31", json!("2024-06-01"), 1),
+            ("BTW 20240101 AND 2024-12-31", json!("20250101"), 0),
+            (">= 20000000", json!(19999999), 0),
+            ("= 10001301", json!(10010101), 0),
+            ("India", json!("India"), 1),
+            ("In progress", json!("In progress"), 1),
+            ("!BTW LO 20 AND 30", json!(20), 1),
+        ] {
+            assert_eq!(
+                hit(cell, x.clone())["hit"],
+                json!(want),
+                "{} on {}",
+                cell,
+                x
+            );
+        }
+        let other = hit("= A", json!("B"));
+        assert!(other.as_object().unwrap().contains_key("why") && other["why"].is_null());
+    }
+
+    #[test]
+    fn a_plain_table_is_refused_as_in_the_api() {
+        let run = |policy: &str, row: Value| {
+            let def = json!({ "strict": true, "hitPolicy": policy, "inputs": [{ "name": "a" }, { "name": "b" }], "outputs": [{ "name": "hit" }],
+                "rules": [{ "inputs": ["= A", "> 1"], "outputs": [1] }, { "inputs": ["= A", "> 5"], "outputs": [2] }, { "inputs": ["-", "null"], "outputs": [3] }] });
+            decide_one(
+                json!({ "kind": "table", "name": "t", "formulas": {}, "results": {}, "def": def }),
+                json!({}),
+                row,
+            )
+        };
+        assert!(run("FIRST", json!({ "a": "A" })).get("hit").is_none());
+        assert_eq!(run("FIRST", json!({ "a": "B" }))["hit"], json!(3));
+        assert_eq!(run("FIRST", json!({ "a": "A", "b": 9 }))["hit"], json!(1));
+        assert!(run("UNIQUE", json!({ "a": "A", "b": 9 }))
+            .get("hit")
+            .is_none());
+        assert!(run("ANY", json!({ "a": "A", "b": 9 })).get("hit").is_none());
+        assert_eq!(run("UNIQUE", json!({ "a": "A", "b": 2 }))["hit"], json!(1));
+    }
+
+    // the same cases as src/__tests__/text-words.test.ts of the API
+    #[test]
+    fn text_words_keep_their_text() {
+        let line = |n: &str, c: &str| json!({ "name": n, "code": c });
+        let step = json!({ "kind": "calc", "name": "c", "lines": [
+            line("copy", "__get(\"rate\")"), line("more", "__get(\"copy\") + 1"), line("len", "LEN(__get(\"copy\"))"),
+            line("left", "LEFT(__get(\"phone\"), 5)"), line("sum", "__get(\"phone\") + 1"), line("same", "__get(\"rate\") == 1.5"),
+            line("plain", "__get(\"other\")") ] });
+        let o = decide_one(
+            step,
+            json!({ "rate": "text", "phone": "text" }),
+            json!({ "rate": "1.50", "phone": "123,456", "other": "1,600" }),
+        );
+        assert_eq!(o["copy"], json!("1.50"));
+        assert_eq!(o["more"], json!(2.5));
+        assert_eq!(o["len"], json!(4));
+        assert_eq!(o["left"], json!("123,4"));
+        assert_eq!(o["sum"], json!(123457));
+        assert_eq!(o["same"], json!(true));
+        assert_eq!(o["plain"], json!(1600));
+    }
+
     #[test]
     fn js_semantics() {
         use js::*;

@@ -126,6 +126,15 @@ export async function renameColumn(projectId: string, from: string, to: string, 
   return copyColumn(projectId, from, to);
 }
 
+/** A product's column in a setting: by its name, else by its API code (the gateway sends "personal-loan" for "Personal loan"). */
+function valueFor(values: any, product: string | null) {
+  if (!product || !values) return undefined;
+  if (product in values) return values[product];
+  const code = codeOf(product); const hits = code ? Object.keys(values).filter(k => codeOf(k) === code) : [];
+  return hits.length === 1 ? values[hits[0]] : undefined;
+}
+const codeOf = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+
 /** Fill "<setting> of this product" in a definition with the values for one product. */
 export function fillSettings(definition: any, rows: { name: string; values: any }[], product: string | null) {
   if (!definition || !rows.length) return definition;
@@ -135,7 +144,7 @@ export function fillSettings(definition: any, rows: { name: string; values: any 
   for (const r of [...rows].sort((a, b) => b.name.length - a.name.length)) {
     const re = new RegExp(`${esc(r.name)}${esc(OF_THIS)}`, 'gi');
     if (!re.test(s)) continue;
-    const v = product ? (r.values as any)?.[product] : undefined;
+    const v = valueFor(r.values, product);
     if (v === undefined || v === null || v === '') throw new ValidationError(`${r.name} has no value for ${product ? `product ${product}` : 'this run: say which product'}`);
     s = s.replace(re, String(v).replace(/"/g, '\\"'));
   }

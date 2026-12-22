@@ -19,6 +19,9 @@ export function pickArm(arms: { name: string; percent: number }[], key: string, 
   return arms[arms.length - 1].name;
 }
 
+/** What is wrong with a pinned label, in one sentence (nothing when it is an arm). The run goes on with the label as it is. */
+export const pinWarning = (split: string, label: string, arms: string[]): string | undefined => (arms.includes(label) ? undefined : `Split.${split} is pinned to "${label}", which is not one of its arms (${arms.join(', ')})`);
+
 const keyText = (v: any) => (v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
 /** The request's fields as sorted "Area.Field" pairs, whether they came flat ("Application.Id": …) or nested
@@ -38,13 +41,13 @@ function inputFields(ctx: Record<string, any>): [string, any][] {
 
 /** ASSIGN("name", key, "arm A", 50, "arm B", 50) — the arm for this key. The split's name is also its seed.
  *  A pinned value in the input ("Split.name") wins; a missing key falls back to the whole input. */
-export function assignFn(ctx: Record<string, any>) {
+export function assignFn(ctx: Record<string, any>, warn?: (message: string) => void) {
   return (name: any, key: any, ...rest: any[]) => {
     const n = String(name ?? '').trim();
     const pinned = ctx[`Split.${n}`] ?? ctx?.Split?.[n];
     const arms: { name: string; percent: number }[] = [];
     for (let i = 0; i + 1 < rest.length; i += 2) arms.push({ name: String(rest[i]), percent: Number(rest[i + 1]) });
-    if (pinned !== undefined && pinned !== null && pinned !== '') return String(pinned);
+    if (pinned !== undefined && pinned !== null && pinned !== '') { const w = pinWarning(n, String(pinned), arms.map(a => a.name)); if (w) warn?.(w); return String(pinned); }
     const k = keyText(key) || JSON.stringify(Object.fromEntries(inputFields(ctx)));
     return pickArm(arms, k, n);
   };

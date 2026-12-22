@@ -12,7 +12,7 @@ import { assertCapable } from '../services/access.service.js';
 import { registerHandler, enqueue, outbox } from './queue.js';
 import {
   type Bins, type Cut, type Profile, type Rollup, emptyRollup, addDecision, mergeRollup, cutFrom, binOf, binLabels,
-  flatten, inputOf, answer, psi, verdict, pickKeyFields, isBad, MISSING, OTHER,
+  flatten, inputOf, answer, scoreOf, num, psi, verdict, pickKeyFields, isBad, MISSING, OTHER,
 } from './drift.js';
 
 const LIVE_TARGETS = ['operation', 'release', 'trigger'];
@@ -40,7 +40,10 @@ async function sampleOf(topicId: string): Promise<{ input: any; output: any }[]>
 }
 
 const SCORE_HINT = /(^|_)(final_?score|score)$|score$/i;
-const LIMIT_HINT = /(final.*(credit)?line|recommend.*credit.?line|credit.?limit|limit|approved.?amount|credit.?line)$/i;
+const LIMIT_HINT = /(final.*(credit)?line|recommend.*credit.?line|credit.?limit|limit|approved.?(amount|line)|credit.?line)$/i;
+
+/** A score the caller sends in (a bureau or model score), when the decision answers none. */
+const sentScore = (sample: { input: any }[]) => { const f = sample.map(s => flatten(inputOf(s.input))); return Array.from(new Set(f.flatMap(x => Object.keys(x)))).find(k => SCORE_HINT.test(k) && f.some(x => num(x[k]) !== null)); };
 
 /** Pick the score word, the limit word and the input fields to watch from a sample, and fix the cut points. */
 function detect(sample: { input: any; output: any }[]) {
@@ -51,7 +54,7 @@ function detect(sample: { input: any; output: any }[]) {
     for (const [k, v] of Object.entries({ ...(b?.outputs || {}), ...(b || {}) })) if (typeof v === 'number') outWords.set(k, (outWords.get(k) || 0) + 1);
   }
   const numeric = [...outWords.keys()];
-  const scoreField = numeric.find(k => /^final_?score$/i.test(k)) || numeric.find(k => SCORE_HINT.test(k)) || null;
+  const scoreField = numeric.find(k => /^final_?score$/i.test(k)) || numeric.find(k => SCORE_HINT.test(k)) || sentScore(sample) || null;
   const limitField = numeric.find(k => /^FinalRecommendCreditLine$/i.test(k)) || numeric.find(k => LIMIT_HINT.test(k)) || null;
   const flats = sample.map(s => flatten(inputOf(s.input)));
   const keyFields = pickKeyFields(flats);
@@ -64,7 +67,7 @@ function cutsFor(sample: { input: any; output: any }[], scoreField: string | nul
   const cuts: Record<string, Cut> = {};
   const flats = sample.map(s => flatten(inputOf(s.input)));
   for (const f of keyFields) { const c = cutFrom(flats.map(x => x[f])); if (c) cuts[f] = c; }
-  if (scoreField) { const c = cutFrom(sample.map(s => answer(s.output).get(scoreField))); if (c) cuts.__score = c; }
+  if (scoreField) { const c = cutFrom(sample.map(s => scoreOf(scoreField, s.input, s.output))); if (c) cuts.__score = c; }
   return cuts;
 }
 
@@ -338,7 +341,7 @@ export async function recordOutcomes(workspaceId: string, items: OutcomeIn[], ke
   if (!Array.isArray(items) || !items.length) throw new ValidationError('Send decisionId, outcome and date (or a list under "outcomes")');
   if (items.length > 1000) throw new ValidationError('At most 1,000 outcomes per call');
   const ids = items.map(i => String(i?.decisionId || '')).filter(Boolean);
-  const ex = await prisma.$queryRawUnsafe<any[]>(`SELECT e.id, e."requestId" AS req, e."createdAt" AS at, e.output, COALESCE(e.lineage->>'topicId', f."topicId") AS topic, p."workspaceId" AS ws, p.id AS project, e."operationId" AS op, o."specId" AS spec
+  const ex = await prisma.$queryRawUnsafe<any[]>(`SELECT e.id, e."requestId" AS req, e."createdAt" AS at, e.input, e.output, COALESCE(e.lineage->>'topicId', f."topicId") AS topic, p."workspaceId" AS ws, p.id AS project, e."operationId" AS op, o."specId" AS spec
     FROM executions e LEFT JOIN flows f ON f.id = e."flowId" LEFT JOIN projects p ON p.id = f."projectId" LEFT JOIN api_operations o ON o.id = e."operationId"
     WHERE e.id = ANY($1) OR e."requestId" = ANY($1)`, ids);
   const byId = new Map<string, any>(); for (const e of ex) byId.set(e.id, e);
@@ -356,7 +359,7 @@ export async function recordOutcomes(workspaceId: string, items: OutcomeIn[], ke
     // an API lives in a project of its own at times: the flow's project or the product's, either one is the key's
     if ((byApi && !key!.specIds?.includes(e.spec) && !key!.operationIds?.includes(e.op)) || (key?.projectIds?.length && ![e.project, p?.projectId].some(x => key!.projectIds!.includes(x)))) { results.push({ decisionId: id, status: 'not_found' }); continue; }
     const cut = p?.cuts?.__score as Cut | undefined;
-    const scoreBin = cut && p.scoreField ? binOf(cut, answer(e.output).get(p.scoreField)) : null;
+    const scoreBin = cut && p.scoreField ? binOf(cut, scoreOf(p.scoreField, e.input, e.output)) : null;
     const data = { topicId: e.topic, projectId: p?.projectId || '', outcome: String(it.outcome).slice(0, 60), bad: isBad(it.outcome, it.bad), outcomeDate: date, decidedAt: new Date(e.at), scoreBin };
     await prisma.decisionOutcome.upsert({ where: { executionId: e.id }, update: data, create: { executionId: e.id, ...data } });
     results.push({ decisionId: id, status: 'stored' });

@@ -1,0 +1,22 @@
+// npx tsx --test src/__tests__/sim-plan-tables.test.ts
+// A simulation in the engine works a plain table out as the API does (src/sim/table.rs, `strict`), not with the DMN executor.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { prisma } from '../config/database.js';
+import { buildPlan } from '../platform/sim-plan.js';
+
+const rules = [{ id: 'r1', name: 'Band', type: 'DECISION_TABLE', projectId: 'p', status: 'DRAFT', inputSchema: { properties: { score: { type: 'number' } } },
+  definition: { outputs: [{ name: 'band' }], rules: [{ inputs: ['BTW 20 AND 30'], outputs: ['High'] }, { inputs: ['= 5'], outputs: ['region'] }, { inputs: ['else'], outputs: [''] }] } }];
+const stub = (model: string, method: string, value: any) => Object.defineProperty((prisma as any)[model], method, { value: async () => value, configurable: true });
+
+test('a plain table travels with its columns, its hit policy and the refusals of the API', async () => {
+  for (const m of ['flow', 'reasonCode', 'valueSet', 'productSetting']) if ((prisma as any)[m]) stub(m, 'findMany', []);
+  stub('rule', 'findMany', rules); stub('vocabularyTerm', 'findMany', [{ term: 'High', path: 'risk.high', type: 'text' }]);
+  const { plan, why } = await buildPlan({ id: 't', projectId: 'p', stages: [], settings: {} }, {}, [{ score: 25, region: 'North' }]);
+  assert.equal(why, undefined);
+  const [s] = plan.steps;
+  assert.equal(s.kind, 'table');
+  assert.deepEqual({ strict: s.def.strict, hitPolicy: s.def.hitPolicy, columns: s.def.inputs.map((c: any) => c.name) }, { strict: true, hitPolicy: 'FIRST', columns: ['score'] });
+  // a result naming a word of the row is that word; the project's word names are not read, as in the API
+  assert.deepEqual(s.results, { region: { code: '__get("region")', namesWord: false } });
+});

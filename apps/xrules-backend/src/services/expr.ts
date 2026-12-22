@@ -128,6 +128,31 @@ function compileExprRaw(src: string, paths: string[] = [], funcs: string[] = [])
   return s.replace(/\u0002(\d+)\u0002/g, (_m, i) => `__get(${JSON.stringify(ps[+i])})`).replace(/\u0001(\d+)\u0001/g, (_m, i) => strs[+i]);
 }
 
+/** The word a formula is nothing but a copy of, else null. */
+export const copiedWord = (code: string): string | null => { const m = code.match(/^[\s(]*__get\(("(?:[^"\\]|\\.)*")\)[\s)]*$/); return m ? JSON.parse(m[1]) : null; };
+// the arguments of a function that are text; the others (positions, lengths, levels) are numbers. As in the Rust engine (src/sim/expr.rs `text_arg`)
+const TEXT_ARGS: Record<string, number[]> = { LEFT: [0], RIGHT: [0], MID: [0], LEN: [0], UPPER: [0], LOWER: [0], TRIM: [0], TEXT: [0], WORST: [0], COUNT_AT_LEAST: [0],
+  STARTSWITH: [0, 1], ENDSWITH: [0, 1], CONTAINS: [0, 1], SPLIT: [0, 1], ITEM: [0, 2], ZIP: [0, 1], ANY_PAIR: [0, 1, 2], COUNT_PAIRS: [0, 1, 2] };
+const textCode = new Map<string, string>();
+/** Compiled code where a word handed straight to a text function is read with __text (a text word keeps its text) instead of __get. */
+export function textArgs(code: string): string {
+  const hit = textCode.get(code); if (hit !== undefined) return hit;
+  const toks: string[] = code.match(/__get\("(?:[^"\\]|\\.)*"\)|"(?:[^"\\]|\\.)*"|\s+|[\w$.]+|[^]/g) || [];
+  const solid = (i: number, d: number) => { for (i += d; toks[i] !== undefined && !toks[i].trim(); i += d); return toks[i]; };
+  const calls: { args?: number[]; n: number }[] = [];
+  const out = toks.map((t, i) => {
+    const call = calls[calls.length - 1];
+    if (t === '(' || t === '[') calls.push({ args: t === '(' ? TEXT_ARGS[solid(i, -1)] : undefined, n: 0 });
+    else if (t === ')' || t === ']') calls.pop();
+    else if (t === ',' && call) call.n++;
+    else if (t.startsWith('__get(') && call?.args?.includes(call.n) && /^[(,]$/.test(solid(i, -1)) && /^[),]$/.test(solid(i, 1) || '')) return t.replace('__get', '__text');
+    return t;
+  }).join('');
+  if (textCode.size > 20_000) textCode.clear();
+  textCode.set(code, out);
+  return out;
+}
+
 /** Read a word: a flat key ("Application.Call Type") or a path through nested objects. */
 export function getter(scope: any) {
   return (p: string) => {
@@ -142,7 +167,8 @@ const PLAIN_NUMBER = /^-?(?:0|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*)(?:\.\d+)?$|^-?0?
 /** A word's value as the formula should see it: numbers typed in test cases and imports come in as text.
  *  Number words become numbers (blank = 0); words of unknown type become numbers only when they plainly are one
  *  (no leading zero, so codes like "001" stay text; more than 15 digits stays text, since a number would lose digits,
- *  e.g. a 24-month history "111111111211111111111111"); text words stay text. */
+ *  e.g. a 24-month history "111111111211111111111111"). Text words are read the same way in arithmetic and
+ *  comparisons; copied or handed to a text function they keep their text (copiedWord, textArgs). */
 export function asWordValue(v: any, type?: string): any {
   if (type && NUMERIC.has(type)) { if (v == null || v === '') return 0; if (typeof v === 'string') { const n = toNum(v); return isNaN(n) ? v : n; } return v; }
   if ((type && type !== 'text') || typeof v !== 'string') return v;
