@@ -1,7 +1,7 @@
 // npx tsx --test src/__tests__/drift.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inputOf, psi, cutFrom, binOf, binLabels, answer, flatten, addDecision, emptyRollup, mergeRollup, isBad, pickKeyFields, verdict } from '../platform/drift.js';
+import { scoreOf, inputOf, psi, cutFrom, binOf, binLabels, answer, flatten, addDecision, emptyRollup, mergeRollup, isBad, pickKeyFields, verdict } from '../platform/drift.js';
 
 test('PSI is 0 for the same shape and grows with a shift', () => {
   assert.equal(psi({ a: 50, b: 50 }, { a: 500, b: 500 }), 0);
@@ -49,4 +49,13 @@ test('outcome words and key fields', () => {
   assert.ok(isBad('Default') && isBad('bad') && isBad('DPD90+') && !isBad('Good') && !isBad('repaid') && isBad('x', true));
   const k = pickKeyFields([{ id: 'a1', 'A.age': 30, 'A.nat': 'Thai' }, { id: 'a2', 'A.age': 40, 'A.nat': 'Lao' }, { id: 'a3', 'A.age': 50, 'A.nat': 'Thai' }, { id: 'a4', 'A.age': 60, 'A.nat': 'Thai' }]);
   assert.deepEqual(k, ['A.age', 'A.nat']);
+});
+
+test('score: the word the decision answers, else the field the caller sent', () => {
+  const sent = { params: {}, query: {}, body: { credit_score: 640 } };
+  assert.equal(scoreOf('credit_score', sent, { outcome: 'Approve', outputs: {} }), 640);
+  assert.equal(scoreOf('credit_score', sent, { outcome: 'Approve', outputs: { credit_score: 700 } }), 700);
+  const r = emptyRollup();
+  addDecision(r, { scoreField: 'credit_score', limitField: null, approveOutcomes: ['Approve'], keyFields: [], cuts: { __score: { kind: 'num', edges: [600, 700] } as any } }, sent, { outcome: 'Approve' }, false);
+  assert.deepEqual(Object.values(r.score), [1]); assert.equal(binOf({ kind: 'num', edges: [600, 700] } as any, 640), Object.keys(r.score)[0]);
 });

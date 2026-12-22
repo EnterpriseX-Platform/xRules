@@ -115,6 +115,12 @@ export const isBad = (outcome: any, bad?: any) => {
 export interface Rollup { n: number; errors: number; approved: number; limitSum: number; limitN: number; outcomes: Bins; reasons: Bins; score: Bins; fields: Record<string, Bins> }
 export const emptyRollup = (): Rollup => ({ n: 0, errors: 0, approved: 0, limitSum: 0, limitN: 0, outcomes: {}, reasons: {}, score: {}, fields: {} });
 
+/** The score of one decision: a word the decision answered, else the field the caller sent (a score worked out elsewhere). */
+export function scoreOf(field: string, input: any, output: any): any {
+  const v = answer(output).get(field);
+  return v !== undefined && v !== null && v !== '' ? v : flatten(inputOf(input))[field];
+}
+
 export interface Profile { scoreField: string | null; limitField: string | null; approveOutcomes: string[]; keyFields: string[]; cuts: Record<string, Cut> }
 
 export function addDecision(r: Rollup, p: Profile, input: any, output: any, failed: boolean) {
@@ -126,7 +132,7 @@ export function addDecision(r: Rollup, p: Profile, input: any, output: any, fail
   if (p.approveOutcomes.some(x => x.toLowerCase() === oc.toLowerCase())) r.approved++;
   for (const c of a.reasons.length ? a.reasons : ['(none)']) r.reasons[c] = (r.reasons[c] || 0) + 1;
   if (p.limitField) { const l = num(a.get(p.limitField)); if (l !== null) { r.limitSum += l; r.limitN++; } }
-  if (p.scoreField && p.cuts.__score) { const b = binOf(p.cuts.__score, a.get(p.scoreField)); r.score[b] = (r.score[b] || 0) + 1; }
+  if (p.scoreField && p.cuts.__score) { const b = binOf(p.cuts.__score, scoreOf(p.scoreField, input, output)); r.score[b] = (r.score[b] || 0) + 1; }
   const flat = flatten(inputOf(input));
   for (const f of p.keyFields) {
     const cut = p.cuts[f]; if (!cut) continue;

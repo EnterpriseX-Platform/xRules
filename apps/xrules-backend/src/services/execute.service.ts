@@ -583,6 +583,8 @@ export function transformDefinitionForEngine(rule: any): any {
 
 export function executeDmnLocally(rule: any, input: any): any {
   if (rule.type !== 'DECISION_TABLE') throw new Error('The rules engine did not answer');
+  // the API's own table evaluator, so conditions such as "= A" or ">= 600" mean the same as in the engine
+  input = input || {};
   const columns = (listed: any, schema: any) => listed?.length ? listed : Object.keys(schema?.properties || {}).map(name => ({ name, type: schema.properties[name]?.type || 'string' }));
   const def = { ...(rule.definition as any), inputs: columns(rule.definition?.inputs, rule.inputSchema), outputs: columns(rule.definition?.outputs, rule.outputSchema) };
   // the engine refuses a table when the request does not hold one of its columns; so does this
