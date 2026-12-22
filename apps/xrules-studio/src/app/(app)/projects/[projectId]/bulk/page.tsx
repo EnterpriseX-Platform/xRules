@@ -6,12 +6,14 @@ import { api } from '@/lib/api';
 import { PageHead, Table, Td, Tag, Btn, Input, TextArea, Panel, Notice, DropZone, fileToBase64, fmtTime, pct, Modal } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { BULK_STATUS as STATUS } from '@/components/pipeline/status';
-import { usePerms } from '@/lib/perms';
+import { useCan, usePerms } from '@/lib/perms';
 
 
 export default function BulkPage() {
   const perms = usePerms();
   const { projectId } = useParams<{ projectId: string }>();
+  const can = useCan({ projectId });
+  const mayRun = perms.capabilities?.run_bulk !== false && (['products', 'shared_rules', 'models', 'data', 'integration'] as const).some(a => can(a));
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [f, setF] = useState<any>({ name: '', targetType: 'decision_flow', target: '', sourceKind: 'file', dataset: '', rowsJson: '', mapping: '', concurrency: '8', connection: '', sql: '', wbOn: 'no', wbConnection: '', wbTable: '', wbKey: '', wbColumns: '' });
@@ -37,16 +39,16 @@ export default function BulkPage() {
   });
   return (
     <div className="page-pad">
-      <PageHead title="Backtests" actions={perms.write ? (<Btn onClick={() => setOpen(true)}>New Bulk Run</Btn>) : undefined} />
+      <PageHead title="Backtests" actions={mayRun ? (<Btn onClick={() => setOpen(true)}>New backtest</Btn>) : undefined} />
       {open && (
-        <Modal title="New bulk run" onClose={() => setOpen(false)} wide onSubmit={() => create.mutate()} submitLabel="Start run" submitDisabled={!f.target || create.isPending || (f.sourceKind === 'file' && !file) || (f.sourceKind === 'sql' && (!f.connection || !f.sql)) || (f.wbOn === 'yes' && (!f.wbConnection || !f.wbTable || !f.wbColumns))} error={create.error ? String((create.error as any).message) : null}>
+        <Modal title="New backtest" onClose={() => setOpen(false)} wide onSubmit={() => create.mutate()} submitLabel="Start run" submitDisabled={!f.target || create.isPending || (f.sourceKind === 'file' && !file) || (f.sourceKind === 'sql' && (!f.connection || !f.sql)) || (f.wbOn === 'yes' && (!f.wbConnection || !f.wbTable || !f.wbColumns))} error={create.error ? String((create.error as any).message) : null}>
           <div className="grid gap-4 md:grid-cols-3">
             <Input id="b-name" label="Name" value={f.name} onChange={(v: string) => setF({ ...f, name: v })} placeholder="Check all FY2571 requests" />
-            <div><div className="text-[12px] text-[#525252] mb-1.5">Run against</div><Dropdown value={f.targetType} onChange={v => setF({ ...f, targetType: v, target: '' })} options={[{ value: 'topic', label: 'Topic' }, { value: 'decision_flow', label: 'Decision Flow' }, { value: 'rule', label: 'Rule' }]} /></div>
+            <div><div className="text-[12px] text-[#525252] mb-1.5">Run against</div><Dropdown value={f.targetType} onChange={v => setF({ ...f, targetType: v, target: '' })} options={[{ value: 'topic', label: 'Product' }, { value: 'decision_flow', label: 'Flow' }, { value: 'rule', label: 'Rule' }]} /></div>
             <div><div className="text-[12px] text-[#525252] mb-1.5">Target (latest published version)</div><Dropdown value={f.target} onChange={v => setF({ ...f, target: v })} options={targets} /></div>
-            <div><div className="text-[12px] text-[#525252] mb-1.5">Input data</div><Dropdown value={f.sourceKind} onChange={v => setF({ ...f, sourceKind: v })} options={[{ value: 'file', label: 'Excel / CSV file' }, { value: 'dataset', label: 'Data Set' }, { value: 'sql', label: 'Database query' }, { value: 'rows', label: 'Paste JSON' }]} /></div>
+            <div><div className="text-[12px] text-[#525252] mb-1.5">Input data</div><Dropdown value={f.sourceKind} onChange={v => setF({ ...f, sourceKind: v })} options={[{ value: 'file', label: 'Excel / CSV file' }, { value: 'dataset', label: 'Data set' }, { value: 'sql', label: 'Database query' }, { value: 'rows', label: 'Paste JSON' }]} /></div>
             {f.sourceKind === 'sql' && <div><div className="text-[12px] text-[#525252] mb-1.5">Connection</div><Dropdown value={f.connection} onChange={v => setF({ ...f, connection: v })} options={connOptions} /></div>}
-            {f.sourceKind === 'dataset' && <div><div className="text-[12px] text-[#525252] mb-1.5">Data Set</div><Dropdown value={f.dataset} onChange={v => setF({ ...f, dataset: v })} options={(sets as any[]).map(d => ({ value: d.slug, label: d.slug, hint: `${d.rowCount} rows` }))} /></div>}
+            {f.sourceKind === 'dataset' && <div><div className="text-[12px] text-[#525252] mb-1.5">Data set</div><Dropdown value={f.dataset} onChange={v => setF({ ...f, dataset: v })} options={(sets as any[]).map(d => ({ value: d.slug, label: d.slug, hint: `${d.rowCount} rows` }))} /></div>}
             <Input id="b-conc" label="Concurrency (rows)" mono value={f.concurrency} onChange={(v: string) => setF({ ...f, concurrency: v })} />
           </div>
           <div className="mt-4">
@@ -64,11 +66,11 @@ export default function BulkPage() {
           <div className="mt-4"><TextArea id="b-map" label="Column → input mapping (JSON with {{column}} · leave empty if columns already match the input)" rows={5} value={f.mapping} onChange={(v: string) => setF({ ...f, mapping: v })} /></div>
         </Modal>
       )}
-      <Table head={['Name', 'Target', 'Status', 'Progress', 'Passed / failed / errors', 'Started']} empty={!runs.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No bulk runs yet</div> : null}>
+      <Table head={['Name', 'Target', 'Status', 'Progress', 'Passed / failed / errors', 'Started']} empty={!runs.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No backtests yet{mayRun && <div className="mt-3"><Btn kind="tertiary" onClick={() => setOpen(true)}>New backtest</Btn></div>}</div> : null}>
         {runs.map((r: any) => (
           <tr key={r.id} className="hover:bg-[#e8e8e8] cursor-pointer" onClick={() => router.push(`/p/${projectId}/bulk/${r.id}`)}>
             <Td><span className="font-semibold">{r.name || r.id.slice(0, 8)}</span></Td>
-            <Td>{r.targetType === 'topic' ? 'Topic' : r.targetType === 'rule' ? 'Rule' : 'Decision Flow'}{r.targetType === 'topic' ? '' : r.targetVersion ? ` v${r.targetVersion}` : ' (draft)'}</Td>
+            <Td>{r.targetType === 'topic' ? 'Product' : r.targetType === 'rule' ? 'Rule' : 'Flow'}{r.targetType === 'topic' ? '' : r.targetVersion ? ` v${r.targetVersion}` : ' (draft)'}</Td>
             <Td><Tag tone={STATUS[r.status][0]}>{STATUS[r.status][1]}</Tag></Td>
             <Td><div className="w-40 h-2 bg-[#e0e0e0]"><div className="h-2 bg-[#0f62fe]" style={{ width: `${pct(r.processed, r.total)}%` }} /></div><div className="text-[12px] text-[#525252] mt-1 tabular-nums">{r.processed.toLocaleString()} / {r.total.toLocaleString()}</div></Td>
             <Td mono>{r.passed.toLocaleString()} / {r.failed.toLocaleString()} / {r.errored.toLocaleString()}</Td>

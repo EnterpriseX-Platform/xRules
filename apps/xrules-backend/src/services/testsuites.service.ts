@@ -2,6 +2,7 @@ import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
 import { assertProjectAccess } from './_access.js';
+import { assertEditAny, WORK_AREAS } from './edit-any.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 function format(s: any) {
@@ -35,7 +36,8 @@ export async function createSuite(
   user: AuthUser,
 ) {
   if (!data.name || !data.projectId) throw new ValidationError('name, projectId required');
-  await assertProjectAccess(data.projectId, user, 'write');
+  const p = await assertEditAny(data.projectId, user, WORK_AREAS);
+  data = { ...data, projectId: p.id };
   const baseSlug = generateSlug(data.name);
   let slug = baseSlug, counter = 1;
   while (await prisma.testSuite.findUnique({ where: { projectId_slug: { projectId: data.projectId, slug } } })) {
@@ -54,7 +56,7 @@ export async function createSuite(
 export async function updateSuite(id: string, data: any, user: AuthUser) {
   const s = await prisma.testSuite.findUnique({ where: { id } });
   if (!s) throw new NotFoundError('TestSuite');
-  await assertProjectAccess(s.projectId, user, 'write');
+  await assertEditAny(s.projectId, user, WORK_AREAS);
   const update: any = {};
   for (const k of ['name', 'description']) if (data[k] !== undefined) update[k] = data[k];
   if (data.ruleIds) {
@@ -68,7 +70,7 @@ export async function updateSuite(id: string, data: any, user: AuthUser) {
 export async function deleteSuite(id: string, user: AuthUser) {
   const s = await prisma.testSuite.findUnique({ where: { id } });
   if (!s) throw new NotFoundError('TestSuite');
-  await assertProjectAccess(s.projectId, user, 'write');
+  await assertEditAny(s.projectId, user, WORK_AREAS);
   await prisma.testSuite.delete({ where: { id } });
 }
 
@@ -79,7 +81,7 @@ export async function runSuite(id: string, datasetId: string | undefined, user: 
     where: { id }, include: { rules: { include: { rule: true } } },
   });
   if (!suite) throw new NotFoundError('TestSuite');
-  await assertProjectAccess(suite.projectId, user, 'write');
+  await assertProjectAccess(suite.projectId, user);   // running tests is open to everyone who can open the project
 
   let rows: any[] = [];
   if (datasetId) {

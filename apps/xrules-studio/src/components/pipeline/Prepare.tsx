@@ -46,7 +46,7 @@ export function StepList({ steps }: { steps: { label: string; text: string }[] }
   ))}</ol>;
 }
 
-export function PreparePanel({ datasetId, columns, onApplied }: { datasetId: string; columns: string[]; onApplied?: (r: any) => void }) {
+export function PreparePanel({ datasetId, columns, mayApply = true, onApplied }: { datasetId: string; columns: string[]; mayApply?: boolean; onApplied?: (r: any) => void }) {
   const qc = useQueryClient();
   const [target, setTarget] = useState('');
   const [steps, setSteps] = useState<any[]>([]);
@@ -115,7 +115,7 @@ export function PreparePanel({ datasetId, columns, onApplied }: { datasetId: str
           </div>
           <div className="flex gap-2 pt-2 border-t border-[#e0e0e0]">
             <Btn kind="secondary" onClick={() => preview.mutate()} disabled={!steps.length || preview.isPending}>Preview result</Btn>
-            <Btn onClick={() => apply.mutate()} disabled={!steps.length || apply.isPending}>Apply as new snapshot</Btn>
+            {mayApply && <Btn onClick={() => apply.mutate()} disabled={!steps.length || apply.isPending}>Apply as new snapshot</Btn>}
           </div>
           {(preview.error || apply.error) && <Notice kind="error">{((preview.error || apply.error) as any).message}</Notice>}
         </div>

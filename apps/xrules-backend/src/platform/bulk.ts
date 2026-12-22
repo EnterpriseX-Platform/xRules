@@ -3,7 +3,7 @@
 // concurrency limit. Version and data snapshots are fixed for the whole run.
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
-import { assertProjectAccess } from '../services/_access.js';
+import { assertEdit, assertProjectAccess } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { enqueue, registerHandler } from './queue.js';
 import { loadFlow, runArtifact } from './runner.js';
@@ -48,7 +48,10 @@ async function loadRows(projectId: string, source: any): Promise<any[]> {
 }
 
 export async function createBulkRun(data: { projectId: string; name?: string; targetType: 'decision_flow' | 'rule' | 'operation' | 'topic'; target: string; source: any; mapping?: any; concurrency?: number; compareToId?: string; writeBack?: any }, user: AuthUser) {
+  // running a decision over many rows changes no configuration: whoever works in the project may (capability run_bulk can narrow it);
+  // writing the results into another system is integration work
   const p = await assertProjectAccess(data.projectId, user, 'write');
+  if (data.writeBack) await assertEdit(p.id, user, 'integration');
   if (!['decision_flow', 'rule', 'operation', 'topic'].includes(data.targetType)) throw new ValidationError('targetType must be decision_flow, rule, operation or topic');
   const { checkWriteBack } = await import('./integration.js');
   const writeBack = checkWriteBack(data.writeBack);

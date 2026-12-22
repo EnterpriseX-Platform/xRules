@@ -9,7 +9,7 @@ import { Webhook, Plus, Trash2, Copy, Lock } from 'lucide-react';
 import { PageContent, PageHeader } from '@/components/layout/AppShell';
 import { EntityTable, Pill } from '@/components/EntityList';
 import { api } from '@/lib/api';
-import { usePerms } from '@/lib/perms';
+import { useCan } from '@/lib/perms';
 import { useListRemove } from '@/lib/listRemove';
 
 const EVENTS = [
@@ -23,12 +23,12 @@ const EVENTS = [
 ];
 
 export default function WebhooksPage() {
-  const perms = usePerms();
   const qc = useQueryClient();
   const [showCreate, setShowCreate] = useState(false);
   const [revealedSecret, setRevealedSecret] = useState<string | null>(null);
 
   const scopeId = String(useOrgParams<any>()?.projectId || '');
+  const mayEdit = useCan({ projectId: scopeId && !scopeId.startsWith('_') ? scopeId : undefined })('integration');
   const { data: hooks = [], isLoading } = useQuery({
     queryKey: ['webhooks', scopeId],
     queryFn: () => api.get<any[]>(scopeId && !scopeId.startsWith('_') ? `/webhooks?project_id=${scopeId}` : '/webhooks'),
@@ -44,7 +44,7 @@ export default function WebhooksPage() {
         title="Webhooks"
         description="HMAC-SHA256 signed callbacks delivered when chosen events occur. Retried with exponential backoff up to 5 times."
         stats={[{ label: 'Active', value: hooks.filter((h: any) => h.active).length }, { label: 'Total', value: hooks.length }]}
-        actions={perms.integrate ? (<button className="btn-primary" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />New webhook</button>) : undefined}
+        actions={mayEdit ? (<button className="btn-primary" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />New webhook</button>) : undefined}
       />}
 
       {revealedSecret && (
@@ -77,8 +77,8 @@ export default function WebhooksPage() {
           { header: 'Status', cell: (h: any) => h.active ? <Pill tone="ok" dot>active</Pill> : <Pill tone="subtle" dot>paused</Pill> },
           {
             header: '', align: 'right',
-            cell: (h: any) => (
-              <button className="btn-ghost text-danger" onClick={() => {
+            cell: (h: any) => mayEdit && (
+              <button title="Remove" aria-label={`Remove ${h.name}`} className="btn-ghost text-danger" onClick={() => {
                 remove.request(h);
               }}>
                 <Trash2 className="h-3.5 w-3.5" />

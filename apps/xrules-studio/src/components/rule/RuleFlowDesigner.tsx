@@ -3,6 +3,7 @@
 // Shows the graph in ReactFlow + a JSON editor below for power-user edits.
 // The full node-palette editor lives at /flows/[flowId] for INTEGRATION
 // flows; for in-rule orchestration this lighter view is plenty.
+import { useReadOnly } from './ReadOnly';
 import { useState, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import '@xyflow/react/dist/style.css';
@@ -55,6 +56,7 @@ export function RuleFlowDesigner({
     return { rfNodes: n, rfEdges: e };
   }, [initialGraph]);
 
+  const readOnly = useReadOnly();
   function save() {
     try {
       const parsed = JSON.parse(json);
@@ -104,17 +106,17 @@ export function RuleFlowDesigner({
       <div className="card overflow-hidden">
         <div className="px-4 py-2.5 border-b border-border/60 flex items-center justify-between">
           <span className="label-section">Graph JSON · {`{nodes, edges}`} or {`{graph:{…}}`}</span>
-          <button onClick={save} className="btn-primary text-xs">
+          {!readOnly && <button onClick={save} className="btn-primary text-xs">
             <Save className="h-3 w-3" />
             Save graph
-          </button>
+          </button>}
         </div>
         <MonacoEditor
           height="360px"
           language="json"
           value={json}
           onChange={(v) => setJson(v || '{}')}
-          options={{ minimap: { enabled: false }, fontSize: 12 }}
+          options={{ readOnly, minimap: { enabled: false }, fontSize: 12 }}
         />
         {error && (
           <div className="px-4 py-2 border-t border-border/60 bg-danger/5 text-[11px] text-danger">{error}</div>

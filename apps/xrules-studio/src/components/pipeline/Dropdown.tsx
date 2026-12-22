@@ -5,8 +5,8 @@ import { ChevronDown, Check } from 'lucide-react';
 
 export interface Option { value: string; label: string; hint?: string }
 
-export function Dropdown({ id, value, options, onChange, placeholder = 'Select' }: {
-  id?: string; value?: string; options: Option[]; onChange: (v: string) => void; placeholder?: string;
+export function Dropdown({ id, value, options, onChange, placeholder = 'Select', disabled }: {
+  id?: string; value?: string; options: Option[]; onChange: (v: string) => void; placeholder?: string; disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -17,8 +17,8 @@ export function Dropdown({ id, value, options, onChange, placeholder = 'Select' 
   const cur = options.find(o => o.value === value);
   return (
     <div className="relative" ref={ref}>
-      <button id={id} type="button" onClick={() => setOpen(o => !o)}
-        className="w-full h-10 px-3 flex items-center justify-between bg-[#f4f4f4] border-b border-[#8d8d8d] text-[14px] text-left focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2">
+      <button id={id} type="button" disabled={disabled} onClick={() => setOpen(o => !o)}
+        className="w-full h-10 px-3 flex items-center justify-between bg-[#f4f4f4] border-b border-[#8d8d8d] text-[14px] text-left focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2 disabled:opacity-60">
         <span className={cur ? 'text-[#161616] truncate' : 'text-[#6f6f6f]'}>{cur?.label || value || placeholder}</span>
         <ChevronDown className={`h-4 w-4 text-[#161616] transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>

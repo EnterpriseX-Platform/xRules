@@ -12,8 +12,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { prisma } from '../config/database.js';
-import { assertProjectAccess } from '../services/_access.js';
-import { NotFoundError, ValidationError } from '../utils/errors.js';
+import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
+import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { enqueue, registerHandler, heartbeat } from './queue.js';
 import { emptyAgg, mergeAgg, summarise, getPath, isPersonalKey, type Agg, type Sample, type SimSpec } from './sim-agg.js';
@@ -255,7 +255,9 @@ function keepInputs(sample: any[], named?: string[]) {
 }
 export async function create(data: CreateSim, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
-  await assertProjectAccess(t.projectId, user, 'write');
+  // running is open to everyone who can open the project: it changes nothing. A query typed here reads another system through
+  // the project's connection, so that source still needs a role that may edit.
+  await assertProjectAccess(t.projectId, user, (data.source as any)?.kind === 'sql' ? 'write' : 'read');
   const refs: Ref[] = (data.versions?.length ? data.versions : [data.a, data.b]).filter(Boolean) as Ref[];
   if (refs.length < 1 || refs.length > 4) throw new ValidationError('Run 1 to 4 versions');
   if (new Set(refs).size !== refs.length) throw new ValidationError('Pick different versions');
@@ -564,7 +566,8 @@ export async function swaps(id: string, user: AuthUser, dir: 'ad' | 'da', vs?: n
   return rows.map(r => ({ row: r.idx + 1, input: r.input, ...(r.output as any) })).filter(r => !vs || (r.vs ?? 1) === vs - 1).slice(0, 100);   // vs is the version's number (2 = the second); kept 0-based
 }
 export async function setStatus(id: string, action: 'pause' | 'resume' | 'cancel', user: AuthUser) {
-  const r = await runFor(id, user); await assertProjectAccess(r.projectId, user, 'write');
+  const r = await runFor(id, user);
+  if (r.createdBy !== who(user)) await assertEditItem('topic', r.targetId, user);   // your own run, or one of a product you may edit
   if (action === 'cancel' && ['QUEUED', 'RUNNING', 'PAUSED'].includes(r.status)) await prisma.bulkRun.update({ where: { id }, data: { status: 'CANCELLED', finishedAt: new Date() } });
   if (action === 'pause' && ['QUEUED', 'RUNNING'].includes(r.status)) await prisma.bulkRun.update({ where: { id }, data: { status: 'PAUSED' } });
   if (action === 'resume' && ['PAUSED', 'CANCELLED', 'FAILED'].includes(r.status)) {
@@ -587,6 +590,10 @@ export async function attach(id: string, reviewId: string, user: AuthUser, detac
   const rv = await prisma.reviewRequest.findUnique({ where: { id: reviewId } });
   if (!rv || rv.projectId !== r.projectId) throw new NotFoundError('Approval');
   if (rv.status !== 'PENDING') throw new ValidationError('Only an approval that is still waiting can take evidence');
+  // evidence is part of what the approver judges: only who may edit what is up for approval adds or takes it away
+  const { area, projectId: _p, ...ctx } = await (await import('../services/access.service.js')).areaOf(rv.targetType, rv.targetId, rv.snapshot);
+  if (['release', 'live_params'].includes(area)) await assertEditItem('topic', r.targetId, user);   // nobody "edits" those: the product that was run decides
+  else await assertEdit(r.projectId, user, area, ctx);
   const ev: any = (rv.evidence as any) || {};
   const s: any = r.summary || {};
   const item = { id: r.id, name: r.name, a: s.A?.label, b: s.B?.label, rows: r.processed, aRate: s.A?.approvalRate ?? null, bRate: s.B?.approvalRate ?? null,
@@ -604,7 +611,7 @@ export async function attach(id: string, reviewId: string, user: AuthUser, detac
 // moved by up to ±spread, some words taken from another seed row; personal fields become "Synthetic <n>".
 // The rows are made and stored by the server, so the seed rows never leave the environment they are in.
 export async function scaleDataset(data: { projectId: string; name: string; rows: number; fromDataset?: string; fromTopic?: string; spread?: number; seed?: number }, user: AuthUser) {
-  const p = await assertProjectAccess(data.projectId, user, 'write');
+  const p = await assertEdit(data.projectId, user, 'data');
   const n = Math.floor(Number(data.rows)); if (!(n > 0 && n <= 50_000_000)) throw new ValidationError('Rows must be between 1 and 50,000,000');
   if (!data.name?.trim()) throw new ValidationError('Name the dataset');
   if (!data.fromDataset && !data.fromTopic) throw new ValidationError('Pick the dataset or product to start from');
@@ -658,7 +665,7 @@ export { getPath };
 // A CSV or Parquet file comes in parts (each request stays under the API's body limit), then is checked once:
 // its rows are counted and its columns named.
 export async function fileStart(data: { projectId: string; name: string; format?: string }, user: AuthUser) {
-  const p = await assertProjectAccess(data.projectId, user, 'write');
+  const p = await assertProjectAccess(data.projectId, user);   // a file to run on is part of a run, kept apart from the project's data sets
   const name = String(data.name || '').trim(); if (!name) throw new ValidationError('Name the file');
   const format = String(data.format || (/\.parquet$/i.test(name) ? 'parquet' : 'csv')).toLowerCase();
   if (!['csv', 'parquet'].includes(format)) throw new ValidationError('A file is CSV or Parquet');
@@ -666,14 +673,14 @@ export async function fileStart(data: { projectId: string; name: string; format?
   return { id: f.id, name, format };
 }
 export async function filePart(id: string, data: { base64: string }, user: AuthUser) {
-  const f = await fileBytes(id); await assertProjectAccess(f.projectId, user, 'write');
+  const f = await fileBytes(id); await assertProjectAccess(f.projectId, user); if (f.createdBy !== who(user)) throw new ForbiddenError('Only the person who started this upload can add to it');
   if (f.status !== 'UPLOADING') throw new ValidationError('The file is already complete');
   const b = Buffer.from(String(data.base64 || ''), 'base64');
   await prisma.$executeRawUnsafe(`UPDATE sim_files SET bytes = bytes || $2 WHERE id = $1`, id, b);
   return { bytes: b.length };
 }
 export async function fileDone(id: string, user: AuthUser) {
-  const f = await fileBytes(id); await assertProjectAccess(f.projectId, user, 'write');
+  const f = await fileBytes(id); await assertProjectAccess(f.projectId, user); if (f.createdBy !== who(user)) throw new ForbiddenError('Only the person who started this upload can add to it');
   let rows = 0; let columns: string[] = [];
   try {
     if (f.format === 'parquet') {
@@ -745,7 +752,7 @@ export async function check(data: { topicId: string; ref: Ref; dataset?: string;
 // ------------------------------------------------------------------------------------------- runs again on a schedule
 /** Run the same simulation again every day or week (live traffic: the latest days; else the same data). */
 export async function schedule(id: string, data: { every: 'day' | 'week' | 'off' }, user: AuthUser) {
-  const run = await runFor(id, user); await assertProjectAccess(run.projectId, user, 'write');
+  const run = await runFor(id, user); await assertEditItem('topic', run.targetId, user);
   const src: any = run.source; const sim = src.sim || {};
   const every = data.every === 'day' || data.every === 'week' ? data.every : null;
   const next = every ? new Date(Date.now() + (every === 'day' ? 864e5 : 7 * 864e5)) : null;

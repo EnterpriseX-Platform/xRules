@@ -10,7 +10,8 @@ import { asRowError, StepFailedError } from './served.js';
 import { scoreUrl } from '../utils/public-url.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError, ForbiddenError } from '../utils/errors.js';
-import { assertProjectAccess } from '../services/_access.js';
+import { assertEdit, assertProjectAccess } from '../services/_access.js';
+import { assertRuleChange } from '../services/edit-any.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { hasTeam, TEAMS } from './teams.js';
 import { tableWords } from '../services/rule-tables.js';
@@ -117,7 +118,7 @@ export async function get(id: string, user: AuthUser) {
 /** Make a scorecard from a product's calculation: it goes to the library (approved v1) and the product pins v1. */
 export async function create(data: { ruleId: string; code: string; name?: string; outputs: Contract['outputs']; segments?: Contract['segments']; description?: string; ownerTeam?: string }, user: AuthUser) {
   const r = await prisma.rule.findUnique({ where: { id: data.ruleId } }); if (!r) throw new NotFoundError('Calculation');
-  await assertProjectAccess(r.projectId, user, 'write');
+  await assertEdit(r.projectId, user, 'models');
   if (!(await hasTeam(user, r.projectId, TEAMS.RISK))) throw new ForbiddenError('Only Risk Modeling makes scorecards');
   if (String(r.type).toUpperCase() !== 'FORMULA') throw new ValidationError('A scorecard is a calculation (points table lines and formulas)');
   if (!data.code || !data.outputs?.score) throw new ValidationError('A scorecard needs a code and the word that holds the score');
@@ -125,7 +126,7 @@ export async function create(data: { ruleId: string; code: string; name?: string
   const ref: any = r.libraryRef;
   if ((r as any).library) itemId = r.id;
   else if (ref?.itemId && ref.mode !== 'own') itemId = ref.itemId;
-  else itemId = (await (await import('./library.js')).moveToLibrary({ ruleIds: [r.id] }, user)).itemId;
+  else itemId = (await (await import('./library.js')).shareRules([r], user)).itemId;   // the product keeps running the same lines, so its team is not asked
   const item = await prisma.rule.findUniqueOrThrow({ where: { id: itemId } });
   const contract: Contract = { code: String(data.code), ownerTeam: data.ownerTeam || TEAMS.RISK, approverTeam: TEAMS.MV, outputs: data.outputs, segments: data.segments || [], description: data.description };
   await prisma.rule.update({ where: { id: itemId }, data: { name: data.name || item.name, inputSchema: { words: inputWords(item.definition) } as any, outputSchema: { ...((item.outputSchema as any) || {}), 'x-contract': contract } as any } });
@@ -209,9 +210,10 @@ export async function impact(id: string, data: { topicId: string; version?: numb
 
 /** Adopt: the product takes the version (its cases must pass, see library.takeNew). */
 export async function adopt(id: string, data: { topicId: string; version: number; force?: boolean }, user: AuthUser) {
-  const it = await itemOf(id); await assertProjectAccess(it.projectId, user, 'write');
+  const it = await itemOf(id); await assertProjectAccess(it.projectId, user);
   const ref = (await prisma.rule.findMany({ where: { topicId: data.topicId, libraryRef: { path: ['itemId'], equals: it.id } } as any }))[0];
   if (!ref) throw new NotFoundError('This product does not use the scorecard');
+  await assertRuleChange(ref, user);   // which version a product runs is the product's own choice
   const v = await prisma.ruleVersion.findFirst({ where: { ruleId: it.id, version: Number(data.version) } });
   if (!v || String(v.status) !== 'PUBLISHED') throw new ValidationError('Only a version approved by Model Validation can be adopted');
   const lib = await import('./library.js'); const r: any = ref.libraryRef;
@@ -223,6 +225,7 @@ export async function adopt(id: string, data: { topicId: string; version: number
   if (failed.length && !data.force) return { adopted: false, version: v.version, total: cases.length, failed: failed.map(c => ({ name: c.name, checks: c.checks.filter(x => !x.ok).map(x => x.message) })) };
   await prisma.rule.update({ where: { id: ref.id }, data: { libraryRef: { ...r, pin: v.version } as any } });
   await lib.refresh(ref.id);
+  await (await import('../services/governance.service.js')).audit(ref.projectId, user, 'library.take', 'rule', ref.id, { name: ref.name, from: r.pin, to: v.version, failedCases: failed.length });
   return { adopted: true, version: v.version, total: cases.length, failed: failed.length };
 }
 

@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { usePerms } from '@/lib/perms';
+import { useCan } from '@/lib/perms';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
@@ -11,7 +11,7 @@ import { Select } from '@/components/ui/Select';
 export default function DataSetsPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const router = useRouter(); const sp = useSearchParams();
-  const perms = usePerms(); const qc = useQueryClient();
+  const mayEdit = useCan({ projectId })('data'); const qc = useQueryClient();
   const [open, setOpen] = useState<'' | 'file' | 'sql'>(''); const [name, setName] = useState(''); const [keys, setKeys] = useState(''); const [file, setFile] = useState<File | null>(null);
   const upload = useMutation({
     mutationFn: async () => {
@@ -24,8 +24,8 @@ export default function DataSetsPage() {
   useEffect(() => { const s = sp.get('slug'); const hit = s && sets?.find(x => x.slug === s); if (hit) router.replace(`/p/${projectId}/data-sets/${hit.id}`); }, [sp, sets, projectId, router]);
   return (
     <div className="page-pad">
-      <PageHead title="Data sets" actions={perms.integrate ? <div className="flex gap-2"><Btn kind="tertiary" onClick={() => setOpen(o => o === 'sql' ? '' : 'sql')}>From SQL</Btn><Btn onClick={() => setOpen(o => o === 'file' ? '' : 'file')}>Upload file</Btn></div> : undefined} />
-      {open === 'sql' && <SqlSourcePanel projectId={projectId} onCancel={() => setOpen('')} onCreated={(id) => { qc.invalidateQueries({ queryKey: ['data-sets', projectId] }); router.push(`/p/${projectId}/data-sets/${id}`); }} />}
+      <PageHead title="Data sets" actions={mayEdit ? <Btn kind="tertiary" onClick={() => setOpen(o => o === 'sql' ? '' : 'sql')}>From SQL</Btn> : undefined} primary={mayEdit ? <Btn onClick={() => setOpen(o => o === 'file' ? '' : 'file')}>Upload file</Btn> : undefined} />
+      {open === 'sql' && mayEdit && <SqlSourcePanel projectId={projectId} onCancel={() => setOpen('')} onCreated={(id) => { qc.invalidateQueries({ queryKey: ['data-sets', projectId] }); router.push(`/p/${projectId}/data-sets/${id}`); }} />}
       {open === 'file' && <Modal title="Upload Excel or CSV" wide onClose={() => setOpen('')} onSubmit={() => upload.mutate()} submitLabel={upload.isPending ? 'Uploading' : 'Upload'} submitDisabled={!name.trim() || !file || upload.isPending} error={upload.error ? String((upload.error as any).message) : null}>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <Input id="ds-name" label="Data set name" value={name} onChange={setName} placeholder="budget requests 2565-2568" />
@@ -34,7 +34,7 @@ export default function DataSetsPage() {
         <DropZone accept=".xlsx,.csv" onFile={setFile} label={file ? `${file.name} (${Math.round(file.size / 1024)} KB) · drop another file to replace` : 'Drop an Excel or CSV file here or click to choose'} />
       </Modal>}
       <Table head={['Data set', 'Project', 'Key', 'Rows', 'Active snapshot', 'Latest snapshot']}
-        empty={sets && !sets.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No data sets yet</div> : null}>
+        empty={sets && !sets.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No data sets yet{mayEdit && <Btn kind="tertiary" className="mt-3" onClick={() => setOpen('file')}>Upload file</Btn>}</div> : null}>
         {(sets || []).map(d => (
           <tr key={d.id} className="hover:bg-[#e8e8e8] cursor-pointer" onClick={() => router.push(`/p/${d.project ? d.projectId : projectId}/data-sets/${d.id}`)}>
             <Td><span className="font-semibold">{d.name || d.slug}</span></Td>

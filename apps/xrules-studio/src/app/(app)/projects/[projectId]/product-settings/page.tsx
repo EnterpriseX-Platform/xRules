@@ -7,7 +7,7 @@ import { useParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { PageHead, Btn, DropZone } from '@/components/pipeline/ui';
-import { usePerms } from '@/lib/perms';
+import { useCan } from '@/lib/perms';
 import { readTable } from '@/lib/termImport';
 import { useListRemove, RemovedCell } from '@/lib/listRemove';
 
@@ -16,7 +16,7 @@ const nk = () => `n${Math.random().toString(36).slice(2, 9)}`;
 
 export default function ProductSettingsPage() {
   const { projectId } = useParams<{ projectId: string }>();
-  const perms = usePerms(); const qc = useQueryClient();
+  const can = useCan({ projectId }); const qc = useQueryClient();
   const qk = ['product-settings', projectId];
   const { data } = useQuery({ queryKey: qk, queryFn: () => api.get<any>(`/platform/settings-table?project_id=${projectId}`) });
   const rk = ['product-settings-rows', projectId];
@@ -75,7 +75,7 @@ export default function ProductSettingsPage() {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })); a.download = 'product-settings.xlsx'; a.click(); URL.revokeObjectURL(a.href);
   }
   const box = 'w-full h-10 px-3 bg-transparent text-[14px] text-[#161616] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2';
-  const ro = !perms.write;
+  const ro = !can('products');
 
   return (
     <div className="page-pad max-w-[1300px]">
@@ -103,7 +103,7 @@ export default function ProductSettingsPage() {
                     : <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setAdded(a => a.filter(x => x.key !== r.key))}>Remove</button>}
                 </td>}
               </tr>))}
-            {!rows.length && <tr><td colSpan={products.length + 2} className="px-5 py-6 text-[14px] text-[#525252]">No settings yet</td></tr>}
+            {!rows.length && <tr><td colSpan={products.length + 2} className="px-5 py-6 text-[14px] text-[#525252]">No settings yet{!ro && <div className="mt-3"><Btn kind="tertiary" onClick={() => setAdded(a => [...a, { key: nk(), name: '', values: {} }])}>Add a setting</Btn></div>}</td></tr>}
           </tbody>
         </table>
         {!ro && <div className="px-3 py-2 border-t border-[#e0e0e0]"><button type="button" className="h-8 px-2 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setAdded(a => [...a, { key: nk(), name: '', values: {} }])}>+ Setting</button></div>}

@@ -2,8 +2,11 @@
 // that answer its questions, and reports their tests, approvals and live state in one place.
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
-import { assertProjectAccess } from '../services/_access.js';
+import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
+import { changesOf } from '../utils/changes.js';
 import type { AuthUser } from '../middleware/auth.js';
+
+const log = async (projectId: string, user: AuthUser, action: string, topicId: string, meta: any) => (await import('../services/governance.service.js')).audit(projectId, user, action, 'topic', topicId, meta);
 
 // the three business questions, by rule type
 export const QUESTION: Record<string, 'qualify' | 'amount' | 'choose'> = {
@@ -82,19 +85,32 @@ function cleanStages(input: any[]): Stage[] {
 }
 
 export async function create(data: { projectId: string; name: string; description?: string; goal?: string; shape?: string; stages?: string[]; product?: string }, user: AuthUser) {
-  const p = await assertProjectAccess(data.projectId, user, 'write');
+  const p = await assertEdit(data.projectId, user, 'products', { product: data.product?.trim() || null });
+  const t = await insertTopic(p.id, data, user);
+  await log(p.id, user, 'product.create', t.id, { name: t.name, product: t.product });
+  return t;
+}
+/** The new product itself, without the check: for a project that is being filled by the system (template, import). */
+export async function insertTopic(projectId: string, data: { name: string; description?: string; goal?: string; shape?: string; stages?: string[]; product?: string }, user: AuthUser) {
   const name = String(data.name || '').trim(); if (!name) throw new ValidationError('A topic needs a name');
   const shape = data.shape === 'steps' ? 'steps' : 'questions';
   const stages = shape === 'steps' ? cleanStages((data.stages?.length ? data.stages : DEFAULT_STAGES).map(n => ({ name: n }))) : undefined;
-  const t = await prisma.topic.create({ data: { projectId: p.id, name, description: data.description?.trim() || null, goal: data.goal?.trim() || null, product: data.product?.trim() || null, createdById: user.userId, shape, ...(stages && { stages: stages as any }) } });
-  await (await import('./topic-run.js')).adoptProjectCases(p.id, t.id);
+  const t = await prisma.topic.create({ data: { projectId, name, description: data.description?.trim() || null, goal: data.goal?.trim() || null, product: data.product?.trim() || null, createdById: user.userId, shape, ...(stages && { stages: stages as any }) } });
+  await (await import('./topic-run.js')).adoptProjectCases(projectId, t.id);
   return t;
 }
 
 /** Replace the ordered steps of a steps topic (names, order and which decisions each holds). */
 export async function setStages(id: string, data: { stages: any[] }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
-  await assertProjectAccess(t.projectId, user, 'write');
+  await assertEditItem('topic', id, user);
+  const out = await writeStages(id, data);
+  const of = (l: Stage[]) => l.map(s => `${s.name} (${s.items.length})`);
+  await log(t.projectId, user, 'product.steps', id, { name: t.name, from: of(stagesOf(t)), to: of(out.stages) });
+  return out;
+}
+/** The steps themselves, without the check (see insertTopic). */
+export async function writeStages(id: string, data: { stages: any[] }) {
   const stages = cleanStages(data.stages);
   await prisma.topic.update({ where: { id }, data: { shape: 'steps', stages: stages as any } });
   return { stages };
@@ -102,8 +118,14 @@ export async function setStages(id: string, data: { stages: any[] }, user: AuthU
 
 export async function update(id: string, data: { name?: string; description?: string; goal?: string; product?: string | null; settings?: any }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
-  await assertProjectAccess(t.projectId, user, 'write');
-  return prisma.topic.update({ where: { id }, data: { ...(data.name !== undefined && { name: String(data.name).trim() || t.name }), ...(data.description !== undefined && { description: data.description }), ...(data.goal !== undefined && { goal: data.goal }), ...(data.product !== undefined && { product: String(data.product || '').trim() || null }), ...(data.settings !== undefined && { settings: settingsOf(data.settings, t.settings) }) } });
+  await assertEditItem('topic', id, user);
+  // another product name can belong to another team: the person needs the right for the old name and for the new one
+  const product = data.product === undefined ? t.product : String(data.product || '').trim() || null;
+  if (product !== t.product) await assertEdit(t.projectId, user, 'products', { product, topicId: id, resourceType: 'topic', resourceId: id });
+  const out = await prisma.topic.update({ where: { id }, data: { ...(data.name !== undefined && { name: String(data.name).trim() || t.name }), ...(data.description !== undefined && { description: data.description }), ...(data.goal !== undefined && { goal: data.goal }), ...(data.product !== undefined && { product: String(data.product || '').trim() || null }), ...(data.settings !== undefined && { settings: settingsOf(data.settings, t.settings) }) } });
+  const changes = [...changesOf(t, out, ['name', 'description', 'goal', 'product']), ...changesOf(t.settings, out.settings, ['decisionDate', 'outputs', 'noReason', 'outcomes'])];
+  if (changes.length) await log(t.projectId, user, 'product.update', id, { name: out.name, changes });
+  return out;
 }
 function settingsOf(v: any, prev: any) {
   const s: any = { ...(prev && typeof prev === 'object' ? prev : {}) };
@@ -126,7 +148,7 @@ function settingsOf(v: any, prev: any) {
 /** Removing a topic stamps it; its rules and flows stay, unassigned. */
 export async function remove(id: string, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
-  await assertProjectAccess(t.projectId, user, 'write');
+  await assertEditItem('topic', id, user);
   const ruleIds = (await prisma.rule.findMany({ where: { topicId: id }, select: { id: true } })).map(r => r.id);
   const flowIds = (await prisma.flow.findMany({ where: { topicId: id }, select: { id: true } })).map(f => f.id);
   const ws = (await prisma.project.findUnique({ where: { id: t.projectId }, select: { workspaceId: true } }))!.workspaceId;
@@ -134,14 +156,23 @@ export async function remove(id: string, user: AuthUser) {
   await prisma.topic.update({ where: { id }, data: { deletedAt: new Date() } });
   await prisma.rule.updateMany({ where: { topicId: id }, data: { topicId: null } });
   await prisma.flow.updateMany({ where: { topicId: id }, data: { topicId: null } });
+  await log(t.projectId, user, 'product.remove', id, { name: t.name, product: t.product, rules: ruleIds.length, flows: flowIds.length });
   return { removed: id };
 }
 
-/** Put a rule or a decision flow into a topic (topicId null takes it out). */
+/** Put a rule or a decision flow into a topic (topicId null takes it out). It moves into another team's hands, so the right is
+ *  asked on both sides: where it is now (its product, or the shared rules / integration when it is in none) and the product it joins. */
 export async function assign(data: { topicId: string | null; kind: 'rule' | 'flow'; id: string }, user: AuthUser) {
-  if (data.topicId) { const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Topic'); await assertProjectAccess(t.projectId, user, 'write'); }
-  if (data.kind === 'rule') { const r = await prisma.rule.findUnique({ where: { id: data.id } }); if (!r) throw new NotFoundError('Rule'); await assertProjectAccess(r.projectId, user, 'write'); await prisma.rule.update({ where: { id: r.id }, data: { topicId: data.topicId } }); }
-  else { const f = await prisma.flow.findUnique({ where: { id: data.id } }); if (!f) throw new NotFoundError('Flow'); await assertProjectAccess(f.projectId, user, 'write'); await prisma.flow.update({ where: { id: f.id }, data: { topicId: data.topicId } }); }
+  if (data.topicId) { const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Topic'); await assertEditItem('topic', t.id, user); }
+  const x = data.kind === 'rule' ? await prisma.rule.findUnique({ where: { id: data.id } }) : await prisma.flow.findUnique({ where: { id: data.id } });
+  if (!x) throw new NotFoundError(data.kind === 'rule' ? 'Rule' : 'Flow');
+  await assertEditItem(data.kind === 'rule' ? 'rule' : 'decision_flow', x.id, user);
+  if (data.kind === 'rule') await prisma.rule.update({ where: { id: x.id }, data: { topicId: data.topicId } });
+  else await prisma.flow.update({ where: { id: x.id }, data: { topicId: data.topicId } });
+  if ((x.topicId ?? null) !== (data.topicId ?? null)) {
+    const of = async (id: string | null) => (id ? (await prisma.topic.findUnique({ where: { id }, select: { name: true } }))?.name ?? null : null);
+    await log(x.projectId, user, 'product.assign', String(data.topicId || x.topicId), { kind: data.kind, name: x.name, from: await of(x.topicId), to: await of(data.topicId) });
+  }
   return { ok: true };
 }
 
@@ -174,10 +205,12 @@ const nameOf = (it: any) => it?.name ?? it?.title ?? it?.project ?? it?.code ?? 
 
 export async function simulate(id: string, data: { decisionId: string; dataset?: string; input?: any; limit?: number; attach?: boolean }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
-  await assertProjectAccess(t.projectId, user, 'write');
+  // running is open to everyone who can open the project; what it leaves behind (the product's last result, evidence on an approval) needs edit
+  await assertProjectAccess(t.projectId, user);
   const rule = await prisma.rule.findFirst({ where: { id: data.decisionId, topicId: id } });
   const flow = rule ? null : await prisma.flow.findFirst({ where: { id: data.decisionId, topicId: id } });
   if (!rule && !flow) throw new NotFoundError('Decision');
+  if (data.attach) await assertEditItem(rule ? 'rule' : 'decision_flow', data.decisionId, user);
   const started = Date.now(); let result: any;
 
   if (flow) {
@@ -223,7 +256,7 @@ export async function simulate(id: string, data: { decisionId: string; dataset?:
       changedCount: pub ? dOut.filter((o, i) => JSON.stringify(o) !== JSON.stringify(lOut[i])).length : null, changed };
   }
   result = { ...result, decisionId: data.decisionId, dataset: data.dataset || null, ms: Date.now() - started, at: new Date().toISOString(), by: user.email || user.userId };
-  await prisma.topic.update({ where: { id }, data: { lastSimulation: result } }).catch(() => {});
+  if (await assertEditItem('topic', id, user).then(() => true, () => false)) await prisma.topic.update({ where: { id }, data: { lastSimulation: result } }).catch(() => {});
   if (data.attach) {
     const rv = await prisma.reviewRequest.findFirst({ where: { targetId: data.decisionId, status: 'PENDING' }, orderBy: { createdAt: 'desc' } });
     if (rv) await prisma.reviewRequest.update({ where: { id: rv.id }, data: { evidence: { ...((rv.evidence as any) || {}), simulation: result } } });
@@ -238,11 +271,12 @@ const EMPTY_DEF: Record<string, any> = { DECISION_TABLE: { inputs: [], outputs: 
 /** Keep the topic's decisions as they are now as the baseline the next change is compared with. */
 export async function takeBaseline(id: string, data: { note?: string }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
-  await assertProjectAccess(t.projectId, user, 'write');
+  await assertEditItem('topic', id, user);
   const rules = await prisma.rule.findMany({ where: { topicId: id, status: { not: 'ARCHIVED' as any } }, select: { id: true, name: true, definition: true } });
   const row = { projectId: t.projectId, takenBy: user.email || user.userId, note: data?.note || null, stages: (t.stages ?? undefined) as any, rules: Object.fromEntries(rules.map(r => [r.id, { name: r.name, definition: r.definition }])) as any, takenAt: new Date() };
   await prisma.topicBaseline.upsert({ where: { topicId: id }, create: { topicId: id, ...row }, update: row });
   const baseline = { at: row.takenAt.toISOString() };
+  await log(t.projectId, user, 'product.baseline', id, { name: t.name, note: row.note, decisions: rules.length });
   return { at: baseline.at, decisions: rules.length };
 }
 

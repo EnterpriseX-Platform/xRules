@@ -8,7 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { Table, Td, Btn, Input, Panel, Notice, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
-import { usePerms } from '@/lib/perms';
+import { useCan } from '@/lib/perms';
 
 const STATUS: Record<string, string> = { DRAFT: 'Not live', RUNNING: 'Live split', PAUSED: 'Stopped', PROMOTION_PENDING: 'Waiting for approval to promote', PROMOTED: 'Promoted to champion', ROLLED_BACK: 'Rolled back', STOPPED: 'Stopped' };
 const pc = (x?: number | null) => (x == null ? '—' : `${(x * 100).toFixed(1)}%`);
@@ -16,9 +16,10 @@ const money = (x?: number | null) => (x == null ? '—' : Math.round(x).toLocale
 
 export default function ChallengersPage() {
   const { projectId, topicId } = useParams<{ projectId: string; topicId: string }>();
-  const perms = usePerms(); const qc = useQueryClient();
+  const can = useCan({ projectId, topicId }); const qc = useQueryClient();
   const { data: topic } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`) });
   const { data: list = [] } = useQuery({ queryKey: ['experiments', topicId], queryFn: () => api.get<any[]>(`/experiments?topic_id=${topicId}`) });
+  const mayEdit = can('products', 'edit', { product: topic?.product }), maySubmit = can('products', 'submit', { product: topic?.product });
   const [sel, setSel] = useState('');
   const id = sel || (list as any[])[0]?.id || '';
   const { data: e } = useQuery({ queryKey: ['experiment', id], queryFn: () => api.get<any>(`/experiments/${id}`), enabled: !!id });
@@ -54,7 +55,7 @@ export default function ChallengersPage() {
               <div className="text-[14px]">{x.name}</div><div className="text-[12px] text-[#525252]">{STATUS[x.status] || x.status}{x.status === 'RUNNING' ? ` · ${x.percent}% of calls` : ''}</div>
             </button>
           ))}
-          {perms.write && <div className="mt-4 space-y-3 border-t border-[#e0e0e0] pt-4">
+          {mayEdit && <div className="mt-4 space-y-3 border-t border-[#e0e0e0] pt-4">
             <Input id="ch-name" label="New challenger" value={name} onChange={setName} placeholder="Higher line multiplier" />
             <div><div className="text-[12px] text-[#525252] mb-1.5">Rule to change</div><Dropdown value={rule} onChange={setRule} options={decisions.map((d: any) => ({ value: d.id, label: d.name }))} /></div>
             <Btn onClick={() => create.mutate()} disabled={create.isPending}>Make challenger</Btn>
@@ -64,9 +65,9 @@ export default function ChallengersPage() {
         {e && <div className="space-y-4">
           <Panel title={e.name} actions={<span className="text-[14px] text-[#525252]">{STATUS[e.status] || e.status}</span>}>
             <div className="text-[14px] text-[#525252] mb-3">Made by {e.createdBy} on {fmtTime(e.createdAt)}{e.approvedBy ? ` · approved by ${e.approvedBy}` : ''}{e.promotedAt ? ` · promoted ${fmtTime(e.promotedAt)}` : ''}</div>
-            {changes.map(([rid, c]) => <RuleEdit key={rid} c={c} canEdit={!!perms.write && ['DRAFT', 'PAUSED'].includes(e.status)} onSave={(definition: any) => save.mutate({ ruleId: rid, definition })} onRemove={() => save.mutate({ ruleId: rid, remove: true })} />)}
-            {perms.write && e.status === 'RUNNING' && <div className="text-[14px] text-[#525252] mt-3">It is answering live calls. To change it, ask approval to stop the split first.</div>}
-            {perms.write && ['DRAFT', 'PAUSED'].includes(e.status) && <div className="w-80 mt-3"><div className="text-[12px] text-[#525252] mb-1.5">Add another rule</div>
+            {changes.map(([rid, c]) => <RuleEdit key={rid} c={c} canEdit={mayEdit && ['DRAFT', 'PAUSED'].includes(e.status)} onSave={(definition: any) => save.mutate({ ruleId: rid, definition })} onRemove={() => save.mutate({ ruleId: rid, remove: true })} />)}
+            {mayEdit && e.status === 'RUNNING' && <div className="text-[14px] text-[#525252] mt-3">It is answering live calls. To change it, ask approval to stop the split first.</div>}
+            {mayEdit && ['DRAFT', 'PAUSED'].includes(e.status) && <div className="w-80 mt-3"><div className="text-[12px] text-[#525252] mb-1.5">Add another rule</div>
               <Dropdown value="" onChange={v => addRule.mutate(v)} options={decisions.filter((d: any) => !e.changes?.[d.id]).map((d: any) => ({ value: d.id, label: d.name }))} /></div>}
           </Panel>
 
@@ -75,14 +76,14 @@ export default function ChallengersPage() {
               <Btn onClick={() => bt.mutate('cases')} disabled={bt.isPending}>Run on the product's cases</Btn>
               <Input id="bt-n" label="Made-up cases" mono value={n} onChange={setN} className="w-32" />
               <Btn kind="tertiary" onClick={() => bt.mutate('synthetic')} disabled={bt.isPending}>Run on made-up cases</Btn>
-              {bt.isPending && <span className="text-[14px] text-[#525252]">Running…</span>}
+              {bt.isPending && <span className="text-[14px] text-[#525252]">Running</span>}
             </div>
             {b && <Backtest b={b} />}
           </Panel>
 
           <Panel title="Live split">
             <div className="text-[14px] mb-3">{e.status === 'RUNNING' ? `${e.percent}% of calls go to the challenger, ${100 - e.percent}% to the champion.` : 'No calls go to the challenger.'} {e.stickyBy ? `The same ${e.stickyBy} always gets the same side.` : 'The same request data always gets the same side.'}</div>
-            {perms.write && ['DRAFT', 'PAUSED', 'RUNNING'].includes(e.status) && <div className="flex flex-wrap items-end gap-3">
+            {maySubmit && ['DRAFT', 'PAUSED', 'RUNNING'].includes(e.status) && <div className="flex flex-wrap items-end gap-3">
               <Input id="sp-p" label="Challenger share (%)" mono value={percent} onChange={setPercent} placeholder={String(e.percent)} className="w-40" />
               <Input id="sp-k" label="Same side for" mono value={sticky} onChange={setSticky} placeholder={e.stickyBy || 'Application.ApplicantId'} className="w-72" />
               <Btn onClick={() => ask.mutate({ action: 'split', percent: Number(percent || e.percent), stickyBy: sticky || e.stickyBy })}>Ask approval to start</Btn>
@@ -93,8 +94,8 @@ export default function ChallengersPage() {
 
           <Panel title="Promotion">
             <div className="flex flex-wrap gap-3 items-center">
-              {perms.write && ['DRAFT', 'RUNNING', 'PAUSED'].includes(e.status) && <Btn onClick={() => ask.mutate({ action: 'promote' })}>Ask approval to promote</Btn>}
-              {perms.write && e.status === 'PROMOTED' && <Btn kind="tertiary" onClick={() => ask.mutate({ action: 'rollback' })}>Ask approval to roll back</Btn>}
+              {maySubmit && ['DRAFT', 'RUNNING', 'PAUSED'].includes(e.status) && <Btn onClick={() => ask.mutate({ action: 'promote' })}>Ask approval to promote</Btn>}
+              {maySubmit && e.status === 'PROMOTED' && <Btn kind="tertiary" onClick={() => ask.mutate({ action: 'rollback' })}>Ask approval to roll back</Btn>}
             </div>
             <Table head={['Request', 'Asked by', 'When', 'Result', '']}>
               {(e.reviews || []).map((r: any) => (

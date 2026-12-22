@@ -2,6 +2,7 @@
 import { Modal } from '@/components/pipeline/ui';
 // Card-based picker for creating a new rule. Replaces the dropdown-style modal.
 // 8 rule types, each with icon + tagline.
+import { ruleArea, useCan } from '@/lib/perms';
 import { useAiModel, NoAiModel } from '@/lib/ai';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -93,7 +94,10 @@ export function NewRuleDialog({
   onCreated?: (rule: any) => void;
 }) {
   const router = useRouter();
-  const [selected, setSelected] = useState<string>('DECISION_TABLE');
+  const can = useCan({ projectId });
+  const types = TYPES.filter(t => can(ruleArea({ type: t.type })));
+  const [picked, setSelected] = useState<string>('DECISION_TABLE');
+  const selected = types.some(t => t.type === picked) ? picked : types[0]?.type || '';
   const aiM = useAiModel(); const aiOff = aiM.ready && !aiM.connected;
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -110,7 +114,7 @@ export function NewRuleDialog({
   });
 
   return (
-    <Modal title="New rule" onClose={onClose} onSubmit={() => { if (name.trim()) mut.mutate(); }} submitLabel={mut.isPending ? 'Creating' : 'Create'} submitDisabled={mut.isPending || !name.trim()} error={error}>
+    <Modal title="New rule" onClose={onClose} onSubmit={() => { if (name.trim() && selected) mut.mutate(); }} submitLabel={mut.isPending ? 'Creating' : 'Create'} submitDisabled={mut.isPending || !name.trim() || !selected} error={error}>
           <div className="space-y-1.5">
             <label htmlFor="nr-name" className="block text-[12px] text-[#525252]">Name</label>
             <input id="nr-name" required className="input w-full" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
@@ -118,7 +122,7 @@ export function NewRuleDialog({
           <div className="space-y-1.5">
             <div className="text-[12px] text-[#525252]">Type</div>
             <div className="border border-[#e0e0e0]" role="radiogroup" aria-label="Rule type">
-              {TYPES.map((card) => {
+              {types.map((card) => {
                 const Icon = card.icon;
                 const on = selected === card.type;
                 const noAi = card.type === 'AI_AGENT' && aiOff;

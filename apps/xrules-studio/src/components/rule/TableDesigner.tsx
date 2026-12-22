@@ -5,6 +5,7 @@
 // Colors: condition cells (LHS) tinted yellow; result cells (RHS) tinted green.
 // Rule definition shape kept compatible:
 //   { hitPolicy: 'FIRST'|'ARRAY'|..., inputs:[{name,type,label}], outputs:[...], rules:[{id,inputs:[...],outputs:[...]}] }
+import { Locked, useReadOnly } from './ReadOnly';
 import { ValueCombo } from './ValueCombo';
 import { useMemo, useState, useEffect } from 'react';
 import { toastRemoved } from '@/lib/listRemove';
@@ -99,6 +100,7 @@ export function TableDesigner({
     return out;
   }, [traceInput, rows, inputs]);
 
+  const readOnly = useReadOnly();
   // Push a snapshot up to parent whenever we mutate
   function emit(next: Partial<{ hitPolicy: string; inputs: Column[]; outputs: Column[]; rows: Row[] }>) {
     const merged = {
@@ -204,7 +206,7 @@ export function TableDesigner({
       {/* Toolbar — hit policy + search + duplicate badge */}
       <div className="card p-3 flex items-center gap-3 flex-wrap">
         {!hidePolicy && <><span className="label-section">Hit Policy</span>
-        <Select
+        <Select disabled={readOnly}
           className="input h-8 text-xs"
           value={hitPolicy}
           onChange={(e) => { setHitPolicy(e.target.value); emit({ hitPolicy: e.target.value }); }}
@@ -229,14 +231,14 @@ export function TableDesigner({
           </span>
         )}
 
-        {selected.size > 0 && (
+        {!readOnly && selected.size > 0 && (
           <button className="btn-outline text-danger text-xs" onClick={removeSelected}>
             <Trash2 className="h-3 w-3" />
             Delete {selected.size}
           </button>
         )}
 
-        <button className="btn-ghost text-xs ml-auto" onClick={() => addColumn('condition')}>
+        {!readOnly && <><button className="btn-ghost text-xs ml-auto" onClick={() => addColumn('condition')}>
           <Plus className="h-3 w-3" /> Condition col
         </button>
         <button className="btn-ghost text-xs" onClick={() => addColumn('result')}>
@@ -247,11 +249,11 @@ export function TableDesigner({
         </button>
         <button className="btn-outline text-xs" onClick={() => addRow(true)}>
           <ArrowDown className="h-3 w-3" /> Else row
-        </button>
+        </button></>}
       </div>
 
       {/* Grid */}
-      <div className="card overflow-x-auto">
+      <Locked className="card overflow-x-auto">
         <table className="w-full text-[14px]">
           <thead>
             <tr className="border-b border-border">
@@ -281,7 +283,7 @@ export function TableDesigner({
           </thead>
           <tbody>
             {rows.length === 0 && (
-              <tr><td colSpan={3 + inputs.length + outputs.length + 1 + (hasOr ? 1 : 0) + (hasReasons ? 1 : 0)} className="text-center py-12 text-subtle">No rows. Click "+ Row".</td></tr>
+              <tr><td colSpan={3 + inputs.length + outputs.length + 1 + (hasOr ? 1 : 0) + (hasReasons ? 1 : 0)} className="text-center py-12 text-subtle">No rows</td></tr>
             )}
             {rows.map((r, ri) => {
               const isElse = r.inputs.every((v: any) => v === '_else_' || v === 'ELSE');
@@ -334,14 +336,14 @@ export function TableDesigner({
                     />
                   </td>
                   <td>
-                    <button className="btn-ghost p-1" title="Duplicate row" aria-label={`Duplicate row ${ri + 1}`} onClick={() => duplicateRow(r.id)}><Copy className="h-3 w-3" /></button>
+                    <button data-edit className="btn-ghost p-1" title="Duplicate row" aria-label={`Duplicate row ${ri + 1}`} onClick={() => duplicateRow(r.id)}><Copy className="h-3 w-3" /></button>
                   </td>
                 </tr>
               );
             })}
           </tbody>
         </table>
-      </div>
+      </Locked>
 
     </div>
   );

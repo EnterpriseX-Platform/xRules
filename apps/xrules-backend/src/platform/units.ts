@@ -12,8 +12,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import { prisma } from '../config/database.js';
-import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
-import { assertProjectAccess } from '../services/_access.js';
+import { NotFoundError, ValidationError } from '../utils/errors.js';
+import { assertEditItem, assertProjectAccess } from '../services/_access.js';
+import { assertReleaser, assertStageOpen, isNamed, pathOf, placeOf } from './promotion.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { pickArm } from '../services/split.js';
 import { localStamp } from '../utils/stamp';
@@ -38,18 +39,25 @@ const keyId = () => sha(signingKey()).slice(0, 12);
 const sign = (checksum: string) => crypto.createHmac('sha256', signingKey()).update(checksum).digest('hex');
 
 // ---------------------------------------------------------------------------------------------- permissions
-// teams × areas × actions when that module is there (another part of the product), else roles: admins release, approvers approve
-const ACCESS_AREA: Record<UnitKind, string> = { product: 'products', scorecard: 'models', model: 'models', shared_rule: 'shared_rules', api_rule: 'products', integration: 'integration' };
-// teams × areas × actions (services/access.service can): Ops releases, promotes, imports and rolls back (area release);
-// approvers approve in the unit's own area (products, models, shared rules, integration)
-async function allowed(user: AuthUser, projectId: string, area: string, action: 'release' | 'approve' | 'promote' | 'rollback' | 'import', product?: string) {
-  const { can } = await import('../services/access.service.js');
-  const kind = (Object.keys(AREA) as UnitKind[]).find(k => AREA[k] === area || ACCESS_AREA[k] === area) || 'product';
-  const r = action === 'approve' ? await can(user, (ACCESS_AREA as any)[kind] ?? area, 'approve', { projectId, product }) : await can(user, 'release', 'release', { projectId, product });
-  return r.allowed;
-}
-async function must(user: AuthUser, projectId: string, area: string, action: 'release' | 'approve' | 'promote' | 'rollback' | 'import') {
-  if (!(await allowed(user, projectId, area, action))) throw new ForbiddenError(`You cannot ${action} ${area} releases`);
+// releasing, putting live, importing and rolling back a unit is the release right (a team of some products: those only);
+// approving is decided in the unit's own area and product, by the same rule as every other request (governance.decide)
+const productOfUnit = (u: { kind: UnitKind; key: string }) => (u.kind === 'product' ? u.key : null);
+const mustRelease = (user: AuthUser, projectId: string, u: { kind: UnitKind; key: string }) => assertReleaser(projectId, user, productOfUnit(u));
+
+/**
+ * May this person approve this request on a unit, and can it still go live? Asked before the request is marked approved
+ * (governance.decide) and again when it is applied, so an approval never fails for rights afterwards.
+ */
+export async function assertDecidable(review: any, approver: AuthUser) {
+  const { areaOf, assertCan } = await import('../services/access.service.js'); const s: any = review.snapshot || {};
+  const ar = await areaOf(review.targetType, review.targetId, s);
+  await assertCan(approver, ar.area, 'approve', { ...ar, projectId: review.projectId });
+  if (review.targetType !== 'unit_activate') return;
+  const r = await prisma.release.findUnique({ where: { id: s.releaseId } }); const e = await prisma.environment.findUnique({ where: { id: s.env } });
+  if (!r || !e) throw new NotFoundError('Release or environment');
+  // the approver need not be a promoter (the person who asked was), but the order and the freeze days hold until it goes live
+  await assertPathOrder(r, s.unit, e, approver, s.at ? new Date(s.at) : null, true);
+  const check = await checkCompatibility(r.projectId, r, e); if (!check.ok) throw new ValidationError(`Blocked: ${check.blockers.join('; ')}`);
 }
 
 // ---------------------------------------------------------------------------------------------- reading rules
@@ -294,9 +302,8 @@ async function scorecardOverrides(projectId: string, env: any | null) {
 }
 
 export async function createRelease(data: { projectId: string; unit: string; note?: string; envKeys?: string[]; overridable?: string[]; sharedFrom?: string }, user: AuthUser) {
-  const p = await assertProjectAccess(data.projectId, user, 'write');
   const u = parseUnit(data.unit);
-  await must(user, p.id, AREA[u.kind], 'release');
+  const p = await mustRelease(user, data.projectId, u);
   let shared: any = undefined;
   if (data.sharedFrom) { const s = await prisma.release.findUnique({ where: { id: data.sharedFrom } }); const sc = contentOf(s); if (!s || !sc || (s.manifest as any).kind !== 'shared_rule') throw new NotFoundError('Shared rule release');
     const item = await prisma.rule.findFirst({ where: { projectId: p.id, slug: sc.key } }); if (!item) throw new NotFoundError('Library item');
@@ -367,7 +374,7 @@ export async function envValues(projectId: string, env: string, user: AuthUser) 
   return { environment: e.name, values: Object.entries<any>(s.values).map(([key, v]) => ({ key, value: v.secretRef ? null : v.value ?? null, secretRef: v.secretRef || null, secretSet: v.secretRef ? resolveSecret(v.secretRef) !== undefined : null, override: !!v.override })) };
 }
 export async function setEnvValues(data: { projectId: string; env: string; values: { key: string; value?: any; secretRef?: string; override?: boolean; remove?: boolean }[] }, user: AuthUser) {
-  const p = await assertProjectAccess(data.projectId, user, 'admin'); const e = await envOf(p.id, data.env); const s = stateOf(e);
+  const p = await assertReleaser(data.projectId, user); const e = await envOf(p.id, data.env); const s = stateOf(e);
   for (const v of data.values || []) {
     const k = String(v.key || '').trim(); if (!/^[A-Za-z][\w.-]*$/.test(k)) throw new ValidationError(`"${k}" is not a key name (letters, digits, dot)`);
     if (v.remove) { delete s.values[k]; continue; }
@@ -430,13 +437,12 @@ export async function checkCompatibility(projectId: string, releaseRow: any, env
 /** Ask to put a release live in an environment (approval by someone else): now or at a time, all calls or a canary share. */
 export async function requestActivate(data: { releaseId: string; env: string; at?: string; canaryPercent?: number; autoRollback?: boolean; thresholds?: any; note?: string; skipCheck?: boolean }, user: AuthUser) {
   const r = await prisma.release.findUnique({ where: { id: data.releaseId } }); if (!r || (r.manifest as any)?.format !== 'xrules-unit-release') throw new NotFoundError('Release');
-  await assertProjectAccess(r.projectId, user, 'write');
-  const m: any = r.manifest; await must(user, r.projectId, AREA[m.kind as UnitKind], 'promote');
+  const m: any = r.manifest; await mustRelease(user, r.projectId, parseUnit(m.unit));
   const e = await envOf(r.projectId, data.env);
-  await assertPathOrder(r, m.unit, e);
+  const at = data.at ? new Date(data.at) : null; if (at && isNaN(at.getTime())) throw new ValidationError('Effective time is not a date');
+  await assertPathOrder(r, m.unit, e, user, at);
   const check = await checkCompatibility(r.projectId, r, e);
   if (!check.ok) throw new ValidationError(`Blocked: ${check.blockers.join('; ')}`);
-  const at = data.at ? new Date(data.at) : null; if (at && isNaN(at.getTime())) throw new ValidationError('Effective time is not a date');
   const pct = data.canaryPercent != null ? Number(data.canaryPercent) : null; if (pct != null && !(pct > 0 && pct < 100)) throw new ValidationError('Canary share is between 1 and 99 percent');
   const snapshot = { releaseId: r.id, release: r.name, unit: m.unit, area: AREA[m.kind as UnitKind], env: e.id, envName: e.name, at: at?.toISOString() || null, canaryPercent: pct, autoRollback: !!data.autoRollback, thresholds: data.thresholds || null, checksum: m.checksum };
   const review = await prisma.reviewRequest.create({ data: { projectId: r.projectId, targetType: 'unit_activate', targetId: r.id, title: `${r.name} live in ${e.name}${pct ? ` (canary ${pct}%)` : ''}${at ? ` at ${localStamp(at)}` : ''}`, submittedBy: who(user), note: data.note, evidence: { check, diff: m.diff, cases: m.cases } as any, snapshot: snapshot as any } });
@@ -446,34 +452,35 @@ export async function requestActivate(data: { releaseId: string; env: string; at
 
 /**
  * The organization's promotion path (or the project's own) applies to release units too: a release goes live in a stage
- * only after it is live in the stage before it, when the project has that earlier environment; a frozen stage refuses.
- * Environments that are not on the path are not ordered.
+ * only after it is live in the stage before it, when the project has that earlier environment; a frozen stage refuses (on the
+ * day it goes live), and so does a stage whose promoters this person is not one of. Environments not on the path are not ordered.
  */
-async function assertPathOrder(r: { id: string; name: string; projectId: string }, unit: string, e: { name: string; slug: string }) {
-  const p = await prisma.project.findUnique({ where: { id: r.projectId }, select: { workspace: { select: { settings: true } } } });
-  const st: any = p?.workspace?.settings || {};
-  const path: { name: string; freeze?: string }[] = st.promotionPathByProject?.[r.projectId] || st.promotionPath || [];
-  const order = path.map(s => String(s.name || '').toUpperCase());
-  const i = Math.max(order.indexOf(String(e.name).toUpperCase()), order.indexOf(String(e.slug).toUpperCase()));
+async function assertPathOrder(r: { id: string; name: string; projectId: string }, unit: string, e: { name: string; slug: string }, user: AuthUser, at?: Date | null, anyone = false) {
+  const path = await pathOf(r.projectId); const i = placeOf(path, e);
   if (i < 0) return;
-  const stage = path[i];
-  if (stage.freeze && new RegExp(`\\b${new Date().toISOString().slice(0, 10)}\\b`).test(stage.freeze)) throw new ValidationError(`${stage.name} is frozen today (${stage.freeze})`);
+  await assertStageOpen(r.projectId, path[i], user, at && at > new Date() ? at : new Date(), anyone);
   if (i === 0) return;
-  const prev = path[i - 1].name;
-  const pe = await prisma.environment.findFirst({ where: { projectId: r.projectId, OR: [{ slug: { equals: prev, mode: 'insensitive' } }, { name: { equals: prev, mode: 'insensitive' } }] } });
+  const pe = (await prisma.environment.findMany({ where: { projectId: r.projectId } })).find(x => isNamed(x, path[i - 1].name));
   if (!pe) return;
   if (stateOf(pe).units[unit]?.releaseId !== r.id) throw new ValidationError(`${r.name} is not live in ${pe.name} yet: put it live there first (promotion path ${path.map(s => s.name).join(' → ')})`);
 }
 
+/** Promoters and freeze days of a stage, without the order: for what is there already (finish a canary, roll back). */
+async function assertOpenHere(projectId: string, e: { name: string; slug: string }, user: AuthUser) {
+  const path = await pathOf(projectId); const i = placeOf(path, e); if (i >= 0) await assertStageOpen(projectId, path[i], user);
+}
+
 /** Ask to roll one unit back in one environment to the release it ran before (or a named one). Other units are not touched. */
 export async function requestRollback(data: { projectId: string; env: string; unit: string; toReleaseId?: string; note?: string }, user: AuthUser) {
-  const p = await assertProjectAccess(data.projectId, user, 'write'); const u = parseUnit(data.unit);
-  await must(user, p.id, AREA[u.kind], 'rollback');
-  const e = await envOf(p.id, data.env); const pin = stateOf(e).units[u.id];
+  const u = parseUnit(data.unit); const p = await mustRelease(user, data.projectId, u);
+  const e = await envOf(p.id, data.env); await assertOpenHere(p.id, e, user); const pin = stateOf(e).units[u.id];
   if (!pin?.releaseId) throw new ValidationError(`${u.id} has nothing live in ${e.name}`);
   const to = data.toReleaseId || (pin.history || []).filter((h: any) => h.releaseId !== pin.releaseId).slice(-1)[0]?.releaseId;
   if (!to) throw new ValidationError(`${u.id} has no earlier release in ${e.name}`);
-  const target = await prisma.release.findUnique({ where: { id: to } }); if (!target) throw new NotFoundError('Release');
+  const target = await prisma.release.findUnique({ where: { id: to } }); if (!target || target.projectId !== p.id || (target.manifest as any)?.unit !== u.id) throw new NotFoundError('Release');
+  if (target.status !== 'PUBLISHED') throw new ValidationError(`${target.name} is revoked`);
+  // back = to a release that ran here; any other one is an activation, with its order and checks
+  if (!(pin.history || []).some((h: any) => h.releaseId === to)) throw new ValidationError(`${target.name} never ran in ${e.name}: put it live instead`);
   const review = await prisma.reviewRequest.create({ data: { projectId: p.id, targetType: 'unit_rollback', targetId: target.id, title: `Roll back ${u.id} in ${e.name} to ${target.name}`, submittedBy: who(user), note: data.note, snapshot: { unit: u.id, area: AREA[u.kind], env: e.id, envName: e.name, from: pin.releaseId, to: target.id } as any } });
   await audit(p.id, user, 'unit.rollback.request', target.id, { unit: u.id, env: e.name, from: pin.releaseId });
   return { review: review.id, unit: u.id, env: e.name, to: target.name };
@@ -482,13 +489,12 @@ export async function requestRollback(data: { projectId: string; env: string; un
 /** approvals of unit releases, activations and rollbacks (called from governance.decide) */
 export async function onDecision(review: any, approved: boolean, approver: AuthUser) {
   const s: any = review.snapshot || {};
-  if (approved && s.area && !(await allowed(approver, review.projectId, s.area, 'approve'))) throw new ForbiddenError(`You do not approve ${s.area}`);
+  if (approved) await assertDecidable(review, approver);
   if (!approved) { if (review.targetType === 'unit_release') await prisma.release.update({ where: { id: review.targetId }, data: { status: 'REVOKED' } }).catch(() => {}); return { applied: false }; }
   if (review.targetType === 'unit_release') { await prisma.release.update({ where: { id: review.targetId }, data: { status: 'PUBLISHED' } }); await audit(review.projectId, approver, 'unit.release.approve', review.targetId, { by: who(approver) }); return { approved: true }; }
   if (review.targetType === 'unit_activate') {
     const r = await prisma.release.findUnique({ where: { id: s.releaseId } }); const e = await prisma.environment.findUnique({ where: { id: s.env } });
     if (!r || !e) throw new NotFoundError('Release or environment');
-    const check = await checkCompatibility(r.projectId, r, e); if (!check.ok) throw new ValidationError(`Blocked: ${check.blockers.join('; ')}`);
     const st = stateOf(e); const pin = st.units[s.unit] || { history: [] };
     if (s.at && new Date(s.at) > new Date()) { pin.scheduled = { ...s, approvedBy: who(approver), approverId: approver.userId, requestedBy: review.submittedBy }; st.units[s.unit] = pin; await saveState(e, st); await audit(review.projectId, approver, 'unit.activate.scheduled', r.id, { env: e.name, at: s.at }); return { scheduled: s.at }; }
     return { activated: await activate(e.id, { ...s, approvedBy: who(approver), requestedBy: review.submittedBy }, approver) };
@@ -548,8 +554,8 @@ async function switchPin(envId: string, unit: string, releaseId: string, user: A
 
 /** finish a canary: all calls go to the canary release */
 export async function completeCanary(data: { projectId: string; env: string; unit: string }, user: AuthUser) {
-  const p = await assertProjectAccess(data.projectId, user, 'write'); const u = parseUnit(data.unit); await must(user, p.id, AREA[u.kind], 'promote');
-  const e = await envOf(p.id, data.env); const c = stateOf(e).units[u.id]?.canary; if (!c) throw new ValidationError('No canary running');
+  const u = parseUnit(data.unit); const p = await mustRelease(user, data.projectId, u);
+  const e = await envOf(p.id, data.env); await assertOpenHere(p.id, e, user); const c = stateOf(e).units[u.id]?.canary; if (!c) throw new ValidationError('No canary running');
   return switchPin(e.id, u.id, c.releaseId, user, 'canary-complete', { approvedBy: c.approvedBy });
 }
 
@@ -684,6 +690,7 @@ export async function sendToAll(releaseId: string, user: AuthUser) {
   const s = await prisma.release.findUnique({ where: { id: releaseId } }); const m: any = s?.manifest;
   if (!s || m?.kind !== 'shared_rule') throw new NotFoundError('Shared rule release');
   if (s.status !== 'PUBLISHED') throw new ValidationError(`${s.name} is not approved yet`);
+  await assertReleaser(s.projectId, user);                                  // each product is asked again when its release is made
   const { units, P } = await discover(s.projectId);
   const users = edgesOf(units, P).filter(e => e.to === m.unit).map(e => units.find(x => x.id === e.from)!).filter(x => x?.kind === 'product');
   const out = [];
@@ -696,6 +703,8 @@ export async function sendToAll(releaseId: string, user: AuthUser) {
 export async function exportRelease(id: string, user: AuthUser) {
   const r = await prisma.release.findUnique({ where: { id } }); const m: any = r?.manifest; if (!r || m?.format !== 'xrules-unit-release') throw new NotFoundError('Release');
   await assertProjectAccess(r.projectId, user);
+  const u = parseUnit(m.unit);
+  await (await import('../services/access.service.js')).assertCapable(user, 'export_data', { area: AREA[u.kind] as any, projectId: r.projectId, product: productOfUnit(u) });
   // environment values never travel: only the names of the keys the release needs
   const file = { format: 'xrules-release-bundle', formatVersion: 1, release: { name: r.name, unit: m.unit, kind: m.kind, key: m.key, unitVersion: m.unitVersion, approved: r.status === 'PUBLISHED', createdAt: r.createdAt, createdBy: m.createdBy },
     body: { format: m.format, unit: m.unit, kind: m.kind, key: m.key, unitVersion: m.unitVersion, content: m.content, pins: m.pins, requiredEnv: m.requiredEnv, overridable: m.overridable },
@@ -705,10 +714,9 @@ export async function exportRelease(id: string, user: AuthUser) {
 }
 
 export async function importRelease(data: { projectId: string; env: string; file: any; fileName?: string; apply?: boolean; at?: string; canaryPercent?: number; autoRollback?: boolean; note?: string }, user: AuthUser) {
-  const p = await assertProjectAccess(data.projectId, user, 'write');
   const f = typeof data.file === 'string' ? JSON.parse(data.file) : data.file;
   if (!f || f.format !== 'xrules-release-bundle' || !f.body) throw new ValidationError('Not an xRules release file (.xrb)');
-  const u = parseUnit(f.body.unit); await must(user, p.id, AREA[u.kind], 'import');
+  const u = parseUnit(f.body.unit); const p = await mustRelease(user, data.projectId, u);
   const steps: { step: string; ok: boolean; detail?: any }[] = [];
   // 1 signature and checksum
   const sum = checksumOf(f.body); const sumOk = sum === f.checksum;
@@ -774,7 +782,7 @@ export function reportMarkdown(x: any) {
 
 export async function classify(data: { ruleId: string; unit: 'scorecard' | 'api' | null }, user: AuthUser) {
   const r = await prisma.rule.findUnique({ where: { id: data.ruleId } }); if (!r) throw new NotFoundError('Rule');
-  await assertProjectAccess(r.projectId, user, 'write');
+  await assertEditItem('rule', r.id, user);
   const tags = (r.tags || []).filter(t => !t.startsWith('unit:')); if (data.unit) tags.push(`unit:${data.unit}`);
   await prisma.rule.update({ where: { id: r.id }, data: { tags } });
   await audit(r.projectId, user, 'unit.classify', r.id, { rule: r.name, unit: data.unit });

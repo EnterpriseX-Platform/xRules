@@ -12,6 +12,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { Btn, Input, Notice, Table, Td, TextArea, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
+import { useCan } from '@/lib/perms';
 
 const pc = (x?: number | null) => (x == null ? '—' : `${(x * 100).toFixed(1)}%`);
 const r2 = (x: any) => (typeof x === 'number' ? Math.round(x * 100) / 100 : x ?? '—');
@@ -25,6 +26,7 @@ export default function ScorecardsPage() {
   const { data: scRules = [] } = useQuery({ queryKey: ['rules', projectId, 'scorecards'], queryFn: () => api.get<any[]>(`/rules?project_id=${projectId}`).then(rs => rs.filter((r: any) => String(r.type).toUpperCase() === 'SCORECARD')) });
   const id = urlSel || sel || (list as any[])[0]?.id || '';
   const { data: sc, error: loadErr } = useQuery({ queryKey: ['scorecard', id], queryFn: () => api.get<any>(`/platform/scorecards/${id}`), enabled: !!id });
+  const can = useCan({ projectId }); const mayDecide = can('models', 'validate');   // the API asks for the team that validates models
   const refresh = () => { qc.invalidateQueries({ queryKey: ['scorecards', projectId] }); qc.invalidateQueries({ queryKey: ['scorecard', id] }); };
   const [note, setNote] = useState('');
   const newVersion = useMutation({ mutationFn: () => api.post(`/platform/scorecards/${id}/versions`, { note }), onSuccess: () => { setNote(''); refresh(); } });
@@ -98,7 +100,7 @@ export default function ScorecardsPage() {
                 <tr key={v.version}>
                   <Td>v{v.version}</Td><Td><Status tone={v.status === 'Approved' ? 'pass' : /^Waiting/.test(v.status) ? 'attn' : /Reject|Sent back/.test(v.status) ? 'fail' : 'draft'}>{v.status}</Status></Td><Td className="whitespace-normal">{v.note}</Td><Td>{fmtTime(v.at)}</Td>
                   <Td>{v.approvedBy ? `${v.approvedBy} · ${fmtTime(v.approvedAt)}` : '—'}</Td>
-                  <Td>{v.status === 'Waiting for Model Validation' && <div className="flex gap-1"><Btn kind="ghost" onClick={() => decide.mutate({ v: v.version, decision: 'approve' })}>Approve</Btn><Btn kind="ghost" onClick={() => decide.mutate({ v: v.version, decision: 'reject' })}>Send back</Btn></div>}</Td>
+                  <Td>{mayDecide && v.status === 'Waiting for Model Validation' && <div className="flex gap-1"><Btn kind="ghost" onClick={() => decide.mutate({ v: v.version, decision: 'approve' })}>Approve</Btn><Btn kind="ghost" onClick={() => decide.mutate({ v: v.version, decision: 'reject' })}>Send back</Btn></div>}</Td>
                 </tr>
               ))}
             </Table>
@@ -132,7 +134,7 @@ export default function ScorecardsPage() {
                 ))}
               </Table>
               <div className="flex gap-2 mt-3">
-                <Btn disabled={adopt.isPending || !approvedVersions.includes(impactFor.version)} onClick={() => adopt.mutate(impactFor)} title={!approvedVersions.includes(impactFor.version) ? 'Model Validation has not approved this version' : undefined}>Adopt v{impactFor.version}</Btn>
+                {can('products', 'edit', { product: sc.products.find((u: any) => u.topicId === impactFor.topicId)?.product, topicId: impactFor.topicId }) && <Btn disabled={adopt.isPending || !approvedVersions.includes(impactFor.version)} onClick={() => adopt.mutate(impactFor)} title={!approvedVersions.includes(impactFor.version) ? 'Model Validation has not approved this version' : undefined}>Adopt v{impactFor.version}</Btn>}
                 <Link className="h-10 px-4 flex items-center text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" href={`/p/${projectId}/topics/${impactFor.topicId}/challengers`}>Run as challenger</Link>
               </div>
               {adopt.data && <div className="mt-3"><Notice kind={adopt.data.adopted ? 'success' : 'warning'}>{adopt.data.adopted ? `Adopted v${adopt.data.version}` : `Not adopted: ${adopt.data.failed.length} of ${adopt.data.total} cases fail on v${adopt.data.version}`}</Notice></div>}

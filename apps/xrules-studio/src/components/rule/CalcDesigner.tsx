@@ -1,6 +1,7 @@
 'use client';
 // Calculations in business words: each line is "result = expression", built from vocabulary terms and a few
 // functions. Results become terms other rules can use. A sample panel works the lines out as you type.
+import { Locked, useReadOnly } from './ReadOnly';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { api } from '@/lib/api';
@@ -214,6 +215,7 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
     setTimeout(() => { el?.focus(); el?.setSelectionRange(pos, pos); }, 0);
   };
 
+  const readOnly = useReadOnly();
   // work the sample through the lines
   const scope: Record<string, any> = { ...nest(sample), ...sample };
   const failed = new Set<string>();
@@ -237,7 +239,7 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
 
   return (
     <div className="grid gap-6 2xl:grid-cols-[minmax(0,1fr)_320px]">
-      <div className="space-y-3">
+      <Locked className="space-y-3">
         <div className="bg-white border border-[#e0e0e0]">
           {gone.after(null).map(g => <RemovedRow key={`gone-${g.key}`} text={g.text} onUndo={() => undoLine(g.key)} />)}
           {lines.map((l, i) => (
@@ -272,12 +274,12 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
                 return (
                   <div role="status" className="basis-full h-6 flex items-center gap-3 text-[13px] min-w-0 overflow-hidden whitespace-nowrap">
                     {msg && <span className="text-[#da1e28] truncate" title={msg}>{msg}</span>}
-                    {convertible && <button type="button" tabIndex={-1} className="h-6 px-2 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => toTable(i)}>Turn into a table</button>}
-                    {l.table && l.formula && l.table.kind === 'split' && <button type="button" tabIndex={-1} className="h-6 px-2 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => toFormula(i)}>Back to the formula</button>}
+                    {convertible && <button type="button" tabIndex={-1} data-edit className="h-6 px-2 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => toTable(i)}>Turn into a table</button>}
+                    {l.table && l.formula && l.table.kind === 'split' && <button type="button" tabIndex={-1} data-edit className="h-6 px-2 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => toFormula(i)}>Back to the formula</button>}
                     {!msg && also && <span className="text-[#8e6a00] truncate">Also set by {also.names.join(', ')} · the later step wins ({also.wins})</span>}
                     {!msg && !also && l.name && !isWord(l.name) && <>
                       <span className="text-[#525252] truncate">“{nameOf(l)}” is not a word yet</span>
-                      <button type="button" tabIndex={-1} disabled={adding?.i === i && !adding.error} className="h-6 px-2 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" onMouseDown={e => e.preventDefault()} onClick={() => addWord(i)}>{adding?.i === i && !adding.error ? 'Adding' : 'Add word'}</button>
+                      <button type="button" tabIndex={-1} data-edit disabled={adding?.i === i && !adding.error} className="h-6 px-2 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" onMouseDown={e => e.preventDefault()} onClick={() => addWord(i)}>{adding?.i === i && !adding.error ? 'Adding' : 'Add word'}</button>
                       {adding?.i === i && adding.error && <span className="text-[#da1e28] truncate">Couldn&apos;t add — {adding.error}</span>}
                     </>}
                   </div>
@@ -289,12 +291,12 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
             </Fragment>
           ))}
           {gone.orphans(lines).map(g => <RemovedRow key={`gone-${g.key}`} text={g.text} onUndo={() => undoLine(g.key)} />)}
-          <div className="flex flex-wrap">
+          {!readOnly && <div className="flex flex-wrap">
             <button type="button" className="h-10 px-4 text-left text-[14px] text-[#0f62fe] hover:bg-[#f4f4f4] flex items-center gap-1" onClick={addLine}><Plus className="h-4 w-4" /> Add line</button>
             {(['points', 'lookup', 'grid', 'split'] as const).map(k => <button key={k} type="button" className="h-10 px-4 text-left text-[14px] text-[#0f62fe] hover:bg-[#f4f4f4] flex items-center gap-1" onClick={() => addTable(k)}><Plus className="h-4 w-4" /> Add {KIND_NAME[k].toLowerCase()}</button>)}
-          </div>
+          </div>}
         </div>
-        <div className="space-y-2">
+        {!readOnly && <div className="space-y-2">
           <div className="flex flex-wrap gap-1">
             {OPS.map(o => <button key={o} type="button" tabIndex={-1} onMouseDown={e => e.preventDefault()} onClick={() => insert(` ${o} `)} className="h-8 w-9 text-[14px] border border-[#c6c6c6] bg-white hover:bg-[#e8e8e8]">{o}</button>)}
             {FUNCS.map(fn => <button key={fn.name} type="button" tabIndex={-1} onMouseDown={e => e.preventDefault()} onClick={() => insert(fn.insert)} className="h-8 px-2 text-[13px] border border-[#c6c6c6] bg-white hover:bg-[#e8e8e8]" title={fn.help || fn.name}>{fn.label}</button>)}
@@ -305,8 +307,8 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
             ))}
             <RequestData projectId={projectId} ruleId={rule.id} />
           </div>
-        </div>
-      </div>
+        </div>}
+      </Locked>
       <div className="bg-white border border-[#e0e0e0] p-4 h-fit">
         <div className="text-[14px] text-[#161616] mb-3">Try with</div>
         <InputFields title="" label={label} fields={used.map(name => ({ name, type: term(name)?.type === 'text' ? 'string' : 'number' }))} value={sample} onChange={setSample} />

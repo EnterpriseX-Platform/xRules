@@ -19,7 +19,8 @@ import * as strategy from './strategy.js';
 import * as datasets from '../data/datasets-runtime.js';
 import { checkFile, type Finding, type TemplateSpec } from '../data/files.js';
 import { prisma } from '../config/database.js';
-import { callerText, failedSteps, isServing, NotPublishedError, StepFailedError } from '../platform/served.js';
+import { callerText, failedSteps, isServing, REFUSALS, StepFailedError } from '../platform/served.js';
+import { enterCall, isCallLoop, ownItem } from '../platform/call-chain.js';
 
 // Decision-flow data nodes (Data Layer):
 //   enrich    { dataset, forEach?: "input.items", key: ["{{item.itemCode}}","{{input.context.fiscalYear}}"],
@@ -36,7 +37,7 @@ export interface FlowOptions {
   /** collect a step-by-step trace (Rule Trace) */
   trace?: TraceStep[];
   /** internal: run one branch of a Parallel from this step on the given context, up to its Join */
-  __branch?: { start: string; ctx: Record<string, any> };
+  __branch?: { start: string; ctx: Record<string, any>; seen: string[] };
 }
 
 // ---------------------------------------------------------------- Rule Trace
@@ -210,6 +211,17 @@ function renderObject(o: any, ctx: Record<string, any>): any {
 
 const FLOW_CACHE = new Map<string, { at: number; ttl: number; v: any }>();
 
+/** A product decided by a step: one of the same organization, and a link of the call chain (its own flows may not lead back to it). */
+async function decideProduct(projectId: string | undefined, topicId: string, input: any, o: { cacheMs?: number } = {}): Promise<any> {
+  const name = await ownItem('topic', projectId, topicId);
+  const { decide } = await import('../platform/experiments.js');
+  return enterCall({ kind: 'product', id: topicId, name }, () => decide(topicId, input, o));
+}
+// messages sent out of a flow never hold it, or the server, longer than this
+const NOTICE_MS = 10_000;
+// a step is tried again a few times (the editor offers 5), not for ever
+const MAX_RETRIES = 10;
+
 export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts: FlowOptions = {}): Promise<any> {
   if (!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) {
     throw new Error('Flow has no graph');
@@ -230,7 +242,8 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
   const ctx: Record<string, any> = opts.__branch ? { ...opts.__branch.ctx } : { input };
   if (opts.__branch && (opts.__branch.ctx as any).__data) Object.defineProperty(ctx, '__data', { value: (opts.__branch.ctx as any).__data, enumerable: false, writable: true });
   let cur: any = start;
-  const visited = new Set<string>();
+  // a line of a Parallel knows the steps before it: one that leads back to its Parallel would start it again without end
+  const visited = new Set<string>(opts.__branch?.seen);
   const attempts = new Map<string, number>();
   const MAX_STEPS = 200;
 
@@ -320,8 +333,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         for (const slug of ctx.route?.before || []) { const o = await solve(String(slug), mapped); if (o && typeof o === 'object' && !Array.isArray(o)) mapped = { ...mapped, ...o }; }
         // a running champion / challenger split on the product decides which side answers (recorded per call);
         // a served decision with a failed step throws here: the flow stops, or takes this step's "If it fails" line
-        const { decide } = await import('../platform/experiments.js');
-        const r: any = await decide(String(topicId), mapped, { cacheMs: Number(data.cacheMs ?? 10_000) });
+        const r: any = await decideProduct(opts.projectId, String(topicId), mapped, { cacheMs: Number(data.cacheMs ?? 10_000) });
         ctx[data.outputAs || 'decision'] = r.output;
         if (r.release) ctx.release = r.release;
         for (const slug of ctx.route?.after || []) { const o = await solve(String(slug), { ...mapped, ...r.output }); if (o && typeof o === 'object' && !Array.isArray(o)) ctx[data.outputAs || 'decision'] = { ...ctx[data.outputAs || 'decision'], ...o }; }
@@ -350,7 +362,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         // the run itself is recorded with the call; a webhook, when set, gets the envelope (not awaited)
         const gw = await import('../platform/gateway-flow.js');
         ctx.envelope = gw.envelope(ctx);
-        if (data.webhook) fetch(String(data.webhook), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(ctx.envelope) }).catch(() => {});
+        if (data.webhook) fetch(String(data.webhook), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(ctx.envelope), signal: AbortSignal.timeout(NOTICE_MS) }).catch(() => {});
         stepOut = { product: ctx.envelope.product, outcome: ctx.envelope.outcome, ...(ctx.__fired ? { branches: ctx.__fired.map((f: any) => `${f.step}: ${f.branch}`) } : {}) };
         break;
       }
@@ -448,6 +460,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         // ranked offers for the customer: eligibility, propensity × value − cost + lever, top N within contact limits
         if (!data.setId) throw new Error(`Next best offer step '${stepLabel(cur) || cur.id}' has no offer set`);
         const customer = data.from ? readPath(ctx, String(data.from)) : (ctx.input?.body ?? ctx.input);
+        await ownItem('model', opts.projectId, String(data.setId));
         const { decide } = await import('../platform/adaptive.js');
         const r = await decide(String(data.setId), customer || {}, { record: data.record !== false });
         ctx[data.outputAs || 'offers'] = r; stepOut = { decisionId: r.decisionId, offered: r.offers.map((o: any) => o.offer) };
@@ -457,11 +470,12 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
       case 'model': {
         // a published model on one row: the request, or the fields mapped on screen
         if (!data.model) throw new Error(`Model step '${stepLabel(cur) || cur.id}' has no model`);
+        if (!opts.projectId) throw new Error('A model step needs a project');
         const row = Array.isArray(data.fields) && data.fields.length
           ? Object.fromEntries(data.fields.filter((f: any) => f?.name).map((f: any) => [f.name, readPath(ctx, String(f.from || `input.body.${f.name}`))]))
           : (ctx.input?.body ?? ctx.input);
         const { predict } = await import('../platform/ml.js');
-        const r: any = await predict(opts.projectId!, String(data.model), [row]);
+        const r: any = await predict(opts.projectId, String(data.model), [row]);
         const first = { ...(r?.results?.[0] || {}), model: r?.model, version: r?.version };
         ctx[data.outputAs || 'model'] = first; stepOut = first;
         break;
@@ -600,7 +614,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         // a webhook (Teams / Slack incoming webhook or any URL) gets the message; not awaited unless asked
         if (!data.url) { stepStatus = 'skipped'; stepNote = 'no address set'; break; }
         const text = renderTemplate(String(data.message || '{{decision.outcome}}'), ctx);
-        const p = fetch(String(data.url), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, ...(data.withData ? { data: ctx.envelope ?? ctx.decision ?? null } : {}) }) });
+        const p = fetch(String(data.url), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, ...(data.withData ? { data: ctx.envelope ?? ctx.decision ?? null } : {}) }), signal: AbortSignal.timeout(NOTICE_MS) });
         if (data.wait) { const r = await p; stepOut = { status: r.status }; } else { p.catch(() => {}); stepOut = { sent: true }; }
         break;
       }
@@ -672,7 +686,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
             while (!finished && running < limit && next < children.length) {
               const i = next++; const c = children[i]; running++;
               const tb = Date.now();
-              runFlow(graph, null, solve, { ...opts, __branch: { start: c.target, ctx: snapshot } })
+              runFlow(graph, null, solve, { ...opts, __branch: { start: c.target, ctx: snapshot, seen: [...visited] } })
                 .then((r: any) => {
                   const bctx = r?.__branchCtx || {};
                   const added: any = {};
@@ -724,6 +738,8 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         const max = Math.min(list.length, Number(data.max) || 1000);
         const limit = Math.max(1, Number(data.limit) || 4);
         const as = data.itemAs || 'item';
+        // without this the items would come back as if the flow had answered them
+        if (data.flow && !opts.callFlow) throw new Error(`For each '${stepLabel(cur) || cur.id}' runs a flow, which is not available here`);
         const outv: any[] = new Array(max); const errs: { index: number; message: string; said: string; e: any }[] = [];
         let i = 0;
         const worker = async () => {
@@ -731,9 +747,9 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
             const k = i++;
             const payload = { ...(ctx.input?.body ?? {}), [as]: list[k], index: k };
             try {
-              outv[k] = data.flow && opts.callFlow ? await opts.callFlow(String(data.flow), payload)
+              outv[k] = data.flow ? await opts.callFlow!(String(data.flow), payload)
                 : data.rule ? await solve(String(data.rule), payload)
-                : data.topicId ? (await (await import('../platform/experiments.js')).decide(String(data.topicId), { ...payload, ...(typeof list[k] === 'object' ? list[k] : {}) })).output
+                : data.topicId ? (await decideProduct(opts.projectId, String(data.topicId), { ...payload, ...(typeof list[k] === 'object' ? list[k] : {}) })).output
                 : list[k];
             } catch (e: any) { errs.push({ index: k, message: String(e?.message || e), said: callerText(e), e }); outv[k] = null; }
           }
@@ -747,7 +763,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
           stepNote = list('message');
           // an item without an answer is not an answer: a call fails unless the author chose to go on with the others
           if (data.onItemError !== 'continue' && (isServing() || data.onItemError === 'stop' || data.onError === 'stop')) {
-            const known = errs.find(e => e.e instanceof StepFailedError || e.e instanceof NotPublishedError);
+            const known = errs.find(e => REFUSALS.has(e.e?.code));
             throw known ? known.e : Object.assign(new Error(`For each: ${stepNote}`), { callerText: `For each: ${list('said')}` });
           }
           ctx[`${data.outputAs || 'results'}_errors`] = errs.map(e => ({ index: e.index, message: e.said }));
@@ -813,7 +829,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
     } catch (err: any) {
       // "Try again": a failing step runs again up to data.retries times, waiting data.retryWaitMs between tries
       const tries = (attempts.get(cur.id) || 0);
-      if (Number(data.retries) > tries) {
+      if (Math.min(MAX_RETRIES, Number(data.retries) || 0) > tries && !isCallLoop(err)) {
         attempts.set(cur.id, tries + 1);
         pushTrace(opts, cur, kind, t0, 'error', { note: `${err?.message} · trying again (${tries + 1} of ${data.retries})` });
         await new Promise(r => setTimeout(r, Math.min(10_000, Number(data.retryWaitMs) || 200)));
@@ -842,8 +858,10 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
     cur = next;
   }
 
+  // cut off half-way is not an answer
+  if (cur) throw new Error(`The flow has more than ${MAX_STEPS} steps in a row; move some of them to a flow of their own`);
   if (opts.__branch) return { __branchCtx: ctx };
-  // Reached the step cap with no output
+  // the last step was not an output: everything worked out so far
   const { input: _drop, ...rest } = ctx;
   return rest;
 }

@@ -3,7 +3,7 @@ import { projectScope } from './scope.js';
 // and the nightly run. Cases run against the DRAFT — the thing that is about to be published.
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError, AppError } from '../utils/errors.js';
-import { assertProjectAccess } from '../services/_access.js';
+import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { runArtifact } from './runner.js';
 import { enqueue, registerHandler, outbox } from './queue.js';
@@ -198,11 +198,38 @@ function checkExpectations(list: any) {
   });
 }
 
-/** Cases belong to the team that owns their artifact: only those who may edit the artifact edit its cases. */
-async function caseOwner(targetType: string, targetId: string, user: AuthUser) {
-  const ac = await import('../services/access.service.js');
-  const ar = targetType === 'operation' ? { area: 'integration' as const, product: null } : await ac.areaOf(targetType, targetId);
-  await ac.assertCan(user, ar.area, 'edit', { ...ar, workspaceId: (user as any).tenant?.id });
+type CaseRef = { targetType?: string | null; targetId?: string | null; ruleId?: string | null; projectId?: string | null };
+/** Cases belong to the team that owns what they test: only those who may edit the rule, flow, product or operation change its cases. */
+export async function assertCaseEdit(c: CaseRef, user: AuthUser) {
+  const type = c.targetType || (c.ruleId ? 'rule' : 'project'); const id = String(c.targetId || c.ruleId || c.projectId || '');
+  if (type === 'operation') { const o = await prisma.apiOperation.findUnique({ where: { id }, include: { spec: { select: { projectId: true } } } }); if (o) return assertEdit(o.spec.projectId, user, 'integration'); }
+  else if (type !== 'project' && (await (await import('../services/access.service.js')).areaOf(type, id)).projectId) return assertEditItem(type, id, user);
+  if (!c.projectId) throw new NotFoundError('Test case');
+  return assertEdit(c.projectId, user, type === 'operation' || type === 'decision_flow' ? 'integration' : 'products');   // the project's own cases, or what it tested is gone
+}
+/** Several cases at once: every different thing they test is checked, once. */
+export async function assertCasesEdit(cases: CaseRef[], user: AuthUser) {
+  for (const c of new Map(cases.map(x => [`${x.targetType}|${x.targetId || x.ruleId}|${x.projectId}`, x])).values()) await assertCaseEdit(c, user);
+}
+/** One audit entry per thing tested, with the names of the cases. */
+export async function logCases(cases: (CaseRef & { name: string })[], user: AuthUser, action: string) {
+  const { audit } = await import('../services/governance.service.js'); const { areaOf } = await import('../services/access.service.js');
+  const by = new Map<string, typeof cases>();
+  for (const c of cases) { const k = `${c.projectId}|${c.targetType}|${c.targetId || c.ruleId}`; by.set(k, [...(by.get(k) || []), c]); }
+  for (const l of by.values()) {
+    const type = String(l[0].targetType || 'rule'), id = String(l[0].targetId || l[0].ruleId || l[0].projectId || '');
+    const projectId = l[0].projectId || (await areaOf(type, id)).projectId;                  // an older case names its rule only
+    if (projectId) await audit(projectId, user, action, type, id, { count: l.length, cases: l.slice(0, 50).map(c => c.name) });
+  }
+}
+/** Remove cases (kept, not erased) or bring them back; who and which is in the audit trail. */
+export async function stampCases(ids: any, user: AuthUser, remove: boolean) {
+  const list = (Array.isArray(ids) ? ids : []).map(String).slice(0, 5000);
+  const cases = await prisma.testCase.findMany({ where: { id: { in: list } }, select: { id: true, name: true, projectId: true, targetType: true, targetId: true, ruleId: true } });
+  await assertCasesEdit(cases, user);
+  const r = await prisma.testCase.updateMany({ where: { id: { in: cases.map(c => c.id) } }, data: remove ? { deletedAt: new Date(), deletedBy: user.userId } : { deletedAt: null, deletedBy: null } });
+  await logCases(cases, user, remove ? 'case.remove' : 'case.restore');
+  return { count: r.count };
 }
 export async function createCase(data: { projectId?: string; name: string; targetType: string; targetId: string; input: any; expectations: Expectation[]; suiteIds?: string[] }, user: AuthUser) {
   checkExpectations(data.expectations);
@@ -214,8 +241,7 @@ export async function createCase(data: { projectId?: string; name: string; targe
   if (data.targetType === 'decision_flow') { const f = await prisma.flow.findFirst({ where: { ...inTenant, OR: [{ id: targetId }, { slug: targetId }] } }); if (!f) throw new NotFoundError('Flow'); targetId = f.id; owner = f.projectId; }
   if (data.targetType === 'rule') { const r = await prisma.rule.findFirst({ where: { ...inTenant, OR: [{ id: targetId }, { slug: targetId }] } }); if (!r) throw new NotFoundError('Rule'); targetId = r.id; owner = r.projectId; }
   if (data.targetType === 'operation') { const o = await prisma.apiOperation.findUnique({ where: { id: targetId }, include: { spec: { select: { projectId: true } } } }); if (!o) throw new NotFoundError('Operation'); owner = o.spec.projectId; }
-  const p = await assertProjectAccess(owner!, user, 'write');
-  await caseOwner(data.targetType, targetId, user);
+  const p = await assertCaseEdit({ targetType: data.targetType, targetId, projectId: owner }, user);
   return prisma.testCase.create({ data: { name: data.name, projectId: p.id, targetType: data.targetType, targetId, ruleId: data.targetType === 'rule' ? targetId : null, input: data.input ?? {}, expectations: data.expectations as any, suiteIds: data.suiteIds || [] } });
 }
 export async function listCases(projectIdOrSlug: string, user: AuthUser, f: { targetType?: string; targetId?: string; suiteId?: string }) {
@@ -224,8 +250,7 @@ export async function listCases(projectIdOrSlug: string, user: AuthUser, f: { ta
 }
 export async function updateCase(id: string, data: any, user: AuthUser) {
   const c = await prisma.testCase.findUnique({ where: { id } }); if (!c?.projectId) throw new NotFoundError('Test case');
-  await assertProjectAccess(c.projectId, user, 'write');
-  if (c.targetType && c.targetId) await caseOwner(c.targetType, c.targetId, user);
+  await assertCaseEdit(c, user);
   if (data.expectations !== undefined) checkExpectations(data.expectations);
   const u: any = {}; for (const k of ['name', 'input', 'expectations', 'suiteIds']) if (data[k] !== undefined) u[k] = data[k];
   return prisma.testCase.update({ where: { id }, data: u });
@@ -234,6 +259,11 @@ export async function updateCase(id: string, data: any, user: AuthUser) {
 /** Save a whole test sheet for one target: rows with an id are updated, rows without are created,
  *  and ids listed in `removed` are stamped deleted (kept, not erased). */
 export async function saveSheet(data: { targetType: string; targetId: string; rows: any[]; removed?: string[] }, user: AuthUser) {
+  // everything is checked before anything is written: a sheet is not saved by half
+  const ids = (data.rows || []).map((r: any) => r.id).filter(Boolean).map(String);
+  if (ids.length) await assertCasesEdit(await prisma.testCase.findMany({ where: { id: { in: ids } } }), user);
+  const gone = data.removed?.length ? await prisma.testCase.findMany({ where: { id: { in: data.removed.map(String) }, deletedAt: null } }) : [];
+  await assertCasesEdit(gone, user);
   const saved: any[] = [];
   for (const row of data.rows || []) {
     const name = String(row.name || '').trim();
@@ -242,12 +272,7 @@ export async function saveSheet(data: { targetType: string; targetId: string; ro
     if (row.id) saved.push(await updateCase(row.id, { name, input: row.input ?? {}, expectations: exps }, user));
     else saved.push(await createCase({ name, targetType: data.targetType, targetId: data.targetId, input: row.input ?? {}, expectations: exps, suiteIds: row.suiteIds || [] }, user));
   }
-  for (const id of data.removed || []) {
-    const c = await prisma.testCase.findUnique({ where: { id } });
-    if (!c?.projectId || c.deletedAt) continue;
-    await assertProjectAccess(c.projectId, user, 'write');
-    await prisma.testCase.update({ where: { id }, data: { deletedAt: new Date(), deletedBy: (user as any).userId } });
-  }
+  if (gone.length) await stampCases(gone.map(c => c.id), user, true);
   return { saved: saved.length, cases: await casesFor(data.targetType, data.targetId) };
 }
 

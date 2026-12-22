@@ -10,7 +10,7 @@ import { EntityTable, StatusPill, Pill } from '@/components/EntityList';
 import { flowsApi, api } from '@/lib/api';
 import { Select } from '@/components/ui/Select';
 import { FolderPanel, flatten, subtreeIds, DRAG_TYPE } from '@/components/rule/FolderPanel';
-import { usePerms } from '@/lib/perms';
+import { useCanFlow } from '@/lib/perms';
 
 type Kind = 'DECISION' | 'INTEGRATION' | 'ALL';
 
@@ -41,8 +41,8 @@ const KIND_META: Record<Exclude<Kind, 'ALL'>, {
 };
 
 export default function FlowsPage() {
-  const perms = usePerms();
   const { projectId } = useParams<{ projectId: string }>();
+  const mayAdd = useCanFlow(projectId)({});   // a flow made here is in no product
   const sp = useSearchParams();
   const router = useRouter();
   const qc = useQueryClient();
@@ -89,7 +89,7 @@ export default function FlowsPage() {
         title={meta?.title || 'Flows'}
         stats={[{ label: 'Published', value: stats.published }, { label: 'Draft', value: stats.draft }, { label: 'Total', value: stats.total }]}
         actions={
-          perms.write ? (<button className="btn-primary" onClick={() => setShowCreate(true)}>
+          mayAdd ? (<button className="btn-primary" onClick={() => setShowCreate(true)}>
             <Plus className="h-3.5 w-3.5" />
             {meta?.cta || 'New flow'}
           </button>) : undefined
@@ -109,7 +109,7 @@ export default function FlowsPage() {
       <GroupedList listKey="flows" tagKind="flow" isLoading={isLoading}
         rows={(ofKind as any[]).map(f => ({ ...f, product: topicName(f.topicId), project: projectName, owner: f.createdBy?.email || f.createdBy?.name || null }))}
         emptyText={meta?.emptyText || 'No flows yet'}
-        emptyCta={perms.write ? <button className="btn-primary text-sm" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />{meta?.cta || 'New flow'}</button> : undefined}
+        emptyCta={mayAdd ? <button className="btn-primary text-sm" onClick={() => setShowCreate(true)}><Plus className="h-3.5 w-3.5" />{meta?.cta || 'New flow'}</button> : undefined}
         hrefFor={(f) => `/p/${projectId}/flows/${f.id}`}
         columns={[
           { header: 'Flow', cell: (f: any) => <span className="text-[14px] text-[#161616]">{f.name}</span> },

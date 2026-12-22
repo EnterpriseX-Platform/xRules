@@ -1,11 +1,12 @@
 // Champion / challenger on a topic. The champion is the topic as it is; a challenger is a copy of some of its
 // decisions with changes. Backtests run both sides on cases; a live split sends a share of calls to the challenger
 // (sticky by a key, see services/split.ts) and records which side answered. Promoting the challenger, changing the
-// split and rolling back all go through approval by someone other than the requester.
+// split and rolling back all go through approval by someone other than the requester. Asking for any of it needs the right to
+// edit the product; what an approval puts live is written on behalf of the requester, without asking again.
 import crypto from 'node:crypto';
 import { prisma } from '../config/database.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
-import { assertProjectAccess } from '../services/_access.js';
+import { assertEditItem, assertProjectAccess } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { runTopic } from './topic-run.js';
 import { pickArm } from '../services/split.js';
@@ -45,7 +46,7 @@ async function championOf(topicId: string): Promise<(r: any) => any> {
 /** A new challenger: copies of the chosen decisions, exactly as the champion has them. */
 export async function create(data: { topicId: string; name?: string; ruleIds?: string[]; settings?: any }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
-  await assertProjectAccess(t.projectId, user, 'write');
+  await assertEditItem('topic', t.id, user);
   const rules = await prisma.rule.findMany({ where: { topicId: t.id, id: { in: (data.ruleIds || []).map(String) } } });
   const changes: any = {}; const now = await championOf(t.id);
   for (const r of rules as any[]) changes[r.id] = { name: r.name, type: r.type, champion: now(r), challenger: now(r) };
@@ -56,7 +57,7 @@ export async function create(data: { topicId: string; name?: string; ruleIds?: s
 
 /** Add or change one decision in the challenger (definition omitted = copy the champion's; remove = drop it). */
 export async function change(id: string, data: { ruleId: string; definition?: any; remove?: boolean; name?: string; settings?: any; stickyBy?: string | null }, user: AuthUser) {
-  const e = await load(id); await assertProjectAccess(e.projectId, user, 'write');
+  const e = await load(id); await assertEditItem('topic', e.topicId, user);
   if (['PROMOTED', 'ROLLED_BACK', 'PROMOTION_PENDING'].includes(e.status)) throw new ValidationError(`This challenger is ${e.status.toLowerCase().replace('_', ' ')}; make a new one to change it`);
   // it answers live calls: what was approved with the split is what runs
   if (e.status === 'RUNNING' && data.ruleId) throw new ValidationError('This challenger is answering live calls: stop the split first, change it, then ask for the split again');
@@ -200,7 +201,7 @@ export async function results(id: string, user: AuthUser, by: 'hour' | 'day' = '
 // ---------------------------------------------------------------- approval: split, pause, promote, rollback
 /** Ask for a change that needs someone else's approval. action: split | pause | promote | rollback */
 export async function request(id: string, data: { action: string; percent?: number; stickyBy?: string | null; note?: string }, user: AuthUser) {
-  const e = await load(id); await assertProjectAccess(e.projectId, user, 'write');
+  const e = await load(id); await assertEditItem('topic', e.topicId, user);
   const action = String(data.action);
   if (!['split', 'pause', 'promote', 'rollback'].includes(action)) throw new ValidationError('action must be split, pause, promote or rollback');
   if (action === 'split') {
@@ -247,7 +248,7 @@ export async function onDecision(review: any, approved: boolean, approver: AuthU
       // a rollback goes back to what the API ran, not to a draft that was open at the time
       const was = await liveVersionOf(ruleId);
       before[ruleId] = { name: r.name, definition: was?.definition ?? r.definition, version: was?.version ?? r.version };
-      await updateRule(ruleId, { definition: c.challenger }, actor, { splitsApproved: true }); await dropSplitRequests(ruleId);
+      await updateRule(ruleId, { definition: c.challenger }, actor, { approved: true }); await dropSplitRequests(ruleId);
       await keepVersion(ruleId, c.challenger, actor, `Challenger "${e.name}" promoted (approved by ${who(approver)})`);
       done.push(r.name);
     }
@@ -257,7 +258,7 @@ export async function onDecision(review: any, approved: boolean, approver: AuthU
     const { updateRule } = await import('../services/rules.service.js');
     const actor = await submitter(review, approver);
     const done: string[] = [];
-    for (const [ruleId, b] of Object.entries<any>(e.before || {})) { await updateRule(ruleId, { definition: b.definition }, actor, { splitsApproved: true }); await dropSplitRequests(ruleId); await keepVersion(ruleId, b.definition, actor, `Promotion of "${e.name}" rolled back (approved by ${who(approver)})`); done.push(b.name); }
+    for (const [ruleId, b] of Object.entries<any>(e.before || {})) { await updateRule(ruleId, { definition: b.definition }, actor, { approved: true }); await dropSplitRequests(ruleId); await keepVersion(ruleId, b.definition, actor, `Promotion of "${e.name}" rolled back (approved by ${who(approver)})`); done.push(b.name); }
     await db.experiment.update({ where: { id: e.id }, data: { status: 'ROLLED_BACK', rolledBackAt: new Date() } });
     res = { ...res, decisions: done };
   }
@@ -282,7 +283,7 @@ export async function approve(reviewId: string, decision: 'APPROVED' | 'REJECTED
 }
 
 export async function remove(id: string, user: AuthUser) {
-  const e = await load(id); await assertProjectAccess(e.projectId, user, 'write');
+  const e = await load(id); await assertEditItem('topic', e.topicId, user);
   if (e.status === 'RUNNING') throw new ValidationError('Stop the split first');
   await db.experiment.update({ where: { id }, data: { deletedAt: new Date() } });
   await audit(e, user, 'experiment.remove', {});

@@ -1,21 +1,31 @@
-// Tags, collections and saved views: display-only grouping. Nothing here changes ownership or rights.
+// Tags, collections and saved views: grouping for the lists. An organization can define an area by tag (Settings › Access
+// model), so tags can decide who may change an item: changing them needs the right before and after the change.
 import { prisma } from '../config/database.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
-import { assertProjectAccess } from '../services/_access.js';
+import { assertEdit, assertEditItem } from '../services/_access.js';
 
 const LISTS = ['rules', 'flows', 'apis', 'scorecards', 'products', 'tests', 'approvals', 'releases'];
 const ws = (u: AuthUser) => (u as any).tenant?.id as string;
 const clean = (tags: any) => Array.from(new Set((Array.isArray(tags) ? tags : []).map((t: any) => String(t).trim()).filter(Boolean))).slice(0, 50) as string[];
 
-/** Set an item's tags (rule, flow, API, product). Needs edit on its project. */
+const TYPE: Record<string, string> = { rule: 'rule', flow: 'decision_flow', api: 'api_spec', product: 'topic' };
+/** Refused when the new tags would put the item in an area where this person cannot edit. */
+export async function assertTags(kind: 'rule' | 'flow', id: string, tags: any, user: AuthUser) {
+  const { area, projectId, ...ctx } = await (await import('../services/access.service.js')).areaOf(TYPE[kind], id);
+  if (!projectId) throw new NotFoundError('Item');
+  await assertEdit(projectId, user, area, { ...ctx, tags: clean(tags) });
+}
+
+/** Set an item's tags (rule, flow, API, product): only who may edit the item. */
 export async function setTags(kind: string, id: string, tags: any, user: AuthUser) {
   const t = clean(tags);
   const model: any = { rule: prisma.rule, flow: prisma.flow, api: prisma.apiSpec, product: prisma.topic }[kind];
   if (!model) throw new ValidationError('kind must be rule, flow, api or product');
   const row = await model.findUnique({ where: { id }, select: { projectId: true } });
   if (!row) throw new NotFoundError('Item');
-  await assertProjectAccess(row.projectId, user, 'write');
+  await assertEditItem(TYPE[kind], id, user);
+  if (kind === 'rule' || kind === 'flow') await assertTags(kind, id, t, user);   // areas by tag hold rules and flows
   await model.update({ where: { id }, data: { tags: t } });
   return { id, tags: t };
 }

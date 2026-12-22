@@ -57,6 +57,14 @@ const fmt = (s: any) => ({
   createdAt: s.createdAt.toISOString(),
 });
 
+/** Trying a rule changes nothing, so it is open to everyone who can open the project; the rule must be one of that project. */
+async function runnable(projectIdOrSlug: string, ruleId: string, user: AuthUser) {
+  const p = await assertProjectAccess(projectIdOrSlug, user);
+  const rule = await prisma.rule.findUnique({ where: { id: String(ruleId || '') }, select: { projectId: true } });
+  if (rule?.projectId !== p.id) throw new NotFoundError('Rule');
+  return p.id;
+}
+
 export async function list(projectIdOrSlug: string, user: AuthUser) {
   const project = await assertProjectAccess(projectIdOrSlug, user);
   const rows = await prisma.simulation.findMany({ where: { projectId: project.id }, orderBy: { createdAt: 'desc' }, take: 50 });
@@ -72,7 +80,7 @@ export async function get(id: string, user: AuthUser) {
 
 // DIFF: same input, two versions, side-by-side output
 export async function runDiff(projectId: string, name: string, config: DiffConfig, user: AuthUser) {
-  await assertProjectAccess(projectId, user, 'write');
+  projectId = await runnable(projectId, config.ruleId, user);
   const sim = await prisma.simulation.create({
     data: { name, kind: 'DIFF', config: config as any, status: 'RUNNING', startedAt: new Date(), projectId },
   });
@@ -107,7 +115,7 @@ export async function runDiff(projectId: string, name: string, config: DiffConfi
 
 // REPLAY: take last N production executions, run new version, compare
 export async function runReplay(projectId: string, name: string, config: ReplayConfig, user: AuthUser) {
-  await assertProjectAccess(projectId, user, 'write');
+  projectId = await runnable(projectId, config.ruleId, user);
   const sim = await prisma.simulation.create({
     data: { name, kind: 'REPLAY', config: config as any, status: 'RUNNING', startedAt: new Date(), projectId },
   });
@@ -124,6 +132,8 @@ export async function runReplay(projectId: string, name: string, config: ReplayC
     take: sample,
   });
 
+  // recent decisions are real applications: their input shows only to people who may see inputs
+  const shown = !recent.length || await (await import('./access.service.js')).inputsVisible(user, { ruleId: config.ruleId });
   let diverged = 0;
   const samples: any[] = [];
   for (const ex of recent) {
@@ -136,7 +146,7 @@ export async function runReplay(projectId: string, name: string, config: ReplayC
       const bo = JSON.stringify((b as any)?.output);
       if (ao !== bo) {
         diverged++;
-        if (samples.length < 10) samples.push({ executionId: ex.id, input: ex.input, a: (a as any)?.output, b: (b as any)?.output });
+        if (samples.length < 10) samples.push({ executionId: ex.id, input: shown ? ex.input : null, ...(!shown && { inputHidden: true }), a: (a as any)?.output, b: (b as any)?.output });
       }
     } catch { /* skip */ }
   }
@@ -154,7 +164,7 @@ export async function runReplay(projectId: string, name: string, config: ReplayC
 
 // SWEEP: vary one axis of input, plot output curve
 export async function runSweep(projectId: string, name: string, config: SweepConfig, user: AuthUser) {
-  await assertProjectAccess(projectId, user, 'write');
+  projectId = await runnable(projectId, config.ruleId, user);
   const sim = await prisma.simulation.create({
     data: { name, kind: 'SWEEP', config: config as any, status: 'RUNNING', startedAt: new Date(), projectId },
   });

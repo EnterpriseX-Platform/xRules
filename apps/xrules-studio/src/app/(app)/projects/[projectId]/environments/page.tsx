@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { GitBranch, Plus } from 'lucide-react';
 import { PageContent, PageHeader } from '@/components/layout/AppShell';
-import { usePerms, effectiveRights } from '@/lib/perms';
+import { useCan } from '@/lib/perms';
 import { environmentsApi, releasesApi } from '@/lib/api';
 import { tenantApi } from '@/lib/api';
 import { Select } from '@/components/ui/Select';
@@ -22,13 +22,13 @@ export default function EnvironmentsPage() {
     queryFn: () => releasesApi.list(projectId),
   });
 
-  const perms = usePerms();
-  const canAdd = perms.admin || !!effectiveRights(perms).release?.includes('release');
+  const canAdd = useCan({ projectId })('release', 'release');
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
   const [pin, setPin] = useState<{ env: any; releaseId: string } | null>(null);
   const add = useMutation({ meta: { silent: true }, mutationFn: (n: string) => environmentsApi.create({ projectId, name: n.trim() }),
     onSuccess: () => { setAdding(false); setName(''); qc.invalidateQueries({ queryKey: ['environments', projectId] }); } });
+  const change = useMutation({ meta: { silent: true }, mutationFn: () => environmentsApi.pin(pin!.env.id, pin!.releaseId), onSuccess: () => { setPin(null); qc.invalidateQueries({ queryKey: ['environments', projectId] }); } });
   // the usual lanes not made yet, one click each
   const { data: tenantT } = useQuery({ queryKey: ['tenant'], queryFn: tenantApi.current, staleTime: 60_000 });
   // the stages of the promotion path (configuration), not a fixed list
@@ -53,14 +53,14 @@ export default function EnvironmentsPage() {
         </Modal>
       )}
       {pin && <Modal title={`Change the release of ${pin.env.name}`} danger={/^prod/i.test(pin.env.slug || pin.env.name)} onClose={() => setPin(null)}
-        onSubmit={async () => { await environmentsApi.pin(pin.env.id, pin.releaseId); setPin(null); qc.invalidateQueries({ queryKey: ['environments', projectId] }); }} submitLabel="Change release">
+        onSubmit={() => change.mutate()} submitLabel="Change release" submitDisabled={change.isPending} error={change.error ? String((change.error as any).message) : null}>
         <p>{pin.env.name} runs {(releases as any[]).find((r: any) => r.id === pin.releaseId)?.name || 'no release'} instead of {pin.env.release?.name || 'no release'}.</p>
       </Modal>}
       {isLoading ? <div /> :
        envs.length === 0 ? (
          <div className="card p-12 text-center">
-           <GitBranch className="h-10 w-10 mx-auto text-subtle/40 mb-2" />
-           <div className="text-sm text-subtle">{canAdd ? 'No environments yet' : 'No environments yet · Ops (release right) or an admin adds them'}</div>
+           <div className="text-[14px] text-[#525252]">{canAdd ? 'No environments yet' : 'No environments yet. People with the release right add them.'}</div>
+           {canAdd && <button className="btn-primary mt-4 mx-auto" onClick={() => { setAdding(true); add.reset(); }}>New environment</button>}
          </div>
        ) : (
          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -71,7 +71,7 @@ export default function EnvironmentsPage() {
                  <GitBranch className="h-5 w-5 text-subtle" />
                </div>
                <div className="text-[12px] text-[#525252] mb-1.5">Pinned release</div>
-               <Select className="w-full" aria-label={`Pinned release of ${e.name}`} value={e.releaseId || ''} onChange={ev => setPin({ env: e, releaseId: ev.target.value })}>
+               <Select className="w-full" disabled={!canAdd} aria-label={`Pinned release of ${e.name}`} value={e.releaseId || ''} onChange={ev => { change.reset(); setPin({ env: e, releaseId: ev.target.value }); }}>
                  <option value="">None</option>
                  {releases.map((r: any) => <option key={r.id} value={r.id}>{r.name}</option>)}
                </Select>

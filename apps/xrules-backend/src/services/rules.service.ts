@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { contentOf, stable, writeLive } from './live-version.js';
-import { assertProjectAccess } from './_access.js';
+import { assertEdit, assertEditItem, assertProjectAccess } from './_access.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ForbiddenError, ValidationError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
@@ -51,12 +51,20 @@ function generateAlias(name: string): string {
   return generateSlug(name);
 }
 
+const personOf = async (id?: string | null) => (id ? prisma.user.findUnique({ where: { id }, select: { id: true, name: true, email: true } }) : null);
+
+/** Lock or release a rule. Someone else's lock is released by an administrator of the project, and is never taken over. */
 export async function setLock(id: string, locked: boolean, user: AuthUser) {
   const rule = await prisma.rule.findUnique({
     where: { id }, include: { project: true },
   });
   if (!rule) throw new NotFoundError('Rule');
-  await checkMembership(rule.project.workspaceId, user.userId, ['OWNER', 'ADMIN', 'INTEGRATOR', 'MEMBER', 'EDITOR']);
+  if (rule.locked && rule.lockedById !== user.userId) {
+    const by = await personOf(rule.lockedById); const who = by?.name || by?.email || 'someone else';
+    if (locked) { await assertEditItem('rule', id, user); throw new ValidationError(`This rule is already locked by ${who}`); }
+    await assertProjectAccess(rule.projectId, user);
+    if (!(await assertProjectAccess(rule.projectId, user, 'admin').then(() => true, () => false))) throw new ForbiddenError(`This rule is locked by ${who}: that person or an administrator releases it`);
+  } else await assertEditItem('rule', id, user);
   const updated = await prisma.rule.update({
     where: { id },
     data: {
@@ -65,7 +73,8 @@ export async function setLock(id: string, locked: boolean, user: AuthUser) {
     },
     include: { project: { include: { workspace: true } }, createdBy: true, _count: { select: { executions: true } } },
   });
-  return formatRule(updated);
+  if (rule.locked !== locked) await (await import('./governance.service.js')).audit(rule.projectId, user, locked ? 'rule.lock' : 'rule.unlock', 'rule', id, { name: rule.name, ...(!locked && rule.lockedById !== user.userId && { lockedBy: rule.lockedById }) });
+  return { ...formatRule(updated), lockedBy: await personOf(updated.lockedById) };
 }
 
 export async function findByAlias(projectId: string, alias: string, user: AuthUser) {
@@ -87,7 +96,7 @@ export async function setAlias(id: string, alias: string, user: AuthUser) {
     where: { id }, include: { project: true },
   });
   if (!rule) throw new NotFoundError('Rule');
-  await checkMembership(rule.project.workspaceId, user.userId, ['OWNER', 'ADMIN', 'INTEGRATOR', 'MEMBER', 'EDITOR']);
+  await assertEditItem('rule', id, user);
   const updated = await prisma.rule.update({
     where: { id },
     data: { alias: sanitized },
@@ -181,7 +190,7 @@ export async function getRule(idOrSlug: string, user: AuthUser) {
   }
 
   await checkMembership(rule.project.workspaceId, user.userId);
-  return formatRule(rule);
+  return { ...formatRule(rule), lockedBy: rule.locked ? await personOf(rule.lockedById) : null };
 }
 
 // A new rule runs straight away: script/formula get a working starter instead of an empty body.
@@ -190,27 +199,41 @@ const STARTER_DEFINITION: Record<string, object> = {
   FORMULA: { source: 'input.amount ?? 0' },
 };
 
-export async function createRule(
-  data: {
-    project_id: string;
-    name: string;
-    type?: string;
-    engine?: string;
-    description?: string;
-    definition?: object;
-    input_schema?: object;
-    output_schema?: object;
-  },
-  user: AuthUser,
-) {
+type NewRule = {
+  project_id: string;
+  name: string;
+  type?: string;
+  engine?: string;
+  description?: string;
+  definition?: object;
+  input_schema?: object;
+  output_schema?: object;
+  topic_id?: string;
+  folder_id?: string;
+};
+
+/** The area a rule belongs to once it is made (as areaOf reads it back): a scorecard is a model, a rule of a product the product's, any other a shared rule. */
+export async function assertNewRule(projectId: string, d: { type?: string; topicId?: string | null; tags?: string[] }, user: AuthUser) {
+  const t = d.topicId ? await prisma.topic.findFirst({ where: { id: d.topicId, deletedAt: null }, select: { projectId: true, product: true } }) : null;
+  if (d.topicId && !t) throw new NotFoundError('Topic');
+  const models = String(d.type || '').toUpperCase().includes('SCORECARD');
+  const p = await assertEdit(projectId, user, models ? 'models' : t ? 'products' : 'shared_rules', { product: models ? null : t?.product ?? null, topicId: models ? null : d.topicId ?? null, tags: d.tags });
+  if (t && t.projectId !== p.id) throw new ValidationError('The product is in another project');
+  return p;
+}
+
+export async function createRule(data: NewRule, user: AuthUser) {
   if (!data.project_id || !data.name) {
     throw new ValidationError('Project ID and name are required');
   }
+  const project = await assertNewRule(data.project_id, { type: data.type, topicId: data.topic_id }, user);
+  const rule = await insertRule({ ...data, project_id: project.id }, user);
+  await (await import('./governance.service.js')).audit(project.id, user, 'rule.create', 'rule', rule.id, { name: rule.name, type: rule.type });
+  return rule;
+}
 
-  // id or slug; checks tenant membership and project EDITOR role
-  const project = await assertProjectAccess(data.project_id, user, 'write');
-  data = { ...data, project_id: project.id };
-
+/** The new rule itself, without the check: for a project that is being filled by the system (template, import). */
+export async function insertRule(data: NewRule, user: AuthUser) {
   const baseSlug = generateSlug(data.name);
   let slug = baseSlug;
   let counter = 1;
@@ -235,8 +258,8 @@ export async function createRule(
       name: data.name,
       slug, alias,
       description: data.description,
-      ...((data as any).folder_id ? { folderId: (data as any).folder_id } : {}),
-      ...((data as any).topic_id ? { topicId: (data as any).topic_id } : {}),
+      ...(data.folder_id ? { folderId: data.folder_id } : {}),
+      ...(data.topic_id ? { topicId: data.topic_id } : {}),
       type: ruleType,
       engine: solver, solver,
       definition: data.definition || STARTER_DEFINITION[ruleType] || {},
@@ -264,8 +287,9 @@ export async function updateRule(
     engine?: string;
   },
   user: AuthUser,
-  /** splitsApproved: the split shares in it were approved with the change itself (a challenger promoted or rolled back) */
-  opts: { splitsApproved?: boolean } = {},
+  /** approved: written after an approval on behalf of whoever asked (a challenger promoted or rolled back): the approval is
+   *  the authority, so rights are not asked again, and the split shares in it were approved with it */
+  opts: { approved?: boolean } = {},
 ) {
   const rule = await prisma.rule.findUnique({
     where: { id },
@@ -279,10 +303,10 @@ export async function updateRule(
   if (rule.locked && rule.lockedById !== user.userId) {
     throw new ValidationError('Rule is locked. Unlock it before editing.');
   }
+  if (!opts.approved) await assertEditItem('rule', id, user);
   (await import('./lock.js')).assertEditable(rule as any, 'This rule', data as any);
-
-  await checkMembership(rule.project.workspaceId, user.userId, ['OWNER', 'ADMIN', 'INTEGRATOR', 'MEMBER']);
-  { const ac = await import('./access.service.js'); const ar = await ac.areaOf('rule', id); await ac.assertCan(user, ar.area, 'edit', { ...ar, projectId: rule.projectId }); }
+  // tags can put a rule in another area: the person needs the right there too
+  if (!opts.approved && (data as any).tags !== undefined) await (await import('../platform/listviews.js')).assertTags('rule', id, (data as any).tags, user);
 
   const updateData: any = {};
   if (data.name) updateData.name = data.name;
@@ -313,7 +337,7 @@ export async function updateRule(
   }
 
   // split shares on a released rule change only with approval: the old split stays until someone approves
-  const held = updateData.definition && !opts.splitsApproved ? await (await import('../platform/experiments.js')).holdSplitChanges(rule, updateData, user) : null;
+  const held = updateData.definition && !opts.approved ? await (await import('../platform/experiments.js')).holdSplitChanges(rule, updateData, user) : null;
   const updated = await prisma.rule.update({
     where: { id },
     data: updateData,
@@ -339,7 +363,8 @@ export async function deleteRule(id: string, user: AuthUser) {
     throw new NotFoundError('Rule');
   }
 
-  await checkMembership(rule.project.workspaceId, user.userId, ['OWNER', 'ADMIN']);
+  // for administrators of the project, as before, and in a team only with the right in the rule's area
+  await assertEditItem('rule', id, user, { perm: 'admin' });
   (await import('./lock.js')).assertEditable(rule as any, 'This rule');
   // stamped soft delete: snapshot (rule, versions, cases, links) kept in Deleted items; Undo or an admin restores it
   const trash = await import('./trash.service.js');
@@ -364,8 +389,13 @@ export async function publishRule(id: string, user: AuthUser) {
     if (!(await ai.resolve(rule.project.workspaceId, 'ai_rules'))) throw new ValidationError('No AI model connected: this AI rule cannot go live until one is connected');
   }
 
-  await checkMembership(rule.project.workspaceId, user.userId, ['OWNER', 'ADMIN', 'INTEGRATOR', 'MEMBER']);
-  const { assertPublishable } = await import('./governance.service.js');
+  const { assertPublishable, reviewRequired } = await import('./governance.service.js');
+  // With an approval the approval is the authority: the rule goes live on behalf of whoever submitted it, so the team's right
+  // is not asked again (assertPublishable below refuses without one). Without approvals, whoever may submit here publishes.
+  if (await reviewRequired(rule.projectId)) {
+    const m = await checkMembership(rule.project.workspaceId, user.userId);
+    if (!['OWNER', 'ADMIN', 'INTEGRATOR', 'MEMBER'].includes(m.role)) await assertProjectAccess(rule.projectId, user, 'write');
+  } else await assertEditItem('rule', id, user, { action: 'submit' });
   await assertPublishable(rule.projectId, 'rule', rule.id, user);
 
   // the approved content becomes the version the API runs. A number already used for other content (an older version
@@ -428,10 +458,9 @@ async function contentOfVersion(rule: any, version: any) {
 export async function discardDraft(id: string, user: AuthUser) {
   const rule = await prisma.rule.findUnique({ where: { id }, include: { project: true } });
   if (!rule) throw new NotFoundError('Rule');
+  await assertEditItem('rule', id, user);
   if (rule.locked && rule.lockedById !== user.userId) throw new ValidationError('Rule is locked. Unlock it before editing.');
   (await import('./lock.js')).assertEditable(rule as any, 'This rule');
-  await checkMembership(rule.project.workspaceId, user.userId, ['OWNER', 'ADMIN', 'INTEGRATOR', 'MEMBER']);
-  { const ac = await import('./access.service.js'); const ar = await ac.areaOf('rule', id); await ac.assertCan(user, ar.area, 'edit', { ...ar, projectId: rule.projectId }); }
   if (rule.status === 'PUBLISHED') throw new ValidationError('There is no draft to discard');
   const live = await prisma.ruleVersion.findFirst({ where: { ruleId: id, status: 'PUBLISHED' as any }, orderBy: { version: 'desc' } });
   if (!live) throw new ValidationError('This rule was never live: there is no live version to go back to');
@@ -453,9 +482,9 @@ export async function restoreRuleVersion(id: string, version: number, user: Auth
   if (!rule) {
     throw new NotFoundError('Rule');
   }
+  await assertEditItem('rule', id, user, { perm: 'admin' });   // administrators, as before; in a team also the right in the area
+  if (rule.locked && rule.lockedById !== user.userId) throw new ValidationError('Rule is locked. Unlock it before editing.');
   (await import('./lock.js')).assertEditable(rule as any, 'This rule');
-
-  await checkMembership(rule.project.workspaceId, user.userId, ['OWNER', 'ADMIN']);
 
   const ruleVersion = await prisma.ruleVersion.findUnique({
     where: { ruleId_version: { ruleId: id, version } },
@@ -470,6 +499,7 @@ export async function restoreRuleVersion(id: string, version: number, user: Auth
     data: { ...(await contentOfVersion(rule, ruleVersion)), status: 'DRAFT' },
     include: { createdBy: true },
   });
+  await (await import('./governance.service.js')).audit(rule.projectId, user, 'rule.restore_version', 'rule', id, { name: rule.name, version });
 
   return formatRule(updated);
 }

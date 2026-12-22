@@ -3,7 +3,8 @@
 import crypto from 'node:crypto';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
-import { assertProjectAccess } from '../services/_access.js';
+import { assertEdit, assertProjectAccess } from '../services/_access.js';
+import { assertReleaser } from './promotion.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { resolveBySlug } from '../services/connections.service.js';
 import { query } from '../data/connectors.js';
@@ -59,7 +60,7 @@ async function loadInput(projectId: string, f: InputFrom): Promise<any> {
 export async function decide(topicId: string, body: { input?: any; inputFrom?: InputFrom; writeBack?: WriteBack }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
   if (!t) throw new NotFoundError('Topic');
-  await assertProjectAccess(t.projectId, user, body.writeBack ? 'write' : 'read');
+  await (body.writeBack ? assertEdit(t.projectId, user, 'integration') : assertProjectAccess(t.projectId, user));   // writing into another system is integration work
   const wb = checkWriteBack(body.writeBack);
   if (wb) { try { assertWritable(await resolveBySlug(t.projectId, wb.connection), wb.table); } catch (e: any) { throw new ValidationError(e.message); } }
   const input = body.inputFrom ? { ...(await loadInput(t.projectId, body.inputFrom)), ...(body.input || {}) } : (body.input || {});
@@ -79,7 +80,7 @@ export async function decide(topicId: string, body: { input?: any; inputFrom?: I
 
 /** Publish a bundle (a release, or the current project) into a table the core system reads. */
 export async function publishToDb(data: { projectId: string; releaseId?: string; product?: string; parts?: string; connection: string; table: string }, user: AuthUser) {
-  const p = await assertProjectAccess(data.projectId, user, 'write');
+  const p = await assertReleaser(data.projectId, user, data.product);   // the core system runs what is in the table: a release
   if (!data.connection || !data.table) throw new ValidationError('connection and table are required');
   const rc = await resolveBySlug(p.id, data.connection);
   try { assertWritable(rc, data.table); } catch (e: any) { throw new ValidationError(e.message); }
@@ -96,5 +97,6 @@ export async function publishToDb(data: { projectId: string; releaseId?: string;
     parts: data.parts || 'all', checksum, object_counts: counts, published_by: user.email || user.userId, published_at: new Date().toISOString(), bundle,
   };
   await writeRows(rc, data.table, [row]);
+  await (await import('../services/governance.service.js')).audit(p.id, user, 'bundle.publish', 'project', p.id, { version: row.version, table: data.table, connection: data.connection, checksum, product: data.product || null });
   return { bundleId: row.bundle_id, version: row.version, checksum, objectCounts: counts, bytes: json.length, table: data.table };
 }

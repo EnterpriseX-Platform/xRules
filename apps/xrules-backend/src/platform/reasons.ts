@@ -2,8 +2,12 @@
 // The decision returns every code raised, the top one by priority (1 = most important) and its outcome.
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
-import { assertProjectAccess } from '../services/_access.js';
+import { assertEdit, assertProjectAccess } from '../services/_access.js';
+import { changesOf } from '../utils/changes.js';
 import type { AuthUser } from '../middleware/auth.js';
+
+const log = async (projectId: string, user: AuthUser, action: string, id: string, meta: any) => (await import('../services/governance.service.js')).audit(projectId, user, action, 'reason', id, meta);
+const FIELDS = ['code', 'text', 'outcome', 'result', 'priority'];
 
 // Suggested outcomes; a project may use its own (Reject, Cancel, Pending, …).
 export const OUTCOMES = ['Decline', 'Refer', 'Approve', 'Reject', 'Cancel', 'Pending'];
@@ -21,7 +25,7 @@ export async function list(projectIdOrSlug: string, user: AuthUser) {
 }
 
 export async function save(data: { id?: string; projectId: string; code: string; text: string; outcome?: string; result?: string | null; priority?: number; noFinal?: boolean }, user: AuthUser) {
-  const p = await assertProjectAccess(data.projectId, user, 'write');
+  const p = await assertEdit(data.projectId, user, 'data');
   const code = String(data.code || '').trim(); const text = String(data.text || '').trim();
   // noFinal: the reason sends its result but leaves the final decision and final reason empty (e.g. "N/A" in a client's sheet)
   const noFinal = data.noFinal === true;
@@ -33,14 +37,18 @@ export async function save(data: { id?: string; projectId: string; code: string;
   const fields = { code, text, outcome, result: resultOf(data.result), priority };
   if (data.id) {
     const r = await prisma.reasonCode.findFirst({ where: { id: data.id, projectId: p.id, deletedAt: null } }); if (!r) throw new NotFoundError('Reason');
-    return prisma.reasonCode.update({ where: { id: r.id }, data: fields });
+    const out = await prisma.reasonCode.update({ where: { id: r.id }, data: fields });
+    await log(p.id, user, 'reason.update', r.id, { name: out.code, changes: changesOf(r, out, FIELDS) });
+    return out;
   }
-  return prisma.reasonCode.create({ data: { projectId: p.id, ...fields } });
+  const made = await prisma.reasonCode.create({ data: { projectId: p.id, ...fields } });
+  await log(p.id, user, 'reason.create', made.id, { name: code, text, outcome });
+  return made;
 }
 
 /** Many reasons in one call (import): a code already in the catalogue is updated, a new one added. */
 export async function bulk(data: { projectId: string; rows: { code: string; text: string; outcome?: string; result?: string | null; priority?: number | string }[] }, user: AuthUser) {
-  const p = await assertProjectAccess(data.projectId, user, 'write');
+  const p = await assertEdit(data.projectId, user, 'data');
   const rows = (Array.isArray(data.rows) ? data.rows : []).map((r, i) => {
     const code = String(r?.code ?? '').trim(); const text = String(r?.text ?? '').trim();
     if (!code || !text) throw new ValidationError(`Row ${i + 1}: a reason needs a code and a text`);
@@ -57,14 +65,17 @@ export async function bulk(data: { projectId: string; rows: { code: string; text
     if (h) { updated++; return prisma.reasonCode.update({ where: { id: h.id }, data: r }); }
     created++; return prisma.reasonCode.create({ data: { projectId: p.id, ...r } });
   }));
+  const changed = rows.flatMap(r => { const h = have.find(x => x.code === r.code); return h ? changesOf(h, r, FIELDS).map(c => ({ ...c, code: r.code })) : []; });
+  await log(p.id, user, 'reason.import', p.id, { created, updated, changes: changed.slice(0, 200) });
   return { created, updated };
 }
 
 /** Removing a reason stamps it; lines that raise it still return the code. */
 export async function remove(id: string, user: AuthUser) {
   const r = await prisma.reasonCode.findFirst({ where: { id, deletedAt: null } }); if (!r) throw new NotFoundError('Reason');
-  await assertProjectAccess(r.projectId, user, 'write');
+  await assertEdit(r.projectId, user, 'data');
   await prisma.reasonCode.update({ where: { id }, data: { deletedAt: new Date() } });
+  await log(r.projectId, user, 'reason.remove', id, { name: r.code, text: r.text });
   return { removed: id };
 }
 

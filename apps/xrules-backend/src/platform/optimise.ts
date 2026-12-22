@@ -12,6 +12,7 @@ import type { ServedPlan } from './served.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertProjectAccess } from '../services/_access.js';
+import { assertRuleChange } from '../services/edit-any.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 // ------------------------------------------------------------------------------------------------ types
@@ -270,7 +271,7 @@ function checkConfig(c: OptimiseConfig) {
 }
 
 export async function start(projectId: string, name: string, config: OptimiseConfig, user: AuthUser) {
-  const p = await assertProjectAccess(projectId, user, 'write');
+  const p = await assertProjectAccess(projectId, user, 'write');   // a search is a heavy run that changes nothing: the project role is enough, in any team
   checkConfig(config);
   const t = await prisma.topic.findFirst({ where: { id: config.topicId, projectId: p.id, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
   const sim = await prisma.simulation.create({ data: { name: name || `Optimise ${t.name}`, kind: 'OPTIMISE' as any, config: config as any, status: 'RUNNING', startedAt: new Date(), projectId: p.id } });
@@ -356,13 +357,15 @@ export async function createDraft(id: string, index: number, user: AuthUser) {
   // check every rule first, so a draft is either written whole or not at all
   const planned: { ruleId: string; name: string; def: any; changes: any[] }[] = [];
   for (const [ruleId, list] of byRule) {
-    const rule = await prisma.rule.findUnique({ where: { id: ruleId }, select: { id: true, name: true, definition: true } }); if (!rule) throw new NotFoundError('Rule');
+    const rule = await prisma.rule.findUnique({ where: { id: ruleId }, select: { id: true, name: true, definition: true, locked: true, lockedById: true, reviewState: true } }); if (!rule) throw new NotFoundError('Rule');
+    await assertRuleChange(rule, user);
     const def = patch(rule.definition, list);
     planned.push({ ruleId, name: rule.name, def, changes: list.map(x => ({ label: x.p.label, from: x.p.current, to: x.v })) });
   }
-  for (const x of planned) { await updateRule(x.ruleId, { definition: x.def } as any, user); rules.push({ ruleId: x.ruleId, rule: x.name, changes: x.changes }); }
+  // the request for live settings first: it has its own right (tuning), and refused it leaves the rules as they are
   let request: any = null;
   if (settingChanges.length) request = await (await import('./ops.js')).requestChange({ projectId: s.projectId, changes: settingChanges, note: `From optimisation ${s.name}` }, user);
+  for (const x of planned) { await updateRule(x.ruleId, { definition: x.def } as any, user); rules.push({ ruleId: x.ruleId, rule: x.name, changes: x.changes }); }
   const draft = { at: new Date().toISOString(), by: user.email || user.userId, candidate: index, rules, settingsRequest: request?.id || null };
   await prisma.simulation.update({ where: { id: s.id }, data: { result: { ...r, draft } } });
   return draft;

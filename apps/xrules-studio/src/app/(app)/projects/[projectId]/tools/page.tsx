@@ -51,7 +51,7 @@ export default function ToolsPage() {
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-subtle" />
           <input
             className="input w-full pl-9"
-            placeholder="filter by name or slug…"
+            placeholder="Filter by name"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -62,7 +62,7 @@ export default function ToolsPage() {
         <div className="space-y-2">
           {tableRules.length === 0 && (
             <div className="card p-12 text-center text-subtle text-sm">
-              No Decision Tables — duplicate detection only applies to tables.
+              No decision tables in this project. Only decision tables are checked for duplicates.
             </div>
           )}
           {tableRules.map((r: any) => (

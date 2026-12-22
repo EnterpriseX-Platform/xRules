@@ -1,6 +1,6 @@
 'use client';
-// Sharing across products: a step's library reference (Use / Extend / Own, which version), its lines with where each came
-// from, "Make it a setting" on a number, taking a library item into a step, a newer version, and New product from a product.
+// Sharing across products: how a step takes a shared rule (the same rules, copy and change, own rules, which version), its lines
+// with where each came from, "Make it a setting" on a number, a shared rule into a step, a newer version, and New product from a product.
 import { useState } from 'react';
 import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -13,21 +13,22 @@ import { FormulaWords } from '@/components/rule/FormulaWords';
 import { LookupTable } from '@/components/rule/LookupTable';
 import { asLookup } from '@/lib/lookupFormula';
 import { useDevMode } from '@/lib/devmode';
+import { useCan } from '@/lib/perms';
 import { useTerms } from '@/lib/terms';
 import { MoreHorizontal } from 'lucide-react';
 
 export type Mode = 'use' | 'extend' | 'own';
-const MODES: { v: Mode; label: string; means: string; short: string }[] = [
-  { v: 'use', label: 'Use', short: 'used as is', means: 'Follows the library: its lines run here unchanged and new approved versions come in.' },
-  { v: 'extend', label: 'Extend', short: 'extended here', means: 'Follows the library, with lines added or switched off for this product.' },
-  { v: 'own', label: 'Own', short: 'own copy', means: 'A copy of its own: change anything here; library changes no longer come in.' }];
+export const MODES: { v: Mode; label: string; means: string; short: string }[] = [
+  { v: 'use', label: 'Use the same rules', short: 'the same rules', means: 'Follows the shared rule: its lines run here unchanged and new approved versions come in.' },
+  { v: 'extend', label: 'Copy and change', short: 'changed here', means: 'Follows the shared rule, with lines added or switched off for this product.' },
+  { v: 'own', label: 'Own rules', short: 'own rules', means: 'A copy of its own: change anything here; changes to the shared rule no longer come in.' }];
 
 /** The plain-text origin a box shows on the map. */
 export function originOf(d: any): string {
   if (d?.library) return 'Shared rule';
   const r = d?.libraryRef; if (!r?.itemId) return '';
-  // the box says how the step takes the item: Use (as is), Extend (with this product's differences) or Own (a copy)
-  return r.mode === 'own' ? 'Own copy of a shared rule' : r.mode === 'extend' ? (((r.diff?.off || []).length || (r.diff?.added || []).length || Object.keys(r.diff?.props || {}).length) ? 'Shared rule, changed here' : 'Shared rule, extended') : 'Shared rule';
+  // the box says how the step takes the item: the same rules, changed here, or its own
+  return r.mode === 'own' ? 'Own rules, copied from a shared rule' : r.mode === 'extend' ? (((r.diff?.off || []).length || (r.diff?.added || []).length || Object.keys(r.diff?.props || {}).length) ? 'Shared rule, changed here' : 'Shared rule, can be changed here') : 'Shared rule';
 }
 
 /** One line in words: a decision line as a sentence, a calculation line as word = formula. */
@@ -38,7 +39,7 @@ export function lineText(type: string, line: any, columns: any, label: (p: strin
 
 function Seg({ value, onChange, disabled }: { value: Mode; onChange: (m: Mode) => void; disabled?: boolean }) {
   return (
-    <div role="radiogroup" aria-label="How this step uses the library item" className="inline-flex border border-[#8d8d8d]">
+    <div role="radiogroup" aria-label="How this step takes the shared rule" className="inline-flex border border-[#8d8d8d]">
       {MODES.map(m => <button key={m.v} type="button" role="radio" aria-checked={value === m.v} disabled={disabled} onClick={() => value !== m.v && onChange(m.v)}
         className={`h-8 px-4 text-[14px] border-r border-[#8d8d8d] last:border-r-0 ${value === m.v ? 'bg-[#161616] text-white' : 'text-[#161616] hover:bg-[#e8e8e8]'} disabled:opacity-50`}>{m.label}</button>)}
     </div>
@@ -81,13 +82,13 @@ export function originListsLines(d: any, canWrite: boolean) {
 
 /** The library part of a box panel: how this step uses the item, which version, every line and where it came from. */
 export function LibrarySection({ projectId, d, label, canWrite }: { projectId: string; d: any; label: (p: string) => string; canWrite: boolean }) {
-  const qc = useQueryClient();
+  const qc = useQueryClient(); const mayShare = useCan({ projectId })('shared_rules');
   const key = ['library-ref', d.id, d.updatedAt];
   const { data: info } = useQuery({ queryKey: key, queryFn: () => api.get<any>(`/platform/library/ref/${d.id}`), enabled: d.kind === 'rule' });
   const done = () => { qc.invalidateQueries({ queryKey: ['library-ref', d.id] }); qc.invalidateQueries({ queryKey: ['topic'] }); qc.invalidateQueries({ queryKey: ['library'] }); };
   const set = useMutation({ meta: { failLabel: "Couldn't change" }, mutationFn: (b: any) => api.post(`/platform/library/ref/${d.id}`, b), onSuccess: done });
   const line = useMutation({ meta: { failLabel: "Couldn't change the line" }, mutationFn: (b: any) => api.post(`/platform/library/ref/${d.id}/line`, b), onSuccess: done });
-  const move = useMutation({ meta: { failLabel: "Couldn't move to library" }, mutationFn: () => api.post('/platform/library/move', { ruleIds: [d.id] }), onSuccess: done });
+  const move = useMutation({ meta: { failLabel: "Couldn't share the rule" }, mutationFn: () => api.post('/platform/library/move', { ruleIds: [d.id] }), onSuccess: done });
   const [compare, setCompare] = useState(false);
   const [setting, setSettingRaw] = useState<number | null>(null);
   const [startAt, setStartAt] = useState<{ value: string; nth: number } | undefined>(undefined);
@@ -143,18 +144,18 @@ export function LibrarySection({ projectId, d, label, canWrite }: { projectId: s
       {canWrite && sharable && lines.some((_, i) => numbersIn(d.type, lines[i].line).length) && (
         <>{casePick && <div className="mb-3">{casePick}</div>}<ol className="m-0 mb-6 pl-0 list-none space-y-1 text-[14px]">{lines.map((l, i) => <li key={i} className="group flex gap-3 items-baseline"><span className="text-[#6f6f6f] tabular-nums w-6 shrink-0">{i + 1}</span><span className="flex-1 min-w-0">{lineView(l, i)}</span>{worked(l, i)}{lineMenu(l, i)}</li>)}</ol></>)}
       <H>ORIGIN</H>
-      <div className="flex flex-wrap items-center gap-3 text-[14px]"><span>{info.kind === 'item' ? 'Library item' : 'Made here'}</span>
-        {info.kind === 'none' && canWrite && sharable && <button type="button" className="h-8 px-3 text-[14px] border border-[#8d8d8d] hover:bg-[#e8e8e8]" disabled={move.isPending} onClick={() => move.mutate()}>Move to library</button>}
+      <div className="flex flex-wrap items-center gap-3 text-[14px]"><span>{info.kind === 'item' ? 'Shared rule' : 'Made here'}</span>
+        {info.kind === 'none' && canWrite && mayShare && sharable && <button type="button" className="h-8 px-3 text-[14px] border border-[#8d8d8d] hover:bg-[#e8e8e8]" disabled={move.isPending} onClick={() => move.mutate()}>Make it a shared rule</button>}
         {info.kind === 'item' && <Link href={`/p/${projectId}/library?item=${d.id}`}>See who uses it</Link>}</div>
       {mk}
     </div>
   );
-  if (info.kind === 'missing') return <div className="mt-6 text-[14px] text-[#da1e28]">The library item this step used is not there any more</div>;
+  if (info.kind === 'missing') return <div className="mt-6 text-[14px] text-[#da1e28]">The shared rule this step used is not there any more</div>;
 
   const pinOpts = [{ value: 'latest', label: `Latest approved${info.latest ? ` (v${info.latest})` : ''}` }, ...(info.versions || []).map((v: any) => ({ value: String(v.version), label: `Stay on v${v.version}` }))];
   return (
     <div className="mt-6">
-      <H>FROM LIBRARY · <Link href={`/p/${projectId}/library?item=${info.itemId}`} className="font-semibold">{info.item}</Link> {info.mode === 'own' ? `v${info.copiedFrom?.version ?? '?'}` : `v${info.version ?? '?'}`} · {MODES.find(m => m.v === info.mode)?.short}</H>
+      <H>SHARED RULE · <Link href={`/p/${projectId}/library?item=${info.itemId}`} className="font-semibold">{info.item}</Link> {info.mode === 'own' ? `v${info.copiedFrom?.version ?? '?'}` : `v${info.version ?? '?'}`} · {MODES.find(m => m.v === info.mode)?.short}</H>
       <div className="flex flex-wrap items-center gap-3 text-[14px]">
         {canWrite ? <Seg value={info.mode} disabled={set.isPending} onChange={m => set.mutate({ mode: m })} /> : <span>{MODES.find(m => m.v === info.mode)?.label}</span>}
         <span className="flex-1" />
@@ -163,11 +164,11 @@ export function LibrarySection({ projectId, d, label, canWrite }: { projectId: s
       </div>
       <div className="mt-2 text-[14px] text-[#525252]">{MODES.find(m => m.v === info.mode)?.means}</div>
       {casePick && <div className="mt-3">{casePick}</div>}
-      {info.mode !== 'own' && info.pin !== 'latest' && info.latest > info.pin && <div className="mt-2 text-[14px]">v{info.latest} is approved · <Link href="/">see it on Home</Link></div>}
-      {info.mode === 'own' && <div className="mt-2 text-[14px]">{info.differ ? `${info.differ} line${info.differ === 1 ? '' : 's'} differ from library v${info.compare?.libraryVersion}` : `Same lines as library v${info.compare?.libraryVersion}`}{info.differ > 0 && <> · <button type="button" className="text-[#0f62fe] hover:underline" onClick={() => setCompare(c => !c)}>{compare ? 'Hide compare' : 'Compare'}</button></>}</div>}
+      {info.mode !== 'own' && info.pin !== 'latest' && info.latest > info.pin && <div className="mt-2 text-[14px]">v{info.latest} is approved · <Link href="/my-work">see it in My work</Link></div>}
+      {info.mode === 'own' && <div className="mt-2 text-[14px]">{info.differ ? `${info.differ} line${info.differ === 1 ? '' : 's'} differ from the shared rule v${info.compare?.libraryVersion}` : `Same lines as the shared rule v${info.compare?.libraryVersion}`}{info.differ > 0 && <> · <button type="button" className="text-[#0f62fe] hover:underline" onClick={() => setCompare(c => !c)}>{compare ? 'Hide compare' : 'Compare'}</button></>}</div>}
       {compare && info.compare && (
         <div className="mt-3 grid gap-4 md:grid-cols-2 text-[14px]">
-          <div><div className="text-[12px] text-[#525252] mb-1">Only in the library</div>{info.compare.onlyLibrary.map((l: any, i: number) => <div key={i} className="py-1 border-b border-[#e0e0e0]">{lineText(d.type, l, cols, label)}</div>)}{!info.compare.onlyLibrary.length && <div className="text-[#6f6f6f]">None</div>}</div>
+          <div><div className="text-[12px] text-[#525252] mb-1">Only in the shared rule</div>{info.compare.onlyLibrary.map((l: any, i: number) => <div key={i} className="py-1 border-b border-[#e0e0e0]">{lineText(d.type, l, cols, label)}</div>)}{!info.compare.onlyLibrary.length && <div className="text-[#6f6f6f]">None</div>}</div>
           <div><div className="text-[12px] text-[#525252] mb-1">Only here</div>{info.compare.onlyHere.map((l: any, i: number) => <div key={i} className="py-1 border-b border-[#e0e0e0]">{lineText(d.type, l, cols, label)}</div>)}{!info.compare.onlyHere.length && <div className="text-[#6f6f6f]">None</div>}</div>
         </div>)}
       <ol className="m-0 mt-4 pl-0 list-none text-[14px] leading-[22px]">
@@ -181,7 +182,7 @@ export function LibrarySection({ projectId, d, label, canWrite }: { projectId: s
           </li>))}
       </ol>
       {(info.off || []).length > 0 && (
-        <div className="mt-3"><div className="text-[12px] text-[#525252] mb-1">Library lines switched off here</div>
+        <div className="mt-3"><div className="text-[12px] text-[#525252] mb-1">Shared lines switched off here</div>
           {info.off.map((o: any) => <div key={o.key} className="flex gap-3 items-baseline py-1.5 border-b border-[#e0e0e0] text-[14px]"><span className="flex-1 text-[#6f6f6f] line-through">{lineText(d.type, o.line, cols, label)}</span>
             {canWrite && <button type="button" className="text-[13px] text-[#0f62fe] hover:underline" onClick={() => line.mutate({ key: o.key, off: false })}>Switch on</button>}</div>)}
         </div>)}
@@ -190,16 +191,16 @@ export function LibrarySection({ projectId, d, label, canWrite }: { projectId: s
   );
 }
 
-/** Take a library item into a step. */
+/** Take a shared rule into a step. */
 export function FromLibrary({ projectId, topicId, stageId, onClose }: { projectId: string; topicId: string; stageId?: string; onClose: () => void }) {
   const qc = useQueryClient();
   const { data: items = [] } = useQuery({ queryKey: ['library', projectId], queryFn: () => api.get<any[]>(`/platform/library?project_id=${projectId}`) });
   const [itemId, setItem] = useState(''); const [mode, setMode] = useState<Mode>('use');
   const go = useMutation({ meta: { silent: true }, mutationFn: () => api.post('/platform/library/reference', { topicId, stageId, itemId, mode }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['topic', topicId] }); onClose(); } });
   return (
-    <Modal title="From the library" onClose={onClose} onSubmit={() => go.mutate()} submitLabel={go.isPending ? 'Adding' : 'Add to step'} submitDisabled={!itemId || go.isPending} error={go.error ? String((go.error as any).message) : null}>
-      <div><div className="text-[12px] text-[#525252] mb-1.5">Library item</div>
-        <Dropdown value={itemId} placeholder={(items as any[]).length ? 'Choose' : 'The library is empty'} options={(items as any[]).map(i => ({ value: i.id, label: `${i.name} · v${i.latest ?? i.version}` }))} onChange={setItem} /></div>
+    <Modal title="Use a shared rule" onClose={onClose} onSubmit={() => go.mutate()} submitLabel={go.isPending ? 'Adding' : 'Add to step'} submitDisabled={!itemId || go.isPending} error={go.error ? String((go.error as any).message) : null}>
+      <div><div className="text-[12px] text-[#525252] mb-1.5">Shared rule</div>
+        <Dropdown value={itemId} placeholder={(items as any[]).length ? 'Choose' : 'No shared rules yet'} options={(items as any[]).map(i => ({ value: i.id, label: `${i.name} · v${i.latest ?? i.version}` }))} onChange={setItem} /></div>
       <div><div className="text-[12px] text-[#525252] mb-1.5">This step</div><Seg value={mode} onChange={setMode} /></div>
     </Modal>
   );
@@ -231,7 +232,7 @@ export function NewerVersion({ row, onDone }: { row: any; onDone: () => void }) 
   );
 }
 
-/** New product from <product>: each step Use / Extend / Own; settings and test cases copied. */
+/** New product from <product>: for each rule the same rules, copy and change, or own rules; settings and test cases copied. */
 export function NewProductFrom({ topic, onClose, onMade }: { topic: any; onClose: () => void; onMade: (id: string) => void }) {
   const ds: any[] = (topic.decisions || []).filter((d: any) => d.kind === 'rule');
   const [product, setProduct] = useState(''); const [cases, setCases] = useState(true);
@@ -242,7 +243,7 @@ export function NewProductFrom({ topic, onClose, onMade }: { topic: any; onClose
     <Modal title={`New product from ${topic.product || topic.name}`} wide onClose={onClose} onSubmit={() => go.mutate()} submitLabel={go.isPending ? 'Making' : 'Make product'} submitDisabled={!product.trim() || go.isPending} error={go.error ? String((go.error as any).message) : null}>
       <Input id="np-name" label="New product" value={product} onChange={setProduct} placeholder="Portfolio" />
       <div>
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] h-8 items-center text-[12px] font-semibold text-[#525252] border-b border-[#e0e0e0]"><span>Step · decision</span><span>Takes it as</span></div>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] h-8 items-center text-[12px] font-semibold text-[#525252] border-b border-[#e0e0e0]"><span>Rule</span><span>In the new product</span></div>
         {ds.map(d => <div key={d.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-2 border-b border-[#e0e0e0]"><span className="min-w-0"><span className="block">{d.name}</span><span className="block text-[12px] text-[#525252]">{[step(d.id), originOf(d) || 'Made here'].filter(Boolean).join(' · ')}</span></span>
           <Seg value={modes[d.id]} onChange={m => setModes({ ...modes, [d.id]: m })} /></div>)}
       </div>

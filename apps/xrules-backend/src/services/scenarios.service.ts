@@ -2,6 +2,7 @@ import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
 import { assertProjectAccess } from './_access.js';
+import { assertEditAny, WORK_AREAS } from './edit-any.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 const fmt = (s: any) => ({
@@ -22,7 +23,8 @@ export async function create(
   user: AuthUser,
 ) {
   if (!data.name || !data.projectId || !data.input) throw new ValidationError('name, projectId, input required');
-  await assertProjectAccess(data.projectId, user, 'write');
+  const p = await assertEditAny(data.projectId, user, WORK_AREAS);
+  data = { ...data, projectId: p.id };
   const baseSlug = generateSlug(data.name);
   let slug = baseSlug, counter = 1;
   while (await prisma.scenario.findUnique({ where: { projectId_slug: { projectId: data.projectId, slug } } })) {
@@ -41,7 +43,7 @@ export async function create(
 export async function update(id: string, data: any, user: AuthUser) {
   const s = await prisma.scenario.findUnique({ where: { id } });
   if (!s) throw new NotFoundError('Scenario');
-  await assertProjectAccess(s.projectId, user, 'write');
+  await assertEditAny(s.projectId, user, WORK_AREAS);
   const u: any = {};
   for (const k of ['name', 'description', 'input', 'context', 'tags']) if (data[k] !== undefined) u[k] = data[k];
   return fmt(await prisma.scenario.update({ where: { id }, data: u }));
@@ -50,6 +52,6 @@ export async function update(id: string, data: any, user: AuthUser) {
 export async function remove(id: string, user: AuthUser) {
   const s = await prisma.scenario.findUnique({ where: { id } });
   if (!s) throw new NotFoundError('Scenario');
-  await assertProjectAccess(s.projectId, user, 'write');
+  await assertEditAny(s.projectId, user, WORK_AREAS);
   await prisma.scenario.delete({ where: { id } });
 }

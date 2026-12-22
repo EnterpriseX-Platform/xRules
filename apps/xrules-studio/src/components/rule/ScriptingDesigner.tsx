@@ -1,6 +1,7 @@
 'use client';
 // Scripting Rule designer — Monaco JS editor + Rule Variables sidebar.
 // Definition shape: { source: string, language: 'javascript' }
+import { Locked, useReadOnly } from './ReadOnly';
 import { useState } from 'react';
 import dynamic from 'next/dynamic';
 import { Plus, Trash2 } from 'lucide-react';
@@ -38,6 +39,7 @@ export function ScriptingDesigner({
     : [];
   const [vars, setVars] = useState<RuleVar[]>(initialVars);
 
+  const readOnly = useReadOnly();
   function emitSource(s: string) { setSource(s); onChange({ source: s, language: 'javascript' }); }
   function emitVars(next: RuleVar[]) {
     setVars(next);
@@ -62,6 +64,7 @@ export function ScriptingDesigner({
           value={source}
           onChange={(v) => emitSource(v || '')}
           options={{
+            readOnly,
             minimap: { enabled: false },
             fontSize: 13,
             fontFamily: 'JetBrains Mono, monospace',
@@ -71,10 +74,10 @@ export function ScriptingDesigner({
         />
       </div>
 
-      <div className="card p-3 space-y-3">
+      <Locked className="card p-3 space-y-3">
         <div className="flex items-center">
           <span className="label-section">Rule Variables</span>
-          <button className="btn-ghost text-xs ml-auto" onClick={() => emitVars([...vars, { name: `var${vars.length + 1}`, value: '""' }])}>
+          <button data-edit className="btn-ghost text-xs ml-auto" onClick={() => emitVars([...vars, { name: `var${vars.length + 1}`, value: '""' }])}>
             <Plus className="h-3 w-3" /> Add
           </button>
         </div>
@@ -103,7 +106,7 @@ export function ScriptingDesigner({
             />
           </div>
         ))}
-      </div>
+      </Locked>
     </div>
   );
 }

@@ -10,7 +10,8 @@ import { api, downloadFile, releasesApi, environmentsApi, tenantApi } from '@/li
 import { OverflowMenu, Status, PassCount } from '@/components/ui/frame';
 import { PageHead, Table, Td, Btn, Input, Modal, Tabs, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
-import { usePerms, useEnvironment } from '@/lib/perms';
+import { usePerms, useCan, useEnvironment } from '@/lib/perms';
+import { KeptLive } from '@/components/pipeline/KeptLive';
 
 const KIND_LABEL: Record<string, string> = { words: 'Words', valueSets: 'Value sets', reasonCodes: 'Reason codes', productSettings: 'Settings', topics: 'Topics', rules: 'Rules', flows: 'Flows', apis: 'APIs', testCases: 'Test cases', connections: 'Connections' };
 const ONE: Record<string, string> = { topics: 'topic', rules: 'rule', flows: 'flow', apis: 'API', testCases: 'test case' };
@@ -24,7 +25,7 @@ const readable = (t: string) => t.replace(/\s*\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]
 export default function ReleasesPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const qc = useQueryClient();
-  const perms = usePerms();
+  const perms = usePerms(); const can = useCan({ projectId });
   const env = useEnvironment();
   const { data: rows = [] } = useQuery({ queryKey: ['releases', projectId], queryFn: () => releasesApi.list(projectId) });
   const { data: envs = [] } = useQuery({ queryKey: ['environments', projectId], queryFn: () => environmentsApi.list(projectId) });
@@ -32,7 +33,8 @@ export default function ReleasesPage() {
   const [name, setName] = useState('');
   const [note, setNote] = useState('');
   const [rollback, setRollback] = useState<any>(null);
-    const [to, setTo] = useState('');
+  const [kept, setKept] = useState<any[]>([]);
+  const [to, setTo] = useState('');
   const [cmp, setCmp] = useState<{ from?: string; to?: string }>({});
   const [msg, setMsg] = useState<string | null>(null); const [msgTone, setMsgTone] = useState<'pass' | 'attn'>('pass');
   const [undo, setUndo] = useState<{ id: string; name: string; from?: string; at: string } | null>(null);
@@ -44,13 +46,14 @@ export default function ReleasesPage() {
   const inv = () => { qc.invalidateQueries({ queryKey: ['releases', projectId] }); qc.invalidateQueries({ queryKey: ['environments', projectId] }); };
 
   const create = useMutation({ meta: { silent: true }, mutationFn: () => releasesApi.create({ projectId, name: name.trim() }), onSuccess: () => { setCreating(false); setName(''); inv(); } });
-  const askRollback = useMutation({ meta: { silent: true }, mutationFn: () => api.post('/platform/ops/rollback', { releaseId: rollback.id, note }), onSuccess: () => { setMsg(`Rollback to ${rollback.name} is waiting for approval`); setRollback(null); setNote(''); } });
+  const askRollback = useMutation({ meta: { silent: true }, mutationFn: () => api.post('/platform/ops/rollback', { releaseId: rollback.id, note }), onSuccess: (r: any) => { setKept(r?.keptLive || r?.snapshot?.keptLive || []); setMsg(`Rollback to ${rollback.name} is waiting for approval`); setRollback(null); setNote(''); qc.invalidateQueries({ queryKey: ['reviews'] }); } });
   const doPromote = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/platform/ops/promote', { releaseId: pRel, to }), onSuccess: (r: any) => { setMsg(`${r.release} is live in ${r.environment} · ${r.tests.passed} of ${r.tests.total} tests pass${r.tests.total > r.tests.passed ? ` · ${r.tests.total - r.tests.passed} failing` : ''}`); setMsgTone(r.tests.total > r.tests.passed ? 'attn' : 'pass'); setPStep(0); inv(); } });
   const { data: diff, error: diffErr } = useQuery({ queryKey: ['release-compare', cmp.from, cmp.to], enabled: !!cmp.from && !!cmp.to && cmp.from !== cmp.to, queryFn: () => api.get<any>(`/platform/ops/compare?from=${cmp.from}&to=${cmp.to}`) });
 
   const liveIn = (id: string) => (envs as any[]).filter(e => e.releaseId === id).map(e => e.name).join(', ');
   const opts = (rows as any[]).map(r => ({ value: r.id, label: r.name }));
-  const canRelease = !env.production && perms.admin;
+  // release, promote and roll back follow the release right (people in no team: organization administrators)
+  const mayRelease = can('release', 'release'); const canRelease = !env.production && mayRelease;
   // only environments this project has, in lane order (QA, UAT, PROD, then the rest)
   const { data: tenant } = useQuery({ queryKey: ['tenant'], queryFn: tenantApi.current, staleTime: 60_000 });
   const LANES_ALL: string[] = (((tenant as any)?.promotionPathByProject?.[projectId] || (tenant as any)?.promotionPath || []) as any[]).map((x: any) => String(x.name).toUpperCase());
@@ -111,7 +114,8 @@ export default function ReleasesPage() {
   ];
   const changedItems = items.filter(i => i.changed);
   const readyN = changedItems.filter(i => i.approved).length;
-  const signedOff = (id: string) => (reviews as any[]).some(r => r.targetId === id && r.status === 'PENDING' && r.signedOffAt);
+  // the newest request of the item, waiting or already approved, says whether Validation signed it off
+  const signedOff = (id: string) => !!(reviews as any[]).filter(r => r.targetId === id && ['PENDING', 'APPROVED'].includes(r.status)).sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))[0]?.signedOffAt;
   const openPromote = (rel: string | undefined, lane: string) => { setPRel(rel); setTo(lane); setPStep(0); testRun.reset(); doPromote.reset(); setPromoting(true); };
   const box = 'bg-white border border-[#e0e0e0]';
 
@@ -119,6 +123,7 @@ export default function ReleasesPage() {
     <div className="page-pad max-w-[1280px]">
       <PageHead title="Releases" primary={canRelease ? <Btn onClick={() => { setName(new Date().toLocaleDateString('en-CA')); setCreating(true); }}>{readyN ? `Create release from ${readyN} approved change${readyN === 1 ? '' : 's'}` : 'New release'}</Btn> : undefined} />
       {msg && <div className={`mb-3 text-[14px] ${msgTone === 'attn' ? 'text-[#8a3800]' : 'text-[#198038]'}`}>{msg}</div>}
+      {kept.length > 0 && <div className="mb-6"><KeptLive items={kept} /></div>}
       {undo && <div className="mb-3 text-[14px] text-[#161616]">Revoked {undo.name} · {fmtTime(undo.at)} · <button type="button" className="underline" disabled={restore.isPending} onClick={() => restore.mutate(undo)}>Undo</button></div>}
 
       <div className="flex items-baseline gap-3 mb-2"><h2 className="text-[16px] text-[#161616] flex-1">Where each release is</h2>{perms.admin && stages.length > 0 && <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => openPath()}>Edit promotion path</button>}</div>
@@ -139,7 +144,7 @@ export default function ReleasesPage() {
               <div className="flex flex-wrap gap-2 mt-3">
                 {canRelease && i === 0 && latest && e.releaseId !== latest.id && <button type="button" className="h-8 px-3 text-[14px] border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white text-left" onClick={() => openPromote(latest.id, lane)}>Promote {latest.name} here</button>}
                 {canRelease && nextEnv && e.releaseId && nextEnv.releaseId !== e.releaseId && <button type="button" className="h-8 px-3 text-[14px] border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white text-left" onClick={() => openPromote(e.releaseId, next!)}>Promote to {stageName(next!)}</button>}
-                {perms.write && older?.manifest?.full && <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => { setRollback(older); askRollback.reset(); }}>Roll back to {older.name}</button>}
+                {mayRelease && older?.manifest?.full && <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => { setRollback(older); askRollback.reset(); }}>Roll back to {older.name}</button>}
               </div>
             </>}
           </div>); })}
@@ -176,7 +181,7 @@ export default function ReleasesPage() {
         rowActions={(r: any) => [
           { label: 'Promote…', hidden: !canRelease || r.status === 'revoked' || !(envs as any[]).length, onClick: () => openPromote(r.id, nextEnvs[0]?.value || '') },
           { label: 'Export', hidden: !r.manifest?.full, onClick: () => { downloadFile(`/platform/ops/export?release_id=${r.id}&format=zip`, `${r.name}.zip`).catch(e => setMsg(e.message)); } },
-          { label: 'Roll back to this', hidden: !perms.write || !r.manifest?.full, onClick: () => { setRollback(r); askRollback.reset(); } },
+          { label: 'Roll back to this', hidden: !mayRelease || !r.manifest?.full, onClick: () => { setRollback(r); askRollback.reset(); } },
           { label: 'Revoke', danger: true, hidden: !canRelease || r.status === 'revoked' || !!liveIn(r.id), onClick: () => revoke.mutate(r) },
         ]} />
 

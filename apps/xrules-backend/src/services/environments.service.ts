@@ -2,7 +2,11 @@ import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
 import { assertProjectAccess } from './_access.js';
+import { assertReleaser, assertReleaseMove } from '../platform/promotion.js';
 import type { AuthUser } from '../middleware/auth.js';
+
+const log = async (e: { id: string; projectId: string }, user: AuthUser, action: string, meta: any) =>
+  (await import('./governance.service.js')).audit(e.projectId, user, action, 'environment', e.id, meta);
 
 const fmt = (e: any) => ({
   id: e.id, name: e.name, slug: e.slug, description: e.description,
@@ -28,31 +32,34 @@ export async function create(
   user: AuthUser,
 ) {
   if (!data.projectId || !data.name) throw new ValidationError('projectId, name required');
-  await assertProjectAccess(data.projectId, user, 'admin');
+  const p = await assertReleaser(data.projectId, user);
   const slug = data.slug || generateSlug(data.name);
   const e = await prisma.environment.create({
-    data: { name: data.name, slug, description: data.description, projectId: data.projectId },
+    data: { name: data.name, slug, description: data.description, projectId: p.id },
   });
+  await log(e, user, 'environment.create', { environment: e.name });
   return fmt(e);
 }
 
 export async function pinRelease(id: string, releaseId: string, user: AuthUser) {
-  const env = await prisma.environment.findUnique({ where: { id } });
+  const env = await prisma.environment.findUnique({ where: { id }, include: { release: { select: { name: true } } } });
   if (!env) throw new NotFoundError('Environment');
-  await assertProjectAccess(env.projectId, user, 'admin');
+  await assertReleaser(env.projectId, user);
   const release = await prisma.release.findUnique({ where: { id: releaseId } });
   if (!release || release.projectId !== env.projectId) throw new ValidationError('Release does not belong to project');
-  if (release.status === 'REVOKED') throw new ValidationError(`${release.name} is revoked: undo the revoke first`);
+  // the same rules as Promote: a stage of the promotion path has an order, promoters, freeze days and checks
+  await assertReleaseMove(release, env, user);
   const out = fmt(await prisma.environment.update({
     where: { id }, data: { releaseId }, include: { release: true },
   }));
-  await (await import('./governance.service.js')).audit(env.projectId, user, 'environment.pin', 'environment', id, { environment: env.name, release: release.name, releaseId });
+  await log(env, user, 'environment.pin', { environment: env.name, release: release.name, releaseId, from: env.release?.name ?? null });
   return out;
 }
 
 export async function remove(id: string, user: AuthUser) {
-  const e = await prisma.environment.findUnique({ where: { id } });
+  const e = await prisma.environment.findUnique({ where: { id }, include: { release: { select: { name: true } } } });
   if (!e) throw new NotFoundError('Environment');
-  await assertProjectAccess(e.projectId, user, 'admin');
+  await assertReleaser(e.projectId, user);
   await prisma.environment.delete({ where: { id } });
+  await log(e, user, 'environment.remove', { environment: e.name, release: e.release?.name ?? null });
 }

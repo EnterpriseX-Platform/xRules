@@ -5,7 +5,7 @@
 //   · bad rate against expected once outcomes come back (POST /{tenant}/v1/outcomes).
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
-import { assertProjectAccess } from '../services/_access.js';
+import { assertEditItem, assertProjectAccess } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { projectScope } from './scope.js';
 import { assertCapable } from '../services/access.service.js';
@@ -279,7 +279,7 @@ export async function topics(projectIdOrSlug: string, user: AuthUser) {
 // ---------------------------------------------------------------- settings
 export async function setProfile(topicId: string, body: any, user: AuthUser) {
   const p = await profileOf(topicId); if (!p) throw new NotFoundError('Topic');
-  await assertProjectAccess(p.projectId, user, 'write');
+  await assertEditItem('topic', topicId, user);
   const data: any = {};
   for (const k of ['scoreField', 'limitField']) if (body[k] !== undefined) data[k] = body[k] || null;
   if (Array.isArray(body.approveOutcomes)) data.approveOutcomes = body.approveOutcomes.map(String).filter(Boolean);
@@ -305,7 +305,7 @@ export async function setProfile(topicId: string, body: any, user: AuthUser) {
 /** The expectation baseline: the topic's test cases run now, or the latest backtest (bulk run) of the topic. */
 export async function takeExpected(topicId: string, source: 'tests' | 'backtest', user: AuthUser) {
   const p = await profileOf(topicId); if (!p) throw new NotFoundError('Topic');
-  await assertProjectAccess(p.projectId, user, 'write');
+  await assertEditItem('topic', topicId, user);
   const prof = toProfile(p); const r = emptyRollup(); let name: string | undefined;
   if (source === 'backtest') {
     const run = await prisma.bulkRun.findFirst({ where: { targetType: 'topic', targetId: topicId, status: 'COMPLETED' }, orderBy: { createdAt: 'desc' } });

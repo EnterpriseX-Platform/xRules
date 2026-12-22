@@ -6,8 +6,9 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { usePerms } from '@/lib/perms';
-import { PageHead, Panel, Table, Td, Tag, Btn, Input, TextArea, Notice, Tabs, fmtTime, DropZone, fileToBase64 } from '@/components/pipeline/ui';
+import { publishModelAct, useCan, usePerms } from '@/lib/perms';
+import { ReadOnly } from '@/components/rule/ReadOnly';
+import { PageHead, Panel, Table, Td, Tag, Btn, Input, TextArea, Notice, Tabs, Modal, fmtTime, DropZone, fileToBase64 } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { StepList, describeStep, opLabel } from '@/components/pipeline/Prepare';
 import { UrlCopy, callUrl } from '@/components/pipeline/ApiAddress';
@@ -19,6 +20,9 @@ const fmt = (v: any) => typeof v === 'number' ? (Math.abs(v) >= 1000 ? v.toLocal
 const HEADLINE: Record<string, string> = { classification: 'f1', regression: 'r2', clustering: 'silhouette' };
 const FieldError = ({ children }: { children?: string | null }) => children ? <div role="alert" className="mt-1 text-[12px] text-[#da1e28]">{children}</div> : null;
 const STATUS_TONE: Record<string, any> = { training: 'blue', ready: 'gray', published: 'green', failed: 'red', retired: 'gray' };
+
+/** Models belong to one area; the project in the address decides the rest. */
+const useModelRights = () => { const { projectId } = useParams<{ projectId: string }>(); return useCan({ projectId }); };
 
 export default function ModelPage() {
   const { projectId, modelId } = useParams<{ projectId: string; modelId: string }>();
@@ -47,7 +51,7 @@ export default function ModelPage() {
 const sampleValues = (p: any) => { const d = Number(p?.default ?? 1); return p?.type === 'int' ? [Math.max(p.min ?? 1, Math.round(d / 2)), d, d * 2].join(', ') : [d / 10, d, ...(p?.max === undefined || d * 10 <= p.max ? [d * 10] : [])].map(x => Number(x.toPrecision(3))).join(', '); };
 
 function TrainTab({ modelId, projectId, onStarted, last }: { modelId: string; projectId: string; onStarted: () => void; last?: any }) {
-  const qc = useQueryClient(); const perms = usePerms();
+  const qc = useQueryClient(); const can = useModelRights();
   const { data: cat } = useQuery({ queryKey: ['ml-catalogue'], queryFn: () => api.get<any>('/models/ml/catalogue'), retry: false });
   const { data: sets = [] } = useQuery({ queryKey: ['data-sets', projectId, 'with-shared'], queryFn: () => api.get<any[]>(`/data/datasets?project_id=${projectId}&shared=1`) });
   const prev = last?.config || {};
@@ -83,7 +87,7 @@ function TrainTab({ modelId, projectId, onStarted, last }: { modelId: string; pr
   const limit = cat?.limits?.testSize ?? { min: 0.05, max: 0.5 };
   if (cat === undefined) return <Notice kind="warning">The ML service is not reachable — training is unavailable</Notice>;
   return (
-    <div className="space-y-4">
+    <ReadOnly when={!can('models')} className="space-y-4">
       <Panel title="1 · Data">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div><div className="text-[12px] text-[#525252] mb-1.5">Data Set</div><Dropdown value={ds ? f.datasetId : ''} onChange={v => { train.reset(); setF({ ...f, datasetId: v, target: '', features: [] }); }} placeholder="Choose a Data Set"
@@ -118,19 +122,28 @@ function TrainTab({ modelId, projectId, onStarted, last }: { modelId: string; pr
         </div>}
       </Panel>
       {elsewhere && <Notice kind="error">{(train.error as any).message}</Notice>}
-      {perms.write && <Btn onClick={() => train.mutate()} disabled={!ds || Object.values(errs).some(Boolean) || !f.algorithm || !f.features.length || (algo?.task !== 'clustering' && !f.target) || train.isPending}>Start training</Btn>}
-    </div>
+      {can('models') && <Btn onClick={() => train.mutate()} disabled={!ds || Object.values(errs).some(Boolean) || !f.algorithm || !f.features.length || (algo?.task !== 'clustering' && !f.target) || train.isPending}>Start training</Btn>}
+    </ReadOnly>
   );
 }
 
+const reasons = (b: string[]) => b.join('; ');
+/** Validation still has to look at this version, by the reasons the API gives. */
+const needsSignOff = (b: string[]) => b.some(x => /not signed off/i.test(x));
+
 function VersionsTab({ model, versions, projectId }: { model: any; versions: any[]; projectId: string }) {
-  const qc = useQueryClient(); const perms = usePerms();
+  const qc = useQueryClient(); const can = useModelRights();
   const [open, setOpen] = useState<string | null>(versions[0]?.id ?? null);
+  const [signing, setSigning] = useState<any>(null); const [note, setNote] = useState('');
   const gate0 = model.config?.gate;
   const [gate, setGate] = useState({ metric: gate0?.metric || '', min: gate0?.min !== undefined ? String(gate0.min) : '' });
   const inv = () => { qc.invalidateQueries({ queryKey: ['model-versions', model.id] }); qc.invalidateQueries({ queryKey: ['model', model.id] }); };
   const saveGate = useMutation({ mutationFn: () => api.put(`/models/${model.id}/gate`, { metric: gate.metric || undefined, min: gate.min === '' ? null : Number(gate.min) }), onSuccess: inv });
   const publish = useMutation({ meta: { silent: true }, mutationFn: (vid: string) => api.post(`/models/versions/${vid}/publish`), onSuccess: inv });
+  const signOff = useMutation({ meta: { silent: true }, mutationFn: () => api.post(`/platform/models/versions/${signing!.id}/signoff`, { note: note.trim() || undefined }), onSuccess: () => { setSigning(null); inv(); } });
+  const mayValidate = can('models', 'validate');
+  // the API says for each version why this person cannot publish it (an empty list: they can); the reasons show with the version
+  const mayPublish = can('models', publishModelAct(usePerms()));
   const sel = versions.find(v => v.id === (open ?? versions[0]?.id));   // newest version by default
   const openReport = async (vid: string) => {
     const token = localStorage.getItem('xrules_token');
@@ -140,21 +153,21 @@ function VersionsTab({ model, versions, projectId }: { model: any; versions: any
   };
   return (
     <div className="space-y-4">
-      <Panel title="Evaluation gate" actions={perms.write ? <Btn kind="tertiary" onClick={() => saveGate.mutate()} disabled={saveGate.isPending}>Save</Btn> : undefined}>
-        <div className="grid grid-cols-1 md:grid-cols-[220px_200px_1fr] gap-4 items-end">
+      <Panel title="Evaluation gate" actions={can('models') ? <Btn kind="tertiary" onClick={() => saveGate.mutate()} disabled={saveGate.isPending}>Save</Btn> : undefined}>
+        <ReadOnly when={!can('models')} className="grid grid-cols-1 md:grid-cols-[220px_200px_1fr] gap-4 items-end">
           <div><div className="text-[12px] text-[#525252] mb-1.5">Metric</div><Dropdown value={gate.metric} onChange={v => setGate({ ...gate, metric: v })} placeholder="Headline metric"
             options={['f1', 'accuracy', 'precision', 'recall', 'auc', 'r2', 'mae', 'rmse', 'silhouette'].map(x => ({ value: x, label: x }))} /></div>
           <Input id="gate-min" label="Minimum to publish" mono value={gate.min} onChange={(v: string) => setGate({ ...gate, min: v })} placeholder="0.8" />
           <div className="text-[13px] text-[#525252] pb-2">{gate0 ? `Now: ${gate0.metric} ≥ ${gate0.min}` : 'No gate — any trained version can be published'}</div>
-        </div>
+        </ReadOnly>
       </Panel>
       {publish.error && <Notice kind="error">{(publish.error as any).message}</Notice>}
       {(() => { const lv = versions.find((v: any) => v.status === 'published') || versions.find((v: any) => v.report); if (!lv?.report) return null;
         const prev = versions.find((v: any) => v.version < lv.version && v.report);
         return <div className="bg-white border border-[#e0e0e0] px-5 py-4 flex items-center gap-4"><span className="text-[13px] text-[#525252] w-[110px]">v{lv.version}{lv.status === 'published' ? ' live' : ''}</span><HealthLight size="lg" h={healthOf({ metrics: lv.report.metrics, previous: prev?.report?.metrics })} /></div>; })()}
-      <Table head={['Version', 'Status', 'Algorithm', 'Data Set', 'Headline', 'Trained', '']}>
+      <Table head={['Version', 'Status', 'Algorithm', 'Data Set', 'Headline', 'Trained', 'Signed off', '']}>
         {versions.map(v => {
-          const task = v.report?.task; const h = HEADLINE[task];
+          const task = v.report?.task; const h = HEADLINE[task]; const waits = ['ready', 'retired'].includes(v.status); const blocks: string[] = v.publishBlocks || [];
           return (
             <tr key={v.id} className={`cursor-pointer ${sel?.id === v.id ? 'bg-[#e8e8e8]' : 'hover:bg-[#f4f4f4]'}`} onClick={() => setOpen(v.id)}>
               <Td mono>v{v.version}</Td>
@@ -163,7 +176,9 @@ function VersionsTab({ model, versions, projectId }: { model: any; versions: any
               <Td mono>{v.config.kind ? `${v.config.fileName} (imported)` : v.config.dataset}</Td>
               <Td mono>{h && v.report?.metrics?.[h] !== undefined ? `${h} ${fmt(v.report.metrics[h])}` : '—'}</Td>
               <Td>{fmtTime(v.trainedAt)}</Td>
-              <Td className="text-right">{perms.write && (v.status === 'ready' || v.status === 'retired') && <button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e0e0e0]" onClick={e => { e.stopPropagation(); publish.mutate(v.id); }}>Publish</button>}</Td>
+              <Td>{v.signOff ? <>{v.signOff.by}<div className="text-[12px] text-[#525252]">{fmtTime(v.signOff.at)}</div></> : '—'}</Td>
+              <Td className="text-right whitespace-nowrap">{waits && mayValidate && needsSignOff(blocks) && <button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e0e0e0]" onClick={e => { e.stopPropagation(); setNote(''); signOff.reset(); setSigning(v); }}>Sign off</button>}
+                {waits && (mayPublish || !blocks.length) && <button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e0e0e0] disabled:text-[#8d8d8d]" disabled={!!blocks.length || publish.isPending} title={blocks.length ? reasons(blocks) : undefined} onClick={e => { e.stopPropagation(); publish.mutate(v.id); }}>Publish</button>}</Td>
             </tr>
           );
         })}
@@ -171,10 +186,15 @@ function VersionsTab({ model, versions, projectId }: { model: any; versions: any
       {sel && <Panel title={`Version ${sel.version} · evaluation`} actions={sel.report ? <Btn kind="tertiary" onClick={() => openReport(sel.id)}>Open report</Btn> : undefined}>
         {sel.status === 'training' && <div className="text-[14px] text-[#525252]">Training…</div>}
         {sel.status === 'failed' && <Notice kind="error">{sel.error}</Notice>}
+        {['ready', 'retired'].includes(sel.status) && mayPublish && !!sel.publishBlocks?.length && <div className="mb-4"><Notice>Cannot be published yet: {reasons(sel.publishBlocks)}</Notice></div>}
+        {sel.signOff?.note && <div className="mb-4 text-[14px]">{sel.signOff.note}<div className="text-[12px] text-[#525252]">{sel.signOff.by}</div></div>}
         {sel.report && !sel.config?.kind && <Evaluation r={sel.report} />}
         {sel.config?.kind && <ModelFacts r={sel.report} />}
       </Panel>}
       {sel && ['published', 'retired'].includes(sel.status) && <CallPanel version={sel} projectId={projectId} />}
+      {signing && <Modal title={`Sign off version ${signing.version}`} onClose={() => setSigning(null)} onSubmit={() => signOff.mutate()} submitLabel={signOff.isPending ? 'Signing off' : 'Sign off'} submitDisabled={signOff.isPending} error={signOff.error ? String((signOff.error as any).message) : null}>
+        <TextArea id="mv-note" label="Note" mono={false} rows={4} value={note} onChange={setNote} />
+      </Modal>}
     </div>
   );
 }
@@ -266,12 +286,12 @@ const csvRows = (t: string) => { const [h, ...ls] = t.trim().split(/\r?\n/).map(
   return ls.map(l => Object.fromEntries(h.map((k, i) => [k, l[i] !== '' && !isNaN(Number(l[i])) ? Number(l[i]) : l[i]]))); };
 
 function ImportTab({ model, onDone }: { model: any; onDone: () => void }) {
-  const qc = useQueryClient(); const perms = usePerms();
+  const qc = useQueryClient(); const can = useModelRights();
   const [file, setFile] = useState<File | null>(null);
   const imp = useMutation({ meta: { silent: true },
     mutationFn: async () => api.post(`/models/${model.id}/import`, { fileName: file!.name, contentBase64: await fileToBase64(file!) }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['model-versions', model.id] }); qc.invalidateQueries({ queryKey: ['model', model.id] }); setFile(null); onDone(); } });
-  if (!perms.write) return <div className="text-[14px] text-[#525252]">You can view this model but not import versions</div>;
+  if (!can('models')) return <div className="text-[14px] text-[#525252]">You can view this model but not import versions</div>;
   return (
     <Panel title="Import a model file">
       <DropZone accept=".pmml,.xml,.pkl,.pickle,.joblib" label={file ? `${file.name} · ${(file.size / 1024).toFixed(1)} KB` : 'Drop a PMML file (.pmml / .xml) or a scikit-learn pickle (.pkl / .joblib) here, or click to choose'} onFile={setFile} />
@@ -288,7 +308,7 @@ function ModelFacts({ r }: { r: any }) {
 }
 
 function IoTab({ model, versions }: { model: any; versions: any[] }) {
-  const qc = useQueryClient(); const perms = usePerms();
+  const qc = useQueryClient(); const can = useModelRights();
   const v = versions.find(x => x.status === 'published') || versions[0];
   const [map, setMap] = useState<Record<string, string>>(model.config?.inputMap || {});
   const save = useMutation({ mutationFn: () => api.post(`/models/${model.id}/input-map`, { inputMap: map }), onSuccess: () => qc.invalidateQueries({ queryKey: ['model', model.id] }) });
@@ -296,11 +316,11 @@ function IoTab({ model, versions }: { model: any; versions: any[] }) {
   const r = v.report; const terms: Record<string, number> = Object.fromEntries((r.coefficients?.[0]?.terms || []).map((t: any) => [t.input, t.weight]));
   return (
     <div className="space-y-4">
-      <Panel title={`Inputs the model needs · v${v.version}`} actions={perms.write ? <Btn kind="tertiary" onClick={() => save.mutate()} disabled={save.isPending}>Save</Btn> : undefined}>
+      <Panel title={`Inputs the model needs · v${v.version}`} actions={can('models') ? <Btn kind="tertiary" onClick={() => save.mutate()} disabled={save.isPending}>Save</Btn> : undefined}>
         <Table head={['Model input', 'Type', 'Weight', 'Taken from (word or input field)', 'If empty']}>
           {(r.inputs || []).map((i: any) => <tr key={i.name}><Td mono>{i.name}</Td><Td>{i.type === 'double' || i.type === 'float' || i.type === 'integer' ? 'Number' : i.type ? i.type[0].toUpperCase() + i.type.slice(1) : 'Text'}</Td>
             <Td mono>{terms[i.name] !== undefined ? fmt(terms[i.name]) : '—'}</Td>
-            <Td><input className="h-8 w-full min-w-[320px] px-2 border-b border-[#8d8d8d] bg-[#f4f4f4] font-mono text-[13px]" value={map[i.name] || ''} placeholder={i.name} disabled={!perms.write} onChange={e => setMap({ ...map, [i.name]: e.target.value })} /></Td>
+            <Td><input className="h-8 w-full min-w-[320px] px-2 border-b border-[#8d8d8d] bg-[#f4f4f4] font-mono text-[13px]" value={map[i.name] || ''} placeholder={i.name} disabled={!can('models')} onChange={e => setMap({ ...map, [i.name]: e.target.value })} /></Td>
             <Td>{i.missing ?? 'required'}</Td></tr>)}
         </Table>
         {save.error && <div className="mt-3"><Notice kind="error">{(save.error as any).message}</Notice></div>}

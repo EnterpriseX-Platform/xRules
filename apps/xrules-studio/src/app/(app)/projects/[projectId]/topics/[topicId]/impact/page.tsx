@@ -6,7 +6,7 @@ import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { Table, Td, Btn, Panel, Notice, fmtTime } from '@/components/pipeline/ui';
-import { usePerms } from '@/lib/perms';
+import { useCan } from '@/lib/perms';
 
 const pc = (x?: number | null) => (x == null ? '—' : `${(x * 100).toFixed(1)}%`);
 const money = (x?: number | null) => (x == null ? '—' : Math.round(x).toLocaleString('en-US'));
@@ -15,7 +15,7 @@ const delta = (a?: number | null, b?: number | null, f: (x: number) => string = 
 
 export default function ImpactPage() {
   const { projectId, topicId } = useParams<{ projectId: string; topicId: string }>();
-  const perms = usePerms(); const qc = useQueryClient();
+  const can = useCan({ projectId, topicId }); const qc = useQueryClient();
   const { data: topic } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`) });
   const base = topic?.settings?.baseline;
   const keep = useMutation({ mutationFn: () => api.post<any>(`/platform/topics/${topicId}/baseline`, {}), onSuccess: () => { qc.invalidateQueries({ queryKey: ['topic', topicId] }); run.reset(); } });
@@ -33,9 +33,9 @@ export default function ImpactPage() {
       <Panel title="Baseline">
         <div className="flex flex-wrap items-center gap-3 text-[14px]">
           <span>{base ? `Saved ${fmtTime(base.at)} by ${base.by} · ${Object.keys(base.rules || {}).length} rules` : 'No baseline saved'}</span>
-          {perms.write && <Btn kind={base ? 'tertiary' : 'primary'} onClick={() => keep.mutate()} disabled={keep.isPending}>{base ? 'Save as baseline again' : 'Save as baseline'}</Btn>}
+          {can('products', 'edit', { product: topic?.product }) && <Btn kind={base ? 'tertiary' : 'primary'} onClick={() => keep.mutate()} disabled={keep.isPending}>{base ? 'Save as baseline again' : 'Save as baseline'}</Btn>}
           {base && <Btn onClick={() => run.mutate()} disabled={run.isPending}>Compare with baseline</Btn>}
-          {run.isPending && <span className="text-[#525252]">Running every case twice…</span>}
+          {run.isPending && <span className="text-[#525252]">Running every case twice</span>}
         </div>
       </Panel>
 

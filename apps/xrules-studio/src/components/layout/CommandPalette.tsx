@@ -1,6 +1,6 @@
 'use client';
 import { pressOnPage, nextFailing } from '@/components/ui/frame';
-// ⌘K command palette — fuzzy search across Projects · Rules · Flows · sections.
+// ⌘K command palette: My work, actions on the open page, and search across products, rules, flows, data and pages.
 // Opens via topbar search button or window event 'xrules:open-palette'.
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -8,12 +8,12 @@ import { useQuery } from '@tanstack/react-query';
 import {
   Search, FileText, Workflow, FolderKanban, ArrowRight, X,
   Table, Network, BarChart3, Sigma, Code2, BookMarked, Bot, Brain,
-  LayoutDashboard, FlaskConical, Sparkles, Activity, Database,
-  Plug, KeyRound, Webhook, Wrench, Gauge, GitBranch, ScrollText,
+  LayoutDashboard, FlaskConical, Sparkles, Database, GitBranch, ScrollText, ListChecks,
 } from 'lucide-react';
 import { useProject, useAuth } from '@/lib/store';
 import { projectsApi, rulesApi, flowsApi } from '@/lib/api';
-import { useDevMode } from '@/lib/devmode';
+import { useApps, navOf } from '@/lib/apps';
+import { usePerms, useCan } from '@/lib/perms';
 
 type Item = {
   id: string;
@@ -91,37 +91,24 @@ export function CommandPalette() {
     enabled: open && !!projectId,
     staleTime: 30_000,
   });
-  void useDevMode;
+  const perms = usePerms(); const { apps } = useApps(); const can = useCan({ projectId: projectId || undefined });
   const actions: Item[] = [
+    { id: 'act-work', title: 'My work', group: 'Actions', icon: ListChecks, href: '/my-work' },
     // act on the page that is open: the same buttons the page shows, found by their label
     { id: 'act-run', title: 'Run tests', group: 'Actions', icon: FlaskConical, href: '', run: () => pressOnPage(/^(Run tests|Run all|Run cases|Run again)$/) },
     { id: 'act-submit', title: 'Submit for approval', group: 'Actions', icon: ScrollText, href: '', run: () => pressOnPage(/^(Submit for approval|Submit for validation|Sign off|Approve and go live)$/) },
     { id: 'act-fail', title: 'Next failing case', group: 'Actions', icon: ArrowRight, href: '', run: () => nextFailing() },
     { id: 'act-inbox', title: 'Next in inbox', group: 'Actions', icon: ScrollText, href: projectId ? `/p/${projectId}/approvals` : '/approvals' },
-    ...(projectId ? [{ id: 'act-topic', title: 'New product', group: 'Actions', icon: Sparkles, href: `/p/${projectId}/topics?new=1` }] : []),
-      ];
+    ...(projectId && can('products') ? [{ id: 'act-topic', title: 'New product', group: 'Actions', icon: Sparkles, href: `/p/${projectId}/topics?new=1` }] : []),
+  ];
   const topicItems: Item[] = (topics as any[]).map((t) => ({ id: `tp-${t.id}`, title: t.name, subtitle: t.goal || undefined, group: 'Products', icon: FolderKanban, href: `/p/${projectId}/topics/${t.id}` }));
 
-  // Build static section items
-  const sections: Item[] = projectId ? [
-    { id: 'sec-topics', title: 'Products', group: 'Go to', icon: FolderKanban, href: `/p/${projectId}/topics` },
-    { id: 'sec-dash', title: 'Home', group: 'Go to', icon: LayoutDashboard, href: `/` },
-    { id: 'sec-projects', title: 'Projects', group: 'Go to', icon: FolderKanban, href: `/projects` },
-    { id: 'sec-rules', title: 'Rules', group: 'Go to', icon: FileText, href: `/p/${projectId}/rules` },
-    { id: 'sec-flows', title: 'Flows', group: 'Go to', icon: Workflow, href: `/p/${projectId}/flows` },
-    { id: 'sec-results', title: 'Test results', group: 'Go to', icon: FlaskConical, href: `/p/${projectId}/test-results` },
-    { id: 'sec-bench', title: 'Bench', group: 'Go to', icon: Gauge, href: `/p/${projectId}/bench` },
-    { id: 'sec-execs', title: 'Executions', group: 'Go to', icon: Activity, href: `/p/${projectId}/executions` },
-    { id: 'sec-ds', title: 'Data sets', group: 'Go to', icon: Database, href: `/p/${projectId}/datasets` },
-    { id: 'sec-rel', title: 'Releases', group: 'Go to', icon: ScrollText, href: `/p/${projectId}/releases` },
-    { id: 'sec-env', title: 'Environments', group: 'Go to', icon: GitBranch, href: `/p/${projectId}/environments` },
-    { id: 'sec-ep', title: 'Endpoints', group: 'Integrations', icon: ArrowRight, href: `/p/${projectId}/integrations/endpoints` },
-    { id: 'sec-keys', title: 'API keys', group: 'Integrations', icon: KeyRound, href: `/p/${projectId}/integrations/api-keys` },
-    { id: 'sec-wh', title: 'Webhooks', group: 'Integrations', icon: Webhook, href: `/p/${projectId}/integrations/webhooks` },
-    { id: 'sec-conn', title: 'Connections', group: 'Integrations', icon: Plug, href: `/p/${projectId}/integrations/connections` },
-    { id: 'sec-tools', title: 'Tools', group: 'Go to', icon: Wrench, href: `/p/${projectId}/tools` },
-    { id: 'sec-drd', title: 'Dependency map', group: 'Go to', icon: Network, href: `/p/${projectId}/drd` },
-  ] : [];
+  // every page of the person's apps, the same list and the same rights as the menus
+  const sections: Item[] = [
+    ...apps.flatMap(a => navOf(a, perms).filter(n => !n.project || projectId).map(n => ({ id: `sec-${a.id}-${n.path}`, title: n.label, subtitle: a.name, group: 'Go to', icon: ArrowRight, href: n.project ? `/p/${projectId}/${n.path}` : `/${n.path}` }))),
+    { id: 'sec-apps', title: 'Apps', group: 'Go to', icon: LayoutDashboard, href: '/' },
+    { id: 'sec-projects', title: 'Projects', group: 'Go to', icon: FolderKanban, href: '/projects' },
+  ];
 
   // more to find: APIs, data fields, approvals waiting and releases of this project (names, not slugs)
   const { data: specsP = [] } = useQuery({ queryKey: ['specs', projectId], queryFn: () => import('@/lib/api').then(m => m.api.get<any[]>(`/platform/specs?project_id=${projectId}`)), enabled: open && !!projectId, staleTime: 30_000 });
@@ -194,7 +181,7 @@ export function CommandPalette() {
             value={query}
             onChange={(e) => { setQuery(e.target.value); setActiveIdx(0); }}
             onKeyDown={onKeyDown}
-            placeholder="Search rules, flows, sections"
+            placeholder="Search products, rules, data and pages"
             className="bg-transparent border-0 outline-none flex-1 text-sm py-1"
           />
           <kbd className="font-mono text-[9px] text-subtle bg-surface border border-border rounded px-1.5 py-0.5">esc</kbd>

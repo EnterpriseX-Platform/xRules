@@ -7,18 +7,18 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, downloadFile, releasesApi } from '@/lib/api';
 import { PageHead, Panel, Btn, DropZone, Input, fileToBase64, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
-import { usePerms, useEnvironment } from '@/lib/perms';
+import { useCan, useEnvironment, usePerms } from '@/lib/perms';
 
-const KIND_LABEL: Record<string, string> = { words: 'Words', valueSets: 'Value sets', reasonCodes: 'Reason codes', productSettings: 'Product settings', topics: 'Topics', rules: 'Rules', flows: 'Flows', apis: 'REST APIs', testCases: 'Test cases', connections: 'Connections' };
+const KIND_LABEL: Record<string, string> = { words: 'Data', valueSets: 'Lists of values', reasonCodes: 'Reason codes', productSettings: 'Product settings', topics: 'Products', rules: 'Rules', flows: 'Flows', apis: 'REST APIs', testCases: 'Test cases', connections: 'Connections' };
 const PARTS = [
-  { value: '', label: 'Everything' }, { value: 'decisions', label: 'Decisions' }, { value: 'data', label: 'Data & vocabulary' },
+  { value: '', label: 'Everything' }, { value: 'decisions', label: 'Decisions' }, { value: 'data', label: 'Data' },
   { value: 'integration', label: 'Integration' }, { value: 'testing', label: 'Test cases' },
 ];
 const CHANGE: Record<string, string> = { added: 'New', changed: 'Changed', conflict: 'Conflict', unchanged: 'Same', 'not imported': 'Not imported' };
 
 export default function BundlesPage() {
   const { projectId } = useParams<{ projectId: string }>();
-  const perms = usePerms(); const env = useEnvironment(); const qc = useQueryClient();
+  const perms = usePerms(); const can = useCan({ projectId }); const env = useEnvironment(); const qc = useQueryClient();
   const [scope, setScope] = useState('project');
   const [product, setProduct] = useState('');
   const [release, setRelease] = useState('');
@@ -61,7 +61,7 @@ export default function BundlesPage() {
 
   const p = preview.data;
   const shown = (p?.rows || []).filter((r: any) => r.change !== 'unchanged');
-  const canImport = (perms.admin || perms.integrate) && !env.production;
+  const canImport = (perms.admin || can('release', 'release') || (['products', 'shared_rules', 'data', 'integration'] as const).some(a => can(a))) && !env.production;
 
   return (
     <div className="page-pad max-w-[1300px]">
@@ -80,7 +80,7 @@ export default function BundlesPage() {
         <Btn onClick={exportNow} disabled={(scope === 'product' && !product) || (scope === 'release' && !release)}>Export</Btn>
       </Panel>
 
-      {(perms.admin || perms.integrate) && (
+      {(perms.admin || can('integration') || can('release', 'release')) && (
         <Panel title="Publish to a database" className="mb-4">
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 mb-4">
             <div><div className="text-[12px] text-[#525252] mb-1.5">Connection</div><Dropdown value={pubConn} onChange={setPubConn} options={(conns as any[]).map((c: any) => ({ value: c.slug, label: c.name, hint: c.type }))} /></div>

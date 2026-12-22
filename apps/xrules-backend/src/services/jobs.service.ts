@@ -4,7 +4,8 @@ import axios from 'axios';
 import { env } from '../config/env.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
-import { assertProjectAccess } from './_access.js';
+import { assertEditItem, assertProjectAccess } from './_access.js';
+import { assertRight } from '../platform/teams.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 const fmt = (j: any) => ({
@@ -73,8 +74,8 @@ export async function start(
 ) {
   const flow = await prisma.flow.findUnique({ where: { id: flowId } });
   if (!flow) throw new NotFoundError('Flow');
+  await assertEditItem('decision_flow', flowId, user);   // an integration flow reads and writes other systems: integration people run it
   if (flow.kind !== 'INTEGRATION') throw new ValidationError('Only Integration Flows support async Jobs');
-  await assertProjectAccess(flow.projectId, user, 'write');
 
   const job = await prisma.job.create({
     data: {
@@ -112,7 +113,8 @@ export async function list(projectId: string, user: AuthUser, state?: string) {
 export async function cancel(id: string, user: AuthUser) {
   const j = await prisma.job.findUnique({ where: { id } });
   if (!j) throw new NotFoundError('Job');
-  await assertProjectAccess(j.projectId, user, 'write');
+  if (j.flowId && await prisma.flow.findUnique({ where: { id: j.flowId }, select: { id: true } })) await assertEditItem('decision_flow', j.flowId, user);
+  else await assertRight(j.projectId, user, 'integration', 'edit', { alone: 'write' });
   if (j.state !== 'WAITING' && j.state !== 'RUNNING') {
     throw new ValidationError(`Cannot cancel job in state ${j.state}`);
   }
@@ -126,7 +128,7 @@ export async function cancel(id: string, user: AuthUser) {
 }
 
 export async function cancelAllInSpace(projectId: string, user: AuthUser) {
-  await assertProjectAccess(projectId, user, 'admin');
+  projectId = (await assertRight(projectId, user, 'integration', 'edit')).id;
   const result = await prisma.job.updateMany({
     where: { projectId, state: 'WAITING' },
     data: {
@@ -140,7 +142,7 @@ export async function cancelAllInSpace(projectId: string, user: AuthUser) {
 export async function cancelAllForFlow(flowId: string, version: number | undefined, user: AuthUser) {
   const flow = await prisma.flow.findUnique({ where: { id: flowId } });
   if (!flow) throw new NotFoundError('Flow');
-  await assertProjectAccess(flow.projectId, user, 'write');
+  await assertEditItem('decision_flow', flowId, user);
   const where: any = { flowId, state: 'WAITING' };
   if (version) where.flowVersion = version;
   const result = await prisma.job.updateMany({

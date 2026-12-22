@@ -2,10 +2,10 @@
 // cases. Nothing is published; the user applies the drafts, then tests and review take over.
 import { prisma } from '../config/database.js';
 import { ForbiddenError, ValidationError } from '../utils/errors.js';
-import { assertProjectAccess } from '../services/_access.js';
+import { assertEdit, assertProjectAccess } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { parse, terms as loadTerms, verbalize, saveRule, upsertTerm, type Term } from './vocabulary.js';
-import { createCase } from './testing.js';
+import { assertCaseEdit, createCase } from './testing.js';
 import { audit } from '../services/governance.service.js';
 
 const MODEL = process.env.XRULES_COWORK_MODEL || 'claude-sonnet-5-5';
@@ -67,18 +67,16 @@ Reply with JSON only: {"questions":[],"newTerms":[{"term","path","type","values"
 export async function apply(data: { projectId: string; flow?: string; newTerms?: Draft['newTerms']; rules?: Draft['rules']; tests?: Draft['tests'] }, user: AuthUser) {
   const p = await assertProjectAccess(data.projectId, user, 'write');
   const out = { terms: 0, rules: [] as string[], tests: 0, errors: [] as string[] };
+  // each part has its own team; all are asked before anything is written (words are asked one by one: a missing one may be added)
+  if (data.rules?.length) await assertEdit(p.id, user, 'shared_rules');
+  const f = data.flow ? await prisma.flow.findFirst({ where: { projectId: p.id, OR: [{ id: data.flow }, { slug: data.flow }] } }) : null;
+  if (f && data.tests?.length) await assertCaseEdit({ targetType: 'decision_flow', targetId: f.id, projectId: p.id }, user);
   for (const t of data.newTerms || []) { await upsertTerm({ projectId: p.id, ...t }, user); out.terms++; }
   for (const r of data.rules || []) {
     try { const rule = await saveRule({ projectId: p.id, name: r.name, sentence: r.sentence, description: r.source ? `Source: ${r.source}` : undefined }, user); out.rules.push(rule.slug); }
     catch (e: any) { out.errors.push(`${r.name}: ${e.message}`); }
   }
-  if (data.flow) {
-    const f = await prisma.flow.findFirst({ where: { projectId: p.id, OR: [{ id: data.flow }, { slug: data.flow }] } });
-    for (const t of data.tests || []) {
-      if (!f) break;
-      await createCase({ projectId: p.id, name: t.name, targetType: 'decision_flow', targetId: f.id, input: t.input, expectations: t.expectations }, user); out.tests++;
-    }
-  }
+  if (f) for (const t of data.tests || []) { await createCase({ projectId: p.id, name: t.name, targetType: 'decision_flow', targetId: f.id, input: t.input, expectations: t.expectations }, user); out.tests++; }
   await audit(p.id, user, 'cowork.apply', 'project', p.id, out);
   return out;
 }

@@ -1,7 +1,7 @@
 // Studio API for event triggers (Integration › Triggers) and the audit evidence pack (Approval › Evidence pack).
 import { Router } from 'express';
 import { authMiddleware } from '../middleware/auth.js';
-import { assertProjectAccess } from '../services/_access.js';
+import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { prisma } from '../config/database.js';
 
@@ -13,8 +13,7 @@ const EVI = () => import('../platform/evidence.js');
 async function eventFlow(req: any, write = false) {
   const x = await (await EV()).loadEventFlow(req.params.id);
   if (!x || x.flow.kind !== 'TRIGGER') throw new NotFoundError('Trigger');
-  await assertProjectAccess(x.flow.projectId, req.user, write ? 'write' : 'read');
-  if (write) { const { assertCan } = await import('../services/access.service.js'); await assertCan(req.user, 'integration', 'edit', { projectId: x.flow.projectId }); }
+  await (write ? assertEditItem('decision_flow', x.flow.id, req.user) : assertProjectAccess(x.flow.projectId, req.user));
   if (x.cfg.type !== 'kafka') throw new ValidationError('This trigger does not start on events');
   // stats and peeks read the approved (published) settings when there are any
   const v = await prisma.flowVersion.findFirst({ where: { flowId: x.flow.id, status: 'PUBLISHED' }, orderBy: { version: 'desc' } });
@@ -37,7 +36,7 @@ r.post('/events/:id/send', authMiddleware, h(async req => {
   return ev.publish(x.flow, x.cfg, events);
 }));
 r.post('/kafka/test', authMiddleware, h(async req => {
-  const p = await assertProjectAccess(String(req.body?.projectId), req.user);
+  const p = await assertEdit(String(req.body?.projectId), req.user, 'integration');   // it signs in to the other system with the stored password
   return (await EV()).testConnection(p.id, String(req.body?.connection || ''));
 }));
 

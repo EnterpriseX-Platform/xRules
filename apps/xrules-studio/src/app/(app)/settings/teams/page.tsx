@@ -13,21 +13,22 @@ import { Dropdown } from '@/components/pipeline/Dropdown';
 import { OrgTabs } from '@/components/layout/OrgTabs';
 import { api, tenantApi } from '@/lib/api';
 import { Tick } from '@/components/settings/Tick';
+import { withDataRights } from '@/lib/people-here';
 
 // system labels; Settings › Access model may rename them and add custom areas / actions (setLabels below)
-const AREA_LABEL: Record<string, string> = { models: 'Models & scorecards', shared_rules: 'Shared rules', products: 'Products', integration: 'Integration', release: 'Release', live_params: 'Live parameters', audit: 'Audit trail' };
-const ACTION_LABEL: Record<string, string> = { view: 'View', use: 'Use', edit: 'Edit draft', submit: 'Submit', approve: 'Approve', release: 'Release / roll back', propose: 'Propose live change' };
+const AREA_LABEL: Record<string, string> = { models: 'Models & scorecards', shared_rules: 'Shared rules', products: 'Products', data: 'Data', integration: 'Integration', release: 'Release', live_params: 'Live parameters', audit: 'Audit trail' };
+const ACTION_LABEL: Record<string, string> = { view: 'View', use: 'Use', edit: 'Edit draft', submit: 'Submit', validate: 'Sign off', approve: 'Approve', release: 'Release / roll back', propose: 'Propose live change' };
 const VERB: Record<string, string> = { view: 'can see', use: 'can use', edit: 'can edit drafts', submit: 'can submit', validate: 'can sign off', approve: 'can approve', release: 'can release or roll back', propose: 'can propose live changes' };
 
-type Team = { id: string; name: string; description?: string; ssoGroups: string[]; members: string[]; products: string[]; rights: Record<string, string[]>; _removed?: boolean; _key: string };
+type Team = { id: string; name: string; description?: string; ssoGroups: string[]; members: string[]; products: string[]; projects: string[]; rights: Record<string, string[]>; _removed?: boolean; _key: string };
 let seq = 0;
-const withKey = (t: any): Team => ({ description: '', ...t, rights: { ...(t.rights || {}) }, _key: `t${++seq}` });
+const withKey = (t: any): Team => ({ description: '', projects: [], ...t, rights: withDataRights(t.rights), _key: `t${++seq}` });
 const strip = (cfg: { enabled: boolean; teams: Team[] }) => ({ enabled: cfg.enabled, teams: cfg.teams.filter(t => !t._removed).map(({ _key, _removed, ...t }) => t) });
 const toggle = (arr: string[], v: string) => arr.includes(v) ? arr.filter(x => x !== v) : [...arr, v];
 const joinWords = (w: string[]) => w.length < 2 ? (w[0] || '') : `${w.slice(0, -1).join(', ')} and ${w[w.length - 1]}`;
 
 /** "Can view Models, Shared rules … · Can edit drafts of, submit and approve Integration." */
-function summary(t: Team, areas: string[], actions: string[]): string[] {
+function summary(t: Team, areas: string[], actions: string[], projectName: (id: string) => string): string[] {
   const groups = new Map<string, string[]>();
   for (const ar of areas) {
     const acts = actions.filter(a => (t.rights[ar] || []).includes(a));
@@ -40,6 +41,7 @@ function summary(t: Team, areas: string[], actions: string[]): string[] {
   const none = areas.filter(ar => !(t.rights[ar] || []).length).map(ar => AREA_LABEL[ar] || ar);
   if (none.length) out.push(`No access to ${joinWords(none)}.`);
   if (t.products.length) out.push(`Products limited to ${joinWords(t.products)}.`);
+  if (t.projects.length) out.push(`Works only in ${joinWords(t.projects.map(projectName))}; other projects can be viewed.`);
   return out;
 }
 const selfApproval = (t: Team, areas: string[]) => areas.filter(ar => (t.rights[ar] || []).includes('submit') && (t.rights[ar] || []).includes('approve'));
@@ -57,7 +59,7 @@ function TeamsPage() {
   const [sel, setSel] = useState<string>('');
   const [view, setView] = useState<'team' | 'compare'>('team');
   const [askModel, setAskModel] = useState(false);
-  const [teamTab, setTeamTab] = useState<'members' | 'permissions' | 'products'>('members');
+  const [teamTab, setTeamTab] = useState<'members' | 'permissions' | 'products' | 'projects'>('members');
   const [group, setGroup] = useState('');
   const [removedMember, setRemovedMember] = useState<{ team: string; userId: string } | null>(null);
   const load = (d: any) => { const c = { enabled: !!d.enabled, teams: (d.teams || []).map(withKey) }; setCfg(c); setSaved(JSON.stringify(strip(c))); setSel(s => c.teams.some((x: Team) => x._key === s) ? s : c.teams[0]?._key || ''); };
@@ -76,9 +78,11 @@ function TeamsPage() {
   const team = cfg.teams.find(x => x._key === sel && !x._removed);
   const patch = (key: string, p: Partial<Team>) => setCfg({ ...cfg, teams: cfg.teams.map(x => x._key === key ? { ...x, ...p } : x) });
   const live = cfg.teams.filter(x => !x._removed);
-  const addTeam = () => { const n = withKey({ id: '', name: `New team ${live.length + 1}`, ssoGroups: [], members: [], products: [], rights: {} }); setCfg({ ...cfg, teams: [...cfg.teams, n] }); setSel(n._key); setView('team'); };
+  const addTeam = () => { const n = withKey({ id: '', name: `New team ${live.length + 1}`, ssoGroups: [], members: [], products: [], projects: [], rights: Object.fromEntries(areas.map(a => [a, []])) }); setCfg({ ...cfg, teams: [...cfg.teams, n] }); setSel(n._key); setView('team'); };
   const addGroup = () => { const g = group.trim(); if (!team || !g || team.ssoGroups.some(x => x.toLowerCase() === g.toLowerCase())) { setGroup(''); return; } patch(team._key, { ssoGroups: [...team.ssoGroups, g] }); setGroup(''); };
   const ro = !admin;
+  const projects: { id: string; name: string }[] = data.resources?.projects || [];
+  const projectName = (id: string) => projects.find(p => p.id === id)?.name || 'a deleted project';
 
   return (
     <PageContent>
@@ -93,7 +97,7 @@ function TeamsPage() {
       {save.isError && <div className="mb-3"><Notice kind="error">{(save.error as any)?.message || 'Not saved'}</Notice></div>}
       {save.isSuccess && !dirty && <div className="mb-3"><Notice kind="success">Saved</Notice></div>}
 
-      {view === 'compare' ? <Compare teams={live} areas={areas} actions={actions} onOpen={k => { setSel(k); setView('team'); }} /> : (
+      {view === 'compare' ? <Compare teams={live} areas={areas} actions={actions} projectName={projectName} onOpen={k => { setSel(k); setView('team'); }} /> : (
       <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)] items-start">
         <div className="bg-white">
           <div className="h-12 px-4 flex items-center border-b border-[#e0e0e0] text-[16px]">Teams</div>
@@ -147,7 +151,7 @@ function TeamsPage() {
             </div>
           </Panel>
 
-          <div className="tabs-row" role="tablist">{(['members', 'permissions', 'products'] as const).map(v => <button key={v} type="button" role="tab" aria-selected={teamTab === v} onClick={() => setTeamTab(v)} className={`tab ${teamTab === v ? 'tab-active' : ''}`}>{v === 'members' ? `Members (${team.members.length})` : v === 'permissions' ? 'Permissions' : 'Products'}</button>)}</div>
+          <div className="tabs-row" role="tablist">{(['members', 'permissions', 'products', 'projects'] as const).map(v => <button key={v} type="button" role="tab" aria-selected={teamTab === v} onClick={() => setTeamTab(v)} className={`tab ${teamTab === v ? 'tab-active' : ''}`}>{v === 'members' ? `Members (${team.members.length})` : v === 'permissions' ? 'Permissions' : v === 'products' ? 'Products' : 'Projects'}</button>)}</div>
           {teamTab === 'members' && <>
           <Panel title={`Members (${team.members.length})`}>
             {admin && (
@@ -203,7 +207,7 @@ function TeamsPage() {
             <div className="mt-4 border-t border-[#e0e0e0] pt-3">
               <div className="text-[14px] text-[#161616] mb-1">What can this team do?</div>
               <ul className="text-[14px] text-[#525252] space-y-0.5" data-testid="team-summary">
-                {summary(team, areas, actions).map(s => <li key={s}>{s}</li>)}
+                {summary(team, areas, actions, projectName).map(s => <li key={s}>{s}</li>)}
               </ul>
             </div>
           </Panel>
@@ -229,6 +233,23 @@ function TeamsPage() {
             </div>
           </Panel>
           </>}
+          {teamTab === 'projects' &&
+          <Panel title={team.projects.length ? `Projects · limited to ${team.projects.length}` : 'Projects · all'}>
+            <table className="w-full text-[14px] table-fixed">
+              <thead><tr className="bg-[#e0e0e0] text-left"><th className="w-10 px-3" /><th className="h-10 px-3 font-semibold">Project</th></tr></thead>
+              <tbody>
+                <tr className="border-t border-[#e0e0e0]">
+                  <td className="px-3"><Tick disabled={ro || !team.projects.length} checked={!team.projects.length} onChange={() => patch(team._key, { projects: [] })} label={`${team.name} all projects`} /></td>
+                  <td className="h-10 px-3">All projects</td>
+                </tr>
+                {[...projects, ...team.projects.filter(id => !projects.some(p => p.id === id)).map(id => ({ id, name: 'Deleted project' }))].map(p => (
+                <tr key={p.id} className="border-t border-[#e0e0e0]">
+                  <td className="px-3"><Tick disabled={ro} checked={team.projects.includes(p.id)} onChange={() => patch(team._key, { projects: toggle(team.projects, p.id) })} label={`${team.name} project ${p.name}`} /></td>
+                  <td className="h-10 px-3 truncate">{p.name}</td>
+                </tr>))}
+              </tbody>
+            </table>
+          </Panel>}
         </div>
         )}
       </div>
@@ -248,7 +269,7 @@ function TeamsPage() {
   );
 }
 
-const SHORT: Record<string, string> = { view: 'View', use: 'Use', edit: 'Edit', submit: 'Submit', approve: 'Approve', release: 'Release', propose: 'Propose' };
+const SHORT: Record<string, string> = { view: 'View', use: 'Use', edit: 'Edit', submit: 'Submit', validate: 'Sign off', approve: 'Approve', release: 'Release', propose: 'Propose' };
 /** Labels from the access model: renamed system areas/actions and the custom ones. */
 function setLabels(v: any) {
   for (const a of v?.areas || []) if (!a.system || a.label) AREA_LABEL[a.key] = a.label;
@@ -258,7 +279,7 @@ function setLabels(v: any) {
     else if (a.label !== ({ view: 'View', use: 'Use', edit: 'Edit', submit: 'Submit', approve: 'Approve', release: 'Release', propose: 'Propose' } as any)[a.key]) SHORT[a.key] = a.label;
   }
 }
-function Compare({ teams, areas, actions, onOpen }: { teams: Team[]; areas: string[]; actions: string[]; onOpen: (k: string) => void }) {
+function Compare({ teams, areas, actions, projectName, onOpen }: { teams: Team[]; areas: string[]; actions: string[]; projectName: (id: string) => string; onOpen: (k: string) => void }) {
   return (
     <div className="bg-white overflow-x-auto">
       <table className="w-full min-w-[900px] text-[13px]">
@@ -279,6 +300,11 @@ function Compare({ teams, areas, actions, onOpen }: { teams: Team[]; areas: stri
               })}
             </tr>
           ))}
+          {([['Products', t => t.products], ['Projects', t => t.projects.map(projectName)]] as [string, (t: Team) => string[]][]).map(([head, of]) => (
+          <tr key={head} className="align-top border-b border-[#f4f4f4]">
+            <td className="px-3 py-2 text-[#525252]">{head}</td>
+            {teams.map(t => <td key={t._key} className="px-2 py-2 text-[#525252]">{of(t).join(', ') || 'All'}</td>)}
+          </tr>))}
           <tr className="align-top">
             <td className="px-3 py-2 text-[#525252]">Members</td>
             {teams.map(t => <td key={t._key} className="px-2 py-2 text-[#525252]">{t.members.length}{t.ssoGroups.length ? ` + ${t.ssoGroups.join(', ')}` : ''}</td>)}

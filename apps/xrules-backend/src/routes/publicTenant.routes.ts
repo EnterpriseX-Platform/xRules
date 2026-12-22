@@ -13,7 +13,8 @@ import { prisma } from '../config/database.js';
 import { validateApiKey } from '../services/apikeys.service.js';
 import { isReservedTenant, publicOrigin, GATEWAY_NAME, isCuid } from '../utils/public-url.js';
 import { callerText } from '../platform/served.js';
-import { handler as gateway, allow } from './gateway.routes.js';
+import { handler as gateway } from './gateway.routes.js';
+import { overLimit, RATE_LIMITED } from '../middleware/rateLimit.js';
 
 const r = Router();
 const notFound = (res: Response) => res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Not found' } });
@@ -48,6 +49,15 @@ async function keyOf(req: Request, res: Response) {
   (req as any).apiKeyPrefix = k.prefix;
   if (k.workspaceId !== (req as any).apiTenantId) { notFound(res); return null; }
   return k;
+}
+
+/** The key of a call that runs something: Execute scope, not limited to chosen REST APIs, and inside its calls a minute. */
+async function keyToRun(req: Request, res: Response) {
+  const k = await keyOf(req, res); if (!k) return null;
+  const no = (status: number, error: { code: string; message: string }) => { res.status(status).json({ error }); return null; };
+  if (!k.scopes?.includes('execute')) return no(403, { code: 'FORBIDDEN', message: 'API key needs the execute scope' });
+  if (k.specIds?.length || k.operationIds?.length) return no(403, { code: 'KEY_LIMITED_TO_APIS', message: 'This API key may only call its REST APIs' });
+  return overLimit(req, res, k) ? no(429, RATE_LIMITED) : k;
 }
 
 const origin = (req: Request) => publicOrigin(`${req.protocol}://${req.get('host')}`);
@@ -89,9 +99,10 @@ async function decide(req: Request, res: Response, next: NextFunction, name: str
     if (p == null) {
       // no API under that name: a published rule with that name (slug or alias) answers, as /api/v1/rules/{id}/execute did
       if (name === GATEWAY_NAME) return notFound(res);
+      // the key first: without one the answer does not tell which names exist
+      const k = await keyOf(req, res); if (!k) return;
       const rule = await prisma.rule.findFirst({ where: { status: { not: 'ARCHIVED' }, versions: { some: { status: 'PUBLISHED' } }, OR: [{ slug: name }, { alias: name }], project: { workspace: { slug: req.params.tenant } } } as any, select: { id: true } });
       if (!rule) return notFound(res);
-      const k = await keyOf(req, res); if (!k) return;
       req.url = `/v1/rules/${rule.id}/execute`;                  // handed on to publicExecute.routes (mounted at /api/v1)
       return next();
     }
@@ -169,8 +180,7 @@ r.post('/:tenant/:ver/outcomes', urlTenant, async (req, res, next) => {
 
 r.post('/:tenant/:ver/scores/:name', urlTenant, async (req, res, next) => {
   try {
-    const k = await keyOf(req, res); if (!k) return;
-    if (!k.scopes?.includes('execute')) { res.status(403).json({ error: { code: 'FORBIDDEN', message: 'API key needs the execute scope' } }); return; }
+    const k = await keyToRun(req, res); if (!k) return;
     const S = await import('../platform/scorecards.js');
     const body = req.body?.input ?? req.body?.data ?? req.body;
     res.json(await S.score(req.params.name, req.query.v as string, body, { workspaceId: k.workspaceId }));
@@ -181,13 +191,7 @@ const MAX_PREDICT_ROWS = 10_000;
 r.post('/:tenant/:ver/predictions/:name', urlTenant, async (req, res, next) => {
   const fail = (status: number, code: string, message: string, details?: any) => { res.status(status).json({ error: { code, message, ...(details?.length && { details }) } }); };
   try {
-    const k = await keyOf(req, res); if (!k) return;
-    if (!k.scopes?.includes('execute')) return fail(403, 'FORBIDDEN', 'API key needs the execute scope');
-    // a key limited to chosen REST APIs may call only those, as for rules and flows
-    if (k.specIds?.length || k.operationIds?.length) return fail(403, 'KEY_LIMITED_TO_APIS', 'This API key may only call its REST APIs');
-    const rl = allow(k.keyId, k.rateLimitPerMin || 600);
-    res.setHeader('X-RateLimit-Remaining', String(rl.left));
-    if (!rl.ok) return fail(429, 'RATE_LIMITED', 'Too many requests, try again next minute');
+    const k = await keyToRun(req, res); if (!k) return;
     const rows = req.body?.rows;
     if (!Array.isArray(rows) || !rows.length) return fail(400, 'INVALID_REQUEST', 'Body must be { "rows": [ { field: value } ] }');
     if (rows.length > MAX_PREDICT_ROWS) return fail(413, 'TOO_MANY_ITEMS', `At most ${MAX_PREDICT_ROWS.toLocaleString('en-US')} rows per call`);

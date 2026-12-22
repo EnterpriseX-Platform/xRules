@@ -1,7 +1,7 @@
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
-import { assertProjectAccess } from './_access.js';
+import { assertEdit, assertProjectAccess } from './_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 function format(d: any) {
@@ -32,7 +32,8 @@ export async function create(
   user: AuthUser,
 ) {
   if (!data.name || !data.projectId) throw new ValidationError('name, projectId required');
-  await assertProjectAccess(data.projectId, user, 'write');
+  const p = await assertEdit(data.projectId, user, 'data');
+  data = { ...data, projectId: p.id };
   const baseSlug = generateSlug(data.name);
   let slug = baseSlug, counter = 1;
   while (await prisma.dataset.findUnique({ where: { projectId_slug: { projectId: data.projectId, slug } } })) {
@@ -52,7 +53,7 @@ export async function create(
 export async function update(id: string, data: any, user: AuthUser) {
   const d = await prisma.dataset.findUnique({ where: { id } });
   if (!d) throw new NotFoundError('Dataset');
-  await assertProjectAccess(d.projectId, user, 'write');
+  await assertEdit(d.projectId, user, 'data');
   const update: any = {};
   for (const k of ['name', 'format', 'inline', 'uri', 'schema']) if (data[k] !== undefined) update[k] = data[k];
   if (data.inline) update.rowCount = Array.isArray(data.inline) ? data.inline.length : 0;
@@ -62,6 +63,6 @@ export async function update(id: string, data: any, user: AuthUser) {
 export async function remove(id: string, user: AuthUser) {
   const d = await prisma.dataset.findUnique({ where: { id } });
   if (!d) throw new NotFoundError('Dataset');
-  await assertProjectAccess(d.projectId, user, 'write');
+  await assertEdit(d.projectId, user, 'data');
   await prisma.dataset.delete({ where: { id } });
 }

@@ -9,7 +9,9 @@
 // A term whose path starts with "item." makes the rule run once per line in input.items and report lineId.
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
-import { assertProjectAccess } from '../services/_access.js';
+import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
+import { assertEditAny, RULE_AREAS } from '../services/edit-any.js';
+import { changesOf } from '../utils/changes.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 export interface Term { term: string; path: string; type: string; values: string[] }
@@ -109,6 +111,12 @@ export function compile(ast: Ast): string {
 }
 
 // ---------------------------------------------------------------- persistence
+// Words belong to the data area: changing or removing one changes what every rule reads. A missing word (or a missing value of
+// a list) is made while someone writes a rule, by the editor itself, so whoever may write rules may add it: without that a
+// person with the right to a product could not write its rules.
+const mayAdd = (projectId: string, user: AuthUser) => assertEditAny(projectId, user, ['data', ...RULE_AREAS]);
+const log = async (projectId: string, user: AuthUser, action: string, id: string, meta: any) => (await import('../services/governance.service.js')).audit(projectId, user, action, 'word', id, meta);
+const FIELDS = ['term', 'path', 'type', 'values', 'description', 'unit', 'valueSetId', 'aggregate'];
 export async function terms(projectId: string): Promise<Term[]> {
   return (await prisma.vocabularyTerm.findMany({ where: { projectId, deletedAt: null } })).map(t => ({ term: t.term, path: t.path, type: t.type, values: t.values }));
 }
@@ -128,21 +136,27 @@ export async function listTerms(projectIdOrSlug: string, user: AuthUser) {
   });
 }
 export async function upsertTerm(data: { id?: string; projectId: string; term: string; path: string; type?: string; values?: string[]; description?: string; unit?: string; valueSetId?: string | null; aggregate?: any }, user: AuthUser) {
-  const p = await assertProjectAccess(data.projectId, user, 'write');
+  if (!data.projectId) throw new ValidationError('projectId required');
+  const p = await mayAdd(data.projectId, user);
   if (!data.term?.trim() || !data.path?.trim()) throw new ValidationError('term and path required');
   if (/[\s]/.test(data.path)) throw new ValidationError('path must not contain spaces');
   const fields: any = { term: data.term.trim(), path: data.path.trim(), type: data.type || 'text', values: data.values || [], description: data.description, unit: data.unit?.trim() || null };
   if ('valueSetId' in data) fields.valueSetId = data.valueSetId || null;
   if ('aggregate' in data) { fields.aggregate = data.aggregate || null; if (data.aggregate && !fields.path.startsWith('@')) fields.path = `@${fields.path}`; if (data.aggregate) fields.type = 'number'; }
   const clash = await prisma.vocabularyTerm.findFirst({ where: { projectId: p.id, term: fields.term, deletedAt: null, ...(data.id ? { NOT: { id: data.id } } : {}) } });
+  if (data.id || clash) await assertEdit(p.id, user, 'data');   // an existing word changes
   if (data.id) {
     if (clash) throw new ValidationError(`"${fields.term}" is already a term`);
     const t = await prisma.vocabularyTerm.findFirst({ where: { id: data.id, projectId: p.id, deletedAt: null } }); if (!t) throw new NotFoundError('Term');
     // a removed term may still hold the name: free it
     await prisma.vocabularyTerm.updateMany({ where: { projectId: p.id, term: fields.term, NOT: { deletedAt: null } }, data: { term: `${fields.term} (removed ${Date.now()})` } });
-    return prisma.vocabularyTerm.update({ where: { id: t.id }, data: fields });
+    const out = await prisma.vocabularyTerm.update({ where: { id: t.id }, data: fields });
+    await log(p.id, user, 'word.update', t.id, { name: out.term, changes: changesOf(t, out, FIELDS) });
+    return out;
   }
-  return prisma.vocabularyTerm.upsert({ where: { projectId_term: { projectId: p.id, term: fields.term } }, create: { projectId: p.id, ...fields }, update: { ...fields, deletedAt: null } });
+  const out = await prisma.vocabularyTerm.upsert({ where: { projectId_term: { projectId: p.id, term: fields.term } }, create: { projectId: p.id, ...fields }, update: { ...fields, deletedAt: null } });
+  await log(p.id, user, clash ? 'word.update' : 'word.create', out.id, { name: out.term, path: out.path, ...(clash && { changes: changesOf(clash, out, FIELDS) }) });
+  return out;
 }
 /** Make sure every field a rule uses has a term; missing ones get the field name as a temporary term. */
 export async function ensureTerms(data: { projectId: string; fields: { path: string; type?: string }[] }, user: AuthUser) {
@@ -150,28 +164,32 @@ export async function ensureTerms(data: { projectId: string; fields: { path: str
   const all = await prisma.vocabularyTerm.findMany({ where: { projectId: p.id } });
   const have = all.filter(t => !t.deletedAt);
   const typeOf = (t?: string) => t === 'number' || t === 'integer' ? 'number' : t === 'boolean' ? 'boolean' : t === 'date' ? 'date' : 'text';
-  for (const f of data.fields || []) {
-    const path = String(f.path || '').trim(); if (!path || /\s/.test(path)) continue;
-    if (have.some(t => t.path === path)) continue;
+  const missing = (data.fields || []).map(f => ({ ...f, path: String(f.path || '').trim() })).filter(f => f.path && !/\s/.test(f.path) && !have.some(t => t.path === f.path));
+  if (missing.length) await mayAdd(p.id, user);
+  for (const f of missing) {
+    const path = f.path; if (have.some(t => t.path === path)) continue;
     let term = path, i = 2; while (all.some(t => t.term === term)) term = `${path} ${i++}`;
     const made = await prisma.vocabularyTerm.create({ data: { projectId: p.id, term, path, type: typeOf(f.type) } }); have.push(made); all.push(made);
   }
+  if (missing.length) await log(p.id, user, 'word.create', p.id, { name: missing.map(f => f.path).join(', ').slice(0, 500), whileEditing: true });
   return have.sort((a, b) => a.term.localeCompare(b.term));
 }
 /** Removing a term stamps it; rules that use its path keep working and show the field name. */
 export async function deleteTerm(id: string, user: AuthUser) {
   const t = await prisma.vocabularyTerm.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Term');
-  await assertProjectAccess(t.projectId, user, 'write'); await prisma.vocabularyTerm.update({ where: { id }, data: { deletedAt: new Date() } });
+  await assertEdit(t.projectId, user, 'data'); await prisma.vocabularyTerm.update({ where: { id }, data: { deletedAt: new Date() } });
+  await log(t.projectId, user, 'word.remove', id, { name: t.term, path: t.path });
 }
 /** Create or update many terms in one call (Import). Same rules as one term; a term name already used updates that term. */
 export async function bulkTerms(data: { projectId: string; terms: { term: string; path: string; type?: string; values?: string[]; unit?: string; valueSetId?: string }[] }, user: AuthUser) {
-  const p = await assertProjectAccess(data.projectId, user, 'write');
+  const p = await assertEdit(data.projectId, user, 'data');
   const list = (data.terms || []).map(t => ({ term: String(t.term || '').trim(), path: String(t.path || '').trim(), type: t.type || 'text', values: (t.values || []).map(String).slice(0, 50), unit: t.unit?.trim() || null, ...(t.valueSetId ? { valueSetId: t.valueSetId } : {}) }));
   const bad = list.filter(t => !t.term || !t.path || /\s/.test(t.path));
   if (bad.length) throw new ValidationError(`${bad.length} row${bad.length === 1 ? '' : 's'} need a term and a data path without spaces`);
   const names = new Set<string>(); for (const t of list) { if (names.has(t.term)) throw new ValidationError(`"${t.term}" is used twice`); names.add(t.term); }
   if (list.length > 2000) throw new ValidationError('At most 2,000 terms at once');
   const done = await prisma.$transaction(list.map(t => prisma.vocabularyTerm.upsert({ where: { projectId_term: { projectId: p.id, term: t.term } }, create: { projectId: p.id, ...t }, update: { ...t, deletedAt: null } })));
+  await log(p.id, user, 'word.import', p.id, { count: done.length, words: list.slice(0, 50).map(t => t.term) });
   return { created: done.length };
 }
 /** Suggest paths that have no term yet, from the inputs of test cases and recent executions. */
@@ -200,19 +218,27 @@ export async function check(projectIdOrSlug: string, sentence: string, user: Aut
 
 /** Save a sentence as a (draft) SCRIPT rule. Re-saving the same name updates the draft. */
 export async function saveRule(data: { projectId: string; name: string; sentence: string; description?: string }, user: AuthUser) {
-  const p = await assertProjectAccess(data.projectId, user, 'write');
+  const p = await assertProjectAccess(data.projectId, user, 'write');   // the right on the rule is checked below, for the one it writes
   const r = parse(data.sentence, await terms(p.id));
   if (!r.ast) throw new ValidationError(r.errors.map(e => e.message).join(' · '));
   const definition = { language: 'rule-sentence', sentence: verbalize(r.ast), ast: r.ast, source: compile(r.ast) };
   const slug = data.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `rule-${Date.now()}`;
   const existing = await prisma.rule.findFirst({ where: { projectId: p.id, slug } });
-  if (existing) return prisma.rule.update({ where: { id: existing.id }, data: { definition: definition as any, description: data.description, status: 'DRAFT' } });
+  const R = await import('../services/rules.service.js');
+  if (existing) {
+    // it goes through the same door as any edit: right on that rule, locks, a live rule keeps running while this is its draft
+    await assertEditItem('rule', existing.id, user);
+    if ((existing.definition as any)?.language !== 'rule-sentence') throw new ValidationError(`There is already a rule named "${existing.name}": give this one another name`);
+    await R.updateRule(existing.id, { definition, description: data.description }, user);
+    return prisma.rule.findUniqueOrThrow({ where: { id: existing.id } });
+  }
+  await R.assertNewRule(p.id, { type: 'SCRIPT' }, user);
   return prisma.rule.create({ data: { projectId: p.id, name: data.name, slug, type: 'SCRIPT', definition: definition as any, description: data.description, createdById: user.userId } as any });
 }
 
 /** A value typed in a rule that the word's list does not have yet: add it to the word's value set, else to its allowed values. */
 export async function addValue(data: { projectId: string; path: string; value: string }, user: AuthUser) {
-  const p = await assertProjectAccess(data.projectId, user, 'write');
+  const p = await mayAdd(data.projectId, user);
   const value = String(data.value ?? '').trim();
   if (!value) throw new ValidationError('A value is needed');
   if (value.length > 200) throw new ValidationError('A value is at most 200 characters');
@@ -223,8 +249,10 @@ export async function addValue(data: { projectId: string; path: string; value: s
     if (!vs) throw new NotFoundError('List of values');
     const rows = ((vs.rows as any[]) || []);
     if (!rows.some(r => String(r.code) === value)) await prisma.valueSet.update({ where: { id: vs.id }, data: { rows: [...rows, { code: value, label: value, extra: Object.fromEntries((vs.columns || []).map(c => [c, null])) }] as any, version: vs.version + 1 } });
+    await log(p.id, user, 'word.value_add', t.id, { name: t.term, list: vs.name, value });
     return { added: value, list: vs.name, word: t.term };
   }
   if (!t.values.includes(value)) await prisma.vocabularyTerm.update({ where: { id: t.id }, data: { values: [...t.values, value] } });
+  await log(p.id, user, 'word.value_add', t.id, { name: t.term, value });
   return { added: value, list: t.term, word: t.term };
 }

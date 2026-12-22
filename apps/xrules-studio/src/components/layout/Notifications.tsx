@@ -1,5 +1,6 @@
 'use client';
-// Header bell: what happened to you — approvals assigned to you, your requests approved or sent back, alerts firing.
+// Header bell: what this person can act on (approvals, releases, promotions, data requests: the same feed as My work),
+// what happened to what they asked for, and alerts firing.
 // The count is plain text (no coloured badge). Seen items are remembered in this browser.
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
@@ -16,6 +17,10 @@ export function Notifications() {
   const items: { id: string; text: string; href: string; at?: string }[] = [
     ...((h?.toApprove || []) as any[]).map(r => ({ id: `a:${r.id}`, text: `Waiting for you: ${r.title}`, href: `/p/${r.projectId}/approvals?review=${r.id}`, at: r.createdAt })),
     ...((h?.myRequests || []) as any[]).filter(r => r.status === 'APPROVED' || r.status === 'REJECTED').map(r => ({ id: `m:${r.id}`, text: `${r.title} ${r.status === 'APPROVED' ? 'was approved' : 'was sent back'}`, href: `/p/${r.projectId}/approvals?review=${r.id}`, at: r.decidedAt })),
+    ...((h?.toRelease || []) as any[]).map(r => ({ id: `r:${r.projectId}:${r.count}:${(r.items || []).join()}`, text: `Approved and not in a release: ${r.count} in ${r.project}`, href: `/p/${r.projectId}/releases` })),
+    ...((h?.toPromote || []) as any[]).map(r => ({ id: `p:${r.releaseId}:${r.to}`, text: `${r.release} can go to ${r.to}`, href: `/p/${r.projectId}/releases`, at: r.createdAt })),
+    ...((h?.dataRequests || []) as any[]).map(d => ({ id: `d:${d.id}`, text: `Data asked for: ${d.term}`, href: '/my-work', at: d.createdAt })),
+    ...((h?.dataReady || []) as any[]).map(d => ({ id: `dr:${d.id}`, text: d.status === 'DECLINED' ? `${d.term} will not come: ${d.answer || 'no answer given'}` : `${d.term} is ready to use`, href: d.status === 'DECLINED' ? '/my-work' : `/p/${d.projectId}/vocabulary`, at: d.doneAt })),
     ...(((alerts as any)?.items || []) as any[]).map(a => ({ id: `al:${a.id}`, text: `Alert: ${a.rule?.name || a.message || 'fired'}`, href: '/monitor/alerts', at: a.startedAt })),
   ];
   let seen: string[] = []; try { seen = JSON.parse(localStorage.getItem(SEEN) || '[]'); } catch {}
@@ -32,6 +37,7 @@ export function Notifications() {
         <div className="h-10 px-4 flex items-center text-[14px] font-semibold border-b border-[#e0e0e0]">Notifications</div>
         {!items.length && <div className="px-4 py-5 text-[14px] text-[#525252]">Nothing new</div>}
         {items.map(i => <Link key={i.id} prefetch={false} href={i.href} onClick={() => setOpen(false)} className="block px-4 py-3 border-b border-[#e0e0e0] text-[14px] text-[#161616] hover:bg-[#e8e8e8] hover:no-underline">{i.text}{i.at && <span className="block text-[12px] text-[#6f6f6f]">{new Date(i.at).toLocaleString()}</span>}</Link>)}
+        <Link prefetch={false} href="/my-work" onClick={() => setOpen(false)} className="sticky bottom-0 block h-10 leading-10 px-4 bg-white border-t border-[#e0e0e0] text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">See all</Link>
       </div>}
     </div>
   );

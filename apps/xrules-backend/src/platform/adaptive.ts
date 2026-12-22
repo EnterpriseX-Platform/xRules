@@ -12,9 +12,8 @@
 //   /api/v1/adaptive/outcomes with an API key) — stored on the decision and learnt by that offer's model.
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError, ForbiddenError } from '../utils/errors.js';
-import { assertProjectAccess } from '../services/_access.js';
+import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
-import { hasTeam, TEAMS } from './teams.js';
 import * as L from './adaptive-learner.js';
 
 type AdaptiveCfg = { kind: 'adaptive'; offer?: string; predictors: L.Predictor[]; positives?: string[]; prior?: number };
@@ -23,6 +22,11 @@ type NboCfg = { kind: 'nbo'; offers: Offer[]; topN?: number; contact?: { maxOffe
 
 const cfgOf = (m: any) => (m?.config || {}) as any;
 const stateOf = (m: any): L.State => ({ ...L.emptyState(), ...((m?.metadata as any)?.state || {}) });
+const log = async (m: { id: string; projectId: string; name: string }, user: AuthUser, action: string, meta: any = {}) =>
+  (await import('../services/governance.service.js')).audit(m.projectId, user, action, 'model', m.id, { name: m.name, ...meta });
+/** What a person may do with the models of a project: make them (models edit) or validate them. */
+const may = async (user: AuthUser, projectId: string, action: 'edit' | 'validate') =>
+  action === 'edit' ? assertEdit(projectId, user, 'models').then(() => true, () => false) : (await (await import('../services/access.service.js')).can(user, 'models', 'validate', { projectId })).allowed;
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'model';
 
 async function modelOf(id: string, kind: 'adaptive' | 'nbo') {
@@ -47,10 +51,10 @@ export async function list(projectId: string, user: AuthUser) {
 export async function create(body: { projectId: string; name: string; offer?: string; predictors: L.Predictor[]; positives?: string[]; prior?: number }, user: AuthUser) {
   if (!body?.projectId || !body?.name) throw new ValidationError('projectId and name are required');
   if (!Array.isArray(body.predictors) || !body.predictors.length) throw new ValidationError('At least one predictor is needed');
-  await assertProjectAccess(body.projectId, user, 'write');
-  if (!(await hasTeam(user, body.projectId, TEAMS.RISK))) throw new ForbiddenError('Only Risk Modeling makes adaptive models');
+  const p = await assertEdit(body.projectId, user, 'models'); body = { ...body, projectId: p.id };
   const config: AdaptiveCfg = { kind: 'adaptive', offer: body.offer, predictors: body.predictors, positives: body.positives, prior: body.prior ?? 0.05 };
   const m = await prisma.model.create({ data: { projectId: body.projectId, name: body.name, slug: `${slug(body.name)}-${Date.now().toString(36)}`, type: 'ML', config: config as any, metadata: { state: L.emptyState() } as any, createdById: user.userId, status: 'ACTIVE' } });
+  await log(m, user, 'model.create', { type: 'adaptive', offer: body.offer || null });
   return get(m.id, user);
 }
 
@@ -67,7 +71,7 @@ export async function get(id: string, user: AuthUser) {
     learning: L.summary(s), curve: s.curve, predictors: L.predictorReport(s, c.predictors),
     snapshots: snaps.map(x => ({ version: x.version, status: x.status === 'PUBLISHED' ? 'Live' : x.status === 'READY' ? 'Waiting for Model Validation' : x.status === 'RETIRED' ? 'Replaced' : x.status === 'FAILED' ? 'Sent back' : x.status,
       ...((x.report as any)?.summary || {}), madeBy: email(x.createdById), madeAt: x.createdAt, approvedBy: email((x.report as any)?.approvedById), approvedAt: x.publishedAt, note: (x.report as any)?.note || x.error || null })),
-    canApprove: await hasTeam(user, m.projectId, TEAMS.MV), canEdit: await hasTeam(user, m.projectId, TEAMS.RISK),
+    canApprove: await may(user, m.projectId, 'validate'), canEdit: await may(user, m.projectId, 'edit'),
   };
 }
 
@@ -95,15 +99,14 @@ export async function learnRows(modelId: string, rows: { input: any; outcome: st
 }
 
 export async function learnFromApi(modelId: string, rows: any[], user: AuthUser) {
-  const m = await modelOf(modelId, 'adaptive'); await assertProjectAccess(m.projectId, user, 'write');
+  await modelOf(modelId, 'adaptive'); await assertEditItem('model', modelId, user);
   if (!Array.isArray(rows) || !rows.length) throw new ValidationError('rows: [{ input, outcome }] is required');
   return learnRows(modelId, rows);
 }
 
 /** Freeze the learning state as a new snapshot, sent to Model Validation. */
 export async function snapshot(modelId: string, body: { note?: string }, user: AuthUser) {
-  const m = await modelOf(modelId, 'adaptive'); await assertProjectAccess(m.projectId, user, 'write');
-  if (!(await hasTeam(user, m.projectId, TEAMS.RISK))) throw new ForbiddenError('Only Risk Modeling takes snapshots');
+  const m = await modelOf(modelId, 'adaptive'); await assertEditItem('model', modelId, user);
   const s = stateOf(m); const c = cfgOf(m) as AdaptiveCfg;
   if (!(s.pos + s.neg)) throw new ValidationError('The model has not learnt from any outcome yet');
   const last = await prisma.modelVersion.findFirst({ where: { modelId }, orderBy: { version: 'desc' } });
@@ -112,17 +115,19 @@ export async function snapshot(modelId: string, body: { note?: string }, user: A
     config: { kind: 'adaptive-snapshot', predictors: c.predictors, prior: c.prior ?? 0.05 } as any,
     report: { summary: L.summary(s), predictors: L.predictorReport(s, c.predictors).map(p => ({ name: p.name, auc: p.auc, active: p.active })), note: body?.note || null } as any,
     artifact: Buffer.from(JSON.stringify(s)) } });
+  await log(m, user, 'model.snapshot', { version });
   return get(modelId, user);
 }
 
 /** Model Validation approves (never the person who took it) or sends back a snapshot. Approved = live. */
 export async function decideSnapshot(modelId: string, version: number, body: { decision: 'approve' | 'reject'; note?: string }, user: AuthUser) {
   const m = await modelOf(modelId, 'adaptive'); await assertProjectAccess(m.projectId, user);
-  if (!(await hasTeam(user, m.projectId, TEAMS.MV))) throw new ForbiddenError('Only Model Validation approves snapshots');
+  if (!(await may(user, m.projectId, 'validate'))) throw new ForbiddenError('Only someone who may sign off models decides on a snapshot');
   const v = await prisma.modelVersion.findFirst({ where: { modelId, version: Number(version) } });
   if (!v) throw new NotFoundError('Snapshot');
   if (v.status !== 'READY') throw new ValidationError(`Snapshot ${v.version} is not waiting for approval`);
-  if (v.createdById === user.userId) throw new ForbiddenError('You took this snapshot; someone else approves it');
+  const ws = (await prisma.project.findUnique({ where: { id: m.projectId }, select: { workspaceId: true } }))?.workspaceId;
+  if (v.createdById === user.userId && !(await (await import('../services/testmode.service.js')).sodBypass(user, ws, 'own snapshot'))) throw new ForbiddenError('You took this snapshot; someone else approves it');
   const report = { ...((v.report as any) || {}), approvedById: user.userId, note: body?.note || (v.report as any)?.note || null };
   if (body?.decision === 'approve') {
     // one step: the old snapshot never leaves live without the new one taking its place
@@ -133,6 +138,7 @@ export async function decideSnapshot(modelId: string, version: number, body: { d
   } else {
     await prisma.modelVersion.update({ where: { id: v.id }, data: { status: 'FAILED', error: body?.note || 'Sent back by Model Validation', report: report as any } });
   }
+  await log(m, user, body?.decision === 'approve' ? 'model.publish' : 'model.reject', { version: v.version, note: body?.note || null });
   return get(modelId, user);
 }
 
@@ -172,14 +178,16 @@ function checkSet(c: any): NboCfg {
 
 export async function createSet(body: { projectId: string; name: string } & Partial<NboCfg>, user: AuthUser) {
   if (!body?.projectId || !body?.name) throw new ValidationError('projectId and name are required');
-  await assertProjectAccess(body.projectId, user, 'write');
+  const p = await assertEdit(body.projectId, user, 'models'); body = { ...body, projectId: p.id };
   const m = await prisma.model.create({ data: { projectId: body.projectId, name: body.name, slug: `${slug(body.name)}-${Date.now().toString(36)}`, type: 'ML', config: checkSet(body) as any, createdById: user.userId, status: 'ACTIVE' } });
+  await log(m, user, 'model.create', { type: 'offer set', offers: (body.offers || []).length });
   return getSet(m.id, user);
 }
 
 export async function updateSet(id: string, body: Partial<NboCfg> & { name?: string }, user: AuthUser) {
-  const m = await modelOf(id, 'nbo'); await assertProjectAccess(m.projectId, user, 'write');
+  const m = await modelOf(id, 'nbo'); await assertEditItem('model', id, user);
   await prisma.model.update({ where: { id }, data: { name: body.name || m.name, config: checkSet({ ...cfgOf(m), ...body }) as any } });
+  await log(m, user, 'model.update', { changed: Object.keys(body) });
   return getSet(id, user);
 }
 

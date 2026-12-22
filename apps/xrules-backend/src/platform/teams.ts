@@ -3,6 +3,8 @@
 // each team is checked by the right that defines it, so an Admin-configured matrix decides.
 import { prisma } from '../config/database.js';
 import type { AuthUser } from '../middleware/auth.js';
+import type { Action, Area, Ctx } from '../services/access.service.js';
+import { assertEdit, assertEditItem, assertProjectAccess, type Permission } from '../services/_access.js';
 
 export const TEAMS = {
   RISK: 'Risk Modeling', MV: 'Model Validation', CP: 'Credit Policy', APPROVER: 'Policy Approver',
@@ -46,6 +48,32 @@ export async function hasTeam(user: AuthUser, projectId: string, team: string, p
     if (team === TEAMS.AUDIT) return true;
     return m.role !== 'VIEWER';
   }
+}
+
+/**
+ * A change that only a project administrator may make as long as nobody is in a team (connections, environments, releases):
+ * people in teams need their team's right instead, people in no team stay administrators of the project.
+ */
+export async function assertRight(projectId: string, user: AuthUser, area: Area, action: Action, o: Omit<Ctx, 'projectId' | 'workspaceId'> & { alone?: Permission } = {}) {
+  const { alone = 'admin', ...ctx } = o;
+  const p = await assertProjectAccess(projectId, user);
+  const { teamsOf } = await import('../services/access.service.js');
+  // a System Administrator in a fix session works everywhere, also without a team
+  const write = (await teamsOf(p.workspaceId, user)).length || await (await import('../services/breakglass.service.js')).activeSession(p.workspaceId, user.userId).catch(() => null);
+  return assertEdit(p.id, user, area, { ...ctx, action, perm: write ? 'write' : alone });
+}
+
+/**
+ * Who may put a flow or an API live: whoever may submit or edit it. An approved request is the authority by itself: it goes live
+ * on behalf of the person who submitted it, also when their team changed while it waited (assertPublishable checks what was approved).
+ */
+export async function assertPublisher(targetType: 'decision_flow' | 'api_spec', targetId: string, projectId: string, user: AuthUser) {
+  const { reviewRequired } = await import('../services/governance.service.js');
+  if (await reviewRequired(projectId)) {
+    const ok = await prisma.reviewRequest.findFirst({ where: { projectId, targetType, targetId, status: 'APPROVED' }, orderBy: { decidedAt: 'desc' }, select: { submittedBy: true } });
+    if (ok && ok.submittedBy === (user.email || user.userId)) { await assertProjectAccess(projectId, user, 'write'); return; }
+  }
+  await assertEditItem(targetType, targetId, user, { action: 'submit' }).catch(() => assertEditItem(targetType, targetId, user));
 }
 
 /** The teams a user acts for in a project (for buttons on the gate). */

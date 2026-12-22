@@ -257,20 +257,27 @@ export async function execSteps(prep: PreparedSteps, input: any, set: ReturnType
 
 /** Bring in many cases at once: each row has input words and expected results (by data path). */
 export async function importCases(data: { projectId?: string; topicId?: string; rows: { name?: string; input: any; expected: Record<string, any> }[]; replace?: boolean }, user: any) {
-  const { assertProjectAccess } = await import('../services/_access.js');
+  const { assertEdit, assertEditItem } = await import('../services/_access.js');
   let projectId = data.projectId; let targetType = 'project'; let targetId: string | undefined = undefined;
   if (data.topicId) { const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Topic'); projectId = t.projectId; targetType = 'topic'; targetId = t.id; }
-  const p = await assertProjectAccess(String(projectId), user, 'write');
+  const p = targetId ? await assertEditItem('topic', targetId, user) : await assertEdit(String(projectId), user, 'products');
   targetId ||= p.id;
-  if (data.replace) await prisma.testCase.updateMany({ where: { deletedAt: null, targetType, targetId }, data: { deletedAt: new Date(), deletedBy: user.userId } });
+  const gone = data.replace ? await prisma.testCase.findMany({ where: { deletedAt: null, targetType, targetId }, select: { id: true } }) : [];
+  if (gone.length) await (await import('./testing.js')).stampCases(gone.map(c => c.id), user, true);
+  const out = await writeCases({ projectId: p.id, targetType, targetId, rows: data.rows });
+  await (await import('../services/governance.service.js')).audit(p.id, user, 'case.import', targetType, targetId, { ...out, removed: gone.length });
+  return out;
+}
+/** The cases themselves, without the check: for a project that is being filled by the system (template, import). */
+export async function writeCases({ projectId, targetType, targetId, rows }: { projectId: string; targetType: string; targetId: string; rows: { name?: string; input: any; expected: Record<string, any> }[] }) {
   const existing = await prisma.testCase.findMany({ where: { deletedAt: null, targetType, targetId }, select: { id: true, name: true } });
   let created = 0, updated = 0;
-  for (const [i, row] of (data.rows || []).entries()) {
+  for (const [i, row] of (rows || []).entries()) {
     const name = String(row.name || `Case ${i + 1}`).trim().slice(0, 200);
     const expectations = Object.entries(row.expected || {}).filter(([, v]) => v !== '' && v !== null && v !== undefined).map(([path, value]) => ({ kind: 'equals', path, value }));
     const hit = existing.find(e => e.name === name);
     if (hit) { await prisma.testCase.update({ where: { id: hit.id }, data: { input: row.input ?? {}, expectations: expectations as any, lastStatus: 'PENDING' } }); updated++; }
-    else { await prisma.testCase.create({ data: { name, projectId: p.id, targetType, targetId, input: row.input ?? {}, expectations: expectations as any } }); created++; }
+    else { await prisma.testCase.create({ data: { name, projectId, targetType, targetId, input: row.input ?? {}, expectations: expectations as any } }); created++; }
   }
   return { created, updated };
 }
@@ -302,10 +309,5 @@ export function byDependency(ids: string[], rules: any[]): string[] {
 
 /** Remove (stamp) or bring back several test cases at once. */
 export async function stampCases(ids: any, user: any, remove: boolean) {
-  const { assertProjectAccess } = await import('../services/_access.js');
-  const list = (Array.isArray(ids) ? ids : []).map(String).slice(0, 5000);
-  const cases = await prisma.testCase.findMany({ where: { id: { in: list } }, select: { id: true, projectId: true } });
-  for (const pid of Array.from(new Set(cases.map(c => c.projectId)))) await assertProjectAccess(String(pid), user, 'write');
-  const r = await prisma.testCase.updateMany({ where: { id: { in: cases.map(c => c.id) } }, data: remove ? { deletedAt: new Date(), deletedBy: user.userId } : { deletedAt: null, deletedBy: null } });
-  return { count: r.count };
+  return (await import('./testing.js')).stampCases(ids, user, remove);
 }

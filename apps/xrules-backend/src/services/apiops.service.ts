@@ -7,7 +7,7 @@
 import YAML from 'yaml';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
-import { assertProjectAccess } from './_access.js';
+import { assertEditItem, assertProjectAccess } from './_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { publicOrigin, isCuid } from '../utils/public-url.js';
 import { diff, flatten, forAjv, to31, type Change } from '../utils/jsonschema.js';
@@ -96,10 +96,13 @@ function compiles(schema: any, components: any, where: string) {
   try { apiAjv.compile(forAjv(schema, components)); } catch (e: any) { throw new ValidationError(`${where}: ${e?.message || 'not a valid JSON Schema'}`); }
 }
 
+const log = async (s: { id: string; projectId: string; name: string }, user: AuthUser, action: string, meta: any = {}) =>
+  (await import('./governance.service.js')).audit(s.projectId, user, action, 'api_spec', s.id, { name: s.name, ...meta });
+
 /** Save the draft (schemas, components, operation details, gateway product contracts). */
 export async function saveDraft(specId: string, body: Draft, user: AuthUser) {
   const s = await load(specId);
-  await assertProjectAccess(s.projectId, user, 'write');
+  await assertEditItem('api_spec', specId, user); (await import('./lock.js')).assertEditable(s as any, 'This API');
   const prev: Draft = (s.draft as Draft) || {};
   const next: Draft = { components: body.components ?? prev.components, ops: { ...(prev.ops || {}) }, products: { ...(prev.products || {}), ...(body.products || {}) } };
   const comps = next.components ?? s.components ?? {};
@@ -128,19 +131,22 @@ export async function saveDraft(specId: string, body: Draft, user: AuthUser) {
   for (const [k, sc] of Object.entries(body.products || {})) compiles(sc, comps, `Product ${k}`);
   next.savedAt = new Date().toISOString(); next.savedBy = user.email || user.userId;
   await prisma.apiSpec.update({ where: { id: specId }, data: { draft: next as any, ...(s.reviewState === 'APPROVED' ? { reviewState: 'NONE' } : {}) } });
+  await log(s, user, 'api.draft', { operations: Object.keys(body.ops || {}).map(k => { const o = s.operations.find(x => x.id === k)!; return `${o.method} ${o.publicPath || o.path}`; }) });
   return view(specId, user);
 }
 
 export async function discardDraft(specId: string, user: AuthUser) {
-  const s = await load(specId); await assertProjectAccess(s.projectId, user, 'write');
+  const s = await load(specId); await assertEditItem('api_spec', specId, user); (await import('./lock.js')).assertEditable(s as any, 'This API');
   await prisma.apiSpec.update({ where: { id: specId }, data: { draft: null as any } });
+  await log(s, user, 'api.draft_discard');
   return view(specId, user);
 }
 
 /** API details (not part of the approved spec): owner team, description. */
 export async function saveDetails(specId: string, body: any, user: AuthUser) {
-  const s = await load(specId); await assertProjectAccess(s.projectId, user, 'write');
+  const s = await load(specId); await assertEditItem('api_spec', specId, user);
   await prisma.apiSpec.update({ where: { id: specId }, data: { ...(body.ownerTeam !== undefined ? { ownerTeam: String(body.ownerTeam || '') || null } : {}), ...(body.description !== undefined ? { description: String(body.description || '') } : {}) } });
+  await log(s, user, 'api.update', { changed: ['ownerTeam', 'description'].filter(k => body[k] !== undefined) });
   return view(specId, user);
 }
 
@@ -181,7 +187,7 @@ export async function applyDraft(specId: string, user: AuthUser) {
 
 /** First draft of an operation's schemas from its target: the product's test cases and answers, words from the vocabulary. */
 export async function generate(specId: string, opId: string, user: AuthUser) {
-  const s = await load(specId); await assertProjectAccess(s.projectId, user, 'write');
+  const s = await load(specId); await assertEditItem('api_spec', specId, user);
   const o = s.operations.find(x => x.id === opId); if (!o) throw new NotFoundError('Operation');
   const t = targetOf(o);
   const { schemasFor } = await import('../platform/topic-api.js');
@@ -234,7 +240,7 @@ export function importDoc(text: string, opPath?: string) {
 
 /** Add an operation whose target is a product (its decision) or an existing flow. */
 export async function addTargetOperation(specId: string, body: { targetType: string; targetId: string; publicPath: string; method?: string; summary?: string }, user: AuthUser) {
-  const s = await load(specId); await assertProjectAccess(s.projectId, user, 'write');
+  const s = await load(specId); await assertEditItem('api_spec', specId, user); (await import('./lock.js')).assertEditable(s as any, 'This API');
   const publicPath = checkPublicPath(body.publicPath);
   const method = String(body.method || 'POST').toUpperCase();
   if (await prisma.apiOperation.findFirst({ where: { publicPath, method, spec: { workspaceId: s.workspaceId, version: s.version } } })) throw new ValidationError(`${method} /v${s.version}${publicPath} is already used`);
@@ -290,7 +296,8 @@ export async function addTargetOperation(specId: string, body: { targetType: str
 export async function moveOperation(opId: string, toSpecId: string, user: AuthUser) {
   const o = await prisma.apiOperation.findUnique({ where: { id: opId }, include: { spec: true } }); if (!o) throw new NotFoundError('Operation');
   const to = await load(toSpecId);
-  await assertProjectAccess(o.spec.projectId, user, 'write'); await assertProjectAccess(to.projectId, user, 'write');
+  await assertEditItem('api_spec', o.specId, user); await assertEditItem('api_spec', toSpecId, user);
+  { const { assertEditable } = await import('./lock.js'); assertEditable(o.spec as any, 'This API'); assertEditable(to as any, 'This API'); }
   if (to.workspaceId !== o.spec.workspaceId || to.version !== o.spec.version) throw new ValidationError('Operations move only between APIs of the same version');
   if (to.projectId !== o.spec.projectId) throw new ValidationError('Operations move only within a project');
   let path = o.path; if (to.operations.some(x => x.method === o.method && x.path === path)) path = `${path}-${Date.now().toString(36)}`;
@@ -300,6 +307,7 @@ export async function moveOperation(opId: string, toSpecId: string, user: AuthUs
   const keys = await prisma.apiKey.findMany({ where: { workspaceId: to.workspaceId, specIds: { has: o.specId } } });
   for (const k of keys) if (!k.specIds.includes(toSpecId)) await prisma.apiKey.update({ where: { id: k.id }, data: { operationIds: [...new Set([...(((k as any).operationIds as string[]) || []), opId])] } as any });
   invalidateArtifacts();
+  await log(to, user, 'operation.move', { operation: `${o.method} ${publicPath}`, operationId: opId, from: o.spec.name, to: to.name });
   return view(toSpecId, user);
 }
 

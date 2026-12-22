@@ -27,6 +27,8 @@ xrules-studio (Next.js 14)  →  xrules-backend (Express + Prisma)  →  xrules-
 - **xrules-backend** (`apps/xrules-backend/`): Express + TypeScript + Prisma. Single source of truth for the schema. JWT auth (UI), API-Key auth (public Execute API). RBAC via `WorkspaceMember.role`. AES-256-GCM for connection secrets. Routes under `/projects, /rules, /flows, /test-suites, /datasets, /scenarios, /simulations, /releases, /environments, /connections, /api/v1/...`.
 - **xrules-engine** (`apps/xrules-engine/`): Rust pure executor (Axum + Tonic). Stateless — receives inline rule/flow definition via gRPC/HTTP and returns output. No DB.
 
+Beside these three: `apps/xrules-ml` (Python model service), `apps/xrules-identity` (sign-in), `apps/xrules-mcp` (drafts from Claude; cannot publish).
+
 **Removed from v1**: separate `ml-engine`, `llm-engine`, `ai-engine`, `pmml-engine` services. Models are now first-class artifacts in `xrules-engine` adapters (Rust → optional Python/R sidecars). Studio's separate `prisma/` is gone — backend owns the schema.
 
 ## Build & Dev Commands
@@ -100,7 +102,7 @@ Workspace-scoped: `ApiKey`, `Webhook`, `WorkspaceMember`, `AuditLog`, `Execution
 - **Schema source of truth**: `apps/xrules-backend/prisma/schema.prisma`. Studio consumes types via API; never imports `@prisma/client`.
 - **TypeScript imports**: `@/*` → `src/*` in studio.
 - **Frontend routing**: `/[tenant]/projects/[projectId]/...` — every project nested route lives here. Auth pages at root (`/login`, `/signup`).
-- **Rule type values** (8): `DECISION_TABLE | DECISION_TREE | SCORECARD | FORMULA | SCRIPT | LOOKUP | AI_AGENT | MODEL_CALL`. (`WORKFLOW` is gone — flows are first-class.)
+- **Rule type values** (10): `DECISION_TABLE | DECISION_TREE | SCORECARD | FORMULA | SCRIPT | LOOKUP | AI_AGENT | MODEL_CALL | RULE_FLOW | NEXT_BEST_OFFER`. (`WORKFLOW` is gone — flows are first-class.)
 - **Rule status**: `DRAFT → READY → PUBLISHED → ARCHIVED`. Publish creates a `RuleVersion` snapshot.
 - **Execution endpoint**: `POST /api/v1/rules/:id/execute` (current version) or `POST /api/v1/rules/:id/v/:n/execute` (pinned). Auth via `X-API-Key` header.
 - **Per-rule OpenAPI**: `GET /api/v1/rules/:id/openapi.json` — generated from `inputSchema` + `outputSchema`.
@@ -108,13 +110,11 @@ Workspace-scoped: `ApiKey`, `Webhook`, `WorkspaceMember`, `AuditLog`, `Execution
 - **RBAC roles**: `OWNER > ADMIN > MEMBER > VIEWER`. Helper at `services/_access.ts` (`assertWorkspaceAccess`, `assertProjectAccess`).
 - **Connection secrets**: AES-256-GCM via `CONNECTION_ENC_KEY` env. Never returned in list/get unless `?reveal=true` and caller is admin.
 
-## Frontend Theme
+## Frontend look
 
-Tokens in `src/app/globals.css` — `--c-bg`, `--c-surface`, `--c-sidebar`, `--c-accent`, etc. Stored as `r g b` triplets so Tailwind alpha modifier (`bg-accent/10`) works. `data-theme="dark|light"` on `<html>` switches tokens. Toggle in topbar; persists via `useTheme` zustand+persist store.
-
-Layout: `AppShell` wraps everything inside `[tenant]/layout.tsx`. Sidebar (240px) has live status footer (engine/clock). Topbar has shell-style breadcrumb + live UTC clock + tick counter + ⌘K search + theme toggle.
-
-Reusable: `<EntityTable>` (numbered rows, status pills, hover→hrefFor), `<StatusPill>`, `<Pill>`, `<PageHeader>` (title + description + monospace stat counters). Class helpers in `globals.css`: `.label-section`, `.nav-row`, `.live-pill`, `.tabs-row`, `.tab`, `.btn-primary`, `.btn-ghost`, `.input`, `.card`, `.pill-{ok,warn,danger,info,mint,subtle}`.
+IBM Carbon g10; the rules and the shared components are in `docs/ui-foundation.md` (page frame, one primary action top right,
+status words and colours, lifecycle bar). Use those components; do not hand-roll headers or status colours. No help-text lines
+under titles or fields, icon tiles, greeting cards, spinners or rounded number badges.
 
 ## Standards Compliance
 
@@ -154,18 +154,26 @@ OPENAI_API_KEY=...       # alt provider; either one works
 | editor | editor123 | Editor |
 | viewer | viewer123 | Viewer |
 
-## v2 Sidebar IA
+## Apps and menus
 
-Build → Test → Deploy → Integrate → Monitor.
+Read `docs/system-picture.md` first: the whole system in one picture (what the things are, the seven-step path, who may do
+what, what is real). Change it in the same commit when you change one of those.
 
-- **Build**: Rules · Flows · Models · Templates
-- **Test**: Test Suites · Datasets · Simulations · Bench
-- **Deploy**: Releases · Environments
-- **Integrate**: Endpoints · API Keys · Webhooks · Connections · API Docs
-- **Monitor**: Executions · Jobs · Audit Log · Tools · DRD
+Eight apps (`apps/xrules-studio/src/lib/apps.ts`), shown by team rights: Decision, Model Lab, Approvals, Integration,
+Release Center, Monitor, Audit, Admin. The unit of work is a **product** (table `topics`), with steps that hold rules,
+flows or links to shared rules.
 
-Each Rule type has its own designer (`components/rule/*Designer.tsx`):
-`TableDesigner`, `TreeDesigner`, `ScorecardDesigner`, `LookupDesigner`, `ScriptingDesigner` (covers SCRIPT + FORMULA), `AIAgentDesigner`. `MODEL_CALL` falls back to raw JSON editor.
+Each rule type has its own designer in `components/rule/`: `DecisionTableView` (sentences or table), `CalcDesigner` (FORMULA),
+`TreeDesigner`, `ScorecardDesigner`, `LookupDesigner`, `ScriptingDesigner`, `RuleFlowDesigner`, `AIAgentDesigner`; model calls
+have a panel in the rule page.
+
+## Rights
+
+- `services/_access.ts`: `assertEdit(projectId, user, area, ctx)` and `assertEditItem(type, id, user)` = project role, then the
+  team's right in the area. Every new write path uses one of them; `assertProjectAccess(..., 'write')` alone is not enough.
+- `services/access.service.ts`: areas, actions, teams (limited to products and projects), custom areas, `can()`.
+- Studio: `useCan()` in `lib/perms.ts` gives the same answer, to hide what would be refused.
+- Callers of the API get approved versions only (`platform/served.ts`); drafts are for the Studio.
 
 ## In-process executors (backend)
 
@@ -195,18 +203,7 @@ Frontend dock at `components/assistant/AssistantPanel.tsx` is mounted inside `Ap
 
 Both target the public Solver API (`/api/v1/rules/...`) with `X-API-Key` auth.
 
-## v2.1 Status & Known Gaps
+## Known gaps
 
-- ✅ Phase 1 — Distribution (LICENSE/README/CI/Docker/Helm/install.sh) — committed.
-- ✅ Phase 2 — IA restructure (sidebar 5-section, +New card picker, Integrations area, Templates).
-- ✅ Phase 3 — Backend completion (AI Agent LLM, Webhook dispatcher with HMAC + retry, JS sandbox, real Test Suite runner).
-- ✅ Phase 4 — Frontend (Scorecard designer, DRD ReactFlow viewer with topo layout, Tools page, Bench page).
-- ✅ Phase 5 — AI Assistant (project-context-aware chat, floating dock).
-- ✅ Phase 6 — SDKs (TS + Python published-shape skeletons).
-- ✅ Phase 7 — Docs (Quickstart, Concepts, API Reference).
-- ⚠ Visual Debug Overlay for Decision Table (highlight matched rows in the executor trace) — deferred.
-- ⚠ Mapping UI panels for input/output transformation — partial coverage via Flow node config.
-- ⚠ Simulation `CHAMPION_CHALLENGER` mode (live A/B) not implemented; `DIFF`, `REPLAY`, `SWEEP` are.
-- ⚠ Connections UI list-only; no create/edit dialog yet.
-
-When extending, prefer adding to `services/_access.ts` over duplicating membership checks.
+The list with status is in `docs/system-picture.md`, section 6. Tests for the backend run without a database:
+`npx tsx --test src/__tests__/<name>.test.ts`; `src/__tests__/fakes.ts` is the in-memory stand-in (people, teams, projects).

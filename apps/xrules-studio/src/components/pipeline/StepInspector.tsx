@@ -11,6 +11,7 @@ import { ConditionSettings, EngineSettings, MoreSettings } from './FlowBoxes';
 import { metaFor } from './registry';
 import { flowFields } from '@/components/test/FieldsEditor';
 import { useTerms } from '@/lib/terms';
+import { Locked, useReadOnly } from '@/components/rule/ReadOnly';
 
 const csv = (v: any) => (Array.isArray(v) ? v.join(', ') : v || '');
 const fromCsv = (s: string) => s.split(',').map(x => x.trim()).filter(Boolean);
@@ -33,6 +34,7 @@ const Area = ({ id, value, onChange, rows = 5 }: any) => (
 export function StepInspector({ node, nodes = [], projectId, onChange, onRemove, onClose, ran = [] }: {
   node: Node; nodes?: Node[]; projectId: string; onChange: (id: string, data: any) => void; onRemove: (id: string) => void; onClose: () => void; ran?: any[];
 }) {
+  const readOnly = useReadOnly();
   const m = metaFor(node.type);
   const d = node.data || {};
   const set = (patch: any) => onChange(node.id, { ...d, ...patch });
@@ -77,6 +79,7 @@ export function StepInspector({ node, nodes = [], projectId, onChange, onRemove,
             <pre className="px-3 pb-2 font-mono text-[12px] whitespace-pre-wrap break-all max-h-56 overflow-auto">{JSON.stringify(ran[ran.length - 1].output ?? null, null, 2)}</pre>
           </div>
         )}
+        <Locked className="space-y-5">
         <Field label="Step name" htmlFor="st-label"><Text id="st-label" value={d.label} onChange={(v: string) => set({ label: v })} placeholder={m.title} /></Field>
 
         {k === 'trigger' && <Field label="Starts on"><Dropdown value={d.type || 'schedule'} onChange={v => set({ type: v })} options={[{ value: 'schedule', label: 'Schedule' }, { value: 'webhook', label: 'Incoming webhook' }, { value: 'manual', label: 'Manual' }]} /></Field>}
@@ -219,8 +222,9 @@ export function StepInspector({ node, nodes = [], projectId, onChange, onRemove,
           {d.method === 'POST' && <Field label="Body" htmlFor="st-hb"><Text id="st-hb" mono value={d.body} onChange={(v: string) => set({ body: v })} /></Field>}
           <Field label="Store result as" htmlFor="st-ho"><Text id="st-ho" mono value={d.outputAs} onChange={(v: string) => set({ outputAs: v })} /></Field>
         </>}
+        </Locked>
       </div>
-      {!m.locked && (
+      {!m.locked && !readOnly && (
         <div className="p-4 border-t border-[#e0e0e0]">
           <button title="Remove" aria-label="Remove" className="h-10 px-4 text-[14px] text-[#da1e28] hover:bg-[#fff1f1] flex items-center gap-2" onClick={() => onRemove(node.id)}>
             <Trash2 className="h-4 w-4" /> Delete step

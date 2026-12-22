@@ -3,7 +3,7 @@
 // Importers are plug-ins (types.ts); adding one means adding it to IMPORTERS.
 import { prisma } from '../../config/database.js';
 import { NotFoundError, ValidationError } from '../../utils/errors.js';
-import { assertProjectAccess } from '../../services/_access.js';
+import { assertEdit, assertEditItem, assertProjectAccess } from '../../services/_access.js';
 import type { AuthUser } from '../../middleware/auth.js';
 import type { Importer, ImportPlan } from './types.js';
 import { dmn, exportDmn } from './dmn.js';
@@ -48,6 +48,10 @@ export async function importFile(body: { text?: string; base64?: string; fileNam
   const text = textOf(body); const imp = pick(text, body.fileName, body.importer);
   const plan = imp.parse(text, { name: body.name, fieldMap: body.fieldMap });
   let projectId = body.projectId;
+  // asked before a project is made, so nobody is left with an empty one: a file makes products, and words and reasons with them
+  const areas = ['products', ...((plan.reasons || []).length || (plan.words || []).length ? ['data'] : [])] as ('products' | 'data')[];
+  if (projectId) for (const a of areas) await assertEdit(projectId, user, a);
+  else if (tenant?.id) { const { assertTeam } = await import('../../services/access.service.js'); for (const a of areas) await assertTeam(user, a, 'edit', { workspaceId: tenant.id, projectId: 'new' }); }
   if (!projectId) {
     const { createProject } = await import('../../services/projects.service.js');
     const p: any = await createProject({ name: body.name || plan.name, description: `Imported from ${body.fileName || imp.name}` }, user.userId, tenant);
@@ -58,6 +62,7 @@ export async function importFile(body: { text?: string; base64?: string; fileNam
   // the mapping report travels with the topic it made (projects have no settings of their own)
   const migration = { importer: imp.key, importerName: imp.name, file: body.fileName || null, at: new Date().toISOString(), summary: summary(plan), report: plan.report.slice(0, 20000), fieldMap: body.fieldMap || null };
   for (const m of res.topics) await prisma.topic.update({ where: { id: m.topicId }, data: { settings: { migration } as any } }).catch(() => {});
+  await (await import('../../services/governance.service.js')).audit(p.id, user, 'project.import', 'project', p.id, { file: body.fileName || null, importer: imp.key, products: res.topics.map(t => t.name) });
   return { projectId: p.id, ...res, summary: summary(plan) };
 }
 
@@ -106,7 +111,7 @@ const groupOf = (name: string) => (String(name).match(/^\D*?(?=\s*\d|$)/)?.[0] |
 /** Run each case through a topic, compare with its expected values; also saves the cases as the topic's test cases. */
 export async function compare(topicId: string, body: { cases: { name?: string; scenario?: string; input: any; expected: Record<string, any> }[]; fields?: string[]; keep?: boolean }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
-  await assertProjectAccess(t.projectId, user, 'write');
+  await assertEditItem('topic', t.id, user);
   const cases = Array.isArray(body.cases) ? body.cases.slice(0, 2000) : []; if (!cases.length) throw new ValidationError('No cases');
   const { runTopic, importCases } = await import('../topic-run.js');
   const rows: any[] = []; const byField: Record<string, { pass: number; total: number }> = {}; const groups: Record<string, { cases: number; allPass: number; checks: number; pass: number }> = {};

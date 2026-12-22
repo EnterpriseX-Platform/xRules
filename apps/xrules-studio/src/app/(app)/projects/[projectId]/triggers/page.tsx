@@ -6,13 +6,14 @@ import { api } from '@/lib/api';
 import { SchedulePicker } from '@/components/pipeline/SchedulePicker';
 import { PageHead, Table, Td, Tag, Btn, Input, Panel, fmtTime, cronText, Modal } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
-import { usePerms } from '@/lib/perms';
+import { useCan, useCanFlow } from '@/lib/perms';
 
 const TYPE: Record<string, string> = { schedule: 'Schedule', webhook: 'Webhook', manual: 'Manual', kafka: 'Event stream (Kafka)', data_sync: 'Data Set sync' };
 
 export default function TriggersPage() {
-  const perms = usePerms();
   const { projectId } = useParams<{ projectId: string }>();
+  const can = useCan({ projectId }); const canFlow = useCanFlow(projectId); const mayEdit = can('integration');
+  const mayRun = (t: any) => canFlow({ id: t.id, kind: t.kind }) || (t.kind === 'data' && can('data'));   // a data flow fills data sets: whoever keeps the data may start it
   const router = useRouter(); const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const eventPage = (id: string) => projectId.startsWith('_') ? `/triggers/events/${id}` : `/p/${projectId}/event-triggers/${id}`;
@@ -31,7 +32,7 @@ export default function TriggersPage() {
   });
   return (
     <div className="page-pad">
-      <PageHead title="Triggers" sub={`${rows.length} trigger${rows.length === 1 ? '' : 's'}`} actions={perms.integrate ? (<Btn onClick={() => setOpen(true)}>New trigger</Btn>) : undefined} />
+      <PageHead title="Triggers" sub={`${rows.length} trigger${rows.length === 1 ? '' : 's'}`} actions={mayEdit ? (<Btn onClick={() => setOpen(true)}>New trigger</Btn>) : undefined} />
       {open && (
         <Modal title="New trigger" onClose={() => setOpen(false)} wide onSubmit={() => create.mutate()} submitLabel={create.isPending ? 'Creating…' : 'Create'} submitDisabled={(!f.name && f.type !== 'data_sync') || create.isPending}>
           <div className="grid gap-4 md:grid-cols-3">
@@ -41,14 +42,14 @@ export default function TriggersPage() {
           </div>
         </Modal>
       )}
-      <Table head={['Name', 'Starts on', 'Status', 'Last run', '']} empty={!rows.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No triggers yet</div> : null}>
+      <Table head={['Name', 'Starts on', 'Status', 'Last run', '']} empty={!rows.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No triggers yet{mayEdit && <Btn kind="tertiary" className="mt-3" onClick={() => setOpen(true)}>New trigger</Btn>}</div> : null}>
         {rows.map((t: any) => (
           <tr key={t.id} className="hover:bg-[#e8e8e8] cursor-pointer" onClick={() => router.push(t.type === 'kafka' ? eventPage(t.id) : projectId.startsWith('_') ? (t.kind === 'data' ? `/data-sets/syncs/${t.id}` : `/triggers/${t.id}`) : (t.kind === 'data' ? `/p/${projectId}/data-flows/${t.id}` : `/p/${projectId}/flows/${t.id}`))}>
             <Td><div className="font-semibold">{t.name}</div><div className="font-mono text-[12px] text-[#525252]">{t.slug}</div></Td>
             <Td>{TYPE[t.type] || t.type}{t.cron && <span className="text-[#525252]"> · {cronText(t.cron)}</span>}{t.webhookPath && <span className="font-mono text-[12px] text-[#525252]"> · POST {t.webhookPath}</span>}{t.topic && <span className="font-mono text-[12px] text-[#525252]"> · {t.topic}</span>}</Td>
             <Td>{t.status === 'published' ? (t.enabled ? <Tag tone="green">Enabled</Tag> : <Tag>Disabled</Tag>) : <Tag>Draft</Tag>}</Td>
             <Td>{t.last ? <span className="flex items-center gap-2">{t.last.ok ? <Tag tone="green">Succeeded</Tag> : <Tag tone="red">Failed</Tag>}<span className="text-[12px] text-[#525252]">{fmtTime(t.last.at)}</span></span> : '—'}</Td>
-            <Td><button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e0e0e0] disabled:opacity-40" disabled={t.status !== 'published'} onClick={e => { e.stopPropagation(); run.mutate(t.id); }}>Run now</button></Td>
+            <Td>{mayRun(t) && <button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e0e0e0] disabled:opacity-40" disabled={t.status !== 'published'} onClick={e => { e.stopPropagation(); run.mutate(t.id); }}>Run now</button>}</Td>
           </tr>
         ))}
       </Table>

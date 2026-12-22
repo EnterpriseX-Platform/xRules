@@ -5,7 +5,7 @@ import { publicOrigin } from '../utils/public-url.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
-import { assertProjectAccess } from '../services/_access.js';
+import { assertEdit } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import * as specs from '../services/apispecs.service.js';
 import { invalidateArtifacts, runArtifact } from './runner.js';
@@ -81,7 +81,7 @@ export async function exposeTopic(topicId: string, body: { basePath?: string; na
   if (body.mode !== 'own' && !body.basePath && !body.operationPath && body.version === undefined) return (await import('./gateway-flow.js')).addToGateway(topicId, { publish: body.publish }, user);
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
   if (!t) throw new NotFoundError('Topic');
-  await assertProjectAccess(t.projectId, user, 'write');
+  await assertEdit(t.projectId, user, 'integration');
   // what the user typed is checked as typed (lowercase, a-z 0-9 dashes); without it the topic name gives the default
   const OP_PATH = specs.checkOpPath(body.operationPath ? String(body.operationPath) : 'decide');
   const basePath = body.basePath ? specs.checkBasePath(String(body.basePath).trim()) : undefined;

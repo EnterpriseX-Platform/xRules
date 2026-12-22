@@ -4,10 +4,12 @@ import { publicOrigin, apiPath } from '../utils/public-url.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
-import { assertProjectAccess } from './_access.js';
+import { assertEdit, assertEditItem, assertProjectAccess } from './_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { invalidateArtifacts, runArtifact } from '../platform/runner.js';
 
+const log = async (s: { id: string; projectId: string; name: string; version?: number }, user: AuthUser, action: string, meta: any = {}) =>
+  (await import('./governance.service.js')).audit(s.projectId, user, action, 'api_spec', s.id, { name: s.name, version: s.version, ...meta });
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 // names that would meet a fixed public path or a decision id (GET /{tenant}/v{n}/decisions/{cuid})
 const RESERVED = /^v\d+$|^(rules|flows|data|auth|health|metrics|scores|openapi\.json|docs)$|^c[a-z0-9]{24}$/;
@@ -33,7 +35,7 @@ export async function get(id: string, user: AuthUser) {
 
 export async function create(data: { projectId: string; name: string; basePath?: string; version?: number; description?: string }, user: AuthUser) {
   if (!data.projectId || !data.name) throw new ValidationError('projectId and name required');
-  const p = await assertProjectAccess(data.projectId, user, 'write');
+  const p = await assertEdit(data.projectId, user, 'integration');
   const basePath = data.basePath ? checkBasePath(String(data.basePath).trim()) : generateSlug(data.name);
   if (!basePath || RESERVED.test(basePath)) throw new ValidationError(`basePath '${basePath}' is reserved or empty`);
   const version = Number(data.version || 1);
@@ -42,13 +44,14 @@ export async function create(data: { projectId: string; name: string; basePath?:
   let slug = generateSlug(data.name), n = 1;
   while (await prisma.apiSpec.findUnique({ where: { projectId_slug: { projectId: p.id, slug } } })) slug = `${generateSlug(data.name)}-${++n}`;
   const s = await prisma.apiSpec.create({ data: { projectId: p.id, workspaceId: p.workspaceId, name: data.name, slug, basePath, version, description: data.description }, include: { project: { select: { workspace: { select: { slug: true } } } }, operations: true } });
+  await log(s, user, 'api.create', { address: `/${basePath}/v${version}` });
   return fmt(s);
 }
 
 export async function update(id: string, data: any, user: AuthUser) {
   const s = await prisma.apiSpec.findUnique({ where: { id } });
   if (!s) throw new NotFoundError('API Spec');
-  await assertProjectAccess(s.projectId, user, 'write');
+  await assertEditItem('api_spec', id, user);
   (await import('./lock.js')).assertEditable(s as any, 'This API', data);
   const u: any = {};
   for (const k of ['name', 'description']) if (data[k] !== undefined) u[k] = data[k];
@@ -79,6 +82,8 @@ export async function update(id: string, data: any, user: AuthUser) {
     }
     u.basePath = basePath; u.version = version; u.status = 'DRAFT';
   }
+  const changed = Object.keys(u).filter(k => k !== 'status' && u[k] !== (s as any)[k]); if (target && opPath !== target.path) changed.push('operationPath');
+  if (changed.length) await log(s, user, 'api.update', { changed });
   // a name or summary is not part of the address: a live API stays live
   return fmt(await prisma.apiSpec.update({ where: { id }, data: { ...u, ...(wasPublished(s) ? {} : { status: 'DRAFT' }) }, include: { project: { select: { workspace: { select: { slug: true } } } }, operations: { include: { flow: true } } } }));
 }
@@ -86,7 +91,7 @@ export async function update(id: string, data: any, user: AuthUser) {
 export async function remove(id: string, user: AuthUser) {
   const s = await prisma.apiSpec.findUnique({ where: { id }, include: { operations: true } });
   if (!s) throw new NotFoundError('API Spec');
-  await assertProjectAccess(s.projectId, user, 'write');
+  await assertEditItem('api_spec', id, user);
   (await import('./lock.js')).assertEditable(s as any, 'This API');
   const flows = await prisma.flow.findMany({ where: { id: { in: s.operations.map(o => o.flowId) } }, include: { versions: true } });
   const { operations, ...spec } = s as any;
@@ -94,6 +99,7 @@ export async function remove(id: string, user: AuthUser) {
   const del = await (await import('./trash.service.js')).record(ws, 'api_spec', { id, name: s.name, projectId: s.projectId }, { ...spec, operations, flows }, user);
   await prisma.$transaction([prisma.apiSpec.delete({ where: { id } }), prisma.flow.deleteMany({ where: { id: { in: s.operations.map(o => o.flowId) } } })]);
   invalidateArtifacts();
+  await log(s, user, 'api.delete', { operations: s.operations.length });
   return { deletedItem: `item:${del.id}` };
 }
 
@@ -121,7 +127,8 @@ function normPath(p: string) { const x = ('/' + String(p || '').trim()).replace(
 export async function addOperation(specId: string, data: { method: string; path: string; summary?: string; requestSchema?: any; responseSchema?: any }, user: AuthUser) {
   const s = await prisma.apiSpec.findUnique({ where: { id: specId } });
   if (!s) throw new NotFoundError('API Spec');
-  await assertProjectAccess(s.projectId, user, 'write');
+  await assertEditItem('api_spec', specId, user);
+  (await import('./lock.js')).assertEditable(s as any, 'This API');
   const method = String(data.method || 'POST').toUpperCase();
   if (!METHODS.includes(method)) throw new ValidationError(`method must be one of ${METHODS.join(', ')}`);
   const path = checkOpPath(data.path);
@@ -138,13 +145,14 @@ export async function addOperation(specId: string, data: { method: string; path:
   } });
   const op = await prisma.apiOperation.create({ data: { specId, method, path, summary: data.summary, requestSchema: data.requestSchema, responseSchema: data.responseSchema, flowId: flow.id }, include: { flow: true } });
   await prisma.apiSpec.update({ where: { id: specId }, data: { status: 'DRAFT' } });
+  await log(s, user, 'operation.create', { operation: `${method} ${path}`, operationId: op.id });
   return fmtOp(op);
 }
 
 export async function updateOperation(opId: string, data: any, user: AuthUser) {
   const op = await prisma.apiOperation.findUnique({ where: { id: opId }, include: { spec: true } });
   if (!op) throw new NotFoundError('Operation');
-  await assertProjectAccess(op.spec.projectId, user, 'write');
+  await assertEditItem('api_spec', op.specId, user);
   (await import('./lock.js')).assertEditable(op.spec as any, 'This API');
   const u: any = {};
   if (data.method) u.method = String(data.method).toUpperCase();
@@ -152,23 +160,25 @@ export async function updateOperation(opId: string, data: any, user: AuthUser) {
   for (const k of ['summary', 'requestSchema', 'responseSchema']) if (data[k] !== undefined) u[k] = data[k];
   const r = await prisma.apiOperation.update({ where: { id: opId }, data: u, include: { flow: true } });
   await prisma.apiSpec.update({ where: { id: op.specId }, data: { status: 'DRAFT' } });
+  await log(op.spec, user, 'operation.update', { operation: `${r.method} ${r.path}`, operationId: opId, changed: Object.keys(u) });
   return fmtOp(r);
 }
 
 export async function removeOperation(opId: string, user: AuthUser) {
   const op = await prisma.apiOperation.findUnique({ where: { id: opId }, include: { spec: true } });
   if (!op) throw new NotFoundError('Operation');
-  await assertProjectAccess(op.spec.projectId, user, 'write');
+  await assertEditItem('api_spec', op.specId, user);
   (await import('./lock.js')).assertEditable(op.spec as any, 'This API');
   await prisma.flow.delete({ where: { id: op.flowId } });
   invalidateArtifacts();
+  await log(op.spec, user, 'operation.delete', { operation: `${op.method} ${op.path}`, operationId: opId });
 }
 
 /** Publish: every operation flow gets a published version; the spec becomes live. */
 export async function publish(specId: string, user: AuthUser, message?: string) {
   const s = await prisma.apiSpec.findUnique({ where: { id: specId }, include: { project: { select: { workspace: { select: { slug: true } } } }, operations: { include: { flow: true } } } });
   if (!s) throw new NotFoundError('API Spec');
-  await assertProjectAccess(s.projectId, user, 'write');
+  await (await import('../platform/teams.js')).assertPublisher('api_spec', specId, s.projectId, user);
   if (!s.operations.length) throw new ValidationError('Add at least one operation before publishing');
   const { assertPublishable } = await import('./governance.service.js');
   await assertPublishable(s.projectId, 'api_spec', s.id, user);
@@ -185,6 +195,7 @@ export async function publish(specId: string, user: AuthUser, message?: string) 
     ]);
   }
   invalidateArtifacts();
+  await log(s, user, 'api.publish', { revision: s.revision + 1, ...(message ? { message } : {}) });
   return fmt(await prisma.apiSpec.update({ where: { id: specId }, data: { status: 'PUBLISHED', revision: s.revision + 1, reviewState: 'NONE' }, include: { project: { select: { workspace: { select: { slug: true } } } }, operations: { include: { flow: true } } } }));
 }
 

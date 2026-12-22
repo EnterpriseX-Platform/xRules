@@ -6,14 +6,14 @@ import crypto from 'node:crypto';
 import { prisma } from '../config/database.js';
 import { runFlow, type TraceStep } from '../services/flow-runtime.service.js';
 import { resolveRef } from './scope.js';
-import { callerLineage, callerText, inMode, NotPublishedError, REFUSALS, runMode, type FailedStep } from './served.js';
+import { callerLineage, callerText, inMode, isServing, NotPublishedError, REFUSALS, runMode, type FailedStep } from './served.js';
+import { enterCall, UnknownReferenceError } from './call-chain.js';
 import { AppError } from '../utils/errors.js';
 
-const SYSTEM_USER = { userId: '__system__', email: 'system@xrules', tenantId: '*', roles: ['OWNER'] } as any;
 const TRACE_SAMPLE = Number(process.env.XRULES_TRACE_SAMPLE ?? 0.1);
 
 // ---- artifact cache: published flow graph by flow id → { version, graph }
-const artifactCache = new Map<string, { at: number; version: number; graph: any; slug: string; projectId: string; kind: string; id: string }>();
+const artifactCache = new Map<string, { at: number; version: number; graph: any; slug: string; name: string; projectId: string; kind: string; id: string }>();
 const ARTIFACT_TTL = 30_000;
 
 export function invalidateArtifacts() { artifactCache.clear(); }
@@ -23,7 +23,7 @@ export async function loadFlow(projectId: string, slugOrId: string, opts: { vers
   const c = opts.graph ? null : artifactCache.get(ck);
   if (c && Date.now() - c.at < ARTIFACT_TTL) return c;
   const flow = await resolveRef<any>('flow', projectId, slugOrId);   // same project, then elsewhere in the tenant
-  if (!flow) throw new Error(`Flow '${slugOrId}' not found`);
+  if (!flow) throw new UnknownReferenceError('Flow', slugOrId);
   let graph: any = flow.graph; let version = flow.version;
   if (opts.graph) graph = opts.graph;                                        // the graph a release holds
   else if (!opts.draft) {
@@ -31,18 +31,21 @@ export async function loadFlow(projectId: string, slugOrId: string, opts: { vers
     if (!v) throw new NotPublishedError(`Flow '${flow.slug}' has no published version`);
     graph = v.graph; version = v.version;
   }
-  const art = { at: Date.now(), version, graph, slug: flow.slug, projectId: flow.projectId, kind: flow.kind, id: flow.id };
+  const art = { at: Date.now(), version, graph, slug: flow.slug, name: flow.name || flow.slug, projectId: flow.projectId, kind: flow.kind, id: flow.id };
   if (!opts.graph) artifactCache.set(ck, art);
   return art;
 }
 
-async function solveRule(projectId: string, slug: string, payload: any) {
-  const { executeRule } = await import('../services/execute.service.js');
-  const r = await resolveRef<any>('rule', projectId, slug);
-  if (!r) throw new Error(`Rule '${slug}' not found`);
-  const result = await executeRule(r.id, payload, {}, SYSTEM_USER);
-  return (result as any).output;
-}
+/** What a running flow calls, seen from its own project: rules by id, slug or alias, and other flows (traced as children). */
+export const callsFrom = (projectId: string, trace: TraceStep[]) => ({
+  solve: async (ref: string, payload: any) => (await import('../services/execute.service.js')).callRule(projectId, ref, payload),
+  callFlow: async (slug: string, sub: any) => {
+    const r = await runArtifact(projectId, slug, sub, { subflow: isServing() });
+    trace.push({ seq: trace.length + 1, nodeId: `flow:${slug}`, kind: 'subflow', label: slug, status: r.error ? 'error' : 'ok', ms: r.ms, children: r.trace, output: r.output?.summary });
+    if (r.error) throw r.failure ? new AppError(r.failure.code, r.error, 500, r.failure.details) : Object.assign(new Error(r.error), { callerText: r.callerText });
+    return r.output;
+  },
+});
 
 /** One line per step for a sampled-out run: no data values, only the step, its status, time and how many rows it read or wrote. */
 function stepSummary(t: TraceStep): any {
@@ -71,15 +74,8 @@ export async function runArtifact(projectId: string, slugOrId: string, input: an
     // everything this run reaches (products, rules by slug, scripts) runs approved versions, or working copies in a draft run
     // (a sub-flow of a draft run runs its published graph, and what it reaches stays a draft run)
     const m = o.draft || runMode() === 'draft' ? 'draft' : 'served';
-    output = await inMode(m, () => runFlow(art.graph, input, (slug, payload) => solveRule(home, slug, payload), {
-      projectId: home, trace,
-      callFlow: async (slug, sub) => {
-        const r = await runArtifact(home, slug, sub, { subflow: m === 'served' });
-        trace.push({ seq: trace.length + 1, nodeId: `flow:${slug}`, kind: 'subflow', label: slug, status: r.error ? 'error' : 'ok', ms: r.ms, children: r.trace, output: r.output?.summary });
-        if (r.error) throw r.failure ? new AppError(r.failure.code, r.error, 500, r.failure.details) : Object.assign(new Error(r.error), { callerText: r.callerText });
-        return r.output;
-      },
-    }));
+    const { solve, callFlow } = callsFrom(home, trace);
+    output = await enterCall({ kind: 'flow', id: art.id, name: art.name }, () => inMode(m, () => runFlow(art.graph, input, solve, { projectId: home, trace, callFlow })));
   } catch (e: any) {
     error = e?.message || String(e); text = callerText(e);
     if (e instanceof AppError && REFUSALS.has(e.code)) failure = { code: e.code, ...(e.details?.length && { details: e.details as FailedStep[] }) };

@@ -10,7 +10,7 @@ import { failedSteps } from './served.js';
 import { createHash } from 'crypto';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError, AppError, ForbiddenError } from '../utils/errors.js';
-import { assertProjectAccess } from '../services/_access.js';
+import { assertEdit, assertProjectAccess } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { TEAMS, hasTeam, teamsFor } from './teams.js';
 import { contractOf, evaluate } from './scorecards.js';
@@ -468,7 +468,7 @@ export async function assertReady(projectId: string, product: string) {
 }
 
 export async function submit(data: { projectId: string; product: string; note?: string }, user: AuthUser) {
-  const p = await assertProjectAccess(data.projectId, user, 'write');
+  const p = await assertEdit(data.projectId, user, 'products', { action: 'submit', product: data.product });
   const sum = await assertReady(p.id, data.product);
   await prisma.auditLog.create({ data: { workspaceId: await wsOf(p.id), userId: user.userId, action: 'gate.submitted', resource: 'product', resourceId: key(p.id, data.product), details: { by: user.email, note: data.note, ...sum } as any } });
   return { submitted: true, ...sum };

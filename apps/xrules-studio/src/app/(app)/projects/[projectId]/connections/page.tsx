@@ -3,37 +3,35 @@
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { X } from 'lucide-react';
-import { api } from '@/lib/api';
+import { api, connectionsApi } from '@/lib/api';
 import { useListRemove } from '@/lib/listRemove';
-import { PageHead, Table, Td, Tag, Btn, fmtTime, Modal } from '@/components/pipeline/ui';
+import { PageHead, Table, Td, Tag, Btn, Notice, fmtTime, Modal } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
-import { usePerms } from '@/lib/perms';
+import { useCan } from '@/lib/perms';
 
+// the kinds the server has a connector for (data/connectors)
 const TYPES = [
   { value: 'oracle', label: 'Oracle', fields: [['host', 'Host'], ['port', 'Port'], ['serviceName', 'Service name'], ['user', 'User'], ['password', 'Password', 1]] },
   { value: 'postgres', label: 'PostgreSQL', fields: [['host', 'Host'], ['port', 'Port'], ['database', 'Database'], ['user', 'User'], ['password', 'Password', 1]] },
   { value: 'http', label: 'REST API', fields: [['baseUrl', 'Base URL'], ['token', 'Bearer token', 1], ['healthPath', 'Health check path']] },
-  { value: 'mysql', label: 'MySQL', fields: [['host', 'Host'], ['port', 'Port'], ['database', 'Database'], ['user', 'User'], ['password', 'Password', 1]] },
   { value: 'kafka', label: 'Kafka / Redpanda', fields: [['brokers', 'Brokers (host:port, comma separated)'], ['saslMechanism', 'SASL mechanism (plain, scram-sha-256, scram-sha-512)'], ['username', 'User'], ['password', 'Password', 1], ['ssl', 'TLS (true or false)']] },
-  { value: 's3', label: 'S3 / MinIO', fields: [['endpoint', 'Endpoint'], ['bucket', 'Bucket'], ['accessKey', 'Access key'], ['secretKey', 'Secret key', 1]] },
 ] as const;
 const ENVS = ['UAT', 'PROD'];
 
 export default function ConnectionsPage() {
-  const perms = usePerms();
   const { projectId } = useParams<{ projectId: string }>();
+  const mayEdit = useCan({ projectId })('integration');
   const qc = useQueryClient();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<any>(null);   // 'new', or the connection being edited
   const { data: rows = [] } = useQuery({ queryKey: ['connections', projectId], queryFn: () => api.get<any[]>(`/connections?project_id=${projectId}`) });
   const test = useMutation({ meta: { failLabel: 'Connection test failed' }, mutationFn: (id: string) => api.post<any>(`/data/connections/${id}/test`), onSettled: () => qc.invalidateQueries({ queryKey: ['connections', projectId] }) });
   const remove = useListRemove<any>({ queryKey: ['connections', projectId], noun: 'connection', name: r => `"${r.name}"`, remove: r => api.del(`/connections/${r.id}`) });
 
   return (
     <div className="page-pad">
-      <PageHead title="Connections" actions={perms.integrate ? (<Btn onClick={() => setOpen(true)}>New connection</Btn>) : undefined} />
+      <PageHead title="Connections" primary={mayEdit ? <Btn onClick={() => setOpen('new')}>New connection</Btn> : undefined} />
       <Table head={['Connection', 'Type', 'Last test', 'Read-only', '']}
-        empty={!rows.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No connections yet</div> : null}>
+        empty={!rows.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No connections yet{mayEdit && <Btn kind="tertiary" className="mt-3" onClick={() => setOpen('new')}>New connection</Btn>}</div> : null}>
         {rows.map((c: any) => {
           const t = c.meta?.lastTest;
           return (
@@ -43,60 +41,87 @@ export default function ConnectionsPage() {
               <Td>{t ? <span className="flex items-center gap-2">{t.ok ? <Tag tone="green">Connected · {t.ms} ms</Tag> : <Tag tone="red">Unreachable</Tag>}<span className="text-[12px] text-[#525252]">{t.env} · {fmtTime(t.at)}</span></span> : '—'}
                 {t && !t.ok && <div className="text-[12px] text-[#a2191f]">{t.error}</div>}</Td>
               <Td>{t?.readOnly ? (t.readOnly.verified ? <Tag tone="green">Verified</Tag> : <span title={t.readOnly.problems.join('\n')}><Tag tone="red">{t.readOnly.problems.length} write permissions</Tag></span>) : '—'}</Td>
-              <Td><div className="flex gap-1">
+              <Td>{mayEdit && <div className="flex gap-1">
                 <button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:opacity-40" disabled={test.isPending} onClick={() => test.mutate(c.id)}>{test.isPending && test.variables === c.id ? 'Testing' : 'Test connection'}</button>
+                <button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setOpen(c)}>Edit</button>
                 <button className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1]" onClick={() => remove.request(c)}>Delete</button>
-              </div></Td>
+              </div>}</Td>
             </tr>
           );
         })}
       </Table>
       {remove.confirm}
-      {open && <NewConnection projectId={projectId} onClose={() => setOpen(false)} />}
+      {open && <ConnectionForm projectId={projectId} connection={open === 'new' ? undefined : open} onClose={() => setOpen(null)} />}
     </div>
   );
 }
 
-function NewConnection({ projectId, onClose }: { projectId: string; onClose: () => void }) {
+const portOf = (v: Record<string, any>) => ({ ...v, ...(v.port ? { port: Number(v.port) } : {}) });
+const cantRead = (r: any) => `This account can write data (${r.readOnly.problems.slice(0, 3).join(', ')}). Use a read-only account.`;
+
+/** New and edit are one form. A secret is never sent to the browser: "Stored" says there is one, and a blank box keeps it. */
+function ConnectionForm({ projectId, connection, onClose }: { projectId: string; connection?: any; onClose: () => void }) {
   const qc = useQueryClient();
-  const [name, setName] = useState('');
-  const [type, setType] = useState<string>('oracle');
+  const edit = !!connection;
+  const { data: full, isFetched } = useQuery({ queryKey: ['connection', connection?.id], enabled: edit, queryFn: () => connectionsApi.get(connection.id) });
+  // settings as the API gives them, every secret as a mask (sent back, the mask keeps what is stored); without settings only the name can be changed
+  const saved = full?.settings as any;
+  const envs = Array.from(new Set([...ENVS, ...Object.keys(saved?.envs || {})]));
+  const [name, setName] = useState(connection?.name || '');
+  const [type, setType] = useState<string>(connection?.type || 'oracle');
   const [env, setEnv] = useState('UAT');
-  const [vals, setVals] = useState<Record<string, Record<string, string>>>({ UAT: {}, PROD: {} });
-  const [allowed, setAllowed] = useState('');
+  const [vals, setVals] = useState<Record<string, Record<string, string>>>({});
+  const [allowed, setAllowed] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const t = TYPES.find(x => x.value === type)!;
+  const t = TYPES.find(x => x.value === type);
+  const settings = !!t && (!edit || !!saved?.envs);
+  const val = (e: string, k: string) => vals[e]?.[k] ?? (saved?.envs?.[e]?.[k] == null ? '' : String(saved.envs[e][k]));
+  const allowedText = allowed ?? (saved?.allowedObjects || []).join(', ');
+  const isStored = (e: string, k: string) => (full?.secretsSet || []).includes(`${e}.${k}`);
   const save = useMutation({
+    meta: { silent: true },
     mutationFn: async () => {
-      const envs: any = {};
-      for (const e of ENVS) if (Object.values(vals[e]).some(Boolean)) envs[e] = { ...vals[e], ...(vals[e].port ? { port: Number(vals[e].port) } : {}) };
-      if (!Object.keys(envs).length) throw new Error('Fill in at least one environment');
-      const c = await api.post<any>('/connections', { name, projectId, type, config: { envs, allowedObjects: allowed.split(',').map(s => s.trim()).filter(Boolean) } });
-      const r = await api.post<any>(`/data/connections/${c.id}/test?env=${Object.keys(envs)[0]}`);
-      if (r.ok && r.readOnly && !r.readOnly.verified) {
-        await api.del(`/connections/${c.id}`);
-        throw new Error(`This account can write data (${r.readOnly.problems.slice(0, 3).join(', ')}) use a read-only account`);
+      if (edit && !settings) { await connectionsApi.update(connection.id, { name: name.trim() }); return; }
+      const out: any = {};
+      for (const e of envs) {
+        const v = { ...(saved?.envs?.[e] || {}), ...(vals[e] || {}) };
+        if (saved?.envs?.[e] || Object.values(v).some(Boolean)) out[e] = portOf(v);
       }
-      return r;
+      if (!Object.keys(out).length) throw new Error('Fill in at least one environment');
+      const config = { ...(saved || {}), envs: out, allowedObjects: allowedText.split(',').map((s: string) => s.trim()).filter(Boolean) };
+      const c = edit ? await connectionsApi.update(connection.id, { name: name.trim(), config }) : await connectionsApi.create({ name, projectId, type, config });
+      const r = await connectionsApi.test(c.id, out[env] ? env : Object.keys(out)[0]);
+      if (r.ok && r.readOnly && !r.readOnly.verified) {
+        if (!edit) await api.del(`/connections/${c.id}`);
+        throw new Error(edit ? `Saved. ${cantRead(r)}` : cantRead(r));
+      }
+      if (edit && !r.ok) throw new Error(`Saved, but it cannot connect: ${r.error || 'no answer'}`);
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['connections', projectId] }); onClose(); },
+    onSettled: () => { qc.invalidateQueries({ queryKey: ['connections', projectId] }); if (edit) qc.invalidateQueries({ queryKey: ['connection', connection.id] }); },
+    onSuccess: onClose,
     onError: (e: any) => setErr(e.message),
   });
+  const waiting = edit && !isFetched;
   return (
-    <Modal title="New connection" wide onClose={onClose} onSubmit={() => { setErr(null); save.mutate(); }} submitLabel={save.isPending ? 'Testing connection' : 'Test and save'} submitDisabled={!name || save.isPending} error={err}>
+    <Modal title={edit ? `Edit ${connection.name}` : 'New connection'} wide onClose={onClose} onSubmit={() => { setErr(null); save.mutate(); }}
+      submitLabel={save.isPending ? (settings ? 'Testing connection' : 'Saving') : settings ? 'Test and save' : 'Save'} submitDisabled={!name.trim() || save.isPending || waiting} error={err}>
           <div className="grid grid-cols-2 gap-4">
-            <div><label htmlFor="cn-name" className="block text-[12px] text-[#525252] mb-1.5">Name</label><input id="cn-name" className="input w-full" value={name} onChange={e => setName(e.target.value)} placeholder="oracle-neb-ro" /></div>
-            <div><div className="text-[12px] text-[#525252] mb-1.5">Type</div><Dropdown value={type} onChange={setType} options={TYPES.map(x => ({ value: x.value, label: x.label }))} /></div>
+            <div><label htmlFor="cn-name" className="block text-[12px] text-[#525252] mb-1.5">Name</label><input id="cn-name" className="input w-full" value={name} onChange={e => setName(e.target.value)} placeholder="oracle-ro" /></div>
+            <div><div className="text-[12px] text-[#525252] mb-1.5">Type</div>{edit ? <div className="h-10 flex items-center">{t?.label || connection.type}</div> : <Dropdown value={type} onChange={setType} options={TYPES.map(x => ({ value: x.value, label: x.label }))} />}</div>
           </div>
-          <div className="flex border-b border-[#e0e0e0]">{ENVS.map(e => <button type="button" key={e} onClick={() => setEnv(e)} className={`h-10 px-4 text-[14px] ${env === e ? 'border-b-2 border-[#0f62fe] font-semibold' : 'text-[#525252]'}`}>{e}</button>)}</div>
+          {!waiting && !settings && <Notice>{t ? 'The API does not give the settings of this connection, so only its name can be changed here.' : 'XRules cannot read from this type of connection. Only its name can be changed.'}</Notice>}
+          {settings && t && <>
+          <div className="flex border-b border-[#e0e0e0]">{envs.map(e => <button type="button" key={e} onClick={() => setEnv(e)} className={`h-10 px-4 text-[14px] ${env === e ? 'border-b-2 border-[#0f62fe] font-semibold' : 'text-[#525252]'}`}>{e}</button>)}</div>
           <div className="grid grid-cols-2 gap-4">
             {t.fields.map(([k, label, secret]: any) => (
               <div key={`${env}-${k}`}><label htmlFor={`cn-${k}`} className="block text-[12px] text-[#525252] mb-1.5">{label}</label>
-                <input id={`cn-${k}`} type={secret ? 'password' : 'text'} className="input w-full font-mono" value={vals[env][k] || ''} onChange={e => setVals(v => ({ ...v, [env]: { ...v[env], [k]: e.target.value } }))} /></div>
+                <input id={`cn-${k}`} type={secret ? 'password' : 'text'} autoComplete={secret ? 'new-password' : 'off'} className="input w-full font-mono" placeholder={secret && isStored(env, k) ? 'Stored' : undefined}
+                  value={secret ? vals[env]?.[k] || '' : val(env, k)} onChange={e => { const x = e.target.value; setVals(v => ({ ...v, [env]: { ...v[env], [k]: x } })); }} /></div>
             ))}
           </div>
-          {type !== 'http' && type !== 's3' && type !== 'kafka' && <div><label htmlFor="cn-allow" className="block text-[12px] text-[#525252] mb-1.5">Readable tables / views (comma separated)</label>
-            <input id="cn-allow" className="input w-full font-mono" value={allowed} onChange={e => setAllowed(e.target.value)} placeholder="SCBDB.DAS_STANDARD_PRICE_V, APP.BUDGET_REQUEST_V" /></div>}
+          {type !== 'http' && type !== 'kafka' && <div><label htmlFor="cn-allow" className="block text-[12px] text-[#525252] mb-1.5">Readable tables / views (comma separated)</label>
+            <input id="cn-allow" className="input w-full font-mono" value={allowedText} onChange={e => setAllowed(e.target.value)} placeholder="APP.PRICE_V, APP.REQUEST_V" /></div>}
+          </>}
     </Modal>
   );
 }

@@ -8,12 +8,18 @@
 //   POST /{tenant}/v1/predictions/{model} — a published version called directly with an API key (publicTenant.routes.ts)
 // The maths runs in apps/xrules-ml (scikit-learn) at XRULES_ML_URL; this module owns data, versions and access.
 import { prisma } from '../config/database.js';
-import { AppError, NotFoundError, ValidationError } from '../utils/errors.js';
-import { assertProjectAccess } from '../services/_access.js';
+import { AppError, ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
+import { assertEditItem, assertProjectAccess } from '../services/_access.js';
+import { assertEditAny } from '../services/edit-any.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { registerHandler, enqueue } from './queue.js';
 import { writeSnapshot, activate } from '../data/datasets-runtime.js';
 import { resolveRef } from './scope.js';
+
+// training data is made by whoever keeps the data, and by the people who make the models from it
+const mayMakeData = (projectId: string, user: AuthUser) => assertEditAny(projectId, user, ['data', 'models']);
+const logModel = async (m: { id: string; projectId: string; name: string }, user: AuthUser, action: string, meta: any = {}) =>
+  (await import('../services/governance.service.js')).audit(m.projectId, user, action, 'model', m.id, { name: m.name, ...meta });
 
 const ML = () => process.env.XRULES_ML_URL || 'http://localhost:4600';
 const MAX_ROWS = Number(process.env.XRULES_ML_MAX_ROWS || 200_000);
@@ -72,8 +78,9 @@ export async function datasetPreparation(datasetId: string, user: AuthUser) {
 /** preview=true returns the first 50 rows and the fitted values; otherwise writes and activates a new snapshot. */
 export async function prepareDataset(datasetId: string, body: { steps: any[]; preview?: boolean }, user: AuthUser) {
   if (!Array.isArray(body.steps) || !body.steps.length) throw new ValidationError('Add at least one step');
+  const own = await prisma.dataset.findUnique({ where: { id: datasetId }, select: { projectId: true } }); if (!own) throw new NotFoundError('Data Set');
+  await mayMakeData(own.projectId, user);
   const { ds, snapshotId, rows } = await datasetRows(datasetId);
-  await assertProjectAccess(ds.projectId, user, 'write');
   const out = (await ml<any>('/prepare', { rows, steps: body.steps })).data;
   if (body.preview) return { rows: out.rows.slice(0, 50), total: out.rows.length, columns: out.columns, fitted: out.fitted };
   const report = { prepared: { from: snapshotId, steps: body.steps, fitted: out.fitted, by: user.email, at: new Date().toISOString() } };
@@ -87,24 +94,25 @@ export async function prepareDataset(datasetId: string, body: { steps: any[]; pr
 const fmtVersion = (v: any) => ({ id: v.id, modelId: v.modelId, version: v.version, status: v.status.toLowerCase(), config: v.config, report: v.report, error: v.error,
   createdAt: v.createdAt.toISOString(), trainedAt: v.trainedAt?.toISOString() ?? null, publishedAt: v.publishedAt?.toISOString() ?? null, hasArtifact: !!v.artifact });
 
-async function modelFor(id: string, user: AuthUser, perm: 'read' | 'write' = 'read') {
+async function modelFor(id: string, user: AuthUser, perm: 'read' | 'edit' = 'read') {
   const m = await prisma.model.findFirst({ where: { OR: [{ id }, { slug: id }] } });
   if (!m) throw new NotFoundError('Model');
-  await assertProjectAccess(m.projectId, user, perm);
+  await (perm === 'edit' ? assertEditItem('model', m.id, user) : assertProjectAccess(m.projectId, user));
   return m;
 }
 
 export async function listVersions(modelId: string, user: AuthUser) {
   const m = await modelFor(modelId, user);
-  const vs = await prisma.modelVersion.findMany({ where: { modelId: m.id }, orderBy: { version: 'desc' }, select: { id: true, modelId: true, version: true, status: true, config: true, report: true, error: true, createdAt: true, trainedAt: true, publishedAt: true } });
-  return vs.map(v => fmtVersion(v));
+  const vs = await prisma.modelVersion.findMany({ where: { modelId: m.id }, orderBy: { version: 'desc' }, select: { id: true, modelId: true, version: true, status: true, config: true, report: true, error: true, createdById: true, createdAt: true, trainedAt: true, publishedAt: true } });
+  const rules = await publishRules(m, user);
+  return vs.map(v => ({ ...fmtVersion(v), signOff: v.report && (v.report as any).signOff || null, publishBlocks: rules(v) }));
 }
 
 export async function getVersion(versionId: string, user: AuthUser) {
   const v = await prisma.modelVersion.findUnique({ where: { id: versionId }, include: { model: true } });
   if (!v) throw new NotFoundError('Model version');
   await assertProjectAccess(v.model.projectId, user);
-  return { ...fmtVersion(v), model: { id: v.model.id, slug: v.model.slug, name: v.model.name, config: v.model.config } };
+  return { ...fmtVersion(v), signOff: (v.report as any)?.signOff || null, publishBlocks: (await publishRules(v.model, user))(v), model: { id: v.model.id, slug: v.model.slug, name: v.model.name, config: v.model.config } };
 }
 
 /** Settings named in a one-line message (the form shows the message on the field itself). */
@@ -112,7 +120,7 @@ const SETTING_NAME: Record<string, string> = { testSize: 'Test share: ', seed: '
 
 /** Start a training run; the queue worker calls the ML service and stores report + artifact. */
 export async function train(modelId: string, body: any, user: AuthUser) {
-  const m = await modelFor(modelId, user, 'write');
+  const m = await modelFor(modelId, user, 'edit');
   if (!body.dataset && !body.datasetId) throw new ValidationError('Choose a Data Set');
   if (!body.algorithm) throw new ValidationError('Choose an algorithm');
   if (!Array.isArray(body.features) || !body.features.length) throw new ValidationError('Choose at least one feature');
@@ -134,6 +142,7 @@ export async function train(modelId: string, body: any, user: AuthUser) {
     ...settings, testSize: Number(settings.testSize), seed: Number(settings.seed) };
   const v = await prisma.modelVersion.create({ data: { modelId: m.id, version: (last?.version ?? 0) + 1, status: 'TRAINING', config, createdById: user.userId } });
   await enqueue('ml.train', { versionId: v.id });
+  await logModel(m, user, 'model.train', { version: v.version, algorithm: config.algorithm, dataset: ds.slug });
   return fmtVersion(v);
 }
 
@@ -153,11 +162,56 @@ registerHandler('ml.train', async ({ versionId }: { versionId: string }) => {
 /** The headline metric a gate checks, per task. */
 const HEADLINE: Record<string, string> = { classification: 'f1', regression: 'r2', clustering: 'silhouette' };
 
-/** Publish one version: it must pass the model's evaluation gate (model.config.gate = { metric, min }). */
+/**
+ * Why this person cannot publish a version now (empty = may publish); the one rule for the button and the server.
+ * Where the organization requires approval, publishing is the approval: the approve right on models for people in teams, never
+ * the person who trained or imported the version, and after Validation signed it off when a team does that (report.signOff).
+ */
+async function publishRules(m: { id: string; projectId: string }, user: AuthUser, apply = false) {
+  const acc = await import('../services/access.service.js'); const tm = await import('../services/testmode.service.js'); const bg = await import('../services/breakglass.service.js');
+  const { reviewRequired } = await import('../services/governance.service.js');
+  const ws = (await prisma.project.findUnique({ where: { id: m.projectId }, select: { workspaceId: true } }))!.workspaceId;
+  const review = await reviewRequired(m.projectId);
+  const right = async (action: 'approve' | 'edit') => (await acc.can(user, 'models', action, { workspaceId: ws, projectId: m.projectId })).allowed;
+  // no approval in this organization: whoever makes models puts them live, as before
+  const may = !(await acc.teamsOf(ws, user)).length ? await assertProjectAccess(m.projectId, user, 'write').then(() => true, () => false) : await right('approve') || (!review && await right('edit'));
+  const signOff = review && await acc.needsSignOff(ws, 'models');
+  const ownOk = async () => (!tm.isProd() && !!(await bg.activeSession(ws, user.userId).catch(() => null)) && await bg.allowSelfApprove(ws)) || (apply ? await tm.sodBypass(user, ws, 'own model version') : await tm.adminBypass(user, ws));
+  const bypass = review ? await ownOk() : true;
+  return (v: { createdById?: string | null; report?: any }) => [
+    ...(may ? [] : ['you are not an approver of models here']),
+    ...(review && v.createdById === user.userId && !bypass ? ['you made this version, so someone else publishes it'] : []),
+    ...(signOff && !v.report?.signOff ? ['Validation has not signed off'] : []),
+  ];
+}
+
+/** Validation's sign-off on one trained or imported version (kept in its report). Not the approval: an approver still publishes it. */
+export async function signOffVersion(versionId: string, note: string | undefined, user: AuthUser) {
+  const v = await prisma.modelVersion.findUnique({ where: { id: versionId }, include: { model: true } });
+  if (!v) throw new NotFoundError('Model version');
+  const p = await assertProjectAccess(v.model.projectId, user);
+  const { assertCan } = await import('../services/access.service.js');
+  await assertCan(user, 'models', 'validate', { workspaceId: p.workspaceId, projectId: p.id });
+  if ((v.config as any)?.kind === 'adaptive-snapshot') throw new ValidationError('Decide on this snapshot in Adaptive models');
+  if (v.status !== 'READY' && v.status !== 'RETIRED') throw new ValidationError(`Version ${v.version} is ${v.status.toLowerCase()}`);
+  const rep: any = v.report || {};
+  if (rep.signOff) throw new ValidationError(`already signed off by ${rep.signOff.by}`);
+  if (v.createdById === user.userId && !(await (await import('../services/testmode.service.js')).sodBypass(user, p.workspaceId, 'own model version'))) throw new ForbiddenError('You made this version; someone else signs it off');
+  const signOff = { by: user.email || user.userId, userId: user.userId, at: new Date().toISOString(), note: String(note || '').trim().slice(0, 2000) || null };
+  await prisma.modelVersion.update({ where: { id: v.id }, data: { report: { ...rep, signOff } } });
+  await logModel(v.model, user, 'model.signoff', { version: v.version, note: signOff.note });
+  return getVersion(v.id, user);
+}
+
+/** Publish one version: the rules above, and the model's evaluation gate (model.config.gate = { metric, min }). */
 export async function publish(versionId: string, user: AuthUser) {
   const v = await prisma.modelVersion.findUnique({ where: { id: versionId }, include: { model: true } });
   if (!v) throw new NotFoundError('Model version');
-  await assertProjectAccess(v.model.projectId, user, 'write');
+  await assertProjectAccess(v.model.projectId, user);
+  if ((v.config as any)?.kind === 'adaptive-snapshot') throw new ValidationError('Decide on this snapshot in Adaptive models');
+  const blocks = (await publishRules(v.model, user, true))(v);
+  if (blocks.length) throw new ForbiddenError(`Cannot publish: ${blocks.join('; ')}`);
+  await (await import('../services/testmode.service.js')).assertActAsApprovalAllowed(user, (await prisma.project.findUnique({ where: { id: v.model.projectId }, select: { workspaceId: true } }))!.workspaceId);
   if (v.status !== 'READY' && v.status !== 'RETIRED') throw new ValidationError(`Version ${v.version} is ${v.status.toLowerCase()}`);
   const rep: any = v.report || {};
   const gate: any = (v.model.config as any)?.gate;
@@ -170,13 +224,15 @@ export async function publish(versionId: string, user: AuthUser) {
     prisma.modelVersion.update({ where: { id: v.id }, data: { status: 'PUBLISHED', publishedAt: new Date() } }),
     prisma.model.update({ where: { id: v.modelId }, data: { status: 'ACTIVE', version: String(v.version) } }),
   ]);
+  await logModel(v.model, user, 'model.publish', { version: v.version, ...(value !== undefined ? { [metric]: value } : {}), ...(rep.signOff ? { signedOffBy: rep.signOff.by } : {}) });
   return getVersion(v.id, user);
 }
 
 export async function setGate(modelId: string, gate: { metric?: string; min?: number | null }, user: AuthUser) {
-  const m = await modelFor(modelId, user, 'write');
+  const m = await modelFor(modelId, user, 'edit');
   const cfg: any = { ...(m.config as any || {}), gate: gate.min === null || gate.min === undefined ? undefined : { metric: gate.metric, min: Number(gate.min) } };
   await prisma.model.update({ where: { id: m.id }, data: { config: cfg } });
+  await logModel(m, user, 'model.gate', { from: (m.config as any)?.gate ?? null, to: cfg.gate ?? null });
   return { gate: cfg.gate ?? null };
 }
 
@@ -210,7 +266,7 @@ const pathGet = (o: any, p: string) => (p in (o || {}) ? o[p] : String(p).split(
 
 /** Import a model file as a new version: PMML (text) or a scikit-learn pickle / joblib. Ready to publish; no training. */
 export async function importArtifact(modelId: string, body: { fileName?: string; contentBase64?: string; note?: string }, user: AuthUser) {
-  const m = await modelFor(modelId, user, 'write');
+  const m = await modelFor(modelId, user, 'edit');
   if (!body.contentBase64) throw new ValidationError('Choose a model file');
   const buf = Buffer.from(body.contentBase64, 'base64');
   if (buf.length > 20 * 1024 * 1024) throw new ValidationError('The file is larger than 20 MB');
@@ -224,15 +280,17 @@ export async function importArtifact(modelId: string, body: { fileName?: string;
   const config = { kind, fileName: body.fileName || (isPmml ? 'model.pmml' : 'model.pkl'), algorithm: info.algorithm || info.modelType, features: (info.inputs || []).map((i: any) => i.name), note: body.note || null };
   const report = { kind, task: info.function, ...info, bytes: buf.length, sha256: createHash('sha256').update(buf).digest('hex'), importedBy: user.email };
   const v = await prisma.modelVersion.create({ data: { modelId: m.id, version: (last?.version ?? 0) + 1, status: 'READY', config, report, artifact: buf, trainedAt: new Date(), createdById: user.userId } });
+  await logModel(m, user, 'model.import', { version: v.version, file: config.fileName, sha256: report.sha256 });
   if (m.type !== 'PMML' && isPmml) await prisma.model.update({ where: { id: m.id }, data: { type: 'PMML' } }).catch(() => {});
   return getVersion(v.id, user);
 }
 
 /** Which word / input field feeds each model input (imported models). Empty = same name. */
 export async function setInputMap(modelId: string, map: Record<string, string>, user: AuthUser) {
-  const m = await modelFor(modelId, user, 'write');
+  const m = await modelFor(modelId, user, 'edit');
   const clean = Object.fromEntries(Object.entries(map || {}).filter(([k, v]) => k && typeof v === 'string' && v.trim()).map(([k, v]) => [k, v.trim()]));
   await prisma.model.update({ where: { id: m.id }, data: { config: { ...(m.config as any || {}), inputMap: clean } } });
+  await logModel(m, user, 'model.input_map', { from: (m.config as any)?.inputMap ?? null, to: clean });
   return { inputMap: clean };
 }
 
@@ -301,7 +359,7 @@ ${r.clusters ? `<h2>Clusters</h2><table>${r.clusters.map((k: any) => `<tr><th>cl
 export async function uploadDataset(body: { projectId: string; name: string; fileName: string; contentBase64: string; keyFields?: string[]; sheet?: string }, user: AuthUser) {
   if (!body.name?.trim()) throw new ValidationError('Name the Data Set');
   if (!body.contentBase64) throw new ValidationError('Choose a file');
-  const p = await assertProjectAccess(body.projectId, user, 'write');
+  const p = await mayMakeData(body.projectId, user);
   const { readSheet } = await import('../data/files.js');
   const rows = await readSheet(Buffer.from(body.contentBase64, 'base64'), body.fileName || 'file.xlsx', body.sheet, 1);
   if (!rows.length) throw new ValidationError('The file has no data rows');
@@ -346,6 +404,10 @@ async function runSqlSource(src: SqlSource, user: AuthUser, previewRows?: number
 export async function queryDataset(body: { projectId: string; name?: string; datasetId?: string; connectionId: string; sql: string; limit?: number; timeoutSec?: number; keyFields?: string[]; preview?: boolean }, user: AuthUser) {
   const src: SqlSource = { connectionId: body.connectionId, sql: String(body.sql || '').trim().replace(/;+\s*$/, ''), limit: body.limit, timeoutSec: body.timeoutSec };
   if (body.preview) {
+    // no project named: the one of the connection, so the right on data is always asked
+    const at = body.projectId || (await prisma.connection.findFirst({ where: { OR: [{ id: body.connectionId }, { slug: body.connectionId }] }, select: { projectId: true } }))?.projectId;
+    if (!at) throw new NotFoundError('Connection');
+    await mayMakeData(at, user);
     const r = await runSqlSource(src, user, 50);
     return { rows: r.rows, columns: r.rows[0] ? Object.keys(r.rows[0]) : [], ms: r.ms };
   }
@@ -353,12 +415,13 @@ export async function queryDataset(body: { projectId: string; name?: string; dat
   if (body.datasetId) {
     ds = await prisma.dataset.findUnique({ where: { id: body.datasetId } });
     if (!ds) throw new NotFoundError('Data Set');
-    await assertProjectAccess(ds.projectId, user, 'write');
+    await mayMakeData(ds.projectId, user);
   } else if (!body.name?.trim()) throw new ValidationError('Name the Data Set');
+  else await mayMakeData(body.projectId, user);
   const r = await runSqlSource(src, user);
   if (!r.rows.length) throw new ValidationError('The query returned no rows');
   if (!ds) {
-    const p = await assertProjectAccess(body.projectId, user, 'write');
+    const p = await assertProjectAccess(body.projectId, user, 'write');   // the right on data is asked above, before the query runs
     const slug = body.name!.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `dataset-${Date.now()}`;
     const keyFields = (body.keyFields || []).filter(k => k in r.rows[0]);
     ds = await prisma.dataset.upsert({ where: { projectId_slug: { projectId: p.id, slug } }, update: {},

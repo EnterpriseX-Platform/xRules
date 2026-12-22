@@ -3,11 +3,14 @@ import axios from 'axios';
 import { prisma } from '../config/database.js';
 import { env } from '../config/env.js';
 import { apiKeyAuthMiddleware } from '../middleware/apiKeyAuth.js';
-import { NotFoundError } from '../utils/errors.js';
+import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { parseSolverHeaders } from '../middleware/solverHeaders.js';
 import { assertWorkedOut, tryLocalExecutor, noUniqueMatch, engineHitPolicy, applyElseRow, shapeByHitPolicy, executeDmnLocally, reasonCatalogue } from '../services/execute.service.js';
 import { evaluateTable, expandForEngine, usesGroupsOrReasons } from '../services/table-eval.js';
 import { runFlow } from '../services/flow-runtime.service.js';
+import { callsFrom } from '../platform/runner.js';
+import { enterCall } from '../platform/call-chain.js';
+import { overLimit, RATE_LIMITED } from '../middleware/rateLimit.js';
 import { dispatch as dispatchWebhook } from '../services/webhooks.service.js';
 import { asRowError, atVersion, inMode, NotPublishedError, servedRule } from '../platform/served.js';
 
@@ -15,39 +18,27 @@ const router = Router();
 // one row of an array: its error stands in its place (the engine's own message says which field was wrong)
 const rowError = (e: any) => (e?.response?.data?.message ? { error: String(e.response.data.message), code: 'ENGINE_ERROR' } : asRowError(e));
 
-// Resolve a flow by id OR slug within a workspace.
-async function resolveFlow(idOrSlug: string, workspaceId: string) {
-  let flow = await prisma.flow.findUnique({
-    where: { id: idOrSlug },
-    include: { project: { include: { workspace: true } } },
-  });
-  if (!flow) {
-    const matches = await prisma.flow.findMany({
-      where: { slug: idOrSlug, project: { workspaceId } },
-      include: { project: { include: { workspace: true } } },
-      take: 1,
-    });
-    flow = matches[0] || null;
-  }
-  return flow;
+// What a key may name: by id, else by alias or slug (a rule as GET /api/v1/rules finds it), always inside the key's organization
+// and, for a key that has them, its projects. Anything else is not found, also when another organization has it.
+const reach = (k: any) => ({ project: { workspaceId: k.workspaceId as string }, ...(k.projectIds?.length && { projectId: { in: k.projectIds as string[] } }) });
+const WITH_PROJECT = { project: { include: { workspace: true } } } as const;
+async function resolveFlow(ref: string, key: any) {
+  const by = (where: any) => prisma.flow.findFirst({ where: { ...where, ...reach(key) }, orderBy: { createdAt: 'asc' }, include: WITH_PROJECT });
+  return await by({ id: ref }) ?? await by({ slug: ref }) ?? by({ alias: ref });
+}
+async function resolveRule(ref: string, key: any) {
+  const by = (where: any) => prisma.rule.findFirst({ where: { ...where, ...reach(key) }, orderBy: { createdAt: 'asc' }, include: WITH_PROJECT });
+  return await by({ id: ref }) ?? await by({ alias: ref }) ?? by({ slug: ref });
 }
 
-// Resolve a rule by id OR alias within a project (alias precedence after id miss).
-async function resolveRule(idOrAlias: string, workspaceId: string) {
-  let rule = await prisma.rule.findUnique({
-    where: { id: idOrAlias },
-    include: { project: { include: { workspace: true } } },
-  });
-  if (!rule) {
-    // Try alias (project-scoped) — pick first match in workspace.
-    const matches = await prisma.rule.findMany({
-      where: { alias: idOrAlias, project: { workspaceId } },
-      include: { project: { include: { workspace: true } } },
-      take: 1,
-    });
-    rule = matches[0] || null;
-  }
-  return rule;
+/** May this key run a rule or a flow by its name, and is it inside its calls a minute? Answers the refusal itself. A list of inputs is one call. */
+function mayRun(req: Request, res: Response): boolean {
+  const k = req.apiKey as any;
+  const no = (status: number, error: { code: string; message: string }) => { res.status(status).json({ success: false, error }); return false; };
+  if (!k.scopes.includes('execute')) return no(403, { code: 'FORBIDDEN', message: 'API key does not have execute scope' });
+  // a key limited to chosen REST APIs may call only those, never a rule or a flow directly
+  if (k.specIds?.length || k.operationIds?.length) return no(403, { code: 'KEY_LIMITED_TO_APIS', message: 'This API key may only call its REST APIs' });
+  return overLimit(req, res, k) ? no(429, RATE_LIMITED) : true;
 }
 
 // Single-row solve (extracted to share with bulk).
@@ -133,14 +124,9 @@ async function solveRow(rule: any, input: any, context: any, headers: ReturnType
 // DR-style versioned alias path: POST /api/v1/rules/:idOrAlias/v/:version/execute
 router.post('/rules/:idOrAlias/v/:version/execute', apiKeyAuthMiddleware, async (req: Request, res: Response, next: NextFunction) => {
   try {
-    if (!req.apiKey!.scopes.includes('execute')) {
-      res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'API key does not have execute scope' } }); return;
-    }
-    const rule = await resolveRule(req.params.idOrAlias, req.apiKey!.workspaceId);
+    if (!mayRun(req, res)) return;
+    const rule = await resolveRule(req.params.idOrAlias, req.apiKey);
     if (!rule) throw new NotFoundError('Rule');
-    if (rule.project.workspaceId !== req.apiKey!.workspaceId) {
-      res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Rule not in API key workspace' } }); return;
-    }
     // the version asked for, as it was approved: only a published version answers, also when it is the newest one
     const targetVersion = Number(req.params.version);
     const snap = Number.isInteger(targetVersion) && String(rule.status) !== 'ARCHIVED' ? await prisma.ruleVersion.findUnique({ where: { ruleId_version: { ruleId: rule.id, version: targetVersion } } }) : null;
@@ -164,27 +150,18 @@ router.post('/rules/:idOrAlias/v/:version/execute', apiKeyAuthMiddleware, async 
   }
 });
 
-router.post('/rules/:id/execute', apiKeyAuthMiddleware, async (req: Request, res: Response, next: NextFunction) => {
+// batch-execute is the same call with its rows in { inputs: [...] }
+router.post(['/rules/:id/execute', '/rules/:id/batch-execute'], apiKeyAuthMiddleware, async (req: Request, res: Response, next: NextFunction) => {
   try {
-    if (!req.apiKey!.scopes.includes('execute')) {
-      res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'API key does not have execute scope' } });
-      return;
-    }
-    // a key limited to chosen REST APIs may call only those, never a rule directly
-    if ((req.apiKey as any).specIds?.length) {
-      res.status(403).json({ success: false, error: { code: 'KEY_LIMITED_TO_APIS', message: 'This API key may only call its REST APIs' } });
-      return;
-    }
-    const rule = await resolveRule(req.params.id, req.apiKey!.workspaceId);
+    if (!mayRun(req, res)) return;
+    const rule = await resolveRule(req.params.id, req.apiKey);
     if (!rule) throw new NotFoundError('Rule');
-    if (rule.project.workspaceId !== req.apiKey!.workspaceId) {
-      res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Rule not in API key workspace' } });
-      return;
-    }
     const live = await servedRule(rule);   // the latest published version; a newer draft waits for its approval
     const headers = parseSolverHeaders(req);
     // Accept both DR-style { data } and legacy { input } body shapes.
-    const data = req.body?.input ?? req.body?.data;
+    const batch = req.path.endsWith('/batch-execute');
+    const data = batch ? req.body?.inputs : req.body?.input ?? req.body?.data;
+    if (batch && !Array.isArray(data)) throw new ValidationError('Body must be { "inputs": [ { "field": value } ] }');
     const isBulk = Array.isArray(data);
     if (isBulk) {
       const results = await Promise.all(data.map((row: any) => inMode('served', () => solveOne(live, row, req.body?.context, headers, req.apiKey, req)).catch(rowError)));
@@ -208,38 +185,18 @@ router.post('/rules/:id/execute', apiKeyAuthMiddleware, async (req: Request, res
 // Runs the flow's graph through flow-runtime and returns the output.
 router.post('/flows/:slug/execute', apiKeyAuthMiddleware, async (req: Request, res: Response, next: NextFunction) => {
   try {
-    if (!req.apiKey!.scopes.includes('execute')) {
-      res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'API key does not have execute scope' } });
-      return;
-    }
-    // a key limited to chosen REST APIs may call only those, never a rule directly
-    if ((req.apiKey as any).specIds?.length) {
-      res.status(403).json({ success: false, error: { code: 'KEY_LIMITED_TO_APIS', message: 'This API key may only call its REST APIs' } });
-      return;
-    }
-    const flow = await resolveFlow(req.params.slug, req.apiKey!.workspaceId);
+    if (!mayRun(req, res)) return;
+    const flow = await resolveFlow(req.params.slug, req.apiKey);
     if (!flow) throw new NotFoundError('Flow');
-    if (flow.project.workspaceId !== req.apiKey!.workspaceId) {
-      res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Flow not in API key workspace' } });
-      return;
-    }
     // the published version runs; edits made since then wait for their own publish
     const live = String(flow.status) === 'ARCHIVED' ? null : await prisma.flowVersion.findFirst({ where: { flowId: flow.id, status: 'PUBLISHED' }, orderBy: { version: 'desc' } });
     if (!live) throw new NotPublishedError(`Flow '${flow.slug}' is ${flow.status.toLowerCase()}; publish to expose as endpoint`);
     flow.graph = live.graph; flow.version = live.version;
     const startTime = Date.now();
     const input = req.body?.input ?? req.body ?? {};
-    const { executeRule } = await import('../services/execute.service.js');
-    const SYSTEM_USER = { userId: '__system__', email: 'system@xrules', tenantId: '*', roles: ['OWNER'] } as any;
     const trace: any[] = [];
-    const output = await inMode('served', () => runFlow(flow.graph as any, input, async (slug: string, payload: any) => {
-      const r = /^[a-z0-9]{20,30}$/i.test(slug)
-        ? await prisma.rule.findUnique({ where: { id: slug } })
-        : await prisma.rule.findFirst({ where: { OR: [{ slug }, { alias: slug }], project: { workspaceId: req.apiKey!.workspaceId } } });
-      if (!r) throw new Error(`Flow node references unknown rule '${slug}'`);
-      const result = await executeRule(r.id, payload, {}, SYSTEM_USER);
-      return (result as any).output;
-    }, { projectId: flow.projectId, trace })).catch(async (e: any) => {
+    const { solve, callFlow } = callsFrom(flow.projectId, trace);
+    const output = await enterCall({ kind: 'flow', id: flow.id, name: flow.name || flow.slug }, () => inMode('served', () => runFlow(flow.graph as any, input, solve, { projectId: flow.projectId, trace, callFlow }))).catch(async (e: any) => {
       await prisma.execution.create({ data: { flowId: flow.id, flowVersion: flow.version, input: input as object, status: 'FAILED', error: String(e?.message || e), duration: Date.now() - startTime, trace: trace as any, traceFull: true,
         ...(e?.topicId && { lineage: { topicId: e.topicId } }), environment: process.env.XRULES_ENV || null, apiKeyId: ((req.apiKey as any)?.id) || null, ipAddress: req.ip, userAgent: req.headers['user-agent'] } as any }).catch(() => {});
       throw e;

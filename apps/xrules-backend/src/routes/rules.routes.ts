@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import * as rulesService from '../services/rules.service.js';
 import { authMiddleware } from '../middleware/auth.js';
+import { prisma } from '../config/database.js';
 
 const router = Router();
 
@@ -82,7 +83,20 @@ router.post('/:id/discard-draft', authMiddleware, async (req: Request, res: Resp
   try { res.json({ success: true, data: await rulesService.discardDraft(req.params.id, req.user!) }); } catch (err) { next(err); }
 });
 
-// Lock / unlock — when locked, edits via PUT are rejected unless user toggles unlock first.
+// Test cases on the older address (/rules/:id/tests, handled in testcases.routes after this router): only who may edit the
+// rule adds or removes its cases. A case is checked by what it tests, not by the rule named in the address.
+router.post('/:id/tests', authMiddleware, async (req, _res, next) => {
+  try { await (await import('../platform/testing.js')).assertCaseEdit({ ruleId: req.params.id }, req.user!); next(); } catch (err) { next(err); }
+});
+router.delete('/:id/tests/:testId', authMiddleware, async (req, _res, next) => {
+  try {
+    const c = await prisma.testCase.findUnique({ where: { id: req.params.testId } });
+    if (c) { const T = await import('../platform/testing.js'); await T.assertCaseEdit(c, req.user!); await T.logCases([c], req.user!, 'case.remove'); }
+    next();
+  } catch (err) { next(err); }
+});
+
+// Lock / unlock: a locked rule is changed only by the person who locked it; that person or an administrator releases it.
 router.patch('/:id/lock', authMiddleware, async (req, res, next) => {
   try {
     const result = await rulesService.setLock(req.params.id, true, req.user!);

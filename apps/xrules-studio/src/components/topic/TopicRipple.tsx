@@ -10,11 +10,14 @@ import { kindName } from '@/lib/kinds';
 import { tableSentences } from '@/components/review/sentences';
 import { fmtTime } from '@/components/pipeline/ui';
 import { Chip } from '@/components/links/Links';
+import { useCan } from '@/lib/perms';
+import type { Journey } from './TopicJourney';
 
 const H = ({ children }: { children: React.ReactNode }) => <h3 className="m-0 mb-2 text-[12px] font-semibold tracking-[.4px] text-[#525252]">{children}</h3>;
 const ST: Record<string, string> = { PENDING: 'In review', APPROVED: 'Approved', REJECTED: 'Sent back', WITHDRAWN: 'Withdrawn' };
 
-export function TopicRipple({ projectId, topic, onCases }: { projectId: string; topic: any; onCases?: () => void }) {
+export function TopicRipple({ projectId, topic, onCases, onGoLive, journey }: { projectId: string; topic: any; onCases?: () => void; onGoLive?: () => void; journey?: Journey }) {
+  const maySubmit = useCan({ projectId })('products', 'submit', { product: topic.product, topicId: topic.id });
   const qc = useQueryClient(); const { label } = useTerms(projectId);
   const ds: any[] = topic.decisions || [];
   const changed = ds.filter(d => d.status !== 'published' && d.reviewState !== 'PENDING');
@@ -48,13 +51,13 @@ export function TopicRipple({ projectId, topic, onCases }: { projectId: string; 
   const tests = ready?.tests || { total: 0, pass: 0 };
   const sim = topic.lastSimulation;
   const item = (d: any) => ({ kind: d.kind === 'flow' ? 'strategy' : d.question === 'amount' ? 'amount' : 'qualify', id: d.id, name: d.name, href: d.kind === 'flow' ? `/p/${projectId}/flows/${d.id}` : `/p/${projectId}/rules/${d.id}` });
-  const what = (d: any) => { const x = info?.[d.id]?.diff; return x ? [x.added && `${x.added} new or changed line${x.added === 1 ? '' : 's'}`, x.removed && `${x.removed} removed`].filter(Boolean).join(' · ') || 'same lines, other settings changed' : d.version > 1 || d.status === 'published' ? 'changed' : 'new, not live before'; };
+  const what = (d: any) => { const x = info?.[d.id]?.diff; return x ? [x.added && `${x.added} new or changed line${x.added === 1 ? '' : 's'}`, x.removed && `${x.removed} removed`].filter(Boolean).join(' · ') || 'same lines, other settings changed' : d.version > 1 || d.status === 'published' ? 'changed' : 'new, not approved before'; };
 
   const [sent, setSent] = useState(false);
   // the server decides whether it can be submitted: steps present and not empty, product cases exist and pass
   const blocks: string[] = ready?.blocks || [];
   const send = useMutation({ meta: { silent: true }, mutationFn: () => api.post(`/platform/topics/${topic.id}/submit`, {}),
-    onSuccess: () => { setSent(true); qc.invalidateQueries({ queryKey: ['topic', topic.id] }); qc.invalidateQueries({ queryKey: ['reviews'] }); qc.invalidateQueries({ queryKey: ['topic-ready', topic.id] }); } });
+    onSuccess: () => { setSent(true); qc.invalidateQueries({ queryKey: ['topic', topic.id] }); qc.invalidateQueries({ queryKey: ['reviews'] }); qc.invalidateQueries({ queryKey: ['topic-ready', topic.id] }); qc.invalidateQueries({ queryKey: ['journey'] }); } });
 
   return (
     <div className="space-y-8">
@@ -75,21 +78,24 @@ export function TopicRipple({ projectId, topic, onCases }: { projectId: string; 
               {sim && <div className="text-[13px] text-[#525252] mt-1">Tried{sim.dataset ? ` on ${sim.dataset}` : ''}{sim.at ? ` · ${fmtTime(sim.at)}` : ''}</div>}</div>
             <div className="px-5 py-4 md:border-r border-[#e0e0e0]"><H>NOT CHANGED</H>
               {untouched.length ? <div className="text-[14px] flex flex-wrap gap-x-3 gap-y-1">{untouched.map(d => <Chip key={d.id} item={item(d)} />)}</div> : <div className="text-[14px] text-[#6f6f6f]">Everything else in this product is part of the change</div>}</div>
-            <div className="px-5 py-4"><H>WHO DECIDES</H><div className="text-[14px]">An approver of this project</div></div>
+            <div className="px-5 py-4"><H>WHO DECIDES</H><div className="text-[14px]">{journey?.approvers ? journey.approvers[0].toUpperCase() + journey.approvers.slice(1) : '—'}</div></div>
           </div>
           <div className="px-5 py-4 border-t border-[#e0e0e0] flex items-center gap-4">
-            <button type="button" className="h-10 pl-4 pr-8 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:opacity-40" disabled={send.isPending || sent || !ready?.canSubmit} onClick={() => send.mutate()}>Submit for approval</button>
+            {maySubmit && <button type="button" data-kind="primary" className="h-10 pl-4 pr-8 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:opacity-40" disabled={send.isPending || sent || !ready?.canSubmit} onClick={() => send.mutate()}>Submit for approval</button>}
+            {!maySubmit && journey && <span className="text-[14px] text-[#525252]">Waiting on <b className="font-semibold text-[#161616]">{journey.steps.approval.waitingOn}</b> to submit it</span>}
             {blocks.length > 0 && <span data-testid="submit-blocked" className="text-[14px] text-[#da1e28]">Cannot submit: {blocks.join(' · ')}{onCases && blocks.some(b => /case/.test(b)) && <> · <button type="button" className="text-[#0f62fe] hover:underline" onClick={onCases}>Open cases</button></>}</span>}
             {send.error && <span className="text-[14px] text-[#da1e28]">{String((send.error as any).message)}</span>}
           </div>
         </section>
-      ) : <div className="bg-white border border-[#e0e0e0] px-5 py-6 text-[14px] text-[#525252]">{waiting.length ? `${waiting.length} change${waiting.length === 1 ? '' : 's'} waiting for approval` : 'No changes to send; everything in this product is live'}</div>}
+      ) : <div className="bg-white border border-[#e0e0e0] px-5 py-6 text-[14px] text-[#525252]">{waiting.length ? <>{waiting.length} change{waiting.length === 1 ? '' : 's'} waiting for approval{journey && <>. Waiting on <b className="font-semibold text-[#161616]">{journey.steps.approval.waitingOn}</b></>}</>
+        : !ds.length ? 'Nothing to approve: this product has no rules yet'
+        : <>Everything in this product is approved.{onGoLive && <> <button type="button" className="text-[#0f62fe] hover:underline" onClick={onGoLive}>Go live</button></>}</>}</div>}
 
       <section>
         <h2 className="text-[16px] mb-2">Requests</h2>
         <div className="bg-white border border-[#e0e0e0]">
           {mine.map(r => (
-            <Link key={r.id} href={`/p/${projectId}/approvals`} className="flex flex-wrap items-center gap-x-6 px-5 py-3 border-b border-[#e0e0e0] last:border-b-0 hover:bg-[#f4f4f4] hover:no-underline">
+            <Link key={r.id} href={`/p/${projectId}/approvals?review=${r.id}`} className="flex flex-wrap items-center gap-x-6 px-5 py-3 border-b border-[#e0e0e0] last:border-b-0 hover:bg-[#f4f4f4] hover:no-underline">
               <span className="flex-1 min-w-[220px] text-[15px] text-[#161616]">{r.title}</span>
               <span className="text-[13px] text-[#525252]">{r.submittedBy}</span>
               <span className={`text-[13px] w-[100px] ${r.status === 'REJECTED' ? 'text-[#da1e28]' : r.status === 'APPROVED' ? 'text-[#198038]' : 'text-[#0043ce]'}`}>{ST[r.status] || r.status}</span>

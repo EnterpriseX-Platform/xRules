@@ -1,6 +1,7 @@
 import { prisma } from '../config/database.js';
-import { NotFoundError, ForbiddenError, ValidationError } from '../utils/errors.js';
+import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
+import { assertEdit, assertEditItem, assertProjectAccess } from './_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 function formatModel(model: any) {
@@ -25,23 +26,8 @@ function formatModel(model: any) {
   };
 }
 
-async function assertProjectAccess(idOrSlug: string, user: AuthUser, write = false) {
-  // Accept project id or slug
-  const project = await prisma.project.findFirst({
-    where: { OR: [{ id: idOrSlug }, { slug: idOrSlug }] },
-    include: { workspace: true },
-  });
-  if (!project) throw new NotFoundError('Project');
-
-  const m = await prisma.workspaceMember.findFirst({
-    where: { workspaceId: project.workspaceId, userId: user.userId },
-  });
-  if (!m) throw new ForbiddenError('Access denied');
-  if (write && m.role !== 'OWNER' && m.role !== 'ADMIN' && m.role !== 'MEMBER' && m.role !== 'INTEGRATOR') {
-    throw new ForbiddenError('Insufficient permissions');
-  }
-  return project;
-}
+const log = async (m: { id: string; projectId: string; name: string }, user: AuthUser, action: string, meta: any = {}) =>
+  (await import('./governance.service.js')).audit(m.projectId, user, action, 'model', m.id, { name: m.name, ...meta });
 
 export async function listModels(projectIdOrSlug: string, user: AuthUser) {
   const project = await assertProjectAccess(projectIdOrSlug, user);
@@ -83,7 +69,7 @@ export async function createModel(
   if (!data.name || !data.type || !data.projectId) {
     throw new ValidationError('name, type, projectId are required');
   }
-  await assertProjectAccess(data.projectId, user, true);
+  const p = await assertEdit(data.projectId, user, 'models'); data = { ...data, projectId: p.id };
 
   const baseSlug = generateSlug(data.name);
   let slug = baseSlug;
@@ -107,6 +93,7 @@ export async function createModel(
     },
     include: { createdBy: true },
   });
+  await log(model, user, 'model.create', { type: model.type });
   return formatModel(model);
 }
 
@@ -117,8 +104,7 @@ export async function updateModel(
 ) {
   const model = await prisma.model.findUnique({ where: { id } });
   if (!model) throw new NotFoundError('Model');
-  await assertProjectAccess(model.projectId, user, true);
-  await (await import('./access.service.js')).assertCan(user, 'models', 'edit', { projectId: model.projectId });
+  await assertEditItem('model', id, user);
 
   const updateData: any = {};
   if (data.name) updateData.name = data.name;
@@ -126,6 +112,10 @@ export async function updateModel(
   if (data.metadata) updateData.metadata = data.metadata;
   if (data.status) updateData.status = data.status.toUpperCase();
   if (data.version) updateData.version = data.version;
+  // a trained model goes live by publishing one of its versions, with its checks; not by writing the state here
+  if ((updateData.status === 'ACTIVE' && model.status !== 'ACTIVE') || (updateData.version && updateData.version !== model.version)) {
+    if (await prisma.modelVersion.count({ where: { modelId: id } })) throw new ValidationError('Publish a version to put this model live');
+  }
   if (data.artifactUri !== undefined) updateData.artifactUri = data.artifactUri;
 
   const updated = await prisma.model.update({
@@ -133,12 +123,16 @@ export async function updateModel(
     data: updateData,
     include: { createdBy: true },
   });
+  const gate = (x: any) => JSON.stringify(x?.gate ?? null);
+  const changed = Object.keys(updateData).filter(k => JSON.stringify(updateData[k] ?? null) !== JSON.stringify((model as any)[k] ?? null));
+  if (changed.length) await log(updated, user, 'model.update', { changed, ...(gate(model.config) !== gate(updated.config) ? { gate: { from: (model.config as any)?.gate ?? null, to: (updated.config as any)?.gate ?? null } } : {}) });
   return formatModel(updated);
 }
 
 export async function deleteModel(id: string, user: AuthUser) {
   const model = await prisma.model.findUnique({ where: { id } });
   if (!model) throw new NotFoundError('Model');
-  await assertProjectAccess(model.projectId, user, true);
+  await assertEditItem('model', id, user);
   await prisma.model.delete({ where: { id } });
+  await log(model, user, 'model.delete', { version: model.version });
 }

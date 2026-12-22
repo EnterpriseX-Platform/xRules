@@ -3,8 +3,9 @@
 // it runs for (the topic's product, or `product` in the API input).
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { prisma } from '../config/database.js';
-import { NotFoundError, ValidationError } from '../utils/errors.js';
-import { assertProjectAccess } from '../services/_access.js';
+import { AppError, NotFoundError, ValidationError } from '../utils/errors.js';
+import { assertEdit, assertProjectAccess } from '../services/_access.js';
+import { assertRuleChange } from '../services/edit-any.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 export const OF_THIS = ' of this product';
@@ -32,41 +33,79 @@ export async function list(projectIdOrSlug: string, user: AuthUser) {
 
 const clean = (v: any) => { if (v === null || v === undefined) return null; const s = String(v).trim(); if (!s) return null; const n = Number(s.replace(/,/g, '')); return isNaN(n) ? s : n; };
 
+type ValueChange = { product: string; from: any; to: any };
+/** The product columns where two rows of values differ. */
+function changedValues(before: any, after: any): ValueChange[] {
+  const keys = new Set([...Object.keys(before || {}), ...Object.keys(after || {})]);
+  return [...keys].map(k => ({ product: k, from: clean(before?.[k]), to: clean(after?.[k]) })).filter(c => String(c.from ?? '') !== String(c.to ?? ''));
+}
+/** A column belongs to its product's team. A setting that is tuned live changes through Live settings, where somebody else approves
+ *  the new value (platform/ops.ts writes it on the agreed date): only a first value, for a product that has none, is given here. */
+async function assertValues(projectId: string, s: { name: string; tunable?: boolean }, changes: ValueChange[], user: AuthUser) {
+  for (const c of changes) await assertEdit(projectId, user, 'products', { product: c.product });
+  const live = s.tunable ? changes.find(c => c.from !== null) : null;
+  if (live && await (await import('../services/governance.service.js')).reviewRequired(projectId))
+    throw new AppError('LIVE_SETTING', `"${s.name}" is a live setting: its value for ${live.product} is not changed here. Ask for the change in Live settings, where it is approved first.`, 409);
+}
+const log = async (projectId: string, user: AuthUser, action: string, id: string, meta: any) => (await import('../services/governance.service.js')).audit(projectId, user, action, 'setting', id, meta);
+
 /** Save the sheet: every row given (new ones without id), the removed ones stamped. */
 export async function save(data: { projectId: string; rows: { id?: string; name: string; values: Record<string, any> }[]; removed?: string[] }, user: AuthUser) {
-  const p = await assertProjectAccess(data.projectId, user, 'write');
+  const p = await assertEdit(data.projectId, user, 'products');
   const names = new Set<string>();
   for (const r of data.rows || []) {
     const n = String(r.name || '').trim(); if (!n) throw new ValidationError('Every setting needs a name');
     if (/[{}"]/.test(n)) throw new ValidationError(`"${n}": a setting name cannot hold braces or quotes`);
     if (names.has(n.toLowerCase())) throw new ValidationError(`"${n}" is in the table twice`); names.add(n.toLowerCase());
   }
-  if (data.removed?.length) await prisma.productSetting.updateMany({ where: { projectId: p.id, id: { in: data.removed } }, data: { deletedAt: new Date(), deletedBy: user.userId } });
-  const existing = await prisma.productSetting.findMany({ where: { projectId: p.id, deletedAt: null } });
+  const before = await prisma.productSetting.findMany({ where: { projectId: p.id, deletedAt: null } });
+  const gone = before.filter(e => (data.removed || []).includes(e.id)), existing = before.filter(e => !gone.includes(e));
+  // everything is checked first: a sheet is saved whole or not at all
+  for (const g of gone) await assertValues(p.id, g, changedValues(g.values, {}), user);
+  const plan = [];
   for (const [i, r] of (data.rows || []).entries()) {
     const values: Record<string, any> = {}; for (const [k, v] of Object.entries(r.values || {})) { const c = clean(v); if (c !== null && k.trim()) values[k.trim()] = c; }
     const hit = (r.id && existing.find(e => e.id === r.id)) || existing.find(e => e.name.toLowerCase() === String(r.name).trim().toLowerCase());
-    if (hit) await prisma.productSetting.update({ where: { id: hit.id }, data: { name: String(r.name).trim(), values, position: i } });
-    else await prisma.productSetting.create({ data: { projectId: p.id, name: String(r.name).trim(), values, position: i } });
+    const name = String(r.name).trim(); const changes = changedValues(hit?.values, values);
+    await assertValues(p.id, hit || { name }, changes, user);
+    // another name changes what every product with a value reads
+    if (hit && hit.name !== name) for (const product of Object.keys((hit.values as any) || {})) await assertEdit(p.id, user, 'products', { product });
+    const was = before.find(e => (e as any).tunable && e.id !== hit?.id && e.name.toLowerCase() === name.toLowerCase());
+    if (was) throw new ValidationError(`"${was.name}" is the name of a live setting: rename that one first, then save, or pick another name`);
+    plan.push({ hit, name, values, changes, position: i });
+  }
+  if (gone.length) await prisma.productSetting.updateMany({ where: { id: { in: gone.map(g => g.id) } }, data: { deletedAt: new Date(), deletedBy: user.userId } });
+  for (const g of gone) await log(p.id, user, 'setting.remove', g.id, { name: g.name, values: g.values });
+  for (const { hit, name, values, changes, position } of plan) {
+    const row = hit ? await prisma.productSetting.update({ where: { id: hit.id }, data: { name, values, position } }) : await prisma.productSetting.create({ data: { projectId: p.id, name, values, position } });
+    if (!hit) await log(p.id, user, 'setting.create', row.id, { name, values });
+    else if (changes.length || hit.name !== name) await log(p.id, user, 'setting.update', row.id, { name, ...(hit.name !== name && { renamedFrom: hit.name }), changes });
   }
   return list(p.id, user);
 }
 
 export async function remove(ids: string[], user: AuthUser) {
   const rows = await prisma.productSetting.findMany({ where: { id: { in: ids || [] }, deletedAt: null } });
-  for (const pid of Array.from(new Set(rows.map(r => r.projectId)))) await assertProjectAccess(pid, user, 'write');
+  for (const pid of new Set(rows.map(r => r.projectId))) await assertEdit(pid, user, 'products');
+  for (const r of rows) await assertValues(r.projectId, r, changedValues(r.values, {}), user);
   await prisma.productSetting.updateMany({ where: { id: { in: rows.map(r => r.id) } }, data: { deletedAt: new Date(), deletedBy: user.userId } });
+  for (const r of rows) await log(r.projectId, user, 'setting.remove', r.id, { name: r.name, values: r.values });
   return { count: rows.length };
 }
 
 export async function restore(ids: string[], user: AuthUser) {
-  const rows = await prisma.productSetting.findMany({ where: { id: { in: ids || [] } } });
-  for (const pid of Array.from(new Set(rows.map(r => r.projectId)))) await assertProjectAccess(pid, user, 'write');
+  const rows = await prisma.productSetting.findMany({ where: { id: { in: ids || [] }, deletedAt: { not: null } } });
+  for (const pid of new Set(rows.map(r => r.projectId))) await assertEdit(pid, user, 'products');
+  for (const r of rows) {
+    for (const product of Object.keys((r.values as any) || {})) await assertEdit(r.projectId, user, 'products', { product });
+    if (await prisma.productSetting.findFirst({ where: { projectId: r.projectId, deletedAt: null, name: { equals: r.name, mode: 'insensitive' } } })) throw new ValidationError(`There is a setting named "${r.name}" now: rename or remove it first`);
+  }
   await prisma.productSetting.updateMany({ where: { id: { in: rows.map(r => r.id) } }, data: { deletedAt: null, deletedBy: null } });
+  for (const r of rows) await log(r.projectId, user, 'setting.restore', r.id, { name: r.name, values: r.values });
   return { count: rows.length };
 }
 
-/** Copy one product's column to a new product (New product from …). */
+/** Copy one product's column to a new product (New product from …). Asks no right: newProduct did, for the new product, and only its empty column is filled. */
 export async function copyColumn(projectId: string, from: string, to: string) {
   const rows = await prisma.productSetting.findMany({ where: { projectId, deletedAt: null } });
   for (const r of rows) { const v: any = { ...((r.values as any) || {}) }; if (from in v && !(to in v)) { v[to] = v[from]; await prisma.productSetting.update({ where: { id: r.id }, data: { values: v } }); } }
@@ -101,7 +140,7 @@ export async function withSettings<T extends { definition: any; projectId: strin
 /** "Make it a setting": the number in a line becomes a setting row holding that value for every product. */
 export async function makeSetting(data: { ruleId: string; line: number; from: number; to: number; name: string; field?: string; values?: Record<string, number> }, user: AuthUser) {
   const r = await prisma.rule.findUnique({ where: { id: data.ruleId } }); if (!r) throw new NotFoundError('Rule');
-  await assertProjectAccess(r.projectId, user, 'write');
+  await assertRuleChange(r, user);
   const name = String(data.name || '').trim(); if (!name) throw new ValidationError('Name the setting');
   if (/[{}"]/.test(name)) throw new ValidationError('A setting name cannot hold braces or quotes');
   const def: any = JSON.parse(JSON.stringify(r.definition || {}));
@@ -117,12 +156,18 @@ export async function makeSetting(data: { ruleId: string; line: number; from: nu
   set(line, path, `${text.slice(0, data.from)}${name}${OF_THIS}${text.slice(data.to)}`);
   const products = await productsOf(r.projectId);
   const existing = await prisma.productSetting.findFirst({ where: { projectId: r.projectId, deletedAt: null, name: { equals: name, mode: 'insensitive' } } });
+  // values named in the request are changes to those products. The number itself fills only the empty columns: a product without
+  // a value could not run with this setting, so nothing that runs changes there.
+  const own = { ...((existing?.values as any) || {}) };
+  await assertValues(r.projectId, existing || { name }, changedValues(own, { ...own, ...(data.values || {}) }), user);
   if (existing) {
-    const v: any = { ...((existing.values as any) || {}) }; for (const p of products) if (!(p in v)) v[p] = value; Object.assign(v, data.values || {});
+    const v: any = { ...own }; for (const p of products) if (!(p in v)) v[p] = value; Object.assign(v, data.values || {});
     await prisma.productSetting.update({ where: { id: existing.id }, data: { values: v } });
+    await log(r.projectId, user, 'setting.update', existing.id, { name: existing.name, rule: r.name, changes: changedValues(own, v) });
   } else {
     const n = await prisma.productSetting.count({ where: { projectId: r.projectId, deletedAt: null } });
-    await prisma.productSetting.create({ data: { projectId: r.projectId, name, values: { ...Object.fromEntries(products.map(p => [p, value])), ...(data.values || {}) }, position: n } });
+    const row = await prisma.productSetting.create({ data: { projectId: r.projectId, name, values: { ...Object.fromEntries(products.map(p => [p, value])), ...(data.values || {}) }, position: n } });
+    await log(r.projectId, user, 'setting.create', row.id, { name, rule: r.name, values: row.values });
   }
   const { updateRule } = await import('../services/rules.service.js');
   await updateRule(r.id, { definition: def } as any, user);
@@ -131,6 +176,8 @@ export async function makeSetting(data: { ruleId: string; line: number; from: nu
 
 /** The same line in two products, differing in one number: both read the new setting, each product keeps its own value. */
 export async function makeSettingPair(data: { name: string; field: string; a: { ruleId: string; product: string; line: number; from: number; to: number; value: number }; b: { ruleId: string; product: string; line: number; from: number; to: number; value: number } }, user: AuthUser) {
+  // both rules first: the line is changed in the two or in none
+  for (const x of [data.a, data.b]) { const r = await prisma.rule.findUnique({ where: { id: x.ruleId } }); if (!r) throw new NotFoundError('Rule'); await assertRuleChange(r, user); }
   const values = { [data.a.product]: Number(data.a.value), [data.b.product]: Number(data.b.value) };
   await makeSetting({ ruleId: data.a.ruleId, line: data.a.line, from: data.a.from, to: data.a.to, field: data.field, name: data.name, values }, user);
   await makeSetting({ ruleId: data.b.ruleId, line: data.b.line, from: data.b.from, to: data.b.to, field: data.field, name: data.name, values }, user);

@@ -1,7 +1,7 @@
 'use client';
 import { appLocale } from '@/lib/locale';
 // Explore: live decisions and simulation rows queried like a log stream. Time range, label filters
-// (product, topic, rule, outcome, reason, arm, environment, run), volume over time, breakdowns,
+// (product, product name, rule, outcome, reason, arm, environment, run), volume over time, breakdowns,
 // latency, newest lines, one line in full with its steps, and two simulation runs side by side.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -15,7 +15,7 @@ import { DateTimeField } from '@/components/ui/DateTimeField';
 type Filters = Record<string, string[]>;
 type Range = { from: string; to: string };
 const KEYS: { key: string; label: string }[] = [
-  { key: 'product', label: 'Product' }, { key: 'topic', label: 'Topic' }, { key: 'rule', label: 'Rule' }, { key: 'outcome', label: 'Outcome' },
+  { key: 'product', label: 'Product' }, { key: 'topic', label: 'Product name' }, { key: 'rule', label: 'Rule' }, { key: 'outcome', label: 'Outcome' },
   { key: 'reason', label: 'Reason' }, { key: 'arm', label: 'Arm' }, { key: 'environment', label: 'Environment' }, { key: 'run', label: 'Simulation run' },
   { key: 'kind', label: 'Kind' }, { key: 'status', label: 'Status' },
 ];

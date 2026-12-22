@@ -12,7 +12,7 @@ import { validatorFor } from '../utils/ajv.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
-import { assertProjectAccess } from '../services/_access.js';
+import { assertEdit } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import * as specs from '../services/apispecs.service.js';
 import { invalidateArtifacts } from './runner.js';
@@ -115,7 +115,7 @@ async function findGateway(projectId: string) {
 export async function addToGateway(topicId: string, body: { requestSchema?: any; before?: string[]; after?: string[]; publish?: boolean }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
   if (!t) throw new NotFoundError('Topic');
-  await assertProjectAccess(t.projectId, user, 'write');
+  await assertEdit(t.projectId, user, 'integration');
   const { schemasFor } = await import('./topic-api.js');
   const { requestSchema } = await schemasFor(t);
   const prev = (t.settings as any)?.gateway || {};

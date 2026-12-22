@@ -8,6 +8,8 @@ import { Btn, DropZone, Input, Modal, Notice, Table, Td } from '@/components/pip
 import { Chip } from '@/components/links/Links';
 import { useListRemove, RemovedCell } from '@/lib/listRemove';
 import { readTable } from '@/lib/termImport';
+import { useCan } from '@/lib/perms';
+import { ReadOnly } from '@/components/rule/ReadOnly';
 
 type Row = { code: string; label: string; extra: Record<string, any> };
 type VSet = { id: string; name: string; columns: string[]; rows: Row[]; groups: Record<string, string[]>; version: number; words?: { id: string; term: string }[] };
@@ -26,13 +28,14 @@ export function rowsFromTable(table: any[][]): { columns: string[]; rows: Row[] 
 
 export function ValueSets({ projectId }: { projectId: string }) {
   const { data: sets = [] } = useQuery({ queryKey: ['value-sets', projectId], queryFn: () => api.get<VSet[]>(`/platform/value-sets?project_id=${projectId}`) });
+  const mayEdit = useCan({ projectId })('data');
   const [open, setOpen] = useState<VSet | 'new' | null>(null);
   const del = useListRemove<VSet>({ queryKey: ['value-sets', projectId], also: [['vocab', projectId]], noun: 'value set', name: s => `"${s.name}"`,
     remove: s => api.post(`/platform/value-sets/${s.id}/remove`, {}), restore: s => api.post(`/platform/value-sets/${s.id}/restore`, {}) });
   return (
     <div className="space-y-4">
-      <div className="flex gap-2"><Btn onClick={() => setOpen('new')}>Add value set</Btn></div>
-      {open && <SetForm projectId={projectId} set={open === 'new' ? null : open} onClose={() => setOpen(null)} />}
+      {mayEdit && <div className="flex gap-2"><Btn onClick={() => setOpen('new')}>Add value set</Btn></div>}
+      {open && <SetForm projectId={projectId} mayEdit={mayEdit} set={open === 'new' ? null : open} onClose={() => setOpen(null)} />}
       <Table head={['Value set', 'Values', 'Extra columns', 'Groups', 'Words using it', 'Version', '']} empty={(sets as VSet[]).length ? undefined : <span className="text-[#6f6f6f]">No value sets yet</span>}>
         {(sets as VSet[]).map(s => (
           <tr key={s.id} className={del.isRemoved(s) ? 'text-[#8d8d8d] [&>td:not(:last-child)]:line-through' : 'cursor-pointer hover:bg-[#f4f4f4]'} onClick={() => !del.isBusy(s) && !del.isRemoved(s) && setOpen(s)}>
@@ -43,8 +46,8 @@ export function ValueSets({ projectId }: { projectId: string }) {
             <Td>{s.words?.length ? s.words.map(w => w.term).join(', ') : <span className="text-[#6f6f6f]">Not used yet</span>}</Td>
             <Td>{s.version}</Td>
             <Td className="whitespace-nowrap">{del.isRemoved(s) ? <RemovedCell onUndo={() => del.undo(s)} /> : <>
-              <button aria-label={`Edit ${((s as any).label || (s as any).name || (s as any).code || '')}`} className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={e => { e.stopPropagation(); setOpen(s); }}>Edit</button>
-              <button aria-label={`Remove ${((s as any).label || (s as any).name || (s as any).code || '')}`} className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1] disabled:text-[#8d8d8d]" disabled={del.isBusy(s)} onClick={e => { e.stopPropagation(); del.request(s); }}>Remove</button></>}</Td>
+              <button aria-label={`Edit ${((s as any).label || (s as any).name || (s as any).code || '')}`} className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={e => { e.stopPropagation(); setOpen(s); }}>{mayEdit ? 'Edit' : 'Open'}</button>
+              {mayEdit && <button aria-label={`Remove ${((s as any).label || (s as any).name || (s as any).code || '')}`} className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1] disabled:text-[#8d8d8d]" disabled={del.isBusy(s)} onClick={e => { e.stopPropagation(); del.request(s); }}>Remove</button>}</>}</Td>
           </tr>
         ))}
       </Table>
@@ -54,7 +57,7 @@ export function ValueSets({ projectId }: { projectId: string }) {
 
 const cell = 'h-8 w-full px-2 bg-[#f4f4f4] border-b border-[#8d8d8d] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2';
 
-function SetForm({ projectId, set, onClose }: { projectId: string; set: VSet | null; onClose: () => void }) {
+function SetForm({ projectId, mayEdit, set, onClose }: { projectId: string; mayEdit: boolean; set: VSet | null; onClose: () => void }) {
   const qc = useQueryClient();
   const [name, setName] = useState(set?.name || '');
   const [columns, setColumns] = useState<string[]>(set?.columns || []);
@@ -76,15 +79,16 @@ function SetForm({ projectId, set, onClose }: { projectId: string; set: VSet | n
   const dup = rows.map(r => r.code.trim()).filter((c, i, a) => c && a.indexOf(c) !== i);
   const th = 'h-10 px-2 text-left text-[12px] font-semibold bg-[#e0e0e0] whitespace-nowrap';
   return (
-    <Modal title={set ? `Value set ${set.name}` : 'Add value set'} wide="xl" onClose={onClose} onSubmit={() => save.mutate()} submitLabel={set ? 'Save' : 'Add'}
+    <Modal title={set ? `Value set ${set.name}` : 'Add value set'} wide="xl" onClose={onClose} onSubmit={mayEdit ? () => save.mutate() : undefined} submitLabel={set ? 'Save' : 'Add'}
       submitDisabled={!name.trim() || !rows.length || dup.length > 0 || save.isPending} error={save.error ? String((save.error as any).message) : err}>
+      <ReadOnly when={!mayEdit} className="space-y-4">
       <Input id="vs-name" label="Name" value={name} onChange={setName} placeholder="Business types" />
-      <DropZone accept=".xlsx,.csv" onFile={f => take(f)} label="Drop a sheet: code, label, then any extra columns (first row may name them)" />
+      {mayEdit && <><DropZone accept=".xlsx,.csv" onFile={f => take(f)} label="Drop a sheet: code, label, then any extra columns (first row may name them)" />
       <div className="flex gap-2 items-start">
         <textarea aria-label="Or paste rows" placeholder={'Or paste rows copied from Excel\nC003\tRetail\t0.3'} value={paste} onChange={e => setPaste(e.target.value)}
           className="flex-1 h-20 px-3 py-2 bg-[#f4f4f4] border-b border-[#8d8d8d] text-[13px] font-mono outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" />
         <Btn kind="tertiary" type="button" disabled={!paste.trim()} onClick={() => take(paste)}>Read rows</Btn>
-      </div>
+      </div></>}
       {dup.length > 0 && <Notice kind="error">Code {dup[0]} is listed twice</Notice>}
       <div className="max-h-[40vh] overflow-auto border border-[#e0e0e0] bg-white">
         <table className="w-full text-[14px]">
@@ -103,7 +107,7 @@ function SetForm({ projectId, set, onClose }: { projectId: string; set: VSet | n
           </tbody>
         </table>
       </div>
-      <div className="flex flex-wrap gap-4 items-end">
+      <div data-edit className="flex flex-wrap gap-4 items-end">
         <button type="button" className="h-8 text-[#0f62fe] hover:underline" onClick={() => setRows(rs => [...rs, { code: '', label: '', extra: {} }])}>Add value</button>
         <span className="flex items-end gap-2"><Input id="vs-col" label="Extra column" value={newCol} onChange={setNewCol} placeholder="margin" />
           <Btn kind="ghost" type="button" disabled={!newCol.trim() || columns.includes(newCol.trim())} onClick={() => { setColumns(c => [...c, newCol.trim()]); setNewCol(''); }}>Add column</Btn></span>
@@ -117,8 +121,9 @@ function SetForm({ projectId, set, onClose }: { projectId: string; set: VSet | n
             <button type="button" aria-label="Remove group" className="h-8 w-8 text-[#8d8d8d] hover:text-[#da1e28]" onClick={() => setGroups(gs => gs.filter((_, k) => k !== i))}>×</button>
           </div>
         ))}
-        <button type="button" className="h-8 text-[#0f62fe] hover:underline" onClick={() => setGroups(gs => [...gs, { name: '', codes: '' }])}>Add group</button>
+        <button type="button" data-edit className="h-8 text-[#0f62fe] hover:underline" onClick={() => setGroups(gs => [...gs, { name: '', codes: '' }])}>Add group</button>
       </div>
+      </ReadOnly>
       {set && <div>
         <div className="text-[14px] mb-2">Where used</div>
         {!usage ? null : !usage.words.length ? <span className="text-[#6f6f6f]">No word uses this set yet</span> : <div className="space-y-1 text-[14px]">

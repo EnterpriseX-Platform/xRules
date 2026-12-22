@@ -40,22 +40,14 @@ POST /api/v1/rules/:slugOrId/v/:version/execute   # pin version
 | `X-Environment` | optional — pins to env's Release |
 | `X-Context-*` | optional — passed as `context` to rule |
 
-**Body** — JSON conforming to the rule's `inputSchema`.
+**Body** — `{ "input": { … } }`, the input conforming to the rule's `inputSchema`. `"input"` may be a list: see Batch execute.
 
 **Response**
 ```json
-{
-  "success": true,
-  "data": {
-    "id": "exec_…",
-    "ruleId": "…",
-    "ruleVersion": 7,
-    "output": { … },
-    "duration": 12,
-    "status": "SUCCESS"
-  }
-}
+{ "output": { … }, "duration_ms": 12, "version": 7, "correlation_id": "cor-…" }
 ```
+
+The rule or flow is looked up by id, alias or slug inside the key's organization. One of another organization answers 404 `NOT_FOUND`, the same as a name nobody has.
 
 ### What runs, and when there is no decision
 
@@ -69,6 +61,9 @@ When a decision cannot be given, the answer is an error and never an outcome:
 |---|---|---|
 | 500 | `STEP_FAILED` | A step of the product could not be worked out (a field a table needs is missing, a service did not answer, a formula failed). `error.details` lists `{ step, message }` |
 | 500 | `NOT_PUBLISHED` | The product has rules nobody published yet, or its API is pinned to a release that is not approved. `error.details` names the rules |
+| 500 | `UNKNOWN_REFERENCE` | A script or a step names a rule, flow, product or offer set that this organization does not have. The answer is the same when another organization has it |
+| 500 | `CALL_LOOP` | A rule, flow or product ends up calling itself. The message names the chain: `The rule "Limit" ends up calling itself: Limit → Score → Limit` |
+| 500 | `CALL_TOO_DEEP` | More than 20 rules, flows and products call one another in a row. The message names them |
 | 500 | `FLOW_ERROR` | Another part of the API's flow failed |
 | 400 | `NOT_PUBLISHED` | A rule or a flow called by its own name has no published version |
 | 404 | `NOT_FOUND` | The version in the address is not a published version |
@@ -111,6 +106,12 @@ FROM (
 - The migration `20261222090000_served_versions` keeps approved changes that had left no version. It publishes no open draft, apart from the variables named above.
 - Make a new project release after the upgrade: older ones can hold drafts that were open when they were made.
 
+#### What a rule or flow may call
+
+- A name in a script (`DR.solve`), a rule flow or a flow is looked up in the project of the rule or flow that makes the call, then in the rest of its organization, never outside it. A name that two other projects use is refused: write `<project>/<name>`.
+- A rule, flow or product may not lead back to itself, not even under a condition that would end it: a For each inside such a circle multiplies long before it is deep. Work through a list with For each or a loop in the script. Inside a product the failed step is reported as `STEP_FAILED`, with the chain in its message.
+- A script may work for 5 seconds (its `timeoutMs`, at most 30 seconds) and may take 2 minutes with the calls it waits for. A formula with a loop in it may take 1 second. A failing step is tried again 10 times at most, and a flow has at most 200 steps in a row.
+
 ### Batch execute
 
 ```
@@ -118,7 +119,7 @@ POST /api/v1/rules/:slugOrId/batch-execute
 { "inputs": [ {…}, {…} ] }
 ```
 
-Returns `data: ExecuteResult[]` in input order.
+Returns a list in input order, each item as for one input, or `{ "error", "code" }` for an item that failed. The same as `/execute` with a list in `input`.
 
 ### Per-rule OpenAPI 3.1
 
@@ -148,7 +149,18 @@ These power Studio. Auth via `Authorization: Bearer <jwt>`. Not intended for pro
 
 ## Rate limiting & quotas
 
-Configurable per API key. Default: unlimited (single-tenant self-host). For SaaS deployments, configure via env or backend config.
+Calls a minute are set per API key (Settings › API Keys); a key without a number of its own gets 600. The count is one per key, for all of these together: published APIs and the gateway, `/api/v1/rules/{id}/execute` with its version and batch forms, `/api/v1/flows/{slug}/execute`, `/{tenant}/v{n}/scores/{name}` and `/{tenant}/v{n}/predictions/{model}`. A call with a list of inputs is one call. An operation of an API can have a limit of its own on top.
+
+| Header | On | What |
+|---|---|---|
+| `RateLimit-Limit` | every answer | Calls a minute |
+| `RateLimit-Remaining` | every answer | Calls left in this minute (also as `X-RateLimit-Remaining`) |
+| `RateLimit-Reset` | every answer | Seconds until the count starts again |
+| `Retry-After` | 429 | Seconds to wait |
+
+Over the limit the answer is 429 `RATE_LIMITED`. When the key and the operation both have a limit, the headers tell about the one that ends first. Each copy of the API counts for itself: with two copies a key can get up to twice its number.
+
+A key that may only call chosen REST APIs or operations answers 403 `KEY_LIMITED_TO_APIS` on rules (also with a version), flows, scores and predictions.
 
 ## SDKs
 

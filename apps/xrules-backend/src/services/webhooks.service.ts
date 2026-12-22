@@ -33,6 +33,20 @@ export async function list(workspaceId: string, user: AuthUser, projectIdOrSlug?
   return rows.map(w => fmt(w));
 }
 
+/**
+ * Who may change a webhook: an administrator of the organization, or a team with the integration right in the project of every
+ * rule it listens to. A webhook without rules hears the whole organization, so that stays with the administrator.
+ */
+async function assertManage(workspaceId: string, ruleIds: string[] | undefined, user: AuthUser) {
+  const refused = await assertWorkspaceAccess(workspaceId, user, 'admin').then(() => null, e => e);
+  if (!refused) return;
+  if (!ruleIds?.length) throw refused;
+  const rules = await prisma.rule.findMany({ where: { id: { in: ruleIds }, project: { workspaceId } }, select: { id: true, projectId: true } });
+  if (rules.length !== new Set(ruleIds).size) throw new NotFoundError('Rule');
+  const { assertRight } = await import('../platform/teams.js');
+  for (const pid of new Set(rules.map(r => r.projectId))) await assertRight(pid, user, 'integration', 'edit');
+}
+
 export async function create(
   data: { workspaceId: string; name: string; url: string; events: string[]; ruleIds?: string[] },
   user: AuthUser,
@@ -40,7 +54,7 @@ export async function create(
   if (!data.workspaceId || !data.name || !data.url || !data.events?.length) {
     throw new ValidationError('workspaceId, name, url, events required');
   }
-  await assertWorkspaceAccess(data.workspaceId, user, 'admin');
+  await assertManage(data.workspaceId, data.ruleIds, user);
   const secret = 'whsec_' + crypto.randomBytes(24).toString('base64url');
   const w = await prisma.webhook.create({
     data: {
@@ -55,7 +69,8 @@ export async function create(
 export async function update(id: string, data: any, user: AuthUser) {
   const w = await prisma.webhook.findUnique({ where: { id } });
   if (!w) throw new NotFoundError('Webhook');
-  await assertWorkspaceAccess(w.workspaceId, user, 'admin');
+  await assertManage(w.workspaceId, w.ruleIds, user);
+  if (data.ruleIds !== undefined) await assertManage(w.workspaceId, data.ruleIds, user);   // the rules it will listen to as well
   const u: any = {};
   for (const k of ['name', 'url', 'events', 'active', 'ruleIds']) if (data[k] !== undefined) u[k] = data[k];
   return fmt(await prisma.webhook.update({ where: { id }, data: u }));
@@ -64,7 +79,7 @@ export async function update(id: string, data: any, user: AuthUser) {
 export async function remove(id: string, user: AuthUser) {
   const w = await prisma.webhook.findUnique({ where: { id } });
   if (!w) throw new NotFoundError('Webhook');
-  await assertWorkspaceAccess(w.workspaceId, user, 'admin');
+  await assertManage(w.workspaceId, w.ruleIds, user);
   await prisma.webhook.delete({ where: { id } });
 }
 

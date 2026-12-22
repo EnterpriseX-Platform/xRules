@@ -2,7 +2,7 @@
 // What the signed-in user may do in the active tenant (from GET /tenant). Screens hide what is not allowed;
 // the API enforces the same rules.
 import { useQuery } from '@tanstack/react-query';
-import { tenantApi } from './api';
+import { projectsApi, tenantApi } from './api';
 
 export interface TeamRights { id: string; name: string; products: string[]; projects?: string[]; rights?: Record<string, string[]> }
 export interface Perms { admin: boolean; integrate: boolean; write: boolean; approve: boolean; tune: boolean; role?: string; release?: boolean; models?: boolean; audit?: boolean;
@@ -45,12 +45,26 @@ export function effectiveRights(p: Perms): Record<string, string[]> {
 
 export type Area = 'products' | 'shared_rules' | 'models' | 'data' | 'integration' | 'release' | 'live_params' | 'audit';
 export type Act = 'view' | 'use' | 'edit' | 'submit' | 'validate' | 'approve' | 'release' | 'propose';
-export interface Where { projectId?: string; product?: string | null; topicId?: string | null; ruleId?: string; flowId?: string; tags?: string[] }
+export interface Where { projectId?: string; product?: string | null; topicId?: string | null; ruleId?: string; flowId?: string; tags?: string[];
+  /** the person's role in the project (ADMIN, EDITOR, VIEWER): it is checked first, a team never widens it */
+  role?: string | null }
+
+/** People in no team: the organization role, and for changes the project role (services/access.service byRole). */
+function byRole(p: Perms, area: Area, action: Act, role?: string | null): boolean {
+  if (p.admin || action === 'view' || action === 'use') return true;
+  if (action === 'approve' || action === 'validate') return p.approve;
+  if (area === 'live_params') return action === 'propose' && p.tune;
+  if (area === 'release') return !!p.release;
+  if (area === 'audit' || (action !== 'edit' && action !== 'submit')) return false;
+  if (area === 'integration') return p.integrate;
+  return role ? role !== 'VIEWER' : p.write;
+}
 
 /** May this person do this here? The same decision as the API (services/access.service decide), for buttons and fields. */
 export function mayDo(p: Perms, area: Area, action: Act = 'edit', at: Where = {}): boolean {
+  if (at.role === 'VIEWER' && !['view', 'use', 'approve', 'validate'].includes(action)) return false;
   if (p.everything) return true;
-  if (!p.teams?.length) return p.admin || !!effectiveRights(p)[area]?.includes(action) || action === 'view' || action === 'use';
+  if (!p.teams?.length) return byRole(p, area, action, at.role);
   let key: string = area;
   if (['models', 'shared_rules', 'products', 'integration'].includes(area)) {
     const m = (k: string, v?: string | null) => (v ? p.customAreas?.find(a => a.members?.[k]?.includes(v)) : undefined);
@@ -64,5 +78,25 @@ export function mayDo(p: Perms, area: Area, action: Act = 'edit', at: Where = {}
 /** const can = useCan({ projectId }); can('products') · can('products', 'approve', { product }) */
 export function useCan(base: Where = {}) {
   const p = usePerms();
-  return (area: Area, action: Act = 'edit', at: Where = {}) => mayDo(p, area, action, { ...base, ...at });
+  const pid = base.projectId && base.projectId !== '_all' ? base.projectId : undefined;
+  // the address may hold the project's short name; teams list ids, and the project role limits what a team may change
+  const { data: pr } = useQuery({ queryKey: ['project', pid], queryFn: () => projectsApi.get(pid!), enabled: !!pid, staleTime: 60_000 });
+  return (area: Area, action: Act = 'edit', at: Where = {}) => {
+    const here = !at.projectId || at.projectId === base.projectId || at.projectId === pr?.id;
+    return mayDo(p, area, action, { ...base, ...at, projectId: here ? pr?.id || pid : at.projectId, role: at.role ?? (here ? pr?.myRole : undefined) });
+  };
 }
+/** Flows and their runs. In a team: that team's right on the flow. In no team: the project role decides, as in the API (services/flows.service). */
+export function useCanFlow(projectId: string) {
+  const p = usePerms(); const can = useCan({ projectId });
+  return (flow: FlowRef, action: 'edit' | 'submit' = 'edit', product?: string | null) =>
+    can(flowAreaFor(p, flow), action, { product, topicId: flow.topicId || undefined, flowId: flow.id, tags: flow.tags || [] });
+}
+type FlowRef = { id?: string; kind?: string | null; topicId?: string | null; tags?: string[] };
+export const flowAreaFor = (p: Perms, f: FlowRef): Area => (p.teams?.length ? flowArea(f) : 'products');
+/** Putting a model version live is an approval in teams; in no team whoever works on models does it, as before. */
+export const publishModelAct = (p: Perms): Act => (p.teams?.length ? 'approve' : 'edit');
+/** The area a rule is decided in: scorecards with the models, a rule in a product with the product, else shared rules. */
+export const ruleArea = (r: { type?: string | null; topicId?: string | null }): Area => /SCORECARD/i.test(String(r?.type || '')) ? 'models' : r?.topicId ? 'products' : 'shared_rules';
+/** A decision flow that is a step of a product belongs to the product; every other flow to integration. */
+export const flowArea = (f: { kind?: string | null; topicId?: string | null }): Area => f?.topicId && String(f.kind || '').toUpperCase() === 'DECISION' ? 'products' : 'integration';

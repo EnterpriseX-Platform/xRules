@@ -1,7 +1,8 @@
 // Folder tree (max 5 levels) under a Project. Holds rules + flows.
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
-import { assertProjectAccess } from './_access.js';
+import { assertEditItem, assertProjectAccess } from './_access.js';
+import { assertEditAny, WORK_AREAS } from './edit-any.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 const MAX_DEPTH = 5;
@@ -57,7 +58,7 @@ export async function create(
   user: AuthUser,
 ) {
   if (!data.name) throw new ValidationError('name required');
-  const project = await assertProjectAccess(data.projectId, user, 'write');
+  const project = await assertEditAny(data.projectId, user, WORK_AREAS);
   data = { ...data, projectId: project.id };
 
   if (data.parentId) {
@@ -81,7 +82,7 @@ export async function rename(id: string, name: string, user: AuthUser) {
   if (!name) throw new ValidationError('name required');
   const f = await prisma.folder.findUnique({ where: { id } });
   if (!f) throw new NotFoundError('Folder');
-  await assertProjectAccess(f.projectId, user, 'write');
+  await assertEditAny(f.projectId, user, WORK_AREAS);
   return fmt(await prisma.folder.update({
     where: { id }, data: { name },
     include: { _count: { select: { rules: true, flows: true, children: true } } },
@@ -91,7 +92,7 @@ export async function rename(id: string, name: string, user: AuthUser) {
 export async function move(id: string, parentId: string | null, position: number | undefined, user: AuthUser) {
   const f = await prisma.folder.findUnique({ where: { id } });
   if (!f) throw new NotFoundError('Folder');
-  await assertProjectAccess(f.projectId, user, 'write');
+  await assertEditAny(f.projectId, user, WORK_AREAS);
 
   if (parentId) {
     if (parentId === id) throw new ValidationError('Cannot move folder into itself');
@@ -120,7 +121,7 @@ export async function move(id: string, parentId: string | null, position: number
 export async function remove(id: string, user: AuthUser) {
   const f = await prisma.folder.findUnique({ where: { id } });
   if (!f) throw new NotFoundError('Folder');
-  await assertProjectAccess(f.projectId, user, 'write');
+  await assertEditAny(f.projectId, user, WORK_AREAS);
   // Like a package: removing a folder never removes rules. Everything inside the folder and its
   // sub-folders moves up to the parent; the sub-folders themselves go with the folder.
   const all = await prisma.folder.findMany({ where: { projectId: f.projectId }, select: { id: true, parentId: true } });
@@ -143,7 +144,7 @@ export async function moveItem(
   if (kind === 'rule') {
     const r = await prisma.rule.findUnique({ where: { id: itemId } });
     if (!r) throw new NotFoundError('Rule');
-    await assertProjectAccess(r.projectId, user, 'write');
+    await assertEditItem('rule', r.id, user);
     if (folderId) {
       const folder = await prisma.folder.findUnique({ where: { id: folderId } });
       if (!folder || folder.projectId !== r.projectId) throw new ValidationError('Folder must be in same project');
@@ -152,7 +153,7 @@ export async function moveItem(
   } else {
     const fl = await prisma.flow.findUnique({ where: { id: itemId } });
     if (!fl) throw new NotFoundError('Flow');
-    await assertProjectAccess(fl.projectId, user, 'write');
+    await assertEditItem('decision_flow', fl.id, user);
     if (folderId) {
       const folder = await prisma.folder.findUnique({ where: { id: folderId } });
       if (!folder || folder.projectId !== fl.projectId) throw new ValidationError('Folder must be in same project');

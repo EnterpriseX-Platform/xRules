@@ -2,7 +2,7 @@
 // terms, decisions, test cases and sample data, all as drafts the business user then changes.
 import { prisma } from '../config/database.js';
 import { ValidationError } from '../utils/errors.js';
-import { assertProjectAccess } from '../services/_access.js';
+import { assertEdit } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 type T = { term: string; path: string; type: string; unit?: string; values?: string[] };
@@ -95,7 +95,7 @@ const expectations = (e: Record<string, any>) => Object.entries(e).map(([path, v
 export async function start(data: { projectId: string; template?: string; description?: string; name?: string }, user: AuthUser) {
   // money words take the organization's currency (Organization settings › General), none when not set
   const cur = await (async () => { try { const pr = await prisma.project.findFirst({ where: { OR: [{ id: data.projectId }, { slug: data.projectId }] }, select: { workspace: { select: { settings: true } } } }); return String((pr?.workspace?.settings as any)?.currency || ''); } catch { return ''; } })();
-  const p = await assertProjectAccess(data.projectId, user, 'write');
+  const p = await assertEdit(data.projectId, user, 'products');
   const key = data.template || match(data.description || '');
   const tpl = TEMPLATES.find(t => t.key === key); if (!tpl) throw new ValidationError('Unknown template');
   const { upsertTerm } = await import('./vocabulary.js');
@@ -104,6 +104,7 @@ export async function start(data: { projectId: string; template?: string; descri
   const { createCase } = await import('./testing.js');
 
   const topic = await prisma.topic.create({ data: { projectId: p.id, name: (data.name || '').trim() || tpl.name, goal: tpl.goal, description: data.description?.trim() || null, createdById: user.userId } });
+  await (await import('../services/governance.service.js')).audit(p.id, user, 'product.create', 'topic', topic.id, { name: topic.name, template: tpl.key });
   // existing terms are kept; a placeholder term (named like its field) gets the template's business name
   const have = new Map((await prisma.vocabularyTerm.findMany({ where: { projectId: p.id }, select: { id: true, path: true, term: true } })).map(x => [x.path, x]));
   for (const t of tpl.terms) {
@@ -113,15 +114,13 @@ export async function start(data: { projectId: string; template?: string; descri
   }
 
   for (const r of tpl.rules) {
-    const rule: any = await createRule({ project_id: p.id, name: r.name, type: r.type, definition: r.definition } as any, user);
-    await prisma.rule.update({ where: { id: rule.id }, data: { topicId: topic.id } });
+    const rule: any = await createRule({ project_id: p.id, name: r.name, type: r.type, definition: r.definition, topic_id: topic.id } as any, user);   // made in the product, so the product's right decides
     for (const c of r.tests) await createCase({ name: c.name, targetType: 'rule', targetId: rule.id, input: c.input, expectations: expectations(c.expect) }, user).catch(() => {});
   }
   if (tpl.strategy) {
     const s = tpl.strategy; const ids = s.steps.map(([k], i) => `${k}${i}`);
     const graph = { nodes: s.steps.map(([type, d], i) => ({ id: ids[i], type, position: { x: 60 + (i % 4) * 300, y: 80 + Math.floor(i / 4) * 180 }, data: { kind: type, ...d } })), edges: ids.slice(1).map((id, i) => ({ id: `e${i}`, source: ids[i], target: id })) };
-    const f: any = await createFlow({ name: s.name, projectId: p.id, graph, kind: 'DECISION' } as any, user);
-    await prisma.flow.update({ where: { id: f.id }, data: { topicId: topic.id } });
+    const f: any = await createFlow({ name: s.name, projectId: p.id, graph, kind: 'DECISION', topicId: topic.id } as any, user);
     for (const c of s.tests) await createCase({ name: c.name, targetType: 'decision_flow', targetId: f.id, input: c.input, expectations: expectations(c.expect) }, user).catch(() => {});
   }
   if (tpl.key === 'budget') {

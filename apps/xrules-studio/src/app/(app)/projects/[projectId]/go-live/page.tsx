@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { Btn, Input, Notice, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
+import { useCan } from '@/lib/perms';
 
 const KIND: Record<string, string> = { topic: 'Product rules', scorecard: 'Scorecard', api: 'Decision API' };
 
@@ -30,6 +31,7 @@ export default function GoLivePage() {
   const run = useMutation({ mutationFn: (all: boolean) => api.post<any>('/platform/gate/run', { projectId, product, all }), onSuccess: set });
   const record = useMutation({ mutationFn: (b: any) => api.post<any>('/platform/gate/record', { projectId, product, ...b }), onSuccess: (d: any) => { set(d); setForm(null); } });
   const submit = useMutation({ mutationFn: () => api.post<any>('/platform/gate/submit', { projectId, product }), onSuccess: () => qc.invalidateQueries({ queryKey: qk }) });
+  const maySubmit = useCan({ projectId })('products', 'submit', { product });
   const [team, setTeam] = useState('');
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [form, setForm] = useState<null | 'loadtest' | 'drill'>(null);
@@ -73,7 +75,7 @@ export default function GoLivePage() {
           </div>
           <div className="ml-auto flex items-center gap-3">
             {g.submitted && <span className="text-[13px] text-[#525252]">Submitted {fmtTime(g.submitted)}</span>}
-            <Btn disabled={!g.ready || g.stale || submit.isPending} onClick={() => submit.mutate()} title={!g.ready ? `Blocked: ${blockedBy.join(', ')} must fix their checks` : g.stale ? 'Run the checks again first' : undefined}>Submit release</Btn>
+            {maySubmit && <Btn disabled={!g.ready || g.stale || submit.isPending} onClick={() => submit.mutate()} title={!g.ready ? `Blocked: ${blockedBy.join(', ')} must fix their checks` : g.stale ? 'Run the checks again first' : undefined}>Submit release</Btn>}
             <Link className="text-[14px] text-[#0f62fe] hover:underline" href={`/p/${projectId}/releases`}>Releases</Link>
           </div>
         </div>

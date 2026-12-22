@@ -3,6 +3,7 @@
 // + tabs (Prompt / Annotations / Explainable / Attachments).
 // Definition shape:
 // { modelConnectorId, model, cacheEnabled, explainable, prompt, annotations, attachments }
+import { Locked, useReadOnly } from './ReadOnly';
 import { useAiModel, NoAiModel } from '@/lib/ai';
 import { useState } from 'react';
 import { Plus, Trash2, Bot, Lightbulb, Paperclip, Database } from 'lucide-react';
@@ -44,6 +45,7 @@ export function AIAgentDesigner({
     String(c.type).toLowerCase() === 'http' || c.meta?.kind === 'ai',
   );
 
+  const readOnly = useReadOnly();
   function emit(p: any = {}) {
     onChange({
       modelConnectorId, model, cacheEnabled, explainable, prompt, annotations, attachments,
@@ -66,7 +68,7 @@ export function AIAgentDesigner({
     )}
     <div className="grid grid-cols-[280px_1fr] gap-3">
       {/* Left sidebar */}
-      <div className="card p-3 space-y-4">
+      <Locked className="card p-3 space-y-4">
         <div>
           <div className="label-section mb-1.5 flex items-center gap-1.5"><Bot className="h-3 w-3" /> AI Model</div>
           <input
@@ -87,7 +89,7 @@ export function AIAgentDesigner({
             {aiConnectors.map((c: any) => <option key={c.id} value={c.id}>{c.name} ({c.type})</option>)}
           </Select>
           {aiConnectors.length === 0 && (
-            <div className="text-[10px] text-subtle mt-1">Add a connection (Connections page) of type HTTP / AI Model first.</div>
+            <div className="text-[10px] text-subtle mt-1">No connection to an AI model yet</div>
           )}
         </div>
         <ToggleRow label="Cache AI Response" hint="Identical inputs return cached output."
@@ -103,7 +105,7 @@ export function AIAgentDesigner({
             <DictGroup label="Attachments" items={attachments.map(a => a.filename)} prefix="attachments." />
           </div>
         </div>
-      </div>
+      </Locked>
 
       {/* Right: tabs + content */}
       <div className="card flex flex-col">
@@ -123,7 +125,7 @@ export function AIAgentDesigner({
               language="markdown"
               value={prompt}
               onChange={(v) => setPart('prompt', v || '', () => setPrompt(v || ''))}
-              options={{ minimap: { enabled: false }, fontSize: 13, wordWrap: 'on' }}
+              options={{ readOnly, minimap: { enabled: false }, fontSize: 13, wordWrap: 'on' }}
             />
             <div className="px-4 py-2 border-t border-border text-[10px] font-mono text-subtle">
               Variables: <span className="text-accent">&#123;input.foo&#125;</span> <span className="text-accent">&#123;variables.taxRate&#125;</span> <span className="text-accent">&#123;attachments.policy.pdf&#125;</span>
@@ -131,13 +133,13 @@ export function AIAgentDesigner({
           </div>
         )}
 
-        {tab === 'annotations' && (
+        {tab === 'annotations' && (<Locked>
           <AnnotationsTab
             annotations={annotations}
             outputFields={[]}
             onChange={(a) => setPart('annotations', a, () => setAnnotations(a))}
           />
-        )}
+        </Locked>)}
 
         {tab === 'explainable' && (
           <div className="p-4 space-y-2 text-xs font-mono">
@@ -152,7 +154,7 @@ export function AIAgentDesigner({
         )}
 
         {tab === 'attachments' && (
-          <AttachmentsTab attachments={attachments} onChange={(a) => setPart('attachments', a, () => setAttachments(a))} />
+          <Locked><AttachmentsTab attachments={attachments} onChange={(a) => setPart('attachments', a, () => setAttachments(a))} /></Locked>
         )}
       </div>
     </div>
@@ -212,7 +214,7 @@ function AnnotationsTab({ annotations, outputFields, onChange }: { annotations: 
           </button>
         </div>
       ))}
-      <button className="btn-ghost text-xs" onClick={() => onChange([...annotations, { field: '', type: 'auto', description: '' }])}>
+      <button data-edit className="btn-ghost text-xs" onClick={() => onChange([...annotations, { field: '', type: 'auto', description: '' }])}>
         <Plus className="h-3 w-3" /> Annotation
       </button>
     </div>
@@ -235,7 +237,7 @@ function AttachmentsTab({ attachments, onChange }: { attachments: Attachment[]; 
           </button>
         </div>
       ))}
-      <button className="btn-ghost text-xs" onClick={() => onChange([...attachments, { filename: '', ref: '' }])}>
+      <button data-edit className="btn-ghost text-xs" onClick={() => onChange([...attachments, { filename: '', ref: '' }])}>
         <Plus className="h-3 w-3" /> Attachment
       </button>
     </div>

@@ -10,6 +10,7 @@ import { runArtifact, newRequestId } from '../platform/runner.js';
 import { runBatch } from '../platform/bulk.js';
 import { callerText, REFUSALS } from '../platform/served.js';
 import { servingPin } from '../platform/units.js';
+import { allow, overLimit, RATE_LIMITED, tellLimit } from '../middleware/rateLimit.js';
 
 const r = Router();
 
@@ -39,16 +40,6 @@ async function routes() {
   for (const [k, n] of legacyCount) if (n > 1) t.delete(k);   // ambiguous without a tenant
   table = t; loadedAt = Date.now();
   return t;
-}
-
-// ---- rate limit: fixed window per key per minute (in-process; Redis when scaled out)
-const windows = new Map<string, { m: number; n: number }>();
-export function allow(keyId: string, limit: number) {
-  const m = Math.floor(Date.now() / 60_000);
-  const w = windows.get(keyId);
-  if (!w || w.m !== m) { windows.set(keyId, { m, n: 1 }); return { ok: true, left: limit - 1 }; }
-  w.n++;
-  return { ok: w.n <= limit, left: Math.max(0, limit - w.n) };
 }
 
 // ---- idempotency: same key + Idempotency-Key within 24 h returns the stored response
@@ -84,11 +75,9 @@ export const handler = async (req: Request, res: Response, next: any) => {
     if (key.workspaceId !== route.workspaceId) return req.params.tenant ? err(res, 404, 'NOT_FOUND', 'Not found') : err(res, 403, 'FORBIDDEN', 'This key belongs to another tenant');
     // a key names whole APIs (specIds) or single operations (operationIds)
     if (!(key.specIds || []).includes(route.specId) && !(key.operationIds || []).includes(route.opId)) return err(res, 403, 'FORBIDDEN', 'This key may not call this operation');
-    if (route.rateLimitPerMin) { const o = allow(`${key.keyId}|${route.opId}`, route.rateLimitPerMin); if (!o.ok) return err(res, 429, 'RATE_LIMITED', `This operation takes ${route.rateLimitPerMin} calls a minute`); }
+    if (route.rateLimitPerMin) { const o = tellLimit(res, allow(`${key.keyId}|${route.opId}`, route.rateLimitPerMin)); if (!o.ok) return err(res, 429, 'RATE_LIMITED', `This operation takes ${route.rateLimitPerMin} calls a minute`); }
     if (route.deprecated || route.sunsetAt) { res.setHeader('Deprecation', 'true'); if (route.sunsetAt) res.setHeader('Sunset', new Date(route.sunsetAt).toUTCString()); }
-    const rl = allow(key.keyId, key.rateLimitPerMin || 600);
-    res.setHeader('X-RateLimit-Remaining', String(rl.left));
-    if (!rl.ok) return err(res, 429, 'RATE_LIMITED', 'Too many requests, try again next minute');
+    if (overLimit(req, res, key)) return err(res, 429, RATE_LIMITED.code, RATE_LIMITED.message);
 
     const m = route.re.exec(path)!;
     const params: any = {}; route.keys.forEach((k, i) => (params[k] = decodeURIComponent(m[i + 1])));

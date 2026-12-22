@@ -15,7 +15,8 @@
 import { Router } from 'express';
 import { authMiddleware } from '../middleware/auth.js';
 import { prisma } from '../config/database.js';
-import { assertProjectAccess } from '../services/_access.js';
+import { assertEdit, assertProjectAccess } from '../services/_access.js';
+import { assertEditAny } from '../services/edit-any.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { testConnection } from '../services/connections.service.js';
 import { runDataFlow, emitEvent } from '../data/dataflow.service.js';
@@ -25,16 +26,17 @@ import { nextRun } from '../data/cron.js';
 const r = Router();
 const ok = (res: any, data: any, status = 200) => res.status(status).json({ success: true, data });
 
+// A data flow fills data sets: running one for real is for whoever may change the data or the integrations; a preview writes nothing.
 async function flowFor(id: string, user: any, perm: 'read' | 'write' = 'write') {
   const f = await prisma.flow.findUnique({ where: { id } });
   if (!f) throw new NotFoundError('Flow');
-  await assertProjectAccess(f.projectId, user, perm);
+  await (perm === 'read' ? assertProjectAccess(f.projectId, user) : assertEditAny(f.projectId, user, ['integration', 'data']));
   return f;
 }
 async function datasetFor(id: string, user: any, perm: 'read' | 'write' = 'read') {
   const d = await prisma.dataset.findUnique({ where: { id } });
   if (!d) throw new NotFoundError('Dataset');
-  await assertProjectAccess(d.projectId, user, perm);
+  await (perm === 'read' ? assertProjectAccess(d.projectId, user) : assertEdit(d.projectId, user, 'data'));
   return d;
 }
 
@@ -156,7 +158,7 @@ r.post('/events', authMiddleware, async (req, res, next) => {
   try {
     const { projectId, event } = req.body || {};
     if (!projectId || !event) throw new ValidationError('projectId and event required');
-    const p = await assertProjectAccess(projectId, req.user!, 'write');
+    const p = await assertEditAny(projectId, req.user!, ['integration', 'data']);   // an event starts the data flows that wait for it
     ok(res, await emitEvent(p.id, String(event)));
   } catch (e) { next(e); }
 });
@@ -198,7 +200,7 @@ r.post('/file-templates', authMiddleware, async (req, res, next) => {
   try {
     const { projectId, code, name, spec } = req.body || {};
     if (!projectId || !code || !spec?.sheets) throw new ValidationError('projectId, code and spec.sheets required');
-    const p = await assertProjectAccess(projectId, req.user!, 'write');
+    const p = await assertEdit(projectId, req.user!, 'data');
     ok(res, await prisma.fileTemplate.create({ data: { projectId: p.id, code, name: name || code, spec } }), 201);
   } catch (e) { next(e); }
 });
@@ -206,7 +208,7 @@ r.put('/file-templates/:id', authMiddleware, async (req, res, next) => {
   try {
     const t = await prisma.fileTemplate.findUnique({ where: { id: req.params.id } });
     if (!t) throw new NotFoundError('File template');
-    await assertProjectAccess(t.projectId, req.user!, 'write');
+    await assertEdit(t.projectId, req.user!, 'data');
     const { name, spec } = req.body || {};
     ok(res, await prisma.fileTemplate.update({ where: { id: t.id }, data: { ...(name ? { name } : {}), ...(spec ? { spec, version: t.version + 1 } : {}) } }));
   } catch (e) { next(e); }
@@ -215,7 +217,7 @@ r.delete('/file-templates/:id', authMiddleware, async (req, res, next) => {
   try {
     const t = await prisma.fileTemplate.findUnique({ where: { id: req.params.id } });
     if (!t) throw new NotFoundError('File template');
-    await assertProjectAccess(t.projectId, req.user!, 'write');
+    await assertEdit(t.projectId, req.user!, 'data');
     await prisma.fileTemplate.delete({ where: { id: t.id } }); ok(res, null);
   } catch (e) { next(e); }
 });

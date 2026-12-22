@@ -9,13 +9,13 @@ import { useParams, useRouter } from 'next/navigation';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { PageHead, Table, Td, Tag, Btn, Input, Panel, Notice, Modal } from '@/components/pipeline/ui';
-import { usePerms } from '@/lib/perms';
+import { useCan } from '@/lib/perms';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { AddressFields, addressErrors, slugOf, type ApiAddress } from '@/components/pipeline/ApiAddress';
 
 export default function ApisPage() {
-  const perms = usePerms();
   const { projectId } = useParams<{ projectId: string }>();
+  const mayEdit = useCan({ projectId })('integration');
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [f, setF] = useState({ name: '', basePath: '', version: '1', description: '' });
@@ -64,9 +64,10 @@ export default function ApisPage() {
           </div>
         </Modal>
       )}
-      <GroupedList primary={perms.integrate ? <Btn onClick={() => setChoose(true)}>New API</Btn> : undefined} listKey="apis" tagKind="api" groupDefault="project" isLoading={!apisPage} server={{ total: apisPage?.total ?? 0, distinct: distinctFrom(`/platform/specs?project_id=${projectId}&${apisParams}`) }}
+      <GroupedList primary={mayEdit ? <Btn onClick={() => setChoose(true)}>New API</Btn> : undefined} listKey="apis" tagKind="api" groupDefault="project" isLoading={!apisPage} server={{ total: apisPage?.total ?? 0, distinct: distinctFrom(`/platform/specs?project_id=${projectId}&${apisParams}`) }}
         rows={((apisPage?.items || []) as any[]).map(s => ({ ...s, product: s.topic?.name || null, project: s.project?.name || null, owner: s.createdBy?.email || null }))}
         emptyText="No APIs yet"
+        emptyCta={mayEdit ? <Btn kind="tertiary" onClick={() => setChoose(true)}>New API</Btn> : undefined}
         hrefFor={(s) => `/p/${projectId}/apis/${s.id}`}
         columns={[
           { header: 'API', serverKey: 'name', value: (s: any) => s.name, cell: (s: any) => <><div className="font-semibold">{s.name}</div>{s.description && <div className="text-[12px] text-[#525252]">{s.description}</div>}</> },
