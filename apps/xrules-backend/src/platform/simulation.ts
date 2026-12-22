@@ -222,6 +222,9 @@ async function sourceSample(projectId: string, src: any, n = 2000): Promise<{ ro
 // The engine decides each row (src/sim in apps/xrules-engine): the plan of each version goes once per engine copy,
 // then each page goes as a range of a made-up dataset or as rows, and only totals and swap samples come back.
 const planIds = new Map<string, string>();
+const NO_ENGINE = 'the rules engine does not answer. Try again in a few minutes';
+/** Only a comparison of two versions can run without the rules engine; any other says why it did not start. */
+export const notStarted = (what: string, why?: string) => Object.assign(new ValidationError(`${what} needs the rules engine, so nothing was started: ${why || 'the reason is not known'}`), why === NO_ENGINE && { statusCode: 503 });
 async function enginePost(p: string, body: string) {
   const { env } = await import('../config/env.js');
   const r = await fetch(`${env.engineHubUrl}/api/v1${p}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
@@ -320,12 +323,12 @@ export async function create(data: CreateSim, user: AuthUser) {
     if (ps.every(p => p.plan)) {
       const plans = ps.map(p => p.plan);
       const r = await enginePost('/sim/plans', await planBody(src, { ...sim, engine: { versions: plans } })).catch((e: any) => ({ status: 0, j: { error: String(e?.message || e) }, t: '' }));
-      if (r.status === 200) sim.engine = { versions: plans }; else sim.engineWhy = `the engine did not take the plan: ${r.j?.error || r.status}`;
+      if (r.status === 200) sim.engine = { versions: plans }; else sim.engineWhy = !r.status ? NO_ENGINE : `the rules engine did not take this product: ${r.j?.error || r.status}`;
     } else sim.engineWhy = ps.find(p => p.why)?.why;
   } else sim.engineWhy = 'turned off for this run';
-  if (!sim.engine && refs.length !== 2) throw new ValidationError(`One version, or more than two, runs on the engine only: ${sim.engineWhy}`);
-  if (!sim.engine && refs.includes('recorded')) throw new ValidationError(`Live answers run on the engine only: ${sim.engineWhy}`);
-  if (!sim.engine && V.some(v => v.settings && Object.keys(v.settings).length)) throw new ValidationError(`A candidate with live settings runs on the engine only: ${sim.engineWhy}`);
+  if (!sim.engine && refs.length !== 2) throw notStarted(refs.length === 1 ? 'A run of one version' : `A comparison of ${refs.length} versions`, sim.engineWhy);
+  if (!sim.engine && refs.includes('recorded')) throw notStarted('A comparison with live answers', sim.engineWhy);
+  if (!sim.engine && V.some(v => v.settings && Object.keys(v.settings).length)) throw notStarted('A version with other live settings', sim.engineWhy);
   const run = await prisma.bulkRun.create({ data: {
     projectId: t.projectId, name: data.name || `${t.name}: ${V.map(v => v.label).join(' vs ')}`, targetType: KIND, targetId: t.id,
     source: { ...src, sim } as any, total: rows, createdBy: who(user) } });

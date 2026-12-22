@@ -76,7 +76,7 @@ export default function SimulationPage() {
   const makes = useTopicMakes(topicId); const measured = useMemo(() => measureFields(makes.made), [topic]); // eslint-disable-line react-hooks/exhaustive-deps
   // the limit and the risk are chosen by their names; what the person chooses stays
   useEffect(() => { if (makes.ready) { setLine(guessField(measured, 'limit')); setRisk(guessField(measured, 'risk')); } }, [makes.ready, topicId]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [dev] = useDevMode(); const { label } = useTerms(projectId); const fieldPick = [{ value: '', label: 'None' }, ...measured];
+  const [dev] = useDevMode(); const { label } = useTerms(projectId); const fieldPick = [{ value: '', label: 'None' }, ...measured.map(x => (x.label === x.value ? { ...x, label: label(x.value) } : x))];
   const [segs, setSegs] = useState<string[]>([]); const [kpis, setKpis] = useState<string[]>(KPIS.map(k => k.id)); const [custom, setCustom] = useState<{ name: string; expr: string }[]>([]);
   useEffect(() => { if (!o) return; setVers(v => (v.length ? v : [(o.versions.find((x: any) => x.ref === 'live') || o.versions[0])?.ref].filter(Boolean)));
     setDs(x => x || o.datasets[0]?.slug || ''); setApprove(x => x || o.approve[0] || 'Approve'); }, [o]);
@@ -84,7 +84,8 @@ export default function SimulationPage() {
   const source = srcKind === 'file' ? { kind: 'file', fileId } : srcKind === 'sql' ? { kind: 'sql', connection: conn, sql } : srcKind === 'traffic' ? { kind: 'traffic', days: Number(days) || 7, topicId } : { kind: 'dataset', dataset: ds };
   const dataReady = srcKind === 'dataset' ? !!ds : srcKind === 'file' ? !!fileId : srcKind === 'sql' ? !!conn && !!sql.trim() : true;
   const { data: f } = useQuery({ queryKey: ['sim-fields', projectId, JSON.stringify(source)], queryFn: () => api.post<any>('/platform/sim-runs/fields', { projectId, source }), enabled: step >= 2 && dataReady });
-  const start = useMutation({ mutationFn: () => api.post<any>('/platform/sim-runs', { topicId, source, versions: vers, approve: approve.split(',').map(s => s.trim()).filter(Boolean), lineField: line.trim() || null, riskField: risk.trim() || null,
+  // a run that did not start leaves the person at the measures, with the reason and the button to try again
+  const start = useMutation({ meta: { silent: true }, onError: () => setStep(2), mutationFn: () => api.post<any>('/platform/sim-runs', { topicId, source, versions: vers, approve: approve.split(',').map(s => s.trim()).filter(Boolean), lineField: line.trim() || null, riskField: risk.trim() || null,
     segments: segs.map(field => ({ field })), limit: Number(limit.replace(/,/g, '')) || undefined }),
     onSuccess: (r: any) => { qc.invalidateQueries({ queryKey: ['sim-runs'] }); try { sessionStorage.setItem(`sim-kpis-${r.id}`, JSON.stringify({ kpis, custom })); } catch { /* private window */ } router.push(`/p/${projectId}/topics/${topicId}/simulation?run=${r.id}`); } });
   const act = useMutation({ mutationFn: (a: string) => api.post<any>(`/platform/sim-runs/${runId}/${a}`, {}), onSuccess: () => qc.invalidateQueries({ queryKey: ['sim-run', runId] }) });
@@ -159,7 +160,7 @@ export default function SimulationPage() {
       </Panel>}
 
       {step === 3 && <Panel title="Run">
-        {!run ? <div className="text-[14px] text-[#525252]">{start.isPending ? 'Starting the run' : start.error ? String((start.error as any).message) : 'Waiting for the run'}</div> : <>
+        {!run ? <div className="text-[14px] text-[#525252]">{start.isPending ? 'Starting the run' : 'Waiting for the run'}</div> : <>
           <div className="text-[16px] text-[#161616]">{STATUS[run.status] || run.status} · {progressText(run)}</div>
           <div className="text-[13px] text-[#525252] mt-1">{dev && <>{run.path === 'engine' ? 'Decided by the engine' : `Decided by the API${run.pathWhy ? ` (${run.pathWhy})` : ''}`} · </>}{(run.versions || []).map((v: any) => v.label).join(' · ')} · {run.source?.name}</div>
           {act.error && <div className="mt-3"><Notice kind="error">{String((act.error as any).message)}</Notice></div>}

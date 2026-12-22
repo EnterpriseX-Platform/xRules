@@ -37,3 +37,10 @@ test('bands', () => {
   assert.equal(bandOf(5, [10, 20]), '< 10'); assert.equal(bandOf(10, [10, 20]), '10 to < 20'); assert.equal(bandOf(25000, [10, 20000]), '≥ 20,000');
   assert.equal(bandOf(null), '(blank)'); assert.equal(bandOf('Gold'), 'Gold');
 });
+
+test('a run that needs the rules engine says so in words, and as 503 when the engine does not answer', async () => {
+  const { notStarted } = await import('../platform/simulation.js');
+  const away: any = notStarted('A run of one version', 'the rules engine does not answer. Try again in a few minutes');
+  assert.equal(away.statusCode, 503); assert.match(away.message, /^A run of one version needs the rules engine, so nothing was started: the rules engine does not answer/);
+  assert.equal((notStarted('A comparison of 3 versions', 'Age is a script') as any).statusCode, 400);
+});
