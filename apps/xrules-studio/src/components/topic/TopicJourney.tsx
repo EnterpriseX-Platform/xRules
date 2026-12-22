@@ -31,7 +31,7 @@ export interface JourneyStage { done: boolean; missing: string[]; waitingOn: str
 export interface Journey {
   steps: Record<JourneyStep, JourneyStage>;
   state: { key: 'draft' | 'testing' | 'review' | 'approved' | 'released' | 'live'; label: string; environment: string | null; liveIn: string | null; waitingOn: string | null };
-  notReleased: { id: string; kind: string; name: string; version: number }[]; release: { id: string; name: string; createdAt: string } | null;
+  notReleased: { id: string; kind: string; name: string; version: number }[]; release: { id: string; name: string; createdAt: string; /** where this kind of release is opened */ href?: string } | null;
   environments: { name: string; approval: boolean; release: { id: string; name: string } | null; since: string | null; holds: boolean; current: boolean }[]; promotionPath: boolean;
   next: { kind: string; label: string; href: string | null; allowed: boolean; waitingOn: string } | null; may: { edit: boolean; submit: boolean; release: boolean }; approvers: string;
 }

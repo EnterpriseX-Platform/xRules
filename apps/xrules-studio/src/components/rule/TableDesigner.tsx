@@ -9,12 +9,13 @@ import { Select } from '@/components/ui/Select';
 import { SelectBox, type useSelection } from '@/components/ui/frame';
 import { toastRemoved } from '@/lib/listRemove';
 import { valueCode, valueLabel } from '@/lib/terms';
-import { cellArgs, cellShort, COMPARISONS, isUnfinished, parseShort } from './cellText';
+import { cellArgs, cellShort, cellWrong, COMPARISONS, exactOf, holdsCodes, kindOf, readCond, type Cond, type Names, type Problem } from './cellText';
 import { EditText, FIELD } from './EditText';
 import { lineWords, type LineWords } from './lineWords';
+import { threeDigits } from './plainValue';
 import { MenuButton } from './MenuButton';
 import { Locked, useReadOnly } from './ReadOnly';
-import { addColumn, colName, removeColumn, restoreColumn, setCell, setColumn, setLine, type Line, type Side, type TableDef } from './tableDef';
+import { addColumn, alsoWhen, closesAt, colName, removeColumn, restoreColumn, setCell, setColumn, setCond, setLine, type Line, type Side, type TableDef } from './tableDef';
 import { ValueCombo } from './ValueCombo';
 
 const TYPES = [['string', 'Text'], ['number', 'Number'], ['boolean', 'Yes or no'], ['date', 'Date']];
@@ -33,14 +34,22 @@ export function TableDesigner({ definition, onChange, shown, label = (k: string)
   const at = shown || rules.map((_, i) => i);
   // columns for what only some lines have: read here, changed among the sentences
   const some = (f: (r: Line) => any) => rules.some(f);
-  const hasOr = some(r => (r.or || []).length || (r.more || []).length), hasWhy = some(r => (r.reasons || []).length || (r.clear || []).length || r.decision), hasState = !!changed && changed.size > 0;
-  const names = (n: string) => { const vs = valuesOf?.(n) || []; return { show: valueLabel, read: (v: string) => valueCode(v, vs.length ? vs : undefined) }; };
-  const text = (cell: any, n: string) => w.cellWords(cellShort(cell, names(n)));
+  const hasOr = some(r => alsoWhen(r, inputs, () => '')), hasWhy = some(r => (r.reasons || []).length || (r.clear || []).length || r.decision), hasState = !!changed && changed.size > 0;
+  // what is known about a word, looked up once for all its cells
+  const known = new Map<string, Names>();
+  const names = (n: string): Names => { let k = known.get(n); if (!k) { const vs = valuesOf?.(n) || []; k = { show: valueLabel, read: v => valueCode(v, vs.length ? vs : undefined), exact: exactOf(vs, valueLabel), kind: kindOf(inputs.find(c => colName(c) === n)?.type), has: w.has, toPaths: w.toPaths }; known.set(n, k); } return k; };
+  const text = (cell: any, n: string, upTo?: any) => w.cellWords(cellShort(cell, names(n), upTo));
+  const closes = (r: Line | undefined, ci: number) => { const end = r ? closesAt(r, inputs[ci], r.inputs?.[ci]) : -1; return end < 0 ? undefined : r!.more![end].cell; };
+  const cellOf = (r: Line | undefined, ci: number) => text(r?.inputs?.[ci], colName(inputs[ci]), closes(r, ci));
+  const read = (ri: number, ci: number, t: string): Cond | Problem => {
+    const n = colName(inputs[ci]); const got = readCond(t, { ...names(n), codes: holdsCodes(rules.map(r => r.inputs?.[ci]), valuesOf?.(n)) });
+    return 'upTo' in got && got.upTo && rules[ri]?.match === 'any' ? { problem: 'A range of dates needs a line where every condition must hold' } : got;
+  };
   const resultOf = (v: any) => w.resultText(v);
   /** As wide as its longest text, between 112 and 160px; the rest is read in the cell. */
   const width = (texts: string[], name: string) => Math.min(160, Math.max(112, 24 + 8 * Math.max(name.length, ...texts.map(t => t.length), 0)));
-  const widths = useMemo(() => ({ inputs: inputs.map((c, i) => width(at.map(ri => text(rules[ri]?.inputs?.[i], colName(c))), label(colName(c)))), outputs: outputs.map((c, i) => width(at.map(ri => resultOf(rules[ri]?.outputs?.[i])), label(colName(c)))) }), [definition, shown, label, w]); // eslint-disable-line react-hooks/exhaustive-deps
-  const say = (r: Line) => [...(r.or || []).map(g => `or ${Object.entries(g.when || {}).map(([n, c]) => `${label(n)} ${text(c, n)}`).join(g.match === 'any' ? ' or ' : ' and ')}`), ...(r.more || []).map(m => `${r.match === 'any' ? 'or' : 'and'} ${label(m.name)} ${text(m.cell, m.name)}`)].join('; ');
+  const widths = useMemo(() => ({ inputs: inputs.map((c, i) => width(at.map(ri => cellOf(rules[ri], i)), label(colName(c)))), outputs: outputs.map((c, i) => width(at.map(ri => resultOf(rules[ri]?.outputs?.[i])), label(colName(c)))) }), [definition, shown, label, w]); // eslint-disable-line react-hooks/exhaustive-deps
+  const say = (r: Line) => alsoWhen(r, inputs, (n, c) => `${label(n)} ${text(c, n)}`);
   const why = (r: Line) => [...(r.reasons || []).map(c => `${c} ${reasons.find(x => x.code === c)?.text || ''}`.trim()), ...(r.clear || []).map(c => `clear ${/^all$/i.test(c) ? 'all reasons so far' : /^outcome:/i.test(c) ? `every ${c.slice(8)} reason so far` : c}`), ...(r.decision ? [`set decision ${r.decision}`] : [])].join('; ');
   const removeCol = (side: Side, ci: number) => {
     const r = removeColumn(latest.current, side, ci); (globalThis as any).__xrUndoShown = true; setTimeout(() => { (globalThis as any).__xrUndoShown = false; }, 50);
@@ -83,8 +92,8 @@ export function TableDesigner({ definition, onChange, shown, label = (k: string)
                 {lead > 0 && sel && <td className={`${td} ${pin} !px-3`} style={left(0)}><SelectBox checked={sel.has(String(ri))} onChange={() => sel.toggle(String(ri))} label={`Select line ${n}`} /></td>}
                 <td className={`${td} ${pin} !px-2 text-right text-[#525252] ${used ? 'shadow-[inset_3px_0_0_#0f62fe]' : ''}`} style={left(lead)} title={used ? 'Used by the open case' : undefined}>{n}{used && <span className="sr-only">, used by the open case</span>}</td>
                 {inputs.map((c, ci) => <td key={ci} className={`${td} ${ci === 0 ? pin : ''}`} style={ci === 0 ? left(lead + NO_W) : undefined}>
-                  <CondCell text={text(r.inputs?.[ci], colName(c))} name={`${label(colName(c))}, line ${n}`} values={valuesOf?.(colName(c)) || []}
-                    onDone={t => onChange(setCell(latest.current, ri, 'inputs', ci, parseShort(w.toPaths(t), names(colName(c)))))} /></td>)}
+                  <CondCell text={cellOf(r, ci)} name={`${label(colName(c))}, line ${n}`} values={valuesOf?.(colName(c)) || []} names={names(colName(c))} wrong={cellWrong(r.inputs?.[ci], names(colName(c)), closes(r, ci))}
+                    read={t => read(ri, ci, t)} onDone={x => latestChange.current(setCond(latest.current, ri, ci, x.cell, x.upTo))} /></td>)}
                 {hasOr && <td className={`${td} !px-2 text-[#525252]`}><span className="block truncate max-w-[260px]" title={say(r)}>{say(r)}</span></td>}
                 {outputs.map((c, ci) => { const v = r.outputs?.[ci]; const odd = w.resultKind(v) === 'unknown' && !!words;
                   return <td key={ci} className={`${td} ${ci === 0 ? 'border-l-2 border-l-[#8d8d8d]' : ''}`}>
@@ -104,9 +113,10 @@ export function TableDesigner({ definition, onChange, shown, label = (k: string)
 }
 
 type Opt = { group: string; label: string; next: () => string; /** picking it is the whole answer */ whole: boolean };
-/** A condition as text. Typing ">=30" is enough; the list under it offers the word's values and the comparisons. */
-function CondCell({ text, name, values, onDone }: { text: string; name: string; values: string[]; onDone: (text: string) => void }) {
-  const [q, setText] = useState<string | null>(null); const typed = useRef<string | null>(null); const setQ = (t: string | null) => { typed.current = t; setText(t); };
+/** A condition as text. Typing ">=30" is enough; the list under it offers the word's values and the comparisons. Text that
+ *  can't be read stays in the cell, marked with the reason, and is not saved; Escape puts the saved condition back. */
+function CondCell({ text, name, values, names, wrong, read, onDone }: { text: string; /** what is wrong with the condition as it is stored */ wrong: string; name: string; values: string[]; names: Names; read: (text: string) => Cond | Problem; onDone: (x: Cond) => void }) {
+  const [q, setText] = useState<string | null>(null); const typed = useRef<string | null>(null); const [bad, setBad] = useState(''); const setQ = (t: string | null) => { typed.current = t; setText(t); setBad(''); };
   const [rect, setRect] = useState<DOMRect | null>(null); const [hi, setHi] = useState(-1);
   const box = useRef<HTMLInputElement>(null); const list = useRef<HTMLDivElement>(null); const id = useMemo(() => `cc${Math.random().toString(36).slice(2)}`, []);
   const now = q ?? text; const open = !!rect;
@@ -114,21 +124,26 @@ function CondCell({ text, name, values, onDone }: { text: string; name: string; 
   useEffect(() => { if (!open) return; const move = (e: Event) => { if (!list.current?.contains(e.target as Node)) place(); };
     window.addEventListener('scroll', move, true); window.addEventListener('resize', move); return () => { window.removeEventListener('scroll', move, true); window.removeEventListener('resize', move); }; }, [open]);
   // only what comes after the last comma is looked up, so "Gold, Si" still offers Silver
-  const cut = now.lastIndexOf(',') + 1; const part = now.slice(cut).trim().toLowerCase(); const typing = q !== null && !!part;
+  // a value picked is kept as that value: "Not employed" is no "not", and "Bangkok, Thailand" no list
+  const whole = !!names.exact?.has(now.trim()); const cut = whole || !!threeDigits(now) ? 0 : now.lastIndexOf(',') + 1; const part = now.slice(cut).trim().toLowerCase(); const typing = q !== null && !!part;
+  const nameOf = (v: string) => (names.exact?.get(valueLabel(v)) === v ? valueLabel(v) : v); const both = q !== null && !whole ? threeDigits(now) : null; const args = open ? cellArgs(now, names) : ['', ''] as [string, string];
   const options: Opt[] = !open ? [] : [
-    ...values.filter(v => !typing || valueLabel(v).toLowerCase().includes(part) || v.toLowerCase().includes(part)).slice(0, 40).map(v => ({ group: 'Values', label: valueLabel(v), next: () => (cut ? `${now.slice(0, cut)} ${valueLabel(v)}` : /^not\s/i.test(now) ? `not ${valueLabel(v)}` : valueLabel(v)), whole: true })),
-    ...COMPARISONS.filter(c => !typing || c.label.includes(part)).map(c => ({ group: 'Comparisons', label: c.label, next: () => c.text(...cellArgs(now)), whole: ['is any value', 'is empty', 'has a value', 'else'].includes(c.label) || (cellArgs(now)[0] !== '' && !/between|up to|any of|none of/.test(c.label)) })),
+    ...(both ? [{ group: 'Read as', label: `One number, ${now.trim()}`, next: () => both.join(''), whole: true }, { group: 'Read as', label: `Any of ${both.join(', ')}`, next: () => both.join(', '), whole: true }] : []),
+    ...values.filter(v => (!cut || !`${v}${valueLabel(v)}`.includes(',')) && (!typing || valueLabel(v).toLowerCase().includes(part) || v.toLowerCase().includes(part))).slice(0, 40).map(v => ({ group: 'Values', label: valueLabel(v), next: () => (cut ? `${now.slice(0, cut)} ${nameOf(v)}` : !whole && /^not\s/i.test(now) ? `not ${nameOf(v)}` : nameOf(v)), whole: true })),
+    ...COMPARISONS.filter(c => !typing || c.label.includes(part)).map(c => ({ group: 'Comparisons', label: c.label, next: () => c.text(...args), whole: ['is any value', 'is empty', 'has a value', 'else'].includes(c.label) || (args[0] !== '' && !/between|up to|any of|none of/.test(c.label)) })),
   ];
   const close = () => { setRect(null); setHi(-1); };
-  // a comparison picked but left without its value changes nothing
-  const save = (t: string | null) => { setQ(null); close(); if (t !== null && t.trim() !== text.trim() && !isUnfinished(t)) onDone(t); };
+  const save = (t: string | null) => {
+    close(); if (t === null || t.trim() === text.trim()) { setQ(null); return; }
+    const got = read(t); if ('problem' in got) { setQ(t); setBad(got.problem); if (document.activeElement === box.current) place(); return; } setQ(null); onDone(got);
+  };
   const pick = (o: Opt) => { const t = o.next(); if (o.whole) { save(t); box.current?.blur(); return; }
     // the comparison is there, its value is not: the caret waits where it goes
     setQ(t); setHi(-1); requestAnimationFrame(() => { const el = box.current; if (!el) return; el.focus(); const gap = t.search(/\s(to|under)\b/); const end = /^\s*(not |over )?\s*(to)/.test(t) && gap >= 0 ? gap : t.length; el.setSelectionRange(end, end); }); };
   return (
     <>
-      <input ref={box} value={now} title={text || undefined} placeholder="any" aria-label={name} role="combobox" aria-expanded={open} aria-controls={open ? id : undefined} aria-autocomplete="list" aria-activedescendant={hi >= 0 ? `${id}-${hi}` : undefined} autoComplete="off"
-        className={`${FIELD} !h-10 truncate placeholder:text-[#8d8d8d]`}
+      <input ref={box} value={now} title={bad || (q === null && wrong ? `${text}: ${wrong}` : text) || undefined} placeholder="any" aria-label={name} aria-invalid={!!bad || (q === null && !!wrong) || undefined} aria-describedby={bad ? `${id}-why` : undefined} role="combobox" aria-expanded={open} aria-controls={open ? id : undefined} aria-autocomplete="list" aria-activedescendant={hi >= 0 ? `${id}-${hi}` : undefined} autoComplete="off"
+        className={`${FIELD} !h-10 truncate placeholder:text-[#8d8d8d] ${bad ? '!outline !outline-2 !outline-[#da1e28] -outline-offset-2' : q === null && wrong ? '!text-[#da1e28]' : ''}`}
         onFocus={e => { place(); const el = e.currentTarget; requestAnimationFrame(() => { if (document.activeElement === el && el.selectionStart === el.selectionEnd) el.select(); }); }}
         onChange={e => { setQ(e.target.value); setHi(-1); place(); }} onBlur={() => save(typed.current)}
         onKeyDown={e => {
@@ -136,6 +151,8 @@ function CondCell({ text, name, values, onDone }: { text: string; name: string; 
           else if (e.key === 'Enter') { e.preventDefault(); if (hi >= 0 && options[hi]) pick(options[hi]); else save(typed.current); }
           else if (e.key === 'Escape' && (open || q !== null)) { e.preventDefault(); e.stopPropagation(); setQ(null); close(); }
         }} />
+      {bad && <span id={`${id}-why`} role="status" className="sr-only">{bad}. Not saved</span>}
+      {rect && bad && createPortal(<div aria-hidden className="fixed z-[1001] w-max max-w-[320px] px-3 py-1.5 bg-[#fff1f1] border-l-[3px] border-[#da1e28] text-[13px] text-[#161616]" style={{ left: Math.min(rect.left, window.innerWidth - 328), bottom: window.innerHeight - rect.top }}>{bad}. Not saved</div>, document.body)}
       {rect && options.length > 0 && createPortal(
         <div ref={list} id={id} role="listbox" aria-label={name} className="fixed z-[1000] w-[260px] overflow-y-auto bg-white shadow-[0_2px_6px_rgba(0,0,0,.3)] py-1 text-[14px] text-[#161616]"
           style={{ left: Math.min(rect.left, window.innerWidth - 268), maxHeight: 280, ...(window.innerHeight - rect.bottom > 290 || rect.top < 290 ? { top: rect.bottom } : { bottom: window.innerHeight - rect.top }) }}>

@@ -33,7 +33,8 @@ export const DEFAULT_APPS: AppDef[] = [
       { label: 'Why this result', path: 'why', project: true, more: true },
       { label: 'Rule templates', path: 'templates', project: true, more: true },
       { label: 'Dependency map', path: 'drd', project: true, more: true },
-      { label: 'Tools', path: 'tools', project: true, more: true },
+      // the speed test is opened from Tools
+      { label: 'Tools', path: 'tools', project: true, more: true, also: ['bench'] },
       { label: 'Project settings', path: 'access', project: true, more: true, admin: true },
     ] },
   { id: 'models', name: 'Model Lab', purpose: 'Models, PMML, adaptive models, backtests and sign-off', path: 'models',
@@ -44,7 +45,6 @@ export const DEFAULT_APPS: AppDef[] = [
       { label: 'Adaptive', path: 'adaptive', project: true },
       { label: 'Backtests', path: 'bulk', project: true },
       { label: 'Sign-off', path: 'approvals', project: true, need: [['models', ['validate', 'approve']]] },
-      { label: 'Speed test', path: 'bench', project: true, more: true },
     ] },
   { id: 'approvals', name: 'Approvals', purpose: 'Changes waiting for review and approval', path: 'approvals',
     need: ANY_AREA.map(a => [a, ['approve', 'validate', 'submit', 'propose']] as [string, string[]]).concat([['audit', ['view']]]),
@@ -141,8 +141,8 @@ export function appOfPath(path: string): string | null {
   const first = p.split('/')[1] || ''; const inProject = path.startsWith('/p/');
   if (['studio', 'models', 'approvals', 'integration', 'release', 'monitor', 'audit', 'admin'].includes(first) && !inProject) return first === 'monitor' && p.startsWith('/monitor/explore') ? 'audit' : first;
   if (first === 'data-sets') return inProject ? 'studio' : 'integration';
-  if (['topics', 'rules', 'vocabulary', 'library', 'test-results', 'simulations', 'compare', 'product-settings', 'why', 'templates', 'drd', 'offers', 'optimise', 'tools', 'access'].includes(first)) return 'studio';
-  if (['models', 'scorecards', 'adaptive', 'bulk', 'bench'].includes(first)) return 'models';
+  if (['topics', 'rules', 'vocabulary', 'library', 'test-results', 'simulations', 'compare', 'product-settings', 'why', 'templates', 'drd', 'offers', 'optimise', 'tools', 'bench', 'access'].includes(first)) return 'studio';
+  if (['models', 'scorecards', 'adaptive', 'bulk'].includes(first)) return 'models';
   if (first === 'approvals') return 'approvals';
   if (['apis', 'flows', 'connections', 'triggers', 'event-triggers', 'datasets', 'data-flows', 'integrations', 'api-docs', 'jobs'].includes(first) || path.startsWith('/settings/api-keys') || path.startsWith('/settings/webhooks')) return 'integration';
   if (['releases', 'environments', 'go-live', 'live-parameters', 'bundles', 'units'].includes(first)) return 'release';
@@ -151,6 +151,14 @@ export function appOfPath(path: string): string | null {
   if (['audit-trail', 'audit', 'evidence-pack', 'executions'].includes(first)) return 'audit';
   if (first === 'settings' || path === '/projects' || path.startsWith('/projects/')) return 'admin';
   return null;
+}
+
+/** The app whose menu stands beside a page. When the page belongs to an app this person does not have, it is the first of theirs
+ *  that lists the page: test results stay in Approvals for a reviewer without Decision. */
+export function appForPath(path: string, apps: AppDef[], perms: Perms): AppDef | undefined {
+  const id = appOfPath(path); if (!id) return undefined;
+  const page = path.replace(/^\/p\/[^/]+/, '').slice(1);
+  return apps.find(a => a.id === id) || apps.find(a => navOf(a, perms).some(n => { const p = n.path.split('?')[0]; return page === p || page.startsWith(`${p}/`); }));
 }
 
 const LAST = 'xrules:last-app';

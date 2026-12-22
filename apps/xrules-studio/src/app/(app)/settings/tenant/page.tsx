@@ -1,7 +1,7 @@
 'use client';
 // Three addresses, one file: Organization (/settings), People (/settings/members), and what each role may do (/settings/roles).
 import Link from 'next/link';
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { useSearchParams, usePathname } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown } from 'lucide-react';
@@ -15,6 +15,7 @@ import { tenantApi, api } from '@/lib/api';
 import { useAddress } from '@/lib/address';
 import { appLocale } from '@/lib/locale';
 import { useAuth } from '@/lib/store';
+import { toastChanged } from '@/lib/listRemove';
 import { saveTeamsOf, teamsOf, type TeamRow } from '@/lib/team-members';
 
 const ROLE_OPTS = [
@@ -97,7 +98,7 @@ function People({ me, admin }: { me: any; admin: boolean }) {
   const { data: removed = [] } = useQuery({ queryKey: ['tenant-removed'], queryFn: () => api.get<any[]>('/tenant/members/removed'), enabled: admin });
   // rights come from the teams when this is on, else from the role with Approver and Can tune; owners and admins keep everything
   const teamsOn = !!access?.enabled; const teams: TeamRow[] = access?.teams || [];
-  const inv = () => { for (const k of ['tenant-members', 'tenant', 'tenant-removed', 'access']) qc.invalidateQueries({ queryKey: [k] }); };
+  const inv = () => Promise.all(['tenant-members', 'tenant', 'tenant-removed', 'access'].map(k => qc.invalidateQueries({ queryKey: [k] })));
   const [adding, setAdding] = useState(false); const [removing, setRemoving] = useState<any>(null); const [showRemoved, setShowRemoved] = useState(false);
   const [issued, setIssued] = useState<{ email: string; password: string } | null>(null); const [err, setErr] = useState<string | null>(null);
   const onErr = (e: any) => setErr(e.message);
@@ -117,7 +118,7 @@ function People({ me, admin }: { me: any; admin: boolean }) {
       </Notice></div>}
       {err && !removing && <div className="mb-4"><Notice kind="error">{err}</Notice></div>}
       <WorkArea width={360} asideTitle={open ? open.name || open.email : undefined} asideKey={open?.userId} onClose={() => at.set({ person: null })}
-        aside={open && <Person key={`${open.userId}:${teamsOf(teams, open.userId).map(t => t.id).join()}`} m={open} self={open.userId === user?.id} mayEdit={mayEdit(open)} always={always(open)} opts={opts} teams={teams} teamsOn={teamsOn} admin={admin} onSaved={() => { setErr(null); inv(); }} />}>
+        aside={open && <Person key={open.userId} m={open} self={open.userId === user?.id} mayEdit={mayEdit(open)} always={always(open)} opts={opts} teams={teams} teamsOn={teamsOn} admin={admin} onSaved={() => { setErr(null); return inv(); }} />}>
         <Table head={['Person', 'Email', 'Role', 'Teams', ...(teamsOn ? [] : ['Also may']), '']} empty={isFetched ? null : <></>}>
           {(members as any[]).map(m => { const self = m.userId === user?.id; const name = m.name || m.email; return (
             <tr key={m.userId} aria-current={open?.userId === m.userId ? 'true' : undefined}>
@@ -149,14 +150,25 @@ function People({ me, admin }: { me: any; admin: boolean }) {
   );
 }
 
-/** Role, teams, and (while rights come from roles) the two extra rights of one person. */
-function Person({ m, self, mayEdit, always, opts, teams, teamsOn, admin, onSaved }: { m: any; self: boolean; mayEdit: boolean; always: boolean; opts: typeof ROLE_OPTS; teams: TeamRow[]; teamsOn: boolean; admin: boolean; onSaved: () => void }) {
-  const saved = teamsOf(teams, m.userId).map(t => t.id);
-  const [on, setOn] = useState(saved); const [err, setErr] = useState<string | null>(null);
-  const done = { onSuccess: () => { setErr(null); onSaved(); }, onError: (e: any) => setErr(e.message) };
-  const put = useMutation({ mutationFn: (body: { role?: string; canApprove?: boolean; canTune?: boolean }) => api.put(`/tenant/members/${m.userId}`, body), ...done });
-  const team = useMutation({ mutationFn: () => saveTeamsOf(m.userId, on), ...done });
-  const dirty = on.length !== saved.length || on.some(x => !saved.includes(x));
+/** Role, teams, and (while rights come from roles) the two extra rights of one person. Everything is saved at once. */
+function Person({ m, self, mayEdit, always, opts, teams, teamsOn, admin, onSaved }: { m: any; self: boolean; mayEdit: boolean; always: boolean; opts: typeof ROLE_OPTS; teams: TeamRow[]; teamsOn: boolean; admin: boolean; onSaved: () => Promise<unknown> }) {
+  const [err, setErr] = useState<string | null>(null);
+  const put = useMutation({ mutationFn: (body: { role?: string; canApprove?: boolean; canTune?: boolean }) => api.put(`/tenant/members/${m.userId}`, body), onSuccess: () => { setErr(null); onSaved(); }, onError: (e: any) => setErr(e.message) });
+  // each tick is saved by itself, one after the other: the teams are stored all together. `wish` shows a tick that is on its way.
+  const [wish, setWish] = useState<Record<string, boolean>>({}); const line = useRef<Promise<unknown>>(Promise.resolve());
+  const on = teams.filter(t => wish[t.id] ?? !!t.members?.includes(m.userId)).map(t => t.id); const name = m.name || m.email;
+  const putIn = async (teamId: string, want: boolean) => {
+    const now = teamsOf((await api.get<{ teams?: TeamRow[] }>('/tenant/access')).teams || [], m.userId).map(t => t.id).filter(x => x !== teamId);
+    await saveTeamsOf(m.userId, want ? [...now, teamId] : now); await onSaved();
+  };
+  const inLine = (step: () => Promise<unknown>) => { const p = line.current.then(step); line.current = p.catch(() => {}); return p; };
+  const setTeam = (t: TeamRow, want: boolean) => {
+    setWish(w => ({ ...w, [t.id]: want }));
+    inLine(() => putIn(t.id, want))
+      .then(() => toastChanged(want ? `Added ${name} to ${t.name}` : `Removed ${name} from ${t.name}`, undefined, () => inLine(() => putIn(t.id, !want))),
+        (e: any) => toastChanged(`Not saved, ${name} and ${t.name}: ${e?.message || 'request failed'}`))
+      .finally(() => setWish(w => { if (w[t.id] !== want) return w; const { [t.id]: _done, ...rest } = w; return rest; }));
+  };
   const extra = (k: 'canApprove' | 'canTune', label: string) => <div className="flex items-center gap-1 text-[14px]"><Tick label={label} disabled={!mayEdit || always || put.isPending} checked={!!m[k]} onChange={() => put.mutate({ [k]: !m[k] })} /><span aria-hidden>{label}</span></div>;
   return (
     <div className="space-y-5">
@@ -168,8 +180,7 @@ function Person({ m, self, mayEdit, always, opts, teams, teamsOn, admin, onSaved
       {!teamsOn && <div><h3 className={fieldLabel}>Also may</h3>{extra('canApprove', 'Approve')}{extra('canTune', 'Tune live settings')}</div>}
       <div>
         <div className="flex items-baseline justify-between"><h3 className={fieldLabel}>Teams{teamsOn ? '' : ' (rights come from the role)'}</h3><Link href="/settings/teams" className="text-[12px] text-[#0f62fe]">Open teams</Link></div>
-        {teams.length ? teamTicks(teams, on, setOn, !admin) : <div className="text-[14px] text-[#525252]">No teams yet</div>}
-        {admin && dirty && <div className="mt-2 flex gap-2"><Btn kind="tertiary" disabled={team.isPending} onClick={() => team.mutate()}>Save teams</Btn><Btn kind="ghost" onClick={() => setOn(saved)}>Undo</Btn></div>}
+        {teams.length ? teamTicks(teams, on, ids => { const t = teams.find(x => ids.includes(x.id) !== on.includes(x.id)); if (t) setTeam(t, ids.includes(t.id)); }, !admin) : <div className="text-[14px] text-[#525252]">No teams yet</div>}
       </div>
       {err && <Notice kind="error">{err}</Notice>}
     </div>

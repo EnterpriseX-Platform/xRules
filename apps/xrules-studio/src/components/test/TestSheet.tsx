@@ -30,7 +30,7 @@ export function useTestCases(targetType: 'rule' | 'decision_flow' | 'topic', tar
     queryFn: () => api.get<any[]>(`/platform/tests/target/${targetType}/${targetId}`), enabled: !!targetId });
 }
 
-export function TestSheet({ targetType, targetId, inputs, outputs, projectId, hideRun }: { targetType: 'rule' | 'decision_flow'; targetId: string; inputs: Field[]; outputs: string[]; projectId?: string; hideRun?: boolean }) {
+export function TestSheet({ targetType, targetId, inputs, outputs, projectId, canWrite = true, hideRun }: { targetType: 'rule' | 'decision_flow'; targetId: string; inputs: Field[]; outputs: string[]; projectId?: string; /** without it the sheet is only read */ canWrite?: boolean; hideRun?: boolean }) {
   const { label } = useTerms(projectId);
   const qc = useQueryClient();
   const qk = ['test-sheet', targetType, targetId];
@@ -168,13 +168,13 @@ export function TestSheet({ targetType, targetId, inputs, outputs, projectId, hi
       <div className="flex flex-wrap items-center gap-2 mb-4">
         <span className="text-[14px] text-[#161616] tabular-nums mr-2">{rows.length} case{rows.length === 1 ? "" : "s"}{ran && !dirty ? ` · ${passed} passed` : ''}{dirty ? ' · not saved' : ''}</span>
         <div className="flex-1" />
-        <button type="button" onClick={() => setImporting(true)} className="h-9 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] flex items-center gap-1.5"><Upload className="h-4 w-4" />Import .xlsx</button>
+        {canWrite && <button type="button" onClick={() => setImporting(true)} className="h-9 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] flex items-center gap-1.5"><Upload className="h-4 w-4" />Import .xlsx</button>}
         <button type="button" onClick={exportXlsx} className="h-9 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] flex items-center gap-1.5"><Download className="h-4 w-4" />Download .xlsx</button>
-        <button type="button" onClick={save} disabled={!dirty || !!busy} className="h-9 px-4 text-[14px] border border-[#0f62fe] text-[#0f62fe] hover:bg-[#edf5ff] disabled:border-[#c6c6c6] disabled:text-[#a8a8a8] disabled:hover:bg-transparent">Save</button>
+        {canWrite && <button type="button" onClick={save} disabled={!dirty || !!busy} className="h-9 px-4 text-[14px] border border-[#0f62fe] text-[#0f62fe] hover:bg-[#edf5ff] disabled:border-[#c6c6c6] disabled:text-[#a8a8a8] disabled:hover:bg-transparent">Save</button>}
         {!hideRun && <button type="button" onClick={runAll} disabled={!!busy || !rows.length} className="h-9 px-4 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:bg-[#c6c6c6] flex items-center gap-1.5"><Play className="h-4 w-4" />{busy === 'run' ? 'Running' : 'Run all'}</button>}
       </div>
       {err && <div className="mb-3 border-l-4 border-[#da1e28] bg-[#fff1f1] px-4 py-2.5 text-[14px]">{err}</div>}
-      <div className="overflow-auto border-l border-t border-[#e0e0e0] bg-white max-h-[60vh]">
+      <div className="overflow-auto border-l border-t border-[#e0e0e0] bg-white max-h-[60vh]" {...(!canWrite && { tabIndex: 0, role: 'group', 'aria-label': 'Cases' })}>
         <table ref={tableRef} className="border-collapse text-[14px] min-w-full">
           <thead className="sticky top-0 z-10">
             <tr>
@@ -185,7 +185,7 @@ export function TestSheet({ targetType, targetId, inputs, outputs, projectId, hi
                 </th>
               ))}
               <th className={`${th} bg-[#f4f4f4] text-[#161616]`}>Result</th>
-              <th className={`${th} w-9 bg-[#f4f4f4]`} />
+              {canWrite && <th className={`${th} w-9 bg-[#f4f4f4]`} />}
             </tr>
           </thead>
           <tbody>
@@ -196,7 +196,7 @@ export function TestSheet({ targetType, targetId, inputs, outputs, projectId, hi
                   <td className={`${td} text-center text-[12px] text-[#6f6f6f] tabular-nums bg-[#f4f4f4]`}>{ri + 1}</td>
                   {cols.map((c, ci) => (
                     <td key={ci} className={td}>
-                      {c.kind === 'name'
+                      {!canWrite ? <div className={`h-9 px-2 leading-9 whitespace-nowrap ${c.kind === 'name' ? '' : 'text-right tabular-nums'}`}>{getCell(r, ci)}</div> : c.kind === 'name'
                         ? <input data-cell={`${ri}-${ci}`} className={inp} value={getCell(r, ci)} aria-label={`Case name row ${ri + 1}`}
                             onChange={e => setCell(ri, ci, e.target.value)} onPaste={e => onPaste(e, ri, ci)} onKeyDown={e => move(e, ri, ci)} />
                         : <FmtInput data-cell={`${ri}-${ci}`} className={`${inp} text-right tabular-nums`} size={1} value={getCell(r, ci)} aria-label={`${c.kind === 'out' ? 'Expected ' : ''}${c.name} row ${ri + 1}`}
@@ -214,19 +214,19 @@ export function TestSheet({ targetType, targetId, inputs, outputs, projectId, hi
                     {Array.isArray(r.output?._trace) && r.output._trace.length > 0 && <div className="text-[12px] text-[#525252]">{r.output._trace.slice(0, 3).join(' · ')}</div>}
                     {Array.isArray(r.output?._unknown) && r.output._unknown.length > 0 && <div className="text-[12px] text-[#8a3800]">{r.output._unknown.join(' · ')}</div>}
                   </td>
-                  <td className={td}>
+                  {canWrite && <td className={td}>
                     <button type="button" aria-label={`Remove row ${ri + 1}`} className="h-9 w-9 flex items-center justify-center text-[#525252] hover:bg-[#e8e8e8]"
                       onClick={() => { if (r.id) setRemoved(x => [...x, r.id!]); touch(rows.filter((_, i) => i !== ri)); }}><Trash2 className="h-3.5 w-3.5" /></button>
-                  </td>
+                  </td>}
                 </tr>
               );
             })}
           </tbody>
         </table>
       </div>
-      <button type="button" className="mt-2 h-8 pr-2 text-[14px] text-[#0f62fe] hover:underline flex items-center gap-1" onClick={() => touch([...rows, blankRow()])}>
+      {canWrite && <button type="button" className="mt-2 h-8 pr-2 text-[14px] text-[#0f62fe] hover:underline flex items-center gap-1" onClick={() => touch([...rows, blankRow()])}>
         <Plus className="h-4 w-4" /> Add row
-      </button>
+      </button>}
       {isFetched && !rows.length && <div className="hidden" />}
       {importing && (
         <Modal title="Import .xlsx" onClose={() => setImporting(false)} error={err}>

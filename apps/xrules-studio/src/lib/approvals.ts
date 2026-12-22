@@ -60,7 +60,7 @@ export function sidesOf(r: { targetType: string; snapshot?: any; evidence?: any 
 export function approvedWords(r: { targetType: string; title: string; snapshot?: any }, time: (iso: string) => string, now = Date.now()): string {
   const s = r.snapshot || {}; const env = s.envName || s.environment; const done = `Approved ${r.title}`;
   switch (r.targetType) {
-    case 'rule': case 'decision_flow': case 'api_spec': return `${done} · it is the approved version now`;
+    case 'rule': case 'decision_flow': case 'api_spec': case 'topic': return `${done} · it is the approved version now`;
     case 'unit_release': return `${done} · it can be put live now`;
     case 'param_change': return `${done} · ${later(s.effectiveAt, now) ? `live from ${time(s.effectiveAt)}` : 'the new value is live'}`;
     case 'unit_activate': return `${done} · ${later(s.at, now) ? `goes live ${time(s.at)}` : s.canaryPercent ? `it takes ${s.canaryPercent}% of calls${env ? ` in ${env}` : ''}` : `live${env ? ` in ${env}` : ''}`}`;

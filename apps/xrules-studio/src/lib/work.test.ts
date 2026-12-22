@@ -42,3 +42,7 @@ test('only products with something open, failing first', () => {
 test('an empty feed gives empty lists', () => {
   assert.deepEqual([needsOf(undefined), myRequestsOf(null), openProducts(undefined)], [[], [], []]); assert.equal(openWork('studio', null), '');
 });
+test('failed API calls count in Monitor, where they are listed, one per rule or flow', () => {
+  const h = { dataRequests: [{ id: 'd' }], apiErrors: [{ kind: 'rule', targetId: 'r1' }, { kind: 'rule', targetId: 'r1' }, { kind: 'flow', targetId: 'f1' }] };
+  assert.equal(openWork('integration', h), '1 data request'); assert.equal(openWork('monitor', h), '2 APIs with errors'); assert.equal(openWork('monitor', {}), 'No open items');
+});

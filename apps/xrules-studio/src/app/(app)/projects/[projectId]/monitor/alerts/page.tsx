@@ -6,9 +6,10 @@ import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown } from 'lucide-react';
-import { api } from '@/lib/api';
+import { api, projectsApi } from '@/lib/api';
 import { useAddress } from '@/lib/address';
-import { toastChanged } from '@/lib/listRemove';
+import { toastChanged, useListRemove } from '@/lib/listRemove';
+import { useCan } from '@/lib/perms';
 import { pageBase } from '@/lib/project-switch';
 import { addressesOf, alertRows, causeOf, isDecisionAlert, readAddresses, readThreshold, sendAllTo, thresholdLabel, thresholdShown, thresholdTyped, windowText, withAddresses, type AlertRow, type AlertRule, type Message } from '@/lib/monitor';
 import { PageHead, Table, Td, Tag, Btn, Input, Modal, Notice, TextArea, fmtTime } from '@/components/pipeline/ui';
@@ -38,14 +39,19 @@ export default function AlertsPage() {
   const upd = useMutation({ mutationFn: ({ id, body }: { id: string; body: any }) => api.put(`/platform/alerts/${id}`, body), onSettled: again });
   const ack = useMutation({ mutationFn: (id: string) => api.post(`/platform/alerts/events/${id}/ack`), onSettled: again });
   const read = useMutation({ mutationFn: (ids: (string | undefined)[]) => Promise.all(ids.map(id => api.post('/platform/monitor/inbox/read', { id }))), onSettled: () => qc.invalidateQueries({ queryKey: ['mon-inbox'] }) });
-  const del = useMutation({ mutationFn: (id: string) => api.post(`/platform/alerts/${id}/remove`), onSettled: again });
+  const remove = useListRemove<AlertRule>({ queryKey: key, noun: 'alert', name: r => `"${r.name}"`, remove: r => api.post(`/platform/alerts/${r.id}/remove`) });
+  // conditions live in the integration hub: the right is asked there, as the server does
+  const hub: string | undefined = data?.rules?.[0]?.projectId;
+  const { data: hubRow, isFetched: hubKnown } = useQuery({ queryKey: ['project', hub], queryFn: () => projectsApi.get(hub!), enabled: !!hub, staleTime: 60_000, retry: false });
+  const mayEdit = useCan({ projectId: hub })('integration') && hubKnown;
+  const mayAck = hubRow?.myRole ? hubRow.myRole !== 'VIEWER' : mayEdit;      // "seen" is no change of the condition: whoever works in the hub
   const evalNow = useMutation({ mutationFn: () => api.post('/platform/alerts/evaluate'), onSuccess: () => { toastChanged('Checking every condition now'); setTimeout(again, 2000); } });
   if (error && !data) return <div className="page-pad"><PageHead title="Alerts" /><Notice kind="error">{(error as Error).message}</Notice></div>;
   if (!data) return <div className="page-pad"><PageHead title="Alerts" /></div>;
 
   const rules: AlertRule[] = data.rules; const base = pageBase(projectId);
   const { firing, resolved, others } = alertRows(data.events, (inbox?.items || []) as Message[]);
-  const add = <Btn onClick={() => setForm({ kind: 'add' })}>Add decision alert</Btn>;
+  const add = mayEdit && <Btn onClick={() => setForm({ kind: 'add' })}>Add decision alert</Btn>;
   const eventRow = (e: AlertRow) => {
     const why = causeOf(e, base); const seen = () => { if (e.unread.length) read.mutate(e.unread); };
     return (
@@ -55,7 +61,7 @@ export default function AlertsPage() {
         <Td className="!whitespace-normal py-2">{e.message}</Td>
         <Td>{fmtTime(e.startedAt)}</Td>
         {e.status !== 'FIRING' && <Td>{fmtTime(e.resolvedAt)}</Td>}
-        <Td className="!whitespace-normal">{e.ackBy ? <span className="text-[#525252]">{e.ackBy}</span> : e.status === 'FIRING' ? <button type="button" disabled={ack.isPending} aria-label={`Acknowledge ${e.rule.name}`} className={`${textBtn} -ml-3`} onClick={() => { ack.mutate(e.id); seen(); }}>Acknowledge</button> : '—'}</Td>
+        <Td className="!whitespace-normal">{e.ackBy ? <span className="text-[#525252]">{e.ackBy}</span> : e.status === 'FIRING' && mayAck ? <button type="button" disabled={ack.isPending} aria-label={`Acknowledge ${e.rule.name}`} className={`${textBtn} -ml-3`} onClick={() => { ack.mutate(e.id); seen(); }}>Acknowledge</button> : '—'}</Td>
         <Td className="!px-2 w-12"><OverflowMenu small label={`More for ${e.rule.name}`} items={[{ label: why?.label || '', href: why?.href, hidden: !why }, { label: 'Mark read', onClick: seen, hidden: !e.unread.length }]} /></Td>
       </tr>);
   };
@@ -64,7 +70,7 @@ export default function AlertsPage() {
     <div className="page-pad">
       <PageHead title="Alerts" tab={tab} onTab={k => at.set({ tab: k === 'rules' ? k : null })} primary={add}
         tabs={[{ key: 'alerts', label: 'Alerts', count: firing.length || undefined }, { key: 'rules', label: 'Rules' }]}
-        more={[{ label: 'Evaluate now', onClick: () => evalNow.mutate(), disabled: evalNow.isPending }, { label: 'Send all to one address', onClick: () => setForm({ kind: 'all' }) },
+        more={[{ label: 'Evaluate now', onClick: () => evalNow.mutate(), disabled: evalNow.isPending }, { label: 'Send all to one address', onClick: () => setForm({ kind: 'all' }), hidden: !mayEdit },
           { label: 'Mark all messages read', onClick: () => read.mutate([undefined]), hidden: !inbox?.unread }]} />
       {tab === 'alerts' ? <>
         <h2 className="sr-only">Firing</h2>
@@ -85,22 +91,23 @@ export default function AlertsPage() {
       </> : (['Decisions', 'Service'] as const).map((group, i) => { const list = rules.filter(r => isDecisionAlert(r) === (i === 0)); return (
         <section key={group} className={i ? 'mt-6' : ''}>
           <h2 className="text-[16px] mb-2">{group}</h2>
-          <Table head={['Condition', 'Threshold', 'Window', ...(i ? [] : ['Compared with']), 'Send to', 'On', '']} empty={list.length ? null : none(i ? 'No service alerts' : 'No decision alerts yet', i ? null : <Btn kind="ghost" onClick={() => setForm({ kind: 'add' })}>Add decision alert</Btn>)}>
+          <Table head={['Condition', 'Threshold', 'Window', ...(i ? [] : ['Compared with']), 'Send to', 'On', ...(mayEdit ? [''] : [])]} empty={list.length ? null : none(i ? 'No service alerts' : 'No decision alerts yet', i || !mayEdit ? null : <Btn kind="ghost" onClick={() => setForm({ kind: 'add' })}>Add decision alert</Btn>)}>
             {list.map(r => (
               <tr key={r.id}>
-                <Td className="!whitespace-normal min-w-[200px]"><button type="button" className="text-left text-[#0f62fe] hover:underline" onClick={() => setForm({ kind: 'edit', rule: r })}>{r.name}</button></Td>
+                <Td className="!whitespace-normal min-w-[200px]">{mayEdit ? <button type="button" className="text-left text-[#0f62fe] hover:underline" onClick={() => setForm({ kind: 'edit', rule: r })}>{r.name}</button> : r.name}</Td>
                 <Td>{thresholdShown(r)}</Td><Td>{windowText(r.windowMin)}</Td>
                 {i === 0 && <Td>{r.config?.baseline === 'expected' ? 'Expected' : 'The 7 days before'}</Td>}
                 {/* decision alerts always go to the inbox and the organization's webhooks as well */}
                 <Td className="!whitespace-normal break-all">{[...(i ? [] : ['Inbox', 'webhooks']), ...addressesOf(r)].join(', ') || 'This page only'}</Td>
-                <Td><input type="checkbox" aria-label={`${r.name} is on`} checked={r.enabled} disabled={upd.isPending} onChange={e => upd.mutate({ id: r.id, body: { enabled: e.target.checked } })} /></Td>
-                <Td className="!px-2 w-12"><OverflowMenu small label={`More for ${r.name}`} items={[{ label: 'Edit', onClick: () => setForm({ kind: 'edit', rule: r }) }, { label: 'Remove', danger: true, hidden: i > 0, onClick: () => del.mutate(r.id) }]} /></Td>
+                <Td><input type="checkbox" aria-label={`${r.name} is on`} checked={r.enabled} disabled={!mayEdit || upd.isPending} onChange={e => upd.mutate({ id: r.id, body: { enabled: e.target.checked } })} /></Td>
+                {mayEdit && <Td className="!px-2 w-12"><OverflowMenu small label={`More for ${r.name}`} items={[{ label: 'Edit', onClick: () => setForm({ kind: 'edit', rule: r }) }, { label: 'Delete', danger: true, hidden: i > 0, disabled: remove.isBusy(r), onClick: () => remove.request(r) }]} /></Td>}
               </tr>))}
           </Table>
         </section>); })}
-      {form?.kind === 'add' && <AddAlert topics={data.topics || []} onClose={() => setForm(null)} onDone={() => { setForm(null); again(); }} />}
+      {form?.kind === 'add' && <AddAlert topics={data.topics || []} onClose={() => setForm(null)} onDone={() => { setForm(null); again(); at.set({ tab: 'rules' }); toastChanged('Alert added'); }} />}
       {form?.kind === 'edit' && <EditAlert rule={form.rule} onClose={() => setForm(null)} onDone={() => { setForm(null); again(); }} />}
       {form?.kind === 'all' && <SendAll rules={rules} onClose={() => setForm(null)} onDone={() => { setForm(null); again(); }} onFail={again} />}
+      {remove.confirm}
     </div>
   );
 }

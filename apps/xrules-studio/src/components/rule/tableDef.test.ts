@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as t from './tableDef';
-import { linesFromSheet } from './tableSheet';
+import { linesFromSheet, sheetLines } from './tableSheet';
 
 // a rule with everything the table does not show
 const full = (): t.TableDef => ({
@@ -98,4 +98,41 @@ test('lines from a sheet keep what the sheet does not hold, and a copied row bec
   assert.deepEqual(r.rules![0].inputs, ['>= 200', '-', 'A']); assert.deepEqual(r.rules![0].outputs, [6]); assert.equal(r.inputs!.length, 3);
   assert.deepEqual(linesFromSheet(full(), [['colour'], ['red']], 'add', o), { unknown: ['colour'] });
   const add = linesFromSheet(full(), [['age'], ['> 5']], 'add', o).def!; assert.equal(add.rules!.length, 4); assert.deepEqual(add.rules![3].inputs, ['-', '> 5']);
+});
+
+// ---- a range of dates: the cell and a further condition on the same word
+const dates = (): t.TableDef => ({ hitPolicy: 'FIRST', inputs: [{ name: 'opened', type: 'date' }, { name: 'age', type: 'number' }], outputs: [], rules: [{ id: 'a', inputs: ['>= 20240101', '> 5'], more: [{ name: 'age', cell: '< 9' }, { name: 'opened', cell: '<= 20240630' }] }, { id: 'b', inputs: ['-', '> 1'] }] });
+test('a range of dates typed in a cell is two conditions, and typing over it takes both', () => {
+  const r = t.setCond(dates(), 1, 0, '>= 20250101', '<= 20250131').rules![1]; assert.deepEqual(r, { id: 'b', inputs: ['>= 20250101', '> 1'], more: [{ name: 'opened', cell: '<= 20250131' }] });
+  const n = t.setCond(dates(), 0, 0, '-').rules![0]; assert.deepEqual(n.inputs, ['-', '> 5']); assert.deepEqual(n.more, [{ name: 'age', cell: '< 9' }]);
+  assert.deepEqual(t.setCond(dates(), 0, 0, '> 20240301', '< 20240401').rules![0].more, [{ name: 'age', cell: '< 9' }, { name: 'opened', cell: '< 20240401' }]);
+  assert.deepEqual(t.setCond(dates(), 0, 1, '> 6').rules![0].more, dates().rules![0].more);   // numbers: each condition is its own
+  const any = { ...dates().rules![0], match: 'any' }; assert.equal(t.closesAt(any, dates().inputs![0], any.inputs![0]), -1);
+});
+test('a date column renamed, removed and put back takes the whole range with it', () => {
+  const d = dates(); assert.deepEqual(t.setColumn(d, 'inputs', 0, { name: 'closed' })!.rules![0].more, [{ name: 'age', cell: '< 9' }, { name: 'closed', cell: '<= 20240630' }]);
+  const c = t.removeColumn(d, 'inputs', 0); assert.deepEqual(c.def.rules![0].more, [{ name: 'age', cell: '< 9' }]); assert.deepEqual(t.restoreColumn(c.def, c.gone), d);
+});
+test('a line says beside its cells what else decides it', () => {
+  const say = (n: string, c: any) => `${n} ${c}`; const cols = dates().inputs!; const r = dates().rules![0];
+  assert.equal(t.alsoWhen(r, cols, say), 'and age < 9'); assert.equal(t.alsoWhen(dates().rules![1], cols, say), '');
+  assert.equal(t.alsoWhen({ match: 'any', inputs: ['> 1', '> 2'] }, cols, say), 'any one of the conditions on the left'); assert.equal(t.alsoWhen({ match: 'any', inputs: ['> 1', '-'] }, cols, say), '');
+  assert.equal(t.alsoWhen({ match: 'any', inputs: ['> 1', '> 2'], more: [{ name: 'age', cell: '< 3' }], or: [{ when: { age: '1', opened: '2' } }] }, cols, say), 'any one of the conditions on the left; or age < 3; or age 1 and opened 2');
+});
+test('lines split by a range of dates are not called overlapping', () => {
+  const d = { ...dates(), rules: [dates().rules![0], { id: 'c', inputs: ['>= 20240701', '> 5'], more: [{ name: 'opened', cell: '<= 20241231' }] }] }; assert.deepEqual(t.lineFindings(d, n => n, (_, v) => String(v)), []);
+});
+test('a line found stays while it is edited, until the search changes', () => {
+  const rules: t.Line[] = [{ id: 'a' }, { id: 'b' }, { id: 'c' }]; const held = new Set<string>();
+  assert.deepEqual(t.keepFound(rules, [1], held), [1]); assert.deepEqual(t.keepFound(rules, [], held), [1]);
+  assert.deepEqual(t.keepFound([rules[1], rules[2]], [1], held), [0, 1]);   // a line above was removed; one that matches now joins
+  assert.deepEqual(t.keepFound(rules, [], new Set()), []);
+  const d = t.withIds({ hitPolicy: 'X', rules: [{ id: 'a' }, { inputs: ['-'] }] }); assert.equal(d.rules![0].id, 'a'); assert.ok(d.rules![1].id); assert.equal(d.hitPolicy, 'X'); assert.equal(t.withIds(d), d);
+});
+test('Undo of an import: added lines go and later edits stay, replaced lines come back', () => {
+  const before = full(); const o = { label: (p: string) => p, terms: [{ term: 'score', path: 'score', type: 'number' }] };
+  const added = linesFromSheet(before, [['income', 'score', 'limit'], ['> 1', '> 600', 7]], 'add', o).def!; assert.equal(added.rules!.length, 4); assert.equal(added.inputs!.length, 3);
+  const back = t.undoImport(t.setCell(added, 1, 'outputs', 0, 99), before, added, 'add'); assert.equal(back.inputs!.length, 2); assert.deepEqual(back.rules!.map(r => r.id), ['a', 'b', 'z']); assert.deepEqual(back.rules![1].outputs, [99]); assert.deepEqual(back.rules![0], before.rules![0]);
+  const replaced = linesFromSheet(before, [['income', 'limit'], ['> 1', 7], ['', ''], ['> 2', 8]], 'replace', o).def!; assert.equal(replaced.rules!.length, 2); assert.deepEqual(t.undoImport({ ...replaced, hitPolicy: 'ARRAY' }, before, replaced, 'replace'), { ...before, hitPolicy: 'ARRAY' });
+  assert.equal(sheetLines([['income'], ['> 1'], [null], [' '], ['> 2']]).length, 2);
 });

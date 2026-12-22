@@ -33,7 +33,7 @@ export function TopicRipple({ projectId, topic, onCases, onGoLive, journey }: { 
   const changed = ds.filter(d => d.status !== 'published' && d.reviewState !== 'PENDING');
   const waiting = ds.filter(d => d.reviewState === 'PENDING');
   const kindOf = (d: any): 'flow' | 'rule' => (d.kind === 'flow' ? 'flow' : 'rule'); const hrefOf = (d: any) => `/p/${projectId}/${d.kind === 'flow' ? 'flows' : 'rules'}/${d.id}`;
-  const stamp = ds.map(d => `${d.id}${d.updatedAt}${d.reviewState}`).join();
+  const asked = topic.approval?.review; const stamp = [topic.updatedAt, asked?.id, ...(topic.approval?.changes || []), ...ds.map(d => `${d.id}${d.updatedAt}${d.reviewState}`)].join();
 
   const { live, ready: liveKnown } = useLive(changed.map(d => ({ id: d.id, kind: kindOf(d), stamp: String(d.updatedAt) })));
   const parts = useMemo<ChangedPart[]>(() => changed.map(d => { const l = live?.[d.id]; const now: Content = l?.now || (d.kind === 'flow' ? { graph: d.graph || {} } : { definition: d.definition });
@@ -41,9 +41,11 @@ export function TopicRipple({ projectId, topic, onCases, onGoLive, journey }: { 
   const { data: links } = useQuery({ queryKey: ['ripple', topic.id, ds.map(d => d.id + d.updatedAt).join()],
     queryFn: async () => Object.fromEntries(await Promise.all(ds.map(async d => [d.id, await api.get<any>(`/platform/links/${kindOf(d)}/${d.id}`).catch(() => null)] as const))) as Record<string, any> });
   const { data: reviews = [] } = useQuery({ queryKey: ['reviews', projectId], queryFn: () => api.get<any[]>(`/platform/reviews?project_id=${projectId}`) });
-  const mine = (reviews as any[]).filter(r => ds.some(d => d.id === r.targetId)); const open = mine.filter(r => r.status === 'PENDING'); const past = mine.filter(r => r.status !== 'PENDING');
+  const mine = (reviews as any[]).filter(r => ds.some(d => d.id === r.targetId) || (r.targetType === 'topic' && r.targetId === topic.id)); const open = mine.filter(r => r.status === 'PENDING'); const past = mine.filter(r => r.status !== 'PENDING');
 
   const { data: ready } = useQuery({ queryKey: ['topic-ready', topic.id, stamp], queryFn: () => api.get<any>(`/platform/topics/${topic.id}/readiness`) });
+  // the product itself (its steps, settings, reasons and lists) waits for approval as one item; changed after it was asked for, it is sent again
+  const itself: boolean = ready?.product ? !!ready.product.changed : !!topic.approval?.changed && !asked; const ownChanges: string[] = itself ? ready?.product?.changes || topic.approval?.changes || [] : [];
   const ids = new Set(changed.map(d => d.id));
   // words the changed boxes work out (results, calculation lines): a box reading one of them changes too
   const madeWords = new Set<string>(changed.flatMap(d => [...(d.definition?.outputs || []).map((x: any) => x?.name), ...(d.type === 'FORMULA' ? (d.definition?.lines || []).map((x: any) => x?.name) : [])]).filter(Boolean));
@@ -63,7 +65,7 @@ export function TopicRipple({ projectId, topic, onCases, onGoLive, journey }: { 
   const send = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/platform/topics/${topic.id}/submit`, why.trim() ? { note: why.trim() } : {}),
     onSuccess: (r: any) => { setSent(stamp); setWhy('');
       toastChanged(`Sent ${topic.name} for approval`, r?.reviews?.[0] ? { href: `/p/${projectId}/approvals?review=${r.reviews[0]}`, label: 'Open' } : undefined);
-      qc.invalidateQueries({ queryKey: ['topic', topic.id] }); qc.invalidateQueries({ queryKey: ['reviews'] }); qc.invalidateQueries({ queryKey: ['topic-ready', topic.id] }); qc.invalidateQueries({ queryKey: ['journey'] }); } });
+      qc.invalidateQueries({ queryKey: ['topic', topic.id] }); qc.invalidateQueries({ queryKey: ['reviews'] }); qc.invalidateQueries({ queryKey: ['topic-ready', topic.id] }); qc.invalidateQueries({ queryKey: ['journey'] }); qc.invalidateQueries({ queryKey: ['home'] }); } });
 
   const requests = (rs: any[]) => (
     <div className="bg-white border border-[#e0e0e0]">
@@ -77,10 +79,11 @@ export function TopicRipple({ projectId, topic, onCases, onGoLive, journey }: { 
     </div>
   );
   const history = past.length ? requests(past) : undefined; const historyLabel = `Past requests (${past.length})`;
-  const waitingBlock = waiting.length > 0 && <section><h2 className="m-0 mb-2 text-[16px] text-[#161616]">Waiting for approval · {waiting.length}{journey?.steps.approval.waitingOn && <span className="text-[14px] text-[#525252]"> · waiting on {journey.steps.approval.waitingOn}</span>}</h2>
-    {open.length ? requests(open) : <div className="bg-white border border-[#e0e0e0] px-4 py-3 text-[14px]">{waiting.map(d => d.name).join(', ')}</div>}</section>;
+  const waitN = waiting.length + (asked ? 1 : 0);
+  const waitingBlock = waitN > 0 && <section><h2 className="m-0 mb-2 text-[16px] text-[#161616]">Waiting for approval · {waitN}{journey?.steps.approval.waitingOn && <span className="text-[14px] text-[#525252]"> · waiting on {journey.steps.approval.waitingOn}</span>}</h2>
+    {open.length ? requests(open) : <div className="bg-white border border-[#e0e0e0] px-4 py-3 text-[14px]">{[...(asked ? ['The product itself'] : []), ...waiting.map(d => d.name)].join(', ')}</div>}</section>;
 
-  if (!changed.length) return (
+  if (!changed.length && !itself) return (
     <WorkArea history={history} historyLabel={historyLabel}>
       {waitingBlock || <div className="bg-white border border-[#e0e0e0] px-4 py-4 text-[14px] text-[#525252]">{!ds.length ? 'Nothing to approve: this product has no rules yet'
         : <>Everything in this product is approved.{onGoLive && <> <button type="button" className={link} onClick={onGoLive}>Go live</button></>}</>}</div>}
@@ -88,7 +91,8 @@ export function TopicRipple({ projectId, topic, onCases, onGoLive, journey }: { 
   );
 
   const flowsN = changed.filter(d => d.kind === 'flow').length; const rulesN = changed.length - flowsN;
-  const sends = [rulesN && `${rulesN} changed rule${rulesN === 1 ? '' : 's'}`, flowsN && `${flowsN} changed flow${flowsN === 1 ? '' : 's'}`].filter(Boolean).join(' and ');
+  const sends = [rulesN && `${rulesN} changed rule${rulesN === 1 ? '' : 's'}`, flowsN && `${flowsN} changed flow${flowsN === 1 ? '' : 's'}`,
+    itself && `${ownChanges.length || ''} change${ownChanges.length === 1 ? '' : 's'} of the product itself`.trim()].filter(Boolean).join(' and ');
   const total = changesInAll(parts); const casesBlock = blocks.some(b => /case/.test(b));
   const side = (
     <div className="space-y-5 text-[14px]">
@@ -116,21 +120,32 @@ export function TopicRipple({ projectId, topic, onCases, onGoLive, journey }: { 
           aria-describedby={blocks.length ? 'ap-blocks' : undefined} title={blocks.length ? blocks.join(' · ') : undefined} onClick={() => send.mutate()}>Submit for approval</button>}
       </div>
       {send.error && <div className="mb-4" role="alert"><Notice kind="error">{String((send.error as any).message)}</Notice></div>}
-      <WorkArea width={320} asideTitle="Before you submit" aside={side} history={history} historyLabel={historyLabel}>
+      <WorkArea width={320} asideTitle="Before you submit" closable="submit" aside={side} history={history} historyLabel={historyLabel}>
         <div className="space-y-6" style={{ ['--bar-h' as any]: '48px' }}>
-          {liveKnown ? <ChangedLines parts={parts} /> : <div className="h-40 bg-white border border-[#e0e0e0]" aria-busy="true" />}
+          {ownChanges.length > 0 && <OwnChanges changes={ownChanges} />}
+          {changed.length > 0 && (liveKnown ? <ChangedLines parts={parts} /> : <div className="h-40 bg-white border border-[#e0e0e0]" aria-busy="true" />)}
           {waitingBlock}
-          <div className="text-[14px]">
+          {changed.length > 0 && <div className="text-[14px]">
             <Fold title={`What else changes with it (${affected.length})`} empty="Nothing else in this product uses it" count={affected.length}>
               {affected.map(d => <li key={d.id}><Chip item={item(d)} /> <span className="text-[#525252]">{kindName(d.type)}{d.reviewState === 'PENDING' ? ' · already waiting for approval' : ''}</span></li>)}</Fold>
             <Fold title={`What it reaches (${reach.size})`} empty="No system calls it yet" count={reach.size}>
               {Array.from(reach.values()).map(u => <li key={u.id}><Chip item={u} /> <span className="text-[#525252]">{u.kind === 'api' ? `API${u.note ? ` · ${u.note}` : ''}` : 'Flow'}</span></li>)}</Fold>
             <Fold title={`Not changed (${untouched.length})`} empty="Everything else in this product is part of the change" count={untouched.length}>
               {untouched.map(d => <li key={d.id}><Chip item={item(d)} /></li>)}</Fold>
-          </div>
+          </div>}
         </div>
       </WorkArea>
     </>
+  );
+}
+
+/** What changed in the product's steps, settings, reasons and lists, one line each. */
+function OwnChanges({ changes }: { changes: string[] }) {
+  const [all, setAll] = useState(false); const shown = all ? changes : changes.slice(0, 20);
+  return (
+    <section><h3 className="m-0 mb-2 text-[14px] font-semibold text-[#161616]">The product itself</h3>
+      <ul className="m-0 p-0 list-none bg-white border border-[#e0e0e0] text-[14px]">{shown.map((c, i) => <li key={i} className="px-4 py-2 border-b border-[#e0e0e0] last:border-b-0 break-words">{c}</li>)}
+        {shown.length < changes.length && <li className="px-4"><button type="button" className={`h-10 ${link}`} onClick={() => setAll(true)}>Show all {changes.length}</button></li>}</ul></section>
   );
 }
 

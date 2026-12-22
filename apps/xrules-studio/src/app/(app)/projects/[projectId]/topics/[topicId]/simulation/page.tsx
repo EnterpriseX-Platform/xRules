@@ -11,7 +11,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { Btn, Panel, Notice, Input, TextArea, DropZone, fileToBase64, Table, Td } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
-import { usePerms } from '@/lib/perms';
+import { useCan, usePerms } from '@/lib/perms';
+import { useAuth } from '@/lib/store';
+import { itemIn, mayAttach } from '@/components/simulation/may-attach';
 import { progressText, n0, pc, STATUS, RunsTable } from '@/components/simulation/SimRun';
 import { Dashboard, useDashboards } from '@/components/dash/Dashboard';
 import { blankDashboard, Dash } from '@/components/dash/model';
@@ -52,6 +54,8 @@ export default function SimulationPage() {
   const { projectId, topicId } = useParams<{ projectId: string; topicId: string }>();
   const sp = useSearchParams(); const router = useRouter(); const perms = usePerms(); const qc = useQueryClient();   // a run changes nothing: anyone who may open the project; a query needs the right to change it
   const runId = sp.get('run');
+  const { data: topic } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`) });
+  const can = useCan({ projectId }); const mayEdit = !!topic && can('products', 'edit', { product: topic.product, topicId }); const me = useAuth(s => s.user);
   const { data: o } = useQuery({ queryKey: ['sim-options', topicId], queryFn: () => api.get<any>(`/platform/sim-runs/options?topic_id=${topicId}`) });
   const { data: runs = [] } = useQuery({ queryKey: ['sim-runs', projectId, topicId], queryFn: () => api.get<any[]>(`/platform/sim-runs?project_id=${projectId}&topic_id=${topicId}`), refetchInterval: 10000 });
   const { data: run } = useQuery({ queryKey: ['sim-run', runId], queryFn: () => api.get<any>(`/platform/sim-runs/${runId}`), enabled: !!runId,
@@ -82,6 +86,7 @@ export default function SimulationPage() {
   const fieldOpts = (f?.fields || []).filter((x: any) => !segs.includes(x.field)).map((x: any) => ({ value: x.field, label: x.field, hint: x.numeric ? 'number, in bands' : `${x.distinct} values` }));
   const newRun = () => { router.push(`/p/${projectId}/topics/${topicId}/simulation`); setStep(0); };
   const comparing = vers.length > 1;
+  const mayStop = mayEdit || (!!run && run.createdBy === (me?.email || me?.id));   // your own run, or one of a product you may edit
 
   return (
     <div className="page-pad max-w-[1440px]">
@@ -143,14 +148,14 @@ export default function SimulationPage() {
           <div className="text-[16px] text-[#161616]">{STATUS[run.status] || run.status} · {progressText(run)}</div>
           <div className="text-[13px] text-[#525252] mt-1">{run.path === 'engine' ? 'Decided by the engine' : `Decided by the API${run.pathWhy ? ` (${run.pathWhy})` : ''}`} · {(run.versions || []).map((v: any) => v.label).join(' · ')} · {run.source?.name}</div>
           <div className="flex gap-2 mt-6">
-            {['QUEUED', 'RUNNING'].includes(run.status) && <><Btn kind="ghost" onClick={() => act.mutate('cancel')}>Cancel</Btn><Btn onClick={() => act.mutate('pause')}>Pause</Btn></>}
-            {['PAUSED', 'CANCELLED', 'FAILED'].includes(run.status) && <Btn onClick={() => act.mutate('resume')}>Resume</Btn>}
+            {mayStop && ['QUEUED', 'RUNNING'].includes(run.status) && <><Btn kind="ghost" onClick={() => act.mutate('cancel')}>Cancel</Btn><Btn onClick={() => act.mutate('pause')}>Pause</Btn></>}
+            {mayStop && ['PAUSED', 'CANCELLED', 'FAILED'].includes(run.status) && <Btn onClick={() => act.mutate('resume')}>Resume</Btn>}
             {run.status === 'COMPLETED' && <Btn onClick={() => setStep(4)}>See results</Btn>}
           </div>
         </>}
       </Panel>}
 
-      {step === 4 && run && <Results projectId={projectId} topicId={topicId} run={run} runs={(runs as any[]).filter(x => x.id !== run.id && x.status === 'COMPLETED').map(x => ({ value: x.id, label: x.name }))} />}
+      {step === 4 && run && <Results projectId={projectId} topicId={topicId} topic={topic} mayEdit={mayEdit} run={run} runs={(runs as any[]).filter(x => x.id !== run.id && x.status === 'COMPLETED').map(x => ({ value: x.id, label: x.name }))} />}
 
       {step === 0 && !runId && <div className="mt-6"><Panel title="Runs of this product"><RunsTable runs={runs} projectId={projectId} href={(r: any) => `/p/${projectId}/topics/${topicId}/simulation?run=${r.id}`} /></Panel></div>}
     </div>
@@ -177,7 +182,7 @@ function seedFrom(starter: Dash, run: any): Dash {
   return { ...starter, calc: custom, widgets: [...starter.widgets.filter(want).map(w => (w.type === 'figures' ? { ...w, measures: [...(w.measures || []).filter(fig), ...custom.map(c => ({ label: c.name, agg: 'avg', field: c.name }))] } : w))] };
 }
 
-function Results({ projectId, topicId, run, runs }: { projectId: string; topicId: string; run: any; runs: { value: string; label: string }[] }) {
+function Results({ projectId, topicId, topic, mayEdit, run, runs }: { projectId: string; topicId: string; topic: any; mayEdit: boolean; run: any; runs: { value: string; label: string }[] }) {
   const k = (run.versions || []).length || 1;
   const { list, starters, reload } = useDashboards(projectId, 'simulation', topicId);
   const scope = `sim:${topicId}`;
@@ -204,7 +209,7 @@ function Results({ projectId, topicId, run, runs }: { projectId: string; topicId
       </Panel>
       {base && <div className="bg-[#f4f4f4] p-0"><Dashboard key={`${choice}:${run.id}`} projectId={projectId} initial={base} embedded runs={runs} versions={k} onSaved={d => { reload(); if (d.id) choose(d.id); }} /></div>}
       {k > 1 && <SwapSample run={run} />}
-      <Outputs projectId={projectId} run={run} />
+      {topic && <Outputs projectId={projectId} topic={topic} mayEdit={mayEdit} run={run} />}
     </div>
   );
 }
@@ -220,25 +225,27 @@ function SwapSample({ run }: { run: any }) {
     <Panel title="Swap sample" actions={<div className="flex gap-2">
       {labels.length > 2 && <div className="w-[220px]"><Dropdown value={vs} onChange={setVs} options={labels.slice(1).map((l: string, i: number) => ({ value: String(i + 2), label: `${labels[0]} → ${l}` }))} /></div>}
       <div className="w-[220px]"><Dropdown value={dir} onChange={v => setDir(v as any)} options={[{ value: 'ad', label: 'Approved to declined' }, { value: 'da', label: 'Declined to approved' }]} /></div></div>}>
-      <div className="overflow-x-auto"><Table head={['Row', labels[0], labels[Number(vs) - 1], ...keys, '']}>
+      <Table head={['Row', labels[0], labels[Number(vs) - 1], ...keys, '']}>
         {(rows as any[]).slice(0, 25).map(r => <tr key={r.row}><Td mono>{r.row}</Td>
           <Td>{r.a.outcome}{r.a.reason ? ` · ${r.a.reason}` : ''}{r.a.line != null ? ` · ${n0(r.a.line)}` : ''}</Td>
           <Td>{r.b.outcome}{r.b.reason ? ` · ${r.b.reason}` : ''}{r.b.line != null ? ` · ${n0(r.b.line)}` : ''}</Td>
           {keys.map(k => <Td key={k} mono>{r.input[k] == null ? '—' : String(r.input[k])}</Td>)}
           <Td><button className="text-[#0f62fe] hover:underline text-[14px]" onClick={() => explain.mutate(r.input)}>Why</button></Td></tr>)}
-      </Table></div>
+      </Table>
       {why && <div className="mt-4 text-[13px]"><div className="text-[14px] font-semibold mb-2">Why (the draft decides this row again): {why.output?.outcome} · {why.output?.reason || 'no reason'}</div>
         {(why.trace || []).map((t: any, i: number) => <div key={i} className="py-1 border-b border-[#e0e0e0]">{t.name}{t.added?.length ? ` · raised ${t.added.join(', ')}` : ''}{t.cleared?.length ? ` · cleared ${t.cleared.join(', ')}` : ''}{t.decision ? ` · decision ${t.decision}` : ''}{t.error ? ` · ${t.error}` : ''}</div>)}</div>}
     </Panel>
   );
 }
 
-/** attach to an approval (with the dashboard's figures), and run again on a schedule */
-function Outputs({ projectId, run }: { projectId: string; run: any }) {
+/** attach to an approval (with the dashboard's figures), and run again on a schedule: each only for who may do it */
+function Outputs({ projectId, topic, mayEdit, run }: { projectId: string; topic: any; mayEdit: boolean; run: any }) {
   const qc = useQueryClient();
   const { data: reviews = [] } = useQuery({ queryKey: ['reviews', projectId, 'pending'], queryFn: () => api.get<any[]>(`/platform/reviews?project_id=${projectId}`) });
   const [rv, setRv] = useState(''); const [msg, setMsg] = useState('');
-  const pending = (reviews as any[]).filter(r => r.status === 'PENDING');
+  const { data: products = [], isFetched: known } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
+  const can = useCan({ projectId }); const waiting = (reviews as any[]).filter(r => r.status === 'PENDING');
+  const pending = known ? waiting.filter(r => mayAttach(can, r, itemIn(topic, r, products as any[]), { product: topic.product, topicId: topic.id })) : [];
   const attach = useMutation({ mutationFn: async () => {
     // the dashboard as shown: each widget's title and its numbers
     const s = run.summary || {};
@@ -246,12 +253,13 @@ function Outputs({ projectId, run }: { projectId: string; run: any }) {
     return api.post(`/platform/sim-runs/${run.id}/attach`, { reviewId: rv, snapshot });
   }, onSuccess: () => { setMsg('Attached to the approval'); qc.invalidateQueries({ queryKey: ['reviews'] }); } });
   const sched = useMutation({ mutationFn: (every: string) => api.post<any>(`/platform/sim-runs/${run.id}/schedule`, { every }), onSuccess: (r: any) => { setMsg(r.every ? `Runs again every ${r.every} · next ${new Date(r.next).toLocaleString(appLocale(), { dateStyle: 'medium', timeStyle: 'short' })}` : 'No schedule'); qc.invalidateQueries({ queryKey: ['sim-run', run.id] }); } });
+  if (!mayEdit && !pending.length) return null;
   return (
     <Panel title="Evidence and schedule">
       <div className="grid gap-4 md:grid-cols-2 max-w-[1000px] items-end">
-        <div className="flex gap-2 items-end"><div className="flex-1"><label className="block text-[12px] text-[#525252] mb-1.5">Attach to an approval</label><Dropdown value={rv} onChange={setRv} placeholder={pending.length ? 'Pick an approval that is waiting' : 'No approval is waiting'} options={pending.map(r => ({ value: r.id, label: r.title, hint: r.submittedBy }))} /></div>
+        <div className="flex gap-2 items-end"><div className="flex-1"><label className="block text-[12px] text-[#525252] mb-1.5">Attach to an approval</label><Dropdown value={rv} onChange={setRv} placeholder={pending.length ? 'Pick an approval that is waiting' : waiting.length ? 'No approval you may add to' : 'No approval is waiting'} options={pending.map(r => ({ value: r.id, label: r.title, hint: r.submittedBy }))} /></div>
           <Btn kind="tertiary" disabled={!rv || attach.isPending} onClick={() => attach.mutate()}>Attach</Btn></div>
-        <div><label className="block text-[12px] text-[#525252] mb-1.5">Run again</label><Dropdown value={run.schedule?.every || 'off'} onChange={v => sched.mutate(v)} options={[{ value: 'off', label: 'Not on a schedule' }, { value: 'day', label: 'Every day' }, { value: 'week', label: 'Every week' }]} /></div>
+        {mayEdit && <div><label className="block text-[12px] text-[#525252] mb-1.5">Run again</label><Dropdown value={run.schedule?.every || 'off'} onChange={v => sched.mutate(v)} options={[{ value: 'off', label: 'Not on a schedule' }, { value: 'day', label: 'Every day' }, { value: 'week', label: 'Every week' }]} /></div>}
       </div>
       {msg && <div className="mt-3 text-[14px]">{msg}</div>}
       {(attach.error || sched.error) && <div className="mt-3"><Notice kind="error">{String(((attach.error || sched.error) as any).message)}</Notice></div>}

@@ -29,8 +29,8 @@ const Pick = ({ id, name, w, children }: { id: string; name: string; w: string; 
   <div className="flex items-center gap-2"><label htmlFor={id} className="text-[13px] text-[#525252] whitespace-nowrap">{name}</label><div className={w}>{children}</div></div>
 );
 
-export function ComparePanel({ projectId, rule, topic, rules, saved, own, fields, label, switcher, headSlot, onSaveBaseline }: {
-  projectId: string; rule?: any; topic?: any; /** the rules that can be compared by version */ rules: any[]; saved: SCase[]; own: TryOwnState; fields: Field[]; label: Label;
+export function ComparePanel({ projectId, rule, topic, rules, saved, casesKnown, own, fields, label, switcher, headSlot, onSaveBaseline }: {
+  projectId: string; rule?: any; topic?: any; /** the rules that can be compared by version */ rules: any[]; saved: SCase[]; /** all lists of cases have answered */ casesKnown: boolean; own: TryOwnState; fields: Field[]; label: Label;
   switcher: React.ReactNode; headSlot?: HTMLElement | null; /** opens the page's "Save as baseline" dialog; left out for who may not */ onSaveBaseline?: () => void;
 }) {
   const a = useTestAddress();
@@ -42,7 +42,7 @@ export function ComparePanel({ projectId, rule, topic, rules, saved, own, fields
   const large = topic && <Link href={`/p/${projectId}/topics/${topic.id}/simulation`} className="ml-auto h-10 px-4 inline-flex items-center text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">Simulation</Link>;
   const p = { projectId, saved, label, headSlot, bar: (rest: React.ReactNode) => <div className="flex flex-wrap items-center gap-x-4 gap-y-2 min-h-12 pb-2">{switcher}{what}{rest}{large}</div> };
   if (whole) return <Baseline {...p} topic={topic} onSaveBaseline={onSaveBaseline} />;
-  return theRule ? <RuleVersions key={theRule.id} {...p} rule={theRule} own={own} fields={fields} scope={topic ? 'topic' : 'rule'} decisions={topic?.decisions} /> : <>{p.bar(null)}</>;
+  return theRule ? <RuleVersions key={theRule.id} {...p} rule={theRule} casesKnown={casesKnown} own={own} fields={fields} scope={topic ? 'topic' : 'rule'} decisions={topic?.decisions} /> : <>{p.bar(null)}</>;
 }
 
 type Shared = { projectId: string; saved: SCase[]; label: Label; headSlot?: HTMLElement | null; bar: (rest: React.ReactNode) => React.ReactNode };
@@ -116,7 +116,7 @@ function ChangedCase({ projectId, topic, c, line, label }: { projectId: string; 
 
 // ---- one rule, version against version
 
-function RuleVersions({ projectId, rule, saved, own, fields, label, headSlot, bar, scope, decisions }: Shared & { rule: any; own: TryOwnState; fields: Field[]; scope: 'rule' | 'topic'; decisions?: any[] }) {
+function RuleVersions({ projectId, rule, saved, casesKnown, own, fields, label, headSlot, bar, scope, decisions }: Shared & { rule: any; casesKnown: boolean; own: TryOwnState; fields: Field[]; scope: 'rule' | 'topic'; decisions?: any[] }) {
   const adr = useTestAddress(); const { data } = adr;
   const { data: versions = [], isFetched } = useQuery({ queryKey: ['rule-versions', rule.id], queryFn: () => rulesApi.versions(rule.id) });
   const nums = useMemo(() => Array.from(new Set((versions as any[]).map(v => Number(v.version)))).sort((x, y) => y - x), [versions]);
@@ -141,9 +141,9 @@ function RuleVersions({ projectId, rule, saved, own, fields, label, headSlot, ba
     const list = data === 'own' ? [ownCase] : saved;
     return { kind: 'cases', a: against, b: now, list, r: check(await simulationsApi.diff({ ...body, versionA: against === '' ? now : against, versionB: now, cases: list.map(c => ({ name: c.name, input: c.input, scope: c.scope })) })) };
   });
-  // the approval page links here with ?compare=live: the draft against what is live, run straight away
+  // the approval page links here with ?compare=live: the draft against what is live, run straight away, once every case is known
   const auto = useRef(false);
-  useEffect(() => { if (adr.runNow && isFetched && live && saved.length && !auto.current) { auto.current = true; if (!k.result) go(); } }, [adr.runNow, isFetched, live, saved.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (adr.runNow && isFetched && casesKnown && live && saved.length && !auto.current) { auto.current = true; if (!k.result) go(); } }, [adr.runNow, isFetched, casesKnown, live, saved.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the choice is written out, so that a link to it opens the same comparison
   const set = (p: Record<string, string | null>) => adr.set({ compare: 'rule', case: null, ...p });

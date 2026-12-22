@@ -53,7 +53,9 @@ export function openWork(app: string, h: any): string {
   const parts: Record<string, string[]> = {
     studio: [some(drafts, 'draft'), some((h.failingTests || []).length, 'failing test')],
     approvals: [some(waitingOf(h), 'waiting', 'waiting')],
-    integration: [some((h.dataRequests || []).length, 'data request'), some(new Set(((h.apiErrors || []) as any[]).map(e => `${e.kind}:${e.targetId}`)).size, 'API with errors', 'APIs with errors')],
+    integration: [some((h.dataRequests || []).length, 'data request')],
+    // the failed calls are listed on Monitor › Overview
+    monitor: [some(new Set(((h.apiErrors || []) as any[]).map(e => `${e.kind}:${e.targetId}`)).size, 'API with errors', 'APIs with errors')],
     models: [some(((h.toApprove || []) as any[]).filter(r => r.targetType === 'model' || /scorecard/i.test(r.title || '')).length, 'sign-off due', 'sign-offs due')],
     release: [some(((h.toRelease || []) as any[]).reduce((a, r) => a + r.count, 0), 'change to release', 'changes to release'), some((h.toPromote || []).length, 'release to promote', 'releases to promote')],
   };

@@ -53,7 +53,7 @@ function useUrlState(listKey: string) {
   return { get, set };
 }
 
-export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, hrefFor, onRowClick, isLoading, emptyText = 'Nothing here yet', emptyCta, groupDefault = 'product', primary, rowActions, bulkActions = [], server, defaultSort, activeId }: {
+export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, hrefFor, onRowClick, isLoading, emptyText = 'Nothing here yet', emptyCta, groupDefault = 'product', primary, rowActions, bulkActions = [], server, defaultSort, activeId, closedGroups }: {
   listKey: 'rules' | 'flows' | 'apis' | 'scorecards' | 'products' | 'tests' | 'approvals' | 'releases' | 'executions' | 'audit' | 'alerts' | 'decisions' | 'users';
   tagKind?: 'rule' | 'flow' | 'api' | 'product';
   rows: T[]; columns: GLColumn<T>[]; hrefFor?: (row: T) => string | undefined; onRowClick?: (row: T) => void; isLoading?: boolean; emptyText?: string; emptyCta?: React.ReactNode; groupDefault?: GroupBy;
@@ -64,6 +64,7 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
   server?: { total: number; nextCursor?: string | null; /** distinct values of a column over the whole filtered set (server groupBy) */ distinct?: (serverKey: string) => Promise<string[]> };
   /** the sort when the URL has none, e.g. { col: 'When', dir: 'asc' } for oldest first */ defaultSort?: { col: string; dir: 'asc' | 'desc' };
   /** the row open in the panel beside: drawn as chosen */ activeId?: string | null;
+  /** groups folded to one line with their count until the person opens them, by the name they show */ closedGroups?: string[];
 }) {
   const router = useRouter();
   const sp = useSearchParams();
@@ -140,7 +141,7 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
     if (keys.length === 1 && groupBy !== 'tag') return [{ key: '', items: paged }];
     return keys.map(k => ({ key: k, items: m.get(k)! }));
   }, [paged, groupBy]);
-  const [closed, setClosed] = useState<Record<string, boolean>>({});
+  const [closed, setClosed] = useState<Record<string, boolean>>(() => Object.fromEntries((closedGroups || []).map(k => [k, true])));
 
   // selection: this page, or all matching
   const pick = useSelection<string>();

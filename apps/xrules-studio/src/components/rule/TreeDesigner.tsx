@@ -10,9 +10,9 @@ import { useTerms } from '@/lib/terms';
 import { readPath } from './caseValues';
 import { BOXED, EditText } from './EditText';
 import { MenuButton } from './MenuButton';
-import { readValue, setAt, valueText, without } from './plainValue';
+import { isNumText, readValue, setAt, valueText, without } from './plainValue';
 import { Locked, useReadOnly } from './ReadOnly';
-import { answerNames, isQuestion, keyOf, newAnswer, newCond, newQuestion, nodeAt, nodeWords, pathOf, putNode, setNode, TREE_OPS, treeRows, type Cond, type Path, type TreeNode } from './treeDef';
+import { answerNames, condValue, isQuestion, keyOf, needsNumber, newAnswer, newCond, newQuestion, nodeAt, nodeWords, pathOf, putNode, setNode, TREE_OPS, treeRows, type Cond, type Path, type TreeNode } from './treeDef';
 import { useOpenCase, useOpenRule } from './useOpenCase';
 import { ValueCombo } from './ValueCombo';
 import { ValuesFrom } from './ValuesFrom';
@@ -91,7 +91,7 @@ function Conds({ conds, label, fields, onChange, name }: { conds: Cond[]; label:
   return (
     <>
       {conds.map((c, i) => { const op = TREE_OPS.find(o => o.op === String(c.op || '=').toUpperCase()); const n = `${name} ${i + 1}`; const patch = (p: Partial<Cond>) => onChange(setAt(conds, i, p));
-        const val = (k: 'value' | 'value2') => <span className="w-[120px]"><EditText className={BOXED} aria-label={`${n}, ${k === 'value' ? 'value' : 'to'}`} placeholder="value" value={c[k] === undefined || c[k] === null ? '' : String(c[k])} onDone={t => patch({ [k]: t })} /></span>;
+        const val = (k: 'value' | 'value2') => <span className="w-[120px]"><EditText className={BOXED} aria-label={`${n}, ${k === 'value' ? 'value' : 'to'}`} placeholder="value" value={c[k] === undefined || c[k] === null ? '' : String(c[k])} title={needsNumber(c.op) ? 'A number' : undefined} ok={needsNumber(c.op) ? isNumText : undefined} onDone={t => patch({ [k]: condValue(c.op, t) })} /></span>;
         return (
           <div key={i} className="flex flex-wrap items-center gap-1">{i > 0 && <span className="w-8 text-[#525252]">and</span>}
             <span className="w-[180px]"><ValueCombo block className={BOXED} value={c.field ? label(c.field) : ''} placeholder="Choose data" values={Array.from(fields.keys())} ariaLabel={`${n}, data`} onChange={v => patch({ field: fields.get(v) || v.trim() })} /></span>

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { DEFAULT_APPS, appOfPath, navOf, visibleApps } from './apps';
+import { DEFAULT_APPS, appForPath, appOfPath, navOf, visibleApps } from './apps';
 import { needsOf, openWork } from './work';
 import { settingsPage } from './settings-pages';
 import type { Perms } from './perms';
@@ -53,6 +53,19 @@ test('each thing has one place in the menus', () => {
 });
 test('test results stay in Approvals for a reviewer who has no Decision app', () => {
   assert.deepEqual(labels(team({ models: ['view', 'validate'] }), 'approvals'), ['Approvals', 'Test results']); assert.deepEqual(labels(team({ products: ['approve'] }), 'approvals'), ['Approvals']);
+});
+test('a page of an app the person does not have keeps the menu that lists it', () => {
+  const here = (p: Perms, path: string) => appForPath(path, visibleApps(p), p)?.id;
+  const reviewer = team({ release: ['release', 'approve'] });
+  assert.ok(!visibleApps(reviewer).some(a => a.id === 'studio'));
+  assert.equal(here(reviewer, '/test-results'), 'approvals'); assert.equal(here(reviewer, '/approvals'), 'approvals'); assert.equal(here(reviewer, '/p/x/releases'), 'release');
+  assert.equal(here(reviewer, '/p/x/topics'), undefined);                                          // nobody of theirs lists products
+  assert.equal(here(reviewer, '/my-work'), undefined); assert.equal(here(reviewer, '/'), undefined);
+  assert.equal(here({ ...none, admin: true }, '/test-results'), 'studio');
+});
+test('the speed test is opened from Tools and stays in its menu', () => {
+  for (const a of DEFAULT_APPS) assert.ok(!a.nav.some(n => n.path === 'bench'), a.name);
+  assert.equal(appOfPath('/p/x/bench'), 'studio');
 });
 test('the log of executions is for administrators, as it was', () => {
   assert.ok(!labels(team({ products: ['view'] }), 'monitor').includes('Executions across projects')); assert.ok(labels({ ...none, admin: true }, 'monitor').includes('Executions across projects'));

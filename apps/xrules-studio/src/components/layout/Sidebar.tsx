@@ -13,7 +13,7 @@ import { useQuery } from '@tanstack/react-query';
 import { projectsApi, api } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { usePerms } from '@/lib/perms';
-import { useApps, appHref, appOfPath, navOf } from '@/lib/apps';
+import { useApps, appHref, appForPath, navOf } from '@/lib/apps';
 import { isAllProjects } from '@/lib/project-switch';
 
 // one icon per page, by its path under the project or the organization
@@ -72,11 +72,10 @@ export function Sidebar() {
   // Which level the page belongs to: system (/admin), project (/p/<cuid>) or organization (everything else)
   const level: 'system' | 'project' | 'org' = pathname.startsWith('/admin') ? 'system' : pathname.startsWith('/p/') ? 'project' : 'org';
   const { data: me } = useQuery({ queryKey: ['me'], queryFn: () => api.get<any>('/auth/me'), staleTime: 60_000 });
-  // approvals waiting, as a plain number beside the menu item (one per change, like the Approvals page counts them)
+  // approvals waiting for this person, as a plain number beside the menu item: the page opens on the same list, For me
   const reviewScope = level === 'project' ? (currentProject?.id || project) : '_all';
-  // the one count of approvals waiting (same source as home and the inbox)
   const { data: rc } = useQuery({ queryKey: ['reviews', 'counts', reviewScope], queryFn: () => api.get<any>(`/platform/reviews/counts?project_id=${reviewScope}`), enabled: level !== 'system' && !!reviewScope, staleTime: 30_000, refetchInterval: 60_000, retry: false });
-  const pending = rc?.waiting ?? 0;
+  const pending = rc?.forMe ?? 0;
 
   const { apps: appsVisible } = useApps();
   const { data: pinnedViews = [] } = useQuery({ queryKey: ['pinned-views'], queryFn: () => api.get<any[]>('/platform/list-views/pinned'), retry: false, staleTime: 60_000 });
@@ -106,7 +105,7 @@ export function Sidebar() {
     if (level === 'project') title = currentProject?.name || '';
   }
   // inside an app (Decision, Model Lab, …): that app's own 4-6 pages, filtered by the same rights
-  const appHere = level !== 'system' ? appsVisible.find(a => a.id === appOfPath(pathname)) : undefined;
+  const appHere = level !== 'system' ? appForPath(pathname, appsVisible, perms) : undefined;
   if (appHere) {
     const pid = currentProject?.id || project;
     const nav = navOf(appHere, perms).filter(n => !n.project || pid);
@@ -203,7 +202,7 @@ function bestHref(pathname: string): string | null {
 function NavRow({ item, pathname, folded }: { item: NavItem; pathname: string; folded: boolean }) {
   if (!ALL_ITEMS.includes(item) && !ALL_ITEMS.some(i => i.href === item.href)) ALL_ITEMS.push(item);
   const active = bestHref(pathname) === item.href;
-  const Icon = item.icon; const waiting = item.count ? `${item.count} waiting` : '';
+  const Icon = item.icon; const waiting = item.count ? `${item.count} waiting for you` : '';
   return (
     <Link prefetch={false} href={item.href} aria-current={active ? 'page' : undefined} title={folded ? [item.label, waiting].filter(Boolean).join(', ') : undefined} aria-label={folded ? [item.label, waiting].filter(Boolean).join(', ') : undefined}
       className={cn('nav-row', active && 'nav-row-active', folded && '!px-0 !gap-0.5 justify-center')}>

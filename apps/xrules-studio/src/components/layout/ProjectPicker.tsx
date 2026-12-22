@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { Check, ChevronDown } from 'lucide-react';
 import { isAllProjects, pathForProject } from '@/lib/project-switch';
 import { menuStep } from '@/lib/frame-size';
+import { leave } from '@/lib/leave';
 
 export function ProjectPicker({ projects, current, onPick }: { projects: { id: string; name: string }[]; current?: { id: string; name: string }; onPick: (p: any) => void }) {
   const router = useRouter(); const pathname = usePathname() || '/';
@@ -25,7 +26,7 @@ export function ProjectPicker({ projects, current, onPick }: { projects: { id: s
     const xs = entries(); const to = menuStep(e.key, xs.indexOf(document.activeElement as HTMLElement), xs.length);
     if (to >= 0) { e.preventDefault(); xs[to].focus(); }
   };
-  const go = (p: { id: string; name: string } | null) => { setOpen(false); btn.current?.focus(); if (p) onPick(p); router.push(pathForProject(pathname, p?.id ?? null)); };
+  const go = (p: { id: string; name: string } | null) => { setOpen(false); btn.current?.focus(); leave(() => { if (p) onPick(p); router.push(pathForProject(pathname, p?.id ?? null)); }); };
   const row = (key: string, label: string, on: boolean, pick: () => void, line = '') => (
     <button key={key} type="button" role="menuitemradio" aria-checked={on} onClick={pick} title={label}
       className={`w-full h-10 px-4 flex items-center justify-between gap-3 text-left text-[14px] hover:bg-[#e8e8e8] ${on ? 'font-semibold' : ''} ${line}`}>
@@ -42,7 +43,7 @@ export function ProjectPicker({ projects, current, onPick }: { projects: { id: s
         <div ref={menu} role="menu" aria-label="Project" onKeyDown={onKey} className="absolute left-0 top-9 z-50 w-[280px] max-h-[60vh] overflow-y-auto bg-white text-[#161616] shadow-[0_2px_6px_rgba(0,0,0,0.3)]">
           {row('_all', 'All projects', all, () => go(null), 'border-b border-[#e0e0e0]')}
           {projects.map(p => row(p.id, p.name, !all && p.id === current?.id, () => go(p)))}
-          <button type="button" role="menuitem" onClick={() => { setOpen(false); router.push('/projects'); }} className="w-full h-10 px-4 text-left text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] border-t border-[#e0e0e0]">Manage projects</button>
+          <button type="button" role="menuitem" onClick={() => { setOpen(false); leave(() => router.push('/projects')); }} className="w-full h-10 px-4 text-left text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] border-t border-[#e0e0e0]">Manage projects</button>
         </div>
       )}
     </div>

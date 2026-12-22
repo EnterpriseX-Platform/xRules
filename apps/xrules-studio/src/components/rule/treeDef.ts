@@ -1,5 +1,6 @@
 // A decision tree read as an outline: one row per question and per answer. Every edit changes one place of the tree and
 // leaves the rest of the definition as it was.
+import { numberList, plainNum } from './plainValue';
 export type Cond = { field: string; op: string; value?: any; value2?: any; [k: string]: any };
 export type TreeNode = { type: string; conditions?: Cond[]; orGroups?: Cond[][]; then?: TreeNode | null; else?: TreeNode | null; outputs?: Record<string, any>; [k: string]: any };
 export type Step = 'then' | 'else';
@@ -13,6 +14,10 @@ export const TREE_OPS: { op: string; label: string; args: 0 | 1 | 2 }[] = [
   { op: 'C TXT', label: 'contains the text', args: 1 }, { op: 'C IN', label: 'list has', args: 1 }, { op: '!C IN', label: 'list does not have', args: 1 }, { op: 'EQ ARR', label: 'list is exactly', args: 1 },
   { op: 'NULL', label: 'is empty', args: 0 }, { op: '!NULL', label: 'has a value', args: 0 }, { op: 'ANY', label: 'is any value', args: 0 },
 ];
+/** The server compares "is at least", "is between" and the like as plain numbers. */
+export const needsNumber = (op: any) => /^([<>]=?|!?BTW.*)$/i.test(String(op || ''));
+/** A value typed for a comparison as it is stored: 15,000 without its comma, a list as it is. */
+export const condValue = (op: any, t: string) => (/^(!?IN|EQ ARR)$/i.test(String(op || '')) ? numberList(t)?.join(', ') ?? t.trim() : plainNum(t));
 export const newCond = (): Cond => ({ field: '', op: '=', value: '' });
 export const newQuestion = (): TreeNode => ({ type: 'if', conditions: [newCond()], orGroups: [], then: null, else: null });
 export const newAnswer = (): TreeNode => ({ type: 'then', outputs: {} });

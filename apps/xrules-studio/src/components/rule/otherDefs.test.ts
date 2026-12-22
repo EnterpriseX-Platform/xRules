@@ -1,8 +1,8 @@
 // Scorecard, tree and lookup: what an edit saves. npx tsx --test src/components/rule/otherDefs.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readValue, valueText, setAt, without, putBack } from './plainValue';
-import { matchText, mostPoints, readMatch, scoreOf } from './scorecardDef';
+import { readValue, valueText, setAt, without, putBack, isNumText, threeDigits } from './plainValue';
+import { bandCodes, matchText, mostPoints, readMatch, scoreOf } from './scorecardDef';
 import * as T from './treeDef';
 import * as L from './lookupDef';
 
@@ -17,6 +17,18 @@ test('a band shown and read again is the same band', () => {
   for (const m of [{ eq: 'A' }, { eq: '001' }, { eq: '5' }, { eq: 5 }, { eq: true }, { eq: '' }, { eq: 'a, b' }, { eq: '> 3' }, { eq: '1 to 2' }, { lt: 5 }, { lte: -1.5 }, { gt: 0 }, { gte: 10000 }, { btw: [1, 2.5] }, { btw: [-5, 0] }, { in: ['A', 'B'] }, { in: ['001', '5', 5] }, { in: ['a, b', 'c'] }, { in: [1, 200] }])
     assert.deepEqual(readMatch(matchText(m)), m, JSON.stringify(m));
   assert.equal(readMatch('< abc'), null); assert.equal(readMatch('>='), null); assert.deepEqual(readMatch('≥ 15,000'), { gte: 15000 }); assert.equal(matchText({ btw: [20, 30] }), '20 to 30');
+});
+test('a band typed against what is stored', () => {
+  const rows: [string, any][] = [['15,000', { eq: 15000 }], ['100,200', { eq: 100200 }], ['100, 200', { in: [100, 200] }], ['1,000, 2,000', { in: [1000, 2000] }], ['001,002', { in: ['001', '002'] }], ['A, B', { in: ['A', 'B'] }], ['1,000 to 2,000', { btw: [1000, 2000] }],
+    ['30 to 20', null], ['< 1,5', null], ['1,5 to 3', null], ['> 2024-01-01', null], ['2024-01-01 to 2024-06-30', null], ['2024-01-01', { eq: '2024-01-01' }], ['back to school', { eq: 'back to school' }]];
+  rows.forEach(([text, m]) => assert.deepEqual(readMatch(text), m, text));
+  // the attribute already has codes of three digits
+  assert.deepEqual(readMatch('100,200', true), { in: [100, 200] }); assert.deepEqual(readMatch('15,000', true), { eq: 15000 }); assert.deepEqual(readMatch('100,000', true), { eq: 100000 }); assert.equal(threeDigits('100,000'), null);
+  assert.equal(bandCodes([{ match: { eq: 100 } }, { match: { eq: 5 } }], 1), true); assert.equal(bandCodes([{ match: { eq: 100 } }, { match: { gte: 500 } }], 0), false); assert.equal(bandCodes([{ match: { in: ['001', '002'] } }], -1), true);
+  for (const t of ['5', '-1,500.25', '.5', '0']) assert.equal(isNumText(t), true, t); for (const t of ['', '1,5', '5%', '1.2.3', '-']) assert.equal(isNumText(t), false, t);
+});
+test('a tree compares numbers without their commas; a list keeps its values', () => {
+  assert.equal(T.condValue('>=', '15,000'), '15000'); assert.equal(T.condValue('=', 'Gold'), 'Gold'); assert.equal(T.condValue('IN', '100,200'), '100,200'); assert.equal(T.condValue('IN', '1,000, 2,000'), '1000, 2000'); assert.equal(T.needsNumber('BTW RO'), true); assert.equal(T.needsNumber('!='), false);
 });
 test('the score is worked out as the server does it', () => {
   const def = { attributes: [{ name: 'age', bands: [{ match: { lt: 25 }, points: 10 }, { match: { gte: 25 }, points: 40 }] }, { name: 'code', bands: [{ match: { eq: '1' }, points: 5 }] }], thresholds: [{ score: 0, decision: 'Reject' }, { score: 40, decision: 'Approve' }] };

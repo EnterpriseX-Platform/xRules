@@ -10,6 +10,7 @@ import { api, projectsApi } from '@/lib/api';
 import { Logo } from '@/components/ui/Logo';
 import { ProjectPicker } from './ProjectPicker';
 import { isAllProjects } from '@/lib/project-switch';
+import { leave } from '@/lib/leave';
 import { TenantSwitcher } from './TenantSwitcher';
 import { usePerms, useEnvironment } from '@/lib/perms';
 import { useDevMode } from '@/lib/devmode';
@@ -99,10 +100,10 @@ export function Topbar() {
               <div className="text-[14px] truncate">{name}</div>
               <div className="text-[12px] text-[#a8a8a8] truncate">{user?.email}</div>
             </div>
-            <button role="menuitem" type="button" onClick={() => { setMenu(false); router.push('/my-work'); }} className="w-full flex items-center gap-2 px-3 h-10 text-[14px] hover:bg-[#393939]"><ListChecks className="h-4 w-4" />My work</button>
-            <button role="menuitem" type="button" onClick={() => { setMenu(false); router.push('/settings'); }} hidden={!perms.admin} className="w-full flex items-center gap-2 px-3 h-10 text-[14px] hover:bg-[#393939]"><Settings className="h-4 w-4" />Organization settings</button>
+            <button role="menuitem" type="button" onClick={() => { setMenu(false); leave(() => router.push('/my-work')); }} className="w-full flex items-center gap-2 px-3 h-10 text-[14px] hover:bg-[#393939]"><ListChecks className="h-4 w-4" />My work</button>
+            <button role="menuitem" type="button" onClick={() => { setMenu(false); leave(() => router.push('/settings')); }} hidden={!perms.admin} className="w-full flex items-center gap-2 px-3 h-10 text-[14px] hover:bg-[#393939]"><Settings className="h-4 w-4" />Organization settings</button>
             <ActAsMenuItem onPick={() => { setMenu(false); setActAs(true); }} />
-            {isSys && <button role="menuitem" type="button" onClick={() => { setMenu(false); router.push('/admin'); }} className="w-full flex items-center gap-2 px-3 h-10 text-[14px] hover:bg-[#393939]"><Shield className="h-4 w-4" />System admin</button>}
+            {isSys && <button role="menuitem" type="button" onClick={() => { setMenu(false); leave(() => router.push('/admin')); }} className="w-full flex items-center gap-2 px-3 h-10 text-[14px] hover:bg-[#393939]"><Shield className="h-4 w-4" />System admin</button>}
             <button role="menuitem" type="button" onClick={() => { clear(); qc.clear(); window.location.href = `${process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000'}/auth/sso/logout`; }} className="w-full flex items-center gap-2 px-3 h-10 text-[14px] hover:bg-[#393939]"><LogOut className="h-4 w-4" />Sign out</button>
           </div>
         )}

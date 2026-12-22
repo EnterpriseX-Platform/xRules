@@ -24,7 +24,8 @@ test('a threshold is typed and shown in its own unit and kept as the server meas
   for (const [metric, kept, typed, shown] of [['error_rate', 0.05, '5', '5%'], ['p95_ms', 3000, '3', '3 s'], ['decision_psi', 0.25, '0.25', '0.25'], ['key_expiring', 14, '14', '14 days'], ['error_rate', 0.07, '7', '7%']] as const) {
     assert.equal(thresholdTyped({ metric, threshold: kept }), typed); assert.equal(thresholdShown({ metric, threshold: kept }), shown); assert.equal(readThreshold(metric, typed), kept);
   }
-  for (const x of ['', ' ', '0', '-1', 'abc']) assert.equal(readThreshold('error_rate', x), null, x);
+  for (const [typed, kept] of [['1,500', 1500], ['1,234,567.5', 1234567.5], ['0,250', 0.25], ['2,5', 2.5], ['1500', 1500]] as const) assert.equal(readThreshold('decision_psi', typed), kept, typed);
+  for (const x of ['', ' ', '0', '-1', 'abc', '1,23,4', '1.500,5']) assert.equal(readThreshold('error_rate', x), null, x);
   assert.deepEqual([5, 60, 360, 1440, 10080].map(windowText), ['5 min', '1 hour', '6 hours', '1 day', '7 days']);
 });
 

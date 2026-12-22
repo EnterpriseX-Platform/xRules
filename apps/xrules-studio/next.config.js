@@ -61,7 +61,7 @@ const nextConfig = {
     const r = (source, destination) => ({ source, destination, permanent: false });
     return [
       // cases live in each rule's and product's Test tab; every run of them is on Test results
-      r('/:p(tests|test-runs|test-suites)', '/test-results'),
+      r('/:p(tests|test-runs|test-suites|simulations)', '/test-results'),
       r('/p/:project/:p(tests|test-runs|test-suites)', '/p/:project/test-results'),
       r('/projects/:project((?!_)[^/]+)/:p(tests|test-runs|test-suites)', '/p/:project/test-results'),
       r('/p/:project/rules/:rule/simulate', '/p/:project/rules/:rule/tests'),

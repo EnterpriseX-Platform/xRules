@@ -1,8 +1,9 @@
 'use client';
 import { appLocale } from '@/lib/locale';
-import { useState as useStateUi, useEffect as useEffectUi, useRef as useRefUi, Children } from 'react';
+import { useState as useStateUi, useEffect as useEffectUi, useRef as useRefUi, useId, Children } from 'react';
 import { FrameHead, Status, TabRow, type FrameHeadProps } from '@/components/ui/frame';
 import { isWider } from '@/lib/frame-size';
+import { isField, isTopDialog, keepTabIn, tabStops } from '@/lib/focus-rules';
 // Small Carbon g10 building blocks for the Data Layer pages.
 /** The page head with every prop of FrameHead (components/ui/frame.tsx), `tabs`, `tab` and `onTab` included. */
 export function PageHead(p: FrameHeadProps) {
@@ -131,14 +132,31 @@ const FORM_MODE_KEY = 'xrules:form-mode';
 function readMode(): 'drawer' | 'modal' {
   try { return localStorage.getItem(FORM_MODE_KEY) === 'modal' ? 'modal' : 'drawer'; } catch { return 'drawer'; }
 }
+/** Every dialog. It opens at its first field (else at Close), keeps Tab inside, and gives the focus back when it closes. */
 export function Modal({ title, onClose, onSubmit, submitLabel = 'Save', submitDisabled, danger, error, wide, children }: {
   title: React.ReactNode; onClose: () => void; onSubmit?: () => void; submitLabel?: string; submitDisabled?: boolean;
   danger?: boolean; error?: string | null; wide?: boolean | 'xl'; children?: React.ReactNode;
 }) {
   const [mode, setMode] = useStateUi<"drawer" | "modal">(readMode);
-  // Escape closes the dialog wherever the focus is (not only inside it)
+  const titleId = useId(); const box = useRefUi<HTMLElement>(null); const closeBtn = useRefUi<HTMLButtonElement>(null);
+  // what had the focus before; read while drawing, since an autoFocus inside takes it before any effect runs
+  const [before] = useStateUi(() => (typeof document === 'undefined' ? null : document.activeElement as HTMLElement | null));
   const closeRef = useRefUi(onClose); closeRef.current = onClose;
-  useEffectUi(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) closeRef.current(); }; document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k); }, []);
+  useEffectUi(() => {
+    const b = box.current; if (!b) return;
+    if (!b.contains(document.activeElement)) (tabStops(b).find(x => isField(x.tagName, (x as HTMLInputElement).type)) || closeBtn.current)?.focus();
+    // Escape closes the dialog wherever the focus is (not only inside it)
+    const k = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || !isTopDialog(b)) return;
+      if (e.key === 'Escape') { e.preventDefault(); closeRef.current(); } else if (e.key === 'Tab') keepTabIn(b, e);
+    };
+    document.addEventListener('keydown', k);
+    return () => {
+      document.removeEventListener('keydown', k);
+      // only when the focus went away with the dialog: something that took it on purpose keeps it
+      const on = document.activeElement; if ((!on || on === document.body) && before?.isConnected) before.focus();
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const flip = () => setMode(m => { const n = m === 'drawer' ? 'modal' : 'drawer'; try { localStorage.setItem(FORM_MODE_KEY, n); } catch {} return n; });
   // a form only when the panel submits itself; pages that bring their own form get a plain box (no nested forms)
   const Box: any = onSubmit ? 'form' : 'div';
@@ -147,19 +165,19 @@ export function Modal({ title, onClose, onSubmit, submitLabel = 'Save', submitDi
   return (
     <div className={`fixed inset-0 z-50 bg-[#161616]/50 flex ${drawer ? 'justify-end' : 'items-start justify-center pt-[10vh] px-4 overflow-y-auto'}`}
       onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <Box role="dialog" aria-modal="true"
-        className={`w-full ${width} bg-white shadow-xl flex flex-col ${drawer ? 'h-full' : 'mb-10'}`}
+      <Box ref={box} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
+        className={`w-full ${width} bg-white shadow-xl flex flex-col outline-none ${drawer ? 'h-full' : 'mb-10'}`}
         onSubmit={(e: any) => { e.preventDefault(); const by = e.nativeEvent?.submitter; if (by && !by.dataset?.modalSubmit) return; if (!submitDisabled) onSubmit?.(); }}
         >
         <div className="pl-6 pr-1 pt-3 pb-2 flex items-center gap-1 shrink-0">
-          <span className="flex-1 text-[20px] text-[#161616] pt-2 truncate">{title}</span>
+          <span id={titleId} className="flex-1 text-[20px] text-[#161616] pt-2 truncate">{title}</span>
           <button type="button" onClick={flip} title={drawer ? 'Open as dialog' : 'Open as side panel'} aria-label={drawer ? 'Open as dialog' : 'Open as side panel'}
             className="h-10 w-10 flex items-center justify-center text-[#525252] hover:bg-[#e8e8e8]">
             {drawer
               ? <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"><rect x="2.5" y="3.5" width="11" height="9" /></svg>
               : <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"><rect x="1.5" y="2.5" width="13" height="11" /><path d="M9.5 2.5v11" /></svg>}
           </button>
-          <button type="button" aria-label="Close" onClick={onClose} className="h-10 w-10 flex items-center justify-center text-[20px] text-[#525252] hover:bg-[#e8e8e8]">×</button>
+          <button ref={closeBtn} type="button" aria-label="Close" onClick={onClose} className="h-10 w-10 flex items-center justify-center text-[20px] text-[#525252] hover:bg-[#e8e8e8]">×</button>
         </div>
         <div className={`px-6 space-y-4 text-[14px] text-[#161616] ${drawer ? 'flex-1 overflow-y-auto pb-6' : ''}`}>
           {children}

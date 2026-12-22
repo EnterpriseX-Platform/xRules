@@ -28,7 +28,7 @@ export default function TestResultsPage() {
       {error && !all.length ? <><Notice kind="error">{String((error as any).message || error)}</Notice><Btn kind="tertiary" className="mt-4" onClick={() => refetch()}>Try again</Btn></> : (
       <WorkArea width={360} asideTitle={sel?.name} asideKey={sel ? (every ? sel.id : targetKey(sel)) : undefined} onClose={() => at.set({ open: 'none' })}
         aside={sel && <RunDetail r={sel} before={runBefore(all, sel)} projectId={projectId} />}>
-        <GroupedList listKey="tests" groupDefault="status" isLoading={!isFetched} activeId={sel?.id}
+        <GroupedList listKey="tests" groupDefault="status" closedGroups={['Passing']} isLoading={!isFetched} activeId={sel?.id}
           rows={list.map(r => ({ ...r, product: r.targetType === 'topic' ? r.name : null, status: r.failed ? 'Failing' : 'Passing', updatedAt: r.createdAt, tags: [r.targetType === 'rule' ? 'Rule' : 'Product'] }))}
           emptyText={kind || every ? 'No runs match' : 'No runs yet. A run is kept each time the cases of a rule or product are run.'}
           emptyCta={kind ? <Btn kind="tertiary" onClick={() => at.set({ kind: null })}>Show rules and products</Btn> : oneProject ? <Link href={`/p/${projectId}/topics`} className="h-10 px-4 inline-flex items-center text-[14px] border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white hover:no-underline">Open products</Link> : undefined}

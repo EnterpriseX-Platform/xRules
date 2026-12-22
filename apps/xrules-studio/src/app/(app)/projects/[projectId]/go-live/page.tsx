@@ -67,8 +67,8 @@ export default function GoLivePage() {
   const action = (c: GateCheck, inPanel = false) => {
     const btn = inPanel ? `${ghost} border border-[#0f62fe]` : ghost;
     if (c.suite === 'Impact' && mine.includes(c.team) && !c.lines[1]?.ok) return <button type="button" className={btn} disabled={busy} onClick={() => record.mutate({ product, kind: 'signoff', artifact: c.artifact })}>Sign off impact</button>;
-    if (c.suite === 'Performance' && mine.includes('Ops / Release')) return <button type="button" className={btn} disabled={busy} onClick={() => pick(c, 'loadtest')}>Record load test</button>;
-    if (c.suite === 'Rollback drill' && mine.includes('Ops / Release')) return <button type="button" className={btn} disabled={busy} onClick={() => pick(c, 'drill')}>Record drill</button>;
+    if (c.suite === 'Performance' && mine.includes(c.team)) return <button type="button" className={btn} disabled={busy} onClick={() => pick(c, 'loadtest')}>Record load test</button>;
+    if (c.suite === 'Rollback drill' && mine.includes(c.team)) return <button type="button" className={btn} disabled={busy} onClick={() => pick(c, 'drill')}>Record drill</button>;
     if (c.suite === 'Evidence report') return <button type="button" className={btn} disabled={evidence.isPending} onClick={() => evidence.mutate()}>Download evidence</button>;
     return null;
   };
@@ -128,7 +128,7 @@ export default function GoLivePage() {
       {topicsRead && !topicsErr && !product ? (
         <div className="bg-white border border-[#e0e0e0] px-4 py-6 flex flex-wrap items-center gap-4 text-[14px]"><span className="flex-1">No product with a product release in this project yet</span><Link href={`/p/${projectId}/topics`} className="h-10 px-4 inline-flex items-center border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white hover:no-underline">Open products</Link></div>
       ) : !g ? (loadErr || topicsErr ? null : <div className="space-y-px" aria-busy="true">{[0, 1, 2, 3, 4].map(i => <div key={i} className="h-10 bg-white" />)}</div>) : (
-        <WorkArea width={360} asideTitle={sel ? sel.suite : 'Last check'} asideKey={sel?.key} onClose={sel ? () => { setForm(null); at.set({ check: null }); } : undefined} aside={aside}>
+        <WorkArea width={360} asideTitle={sel ? sel.suite : 'Last check'} asideKey={sel?.key} onClose={sel ? () => { setForm(null); at.set({ check: null }); } : undefined} closable={sel ? undefined : 'gate'} aside={aside}>
           {!results.length ? (
             <div className="bg-white border border-[#e0e0e0] px-4 py-6 flex flex-wrap items-center gap-4 text-[14px]"><span className="flex-1">{busy ? `Checking ${product}` : `Nothing checked yet for ${product}`}</span>{!busy && <Btn kind="tertiary" onClick={() => startRun(false)}>Run all checks</Btn>}</div>
           ) : (<>

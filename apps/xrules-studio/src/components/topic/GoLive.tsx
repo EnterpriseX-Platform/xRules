@@ -24,7 +24,7 @@ export function GoLiveStep({ projectId, topic, journey: j, onPick }: { projectId
         </div>
         <div className="bg-white border border-[#e0e0e0]" data-testid="go-live">
           {row('Approved, not in a release', j.notReleased.length ? <ul className="m-0 p-0 list-none space-y-1">{j.notReleased.map(item)}</ul> : j.release ? 'Nothing: the release holds all of it' : 'Nothing is approved yet')}
-          {row('Release that holds it', j.release ? <><Link href={n?.href && /units$/.test(n.href) ? n.href : `/p/${projectId}/releases`} className="text-[#0f62fe] hover:underline">{j.release.name}</Link> <span className="text-[#525252]">made {fmtTime(j.release.createdAt)}</span></> : 'No release holds what is approved now')}
+          {row('Release that holds it', j.release ? <><Link href={j.release.href || (n?.href && /units$/.test(n.href) ? n.href : `/p/${projectId}/releases`)} className="text-[#0f62fe] hover:underline">{j.release.name}</Link> <span className="text-[#525252]">made {fmtTime(j.release.createdAt)}</span></> : 'No release holds what is approved now')}
           {row('Next', live ? 'Nothing: this product is live' : !n ? '—' : n.allowed ? n.label : <>{n.label}. Waiting on <b className="font-semibold">{n.waitingOn}</b></>)}
         </div>
       </section>
@@ -42,7 +42,7 @@ export function GoLiveStep({ projectId, topic, journey: j, onPick }: { projectId
                   <td className={td}><Status tone={e.current ? 'pass' : e.holds ? 'attn' : 'draft'}>{e.current ? 'What is approved now' : e.holds ? 'An earlier version' : 'Not there'}</Status></td>
                 </tr>))}</tbody>
             </table>
-          ) : <div className="px-4 py-4 text-[14px] text-[#525252]">This project has no environments. {j.may.release ? <Link href={`/p/${projectId}/environments`} className="text-[#0f62fe]">Add an environment</Link> : null}</div>}
+          ) : <div className="px-4 py-4 text-[14px] text-[#525252]">This project has no environments. {j.may.release ? <Link href={`/p/${projectId}/releases?new=environment`} className="text-[#0f62fe]">Add an environment</Link> : null}</div>}
         </div>
       </section>
     </div>

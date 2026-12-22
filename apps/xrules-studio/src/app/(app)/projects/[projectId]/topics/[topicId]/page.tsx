@@ -8,13 +8,14 @@ import { EnvLine } from '@/components/DraftLine';
 import { useEffect, useState } from 'react';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, rulesApi, flowsApi } from '@/lib/api';
-import { Input, Modal, PageHead, fmtTime } from '@/components/pipeline/ui';
+import { api } from '@/lib/api';
+import { afterGoLive } from '@/lib/after-live';
+import { Modal, PageHead, fmtTime } from '@/components/pipeline/ui';
 import { useCan } from '@/lib/perms';
 import { TestPanel } from '@/components/test/TestPanel';
 import { Segments } from '@/components/test/Segments';
 import { SETUP_STEPS, patchQuery, stepOf, type ProductStep } from '@/lib/product-address';
-import { TopicMap, type AddKind } from '@/components/topic/TopicMap';
+import { TopicMap } from '@/components/topic/TopicMap';
 import { GoLiveStep } from '@/components/topic/GoLive';
 import { TopicRipple } from '@/components/topic/TopicRipple';
 import { JOURNEY, type JourneyStep, StepBar, NextBar, StepMissing, DataStep, ReasonsStep, StepsStep, caseSummary, journeyDone, topicWords, useJourney, useTopicLinks } from '@/components/topic/TopicJourney';
@@ -27,12 +28,6 @@ import { NewProductFrom } from '@/components/topic/Library';
 
 // Old tab URLs (/qualify, /tests, /steps, …) land on the map; /approval opens that view; /simulate (now part of Test) opens Test.
 const OLD_VIEW: Record<string, string> = { approval: 'approval' };
-function strategyGraph() {
-  const steps: [string, string, any][] = [['in', 'input', { label: 'Request' }], ['items', 'items', { label: 'Requests', from: 'input.items' }], ['filter', 'screen', { label: 'Who qualifies' }],
-    ['score', 'score', { label: 'Score', expression: '' }], ['rank', 'rank', { label: 'Rank', weights: [{ term: 'score', weight: 1 }] }], ['pick', 'pick', { label: 'Allocate', mode: 'budget', budget: 'budget', cost: '' }], ['out', 'output', { label: 'Result' }]];
-  return { nodes: steps.map(([id, type, data], i) => ({ id, type, position: { x: 60 + (i % 4) * 300, y: 80 + Math.floor(i / 4) * 180 }, data: { kind: type, ...data } })),
-    edges: steps.slice(1).map(([id], i) => ({ id: `e${i}`, source: steps[i][0], target: id })) };
-}
 export default function TopicPage() {
   const { projectId, topicId } = useParams<{ projectId: string; topicId: string }>();
   const pathname = usePathname() || ''; const router = useRouter(); const sp = useSearchParams();
@@ -44,11 +39,9 @@ export default function TopicPage() {
   const qc = useQueryClient(); const canDo = useCan({ projectId });
   const { data: t } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`) });
   useEffect(() => { try { localStorage.setItem(`xr-last-topic:${projectId}`, topicId); } catch {} }, [projectId, topicId]);
-  const [creating, setCreating] = useState<AddKind | null>(null);
   const { data: allTopics = [] } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
   const setProduct = useMutation({ mutationFn: (product: string) => api.post(`/platform/topics/${topicId}/update`, { product }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['topic', topicId] }); qc.invalidateQueries({ queryKey: ['topics', projectId] }); } });
   const setSettings = useMutation({ meta: { failLabel: "Couldn't save" }, mutationFn: (settings: any) => api.post(`/platform/topics/${topicId}/update`, { settings }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['topic', topicId] }); } });
-  const [name, setName] = useState('');
   const [cloning, setCloning] = useState(false);
   // the Test tab puts its one filled button (Run all, Compare) in the head
   const [headSlot, setHeadSlot] = useState<HTMLElement | null>(null);
@@ -57,22 +50,11 @@ export default function TopicPage() {
   const { data: links } = useTopicLinks(t);
   const { data: reasons = [] } = useReasons(projectId);
   const { data: cases = [] } = useQuery({ queryKey: ['topic-tests', topicId], queryFn: () => api.get<any[]>(`/platform/tests/target/topic/${topicId}`) });
-  // the name box takes the typing straight away
-  useEffect(() => { if (creating) { const h = setTimeout(() => document.getElementById('tp-new')?.focus(), 60); return () => clearTimeout(h); } }, [creating]);
-  const create = useMutation({ meta: { silent: true },
-    mutationFn: async (k: AddKind) => {
-      if (k.type === 'STRATEGY') return { kind: 'flow', r: await flowsApi.create({ name, projectId, kind: 'DECISION', topicId, graph: strategyGraph() }) };
-      const r = await rulesApi.create({ project_id: projectId, name, type: k.type, topic_id: topicId, ...(k.type === 'FORMULA' && { definition: { lines: [] } }) });
-      if (k.stageId) await api.post(`/platform/topics/${topicId}/stages`, { stages: (t.stages || []).map((s: any) => (s.id === k.stageId ? { ...s, items: [...s.items, r.id] } : s)) });
-      return { kind: 'rule', r };
-    },
-    onSuccess: ({ kind, r }: any) => { qc.invalidateQueries({ queryKey: ['topic', topicId] }); setCreating(null); router.push(kind === 'flow' ? `/p/${projectId}/flows/${r.id}` : `/p/${projectId}/rules/${r.id}`); } });
   const items: any[] = t?.decisions || [];
   const journey = useJourney(topicId, [t?.updatedAt, ...items.map(d => `${d.id}${d.updatedAt}${d.status}${d.reviewState}`), ...(cases as any[]).map(c => `${c.id}${c.lastStatus}`)].join());
   if (!t) return null;
   const ds: any[] = items;
   const may = canDo('products', 'edit', { product: t.product, topicId });
-  const NEW_LABEL = { DECISION_TABLE: 'New rule · check and give reasons', FORMULA: 'New rule · work out a value', STRATEGY: 'New rule · choose' };
   const hasRules = ds.length > 0;
   const step = stepOf(sp?.get('step'), view, hasRules);
   const pick = (s: ProductStep) => router.replace(`${base}?step=${s}`, { scroll: false });
@@ -108,9 +90,9 @@ export default function TopicPage() {
           { label: 'Save as baseline', hidden: !may || !hasRules, onClick: () => { keepBaseline.reset(); setBaselining(true); } },
           { label: 'New product from this', hidden: !canDo('products'), onClick: () => setCloning(true) },
           { label: 'Retire product', danger: true, hidden: !may, onClick: async () => {
-            await api.post(`/platform/topics/${topicId}/remove`, {}); qc.invalidateQueries({ queryKey: ['topics', projectId] });
+            await api.post(`/platform/topics/${topicId}/remove`, {}); afterGoLive(qc, projectId);
             // Undo brings it back from Deleted items (its rules and flows re-attached)
-            toastChanged(`Retired ${t.name}`, { href: '/settings/deleted', label: 'Deleted items' }, async () => { const del = await api.get<any[]>('/tenant/deleted').catch(() => [] as any[]); const hit = del.find((d: any) => d.kind === 'topic' && d.name === t.name); if (hit) await api.post('/tenant/deleted/restore', { ref: hit.ref }); qc.invalidateQueries({ queryKey: ['topics', projectId] }); });
+            toastChanged(`Retired ${t.name}`, { href: '/settings/deleted', label: 'Deleted items' }, async () => { const del = await api.get<any[]>('/tenant/deleted').catch(() => [] as any[]); const hit = del.find((d: any) => d.kind === 'topic' && d.name === t.name); if (hit) await api.post('/tenant/deleted/restore', { ref: hit.ref }); afterGoLive(qc, projectId); });
             router.push(`/p/${projectId}/topics`);
           } },
         ]}
@@ -127,11 +109,12 @@ export default function TopicPage() {
         {form(['product', 'date'])}
         <div className="mt-3 text-[14px] text-[#525252]"><EnvLine projectId={projectId} /></div>
       </section>}
-      {step === 'rules' && <TopicMap projectId={projectId} topic={t} canWrite={may} onAdd={k => { setName(''); setCreating(k); }} onSimulate={() => pick('cases')} />}
-      {step === 'cases' && <TestPanel projectId={projectId} topic={t} headSlot={headSlot} onSaveBaseline={may ? () => { keepBaseline.reset(); setBaselining(true); } : undefined} />}
+      {step === 'rules' && <TopicMap projectId={projectId} topic={t} canWrite={may} onSimulate={() => pick('cases')} />}
+      {step === 'cases' && <TestPanel projectId={projectId} topic={t} canWrite={may} headSlot={headSlot} onSaveBaseline={may ? () => { keepBaseline.reset(); setBaselining(true); } : undefined} />}
       {step === 'approval' && <TopicRipple projectId={projectId} topic={t} journey={journey} onCases={() => pick('cases')} onGoLive={() => pick('golive')} />}
       {step === 'golive' && <GoLiveStep projectId={projectId} topic={t} journey={journey} onPick={pick} />}
-      {hasRules ? <StepMissing step={step} stage={journey?.steps[jstep]} className="mt-6" /> : <NextBar step={jstep} onPick={pick} stage={journey?.steps[jstep]} />}
+      {/* the Approval step says itself what is missing and who it waits for */}
+      {hasRules ? step !== 'approval' && <StepMissing step={step} stage={journey?.steps[jstep]} className="mt-6" /> : <NextBar step={jstep} onPick={pick} stage={journey?.steps[jstep]} />}
 
       {baselining && <Modal title="Save as baseline" onClose={() => setBaselining(false)} onSubmit={() => keepBaseline.mutate()} submitLabel={keepBaseline.isPending ? 'Saving' : 'Save as baseline'} submitDisabled={keepBaseline.isPending} error={keepBaseline.error ? String((keepBaseline.error as any).message) : null}>
         <p className="m-0">Test compares the product with its baseline. The {ds.filter(d => d.kind !== 'flow' && d.status !== 'archived').length} rules are kept as they are now.</p>
@@ -139,11 +122,6 @@ export default function TopicPage() {
       </Modal>}
 
       {cloning && <NewProductFrom topic={t} onClose={() => setCloning(false)} onMade={id => { setCloning(false); qc.invalidateQueries({ queryKey: ['topics', projectId] }); router.push(`/p/${projectId}/topics/${id}`); }} />}
-      {creating && (
-        <Modal title={NEW_LABEL[creating.type]} onClose={() => setCreating(null)} onSubmit={() => create.mutate(creating)} submitLabel={create.isPending ? 'Creating…' : 'Create'} submitDisabled={!name.trim() || create.isPending} error={create.error ? String((create.error as any).message) : null}>
-          <Input id="tp-new" label="Name" value={name} onChange={setName} />
-        </Modal>
-      )}
     </div>
   );
 }

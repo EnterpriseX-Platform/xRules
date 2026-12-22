@@ -47,7 +47,7 @@ export function TryOwnButtons({ own }: { own: TryOwnState }) {
   </>;
 }
 
-export function TryOwnBody({ own, fields, label, decisions, names }: { own: TryOwnState; fields: Field[]; label: (k: string) => string; decisions?: any[]; /** names already taken */ names: string[] }) {
+export function TryOwnBody({ own, fields, label, decisions, names, canKeep = true }: { own: TryOwnState; fields: Field[]; label: (k: string) => string; decisions?: any[]; /** names already taken */ names: string[]; /** may keep the answer as a case */ canKeep?: boolean }) {
   const { out } = own; const top = useRef<HTMLDivElement>(null);
   useEffect(() => { if (out) top.current?.scrollIntoView({ block: 'nearest' }); }, [out]);
   const rows = answerRows(out?.output);
@@ -60,7 +60,7 @@ export function TryOwnBody({ own, fields, label, decisions, names }: { own: TryO
             <ValueRows label={label} rows={own.ruleId ? rows : rows.filter(([k]) => ['outcome', 'decisionResult', 'reasons', 'reasonText'].includes(k))} />
             {!own.ruleId && rows.length > 0 && <Fold title={`all ${rows.length} values`}><ValueRows label={label} rows={rows} /></Fold>}</section>
           {out.trace && <StepList projectId={own.projectId} trace={out.trace} label={label} decisions={decisions} />}
-          <KeepAsCase own={own} names={names} />
+          {canKeep && <KeepAsCase own={own} names={names} />}
         </div>}
       </div>
       <section>

@@ -1,0 +1,21 @@
+// npx tsx --test src/lib/audit-labels.test.ts
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { auditLabel, hasAuditLabel } from './audit-labels';
+
+test('actions the server puts together from two parts have their own words', () => {
+  // `unit.${why}`, `experiment.request.${action}`, `experiment.${action}.approved`, `gate.${kind}`, `tenant.safety.${name}`, `${kind}.restore`
+  const codes = [
+    ...['activate', 'rollback', 'auto-rollback', 'canary-complete'].map(x => `unit.${x}`),
+    ...['split', 'pause', 'promote', 'rollback'].flatMap(x => [`experiment.request.${x}`, `experiment.${x}.approved`]),
+    ...['signoff', 'loadtest', 'drill', 'config'].map(x => `gate.${x}`),
+    ...['requireApproval', 'testingMode', 'allowActAs', 'actAsApprovalsCount', 'useTeams'].map(x => `tenant.safety.${x}`),
+    ...['project', 'topic', 'rule', 'flow', 'api_spec'].map(x => `${x}.restore`),
+  ];
+  assert.deepEqual(codes.filter(c => !hasAuditLabel(c)), []);
+  assert.equal(auditLabel('unit.auto-rollback'), 'Unit rolled back by its checks');
+});
+test('an action without a label is read as words', () => {
+  assert.equal(auditLabel('tenant.safety.newSwitch'), 'Tenant safety new switch'); assert.equal(auditLabel('unit.half-done'), 'Unit half done');
+  assert.equal(auditLabel(''), '—'); assert.equal(auditLabel('constructor'), 'Constructor');
+});

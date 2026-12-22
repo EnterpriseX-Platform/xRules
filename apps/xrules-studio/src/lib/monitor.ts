@@ -2,7 +2,7 @@
 
 // ---------------------------------------------------------------- alerts
 export interface Channel { kind: string; url?: string }
-export interface AlertRule { id: string; name: string; metric: string; threshold: number | string; windowMin: number; enabled: boolean; target?: string | null; config?: { baseline?: string } | null; channels?: Channel[] | null }
+export interface AlertRule { id: string; /** the integration hub, where every condition lives */ projectId?: string; name: string; metric: string; threshold: number | string; windowMin: number; enabled: boolean; target?: string | null; config?: { baseline?: string } | null; channels?: Channel[] | null }
 export interface AlertEvent { id: string; status: string; message: string; startedAt: string; resolvedAt?: string | null; ackBy?: string | null; details?: { href?: string } | null; rule: { name: string; metric?: string } }
 export interface Message { id: string; title: string; body?: string | null; href?: string | null; at: string; read: boolean }
 
@@ -37,8 +37,8 @@ const tidy = (n: number) => Number(n.toFixed(6));
 export const thresholdLabel = (metric: string) => unit(metric)[2];
 export const thresholdShown = (r: Pick<AlertRule, 'metric' | 'threshold'>) => `${thresholdTyped(r)}${unit(r.metric)[1]}`;
 export const thresholdTyped = (r: Pick<AlertRule, 'metric' | 'threshold'>) => String(tidy(Number(r.threshold) * unit(r.metric)[0]));
-/** What is typed, as it is kept; null when it is not a number above 0 (an alert at 0 would never fire). */
-export function readThreshold(metric: string, text: string): number | null { const n = Number(text.trim().replace(',', '.')); return text.trim() && Number.isFinite(n) && n > 0 ? tidy(n / unit(metric)[0]) : null; }
+/** What is typed, as it is kept; null when it is not a number above 0 (an alert at 0 would never fire). "1,500" is 1500, "0,25" is 0.25. */
+export function readThreshold(metric: string, text: string): number | null { const s = text.trim(); const n = Number(/^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(s) ? s.replace(/,/g, '') : s.replace(',', '.')); return s && Number.isFinite(n) && n > 0 ? tidy(n / unit(metric)[0]) : null; }
 export function windowText(min: number): string { const w = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`; return min >= 1440 && min % 1440 === 0 ? w(min / 1440, 'day') : min >= 60 && min % 60 === 0 ? w(min / 60, 'hour') : `${min} min`; }
 
 export type AlertRow = AlertEvent & { /** inbox messages about this alert, not read yet */ unread: string[] };

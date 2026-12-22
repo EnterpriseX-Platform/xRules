@@ -1,6 +1,7 @@
 'use client';
 // Admin > Teams: pick a team, then what it may do per area, first; its members, products and projects are tabs, its name
-// and directory (AD, SSO) groups are under "…". Changes stay on this page until Save; Undo changes goes back to what is saved.
+// and directory (AD, SSO) groups are under "…". Changes stay on this page until Save; Undo changes goes back to what is saved,
+// and leaving the page with changes asks first.
 // The API (access.service can()) enforces the same grid. ?team=, ?tab= and ?view=compare hold what is open.
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
@@ -12,6 +13,7 @@ import { Btn, Input, Modal, Notice, Table, TableBox, Tag, Td } from '@/component
 import { OverflowMenu, TabRow } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { OrgTabs } from '@/components/layout/OrgTabs';
+import { LeaveGuard } from '@/components/layout/LeaveGuard';
 import { api, tenantApi } from '@/lib/api';
 import { useAddress } from '@/lib/address';
 import { Tick } from '@/components/settings/Tick';
@@ -89,6 +91,7 @@ function TeamsPage() {
 
   return (
     <PageContent>
+      <LeaveGuard when={dirty} />
       <OrgTabs tabs={[{ key: 'team', label: 'Teams' }, { key: 'compare', label: 'Compare teams' }]} tab={compare ? 'compare' : 'team'} onTab={k => at.set({ view: k === 'compare' ? k : null })}
         actions={admin && dirty && <><Tag tone="orange">Unsaved changes</Tag><Btn kind="ghost" disabled={save.isPending} onClick={() => { save.reset(); setGone(null); load(data); }}>Undo changes</Btn></>}
         primary={admin && <Btn onClick={() => save.mutate(strip(cfg))} disabled={!dirty || save.isPending}>{save.isPending ? 'Saving' : 'Save'}</Btn>}

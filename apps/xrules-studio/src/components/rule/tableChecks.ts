@@ -112,8 +112,8 @@ function plainChecks(def: any, label: (name: string) => string, fmt: (name: stri
   const out: Finding[] = [];
   const first = ['FIRST', 'FIRST_MATCH'].includes(String(def?.hitPolicy || '').toUpperCase());
   const unique = String(def?.hitPolicy || '').toUpperCase() === 'UNIQUE';
-  // lines with "or" groups are not plain intervals: leave them out of the checks
-  const grouped = (ri: number) => (Array.isArray(rows[ri]?.or) && rows[ri].or.length > 0) || rows[ri]?.match === 'any';
+  // lines with "or" groups or a further condition on a word are not plain intervals: leave them out of the checks
+  const grouped = (ri: number) => (rows[ri]?.or || []).length > 0 || (rows[ri]?.more || []).length > 0 || rows[ri]?.match === 'any';
   // "every line that matches" collects: a case no line covers simply adds nothing, so gaps are not reported
   const collects = !first && !unique;
 

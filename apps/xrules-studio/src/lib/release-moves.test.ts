@@ -51,3 +51,6 @@ test('Promote stays off while the checks are read; checks that cannot be read ar
   assert.ok(!promoteChecks({ release: r2, row: rows[2], rows, products: {} }).some(c => c.key === 'tests'));
 });
 test('changes by kind', () => assert.deepEqual(byKind([{ kind: 'rules', key: 'a', change: 'added' }, { kind: 'flows', key: 'b', change: 'changed' }, { kind: 'rules', key: 'c', change: 'removed' }]).map(g => [g.kind, g.items.length]), [['rules', 2], ['flows', 1]]));
+test('today is the day on the clock of the person, also just after midnight', async () => {
+  const { today } = await import('./release-moves'); assert.equal(today(new Date(2026, 0, 5, 0, 30)), '2026-01-05'); assert.equal(today(new Date(2026, 11, 31, 23, 30)), '2026-12-31');
+});

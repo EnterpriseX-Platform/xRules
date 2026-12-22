@@ -5,13 +5,15 @@
 // lines shown are up to DecisionTableView. What adds to or removes from a line shows while the line has the pointer or
 // the focus, and takes no room of its own.
 import { Locked, useReadOnly } from './ReadOnly';
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { ValueCombo } from './ValueCombo';
 import { parseCellExpression, formatCellExpression, LIST_KIND, COUNT_OPS, whereParts, whereCell, fieldWord } from './operators';
-import { valueLabel, type Term } from '@/lib/terms';
+import { valueCode, valueLabel, type Term } from '@/lib/terms';
+import { argText, exactOf, kindOf, readArg, readList, type Names } from './cellText';
+import { plainNum } from './plainValue';
 import { FmtInput } from '@/components/ui/FmtInput';
 import { AddToList, isNewValue } from './AddToList';
-import { RemovedRow, type useLocalRemove } from '@/lib/listRemove';
+import { RemovedRow, toastChanged, type useLocalRemove } from '@/lib/listRemove';
 import type { Made } from '@/lib/topicMakes';
 import { MenuButton } from './MenuButton';
 import type { LineWords } from './lineWords';
@@ -78,7 +80,6 @@ const part = 'group/c relative inline-flex flex-wrap items-center gap-x-1.5';
 
 type Reason = { code: string; text: string; outcome: string; priority: number };
 const word = 'h-8 px-1 text-[14px] text-[#0f62fe] hover:underline';
-const leaveOnEnter = (e: React.KeyboardEvent<HTMLInputElement>) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } };
 
 /** Choose a term, or type a new name and add it as a term. */
 function TermPicker({ options, onPick, onCreate, placeholder = 'Choose data', onClose, emptyText = 'Type a name to add a term' }: {
@@ -128,11 +129,14 @@ export function RuleSentences({ def, onChange, shown, first, label, term, terms,
   gone: ReturnType<typeof useLocalRemove<Line>>; onRestore: (key: string) => void; onRemoveLine: (ri: number) => void; onCopyLine: (ri: number) => void;
   made?: Made[]; alsoSetBy?: (path: string) => { names: string[]; wins: string } | null; onLinkMade?: (path: string, name: string) => Promise<string>;
 }) {
-  const { toWords, toPaths, toResult, resultText, resultKind } = words;
+  const { toWords, toResult, resultText, resultKind } = words;
   // a result shows on the lines that set it; one just picked for a line shows there (empty) until it is typed
   const [shownOut, setShownOut] = useState<Set<string>>(() => new Set());
   const madeLabel = (p: string) => { const m = made.find(x => x.path === p); return m && !terms.some(t => t.path === p) ? m.label : null; };
   const inputs: any[] = def.inputs || []; const outputs: any[] = def.outputs || []; const rules: any[] = def.rules || [];
+  // what is known about each word, looked up once for all its conditions
+  const abouts = useMemo(() => new Map<string, Names>(), [terms, words, def.inputs]); // eslint-disable-line react-hooks/exhaustive-deps
+  const about = (name: string): Names => { let k = abouts.get(name); if (!k) { const vs = term(name)?.values || []; k = { show: valueLabel, read: v => valueCode(v, vs.length ? vs : undefined), exact: exactOf(vs, valueLabel), kind: kindOf(term(name)?.type || inputs.find(c => c.name === name)?.type), has: words.has, toPaths: words.toPaths }; abouts.set(name, k); } return k; };
   // which picker is open: "and" on the main group, "or" for a new group, a group index, a result or a reason
   const [adding, setAddingRaw] = useState<{ ri: number; to: 'and' | 'or' | number | 'result' | 'reason' | 'clear' | 'decision' } | null>(null);
   // opening a picker cancels a focus move still waiting from the condition just added (it used to close the picker again)
@@ -212,7 +216,7 @@ export function RuleSentences({ def, onChange, shown, first, label, term, terms,
         {kind === 'count' && <>
           <ValueCombo className={`${plain} w-[110px]`} value={COUNT_OPS.find(o => o.op === cm[1])?.label || 'is more than'} values={COUNT_OPS.map(o => o.label)} ariaLabel={`${items} count comparison`}
             onChange={l => { const o = COUNT_OPS.find(x => x.label === l); if (o) put(conds, `${o.op} ${cm[2] || '0'}`); }} />
-          <FmtInput className={`${plain} text-right w-[60px]`} value={cm[2] ?? '0'} aria-label={`${items} count`} onKeyDown={leaveOnEnter} onChange={v => put(conds, `${cm[1] || '>'} ${v}`)} />
+          <LeaveBox className={`${plain} text-right w-[60px]`} value={cm[2] ?? '0'} aria-label={`${items} count`} wrong={v => problemOf('SINCE', v, {})} onDone={v => put(conds, `${cm[1] || '>'} ${plainNum(v)}`)} />
         </>}
         <button type="button" aria-label={`Remove condition ${items}`} className={X} onClick={() => set('-')}>×</button>
       </span>
@@ -225,13 +229,26 @@ export function RuleSentences({ def, onChange, shown, first, label, term, terms,
     const isList = LIST_WORDS.includes(name);
     const isText = ['text', 'string', 'enum'].includes(String(term(name)?.type || ''));
     const isDate = !isList && isDateWord(name, term(name));
-    const ops = OP_TH.filter(o => (!HALF_OPEN.includes(o.value) || o.value === operator) && (isList ? LIST_OPS.includes(o.value) : !o.value.includes('C IN') && (isText || !TEXT_OPS.includes(o.value)) && (isDate || !DATE_OPS.includes(o.value))));
+    const known = isList ? { ...about(name), kind: 'text' as const } : about(name);
+    // what is typed, as the server reads it; text no comparison can use is kept as text
+    const arg = (op: string, v: string) => { const r = readArg(op, v, known); return 'arg' in r ? r.arg : v.trim(); };
+    // between is for numbers: a range of dates is two conditions, "is at least" and "is at most"
+    const ops = OP_TH.filter(o => ((!HALF_OPEN.includes(o.value) && (known.kind !== 'date' || !o.value.includes('BTW'))) || o.value === operator) && (isList ? LIST_OPS.includes(o.value) : !o.value.includes('C IN') && (isText || !TEXT_OPS.includes(o.value)) && (isDate || !DATE_OPS.includes(o.value))));
     const spec = OP_TH.find(o => o.value === operator) || ops[0];
     const t0 = term(name);
     // the reasons so far take reason codes, the outcomes so far take outcomes
     const t: Term | undefined = name === 'reasons so far' ? { ...(t0 || {} as any), path: name, term: name, type: 'text', values: reasons.map(x => x.code) }
       : name === 'outcomes so far' ? { ...(t0 || {} as any), path: name, term: name, type: 'text', values: Array.from(new Set(reasons.map(x => x.outcome).filter(Boolean))) } : t0;
     const put = (op: string, a: any[]) => set(formatCellExpression(op, a));
+    // another comparison keeps the value, written the way that comparison stores it
+    const compare = (o: { value: string; args: number }) => {
+      const a = argText(operator, args[0], known); const list = o.value === 'IN' || o.value === '!IN'; const many = list && !/IN$/.test(operator) && a ? readList(a, known) : null;
+      if (many && 'problem' in many) { toastChanged(many.problem); return; }
+      put(o.value, o.args === 2 ? [a, args[1] ?? ''] : [many ? many.list.join(', ') : a ? arg(o.value, a) : '']); if (o.args > 0 && ri >= 0) setFocusAt({ ri, key, part: 1 });
+    };
+    const box = (k: 0 | 1, name: string) => { const a = args[k] ?? ''; const text = argText(operator, a, known);
+      return <LeaveBox className={`${plain} text-right`} plain={known.kind === 'date'} value={toWords(text)} aria-label={name} wrong={v => problemOf(operator, v, known)} onDone={v => put(operator, spec.args === 2 ? (k ? [args[0] ?? '', arg(operator, v)] : [arg(operator, v), args[1] ?? '']) : [arg(operator, v)])} />; };
+    const shown = argText(operator, args[0], known); const cantRead = shown ? problemOf(operator, shown, known) : '';
     // a value the word does not allow (its allowed values or value set); formulas and dates like "180 days ago" are not checked
     // only a value set is a closed list; values seen in imported samples are suggestions, numbers are never checked
     const notKnown = (v: any) => { const x = String(v ?? '').trim(); if (terms.some(w => w.path === x || w.term?.toLowerCase() === x.toLowerCase())) return false; const vs = t?.values || []; return !!x && !!(t?.valueSetId || t?.valueSet) && isNaN(Number(x.replace(/,/g, ''))) && vs.length > 0 && !/^GROUP:/i.test(x) && !/[*/+×÷()]|\s-\s|\bago$|^today$|^in \d/i.test(x) && !vs.includes(x) && !vs.some(o => valueLabel(o).toLowerCase() === x.toLowerCase()); };
@@ -241,27 +258,27 @@ export function RuleSentences({ def, onChange, shown, first, label, term, terms,
         <span className="inline-block">
           {/* typed or picked with the arrow keys; no page jump */}
           <ValueCombo className={`${plain} w-[120px]`} value={isList && spec.value === '=' ? 'contains' : isList && spec.value === '!=' ? 'does not contain' : spec.label} values={ops.map(o => o.label)} ariaLabel={`${label(name)} comparison`}
-            onChange={l => { const o = ops.find(x => x.label === l) || ops.find(x => x.label.toLowerCase().startsWith(l.toLowerCase())); if (o) { put(o.value, o.args === 2 ? [args[0] ?? '', args[1] ?? ''] : [args[0] ?? '']); if (o.args > 0 && ri >= 0) setFocusAt({ ri, key, part: 1 }); } }} />
+            onChange={l => { const o = ops.find(x => x.label === l) || ops.find(x => x.label.toLowerCase().startsWith(l.toLowerCase())); if (o) compare(o); }} />
         </span>
         {(operator === 'IN' || operator === '!IN') ? (() => {
           // one of several values: each value a removable piece, Enter adds the next one
           const vals = String(args[0] ?? '').split(',').map(x => x.trim()).filter(Boolean);
           return <>
             {vals.map((v, k) => <span key={v} className="inline-flex items-center"><Chip className={notKnown(v) ? '!text-[#da1e28] !border-[#da1e28]' : ''} title={notKnown(v) ? `${v} is not one of the values of ${label(name)}` : undefined}>{valueLabel(v)}</Chip><button type="button" aria-label={`Remove ${v}`} className="h-6 w-5 text-[#8d8d8d] hover:text-[#da1e28]" onClick={() => put(operator, [vals.filter((_, i) => i !== k).join(', ')])}>×</button></span>)}
-            <ValueCombo clearOnPick className={`${plain} min-w-[90px]`} value="" placeholder={vals.length ? 'another' : 'value'} values={(t?.values || []).filter(x => !vals.includes(x))} ariaLabel={`${label(name)} value`}
-              onChange={v => { const add = v.split(',').map(x => x.trim()).filter(Boolean); if (add.length) put(operator, [Array.from(new Set([...vals, ...add])).join(', ')]); }} />
+            <ValueCombo clearOnPick className={`${plain} min-w-[90px]`} value="" placeholder={vals.length ? 'another' : 'value'} values={(t?.values || []).filter(x => !vals.includes(x) && !x.includes(','))} ariaLabel={`${label(name)} value`}
+              onChange={v => { if (!v.trim()) return; const add = readList(v, { ...known, codes: true }); if ('problem' in add) toastChanged(`Not added. ${add.problem}`); else put(operator, [Array.from(new Set([...vals, ...add.list])).join(', ')]); }} />
             {t0 && vals.filter(v => isNewValue(v, t0, terms)).map(v => <AddToList key={`add-${v}`} value={v} term={t0} />)}
           </>;
         })()
-        : DATE_OPS.includes(spec.value) ? <><FmtInput className={`${plain} text-right w-[70px]`} value={args[0] ?? ''} aria-label={`${label(name)} number`} onKeyDown={leaveOnEnter} onChange={v => put(operator, [v])} />
+        : DATE_OPS.includes(spec.value) ? <><LeaveBox className={`${plain} text-right w-[70px]`} value={args[0] ?? ''} aria-label={`${label(name)} number`} wrong={v => problemOf(operator, v, known)} onDone={v => put(operator, [arg(operator, v)])} />
             <span className="text-[#525252]">{/MONTHS/.test(spec.value) ? 'months' : 'days'}{/^SINCE/.test(spec.value) ? ' ago' : ''}</span></>
         : spec.args >= 1 && ((t?.type === 'enum' || t?.type === 'text' || t?.type === 'string' || t?.values?.length) && spec.args === 1
-          ? <><ValueCombo className={`${plain} min-w-[90px] ${notKnown(args[0]) ? '!text-[#da1e28] !border-[#da1e28]' : ''}`} value={toWords(args[0] ?? '')} values={t?.values || []} ariaLabel={`${label(name)} value`} onChange={v => put(operator, [toPaths(v)])} />
+          ? <><ValueCombo className={`${plain} min-w-[90px] ${notKnown(args[0]) || cantRead ? '!text-[#da1e28] !border-[#da1e28]' : ''}`} value={known.exact?.has(shown) ? shown : toWords(shown)} values={t?.values || []} ariaLabel={`${label(name)} value`} onChange={v => put(operator, [v.trim() ? arg(operator, v) : ''])} />
               {/* said in the box's tip and to screen readers, so the line does not move */}
-              {notKnown(args[0]) && <span role="status" className="sr-only">not a value of {label(name)}</span>}
+              {(notKnown(args[0]) || cantRead) && <span role="status" className="sr-only">{cantRead || `not a value of ${label(name)}`}</span>}
               {t0 && isNewValue(args[0], t0, terms) && <AddToList value={String(args[0]).trim()} term={t0} />}</>
-          : spec.args >= 1 && <FmtInput className={`${plain} text-right`} value={toWords(args[0] ?? '')} aria-label={`${label(name)} value`} onKeyDown={leaveOnEnter} onChange={v => put(operator, spec.args === 2 ? [toPaths(v), args[1] ?? ''] : [toPaths(v)])} />)}
-        {spec.args === 2 && <><span>{TO[spec.value] || 'and'}</span><FmtInput className={`${plain} text-right`} value={args[1] ?? ''} aria-label={`${label(name)} to`} onKeyDown={leaveOnEnter} onChange={v => put(operator, [args[0] ?? '', v])} /></>}
+          : spec.args >= 1 && box(0, `${label(name)} value`))}
+        {spec.args === 2 && <><span>{TO[spec.value] || 'and'}</span>{box(1, `${label(name)} to`)}</>}
         {spec.args >= 1 && t?.unit && <span className="text-[#525252]">{t.unit}</span>}
         <button type="button" aria-label={`Remove condition ${label(name)}`} className={X} onClick={() => set('-')}>×</button>
       </span>
@@ -322,7 +339,7 @@ export function RuleSentences({ def, onChange, shown, first, label, term, terms,
             return [{ key: `o${oi}`, node: <>
               <Chip title={also ? `Also set by ${also.names.join(', ')} · the later step wins (${also.wins})` : undefined}
                 className={also ? '!border-[#f1c21b]' : ''}>{label(o.name)}</Chip><span>=</span>
-              <ResultBox className={`${plain} text-right ${kind === 'unknown' ? '!text-[#da1e28] !border-[#da1e28]' : kind === 'word' ? 'underline' : ''}`} value={resultText(cell)} aria-label={`${label(o.name)} result`}
+              <LeaveBox className={`${plain} text-right ${kind === 'unknown' ? '!text-[#da1e28] !border-[#da1e28]' : kind === 'word' ? 'underline' : ''}`} value={resultText(cell)} aria-label={`${label(o.name)} result`}
                 title={kind === 'unknown' ? 'Not a word: put text in quotes, or pick a word' : kind === 'word' ? 'The value of this word' : kind === 'text' ? 'Text' : undefined}
                 onDone={v => setCell(ri, 'outputs', oi, toResult(v))} />
               {t?.unit && <span className="text-[#525252]">{t.unit}</span>}
@@ -392,9 +409,15 @@ export function RuleSentences({ def, onChange, shown, first, label, term, terms,
   );
 }
 
-/** A result is read when it is left: "max loan × 2" half typed is not a result yet. */
-function ResultBox({ value, onDone, className, ...rest }: { value: string; onDone: (v: string) => void; className?: string; title?: string; 'aria-label': string }) {
-  const [draft, setDraft] = useState<string | null>(null);
-  return <FmtInput {...rest} className={className} value={draft ?? value} onChange={setDraft} onBlur={() => { const d = draft; setDraft(null); if (d !== null && d !== value) onDone(d); }}
-    onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } if (e.key === 'Escape' && draft !== null) { e.preventDefault(); e.stopPropagation(); setDraft(null); } }} />;
+const problemOf = (op: string, text: string, n: Names) => { const r = readArg(op, text, n); return 'problem' in r ? r.problem : ''; };
+/** A value or a result is read when it is left: "max loan × 2" half typed is not a result yet, and the 1 of 18,000 is no
+ *  value. Text that can't be read stays in the box, marked with the reason, and is not saved; Escape puts the old one back. */
+function LeaveBox({ value, onDone, wrong, className, title, ...rest }: { value: string; onDone: (v: string) => void; /** why this text can't be used; '' when it can */ wrong?: (v: string) => string; plain?: boolean; className?: string; title?: string; 'aria-label': string }) {
+  const [draft, setDraft] = useState<string | null>(null); const [left, setLeft] = useState(false);
+  // half typed is not wrong yet; what is stored and can't be read is
+  const bad = wrong ? (draft === null ? (value ? wrong(value) : '') : left ? wrong(draft) : '') : '';
+  return <><FmtInput {...rest} raw title={bad || title} aria-invalid={!!bad || undefined} className={`${className || ''} ${bad ? '!text-[#da1e28] !border-[#da1e28]' : ''}`} value={draft ?? value} onChange={v => { setDraft(v); setLeft(false); }}
+    onBlur={() => { const d = draft; if (d === null) return; if (d !== value && wrong?.(d)) { setLeft(true); return; } setDraft(null); if (d !== value) onDone(d); }}
+    onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } if (e.key === 'Escape' && draft !== null) { e.preventDefault(); e.stopPropagation(); setDraft(null); } }} />
+    {bad && draft !== null && <span role="status" className="text-[13px] text-[#da1e28]">{bad}. Not saved</span>}</>;
 }

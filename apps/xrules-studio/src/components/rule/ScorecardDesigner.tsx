@@ -9,16 +9,15 @@ import { toastRemoved } from '@/lib/listRemove';
 import { useTerms } from '@/lib/terms';
 import { BOXED, EditText, FIELD } from './EditText';
 import { MenuButton } from './MenuButton';
-import { putBack, readValue, setAt, valueText, without } from './plainValue';
+import { isNumText, putBack, readValue, setAt, threeDigits, valueText, without } from './plainValue';
 import { Locked, useReadOnly } from './ReadOnly';
-import { byScore, matchText, mostPoints, readMatch, scoreOf } from './scorecardDef';
+import { bandCodes, byScore, matchText, mostPoints, readMatch, scoreOf } from './scorecardDef';
 import { useOpenCase, useOpenRule } from './useOpenCase';
 import { ValueCombo } from './ValueCombo';
 import { ValuesFrom } from './ValuesFrom';
 
 const td = 'h-9 p-0 border-b border-[#e0e0e0]'; const th = '!px-2 text-left bg-[#e0e0e0] whitespace-nowrap';
 const hover = 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 aria-expanded:opacity-100';
-const isNumber = (t: string) => t.trim() !== '' && !isNaN(Number(t.replace(/,/g, '')));
 const toNumber = (t: string) => Number(t.replace(/,/g, ''));
 
 export function ScorecardDesigner({ definition, onChange }: { definition: any; onChange: (next: any) => void }) {
@@ -74,8 +73,8 @@ export function ScorecardDesigner({ definition, onChange }: { definition: any; o
                   {bands.map((b, bi) => { const hit = known && s.bands[ai] === bi; const at = `${label(a.name)}, band ${bi + 1}`; return (
                     <tr key={bi} data-band={`${ai}.${bi}`} className="group hover:!bg-transparent">
                       {bi === 0 && nameCell(a, ai, bands.length)}
-                      <td className={`${td} ${hit ? 'bg-[#edf5ff] shadow-[inset_3px_0_0_#0f62fe]' : ''}`}><EditText value={matchText(b.match)} aria-label={at} placeholder="value" className={`${FIELD} !h-9`} ok={t => readMatch(t) !== null} onDone={t => onBands(ai, xs => setAt(xs, bi, { match: readMatch(t) }))} />{hit && <span className="sr-only">Used by these values</span>}</td>
-                      <td className={`${td} ${hit ? 'bg-[#edf5ff] font-semibold' : ''}`}><EditText value={String(b.points ?? 0)} aria-label={`Points, ${at}`} inputMode="decimal" className={`${FIELD} !h-9 text-right`} ok={isNumber} onDone={t => onBands(ai, xs => setAt(xs, bi, { points: toNumber(t) }))} /></td>
+                      <td className={`${td} ${hit ? 'bg-[#edf5ff] shadow-[inset_3px_0_0_#0f62fe]' : ''}`}><BandBox match={b.match} name={at} codes={bandCodes(bands, bi)} onDone={match => onBands(ai, xs => setAt(xs, bi, { match }))} />{hit && <span className="sr-only">Used by these values</span>}</td>
+                      <td className={`${td} ${hit ? 'bg-[#edf5ff] font-semibold' : ''}`}><EditText value={String(b.points ?? 0)} aria-label={`Points, ${at}`} inputMode="decimal" className={`${FIELD} !h-9 text-right`} ok={isNumText} onDone={t => onBands(ai, xs => setAt(xs, bi, { points: toNumber(t) }))} /></td>
                       {!readOnly && <td className={td}><MenuButton label={`Change ${at}`} className={`h-9 w-10 flex items-center justify-center hover:bg-[#e0e0e0] ${hover}`} items={[{ label: 'Add band below', onClick: () => addBand(ai, bi + 1) }, { label: 'Remove band', onClick: () => removeBand(ai, bi), danger: true }]} /></td>}
                     </tr>); })}
                 </tbody>); })}
@@ -88,7 +87,7 @@ export function ScorecardDesigner({ definition, onChange }: { definition: any; o
             <thead><tr className="bg-[#e0e0e0]"><th scope="col" className={`${th} !text-right`} style={{ width: 96 }}>Score from</th><th scope="col" className={th}>Decision</th>{!readOnly && <th className="!px-0" style={{ width: 40 }}><span className="sr-only">Actions</span></th>}</tr></thead>
             <tbody>{byScore(thresholds).map(({ t, i }) => { const hit = known && s.threshold === i; const bg = hit ? 'bg-[#edf5ff]' : ''; return (
               <tr key={i} data-threshold={i} className="group hover:!bg-transparent">
-                <td className={`${td} ${bg} ${hit ? 'shadow-[inset_3px_0_0_#0f62fe]' : ''}`}><EditText value={String(t.score ?? 0)} aria-label={`Score from, ${valueText(t.decision) || 'new threshold'}`} inputMode="decimal" className={`${FIELD} !h-9 text-right`} ok={isNumber} onDone={x => onThresholds(xs => setAt(xs, i, { score: toNumber(x) }))} /></td>
+                <td className={`${td} ${bg} ${hit ? 'shadow-[inset_3px_0_0_#0f62fe]' : ''}`}><EditText value={String(t.score ?? 0)} aria-label={`Score from, ${valueText(t.decision) || 'new threshold'}`} inputMode="decimal" className={`${FIELD} !h-9 text-right`} ok={isNumText} onDone={x => onThresholds(xs => setAt(xs, i, { score: toNumber(x) }))} /></td>
                 <td className={`${td} ${bg}`}><EditText value={valueText(t.decision)} aria-label={`Decision from score ${t.score}`} placeholder="Decision" title={valueText(t.decision) || undefined} className={`${FIELD} !h-9 ${hit ? 'font-semibold' : ''}`} onDone={x => onThresholds(xs => setAt(xs, i, { decision: readValue(x) }))} />{hit && <span className="sr-only">Given for these values</span>}</td>
                 {!readOnly && <td className={td}><MenuButton label={`Change threshold ${t.score}`} className={`h-9 w-10 flex items-center justify-center hover:bg-[#e0e0e0] ${hover}`} items={[{ label: 'Remove threshold', onClick: () => removeThreshold(i), danger: true }]} /></td>}
               </tr>); })}
@@ -103,4 +102,12 @@ export function ScorecardDesigner({ definition, onChange }: { definition: any; o
       </div>
     </div>
   );
+}
+
+/** One band. "100,200" can be one number or two codes: it is read as the number, and the line under it offers the other. */
+function BandBox({ match, name, codes, onDone }: { match: any; name: string; codes: boolean; onDone: (match: any) => void }) {
+  const [asked, setAsked] = useState<{ was: any; list: any } | null>(null); const both = asked && match?.eq === asked.was ? asked : null;
+  return <><EditText value={matchText(match)} aria-label={name} placeholder="value" className={`${FIELD} !h-9`} ok={t => readMatch(t, codes) !== null}
+    onDone={t => { const m = readMatch(t, codes); setAsked(!codes && threeDigits(t) ? { was: m.eq, list: readMatch(t, true) } : null); onDone(m); }} />
+    {both && <div role="status" className="px-2 pb-1 text-[13px] text-[#525252]">Read as {Number(both.was).toLocaleString('en-US')} <button type="button" className="h-6 px-1 text-[#0f62fe] hover:underline" onClick={() => { setAsked(null); onDone(both.list); }}>Use as a list</button></div>}</>;
 }

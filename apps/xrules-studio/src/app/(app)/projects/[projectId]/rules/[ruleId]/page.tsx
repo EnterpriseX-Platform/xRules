@@ -119,7 +119,7 @@ function RulePage({ rule, projectId }: { rule: any; projectId: string }) {
           <CasePanel projectId={projectId} topicId={rule.topicId} rule={rule} decisions={topic?.decisions} runs={runs} caseId={caseId} onOpen={id => go('definition', { case: id })} onCases={() => go('test')} />
         </div>}>{editor}</WorkArea>
     ))}
-    {(tested || tab === 'test') && <div className={tab === 'test' ? '' : 'hidden'}><TestPanel projectId={projectId} rule={rule} headSlot={testSlot} /></div>}
+    {(tested || tab === 'test') && <div className={tab === 'test' ? '' : 'hidden'}><TestPanel projectId={projectId} rule={rule} canWrite={mayEdit} headSlot={testSlot} /></div>}
     {tab === 'versions' && <RuleHistory rule={rule} projectId={projectId} from={num('from')} to={num('to')} onCompare={x => go('versions', x ? { from: x.from, to: x.to } : { from: null, to: null })} />}
     {details && <RuleDetails rule={rule} projectId={projectId} part={details} readOnly={readOnly} onPart={p => go(tab, { details: p })} onClose={() => go(tab)} />}
   </>);
@@ -215,12 +215,12 @@ function DefinitionTab({ rule, projectId, onSaved }: { rule: any; projectId: str
   }
   if (t === 'DECISION_TREE') {
     return (
-      <Locked><TreeDesigner
+      <TreeDesigner
         definition={rule.definition}
         inputSchema={rule.inputSchema}
         outputSchema={rule.outputSchema}
         onChange={(def) => mut.mutate({ definition: def })}
-      /></Locked>
+      />
     );
   }
   if (t === 'FORMULA' && (Array.isArray(rule.definition?.lines) || !rule.definition?.code)) {

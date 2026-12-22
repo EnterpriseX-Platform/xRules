@@ -5,6 +5,9 @@ type Word = { term: string; path: string; type?: string };
 const lc = (x: string) => x.toLowerCase();
 const NOT_DATA = /^(no\.?|reasons?)$/i;
 
+/** The rows under the titles that hold anything. */
+export const sheetLines = (sheet: any[][]): any[][] => sheet.slice(1).filter(v => v.some(x => x !== null && x !== undefined && String(x).trim() !== ''));
+
 /** `made`: column title → path of a word just created for it. Titles nobody knows come back in `unknown` unless left out. */
 export function linesFromSheet(def: TableDef, sheet: any[][], mode: 'replace' | 'add', o: { label: (p: string) => string; terms: Word[]; toPaths?: (v: string) => string; made?: Record<string, string>; leaveOut?: boolean }): { unknown?: string[]; def?: TableDef } {
   const { label, terms, toPaths = v => v, made = {} } = o;
@@ -22,7 +25,7 @@ export function linesFromSheet(def: TableDef, sheet: any[][], mode: 'replace' | 
   // a column of the decision that the sheet leaves out keeps what the line had; on a new line it reads "any" or blank
   const ic = cols.map(c => at(colName(c))), oc = outputs.map(c => at(colName(c))), rc = head.findIndex(h => /^reasons?$/i.test(h)), no = head.findIndex(h => /^no\.?$/i.test(h));
   const old = new Map(mode === 'replace' ? rules.map((r, i) => [i + 1, r] as [number, Line]) : []); const used = new Set<string>();
-  const rows: Line[] = sheet.slice(1).filter(v => v.some(x => x !== null && x !== undefined && String(x).trim() !== '')).map(v => {
+  const rows: Line[] = sheetLines(sheet).map(v => {
     const prev: Line = (no >= 0 && old.get(Number(v[no]))) || {};
     // a line copied in the sheet carries the number of the line it came from: it is a line of its own
     const id = prev.id && !used.has(prev.id) ? prev.id : newId(); used.add(id);

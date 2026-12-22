@@ -20,7 +20,8 @@ import { useTestAddress } from './kept';
 
 const expOf = (c: any) => (Array.isArray(c.expectations) ? c.expectations : []).filter((e: any) => e?.kind === 'equals' && e.path && e.path !== '$').map((e: any) => ({ path: strip(e.path), value: e.value }));
 
-export function TestPanel({ projectId, rule, topic, headSlot, onSaveBaseline }: { projectId: string; rule?: any; topic?: any;
+export function TestPanel({ projectId, rule, topic, canWrite = true, headSlot, onSaveBaseline }: { projectId: string; rule?: any; topic?: any;
+  /** may add and change cases; everyone may run them */ canWrite?: boolean;
   /** the place in the page's head for this tab's one filled button; without it the button is in the toolbar */ headSlot?: HTMLElement | null; onSaveBaseline?: () => void }) {
   const { label } = useTerms(projectId); const qc = useQueryClient(); const addr = useTestAddress();
   const topicId: string | undefined = rule ? rule.topicId || undefined : topic?.id;
@@ -28,8 +29,9 @@ export function TestPanel({ projectId, rule, topic, headSlot, onSaveBaseline }: 
   const rules: any[] = useMemo(() => (topic?.decisions || []).filter((d: any) => d.kind !== 'flow'), [topic]);
 
   // one source of cases: a rule in a product uses the product's cases (what Definition counts); its own cases follow
-  const { data: topicCases = [] } = useTestCases('topic', topicId);
-  const { data: ruleCases = [] } = useTestCases('rule', rule?.id);
+  const { data: topicCases = [], isFetched: topicKnown } = useTestCases('topic', topicId);
+  const { data: ruleCases = [], isFetched: ruleKnown } = useTestCases('rule', rule?.id);
+  const casesKnown = (!topicId || topicKnown) && (!rule || ruleKnown);
   const saved: SCase[] = useMemo(() => [
     ...(topicCases as any[]).filter(c => !c._removed).map(c => ({ id: c.id, name: c.name, input: c.input || {}, scope: 'topic' as const, expect: expOf(c), status: c.lastStatus })),
     ...(ruleCases as any[]).filter(c => !c._removed).map(c => ({ id: c.id, name: c.name, input: c.input || {}, scope: 'rule' as const, expect: expOf(c), status: c.lastStatus })),
@@ -43,22 +45,22 @@ export function TestPanel({ projectId, rule, topic, headSlot, onSaveBaseline }: 
 
   const own = useTryOwn({ projectId, ...(rule ? { ruleId: rule.id } : { topicId }) });
   const names = saved.filter(c => c.scope === (rule ? 'rule' : 'topic')).map(c => c.name);
-  const try_ = { title: rule && topicId ? 'Your own input, this rule alone' : 'Your own input', actions: <TryOwnButtons own={own} />, body: <TryOwnBody own={own} fields={fields} label={label} decisions={topic?.decisions} names={names} /> };
+  const try_ = { title: rule && topicId ? 'Your own input, this rule alone' : 'Your own input', actions: <TryOwnButtons own={own} />, body: <TryOwnBody own={own} fields={fields} label={label} decisions={topic?.decisions} names={names} canKeep={canWrite} /> };
 
   // a rule's own cases, run with the rule alone
   const runRule = useMutation({ meta: { silent: true }, mutationFn: () => api.post(`/platform/tests/target/rule/${rule.id}/run`, {}), onSuccess: () => { qc.invalidateQueries({ queryKey: ['test-sheet', 'rule', rule.id] }); qc.invalidateQueries({ queryKey: ['case-runs'] }); } });
   const ownCases = rule ? saved.filter(c => c.scope === 'rule') : [];
-  const sheet = rule && <TestSheet targetType="rule" targetId={rule.id} inputs={inputFieldsOf(rule)} outputs={outputFieldsOf(rule)} projectId={projectId} hideRun />;
+  const sheet = rule && <TestSheet targetType="rule" targetId={rule.id} inputs={inputFieldsOf(rule)} outputs={outputFieldsOf(rule)} projectId={projectId} canWrite={canWrite} hideRun />;
 
   const switcher = <Segments label="Test view" value={addr.compare ? 'compare' : 'cases'} options={[{ value: 'cases', label: 'Cases' }, { value: 'compare', label: 'Compare' }]}
     onChange={v => addr.set({ compare: v === 'cases' ? null : topic ? 'baseline' : 'rule', case: null, ...(v === 'cases' && { rule: null, now: null, with: null, data: null }) })} />;
 
-  if (addr.compare) return <ComparePanel projectId={projectId} rule={rule} topic={topic} rules={rules} saved={saved} own={own} fields={fields} label={label} switcher={switcher} headSlot={headSlot} onSaveBaseline={onSaveBaseline} />;
+  if (addr.compare) return <ComparePanel projectId={projectId} rule={rule} topic={topic} rules={rules} saved={saved} casesKnown={casesKnown} own={own} fields={fields} label={label} switcher={switcher} headSlot={headSlot} onSaveBaseline={onSaveBaseline} />;
   const failed = runRule.error ? <div className="mb-4"><Notice kind="error">{String((runRule.error as any).message)}</Notice></div> : null;
 
   if (topicId) return (
     <div className="space-y-8">
-      <TopicTests projectId={projectId} topicId={topicId} address own={try_} switcher={switcher} headSlot={headSlot} decisions={topic?.decisions} onRun={ownCases.length ? () => runRule.mutate() : undefined}
+      <TopicTests projectId={projectId} topicId={topicId} canWrite={canWrite} address own={try_} switcher={switcher} headSlot={headSlot} decisions={topic?.decisions} onRun={ownCases.length ? () => runRule.mutate() : undefined}
         outputs={(topic?.decisions || (rule ? [rule] : [])).flatMap(madeBy).map((n: string) => ({ path: n, name: n }))} />
       {failed}
       {rule && ownCases.length > 0 && <section><h2 className="m-0 mb-2 text-[16px] text-[#161616]">Cases of this rule alone</h2>{sheet}</section>}

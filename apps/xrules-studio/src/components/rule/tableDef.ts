@@ -1,5 +1,6 @@
 // What each edit of a decision table saves. Every function takes the definition as it is and gives it back with that one
 // change, so what the open view does not show (run for each, reasons, notes, "or" groups) is never dropped.
+import { isDateArg, kindOf } from './cellText';
 import { parseCellExpression, formatCellExpression } from './operators';
 import { tableChecks, type Finding } from './tableChecks';
 
@@ -45,6 +46,28 @@ export const setLine = (def: TableDef, ri: number, p: Partial<Line>): TableDef =
 export const setCell = (def: TableDef, ri: number, side: Side, ci: number, v: any): TableDef =>
   setLine(def, ri, { [side]: Object.assign(fill(def.rules?.[ri]?.[side], def[side]?.length || 0, EMPTY[side]), { [ci]: v }) });
 
+/** A range of dates is two conditions of the line: the cell opens it (>=, >) and a further condition on the same word closes
+ *  it (<=, <). Its place among the further conditions, or -1 when the cell opens no range. */
+export function closesAt(r: Line, col: any, cell: any): number {
+  if (r.match === 'any' || kindOf(col?.type) === 'number') return -1;
+  const end = (c: any, op: RegExp) => { const p = parseCellExpression(c); return op.test(p.operator) && isDateArg(p.args[0]); };
+  return end(cell, /^>=?$/) ? (r.more || []).findIndex(m => m.name === colName(col) && end(m.cell, /^<=?$/)) : -1;
+}
+/** A condition typed in a cell, with the second one a range of dates needs; the one the old range had goes with it. */
+export function setCond(def: TableDef, ri: number, ci: number, cell: any, upTo?: string): TableDef {
+  const r = def.rules?.[ri]; const next = setCell(def, ri, 'inputs', ci, cell); if (!r) return next;
+  const col = def.inputs?.[ci]; const at = closesAt(r, col, r.inputs?.[ci]); if (at < 0 && !upTo) return next;
+  const more = [...(r.more || []).filter((_, i) => i !== at), ...(upTo ? [{ name: colName(col), cell: upTo }] : [])];
+  return setLine(next, ri, { more: more.length ? more : undefined });
+}
+/** What decides a line beside its cells, in words; empty when every cell must hold and there is nothing more. */
+export function alsoWhen(r: Line, cols: any[], say: (name: string, cell: any) => string): string {
+  const shown = new Set(cols.map((c, i) => closesAt(r, c, r.inputs?.[i]))); const any = r.match === 'any';
+  return [...(any && (r.inputs || []).filter(c => !isAny(c)).length > 1 ? ['any one of the conditions on the left'] : []),
+    ...(r.more || []).filter((_, i) => !shown.has(i)).map(m => `${any ? 'or' : 'and'} ${say(m.name, m.cell)}`),
+    ...(r.or || []).map(g => `or ${Object.entries(g.when || {}).map(([n, c]) => say(n, c)).join(g.match === 'any' ? ' or ' : ' and ')}`)].join('; ');
+}
+
 /** A new line, before the "Otherwise" line at the end. An empty line already waiting is used instead of adding another. */
 export function addLine(def: TableDef, kind: 'line' | 'else' = 'line', id = newId()): { def: TableDef; at: number } {
   const rules = def.rules || []; const outputs = (def.outputs || []).map(() => null); const cols = def.inputs || [];
@@ -85,19 +108,22 @@ export function setColumn(def: TableDef, side: Side, ci: number, p: { name?: str
   // the label belongs to the field the column had; the order the conditions are read in goes by name
   const { label, ...rest } = cols[ci] || {};
   const next = { ...def, [side]: cols.map((c, i) => (i === ci ? { ...rest, ...(name === was && label !== undefined ? { label } : {}), name, type: p.type || rest.type || 'string' } : c)) };
-  return side === 'inputs' && name !== was ? { ...next, rules: (def.rules || []).map(r => (r.seq?.includes(was) ? { ...r, seq: r.seq.map(s => (s === was ? name : s)) } : r)) } : next;
+  if (side !== 'inputs' || name === was) return next;
+  return { ...next, rules: (def.rules || []).map(r => { const end = closesAt(r, cols[ci], r.inputs?.[ci]);
+    return { ...r, ...(r.seq?.includes(was) ? { seq: r.seq.map(s => (s === was ? name : s)) } : {}), ...(end >= 0 ? { more: r.more!.map((m, i) => (i === end ? { ...m, name } : m)) } : {}) }; }) };
 }
-export type GoneColumn = { side: Side; at: number; column: any; cells: { id?: string; cell: any }[] };
+export type GoneColumn = { side: Side; at: number; column: any; cells: { id?: string; cell: any; /** the condition that closed its range of dates */ upTo?: { name: string; cell: any } }[] };
 export function removeColumn(def: TableDef, side: Side, ci: number): { def: TableDef; gone: GoneColumn } {
-  const rules = def.rules || [];
-  return { def: { ...def, [side]: (def[side] || []).filter((_, i) => i !== ci), rules: rules.map(r => ({ ...r, [side]: (r[side] || []).filter((_: any, i: number) => i !== ci) })) },
-    gone: { side, at: ci, column: (def[side] || [])[ci], cells: rules.map(r => ({ id: r.id, cell: r[side]?.[ci] })) } };
+  const rules = def.rules || []; const col = (def[side] || [])[ci]; const end = (r: Line) => (side === 'inputs' ? closesAt(r, col, r.inputs?.[ci]) : -1);
+  return { def: { ...def, [side]: (def[side] || []).filter((_, i) => i !== ci), rules: rules.map(r => { const e = end(r); return { ...r, [side]: (r[side] || []).filter((_: any, i: number) => i !== ci), ...(e >= 0 ? { more: r.more!.filter((_, i) => i !== e) } : {}) }; }) },
+    gone: { side, at: ci, column: col, cells: rules.map(r => { const e = end(r); return { id: r.id, cell: r[side]?.[ci], ...(e >= 0 ? { upTo: r.more![e] } : {}) }; }) } };
 }
 export function restoreColumn(def: TableDef, g: GoneColumn): TableDef {
   const cols = def[g.side] || []; const at = Math.min(g.at, cols.length);
-  const cellOf = (r: Line, i: number) => { const hit = r.id ? g.cells.find(c => c.id === r.id) : g.cells[i]; return hit?.cell === undefined ? EMPTY[g.side] : hit.cell; };
+  const was = (r: Line, i: number) => (r.id ? g.cells.find(c => c.id === r.id) : g.cells[i]);
+  const cellOf = (r: Line, i: number) => { const cell = was(r, i)?.cell; return cell === undefined ? EMPTY[g.side] : cell; };
   return { ...def, [g.side]: [...cols.slice(0, at), g.column, ...cols.slice(at)],
-    rules: (def.rules || []).map((r, i) => { const xs = fill(r[g.side], cols.length, EMPTY[g.side]); return { ...r, [g.side]: [...xs.slice(0, at), cellOf(r, i), ...xs.slice(at)] }; }) };
+    rules: (def.rules || []).map((r, i) => { const xs = fill(r[g.side], cols.length, EMPTY[g.side]); const end = was(r, i)?.upTo; return { ...r, [g.side]: [...xs.slice(0, at), cellOf(r, i), ...xs.slice(at)], ...(end ? { more: [...(r.more || []), end] } : {}) }; }) };
 }
 
 // ---- reading many lines: what changed, what is found, where a line is
@@ -126,6 +152,24 @@ export function findLines(rules: Line[], q: string, texts: string[], only?: Map<
   const s = q.trim().toLowerCase();
   return rules.map((_, i) => i).filter(i => (!only || only.has(i)) && (!s || `${texts[i] || ''} ${rules[i].annotation || ''} ${(rules[i].reasons || []).join(' ')} ${JSON.stringify([rules[i].inputs, rules[i].outputs])}`.toLowerCase().includes(s)));
 }
+/** Lines found stay while they are edited: `held` has the ids found since the search was made and takes in those that match
+ *  now, so a line whose value no longer matches does not leave from under the person typing in it. */
+export function keepFound(rules: Line[], now: number[], held: Set<string>): number[] {
+  const at = new Set(now); now.forEach(i => { if (rules[i]?.id) held.add(rules[i].id!); });
+  return rules.map((_, i) => i).filter(i => at.has(i) || (!!rules[i].id && held.has(rules[i].id!)));
+}
+/** Every line with an id of its own; lines saved long ago may have none. */
+export const withIds = (def: TableDef): TableDef => ((def.rules || []).every(r => r.id) ? def : { ...def, rules: (def.rules || []).map(r => (r.id ? r : { ...r, id: newId() })) });
+/** Undo of an import: lines added are taken out again, lines replaced come back as they were. */
+export function undoImport(now: TableDef, before: TableDef, after: TableDef, mode: 'replace' | 'add'): TableDef {
+  if (mode === 'replace') return { ...now, inputs: before.inputs, outputs: before.outputs, rules: before.rules };
+  const old = new Set((before.rules || []).map(r => r.id)); const added = new Set((after.rules || []).filter(r => !old.has(r.id)).map(r => r.id));
+  const left: TableDef = { ...now, rules: (now.rules || []).filter(r => !added.has(r.id)) };
+  // a column the import brought goes too, unless a line that stays now uses it
+  const extra = (after.inputs || []).slice((before.inputs || []).length).map(colName);
+  return extra.reduce((d, n) => { const ci = (d.inputs || []).findIndex(c => colName(c) === n); return ci < 0 || (d.rules || []).some(r => !isAny(r.inputs?.[ci])) ? d : removeColumn(d, 'inputs', ci).def; }, left);
+}
+
 /** The page that holds line `ri` (0-based) of the lines shown; -1 when it is not among them. */
 export const pageOf = (shown: number[], ri: number, size = PAGE) => { const at = shown.indexOf(ri); return at < 0 ? -1 : Math.floor(at / size); };
 /** ?line=120 → 119; null when it is not a line of this rule. */

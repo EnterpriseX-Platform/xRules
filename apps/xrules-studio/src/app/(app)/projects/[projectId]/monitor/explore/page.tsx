@@ -43,8 +43,10 @@ export default function ExplorePage() {
 function Traces({ projectId }: { projectId: string }) {
   const sp = useSearchParams(); const router = useRouter(); const base = pageBase(projectId);
   const query = sp?.toString() || ''; const v = useMemo(() => readTraces(new URLSearchParams(query)), [query]);
-  const go = (patch: Partial<TraceView>) => router.replace(`${base}/monitor/explore?${tracesQuery({ ...v, ...patch })}`, { scroll: false });
   const [textIn, setTextIn] = useState(v.text); useEffect(() => setTextIn(v.text), [v.text]);
+  // the box is part of every address: a press right after typing comes before the address of the search has arrived
+  const go = (patch: Partial<TraceView>) => router.replace(`${base}/monitor/explore?${tracesQuery({ ...v, text: textIn.trim(), ...patch })}`, { scroll: false });
+  const clear = () => { setTextIn(''); go({ inc: {}, exc: {}, text: '' }); };
   const [live, setLive] = useState(false); const [tick, setTick] = useState(0);
   useEffect(() => { if (!live) return; const h = setInterval(() => setTick(t => t + 1), 5000); return () => clearInterval(h); }, [live]);
 
@@ -61,7 +63,7 @@ function Traces({ projectId }: { projectId: string }) {
     go(neg ? { exc: o } : { inc: o });
   };
   const zoom = (a: number, b: number) => go({ from: new Date(a).toISOString(), to: new Date(b).toISOString() });
-  const search = () => { if (textIn.trim() !== v.text) go({ text: textIn.trim() }); };
+  const search = () => { if (textIn.trim() !== v.text) go({}); };
   const outcomes: string[] = Array.from(new Set<string>((res?.breakdown?.outcome || []).map((x: any) => x.value)));
   const chips = [...Object.entries(v.inc).flatMap(([k, vs]) => vs.map(x => ({ k, x, neg: false }))), ...Object.entries(v.exc).flatMap(([k, vs]) => vs.map(x => ({ k, x, neg: true })))];
   const rows: any[] = res?.rows || []; const cols = traceColumns(rows, !!v.open);
@@ -80,15 +82,18 @@ function Traces({ projectId }: { projectId: string }) {
 
       <div className="flex flex-wrap items-center gap-2 mb-2">
         <input type="search" aria-label="Search decisions" placeholder="Search rule, reason, outcome, ID" className="input flex-1 min-w-[220px]" value={textIn} onChange={e => setTextIn(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') search(); }} onBlur={search} />
-        {sources.length > 1 && <div className="w-48"><Dropdown value={v.source || 'store'} onChange={s => go({ source: s === 'store' ? '' : s })} options={sources.map((s: any) => ({ value: s.name, label: s.label }))} /></div>}
+        {sources.length > 1 && <div className="w-48"><label htmlFor="ex-source" className="sr-only">Source: {sources.find((s: any) => s.name === (v.source || 'store'))?.label}</label><Dropdown id="ex-source" value={v.source || 'store'} onChange={s => go({ source: s === 'store' ? '' : s })} options={sources.map((s: any) => ({ value: s.name, label: s.label }))} /></div>}
         <AddFilter labels={labels} show={show} onAdd={toggle} />
+      </div>
+      {/* a line of their own, so that Add filter and its box stay at the right */}
+      {(chips.length > 0 || v.text) && <div className="flex flex-wrap items-center gap-2 mb-2">
         {chips.map(c => { const what = KEYS.find(x => x.key === c.k)?.label || c.k; return (
           <span key={`${c.neg}${c.k}${c.x}`} className="inline-flex items-center h-8 pl-3 pr-1 bg-[#e0e0e0] text-[13px] text-[#161616]">
             <span className="text-[#525252] mr-1">{what} {c.neg ? 'is not' : 'is'}</span>{show(c.k, c.x)}
             <button type="button" aria-label={`Remove filter ${what} ${show(c.k, c.x)}`} className="ml-1 h-6 w-6 hover:bg-[#c6c6c6]" onClick={() => toggle(c.k, c.x, c.neg)}>×</button>
           </span>); })}
-        {(chips.length > 0 || v.text) && <button type="button" className="h-10 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => go({ inc: {}, exc: {}, text: '' })}>Clear all</button>}
-      </div>
+        <button type="button" className="h-10 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={clear}>Clear all</button>
+      </div>}
       {error && <div className="mb-2"><Notice kind="error">{(error as Error).message}</Notice></div>}
 
       {!v.charts ? <>
@@ -100,7 +105,7 @@ function Traces({ projectId }: { projectId: string }) {
         </div>
         <WorkArea width={400} aside={v.open ? <TraceDetail projectId={projectId} ev={v.open} /> : null} asideTitle={v.open?.kind === 'simulation' ? 'Simulation row' : 'Trace'} asideKey={v.open?.id} onClose={() => go({ open: null })}>
           <Table search={false} head={cols.map(c => (c === 'ms' ? { label: c, right: true } : c))} empty={res && !rows.length ? <div className="px-4 py-4 flex flex-wrap items-center gap-4 text-[14px] text-[#525252]">No decisions in {rangeLabel(v).toLowerCase()}{chips.length || v.text ? ' with this filter' : ''}
-            {chips.length || v.text ? <Btn kind="ghost" onClick={() => go({ inc: {}, exc: {}, text: '' })}>Clear filter</Btn> : v.from !== 'now-30d' && <Btn kind="ghost" onClick={() => go({ from: 'now-30d', to: 'now' })}>Show the last 30 days</Btn>}</div> : res ? null : <></>}>
+            {chips.length || v.text ? <Btn kind="ghost" onClick={clear}>Clear filter</Btn> : v.from !== 'now-30d' && <Btn kind="ghost" onClick={() => go({ from: 'now-30d', to: 'now' })}>Show the last 30 days</Btn>}</div> : res ? null : <></>}>
             {rows.map(r => (
               <tr key={`${r.kind}:${r.id}`} aria-current={v.open?.id === r.id ? 'true' : undefined} onClick={() => openRow(r)} className="cursor-pointer hover:bg-[#f4f4f4]">
                 {cols.map(c => c === 'Time'
@@ -141,8 +146,8 @@ function AddFilter({ labels, show, onAdd }: { labels: any; show: (k: string, v: 
       {open && (
         <div className="absolute right-0 z-40 mt-1 bg-white border border-[#e0e0e0] shadow-[0_2px_6px_rgba(0,0,0,.2)] w-[420px] p-3 space-y-2">
           <div className="grid grid-cols-[1fr_120px] gap-2">
-            <Dropdown value={key} onChange={setKey} options={KEYS.map(k => ({ value: k.key, label: k.label }))} />
-            <Dropdown value={neg ? '!=' : '='} onChange={v => setNeg(v === '!=')} options={[{ value: '=', label: 'is' }, { value: '!=', label: 'is not' }]} />
+            <div className="min-w-0"><label htmlFor="ex-field" className="sr-only">Field: {KEYS.find(k => k.key === key)?.label}</label><Dropdown id="ex-field" value={key} onChange={setKey} options={KEYS.map(k => ({ value: k.key, label: k.label }))} /></div>
+            <div><label htmlFor="ex-is" className="sr-only">Condition: {neg ? 'is not' : 'is'}</label><Dropdown id="ex-is" value={neg ? '!=' : '='} onChange={v => setNeg(v === '!=')} options={[{ value: '=', label: 'is' }, { value: '!=', label: 'is not' }]} /></div>
           </div>
           <div className="max-h-64 overflow-y-auto border border-[#e0e0e0]">
             {vals.map(([v, c]) => <button key={v} type="button" onClick={() => { onAdd(key, v, neg); setOpen(false); }} className="w-full px-3 h-9 flex items-center justify-between gap-2 text-[13px] hover:bg-[#e8e8e8]"><span className="truncate">{show(key, v)}</span><span className="text-[#6f6f6f] tabular-nums">{c.toLocaleString('en-US')}</span></button>)}

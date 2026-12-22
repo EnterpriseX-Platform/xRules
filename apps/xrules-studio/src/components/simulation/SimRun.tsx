@@ -106,16 +106,14 @@ function SwapSample({ rows }: { rows: any[] }) {
   if (!rows.length) return <div className="text-[14px] text-[#525252] py-3">No rows</div>;
   const keys = Array.from(new Set(rows.flatMap(r => Object.keys(r.input || {}).filter(k => typeof r.input[k] !== 'object')))).slice(0, 8);
   return (
-    <div className="overflow-x-auto">
-      <Table head={['Row', 'A', 'B', ...keys]}>
-        {rows.slice(0, 50).map(r => <tr key={r.row}>
-          <Td mono>{r.row}</Td>
-          <Td>{r.a.outcome}{r.a.reason ? ` · ${r.a.reason}` : ''}{r.a.line != null ? ` · ${n0(r.a.line)}` : ''}</Td>
-          <Td>{r.b.outcome}{r.b.reason ? ` · ${r.b.reason}` : ''}{r.b.line != null ? ` · ${n0(r.b.line)}` : ''}</Td>
-          {keys.map(k => <Td key={k} mono>{r.input[k] == null ? '—' : String(r.input[k])}</Td>)}
-        </tr>)}
-      </Table>
-    </div>
+    <Table head={['Row', 'A', 'B', ...keys]}>
+      {rows.slice(0, 50).map(r => <tr key={r.row}>
+        <Td mono>{r.row}</Td>
+        <Td>{r.a.outcome}{r.a.reason ? ` · ${r.a.reason}` : ''}{r.a.line != null ? ` · ${n0(r.a.line)}` : ''}</Td>
+        <Td>{r.b.outcome}{r.b.reason ? ` · ${r.b.reason}` : ''}{r.b.line != null ? ` · ${n0(r.b.line)}` : ''}</Td>
+        {keys.map(k => <Td key={k} mono>{r.input[k] == null ? '—' : String(r.input[k])}</Td>)}
+      </tr>)}
+    </Table>
   );
 }
 

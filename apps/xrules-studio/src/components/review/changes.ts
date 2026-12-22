@@ -265,6 +265,30 @@ export function listedRows(list: any[], label: Label): Row[] {
   });
 }
 
+/** What a roll back changes, as the server lists it ({ rules, flows, settings }, each with added, removed and changed), in the form listedRows reads. */
+export function rollbackList(c: any): any[] | null {
+  if (!isObj(c) || !['rules', 'flows', 'settings'].some(k => isObj(c[k]))) return null;
+  const v = (x: any) => (x === null || x === undefined ? 'Another version' : `Version ${x}`);
+  return ([['rules', 'rules'], ['flows', 'flows'], ['settings', 'productSettings']] as const).flatMap(([k, kind]) => { const g = c[k] || {}; const one = (x: any) => ({ kind, key: x?.name ?? x?.key });
+    return [...((g.changed || []) as any[]).flatMap(x => (k === 'settings' ? ((x?.values || []) as any[]).map(y => ({ ...one(x), change: 'changed', label: y?.product || undefined, from: y?.from ?? null, to: y?.to ?? null })) : [{ ...one(x), change: 'changed', from: v(x?.from), to: v(x?.to) }])),
+      ...((g.added || []) as any[]).map(x => ({ ...one(x), change: 'added' })), ...((g.removed || []) as any[]).map(x => ({ ...one(x), change: 'removed' }))]; });
+}
+
+export interface ProductChange { /** what changes for callers, one plain sentence each */ sentences: string[]; /** the lists and words a sentence only counts, line by line */ details: { key: string; title: string; change: Change }[] }
+/** A request of a product (its steps, settings, reasons, words and lists): the server's own sentences, and what they leave out. null: it holds none. */
+export function productChange(snap: any): ProductChange | null {
+  if (!Array.isArray(snap?.changes) || !snap.changes.every((x: any) => typeof x === 'string')) return null;
+  const a = snap.approved || {}, b = snap.working || {}; const details: ProductChange['details'] = [];
+  const add = (key: string, title: string, old: Item[], now: Item[]) => { const rows = pairLines(old, now); if (rows.some(r => r.kind !== 'same')) details.push({ key, title, change: { state: 'compared', rows } }); };
+  const values = (rows: any): Item[] => ((Array.isArray(rows) ? rows : []) as any[]).map(r => { const { code, ...rest } = isObj(r) ? r : { code: r } as any;
+    return { keys: [`code:${say(code)}`], where: say(code), text: flatten(rest).map(f => `${nameOf(f.path)}: ${say(f.value)}`).join(' · ') || say(code), raw: { code, ...rest }, said: ['code', ...Object.keys(rest)], own: true }; });
+  // a list travels with its values only when it changed
+  for (const y of (b.lists || []) as any[]) { const x = ((a.lists || []) as any[]).find(l => l.id === y.id); if (!x || !Array.isArray(x.rows) || !Array.isArray(y.rows)) continue;
+    add(`list:${y.id}`, `List ${y.name}`, [...values(x.rows), ...fieldItems(x.groups, 'group', 'Group'), ...fieldItems(x.columns, 'columns', 'Columns')], [...values(y.rows), ...fieldItems(y.groups, 'group', 'Group'), ...fieldItems(y.columns, 'columns', 'Columns')]); }
+  for (const y of (b.words || []) as any[]) { const x = ((a.words || []) as any[]).find(w => w.term === y.term); if (x && canon(x.aggregate) !== canon(y.aggregate)) add(`word:${y.term}`, `How ${y.term} is worked out`, fieldItems(x.aggregate, 'agg', undefined), fieldItems(y.aggregate, 'agg', undefined)); }
+  return { sentences: snap.changes, details };
+}
+
 // ---------------------------------------------------------------------------------------------- the words that differ
 export interface Bit { text: string; diff: boolean }
 /** Both texts cut into the words they share and the words that differ. */

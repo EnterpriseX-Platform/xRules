@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { MoreHorizontal, PanelRightOpen, X } from 'lucide-react';
 import { measureHead, menuStep, panelHeight } from '@/lib/frame-size';
+import { onField, openedByKey, type LastKey } from '@/lib/focus-rules';
 
 /** Status words → one of five meanings. Colour is never the only signal: the word is always shown. */
 export type Tone = 'action' | 'pass' | 'attn' | 'fail' | 'draft';
@@ -143,7 +144,8 @@ const readClosed = (key?: string) => { try { return !!key && localStorage.getIte
  *   content is placed as it is, e.g. your own <Panel>.  - `asideActions`: buttons in that heading.  - `asideFlush`: no padding.
  * Closing, one of two:
  * - `onClose`: the panel shows the item chosen on the left. Close and Escape call it; clear the choice there. The focus
- *   goes back to where it was. Give the item's id as `asideKey`: a new item starts at its top, and in a small window comes into view.
+ *   goes back to where it was. Give the item's id as `asideKey`: a new item starts at its top, in a small window comes into
+ *   view, and takes the focus when Enter or Space opened it.
  * - `closable="some-key"`: the panel belongs to the page. Closing folds it to a narrow button that opens it again, remembered
  *   in this browser under that key. Add `open` and `onOpenChange` only when the page itself must open or close it.
  */
@@ -157,7 +159,8 @@ export function WorkArea({ children, aside, width = 360, asideTitle, asideAction
   const [mine, setMine] = useState(() => !readClosed(closable));
   const grid = useRef<HTMLDivElement>(null); const panel = useRef<HTMLElement>(null); const body = useRef<HTMLDivElement>(null);
   const closeBtn = useRef<HTMLButtonElement>(null); const openBtn = useRef<HTMLButtonElement>(null);
-  const from = useRef<HTMLElement | null>(null); const lastKey = useRef(asideKey);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const from = useRef<HTMLElement | null>(null); const lastKey = useRef(asideKey); const pressed = useRef<LastKey>(null); const follow = useRef(false);
   const has = !!aside; const open = openProp ?? (closable ? mine : true); const shown = has && open;
   const name = asideTitle || 'Details'; const boxed = !!(asideTitle || onClose || closable);
 
@@ -172,14 +175,26 @@ export function WorkArea({ children, aside, width = 360, asideTitle, asideAction
     main.addEventListener('scroll', fit, { passive: true });
     return () => { ro.disconnect(); main.removeEventListener('scroll', fit); };
   }, [shown]);
-  // another item chosen: start at its top; when the panel is under the work, bring it into view
   useEffect(() => {
-    if (lastKey.current === asideKey) return;
-    lastKey.current = asideKey; if (!asideKey) return;
-    if (!panel.current?.contains(document.activeElement)) from.current = document.activeElement as HTMLElement | null;
-    body.current?.scrollTo({ top: 0 });
-    if (!window.matchMedia('(min-width: 1280px)').matches) panel.current?.scrollIntoView({ block: 'start' });
-  }, [asideKey]);
+    const key = (e: KeyboardEvent) => { pressed.current = { key: e.key, at: Date.now() }; }; const click = () => { pressed.current = null; };
+    document.addEventListener('keydown', key, true); document.addEventListener('pointerdown', click, true);
+    return () => { document.removeEventListener('keydown', key, true); document.removeEventListener('pointerdown', click, true); };
+  }, []);
+  // another item chosen: start at its top; when the panel is under the work, bring it into view; opened with the keyboard,
+  // the focus goes to its heading, so the panel is read and used without passing the rest of the list
+  useEffect(() => {
+    if (lastKey.current !== asideKey) {
+      lastKey.current = asideKey; follow.current = false; if (!asideKey) return;
+      const on = document.activeElement as HTMLElement | null;
+      if (!panel.current?.contains(on)) {
+        if (on && on !== document.body) from.current = on;
+        follow.current = openedByKey(pressed.current, Date.now(), onField(on));
+      }
+      body.current?.scrollTo({ top: 0 });
+      if (!window.matchMedia('(min-width: 1280px)').matches) panel.current?.scrollIntoView({ block: 'start' });
+    }
+    if (follow.current && shown) { follow.current = false; (heading.current || body.current)?.focus({ preventScroll: true }); }
+  }, [asideKey, shown]);
 
   const setOpen = (v: boolean) => {
     setMine(v); onOpenChange?.(v);
@@ -207,7 +222,7 @@ export function WorkArea({ children, aside, width = 360, asideTitle, asideAction
           <aside ref={panel} aria-label={name} className={`work-aside min-w-0 ${boxed ? 'bg-white border border-[#e0e0e0]' : ''}`}>
             {boxed && (
               <div className="h-12 shrink-0 pl-4 pr-1 flex items-center gap-2 border-b border-[#e0e0e0]">
-                <h2 className="flex-1 min-w-0 truncate text-[16px] text-[#161616]" title={name}>{name}</h2>
+                <h2 ref={heading} tabIndex={-1} className="flex-1 min-w-0 truncate text-[16px] text-[#161616]" title={name}>{name}</h2>
                 {asideActions}
                 {(onClose || closable) && <button ref={closeBtn} type="button" aria-label={`Close ${name}`} title="Close" onClick={close} className="h-10 w-10 shrink-0 flex items-center justify-center text-[#525252] hover:bg-[#e8e8e8]"><X className="h-4 w-4" /></button>}
               </div>
@@ -232,9 +247,12 @@ export function WorkArea({ children, aside, width = 360, asideTitle, asideAction
   );
 }
 
-/** Press the visible button on the open page whose label matches (command palette: run tests, submit…). */
-export function pressOnPage(label: RegExp): boolean {
-  const b = Array.from(document.querySelectorAll<HTMLElement>('main button, main a')).find(x => label.test((x.textContent || '').trim()) && !(x as HTMLButtonElement).disabled && x.offsetParent);
+/** The visible button on the open page whose label matches; `head`: only in the page head, where it is the page's own action. */
+export const findOnPage = (label: RegExp, head = false): HTMLElement | undefined =>
+  Array.from(document.querySelectorAll<HTMLElement>(head ? 'main .page-actions button, main .page-actions a' : 'main button, main a')).find(x => label.test((x.textContent || '').trim()) && !(x as HTMLButtonElement).disabled && x.offsetParent);
+/** Press it (command palette: run tests, submit…). */
+export function pressOnPage(label: RegExp, head = false): boolean {
+  const b = findOnPage(label, head);
   if (b) { b.scrollIntoView({ block: 'center' }); b.click(); return true; }
   return false;
 }

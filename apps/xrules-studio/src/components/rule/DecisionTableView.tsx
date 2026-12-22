@@ -21,7 +21,7 @@ import { lineWords } from './lineWords';
 import { MenuButton } from './MenuButton';
 import { RuleSentences } from './RuleSentences';
 import { ColumnForm, TableDesigner } from './TableDesigner';
-import { addLine, copyLine, findLines, lineChanges, lineFindings, lineParam, newId, PAGE, pageOf, policyOf, removeLines, restoreLines, setPerItem, withColumns, type Line, type Side, type TableDef } from './tableDef';
+import { addLine, copyLine, findLines, keepFound, lineChanges, lineFindings, lineParam, newId, PAGE, pageOf, policyOf, removeLines, restoreLines, setPerItem, undoImport, withColumns, withIds, type Line, type Side, type TableDef } from './tableDef';
 import { exportLines } from './tableSheet';
 import { useOpenCase } from './useOpenCase';
 
@@ -38,7 +38,7 @@ const ownUndo = () => { (globalThis as any).__xrUndoShown = true; setTimeout(() 
 export function DecisionTableView({ rule, projectId, onChange }: { rule: any; projectId: string; onChange: (def: any) => void }) {
   const readOnly = useReadOnly(); const sp = useSearchParams();
   const [view, setView] = useState<'sentence' | 'table'>(() => { try { return localStorage.getItem(VIEW_KEY) === 'table' ? 'table' : 'sentence'; } catch { return 'sentence'; } });
-  const [def, setDef] = useState<TableDef>(() => rule.definition || {});
+  const [def, setDef] = useState<TableDef>(() => withIds(rule.definition || {}));
   // Undo is pressed later: it works on the definition as it is then
   const latest = useRef(def);
   const change = (d: TableDef) => { latest.current = d; setDef(d); onChange(d); };
@@ -77,7 +77,12 @@ export function DecisionTableView({ rule, projectId, onChange }: { rule: any; pr
   const changes = useMemo(() => lineChanges(def, live), [def, live]);
   const only = changedOnly && live ? changes.of : null;
   const texts = useMemo(() => (find.trim() ? tableSentences(def, label) : []), [find, def, label]);
-  const matched = useMemo(() => findLines(rules, find, texts, only), [rules, find, texts, only]);
+  // a line found stays until the search changes: an edit that no longer matches must not take the line (and the focus) away
+  const search = find.trim() || only ? `${changedOnly} ${find.trim()}` : ''; const found = useRef({ search: '', ids: new Set<string>() });
+  const matched = useMemo(() => {
+    if (found.current.search !== search) found.current = { search, ids: new Set() };
+    const now = findLines(rules, find, texts, only); return !search ? now : keepFound(rules, now, found.current.ids);
+  }, [rules, find, texts, only, search]);
   const pages = Math.max(1, Math.ceil(matched.length / PAGE)); const pg = Math.min(page, pages - 1);
   const shown = matched.slice(pg * PAGE, pg * PAGE + PAGE);
   const findings = useMemo(() => lineFindings(def, label, (n, v) => showValue(v, term(n))), [def, label]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -111,6 +116,11 @@ export function DecisionTableView({ rule, projectId, onChange }: { rule: any; pr
     const r = removeLines(latest.current, at); ownUndo(); sel.clear(); change(r.def);
     toastRemoved(at.length === 1 ? `Removed line ${at[0] + 1}` : `Removed ${at.length} lines`, async () => { sel.clear(); change(restoreLines(latest.current, r.gone)); });
   };
+  const imported = (d: TableDef, mode: 'replace' | 'add') => {
+    const before = latest.current; const had = (before.rules || []).length, has = (d.rules || []).length; const many = (n: number) => `${n.toLocaleString()} line${n === 1 ? '' : 's'}`;
+    ownUndo(); sel.clear(); change(d); reveal(mode === 'add' ? had : 0);
+    toastRemoved(mode === 'add' ? `Added ${many(has - had)}` : `Replaced ${many(had)} with ${has.toLocaleString()}`, async () => { ownUndo(); sel.clear(); change(undoImport(latest.current, before, d, mode)); });
+  };
   const pick = (v: 'sentence' | 'table') => { setView(v); sel.clear(); try { localStorage.setItem(VIEW_KEY, v); } catch { /* per-viewer only */ } };
 
   const about = `${POLICY_TH.find(p => p.value === policyOf(def))?.label || policyOf(def)}${per ? `, for each ${label(per)}, ${def.perItem?.rollup === 'first' ? 'stopping at the first item that matches' : 'keeping every item that matches'}` : ''}`;
@@ -126,7 +136,8 @@ export function DecisionTableView({ rule, projectId, onChange }: { rule: any; pr
           <input type="search" value={find} onChange={e => { setFind(e.target.value); setPage(0); }} placeholder="Find lines" aria-label="Find lines" className="flex-1 min-w-[100px] h-10 px-3 text-[14px] bg-white outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2" />
           {live && <button type="button" aria-pressed={changedOnly} title="Show only the lines that differ from the live version" onClick={() => { setChangedOnly(!changedOnly); setPage(0); }} className={`h-8 px-3 shrink-0 text-[14px] whitespace-nowrap ${changedOnly ? 'bg-[#161616] text-white' : 'text-[#161616] hover:bg-[#e8e8e8]'}`}>Changed only ({changes.of.size})</button>}
           <div className="flex shrink-0 border border-[#8d8d8d]" role="group" aria-label="View">{seg('sentence', 'Sentences')}{seg('table', 'Table')}</div>
-          <span role="status" className="shrink-0 px-1 text-[13px] text-[#525252] tabular-nums whitespace-nowrap">{matched.length === rules.length ? '' : `${matched.length.toLocaleString()} of `}{rules.length.toLocaleString()} line{rules.length === 1 ? '' : 's'}{changes.removed ? `, ${changes.removed} removed` : ''}</span>
+          {/* where it has no room the count wraps under the edge, so it is whole or not there, never cut */}
+          <span role="status" className="min-w-0 h-5 overflow-hidden flex flex-wrap justify-end text-[13px] leading-5 text-[#525252] tabular-nums"><span aria-hidden className="w-0 h-5" /><span className="px-1 whitespace-nowrap">{matched.length === rules.length ? '' : `${matched.length.toLocaleString()} of `}{rules.length.toLocaleString()} line{rules.length === 1 ? '' : 's'}</span></span>
           {!readOnly && (view === 'sentence'
             ? <button type="button" className="h-10 px-3 shrink-0 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] whitespace-nowrap" onClick={() => add()}>Add line</button>
             : <MenuButton label="Add" text="Add" keepFocus items={[{ label: 'Line', onClick: () => add() }, { label: 'Else line', onClick: () => add('else') }, { label: 'Condition', onClick: () => setColumn({ side: 'inputs', ci: null }) }, { label: 'Result', onClick: () => setColumn({ side: 'outputs', ci: null }) }]} />)}
@@ -137,7 +148,7 @@ export function DecisionTableView({ rule, projectId, onChange }: { rule: any; pr
             { label: 'Export to Excel', onClick: () => { void exportLines(def, label); } },
           ]} />
         </div>}
-      <FindingsLine about={about} onAbout={readOnly ? undefined : () => setOpen('setup')} findings={findings} onLine={goLine} used={oc.named ? { name: oc.open?.name || 'The open case', lines: oc.lines } : null} />
+      <FindingsLine about={about} onAbout={readOnly ? undefined : () => setOpen('setup')} removed={changes.removed} findings={findings} onLine={goLine} used={oc.named ? { name: oc.open?.name || 'The open case', lines: oc.lines } : null} />
       {view === 'sentence'
         ? <RuleSentences def={def} onChange={change} shown={shown} first={pg === 0} label={label} term={term} terms={terms} words={words} onAddTerm={addTerm} reasons={reasons} changed={changes.of} hit={hit} gone={gone} onRestore={restore} onRemoveLine={removeSentence} onCopyLine={copy} made={tm.made} alsoSetBy={tm.alsoSetBy} onLinkMade={linkMade} />
         : <TableDesigner definition={withColumns(def, rule.inputSchema, rule.outputSchema)} onChange={change} shown={shown} label={label} words={words} reasons={reasons} valuesOf={(n: string) => term(n)?.values || []} changed={changes.of} hit={hit} sel={sel} onColumn={(side, ci) => setColumn({ side, ci })} onCopyLine={copy} onRemoveLines={removeRows} />}
@@ -154,7 +165,7 @@ export function DecisionTableView({ rule, projectId, onChange }: { rule: any; pr
       )}
       {open === 'setup' && <Setup def={def} lists={lists} label={label} onClose={() => setOpen(null)} onSave={p => { change(setPerItem({ ...latest.current, hitPolicy: p.policy }, p.list, p.rollup)); setOpen(null); }} />}
       {open === 'total' && <AggregateWord projectId={projectId} onClose={() => setOpen(null)} />}
-      {open === 'import' && <ImportLines def={def} label={label} terms={terms} toPaths={words.toPaths} onAddTerm={addTerm} onClose={() => setOpen(null)} onDone={d => { sel.clear(); setPage(0); change(d); }} />}
+      {open === 'import' && <ImportLines def={def} label={label} terms={terms} toPaths={words.toPaths} onAddTerm={addTerm} onClose={() => setOpen(null)} onDone={imported} />}
       {column && <ColumnForm def={withColumns(def, rule.inputSchema, rule.outputSchema)} {...column} schema={column.side === 'inputs' ? rule.inputSchema : rule.outputSchema} label={label} terms={terms} onClose={() => setColumn(null)} onSave={change} />}
     </div>
   );

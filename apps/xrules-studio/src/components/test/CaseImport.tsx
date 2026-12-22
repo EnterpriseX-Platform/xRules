@@ -8,6 +8,8 @@ import { api } from '@/lib/api';
 import { DropZone, Modal } from '@/components/pipeline/ui';
 import { readTable } from '@/lib/termImport';
 import { useTerms } from '@/lib/terms';
+import { Tick } from '@/lib/tick';
+import { caseRows } from './case-rows';
 
 type Conf = 'sure' | 'likely' | 'guess' | '';
 type Col = { head: string; role: 'input' | 'expected' | 'name' | 'skip'; path: string; create?: boolean; conf?: Conf };
@@ -15,11 +17,6 @@ const RESULTS = [{ path: 'outcome', name: 'Outcome' }, { path: 'decisionResult',
 const NON = new RegExp('[^\\p{L}\\p{N}]+', 'gu');
 const norm = (s: string) => String(s ?? '').toLowerCase().replace(NON, '');
 
-function setPath(o: any, path: string, v: any) {
-  const ks = path.split('.'); let cur = o;
-  ks.slice(0, -1).forEach(k => { cur[k] = cur[k] && typeof cur[k] === 'object' ? cur[k] : {}; cur = cur[k]; });
-  cur[ks[ks.length - 1]] = v;
-}
 const flat = (o: any, p = ''): Record<string, any> => (o && typeof o === 'object' && !Array.isArray(o) ? Object.entries(o).reduce((a, [k, v]) => ({ ...a, ...flat(v, p ? `${p}.${k}` : k) }), {}) : { [p]: o });
 
 // the case's own decision date (Today, days since … read it)
@@ -69,6 +66,8 @@ export function CaseImport({ projectId, topicId, outputs = [], onClose }: { proj
   const [err, setErr] = useState<string | null>(null);
   const [table, setTable] = useState<any[][] | null>(null);
   const [cols, setCols] = useState<Col[]>([]);
+  // said for each import anew: most sheets leave out what they do not check
+  const [blank, setBlank] = useState(false);
   const targets = useMemo(() => {
     const m = new Map<string, string>();
     [...RESULTS, ...outputs].forEach(o => m.set(o.path, terms.find(t => t.path === o.path)?.term || o.name));
@@ -94,7 +93,7 @@ export function CaseImport({ projectId, topicId, outputs = [], onClose }: { proj
   for (const v of Object.values(topic?.settings?.outputs || {})) if (v) outputSet.add(String(v));
   const load = (t: any[][]) => {
     if (!t.length || !t[0]?.length) throw new Error('Nothing to read');
-    setTable(t);
+    setTable(t); setBlank(false);
     setCols((t[0] || []).map((h: any) => {
       const head = String(h ?? '').trim(); const bare = norm(head.replace(/^(expected|exp)[\s_:.-]*/i, ''));
       const m = matchOf(head); const out = Array.from(outputSet).find(p => norm(p) === bare || norm(p.split('.').pop() || '') === bare);
@@ -117,7 +116,6 @@ export function CaseImport({ projectId, topicId, outputs = [], onClose }: { proj
     } catch (e: any) { setErr(`Could not read it: ${e?.message || e}`); }
   };
   const rows = (table || []).slice(1).filter(r => r.some(v => v !== null && v !== undefined && String(v).trim() !== ''));
-  const nameCol = cols.findIndex(c => c.role === 'name');
   const used = cols.filter(c => (c.role === 'input' || c.role === 'expected') && c.path);
   const fresh = cols.filter(c => c.create && c.path && (c.role === 'input' || c.role === 'expected'));
   const go = useMutation({ meta: { silent: true },
@@ -128,11 +126,7 @@ export function CaseImport({ projectId, topicId, outputs = [], onClose }: { proj
         await api.post('/platform/vocabulary/bulk', { projectId, terms: fresh.map(c => { const vs = sample(cols.indexOf(c)); const numeric = vs.length > 0 && vs.every(v => !isNaN(Number(String(v).replace(/,/g, '')))); return { term: c.head.replace(/^(expected|exp)[\s_:.-]*/i, '').trim() || c.path, path: c.path, type: numeric ? 'number' : 'text' }; }) });
         qc.invalidateQueries({ queryKey: ['vocab', projectId] });
       }
-      return api.post<{ created: number; updated: number }>('/platform/tests/import', { projectId, topicId, rows: rows.map((r, i) => {
-      const input: any = {}; const expected: any = {};
-      cols.forEach((c, ci) => { if (!c.path) return; const v = r[ci]; if (c.role === 'input' && v !== null && v !== undefined && v !== '') setPath(input, c.path, v); if (c.role === 'expected') expected[c.path] = v ?? ''; });
-      return { name: nameCol >= 0 && r[nameCol] ? String(r[nameCol]) : `Case ${i + 1}`, input, expected };
-    }) });
+      return api.post<{ created: number; updated: number }>('/platform/tests/import', { projectId, topicId, rows: caseRows(cols, rows, blank) });
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['topic-tests'] }); qc.invalidateQueries({ queryKey: ['topics', projectId] }); qc.invalidateQueries({ queryKey: ['tests', projectId] }); qc.invalidateQueries({ queryKey: ['project-cases', projectId] }); onClose(); } });
   const opts = Array.from(targets) as [string, string][];
@@ -183,6 +177,7 @@ export function CaseImport({ projectId, topicId, outputs = [], onClose }: { proj
             </table>
           </div>
           {fresh.length > 0 && <div className="text-[14px] text-[#161616]">{fresh.length} new word{fresh.length === 1 ? '' : 's'} will be made: {fresh.map(c => c.head).join(', ')}</div>}
+          {nExp > 0 && <label className="justify-self-start min-h-8 flex items-center gap-2 text-[14px] text-[#161616]"><Tick checked={blank} onSet={setBlank} />Empty cells must be blank</label>}
           <button type="button" className="justify-self-start h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => { setTable(null); setCols([]); }}>Read other rows</button>
         </div>
       )}

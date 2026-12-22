@@ -1,7 +1,7 @@
 // npx tsx --test src/components/review/changes.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { canon, changeOf, countWords, flowLines, linesOf, listedRows, pairLines, wordDiff, type Row } from './changes';
+import { canon, changeOf, countWords, flowLines, linesOf, listedRows, pairLines, productChange, rollbackList, wordDiff, type Row } from './changes';
 
 const label = (p: string) => ({ 'app.age': 'age', dsr: 'DSR', income: 'income' } as Record<string, string>)[p] || p;
 const table = (rules: any[], o: any = {}) => ({ hitPolicy: 'FIRST_MATCH', inputs: [{ name: 'dsr' }, { name: 'app.age' }], outputs: [{ name: 'result' }], rules, ...o });
@@ -90,4 +90,17 @@ test('five thousand lines pair in a moment, and nothing is lost', () => {
   const rules = Array.from({ length: 5000 }, (_, i) => row(`r${i}`, `> ${i}`, '-', 'x')); const now = rules.map((r, i) => (i % 125 ? r : { ...r, outputs: ['y'] })).filter((_, i) => i !== 77);
   const t = Date.now(); const rows = diff('DECISION_TABLE', table(rules), table(now)); assert.ok(Date.now() - t < 3000);
   assert.equal(lines(rows).length, 5000); assert.equal(countWords(rows), '40 changed · 1 removed'); assert.equal(canon(pairLines([], []).length), '0');
+});
+test('a product: the sentences of the server, and the values of a list it only counts', () => {
+  const view = (rows: any[], aggregate: any) => ({ lists: [{ id: 'l', name: 'Branches', rows, groups: {}, columns: [] }, { id: 'same', name: 'Same', values: 3 }], words: [{ term: 'debt', aggregate }] });
+  const p = productChange({ product: 'Gold', version: 3, changes: ['Step Pricing added: Rate', 'List Branches: 1 value added, 1 value changed'], approved: view([{ code: 'A', label: 'North' }, { code: 'B', label: 'South' }], { op: 'sum' }), working: view([{ code: 'A', label: 'North' }, { code: 'B', label: 'East' }, { code: 'C', label: 'West' }], { op: 'max' }) })!;
+  assert.deepEqual(p.sentences, ['Step Pricing added: Rate', 'List Branches: 1 value added, 1 value changed']); assert.deepEqual(p.details.map(d => d.title), ['List Branches', 'How debt is worked out']);
+  assert.deepEqual(p.details[0].change.rows.map(r => [r.where, r.kind, r.before, r.after]), [['A', 'same', 'Label: North', 'Label: North'], ['B', 'changed', 'Label: South', 'Label: East'], ['C', 'new', null, 'Label: West']]);
+  assert.deepEqual(productChange({ changes: ['Product name: Gold → Platinum'], approved: null, working: null }), { sentences: ['Product name: Gold → Platinum'], details: [] });
+  assert.equal(productChange({}), null); assert.equal(productChange(null), null); assert.equal(productChange({ changes: [{ kind: 'rules' }] }), null);
+});
+test('a roll back: versions of rules and flows, values of settings per product', () => {
+  const list = rollbackList({ from: { name: 'R2' }, to: { name: 'R1' }, rules: { added: [{ key: 'n', name: 'New' }], removed: [{ key: 'o', name: 'Old' }], changed: [{ key: 'l', name: 'Limits', from: 4, to: 3 }] }, flows: { added: [], removed: [], changed: [{ key: 'f', name: 'Main', from: null, to: 2 }] }, settings: { added: [], removed: [], changed: [{ key: 's', name: 'Max DSR', values: [{ product: 'Gold', from: 0.5, to: null }] }] } })!;
+  assert.deepEqual(listedRows(list, label).map(r => [r.where, r.kind, r.before, r.after]), [['Rule Limits', 'changed', 'Version 4', 'Version 3'], ['Rule New', 'new', null, 'Rule New'], ['Rule Old', 'removed', 'Rule Old', null], ['Flow Main', 'changed', 'Another version', 'Version 2'], ['Setting Max DSR', 'changed', 'Gold: 0.5', 'Gold: —']]);
+  assert.equal(rollbackList(undefined), null); assert.equal(rollbackList([]), null); assert.equal(rollbackList({ x: 1 }), null);
 });

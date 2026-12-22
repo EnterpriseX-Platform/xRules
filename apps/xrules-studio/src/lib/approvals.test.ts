@@ -37,6 +37,7 @@ test('the button says what approving does', () => {
   assert.equal(b('rule'), 'Approve'); assert.equal(b('unit_release'), 'Approve'); assert.equal(b('unit_activate', { envName: 'QA' }), 'Approve and put live in QA'); assert.equal(b('unit_activate', { envName: 'QA', at: '2026-01-12T00:00:00Z' }), 'Approve, live from 2026-01-12');
   assert.equal(b('param_change', { effectiveAt: '2026-01-09T00:00:00Z' }), 'Approve and put live'); assert.equal(b('param_change', { effectiveAt: '2026-01-11T00:00:00Z' }), 'Approve, live from 2026-01-11');
   assert.equal(b('rollback', { environment: 'QA' }), 'Approve and roll back QA'); assert.equal(b('unit_activate', { envName: 'QA', canaryPercent: 10 }), 'Approve for 10% of calls'); assert.equal(b('experiment', { action: 'pause' }), 'Approve and stop the split');
+  assert.equal(approvedWords({ targetType: 'topic', title: 'Gold' }, time, T0), approvedWords({ targetType: 'rule', title: 'Gold' }, time, T0));
   assert.doesNotMatch(approvedWords({ targetType: 'unit_release', title: 'R1' }, time, T0), /is live/); assert.match(approvedWords({ targetType: 'param_change', title: 'P', snapshot: { effectiveAt: '2026-01-11T00:00:00Z' } }, time, T0), /live from 2026-01-11/);
   assert.equal(whenWords({ targetType: 'unit_activate', snapshot: { envName: 'QA', at: '2026-01-12T00:00:00Z' } }, time, T0), 'in QA, from 2026-01-12'); assert.equal(whenWords({ targetType: 'rule', snapshot: {} }, time, T0), null);
 });

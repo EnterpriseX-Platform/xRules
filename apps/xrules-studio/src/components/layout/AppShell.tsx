@@ -16,7 +16,6 @@ import { Topbar } from './Topbar';
 import { CommandPalette } from './CommandPalette';
 import { Shortcuts } from './Shortcuts';
 import { AssistantPanel } from '@/components/assistant/AssistantPanel';
-import { ScopeBar } from './ScopeBar';
 import { FrameHead, type FrameHeadProps } from '@/components/ui/frame';
 import { watchHead } from '@/lib/frame-size';
 import { BesideProvider } from '@/components/links/Links';
@@ -51,7 +50,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="flex-1 flex min-h-0">
         {pathname !== "/" && <Sidebar />}
         <main ref={mainRef} className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden bg-bg relative">
-          <ScopeBar />
           {children}
         </main>
       </div>

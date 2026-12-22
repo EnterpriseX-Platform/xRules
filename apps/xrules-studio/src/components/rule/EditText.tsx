@@ -1,6 +1,6 @@
 'use client';
 // A box whose text is read when it is left (Enter leaves it, Escape puts the old text back), so a value half typed is
-// never saved. `read` says whether the text can be used; a text that can't is marked and not saved.
+// never saved. `ok` says whether the text can be used; a text that can't stays in the box, marked and not saved.
 import { useState } from 'react';
 
 export const FIELD = 'h-8 w-full min-w-0 bg-transparent px-2 text-[14px] text-[#161616] outline-none hover:bg-[#f4f4f4] focus:bg-white focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2 disabled:hover:bg-transparent';
@@ -12,5 +12,5 @@ export function EditText({ value, onDone, ok, className = FIELD, ...rest }: { va
     onFocus={e => { const el = e.currentTarget; requestAnimationFrame(() => { if (document.activeElement === el && el.selectionStart === el.selectionEnd) el.select(); }); }}
     onChange={e => setDraft(e.target.value)}
     onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } if (e.key === 'Escape' && draft !== null) { e.preventDefault(); e.stopPropagation(); setDraft(null); } }}
-    onBlur={() => { const t = draft; setDraft(null); if (t !== null && t !== value && !(ok && !ok(t))) onDone(t); }} />;
+    onBlur={() => { const t = draft; if (t === null) return; if (t !== value && ok && !ok(t)) return; setDraft(null); if (t !== value) onDone(t); }} />;
 }

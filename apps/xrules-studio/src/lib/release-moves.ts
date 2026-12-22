@@ -11,8 +11,8 @@ const PROD = ['PROD', 'PRODUCTION'];
 export const envOf = (envs: Env[], stage: string) => envs.find(e => up(e.slug || e.name) === up(stage) || up(e.name) === up(stage));
 /** Is this the environment the server runs in? A roll back always acts on that one. */
 export const runsHere = (e: Env | undefined, server?: string | null) => !!e && !!up(server) && [up(e.slug), up(e.name)].some(n => n === up(server) || (PROD.includes(n) && PROD.includes(up(server))));
-/** Today, as the server reads freeze dates (UTC). */
-export const today = (now = new Date()) => now.toISOString().slice(0, 10);
+/** Today where the person is. The server reads freeze dates in its display time zone, not in UTC, and has the last word. */
+export const today = (now = new Date()) => [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, '0')).join('-');
 export const frozen = (s: Stage | undefined, day = today()) => !!s?.freeze && new RegExp(`\\b${day}\\b`).test(s.freeze);
 
 export interface StageRow { key: string; name: string; stage?: Stage; env?: Env; release?: Rel; /** the release that can come here next */ next?: Rel; /** the release a roll back goes to */ back?: Rel; here: boolean; state: 'empty' | 'behind' | 'frozen' | 'current' | 'off' }

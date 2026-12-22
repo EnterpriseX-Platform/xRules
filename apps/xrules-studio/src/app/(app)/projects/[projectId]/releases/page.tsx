@@ -6,7 +6,9 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, downloadFile, releasesApi, environmentsApi, tenantApi } from '@/lib/api';
+import { api, downloadFile, releasesApi, environmentsApi, projectsApi, tenantApi } from '@/lib/api';
+import { afterGoLive } from '@/lib/after-live';
+import { useAuth } from '@/lib/store';
 import { appLocale } from '@/lib/locale';
 import { useAddress } from '@/lib/address';
 import { envOf, firstWithout, moveAddress, openMove, promoteChecks, stageRows, whyOff, type Env, type Gate, type Rel, type Stage, type StageRow, type TestResult } from '@/lib/release-moves';
@@ -16,6 +18,7 @@ import { PageHead, Table, Td, Btn, Input, Modal, Notice, fmtTime } from '@/compo
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { usePerms, useCan, useEnvironment } from '@/lib/perms';
 import { KeptLive } from '@/components/pipeline/KeptLive';
+import { noMoveHere, waitingOn } from '@/lib/release-who';
 import { PathEditor } from './PathEditor';
 import { MoveChecks, ReleaseChanges, contents } from './MovePanel';
 
@@ -43,6 +46,9 @@ export default function ReleasesPage() {
   const rows = stageRows(stages, envs, releases, server);
   // release, promote and roll back follow the release right (people in no team: organization administrators)
   const mayRelease = can('release', 'release'); const canRelease = !env.production && mayRelease;
+  // a stage may name who promotes to it; teams list projects by id, and the address may hold the short name
+  const me = useAuth(s => s.user); const { data: project } = useQuery({ queryKey: ['project', projectId], queryFn: () => projectsApi.get(projectId), staleTime: 60_000 });
+  const waits = (s?: Stage) => waitingOn(s?.promoters, me?.email, perms, project?.id || projectId);
 
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
@@ -57,7 +63,7 @@ export default function ReleasesPage() {
   const [msg, setMsg] = useState<Said | null>(null);
   const [undo, setUndo] = useState<{ id: string; name: string; from?: string; at: string } | null>(null);
   const failed = (e: any) => setMsg({ text: String(e?.message || e), tone: 'error' });
-  const inv = () => { for (const k of ['releases', 'releases-page', 'environments']) qc.invalidateQueries({ queryKey: [k, projectId] }); qc.invalidateQueries({ queryKey: ['home'] }); };
+  const inv = () => afterGoLive(qc, projectId);
 
   // ---- the open move
   const move = loaded ? openMove(at.get, rows, releases) : null;
@@ -74,6 +80,10 @@ export default function ReleasesPage() {
   const checks = move?.kind === 'promote' && row ? promoteChecks({ release: move.release, row, rows, tests: testRun.variables === moveKey ? testRun.data : undefined,
     products: topics ? Object.fromEntries(products.map((p, i) => [p, gates[i]?.data as Gate | null | undefined])) : noTopics ? {} : undefined }) : [];
   const off = whyOff(checks);
+  // no button for this person here: the reason stands where the button's own would
+  const pinStage = move?.kind === 'pin' ? rows.find(r => r.env?.id === move.env.id)?.stage : undefined;
+  const notMine = move?.kind === 'promote' && row ? noMoveHere({ mayRelease, production: env.production, stage: row.name, waitingOn: waits(row.stage) })
+    : move?.kind === 'pin' ? noMoveHere({ mayRelease, production: false, stage: move.env.name, waitingOn: waits(pinStage) }) : '';
   const doPromote = useMutation({ meta: { silent: true }, mutationFn: async (m: { releaseId: string; to: string }) => { const since = new Date().toISOString(); return { since, r: await api.post<any>('/platform/ops/promote', m) }; },
     onSuccess: ({ since, r }, m) => { const bad = (r.tests?.total || 0) - (r.tests?.passed || 0); setConfirming(false);
       // the move stays open and shows as done: the button for the next stage never takes the place of the one just pressed
@@ -84,7 +94,7 @@ export default function ReleasesPage() {
 
   const create = useMutation({ meta: { silent: true }, mutationFn: () => releasesApi.create({ projectId, name: name.trim() }), onSuccess: () => { setCreating(false); setName(''); at.set(moveAddress()); inv(); } });
   const add = useMutation({ meta: { silent: true }, mutationFn: (n: string) => environmentsApi.create({ projectId, name: n.trim() }), onSuccess: () => { setAdding(false); setEnvName(''); inv(); } });
-  const askRollback = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/platform/ops/rollback', { releaseId: rollback!.id, note }), onSuccess: (r: any) => { setKept(r?.keptLive || r?.snapshot?.keptLive || []); setMsg({ text: `Rollback to ${rollback!.name} is waiting for approval`, tone: 'success' }); setRollback(null); setNote(''); qc.invalidateQueries({ queryKey: ['reviews'] }); } });
+  const askRollback = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/platform/ops/rollback', { releaseId: rollback!.id, note }), onSuccess: (r: any) => { setKept(r?.keptLive || r?.snapshot?.keptLive || []); setMsg({ text: `Rollback to ${rollback!.name} is waiting for approval`, tone: 'success' }); setRollback(null); setNote(''); inv(); } });
   const revoke = useMutation({ meta: { silent: true }, mutationFn: (r: any) => api.post<any>(`/releases/${r.id}/revoke`, {}),
     onSuccess: (out: any, r: any) => { setUndo({ id: r.id, name: r.name, from: out?.revokedFrom, at: new Date().toISOString() }); setMsg(null); inv(); }, onError: failed });
   const restore = useMutation({ meta: { silent: true }, mutationFn: (u: { id: string; from?: string }) => api.post<any>(`/releases/${u.id}/restore`, { to: u.from }), onSuccess: () => { setUndo(null); inv(); }, onError: failed });
@@ -125,11 +135,11 @@ export default function ReleasesPage() {
   const isProd = (n?: string) => /^prod/i.test(n || '');
   const promote = () => { if (move?.kind !== 'promote') return; doPromote.mutate({ releaseId: move.release.id, to: move.to }); };
   const samePin = move?.kind === 'pin' && (!move.release || move.release.id === move.env.releaseId);
-  const primary = canRelease && move?.kind === 'promote' && row
+  const primary = canRelease && !notMine && move?.kind === 'promote' && row
     ? <Btn disabled={!!off || doPromote.isPending} title={off || undefined} aria-describedby={off ? 'move-off' : undefined} onClick={() => { doPromote.reset(); if (isProd(row.env?.slug || row.name)) setConfirming(true); else promote(); }}>{doPromote.isPending ? 'Promoting' : `Promote to ${row.name}`}</Btn>
-    : mayRelease && move?.kind === 'pin' ? <Btn disabled={samePin} onClick={() => { change.reset(); setConfirming(true); }}>{`Change release of ${move.env.name}`}</Btn>
+    : mayRelease && !notMine && move?.kind === 'pin' ? <Btn disabled={samePin} onClick={() => { change.reset(); setConfirming(true); }}>{`Change release of ${move.env.name}`}</Btn>
     : canRelease && loaded ? <Btn onClick={startCreate}>{createLabel}</Btn> : undefined;
-  const moveOpen = move?.kind === 'promote' || move?.kind === 'pin';
+  const moveOpen = !notMine && (move?.kind === 'promote' || move?.kind === 'pin');
   // the usual stages not made yet, one press each
   const lanes = stages.map(s => String(s.name)).filter(l => !envOf(envs, l));
 
@@ -137,18 +147,21 @@ export default function ReleasesPage() {
     <div className="space-y-5 text-[14px] text-[#161616]">
       {move.kind === 'promote' && row && <>
         <div className="grid grid-cols-2 gap-3">
-          <div className="min-w-0"><div className="text-[12px] text-[#525252] mb-1.5">Release</div><Dropdown id="mv-release" value={move.release.id} onChange={v => promoteTo(move.to, v)} options={opts} /></div>
-          <div className="min-w-0"><div className="text-[12px] text-[#525252] mb-1.5">To</div><Dropdown id="mv-to" value={move.to} onChange={v => promoteTo(v, move.release.id)} options={rows.filter(r => r.stage).map(r => ({ value: r.key, label: r.name }))} /></div>
+          <div className="min-w-0"><label htmlFor="mv-release" className="block text-[12px] text-[#525252] mb-1.5">Release<span className="sr-only">: {move.release.name}</span></label><Dropdown id="mv-release" value={move.release.id} onChange={v => promoteTo(move.to, v)} options={opts} /></div>
+          <div className="min-w-0"><label htmlFor="mv-to" className="block text-[12px] text-[#525252] mb-1.5">To<span className="sr-only">: {row.name}</span></label><Dropdown id="mv-to" value={move.to} onChange={v => promoteTo(v, move.release.id)} options={rows.filter(r => r.stage).map(r => ({ value: r.key, label: r.name }))} /></div>
         </div>
-        {canRelease && off && <div id="move-off"><Notice kind={checks.some(c => c.state === 'fail') && row.env?.releaseId !== move.release.id ? 'error' : 'info'}>{row.env?.releaseId === move.release.id ? `${move.release.name} runs in ${row.name}` : off === 'Reading the checks' ? off : `Promote is off: ${off}`}</Notice></div>}
+        {row.env?.releaseId === move.release.id ? <div id="move-off"><Notice>{move.release.name} runs in {row.name}</Notice></div>
+          : notMine ? <Notice>{notMine}</Notice>
+          : off && <div id="move-off"><Notice kind={checks.some(c => c.state === 'fail') ? 'error' : 'info'}>{off === 'Reading the checks' ? off : `Promote is off: ${off}`}</Notice></div>}
         {doPromote.error && !confirming && <Notice kind="error">{String((doPromote.error as any).message)}</Notice>}
         <MoveChecks checks={checks.filter(c => c.key !== 'same')} projectId={projectId} promoters={row.stage?.promoters}
           action={canRelease && row.stage?.gateTests !== false ? <button type="button" className={ghost} disabled={testRun.isPending} onClick={() => testRun.mutate(moveKey)}>{testRun.isPending ? 'Running the tests' : testRun.data && testRun.variables === moveKey ? 'Run tests again' : 'Run tests now'}</button> : undefined} />
         <ReleaseChanges title={`What changes in ${row.name}`} from={row.release} to={move.release} none={`The first release in ${row.name}`} />
       </>}
       {move.kind === 'pin' && <>
-        <div><div className="text-[12px] text-[#525252] mb-1.5">Environment</div><Dropdown id="pin-env" value={move.env.id} onChange={v => go({ env: v, release: move.release?.id })} options={rows.filter(r => r.env).map(r => ({ value: r.env!.id, label: r.name, hint: r.release?.name }))} /></div>
-        <div><div className="text-[12px] text-[#525252] mb-1.5">Release</div><Dropdown id="pin-release" value={move.release?.id || ''} onChange={v => go({ env: move.env.id, release: v })} options={opts} placeholder="Choose a release" /></div>
+        <div><label htmlFor="pin-env" className="block text-[12px] text-[#525252] mb-1.5">Environment<span className="sr-only">: {move.env.name}</span></label><Dropdown id="pin-env" value={move.env.id} onChange={v => go({ env: v, release: move.release?.id })} options={rows.filter(r => r.env).map(r => ({ value: r.env!.id, label: r.name, hint: r.release?.name }))} /></div>
+        <div><label htmlFor="pin-release" className="block text-[12px] text-[#525252] mb-1.5">Release<span className="sr-only">: {move.release?.name || 'none chosen'}</span></label><Dropdown id="pin-release" value={move.release?.id || ''} onChange={v => go({ env: move.env.id, release: v })} options={opts} placeholder="Choose a release" /></div>
+        {notMine && <Notice>{notMine}</Notice>}
         <div>{move.env.name} runs {relById(move.env.releaseId)?.name || 'no release'} now.</div>
         {move.release && <ReleaseChanges title={`What changes in ${move.env.name}`} from={relById(move.env.releaseId)} to={move.release} none={`The first release in ${move.env.name}`} />}
       </>}
@@ -170,7 +183,7 @@ export default function ReleasesPage() {
           { label: 'Promotion path', hidden: !perms.admin, onClick: () => setEditPath(true) },
           { label: 'Ready to go live?', href: `/p/${projectId}/go-live` },
         ]} />
-      {msg && <div className="mb-4" role="status"><Notice kind={msg.tone}>{msg.text}{msg.since && <> · <button type="button" className="text-[#0f62fe] underline" onClick={() => router.push(`/monitor/decisions?from=${encodeURIComponent(msg.since!)}&to=${encodeURIComponent(new Date(Math.max(Date.now(), +new Date(msg.since!) + 60_000)).toISOString())}`)}>See live decisions since then</button></>}</Notice></div>}
+      {msg && <div className="mb-4" role="status"><Notice kind={msg.tone}>{msg.text}{msg.since && <> · <button type="button" className="text-[#0f62fe] underline" onClick={() => router.push(`/p/${projectId}/monitor/decisions?from=${encodeURIComponent(msg.since!)}&to=${encodeURIComponent(new Date(Math.max(Date.now(), +new Date(msg.since!) + 60_000)).toISOString())}`)}>See live decisions since then</button></>}</Notice></div>}
       {(relErr || envErr) && <div className="mb-4"><Notice kind="error">{String(((relErr || envErr) as any).message)}</Notice></div>}
       {kept.length > 0 && <div className="mb-6"><KeptLive items={kept} /></div>}
       {undo && <div className="mb-3 text-[14px] text-[#161616]">Revoked {undo.name} · {fmtTime(undo.at)} · <button type="button" className="underline" disabled={restore.isPending} onClick={() => restore.mutate(undo)}>Undo</button></div>}
@@ -231,7 +244,7 @@ export default function ReleasesPage() {
               { header: 'Contents', minWidth: 220, priority: 3, cell: (r: any) => <span title={contents(r)}>{contents(r)}</span> },
             ]}
             rowActions={(r: any) => [
-              { label: 'Promote…', hidden: !canRelease || r.status === 'revoked' || !stages.length, onClick: () => promoteTo(firstWithout(rows, r.id) || '', r.id) },
+              { label: 'Promote…', hidden: !canRelease || r.status === 'revoked' || !stages.some(s => !waits(s)), onClick: () => promoteTo(firstWithout(rows, r.id) || '', r.id) },
               { label: 'What changed', onClick: () => go({ changes: r.id }) },
               { label: 'Export', hidden: !r.manifest?.full, onClick: () => { downloadFile(`/platform/ops/export?release_id=${r.id}&format=zip`, `${r.name}.zip`).catch(failed); } },
               { label: `Roll back ${server || 'this server'} to this`, hidden: !mayRelease || !r.manifest?.full, onClick: () => startRollback(r) },

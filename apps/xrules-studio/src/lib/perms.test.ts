@@ -31,6 +31,13 @@ test('the project role is checked first: a viewer changes nothing, whatever the 
   // no team: the project role alone decides who changes
   assert.equal(mayDo(none, 'data', 'edit', { role: 'VIEWER' }), false); assert.equal(mayDo({ ...none, write: false }, 'data', 'edit', { role: 'EDITOR' }), true);
 });
+test('without a team, the administrator of a project releases and connects in it, an editor does not', () => {
+  assert.equal(mayDo(none, 'release', 'release', { role: 'ADMIN' }), true); assert.equal(mayDo(none, 'integration', 'edit', { role: 'ADMIN' }), true);
+  assert.equal(mayDo(none, 'release', 'release', { role: 'EDITOR' }), false); assert.equal(mayDo(none, 'integration', 'edit', { role: 'EDITOR' }), false);
+  // approving and the audit are not given by the project role, and in a team only the team decides
+  assert.equal(mayDo(none, 'release', 'approve', { role: 'ADMIN' }), false); assert.equal(mayDo(none, 'audit', 'edit', { role: 'ADMIN' }), false);
+  assert.equal(mayDo(team({ products: ['edit'] }), 'release', 'release', { role: 'ADMIN' }), false);
+});
 test('without a team, approving and live settings follow the marks on the membership', () => {
   assert.equal(mayDo(none, 'products', 'approve'), false); assert.equal(mayDo({ ...none, approve: true }, 'release', 'approve'), true); assert.equal(mayDo({ ...none, approve: true }, 'models', 'validate'), true);
   assert.equal(mayDo(none, 'live_params', 'propose'), false); assert.equal(mayDo({ ...none, tune: true }, 'live_params', 'propose'), true);

@@ -14,6 +14,7 @@ import { useAddress } from '@/lib/address';
 import { productGroups, type Group, type Numbered as Box } from '@/lib/rule-lines';
 import { TopicTestsLine } from './TopicTests';
 import { AddRule, type AddStart } from './AddRule';
+import { onAddress } from './find-box';
 import { RuleList, RuleReads, type ReadsLinks } from './RuleList';
 import { api } from '@/lib/api';
 import { useTerms } from '@/lib/terms';
@@ -30,8 +31,6 @@ import { LookupTable } from '@/components/rule/LookupTable';
 import { TableLine } from '@/components/rule/TableLine';
 import { asLookup } from '@/lib/lookupFormula';
 
-export type AddKind = { type: 'DECISION_TABLE' | 'FORMULA' | 'STRATEGY'; question?: string; stageId?: string };
-
 type Word = { id: string; name: string; note?: string; requested: boolean; href?: string; by: string[] };
 type Out = { id: string; name: string; sub: string; item?: LinkItem; from: string[] };
 
@@ -40,7 +39,7 @@ const state = (d: any) => String(d.status).toLowerCase() === 'archived' ? 'archi
 const tests = (d: any) => d.tests?.total ? `tests ${d.tests.pass}/${d.tests.total}` : '';
 const href = (pid: string, d: any) => d.kind === 'flow' ? `/p/${pid}/flows/${d.id}` : `/p/${pid}/rules/${d.id}`;
 
-export function TopicMap({ projectId, topic, canWrite, onSimulate }: { projectId: string; topic: any; canWrite: boolean; /** not used any more: Add rule asks for the kind and the step itself */ onAdd?: (k: AddKind) => void; onSimulate: () => void }) {
+export function TopicMap({ projectId, topic, canWrite, onSimulate }: { projectId: string; topic: any; canWrite: boolean; onSimulate: () => void }) {
   const { label } = useTerms(projectId);
   // an archived decision does not run, so it is not on the map (Settings › Restore brings it back where it was)
   const ds: any[] = useMemo(() => (topic.decisions || []).filter((d: any) => String(d.status).toLowerCase() !== 'archived'), [topic.decisions]);
@@ -49,10 +48,12 @@ export function TopicMap({ projectId, topic, canWrite, onSimulate }: { projectId
   const show = at.get('show'); const openStage = topic.shape === 'steps' && st.stages.some(s => s.id === show) ? show : null; const open = show && !openStage ? show : null;
   const setOpen = (id: string | null) => at.set({ show: id }); const pickStage = (id: string) => at.set({ show: id });
   const onMap = at.get('map') === '1' && !at.get('find') && at.get('failing') !== '1'; const failing = at.get('failing') === '1';
-  // Find answers while typing; the address follows a moment later
+  // Find answers while typing; the address follows a moment later, and Back or a link puts its words in the box
   const [find, setFind] = useState(() => at.get('find')); const q = useDeferredValue(find); const setAt = useRef(at.set); setAt.current = at.set;
   const kept = at.get('find'); const list = !onMap || !!find.trim();   // what is found is lines, so it is a list
-  useEffect(() => { if (find.trim() === kept) return; const h = setTimeout(() => setAt.current({ find: find.trim() }), 300); return () => clearTimeout(h); }, [find, kept]);
+  const written = useRef<string[]>([]);
+  useEffect(() => { const a = onAddress(kept, written.current); written.current = a.written; if (a.show !== null) setFind(a.show); }, [kept]);
+  useEffect(() => { const w = find.trim(); if (w === kept) return; const h = setTimeout(() => { written.current.push(w); setAt.current({ find: w }); }, 300); return () => clearTimeout(h); }, [find, kept]);
   const [adding, setAdding] = useState<AddStart | null>(null);
   // focus: a rule, a data item or an answer picked on the map; lines are drawn for it only
   const [focus, setFocus] = useState<string | null>(null);
@@ -344,7 +345,7 @@ function BoxPanel({ usedHere = [], topicId, projectId, box, links, label, numOf,
           <div><H>USES{links?.uses?.length ? ` · ${links.uses.length}` : ''}</H>{links?.uses?.length ? <ul className="m-0 p-0 list-none space-y-1.5">{(allUses ? links.uses : links.uses.slice(0, 6)).map((u: LinkItem) => <li key={u.kind + u.id}>{item(u)} {u.kind !== 'word' && <span className="text-[#6f6f6f]">{u.kind === 'data' ? 'data set' : 'rule'}</span>}</li>)}{links.uses.length > 6 && <li><button type="button" className="text-[13px] text-[#0f62fe] hover:underline" onClick={() => setAllUses(x => !x)}>{allUses ? 'Show fewer' : `Show all ${links.uses.length}`}</button></li>}</ul> : <div className="text-[#6f6f6f]">Nothing</div>}</div>
           <div><H>USED BY</H>{(links?.usedBy?.length || usedHere.length) ? <ul className="m-0 p-0 list-none space-y-1.5">{usedHere.map((u: any) => <li key={u.id}><button className="text-[#0f62fe] underline underline-offset-[3px]" onClick={() => onPick(u.id)}>{u.name}</button> <span className="text-[#6f6f6f]">rule in this product</span></li>)}{(links?.usedBy || []).filter((u: LinkItem) => !usedHere.some((h: any) => h.id === u.id)).map((u: LinkItem) => <li key={u.kind + u.id}>{item(u)} <span className="text-[#6f6f6f]">{u.kind === 'api' ? `API${u.note ? ` · ${u.note}` : ''}` : u.kind === 'decision' ? 'rule in this topic' : 'flow'}</span></li>)}</ul> : <div className="text-[#6f6f6f]">Gives the product's result</div>}</div>
           <div><H>CHECKED BY</H>{links?.checks?.total ? <div className={links.checks.fail ? 'text-[#da1e28]' : 'text-[#198038]'}>{links.checks.total} case{links.checks.total === 1 ? '' : 's'} of its own · {links.checks.fail ? `${links.checks.fail} fail` : links.checks.pass === links.checks.total ? 'all pass' : `${links.checks.pass} pass`}</div> : !topicId ? <div className="text-[#6f6f6f]">No cases yet</div> : null}
-            {topicId && d.kind === 'rule' && <div className="-ml-2 mt-1"><TopicTestsLine projectId={projectId} topicId={topicId}
+            {topicId && d.kind === 'rule' && <div className="-ml-2 mt-1"><TopicTestsLine projectId={projectId} topicId={topicId} canWrite={!!canWriteBox}
               focus={{ id: d.id, name: d.name, fields: [...(d.definition?.outputs || []), ...(d.definition?.lines || [])].map((o: any) => String(o?.name || '')).filter(Boolean) }} /></div>}</div>
         </aside>
       </div>

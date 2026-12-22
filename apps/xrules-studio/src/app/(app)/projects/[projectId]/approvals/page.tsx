@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, projectsApi, rulesApi } from '@/lib/api';
+import { afterGoLive } from '@/lib/after-live';
 import { ageOf, approveLabel, approvedWords, nextAfter, rowsOf, sidesOf, tabAddress, tabOf, waitsFor, whenWords, type ReviewTab } from '@/lib/approvals';
 import { usePerms, useCan } from '@/lib/perms';
 import { mayOn } from '@/lib/review-area';
@@ -19,12 +20,12 @@ import { PassCount, Status, WorkArea } from '@/components/ui/frame';
 import { Btn, Notice, PageHead, fmtTime } from '@/components/pipeline/ui';
 import { KeptLive } from '@/components/pipeline/KeptLive';
 import { ChangedLines, changesInAll, type ChangedPart } from '@/components/review/ChangedLines';
-import { changeOf, listedRows, type Content } from '@/components/review/changes';
+import { changeOf, listedRows, productChange, rollbackList, type Content } from '@/components/review/changes';
 import { useLive } from '@/components/review/useLive';
 import { SimResult } from '@/components/topic/TopicSimulate';
 import { AttachSim } from '@/components/simulation/AttachSim';
 
-const TYPE: Record<string, string> = { rule: 'Rule', decision_flow: 'Decision flow', api_spec: 'REST API', release: 'Release', rollback: 'Roll back', topic: 'Topic',
+const TYPE: Record<string, string> = { rule: 'Rule', decision_flow: 'Decision flow', api_spec: 'REST API', release: 'Release', rollback: 'Roll back', topic: 'Product',
   param_change: 'Live setting', unit_release: 'Release', unit_activate: 'Put live', unit_rollback: 'Roll back', experiment: 'Champion / challenger', experiment_promote: 'Champion / challenger', model: 'Model', scorecard: 'Scorecard', library: 'Shared rule', fix_session: 'Fix session', split_change: 'Champion / challenger split', trigger: 'Trigger', operation: 'REST API' };
 const typeName = (t: string) => TYPE[t] || (t ? (t.replace(/_/g, ' ')[0].toUpperCase() + t.replace(/_/g, ' ').slice(1)) : '—');
 const ST: Record<string, [any, string]> = { PENDING: ['attn', 'Waiting'], APPROVED: ['pass', 'Approved'], REJECTED: ['fail', 'Sent back'], WITHDRAWN: ['draft', 'Withdrawn'] };
@@ -62,7 +63,7 @@ export default function ApprovalsPage() {
   const approveSelected = async (ids: string[]) => {
     let ok = 0; const failed: string[] = [];
     for (const id of ids) { try { const res = await api.post<any>(`/platform/reviews/${id}/approve`, {}); if (res?.publishError) failed.push(res.publishError); else ok++; } catch (e: any) { failed.push(e?.message || id); } }
-    qc.invalidateQueries({ queryKey: ['reviews'] }); qc.invalidateQueries({ queryKey: ['home'] });
+    afterGoLive(qc, org ? undefined : projectId);
     toastRemoved(`Approved ${ok} of ${ids.length}${failed.length ? ` · not approved: ${failed.slice(0, 2).join('; ')}` : ''}`);
   };
   if (open) return <div className="page-pad"><Review key={open.id} r={open} project={org ? pname(open.projectId) : ''} onClose={() => go(null, 'replace')} onDone={() => { const n = tab === 'decided' ? null : nextAfter(list, open.id); go(n?.id || null, 'replace'); }} /></div>;
@@ -113,10 +114,11 @@ function useParts(r: any, label: (p: string) => string): { parts: ChangedPart[] 
     }
     if (isFlow && snap.graph) return one(changeOf('FLOW', 'live' in snap ? (snap.live ? { graph: snap.live } : null) : live?.[r.targetId]?.live, { graph: snap.graph }, label));
     if (t === 'api_spec' && snap.operations) return one(changeOf('API', 'live' in snap ? (snap.live ? { operations: snap.live } : null) : undefined, { operations: snap.operations }, label));
+    if (t === 'topic') return productChange(snap)?.details ?? null;
     if (t === 'split_change' && snap.lines) { const of = (x: any): Content => ({ definition: { lines: Object.entries(x || {}).map(([name, table]) => ({ name, table })) } }); return one(changeOf('FORMULA', of(snap.before), of(snap.lines), label)); }
     if (/^experiment/.test(t) && snap.changes) return Object.entries<any>(snap.changes).map(([id, c]) => ({ key: id, title: c?.name || 'Rule', href: `/p/${r.projectId}/rules/${id}`, change: changeOf(c?.type, c?.champion ? { definition: c.champion } : null, { definition: c?.challenger }, label) }));
     // releases, roll backs and live settings carry the list of what changed
-    const ev = r.evidence || {}; const listed = Array.isArray(ev.diff) ? ev.diff : Array.isArray(ev.changes) ? ev.changes : Array.isArray(snap.changes) ? snap.changes : null;
+    const ev = r.evidence || {}; const listed = Array.isArray(ev.diff) ? ev.diff : Array.isArray(ev.changes) ? ev.changes : Array.isArray(snap.changes) ? snap.changes : rollbackList(snap.changes);
     return listed ? one({ state: 'compared', rows: listedRows(listed, label) }) : null;
   }, [r, label, live]); // eslint-disable-line react-hooks/exhaustive-deps
   return { parts, ready };
@@ -148,7 +150,7 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const failing = (cases as any[]).filter(c => c.lastStatus !== 'PASS');
   const own = r.submittedBy === (me?.email || me?.id);
-  const again = () => { qc.invalidateQueries({ queryKey: ['reviews'] }); qc.invalidateQueries({ queryKey: ['home'] }); };
+  const again = () => afterGoLive(qc, r.projectId);
   const decide = useMutation({ meta: { silent: true }, mutationFn: (ok: boolean) => api.post<any>(`/platform/reviews/${r.id}/${ok ? 'approve' : 'reject'}`, { note }),
     onSuccess: (res: any, ok: boolean) => {
       again(); if (res?.publishError) return;
@@ -190,7 +192,8 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
   const effect = r.evidence?.error || r.evidence?.cases?.error;
   const failed = (decide.data as any)?.publishError; const busy = decide.isPending || signOff.isPending || withdraw.isPending;
   const err = decide.error ? msg(decide.error) : failed ? `Approved, but it did not take effect: ${failed}` : signOff.error || withdraw.error ? msg(signOff.error || withdraw.error) : null;
-  const total = parts ? changesInAll(parts) : ''; const casesHref = r.targetType === 'rule' ? `/p/${r.projectId}/rules/${r.targetId}/tests` : r.targetType === 'topic' ? `/p/${r.projectId}/topics/${r.targetId}?step=cases` : isFlow ? `/p/${r.projectId}/flows/${r.targetId}` : null;
+  const product = r.targetType === 'topic' ? productChange(snap) : null;
+  const total = product ? `${product.sentences.length} change${product.sentences.length === 1 ? '' : 's'}` : parts ? changesInAll(parts) : ''; const casesHref = r.targetType === 'rule' ? `/p/${r.projectId}/rules/${r.targetId}/tests` : r.targetType === 'topic' ? `/p/${r.projectId}/topics/${r.targetId}?step=cases` : isFlow ? `/p/${r.projectId}/flows/${r.targetId}` : null;
   const facts = [`Requested by ${r.submittedBy}`, fmtTime(r.createdAt), project, whenWords(r, fmtTime), snap.liveVersion && `live now v${snap.liveVersion}`].filter(Boolean).join(' · ');
 
   const panel = (
@@ -235,10 +238,12 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
         primary={canSignOff ? <Btn disabled={busy} onClick={() => signOff.mutate()}>Sign off</Btn>
           : canDecide ? <Btn disabled={busy || !gate || blocks.length > 0} aria-describedby={blocks.length ? 'rv-blocks' : undefined} title={blocks.length ? blocks.join(' · ') : undefined} onClick={() => decide.mutate(true)}>{approveLabel(r, fmtTime)}</Btn> : undefined} />
       {err && <div className="mb-4" role="alert"><Notice kind="error">{err}</Notice></div>}
-      <WorkArea width={320} asideTitle="Checks and discussion" asideFlush aside={panel}>
+      <WorkArea width={320} asideTitle="Checks and discussion" closable="review" asideFlush aside={panel}>
         <div className="space-y-8">
           <section><H2>What changes{total && <span className="text-[14px] text-[#525252]"> · {total}</span>}</H2>
             {!ready ? <div className="h-40 bg-white border border-[#e0e0e0]" aria-busy="true" />
+              : product ? <div className="space-y-4"><ul className="m-0 p-0 list-none bg-white border border-[#e0e0e0] text-[14px] text-[#161616]">{product.sentences.map((s, i) => <li key={i} className="px-4 py-2 border-b border-[#e0e0e0] last:border-b-0 break-words">{s}</li>)}</ul>
+                {product.details.length > 0 && <ChangedLines parts={product.details} sides={sidesOf(r)} />}</div>
               : parts ? <ChangedLines parts={parts} sides={sidesOf(r)} />
               : <div className="bg-white border border-[#e0e0e0] px-4 py-4 text-[14px] text-[#525252]">This request does not hold what it changes.{/rollback|^unit_|^release$/.test(r.targetType) && <> <Link href={`/p/${r.projectId}/releases`} className={link}>Open releases</Link></>}</div>}
           </section>

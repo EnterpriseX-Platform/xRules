@@ -49,14 +49,15 @@ export interface Where { projectId?: string; product?: string | null; topicId?: 
   /** the person's role in the project (ADMIN, EDITOR, VIEWER): it is checked first, a team never widens it */
   role?: string | null }
 
-/** People in no team: the organization role, and for changes the project role (services/access.service byRole). */
+/** People in no team: the organization role, and for changes the project role (services/access.service byRole). Releases and
+ *  integration are also for the administrator of the project (platform/teams assertRight). */
 function byRole(p: Perms, area: Area, action: Act, role?: string | null): boolean {
   if (p.admin || action === 'view' || action === 'use') return true;
   if (action === 'approve' || action === 'validate') return p.approve;
   if (area === 'live_params') return action === 'propose' && p.tune;
-  if (area === 'release') return !!p.release;
+  if (area === 'release') return !!p.release || role === 'ADMIN';
   if (area === 'audit' || (action !== 'edit' && action !== 'submit')) return false;
-  if (area === 'integration') return p.integrate;
+  if (area === 'integration') return p.integrate || role === 'ADMIN';
   return role ? role !== 'VIEWER' : p.write;
 }
 
