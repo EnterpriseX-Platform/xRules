@@ -275,7 +275,7 @@ export function rollbackList(c: any): any[] | null {
   if (!isObj(c) || !['rules', 'flows', 'settings'].some(k => isObj(c[k]))) return null;
   const v = (x: any) => (x === null || x === undefined ? 'Another version' : `Version ${x}`);
   return ([['rules', 'rules'], ['flows', 'flows'], ['settings', 'productSettings']] as const).flatMap(([k, kind]) => { const g = c[k] || {}; const one = (x: any) => ({ kind, key: x?.name ?? x?.key });
-    return [...((g.changed || []) as any[]).flatMap(x => (k === 'settings' ? ((x?.values || []) as any[]).map(y => ({ ...one(x), change: 'changed', label: y?.product || undefined, from: y?.from ?? null, to: y?.to ?? null })) : [{ ...one(x), change: 'changed', from: v(x?.from), to: v(x?.to) }])),
+    return [...((g.changed || []) as any[]).flatMap((x): any[] => (k === 'settings' ? ((x?.values || []) as any[]).map(y => ({ ...one(x), change: 'changed', label: y?.product || undefined, from: y?.from ?? null, to: y?.to ?? null })) : [{ ...one(x), change: 'changed', from: v(x?.from), to: v(x?.to) }])),
       ...((g.added || []) as any[]).map(x => ({ ...one(x), change: 'added' })), ...((g.removed || []) as any[]).map(x => ({ ...one(x), change: 'removed' }))]; });
 }
 

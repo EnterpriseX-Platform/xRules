@@ -148,7 +148,7 @@ function TopicSettingsForm({ parts, projectId, topic, canWrite, products, onProd
     <div className="space-y-1"><label htmlFor={id} className="block text-[12px] text-[#525252]">{title}</label>{children}</div>
   );
   const show = (v: any, empty: string) => <div className="h-10 flex items-center text-[14px] text-[#161616]">{v || empty}</div>;
-  const out = (k: 'decision' | 'result' | 'reasons', title: string) => (
+  const out = (k: 'decision' | 'result' | 'reasons' | 'reasonText', title: string) => (
     field(`tp-out-${k}`, title, <>
       {canWrite ? <ValueCombo block id={`tp-out-${k}`} className={box} value={o[k] ? label(o[k]) : ''} placeholder="No word" ariaLabel={title} values={words} onChange={v => onSave({ outputs: { [k]: pathOf(v) } })} /> : show(o[k] && label(o[k]), 'No word')}
     </>)
@@ -168,7 +168,7 @@ function TopicSettingsForm({ parts, projectId, topic, canWrite, products, onProd
             {field("tp-nr-code", "Final reason", <>{canWrite ? <ValueCombo block id="tp-nr-code" className={box} value={nr.code || ''} placeholder="None" ariaLabel="Reason given when no reason is raised" values={(catalogue as any[]).map((x: any) => x.code)} onChange={v => onSave({ noReason: { code: v } })} /> : show(nr.code && `${nr.code} · ${(catalogue as any[]).find((x: any) => x.code === nr.code)?.text || ''}`, 'None')}</>)}
           </section>}
           {parts.includes('outputs') && dev && <section className="space-y-3"><h3 className="text-[14px] font-semibold text-[#161616]">Field names in the answer</h3>
-            {out('decision', 'Outcome')}{out('result', 'Outcome sent as')}{out('reasons', 'Reasons')}
+            {out('decision', 'Outcome')}{out('result', 'Outcome sent as')}{out('reasons', 'Reasons')}{out('reasonText', 'Reason text')}
           </section>}
           {error && <div className="text-[#da1e28]">{error}</div>}
     </div>
