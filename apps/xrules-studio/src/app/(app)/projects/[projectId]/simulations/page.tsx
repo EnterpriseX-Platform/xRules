@@ -23,7 +23,8 @@ export default function SimulationsPage() {
   const none = isFetched && known && !(runs as any[]).length;
   return (
     <div className="page-pad">
-      <PageHead title="Simulations" primary={products.length && !none ? <Btn onClick={start}>New simulation</Btn> : undefined} />
+      <PageHead title="Simulations" more={(runs as any[]).length > 1 ? [{ label: 'Compare runs', href: `/p/${projectId}/simulations/compare` }] : undefined}
+        primary={products.length && !none ? <Btn onClick={start}>New simulation</Btn> : undefined} />
       {none ? (
         <div className="bg-white border border-[#e0e0e0] px-5 py-6 text-[14px] text-[#525252]">{products.length ? 'No simulations yet' : 'No simulations yet, and no product to run one on'}
           <div className="mt-3">{products.length ? <Btn onClick={start}>New simulation</Btn>

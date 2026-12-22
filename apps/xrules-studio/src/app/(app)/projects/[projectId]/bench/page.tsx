@@ -64,7 +64,7 @@ export default function BenchPage() {
   return (
     <PageContent>
       <PageHeader
-        title="Bench"
+        title="Speed test"
         stats={[
           { label: 'Rules',    value: rules.length },
           { label: 'Last run', value: results.length },

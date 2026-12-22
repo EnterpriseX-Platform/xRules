@@ -21,7 +21,7 @@ export default function ExecutionsPage() {
   return (
     <PageContent>
       <PageHeader
-        title="Decision traces"
+        title="All calls"
 
         stats={page ? [{ label: 'Executions', value: page.total.toLocaleString() }] : undefined}
       />

@@ -1,9 +1,13 @@
 'use client';
-import { toastRemoved } from '@/lib/listRemove';
-// The one button that takes a change live. With approval on (the default) it requests approval;
-// approving publishes. With approval off it publishes directly.
+// The one button that takes a change live. With approval on (the default) it asks why and requests approval; the approver
+// reads the reason beside the changed lines, and approving publishes. With approval off it publishes directly.
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, tenantApi } from '@/lib/api';
+import { afterGoLive } from '@/lib/after-live';
+import { toastChanged } from '@/lib/listRemove';
+import { Modal } from '@/components/pipeline/ui';
 
 export function GoLive({ targetType, targetId, reviewState, onPublish, publishing, disabled, publishLabel = 'Publish', submitLabel = 'Submit for approval', invalidate = [] }: {
   targetType: 'rule' | 'decision_flow' | 'api_spec'; targetId: string; reviewState?: string | null;
@@ -12,9 +16,15 @@ export function GoLive({ targetType, targetId, reviewState, onPublish, publishin
   const qc = useQueryClient();
   const { data: t } = useQuery({ queryKey: ['tenant'], queryFn: tenantApi.current, staleTime: 60_000 });
   const required = (t as any)?.requireApproval !== false;
-  const request = useMutation({
-    mutationFn: () => api.post('/platform/reviews', { targetType, targetId }),
-    onSuccess: () => { toastRemoved(/validation/i.test(submitLabel) ? 'Sent for validation · now waiting on Validation (see Approvals)' : 'Sent for approval · now waiting on the approver (see Approvals)'); invalidate.forEach(k => qc.invalidateQueries({ queryKey: k })); qc.invalidateQueries({ queryKey: ['reviews'] }); },
+  const [asking, setAsking] = useState(false); const [why, setWhy] = useState('');
+  const opener = useRef<HTMLButtonElement>(null); const box = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { if (asking) { const h = setTimeout(() => box.current?.focus(), 60); return () => clearTimeout(h); } }, [asking]);
+  const close = () => { setAsking(false); requestAnimationFrame(() => opener.current?.focus()); };
+  const request = useMutation({ meta: { silent: true },
+    mutationFn: () => api.post<any>('/platform/reviews', { targetType, targetId, ...(why.trim() && { note: why.trim() }) }),
+    onSuccess: r => { setAsking(false); setWhy('');
+      toastChanged(/validation/i.test(submitLabel) ? 'Sent for validation · now waiting on Validation' : 'Sent for approval · now waiting on the approver', r?.id && r?.projectId ? { href: `/p/${r.projectId}/approvals?review=${r.id}`, label: 'Open' } : undefined);
+      invalidate.forEach(k => qc.invalidateQueries({ queryKey: k })); afterGoLive(qc, r?.projectId); },
   });
   const state = String(reviewState || '').toUpperCase();
   const btn = 'h-10 px-4 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] whitespace-nowrap disabled:bg-[#c6c6c6] flex items-center gap-2';
@@ -26,9 +36,15 @@ export function GoLive({ targetType, targetId, reviewState, onPublish, publishin
   return (
     <span className="inline-flex items-center gap-2">
       {state === 'REJECTED' && <span className="text-[13px] text-[#a2191f] whitespace-nowrap">Sent back</span>}
-      <button type="button" className={btn} disabled={disabled || request.isPending} onClick={() => request.mutate()} title={request.error ? String((request.error as any).message) : undefined}>
+      <button ref={opener} type="button" className={btn} disabled={disabled || request.isPending} onClick={() => { request.reset(); setAsking(true); }}>
         {submitLabel}
       </button>
+      {/* on the page itself: this button stands in a sticky head, which would hold the dialog under the menu */}
+      {asking && createPortal(
+        <Modal title={submitLabel} onClose={close} onSubmit={() => request.mutate()} submitLabel={request.isPending ? 'Sending' : submitLabel} submitDisabled={request.isPending} error={request.error ? String((request.error as any).message) : null}>
+          <div><label htmlFor="gl-why" className="block text-[12px] text-[#525252] mb-1.5">Why</label>
+            <textarea ref={box} id="gl-why" rows={5} value={why} onChange={e => setWhy(e.target.value)} className="block w-full bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 py-2 text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2" /></div>
+        </Modal>, document.body)}
     </span>
   );
 }

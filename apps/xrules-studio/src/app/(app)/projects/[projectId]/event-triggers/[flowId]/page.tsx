@@ -11,7 +11,7 @@ import { api } from '@/lib/api';
 import { PageHead, Table, Td, Tag, Btn, Input, Panel, Tabs, Notice, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { GoLive } from '@/components/GoLive';
-import { useCan } from '@/lib/perms';
+import { sendsEvents, useCan, usePerms } from '@/lib/perms';
 import { ReadOnly } from '@/components/rule/ReadOnly';
 
 type Cfg = { type: 'kafka'; connection?: string; topic?: string; groupId?: string; idPath?: string; mapping?: Record<string, string>; outputTopic?: string; dlqTopic?: string; retry?: { maxAttempts?: number; backoffMs?: number }; enabled?: boolean };
@@ -21,7 +21,7 @@ export default function EventTriggerPage() {
   const { projectId, flowId } = useParams<{ projectId: string; flowId: string }>();
   const qc = useQueryClient();
   const { data: flow } = useQuery({ queryKey: ['flow', flowId], queryFn: () => api.get<any>(`/flows/${flowId}`) });
-  const can = useCan({ projectId: flow?.projectId || projectId });
+  const can = useCan({ projectId: flow?.projectId || projectId }); const perms = usePerms();
   const { data: conns = [] } = useQuery({ queryKey: ['connections', flow?.projectId], queryFn: () => api.get<any[]>(`/connections?project_id=${flow.projectId}`), enabled: !!flow?.projectId });
   const kafkaConns = conns.filter((c: any) => c.type === 'kafka');
   const start = useMemo(() => (flow?.graph?.nodes || []).find((n: any) => n.type === 'trigger'), [flow]);
@@ -126,7 +126,7 @@ export default function EventTriggerPage() {
         </Panel>
       </div>
 
-      {mayEdit && live && <div className="mt-6"><Panel title="Send test events">
+      {mayEdit && sendsEvents(perms) && live && <div className="mt-6"><Panel title="Send test events">
         <div className="flex flex-wrap items-end gap-4">
           <div className="w-[260px]"><div className="text-[12px] text-[#525252] mb-1.5">Event</div>
             <Dropdown value={send.kind} onChange={v => setSend({ ...send, kind: v })} options={[{ value: 'payment_missed', label: 'Card payment missed' }, { value: 'card_transaction', label: 'Card transaction' }]} /></div>

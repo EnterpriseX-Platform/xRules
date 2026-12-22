@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, downloadFile } from '@/lib/api';
 import { PageHead, Table, Td, Btn, Input, Modal, Tabs, DropZone, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
+import { afterGoLive } from '@/lib/after-live';
 import { useCan } from '@/lib/perms';
 import { KeptLive } from '@/components/pipeline/KeptLive';
 import { DateTimeField } from '@/components/ui/DateTimeField';
@@ -43,7 +44,7 @@ export default function UnitsPage() {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const { data: ov } = useQuery({ queryKey: ['units', projectId], queryFn: () => api.get<any>(`${P}?project_id=${projectId}`) });
   const { data: rels = [] } = useQuery({ queryKey: ['unit-releases', projectId], queryFn: () => api.get<any[]>(`${P}/releases?project_id=${projectId}`) });
-  const inv = () => { qc.invalidateQueries({ queryKey: ['units', projectId] }); qc.invalidateQueries({ queryKey: ['unit-releases', projectId] }); };
+  const inv = () => afterGoLive(qc, projectId);
   const done = (text: string) => { setMsg({ ok: true, text }); inv(); };
   const fail = (e: any) => setMsg({ ok: false, text: e?.message || String(e) });
   const envs: any[] = ov?.environments || [];

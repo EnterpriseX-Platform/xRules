@@ -17,8 +17,8 @@ export function Notifications() {
   const items: { id: string; text: string; href: string; at?: string }[] = [
     ...((h?.toApprove || []) as any[]).map(r => ({ id: `a:${r.id}`, text: `Waiting for you: ${r.title}`, href: `/p/${r.projectId}/approvals?review=${r.id}`, at: r.createdAt })),
     ...((h?.myRequests || []) as any[]).filter(r => r.status === 'APPROVED' || r.status === 'REJECTED').map(r => ({ id: `m:${r.id}`, text: `${r.title} ${r.status === 'APPROVED' ? 'was approved' : 'was sent back'}`, href: `/p/${r.projectId}/approvals?review=${r.id}`, at: r.decidedAt })),
-    ...((h?.toRelease || []) as any[]).map(r => ({ id: `r:${r.projectId}:${r.count}:${(r.items || []).join()}`, text: `Approved and not in a release: ${r.count} in ${r.project}`, href: `/p/${r.projectId}/releases` })),
-    ...((h?.toPromote || []) as any[]).map(r => ({ id: `p:${r.releaseId}:${r.to}`, text: `${r.release} can go to ${r.to}`, href: `/p/${r.projectId}/releases`, at: r.createdAt })),
+    ...((h?.toRelease || []) as any[]).map(r => ({ id: `r:${r.projectId}:${r.count}:${(r.items || []).join()}`, text: `Approved and not in a release: ${r.count} in ${r.project}`, href: `/p/${r.projectId}/releases?tab=ready` })),
+    ...((h?.toPromote || []) as any[]).map(r => ({ id: `p:${r.releaseId}:${r.to}`, text: `${r.release} can go to ${r.to}`, href: `/p/${r.projectId}/releases?to=${encodeURIComponent(String(r.to || '').toUpperCase())}&release=${r.releaseId}`, at: r.createdAt })),
     ...((h?.dataRequests || []) as any[]).map(d => ({ id: `d:${d.id}`, text: `Data asked for: ${d.term}`, href: '/my-work', at: d.createdAt })),
     ...((h?.dataReady || []) as any[]).map(d => ({ id: `dr:${d.id}`, text: d.status === 'DECLINED' ? `${d.term} will not come: ${d.answer || 'no answer given'}` : `${d.term} is ready to use`, href: d.status === 'DECLINED' ? '/my-work' : `/p/${d.projectId}/vocabulary`, at: d.doneAt })),
     ...(((alerts as any)?.items || []) as any[]).map(a => ({ id: `al:${a.id}`, text: `Alert: ${a.rule?.name || a.message || 'fired'}`, href: '/monitor/alerts', at: a.startedAt })),

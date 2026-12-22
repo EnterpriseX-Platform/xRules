@@ -1,50 +1,31 @@
 'use client';
-// The topic's test cases beside the editor: run the whole topic for each case after every save and show pass / fail,
-// what came out against what was expected, and which lines of which decision fired.
+// A product's saved cases: failing first, what came out against what was expected, and beside the list the case that is open
+// with the step and line that gave each value. TopicTestsLine is the same as one line that opens a drawer.
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { X } from 'lucide-react';
+import { ChevronDown, ChevronUp, X } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Tick } from '@/lib/tick';
 import { useTerms } from '@/lib/terms';
 import { CaseImport } from '@/components/test/CaseImport';
 import { useBulkRemove, RemovedCell } from '@/lib/listRemove';
 import { useDevMode } from '@/lib/devmode';
-import { PassCount } from '@/components/ui/frame';
+import { BulkBar, PassCount, Status, WorkArea } from '@/components/ui/frame';
+import { Btn, TableBox } from '@/components/pipeline/ui';
+import { useTestAddress } from '@/components/test/kept';
+import { CaseDetail } from './CaseDetail';
+import { appliedIn, brokenLines, checksOf, failingFirst, isFailing, leafPaths, nextFailing, readPath, showValue, strip } from '@/lib/product-test';
 
-const show = (v: any) => (v === null || v === undefined || v === '' ? '—' : Array.isArray(v) ? (v.length ? v.join(' ') : '—') : typeof v === 'object' ? JSON.stringify(v) : String(v));
-
-/** Lines that errored in the last run, across all cases: one erroring line fails every case, so the count of
- *  failing cases says nothing; these are what to fix. */
-export function brokenLines(cases: any[]): { ruleId: string; name: string; line?: number; error: string; detail?: string }[] {
-  const out = new Map<string, { ruleId: string; name: string; line?: number; error: string; detail?: string }>();
-  for (const c of cases) for (const t of c?.lastResult?.output?._trace || []) {
-    if (!t?.id) continue;
-    if (t.lineErrors) for (const e of Object.values(t.lineErrors) as any[]) { if (e?.dependsOn) continue; const k = `${t.id}:${e?.line}`; if (!out.has(k)) out.set(k, { ruleId: t.id, name: t.name, line: e?.line, error: String(e?.error || ''), detail: e?.detail }); }
-    else if (t.error && !out.has(`${t.id}:`)) out.set(`${t.id}:`, { ruleId: t.id, name: t.name, error: String(t.error) });
-  }
-  return Array.from(out.values());
-}
+export { appliedIn, brokenLines };
 
 /** "1 line has an error · tests can't run", linking to the first broken line. */
 function BrokenNote({ projectId, broken }: { projectId: string; broken: ReturnType<typeof brokenLines> }) {
   const b = broken[0]; const [dev] = useDevMode();
   return (
-    <span className="text-[#da1e28]">{broken.length} line{broken.length === 1 ? ' has' : 's have'} an error · tests can't run · <Link href={`/p/${projectId}/rules/${b.ruleId}`} title={dev && b.detail ? `${b.error} (${b.detail})` : b.error} className="text-[#0f62fe]">{b.name}{b.line ? ` line ${b.line}` : ''}</Link></span>
+    <span className="text-[#da1e28]">{broken.length} line{broken.length === 1 ? ' has' : 's have'} an error · tests can't run · <Link href={`/p/${projectId}/rules/${b.ruleId}${b.line ? `?line=${b.line}` : ''}`} title={dev && b.detail ? `${b.error} (${b.detail})` : b.error} className="text-[#0f62fe]">{b.name}{b.line ? ` line ${b.line}` : ''}</Link></span>
   );
-}
-
-/** Whether a rule did anything for a case in its last topic run: matched lines, added or cleared reasons, set the
- *  outcome, or worked out a value. */
-export function appliedIn(c: any, ruleId: string): boolean {
-  const tr: any[] = c?.lastResult?.output?._trace || [];
-  const t = tr.find(x => x?.id === ruleId);
-  if (!t || t.error) return false;
-  if (t.lines) return t.lines.length > 0 || !!t.added?.length || !!t.cleared?.length || t.decision !== undefined;
-  if (t.added?.length || t.cleared?.length || t.decision !== undefined) return true;
-  const o = t.output;
-  return !!o && typeof o === 'object' && Object.values(o).some(v => v !== null && v !== undefined && v !== '' && !(Array.isArray(v) && !v.length));
 }
 
 /** One run of the topic's cases at a time, shared by the header line and the drawer: the run goes on on the server and
@@ -111,7 +92,7 @@ export function TopicTestsLine({ projectId, topicId, runKey, staleSince, canWrit
             <button type="button" aria-label="Close case results" className="h-10 w-10 flex items-center justify-center text-[#525252] hover:bg-[#e8e8e8]" onClick={() => setOpen(false)}><X className="h-4 w-4" /></button>
           </div>
           <div className="flex-1 overflow-y-auto">
-            <TopicTests projectId={projectId} topicId={topicId} canWrite={canWrite} outputs={outputs} focusId={focus?.id} onlyRule={onlyBox ? focus?.id : undefined} bare />
+            <TopicTests projectId={projectId} topicId={topicId} canWrite={canWrite} outputs={outputs} onlyRule={onlyBox ? focus?.id : undefined} bare />
           </div>
         </div>
       )}
@@ -119,120 +100,118 @@ export function TopicTestsLine({ projectId, topicId, runKey, staleSince, canWrit
   );
 }
 
-export function TopicTests({ projectId, topicId, focusId, canWrite = true, outputs, onlyRule, bare, custom, keyInputs }: {
-  projectId: string; topicId: string; focusId?: string; canWrite?: boolean; outputs?: { path: string; name: string }[]; onlyRule?: string; bare?: boolean;
-  /** "+ Try your own input": its form, shown in the right panel */ custom?: React.ReactNode; /** the 3-5 inputs shown as columns (default: the first four) */ keyInputs?: string[];
+/** Filled button of the page: in the page's head when it gives a place for it, else where it is written. */
+export function HeadButton({ slot, children }: { slot?: HTMLElement | null; children: React.ReactNode }) {
+  return slot === undefined ? <>{children}</> : slot ? createPortal(children, slot) : null;
+}
+
+/** ?case= of the panel for an input of your own. */
+export const OWN = 'own';
+const iconBtn = 'h-10 w-10 shrink-0 flex items-center justify-center text-[#525252] hover:bg-[#e8e8e8] disabled:text-[#c6c6c6] disabled:hover:bg-transparent';
+const cell = 'px-4 h-10 border-b border-[#e0e0e0] truncate';
+
+export function TopicTests({ projectId, topicId, canWrite = true, outputs, onlyRule, bare, own, keyInputs, address, switcher, headSlot, onRun, decisions }: {
+  projectId: string; topicId: string; focusId?: string; canWrite?: boolean; outputs?: { path: string; name: string }[]; onlyRule?: string;
+  /** in a narrow drawer: the open case takes the place of the list */ bare?: boolean;
+  /** "Try your own input": the panel's title, its content and the buttons in its heading */ own?: { title: string; body: React.ReactNode; actions?: React.ReactNode };
+  /** the inputs shown as columns while no case is open (default: the first two) */ keyInputs?: string[];
+  /** keep the open case and the filter in the address (?case=, ?failing=1) */ address?: boolean;
+  /** first thing in the toolbar */ switcher?: React.ReactNode; /** where Run all goes; the pass count is then in the head too */ headSlot?: HTMLElement | null;
+  /** also run when Run all is pressed */ onRun?: () => void; /** the product's rules and flows, for the links */ decisions?: any[];
 }) {
-  const qc = useQueryClient();
-  const { label } = useTerms(projectId); const [dev] = useDevMode();
-  const [openSet, setOpenSet] = useState<Set<string>>(new Set());
-  const [all, setAll] = useState(false);
-  const [asTable, setAsTable] = useState(false);
-  const isOpen = (id: string) => all || openSet.has(id);
-  const toggle = (id: string) => setOpenSet(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const { label } = useTerms(projectId);
+  const addr = useTestAddress();
+  const [mine, setMine] = useState<{ sel: string | null; failing: boolean }>({ sel: null, failing: false });
+  const sel = address ? addr.caseId : mine.sel; const failingOnly = address ? addr.failing : mine.failing;
+  const setSel = (id: string | null) => (address ? addr.set({ case: id }) : setMine(m => ({ ...m, sel: id })));
+  const setFailingOnly = (on: boolean) => (address ? addr.set({ failing: on ? '1' : null }) : setMine(m => ({ ...m, failing: on })));
   const [importing, setImporting] = useState(false);
-  const { data: cases = [] } = useQuery({ queryKey: ['topic-tests', topicId], queryFn: () => api.get<any[]>(`/platform/tests/target/topic/${topicId}`) });
+  const { data: cases = [], isFetched } = useQuery({ queryKey: ['topic-tests', topicId], queryFn: () => api.get<any[]>(`/platform/tests/target/topic/${topicId}`) });
   const tr = useTopicRun(projectId, topicId);
-  const run = { isPending: tr.running, mutate: tr.run };
-  void qc;
-  const [failingOnly, setFailingOnly] = useState(false);
-  const [byField, setByField] = useState<string | null>(null);
-  const failsField = (c: any, path: string) => (c.expectations || []).some((e: any, i: number) => e?.path === path && c.lastResult?.checks?.[i] && !c.lastResult.checks[i].ok);
-  const allCases = cases as any[];
-  const inBox = (c: any) => !onlyRule || appliedIn(c, onlyRule);
-  const shownCases = allCases.filter(c => c._removed || (inBox(c) && (!failingOnly || c.lastStatus === 'FAIL' || c.lastStatus === 'ERROR') && (!byField || failsField(c, byField))));
-  const list = allCases.filter(c => !c._removed);
+  const runAll = () => { tr.run(); onRun?.(); };
+  const all = failingFirst((cases as any[]).filter(c => !onlyRule || c._removed || appliedIn(c, onlyRule)));
+  const list = all.filter(c => !c._removed);
+  // the open case stays in the list when it passes now: the person came back to see that
+  const shown = all.filter(c => !failingOnly || isFailing(c) || c.id === sel);
+  const hidden = list.filter(c => !shown.includes(c));
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const bulk = useBulkRemove<any>({ queryKey: ['topic-tests', topicId], also: [['topics', projectId]], noun: 'test case',
     remove: rows => api.post('/platform/tests/remove', { ids: rows.map(r => r.id) }), restore: rows => api.post('/platform/tests/restore', { ids: rows.map(r => r.id) }) });
-  const pickedLive = list.filter(c => picked.has(c.id));
-  // per expected field: how many of the cases that were run match it
-  const fields: { path: string; ok: number; of: number }[] = [];
-  for (const c of list) {
-    const checks: any[] = c.lastResult?.checks || [];
-    (c.expectations || []).forEach((e: any, i: number) => {
-      if (!e?.path || !checks[i]) return;
-      if (onlyRule && !appliedIn(c, onlyRule)) return;
-      let f = fields.find(x => x.path === e.path); if (!f) fields.push(f = { path: e.path, ok: 0, of: 0 });
-      f.of++; if (checks[i].ok) f.ok++;
-    });
-  }
-  const pass = list.filter(c => c.lastStatus === 'PASS').length; const fail = list.filter(c => c.lastStatus === 'FAIL' || c.lastStatus === 'ERROR').length;
+  // only what is on screen can be removed
+  const live = shown.filter(c => !c._removed); const pickedLive = live.filter(c => picked.has(c.id));
+  const allPicked = live.length > 0 && pickedLive.length === live.length;
+  const pass = list.filter(c => c.lastStatus === 'PASS').length; const fail = list.filter(isFailing).length;
   const broken = brokenLines(list);
+  const selCase = list.find(c => c.id === sel); const ownOpen = sel === OWN && !!own; const open = ownOpen || !!selCase;
+  // the inputs give way to the panel
+  const inputKeys = open || bare ? [] : keyInputs?.length ? keyInputs : Array.from(new Set(list.flatMap(c => leafPaths(c.input || {})))).slice(0, 2);
+  // back from a rule: the row that was open is in view again
+  const body = useRef<HTMLTableSectionElement>(null); const came = useRef(false);
+  useEffect(() => {
+    if (came.current || !list.length) return; came.current = true;
+    if (selCase) Array.from(body.current?.rows || []).find(r => r.dataset.case === sel)?.scrollIntoView({ block: 'nearest' });
+  }, [list.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // one table: Case | key inputs | Expected | Actual | Result; the explanation opens on the right, titled by its case
-  const leafKeys = (o: any, pre = ''): string[] => !o || typeof o !== 'object' || Array.isArray(o) ? [pre] : Object.entries(o).flatMap(([k, v]) => leafKeys(v, pre ? `${pre}.${k}` : k));
-  const inputKeys = keyInputs?.length ? keyInputs : Array.from(new Set(list.flatMap(c => leafKeys(c.input || {}).filter(Boolean)))).slice(0, 4);
-  const [sel, setSel] = useState<string | null>(null);
-  const selCase = list.find(c => c.id === sel);
-  const firstBad = (c: any) => { const r = c.lastResult || {}; const i = (r.checks || []).findIndex((k: any) => !k.ok); return i >= 0 ? { e: (c.expectations || [])[i], k: r.checks[i], out: readPath(r.output, (c.expectations || [])[i]?.path || '') } : null; };
-  const firstExp = (c: any) => (c.expectations || [])[0];
-  const allPicked = list.length > 0 && pickedLive.length === list.length;
+  const step = (back: boolean) => { const n = nextFailing(list, sel, back); if (n) setSel(n.id); };
+  const walk = selCase && fail > (isFailing(selCase) ? 1 : 0) ? <>
+    <button type="button" aria-label="Previous failing case" title="Previous failing case" className={iconBtn} onClick={() => step(true)}><ChevronUp className="h-4 w-4" /></button>
+    <button type="button" aria-label="Next failing case" title="Next failing case" className={iconBtn} onClick={() => step(false)}><ChevronDown className="h-4 w-4" /></button></> : null;
+  const detail = selCase && <CaseDetail projectId={projectId} topicId={topicId} c={selCase} label={label} decisions={decisions} />;
+
+  const cols = (canWrite ? 1 : 0) + 4 + inputKeys.length;
+  const th = 'h-10 px-4 text-left font-semibold bg-[#e0e0e0] truncate';
+  const table = (
+    <div className="bg-white" style={pickedLive.length ? { ['--bar-h' as any]: '48px' } : undefined}>
+      <BulkBar count={pickedLive.length} onCancel={() => setPicked(new Set())} actions={[{ label: 'Remove', disabled: bulk.busy, onClick: () => { bulk.removeMany(pickedLive); setPicked(new Set()); } }]} />
+      <TableBox label="Cases"><table className="w-full table-fixed text-[14px]">
+        <thead><tr>
+          {canWrite && <th className="w-12 px-4 h-10 bg-[#e0e0e0]"><Tick aria-label="Select all test cases" checked={allPicked} indeterminate={pickedLive.length > 0 && !allPicked} onSet={on => setPicked(on ? new Set(live.map(c => c.id)) : new Set())} /></th>}
+          <th className={th} style={{ width: inputKeys.length ? '26%' : '32%' }}>Case</th><th className={th} style={{ width: inputKeys.length ? '22%' : '28%' }}>Failing value</th><th className={th}>Expected</th><th className={th}>Got</th>
+          {inputKeys.map(k => <th key={k} className={th} title={k}>{label(k)}</th>)}
+        </tr></thead>
+        <tbody ref={body}>
+          {shown.map(c => {
+            if (c._removed) return <tr key={c.id} className="text-[#6f6f6f]"><td colSpan={cols} className={cell}><span className="line-through mr-3">{c.name}</span><RemovedCell onUndo={() => bulk.undoOne(c)} /></td></tr>;
+            const bad = isFailing(c); const failed = bad ? checksOf(c).failed : []; const f = failed.find(k => k.path) || failed[0];
+            const first = (c.expectations || []).find((e: any) => e?.path); const ran = c.lastStatus !== 'PENDING' && !!c.lastResult;
+            const name = !bad ? '' : f?.path ? label(f.path) : c.lastStatus === 'ERROR' ? 'Could not run' : f?.ruleId ? 'A step stopped' : 'Check';
+            const expected = bad ? (f?.path ? showValue(f.expected) : '—') : first ? showValue(first.value) : '—';
+            const got = bad ? (f?.path ? showValue(f.got) : f?.message || '—') : ran && first ? showValue(readPath(c.lastResult?.output, first.path)) : '—';
+            return (
+              <tr key={c.id} data-case={c.id} aria-current={sel === c.id ? 'true' : undefined} onClick={() => setSel(sel === c.id ? null : c.id)} className={`cursor-pointer ${sel === c.id ? 'bg-[#e0e0e0]' : 'hover:bg-[#e8e8e8]'}`}>
+                {canWrite && <td className="px-4 h-10 border-b border-[#e0e0e0]" onClick={e => e.stopPropagation()}><Tick aria-label={`Select ${c.name}`} checked={picked.has(c.id)} onSet={on => setPicked(s => { const n = new Set(s); on ? n.add(c.id) : n.delete(c.id); return n; })} /></td>}
+                {/* the press goes up to the row; the button is for the keyboard */}
+                <td className={cell}><button type="button" title={c.name} className="block w-full truncate text-left text-[#161616] hover:underline">{c.name}</button></td>
+                <td className={cell} title={bad ? failed.map(k => (k.path ? label(k.path) : k.message)).join(', ') : undefined}>{bad ? <><Status tone="fail">{name}</Status>{failed.length > 1 && <span className="text-[13px] text-[#525252]"> and {failed.length - 1} more</span>}</>
+                  : c.lastStatus === 'PASS' ? <Status tone="pass">Pass</Status> : <Status tone="draft">Not run</Status>}</td>
+                <td className={`${cell} tabular-nums`} title={!bad && first ? `${label(strip(first.path))}: ${expected}` : expected}>{expected}</td>
+                <td className={`${cell} tabular-nums ${bad ? 'text-[#a2191f] font-semibold' : ''}`} title={got}>{got}</td>
+                {inputKeys.map(k => <td key={k} className={`${cell} tabular-nums`}>{showValue(readPath(c.input, k))}</td>)}
+              </tr>);
+          })}
+          {hidden.length > 0 && <tr><td colSpan={cols} className={`${cell} text-[#525252]`}>{fail ? '' : 'No case fails · '}{hidden.length} that {hidden.length === 1 ? 'does' : 'do'} not fail {hidden.length === 1 ? 'is' : 'are'} hidden <button type="button" className="h-8 px-2 text-[#0f62fe] hover:underline" onClick={() => setFailingOnly(false)}>Show all</button></td></tr>}
+        </tbody>
+      </table></TableBox>
+      {isFetched && !list.length && !all.length && <div className="px-4 py-6 text-[14px] text-[#161616]">{onlyRule ? 'This rule did nothing in any case' : 'No cases yet'}
+        {!onlyRule && canWrite && <div className="mt-3 flex flex-wrap gap-2"><Btn kind="tertiary" onClick={() => setImporting(true)}>Import cases</Btn>{own && <Btn kind="ghost" onClick={() => setSel(OWN)}>Try your own input</Btn>}</div>}</div>}
+    </div>);
+
   return (
-    <section className={bare ? 'min-w-0 max-w-full' : 'bg-white border border-[#e0e0e0] min-w-0 max-w-full'}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 min-h-12 py-2 border-b border-[#e0e0e0]">
-        <h2 className="m-0 text-[14px] font-semibold text-[#161616]">Cases</h2>
-        <span className="text-[13px] flex-1">{run.isPending ? 'Running…' : broken.length ? <BrokenNote projectId={projectId} broken={broken} /> : list.length ? <PassCount pass={pass} total={list.length} ran={pass + fail > 0} /> : null}</span>
-        {list.length > 0 && <button type="button" role="switch" aria-checked={failingOnly} onClick={() => setFailingOnly(x => !x)} className="h-8 px-2 flex items-center gap-2 text-[13px] hover:bg-[#e8e8e8]">
-          <span aria-hidden className={`w-8 h-4 rounded-full relative ${failingOnly ? 'bg-[#0f62fe]' : 'bg-[#8d8d8d]'}`}><span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white ${failingOnly ? 'left-[18px]' : 'left-0.5'}`} /></span>Show failing only</button>}
-        {canWrite && <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setImporting(true)}>Import</button>}
-        {list.length > 0 && <button type="button" data-kind="primary" className="h-8 px-4 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:opacity-40" disabled={run.isPending} onClick={() => run.mutate()}>Run all</button>}
-      </div>
-      {pickedLive.length > 0 && <div className="flex items-center h-10 bg-[#0f62fe] text-white text-[14px]"><span className="px-4 flex-1">{pickedLive.length} selected</span>
-        <button type="button" disabled={bulk.busy} className="h-10 px-4 hover:bg-[#0353e9]" onClick={() => { bulk.removeMany(pickedLive); setPicked(new Set()); }}>Remove</button>
-        <button type="button" className="h-10 px-4 hover:bg-[#0353e9]" onClick={() => setPicked(new Set())}>Cancel</button></div>}
-      <div className={`grid ${sel ? 'lg:grid-cols-[minmax(0,1fr)_380px]' : ''}`}>
-        <div className="min-w-0 max-h-[70vh] overflow-auto">
-          <table className="w-full text-[13px]">
-            <thead className="sticky top-0 z-[1] bg-[#e0e0e0]"><tr className="text-left">
-              {canWrite && <th className="w-10 px-4 bg-[#e0e0e0]"><Tick aria-label="Select all test cases" checked={allPicked} indeterminate={pickedLive.length > 0 && !allPicked} onSet={on => setPicked(on ? new Set(list.map(c => c.id)) : new Set())} /></th>}
-              <th className="h-10 px-3 font-semibold bg-[#e0e0e0]">Case</th>
-              {inputKeys.map(k => <th key={k} className="h-10 px-3 font-semibold bg-[#e0e0e0] whitespace-nowrap">{label(k)}</th>)}
-              <th className="h-10 px-3 font-semibold bg-[#e0e0e0]">Expected</th><th className="h-10 px-3 font-semibold bg-[#e0e0e0]">Actual</th><th className="h-10 px-3 font-semibold bg-[#e0e0e0]">Result</th>
-            </tr></thead>
-            <tbody>
-              {!list.length && <tr><td colSpan={inputKeys.length + 5} className="px-4 py-4 text-[14px] text-[#6f6f6f]">No cases yet</td></tr>}
-              {shownCases.map(c => {
-                if (c._removed) return <tr key={c.id} className="border-t border-[#e0e0e0] text-[#8d8d8d]"><td colSpan={inputKeys.length + 5} className="px-4 h-10"><span className="line-through mr-3">{c.name}</span><RemovedCell onUndo={() => bulk.undoOne(c)} /></td></tr>;
-                const bad = c.lastStatus === 'FAIL' || c.lastStatus === 'ERROR'; const fb = bad ? firstBad(c) : null; const ex = fb?.e || firstExp(c);
-                const actual = fb ? fb.out : ex ? readPath(c.lastResult?.output, ex.path) : undefined;
-                return (
-                  <tr key={c.id} onClick={() => setSel(s => s === c.id ? null : c.id)} className={`border-t border-[#e0e0e0] cursor-pointer hover:bg-[#e8e8e8] ${sel === c.id ? 'bg-[#e0e0e0]' : ''}`}>
-                    {canWrite && <td className="px-4 w-10" onClick={e => e.stopPropagation()}><Tick aria-label={`Select ${c.name}`} checked={picked.has(c.id)} onSet={on => setPicked(s => { const n = new Set(s); on ? n.add(c.id) : n.delete(c.id); return n; })} /></td>}
-                    <td className="h-10 px-3 text-[14px] text-[#161616]">{c.name}</td>
-                    {inputKeys.map(k => <td key={k} className="px-3 tabular-nums whitespace-nowrap">{show(readPath(c.input, k))}</td>)}
-                    <td className="px-3 whitespace-nowrap">{ex ? <>{ex.path && <span className="text-[#6f6f6f]">{label(String(ex.path).replace(/^\$\.?/, ''))} </span>}{show(ex.value)}</> : '—'}</td>
-                    <td className={`px-3 whitespace-nowrap ${fb ? 'bg-[#fff1f1] text-[#a2191f] font-semibold' : ''}`}>{c.lastStatus === 'PENDING' || !c.lastResult ? '—' : show(actual)}</td>
-                    <td className="px-3 whitespace-nowrap" data-status={bad ? 'fail' : undefined}>{c.lastStatus === 'PASS' ? <span className="st st-pass"><span aria-hidden className="st-mark" />Pass</span> : bad ? <span className="st st-fail"><span aria-hidden className="st-mark" />{c.lastStatus === 'ERROR' ? 'Error' : `Fail · ${fb?.e?.path ? label(String(fb.e.path).replace(/^\$\.?/, '')) : 'check'}`}</span> : <span className="text-[#6f6f6f]">Not run</span>}</td>
-                  </tr>);
-              })}
-              {custom && <tr onClick={() => setSel(s => s === '__custom' ? null : '__custom')} className={`border-t border-[#e0e0e0] cursor-pointer hover:bg-[#e8e8e8] ${sel === '__custom' ? 'bg-[#e0e0e0]' : ''}`}><td colSpan={inputKeys.length + 5} className="h-10 px-4 text-[14px] text-[#0f62fe]">+ Try your own input</td></tr>}
-            </tbody>
-          </table>
-        </div>
-        {sel && <aside className="border-t lg:border-t-0 lg:border-l border-[#e0e0e0] p-4 text-[13px] space-y-3 max-h-[70vh] overflow-auto">
-          <div className="flex items-start gap-2"><h3 className="m-0 flex-1 text-[16px] text-[#161616]">{sel === '__custom' ? 'Your own input' : `Case: ${selCase?.name || ''}`}</h3><button type="button" aria-label="Close" onClick={() => setSel(null)} className="h-8 w-8 flex items-center justify-center hover:bg-[#e8e8e8]"><X className="h-4 w-4" /></button></div>
-          {sel === '__custom' ? custom : selCase && (() => { const r = selCase.lastResult || {}; const trace: any[] = r.output?._trace || []; return (<>
-            {(r.checks || []).map((k: any, i: number) => { const e = (selCase.expectations || [])[i]; return e?.path ? (
-              <div key={i} className="grid grid-cols-[1fr_auto] gap-x-3"><span className="text-[#525252]">{label(String(e.path).replace(/^\$\.?/, ''))}</span>
-                <span className={k.ok ? 'text-[#198038]' : 'text-[#da1e28]'}>{k.ok ? `${show(e.value)} · matches` : `${show(readPath(r.output, e.path))} · expected ${show(e.value)}`}</span></div>) : <div key={i} className="text-[#da1e28]">{k.message}</div>; })}
-            {trace.length > 0 && <div><div className="text-[12px] text-[#525252] mb-1">How it was decided</div><ol className="m-0 pl-5 space-y-1.5">{trace.map(t => (
-              <li key={t.id} className="break-words"><span className="font-semibold text-[#161616]">{t.name}</span>{' '}
-                {t.error ? <span className="text-[#da1e28]">could not run: {t.error}</span> : t.lines?.length ? <>used {t.lines.map((n: number, i: number) => <span key={n}>{i ? ', ' : ''}<Link href={`/p/${projectId}/rules/${t.id}?line=${n}`}>line {n}</Link></span>)}</> : t.output && typeof t.output === 'object' ? <>worked out {Object.entries(t.output).filter(([k]) => /^[A-Z]/.test(k)).slice(0, 3).map(([k, v]) => `${label(k)} ${show(v)}`).join(', ') || 'its values'}</> : <>no line applied</>}
-                {t.added?.length ? <> · set {t.added.join(', ')}</> : null}{t.decision ? <> · decision {t.decision}</> : null}</li>))}</ol></div>}
-            <Link href={`/p/${projectId}/why?topic=${topicId}&case=${selCase.id}`} className="inline-block">Open full explanation</Link>
-          </>); })()}
-        </aside>}
-      </div>
+    <section aria-label="Cases" className="min-w-0 max-w-full">
+      {!(bare && open) && <div className={`flex flex-wrap items-center gap-x-4 gap-y-2 min-h-12 pb-2 ${bare ? 'px-4 pt-2' : ''}`}>
+        {switcher}
+        <span className="flex-1 text-[14px] min-w-0">{broken.length ? <BrokenNote projectId={projectId} broken={broken} /> : list.length && headSlot === undefined ? <PassCount pass={pass} total={list.length} ran={pass + fail > 0} /> : null}</span>
+        {list.length > 0 && <button type="button" role="switch" aria-checked={failingOnly} onClick={() => setFailingOnly(!failingOnly)} className="h-10 px-2 flex items-center gap-2 text-[14px] hover:bg-[#e8e8e8]">
+          <span aria-hidden className={`w-8 h-4 rounded-full relative ${failingOnly ? 'bg-[#0f62fe]' : 'bg-[#8d8d8d]'}`}><span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white ${failingOnly ? 'left-[18px]' : 'left-0.5'}`} /></span>Failing only</button>}
+        {own && <button type="button" aria-pressed={ownOpen} className={`h-10 px-4 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] ${ownOpen ? 'bg-[#e0e0e0]' : ''}`} onClick={() => setSel(ownOpen ? null : OWN)}>Try your own input</button>}
+        {canWrite && <button type="button" className="h-10 px-4 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setImporting(true)}>Import</button>}
+        {(list.length > 0 || !!onRun) && <HeadButton slot={headSlot}><Btn disabled={tr.running} onClick={runAll}>{tr.running ? 'Running' : 'Run all'}</Btn></HeadButton>}
+      </div>}
+      {bare ? (open
+        ? <div className="px-4 pb-4"><div className="flex items-center gap-1 h-12"><button type="button" className="h-10 pr-3 text-[14px] text-[#0f62fe] hover:underline" onClick={() => setSel(null)}>All cases</button><h3 className="m-0 flex-1 min-w-0 truncate text-[14px] font-semibold">{selCase?.name}</h3>{walk}</div>{detail}</div>
+        : table)
+        : <WorkArea width={400} asideTitle={ownOpen ? own!.title : selCase?.name} asideKey={open ? sel! : undefined} asideActions={ownOpen ? own!.actions : walk} onClose={() => setSel(null)} aside={ownOpen ? own!.body : detail}>{table}</WorkArea>}
       {importing && <CaseImport projectId={projectId} topicId={topicId} outputs={outputs} onClose={() => setImporting(false)} />}
     </section>
   );
-}
-const readPath = (o: any, p: string) => { const k = String(p).replace(/^\$\.?/, ''); if (o && typeof o === 'object' && k in o) return o[k]; return k.split('.').filter(Boolean).reduce((a, x) => a?.[x], o); };
-/** What a calculation worked out for this case: "employee income 36,600 · ever reject 1". */
-function workedOut(o: any, label: (p: string) => string) {
-  if (!o || typeof o !== 'object' || Array.isArray(o)) return show(o);
-  const xs = Object.entries(o).filter(([k]) => !k.startsWith('_'));
-  if (!xs.length) return 'nothing worked out';
-  return xs.map(([k, v]) => `${label(k)} ${typeof v === 'number' ? (Math.round(v * 1e6) / 1e6).toLocaleString('en-US') : show(v)}`).join(' · ');
 }

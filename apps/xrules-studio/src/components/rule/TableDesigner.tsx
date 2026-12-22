@@ -1,530 +1,189 @@
 'use client';
-
-// DR-style Decision Table designer.
-// Layout: hit policy + columns + rows + Else row + bulk row ops + duplicate-detect badge.
-// Colors: condition cells (LHS) tinted yellow; result cells (RHS) tinted green.
-// Rule definition shape kept compatible:
-//   { hitPolicy: 'FIRST'|'ARRAY'|..., inputs:[{name,type,label}], outputs:[...], rules:[{id,inputs:[...],outputs:[...]}] }
-import { Locked, useReadOnly } from './ReadOnly';
-import { ValueCombo } from './ValueCombo';
-import { useMemo, useState, useEffect } from 'react';
-import { toastRemoved } from '@/lib/listRemove';
-
-// Module-level cache so the trace highlight survives DEFINITION ↔ TEST tab switches.
-let lastTrace: Record<string, any> | null = null;
-import { Plus, Trash2, Copy, Check, AlertTriangle, Search, ArrowDown } from 'lucide-react';
-import { OPERATORS, HIT_POLICIES, formatCellExpression, parseCellExpression } from './operators';
-import { cn } from '@/lib/cn';
+// A decision table as a table: one row per line, conditions on the left, results after the heavy rule. It keeps no copy of
+// the definition: every edit takes the whole one it was given, changes one thing and hands all of it back (tableDef.ts),
+// so what this view does not show (run for each, which line wins, "or" groups) is saved as it was.
+import { useMemo, useRef, useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
+import { Modal, TableBox } from '@/components/pipeline/ui';
 import { Select } from '@/components/ui/Select';
+import { SelectBox, type useSelection } from '@/components/ui/frame';
+import { toastRemoved } from '@/lib/listRemove';
+import { valueCode, valueLabel } from '@/lib/terms';
+import { cellArgs, cellShort, cellWrong, compareText, COMPARISONS, exactOf, holdsCodes, kindOf, pickedText, readCond, toRead, type Cond, type Names, type Problem } from './cellText';
+import { EditText, FIELD } from './EditText';
+import { lineWords, type LineWords } from './lineWords';
+import { threeDigits } from './plainValue';
+import { MenuButton } from './MenuButton';
+import { Locked, useReadOnly } from './ReadOnly';
+import { addColumn, alsoWhen, closesAt, colName, removeColumn, restoreColumn, setCell, setColumn, setCond, setLine, type Line, type Side, type TableDef } from './tableDef';
+import { ValueCombo } from './ValueCombo';
 
-type ColumnSide = 'condition' | 'result';
-interface Column { name: string; type: string; label?: string; side: ColumnSide }
-interface Row { id: string; inputs: any[]; outputs: any[]; annotation?: string; match?: string; or?: { match?: string; when: Record<string, any> }[]; reasons?: string[] }
+const TYPES = [['string', 'Text'], ['number', 'Number'], ['boolean', 'Yes or no'], ['date', 'Date']];
+const SEL_W = 40, NO_W = 48;
 
-interface DefShape {
-  hitPolicy?: string;
-  inputs?: any[];
-  outputs?: any[];
-  rules?: any[];
-}
-
-export function TableDesigner({
-  definition, inputSchema, outputSchema, onChange, hidePolicy, label = (k: string) => k, reasons = [], valuesOf,
-}: {
-  valuesOf?: (name: string) => string[];
-  hidePolicy?: boolean; label?: (k: string) => string; reasons?: { code: string; text: string }[];
-  definition: any;
-  inputSchema?: any;
-  outputSchema?: any;
-  onChange: (next: DefShape) => void;
+export function TableDesigner({ definition, onChange, shown, label = (k: string) => k, words, reasons = [], valuesOf, changed, hit, sel, onColumn, onCopyLine, onRemoveLines }: {
+  definition: TableDef; onChange: (next: TableDef) => void; /** the lines of this page, by index; none = all */ shown?: number[];
+  label?: (k: string) => string; words?: LineWords; reasons?: { code: string; text: string }[]; valuesOf?: (name: string) => string[];
+  changed?: Map<number, 'New' | 'Changed'>; /** lines the open case used */ hit?: Set<number>; sel?: ReturnType<typeof useSelection<string>>;
+  onColumn?: (side: Side, ci: number) => void; onCopyLine?: (ri: number) => void; onRemoveLines?: (at: number[]) => void;
 }) {
-  // Normalize incoming definition into local working state
-  const [hitPolicy, setHitPolicy] = useState<string>(definition?.hitPolicy || 'STANDARD');
-  const [inputs, setInputs] = useState<Column[]>(() => normalizeColumns(definition?.inputs, inputSchema, 'condition'));
-  const [outputs, setOutputs] = useState<Column[]>(() => normalizeColumns(definition?.outputs, outputSchema, 'result'));
-  const [rows, setRows] = useState<Row[]>(() => (definition?.rules || []).map((r: any, i: number) => ({
-    ...r, id: r.id || `r${i}`, inputs: r.inputs || [], outputs: r.outputs || [], annotation: r.annotation,
-  })));
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  // lines written with "or" groups or reasons in the Sentences view, shown read-only here
-  const hasOr = rows.some(r => (r.or || []).length || r.match === 'any');
-  const hasReasons = rows.some(r => (r.reasons || []).length);
-  const cellText = (name: string, cell: any) => `${label(name)} ${String(cell).trim()}`;
-  const orText = (r: Row) => [
-    ...(r.match === 'any' ? ['any one of the conditions on the left'] : []),
-    ...(r.or || []).map(g => Object.entries(g.when || {}).map(([n, c]) => cellText(n, c)).join(g.match === 'any' ? ' or ' : ' and ')),
-  ].join(' · or ');
-  const [search, setSearch] = useState('');
+  const readOnly = useReadOnly(); const w = useMemo(() => words || lineWords([]), [words]);
+  // Undo and a cell being left run later: they work on the definition as it is then
+  const latest = useRef(definition); latest.current = definition; const latestChange = useRef(onChange); latestChange.current = onChange;
+  const inputs = definition.inputs || [], outputs = definition.outputs || [], rules: Line[] = definition.rules || [];
+  const at = shown || rules.map((_, i) => i);
+  // columns for what only some lines have: read here, changed among the sentences
+  const some = (f: (r: Line) => any) => rules.some(f);
+  const hasOr = some(r => alsoWhen(r, inputs, () => '')), hasWhy = some(r => (r.reasons || []).length || (r.clear || []).length || r.decision), hasState = !!changed && changed.size > 0;
+  // what is known about a word, looked up once for all its cells
+  const known = new Map<string, Names>();
+  const names = (n: string): Names => { let k = known.get(n); if (!k) { const vs = valuesOf?.(n) || []; k = { show: valueLabel, read: v => valueCode(v, vs.length ? vs : undefined), exact: exactOf(vs, valueLabel), kind: kindOf(inputs.find(c => colName(c) === n)?.type), has: w.has, toPaths: w.toPaths }; known.set(n, k); } return k; };
+  const text = (cell: any, n: string, upTo?: any) => w.cellWords(cellShort(cell, names(n), upTo));
+  const closes = (r: Line | undefined, ci: number) => { const end = r ? closesAt(r, inputs[ci], r.inputs?.[ci]) : -1; return end < 0 ? undefined : r!.more![end].cell; };
+  const cellOf = (r: Line | undefined, ci: number) => text(r?.inputs?.[ci], colName(inputs[ci]), closes(r, ci));
+  const read = (ri: number, ci: number, t: string): Cond | Problem => {
+    const n = colName(inputs[ci]); const got = readCond(t, { ...names(n), codes: holdsCodes(rules.map(r => r.inputs?.[ci]), valuesOf?.(n)) });
+    return 'upTo' in got && got.upTo && rules[ri]?.match === 'any' ? { problem: 'A range of dates needs a line where every condition must hold' } : got;
+  };
+  const resultOf = (v: any) => w.resultText(v);
+  /** As wide as its longest text, between 112 and 160px; the rest is read in the cell. */
+  const width = (texts: string[], name: string) => Math.min(160, Math.max(112, 24 + 8 * Math.max(name.length, ...texts.map(t => t.length), 0)));
+  const widths = useMemo(() => ({ inputs: inputs.map((c, i) => width(at.map(ri => cellOf(rules[ri], i)), label(colName(c)))), outputs: outputs.map((c, i) => width(at.map(ri => resultOf(rules[ri]?.outputs?.[i])), label(colName(c)))) }), [definition, shown, label, w]); // eslint-disable-line react-hooks/exhaustive-deps
+  const say = (r: Line) => alsoWhen(r, inputs, (n, c) => `${label(n)} ${text(c, n)}`);
+  const why = (r: Line) => [...(r.reasons || []).map(c => `${c} ${reasons.find(x => x.code === c)?.text || ''}`.trim()), ...(r.clear || []).map(c => `clear ${/^all$/i.test(c) ? 'all reasons so far' : /^outcome:/i.test(c) ? `every ${c.slice(8)} reason so far` : c}`), ...(r.decision ? [`set decision ${r.decision}`] : [])].join('; ');
+  const removeCol = (side: Side, ci: number) => {
+    const r = removeColumn(latest.current, side, ci); (globalThis as any).__xrUndoShown = true; setTimeout(() => { (globalThis as any).__xrUndoShown = false; }, 50);
+    onChange(r.def); toastRemoved(`Removed column ${label(colName(r.gone.column))}`, async () => latestChange.current(restoreColumn(latest.current, r.gone)));
+  };
 
-  // Trace overlay — when the Test tab runs the rule, highlight rows whose
-  // conditions all match the test input. Approximate (doesn't yet honour
-  // engine's hit policy) but visually useful.
-  // Read persisted trace from window so it survives tab switches.
-  const [traceInput, setTraceInput] = useState<Record<string, any> | null>(() => {
-    if (typeof window === 'undefined') return null;
-    return (window as any).__xrulesLastTrace?.input || null;
-  });
-  useEffect(() => {
-    const persisted = (window as any).__xrulesLastTrace;
-    if (persisted?.input) setTraceInput(persisted.input);
-    const handler = (e: any) => {
-      if (e.detail?.input && typeof e.detail.input === 'object') {
-        setTraceInput(e.detail.input);
-      }
-    };
-    window.addEventListener('xrules:test-trace', handler);
-    return () => window.removeEventListener('xrules:test-trace', handler);
-  }, []);
-  const matchedRowIds = useMemo(() => {
-    if (!traceInput) return new Set<string>();
-    const out = new Set<string>();
-    for (const row of rows) {
-      let allMatch = true;
-      let anyConditionEvaluated = false;
-      for (let i = 0; i < inputs.length; i++) {
-        const col = inputs[i];
-        const cell = row.inputs?.[i];
-        if (cell === undefined || cell === null) continue;
-        // Wildcard cells — these always pass.
-        if (typeof cell === 'string') {
-          const trimmed = cell.trim();
-          if (!trimmed || trimmed === 'ANY' || trimmed === '*' || trimmed === '_') continue;
-        }
-        if (typeof cell === 'object' && (cell.op === 'ANY' || cell.value === undefined || cell.value === null || cell.value === '')) continue;
-        anyConditionEvaluated = true;
-        const inp = traceInput[col.name];
-        if (!evalCellMatch(cell, inp)) { allMatch = false; break; }
-      }
-      if (allMatch && anyConditionEvaluated) out.add(row.id);
-    }
-    return out;
-  }, [traceInput, rows, inputs]);
-
-  const readOnly = useReadOnly();
-  // Push a snapshot up to parent whenever we mutate
-  function emit(next: Partial<{ hitPolicy: string; inputs: Column[]; outputs: Column[]; rows: Row[] }>) {
-    const merged = {
-      hitPolicy: next.hitPolicy ?? hitPolicy,
-      inputs: (next.inputs ?? inputs).map(({ side, ...c }) => c),
-      outputs: (next.outputs ?? outputs).map(({ side, ...c }) => c),
-      rules: (next.rows ?? rows).map(r => ({ ...r, id: r.id, inputs: r.inputs, outputs: r.outputs, annotation: r.annotation })),
-    };
-    onChange(merged);
-  }
-
-  // Detect duplicate rows by signature of all input cells
-  const duplicates = useMemo(() => {
-    const groups = new Map<string, string[]>();
-    rows.forEach(r => {
-      const key = JSON.stringify(r.inputs);
-      const list = groups.get(key) || [];
-      list.push(r.id);
-      groups.set(key, list);
-    });
-    const dup = new Set<string>();
-    groups.forEach((ids) => { if (ids.length > 1) ids.forEach((i: string) => dup.add(i)); });
-    return dup;
-  }, [rows]);
-
-  const filteredRowIds = useMemo(() => {
-    if (!search) return new Set(rows.map(r => r.id));
-    const q = search.toLowerCase();
-    return new Set(rows.filter(r =>
-      r.id.toLowerCase().includes(q) ||
-      (r.annotation || '').toLowerCase().includes(q) ||
-      JSON.stringify(r.inputs).toLowerCase().includes(q) ||
-      JSON.stringify(r.outputs).toLowerCase().includes(q)
-    ).map(r => r.id));
-  }, [rows, search]);
-
-  function addRow(asElse = false) {
-    const id = 'r' + Date.now().toString(36);
-    const ins = inputs.map(() => asElse ? '_else_' : '-');
-    const outs = outputs.map(() => null);
-    const next = [...rows, { id, inputs: ins, outputs: outs }];
-    setRows(next); emit({ rows: next });
-  }
-  // every destructive edit says what changed and can be undone (toast with Undo)
-  function undoable(message: string) {
-    (globalThis as any).__xrUndoShown = true; setTimeout(() => { (globalThis as any).__xrUndoShown = false; }, 50);
-    const snap = { hitPolicy, inputs, outputs, rows };
-    toastRemoved(message, async () => { setHitPolicy(snap.hitPolicy); setInputs(snap.inputs); setOutputs(snap.outputs); setRows(snap.rows); emit(snap); });
-  }
-  function removeSelected() {
-    undoable(`Removed ${selected.size} row${selected.size === 1 ? '' : 's'}`);
-    const next = rows.filter(r => !selected.has(r.id));
-    setRows(next); setSelected(new Set()); emit({ rows: next });
-  }
-  function duplicateRow(id: string) {
-    const r = rows.find(x => x.id === id);
-    if (!r) return;
-    undoable(`Duplicated row ${rows.findIndex(x => x.id === id) + 1}`);
-    const clone = { ...r, id: 'r' + Date.now().toString(36), inputs: [...r.inputs], outputs: [...r.outputs] };
-    const idx = rows.findIndex(x => x.id === id);
-    const next = [...rows.slice(0, idx + 1), clone, ...rows.slice(idx + 1)];
-    setRows(next); emit({ rows: next });
-  }
-  function setCell(rowId: string, side: 'inputs' | 'outputs', colIdx: number, value: any) {
-    const next = rows.map(r => r.id !== rowId ? r : { ...r, [side]: r[side].map((v: any, i: number) => i === colIdx ? value : v) });
-    setRows(next); emit({ rows: next });
-  }
-  function addColumn(side: ColumnSide) {
-    const list = side === 'condition' ? inputs : outputs;
-    const setList = side === 'condition' ? setInputs : setOutputs;
-    const next = [...list, { name: side === 'condition' ? `input${list.length + 1}` : `output${list.length + 1}`, type: 'string', side }];
-    setList(next);
-    // Pad existing rows
-    const padded = rows.map(r => ({
-      ...r,
-      [side === 'condition' ? 'inputs' : 'outputs']: [...r[side === 'condition' ? 'inputs' : 'outputs'], side === 'condition' ? '-' : null],
-    }));
-    setRows(padded);
-    emit({
-      [side === 'condition' ? 'inputs' : 'outputs']: next,
-      rows: padded,
-    } as any);
-  }
-  function removeColumn(side: ColumnSide, colIdx: number) {
-    const list = side === 'condition' ? inputs : outputs;
-    const setList = side === 'condition' ? setInputs : setOutputs;
-    undoable(`Removed column ${list[colIdx]?.name || colIdx + 1}`);
-    const nextCols = list.filter((_, i) => i !== colIdx);
-    setList(nextCols);
-    const nextRows = rows.map(r => ({
-      ...r,
-      [side === 'condition' ? 'inputs' : 'outputs']: r[side === 'condition' ? 'inputs' : 'outputs'].filter((_: any, i: number) => i !== colIdx),
-    }));
-    setRows(nextRows);
-    emit({
-      [side === 'condition' ? 'inputs' : 'outputs']: nextCols,
-      rows: nextRows,
-    } as any);
-  }
-
+  const all = at.map(String); const allOn = !!sel && all.length > 0 && all.every(i => sel.has(i));
+  const left = (px: number): React.CSSProperties => ({ left: px }); const lead = readOnly || !sel ? 0 : SEL_W;
+  const pin = 'sticky z-[1] bg-inherit';
+  const head = (c: any, side: Side, ci: number) => {
+    const name = label(colName(c)); const first = side === 'inputs' && ci === 0; const px = widths[side][ci];
+    return (
+      <th key={side + ci} scope="col" title={colName(c)} className={`group/col text-left !px-2 bg-[#e0e0e0] ${side === 'outputs' && ci === 0 ? 'border-l-2 border-[#8d8d8d]' : ''}`} style={{ minWidth: px, width: px, ...(first ? { left: lead + NO_W, zIndex: 3 } : {}) }}>
+        <span className="block truncate" style={{ maxWidth: Math.max(px, 160) }}><span className="sr-only">{side === 'inputs' ? 'If ' : 'Then '}</span>{name}</span>
+        {!readOnly && <MenuButton label={`Change column ${name}`} className="absolute right-0 top-1 h-8 w-8 flex items-center justify-center bg-[#e0e0e0] hover:bg-[#d1d1d1] opacity-0 group-hover/col:opacity-100 focus:opacity-100 aria-expanded:opacity-100"
+          items={[{ label: 'Change field or type', onClick: () => onColumn?.(side, ci), hidden: !onColumn }, { label: 'Remove column', onClick: () => removeCol(side, ci), danger: true }]} />}
+      </th>
+    );
+  };
+  const plainHead = (name: string, minWidth: number) => <th scope="col" className="text-left !px-2 bg-[#e0e0e0] whitespace-nowrap" style={{ minWidth }}>{name}</th>;
   return (
-    <div className="space-y-3">
-      {/* Toolbar — hit policy + search + duplicate badge */}
-      <div className="card p-3 flex items-center gap-3 flex-wrap">
-        {!hidePolicy && <><span className="label-section">Hit Policy</span>
-        <Select disabled={readOnly}
-          className="input h-8 text-xs"
-          value={hitPolicy}
-          onChange={(e) => { setHitPolicy(e.target.value); emit({ hitPolicy: e.target.value }); }}
-        >
-          {HIT_POLICIES.map(p => <option key={p.code} value={p.code}>{p.label} — {p.description}</option>)}
-        </Select></>}
-
-        <div className="relative flex-1 min-w-[180px]">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-subtle" />
-          <input
-            className="input w-full pl-9 h-8 text-xs"
-            placeholder="Find lines"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
-
-        {duplicates.size > 0 && (
-          <span className="pill pill-warn">
-            <AlertTriangle className="h-3 w-3" />
-            {duplicates.size} duplicate row{duplicates.size > 1 ? 's' : ''}
-          </span>
-        )}
-
-        {!readOnly && selected.size > 0 && (
-          <button className="btn-outline text-danger text-xs" onClick={removeSelected}>
-            <Trash2 className="h-3 w-3" />
-            Delete {selected.size}
-          </button>
-        )}
-
-        {!readOnly && <><button className="btn-ghost text-xs ml-auto" onClick={() => addColumn('condition')}>
-          <Plus className="h-3 w-3" /> Condition col
-        </button>
-        <button className="btn-ghost text-xs" onClick={() => addColumn('result')}>
-          <Plus className="h-3 w-3" /> Result col
-        </button>
-        <button className="btn-primary text-xs" onClick={() => addRow(false)}>
-          <Plus className="h-3 w-3" /> Row
-        </button>
-        <button className="btn-outline text-xs" onClick={() => addRow(true)}>
-          <ArrowDown className="h-3 w-3" /> Else row
-        </button></>}
-      </div>
-
-      {/* Grid */}
-      <Locked className="card overflow-x-auto">
-        <table className="w-full text-[14px]">
-          <thead>
-            <tr className="border-b border-border">
-              <th className="px-2 py-2 w-10">
-                <input
-                  type="checkbox"
-                  checked={selected.size === rows.length && rows.length > 0}
-                  onChange={(e) => setSelected(e.target.checked ? new Set(rows.map(r => r.id)) : new Set())}
-                />
-              </th>
-              <th className="px-2 py-2 w-10 text-subtle">#</th>
-              {inputs.map((c, i) => (
-                <ColumnHeader key={'i' + i} label={label} col={c} side="condition" inputSchema={inputSchema}
-                  onUpdate={(next) => { const nx = inputs.map((x, idx) => idx === i ? { ...next, side: 'condition' as const } : x); setInputs(nx); emit({ inputs: nx }); }}
-                  onRemove={() => removeColumn('condition', i)} />
-              ))}
-              <th className="px-1 py-2 border-l border-border" />
-              {outputs.map((c, i) => (
-                <ColumnHeader key={'o' + i} label={label} col={c} side="result" inputSchema={outputSchema}
-                  onUpdate={(next) => { const nx = outputs.map((x, idx) => idx === i ? { ...next, side: 'result' as const } : x); setOutputs(nx); emit({ outputs: nx }); }}
-                  onRemove={() => removeColumn('result', i)} />
-              ))}
-              {hasOr && <th className="px-2 py-2 text-left whitespace-nowrap">Or when</th>}
-              {hasReasons && <th className="px-2 py-2 text-left whitespace-nowrap">Reasons</th>}
-              <th className="px-2 py-2">Note</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.length === 0 && (
-              <tr><td colSpan={3 + inputs.length + outputs.length + 1 + (hasOr ? 1 : 0) + (hasReasons ? 1 : 0)} className="text-center py-12 text-subtle">No rows</td></tr>
-            )}
-            {rows.map((r, ri) => {
-              const isElse = r.inputs.every((v: any) => v === '_else_' || v === 'ELSE');
-              const isDup = duplicates.has(r.id);
-              const visible = filteredRowIds.has(r.id);
-              if (!visible) return null;
-              const isMatched = matchedRowIds.has(r.id);
-              return (
-                <tr key={r.id} data-row={ri + 1} className={cn(
-                  'border-b border-border/50 transition-colors',
-                  isMatched && 'ring-2 ring-ok/40 bg-ok/10',
-                  !isMatched && isDup && 'bg-warn/5',
-                  !isMatched && isElse && 'bg-mint/5',
-                  !isMatched && selected.has(r.id) && 'bg-accent/5',
-                )}>
-                  <td className="px-2 py-1.5 align-middle">
-                    <input
-                      type="checkbox"
-                      checked={selected.has(r.id)}
-                      onChange={(e) => {
-                        const next = new Set(selected);
-                        if (e.target.checked) next.add(r.id); else next.delete(r.id);
-                        setSelected(next);
-                      }}
-                    />
-                  </td>
-                  <td className="px-2 py-1.5 text-subtle tabular-nums">{ri + 1}</td>
-                  {inputs.map((c, ci) => (
-                    <td key={ci} className="border-r border-border/30 bg-warn/[0.04]">
-                      <Cell side="condition" label={`${c.name}, row ${ri + 1}`} values={valuesOf?.(c.name) || []} value={r.inputs[ci]} onChange={(v) => setCell(r.id, 'inputs', ci, v)} />
-                    </td>
-                  ))}
-                  <td className="bg-border/30 w-px" />
-                  {outputs.map((_, ci) => (
-                    <td key={ci} className="border-r border-border/30 bg-ok/[0.04]">
-                      <ResultCell value={r.outputs[ci]} onChange={(v) => setCell(r.id, 'outputs', ci, v)} />
-                    </td>
-                  ))}
-                  {hasOr && <td className="px-2 py-1.5 text-[13px] min-w-[200px] align-middle">{orText(r)}</td>}
-                  {hasReasons && <td className="px-2 py-1.5 text-[13px] align-middle whitespace-nowrap">{(r.reasons || []).map(c => <div key={c}><span className="font-mono">{c}</span> {reasons.find(x => x.code === c)?.text || ''}</div>)}</td>}
-                  <td className="px-2 py-1.5">
-                    <input
-                      className="bg-transparent w-full text-subtle text-[11px] outline-none"
-                      placeholder="Note"
-                      value={r.annotation || ''}
-                      onChange={(e) => {
-                        const next = rows.map(x => x.id === r.id ? { ...x, annotation: e.target.value } : x);
-                        setRows(next); emit({ rows: next });
-                      }}
-                    />
-                  </td>
-                  <td>
-                    <button data-edit className="btn-ghost p-1" title="Duplicate row" aria-label={`Duplicate row ${ri + 1}`} onClick={() => duplicateRow(r.id)}><Copy className="h-3 w-3" /></button>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
+    <TableBox label="Lines" className="bg-white border border-[#e0e0e0]">
+      <Locked>
+        <table className="w-full text-[14px] tabular-nums" style={{ borderCollapse: 'separate', borderSpacing: 0 }}>
+          <thead><tr className="bg-[#e0e0e0]">
+            {lead > 0 && sel && <th className="!px-3 bg-[#e0e0e0]" style={{ left: 0, zIndex: 3, width: SEL_W, minWidth: SEL_W }}><SelectBox checked={allOn} onChange={() => sel.setAll(all, !allOn)} label="Select every line shown" /></th>}
+            <th scope="col" className="text-right !px-2 bg-[#e0e0e0]" style={{ left: lead, zIndex: 3, width: NO_W, minWidth: NO_W }}><span aria-hidden>#</span><span className="sr-only">Line</span></th>
+            {inputs.map((c, i) => head(c, 'inputs', i))}
+            {hasOr && plainHead('Also when', 180)}
+            {outputs.map((c, i) => head(c, 'outputs', i))}
+            {hasWhy && plainHead('Reasons', 180)}
+            {hasState && plainHead('Change', 80)}
+            {plainHead('Note', 140)}
+            {!readOnly && <th className="!px-0 bg-[#e0e0e0]" style={{ right: 0, zIndex: 3, width: 40, minWidth: 40 }}><span className="sr-only">Actions</span></th>}
+          </tr></thead>
+          <tbody>{at.map(ri => { const r = rules[ri]; if (!r) return null; const n = ri + 1; const used = hit?.has(ri);
+            const td = 'h-10 p-0 border-b border-[#e0e0e0]';
+            return (
+              <tr key={r.id || ri} data-row={n} className="group bg-white outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2">
+                {lead > 0 && sel && <td className={`${td} ${pin} !px-3`} style={left(0)}><SelectBox checked={sel.has(String(ri))} onChange={() => sel.toggle(String(ri))} label={`Select line ${n}`} /></td>}
+                <td className={`${td} ${pin} !px-2 text-right text-[#525252] ${used ? 'shadow-[inset_3px_0_0_#0f62fe]' : ''}`} style={left(lead)} title={used ? 'Used by the open case' : undefined}>{n}{used && <span className="sr-only">, used by the open case</span>}</td>
+                {inputs.map((c, ci) => <td key={ci} className={`${td} ${ci === 0 ? pin : ''}`} style={ci === 0 ? left(lead + NO_W) : undefined}>
+                  <CondCell text={cellOf(r, ci)} name={`${label(colName(c))}, line ${n}`} values={valuesOf?.(colName(c)) || []} names={names(colName(c))} wrong={cellWrong(r.inputs?.[ci], names(colName(c)), closes(r, ci))}
+                    read={t => read(ri, ci, t)} onDone={x => latestChange.current(setCond(latest.current, ri, ci, x.cell, x.upTo))} /></td>)}
+                {hasOr && <td className={`${td} !px-2 text-[#525252]`}><span className="block truncate max-w-[260px]" title={say(r)}>{say(r)}</span></td>}
+                {outputs.map((c, ci) => { const v = r.outputs?.[ci]; const odd = w.resultKind(v) === 'unknown' && !!words;
+                  return <td key={ci} className={`${td} ${ci === 0 ? 'border-l-2 border-l-[#8d8d8d]' : ''}`}>
+                    <EditText value={resultOf(v)} aria-label={`${label(colName(c))}, line ${n}`} title={odd ? 'Not a word: put text in quotes, or type the name of a word' : resultOf(v) || undefined}
+                      className={`${FIELD} !h-10 ${typeof v === 'number' ? 'text-right' : ''} ${odd ? '!text-[#da1e28]' : ''}`} onDone={t => onChange(setCell(latest.current, ri, 'outputs', ci, w.toResult(t)))} /></td>; })}
+                {hasWhy && <td className={`${td} !px-2`}><span className="block truncate max-w-[260px]" title={why(r)}>{why(r)}</span></td>}
+                {hasState && <td className={`${td} !px-2 text-[13px] ${changed!.get(ri) === 'New' ? 'text-[#198038]' : 'text-[#0043ce]'}`}>{changed!.get(ri) || ''}</td>}
+                <td className={td}><EditText value={r.annotation || ''} aria-label={`Note, line ${n}`} title={r.annotation || undefined} className={`${FIELD} !h-10`} onDone={t => onChange(setLine(latest.current, ri, { annotation: t }))} /></td>
+                {!readOnly && <td className={`${td} ${pin}`} style={{ right: 0 }}><MenuButton label={`Change line ${n}`} className="h-10 w-10 flex items-center justify-center hover:bg-[#d1d1d1] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 aria-expanded:opacity-100"
+                  items={[{ label: 'Duplicate line', onClick: () => onCopyLine?.(ri), hidden: !onCopyLine }, { label: 'Remove line', onClick: () => onRemoveLines?.([ri]), hidden: !onRemoveLines, danger: true }]} /></td>}
+              </tr>
+            ); })}</tbody>
         </table>
       </Locked>
-
-    </div>
+    </TableBox>
   );
 }
 
-function ColumnHeader({ col, side, inputSchema, onUpdate, onRemove, label = (k: string) => k }: {
-  label?: (k: string) => string;
-  col: Column; side: ColumnSide; inputSchema?: any;
-  onUpdate: (c: Column) => void; onRemove: () => void;
+type Opt = { group: string; label: string; next: () => string; /** picking it is the whole answer */ whole: boolean };
+/** A condition as text. Typing ">=30" is enough; the list under it offers the word's values and the comparisons. Text that
+ *  can't be read stays in the cell, marked with the reason, and is not saved; Escape puts the saved condition back. */
+function CondCell({ text, name, values, names, wrong, read, onDone }: { text: string; /** what is wrong with the condition as it is stored */ wrong: string; name: string; values: string[]; names: Names; read: (text: string) => Cond | Problem; onDone: (x: Cond) => void }) {
+  const [q, setText] = useState<string | null>(null); const typed = useRef<string | null>(null); const [bad, setBad] = useState(''); const setQ = (t: string | null) => { typed.current = t; setText(t); setBad(''); };
+  const [rect, setRect] = useState<DOMRect | null>(null); const [hi, setHi] = useState(-1);
+  const box = useRef<HTMLInputElement>(null); const list = useRef<HTMLDivElement>(null); const id = useMemo(() => `cc${Math.random().toString(36).slice(2)}`, []);
+  const now = q ?? text; const open = !!rect;
+  const place = () => { if (box.current) setRect(box.current.getBoundingClientRect()); };
+  useEffect(() => { if (!open) return; const move = (e: Event) => { if (!list.current?.contains(e.target as Node)) place(); };
+    window.addEventListener('scroll', move, true); window.addEventListener('resize', move); return () => { window.removeEventListener('scroll', move, true); window.removeEventListener('resize', move); }; }, [open]);
+  // only what comes after the last comma is looked up, so "Gold, Si" still offers Silver
+  // a value picked is kept as that value: "Not employed" is no "not", and "Bangkok, Thailand" no list
+  const whole = !!names.exact?.has(now.trim()); const cut = whole || !!threeDigits(now) ? 0 : now.lastIndexOf(',') + 1; const part = now.slice(cut).trim().toLowerCase(); const typing = q !== null && !!part && now !== 'not ';
+  const nameOf = (v: string) => (names.exact?.get(valueLabel(v)) === v ? valueLabel(v) : v); const both = q !== null && !whole ? threeDigits(now) : null; const args = open ? cellArgs(now, names) : ['', ''] as [string, string];
+  const options: Opt[] = !open ? [] : [
+    ...(both ? [{ group: 'Read as', label: `One number, ${now.trim()}`, next: () => both.join(''), whole: true }, { group: 'Read as', label: `Any of ${both.join(', ')}`, next: () => both.join(', '), whole: true }] : []),
+    ...values.filter(v => (!cut || !`${v}${valueLabel(v)}`.includes(',')) && (!typing || valueLabel(v).toLowerCase().includes(part) || v.toLowerCase().includes(part))).slice(0, 40).map(v => ({ group: 'Values', label: valueLabel(v), next: () => pickedText(now, nameOf(v), names, cut), whole: true })),
+    ...COMPARISONS.filter(c => !typing || c.label.includes(part)).map(c => ({ group: 'Comparisons', label: c.label, next: () => compareText(c, args[0], args[1], names), whole: ['is any value', 'is empty', 'has a value', 'else'].includes(c.label) || (args[0] !== '' && !/between|up to|any of|none of/.test(c.label)) })),
+  ];
+  const close = () => { setRect(null); setHi(-1); };
+  const save = (t: string | null) => {
+    close(); if (!toRead(t, text, wrong)) { setQ(null); return; }
+    const got = read(t); if ('problem' in got) { setQ(t); setBad(got.problem); if (document.activeElement === box.current) place(); return; } setQ(null); onDone(got);
+  };
+  const pick = (o: Opt) => { const t = o.next(); if (o.whole) { save(t); box.current?.blur(); return; }
+    // the comparison is there, its value is not: the caret waits where it goes
+    setQ(t); setHi(-1); requestAnimationFrame(() => { const el = box.current; if (!el) return; el.focus(); const gap = t.search(/\s(to|under)\b/); const end = /^\s*(not |over )?\s*(to)/.test(t) && gap >= 0 ? gap : t.length; el.setSelectionRange(end, end); }); };
+  return (
+    <>
+      <input ref={box} value={now} title={bad || (q === null && wrong ? `${text}: ${wrong}` : text) || undefined} placeholder="any" aria-label={name} aria-invalid={!!bad || (q === null && !!wrong) || undefined} aria-describedby={bad ? `${id}-why` : undefined} role="combobox" aria-expanded={open} aria-controls={open ? id : undefined} aria-autocomplete="list" aria-activedescendant={hi >= 0 ? `${id}-${hi}` : undefined} autoComplete="off"
+        className={`${FIELD} !h-10 truncate placeholder:text-[#8d8d8d] ${bad ? '!outline !outline-2 !outline-[#da1e28] -outline-offset-2' : q === null && wrong ? '!text-[#da1e28]' : ''}`}
+        onFocus={e => { place(); const el = e.currentTarget; requestAnimationFrame(() => { if (document.activeElement === el && el.selectionStart === el.selectionEnd) el.select(); }); }}
+        onChange={e => { setQ(e.target.value); setHi(-1); place(); }} onBlur={() => save(typed.current)}
+        onKeyDown={e => {
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (!open) { place(); return; } const k = Math.max(0, Math.min(options.length - 1, hi + (e.key === 'ArrowDown' ? 1 : -1))); setHi(k); requestAnimationFrame(() => document.getElementById(`${id}-${k}`)?.scrollIntoView({ block: 'nearest' })); }
+          else if (e.key === 'Enter') { e.preventDefault(); if (hi >= 0 && options[hi]) pick(options[hi]); else save(typed.current); }
+          else if (e.key === 'Escape' && (open || q !== null)) { e.preventDefault(); e.stopPropagation(); setQ(null); close(); }
+        }} />
+      {bad && <span id={`${id}-why`} role="status" className="sr-only">{bad}. Not saved</span>}
+      {rect && bad && createPortal(<div aria-hidden className="fixed z-[1001] w-max max-w-[320px] px-3 py-1.5 bg-[#fff1f1] border-l-[3px] border-[#da1e28] text-[13px] text-[#161616]" style={{ left: Math.min(rect.left, window.innerWidth - 328), bottom: window.innerHeight - rect.top }}>{bad}. Not saved</div>, document.body)}
+      {rect && options.length > 0 && createPortal(
+        <div ref={list} id={id} role="listbox" aria-label={name} className="fixed z-[1000] w-[260px] overflow-y-auto bg-white shadow-[0_2px_6px_rgba(0,0,0,.3)] py-1 text-[14px] text-[#161616]"
+          style={{ left: Math.min(rect.left, window.innerWidth - 268), maxHeight: 280, ...(window.innerHeight - rect.bottom > 290 || rect.top < 290 ? { top: rect.bottom } : { bottom: window.innerHeight - rect.top }) }}>
+          {options.map((o, i) => <div key={`${o.group}${o.label}`}>
+            {o.group !== options[i - 1]?.group && <div role="presentation" className="px-3 pt-2 pb-1 text-[12px] text-[#525252]">{o.group}</div>}
+            <div id={`${id}-${i}`} role="option" aria-selected={i === hi} onMouseEnter={() => setHi(i)} onMouseDown={e => { e.preventDefault(); if (e.button === 0) pick(o); }} className={`px-3 py-1.5 leading-5 cursor-pointer ${i === hi ? 'bg-[#e8e8e8]' : ''}`}>{o.label}</div></div>)}
+        </div>, document.body)}
+    </>
+  );
+}
+
+/** The field and type of a column, for a new one (`ci` null) and for one that is there. */
+export function ColumnForm({ def, side, ci, schema, label, terms, onSave, onClose }: {
+  def: TableDef; side: Side; ci: number | null; schema?: any; label: (p: string) => string; terms: { path: string; type: string }[]; onSave: (d: TableDef) => void; onClose: () => void;
 }) {
-  const fields = inputSchema?.properties ? Object.keys(inputSchema.properties) : [];
+  const col = ci === null ? null : (def[side] || [])[ci];
+  const [name, setName] = useState(col ? colName(col) : ''); const [type, setType] = useState<string>(col?.type || 'string'); const [err, setErr] = useState('');
+  const paths = Array.from(new Set([...Object.keys(schema?.properties || {}), ...terms.map(t => t.path)]));
+  const byWord = new Map<string, string>(); paths.forEach(p => { const l = label(p); if (!byWord.has(l)) byWord.set(l, p); });
+  const pick = (v: string) => { const p = byWord.get(v) || v.trim(); setName(p); setErr(''); const t = schema?.properties?.[p]?.type || terms.find(x => x.path === p)?.type; if (t && p !== colName(col)) setType(t === 'money' || t === 'integer' ? 'number' : TYPES.some(x => x[0] === t) ? t : 'string'); };
+  const save = () => {
+    const n = name.trim(); if (!n) { setErr('Choose a field'); return; }
+    if ((def[side] || []).some((c, i) => i !== ci && colName(c) === n)) { setErr(`${label(n)} is already a column`); return; }
+    const base = ci === null ? addColumn(def, side, n) : def; const next = setColumn(base, side, ci ?? (base[side] || []).length - 1, { name: n, type });
+    if (next) { onSave(next); onClose(); }
+  };
+  const what = side === 'inputs' ? 'condition' : 'result'; const cap = 'block text-[12px] text-[#525252] mb-1.5';
   return (
-    <th className="px-2 py-1.5 text-left align-top min-w-[120px] border-r border-border/30">
-      <div className="flex items-start gap-1">
-        <div className="flex-1 min-w-0">
-          {label(col.name) !== col.name ? <div className="text-[14px] font-semibold text-[#161616] leading-5 truncate" title={col.name}>{label(col.name)}</div> : <>
-          {fields.length > 0 ? (
-            <Select
-              className="bg-transparent border-0 outline-none text-[#161616] text-[14px] w-full p-0 cursor-pointer"
-              value={col.name}
-              onChange={(e) => onUpdate({ ...col, name: e.target.value })}
-            >
-              {!fields.includes(col.name) && <option value={col.name}>{col.name} (custom)</option>}
-              {fields.map(f => <option key={f} value={f}>{f}</option>)}
-            </Select>
-          ) : (
-            <input
-              aria-label="Column name"
-              className="bg-transparent border-0 outline-none text-[#161616] text-[14px] w-full p-0"
-              value={col.name}
-              onFocus={(e) => e.currentTarget.select()}
-              onChange={(e) => onUpdate({ ...col, name: e.target.value })}
-            />
-          )}
-          </>}
-          <div className="flex items-center gap-1 mt-0.5 text-[12px] text-[#525252]">
-            <span>{side === 'condition' ? 'If' : 'Then'} ·</span>
-            <Select aria-label={`Type of ${col.name}`} value={col.type || 'string'} onChange={(e) => onUpdate({ ...col, type: e.target.value })}
-              className="w-24 h-6 text-[11px] !bg-transparent !border-0 !px-1">
-              <option value="string">Text</option>
-              <option value="number">Number</option>
-              <option value="boolean">Yes / No</option>
-              <option value="date">Date</option>
-            </Select>
-          </div>
-        </div>
-        <button className="p-0.5 text-[#525252] hover:text-[#161616]" onClick={onRemove} title="Remove column" aria-label={`Remove column ${col.name}`}>
-          <Trash2 className="h-3 w-3" />
-        </button>
-      </div>
-    </th>
+    <Modal title={col ? `Change column ${label(colName(col))}` : `Add ${what}`} submitLabel={col ? 'Save' : 'Add'} onClose={onClose} onSubmit={save} error={err || null}>
+      <div><label htmlFor="col-field" className={cap}>Field</label><ValueCombo id="col-field" block value={label(name) || name} values={Array.from(byWord.keys())} placeholder="Choose or type a field" onChange={pick} className="input w-full" /></div>
+      <div><span className={cap}>Type</span><Select aria-label="Type" value={type} onChange={e => setType(e.target.value)}>{!TYPES.some(t => t[0] === type) && <option value={type}>{type}</option>}{TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></div>
+    </Modal>
   );
-}
-
-function Cell({ side, value, onChange, values = [], label }: { side: ColumnSide; value: any; onChange: (v: any) => void; values?: string[]; label?: string }) {
-  // Decompose existing value into operator + args, render dropdown + 1 or 2 inputs.
-  const parsed = parseCellExpression(value);
-  const opSpec = OPERATORS.find(o => o.code === parsed.operator) || OPERATORS[0];
-
-  function setOp(code: string) {
-    const spec = OPERATORS.find(o => o.code === code)!;
-    const args = parsed.args.slice(0, spec.argCount);
-    while (args.length < spec.argCount) args.push('');
-    onChange(formatCellExpression(spec.code, args));
-  }
-  function setArg(i: number, v: string) {
-    const args = [...parsed.args];
-    args[i] = v;
-    onChange(formatCellExpression(parsed.operator, args));
-  }
-
-  return (
-    <div className="flex items-center gap-1 px-1 py-1">
-      <Select
-        aria-label={label ? `Operator for ${label}` : "Operator"}
-        className="w-24 shrink-0 h-8 text-[14px]"
-        value={parsed.operator}
-        onChange={(e) => setOp(e.target.value)}
-      >
-        {OPERATORS.map(op => <option key={op.code} value={op.code}>{op.code}</option>)}
-      </Select>
-      {opSpec.argCount === 1 && values.length > 0 && (
-        <ValueCombo ariaLabel="Condition value" value={String(parsed.args[0] ?? '')} values={values} onChange={v => setArg(0, v)}
-          className="h-8 px-2 bg-white border-b border-[#8d8d8d] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2 text-[14px] text-text w-full min-w-[60px]" />
-      )}
-      {opSpec.argCount >= 1 && !(opSpec.argCount === 1 && values.length > 0) && (
-        <input
-          aria-label="Condition value"
-          className="h-8 px-2 bg-white border-b border-[#8d8d8d] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2 text-[14px] text-text flex-1 min-w-[60px]"
-          placeholder="value"
-          value={parsed.args[0] ?? ''}
-          onChange={(e) => setArg(0, e.target.value)}
-        />
-      )}
-      {opSpec.argCount === 2 && (
-        <>
-          <span className="text-[10px] text-subtle">AND</span>
-          <input
-            aria-label="Condition value 2"
-            className="h-8 px-2 bg-white border-b border-[#8d8d8d] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2 text-[14px] text-text flex-1 min-w-[60px]"
-            placeholder="value"
-            value={parsed.args[1] ?? ''}
-            onChange={(e) => setArg(1, e.target.value)}
-          />
-        </>
-      )}
-    </div>
-  );
-}
-
-function ResultCell({ value, onChange }: { value: any; onChange: (v: any) => void }) {
-  const stringValue = value === null || value === undefined ? '' : String(value);
-  return (
-    <input
-      className="bg-transparent border-0 outline-none text-[14px] text-[#161616] w-full px-2 py-1.5"
-      value={stringValue}
-      onChange={(e) => {
-        const v = e.target.value;
-        if (v === 'true') onChange(true);
-        else if (v === 'false') onChange(false);
-        else if (v === '') onChange(null);
-        else if (/^-?\d+(\.\d+)?$/.test(v)) onChange(Number(v));
-        else onChange(v);
-      }}
-      placeholder="value"
-    />
-  );
-}
-
-function normalizeColumns(stored: any[] | undefined, schema: any, side: ColumnSide): Column[] {
-  if (Array.isArray(stored) && stored.length) {
-    return stored.map((c: any) => ({
-      name: c.name || c.id || '',
-      type: c.type || 'string',
-      label: c.label,
-      side,
-    }));
-  }
-  if (schema?.properties) {
-    return Object.entries(schema.properties).map(([name, spec]: [string, any]) => ({
-      name, type: spec.type || 'string', side,
-    }));
-  }
-  return [];
-}
-
-// Approximate condition evaluator for the trace overlay. Mirrors the
-// engine's match semantics for the most common operators.
-function evalCellMatch(cell: any, value: any): boolean {
-  if (cell === undefined || cell === null) return true;
-  if (typeof cell === 'string') {
-    const v = cell.trim();
-    if (!v || v === '_' || v === '*' || v.toLowerCase() === 'any') return true;
-    if (v === '_else_' || v === 'ELSE') return true;
-    if (v.startsWith('>=')) return Number(value) >= Number(v.slice(2));
-    if (v.startsWith('<=')) return Number(value) <= Number(v.slice(2));
-    if (v.startsWith('>'))  return Number(value) >  Number(v.slice(1));
-    if (v.startsWith('<'))  return Number(value) <  Number(v.slice(1));
-    if (v.startsWith('=='))  return String(value) === v.slice(2).trim();
-    if (v.startsWith('=')) return String(value) === v.slice(1).trim();
-    if (v.startsWith('!=')) return String(value) !== v.slice(2).trim();
-    if (v.startsWith('in:')) return v.slice(3).split(',').map(s=>s.trim()).includes(String(value));
-    if (v.includes('..')) {
-      const [lo, hi] = v.split('..').map(Number);
-      const n = Number(value);
-      return Number.isFinite(n) && n >= lo && n <= hi;
-    }
-    return String(value) === v;
-  }
-  if (typeof cell === 'object') {
-    if (cell.op === 'ANY' || cell.op === '*') return true;
-    if (cell.op === 'eq' || cell.op === '=') return value === cell.value || String(value) === String(cell.value);
-    if (cell.op === '>=' || cell.op === 'gte') return Number(value) >= Number(cell.value);
-    if (cell.op === '<=' || cell.op === 'lte') return Number(value) <= Number(cell.value);
-    if (cell.op === '>'  || cell.op === 'gt')  return Number(value) >  Number(cell.value);
-    if (cell.op === '<'  || cell.op === 'lt')  return Number(value) <  Number(cell.value);
-    if (cell.op === 'in' && Array.isArray(cell.value)) return cell.value.includes(value);
-    if (cell.op === 'between' && Array.isArray(cell.value)) {
-      const [lo, hi] = cell.value;
-      return Number(value) >= Number(lo) && Number(value) <= Number(hi);
-    }
-  }
-  return false;
 }

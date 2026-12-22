@@ -1,25 +1,24 @@
 'use client';
 // A decision table read and edited as business sentences:
 //   1  If monthly income is less than 15,000 THB then approved limit = 0 THB
-// Same definition as the table view ({ inputs, outputs, rules }); only the presentation differs.
+// Same definition as the table view ({ inputs, outputs, rules }); only the presentation differs. Finding, paging and the
+// lines shown are up to DecisionTableView. What adds to or removes from a line shows while the line has the pointer or
+// the focus, and takes no room of its own.
 import { Locked, useReadOnly } from './ReadOnly';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
-import { Dropdown } from '@/components/pipeline/Dropdown';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { ValueCombo } from './ValueCombo';
 import { parseCellExpression, formatCellExpression, LIST_KIND, COUNT_OPS, whereParts, whereCell, fieldWord } from './operators';
-import { tableChecks } from './tableChecks';
-import { showValue, valueLabel, type Term } from '@/lib/terms';
+import { valueCode, valueLabel, type Term } from '@/lib/terms';
+import { argText, exactOf, kindOf, listed, readArg, readList, type Names } from './cellText';
+import { plainNum } from './plainValue';
 import { FmtInput } from '@/components/ui/FmtInput';
 import { AddToList, isNewValue } from './AddToList';
-import { DropZone } from '@/components/pipeline/ui';
-import { tableSentences } from '@/components/review/sentences';
-import { readTable } from '@/lib/termImport';
-import { useLocalRemove, RemovedRow } from '@/lib/listRemove';
+import { RemovedRow, toastChanged, type useLocalRemove } from '@/lib/listRemove';
 import type { Made } from '@/lib/topicMakes';
-import { Fragment } from 'react';
+import { MenuButton } from './MenuButton';
+import type { LineWords } from './lineWords';
+import { fill, isAny, newId, noConditions, noResult, repeats, setCell as withCell, setLine, type Line, type TableDef as Def } from './tableDef';
 
-const PAGE = 100;
 /** Words every step of a topic run can read: what the earlier steps raised. */
 export const RUN_WORDS = ['reasons so far', 'outcomes so far', 'top reason so far', 'top outcome so far'];
 
@@ -31,6 +30,9 @@ export const OP_TH: { value: string; label: string; args: 0 | 1 | 2 }[] = [
   { value: '>', label: 'is more than', args: 1 },
   { value: '>=', label: 'is at least', args: 1 },
   { value: 'BTW', label: 'is between', args: 2 },
+  { value: '!BTW', label: 'is not between', args: 2 },
+  { value: 'BTW RO', label: 'is from', args: 2 },
+  { value: 'BTW LO', label: 'is over', args: 2 },
   { value: 'IN', label: 'is any of', args: 1 },
   { value: '!IN', label: 'is none of', args: 1 },
   { value: 'NULL', label: 'is empty', args: 0 },
@@ -46,6 +48,9 @@ export const OP_TH: { value: string; label: string; args: 0 | 1 | 2 }[] = [
   { value: 'SINCE MONTHS >=', label: 'was at least', args: 1 },
   { value: 'SINCE MONTHS <', label: 'was under', args: 1 },
 ];
+/** Between, with one end left out: offered only where a line already has it. */
+const HALF_OPEN = ['BTW RO', 'BTW LO'];
+const TO: Record<string, string> = { 'BTW RO': 'to under', 'BTW LO': 'up to' };
 /** Comparisons for dates, counted back from the decision date. */
 const DATE_OPS = ['WITHIN DAYS', 'SINCE DAYS >', 'SINCE DAYS <', 'SINCE MONTHS >=', 'SINCE MONTHS <'];
 const isDateWord = (name: string, t?: Term) => String(t?.type || '').toLowerCase() === 'date' || /date|day$|\bdob\b/i.test(String(name).split('.').pop() || '');
@@ -64,18 +69,17 @@ const TEXT_OPS = ['C TXT', '!C TXT', 'STARTS'];
 export const LIST_WORDS = ['reasons so far', 'outcomes so far'];
 const LIST_OPS = ['C IN', '!C IN', 'NULL', '!NULL'];
 
-type Def = { hitPolicy?: string; inputs?: any[]; outputs?: any[]; rules?: any[] };
-const isAny = (cell: any) => { const o = parseCellExpression(cell).operator; return o === 'ANY' || o === 'ELSE'; };
-const nid = () => `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
-
 function Chip({ children, className = '', title }: { children: React.ReactNode; className?: string; title?: string }) {
   return <span title={title} className={`inline-flex items-center h-8 px-1 border-b-2 border-[#0f62fe] text-[#0f62fe] ${className}`}>{children}</span>;
 }
 const plain = 'h-8 bg-transparent outline-none border-b-2 border-[#0f62fe] text-[#0f62fe] px-1 text-[15px] focus:bg-[#edf5ff]';
 
+/** Takes something off the line: sits on the corner of what it removes, so nothing moves when it shows. */
+const X = 'absolute -top-1 -right-2 z-[5] h-5 w-5 flex items-center justify-center bg-white border border-[#8d8d8d] text-[14px] leading-none text-[#525252] hover:text-white hover:bg-[#da1e28] hover:border-[#da1e28] opacity-0 group-hover/c:opacity-100 group-focus-within/c:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#0f62fe]';
+const part = 'group/c relative inline-flex flex-wrap items-center gap-x-1.5';
+
 type Reason = { code: string; text: string; outcome: string; priority: number };
-const word = 'h-8 px-1 text-[13px] text-[#0f62fe] hover:underline';
-const leaveOnEnter = (e: React.KeyboardEvent<HTMLInputElement>) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } };
+const word = 'h-8 px-1 text-[14px] text-[#0f62fe] hover:underline';
 
 /** Choose a term, or type a new name and add it as a term. */
 function TermPicker({ options, onPick, onCreate, placeholder = 'Choose data', onClose, emptyText = 'Type a name to add a term' }: {
@@ -119,118 +123,34 @@ function TermPicker({ options, onPick, onCreate, placeholder = 'Choose data', on
   );
 }
 
-export function RuleSentences({ def, onChange, label, term, terms, onAddTerm, reasons = [], live, made = [], alsoSetBy, onLinkMade }: {
-  def: Def; onChange: (d: Def) => void; label: (path: string) => string; term: (path: string) => Term | undefined; terms: Term[];
-  onAddTerm?: (name: string) => Promise<string | null>; reasons?: Reason[]; live?: Def | null;
+export function RuleSentences({ def, onChange, shown, first, label, term, terms, words, onAddTerm, reasons = [], changed, hit, gone, onRestore, onRemoveLine, onCopyLine, made = [], alsoSetBy, onLinkMade }: {
+  def: Def; onChange: (d: Def) => void; /** the lines of this page, by index */ shown: number[]; first: boolean; label: (path: string) => string; term: (path: string) => Term | undefined; terms: Term[]; words: LineWords;
+  onAddTerm?: (name: string) => Promise<string | null>; reasons?: Reason[]; changed: Map<number, 'New' | 'Changed'>; /** lines the open case used */ hit: Set<number>;
+  gone: ReturnType<typeof useLocalRemove<Line>>; onRestore: (key: string) => void; onRemoveLine: (ri: number) => void; onCopyLine: (ri: number) => void;
   made?: Made[]; alsoSetBy?: (path: string) => { names: string[]; wins: string } | null; onLinkMade?: (path: string, name: string) => Promise<string>;
 }) {
-  const gone = useLocalRemove<any>(r => r.id);
+  const { toWords, toResult, resultText, resultKind } = words;
   // a result shows on the lines that set it; one just picked for a line shows there (empty) until it is typed
   const [shownOut, setShownOut] = useState<Set<string>>(() => new Set());
   const madeLabel = (p: string) => { const m = made.find(x => x.path === p); return m && !terms.some(t => t.path === p) ? m.label : null; };
   const inputs: any[] = def.inputs || []; const outputs: any[] = def.outputs || []; const rules: any[] = def.rules || [];
+  // what is known about each word, looked up once for all its conditions
+  const abouts = useMemo(() => new Map<string, Names>(), [terms, words, def.inputs]); // eslint-disable-line react-hooks/exhaustive-deps
+  const about = (name: string): Names => { let k = abouts.get(name); if (!k) { const vs = term(name)?.values || []; k = { show: valueLabel, read: v => valueCode(v, vs.length ? vs : undefined), exact: exactOf(vs, valueLabel), kind: kindOf(term(name)?.type || inputs.find(c => c.name === name)?.type), has: words.has, toPaths: words.toPaths }; abouts.set(name, k); } return k; };
   // which picker is open: "and" on the main group, "or" for a new group, a group index, a result or a reason
   const [adding, setAddingRaw] = useState<{ ri: number; to: 'and' | 'or' | number | 'result' | 'reason' | 'clear' | 'decision' } | null>(null);
   // opening a picker cancels a focus move still waiting from the condition just added (it used to close the picker again)
   const setAdding = (x: typeof adding) => { if (x) setFocusAt(null); setAddingRaw(x); };
-  const emit = (p: Partial<Def>) => onChange({ ...def, ...p });
-  const setCell = (ri: number, side: 'inputs' | 'outputs', ci: number, v: any) =>
-    emit({ rules: rules.map((r, i) => (i === ri ? { ...r, [side]: Object.assign([...(r[side] || [])], { [ci]: v }) } : r)) });
-  const setRow = (ri: number, p: any) => emit({ rules: rules.map((r, i) => (i === ri ? { ...r, ...p } : r)) });
-  const fmt = (name: string, n: number) => showValue(n, term(name));
-  // a value side may be a small formula of words and numbers: shown with the words, kept with the data paths
-  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const byLen = useMemo(() => [...terms].filter(t => t.term && t.path && t.term !== t.path), [terms]);
-  const toWords = (v: any) => { let o = String(v ?? ''); if (!/[A-Za-z_]/.test(o)) return o; [...byLen].sort((a, b) => b.path.length - a.path.length).forEach(t => { o = o.replace(new RegExp(`(?<![\\w.])${esc(t.path)}(?![\\w])`, 'g'), `⟦${t.term}⟧`); }); return o.replace(/⟦|⟧/g, '').replace(/\s*\*\s*/g, ' × ').replace(/\s*\/\s*/g, ' ÷ '); };
-  const toPaths = (v: string) => { let o = v; if (!/[×÷*/+()]|\s-\s|^[A-Z_]+\(/.test(o)) return o; [...byLen].sort((a, b) => b.term.length - a.term.length).forEach(t => { o = o.replace(new RegExp(`(?<![\\p{L}\\p{N}_.])${esc(t.term)}(?![\\p{L}\\p{N}_])`, 'gu'), t.path); }); return o.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-'); };
-  // many lines: find, changed only, paging; change state against the live version
-  const [find, setFind] = useState(''); const [changedOnly, setChangedOnly] = useState(false); const [page, setPage] = useState(0);
-  const change = useMemo(() => {
-    const m = new Map<number, 'New' | 'Changed'>(); if (!live) return { m, removed: 0 };
-    const sig = (r: any) => JSON.stringify(live.inputs?.length === inputs.length ? [r.inputs, r.outputs, r.or, r.match, r.reasons] : [r.inputs, r.outputs]);
-    const byId = new Map((live.rules || []).map((r: any, i: number) => [r.id || `#${i}`, r]));
-    rules.forEach((r, i) => { const o: any = byId.get(r.id || `#${i}`); if (!o) m.set(i, 'New'); else if (sig(o) !== sig(r)) m.set(i, 'Changed'); });
-    const ids = new Set(rules.map((r, i) => r.id || `#${i}`));
-    return { m, removed: (live.rules || []).filter((r: any, i: number) => !ids.has(r.id || `#${i}`)).length };
-  }, [live, rules, inputs.length]);
-  const texts = useMemo(() => (find ? tableSentences(def, label).map(t => t.toLowerCase()) : []), [find, def, label]);
-  const matched = rules.map((_, i) => i).filter(i => (!changedOnly || change.m.has(i)) && (!find || (texts[i] || '').includes(find.toLowerCase())));
-  const pages = Math.max(1, Math.ceil(matched.length / PAGE)); const pg = Math.min(page, pages - 1);
-  const shown = matched.slice(pg * PAGE, pg * PAGE + PAGE);
-  const exportXlsx = async () => {
-    const ExcelJS = (await import('exceljs')).default; const wb = new ExcelJS.Workbook(); const ws = wb.addWorksheet('Lines');
-    ws.addRow(['No.', ...inputs.map(c => label(c.name)), ...outputs.map(o => label(o.name)), 'Reasons']);
-    rules.forEach((r, i) => ws.addRow([i + 1, ...inputs.map((_, ci) => String(r.inputs?.[ci] ?? '-')), ...outputs.map((_, oi) => r.outputs?.[oi] ?? ''), (r.reasons || []).join(' ')]));
-    const buf = await wb.xlsx.writeBuffer(); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf])); a.download = 'lines.xlsx'; a.click();
-  };
-  const [importing, setImporting] = useState(false); const [importErr, setImportErr] = useState(''); const [pasted, setPasted] = useState('');
-  // columns that name no word yet: offered to create before the lines are read
-  const [unknownCols, setUnknownCols] = useState<{ src: File | string; mode: 'replace' | 'add'; names: string[] } | null>(null);
-  const [making, setMaking] = useState(false);
-  const importXlsx = async (f: File | string, mode: 'replace' | 'add' = 'replace', made: Record<string, string> = {}, leaveOut = false) => {
-    try {
-      const table = await readTable(f); const head = (table[0] || []).map((v: any) => String(v ?? '').trim());
-      const lc = (x: string) => x.toLowerCase();
-      const known = (h: string) => inputs.some(c => c.name === h || lc(label(c.name)) === lc(h)) || outputs.some(o => o.name === h || lc(label(o.name)) === lc(h)) || terms.some(t => lc(t.term) === lc(h) || t.path === h) || !!made[h];
-      const unknown = head.filter(h => h && !/^(no\.?|reasons?)$/i.test(h) && !known(h));
-      if (unknown.length && !leaveOut) { setUnknownCols({ src: f, mode, names: unknown }); setImportErr(''); return; }
-      const col = (name: string) => head.findIndex(h => h === name || lc(h) === lc(label(name)));
-      // columns naming a word this decision does not ask about yet become new conditions
-      const extra = head.map(h => (h && !/^(no\.?|reasons?)$/i.test(h) && !inputs.some(c => c.name === h || lc(label(c.name)) === lc(h)) && !outputs.some(o => o.name === h || lc(label(o.name)) === lc(h))
-        ? (made[h] ? { path: made[h], term: h, type: 'text' } as Term : terms.find(t => lc(t.term) === lc(h) || t.path === h)) : undefined))
-        .filter((t, i, a): t is Term => !!t && a.findIndex(x => x?.path === t.path) === i);
-      const allIn = [...inputs, ...extra.map(t => ({ name: t.path, type: t.type === 'money' ? 'number' : t.type, label: t.term }))];
-      const colT = (name: string) => { const t = term(name); const mk = Object.keys(made).find(h => made[h] === name); return head.findIndex(h => h === name || lc(h) === lc(label(name)) || (!!t && lc(h) === lc(t.term)) || h === mk); };
-      // a column of the decision that the sheet leaves out reads "any" (conditions) or blank (results)
-      const ic = allIn.map(c => colT(c.name)), oc = outputs.map(o => col(o.name)), rc = head.findIndex(h => /^reasons?$/i.test(h));
-      const rows: any[] = []; const old = new Map(mode === 'replace' ? rules.map((r, i) => [i + 1, r]) : []);
-      table.slice(1).forEach((v: any[], k: number) => { const n = k + 2; void n; if (!v.some(x => x !== null && x !== undefined && String(x).trim() !== '')) return; const no = Number(v[head.indexOf('No.')]);
-        const prev: any = old.get(no) || {};
-        rows.push({ ...prev, id: prev.id || nid(), inputs: ic.map(i => (i < 0 ? '-' : toPaths(String(v[i] ?? '-')) || '-')), outputs: oc.map(i => { if (i < 0) return null; const x = v[i]; return x === undefined || x === '' ? null : typeof x === 'object' && x?.result !== undefined ? x.result : x; }), ...(rc >= 0 && { reasons: String(v[rc] ?? '').split(/\s+/).filter(Boolean) }) }); });
-      const kept = mode === 'add' ? rules.map(r => ({ ...r, inputs: [...(r.inputs || []), ...extra.map(() => '-')] })) : [];
-      onChange({ ...def, inputs: allIn, rules: [...kept, ...rows] }); setImporting(false); setImportErr(''); setPasted(''); setUnknownCols(null);
-    } catch (e: any) { setImportErr(String(e?.message || e)); }
-  };
-  const findings = useMemo(() => tableChecks(def, label, fmt), [def, label]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // the line leaves at once; a greyed row with Undo keeps its place
-  function removeLine(ri: number) {
-    const withIds = rules.map(r => (r.id ? r : { ...r, id: nid() }));
-    const text = tableSentences({ ...def, rules: withIds }, label)[ri] || `Line ${ri + 1}`;
-    emit({ rules: gone.remove(withIds, ri, `${ri + 1}  ${text}`) });
-  }
-  // a result typed on a line: a number, yes/no, "quoted text", or a word (or a formula of words) that is worked out
-  const known = useMemo(() => [...terms.filter(t => t.term && t.path).map(t => ({ term: t.term, path: t.path })), ...made.map(m => ({ term: m.label, path: m.path }))].sort((a, b) => b.term.length - a.term.length), [terms, made]);
-  const resultWord = (v: string) => { const x = v.trim().toLowerCase(); return known.find(k => k.term.toLowerCase() === x || k.path.toLowerCase() === x); };
-  const toResult = (v: string): any => {
-    const x = v.trim(); if (x === '') return null;
-    if (/^-?[\d,]+(\.\d+)?$/.test(x)) return Number(x.replace(/,/g, '')); if (x === 'true' || x === 'false') return x === 'true';
-    if (/^".*"$|^'.*'$/.test(x)) return `"${x.slice(1, -1)}"`;
-    const w = resultWord(x); if (w) return w.path;
-    let o = x; known.forEach(k => { if (k.term !== k.path) o = o.replace(new RegExp(`(?<![\\p{L}\\p{N}_.])${esc(k.term)}(?![\\p{L}\\p{N}_])`, 'giu'), k.path); });
-    return o.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-');
-  };
-  const resultText = (c: any) => { if (c === null || c === undefined) return ''; if (typeof c !== 'string') return String(c); const w = known.find(k => k.path === c); return w ? w.term : toWords(c); };
-  /** How a typed result is read, shown beside it. */
-  const resultKind = (c: any) => { if (typeof c !== 'string' || !c.trim()) return null; if (/^".*"$/.test(c.trim())) return 'text';
-    if (known.some(k => k.path === c)) return 'word'; if (/[*/+()]|\s-\s|^if\b/i.test(c)) return 'formula'; return 'unknown'; };
-
-  function addRow() {
-    // an empty line already waiting is used instead of adding another one
-    const empty = (r: any) => (r.inputs || []).every(isAny) && !(r.or || []).length && !(r.reasons || []).length && !(r.more || []).length && !(r.clear || []).length && !r.decision && (r.outputs || []).every((x: any) => x === null || x === undefined || x === '');
-    if (rules.some(empty)) return;
-    const blank = { id: nid(), inputs: inputs.map(() => '-'), outputs: outputs.map(() => null) };
-    const last = rules[rules.length - 1];
-    const catchAll = last && (last.inputs || []).every(isAny) && !(last.or || []).length && !(last.reasons || []).length && !(last.more || []).length;
-    emit({ rules: catchAll ? [...rules.slice(0, -1), blank, last] : [...rules, blank] });
-  }
+  const setCell = (ri: number, side: 'inputs' | 'outputs', ci: number, v: any) => onChange(withCell(def, ri, side, ci, v));
+  const setRow = (ri: number, p: any) => onChange(setLine(def, ri, p));
+  const twins = repeats(rules);
   // make sure a column exists for the field (new columns start as "any" on every line)
   function withColumn(path: string): { nextInputs: any[]; nextRules: any[]; ci: number } {
     let ci = inputs.findIndex(c => c.name === path);
     if (ci >= 0) return { nextInputs: inputs, nextRules: rules, ci };
     const t = term(path);
     const nextInputs = [...inputs, { name: path, type: t?.type === 'money' ? 'number' : (t?.type || 'string'), label: t?.term }];
-    return { nextInputs, nextRules: rules.map(r => ({ ...r, inputs: [...(r.inputs || []), '-'] })), ci: nextInputs.length - 1 };
+    return { nextInputs, nextRules: rules.map(r => ({ ...r, inputs: [...fill(r.inputs, inputs.length, '-'), '-'] })), ci: nextInputs.length - 1 };
   }
   function addCondition(ri: number, path: string, to: 'and' | 'or' | number) {
     setAdding(null);
@@ -244,7 +164,7 @@ export function RuleSentences({ def, onChange, label, term, terms, onAddTerm, re
       // a word that already has a condition here is never overwritten: it becomes its own "or" condition
       // a word that already has a condition here gets a further "and" condition of its own
       if (to === 'and' && !isAny(r.inputs?.[ci])) return { ...r, more: [...(r.more || []), { name: path, cell: '= ' }] };
-      if (to === 'and') return { ...r, inputs: Object.assign([...r.inputs], { [ci]: '= ' }), seq: [...(r.seq || nextInputs.filter((_: any, k: number) => !isAny(r.inputs?.[k])).map((c: any) => c.name)).filter((n: string) => n !== path), path] };
+      if (to === 'and') return { ...r, inputs: Object.assign([...(r.inputs || [])], { [ci]: '= ' }), seq: [...(r.seq || nextInputs.filter((_: any, k: number) => !isAny(r.inputs?.[k])).map((c: any) => c.name)).filter((n: string) => n !== path), path] };
       const or = [...(r.or || [])];
       if (to === 'or') or.push({ when: { [path]: '= ' } }); else or[to] = { ...or[to], when: { ...(or[to]?.when || {}), [path]: '= ' } };
       return { ...r, or };
@@ -257,7 +177,7 @@ export function RuleSentences({ def, onChange, label, term, terms, onAddTerm, re
     if (id) setShownOut(x => new Set(x).add(`${id}:${path}`));
     if (outputs.some(o => o.name === path)) return;
     const t = term(path);
-    onChange({ ...def, outputs: [...outputs, { name: path, type: t?.type === 'money' ? 'number' : (t?.type || 'string'), label: t?.term }], rules: rules.map(r => ({ ...r, outputs: [...(r.outputs || []), null] })) });
+    onChange({ ...def, outputs: [...outputs, { name: path, type: t?.type === 'money' ? 'number' : (t?.type || 'string'), label: t?.term }], rules: rules.map(r => ({ ...r, outputs: [...fill(r.outputs, outputs.length, null), null] })) });
   }
   const [focusAt, setFocusAt] = useState<{ ri: number; key: string; part: number } | null>(null);
   useEffect(() => {
@@ -285,7 +205,7 @@ export function RuleSentences({ def, onChange, label, term, terms, onAddTerm, re
     const items = list.includes('+') ? list.split('+').map(label).join(' with ') : label(list.replace(/\[\]$/, ''));
     const cm = count.match(/^(>=|<=|>|<|=)\s*(.*)$/) || ['', '>', '0'];
     return (
-      <span key={key} data-cond={key} className="inline-flex flex-wrap items-center gap-x-1.5">
+      <span key={key} data-cond={key} className={part}>
         <Chip title={list}>{LIST_KIND[kind]} {items}</Chip>
         {conds.length > 0 && <span>where</span>}
         {conds.map((c, k) => <span key={`${c.field}${k}`} className="inline-flex flex-wrap items-center gap-x-1.5">{k > 0 && <span>and</span>}
@@ -296,9 +216,9 @@ export function RuleSentences({ def, onChange, label, term, terms, onAddTerm, re
         {kind === 'count' && <>
           <ValueCombo className={`${plain} w-[110px]`} value={COUNT_OPS.find(o => o.op === cm[1])?.label || 'is more than'} values={COUNT_OPS.map(o => o.label)} ariaLabel={`${items} count comparison`}
             onChange={l => { const o = COUNT_OPS.find(x => x.label === l); if (o) put(conds, `${o.op} ${cm[2] || '0'}`); }} />
-          <FmtInput className={`${plain} text-right w-[60px]`} value={cm[2] ?? '0'} aria-label={`${items} count`} onKeyDown={leaveOnEnter} onChange={v => put(conds, `${cm[1] || '>'} ${v}`)} />
+          <LeaveBox className={`${plain} text-right w-[60px]`} value={cm[2] ?? '0'} aria-label={`${items} count`} wrong={v => problemOf('SINCE', v, {})} onDone={v => put(conds, `${cm[1] || '>'} ${plainNum(v)}`)} />
         </>}
-        <button type="button" aria-label="Remove condition" className="h-6 w-6 text-[#8d8d8d] hover:text-[#da1e28] opacity-0 group-hover:opacity-100" onClick={() => set('-')}>×</button>
+        <button type="button" aria-label={`Remove condition ${items}`} className={X} onClick={() => set('-')}>×</button>
       </span>
     );
   };
@@ -309,45 +229,58 @@ export function RuleSentences({ def, onChange, label, term, terms, onAddTerm, re
     const isList = LIST_WORDS.includes(name);
     const isText = ['text', 'string', 'enum'].includes(String(term(name)?.type || ''));
     const isDate = !isList && isDateWord(name, term(name));
-    const ops = OP_TH.filter(o => (isList ? LIST_OPS.includes(o.value) : !o.value.includes('C IN') && (isText || !TEXT_OPS.includes(o.value)) && (isDate || !DATE_OPS.includes(o.value))));
+    const known = isList ? { ...about(name), kind: 'text' as const } : about(name);
+    // what is typed, as the server reads it; text no comparison can use is kept as text
+    const arg = (op: string, v: string) => { const r = readArg(op, /^!?=$/.test(op) ? listed(v, known) ?? v : v, known); return 'arg' in r ? r.arg : v.trim(); };
+    // between is for numbers: a range of dates is two conditions, "is at least" and "is at most"
+    const ops = OP_TH.filter(o => ((!HALF_OPEN.includes(o.value) && (known.kind !== 'date' || !o.value.includes('BTW'))) || o.value === operator) && (isList ? LIST_OPS.includes(o.value) : !o.value.includes('C IN') && (isText || !TEXT_OPS.includes(o.value)) && (isDate || !DATE_OPS.includes(o.value))));
     const spec = OP_TH.find(o => o.value === operator) || ops[0];
     const t0 = term(name);
     // the reasons so far take reason codes, the outcomes so far take outcomes
     const t: Term | undefined = name === 'reasons so far' ? { ...(t0 || {} as any), path: name, term: name, type: 'text', values: reasons.map(x => x.code) }
       : name === 'outcomes so far' ? { ...(t0 || {} as any), path: name, term: name, type: 'text', values: Array.from(new Set(reasons.map(x => x.outcome).filter(Boolean))) } : t0;
     const put = (op: string, a: any[]) => set(formatCellExpression(op, a));
+    // another comparison keeps the value, written the way that comparison stores it
+    const compare = (o: { value: string; args: number }) => {
+      const a = argText(operator, args[0], known); const list = o.value === 'IN' || o.value === '!IN'; const many = list && !/IN$/.test(operator) && a ? readList(a, known) : null;
+      if (many && 'problem' in many) { toastChanged(many.problem); return; }
+      put(o.value, o.args === 2 ? [a, args[1] ?? ''] : [many ? many.list.join(', ') : a ? arg(o.value, a) : '']); if (o.args > 0 && ri >= 0) setFocusAt({ ri, key, part: 1 });
+    };
+    const box = (k: 0 | 1, name: string) => { const a = args[k] ?? ''; const text = argText(operator, a, known);
+      return <LeaveBox className={`${plain} text-right`} plain={known.kind === 'date'} value={toWords(text)} aria-label={name} wrong={v => problemOf(operator, v, known)} onDone={v => put(operator, spec.args === 2 ? (k ? [args[0] ?? '', arg(operator, v)] : [arg(operator, v), args[1] ?? '']) : [arg(operator, v)])} />; };
+    const shown = argText(operator, args[0], known); const cantRead = shown ? problemOf(operator, shown, known) : '';
     // a value the word does not allow (its allowed values or value set); formulas and dates like "180 days ago" are not checked
     // only a value set is a closed list; values seen in imported samples are suggestions, numbers are never checked
     const notKnown = (v: any) => { const x = String(v ?? '').trim(); if (terms.some(w => w.path === x || w.term?.toLowerCase() === x.toLowerCase())) return false; const vs = t?.values || []; return !!x && !!(t?.valueSetId || t?.valueSet) && isNaN(Number(x.replace(/,/g, ''))) && vs.length > 0 && !/^GROUP:/i.test(x) && !/[*/+×÷()]|\s-\s|\bago$|^today$|^in \d/i.test(x) && !vs.includes(x) && !vs.some(o => valueLabel(o).toLowerCase() === x.toLowerCase()); };
     return (
-      <span key={key} data-cond={key} className="inline-flex flex-wrap items-center gap-x-1.5">
+      <span key={key} data-cond={key} className={part}>
         <Chip title={name}>{label(name)}</Chip>
         <span className="inline-block">
           {/* typed or picked with the arrow keys; no page jump */}
           <ValueCombo className={`${plain} w-[120px]`} value={isList && spec.value === '=' ? 'contains' : isList && spec.value === '!=' ? 'does not contain' : spec.label} values={ops.map(o => o.label)} ariaLabel={`${label(name)} comparison`}
-            onChange={l => { const o = ops.find(x => x.label === l) || ops.find(x => x.label.toLowerCase().startsWith(l.toLowerCase())); if (o) { put(o.value, o.args === 2 ? [args[0] ?? '', args[1] ?? ''] : [args[0] ?? '']); if (o.args > 0 && ri >= 0) setFocusAt({ ri, key, part: 1 }); } }} />
+            onChange={l => { const o = ops.find(x => x.label === l) || ops.find(x => x.label.toLowerCase().startsWith(l.toLowerCase())); if (o) compare(o); }} />
         </span>
         {(operator === 'IN' || operator === '!IN') ? (() => {
           // one of several values: each value a removable piece, Enter adds the next one
           const vals = String(args[0] ?? '').split(',').map(x => x.trim()).filter(Boolean);
           return <>
             {vals.map((v, k) => <span key={v} className="inline-flex items-center"><Chip className={notKnown(v) ? '!text-[#da1e28] !border-[#da1e28]' : ''} title={notKnown(v) ? `${v} is not one of the values of ${label(name)}` : undefined}>{valueLabel(v)}</Chip><button type="button" aria-label={`Remove ${v}`} className="h-6 w-5 text-[#8d8d8d] hover:text-[#da1e28]" onClick={() => put(operator, [vals.filter((_, i) => i !== k).join(', ')])}>×</button></span>)}
-            <ValueCombo clearOnPick className={`${plain} min-w-[90px]`} value="" placeholder={vals.length ? 'another' : 'value'} values={(t?.values || []).filter(x => !vals.includes(x))} ariaLabel={`${label(name)} value`}
-              onChange={v => { const add = v.split(',').map(x => x.trim()).filter(Boolean); if (add.length) put(operator, [Array.from(new Set([...vals, ...add])).join(', ')]); }} />
+            <ValueCombo clearOnPick className={`${plain} min-w-[90px]`} value="" placeholder={vals.length ? 'another' : 'value'} values={(t?.values || []).filter(x => !vals.includes(x) && !x.includes(','))} ariaLabel={`${label(name)} value`}
+              onChange={v => { if (!v.trim()) return; const add = readList(v, { ...known, codes: true }); if ('problem' in add) toastChanged(`Not added. ${add.problem}`); else put(operator, [Array.from(new Set([...vals, ...add.list])).join(', ')]); }} />
             {t0 && vals.filter(v => isNewValue(v, t0, terms)).map(v => <AddToList key={`add-${v}`} value={v} term={t0} />)}
           </>;
         })()
-        : DATE_OPS.includes(spec.value) ? <><FmtInput className={`${plain} text-right w-[70px]`} value={args[0] ?? ''} aria-label={`${label(name)} number`} onKeyDown={leaveOnEnter} onChange={v => put(operator, [v])} />
+        : DATE_OPS.includes(spec.value) ? <><LeaveBox className={`${plain} text-right w-[70px]`} value={args[0] ?? ''} aria-label={`${label(name)} number`} wrong={v => problemOf(operator, v, known)} onDone={v => put(operator, [arg(operator, v)])} />
             <span className="text-[#525252]">{/MONTHS/.test(spec.value) ? 'months' : 'days'}{/^SINCE/.test(spec.value) ? ' ago' : ''}</span></>
         : spec.args >= 1 && ((t?.type === 'enum' || t?.type === 'text' || t?.type === 'string' || t?.values?.length) && spec.args === 1
-          ? <><ValueCombo className={`${plain} min-w-[90px] ${notKnown(args[0]) ? '!text-[#da1e28] !border-[#da1e28]' : ''}`} value={toWords(args[0] ?? '')} values={t?.values || []} ariaLabel={`${label(name)} value`} onChange={v => put(operator, [toPaths(v)])} />
+          ? <><ValueCombo className={`${plain} min-w-[90px] ${notKnown(args[0]) || cantRead ? '!text-[#da1e28] !border-[#da1e28]' : ''}`} value={known.exact?.has(shown) ? shown : toWords(shown)} values={t?.values || []} ariaLabel={`${label(name)} value`} onChange={v => put(operator, [v.trim() ? arg(operator, v) : ''])} />
               {/* said in the box's tip and to screen readers, so the line does not move */}
-              {notKnown(args[0]) && <span role="status" className="sr-only">not a value of {label(name)}</span>}
+              {(notKnown(args[0]) || cantRead) && <span role="status" className="sr-only">{cantRead || `not a value of ${label(name)}`}</span>}
               {t0 && isNewValue(args[0], t0, terms) && <AddToList value={String(args[0]).trim()} term={t0} />}</>
-          : spec.args >= 1 && <FmtInput className={`${plain} text-right`} value={toWords(args[0] ?? '')} aria-label={`${label(name)} value`} onKeyDown={leaveOnEnter} onChange={v => put(operator, spec.args === 2 ? [toPaths(v), args[1] ?? ''] : [toPaths(v)])} />)}
-        {spec.args === 2 && <><span>and</span><FmtInput className={`${plain} text-right`} value={args[1] ?? ''} aria-label={`${label(name)} to`} onKeyDown={leaveOnEnter} onChange={v => put(operator, [args[0] ?? '', v])} /></>}
+          : spec.args >= 1 && box(0, `${label(name)} value`))}
+        {spec.args === 2 && <><span>{TO[spec.value] || 'and'}</span>{box(1, `${label(name)} to`)}</>}
         {spec.args >= 1 && t?.unit && <span className="text-[#525252]">{t.unit}</span>}
-        <button type="button" aria-label="Remove condition" className="h-6 w-6 text-[#8d8d8d] hover:text-[#da1e28] opacity-0 group-hover:opacity-100" onClick={() => set('-')}>×</button>
+        <button type="button" aria-label={`Remove condition ${label(name)}`} className={X} onClick={() => set('-')}>×</button>
       </span>
     );
   };
@@ -365,162 +298,126 @@ export function RuleSentences({ def, onChange, label, term, terms, onAddTerm, re
         ...listWords(terms).flatMap(l => (['count', 'any', 'all'] as const).map(k => ({ value: `${k}:${l.path}`, label: `${LIST_KIND[k]} ${l.label(label)} where …` }))).filter(o => !exclude.includes(o.value))]} />
   );
 
+  const reasonText = (c: string) => reasons.find(x => x.code === c)?.text || '';
+  const removed = (g: { key: string; text: string }) => <RemovedRow key={`gone-${g.key}`} text={g.text} onUndo={() => onRestore(g.key)} />;
+  // a line needs an id to remember a result picked for it but not typed yet
+  const addTo = (ri: number, to: NonNullable<typeof adding>['to']) => { if (to === 'result' && !rules[ri].id) setRow(ri, { id: newId() }); setAdding({ ri, to }); };
+  const done = () => setAdding(null);
+  const pickers = (ri: number, r: any, open: NonNullable<typeof adding>['to'] | null): React.ReactNode => {
+    const own: string[] = r.reasons || [];
+    if (open === 'clear') return <TermPicker placeholder="Reasons to clear" onClose={done} onPick={v => { done(); setRow(ri, { clear: Array.from(new Set([...(r.clear || []), v])) }); }}
+      options={[{ value: 'all', label: 'All reasons so far' }, ...Array.from(new Set(reasons.map(x => x.outcome).filter(Boolean))).map(o => ({ value: `outcome:${o}`, label: `Every ${o} reason so far` })), ...reasons.map(x => ({ value: x.code, label: `${x.code} ${x.text}` }))].filter(o => !(r.clear || []).includes(o.value))} />;
+    if (open === 'decision') return <TermPicker placeholder="Decision" onClose={done} onPick={v => { done(); setRow(ri, { decision: v }); }}
+      options={Array.from(new Set(['Approve', ...reasons.map(x => x.outcome).filter(Boolean)])).map(o => ({ value: o, label: o }))} />;
+    if (open === 'result') return <TermPicker placeholder="Choose result" onClose={done} onCreate={onAddTerm} onPick={p => addResult(p, ri)}
+      options={[...outputs.map(o => o.name).filter((_, oi) => noResult(r.outputs?.[oi])), ...terms.map(t => t.path).filter(p => !outputs.some(o => o.name === p) && !inputs.some(c => c.name === p))].map(p => { const a = alsoSetBy?.(p); return { value: p, label: a ? `${label(p)} · also set by ${a.names.join(', ')}` : label(p) }; })} />;
+    if (open === 'reason') return <TermPicker placeholder="Choose reason" emptyText="No reason codes yet (Words › Reason codes)" onClose={done} onPick={code => { done(); setRow(ri, { reasons: Array.from(new Set([...own, code])) }); }}
+      options={reasons.filter(x => !own.includes(x.code)).map(x => ({ value: x.code, label: `${x.code} ${x.text}` }))} />;
+    return null;
+  };
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <input value={find} onChange={e => { setFind(e.target.value); setPage(0); }} placeholder="Find lines" aria-label="Find lines" className="h-10 w-[280px] px-4 bg-white border-b border-[#8d8d8d] text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" />
-        {live && <button type="button" aria-pressed={changedOnly} onClick={() => { setChangedOnly(!changedOnly); setPage(0); }} className={`h-10 px-4 text-[14px] border ${changedOnly ? 'bg-[#161616] text-white border-[#161616]' : 'border-[#8d8d8d] text-[#161616] hover:bg-[#e8e8e8]'}`}>Changed only · {change.m.size}</button>}
-        <span className="flex-1" />
-        <span className="text-[13px] text-[#525252] tabular-nums">{rules.length.toLocaleString()} line{rules.length === 1 ? '' : 's'}{change.removed ? ` · ${change.removed} removed` : ''}</span>
-        {!readOnly && <button type="button" className="h-10 px-4 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setImporting(!importing)}>Import Excel</button>}
-        <button type="button" className="h-10 px-4 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={exportXlsx}>Export Excel</button>
-      </div>
-      {importing && <div className="space-y-2"><DropZone accept=".xlsx,.csv" label="Drop an Excel file with the same columns as Export Excel, or click to choose" onFile={f => importXlsx(f, 'replace')} />
-        <textarea aria-label="Or paste lines copied from Excel, first row naming the columns" placeholder={`Or paste lines copied from Excel, first row: No.\t${[...inputs, ...outputs].map(c => label(c.name)).join('\t')}\tReasons`} value={pasted} onChange={e => setPasted(e.target.value)}
-          className="w-full h-28 px-3 py-2 bg-[#f4f4f4] border-b border-[#8d8d8d] text-[13px] font-mono outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2" />
-        <div className="flex gap-px"><button type="button" disabled={!pasted.trim()} className="h-10 px-4 text-[14px] bg-[#0f62fe] text-white disabled:bg-[#c6c6c6]" onClick={() => importXlsx(pasted, 'add')}>Add to the {rules.length} lines</button>
-          <button type="button" disabled={!pasted.trim()} className="h-10 px-4 text-[14px] bg-[#393939] text-white disabled:bg-[#c6c6c6]" onClick={() => importXlsx(pasted, 'replace')}>Replace all lines</button></div>
-        {unknownCols && <div className="border-l-4 border-[#f1c21b] bg-[#fcf4d6] px-4 py-3 text-[14px] flex flex-wrap items-center gap-2">
-          <span className="flex-1 min-w-[240px]">No word for {unknownCols.names.map(n => `"${n}"`).join(', ')}</span>
-          {onAddTerm && <button type="button" disabled={making} className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" onClick={async () => {
-            setMaking(true); const made: Record<string, string> = {};
-            try { for (const n of unknownCols.names) { const p = await onAddTerm(n); if (p) made[n] = p; } } finally { setMaking(false); }
-            const u = unknownCols; importXlsx(u.src, u.mode, made, true);
-          }}>{making ? 'Creating…' : `Create ${unknownCols.names.length === 1 ? 'the word' : `${unknownCols.names.length} words`}`}</button>}
-          <button type="button" className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => { const u = unknownCols; importXlsx(u.src, u.mode, {}, true); }}>Leave them out</button>
-        </div>}
-        {importErr && <div className="text-[14px] text-[#da1e28]">{importErr}</div>}</div>}
-      <div className="bg-white border border-[#e0e0e0]">
-        <Locked>
-        {pg === 0 && gone.after(null).map(g => <RemovedRow key={`gone-${g.key}`} text={g.text} onUndo={() => emit({ rules: gone.restore(rules, g.key) })} />)}
-        {shown.map(ri => { const r = rules[ri];
-          const seq: string[] = r.seq || [];
-          const conds = inputs.map((c, ci) => ({ c, ci, cell: r.inputs?.[ci] })).filter(x => !isAny(x.cell))
-            .sort((a, b) => { const x = seq.indexOf(a.c.name), y = seq.indexOf(b.c.name); return (x < 0 ? -1 : x) - (y < 0 ? -1 : y) || a.ci - b.ci; });
-          const groups: any[] = r.or || [];
-          const join = r.match === 'any' ? 'or' : 'and';
-          const rowReasons: string[] = r.reasons || [];
-          const open = adding?.ri === ri ? adding.to : null;
-          const nothing = conds.length === 0 && !groups.length && !(r.more || []).length;
-          // decision-table check: a line with the same conditions as an earlier one never decides (first match wins) or doubles up
-          const sig = JSON.stringify([r.inputs || [], r.or || [], r.more || [], r.match || '']);
-          const twin = rules.findIndex((x: any) => JSON.stringify([x.inputs || [], x.or || [], x.more || [], x.match || '']) === sig);
-          const dupOf = twin >= 0 && twin < ri && !nothing ? twin + 1 : 0;
-          return (
-            <Fragment key={r.id || ri}>
-            <div data-line={ri} data-row={ri + 1} className="group flex items-start gap-3 px-4 py-2 border-b border-[#e0e0e0] last:border-b-0 text-[15px] text-[#161616] leading-8">
-              <span className="w-6 shrink-0 text-right text-[13px] text-[#6f6f6f] tabular-nums pt-px">{ri + 1}</span>
-              {dupOf > 0 && <span className="st st-attn shrink-0 text-[12px] pt-1" data-status="fail" title="This line has the same conditions as an earlier one"><span aria-hidden className="st-mark" />Same as line {dupOf}</span>}
-              <div className="flex-1 min-w-0 flex flex-wrap items-center gap-x-1.5">
-                {nothing && ri === rules.length - 1 ? <span>Otherwise</span> : <span>If</span>}
-                {conds.length > 1 && modeToggle(r.match, m => setRow(ri, { match: m === 'any' ? 'any' : undefined }))}
-                {conds.map(({ c, ci, cell }, k) => (
-                  <span key={ci} className="inline-flex flex-wrap items-center gap-x-1.5">{k > 0 && <span>{join}</span>}{condEditor(`m${ci}`, c.name, cell, v => setCell(ri, 'inputs', ci, v), ri)}</span>
-                ))}
-                {(r.more || []).map((m: any, k: number) => (
-                  <span key={`x${k}`} className="inline-flex flex-wrap items-center gap-x-1.5"><span>{join}</span>{condEditor(`x${k}`, m.name, m.cell, v => setRow(ri, { more: v === '-' ? (r.more || []).filter((_: any, j: number) => j !== k) : (r.more || []).map((x: any, j: number) => (j === k ? { ...x, cell: v } : x)) }), ri)}</span>
-                ))}
-                {open === 'and' ? picker(ri, 'and', [])
-                  : <button type="button" data-edit className={word} onClick={() => setAdding({ ri, to: 'and' })}>{conds.length ? `+ ${join}` : '+ condition'}</button>}
-                {groups.map((g, gi) => {
-                  const cells = Object.entries(g.when || {});
-                  const gj = g.match === 'any' ? 'or' : 'and';
-                  return (
-                    <span key={gi} className="inline-flex flex-wrap items-center gap-x-1.5 pl-2 border-l-2 border-[#8d8d8d]">
-                      <span className="font-semibold">or</span>
-                      {cells.length > 1 && modeToggle(g.match, m => { const or = [...groups]; or[gi] = { ...g, match: m === 'any' ? 'any' : undefined }; setRow(ri, { or }); })}
-                      {cells.map(([name, cell], k) => <span key={name} className="inline-flex flex-wrap items-center gap-x-1.5">{k > 0 && <span>{gj}</span>}{condEditor(`g${gi}${name}`, name, cell, v => setOrCell(ri, gi, name, v), ri)}</span>)}
-                      {open === gi ? picker(ri, gi, cells.map(([n]) => n)) : <button type="button" data-edit className={word} onClick={() => setAdding({ ri, to: gi })}>+ {gj}</button>}
-                    </span>
-                  );
-                })}
-                {!nothing && join === 'and' && (open === 'or' ? picker(ri, 'or', []) : <button type="button" data-edit className={word} onClick={() => setAdding({ ri, to: 'or' })}>+ or</button>)}
-                <span className="mx-1">then</span>
-                {outputs.map((o, oi) => {
-                  const t = term(o.name); const cell = r.outputs?.[oi];
-                  const has = !(cell === null || cell === undefined || cell === '');
-                  if (!has && !shownOut.has(`${r.id}:${o.name}`)) return null;
-                  const kind = resultKind(cell); const also = alsoSetBy?.(o.name);
-                  return (
-                    <span key={oi} className="inline-flex items-center gap-x-1.5">
-                      <span>,</span>
-                      <Chip title={also ? `Also set by ${also.names.join(', ')} · the later step wins (${also.wins})` : undefined}
-                        className={also ? '!border-[#f1c21b]' : ''}>{label(o.name)}</Chip><span>=</span>
-                      <FmtInput className={`${plain} text-right ${kind === 'unknown' ? '!text-[#da1e28] !border-[#da1e28]' : kind === 'word' ? 'underline' : ''}`} value={resultText(cell)} aria-label={`${label(o.name)} result`} onKeyDown={leaveOnEnter}
-                        title={kind === 'unknown' ? 'Not a word: put text in quotes, or pick a word' : kind === 'word' ? 'The value of this word' : kind === 'text' ? 'Text' : undefined}
-                        onChange={v => setCell(ri, 'outputs', oi, toResult(v))} />
-                      {t?.unit && <span className="text-[#525252]">{t.unit}</span>}
-                      <button type="button" aria-label={`Do not set ${label(o.name)} on this line`} className="h-6 w-6 text-[#8d8d8d] hover:text-[#da1e28] opacity-0 group-hover:opacity-100"
-                        onClick={() => { setShownOut(x => { const n = new Set(x); n.delete(`${r.id}:${o.name}`); return n; }); setCell(ri, 'outputs', oi, null); }}>×</button>
-                    </span>
-                  );
-                })}
-                {rowReasons.map((code, k) => {
-                  const rc = reasons.find(x => x.code === code);
-                  return (
-                    <span key={code} className="inline-flex items-center gap-x-1.5">
-                      {(k > 0 || outputs.length > 0) && <span>,</span>}<span>add reason</span>
-                      <Chip className="!inline-block !h-auto min-h-8 py-1 leading-5 whitespace-normal break-words max-w-[520px]"><span className="font-mono text-[13px] mr-1.5">{code}</span>{rc?.text || ''}</Chip>
-                      <button type="button" aria-label={`Remove reason ${code}`} className="h-6 w-6 text-[#8d8d8d] hover:text-[#da1e28] opacity-0 group-hover:opacity-100" onClick={() => setRow(ri, { reasons: rowReasons.filter(x => x !== code) })}>×</button>
-                    </span>
-                  );
-                })}
-                {(r.clear || []).map((c: string) => (
-                  <span key={`c${c}`} className="inline-flex items-center gap-x-1.5"><span>,</span><span>clear</span>
-                    <Chip>{/^all$/i.test(c) ? 'all reasons so far' : /^outcome:/i.test(c) ? `every ${c.slice(8)} reason so far` : <><span className="font-mono text-[13px] mr-1.5">{c}</span>{reasons.find(x => x.code === c)?.text || ''}</>}</Chip>
-                    <button type="button" aria-label={`Do not clear ${c}`} className="h-6 w-6 text-[#8d8d8d] hover:text-[#da1e28] opacity-0 group-hover:opacity-100" onClick={() => setRow(ri, { clear: (r.clear || []).filter((x: string) => x !== c) })}>×</button></span>
-                ))}
-                {r.decision && <span className="inline-flex items-center gap-x-1.5"><span>,</span><span>set decision</span><Chip>{r.decision}</Chip>
-                  <button type="button" aria-label="Do not set the decision" className="h-6 w-6 text-[#8d8d8d] hover:text-[#da1e28] opacity-0 group-hover:opacity-100" onClick={() => setRow(ri, { decision: undefined })}>×</button></span>}
-                {open === 'clear'
-                  ? <TermPicker placeholder="Reasons to clear" onClose={() => setAdding(null)} onPick={v => { setAdding(null); setRow(ri, { clear: Array.from(new Set([...(r.clear || []), v])) }); }}
-                      options={[{ value: 'all', label: 'All reasons so far' }, ...Array.from(new Set(reasons.map(x => x.outcome).filter(Boolean))).map(o => ({ value: `outcome:${o}`, label: `Every ${o} reason so far` })), ...reasons.map(x => ({ value: x.code, label: `${x.code} ${x.text}` }))].filter(o => !(r.clear || []).includes(o.value))} />
-                  : open === 'decision'
-                  ? <TermPicker placeholder="Decision" onClose={() => setAdding(null)} onPick={v => { setAdding(null); setRow(ri, { decision: v }); }}
-                      options={Array.from(new Set(['Approve', ...reasons.map(x => x.outcome).filter(Boolean)])).map(o => ({ value: o, label: o }))} />
-                  : open === 'result'
-                  ? <TermPicker placeholder="Choose result" onClose={() => setAdding(null)} onCreate={onAddTerm} onPick={p => { if (!r.id) setRow(ri, { id: nid() }); addResult(p, ri); }}
-                      options={[...outputs.map(o => o.name).filter((p, oi) => r.outputs?.[oi] === null || r.outputs?.[oi] === undefined || r.outputs?.[oi] === ''), ...terms.map(t => t.path).filter(p => !outputs.some(o => o.name === p) && !inputs.some(c => c.name === p))].map(p => { const a = alsoSetBy?.(p); return { value: p, label: a ? `${label(p)} · also set by ${a.names.join(', ')}` : label(p) }; })} />
-                  : open === 'reason'
-                  ? <TermPicker placeholder="Choose reason" emptyText="No reason codes yet (Words › Reason codes)" onClose={() => setAdding(null)} onPick={code => { setAdding(null); setRow(ri, { reasons: Array.from(new Set([...rowReasons, code])) }); }}
-                      options={reasons.filter(x => !rowReasons.includes(x.code)).map(x => ({ value: x.code, label: `${x.code} ${x.text}` }))} />
-                  : <>
-                      <button type="button" data-edit className={`${word} ${outputs.length || rowReasons.length ? 'opacity-0 group-hover:opacity-100 focus:opacity-100' : ''}`} onClick={() => { if (!r.id) setRow(ri, { id: nid() }); setAdding({ ri, to: 'result' }); }}>+ result</button>
-                      <button type="button" data-edit className={`${word} ${outputs.length || rowReasons.length ? 'opacity-0 group-hover:opacity-100' : ''}`} onClick={() => setAdding({ ri, to: 'reason' })}>+ add reason</button>
-                      <button type="button" data-edit className={`${word} opacity-0 group-hover:opacity-100 focus:opacity-100`} onClick={() => setAdding({ ri, to: 'clear' })}>+ clear reasons</button>
-                      {!r.decision && <button type="button" data-edit className={`${word} opacity-0 group-hover:opacity-100 focus:opacity-100`} onClick={() => setAdding({ ri, to: 'decision' })}>+ set decision</button>}
-                    </>}
-              </div>
-              {change.m.has(ri) && <span className={`shrink-0 text-[13px] pt-px ${change.m.get(ri) === 'New' ? 'text-[#198038]' : 'text-[#0043ce]'}`}>{change.m.get(ri)}</span>}
-              <button type="button" aria-label={`Remove rule ${ri + 1}`} className="h-8 w-8 shrink-0 flex items-center justify-center text-[#525252] hover:bg-[#e8e8e8] opacity-0 group-hover:opacity-100"
-                onClick={() => removeLine(ri)}><Trash2 className="h-4 w-4" /></button>
+    <div className="bg-white border border-[#e0e0e0]"><Locked>
+      {first && gone.after(null).map(removed)}
+      {shown.map(ri => { const r = rules[ri]; if (!r) return null;
+        const seq: string[] = r.seq || [];
+        const conds = inputs.map((c, ci) => ({ c, ci, cell: r.inputs?.[ci] })).filter(x => !isAny(x.cell))
+          .sort((a, b) => { const x = seq.indexOf(a.c.name), y = seq.indexOf(b.c.name); return (x < 0 ? -1 : x) - (y < 0 ? -1 : y) || a.ci - b.ci; });
+        const groups: any[] = r.or || [];
+        const join = r.match === 'any' ? 'or' : 'and';
+        const open = adding?.ri === ri ? adding.to : null;
+        const nothing = noConditions(r);
+        const otherwise = nothing && (ri === rules.length - 1 || (r.inputs || []).some((c: any) => parseCellExpression(c).operator === 'ELSE'));
+        const twin = twins.get(ri); const n = ri + 1;
+        const orGroup = !nothing && join === 'and';
+        // what the line gives, each with its own way to take it off
+        const gives: { key: string; node: React.ReactNode }[] = [
+          ...outputs.flatMap((o, oi) => {
+            const t = term(o.name); const cell = r.outputs?.[oi];
+            if (noResult(cell) && !shownOut.has(`${r.id}:${o.name}`)) return [];
+            const kind = resultKind(cell); const also = alsoSetBy?.(o.name);
+            return [{ key: `o${oi}`, node: <>
+              <Chip title={also ? `Also set by ${also.names.join(', ')} · the later step wins (${also.wins})` : undefined}
+                className={also ? '!border-[#f1c21b]' : ''}>{label(o.name)}</Chip><span>=</span>
+              <LeaveBox className={`${plain} text-right ${kind === 'unknown' ? '!text-[#da1e28] !border-[#da1e28]' : kind === 'word' ? 'underline' : ''}`} value={resultText(cell)} aria-label={`${label(o.name)} result`}
+                title={kind === 'unknown' ? 'Not a word: put text in quotes, or pick a word' : kind === 'word' ? 'The value of this word' : kind === 'text' ? 'Text' : undefined}
+                onDone={v => setCell(ri, 'outputs', oi, toResult(v))} />
+              {t?.unit && <span className="text-[#525252]">{t.unit}</span>}
+              <button type="button" data-edit aria-label={`Do not set ${label(o.name)} on this line`} className={X}
+                onClick={() => { setShownOut(x => { const s = new Set(x); s.delete(`${r.id}:${o.name}`); return s; }); setCell(ri, 'outputs', oi, null); }}>×</button></> }];
+          }),
+          ...(r.reasons || []).map((code: string) => ({ key: `r${code}`, node: <><span>add reason</span>
+            <Chip className="!inline-block !h-auto min-h-8 py-1 leading-5 whitespace-normal break-words max-w-[520px]"><span className="font-mono text-[13px] mr-1.5">{code}</span>{reasonText(code)}</Chip>
+            <button type="button" aria-label={`Remove reason ${code}`} className={X} onClick={() => setRow(ri, { reasons: (r.reasons || []).filter((x: string) => x !== code) })}>×</button></> })),
+          ...(r.clear || []).map((c: string) => ({ key: `c${c}`, node: <><span>clear</span>
+            <Chip>{/^all$/i.test(c) ? 'all reasons so far' : /^outcome:/i.test(c) ? `every ${c.slice(8)} reason so far` : <><span className="font-mono text-[13px] mr-1.5">{c}</span>{reasonText(c)}</>}</Chip>
+            <button type="button" data-edit aria-label={`Do not clear ${c}`} className={X} onClick={() => setRow(ri, { clear: (r.clear || []).filter((x: string) => x !== c) })}>×</button></> })),
+          ...(r.decision ? [{ key: 'd', node: <><span>set decision</span><Chip>{r.decision}</Chip>
+            <button type="button" data-edit aria-label="Do not set the decision" className={X} onClick={() => setRow(ri, { decision: undefined })}>×</button></> }] : []),
+        ];
+        return (
+          <Fragment key={r.id || ri}>
+          <div data-line={ri} data-row={n} role="group" aria-label={`Line ${n}`} className={`group flex items-start gap-3 pl-3 pr-1 py-1 border-b border-[#e0e0e0] last:border-b-0 text-[15px] text-[#161616] leading-8 outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2 ${hit.has(ri) ? 'shadow-[inset_3px_0_0_#0f62fe]' : ''}`}>
+            <span className="min-w-6 shrink-0 text-right text-[13px] text-[#6f6f6f] tabular-nums" title={hit.has(ri) ? 'Used by the open case' : undefined}>{n}{hit.has(ri) && <span className="sr-only">, used by the open case</span>}</span>
+            {twin !== undefined && <span className="st st-attn shrink-0 text-[12px]" data-status="fail" title="This line has the same conditions as an earlier one"><span aria-hidden className="st-mark" />Same as line {twin + 1}</span>}
+            <div className="flex-1 min-w-0 flex flex-wrap items-center gap-x-1.5">
+              <span>{otherwise ? 'Otherwise' : nothing ? 'Always' : 'If'}</span>
+              {conds.length > 1 && modeToggle(r.match, m => setRow(ri, { match: m === 'any' ? 'any' : undefined }))}
+              {conds.map(({ c, ci, cell }, k) => (
+                <span key={ci} className="inline-flex flex-wrap items-center gap-x-1.5">{k > 0 && <span>{join}</span>}{condEditor(`m${ci}`, c.name, cell, v => setCell(ri, 'inputs', ci, v), ri)}</span>
+              ))}
+              {(r.more || []).map((m: any, k: number) => (
+                <span key={`x${k}`} className="inline-flex flex-wrap items-center gap-x-1.5"><span>{join}</span>{condEditor(`x${k}`, m.name, m.cell, v => setRow(ri, { more: v === '-' ? (r.more || []).filter((_: any, j: number) => j !== k) : (r.more || []).map((x: any, j: number) => (j === k ? { ...x, cell: v } : x)) }), ri)}</span>
+              ))}
+              {open === 'and' ? picker(ri, 'and', []) : nothing && <button type="button" data-edit className={word} onClick={() => addTo(ri, 'and')}>Add condition</button>}
+              {groups.map((g, gi) => {
+                const cells = Object.entries(g.when || {});
+                return (
+                  <span key={gi} className="inline-flex flex-wrap items-center gap-x-1.5 pl-2 border-l-2 border-[#8d8d8d]">
+                    <span className="font-semibold">or</span>
+                    {cells.length > 1 && modeToggle(g.match, m => { const or = [...groups]; or[gi] = { ...g, match: m === 'any' ? 'any' : undefined }; setRow(ri, { or }); })}
+                    {cells.map(([name, cell], k) => <span key={name} className="inline-flex flex-wrap items-center gap-x-1.5">{k > 0 && <span>{g.match === 'any' ? 'or' : 'and'}</span>}{condEditor(`g${gi}${name}`, name, cell, v => setOrCell(ri, gi, name, v), ri)}</span>)}
+                    {open === gi && picker(ri, gi, cells.map(([c]) => c))}
+                  </span>
+                );
+              })}
+              {open === 'or' && picker(ri, 'or', [])}
+              <span className="mx-1">then</span>
+              {gives.map((g, k) => <span key={g.key} className="inline-flex flex-wrap items-center gap-x-1.5"><span className={part}>{g.node}</span>{k < gives.length - 1 && <span className="-ml-1.5">,</span>}</span>)}
+              {pickers(ri, r, open) || (!gives.length && <>
+                <button type="button" data-edit className={word} onClick={() => addTo(ri, 'result')}>Add result</button>
+                <button type="button" data-edit className={word} onClick={() => addTo(ri, 'reason')}>Add reason</button></>)}
             </div>
-            {gone.after(r.id).map(g => <RemovedRow key={`gone-${g.key}`} text={g.text} onUndo={() => emit({ rules: gone.restore(rules, g.key) })} />)}
-            </Fragment>
-          );
-        })}
-        {gone.orphans(rules).map(g => <RemovedRow key={`gone-${g.key}`} text={g.text} onUndo={() => emit({ rules: gone.restore(rules, g.key) })} />)}
-        {!shown.length && <div className="px-4 py-6 text-[14px] text-[#525252]">No lines match</div>}
-        </Locked>
-        {pages > 1 && (
-          <div className="flex items-center gap-3 px-4 h-10 border-t border-[#e0e0e0] text-[13px] text-[#525252] tabular-nums">
-            <span className="flex-1">Showing {(pg * PAGE + 1).toLocaleString()}–{Math.min(matched.length, pg * PAGE + PAGE).toLocaleString()} of {matched.length.toLocaleString()}</span>
-            <button type="button" disabled={pg === 0} className="h-8 px-3 text-[#0f62fe] disabled:text-[#c6c6c6] hover:bg-[#e8e8e8]" onClick={() => setPage(pg - 1)}>Previous</button>
-            <span>Page {pg + 1} of {pages}</span>
-            <button type="button" disabled={pg >= pages - 1} className="h-8 px-3 text-[#0f62fe] disabled:text-[#c6c6c6] hover:bg-[#e8e8e8]" onClick={() => setPage(pg + 1)}>Next</button>
+            {changed.has(ri) && <span className={`shrink-0 text-[13px] ${changed.get(ri) === 'New' ? 'text-[#198038]' : 'text-[#0043ce]'}`}>{changed.get(ri)}</span>}
+            {!readOnly && <MenuButton label={`Change line ${n}`} keepFocus
+              className="h-8 w-8 shrink-0 flex items-center justify-center text-[#161616] hover:bg-[#e8e8e8] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 aria-expanded:opacity-100"
+              items={[
+                { label: conds.length ? `Add condition (${join})` : 'Add condition', onClick: () => addTo(ri, 'and') },
+                { label: 'Add "or" group', onClick: () => addTo(ri, 'or'), hidden: !orGroup },
+                ...groups.map((g, gi) => ({ label: `Add to "or" group${groups.length > 1 ? ` ${gi + 1}` : ''}`, onClick: () => addTo(ri, gi) })),
+                { label: 'Add result', onClick: () => addTo(ri, 'result') }, { label: 'Add reason', onClick: () => addTo(ri, 'reason') },
+                { label: 'Clear reasons', onClick: () => addTo(ri, 'clear') }, { label: 'Set decision', onClick: () => addTo(ri, 'decision'), hidden: !!r.decision },
+                { label: 'Duplicate line', onClick: () => onCopyLine(ri) }, { label: 'Remove line', onClick: () => onRemoveLine(ri), danger: true },
+              ]} />}
           </div>
-        )}
-        {!readOnly && <div className="border-t border-[#e0e0e0]"><button type="button" className="h-10 px-4 text-[14px] text-[#0f62fe] hover:bg-[#f4f4f4] text-left inline-flex items-center gap-1" onClick={addRow}>
-          <Plus className="h-4 w-4" /> Add line
-        </button></div>}
-      </div>
-      {findings.length > 0 && (
-        <div className="space-y-1">
-          {findings.map((f, i) => (
-            <div key={i} className={`border-l-4 px-4 py-2 text-[14px] ${f.kind === 'gap' ? 'border-[#da1e28] bg-[#fff1f1] text-[#a2191f]' : 'border-[#f1c21b] bg-[#fcf4d6] text-[#684e00]'}`}>{f.text}</div>
-          ))}
-        </div>
-      )}
-    </div>
+          {!!r.id && gone.after(r.id).map(removed)}
+          </Fragment>
+        );
+      })}
+      {gone.orphans(rules).map(removed)}
+    </Locked></div>
   );
+}
+
+const problemOf = (op: string, text: string, n: Names) => { const r = readArg(op, text, n); return 'problem' in r ? r.problem : ''; };
+/** A value or a result is read when it is left: "max loan × 2" half typed is not a result yet, and the 1 of 18,000 is no
+ *  value. Text that can't be read stays in the box, marked with the reason, and is not saved; Escape puts the old one back. */
+function LeaveBox({ value, onDone, wrong, className, title, ...rest }: { value: string; onDone: (v: string) => void; /** why this text can't be used; '' when it can */ wrong?: (v: string) => string; plain?: boolean; className?: string; title?: string; 'aria-label': string }) {
+  const [draft, setDraft] = useState<string | null>(null); const [left, setLeft] = useState(false);
+  // half typed is not wrong yet; what is stored and can't be read is
+  const bad = wrong ? (draft === null ? (value ? wrong(value) : '') : left ? wrong(draft) : '') : '';
+  return <><FmtInput {...rest} raw title={bad || title} aria-invalid={!!bad || undefined} className={`${className || ''} ${bad ? '!text-[#da1e28] !border-[#da1e28]' : ''}`} value={draft ?? value} onChange={v => { setDraft(v); setLeft(false); }}
+    onBlur={() => { const d = draft; if (d === null) return; if (d !== value && wrong?.(d)) { setLeft(true); return; } setDraft(null); if (d !== value) onDone(d); }}
+    onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } if (e.key === 'Escape' && draft !== null) { e.preventDefault(); e.stopPropagation(); setDraft(null); } }} />
+    {bad && draft !== null && <span role="status" className="text-[13px] text-[#da1e28]">{bad}. Not saved</span>}</>;
 }

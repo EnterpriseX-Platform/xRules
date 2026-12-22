@@ -1,5 +1,7 @@
 'use client';
-import { pressOnPage, nextFailing } from '@/components/ui/frame';
+import { findOnPage, pressOnPage, nextFailing } from '@/components/ui/frame';
+import { APPROVE, RUN, SUBMIT } from './press';
+import { leave } from '@/lib/leave';
 // ⌘K command palette: My work, actions on the open page, and search across products, rules, flows, data and pages.
 // Opens via topbar search button or window event 'xrules:open-palette'.
 import { useEffect, useRef, useState } from 'react';
@@ -95,8 +97,10 @@ export function CommandPalette() {
   const actions: Item[] = [
     { id: 'act-work', title: 'My work', group: 'Actions', icon: ListChecks, href: '/my-work' },
     // act on the page that is open: the same buttons the page shows, found by their label
-    { id: 'act-run', title: 'Run tests', group: 'Actions', icon: FlaskConical, href: '', run: () => pressOnPage(/^(Run tests|Run all|Run cases|Run again)$/) },
-    { id: 'act-submit', title: 'Submit for approval', group: 'Actions', icon: ScrollText, href: '', run: () => pressOnPage(/^(Submit for approval|Submit for validation|Sign off|Approve and go live)$/) },
+    { id: 'act-run', title: 'Run tests', group: 'Actions', icon: FlaskConical, href: '', run: () => pressOnPage(RUN) },
+    // offered only while the page has the button
+    ...(open && findOnPage(SUBMIT) ? [{ id: 'act-submit', title: 'Submit for approval', group: 'Actions', icon: ScrollText, href: '', run: () => pressOnPage(SUBMIT) }] : []),
+    ...(open && findOnPage(APPROVE, true) ? [{ id: 'act-approve', title: findOnPage(APPROVE, true)!.textContent!.trim(), group: 'Actions', icon: ScrollText, href: '', run: () => pressOnPage(APPROVE, true) }] : []),
     { id: 'act-fail', title: 'Next failing case', group: 'Actions', icon: ArrowRight, href: '', run: () => nextFailing() },
     { id: 'act-inbox', title: 'Next in inbox', group: 'Actions', icon: ScrollText, href: projectId ? `/p/${projectId}/approvals` : '/approvals' },
     ...(projectId && can('products') ? [{ id: 'act-topic', title: 'New product', group: 'Actions', icon: Sparkles, href: `/p/${projectId}/topics?new=1` }] : []),
@@ -119,7 +123,7 @@ export function CommandPalette() {
     ...(specsP as any[]).map(x => ({ id: `api-${x.id}`, title: x.name, group: 'APIs', icon: ArrowRight, href: `/p/${projectId}/apis/${x.id}` })),
     ...(vocabP as any[]).slice(0, 500).map(x => ({ id: `w-${x.id}`, title: x.term, subtitle: 'Data field', group: 'Data', icon: Database, href: `/p/${projectId}/vocabulary` })),
     ...(reviewsP as any[]).filter(r => r.status === 'PENDING').map(r => ({ id: `rv-${r.id}`, title: r.title, subtitle: 'Waiting for approval', group: 'Approvals', icon: ScrollText, href: `/p/${projectId}/approvals?review=${r.id}` })),
-    ...(releasesP as any[]).map(r => ({ id: `rl-${r.id}`, title: r.name, group: 'Releases', icon: GitBranch, href: `/p/${projectId}/releases` })),
+    ...(releasesP as any[]).map(r => ({ id: `rl-${r.id}`, title: r.name, group: 'Releases', icon: GitBranch, href: `/p/${projectId}/releases?tab=history&changes=${r.id}` })),
   ];
   const projectItems: Item[] = (projects as any[]).map((p) => ({
     id: `prj-${p.id}`, title: p.name, group: 'Projects',
@@ -153,10 +157,11 @@ export function CommandPalette() {
   function go(item: Item) {
     setOpen(false);
     if (item.run) { item.run(); return; }
-    router.push(item.href);
+    leave(() => router.push(item.href));
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === 'Escape') { e.preventDefault(); setOpen(false); }                         // marked as used: a dialog under the search stays open
     if (e.key === 'ArrowDown') { e.preventDefault(); setActiveIdx(i => Math.min(filtered.length - 1, i + 1)); }
     if (e.key === 'ArrowUp')   { e.preventDefault(); setActiveIdx(i => Math.max(0, i - 1)); }
     if (e.key === 'Enter') {

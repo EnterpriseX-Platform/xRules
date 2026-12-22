@@ -7,6 +7,8 @@ import { appLocale } from '@/lib/locale';
 //  - active filters as tags with Clear all and "N of M"; batch bar replaces the toolbar while rows are selected;
 //    select all asks "this page" or "all N matching"; row actions only in the trailing … menu
 //  - Carbon pagination (50/100/200) above 50 rows; page, size, sort, group and filters live in the URL
+//  - 40px rows, column names under the page head; `activeId` marks the row whose panel is open beside the list (WorkArea);
+//    a row that opens something is reached with Tab and opened with Enter
 //  - server mode (`server`): the page gives one page of rows and the total; the same state goes to the server
 // Grouping and collections are display only: they never change ownership or rights.
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -51,7 +53,7 @@ function useUrlState(listKey: string) {
   return { get, set };
 }
 
-export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, hrefFor, onRowClick, isLoading, emptyText = 'Nothing here yet', emptyCta, groupDefault = 'product', primary, rowActions, bulkActions = [], server, defaultSort }: {
+export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, hrefFor, onRowClick, isLoading, emptyText = 'Nothing here yet', emptyCta, groupDefault = 'product', primary, rowActions, bulkActions = [], server, defaultSort, activeId, closedGroups }: {
   listKey: 'rules' | 'flows' | 'apis' | 'scorecards' | 'products' | 'tests' | 'approvals' | 'releases' | 'executions' | 'audit' | 'alerts' | 'decisions' | 'users';
   tagKind?: 'rule' | 'flow' | 'api' | 'product';
   rows: T[]; columns: GLColumn<T>[]; hrefFor?: (row: T) => string | undefined; onRowClick?: (row: T) => void; isLoading?: boolean; emptyText?: string; emptyCta?: React.ReactNode; groupDefault?: GroupBy;
@@ -61,6 +63,8 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
   /** server paging: rows are one page; total counts all matching. The state (q, sort, dir, page, size, filters) is in the URL under `${listKey}.` */
   server?: { total: number; nextCursor?: string | null; /** distinct values of a column over the whole filtered set (server groupBy) */ distinct?: (serverKey: string) => Promise<string[]> };
   /** the sort when the URL has none, e.g. { col: 'When', dir: 'asc' } for oldest first */ defaultSort?: { col: string; dir: 'asc' | 'desc' };
+  /** the row open in the panel beside: drawn as chosen */ activeId?: string | null;
+  /** groups folded to one line with their count until the person opens them, by the name they show */ closedGroups?: string[];
 }) {
   const router = useRouter();
   const sp = useSearchParams();
@@ -137,7 +141,7 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
     if (keys.length === 1 && groupBy !== 'tag') return [{ key: '', items: paged }];
     return keys.map(k => ({ key: k, items: m.get(k)! }));
   }, [paged, groupBy]);
-  const [closed, setClosed] = useState<Record<string, boolean>>({});
+  const [closed, setClosed] = useState<Record<string, boolean>>(() => Object.fromEntries((closedGroups || []).map(k => [k, true])));
 
   // selection: this page, or all matching
   const pick = useSelection<string>();
@@ -163,7 +167,7 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
   // ---- column header menu
   const [colMenu, setColMenu] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (!colMenu) return; const off = (e: MouseEvent) => { if (!menuRef.current?.contains(e.target as Node)) setColMenu(null); }; document.addEventListener('mousedown', off); return () => document.removeEventListener('mousedown', off); }, [colMenu]);
+  useEffect(() => { if (!colMenu) return; const off = (e: MouseEvent) => { if (!menuRef.current?.contains(e.target as Node)) setColMenu(null); }; const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); setColMenu(null); } }; document.addEventListener('mousedown', off); document.addEventListener('keydown', esc, true); return () => { document.removeEventListener('mousedown', off); document.removeEventListener('keydown', esc, true); }; }, [colMenu]);
   const filterOf = (h: string) => filters.find(f => f.col === h);
   const setColFilter = (h: string, f: Partial<Filter> | null) => setFilters([...filters.filter(x => x.col !== h), ...(f && (f.values?.length || f.min || f.max) ? [{ col: h, ...f }] : [])]);
   const [listQ, setListQ] = useState('');
@@ -209,7 +213,7 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
   const headerMenu = (c: GLColumn<T>) => {
     const f = filterOf(c.header); const t = typeOf(c); const vals = hasValue(c) ? distinct(c) : [];
     return (
-      <div ref={menuRef} className="absolute left-0 top-12 z-30 w-[260px] bg-white shadow-[0_2px_6px_rgba(0,0,0,0.3)] py-1 text-[14px] font-normal text-left" onClick={e => e.stopPropagation()}>
+      <div ref={menuRef} className="absolute left-0 top-10 z-30 w-[260px] bg-white shadow-[0_2px_6px_rgba(0,0,0,0.3)] py-1 text-[14px] font-normal text-left" onClick={e => e.stopPropagation()}>
         {hasValue(c) && <>
           <button type="button" className="w-full text-left px-4 h-9 hover:bg-[#e8e8e8]" onClick={() => { url.set({ sort: c.header, dir: 'asc', page: null }); setColMenu(null); }}>Sort ascending</button>
           <button type="button" className="w-full text-left px-4 h-9 hover:bg-[#e8e8e8]" onClick={() => { url.set({ sort: c.header, dir: 'desc', page: null }); setColMenu(null); }}>Sort descending</button>
@@ -250,12 +254,13 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
         ...(tagKind ? [{ label: 'Add tag', onClick: () => { setName(''); setDialog('tag'); } }] : []),
       ]} onCancel={clearPick} />
       {pick.size > 0 && !allMatching && pick.size === paged.length && total > paged.length && <div className="px-4 py-2 text-[13px] bg-[#edf5ff] border-b border-[#e0e0e0]">All {pick.size} on this page are selected · <button type="button" className="text-[#0f62fe] underline" onClick={() => setAllMatching(true)}>Select all {total.toLocaleString()} matching</button></div>}
-      <div>
+      {/* while the bulk bar shows, the column names stay under it */}
+      <div style={pick.size || allMatching ? { ['--bar-h' as any]: '48px' } : undefined}>
         <table className="w-full text-[14px] table-fixed">
           <thead className="bg-[#e0e0e0]"><tr className="text-left">
             <th className="w-10 px-4 bg-[#e0e0e0]"><SelectBox checked={paged.length > 0 && paged.every(r => pick.has(r.id))} onChange={() => { const on = !paged.every(r => pick.has(r.id)); paged.forEach(r => { if (on !== pick.has(r.id)) pick.toggle(r.id); }); setAllMatching(false); }} label="Select this page" /></th>
             {cols.map(c => { const f = filterOf(c.header); const sorted = sortCol === c.header; return (
-              <th key={c.header} className={`relative h-12 px-4 font-semibold text-[#161616] bg-[#e0e0e0] ${c.align === 'right' ? 'text-right' : ''}`} style={c.width ? { width: c.width } : undefined}>
+              <th key={c.header} className={`h-10 px-4 font-semibold text-[#161616] bg-[#e0e0e0] ${c.align === 'right' ? 'text-right' : ''}`} style={c.width ? { width: c.width } : undefined}>
                 <button type="button" aria-haspopup="menu" aria-expanded={colMenu === c.header} onClick={() => { setListQ(''); setColMenu(m => m === c.header ? null : c.header); }} className="group inline-flex items-center gap-1 max-w-full hover:text-[#0f62fe]">
                   <span className="truncate">{c.header}</span>
                   {sorted ? (dir === 'desc' ? <ArrowDown className="h-3.5 w-3.5 shrink-0" /> : <ArrowUp className="h-3.5 w-3.5 shrink-0" />) : hasValue(c) && <ArrowUp className="h-3.5 w-3.5 shrink-0 opacity-0 group-hover:opacity-50" />}
@@ -266,15 +271,16 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
             {rowActions && <th className="w-12 bg-[#e0e0e0]" />}
           </tr></thead>
           <tbody>
-            {isLoading && [0, 1, 2].map(i => <tr key={i}><td colSpan={nCols} className="h-12 border-t border-[#e0e0e0]"><div className="h-3 w-1/3 bg-[#e0e0e0] ml-4" /></td></tr>)}
+            {isLoading && [0, 1, 2].map(i => <tr key={i}><td colSpan={nCols} className="h-10 border-t border-[#e0e0e0]"><div className="h-3 w-1/3 bg-[#e0e0e0] ml-4" /></td></tr>)}
             {!isLoading && !paged.length && <tr><td colSpan={nCols} className="py-10 text-center"><div className="text-[16px] text-[#161616] mb-4">{rows.length || (server && server.total) || q || filters.length ? 'No items match these filters' : emptyText}</div>{rows.length || q || filters.length ? <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={clearAll}>Clear filters</button> : emptyCta && <div className="flex justify-center">{emptyCta}</div>}</td></tr>}
             {!isLoading && groups.map(g => (
               <GroupRows key={g.key || '_'} g={g} cols={nCols} closed={!!closed[g.key]} toggle={() => setClosed(c => ({ ...c, [g.key]: !c[g.key] }))}>
-                {g.items.map(r => { const href = hrefFor?.(r); return (
-                  <tr key={`${g.key}:${r.id}`} className={`border-t border-[#e0e0e0] hover:bg-[#e8e8e8] ${href || onRowClick ? 'cursor-pointer' : ''}`} onClick={() => onRowClick ? onRowClick(r) : href && router.push(href)}>
+                {g.items.map(r => { const href = hrefFor?.(r); const go = onRowClick ? () => onRowClick(r) : href ? () => router.push(href) : undefined; return (
+                  <tr key={`${g.key}:${r.id}`} className={`border-t border-[#e0e0e0] hover:bg-[#e8e8e8] ${go ? 'cursor-pointer' : ''}`} aria-current={activeId === r.id ? 'true' : undefined} onClick={go}
+                    tabIndex={go ? 0 : undefined} onKeyDown={go && (e => { if (e.key === 'Enter' && e.target === e.currentTarget) { e.preventDefault(); go(); } })}>
                     <td className="px-4 w-10" onClick={e => e.stopPropagation()}><SelectBox checked={allMatching || pick.has(r.id)} onChange={() => { setAllMatching(false); pick.toggle(r.id); }} label={`Select ${r.name}`} /></td>
-                    {cols.map(c => <td key={c.header} className={`h-12 px-4 truncate ${c.align === 'right' ? 'text-right' : ''}`}>{c.cell(r)}</td>)}
-                    {rowActions && <td className="w-12 px-1" onClick={e => e.stopPropagation()}><OverflowMenu items={rowActions(r)} /></td>}
+                    {cols.map(c => <td key={c.header} className={`h-10 px-4 truncate ${c.align === 'right' ? 'text-right' : ''}`}>{c.cell(r)}</td>)}
+                    {rowActions && <td className="w-12 px-1" onClick={e => e.stopPropagation()}><OverflowMenu small label={`More actions for ${r.name}`} items={rowActions(r)} /></td>}
                   </tr>); })}
               </GroupRows>
             ))}
@@ -323,7 +329,7 @@ function GroupRows({ g, cols, closed, toggle, children }: { g: { key: string; it
   return (
     <>
       <tr className="border-t border-[#e0e0e0] bg-[#f4f4f4]">
-        <td colSpan={cols} className="h-10 px-4">
+        <td colSpan={cols} className="h-8 px-4">
           <button type="button" aria-expanded={!closed} onClick={toggle} className="flex items-center gap-2 text-[14px] font-semibold text-[#161616]">
             {closed ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}{g.key}<span className="font-normal text-[#525252] tabular-nums">· {g.items.length}</span>
           </button>
