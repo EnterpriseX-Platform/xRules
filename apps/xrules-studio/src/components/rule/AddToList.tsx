@@ -3,6 +3,7 @@
 import { useParams } from 'next/navigation';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { afterSharedSave } from '@/lib/saved-note';
 import type { Term } from '@/lib/terms';
 import { valueLabel } from '@/lib/terms';
 
@@ -24,7 +25,7 @@ export function AddToList({ value, term }: { value: string; term: Term }) {
   const qc = useQueryClient();
   const add = useMutation({ meta: { failLabel: "Couldn't add the value" },
     mutationFn: () => api.post<{ list: string }>('/platform/vocabulary/add-value', { projectId, path: term.path, value: value.replace(/^"(.*)"$/, '$1') }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['vocab', projectId] }); qc.invalidateQueries({ queryKey: ['value-sets', projectId] }); } });
+    onSuccess: r => { afterSharedSave(qc, r); qc.invalidateQueries({ queryKey: ['vocab', projectId] }); qc.invalidateQueries({ queryKey: ['value-sets', projectId] }); } });
   const list = listOf(term);
   if (add.isSuccess) return <span className="text-[12px] text-[#198038]">Added to {list}</span>;
   return (

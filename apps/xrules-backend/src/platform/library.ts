@@ -188,7 +188,9 @@ export async function onLocalEdit(ruleId: string) {
 
 async function newSlug(projectId: string, name: string) {
   const base = generateSlug(name); let slug = base; let n = 1;
-  while (await prisma.rule.findFirst({ where: { projectId, OR: [{ slug }, { alias: slug }] } })) slug = `${base}-${++n}`;
+  const { nameInUse } = await import('./live-use.js');
+  // nor a name by which a live product calls a rule of another project: this one would catch those calls
+  while (await prisma.rule.findFirst({ where: { projectId, OR: [{ slug }, { alias: slug }] } }) || await nameInUse(projectId, 'rule', slug)) slug = `${base}-${++n}`;
   return slug;
 }
 
@@ -496,7 +498,9 @@ export async function newProduct(data: { topicId: string; product: string; name?
   // the shared rules, so both are asked before anything is made
   const toShare = rules.filter(r => ((data.modes?.[r.id] as Mode) || 'use') !== 'own' && SHARABLE.has(String(r.type)) && (!refOf(r) || refOf(r)!.mode === 'own'));
   if (toShare.length) { for (const r of toShare) await assertRuleChange(r, user); await assertEdit(src.projectId, user, 'shared_rules'); }
-  const t = await prisma.topic.create({ data: { projectId: src.projectId, name: data.name?.trim() || src.name, description: src.description, goal: src.goal, shape: src.shape, product, settings: src.settings ?? undefined, createdById: user.userId } });
+  await (await import('./product-live.js')).keepLive(src.projectId);             // its settings and shared rules change below: what callers get now is kept first
+  const settingsOf = (s: any) => { if (!s?.gateway) return s ?? undefined; const { aliases: _old, ...gateway } = s.gateway; return { ...s, gateway }; };   // the addresses the source had before stay with it
+  const t = await prisma.topic.create({ data: { projectId: src.projectId, name: data.name?.trim() || src.name, description: src.description, goal: src.goal, shape: src.shape, product, settings: settingsOf(src.settings), createdById: user.userId } });
   const map = new Map<string, string>();
   for (const r of rules) {
     const mode: Mode = (data.modes?.[r.id] as Mode) || 'use';

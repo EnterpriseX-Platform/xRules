@@ -196,7 +196,7 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
     try {
       await api.post('/platform/vocabulary', { projectId, term: l.label || l.name, path: l.name, type: 'number' });
       await qc.invalidateQueries({ queryKey: ['vocab', projectId] }); setAddingWord(null);
-    } catch (e: any) { setAddingWord({ i, error: String(e?.message || 'request failed') }); }
+    } catch (e: any) { setAddingWord({ i, error: String(e?.message || 'the server did not answer') }); }
   }
   const removeLine = (i: number) => {
     const withIds = latest.current.map(l => (l.id ? l : { ...l, id: lid() }));

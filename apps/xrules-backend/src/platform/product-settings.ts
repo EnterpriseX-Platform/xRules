@@ -6,7 +6,7 @@ import { prisma } from '../config/database.js';
 import { AppError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertProjectAccess } from '../services/_access.js';
 import { assertRuleChange } from '../services/edit-any.js';
-import { approvedHere, keepLive, settingRows } from './product-live.js';
+import { approvedHere, calledWith, keepLive, settingRows } from './product-live.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 export const OF_THIS = ' of this product';
@@ -75,6 +75,8 @@ export async function save(data: { projectId: string; rows: { id?: string; name:
     if (was) throw new ValidationError(`"${was.name}" is the name of a live setting: rename that one first, then save, or pick another name`);
     plan.push({ hit, name, values, changes, position: i });
   }
+  // a live product finds a live setting by its name: that name does not go away under it
+  await (await import('./live-use.js')).assertSettingNames(p.id, plan.filter(x => x.hit && x.hit.name.toLowerCase() !== x.name.toLowerCase()).map(x => ({ name: x.hit!.name, tunable: !!x.hit!.tunable })));
   await keepLive(p.id);                                                        // live products go on with the values they were approved with
   if (gone.length) await prisma.productSetting.updateMany({ where: { id: { in: gone.map(g => g.id) } }, data: { deletedAt: new Date(), deletedBy: user.userId } });
   for (const g of gone) await log(p.id, user, 'setting.remove', g.id, { name: g.name, values: g.values });
@@ -156,8 +158,8 @@ export async function withSettings<T extends { definition: any; projectId: strin
   if (!rule?.definition || !JSON.stringify(rule.definition).includes(OF_THIS)) return rule;
   let prod = product ?? (typeof input?.product === 'string' && input.product.trim() ? input.product.trim() : null);
   if (!prod && rule.topicId) prod = (await prisma.topic.findFirst({ where: { id: rule.topicId }, select: { product: true } }))?.product || null;
-  // a served run reads the approved values of the product that answers
-  const rows = given ?? await settingRows(rule.projectId, approvedHere(rule.projectId));
+  // a served run reads the approved values: of the product that answers, or those approved with a rule it calls
+  const rows = given ?? await settingRows(rule.projectId, await calledWith(rule) ?? approvedHere(rule.projectId));
   return { ...rule, definition: fillSettings(rule.definition, applyOverrides(rows), prod) };
 }
 

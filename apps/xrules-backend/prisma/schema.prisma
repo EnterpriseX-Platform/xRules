@@ -294,6 +294,9 @@ model RuleVersion {
   status        RuleStatus
   message       String?
   changeStats   Json?
+  // the reasons, words, lists and settings it was approved with, for products that call the rule; readsAt null = not kept yet
+  reads         Json?
+  readsAt       DateTime?
 
   ruleId String
   rule   Rule   @relation(fields: [ruleId], references: [id], onDelete: Cascade)

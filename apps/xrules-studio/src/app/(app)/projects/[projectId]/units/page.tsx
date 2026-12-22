@@ -69,7 +69,7 @@ export default function UnitsPage() {
 
   // import
   const [file, setFile] = useState<{ name: string; text: string } | null>(null); const [impEnv, setImpEnv] = useState(''); const [imp, setImp] = useState<any>(null);
-  const doImport = useMutation({ meta: { silent: true }, mutationFn: (apply: boolean) => api.post<any>(`${P}/import`, { projectId, env: impEnv, file: file!.text, fileName: file!.name, apply }), onSuccess: (r: any) => { setImp(r); if (r.applied) done(`${r.releaseName} kept · going live in ${r.environment} is waiting for approval`); }, onError: fail });
+  const doImport = useMutation({ meta: { silent: true }, mutationFn: (apply: boolean) => api.post<any>(`${P}/import`, { projectId, env: impEnv, file: file!.text, fileName: file!.name, apply }), onSuccess: (r: any) => { setImp(r); if (r.applied) done(r.waiting || `${r.releaseName} kept · going live in ${r.environment} is waiting for approval`); }, onError: fail });
 
   // environment values
   const [valEnv, setValEnv] = useState('');

@@ -11,6 +11,7 @@ import {
 import { useAuth, useProject } from '@/lib/store';
 import { useQuery } from '@tanstack/react-query';
 import { projectsApi, api } from '@/lib/api';
+import { waitingOf } from '@/lib/work';
 import { cn } from '@/lib/cn';
 import { usePerms } from '@/lib/perms';
 import { useApps, appHref, appForPath, navOf } from '@/lib/apps';
@@ -73,9 +74,8 @@ export function Sidebar() {
   const level: 'system' | 'project' | 'org' = pathname.startsWith('/admin') ? 'system' : pathname.startsWith('/p/') ? 'project' : 'org';
   const { data: me } = useQuery({ queryKey: ['me'], queryFn: () => api.get<any>('/auth/me'), staleTime: 60_000 });
   // approvals waiting for this person, as a plain number beside the menu item: the page opens on the same list, For me
-  const reviewScope = level === 'project' ? (currentProject?.id || project) : '_all';
-  const { data: rc } = useQuery({ queryKey: ['reviews', 'counts', reviewScope], queryFn: () => api.get<any>(`/platform/reviews/counts?project_id=${reviewScope}`), enabled: level !== 'system' && !!reviewScope, staleTime: 30_000, refetchInterval: 60_000, retry: false });
-  const pending = rc?.forMe ?? 0;
+  // from the same feed as the bell, so both always say the same number
+  const { data: home } = useQuery({ queryKey: ['home'], queryFn: () => api.get<any>('/platform/home'), enabled: level !== 'system', refetchInterval: 60_000, retry: false });
 
   const { apps: appsVisible } = useApps();
   const { data: pinnedViews = [] } = useQuery({ queryKey: ['pinned-views'], queryFn: () => api.get<any[]>('/platform/list-views/pinned'), retry: false, staleTime: 60_000 });
@@ -125,7 +125,7 @@ export function Sidebar() {
     title = isAllProjects(pathname) ? 'All projects' : appHere.nav.some(n => n.project) ? (currentProject?.name || '') : '';
     foot = null;  // project switching lives in the header (project menu, All projects) and the launcher
   }
-  areas.forEach(a => a.items.forEach(it => { if (/\/approvals$/.test(it.href)) it.count = pending; }));
+  areas.forEach(a => a.items.forEach(it => { if (/\/approvals$/.test(it.href)) it.count = waitingOf(home, it.href.match(/^\/p\/([^/]+)/)?.[1]); }));
   ALL_ITEMS = [];
   areas.forEach(a => a.items.forEach(it => ALL_ITEMS.push(it)));
   if (foot) ALL_ITEMS.push(foot);

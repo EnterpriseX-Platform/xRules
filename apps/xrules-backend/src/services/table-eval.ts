@@ -7,6 +7,13 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { evalExpression } from './sandbox.service.js';
 import { compileExprWith, wordsSig, getter, pathsOf, asWordValue } from './expr.js';
+import { AppError } from '../utils/errors.js';
+
+/** A condition names a group or a counted word the lists in use do not hold: a caller gets an error, never "no match". The Studio shows no match. */
+class NotHeldError extends AppError { constructor(what: string) { super('NOT_HELD', `${what} is not among the lists and words this decision is worked out with`, 500); } }
+let serving = () => false;
+/** Tells this file whether a caller is being answered (platform/served.ts; it imports this file, not the other way round). */
+export const whenServing = (is: () => boolean) => { serving = is; };
 
 // The decision date: "today", "days since", "N days ago" read it; a topic or a test case sets it, else the real date.
 const AS_OF = new AsyncLocalStorage<{ asOf: Date | null }>();
@@ -58,8 +65,8 @@ function resolveAll(path: string): Entry[] {
   return walk(ROOT, path);
 }
 const hasList = (p: string) => p.includes('[]');
-function aggValue(path: string): any {
-  const a = CTX?.aggs?.[path]; if (!a || !a.list) return undefined;
+function aggValue(path: string, must = true): any {
+  const a = CTX?.aggs?.[path]; if (!a || !a.list) { if (must && CTX && serving()) throw new NotHeldError(`The word "${path.replace(/^@/, '')}"`); return undefined; }
   const list = String(a.list).endsWith('[]') ? String(a.list) : `${a.list}[]`;
   const rel = (f: string) => (f.startsWith(list + '.') ? f.slice(list.length + 1) : f);
   const vals: number[] = [];
@@ -101,7 +108,10 @@ const get = (o: any, path: string): any => {
   if (v === undefined && CTX && p.includes('.')) { const i = p.lastIndexOf('.'); const w = p.slice(0, i); if (CTX.sets[w]) return setExtra(w, p.slice(i + 1), o); }
   return v;
 };
-const inGroup = (actual: any, g: string) => Object.values(CTX?.sets || {}).some(s => (s.groups?.[g] || []).map(String).includes(String(actual)));
+const inGroup = (actual: any, g: string) => {
+  const sets = Object.values(CTX?.sets || {}); if (CTX && !sets.some(s => s.groups?.[g]) && serving()) throw new NotHeldError(`The group "${g}"`);
+  return sets.some(s => (s.groups?.[g] || []).map(String).includes(String(actual)));
+};
 const num = (v: any) => (v === '' || v === null || v === undefined ? NaN : Number(String(v).replace(/,/g, '')));
 const unq = (s: string) => s.trim().replace(/^["']|["']$/g, '');
 const list = (s: string) => String(s ?? '').replace(/^\[|\]$/g, '').split(',').map(unq).filter(x => x !== '');
@@ -222,13 +232,14 @@ function labelsToPathsRaw(text: string): string {
   }).join('');
 }
 const FORMULA_FUNCS = [...Object.keys(DATE_FUNCS), '__of', '__agg', 'IF', 'MIN', 'MAX', 'ROUND', 'OR', 'AND', 'SUM'];
-function formulaValue(arg: string, scope: any): any {
+/** must: a condition, which cannot be answered without a counted word; a result cell may hold plain text that only looks like one. */
+function formulaValue(arg: string, scope: any, must = true): any {
   const e = labelsToPaths(String(arg))
     // "margin of business_type" reads an extra column of the word's value set; @words are aggregates
     .replace(/\b([A-Za-z_]\w*) of ([A-Za-z_][\w.]*)/g, (_m, c, w) => `__of(${JSON.stringify(w)}, ${JSON.stringify(c)})`)
     .replace(/@([A-Za-z_]\w*)/g, (_m, n) => `__agg(${JSON.stringify('@' + n)})`);
   const paths = [...(CTX?.words || []).map(w => w.path), ...pathsOf(scope)];
-  try { return evalExpression(compileExprWith(e, wordsSig(paths, FORMULA_FUNCS), paths, FORMULA_FUNCS), { __get: (p: string) => asWordValue(getter(scope)(p)), ...DATE_FUNCS, ...SMALL_FUNCS, Math, __of: (w: string, c: string) => setExtra(w, c, scope), __agg: (p: string) => aggValue(p) }); } catch { return undefined; }
+  try { return evalExpression(compileExprWith(e, wordsSig(paths, FORMULA_FUNCS), paths, FORMULA_FUNCS), { __get: (p: string) => asWordValue(getter(scope)(p)), ...DATE_FUNCS, ...SMALL_FUNCS, Math, __of: (w: string, c: string) => setExtra(w, c, scope), __agg: (p: string) => aggValue(p, must) }); } catch (e) { if (e instanceof NotHeldError) throw e; return undefined; }
 }
 const SMALL_FUNCS = {
   IF: (c: any, a: any, b: any) => (c ? a : b),
@@ -247,7 +258,7 @@ export function resultValue(cell: any, scope: any): any {
   const namesWord = Array.from(paths).some(p => p && new RegExp(`(?<![\\w.])${p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w])`).test(withPaths));
   const looksLikeFormula = /[*/+×÷()−]|\s-\s|^[A-Z_]+\(|^if\b/i.test(s);
   if (!namesWord && !looksLikeFormula) return cell;
-  const v = formulaValue(s, scope);
+  const v = formulaValue(s, scope, false);
   if (v === undefined || (typeof v === 'number' && isNaN(v))) return namesWord ? null : cell;
   return v;
 }

@@ -54,7 +54,15 @@ export function approveLabel(r: { targetType: string; snapshot?: any }, time: (i
 export function sidesOf(r: { targetType: string; snapshot?: any; evidence?: any }): [string, string] {
   if (r.targetType === 'unit_release' || (r.targetType === 'unit_activate' && r.evidence?.base !== 'live')) return ['Previous release', 'This release'];
   if (r.targetType === 'experiment' && r.snapshot?.action === 'split') return ['Champion', 'Challenger'];
+  const c = r.snapshot?.changes; const named = (words: string, x: any) => (x?.id && x.name ? `${words} · ${x.name}` : words);
+  if (/rollback$/.test(r.targetType) && c && !Array.isArray(c)) return [named('Live now', c.from), named('After approval', c.to)];
   return ['Live now', 'After approval'];
+}
+/** What a new release holds that callers do not get yet: changes of its products that were not approved, one sentence each. */
+export function notYet(r: { targetType: string; snapshot?: any; evidence?: any }): string[] {
+  if (r.targetType !== 'unit_release') return [];
+  const said = (x: any): string[] => (Array.isArray(x) ? x.filter(s => typeof s === 'string' && s.trim()) : []);
+  const now = said(r.evidence?.changes); return now.length ? now : said(r.snapshot?.changes);
 }
 /** What was done, in the message after the decision. */
 export function approvedWords(r: { targetType: string; title: string; snapshot?: any }, time: (iso: string) => string, now = Date.now()): string {

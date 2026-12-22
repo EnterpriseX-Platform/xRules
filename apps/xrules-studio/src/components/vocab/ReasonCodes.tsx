@@ -11,6 +11,7 @@ import { ValueCombo } from '@/components/rule/ValueCombo';
 import { readTable } from '@/lib/termImport';
 import { useCan } from '@/lib/perms';
 import { useListRemove, RemovedCell } from '@/lib/listRemove';
+import { afterSharedSave } from '@/lib/saved-note';
 
 export type Reason = { id: string; code: string; text: string; outcome: string; result?: string | null; priority: number };
 const SUGGESTED = ['Decline', 'Refer', 'Approve', 'Reject', 'Cancel', 'Pending'];
@@ -38,8 +39,8 @@ function ImportReasons({ projectId, have, onClose }: { projectId: string; have: 
   const read = async (src: File | string) => { setErr(null); try { const r = toRows(await readTable(src, /code/i)); if (!r.length) throw new Error('No rows found'); setRows(r); } catch (e: any) { setErr(String(e?.message || e)); } };
   const bad = (r: Row) => !r.code ? 'No code' : !r.text ? 'No text' : r.priority && !/^-?\d+$/.test(r.priority) ? 'Priority is not a whole number' : rows!.filter(x => x.code === r.code).length > 1 ? 'Code twice' : '';
   const ok = rows?.filter(r => !bad(r)) || [];
-  const go = useMutation({ meta: { silent: true }, mutationFn: () => api.post<{ created: number; updated: number }>('/platform/reasons/bulk', { projectId, rows: ok.map(r => ({ ...r, priority: r.priority === '' ? undefined : Number(r.priority) })) }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['reasons', projectId] }); onClose(); } });
+  const go = useMutation({ meta: { silent: true }, mutationFn: () => api.post<{ created: number; updated: number; note?: string }>('/platform/reasons/bulk', { projectId, rows: ok.map(r => ({ ...r, priority: r.priority === '' ? undefined : Number(r.priority) })) }),
+    onSuccess: r => { qc.invalidateQueries({ queryKey: ['reasons', projectId] }); afterSharedSave(qc, r); onClose(); } });
   const neu = ok.filter(r => !have.some(h => h.code === r.code)).length;
   return (
     <Modal title="Import reason codes" wide="xl" onClose={onClose} onSubmit={rows ? () => go.mutate() : () => read(paste)}
@@ -86,7 +87,7 @@ export function ReasonCodes({ projectId }: { projectId: string }) {
   const askImport = useSearchParams()?.get('import') === '1';
   useEffect(() => { if (askImport) setImporting(true); }, [askImport]);
   const done = () => qc.invalidateQueries({ queryKey: ['reasons', projectId] });
-  const save = useMutation({ meta: { silent: true }, mutationFn: () => api.post('/platform/reasons', { projectId, id: f.id || undefined, code: f.code, text: f.text, outcome: f.outcome, result: f.result || null, priority: String(f.priority).trim() === '' ? undefined : Number(f.priority) }), onSuccess: () => { done(); setF(null); } });
+  const save = useMutation({ meta: { silent: true }, mutationFn: () => api.post('/platform/reasons', { projectId, id: f.id || undefined, code: f.code, text: f.text, outcome: f.outcome, result: f.result || null, priority: String(f.priority).trim() === '' ? undefined : Number(f.priority) }), onSuccess: r => { done(); afterSharedSave(qc, r); setF(null); } });
   const remove = useListRemove<Reason>({ queryKey: ['reasons', projectId], noun: 'reason code', name: r => r.code,
     remove: r => api.post(`/platform/reasons/${r.id}/remove`),
     restore: r => api.post('/platform/reasons', { projectId, code: r.code, text: r.text, outcome: r.outcome, result: r.result, priority: r.priority }) });

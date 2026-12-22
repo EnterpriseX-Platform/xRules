@@ -9,7 +9,7 @@ export function EditableName({ name, onSave, className = '', label = 'Name', can
   const save = async () => {
     const t = (text ?? '').trim(); setText(null);
     if (!t || t === name) return;
-    try { setError(''); await onSave(t); } catch (e: any) { setError(`Couldn't rename — ${e?.message || 'request failed'}`); }
+    try { setError(''); await onSave(t); } catch (e: any) { setError(`Couldn't rename — ${e?.message || 'the server did not answer'}`); }
   };
   return (
     <span className="block">

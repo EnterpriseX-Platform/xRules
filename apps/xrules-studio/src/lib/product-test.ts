@@ -20,17 +20,17 @@ export const failingFirst = <T,>(cases: T[]): T[] => cases.map((c, i) => ({ c, i
 
 /** One check of the last run. `path` is empty for a check that is not about one value (a step that stopped, a finding). */
 export type Checked = { path: string; expected?: any; got?: any; message: string; ruleId?: string };
-/** The checks of a case's last run, those that failed apart from those that match. */
-export function checksOf(c: any): { failed: Checked[]; matched: Checked[] } {
+/** The checks of a case's last run: those that failed, those that match, and notes (true, and about no value: nothing to fix). */
+export function checksOf(c: any): { failed: Checked[]; matched: Checked[]; notes: Checked[] } {
   const r = c?.lastResult || {}; const exps: any[] = Array.isArray(c?.expectations) ? c.expectations : [];
-  const failed: Checked[] = []; const matched: Checked[] = [];
+  const failed: Checked[] = []; const matched: Checked[] = []; const notes: Checked[] = [];
   (r.checks || []).forEach((k: any, i: number) => {
     // a run that stopped has one message and no values: it must not be read as the first expected value
     const e = c.lastStatus === 'ERROR' ? null : exps[i];
     const x: Checked = e?.path && strip(e.path) ? { path: strip(e.path), expected: e.value, got: readPath(r.output, e.path), message: String(k?.message || '') } : { path: '', message: String(k?.message || ''), ...(k?.step && { ruleId: String(k.step) }) };
-    (k?.ok ? matched : failed).push(x);
+    (!k?.ok ? failed : !x.path && x.message ? notes : matched).push(x);
   });
-  return { failed, matched };
+  return { failed, matched, notes };
 }
 
 /** The next (or, back = true, the previous) failing case after this one, around the end; null when there is no other. */

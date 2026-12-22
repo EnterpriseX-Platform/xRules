@@ -16,6 +16,19 @@ const PARTS = [
 ];
 const CHANGE: Record<string, string> = { added: 'New', changed: 'Changed', conflict: 'Conflict', unchanged: 'Same', 'not imported': 'Not imported' };
 
+/** What an import leaves as it is here: live settings, and APIs that answer callers. Said before it and after it. */
+function Stays({ of }: { of: any }) {
+  const rows = [
+    ...((of?.keptLive || []) as any[]).map(k => `Live setting ${k.name} for ${k.product} stays ${k.value === null || k.value === undefined ? 'empty' : typeof k.value === 'object' ? JSON.stringify(k.value) : k.value}`),
+    ...((of?.keptTunable || []) as string[]).map(n => `${n} stays a live setting`),
+    ...((of?.keptApis || []) as any[]).map(a => `API ${a.key}: ${(a.kept || []).join(', ')}`),
+  ];
+  if (!rows.length) return null;
+  return <div className="mt-2 text-[#161616]"><div className="font-semibold">Stays as it is</div><ul className="m-0 p-0 list-none text-[13px]">{rows.map((t, i) => <li key={i} className="break-words">{t}</li>)}</ul></div>;
+}
+/** Waits for approval here, or is locked by somebody else: the import does not touch it. */
+const untouched = (r: any) => !!(r.locked || r.waiting);
+
 export default function BundlesPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const perms = usePerms(); const can = useCan({ projectId }); const env = useEnvironment(); const qc = useQueryClient();
@@ -27,7 +40,7 @@ export default function BundlesPage() {
   const [err, setErr] = useState<string | null>(null);
   const [upload, setUpload] = useState<{ name: string; body: any } | null>(null);
   const [keep, setKeep] = useState<Set<string>>(new Set());
-  const [done, setDone] = useState<string | null>(null);
+  const [done, setDone] = useState<{ text: string; of: any } | null>(null);
 
   const { data: live } = useQuery({ queryKey: ['live-params', projectId], queryFn: () => api.get<any>(`/platform/live-params?project_id=${projectId}`) });
   const { data: releases = [] } = useQuery({ queryKey: ['releases', projectId], queryFn: () => releasesApi.list(projectId) });
@@ -47,9 +60,9 @@ export default function BundlesPage() {
     downloadFile(`/platform/ops/export?${q}`, `bundle.${format}`).catch(e => setErr(e.message));
   };
 
-  const preview = useMutation({ meta: { silent: true }, mutationFn: (body: any) => api.post<any>('/platform/ops/preview', { projectId, ...body }), onSuccess: (p: any) => setKeep(new Set(p.rows.filter((r: any) => r.change === 'conflict').map((r: any) => `${r.kind}:${r.key}`))) });
+  const preview = useMutation({ meta: { silent: true }, mutationFn: (body: any) => api.post<any>('/platform/ops/preview', { projectId, ...body }), onSuccess: (p: any) => setKeep(new Set(p.rows.filter((r: any) => r.change === 'conflict' && !untouched(r)).map((r: any) => `${r.kind}:${r.key}`))) });
   const apply = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/platform/ops/import', { projectId, ...upload!.body, skip: Array.from(keep) }),
-    onSuccess: (r: any) => { setDone(`Imported ${r.applied.length} object${r.applied.length === 1 ? '' : 's'} as drafts`); setUpload(null); preview.reset(); qc.invalidateQueries(); } });
+    onSuccess: (r: any) => { setDone({ text: `Imported ${r.applied.length} object${r.applied.length === 1 ? '' : 's'} as drafts`, of: r }); setUpload(null); preview.reset(); qc.invalidateQueries(); } });
 
   const onFile = async (f: File) => {
     setDone(null); setErr(null);
@@ -67,7 +80,7 @@ export default function BundlesPage() {
     <div className="page-pad max-w-[1300px]">
       <PageHead title="Export / Import" />
       {err && <div className="mb-3 text-[14px] text-[#da1e28]">{err}</div>}
-      {done && <div className="mb-3 text-[14px] text-[#198038]">{done}</div>}
+      {done && <div className="mb-3 text-[14px]"><div className="text-[#198038]">{done.text}</div><Stays of={done.of} /></div>}
 
       <Panel title="Export" className="mb-4">
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 mb-4">
@@ -101,6 +114,7 @@ export default function BundlesPage() {
               <div className="text-[14px] mb-3">
                 <span className="font-semibold">{upload.name}</span> · from {p.source?.project || 'unknown'}{p.source?.environment ? ` (${p.source.environment})` : ''}{p.source?.release ? ` · release ${p.source.release}` : ''} · exported {fmtTime(p.exportedAt)}
                 <div className="mt-1 text-[#525252]">{p.summary.added} new · {p.summary.changed} changed · {p.summary.conflict} conflicts · {p.summary.unchanged} the same{p.summary.notImported ? ` · ${p.summary.notImported} not imported` : ''}</div>
+                <Stays of={p} />
                 {(p.envValues || []).length > 0 && <div className="mt-3">
                   <div className="text-[14px] font-semibold mb-1">Values per environment</div>
                   <table className="w-full text-[13px] table-fixed"><thead><tr className="bg-[#e0e0e0] text-left"><th className="h-8 px-3">Environment</th><th className="px-3">Value</th><th className="px-3">In the package</th><th className="px-3">Here now</th></tr></thead>
@@ -110,7 +124,7 @@ export default function BundlesPage() {
               {shown.length > 0 && (
                 <table className="w-full text-[14px] border-collapse mb-4">
                   <thead><tr className="bg-[#f4f4f4] text-[12px] font-semibold text-[#525252] text-left"><th className="px-4 h-10">What</th><th className="px-4">Name</th><th className="px-4">Change</th><th className="px-4">Keep mine</th></tr></thead>
-                  <tbody>{shown.map((r: any) => { const k = `${r.kind}:${r.key}`; const can = r.change === 'changed' || r.change === 'conflict'; return (
+                  <tbody>{shown.map((r: any) => { const k = `${r.kind}:${r.key}`; const can = (r.change === 'changed' || r.change === 'conflict') && !untouched(r); return (
                     <tr key={k} className="border-b border-[#e0e0e0]">
                       <td className="px-4 h-10">{KIND_LABEL[r.kind] || r.kind}</td>
                       <td className="px-4 font-mono text-[13px]">{r.key}</td>
@@ -121,7 +135,7 @@ export default function BundlesPage() {
               )}
               {apply.error && <div className="mb-3 text-[14px] text-[#da1e28]">{String((apply.error as any).message)}</div>}
               <div className="flex gap-2">
-                <Btn onClick={() => apply.mutate()} disabled={apply.isPending || !shown.some((r: any) => ['added', 'changed', 'conflict'].includes(r.change) && !keep.has(`${r.kind}:${r.key}`))}>{apply.isPending ? 'Importing' : 'Import as drafts'}</Btn>
+                <Btn onClick={() => apply.mutate()} disabled={apply.isPending || !shown.some((r: any) => ['added', 'changed', 'conflict'].includes(r.change) && !untouched(r) && !keep.has(`${r.kind}:${r.key}`))}>{apply.isPending ? 'Importing' : 'Import as drafts'}</Btn>
                 <Btn kind="secondary" onClick={() => { setUpload(null); preview.reset(); }}>Cancel</Btn>
               </div>
             </>

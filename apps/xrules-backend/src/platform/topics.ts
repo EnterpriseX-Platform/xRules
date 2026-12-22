@@ -6,6 +6,8 @@ import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_ac
 import { changesOf } from '../utils/changes.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { keepLive, keptOf, moved, productChanged } from './product-live.js';
+import { assertAddressFree, invalidateGateway, keepAddress, productSlug } from './gateway-flow.js';
+import { assertProductNotLive } from './live-use.js';
 
 const log = async (projectId: string, user: AuthUser, action: string, topicId: string, meta: any) => (await import('../services/governance.service.js')).audit(projectId, user, action, 'topic', topicId, meta);
 
@@ -128,10 +130,14 @@ export async function update(id: string, data: { name?: string; description?: st
   const product = data.product === undefined ? t.product : String(data.product || '').trim() || null;
   if (product !== t.product) await assertEdit(t.projectId, user, 'products', { product, topicId: id, resourceType: 'topic', resourceId: id });
   const settings = data.settings !== undefined ? settingsOf(data.settings, t.settings) : undefined;
-  await keepLive(t.projectId, id);
+  await keepLive(t.projectId, id); const kept = keptOf(await prisma.topic.findUnique({ where: { id } }));
+  // the address behind the gateway goes with the approved name; the one callers use now goes on answering after that
+  const name = data.name !== undefined ? String(data.name).trim() || t.name : t.name; const address = keepAddress(settings ?? t.settings, kept, { name, product });
+  if ((t.settings as any)?.gateway?.enabled && productSlug({ name, product }) !== productSlug(t)) await assertAddressFree(t.projectId, id, productSlug({ name, product }));
   // the settings of the product go along with its new name
-  if (product && t.product && product !== t.product) await (await import('./product-settings.js')).renameColumn(t.projectId, t.product, product, !!keptOf(await prisma.topic.findUnique({ where: { id } })));
-  const { approved: _a, approvedVersion: _v, ...out }: any = await prisma.topic.update({ where: { id }, data: { ...(data.name !== undefined && { name: String(data.name).trim() || t.name }), ...(data.description !== undefined && { description: data.description }), ...(data.goal !== undefined && { goal: data.goal }), ...(data.product !== undefined && { product: String(data.product || '').trim() || null }), ...(settings !== undefined && { settings }) } });
+  if (product && t.product && product !== t.product) await (await import('./product-settings.js')).renameColumn(t.projectId, t.product, product, !!kept);
+  const { approved: _a, approvedVersion: _v, ...out }: any = await prisma.topic.update({ where: { id }, data: { ...(data.name !== undefined && { name: String(data.name).trim() || t.name }), ...(data.description !== undefined && { description: data.description }), ...(data.goal !== undefined && { goal: data.goal }), ...(data.product !== undefined && { product: String(data.product || '').trim() || null }), ...(address ? { settings: address } : settings !== undefined && { settings }) } });
+  if (address) invalidateGateway();
   const changes = [...changesOf(t, out, ['name', 'description', 'goal', 'product']), ...changesOf(t.settings, out.settings, ['decisionDate', 'outputs', 'noReason', 'outcomes'])];
   if (changes.length) await log(t.projectId, user, 'product.update', id, { name: out.name, changes });
   return out;
@@ -158,6 +164,7 @@ function settingsOf(v: any, prev: any) {
 export async function remove(id: string, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Topic');
   await assertEditItem('topic', id, user);
+  await assertProductNotLive(t);
   const ruleIds = (await prisma.rule.findMany({ where: { topicId: id }, select: { id: true } })).map(r => r.id);
   const flowIds = (await prisma.flow.findMany({ where: { topicId: id }, select: { id: true } })).map(f => f.id);
   const ws = (await prisma.project.findUnique({ where: { id: t.projectId }, select: { workspaceId: true } }))!.workspaceId;

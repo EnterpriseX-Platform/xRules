@@ -43,7 +43,9 @@ export default function ChallengersPage() {
   const changes = Object.entries<any>(e?.changes || {});
   const b = e?.lastBacktest;
   const pending = (e?.reviews || []).find((r: any) => r.status === 'PENDING');
-  const err = (create.error || save.error || bt.error || ask.error || decide.error || addRule.error) as any;
+  const err = (create.error || save.error || bt.error || decide.error || addRule.error) as any; const asked = ask.error as any; const running = e?.status === 'RUNNING';
+  // shown under the buttons that ask, which are far below the head
+  const askError = (split: boolean) => (asked && (ask.variables?.action === 'split' || ask.variables?.action === 'pause') === split ? <div className="mt-3" role="alert"><Notice kind="error">{String(asked.message || asked)}</Notice></div> : null);
 
   return (
     <div className="page-pad max-w-[1280px]">
@@ -88,10 +90,11 @@ export default function ChallengersPage() {
             <div className="text-[14px] mb-3">{e.status === 'RUNNING' ? `${e.percent}% of calls go to the challenger, ${100 - e.percent}% to the champion.` : 'No calls go to the challenger.'} {e.stickyBy ? `The same ${e.stickyBy} always gets the same side.` : 'The same request data always gets the same side.'}</div>
             {maySubmit && ['DRAFT', 'PAUSED', 'RUNNING'].includes(e.status) && <div className="flex flex-wrap items-end gap-3">
               <Input id="sp-p" label="Challenger share (%)" mono value={percent} onChange={setPercent} placeholder={String(e.percent)} className="w-40" />
-              <Input id="sp-k" label="Same side for" mono value={sticky} onChange={setSticky} placeholder={e.stickyBy || 'Application.ApplicantId'} className="w-72" />
-              <Btn onClick={() => ask.mutate({ action: 'split', percent: Number(percent || e.percent), stickyBy: sticky || e.stickyBy })}>Ask approval to start</Btn>
+              <Input id="sp-k" label="Same side for" mono value={running ? '' : sticky} onChange={setSticky} disabled={running} placeholder={e.stickyBy || 'Application.ApplicantId'} className="w-72" />
+              <Btn onClick={() => ask.mutate({ action: 'split', percent: Number(percent || e.percent), stickyBy: (!running && sticky) || e.stickyBy })}>{running ? 'Ask approval to change the share' : 'Ask approval to start'}</Btn>
               {e.status === 'RUNNING' && <Btn kind="ghost" onClick={() => ask.mutate({ action: 'pause' })}>Ask approval to stop</Btn>}
             </div>}
+            {askError(true)}
             {res && <Results r={res} />}
           </Panel>
 
@@ -100,6 +103,7 @@ export default function ChallengersPage() {
               {maySubmit && ['DRAFT', 'RUNNING', 'PAUSED'].includes(e.status) && <Btn onClick={() => ask.mutate({ action: 'promote' })}>Ask approval to promote</Btn>}
               {maySubmit && e.status === 'PROMOTED' && <Btn kind="tertiary" onClick={() => ask.mutate({ action: 'rollback' })}>Ask approval to roll back</Btn>}
             </div>
+            {askError(false)}
             <Table head={['Request', 'Asked by', 'When', 'Result', '']}>
               {(e.reviews || []).map((r: any) => (
                 <tr key={r.id}><Td>{r.title}</Td><Td>{r.submittedBy}</Td><Td>{fmtTime(r.createdAt)}</Td>

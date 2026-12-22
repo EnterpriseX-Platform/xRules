@@ -234,6 +234,8 @@ export async function start(data: { projectId: string; template?: string; descri
   const { createRule } = await import('../services/rules.service.js');
   const { createFlow } = await import('../services/flows.service.js');
   const { createCase } = await import('./testing.js');
+  // the template may change words and reasons live products use: what callers get now is kept first
+  await (await import('./product-live.js')).keepLive(p.id);
 
   const topic = await prisma.topic.create({ data: { projectId: p.id, name: (data.name || '').trim() || tpl.name, goal: tpl.goal, description: data.description?.trim() || null, createdById: user.userId, product: tpl.product || null } });
   await (await import('../services/governance.service.js')).audit(p.id, user, 'product.create', 'topic', topic.id, { name: topic.name, template: tpl.key });

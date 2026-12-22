@@ -75,13 +75,14 @@ function Failed({ k, label, trace, projectId, decisions, caseId }: { caseId: str
 }
 
 export function CaseDetail({ projectId, topicId, c, label, decisions }: { projectId: string; topicId: string; c: any; label: Label; decisions?: any[] }) {
-  const { failed, matched } = checksOf(c); const trace: any[] = c.lastResult?.output?._trace || [];
+  const { failed, matched, notes } = checksOf(c); const trace: any[] = c.lastResult?.output?._trace || [];
   const inputs = leafPaths(c.input || {});
   return (
     <div className="space-y-4">
       {failed.length > 0 ? <section><h3 className="m-0 text-[14px] font-semibold text-[#161616]">{failed.length} value{failed.length === 1 ? '' : 's'} failed</h3>
           <div className="divide-y divide-[#e0e0e0]">{failed.map((k, i) => <Failed key={i} k={k} label={label} trace={trace} projectId={projectId} decisions={decisions} caseId={c.id} />)}</div></section>
         : <div className="text-[14px] text-[#161616]">{c.lastStatus === 'PASS' ? 'Every value matches' : 'Not run yet'}</div>}
+      {notes.length > 0 && <ul className="m-0 p-0 list-none text-[13px] text-[#6f6f6f]">{notes.map((k, i) => <li key={i} className="py-0.5 break-words">{k.message}</li>)}</ul>}
       <StepList projectId={projectId} trace={trace} label={label} decisions={decisions} caseId={c.id} about={failed.map(k => k.path).filter(Boolean)} />
       <div>
         {matched.length > 0 && <Fold title={`${matched.length} that match${matched.length === 1 ? 'es' : ''}`}><ValueRows label={label} rows={matched.map(k => [k.path || k.message, k.path ? k.got : 'matches'])} /></Fold>}

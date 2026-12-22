@@ -5,12 +5,13 @@ export interface Need { key: string; title: string; sub?: string; href: string; 
 const n = (k: number, one: string, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
 const time = (s?: string | null) => (s ? +new Date(s) || 0 : 0);
 /** one per change, like the Approvals list counts them: asking again for the same change replaces the older request */
-const changesWaiting = (h: any): any[] => {
+export const changesWaiting = (h: any): any[] => {
   const by = new Map<string, any>();
   for (const r of (h?.toApprove || []) as any[]) { const k = `${r.targetType}:${r.targetId}`; const x = by.get(k); if (!x || time(r.createdAt) > time(x.createdAt)) by.set(k, r); }
   return Array.from(by.values());
 };
-export const waitingOf = (h: any): number => changesWaiting(h).length;
+/** The one number of approvals waiting for this person: on the bell, in the menu (there of one project when the item opens one). */
+export const waitingOf = (h: any, projectId?: string): number => changesWaiting(h).filter(r => !projectId || r.projectId === projectId).length;
 /** Oldest first. What has no date in the feed keeps its place after the dated ones. */
 export const oldestFirst = <T extends { since?: string }>(rows: T[]): T[] => [...rows].sort((a, b) => (time(a.since) || Infinity) === (time(b.since) || Infinity) ? 0 : (time(a.since) || Infinity) - (time(b.since) || Infinity));
 

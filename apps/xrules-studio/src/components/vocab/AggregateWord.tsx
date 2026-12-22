@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { Input, Modal } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
+import { afterSharedSave } from '@/lib/saved-note';
 import { plainName } from '@/lib/terms';
 
 const FNS = [{ value: 'count', label: 'Count' }, { value: 'sum', label: 'Sum' }, { value: 'max', label: 'Largest' }, { value: 'min', label: 'Smallest' }, { value: 'avg', label: 'Average' }];
@@ -46,7 +47,7 @@ export function AggregateWord({ projectId, onClose, onMade, word }: { projectId:
     mutationFn: () => api.post<any>('/platform/vocabulary', { id: word?.id, projectId, term: name.trim(), path: word?.path || name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''), type: 'number',
       aggregate: { fn, list, ...(fn !== 'count' ? { field } : {}), ...(wField && wCell.trim() ? { where: { field: wField, cell: wCell.trim() } } : {}) },
       description: aggregateText({ fn, list, field, where: wField && wCell ? { field: wField, cell: wCell } : null }, label) }),
-    onSuccess: (t: any) => { qc.invalidateQueries({ queryKey: ['vocab', projectId] }); onMade?.(t.path); onClose(); } });
+    onSuccess: (t: any) => { afterSharedSave(qc, t); qc.invalidateQueries({ queryKey: ['vocab', projectId] }); onMade?.(t.path); onClose(); } });
   return (
     <Modal title={word ? `Edit ${word.term}` : 'Add a total over a list'} wide onClose={onClose} onSubmit={() => save.mutate()} submitLabel={word ? 'Save' : 'Add'}
       submitDisabled={!name.trim() || !list || (fn !== 'count' && !field) || save.isPending} error={save.error ? String((save.error as any).message) : null}>

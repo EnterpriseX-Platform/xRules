@@ -1,6 +1,7 @@
 // Thin fetch wrapper around the xrules-backend Studio API.
 // All paths are relative to NEXT_PUBLIC_API_URL.
 
+import { errorText } from './api-error';
 import { appPath, browserPath, tenantOfPath } from './tenant-path';
 
 const BASE_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
@@ -142,8 +143,8 @@ async function request<T>(path: string, init?: RequestInit, _retried = false): P
 
   const json = await res.json().catch(() => ({}));
   if (!res.ok || json.success === false) {
-    const err = json.error || {};
-    throw new ApiError(err.message || res.statusText, res.status, err.code, err.details);
+    const err = json?.error || {};
+    throw new ApiError(errorText(json, res.status), res.status, err.code, err.details);
   }
   return json.data as T;
 }

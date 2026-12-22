@@ -1,7 +1,7 @@
 // npx tsx --test src/lib/approvals.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ageOf, approvedWords, approveLabel, nextAfter, rowsOf, sidesOf, tabAddress, tabOf, waitsFor, whenWords } from './approvals';
+import { ageOf, approvedWords, approveLabel, nextAfter, notYet, rowsOf, sidesOf, tabAddress, tabOf, waitsFor, whenWords } from './approvals';
 import { mayDo, type Act, type Area, type Perms, type Where } from './perms';
 
 const can = (rights: Record<string, string[]>) => { const p: Perms = { admin: false, integrate: false, write: true, approve: false, tune: false, teams: [{ id: 't', name: 'T', products: [], projects: [], rights }] }; return (a: Area, x: Act = 'edit', at: Where = {}) => mayDo(p, a, x, at); };
@@ -47,3 +47,12 @@ test('a release is compared with the release before it, and the columns say so',
   assert.deepEqual(sidesOf({ targetType: 'experiment', snapshot: { action: 'split' } }), ['Champion', 'Challenger']);
 });
 test('age in hours, then days', () => { assert.equal(ageOf('2026-01-09T20:00:00Z', T0), '4 h'); assert.equal(ageOf('2026-01-02T00:00:00Z', T0), '8 d'); });
+test('a roll back names both releases over its columns, when the request holds them', () => {
+  const r = (from: any, to: any) => ({ targetType: 'unit_rollback', snapshot: { changes: { from, to, rules: {}, flows: {}, settings: {} } } });
+  assert.deepEqual(sidesOf(r({ id: 'b', name: 'R2' }, { id: 'a', name: 'R1' })), ['Live now · R2', 'After approval · R1']);
+  assert.deepEqual(sidesOf(r({ id: null, name: 'What is approved now' }, { id: 'a', name: 'R1' })), ['Live now', 'After approval · R1']); assert.deepEqual(sidesOf({ targetType: 'rollback', snapshot: {} }), ['Live now', 'After approval']);
+});
+test('a new release says what callers do not get yet; its rows are never read as sentences', () => {
+  assert.deepEqual(notYet({ targetType: 'unit_release', evidence: { diff: [], changes: ['Loan: the reason text of R01 is not approved'] } }), ['Loan: the reason text of R01 is not approved']);
+  assert.deepEqual(notYet({ targetType: 'unit_release', snapshot: { changes: ['A'] } }), ['A']); assert.deepEqual(notYet({ targetType: 'unit_release', evidence: { changes: [{ name: 'x' }] } }), []); assert.deepEqual(notYet({ targetType: 'topic', snapshot: { changes: ['A'] } }), []);
+});

@@ -7,6 +7,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { Btn, DropZone, Modal, Notice, TextArea } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
+import { afterSharedSave } from '@/lib/saved-note';
 import { propose, readSample, type Proposed } from '@/lib/termImport';
 
 const TYPES = [{ value: 'text', label: 'Text' }, { value: 'number', label: 'Number' }, { value: 'money', label: 'Money' }, { value: 'date', label: 'Date' }, { value: 'boolean', label: 'Yes / no' }, { value: 'enum', label: 'List of values' }, { value: 'list', label: 'List' }];
@@ -25,7 +26,7 @@ export function ImportTerms({ projectId, known, onClose }: { projectId: string; 
   const picked = (rows || []).filter(r => r.keep);
   const save = useMutation({ meta: { silent: true },
     mutationFn: () => api.post<{ created: number }>('/platform/vocabulary/bulk', { projectId, terms: picked.map(r => ({ term: r.term.trim(), path: r.path, type: r.type, values: r.type === 'enum' ? r.values : [] })) }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['vocab', projectId] }); qc.invalidateQueries({ queryKey: ['vocab-sug', projectId] }); onClose(); } });
+    onSuccess: r => { afterSharedSave(qc, r); qc.invalidateQueries({ queryKey: ['vocab', projectId] }); qc.invalidateQueries({ queryKey: ['vocab-sug', projectId] }); onClose(); } });
   const set = (i: number, p: Partial<Proposed>) => setRows(rs => rs!.map((r, k) => (k === i ? { ...r, ...p } : r)));
   const dup = new Set(picked.map(r => r.term.trim().toLowerCase()).filter((t, i, a) => a.indexOf(t) !== i));
   const taken = picked.filter(r => known.some(k => k.term.toLowerCase() === r.term.trim().toLowerCase() && k.path !== r.path)).map(r => r.term.trim());

@@ -10,6 +10,7 @@ import { PageHead, Btn, DropZone } from '@/components/pipeline/ui';
 import { useCan } from '@/lib/perms';
 import { readTable } from '@/lib/termImport';
 import { useListRemove, RemovedCell } from '@/lib/listRemove';
+import { afterSharedSave } from '@/lib/saved-note';
 
 type Row = { id?: string; key: string; name: string; values: Record<string, any>; _removed?: boolean };
 const nk = () => `n${Math.random().toString(36).slice(2, 9)}`;
@@ -61,8 +62,8 @@ export default function ProductSettingsPage() {
   async function save() {
     setBusy(true); setErr(null);
     try {
-      await api.post('/platform/settings-table', { projectId, rows: rows.filter(r => !r._removed && (r.name.trim() || Object.values(r.values).some(v => String(v ?? '').trim()))).map(r => ({ id: r.id, name: r.name, values: r.values })) });
-      setDraft({}); setAdded([]); await qc.invalidateQueries({ queryKey: rk }); await qc.invalidateQueries({ queryKey: qk });
+      const out = await api.post<any>('/platform/settings-table', { projectId, rows: rows.filter(r => !r._removed && (r.name.trim() || Object.values(r.values).some(v => String(v ?? '').trim()))).map(r => ({ id: r.id, name: r.name, values: r.values })) });
+      setDraft({}); setAdded([]); afterSharedSave(qc, out); await qc.invalidateQueries({ queryKey: rk }); await qc.invalidateQueries({ queryKey: qk });
     } catch (e: any) { setErr(e?.message || "Couldn't save"); } finally { setBusy(false); }
   }
   async function exportXlsx() {

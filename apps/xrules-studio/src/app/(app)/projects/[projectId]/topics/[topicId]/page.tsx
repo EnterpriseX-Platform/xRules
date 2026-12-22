@@ -10,7 +10,7 @@ import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigat
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { afterGoLive } from '@/lib/after-live';
-import { Modal, PageHead, fmtTime } from '@/components/pipeline/ui';
+import { Modal, Notice, PageHead, fmtTime } from '@/components/pipeline/ui';
 import { useCan } from '@/lib/perms';
 import { TestPanel } from '@/components/test/TestPanel';
 import { Segments } from '@/components/test/Segments';
@@ -18,6 +18,7 @@ import { SETUP_STEPS, patchQuery, stepOf, type ProductStep } from '@/lib/product
 import { TopicMap } from '@/components/topic/TopicMap';
 import { GoLiveStep } from '@/components/topic/GoLive';
 import { TopicRipple } from '@/components/topic/TopicRipple';
+import { NotApprovedLine, NotApprovedStatus } from '@/components/topic/ProductNotApproved';
 import { JOURNEY, type JourneyStep, StepBar, NextBar, StepMissing, DataStep, ReasonsStep, StepsStep, caseSummary, journeyDone, topicWords, useJourney, useTopicLinks } from '@/components/topic/TopicJourney';
 import { useReasons } from '@/components/vocab/ReasonCodes';
 import { EditableName } from '@/components/ui/EditableName';
@@ -43,6 +44,13 @@ export default function TopicPage() {
   const setProduct = useMutation({ mutationFn: (product: string) => api.post(`/platform/topics/${topicId}/update`, { product }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['topic', topicId] }); qc.invalidateQueries({ queryKey: ['topics', projectId] }); } });
   const setSettings = useMutation({ meta: { failLabel: "Couldn't save" }, mutationFn: (settings: any) => api.post(`/platform/topics/${topicId}/update`, { settings }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['topic', topicId] }); } });
   const [cloning, setCloning] = useState(false);
+  // a product that answers callers cannot be retired: the page says why
+  const retire = useMutation({ meta: { silent: true }, mutationFn: () => api.post(`/platform/topics/${topicId}/remove`, {}), onSuccess: () => {
+    afterGoLive(qc, projectId); const name = t?.name;
+    // Undo brings it back from Deleted items (its rules and flows re-attached)
+    toastChanged(`Retired ${name}`, { href: '/settings/deleted', label: 'Deleted items' }, async () => { const del = await api.get<any[]>('/tenant/deleted').catch(() => [] as any[]); const hit = del.find((d: any) => d.kind === 'topic' && d.name === name); if (hit) await api.post('/tenant/deleted/restore', { ref: hit.ref }); afterGoLive(qc, projectId); });
+    router.push(`/p/${projectId}/topics`);
+  } });
   // the Test tab puts its one filled button (Run all, Compare) in the head
   const [headSlot, setHeadSlot] = useState<HTMLElement | null>(null);
   const [baselining, setBaselining] = useState(false);
@@ -76,12 +84,13 @@ export default function TopicPage() {
         status={<>
           {st && <Status tone={tone}>{st.label}</Status>}
           {st?.liveIn && <span className="text-[13px] text-[#525252]">An earlier version is live in {st.liveIn}</span>}
-          {st?.waitingOn && <span className="text-[13px] text-[#525252]">Waiting on <b className="font-semibold text-[#161616]">{st.waitingOn}</b></span>}
+          {hasRules && <NotApprovedStatus approval={t.approval} projectId={projectId} onOpen={() => pick('approval')} />}
+          {st?.waitingOn && !(t.approval?.changed && t.approval.review) && <span className="text-[13px] text-[#525252]">Waiting on <b className="font-semibold text-[#161616]">{st.waitingOn}</b></span>}
           {cs.total ? <PassCount pass={cs.pass} total={cs.total} ran={!!cs.run} suffix="cases pass" /> : <span className="text-[13px] text-[#525252]">No cases</span>}
           {/* every run is made as of this date: said wherever the answers are read; today is not worth a word */}
           {t.settings?.decisionDate && <span className="text-[13px] text-[#525252]">Decision date {fmtDate(t.settings.decisionDate)}</span>}
         </>}
-        sub={hasRules ? undefined : <EnvLine projectId={projectId} />}
+        sub={!hasRules ? <EnvLine projectId={projectId} /> : step !== 'approval' && t.approval?.changed && t.approval.changes?.length ? <NotApprovedLine approval={t.approval} /> : undefined}
         more={[
           { label: 'Set up', hidden: !hasRules, onClick: () => pick('data') },
           { label: 'Simulation', href: `${base}/simulation` },
@@ -89,16 +98,12 @@ export default function TopicPage() {
           { label: 'Ready to go live?', href: `/p/${projectId}/go-live?product=${encodeURIComponent(t.product || '')}`, hidden: !t.product },
           { label: 'Save as baseline', hidden: !may || !hasRules, onClick: () => { keepBaseline.reset(); setBaselining(true); } },
           { label: 'New product from this', hidden: !canDo('products'), onClick: () => setCloning(true) },
-          { label: 'Retire product', danger: true, hidden: !may, onClick: async () => {
-            await api.post(`/platform/topics/${topicId}/remove`, {}); afterGoLive(qc, projectId);
-            // Undo brings it back from Deleted items (its rules and flows re-attached)
-            toastChanged(`Retired ${t.name}`, { href: '/settings/deleted', label: 'Deleted items' }, async () => { const del = await api.get<any[]>('/tenant/deleted').catch(() => [] as any[]); const hit = del.find((d: any) => d.kind === 'topic' && d.name === t.name); if (hit) await api.post('/tenant/deleted/restore', { ref: hit.ref }); afterGoLive(qc, projectId); });
-            router.push(`/p/${projectId}/topics`);
-          } },
+          { label: 'Retire product', danger: true, hidden: !may, disabled: retire.isPending, onClick: () => retire.mutate() },
         ]}
         primary={step === 'cases' ? <span ref={setHeadSlot} className="flex" /> : undefined}
         tabs={hasRules ? tabs : undefined} tab={setup ? 'setup' : step} onTab={k => pick(k === 'setup' ? step : k as ProductStep)}
         lifecycle={hasRules ? undefined : <StepBar current={jstep} done={done} onPick={pick} />} />
+      {retire.error && <div className="mb-4" role="alert"><Notice kind="error">{`${t.name} was not retired: ${String((retire.error as any).message)}`}</Notice></div>}
 
       {setup && <div className="mb-4"><Segments label="Set up" value={step} onChange={pick} options={[{ value: 'data', label: 'Data' }, { value: 'reasons', label: 'Outcomes & reasons' }, { value: 'steps', label: 'Steps' }, { value: 'details', label: 'Product details' }]} /></div>}
       {step === 'data' && <DataStep projectId={projectId} topic={t} canWrite={may} />}

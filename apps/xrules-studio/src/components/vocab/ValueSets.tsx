@@ -7,6 +7,7 @@ import { api } from '@/lib/api';
 import { Btn, DropZone, Input, Modal, Notice, Table, Td } from '@/components/pipeline/ui';
 import { Chip } from '@/components/links/Links';
 import { useListRemove, RemovedCell } from '@/lib/listRemove';
+import { afterSharedSave } from '@/lib/saved-note';
 import { readTable } from '@/lib/termImport';
 import { useCan } from '@/lib/perms';
 import { ReadOnly } from '@/components/rule/ReadOnly';
@@ -74,7 +75,7 @@ function SetForm({ projectId, mayEdit, set, onClose }: { projectId: string; mayE
   const save = useMutation({ meta: { silent: true },
     mutationFn: () => api.post('/platform/value-sets', { id: set?.id, projectId, name, columns, rows,
       groups: Object.fromEntries(groups.filter(g => g.name.trim()).map(g => [g.name.trim(), g.codes.split(',').map(s => s.trim()).filter(Boolean)])) }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['value-sets', projectId] }); qc.invalidateQueries({ queryKey: ['vocab', projectId] }); onClose(); } });
+    onSuccess: r => { qc.invalidateQueries({ queryKey: ['value-sets', projectId] }); qc.invalidateQueries({ queryKey: ['vocab', projectId] }); afterSharedSave(qc, r); onClose(); } });
   const setRow = (i: number, p: Partial<Row>) => setRows(rs => rs.map((r, k) => (k === i ? { ...r, ...p } : r)));
   const dup = rows.map(r => r.code.trim()).filter((c, i, a) => c && a.indexOf(c) !== i);
   const th = 'h-10 px-2 text-left text-[12px] font-semibold bg-[#e0e0e0] whitespace-nowrap';

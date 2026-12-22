@@ -5,7 +5,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { prisma } from '../config/database.js';
 import { AppError } from '../utils/errors.js';
 import { contentOf } from '../services/live-version.js';
-import { asApproved, contentFor, dropCopy, inRelease, keptOf, type ServedProduct } from './product-live.js';
+import { whenServing } from '../services/table-eval.js';
+import { asApproved, contentFor, dropCopy, inRelease, keptOf, versionTag, type ServedProduct } from './product-live.js';
 
 // ---------------------------------------------------------------- served or draft
 // Set where a run starts (runArtifact, a served topic) and read by whatever it reaches: a product step, a sub-flow,
@@ -14,6 +15,7 @@ export type RunMode = 'served' | 'draft';
 const mode = new AsyncLocalStorage<RunMode>();
 export const runMode = () => mode.getStore();
 export const isServing = () => mode.getStore() === 'served';
+whenServing(isServing);
 export const inMode = <T>(m: RunMode, fn: () => T): T => mode.run(m, fn);
 
 // ---------------------------------------------------------------- errors
@@ -57,10 +59,12 @@ export function failedSteps(trace: any[]): FailedStep[] {
 }
 
 // ---------------------------------------------------------------- one rule by itself
+/** Not what the version reads (its lists can be long): that is read once, by whoever needs it. */
+const CONTENT = { id: true, ruleId: true, version: true, definition: true, inputSchema: true, outputSchema: true, ruleVariables: true } as const;
 /** A rule called on its own (by id or slug) as the API runs it: its latest published version. */
 export async function servedRule<T extends { id: string; name: string; projectId: string; status: any; version: number }>(rule: T): Promise<T> {
   if (String(rule.status) === 'ARCHIVED') throw new NotPublishedError(`"${rule.name}" is archived`);
-  const v = await prisma.ruleVersion.findFirst({ where: { ruleId: rule.id, status: 'PUBLISHED' as any }, orderBy: { version: 'desc' } });
+  const v = await prisma.ruleVersion.findFirst({ where: { ruleId: rule.id, status: 'PUBLISHED' as any }, orderBy: { version: 'desc' }, select: { ...CONTENT, readsAt: true, createdAt: true, changeStats: true } });
   if (v) return atVersion(rule, v);
   const { reviewRequired } = await import('../services/governance.service.js');
   if (!(await reviewRequired(rule.projectId))) return rule;                    // approval is off: a rule never published runs as it is
@@ -68,7 +72,7 @@ export async function servedRule<T extends { id: string; name: string; projectId
 }
 /** The rule row with an approved version's content in it. */
 export function atVersion<T>(rule: T, v: any): T {
-  return { ...rule, ...contentOf(v), version: v.version, status: 'PUBLISHED' };
+  return { ...rule, ...contentOf(v), version: v.version, status: 'PUBLISHED', approval: versionTag(v) };
 }
 
 // ---------------------------------------------------------------- a whole product
@@ -185,7 +189,7 @@ export async function servedPlan(row: { id: string; projectId: string; product: 
   // a step that left for another product runs the version that was approved here
   for (const x of rv) x._max.version = approved.get(x.ruleId)?.pin ?? x._max.version;
   for (const x of fv) x._max.version = approved.get(x.flowId)?.pin ?? x._max.version;
-  const versions = rv.length ? await prisma.ruleVersion.findMany({ where: { OR: rv.map(x => ({ ruleId: x.ruleId, version: x._max.version! })) } }) : [];
+  const versions = rv.length ? await prisma.ruleVersion.findMany({ where: { OR: rv.map(x => ({ ruleId: x.ruleId, version: x._max.version! })) }, select: CONTENT }) : [];
   const liveOf = new Map(versions.map(v => [v.ruleId, v])); const flowLive = new Map(fv.map(x => [x.flowId, x._max.version!]));
   for (const r of held) plan.rules[r.id] = { ...contentOf(noExtra.includes(r) ? liveOf.get(r.id) : extra.get(r.slug)), definition: overrides[r.id] };
   const steps: Step[] = [...own.map(r => ({ id: r.id, name: r.name, live: liveOf.has(r.id), named: !!released })), ...ownFlows.map(f => ({ id: f.id, name: f.name, live: flowLive.has(f.id), named: !!released }))];

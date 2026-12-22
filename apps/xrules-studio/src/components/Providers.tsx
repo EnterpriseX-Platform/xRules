@@ -19,7 +19,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         if (mutation.options.onError || mutation.meta?.silent) return;
         const lead = (mutation.meta?.failLabel as string) || 'Not saved';
         const id = Date.now() + Math.random();
-        const message = err?.status === 403 && !err?.code ? `${lead} — the request was blocked (403).` : `${lead} — ${err?.message || 'request failed'}`;
+        const message = err?.status === 403 && !err?.code ? `${lead} — the request was blocked (403).` : `${lead} — ${err?.message || 'the server did not answer'}`;
         setFailures(f => [...f.slice(-2), { id, message }]);
         setTimeout(() => setFailures(f => f.filter(x => x.id !== id)), 10_000);
       },

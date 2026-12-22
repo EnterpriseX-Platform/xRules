@@ -40,7 +40,7 @@ export function RemoveToasts() {
           {t.link && <Link href={t.link.href} className="h-8 px-2 leading-8 text-[#78a9ff] hover:underline whitespace-nowrap">{t.link.label}</Link>}
           {t.undo && (
             <button type="button" disabled={undoing === t.id} className="h-8 px-2 text-[#78a9ff] hover:underline disabled:text-[#8d8d8d]"
-              onClick={async () => { setUndoing(t.id); try { await t.undo!(); drop(t.id); } catch (e: any) { drop(t.id); push({ error: true, message: `Couldn't undo — ${e?.message || 'request failed'}` }); } finally { setUndoing(null); } }}>
+              onClick={async () => { setUndoing(t.id); try { await t.undo!(); drop(t.id); } catch (e: any) { drop(t.id); push({ error: true, message: `Couldn't undo — ${e?.message || 'the server did not answer'}` }); } finally { setUndoing(null); } }}>
               {undoing === t.id ? 'Restoring' : 'Undo'}
             </button>
           )}
@@ -73,7 +73,7 @@ export function useListRemove<T extends { id: string }>({ queryKey, also = [], n
       push({ message: `Removed ${noun} ${name(row)}`, undo: restore ? () => undo(row) : undefined });
     } catch (e: any) {
       if (before !== undefined && inFlight.current === 1) qc.setQueryData(queryKey, before);
-      push({ error: true, message: `Couldn't remove ${noun} ${name(row)} — ${e?.message || 'request failed'}` });
+      push({ error: true, message: `Couldn't remove ${noun} ${name(row)} — ${e?.message || 'the server did not answer'}` });
     } finally {
       inFlight.current--; setBusy(s => { const n = new Set(s); n.delete(row.id); return n; }); if (!restore) refresh();
     }
@@ -119,7 +119,7 @@ export function useBulkRemove<T extends { id: string }>({ queryKey, also = [], n
     try {
       await remove(live);
       push({ message: `Removed ${what}`, undo: async () => { await restore(live); [queryKey, ...also].forEach(k => qc.invalidateQueries({ queryKey: k })); } });
-    } catch (e: any) { mark(ids, false); push({ error: true, message: `Couldn't remove ${what} — ${e?.message || 'request failed'}` }); }
+    } catch (e: any) { mark(ids, false); push({ error: true, message: `Couldn't remove ${what} — ${e?.message || 'the server did not answer'}` }); }
     finally { setBusy(false); }
   };
   const undoOne = async (row: T) => { await restore([row]); mark(new Set([row.id]), false); also.forEach(k => qc.invalidateQueries({ queryKey: k })); };

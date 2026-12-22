@@ -98,6 +98,7 @@ export async function setAlias(id: string, alias: string, user: AuthUser) {
   });
   if (!rule) throw new NotFoundError('Rule');
   await assertEditItem('rule', id, user);
+  await (await import('../platform/live-use.js')).assertAliasFree(rule, sanitized);
   const updated = await prisma.rule.update({
     where: { id },
     data: { alias: sanitized },
@@ -246,10 +247,12 @@ export async function createRule(data: NewRule, user: AuthUser) {
 
 /** The new rule itself, without the check: for a project that is being filled by the system (template, import). */
 export async function insertRule(data: NewRule, user: AuthUser) {
+  // a name by which a live product calls a rule of another project is taken too: the new rule would catch those calls
+  const { nameInUse } = await import('../platform/live-use.js');
   const baseSlug = generateSlug(data.name);
   let slug = baseSlug;
   let counter = 1;
-  while (await prisma.rule.findUnique({ where: { projectId_slug: { projectId: data.project_id, slug } } })) {
+  while (await prisma.rule.findUnique({ where: { projectId_slug: { projectId: data.project_id, slug } } }) || await nameInUse(data.project_id, 'rule', slug)) {
     slug = `${baseSlug}-${counter}`;
     counter++;
   }
@@ -257,7 +260,7 @@ export async function insertRule(data: NewRule, user: AuthUser) {
   // Auto-generate alias matching slug; user can rename later (DR convention).
   let alias = baseSlug;
   let aliasCounter = 1;
-  while (await prisma.rule.findUnique({ where: { projectId_alias: { projectId: data.project_id, alias } } })) {
+  while (await prisma.rule.findUnique({ where: { projectId_alias: { projectId: data.project_id, alias } } }) || (alias !== slug && await nameInUse(data.project_id, 'rule', alias))) {
     alias = `${baseSlug}-${aliasCounter}`;
     aliasCounter++;
   }
@@ -351,6 +354,11 @@ export async function updateRule(
     updateData.version = rule.version + 1;
     updateData.status = 'DRAFT';
   }
+
+  // a live product that calls this rule needs it, by the name it calls
+  const use = await import('../platform/live-use.js');
+  if (updateData.alias !== undefined) await use.assertAliasFree(rule, updateData.alias);
+  if (updateData.status === 'ARCHIVED' && String(rule.status) !== 'ARCHIVED') await use.assertNotCalled(rule.projectId, 'rule', id, 'archive');
 
   // split shares on a released rule change only with approval: the old split stays until someone approves
   const held = updateData.definition && !opts.approved ? await (await import('../platform/experiments.js')).holdSplitChanges(rule, updateData, user) : null;

@@ -172,18 +172,18 @@ export function TopicTests({ projectId, topicId, canWrite = true, outputs, onlyR
         <tbody ref={body}>
           {shown.map(c => {
             if (c._removed) return <tr key={c.id} className="text-[#6f6f6f]"><td colSpan={cols} className={cell}><span className="line-through mr-3">{c.name}</span><RemovedCell onUndo={() => bulk.undoOne(c)} /></td></tr>;
-            const bad = isFailing(c); const failed = bad ? checksOf(c).failed : []; const f = failed.find(k => k.path) || failed[0];
+            const bad = isFailing(c); const { failed: wrong, notes } = checksOf(c); const failed = bad ? wrong : []; const f = failed.find(k => k.path) || failed[0];
             const first = (c.expectations || []).find((e: any) => e?.path); const ran = c.lastStatus !== 'PENDING' && !!c.lastResult;
             const name = !bad ? '' : f?.path ? label(f.path) : c.lastStatus === 'ERROR' ? 'Could not run' : f?.ruleId ? 'A step stopped' : 'Check';
             const expected = bad ? (f?.path ? showValue(f.expected) : '—') : first ? showValue(first.value) : '—';
-            const got = bad ? (f?.path ? showValue(f.got) : f?.message || '—') : ran && first ? showValue(readPath(c.lastResult?.output, first.path)) : '—';
+            const got = bad ? (f?.path ? showValue(f.got) : f?.message || '—') : ran && first ? showValue(readPath(c.lastResult?.output, first.path)) : '—'; const note = notes.map(k => k.message).join('\n');
             return (
               <tr key={c.id} data-case={c.id} aria-current={sel === c.id ? 'true' : undefined} onClick={() => setSel(sel === c.id ? null : c.id)} className={`cursor-pointer ${sel === c.id ? 'bg-[#e0e0e0]' : 'hover:bg-[#e8e8e8]'}`}>
                 {canWrite && <td className="px-4 h-10 border-b border-[#e0e0e0]" onClick={e => e.stopPropagation()}><Tick aria-label={`Select ${c.name}`} checked={picked.has(c.id)} onSet={on => setPicked(s => { const n = new Set(s); on ? n.add(c.id) : n.delete(c.id); return n; })} /></td>}
                 {/* the press goes up to the row; the button is for the keyboard */}
                 <td className={cell}><button type="button" title={c.name} className="block w-full truncate text-left text-[#161616] hover:underline">{c.name}</button></td>
                 <td className={cell} title={bad ? failed.map(k => (k.path ? label(k.path) : k.message)).join(', ') : undefined}>{bad ? <><Status tone="fail">{name}</Status>{failed.length > 1 && <span className="text-[13px] text-[#525252]"> and {failed.length - 1} more</span>}</>
-                  : c.lastStatus === 'PASS' ? <Status tone="pass">Pass</Status> : <Status tone="draft">Not run</Status>}</td>
+                  : c.lastStatus === 'PASS' ? <><Status tone="pass">Pass</Status>{note && <span className="text-[13px] text-[#6f6f6f]" title={note}> · {notes[0].message}</span>}</> : <Status tone="draft">Not run</Status>}</td>
                 <td className={`${cell} tabular-nums`} title={!bad && first ? `${label(strip(first.path))}: ${expected}` : expected}>{expected}</td>
                 <td className={`${cell} tabular-nums ${bad ? 'text-[#a2191f] font-semibold' : ''}`} title={got}>{got}</td>
                 {inputKeys.map(k => <td key={k} className={`${cell} tabular-nums`}>{showValue(readPath(c.input, k))}</td>)}

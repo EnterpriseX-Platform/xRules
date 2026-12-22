@@ -10,12 +10,13 @@ import { publicOrigin } from '../utils/public-url.js';
 import { forAjv, fieldErrors } from '../utils/jsonschema.js';
 import { validatorFor } from '../utils/ajv.js';
 import { prisma } from '../config/database.js';
-import { NotFoundError } from '../utils/errors.js';
+import { AppError, NotFoundError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
 import { assertEdit } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import * as specs from '../services/apispecs.service.js';
 import { invalidateArtifacts } from './runner.js';
+import { asApproved, keptOf, type ProductContent } from './product-live.js';
 
 export const GATEWAY_OP = '/{product}';
 
@@ -35,24 +36,56 @@ export const ENVELOPE = {
   required: ['product', 'outcome', 'reasons', 'outputs', 'traceId'],
 };
 
+const reviewRequired = async (projectId: string) => (await import('../services/governance.service.js')).reviewRequired(projectId);
 type Route = { product: string; topicId: string; name: string; requestSchema?: any; before: string[]; after: string[] };
-let table: { at: number; projectId: string; map: Map<string, Route> }[] = [];
+/** The products by their address. One that was renamed also answers at the addresses it had before: get() finds it there, a list names each
+ *  product once. While approval is required an old address stays with its product, whatever another one is called later. */
+class Routes extends Map<string, Route> {
+  old = new Map<string, Route>();
+  constructor(private approval: boolean) { super(); }
+  get(key: string) { return this.approval ? this.old.get(key) ?? super.get(key) : super.get(key) ?? this.old.get(key); }
+}
+let table: { at: number; projectId: string; map: Routes }[] = [];
 export function invalidateGateway() { table = []; }
 
 /** The routing table of a project: product slug → topic. */
-export async function routes(projectId: string): Promise<Map<string, Route>> {
+export async function routes(projectId: string): Promise<Routes> {
   const hit = table.find(x => x.projectId === projectId && Date.now() - x.at < 10_000);
   if (hit) return hit.map;
   const ts = await prisma.topic.findMany({ where: { projectId, deletedAt: null }, orderBy: { createdAt: 'asc' } });
-  const map = new Map<string, Route>();
-  for (const t of ts) {
-    const g = (t.settings as any)?.gateway;
+  const approval = await reviewRequired(projectId); const map = new Routes(approval);
+  for (const row of ts) {
+    const g = (row.settings as any)?.gateway;
     if (!g?.enabled) continue;
-    const slug = productSlug(t);
-    if (!map.has(slug)) map.set(slug, { product: slug, topicId: t.id, name: t.product || t.name, requestSchema: g.requestSchema, before: g.before || [], after: g.after || [] });
+    // a new name moves the address when it is approved, not while it waits
+    const kept = approval ? keptOf(row) : null; const t = kept ? asApproved(row, kept) : row;
+    const slug = productSlug(t); const r: Route = { product: slug, topicId: t.id, name: t.product || t.name, requestSchema: g.requestSchema, before: g.before || [], after: g.after || [] };
+    if (!map.has(slug)) map.set(slug, r);
+    for (const a of (g.aliases || []) as string[]) if (a !== slug && !map.old.has(a)) map.old.set(a, r);
   }
   table = [...table.filter(x => x.projectId !== projectId), { at: Date.now(), projectId, map }];
   return map;
+}
+
+type Named = { name: string; product?: string | null };
+/** The settings of a product that gets another name: the address callers use now (the approved one) is kept with it, so it goes on answering
+ *  after the new name is approved. null = nothing to keep (not behind the gateway, not live, the address stays as it is). */
+export function keepAddress(settings: any, kept: ProductContent | null, next: Named): any | null {
+  const g = settings?.gateway; const now = kept && productSlug(kept);
+  if (!g?.enabled || !now || now === productSlug(next) || (g.aliases || []).includes(now)) return null;
+  return { ...settings, gateway: { ...g, aliases: [...(g.aliases || []), now] } };
+}
+/** An address that callers still use for a renamed product is not given to another one. */
+export async function assertAddressFree(projectId: string, topicId: string, slug: string) {
+  if (!(await reviewRequired(projectId))) return;
+  invalidateGateway(); const r = (await routes(projectId)).old.get(slug);
+  if (r && r.topicId !== topicId) throw new AppError('IN_USE', `The address "${slug}" of the decision gateway belongs to ${r.name}, which had this name before, and its callers may still use it: pick another name`, 409);
+}
+/** The branch of the Route step for a product asked for by another of its addresses: after a new name is approved, the branch the gateway
+ *  has for the product still names the old one. */
+export async function branchFor(projectId: string, branches: any[], input: any): Promise<any | undefined> {
+  const map = await routes(projectId); const r = map.get(String(input?.params?.product ?? input?.body?.product ?? ''));
+  return r && branches.find(b => b?.auto && b.product && map.get(String(b.product))?.topicId === r.topicId);
 }
 
 const bad = (status: number, code: string, message: string, extra: any = {}) => ({ __apiResponse: true, status, body: { error: { code, message, ...extra } } });
@@ -118,8 +151,10 @@ export async function addToGateway(topicId: string, body: { requestSchema?: any;
   await assertEdit(t.projectId, user, 'integration');
   const { schemasFor } = await import('./topic-api.js');
   const { requestSchema } = await schemasFor(t);
-  const prev = (t.settings as any)?.gateway || {};
-  await prisma.topic.update({ where: { id: t.id }, data: { settings: { ...((t.settings as any) || {}), gateway: { ...prev, enabled: true, requestSchema, ...(body.before ? { before: body.before } : {}), ...(body.after ? { after: body.after } : {}) } } as any } });
+  const prev = (t.settings as any)?.gateway || {}; const kept = (await reviewRequired(t.projectId)) ? keptOf(t) : null; const at = productSlug(kept ?? t);
+  await assertAddressFree(t.projectId, t.id, at); await assertAddressFree(t.projectId, t.id, productSlug(t));
+  const settings = { ...((t.settings as any) || {}), gateway: { ...prev, enabled: true, requestSchema, ...(body.before ? { before: body.before } : {}), ...(body.after ? { after: body.after } : {}) } };
+  await prisma.topic.update({ where: { id: t.id }, data: { settings: (keepAddress(settings, kept, t) ?? settings) as any } });
   invalidateGateway();
 
   let op = await findGateway(t.projectId);
@@ -145,7 +180,7 @@ export async function addToGateway(topicId: string, body: { requestSchema?: any;
   const { invalidateRoutes } = await import('../routes/gateway.routes.js');
   invalidateRoutes();
   const spec = await specs.get(op.specId, user);
-  const product = productSlug(t);
+  const product = at;
   return { gateway: true, spec, operationId: op.id, product, published, publishError, products: [...(await routes(t.projectId)).keys()],
     apiUrl: `${publicOrigin()}${spec.url}`, legacyApiUrl: `${publicOrigin()}${spec.legacyUrl}/${product}`, openapiUrl: `/platform/specs/${op.specId}/openapi.json` };
 }

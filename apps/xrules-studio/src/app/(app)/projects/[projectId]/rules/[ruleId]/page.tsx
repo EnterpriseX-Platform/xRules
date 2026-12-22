@@ -16,7 +16,7 @@ import { rulesApi, api } from '@/lib/api';
 import { PageContent } from '@/components/layout/AppShell';
 import { Status, WorkArea } from '@/components/ui/frame';
 import { EditableName } from '@/components/ui/EditableName';
-import { Modal, PageHead } from '@/components/pipeline/ui';
+import { Modal, Notice, PageHead } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { DraftLine } from '@/components/DraftLine';
 import { GoLive } from '@/components/GoLive';
@@ -147,6 +147,14 @@ function RuleHead({ rule, projectId, topic, readOnly, mayEdit, maySubmit, tab, o
     setDiscard(false); qc.invalidateQueries({ queryKey: ['rule-versions', rule.id] }); if (rule.topicId) qc.invalidateQueries({ queryKey: ['topic', rule.topicId] });
     await qc.invalidateQueries({ queryKey: ['rule', rule.id] }); window.dispatchEvent(new CustomEvent('xrules:def-restored'));   // the editor shows the live version again
   } });
+  const lock = useMutation({ meta: { silent: true }, mutationFn: () => api.patch(rule.locked ? `/rules/${rule.id}/unlock` : `/rules/${rule.id}/lock`), onSuccess: () => { qc.invalidateQueries({ queryKey: ['rule', rule.id] }); } });
+  // a rule that answers callers cannot be deleted: the page says which product or release holds it
+  const erase = useMutation({ meta: { silent: true }, mutationFn: () => api.del<any>(`/rules/${rule.id}`), onSuccess: (r: any) => {
+    qc.invalidateQueries({ queryKey: ['rules'] }); const ref = r?.deletedItem; const here = window.location.href;
+    toastChanged(`Deleted rule ${rule.name}`, undefined, ref ? async () => { await api.post('/tenant/deleted/restore', { ref }); window.location.href = here; } : undefined);
+    window.history.length > 1 ? window.history.back() : (window.location.href = browserPath('/'));
+  } });
+  const refused = erase.error ? `${rule.name} was not deleted: ${String((erase.error as any).message)}` : lock.error ? String((lock.error as any).message) : null;
   const a = 'text-[#0f62fe] hover:underline'; const submits = maySubmit && !pending;
   return (<>
     <PageHead
@@ -161,20 +169,15 @@ function RuleHead({ rule, projectId, topic, readOnly, mayEdit, maySubmit, tab, o
         { label: 'Details', onClick: onDetails },
         { label: 'Compare versions', onClick: onCompare },
         { label: 'Discard draft', hidden: !(mayEdit && st === 'draft' && !rule.locked && !pending && live), onClick: () => { drop.reset(); setDiscard(true); } },
-        { label: rule.locked ? 'Unlock' : 'Lock', hidden: rule.locked && rule.lockedById !== (me as any)?.id ? !perms.admin : !mayEdit, onClick: async () => { await api.patch(rule.locked ? `/rules/${rule.id}/unlock` : `/rules/${rule.id}/lock`); qc.invalidateQueries({ queryKey: ['rule', rule.id] }); } },
-        { label: 'Delete rule', danger: true, hidden: !mayEdit || !perms.admin, onClick: async () => {
-          const r: any = await api.del<any>(`/rules/${rule.id}`); qc.invalidateQueries({ queryKey: ['rules'] });
-          const ref = r?.deletedItem;
-          const here = window.location.href;
-          toastChanged(`Deleted rule ${rule.name}`, undefined, ref ? async () => { await api.post('/tenant/deleted/restore', { ref }); window.location.href = here; } : undefined);
-          window.history.length > 1 ? window.history.back() : (window.location.href = browserPath('/'));
-        } },
+        { label: rule.locked ? 'Unlock' : 'Lock', hidden: rule.locked && rule.lockedById !== (me as any)?.id ? !perms.admin : !mayEdit, onClick: () => { erase.reset(); lock.mutate(); } },
+        { label: 'Delete rule', danger: true, hidden: !mayEdit || !perms.admin, disabled: erase.isPending, onClick: () => { lock.reset(); erase.mutate(); } },
       ]}
       // a rule of a product is submitted with the product, after its changes are looked at; any other goes on its own
       primary={rule.topicId
         ? submits && <Link href={`/p/${projectId}/topics/${rule.topicId}?step=approval`} className="h-10 px-4 inline-flex items-center text-[14px] whitespace-nowrap bg-[#0f62fe] text-white hover:bg-[#0353e9] hover:no-underline">Review and submit</Link>
         : (maySubmit || pending) && <GoLive submitLabel={/SCORECARD|MODEL/.test(String(rule.type).toUpperCase()) ? 'Submit for validation' : 'Submit for approval'} targetType="rule" targetId={rule.id} reviewState={rule.reviewState} onPublish={() => publish.mutate()} publishing={publish.isPending} disabled={rule.locked} invalidate={[['rule', rule.id]]} />}
       tabs={[{ key: 'definition', label: 'Edit' }, { key: 'test', label: 'Test' }, { key: 'versions', label: 'History' }]} tab={tab} onTab={k => onTab(k as RuleTab)} />
+    {refused && <div className="mb-4" role="alert"><Notice kind="error">{refused}</Notice></div>}
     {discard && <Modal title="Discard draft" danger onClose={() => setDiscard(false)} onSubmit={() => drop.mutate()} submitLabel={drop.isPending ? 'Discarding' : 'Discard draft'} submitDisabled={drop.isPending} error={drop.error ? String((drop.error as any).message) : null}>
       <p>The changes since v{live} are removed and {rule.name} goes back to v{live}, which stays live.</p>
     </Modal>}

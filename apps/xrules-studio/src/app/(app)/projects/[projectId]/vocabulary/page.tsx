@@ -18,6 +18,7 @@ import { api } from '@/lib/api';
 import { PageHead, Table, Td, Tag, Btn, Input, TextArea, Panel, Notice, Tabs, DropZone, Modal } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useListRemove, RemovedCell } from '@/lib/listRemove';
+import { afterSharedSave } from '@/lib/saved-note';
 
 const TABS = [{ key: '', label: 'Data' }, { key: 'values', label: 'Lists of values' }, { key: 'reasons', label: 'Reasons' }, { key: 'write', label: 'Write rules', dev: true }, { key: 'cowork', label: 'Rule Cowork', dev: true }];
 
@@ -120,7 +121,7 @@ function Terms({ projectId }: { projectId: string }) {
   const [f, setF] = useState<any>(blankT);
   const { data: terms = [] } = useQuery({ queryKey: ['vocab', projectId], queryFn: () => api.get<any[]>(`/platform/vocabulary?project_id=${projectId}`) });
   const { data: sug = [] } = useQuery({ queryKey: ['vocab-sug', projectId], queryFn: () => api.get<any[]>(`/platform/vocabulary/suggest?project_id=${projectId}`) });
-  const save = useMutation({ mutationFn: (t: any) => api.post('/platform/vocabulary', { projectId, ...t }), onSuccess: () => { setAddOpen(false); qc.invalidateQueries({ queryKey: ['vocab', projectId] }); qc.invalidateQueries({ queryKey: ['vocab-sug', projectId] }); setF(blankT); } });
+  const save = useMutation({ meta: { silent: true }, mutationFn: (t: any) => api.post('/platform/vocabulary', { projectId, ...t }), onSuccess: r => { setAddOpen(false); afterSharedSave(qc, r); qc.invalidateQueries({ queryKey: ['vocab', projectId] }); qc.invalidateQueries({ queryKey: ['vocab-sug', projectId] }); setF(blankT); } });
   const [dev] = useDevMode(); const [q, setQ] = useState('');
   const { data: usage } = useQuery({ queryKey: ['vocab-usage', projectId], queryFn: () => api.get<any>(`/platform/vocabulary-usage?project_id=${projectId}`) });
   // a tree that follows the data: a list, then its fields and inner lists; totals over lists last

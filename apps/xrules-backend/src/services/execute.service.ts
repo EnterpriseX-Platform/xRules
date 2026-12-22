@@ -11,14 +11,15 @@ import { engineAnswers, evaluateTable, expandForEngine, isElseCell, rowMatches, 
 import { compileExpr, copiedWord, textArgs, getter, pathsOf, asWordValue } from './expr.js';
 import { evalTable, tableWords } from './rule-tables.js';
 import { failedSteps, isServing, servedRule, StepFailedError } from '../platform/served.js';
-import { approvedCatalogue, approvedWords } from '../platform/product-live.js';
+import { approvedCatalogue, approvedWords, calledWith } from '../platform/product-live.js';
 import { enterCall, ownItem, UnknownReferenceError } from '../platform/call-chain.js';
 import { assertModelReach, canOpen, deeper, resolveRef, type Run } from '../platform/scope.js';
 import { assertProjectAccess } from './_access.js';
 export { asWordValue };
 
-/** The project's reason codes, for tables whose lines add reasons. */
-export async function reasonCatalogue(projectId: string) {
+/** The project's reason codes, for tables whose lines add reasons. rule: the one that runs, when it was called and has its own approval. */
+export async function reasonCatalogue(projectId: string, rule?: any) {
+  const called = await calledWith(rule); if (called) return called.base;
   // called from a step of a product that answers a caller: the reasons, words and lists approved with that product
   const approved = approvedCatalogue(projectId); if (approved) return approved;
   const [list, words, sets] = await Promise.all([
@@ -72,7 +73,7 @@ export async function tryLocalExecutor(rule: any, input: any, context: any, word
     case 'DECISION_TABLE': return engineAnswers(plainTable(rule), input || {}) ? undefined : executeDmnLocally(rule, input);
     case 'DECISION_TREE': return rule.definition?.root ? runDecisionTree(rule.definition.root, input) : undefined;
     case 'SCRIPT':    ensureSolveResolver(); return (await calling(() => runScripting(rule.definition, input, rule.ruleVariables, run))) ?? null;
-    case 'FORMULA':   return (await runFormula(rule.definition, input, rule.ruleVariables, Array.isArray(rule.definition?.lines) && rule.projectId ? words ?? await wordPaths(rule.projectId) : [])) ?? null;
+    case 'FORMULA':   return (await runFormula(rule.definition, input, rule.ruleVariables, Array.isArray(rule.definition?.lines) && rule.projectId ? words ?? await wordPaths(rule.projectId, rule) : [])) ?? null;
     case 'LOOKUP':    return runLookup(rule.definition, input);
     case 'NEXT_BEST_OFFER': {
       // { setId, record? } — the offer set's ranked offers with reasons
@@ -238,8 +239,9 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
 /** The project's word paths, so formulas can name words with dots and spaces. */
 // the project's words change rarely: read once per 10 s per project (a query per calculation per decision before)
 const wordCache = new Map<string, { at: number; v: Promise<string[]> }>();
-export function wordPaths(projectId: string): Promise<string[]> {
-  const approved = approvedWords(projectId); if (approved) return Promise.resolve(approved);
+export async function wordPaths(projectId: string, rule?: any): Promise<string[]> {
+  const called = await calledWith(rule); if (called) return called.paths;
+  const approved = approvedWords(projectId); if (approved) return approved;
   const c = wordCache.get(projectId);
   if (c && Date.now() - c.at < 10_000) return c.v;
   const v = loadWordPaths(projectId); wordCache.set(projectId, { at: Date.now(), v }); v.catch(() => wordCache.delete(projectId));
@@ -375,7 +377,7 @@ async function executeRuleIn(rule: any, input: any, context: any, user: AuthUser
 
     // 1) In-process executors for non-Rust rule kinds (AI Agent / Scorecard / Script / Lookup)
     const local = rule.type === 'DECISION_TABLE' && usesGroupsOrReasons(rule.definition)
-      ? evaluateTable(rule.definition, input, await reasonCatalogue(rule.projectId))
+      ? evaluateTable(rule.definition, input, await reasonCatalogue(rule.projectId, rule))
       : rule.type === 'DECISION_TABLE' && String((rule.definition as any)?.hitPolicy).toUpperCase() === 'EVALUATE_ALL'
       ? executeDmnLocally(rule, input)
       : await tryLocalExecutor(rule, input, context, words, run);

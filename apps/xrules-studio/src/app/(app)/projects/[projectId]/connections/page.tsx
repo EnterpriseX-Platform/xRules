@@ -74,14 +74,16 @@ function ConnectionForm({ projectId, connection, onClose }: { projectId: string;
   const [allowed, setAllowed] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const t = TYPES.find(x => x.value === type);
-  const settings = !!t && (!edit || !!saved?.envs);
+  // this server cannot read what is stored (another key): all of it is entered again, or only the name is changed
+  const lost = edit && isFetched && full?.settings === null; const typed = Object.values(vals).some(v => Object.values(v).some(Boolean));
+  const settings = !!t && (!edit || !!saved?.envs || lost);
   const val = (e: string, k: string) => vals[e]?.[k] ?? (saved?.envs?.[e]?.[k] == null ? '' : String(saved.envs[e][k]));
   const allowedText = allowed ?? (saved?.allowedObjects || []).join(', ');
   const isStored = (e: string, k: string) => (full?.secretsSet || []).includes(`${e}.${k}`);
   const save = useMutation({
     meta: { silent: true },
     mutationFn: async () => {
-      if (edit && !settings) { await connectionsApi.update(connection.id, { name: name.trim() }); return; }
+      if (edit && (!settings || (lost && !typed))) { await connectionsApi.update(connection.id, { name: name.trim() }); return; }
       const out: any = {};
       for (const e of envs) {
         const v = { ...(saved?.envs?.[e] || {}), ...(vals[e] || {}) };
@@ -101,15 +103,16 @@ function ConnectionForm({ projectId, connection, onClose }: { projectId: string;
     onSuccess: onClose,
     onError: (e: any) => setErr(e.message),
   });
-  const waiting = edit && !isFetched;
+  const waiting = edit && !isFetched; const tests = settings && (!lost || typed);
   return (
     <Modal title={edit ? `Edit ${connection.name}` : 'New connection'} wide onClose={onClose} onSubmit={() => { setErr(null); save.mutate(); }}
-      submitLabel={save.isPending ? (settings ? 'Testing connection' : 'Saving') : settings ? 'Test and save' : 'Save'} submitDisabled={!name.trim() || save.isPending || waiting} error={err}>
+      submitLabel={save.isPending ? (tests ? 'Testing connection' : 'Saving') : tests ? 'Test and save' : 'Save'} submitDisabled={!name.trim() || save.isPending || waiting} error={err}>
           <div className="grid grid-cols-2 gap-4">
             <div><label htmlFor="cn-name" className="block text-[12px] text-[#525252] mb-1.5">Name</label><input id="cn-name" className="input w-full" value={name} onChange={e => setName(e.target.value)} placeholder="oracle-ro" /></div>
             <div><div className="text-[12px] text-[#525252] mb-1.5">Type</div>{edit ? <div className="h-10 flex items-center">{t?.label || connection.type}</div> : <Dropdown value={type} onChange={setType} options={TYPES.map(x => ({ value: x.value, label: x.label }))} />}</div>
           </div>
           {!waiting && !settings && <Notice>{t ? 'The API does not give the settings of this connection, so only its name can be changed here.' : 'XRules cannot read from this type of connection. Only its name can be changed.'}</Notice>}
+          {lost && t && <Notice kind="warning">The stored settings cannot be read on this server: enter all of them again, with the passwords</Notice>}
           {settings && t && <>
           <div className="flex border-b border-[#e0e0e0]">{envs.map(e => <button type="button" key={e} onClick={() => setEnv(e)} className={`h-10 px-4 text-[14px] ${env === e ? 'border-b-2 border-[#0f62fe] font-semibold' : 'text-[#525252]'}`}>{e}</button>)}</div>
           <div className="grid grid-cols-2 gap-4">

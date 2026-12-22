@@ -8,7 +8,7 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, projectsApi, rulesApi } from '@/lib/api';
 import { afterGoLive } from '@/lib/after-live';
-import { ageOf, approveLabel, approvedWords, nextAfter, rowsOf, sidesOf, tabAddress, tabOf, waitsFor, whenWords, type ReviewTab } from '@/lib/approvals';
+import { ageOf, approveLabel, approvedWords, nextAfter, notYet, rowsOf, sidesOf, tabAddress, tabOf, waitsFor, whenWords, type ReviewTab } from '@/lib/approvals';
 import { usePerms, useCan } from '@/lib/perms';
 import { mayOn } from '@/lib/review-area';
 import { useAuth } from '@/lib/store';
@@ -118,7 +118,8 @@ function useParts(r: any, label: (p: string) => string): { parts: ChangedPart[] 
     if (t === 'split_change' && snap.lines) { const of = (x: any): Content => ({ definition: { lines: Object.entries(x || {}).map(([name, table]) => ({ name, table })) } }); return one(changeOf('FORMULA', of(snap.before), of(snap.lines), label)); }
     if (/^experiment/.test(t) && snap.changes) return Object.entries<any>(snap.changes).map(([id, c]) => ({ key: id, title: c?.name || 'Rule', href: `/p/${r.projectId}/rules/${id}`, change: changeOf(c?.type, c?.champion ? { definition: c.champion } : null, { definition: c?.challenger }, label) }));
     // releases, roll backs and live settings carry the list of what changed
-    const ev = r.evidence || {}; const listed = Array.isArray(ev.diff) ? ev.diff : Array.isArray(ev.changes) ? ev.changes : Array.isArray(snap.changes) ? snap.changes : rollbackList(snap.changes);
+    const ev = r.evidence || {}; const rows = (x: any) => (Array.isArray(x) && x.every(y => y && typeof y === 'object') ? x : null); // sentences are shown on their own (notYet)
+    const listed = rows(ev.diff) || rows(ev.changes) || rows(snap.changes) || rollbackList(snap.changes);
     return listed ? one({ state: 'compared', rows: listedRows(listed, label) }) : null;
   }, [r, label, live]); // eslint-disable-line react-hooks/exhaustive-deps
   return { parts, ready };
@@ -126,6 +127,7 @@ function useParts(r: any, label: (p: string) => string): { parts: ChangedPart[] 
 
 const H2 = ({ children }: { children: React.ReactNode }) => <h2 className="m-0 mb-2 text-[16px] text-[#161616]">{children}</h2>;
 const H3 = ({ children }: { children: React.ReactNode }) => <h3 className="m-0 mb-1 text-[14px] font-semibold text-[#161616]">{children}</h3>;
+const Sentences = ({ of }: { of: string[] }) => <ul className="m-0 p-0 list-none bg-white border border-[#e0e0e0] text-[14px] text-[#161616]">{of.map((s, i) => <li key={i} className="px-4 py-2 border-b border-[#e0e0e0] last:border-b-0 break-words">{s}</li>)}</ul>;
 const link = 'text-[#0f62fe] hover:underline';
 const msg = (e: unknown) => String((e as any)?.message || e);
 
@@ -196,6 +198,7 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
   const failed = (decide.data as any)?.publishError; const busy = decide.isPending || signOff.isPending || withdraw.isPending;
   const err = decide.error ? msg(decide.error) : failed ? `Approved, but it did not take effect: ${failed}` : signOff.error || withdraw.error ? msg(signOff.error || withdraw.error) : null;
   const product = r.targetType === 'topic' ? productChange(snap) : null;
+  const waitsStill = notYet(r);
   const total = product ? `${product.sentences.length} change${product.sentences.length === 1 ? '' : 's'}` : parts ? changesInAll(parts) : ''; const casesHref = r.targetType === 'rule' ? `/p/${r.projectId}/rules/${r.targetId}/tests` : r.targetType === 'topic' ? `/p/${r.projectId}/topics/${r.targetId}?step=cases` : isFlow ? `/p/${r.projectId}/flows/${r.targetId}` : null;
   const facts = [`Requested by ${r.submittedBy}`, fmtTime(r.createdAt), project, whenWords(r, fmtTime), snap.liveVersion && `live now v${snap.liveVersion}`].filter(Boolean).join(' · ');
 
@@ -245,12 +248,13 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
         <div className="space-y-8">
           <section><H2>What changes{total && <span className="text-[14px] text-[#525252]"> · {total}</span>}</H2>
             {!ready ? <div className="h-40 bg-white border border-[#e0e0e0]" aria-busy="true" />
-              : product ? <div className="space-y-4"><ul className="m-0 p-0 list-none bg-white border border-[#e0e0e0] text-[14px] text-[#161616]">{product.sentences.map((s, i) => <li key={i} className="px-4 py-2 border-b border-[#e0e0e0] last:border-b-0 break-words">{s}</li>)}</ul>
+              : product ? <div className="space-y-4"><Sentences of={product.sentences} />
                 {product.details.length > 0 && <ChangedLines parts={product.details} sides={sidesOf(r)} />}</div>
               : parts ? <ChangedLines parts={parts} sides={sidesOf(r)} />
               : <div className="bg-white border border-[#e0e0e0] px-4 py-4 text-[14px] text-[#525252]">This request does not hold what it changes.{/rollback|^unit_|^release$/.test(r.targetType) && <> <Link href={`/p/${r.projectId}/releases`} className={link}>Open releases</Link></>}</div>}
           </section>
           <KeptLive items={snap.keptLive || r.evidence?.keptLive} />
+          {waitsStill.length > 0 && <section><H2>Changes callers do not get yet</H2><Sentences of={waitsStill} /></section>}
           {evCases && <ProductCases cases={evCases} sides={sidesOf(r)} />}
           {r.targetType === 'rule' && <Impact r={r} />}
           {sim && <section><H2>Tried on real data · {fmtTime(sim.at)}{sim.dataset ? ` · ${sim.dataset}` : ''}</H2><SimResult r={sim} label={label} /></section>}

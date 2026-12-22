@@ -221,8 +221,9 @@ export async function previewImport(projectId: string, bundle: Bundle, user: Aut
   const out = await previewOf(p, bundle);
   const waiting = await waitingHere(p.id, bundle), locked = await lockedHere(p.id, bundle, user); const approval = await needsApproval(p.id);
   const todo = out.rows.filter(r => WRITES.has(r.change) && !waiting.has(`${r.kind}:${r.key}`) && !locked.has(`${r.kind}:${r.key}`));
+  const types = new Map((approval ? await typeChangesOf(p.id, bundle) : []).map(x => [`rules:${x.key}`, x.why]));
   const keys = new Set(todo.map(r => `${r.kind}:${r.key}`)); const renames = await renamesOf(p.id, bundle, keys);
-  return { ...out, rows: out.rows.map(r => { const k = `${r.kind}:${r.key}`; return !WRITES.has(r.change) ? r : waiting.has(k) ? { ...r, waiting: true, note: 'Waiting for approval here: it is left as it is' } : locked.has(k) ? { ...r, locked: true, note: 'Locked here by somebody else: it is left as it is' } : r; }),
+  return { ...out, rows: out.rows.map(r => { const k = `${r.kind}:${r.key}`; return !WRITES.has(r.change) ? r : waiting.has(k) ? { ...r, waiting: true, note: 'Waiting for approval here: it is left as it is' } : locked.has(k) ? { ...r, locked: true, note: 'Locked here by somebody else: it is left as it is' } : types.has(k) ? { ...r, note: `Not possible: ${types.get(k)}. Give it another key in the file, or leave it out` } : r; }),
     waiting: Array.from(waiting), locked: Array.from(locked), keptLive: await keptLiveOf(p.id, bundle, approval, renames), keptTunable: approval ? await keptTunableOf(p.id, bundle) : [], keptApis: approval ? await keptApisOf(p.id, bundle) : [], notAllowed: await notAllowed(p, bundle, keys, user) };
 }
 const WRITES = new Set<string>(['added', 'changed', 'conflict']);
@@ -244,6 +245,16 @@ async function lockedHere(projectId: string, bundle: Bundle, user: AuthUser): Pr
   const rules = (await prisma.rule.findMany({ where: { projectId, locked: true }, select: { slug: true, lockedById: true } })).filter(r => r.lockedById !== user.userId && has('rules', r.slug));
   const flows = (await prisma.flow.findMany({ where: { projectId, locked: true }, select: { slug: true } })).filter(f => has('flows', f.slug));
   return new Set([...rules.map(r => `rules:${r.slug}`), ...flows.map(f => `flows:${f.slug}`)]);
+}
+
+const TYPE_NAME: Record<string, string> = { DECISION_TABLE: 'decision table', DECISION_TREE: 'decision tree', FORMULA: 'formula', AI_AGENT: 'AI rule' };
+const typeName = (t: any) => { const n = TYPE_NAME[String(t)] || String(t).toLowerCase().replace(/_/g, ' '); return `${/^[aeio]/i.test(n) ? 'an' : 'a'} ${n}`; };
+/** Rules with an approved version that the bundle has as another type. The type is not part of a version: callers would get the approved lines run as the new type. */
+async function typeChangesOf(projectId: string, bundle: Bundle): Promise<{ key: string; why: string }[]> {
+  const inBundle = bundle.parts.rules || []; if (!inBundle.length) return [];
+  const other = (await prisma.rule.findMany({ where: { projectId, slug: { in: inBundle.map(r => String(r.key)) } }, select: { id: true, slug: true, type: true } })).flatMap(h => { const r = inBundle.find(x => x.key === h.slug); return r?.type && r.type !== h.type ? [{ ...h, to: r.type }] : []; }); if (!other.length) return [];
+  const live = new Set((await prisma.ruleVersion.findMany({ where: { ruleId: { in: other.map(h => h.id) }, status: 'PUBLISHED' }, select: { ruleId: true } })).map(v => v.ruleId));
+  return other.filter(h => live.has(h.id)).map(h => ({ key: h.slug, why: `"${h.slug}" is ${typeName(h.type)} here with an approved version, and ${typeName(h.to)} in the file` }));
 }
 
 /** Live settings the bundle would take the live mark off. */
@@ -427,6 +438,14 @@ export async function applyBundle(projectId: string, bundle: Bundle, user: AuthU
     const no = await notAllowed(p, bundle, todo, user);
     if (no.length) throw new ForbiddenError(`Nothing was imported. You may not change: ${no.map(x => `${KIND_NAME[x.kind]} (${x.keys.length}): ${x.why}`).join('; ')}. Leave these parts out, or ask someone with the release right to import the bundle`);
   }
+  if (held) {
+    const types = (await typeChangesOf(p.id, bundle)).filter(x => todo.has(`rules:${x.key}`));
+    if (types.length) throw new AppError('TYPE_CHANGE', `Nothing was imported. ${types.map(x => x.why).join('; ')}. Callers run the approved version, so the type stays: give ${types.length > 1 ? 'these rules' : 'the rule'} another key in the file, or leave ${types.length > 1 ? 'them' : 'it'} out`, 409);
+    // a new rule or flow by a name under which a live product calls one of another project would catch those calls
+    const { namesInUse } = await import('./live-use.js'); const added = (k: 'rules' | 'flows') => preview.rows.filter(r => r.kind === k && r.change === 'added' && todo.has(`${k}:${r.key}`)).map(r => r.key);
+    const taken = [...await namesInUse(p.id, 'rule', added('rules')), ...await namesInUse(p.id, 'flow', added('flows'))];
+    if (taken.length) throw new AppError('IN_USE', `Nothing was imported. ${taken.map(x => `"${x.name}" is the name of another one: ${x.why}`).join('; ')}, and would find the imported one instead. Give it another key in the file, or leave it out`, 409);
+  }
   const writes = (name: string) => Array.from(todo).some(t => t.startsWith('productSettings:') && t.slice(16).toLowerCase() === name.toLowerCase());
   const renames = await renamesOf(p.id, bundle, todo); const keptLive = (await keptLiveOf(p.id, bundle, held, renames)).filter(k => writes(k.name));
   const keptTunable = held ? (await keptTunableOf(p.id, bundle)).filter(writes) : [];
@@ -476,11 +495,15 @@ export async function applyBundle(projectId: string, bundle: Bundle, user: AuthU
     else await prisma.productSetting.create({ data: { projectId: p.id, name: s.key, values, tunable: !!s.tunable, position: await prisma.productSetting.count({ where: { projectId: p.id, deletedAt: null } }) } as any });
     done.push(`productSettings:${s.key}`);
   }
+  const { keepAddress } = await import('./gateway-flow.js'); const { keptOf } = await import('./product-live.js'); const review = await gov.reviewRequired(p.id);
   const topicsHere = await prisma.topic.findMany({ where: { projectId: p.id, deletedAt: null }, orderBy: { createdAt: 'asc' } });
   const keyToTopic = new Map(Array.from(topicKeys(topicsHere)).map(([id, k]) => [k, id]));
   for (const t of P.topics || []) if (go('topics', t.key)) {
     const hitId = keyToTopic.get(t.key); const hit = hitId ? topicsHere.find(x => x.id === hitId) : null;
     const data = { name: t.name || t.key, description: t.description ?? null, goal: t.goal ?? null, shape: t.shape || 'questions', stages: t.stages ?? undefined, product: t.product ?? null, settings: t.settings ?? undefined };
+    // a live product stays behind the gateway at the address callers use, whatever the file says
+    const kept = hit && review ? keptOf(hit) : null; const g = kept && (hit!.settings as any)?.gateway;
+    if (g?.enabled) { const s = t.settings ? { ...t.settings, gateway: held || !t.settings.gateway ? g : { ...t.settings.gateway, enabled: true, aliases: [...new Set([...(g.aliases || []), ...(t.settings.gateway.aliases || [])])] } } : hit!.settings; data.settings = keepAddress(s, kept, data) ?? s; }
     if (hit) await prisma.topic.update({ where: { id: hit.id }, data }); else await prisma.topic.create({ data: { projectId: p.id, createdById: user.userId, ...data } });
     done.push(`topics:${t.key}`);
   }

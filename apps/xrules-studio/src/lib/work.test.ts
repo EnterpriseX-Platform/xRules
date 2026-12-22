@@ -17,6 +17,10 @@ test('asking again for the same change is one row, the newer request', () => {
   const h = { toApprove: [review('old', 'r1', 2), review('new', 'r1', 4)] };
   assert.deepEqual(needsOf(h).map(r => r.key), ['anew']); assert.equal(waitingOf(h), 1);
 });
+test('the bell and the menu count the same approvals; an item of one project counts that project', () => {
+  const h = { toApprove: [review('a', 'r1', 2), review('b', 'r1', 4), review('c', 'r2', 5), { ...review('d', 'r3', 6), projectId: 'q' }] };
+  assert.equal(waitingOf(h), 3); assert.equal(waitingOf(h, 'p'), 2); assert.equal(waitingOf(h, 'q'), 1); assert.equal(waitingOf(undefined), 0);
+});
 test('oldest first over all kinds; what has no date comes last in feed order', () => {
   const h = { toApprove: [review('a', 'r1', 9)], failingTests: [{ id: 'c1', count: 1, name: 'Low income', target: 'Gold card', targetType: 'topic', targetId: 't', projectId: 'p', updatedAt: at(4) }],
     toRelease: [{ projectId: 'p', project: 'Loans', count: 1, items: ['A'] }], toPromote: [{ projectId: 'p', releaseId: 'R', release: 'R1', to: 'Uat', from: 'QA', createdAt: at(6) }, { projectId: 'q', releaseId: 'S', release: 'S1', to: 'UAT' }] };

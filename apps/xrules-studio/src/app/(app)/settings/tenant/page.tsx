@@ -166,7 +166,7 @@ function Person({ m, self, mayEdit, always, opts, teams, teamsOn, admin, onSaved
     setWish(w => ({ ...w, [t.id]: want }));
     inLine(() => putIn(t.id, want))
       .then(() => toastChanged(want ? `Added ${name} to ${t.name}` : `Removed ${name} from ${t.name}`, undefined, () => inLine(() => putIn(t.id, !want))),
-        (e: any) => toastChanged(`Not saved, ${name} and ${t.name}: ${e?.message || 'request failed'}`))
+        (e: any) => toastChanged(`Not saved, ${name} and ${t.name}: ${e?.message || 'the server did not answer'}`))
       .finally(() => setWish(w => { if (w[t.id] !== want) return w; const { [t.id]: _done, ...rest } = w; return rest; }));
   };
   const extra = (k: 'canApprove' | 'canTune', label: string) => <div className="flex items-center gap-1 text-[14px]"><Tick label={label} disabled={!mayEdit || always || put.isPending} checked={!!m[k]} onChange={() => put.mutate({ [k]: !m[k] })} /><span aria-hidden>{label}</span></div>;

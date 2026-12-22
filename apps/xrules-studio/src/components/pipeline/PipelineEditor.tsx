@@ -255,6 +255,11 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
   });
   const runNow = useMutation({ meta: { failLabel: "Couldn't run" }, mutationFn: () => api.post<any>(`/data/flows/${flowId}/run`), onSuccess: r => setPreview({ ...r, mode: 'run' }) });
   const runTrigger = useMutation({ mutationFn: () => api.post<any>(`/platform/triggers/${flowId}/run-now`, {}), onSuccess: r => setPreview({ ok: !r.error, mode: 'run', rowCount: undefined, error: r.error, trace: undefined, traceSteps: r.trace }), onError: (e: any) => setPreview({ ok: false, mode: 'run', error: e.message }) });
+  // stamped, not erased: the flow leaves its topic and the list; the toast offers Undo. A flow that answers callers is refused, and the page says why
+  const archive = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/flows/${flowId}/archive`, {}), onSuccess: (r: any) => {
+    toastRemoved(`Archived flow ${flow?.name || ''}`, () => api.post(`/flows/${flowId}/restore`, { was: r?.was || { topicId: (flow as any)?.topicId } }));
+    router.push((flow as any)?.topicId ? `/p/${projectId}/topics/${(flow as any).topicId}/choose` : backHref);
+  } });
   const doPreview = useMutation({ mutationFn: async () => { if (dirty) await save.mutateAsync(); return api.post<any>(`/data/flows/${flowId}/preview`); }, onSuccess: r => setPreview({ ...r, mode: 'preview' }) });
 
   const aiModel = useAiModel(); const aiOff = aiModel.ready && !aiModel.connected;
@@ -300,15 +305,11 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
         </div>
         <span className="flex items-center gap-1.5 text-[13px] text-[#525252] whitespace-nowrap"><span className="h-2 w-2 rounded-full" style={{ background: state.dot }} />{state.text}</span>
         {(save.error || publish.error) && <span className="text-[13px] text-[#da1e28] truncate">{String((save.error as any)?.message || (publish.error as any)?.message)}</span>}
+        {archive.error && <span role="alert" className="text-[13px] text-[#da1e28] break-words">{`Not archived: ${String((archive.error as any).message)}`}</span>}
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {isStrategy && <div role="tablist" aria-label="View" className="flex border border-[#8d8d8d] mr-2">{(['steps', 'canvas'] as const).map(v => <button key={v} role="tab" aria-selected={shownView === v} onClick={() => setView(v)} className={`h-9 px-4 text-[14px] ${shownView === v ? 'bg-[#161616] text-white' : 'hover:bg-[#e8e8e8]'}`}>{v === 'steps' ? 'Steps' : 'Canvas'}</button>)}</div>}
           {dirty && <button className="h-10 px-3 text-[14px] text-[#525252] hover:bg-[#e8e8e8]" onClick={() => load(flow)}>Discard</button>}
-          {mayEdit && !published && !dirty && !pendingReview && <button className="h-10 px-3 text-[14px] text-[#da1e28] hover:bg-[#fff1f1]" onClick={async () => {
-            // stamped, not erased: the flow leaves its topic and the list; the toast offers Undo
-            const r: any = await api.post(`/flows/${flowId}/archive`, {});
-            toastRemoved(`Archived flow ${flow.name}`, () => api.post(`/flows/${flowId}/restore`, { was: r?.was || { topicId: (flow as any).topicId } }));
-            router.push((flow as any).topicId ? `/p/${projectId}/topics/${(flow as any).topicId}/choose` : backHref);
-          }}>Archive</button>}
+          {mayEdit && !published && !dirty && !pendingReview && <button className="h-10 px-3 text-[14px] text-[#da1e28] hover:bg-[#fff1f1]" disabled={archive.isPending} onClick={() => archive.mutate()}>Archive</button>}
           {(kind === 'decision' || kind === 'api' || kind === 'integration') && <button className={`h-10 px-4 text-[14px] border flex items-center gap-2 ${testOpen ? 'bg-[#161616] text-white border-[#161616]' : 'border-[#8d8d8d] text-[#161616] hover:bg-[#e8e8e8]'}`} onClick={() => { setTestOpen(o => !o); setSelectedId(null); }}><Play className="h-4 w-4" /> {kind === 'api' ? 'Try' : 'Test'}</button>}
           {kind === 'data' && <>
             <button className="h-10 px-4 text-[14px] border border-[#8d8d8d] hover:bg-[#e8e8e8] flex items-center gap-2 whitespace-nowrap" onClick={() => doPreview.mutate()} disabled={doPreview.isPending}><Eye className="h-4 w-4" /> Preview</button>

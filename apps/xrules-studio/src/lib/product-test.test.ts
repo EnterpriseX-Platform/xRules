@@ -22,6 +22,10 @@ test('the failing value is told apart from those that match', () => {
   assert.deepEqual(x.matched.map(k => k.path), ['outcome']);
   assert.deepEqual(x.failed, [{ path: 'Limit', expected: 500, got: 300, message: 'm' }, { path: '', message: 'Income: broken', ruleId: 'r1' }]);
 });
+test('a note is neither a failure nor a value that matches', () => {
+  const x = checksOf(c('a', 'PASS', { expectations: [eq('outcome', 'Approve')], lastResult: { checks: [{ ok: true, message: '' }, { ok: true, note: true, step: 'r1', message: 'Income: no value came in' }], output: { outcome: 'Approve' } } }));
+  assert.deepEqual(x.failed, []); assert.deepEqual(x.matched.map(k => k.path), ['outcome']); assert.deepEqual(x.notes.map(k => k.message), ['Income: no value came in']);
+});
 test('a run that stopped is a message, not the first expected value', () => {
   const x = checksOf(c('a', 'ERROR', { expectations: [eq('outcome', 'Approve')], lastResult: { checks: [{ ok: false, message: 'Topic not found' }], output: null } }));
   assert.deepEqual(x.failed, [{ path: '', message: 'Topic not found' }]);
