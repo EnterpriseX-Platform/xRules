@@ -96,16 +96,16 @@ type Ctx = { projectId: string; product: string; runs: ReturnType<typeof runner>
 type Suite = { suite: string; team: string; blocking: boolean; run: (a: Artifact, x: Ctx) => Promise<Line[]> };
 
 async function scorecardRows(a: Artifact, x: Ctx, version?: any) {
-  const c = contractOf(a.item)!; const ref = x.cfg.referencePath || 'ApplicationScoreLog';
+  const c = contractOf(a.item)!; const ref = x.cfg.referencePath || 'ApplicationScoreLog', past = x.cfg.historyPath || 'ApplicationScoreLog';
   const label = x.cfg.labelPath || 'FinalDecision';
-  const rows: { name: string; input: any; result: any; reference: any; bad: boolean | null }[] = [];
+  const rows: { name: string; input: any; result: any; reference: any; history: any; bad: boolean | null }[] = [];
   for (const r of await x.runs(a.topicId!)) {
     // the scorecard's own inputs: the request, plus words the product works out before it (from the product run)
     const input: any = { ...(r.input || {}) };
     for (const w of ((a.item.inputSchema as any)?.words || [])) if (getW(input, w) === undefined && r.output?.[w] !== undefined) input[w] = r.output[w];
     const res = await evaluate(a.item, version ?? (a.pin === 'latest' ? 'latest' : Number(a.pin)), input).catch((e: any) => ({ error: String(e?.message || e) } as any));
     const lv = expected(r, label);
-    rows.push({ name: r.name, input, result: res, reference: expected(r, ref), bad: lv === undefined ? null : isReject(lv) });
+    rows.push({ name: r.name, input, result: res, reference: expected(r, ref), history: expected(r, past), bad: lv === undefined ? null : isReject(lv) });
   }
   return { rows, c };
 }
@@ -194,8 +194,8 @@ const SUITES: Record<string, Suite[]> = {
       const inRel = a.pin === 'latest' ? vs[0]?.version : Number(a.pin); const baseV = vs.find(v => v.version < (inRel ?? 0))?.version ?? inRel;
       const baseRows = baseV === inRel ? rows : (await scorecardRows(a, x, baseV)).rows;
       const p = psi(baseRows.map(r => r.result?.score).filter((s: any) => typeof s === 'number'), rows.map(r => r.result?.score).filter((s: any) => typeof s === 'number'));
-      const withRef = rows.filter(r => r.reference != null && r.reference !== '');
-      const agree = withRef.filter(r => String(r.result?.band) === String(r.reference).split(':')[0]).length;
+      const withRef = rows.filter(r => r.history != null && r.history !== '');
+      const agree = withRef.filter(r => String(r.result?.band) === String(r.history).split(':')[0]).length;
       return [
         { ok: ks != null && ks >= t.ks, name: `KS ${ks == null ? '—' : ks.toFixed(3)} (at least ${t.ks})`, detail: `${lab.length} cases with an outcome, ${lab.filter(r => r.bad).length} rejected` },
         { ok: gini != null && gini >= t.gini, name: `Gini ${gini == null ? '—' : gini.toFixed(3)} · AUC ${auc == null ? '—' : auc.toFixed(3)} (Gini at least ${t.gini})` },
@@ -335,6 +335,56 @@ const SUITES: Record<string, Suite[]> = {
   api: [],
 };
 
+// ---------- the thresholds the checks read (x.cfg.*): each belongs to the team that owns its check
+type Limit = { key: string; suite: string; name: string; kind: 'number' | 'text' | 'list'; unit: string; standard: number | string | null; max?: number };
+const LIMITS: Limit[] = [
+  { key: 'referencePath', suite: 'Reference match', name: 'Reference result is in', kind: 'text', unit: 'field', standard: 'ApplicationScoreLog' },
+  { key: 'monotonic', suite: 'Monotonic bins', name: 'Score must rise with', kind: 'list', unit: 'fields', standard: null },
+  { key: 'maxBandShare', suite: 'Score distribution', name: 'Largest band, at most', kind: 'number', unit: '%', standard: 0.8, max: 1 },
+  { key: 'ksMin', suite: 'Statistics', name: 'KS, at least', kind: 'number', unit: '0 to 1', standard: 0.2, max: 1 },
+  { key: 'giniMin', suite: 'Statistics', name: 'Gini, at least', kind: 'number', unit: '0 to 1', standard: 0.3, max: 1 },
+  { key: 'psiMax', suite: 'Statistics', name: 'PSI, at most', kind: 'number', unit: '', standard: 0.25 },
+  { key: 'backtestMin', suite: 'Statistics', name: 'Same band as history, at least', kind: 'number', unit: '%', standard: 0.95, max: 1 },
+  // its own field, not the one of Reference match: another team sets that one
+  { key: 'historyPath', suite: 'Statistics', name: 'Band in history is in', kind: 'text', unit: 'field', standard: 'ApplicationScoreLog' },
+  { key: 'labelPath', suite: 'Statistics', name: 'Outcome is in', kind: 'text', unit: 'field', standard: 'FinalDecision' },
+  { key: 'coverageMin', suite: 'Rule line coverage', name: 'Rule lines hit by a case, at least', kind: 'number', unit: '%', standard: 1, max: 1 },
+  { key: 'timeoutMs', suite: 'Resilience', name: 'Answer when something is down, within', kind: 'number', unit: 'ms', standard: 2000 },
+  { key: 'p95Ms', suite: 'Performance', name: 'p95 of the cases, at most', kind: 'number', unit: 'ms', standard: 500 },
+  { key: 'loadP95Ms', suite: 'Performance', name: 'p95 in the load test, at most', kind: 'number', unit: 'ms', standard: 1000 },
+  { key: 'loadErrorRate', suite: 'Performance', name: 'Errors in the load test, at most', kind: 'number', unit: '%', standard: 0.01, max: 1 },
+];
+const ownerOf = (suite: string) => Object.values(SUITES).flat().find(s => s.suite === suite)?.team;
+/** What one check reads of the thresholds: another value means its last result no longer counts. */
+const readBy = (cfg: any, suite: string) => sha([LIMITS.filter(l => l.suite === suite).map(l => cfg?.[l.key] ?? l.standard), cfg?.blocking?.[suite] ?? null]);
+const movedLimits = (s: { run: any; cfg: any }, list: Artifact[]) => !!s.run && list.some(a => (SUITES[a.type] || []).some(su => readBy(s.run.limits, su.suite) !== readBy(s.cfg, su.suite)));
+/** The thresholds after a change and the teams that own what is in it. An empty value goes back to the standard one. */
+function changeLimits(cur: any, values: any) {
+  if (!values || typeof values !== 'object' || Array.isArray(values) || !Object.keys(values).length) throw new ValidationError('Name the thresholds to change');
+  const next: any = { ...cur }; const changed: Record<string, { from: any; to: any }> = {}; const owners = new Set<string>();
+  const put = (at: any, k: string, name: string, to: any) => { const from = at[k] ?? null; if (to === null) delete at[k]; else at[k] = to; if (JSON.stringify(from) !== JSON.stringify(to)) changed[name] = { from, to }; };
+  for (const [k, v] of Object.entries<any>(values)) {
+    if (k === 'blocking') {                                                     // does a check stop a release: said per check, by its team
+      if (!v || typeof v !== 'object' || Array.isArray(v) || !Object.keys(v).length) throw new ValidationError('blocking names checks, each true or false');
+      next.blocking = { ...(cur?.blocking || {}) };
+      for (const [suite, on] of Object.entries<any>(v)) {
+        const team = ownerOf(suite); if (!team) throw new ValidationError(`There is no check ${suite}`);
+        if (on !== null && typeof on !== 'boolean') throw new ValidationError(`${suite}: blocking is true or false`);
+        owners.add(team); put(next.blocking, suite, `blocking ${suite}`, on);
+      }
+      continue;
+    }
+    const l = LIMITS.find(x => x.key === k); if (!l) throw new ValidationError(`There is no threshold ${k}. Thresholds: ${LIMITS.map(x => x.key).join(', ')}`);
+    const bad = (say: string) => new ValidationError(`${l.suite}, ${l.name}: ${say}`); let to = v;
+    if (v === null || v === '' || (Array.isArray(v) && !v.length)) to = null;
+    else if (l.kind === 'number') { if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || (l.max != null && v > l.max)) throw bad(l.max != null ? `give a number from 0 to ${l.max}` : 'give a number, 0 or more'); }
+    else if (l.kind === 'list') { if (!Array.isArray(v) || v.some(x => typeof x !== 'string' || !x.trim())) throw bad('give a list of field names'); to = v.map(x => x.trim()); }
+    else { if (typeof v !== 'string' || !v.trim()) throw bad('give a field name'); to = v.trim(); }
+    owners.add(ownerOf(l.suite)!); put(next, k, k, to);
+  }
+  return { next, changed, owners: [...owners] };
+}
+
 /** A small JSON-schema check: types and required fields, nested objects. */
 function schemaErrors(s: any, v: any, at = '$'): string[] {
   if (!s || typeof s !== 'object' || v === undefined) return [];
@@ -356,10 +406,17 @@ async function wsOf(projectId: string) { return (await prisma.project.findUnique
 async function latest(action: string, k: string, take = 1) {
   return prisma.auditLog.findMany({ where: { action, resource: 'product', resourceId: k }, orderBy: { createdAt: 'desc' }, take });
 }
+/** One entry of the gate, with the project and the person's teams so the audit trail of the project shows it. The state is read back from these, so a failed write is an error. */
+async function note(projectId: string, product: string, user: AuthUser, action: string, details: any) {
+  const ws = await wsOf(projectId); const teams = await (await import('../services/access.service.js')).teamNames(ws, user);
+  const fix = await (await import('../services/breakglass.service.js')).activeSession(ws, user.userId).catch(() => null);
+  await prisma.auditLog.create({ data: { workspaceId: ws, userId: user.userId, action, resource: 'product', resourceId: key(projectId, product),
+    details: { ...details, by: user.email, projectId, product, ...(teams.length && { teams }), ...(fix && { fixSession: fix.id, reason: fix.reason, ticket: fix.ticket || null }) } as any } });
+}
 async function state(projectId: string, product: string) {
   const k = key(projectId, product);
   const [run] = await latest('gate.run', k);
-  const cfg: any = (await latest('gate.config', k))[0]?.details || {};
+  const set: any = (await latest('gate.config', k))[0]?.details || {}; const cfg: any = set.limits || { ...set, ...(set.referencePath && { historyPath: set.referencePath }) };   // older entries hold the thresholds bare, with one field for both
   const signoffs = (await latest('gate.signoff', k, 50)).map(r => ({ ...(r.details as any), at: r.createdAt }));
   const loadtest = (await latest('gate.loadtest', k))[0]; const drill = (await latest('gate.drill', k))[0];
   return { run: run ? { ...(run.details as any), at: run.createdAt } : null, cfg, signoffs,
@@ -382,9 +439,15 @@ export async function gate(projectIdOrSlug: string, product: string, user: AuthU
   // the gate's roles shown with this organization's team names
   const L = await (await import('./teams.js')).teamLabels(p.workspaceId);
   const results: SuiteResult[] = results0.map((r: any) => ({ ...r, team: L[r.team] || r.team }));
+  // who only reads the project changes no threshold and records no result; a sign-off is asked of the team alone (record)
+  const writes = await assertProjectAccess(p.id, user, 'write').then(() => true, () => false);
+  const acts = (await teamsFor(user, p.id, await limitOf(p.id, product))).filter(t => writes || t !== TEAMS.OPS);
+  // the thresholds of the checks this release has; `mine` = this person may change it, as record() decides
+  const limits = LIMITS.filter(l => list.some(a => (SUITES[a.type] || []).some(su => su.suite === l.suite))).map(l => { const team = ownerOf(l.suite)!;
+    return { key: l.key, suite: l.suite, name: l.name, kind: l.kind, unit: l.unit, standard: l.standard, max: l.max ?? null, value: s.cfg[l.key] ?? null, team: L[team] || team, mine: writes && acts.includes(team as any) }; });
   return { projectId: p.id, product, artifacts: list.map(a => ({ id: a.id, type: a.type, name: a.name, changed: changed.includes(a.id), pin: a.pin ?? null })),
-    lastRun: s.run ? { at: s.run.at, by: s.run.by, ms: s.run.ms, rerun: s.run.rerun } : null, results, ...summary(results), stale: changed.length > 0 || !s.run,
-    signoffs: s.signoffs, loadtest: s.loadtest, drill: s.drill, config: s.cfg, myTeams: (await teamsFor(user, p.id, await limitOf(p.id, product))).map(t => L[t] || t),
+    lastRun: s.run ? { at: s.run.at, by: s.run.by, ms: s.run.ms, rerun: s.run.rerun } : null, results, ...summary(results), stale: changed.length > 0 || !s.run || movedLimits(s, list),
+    signoffs: s.signoffs, loadtest: s.loadtest, drill: s.drill, config: s.cfg, limits, myTeams: acts.map(t => L[t] || t),
     submitted: (await latest('gate.submitted', key(p.id, product)))[0]?.createdAt ?? null, running: running.has(key(p.id, product)), runError: lastError.get(key(p.id, product)) || null };
 }
 
@@ -415,30 +478,33 @@ async function runNow(data: RunAsk, user: AuthUser) {
     const s = await state(p.id, data.product);
     const prev: SuiteResult[] = s.run?.results || [];
     const x: any = { projectId: p.id, product: data.product, runs: runner(user.userId), cfg: s.cfg, prev: s.run, signoffs: s.signoffs, user, loadtest: s.loadtest, drill: s.drill };
-    const results: SuiteResult[] = []; const rerun: string[] = [];
+    const results: SuiteResult[] = []; const rerun: string[] = []; const ranAll = new Set<string>();
     // topics first: the regression and impact suites read the case results the expected-results suite writes
     for (const a of [...list.filter(a => a.type === 'topic'), ...list.filter(a => a.type !== 'topic')]) {
       const fresh = data.all || (data.only ? data.only.includes(a.id) : s.run?.hashes?.[a.id] !== a.hash);
+      let again = fresh;
       for (const su of SUITES[a.type] || []) {
         const old = prev.find(r => r.artifact === a.id && r.suite === su.suite);
         // sign-offs, recorded results and the regression set are read fresh every time
         const always = ['Impact', 'Performance', 'Rollback drill', 'Regression'].includes(su.suite);
-        if (!fresh && !always && old) { results.push({ ...old, reused: true }); continue; }
+        const moved = readBy(s.run?.limits, su.suite) !== readBy(s.cfg, su.suite);   // a new threshold is held against this check again
+        if (!fresh && !always && old && !moved) { results.push({ ...old, reused: true }); continue; }
+        again ||= moved;
         const t1 = Date.now(); let lines: Line[];
         try { lines = await su.run(a, x); } catch (e: any) { lines = [{ ok: false, name: `The check could not run: ${String(e?.message || e)}` }]; }
         const blocking = (s.cfg.blocking || {})[su.suite] ?? su.blocking;
         results.push({ key: `${a.id}:${su.suite}`, artifact: a.id, artifactType: a.type, artifactName: a.name, team: su.team, suite: su.suite, blocking, lines, ok: lines.every(l => l.ok), ms: Date.now() - t1, at: new Date().toISOString() });
       }
-      if (fresh) rerun.push(a.name);
+      if (fresh) ranAll.add(a.id); if (again) rerun.push(a.name);
     }
     // the regression set and the outcomes for the next impact view
     const passing: Record<string, string[]> = { ...(s.run?.passing || {}) }; const outcomes: Record<string, any> = { ...(s.run?.outcomes || {}) };
     for (const a of list.filter(a => a.type === 'topic')) {
       passing[a.id] = (await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: a.id, lastStatus: 'PASS' }, select: { id: true } })).map(c => c.id);
-      if (rerun.includes(a.name)) outcomes[a.id] = Object.fromEntries((await x.runs(a.id)).map((r: CaseRun) => [r.id, String(r.output?.outcome ?? r.output?.FinalDecision ?? '')]));
+      if (ranAll.has(a.id)) outcomes[a.id] = Object.fromEntries((await x.runs(a.id)).map((r: CaseRun) => [r.id, String(r.output?.outcome ?? r.output?.FinalDecision ?? '')]));
     }
-    const details = { projectId: p.id, product: data.product, by: user.email, ms: Date.now() - t0, rerun, hashes: Object.fromEntries(list.map(a => [a.id, a.hash])), results, passing, outcomes, ...summary(results) };
-    await prisma.auditLog.create({ data: { workspaceId: await wsOf(p.id), userId: user.userId, action: 'gate.run', resource: 'product', resourceId: k, details: details as any } });
+    const { teams: toFix, ...sum } = summary(results);                          // `teams` of an entry are the person's
+    await note(p.id, data.product, user, 'gate.run', { ms: Date.now() - t0, rerun, hashes: Object.fromEntries(list.map(a => [a.id, a.hash])), limits: s.cfg, results, passing, outcomes, toFix, ...sum });
     return gate(p.id, data.product, user);
   })();
   running.set(k, job);
@@ -449,27 +515,33 @@ async function runNow(data: RunAsk, user: AuthUser) {
 
 /** Sign off (Policy Approver: the impact as it is now), record a load test or a rollback drill (Ops), set thresholds (owning team). */
 export async function record(data: { projectId: string; product: string; kind: 'signoff' | 'loadtest' | 'drill' | 'config'; artifact?: string; suite?: string; values?: any; note?: string }, user: AuthUser) {
-  const p = await assertProjectAccess(data.projectId, user);
-  const k = key(p.id, data.product); const ws = await wsOf(p.id);
+  // a sign-off is an approver's, who may only read here; the others change what the checks say, as any change of the project
+  const p = await assertProjectAccess(data.projectId, user, data.kind === 'signoff' ? 'read' : 'write');
+  // only these four: the kind becomes the name of the entry, and gate.run or gate.submitted are not for writing by hand
+  if (!['signoff', 'loadtest', 'drill', 'config'].includes(data.kind)) throw new ValidationError('kind is signoff, loadtest, drill or config');
   let details: any; const L = await labelsOf(p.id); const of = await limitOf(p.id, data.product);
   if (data.kind === 'signoff') {
     if (!(await hasTeam(user, p.id, TEAMS.APPROVER, of))) throw new ForbiddenError(`Only ${L[TEAMS.APPROVER]} signs off the impact${of ? ` of ${of}` : ''}`);
     const s = await state(p.id, data.product);
     const r = (s.run?.results || []).find((x: any) => x.artifact === data.artifact && x.suite === 'Impact');
     if (!r) throw new ValidationError('Run the checks first');
-    details = { suite: 'Impact', artifact: data.artifact, hash: r.lines[1]?.value?.hash, by: user.email, note: data.note };
+    details = { suite: 'Impact', artifact: data.artifact, hash: r.lines[1]?.value?.hash, note: data.note };
   } else if (data.kind === 'loadtest' || data.kind === 'drill') {
-    if (!(await hasTeam(user, p.id, TEAMS.OPS))) throw new ForbiddenError(`Only ${L[TEAMS.OPS]} records load tests and rollback drills`);
-    details = { ...(data.values || {}), note: data.note, by: user.email };
+    if (!(await hasTeam(user, p.id, TEAMS.OPS, of))) throw new ForbiddenError(`Only ${L[TEAMS.OPS]} records load tests and rollback drills${of ? ` of ${of}` : ''}`);
+    if (data.kind === 'loadtest' && !(Number(data.values?.p95) > 0)) throw new ValidationError('Give the p95 of the load test in milliseconds');
+    // who, where and for which team is written by the server alone
+    details = { ...Object.fromEntries(Object.entries(data.values || {}).filter(([x]) => !['teams', 'fixSession', 'actAs', 'testingMode', 'at'].includes(x))), note: data.note };
   } else {
-    const owner = Object.values(SUITES).flat().find(s => Object.keys(data.values || {}).length && s.suite === data.suite)?.team;
-    if (owner && !(await hasTeam(user, p.id, owner, of))) throw new ForbiddenError(`Only ${L[owner] || owner} sets these thresholds`);
-    const cur = (await latest('gate.config', k))[0]?.details || {};
-    details = { ...(cur as any), ...(data.values || {}) };
+    // the thresholds themselves say which teams are asked, so a check that is not named, or named wrongly, asks them as well
+    const s = await state(p.id, data.product); const { next, changed, owners } = changeLimits(s.cfg, data.values);
+    for (const o of owners) if (!(await hasTeam(user, p.id, o, of))) throw new ForbiddenError(`Only ${L[o] || o} sets these thresholds${of ? ` of ${of}` : ''}`);
+    if (!Object.keys(changed).length) return gate(p.id, data.product, user);
+    await note(p.id, data.product, user, 'gate.config', { limits: next, ...changed, note: data.note });
+    return s.run ? runQuietly({ projectId: p.id, product: data.product }, user) : gate(p.id, data.product, user);   // the checks that read them run again
   }
-  await prisma.auditLog.create({ data: { workspaceId: ws, userId: user.userId, action: `gate.${data.kind}`, resource: 'product', resourceId: k, details } });
+  await note(p.id, data.product, user, `gate.${data.kind}`, details);
   // a sign-off or a recorded result changes those lines at once
-  return data.kind === 'config' ? gate(p.id, data.product, user) : runQuietly({ projectId: p.id, product: data.product }, user);
+  return runQuietly({ projectId: p.id, product: data.product }, user);
 }
 
 /** Refuse a release while a blocking check fails; the message names the teams. The release agent calls this too. */
@@ -479,6 +551,7 @@ export async function assertReady(projectId: string, product: string) {
   if (!s.run) throw new AppError('GATE_NOT_RUN', 'Run "Ready to go live?" first', 409);
   const stale = list.filter(a => s.run.hashes?.[a.id] !== a.hash);
   if (stale.length) throw new AppError('GATE_STALE', `Changed since the last check: ${stale.map(a => a.name).join(', ')}. Run the checks again`, 409);
+  if (movedLimits(s, list)) throw new AppError('GATE_STALE', 'The thresholds are not the ones of the last check. Run the checks again', 409);
   const sum = summary(s.run.results || []);
   if (!sum.ready) { const L = await labelsOf(projectId); throw new AppError('GATE_BLOCKED', `Not ready to go live: ${sum.blockingFailed} blocking check${sum.blockingFailed > 1 ? 's' : ''} fail. To fix: ${sum.teams.map(t => L[t] || t).join(', ')}`, 409); }
   return sum;
@@ -487,7 +560,7 @@ export async function assertReady(projectId: string, product: string) {
 export async function submit(data: { projectId: string; product: string; note?: string }, user: AuthUser) {
   const p = await assertEdit(data.projectId, user, 'products', { action: 'submit', product: data.product });
   const sum = await assertReady(p.id, data.product);
-  await prisma.auditLog.create({ data: { workspaceId: await wsOf(p.id), userId: user.userId, action: 'gate.submitted', resource: 'product', resourceId: key(p.id, data.product), details: { by: user.email, note: data.note, ...sum } as any } });
+  await note(p.id, data.product, user, 'gate.submitted', { note: data.note, ready: sum.ready, checks: sum.checks, passed: sum.passed });
   return { submitted: true, ...sum };
 }
 

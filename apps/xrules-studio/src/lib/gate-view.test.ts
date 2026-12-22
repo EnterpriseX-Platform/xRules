@@ -1,7 +1,7 @@
 // npx tsx --test src/lib/gate-view.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { oneItem, teamsIn, toFix, verdictOf, wrongIn, type GateCheck } from './gate-view';
+import { changedLimits, limitText, oneItem, teamsIn, toFix, verdictOf, wrongIn, type GateCheck, type GateLimit } from './gate-view';
 
 const c = (key: string, team: string, ok: boolean, blocking = true): GateCheck => ({ key, team, ok, blocking, artifact: 'a', artifactType: 'topic', suite: key, lines: [{ ok, name: `${key} line` }] });
 const order = ['Risk', 'Validation', 'Ops'];
@@ -20,4 +20,12 @@ test('checks of one item need no column that names it on every row', () => {
 test('the verdict', () => {
   assert.equal(verdictOf(undefined), null); assert.equal(verdictOf({ running: true, ready: true })!.text, 'Checking'); assert.equal(verdictOf({})!.text, 'Not checked yet');
   assert.equal(verdictOf({ lastRun: {}, ready: false, blockingFailed: 2 })!.text, '2 to fix'); assert.equal(verdictOf({ lastRun: {}, ready: true, stale: true })!.tone, 'attn'); assert.equal(verdictOf({ lastRun: {}, ready: true, stale: false })!.text, 'Ready');
+});
+test('thresholds: shares in percent, only what changed is sent, an emptied box is the standard again', () => {
+  const l = (o: Partial<GateLimit>): GateLimit => ({ key: 'k', suite: 'S', name: 'N', kind: 'number', unit: 'ms', standard: 500, max: null, value: null, team: 'Ops', mine: true, ...o });
+  const all = [l({ key: 'ms' }), l({ key: 'share', unit: '%', standard: 0.8, max: 1, value: 0.07 }), l({ key: 'words', kind: 'list', unit: 'fields', standard: null }), l({ key: 'field', kind: 'text', unit: 'field', standard: 'A' })];
+  assert.equal(limitText(all[1], 0.07), '7'); assert.equal(limitText(all[2], ['a', 'b']), 'a, b'); assert.equal(limitText(all[2], null), '');
+  assert.deepEqual(changedLimits(all, { ms: '500', share: '7', words: '', field: 'A' }), { values: {}, wrong: [] });
+  assert.deepEqual(changedLimits(all, { ms: '900', share: '55', words: 'income, , age', field: 'B' }), { values: { ms: 900, share: 0.55, words: ['income', 'age'], field: 'B' }, wrong: [] });
+  assert.deepEqual(changedLimits(all, { ms: '', share: ' ' }), { values: { share: null }, wrong: [] }); assert.deepEqual(changedLimits(all, { ms: 'fast', share: '101' }), { values: {}, wrong: ['ms', 'share'] });
 });

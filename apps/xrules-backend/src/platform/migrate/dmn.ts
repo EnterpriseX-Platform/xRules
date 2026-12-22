@@ -68,10 +68,10 @@ export const dmn: Importer = {
   detect: (text: string) => /<(\w+:)?definitions[^>]*(omg\.org\/spec\/DMN|dmn)/i.test(text.slice(0, 4000)),
   assumptions: [
     'A <definitions> document in the DMN 1.1–1.3 namespace; decisions are <decision> elements with a <decisionTable> or <literalExpression>.',
-    'A decision\'s output name is its variable name (or the decision name); table input columns read the word named by their inputExpression text.',
+    'A decision\'s output name is its variable name (or the decision name); table input columns read the data field named by their inputExpression text.',
     'Hit policies: UNIQUE, FIRST and ANY map as they are; PRIORITY maps to FIRST in row order; COLLECT, RULE ORDER and OUTPUT ORDER map to COLLECT (aggregations are reported as partial).',
     'The DRD orders the steps: every decision runs after the decisions it requires (informationRequirement/requiredDecision).',
-    'Names with spaces become data paths with underscores; the original name is kept as the word.',
+    'Names with spaces become data paths with underscores; the original name is kept as the name of the data field.',
   ],
   parse(text: string, opts: { name?: string } = {}): ImportPlan {
     const root = parseXml(text); const defs = all(root, 'definitions')[0];
@@ -111,7 +111,7 @@ export const dmn: Importer = {
     }
     for (const x of all(defs, 'businessKnowledgeModel')) row(x.attrs.name || x.attrs.id, 'business knowledge model', '-', 'unmapped', 'BKMs are not imported; inline the logic in the decision');
     for (const x of all(defs, 'decisionService')) row(x.attrs.name || x.attrs.id, 'decision service', '-', 'unmapped', 'the product API serves the whole product');
-    for (const x of all(defs, 'inputData')) row(x.attrs.name, 'input data', `word "${x.attrs.name}"`, 'mapped');
+    for (const x of all(defs, 'inputData')) row(x.attrs.name, 'input data', `data field "${x.attrs.name}"`, 'mapped');
     for (const x of all(defs, 'knowledgeSource')) row(x.attrs.name || x.attrs.id, 'knowledge source', '-', 'partial', 'kept in the report only');
     // DRD order: required decisions first
     const order: string[] = []; const seen = new Set<string>();

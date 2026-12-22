@@ -31,7 +31,7 @@ answers a call, and a decision with a failed step is an error, not a decision (d
 | Project | A line of business. Its role says who can open it and who may change anything in it | Organization |
 | Product | What is decided for one offer: steps, outcomes, cases. The unit of work | Project |
 | Step | A place in the product's order; holds rules, a flow, or a link to a shared rule | Product |
-| Rule | Table, calculation, script, lookup, scorecard, model call, AI step. Draft plus numbered versions | Product, or shared |
+| Rule | Decision table, decision tree, calculation, script, lookup, scorecard, model call, AI agent, rule flow, next best offer. Draft plus numbered versions | Product, or shared |
 | Shared rule | A rule used by many products: the same rules, a changed copy, or its own | Project |
 | Data | Words (a business name for a field), lists of values, reasons, data sets | Project |
 | Setting | A number per product (a cut-off). A live setting changes by request, without a release | Project |
@@ -46,20 +46,29 @@ the old table names.
 
 ## 3. The guided path
 
-A product page has seven steps. Each shows what is still missing and whose turn it is; none is locked.
+A new product is set up in seven steps, shown only while it has no rules. After that the page has four tabs, the way to
+live: **Rules**, **Test**, **Approval**, **Go live**. A finished tab carries a tick. **Set up**, in the "…" menu, opens what is set
+once: Data, Outcomes & reasons, Steps, Product details.
+
+The backend answers the same seven steps before and after. Each says what is still missing and whose turn it is; none is
+locked.
 
 | Step | Done when | Whose turn |
 |---|---|---|
-| 1 Data | The product reads at least one word | Author |
+| 1 Data | The product reads some data, and nothing it asked for is still missing | Author; Integration for data that was asked for |
 | 2 Outcomes & reasons | Reasons exist | Author |
 | 3 Steps | The product has its steps | Author |
-| 4 Rules | Every step has a rule, or is marked not used | Author |
+| 4 Rules | Every step has a rule, and no rule is empty | Author |
 | 5 Test | There are cases and all pass | Author |
 | 6 Approval | Sent, signed off where a team validates, approved by someone else | Validation, then the approver |
-| 7 Go live | In a release, and the release is live in the last environment of the path | Ops / Release |
+| 7 Go live | Something is approved. Where a release is live: a release holds all that is approved, and it is live in the last environment of the path | Ops / Release |
 
-State in the header, from the same answer (`GET /platform/journey/:topicId`): Draft → Testing → In review → Approved →
-Released → Live in *environment*.
+Beside the name stand the state, whose turn it is and what callers get, from the same answer (`GET /platform/journey/:topicId`):
+Draft → Testing → In review → Approved → Released → Live ("Live in *environment*" when a release answers). Without a live
+release, Approved goes straight to Live.
+
+A waiting product is locked: steps, rules, settings, name, retire. Shared reasons, data fields and lists stay editable; whoever
+changes one is told first which waiting products have to be sent again.
 
 ## 4. Who may do what
 
@@ -67,19 +76,20 @@ Three questions, in this order. The first "no" ends it.
 
 1. **Project role** (Project settings): can this person open the project, and may they change anything in it?
    A team never widens this.
-2. **Team right**: area × action, in the projects and products the team works in (Settings › Teams).
-   A person in no team is decided by the project role alone.
+2. **Team right**: area × action, in the projects and products the team works in (Admin › Teams).
+   For a person in no team, the project role decides edits; approving, signing off and proposing live values need the mark an
+   administrator sets on the person.
 3. **Separation of duties**: never your own request, tests green, signed off when a team validates that area, unchanged
    since it was sent.
 
 | Area | Holds | Standard editors | Standard approvers |
 |---|---|---|---|
-| Products | Products, their steps, rules, flows inside them, settings, cases | Credit Policy | Policy Approver |
-| Shared rules | Rules outside a product, links to them | Credit Policy | Policy Approver |
+| Products | Products, their steps, rules, flows inside them, links to shared rules, settings, cases | Credit Policy | Policy Approver |
+| Shared rules | Rules outside a product | Credit Policy | Policy Approver |
 | Models | Models, scorecards, adaptive models | Risk Modeling (Model Validation signs off) | Policy Approver |
-| Data | Words, lists of values, reasons, data sets | Credit Policy, Architecture | no approval |
+| Data | Words, lists of values, reasons, data sets | Credit Policy, Architecture | none of its own; a changed list or reason is approved with the products that read it |
 | Integration | Flows, APIs, connections, triggers | Architecture | Architecture, Ops / Release |
-| Release | Releases, environments, promote, roll back, import | Ops / Release | Policy Approver (roll back) |
+| Release | Releases, environments, promote, roll back, import | Ops / Release | Policy Approver (roll back, and promotion to a stage that asks for approval) |
 | Live settings | Live values | Credit Policy proposes | Policy Approver |
 | Audit | Change history, evidence | | Audit / Management reads |
 
@@ -96,14 +106,28 @@ refused. A new write path uses these; `assertProjectAccess(..., 'write')` alone 
 | Decision | Authors | Products, Rules, Shared rules, Data, Test results, Simulations. More: Compare products, Settings, Data sets, Next best offer, Strategy optimiser, Why this result, Rule templates, Dependency map, Tools, Project settings |
 | Model Lab | Modelers, validators | Models, Scorecards, Adaptive, Backtests, Sign-off |
 | Approvals | Approvers | Approvals; Test results for a reviewer without Decision |
-| Integration | Architects | Decision APIs, Flows, Data sets, Connections, Triggers, API keys, Webhooks. More: Jobs |
+| Integration | Architects | Decision APIs, Flows, Data sets, Data flows, Connections, Triggers, API keys, Webhooks. More: Jobs |
 | Release Center | Operators | Releases (with the environments), Live settings. More: Ready to go live?, Release units, Export / Import |
 | Monitor | Everyone | Overview, Live decisions, Dashboards, Data health, Alerts, API traffic. More: Executions across projects |
 | Audit | Auditors | Change history, Decision traces, Evidence pack, All calls |
 | Admin | Administrators | Projects, People, Teams, Sign-in, Safety, AI models. More: Organization, Areas and actions, Apps, Deleted items |
 
-My work collects what waits for the person, over all apps. Menus come from `lib/apps.ts`.
+My work collects what waits for the person, over all apps. Help, in the user menu, shows `docs/user-guide.md`, built into the
+Studio. Menus come from `lib/apps.ts`.
 
 ## 6. What is real
 
-STATUS-TABLE
+Read from the code, item by item, against three plans: easier to use, the features studied in other decision platforms, and
+roles inside one project. *Real* means it works through to the end and the server enforces it.
+
+| Part | Real | Partly: what is missing | Not there |
+|---|---|---|---|
+| Build | Products, all rule kinds, formula suggestions, shared rules, comparing products, a product from another, Excel in and out | A product from a description only picks a template by its words. The tree is a list, not a drawing. Scorecards have no automatic bins. The AI helper reads text, not Word or PDF | Start and end dates on rules and lines. Customer segments used again |
+| Check | Cases, case import, from a failing case to its line, simulation on the engine, versions side by side, swap set, champion and challenger, optimiser | Live decisions can be replayed, not saved as cases. Money figures come from typed percentages, not from tables of assumptions | Regulatory limits and review workload |
+| Approve | Own work is never approved by its maker, for rules, products, models, scorecards, offers, live settings and promotions; sign-off; locking; comments | Models: a request is made by a person, not when training ends | |
+| Release | Releases, single units, promotion path, go-live checks, roll back, freeze days, export and import | An import shows the values per environment and does not write them | Lookup tables per environment |
+| Connect | Decision APIs, flows, data flows, Oracle, PostgreSQL, REST, Kafka, webhooks, strategy XML and DMN import, PMML and scikit-learn models | Each product has its own field names under the common envelope. Field mapping needs a prepared file. Data kept in the memory of one server | Importers for other rule engines and Excel rule workbooks. Running beside an old engine. Ready connectors to a bureau or core banking. Calls answered later. ONNX |
+| Watch | Decisions, why this result, dashboards, data health, alerts, change history, evidence pack | A live decision's trace does not link to its rule line | Running one failed step again. A letter for the customer |
+| People | Teams, area × action, custom areas, act as another person, time-limited fixes, sign-in per organization | Reading is limited by team only for models, scorecards, releases and audit. Tabs are the same for every team | Two-step sign-in for an organization's own people. Tasks handed to a case system |
+
+Not proven by code alone: sign-in against a real directory, and the pages of Monitor under real traffic.

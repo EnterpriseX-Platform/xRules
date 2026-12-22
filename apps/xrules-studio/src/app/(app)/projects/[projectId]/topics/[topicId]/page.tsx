@@ -17,6 +17,7 @@ import { ProductState, finishedTabs } from '@/components/topic/ProductBar';
 import { TestPanel } from '@/components/test/TestPanel';
 import { Segments } from '@/components/test/Segments';
 import { SETUP_STEPS, patchQuery, stepOf, type ProductStep } from '@/lib/product-address';
+import { PendingLock } from '@/components/PendingLock';
 import { TopicMap } from '@/components/topic/TopicMap';
 import { GoLiveStep } from '@/components/topic/GoLive';
 import { TopicRipple } from '@/components/topic/TopicRipple';
@@ -65,13 +66,15 @@ export default function TopicPage() {
   if (!t) return null;
   const ds: any[] = items;
   const may = canDo('products', 'edit', { product: t.product, topicId });
+  // what was sent for approval stays as it was sent (the server refuses the rest); its cases and its baseline may still change
+  const waits = !!t.approval?.review; const mayEdit = may && !waits;
   const hasRules = ds.length > 0;
   // without a tab in the address: the one the person's team works on; a rule or a search in the address belongs to Rules
   const step = stepOf(sp?.get('step'), view, hasRules, ['find', 'failing', 'show', 'map'].some(k => sp?.get(k)) ? 'rules' : startStep((area, act) => canDo(area, act, { product: t.product, topicId })));
   const pick = (s: ProductStep) => router.replace(`${base}?step=${s}`, { scroll: false });
   const setup = hasRules && SETUP_STEPS.includes(step); const jstep = (step === 'details' ? 'steps' : step) as JourneyStep;
   const products = Array.from(new Set(((allTopics as any[]) || []).map((x: any) => x.product).filter(Boolean))) as string[];
-  const form = (parts: Part[]) => <TopicSettingsForm parts={parts} projectId={projectId} topic={t} canWrite={may} products={products}
+  const form = (parts: Part[]) => <TopicSettingsForm parts={parts} projectId={projectId} topic={t} canWrite={mayEdit} products={products}
     onProduct={v => setProduct.mutate(v)} onSave={v => setSettings.mutate(v)} error={setSettings.error ? String((setSettings.error as any).message) : null} />;
   const cs = caseSummary(cases as any[]);
   // the journey says what is done; until it arrives, what the page already knows
@@ -86,12 +89,12 @@ export default function TopicPage() {
 
   return (
     <div className="page-pad">
-      <PageHead title={<EditableName name={t.name} canEdit={may} label="Product name" onSave={async n => { await api.post(`/platform/topics/${topicId}/update`, { name: n }); qc.invalidateQueries({ queryKey: ['topic', topicId] }); }} />}
+      <PageHead title={<EditableName name={t.name} canEdit={mayEdit} label="Product name" onSave={async n => { await api.post(`/platform/topics/${topicId}/update`, { name: n }); qc.invalidateQueries({ queryKey: ['topic', topicId] }); }} />}
         status={<>
           {st && !hasRules && <Status tone={tone}>{st.label}</Status>}
-          {hasRules && journey && <ProductState journey={journey} />}
-          {hasRules && <NotApprovedStatus approval={t.approval} projectId={projectId} onOpen={() => pick('approval')} />}
-          {st?.waitingOn && !hasRules && !(t.approval?.changed && t.approval.review) && <span className="text-[13px] text-[#525252]">Waiting on <b className="font-semibold text-[#161616]">{st.waitingOn}</b></span>}
+          {hasRules && journey && <ProductState journey={journey} waits={waits} />}
+          {hasRules && <NotApprovedStatus approval={t.approval} onOpen={() => pick('approval')} />}
+          {st?.waitingOn && !hasRules && !waits && <span className="text-[13px] text-[#525252]">Waiting on <b className="font-semibold text-[#161616]">{st.waitingOn}</b></span>}
           {all.total ? <span title={all.total > cs.total ? `${cs.total} of the product, ${all.total - cs.total} of its rules` : undefined}><PassCount pass={all.pass} total={all.total} ran={!!all.run} suffix="cases pass" /></span> : <span className="text-[13px] text-[#525252]">No cases</span>}
           {/* every run is made as of this date: said wherever the answers are read; today is not worth a word */}
           {t.settings?.decisionDate && <span className="text-[13px] text-[#525252]">Decision date {fmtDate(t.settings.decisionDate)}</span>}
@@ -104,23 +107,24 @@ export default function TopicPage() {
           { label: 'Ready to go live?', href: `/p/${projectId}/go-live?product=${encodeURIComponent(t.product || '')}`, hidden: !t.product },
           { label: 'Save as baseline', hidden: !may || !hasRules, onClick: () => { keepBaseline.reset(); setBaselining(true); } },
           { label: 'New product from this', hidden: !canDo('products'), onClick: () => setCloning(true) },
-          { label: 'Retire product', danger: true, hidden: !may, disabled: retire.isPending, onClick: () => retire.mutate() },
+          { label: 'Retire product', danger: true, hidden: !mayEdit, disabled: retire.isPending, onClick: () => retire.mutate() },
         ]}
         primary={step === 'cases' ? <span ref={setHeadSlot} className="flex" /> : undefined}
         tabs={hasRules ? tabs : undefined} tab={setup ? 'setup' : step} onTab={k => pick(k === 'setup' ? step : k as ProductStep)}
         lifecycle={hasRules ? undefined : <StepBar current={jstep} done={done} onPick={pick} />} />
+      {waits && <PendingLock projectId={projectId} targetType="topic" targetId={topicId} />}
       {retire.error && <div className="mb-4" role="alert"><Notice kind="error">{`${t.name} was not retired: ${String((retire.error as any).message)}`}</Notice></div>}
 
       {setup && <div className="mb-4"><Segments label="Set up" value={step} onChange={pick} options={[{ value: 'data', label: 'Data' }, { value: 'reasons', label: 'Outcomes & reasons' }, { value: 'steps', label: 'Steps' }, { value: 'details', label: 'Product details' }]} /></div>}
       {step === 'data' && <DataStep projectId={projectId} topic={t} canWrite={may} />}
-      {step === 'reasons' && <ReasonsStep projectId={projectId} topic={t} canWrite={may} settings={form(['noReason', 'outputs'])} />}
-      {step === 'steps' && <StepsStep topic={t} canWrite={may} settings={hasRules ? undefined : form(['product', 'date'])} onOpenRules={() => pick('rules')} />}
+      {step === 'reasons' && <ReasonsStep projectId={projectId} topic={t} canWrite={mayEdit} settings={form(['noReason', 'outputs'])} />}
+      {step === 'steps' && <StepsStep topic={t} canWrite={mayEdit} settings={hasRules ? undefined : form(['product', 'date'])} onOpenRules={() => pick('rules')} />}
       {step === 'details' && <section className="max-w-[640px]">
         <h2 className="m-0 mb-2 text-[16px] text-[#161616]">Product details</h2>
         {form(['product', 'date'])}
         <div className="mt-3 text-[14px] text-[#525252]"><EnvLine projectId={projectId} /></div>
       </section>}
-      {step === 'rules' && <TopicMap projectId={projectId} topic={t} now={journey?.items} canWrite={may} onSimulate={() => pick('cases')} />}
+      {step === 'rules' && <TopicMap projectId={projectId} topic={t} now={journey?.items} canWrite={mayEdit} canTest={may} onSimulate={() => pick('cases')} />}
       {step === 'cases' && <TestPanel projectId={projectId} topic={t} canWrite={may} headSlot={headSlot} onSaveBaseline={may ? () => { keepBaseline.reset(); setBaselining(true); } : undefined} />}
       {step === 'approval' && <TopicRipple projectId={projectId} topic={t} journey={journey} onCases={() => pick('cases')} onGoLive={() => pick('golive')} />}
       {step === 'golive' && <GoLiveStep projectId={projectId} topic={t} journey={journey} onPick={pick} />}
@@ -161,7 +165,7 @@ function TopicSettingsForm({ parts, projectId, topic, canWrite, products, onProd
   const show = (v: any, empty: string) => <div className="h-10 flex items-center text-[14px] text-[#161616]">{v || empty}</div>;
   const out = (k: 'decision' | 'result' | 'reasons' | 'reasonText', title: string) => (
     field(`tp-out-${k}`, title, <>
-      {canWrite ? <ValueCombo block id={`tp-out-${k}`} className={box} value={o[k] ? label(o[k]) : ''} placeholder="No word" ariaLabel={title} values={words} onChange={v => onSave({ outputs: { [k]: pathOf(v) } })} /> : show(o[k] && label(o[k]), 'No word')}
+      {canWrite ? <ValueCombo block id={`tp-out-${k}`} className={box} value={o[k] ? label(o[k]) : ''} placeholder="No field" ariaLabel={title} values={words} onChange={v => onSave({ outputs: { [k]: pathOf(v) } })} /> : show(o[k] && label(o[k]), 'No field')}
     </>)
   );
   return (

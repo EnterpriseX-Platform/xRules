@@ -39,7 +39,7 @@ export function TraceDetail({ projectId, ev }: { projectId: string; ev: { kind: 
               {s.lines?.length ? <div className="text-[13px] text-[#525252]">Lines {s.lines.join(', ')} matched</div> : null}
               {s.added?.length ? <div className="text-[13px]">Added <span className="font-mono">{s.added.join(', ')}</span></div> : null}
               {s.cleared?.length ? <div className="text-[13px]">Cleared <span className="font-mono">{s.cleared.join(', ')}</span></div> : null}
-              {s.decision ? <div className="text-[13px]">Set the decision to {s.decision}</div> : null}
+              {s.decision ? <div className="text-[13px]">Set the outcome to {s.decision}</div> : null}
               {s.error ? <div className="text-[13px] text-[#da1e28]">{s.error}</div> : null}
             </div>
           </li>))}</ol>

@@ -110,12 +110,13 @@ const none = (v: any) => v === undefined || v === null || v === '';
 const pairs = (a: any, b: any, name: (k: string) => string): Listed[] => Array.from(new Set([...Object.keys(b || {}), ...Object.keys(a || {})])).filter(k => JSON.stringify(a?.[k] ?? null) !== JSON.stringify(b?.[k] ?? null))
   .map(k => ({ name: name(k), ...(none(a?.[k]) ? { change: 'added' as const, to: b[k] } : none(b?.[k]) ? { change: 'removed' as const, from: a[k] } : { change: 'changed' as const, from: a[k], to: b[k] }) }));
 const SET: Record<string, string> = { topN: 'Offers given at most', keyPath: 'Customer key' }; const CONTACT: Record<string, string> = { maxOffers: 'Contacts at most', days: 'Contacts counted over days', cooldownDays: 'Days before the same offer again' };
-/** A change of an offer set, or of the names a model reads its input by (backend platform/model-changes.ts). */
+const byName = (xs: any) => Object.fromEntries((Array.isArray(xs) ? xs : []).map((x: any) => { const { name, ...rest } = x || {}; return [name, rest]; }));
+/** A change of an offer set, of the predictors an adaptive model scores by, or of the names a model reads its input by (backend platform/model-changes.ts). */
 function modelRows(s: any): Listed[] {
   const a = s.before || {}, b = s.after || {}; const of = (x: any): any[] => (Array.isArray(x) ? x : []); const was = of(a.offers), now = of(b.offers); const say = (o: any) => `Offer ${o.name || o.code}`;
   return [...pairs({ topN: a.topN, keyPath: a.keyPath }, { topN: b.topN, keyPath: b.keyPath }, k => SET[k]), ...pairs(a.contact, b.contact, k => CONTACT[k] || sayName(k)),
     ...now.flatMap((o): Listed[] => { const old = was.find(x => x.code === o.code); return old ? pairs(old, o, k => `${say(o)}: ${sayName(k).toLowerCase()}`) : [{ name: say(o), change: 'added', to: o }]; }),
-    ...was.filter(o => !now.some(x => x.code === o.code)).map((o): Listed => ({ name: say(o), change: 'removed', from: o })), ...pairs(a.inputMap, b.inputMap, k => `Input ${k}`)];
+    ...was.filter(o => !now.some(x => x.code === o.code)).map((o): Listed => ({ name: say(o), change: 'removed', from: o })), ...pairs(byName(a.predictors), byName(b.predictors), k => `Predictor ${k}`), ...pairs({ prior: a.prior }, { prior: b.prior }, () => 'Starting propensity'), ...pairs(a.inputMap, b.inputMap, k => `Input ${k}`)];
 }
 /** What a scorecard version gives back and the version its segments run, beside the version callers get: the points alone do not show it. */
 export function contractRows(r: { targetType: string; snapshot?: any }): Listed[] {
@@ -131,7 +132,9 @@ export function versionRows(r: { targetType: string; snapshot?: any }): Listed[]
   const now = new Map(plain(s.metrics || s.summary)), was = new Map(plain(s.liveMetrics || s.liveSummary));
   const figures = Array.from(new Set(Array.from(now.keys()).concat(Array.from(was.keys())))).filter(k => now.get(k) !== was.get(k)).map(k => ({ name: sayName(k), ...(!was.has(k) ? { change: 'added' as const, to: now.get(k) } : !now.has(k) ? { change: 'removed' as const, from: was.get(k) } : { change: 'changed' as const, from: was.get(k), to: now.get(k) }) }));
   const names = Array.isArray(s.features) ? s.features.map((f: any) => (typeof f === 'string' ? f : f?.name || f?.path)).filter(Boolean) : [];
-  const out = [...figures, ...(s.algorithm ? [{ name: 'Algorithm', change: 'added' as const, to: String(s.algorithm) }] : []), ...(names.length ? [{ name: 'Reads', change: 'added' as const, to: names.join(', ') }] : [])];
+  // the settings that count beside the version belong to the model: with a version live, callers have them already
+  const first = s.liveVersion ? [] : [...pairs({}, s.inputMap, k => `Input ${k}`), ...pairs({}, byName(s.scoredBy), k => `Predictor ${k}`), ...pairs({}, { prior: s.prior }, () => 'Starting propensity')];
+  const out = [...figures, ...(s.algorithm ? [{ name: 'Algorithm', change: 'added' as const, to: String(s.algorithm) }] : []), ...(names.length ? [{ name: 'Reads', change: 'added' as const, to: names.join(', ') }] : []), ...first];
   return out.length ? out : null;
 }
 /** What the approval takes along with the change: lists, reasons and settings it reads that changed since they were last approved. */

@@ -11,13 +11,13 @@ import { AppError } from '../utils/errors.js';
 
 /** A condition names a group or a counted word the lists in use do not hold: a run on approved content (strict) stops, never "no match".
  *  Any other run goes on with no match and notes it, so a test run says it before a caller meets it. */
-class NotHeldError extends AppError { constructor(what: string) { super('NOT_HELD', `${what} is not among the lists and words this decision is worked out with`, 500); } }
+class NotHeldError extends AppError { constructor(what: string) { super('NOT_HELD', `${what} is not among the lists and data this decision is worked out with`, 500); } }
 const NOTED = new AsyncLocalStorage<Set<string>>();
 /** Collects in `notes` what conditions name and nobody holds, also in the rules that are called from here. */
 export const noting = <T>(notes: Set<string>, fn: () => T): T => NOTED.run(notes, fn);
 export const isNoting = () => !!NOTED.getStore();
 /** The notes as warnings of a step (platform/testing.ts shows those). */
-export const notedAs = (notes: Set<string>) => [...notes].map(what => ({ line: 0, word: '', message: `${what} is not among the lists and words, so its condition never matches` }));
+export const notedAs = (notes: Set<string>) => [...notes].map(what => ({ line: 0, word: '', message: `${what} is not among the lists and data, so its condition never matches` }));
 function notHeld(what: string) { if (!CTX) return; if (CTX.strict) throw new NotHeldError(what); NOTED.getStore()?.add(what); }
 
 // The decision date: "today", "days since", "N days ago" read it; a topic or a test case sets it, else the real date.
@@ -72,7 +72,7 @@ function resolveAll(path: string): Entry[] {
 }
 const hasList = (p: string) => p.includes('[]');
 function aggValue(path: string, must = true): any {
-  const a = CTX?.aggs?.[path]; if (!a || !a.list) { if (must) notHeld(`The word "${path.replace(/^@/, '')}"`); return undefined; }
+  const a = CTX?.aggs?.[path]; if (!a || !a.list) { if (must) notHeld(`The data field "${path.replace(/^@/, '')}"`); return undefined; }
   const list = String(a.list).endsWith('[]') ? String(a.list) : `${a.list}[]`;
   const rel = (f: string) => (f.startsWith(list + '.') ? f.slice(list.length + 1) : f);
   const vals: number[] = [];

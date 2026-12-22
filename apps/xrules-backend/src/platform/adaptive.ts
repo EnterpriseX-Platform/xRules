@@ -202,17 +202,20 @@ async function checkModels(projectId: string, set: NboCfg): Promise<NboCfg> {
   return set;
 }
 
+/** The content of an offer set as it may be stored: every offer with a code, and models of its own organization. */
+export const checkedSet = (projectId: string, c: any) => checkModels(projectId, checkSet(c));
+
 export async function createSet(body: { projectId: string; name: string } & Partial<NboCfg>, user: AuthUser) {
   if (!body?.projectId || !body?.name) throw new ValidationError('projectId and name are required');
   const p = await assertEdit(body.projectId, user, 'models'); body = { ...body, projectId: p.id };
-  const m = await prisma.model.create({ data: { projectId: body.projectId, name: body.name, slug: `${slug(body.name)}-${Date.now().toString(36)}`, type: 'ML', config: (await checkModels(p.id, checkSet(body))) as any, createdById: user.userId, status: 'ACTIVE' } });
+  const m = await prisma.model.create({ data: { projectId: body.projectId, name: body.name, slug: `${slug(body.name)}-${Date.now().toString(36)}`, type: 'ML', config: (await checkedSet(p.id, body)) as any, createdById: user.userId, status: 'ACTIVE' } });
   await log(m, user, 'model.create', { type: 'offer set', offers: (body.offers || []).length });
   return getSet(m.id, user);
 }
 
 export async function updateSet(id: string, body: Partial<NboCfg> & { name?: string }, user: AuthUser) {
   const m = await modelOf(id, 'nbo'); await assertEditItem('model', id, user);
-  const next = await checkModels(m.projectId, checkSet({ ...cfgOf(m), ...body }));
+  const next = await checkedSet(m.projectId, { ...cfgOf(m), ...body });
   // offers that callers get change with an approval; the name is not part of an answer
   const waits = await (await import('./model-changes.js')).holdChange(m, next as any, user); if (waits && (!body.name || body.name === m.name)) return getSet(id, user);
   await prisma.model.update({ where: { id }, data: { name: body.name || m.name, ...(!waits && { config: next as any }) } });

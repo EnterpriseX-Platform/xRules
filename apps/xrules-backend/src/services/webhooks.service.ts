@@ -49,6 +49,21 @@ async function assertManage(workspaceId: string, ruleIds: string[] | undefined, 
   for (const pid of new Set(rules.map(r => r.projectId))) await assertRight(pid, user, 'integration', 'edit');
 }
 
+/**
+ * One entry in every project whose rules the webhook listens to (or did, `was`), so their audit trails show it; one of the whole
+ * organization, like its other settings, where it hears every rule. The address can carry a secret: only its host is kept.
+ */
+async function log(w: any, user: AuthUser, action: string, meta: any = {}, was?: string[]) {
+  const gov = await import('./governance.service.js'); const lists: string[][] = [w.ruleIds || [], ...(was ? [was] : [])];
+  let host = ''; try { host = new URL(w.url).host; } catch { /* an address of before the check */ }
+  const about = { name: w.name, host, events: w.events, active: w.active, ...meta };
+  const rules = lists.every(l => l.length) ? await prisma.rule.findMany({ where: { id: { in: lists.flat() } }, select: { projectId: true, name: true } }) : [];
+  for (const pid of new Set(rules.map(r => r.projectId))) await gov.audit(pid, user, action, 'webhook', w.id, { ...about, rules: rules.filter(r => r.projectId === pid).map(r => r.name) });
+  if (rules.length) return;
+  const teams = await (await import('./access.service.js')).teamNames(w.workspaceId, user);
+  await gov.auditWorkspace(w.workspaceId, user.userId, action, w.id, { ...about, ...(teams.length && { teams }) });
+}
+
 export async function create(
   data: { workspaceId: string; name: string; url: string; events: string[]; ruleIds?: string[] },
   user: AuthUser,
@@ -66,6 +81,7 @@ export async function create(
       workspaceId: data.workspaceId,
     },
   });
+  await log(w, user, 'webhook.create');
   return fmt(w, true); // include secret one time
 }
 
@@ -77,7 +93,10 @@ export async function update(id: string, data: any, user: AuthUser) {
   if (data.url !== undefined && data.url !== w.url) await assertOutbound(data.url, { unknownOk: true });
   const u: any = {};
   for (const k of ['name', 'url', 'events', 'active', 'ruleIds']) if (data[k] !== undefined) u[k] = data[k];
-  return fmt(await prisma.webhook.update({ where: { id }, data: u }));
+  const fields = Object.keys(u).filter(k => JSON.stringify((w as any)[k] ?? null) !== JSON.stringify(u[k] ?? null)); const was = w.ruleIds;
+  const now = await prisma.webhook.update({ where: { id }, data: u });
+  if (fields.length) await log(now, user, 'webhook.update', { fields }, was);
+  return fmt(now);
 }
 
 export async function remove(id: string, user: AuthUser) {
@@ -85,6 +104,7 @@ export async function remove(id: string, user: AuthUser) {
   if (!w) throw new NotFoundError('Webhook');
   await assertManage(w.workspaceId, w.ruleIds, user);
   await prisma.webhook.delete({ where: { id } });
+  await log(w, user, 'webhook.delete');
 }
 
 // Dispatcher: send an event to all matching webhooks. Fire-and-forget.

@@ -80,7 +80,7 @@ export function TopicRipple({ projectId, topic, onCases, onGoLive, journey }: { 
   );
   const history = past.length ? requests(past) : undefined; const historyLabel = `Past requests (${past.length})`;
   const waitN = waiting.length + (asked ? 1 : 0);
-  const waitingBlock = waitN > 0 && <section><h2 className="m-0 mb-2 text-[16px] text-[#161616]">Waiting for approval · {waitN}{journey?.steps.approval.waitingOn && <span className="text-[14px] text-[#525252]"> · waiting on {journey.steps.approval.waitingOn}</span>}</h2>
+  const waitingBlock = waitN > 0 && <section><h2 className="m-0 mb-2 text-[16px] text-[#161616]">{/* a product that waits says so, and who has to act, under the tabs */}{asked ? 'Requests' : 'Waiting for approval'} · {waitN}{!asked && journey?.steps.approval.waitingOn && <span className="text-[14px] text-[#525252]"> · waiting on {journey.steps.approval.waitingOn}</span>}</h2>
     {open.length ? requests(open) : <div className="bg-white border border-[#e0e0e0] px-4 py-3 text-[14px]">{[...(asked ? ['The product itself'] : []), ...waiting.map(d => d.name)].join(', ')}</div>}</section>;
 
   if (!changed.length && !itself) return (

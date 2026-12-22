@@ -28,3 +28,25 @@ export function verdictOf(g?: { lastRun?: unknown; ready?: boolean; stale?: bool
   if (!g.ready) return { tone: 'fail', text: `${g.blockingFailed || 0} to fix` };
   return g.stale ? { tone: 'attn', text: 'Changed since checked' } : { tone: 'pass', text: 'Ready' };
 }
+
+/** A threshold of a check. A share is kept as 0 to 1 and shown in percent; `value` null = the standard one counts. */
+export interface GateLimit { key: string; suite: string; name: string; kind: 'number' | 'text' | 'list'; unit: string; standard: number | string | null; max: number | null; value: number | string | string[] | null; team: string; mine: boolean }
+export function limitText(l: GateLimit, v: GateLimit['value']): string {
+  if (v == null) return '';
+  if (Array.isArray(v)) return v.join(', ');
+  return l.unit === '%' ? String(Number((Number(v) * 100).toFixed(6))) : String(v);
+}
+/** What was typed, as the server takes it: only what differs from what counts now, an emptied box as null; `wrong` = no such value. */
+export function changedLimits(limits: GateLimit[], text: Record<string, string>): { values: Record<string, unknown>; wrong: string[] } {
+  const values: Record<string, unknown> = {}; const wrong: string[] = [];
+  for (const l of limits) {
+    if (text[l.key] === undefined) continue; const t = text[l.key].trim();
+    if (!t) { if (l.value !== null) values[l.key] = null; continue; }
+    if (t === limitText(l, l.value ?? l.standard)) continue;
+    if (l.kind === 'text') { values[l.key] = t; continue; }
+    if (l.kind === 'list') { values[l.key] = t.split(',').map(x => x.trim()).filter(Boolean); continue; }
+    const n = l.unit === '%' ? Number((Number(t) / 100).toFixed(8)) : Number(t);
+    if (!Number.isFinite(n) || n < 0 || (l.max !== null && n > l.max)) wrong.push(l.key); else values[l.key] = n;
+  }
+  return { values, wrong };
+}

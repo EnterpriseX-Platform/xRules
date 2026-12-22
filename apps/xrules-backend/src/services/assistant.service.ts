@@ -71,7 +71,7 @@ async function complete(system: string, messages: ChatMessage[], projectId: stri
 
 // ---- Gen AI tasks on a topic: explain one case, draft a decision line from a policy sentence, summarise failing tests
 const TASK_SYSTEM = `You help business users (credit risk analysts) who build decisions in xRules without code.
-Write plain business English. No code, no JSON unless asked. Use the words and reason codes exactly as given.
+Write plain business English. No code, no JSON unless asked. Use the names of data fields and the reason codes exactly as given. Say data field, outcome and product, never word, decision for an outcome, or topic.
 Never invent numbers, codes or rules that are not in the context; say what is missing instead.
 
 Context:
@@ -100,7 +100,7 @@ export async function task(
       if (s.error) bits.push(`error: ${s.error}`);
       if (s.added?.length) bits.push(`raised ${s.added.join(', ')}`);
       if (s.cleared?.length) bits.push(`cleared ${s.cleared.join(', ')}`);
-      if (s.decision) bits.push(`set decision ${s.decision}`);
+      if (s.decision) bits.push(`set outcome ${s.decision}`);
       const vals = s.output && typeof s.output === 'object' ? Object.entries(s.output).filter(([k, v]) => !['reasons', 'lines', '_match', 'clear', '_errors'].includes(k) && (typeof v !== 'object' || v === null)).slice(0, 12).map(([k, v]) => `${k}=${v}`) : [];
       if (vals.length) bits.push(vals.join(', '));
       return '- ' + bits.join(' · ');
@@ -109,13 +109,13 @@ export async function task(
     ctx += `\n\nCase ${c.name}\nResult: outcome ${r.output.outcome}; top reason ${r.output.reason ?? 'none'} ${r.output.reasonText ?? ''}; all reasons ${(r.output.reasons || []).join(', ') || 'none'}\n`
       + `Reason texts: ${reasons.map(x => `${x.code} ${x.text}`).join('; ') || 'none'}\nSteps in order:\n${steps}`
       + (failed.length ? `\nDifferences from the expected result in the last test run: ${failed.join('; ')}` : '');
-    ask = `Explain in plain words, for an applicant file note, why case ${c.name} got this result. Start with the decision and the main reason in one sentence, then up to five short bullet points naming the step and the value that mattered. If the case differs from its expected result, add one line saying which field differs.`;
+    ask = `Explain in plain words, for an applicant file note, why case ${c.name} got this result. Start with the outcome and the main reason in one sentence, then up to five short bullet points naming the step and the value that mattered. If the case differs from its expected result, add one line saying which field differs.`;
   } else if (data.task === 'draft_rule') {
     const policy = String(data.text || '').trim();
     if (!policy) throw new ValidationError('Type the policy sentence');
-    ask = `Policy sentence: "${policy}"\n\nDraft the decision lines a business user would add to this topic. Reply in three parts:\n1. Step: which existing step it belongs in.\n2. Lines: one line per rule as "If <word> <is|is at least|is below|contains> <value> [and ...] then <action>", where action is "raise <reason code>", "clear <reason code>" or "<word> = <formula>". Use existing words and reason codes; if a word or code does not exist yet, list it under "New words" or "New reason codes" with a one-line meaning.\n3. Cases: two or three test cases (input values and expected outcome) that prove the lines.`;
+    ask = `Policy sentence: "${policy}"\n\nDraft the rule lines a business user would add to this product. Reply in three parts:\n1. Step: which existing step it belongs in.\n2. Lines: one line per rule as "If <data field> <is|is at least|is below|contains> <value> [and ...] then <action>", where action is "raise <reason code>", "clear <reason code>" or "<data field> = <formula>". Use existing data fields and reason codes; if one does not exist yet, list it under "New data" or "New reason codes" with a one-line meaning.\n3. Cases: two or three test cases (input values and expected outcome) that prove the lines.`;
   } else if (data.task === 'summarise_failures') {
-    ask = `Summarise the last test run of this topic for the risk team: one sentence with the pass count, then group the failing cases by the field that differs and the likely cause (for example the same step or reason code), largest group first, with the case names. End with the two changes that would fix the most cases. Only use the run results given.`;
+    ask = `Summarise the last test run of this product for the risk team: one sentence with the pass count, then group the failing cases by the field that differs and the likely cause (for example the same step or reason code), largest group first, with the case names. End with the two changes that would fix the most cases. Only use the run results given.`;
   } else throw new ValidationError('Unknown task');
   const system = TASK_SYSTEM.replace('{{CTX}}', ctx);
   const out = await complete(system, [{ role: 'user', content: ask }], t.projectId, user, { use: data.task });
@@ -129,7 +129,7 @@ async function topicContext(topicId: string, projectId: string): Promise<string>
   const rules = await prisma.rule.findMany({ where: { topicId, status: { not: 'ARCHIVED' as any } }, select: { id: true, name: true, type: true, definition: true } });
   const stages: any[] = Array.isArray(t.stages) ? (t.stages as any[]) : [];
   const byId = new Map(rules.map(r => [r.id, r]));
-  const lines: string[] = [`Topic: ${t.name}${t.goal ? ` (goal: ${t.goal})` : ''}`];
+  const lines: string[] = [`Product: ${t.name}${t.goal ? ` (goal: ${t.goal})` : ''}`];
   const shown = new Set<string>();
   const describe = (r: any) => { shown.add(r.id); return `  - ${r.name} [${String(r.type).toLowerCase()}]: ${shortDefinition(r.definition).slice(0, 2000)}`; };
   for (const s of stages) {
@@ -163,7 +163,7 @@ function shortDefinition(def: any): string {
       (row.outputs || []).forEach((v: any, j: number) => { if (v !== '' && v !== null && v !== undefined && v !== '-') acts.push(`${outCols[j]?.label || outCols[j]?.name || 'out' + j} = ${typeof v === 'object' ? JSON.stringify(v) : v}`); });
       if (row.reasons?.length) acts.push(`raise ${row.reasons.join(', ')}`);
       if (row.clear?.length) acts.push(`clear ${row.clear.join(', ')}`);
-      if (row.setDecision) acts.push(`decision ${row.setDecision}`);
+      if (row.setDecision) acts.push(`outcome ${row.setDecision}`);
       return `line ${i + 1}: if ${ins || 'always'} then ${acts.join('; ') || 'nothing'}`;
     }).join(' | ');
   }

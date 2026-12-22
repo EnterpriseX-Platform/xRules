@@ -34,7 +34,7 @@ const LABEL: Record<string, string> = {
   'unit.canary.start': 'Started a partial rollout', 'unit.canary-complete': 'Finished a partial rollout', 'unit.rollback.request': 'Requested unit rollback', 'unit.rollback': 'Rolled back unit', 'unit.auto-rollback': 'Unit rolled back by its checks',
   'unit.export': 'Exported unit', 'unit.import.dry-run': 'Checked a unit import', 'unit.import.apply': 'Imported unit', 'unit.shared.send-to-all': 'Sent shared unit to all products',
   // go-live checks, champion / challenger
-  'gate.config': 'Changed go-live checks', 'gate.run': 'Ran go-live checks', 'gate.submitted': 'Submitted for go-live', 'gate.signoff': 'Signed off go-live', 'gate.drill': 'Recorded rollback drill', 'gate.loadtest': 'Recorded load test',
+  'gate.config': 'Changed go-live thresholds', 'gate.run': 'Ran go-live checks', 'gate.submitted': 'Submitted for go-live', 'gate.signoff': 'Signed off go-live', 'gate.drill': 'Recorded rollback drill', 'gate.loadtest': 'Recorded load test',
   'experiment.create': 'Started champion / challenger', 'experiment.change': 'Changed champion / challenger', 'experiment.remove': 'Removed champion / challenger',
   'experiment.request.split': 'Asked to change the share of a challenger', 'experiment.request.pause': 'Asked to pause a challenger', 'experiment.request.promote': 'Asked to make the challenger the champion', 'experiment.request.rollback': 'Asked to go back to the earlier champion',
   'experiment.split.approved': 'Share of a challenger changed', 'experiment.pause.approved': 'Challenger paused', 'experiment.promote.approved': 'Challenger became the champion', 'experiment.rollback.approved': 'Went back to the earlier champion',
@@ -44,6 +44,11 @@ const LABEL: Record<string, string> = {
   'operation.create': 'Added API operation', 'operation.update': 'Edited API operation', 'operation.move': 'Moved API operation', 'operation.delete': 'Deleted API operation', 'api_key.delete': 'Deleted API key',
   'connection.create': 'Added connection', 'connection.update': 'Edited connection', 'connection.delete': 'Deleted connection', 'connection.reveal': 'Looked at the secret of a connection', 'trigger.run': 'Ran trigger',
   'alert.create': 'Added alert', 'alert.update': 'Edited alert', 'alert.delete': 'Deleted alert',
+  'webhook.create': 'Added webhook', 'webhook.update': 'Edited webhook', 'webhook.delete': 'Deleted webhook',
+  'dataset.create': 'Added data set', 'dataset.update': 'Edited data set', 'dataset.delete': 'Deleted data set',
+  // projects
+  'project.create': 'Created project', 'project.update': 'Edited project', 'project.delete': 'Deleted project',
+  'project.member.add': 'Gave a role in the project', 'project.member.update': 'Changed a role in the project', 'project.member.remove': 'Took away a role in the project',
   // people, sign-in, safety
   'member.add': 'Added member', 'member.update': 'Changed member role', 'member.remove': 'Removed member', 'access.update': 'Changed teams and permissions', 'access.model': 'Changed areas and actions',
   'user.invite': 'Invited person', 'user.reset_link': 'Made password reset link', 'user.remove_from_tenant': 'Removed person from organization', 'user.restore_to_tenant': 'Restored person to organization',

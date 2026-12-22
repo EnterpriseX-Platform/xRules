@@ -8,11 +8,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { publishModelAct, useCan, usePerms } from '@/lib/perms';
 import { ReadOnly } from '@/components/rule/ReadOnly';
+import { GoLive } from '@/components/GoLive';
 import { PageHead, Panel, Table, Td, Tag, Btn, Input, TextArea, Notice, Tabs, Modal, fmtTime, DropZone, fileToBase64 } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { StepList, describeStep, opLabel } from '@/components/pipeline/Prepare';
 import { UrlCopy, callUrl } from '@/components/pipeline/ApiAddress';
 import { CopyButton } from '@/components/ui/frame';
+import { stateWord } from '@/components/ui/Pill';
+import { afterGoLive } from '@/lib/after-live';
 import { settingError, parseSearch } from '@/lib/ml-settings';
 
 const BASE = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
@@ -26,7 +29,7 @@ const useModelRights = () => { const { projectId } = useParams<{ projectId: stri
 
 export default function ModelPage() {
   const { projectId, modelId } = useParams<{ projectId: string; modelId: string }>();
-  const [tab, setTab] = useState<string | null>(null);
+  const [tab, setTab] = useState<string | null>(null); const [open, setOpen] = useState<string | null>(null);
   const { data: m } = useQuery({ queryKey: ['model', modelId], queryFn: () => api.get<any>(`/models/${modelId}`) });
   const { data: versions = [] } = useQuery({ queryKey: ['model-versions', modelId], queryFn: () => api.get<any[]>(`/models/${modelId}/versions`),
     refetchInterval: q => ((q.state.data as any[]) || []).some(v => v.status === 'training') ? 2000 : false });
@@ -34,14 +37,17 @@ export default function ModelPage() {
   const live = versions.find((v: any) => v.status === 'published');
   const imported = m.type?.toUpperCase() === 'PMML' || versions.some((v: any) => v.config?.kind);
   const t = tab ?? (imported ? (versions.length ? 'Inputs and outputs' : 'Import') : 'Train');
+  // the version looked at, the newest at first; the other tabs have a filled button of their own
+  const sel = versions.find((v: any) => v.id === open) || versions[0]; const send = sel?.maySend && ['Versions', 'Inputs and outputs'].includes(t);
   return (
     <div className="page-pad">
-      <PageHead title={m.name} sub={<>{live ? `v${live.version} live` : 'not published'} · {versions.length} version{versions.length === 1 ? '' : 's'}</>} />
+      <PageHead title={m.name} sub={<>{live ? `v${live.version} live` : 'not published'} · {versions.length} version{versions.length === 1 ? '' : 's'}</>}
+        primary={send ? <GoLive key={sel.id} targetType="model_version" targetId={sel.id} submitLabel={`Send version ${sel.version} for approval`} onPublish={() => {}} invalidate={[['model-versions', m.id]]} /> : undefined} />
       <Tabs tabs={imported ? (versions.length ? ['Inputs and outputs', 'Import', 'Versions', 'Test'] : ['Import', 'Inputs and outputs', 'Versions', 'Test']) : ['Train', 'Import', 'Versions', 'Test']} value={t} onChange={setTab} />
       {t === 'Import' && <ImportTab model={m} onDone={() => setTab('Inputs and outputs')} />}
       {t === 'Inputs and outputs' && <IoTab model={m} versions={versions} />}
       {t === 'Train' && <TrainTab modelId={m.id} projectId={projectId} onStarted={() => setTab('Versions')} last={versions[0]} />}
-      {t === 'Versions' && <VersionsTab model={m} versions={versions} projectId={projectId} />}
+      {t === 'Versions' && <VersionsTab model={m} versions={versions} projectId={projectId} sel={sel} onSelect={setOpen} />}
       {t === 'Test' && <TryTab versions={versions} />}
     </div>
   );
@@ -128,23 +134,19 @@ function TrainTab({ modelId, projectId, onStarted, last }: { modelId: string; pr
 }
 
 const reasons = (b: string[]) => b.join('; ');
-/** Validation still has to look at this version, by the reasons the API gives. */
-const needsSignOff = (b: string[]) => b.some(x => /not signed off/i.test(x));
 
-function VersionsTab({ model, versions, projectId }: { model: any; versions: any[]; projectId: string }) {
+function VersionsTab({ model, versions, projectId, sel, onSelect }: { model: any; versions: any[]; projectId: string; sel?: any; onSelect: (id: string) => void }) {
   const qc = useQueryClient(); const can = useModelRights();
-  const [open, setOpen] = useState<string | null>(versions[0]?.id ?? null);
   const [signing, setSigning] = useState<any>(null); const [note, setNote] = useState('');
   const gate0 = model.config?.gate;
   const [gate, setGate] = useState({ metric: gate0?.metric || '', min: gate0?.min !== undefined ? String(gate0.min) : '' });
-  const inv = () => { qc.invalidateQueries({ queryKey: ['model-versions', model.id] }); qc.invalidateQueries({ queryKey: ['model', model.id] }); };
+  const inv = () => { qc.invalidateQueries({ queryKey: ['model-versions', model.id] }); qc.invalidateQueries({ queryKey: ['model', model.id] }); afterGoLive(qc, projectId); };
   const saveGate = useMutation({ mutationFn: () => api.put(`/models/${model.id}/gate`, { metric: gate.metric || undefined, min: gate.min === '' ? null : Number(gate.min) }), onSuccess: inv });
   const publish = useMutation({ meta: { silent: true }, mutationFn: (vid: string) => api.post(`/models/versions/${vid}/publish`), onSuccess: inv });
   const signOff = useMutation({ meta: { silent: true }, mutationFn: () => api.post(`/platform/models/versions/${signing!.id}/signoff`, { note: note.trim() || undefined }), onSuccess: () => { setSigning(null); inv(); } });
-  const mayValidate = can('models', 'validate');
-  // the API says for each version why this person cannot publish it (an empty list: they can); the reasons show with the version
+  // the API says for each version whether this person can sign it off and why they cannot publish it (an empty list: they can);
+  // only a button that works shows, the reasons stand with the version
   const mayPublish = can('models', publishModelAct(usePerms()));
-  const sel = versions.find(v => v.id === (open ?? versions[0]?.id));   // newest version by default
   const openReport = async (vid: string) => {
     const token = localStorage.getItem('xrules_token');
     const tenant = JSON.parse(localStorage.getItem('xrules-auth') || '{}')?.state?.workspace?.slug;
@@ -169,16 +171,18 @@ function VersionsTab({ model, versions, projectId }: { model: any; versions: any
         {versions.map(v => {
           const task = v.report?.task; const h = HEADLINE[task]; const waits = ['ready', 'retired'].includes(v.status); const blocks: string[] = v.publishBlocks || [];
           return (
-            <tr key={v.id} className={`cursor-pointer ${sel?.id === v.id ? 'bg-[#e8e8e8]' : 'hover:bg-[#f4f4f4]'}`} onClick={() => setOpen(v.id)}>
+            <tr key={v.id} className={`cursor-pointer ${sel?.id === v.id ? 'bg-[#e8e8e8]' : 'hover:bg-[#f4f4f4]'}`} onClick={() => onSelect(v.id)}>
               <Td mono>v{v.version}</Td>
-              <Td><Tag tone={STATUS_TONE[v.status]}>{v.status}</Tag></Td>
+              <Td><Tag tone={STATUS_TONE[v.status]}>{stateWord(v.status)}</Tag>
+                {v.review && <Link className="block text-[12px] text-[#0f62fe] hover:underline" href={`/p/${projectId}/approvals?review=${v.review.id}`} onClick={e => e.stopPropagation()}>{v.review.waitsFor === 'signoff' ? 'Waiting for Model Validation' : 'Waiting for approval'}</Link>}
+                {v.sentBack && <div className="text-[12px] text-[#a2191f]">Sent back</div>}</Td>
               <Td mono>{v.config.algorithm}</Td>
               <Td mono>{v.config.kind ? `${v.config.fileName} (imported)` : v.config.dataset}</Td>
               <Td mono>{h && v.report?.metrics?.[h] !== undefined ? `${h} ${fmt(v.report.metrics[h])}` : '—'}</Td>
               <Td>{fmtTime(v.trainedAt)}</Td>
               <Td>{v.signOff ? <>{v.signOff.by}<div className="text-[12px] text-[#525252]">{fmtTime(v.signOff.at)}</div></> : '—'}</Td>
-              <Td className="text-right whitespace-nowrap">{waits && mayValidate && needsSignOff(blocks) && <button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e0e0e0]" onClick={e => { e.stopPropagation(); setNote(''); signOff.reset(); setSigning(v); }}>Sign off</button>}
-                {waits && (mayPublish || !blocks.length) && <button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e0e0e0] disabled:text-[#8d8d8d]" disabled={!!blocks.length || publish.isPending} title={blocks.length ? reasons(blocks) : undefined} onClick={e => { e.stopPropagation(); publish.mutate(v.id); }}>Publish</button>}</Td>
+              <Td className="text-right whitespace-nowrap">{v.maySignOff && <button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e0e0e0]" onClick={e => { e.stopPropagation(); setNote(''); signOff.reset(); setSigning(v); }}>Sign off</button>}
+                {waits && !blocks.length && <button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e0e0e0] disabled:text-[#8d8d8d]" disabled={publish.isPending} onClick={e => { e.stopPropagation(); publish.mutate(v.id); }}>Publish</button>}</Td>
             </tr>
           );
         })}
@@ -187,6 +191,8 @@ function VersionsTab({ model, versions, projectId }: { model: any; versions: any
         {sel.status === 'training' && <div className="text-[14px] text-[#525252]">Training…</div>}
         {sel.status === 'failed' && <Notice kind="error">{sel.error}</Notice>}
         {['ready', 'retired'].includes(sel.status) && mayPublish && !!sel.publishBlocks?.length && <div className="mb-4"><Notice>Cannot be published yet: {reasons(sel.publishBlocks)}</Notice></div>}
+        {!mayPublish && sel.sendBlock && <div className="mb-4"><Notice>Cannot be sent for approval yet: {sel.sendBlock}</Notice></div>}
+        {sel.sentBack && <div className="mb-4"><Notice kind="warning">Sent back{sel.sentBack.by ? ` by ${sel.sentBack.by}` : ''}{sel.sentBack.note ? `: ${sel.sentBack.note}` : ''}</Notice></div>}
         {sel.signOff?.note && <div className="mb-4 text-[14px]">{sel.signOff.note}<div className="text-[12px] text-[#525252]">{sel.signOff.by}</div></div>}
         {sel.report && !sel.config?.kind && <Evaluation r={sel.report} />}
         {sel.config?.kind && <ModelFacts r={sel.report} />}
@@ -264,7 +270,7 @@ function TryTab({ versions }: { versions: any[] }) {
   return (
     <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
       <Panel title="Input rows">
-        <div className="w-64 mb-3"><Dropdown value={vid} onChange={setVid} options={usable.map(x => ({ value: x.id, label: `v${x.version}`, hint: x.status }))} /></div>
+        <div className="w-64 mb-3"><Dropdown value={vid} onChange={setVid} options={usable.map(x => ({ value: x.id, label: `v${x.version}`, hint: stateWord(x.status) }))} /></div>
         <TextArea id="try-rows" rows={10} value={rows} onChange={setRows} />
         <div className="mt-3"><DropZone accept=".json,.csv" label="Or drop a JSON or CSV file of rows here" onFile={async f => { const t = await f.text(); setRows(f.name.toLowerCase().endsWith('.csv') ? JSON.stringify(csvRows(t), null, 2) : t); }} /></div>
         <div className="mt-3"><Btn onClick={() => run.mutate()} disabled={run.isPending}>Predict</Btn></div>

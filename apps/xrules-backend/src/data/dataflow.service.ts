@@ -97,8 +97,8 @@ export async function runDataFlow(flowId: string, opts: RunOptions = {}) {
     if (opts.preview) return { ok: false, error: msg, report: e.report || report, trace, rows: rows.slice(0, 20), rejected: rejected.slice(0, 50) };
     const w = steps.find(s => kindOf(s) === 'write')?.data;
     if (w?.dataset) {
-      const dset = await ds.ensureDataset(flow.projectId, w.dataset, w.keyFields);
-      await ds.rejectSnapshot(dset.id, job!.id, { error: msg, ...(e.report || report) }, rejected.length);
+      const dset = await ds.ensureDataset(flow.projectId, w.dataset, w.keyFields).catch(() => null);   // a name it may not write to: the job below still ends as failed
+      if (dset) await ds.rejectSnapshot(dset.id, job!.id, { error: msg, ...(e.report || report) }, rejected.length);
     }
     await prisma.job.update({ where: { id: job!.id }, data: { state: 'ERROR', statusCode: 'JOB_ERROR', error: msg, finishedAt: new Date(), trace } });
     await prisma.flow.update({ where: { id: flow.id }, data: { lastRunAt: new Date() } });
@@ -128,7 +128,7 @@ async function readSource(projectId: string, d: any, limit?: number): Promise<an
 async function previousRowCount(projectId: string, steps: Node[]): Promise<number | null> {
   const w = steps.find(s => kindOf(s) === 'write')?.data;
   if (!w?.dataset) return null;
-  const d = await ds.findDataset(projectId, w.dataset);
+  const { row: d } = await ds.ownDataset(projectId, w.dataset);
   return d?.activeSnapshotId ? d.rowCount : null;
 }
 

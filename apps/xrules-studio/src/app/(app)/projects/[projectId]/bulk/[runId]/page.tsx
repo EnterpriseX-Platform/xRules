@@ -2,7 +2,9 @@
 import { useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '@/lib/api';
+import { api, projectsApi } from '@/lib/api';
+import { bulkActs } from '@/lib/bulk-acts';
+import { useCan } from '@/lib/perms';
 import { PageHead, Table, Td, Tag, Btn, Panel, Tabs, fmtTime, pct } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { BULK_STATUS as STATUS } from '@/components/pipeline/status';
@@ -19,6 +21,7 @@ export default function BulkRunPage() {
   const { data: rows = [] } = useQuery({ queryKey: ['bulk-rows', runId, filter, r?.processed], queryFn: () => api.get<any[]>(`/platform/bulk/${runId}/rows?limit=200${filter ? `&status=${filter}` : ''}`) });
   const { data: runs = [] } = useQuery({ queryKey: ['bulk', projectId], queryFn: () => api.get<any[]>(`/platform/bulk?project_id=${projectId}`) });
   const { data: cmp } = useQuery({ queryKey: ['bulk-cmp', runId, other || r?.compareToId], queryFn: () => api.get<any>(`/platform/bulk/${runId}/compare/${other || r?.compareToId}`), enabled: !!(other || r?.compareToId) && tab === 'Compare' });
+  const { data: project } = useQuery({ queryKey: ['project', projectId], queryFn: () => projectsApi.get(projectId), staleTime: 60_000 }); const can = useCan({ projectId });
   const act = useMutation({ mutationFn: (a: string) => api.post(`/platform/bulk/${runId}/${a}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['bulk-run', runId] }) });
   const download = async () => {
     const res = await fetch(`${process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000'}/platform/bulk/${runId}/results.csv`, { headers: { Authorization: `Bearer ${localStorage.getItem('xrules_token') || ''}` } });
@@ -26,15 +29,16 @@ export default function BulkRunPage() {
   };
   if (!r) return <div className="page-pad" />;
   const rate = r.startedAt && r.processed ? r.processed / ((Date.now() - new Date(r.finishedAt || Date.now()).getTime() + (new Date(r.finishedAt || Date.now()).getTime() - new Date(r.startedAt).getTime())) / 1000) : 0;
+  const may = bulkActs(r, (project as any)?.myRole, can('integration'));
   const byRule = Object.entries(r.summary?.byRule || {}) as [string, any][];
   return (
     <div className="page-pad">
       <PageHead title={r.name || `Backtest ${r.id.slice(0, 8)}`} sub={<>{r.targetType === 'topic' ? 'Product' : r.targetType === 'rule' ? 'Rule' : 'Flow'} {r.targetType === 'topic' ? '' : r.targetVersion ? `v${r.targetVersion}` : '(draft)'}{r.summary?.writeBack && ` · ${r.summary.writeBack.written.toLocaleString()} written to ${r.summary.writeBack.table}${r.summary.writeBack.failed ? ` · ${r.summary.writeBack.failed.toLocaleString()} not written: ${r.summary.writeBack.lastError}` : ''}`} · started {fmtTime(r.startedAt || r.createdAt)}{r.finishedAt && ` · finished ${fmtTime(r.finishedAt)}`}</>}
         actions={<>
-          {r.status === 'RUNNING' && <Btn kind="tertiary" onClick={() => act.mutate('pause')}>Pause</Btn>}
-          {r.status === 'PAUSED' && <Btn kind="tertiary" onClick={() => act.mutate('resume')}>Resume</Btn>}
-          {['RUNNING', 'PAUSED', 'QUEUED'].includes(r.status) && <Btn kind="ghost" onClick={() => act.mutate('cancel')}>Cancel</Btn>}
-          {r.errored > 0 && r.status === 'COMPLETED' && <Btn kind="tertiary" onClick={() => act.mutate('retry_errors')}>Retry failed rows ({r.errored})</Btn>}
+          {may.includes('pause') && <Btn kind="tertiary" onClick={() => act.mutate('pause')}>Pause</Btn>}
+          {may.includes('resume') && <Btn kind="tertiary" onClick={() => act.mutate('resume')}>Resume</Btn>}
+          {may.includes('cancel') && <Btn kind="ghost" onClick={() => act.mutate('cancel')}>Cancel</Btn>}
+          {may.includes('retry_errors') && <Btn kind="tertiary" onClick={() => act.mutate('retry_errors')}>Retry failed rows ({r.errored})</Btn>}
           <Btn onClick={download}>Download results (CSV)</Btn>
         </>} />
       <Panel className="mb-4">

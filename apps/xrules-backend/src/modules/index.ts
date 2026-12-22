@@ -31,5 +31,5 @@ export function productionReadOnly(req: any, res: any, next: any) {
   if (!isProduction() || req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
   const path = req.path.replace(/\/{2,}/g, '/').toLowerCase(); const m = moduleOf(path);
   if (!m || m.editableInProduction || READ_LIKE.test(path)) return next();
-  res.status(403).json({ success: false, error: { code: 'PRODUCTION_READ_ONLY', message: 'Production is read-only: make the change in UAT and promote a release, or use Live parameters' } });
+  res.status(403).json({ success: false, error: { code: 'PRODUCTION_READ_ONLY', message: 'Production is read-only: make the change in UAT and promote a release, or use Live settings' } });
 }

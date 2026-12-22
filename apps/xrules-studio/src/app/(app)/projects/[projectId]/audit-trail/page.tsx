@@ -22,6 +22,7 @@ function itemHref(a: any, projectId: string): string | null {
   if (!id) return null;
   const pid = a.projectId || projectId;
   if (type === 'rule') return `/p/${pid}/rules/${id}`;
+  if (type === 'product' && d.product) return `/p/${pid}/go-live?product=${encodeURIComponent(d.product)}`;   // the go-live checks name a product, not a topic
   if (type === 'topic' || type === 'product') return `/p/${pid}/topics/${id}`;
   if (type.includes('flow')) return `/p/${pid}/flows/${id}`;
   if (type === 'api_spec') return `/apis/${id}`;

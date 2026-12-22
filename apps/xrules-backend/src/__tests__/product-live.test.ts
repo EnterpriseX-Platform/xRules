@@ -75,7 +75,7 @@ test('the answer when no reason fires, the output words and the outcomes wait', 
   const before = await ask();
   await topics.update('t1', { settings: { outputs: { result: 'final' }, noReason: { outcome: 'VIP', result: 'VIP' } } }, cp);
   assert.deepEqual(await ask(), before); assert.equal((await studio()).outcome, 'VIP');
-  assert.deepEqual(await changes(), ['Words the answer goes into: result nothing → final', 'Answer when no reason fires: outcome nothing → VIP, result nothing → VIP']);
+  assert.deepEqual(await changes(), ['Data the answer goes into: result nothing → final', 'Answer when no reason fires: outcome nothing → VIP, result nothing → VIP']);
   await yes((await submit()).id); const after = await ask(); assert.equal(after.outcome, 'VIP'); assert.equal(after.final, 'VIP');
 });
 
@@ -245,7 +245,7 @@ test('renaming a product does not change a live setting', async () => {
 test('a renamed product keeps its settings, and callers get it under the new name once it is approved', async () => {
   minScore(); await ask(); const out = await topics.update('t1', { product: 'Gold Plus' }, cp); assert.equal('approved' in out, false);
   assert.deepEqual(row('productSetting', 's1').values, { 'Gold Card': 650, 'Gold Plus': 650 }); assert.equal((await ask()).approved, false);
-  assert.deepEqual(await changes(), ['Product name: Gold Card → Gold Plus']);
+  assert.deepEqual(await changes(), ['Product: Gold Card → Gold Plus']);
   await assert.rejects(table.save({ projectId: 'p1', rows: [{ id: 's1', name: 'min score', values: { 'Gold Card': 650, 'Gold Plus': 1 } }] }, cp), refused(409, /live setting/));
   await yes((await submit()).id); assert.equal((await ask()).approved, false); assert.equal((await ask({ score: 700 })).approved, true);
 });

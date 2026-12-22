@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { contentOf, stable, writeLive } from './live-version.js';
-import { assertEdit, assertEditItem, assertProjectAccess } from './_access.js';
+import { assertEdit, assertEditItem, assertNotWaiting, assertProjectAccess } from './_access.js';
 import { isCard } from './access.service.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ForbiddenError, ValidationError } from '../utils/errors.js';
@@ -239,7 +239,7 @@ export async function createRule(data: NewRule, user: AuthUser) {
     throw new ValidationError('Project ID and name are required');
   }
   const project = await assertNewRule(data.project_id, { type: data.type, topicId: data.topic_id }, user);
-  await assertOwnPlace(project.id, { topicId: data.topic_id, folderId: data.folder_id });
+  await assertOwnPlace(project.id, { topicId: data.topic_id, folderId: data.folder_id }); await assertNotWaiting({ topicIds: [data.topic_id] });
   const rule = await insertRule({ ...data, project_id: project.id }, user);
   await (await import('./governance.service.js')).audit(project.id, user, 'rule.create', 'rule', rule.id, { name: rule.name, type: rule.type });
   return rule;

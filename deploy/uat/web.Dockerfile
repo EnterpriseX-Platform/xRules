@@ -8,6 +8,8 @@ COPY package.json package-lock.json turbo.json ./
 COPY apps/xrules-studio/package.json apps/xrules-studio/
 RUN npm ci --workspace apps/xrules-studio --include-workspace-root --ignore-scripts
 COPY apps/xrules-studio ./apps/xrules-studio
+# the Help page is made from the guide while the Studio is built
+COPY docs/user-guide.md ./docs/user-guide.md
 WORKDIR /app/apps/xrules-studio
 RUN mkdir -p public && npm run build
 

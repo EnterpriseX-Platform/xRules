@@ -105,15 +105,15 @@ async function modelFor(id: string, user: AuthUser, perm: 'read' | 'edit' = 'rea
 export async function listVersions(modelId: string, user: AuthUser) {
   const m = await modelFor(modelId, user);
   const vs = await prisma.modelVersion.findMany({ where: { modelId: m.id }, orderBy: { version: 'desc' }, select: { id: true, modelId: true, version: true, status: true, config: true, report: true, error: true, createdById: true, createdAt: true, trainedAt: true, publishedAt: true } });
-  const rules = await publishRules(m, user);
-  return vs.map(v => ({ ...fmtVersion(v), signOff: v.report && (v.report as any).signOff || null, publishBlocks: rules(v) }));
+  const steps = await versionSteps(m, vs, user);
+  return vs.map(v => ({ ...fmtVersion(v), signOff: v.report && (v.report as any).signOff || null, ...steps(v) }));
 }
 
 export async function getVersion(versionId: string, user: AuthUser) {
   const v = await prisma.modelVersion.findUnique({ where: { id: versionId }, include: { model: true } });
   if (!v) throw new NotFoundError('Model version');
   await assertView(v.model.projectId, user, 'models');
-  return { ...fmtVersion(v), signOff: (v.report as any)?.signOff || null, publishBlocks: (await publishRules(v.model, user))(v), model: { id: v.model.id, slug: v.model.slug, name: v.model.name, config: v.model.config } };
+  return { ...fmtVersion(v), signOff: (v.report as any)?.signOff || null, ...(await versionSteps(v.model, [v], user))(v), model: { id: v.model.id, slug: v.model.slug, name: v.model.name, config: v.model.config } };
 }
 
 /** Settings named in a one-line message (the form shows the message on the field itself). */
@@ -185,6 +185,25 @@ async function publishRules(m: { id: string; projectId: string }, user: AuthUser
     ...(signOff && !v.report?.signOff ? ['Validation has not signed off'] : []),
     ...(signOff && v.report?.signOff?.userId === user.userId && !bypass ? ['you signed it off, so someone else publishes it'] : []),
   ];
+}
+
+/**
+ * What this person can do with each version now, for the page: it shows no button the server refuses. publishBlocks = why they cannot
+ * publish it; sendBlock = why whoever makes models cannot send it for approval; review = its open request and whose turn it is; sentBack = how the last one ended.
+ */
+async function versionSteps(m: { id: string; projectId: string; config?: any }, vs: { id: string; status: string }[], user: AuthUser) {
+  const acc = await import('../services/access.service.js'); const ws = (await prisma.project.findUnique({ where: { id: m.projectId }, select: { workspaceId: true } }))!.workspaceId;
+  const rules = await publishRules(m, user); const may = async (a: 'validate' | 'submit') => (await acc.can(user, 'models', a, { workspaceId: ws, projectId: m.projectId })).allowed;
+  const signs = await (await import('../services/governance.service.js')).reviewRequired(m.projectId) && await acc.needsSignOff(ws, 'models'); const validates = signs && await may('validate');
+  const sends = await usesRequests(m.projectId) && await assertProjectAccess(m.projectId, user, 'write').then(() => may('submit'), () => false);
+  const bypass = validates && await (await import('../services/testmode.service.js')).adminBypass(user, ws);
+  const asked = await prisma.reviewRequest.findMany({ where: { targetType: 'model_version', targetId: { in: vs.map(v => v.id) } }, select: { id: true, targetId: true, status: true, signedOffBy: true, signedOffAt: true, reviewedBy: true, decisionNote: true }, orderBy: { createdAt: 'asc' } });
+  return (v: any) => {
+    const snap = (v.config as any)?.kind === 'adaptive-snapshot', waits = !snap && (v.status === 'READY' || v.status === 'RETIRED'); const below = belowGate({ report: v.report, model: m }); const last = asked.filter(r => r.targetId === v.id).at(-1); const open = waits && last?.status === 'PENDING' ? last : null;
+    return { publishBlocks: snap ? ['decide on this snapshot in Adaptive models'] : [...rules(v), ...(waits && below ? [below] : [])],
+      maySignOff: waits && validates && !v.report?.signOff && (v.createdById !== user.userId || bypass), maySend: waits && sends && !open && !below, sendBlock: waits && sends && !open ? below : null,
+      review: open && { id: open.id, waitsFor: signs && !open.signedOffAt ? 'signoff' : 'approval' }, sentBack: v.status === 'READY' && last?.status === 'REJECTED' ? { by: last.reviewedBy, note: last.decisionNote } : null };
+  };
 }
 
 /** Validation's sign-off on one trained or imported version (kept in its report). Not the approval: an approver still publishes it. */

@@ -53,7 +53,7 @@ function AccessModelPage() {
       if (kind === 'action' && (l as string[]).includes(key)) out.push(`${tm.name} on ${[...sysAreas, ...m.areas].find(x => x.key === a)?.label || a}`);
     }
     const ar = kind === 'area' ? m.areas.find(x => x.key === key) : null;
-    if (ar?.members) for (const [k, v] of Object.entries(ar.members)) if (v.length) out.push(`Holds ${k}: ${v.map(id => nameOf(k, id)).join(', ')}`);
+    if (ar?.members) for (const [k, v] of Object.entries(ar.members)) if (v.length) out.push(`Holds ${k === 'topics' ? 'product names' : k}: ${v.map(id => nameOf(k, id)).join(', ')}`);
     return out;
   };
   const remove = (kind: 'area' | 'action', key: string) => {
@@ -239,9 +239,9 @@ function Editor({ edit, caps, sysAreas, res, products, nameOf, taken, onClose, o
           <div className="text-[12px] text-[#525252] mb-1.5">In place of</div>
           <Dropdown id="am-base" value={it.base} options={sysAreas.filter((a: any) => ['models', 'shared_rules', 'products', 'integration'].includes(a.key)).map((a: any) => ({ value: a.key, label: a.label }))} onChange={v => setIt({ ...it, base: v })} />
         </div>
-        {pick('products', 'Product names', products.map((p: string) => ({ value: p, label: p })))}
+        {pick('products', 'Products', products.map((p: string) => ({ value: p, label: p })))}
         {pick('projects', 'Projects', res.projects.map((p: any) => ({ value: p.id, label: p.name })))}
-        {pick('topics', 'Products', res.topics.map((p: any) => ({ value: p.id, label: p.name, hint: proj(p.projectId) })))}
+        {pick('topics', 'Product names', res.topics.map((p: any) => ({ value: p.id, label: p.name, hint: proj(p.projectId) })))}
         {pick('rules', 'Rules', (res.rules || []).map((p: any) => ({ value: p.id, label: p.name, hint: proj(p.projectId) })))}
         {pick('flows', 'Flows', res.flows.map((p: any) => ({ value: p.id, label: p.name, hint: proj(p.projectId) })))}
         <div>

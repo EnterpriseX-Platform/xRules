@@ -42,7 +42,7 @@ export const CAPABILITIES = [
   { key: 'run_bulk', label: 'Run bulk jobs' },
   { key: 'manage_api_keys', label: 'Manage API keys' },
   { key: 'manage_connections', label: 'Manage connections' },
-  { key: 'edit_live_params', label: 'Edit live parameters' },
+  { key: 'edit_live_params', label: 'Edit live settings' },
   { key: 'view_audit', label: 'View audit' },
   { key: 'enter_break_glass', label: 'Enter break-glass' },
   { key: 'view_monitoring', label: 'View monitoring' },
@@ -54,7 +54,7 @@ export interface CustomAction { key: string; label: string; description?: string
 export interface Removed { kind: 'area' | 'action'; item: any; removedAt: string; removedBy: string; rights: Record<string, any> }
 export interface AccessModel { labels: Record<string, { label?: string; description?: string }>; areas: CustomArea[]; actions: CustomAction[]; removed: Removed[] }
 const emptyModel = (): AccessModel => ({ labels: {}, areas: [], actions: [], removed: [] });
-const BUILTIN_AREA_LABEL: Record<Area, string> = { models: 'Models', shared_rules: 'Shared rules', products: 'Products', data: 'Data', integration: 'Integration', release: 'Release', live_params: 'Live parameters', audit: 'Audit' };
+const BUILTIN_AREA_LABEL: Record<Area, string> = { models: 'Models', shared_rules: 'Shared rules', products: 'Products', data: 'Data', integration: 'Integration', release: 'Release', live_params: 'Live settings', audit: 'Audit' };
 const BUILTIN_ACTION_LABEL: Record<Action, string> = { view: 'View', edit: 'Edit', submit: 'Submit', validate: 'Sign off', approve: 'Approve', release: 'Release', propose: 'Propose' };
 const keyOf = (v: any) => String(v || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40);
 const strs = (v: any) => (Array.isArray(v) ? v : []).map((x: any) => String(x).trim()).filter(Boolean);

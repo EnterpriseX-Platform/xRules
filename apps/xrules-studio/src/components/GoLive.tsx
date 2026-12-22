@@ -8,9 +8,10 @@ import { api, tenantApi } from '@/lib/api';
 import { afterGoLive } from '@/lib/after-live';
 import { toastChanged } from '@/lib/listRemove';
 import { Modal } from '@/components/pipeline/ui';
+import type { WaitsOn } from '@/components/PendingLock';
 
 export function GoLive({ targetType, targetId, reviewState, onPublish, publishing, disabled, publishLabel = 'Publish', submitLabel = 'Submit for approval', invalidate = [] }: {
-  targetType: 'rule' | 'decision_flow' | 'api_spec'; targetId: string; reviewState?: string | null;
+  targetType: 'rule' | 'decision_flow' | 'api_spec' | 'model_version'; targetId: string; reviewState?: string | null;
   onPublish: () => void; publishing?: boolean; disabled?: boolean; publishLabel?: string; submitLabel?: string; invalidate?: any[][];
 }) {
   const qc = useQueryClient();
@@ -23,7 +24,9 @@ export function GoLive({ targetType, targetId, reviewState, onPublish, publishin
   const request = useMutation({ meta: { silent: true },
     mutationFn: () => api.post<any>('/platform/reviews', { targetType, targetId, ...(why.trim() && { note: why.trim() }) }),
     onSuccess: r => { setAsking(false); setWhy('');
-      toastChanged(/validation/i.test(submitLabel) ? 'Sent for validation · now waiting on Validation' : 'Sent for approval · now waiting on the approver', r?.id && r?.projectId ? { href: `/p/${r.projectId}/approvals?review=${r.id}`, label: 'Open' } : undefined);
+      // who acts first is the server's to say: a sign-off can come before the approval
+      const said = /validation/i.test(submitLabel) ? 'Sent for validation' : 'Sent for approval'; const link = r?.id && r?.projectId ? { href: `/p/${r.projectId}/approvals?review=${r.id}`, label: 'Open' } : undefined;
+      void api.get<WaitsOn>(`/platform/waiting/${targetType}/${targetId}`).catch(() => null).then(w => toastChanged(w?.waitingOn && w.waitingOn !== 'you' ? `${said} · now waiting on ${w.waitingOn}${w.signOff ? ' to sign off' : ''}` : said, link));
       invalidate.forEach(k => qc.invalidateQueries({ queryKey: k })); afterGoLive(qc, r?.projectId); },
   });
   const state = String(reviewState || '').toUpperCase();

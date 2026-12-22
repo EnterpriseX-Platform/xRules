@@ -18,5 +18,7 @@ function baseDetail(a: any, d: any): string {
   if (a.action === 'api_key.delete') return [d.name, d.prefix, d.systemName].filter(Boolean).join(' · ');
   if (a.action === 'rule.update') return d.version ? `version ${d.version}` : '';
   if (a.action?.startsWith('tenant.safety.')) return `${d.before ? 'on' : 'off'} to ${d.after ? 'on' : 'off'}`;
+  if (a.action?.startsWith('gate.')) return d.product || '';
+  if (a.action?.startsWith('project.member.')) return [d.name, [d.from, d.to].filter(Boolean).map((r: string) => r.toLowerCase()).join(' to ')].filter(Boolean).join(' · ');
   return d.name ? String(d.name) : '';
 }

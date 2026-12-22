@@ -390,10 +390,17 @@ function releasePool(runId: string, now = false) {
 
 // ------------------------------------------------------------------------------------------- one chunk
 /** Decide one page of rows with the engine (rows sent, or a range of a made-up dataset) or with the API's threads. */
+/** What the engine is sent for rows [from, to) of a data set: it makes the rows of a made-up set itself, stored rows go with the request. */
+export async function enginePage(snapshotId: string, from: number, to: number) {
+  if (await virtualOf(snapshotId)) return { from, to };
+  const rows = (await readRows(snapshotId, from, to)).map(r => r.data);
+  if (!rows.length) throw new Error(`Rows ${from + 1} to ${to} of the data set are no longer there`);
+  return { from, rows };
+}
 async function decidePage(run: any, t: any, rows: any[] | null, base: number, n: number): Promise<{ agg: Agg; samples: Sample[]; threads: number; where: string; columns?: Record<string, any[]>; notPerformed?: string[] }> {
   const src: any = run.source; const sim = src.sim;
   if (sim.engine) {
-    const r = await engineCall(run.id, () => planBody(src, sim), '/sim/run', rows ? { from: base, rows } : { from: base, to: base + n });
+    const r = await engineCall(run.id, () => planBody(src, sim), '/sim/run', rows ? { from: base, rows } : await enginePage(src.snapshotId, base, base + n));
     return { agg: r.agg, samples: r.samples || [], threads: r.threads, where: 'engine', columns: r.columns };
   }
   const P = poolFor(run.id, t, sim);
@@ -432,7 +439,8 @@ async function runChunk(runId: string, chunk: number, jobId?: string) {
       // a chunk of a Data Set: rows [from, to)
       const from = chunk * sim.chunkSize; const to = Math.min(from + sim.chunkSize, run.total);
       // pages that keep every row's columns are smaller: the engine holds the page's columns in memory
-      const page = sim.engine ? (sim.columns ? 8000 : 25_000) : 4000;
+      const made = !!(await virtualOf(src.snapshotId));   // stored rows travel with the request, so those pages are as small as a file's
+      const page = !sim.engine ? 4000 : made ? (sim.columns ? 8000 : 25_000) : sim.columns ? 5000 : 10_000;
       const agg = emptyAgg(nv); const samples: Sample[] = []; const t0 = Date.now(); let threads = 0; let where = '';
       const cols: Record<string, any[]> = {};
       for (let at = from; at < to; at += page) {

@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { Sparkles, Search, Sun, Moon, ChevronDown, ChevronRight, Settings, LogOut, Shield, Check, ListChecks } from 'lucide-react';
+import { Sparkles, Search, Sun, Moon, ChevronDown, ChevronRight, Settings, LogOut, Shield, Check, ListChecks, HelpCircle } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTheme, useAuth, useProject } from '@/lib/store';
 import { api, projectsApi } from '@/lib/api';
@@ -102,6 +102,7 @@ export function Topbar() {
             </div>
             <button role="menuitem" type="button" onClick={() => { setMenu(false); leave(() => router.push('/my-work')); }} className="w-full flex items-center gap-2 px-3 h-10 text-[14px] hover:bg-[#393939]"><ListChecks className="h-4 w-4" />My work</button>
             <button role="menuitem" type="button" onClick={() => { setMenu(false); leave(() => router.push('/settings')); }} hidden={!perms.admin} className="w-full flex items-center gap-2 px-3 h-10 text-[14px] hover:bg-[#393939]"><Settings className="h-4 w-4" />Organization settings</button>
+            <button role="menuitem" type="button" onClick={() => { setMenu(false); leave(() => router.push('/help')); }} className="w-full flex items-center gap-2 px-3 h-10 text-[14px] hover:bg-[#393939]"><HelpCircle className="h-4 w-4" />Help</button>
             <ActAsMenuItem onPick={() => { setMenu(false); setActAs(true); }} />
             {isSys && <button role="menuitem" type="button" onClick={() => { setMenu(false); leave(() => router.push('/admin')); }} className="w-full flex items-center gap-2 px-3 h-10 text-[14px] hover:bg-[#393939]"><Shield className="h-4 w-4" />System admin</button>}
             <button role="menuitem" type="button" onClick={() => { clear(); qc.clear(); window.location.href = `${process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000'}/auth/sso/logout`; }} className="w-full flex items-center gap-2 px-3 h-10 text-[14px] hover:bg-[#393939]"><LogOut className="h-4 w-4" />Sign out</button>

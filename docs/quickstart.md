@@ -24,8 +24,9 @@ Open Studio at http://localhost:3000. First-run will prompt you to create the ad
 ```bash
 git clone https://github.com/your-org/xrules.git
 cd xrules
-./scripts/setup.sh   # installs deps, starts postgres, db push, seeds demo
-./scripts/dev.sh     # starts studio (3000) + backend (4000) + engine (50051/50060)
+./scripts/setup.sh   # once: packages, database (5461), tables, demo data
+./scripts/dev.sh     # database, engine (50051/50060), backend (4000), Studio (3000); Ctrl+C ends them
+./scripts/stop.sh    # ends them from another terminal, and the database
 ```
 
 ## First rule

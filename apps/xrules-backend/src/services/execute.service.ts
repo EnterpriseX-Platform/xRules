@@ -171,7 +171,7 @@ export function plainCalcError(e: any, expr: string, line: number): { error: str
   const opens = (expr.match(/\(/g) || []).length, closes = (expr.match(/\)/g) || []).length;
   const unknown = detail.match(/^(\S+) is not defined/);
   let error: string;
-  if (unknown) error = `uses "${unknown[1]}" which is not a word yet`;
+  if (unknown) error = `uses "${unknown[1]}" which is not in the data list yet`;
   else if (opens > closes) error = 'the formula is not finished (a bracket is open)';
   else if (closes > opens) error = 'the formula has a closing bracket with no opening one';
   else if (/Unexpected end of input/i.test(detail) || /[+\-*/×÷=<>,]\s*$/.test(expr)) error = 'the formula is not finished';

@@ -37,7 +37,7 @@ export default function TemplateGallery() {
               {t.ready && (
                 <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[13px]">
                   <dt className="text-[#6f6f6f]">Steps</dt><dd className="text-[#161616]">{t.steps.join(' · ')}</dd>
-                  <dt className="text-[#6f6f6f]">Contents</dt><dd className="text-[#161616]">{t.decisions} decisions · {t.words} words · {t.reasons} reasons · {t.cases} test cases · decision API</dd>
+                  <dt className="text-[#6f6f6f]">Contents</dt><dd className="text-[#161616]">{t.decisions} rules · {t.words} data fields · {t.reasons} reasons · {t.cases} test cases · decision API</dd>
                 </dl>
               )}
               <div className="mt-auto flex items-center gap-4 flex-wrap">

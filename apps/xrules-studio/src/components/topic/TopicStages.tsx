@@ -16,7 +16,7 @@ const isCalc = (d: any) => d.question === 'amount';
 export const stageCounts = (st: Stage, ds: any[]) => {
   const items = st.items.map(i => ds.find(d => d.id === i)).filter(Boolean);
   const c = items.filter(isCalc).length, n = items.length - c;
-  return [n ? `${n} decision${n === 1 ? '' : 's'}` : '', c ? `${c} calculation${c === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ') || 'Empty';
+  return [n ? `${n} rule${n === 1 ? '' : 's'}` : '', c ? `${c} calculation${c === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ') || 'Empty';
 };
 const href = (projectId: string, d: any) => d.kind === 'flow' ? `/p/${projectId}/flows/${d.id}` : `/p/${projectId}/rules/${d.id}`;
 

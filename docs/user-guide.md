@@ -34,7 +34,7 @@ Example: the lowest income for a product goes from 15,000 to 18,000.
 3. On the tab **Edit** of the rule, change the value. It is saved as a draft: callers still get the live version. The list of rules then says, for example, **Draft, live v1**.
 4. Go back to the product and open the tab **Test**. Press **Run all**. Switch on **Failing only** to see what is left.
    - Choose a case to see the value it expected, the value it got, and the step that set it.
-   - Grey text on a case is a note, for example that no value came in for a word. It is not a failure.
+   - Grey text on a case is a note, for example that no value came in for a data field. It is not a failure.
    - **Try your own input** runs the product on data you type.
 5. Open the tab **Approval**. **What you send** lists every changed line, the old one beside the new one.
 6. In the panel **Before you submit**, write the reason under **Why**.
@@ -44,7 +44,7 @@ What happens next: the product waits for an approver. You cannot approve your ow
 
 **The cut-off is not in a rule.** It may be a value per product, on **More**, **Settings**, or a live setting, in the app **Release Center** under **Live settings**. A live setting has its own approval.
 
-**Changes not approved yet.** Reasons, lists, words and settings are shared. When you change one of them, a live product keeps the content that was approved. The head of the product then says **Changes not approved yet** and what changed. Press it to open the tab **Approval** and send the product.
+**Changes not approved yet.** Reasons, lists, data and settings are shared. When you change one of them, a live product keeps the content that was approved. The head of the product then says **Changes not approved yet** and what changed. Press it to open the tab **Approval** and send the product.
 
 **It cannot be deleted.** A rule that a live product or a live release uses cannot be deleted. The page names the product or the release: take the rule out of it, have that approved, then delete the rule.
 

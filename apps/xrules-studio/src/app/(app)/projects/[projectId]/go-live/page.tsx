@@ -1,6 +1,7 @@
 'use client';
 // Ready to go live? What still fails for one product release, by the team that must fix it, blocking checks first; what
-// passes is folded. The chosen check, or the form that records its result, opens beside the row (?product=, ?check=, ?team=).
+// passes is folded. The chosen check, or the form that records its result, opens beside the row (?product=, ?check=, ?team=),
+// and so do the thresholds, for the people of the teams that own them (?show=thresholds).
 import { useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
@@ -8,11 +9,12 @@ import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/rea
 import { ChevronRight } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useAddress } from '@/lib/address';
-import { oneItem, teamsIn, toFix, verdictOf, wrongIn, type GateCheck, type GateLine } from '@/lib/gate-view';
+import { oneItem, teamsIn, toFix, verdictOf, wrongIn, type GateCheck, type GateLimit, type GateLine } from '@/lib/gate-view';
 import { Status, WorkArea } from '@/components/ui/frame';
 import { Btn, Input, Notice, PageHead, Table, Td, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useCan } from '@/lib/perms';
+import { Thresholds } from '@/components/gate/Thresholds';
 
 const KIND: Record<string, string> = { topic: 'Product rules', scorecard: 'Scorecard', api: 'Decision API' };
 const cut = 'max-w-0 truncate';
@@ -55,6 +57,7 @@ export default function GoLivePage() {
   const shown = results.filter(r => !team || r.team === team);
   const groups = toFix(shown, mine, order); const passed = shown.filter(r => r.ok); const failing = shown.length - passed.length;
   const sel = results.find(r => r.key === at.get('check')) || null;
+  const limits: GateLimit[] = g?.limits || []; const mayLimit = limits.some(l => l.mine); const limiting = !sel && mayLimit && at.get('show') === 'thresholds';
   const recording = sel && form?.key === sel.key ? form.kind : null;
   // the checks are run by who owns one, changes the product or releases it; everyone else reads the answer
   const can = useCan({ projectId }); const mayRun = mine.length > 0 || can('products', 'edit', { product }) || can('release', 'release', { product });
@@ -63,7 +66,7 @@ export default function GoLivePage() {
   const err = (topicsErr || loadErr || run.error || record.error || evidence.error || (g?.runError ? { message: g.runError } : null)) as any;
   const verdict = verdictOf(run.isPending ? { running: true } : g);
   const changed = artifacts.filter(a => a.changed);
-  const pick = (c: GateCheck, kind?: 'loadtest' | 'drill') => { record.reset(); setForm(kind ? { key: c.key, kind } : null); at.set({ check: c.key }); };
+  const pick = (c: GateCheck, kind?: 'loadtest' | 'drill') => { record.reset(); setForm(kind ? { key: c.key, kind } : null); at.set({ check: c.key, show: null }); };
   const startRun = (all: boolean) => run.mutate({ product, all });
   const runLabel = busy && g?.running ? 'Checking…' : g?.lastRun ? 'Check what changed' : 'Run all checks';
 
@@ -110,6 +113,8 @@ export default function GoLivePage() {
       </dl>
       <div>{[...sel.lines.filter(l => !l.ok), ...sel.lines.filter(l => l.ok)].map((l: GateLine, i) => <div key={i} className="flex py-2 border-t border-[#e0e0e0]"><Mark ok={l.ok} blocking={sel.blocking} /><div className="min-w-0 flex-1 break-words"><div>{l.name}</div>{l.detail && <Detail text={String(l.detail)} />}</div></div>)}</div>
     </div>
+  ) : limiting ? (
+    <Thresholds key={product} limits={limits} busy={record.isPending} error={record.error ? String((record.error as any).message) : undefined} onSave={(values, done) => record.mutate({ product, kind: 'config', values }, { onSuccess: done })} />
   ) : (
     <div className="space-y-4 text-[14px] text-[#161616]">
       {g.lastRun ? <div>{fmtTime(g.lastRun.at)} by {g.lastRun.by}<div className="text-[#525252]">{g.passed} of {g.checks} lines pass{g.lastRun.rerun?.length ? `. Checked again: ${g.lastRun.rerun.join(', ')}` : g.stale ? '' : '. Nothing had changed, the results were kept'}</div></div> : <div>No check has run for {product}</div>}
@@ -125,15 +130,15 @@ export default function GoLivePage() {
       <PageHead title="Ready to go live?" status={verdict ? <Status tone={verdict.tone}>{verdict.text}</Status> : undefined}
         actions={<>
           {g?.ready && !g.stale && <Link href={`/p/${projectId}/releases`} className="h-10 px-4 inline-flex items-center text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">Promote in Releases</Link>}
-          {products.length > 0 && <div className="w-[240px]" role="group" aria-label="Product release"><Dropdown id="gl-product" value={product} onChange={p => { setForm(null); run.reset(); record.reset(); at.set({ product: p, check: null, team: null }); }} options={products.map(p => ({ value: p, label: p, hint: stateOf(p) }))} /></div>}
+          {products.length > 0 && <div className="w-[240px]" role="group" aria-label="Product release"><Dropdown id="gl-product" value={product} onChange={p => { setForm(null); run.reset(); record.reset(); at.set({ product: p, check: null, team: null, show: null }); }} options={products.map(p => ({ value: p, label: p, hint: stateOf(p) }))} /></div>}
         </>}
-        more={[{ label: 'Run everything again', hidden: !g?.lastRun || !mayRun, disabled: busy, onClick: () => startRun(true) }, { label: 'Download evidence', hidden: !product, disabled: evidence.isPending, onClick: () => evidence.mutate() }, { label: 'Releases', href: `/p/${projectId}/releases` }]}
+        more={[{ label: 'Run everything again', hidden: !g?.lastRun || !mayRun, disabled: busy, onClick: () => startRun(true) }, { label: 'Download evidence', hidden: !product, disabled: evidence.isPending, onClick: () => evidence.mutate() }, { label: 'Thresholds', hidden: !mayLimit, onClick: () => { setForm(null); record.reset(); at.set({ show: 'thresholds', check: null }); } }, { label: 'Releases', href: `/p/${projectId}/releases` }]}
         primary={product && mayRun ? <Btn disabled={busy} onClick={() => startRun(false)}>{runLabel}</Btn> : undefined} />
-      {err && !(recording && record.error) && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
+      {err && !((recording || limiting) && record.error) && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
       {topicsRead && !topicsErr && !product ? (
         <div className="bg-white border border-[#e0e0e0] px-4 py-6 flex flex-wrap items-center gap-4 text-[14px]"><span className="flex-1">No product with a product release in this project yet</span><Link href={`/p/${projectId}/topics`} className="h-10 px-4 inline-flex items-center border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white hover:no-underline">Open products</Link></div>
       ) : !g ? (loadErr || topicsErr ? null : <div className="space-y-px" aria-busy="true">{[0, 1, 2, 3, 4].map(i => <div key={i} className="h-10 bg-white" />)}</div>) : (
-        <WorkArea width={360} asideTitle={sel ? sel.suite : 'Last check'} asideKey={sel?.key} onClose={sel ? () => { setForm(null); at.set({ check: null }); } : undefined} closable={sel ? undefined : 'gate'} aside={aside}>
+        <WorkArea width={limiting ? 400 : 360} asideTitle={sel ? sel.suite : limiting ? 'Thresholds' : 'Last check'} asideKey={sel?.key || (limiting ? 'thresholds' : undefined)} onClose={sel || limiting ? () => { setForm(null); at.set({ check: null, show: null }); } : undefined} closable={sel || limiting ? undefined : 'gate'} aside={aside}>
           {!results.length ? (
             <div className="bg-white border border-[#e0e0e0] px-4 py-6 flex flex-wrap items-center gap-4 text-[14px]"><span className="flex-1">{busy ? `Checking ${product}` : `Nothing checked yet for ${product}`}</span></div>
           ) : (<>

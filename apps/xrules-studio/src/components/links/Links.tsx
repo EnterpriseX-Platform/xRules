@@ -9,12 +9,12 @@ import { api } from '@/lib/api';
 
 export const KIND_STYLE: Record<string, { bg: string; fg: string; label: string }> = {
   qualify: { bg: '#e3f5e8', fg: '#0e5a2a', label: 'Who qualifies' },
-  decision: { bg: '#e3f5e8', fg: '#0e5a2a', label: 'Decision' },
+  decision: { bg: '#e3f5e8', fg: '#0e5a2a', label: 'Rule' },
   amount: { bg: '#eef1ff', fg: '#2b3a8f', label: 'How much' },
   strategy: { bg: '#f1e8ff', fg: '#6a2bd1', label: 'Which one' },
   flow: { bg: '#f1e8ff', fg: '#6a2bd1', label: 'Flow' },
   model: { bg: '#e5efff', fg: '#0043ce', label: 'Model' },
-  word: { bg: '#eef1f6', fg: '#3b4656', label: 'Word' },
+  word: { bg: '#eef1f6', fg: '#3b4656', label: 'Data' },
   data: { bg: '#e0f4f4', fg: '#005d5d', label: 'Data set' },
   api: { bg: '#e8e8e8', fg: '#161616', label: 'API' },
 };

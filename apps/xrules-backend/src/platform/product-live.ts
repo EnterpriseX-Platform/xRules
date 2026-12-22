@@ -83,8 +83,8 @@ const names = (t: string, word: any) => { const w = JSON.stringify(String(word ?
 
 export type Catalogue = Pick<ProductContent, 'reasons' | 'lists' | 'values'>;
 const liveRows = (projectId: string) => { const where = { projectId, deletedAt: null }; return Promise.all([
-  prisma.reasonCode.findMany({ where, select: { code: true, text: true, outcome: true, result: true, priority: true } }),
-  prisma.vocabularyTerm.findMany({ where, select: { term: true, path: true, type: true, aggregate: true, valueSetId: true } }),
+  prisma.reasonCode.findMany({ where, select: { id: true, code: true, text: true, outcome: true, result: true, priority: true } }),
+  prisma.vocabularyTerm.findMany({ where, select: { id: true, term: true, path: true, type: true, aggregate: true, valueSetId: true } }),
   prisma.valueSet.findMany({ where, select: { id: true, name: true, groups: true, columns: true } }),
   prisma.productSetting.findMany({ where, select: { name: true, values: true, tunable: true } }),
 ]); };
@@ -107,7 +107,7 @@ async function gather(projectId: string, settings: any, use: Use, known?: Catalo
   const read = settingsIn(use.text, (values as any[]).map(v => low(v.name)));
   return {
     reasons: (reasons as any[]).filter(r => use.all || kept.reasons.has(r.code) || r.code === settings?.noReason?.code || names(use.text, r.code)).map(r => ({ code: r.code, text: r.text, outcome: r.outcome, result: r.result ?? null, priority: r.priority })),
-    lists: { words: used, sets: Object.fromEntries(ids.map(id => { const s = setOf(id)!; return [id, { name: s.name, rows: rows.get(id) || [], groups: s.groups || {}, columns: s.columns || [] }]; })) },
+    lists: { words: used, sets: Object.fromEntries(ids.map(id => { const s = setOf(id)!; return [id, { name: s.name, rows: s.rows ?? rows.get(id) ?? [], groups: s.groups || {}, columns: s.columns || [] }]; })) },
     values: (values as any[]).filter(v => use.all || kept.values.has(low(v.name)) || read.has(low(v.name))).map(v => ({ name: v.name, values: v.values || {}, tunable: !!v.tunable })),
   };
 }
@@ -153,14 +153,14 @@ async function sorted(row: any, all: Item[], runs: (id: string) => boolean = () 
   return { items: all.filter(live), drafts: all.filter(x => !live(x)), held: away.filter(x => v.has(x.id) && !all.some(i => i.id === x.id)).map(x => x.id) };
 }
 
-/** The content the product would have when it is approved now. drafts: with what the open drafts of its rules use as well. */
-async function workingOf(row: any, kept: Kept, drafts = false): Promise<ProductContent> {
+/** The content the product would have when it is approved now. drafts: with what the open drafts of its rules use as well. from: the reasons, words and lists to read instead of the live ones. */
+async function workingOf(row: any, kept: Kept, drafts = false, from?: ReturnType<typeof liveRows>): Promise<ProductContent> {
   const items = await itemsNow(row, id => kept.items.some(x => x.id === id) || kept.held.includes(id)); const rules = items.filter(x => x.kind === 'rule');
   const last = [...(await versionsOf(rules))].map(([ruleId, version]) => ({ ruleId, version }));
   const live = new Map(last.length ? (await prisma.ruleVersion.findMany({ where: { OR: last }, select: { ruleId: true, definition: true } })).map(v => [v.ruleId, v.definition as any]) : []);
   const defs = rules.map(x => ({ type: x.type, definition: live.get(x.id) }));
   if (drafts) defs.push(...(await prisma.rule.findMany({ where: { id: { in: rules.map(x => x.id) } }, select: { type: true, definition: true } })).map(r => ({ type: String(r.type), definition: r.definition as any })));
-  return contentOf(row, items, await gather(row.projectId, settingsOf(row), useOf(defs, items.some(x => x.kind === 'flow')), kept));
+  return contentOf(row, items, await gather(row.projectId, settingsOf(row), useOf(defs, items.some(x => x.kind === 'flow')), kept, from));
 }
 
 // ---------------------------------------------------------------- serving
@@ -219,7 +219,7 @@ export const versionTag = (v: any): Version => ({ id: v.id, at: new Date(scoreca
 async function readNow(projectId: string, defs: { type: string; definition: any }[], from = liveRows(projectId)): Promise<Catalogue> {
   const use = useOf(defs, false); const got = await gather(projectId, null, { ...use, all: false }, undefined, from);
   // a script can raise any reason; its words and lists are read by the rules it calls
-  if (use.all) got.reasons = (await from)[0].map(r => ({ ...r, result: r.result ?? null }));
+  if (use.all) got.reasons = (await from)[0].map(({ id: _id, ...r }) => ({ ...r, result: r.result ?? null }));
   return got;
 }
 /** What a version reads that has nothing kept yet. No approver was asked about its lists (a split, a library item, a version from before this
@@ -469,13 +469,13 @@ function checksOf(c: ProductContent, own: Own): Record<string, string> {
 }
 
 const say = (v: any): string => (v === null || v === undefined || v === '' ? 'nothing' : Array.isArray(v) ? v.map(say).join(', ') || 'nothing' : typeof v === 'object' ? (v.name ? `${v.name}${v.sentAs ? ` (sent as ${v.sentAs})` : ''}` : JSON.stringify(v)) : String(v));
-const FIELD: Record<string, string> = { decisionDate: 'Decision date', outputs: 'Words the answer goes into', noReason: 'Answer when no reason fires', outcomes: 'Outcomes' };
+const FIELD: Record<string, string> = { decisionDate: 'Decision date', outputs: 'Data the answer goes into', noReason: 'Answer when no reason fires', outcomes: 'Outcomes' };
 /** What approving would change for callers, in plain sentences. */
 function sentences(a: ProductContent, b: ProductContent, others: Other[], own: Own): string[] {
   const out: string[] = []; const nameOf = (id: string) => (b.items.find(x => x.id === id) || a.items.find(x => x.id === id))?.name ?? id;
   const also = (uses: (k: Brief) => boolean) => { const l = others.filter(o => o.kept && uses(o.kept)).map(o => o.label); return l.length ? ` (also used by ${l.join(', ')}, approved there on ${l.length > 1 ? 'their' : 'its'} own)` : ''; };
   const fields = (x: any, y: any, keys: string[]) => keys.filter(k => !same(x?.[k], y?.[k])).map(k => `${k} ${say(x?.[k])} → ${say(y?.[k])}`).join(', ');
-  if (a.product !== b.product) out.push(`Product name: ${say(a.product)} → ${say(b.product)}`); else if (!a.product && a.name !== b.name) out.push(`Name: ${a.name} → ${b.name}`);
+  if (a.product !== b.product) out.push(`Product: ${say(a.product)} → ${say(b.product)}`); else if (!a.product && a.name !== b.name) out.push(`Name: ${a.name} → ${b.name}`);
   // steps
   const A = layoutOf(a), B = layoutOf(b); const pairs = new Map<any, any>();
   for (const s of B) { const free = A.filter(x => ![...pairs.values()].includes(x)); const hit = free.find(x => x.id === s.id) || free.find(x => x.name === s.name && !B.some(y => y.id === x.id)); if (hit) pairs.set(s, hit); }
@@ -499,7 +499,7 @@ function sentences(a: ProductContent, b: ProductContent, others: Other[], own: O
   const pair = <T>(xs: T[], ys: T[], key: (x: T) => string) => [...new Set([...xs, ...ys].map(key))].map(k => [k, xs.find(x => key(x) === k), ys.find(y => key(y) === k)] as const).filter(([, x, y]) => !same(x, y));
   for (const [code, x, y] of pair(a.reasons, b.reasons, r => r.code)) out.push(`Reason ${code}${!x ? ` added: outcome ${say(y!.outcome)}` : !y ? ' removed' : `: ${fields(x, y, ['text', 'outcome', 'result', 'priority'])}`}${also(k => k.reasons.has(code))}`);
   const list = (c: ProductContent, w?: Word) => (w?.set ? c.lists.sets[w.set]?.name ?? null : null);
-  for (const [term, x, y] of pair(a.lists.words, b.lists.words, w => w.term)) out.push(`Word ${term}${!x ? ' added' : !y ? ' removed' : `: ${[fields(x, y, ['path', 'type']), !same(x.aggregate, y.aggregate) && 'how it is worked out changed', x.set !== y.set && `list ${say(list(a, x))} → ${say(list(b, y))}`].filter(Boolean).join(', ')}`}${also(k => k.words.has(term))}`);
+  for (const [term, x, y] of pair(a.lists.words, b.lists.words, w => w.term)) out.push(`Data field ${term}${!x ? ' added' : !y ? ' removed' : `: ${[fields(x, y, ['path', 'type']), !same(x.aggregate, y.aggregate) && 'how it is worked out changed', x.set !== y.set && `list ${say(list(a, x))} → ${say(list(b, y))}`].filter(Boolean).join(', ')}`}${also(k => k.words.has(term))}`);
   for (const [id, y] of Object.entries(b.lists.sets)) { const x = a.lists.sets[id]; if (!x || same(x, y)) continue;
     const rows = pair(x.rows || [], y.rows || [], (r: any) => String(r?.code)); const n = (l: number, w: string) => (l ? `${l} value${l > 1 ? 's' : ''} ${w}` : '');
     const parts = [n(rows.filter(r => !r[1]).length, 'added'), n(rows.filter(r => !r[2]).length, 'removed'), n(rows.filter(r => r[1] && r[2]).length, 'changed'), !same(x.groups, y.groups) && 'groups changed', !same(x.columns, y.columns) && 'columns changed', x.name !== y.name && `renamed to ${y.name}`].filter(Boolean);
@@ -570,7 +570,7 @@ export async function namesNotHeld(projectId: string, topicId: string): Promise<
     if (b.type === 'DECISION_TABLE' && /GROUP:|@/i.test(JSON.stringify(b.definition ?? null))) {
       const m = namesMissing(b.definition, await held(b.projectId)); const kept = b.reads && namesMissing(b.definition, catalogueOf(asContent(b.reads)).base);
       for (const g of m.groups) if (!kept || kept.groups.includes(g)) out.add(`"${b.name}" uses the group "${g}", which is in none of the lists`);
-      for (const w of m.words) if (!kept || kept.words.includes(w)) out.add(`"${b.name}" counts with the word "${w}", which does not exist`);
+      for (const w of m.words) if (!kept || kept.words.includes(w)) out.add(`"${b.name}" counts with the data field "${w}", which does not exist`);
     }
     if (TELLS.has(b.type)) continue;
     for (const { kind, ref } of calledNames(b)) {
@@ -601,6 +601,28 @@ function asAsked(c: { kept: Kept; checks: Record<string, string>; own: Own }, sn
   const asked = snapshot?.checks; if (!asked || typeof asked !== 'object') return false;
   const live = checksOf(c.kept, c.own);
   return Object.keys(asked).every(k => asked[k] === c.checks[k]) && Object.keys(c.checks).every(k => k in asked || c.checks[k] === live[k] || c.checks[k] === snapshot.later?.[k]);
+}
+
+/** A row of the reasons, words or lists as a save is about to leave it: found by its id, else by its code or name. null = removed. */
+export type Edit = { id?: string; now: Record<string, any> | null };
+const edited = (rows: any[], edits: Edit[] = [], key: string) => edits.reduce((out, e) => {
+  const i = out.findIndex(r => (e.id ? r.id === e.id : r[key] === e.now?.[key]));
+  return e.now === null ? out.filter((_, k) => k !== i) : i < 0 ? [...out, e.now] : out.map((r, k) => (k === i ? { ...r, ...e.now } : r));
+}, rows);
+/** The products that wait for approval and have to be sent again once these edits are saved: the request no longer holds what the product reads.
+ *  Worked out as the approval itself checks it (asAsked); nothing is written, and nobody is stopped from saving. */
+export async function sentAgainAfter(projectId: string, edits: { reasons?: Edit[]; words?: Edit[]; lists?: Edit[] }): Promise<{ id: string; name: string }[]> {
+  const asked = await prisma.reviewRequest.findMany({ where: { projectId, targetType: 'topic', status: 'PENDING' }, orderBy: { createdAt: 'desc' }, select: { targetId: true, snapshot: true } });
+  if (!asked.length) return [];
+  const [reasons, words, lists, values] = await liveRows(projectId); const out: { id: string; name: string }[] = [];
+  const from = Promise.resolve([edited(reasons, edits.reasons, 'code'), edited(words, edits.words, 'term'), edited(lists, edits.lists, 'name'), values]) as ReturnType<typeof liveRows>;
+  for (const [i, q] of asked.entries()) {
+    const t = asked.findIndex(x => x.targetId === q.targetId) === i ? await rowOf(q.targetId) : null; if (!t) continue;
+    const again = async () => { const c = await compare(t, true); if (!c.kept) return false;
+      const checks = checksOf(await workingOf(c.row, keptOf(c.row)!, false, from), c.own!); return text(checks) !== text(c.checks) && !asAsked({ kept: c.kept, checks, own: c.own! }, q.snapshot); };
+    if (await again().catch(() => true)) out.push({ id: t.id, name: t.name });                       // a product that cannot be worked out is named: better once too often than never
+  }
+  return out;
 }
 
 /** An approver approved the request: the content it was made for becomes what callers get. */

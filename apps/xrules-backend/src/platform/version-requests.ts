@@ -5,6 +5,7 @@
 import { prisma } from '../config/database.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
+import { settingsOf } from './model-changes.js';
 
 export const VERSION_TYPES = ['scorecard_version', 'adaptive_snapshot', 'model_version'] as const;
 export type VersionType = typeof VERSION_TYPES[number];
@@ -31,10 +32,10 @@ export async function versionOf(type: VersionType, id: string): Promise<Version>
   if (!v || ((v.config as any)?.kind === 'adaptive-snapshot') !== (type === 'adaptive_snapshot')) throw new NotFoundError('Model version');
   const live = await prisma.modelVersion.findFirst({ where: { modelId: v.model.id, status: 'PUBLISHED' }, select: { version: true, report: true } }); const rep: any = v.report || {}, was: any = live?.report || {};
   const base = { type, id, projectId: v.model.projectId, title: `${v.model.name} version ${v.version}`, version: v.version, is: v.status.toLowerCase(), madeBy: v.createdById, madeAt: v.createdAt, modelId: v.model.id };
-  if (type === 'adaptive_snapshot') return { ...base, waits: v.status === 'READY', note: rep.note ?? null, snapshot: { modelId: v.model.id, version: v.version, liveVersion: live?.version ?? null, summary: rep.summary ?? null, liveSummary: was.summary ?? null, predictors: rep.predictors ?? null } };
+  if (type === 'adaptive_snapshot') return { ...base, waits: v.status === 'READY', note: rep.note ?? null, snapshot: { modelId: v.model.id, version: v.version, liveVersion: live?.version ?? null, summary: rep.summary ?? null, liveSummary: was.summary ?? null, predictors: rep.predictors ?? null, ...settingsOf(v.model.config) } };
   // a version that was live before may go live again
   return { ...base, waits: v.status === 'READY' || v.status === 'RETIRED', note: null, signOff: rep.signOff, below: (await import('./ml.js')).belowGate(v), ...(rep.metrics && { evidence: { metrics: rep.metrics } }),
-    snapshot: { modelId: v.model.id, version: v.version, liveVersion: live?.version ?? null, algorithm: (v.config as any)?.algorithm ?? null, features: (v.config as any)?.features ?? null, metrics: rep.metrics ?? null, liveMetrics: was.metrics ?? null } };
+    snapshot: { modelId: v.model.id, version: v.version, liveVersion: live?.version ?? null, algorithm: (v.config as any)?.algorithm ?? null, features: (v.config as any)?.features ?? null, metrics: rep.metrics ?? null, liveMetrics: was.metrics ?? null, ...settingsOf(v.model.config) } };
 }
 
 export const requestOf = (type: VersionType, id: string) => prisma.reviewRequest.findFirst({ where: { targetType: type, targetId: id, status: 'PENDING' }, orderBy: { createdAt: 'desc' } });

@@ -52,6 +52,10 @@ test('a model version is compared by its figures, a missing side is not made up'
   assert.deepEqual(versionRows({ targetType: 'adaptive_snapshot', snapshot: { summary: { responses: 10, by: { a: 1 } } } }), [{ name: 'Responses', change: 'added', to: 10 }]);
   assert.equal(versionRows({ targetType: 'model_version' }), null); assert.equal(versionRows({ targetType: 'rule', snapshot: { metrics: { auc: 1 } } }), null); assert.equal(isVersion('scorecard_version'), true); assert.equal(isVersion('rule'), false);
 });
+test('the first version of a model shows the settings that go live with it; with a version live, callers have them already', () => {
+  const m = { targetType: 'model_version', snapshot: { inputMap: { income: 'Applicant.Income' } } }; assert.deepEqual(versionRows(m), [{ name: 'Input income', change: 'added', to: 'Applicant.Income' }]); assert.equal(versionRows({ ...m, snapshot: { ...m.snapshot, liveVersion: 1 } }), null);
+  assert.deepEqual(versionRows({ targetType: 'adaptive_snapshot', snapshot: { scoredBy: [{ name: 'age', type: 'numeric' }], prior: 0.05 } }), [{ name: 'Predictor age', change: 'added', to: { type: 'numeric' } }, { name: 'Starting propensity', change: 'added', to: 0.05 }]);
+});
 test('what an approval takes along, and when it is due, only when the request says so', () => {
   assert.deepEqual(alsoTaken({ evidence: { readsChanged: ['List Provinces changed', 3] } }), ['List Provinces changed']); assert.deepEqual(alsoTaken({}), []);
   assert.deepEqual(dueOf({ due: '2026-01-12T00:00:00Z' }, T0), { late: false, words: 'in 2 d' }); assert.deepEqual(dueOf({ dueAt: '2026-01-09T20:00:00Z' }, T0), { late: true, words: '4 h overdue' }); assert.deepEqual(dueOf({ dueAt: '2026-01-12T00:00:00Z', overdue: true }, T0)?.late, true); assert.equal(dueOf({}, T0), null);
@@ -83,6 +87,10 @@ test('a change of offers or input names shows each value before and after, and r
   const r = { targetType: 'model_change', title: 'Cards: offers', snapshot: { before: { topN: 1, offers: [{ code: 'A', value: 5 }, { code: 'B', value: 1 }], inputMap: null }, after: { topN: 2, offers: [{ code: 'A', value: 7 }, { code: 'C', name: 'Car', value: 2 }], inputMap: { age: 'Customer.Age' } } } };
   assert.deepEqual(versionRows(r)!.map(x => [x.name, x.change, x.from, x.to]), [['Offers given at most', 'changed', 1, 2], ['Offer A: value', 'changed', 5, 7], ['Offer Car', 'added', undefined, { code: 'C', name: 'Car', value: 2 }], ['Offer B', 'removed', { code: 'B', value: 1 }, undefined], ['Input age', 'added', undefined, 'Customer.Age']]);
   assert.equal(approveLabel(r, time, T0), 'Approve and put live'); assert.match(approvedWords(r, time, T0), /callers get it now/);
+});
+test('a change of the predictors of an adaptive model shows which one, and the starting propensity', () => {
+  const r = { targetType: 'model_change', snapshot: { before: { prior: 0.05, predictors: [{ name: 'age', cuts: [30] }, { name: 'city' }] }, after: { prior: 0.1, predictors: [{ name: 'age', cuts: [40] }] } } };
+  assert.deepEqual(versionRows(r)!.map(x => [x.name, x.change, x.to]), [['Predictor age', 'changed', { cuts: [40] }], ['Predictor city', 'removed', undefined], ['Starting propensity', 'changed', 0.1]]);
 });
 test('a scorecard version shows what it gives and its segments when they change', () => {
   const c = (score: string, seg?: any[]) => ({ outputs: { score, band: 'grade' }, segments: seg || [] });

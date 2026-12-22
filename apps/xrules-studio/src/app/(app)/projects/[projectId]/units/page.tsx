@@ -10,6 +10,7 @@ import { afterGoLive } from '@/lib/after-live';
 import { useCan, usePerms } from '@/lib/perms';
 import { KeptLive } from '@/components/pipeline/KeptLive';
 import { DateTimeField } from '@/components/ui/DateTimeField';
+import { ReleaseState, stateWord } from '@/components/ui/Pill';
 
 const P = '/platform/units';
 const act = 'h-10 px-4 text-[14px] border border-[#8d8d8d] text-[#161616] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d] disabled:border-[#c6c6c6] disabled:hover:bg-transparent';
@@ -103,14 +104,14 @@ export default function UnitsPage() {
               <Td>{u.label}</Td>
               {envs.map(e => { const l = u.live[e.name] || {}; return (
                 <Td key={e.id}><div>{l.release || <span className="text-[#8d8d8d]">nothing</span>}</div>
-                  {l.canary && <div className="text-[12px]">canary {l.canary.percent}% {l.canary.release}{mayRelease && pick === u.id && <> · <button className="underline" onClick={ev => { ev.stopPropagation(); complete.mutate(e.name); }}>All calls</button></>}</div>}
+                  {l.canary && <div className="text-[12px]">{l.canary.percent}% of calls: {l.canary.release}{mayRelease && pick === u.id && <> · <button className="underline" onClick={ev => { ev.stopPropagation(); complete.mutate(e.name); }}>All calls</button></>}</div>}
                   {l.scheduled && <div className="text-[12px]">{l.scheduled.release} at {fmtTime(l.scheduled.at)}</div>}
-                  {l.smoke && <div className="text-[12px] text-[#525252]">smoke {l.smoke.error ? 'failed' : `${l.smoke.passed}/${l.smoke.total}`}</div>}
+                  {l.smoke && <div className="text-[12px] text-[#525252]">{l.smoke.error ? 'Cases failed' : `${l.smoke.passed} of ${l.smoke.total} cases pass`}</div>}
                   {l.watch && !l.watch.ended && <div className="text-[12px] text-[#525252]">watching until {fmtTime(l.watch.until)}</div>}
                   {l.watch?.alerts?.length > 0 && <div className="text-[12px] text-[#da1e28]">{l.watch.alerts[l.watch.alerts.length - 1].message}</div>}
                   {mayRelease && pick === u.id && l.history?.length > 1 && <button className="text-[12px] underline" onClick={ev => { ev.stopPropagation(); rollback.mutate(e.name); }}>Roll back</button>}
                 </Td>); })}
-              <Td>{u.latest ? <><div>{u.latest.name}</div><div className="text-[12px] text-[#525252]">{u.latest.status}</div></> : <span className="text-[#8d8d8d]">none</span>}</Td>
+              <Td>{u.latest ? <><div>{u.latest.name}</div><div className="text-[12px]"><ReleaseState status={u.latest.status} /></div></> : <span className="text-[#8d8d8d]">none</span>}</Td>
             </tr>))}
         </Table>
         {(ov?.pending || []).length > 0 && <div className="mt-4 text-[14px]"><div className="font-semibold mb-1">Waiting for approval</div>{ov.pending.map((r: any) => <div key={r.id}>{r.title} · {r.by} · {fmtTime(r.at)}</div>)}</div>}
@@ -123,7 +124,7 @@ export default function UnitsPage() {
             {unitRels.map(r => (
               <tr key={r.id} className={`cursor-pointer ${relPick === r.id ? 'bg-[#edf5ff]' : 'hover:bg-[#e8e8e8]'}`} onClick={() => setRelPick(r.id)}>
                 <Td><div className="font-semibold">{r.name}</div><div className="text-[12px] text-[#525252]">{unitWords(r.unit, units)}{r.imported ? ' · imported' : ''}{r.sharedFrom ? ` · adopts ${r.sharedFrom.name}` : ''}</div></Td>
-                <Td>{r.status}</Td><Td>{fmtTime(r.createdAt)}</Td>
+                <Td><ReleaseState status={r.status} /></Td><Td>{fmtTime(r.createdAt)}</Td>
               </tr>))}
           </Table>
         </div>
@@ -144,9 +145,9 @@ export default function UnitsPage() {
             <div className="font-semibold">Cases</div>
             {Array.isArray(r.cases) ? r.cases.map((c: any, i: number) => <div key={i} className="mb-2">{c.topic || c.product}{c.total != null && `: ${c.passed} of ${c.total} pass · ${c.changed.length} changed result`}{(c.changed || []).map((x: any) => <div key={x.name} className="text-[12px] font-mono text-[#525252]">{x.name}: {val(x.was)} → {val(x.result)}</div>)}</div>) : <div className="text-[#525252]">{r.cases?.error || 'No product cases'}</div>}
             <div className="font-semibold mt-3">Approvals</div>
-            {relDetail.approvals.map((a: any, i: number) => <div key={i}>{a.title}: {a.status.toLowerCase()} · {a.requestedBy}{a.decidedBy ? ` → ${a.decidedBy}` : ''}</div>)}
+            {relDetail.approvals.map((a: any, i: number) => <div key={i}>{a.title}: {stateWord(a.status)} · {a.requestedBy}{a.decidedBy ? ` → ${a.decidedBy}` : ''}</div>)}
             <div className="font-semibold mt-3">Environments</div>
-            {relDetail.environments.map((w: any) => <div key={w.environment}>{w.environment}: {w.live ? 'live' : w.canary ? `canary ${w.canary}%` : 'not live'}{w.smoke ? ` · smoke ${w.smoke.passed}/${w.smoke.total}` : ''}</div>)}
+            {relDetail.environments.map((w: any) => <div key={w.environment}>{w.environment}: {w.live ? 'live' : w.canary ? `${w.canary}% of calls` : 'not live'}{w.smoke ? ` · ${w.smoke.passed} of ${w.smoke.total} cases pass` : ''}</div>)}
           </div>); })()}
         </div>
       </div>)}
@@ -196,7 +197,7 @@ export default function UnitsPage() {
         <div className="space-y-3">
           <div>{label('Environment')}<Dropdown value={env} onChange={setEnv} options={envOpts} /></div>
           <div><label htmlFor="unit-at" className="block text-[12px] text-[#525252] mb-1.5">Effective at</label><DateTimeField id="unit-at" value={at} onChange={setAt} /></div>
-          <Input label="Canary share in percent (empty = all calls)" value={canary} onChange={(v: string) => setCanary(v.replace(/[^0-9]/g, ''))} />
+          <Input label="Share of calls in percent (empty = all calls)" value={canary} onChange={(v: string) => setCanary(v.replace(/[^0-9]/g, ''))} />
           <div>{label('Roll back by itself on an alert in the first 30 minutes')}<Dropdown value={auto} onChange={setAuto} options={[{ value: 'no', label: 'No, alert only' }, { value: 'yes', label: 'Yes' }]} /></div>
         </div>
       </Modal>}

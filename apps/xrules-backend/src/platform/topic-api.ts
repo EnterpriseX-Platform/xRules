@@ -13,8 +13,8 @@ import { runTopic } from './topic-run.js';
 
 
 const DESCRIBED: Record<string, string> = {
-  outcome: 'Final decision (the outcome of the top reason, or the decision a step set)',
-  decisionResult: 'Code sent out for the final decision',
+  outcome: 'Final outcome (of the top reason, or the one a step set)',
+  decisionResult: 'Code sent out for the final outcome',
   reasons: 'Every reason code raised, in the order raised',
   reason: 'Top reason code (lowest priority number)',
   reasonText: 'Text of the top reason',
@@ -141,7 +141,7 @@ export async function exposeTopic(topicId: string, body: { basePath?: string; na
 
   let published = false; let publishError: string | undefined;
   if (body.publish !== false && !newVersionOf && !(existing && existing.spec.status === 'PUBLISHED' && specId === existing.specId)) {
-    try { await specs.publish(specId, user, `Decision API for topic ${t.name}`); published = true; }
+    try { await specs.publish(specId, user, `Decision API of the product ${t.name}`); published = true; }
     catch (e: any) { publishError = e?.message || String(e); }
   }
   const { invalidateRoutes } = await import('../routes/gateway.routes.js');

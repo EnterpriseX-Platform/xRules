@@ -17,7 +17,7 @@ function rowChanges(before: any[], after: Row[]) {
 
 type Row = { code: string; label: string; extra?: Record<string, any> };
 
-function clean(data: any) {
+export function clean(data: any) {
   const name = String(data?.name || '').trim(); if (!name) throw new ValidationError('A value set needs a name');
   const columns: string[] = Array.from(new Set<string>((data.columns || []).map((c: any) => String(c).trim()).filter(Boolean)));
   const rows: Row[] = (data.rows || []).map((r: any) => ({ code: String(r?.code ?? '').trim(), label: String(r?.label ?? r?.code ?? '').trim(),

@@ -31,7 +31,7 @@ export function rowSentence(def: any, row: any, label: (p: string) => string, la
   const res = [...outs.map((o, i) => { const v = row?.outputs?.[i]; return v === null || v === undefined || v === '' ? '' : `${label(o.name)} = ${typeof v === 'string' && /^\w+$/.test(v) && label(v) !== v ? label(v) : value(v, kindOf(o.type), '=')}`; }).filter(Boolean),
     ...(row?.reasons || []).map((c: string) => `add reason ${c}`),
     ...(row?.clear || []).map((c: string) => `clear ${/^all$/i.test(c) ? 'all reasons so far' : /^outcome:/i.test(c) ? `every ${c.slice(8)} reason so far` : c}`),
-    ...(row?.decision ? [`set decision ${row.decision}`] : [])].join(', ') || 'nothing';
+    ...(row?.decision ? [`set outcome ${row.decision}`] : [])].join(', ') || 'nothing';
   const main = conds.join(row?.match === 'any' ? ' or ' : ' and ');
   const all = [main, ...groups].filter(Boolean);
   return all.length ? `If ${all.length > 1 ? all.map(x => `(${x})`).join(' or ') : all[0]} then ${res}` : `${last ? 'Otherwise' : 'Always'} ${res}`;

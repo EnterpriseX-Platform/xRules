@@ -3,7 +3,7 @@ dotenv.config();
 
 export const env = {
   port: parseInt(process.env.PORT || '4000', 10),
-  databaseUrl: process.env.DATABASE_URL || 'postgresql://xrules:xrules_secret@localhost:5433/xrulesdb',
+  databaseUrl: process.env.DATABASE_URL || 'postgresql://xrules:xrules_secret@localhost:5461/xrulesdb',
   jwtSecret: process.env.JWT_SECRET || 'xrules-shared-secret-key-change-in-production-min32',
   jwtRefreshSecret: process.env.JWT_REFRESH_SECRET || 'xrules-refresh-secret-key-change-in-production',
   // Access tokens last 1 hour by default — refresh tokens last 30 days.

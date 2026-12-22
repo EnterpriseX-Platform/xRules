@@ -9,7 +9,7 @@ import { createHash } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
-import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
+import { assertEdit, assertEditItem, assertNotWaiting, assertProjectAccess } from '../services/_access.js';
 import { assertRuleChange } from '../services/edit-any.js';
 import { generateSlug } from '../utils/slug.js';
 import type { AuthUser } from '../middleware/auth.js';
@@ -229,7 +229,7 @@ async function attach(ruleId: string, itemId: string) {
 export async function moveToLibrary(data: { ruleIds: string[] }, user: AuthUser) {
   const rules = await prisma.rule.findMany({ where: { id: { in: data.ruleIds || [] } } });
   const ordered = (data.ruleIds || []).map(id => rules.find(r => r.id === id)).filter(Boolean) as any[];
-  if (!ordered.length) throw new NotFoundError('Decision');
+  if (!ordered.length) throw new NotFoundError('Rule');
   for (const r of ordered) await assertRuleChange(r, user);
   for (const pid of new Set(ordered.map(r => r.projectId))) await assertEdit(pid, user, 'shared_rules');
   const out = await shareRules(ordered, user);
@@ -239,8 +239,8 @@ export async function moveToLibrary(data: { ruleIds: string[] }, user: AuthUser)
 /** The move itself, without the check: for a new scorecard, which its own area makes and shares in one go. */
 export async function shareRules(ordered: any[], user: AuthUser) {
   const first = ordered[0];
-  if (!SHARABLE.has(String(first.type))) throw new ValidationError('Only decisions and calculations go in the library');
-  if (ordered.some(r => r.type !== first.type || r.projectId !== first.projectId)) throw new ValidationError('Move decisions of one kind from one project');
+  if (!SHARABLE.has(String(first.type))) throw new ValidationError('Only decision tables and calculations go in the library');
+  if (ordered.some(r => r.type !== first.type || r.projectId !== first.projectId)) throw new ValidationError('Move rules of one kind from one project');
   if (ordered.some(r => r.library || (refOf(r) && refOf(r)!.mode !== 'own'))) throw new ValidationError('One of these is in the library already');
   const item = await newItem(first, user);
   for (const r of ordered) await attach(r.id, item.id);
@@ -263,7 +263,7 @@ export async function rename(itemId: string, data: { name?: string }, user: Auth
 /** A step takes a library item: Use, Extend or Own. */
 export async function reference(data: { topicId: string; stageId?: string; itemId: string; mode?: Mode; pin?: 'latest' | number }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
-  await assertEditItem('topic', t.id, user);
+  await assertEditItem('topic', t.id, user); await assertNotWaiting({ topicIds: [t.id] });
   const item = await prisma.rule.findFirst({ where: { id: data.itemId, library: true, projectId: t.projectId } }); if (!item) throw new NotFoundError('Library item');
   const mode: Mode = data.mode === 'own' || data.mode === 'extend' ? data.mode : 'use';
   const pin = data.pin && data.pin !== 'latest' ? Number(data.pin) : 'latest';

@@ -19,7 +19,7 @@ export function GroupedBars({ data, series, height = 180, xLabel, onPick, fmt = 
   const [hover, setHover] = useState<number | null>(null);
   const [box, W, H0] = useBox(); const H = height && height !== 180 ? height : H0; const padL = 64, padB = 22, padT = 8;
   const max = Math.max(1e-9, ...data.flatMap((d) => series.map((s) => d.values[s.key] ?? 0)));
-  const step = niceStep(max);
+  const step = niceStep(max, fmt(0.5) === '0.5' && data.every((d) => series.every((k) => Number.isInteger(d.values[k.key] ?? 0))));
   const top = Math.ceil(max / step) * step;
   const ticks = Array.from({ length: Math.floor(top / step) + 1 }, (_, i) => i * step);
   const gw = (W - padL) / Math.max(1, data.length);
@@ -83,13 +83,13 @@ export function StackBar({ parts }: { parts: { key: string; label: string; value
   );
 }
 
-function niceStep(max: number) {
+function niceStep(max: number, counts = false) {
   const raw = max / 4;
   const p = Math.pow(10, Math.floor(Math.log10(raw)));
   const n = raw / p;
   const step = (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p;
   // counts never step below 1; rates (0 to 1) step in fractions
-  return max >= 4 ? Math.max(1, step) : step;
+  return counts || max >= 4 ? Math.max(1, step) : step;
 }
 
 // bar with 2px rounded data end, flat on the baseline
@@ -108,7 +108,7 @@ export function Lines({ data, series, height = 180, xLabel, onPick, fmt = String
   const [hover, setHover] = useState<number | null>(null);
   const [box, W, H0] = useBox(); const H = height && height !== 180 ? height : H0; const padL = 64, padB = 22, padT = 8;
   const max = Math.max(1e-9, ...data.flatMap((d) => series.map((s) => d.values[s.key] ?? 0)));
-  const step = niceStep(max);
+  const step = niceStep(max, fmt(0.5) === '0.5' && data.every((d) => series.every((k) => Number.isInteger(d.values[k.key] ?? 0))));
   const top = Math.ceil(max / step) * step;
   const ticks = Array.from({ length: Math.floor(top / step) + 1 }, (_, i) => i * step);
   const gx = (W - padL - 8) / Math.max(1, data.length - 1);

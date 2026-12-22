@@ -5,12 +5,12 @@ import { Status } from '@/components/ui/frame';
 import { STAGES, listStage, liveNote, stageOf } from '@/lib/product-stage';
 import type { Journey } from './TopicJourney';
 
-export function ProductState({ journey: j }: { journey: Journey }) {
+export function ProductState({ journey: j, waits }: { journey: Journey; /** the line under the tabs says who has to act */ waits?: boolean }) {
   const st = listStage({}, j); const note = liveNote(j);
   return (
     <span className="inline-flex flex-wrap items-baseline gap-x-3 text-[13px] text-[#525252]" data-testid="product-state">
       <Status tone={st.tone}>{st.words}</Status>
-      {j.state.waitingOn && <span>{j.state.waitingOn === 'you' ? <b className="font-semibold text-[#161616]">Your turn</b> : <>Waiting on <b className="font-semibold text-[#161616]">{j.state.waitingOn}</b></>}</span>}
+      {j.state.waitingOn && !waits && <span>{j.state.waitingOn === 'you' ? <b className="font-semibold text-[#161616]">Your turn</b> : <>Waiting on <b className="font-semibold text-[#161616]">{j.state.waitingOn}</b></>}</span>}
       {note && <span>{note}</span>}
     </span>
   );

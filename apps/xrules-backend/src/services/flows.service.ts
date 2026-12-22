@@ -1,7 +1,7 @@
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
-import { assertEdit, assertEditItem, assertProjectAccess } from './_access.js';
+import { assertEdit, assertEditItem, assertNotWaiting, assertProjectAccess } from './_access.js';
 import { assertNotLive, keepLive, moved } from '../platform/product-live.js';
 import { assertNotCalled, nameInUse } from '../platform/live-use.js';
 import { assertOwnPlace } from './rules.service.js';
@@ -86,7 +86,7 @@ export async function createFlow(
   // a decision flow made as a step of a product belongs to the product; every other flow is integration
   if (topicId) await assertInProduct(topicId, p.id, user);
   if (!topicId || kind !== 'DECISION') await assertEdit(p.id, user, 'integration', { tags: data.tags });
-  await assertOwnPlace(p.id, { topicId, folderId: (data as any).folderId });
+  await assertOwnPlace(p.id, { topicId, folderId: (data as any).folderId }); await assertNotWaiting({ topicIds: [topicId] });
   const baseSlug = generateSlug(data.name);
   let slug = baseSlug;
   let counter = 1;

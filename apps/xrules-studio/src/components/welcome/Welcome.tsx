@@ -104,7 +104,7 @@ const CSS = `
 `;
 
 const INDEX: [string, string[]][] = [
-  ['Write', ['Plain-language rules', 'Decision tables and lookups', 'Multi-step decisions on one map: policy, income, affordability, score, line, final', 'Reason codes and outcomes', 'Lists and nested data: any, every, count', 'Value sets', 'Models as words in rules, with model health']],
+  ['Write', ['Plain-language rules', 'Decision tables and lookups', 'Multi-step decisions on one map: policy, income, affordability, score, line, final', 'Reason codes and outcomes', 'Lists and nested data: any, every, count', 'Value sets', 'Models as data in rules, with model health']],
   ['Prove', ['Test cases, field by field', 'Impact before approval', 'Why this result, step by step', 'Simulation and what-if', 'Champion and challenger', 'Backtest on history', 'Decision date, reproducible runs']],
   ['Release', ['Draft kept apart from production', 'Versions, compare, roll back', 'Approvals and audit trail', 'QA, UAT, PROD promotion', 'Live settings with approval', 'Shared library, per-product settings', 'Roles: business, developer, approver']],
   ['Run', ['OpenAPI 3 for every decision', 'Low-code decision flows', 'Export and import config bundles', 'CI/CD: validate, test, promote', 'Monitor traffic, decisions, data health', 'Alerts', 'On-premises or private cloud, on Kubernetes']],

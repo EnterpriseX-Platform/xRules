@@ -1,6 +1,7 @@
 'use client';
 // Setting up a product decision in order: Data → Reasons & outcomes → Steps → Rules → Test → Approval → Go live.
 // One screen per step with only what it needs, and one "Next" button at the foot that also says what the step still misses.
+import { useSentAgain } from '@/components/vocab/SentAgain';
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -123,8 +124,8 @@ const TYPES = [{ value: 'text', label: 'Text' }, { value: 'number', label: 'Numb
 function AddData({ projectId, known }: { projectId: string; known: any[] }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState<'' | 'word' | 'sample'>('');
-  const [f, setF] = useState({ term: '', path: '', type: 'number' });
-  const save = useMutation({ meta: { silent: true }, mutationFn: () => api.post('/platform/vocabulary', { projectId, term: f.term.trim(), path: f.path.trim(), type: f.type }),
+  const [f, setF] = useState({ term: '', path: '', type: 'number' }); const again = useSentAgain(projectId); const sent = () => ({ term: f.term.trim(), path: f.path.trim(), type: f.type });
+  const save = useMutation({ meta: { silent: true }, mutationFn: () => api.post('/platform/vocabulary', { projectId, ...sent() }),
     onSuccess: () => { ['vocab', 'vocab-sug', 'journey'].forEach(k => qc.invalidateQueries({ queryKey: [k] })); setOpen(''); } });
   // the path follows the name until it is typed over
   const path = (n: string) => n.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
@@ -134,11 +135,11 @@ function AddData({ projectId, known }: { projectId: string; known: any[] }) {
       <Btn kind="tertiary" onClick={start}>Add data</Btn>
       <Btn kind="tertiary" onClick={() => setOpen('sample')}>Import from a sample</Btn>
       {open === 'sample' && <ImportTerms projectId={projectId} known={known} onClose={() => { setOpen(''); qc.invalidateQueries({ queryKey: ['journey'] }); }} />}
-      {open === 'word' && <Modal title="Add data" onClose={() => setOpen('')} onSubmit={() => save.mutate()} submitLabel="Add" submitDisabled={!f.term.trim() || !f.path.trim() || save.isPending} error={save.error ? String((save.error as any).message) : null}>
+      {open === 'word' && <Modal title="Add data" onClose={() => setOpen('')} onSubmit={() => again.ask({ words: [sent()] }, () => save.mutate(), 'Add anyway')} submitLabel="Add" submitDisabled={!f.term.trim() || !f.path.trim() || save.isPending || again.busy} error={save.error ? String((save.error as any).message) : null}>
         <Input id="dt-term" label="Name" value={f.term} onChange={(v: string) => setF(x => ({ ...x, term: v, path: !x.path || x.path === path(x.term) ? path(v) : x.path }))} placeholder="Monthly income" />
         <Input id="dt-path" label="Data path" mono value={f.path} onChange={(v: string) => setF({ ...f, path: v })} placeholder="customer.income" />
         <div><div className="text-[12px] text-[#525252] mb-1.5">Type</div><Dropdown value={f.type} onChange={v => setF({ ...f, type: v })} options={TYPES} /></div>
-      </Modal>}
+      </Modal>}{again.dialog}
     </>
   );
 }

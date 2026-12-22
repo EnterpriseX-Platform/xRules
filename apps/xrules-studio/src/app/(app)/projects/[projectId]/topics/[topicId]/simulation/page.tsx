@@ -245,7 +245,7 @@ function SwapSample({ run }: { run: any }) {
           <Td><button className="text-[#0f62fe] hover:underline text-[14px]" onClick={() => explain.mutate(r.input)}>Why</button></Td></tr>)}
       </Table>
       {why && <div className="mt-4 text-[13px]"><div className="text-[14px] font-semibold mb-2">Why (the draft decides this row again): {why.output?.outcome} · {why.output?.reason || 'no reason'}</div>
-        {(why.trace || []).map((t: any, i: number) => <div key={i} className="py-1 border-b border-[#e0e0e0]">{t.name}{t.added?.length ? ` · raised ${t.added.join(', ')}` : ''}{t.cleared?.length ? ` · cleared ${t.cleared.join(', ')}` : ''}{t.decision ? ` · decision ${t.decision}` : ''}{t.error ? ` · ${t.error}` : ''}</div>)}</div>}
+        {(why.trace || []).map((t: any, i: number) => <div key={i} className="py-1 border-b border-[#e0e0e0]">{t.name}{t.added?.length ? ` · raised ${t.added.join(', ')}` : ''}{t.cleared?.length ? ` · cleared ${t.cleared.join(', ')}` : ''}{t.decision ? ` · outcome ${t.decision}` : ''}{t.error ? ` · ${t.error}` : ''}</div>)}</div>}
     </Panel>
   );
 }

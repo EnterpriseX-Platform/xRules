@@ -655,7 +655,7 @@ export async function performRollback(releaseId: string, user: AuthUser) {
 const tuner = async (projectId: string, user: AuthUser) => {
   const p = await assertProjectAccess(projectId, user);
   const r = await (await import('../services/access.service.js')).can(user, 'live_params', 'propose', { workspaceId: p.workspaceId, projectId: p.id });
-  if (!r.allowed) throw new ForbiddenError(`You cannot propose live parameter changes: ${r.reason}`);
+  if (!r.allowed) throw new ForbiddenError(`You cannot propose changes to live settings: ${r.reason}`);
   await (await import('../services/access.service.js')).assertCapable(user, 'edit_live_params', { area: 'live_params', workspaceId: p.workspaceId, projectId: p.id });
   return p;
 };
@@ -688,7 +688,7 @@ async function resolveChanges(projectId: string, changes: Change[]) {
   const rows = await prisma.productSetting.findMany({ where: { projectId, deletedAt: null } });
   return changes.map(c => {
     const r = rows.find(x => x.id === c.settingId); if (!r) throw new NotFoundError('Setting');
-    if (!(r as any).tunable) throw new ForbiddenError(`${r.name} is not a live parameter`);
+    if (!(r as any).tunable) throw new ForbiddenError(`${r.name} is not a live setting`);
     const s = String(c.to ?? '').trim(); const n = Number(s.replace(/,/g, '')); if (!s) throw new ValidationError(`${r.name}: give a value`);
     return { settingId: r.id, name: r.name, product: c.product, from: (r.values as any)?.[c.product] ?? null, to: isNaN(n) ? s : n };
   });

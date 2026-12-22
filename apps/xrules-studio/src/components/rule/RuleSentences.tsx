@@ -15,13 +15,11 @@ import { FmtInput } from '@/components/ui/FmtInput';
 import { AddToList, isNewValue } from './AddToList';
 import { rankName } from '@/lib/suggest';
 import { RemovedRow, toastChanged, type useLocalRemove } from '@/lib/listRemove';
-import type { Made } from '@/lib/topicMakes';
+import { RUN_WORDS, type Made } from '@/lib/topicMakes';
 import { MenuButton } from './MenuButton';
 import type { LineWords } from './lineWords';
 import { fill, isAny, newId, noConditions, noResult, repeats, setCell as withCell, setLine, type Line, type TableDef as Def } from './tableDef';
 
-/** Words every step of a topic run can read: what the earlier steps raised. */
-export const RUN_WORDS = ['reasons so far', 'outcomes so far', 'top reason so far', 'top outcome so far'];
 
 export const OP_TH: { value: string; label: string; args: 0 | 1 | 2 }[] = [
   { value: '=', label: 'is', args: 1 },
@@ -307,7 +305,7 @@ export function RuleSentences({ def, onChange, shown, first, label, term, terms,
     const own: string[] = r.reasons || [];
     if (open === 'clear') return <TermPicker placeholder="Reasons to clear" onClose={done} onPick={v => { done(); setRow(ri, { clear: Array.from(new Set([...(r.clear || []), v])) }); }}
       options={[{ value: 'all', label: 'All reasons so far' }, ...Array.from(new Set(reasons.map(x => x.outcome).filter(Boolean))).map(o => ({ value: `outcome:${o}`, label: `Every ${o} reason so far` })), ...reasons.map(x => ({ value: x.code, label: `${x.code} ${x.text}` }))].filter(o => !(r.clear || []).includes(o.value))} />;
-    if (open === 'decision') return <TermPicker placeholder="Decision" onClose={done} onPick={v => { done(); setRow(ri, { decision: v }); }}
+    if (open === 'decision') return <TermPicker placeholder="Outcome" onClose={done} onPick={v => { done(); setRow(ri, { decision: v }); }}
       options={Array.from(new Set(['Approve', ...reasons.map(x => x.outcome).filter(Boolean)])).map(o => ({ value: o, label: o }))} />;
     if (open === 'result') return <TermPicker placeholder="Choose result" onClose={done} onCreate={onAddTerm} onPick={p => addResult(p, ri)}
       options={[...outputs.map(o => o.name).filter((_, oi) => noResult(r.outputs?.[oi])), ...terms.map(t => t.path).filter(p => !outputs.some(o => o.name === p) && !inputs.some(c => c.name === p))].map(p => { const a = alsoSetBy?.(p); return { value: p, label: a ? `${label(p)} · also set by ${a.names.join(', ')}` : label(p) }; })} />;
@@ -352,8 +350,8 @@ export function RuleSentences({ def, onChange, shown, first, label, term, terms,
           ...(r.clear || []).map((c: string) => ({ key: `c${c}`, node: <><span>clear</span>
             <Chip>{/^all$/i.test(c) ? 'all reasons so far' : /^outcome:/i.test(c) ? `every ${c.slice(8)} reason so far` : <><span className="font-mono text-[13px] mr-1.5">{c}</span>{reasonText(c)}</>}</Chip>
             <button type="button" data-edit aria-label={`Do not clear ${c}`} className={X} onClick={() => setRow(ri, { clear: (r.clear || []).filter((x: string) => x !== c) })}>×</button></> })),
-          ...(r.decision ? [{ key: 'd', node: <><span>set decision</span><Chip>{r.decision}</Chip>
-            <button type="button" data-edit aria-label="Do not set the decision" className={X} onClick={() => setRow(ri, { decision: undefined })}>×</button></> }] : []),
+          ...(r.decision ? [{ key: 'd', node: <><span>set outcome</span><Chip>{r.decision}</Chip>
+            <button type="button" data-edit aria-label="Do not set the outcome" className={X} onClick={() => setRow(ri, { decision: undefined })}>×</button></> }] : []),
         ];
         return (
           <Fragment key={r.id || ri}>
@@ -396,7 +394,7 @@ export function RuleSentences({ def, onChange, shown, first, label, term, terms,
                 { label: 'Add "or" group', onClick: () => addTo(ri, 'or'), hidden: !orGroup },
                 ...groups.map((g, gi) => ({ label: `Add to "or" group${groups.length > 1 ? ` ${gi + 1}` : ''}`, onClick: () => addTo(ri, gi) })),
                 { label: 'Add result', onClick: () => addTo(ri, 'result') }, { label: 'Add reason', onClick: () => addTo(ri, 'reason') },
-                { label: 'Clear reasons', onClick: () => addTo(ri, 'clear') }, { label: 'Set decision', onClick: () => addTo(ri, 'decision'), hidden: !!r.decision },
+                { label: 'Clear reasons', onClick: () => addTo(ri, 'clear') }, { label: 'Set outcome', onClick: () => addTo(ri, 'decision'), hidden: !!r.decision },
                 { label: 'Duplicate line', onClick: () => onCopyLine(ri) }, { label: 'Remove line', onClick: () => onRemoveLine(ri), danger: true },
               ]} />}
           </div>

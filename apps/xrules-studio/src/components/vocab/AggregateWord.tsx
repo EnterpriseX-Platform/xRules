@@ -9,6 +9,7 @@ import { Input, Modal } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { afterSharedSave } from '@/lib/saved-note';
 import { plainName } from '@/lib/terms';
+import { useSentAgain } from './SentAgain';
 
 const FNS = [{ value: 'count', label: 'Count' }, { value: 'sum', label: 'Sum' }, { value: 'max', label: 'Largest' }, { value: 'min', label: 'Smallest' }, { value: 'avg', label: 'Average' }];
 const FN_WORD: Record<string, string> = { count: 'count of', sum: 'sum of', max: 'largest', min: 'smallest', avg: 'average' };
@@ -43,14 +44,15 @@ export function AggregateWord({ projectId, onClose, onMade, word }: { projectId:
   const fields = (terms as any[]).filter(t => list && t.path.startsWith(list + '.') && !t.path.slice(list.length + 1).includes('[]') && !t.path.endsWith('[]'))
     .map(t => ({ value: t.path.slice(list.length + 1), label: t.term }));
   const nested = (terms as any[]).filter(t => t.aggregate && list && String(t.aggregate.list).startsWith(list + '.')).map(t => ({ value: t.path, label: t.term }));
-  const save = useMutation({ meta: { silent: true },
-    mutationFn: () => api.post<any>('/platform/vocabulary', { id: word?.id, projectId, term: name.trim(), path: word?.path || name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''), type: 'number',
+  const again = useSentAgain(projectId);
+  const sent = () => ({ id: word?.id, term: name.trim(), path: word?.path || name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''), type: 'number',
       aggregate: { fn, list, ...(fn !== 'count' ? { field } : {}), ...(wField && wCell.trim() ? { where: { field: wField, cell: wCell.trim() } } : {}) },
-      description: aggregateText({ fn, list, field, where: wField && wCell ? { field: wField, cell: wCell } : null }, label) }),
+      description: aggregateText({ fn, list, field, where: wField && wCell ? { field: wField, cell: wCell } : null }, label) });
+  const save = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/platform/vocabulary', { projectId, ...sent() }),
     onSuccess: (t: any) => { afterSharedSave(qc, t); qc.invalidateQueries({ queryKey: ['vocab', projectId] }); onMade?.(t.path); onClose(); } });
   return (
-    <Modal title={word ? `Edit ${word.term}` : 'Add a total over a list'} wide onClose={onClose} onSubmit={() => save.mutate()} submitLabel={word ? 'Save' : 'Add'}
-      submitDisabled={!name.trim() || !list || (fn !== 'count' && !field) || save.isPending} error={save.error ? String((save.error as any).message) : null}>
+    <><Modal title={word ? `Edit ${word.term}` : 'Add a total over a list'} wide onClose={onClose} onSubmit={() => again.ask({ words: [sent()] }, () => save.mutate())} submitLabel={word ? 'Save' : 'Add'}
+      submitDisabled={!name.trim() || !list || (fn !== 'count' && !field) || save.isPending || again.busy} error={save.error ? String((save.error as any).message) : null}>
       <div className="grid gap-4">
         <div className="grid grid-cols-2 gap-4">
           <div><div className="text-[12px] text-[#525252] mb-1.5">Work out</div><Dropdown value={fn} onChange={setFn} options={FNS} /></div>
@@ -63,6 +65,6 @@ export function AggregateWord({ projectId, onClose, onMade, word }: { projectId:
         </div>
         <Input id="ag-name" label="Name" value={name} onChange={setName} placeholder={list ? aggregateText({ fn, list, field, where: wField && wCell ? { field: wField, cell: wCell } : null }, label) : 'late payments in 24 months'} />
       </div>
-    </Modal>
+    </Modal>{again.dialog}</>
   );
 }

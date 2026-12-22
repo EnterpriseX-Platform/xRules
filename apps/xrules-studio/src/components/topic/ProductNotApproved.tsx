@@ -1,7 +1,6 @@
 'use client';
 // In the head of a live product: something of the product itself (steps, settings, reasons, lists) changed and callers do not
-// get it yet. Says what in one line and leads to the Approval step, or to the request when it is already sent.
-import Link from 'next/link';
+// get it yet. Says what in one line and leads to the Approval step. Once it is sent, the line under the tabs says so (PendingLock).
 import { Status } from '@/components/ui/frame';
 
 export type Approval = { changed?: boolean; changes?: string[]; review?: { id: string; by?: string; at?: string } | null } | null | undefined;
@@ -13,12 +12,9 @@ export const changesLine = (changes: string[]): string => {
   return [...changes.slice(0, SHOWN), rest > 0 && `and ${rest} more`].filter(Boolean).join(' · ');
 };
 
-export function NotApprovedStatus({ approval, projectId, onOpen }: { approval: Approval; projectId: string; onOpen: () => void }) {
-  if (!approval?.changed) return null;
-  const { review } = approval; const link = 'text-[#0f62fe] hover:underline';
-  return <Status tone="attn">{review
-    ? <Link href={`/p/${projectId}/approvals?review=${review.id}`} className={link}>Waiting for approval{review.by ? `, sent by ${review.by}` : ''}</Link>
-    : <button type="button" className={link} onClick={onOpen}>Changes not approved yet</button>}</Status>;
+export function NotApprovedStatus({ approval, onOpen }: { approval: Approval; onOpen: () => void }) {
+  if (!approval?.changed || approval.review) return null;
+  return <Status tone="attn"><button type="button" className="text-[#0f62fe] hover:underline" onClick={onOpen}>Changes not approved yet</button></Status>;
 }
 
 /** Under the title. The Approval step lists them in full, so it is not repeated there. */

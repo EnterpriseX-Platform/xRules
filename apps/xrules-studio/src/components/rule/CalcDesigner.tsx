@@ -43,7 +43,7 @@ const FUNCS: { name: string; insert: string; label: string; help?: string }[] = 
   { name: 'SPLIT', insert: 'SPLIT(', label: 'Split list', help: 'SPLIT(text, ":"): a list; the separator is ":" unless given' }, { name: 'CONTAINS', insert: 'CONTAINS(', label: 'Contains', help: 'CONTAINS(list or text, value): a list (or text with ":" or ",") has the item, else the text has the part' },
   { name: 'ITEM', insert: 'ITEM(', label: 'Item no.', help: 'ITEM(list, n, ":"): item n of a list or of text split by ":" (or the separator given); -1 is the last' },
   { name: 'HAS_REASON', insert: 'has reason ', label: 'Has reason', help: 'has reason M005 · has a Reject reason · no Reject reason: reasons raised by earlier steps' },
-  { name: 'ISBLANK', insert: 'ISBLANK(', label: 'Is blank', help: 'ISBLANK(word): yes when the word was not sent or is empty (a number word otherwise reads as 0)' },
+  { name: 'ISBLANK', insert: 'ISBLANK(', label: 'Is blank', help: 'ISBLANK(data): yes when the data was not sent or is empty (a number that is not sent otherwise reads as 0)' },
   { name: 'WORST', insert: 'WORST(', label: 'Worst in history', help: 'WORST(history, n): highest digit in the first n months of a history like "1113211" (latest month first)' },
   { name: 'COUNT_AT_LEAST', insert: 'COUNT_AT_LEAST(', label: 'Count months at least', help: 'COUNT_AT_LEAST(history, level, n): months among the first n whose digit is level or more' },
   { name: 'ANY_PAIR', insert: 'ANY_PAIR(', label: 'Any pair' }, { name: 'COUNT_PAIRS', insert: 'COUNT_PAIRS(', label: 'Count pairs' }, { name: 'ZIP', insert: 'ZIP(', label: 'Pair lists' },

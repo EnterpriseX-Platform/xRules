@@ -12,7 +12,7 @@ import { leavable, rowKey, toImport, whyNot, type ImportRow } from '@/lib/bundle
 
 const KIND_LABEL: Record<string, string> = { words: 'Data', valueSets: 'Lists of values', reasonCodes: 'Reason codes', productSettings: 'Product settings', topics: 'Products', rules: 'Rules', flows: 'Flows', apis: 'REST APIs', testCases: 'Test cases', connections: 'Connections' };
 const PARTS = [
-  { value: '', label: 'Everything' }, { value: 'decisions', label: 'Decisions' }, { value: 'data', label: 'Data' },
+  { value: '', label: 'Everything' }, { value: 'decisions', label: 'Products and rules' }, { value: 'data', label: 'Data' },
   { value: 'integration', label: 'Integration' }, { value: 'testing', label: 'Test cases' },
 ];
 const CHANGE: Record<string, string> = { added: 'New', changed: 'Changed', conflict: 'Conflict', unchanged: 'Same', 'not imported': 'Not imported' };

@@ -71,7 +71,7 @@ function General({ t, admin }: { t: any; admin: boolean }) {
             <Input label="Description" id="t-desc" value={f.description} onChange={set('description')} disabled={!admin} />
             <div className="grid gap-4 sm:grid-cols-2">
               <Input label="Locale (dates and numbers)" id="t-locale" value={f.locale} onChange={set('locale')} disabled={!admin} />
-              <Input label="Currency (money words in templates)" id="t-currency" value={f.currency} onChange={set('currency')} disabled={!admin} />
+              <Input label="Currency (amounts in templates)" id="t-currency" value={f.currency} onChange={set('currency')} disabled={!admin} />
             </div>
             <div className="text-[14px] text-[#525252]">Shows as: {sample}</div>
             {save.error && <Notice kind="error">{(save.error as any).message}</Notice>}

@@ -27,7 +27,7 @@ export async function hasTeam(user: AuthUser, projectId: string, team: string, p
     const cfg = await acc.getConfig(ws);
     // a role is the right that defines it, whatever the team that holds it is called: a team of some products acts for those
     const [area, action] = RIGHT[team] || ['models', 'edit'];
-    if (RIGHT[team] || !cfg.teams.some((t: any) => t.name === team)) return (await acc.can(user, area, action, { workspaceId: ws, projectId, product })).allowed;
+    if (RIGHT[team] || !cfg.teams.some((t: any) => t.name === team)) return (await acc.can(user, area, action, { workspaceId: ws, projectId, product })).allowed && (!product || await ofProduct(acc, cfg, user, ws, projectId, product, area as Area, action as Action));
     // a scorecard can name another team of the organization as its owner: its members, and nobody else while that team exists
     const mine = await acc.teamsOf(ws, user, cfg);
     if (mine.some((t: any) => t.name === team && (!t.projects?.length || t.projects.includes(projectId)))) return true;
@@ -43,6 +43,21 @@ export async function hasTeam(user: AuthUser, projectId: string, team: string, p
     if (team === TEAMS.AUDIT) return true;
     return m.role !== 'VIEWER';
   }
+}
+
+/**
+ * can() keeps a team to its products only in products and live settings. Work on the gate of one product (a load test, a drill,
+ * a threshold) is work on that product in every area, so there the products of the team count too.
+ */
+async function ofProduct(acc: any, cfg: any, user: AuthUser, ws: string, projectId: string, product: string, area: Area, action: Action): Promise<boolean> {
+  const mine: any[] = await acc.teamsOf(ws, user, cfg); const fit = mine.filter(t => !t.products?.length || t.products.includes(product));
+  if (fit.length === mine.length) return true;
+  const m = await prisma.workspaceMember.findFirst({ where: { workspaceId: ws, userId: user.userId } });
+  if (m && fit.length && acc.decide(m, fit, cfg.model, area, action, { projectId, product }).allowed) return true;
+  // a fix session or testing mode is not limited by teams
+  if (await (await import('../services/breakglass.service.js')).activeSession(ws, user.userId).catch(() => null)) return true;
+  const tm = await import('../services/testmode.service.js'); if (!(await tm.adminBypass(user, ws))) return false;
+  tm.noteBypass(`${area}:${action}`); return true;
 }
 
 /**

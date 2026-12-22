@@ -311,6 +311,38 @@ async function mayApprove(r: any, ar: any, user: AuthUser, workspaceId: string) 
 
 const TESTED = new Set(['rule', 'decision_flow']);
 
+const versionIn = async (r: any) => (isVersion(r.targetType) ? versions().then(x => x.versionOf(r.targetType, r.targetId)).catch(() => null) : null);
+type VersionOf = Awaited<ReturnType<typeof versionIn>>;
+/** Somebody else approves what a person asked for, made or changed: which of the three it is, or null. `apply`: they decide now, so a bypass is noted. */
+async function ownWork(r: any, v: VersionOf, user: AuthUser, workspaceId: string, apply = false): Promise<string | null> {
+  const tm = await import('./testmode.service.js');
+  const creator = r.targetType === 'rule' ? (await prisma.rule.findUnique({ where: { id: r.targetId }, select: { createdById: true } }))?.createdById : undefined;
+  const worked = v && await (await versions()).workedOn(v, user, workspaceId);
+  const own = askedBy(r, user), made = (!!creator && creator === user.userId) || worked === 'made', edited = !own && !made && (worked === 'changed' || await editedBy(r, user, workspaceId));
+  if (!own && !made && !edited) return null;
+  // break-glass self-approval only outside PROD
+  const bgs = await import('./breakglass.service.js');
+  const fixOk = !tm.isProd() && !!(await bgs.activeSession(workspaceId, user.userId)) && await bgs.allowSelfApprove(workspaceId);
+  if (fixOk || (apply ? await tm.sodBypass(user, workspaceId, own ? 'own submission' : made ? 'own creation' : 'own change') : await tm.adminBypass(user, workspaceId))) return null;
+  return own ? 'you requested this change (self-approval is off)' : made ? 'you created this, so someone else approves it' : 'you changed this since it was last approved, so someone else approves it';
+}
+/** The two steps of a version are two people. */
+async function ownSignOff(r: any, v: VersionOf, user: AuthUser, workspaceId: string, apply = false): Promise<string | null> {
+  if (!v || !r.signedOffAt || !isPerson(r.signedOffById, r.signedOffBy, user)) return null; const tm = await import('./testmode.service.js');
+  return (apply ? await tm.sodBypass(user, workspaceId, 'own sign-off') : await tm.adminBypass(user, workspaceId)) ? null : 'you signed it off, so someone else approves it';
+}
+/** Does the request have to be signed off or approved by somebody other than this person, whatever their teams may do? As signOff() and the approval refuse it. */
+export async function leftToOthers(r: any, act: 'validate' | 'approve', user: AuthUser, workspaceId: string): Promise<boolean> {
+  const v = await versionIn(r); if (act === 'approve') return !!(await ownWork(r, v, user, workspaceId) || await ownSignOff(r, v, user, workspaceId));
+  return v ? !!(await (await versions()).workedOn(v, user, workspaceId)) && !(await (await import('./testmode.service.js')).adminBypass(user, workspaceId)) : askedBy(r, user);
+}
+/** What is approved is the snapshot taken at submit: is the item still what was sent? */
+export async function asSent(r: any): Promise<boolean> {
+  if (!['rule', 'decision_flow', 'api_spec', 'topic'].includes(r.targetType)) return true;
+  const same = r.targetType === 'topic' ? (await import('../platform/product-live.js')).productAsAsked(r.targetId, r.snapshot) : snapshotOf(r.targetType, r.targetId).then(now => covers(r.snapshot, now.snapshot));
+  return same.catch(() => false);
+}
+
 /**
  * Why this person cannot approve this request now (empty = may approve). The one rule for the button and the server.
  * Self-approval: never in PROD; elsewhere only a tenant admin while the tenant's Testing mode is on, and then audited
@@ -318,25 +350,14 @@ const TESTED = new Set(['rule', 'decision_flow']);
  */
 export async function approvalGate(r: any, user: AuthUser, workspaceId: string, ar?: any, apply = false) {
   const blocks: string[] = [];
-  const tm = await import('./testmode.service.js');
   const { areaOf, needsSignOff } = await import('./access.service.js');
   ar ||= await areaOf(r.targetType, r.targetId, r.snapshot);
   if (r.status !== 'PENDING') return { blocks: [`it is ${String(r.status).toLowerCase()}`], tests: null };
   const ok = await mayApprove(r, ar!, user, workspaceId);
   if (!ok.allowed) blocks.push('you are not an approver here');
-  const creator = r.targetType === 'rule' ? (await prisma.rule.findUnique({ where: { id: r.targetId }, select: { createdById: true } }))?.createdById : undefined;
-  const v = isVersion(r.targetType) ? await versions().then(x => x.versionOf(r.targetType, r.targetId)).catch(() => null) : null; const worked = v && await (await versions()).workedOn(v, user, workspaceId);
-  const own = askedBy(r, user), made = (!!creator && creator === user.userId) || worked === 'made', edited = !own && !made && (worked === 'changed' || await editedBy(r, user, workspaceId));
-  if (own || made || edited) {
-    // break-glass self-approval only outside PROD
-    const bgs = await import('./breakglass.service.js');
-    const fixOk = !tm.isProd() && !!(await bgs.activeSession(workspaceId, user.userId)) && await bgs.allowSelfApprove(workspaceId);
-    const bypass = fixOk || (apply ? await tm.sodBypass(user, workspaceId, own ? 'own submission' : made ? 'own creation' : 'own change') : await tm.adminBypass(user, workspaceId));
-    if (!bypass) blocks.push(own ? 'you requested this change (self-approval is off)' : made ? 'you created this, so someone else approves it' : 'you changed this since it was last approved, so someone else approves it');
-  }
+  const v = await versionIn(r); const theirs = await ownWork(r, v, user, workspaceId, apply); if (theirs) blocks.push(theirs);
   if (!r.signedOffAt && await needsSignOff(workspaceId, ar!.area)) blocks.push('Validation has not signed off');
-  // the two steps of a version are two people
-  if (v && r.signedOffAt && isPerson(r.signedOffById, r.signedOffBy, user) && !(apply ? await tm.sodBypass(user, workspaceId, 'own sign-off') : await tm.adminBypass(user, workspaceId))) blocks.push('you signed it off, so someone else approves it');
+  const signed = await ownSignOff(r, v, user, workspaceId, apply); if (signed) blocks.push(signed);
   if (isVersion(r.targetType) && !v?.waits) blocks.push(v ? `the version is ${v.is} by now` : 'the version was removed');
   if (v?.below) blocks.push(v.below);
   let tests: { total: number; passed: number } | null = null;
@@ -348,11 +369,7 @@ export async function approvalGate(r: any, user: AuthUser, workspaceId: string, 
       else if (tests.passed < tests.total) blocks.push(`${tests.total - tests.passed} of ${tests.total} test cases fail`);
     }
   }
-  // what is approved is the snapshot taken at submit: an item that changed since is not what was submitted
-  if (['rule', 'decision_flow', 'api_spec', 'topic'].includes(r.targetType)) {
-    const same = r.targetType === 'topic' ? (await import('../platform/product-live.js')).productAsAsked(r.targetId, r.snapshot) : snapshotOf(r.targetType, r.targetId).then(now => covers(r.snapshot, now.snapshot));
-    if (!(await same.catch(() => false))) blocks.push('it changed after it was submitted; withdraw and submit again');
-  }
+  if (!(await asSent(r))) blocks.push('it changed after it was submitted; withdraw and submit again');
   if (r.targetType === 'experiment') {
     const s: any = r.snapshot || {}; const e = await prisma.experiment.findUnique({ where: { id: r.targetId }, select: { changes: true, settings: true, deletedAt: true } });
     if (!e || e.deletedAt) blocks.push('the challenger was removed');
@@ -378,8 +395,9 @@ const EDITS: Record<string, string[]> = {
 // an edit that names its fields counts when one of them is part of what is approved (a new name or tag is not)
 const HELD = new Set(['definition', 'inputSchema', 'outputSchema', 'engine', 'ruleVariables', 'strategy', 'graph', 'basePath', 'version', 'operationPath']);
 // the reasons, words, lists and settings a product uses belong to the project: an edit counts when the request lists what it changed
-const SHARED: Record<string, string> = { reason: 'Reason', word: 'Word', value_set: 'List', setting: 'Setting' };
-const inRequest = (kind: string, d: any, changes: string[]) => {
+const SHARED: Record<string, string> = { reason: 'Reason', word: 'Data field', value_set: 'List', setting: 'Setting' };
+const inRequest = (kind: string, d: any, lines: string[]) => {
+  const changes = lines.map(c => c.replace(/^Word /, 'Data field '));   // requests sent before the name changed say Word
   const names = [d.name, d.renamedFrom, ...(d.words || []), ...(d.changes || []).map((c: any) => c?.code)].filter(Boolean).map(String); const products = kind === 'Setting' ? (d.changes || []).map((c: any) => c?.product).filter(Boolean) : [];
   return names.some(n => changes.some(c => c.startsWith(`${kind} ${n}`) && /^( |:|$)/.test(c.slice(kind.length + 1 + n.length)) && (!products.length || !c.startsWith(`Setting ${n} for `) || c.startsWith(`Setting ${n} for this product`) || products.some((p: string) => c.startsWith(`Setting ${n} for ${p}:`))))) || (!!d.created && changes.some(c => /^Reason .* added/.test(c)));
 };
@@ -389,7 +407,7 @@ const setStatus = (d: any) => { const f = d.fields || d.changed; return !Array.i
 /** The rules and flows a request on a product puts in or takes out. */
 const movedIn = (s: any): any[] => { const a: any[] = s?.approved?.items || [], b: any[] = s?.working?.items || []; const not = (xs: any[], ys: any[]) => xs.filter(x => !ys.some(y => y.id === x.id)); return [...not(a, b), ...not(b, a)]; };
 
-const PARTS: Record<string, string> = { reasonCodes: 'Reason', words: 'Word', valueSets: 'List', productSettings: 'Setting' };
+const PARTS: Record<string, string> = { reasonCodes: 'Reason', words: 'Data field', valueSets: 'List', productSettings: 'Setting' };
 /** Did an import write the product `keys` stand for, or a reason, word, list or setting the request lists? */
 const imported = (items: any[], keys: string[], changes: string[]) => (items || []).map(String).some(i => { const at = i.indexOf(':'), part = i.slice(0, at), key = i.slice(at + 1); return keys.some(k => i === k || (k.startsWith('topics:') && i.startsWith(`${k} · `))) || (!!PARTS[part] && inRequest(PARTS[part], { name: key }, changes)); });
 

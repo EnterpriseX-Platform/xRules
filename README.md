@@ -97,12 +97,21 @@ Demo credentials are seeded automatically:
 Requires: Node 20+, Rust 1.75+, Docker (for PostgreSQL only).
 
 ```bash
-# 1. PostgreSQL
+./scripts/setup.sh   # once: packages, database (:5461), tables, demo data
+./scripts/dev.sh     # database, engine (:50051 + :50060), backend (:4000), Studio (:3000); Ctrl+C ends them
+./scripts/stop.sh    # ends them from another terminal, and the database
+```
+
+Or by hand:
+
+```bash
+# 1. PostgreSQL (:5461)
 docker compose up -d postgres
 
 # 2. Backend (terminal 1)
 cd apps/xrules-backend
 npm install
+cp .env.example .env
 npx prisma db push
 npm run db:seed
 npm run dev          # :4000
@@ -179,7 +188,7 @@ Publishing creates an immutable RuleVersion, and the API runs published versions
 | Studio backend (internal) | `/_studio/...` |
 
 The tenant in the URL must be the API key's tenant (otherwise 404); an `X-Tenant` header, when sent, must match it.
-Tenant codes are lowercase, set at creation and never change; `api, idp, login, settings, p, admin, health, static, _next, _studio` are reserved.
+Tenant codes are lowercase, set at creation and never change; `api, idp, login, settings, p, admin, health, static, _next, _studio, help` are reserved.
 Old addresses (`/xrules-api/...`, `/api/{tenant}/{name}/v{n}/...`) answer until the sunset date with `Deprecation`, `Sunset` and `Link` headers; Monitor › API Traffic lists who still calls them.
 
 Rule-level API (internal, `/api/v1`):

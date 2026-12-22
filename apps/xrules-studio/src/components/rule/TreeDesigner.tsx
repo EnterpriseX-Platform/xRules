@@ -7,6 +7,8 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Select } from '@/components/ui/Select';
 import { toastRemoved } from '@/lib/listRemove';
 import { useTerms } from '@/lib/terms';
+import { useWorkedOut } from '@/lib/topicMakes';
+import { AskIfUnknown } from '@/components/vocab/AskForData';
 import { readPath } from './caseValues';
 import { BOXED, EditText } from './EditText';
 import { MenuButton } from './MenuButton';
@@ -20,7 +22,7 @@ import { ValuesFrom } from './ValuesFrom';
 const link = 'h-8 px-2 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]';
 
 export function TreeDesigner({ definition, inputSchema, outputSchema, onChange }: { definition: any; inputSchema?: any; outputSchema?: any; onChange: (next: any) => void }) {
-  const readOnly = useReadOnly(); const { projectId, ruleId, topicId } = useOpenRule(); const { label, terms } = useTerms(projectId || undefined);
+  const readOnly = useReadOnly(); const { projectId, ruleId, topicId } = useOpenRule(); const { label, terms, term } = useTerms(projectId || undefined); const workedOut = useWorkedOut(topicId, ruleId);
   const [def, setDef] = useState<any>(() => ({ ...(definition || {}), root: definition?.root || newQuestion() })); const latest = useRef(def);
   const root: TreeNode = def.root;
   const put = (r: TreeNode) => { const d = { ...latest.current, root: r }; latest.current = d; setDef(d); onChange(d); };
@@ -41,6 +43,7 @@ export function TreeDesigner({ definition, inputSchema, outputSchema, onChange }
   // every answer offers the same values: the output schema plus any name already used in the tree
   const names = Array.from(new Set([...Object.keys(outputSchema?.properties || {}), ...answerNames(root)]));
   const fields = useMemo(() => { const m = new Map<string, string>(); [...Object.keys(inputSchema?.properties || {}), ...terms.filter(t => !t.derived && !t.path.startsWith('@')).map(t => t.path)].forEach(p => { const l = label(p); if (!m.has(l)) m.set(l, p); }); return m; }, [inputSchema, terms, label]);
+  const ask: Ask = readOnly ? () => null : (name, onDone) => <AskIfUnknown projectId={projectId} topicId={topicId} ruleId={ruleId} name={name} known={!!term(name) || name in (inputSchema?.properties || {}) || workedOut(name)} onDone={onDone} />;
   const questions = all.filter(r => isQuestion(r.node)).length, answers = all.filter(r => r.node && !isQuestion(r.node)).length, empty = all.filter(r => !r.node).length;
   const foldable = all.filter(r => r.depth > 0 && isQuestion(r.node)).map(r => r.key);
   return (
@@ -64,7 +67,7 @@ export function TreeDesigner({ definition, inputSchema, outputSchema, onChange }
                   items={[{ label: 'Change', onClick: () => setOpen(key) }, { label: 'Ask another question first', onClick: () => add(r.path, { ...newQuestion(), then: node }) }, { label: q ? 'Remove question and what is under it' : 'Remove answer', onClick: () => remove(r.path), danger: true }]} />}
               </div>
               {editing && <Locked className="block border-t border-[#c6c6c6]"><div data-editor className="py-3 pr-3 space-y-2" style={{ paddingLeft: 32 + r.depth * 24 }}>
-                {q ? <Question node={node!} label={label} fields={fields} onChange={n => set(r.path, n)} /> : <Answer node={node!} label={label} names={names} onChange={n => set(r.path, n)} />}
+                {q ? <Question node={node!} label={label} fields={fields} ask={ask} onChange={n => set(r.path, n)} /> : <Answer node={node!} label={label} names={names} onChange={n => set(r.path, n)} />}
                 <button type="button" className={`${link} -ml-2`} onClick={() => setOpen(null)}>Done</button></div></Locked>}
             </li>
           );
@@ -74,20 +77,22 @@ export function TreeDesigner({ definition, inputSchema, outputSchema, onChange }
   );
 }
 
-function Question({ node, label, fields, onChange }: { node: TreeNode; label: (p: string) => string; fields: Map<string, string>; onChange: (n: TreeNode) => void }) {
+/** Draws "Ask IT for this data" for a name that is no data yet; `onDone` gets the path to use in its place. */
+type Ask = (name: string, onDone: (path: string) => void) => React.ReactNode;
+function Question({ node, label, fields, ask, onChange }: { node: TreeNode; label: (p: string) => string; fields: Map<string, string>; ask: Ask; onChange: (n: TreeNode) => void }) {
   const groups = node.orGroups || [];
   const setGroup = (gi: number, cs: Cond[]) => onChange({ ...node, orGroups: groups.map((g, i) => (i === gi ? cs : g)) });
   return (
     <>
-      <Conds conds={node.conditions || []} label={label} fields={fields} onChange={cs => onChange({ ...node, conditions: cs })} name="Condition" />
+      <Conds conds={node.conditions || []} label={label} fields={fields} ask={ask} onChange={cs => onChange({ ...node, conditions: cs })} name="Condition" />
       {groups.map((g, gi) => <div key={gi} className="pl-3 border-l-2 border-[#8d8d8d] space-y-2"><div className="flex items-center gap-2"><span className="font-semibold">or</span><button type="button" aria-label={`Remove "or" group ${gi + 1}`} className={link} onClick={() => onChange({ ...node, orGroups: without(groups, gi) })}>Remove group</button></div>
-        <Conds conds={g} label={label} fields={fields} onChange={cs => setGroup(gi, cs)} name={`Group ${gi + 1}, condition`} /></div>)}
+        <Conds conds={g} label={label} fields={fields} ask={ask} onChange={cs => setGroup(gi, cs)} name={`Group ${gi + 1}, condition`} /></div>)}
       <button type="button" data-edit className={`${link} -ml-2 mr-2`} onClick={() => onChange({ ...node, orGroups: [...groups, [newCond()]] })}>Add &quot;or&quot; group</button>
     </>
   );
 }
 
-function Conds({ conds, label, fields, onChange, name }: { conds: Cond[]; label: (p: string) => string; fields: Map<string, string>; onChange: (c: Cond[]) => void; name: string }) {
+function Conds({ conds, label, fields, ask, onChange, name }: { conds: Cond[]; label: (p: string) => string; fields: Map<string, string>; ask: Ask; onChange: (c: Cond[]) => void; name: string }) {
   return (
     <>
       {conds.map((c, i) => { const op = TREE_OPS.find(o => o.op === String(c.op || '=').toUpperCase()); const n = `${name} ${i + 1}`; const patch = (p: Partial<Cond>) => onChange(setAt(conds, i, p));
@@ -98,6 +103,7 @@ function Conds({ conds, label, fields, onChange, name }: { conds: Cond[]; label:
             <span className="w-[200px]"><Select aria-label={`${n}, comparison`} className="h-8 w-full text-[14px]" value={op?.op ?? c.op} onChange={e => patch({ op: e.target.value })}>{!op && <option value={c.op}>{c.op}</option>}{TREE_OPS.map(o => <option key={o.op} value={o.op}>{o.label}</option>)}</Select></span>
             {(op?.args ?? 1) >= 1 && val('value')}{op?.args === 2 && <><span className="px-1 text-[#525252]">and</span>{val('value2')}</>}
             <button type="button" aria-label={`Remove ${n.toLowerCase()}`} title="Remove" className="h-8 w-8 text-[18px] leading-none text-[#525252] hover:bg-[#e8e8e8]" onClick={() => onChange(without(conds, i))}>×</button>
+            {ask(String(c.field || ''), p => patch({ field: p }))}
           </div>); })}
       <button type="button" data-edit className={`${link} -ml-2`} onClick={() => onChange([...conds, newCond()])}>Add condition</button>
     </>

@@ -96,6 +96,9 @@ fn threads(want: Option<u64>) -> usize {
 fn rows_of(sim: &Sim, body: &Value) -> Result<(usize, Vec<Value>, usize), String> {
     let from = body.get("from").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
     if let Some(rs) = body.get("rows").and_then(|r| r.as_array()) {
+        if rs.is_empty() && sim.virt.is_none() {
+            return Err("no rows were sent".into());
+        }
         return Ok((from, rs.clone(), from + rs.len()));
     }
     if sim.virt.is_none() {
@@ -289,6 +292,21 @@ mod tests {
         assert_eq!(js::to_json(o.get("outcome").unwrap()), json!("Approve"));
         assert_eq!(js::to_json(o.get("decisionResult").unwrap()), json!("AP"));
         assert_eq!(js::to_json(o.get("flag").unwrap()), json!("none"));
+    }
+
+    /// The API compiles only results that name a word or look like a formula: any other text is the result itself,
+    /// in a table with groups or reasons too. Such a product was refused before.
+    #[test]
+    fn a_text_result_is_given_back_as_it_is() {
+        let mut p = plan();
+        p["steps"] = json!([{ "kind": "table", "name": "segment", "formulas": {}, "results": {},
+            "def": { "hitPolicy": "FIRST", "inputs": [ { "name": "customer_type" } ], "outputs": [ { "name": "segment" }, { "name": "journey" } ],
+                "rules": [ { "inputs": ["= existing"], "outputs": ["ETB pre-approved", "Express"] }, { "inputs": ["else"], "outputs": ["NTB", "Full documents"] } ] } }]);
+        let p = topic::Plan::load(&p).expect("plan loads");
+        let o = p.decide(&js::from_json(&json!({ "customer_type": "existing" }))).unwrap();
+        assert_eq!(js::to_json(o.get("segment").unwrap()), json!("ETB pre-approved"));
+        let o = p.decide(&js::from_json(&json!({ "customer_type": "new" }))).unwrap();
+        assert_eq!(js::to_json(o.get("journey").unwrap()), json!("Full documents"));
     }
 
     fn decide_one(step: Value, types: Value, row: Value) -> Value {

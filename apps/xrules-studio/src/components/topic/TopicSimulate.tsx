@@ -29,12 +29,12 @@ export function TopicSimulate({ projectId, topicId, decisions, last }: { project
     mutationFn: (attach: boolean) => api.post<any>(`/platform/topics/${topicId}/simulate`, { decisionId, dataset: dataset || undefined, input, attach }),
     onSuccess: r => { setRes(r); qc.invalidateQueries({ queryKey: ['topic', topicId] }); qc.invalidateQueries({ queryKey: ['reviews', projectId] }); } });
   const r = res && res.decisionId === decisionId ? res : null;
-  if (!decisions.length) return <div className="bg-white border border-[#e0e0e0] px-5 py-8 text-[14px] text-[#525252]">No decisions to simulate yet</div>;
+  if (!decisions.length) return <div className="bg-white border border-[#e0e0e0] px-5 py-8 text-[14px] text-[#525252]">No rules to simulate yet</div>;
 
   return (
     <div className="space-y-6">
       <div className="bg-white border border-[#e0e0e0] p-5 grid gap-4 md:grid-cols-[1fr_1fr_1fr_auto] items-end">
-        <div><div className="text-[12px] text-[#525252] mb-1">Decision</div>
+        <div><div className="text-[12px] text-[#525252] mb-1">Rule</div>
           <Dropdown value={decisionId} onChange={v => { setDecisionId(v); setRes(null); }} options={decisions.map(x => ({ value: x.id, label: x.name, hint: kindName(x.type) }))} /></div>
         <div><div className="text-[12px] text-[#525252] mb-1">{isFlow ? 'Items from data set' : 'Data set'}</div>
           <Dropdown value={dataset} placeholder="Choose a data set" onChange={setDataset} options={(sets as any[]).map(s => ({ value: s.slug, label: s.name || s.slug, hint: s.rowCount ? `${n(s.rowCount)} rows` : undefined }))} />

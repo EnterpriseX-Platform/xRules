@@ -154,7 +154,16 @@ async function mask(runId: string, rules: Rule[], calc: Calc[], versions: number
   for (const rule of rules) { const t = test(await reader(runId, rule.field, calc, versions), rule); for (let i = 0; i < n; i++) if (m[i] && !t(i)) m[i] = 0; }
   return m;
 }
-const fmtNum = (x: number) => (Math.abs(x) >= 1000 ? Math.round(x).toLocaleString('en-US') : String(Math.round(x * 100) / 100));
+
+/** Bands people can read: a round width (1, 2, 2.5 or 5 of a power of ten) from a round start, about `want` of them. */
+export function bandsOf(lo: number, hi: number, want: number) {
+  const raw = hi > lo ? (hi - lo) / want : 1; const p = 10 ** Math.floor(Math.log10(raw));
+  const width = [1, 2, 2.5, 5, 10].map(m => m * p).find(w => w >= raw * (1 - 1e-9))!;
+  const first = Math.floor(lo / width + 1e-9); const count = Math.max(1, Math.floor(hi / width + 1e-9) - first + 1);
+  const at = (j: number) => Number(((first + j) * width).toPrecision(12));
+  const text = (x: number) => (Math.abs(x) >= 1000 ? x.toLocaleString('en-US', { maximumFractionDigits: 2 }) : String(x));
+  return { band: (v: number) => Math.max(0, Math.min(count - 1, Math.floor(v / width + 1e-9) - first)), labels: Array.from({ length: count }, (_, j) => `${text(at(j))} to < ${text(at(j + 1))}`) };
+}
 
 /** "v*" in a measure means one series per version */
 export function expand(w: Widget, versions: string[]): Measure[] {
@@ -184,16 +193,16 @@ export async function query(runId: string, w: Widget, filters: Rule[], calc: Cal
       else for (let i = 0; i < n; i++) { if (base && !base[i]) continue; const v = r.num(i); if (Number.isNaN(v)) continue; if (v < lo) lo = v; if (v > hi) hi = v; }
       const b = Math.max(1, Math.min(Number(bins || 12), 60));
       if (!Number.isFinite(lo)) return { key: () => -1, labels: [] };
-      const width = hi > lo ? (hi - lo) / b : 1;
-      const labels = Array.from({ length: b }, (_, j) => `${fmtNum(lo + j * width)} to < ${fmtNum(lo + (j + 1) * width)}`);
-      return { key: i => { const v = r.num(i); if (Number.isNaN(v)) return -1; return Math.max(0, Math.min(b - 1, Math.floor((v - lo) / width))); }, labels };
+      const { band, labels } = bandsOf(lo, hi, b);
+      return { key: i => { const v = r.num(i); return Number.isNaN(v) ? -1 : band(v); }, labels };
     }
+    const none = /\.reason$/.test(field) ? 'No reason' : '(blank)';
     const counts = new Map<string, number>();
-    for (let i = 0; i < n; i++) { if (base && !base[i]) continue; const t = r.text(i) ?? '(blank)'; counts.set(t, (counts.get(t) || 0) + 1); }
+    for (let i = 0; i < n; i++) { if (base && !base[i]) continue; const t = r.text(i) ?? none; counts.set(t, (counts.get(t) || 0) + 1); }
     const top = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]).slice(0, Math.max(1, Math.min(Number(w.limit || 30), 200))).map(x => x[0]);
     const at = new Map(top.map((t, j) => [t, j]));
     const other = top.length < counts.size; const labels = other ? [...top, 'Other'] : top;
-    return { key: i => { const t = r.text(i) ?? '(blank)'; const j = at.get(t); return j === undefined ? (other ? top.length : -1) : j; }, labels };
+    return { key: i => { const t = r.text(i) ?? none; const j = at.get(t); return j === undefined ? (other ? top.length : -1) : j; }, labels };
   };
   const g1 = await groupOf(w.groupBy, w.bins); const g2 = await groupOf(w.splitBy);
   const n1 = g1 ? g1.labels.length : 1, n2 = g2 ? g2.labels.length : 1;

@@ -11,8 +11,8 @@ export const blaze: Importer = {
   assumptions: [
     'SRL text: one ruleset per file section; rules written as "rule <name> is if <condition> then <actions>." with SRL operators (is, is not, is greater than, …).',
     'Rulesets become rule lines in a step; decision tables (NdDecisionTable XML) become decision tables, condition cells as ranges/lists.',
-    'Ruleflows (NdRuleflow) give the step order; tasks calling rulesets map to steps, decision nodes to topic routing.',
-    'Business object model classes (NdBomClass) give the words; nested objects keep their dotted paths.',
+    'Ruleflows (NdRuleflow) give the step order; tasks calling rulesets map to steps, decision nodes to the choice of product.',
+    'Business object model classes (NdBomClass) give the data fields; nested objects keep their dotted paths.',
     'Not planned: Java/SRL functions with side effects, pattern-matching (Rete) rules over collections — listed as unmapped.',
   ],
   parse: notYet('Blaze Advisor'),

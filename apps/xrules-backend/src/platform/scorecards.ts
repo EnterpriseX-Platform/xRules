@@ -142,7 +142,7 @@ export async function create(data: { ruleId: string; code: string; name?: string
   await assertEdit(r.projectId, user, 'models');
   if (!(await hasTeam(user, r.projectId, TEAMS.RISK))) throw new ForbiddenError('Only Risk Modeling makes scorecards');
   if (String(r.type).toUpperCase() !== 'FORMULA') throw new ValidationError('A scorecard is a calculation (points table lines and formulas)');
-  if (!data.code || !data.outputs?.score) throw new ValidationError('A scorecard needs a code and the word that holds the score');
+  if (!data.code || !data.outputs?.score) throw new ValidationError('A scorecard needs a code and the data field that holds the score');
   let itemId: string;
   const ref: any = r.libraryRef;
   if ((r as any).library) itemId = r.id;

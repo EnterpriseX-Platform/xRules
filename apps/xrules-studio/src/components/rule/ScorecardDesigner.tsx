@@ -7,6 +7,8 @@ import { useMemo, useRef, useState } from 'react';
 import { TableBox } from '@/components/pipeline/ui';
 import { toastRemoved } from '@/lib/listRemove';
 import { useTerms } from '@/lib/terms';
+import { useWorkedOut } from '@/lib/topicMakes';
+import { AskIfUnknown } from '@/components/vocab/AskForData';
 import { BOXED, EditText, FIELD } from './EditText';
 import { MenuButton } from './MenuButton';
 import { isNumText, putBack, readValue, setAt, threeDigits, valueText, without } from './plainValue';
@@ -21,7 +23,7 @@ const hover = 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 
 const toNumber = (t: string) => Number(t.replace(/,/g, ''));
 
 export function ScorecardDesigner({ definition, onChange }: { definition: any; onChange: (next: any) => void }) {
-  const readOnly = useReadOnly(); const { projectId, ruleId, topicId } = useOpenRule(); const { label, terms } = useTerms(projectId || undefined);
+  const readOnly = useReadOnly(); const { projectId, ruleId, topicId, inputSchema } = useOpenRule(); const { label, terms, term } = useTerms(projectId || undefined); const workedOut = useWorkedOut(topicId, ruleId);
   const [def, setDef] = useState<any>(definition || {}); const latest = useRef(def);
   const change = (d: any) => { latest.current = d; setDef(d); onChange(d); };
   const attrs: any[] = def.attributes || [], thresholds: any[] = def.thresholds || [];
@@ -53,7 +55,9 @@ export function ScorecardDesigner({ definition, onChange }: { definition: any; o
       <div className="group/a relative"><ValueCombo block className={`${FIELD} !h-9 pr-9`} value={a.name ? label(a.name) : ''} placeholder="Choose data" values={Array.from(words.keys())} ariaLabel={`Attribute ${ai + 1}`}
         onChange={v => { const t = v.trim(); if (t && t !== label(a.name)) onAttrs(xs => setAt(xs, ai, { name: words.get(t) || t })); }} />
         {!readOnly && <MenuButton label={`Change attribute ${label(a.name)}`} className="absolute right-0.5 top-0.5 h-8 w-8 flex items-center justify-center bg-white hover:bg-[#e8e8e8] opacity-0 group-hover/a:opacity-100 group-focus-within/a:opacity-100 focus:opacity-100 aria-expanded:opacity-100"
-          items={[{ label: 'Add band', onClick: () => addBand(ai, (a.bands || []).length) }, { label: 'Remove attribute', onClick: () => removeAttr(ai), danger: true }]} />}</div></td>
+          items={[{ label: 'Add band', onClick: () => addBand(ai, (a.bands || []).length) }, { label: 'Remove attribute', onClick: () => removeAttr(ai), danger: true }]} />}</div>
+      {/* a new attribute has a stand-in name until one is chosen: nothing to ask for */}
+      {!readOnly && !/^attr\d+$/.test(a.name || '') && <AskIfUnknown projectId={projectId} topicId={topicId} ruleId={ruleId} name={a.name} known={!!term(a.name || '') || a.name in (inputSchema?.properties || {}) || workedOut(a.name || '')} onDone={p => onAttrs(xs => setAt(xs, ai, { name: p }))} />}</td>
   );
   return (
     <div>
@@ -84,17 +88,17 @@ export function ScorecardDesigner({ definition, onChange }: { definition: any; o
         </Locked>
         <div className="w-[264px] grow-0 space-y-4 text-[14px]">
           <Locked><table className="w-full bg-white border border-[#e0e0e0] tabular-nums" style={{ tableLayout: 'fixed' }}>
-            <thead><tr className="bg-[#e0e0e0]"><th scope="col" className={`${th} !text-right`} style={{ width: 96 }}>Score from</th><th scope="col" className={th}>Decision</th>{!readOnly && <th className="!px-0" style={{ width: 40 }}><span className="sr-only">Actions</span></th>}</tr></thead>
+            <thead><tr className="bg-[#e0e0e0]"><th scope="col" className={`${th} !text-right`} style={{ width: 96 }}>Score from</th><th scope="col" className={th}>Outcome</th>{!readOnly && <th className="!px-0" style={{ width: 40 }}><span className="sr-only">Actions</span></th>}</tr></thead>
             <tbody>{byScore(thresholds).map(({ t, i }) => { const hit = known && s.threshold === i; const bg = hit ? 'bg-[#edf5ff]' : ''; return (
               <tr key={i} data-threshold={i} className="group hover:!bg-transparent">
                 <td className={`${td} ${bg} ${hit ? 'shadow-[inset_3px_0_0_#0f62fe]' : ''}`}><EditText value={String(t.score ?? 0)} aria-label={`Score from, ${valueText(t.decision) || 'new threshold'}`} inputMode="decimal" className={`${FIELD} !h-9 text-right`} ok={isNumText} onDone={x => onThresholds(xs => setAt(xs, i, { score: toNumber(x) }))} /></td>
-                <td className={`${td} ${bg}`}><EditText value={valueText(t.decision)} aria-label={`Decision from score ${t.score}`} placeholder="Decision" title={valueText(t.decision) || undefined} className={`${FIELD} !h-9 ${hit ? 'font-semibold' : ''}`} onDone={x => onThresholds(xs => setAt(xs, i, { decision: readValue(x) }))} />{hit && <span className="sr-only">Given for these values</span>}</td>
+                <td className={`${td} ${bg}`}><EditText value={valueText(t.decision)} aria-label={`Outcome from score ${t.score}`} placeholder="Outcome" title={valueText(t.decision) || undefined} className={`${FIELD} !h-9 ${hit ? 'font-semibold' : ''}`} onDone={x => onThresholds(xs => setAt(xs, i, { decision: readValue(x) }))} />{hit && <span className="sr-only">Given for these values</span>}</td>
                 {!readOnly && <td className={td}><MenuButton label={`Change threshold ${t.score}`} className={`h-9 w-10 flex items-center justify-center hover:bg-[#e0e0e0] ${hover}`} items={[{ label: 'Remove threshold', onClick: () => removeThreshold(i), danger: true }]} /></td>}
               </tr>); })}
               {!thresholds.length && <tr><td colSpan={3} className={`${td} !px-3`}>No thresholds yet{!readOnly && <button type="button" className="ml-3 h-8 text-[#0f62fe] hover:underline" onClick={addThreshold}>Add threshold</button>}</td></tr>}
             </tbody></table></Locked>
           {names.length > 0 && <section aria-label="Score" className="bg-white border border-[#e0e0e0] p-3">
-            <div role="status" className="pb-2 border-b border-[#e0e0e0] tabular-nums">{known ? <><div>Score <b className="font-semibold">{s.score.toLocaleString()}</b> of {mostPoints(def).toLocaleString()}</div><div className="break-words">Decision <b className="font-semibold">{s.decision === null || s.decision === '' ? 'none' : valueText(s.decision)}</b></div></> : <span className="text-[#525252]">Type values to see the score</span>}</div>
+            <div role="status" className="pb-2 border-b border-[#e0e0e0] tabular-nums">{known ? <><div>Score <b className="font-semibold">{s.score.toLocaleString()}</b> of {mostPoints(def).toLocaleString()}</div><div className="break-words">Outcome <b className="font-semibold">{s.decision === null || s.decision === '' ? 'none' : valueText(s.decision)}</b></div></> : <span className="text-[#525252]">Type values to see the score</span>}</div>
             {names.map(n => <label key={n} className="flex items-center gap-2 mt-2"><span className="flex-1 min-w-0 truncate text-[#525252]" title={n}>{label(n)}</span>
               <span className="w-[104px] shrink-0"><EditText value={valueText(get(n))} aria-label={`Value of ${label(n)}`} className={`${BOXED} text-right`} onDone={t => setTyped(v => ({ ...Object.fromEntries(names.map(x => [x, get(x)]).filter(x => x[1] !== undefined)), ...v, [n]: t.trim() === '' ? undefined : readValue(t) }))} /></span></label>)}
           </section>}

@@ -1,47 +1,23 @@
 #!/bin/bash
-
-# ==========================================
-# XRules Setup Script
-# ==========================================
-
+# First-time setup: packages, database, tables, demo data. Safe to run again.
 set -e
+cd "$(dirname "$0")/.."
 
-echo "🚀 XRules Setup"
-echo "=========================================="
-
-# Start PostgreSQL
-echo "🐘 Starting PostgreSQL..."
-docker-compose up -d postgres
-
-# Wait for PostgreSQL
-echo "Waiting for PostgreSQL..."
-until docker exec xrules-postgres pg_isready -U xrules &>/dev/null; do
-    sleep 1
-done
-echo "✅ PostgreSQL is ready!"
-
-# Setup xrules-studio
-echo ""
-echo "📦 Setting up xrules-studio..."
-cd apps/xrules-studio
-
-# Install dependencies
+echo "Installing packages"
 npm install
 
-# Generate Prisma Client
-npx prisma generate
+echo "Starting PostgreSQL"
+docker ps --format '{{.Names}}' | grep -qx xrules-postgres || docker compose up -d postgres
+until docker exec xrules-postgres pg_isready -U xrules -d xrulesdb >/dev/null 2>&1; do sleep 1; done
 
-# Push schema to database
-npx prisma db push
+# Prisma reads the address of the database from here
+[ -f apps/xrules-backend/.env ] || cp apps/xrules-backend/.env.example apps/xrules-backend/.env
 
-# Seed database
-npx prisma db seed 2>/dev/null || echo "Note: Seed skipped"
+echo "Making the tables"
+npm run db:setup
 
-echo ""
-echo "=========================================="
-echo "✨ Setup Complete!"
-echo "=========================================="
-echo ""
-echo "Start development:"
-echo "   cd apps/xrules-studio && npm run dev"
-echo ""
+echo "Adding the demo data"
+npm run db:seed
+
+echo
+echo "Ready. Start everything with ./scripts/dev.sh"

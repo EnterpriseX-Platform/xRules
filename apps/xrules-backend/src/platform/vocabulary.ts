@@ -136,14 +136,19 @@ export async function listTerms(projectIdOrSlug: string, user: AuthUser) {
       groups: Object.keys((vs.groups as any) || {}), valueSet: { id: vs.id, name: vs.name, columns: vs.columns } };
   });
 }
+/** The row a save writes: a total over a list is a number, and its path starts with @. */
+export function wordRow(data: any): any {
+  const fields: any = { term: String(data.term || '').trim(), path: String(data.path || '').trim(), type: data.type || 'text', values: data.values || [], description: data.description, unit: data.unit?.trim() || null };
+  if ('valueSetId' in data) fields.valueSetId = data.valueSetId || null;
+  if ('aggregate' in data) { fields.aggregate = data.aggregate || null; if (data.aggregate && !fields.path.startsWith('@')) fields.path = `@${fields.path}`; if (data.aggregate) fields.type = 'number'; }
+  return fields;
+}
 export async function upsertTerm(data: { id?: string; projectId: string; term: string; path: string; type?: string; values?: string[]; description?: string; unit?: string; valueSetId?: string | null; aggregate?: any }, user: AuthUser) {
   if (!data.projectId) throw new ValidationError('projectId required');
   const p = await mayAdd(data.projectId, user);
   if (!data.term?.trim() || !data.path?.trim()) throw new ValidationError('term and path required');
   if (/[\s]/.test(data.path)) throw new ValidationError('path must not contain spaces');
-  const fields: any = { term: data.term.trim(), path: data.path.trim(), type: data.type || 'text', values: data.values || [], description: data.description, unit: data.unit?.trim() || null };
-  if ('valueSetId' in data) fields.valueSetId = data.valueSetId || null;
-  if ('aggregate' in data) { fields.aggregate = data.aggregate || null; if (data.aggregate && !fields.path.startsWith('@')) fields.path = `@${fields.path}`; if (data.aggregate) fields.type = 'number'; }
+  const fields = wordRow(data);
   const clash = await prisma.vocabularyTerm.findFirst({ where: { projectId: p.id, term: fields.term, deletedAt: null, ...(data.id ? { NOT: { id: data.id } } : {}) } });
   if (data.id || clash) await assertEdit(p.id, user, 'data');   // an existing word changes
   if (data.id) {

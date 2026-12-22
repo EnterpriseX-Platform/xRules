@@ -86,8 +86,8 @@ export async function buildPlan(t: any, overrides: Record<string, any>, sample: 
       for (const n of allNames) {
         const p = n.replace(/^(any|all|count):/, '');
         if (/\[\]|^@/.test(p)) return { why: `${r.name} reads lists with [] or aggregates` };
-        if (sets.has(p)) return { why: `${r.name} reads a value-set word (${p})` };
-        for (const part of p.split('+')) { const i = part.lastIndexOf('.'); if (i > 0 && sets.has(part.slice(0, i).trim())) return { why: `${r.name} reads a value-set column (${part})` }; }
+        if (sets.has(p)) return { why: `${r.name} reads data with a list of values (${p})` };
+        for (const part of p.split('+')) { const i = part.lastIndexOf('.'); if (i > 0 && sets.has(part.slice(0, i).trim())) return { why: `${r.name} reads a column of a list of values (${part})` }; }
       }
       const formulas: Record<string, string> = {}; const results: Record<string, { code: string; namesWord: boolean }> = {};
       const compileCell = (arg: string, labels = terms) => {

@@ -64,7 +64,7 @@ export default function TopicsPage() {
       {source && <NewProductFrom topic={source} onClose={() => setSource(null)} onMade={id => { setSource(null); qc.invalidateQueries({ queryKey: ['topics', projectId] }); router.push(`/p/${projectId}/topics/${id}`); }} />}
       {empty ? (
         <section className="max-w-[760px]">
-          <h2 className="text-[16px] text-[#161616] mb-2">No products yet. To start:</h2>
+          <div className="flex items-baseline justify-between gap-4 mb-2"><h2 className="text-[16px] text-[#161616]">No products yet. To start:</h2><Link href="/help" className="text-[14px] text-[#0f62fe] hover:underline">User guide</Link></div>
           <ol className="m-0 p-0 list-none bg-white border border-[#e0e0e0]">{steps.map((x, i) => (
             <li key={x.name} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 min-h-14 py-2 border-b border-[#e0e0e0] last:border-b-0 text-[14px]">
               <span className="w-6 text-[#525252] tabular-nums">{i + 1}</span><span className="flex-1 min-w-[220px] text-[#161616]">{x.name}</span>

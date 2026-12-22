@@ -111,7 +111,7 @@ export async function create(key: string, body: { name?: string }, user: AuthUse
   if (!tpl.ready) throw new ValidationError(`${tpl.name} is not available yet`);
   const started = Date.now();
   const { createProject } = await import('../../services/projects.service.js');
-  const project: any = await createProject({ name: (body?.name || '').trim() || tpl.name, description: `${tpl.goal}. Made from the "${tpl.name}" template.` }, user.userId, tenant);
+  const project: any = await createProject({ name: (body?.name || '').trim() || tpl.name, description: `${tpl.goal}. Made from the "${tpl.name}" template.` }, user, tenant);
   const { applyPlan } = await import('./index.js');
   const made = await applyPlan(project.id, {
     importer: 'template', name: tpl.name, report: [], words: tpl.words.map(w => ({ term: w.term, path: w.path, type: w.type })),

@@ -25,7 +25,7 @@ XRules is a multi-tenant decision management platform that allows organizations 
 │  └── AI Engine                 │  Python + FastAPI - TensorFlow/PyTorch - Port 50055
 ├─────────────────────────────────────────────────────────────────┤
 │  Data Layer                    │
-│  ├── PostgreSQL                │  Primary database - Port 5433
+│  ├── PostgreSQL                │  Primary database - Port 5461
 │  ├── TimescaleDB               │  Analytics (optional) - Port 5434
 │  └── Kafka                     │  Event streaming (optional) - Port 9092
 └─────────────────────────────────────────────────────────────────┘
@@ -219,7 +219,7 @@ Rscript plumber.R
 ### PostgreSQL (Development)
 
 ```yaml
-Host: localhost:5433
+Host: localhost:5461
 User: xrules
 Password: xrules_secret
 Database: xrulesdb
@@ -368,7 +368,7 @@ pytest -v
 Create `.env.local` in `apps/xrules-studio`:
 
 ```env
-DATABASE_URL=postgresql://xrules:xrules_secret@localhost:5433/xrulesdb
+DATABASE_URL=postgresql://xrules:xrules_secret@localhost:5461/xrulesdb
 NEXTAUTH_URL=http://localhost:3000
 NEXTAUTH_SECRET=your-secret-key-min-32-chars
 NEXT_PUBLIC_APP_URL=http://localhost:3000

@@ -20,6 +20,10 @@ const outcomeOf = (v: unknown) => {
 const resultOf = (v: unknown) => { const o = String(v ?? '').trim(); if (o.length > 40) throw new ValidationError('Result is at most 40 characters'); return o ? OUTCOMES.find(x => x.toLowerCase() === o.toLowerCase()) || o : null; };
 const priorityOf = (v: unknown) => (v === '' || v === null || v === undefined || !Number.isFinite(Number(v)) ? 100 : Math.round(Number(v)));
 
+/** The row a save or an import writes. An import leaves the final decision empty where it was, unless the row names an outcome. */
+export const rowOf = (r: any, noFinal: boolean) => ({ code: String(r?.code ?? '').trim(), text: String(r?.text ?? '').trim(), outcome: noFinal ? '' : outcomeOf(r?.outcome), result: resultOf(r?.result), priority: priorityOf(r?.priority) });
+export const staysOpen = (r: any, have: { code: string; outcome: string }[]) => r?.noFinal === true || (r?.noFinal !== false && !String(r?.outcome ?? '').trim() && have.some(x => x.code === String(r?.code ?? '').trim() && x.outcome === ''));
+
 export async function list(projectIdOrSlug: string, user: AuthUser) {
   const p = await assertProjectAccess(projectIdOrSlug, user);
   return prisma.reasonCode.findMany({ where: { projectId: p.id, deletedAt: null }, orderBy: [{ priority: 'asc' }, { code: 'asc' }] });
@@ -31,11 +35,9 @@ export async function save(data: { id?: string; projectId: string; code: string;
   // noFinal: the reason sends its result but leaves the final decision and final reason empty (e.g. "N/A" in a client's sheet)
   const noFinal = data.noFinal === true;
   if (!code || (!text && !noFinal)) throw new ValidationError('A reason needs a code and a text');
-  const outcome = noFinal ? '' : outcomeOf(data.outcome);
-  const priority = priorityOf(data.priority);
+  const fields = rowOf(data, noFinal);
   const clash = await prisma.reasonCode.findFirst({ where: { projectId: p.id, code, deletedAt: null, ...(data.id ? { NOT: { id: data.id } } : {}) } });
   if (clash) throw new ValidationError(`${code} is already in the catalogue`);
-  const fields = { code, text, outcome, result: resultOf(data.result), priority };
   if (data.id) {
     const r = await prisma.reasonCode.findFirst({ where: { id: data.id, projectId: p.id, deletedAt: null } }); if (!r) throw new NotFoundError('Reason');
     await keepLive(p.id);                                                      // live products go on with the reason they were approved with
@@ -45,7 +47,7 @@ export async function save(data: { id?: string; projectId: string; code: string;
   }
   await keepLive(p.id);
   const made = await prisma.reasonCode.create({ data: { projectId: p.id, ...fields } });
-  await log(p.id, user, 'reason.create', made.id, { name: code, text, outcome });
+  await log(p.id, user, 'reason.create', made.id, { name: code, text, outcome: fields.outcome });
   return { ...made, note: await keptNote(p.id) };
 }
 
@@ -55,10 +57,9 @@ export async function bulk(data: { projectId: string; rows: { code: string; text
   const have = await prisma.reasonCode.findMany({ where: { projectId: p.id, deletedAt: null } });
   const rows = (Array.isArray(data.rows) ? data.rows : []).map((r, i) => {
     const code = String(r?.code ?? '').trim(); const text = String(r?.text ?? '').trim();
-    // a reason that leaves the final decision empty stays that way unless the row names an outcome
-    const noFinal = r?.noFinal === true || (r?.noFinal !== false && !String(r?.outcome ?? '').trim() && have.some(x => x.code === code && x.outcome === ''));
+    const noFinal = staysOpen(r, have);
     if (!code || (!text && !noFinal)) throw new ValidationError(`Row ${i + 1}: a reason needs a code and a text`);
-    return { code, text, outcome: noFinal ? '' : outcomeOf(r.outcome), result: resultOf(r.result), priority: priorityOf(r.priority) };
+    return rowOf(r, noFinal);
   });
   if (!rows.length) throw new ValidationError('Nothing to import');
   if (rows.length > 2000) throw new ValidationError('At most 2,000 reasons in one import');

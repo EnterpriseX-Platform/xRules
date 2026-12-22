@@ -60,7 +60,7 @@ test('words of formulas read the data only', () => {
 });
 test('formulas keep their messages', () => {
   const err = (expr: string) => runCalc({ lines: [{ name: 'r', expr }] }, { a: 1 })._errors.r.error;
-  assert.match(err('NOPE(1)'), /uses "NOPE" which is not a word yet/); assert.match(err('(a + 1'), /bracket is open/); assert.match(err('a + 1)'), /no opening/); assert.match(err('a +'), /not finished/); assert.match(err('a + "x'), /quote/);
+  assert.match(err('NOPE(1)'), /uses "NOPE" which is not in the data list yet/); assert.match(err('(a + 1'), /bracket is open/); assert.match(err('a + 1)'), /no opening/); assert.match(err('a +'), /not finished/); assert.match(err('a + "x'), /quote/);
 });
 test('an expression that would fill the memory or never end is stopped', () => {
   for (const e of ['"x".repeat(1e9)', '"x".padStart(5e8)', 'Array.from({ length: 1e9 })', '[1e7].map(n => Array.from({ length: n }, () => Array.from({ length: n })))', 'Array.from({ length: 3000 }, () => Array.from({ length: 1000 })).flatMap(a => [...a, ...a, ...a, ...a])']) assert.throws(() => evalExpression(e, {}, 60_000), /too large/, e);

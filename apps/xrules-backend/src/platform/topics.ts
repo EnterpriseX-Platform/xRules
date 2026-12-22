@@ -248,7 +248,7 @@ export async function simulate(id: string, data: { decisionId: string; dataset?:
   const run = { projectId: t.projectId, userId: user.userId }; const left = new Set<string>();   // the person it runs for, and what was not performed
   const rule = await prisma.rule.findFirst({ where: { id: data.decisionId, topicId: id } });
   const flow = rule ? null : await prisma.flow.findFirst({ where: { id: data.decisionId, topicId: id } });
-  if (!rule && !flow) throw new NotFoundError('Decision');
+  if (!rule && !flow) throw new NotFoundError('Rule');
   await mayRunTests(rule ? 'rule' : 'decision_flow', data.decisionId, t.projectId, user);
   if (data.attach) await assertEditItem(rule ? 'rule' : 'decision_flow', data.decisionId, user);
   const started = Date.now(); let result: any;

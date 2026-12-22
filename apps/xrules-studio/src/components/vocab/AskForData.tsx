@@ -7,6 +7,15 @@ import { api } from '@/lib/api';
 import { toastChanged } from '@/lib/listRemove';
 import { Input, Modal } from '@/components/pipeline/ui';
 
+/** The same offer beside a name that is kept as typed: there while the project's list of data does not hold it. */
+export function AskIfUnknown({ projectId, topicId, ruleId, name, known, onDone }: { projectId: string; topicId?: string; ruleId?: string; name?: string; known: boolean; onDone: (path: string) => void }) {
+  const [open, setOpen] = useState(false); const qc = useQueryClient();
+  // no offer before the list is read: every name is unknown until then
+  const offer = !!name?.trim() && !known && qc.getQueryData(['vocab', projectId]) !== undefined;
+  return <>{offer && <button type="button" data-edit className="h-8 px-2 text-[14px] text-[#0f62fe] hover:underline" onClick={() => setOpen(true)}>Ask IT for this data</button>}
+    {open && <AskForData projectId={projectId} topicId={topicId} ruleId={ruleId} name={name || ''} onDone={path => { setOpen(false); onDone(path); }} onClose={() => setOpen(false)} />}</>;
+}
+
 /** `onDone` gets the data path of what was asked for. */
 export function AskForData({ projectId, topicId, ruleId, name, onDone, onClose }: { projectId: string; topicId?: string; ruleId?: string; name: string; onDone: (path: string, name: string) => void; onClose: () => void }) {
   const qc = useQueryClient();

@@ -309,7 +309,7 @@ async function scorecardOverrides(projectId: string, env: any | null) {
 /** What a product release would change for callers, in the sentences of a request of the product: its steps, settings and values. Reasons, words, lists and the values of other products are not in a release. */
 export async function notApprovedYet(topicId: string, product: string): Promise<string[]> {
   const s = await (await import('./product-live.js')).snapshotOfProduct(topicId, true); if (!s.changes.length) return [];
-  const out = [s.approved, s.working].flatMap((c: any) => [...(c?.reasons || []).map((r: any) => `Reason ${r.code}`), ...(c?.words || []).map((w: any) => `Word ${w.term}`), ...(c?.lists || []).map((l: any) => `List ${l.name}`),
+  const out = [s.approved, s.working].flatMap((c: any) => [...(c?.reasons || []).map((r: any) => `Reason ${r.code}`), ...(c?.words || []).map((w: any) => `Data field ${w.term}`), ...(c?.lists || []).map((l: any) => `List ${l.name}`),
     ...(c?.values || []).flatMap((v: any) => Object.keys(v.values || {}).filter(p => p !== product).map(p => `Setting ${v.name} for ${p}:`))]);
   return s.changes.filter((c: string) => !out.some(x => c === x || c.startsWith(x.endsWith(':') ? x : `${x} `) || c.startsWith(`${x}:`)));
 }

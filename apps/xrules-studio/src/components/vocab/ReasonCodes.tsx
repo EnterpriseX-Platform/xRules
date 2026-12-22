@@ -12,6 +12,7 @@ import { readTable } from '@/lib/termImport';
 import { useCan } from '@/lib/perms';
 import { useListRemove, RemovedCell } from '@/lib/listRemove';
 import { afterSharedSave } from '@/lib/saved-note';
+import { useSentAgain } from './SentAgain';
 
 export type Reason = { id: string; code: string; text: string; outcome: string; result?: string | null; priority: number };
 const SUGGESTED = ['Decline', 'Refer', 'Approve', 'Reject', 'Cancel', 'Pending'];
@@ -39,13 +40,14 @@ function ImportReasons({ projectId, have, onClose }: { projectId: string; have: 
   const read = async (src: File | string) => { setErr(null); try { const r = toRows(await readTable(src, /code/i)); if (!r.length) throw new Error('No rows found'); setRows(r); } catch (e: any) { setErr(String(e?.message || e)); } };
   const bad = (r: Row) => !r.code ? 'No code' : !r.text ? 'No text' : r.priority && !/^-?\d+$/.test(r.priority) ? 'Priority is not a whole number' : rows!.filter(x => x.code === r.code).length > 1 ? 'Code twice' : '';
   const ok = rows?.filter(r => !bad(r)) || [];
-  const go = useMutation({ meta: { silent: true }, mutationFn: () => api.post<{ created: number; updated: number; note?: string }>('/platform/reasons/bulk', { projectId, rows: ok.map(r => ({ ...r, priority: r.priority === '' ? undefined : Number(r.priority) })) }),
+  const again = useSentAgain(projectId); const send = () => ok.map(r => ({ ...r, priority: r.priority === '' ? undefined : Number(r.priority) }));
+  const go = useMutation({ meta: { silent: true }, mutationFn: () => api.post<{ created: number; updated: number; note?: string }>('/platform/reasons/bulk', { projectId, rows: send() }),
     onSuccess: r => { qc.invalidateQueries({ queryKey: ['reasons', projectId] }); afterSharedSave(qc, r); onClose(); } });
   const neu = ok.filter(r => !have.some(h => h.code === r.code)).length;
   return (
-    <Modal title="Import reasons" wide="xl" onClose={onClose} onSubmit={rows ? () => go.mutate() : () => read(paste)}
+    <><Modal title="Import reasons" wide="xl" onClose={onClose} onSubmit={rows ? () => again.ask({ import: true, reasons: send() }, () => go.mutate(), 'Import anyway') : () => read(paste)}
       submitLabel={rows ? [neu ? `Add ${neu}` : '', ok.length - neu ? `update ${ok.length - neu}` : ''].filter(Boolean).join(', ').replace(/^u/, 'U') || 'Import' : 'Read rows'}
-      submitDisabled={rows ? !ok.length || go.isPending : !paste.trim()} error={err || (go.error ? String((go.error as any).message) : null)}>
+      submitDisabled={rows ? !ok.length || go.isPending || again.busy : !paste.trim()} error={err || (go.error ? String((go.error as any).message) : null)}>
       {!rows ? (
         <div className="grid gap-4">
           <DropZone accept=".xlsx,.csv,.tsv,.txt" onFile={read} label="Drop an .xlsx or .csv file with columns code, text, outcome, order, sent as" />
@@ -62,7 +64,7 @@ function ImportReasons({ projectId, have, onClose }: { projectId: string; have: 
           </div>
         </div>
       )}
-    </Modal>
+    </Modal>{again.dialog}</>
   );
 }
 
@@ -87,29 +89,30 @@ export function ReasonCodes({ projectId, head }: { projectId: string; head?: (h:
   const askImport = useSearchParams()?.get('import') === '1';
   useEffect(() => { if (askImport) setImporting(true); }, [askImport]);
   const done = () => qc.invalidateQueries({ queryKey: ['reasons', projectId] });
-  const save = useMutation({ meta: { silent: true }, mutationFn: () => api.post('/platform/reasons', { projectId, id: f.id || undefined, code: f.code, text: f.text, outcome: f.outcome, result: f.result || null, priority: String(f.priority).trim() === '' ? undefined : Number(f.priority) }), onSuccess: r => { done(); afterSharedSave(qc, r); setF(null); } });
+  const again = useSentAgain(projectId); const sent = () => ({ id: f.id || undefined, code: f.code, text: f.text, outcome: f.outcome, result: f.result || null, priority: String(f.priority).trim() === '' ? undefined : Number(f.priority) });
+  const save = useMutation({ meta: { silent: true }, mutationFn: () => api.post('/platform/reasons', { projectId, ...sent() }), onSuccess: r => { done(); afterSharedSave(qc, r); setF(null); } });
   const remove = useListRemove<Reason>({ queryKey: ['reasons', projectId], noun: 'reason code', name: r => r.code,
     remove: r => api.post(`/platform/reasons/${r.id}/remove`),
     restore: r => api.post('/platform/reasons', { projectId, code: r.code, text: r.text, outcome: r.outcome, result: r.result, priority: r.priority }) });
+  const removeAll = (rs: Reason[], done?: () => void) => again.ask({ reasons: rs.map(r => ({ id: r.id, removed: true })) }, () => { rs.forEach(r => remove.request(r)); done?.(); }, 'Remove anyway');
   const edit = (r: Reason) => { save.reset(); setF({ ...r, result: r.result || '', priority: String(r.priority) }); };
   return (
     <div className="space-y-4">
       {head?.({ primary: mayEdit && <Btn onClick={() => { save.reset(); setF(blank); }}>Add reason</Btn>, actions: mayEdit && <Btn kind="tertiary" onClick={() => setImporting(true)}>Import Excel</Btn> })}
       {importing && mayEdit && <ImportReasons projectId={projectId} have={rows} onClose={() => setImporting(false)} />}
-      {mayEdit && <BulkBar count={pickR.size} actions={[{ label: 'Remove selected', onClick: () => { (rows as any[]).filter((r: any) => pickR.has(r.id)).forEach((r: any) => remove.request(r)); pickR.clear(); } }]} onCancel={pickR.clear} />}
+      {mayEdit && <BulkBar count={pickR.size} actions={[{ label: 'Remove selected', disabled: again.busy, onClick: () => removeAll(rows.filter(r => pickR.has(r.id)), pickR.clear) }]} onCancel={pickR.clear} />}
       <Table head={[...(mayEdit ? [''] : []), 'Code', 'Reason', 'Outcome', 'Sent as', 'Order', '']}>
         {rows.map(r => (
           <tr key={r.id} className={remove.isRemoved(r) ? 'text-[#8d8d8d] [&>td:not(:last-child)]:line-through' : 'cursor-pointer hover:bg-[#f4f4f4]'} onClick={() => mayEdit && !remove.isBusy(r) && edit(r)}>
             {mayEdit && <Td className="w-10"><SelectBox checked={pickR.has(r.id)} onChange={() => pickR.toggle(r.id)} label={`Select ${r.code}`} /></Td>}
             <Td mono>{r.code}</Td><Td className="!whitespace-normal">{r.text}</Td><Td>{r.outcome}</Td><Td>{r.result && r.result !== r.outcome ? r.result : <span className="text-[#6f6f6f]">As the outcome</span>}</Td><Td>{r.priority}</Td>
-            <Td className="whitespace-nowrap">{mayEdit && (remove.isRemoved(r) ? <RemovedCell onUndo={() => remove.undo(r)} /> : <><button aria-label={`Edit ${((r as any).label || (r as any).name || (r as any).code || '')}`} className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" disabled={remove.isBusy(r)} onClick={e => { e.stopPropagation(); edit(r); }}>Edit</button><button aria-label={`Remove ${((r as any).label || (r as any).name || (r as any).code || '')}`} className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1] disabled:text-[#8d8d8d]" disabled={remove.isBusy(r)} onClick={e => { e.stopPropagation(); remove.request(r); }}>Remove</button></>)}</Td>
+            <Td className="whitespace-nowrap">{mayEdit && (remove.isRemoved(r) ? <RemovedCell onUndo={() => remove.undo(r)} /> : <><button aria-label={`Edit ${((r as any).label || (r as any).name || (r as any).code || '')}`} className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" disabled={remove.isBusy(r)} onClick={e => { e.stopPropagation(); edit(r); }}>Edit</button><button aria-label={`Remove ${((r as any).label || (r as any).name || (r as any).code || '')}`} className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1] disabled:text-[#8d8d8d]" disabled={remove.isBusy(r) || again.busy} onClick={e => { e.stopPropagation(); removeAll([r]); }}>Remove</button></>)}</Td>
           </tr>
         ))}
       </Table>
-      {remove.confirm}
       {f && (
-        <Modal title={f.id ? 'Edit reason' : 'Add reason'} onClose={() => setF(null)} onSubmit={() => save.mutate()} submitLabel={f.id ? 'Save' : 'Add'}
-          submitDisabled={!f.code.trim() || !f.text.trim() || save.isPending || (String(f.priority).trim() !== '' && !/^-?\d+$/.test(String(f.priority).trim()))} error={save.error ? String((save.error as any).message) : null}>
+        <Modal title={f.id ? 'Edit reason' : 'Add reason'} onClose={() => setF(null)} onSubmit={() => again.ask({ reasons: [sent()] }, () => save.mutate())} submitLabel={f.id ? 'Save' : 'Add'}
+          submitDisabled={!f.code.trim() || !f.text.trim() || save.isPending || again.busy || (String(f.priority).trim() !== '' && !/^-?\d+$/.test(String(f.priority).trim()))} error={save.error ? String((save.error as any).message) : null}>
           <div className="grid gap-4">
             <Input id="rc-code" label="Code" mono value={f.code} onChange={(v: string) => setF({ ...f, code: v })} placeholder="B001" />
             <Input id="rc-text" label="Reason text" value={f.text} onChange={(v: string) => setF({ ...f, text: v })} placeholder="Bankruptcy flag" />
@@ -122,6 +125,7 @@ export function ReasonCodes({ projectId, head }: { projectId: string; head?: (h:
           </div>
         </Modal>
       )}
+      {remove.confirm}{again.dialog}
     </div>
   );
 }

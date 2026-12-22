@@ -146,7 +146,7 @@ function RowCheck({ r }: { r: any }) {
       {run.isPending && <div className="text-[14px] text-[#525252]">Deciding 200 rows with the API and with the engine</div>}
       {run.error && <Notice kind="error">{String((run.error as any).message)}</Notice>}
       {run.data && run.data.map((x: any, i: number) => <div key={i} className="text-[14px] py-1">
-        {x.version}: {x.path === 'api' ? `not on the engine (${x.why})` : `${x.sameAnswer} of ${x.rows} rows give the same answer in every word · ${x.sameOutcomeAndReasons} the same outcome and reasons${x.inputsSame != null ? ` · ${x.inputsSame} of ${x.rows} made-up rows identical` : ''}`}
+        {x.version}: {x.path === 'api' ? `not on the engine (${x.why})` : `${x.sameAnswer} of ${x.rows} rows give the same answer in every field · ${x.sameOutcomeAndReasons} the same outcome and reasons${x.inputsSame != null ? ` · ${x.inputsSame} of ${x.rows} made-up rows identical` : ''}`}
         {x.diffs?.length > 0 && <div className="text-[13px] text-[#525252]">{x.diffs.slice(0, 3).map((d: any) => `row ${d.row}: ${d.words.map((w: any) => w.word).join(', ')}`).join(' · ')}</div>}
       </div>)}
     </Panel>

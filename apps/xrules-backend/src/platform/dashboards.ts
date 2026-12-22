@@ -54,7 +54,7 @@ const SOURCES: Record<string, SqlSource> = {
       LEFT JOIN topics t ON t.id = COALESCE(r."topicId", f."topicId", e.lineage->>'topicId')
       WHERE COALESCE(r."projectId", f."projectId", t."projectId") = $1 AND e."createdAt" >= $2 AND e."createdAt" < $3 AND e."targetType" IS DISTINCT FROM 'test'`,
     time: 'at',
-    fields: { product: { sql: 'product', type: 'text', label: 'Product' }, topic: { sql: 'topic', type: 'text', label: 'Topic' }, rule: { sql: 'rule', type: 'text', label: 'Rule or flow' },
+    fields: { product: { sql: 'product', type: 'text', label: 'Product' }, topic: { sql: 'topic', type: 'text', label: 'Product name' }, rule: { sql: 'rule', type: 'text', label: 'Rule or flow' },
       outcome: { sql: 'outcome', type: 'text', label: 'Outcome' }, reason: { sql: 'reason', type: 'text', label: 'Reason' }, environment: { sql: 'environment', type: 'text', label: 'Environment' },
       arm: { sql: 'arm', type: 'text', label: 'Arm' }, status: { sql: 'status', type: 'text', label: 'Status' }, error: { sql: 'error', type: 'bool', label: 'Error' }, ms: { sql: 'ms', type: 'num', label: 'Time taken (ms)' } },
     stream: ['at', 'product', 'outcome', 'reason', 'ms', 'id'],
@@ -63,14 +63,14 @@ const SOURCES: Record<string, SqlSource> = {
     base: `SELECT d.hour AS at, COALESCE(t.product, t.name) AS product, t.name AS topic, d.n, d.errors, d.approved, d."limitSum" AS limitsum, d."limitN" AS limitn
       FROM decision_rollups d JOIN topics t ON t.id = d."topicId" WHERE d."projectId" = $1 AND d.hour >= $2 AND d.hour < $3`,
     time: 'at',
-    fields: { product: { sql: 'product', type: 'text', label: 'Product' }, topic: { sql: 'topic', type: 'text', label: 'Topic' }, n: { sql: 'n', type: 'num', label: 'Decisions' },
+    fields: { product: { sql: 'product', type: 'text', label: 'Product' }, topic: { sql: 'topic', type: 'text', label: 'Product name' }, n: { sql: 'n', type: 'num', label: 'Decisions' },
       errors: { sql: 'errors', type: 'num', label: 'Errors' }, approved: { sql: 'approved', type: 'num', label: 'Approved' }, limitsum: { sql: 'limitsum', type: 'num', label: 'Limit total' }, limitn: { sql: 'limitn', type: 'num', label: 'Limits counted' } },
   },
   outcomes: {
     base: `SELECT o."decidedAt" AS at, o."outcomeDate" AS known, COALESCE(t.product, t.name) AS product, t.name AS topic, o.outcome, o.bad, COALESCE(o."scoreBin", '(none)') AS scorebin
       FROM decision_outcomes o JOIN topics t ON t.id = o."topicId" WHERE o."projectId" = $1 AND o."decidedAt" >= $2 AND o."decidedAt" < $3`,
     time: 'at',
-    fields: { product: { sql: 'product', type: 'text', label: 'Product' }, topic: { sql: 'topic', type: 'text', label: 'Topic' }, outcome: { sql: 'outcome', type: 'text', label: 'Outcome' },
+    fields: { product: { sql: 'product', type: 'text', label: 'Product' }, topic: { sql: 'topic', type: 'text', label: 'Product name' }, outcome: { sql: 'outcome', type: 'text', label: 'Outcome' },
       bad: { sql: 'bad', type: 'bool', label: 'Bad' }, scorebin: { sql: 'scorebin', type: 'text', label: 'Score band' } },
   },
   tests: {

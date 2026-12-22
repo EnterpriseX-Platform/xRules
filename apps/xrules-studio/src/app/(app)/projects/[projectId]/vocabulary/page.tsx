@@ -20,6 +20,7 @@ import { PageHead, Table, Td, Tag, Btn, Input, TextArea, Panel, Notice, DropZone
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useListRemove, RemovedCell } from '@/lib/listRemove';
 import { afterSharedSave } from '@/lib/saved-note';
+import { useSentAgain } from '@/components/vocab/SentAgain';
 
 const TABS = [{ key: '', label: 'Data' }, { key: 'values', label: 'Lists of values' }, { key: 'reasons', label: 'Reasons' }, { key: 'write', label: 'Write rules', dev: true }, { key: 'cowork', label: 'Rule Cowork', dev: true }];
 
@@ -139,7 +140,8 @@ function Terms({ projectId, head }: { projectId: string; head: (h: Pick<FrameHea
   const can = useCan({ projectId }); const mayEdit = can('data');
   // a missing word is made while writing any rule: whoever writes rules may add one (the API asks the same); changing one takes the data right
   const mayAdd = mayEdit || can('products') || can('shared_rules') || can('models');
-  const pick2 = useSelection<string>();
+  const pick2 = useSelection<string>(); const again = useSentAgain(projectId);
+  const removeAll = (ts: any[], done?: () => void) => again.ask({ words: ts.map(t => ({ id: t.id, removed: true })) }, () => { ts.forEach(t => del.request(t)); done?.(); }, 'Remove anyway');
   const edit = (t: any) => { if (t.aggregate) { if (mayEdit) setAggOpen(t); return; } save.reset(); setF({ id: t.id, term: t.term, path: t.path, type: t.type, unit: t.unit || '', values: t.labels ? '' : (t.values || []).join(', '), description: t.description, valueSetId: t.valueSetId || '' }); setAddOpen(true); };
   return (
     <div className="space-y-4">
@@ -147,7 +149,7 @@ function Terms({ projectId, head }: { projectId: string; head: (h: Pick<FrameHea
         more: mayAdd ? [{ label: 'Add a total over a list', onClick: () => setAggOpen({}) }] : undefined })}
       {aggOpen && <AggregateWord projectId={projectId} word={aggOpen.id ? aggOpen : undefined} onClose={() => setAggOpen(null)} />}
       {importOpen && mayEdit && <ImportTerms projectId={projectId} known={terms as any[]} onClose={() => setImportOpen(false)} />}
-      {addOpen && <Modal title={f.id && !mayEdit ? f.term : f.id ? 'Edit data' : 'Add data'} onClose={() => setAddOpen(false)} wide onSubmit={(f.id ? !mayEdit : !mayAdd) ? undefined : () => save.mutate({ id: f.id || undefined, term: f.term, path: f.path, type: f.type, unit: f.unit, description: f.description, values: f.valueSetId ? [] : String(f.values || '').split(',').map((s: string) => s.trim()).filter(Boolean), valueSetId: f.valueSetId || null, ...(f.valueSetId ? { type: 'enum' } : {}) })} submitLabel={f.id ? 'Save' : 'Add'} submitDisabled={!f.term || !f.path} error={save.error ? String((save.error as any).message) : null}>
+      {addOpen && <Modal title={f.id && !mayEdit ? f.term : f.id ? 'Edit data' : 'Add data'} onClose={() => setAddOpen(false)} wide onSubmit={(f.id ? !mayEdit : !mayAdd) ? undefined : () => { const t = { id: f.id || undefined, term: f.term, path: f.path, type: f.type, unit: f.unit, description: f.description, values: f.valueSetId ? [] : String(f.values || '').split(',').map((s: string) => s.trim()).filter(Boolean), valueSetId: f.valueSetId || null, ...(f.valueSetId ? { type: 'enum' } : {}) }; again.ask({ words: [t] }, () => save.mutate(t)); }} submitLabel={f.id ? 'Save' : 'Add'} submitDisabled={!f.term || !f.path || save.isPending || again.busy} error={save.error ? String((save.error as any).message) : null}>
         <ReadOnly when={f.id ? !mayEdit : !mayAdd} className="grid gap-4">
           <Input id="t-term" label="Name" value={f.term} onChange={(v: string) => setF({ ...f, term: v })} />
           <Input id="t-path" label="Data path" mono value={f.path} onChange={(v: string) => setF({ ...f, path: v })} placeholder="item.unitPrice" />
@@ -162,7 +164,7 @@ function Terms({ projectId, head }: { projectId: string; head: (h: Pick<FrameHea
         <span className="text-[13px] text-[#525252] tabular-nums">{shown.length.toLocaleString()} {shown.length === 1 ? "field" : "fields"}</span>
         <div className="flex-1"><Pager page={at} count={shown.length} onPage={setPage} noun="fields" /></div>
       </div>
-      {mayEdit && <BulkBar count={pick2.size} actions={[{ label: 'Remove selected', onClick: () => { (shown as any[]).filter(t => pick2.has(t.id)).forEach(t => del.request(t)); pick2.clear(); } }]} onCancel={pick2.clear} />}
+      {mayEdit && <BulkBar count={pick2.size} actions={[{ label: 'Remove selected', disabled: again.busy, onClick: () => removeAll((shown as any[]).filter(t => pick2.has(t.id)), pick2.clear) }]} onCancel={pick2.clear} />}
       <Table head={[...(mayEdit ? [''] : []), 'Data', 'Type', 'Comes from', 'Used by', 'Action']} search={false}
         empty={!isSuccess || shown.length ? undefined : q ? <span className="flex items-center gap-4">No data matches &ldquo;{q}&rdquo;<Btn kind="tertiary" onClick={() => setQ('')}>Clear search</Btn></span>
           : <span className="flex items-center gap-4">No data yet. Import a sample request or a sheet to name the fields your rules read{mayEdit && <Btn kind="tertiary" onClick={() => setImportOpen(true)}>Import</Btn>}</span>}>
@@ -176,11 +178,12 @@ function Terms({ projectId, head }: { projectId: string; head: (h: Pick<FrameHea
               <Td>{t.aggregate ? 'Total over a list' : String(t.path).endsWith('[]') ? 'List' : TYPE_NAME[t.type] || t.type}{t.unit ? ` · ${t.unit}` : ''}</Td>
               <Td className="!whitespace-normal">{requested ? <span className="text-[#8a3800]">Asked from IT</span> : <span title={t.description || undefined} className="text-[#525252] line-clamp-2">{t.description || '—'}</span>}</Td>
               <Td className="!whitespace-normal">{by.length ? <span className="flex flex-wrap gap-x-3 gap-y-1" onClick={e => e.stopPropagation()}>{by.slice(0, 2).map((u: any) => <Chip key={u.id} item={{ kind: u.kind, id: u.id, name: u.name, href: u.href }} />)}{by.length > 2 && <span className="text-[#525252]">and {by.length - 2} more</span>}</span> : <span className="text-[#6f6f6f]">Not used by any rule</span>}</Td>
-              <Td className="whitespace-nowrap">{mayEdit && (del.isRemoved(t) ? <RemovedCell onUndo={() => del.undo(t)} /> : <><button aria-label={`Edit ${(t.term || '')}`} className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" disabled={del.isBusy(t)} onClick={e => { e.stopPropagation(); edit(t); }}>Edit</button><button aria-label={`Remove ${(t.term || '')}`} className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1] disabled:text-[#8d8d8d]" disabled={del.isBusy(t)} onClick={e => { e.stopPropagation(); del.request(t); }}>Remove</button></>)}</Td>
+              <Td className="whitespace-nowrap">{mayEdit && (del.isRemoved(t) ? <RemovedCell onUndo={() => del.undo(t)} /> : <><button aria-label={`Edit ${(t.term || '')}`} className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" disabled={del.isBusy(t)} onClick={e => { e.stopPropagation(); edit(t); }}>Edit</button><button aria-label={`Remove ${(t.term || '')}`} className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1] disabled:text-[#8d8d8d]" disabled={del.isBusy(t) || again.busy} onClick={e => { e.stopPropagation(); removeAll([t]); }}>Remove</button></>)}</Td>
             </tr>
           );
         })}
       </Table>
+      {again.dialog}
       {(sug as any[]).length > 0 && <>
         <h2 className="text-[16px] mt-6">Fields seen in real requests that have no name yet</h2>
         <Table head={['Field', 'Example', '']}>{(sug as any[]).slice(0, 30).map(s => <tr key={s.path}><Td mono>{s.path}</Td><Td mono>{String(s.example)}</Td><Td>{mayAdd && <button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => { setF({ ...blankT, path: s.path, type: s.type }); setAddOpen(true); }}>Name it</button>}</Td></tr>)}</Table>

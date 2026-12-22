@@ -6,9 +6,9 @@ import { prisma } from '../config/database.js';
 import { NotFoundError } from '../utils/errors.js';
 import { currentEnvironment } from '../modules/index.js';
 import { assertEdit, assertProjectAccess } from '../services/_access.js';
-import { areaOf, can, decide, getConfig, type Action, type Area, type Ctx } from '../services/access.service.js';
+import { areaOf, can, decide, getConfig, needsSignOff, type Action, type Area, type Ctx } from '../services/access.service.js';
 import { assertProjectReleaser, assertReleaser, assertStageOpen, gateOf, isNamed, withGates, type Stage } from './promotion.js';
-import { keptOf, namesNotHeld, productChanged } from './product-live.js';
+import { assertReadsAsAsked, keptOf, namesNotHeld, productChanged } from './product-live.js';
 import type { rightsFor } from './teams.js';
 import type { AuthUser } from '../middleware/auth.js';
 
@@ -282,6 +282,24 @@ export async function journey(topicId: string, user: AuthUser) {
     environments, promotionPath: set, checks, next, may: { edit: mayEdit, submit: maySubmit, release: mayRelease },
     approvers: await approvers([...waiting, ...changed]),                          // who decides what is sent, by team name
   };
+}
+
+/**
+ * The request an item waits in and who has to act on it: 'you', or the teams that hold the right, by name. For the line on its page.
+ * The same rights the decision itself asks for; who sent it, or made what is in it, does not decide it. `changed`: what was sent is not
+ * what is here any more, so nobody can approve it and whoever sent it has to send it again. null: it waits for nobody.
+ */
+export async function waitsOn(targetType: string, targetId: string, user: AuthUser) {
+  const r = await prisma.reviewRequest.findFirst({ where: { targetType, targetId, status: 'PENDING' }, orderBy: { createdAt: 'desc' }, select: { id: true, projectId: true, targetType: true, targetId: true, submittedBy: true, submittedById: true, createdAt: true, signedOffAt: true, signedOffBy: true, signedOffById: true, title: true, snapshot: true } });
+  if (!r) return null;
+  const p = await assertProjectAccess(r.projectId, user); const { askedBy, asSent, leftToOthers } = await import('../services/governance.service.js');
+  const a = await areaOf(targetType, targetId); const ctx = { ...a, workspaceId: p.workspaceId, projectId: p.id }; const own = askedBy(r, user);
+  const changed = !(await asSent(r)) || (targetType === 'rule' && !(await assertReadsAsAsked(targetId, r.title, r.snapshot).then(() => true, () => false)));
+  const signOff = !changed && !r.signedOffAt && await needsSignOff(p.workspaceId, a.area); const act = signOff ? 'validate' as const : 'approve' as const;
+  const mine = changed ? own : (await can(user, a.area, act, ctx)).allowed && !(await leftToOthers(r, act, user, p.workspaceId));
+  const m = own ? null : await prisma.workspaceMember.findFirst({ where: { workspaceId: p.workspaceId, userId: user.userId }, select: { role: true } });
+  return { id: r.id, projectId: p.id, by: r.submittedBy, at: r.createdAt, signOff, changed, waitingOn: mine ? 'you' : changed ? r.submittedBy : nameThem(await holders(ctx, a.area, act), act),
+    mayWithdraw: own || ['OWNER', 'ADMIN'].includes(String(m?.role)) };                                  // as governance.service withdraw asks it
 }
 
 // ---------------------------------------------------------------------------------------------- the list of products

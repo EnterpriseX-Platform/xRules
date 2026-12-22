@@ -27,7 +27,7 @@ test('a project page opened from an app keeps the menu of that app', () => {
   // the sign-off list, and the test results of people without Decision, are shown in a second app; the page itself belongs to one
   const shared = ['Sign-off', 'Test results', 'Flows'];
   for (const a of DEFAULT_APPS) for (const n of a.nav) if (!shared.includes(n.label)) assert.equal(appOfPath((n.project ? '/p/x/' : '/') + n.path.split('?')[0]), a.id, `${a.name} > ${n.label}`);
-  for (const p of ['/', '/my-work']) assert.equal(appOfPath(p), null);
+  for (const p of ['/', '/my-work', '/help']) assert.equal(appOfPath(p), null);
   assert.equal(appOfPath('/p/x/tools'), 'studio'); assert.equal(appOfPath('/p/x/jobs'), 'integration'); assert.equal(appOfPath('/p/x/units'), 'release'); assert.equal(appOfPath('/monitor/explore'), 'audit');
 });
 test('project settings are for administrators, sign-off for those who sign off', () => {

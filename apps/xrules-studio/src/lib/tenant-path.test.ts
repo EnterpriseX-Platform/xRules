@@ -22,6 +22,10 @@ test('in-app paths get the tenant once; outside paths are left alone', async () 
   assert.equal(withTenant('/xrules-api/health', T), '/xrules-api/health');
   assert.equal(withTenant('https://example.test/xrules/x', T), 'https://example.test/xrules/x');
 });
+test('Help is a page of the Studio, not an organization called help', async () => {
+  const { withTenant, RESERVED_TENANTS } = await lib();
+  assert.equal(withTenant('/help', T), `/${T}/help`); assert.ok(RESERVED_TENANTS.includes('help'));
+});
 test('browserPath is the full address for window.location, with the sub-path once', async () => {
   const { browserPath } = await lib();
   assert.equal(browserPath('/', T), `/xrules/${T}`);

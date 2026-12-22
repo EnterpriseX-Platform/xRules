@@ -39,9 +39,22 @@ All notable changes to XRules will be documented in this file. The format follow
 - The go-live check stops a step and stands in for models, tables and scripts whatever the type of the rule. Before, only calculations were replaced, so "Integration with mocks" could pass without a stand-in and "Resilience" could fail for a product whose first step is a table: run the check again
 - The Studio says Live only for the version callers get: an approved rule reads "Approved v2, live v1", and "Approved v2" where that is not known
 - A challenger that answers live calls cannot be edited, and an approval covers the challenger as it was when the split was asked for
+- **What answers callers cannot be changed or deleted around its approval.** `PUT /models/:id` no longer writes offers, predictors, starting propensity or input names that callers get: the change waits in Approvals and the answer says so in `waiting`. A model or offer set that answers callers, runs as a challenger, or is part of something that waits for approval cannot be deleted, and the message says what uses it
+- A model version can be sent for approval from its page, so Model Validation finds it in Approvals, My work and the bell. The page names who it waits for, or why it cannot be sent yet, and offers Sign off and Publish only to people the server lets do it
+- A product that waits for approval says so once, names who has to act, and offers no edits; its request can be withdrawn there. Whoever changes a shared reason, data field or list is told first which waiting products have to be sent again. Rules, flows and library items cannot be added to it (409 `LOCKED_PENDING_APPROVAL`)
+- Go-live thresholds can be changed on "Ready to go live?" by the team that owns the check. The API always asks for that team and for write access to the project, refuses an unknown threshold or a value out of range (400), and a load test needs its p95. A changed threshold is checked again before a stage lets the product through
+- The audit trail also shows go-live sign-offs, load tests, drills and thresholds with the person's team, and webhooks, data sets, projects and project roles being made, changed and removed
+- A data flow writes only to data sets of its own project. Before, a name that another project used replaced that project's rows. **Upgrading:** a flow that did this on purpose now makes a data set of its own; let the owning project run it instead
+- Help in the user menu shows the user guide, with contents and search. "help" can no longer be an organization code. **Upgrading:** an image of the Studio needs `docs/user-guide.md` when it is built
+- One word for one thing on every page and in messages: data field, outcome, live settings, product. Release units and model versions show state words instead of codes
+- `setup.sh`, `dev.sh` and `stop.sh` set up, start and stop the whole system on a developer's machine; the backend looks for the database on port 5461 by default
 
 ### Fixed
 
+- A simulation on the rules engine over an ordinary data set failed ("send rows or load a made-up dataset"): only generated data sets and uploaded files worked
+- A product with a table whose results are plain text and that also gives reasons or uses "or" groups could not be simulated ("no compiled result for …")
+- A product made from a template in a second project of an organization had no sample data
+- Charts of a simulation use round bands (20 to < 22.5 instead of 19 to < 21.17), whole steps for counts, and names without underscores
 - Approved changes that left no published version: a restored version published again, a promoted or rolled back challenger, an approved split, library steps, imported releases
 - Discarding a draft or restoring a version also puts back the rule's variables and how it uses its library item
 - A challenger is compared with what is live, not with a draft that is open; "Live" in simulations and in Optimise is what callers get

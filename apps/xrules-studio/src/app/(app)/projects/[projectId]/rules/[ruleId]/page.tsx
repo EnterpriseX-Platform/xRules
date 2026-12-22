@@ -111,7 +111,7 @@ function RulePage({ rule, projectId }: { rule: any; projectId: string }) {
   return (<>
     <RuleHead rule={rule} projectId={projectId} topic={topic} now={now} readOnly={readOnly} mayEdit={mayEdit} maySubmit={maySubmit} tab={tab} onTab={go}
       onDetails={() => go(tab, { details: 'about' })} onCompare={compare} testSlot={tab === 'test' ? setTestSlot : undefined} />
-    {rule.reviewState === 'PENDING' && <PendingLock projectId={projectId} targetType="rule" targetId={rule.id} invalidate={['rule', rule.id]} />}
+    {rule.reviewState === 'PENDING' && <PendingLock projectId={projectId} targetType="rule" targetId={rule.id} />}
 
     {tab === 'definition' && (!rule.topicId ? editor : (
       <WorkArea width={360} asideTitle="Case results" closable="rule-results" asideKey={caseId || 'list'}

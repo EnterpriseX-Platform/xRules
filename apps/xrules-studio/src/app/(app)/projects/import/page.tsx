@@ -50,7 +50,7 @@ export default function ImportPage() {
               <DropZone accept=".xml,.dmn,.srl,.zip,.csv" onFile={async f => { setErr(null); preview.reset(); setFile({ name: f.name, size: f.size, base64: await fileToBase64(f) }); }}
                 label={file ? `${file.name} (${Math.round(file.size / 1024)} KB) — drop another file to replace` : 'Drop a DMN file or a strategy design export here, or click to choose'} />
               <DropZone accept=".json" onFile={async f => { try { setFieldMap({ name: f.name, map: JSON.parse(await readText(f)) }); setErr(null); } catch { setErr(`${f.name} is not a JSON field map`); } }}
-                label={fieldMap ? `Field map: ${fieldMap.name} (${(fieldMap.map?.inputs || []).length} inputs, ${(fieldMap.map?.outputs || []).length} outputs)` : 'Field map (optional): drop a JSON file that pairs your words with the legacy data names'} />
+                label={fieldMap ? `Field map: ${fieldMap.name} (${(fieldMap.map?.inputs || []).length} inputs, ${(fieldMap.map?.outputs || []).length} outputs)` : 'Field map (optional): drop a JSON file that pairs your data with the legacy data names'} />
               <Input label="Project name" id="imp-name" value={name} onChange={(e: any) => setName(e.target.value)} placeholder={p?.name || 'Imported strategy'} />
               <div className="flex gap-2 flex-wrap">
                 <Btn kind="secondary" disabled={!file || preview.isPending} onClick={() => preview.mutate()}>{preview.isPending ? 'Reading' : 'Read file'}</Btn>

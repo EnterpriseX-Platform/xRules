@@ -8,6 +8,7 @@ import { api } from '@/lib/api';
 import { Btn, DropZone, Modal, Notice, TextArea } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { afterSharedSave } from '@/lib/saved-note';
+import { useSentAgain } from './SentAgain';
 import { propose, readSample, type Proposed } from '@/lib/termImport';
 
 const TYPES = [{ value: 'text', label: 'Text' }, { value: 'number', label: 'Number' }, { value: 'money', label: 'Money' }, { value: 'date', label: 'Date' }, { value: 'boolean', label: 'Yes / no' }, { value: 'enum', label: 'List of values' }, { value: 'list', label: 'List' }];
@@ -24,8 +25,9 @@ export function ImportTerms({ projectId, known, onClose }: { projectId: string; 
     catch (e: any) { setErr(`Could not read it: ${e?.message || e}`); }
   };
   const picked = (rows || []).filter(r => r.keep);
+  const again = useSentAgain(projectId); const sent = () => picked.map(r => ({ term: r.term.trim(), path: r.path, type: r.type, values: r.type === 'enum' ? r.values : [] }));
   const save = useMutation({ meta: { silent: true },
-    mutationFn: () => api.post<{ created: number }>('/platform/vocabulary/bulk', { projectId, terms: picked.map(r => ({ term: r.term.trim(), path: r.path, type: r.type, values: r.type === 'enum' ? r.values : [] })) }),
+    mutationFn: () => api.post<{ created: number }>('/platform/vocabulary/bulk', { projectId, terms: sent() }),
     onSuccess: r => { afterSharedSave(qc, r); qc.invalidateQueries({ queryKey: ['vocab', projectId] }); qc.invalidateQueries({ queryKey: ['vocab-sug', projectId] }); onClose(); } });
   const set = (i: number, p: Partial<Proposed>) => setRows(rs => rs!.map((r, k) => (k === i ? { ...r, ...p } : r)));
   const dup = new Set(picked.map(r => r.term.trim().toLowerCase()).filter((t, i, a) => a.indexOf(t) !== i));
@@ -34,8 +36,8 @@ export function ImportTerms({ projectId, known, onClose }: { projectId: string; 
   const td = 'px-3 h-11 border-b border-[#e0e0e0] align-middle';
 
   return (
-    <Modal title="Import data" wide="xl" onClose={onClose} onSubmit={rows ? () => save.mutate() : undefined}
-      submitLabel={rows ? `Add ${picked.length} field${picked.length === 1 ? '' : 's'}` : 'Add'} submitDisabled={!rows || !picked.length || save.isPending || dup.size > 0 || taken.length > 0 || picked.some(r => !r.term.trim())}
+    <><Modal title="Import data" wide="xl" onClose={onClose} onSubmit={rows ? () => again.ask({ import: true, words: sent() }, () => save.mutate(), 'Import anyway') : undefined}
+      submitLabel={rows ? `Add ${picked.length} field${picked.length === 1 ? '' : 's'}` : 'Add'} submitDisabled={!rows || !picked.length || save.isPending || again.busy || dup.size > 0 || taken.length > 0 || picked.some(r => !r.term.trim())}
       error={save.error ? String((save.error as any).message) : err}>
       {!rows ? (
         <div className="grid gap-4">
@@ -74,6 +76,6 @@ export function ImportTerms({ projectId, known, onClose }: { projectId: string; 
           </div>
         </div>
       )}
-    </Modal>
+    </Modal>{again.dialog}</>
   );
 }

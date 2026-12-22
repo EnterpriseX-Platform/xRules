@@ -265,7 +265,7 @@ export async function start(data: { projectId: string; template?: string; descri
   }
   if (tpl.sample) {
     const ds = await import('../data/datasets-runtime.js');
-    if (!(await ds.findDataset(p.id, tpl.sample.slug))) {
+    if (!(await ds.ownDataset(p.id, tpl.sample.slug)).row) {
       const d = await ds.ensureDataset(p.id, tpl.sample.slug, tpl.sample.key);
       const snap = await ds.writeSnapshot(d.id, null, tpl.sample.rows, tpl.sample.key, [], { source: 'template' }, 0);
       await ds.activate(d.id, snap.id);
@@ -275,7 +275,7 @@ export async function start(data: { projectId: string; template?: string; descri
     // sample requests as a data set, so Simulate has something to run on
     const ds = await import('../data/datasets-runtime.js');
     const slug = 'budget-requests';
-    if (!(await ds.findDataset(p.id, slug))) {
+    if (!(await ds.ownDataset(p.id, slug)).row) {
       const d = await ds.ensureDataset(p.id, slug, ['name']);
       const snap = await ds.writeSnapshot(d.id, null, BUDGET_REQUESTS, ['name'], [], { source: 'template' }, 0);
       await ds.activate(d.id, snap.id);

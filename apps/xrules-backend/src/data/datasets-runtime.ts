@@ -27,8 +27,20 @@ export async function findDataset(projectId: string, slug: string) {
   return row;
 }
 
-export async function ensureDataset(projectId: string, slug: string, keyFields?: string[]) {
-  const d = await findDataset(projectId, slug);
+/** A data set to write to: only the project's own. Reading by name may reach another project of the organization
+ *  (findDataset); writing by that name replaced the other project's rows. */
+export async function ownDataset(projectId: string, name: string) {
+  let slug = String(name ?? '').trim();
+  if (slug.includes('/')) {
+    const [proj, key] = slug.split('/', 2); const p = await prisma.project.findUnique({ where: { id: projectId }, select: { slug: true } });
+    if (p?.slug !== proj || !key) throw new ValidationError(`"${slug}" is a data set of another project. A data flow writes only to data sets of its own project.`);
+    slug = key;
+  }
+  return { slug, row: await prisma.dataset.findFirst({ where: { projectId, slug } }) };
+}
+
+export async function ensureDataset(projectId: string, name: string, keyFields?: string[]) {
+  const { slug, row: d } = await ownDataset(projectId, name);
   if (d) {
     if (keyFields?.length && JSON.stringify(d.keyFields) !== JSON.stringify(keyFields)) {
       return prisma.dataset.update({ where: { id: d.id }, data: { keyFields } });

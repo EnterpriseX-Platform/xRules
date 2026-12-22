@@ -66,7 +66,7 @@ export const DEFAULT_APPS: AppDef[] = [
       { label: 'Webhooks', path: 'settings/webhooks' },
       { label: 'Jobs', path: 'jobs', project: true, more: true },
     ] },
-  { id: 'release', name: 'Release Center', purpose: 'Releases, environments, promote, rollback and live parameters', path: 'release',
+  { id: 'release', name: 'Release Center', purpose: 'Releases, environments, promote, rollback and live settings', path: 'release',
     need: [['release', ['release', 'approve']], ['live_params', ['view', 'propose', 'approve']]],
     nav: [
       { label: 'Releases', path: 'releases', project: true, also: ['environments'] },

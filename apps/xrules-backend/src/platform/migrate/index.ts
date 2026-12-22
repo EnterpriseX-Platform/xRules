@@ -54,7 +54,7 @@ export async function importFile(body: { text?: string; base64?: string; fileNam
   else if (tenant?.id) { const { assertTeam } = await import('../../services/access.service.js'); for (const a of areas) await assertTeam(user, a, 'edit', { workspaceId: tenant.id, projectId: 'new' }); }
   if (!projectId) {
     const { createProject } = await import('../../services/projects.service.js');
-    const p: any = await createProject({ name: body.name || plan.name, description: `Imported from ${body.fileName || imp.name}` }, user.userId, tenant);
+    const p: any = await createProject({ name: body.name || plan.name, description: `Imported from ${body.fileName || imp.name}` }, user, tenant);
     projectId = p.id;
   }
   const p = await assertProjectAccess(String(projectId), user, 'write');

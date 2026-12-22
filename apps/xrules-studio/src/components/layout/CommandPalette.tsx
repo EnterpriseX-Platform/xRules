@@ -111,6 +111,7 @@ export function CommandPalette() {
   const sections: Item[] = [
     ...apps.flatMap(a => navOf(a, perms).filter(n => !n.project || projectId).map(n => ({ id: `sec-${a.id}-${n.path}`, title: n.label, subtitle: a.name, group: 'Go to', icon: ArrowRight, href: n.project ? `/p/${projectId}/${n.path}` : `/${n.path}` }))),
     { id: 'sec-apps', title: 'Apps', group: 'Go to', icon: LayoutDashboard, href: '/' },
+    { id: 'sec-help', title: 'Help', group: 'Go to', icon: BookMarked, href: '/help' },
     { id: 'sec-projects', title: 'Projects', group: 'Go to', icon: FolderKanban, href: '/projects' },
   ];
 

@@ -148,7 +148,7 @@ export const tableWords = (t: RuleTable): string[] => (t.kind === 'split' ? [t.k
 /** What is wrong with a split, in plain words. */
 export function splitProblems(t: SplitTable): string[] {
   const out: string[] = []; const arms = t.arms || [];
-  if (!t.key) out.push('Choose the word that keeps an applicant on the same side');
+  if (!t.key) out.push('Choose the data field that keeps an applicant on the same side');
   if (arms.length < 2) out.push('A split needs at least two sides');
   const total = Math.round(arms.reduce((s, a) => s + (Number(a.percent) || 0), 0) * 100) / 100;
   if (arms.length && total !== 100) out.push(`The shares add up to ${total}%, they must add up to 100%`);

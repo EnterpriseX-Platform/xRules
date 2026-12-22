@@ -86,7 +86,7 @@ export async function change(id: string, data: { ruleId: string; definition?: an
   if (data.ruleId) {
     if (data.remove) delete changes[data.ruleId];
     else {
-      const r = await prisma.rule.findFirst({ where: { id: String(data.ruleId), topicId: e.topicId, projectId: e.projectId } }); if (!r) throw new NotFoundError('Decision');
+      const r = await prisma.rule.findFirst({ where: { id: String(data.ruleId), topicId: e.topicId, projectId: e.projectId } }); if (!r) throw new NotFoundError('Rule');
       const prev = changes[r.id]; const now = (await championOf(e.topicId))(r);
       changes[r.id] = { name: r.name, type: r.type, champion: now, challenger: data.definition ?? prev?.challenger ?? now };
     }

@@ -69,7 +69,7 @@ async function holdBack(x: any, versions: any[]) {
 
 export async function restore(workspaceId: string, ref: string, user: AuthUser) {
   const [type, id] = ref.split(':');
-  if (type === 'project') { await prisma.project.updateMany({ where: { id, workspaceId }, data: { deletedAt: null, deletedBy: null } }); return { restored: ref }; }
+  if (type === 'project') { await (await import('./projects.service.js')).restoreProject(id, { id: workspaceId } as any, user); return { restored: ref }; }   // kept in the audit trail like the project's own address
   if (type !== 'item') throw new ValidationError('Unknown item');
   const d = await prisma.deletedItem.findFirst({ where: { id, workspaceId, restoredAt: null } });
   if (!d) throw new NotFoundError('Deleted item');

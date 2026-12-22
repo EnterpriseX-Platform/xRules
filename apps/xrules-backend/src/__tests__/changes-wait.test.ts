@@ -1,6 +1,6 @@
 // npx tsx --test src/__tests__/changes-wait.test.ts
 // What callers get changes with an approval only: another library version in a step, the words and segments of a scorecard,
-// the offers of an offer set and the input names of an imported model.
+// the offers of an offer set, the predictors of an adaptive model and the input names of an imported model.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { db, person, reset, setTeams } from './fakes.js';
@@ -10,6 +10,7 @@ import * as cards from '../platform/scorecards.js';
 import * as adaptive from '../platform/adaptive.js';
 import * as library from '../platform/library.js';
 import * as ml from '../platform/ml.js';
+import * as models from '../services/models.service.js';
 import { runTopic } from '../platform/topic-run.js';
 
 for (const k of ['$queryRaw', '$queryRawUnsafe', '$executeRaw', '$executeRawUnsafe']) Object.defineProperty(prisma, k, { value: async () => [], configurable: true });   // no database is reached
@@ -102,6 +103,101 @@ test('a set nobody uses yet, a new name, and an organization without approval ch
 test('the names a live model reads its input by wait too', async () => {
   trained(); Object.assign(get('modelVersion', 'v1'), { status: 'PUBLISHED' }); const r: any = await ml.setInputMap('m1', { age: 'Applicant.Age' }, P.risk); assert.deepEqual([r.inputMap, r.waiting], [{}, { age: 'Applicant.Age' }]); assert.equal(get('model', 'm1').config.inputMap, undefined);
   const [q] = open('model_change'); await gov.signOff(q.id, undefined, P.mv); await gov.decide(q.id, 'APPROVED', undefined, P.pa); assert.deepEqual(get('model', 'm1').config, { gate: { metric: 'auc', min: 0.6 }, inputMap: { age: 'Applicant.Age' } });
+});
+// ---------------------------------------------------------------- the same settings by the general address of a model
+test('PUT /models: offers that callers get wait there too, the rest is written', async () => {
+  offers(); used(); const was = get('model', 'set').config; const r: any = await models.updateModel('set', { name: 'Offers 2', config: { ...was, ...B, topN: 2, note: 'x' } }, P.risk);
+  assert.deepEqual(await best(), ['A']); assert.deepEqual([r.name, r.config.note, r.config.topN, r.waiting.change.offers[0].code, r.waiting.change.topN], ['Offers 2', 'x', 1, 'B', 2]);
+  const [q] = open('model_change'); assert.equal(q.id, r.waiting.reviewId); await gov.signOff(q.id, undefined, P.mv); await gov.decide(q.id, 'APPROVED', undefined, P.pa); assert.deepEqual([await best(), get('model', 'set').config.note], [['B'], 'x']);
+});
+test('PUT /models: offers are checked, and a model keeps its kind', async () => {
+  offers(); used(); const put = (config: any) => models.updateModel('set', { config }, P.risk); await refused(put({ offers: [] }), /at least one offer/, 400); await refused(put({ offers: [{ code: 'A', modelId: 'elsewhere' }] }), /model/i, 404);
+  await refused(put({ kind: 'adaptive', predictors: [{ name: 'a' }] }), /kind of a model/, 400); assert.equal(open('model_change').length, 0); assert.deepEqual(await best(), ['A']);
+});
+test('PUT /models: a pass mark is written at once, the input names of a live model wait', async () => {
+  trained(); Object.assign(get('modelVersion', 'v1'), { status: 'PUBLISHED' }); await models.updateModel('m1', { config: { gate: { metric: 'auc', min: 0.7 } } }, P.risk); assert.deepEqual([get('model', 'm1').config, open('model_change').length], [{ gate: { metric: 'auc', min: 0.7 } }, 0]);
+  await models.updateModel('m1', { config: { gate: { metric: 'auc', min: 0.7 }, inputMap: { age: 'X' } } }, P.risk); assert.equal(get('model', 'm1').config.inputMap, undefined); assert.deepEqual(open('model_change')[0].snapshot.after, { inputMap: { age: 'X' } });
+});
+test('PUT /models: without approval, or before anybody gets the set, it is written', async () => {
+  offers(); const was = get('model', 'set').config; await models.updateModel('set', { config: { ...was, ...B } }, P.risk); assert.deepEqual(await best(), ['B']);
+  used(); free(); await models.updateModel('set', { config: was }, P.risk); assert.deepEqual([await best(), open('model_change').length], [['A'], 0]);
+});
+test('an adaptive model that an offer set in use scores with: its predictors wait, what it learnt is not written by hand', async () => {
+  learner(); offers(); const set = get('model', 'set'); set.config = { ...set.config, offers: [{ code: 'A', value: 5, modelId: 'ad' }] }; const cfg = { kind: 'adaptive', predictors: [{ name: 'age' }], prior: 0.9 };
+  await models.updateModel('ad', { config: cfg }, P.risk); assert.equal(get('model', 'ad').config.prior, 0.9);   // nobody gets the set yet
+  used(); await models.updateModel('ad', { config: { ...cfg, prior: 0.1, offer: 'A' }, metadata: { ownerTeam: 'R', state: { pos: 99, neg: 0 } } }, P.risk);
+  assert.deepEqual([get('model', 'ad').config.prior, get('model', 'ad').config.offer, get('model', 'ad').metadata], [0.9, 'A', { ownerTeam: 'R', state: STATE }]);
+  const [q] = open('model_change'); assert.deepEqual([q.title, q.snapshot.after], ['Offers: predictors', { prior: 0.1 }]); await gov.signOff(q.id, undefined, P.mv); await gov.decide(q.id, 'APPROVED', undefined, P.pa); assert.equal(get('model', 'ad').config.prior, 0.1);
+});
+test('a model that approved work answers with is not deleted under it', async () => {
+  offers(); used(); await refused(models.deleteModel('set', P.risk), /"Offer" answers callers with it/, 409); assert.ok(get('model', 'set'));
+  trained(); db('rule').push({ id: 'mc', projectId: 'p1', slug: 'mc', name: 'Risk call', type: 'MODEL_CALL', status: 'PUBLISHED', version: 1, tags: [], definition: {}, topicId: null, libraryRef: null, library: false, createdById: 'x', ...at() }); db('ruleVersion').push({ id: 'mc1', ruleId: 'mc', version: 1, status: 'PUBLISHED', definition: { model: 'm1' }, ...at() });
+  await refused(models.deleteModel('m1', P.risk), /"Risk call"/, 409); db('ruleVersion').push({ id: 'mc2', ruleId: 'mc', version: 2, status: 'PUBLISHED', definition: { model: 'other' }, ...at() }); await models.deleteModel('m1', P.risk); assert.equal(get('model', 'm1'), undefined);
+  free(); await models.deleteModel('set', P.risk);
+});
+
+const nbo = (o: any = {}) => { db('rule').push({ id: 'nb', projectId: 'p1', slug: 'nb', name: 'Offer', type: 'NEXT_BEST_OFFER', status: 'DRAFT', version: 1, tags: [], definition: { setId: 'set' }, inputSchema: null, outputSchema: null, ruleVariables: null, topicId: null, libraryRef: null, library: false, createdById: 'x', reviewState: null, locked: false, ...at(), ...o }); passing('rule', 'nb'); };
+const scored = () => { learner(); get('model', 'ad').config = { kind: 'adaptive', predictors: [{ name: 'age' }], prior: 0.05 }; offers(); get('model', 'set').config.offers = [{ code: 'A', value: 100, modelId: 'ad' }, { code: 'B', value: 50 }]; };
+test('an adaptive model of an offer set that is called directly is not deleted: the set would score without it', async () => {
+  scored(); const call = async () => (await adaptive.decide('set', { customerId: 'c' })).offers.map((o: any) => o.offer); assert.deepEqual(await call(), ['B']);
+  await refused(models.deleteModel('ad', P.risk), /"Card offers" answers callers with it/, 409); assert.deepEqual(await call(), ['B']);
+  await adaptive.updateSet('set', { offers: [{ code: 'B', value: 50 }] as any }, P.risk); const [q] = open('model_change'); await refused(models.deleteModel('ad', P.risk), /answers callers/, 409);
+  await gov.signOff(q.id, undefined, P.mv); await gov.decide(q.id, 'APPROVED', undefined, P.pa); await models.deleteModel('ad', P.risk); assert.deepEqual(await call(), ['B']);
+});
+test('while the first rule with an offer set waits for approval, the offers and their model stay as they were sent', async () => {
+  scored(); nbo(); await adaptive.updateSet('set', { topN: 2 }, P.risk); assert.equal(get('model', 'set').config.topN, 2);   // nothing is sent yet
+  const q = await gov.submit({ targetType: 'rule', targetId: 'nb' }, P.cp); await adaptive.updateSet('set', B, P.risk); await models.updateModel('ad', { config: { ...get('model', 'ad').config, prior: 0.9 } }, P.risk);
+  assert.deepEqual([get('model', 'set').config.offers.length, get('model', 'ad').config.prior, open('model_change').length], [2, 0.05, 2]);
+  for (const id of ['set', 'ad']) await refused(models.deleteModel(id, P.risk), /waits? for approval with it/, 409);
+  await gov.decide(q.id, 'APPROVED', undefined, P.pa); assert.equal(get('rule', 'nb').status, 'PUBLISHED'); assert.deepEqual(await best(), ['B', 'A']);
+});
+test('sent back, nothing waits with the set any more: it changes at once', async () => {
+  scored(); nbo(); const q = await gov.submit({ targetType: 'rule', targetId: 'nb' }, P.cp); await gov.decide(q.id, 'REJECTED', 'no', P.pa); await adaptive.updateSet('set', B, P.risk); assert.deepEqual([await best(), open('model_change').length], [['B'], 0]);
+});
+test('an approved change of offers is not written when the model of an offer is gone', async () => {
+  scored(); used(); const [a, b] = get('model', 'set').config.offers; get('model', 'set').config.offers = [b]; await adaptive.updateSet('set', { offers: [a, b] }, P.risk); const [q] = open('model_change'); await gov.signOff(q.id, undefined, P.mv);
+  await refused(models.deleteModel('ad', P.risk), /"Card offers: offers" waits for approval with it/, 409);
+  db('model').splice(db('model').findIndex(m => m.id === 'ad'), 1); await refused(gov.decide(q.id, 'APPROVED', undefined, P.pa), /Offer A: model/, 404); assert.deepEqual([await best(), open('model_change').length], [['B'], 1]);
+});
+test('a running challenger answers with a set: its offers wait and it is not deleted; a stopped one does not hold it', async () => {
+  offers(); db('experiment').push({ id: 'e1', projectId: 'p1', topicId: 't1', name: 'More offers', status: 'RUNNING', percent: 10, deletedAt: null, changes: { nb: { name: 'Offer', type: 'NEXT_BEST_OFFER', champion: { setId: 'other' }, challenger: { setId: 'set', record: false } } }, ...at() });
+  await adaptive.updateSet('set', B, P.risk); assert.deepEqual([await best(), open('model_change').length], [['A'], 1]); await refused(models.deleteModel('set', P.risk), /"More offers" answers callers with it/, 409);
+  get('experiment', 'e1').status = 'PAUSED'; await models.deleteModel('set', P.risk); assert.equal(get('model', 'set'), undefined);
+});
+test('a release that an environment serves holds the set too', async () => {
+  offers(); db('release').push({ id: 'rel', projectId: 'p1', name: 'R1', status: 'PUBLISHED', manifest: { bundle: { parts: { rules: [{ key: 'nb', definition: { setId: 'set' } }] } } }, ...at() }); await models.updateModel('set', { config: { ...get('model', 'set').config, topN: 3 } }, P.risk); assert.equal(get('model', 'set').config.topN, 3);
+  db('environment').push({ id: 'prod', projectId: 'p1', name: 'PROD', slug: 'prod', releaseId: null, overrides: { units: { 'product:Gold Card': { releaseId: 'rel' } } }, ...at() }); await refused(models.deleteModel('set', P.risk), /"R1" answers callers with it/, 409); await adaptive.updateSet('set', B, P.risk); assert.deepEqual(await best(), ['A']);
+});
+test('the input names of an imported model stay as Validation signed them off, and the request shows them', async () => {
+  trained({ config: { kind: 'pmml' } }); await ml.setInputMap('m1', { income: 'Applicant.Income' }, P.risk); assert.deepEqual(get('model', 'm1').config.inputMap, { income: 'Applicant.Income' });   // not sent yet
+  const q = await gov.submit({ targetType: 'model_version', targetId: 'v1' }, P.risk); assert.deepEqual((q.snapshot as any).inputMap, { income: 'Applicant.Income' }); await ml.signOffVersion('v1', undefined, P.mv);
+  const r: any = await ml.setInputMap('m1', { income: 'Application.RequestedAmount' }, P.risk); assert.deepEqual([r.waiting, get('model', 'm1').config.inputMap], [{ income: 'Application.RequestedAmount' }, { income: 'Applicant.Income' }]);
+  // approved on its own, it shows in the request that still waits
+  const [c] = open('model_change'); await gov.signOff(c.id, undefined, P.mv); await gov.decide(c.id, 'APPROVED', undefined, P.pa); assert.deepEqual([get('model', 'm1').config.inputMap, get('reviewRequest', q.id).snapshot.inputMap], [{ income: 'Application.RequestedAmount' }, { income: 'Application.RequestedAmount' }]);
+  await gov.decide(q.id, 'APPROVED', undefined, P.pa); assert.equal(get('modelVersion', 'v1').status, 'PUBLISHED');
+});
+test('the predictors and the starting propensity of a snapshot that waits stay as they were sent', async () => {
+  learner(); get('model', 'ad').config = { kind: 'adaptive', predictors: [{ name: 'age', type: 'numeric' }], prior: 0.05 }; await adaptive.snapshot('ad', {}, P.risk); const [q] = open('adaptive_snapshot'); assert.deepEqual([q.snapshot.scoredBy, q.snapshot.prior], [[{ name: 'age', type: 'numeric' }], 0.05]); await gov.signOff(q.id, undefined, P.mv);
+  await models.updateModel('ad', { config: { kind: 'adaptive', predictors: [{ name: 'other', type: 'numeric' }], prior: 0.9 } }, P.risk); assert.deepEqual([get('model', 'ad').config.prior, get('model', 'ad').config.predictors[0].name, open('model_change').length], [0.05, 'age', 1]);
+  await gov.decide(q.id, 'APPROVED', undefined, P.pa); assert.equal(get('model', 'ad').config.prior, 0.05);
+});
+
+// ---------------------------------------------------------------- a trained version is sent for approval from its page
+const steps = async (u: any) => { const [v]: any = await ml.listVersions('m1', u); return { send: v.maySend, sign: v.maySignOff, blocks: v.publishBlocks, review: v.review?.waitsFor ?? null, back: v.sentBack }; };
+test('a ready version is sent by who makes models; then Validation finds it waiting, and the page offers what the server allows', async () => {
+  trained(); assert.deepEqual([(await steps(P.risk)).send, (await steps(P.mv)).send, (await steps(P.cp)).send], [true, false, false]); assert.equal((await gov.pending('p1', P.mv)).toDecide.length, 0);
+  const q = await gov.submit({ targetType: 'model_version', targetId: 'v1' }, P.risk); assert.deepEqual((await gov.pending('p1', P.mv)).toDecide.map(r => r.id), [q.id]);
+  const risk = await steps(P.risk), mv = await steps(P.mv); assert.deepEqual([risk.send, risk.sign, risk.review, mv.sign], [false, false, 'signoff', true]);
+  await ml.signOffVersion('v1', undefined, P.mv); assert.deepEqual([(await steps(P.mv)).sign, (await steps(P.pa)).review, (await steps(P.pa)).blocks], [false, 'approval', []]);
+  await gov.decide(q.id, 'REJECTED', 'more rows', P.pa); const again = await steps(P.risk); assert.deepEqual([again.send, again.back], [true, { by: 'pa@x', note: 'more rows' }]);
+});
+test('who made a version is offered neither Sign off nor Publish, whatever their teams may do', async () => {
+  trained({ createdById: 'all' }); const s = await steps(P.all); assert.deepEqual([s.sign, s.send], [false, true]); assert.ok(s.blocks.some((b: string) => /you made this version/.test(b))); await refused(ml.signOffVersion('v1', undefined, P.all), /You made this version/);
+  assert.equal((await steps(P.mv)).sign, true);
+});
+test('a version below the pass mark is not sent, and nothing is sent where nobody asks for approval', async () => {
+  trained({ report: { metrics: { auc: 0.5 } } }); const s = await steps(P.risk); assert.equal(s.send, false); assert.ok(s.blocks.some((b: string) => /auc 0.5 is below 0.6/.test(b))); const why = async (u: any) => ((await ml.listVersions('m1', u)) as any)[0].sendBlock; assert.match(await why(P.risk), /auc 0.5 is below 0.6/); assert.equal(await why(P.pa), null);
+  get('modelVersion', 'v1').report = { metrics: { auc: 0.8 } }; free(); const f = await steps(P.risk); assert.deepEqual([f.send, f.sign, f.blocks], [false, false, []]);
 });
 
 test('choosing another version says whether it waits, so the Studio can say it too', async () => { step(); assert.equal((await library.setRef('step', { pin: 2 }, P.cp) as any).waits, true); });

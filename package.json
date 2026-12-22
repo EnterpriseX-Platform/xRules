@@ -9,9 +9,10 @@
     "dev": "turbo run dev",
     "build": "turbo run build",
     "lint": "turbo run lint",
-    "db:setup": "cd apps/xrules-studio && npx prisma generate && npx prisma db push",
-    "db:migrate": "cd apps/xrules-studio && npx prisma migrate dev",
-    "db:studio": "cd apps/xrules-studio && npx prisma studio"
+    "db:setup": "cd apps/xrules-backend && npx prisma generate && npx prisma db push",
+    "db:seed": "cd apps/xrules-backend && npm run db:seed",
+    "db:migrate": "cd apps/xrules-backend && npx prisma migrate dev",
+    "db:studio": "cd apps/xrules-backend && npx prisma studio"
   },
   "devDependencies": {
     "turbo": "^1.11.0"

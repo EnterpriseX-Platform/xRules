@@ -11,7 +11,7 @@ import { caseLines, caseValues, pickCase, type TestCase } from './caseValues';
 export function useOpenRule() {
   const p = useParams<{ projectId?: string; ruleId?: string }>(); const ruleId = p?.ruleId || '';
   const { data: rule } = useQuery<any>({ queryKey: ['rule', ruleId], queryFn: () => rulesApi.get(ruleId), enabled: !!ruleId, retry: false });
-  return { projectId: p?.projectId || rule?.projectId || '', ruleId, topicId: rule?.topicId as string | undefined };
+  return { projectId: p?.projectId || rule?.projectId || '', ruleId, topicId: rule?.topicId as string | undefined, inputSchema: rule?.inputSchema };
 }
 
 export function useOpenCase(topicId: string | null | undefined, ruleId: string) {

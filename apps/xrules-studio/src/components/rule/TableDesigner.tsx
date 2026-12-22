@@ -50,7 +50,7 @@ export function TableDesigner({ definition, onChange, shown, label = (k: string)
   const width = (texts: string[], name: string) => Math.min(160, Math.max(112, 24 + 8 * Math.max(name.length, ...texts.map(t => t.length), 0)));
   const widths = useMemo(() => ({ inputs: inputs.map((c, i) => width(at.map(ri => cellOf(rules[ri], i)), label(colName(c)))), outputs: outputs.map((c, i) => width(at.map(ri => resultOf(rules[ri]?.outputs?.[i])), label(colName(c)))) }), [definition, shown, label, w]); // eslint-disable-line react-hooks/exhaustive-deps
   const say = (r: Line) => alsoWhen(r, inputs, (n, c) => `${label(n)} ${text(c, n)}`);
-  const why = (r: Line) => [...(r.reasons || []).map(c => `${c} ${reasons.find(x => x.code === c)?.text || ''}`.trim()), ...(r.clear || []).map(c => `clear ${/^all$/i.test(c) ? 'all reasons so far' : /^outcome:/i.test(c) ? `every ${c.slice(8)} reason so far` : c}`), ...(r.decision ? [`set decision ${r.decision}`] : [])].join('; ');
+  const why = (r: Line) => [...(r.reasons || []).map(c => `${c} ${reasons.find(x => x.code === c)?.text || ''}`.trim()), ...(r.clear || []).map(c => `clear ${/^all$/i.test(c) ? 'all reasons so far' : /^outcome:/i.test(c) ? `every ${c.slice(8)} reason so far` : c}`), ...(r.decision ? [`set outcome ${r.decision}`] : [])].join('; ');
   const removeCol = (side: Side, ci: number) => {
     const r = removeColumn(latest.current, side, ci); (globalThis as any).__xrUndoShown = true; setTimeout(() => { (globalThis as any).__xrUndoShown = false; }, 50);
     onChange(r.def); toastRemoved(`Removed column ${label(colName(r.gone.column))}`, async () => latestChange.current(restoreColumn(latest.current, r.gone)));

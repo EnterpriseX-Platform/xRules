@@ -6,14 +6,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { NotApprovedLine, NotApprovedStatus, changesLine } from './ProductNotApproved';
 
 (globalThis as any).React = React;
-const status = (approval: any) => renderToStaticMarkup(<NotApprovedStatus approval={approval} projectId="p" onOpen={() => {}} />);
+const status = (approval: any) => renderToStaticMarkup(<NotApprovedStatus approval={approval} onOpen={() => {}} />);
 
 test('a product whose content is approved says nothing', () => {
   assert.equal(status({ changed: false, changes: [] }), ''); assert.equal(status(undefined), ''); assert.equal(renderToStaticMarkup(<NotApprovedLine approval={{ changed: false, changes: [] }} />), '');
 });
-test('a changed product says so and leads to the Approval step; a sent one to its request', () => {
+test('a changed product says so and leads to the Approval step; a sent one is said under the tabs', () => {
   assert.match(status({ changed: true, changes: ['A'] }), /<button[^>]*>Changes not approved yet<\/button>/);
-  const sent = status({ changed: true, changes: ['A'], review: { id: 'r1', by: 'ann@x.test' } }); assert.match(sent, /approvals\?review=r1/); assert.match(sent, /Waiting for approval, sent by ann@x\.test/); assert.doesNotMatch(sent, /not approved yet/);
+  assert.equal(status({ changed: true, changes: ['A'], review: { id: 'r1', by: 'ann@x.test' } }), '');
 });
 test('the head names two changes and counts the rest, so it stays one line', () => {
   assert.equal(changesLine(['A', 'B']), 'A · B'); assert.equal(changesLine(['A', 'B', 'C', 'D']), 'A · B · and 2 more');

@@ -1,6 +1,7 @@
 # ==========================================
 # XRules Studio - Development Dockerfile
 # With hot reload using Next.js dev server
+# Mount apps/xrules-studio at /app and docs at /docs (the Help page reads docs/user-guide.md)
 # ==========================================
 
 FROM node:20-alpine

@@ -197,7 +197,7 @@ export function Dashboard({ projectId, initial, embedded, onSaved, runs, version
 }
 
 /** a starter's title with the run's own words ($segment → Application.Channel) */
-const titleOf = (t: string, tokens: Record<string, string>) => Object.entries(tokens).reduce((s, [k, v]) => s.split(k).join(String(v).replace(/^in\./, '').replace(/^v1\./, '')), t || '');
+const titleOf = (t: string, tokens: Record<string, string>) => Object.entries(tokens).reduce((s, [k, v]) => s.split(k).join(String(v).replace(/^in\./, '').replace(/^v1\./, '').replace(/_/g, ' ')), t || '');
 
 /** a widget's chart as a PNG file (its SVG drawn on a canvas at twice the size) */
 function png(w: Widget, dash: string) {

@@ -90,7 +90,7 @@ test('a step of the product itself, approved with a new list, brings it along', 
 
 // ---------------------------------------------------------------- V1: what is not held stops the run
 test('a condition on a group or a counted word nobody holds stops a served run; the Studio shows no match', async () => {
-  for (const [cells, words] of [[['branch', 'GROUP: West'], /The group "West"/], [['@lost', '> 0'], /The word "lost"/], [['amount', '> @lost * 2'], /The word "lost"/]] as [[string, string], RegExp][]) {
+  for (const [cells, words] of [[['branch', 'GROUP: West'], /The group "West"/], [['@lost', '> 0'], /The data field "lost"/], [['amount', '> @lost * 2'], /The data field "lost"/]] as [[string, string], RegExp][]) {
     await publish('shared', raises('M1', cells)); await assert.rejects(call({ branch: 'B1', amount: 5 }), stops(words)); assert.equal((await runTopic('t1', { branch: 'B1', amount: 5 })).output.outcome, 'Approve');
   }
 });
@@ -239,7 +239,7 @@ test('a rule called by itself: stopped where approval is required, no match wher
 test('what a product names and nobody holds: its own rules, the rules it calls, and the words they count with', async () => {
   assert.deepEqual(await live.namesNotHeld('p1', 't1'), []); await newList();
   rule('own', 't1', raises('M1', ['branch', 'IN B7, GROUP: North, GROUP: East'], ['amount', '> @lost * 2'])); await publish('shared', raises('M1', ['branch', 'GROUP: West']));
-  assert.deepEqual((await live.namesNotHeld('p1', 't1')).sort(), ['"own" counts with the word "lost", which does not exist', '"own" uses the group "East", which is in none of the lists', '"shared" uses the group "West", which is in none of the lists']);
+  assert.deepEqual((await live.namesNotHeld('p1', 't1')).sort(), ['"own" counts with the data field "lost", which does not exist', '"own" uses the group "East", which is in none of the lists', '"shared" uses the group "West", which is in none of the lists']);
 });
 
 // ---------------------------------------------------------------- a circle
@@ -252,7 +252,7 @@ test('a circle inside a flow step or a script keeps its code, and the refused ca
 test('a challenger that uses a new group: approved with the split, and the approver sees it', async () => {
   rule('own', 't1', raises('M1', ['branch', '= B1'])); await publish('own'); row('rule', 'step').status = 'ARCHIVED'; await call(); await newList(); await reason('C1', 'Refer');
   const e = { id: 'e1', projectId: 'p1', topicId: 't1', name: 'New table', status: 'DRAFT', percent: 0, salt: 's', stickyBy: null, settings: null, before: null, lastBacktest: null, deletedAt: null, changes: { own: { name: 'own', type: 'DECISION_TABLE', champion: row('rule', 'own').definition, challenger: raises('C1', ['branch', 'GROUP: North']) } }, ...at() }; db('experiment').push(e);
-  const r: any = await exp.request('e1', { action: 'split', percent: 100 }, boss); assert.deepEqual(r.evidence.readsChanged.sort(), ['Reason C1 added: outcome Refer', 'Word branch: list nothing → Branches'].sort());
+  const r: any = await exp.request('e1', { action: 'split', percent: 100 }, boss); assert.deepEqual(r.evidence.readsChanged.sort(), ['Reason C1 added: outcome Refer', 'Data field branch: list nothing → Branches'].sort());
   await list('Branches', [], { id: db('valueSet')[0].id }); await yes(r); exp.forget();
   const d = async (branch: string) => (await exp.decide('t1', { branch }, { cacheMs: 0 })).output.outcome; assert.deepEqual([await d('B1'), await d('B2')], ['Refer', 'Approve']);
   assert.deepEqual(await outcome(), ['Decline', 'M1']);                         // the champion goes on as it was approved

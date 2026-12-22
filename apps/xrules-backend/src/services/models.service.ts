@@ -108,8 +108,8 @@ export async function updateModel(
 
   const updateData: any = {};
   if (data.name) updateData.name = data.name;
-  if (data.config) updateData.config = data.config;
-  if (data.metadata) updateData.metadata = data.metadata;
+  // what an adaptive model learnt comes from outcomes only
+  if (data.metadata) updateData.metadata = (model.config as any)?.kind === 'adaptive' ? { ...data.metadata, state: (model.metadata as any)?.state } : data.metadata;
   if (data.status) updateData.status = data.status.toUpperCase();
   if (data.version) updateData.version = data.version;
   // a trained model goes live by publishing one of its versions, with its checks; not by writing the state here
@@ -117,6 +117,9 @@ export async function updateModel(
     if (await prisma.modelVersion.count({ where: { modelId: id } })) throw new ValidationError('Publish a version to put this model live');
   }
   if (data.artifactUri !== undefined) updateData.artifactUri = data.artifactUri;
+  // last, when nothing else refuses: settings that callers get change with an approval
+  const changes = await import('../platform/model-changes.js'); const held = data.config ? await changes.holdConfig(model, data.config, user) : null;
+  if (held) updateData.config = held.config;
 
   const updated = await prisma.model.update({
     where: { id },
@@ -126,13 +129,15 @@ export async function updateModel(
   const gate = (x: any) => JSON.stringify(x?.gate ?? null);
   const changed = Object.keys(updateData).filter(k => JSON.stringify(updateData[k] ?? null) !== JSON.stringify((model as any)[k] ?? null));
   if (changed.length) await log(updated, user, 'model.update', { changed, ...(gate(model.config) !== gate(updated.config) ? { gate: { from: (model.config as any)?.gate ?? null, to: (updated.config as any)?.gate ?? null } } : {}) });
-  return formatModel(updated);
+  const waiting = held?.waits ? await changes.waitingChange(id) : null;
+  return { ...formatModel(updated), ...(waiting && { waiting: { reviewId: waiting.id, by: waiting.submittedBy, at: waiting.createdAt, change: (waiting.snapshot as any)?.after } }) };
 }
 
 export async function deleteModel(id: string, user: AuthUser) {
   const model = await prisma.model.findUnique({ where: { id } });
   if (!model) throw new NotFoundError('Model');
   await assertEditItem('model', id, user);
+  await (await import('../platform/model-changes.js')).assertNotUsed(model);
   const versions = (await prisma.modelVersion.findMany({ where: { modelId: id }, select: { id: true } })).map(v => v.id);
   await prisma.model.delete({ where: { id } });
   // nobody can decide on what is gone

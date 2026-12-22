@@ -8,6 +8,7 @@ import { Btn, DropZone, Input, Modal, Notice, Table, Td } from '@/components/pip
 import { Chip } from '@/components/links/Links';
 import { useListRemove, RemovedCell } from '@/lib/listRemove';
 import { afterSharedSave } from '@/lib/saved-note';
+import { useSentAgain } from './SentAgain';
 import { readTable } from '@/lib/termImport';
 import { useCan } from '@/lib/perms';
 import { ReadOnly } from '@/components/rule/ReadOnly';
@@ -31,7 +32,7 @@ export function rowsFromTable(table: any[][]): { columns: string[]; rows: Row[] 
 export function ValueSets({ projectId, head }: { projectId: string; head?: (h: Pick<FrameHeadProps, 'primary' | 'actions' | 'more'>) => React.ReactNode }) {
   const { data: sets = [] } = useQuery({ queryKey: ['value-sets', projectId], queryFn: () => api.get<VSet[]>(`/platform/value-sets?project_id=${projectId}`) });
   const mayEdit = useCan({ projectId })('data');
-  const [open, setOpen] = useState<VSet | 'new' | null>(null);
+  const [open, setOpen] = useState<VSet | 'new' | null>(null); const again = useSentAgain(projectId);
   const del = useListRemove<VSet>({ queryKey: ['value-sets', projectId], also: [['vocab', projectId]], noun: 'list of values', name: s => `"${s.name}"`,
     remove: s => api.post(`/platform/value-sets/${s.id}/remove`, {}), restore: s => api.post(`/platform/value-sets/${s.id}/restore`, {}) });
   return (
@@ -49,10 +50,11 @@ export function ValueSets({ projectId, head }: { projectId: string; head?: (h: P
             <Td>{s.version}</Td>
             <Td className="whitespace-nowrap">{del.isRemoved(s) ? <RemovedCell onUndo={() => del.undo(s)} /> : <>
               <button aria-label={`Edit ${((s as any).label || (s as any).name || (s as any).code || '')}`} className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={e => { e.stopPropagation(); setOpen(s); }}>{mayEdit ? 'Edit' : 'Open'}</button>
-              {mayEdit && <button aria-label={`Remove ${((s as any).label || (s as any).name || (s as any).code || '')}`} className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1] disabled:text-[#8d8d8d]" disabled={del.isBusy(s)} onClick={e => { e.stopPropagation(); del.request(s); }}>Remove</button>}</>}</Td>
+              {mayEdit && <button aria-label={`Remove ${((s as any).label || (s as any).name || (s as any).code || '')}`} className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1] disabled:text-[#8d8d8d]" disabled={del.isBusy(s) || again.busy} onClick={e => { e.stopPropagation(); again.ask({ lists: [{ id: s.id, removed: true }] }, () => del.request(s), 'Remove anyway'); }}>Remove</button>}</>}</Td>
           </tr>
         ))}
       </Table>
+      {again.dialog}
     </div>
   );
 }
@@ -73,16 +75,15 @@ function SetForm({ projectId, mayEdit, set, onClose }: { projectId: string; mayE
     try { const r = rowsFromTable(await readTable(x)); if (!r.rows.length) throw new Error('No rows found'); setColumns(c => Array.from(new Set([...c, ...r.columns]))); setRows(r.rows); setPaste(''); }
     catch (e: any) { setErr(`Could not read it: ${e?.message || e}`); }
   };
-  const save = useMutation({ meta: { silent: true },
-    mutationFn: () => api.post('/platform/value-sets', { id: set?.id, projectId, name, columns, rows,
-      groups: Object.fromEntries(groups.filter(g => g.name.trim()).map(g => [g.name.trim(), g.codes.split(',').map(s => s.trim()).filter(Boolean)])) }),
+  const again = useSentAgain(projectId); const sent = () => ({ id: set?.id, name, columns, rows, groups: Object.fromEntries(groups.filter(g => g.name.trim()).map(g => [g.name.trim(), g.codes.split(',').map(s => s.trim()).filter(Boolean)])) });
+  const save = useMutation({ meta: { silent: true }, mutationFn: () => api.post('/platform/value-sets', { projectId, ...sent() }),
     onSuccess: r => { qc.invalidateQueries({ queryKey: ['value-sets', projectId] }); qc.invalidateQueries({ queryKey: ['vocab', projectId] }); afterSharedSave(qc, r); onClose(); } });
   const setRow = (i: number, p: Partial<Row>) => setRows(rs => rs.map((r, k) => (k === i ? { ...r, ...p } : r)));
   const dup = rows.map(r => r.code.trim()).filter((c, i, a) => c && a.indexOf(c) !== i);
   const th = 'h-10 px-2 text-left text-[12px] font-semibold bg-[#e0e0e0] whitespace-nowrap';
   return (
-    <Modal title={set ? set.name : 'Add list of values'} wide="xl" onClose={onClose} onSubmit={mayEdit ? () => save.mutate() : undefined} submitLabel={set ? 'Save' : 'Add'}
-      submitDisabled={!name.trim() || !rows.length || dup.length > 0 || save.isPending} error={save.error ? String((save.error as any).message) : err}>
+    <><Modal title={set ? set.name : 'Add list of values'} wide="xl" onClose={onClose} onSubmit={mayEdit ? () => (set ? again.ask({ lists: [sent()] }, () => save.mutate()) : save.mutate()) : undefined} submitLabel={set ? 'Save' : 'Add'}
+      submitDisabled={!name.trim() || !rows.length || dup.length > 0 || save.isPending || again.busy} error={save.error ? String((save.error as any).message) : err}>
       <ReadOnly when={!mayEdit} className="space-y-4">
       <Input id="vs-name" label="Name" value={name} onChange={setName} placeholder="Business types" />
       {mayEdit && <><DropZone accept=".xlsx,.csv" onFile={f => take(f)} label="Drop a sheet: code, label, then any extra columns (first row may name them)" />
@@ -133,6 +134,6 @@ function SetForm({ projectId, mayEdit, set, onClose }: { projectId: string; mayE
           <div className="flex flex-wrap gap-x-3 gap-y-1 items-center">Rules: {usage.decisions.length ? usage.decisions.map((d: any) => <Chip key={d.id} item={{ kind: 'decision', id: d.id, name: d.name, href: d.href }} />) : <span className="text-[#6f6f6f]">none yet</span>}</div>
         </div>}
       </div>}
-    </Modal>
+    </Modal>{again.dialog}</>
   );
 }

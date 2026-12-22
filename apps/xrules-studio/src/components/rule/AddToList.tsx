@@ -6,6 +6,7 @@ import { api } from '@/lib/api';
 import { afterSharedSave } from '@/lib/saved-note';
 import type { Term } from '@/lib/terms';
 import { valueLabel } from '@/lib/terms';
+import { useSentAgain } from '@/components/vocab/SentAgain';
 
 /** A word with a list: a value set, or a list of values typed on the word. */
 export const listOf = (t?: Term) => (t && (t.valueSetId || t.valueSet || (t.type === 'enum' && (t.values || []).length)) ? (t.valueSet?.name || t.term) : null);
@@ -26,10 +27,10 @@ export function AddToList({ value, term }: { value: string; term: Term }) {
   const add = useMutation({ meta: { failLabel: "Couldn't add the value" },
     mutationFn: () => api.post<{ list: string }>('/platform/vocabulary/add-value', { projectId, path: term.path, value: value.replace(/^"(.*)"$/, '$1') }),
     onSuccess: r => { afterSharedSave(qc, r); qc.invalidateQueries({ queryKey: ['vocab', projectId] }); qc.invalidateQueries({ queryKey: ['value-sets', projectId] }); } });
-  const list = listOf(term);
+  const list = listOf(term); const again = useSentAgain(projectId);
   if (add.isSuccess) return <span className="text-[12px] text-[#198038]">Added to {list}</span>;
   return (
-    <button type="button" disabled={add.isPending} onClick={() => add.mutate()} title={`${value.replace(/^"(.*)"$/, '$1')} is not in ${list} yet`}
-      className="h-6 px-1 text-[12px] text-[#0f62fe] hover:underline disabled:text-[#8d8d8d] whitespace-nowrap">+ Add to list</button>
+    <><button type="button" disabled={add.isPending || again.busy} onClick={() => again.ask({ values: [{ path: term.path, value: value.replace(/^"(.*)"$/, '$1') }] }, () => add.mutate(), 'Add anyway')} title={`${value.replace(/^"(.*)"$/, '$1')} is not in ${list} yet`}
+      className="h-6 px-1 text-[12px] text-[#0f62fe] hover:underline disabled:text-[#8d8d8d] whitespace-nowrap">+ Add to list</button>{again.dialog && <span onClick={e => e.stopPropagation()}>{again.dialog}</span>}</>
   );
 }

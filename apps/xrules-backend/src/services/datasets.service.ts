@@ -4,6 +4,8 @@ import { generateSlug } from '../utils/slug.js';
 import { assertEdit, assertProjectAccess } from './_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 
+const log = async (d: any, user: AuthUser, action: string, meta: any = {}) => (await import('./governance.service.js')).audit(d.projectId, user, action, 'dataset', d.id, { name: d.name, ...meta });
+
 function format(d: any) {
   return {
     id: d.id, name: d.name, slug: d.slug, format: d.format,
@@ -47,6 +49,7 @@ export async function create(
       projectId: data.projectId,
     },
   });
+  await log(d, user, 'dataset.create', { rows: rowCount });
   return format(d);
 }
 
@@ -57,7 +60,10 @@ export async function update(id: string, data: any, user: AuthUser) {
   const update: any = {};
   for (const k of ['name', 'format', 'inline', 'uri', 'schema']) if (data[k] !== undefined) update[k] = data[k];
   if (data.inline) update.rowCount = Array.isArray(data.inline) ? data.inline.length : 0;
-  return format(await prisma.dataset.update({ where: { id }, data: update }));
+  const fields = Object.keys(update).filter(k => k !== 'rowCount' && JSON.stringify((d as any)[k] ?? null) !== JSON.stringify(update[k] ?? null));
+  const now = await prisma.dataset.update({ where: { id }, data: update });
+  if (fields.length) await log(now, user, 'dataset.update', { fields, rows: now.rowCount });   // which fields, never the rows themselves
+  return format(now);
 }
 
 export async function remove(id: string, user: AuthUser) {
@@ -65,4 +71,5 @@ export async function remove(id: string, user: AuthUser) {
   if (!d) throw new NotFoundError('Dataset');
   await assertEdit(d.projectId, user, 'data');
   await prisma.dataset.delete({ where: { id } });
+  await log(d, user, 'dataset.delete', { rows: d.rowCount });
 }

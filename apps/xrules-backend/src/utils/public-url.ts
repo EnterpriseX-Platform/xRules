@@ -2,7 +2,7 @@
 // The Studio's own backend is not public: it lives at /_studio (old /xrules-api still answers during the move).
 
 /** Tenant codes that would collide with fixed top-level paths. */
-export const RESERVED_TENANTS = ['api', 'idp', 'login', 'settings', 'p', 'admin', 'health', 'static', '_next', '_studio', 'v1', 'docs', 'xrules-api'];
+export const RESERVED_TENANTS = ['api', 'idp', 'login', 'settings', 'p', 'admin', 'health', 'static', '_next', '_studio', 'v1', 'docs', 'xrules-api', 'help'];
 
 export const isReservedTenant = (code: string) => RESERVED_TENANTS.includes(String(code).toLowerCase());
 

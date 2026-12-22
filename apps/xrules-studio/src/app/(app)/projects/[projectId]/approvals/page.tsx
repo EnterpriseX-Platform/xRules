@@ -316,7 +316,7 @@ function Impact({ r }: { r: any }) {
               <span className="tabular-nums"><PassCount pass={s.pass} total={s.total} suffix="cases pass" /></span>
               <span className="text-[13px] text-[#525252] w-[200px]">{sim?.at ? `Tried on real data · ${fmtTime(sim.at)}` : 'Not tried on real data'}</span>
             </div>); })}
-          {!reach.length && <div className="px-4 py-3 text-[14px] text-[#6f6f6f]">No product decision runs this rule</div>}
+          {!reach.length && <div className="px-4 py-3 text-[14px] text-[#6f6f6f]">No product runs this rule</div>}
         </div></section>
       {own && notChanged.length > 0 && <section>
         <button type="button" aria-expanded={others} className="h-10 text-[14px] text-[#0f62fe] hover:underline" onClick={() => setOthers(o => !o)}>{others ? 'Hide' : 'Show'} what is not part of this change in {own.name} ({notChanged.length})</button>

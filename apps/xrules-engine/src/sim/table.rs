@@ -862,22 +862,6 @@ impl Table {
             if !reasons.is_empty() || !clear.is_empty() || decision.is_some() {
                 uses_reasons = true;
             }
-            for c in arr(r.get("outputs")).iter() {
-                if let Value::String(s) = c {
-                    let t = s.trim();
-                    // (a plain table's results are mostly plain text)
-                    if !strict
-                        && !t.is_empty()
-                        && tnum_s(t).is_nan()
-                        && !(t.len() >= 2
-                            && ((t.starts_with('"') && t.ends_with('"'))
-                                || (t.starts_with('\'') && t.ends_with('\''))))
-                        && !results.contains_key(t)
-                    {
-                        return Err(format!("no compiled result for \"{}\"", t));
-                    }
-                }
-            }
             rows.push(Row {
                 groups,
                 outputs: arr(r.get("outputs")),
