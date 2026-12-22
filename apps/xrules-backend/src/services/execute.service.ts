@@ -7,8 +7,8 @@ import { runScripting, evalExpression, setSolveResolver } from './sandbox.servic
 import { runFlow } from './flow-runtime.service.js';
 import { dispatch as dispatchWebhook } from './webhooks.service.js';
 import type { AuthUser } from '../middleware/auth.js';
-import { evaluateTable, expandForEngine, usesGroupsOrReasons, DATE_FUNCS, withTopicDate } from './table-eval.js';
-import { compileExpr, getter, pathsOf, asWordValue } from './expr.js';
+import { engineAnswers, evaluateTable, expandForEngine, isElseCell, rowMatches, usesGroupsOrReasons, DATE_FUNCS, withTopicDate } from './table-eval.js';
+import { compileExpr, copiedWord, textArgs, getter, pathsOf, asWordValue } from './expr.js';
 import { evalTable, tableWords } from './rule-tables.js';
 import { failedSteps, isServing, servedRule, StepFailedError } from '../platform/served.js';
 export { asWordValue };
@@ -63,6 +63,8 @@ export async function tryLocalExecutor(rule: any, input: any, context: any, word
       input, ruleVariables: rule.ruleVariables, outputSchema: rule.outputSchema, projectId: rule.projectId,
     });
     case 'SCORECARD': return runScorecard(rule.definition, input);
+    // every path to the engine asks here first: it only gets the tables it reads as the API does
+    case 'DECISION_TABLE': return engineAnswers(plainTable(rule), input || {}) ? undefined : executeDmnLocally(rule, input);
     case 'DECISION_TREE': return rule.definition?.root ? runDecisionTree(rule.definition.root, input) : undefined;
     case 'SCRIPT':    return (await runScripting(rule.definition, input, rule.ruleVariables)) ?? null;
     case 'FORMULA':   return (await runFormula(rule.definition, input, rule.ruleVariables, Array.isArray(rule.definition?.lines) && rule.projectId ? words ?? await wordPaths(rule.projectId) : [])) ?? null;
@@ -181,24 +183,31 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
   const paths = [...words, ...names, ...pathsOf(ctx)];
   const types: Record<string, string> = (words as any).types || {};
   const raw = getter(ctx); const made = new Set<string>();
-  const get = (p: string) => (made.has(p) ? raw(p) : asWordValue(raw(p), types[p]));
+  const copies = new Set<string>();   // results that are the plain copy of a text word: they go on as that word
+  const isText = (p: string) => (made.has(p) ? copies.has(p) : types[p] === 'text');
+  const get = (p: string) => (made.has(p) && !copies.has(p) ? raw(p) : asWordValue(raw(p), copies.has(p) ? 'text' : types[p]));
+  const warnings: { line: number; word: string; message: string }[] = []; let at = { line: 0, word: '' };
+  const warn = (message: string) => { if (!warnings.some(w => w.line === at.line && w.message === message)) warnings.push({ ...at, message }); };
   // each line on its own: a line that fails, or has no name or formula, is reported with its message; a line that
   // uses a failed word says which, and the lines that do not depend on it still work out
   const errors: Record<string, { error: string; line: number; dependsOn?: string; detail?: string }> = {}; const bad = new Set<string>();
   // a word worked out in several lines keeps the error of the line that failed first, not "depends on" itself
   const waits = (name: string, i: number, dep: string) => { errors[name] ||= { error: `depends on ${dep} (error)`, line: i + 1, dependsOn: dep }; bad.add(name); };
   // one scope for every line of this run (it reads ctx through get, so later lines see earlier results)
-  const scope = { __get: get, ...CALC_FUNCS, ASSIGN: assignFn(ctx), Math, __blank: (w: string) => { const x = raw(w); return x === null || x === undefined || x === ''; } };
+  const scope = { __get: get, __text: (p: string) => (isText(p) ? raw(p) : get(p)), ...CALC_FUNCS, ASSIGN: assignFn(ctx, warn), Math, __blank: (w: string) => { const x = raw(w); return x === null || x === undefined || x === ''; } };
   (def.lines || []).forEach((line: any, i: number) => {
     const name = String(line?.name || '').trim(); const expr = String(line?.expr || '').trim();
+    at = { line: i + 1, word: name };
     // a table line (points, lookup, grid) works its value out from the table
     if (line?.table && typeof line.table === 'object') {
       if (!name) { errors[`line ${i + 1}`] = { error: 'has a table but no result name', line: i + 1 }; return; }
       const dep = tableWords(line.table).find(w => bad.has(w));
       if (dep) { waits(name, i, dep); return; }
       try {
-        const r = evalTable(line.table, get, name);
-        for (const [k, v] of Object.entries(r.outputs)) { made.add(k); ctx[k] = v; out[k] = v; }
+        // a pinned label is compared as it was sent
+        const r = evalTable(line.table, w => (w.startsWith('Split.') ? raw(w) : get(w)), name);
+        if (r.warning) warn(r.warning);
+        for (const [k, v] of Object.entries(r.outputs)) { made.add(k); copies.delete(k); ctx[k] = v; out[k] = v; }
         if (r.reasons) { made.add(`${name}_reasons`); ctx[`${name}_reasons`] = r.reasons; out[`${name}_reasons`] = r.reasons; }
       } catch (e: any) { errors[name] = { error: "the table can't be worked out", line: i + 1, detail: String(e?.message || e) }; bad.add(name); }
       return;
@@ -213,11 +222,15 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
     const dep = Array.from(bad).find(b => code.includes(`__get(${JSON.stringify(b)})`));
     if (dep) { waits(name, i, dep); return; }
     try {
-      const v = evalExpression(code, scope);
+      const from = copiedWord(code); const copy = from !== null && isText(from);
+      const v = copy ? raw(from) : evalExpression(textArgs(code), scope);
+      if (copy) copies.add(name); else copies.delete(name);
       made.add(name); ctx[name] = v; out[name] = v;
     } catch (e: any) { errors[name] = plainCalcError(e, expr, i + 1); bad.add(name); }
   });
   if (Object.keys(errors).length) Object.defineProperty(out, '_errors', { value: errors, enumerable: true });
+  // for the trace of the step, never part of the answer
+  if (warnings.length) Object.defineProperty(out, '_warnings', { value: warnings });
   return out;
 }
 /** The project's word paths, so formulas can name words with dots and spaces. */
@@ -484,7 +497,6 @@ export function engineHitPolicy(p?: string): string {
 }
 /** A "unique" table where no row matched: the engine calls it an error, here it is no answer (its Else row, or nothing), as in the other hit policies. Two or more matches stay an error. */
 export const noUniqueMatch = (rule: any, message: any) => rule.type === 'DECISION_TABLE' && /UNIQUE policy: expected 1 match, got 0\b/.test(String(message || ''));
-const isElseCell = (c: any) => typeof c === 'string' && ['else', '_else_'].includes(c.trim().toLowerCase());
 function isElseRow(r: any): boolean { return Array.isArray(r?.inputs) && r.inputs.length > 0 && r.inputs.some(isElseCell); }
 // Decision Table Else row: its results are the answer when no other row matched.
 export function applyElseRow(rule: any, out: any): any {
@@ -532,9 +544,9 @@ export function transformDefinitionForEngine(rule: any): any {
         outputs: outputs.map((o: any) => ({
           name: o.name, label: o.label || o.name, type: o.type || 'string',
         })),
-        // the Else row is not a condition the engine knows — it is applied after, when nothing matched
-        // lines with "or" groups become one plain row per alternative (the engine knows AND rows only)
-        rules: expandForEngine({ ...def, rules: (def?.rules || []).filter((r: any) => !isElseRow(r)) }),
+        // no Else row (applied after, when nothing matched); lines with "or" groups become one plain row per
+        // alternative (the engine knows AND rows only)
+        rules: expandForEngine(def),
       },
     };
   }
@@ -581,14 +593,27 @@ export function transformDefinitionForEngine(rule: any): any {
   return def;
 }
 
+/** A plain table as it is worked out: columns from the schemas when it lists none; without a hit policy it stops at its first line. */
+export function plainTable(rule: any): any {
+  const columns = (listed: any, schema: any) => listed?.length ? listed : Object.keys(schema?.properties || {}).map(name => ({ name, type: schema.properties[name]?.type || 'string' }));
+  return { ...rule.definition, inputs: columns(rule.definition?.inputs, rule.inputSchema), outputs: columns(rule.definition?.outputs, rule.outputSchema), hitPolicy: rule.definition?.hitPolicy || 'FIRST', strict: true };
+}
+/** A plain table worked out by the API's own evaluator, with the refusals of the engine. The simulation in Rust does the same for a `strict` table (src/sim/table.rs). */
 export function executeDmnLocally(rule: any, input: any): any {
   if (rule.type !== 'DECISION_TABLE') throw new Error('The rules engine did not answer');
-  // the API's own table evaluator, so conditions such as "= A" or ">= 600" mean the same as in the engine
   input = input || {};
-  const columns = (listed: any, schema: any) => listed?.length ? listed : Object.keys(schema?.properties || {}).map(name => ({ name, type: schema.properties[name]?.type || 'string' }));
-  const def = { ...(rule.definition as any), inputs: columns(rule.definition?.inputs, rule.inputSchema), outputs: columns(rule.definition?.outputs, rule.outputSchema) };
-  // the engine refuses a table when the request does not hold one of its columns; so does this
-  for (const c of def.inputs) if (String(c.name).split('.').reduce((v: any, k) => (v === null || v === undefined ? undefined : v[k]), input) === undefined && input?.[c.name] === undefined && !/^(any|all):|\[/.test(String(c.name))) throw new ValidationError(`Input is missing field "${c.name}"`);
-  // a table without a hit policy stops at its first line, as the engine does
-  return evaluateTable({ ...def, hitPolicy: def.hitPolicy || 'FIRST' }, input);
+  const def = plainTable(rule); const at = getter(input);
+  // a line that gets to a field the request does not hold is refused; "is blank" is a question a missing field answers
+  const missing = def.inputs.map((c: any) => !/^(any|all):|\[/.test(String(c.name)) && at(String(c.name)) === undefined);
+  const reads = (c: any) => !(c === null || c === undefined || /^(|-|any|!?null|not null)$/i.test(String(c).trim()));
+  if (missing.some(Boolean)) for (const r of def.rules || []) {
+    const i = isElseRow(r) ? -1 : missing.findIndex((m: boolean, k: number) => m && reads(r?.inputs?.[k]));
+    if (i >= 0 && rowMatches(def, { inputs: r.inputs.slice(0, i) }, input)) throw new ValidationError(`Input is missing field "${def.inputs[i].name}"`);
+  }
+  const policy = String(def.hitPolicy).toUpperCase();
+  if (policy !== 'UNIQUE' && policy !== 'ANY') return evaluateTable(def, input);
+  const hits: any[] = evaluateTable({ ...def, hitPolicy: 'STANDARD' }, input);
+  if (policy === 'UNIQUE' && hits.length > 1) throw new Error(`UNIQUE policy: expected 1 match, got ${hits.length}`);
+  if (hits.some(h => JSON.stringify(h) !== JSON.stringify(hits[0]))) throw new Error('ANY policy: different outputs found');
+  return hits[0] ?? null;
 }

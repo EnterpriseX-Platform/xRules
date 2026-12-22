@@ -2,11 +2,11 @@
 // Everything that needs the database or the project's words is worked out here once: rules as this version has them
 // (settings filled for the product), the order they run in, the reason list, and every formula compiled to the
 // same JavaScript text the API runs. The engine parses that text and runs it with JavaScript's meaning.
-// What the engine does not do (flows, scorecards, lists with [], aggregates, value sets, per-item tables, tables
-// that go to the DMN engine) is named in `why`, and the simulation then stays on the API's own path.
+// What the engine does not do (flows, scorecards, lists with [], aggregates, value sets, per-item tables)
+// is named in `why`, and the simulation then stays on the API's own path.
 import type { ServedPlan } from './served.js';
 import { compileExpr, compileExprWith, wordsSig, pathsOf } from '../services/expr.js';
-import { CALC_FUNCS, transformDefinitionForEngine, engineHitPolicy } from '../services/execute.service.js';
+import { CALC_FUNCS, plainTable } from '../services/execute.service.js';
 import { DATE_FUNCS, isFormulaArg, usesGroupsOrReasons, whereParts } from '../services/table-eval.js';
 import { RUN_WORDS, topicSettings, prepareSteps } from './topic-run.js';
 
@@ -48,7 +48,7 @@ export async function buildPlan(t: any, overrides: Record<string, any>, sample: 
   }
   const samplePaths = new Set<string>(); for (const s of sample.slice(0, 50)) pathsOf(s).forEach(p => samplePaths.add(p));
   const calcPaths = [...prep.words, ...names, ...samplePaths];
-  const cellPaths = [...terms.map(w => w.path), ...samplePaths, ...names];
+  const ownPaths = [...samplePaths, ...names]; const cellPaths = [...terms.map(w => w.path), ...ownPaths];
   const steps: any[] = [];
   const byId = new Map(prep.rules.map((r: any) => [r.id, r]));
   for (const id of prep.order) {
@@ -72,18 +72,13 @@ export async function buildPlan(t: any, overrides: Record<string, any>, sample: 
       steps.push({ kind: 'calc', name: r.name, lines });
       continue;
     }
-    if (r.type === 'DECISION_TABLE' && !usesGroupsOrReasons(d)) {
-      // a plain table goes to the engine's DMN executor in the API too: the same executor, the same Else row and shaping
-      if (String(d?.hitPolicy).toUpperCase() === 'EVALUATE_ALL') return { why: `${r.name} evaluates every line (EVALUATE_ALL)` };
-      const isElse = (c: any) => typeof c === 'string' && ['else', '_else_'].includes(c.trim().toLowerCase());
-      const elseRow = (d.rules || []).find((x: any) => Array.isArray(x?.inputs) && x.inputs.length > 0 && x.inputs.some(isElse));
-      steps.push({ kind: 'dmn', name: r.name, engineDef: transformDefinitionForEngine(r), dmnPolicy: engineHitPolicy(d?.hitPolicy), hitPolicy: d?.hitPolicy ?? null,
-        elseRow: elseRow ? (d.outputs || []).map((o: any, i: number) => ({ name: o.name, value: elseRow.outputs?.[i] ?? null })) : null });
-      continue;
-    }
     if (r.type === 'DECISION_TABLE') {
+      // a plain table answers as executeDmnLocally does for every row (the DMN executor only agrees with it on some
+      // values, see engineAnswers): its own words only, no value sets
+      const plain = !usesGroupsOrReasons(d); const def = plain ? plainTable(r) : d;
+      if (plain && String(d?.hitPolicy).toUpperCase() === 'EVALUATE_ALL') return { why: `${r.name} evaluates every line (EVALUATE_ALL)` };
       if (d?.perItem?.list) return { why: `${r.name} runs per list item` };
-      const cols: string[] = (d.inputs || []).map((c: any) => String(c?.name || ''));
+      const cols: string[] = plain ? [] : (d.inputs || []).map((c: any) => String(c?.name || ''));
       const allNames: string[] = [...cols];
       for (const row of d.rules || []) { for (const m of row?.more || []) allNames.push(String(m?.name || '')); for (const g of row?.or || []) allNames.push(...Object.keys(g?.when || {})); }
       for (const n of allNames) {
@@ -93,8 +88,8 @@ export async function buildPlan(t: any, overrides: Record<string, any>, sample: 
         for (const part of p.split('+')) { const i = part.lastIndexOf('.'); if (i > 0 && sets.has(part.slice(0, i).trim())) return { why: `${r.name} reads a value-set column (${part})` }; }
       }
       const formulas: Record<string, string> = {}; const results: Record<string, { code: string; namesWord: boolean }> = {};
-      const compileCell = (arg: string) => {
-        const e = labelsToPaths(String(arg), terms);
+      const compileCell = (arg: string, labels = terms) => {
+        const e = labelsToPaths(String(arg), labels);
         if (/\b([A-Za-z_]\w*) of ([A-Za-z_][\w.]*)/.test(e) || /@[A-Za-z_]/.test(e)) throw new Error('value-set columns and aggregates');
         return compileExprWith(e, wordsSig(cellPaths, FORMULA_FUNCS), cellPaths, FORMULA_FUNCS);
       };
@@ -113,15 +108,16 @@ export async function buildPlan(t: any, overrides: Record<string, any>, sample: 
           for (const c of row?.outputs || []) {
             if (typeof c !== 'string') continue;
             const s = c.trim(); if (!s || !isNaN(num(s)) || /^"[^"]*"$|^'[^']*'$/.test(s)) continue;
-            const withPaths = labelsToPaths(s, terms);
-            const namesWord = cellPaths.some(p => p && new RegExp(`(?<![\\w.])${esc(p)}(?![\\w])`).test(withPaths));
+            const withPaths = plain ? s : labelsToPaths(s, terms);
+            const namesWord = (plain ? ownPaths : cellPaths).some(p => p && new RegExp(`(?<![\\w.])${esc(p)}(?![\\w])`).test(withPaths));
             const looksLikeFormula = /[*/+×÷()−]|\s-\s|^[A-Z_]+\(|^if\b/i.test(s);
             if (!namesWord && !looksLikeFormula) continue;
-            results[s] = { code: compileCell(s), namesWord };
+            // a plain table gives the text back when the word is not in the row
+            results[s] = { code: compileCell(s, plain ? [] : terms), namesWord: !plain && namesWord };
           }
         }
       } catch (e: any) { return { why: `${r.name} uses ${e?.message || e}` }; }
-      steps.push({ kind: 'table', name: r.name, def: d, formulas, results });
+      steps.push({ kind: 'table', name: r.name, def, formulas, results });
       continue;
     }
     return { why: `${r.name} is a ${String(r.type).toLowerCase().replace(/_/g, ' ')} rule` };

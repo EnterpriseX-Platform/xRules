@@ -54,8 +54,7 @@ pub enum Step {
         lines: Vec<CalcLine>,
     },
     Table(Box<Table>),
-    /// a plain table the API sends to this engine's DMN executor: the same executor runs here, then the API's
-    /// Else row and ARRAY shaping
+    /// a plain table in a plan made before `strict` tables: the DMN executor, then the API's Else row and ARRAY shaping
     Dmn(Box<Dmn>),
     /// a step that fails every time (a setting it needs is missing): it adds nothing
     Fails,
@@ -457,7 +456,7 @@ impl Plan {
             let o = match st {
                 Step::Fails => None,
                 Step::Calc { lines } => Some(self.run_calc(lines, &ctx, today)),
-                Step::Table(t) => Some(t.evaluate(&ctx, today, &self.cat)),
+                Step::Table(t) => t.evaluate(&ctx, today, &self.cat),
                 Step::Dmn(d) => d.run(&ctx),
             };
             if let Some(o) = o {
@@ -610,6 +609,7 @@ impl Plan {
             base: input,
             ctx: Obj::new(),
             made: HashSet::new(),
+            copies: HashSet::new(),
             types: &self.types,
             today,
         };
@@ -629,7 +629,16 @@ impl Plan {
                         bad.insert(name.to_string());
                         continue;
                     }
-                    let v = expr::eval(code, &sc, Flavor::Calc);
+                    let copied = match code {
+                        E::Get(p) if sc.is_text(p) => Some(sc.raw(p)),
+                        _ => None,
+                    };
+                    if copied.is_some() {
+                        sc.copies.insert(name.to_string());
+                    } else {
+                        sc.copies.remove(name);
+                    }
+                    let v = copied.unwrap_or_else(|| expr::eval(code, &sc, Flavor::Calc));
                     sc.made.insert(name.to_string());
                     sc.ctx.insert(Rc::from(name), v.clone());
                     out.insert(Rc::from(name), v);
@@ -661,6 +670,8 @@ struct CalcScope<'a> {
     base: &'a Obj,
     ctx: Obj,
     made: HashSet<String>,
+    /// results that are the plain copy of a text word: they go on as that word
+    copies: HashSet<String>,
     types: &'a HashMap<String, String>,
     today: f64,
 }
@@ -681,6 +692,13 @@ impl<'a> CalcScope<'a> {
         };
         table::getter(root, p)
     }
+    fn is_text(&self, p: &str) -> bool {
+        if self.made.contains(p) {
+            self.copies.contains(p)
+        } else {
+            self.types.get(p).map_or(false, |t| t == "text")
+        }
+    }
     /// every word as one map (ASSIGN without a key reads them all)
     fn merged(&self) -> Obj {
         let mut m = self.base.clone();
@@ -693,7 +711,9 @@ impl<'a> CalcScope<'a> {
 impl<'a> Scope for CalcScope<'a> {
     fn get(&self, p: &str) -> V {
         let raw = self.raw(p);
-        if self.made.contains(p) {
+        if self.copies.contains(p) {
+            table::as_word_value(raw, Some("text"))
+        } else if self.made.contains(p) {
             raw
         } else {
             table::as_word_value(
@@ -703,6 +723,13 @@ impl<'a> Scope for CalcScope<'a> {
                     .map(|s| s.as_str())
                     .filter(|s| !s.is_empty()),
             )
+        }
+    }
+    fn text(&self, p: &str) -> V {
+        if self.is_text(p) {
+            self.raw(p)
+        } else {
+            self.get(p)
         }
     }
     fn blank(&self, p: &str) -> bool {

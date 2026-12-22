@@ -35,12 +35,19 @@ rx!(
     rx_btw,
     r"(?i)^(!?BTW(?:\s+LO|\s+RO)?)\s*([\s\S]*?)\s+AND\s*([\s\S]*)$"
 );
-rx!(rx_op, r"(?i)^(>=|<=|!=|>|<|=|!IN|IN)\s*([\s\S]*)$");
+rx!(
+    rx_op,
+    r"(?i)^(>=|<=|!=|>|<|=|!IN(?-u:\b)|IN(?-u:\b))\s*([\s\S]*)$"
+);
 rx!(rx_rel, r"^(\d+)\s*(day|week|month|year)s?\s+ago$");
 rx!(rx_rel_in, r"^in\s+(\d+)\s*(day|week|month|year)s?$");
 rx!(rx_formula1, r"[*/+×÷()]|\s-\s");
 rx!(rx_formula2, r"^[A-Z_]+\(");
 rx!(rx_letter, r"[A-Za-z_]");
+rx!(
+    rx_cell_day,
+    r"^(?:[0-9]{8}|[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}/[0-9]{1,2}/[0-9]{4})$"
+);
 rx!(
     rx_plain_number,
     r"^-?(?:0|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*)(?:\.\d+)?$|^-?0?\.\d+$"
@@ -71,7 +78,37 @@ fn list(s: &str) -> Vec<String> {
     let t = t.strip_suffix(']').unwrap_or(t);
     t.split(',').map(unq).filter(|x| !x.is_empty()).collect()
 }
+/// table-eval `dayOf`: the day a value names, none when it is no day of the calendar (99999999 is an amount)
+fn day_of(v: &V) -> Option<f64> {
+    let d = js::to_date(v)?;
+    if matches!(v, V::D(_)) {
+        return Some(d);
+    }
+    let s = js::to_string(v);
+    let s = s.trim();
+    let ymd: String = if s.contains('/') {
+        s.split('/').rev().map(|x| format!("{:0>2}", x)).collect()
+    } else {
+        s.replace('-', "").chars().take(8).collect()
+    };
+    let (y, m, day) = js::parts(d);
+    (format!("{:04}{:02}{:02}", y, m + 1, day) == ymd).then_some(d)
+}
+/// table-eval `cellDay`: the day written in a condition; a date with a time stays text
+fn cell_day(s: &str) -> Option<f64> {
+    let t = unq(s);
+    if rx_cell_day().is_match(&t) {
+        day_of(&V::s(&t))
+    } else {
+        None
+    }
+}
 fn same(a: &V, b: &str) -> bool {
+    if let Some(d) = cell_day(b) {
+        if let Some(x) = day_of(a) {
+            return x == d;
+        }
+    }
     let n = tnum_s(b);
     if a.is_num() || (!n.is_nan() && !tnum(a).is_nan() && !matches!(a, V::B(_))) {
         tnum(a) == n
@@ -193,6 +230,7 @@ pub enum Kind {
         op: String,
         a: f64,
         b: f64,
+        days: Option<(f64, f64)>,
     },
     Eq {
         neg: bool,
@@ -208,7 +246,7 @@ pub enum Kind {
         arg: String,
         rel: Option<(i64, char)>,
         f: Option<E>,
-        date8: Option<f64>,
+        day: Option<f64>,
         n: f64,
     },
     Same(String),
@@ -307,6 +345,7 @@ fn parse_text(s: &str, fx: &HashMap<String, E>) -> Result<Cell, String> {
                 .join(" "),
             a: tnum_s(&m[2]),
             b: tnum_s(&m[3]),
+            days: cell_day(&m[2]).zip(cell_day(&m[3])),
         }
     } else if let Some(m) = rx_op().captures(s) {
         let op = m[1].to_uppercase();
@@ -331,22 +370,14 @@ fn parse_text(s: &str, fx: &HashMap<String, E>) -> Result<Cell, String> {
                 neg: op == "!IN",
                 items: list(&arg),
             },
-            _ => {
-                let digits = arg.chars().filter(|c| c.is_ascii_digit()).count();
-                let date8 = if digits == 8 {
-                    js::to_date(&V::s(&arg))
-                } else {
-                    None
-                };
-                Kind::Rel {
-                    rel: rel_date(&arg),
-                    f: formula(&op)?,
-                    date8,
-                    n: tnum_s(&arg),
-                    op,
-                    arg,
-                }
-            }
+            _ => Kind::Rel {
+                rel: rel_date(&arg),
+                f: formula(&op)?,
+                day: cell_day(&arg),
+                n: tnum_s(&arg),
+                op,
+                arg,
+            },
         }
     } else {
         Kind::Same(s.to_string())
@@ -484,7 +515,6 @@ pub fn match_cell(c: &Cell, actual: &V, sc: &CellScope) -> bool {
                     return if *neg { !any } else { any };
                 }
             }
-            let _ = s;
             let empty = match actual {
                 V::U | V::N => true,
                 V::S(x) => x.is_empty(),
@@ -494,15 +524,16 @@ pub fn match_cell(c: &Cell, actual: &V, sc: &CellScope) -> bool {
             match kind.as_ref() {
                 Kind::Null => empty,
                 Kind::NotNull => !empty,
-                Kind::Btw { op, a, b } => {
-                    let v = tnum(actual);
+                Kind::Btw { op, a, b, days } => {
+                    let day = days.and_then(|(a, b)| day_of(actual).map(|v| (v, a, b)));
+                    let (v, a, b) = day.unwrap_or_else(|| (tnum(actual), *a, *b));
                     if v.is_nan() {
                         return op.starts_with('!');
                     }
                     let inside = match op.trim_start_matches('!') {
-                        "BTW LO" => v > *a && v <= *b,
-                        "BTW RO" => v >= *a && v < *b,
-                        _ => v >= *a && v <= *b,
+                        "BTW LO" => v > a && v <= b,
+                        "BTW RO" => v >= a && v < b,
+                        _ => v >= a && v <= b,
                     };
                     if op.starts_with('!') {
                         !inside
@@ -526,16 +557,12 @@ pub fn match_cell(c: &Cell, actual: &V, sc: &CellScope) -> bool {
                     if *neg {
                         !hit
                     } else {
-                        hit
+                        // "In progress" as a text
+                        hit || matches!(actual, V::S(x) if x.as_ref() == s.as_str())
                     }
                 }
                 Kind::Rel {
-                    op,
-                    rel,
-                    f,
-                    date8,
-                    n,
-                    ..
+                    op, rel, f, day, n, ..
                 } => {
                     let rd = rel.map(|r| rel_to_time(r, sc.today)).or_else(|| {
                         f.as_ref().and_then(|e| {
@@ -546,13 +573,15 @@ pub fn match_cell(c: &Cell, actual: &V, sc: &CellScope) -> bool {
                             }
                         })
                     });
-                    let ad = js::to_date(actual);
-                    if rd.is_some() || (ad.is_some() && date8.is_some()) {
-                        let x = match ad {
-                            Some(x) => x,
+                    let days = match (rd, *day) {
+                        (Some(y), _) => match js::to_date(actual) {
+                            Some(x) => Some((x, y)),
                             None => return false,
-                        };
-                        let y = rd.or(*date8).unwrap();
+                        },
+                        (None, Some(y)) => day_of(actual).map(|x| (x, y)),
+                        _ => None,
+                    };
+                    if let Some((x, y)) = days {
                         return match op.as_str() {
                             ">" => x > y,
                             ">=" => x >= y,
@@ -619,6 +648,8 @@ pub struct Table {
     pub first: bool,
     pub rows: Vec<Row>,
     pub uses_reasons: bool,
+    /// a plain table: refused as the API refuses it (execute.service.ts `executeDmnLocally`), blank Else results are null
+    pub strict: bool,
     pub results: HashMap<String, (E, bool)>,
 }
 
@@ -768,6 +799,7 @@ impl Table {
         let first = matches!(policy.as_str(), "FIRST" | "FIRST_MATCH" | "UNIQUE" | "ANY");
         let mut rows = vec![];
         let mut uses_reasons = false;
+        let strict = def.get("strict").and_then(|s| s.as_bool()) == Some(true);
         for r in arr(def.get("rules")) {
             let inputs = arr(r.get("inputs"));
             let is_else_row = inputs.iter().any(is_else);
@@ -833,7 +865,9 @@ impl Table {
             for c in arr(r.get("outputs")).iter() {
                 if let Value::String(s) = c {
                     let t = s.trim();
-                    if !t.is_empty()
+                    // (a plain table's results are mostly plain text)
+                    if !strict
+                        && !t.is_empty()
                         && tnum_s(t).is_nan()
                         && !(t.len() >= 2
                             && ((t.starts_with('"') && t.ends_with('"'))
@@ -859,6 +893,7 @@ impl Table {
             first,
             rows,
             uses_reasons,
+            strict,
             results,
         })
     }
@@ -900,6 +935,9 @@ impl Table {
         for (i, n) in self.outs.iter().enumerate() {
             let c = r.outputs.get(i).cloned().unwrap_or(Value::Null);
             if matches!(&c, Value::Null) || matches!(&c, Value::String(s) if s.trim().is_empty()) {
+                if self.strict && r.is_else {
+                    o.insert(Rc::from(n.as_str()), V::N);
+                }
                 continue;
             }
             let v = self.result_value(&c, sc);
@@ -908,9 +946,38 @@ impl Table {
         o
     }
 
-    pub fn evaluate(&self, input: &Obj, today: f64, cat: &super::topic::Catalogue) -> V {
+    /// None: a strict table that is refused (the step fails and sets nothing)
+    /// a line that gets to a field the row does not hold, or lines that disagree under UNIQUE / ANY
+    fn refused(&self, input: &Obj, sc: &CellScope) -> bool {
+        let mut hits: Vec<V> = vec![];
+        for r in self.rows.iter().filter(|r| !r.is_else) {
+            let mut ok = true;
+            for c in r.groups.iter().flat_map(|g| &g.cells) {
+                let v = getter(input, &c.name);
+                let asks_blank = matches!(&c.cell, Cell::Text { nullish: true, .. });
+                if matches!(v, V::U) && !asks_blank {
+                    return true;
+                }
+                if !match_cell(&c.cell, &v, sc) {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok && matches!(self.policy.as_str(), "UNIQUE" | "ANY") {
+                hits.push(V::O(Rc::new(self.value(r, sc))));
+            }
+        }
+        let text = |v: &V| js::to_json(v).to_string();
+        (self.policy == "UNIQUE" && hits.len() > 1)
+            || hits.iter().any(|h| text(h) != text(&hits[0]))
+    }
+
+    pub fn evaluate(&self, input: &Obj, today: f64, cat: &super::topic::Catalogue) -> Option<V> {
         let sc = CellScope { input, today };
         let else_row = self.rows.iter().position(|r| r.is_else);
+        if self.strict && self.refused(input, &sc) {
+            return None;
+        }
         let mut hits: Vec<usize> = vec![];
         let mut all: Vec<V> = vec![];
         let eval_all = self.policy == "EVALUATE_ALL";
@@ -968,7 +1035,7 @@ impl Table {
             ))
         };
         if !self.uses_reasons {
-            return result;
+            return Some(result);
         }
         let mut codes: Vec<String> = vec![];
         let mut clears: Vec<String> = vec![];
@@ -1057,7 +1124,7 @@ impl Table {
         for (k, v) in extra {
             o.insert(Rc::from(k), v);
         }
-        V::O(Rc::new(o))
+        Some(V::O(Rc::new(o)))
     }
 }
 

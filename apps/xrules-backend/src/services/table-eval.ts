@@ -105,7 +105,7 @@ const inGroup = (actual: any, g: string) => Object.values(CTX?.sets || {}).some(
 const num = (v: any) => (v === '' || v === null || v === undefined ? NaN : Number(String(v).replace(/,/g, '')));
 const unq = (s: string) => s.trim().replace(/^["']|["']$/g, '');
 const list = (s: string) => String(s ?? '').replace(/^\[|\]$/g, '').split(',').map(unq).filter(x => x !== '');
-const same = (a: any, b: string) => { if (/^GROUP:/i.test(String(b).trim())) return inGroup(a, unq(String(b)).replace(/^GROUP:\s*/i, '')); const n = num(b); return typeof a === 'number' || (!isNaN(n) && !isNaN(num(a)) && typeof a !== 'boolean') ? num(a) === n : String(a) === unq(b); };
+const same = (a: any, b: string) => { if (/^GROUP:/i.test(String(b).trim())) return inGroup(a, unq(String(b)).replace(/^GROUP:\s*/i, '')); const d = cellDay(b), x = d === null ? null : dayOf(a); if (x !== null) return x === d; const n = num(b); return typeof a === 'number' || (!isNaN(n) && !isNaN(num(a)) && typeof a !== 'boolean') ? num(a) === n : String(a) === unq(b); };
 
 // ---- dates and small formulas inside a line ("is at least monthly_income * 0.8", "is after 180 days ago")
 /** A date from 20250115 / "2025-01-15" / an ISO time / a Date; null when it is not one. */
@@ -119,6 +119,15 @@ export function toDate(v: any): Date | null {
   if (m) return new Date(Date.UTC(+m[3], +m[2] - 1, +m[1]));
   return null;
 }
+/** The day a value names, null when it is no day of the calendar (99999999 is an amount). */
+function dayOf(v: any): number | null {
+  const d = toDate(v); if (!d || v instanceof Date) return d ? d.getTime() : null;
+  const s = String(v).trim();
+  const ymd = s.includes('/') ? s.split('/').reverse().map(x => x.padStart(2, '0')).join('') : s.replace(/-/g, '').slice(0, 8);
+  return txt(d) === ymd ? d.getTime() : null;
+}
+/** The day written in a condition (2024-01-01, 20240101); a date with a time stays text. */
+const cellDay = (s: string): number | null => { const t = unq(String(s)); return /^(\d{8}|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{4})$/.test(t) ? dayOf(t) : null; };
 const today = () => { const a = AS_OF.getStore()?.asOf; if (a) return new Date(a.getTime()); const n = new Date(); return new Date(Date.UTC(n.getFullYear(), n.getMonth(), n.getDate())); };
 const DAY = 86400000;
 const txt = (v: any) => (v === null || v === undefined ? '' : v instanceof Date ? v.toISOString().slice(0, 10).replace(/-/g, '') : String(v));
@@ -282,25 +291,27 @@ export function matchCell(cell: any, actual: any, scope?: any): boolean {
   if (u === '!NULL' || u === 'NOT NULL') return !empty;
   const btw = s.match(/^(!?BTW(?:\s+LO|\s+RO)?)\s*(.*?)\s+AND\s*(.*)$/i);
   if (btw) {
-    const op = btw[1].toUpperCase().replace(/\s+/g, ' '); const a = num(btw[2]), b = num(btw[3]), v = num(actual);
+    const op = btw[1].toUpperCase().replace(/\s+/g, ' '); let a = num(btw[2]), b = num(btw[3]), v = num(actual);
+    const from = cellDay(btw[2]), to = cellDay(btw[3]), day = from === null || to === null ? null : dayOf(actual);
+    if (day !== null) { a = from!; b = to!; v = day; }
     if (isNaN(v)) return op.startsWith('!');
-    const inside = op === 'BTW LO' ? v > a && v <= b : op === 'BTW RO' ? v >= a && v < b : v >= a && v <= b;
+    const ends = op.replace('!', ''); const inside = ends === 'BTW LO' ? v > a && v <= b : ends === 'BTW RO' ? v >= a && v < b : v >= a && v <= b;
     return op.startsWith('!') ? !inside : inside;
   }
-  const m = s.match(/^(>=|<=|!=|>|<|=|!IN|IN)\s*(.*)$/i);
+  const m = s.match(/^(>=|<=|!=|>|<|=|!IN\b|IN\b)\s*(.*)$/i);   // "India" is a text
   if (!m) return same(actual, s);
   const op = m[1].toUpperCase(); const arg = m[2];
   switch (op) {
     case '=': return isFormulaArg(arg, op) ? same(actual, String(formulaValue(arg, scope))) : same(actual, arg);
     case '!=': return isFormulaArg(arg, op) ? !same(actual, String(formulaValue(arg, scope))) : !same(actual, arg);
-    case 'IN': return list(arg).some(x => same(actual, x));
+    case 'IN': return list(arg).some(x => same(actual, x)) || actual === s;   // "In progress" as a text
     case '!IN': return !list(arg).some(x => same(actual, x));
     default: {
       // dates: "is after 180 days ago", or a formula that works out a date
       const rd = relDate(arg) || (isFormulaArg(arg, op) ? (() => { const x = formulaValue(arg, scope); return x instanceof Date ? x : null; })() : null);
-      const ad = toDate(actual);
-      if (rd || (ad && toDate(arg) && String(arg).replace(/\D/g, '').length === 8)) {
-        const x = ad?.getTime(), y = (rd || toDate(arg))!.getTime(); if (x === undefined) return false;
+      const y = rd ? rd.getTime() : cellDay(arg); const x = rd ? toDate(actual)?.getTime() ?? null : y === null ? null : dayOf(actual);
+      if (rd && x === null) return false;
+      if (x !== null && y !== null) {
         return op === '>' ? x > y : op === '>=' ? x >= y : op === '<' ? x < y : x <= y;
       }
       let a = num(arg);
@@ -393,12 +404,37 @@ const usesOwnOps = (def: any) => (def?.rules || []).some((r: any) => (r?.inputs 
 export const usesGroupsOrReasons = (def: any) => usesOwnOps(def) || usesFormulas(def) || usesResultFormulas(def) || usesLists(def) || (def?.rules || []).some((r: any) => (Array.isArray(r?.or) && r.or.length) || r?.match === 'any' || (Array.isArray(r?.reasons) && r.reasons.length) || (Array.isArray(r?.more) && r.more.length)) || usesReasons(def);
 export const usesReasons = (def: any) => (def?.rules || []).some((r: any) => (Array.isArray(r?.reasons) && r.reasons.length) || (Array.isArray(r?.clear) && r.clear.length) || (typeof r?.decision === 'string' && r.decision.trim()));
 
+const isElseRow = (r: any) => Array.isArray(r?.inputs) && r.inputs.some(isElseCell);
+// What the engine's table executor (executor.rs `evaluate_feel`) reads as matchCell does: a blank, a number compared by
+// size, "is" / "is not" a text. It knows no BTW, IN, null or dates, finds 5 and 5.0 different, and stops on a value that is no number.
+const ENGINE_SIZE = /^(?:>=|<=|>|<)\s*(-?\d+(?:\.\d+)?)$/;
+const ENGINE_TEXT = /^!?=\s*(?!(?:true|false|null|nan|inf|infinity)$)\p{L}[\p{L}\p{M}\p{N}_ -]*$/iu;
+const engineNumber = (v: any) => (typeof v === 'number' || typeof v === 'string') && /^-?\d+(?:\.\d+)?$/.test(String(v)) && String(v).replace(/\D/g, '').length <= 15;
+/** Does the engine give the answer of evaluateTable for this plain table and this input? Any doubt is a no: the API works it out. */
+export function engineAnswers(def: any, input: any): boolean {
+  if (!input || typeof input !== 'object') return false;
+  const cols: any[] = def?.inputs || []; const outs: any[] = def?.outputs || [];
+  // the engine reads "a.b" through objects only, not a field named "a.b"
+  const sent = (name: string) => (name in input && name.includes('.') ? undefined : name.split('.').reduce((o: any, k) => (o && typeof o === 'object' && !Array.isArray(o) ? o[k] : undefined), input));
+  const reads = (c: any, i: number) => {
+    if (typeof c !== 'string') return false;
+    const s = c.trim(); if (s === '' || s === '-') return true;
+    const v = sent(String(cols[i]?.name)); const size = s.match(ENGINE_SIZE);
+    return size ? engineNumber(size[1]) && engineNumber(v) : ENGINE_TEXT.test(s) && typeof v === 'string';
+  };
+  let words: string[] | null = null;
+  // a result in quotes, blank, or naming a word of the input is worked out here; the engine gives it back as written
+  const asWritten = (c: any) => (typeof c !== 'string' ? c !== null && c !== undefined : !!c.trim() && !/["']/.test(c) && !(words ||= pathsOf(input)).some(p => p && c.includes(p)));
+  return (def?.rules || []).every((r: any) => (isElseRow(r) || ((r?.inputs || []).length <= cols.length && Array.from(r?.inputs || []).every(reads))) && outs.every((_, i) => asWritten(r?.outputs?.[i])));
+}
+
 /** Lines with "or" groups as plain rows for an engine that only knows AND rows (one row per alternative). */
 export function expandForEngine(def: any): any[] {
   const cols: any[] = def?.inputs || [];
   const out: any[] = [];
   (def?.rules || []).forEach((r: any, i: number) => {
-    const id = r.id || `row-${i + 1}`;
+    if (isElseRow(r)) return;   // applied after, when nothing matched
+    const id = String(r.id || `row-${i + 1}`);
     const gs = groupsOf(def, r);
     if (!gs.length || (gs.length === 1 && gs[0].match !== 'any' && !(r.or || []).length)) { out.push({ id, inputs: r.inputs || [], outputs: r.outputs || [] }); return; }
     const alts: { name: string; cell: any }[][] = [];
@@ -420,8 +456,9 @@ function evaluateIn(def: any, input: any, catalogue: Reason[]): any {
   const first = policy === 'FIRST' || policy === 'FIRST_MATCH' || policy === 'UNIQUE' || policy === 'ANY';
   const rows: any[] = def?.rules || [];
   const elseRow = rows.find(r => Array.isArray(r?.inputs) && r.inputs.some(isElseCell));
-  // an empty result cell sets nothing: the word keeps what it had (a line that only adds a reason leaves the results alone)
-  const value = (r: any) => { const o: Record<string, any> = {}; outs.forEach((n, i) => { const c = r?.outputs?.[i]; if (c === null || c === undefined || (typeof c === 'string' && !c.trim())) return; o[n] = resultValue(c, { ...(input || {}), ...frameScope() }); }); return o; };
+  // an empty result cell sets nothing: the word keeps what it had (a line that only adds a reason leaves the results alone);
+  // in the Else row of a plain table (strict, see plainTable) it is null, as after an engine answer
+  const value = (r: any) => { const o: Record<string, any> = {}; outs.forEach((n, i) => { const c = r?.outputs?.[i]; if (c === null || c === undefined || (typeof c === 'string' && !c.trim())) { if (def?.strict && r === elseRow) o[n] = null; return; } o[n] = resultValue(c, { ...(input || {}), ...frameScope() }); }); return o; };
   const frameScope = () => (FRAMES.length ? { [FRAMES[FRAMES.length - 1].list.replace(/\[\]$/, '')]: FRAMES[FRAMES.length - 1].item } : {});
   const hits: any[] = []; const all: any[] = []; const trace: string[] = [];
   const tag = (r: any) => (Array.isArray(r?.reasons) && r.reasons.length ? r.reasons.join(', ') : outs.length ? outs.map((n, i) => `${n} ${r?.outputs?.[i] ?? ''}`).join(', ') : `line ${rows.indexOf(r) + 1}`);
