@@ -307,4 +307,9 @@ export function caseSummary(cases: any[]) {
   return { total: list.length, run: run.length, pass: list.filter(c => c.lastStatus === 'PASS').length, fail: list.filter(c => c.lastStatus === 'FAIL' || c.lastStatus === 'ERROR').length };
 }
 
+/** The product's own cases and those of its rules and flows, counted as the list of products and a release count them. */
+export function allCases(own: { total: number; run: number; pass: number }, items: { tests?: { total: number; pass: number; run?: number } }[]) {
+  return items.reduce((a, d) => ({ total: a.total + (d.tests?.total || 0), run: a.run + (d.tests?.run || 0), pass: a.pass + (d.tests?.pass || 0) }), { total: own.total, run: own.run, pass: own.pass });
+}
+
 export const ruleKind = (d: any) => kindName(d.type);

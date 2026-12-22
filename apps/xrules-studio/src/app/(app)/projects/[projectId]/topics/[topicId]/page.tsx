@@ -13,7 +13,7 @@ import { afterGoLive } from '@/lib/after-live';
 import { Modal, Notice, PageHead, fmtTime } from '@/components/pipeline/ui';
 import { useCan } from '@/lib/perms';
 import { startStep } from '@/lib/product-stage';
-import { ProductBar } from '@/components/topic/ProductBar';
+import { ProductState, finishedTabs } from '@/components/topic/ProductBar';
 import { TestPanel } from '@/components/test/TestPanel';
 import { Segments } from '@/components/test/Segments';
 import { SETUP_STEPS, patchQuery, stepOf, type ProductStep } from '@/lib/product-address';
@@ -21,7 +21,7 @@ import { TopicMap } from '@/components/topic/TopicMap';
 import { GoLiveStep } from '@/components/topic/GoLive';
 import { TopicRipple } from '@/components/topic/TopicRipple';
 import { NotApprovedLine, NotApprovedStatus } from '@/components/topic/ProductNotApproved';
-import { JOURNEY, type JourneyStep, StepBar, NextBar, StepMissing, DataStep, ReasonsStep, StepsStep, caseSummary, journeyDone, topicWords, useJourney, useTopicLinks } from '@/components/topic/TopicJourney';
+import { JOURNEY, type JourneyStep, StepBar, NextBar, StepMissing, DataStep, ReasonsStep, StepsStep, allCases, caseSummary, journeyDone, topicWords, useJourney, useTopicLinks } from '@/components/topic/TopicJourney';
 import { useReasons } from '@/components/vocab/ReasonCodes';
 import { EditableName } from '@/components/ui/EditableName';
 import { ValueCombo } from '@/components/rule/ValueCombo';
@@ -79,16 +79,20 @@ export default function TopicPage() {
   const st = journey?.state; const baseline = t.settings?.baseline;
   // where it is on its way to live, from the same answer as the steps; publishing alone is not live
   const tone = !st ? 'draft' : st.key === 'live' ? 'pass' : st.key === 'draft' ? 'draft' : 'attn';
-  const tabs = [{ key: 'rules', label: 'Rules' }, { key: 'cases', label: 'Test' }, { key: 'approval', label: 'Approval' }, { key: 'golive', label: 'Go live' }, { key: 'setup', label: 'Set up', hidden: !setup }];
+  const finished = finishedTabs(journey);
+  const tabs = [{ key: 'rules', label: 'Rules' }, { key: 'cases', label: 'Test', count: cs.total || undefined }, { key: 'approval', label: 'Approval' }, { key: 'golive', label: 'Go live' }, { key: 'setup', label: 'Set up', hidden: !setup }].map(x => ({ ...x, done: finished.includes(x.key) }));
+  // the product's own cases (the Test tab) and those of its rules: the number the list of products and a release give
+  const all = allCases(cs, ds);
 
   return (
     <div className="page-pad">
       <PageHead title={<EditableName name={t.name} canEdit={may} label="Product name" onSave={async n => { await api.post(`/platform/topics/${topicId}/update`, { name: n }); qc.invalidateQueries({ queryKey: ['topic', topicId] }); }} />}
         status={<>
           {st && !hasRules && <Status tone={tone}>{st.label}</Status>}
+          {hasRules && journey && <ProductState journey={journey} />}
           {hasRules && <NotApprovedStatus approval={t.approval} projectId={projectId} onOpen={() => pick('approval')} />}
           {st?.waitingOn && !hasRules && !(t.approval?.changed && t.approval.review) && <span className="text-[13px] text-[#525252]">Waiting on <b className="font-semibold text-[#161616]">{st.waitingOn}</b></span>}
-          {cs.total ? <PassCount pass={cs.pass} total={cs.total} ran={!!cs.run} suffix="cases pass" /> : <span className="text-[13px] text-[#525252]">No cases</span>}
+          {all.total ? <span title={all.total > cs.total ? `${cs.total} of the product, ${all.total - cs.total} of its rules` : undefined}><PassCount pass={all.pass} total={all.total} ran={!!all.run} suffix="cases pass" /></span> : <span className="text-[13px] text-[#525252]">No cases</span>}
           {/* every run is made as of this date: said wherever the answers are read; today is not worth a word */}
           {t.settings?.decisionDate && <span className="text-[13px] text-[#525252]">Decision date {fmtDate(t.settings.decisionDate)}</span>}
         </>}
@@ -104,7 +108,7 @@ export default function TopicPage() {
         ]}
         primary={step === 'cases' ? <span ref={setHeadSlot} className="flex" /> : undefined}
         tabs={hasRules ? tabs : undefined} tab={setup ? 'setup' : step} onTab={k => pick(k === 'setup' ? step : k as ProductStep)}
-        lifecycle={hasRules ? journey && <ProductBar journey={journey} onPick={pick} /> : <StepBar current={jstep} done={done} onPick={pick} />} />
+        lifecycle={hasRules ? undefined : <StepBar current={jstep} done={done} onPick={pick} />} />
       {retire.error && <div className="mb-4" role="alert"><Notice kind="error">{`${t.name} was not retired: ${String((retire.error as any).message)}`}</Notice></div>}
 
       {setup && <div className="mb-4"><Segments label="Set up" value={step} onChange={pick} options={[{ value: 'data', label: 'Data' }, { value: 'reasons', label: 'Outcomes & reasons' }, { value: 'steps', label: 'Steps' }, { value: 'details', label: 'Product details' }]} /></div>}

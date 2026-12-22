@@ -67,13 +67,13 @@ export function OverflowMenu({ items, label = 'More actions', small }: { items: 
   );
 }
 
-export type HeadTab = string | { key: string; label: string; count?: number; href?: string; hidden?: boolean };
+export type HeadTab = string | { key: string; label: string; count?: number; href?: string; hidden?: boolean; /** finished: a tick before the name */ done?: boolean };
 /** The row of underlined tabs, used by FrameHead and by Tabs (pipeline/ui). A tab with `href` is a link, else `onTab(key)` runs. */
 export function TabRow({ tabs, tab, onTab }: { tabs: HeadTab[]; tab?: string; onTab?: (key: string) => void }) {
   return (
     <div className="tabs-row">
       {tabs.map(x => typeof x === 'string' ? { key: x, label: x } as Exclude<HeadTab, string> : x).filter(t => !t.hidden).map(t => {
-        const on = tab === t.key; const text = t.count === undefined ? t.label : `${t.label} (${t.count.toLocaleString()})`;
+        const on = tab === t.key; const name = t.count === undefined ? t.label : `${t.label} (${t.count.toLocaleString()})`; const text = t.done ? <><span aria-hidden className="mr-1.5">✓</span>{name}<span className="sr-only"> (finished)</span></> : name;
         const c = `h-10 px-4 text-[14px] whitespace-nowrap ${on ? 'border-b-2 border-[#0f62fe] text-[#161616] font-semibold' : 'text-[#525252] hover:bg-[#e8e8e8]'}`;
         // the bold text holds the width, so choosing a tab does not move the others
         const inside = <span className="inline-grid"><span aria-hidden className="col-start-1 row-start-1 invisible font-semibold">{text}</span><span className="col-start-1 row-start-1">{text}</span></span>;

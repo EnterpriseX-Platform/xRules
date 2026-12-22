@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { GoLiveStep } from './GoLive';
-import { ProductBar } from './ProductBar';
-import type { Journey } from './TopicJourney';
+import { ProductState, finishedTabs } from './ProductBar';
+import { allCases, type Journey } from './TopicJourney';
 
 (globalThis as any).React = React;
 const step = (done: boolean) => ({ done, missing: [], waitingOn: 'you' });
@@ -22,8 +22,13 @@ test('with a release live it says which one answers callers and what is not in i
   const s = text(<GoLiveStep projectId="p1" topic={{}} onPick={() => {}} journey={j({ key: 'approved', more: { served: { by: 'release', release: { id: 'x', name: 'R1' }, environment: 'PROD' } } })} />);
   assert.match(s, /Callers in PROD get release R1, made before the last approval/); assert.match(s, /Approved, not in a release Age version 2/);
 });
-test('the bar marks the stage and says whose turn it is', () => {
-  const html = renderToStaticMarkup(<ProductBar onPick={() => {}} journey={j({ key: 'review', state: { waitingOn: 'Policy Approver' } })} />);
-  assert.match(html, /aria-current="step"[^>]*>Approval</); assert.match(html, /Waiting on <b[^>]*>Policy Approver/);
-  assert.match(renderToStaticMarkup(<ProductBar onPick={() => {}} journey={j({ key: 'draft', state: { waitingOn: 'you' } })} />), /Your turn/);
+test('beside the name: the stage, whose turn it is; the tabs behind it are finished', () => {
+  const html = renderToStaticMarkup(<ProductState journey={j({ key: 'review', state: { label: 'In review', live: false, waitingOn: 'Policy Approver' } })} />);
+  assert.match(html, /In review/); assert.match(html, /Waiting on <b[^>]*>Policy Approver/);
+  assert.match(renderToStaticMarkup(<ProductState journey={j({ key: 'draft', state: { waitingOn: 'you' } })} />), /Your turn/);
+  assert.deepEqual([finishedTabs(j({ key: 'draft' })), finishedTabs(j({ key: 'review' })), finishedTabs(j({ key: 'approved' })), finishedTabs(j({ key: 'live' })), finishedTabs()],
+    [[], ['rules', 'cases'], ['rules', 'cases', 'approval'], ['rules', 'cases', 'approval', 'golive'], []]);
+});
+test('the head counts the cases of the product and of its rules together', () => {
+  assert.deepEqual(allCases({ total: 8, run: 8, pass: 8 }, [{ tests: { total: 3, pass: 2, run: 3 } }, {}, { tests: { total: 0, pass: 0 } }]), { total: 11, run: 11, pass: 10 });
 });

@@ -78,13 +78,13 @@ export default function TopicsPage() {
         emptyCta={mayMake ? <Btn onClick={() => start()}>New product</Btn> : undefined}
         hrefFor={(t) => `/p/${projectId}/topics/${t.id}`}
         columns={[
-          { header: 'Product', serverKey: 'name', value: (t: any) => t.name, cell: (t: any) => <><div className="text-[15px] text-[#161616]">{t.name}</div>{t.goal && <div title={t.goal} className="text-[13px] text-[#525252] line-clamp-1">{t.goal}</div>}</> },
-          { header: 'Rules', cell: (t: any) => <span className="text-[13px] text-[#525252] tabular-nums whitespace-nowrap">{t.shape === 'steps' ? `${t.stages} step${t.stages === 1 ? '' : 's'} · ` : ''}{t.decisions} rule{t.decisions === 1 ? '' : 's'}</span> },
-          { header: 'Tests', cell: (t: any) => <span className="text-[13px] whitespace-nowrap"><PassCount pass={t.tests.pass} total={t.tests.total} ran={!!t.tests.run} suffix="cases pass" /></span> },
-          { header: 'Stage', cell: (t: any) => { const st = listStage(t, wayOf(t.id)); return <Status tone={st.tone}>{st.words}</Status>; } },
+          { header: 'Product', minWidth: 260, serverKey: 'name', value: (t: any) => t.name, cell: (t: any) => <><div className="text-[15px] text-[#161616]">{t.name}</div>{t.goal && <div title={t.goal} className="text-[13px] text-[#525252] line-clamp-1">{t.goal}</div>}</> },
+          { header: 'Rules', width: '100px', cell: (t: any) => <span className="text-[13px] text-[#525252] tabular-nums whitespace-nowrap">{t.shape === 'steps' ? `${t.stages} step${t.stages === 1 ? '' : 's'} · ` : ''}{t.decisions} rule{t.decisions === 1 ? '' : 's'}</span> },
+          { header: 'Tests', width: '180px', cell: (t: any) => <span className="text-[13px] whitespace-nowrap"><PassCount pass={t.tests.pass} total={t.tests.total} ran={!!t.tests.run} suffix="cases pass" /></span> },
+          { header: 'Stage', width: '150px', cell: (t: any) => { const st = listStage(t, wayOf(t.id)); return <Status tone={st.tone}>{st.words}</Status>; } },
           // what the product needs next, and the tab where it is done
-          { header: 'Next step', value: (t: any) => wayOf(t.id)?.next?.label, cell: (t: any) => { const n = wayOf(t.id)?.next; return n ? <Link href={`/p/${projectId}/topics/${t.id}?step=${n.step}`} onClick={e => e.stopPropagation()} className="text-[13px] text-[#0f62fe] hover:underline">{n.label}</Link> : <span className="text-[13px] text-[#525252]">{wayOf(t.id) ? 'Nothing' : '—'}</span>; } },
-          { header: 'Changed', serverKey: 'updatedAt', type: 'date', value: (t: any) => t.updatedAt, cell: (t: any) => <span className="text-[12px] text-[#6f6f6f] whitespace-nowrap">{fmtTime(t.updatedAt)}</span> },
+          { header: 'Next step', width: '180px', value: (t: any) => wayOf(t.id)?.next?.label, cell: (t: any) => { const n = wayOf(t.id)?.next; return n ? <Link href={`/p/${projectId}/topics/${t.id}?step=${n.step}`} onClick={e => e.stopPropagation()} className="text-[13px] text-[#0f62fe] hover:underline">{n.label}</Link> : <span className="text-[13px] text-[#525252]">{wayOf(t.id) ? 'Nothing' : '—'}</span>; } },
+          { header: 'Changed', width: '160px', serverKey: 'updatedAt', type: 'date', value: (t: any) => t.updatedAt, cell: (t: any) => <span className="text-[12px] text-[#6f6f6f] whitespace-nowrap">{fmtTime(t.updatedAt)}</span> },
         ]}
       />}
       {open && (

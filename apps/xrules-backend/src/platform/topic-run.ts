@@ -55,6 +55,9 @@ export function clearReasons(codes: string[], specs: string[], info: (c: string)
  */
 /** run: who asks for it (a flow or a person): products within their reach only.
  *  reads: what the overrides read beyond the approved content, approved together with them (a challenger). */
+/** What a check puts in the place of a rule, whatever its type: the values it gives, or the error it ends with. */
+export type StandIn = { gives?: Record<string, any>; fails?: string };
+export const standIn = (s: StandIn) => ({ __standIn: s });
 type ServeOptions = { run?: Run; overrides?: Record<string, any>; reads?: Catalogue | null; serve?: boolean; plan?: ServedPlan };
 
 /** What a run works with: the plan of a served run, else the live release for a draft API run, else the working copies. */
@@ -146,6 +149,7 @@ export async function prepareSteps(row: any, product: string | null, overrides: 
   const canRun = runnable(t);
   // a served run takes each rule from the plan (approved versions); a rule that is not in it does not run
   const inPlan = (r: any) => {
+    if (overrides[r.id]?.__standIn) return { ...r, ...(plan?.rules[r.id] || {}), definition: {}, libraryRef: null, standIn: overrides[r.id].__standIn };
     if (overrides[r.id]) return overrides[r.id].__notInRelease ? null : { ...r, ...(plan?.rules[r.id] || {}), definition: overrides[r.id], libraryRef: null };
     if (!plan) return r;
     const p = plan.rules[r.id]; if (!p) return null;
@@ -232,7 +236,10 @@ async function stepsOf(prep: PreparedSteps, input: any, set: ReturnType<typeof t
     try {
       let o: any; let lines: number[] | undefined;
       if ((r as any)?.settingError) throw new Error((r as any).settingError);
-      if (r) {
+      const standIn = (r as any)?.standIn as StandIn | undefined;
+      if (standIn?.fails) throw new Error(standIn.fails);
+      if (standIn) o = structuredClone(standIn.gives ?? {});
+      else if (r) {
         const def: any = r.definition || {};
         // which lines matched, for the trace (a batch row whose trace is not kept skips it)
         if (r.type === 'DECISION_TABLE' && opts.lines !== false) lines = (def.rules || []).map((row: any, i: number) => (rowMatches(def, row, ctx) ? i + 1 : 0)).filter(Boolean);

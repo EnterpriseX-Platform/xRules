@@ -267,7 +267,7 @@ const SUITES: Record<string, Suite[]> = {
       const rules = await prisma.rule.findMany({ where: { topicId: a.id, status: { not: 'ARCHIVED' as any } } });
       const deps = rules.filter(r => ['MODEL_CALL', 'LOOKUP', 'AI_AGENT', 'SCRIPT'].includes(String(r.type)));
       const first = (await x.runs(a.id))[0]; if (!first) return [{ ok: false, name: 'No case to run' }];
-      const { runTopic } = await import('./topic-run.js'); const lines: Line[] = [];
+      const { runTopic, standIn } = await import('./topic-run.js'); const lines: Line[] = [];
       if (!deps.length) {
         const r = await runTopic(a.id, first.input).catch((e: any) => ({ error: e.message } as any));
         lines.push({ ok: !r.error && !(r.trace || []).some((s: any) => s.error), name: `No live calls in the product: bureau, database and model data arrive in the request; ${first.name} runs end to end` });
@@ -275,25 +275,25 @@ const SUITES: Record<string, Suite[]> = {
       for (const d of deps) {
         // the dependency answers from a mock: the values it gave on the first case
         const step = (first.trace || []).find((s: any) => s.id === d.id);
-        const mock = { lines: Object.entries(step?.output || {}).filter(([k]) => !k.startsWith('_')).map(([k, v]) => ({ name: k, expr: JSON.stringify(v) })) };
+        const mock = standIn({ gives: Object.fromEntries(Object.entries(step?.output || {}).filter(([k]) => !k.startsWith('_'))) });
         const r = await runTopic(a.id, first.input, { overrides: { [d.id]: mock } }).catch((e: any) => ({ error: e.message } as any));
-        lines.push({ ok: !r.error && !(r.trace || []).some((s: any) => s.error && s.id !== d.id), name: `${d.name} (${String(d.type).toLowerCase()}) mocked: ${r.error ? r.error : 'the product completes'}` });
+        lines.push({ ok: !r.error && !(r.trace || []).some((s: any) => s.error), name: `${d.name} (${String(d.type).toLowerCase()}) mocked: ${r.error ? r.error : 'the product completes'}` });
       }
       return lines;
     } },
     { suite: 'Resilience', team: TEAMS.ARCH, blocking: true, run: async (a, x) => {
       const first = (await x.runs(a.id))[0]; if (!first) return [{ ok: false, name: 'No case to run' }];
-      const limit = x.cfg.timeoutMs ?? 2000; const { runTopic } = await import('./topic-run.js');
+      const limit = x.cfg.timeoutMs ?? 2000; const { runTopic, standIn } = await import('./topic-run.js');
       const timed = async (input: any, overrides?: any) => { const t0 = Date.now(); const r: any = await Promise.race([runTopic(a.id, input, { overrides }).catch((e: any) => ({ error: e.message })), new Promise(res => setTimeout(() => res({ timeout: true }), limit))]); return { r, ms: Date.now() - t0 }; };
       // bureau data missing (bureau down): the product still answers, within the time limit
       const noBureau = Object.fromEntries(Object.entries(first.input || {}).filter(([k]) => !/^CreditBureau\./i.test(k)));
       const b = await timed(noBureau); const noBureauFails = failedSteps(b.r.trace).map(s => s.step);
       // one step failing (a dependency throwing): the run ends in time and names it; the API then gives an error, not a decision
       const scoreStep = (first.trace || []).find((s: any) => /score/i.test(s.name || '')) || (first.trace || [])[0];
-      const f = scoreStep ? await timed(first.input, { [scoreStep.id]: { lines: [{ name: '__fail', expr: 'UNKNOWN_FUNCTION(1)' }] } }) : null;
+      const f = scoreStep ? await timed(first.input, { [scoreStep.id]: standIn({ fails: 'Stopped by the check' }) }) : null;
       return [
         { ok: !b.r.timeout && !b.r.error && b.r.output !== undefined, name: `Bureau data missing: answers in ${b.ms} ms (limit ${limit} ms)${!b.r.output ? '' : noBureauFails.length ? `; the API gives an error and no decision (${noBureauFails.join(', ')} failed)` : ` with ${b.r.output.outcome ?? 'an outcome'}`}`, detail: b.r.error || (b.r.timeout ? 'timed out' : undefined) },
-        ...(f ? [{ ok: !f.r.timeout && !f.r.error && (f.r.trace || []).some((s: any) => s.error || (s.lineErrors && Object.keys(s.lineErrors).length)), name: `${scoreStep.name} failing: the run finishes in ${f.ms} ms and names the failed step`, detail: f.r.error || (f.r.timeout ? 'timed out' : undefined) }] : []),
+        ...(f ? [{ ok: !f.r.timeout && !f.r.error && (f.r.trace || []).some((s: any) => s.error && s.id === scoreStep.id), name: `${scoreStep.name} stopped on purpose: ${f.r.timeout ? 'the run does not end in time' : (f.r.trace || []).some((s: any) => s.error && s.id === scoreStep.id) ? `the run ends in ${f.ms} ms and names it` : 'the run does not name it'}`, detail: f.r.error || (f.r.timeout ? 'timed out' : undefined) }] : []),
       ];
     } },
     { suite: 'Security', team: TEAMS.ARCH, blocking: true, run: async (a, x) => {

@@ -14,7 +14,7 @@ import * as sets from '../platform/value-sets.js';
 import * as table from '../platform/product-settings.js';
 import * as library from '../platform/library.js';
 import * as exp from '../platform/experiments.js';
-import { compileTopic, runTopic } from '../platform/topic-run.js';
+import { compileTopic, runTopic, standIn } from '../platform/topic-run.js';
 import { keepWhatRuns, planOrNull } from '../platform/served.js';
 import { areaOf } from '../services/access.service.js';
 
@@ -275,4 +275,14 @@ test('the arm is not named like a part of the answer', async () => {
   challenger(); for (const arm of ['approved', 'Outcome', 'ko']) await assert.rejects(exp.change('e1', { settings: { arm } } as any, cp), refused(400, /already part of the answer/));
   await assert.rejects(exp.create({ topicId: 't1', ruleIds: ['calc'], settings: { arm: 'decisionResult' } }, cp), refused(400, /already part of the answer/));
   row('experiment', 'e1').settings = { arm: 'approved' }; await assert.rejects(exp.request('e1', { action: 'split', percent: 10 }, cp), refused(400, /already part of the answer/));
+});
+
+// ---------------------------------------------------------------- the go-live check's stand-ins
+test('a stand-in takes the place of a rule of any type: it gives its values or ends with its error', async () => {
+  const table = raises('LOW', 900); reason('LOW', 'Decline'); db('rule').find(r => r.id === 'ko')!.definition = table; db('rule').find(r => r.id === 'ko')!.type = 'DECISION_TABLE';
+  assert.deepEqual((await studio({ score: 700 })).reasons, ['LOW']);
+  const stopped: any = await runTopic('t1', { score: 700 }, { overrides: { ko: standIn({ fails: 'Stopped by the check' }) } });
+  assert.equal(stopped.trace.find((s: any) => s.id === 'ko').error, 'Stopped by the check'); assert.deepEqual(stopped.output.reasons ?? [], []);
+  const given: any = await runTopic('t1', { score: 700 }, { overrides: { ko: standIn({ gives: { score: 100, note: { a: [1] } } }) } });
+  assert.equal(given.output.approved, false); assert.deepEqual(given.output.note, { a: [1] }); assert.equal(given.trace.some((s: any) => s.error), false);
 });

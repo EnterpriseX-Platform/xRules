@@ -10,7 +10,7 @@ For the people who write, approve, release and explain decisions. One page for e
 
 The number beside **Approvals** in the side menu and the number on the bell are the same: the changes that wait for you.
 
-The line under the name of a product shows the way to live: **Draft**, **Test**, **Approval**, **Live**. The step it is at is marked, with who has to act. Press a step to open it. The list **Products** shows the same for every product, with its **Next step**.
+Beside the name of a product stand its stage, who has to act and what callers get. The tabs under the name are its way to live: **Rules**, **Test**, **Approval**, **Go live**. A tab with a tick is finished. The list **Products** shows the same for every product, with its **Next step**.
 
 ---
 
