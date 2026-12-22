@@ -11,7 +11,9 @@ export const stageOf = (key: string): StageWord => (key === 'draft' ? 'Draft' : 
 export function liveNote(j: Pick<Journey, 'state' | 'served'>): string {
   const s = j.served; if (!s) return '';
   const r = s.release && `release ${s.release.name}`; const where = s.environment ? ` in ${s.environment}` : '';
-  if (j.state.key === 'live') return r ? `R${r.slice(1)}${where}` : 'Callers get each approval at once';
+  // each installation answers for one environment: said where the product is live in another one than this server's
+  const here = s.environment && j.state.environment && s.environment !== j.state.environment ? `, and this server answers for ${s.environment}` : where;
+  if (j.state.key === 'live') return r ? `R${r.slice(1)}${here}` : 'Callers get each approval at once';
   if (!j.state.live) return r && (j.state.key === 'approved' || j.state.key === 'released') ? `Not in ${r}, which is live${where}` : '';
   return !r ? 'Callers get the last approved version' : `Callers${where} get ${r}${j.state.key === 'approved' || j.state.key === 'released' ? ', made before the last approval' : ''}`;
 }

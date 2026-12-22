@@ -9,6 +9,6 @@ const BLANK = 40;
 /** One sentence each; not what the page already says, and not a missing right the page can do without. */
 export function toSay(errors: ReadError[], pageText: string): string[] {
   const blank = pageText.trim().length < BLANK;
-  const said = errors.filter(e => e.code !== 'ACCOUNT_CHANGED' && (e.status !== 403 || blank || e.page)).map(e => (!e.message || NO_ANSWER.test(e.message) ? 'The server did not answer' : e.message));
+  const said = errors.filter(e => e.code !== 'ACCOUNT_CHANGED' && (e.status !== 403 || blank || e.page)).map(e => (!e.message || NO_ANSWER.test(e.message) ? 'The server did not answer' : /^not found\.?$/i.test(e.message) ? 'This page does not exist, or you cannot open it' : e.message));
   return Array.from(new Set(said)).filter(m => !pageText.includes(m));
 }

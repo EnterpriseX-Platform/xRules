@@ -32,3 +32,8 @@ test('beside the name: the stage, whose turn it is; the tabs behind it are finis
 test('the head counts the cases of the product and of its rules together', () => {
   assert.deepEqual(allCases({ total: 8, run: 8, pass: 8 }, [{ tests: { total: 3, pass: 2, run: 3 } }, {}, { tests: { total: 0, pass: 0 } }]), { total: 11, run: 11, pass: 10 });
 });
+test('live in the last environment while this server answers for another: both are said', () => {
+  const x = j({ key: 'live', state: { label: 'Live in Production', environment: 'Production' }, more: { served: { by: 'release', release: { id: 'x', name: 'R1' }, environment: 'UAT' } } });
+  assert.match(text(<ProductState journey={x} />), /Live in Production Release R1, and this server answers for UAT/);
+  assert.match(text(<ProductState journey={{ ...x, served: { ...x.served!, environment: 'Production' } }} />), /Live in Production Release R1 in Production/);
+});
