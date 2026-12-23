@@ -13,7 +13,7 @@ export function PendingLock({ projectId, targetType, targetId }: { projectId: st
   const { data: w } = useQuery({ queryKey: waitsOnKey(targetType, targetId), queryFn: () => api.get<WaitsOn>(`/platform/waiting/${targetType}/${targetId}`) });
   const withdraw = useMutation({ meta: { silent: true }, mutationFn: () => api.post(`/platform/reviews/${w!.id}/withdraw`, { note: 'Withdrawn to edit' }), onSuccess: () => afterGoLive(qc, projectId) });
   return (
-    <div role="status" data-testid="pending-lock" className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-l-[3px] border-[#f1c21b] bg-[#fcf4d6] px-4 py-3 text-[14px] text-[#161616]">
+    <div role="status" data-testid="pending-lock" className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 border border-[#f1c21b] rounded bg-[#fcf4d6] px-4 py-3 text-[14px] text-[#161616]">
       <b className="font-semibold">Locked · waiting for approval</b>
       {w && <><span>{w.changed ? <>Changed since it was sent. {w.waitingOn === 'you' ? <b className="font-semibold">Your turn</b> : <>Waiting on <b className="font-semibold">{w.waitingOn}</b></>} to withdraw it and send it again</> : <>{w.waitingOn === 'you' ? <b className="font-semibold">Your turn{w.signOff ? ' to sign off' : ''}</b> : <>Waiting on <b className="font-semibold">{w.waitingOn}</b>{w.signOff ? ' to sign off' : ''}</>}, sent by {w.by}</>}</span>
         <Link href={`/p/${projectId}/approvals?review=${w.id}`} className={act}>Open the request</Link>

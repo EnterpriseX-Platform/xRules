@@ -35,7 +35,7 @@ export function RemoveToasts() {
   return (
     <div className="fixed left-4 bottom-4 z-[1100] w-[380px] space-y-2" role="status" aria-live="polite">
       {list.map(t => (
-        <div key={t.id} className={`flex items-center gap-3 px-4 py-3 text-[14px] shadow-[0_2px_6px_rgba(0,0,0,.2)] ${t.error ? 'bg-[#fff1f1] border-l-[3px] border-[#da1e28] text-[#161616]' : 'bg-[#262626] text-[#f4f4f4]'}`}>
+        <div key={t.id} className={`flex items-center gap-3 px-4 py-3 text-[14px] shadow-[0_2px_6px_rgba(0,0,0,.2)] ${t.error ? 'bg-[#fff1f1] border border-[#ffb3b8] rounded text-[#161616]' : 'bg-[#262626] text-[#f4f4f4]'}`}>
           <span className="flex-1">{t.message}</span>
           {t.link && <Link href={t.link.href} className="h-8 px-2 leading-8 text-[#78a9ff] hover:underline whitespace-nowrap">{t.link.label}</Link>}
           {t.undo && (

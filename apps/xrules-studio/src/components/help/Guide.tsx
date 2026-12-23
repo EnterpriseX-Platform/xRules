@@ -34,7 +34,7 @@ export function Guide({ text }: { text: string }) {
         <div className="lg:sticky lg:top-[calc(var(--head-h,0px)+16px)]">
           <SearchBox value={q} onChange={setQ} label="Search the guide" />
           <nav aria-label="Contents" className="list-box mt-4 text-[14px]">
-            {found.map(s => <a key={s.id} href={`#${s.id}`} aria-current={to?.id === s.id ? 'true' : undefined} onClick={go(s.id, false)} className={`block px-4 py-2.5 leading-5 border-b border-[#e0e0e0] last:border-b-0 hover:bg-[#e8e8e8] hover:no-underline ${to?.id === s.id ? 'text-[#161616] font-semibold shadow-[inset_3px_0_0_#0f62fe]' : 'text-[#525252]'}`}>{s.title}</a>)}
+            {found.map(s => <a key={s.id} href={`#${s.id}`} aria-current={to?.id === s.id ? 'true' : undefined} onClick={go(s.id, false)} className={`block px-4 py-2.5 leading-5 border-b border-[#e0e0e0] last:border-b-0 hover:bg-[#e8e8e8] hover:no-underline ${to?.id === s.id ? 'text-[#161616] font-semibold bg-[#edf5ff]' : 'text-[#525252]'}`}>{s.title}</a>)}
             <div role="status">{!found.length && <p className="m-0 px-4 py-3 text-[#525252]">Nothing in the guide about &quot;{q.trim()}&quot;</p>}</div>
           </nav>
         </div>

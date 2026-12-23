@@ -112,7 +112,7 @@ function TeamsPage() {
                   </div>
                 ) : (
                   <button type="button" onClick={() => at.set({ team: idOf(x) })} aria-current={x === team ? 'true' : undefined} title={x.name}
-                    className={`w-full h-10 px-4 text-left text-[14px] truncate border-l-[3px] ${x === team ? 'border-[#0f62fe] bg-[#e8e8e8] text-[#161616]' : 'border-transparent text-[#525252] hover:bg-[#e8e8e8]'}`}>{x.name || 'Untitled team'}</button>
+                    className={`w-full h-10 px-4 text-left text-[14px] truncate ${x === team ? 'bg-[#edf5ff] font-semibold text-[#0043ce]' : 'text-[#525252] hover:bg-[#e8e8e8]'}`}>{x.name || 'Untitled team'}</button>
                 )}
               </li>
             ))}

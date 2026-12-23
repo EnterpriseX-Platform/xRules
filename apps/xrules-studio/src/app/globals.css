@@ -86,12 +86,6 @@
 
   body {
     @apply font-sans antialiased;
-    /* Subtle radial glow at top — adds depth without clutter */
-    background-image:
-      radial-gradient(ellipse 800px 400px at 50% -100px,
-        rgba(var(--c-glow) / var(--c-glow-alpha)),
-        transparent 70%);
-    background-attachment: fixed;
   }
 
   /* Focus rings — softer */

@@ -65,7 +65,7 @@ export default function ChallengersPage() {
       : <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)] items-start">
         <nav aria-label="Challengers" className="list-box overflow-hidden">
           {(list as any[]).map((x: any) => (
-            <button key={x.id} type="button" onClick={() => setSel(x.id)} aria-current={x.id === id ? 'true' : undefined} className={`block w-full text-left px-4 py-3 border-l-2 ${x.id === id ? 'border-[#0f62fe] bg-[#e8e8e8]' : 'border-transparent hover:bg-[#f4f4f4]'}`}>
+            <button key={x.id} type="button" onClick={() => setSel(x.id)} aria-current={x.id === id ? 'true' : undefined} className={`block w-full text-left px-4 py-3 ${x.id === id ? 'bg-[#edf5ff]' : 'hover:bg-[#f4f4f4]'}`}>
               <div className="text-[14px]">{x.name}</div><div className="text-[12px] text-[#525252]">{STATUS[x.status] || x.status}{x.status === 'RUNNING' ? ` · ${x.percent}% of calls` : ''}</div>
             </button>
           ))}

@@ -1,10 +1,10 @@
 'use client';
-// AI Assistant — floating bottom-right dock. Toggle with the Sparkles button or '?'/'a' shortcut.
+// AI Assistant — floating bottom-right dock. Toggle with the message button or '?'/'a' shortcut.
 // Calls POST /assistant/chat with the current project context.
 import { useOneOpen } from '@/lib/one-open';
 import { useState, useRef, useEffect, KeyboardEvent } from 'react';
 import { usePathname } from 'next/navigation';
-import { Sparkles, Send, X, Bot, User } from 'lucide-react';
+import { MessageSquare, Send, X, Bot, User } from 'lucide-react';
 import { useMutation } from '@tanstack/react-query';
 import { useProject } from '@/lib/store';
 import { api } from '@/lib/api';
@@ -112,7 +112,7 @@ export function AssistantPanel() {
       {open && (
         <div className="fixed top-14 right-4 z-40 w-[380px] max-w-[calc(100vw-32px)] max-h-[70vh] card flex flex-col border !border-[#e0e0e0] shadow-[0_2px_6px_rgba(0,0,0,.2)]">
           <div className="px-3 py-2 border-b border-border flex items-center gap-2">
-            <Sparkles className="h-3.5 w-3.5 text-accent" />
+            <MessageSquare className="h-3.5 w-3.5 text-accent" />
             <span className="label-section">xRules Assistant</span>
             {!projectId && <span className="text-[12px] text-[#525252] ml-auto">Open a project to ask about it</span>}
           </div>

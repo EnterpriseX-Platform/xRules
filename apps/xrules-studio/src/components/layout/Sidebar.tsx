@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
 import {
   LayoutDashboard, FolderKanban, FileText, Activity, KeyRound, Webhook, ScrollText, ChevronDown, ChevronRight, Workflow, Zap, Settings,
   Database, Layers, Network, BookA, Rows3, GitCompare, BadgeCheck, Timer, ListChecks, Gauge, PieChart, HeartPulse, Bell, History,
-  UserCog, Lock, Box, Trash2, Building2, Shield, ChevronLeft, Library, Table2, GitBranch, Search, Wrench, Users, Sparkles, MoreHorizontal,
+  UserCog, Lock, Box, Trash2, Building2, Shield, ChevronLeft, Library, Table2, GitBranch, Search, Wrench, Users, Cpu, MoreHorizontal,
 } from 'lucide-react';
 import { useAuth, useProject } from '@/lib/store';
 import { useQuery } from '@tanstack/react-query';
@@ -23,7 +23,7 @@ import { AppIcon } from './AppIcon';
 const NAV_ICON: Record<string, any> = { topics: FolderKanban, rules: FileText, library: Library, vocabulary: BookA, 'test-results': ListChecks, simulations: Rows3, compare: GitCompare, 'product-settings': Table2, 'data-sets': Layers, offers: Rows3, optimise: Gauge, why: Search, templates: FileText, drd: Network, tools: Wrench, access: Lock,
   models: Box, scorecards: Layers, adaptive: Activity, bulk: Rows3, bench: Gauge, approvals: BadgeCheck, apis: Zap, flows: Workflow, 'data-flows': Workflow, connections: Database, triggers: Timer, jobs: Timer, releases: ScrollText, environments: Network, 'go-live': ListChecks, 'live-parameters': Gauge, units: GitBranch, bundles: GitBranch,
   monitor: Gauge, 'monitor/decisions': PieChart, 'monitor/data-health': HeartPulse, 'monitor/alerts': Bell, 'monitor/traffic': Activity, 'monitor/explore': Search, dashboards: Gauge, 'audit-trail': History, 'evidence-pack': FileText, executions: History, projects: FolderKanban,
-  settings: Building2, 'settings/members': Users, 'settings/safety': Lock, 'settings/ai-models': Sparkles, 'settings/audit': History, 'settings/teams': UserCog, 'settings/access-model': Shield, 'settings/identity': KeyRound, 'settings/api-keys': KeyRound, 'settings/webhooks': Webhook, 'settings/apps': LayoutDashboard, 'settings/deleted': Trash2 };
+  settings: Building2, 'settings/members': Users, 'settings/safety': Lock, 'settings/ai-models': Cpu, 'settings/audit': History, 'settings/teams': UserCog, 'settings/access-model': Shield, 'settings/identity': KeyRound, 'settings/api-keys': KeyRound, 'settings/webhooks': Webhook, 'settings/apps': LayoutDashboard, 'settings/deleted': Trash2 };
 const iconOf = (path: string) => { const p = path.split('?')[0]; return NAV_ICON[p] || NAV_ICON[p.split('/')[0]] || FileText; };
 const SYS_ICON: Record<string, any> = { '/admin': LayoutDashboard, '/admin/tenants': Building2, '/admin/health': Activity, '/admin/operators': Shield, '/admin/audit': ScrollText, '/admin/users': UserCog, '/admin/settings': Settings };
 const iconFor = (href: string) => SYS_ICON[href] || (/\/dashboards\/./.test(href) ? Gauge : /[?]view=/.test(href) ? Search : iconOf(href.replace(/^\/p\/[^/]+\//, '').replace(/^\//, '')));

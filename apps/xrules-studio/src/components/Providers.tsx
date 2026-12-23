@@ -43,7 +43,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       {failures.length > 0 && (
         <div className="fixed right-4 bottom-20 z-[1100] w-[360px] space-y-2" role="status" aria-live="polite">
           {failures.map(f => (
-            <div key={f.id} role="alert" className="flex items-start gap-3 bg-[#fff1f1] border-l-[3px] border-[#da1e28] px-4 py-3 text-[14px] text-[#161616] shadow-[0_2px_6px_rgba(0,0,0,.2)]">
+            <div key={f.id} role="alert" className="flex items-start gap-3 bg-[#fff1f1] border border-[#ffb3b8] rounded px-4 py-3 text-[14px] text-[#161616] shadow-[0_2px_6px_rgba(0,0,0,.2)]">
               <span className="flex-1">{f.message}</span>
               <button aria-label="Dismiss" onClick={() => setFailures(x => x.filter(y => y.id !== f.id))} className="h-5 w-5 flex items-center justify-center"><X className="h-4 w-4" /></button>
             </div>

@@ -69,7 +69,7 @@ export default function MyWorkPage() {
       <h2 className="text-[16px] text-[#161616] mb-2">Waiting for you{rows.length > 0 && <span className="ml-2 text-[14px] text-[#525252] tabular-nums">{rows.length}</span>}</h2>
       {!first && <Empty boxed>Nothing is waiting for you</Empty>}
       {first && (
-        <section aria-label="First to do" className="list-box !bg-[#edf5ff] !border-[#a6c8ff] px-4 py-4 flex flex-wrap items-center gap-x-6 gap-y-3">
+        <section aria-label="First to do" className="list-box px-4 py-4 flex flex-wrap items-center gap-x-6 gap-y-3">
           <div className="flex-1 min-w-[min(100%,280px)]">
             <Link prefetch={false} href={first.href} className="text-[16px] font-semibold text-[#161616] break-words hover:underline">{first.title}</Link>
             {whyOf(first) && <div className="mt-0.5 text-[14px] text-[#161616] break-words">{whyOf(first)}</div>}

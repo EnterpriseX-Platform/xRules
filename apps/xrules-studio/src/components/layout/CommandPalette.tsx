@@ -11,7 +11,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   Search, FileText, Workflow, FolderKanban, ArrowRight, X,
   Table, Network, BarChart3, Sigma, Code2, BookMarked, Bot, Brain,
-  LayoutDashboard, FlaskConical, Sparkles, Database, GitBranch, ScrollText, ListChecks,
+  LayoutDashboard, FlaskConical, Plus, Database, GitBranch, ScrollText, ListChecks,
 } from 'lucide-react';
 import { useProject, useAuth } from '@/lib/store';
 import { projectsApi, rulesApi, flowsApi } from '@/lib/api';
@@ -106,7 +106,7 @@ export function CommandPalette() {
     ...(open && findOnPage(APPROVE, true) ? [{ id: 'act-approve', title: findOnPage(APPROVE, true)!.textContent!.trim(), group: 'Actions', icon: ScrollText, href: '', run: () => pressOnPage(APPROVE, true) }] : []),
     { id: 'act-fail', title: 'Next failing case', group: 'Actions', icon: ArrowRight, href: '', run: () => nextFailing() },
     { id: 'act-inbox', title: 'Next in inbox', group: 'Actions', icon: ScrollText, href: projectId ? `/p/${projectId}/approvals` : '/approvals' },
-    ...(projectId && can('products') ? [{ id: 'act-topic', title: 'New product', group: 'Actions', icon: Sparkles, href: `/p/${projectId}/topics?new=1` }] : []),
+    ...(projectId && can('products') ? [{ id: 'act-topic', title: 'New product', group: 'Actions', icon: Plus, href: `/p/${projectId}/topics?new=1` }] : []),
   ];
   const topicItems: Item[] = (topics as any[]).map((t) => ({ id: `tp-${t.id}`, title: t.name, subtitle: t.goal || undefined, group: 'Products', icon: FolderKanban, href: `/p/${projectId}/topics/${t.id}` }));
 

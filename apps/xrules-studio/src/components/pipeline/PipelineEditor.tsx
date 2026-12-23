@@ -15,7 +15,7 @@ import { ReactFlow,
 } from '@xyflow/react';
 type Node = RFNode<any>;
 import '@xyflow/react/dist/style.css';
-import { Undo2, Redo2, Lock, Unlock, Plus, LayoutGrid, Minus, Maximize2, Sparkles, Play, Eye, X, Map as MapIcon } from 'lucide-react';
+import { Undo2, Redo2, Lock, Unlock, Plus, LayoutGrid, Minus, Maximize2, MessageSquare, Play, Eye, X, Map as MapIcon } from 'lucide-react';
 import { api, flowsApi } from '@/lib/api';
 import { pipelineNodeTypes, accentFor } from './PipelineNode';
 import dagre from '@dagrejs/dagre';
@@ -418,7 +418,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
 
           {!testOpen && !readOnly && (
             <div className="absolute top-4 left-4 right-[260px] max-w-[520px] h-10 bg-white border border-[#e0e0e0] flex items-center">
-              <Sparkles className="h-4 w-4 mx-3 shrink-0 text-[#525252]" />
+              <MessageSquare className="h-4 w-4 mx-3 shrink-0 text-[#525252]" />
               <input className="flex-1 min-w-0 h-full text-[14px] outline-none bg-transparent" value={aiText} onChange={e => { setAiText(e.target.value); setAiMsg(null); }} placeholder={aiOff ? 'Change this flow with AI' : aiMsg || 'Change this flow with AI'} disabled={locked || aiOff}
                 onKeyDown={e => { if (e.key === 'Enter' && aiText.trim()) buildAi.mutate(); }} aria-label="Change this flow with AI" />
               {aiText.trim() && <button className="h-full px-4 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:bg-[#c6c6c6]" disabled={buildAi.isPending || locked || aiOff} onClick={() => buildAi.mutate()}>Build</button>}

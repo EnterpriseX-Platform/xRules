@@ -355,7 +355,7 @@ export function RuleSentences({ def, onChange, shown, first, label, term, terms,
         ];
         return (
           <Fragment key={r.id || ri}>
-          <div data-line={ri} data-row={n} role="group" aria-label={`Line ${n}`} className={`group flex items-start gap-3 pl-3 pr-1 py-1 border-b border-[#e0e0e0] last:border-b-0 text-[15px] text-[#161616] leading-8 outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2 ${hit.has(ri) ? 'shadow-[inset_3px_0_0_#0f62fe]' : ''}`}>
+          <div data-line={ri} data-row={n} role="group" aria-label={`Line ${n}`} className={`group flex items-start gap-3 pl-3 pr-1 py-1 border-b border-[#e0e0e0] last:border-b-0 text-[15px] text-[#161616] leading-8 outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2 ${hit.has(ri) ? 'bg-[#edf5ff]' : ''}`}>
             <span className="min-w-6 shrink-0 text-right text-[13px] text-[#6f6f6f] tabular-nums" title={hit.has(ri) ? 'Used by the open case' : undefined}>{n}{hit.has(ri) && <span className="sr-only">, used by the open case</span>}</span>
             {twin !== undefined && <span className="st st-attn shrink-0 text-[12px]" data-status="fail" title="This line has the same conditions as an earlier one"><span aria-hidden className="st-mark" />Same as line {twin + 1}</span>}
             <div className="flex-1 min-w-0 flex flex-wrap items-center gap-x-1.5">
@@ -371,7 +371,7 @@ export function RuleSentences({ def, onChange, shown, first, label, term, terms,
               {groups.map((g, gi) => {
                 const cells = Object.entries(g.when || {});
                 return (
-                  <span key={gi} className="inline-flex flex-wrap items-center gap-x-1.5 pl-2 border-l-2 border-[#8d8d8d]">
+                  <span key={gi} className="inline-flex flex-wrap items-center gap-x-1.5 pl-2 border-l border-[#c6c6c6]">
                     <span className="font-semibold">or</span>
                     {cells.length > 1 && modeToggle(g.match, m => { const or = [...groups]; or[gi] = { ...g, match: m === 'any' ? 'any' : undefined }; setRow(ri, { or }); })}
                     {cells.map(([name, cell], k) => <span key={name} className="inline-flex flex-wrap items-center gap-x-1.5">{k > 0 && <span>{g.match === 'any' ? 'or' : 'and'}</span>}{condEditor(`g${gi}${name}`, name, cell, v => setOrCell(ri, gi, name, v), ri)}</span>)}

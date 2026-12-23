@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { Sparkles, Search, Settings, LogOut, Shield, ListChecks, HelpCircle, Menu as MenuIcon } from 'lucide-react';
+import { MessageSquare, Search, Settings, LogOut, Shield, ListChecks, HelpCircle, Menu as MenuIcon } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth, useProject } from '@/lib/store';
 import { api, projectsApi } from '@/lib/api';
@@ -73,7 +73,7 @@ export function Topbar() {
         <button type="button" className={`${ICON} min-[900px]:hidden`} aria-label="Search" title="Search (⌘K)" onClick={openSearch}><Search aria-hidden className="h-5 w-5" strokeWidth={1.6} /></button>
         <Notifications />
         <button type="button" className={`${ICON} max-sm:hidden`} aria-label="Assistant" title="Assistant (⌘;)"
-          onClick={() => window.dispatchEvent(new CustomEvent('xrules:toggle-assistant'))}><Sparkles aria-hidden className="h-5 w-5" strokeWidth={1.6} /></button>
+          onClick={() => window.dispatchEvent(new CustomEvent('xrules:toggle-assistant'))}><MessageSquare aria-hidden className="h-5 w-5" strokeWidth={1.6} /></button>
       </div>
 
       <div className="relative shrink-0 pl-1.5 pr-3 sm:pr-5" ref={ref}>
@@ -89,7 +89,7 @@ export function Topbar() {
             <button role="menuitem" type="button" onClick={() => { setMenu(false); leave(() => router.push('/my-work')); }} className="w-full flex items-center gap-2 px-4 h-10 text-[14px] hover:bg-[#f4f4f4]"><ListChecks className="h-4 w-4" />My work</button>
             <button role="menuitem" type="button" onClick={() => { setMenu(false); leave(() => router.push('/settings')); }} hidden={!perms.admin} className="w-full flex items-center gap-2 px-4 h-10 text-[14px] hover:bg-[#f4f4f4]"><Settings className="h-4 w-4" />Organization settings</button>
             <button role="menuitem" type="button" onClick={() => { setMenu(false); leave(() => router.push('/help')); }} className="w-full flex items-center gap-2 px-4 h-10 text-[14px] hover:bg-[#f4f4f4]"><HelpCircle className="h-4 w-4" />Help</button>
-            <button role="menuitem" type="button" onClick={() => { setMenu(false); window.dispatchEvent(new CustomEvent('xrules:toggle-assistant')); }} className="w-full flex sm:hidden items-center gap-2 px-4 h-10 text-[14px] hover:bg-[#f4f4f4]"><Sparkles className="h-4 w-4" />Assistant</button>
+            <button role="menuitem" type="button" onClick={() => { setMenu(false); window.dispatchEvent(new CustomEvent('xrules:toggle-assistant')); }} className="w-full flex sm:hidden items-center gap-2 px-4 h-10 text-[14px] hover:bg-[#f4f4f4]"><MessageSquare className="h-4 w-4" />Assistant</button>
             <ActAsMenuItem onPick={() => { setMenu(false); setActAs(true); }} />
             {isSys && <button role="menuitem" type="button" onClick={() => { setMenu(false); leave(() => router.push('/admin')); }} className="w-full flex items-center gap-2 px-4 h-10 text-[14px] hover:bg-[#f4f4f4]"><Shield className="h-4 w-4" />System admin</button>}
             <button role="menuitem" type="button" onClick={() => { clear(); qc.clear(); window.location.href = `${process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000'}/auth/sso/logout`; }} className="w-full flex items-center gap-2 px-4 h-10 text-[14px] hover:bg-[#f4f4f4]"><LogOut className="h-4 w-4" />Sign out</button>

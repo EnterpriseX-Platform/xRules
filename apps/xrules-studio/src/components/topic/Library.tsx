@@ -174,7 +174,7 @@ export function LibrarySection({ projectId, d, label, canWrite }: { projectId: s
         </div>)}
       <ol className="m-0 mt-4 pl-0 list-none text-[14px] leading-[22px]">
         {lines.map((l: any, i: number) => (
-          <li key={l.key + i} className={`group flex gap-3 items-baseline py-1.5 border-b border-[#e0e0e0] ${l.local ? 'border-l-2 border-l-[#0f62fe] pl-2' : 'pl-2.5'}`}>
+          <li key={l.key + i} className={`group flex gap-3 items-baseline py-1.5 border-b border-[#e0e0e0] pl-2.5 ${l.local ? 'bg-[#edf5ff]' : ''}`}>
             <span className="text-[#6f6f6f] tabular-nums w-6 shrink-0">{i + 1}</span>
             <span className={`flex-1 min-w-0 ${info.mode !== 'own' && !l.local ? 'text-[#525252]' : 'text-[#161616]'}`}>{lineView(l, i)}</span>
             {l.local && <span className="text-[12px] text-[#525252] whitespace-nowrap">{l.from}</span>}

@@ -57,7 +57,7 @@ export function TreeDesigner({ definition, inputSchema, outputSchema, onChange }
         {rows.map((r, i) => { const { node, key } = r; const q = isQuestion(node); const on = path.has(key); const branch = r.depth ? (r.path[r.depth - 1] === 'then' ? 'Yes' : 'No') : '';
           const words = nodeWords(node, label); const editing = open === key && !!node; const shut = closed.has(key);
           return (
-            <li key={key} data-node={key} data-row={i + 1} aria-label={`${branch ? `${branch}: ` : ''}${words || 'no answer yet'}`} className={`border-b border-[#e0e0e0] last:border-b-0 ${on ? 'shadow-[inset_3px_0_0_#0f62fe]' : ''}`}>
+            <li key={key} data-node={key} data-row={i + 1} aria-label={`${branch ? `${branch}: ` : ''}${words || 'no answer yet'}`} className={`border-b border-[#e0e0e0] last:border-b-0`}>
               <div className={`group flex items-start min-h-10 pr-1 ${editing ? 'bg-[#e0e0e0]' : on ? 'bg-[#edf5ff]' : 'hover:bg-[#e8e8e8]'}`} style={{ paddingLeft: 8 + r.depth * 24 }}>
                 {q ? <button type="button" aria-expanded={!shut} aria-label={`${shut ? 'Open' : 'Close'} what is under ${words}`} className="h-10 w-6 shrink-0 flex items-center justify-center" onClick={() => fold(key)}>{shut ? <ChevronRight aria-hidden className="h-4 w-4" /> : <ChevronDown aria-hidden className="h-4 w-4" />}</button> : <span className="w-6 shrink-0" />}
                 {branch && <span className="w-9 shrink-0 leading-10 font-semibold">{branch}</span>}
@@ -85,7 +85,7 @@ function Question({ node, label, fields, ask, onChange }: { node: TreeNode; labe
   return (
     <>
       <Conds conds={node.conditions || []} label={label} fields={fields} ask={ask} onChange={cs => onChange({ ...node, conditions: cs })} name="Condition" />
-      {groups.map((g, gi) => <div key={gi} className="pl-3 border-l-2 border-[#8d8d8d] space-y-2"><div className="flex items-center gap-2"><span className="font-semibold">or</span><button type="button" aria-label={`Remove "or" group ${gi + 1}`} className={link} onClick={() => onChange({ ...node, orGroups: without(groups, gi) })}>Remove group</button></div>
+      {groups.map((g, gi) => <div key={gi} className="pl-3 border-l border-[#c6c6c6] space-y-2"><div className="flex items-center gap-2"><span className="font-semibold">or</span><button type="button" aria-label={`Remove "or" group ${gi + 1}`} className={link} onClick={() => onChange({ ...node, orGroups: without(groups, gi) })}>Remove group</button></div>
         <Conds conds={g} label={label} fields={fields} ask={ask} onChange={cs => setGroup(gi, cs)} name={`Group ${gi + 1}, condition`} /></div>)}
       <button type="button" data-edit className={`${link} -ml-2 mr-2`} onClick={() => onChange({ ...node, orGroups: [...groups, [newCond()]] })}>Add &quot;or&quot; group</button>
     </>

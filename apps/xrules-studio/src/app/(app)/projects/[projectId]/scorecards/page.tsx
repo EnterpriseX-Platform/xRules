@@ -48,7 +48,7 @@ export default function ScorecardsPage() {
       <Empty boxed>No scorecards yet</Empty></div>
   );
   const err = (listErr || loadErr) as any;
-  const row = (on: boolean) => `block px-4 py-3 border-l-2 hover:no-underline ${on ? 'border-[#0f62fe] bg-[#e8e8e8]' : 'border-transparent hover:bg-[#f4f4f4]'}`;
+  const row = (on: boolean) => `block px-4 py-3 hover:no-underline ${on ? 'bg-[#edf5ff]' : 'hover:bg-[#f4f4f4]'}`;
   return (
     <div className="page-pad">
       <PageHead title="Scorecards" more={can('models') ? [{ label: 'New scorecard', href: `/p/${projectId}/rules?new=1&type=SCORECARD` }] : undefined} actions={turn.primary ? <>{make}{turn.sendBack}</> : undefined} primary={turn.primary || make || undefined} />

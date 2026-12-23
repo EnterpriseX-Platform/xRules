@@ -66,7 +66,7 @@ export function AIAgentDesigner({
   return (
     <>
     {aiM.ready && !aiM.connected && (
-      <div className="mb-3 px-4 py-3 border-l-[3px] border-[#f1c21b] bg-[#fcf4d6] text-[14px] flex items-center gap-3">
+      <div className="mb-3 px-4 py-3 border border-[#f1c21b] rounded bg-[#fcf4d6] text-[14px] flex items-center gap-3">
         <span>This rule cannot run until an AI model is connected.</span><NoAiModel />
       </div>
     )}

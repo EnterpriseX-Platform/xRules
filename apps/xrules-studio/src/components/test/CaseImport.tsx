@@ -182,7 +182,7 @@ export function CaseImport({ projectId, topicId, outputs = [], onClose }: { proj
         </div>
       )}
       {asking && (
-        <div role="alertdialog" aria-label="Discard the rows read" className="border-l-4 border-[#f1c21b] bg-[#fcf4d6] px-4 py-3 flex items-center gap-3"
+        <div role="alertdialog" aria-label="Discard the rows read" className="border border-[#f1c21b] rounded bg-[#fcf4d6] px-4 py-3 flex items-center gap-3"
           onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setAsking(false); } }}>
           <span className="flex-1">Discard the {rows.length} rows read and the column choices?</span>
           <button type="button" autoFocus className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setAsking(false)}>Keep</button>

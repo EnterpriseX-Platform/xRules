@@ -33,7 +33,7 @@ export function ReadErrors({ page }: { /** the box the page is drawn in */ page:
   const again = () => { setBusy(true); Promise.all(cache.getAll().filter(failed).map(q => q.fetch().catch(() => null))).finally(() => setBusy(false)); };
   if (!says.length) return slow ? <div ref={own} role="status" className="mx-4 sm:mx-8 mt-6 text-[14px] text-[#525252]">Still loading</div> : null;
   return (
-    <div ref={own} role="alert" className="mx-4 sm:mx-8 mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 bg-[#fff1f1] border-l-[3px] border-[#da1e28] px-4 py-1 text-[14px] text-[#161616]">
+    <div ref={own} role="alert" className="mx-4 sm:mx-8 mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 bg-[#fff1f1] border border-[#ffb3b8] rounded px-4 py-1 text-[14px] text-[#161616]">
       <span className="flex-1 min-w-[200px]">{says.map(m => <span key={m} className="block">{m}</span>)}</span>
       <button type="button" disabled={busy} onClick={again} className="h-10 px-4 text-[#0f62fe] hover:bg-[#ffd7d9] disabled:opacity-40">Try again</button>
     </div>

@@ -68,7 +68,7 @@ export function LookupDesigner({ definition, onChange }: { definition: any; onCh
           </tr></thead>
           <tbody>{shown.map(ri => { const r = rows[ri]; const used = hit?.row === ri; return (
             <tr key={ri} data-row={ri + 1} className="group bg-white">
-              <td className={`${td} sticky z-[1] bg-inherit !px-2 text-right text-[#525252] ${used ? 'shadow-[inset_3px_0_0_#0f62fe]' : ''}`} style={{ left: 0 }}>{ri + 1}{used && <span className="sr-only">, the row this key gives</span>}</td>
+              <td className={`${td} sticky z-[1] !px-2 text-right ${used ? 'bg-[#d0e2ff] font-semibold text-[#0043ce]' : 'bg-inherit text-[#525252]'}`} style={{ left: 0 }}>{ri + 1}{used && <span className="sr-only">, the row this key gives</span>}</td>
               {order.map(c => { const kind = kinds.get(c.name)!; return <td key={c.name} className={`${td} ${c.name === pk ? 'sticky z-[1] bg-inherit font-semibold' : ''}`} style={c.name === pk ? { left: 56 } : undefined}>
                 <EditText value={show(r[c.name])} title={show(r[c.name]) || undefined} aria-label={`${c.name}, row ${ri + 1}`} className={`${FIELD} !h-10 ${kind === 'number' ? 'text-right' : ''}`} ok={t => L.readCell(kind, t) !== undefined} onDone={t => change(L.setValue(latest.current, ri, c.name, L.readCell(kind, t)))} /></td>; })}
               {!readOnly && <td className={`${td} sticky z-[1] bg-inherit`} style={{ right: 0 }}><button type="button" aria-label={`Remove row ${ri + 1}`} title="Remove row" className="h-10 w-10 text-[18px] leading-none text-[#525252] hover:bg-[#d1d1d1] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100" onClick={() => removeRow(ri)}>×</button></td>}

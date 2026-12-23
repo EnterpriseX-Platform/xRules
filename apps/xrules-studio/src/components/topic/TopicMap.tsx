@@ -200,8 +200,8 @@ export function TopicMap({ projectId, topic, now, canWrite, canTest = canWrite, 
         <button className="w-full text-left px-4 py-3 border-b border-[#e0e0e0] text-[#525252] hover:bg-[#f4f4f4]" onClick={() => setOpen(null)}>Data in{words.length ? ` (${words.length})` : ''}</button>
         {groups.map(g => (
           <div key={g.title} className="border-b border-[#e0e0e0]">
-            {g.stageId ? <button className={`w-full text-left px-4 pt-3 pb-1 text-[12px] border-l-2 ${openStage === g.stageId ? 'border-[#0f62fe] text-[#161616]' : 'border-transparent text-[#6f6f6f] hover:text-[#0f62fe]'}`} onClick={() => pickStage(g.stageId!)}>{g.title}</button> : <div className="px-4 pt-3 pb-1 text-[12px] text-[#6f6f6f]">{g.title}</div>}
-            {g.boxes.map(b => <button key={b.d.id} onClick={() => setOpen(b.d.id)} className={`w-full text-left px-4 py-2 border-l-2 ${b.d.id === open ? 'border-[#0f62fe] bg-[#edf5ff]' : 'border-transparent hover:bg-[#f4f4f4]'}`}>{b.n} · {b.d.name}</button>)}
+            {g.stageId ? <button className={`w-full text-left px-4 pt-3 pb-1 text-[12px] ${openStage === g.stageId ? 'font-semibold text-[#0043ce]' : 'text-[#6f6f6f] hover:text-[#0f62fe]'}`} onClick={() => pickStage(g.stageId!)}>{g.title}</button> : <div className="px-4 pt-3 pb-1 text-[12px] text-[#6f6f6f]">{g.title}</div>}
+            {g.boxes.map(b => <button key={b.d.id} onClick={() => setOpen(b.d.id)} className={`w-full text-left px-4 py-2 ${b.d.id === open ? 'bg-[#edf5ff]' : 'hover:bg-[#f4f4f4]'}`}>{b.n} · {b.d.name}</button>)}
             {!g.boxes.length && <div className="px-4 pb-2 text-[#6f6f6f]">Nothing yet</div>}
           </div>
         ))}

@@ -82,6 +82,9 @@ Every list page (rules, flows, APIs, scorecards, products, test results, approva
 ## Nothing to show: `Empty` (`@/components/ui/frame`)
 An empty list or page shows one short line in the middle and at most one tertiary button (`action`), none when the head already has it. In a `Table` give it as `empty`, alone on a page add `boxed`. `Table` says "Nothing here yet" by itself when `empty` is left out; `empty={null}` says nothing, for a list that is still being read.
 
+## No decoration
+No coloured bar at the side of a box, a message or a list entry; no glow, gradient or sparkles. A chosen entry has a light blue fill (`#edf5ff`) and, where it is a name, blue text (`#0043ce`). A message has a light fill and one thin line all round in its own colour. The colour of a line that a case used is its fill too.
+
 ## One menu open at a time
 Everything that opens from the top bar (app switcher, project, notifications, account, the menu drawer of phones, search, the assistant) calls `useOneOpen(name, open, close)` (`lib/one-open`): opening one closes the others, so none lies over another. A new one there does the same.
 

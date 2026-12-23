@@ -144,8 +144,8 @@ export function Panel({ title, actions, children, className = '' }: { title?: Re
   );
 }
 export function Notice({ kind = 'info', children }: { kind?: 'info' | 'error' | 'success' | 'warning'; children: React.ReactNode }) {
-  const c = { info: ['#edf5ff', '#0043ce'], error: ['#fff1f1', '#da1e28'], success: ['#defbe6', '#24a148'], warning: ['#fcf4d6', '#f1c21b'] }[kind];
-  return <div className="px-4 py-3 rounded text-[14px] border-l-[3px]" style={{ background: c[0], borderColor: c[1] }}>{children}</div>;
+  const c = { info: ['#edf5ff', '#a6c8ff'], error: ['#fff1f1', '#ffb3b8'], success: ['#defbe6', '#a7f0ba'], warning: ['#fcf4d6', '#f1c21b'] }[kind];
+  return <div className="px-4 py-3 rounded text-[14px] border" style={{ background: c[0], borderColor: c[1] }}>{children}</div>;
 }
 export function DropZone({ onFile, label = 'Drop a file here or click to choose', accept }: { onFile: (f: File) => void; label?: string; accept?: string }) {
   const id = `dz-${Math.random().toString(36).slice(2)}`;
@@ -214,7 +214,7 @@ export function Modal({ title, onClose, onSubmit, submitLabel = 'Save', submitDi
         </div>
         <div className={`px-6 space-y-4 text-[14px] text-[#161616] ${drawer ? 'flex-1 overflow-y-auto pb-6' : ''}`}>
           {children}
-          {error && <div className="rounded border-l-[3px] border-[#da1e28] bg-[#fff1f1] px-4 py-3">{error}</div>}
+          {error && <div className="rounded border border-[#ffb3b8] bg-[#fff1f1] px-4 py-3">{error}</div>}
         </div>
         {onSubmit ? <div className={`flex justify-end gap-2 shrink-0 px-6 py-4 border-t border-[#e0e0e0] ${drawer ? '' : 'mt-6'}`}>
           <button type="button" className="h-9 px-4 rounded text-[13px] border border-[#c6c6c6] bg-white text-[#161616] hover:bg-[#f4f4f4]" onClick={onClose}>Cancel</button>

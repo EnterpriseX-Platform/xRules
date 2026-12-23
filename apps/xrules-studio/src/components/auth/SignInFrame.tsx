@@ -15,4 +15,4 @@ export function SignInFrame({ title, children }: { title: string; children: Reac
   );
 }
 export const SignInError = ({ children }: { children: React.ReactNode }) =>
-  <p role="alert" className="px-4 py-3 rounded text-[14px] bg-[#fff1f1] text-[#a2191f] shadow-[inset_3px_0_0_#da1e28]">{children}</p>;
+  <p role="alert" className="px-4 py-3 rounded text-[14px] bg-[#fff1f1] text-[#a2191f] border border-[#ffb3b8]">{children}</p>;

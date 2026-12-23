@@ -105,7 +105,7 @@ export function CasePanel({ projectId, topicId, rule, decisions, runs, caseId, o
         : <Status tone={pass === cases.length ? 'pass' : 'attn'}>{pass} of {cases.length} pass</Status>}</div>
       {stale && ran && !running && <div className="text-[13px] text-[#525252] mt-1">From before the last change</div>}
       {!!own?.total && <button type="button" onClick={onCases} className="block mt-1 text-[13px] text-[#0f62fe] hover:underline">{own.total} case{own.total === 1 ? '' : 's'} of this rule alone{own.fail ? `, ${own.fail} fail${own.fail === 1 ? 's' : ''}` : ''}</button>}
-      {errors.length > 0 && <section className="mt-3 border-l-[3px] border-[#da1e28] bg-[#fff1f1] px-3 py-2 text-[13px]">
+      {errors.length > 0 && <section className="mt-3 border border-[#ffb3b8] rounded bg-[#fff1f1] px-3 py-2 text-[13px]">
         <h3 className="m-0 text-[13px] font-semibold text-[#161616]">{errors.length} line{errors.length === 1 ? ' has' : 's have'} an error, so cases cannot run</h3>
         {errors.slice(0, 5).map((e, i) => <div key={i} className="mt-1 break-words">{place(e.ruleId, e.name, e.line)}<div className="text-[#a2191f]">{e.error}{dev && e.detail ? ` (${e.detail})` : ''}</div></div>)}
       </section>}

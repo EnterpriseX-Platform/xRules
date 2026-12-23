@@ -41,7 +41,7 @@ function AdminPage() {
 function Issued({ v, onHide }: { v: { email: string; password: string } | null; onHide: () => void }) {
   if (!v) return null;
   return (
-    <div className="border-l-4 border-[#0f62fe] bg-[#edf5ff] px-4 py-3 text-[14px] mb-4">
+    <div className="border border-[#a6c8ff] rounded bg-[#edf5ff] px-4 py-3 text-[14px] mb-4">
       <span className="font-mono">{v.email}</span> · temporary password <span className="font-mono font-semibold select-all">{v.password}</span>
       <button className="ml-3 text-[#0f62fe] hover:underline" onClick={() => navigator.clipboard?.writeText(v.password)}>Copy</button>
       <button className="ml-3 text-[#525252] hover:underline" onClick={onHide}>Hide</button>

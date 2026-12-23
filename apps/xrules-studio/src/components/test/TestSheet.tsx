@@ -174,7 +174,7 @@ export function TestSheet({ targetType, targetId, inputs, outputs, projectId, ca
         {canWrite && <button type="button" onClick={save} disabled={!dirty || !!busy} className="h-9 px-4 text-[14px] border border-[#0f62fe] text-[#0f62fe] hover:bg-[#edf5ff] disabled:border-[#c6c6c6] disabled:text-[#a8a8a8] disabled:hover:bg-transparent">Save</button>}
         {!hideRun && <button type="button" onClick={runAll} disabled={!!busy || !rows.length} className="h-9 px-4 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:bg-[#c6c6c6] flex items-center gap-1.5"><Play className="h-4 w-4" />{busy === 'run' ? 'Running' : 'Run all cases'}</button>}
       </div>
-      {err && <div className="mb-3 border-l-4 border-[#da1e28] bg-[#fff1f1] px-4 py-2.5 text-[14px]">{err}</div>}
+      {err && <div className="mb-3 border border-[#ffb3b8] rounded bg-[#fff1f1] px-4 py-2.5 text-[14px]">{err}</div>}
       <div className="overflow-auto border-l border-t border-[#e0e0e0] bg-white max-h-[60vh]" {...(!canWrite && { tabIndex: 0, role: 'group', 'aria-label': 'Cases' })}>
         <table ref={tableRef} className="border-collapse text-[14px] min-w-full">
           <thead className="sticky top-0 z-10">

@@ -90,7 +90,7 @@ export function TableDesigner({ definition, onChange, shown, label = (k: string)
             return (
               <tr key={r.id || ri} data-row={n} className="group bg-white outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2">
                 {lead > 0 && sel && <td className={`${td} ${pin} !px-3`} style={left(0)}><SelectBox checked={sel.has(String(ri))} onChange={() => sel.toggle(String(ri))} label={`Select line ${n}`} /></td>}
-                <td className={`${td} ${pin} !px-2 text-right text-[#525252] ${used ? 'shadow-[inset_3px_0_0_#0f62fe]' : ''}`} style={left(lead)} title={used ? 'Used by the open case' : undefined}>{n}{used && <span className="sr-only">, used by the open case</span>}</td>
+                <td className={`${td} ${pin} !px-2 text-right ${used ? '!bg-[#d0e2ff] font-semibold text-[#0043ce]' : 'text-[#525252]'}`} style={left(lead)} title={used ? 'Used by the open case' : undefined}>{n}{used && <span className="sr-only">, used by the open case</span>}</td>
                 {inputs.map((c, ci) => <td key={ci} className={`${td} ${ci === 0 ? pin : ''}`} style={ci === 0 ? left(lead + NO_W) : undefined}>
                   <CondCell text={cellOf(r, ci)} name={`${label(colName(c))}, line ${n}`} values={valuesOf?.(colName(c)) || []} names={names(colName(c))} wrong={cellWrong(r.inputs?.[ci], names(colName(c)), closes(r, ci))}
                     read={t => read(ri, ci, t)} onDone={x => latestChange.current(setCond(latest.current, ri, ci, x.cell, x.upTo))} /></td>)}
@@ -152,7 +152,7 @@ function CondCell({ text, name, values, names, wrong, read, onDone }: { text: st
           else if (e.key === 'Escape' && (open || q !== null)) { e.preventDefault(); e.stopPropagation(); setQ(null); close(); }
         }} />
       {bad && <span id={`${id}-why`} role="status" className="sr-only">{bad}. Not saved</span>}
-      {rect && bad && createPortal(<div aria-hidden className="fixed z-[1001] w-max max-w-[320px] px-3 py-1.5 bg-[#fff1f1] border-l-[3px] border-[#da1e28] text-[13px] text-[#161616]" style={{ left: Math.min(rect.left, window.innerWidth - 328), bottom: window.innerHeight - rect.top }}>{bad}. Not saved</div>, document.body)}
+      {rect && bad && createPortal(<div aria-hidden className="fixed z-[1001] w-max max-w-[320px] px-3 py-1.5 bg-[#fff1f1] border border-[#ffb3b8] rounded text-[13px] text-[#161616]" style={{ left: Math.min(rect.left, window.innerWidth - 328), bottom: window.innerHeight - rect.top }}>{bad}. Not saved</div>, document.body)}
       {rect && options.length > 0 && createPortal(
         <div ref={list} id={id} role="listbox" aria-label={name} className="pop fixed z-[1000] w-[260px] overflow-y-auto bg-white py-1 text-[14px] text-[#161616]"
           style={{ left: Math.min(rect.left, window.innerWidth - 268), maxHeight: 280, ...(window.innerHeight - rect.bottom > 290 || rect.top < 290 ? { top: rect.bottom } : { bottom: window.innerHeight - rect.top }) }}>
