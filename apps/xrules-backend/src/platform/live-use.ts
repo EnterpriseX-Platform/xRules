@@ -12,7 +12,7 @@ import { runnable } from './served.js';
 type Kind = 'rule' | 'flow';
 export type Ref = { kind: Kind; ref: string };
 /** An approved rule or flow as it runs for a product: its content, and the project its names are looked up from. */
-export type Body = { kind: Kind; id: string; name: string; type: string; projectId: string; content: any; vars?: any; /** in a test run: all that is tested of it, and whether its published copy ran */ whole?: any; called?: true };
+export type Body = { kind: Kind; id: string; name: string; type: string; projectId: string; content: any; vars?: any; /** in a test run: all that is tested of it, and whether its published copy ran */ whole?: any; called?: true; topicId?: string | null };
 type Product = { id: string; projectId: string; label: string; where: string; removed: boolean };
 type Call = Ref & { product: Product; by: string; from: string; target: { id: string; projectId: string; slug: string } };
 
@@ -55,26 +55,27 @@ export const productsIn = (graph: any): (string | null)[] => (graph?.nodes ?? []
   return type === 'topiccall' || (type === 'decisionengine' && !['rules', 'scorecard'].includes(d.mode)) ? [d.topicId || d.topic ? String(d.topicId || d.topic) : null] : []; });
 
 // ---------------------------------------------------------------- what a test run of a product runs
-const ofRule = (r: any): Body => ({ kind: 'rule', id: r.id, name: r.name, type: String(r.type), projectId: r.projectId, content: r.definition, vars: r.ruleVariables, whole: contentOf(r) });
+const ofRule = (r: any): Body => ({ kind: 'rule', id: r.id, name: r.name, type: String(r.type), projectId: r.projectId, topicId: r.topicId ?? null, content: r.definition, vars: r.ruleVariables, whole: contentOf(r) });
 const ofFlow = (f: any): Body => ({ kind: 'flow', id: f.id, name: f.name, type: 'FLOW', projectId: f.projectId, content: f.graph, whole: f.graph });
+type Runs = { bodies: Body[]; steps: Set<Body>; sure: boolean; /** the products that run, with the rules and flows each of them runs */ products: { topic: any; items: string[] }[] };
 /** What a test run of one rule or flow by itself runs. */
-export async function itemRuns(kind: Kind, id: string): Promise<Body[]> {
+export async function itemRuns(kind: Kind, id: string): Promise<Runs> {
   const x: any = await (kind === 'rule' ? prisma.rule.findUnique({ where: { id } }) : prisma.flow.findUnique({ where: { id } }));
-  return x ? (await draftRuns({ topicId: x.topicId ?? null, items: [(kind === 'rule' ? ofRule : ofFlow)(x)] })).bodies : [];
+  return x ? draftRuns({ topicId: x.topicId ?? null, items: [(kind === 'rule' ? ofRule : ofFlow)(x)] }) : { bodies: [], steps: new Set(), sure: true, products: [] };
 }
 /** What the working copy of a product runs: its steps and flows, and what those call, however deep. Names are looked up as the run does it, from the
  *  project of the caller; a called rule runs its working copy, a called flow its published graph. sure = every call could be worked out; if not, any
  *  rule of the product may be called, so all of them are given. steps: what the product runs itself. into: whose calls are followed (all).
  *  Given some rules and flows of a product (or of none), the same for a run of those alone. */
-export async function draftRuns(of: string | { topicId: string | null; items: Body[] }, into: (b: Body) => boolean = () => true): Promise<{ bodies: Body[]; steps: Set<Body>; sure: boolean }> {
-  const bodies: Body[] = [], queue: Body[] = [], seen = new Set<string>(), found = new Map<string, Promise<any>>(); let sure = true;
+export async function draftRuns(of: string | { topicId: string | null; items: Body[] }, into: (b: Body) => boolean = () => true): Promise<Runs> {
+  const bodies: Body[] = [], queue: Body[] = [], seen = new Set<string>(), found = new Map<string, Promise<any>>(), products: Runs['products'] = []; let sure = true;
   const add = (b: Body, how = '') => { const key = `${b.kind}:${b.id}${how}`; if (!seen.has(key)) { seen.add(key); bodies.push(b); queue.push(b); } };
   let idle: any[] = [];
   const product = async (id: string) => {
     if (seen.has(`topic:${id}`)) return; seen.add(`topic:${id}`); const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) return;
     const where = { topicId: id, projectId: t.projectId, status: { not: 'ARCHIVED' as any } }; const [rules, flows] = await Promise.all([prisma.rule.findMany({ where }), prisma.flow.findMany({ where })]); const inStep = runnable(t);
     for (const r of rules) if (inStep(r.id)) add(ofRule(r)); if (id === of) idle = rules.filter(r => !inStep(r.id));
-    for (const f of flows) add(ofFlow(f));
+    for (const f of flows) add(ofFlow(f)); products.push({ topic: t, items: [...rules.filter(r => inStep(r.id)), ...flows].map(x => x.id) });
   };
   if (typeof of === 'string') await product(of); else { of.items.forEach(b => add(b)); if (of.topicId) idle = await prisma.rule.findMany({ where: { topicId: of.topicId, status: { not: 'ARCHIVED' as any } } }); }
   const steps = new Set(bodies);
@@ -90,7 +91,7 @@ export async function draftRuns(of: string | { topicId: string | null; items: Bo
       if (v) add({ ...ofFlow({ ...x, graph: v.graph }), called: true }, '|called');
     }
   }
-  return { bodies, steps, sure };
+  return { bodies, steps, sure, products };
 }
 
 // ---------------------------------------------------------------- what runs for the live products

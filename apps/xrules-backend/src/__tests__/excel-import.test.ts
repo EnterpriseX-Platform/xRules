@@ -371,6 +371,88 @@ test('ordinary tables stay without a note', async () => {
   const odd: string[] = []; for (const t of tables) for (const r of (await planOf(t)).report) if (r.status !== 'mapped' && r.kind !== 'outcome of the product') odd.push(`${t[1][0]}: ${r.source}: ${r.note}`); assert.deepEqual(odd, []);
 });
 
+// ---- a cell is read rightly, or it is named: what a second look at the reader found
+const IT = ['IF', 'THEN'], IIT = ['IF', 'IF', 'THEN'], notesOf = (p: ExcelPlan) => p.report.filter(r => r.status !== 'mapped' && r.kind !== 'outcome of the product').map(r => `${r.source.replace(/:.*/s, '')}: ${r.note}`);
+
+test('titles that differ by a sign are values of their own, and a path that two titles share is named', async () => {
+  const p = await plan({ T1: [IT, ['Down payment (%)', 'Grade'], ['>= 20', 'A'], ['Else', 'B']], T2: [IIT, ['Grade', 'Down payment', 'Decision'], ['A', '>= 100,000', 'Approve'], ['Else', '', 'Decline']] });
+  assert.deepEqual([10, 25].map(pct => answer(p, { Down_payment: 200000, Down_payment_pct: pct }).Decision), ['Decline', 'Approve']); const row = rowOf(p, 'T1!A2: Down payment (%), T2!B2: Down payment', 'partial'); assert.match(row?.note || '', /differ by a sign/); assert.equal(row!.target, 'Down_payment_pct, Down_payment');
+  const q = await plan({ T: [IIT, ['Discount', 'Grade', 'Discount %'], ['> 1000', 'A', 0.1], ['Else', '', 0]], U: [IT, ['Discount', 'Decision'], ['> 1000', 'Refer'], ['Else', 'Approve']] }); assert.equal(answer(q, { Discount: 5000, Grade: 'A' }).Decision, 'Refer', 'the amount is not lost');
+  const r = await planOf([['IF', 'THEN', 'THEN'], ['Grade', 'Rate', 'Rate (%)'], ['A', 0.05, 5]]); assert.deepEqual([answer(r, { Grade: 'A' })].map(o => [o.Rate, o.Rate_pct]), [[0.05, 5]], 'both stand in one table');
+  // one that is only given and one that is only asked for elsewhere stay one value, and so do other spellings: said, not parted
+  for (const [given, askedFor] of [['Discount %', 'Discount'], ['Risk-grade', 'Risk grade']]) { const l = await plan({ A: [IT, ['Score', given], ['> 5', 1], ['Else', 0]], B: [IT, [askedFor, 'Decision'], [1, 'Refer'], ['Else', 'Approve']] }); assert.equal(answer(l, { Score: 9 }).Decision, 'Refer'); assert.match(rowOf(l, `A!B2: ${given}, B!A2: ${askedFor}`, 'partial')?.note || '', /read as one value/); }
+  const spelled = await plan({ A: [IT, ['Score', 'Risk  Grade'], ['> 5', 1], ['Else', 0]], B: [IT, ['risk grade', 'Decision'], [1, 'Refer'], ['Else', 'Approve']] }); assert.equal(spelled.report.some(x => x.kind === 'column'), false, 'capitals and spaces are the same title');
+  const c = await plan({ T: [IT, ['Score', 'Rate (%)'], ['> 5', 5], ['Else', 9]], 'Test cases': [['Case', 'Score', 'Expected rate'], ['a', 9, 5]] }); assert.deepEqual([c.cases[0].expected, defs(c)[0].definition.outputs[0].name], [{ Rate: 5 }, 'Rate']);
+});
+test('old decisions keep such columns apart too, and two columns of one name that differ stop the file', async () => {
+  const from = async (rows: any[][], paths?: string[]) => casesFrom(await workbookText(await book({ S: rows }), 'x.xlsx'), paths);
+  assert.deepEqual((await from([['Down payment', 'Down payment (%)', 'Expected x'], [200000, 10, 1]]))[0].input, { Down_payment: 200000, Down_payment_pct: 10 });
+  assert.deepEqual((await from([['Down payment (%)', 'Expected x'], [10, 1]]))[0].input, { Down_payment: 10 }); assert.deepEqual((await from([['Down payment (%)', 'Expected x'], [10, 1]], ['Down_payment', 'Down_payment_pct']))[0].input, { Down_payment_pct: 10 }, 'as the project calls it');
+  assert.equal((await from([['Age', 'Age', 'Expected x'], [30, 30, 1]]))[0].input.Age, 30); await assert.rejects(from([['Age', 'Age', 'Expected x'], [30, 40, 1]]), /S!B2: 40: another column with the same name/);
+});
+
+test('a number of days is no day, whatever its title; the cells say it before the title does', async () => {
+  for (const [a, b] of [['Days past due date', 'Days past due date last month'], ['จำนวนวันที่ค้างชำระ', 'จำนวนวันที่ค้างชำระเดือนก่อน'], ['Age at application date', 'Age at open date']]) {
+    const p = await planOf([IIT, [a, b, 'Decision'], [`> ${b}`, '-', 'Decline'], ['Else', '', 'Approve']]), [x, y] = p.tables[0].columns.map(c => c.path); assert.deepEqual([[60, 30], [30, 60], [100, 9]].map(([m, n]) => answer(p, { [x]: m, [y]: n }).Decision), ['Decline', 'Approve', 'Decline'], a); }
+  for (const title of ['จำนวนวันที่ค้างชำระ', 'Days past due date', 'Overdue date']) { const p = await planOf([IT, [title, 'Fee'], ['0 - 30', 0], ['31 - 60', `${title} * 50`], [title[0] === 'จ' ? 'มากกว่า 60' : 'over 60', 5000]]); assert.equal(answer(p, { [p.tables[0].columns[0].path]: 40 }).Fee, 2000, title); }
+  const days = await planOf([IIT, ['Due date', 'Paid date', 'Decision'], ['< Paid date', '-', 'Late'], ['Else', '', 'Fine']]); assert.equal(answer(days, { Due_date: '2024-01-01', Paid_date: '2024-02-01' }).Decision, 'Late'); assert.match(defs(days)[0].definition.rules[0].inputs[0], /DATE\(/, 'where the cells say nothing the title counts');
+});
+
+test('a day of the Buddhist era in a date cell is the day it is as text', async () => {
+  const p = await planOf([['IF', 'THEN', 'THEN'], ['Open date', 'Until', 'Fee'], [at(2567, 1, 1), at(2568, 12, 31), 1], [made(at(2568, 2, 29), 'dd/mm/yyyy'), '31/12/2568', 2], ['Else', formula(at(2567, 5, 1), 'yyyy-mm-dd'), 3]]);
+  assert.deepEqual(['2024-01-01', '2020-01-01'].map(d => answer(p, { Open_date: d }).Until), ['2025-12-31', '2024-05-01']); assert.match(rowOf(p, 'T!A4', 'unmapped')?.note || '', /not a day that can be read/, '29 February 2568 is none');
+  const end = await planOf([IT, ['Grade', 'Until'], ['A', at(9999, 12, 31)], ['B', '31/12/9999']]); assert.deepEqual(['A', 'B'].map(Grade => answer(end, { Grade }).Until), ['9999-12-31', '9999-12-31'], 'a year that means "without an end" stays');
+  assert.equal(casesFrom(await workbookText(await book({ S: [['Age', 'Decided', 'Expected x'], [30, at(2567, 2, 1, 10, 30), 1]] }), 'x.xlsx'))[0].at, '2024-02-01T10:30:00');
+});
+
+test('dates with the Thai year format are days; a day without its year is still a slip', async () => {
+  const p = await planOf([IT, ['Open date', 'Until'], [made(at(2025, 12, 31), 'dd/mm/bbbb'), made(at(2025, 6, 30), '[$-41E]d mmm bb')], [made(at(2025, 1, 5), 'd-mmm'), 'x']]);
+  assert.equal(answer(p, { Open_date: '2025-12-31' }).Until, '2025-06-30'); assert.equal(saidOf(p, 'T!A3') + saidOf(p, 'T!B3'), ''); assert.match(rowOf(p, 'T!A4', 'unmapped')?.note || '', /turned this cell into the date/);
+});
+
+test('numbers beside real percentage cells are named, in conditions and in results', async () => {
+  const p = await planOf([IT, ['DTI', 'Decision'], [made(0.4, '0%'), 'Approve'], ['41-60', 'Refer'], ['40, 50', 'Refer'], ['> 60', 'Decline'], [made(1.5, '0%'), 'Decline'], [0.5, 'Refer']]); assert.match(saidOf(p, 'T!A4'), /are percentages.*2 more lines say the same: A5, A6$/); assert.equal(saidOf(p, 'T!A3') + saidOf(p, 'T!A7') + saidOf(p, 'T!A8'), '');
+  const r = await planOf([IT, ['Grade', 'Rate'], ['A', made(0.05, '0%')], ['B', '7.5'], ['C', 9], ['D', formula(0.07, '0.0%')], ['E', formula(8)]]); assert.match(saidOf(r, 'T!B4'), /are percentages.*1 more line says the same: B5$/); assert.doesNotMatch(saidOf(r, 'T!B6'), /percentages/); assert.match(saidOf(r, 'T!B7'), /percentages/); assert.equal(saidOf(r, 'T!B3'), '');
+  assert.deepEqual(notesOf(await planOf([IT, ['LTV', 'Rate'], [made(0.4, '0%'), made(0.05, '0%')], [0.5, 0.06], ['<= 1', 0.07]])), []);
+});
+
+test('a comparison in words among names is what is named, not the names', async () => {
+  for (const [title, first, names] of [['Customer type', 'Under 18', ['Adult', 'Senior']], ['Income group', 'Below 15,000', ['Middle', 'High', 'No income']], ['Age group', '18-30', ['Adult', 'Senior']]] as [string, string, string[]][]) { const p = await planOf([IT, [title, 'Decision'], [first, 'Decline'], ...names.map(n => [n, 'Approve']), ['Else', 'Refer']]); const n = notesOf(p); assert.equal(n.length, 1, n.join('\n')); assert.match(n[0], /^T!A3: read as a comparison with a number, though most lines of this column are names/); }
+  const quoted = await planOf([IT, ['Customer type', 'Decision'], ['"Under 18"', 'Decline'], ['Adult', 'Approve'], ['Senior', 'Refer'], ['Else', 'x']]); assert.equal(answer(quoted, { Customer_type: 'Under 18' }).Decision, 'Decline'); assert.deepEqual(notesOf(quoted), []);
+  const numbers = await planOf([IT, ['Age', 'Decision'], ['Under 18', 'a'], ['18-60', 'b'], ['over 60', 'c'], ['Unknown', 'd'], ['Else', 'e']]); assert.deepEqual(notesOf(numbers).map(n => n.replace(/: it matches.*/, '')), ['T!A6: a text among numbers']);
+});
+
+test('"Default" as a status is a value; as the line for every other request it is said', async () => {
+  const p = await planOf([IT, ['Loan status', 'Decision'], ['Current', 'Approve'], ['Overdue', 'Refer'], ['Default', 'Decline']]); assert.deepEqual(['Default', 'Closed'].map(s => answer(p, { Loan_status: s }).Decision), ['Decline', undefined]); assert.match(saidOf(p, 'T!A5'), /read as the value "Default"/);
+  const two = await planOf([IIT, ['Account', 'Score', 'Decision'], ['Current', '>= 600', 'Approve'], ['Default', '-', 'Decline'], ['Current', '< 600', 'Refer']]); assert.equal(answer(two, { Account: 'Closed', Score: 700 }).Decision, undefined, 'the other values speak of a status'); assert.equal(answer(two, { Account: 'Current', Score: 500 }).Decision, 'Refer');
+  const other = await planOf([IT, ['Segment', 'Decision'], ['Gold', 'Approve'], ['Default', 'Refer'], ['Else', 'Decline']]); assert.deepEqual(['Default', 'x'].map(Segment => answer(other, { Segment }).Decision), ['Refer', 'Decline'], 'another line is for every other request');
+  for (const title of ['Segment', 'Marital status']) { const rest = await planOf([IT, [title, 'Decision'], ['Gold', 'Approve'], ['Default', 'Decline']]); assert.equal(answer(rest, { [rest.tables[0].columns[0].path]: 'x' }).Decision, 'Decline'); assert.match(saidOf(rest, 'T, row 4: Default'), /when no other line does/); }
+});
+
+test('a year or a number of days ago beside a real day speaks of days', async () => {
+  const p = await planOf([IT, ['Opened', 'Decision'], [at(2024, 1, 15), 'Approve'], ['before 2023', 'Refer'], ['Else', 'Decline']]); assert.deepEqual(['2024-01-15', '2022-01-15', '2023-05-01'].map(Opened => answer(p, { Opened }).Decision), ['Approve', 'Refer', 'Decline']); assert.match(saidOf(p, 'T!A4'), /year among days/); assert.equal(saidOf(p, 'T!A3'), '');
+  const q = await planOf([IT, ['Opened', 'Decision'], [at(2024, 1, 15), 'Approve'], ['>= 90 days ago', 'Refer'], ['Else', 'Decline']]); assert.deepEqual(['2024-01-15', '2099-01-01', '2020-01-01'].map(Opened => answer(q, { Opened }).Decision), ['Approve', 'Refer', 'Decline']); assert.equal(saidOf(q, 'T!A3'), '');
+  const slip = await planOf([IT, ['Days late', 'Decision'], [at(2025, 1, 5), 'a'], ['6-9', 'b']]); assert.match(rowOf(slip, 'T!A3', 'unmapped')?.note || '', /turned this cell into the date/);
+});
+
+test('two codes with a comma between them are named', async () => {
+  const p = await planOf([IT, ['Branch', 'Decision'], [103, 'Approve'], ['101,102', 'Refer'], ['Else', 'Decline']]); assert.match(saidOf(p, 'T!A4'), /read as the number 101102. For a list put a space after each comma/);
+  assert.match(saidOf(await planOf([IT, ['Branch', 'Decision'], ['101,102', 'Refer'], ['103,104', 'x']]), 'T!A3'), /1 more line says the same: A4/); assert.deepEqual(notesOf(await planOf([IT, ['Limit', 'Decision'], ['150,000', 'a'], [500, 'b'], ['1,234', 'c']])), []);
+});
+
+test('"from 20 up" says it twice, "from 20 down" turns it round', async () => {
+  for (const [c, yes, no] of [['ตั้งแต่ 20 ขึ้นไป', 20, 19], ['ตั้งแต่ 20 บาทขึ้นไป', 20, 19], ['ตั้งแต่ 20 เป็นต้นไป', 20, 19], ['from 20 up', 20, 19], ['from 20 and above', 20, 19], ['ตั้งแต่ 20 ลงไป', 20, 21], ['from 20 down', 20, 21], ['ไม่เกิน 20 ลงมา', 20, 21], ['ตั้งแต่ 20 ขึ้นไป แต่ไม่เกิน 60', 60, 61]] as [string, number, number][]) assert.equal(await decide(c, 'Score', [yes, no]), 'hit,miss', c);
+  assert.equal(await decide('ตั้งแต่ 1/1/2567 เป็นต้นไป', 'Open date', ['2024-01-01', '2023-12-31']), 'hit,miss'); assert.match(asked('ไม่ต่ำกว่า 20 ลงมา'), /^!!/);
+});
+
+test('notes of one kind are one row for a column, and what is said of whole tables comes first', async () => {
+  const n = 60, rows = Array.from({ length: n }, (_, i) => i), rate = excel.parse(await workbookText(Buffer.from(`IF,THEN\nGrade,Rate\n${rows.map(i => `G${i},${5 + i / 10}%`).join('\n')}\n`), 'a.csv')) as ExcelPlan;
+  assert.deepEqual(notesOf(rate), ['sheet1!B3: 5% is read as 0.05. 59 more lines say the same: B4, B5, B6, B7, B8, B9, B10, B11, …']); assert.equal(rate.report.find(r => r.status === 'partial')!.kind, 'outcome of the product', 'before the rows for single cells');
+  const p = await planOf([IIT, ['DTI', 'Income', 'Limit'], ...rows.map(i => [`<= ${i}%`, '-', i % 2 ? `Income * ${i}` : formula(i, '0')])]); assert.deepEqual(notesOf(p).map(x => x.replace(/ the same.*/, '')), ['T!A3: 0% is read as 0. 59 more lines say', 'T!C3: the value of the formula C9-C9, which is not worked out again. 29 more lines say', 'T!C4: worked out for each request. 29 more lines say']);
+  // another reason is another row, and a guess is named for each text
+  assert.equal(notesOf(await planOf([IT, ['Tier', 'Decision'], ['12 months', 'a'], ['24 months', 'b'], ['Gold only', 'c'], ['Silver only', 'd']])).length, 3);
+});
+
 test('thousands of texts that no other table gives are looked up, not searched one by one', () => {
   const n = 1000, rows = (head: any[], f: (i: number) => any[]) => [head, ...Array.from({ length: n }, (_, i) => f(i))]; const text = JSON.stringify({ workbook: [{ name: 'A', rows: rows(['Score', 'Grade'], i => [i, `Grade ${i}`]) }, { name: 'B', rows: rows(['Grade', 'Decision'], i => [i === 7 ? 'GRADE 7' : `class ${i}`, 'Approve']) }] });
   // counted, not timed: how often a text is put in small letters, and how often a whole column is gone through

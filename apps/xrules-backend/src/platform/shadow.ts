@@ -356,12 +356,12 @@ const HIDDEN = '••••';
 function hide(input: any, r: Reads, kept: Set<string>, at = ''): any {
   const blank = (v: any) => v === null || v === undefined || v === ''; const all = r.whole || [...r.sides].some(k => blank(getPath(input, k)) && blank(input?.[k]));
   const go = (v: any, at: string, personal: boolean): any => {
-    if (Array.isArray(v)) return v.map(x => go(x, at, personal)); if (isPlain(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, go(x, at ? `${at}.${k}` : k, personal || isPersonalKey(k))]));
+    if (Array.isArray(v)) return v.map(x => go(x, at, personal)); if (isPlain(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, go(x, at ? `${at}.${k}` : k, personal || isPersonalKey(k, x))]));
     if (!personal || blank(v)) return v; if (all || isRead(r, at)) { kept.add(at); return v; } return HIDDEN; };
-  return go(input, at, at.split('.').some(isPersonalKey));
+  return go(input, at, at.split('.').some(k => isPersonalKey(k, input)));
 }
 /** Requests as test cases of the product: the answer that was found right is what is expected, in the words of the product. A case stays when
- *  the request goes, and everybody who can open the project sees it: personal data that no rule reads is hidden, and the answer names the personal fields that stay, in the request or in what is expected (kept). */
+ *  the request goes, and everybody who can open the project sees it: it is named by its day, never by the key, which may be the applicant's name or number; personal data that no rule reads is hidden, and the answer names the personal fields that stay, in the request or in what is expected (kept). */
 export async function toCases(topicId: string, body: { ids: string[] }, user: AuthUser) {
   const t = await topicOf(topicId); const r = await runOf(t.id); if (!(await inputsSeen(user, t.id))) throw new AppError('FORBIDDEN', 'You may not see the data of these requests', 403);
   const xs = await prisma.shadowAnswer.findMany({ where: { topicId: t.id, id: { in: (body.ids || []).slice(0, 200).map(String) } } }); if (!xs.length) throw new ValidationError('Choose the requests');
@@ -378,7 +378,7 @@ export async function toCases(topicId: string, body: { ids: string[] }, user: Au
     const personal = new Set<string>(); hide(v, { ...reads, whole: true }, personal, name); if (personal.size && ours === undefined && !reads.makes.has(name) && !reads.makes.has(name.split('.')[0])) return [];
     personal.forEach(p => kept.add(p)); return [[name, v]];
   }));
-  const made = await (await import('./topic-run.js')).importCases({ topicId: t.id, rows: xs.map(x => ({ name: `Old system ${x.key || x.at.toISOString().slice(0, 16).replace('T', ' ')} ${x.key ? '' : x.id.slice(-4)}`.trim(), input: inputOf(x), expected: expected(x) })) }, user);
+  const made = await (await import('./topic-run.js')).importCases({ topicId: t.id, rows: xs.map(x => ({ name: `Old system ${x.at.toISOString().slice(0, 16).replace('T', ' ')} ${x.id.slice(-6)}`, input: inputOf(x), expected: expected(x) })) }, user);
   return { ...made, kept: [...kept].sort() };
 }
 /** The differences as a workbook, without the data of the requests. */

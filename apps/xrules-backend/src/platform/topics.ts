@@ -383,14 +383,14 @@ export async function readiness(id: string, user: AuthUser) {
   else if (own.total > (own.run ?? own.total)) blocks.push(`${own.total - own.run} of ${own.total} test cases were not run yet`);
   else if (tests.pass < tests.total) blocks.push(`${tests.total - tests.pass} of ${tests.total} test cases fail`);
   const drafts = ds.filter(d => d.status !== 'published' && d.reviewState !== 'PENDING');
-  // the cases of the product have to run on all that changed as it is now, also where it has cases of its own. What has none and no step runs is left out, and named: nobody could approve it
-  const { productCases } = await import('./testing.js');
-  const by = drafts.length ? await productCases(t.id, drafts.map(d => d.id)) : null; const aside = drafts.filter(d => by && !d.tests.total && !by.runs.has(d.id)); const changed = drafts.filter(d => !aside.includes(d));
-  const left = aside.map(d => ({ id: d.id as string, name: d.name as string, why: 'no step runs it, so it needs test cases of its own' }));
-  if (by?.runs.size && by.old && tests.total && own.total === (own.run ?? own.total)) blocks.push(`${by.old} of ${tests.total} test cases were not run since the last change`);
-  const waiting = ds.filter(d => d.reviewState === 'PENDING');
   // its steps, settings, reasons and lists wait for approval as one item of their own; changed after it was asked for, it is asked for again
   const itself = { changed: t.approval.changed && !(t.approval.review && await asAskedNow(t.approval.review.id, id)), changes: t.approval.changes as string[], review: t.approval.review?.id ?? null };
+  // the cases of the product have to run on all of it as it is now, also where a step has cases of its own. What has none and no step runs is left out, and named: nobody could approve it
+  const { productCases } = await import('./testing.js');
+  const by = drafts.length || itself.changed ? await productCases(t.id, drafts.map(d => d.id), true) : null; const aside = drafts.filter(d => by && !d.tests.total && !by.runs.has(d.id)); const changed = drafts.filter(d => !aside.includes(d));
+  const left = aside.map(d => ({ id: d.id as string, name: d.name as string, why: 'no step runs it, so it needs test cases of its own' }));
+  if (by?.old && (by.runs.size || itself.changed) && tests.total && own.total === (own.run ?? own.total)) blocks.push(`${by.old} of ${tests.total} test cases were not run since the last change`);
+  const waiting = ds.filter(d => d.reviewState === 'PENDING');
   if (!changed.length && !itself.changed) blocks.push(waiting.length || itself.review ? 'already waiting for approval' : left.length ? left.map(d => `"${d.name}": ${d.why}`).join('; ') : 'nothing changed since it went live');
   return { canSubmit: !blocks.length, blocks, tests, changed: changed.map(d => d.id), waiting: waiting.map(d => d.id), left, product: itself };
 }

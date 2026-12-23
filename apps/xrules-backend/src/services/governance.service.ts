@@ -382,6 +382,11 @@ export async function approvalGate(r: any, user: AuthUser, workspaceId: string, 
       else if (tests.passed < tests.total) blocks.push(`${tests.total - tests.passed} of ${tests.total} test cases fail`);
     }
   }
+  // the steps, settings, reasons and lists of a product: its cases ran on them as they are now. One without cases is asked for them when it is sent
+  if (r.targetType === 'topic' && process.env.XRULES_TEST_GATE !== 'off') {
+    const { total, passed, old } = await (await import('../platform/testing.js')).productCases(r.targetId, [], true); if (total) tests = { total, passed, of: { type: 'topic', id: r.targetId }, old };
+    if (old) blocks.push(`${old} of ${total} test cases of the product were not run on this change yet`); else if (passed < total) blocks.push(`${total - passed} of ${total} test cases fail`);
+  }
   if (!(await asSent(r))) blocks.push('it changed after it was submitted; withdraw and submit again');
   if (r.targetType === 'experiment') {
     const s: any = r.snapshot || {}; const e = await prisma.experiment.findUnique({ where: { id: r.targetId }, select: { changes: true, settings: true, deletedAt: true } });

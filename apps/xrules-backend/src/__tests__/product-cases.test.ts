@@ -12,6 +12,10 @@ import { importCases } from '../platform/topic-run.js';
 import { runAllTests } from '../services/testcases.service.js';
 
 for (const k of ['$queryRaw', '$queryRawUnsafe', '$executeRaw', '$executeRawUnsafe']) Object.defineProperty(prisma, k, { value: async () => [], configurable: true });   // no database is reached
+// the newest version of each rule, which serving asks for
+for (const [t, k] of [['ruleVersion', 'ruleId'], ['flowVersion', 'flowId']] as const) Object.assign((prisma as any)[t], { groupBy: async (a: any) => {
+  const m = new Map<string, number>(); for (const r of await (prisma as any)[t].findMany({ where: a.where })) m.set(r[k], Math.max(m.get(r[k]) ?? 0, r.version));
+  return [...m].map(([id, version]) => ({ [k]: id, _max: { version } })); } });
 beforeEach(reset);
 const asked = <T>(x: T): T => { for (const r of db('reviewRequest')) r.status ??= 'PENDING'; return x; };   // as the database fills it in
 const at = () => ({ createdAt: new Date(), updatedAt: new Date() }); const get = (t: string, id: string) => db(t).find(r => r.id === id);
@@ -140,4 +144,98 @@ test('a case edited while it runs does not keep the result of what it was', asyn
   Object.assign((prisma as any).topic, { findFirst: async (a: any) => { if (!edited) { edited = true; await testing.updateCase('c1', { input: { score: 5 } }, ann); } return find(a); } });
   try { await testing.runForTarget('topic', 't1', 'ann'); } finally { Object.assign((prisma as any).topic, { findFirst: find }); }
   assert.deepEqual([edited, c.input, c.lastStatus, c.lastResult], [true, { score: 5 }, 'PENDING', null]); await testing.runForTarget('topic', 't1', 'ann'); assert.equal(c.lastStatus, 'PASS');
+});
+
+// ---- what a run reads beside its rules and flows
+const table = (cell: string, o: any = {}) => ({ hitPolicy: 'FIRST', inputs: [{ name: 'score', type: 'number' }], outputs: [{ name: 'decision', type: 'string' }], rules: [{ inputs: [cell], outputs: ['Approve'] }, { inputs: ['-'], outputs: ['Decline'] }], ...o });
+const eq = (value: any, path = 'decision') => [{ kind: 'equals', path, value }];
+const setting = (id: string, name: string, values: any, o: any = {}) => db('productSetting').push({ id, projectId: 'p1', name, values, tunable: false, deletedAt: null, ...at(), ...o });
+/** One draft step in the product, and one case of the product. */
+function one(type: string, definition: any, expectations: any[], input: any = { score: 700 }) { product(); db('rule').splice(0); script('step', '', { type, definition }); Object.assign(get('testCase', 'c1'), { input, expectations }); return [person('ann'), person('bob', 'ADMIN')]; }
+const run = () => testing.runForTarget('topic', 't1', 'ann').then(r => r.passed === r.total); const old = async () => (await testing.productCases('t1', ['step'])).old;
+const BLOCKED = ['1 of 1 test cases were not run since the last change'];
+
+test('a setting that changed after the run makes its result old, up to approval; what the run did not read does not', async () => {
+  const [ann, bob] = one('DECISION_TABLE', table('>= Min score of this product'), eq('Approve')); setting('a', 'Min score', { Loan: 600, Card: 1 }); setting('b', 'Score', { Loan: 5 }); assert.equal(await run(), true); assert.deepEqual((await topics.readiness('t1', ann)).blocks, []);
+  get('productSetting', 'a').values = { Loan: 600, Card: 2 }; get('productSetting', 'b').values = { Loan: 6 }; assert.equal(await old(), 0, 'the column of another product, and a shorter name in the longer one');
+  const id = await ask('step', ann); get('rule', 'step').reviewState = 'NONE'; get('productSetting', 'a').values = { Loan: 800 }; assert.deepEqual((await topics.readiness('t1', ann)).blocks, BLOCKED);
+  assert.ok((await gov.gate(id, bob)).blocks.includes('1 of 1 test cases of the product were not run on this change yet')); await assert.rejects(gov.decide(id, 'APPROVED', undefined, bob), /not run on this change/);
+  assert.equal(await run(), false); assert.equal(await old(), 0);
+  // a case that names its product reads the column of that one
+  get('testCase', 'c1').input = { score: 700, product: 'Card' }; get('productSetting', 'a').values = { Loan: 1, Card: 600 }; assert.equal(await run(), true); get('productSetting', 'a').values = { Loan: 2, Card: 600 }; assert.equal(await old(), 0); get('productSetting', 'a').values = { Loan: 2, Card: 800 }; assert.equal(await old(), 1);
+});
+
+test('a setting behind a call counts for the product the call may run for', async () => {
+  one('SCRIPT', { source: 'return await DR.solve("inner", input)' }, eq('Approve')); script('inner', '', { type: 'DECISION_TABLE', definition: table('>= Min score of this product') }); setting('a', 'Min score', { Loan: 600, Card: 1 });
+  assert.equal(await run(), true, JSON.stringify(get('testCase', 'c1').lastResult)); get('productSetting', 'a').values = { Loan: 600, Card: 2 }; assert.equal(await old(), 0); get('productSetting', 'a').values = { Loan: 601, Card: 2 }; assert.equal(await old(), 1);
+  // the script names a product itself: it may be any of them
+  get('rule', 'step').definition = { source: 'return await DR.solve("inner", {\nproduct: "Card", score: input.score })' }; assert.equal(await run(), true); get('productSetting', 'a').values = { Loan: 601, Card: 900 }; assert.equal(await old(), 1);
+  // the same for a rule tested by its own cases
+  db('testCase').push({ id: 'own', projectId: 'p1', targetType: 'rule', targetId: 'inner', ruleId: 'inner', name: 'own', input: { score: 700 }, expectations: eq('Approve'), lastStatus: 'PENDING', deletedAt: null, ...at() });
+  await testing.runCase('own'); const own = async () => (await testing.ownCases('rule', 'inner')).old; assert.equal(await own(), 0); get('productSetting', 'a').values = { Loan: 601, Card: 5 }; assert.equal(await own(), 0); get('productSetting', 'a').values = { Loan: 800 }; assert.equal(await own(), 1);
+});
+
+test('a list, a word or a reason that changed after the run makes its result old; others do not', async () => {
+  const lines = [{ inputs: ['GROUP:Good'], outputs: ['Approve'], reasons: ['R1'], note: 'R3' }, { inputs: ['-'], outputs: ['Decline'], reasons: ['R10'] }]; one('DECISION_TABLE', table('', { inputs: [{ name: 'area', type: 'string' }], rules: lines }), eq('Approve'), { area: 'A' });
+  const list = (id: string, word: string) => { db('valueSet').push({ id, projectId: 'p1', name: id, columns: [], rows: [{ code: 'A' }, { code: 'B' }], groups: { Good: ['A'], Far: ['B'] }, deletedAt: null, ...at() }); db('vocabularyTerm').push({ id: `w-${id}`, projectId: 'p1', term: word, path: word, type: 'string', valueSetId: id, aggregate: null, deletedAt: null, ...at() }); };
+  list('areas', 'area'); list('towns', 'town'); get('valueSet', 'towns').groups = { Far: ['B'] }; const reason = (code: string, priority: number) => db('reasonCode').push({ id: code, projectId: 'p1', code, text: code, outcome: 'Refer', result: null, priority, deletedAt: null, ...at() }); reason('R1', 1); reason('R3', 3); reason('R100', 100);
+  assert.equal(await run(), true, JSON.stringify(get('testCase', 'c1').lastResult));
+  get('valueSet', 'areas').groups = { Good: ['A'], Far: [] }; get('valueSet', 'towns').rows = []; get('reasonCode', 'R3').priority = 4; get('reasonCode', 'R100').outcome = 'Decline'; get('vocabularyTerm', 'w-towns').path = 'city'; reason('R7', 7); assert.equal(await old(), 0, 'none of these is read');
+  const undo: [string, string, any][] = [['valueSet', 'areas', { groups: { Good: ['B'] } }], ['valueSet', 'areas', { rows: [{ code: 'B' }] }], ['reasonCode', 'R1', { outcome: 'Decline' }], ['reasonCode', 'R1', { deletedAt: new Date() }], ['vocabularyTerm', 'w-areas', { valueSetId: null }]];
+  for (const [t, id, now] of undo) { const was = { ...get(t, id) }; Object.assign(get(t, id), now); assert.equal(await old(), 1, `${t} ${JSON.stringify(now)}`); Object.assign(get(t, id), was); assert.equal(await old(), 0); }
+  // a script that puts its reasons together may raise any; one that names them raises these
+  Object.assign(get('rule', 'step'), { type: 'SCRIPT', definition: { source: 'return { decision: "Approve", reasons: ["R" + input.n] }' } }); await run(); get('reasonCode', 'R7').priority = 8; assert.equal(await old(), 1);
+  get('rule', 'step').definition = { source: 'return { decision: "Approve", reasons: ["R1"] } // R7' }; await run(); get('reasonCode', 'R7').priority = 9; assert.equal(await old(), 0); get('reasonCode', 'R1').priority = 9; assert.equal(await old(), 1);
+});
+
+test('a counted word is followed to what it counts', async () => {
+  one('DECISION_TABLE', table('', { inputs: [{ name: '@late', type: 'number' }], rules: [{ inputs: ['>= 1'], outputs: ['Decline'] }, { inputs: ['-'], outputs: ['Approve'] }] }), eq('Decline'), { loans: [{ kind: 'A' }] });
+  const word = (path: string, o: any = {}) => db('vocabularyTerm').push({ id: path, projectId: 'p1', term: path, path, type: 'string', valueSetId: null, aggregate: null, deletedAt: null, ...at(), ...o }); db('valueSet').push({ id: 'k', projectId: 'p1', name: 'Kinds', columns: [], rows: [{ code: 'A' }], groups: { Bad: ['A'], Fine: [] }, deletedAt: null, ...at() });
+  word('loans[].kind', { valueSetId: 'k' }); word('@late', { aggregate: { fn: 'count', list: 'loans[]', where: { field: 'loans[].kind', cell: 'GROUP:Bad' } } }); assert.equal(await run(), true, JSON.stringify(get('testCase', 'c1').lastResult));
+  get('valueSet', 'k').groups = { Bad: ['A'], Fine: ['B'] }; assert.equal(await old(), 0); get('valueSet', 'k').groups = { Bad: ['B'] }; assert.equal(await old(), 1); get('valueSet', 'k').groups = { Bad: ['A'] }; get('vocabularyTerm', '@late').aggregate.fn = 'sum'; assert.equal(await old(), 1);
+});
+
+test('the order of the steps and the settings of the product count; the name of a step does not', async () => {
+  const [ann, bob] = one('SCRIPT', { source: 'return { n: 1 }' }, eq(2, 'n')); script('b', 'return { n: 2 }'); const stages = (...l: string[][]) => { get('topic', 't1').stages = l.map((items, i) => ({ id: `s${i}`, name: `S${i}`, items })); }; stages(['step', 'b']); assert.equal(await run(), true);
+  get('topic', 't1').stages[0].name = 'Other'; get('topic', 't1').stages.push({ id: 'z', name: 'Empty', items: [] }); Object.assign(get('topic', 't1'), { name: 'Loans', description: 'x' }); assert.equal(await old(), 0); const id = await ask('step', ann); get('rule', 'step').reviewState = 'NONE';
+  for (const l of [[['b', 'step']], [['step']]]) { stages(...l); assert.equal(await old(), 1); assert.ok((await topics.readiness('t1', ann)).blocks.includes(BLOCKED[0])); await assert.rejects(gov.decide(id, 'APPROVED', undefined, bob), /not run on this change/); }
+  stages(['step', 'b']); assert.equal(await old(), 0); script('new', 'return {}'); assert.equal(await old(), 0, 'no step holds it'); for (const settings of [{ noReason: { outcome: 'Refer' } }, { decisionDate: '2025-01-01' }, { outcomes: [{ name: 'Approve', sentAs: 'A', priority: 1 }] }]) { get('topic', 't1').settings = settings; assert.equal(await old(), 1, JSON.stringify(settings)); }
+  // a case with a day of its own does not read the one of the product
+  get('testCase', 'c1').input = { _decisionDate: '2024-01-01' }; get('topic', 't1').settings = { decisionDate: '2025-01-01' }; await run(); get('topic', 't1').settings = { decisionDate: '2025-02-01' }; assert.equal(await old(), 0);
+});
+
+test('a live product of which only a setting, a list or the order changed is approved on results of that change', async () => {
+  const pl = await import('../platform/product-live.js'); const [ann, bob] = one('DECISION_TABLE', table('>= Min score of this product'), eq('Approve')); script('b', 'return { n: 2 }'); script('c', 'return { n: 3 }'); Object.assign(get('topic', 't1'), { stages: [{ id: 's', name: 'Decide', items: ['step', 'b', 'c'] }], approved: { before: '2020-01-01T00:00:00.000Z' }, approvedVersion: 0 }); setting('a', 'Min score', { Loan: 600 });
+  for (const r of db('rule')) { r.status = 'PUBLISHED'; db('ruleVersion').push({ id: `v-${r.id}`, ruleId: r.id, version: 1, status: 'PUBLISHED', definition: r.definition, inputSchema: null, outputSchema: null, ruleVariables: null, createdAt: new Date() }); } assert.equal(await run(), true); await pl.keepLive('p1', 't1');
+  const send = async () => asked(await gov.submit({ targetType: 'topic', targetId: 't1' }, ann)).id; const withdraw = () => { for (const r of db('reviewRequest')) r.status = 'WITHDRAWN'; };
+  get('productSetting', 'a').values = { Loan: 800 }; let ready = await topics.readiness('t1', ann); assert.deepEqual([ready.canSubmit, ready.product.changed, ready.blocks], [false, true, BLOCKED]);
+  let id = await send(); assert.deepEqual([(await gov.gate(id, bob)).tests, (await gov.gate(id, bob)).blocks], [{ total: 1, passed: 0, of: { type: 'topic', id: 't1' }, old: 1 }, ['1 of 1 test cases of the product were not run on this change yet']]); await assert.rejects(gov.decide(id, 'APPROVED', undefined, bob), /not run on this change/);
+  assert.equal(await run(), false); assert.deepEqual((await gov.gate(id, bob)).blocks, ['1 of 1 test cases fail']); withdraw(); get('productSetting', 'a').values = { Loan: 600 };
+  assert.equal(await run(), true); get('topic', 't1').stages = [{ id: 's', name: 'Decide', items: ['step', 'c', 'b'] }]; ready = await topics.readiness('t1', ann); assert.deepEqual([ready.product.changed, ready.blocks], [true, BLOCKED]); assert.equal(await run(), true); assert.equal((await topics.readiness('t1', ann)).canSubmit, true);
+  id = await send(); assert.deepEqual((await gov.gate(id, bob)).blocks, []); await gov.decide(id, 'APPROVED', undefined, bob); assert.equal(get('reviewRequest', id).status, 'APPROVED');
+});
+
+test('the questions to the database do not grow with the number of cases', async () => {
+  const asks = async (n: number) => { reset(); one('DECISION_TABLE', table('>= Min score of this product', { rules: [{ inputs: ['>= Min score of this product'], outputs: ['Approve'], reasons: ['R1'] }] }), eq('Approve')); setting('a', 'Min score', { Loan: 600, Card: 600 }); const c = get('testCase', 'c1');
+    for (let i = 0; i < n; i++) db('testCase').push({ ...structuredClone(c), id: `n${i}`, name: `n${i}`, input: { score: 700, product: i % 2 ? 'Card' : 'Loan' } }); await run(); let q = 0; const back: (() => void)[] = [];
+    for (const t of ['rule', 'flow', 'topic', 'testCase', 'productSetting', 'valueSet', 'vocabularyTerm', 'reasonCode', 'ruleVersion', 'flowVersion']) for (const m of ['findMany', 'findFirst', 'findUnique']) { const was = (prisma as any)[t][m]; back.push(() => { (prisma as any)[t][m] = was; }); (prisma as any)[t][m] = (a: any) => { q++; return was(a); }; }
+    try { assert.deepEqual(await testing.productCases('t1', ['step']), { runs: new Set(['step']), total: n + 1, old: 0, passed: n + 1 }); } finally { back.forEach(f => f()); } return q; };
+  const few = await asks(2); assert.equal(await asks(40), few); assert.ok(few < 20, String(few));
+});
+
+test('a test run reads a flow itself, not the copy this server remembers', async () => {
+  const graph = (type: string, data: any) => ({ nodes: [{ id: 'i', type: 'input' }, { id: 'x', type, data }, { id: 'o', type: 'output' }], edges: [{ id: 'a', source: 'i', target: 'x' }, { id: 'b', source: 'x', target: 'o' }] }); const set = (value: number) => graph('setValues', { fields: [{ name: 'n', value }] });
+  person('ann', 'ADMIN'); const flow = (id: string, g: any) => { db('flow').push({ id, slug: id, alias: null, projectId: 'p1', topicId: null, name: id, kind: 'DECISION', status: 'PUBLISHED', reviewState: 'NONE', version: 1, graph: g, tags: [], ...at() }); db('flowVersion').push({ id: `v-${id}`, flowId: id, version: 1, status: 'PUBLISHED', graph: g, ...at() }); }; flow('main', set(1)); flow('sub', set(1));
+  flow('calls', graph('callDecisionFlow', { flow: 'sub' }));
+  const kase = (id: string, targetType: string, targetId: string) => db('testCase').push({ id, projectId: 'p1', targetType, targetId, ruleId: targetType === 'rule' ? targetId : null, name: id, input: {}, expectations: [{ kind: 'max_ms', value: 100000 }], lastStatus: 'PENDING', deletedAt: null, ...at() }); kase('f', 'decision_flow', 'main'); kase('r', 'decision_flow', 'calls');
+  const n = async (id: string) => { await testing.runCase(id); const out = JSON.stringify(get('testCase', id).lastResult.output); return Number(/"n":(\d+)/.exec(out)?.[1] ?? assert.fail(out + get('testCase', id).lastResult.checks?.[0]?.message)); };
+  assert.deepEqual([await n('f'), await n('r')], [1, 1]); get('flow', 'main').graph = set(2); get('flowVersion', 'v-sub').graph = set(2);   // as another copy of the server saves them
+  assert.deepEqual([await n('f'), await n('r')], [2, 2]); assert.deepEqual([(await testing.ownCases('decision_flow', 'main')).old, (await testing.ownCases('decision_flow', 'calls')).old], [0, 0]);
+});
+
+test('a product behind a rule runs its working copy in a test of the rule, as its mark says', async () => {
+  product(); const v = (id: string, source: string) => { get('rule', id).status = 'PUBLISHED'; db('ruleVersion').push({ id: `v-${id}`, ruleId: id, version: 1, status: 'PUBLISHED', definition: { source }, inputSchema: null, outputSchema: null, ruleVariables: null, ...at() }); }; get('rule', 'step').definition = { source: 'return { n: 2 }' }; v('step', 'return { n: 1 }'); v('called', 'return {}'); v('aside', 'return {}');
+  script('calls', '', { topicId: null, type: 'RULE_FLOW', definition: { nodes: [{ id: 'i', type: 'input' }, { id: 'x', type: 'topicCall', data: { topicId: 't1' } }, { id: 'o', type: 'output' }], edges: [{ id: 'a', source: 'i', target: 'x' }, { id: 'b', source: 'x', target: 'o' }] } });
+  db('testCase').push({ id: 'r', projectId: 'p1', targetType: 'rule', targetId: 'calls', ruleId: 'calls', name: 'r', input: {}, expectations: [], lastStatus: 'PENDING', deletedAt: null, ...at() });
+  await testing.runCase('r'); assert.match(JSON.stringify(get('testCase', 'r').lastResult), /"n":2/);
 });

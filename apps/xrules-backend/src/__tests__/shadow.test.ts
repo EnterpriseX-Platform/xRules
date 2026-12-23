@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { db, person, reset } from './fakes.js';
 import { prisma } from '../config/database.js';
 import * as sh from '../platform/shadow.js';
-import { isPersonalKey } from '../platform/sim-agg.js';
+import { isPersonalKey, maskRow } from '../platform/sim-agg.js';
 import { onItsDay } from '../platform/migrate/index.js';
 
 for (const k of ['$queryRaw', '$queryRawUnsafe', '$executeRaw', '$executeRawUnsafe']) Object.defineProperty(prisma, k, { value: async () => [], configurable: true });   // no database is reached
@@ -202,4 +202,18 @@ test('a case that says when it was decided is decided on the day it was here', (
   const zone = process.env.TZ; process.env.TZ = 'Asia/Bangkok'; const day = (at: string, input: any = {}) => (onItsDay({ input, expected: {}, at }).input as any)._decisionDate;
   try { assert.deepEqual(['2025-03-01T18:00:00Z', '2025-03-01T09:00:00Z', '2025-03-01', '2025-03-01T23:30:00', 'soon'].map(x => day(x)), ['2025-03-02', '2025-03-01', '2025-03-01', '2025-03-01', undefined]); assert.equal(day('2025-03-01T18:00:00Z', { _decisionDate: '2024-01-01' }), '2024-01-01'); }
   finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
+});
+
+test('a test case is named by the day of the request, never by its key: that may be a name or a citizen number', async () => {
+  product(); const a = ann(); await sh.start('t1', {}, a); for (const key of ['Somchai Jaidee', '1234567890123']) await sh.record('t1', { key, at: '2025-03-01T09:30:00.000Z', input: { amount: 5 }, answer: { amount: 9 } });
+  await sh.toCases('t1', { ids: db('shadowAnswer').map(x => x.id) }, a); const names = db('testCase').map(c => c.name); assert.equal(new Set(names).size, 2, 'two requests of one minute have two names');
+  for (const n of names) { assert.match(n, /^Old system 2025-03-01 09:30 /); assert.doesNotMatch(n, /Somchai|Jaidee|1234567890123/); }
+});
+
+test('the usual headings of personal data are known, and ordinary columns stay readable', () => {
+  // the same lists are in the tests of sim/agg.rs
+  for (const k of ['เบอร์ติดต่อ', 'เลขบัตร', 'เลขที่บัตร', 'ผู้กู้', 'ผู้กู้ร่วม', 'บัตร ปชช.', 'วันเกิด', 'วัน/เดือน/ปีเกิด', 'Contact number', 'contact_no', 'ID no', 'ID No.', 'idNumber', 'Borrower', 'Co-borrower', 'Date of birth', 'birth_date', 'dateOfBirth', 'DOB', 'applicantName', 'customer name', 'home_phone', 'E-mail', 'Tel.']) assert.equal(isPersonalKey(k), true, k);
+  for (const k of ['Contact type', 'Product name', 'product_name_th', 'Account status', 'Account type', 'Borrower income', 'Borrower type', 'Campaign name', 'Branch name', 'valid_number', 'Period no', 'hotel', 'ID type', 'สินเชื่อ', 'ชื่อผลิตภัณฑ์', 'วันเกิดเหตุ', 'ประเภทบัตร', 'รายได้ผู้กู้']) assert.equal(isPersonalKey(k), false, k);
+  // a borrower with fields of its own is looked at field by field
+  const seen = maskRow({ borrower: { income: 5, name: 'x' }, Borrower: 'x', ผู้กู้: 'x' }, new Set()); assert.equal(seen.borrower.income, 5); for (const v of [seen.borrower.name, seen.Borrower, seen.ผู้กู้]) assert.notEqual(v, 'x');
 });

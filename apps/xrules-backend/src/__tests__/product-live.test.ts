@@ -16,6 +16,7 @@ import * as library from '../platform/library.js';
 import * as exp from '../platform/experiments.js';
 import { compileTopic, runTopic, standIn } from '../platform/topic-run.js';
 import { keepWhatRuns, planOrNull } from '../platform/served.js';
+import { forgetEnvironments, servingPin } from '../platform/units.js';
 import { areaOf } from '../services/access.service.js';
 
 // the newest version of each rule, which serving asks for
@@ -45,7 +46,8 @@ const changes = async (id = 't1') => (await live.productChanged(id)).changes;
 let cp: any, appr: any, arch: any, risk: any;
 
 beforeEach(() => {
-  reset(); process.env.XRULES_REQUIRE_REVIEW = ''; delete process.env.XRULES_ENV;
+  // an environment is remembered for three seconds: the release of one test would answer the next ones, or not be seen in its own
+  reset(); forgetEnvironments(); process.env.XRULES_REQUIRE_REVIEW = ''; delete process.env.XRULES_ENV;
   [cp, appr, arch, risk] = ['cp', 'appr', 'arch', 'risk'].map(x => person(x));
   setTeams([['Credit Policy', 'cp'], ['Policy Approver', 'appr'], ['Architecture', 'arch'], ['Risk Modeling', 'risk']].map(([name, m]) => ({ name, members: [m] })));
   approval(true);
@@ -214,10 +216,10 @@ test('with a release of the whole project live, a step moved out goes on and one
   Object.assign(T(), { shape: 'questions' }); rule('late', null, calc('late', '1')); publish('late');
   const rules = ['ko', 'calc', 'late'].map(k => ({ key: k, definition: structuredClone(row('rule', k).definition) }));
   db('release').push({ id: 'all', projectId: 'p1', name: 'R1', status: 'PUBLISHED', manifest: { bundle: { parts: { rules, flows: [] } } }, ...now() }); db('environment').push({ id: 'env-all', projectId: 'p1', slug: 'uat', name: 'UAT', releaseId: 'all', overrides: null, ...now() });
-  const { servingPin } = await import('../platform/units.js'); const served = () => servingPin.run({ environment: 'UAT' }, ask);
+  const served = () => servingPin.run({ environment: 'UAT' }, ask); assert.equal((await planOrNull(T()))!.release?.name, 'R1');
   const before = await served(); assert.equal(before.ko, true); const boss = person('boss', 'ADMIN');
   await topics.assign({ topicId: null, kind: 'rule', id: 'ko' }, boss); await topics.assign({ topicId: 't1', kind: 'rule', id: 'late' }, boss);
-  ((await import('../platform/units.js')) as any).invalidateUnits?.(); assert.deepEqual(await served(), before);
+  forgetEnvironments(); assert.deepEqual(await served(), before);
 });
 
 test('an older release brings no step back into the approved product', async () => {

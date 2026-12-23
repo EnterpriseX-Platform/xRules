@@ -144,7 +144,8 @@ const groupOf = (name: string) => (String(name).match(/^\D*?(?=\s*\d|$)/)?.[0] |
 export async function compare(topicId: string, body: { base64?: string; fileName?: string; cases?: OldCase[]; fields?: string[]; keep?: boolean }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
   await assertEditItem('topic', t.id, user);
-  const cases: OldCase[] = ((typeof body.base64 === 'string' ? casesFrom(await textOf(body)) : Array.isArray(body.cases) ? body.cases : []) as OldCase[]).slice(0, 2000).map(onItsDay); if (!cases.length) throw new ValidationError('No cases');
+  const paths = async () => (await prisma.vocabularyTerm.findMany({ where: { projectId: t.projectId }, select: { path: true } })).map((x: any) => String(x.path));
+  const cases: OldCase[] = ((typeof body.base64 === 'string' ? casesFrom(await textOf(body), await paths()) : Array.isArray(body.cases) ? body.cases : []) as OldCase[]).slice(0, 2000).map(onItsDay); if (!cases.length) throw new ValidationError('No cases');
   const { runTopic, importCases } = await import('../topic-run.js');
   const rows: any[] = []; const byField = new Map<string, { pass: number; total: number }>(), groups = new Map<string, { cases: number; allPass: number; checks: number; pass: number }>();
   const started = Date.now();

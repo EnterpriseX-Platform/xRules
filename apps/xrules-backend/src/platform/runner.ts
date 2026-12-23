@@ -2,7 +2,7 @@ import { cuid } from '../utils/cuid.js';
 // Runs published artifacts. Every call uses one fixed version per flow and records an Execution
 // with findings, lineage and (sampled) Rule Trace. Used by the API gateway, triggers, bulk runs,
 // test cases and challenger runs.
-import crypto from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { prisma } from '../config/database.js';
 import { runFlow, type TraceStep } from '../services/flow-runtime.service.js';
 import { canOpen, deeper, resolveRef, type Run } from './scope.js';
@@ -13,14 +13,18 @@ import { productIn, sampledTrace, underRecord } from './decision-record.js';
 import { AppError } from '../utils/errors.js';
 
 // ---- artifact cache: published flow graph by flow id → { version, graph }
-const artifactCache = new Map<string, { at: number; version: number; graph: any; slug: string; name: string; projectId: string; kind: string; id: string }>();
+type Artifact = { at: number; version: number; graph: any; slug: string; name: string; projectId: string; kind: string; id: string };
+const artifactCache = new Map<string, Artifact>();
 const ARTIFACT_TTL = 30_000;
+/** A run of a test case is kept with the content it ran on, so it reads every flow itself, once: another copy of the API may have saved one that this copy still remembers. */
+const readAnew = new AsyncLocalStorage<Map<string, Artifact>>();
+export const freshly = <T>(fn: () => T): T => readAnew.run(new Map(), fn);
 
 export function invalidateArtifacts() { artifactCache.clear(); }
 
 export async function loadFlow(projectId: string, slugOrId: string, opts: { version?: number; draft?: boolean; graph?: any } = {}) {
   const ck = `${projectId}|${slugOrId}|${opts.version ?? (opts.draft ? 'draft' : 'live')}`;
-  const c = opts.graph ? null : artifactCache.get(ck);
+  const kept = readAnew.getStore() ?? artifactCache; const c = opts.graph ? null : kept.get(ck);
   if (c && Date.now() - c.at < ARTIFACT_TTL) return c;
   const flow = await resolveRef<any>('flow', projectId, slugOrId);   // same project, then elsewhere in the tenant
   if (!flow) throw new UnknownReferenceError('Flow', slugOrId);
@@ -32,7 +36,7 @@ export async function loadFlow(projectId: string, slugOrId: string, opts: { vers
     graph = v.graph; version = v.version;
   }
   const art = { at: Date.now(), version, graph, slug: flow.slug, name: flow.name || flow.slug, projectId: flow.projectId, kind: flow.kind, id: flow.id };
-  if (!opts.graph) artifactCache.set(ck, art);
+  if (!opts.graph) kept.set(ck, art);
   return art;
 }
 

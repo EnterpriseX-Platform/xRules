@@ -24,16 +24,28 @@ export const getPath = (o: any, p: string) => { let v = o; for (const k of p.spl
 const num = (v: any): number | null => { const x = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN; return Number.isFinite(x) ? x : null; };
 const add = (m: Record<string, number>, k: string, by = 1) => { m[k] = (m[k] || 0) + by; };
 
-/** the same in Thai: name (also surname), telephone, mobile, e-mail, address, citizen, passport, account number, taxpayer */
-const THAI = /ชื่อ|นามสกุล|โทร|มือถือ|อีเมล|ที่อยู่|ประชาชน|หนังสือเดินทาง|เลข(ที่)?บัญชี|ผู้เสียภาษี/;
-/** a field that holds personal data, by its name (applicantName, id_card, e-mail, homePhone …); the engine uses the same test (is_personal_key in sim/agg.rs) */
-export const isPersonalKey = (k: string) => /name|surname|idcard|citizen|nationalid|passport|phone|mobile|email|address|accountno|accountnumber|taxid/.test(k.toLowerCase().replace(/[^a-z0-9]/g, '')) || /(^|_|\b)tel($|_|\b)/i.test(k) || THAI.test(k.normalize('NFC').replace(/[\s_.-]/g, ''));
+/** The words of a field name, "homePhone" and "home_phone" as "home phone"; and as it is written, for a name in one piece ("IDnumber"). */
+const spelt = (k: string) => [k.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2'), k].map(x => x.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim());
+/** The name of a thing is the name of nobody. */
+const THINGS = /(product|campaign|project|bank|branch|field|rule|model|\bplan|\bfile) ?names?\d*\b/g;
+const PERSONAL = /name(s|th|en)?\d*\b|\bid card|idcard|citizen|national ?id|pass ?port|phone|mobile|\be mail|email|address|account ?(no|number)s?\d*\b|tax ?id|\b(tel|(tel|contact|id) ?(no|number)s?)\d*\b|\b(dateof)?birth|\bdob\b/;
+/** the same in Thai: name (also surname), telephone, mobile, number (of a telephone), e-mail, address, citizen, card number, passport, account number, taxpayer, day of birth; not the
+ *  name of a thing, "credit" (which holds the letters of "name") or the day something happened */
+const THAI = /ชื่อ|นามสกุล|โทร|มือถือ|เบอร์|อีเมล|ที่อยู่|ประชาชน|ปชช|เลข(ที่)?บัตร|หนังสือเดินทาง|เลข(ที่)?บัญชี|ผู้เสียภาษี|(วัน|ปี)เกิด/, THAI_THINGS = /เชื่อ|ชื่อ(ผลิตภัณฑ์|สินค้า|โครงการ|ธนาคาร|สาขา)|วันเกิดเหตุ/g;
+/** a person by what he is: holds a name when it is the whole heading and no object with fields of its own ("Borrower", not "Borrower income") */
+const PERSON = /^(co ?)?borrowers? ?\d*$/, THAI_PERSON = /^ผู้กู้(ร่วม|หลัก)?\d*$/;
+const hasFields = (v: any): boolean => (Array.isArray(v) ? v.some(hasFields) : !!v && typeof v === 'object');
+/** a field that holds personal data, by its name (applicantName, id_card, e-mail, homePhone …) and, where it is known, its value; the engine uses the same test (is_personal_key in sim/agg.rs) */
+export function isPersonalKey(k: string, v?: any): boolean {
+  const en = spelt(k), th = k.normalize('NFC').replace(/[\s_.-]/g, '');
+  return en.some(x => PERSONAL.test(x.replace(THINGS, ' '))) || THAI.test(th.replace(THAI_THINGS, ' ')) || ((en.some(x => PERSON.test(x)) || THAI_PERSON.test(th)) && !hasFields(v));
+}
 /** Personal data never shows in a sample: the dataset's own personal fields, the run's list and anything named like one. */
 export function maskRow(v: any, extra: Set<string>): any {
   if (Array.isArray(v)) return v.map(x => maskRow(x, extra));
   if (!v || typeof v !== 'object') return v;
   const o: any = {};
-  for (const [k, x] of Object.entries(v)) o[k] = extra.has(k.toLowerCase()) || isPersonalKey(k) ? (x == null || x === '' ? x : '••••') : maskRow(x, extra);
+  for (const [k, x] of Object.entries(v)) o[k] = extra.has(k.toLowerCase()) || isPersonalKey(k, x) ? (x == null || x === '' ? x : '••••') : maskRow(x, extra);
   return o;
 }
 

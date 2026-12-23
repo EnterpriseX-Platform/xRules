@@ -19,7 +19,8 @@ const fake: Record<string, any> = {
   rule: { findUnique: async () => ({ id: 'r1', projectId: P, topicId, type: 'DECISION_TABLE', tags: [], createdById: 'other', definition, version: 2 }), findMany: async () => [{ id: 'r1', slug: 'r1', alias: null, definition }] },
   flow: { findMany: async () => [] },
   ruleVersion: { findFirst: async () => null },
-  topic: { findUnique: async () => null, findFirst: async () => ({ id: 't1', projectId: P, shape: 'steps', stages }) },
+  topic: { findUnique: async () => null, findFirst: async () => ({ id: 't1', projectId: P, shape: 'steps', stages }), findMany: async () => [] },
+  reasonCode: { findMany: async () => [] }, vocabularyTerm: { findMany: async () => [] }, valueSet: { findMany: async () => [] }, productSetting: { findMany: async () => [] },
   testCase: { findMany: async (q: any) => (q.where.targetType !== 'topic' ? cases : q.where.AND ? ofProduct.filter(c => c.ranOnThis) : ofProduct) },
   auditLog: { create: async () => ({}), findMany: async () => [] },
 };
