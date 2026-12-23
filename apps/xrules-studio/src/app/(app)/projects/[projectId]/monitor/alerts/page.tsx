@@ -79,7 +79,7 @@ export default function AlertsPage() {
           <Table head={['Message', 'Details', 'Received', '']}>{others.map(m => (
             <tr key={m.id}>
               <Td className={`!whitespace-normal ${m.read ? '' : 'font-semibold'}`}>{m.href ? <Link href={m.href} onClick={() => { if (!m.read) read.mutate([m.id]); }} className="text-[#0f62fe]">{m.title}</Link> : m.title}{!m.read && <span className="sr-only"> (unread)</span>}</Td>
-              <Td className="!whitespace-normal min-w-[240px] py-2"><span className="line-clamp-2" title={m.body}>{m.body}</span></Td><Td>{fmtTime(m.at)}</Td>
+              <Td className="!whitespace-normal min-w-[240px] py-2"><span className="line-clamp-2" title={m.body || undefined}>{m.body}</span></Td><Td>{fmtTime(m.at)}</Td>
               <Td>{!m.read && <button type="button" aria-label={`Mark read: ${m.title}`} className={textBtn} onClick={() => read.mutate([m.id])}>Mark read</button>}</Td>
             </tr>))}</Table>
         </>}

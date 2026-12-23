@@ -18,7 +18,8 @@ COPY docs/user-guide.md ./docs/user-guide.md
 WORKDIR /app/apps/xrules-studio
 
 ENV NEXT_TELEMETRY_DISABLED=1
-RUN mkdir -p public && npm run build
+# next build stops at the first type error; when it fails, list them all
+RUN mkdir -p public && (npm run build || (npx --no-install tsc --noEmit -p . ; exit 1))
 
 # Stage 2: Runner
 FROM node:20-alpine AS runner
