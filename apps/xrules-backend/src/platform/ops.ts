@@ -27,6 +27,7 @@ export interface Bundle {
   format: 'xrules-bundle'; version: 1; exportedAt: string;
   source: { projectId: string; project: string; environment: string; release?: string | null; product?: string | null };
   parts: Partial<Record<Kind, any[]>>;
+  leftOut?: number;                                                            // one product: the shared rules the person who exported may not view
   /** rules and flows nobody had approved when the release was made: it does not hold them */
   notApproved?: { kind: Kind; key: string; name: string }[];
   /** values that differ per environment (each environment's overrides), so an import can map them; optional */
@@ -133,6 +134,28 @@ async function approvedOnly<R extends any[], F extends any[]>(projectId: string,
 const mayExport = async (projectId: string, user: AuthUser, product?: string | null) =>
   (await import('../services/access.service.js')).assertCapable(user, 'export_data', { projectId, product: product || undefined });
 
+/** What this person may not view: taken out of the parts, and named by kind (a product value counts as one). `shared` = the hidden shared rules, by key. */
+async function seenParts(projectId: string, parts: Bundle['parts'], user: AuthUser): Promise<{ parts: Bundle['parts']; hidden: { kind: Kind; item: any }[]; shared: Set<string> }> {
+  const { hiddenIn, mayViewProducts } = await import('../services/view.js');
+  const [rules, flows, topics, connections] = await Promise.all((['rule', 'flow', 'topic', 'connection'] as const).map(async k => new Set(await hiddenIn(k, [projectId], user))));
+  const slugs = async (rows: () => Promise<{ id: string; slug: string }[]>, ids: Set<string>) => new Set(ids.size ? (await rows()).filter(x => ids.has(x.id)).map(x => x.slug) : []);
+  const of = { where: { projectId }, select: { id: true, slug: true } } as const;
+  const names = topicKeys(await prisma.topic.findMany({ where: { projectId, deletedAt: null }, orderBy: { createdAt: 'asc' } }));
+  const closed = rules.size ? (await prisma.rule.findMany({ where: { projectId }, select: { id: true, slug: true, library: true, topicId: true } })).filter(r => rules.has(r.id)) : [];
+  const gone: Partial<Record<Kind, Set<string>>> = { rules: new Set(closed.map(r => r.slug)), flows: await slugs(() => prisma.flow.findMany(of), flows),
+    connections: await slugs(() => prisma.connection.findMany(of), connections), topics: new Set([...topics].map(id => names.get(id)!).filter(Boolean)) };
+  const target: Record<string, Set<string>> = { topic: gone.topics!, rule: gone.rules!, decision_flow: gone.flows! };
+  const hidden: { kind: Kind; item: any }[] = []; const out: Bundle['parts'] = {}; const keep = (kind: Kind, item: any, seen: boolean) => { if (!seen) hidden.push({ kind, item }); return seen; };
+  for (const k of Object.keys(parts) as Kind[]) out[k] = parts[k]!.filter(x => keep(k, x, !(k === 'testCases' ? target[x.targetType]?.has(x.target) : gone[k]?.has(x.key))));
+  if (out.productSettings) { const may = await mayViewProducts(projectId, user); out.productSettings = out.productSettings.map(s => ({ ...s, values: Object.fromEntries(Object.entries(s.values || {}).filter(([k]) => keep('productSettings', s, may(k)))) })); }
+  return { parts: out, hidden, shared: new Set(closed.filter(r => r.library && !names.has(r.topicId || '')).map(r => r.slug)) };
+}
+
+/**
+ * A file of the whole project is complete or not made at all: who may not view everything in it is told what to ask for. The file of one
+ * product may do without shared rules the person cannot view and their test cases (it says how many rules, and so does the import), never
+ * without a part of the product.
+ */
 export async function exportBundle(q: { projectId?: string; product?: string; releaseId?: string; parts?: string }, user: AuthUser): Promise<Bundle> {
   if (q.releaseId) {
     const rel = await prisma.release.findUnique({ where: { id: q.releaseId } }); if (!rel) throw new NotFoundError('Release');
@@ -143,8 +166,11 @@ export async function exportBundle(q: { projectId?: string; product?: string; re
     return { ...b, parts: Object.fromEntries(kinds.filter(k => b.parts[k]).map(k => [k, b.parts[k]])) as any };
   }
   const p = await assertProjectAccess(String(q.projectId), user); await mayExport(p.id, user, q.product);
-  const { parts } = await build(p.id, { product: q.product || null, kinds: kindsFor(q.parts) });
-  return { format: 'xrules-bundle', version: 1, exportedAt: new Date().toISOString(), source: { projectId: p.id, project: p.name, environment: currentEnvironment(), product: q.product || null }, parts };
+  const { parts, hidden, shared } = await seenParts(p.id, (await build(p.id, { product: q.product || null, kinds: kindsFor(q.parts) })).parts, user);
+  const sharedOf = (h: { kind: Kind; item: any }): string | null => { const key = h.kind === 'rules' ? h.item.key : h.kind === 'testCases' && h.item.targetType === 'rule' ? h.item.target : null; return q.product && shared.has(key) ? key : null; };
+  const needed = hidden.filter(h => !sharedOf(h)); const leftOut = new Set(hidden.map(sharedOf)).size;
+  if (needed.length) throw new ForbiddenError(`Nothing was exported: the file would not be complete, as your team cannot view everything in ${q.product || 'this project'} (${KINDS.map(k => [KIND_NAME[k], needed.filter(h => h.kind === k).length] as const).filter(([, n]) => n).map(([k, n]) => `${k}: ${n}`).join(', ')}). Ask an administrator for the View right on them, or export ${q.product ? 'a release' : 'a release or one product you can view'}`);
+  return { format: 'xrules-bundle', version: 1, exportedAt: new Date().toISOString(), source: { projectId: p.id, project: p.name, environment: currentEnvironment(), product: q.product || null }, parts, ...(leftOut && { leftOut }) };
 }
 
 // ---------------------------------------------------------------------------------------------- files
@@ -152,7 +178,7 @@ const fileName = (key: string) => key.replace(/[^\p{L}\p{N}._ -]+/gu, '_').trim(
 /** A zip of readable YAML: bundle.yaml plus one folder per kind and one file per object (fits a Git repository). */
 export async function toZip(b: Bundle): Promise<Buffer> {
   const zip = new JSZip();
-  zip.file('bundle.yaml', YAML.stringify({ format: b.format, version: b.version, exportedAt: b.exportedAt, source: b.source, kinds: Object.keys(b.parts) }));
+  zip.file('bundle.yaml', YAML.stringify({ format: b.format, version: b.version, exportedAt: b.exportedAt, source: b.source, kinds: Object.keys(b.parts), ...(b.leftOut && { leftOut: b.leftOut }) }));
   for (const [k, items] of Object.entries(b.parts)) {
     const used = new Set<string>();
     for (const it of items || []) { let n = fileName(it.key); while (used.has(n)) n += '_'; used.add(n); zip.file(`${k}/${n}.yaml`, YAML.stringify(it, { lineWidth: 0 })); }
@@ -219,7 +245,7 @@ export function diff(from: Bundle['parts'], to: Bundle['parts']) {
  *  what this person may not import, what waits for approval or is locked here, and the live values and APIs that stay. */
 export async function previewImport(projectId: string, bundle: Bundle, user: AuthUser) {
   const p = await assertProjectAccess(projectId, user, 'write');
-  const out = await previewOf(p, bundle);
+  const out = await previewOf(p, bundle, false, await (await import('../services/view.js')).mayViewProducts(p.id, user));
   const waiting = await waitingHere(p.id, bundle), locked = await lockedHere(p.id, bundle, user); const approval = await needsApproval(p.id);
   const todo = out.rows.filter(r => WRITES.has(r.change) && !waiting.has(`${r.kind}:${r.key}`) && !locked.has(`${r.kind}:${r.key}`));
   const types = new Map((approval ? await typeChangesOf(p.id, bundle) : []).map(x => [`rules:${x.key}`, x.why]));
@@ -324,7 +350,7 @@ async function notAllowed(p: { id: string; workspaceId: string }, bundle: Bundle
     if (b) out.push(...(b.topic && String(b.kind || 'DECISION') === 'DECISION' ? ofTopic(b.topic) : [{ area: 'integration', fresh: !h, ...(h ? { tags: h.tags, resourceType: 'decision_flow', resourceId: h.id } : {}) }]));
     return out; };
   const ofSetting = (s: any): Ref[] => { const h: any = settings.find(x => x.name.toLowerCase() === String(s.key).toLowerCase()); const a = h?.values || {}, b = s.values || {};
-    const of = Array.from(new Set([...(bundle.source?.product && h ? [] : Object.keys(a)), ...Object.keys(b)])).filter(k => JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null));
+    const of = Object.keys(b).filter(k => JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null));
     return of.length ? of.map(product => ({ area: 'products', product })) : [{ area: 'products' }]; };
   const refs = (kind: Kind, x: any): Ref[] => kind === 'words' || kind === 'valueSets' || kind === 'reasonCodes' ? [{ area: 'data', fresh: !here.has(`${kind}:${x.key}`) }] : kind === 'apis' ? [{ area: 'integration', fresh: !here.has(`apis:${x.key}`) }] : kind === 'topics' ? ofTopic(x.key)
     : kind === 'rules' ? ofRule(x.key) : kind === 'flows' ? ofFlow(x.key) : kind === 'productSettings' ? ofSetting(x)
@@ -338,6 +364,11 @@ async function notAllowed(p: { id: string; workspaceId: string }, bundle: Bundle
   return out;
 }
 
+/**
+ * The values a setting has after a bundle is written. An import never removes the values of products the file does not hold, whoever made the
+ * file and whatever they could see. `restore`: an approved rollback puts back the whole release, which a server made with everything in it.
+ */
+const valuesAfter = (here: any, bundle: Bundle, s: any, restore = false): Record<string, any> => ({ ...(!restore || bundle.source?.product ? here || {} : {}), ...(s.values || {}) });
 type Rename = { from: string; to: string };
 /** Products of this project that get another name by the bundle: their settings go along, as with a rename by hand (topics.update). */
 async function renamesOf(projectId: string, bundle: Bundle, todo: Set<string>): Promise<Rename[]> {
@@ -355,7 +386,7 @@ const renamed = (values: Record<string, any>, renames: Rename[]) => { const out 
  * and origin; it only gives a first value to a product that has none, as the settings table does.
  */
 export interface KeptLive { name: string; product: string; value: any; inRelease: any }
-export async function keptLiveOf(projectId: string, bundle: Bundle, held = false, renames: Rename[] = []): Promise<KeptLive[]> {
+export async function keptLiveOf(projectId: string, bundle: Bundle, held = false, renames: Rename[] = [], restore = false): Promise<KeptLive[]> {
   const inBundle = bundle.parts.productSettings || []; if (!inBundle.length) return [];
   const rows = (await prisma.productSetting.findMany({ where: { projectId, deletedAt: null } })).filter(r => (r as any).tunable); if (!rows.length) return [];
   const asked = await prisma.reviewRequest.findMany({ where: { projectId, targetType: 'param_change', status: 'APPROVED' } });
@@ -370,34 +401,41 @@ export async function keptLiveOf(projectId: string, bundle: Bundle, held = false
       const live = last.get(`${row.id}|${product}`); const inRelease = s.values?.[product] ?? null;
       if (JSON.stringify(inRelease) === JSON.stringify(value)) continue;
       if (held ? value == null || value === '' : !live || JSON.stringify(live.to) !== JSON.stringify(value) || newer(live.at)) continue;
-      if (bundle.source?.product && !(product in (s.values || {}))) continue;                  // a bundle of one product does not touch the others
+      if ((!restore || bundle.source?.product) && !(product in (s.values || {}))) continue;   // it is not touched
       out.push({ name: row.name, product, value, inRelease });
     }
   }
   return out;
 }
 
-async function previewOf(p: { id: string; name: string }, bundle: Bundle) {
+/** A product the file holds without a value for this setting, which has one here: an import never clears it, so it is said. The value itself only to who may view the product. */
+function staysOf(bundle: Bundle, s: any, after: Record<string, any>, may: (product: string) => boolean): string | undefined {
+  const held = new Set([bundle.source?.product, ...(bundle.parts.topics || []).map(t => t.product)].filter(Boolean)); const empty = (v: any) => v == null || v === '';
+  const kept = Object.entries(after || {}).filter(([p, v]) => held.has(p) && !empty(v) && empty(s.values?.[p]));
+  return kept.map(([p, v]) => `${p} keeps ${!may(p) ? 'its value' : typeof v === 'object' ? JSON.stringify(v) : v} here: the file has no value for it`).join('; ') || undefined;
+}
+async function previewOf(p: { id: string; name: string }, bundle: Bundle, restore = false, may: (product: string) => boolean = () => true) {
   const kinds = KINDS.filter(k => bundle.parts[k]);
   const { parts, stamps } = await build(p.id, { kinds, product: bundle.source?.product || null });
   const exported = new Date(bundle.exportedAt || 0);
   const rows: { kind: Kind; key: string; change: 'added' | 'changed' | 'unchanged' | 'conflict' | 'not imported'; fields?: string[]; note?: string }[] = [];
   for (const k of kinds) {
     const here = new Map((parts[k] || []).map(x => [x.key, x]));
-    for (const it of bundle.parts[k] || []) {
-      const h = here.get(it.key);
+    for (const x of bundle.parts[k] || []) {
+      const h = here.get(x.key); const it = k === 'productSettings' && h ? { ...x, values: valuesAfter(h.values, bundle, x, restore) } : x;
       if (k === 'connections') { rows.push(h ? { kind: k, key: it.key, change: 'unchanged' } : { kind: k, key: it.key, change: 'not imported', note: 'Create this connection here with its own settings' }); continue; }
       if (!h) { rows.push({ kind: k, key: it.key, change: 'added' }); continue; }
-      if (same(h, it)) { rows.push({ kind: k, key: it.key, change: 'unchanged' }); continue; }
+      const stays = k === 'productSettings' ? staysOf(bundle, x, it.values, may) : undefined;
+      if (same(h, it)) { rows.push({ kind: k, key: it.key, change: 'unchanged', ...(stays && { note: stays }) }); continue; }
       const st = stamps.get(`${k}:${it.key}`);
-      rows.push({ kind: k, key: it.key, change: st && st > exported && bundle.source?.projectId === p.id ? 'conflict' : 'changed', fields: fieldsChanged(h, it), note: st && st > exported ? `Changed here ${st.toISOString()}, after the bundle was exported` : undefined });
+      rows.push({ kind: k, key: it.key, change: st && st > exported && bundle.source?.projectId === p.id ? 'conflict' : 'changed', fields: fieldsChanged(h, it), note: [st && st > exported && `Changed here ${st.toISOString()}, after the bundle was exported`, stays].filter(Boolean).join('. ') || undefined });
     }
   }
   const count = (c: string) => rows.filter(r => r.change === c).length;
   // environment-specific values: what the bundle carries per environment, against this project's environments
   const hereEnvs = await prisma.environment.findMany({ where: { projectId: p.id }, select: { name: true, overrides: true } });
   const envMap = (bundle.envValues || []).map(ev => { const h = hereEnvs.find(e => e.name.toUpperCase() === ev.environment.toUpperCase()); return { environment: ev.environment, existsHere: !!h, values: Object.entries(ev.values || {}).map(([k, v]) => ({ key: k, incoming: v, here: (h?.overrides as any)?.[k] ?? null })) }; });
-  return { envValues: envMap, project: { id: p.id, name: p.name }, source: bundle.source, exportedAt: bundle.exportedAt, summary: { added: count('added'), changed: count('changed'), conflict: count('conflict'), unchanged: count('unchanged'), notImported: count('not imported') }, rows };
+  return { envValues: envMap, project: { id: p.id, name: p.name }, source: bundle.source, exportedAt: bundle.exportedAt, ...(Number(bundle.leftOut) > 0 && { leftOut: Number(bundle.leftOut) }), summary: { added: count('added'), changed: count('changed'), conflict: count('conflict'), unchanged: count('unchanged'), notImported: count('not imported') }, rows };
 }
 
 // ---------------------------------------------------------------------------------------------- apply
@@ -436,7 +474,7 @@ export async function applyBundle(projectId: string, bundle: Bundle, user: AuthU
   const held = !opts.approved && await gov.reviewRequired(p.id);
   const keptDraft: string[] = [];
   const skip = new Set(opts.skip || []);
-  const preview = await previewOf(p, bundle);
+  const preview = await previewOf(p, bundle, opts.approved);
   const todo = new Set(preview.rows.filter(r => r.change === 'added' || r.change === 'changed' || r.change === 'conflict').map(r => `${r.kind}:${r.key}`).filter(k => !skip.has(k)));
   if (opts.publish) for (const k of ['rules', 'flows'] as Kind[]) for (const x of await notLive(p.id, k, bundle.parts[k] || [])) if (!skip.has(`${k}:${x}`)) todo.add(`${k}:${x}`);
   const waiting: string[] = [], locked: string[] = [];
@@ -453,7 +491,7 @@ export async function applyBundle(projectId: string, bundle: Bundle, user: AuthU
     if (taken.length) throw new AppError('IN_USE', `Nothing was imported. ${taken.map(x => `"${x.name}" is the name of another one: ${x.why}`).join('; ')}, and would find the imported one instead. Give it another key in the file, or leave it out`, 409);
   }
   const writes = (name: string) => Array.from(todo).some(t => t.startsWith('productSettings:') && t.slice(16).toLowerCase() === name.toLowerCase());
-  const renames = await renamesOf(p.id, bundle, todo); const keptLive = (await keptLiveOf(p.id, bundle, held, renames)).filter(k => writes(k.name));
+  const renames = await renamesOf(p.id, bundle, todo); const keptLive = (await keptLiveOf(p.id, bundle, held, renames, opts.approved)).filter(k => writes(k.name));
   const keptTunable = held ? (await keptTunableOf(p.id, bundle)).filter(writes) : [];
   const keptApis = held ? (await keptApisOf(p.id, bundle)).filter(a => todo.has(`apis:${a.key}`)) : [];
   const go = (k: Kind, key: string) => todo.has(`${k}:${key}`);
@@ -493,8 +531,7 @@ export async function applyBundle(projectId: string, bundle: Bundle, user: AuthU
   }
   for (const s of P.productSettings || []) if (go('productSettings', s.key)) {
     const hit = await prisma.productSetting.findFirst({ where: { projectId: p.id, deletedAt: null, name: { equals: s.key, mode: 'insensitive' } } });
-    // a product bundle carries one product's column: the other products keep their values
-    const values = renamed(bundle.source?.product && hit ? { ...((hit.values as any) || {}), ...(s.values || {}) } : { ...(s.values || {}) }, renames);
+    const values = renamed(valuesAfter(hit?.values, bundle, s, opts.approved), renames);
     const stay = hit ? keptLive.filter(k => k.name === hit.name) : [];
     for (const k of stay) values[k.product] = k.value;
     if (hit) await prisma.productSetting.update({ where: { id: hit.id }, data: { values, tunable: !!s.tunable || !!stay.length || (held && !!hit.tunable) } as any });
@@ -626,7 +663,7 @@ export async function requestRollback(releaseId: string, note: string | undefine
   await assertProjectReleaser(rel.projectId, user, rel.manifest);
   if (!(rel.manifest as any)?.bundle) throw new ValidationError(`Release ${rel.name} lists versions only, so it cannot be restored`);
   // the approver sees which approved live values stay as they are
-  const keptLive = await keptLiveOf(rel.projectId, (rel.manifest as any).bundle);
+  const keptLive = await keptLiveOf(rel.projectId, (rel.manifest as any).bundle, false, [], true);
   await prisma.reviewRequest.updateMany({ where: { targetType: 'rollback', projectId: rel.projectId, status: 'PENDING' }, data: { status: 'WITHDRAWN', decidedAt: new Date() } });
   const { audit, rollbackChanges } = await import('../services/governance.service.js');
   // what it changes, as it is now: a decided request still shows it
@@ -668,8 +705,12 @@ export async function liveParams(projectId: string, user: AuthUser) {
   const audit = await prisma.auditLog.findMany({ where: { workspaceId: p.workspaceId, resource: 'live_param', resourceId: p.id }, orderBy: { createdAt: 'desc' }, take: 100, include: { user: { select: { email: true, name: true } } } });
   // the release or the person behind a value that did not come from a request
   const past = await prisma.auditLog.findMany({ where: { workspaceId: p.workspaceId, OR: [{ resource: 'setting', resourceId: { in: sheet.rows.map((r: any) => r.id) } }, { action: 'bundle.import', resourceId: p.id }] }, orderBy: { createdAt: 'desc' }, take: 300, include: { user: { select: { email: true, name: true } } } });
+  // a row may hold values of products this person does not see in the sheet
+  const may = await (await import('../services/view.js')).mayViewProducts(p.id, user);
+  const changesSeen = (l: any) => (Array.isArray(l) ? l.filter((c: any) => !c?.product || may(String(c.product))) : l);
+  const valuesSeen = (v: any) => (v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([k]) => may(k))) : v);
   const history = past.map(a => { const d: any = a.details || {}; return { action: a.action, at: a.createdAt, by: a.user?.email || a.user?.name || null, settingId: a.resourceId, details: a.action === 'bundle.import'
-    ? { release: d.source?.release ?? null, environment: d.source?.environment ?? null, product: d.source?.product ?? null, items: (d.items || []).filter((x: any) => String(x).startsWith('productSettings:')), keptLive: d.keptLive } : { changes: d.changes, values: d.values } }; });
+    ? { release: d.source?.release ?? null, environment: d.source?.environment ?? null, product: d.source?.product ?? null, items: (d.items || []).filter((x: any) => String(x).startsWith('productSettings:')), keptLive: d.keptLive } : { changes: changesSeen(d.changes), values: valuesSeen(d.values) } }; });
   return { environment: currentEnvironment(), products: sheet.products, rows: sheet.rows, requests, history, audit: audit.map(a => ({ at: a.createdAt, action: a.action, by: a.user?.email || a.user?.name || null, details: a.details ?? null })) };
 }
 

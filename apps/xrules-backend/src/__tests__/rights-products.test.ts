@@ -114,7 +114,8 @@ change('product: a shared rule joins it (both sides)', ['policy'], u => topics.a
 change('product: a rule moves to another product (both sides)', ['policy'], u => topics.assign({ kind: 'rule', id: 'calc', topicId: 't2' } as any, u));
 change('product: a rule leaves it', ['policy', 'gold'], u => topics.assign({ kind: 'rule', id: 'calc', topicId: null } as any, u));
 change('product: a decision flow leaves it', ['policy', 'gold'], u => topics.assign({ kind: 'flow', id: 'f1', topicId: null } as any, u));
-change('product: new one from another, everything shared already', ['policy', 'silver'], u => library.newProduct({ topicId: 't1', product: 'Silver Card', name: 'S2', modes: { calc: 'own', step: 'use' } }, u), { audit: 'product.create' });
+// the product it is made from is opened too: the team of Silver may make a Silver product, but not from one it cannot view
+change('product: new one from another, everything shared already', ['policy'], u => library.newProduct({ topicId: 't1', product: 'Silver Card', name: 'S2', modes: { calc: 'own', step: 'use' } }, u), { audit: 'product.create' });
 change('product: new one from another also moves a rule to the library', ['policy'], u => library.newProduct({ topicId: 't1', product: 'Silver Card', name: 'S2' }, u));
 change('product: submit for go-live', ['policy', 'gold'], u => gate.submit({ projectId: 'p1', product: 'Gold Card' }, u), { past: 409 });   // no checks run yet in this world: past the right, it stops there
 
@@ -299,10 +300,17 @@ change('simulation: schedule', ['policy', 'gold'], u => simulation.schedule('b1'
 change('simulation: stop the run of someone else', ['policy', 'gold'], u => simulation.setStatus('b1', 'pause', u));
 change('simulation: attach to an approval', ['policy', 'gold'], u => simulation.attach('b1', 'rv1', u));
 change('simulation: made-up data', ['policy', 'data'], u => simulation.scaleDataset({ projectId: 'p1', name: 'Big', rows: 10, fromTopic: 't1' }, u), { before: () => { get('testCase', 'c-topic').input = { score: 1 }; } });
-open('simulation: running one', u => simulation.create({ topicId: 't1', versions: ['draft'], source: { kind: 'dataset', dataset: 'd1' } } as any, u).catch((e: any) => { if (status(e) !== 400) throw e; }));   // the data set is empty: past the right, it stops there
+test('simulation: running one is for everyone who may view the product', async () => {
+  for (const [who, code] of [['policy', 400], ['gold', 400], ['none', 400], ['viewer', 400], ['silver', 403], ['shared', 403], ['data', 403]] as const) {   // the data set is empty: past the right, it stops there with 400
+    world(); await assert.rejects(simulation.create({ topicId: 't1', versions: ['draft'], source: { kind: 'dataset', dataset: 'd1' } } as any, P[who]), (e: any) => { assert.equal(status(e), code, `${who}: ${e.stack}`); return true; });
+  }
+});
 test('simulation: a typed query needs a role that may edit', async () => { await assert.rejects(simulation.create({ topicId: 't1', versions: ['draft'], source: { kind: 'sql', connection: 'c', sql: 'select 1' } } as any, P.viewer), (e: any) => status(e) === 403); });
 open('simulation: stopping your own run', u => { get('bulkRun', 'b1').createdBy = u.email; return simulation.setStatus('b1', 'pause', u); });
-open('simulation: two versions of a rule side by side', async u => { const r = await sims.runDiff('p1', 'D', { ruleId: 'calc', versionA: 1, versionB: 'draft', input: { score: 620 } }, u); assert.equal(r.status, 'success'); });
+test('simulation: two versions of a rule side by side, for everyone who may view it', async () => {
+  const diff = (u: any) => sims.runDiff('p1', 'D', { ruleId: 'calc', versionA: 1, versionB: 'draft', input: { score: 620 } }, u);
+  for (const who of [...Object.keys(TEAMS), 'none', 'viewer']) { world(); if (['policy', 'gold', 'none', 'viewer'].includes(who)) assert.equal((await diff(P[who])).status, 'success', who); else await assert.rejects(diff(P[who]), (e: any) => { assert.equal(status(e), 403, `${who}: ${e.stack}`); return true; }); }
+});
 test('simulation: a rule of another project is not found', async () => { db('rule').push({ id: 'far', projectId: 'x1', slug: 'far', type: 'FORMULA', definition: calc(1), tags: [] }); await assert.rejects(sims.runDiff('p1', 'D', { ruleId: 'far', versionA: 'draft', versionB: 'draft', input: {} }, P.none), /not found/); });
 test('simulation: only the person who started an upload adds to it', async () => {
   const f = await simulation.fileStart({ projectId: 'p1', name: 'a.csv' }, P.viewer); get('simFile', f.id).status = 'UPLOADING'; const part = { base64: Buffer.from('a').toString('base64') };

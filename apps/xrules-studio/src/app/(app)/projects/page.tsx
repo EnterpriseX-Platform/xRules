@@ -9,8 +9,11 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus, ChevronRight, FolderKanban } from 'lucide-react';
 import { PageContent, PageHeader } from '@/components/layout/AppShell';
 import { projectsApi, api } from '@/lib/api';
+import { usePerms } from '@/lib/perms';
+import { projectHome } from '@/lib/page-view';
 
 export default function ProjectsPage() {
+  const perms = usePerms();
   // tenant prefix removed from URLs
   const qc = useQueryClient();
   const router = useRouter();
@@ -64,7 +67,7 @@ export default function ProjectsPage() {
             {projects.map((p: any, i: number) => (
               <tr key={p.id} className="border-b border-border/50 hover:bg-muted/30 transition-colors">
                 <td className="py-3 px-4">
-                  <Link href={`/p/${p.id}/topics`} className="flex items-center gap-3 group">
+                  <Link href={projectHome(p.id, perms)} className="flex items-center gap-3 group">
                     <div className="min-w-0">
                       <div className="text-[14px] text-[#0f62fe] group-hover:underline">{p.name}</div>
                       {p.description && <div className="text-xs text-subtle truncate">{p.description}</div>}
@@ -77,7 +80,7 @@ export default function ProjectsPage() {
                 <td className="py-3 px-4 text-sm">{p.visibility === 'PRIVATE' ? 'Private' : 'Tenant'}</td>
                 <td className="py-3 px-4 text-sm">{p.myRole ? p.myRole[0] + p.myRole.slice(1).toLowerCase() : '—'}</td>
                 <td className="py-3 px-4 text-right">
-                  <Link href={`/p/${p.id}/topics`}>
+                  <Link href={projectHome(p.id, perms)}>
                     <ChevronRight className="h-4 w-4 text-subtle inline" />
                   </Link>
                 </td>

@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, downloadFile } from '@/lib/api';
+import { NoView, notYours } from '@/components/layout/NoView';
 import { Btn, DropZone, Input, Modal, Notice, PageHead, Panel, Table, Tabs, Td, TextArea, fileToBase64, fmtTime } from '@/components/pipeline/ui';
 import { BulkBar, CopyButton, OverflowMenu, SelectBox, Status, WorkArea, useSelection } from '@/components/ui/frame';
 import { useCan } from '@/lib/perms';
@@ -22,7 +23,7 @@ const BACKEND = process.env.NEXT_PUBLIC_BACKEND_URL || '';
 export default function BesidePage() {
   const { projectId, topicId } = useParams<{ projectId: string; topicId: string }>(); const at = `/shadow/topics/${topicId}`;
   const qc = useQueryClient(); const can = useCan({ projectId, topicId });
-  const { data: topic } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`) });
+  const { data: topic, error: tErr } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`) });
   const may = !!topic && can('products', 'edit', { product: topic.product });
   const [days, setDays] = useState(''); const [tab, setTab] = useState('open'); const [field, setField] = useState(''); const [page, setPage] = useState(0); const [open, setOpen] = useState('');
   const { data: v, error } = useQuery({ queryKey: ['beside', topicId, days], queryFn: () => api.get<View>(`${at}?days=${days}`), refetchInterval: 30_000 });
@@ -46,6 +47,7 @@ export default function BesidePage() {
   const show1 = (k: string, f = '') => { setTab(k); setField(f); setPage(0); setOpen(''); };
   const [pulled, setPulled] = useState<string | null>(null); const pull = async () => { try { setPulled(null); await downloadFile(`${at}/differences.xlsx?days=${days}`, 'differences.xlsx'); } catch (e) { setPulled(msg(e)); } };
 
+  if (notYours(tErr)) return <NoView says={notYours(tErr)!} />;
   if (error) return <div className="page-pad"><PageHead title="Beside the old system" /><Notice kind="error">{msg(error)}</Notice></div>;
   if (!v || !topic) return null;
   const rows = list?.rows || []; const last = list ? Math.max(0, Math.ceil(list.total / list.size) - 1) : 0;

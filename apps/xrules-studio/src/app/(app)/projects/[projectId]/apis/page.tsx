@@ -8,6 +8,7 @@ import { useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { namesOf } from '@/lib/pick';
 import { PageHead, Table, Td, Tag, Btn, Input, Panel, Notice, Modal } from '@/components/pipeline/ui';
 import { useCan } from '@/lib/perms';
 import { Dropdown } from '@/components/pipeline/Dropdown';
@@ -29,7 +30,7 @@ export default function ApisPage() {
   const [choose, setChoose] = useState(false);
   const [topicOpen, setTopicOpen] = useState(false); const [topicId, setTopicId] = useState(''); const [via, setVia] = useState<'gateway' | 'own'>('gateway');
   const [addr, setAddr] = useState<ApiAddress>({ name: '', basePath: '', version: '1', operationPath: 'decide' });
-  const { data: topics = [] } = useQuery({ queryKey: ['topics', projectId], enabled: topicOpen, queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
+  const { data: topics = [] } = useQuery(namesOf('topic', projectId, topicOpen));
   const pickTopic = (id: string) => { setTopicId(id); const t = (topics as any[]).find(x => x.id === id); if (t) setAddr({ name: `${t.name} decision API`, basePath: slugOf(t.name), version: '1', operationPath: 'decide' }); };
   const tenant = (specs[0]?.url || '').split('/')[2] || '';
   const taken = specs.some((x: any) => x.basePath === addr.basePath && String(x.version) === addr.version) ? `/${addr.basePath}/v${addr.version} is already used` : null;

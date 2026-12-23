@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { namesOf, withDetails } from '@/lib/pick';
 import { PageHead, Table, Td, Tag, Btn, Input, TextArea, Panel, Notice, DropZone, fileToBase64, fmtTime, pct, Modal } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { BULK_STATUS as STATUS } from '@/components/pipeline/status';
@@ -19,14 +20,15 @@ export default function BulkPage() {
   const [f, setF] = useState<any>({ name: '', targetType: 'decision_flow', target: '', sourceKind: 'file', dataset: '', rowsJson: '', mapping: '', concurrency: '8', connection: '', sql: '', wbOn: 'no', wbConnection: '', wbTable: '', wbKey: '', wbColumns: '' });
   const [file, setFile] = useState<File | null>(null);
   const { data: runs = [] } = useQuery({ queryKey: ['bulk', projectId], queryFn: () => api.get<any[]>(`/platform/bulk?project_id=${projectId}`), refetchInterval: 3000 });
-  const { data: flows = [] } = useQuery({ queryKey: ['flows-all', projectId], queryFn: () => api.get<any[]>(`/flows?project_id=${projectId}`) });
-  const { data: rules = [] } = useQuery({ queryKey: ['rules', projectId], queryFn: () => api.get<any>(`/rules?project_id=${projectId}`) });
-  const { data: sets = [] } = useQuery({ queryKey: ['data-sets', projectId], queryFn: () => api.get<any[]>(`/data/datasets?project_id=${projectId}`) });
-  const { data: topics = [] } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
-  const { data: conns = [] } = useQuery({ queryKey: ['connections', projectId], queryFn: () => api.get<any[]>(`/connections?project_id=${projectId}`) });
+  const { data: flows = [] } = useQuery(namesOf('flow', projectId));
+  const { data: rules = [] } = useQuery(namesOf('rule', projectId));
+  const { data: setNames } = useQuery({ queryKey: ['data-sets', projectId, 'names'], queryFn: () => api.get<any[]>(`/data/datasets?project_id=${projectId}&names=1`) });
+  const { data: setsFull } = useQuery({ queryKey: ['data-sets', projectId], queryFn: () => api.get<any[]>(`/data/datasets?project_id=${projectId}`) });
+  const sets = withDetails<any>(setNames, setsFull).filter(d => d.canView);   // a run gives the rows back: only what the person may view
+  const { data: topics = [] } = useQuery(namesOf('topic', projectId));
+  const { data: conns = [] } = useQuery(namesOf('connection', projectId));
   const connOptions = (conns as any[]).map((c: any) => ({ value: c.slug, label: c.name, hint: c.type }));
-  const ruleList: any[] = Array.isArray(rules) ? rules : (rules?.data || rules?.items || []);
-  const targets = f.targetType === 'topic' ? (topics as any[]).map((t: any) => ({ value: t.id, label: t.name, hint: t.product || undefined })) : f.targetType === 'rule' ? ruleList.map((r: any) => ({ value: r.slug, label: r.name })) : (flows as any[]).filter(x => x.kind === 'decision').map(x => ({ value: x.slug, label: x.name }));
+  const targets = f.targetType === 'topic' ? (topics as any[]).map((t: any) => ({ value: t.id, label: t.name, hint: t.product || undefined })) : f.targetType === 'rule' ? rules.map(r => ({ value: r.slug || r.id, label: r.name })) : (flows as any[]).filter(x => x.kind === 'decision').map(x => ({ value: x.slug, label: x.name }));
   const create = useMutation({
     mutationFn: async () => {
       const source = f.sourceKind === 'file' ? { kind: 'file', name: file!.name, contentBase64: await fileToBase64(file!) }
@@ -48,7 +50,7 @@ export default function BulkPage() {
             <div><div className="text-[12px] text-[#525252] mb-1.5">Target (latest published version)</div><Dropdown value={f.target} onChange={v => setF({ ...f, target: v })} options={targets} /></div>
             <div><div className="text-[12px] text-[#525252] mb-1.5">Input data</div><Dropdown value={f.sourceKind} onChange={v => setF({ ...f, sourceKind: v })} options={[{ value: 'file', label: 'Excel / CSV file' }, { value: 'dataset', label: 'Data set' }, { value: 'sql', label: 'Database query' }, { value: 'rows', label: 'Paste JSON' }]} /></div>
             {f.sourceKind === 'sql' && <div><div className="text-[12px] text-[#525252] mb-1.5">Connection</div><Dropdown value={f.connection} onChange={v => setF({ ...f, connection: v })} options={connOptions} /></div>}
-            {f.sourceKind === 'dataset' && <div><div className="text-[12px] text-[#525252] mb-1.5">Data set</div><Dropdown value={f.dataset} onChange={v => setF({ ...f, dataset: v })} options={(sets as any[]).map(d => ({ value: d.slug, label: d.slug, hint: `${d.rowCount} rows` }))} /></div>}
+            {f.sourceKind === 'dataset' && <div><div className="text-[12px] text-[#525252] mb-1.5">Data set</div><Dropdown value={f.dataset} onChange={v => setF({ ...f, dataset: v })} options={sets.map(d => ({ value: d.slug!, label: d.slug!, hint: d.rowCount == null ? undefined : `${d.rowCount} rows` }))} /></div>}
             <Input id="b-conc" label="Concurrency (rows)" mono value={f.concurrency} onChange={(v: string) => setF({ ...f, concurrency: v })} />
           </div>
           <div className="mt-4">

@@ -1,5 +1,6 @@
 // The lines of a product's rules as text: Find (a rule, a field or a number) and the list of rules in the order they run.
 // Works on the definitions the page already holds; nothing here asks the server.
+import { kindName } from './kinds';
 import { rowSentence } from '../components/review/sentences';
 import { wordsInline } from './formulaWords';
 import { condText, isAnyCond, tableSummary, valText, type RuleTable } from './ruleTables';
@@ -128,7 +129,10 @@ export function givesText(d: any, label: Label): string {
   const all = [...givesOf(d).map(label), ...(rows.some(r => r?.reasons?.length) ? ['reasons'] : []), ...(rows.some(r => r?.decision) ? ['outcome'] : [])];
   return all.length > 2 ? `${all[0]} and ${all.length - 1} more` : all.join(', ');
 }
-export const lineCount = (d: any): number | null => kindOf(d) === 'DECISION_TABLE' ? (d.definition?.rules || []).length : kindOf(d) === 'FORMULA' ? (d.definition?.lines || []).length : null;
+/** A rule of the product whose lines this team may not view: the product names it, the server sends no lines. */
+export const unseen = (d: any) => d?.canView === false;
+export const cannotView = (d: any) => `Your team cannot view this ${kindName(d?.type).toLowerCase()}`;
+export const lineCount = (d: any): number | null => unseen(d) ? null : kindOf(d) === 'DECISION_TABLE' ? (d.definition?.rules || []).length : kindOf(d) === 'FORMULA' ? (d.definition?.lines || []).length : null;
 
 export type Numbered = { n: number; d: any; group: string };
 export type Group = { title: string; boxes: Numbered[]; q?: string; stageId?: string };

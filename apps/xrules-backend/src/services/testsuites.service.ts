@@ -3,6 +3,7 @@ import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
 import { assertProjectAccess } from './_access.js';
 import { assertEditAny, WORK_AREAS } from './edit-any.js';
+import { assertViewItem } from './view.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 const log = async (s: { id: string; projectId: string; name: string }, user: AuthUser, action: string, meta: any = {}) => (await import('./governance.service.js')).audit(s.projectId, user, action, 'test_suite', s.id, { name: s.name, ...meta });
@@ -92,6 +93,7 @@ export async function runSuite(id: string, datasetId: string | undefined, user: 
     const ds = await prisma.dataset.findUnique({ where: { id: datasetId } });
     if (!ds) throw new NotFoundError('Dataset');
     if (ds.projectId !== suite.projectId) throw new ValidationError('Dataset must belong to same project');
+    await assertViewItem('dataset', ds.id, user);                              // the results hold its rows
     rows = (ds.inline as any[]) || [];
   }
 

@@ -4,6 +4,7 @@ import { prisma } from '../config/database.js';
 import { AppError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertEditItem, assertNotWaiting, assertProjectAccess } from '../services/_access.js';
 import { changesOf } from '../utils/changes.js';
+import { assertViewItem, mayView, mayViewRows, namesOnly, onlySeen } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { keepLive, keptOf, moved, productChanged } from './product-live.js';
 import { assertAddressFree, invalidateGateway, keepAddress, productSlug } from './gateway-flow.js';
@@ -27,9 +28,12 @@ export async function testsFor(targetType: string, ids: string[]) {
   return m;
 }
 
-export async function list(projectIdOrSlug: string, user: AuthUser) {
+/** The products of a project this person may see; `names` = the names-only form for a picker (services/view.ts). */
+export async function list(projectIdOrSlug: string, user: AuthUser, names = false): Promise<any[]> {
   const p = await assertProjectAccess(projectIdOrSlug, user);
-  const topics = await prisma.topic.findMany({ where: { projectId: p.id, deletedAt: null }, orderBy: { createdAt: 'asc' }, select: { id: true, name: true, description: true, goal: true, product: true, updatedAt: true, shape: true, stages: true } });
+  const all = await prisma.topic.findMany({ where: { projectId: p.id, deletedAt: null }, orderBy: { createdAt: 'asc' }, select: { id: true, projectId: true, name: true, description: true, goal: true, product: true, updatedAt: true, shape: true, stages: true } });
+  if (names) return namesOnly('topic', p.id, all, user);
+  const topics = await onlySeen('topic', all, user);
   const rules = await prisma.rule.findMany({ where: { projectId: p.id, topicId: { in: topics.map(t => t.id) } }, select: { id: true, topicId: true, status: true, reviewState: true, updatedAt: true } });
   // when the topic's cases last ran (a run updates every case), to tell a pass count that an edit made out of date
   const lastRun = new Map((await prisma.testCase.groupBy({ by: ['targetId'], where: { deletedAt: null, targetType: 'topic', targetId: { in: topics.map(t => t.id) } }, _max: { updatedAt: true } })).map((g: any) => [g.targetId, g._max.updatedAt as Date | null]));
@@ -47,11 +51,24 @@ export async function list(projectIdOrSlug: string, user: AuthUser) {
   });
 }
 
-/** row: the product when the caller just read it, so that its approved copy, which can be large, is not read twice. */
-export async function get(id: string, user: AuthUser, row?: Awaited<ReturnType<typeof prisma.topic.findFirst>>) {
-  const t = row ?? await prisma.topic.findFirst({ where: { id, deletedAt: null } });
+export async function get(id: string, user: AuthUser) {
+  const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } });
   if (!t) throw new NotFoundError('Product');
-  await assertProjectAccess(t.projectId, user);
+  await assertProjectAccess(t.projectId, user); await assertViewItem('topic', t.id, user);
+  const out = await whole(t);
+  // a step of another area (a scorecard) that this person may not see is there by name, without what is inside
+  const of = (kind: string) => out.decisions.filter(d => d.kind === kind).map(d => ({ id: d.id, projectId: t.projectId }));
+  const may = { rule: await mayView('rule', of('rule'), user), flow: await mayView('flow', of('flow'), user) };
+  const last: any = out.lastSimulation; const rows = !last?.dataset || await mayViewRows({ projectId: t.projectId, createdBy: last.by, source: { kind: 'dataset', dataset: last.dataset } }, user);
+  return { ...out, lastSimulation: rows ? last : figuresOf(last), decisions: out.decisions.map(d => (may[d.kind](d.id) ? { ...d, canView: true } : { ...d, definition: null, ...(d.kind === 'flow' && { graph: null }), canView: false })) };
+}
+/** The last try on a data set without its rows: the counts, for people who may not view the data set. */
+function figuresOf({ changed: _c, newlyChosen: _n, noLongerChosen: _o, whyNot: _w, ...r }: any) {
+  const side = (x: any) => { if (!x || r.kind !== 'strategy') return x; const { chosen: _x, ...figures } = x; return figures; };
+  return { ...r, live: side(r.live), draft: side(r.draft), rowsHidden: true };
+}
+/** The product with everything in it, for the server's own questions (may it be sent, where does it stand): the caller has asked who it is for. */
+export async function whole(t: NonNullable<Awaited<ReturnType<typeof prisma.topic.findFirst>>>) {
   const rules = await prisma.rule.findMany({ where: { topicId: t.id }, select: { id: true, name: true, slug: true, type: true, status: true, reviewState: true, version: true, updatedAt: true, definition: true, library: true, libraryRef: true }, orderBy: { createdAt: 'asc' } });
   const flows = await prisma.flow.findMany({ where: { topicId: t.id, status: { not: 'ARCHIVED' as any } }, select: { id: true, name: true, status: true, reviewState: true, version: true, updatedAt: true, kind: true, graph: true }, orderBy: { createdAt: 'asc' } });
   const rt = await testsFor('rule', rules.map(r => r.id)); const ft = await testsFor('decision_flow', flows.map(f => f.id));
@@ -233,18 +250,19 @@ function summarise(outs: any[]) {
   return fields;
 }
 const nameOf = (it: any) => it?.name ?? it?.title ?? it?.project ?? it?.code ?? it?.id;
-/** The rows a simulation reads. A data set another project shares is used only by people who can open that project. */
+/** The rows a simulation reads: of a data set the person may view, in a project they can open. */
 async function simulatedRows(projectId: string, slug: string, user: AuthUser, take: number): Promise<any[]> {
   const ds = await (await import('../data/datasets-runtime.js')).findDataset(projectId, slug);
   if (ds && ds.projectId !== projectId) await assertProjectAccess(ds.projectId, user).catch(() => { throw new NotFoundError(`Data set '${slug}'`); });
+  if (ds) await assertViewItem('dataset', ds.id, user);
   if (!ds?.activeSnapshotId) throw new ValidationError(`Data set '${slug}' has no data yet`);
   return (await prisma.datasetRow.findMany({ where: { snapshotId: ds.activeSnapshotId }, take, orderBy: { idx: 'asc' }, select: { data: true } })).map(r => r.data as any);
 }
 
 export async function simulate(id: string, data: { decisionId: string; dataset?: string; input?: any; limit?: number; attach?: boolean }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
-  // running is open to everyone who can open the project; what it leaves behind (the product's last result, evidence on an approval) needs edit
-  await assertProjectAccess(t.projectId, user);
+  // running is open to everyone who can view the product; what it leaves behind (the product's last result, evidence on an approval) needs edit
+  await assertProjectAccess(t.projectId, user); await assertViewItem('topic', t.id, user);
   const run = { projectId: t.projectId, userId: user.userId }; const left = new Set<string>();   // the person it runs for, and what was not performed
   const rule = await prisma.rule.findFirst({ where: { id: data.decisionId, topicId: id } });
   const flow = rule ? null : await prisma.flow.findFirst({ where: { id: data.decisionId, topicId: id } });
@@ -318,7 +336,7 @@ export async function takeBaseline(id: string, data: { note?: string }, user: Au
 
 export async function impact(id: string, data: { lineWord?: string; approveOutcome?: string }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
-  await mayRunTests('topic', id, t.projectId, user);
+  await mayRunTests('topic', id, t.projectId, user); await assertViewItem('topic', id, user);
   const run = { projectId: t.projectId, userId: user.userId }; const left = new Set<string>();
   // the baseline has its own record; an older one kept inside the topic settings still counts
   const kept = await prisma.topicBaseline.findUnique({ where: { topicId: id } });
@@ -368,7 +386,9 @@ export async function impact(id: string, data: { lineWord?: string; approveOutco
 
 /** Can this product be submitted: the one check behind the product's single Submit (and the server). */
 export async function readiness(id: string, user: AuthUser) {
-  const t: any = await get(id, user);
+  const row = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!row) throw new NotFoundError('Product');
+  await assertProjectAccess(row.projectId, user); await assertViewItem('topic', row.id, user);
+  const t: any = await whole(row);
   const ds: any[] = t.decisions || [];
   const blocks: string[] = [];
   if (!ds.length) blocks.push('the product has no steps');

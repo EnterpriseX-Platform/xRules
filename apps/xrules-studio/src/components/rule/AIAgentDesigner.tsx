@@ -10,6 +10,7 @@ import { Plus, Trash2, Bot, Lightbulb, Paperclip, Database } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
 import { connectionsApi } from '@/lib/api';
+import { namesOf, withDetails } from '@/lib/pick';
 import { cn } from '@/lib/cn';
 import { Select } from '@/components/ui/Select';
 
@@ -36,10 +37,13 @@ export function AIAgentDesigner({
   const [annotations, setAnnotations] = useState<Annotation[]>(definition?.annotations || []);
   const [attachments, setAttachments] = useState<Attachment[]>(definition?.attachments || []);
 
-  const { data: connections = [] } = useQuery({
+  // chosen by name, also when the person's team may not view connections; how a connection is tagged comes with the full list
+  const { data: names } = useQuery(namesOf('connection', projectId));
+  const { data: full } = useQuery({
     queryKey: ['connections', projectId],
     queryFn: () => connectionsApi.list(projectId),
   });
+  const connections = withDetails<any>(names, full);
   // AI-model connectors specifically (filter by type if backend tags them)
   const aiConnectors = connections.filter((c: any) =>
     String(c.type).toLowerCase() === 'http' || c.meta?.kind === 'ai',

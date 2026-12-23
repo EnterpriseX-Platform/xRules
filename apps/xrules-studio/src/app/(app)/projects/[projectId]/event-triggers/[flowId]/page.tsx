@@ -8,6 +8,8 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { namesOf } from '@/lib/pick';
+import { NoView, notYours } from '@/components/layout/NoView';
 import { PageHead, Table, Td, Tag, Btn, Input, Panel, Tabs, Notice, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { GoLive } from '@/components/GoLive';
@@ -20,9 +22,9 @@ const n0 = (v: any) => (v == null ? '—' : Number(v).toLocaleString(appLocale()
 export default function EventTriggerPage() {
   const { projectId, flowId } = useParams<{ projectId: string; flowId: string }>();
   const qc = useQueryClient();
-  const { data: flow } = useQuery({ queryKey: ['flow', flowId], queryFn: () => api.get<any>(`/flows/${flowId}`) });
+  const { data: flow, error } = useQuery({ queryKey: ['flow', flowId], queryFn: () => api.get<any>(`/flows/${flowId}`) });
   const can = useCan({ projectId: flow?.projectId || projectId }); const perms = usePerms();
-  const { data: conns = [] } = useQuery({ queryKey: ['connections', flow?.projectId], queryFn: () => api.get<any[]>(`/connections?project_id=${flow.projectId}`), enabled: !!flow?.projectId });
+  const { data: conns = [] } = useQuery(namesOf('connection', flow?.projectId));
   const kafkaConns = conns.filter((c: any) => c.type === 'kafka');
   const start = useMemo(() => (flow?.graph?.nodes || []).find((n: any) => n.type === 'trigger'), [flow]);
   const [cfg, setCfg] = useState<Cfg>({ type: 'kafka' });
@@ -54,6 +56,7 @@ export default function EventTriggerPage() {
   const sendIt = useMutation({ meta: { failLabel: "Couldn't send" }, mutationFn: () => api.post<any>(`/platform/events/${flowId}/send`, { kind: send.kind, count: Number(send.count), duplicates: Number(send.duplicates) || 0 }),
     onSuccess: () => setTimeout(() => { qc.invalidateQueries({ queryKey: ['event-stats', flowId] }); refetchPeek(); }, 4000) });
 
+  if (notYours(error)) return <NoView says={notYours(error)!} />;
   if (!flow) return <div className="page-pad" />;
   const at = { flowId, tags: flow.tags || [] };
   const mayEdit = can('integration', 'edit', at), maySubmit = can('integration', 'submit', at); const pending = flow.reviewState === 'PENDING';

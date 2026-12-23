@@ -1,5 +1,6 @@
 import { prisma } from '../config/database.js';
 import { ForbiddenError, NotFoundError } from '../utils/errors.js';
+import { mayView } from './view.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 async function resolveWorkspace(workspaceSlug: string, user: AuthUser) {
@@ -14,6 +15,12 @@ async function resolveWorkspace(workspaceSlug: string, user: AuthUser) {
   return workspace;
 }
 
+/** The rules of these projects the person may view. */
+async function rulesOf(projectIds: string[], user: AuthUser): Promise<string[]> {
+  const rules = await prisma.rule.findMany({ where: { projectId: { in: projectIds } }, select: { id: true, projectId: true } });
+  const may = await mayView('rule', rules, user); return rules.map(r => r.id).filter(may);
+}
+
 export async function getExecutionSummary(workspaceSlug: string, user: AuthUser) {
   const workspace = await resolveWorkspace(workspaceSlug, user);
 
@@ -24,11 +31,7 @@ export async function getExecutionSummary(workspaceSlug: string, user: AuthUser)
   });
   const projectIds = projects.map(p => p.id);
 
-  const rules = await prisma.rule.findMany({
-    where: { projectId: { in: projectIds } },
-    select: { id: true },
-  });
-  const ruleIds = rules.map(r => r.id);
+  const ruleIds = await rulesOf(projectIds, user);
 
   if (ruleIds.length === 0) {
     return { total: 0, successCount: 0, failedCount: 0, avgDuration: 0 };
@@ -59,10 +62,7 @@ export async function getStatusBreakdown(workspaceSlug: string, user: AuthUser) 
     where: { workspaceId: workspace.id },
     select: { id: true },
   });
-  const ruleIds = (await prisma.rule.findMany({
-    where: { projectId: { in: projects.map(p => p.id) } },
-    select: { id: true },
-  })).map(r => r.id);
+  const ruleIds = await rulesOf(projects.map(p => p.id), user);
 
   if (ruleIds.length === 0) return {};
 
@@ -86,10 +86,7 @@ export async function getTopRules(workspaceSlug: string, user: AuthUser, limit =
     where: { workspaceId: workspace.id },
     select: { id: true },
   });
-  const ruleIds = (await prisma.rule.findMany({
-    where: { projectId: { in: projects.map(p => p.id) } },
-    select: { id: true },
-  })).map(r => r.id);
+  const ruleIds = await rulesOf(projects.map(p => p.id), user);
 
   if (ruleIds.length === 0) return [];
 
@@ -139,10 +136,7 @@ export async function getTimeseries(workspaceSlug: string, user: AuthUser, inter
     where: { workspaceId: workspace.id },
     select: { id: true },
   });
-  const ruleIds = (await prisma.rule.findMany({
-    where: { projectId: { in: projects.map(p => p.id) } },
-    select: { id: true },
-  })).map(r => r.id);
+  const ruleIds = await rulesOf(projects.map(p => p.id), user);
 
   if (ruleIds.length === 0) return [];
 

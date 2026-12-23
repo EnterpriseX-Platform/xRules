@@ -8,6 +8,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useTerms } from '@/lib/terms';
 import { kindName } from '@/lib/kinds';
+import { unseen } from '@/lib/rule-lines';
+import { moreHidden } from '@/lib/pick';
 import { toastChanged } from '@/lib/listRemove';
 import { PassCount, Status, WorkArea } from '@/components/ui/frame';
 import { Notice, fmtTime } from '@/components/pipeline/ui';
@@ -35,8 +37,10 @@ export function TopicRipple({ projectId, topic, onCases, onGoLive, journey }: { 
   const kindOf = (d: any): 'flow' | 'rule' => (d.kind === 'flow' ? 'flow' : 'rule'); const hrefOf = (d: any) => `/p/${projectId}/${d.kind === 'flow' ? 'flows' : 'rules'}/${d.id}`;
   const asked = topic.approval?.review; const stamp = [topic.updatedAt, asked?.id, ...(topic.approval?.changes || []), ...ds.map(d => `${d.id}${d.updatedAt}${d.reviewState}`)].join();
 
-  const { live, ready: liveKnown } = useLive(changed.map(d => ({ id: d.id, kind: kindOf(d), stamp: String(d.updatedAt) })));
-  const parts = useMemo<ChangedPart[]>(() => changed.map(d => { const l = live?.[d.id]; const now: Content = l?.now || (d.kind === 'flow' ? { graph: d.graph || {} } : { definition: d.definition });
+  // a changed rule this team may not view is named, its lines are not
+  const seen = changed.filter(d => !unseen(d)); const notSeen = changed.filter(unseen);
+  const { live, ready: liveKnown } = useLive(seen.map(d => ({ id: d.id, kind: kindOf(d), stamp: String(d.updatedAt) })));
+  const parts = useMemo<ChangedPart[]>(() => seen.map(d => { const l = live?.[d.id]; const now: Content = l?.now || (d.kind === 'flow' ? { graph: d.graph || {} } : { definition: d.definition });
     return { key: d.id, title: d.name, href: hrefOf(d), change: changeOf(d.type, l?.live, now, label), ...(d.kind !== 'flow' && { lineHref: (no: string) => `${hrefOf(d)}?line=${no}` }) }; }), [stamp, live, label]); // eslint-disable-line react-hooks/exhaustive-deps
   const { data: links } = useQuery({ queryKey: ['ripple', topic.id, ds.map(d => d.id + d.updatedAt).join()],
     queryFn: async () => Object.fromEntries(await Promise.all(ds.map(async d => [d.id, await api.get<any>(`/platform/links/${kindOf(d)}/${d.id}`).catch(() => null)] as const))) as Record<string, any> });
@@ -55,10 +59,11 @@ export function TopicRipple({ projectId, topic, onCases, onGoLive, journey }: { 
   const affected = ds.filter(d => !ids.has(d.id) && (links?.[d.id]?.uses || []).some((u: any) => ids.has(u.id) || (u.kind === 'word' && madeWords.has(u.id))));
   const reach = new Map<string, any>();
   [...changed, ...affected].forEach(d => (links?.[d.id]?.usedBy || []).forEach((u: any) => { if (!ds.some(x => x.id === u.id)) reach.set(u.id, u); }));
+  const reachHidden = [...changed, ...affected].reduce((n, d) => n + (links?.[d.id]?.usedByHidden || 0), 0);
   const untouched = ds.filter(d => !ids.has(d.id) && !affected.includes(d));
   const tests = ready?.tests || { total: 0, pass: 0 };
   const sim = topic.lastSimulation;
-  const item = (d: any) => ({ kind: d.kind === 'flow' ? 'strategy' : d.question === 'amount' ? 'amount' : 'qualify', id: d.id, name: d.name, href: hrefOf(d) });
+  const item = (d: any) => ({ kind: d.kind === 'flow' ? 'strategy' : d.question === 'amount' ? 'amount' : 'qualify', id: d.id, name: d.name, href: unseen(d) ? undefined : hrefOf(d) });
 
   const [why, setWhyState] = useState(() => readWhy(topic.id)); const setWhy = (v: string) => { setWhyState(v); keepWhy(topic.id, v); };
   // what was sent stays sent until the product says something new, so a second press cannot send it again
@@ -126,14 +131,15 @@ export function TopicRipple({ projectId, topic, onCases, onGoLive, journey }: { 
       <WorkArea width={320} asideTitle="Before you submit" closable="submit" aside={side} history={history} historyLabel={historyLabel}>
         <div className="space-y-6" style={{ ['--bar-h' as any]: '48px' }}>
           {ownChanges.length > 0 && <OwnChanges changes={ownChanges} />}
-          {changed.length > 0 && (liveKnown ? <ChangedLines parts={parts} /> : <div className="h-40 bg-white border border-[#e0e0e0]" aria-busy="true" />)}
+          {notSeen.length > 0 && <div data-testid="changed-unseen" className="bg-white border border-[#e0e0e0] px-4 py-3 text-[14px]">Also changed, but your team cannot view the lines: {notSeen.map(d => d.name).join(', ')}</div>}
+          {seen.length > 0 && (liveKnown ? <ChangedLines parts={parts} /> : <div className="h-40 bg-white border border-[#e0e0e0]" aria-busy="true" />)}
           {waitingBlock}
           {changed.length > 0 && <div className="text-[14px]">
             <Fold title={`What else changes with it (${affected.length})`} empty="Nothing else in this product uses it" count={affected.length}>
               {affected.map(d => <li key={d.id}><Chip item={item(d)} /> <span className="text-[#525252]">{kindName(d.type)}{d.reviewState === 'PENDING' ? ' · already waiting for approval' : ''}</span></li>)}</Fold>
             {direct > 0 && <div className="py-2 border-t border-[#e0e0e0]">Systems call this product directly: {direct.toLocaleString()} call{direct === 1 ? '' : 's'} in 7 days</div>}
-            <Fold title={`What it reaches (${reach.size})`} empty="No API or flow uses it" count={reach.size}>
-              {Array.from(reach.values()).map(u => <li key={u.id}><Chip item={u} /> <span className="text-[#525252]">{u.kind === 'api' ? `API${u.note ? ` · ${u.note}` : ''}` : 'Flow'}</span></li>)}</Fold>
+            <Fold title={`What it reaches (${reach.size + reachHidden})`} empty="No API or flow uses it" count={reach.size + reachHidden}>
+              {Array.from(reach.values()).map(u => <li key={u.id}><Chip item={u} /> <span className="text-[#525252]">{u.kind === 'api' ? `API${u.note ? ` · ${u.note}` : ''}` : 'Flow'}</span></li>)}{reachHidden > 0 && <li className="text-[#525252]">{moreHidden(reachHidden, reach.size)}</li>}</Fold>
             <Fold title={`Not changed (${untouched.length})`} empty="Everything else in this product is part of the change" count={untouched.length}>
               {untouched.map(d => <li key={d.id}><Chip item={item(d)} /></li>)}</Fold>
           </div>}

@@ -30,9 +30,9 @@ before(() => {
   stub('workspace', { findUnique: async () => ({ id: 'w1', slug: 'w', settings: {} }), findFirst: async () => ({ id: 'w1', slug: 'w', settings: {} }) });
   stub('projectMember', { findUnique: async () => null, findFirst: async () => null, findMany: async () => [] });
   stub('user', { findUnique: async () => ({ id: 'u1' }), findFirst: async () => ({ id: 'u1' }) });
-  stub('flow', { findFirst: async (q: any) => flows.find(f => f.projectId === q.where.projectId && q.where.OR.some((o: any) => o.id === f.id || o.slug === f.slug)) || null });
+  stub('flow', { findMany: async (q: any) => flows.filter(f => q.where.id?.in?.includes(f.id)), findUnique: async (q: any) => flows.find(f => f.id === q.where.id) || null, findFirst: async (q: any) => flows.find(f => f.projectId === q.where.projectId && q.where.OR.some((o: any) => o.id === f.id || o.slug === f.slug)) || null });
   stub('apiOperation', { findFirst: async (q: any) => operations.find(o => o.id === q.where.id && o.projectId === q.where.spec.projectId) || null });
-  stub('rule', { findUnique: async (q: any) => rules.find(r => r.id === q.where.id) || null, findFirst: async (q: any) => rules.find(r => (!q.where.projectId || r.projectId === q.where.projectId) && (q.where.OR ? q.where.OR.some((o: any) => o.id === r.id || o.slug === r.slug) : r.id === q.where.id)) || null });
+  stub('rule', { findMany: async (q: any) => rules.filter(r => q.where.id?.in?.includes(r.id)), findUnique: async (q: any) => rules.find(r => r.id === q.where.id) || null, findFirst: async (q: any) => rules.find(r => (!q.where.projectId || r.projectId === q.where.projectId) && (q.where.OR ? q.where.OR.some((o: any) => o.id === r.id || o.slug === r.slug) : r.id === q.where.id)) || null });
   stub('ruleVersion', { findFirst: async () => ({ id: 'v1', version: 1, definition: { lines: [] } }), findMany: async () => [] });
   stub('vocabularyTerm', { findMany: async () => [] });
   stub('execution', { findMany: async (q: any) => { asked = q.where; return executions.filter(e => (q.where.flowId === undefined || e.flowId === q.where.flowId) && (q.where.operationId === undefined || e.operationId === q.where.operationId)); } });

@@ -5,6 +5,7 @@ import type { Node as RFNode } from '@xyflow/react';
 type Node = RFNode<any>;
 import { Plus, Trash2, X } from 'lucide-react';
 import { api, rulesApi } from '@/lib/api';
+import { namesOf, withDetails } from '@/lib/pick';
 import { Dropdown } from './Dropdown';
 import { ConditionBuilder } from './ConditionBuilder';
 import { ConditionSettings, EngineSettings, MoreSettings } from './FlowBoxes';
@@ -41,20 +42,25 @@ export function StepInspector({ node, nodes = [], projectId, onChange, onRemove,
   const k = node.type;
   const needsConns = k === 'source';
   const needsSets = k === 'join' || k === 'enrich' || k === 'write' || k === 'lookup' || k === 'items';
-  const { data: conns } = useQuery({ queryKey: ['connections', projectId], queryFn: () => api.get<any[]>(`/connections?project_id=${projectId}`), enabled: needsConns });
-  const { data: sets } = useQuery({ queryKey: ['datasets', projectId], queryFn: () => api.get<any[]>(`/datasets?project_id=${projectId}`), enabled: needsSets });
+  const { data: conns } = useQuery(namesOf('connection', projectId, needsConns));
+  const { data: sets } = useQuery(namesOf('dataset', projectId, needsSets));
   // rules from every project the user can see; another project's rule is referenced as <project>/<slug>
   const isResponse = k === 'apiResponse' || k === 'apiresponse';
-  const { data: rules } = useQuery({ queryKey: ['rules', '_all'], queryFn: () => rulesApi.list('_all'), enabled: k === 'ruleCall' || k === 'rulecall' || k === 'score' || isResponse || k === 'callDecisionFlow' || k === 'calldecisionflow' });
-  const ruleList: any[] = Array.isArray(rules) ? rules : ((rules as any)?.data || (rules as any)?.items || []);
+  const needsRules = k === 'ruleCall' || k === 'rulecall' || k === 'score' || isResponse || k === 'callDecisionFlow' || k === 'calldecisionflow';
+  const { data: ruleNames } = useQuery(namesOf('rule', '_all', needsRules));
+  // the results of a rule and the steps of a flow come with the ones this person may view
+  const { data: rules } = useQuery({ queryKey: ['rules', '_all'], queryFn: () => rulesApi.list('_all'), enabled: needsRules });
+  const ruleList: any[] = withDetails(ruleNames, rules);
   const ruleRef = (r: any) => (r.project?.slug && r.project.slug !== projectId && r.projectId !== projectId ? `${r.project.slug}/${r.slug}` : r.slug);
   const isCallFlow = k === 'callDecisionFlow' || k === 'calldecisionflow';
-  const { data: allFlows } = useQuery({ queryKey: ['flows-all-decision'], queryFn: () => api.get<any[]>('/flows?project_id=_all'), enabled: isCallFlow || isResponse });
-  const { label } = useTerms((((allFlows as any[]) || []).find(f => f.slug === d.flow) || {}).projectId);
-  const flowOpts = ((allFlows as any[]) || []).filter(f => (f.kind || 'decision') === 'decision').map(f => ({ value: f.slug, label: f.name, hint: f.status === 'published' ? `live v${f.version}` : 'draft' }));
+  const { data: flowNames } = useQuery(namesOf('flow', '_all', isCallFlow || isResponse));
+  const { data: flowsFull } = useQuery({ queryKey: ['flows-all-decision'], queryFn: () => api.get<any[]>('/flows?project_id=_all'), enabled: isCallFlow || isResponse });
+  const allFlows: any[] = withDetails(flowNames, flowsFull);
+  const { label } = useTerms((allFlows.find(f => f.slug === d.flow) || {}).projectId);
+  const flowOpts = allFlows.filter(f => (f.kind || 'decision') === 'decision').map(f => ({ value: f.slug, label: f.name, hint: f.status === 'published' ? `live v${f.version}` : 'draft' }));
   const own = useTerms(projectId);
   const termOpts = own.terms.map(t => ({ value: t.path, label: t.term, hint: t.unit || t.type }));
-  const setOpts = (sets || []).map((s: any) => ({ value: s.slug, label: s.slug, hint: s.rowCount ? `${s.rowCount} rows` : undefined }));
+  const setOpts = (sets || []).map((s: any) => ({ value: s.slug, label: s.slug, hint: s.name !== s.slug ? s.name : undefined }));
 
   return (
     <div className="w-[372px] shrink-0 bg-[#FBFCFC] border-l border-[#D3DAD8] flex flex-col min-h-0">
@@ -152,10 +158,10 @@ export function StepInspector({ node, nodes = [], projectId, onChange, onRemove,
           <Field label="Store result as" htmlFor="st-oa"><Text id="st-oa" mono value={d.outputAs} onChange={(v: string) => set({ outputAs: v })} /></Field>
         </>}
 
-        {isResponse && <ResponseFields d={d} set={set} nodes={nodes} self={node.id} ruleList={ruleList} ruleRef={ruleRef} flows={(allFlows as any[]) || []} />}
+        {isResponse && <ResponseFields d={d} set={set} nodes={nodes} self={node.id} ruleList={ruleList} ruleRef={ruleRef} flows={allFlows} />}
         {(k === 'callDecisionFlow' || k === 'calldecisionflow') && <>
           <Field label="Decision flow"><Dropdown value={d.flow || ''} placeholder="Choose a decision flow" onChange={v => set({ flow: v, inputMap: d.inputMap || '{{input.body}}', outputAs: d.outputAs || 'decision' })} options={flowOpts} /></Field>
-          {d.flow && <FlowInputMap d={d} set={set} flow={((allFlows as any[]) || []).find(f => f.slug === d.flow)} ruleList={ruleList} label={label} />}
+          {d.flow && <FlowInputMap d={d} set={set} flow={allFlows.find(f => f.slug === d.flow)} ruleList={ruleList} label={label} />}
           <Field label="Store result as" htmlFor="st-oa2"><Text id="st-oa2" mono value={d.outputAs} onChange={(v: string) => set({ outputAs: v })} placeholder="decision" /></Field>
         </>}
         {k === 'lookup' && <>

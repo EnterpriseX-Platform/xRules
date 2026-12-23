@@ -2,6 +2,7 @@ import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
 import { assertEdit, assertProjectAccess } from './_access.js';
+import { assertViewItem, isLimited, namesOnly, onlySeen } from './view.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 const log = async (d: any, user: AuthUser, action: string, meta: any = {}) => (await import('./governance.service.js')).audit(d.projectId, user, action, 'dataset', d.id, { name: d.name, ...meta });
@@ -16,16 +17,19 @@ function format(d: any) {
   };
 }
 
-export async function list(projectIdOrSlug: string, user: AuthUser) {
+/** The data sets this person may see, without their rows for people a team limits (one of them holds its rows); `names` = the names-only form for a picker (services/view.ts). */
+export async function list(projectIdOrSlug: string, user: AuthUser, names = false): Promise<any[]> {
   const project = await assertProjectAccess(projectIdOrSlug, user);
   const rows = await prisma.dataset.findMany({ where: { projectId: project.id }, orderBy: { updatedAt: 'desc' } });
-  return rows.map(format);
+  if (names) return namesOnly('dataset', project.id, rows, user);
+  if (!(await isLimited(project.id, user))) return rows.map(format);
+  return (await onlySeen('dataset', rows, user)).map(format).map(({ inline: _rows, ...d }) => d);
 }
 
 export async function get(id: string, user: AuthUser) {
   const d = await prisma.dataset.findUnique({ where: { id } });
   if (!d) throw new NotFoundError('Dataset');
-  await assertProjectAccess(d.projectId, user);
+  await assertProjectAccess(d.projectId, user); await assertViewItem('dataset', d.id, user);
   return format(d);
 }
 

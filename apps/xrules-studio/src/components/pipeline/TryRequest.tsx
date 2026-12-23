@@ -2,6 +2,7 @@
 // The request for "Try" on an API flow: the path's {parameters}, a body (filled from a product's saved case), as JSON.
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { namesOf } from '@/lib/pick';
 import { Dropdown } from './Dropdown';
 
 export function TryRequest({ nodes, projectId, params, setParams, body, setBody, caseFrom, setCaseFrom }: {
@@ -11,7 +12,7 @@ export function TryRequest({ nodes, projectId, params, setParams, body, setBody,
   const input = nodes.find(n => /^apiinput$/i.test(String(n.type)));
   const path = String(input?.data?.label || '').replace(/^[A-Z]+\s+/, '');
   const keys: string[] = []; { const re = /\{(\w+)\}/g; let m: RegExpExecArray | null; while ((m = re.exec(path))) keys.push(m[1]); }
-  const { data: topics = [] } = useQuery({ queryKey: ['topics', projectId], enabled: !!projectId, queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
+  const { data: topics = [] } = useQuery(namesOf('topic', projectId));
   // a gateway: only the topics it routes to (two topics can share a product name; the gateway answers with one of them)
   const gateway = keys.includes('product');
   const { data: gwProducts = [] } = useQuery({ queryKey: ['gateway-products', projectId], enabled: !!projectId && gateway, queryFn: () => api.get<any[]>(`/platform/gateway/products?project_id=${projectId}`) });

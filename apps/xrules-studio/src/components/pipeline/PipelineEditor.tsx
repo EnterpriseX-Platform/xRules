@@ -30,6 +30,8 @@ import { Modal } from './ui';
 import { TryRequest } from './TryRequest';
 import { toastRemoved } from '@/lib/listRemove';
 import { GoLive } from '@/components/GoLive';
+import { NoView, notYours } from '@/components/layout/NoView';
+import { namesOf, withDetails } from '@/lib/pick';
 import { StrategySteps } from '@/components/topic/StrategySteps';
 import { useTerms } from '@/lib/terms';
 import { useCan, useCanFlow } from '@/lib/perms';
@@ -68,7 +70,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
   const rf = useReactFlow();
   const router = useRouter();
   const { zoom } = useViewport();
-  const { data: flow } = useQuery({ queryKey: ['flow', flowId], queryFn: () => flowsApi.get(flowId) });
+  const { data: flow, error: loadError } = useQuery({ queryKey: ['flow', flowId], queryFn: () => flowsApi.get(flowId) });
   const kind: FlowKindName = (flow?.kind || 'decision') as FlowKindName;
 
   const [nodes, setNodes] = useState<Node[]>([]);
@@ -76,12 +78,11 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const [lockOn, setLocked] = useState(false);
-  // a flow that is a step of a product is decided with its product; nothing is offered before the product is known
-  const { data: topic } = useQuery({ queryKey: ['topic', flow?.topicId], queryFn: () => api.get<any>(`/platform/topics/${flow.topicId}`), enabled: !!flow?.topicId });
-  const canFlow = useCanFlow(flow?.projectId || projectId);
-  const keepsData = useCan({ projectId: flow?.projectId || projectId })('data');
-  const known = !!flow && (!flow.topicId || !!topic);
-  const mayEdit = known && canFlow(flow, 'edit', topic?.product), maySubmit = known && canFlow(flow, 'submit', topic?.product);
+  // a flow that is a step of a product is decided with its product, which the flow itself names: the product need not be open to the person
+  const canFlow = useCanFlow(flow?.projectId || projectId); const canHere = useCan({ projectId: flow?.projectId || projectId });
+  const keepsData = canHere('data');
+  const mayOpenProduct = !!flow?.topicId && canHere('products', 'view', { product: flow.topicProduct, topicId: flow.topicId });
+  const mayEdit = !!flow && canFlow(flow, 'edit', flow.topicProduct), maySubmit = !!flow && canFlow(flow, 'submit', flow.topicProduct);
   const readOnly = !mayEdit || (flow as any)?.reviewState === 'PENDING';   // the server refuses a change while a request is open
   const locked = lockOn || readOnly;
   const [addOpen, setAddOpen] = useState(false);
@@ -96,7 +97,9 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
   const [tryParams, setTryParams] = useState<Record<string, string>>({});
   const [caseFrom, setCaseFrom] = useState('');
   const { data: projRules } = useQuery({ queryKey: ['rules', flow?.projectId], queryFn: () => api.get<any>(`/rules?project_id=${flow?.projectId}`), enabled: !!flow?.projectId });
-  const ruleList: any[] = Array.isArray(projRules) ? projRules : ((projRules as any)?.data || (projRules as any)?.items || []);
+  // what a rule takes in is known by its name too, so a try asks for every field
+  const { data: ruleNames } = useQuery(namesOf('rule', flow?.projectId));
+  const ruleList: any[] = withDetails(ruleNames, Array.isArray(projRules) ? projRules : (projRules as any)?.data || (projRules as any)?.items);
   const [testResult, setTestResult] = useState<any | null>(null);
   const past = useRef<Graph[]>([]); const future = useRef<Graph[]>([]);
 
@@ -258,7 +261,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
   // stamped, not erased: the flow leaves its topic and the list; the toast offers Undo. A flow that answers callers is refused, and the page says why
   const archive = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/flows/${flowId}/archive`, {}), onSuccess: (r: any) => {
     toastRemoved(`Archived flow ${flow?.name || ''}`, () => api.post(`/flows/${flowId}/restore`, { was: r?.was || { topicId: (flow as any)?.topicId } }));
-    router.push((flow as any)?.topicId ? `/p/${projectId}/topics/${(flow as any).topicId}/choose` : backHref);
+    router.push((flow as any)?.topicId && mayOpenProduct ? `/p/${projectId}/topics/${(flow as any).topicId}/choose` : backHref);
   } });
   const doPreview = useMutation({ mutationFn: async () => { if (dirty) await save.mutateAsync(); return api.post<any>(`/data/flows/${flowId}/preview`); }, onSuccess: r => setPreview({ ...r, mode: 'preview' }) });
 
@@ -279,6 +282,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
   });
 
   const selected = useMemo(() => nodes.find(n => n.id === selectedId) || null, [nodes, selectedId]);
+  const closed = notYours(loadError); if (closed) return <NoView says={closed} />;
   if (!flow) return <div className="p-8 text-[#525252]" />;
 
   const published = flow.status === 'published';
@@ -296,8 +300,8 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
       {/* header */}
       <div className="bg-white border-b border-[#e0e0e0] px-6 py-3 flex flex-wrap items-center gap-x-4 gap-y-2 min-w-0">
         <div className="min-w-[min(100%,260px)]">
-          <div className="text-[13px] flex gap-2">{(flow as any).topicId
-            ? <><Link href={`/p/${projectId}/topics`} className="text-[#0f62fe] hover:underline">Products</Link><span className="text-[#6f6f6f]">/</span><Link href={`/p/${projectId}/topics/${(flow as any).topicId}/choose`} className="text-[#0f62fe] hover:underline">Product</Link></>
+          <div className="text-[13px] flex gap-2">{(flow as any).topicId && !mayOpenProduct ? <span className="text-[#525252]">{(flow as any).topicName || 'Product'}</span> : (flow as any).topicId
+            ? <><Link href={`/p/${projectId}/topics`} className="text-[#0f62fe] hover:underline">Products</Link><span className="text-[#6f6f6f]">/</span><Link href={`/p/${projectId}/topics/${(flow as any).topicId}/choose`} className="text-[#0f62fe] hover:underline">{(flow as any).topicName || 'Product'}</Link></>
             : backHref ? <Link href={backHref} className="text-[#0f62fe] hover:underline">{backLabel || 'Back'}</Link> : null}</div>
           <h1 className="text-[20px] leading-7 text-[#161616] break-words">{flow.name}</h1>
           <div className="mt-1"><LifecycleBar stage={stageOf({ status: (flow as any).status, pendingReview: (flow as any).reviewState === 'PENDING' })} waitingOn={(flow as any).reviewState === 'PENDING' ? 'approver' : undefined} /></div>

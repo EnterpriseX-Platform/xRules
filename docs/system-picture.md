@@ -95,7 +95,45 @@ Three questions, in this order. The first "no" ends it.
 
 Custom areas take chosen projects, products, rules, flows or tags out of these areas and give them their own rights.
 
-In code there is one check: `assertEdit` / `assertEditItem` in `services/_access.ts`, over `can()` in
+### What the right View decides
+
+A team sees the rules, flows, products, data sets and connections of the areas it has any right in: editing, sending,
+approving and releasing all include View. For an item outside them:
+
+- Lists, searches and pages that add things up leave it out. "Used by" says how many more there are, without naming them.
+- Opening it, its versions, its runs or its results answers "Your team cannot view this ...".
+- A rule or a flow inside a product belongs to the product, so it follows the right on Products. A scorecard always follows
+  Models. Data sets are for Data and for Models, data flows for Integration and for Data.
+- Someone who builds a step still picks from everything in the project: what they may not view is there by name only.
+- People who release follow the go-live checks and the path of every product by name, without opening it.
+- A call belongs to what answered it and to the product it decided for. View on either shows it, in lists and in figures, so
+  the people of a product see the calls that a shared or gateway flow answered for it. Such an answer holds the call and the
+  name of the flow or rule, never its steps or lines. The same goes for a scorecard inside a product: in a challenger and in
+  the numbers of the optimiser it is there by name, or not at all.
+- What runs is not limited: a flow may use a data set that the person who starts it cannot see. Tests and approvals stay
+  open to those who work on them.
+- Starting a run on recorded calls, a data set or the versions of a rule needs View on them, because the result gives them
+  back: bulk runs, backtests, simulations, the optimiser and test suites.
+- Reading a run somebody else started needs View on what it ran; that gives its figures: totals, outcomes, rates. Its rows
+  (the list, the CSV, a comparison row by row, the samples of a simulation or of a try on a data set) also need View on where
+  they came from: the data set, the flow whose calls were taken, or the connection that was asked. Rows that were typed in or
+  uploaded belong to the run. Who started a run reads all of it.
+- An export of a project or a folder is complete or is not made. Who may not view everything in it is told what is missing
+  and can ask for the right, or export a release or one product. The file of one product may lack shared rules the person
+  cannot view, and the test cases of those rules: its name, the file and the import say so. An import never removes a value
+  that the file does not have: where it holds the product, the preview says that the value here stays.
+- The inbox shows a note to whoever may open the page it leads to. The figures in a dashboard report are what its owner sees:
+  the owner reads them in the note, and so do people from whom nothing in the project is hidden. Others open the dashboard.
+
+People in no team, organizations without teams and API keys are not limited by View. A team whose Data right was never
+set has View on data through its other rights, as before; an area set to nothing gives nothing.
+
+In code reads use `services/view.ts`: `onlySeen` or `hiddenIn` for a list, `assertViewItem` for one item, `namesOnly` for a
+picker (`?names=1`), and for recorded calls `runsSeen`, `SEEN_RUN` in SQL and `assertViewRun`
+(with `BY_NAME` for the flow and rule behind a call), and for the rows of a run `assertViewRows`. `src/__tests__/view-right.test.ts`
+calls every GET address of the Studio as a member of a team without View, so a new address that forgets the check fails there.
+
+In code there is one check for changes: `assertEdit` / `assertEditItem` in `services/_access.ts`, over `can()` in
 `services/access.service.ts`. The Studio asks the same question with `useCan()` in `lib/perms.ts` to hide what would be
 refused. A new write path uses these; `assertProjectAccess(..., 'write')` alone is not enough.
 
@@ -128,6 +166,6 @@ roles inside one project. *Real* means it works through to the end and the serve
 | Release | Releases, single units, promotion path, go-live checks, roll back, freeze days, export and import | An import shows the values per environment and does not write them | Lookup tables per environment |
 | Connect | Decision APIs, flows, data flows, Oracle, PostgreSQL, REST, Kafka, webhooks, strategy XML and DMN import, PMML and scikit-learn models | Each product has its own field names under the common envelope. Field mapping needs a prepared file. Data kept in the memory of one server | Importers for other rule engines and Excel rule workbooks. Running beside an old engine. Ready connectors to a bureau or core banking. Calls answered later. ONNX |
 | Watch | One record for every live decision, why this result, dashboards, data health, alerts, change history, evidence pack | A live decision's trace does not link to its rule line | Running one failed step again. A letter for the customer |
-| People | Teams, area × action, custom areas, act as another person, time-limited fixes, sign-in per organization | Reading is limited by team only for models, scorecards, releases and audit. Tabs are the same for every team | Two-step sign-in for an organization's own people. Tasks handed to a case system |
+| People | Teams, area × action, custom areas, act as another person, time-limited fixes, sign-in per organization | Tests and approvals are read by everyone in the project. Tabs are the same for every team | Two-step sign-in for an organization's own people. Tasks handed to a case system |
 
 Not proven by code alone: sign-in against a real directory, and the pages and alerts of Monitor on a real database under real traffic.

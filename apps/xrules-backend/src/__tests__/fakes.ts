@@ -1,6 +1,7 @@
 // A small in-memory database for tests: enough of Prisma for the services, one organization with people, teams and projects.
 //   import { db, person, setTeams, reset } from './fakes.js'
 //   beforeEach(reset); const ann = person('ann', 'MEMBER'); setTeams([{ name: 'Credit Policy', members: ['ann'] }]);
+import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import { defaultTeams, type Team } from '../services/access.service.js';
 
@@ -14,8 +15,10 @@ const fits = (row: any, where: any): boolean => Object.entries(where || {}).ever
   if (k === 'NOT') return !(Array.isArray(w) ? w : [w]).some((x: any) => fits(row, x));
   if (k === 'project' && w && typeof w === 'object') return fits(db('project').find(p => p.id === row.projectId) || {}, w.is || w);
   if ((k === 'rule' || k === 'flow') && w && typeof w === 'object') { const x = db(k).find(r => r.id === row[`${k}Id`]); return !!x && fits(x, w.is || w); }
+  if (k === 'spec' && w && typeof w === 'object') { const x = db('apiSpec').find(s => s.id === row.specId); return !!x && fits(x, w.is || w); }
   if (k === 'workspace' && w?.members?.some) return db('workspaceMember').some(m => m.workspaceId === row.workspaceId && fits(m, w.members.some));
   if (k === 'workspace' && w?.projects?.some) return db('project').some(p => p.workspaceId === row.workspaceId && fits(p, w.projects.some));
+  if (k === 'workspace' && w?.slug) return fits(db('workspace').find(x => x.id === row.workspaceId) || {}, w);
   if (k.includes('_') && w && typeof w === 'object' && !(k in row)) return fits(row, w);                 // compound key
   const v = row[k];
   if (w === null || typeof w !== 'object' || w instanceof Date) return same(v, w);
@@ -23,6 +26,7 @@ const fits = (row: any, where: any): boolean => Object.entries(where || {}).ever
   return Object.entries(w).every(([op, x]: [string, any]) => {
     if (x === undefined || op === 'mode') return true;
     if (op === 'in') return x.includes(v); if (op === 'notIn') return !x.includes(v);
+    if (op === 'not' && x === Prisma.AnyNull) return v != null;
     if (op === 'not') return x && typeof x === 'object' ? !fits(row, { [k]: x }) : !same(v, x);
     if (op === 'equals') return w.mode === 'insensitive' ? String(v).toLowerCase() === String(x).toLowerCase() : same(v, x);
     if (op === 'has') return (v || []).includes(x); if (op === 'startsWith') return String(v ?? '').startsWith(x); if (op === 'contains') return String(v ?? '').includes(x);
@@ -61,7 +65,7 @@ const table = (name: string) => {
     update: async (a: any) => withRelations(set(one(a), a.data), a), updateMany: async (a: any) => ({ count: find(a).map(r => set(r, a.data)).length }),
     upsert: async (a: any) => withRelations(find(a)[0] ? set(find(a)[0], a.update) : add(a.create), a),
     delete: async (a: any) => { const r = one(a); T[name] = db(name).filter(x => x !== r); return copy(r); }, deleteMany: async (a: any) => { const rs = find(a); T[name] = db(name).filter(x => !rs.includes(x)); return { count: rs.length }; },
-    groupBy: async () => [], aggregate: async () => ({}),
+    groupBy: async () => [], aggregate: async () => ({ _avg: {}, _sum: {} }),
   };
 };
 /** The rows of a table (live: push to it, read from it). */

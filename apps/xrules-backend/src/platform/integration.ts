@@ -2,8 +2,9 @@
 // and publish released rules to a table the core system pulls from.
 import crypto from 'node:crypto';
 import { prisma } from '../config/database.js';
-import { NotFoundError, ValidationError } from '../utils/errors.js';
+import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertProjectAccess } from '../services/_access.js';
+import { assertViewItem } from '../services/view.js';
 import { assertProjectReleaser, assertReleaser } from './promotion.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { resolveBySlug } from '../services/connections.service.js';
@@ -60,7 +61,7 @@ async function loadInput(projectId: string, f: InputFrom): Promise<any> {
 export async function decide(topicId: string, body: { input?: any; inputFrom?: InputFrom; writeBack?: WriteBack }, user: AuthUser, caller: { ip?: string; ua?: string } = {}) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
   if (!t) throw new NotFoundError('Product');
-  await (body.writeBack ? assertEdit(t.projectId, user, 'integration') : assertProjectAccess(t.projectId, user));   // writing into another system is integration work
+  await (body.writeBack ? assertEdit(t.projectId, user, 'integration') : assertProjectAccess(t.projectId, user).then(() => assertViewItem('topic', t.id, user)));   // writing into another system is integration work
   await (await import('./reach-out.js')).mayRunTests('topic', t.id, t.projectId, user, true);
   const wb = checkWriteBack(body.writeBack);
   if (wb) { try { assertWritable(await resolveBySlug(t.projectId, wb.connection), wb.table); } catch (e: any) { throw new ValidationError(e.message); } }
@@ -91,6 +92,7 @@ export async function publishToDb(data: { projectId: string; releaseId?: string;
   try { assertWritable(rc, data.table); } catch (e: any) { throw new ValidationError(e.message); }
   const { exportBundle } = await import('./ops.js');
   const bundle = await exportBundle({ projectId: p.id, releaseId: data.releaseId, product: data.product, parts: data.parts }, user);
+  if (bundle.leftOut) throw new ForbiddenError(`Nothing was published: your team cannot view ${bundle.leftOut} shared rule${bundle.leftOut === 1 ? '' : 's'} of this project. Ask an administrator for the View right on shared rules, or publish a release`);
   if (rel && rel.status !== 'PUBLISHED') throw new ValidationError(`Release ${rel.name} is ${rel.status.toLowerCase()}: only published releases can be deployed`);
   const json = JSON.stringify(bundle);
   // checksum over the content only (not the export time): the same rules give the same checksum

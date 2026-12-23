@@ -7,7 +7,7 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { lastVersion, rememberVersion } from '@/lib/carry';
 import { api } from '@/lib/api';
-import { useCan } from '@/lib/perms';
+import { seesAny, useCan, usePerms } from '@/lib/perms';
 import { listState } from '@/lib/rule-status';
 import { useTerms } from '@/lib/terms';
 import { Status, TabRow } from '@/components/ui/frame';
@@ -114,7 +114,7 @@ function About({ sc, projectId, label }: { sc: any; projectId: string; label: (p
 
 /** Who uses which version, and what a newer one would change on that product's own cases before it is taken. */
 function Products({ sc, projectId, onAdopted }: { sc: any; projectId: string; onAdopted: () => void }) {
-  const can = useCan({ projectId });
+  const can = useCan({ projectId }); const perms = usePerms();
   // a version that was sent back or withdrawn is not one a product could take
   const newest = sc.versions.find((v: any) => !/^(Sent back|Withdrawn)$/.test(v.status))?.version; const approved = sc.versions.filter((v: any) => v.status === 'Approved').map((v: any) => v.version);
   const [on, setOn] = useState<any>(null);
@@ -123,7 +123,7 @@ function Products({ sc, projectId, onAdopted }: { sc: any; projectId: string; on
   const d = impact.data; const moved = (d?.rows || []).filter((r: any) => r.changed || r.scoreBefore !== r.scoreAfter);
   const err = (impact.error || adopt.error) as any;
   if (!sc.products.length) return <div className="px-4 py-6 text-[14px] text-[#525252]">No product uses this scorecard yet. Open a product, choose New rule there and take it from the library
-    <Link href={`/p/${projectId}/topics`} className={`mt-3 w-fit block ${link}`}>Open products</Link></div>;
+    {seesAny(perms, ['products']) && <Link href={`/p/${projectId}/topics`} className={`mt-3 w-fit block ${link}`}>Open products</Link>}</div>;
   return (
     <div>
       <Table head={['Product', 'Uses version', '']}>

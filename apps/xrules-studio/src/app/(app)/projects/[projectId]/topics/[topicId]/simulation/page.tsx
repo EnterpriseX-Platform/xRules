@@ -9,6 +9,7 @@ import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { NoView, notYours } from '@/components/layout/NoView';
 import { Btn, PageHead, Panel, Notice, Input, TextArea, DropZone, fileToBase64, Table, Td } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useCan, usePerms } from '@/lib/perms';
@@ -58,7 +59,7 @@ export default function SimulationPage() {
   const { projectId, topicId } = useParams<{ projectId: string; topicId: string }>();
   const sp = useSearchParams(); const router = useRouter(); const perms = usePerms(); const qc = useQueryClient();   // a run changes nothing: anyone who may open the project; a query needs the right to change it
   const runId = sp.get('run');
-  const { data: topic } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`) });
+  const { data: topic, error } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`) });
   const can = useCan({ projectId }); const mayEdit = !!topic && can('products', 'edit', { product: topic.product, topicId }); const me = useAuth(s => s.user);
   const { data: o } = useQuery({ queryKey: ['sim-options', topicId], queryFn: () => api.get<any>(`/platform/sim-runs/options?topic_id=${topicId}`) });
   const { data: runs = [] } = useQuery({ queryKey: ['sim-runs', projectId, topicId], queryFn: () => api.get<any[]>(`/platform/sim-runs?project_id=${projectId}&topic_id=${topicId}`), refetchInterval: 10000 });
@@ -99,6 +100,7 @@ export default function SimulationPage() {
   const comparing = vers.length > 1;
   const mayStop = mayEdit || (!!run && run.createdBy === (me?.email || me?.id));   // your own run, or one of a product you may edit
 
+  if (notYours(error)) return <NoView says={notYours(error)!} />;
   return (
     <div className="page-pad">
       <PageHead title="Simulation" status={<Link href={`/p/${projectId}/topics/${topicId}`} className="text-[14px] text-[#0f62fe] hover:underline">{o?.topic?.name || topic?.name || 'Product'}</Link>}
@@ -229,10 +231,11 @@ function Results({ projectId, topicId, topic, mayEdit, run, runs }: { projectId:
 /** rows that move between the first version and another, personal fields masked; Why decides the row again with its trace */
 function SwapSample({ run }: { run: any }) {
   const [dir, setDir] = useState<'ad' | 'da'>('ad'); const [vs, setVs] = useState('2'); const [why, setWhy] = useState<any>(null);
-  const { data: rows = [] } = useQuery({ queryKey: ['sim-swaps', run.id, dir, vs], queryFn: () => api.get<any[]>(`/platform/sim-runs/${run.id}/swaps?dir=${dir}&vs=${vs}`) });
+  const { data: rows = [], error: closed } = useQuery({ queryKey: ['sim-swaps', run.id, dir, vs], queryFn: () => api.get<any[]>(`/platform/sim-runs/${run.id}/swaps?dir=${dir}&vs=${vs}`) });
   const labels = (run.versions || []).map((v: any) => v.label);
   const keys = Array.from(new Set((rows as any[]).flatMap(r => Object.keys(r.input || {}).filter(k => typeof r.input[k] !== 'object' && !k.startsWith('__'))))).slice(0, 6);
   const explain = useMutation({ mutationFn: (input: any) => api.post<any>(`/platform/topics/${run.topicId}/run`, { input }), onSuccess: setWhy });
+  if (closed) return <Panel title="Swap sample"><Notice>{String((closed as any).message || closed)}</Notice></Panel>;
   return (
     <Panel title="Swap sample" actions={<div className="flex gap-2">
       {labels.length > 2 && <div className="w-[220px]"><Dropdown value={vs} onChange={setVs} options={labels.slice(1).map((l: string, i: number) => ({ value: String(i + 2), label: `${labels[0]} to ${l}` }))} /></div>}

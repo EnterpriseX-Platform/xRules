@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, downloadFile, releasesApi } from '@/lib/api';
+import { namesOf } from '@/lib/pick';
 import { PageHead, Panel, Btn, DropZone, Input, fileToBase64, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useCan, useEnvironment, usePerms } from '@/lib/perms';
@@ -45,7 +46,7 @@ export default function BundlesPage() {
   const { data: live } = useQuery({ queryKey: ['live-params', projectId], queryFn: () => api.get<any>(`/platform/live-params?project_id=${projectId}`) });
   const { data: releases = [] } = useQuery({ queryKey: ['releases', projectId], queryFn: () => releasesApi.list(projectId) });
 
-  const { data: conns = [] } = useQuery({ queryKey: ['connections', projectId], queryFn: () => api.get<any[]>(`/connections?project_id=${projectId}`) });
+  const { data: conns = [] } = useQuery(namesOf('connection', projectId));
   const [pubConn, setPubConn] = useState('');
   const [pubTable, setPubTable] = useState('');
   const publish = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/platform/ops/publish', {
@@ -73,7 +74,7 @@ export default function BundlesPage() {
   };
 
   const p = preview.data;
-  const shown = (p?.rows || []).filter((r: any) => r.change !== 'unchanged');
+  const shown = (p?.rows || []).filter((r: any) => r.change !== 'unchanged' || r.note);
   const canExport = perms.capabilities?.export_data !== false;
   const refused = (p?.notAllowed || []) as { kind: string; keys: string[]; why: string }[];
   const canImport = (perms.admin || can('release', 'release') || (['products', 'shared_rules', 'data', 'integration'] as const).some(a => can(a))) && !env.production;
@@ -116,6 +117,7 @@ export default function BundlesPage() {
               <div className="text-[14px] mb-3">
                 <span className="font-semibold">{upload.name}</span> · from {p.source?.project || 'unknown'}{p.source?.environment ? ` (${p.source.environment})` : ''}{p.source?.release ? ` · release ${p.source.release}` : ''} · exported {fmtTime(p.exportedAt)}
                 <div className="mt-1 text-[#525252]">{p.summary.added} new · {p.summary.changed} changed · {p.summary.conflict} conflicts · {p.summary.unchanged} the same{p.summary.notImported ? ` · ${p.summary.notImported} not imported` : ''}</div>
+                {p.leftOut > 0 && <div className="mt-2 text-[#da1e28]">This file is not complete: {p.leftOut} shared rule{p.leftOut === 1 ? '' : 's'} left out, as the person who exported it cannot view {p.leftOut === 1 ? 'it' : 'them'}</div>}
                 <Stays of={p} />
                 {(p.envValues || []).length > 0 && <div className="mt-3">
                   <div className="text-[14px] font-semibold mb-1">Values per environment</div>

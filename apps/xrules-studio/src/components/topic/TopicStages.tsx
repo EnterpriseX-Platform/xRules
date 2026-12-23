@@ -92,7 +92,7 @@ export function StagePanel({ projectId, topic, stageId, canWrite, onPick, onClos
             <div key={d.id} className="flex flex-wrap items-center gap-x-6 px-4 h-11 border-b border-[#e0e0e0] last:border-b-0">
               <button className="flex-1 min-w-[200px] text-left text-[14px] text-[#0f62fe] hover:underline" onClick={() => onPick(d.id)}>{d.name}</button>
               <span className="text-[13px] text-[#525252] w-[130px]">{kindName(d.type)}</span>
-              <Link href={href(projectId, d)} className="text-[13px]">Edit</Link>
+              {d.canView !== false && <Link href={href(projectId, d)} className="text-[13px]">Edit</Link>}
               {canWrite && <span className="inline-flex"><button type="button" aria-label={`Move ${d.name} up`} disabled={k === 0} className="h-8 w-8 text-[14px] text-[#525252] hover:bg-[#e8e8e8] disabled:text-[#c6c6c6]" onClick={() => s.moveItem(st.id, d.id, -1)}>↑</button>
                 <button type="button" aria-label={`Move ${d.name} down`} disabled={k === items.length - 1} className="h-8 w-8 text-[14px] text-[#525252] hover:bg-[#e8e8e8] disabled:text-[#c6c6c6]" onClick={() => s.moveItem(st.id, d.id, 1)}>↓</button></span>}
               {canWrite && <button type="button" className="text-[13px] text-[#525252] hover:text-[#da1e28]" onClick={() => s.takeOut(d.id)}>Take out</button>}

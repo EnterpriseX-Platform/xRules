@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mayDo, type Act, type Area, type Perms, type Where } from './perms';
-import { mayOn, requestAreas } from './review-area';
+import { inProduct, mayOn, requestAreas, ruleRights } from './review-area';
 
 const can = (rights: Perms['rights'], products: string[] = []) => {
   const p: Perms = { admin: false, integrate: false, write: true, approve: false, tune: false, teams: [{ id: 't', name: 'T', products, projects: [], rights: rights! }] };
@@ -25,4 +25,11 @@ test('sign off shows to the people who validate that area, not to people who val
 test('a live setting of two products needs the right on both', () => {
   const gold = can({ live_params: ['approve'] }, ['Gold']); const change = (...p: string[]) => req('param_change', { changes: p.map(product => ({ product })) });
   assert.equal(mayOn(gold, change('Gold'), 'approve'), true); assert.equal(mayOn(gold, change('Gold', 'Silver'), 'approve'), false);
+});
+test('a scorecard is changed by who edits scorecards, also when its product is not theirs to open', () => {
+  const rule = { id: 'r1', type: 'scorecard', topicId: 't1', topicProduct: 'Gold' };
+  assert.deepEqual(ruleRights(rule, can({ models: ['edit', 'submit'] })), { mayOpen: false, mayEdit: true, maySubmit: true, mayCases: false });
+  const line = { ...rule, type: 'formula' };
+  assert.deepEqual(ruleRights(line, can({ products: ['edit'] }, ['Gold'])), { mayOpen: true, mayEdit: true, maySubmit: false, mayCases: true }); assert.equal(ruleRights(line, can({ products: ['edit'] }, ['Silver'])).mayEdit, false);
+  assert.equal(ruleRights(undefined, can({ models: ['edit'] })).mayEdit, false); assert.deepEqual(inProduct(rule), { id: 't1', product: 'Gold' }); assert.equal(inProduct({ topicId: null }), undefined);
 });

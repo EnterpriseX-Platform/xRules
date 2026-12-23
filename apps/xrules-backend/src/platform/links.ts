@@ -2,6 +2,7 @@
 import { prisma } from '../config/database.js';
 import { NotFoundError } from '../utils/errors.js';
 import { assertProjectAccess } from '../services/_access.js';
+import { assertViewItem, mayView } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { flowUses, usedBy } from './scope.js';
 import { tableWords } from '../services/rule-tables.js';
@@ -31,7 +32,7 @@ function fieldsOf(def: any, graph: any): string[] {
 export async function links(kind: 'rule' | 'flow', id: string, user: AuthUser) {
   const row: any = kind === 'rule' ? await prisma.rule.findUnique({ where: { id } }) : await prisma.flow.findUnique({ where: { id } });
   if (!row) throw new NotFoundError(kind === 'rule' ? 'Rule' : 'Flow');
-  await assertProjectAccess(row.projectId, user);
+  await assertProjectAccess(row.projectId, user); await assertViewItem(kind, id, user);
   const terms = await prisma.vocabularyTerm.findMany({ where: { projectId: row.projectId }, select: { term: true, path: true, type: true, description: true } });
   const byPath = new Map(terms.map(t => [t.path, t]));
   const produced = new Set<string>((row.definition?.lines || []).map((l: any) => l?.name).concat((row.definition?.outputs || []).map((o: any) => o?.name)).filter(Boolean));
@@ -46,7 +47,7 @@ export async function links(kind: 'rule' | 'flow', id: string, user: AuthUser) {
     const t = byPath.get(f); if (!t || produced.has(f)) continue;
     uses.push({ kind: 'word', id: t.path, name: t.term, note: t.description?.startsWith('Requested') ? 'requested' : t.type, href: `/p/${row.projectId}/vocabulary` });
   }
-  const ub = await usedBy(kind, id);
+  const ub = await usedBy(kind, id, user);
   // decisions and calculations in the same topic that read a word this one works out
   const readers: any[] = [];
   if (kind === 'rule' && row.topicId && produced.size) {
@@ -61,19 +62,27 @@ export async function links(kind: 'rule' | 'flow', id: string, user: AuthUser) {
   const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: kind === 'rule' ? 'rule' : 'decision_flow', targetId: id }, select: { lastStatus: true } });
   return {
     kind: kind === 'rule' ? (KIND[String(row.type).toUpperCase()] || 'qualify') : 'strategy',
-    uses, usedBy: usedByList,
+    uses, usedBy: usedByList, usedByHidden: ub.hidden,
     checks: { total: cases.length, pass: cases.filter(c => c.lastStatus === 'PASS').length, fail: cases.filter(c => c.lastStatus && c.lastStatus !== 'PASS').length },
   };
 }
 
-/** For each word of a project: the decisions that read it (Words screen "Used in"). */
+type TermUse = { kind: string; id: string; name: string; topicId: string | null; href: string };
+/** For each word of a project: the decisions this person may see that read it (Words screen "Used in"). */
 export async function termUsage(projectIdOrSlug: string, user: AuthUser) {
-  const p = await assertProjectAccess(projectIdOrSlug, user);
+  const p = await assertProjectAccess(projectIdOrSlug, user); const all = await wordsUsed(p.id);
+  const of = (kind: 'rule' | 'flow') => { const ids = Object.values(all).flat().filter(x => (x.kind === 'flow') === (kind === 'flow')).map(x => x.id); return mayView(kind, ids.map(id => ({ id, projectId: p.id })), user); };
+  const [rule, flow] = [await of('rule'), await of('flow')];
+  return Object.fromEntries(Object.entries(all).map(([k, l]) => [k, l.filter(x => (x.kind === 'flow' ? flow : rule)(x.id))]).filter(([, l]) => l.length)) as typeof all;
+}
+/** The same for the whole project, without a person: a product counts the words of its own steps (journey.ts). */
+export async function wordsUsed(projectId: string) {
+  const p = { id: projectId };
   const [rules, flows] = await Promise.all([
     prisma.rule.findMany({ where: { projectId: p.id, status: { not: 'ARCHIVED' as any } }, select: { id: true, name: true, topicId: true, definition: true } }),
     prisma.flow.findMany({ where: { projectId: p.id, status: { not: 'ARCHIVED' as any } }, select: { id: true, name: true, topicId: true, graph: true } }),
   ]);
-  const out: Record<string, { kind: string; id: string; name: string; topicId: string | null; href: string }[]> = {};
+  const out: Record<string, TermUse[]> = {};
   const add = (f: string, x: any) => { (out[f] ||= []).push(x); };
   for (const r of rules as any[]) for (const f of fieldsOf(r.definition, null).concat((r.definition?.outputs || []).map((o: any) => o?.name).filter(Boolean))) add(f, { kind: 'decision', id: r.id, name: r.name, topicId: r.topicId, href: `/p/${p.id}/rules/${r.id}` });
   for (const fl of flows as any[]) for (const f of fieldsOf(null, fl.graph)) add(f, { kind: 'flow', id: fl.id, name: fl.name, topicId: fl.topicId, href: `/p/${p.id}/flows/${fl.id}` });

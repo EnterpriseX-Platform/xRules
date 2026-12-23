@@ -226,6 +226,7 @@ export async function impact(id: string, data: { topicId: string; version?: numb
   if (!ref) throw new NotFoundError('This product does not use the scorecard');
   const run = { projectId: ref.projectId as string, userId: user.userId };
   if (!(await (await import('./scope.js')).canOpen(ref.projectId, user.userId))) throw new NotFoundError('Product');
+  await (await import('../services/view.js')).assertViewItem('topic', data.topicId, user);
   const { rehearse } = await import('./reach-out.js'); const left = new Set<string>();
   const lib = await import('./library.js');
   const r: any = ref.libraryRef; const product = (await prisma.topic.findUnique({ where: { id: data.topicId } }))?.product || '';

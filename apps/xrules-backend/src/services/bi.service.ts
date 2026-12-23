@@ -2,6 +2,7 @@
 // Backed by the Execution table (every solve gets logged with apiKey + correlation).
 import { prisma } from '../config/database.js';
 import { assertWorkspaceAccess } from './_access.js';
+import { runsSeen } from './view.js';
 import { inputsVisible } from './access.service.js';
 import { visibleProjectIds, type TenantCtx } from '../middleware/tenant.js';
 import { DECISIONS, forgetRecords, ofProjects, runFrom } from '../platform/decision-record.js';
@@ -25,7 +26,8 @@ interface ListOpts {
 /** Which decisions: those of the projects this person can open, whether a rule, a flow or a product called by its id answered. */
 async function chosen(opts: ListOpts, user: AuthUser): Promise<any> {
   await assertWorkspaceAccess(opts.workspaceId, user, 'read');
-  const where: any = { AND: [...DECISIONS.AND, ofProjects(await visibleProjectIds(user.userId, opts.tenant))] };
+  const ids = await visibleProjectIds(user.userId, opts.tenant);
+  const where: any = { AND: [...DECISIONS.AND, ofProjects(ids), ...((await runsSeen(ids, user)).AND || [])] };
   if (opts.ruleIds?.length) where.ruleId = { in: opts.ruleIds };
   if (opts.correlationIds?.length) where.id = { in: opts.correlationIds };
   if (opts.apiKeyIds?.length) where.apiKeyId = { in: opts.apiKeyIds };

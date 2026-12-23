@@ -41,7 +41,7 @@ export default function DatasetsPage() {
             ),
           },
           { header: 'Format', cell: (d: any) => <Pill tone="subtle">{d.format}</Pill> },
-          { header: 'Source', cell: (d: any) => <span className="font-mono text-[11px] text-subtle">{d.uri || (d.inline ? 'inline' : '—')}</span> },
+          { header: 'Source', cell: (d: any) => <span className="font-mono text-[11px] text-subtle">{d.uri || (d.rowCount ? 'inline' : '—')}</span> },
           { header: 'Rows',   cell: (d: any) => <span className="font-mono text-xs text-subtle tabular-nums">{d.rowCount}</span>, align: 'right' },
           {
             header: '', align: 'right',

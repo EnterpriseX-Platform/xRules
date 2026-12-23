@@ -4,6 +4,7 @@
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertProjectAccess } from '../services/_access.js';
+import { assertViewItem, assertViewRows, hiddenIn, mayViewIds, startedBy } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { enqueue, registerHandler } from './queue.js';
 import { loadFlow, runArtifact } from './runner.js';
@@ -28,7 +29,7 @@ function applyMapping(row: any, mapping: any): any {
 }
 
 /** Whose past inputs may be read: one named operation or flow of this project, never everything recorded. */
-async function pastRunsOf(projectId: string, source: any): Promise<{ where: { operationId: string } | { flowId: string }; flowId: string }> {
+export async function pastRunsOf(projectId: string, source: any): Promise<{ where: { operationId: string } | { flowId: string }; flowId: string }> {
   const id = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
   if (id(source.operationId)) {
     const o = await prisma.apiOperation.findFirst({ where: { id: id(source.operationId), spec: { projectId } }, select: { id: true, flowId: true } });
@@ -43,11 +44,12 @@ async function assertSeesInputs(flowId: string, user: AuthUser) {
   const { assertCapable, areaOf } = await import('../services/access.service.js');
   await assertCapable(user, 'view_inputs', { ...(await areaOf('decision_flow', flowId)), resourceType: 'decision_flow', resourceId: flowId });
 }
-/** A data set another project shares is used only by people who can open that project. */
+/** A data set another project shares is used only by people who can open that project. The run gives its rows back, so it asks View on it. */
 async function dataSetOf(projectId: string, slug: any, user: AuthUser) {
   const { findDataset } = await import('../data/datasets-runtime.js');
   const ds = await findDataset(projectId, String(slug ?? ''));
   if (ds && ds.projectId !== projectId) await assertProjectAccess(ds.projectId, user).catch(() => { throw new NotFoundError(`Data Set '${slug}'`); });
+  if (ds) await assertViewItem('dataset', ds.id, user);
   if (!ds?.activeSnapshotId) throw new ValidationError(`Data Set '${slug}' has no active snapshot`);
   return ds;
 }
@@ -63,12 +65,11 @@ async function loadRows(projectId: string, source: any, user: AuthUser): Promise
   }
   if (source.kind === 'executions') {
     // past real inputs: of a flow (decision flow) or of an API operation (request body)
-    const from = await pastRunsOf(projectId, source);
+    const from = await pastRunsOf(projectId, source); await assertViewItem('flow', from.flowId, user); await assertSeesInputs(from.flowId, user);
     const since = source.since ? new Date(source.since) : new Date(Date.now() - 30 * 86400_000);
     if (isNaN(since.getTime())) throw new ValidationError('source.since must be a date');
     const where: any = { createdAt: { gte: since }, targetType: { not: 'challenger' }, ...from.where };
     const ex = await prisma.execution.findMany({ where, orderBy: { createdAt: 'desc' }, take: source.limit || 5000, select: { input: true } });
-    await assertSeesInputs(from.flowId, user);
     return ex.map(e => (source.operationId ? (e.input as any)?.body : e.input));
   }
   if (source.kind === 'sql') return query(await resolveBySlug(projectId, source.connection), source.sql, source.params || [], source.limit);
@@ -103,6 +104,8 @@ export async function createBulkRun(data: { projectId: string; name?: string; ta
     if (art.projectId !== p.id) await assertProjectAccess(art.projectId, user).catch(() => { throw new NotFoundError(data.targetType === 'operation' ? 'Operation' : 'Flow'); });
     targetId = art.id; targetVersion = data.source?.draft ? undefined : art.version;
   }
+  // the working copy, which nobody approved yet, answers only people who may open it
+  if (data.source.draft && data.targetType !== 'topic') await assertViewItem(data.targetType === 'rule' ? 'rule' : 'flow', targetId, user);
   // a topic batch (source.batch): rows stream from the source while it runs; nothing is copied into bulk_run_rows first
   if (data.source?.batch) {
     if (data.targetType !== 'topic') throw new ValidationError('Batch mode runs a product');
@@ -237,33 +240,50 @@ async function summarize(runId: string) {
 registerHandler('bulk.run', async (p, job) => processRun(p.runId, job));
 
 // ---------------------------------------------------------------- control + results
+/** What a run ran: a product, a rule or a flow (an API operation is run by its flow). */
+export const ranOn = (run: { targetType: string }) => (['topic', 'simulation'].includes(run.targetType) ? 'topic' : run.targetType === 'rule' ? 'rule' : 'flow') as 'topic' | 'rule' | 'flow';
+/** Running is open to whoever works in the project, and who started a run reads what came out of it; the others need to see what it ran.
+ *  A simulation is kept in the same table, with the versions it compared: it has addresses of its own that leave those out (/platform/sim-runs). */
 async function runFor(id: string, user: AuthUser, perm: 'read' | 'write' = 'read') {
   const run = await prisma.bulkRun.findUnique({ where: { id } });
-  if (!run) throw new NotFoundError('Bulk run');
+  if (!run || run.targetType === 'simulation') throw new NotFoundError('Bulk run');
   await assertProjectAccess(run.projectId, user, perm);
+  if (perm === 'read' && !startedBy(run, user)) await assertViewItem(ranOn(run), run.targetId, user);
   return run;
 }
-/** The rows of a run, read by a person: rows that came from recorded calls follow the right to see their inputs. */
+/** The rows of a run, read by a person: they follow View on where they came from, recorded calls also the right to see their inputs. */
 async function rowsFor(id: string, user: AuthUser) {
-  const run = await runFor(id, user); const s = run.source as any;
+  const run = await runFor(id, user); const s = run.source as any; await assertViewRows(run, user);
   if (s?.kind === 'executions') await assertSeesInputs((await pastRunsOf(run.projectId, s).catch(() => null))?.flowId ?? run.targetId, user);
 }
 export async function list(projectIdOrSlug: string, user: AuthUser) {
   const p = await assertProjectAccess(projectIdOrSlug, user);
-  return prisma.bulkRun.findMany({ where: { projectId: p.id, targetType: { not: 'simulation' } }, orderBy: { createdAt: 'desc' }, take: 100 });
+  // asked in the query, so that the newest 100 are the newest of theirs; what a run took from another project is asked below
+  const hidden = (await Promise.all((['topic', 'rule', 'flow'] as const).map(k => hiddenIn(k, [p.id], user)))).flat();
+  const mine = hidden.length ? { OR: [{ targetId: { notIn: hidden } }, { createdBy: { in: [user.email, user.userId].filter(Boolean) } }] } : {};
+  const runs = await prisma.bulkRun.findMany({ where: { projectId: p.id, targetType: { not: 'simulation' }, ...mine }, orderBy: { createdAt: 'desc' }, take: 100 });
+  const may = Object.fromEntries(await Promise.all((['topic', 'rule', 'flow'] as const).map(async k => [k, await mayViewIds(k, runs.filter(r => ranOn(r) === k).map(r => r.targetId), user)])));
+  return runs.filter(r => startedBy(r, user) || may[ranOn(r)](r.targetId));
 }
 export const get = (id: string, user: AuthUser) => runFor(id, user);
-export async function setStatus(id: string, action: 'pause' | 'resume' | 'cancel' | 'retry_errors', user: AuthUser) {
+type RunAction = 'pause' | 'resume' | 'cancel' | 'retry_errors';
+/** Who may stop or retry a run may do so without viewing what it ran: the answer then says only where the run stands. */
+export async function setStatus(id: string, action: RunAction, user: AuthUser) {
+  await steer(id, action, user);
+  const run = (await prisma.bulkRun.findUnique({ where: { id } }))!;
+  if (startedBy(run, user) || (await mayViewIds(ranOn(run), [run.targetId], user))(run.targetId)) return run;
+  return { id: run.id, projectId: run.projectId, status: run.status, processed: run.processed, total: run.total };
+}
+async function steer(id: string, action: RunAction, user: AuthUser): Promise<unknown> {
   const run = await runFor(id, user, 'write');
-  if (run.targetType === 'simulation') throw new NotFoundError('Bulk run');   // kept in the same table, with rights of its own (/platform/sim-runs)
   if ((action === 'resume' || action === 'retry_errors') && (run.source as any)?.writeBack) await assertEdit(run.projectId, user, 'integration');
   if (action === 'pause' && run.status === 'RUNNING') return prisma.bulkRun.update({ where: { id }, data: { status: 'PAUSED' } });
   if (action === 'cancel' && !['COMPLETED', 'CANCELLED'].includes(run.status)) return prisma.bulkRun.update({ where: { id }, data: { status: 'CANCELLED', finishedAt: new Date() } });
-  if (action === 'resume' && run.status === 'PAUSED') { await prisma.bulkRun.update({ where: { id }, data: { status: 'RUNNING' } }); await enqueue('bulk.run', { runId: id }); return runFor(id, user); }
+  if (action === 'resume' && run.status === 'PAUSED') { await prisma.bulkRun.update({ where: { id }, data: { status: 'RUNNING' } }); return enqueue('bulk.run', { runId: id }); }
   if (action === 'retry_errors') {
     await prisma.bulkRunRow.updateMany({ where: { runId: id, status: 'ERROR' }, data: { status: 'PENDING', error: null } });
     await prisma.bulkRun.update({ where: { id }, data: { status: 'RUNNING', finishedAt: null } });
-    await enqueue('bulk.run', { runId: id }); return runFor(id, user);
+    return enqueue('bulk.run', { runId: id });
   }
   throw new ValidationError(`Cannot ${action} a ${run.status.toLowerCase()} run`);
 }

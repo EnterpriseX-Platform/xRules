@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { kindName } from '@/lib/kinds';
-import { findInRule, givesText, lineCount, marked, type Found, type Group } from '@/lib/rule-lines';
+import { cannotView, findInRule, givesText, lineCount, marked, unseen, type Found, type Group } from '@/lib/rule-lines';
 import { casesByRule, failingNowhere, fails, listState, stepOver, type RuleCases } from '@/lib/rule-status';
 import { Btn, Input, Modal, TableBox } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
@@ -54,8 +54,8 @@ export function RuleList({ projectId, topic, groups, cases, now, label, q, faili
   const ruleMenu = (d: any): MenuItem[] => { const cur = st.stages.find(s => s.items.includes(d.id)); const by = (x: -1 | 1) => (cur ? stepOver(cur.items, visible, d.id, x) : 0); return [
     { label: 'What it reads and who reads it', onClick: () => onFocus(d.id) },
     { label: 'What it does, sharing and settings', onClick: () => onShow(d.id) },
-    { label: 'Test cases', href: d.kind === 'flow' ? ruleHrefOf(projectId, d) : `/p/${projectId}/rules/${d.id}/tests` },
-    { label: 'History', href: `/p/${projectId}/rules/${d.id}/versions`, hidden: d.kind === 'flow' },
+    { label: 'Test cases', href: d.kind === 'flow' ? ruleHrefOf(projectId, d) : `/p/${projectId}/rules/${d.id}/tests`, hidden: unseen(d) },
+    { label: 'History', href: `/p/${projectId}/rules/${d.id}/versions`, hidden: d.kind === 'flow' || unseen(d) },
     ...(!steps || !canWrite ? [] : [
       { label: 'Move up in the step', hidden: !cur, disabled: !by(-1) || st.save.isPending, onClick: () => st.moveItem(cur!.id, d.id, by(-1)) },
       { label: 'Move down in the step', hidden: !cur, disabled: !by(1) || st.save.isPending, onClick: () => st.moveItem(cur!.id, d.id, by(1)) },
@@ -81,8 +81,8 @@ export function RuleList({ projectId, topic, groups, cases, now, label, q, faili
               {boxes.map(({ n, d }) => { const f = found.get(d.id); const s = listState(d, now?.find(x => x.id === d.id)); const size = lineCount(d); const all = more.has(d.id); const gives = givesText(d, label); const on = focus === d.id;
                 return [
                   <tr key={d.id} data-rule={d.id} aria-current={on ? 'true' : undefined} onClick={e => { if (!(e.target as HTMLElement).closest('a,button,[role="menu"]')) onFocus(d.id); }} className={`cursor-pointer ${on ? 'bg-[#edf5ff]' : 'hover:bg-[#f4f4f4]'}`}>
-                    <td className={cell} title={d.name}><span className="inline-block w-7 text-[13px] text-[#525252]">{n}</span><Link className={A} href={ruleHrefOf(projectId, d)} onClick={() => opened(d.id)}><Marked text={d.name} q={q} /></Link></td>
-                    <td className={`${cell} text-[#525252]`} title={gives || undefined}>{gives || kindName(d.type)}</td>
+                    <td className={cell} title={d.name}><span className="inline-block w-7 text-[13px] text-[#525252]">{n}</span>{unseen(d) ? <Marked text={d.name} q={q} /> : <Link className={A} href={ruleHrefOf(projectId, d)} onClick={() => opened(d.id)}><Marked text={d.name} q={q} /></Link>}</td>
+                    <td className={`${cell} text-[#525252]`} title={gives || undefined}>{gives || (unseen(d) ? 'You cannot view it' : kindName(d.type))}</td>
                     <td className={`${cell} text-right !pl-0`}>{size === null ? '—' : size.toLocaleString('en-US')}</td>
                     <td className={cell}>{casesText(counts.get(d.id))}</td>
                     <td className={cell} title={s.words}><Status tone={s.tone}>{s.words}</Status></td>
@@ -132,13 +132,13 @@ export function RuleReads({ projectId, d, links, label, onShow }: { projectId: s
   const row = (key: string, href: string | undefined, name: string, note?: React.ReactNode) => <li key={key} className="py-1 break-words">{href ? <Link className={A} href={href}>{name}</Link> : name}{note && <span className="block text-[13px] text-[#525252]">{note}</span>}</li>;
   return (
     <div className="space-y-5 text-[14px] text-[#161616]">
-      <Link href={ruleHrefOf(projectId, d)} className={A}>Open {kindName(d.type).toLowerCase()}</Link>
+      {unseen(d) ? <div>{cannotView(d)}</div> : <Link href={ruleHrefOf(projectId, d)} className={A}>Open {kindName(d.type).toLowerCase()}</Link>}
       {gives && <section><H>Gives</H><div className="break-words">{gives}</div></section>}
       <section><H>Reads{links.reads.length ? ` (${links.reads.length})` : ''}</H>
-        {links.reads.length ? <ul className="m-0 p-0 list-none">{reads.map(r => row(r.key, r.from ? undefined : r.href, r.name, r.from ? <>from <Link className={A} href={ruleHrefOf(projectId, r.from)}>{r.from.name}</Link></> : r.note))}</ul> : links.loaded && <div className="text-[#525252]">Nothing</div>}
+        {links.reads.length ? <ul className="m-0 p-0 list-none">{reads.map(r => row(r.key, r.from ? undefined : r.href, r.name, r.from ? <>from {unseen(r.from) ? r.from.name : <Link className={A} href={ruleHrefOf(projectId, r.from)}>{r.from.name}</Link>}</> : r.note))}</ul> : links.loaded && !unseen(d) && <div className="text-[#525252]">Nothing</div>}
         {links.reads.length > reads.length && <button type="button" className={`${A} h-8`} onClick={() => setAll(true)}>Show all {links.reads.length}</button>}</section>
       <section><H>Read by{links.readBy.length ? ` (${links.readBy.length})` : ''}</H>
-        {links.readBy.length ? <ul className="m-0 p-0 list-none">{links.readBy.map(r => row(r.key, r.href, r.name, r.note))}</ul> : links.loaded && <div className="text-[#525252]">No other rule, it gives the product&apos;s result</div>}</section>
+        {links.readBy.length ? <ul className="m-0 p-0 list-none">{links.readBy.map(r => row(r.key, r.href, r.name, r.note))}</ul> : links.loaded && !unseen(d) && <div className="text-[#525252]">No other rule, it gives the product&apos;s result</div>}</section>
       <Btn kind="tertiary" type="button" onClick={onShow}>Sharing and settings</Btn>
     </div>
   );

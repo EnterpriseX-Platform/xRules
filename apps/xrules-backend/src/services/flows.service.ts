@@ -4,7 +4,8 @@ import { generateSlug } from '../utils/slug.js';
 import { assertEdit, assertEditItem, assertNotWaiting, assertProjectAccess } from './_access.js';
 import { assertNotLive, keepLive, moved } from '../platform/product-live.js';
 import { assertNotCalled, nameInUse } from '../platform/live-use.js';
-import { assertOwnPlace } from './rules.service.js';
+import { assertOwnPlace, productNames } from './rules.service.js';
+import { assertViewItem, namesOnly, onlySeen } from './view.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 const log = async (flow: { id: string; projectId: string; name: string; kind?: any }, user: AuthUser, action: string, meta: any = {}) =>
@@ -60,20 +61,23 @@ function format(flow: any) {
   };
 }
 
-export async function listFlows(projectIdOrSlug: string, user: AuthUser, status?: string, kind?: string) {
+/** The flows of a project this person may see; `names` = the names-only form for a picker (services/view.ts). */
+export async function listFlows(projectIdOrSlug: string, user: AuthUser, status?: string, kind?: string, names = false): Promise<any[]> {
   const project = await assertProjectAccess(projectIdOrSlug, user);
   const where: any = { projectId: project.id };
   if (status) where.status = status.toUpperCase(); else where.status = { not: 'ARCHIVED' };
   if (kind) where.kind = kind.toUpperCase();
   const flows = await prisma.flow.findMany({ where, orderBy: { updatedAt: 'desc' } });
-  return flows.map(format);
+  if (names) return namesOnly('flow', project.id, flows, user);
+  return (await onlySeen('flow', flows, user)).map(format);
 }
 
 export async function getFlow(id: string, user: AuthUser) {
   const flow = await prisma.flow.findUnique({ where: { id } });
   if (!flow) throw new NotFoundError('Flow');
   await assertProjectAccess(flow.projectId, user);
-  return format(flow);
+  await assertViewItem('flow', flow.id, user);
+  return { ...format(flow), ...(await productNames(flow.topicId)) };
 }
 
 export async function createFlow(

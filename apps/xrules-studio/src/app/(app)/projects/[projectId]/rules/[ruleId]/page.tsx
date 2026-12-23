@@ -6,7 +6,8 @@ import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useCan, useEnvironment, usePerms, ruleArea } from '@/lib/perms';
+import { useCan, useEnvironment, usePerms } from '@/lib/perms';
+import { ruleRights } from '@/lib/review-area';
 import { useAuth } from '@/lib/store';
 import { rememberTopic } from '@/lib/carry';
 import { browserPath } from '@/lib/tenant-path';
@@ -14,6 +15,7 @@ import { toastRemoved, toastChanged } from '@/lib/listRemove';
 import { compareWith, liveVersion, ruleHref, ruleState, ruleView, type RuleTab } from '@/lib/rule-page';
 import { rulesApi, api } from '@/lib/api';
 import { PageContent } from '@/components/layout/AppShell';
+import { NoView, notYours } from '@/components/layout/NoView';
 import { Status, WorkArea } from '@/components/ui/frame';
 import { EditableName } from '@/components/ui/EditableName';
 import { Modal, Notice, PageHead } from '@/components/pipeline/ui';
@@ -41,20 +43,17 @@ const MonacoEditor = dynamic(() => import('@monaco-editor/react'), { ssr: false 
 
 /** What this person may do with this rule: its area, its product and its own id decide. */
 function useRuleRights(rule: any, projectId: string) {
-  const { data: topic } = useQuery({ queryKey: ['topic', rule?.topicId], queryFn: () => api.get<any>(`/platform/topics/${rule.topicId}`), enabled: !!rule?.topicId });
   const can = useCan({ projectId: rule?.projectId || projectId });
-  const at = { product: topic?.product, topicId: rule?.topicId || undefined, ruleId: rule?.id, tags: rule?.tags || [] };
-  // the product is not known yet: nothing is offered before it is
-  const known = !!rule && (!rule.topicId || !!topic); const area = ruleArea(rule || {});
-  return { topic, mayEdit: known && can(area, 'edit', at), maySubmit: known && can(area, 'submit', at),
-    // the cases of the product are the product's, also on the page of a scorecard
-    mayCases: known && !!topic && can('products', 'edit', { product: topic.product, topicId: rule.topicId }) };
+  const rights = ruleRights(rule, can);
+  const { data: topic } = useQuery({ queryKey: ['topic', rule?.topicId], queryFn: () => api.get<any>(`/platform/topics/${rule.topicId}`), enabled: rights.mayOpen });
+  return { topic, ...rights };
 }
 
 export default function RuleDetailPage() {
   const { projectId, ruleId } = useParams<{ projectId: string; ruleId: string }>();
   const { data: rule, isLoading, error: loadError } = useQuery({ queryKey: ['rule', ruleId], queryFn: () => rulesApi.get(ruleId), retry: false });
   useEffect(() => { if (rule?.topicId) rememberTopic(projectId, rule.topicId); }, [projectId, rule?.topicId]);
+  const closed = notYours(loadError); if (closed) return <NoView says={closed} />;
   if (loadError) return <PageContent><div className="bg-white px-5 py-6 text-[14px] text-[#161616]">This rule is not there or you have no access to its project. <Link href={`/p/${projectId}/rules`}>Rules</Link></div></PageContent>;
   if (isLoading || !rule) return <PageContent><div className="h-9 w-64 bg-[#e0e0e0] mb-4" /><div className="h-64 bg-white" /></PageContent>;
   // another rule starts clean: its own save count, its own Test tab
@@ -74,7 +73,7 @@ function showLine(n: string): () => void {
 
 function RulePage({ rule, projectId }: { rule: any; projectId: string }) {
   const qc = useQueryClient(); const router = useRouter(); const pathname = usePathname() || ''; const sp = useSearchParams();
-  const { topic, mayEdit, maySubmit, mayCases } = useRuleRights(rule, projectId);
+  const { topic, mayOpen, mayEdit, maySubmit, mayCases } = useRuleRights(rule, projectId);
   const me = useAuth(s => s.user);
   // the tab, the open case, the line and the versions compared are in the address: /p/{project}/rules/{rule}/{tests|versions}
   const base = `/p/${projectId}/rules/${rule.id}`;
@@ -109,7 +108,7 @@ function RulePage({ rule, projectId }: { rule: any; projectId: string }) {
   };
   const num = (k: string) => { const n = Number(sp?.get(k)); return Number.isInteger(n) && n > 0 ? n : undefined; };
   return (<>
-    <RuleHead rule={rule} projectId={projectId} topic={topic} now={now} readOnly={readOnly} mayEdit={mayEdit} maySubmit={maySubmit} tab={tab} onTab={go}
+    <RuleHead rule={rule} projectId={projectId} mayOpen={mayOpen} now={now} readOnly={readOnly} mayEdit={mayEdit} maySubmit={maySubmit} tab={tab} onTab={go}
       onDetails={() => go(tab, { details: 'about' })} onCompare={compare} testSlot={tab === 'test' ? setTestSlot : undefined} />
     {rule.reviewState === 'PENDING' && <PendingLock projectId={projectId} targetType="rule" targetId={rule.id} />}
 
@@ -132,8 +131,8 @@ function RulePage({ rule, projectId }: { rule: any; projectId: string }) {
 
 /** One filled button per page: beside the submit button, the Test tab's own is drawn as a second one. */
 const OUTLINED = '[&_button]:!bg-white [&_button]:!text-[#0f62fe] [&_button]:!shadow-[inset_0_0_0_1px_#c6c6c6]';
-function RuleHead({ rule, projectId, topic, now, readOnly, mayEdit, maySubmit, tab, onTab, onDetails, onCompare, testSlot }: {
-  rule: any; projectId: string; topic?: any; /** what is approved and what callers get, from the journey of the product */ now?: { approved: number | null; live: number | null }; readOnly: boolean; mayEdit: boolean; maySubmit: boolean; tab: RuleTab; onTab: (t: RuleTab) => void;
+function RuleHead({ rule, projectId, mayOpen, now, readOnly, mayEdit, maySubmit, tab, onTab, onDetails, onCompare, testSlot }: {
+  rule: any; projectId: string; /** the product of the rule can be opened */ mayOpen: boolean; /** what is approved and what callers get, from the journey of the product */ now?: { approved: number | null; live: number | null }; readOnly: boolean; mayEdit: boolean; maySubmit: boolean; tab: RuleTab; onTab: (t: RuleTab) => void;
   onDetails: () => void; onCompare: () => void; /** where the Test tab puts its own button */ testSlot?: (el: HTMLElement | null) => void;
 }) {
   const qc = useQueryClient(); const perms = usePerms(); const me = useAuth(s => s.user);
@@ -163,7 +162,7 @@ function RuleHead({ rule, projectId, topic, now, readOnly, mayEdit, maySubmit, t
   return (<>
     <PageHead
       title={<span className="flex flex-wrap items-baseline gap-x-2 text-[20px] leading-7 break-words">
-        {rule.topicId ? <Link href={`/p/${projectId}/topics/${rule.topicId}?step=rules`} className={a}>{topic?.name || 'Product'}</Link> : <Link href={`/p/${projectId}/rules`} className={a}>Rules</Link>}
+        {rule.topicId ? (mayOpen ? <Link href={`/p/${projectId}/topics/${rule.topicId}?step=rules`} className={a}>{rule.topicName || 'Product'}</Link> : <span className="text-[#525252]">{rule.topicName || 'Product'}</span>) : <Link href={`/p/${projectId}/rules`} className={a}>Rules</Link>}
         <span aria-hidden className="text-[#6f6f6f]">/</span>
         <EditableName name={rule.name} canEdit={!readOnly} label="Rule name" className="text-[20px] leading-7" onSave={async n => { await rulesApi.update(rule.id, { name: n }); again(); }} />
       </span>}
@@ -176,8 +175,9 @@ function RuleHead({ rule, projectId, topic, now, readOnly, mayEdit, maySubmit, t
         { label: rule.locked ? 'Unlock' : 'Lock', hidden: rule.locked && rule.lockedById !== (me as any)?.id ? !perms.admin : !mayEdit, onClick: () => { erase.reset(); lock.mutate(); } },
         { label: 'Delete rule', danger: true, hidden: !mayEdit || !perms.admin, disabled: erase.isPending, onClick: () => { lock.reset(); erase.mutate(); } },
       ]}
-      // a rule of a product is submitted with the product, after its changes are looked at; any other goes on its own
-      primary={rule.topicId
+      // a rule of a product is submitted with the product, after its changes are looked at; any other goes on its own,
+      // as does a scorecard sent by people who cannot open its product
+      primary={rule.topicId && mayOpen
         ? submits && <Link href={`/p/${projectId}/topics/${rule.topicId}?step=approval`} className="h-9 rounded px-3.5 inline-flex items-center text-[13px] whitespace-nowrap bg-[#0f62fe] text-white hover:bg-[#0353e9] hover:no-underline">Review and submit</Link>
         : (submits || pending) && <GoLive submitLabel={/SCORECARD|MODEL/.test(String(rule.type).toUpperCase()) ? 'Submit for validation' : 'Submit for approval'} targetType="rule" targetId={rule.id} reviewState={rule.reviewState} onPublish={() => publish.mutate()} publishing={publish.isPending} disabled={rule.locked} invalidate={[['rule', rule.id]]} />}
       tabs={[{ key: 'definition', label: 'Edit' }, { key: 'test', label: 'Test' }, { key: 'versions', label: 'History' }]} tab={tab} onTab={k => onTab(k as RuleTab)} />

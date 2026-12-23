@@ -73,8 +73,9 @@ export async function setUsage(id: string, user: AuthUser) {
   await assertProjectAccess(s.projectId, user);
   const words = await prisma.vocabularyTerm.findMany({ where: { projectId: s.projectId, deletedAt: null, valueSetId: id }, select: { id: true, term: true, path: true } });
   const paths = new Set(words.map(w => w.path));
-  const rules = await prisma.rule.findMany({ where: { projectId: s.projectId }, select: { id: true, name: true, definition: true } });
+  const rules = await prisma.rule.findMany({ where: { projectId: s.projectId }, select: { id: true, projectId: true, name: true, definition: true } });
   const used = rules.filter(r => ((r.definition as any)?.inputs || []).some((c: any) => paths.has(String(c?.name || '').replace(/^(any|all):/, ''))) ||
     JSON.stringify((r.definition as any)?.lines || []).match(new RegExp(words.map(w => w.path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') || '^$')));
-  return { words, decisions: used.map(r => ({ id: r.id, name: r.name, href: `/p/${s.projectId}/rules/${r.id}` })) };
+  const seen = await (await import('../services/view.js')).onlySeen('rule', used, user);
+  return { words, hidden: used.length - seen.length, decisions: seen.map(r => ({ id: r.id, name: r.name, href: `/p/${s.projectId}/rules/${r.id}` })) };
 }

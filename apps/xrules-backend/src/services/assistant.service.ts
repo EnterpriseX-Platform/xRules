@@ -6,6 +6,7 @@ import axios from 'axios';
 import { prisma } from '../config/database.js';
 import { ForbiddenError, ValidationError } from '../utils/errors.js';
 import { assertProjectAccess } from './_access.js';
+import { assertViewItem, mayViewIds, onlySeen } from './view.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 interface ChatMessage { role: 'user' | 'assistant' | 'system'; content: string }
@@ -43,8 +44,8 @@ export async function chat(
   await assertProjectAccess(projectId, user);
   if (!Array.isArray(messages) || messages.length === 0) throw new ValidationError('messages required');
 
-  let ctx = await buildProjectContext(projectId);
-  if (opts.topicId) ctx += '\n\n' + await topicContext(opts.topicId, projectId);
+  let ctx = await buildProjectContext(projectId, user);
+  if (opts.topicId) { await assertViewItem('topic', opts.topicId, user); ctx += '\n\n' + await topicContext(opts.topicId, projectId, user); }
   const systemPrompt = SYSTEM_PROMPT_TEMPLATE.replace('{{PROJECT_CONTEXT}}', ctx);
   return complete(systemPrompt, messages, projectId, user, opts);
 }
@@ -83,8 +84,8 @@ export async function task(
 ) {
   const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } });
   if (!t) throw new ValidationError('Product not found');
-  await assertProjectAccess(t.projectId, user);
-  let ctx = await topicContext(t.id, t.projectId);
+  await assertProjectAccess(t.projectId, user); await assertViewItem('topic', t.id, user);
+  let ctx = await topicContext(t.id, t.projectId, user);
   let ask = ''; const left = new Set<string>();
   if (data.task === 'explain_case') {
     const q = String(data.text || '').trim();
@@ -123,15 +124,16 @@ export async function task(
 }
 
 /** Steps, decisions (with their lines in short form), reason codes and the last test run of a topic. */
-async function topicContext(topicId: string, projectId: string): Promise<string> {
+async function topicContext(topicId: string, projectId: string, user: AuthUser): Promise<string> {
   const t = await prisma.topic.findFirst({ where: { id: topicId, projectId, deletedAt: null } });
   if (!t) return '';
   const rules = await prisma.rule.findMany({ where: { topicId, status: { not: 'ARCHIVED' as any } }, select: { id: true, name: true, type: true, definition: true } });
+  const may = await mayViewIds('rule', rules.map(r => r.id), user);           // a step of another area goes in by name only
   const stages: any[] = Array.isArray(t.stages) ? (t.stages as any[]) : [];
   const byId = new Map(rules.map(r => [r.id, r]));
   const lines: string[] = [`Product: ${t.name}${t.goal ? ` (goal: ${t.goal})` : ''}`];
   const shown = new Set<string>();
-  const describe = (r: any) => { shown.add(r.id); return `  - ${r.name} [${String(r.type).toLowerCase()}]: ${shortDefinition(r.definition).slice(0, 2000)}`; };
+  const describe = (r: any) => { shown.add(r.id); return `  - ${r.name} [${String(r.type).toLowerCase()}]: ${may(r.id) ? shortDefinition(r.definition).slice(0, 2000) : 'not shown to this user'}`; };
   for (const s of stages) {
     lines.push(`Step ${s.name}:`);
     for (const id of s.items || []) { const r = byId.get(String(id)); if (r) lines.push(describe(r)); }
@@ -172,21 +174,23 @@ function shortDefinition(def: any): string {
   return JSON.stringify(def).slice(0, 700);
 }
 
-async function buildProjectContext(projectId: string): Promise<string> {
-  const [project, rules, flows] = await Promise.all([
+/** The rules and flows of the project this person may view. */
+async function buildProjectContext(projectId: string, user: AuthUser): Promise<string> {
+  const [project, allRules, allFlows] = await Promise.all([
     prisma.project.findUnique({ where: { id: projectId }, select: { name: true, slug: true } }),
     prisma.rule.findMany({
       where: { projectId },
-      select: { name: true, slug: true, alias: true, type: true, status: true, version: true, inputSchema: true, outputSchema: true },
+      select: { id: true, projectId: true, name: true, slug: true, alias: true, type: true, status: true, version: true, inputSchema: true, outputSchema: true },
       take: 200,
     }),
     prisma.flow.findMany({
       where: { projectId },
-      select: { name: true, slug: true, kind: true },
+      select: { id: true, projectId: true, name: true, slug: true, kind: true },
       take: 50,
     }),
   ]);
   if (!project) return '(project not found)';
+  const rules = await onlySeen('rule', allRules, user), flows = await onlySeen('flow', allFlows, user);
 
   const lines: string[] = [`Project: ${project.name} (${project.slug})`];
   if (rules.length > 0) {
@@ -241,11 +245,11 @@ async function runTool(name: string, args: any, projectId: string, user: AuthUse
     case 'list_rules': {
       const rules = await prisma.rule.findMany({
         where: { projectId },
-        select: { id: true, name: true, slug: true, alias: true, type: true, status: true, version: true },
+        select: { id: true, projectId: true, name: true, slug: true, alias: true, type: true, status: true, version: true },
         orderBy: { updatedAt: 'desc' },
         take: 100,
       });
-      return rules.map(r => ({ ...r, type: r.type.toLowerCase(), status: r.status.toLowerCase() }));
+      return (await onlySeen('rule', rules, user)).map(({ projectId: _p, ...r }) => ({ ...r, type: r.type.toLowerCase(), status: r.status.toLowerCase() }));
     }
     case 'get_rule': {
       const ref = String(args?.slug || '');
@@ -253,7 +257,7 @@ async function runTool(name: string, args: any, projectId: string, user: AuthUse
       const rule = looksLikeId
         ? await prisma.rule.findFirst({ where: { id: ref, projectId } })
         : await prisma.rule.findFirst({ where: { OR: [{ slug: ref }, { alias: ref }], projectId } });
-      if (!rule) return { error: `Rule '${ref}' not found in project` };
+      if (!rule || !(await mayViewIds('rule', [rule.id], user))(rule.id)) return { error: `Rule '${ref}' not found in project` };
       return {
         id: rule.id, name: rule.name, slug: rule.slug, alias: rule.alias,
         type: rule.type.toLowerCase(), status: rule.status.toLowerCase(), version: rule.version,

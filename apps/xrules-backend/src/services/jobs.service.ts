@@ -7,6 +7,7 @@ import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEditItem, assertProjectAccess } from './_access.js';
 import { assertRight } from '../platform/teams.js';
 import { engineSteps } from './execute.service.js';
+import { assertViewItem, hiddenIn } from './view.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 const fmt = (j: any) => ({
@@ -98,13 +99,17 @@ export async function get(id: string, user: AuthUser) {
   const j = await prisma.job.findUnique({ where: { id } });
   if (!j) throw new NotFoundError('Job');
   await assertProjectAccess(j.projectId, user);
+  if (j.flowId) await assertViewItem('flow', j.flowId, user);   // a job holds what its flow read and wrote
   return fmt(j);
 }
 
 export async function list(projectId: string, user: AuthUser, state?: string) {
-  await assertProjectAccess(projectId, user);
+  const p = await assertProjectAccess(projectId, user);
   const where: any = { projectId };
   if (state) where.state = state.toUpperCase();
+  // the flows the person may see are asked in the query, so that the newest 100 are the newest of theirs
+  const hidden = await hiddenIn('flow', [p.id], user);
+  if (hidden.length) where.OR = [{ flowId: null }, { flowId: { notIn: hidden } }];
   const rows = await prisma.job.findMany({
     where, orderBy: { createdAt: 'desc' }, take: 100,
   });

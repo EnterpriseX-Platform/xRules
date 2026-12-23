@@ -5,6 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { prisma } from '../config/database.js';
 import { AppError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertNotWaiting, assertProjectAccess } from '../services/_access.js';
+import { mayViewProducts } from '../services/view.js';
 import { assertRuleChange } from '../services/edit-any.js';
 import { approvedHere, calledWith, keepLive, keptNote, settingRows } from './product-live.js';
 import type { AuthUser } from '../middleware/auth.js';
@@ -24,12 +25,14 @@ export async function productsOf(projectId: string) {
   return Array.from(new Set(topics.map(t => String(t.product)).filter(Boolean)));
 }
 
+/** The table with the columns of the products this person may see; `hidden` = values a row has for the others. */
 export async function list(projectIdOrSlug: string, user: AuthUser) {
-  const p = await assertProjectAccess(projectIdOrSlug, user);
+  const p = await assertProjectAccess(projectIdOrSlug, user); const may = await mayViewProducts(p.id, user);
   const rows = await prisma.productSetting.findMany({ where: { projectId: p.id, deletedAt: null }, orderBy: [{ position: 'asc' }, { createdAt: 'asc' }] });
   const products = await productsOf(p.id);
   for (const r of rows) for (const k of Object.keys((r.values as any) || {})) if (!products.includes(k)) products.push(k);
-  return { products, rows: rows.map(r => ({ id: r.id, name: r.name, values: r.values || {}, tunable: !!(r as any).tunable })) };
+  const seen = (v: any) => Object.fromEntries(Object.entries(v || {}).filter(([k]) => may(k))); const hidden = (v: any) => Object.keys(v || {}).filter(k => !may(k)).length;
+  return { products: products.filter(may), rows: rows.map(r => ({ id: r.id, name: r.name, values: seen(r.values), tunable: !!(r as any).tunable, ...(hidden(r.values) && { hidden: hidden(r.values) }) })) };
 }
 
 const clean = (v: any) => { if (v === null || v === undefined) return null; const s = String(v).trim(); if (!s) return null; const n = Number(s.replace(/,/g, '')); return isNaN(n) ? s : n; };
@@ -64,10 +67,12 @@ export async function save(data: { projectId: string; rows: { id?: string; name:
   const gone = before.filter(e => (data.removed || []).includes(e.id)), existing = before.filter(e => !gone.includes(e));
   // everything is checked first: a sheet is saved whole or not at all
   for (const g of gone) await assertValues(p.id, g, changedValues(g.values, {}), user);
-  const plan = [];
+  const plan = []; const may = await mayViewProducts(p.id, user);
   for (const [i, r] of (data.rows || []).entries()) {
     const values: Record<string, any> = {}; for (const [k, v] of Object.entries(r.values || {})) { const c = clean(v); if (c !== null && k.trim()) values[k.trim()] = c; }
     const hit = (r.id && existing.find(e => e.id === r.id)) || existing.find(e => e.name.toLowerCase() === String(r.name).trim().toLowerCase());
+    // a column the person does not get to see is not in the sheet they send back: it stays as it is
+    for (const [k, v] of Object.entries((hit?.values as any) || {})) if (!(k in (r.values || {})) && !may(k)) values[k] = v;
     const name = String(r.name).trim(); const changes = changedValues(hit?.values, values);
     await assertValues(p.id, hit || { name }, changes, user);
     // another name changes what every product with a value reads

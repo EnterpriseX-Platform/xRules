@@ -57,7 +57,8 @@ test('import: a live setting keeps its value and its live mark, whatever the fil
     if (approvedBefore) db('reviewRequest').push({ id: 'pc', projectId: 'p1', targetType: 'param_change', status: 'APPROVED', decidedAt: new Date(), snapshot: { applied: true, appliedAt: new Date().toISOString(), changes: [{ settingId: 's1', product: 'Gold Card', to: 650 }] } });
     const b = bundle({ productSettings: [item] }, o); const p: any = await ops.previewImport('p1', b, P[who]); const out: any = await ops.applyBundle('p1', b, P[who], { publish: true });
     assert.deepEqual([get('productSetting', 's1').values, get('productSetting', 's1').tunable], [{ 'Gold Card': 650 }, true]);
-    const kept = item.values['Gold Card'] === 650 ? [] : [{ name: 'min score', product: 'Gold Card', value: 650, inRelease: item.values['Gold Card'] ?? null }];
+    // a value the file does not hold is not touched by an import, so there is nothing to say about it
+    const kept = (item.values['Gold Card'] ?? 650) === 650 ? [] : [{ name: 'min score', product: 'Gold Card', value: 650, inRelease: item.values['Gold Card'] }];
     assert.deepEqual(out.keptLive, kept); assert.deepEqual(p.keptLive, kept); assert.deepEqual(out.keptTunable, item.tunable ? [] : ['min score']); assert.deepEqual(p.keptTunable, out.keptTunable);
     await refused(settingsTable.save({ projectId: 'p1', rows: [{ id: 's1', name: 'min score', values: { 'Gold Card': 1 } }] }, P.cp), /is a live setting/, 409);
   }

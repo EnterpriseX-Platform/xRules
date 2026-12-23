@@ -14,6 +14,7 @@ import { Worker } from 'node:worker_threads';
 import { prisma } from '../config/database.js';
 import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
+import { assertViewItem, assertViewRows, hiddenIn, onlySeen } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { enqueue, registerHandler, heartbeat } from './queue.js';
 import { mayRunTests } from './reach-out.js';
@@ -48,10 +49,15 @@ async function resolveVersion(t: any, ref: Ref, user?: AuthUser): Promise<{ over
   throw new ValidationError('A version is draft, live, baseline or release:<id>');
 }
 
+/** A data set by its name, for a run that reads it: its rows come back in the result, so the person needs View on it. */
+async function dataSetFor(projectId: string, slug: string | undefined, user: AuthUser) {
+  const ds = await prisma.dataset.findFirst({ where: { projectId, slug } }); if (ds) await assertViewItem('dataset', ds.id, user); return ds;
+}
+
 /** What the Simulation page offers: the versions, the datasets and the fields to break results down by. */
 export async function options(topicId: string, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
-  await assertProjectAccess(t.projectId, user);
+  await assertProjectAccess(t.projectId, user); await assertViewItem('topic', t.id, user);
   const U = await import('./units.js');
   const served = await U.servingOverrides(t as any).catch(() => null);
   const approved = served ? null : await (await import('./served.js')).planOrNull(t).catch(() => null);
@@ -64,7 +70,7 @@ export async function options(topicId: string, user: AuthUser) {
     ...(baseline || (t.settings as any)?.baseline ? [{ ref: 'baseline', label: 'Baseline' }] : []),
     ...releases.map(r => ({ ref: `release:${r.id}`, label: `Release ${r.name}` })),
   ];
-  const all = await prisma.dataset.findMany({ where: { projectId: t.projectId }, orderBy: { updatedAt: 'desc' }, select: { slug: true, name: true, rowCount: true, activeSnapshotId: true, inline: true } });
+  const all = await onlySeen('dataset', await prisma.dataset.findMany({ where: { projectId: t.projectId }, orderBy: { updatedAt: 'desc' }, select: { id: true, projectId: true, slug: true, name: true, rowCount: true, activeSnapshotId: true, inline: true } }), user);
   const datasets = all.filter(d => d.activeSnapshotId).map(d => ({ slug: d.slug, name: d.name, rows: d.rowCount }));
   // what a large dataset can be made from: any dataset with rows, kept as a snapshot or inline
   const seeds = all.filter(d => d.activeSnapshotId || Array.isArray(d.inline)).map(d => ({ slug: d.slug, name: d.name, rows: d.activeSnapshotId ? d.rowCount : (d.inline as any[]).length }));
@@ -84,8 +90,9 @@ export async function options(topicId: string, user: AuthUser) {
 /** Fields of a dataset (from its first rows) with suggested bands for numbers. */
 export async function fields(projectId: string, slug: string, user: AuthUser, source?: any) {
   const p = await assertProjectAccess(projectId, user, source?.kind === 'sql' ? 'write' : 'read');   // a query typed here reads another system
+  if (source?.kind === 'traffic' && source.topicId) await assertViewItem('topic', String(source.topicId), user);
   if (source && source.kind && source.kind !== 'dataset') return { fields: fieldsOf((await sourceSample(p.id, source.kind === 'traffic' ? { ...source, days: Math.max(1, Math.min(Number(source.days || 7), 90)), until: new Date().toISOString() } : source)).rows).filter(f => !f.field.startsWith('__recorded')) };
-  const ds = await prisma.dataset.findFirst({ where: { projectId: p.id, slug } }); if (!ds?.activeSnapshotId) throw new NotFoundError('Dataset');
+  const ds = await dataSetFor(p.id, slug, user); if (!ds?.activeSnapshotId) throw new NotFoundError('Dataset');
   const rows = (await readRows(ds.activeSnapshotId, 0, Math.min(2000, ds.rowCount || 2000))).map(r => r.data as any);
   return { fields: fieldsOf(rows) };
 }
@@ -263,10 +270,10 @@ function keepInputs(sample: any[], named?: string[]) {
 }
 export async function create(data: CreateSim, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
-  // running asks for what a test run asks for. A query typed here reads another system through the project's connection, so
+  // running asks for what a test run asks for, and to view the product: the result says how it decides. A query typed here reads another system through the project's connection, so
   // that source needs a role that may edit.
   await assertProjectAccess(t.projectId, user, (data.source as any)?.kind === 'sql' ? 'write' : 'read');
-  await mayRunTests('topic', t.id, t.projectId, user);
+  await mayRunTests('topic', t.id, t.projectId, user); await assertViewItem('topic', t.id, user);
   const refs: Ref[] = (data.versions?.length ? data.versions : [data.a, data.b]).filter(Boolean) as Ref[];
   if (refs.length < 1 || refs.length > 4) throw new ValidationError('Run 1 to 4 versions');
   if (new Set(refs).size !== refs.length) throw new ValidationError('Pick different versions');
@@ -274,7 +281,7 @@ export async function create(data: CreateSim, user: AuthUser) {
   let src: any; let rows = 0; let sample: any[] = []; let mask: string[] = [];
   const limit = data.limit && data.limit > 0 ? Math.floor(data.limit) : Infinity;
   if (want.kind === 'dataset') {
-    const ds = await prisma.dataset.findFirst({ where: { projectId: t.projectId, slug: want.dataset } });
+    const ds = await dataSetFor(t.projectId, want.dataset, user);
     if (!ds?.activeSnapshotId) throw new ValidationError('Pick a dataset that has rows');
     const snap = await prisma.datasetSnapshot.findUnique({ where: { id: ds.activeSnapshotId } });
     rows = Math.min(snap?.rowCount || ds.rowCount, limit);
@@ -567,11 +574,15 @@ function view(r: any) {
 }
 async function runFor(id: string, user: AuthUser) {
   const r = await prisma.bulkRun.findUnique({ where: { id } }); if (!r || r.targetType !== KIND) throw new NotFoundError('Simulation run');
-  await assertProjectAccess(r.projectId, user); return r;
+  await assertProjectAccess(r.projectId, user);
+  if (r.createdBy !== who(user)) await assertViewItem('topic', r.targetId, user);   // your own run stays yours: to read, to stop
+  return r;
 }
 export async function list(projectId: string, user: AuthUser, topicId?: string) {
   const p = await assertProjectAccess(projectId, user);
-  const rows = await prisma.bulkRun.findMany({ where: { projectId: p.id, targetType: KIND, ...(topicId && { targetId: topicId }) }, orderBy: { createdAt: 'desc' }, take: 100 });
+  const hidden = await hiddenIn('topic', [p.id], user);
+  const mine = hidden.length ? { OR: [{ targetId: { notIn: hidden } }, { createdBy: who(user) }] } : {};
+  const rows = await prisma.bulkRun.findMany({ where: { projectId: p.id, targetType: KIND, ...(topicId && { targetId: topicId }), ...mine }, orderBy: { createdAt: 'desc' }, take: 100 });
   const topics = new Map((await prisma.topic.findMany({ where: { id: { in: Array.from(new Set(rows.map(r => r.targetId))) } }, select: { id: true, name: true } })).map(t => [t.id, t.name]));
   return rows.map(r => { const v: any = view(r); delete v.summary; return { ...v, topic: topics.get(r.targetId) || null, headline: r.summary ? headline(r.summary as any) : null }; });
 }
@@ -579,9 +590,14 @@ const sw0 = (s: any) => (Array.isArray(s?.swaps) ? s.swaps[0] : s?.swaps) || {};
 const headline = (s: any) => ({ aRate: s.A?.approvalRate, bRate: s.B?.approvalRate, rates: (s.versions || [s.A, s.B]).map((v: any) => v?.approvalRate ?? null), ad: sw0(s).approvedToDeclined, da: sw0(s).declinedToApproved, rowsPerSecond: s.speed?.rowsPerSecond });
 export async function get(id: string, user: AuthUser) { return view(await runFor(id, user)); }
 export async function swaps(id: string, user: AuthUser, dir: 'ad' | 'da', vs?: number) {
-  await runFor(id, user);
+  await assertViewRows(await runFor(id, user), user);
   const rows = await prisma.bulkRunRow.findMany({ where: { runId: id, status: dir === 'ad' ? 'SWAP_AD' : 'SWAP_DA' }, orderBy: { idx: 'asc' }, take: 400, select: { idx: true, input: true, output: true } });
   return rows.map(r => ({ row: r.idx + 1, input: r.input, ...(r.output as any) })).filter(r => !vs || (r.vs ?? 1) === vs - 1).slice(0, 100);   // vs is the version's number (2 = the second); kept 0-based
+}
+/** A run that goes on, or runs again by itself, reads its product and its data set again. */
+async function mayReadAgain(r: any, user: AuthUser) {
+  await assertViewItem('topic', r.targetId, user); const src: any = r.source || {};
+  if ((src.kind || 'dataset') === 'dataset' && src.dataset) await dataSetFor(r.projectId, src.dataset, user);
 }
 export async function setStatus(id: string, action: 'pause' | 'resume' | 'cancel', user: AuthUser) {
   const r = await runFor(id, user);
@@ -590,6 +606,7 @@ export async function setStatus(id: string, action: 'pause' | 'resume' | 'cancel
   if (action === 'pause' && ['QUEUED', 'RUNNING'].includes(r.status)) await prisma.bulkRun.update({ where: { id }, data: { status: 'PAUSED' } });
   if (action === 'resume' && ['PAUSED', 'CANCELLED', 'FAILED'].includes(r.status)) {
     await mayRunTests('topic', r.targetId, r.projectId, user);                 // a run of someone else, or a product that sends since
+    await mayReadAgain(r, user);
     // decisions the run reads were removed since: the rows of its finished parts would no longer be the same ones
     if (await (await import('./retention.js')).lostRecords(r)) throw new ValidationError('Some of the decisions this simulation reads were removed since it started. Start a new one');
     // the rows of finished chunks count; the others run again
@@ -638,7 +655,7 @@ export async function scaleDataset(data: { projectId: string; name: string; rows
   if (!data.fromDataset && !data.fromTopic) throw new ValidationError('Pick the dataset or product to start from');
   let seeds: any[] = [];
   if (data.fromDataset) {
-    const src = await prisma.dataset.findFirst({ where: { projectId: p.id, slug: data.fromDataset } });
+    const src = await dataSetFor(p.id, data.fromDataset, user);
     if (src?.activeSnapshotId) seeds = (await readRows(src.activeSnapshotId, 0, Math.min(src.rowCount || 0, 20_000))).map(r => r.data);
     else if (Array.isArray(src?.inline)) seeds = (src!.inline as any[]).slice(0, 20_000);   // a small dataset kept inline (json)
   } else {
@@ -725,13 +742,13 @@ export async function fileDone(id: string, user: AuthUser) {
  *  Used to prove the engine path gives the API's answers (a sample of a run, or any rows of a dataset). */
 export async function check(data: { topicId: string; ref: Ref; dataset?: string; source?: Source; from?: number; rows?: number }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
-  await assertProjectAccess(t.projectId, user, (data.source as any)?.kind === 'sql' ? 'write' : 'read');
+  await assertProjectAccess(t.projectId, user, (data.source as any)?.kind === 'sql' ? 'write' : 'read'); await assertViewItem('topic', t.id, user);
   const V = await resolveVersion(t, data.ref || 'draft', user);
   const n = Math.max(1, Math.min(Number(data.rows || 200), 2000)); const from = Math.max(0, Number(data.from || 0));
   const want: any = data.source || { kind: 'dataset', dataset: data.dataset };
   let rows: any[] = []; let src: any;
   if (want.kind === 'dataset') {
-    const ds = await prisma.dataset.findFirst({ where: { projectId: t.projectId, slug: want.dataset } }); if (!ds?.activeSnapshotId) throw new ValidationError('Pick a dataset that has rows');
+    const ds = await dataSetFor(t.projectId, want.dataset, user); if (!ds?.activeSnapshotId) throw new ValidationError('Pick a dataset that has rows');
     src = { kind: 'dataset', snapshotId: ds.activeSnapshotId };
     rows = (await readRows(ds.activeSnapshotId, from, from + n)).map(r => r.data);
   } else {
@@ -776,6 +793,7 @@ export async function schedule(id: string, data: { every: 'day' | 'week' | 'off'
   const run = await runFor(id, user); await assertEditItem('topic', run.targetId, user);
   const src: any = run.source; const sim = src.sim || {};
   const every = data.every === 'day' || data.every === 'week' ? data.every : null;
+  if (every) await mayReadAgain(run, user);
   const next = every ? new Date(Date.now() + (every === 'day' ? 864e5 : 7 * 864e5)) : null;
   await prisma.bulkRun.update({ where: { id }, data: { source: { ...src, sim: { ...sim, schedule: every ? { every, next: next!.toISOString(), by: who(user) } : null } } as any } });
   if (every) await enqueue('sim.rerun', { runId: id, at: next!.toISOString() }, { runAt: next!, dedupeKey: `sim:rerun:${id}:${next!.toISOString()}`, maxAttempts: 2 });

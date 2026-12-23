@@ -10,6 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { PageHead, Btn, Input, Modal } from '@/components/pipeline/ui';
 import { useCan } from '@/lib/perms';
+import { moreHidden } from '@/lib/pick';
 import { MODES } from '@/components/topic/Library';
 import { kindName } from '@/lib/kinds';
 
@@ -31,7 +32,8 @@ export default function LibraryPage() {
   const move = useMutation({ meta: { failLabel: "Couldn't share the rule" }, mutationFn: (ids: string[]) => api.post<any>('/platform/library/move', { ruleIds: ids }), onSuccess: (r: any) => { refresh(); pick(r.itemId); } });
   const [pair, setPair] = useState<any>(null); const [pname, setPname] = useState('');
   const makePair = useMutation({ meta: { silent: true }, mutationFn: () => api.post('/platform/settings-table/make-pair', { ...pair, name: pname.trim() }), onSuccess: () => { setPair(null); refresh(); } });
-  const list = items as any[];
+  // a shared rule whose team is another one is there by its name, for a step to use; here it is only counted
+  const list = (items as any[]).filter(i => i.canView !== false); const hidden = items.length - list.length;
 
   return (
     <div className="page-pad max-w-[1300px]">
@@ -61,11 +63,12 @@ export default function LibraryPage() {
               <span className="min-w-0"><span className="block text-[15px] text-[#161616]">{it.name}</span>
                 <span className="block text-[12px] text-[#525252]">{kindName(it.type)} · {it.lines} line{it.lines === 1 ? '' : 's'}{it.reviewState === 'PENDING' ? ' · waiting for approval' : it.status !== 'published' ? ' · changed, not approved' : ''}</span>
                 {it.users.map((u: any) => <span key={u.ruleId} className="block text-[13px] text-[#161616]">{u.product || u.topic} <span className="text-[#525252]">· {how(u)}{u.behind ? ' · newer version approved' : ''}</span></span>)}
-                {!it.users.length && <span className="block text-[13px] text-[#6f6f6f]">No product uses it</span>}</span>
+                {it.usersHidden > 0 ? <span className="block text-[13px] text-[#525252]">{moreHidden(it.usersHidden, it.users.length)}</span> : !it.users.length && <span className="block text-[13px] text-[#6f6f6f]">No product uses it</span>}</span>
               <span className="text-right text-[14px] tabular-nums">v{it.latest ?? it.version}</span>
             </button>))}
-          {isFetched && !list.length && <div className="px-5 py-6 text-[14px] text-[#525252]">No shared rules yet. Open a rule in a product and choose Make it a shared rule.
-            <div className="mt-3"><Link href={`/p/${projectId}/topics`} className="h-9 rounded px-3.5 inline-flex items-center border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">Open products</Link></div></div>}
+          {hidden > 0 && <div className="px-5 py-3 text-[14px] text-[#525252]">{moreHidden(hidden, list.length)}</div>}
+          {isFetched && !items.length && <div className="px-5 py-6 text-[14px] text-[#525252]">No shared rules yet. Open a rule in a product and choose Make it a shared rule.
+            {can('products', 'view') && <div className="mt-3"><Link href={`/p/${projectId}/topics`} className="h-9 rounded px-3.5 inline-flex items-center border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">Open products</Link></div>}</div>}
         </section>
         {open && <Ripple projectId={projectId} id={open} canWrite={can('shared_rules', 'edit', { ruleId: open })} canSubmit={can('shared_rules', 'submit', { ruleId: open })} onClose={() => pick(null)} />}
       </div>
@@ -81,10 +84,12 @@ export default function LibraryPage() {
 /** What approving this item's change does to each product that uses it. */
 function Ripple({ projectId, id, canWrite, canSubmit, onClose }: { projectId: string; id: string; canWrite: boolean; canSubmit: boolean; onClose: () => void }) {
   const qc = useQueryClient();
-  const { data: r, isFetching } = useQuery({ queryKey: ['library-ripple', id], queryFn: () => api.get<any>(`/platform/library/${id}/ripple`) });
+  const mayOpen = useCan({ projectId }); const productLink = (p: any, cls = '') => (p.topicId && mayOpen('products', 'view', { product: p.product, topicId: p.topicId }) ? <Link href={`/p/${projectId}/topics/${p.topicId}`} className={cls}>{p.product}</Link> : <span className={cls}>{p.product}</span>);
+  const { data: r, error, isFetching } = useQuery({ queryKey: ['library-ripple', id], queryFn: () => api.get<any>(`/platform/library/${id}/ripple`) });
   const ask = useMutation({ meta: { failLabel: "Couldn't request approval" }, mutationFn: () => api.post('/platform/reviews', { targetType: 'rule', targetId: id, evidence: { ripple: r } }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['library-ripple', id] }); qc.invalidateQueries({ queryKey: ['library', projectId] }); } });
   const [naming, setNaming] = useState<string | null>(null);
   const rename = useMutation({ meta: { failLabel: "Couldn't rename" }, mutationFn: (name: string) => api.post(`/platform/library/${id}/rename`, { name }), onSuccess: () => { setNaming(null); qc.invalidateQueries({ queryKey: ['library-ripple', id] }); qc.invalidateQueries({ queryKey: ['library', projectId] }); } });
+  if (error && !r) return <section className="bg-white border border-[#e0e0e0] px-6 py-5 text-[14px] text-[#161616]">{String((error as any).message)}</section>;
   if (!r) return <section className="bg-white border border-[#e0e0e0] px-6 py-5 text-[14px] text-[#6f6f6f]">Running each product's test cases</section>;
   const affected = r.products.filter((p: any) => p.affected); const stays = r.products.filter((p: any) => !p.affected);
   return (
@@ -105,7 +110,7 @@ function Ripple({ projectId, id, canWrite, canSubmit, onClose }: { projectId: st
         <div><H>{r.changed ? 'CHANGES FOR' : 'USED BY'}</H>
           {affected.map((p: any) => (
             <div key={p.ruleId} className="border-b border-[#e0e0e0] py-3">
-              <div className="flex flex-wrap items-baseline gap-x-4"><Link href={`/p/${projectId}/topics/${p.topicId}`} className="text-[15px]">{p.product}</Link><span className="text-[13px] text-[#525252]">{p.topic} · {MODE[p.mode]}</span><span className="flex-1" />
+              <div className="flex flex-wrap items-baseline gap-x-4">{productLink(p, 'text-[15px]')}<span className="text-[13px] text-[#525252]">{[p.topic, MODE[p.mode]].filter(Boolean).join(' · ')}</span><span className="flex-1" />
                 {p.tests && (p.tests.total ? <span className="text-[14px] tabular-nums"><PassCount pass={p.tests.pass} total={p.tests.total} />{r.changed && p.tests.passBefore !== p.tests.pass ? ` (was ${p.tests.passBefore})` : ''}</span> : <span className="text-[14px] text-[#6f6f6f]">no test cases</span>)}</div>
               {r.changed && <div className="text-[13px] text-[#525252] mt-0.5">{p.lines.before} to {p.lines.after} lines · {p.cases?.length ? `${p.cases.length} case${p.cases.length === 1 ? '' : 's'} change` : 'no case changes'}</div>}
               {(p.cases || []).map((c: any) => (
@@ -117,7 +122,7 @@ function Ripple({ projectId, id, canWrite, canSubmit, onClose }: { projectId: st
           {!affected.length && <div className="text-[14px] text-[#6f6f6f]">No product follows the latest version</div>}
         </div>
         <div><H>NOT CHANGED</H>
-          {stays.map((p: any) => <div key={p.ruleId} className="text-[14px] py-1"><Link href={`/p/${projectId}/topics/${p.topicId}`}>{p.product}</Link> <span className="text-[#525252]">· {p.why}</span></div>)}
+          {stays.map((p: any) => <div key={p.ruleId} className="text-[14px] py-1">{productLink(p)} <span className="text-[#525252]">· {p.why}</span></div>)}
           {r.notChanged.map((n: string) => <div key={n} className="text-[14px] py-1">{n} <span className="text-[#525252]">· does not use it</span></div>)}
           {!stays.length && !r.notChanged.length && <div className="text-[14px] text-[#6f6f6f]">Every product takes the change</div>}
         </div>

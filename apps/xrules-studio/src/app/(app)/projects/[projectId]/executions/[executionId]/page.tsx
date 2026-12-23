@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { NoView, notYours } from '@/components/layout/NoView';
 import { PageHead, Tag, fmtTime } from '@/components/pipeline/ui';
 import { TraceView } from '@/components/pipeline/TraceView';
 
@@ -10,7 +11,8 @@ const SEV: Record<string, any> = { ERROR: 'red', WARNING: 'orange', SKIPPED: 'gr
 
 export default function ExecutionDetailPage() {
   const { projectId, executionId } = useParams<{ projectId: string; executionId: string }>();
-  const { data: e } = useQuery({ queryKey: ['execution', executionId], queryFn: () => api.get<any>(`/data/executions/${executionId}?project_id=${projectId}`) });
+  const { data: e, error } = useQuery({ queryKey: ['execution', executionId], queryFn: () => api.get<any>(`/data/executions/${executionId}?project_id=${projectId}`) });
+  if (notYours(error)) return <NoView says={notYours(error)!} />;
   if (!e) return <div className="page-pad" />;
   const out = e.output || {}; const findings: any[] = e.findings || out.findings || []; const lin = e.lineage || out.lineage || {};
   const s = out.summary || {};

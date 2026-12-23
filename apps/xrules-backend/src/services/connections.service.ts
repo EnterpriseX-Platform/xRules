@@ -3,6 +3,7 @@ import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
 import { assertProjectAccess } from './_access.js';
+import { assertViewItem, hiddenIn, namesOnly, onlySeen, wantsNames } from './view.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 // AES-256-GCM with key from env. In production use KMS; here we use a single key for simplicity.
@@ -104,18 +105,20 @@ const fmt = (c: any, includeSecret = false) => ({
   createdAt: c.createdAt.toISOString(), updatedAt: c.updatedAt.toISOString(),
 });
 
-export async function list(projectIdOrSlug: string, user: AuthUser, q: Record<string, any> = {}) {
+/** The connections this person may see; names=1: every one they may choose in a flow, by name (services/view.ts). */
+export async function list(projectIdOrSlug: string, user: AuthUser, q: Record<string, any> = {}): Promise<any> {
   const project = await assertProjectAccess(projectIdOrSlug, user);
+  if (wantsNames(q)) return namesOnly('connection', project.id, await prisma.connection.findMany({ where: { projectId: project.id }, orderBy: { name: 'asc' } }), user);
   const { wantsEnvelope, parseList, runList, SPECS } = await import('../platform/listquery.js');
-  if (wantsEnvelope(q)) { const r = await runList<any>(prisma.connection, parseList(SPECS.connections, q, { projectId: project.id })); return { ...r, items: r.items.map(c => fmt(c)) }; }
+  if (wantsEnvelope(q)) { const hidden = await hiddenIn('connection', [project.id], user); const r = await runList<any>(prisma.connection, parseList(SPECS.connections, q, { projectId: project.id, ...(hidden.length && { id: { notIn: hidden } }) })); return { ...r, items: r.items.map(c => fmt(c)) }; }
   const rows = await prisma.connection.findMany({ where: { projectId: project.id }, orderBy: { updatedAt: 'desc' } });
-  return rows.map(c => fmt(c));
+  return (await onlySeen('connection', rows, user)).map(c => fmt(c));
 }
 
 export async function get(id: string, user: AuthUser, includeSecret = false) {
   const c = await prisma.connection.findUnique({ where: { id } });
   if (!c) throw new NotFoundError('Connection');
-  await assertProjectAccess(c.projectId, user, includeSecret ? 'admin' : 'read');
+  await assertProjectAccess(c.projectId, user, includeSecret ? 'admin' : 'read'); await assertViewItem('connection', c.id, user);
   // the stored passwords themselves: an administrator of the project who may also change connections
   if (includeSecret) { await assertManage(c.projectId, user); await log(c, user, 'connection.reveal'); return { ...fmt(c, true), secretsSet: secretsSet(configOf(c)) }; }
   // the settings (host, user, never a secret) for whoever may change them; the others learn only which secrets are set

@@ -17,6 +17,7 @@ import { authMiddleware } from '../middleware/auth.js';
 import { prisma } from '../config/database.js';
 import { assertEdit, assertProjectAccess } from '../services/_access.js';
 import { assertEditAny } from '../services/edit-any.js';
+import { assertViewItem, assertViewRun, BY_NAME, maySeeAny, namesOnly, onlySeen, runsSeen, wantsNames } from '../services/view.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { testConnection } from '../services/connections.service.js';
 import { runDataFlow, emitEvent } from '../data/dataflow.service.js';
@@ -30,13 +31,13 @@ const ok = (res: any, data: any, status = 200) => res.status(status).json({ succ
 async function flowFor(id: string, user: any, perm: 'read' | 'write' = 'write') {
   const f = await prisma.flow.findUnique({ where: { id } });
   if (!f) throw new NotFoundError('Flow');
-  await (perm === 'read' ? assertProjectAccess(f.projectId, user) : assertEditAny(f.projectId, user, ['integration', 'data']));
+  await (perm === 'read' ? assertProjectAccess(f.projectId, user).then(() => assertViewItem('flow', f.id, user)) : assertEditAny(f.projectId, user, ['integration', 'data']));
   return f;
 }
 async function datasetFor(id: string, user: any, perm: 'read' | 'write' = 'read') {
   const d = await prisma.dataset.findUnique({ where: { id } });
   if (!d) throw new NotFoundError('Dataset');
-  await (perm === 'read' ? assertProjectAccess(d.projectId, user) : assertEdit(d.projectId, user, 'data'));
+  await (perm === 'read' ? assertProjectAccess(d.projectId, user).then(() => assertViewItem('dataset', d.id, user)) : assertEdit(d.projectId, user, 'data'));
   return d;
 }
 
@@ -65,7 +66,7 @@ r.post('/connections/:id/test', authMiddleware, async (req, res, next) => {
 r.get('/flows', authMiddleware, async (req, res, next) => {
   try {
     const p = await assertProjectAccess(String(req.query.project_id), req.user!);
-    const flows = await prisma.flow.findMany({ where: { projectId: p.id, kind: 'DATA' }, orderBy: { name: 'asc' } });
+    const flows = await onlySeen('flow', await prisma.flow.findMany({ where: { projectId: p.id, kind: 'DATA' }, orderBy: { name: 'asc' } }), req.user!);
     const out = await Promise.all(flows.map(async f => {
       const g: any = f.graph || {}; const ns: any[] = g.nodes || [];
       const src = ns.find(n => (n.type || n.data?.kind) === 'source')?.data || {};
@@ -97,7 +98,13 @@ r.get('/datasets', authMiddleware, async (req, res, next) => {
       const others = await prisma.project.findMany({ where: { workspaceId: p.workspaceId, NOT: { id: p.id } }, select: { id: true, name: true } });
       for (const o of others) { try { await assertProjectAccess(o.id, req.user!); ids.push(o.id); names.set(o.id, o.name); } catch { /* not visible */ } }
     }
-    const sets = await prisma.dataset.findMany({ where: { projectId: { in: ids } }, orderBy: { slug: 'asc' } });
+    const every = await prisma.dataset.findMany({ where: { projectId: { in: ids } }, orderBy: { slug: 'asc' } });
+    // names=1: for a picker. Whether somebody may pick is decided project by project
+    if (wantsNames(req.query)) {
+      const rows = (await Promise.all(ids.map(id => namesOnly('dataset', id, every.filter(d => d.projectId === id), req.user!)))).flat();
+      return ok(res, rows.map(d => ({ ...d, projectName: names.get(d.projectId), shared: d.projectId === hub?.id })));
+    }
+    const sets = await onlySeen('dataset', every, req.user!);
     const out = await Promise.all(sets.map(async d => {
       const latest = await prisma.datasetSnapshot.findFirst({ where: { datasetId: d.id }, orderBy: { createdAt: 'desc' } });
       const active = d.activeSnapshotId ? await prisma.datasetSnapshot.findUnique({ where: { id: d.activeSnapshotId } }) : null;
@@ -116,9 +123,10 @@ r.get('/datasets/:id', authMiddleware, async (req, res, next) => {
 
 r.get('/executions/:id', authMiddleware, async (req, res, next) => {
   try {
-    const e = await prisma.execution.findUnique({ where: { id: req.params.id }, include: { flow: true, rule: true } });
+    const e = await prisma.execution.findUnique({ where: { id: req.params.id }, include: BY_NAME });
     if (!e) throw new NotFoundError('Execution');
     await (await import('../platform/scope.js')).assertInScope((e.flow || e.rule)?.projectId ?? e.projectId, req.query.project_id as string | undefined, req.user!, 'Execution');
+    await assertViewRun(e, req.user!);
     const shown = await (await import('../services/access.service.js')).inputsVisible(req.user!, e);
     ok(res, { ...e, ...(!shown && { input: null, trace: null, traceFull: null, lineage: null, inputHidden: true }), createdAt: e.createdAt.toISOString(), name: e.flow?.name || e.rule?.name || (e.projectId && (e.lineage as any)?.topicId ? (await prisma.topic.findUnique({ where: { id: (e.lineage as any).topicId }, select: { name: true } }))?.name : undefined), slug: e.flow?.slug || e.rule?.slug });
   } catch (err) { next(err); }
@@ -128,10 +136,11 @@ r.get('/flow-executions', authMiddleware, async (req, res, next) => {
   try {
     const { projectScope } = await import('../platform/scope.js');
     const ids = await projectScope(req.query.project_id as string, req.user!);
+    const mine = { flow: { projectId: { in: ids } }, ...(await runsSeen(ids, req.user!)) };
     const LQ = await import('../platform/listquery.js');
     const env = LQ.wantsEnvelope(req.query as any);
-    const page = env ? await LQ.runList<any>(prisma.execution, LQ.parseList(LQ.SPECS.decisions, req.query as any, { flow: { projectId: { in: ids } } }), { include: { flow: { select: { name: true, slug: true } } } }) : null;
-    const rows: any[] = page ? page.items : await prisma.execution.findMany({ where: { flow: { projectId: { in: ids } } }, include: { flow: { select: { name: true, slug: true } } }, orderBy: { createdAt: 'desc' }, take: 100 });
+    const page = env ? await LQ.runList<any>(prisma.execution, LQ.parseList(LQ.SPECS.decisions, req.query as any, mine), { include: { flow: { select: { name: true, slug: true } } } }) : null;
+    const rows: any[] = page ? page.items : await prisma.execution.findMany({ where: mine, include: { flow: { select: { name: true, slug: true } } }, orderBy: { createdAt: 'desc' }, take: 100 });
     const items = rows.map(e => ({ id: e.id, flow: e.flow?.name, slug: e.flow?.slug, version: e.flowVersion, status: e.status, at: e.createdAt.toISOString(), ms: e.duration,
       summary: (e.output as any)?.summary || null, passed: (e.output as any)?.passed ?? null, environment: e.environment }));
     ok(res, page ? { ...page, items } : items);
@@ -188,18 +197,22 @@ r.get('/datasets/:id/used-by', authMiddleware, async (req, res, next) => {
   try {
     const d = await datasetFor(req.params.id, req.user!);
     const needle = `"${d.slug}"`;
-    const flows = await prisma.flow.findMany({ where: { projectId: d.projectId }, select: { id: true, slug: true, name: true, kind: true, graph: true } });
-    const rules = await prisma.rule.findMany({ where: { projectId: d.projectId }, select: { id: true, slug: true, name: true, definition: true } });
-    ok(res, [
-      ...flows.filter(f => JSON.stringify(f.graph).includes(needle)).map(f => ({ type: f.kind === 'DATA' ? 'data_flow' : 'decision_flow', id: f.id, slug: f.slug, name: f.name })),
-      ...rules.filter(x => JSON.stringify(x.definition).includes(needle)).map(x => ({ type: 'rule', id: x.id, slug: x.slug, name: x.name })),
-    ]);
+    const flows = (await prisma.flow.findMany({ where: { projectId: d.projectId }, select: { id: true, projectId: true, slug: true, name: true, kind: true, graph: true } })).filter(f => JSON.stringify(f.graph).includes(needle));
+    const rules = (await prisma.rule.findMany({ where: { projectId: d.projectId }, select: { id: true, projectId: true, slug: true, name: true, definition: true } })).filter(x => JSON.stringify(x.definition).includes(needle));
+    const [f1, r1] = [await onlySeen('flow', flows, req.user!), await onlySeen('rule', rules, req.user!)]; const hidden = flows.length + rules.length - f1.length - r1.length;
+    // the count goes beside the list: a data set that looks unused may still be read by something of another team
+    res.json({ success: true, hidden, data: [
+      ...f1.map(f => ({ type: f.kind === 'DATA' ? 'data_flow' : 'decision_flow', id: f.id, slug: f.slug, name: f.name })),
+      ...r1.map(x => ({ type: 'rule', id: x.id, slug: x.slug, name: x.name })),
+    ] });
   } catch (e) { next(e); }
 });
 
 // ---- file templates
 r.get('/file-templates', authMiddleware, async (req, res, next) => {
-  try { const p = await assertProjectAccess(String(req.query.project_id), req.user!); ok(res, await prisma.fileTemplate.findMany({ where: { projectId: p.id }, orderBy: { code: 'asc' } })); } catch (e) { next(e); }
+  try { const p = await assertProjectAccess(String(req.query.project_id), req.user!);
+    if (!(await maySeeAny(p.id, req.user, ['data', 'integration']))) return ok(res, []);   // the layout of files that fill data sets, chosen in data flows
+    ok(res, await prisma.fileTemplate.findMany({ where: { projectId: p.id }, orderBy: { code: 'asc' } })); } catch (e) { next(e); }
 });
 r.post('/file-templates', authMiddleware, async (req, res, next) => {
   try {

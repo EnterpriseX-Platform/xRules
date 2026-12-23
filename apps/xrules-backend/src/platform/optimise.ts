@@ -12,6 +12,7 @@ import type { ServedPlan } from './served.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertProjectAccess } from '../services/_access.js';
+import { assertViewItem, assertViewRows, mayViewIds, onlySeen } from '../services/view.js';
 import { assertRuleChange } from '../services/edit-any.js';
 import { rehearse } from './reach-out.js';
 import type { AuthUser } from '../middleware/auth.js';
@@ -80,10 +81,10 @@ function texts(def: any): { path: string; text: string; where: string }[] {
 /** The numbers a user can choose from in a topic: per rule, each number with the text around it; and the live settings. */
 export async function numbers(topicId: string, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
-  await assertProjectAccess(t.projectId, user);
+  await assertProjectAccess(t.projectId, user); await assertViewItem('topic', t.id, user);
   const base = await baseDefinitions(t);
-  const rules = await prisma.rule.findMany({ where: { topicId: t.id }, select: { id: true, name: true, type: true, definition: true }, orderBy: { name: 'asc' } });
-  const out = rules.map(r => {
+  const rules = await prisma.rule.findMany({ where: { topicId: t.id }, select: { id: true, projectId: true, name: true, type: true, definition: true }, orderBy: { name: 'asc' } });
+  const out = (await onlySeen('rule', rules, user)).map(r => {               // a scorecard of the product follows Models
     const def = base.overrides[r.id] ?? r.definition;
     const items: any[] = [];
     for (const x of texts(def)) {
@@ -252,9 +253,9 @@ export async function search(params: Param[], targets: Targets, budget: number, 
 }
 
 // ------------------------------------------------------------------------------------------------ rows
+const dataSetOf = async (projectId: string, dataset: string) => { const ds = await prisma.dataset.findFirst({ where: { projectId, OR: [{ id: dataset }, { slug: dataset }] } }); if (!ds) throw new NotFoundError('Dataset'); return ds; };
 async function loadRows(projectId: string, dataset: string, sample?: number): Promise<any[]> {
-  const ds = await prisma.dataset.findFirst({ where: { projectId, OR: [{ id: dataset }, { slug: dataset }] } });
-  if (!ds) throw new NotFoundError('Dataset');
+  const ds = await dataSetOf(projectId, dataset);
   let rows: any[] = [];
   if ((ds as any).activeSnapshotId) rows = (await prisma.datasetRow.findMany({ where: { snapshotId: (ds as any).activeSnapshotId }, orderBy: { idx: 'asc' }, take: 200_000, select: { data: true } })).map(r => r.data);
   if (!rows.length && Array.isArray(ds.inline)) rows = ds.inline as any[];
@@ -279,10 +280,12 @@ function checkConfig(c: OptimiseConfig) {
 }
 
 export async function start(projectId: string, name: string, config: OptimiseConfig, user: AuthUser) {
-  const p = await assertProjectAccess(projectId, user, 'write');   // a search is a heavy run that changes nothing: the project role is enough, in any team
+  const p = await assertProjectAccess(projectId, user, 'write');   // a search is a heavy run that changes nothing: the project role is enough, and View on what it reads
   checkConfig(config);
   const t = await prisma.topic.findFirst({ where: { id: config.topicId, projectId: p.id, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
-  for (const id of new Set(config.params.filter(x => x.kind !== 'setting').map(x => x.ruleId!))) await ruleOf(id, p.id);
+  await assertViewItem('topic', t.id, user);
+  for (const id of new Set(config.params.filter(x => x.kind !== 'setting').map(x => x.ruleId!))) { await ruleOf(id, p.id); await assertViewItem('rule', id, user); }
+  await assertViewItem('dataset', (await dataSetOf(p.id, config.dataset)).id, user);
   const sim = await prisma.simulation.create({ data: { name: name || `Optimise ${t.name}`, kind: 'OPTIMISE' as any, config: config as any, status: 'RUNNING', startedAt: new Date(), projectId: p.id } });
   const left = new Set<string>();                                              // a search decides every row many times: no step writes or sends
   rehearse(left, () => run(sim.id, t, config, left)).catch(async e => { await prisma.simulation.update({ where: { id: sim.id }, data: { status: 'FAILED', finishedAt: new Date(), result: { error: String(e?.message || e) } } }).catch(() => {}); });
@@ -316,12 +319,13 @@ const fmt = (s: any) => ({ id: s.id, name: s.name, config: s.config, status: Str
 export async function list(projectId: string, user: AuthUser) {
   const p = await assertProjectAccess(projectId, user);
   const rows = await prisma.simulation.findMany({ where: { projectId: p.id, kind: 'OPTIMISE' as any }, orderBy: { createdAt: 'desc' }, take: 30, select: { id: true, name: true, status: true, createdAt: true, startedAt: true, finishedAt: true, projectId: true, config: true } });
-  return rows.map(r => fmt({ ...r, result: undefined }));
+  const of = (r: any) => String(r.config?.topicId || ''); const may = await mayViewIds('topic', rows.map(of), user);
+  return rows.filter(r => may(of(r))).map(r => fmt({ ...r, result: undefined }));
 }
 async function load(id: string, user: AuthUser, level?: 'write') {
   const s = await prisma.simulation.findUnique({ where: { id } });
   if (!s || (s.kind as any) !== 'OPTIMISE') throw new NotFoundError('Optimisation');
-  await assertProjectAccess(s.projectId, user, level);
+  await assertProjectAccess(s.projectId, user, level); await assertViewItem('topic', String((s.config as any)?.topicId || ''), user);
   return s;
 }
 export async function get(id: string, user: AuthUser) { return fmt(await load(id, user)); }
@@ -331,6 +335,7 @@ export async function compare(id: string, index: number, user: AuthUser) {
   const s = await load(id, user); const c = s.config as any as OptimiseConfig; const r: any = s.result;
   const pt = r?.points?.[index]; if (!pt) throw new NotFoundError('Candidate');
   const t = await prisma.topic.findFirst({ where: { id: c.topicId, projectId: s.projectId } }); if (!t) throw new NotFoundError('Product');
+  await assertViewRows({ projectId: t.projectId, source: { kind: 'dataset', dataset: (await dataSetOf(t.projectId, c.dataset)).slug } }, user);
   const rows = await loadRows(t.projectId, c.dataset, c.sample);
   const base = await baseDefinitions(t);
   const left = new Set<string>();

@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { NoView, notYours } from '@/components/layout/NoView';
 import { Table, Td, Btn, Input, Modal, PageHead, Panel, Notice, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useCan } from '@/lib/perms';
@@ -19,7 +20,7 @@ const money = (x?: number | null) => (x == null ? '—' : Math.round(x).toLocale
 export default function ChallengersPage() {
   const { projectId, topicId } = useParams<{ projectId: string; topicId: string }>();
   const can = useCan({ projectId, topicId }); const qc = useQueryClient();
-  const { data: topic } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`) });
+  const { data: topic, error: tErr } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`) });
   const { data: list = [], isFetched } = useQuery({ queryKey: ['experiments', topicId], queryFn: () => api.get<any[]>(`/experiments?topic_id=${topicId}`) });
   const mayEdit = can('products', 'edit', { product: topic?.product }), maySubmit = can('products', 'submit', { product: topic?.product });
   const me = useAuth(s => s.user); const mayApprove = !!topic && can('products', 'approve', { product: topic.product });
@@ -47,6 +48,7 @@ export default function ChallengersPage() {
   // shown under the buttons that ask, which are far below the head
   const askError = (split: boolean) => (asked && (ask.variables?.action === 'split' || ask.variables?.action === 'pause') === split ? <div className="mt-3" role="alert"><Notice kind="error">{String(asked.message || asked)}</Notice></div> : null);
 
+  if (notYours(tErr)) return <NoView says={notYours(tErr)!} />;
   return (
     <div className="page-pad">
       <PageHead title="Champion and challenger" status={<Link href={`/p/${projectId}/topics/${topicId}`} className="text-[14px] text-[#0f62fe] hover:underline">{topic?.name || 'Product'}</Link>}
@@ -141,7 +143,7 @@ function RuleEdit({ c, canEdit, onSave, onRemove }: { c: any; canEdit: boolean; 
               <Td>{(row.outputs || []).map((v: any, k: number) => canEdit ? <input key={k} aria-label={`line ${i + 1} result ${k + 1}`} className="h-9 px-2 mr-1 w-32 font-mono text-[13px] border-b border-[#8d8d8d] bg-[#f4f4f4]" value={v ?? ''} onChange={ev => setD({ ...d, rules: d.rules.map((x: any, j: number) => (j === i ? { ...x, outputs: x.outputs.map((y: any, q: number) => (q === k ? ev.target.value : y)) } : x)) })} /> : <span key={k} className="font-mono mr-2">{v}</span>)}{(row.reasons || []).join(', ')}</Td></tr>
           ))}
         </Table>
-      ) : <div className="text-[14px] text-[#525252]">This kind of rule is changed in its own editor.</div>}
+      ) : <div className="text-[14px] text-[#525252]">{c.canView === false ? 'Your team cannot view this rule.' : 'This kind of rule is changed in its own editor.'}</div>}
     </div>
   );
 }

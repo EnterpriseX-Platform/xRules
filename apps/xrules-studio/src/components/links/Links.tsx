@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import { api } from '@/lib/api';
+import { moreHidden } from '@/lib/pick';
 
 export const KIND_STYLE: Record<string, { bg: string; fg: string; label: string }> = {
   qualify: { bg: '#e3f5e8', fg: '#0e5a2a', label: 'Who qualifies' },
@@ -49,7 +50,7 @@ export function BesideProvider({ children }: { children: React.ReactNode }) {
 function BesidePanel({ item, onClose }: { item: LinkItem; onClose: () => void }) {
   const s = KIND_STYLE[item.kind] || KIND_STYLE.word;
   const linkable = item.kind === 'decision' || item.kind === 'flow' || item.kind === 'qualify' || item.kind === 'amount' || item.kind === 'strategy';
-  const { data } = useQuery({ queryKey: ['links', item.kind, item.id], enabled: linkable,
+  const { data, error } = useQuery({ queryKey: ['links', item.kind, item.id], enabled: linkable, meta: { silent: true },
     queryFn: () => api.get<any>(`/platform/links/${item.kind === 'flow' || item.kind === 'strategy' ? 'flow' : 'rule'}/${item.id}`) });
   return (
     <aside aria-label={item.name} className="fixed right-0 top-14 bottom-0 z-40 w-[420px] max-w-full bg-white border-l border-[#e0e0e0] shadow-[-8px_0_24px_rgba(0,0,0,.08)] flex flex-col">
@@ -62,10 +63,11 @@ function BesidePanel({ item, onClose }: { item: LinkItem; onClose: () => void })
         </div>
         <button aria-label="Close" onClick={onClose} className="h-8 w-8 flex items-center justify-center hover:bg-[#e8e8e8]"><X className="h-4 w-4" /></button>
       </div>
+      {error && <div role="alert" className="px-6 py-5 text-[14px] text-[#161616]">{String((error as any).message)}</div>}
       {data && (
         <div className="px-6 py-5 space-y-5 overflow-y-auto">
           <Group title="Uses" items={data.uses} empty="Nothing" />
-          <Group title="Used by" items={data.usedBy} empty="Not used anywhere yet" />
+          <Group title="Used by" items={data.usedBy} empty="Not used anywhere yet" hidden={data.usedByHidden} />
           <div><div className="text-[12px] font-semibold tracking-[.4px] text-[#525252] mb-2">CHECKED BY</div>
             <div className="text-[14px]">{data.checks.total ? <span className={data.checks.fail ? 'text-[#da1e28]' : 'text-[#198038]'}>{data.checks.pass} of {data.checks.total} test cases pass</span> : 'No test cases yet'}</div></div>
         </div>
@@ -77,11 +79,12 @@ function BesidePanel({ item, onClose }: { item: LinkItem; onClose: () => void })
   );
 }
 
-function Group({ title, items, empty }: { title: string; items: LinkItem[]; empty: string }) {
+function Group({ title, items, empty, hidden = 0 }: { title: string; items: LinkItem[]; empty: string; hidden?: number }) {
   return (
     <div>
       <div className="text-[12px] font-semibold tracking-[.4px] text-[#525252] mb-2">{title.toUpperCase()}</div>
-      {items.length ? <ul className="m-0 p-0 list-none space-y-1.5 text-[14px]">{items.map(it => <li key={`${it.kind}:${it.id}`} className="flex gap-3"><Chip item={it} /><span className="text-[#6f6f6f]">{(KIND_STYLE[it.kind] || KIND_STYLE.word).label}</span></li>)}</ul> : <div className="text-[14px] text-[#6f6f6f]">{empty}</div>}
+      {items.length ? <ul className="m-0 p-0 list-none space-y-1.5 text-[14px]">{items.map(it => <li key={`${it.kind}:${it.id}`} className="flex gap-3"><Chip item={it} /><span className="text-[#6f6f6f]">{(KIND_STYLE[it.kind] || KIND_STYLE.word).label}</span></li>)}</ul> : !hidden && <div className="text-[14px] text-[#6f6f6f]">{empty}</div>}
+      {hidden > 0 && <div className="mt-1.5 text-[14px] text-[#525252]">{moreHidden(hidden, items.length)}</div>}
     </div>
   );
 }
@@ -97,7 +100,7 @@ export function LinksBar({ kind, id, name, href }: { kind: 'rule' | 'flow'; id: 
   return (
     <div className="flex flex-wrap gap-x-6 gap-y-1">
       <button className={btn} onClick={() => open(self)}>Uses <b className="font-semibold tabular-nums">{data.uses.length}</b></button>
-      <button className={btn} onClick={() => open(self)}>Used by <b className="font-semibold tabular-nums">{data.usedBy.length}</b></button>
+      <button className={btn} onClick={() => open(self)}>Used by <b className="font-semibold tabular-nums">{data.usedBy.length + (data.usedByHidden || 0)}</b></button>
       <button className={btn} onClick={() => open(self)}>Checked by <b className={`font-semibold tabular-nums ${data.checks.fail ? 'text-[#da1e28]' : data.checks.total ? 'text-[#198038]' : ''}`}>{data.checks.total ? `${data.checks.pass}/${data.checks.total}` : 0}</b></button>
     </div>
   );

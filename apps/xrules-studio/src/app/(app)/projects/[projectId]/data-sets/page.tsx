@@ -5,6 +5,7 @@ import { useCan } from '@/lib/perms';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { namesOf } from '@/lib/pick';
 import { PageHead, Table, Td, Tag, Btn, Input, TextArea, Panel, Notice, DropZone, fmtTime, Modal } from '@/components/pipeline/ui';
 import { Select } from '@/components/ui/Select';
 
@@ -55,7 +56,7 @@ function SqlSourcePanel({ projectId, onCancel, onCreated }: { projectId: string;
   const [name, setName] = useState(''); const [keys, setKeys] = useState(''); const [conn, setConn] = useState('');
   const [sql, setSql] = useState('SELECT *\nFROM ');
   const [limit, setLimit] = useState(''); const [timeoutSec, setTimeoutSec] = useState('');
-  const { data: conns = [] } = useQuery({ queryKey: ['connections', projectId], queryFn: () => api.get<any[]>(`/connections?project_id=${projectId}`) });
+  const { data: conns = [] } = useQuery(namesOf('connection', projectId));
   const sqlConns = (conns as any[]).filter(c => ['ORACLE', 'POSTGRES'].includes(String(c.type).toUpperCase()));
   const body = () => ({ projectId, name, connectionId: conn, sql, limit: Number(limit) || 50000, timeoutSec: Number(timeoutSec) || 60, keyFields: keys.split(',').map(k => k.trim()).filter(Boolean) });
   const preview = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/data/datasets/query', { ...body(), preview: true }) });

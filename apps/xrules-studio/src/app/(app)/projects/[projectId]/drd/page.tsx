@@ -14,6 +14,7 @@ type Node = RFNode<any>;
 import { PageContent, PageHeader } from '@/components/layout/AppShell';
 import { api } from '@/lib/api';
 import { kindName } from '@/lib/kinds';
+import { seesAny, usePerms } from '@/lib/perms';
 
 const ReactFlow = dynamic(() => import('@xyflow/react').then((m) => m.ReactFlow), { ssr: false });
 
@@ -36,6 +37,7 @@ interface DrdEdge { fromId: string; toId: string; kind: string }
 
 export default function DrdPage() {
   const { projectId } = useParams<{ projectId: string }>();
+  const perms = usePerms();
 
   const { data, isLoading } = useQuery<{ nodes: DrdNode[]; edges: DrdEdge[] }>({
     queryKey: ['drd', projectId],
@@ -67,7 +69,7 @@ export default function DrdPage() {
         {!isLoading && !data?.nodes.length && (
           <div className="p-12 text-center">
             <ListTree className="h-12 w-12 mx-auto text-subtle/40 mb-3" />
-            <div className="text-sm text-subtle">No rules or flows yet. <Link href={`/p/${projectId}/topics`} className="text-[#0f62fe] hover:underline">Open products</Link></div>
+            <div className="text-sm text-subtle">No rules or flows yet. {seesAny(perms, ['products']) && <Link href={`/p/${projectId}/topics`} className="text-[#0f62fe] hover:underline">Open products</Link>}</div>
           </div>
         )}
         {!isLoading && (data?.nodes.length || 0) > 0 && (

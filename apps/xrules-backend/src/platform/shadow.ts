@@ -6,6 +6,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import { AppError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEditItem, assertProjectAccess } from '../services/_access.js';
+import { assertViewItem } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { sameValue } from './migrate/index.js';
 
@@ -143,7 +144,7 @@ const since = (days: any) => (Number(days) > 0 ? new Date(Date.now() - Math.min(
 /** Two numbers are told apart as higher and lower; other values as they are. */
 const SIDE = Prisma.sql`CASE WHEN jsonb_typeof(d->'theirs') = 'number' AND jsonb_typeof(d->'ours') = 'number' THEN CASE WHEN (d->>'ours')::numeric > (d->>'theirs')::numeric THEN 'higher' ELSE 'lower' END END`;
 export async function overview(topicId: string, q: { days?: any }, user: AuthUser) {
-  const t = await topicOf(topicId); await assertProjectAccess(t.projectId, user); const run = await prisma.shadowRun.findUnique({ where: { topicId: t.id } });
+  const t = await topicOf(topicId); await assertProjectAccess(t.projectId, user); await assertViewItem('topic', t.id, user); const run = await prisma.shadowRun.findUnique({ where: { topicId: t.id } });
   if (!run) return { run: null, totals: totalsOf([]), days: [], patterns: [], fields: [] };
   const from = since(q.days); const tz = process.env.TZ || 'Asia/Bangkok';
   const [days, patterns, fields] = await Promise.all([
@@ -155,7 +156,7 @@ export async function overview(topicId: string, q: { days?: any }, user: AuthUse
 }
 const SHOW: Record<string, any> = { open: { same: false, verdict: null }, settled: { same: false, verdict: { in: ['ours', 'agreed'] } }, tofix: { same: false, verdict: 'theirs' }, failed: { error: { not: null } }, same: { same: true }, all: {} };
 export async function rows(topicId: string, q: { show?: string; field?: string; key?: string; days?: any; page?: any }, user: AuthUser) {
-  const t = await topicOf(topicId); await assertProjectAccess(t.projectId, user); const page = Math.max(0, Number(q.page) || 0), size = 50;
+  const t = await topicOf(topicId); await assertProjectAccess(t.projectId, user); await assertViewItem('topic', t.id, user); const page = Math.max(0, Number(q.page) || 0), size = 50;
   const where: any = { topicId: t.id, at: { gte: since(q.days) }, ...(SHOW[q.show || 'open'] || SHOW.open), ...(q.key && { key: { contains: String(q.key), mode: 'insensitive' } }), ...(q.field && { diffs: { array_contains: [{ field: String(q.field) }] } }) };
   const [total, list] = await Promise.all([prisma.shadowAnswer.count({ where }), prisma.shadowAnswer.findMany({ where, orderBy: [{ at: 'desc' }, { id: 'desc' }], skip: page * size, take: size, select: { id: true, key: true, at: true, same: true, diffs: true, error: true, verdict: true, note: true, verdictBy: true, verdictAt: true } })]);
   return { total, page, size, rows: list };
@@ -163,7 +164,7 @@ export async function rows(topicId: string, q: { show?: string; field?: string; 
 const rowOf = async (topicId: string, id: string) => { const x = await prisma.shadowAnswer.findFirst({ where: { id, topicId } }); if (!x) throw new NotFoundError('Request'); return x; };
 const inputsSeen = async (user: AuthUser, topicId: string) => { const { areaOf, capable } = await import('../services/access.service.js'); return (await capable(user, 'view_inputs', { ...(await areaOf('topic', topicId)), resourceType: 'topic', resourceId: topicId })).allowed; };
 export async function row(topicId: string, id: string, user: AuthUser) {
-  const t = await topicOf(topicId); await assertProjectAccess(t.projectId, user); const x = await rowOf(t.id, id); const seen = await inputsSeen(user, t.id);
+  const t = await topicOf(topicId); await assertProjectAccess(t.projectId, user); await assertViewItem('topic', t.id, user); const x = await rowOf(t.id, id); const seen = await inputsSeen(user, t.id);
   return { ...x, input: seen ? x.input : null, inputHidden: !seen };
 }
 /** Say who is right: about one request, or about every open request whose only difference is this one. */
@@ -188,7 +189,7 @@ export async function toCases(topicId: string, body: { ids: string[] }, user: Au
 }
 /** The differences as a workbook, without the data of the requests. */
 export async function workbook(topicId: string, q: { days?: any }, user: AuthUser): Promise<Buffer> {
-  const t = await topicOf(topicId); await assertProjectAccess(t.projectId, user); const { areaOf, assertCapable } = await import('../services/access.service.js'); await assertCapable(user, 'export_data', { ...(await areaOf('topic', t.id)), resourceType: 'topic', resourceId: t.id });
+  const t = await topicOf(topicId); await assertProjectAccess(t.projectId, user); await assertViewItem('topic', t.id, user); const { areaOf, assertCapable } = await import('../services/access.service.js'); await assertCapable(user, 'export_data', { ...(await areaOf('topic', t.id)), resourceType: 'topic', resourceId: t.id });
   const list = await prisma.shadowAnswer.findMany({ where: { topicId: t.id, same: false, at: { gte: since(q.days) } }, orderBy: { at: 'desc' }, take: 50_000, select: { key: true, at: true, diffs: true, error: true, verdict: true, note: true, verdictBy: true } });
   const ExcelJS = (await import('exceljs')).default; const wb = new ExcelJS.Workbook(); const ws = wb.addWorksheet('Differences'); ws.addRow(['Request', 'Decided at', 'Result', 'Old system', 'XRules', 'Who is right', 'Note', 'Said by']);
   const show = (v: any) => (v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : v); const safe = (v: any) => (typeof v === 'string' && /^[=+\-@]/.test(v) ? `'${v}` : v); const SAID: Record<string, string> = { ours: 'XRules', theirs: 'Old system', agreed: 'Accepted' };

@@ -154,7 +154,7 @@ r.put('/testing', h(async (req, res) => {
 // ---- teams and permissions (stable: GET /tenant/access/can?area=&action=&projectId=&product=&resourceType=&resourceId=)
 const ACC = () => import('../services/access.service.js');
 r.get('/access', h(async (req, res) => { const a = await ACC(); const cfg = await a.getConfig(req.tenant!.id); const m = a.describeModel(cfg.model);
-  res.json({ success: true, data: { ...cfg, areas: m.areas.map(x => x.key), actions: m.actions.map(x => x.key), modelView: m, warnings: a.submitApproveOverlaps(cfg.teams), defaults: a.defaultTeams(), products: await a.productsIn(req.tenant!.id), resources: await a.resourcesIn(req.tenant!.id) } }); }));
+  res.json({ success: true, data: { ...cfg, areas: m.areas.map(x => x.key), actions: m.actions.map(x => x.key), modelView: m, warnings: a.submitApproveOverlaps(cfg.teams), defaults: a.defaultTeams(), products: await a.productsIn(req.tenant!.id), resources: await a.resourcesIn(req.tenant!.id, ['OWNER', 'ADMIN'].includes(req.tenant!.role) ? undefined : req.user!) } }); }));
 r.get('/access/usage', h(async (req, res) => { const a = await ACC(); const q = req.query as any; res.json({ success: true, data: a.usage(await a.getConfig(req.tenant!.id), q.kind === 'action' ? 'action' : 'area', String(q.key || '')) }); }));
 const saveAccess = h(async (req, res) => { needAdmin(req);
   if (req.body?.enabled !== undefined) { const prev = await (await ACC()).getConfig(req.tenant!.id); await riskyToggle(req, 'useTeams', !!(prev as any).enabled, !!req.body.enabled); }

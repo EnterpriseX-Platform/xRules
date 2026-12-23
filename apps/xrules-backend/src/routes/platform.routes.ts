@@ -7,6 +7,7 @@ import { invalidateRoutes } from './gateway.routes.js';
 import { prisma } from '../config/database.js';
 import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
 import { assertEditAny, WORK_AREAS } from '../services/edit-any.js';
+import { assertViewItem, assertViewRun, BY_NAME, onlySeen, wantsNames } from '../services/view.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import * as bulk from '../platform/bulk.js';
 import { runTrigger, triggerConfig } from '../platform/triggers.js';
@@ -71,7 +72,7 @@ r.get('/ops/export', authMiddleware, async (req: any, res: any, next: any) => {
   try {
     const o = await OPS(); const q = { projectId: req.query.project_id, product: req.query.product, releaseId: req.query.release_id, parts: req.query.parts };
     const b = await o.exportBundle(q as any, req.user);
-    const base = `${(b.source.project || 'project').replace(/[^A-Za-z0-9._-]+/g, '-')}${b.source.release ? '-' + String(b.source.release).replace(/[^A-Za-z0-9._-]+/g, '-') : ''}${b.source.product ? '-' + String(b.source.product).replace(/[^A-Za-z0-9._-]+/g, '-') : ''}`;
+    const base = `${(b.source.project || 'project').replace(/[^A-Za-z0-9._-]+/g, '-')}${b.source.release ? '-' + String(b.source.release).replace(/[^A-Za-z0-9._-]+/g, '-') : ''}${b.source.product ? '-' + String(b.source.product).replace(/[^A-Za-z0-9._-]+/g, '-') : ''}${b.leftOut ? '-not-complete' : ''}`;
     if (req.query.format === 'zip') { const buf = await o.toZip(b); res.setHeader('Content-Type', 'application/zip'); res.setHeader('Content-Disposition', `attachment; filename="${base}.zip"`); res.send(buf); return; }
     if (req.query.format === 'json') { res.setHeader('Content-Disposition', `attachment; filename="${base}.json"`); res.json(b); return; }
     ok(res, b);
@@ -123,7 +124,7 @@ r.post('/settings-table/make', authMiddleware, h(async req => (await SET()).make
 r.post('/settings-table/make-pair', authMiddleware, h(async req => (await SET()).makeSettingPair(req.body, req.user), 201));
 r.get('/topics/templates', authMiddleware, h(async () => (await import('../platform/topic-templates.js')).list()));
 r.post('/topics/start', authMiddleware, h(async req => (await import('../platform/topic-templates.js')).start(req.body, req.user), 201));
-r.get('/topics', authMiddleware, h(async req => { const rows = await (await import('../platform/topics.js')).list(String(req.query.project_id), req.user); const LM = await import('../platform/listmem.js'); return LM.wantsEnvelope(req.query as any) ? LM.pageRows(rows as any[], req.query as any, ['name', 'goal', 'product', 'tags']) : rows; }));
+r.get('/topics', authMiddleware, h(async req => { const rows = await (await import('../platform/topics.js')).list(String(req.query.project_id), req.user, wantsNames(req.query)); const LM = await import('../platform/listmem.js'); return LM.wantsEnvelope(req.query as any) ? LM.pageRows(rows as any[], req.query as any, ['name', 'goal', 'product', 'tags']) : rows; }));
 r.post('/topics', authMiddleware, h(async req => (await import('../platform/topics.js')).create(req.body, req.user), 201));
 r.get('/topics/:id', authMiddleware, h(async req => (await import('../platform/topics.js')).get(req.params.id, req.user)));
 r.post('/topics/:id/update', authMiddleware, h(async req => (await import('../platform/topics.js')).update(req.params.id, req.body, req.user)));
@@ -131,7 +132,7 @@ r.post('/topics/:id/remove', authMiddleware, h(async req => (await import('../pl
 r.post('/topics/assign', authMiddleware, h(async req => (await import('../platform/topics.js')).assign(req.body, req.user)));
 // the products a project's decision gateway routes to (slug → the topic that answers it), for Try request
 r.get('/gateway/products', authMiddleware, h(async req => { const pid = String(req.query.project_id || ''); await assertProjectAccess(pid, req.user); return [...(await (await import('../platform/gateway-flow.js')).routes(pid)).values()].map(x => ({ product: x.product, topicId: x.topicId, name: x.name })); }));
-r.post('/topics/:id/run', authMiddleware, h(async req => { const t = await prisma.topic.findFirst({ where: { id: req.params.id, deletedAt: null } }); if (!t) throw new NotFoundError('Product'); await mayRunTests('topic', t.id, t.projectId, req.user); return (await import('../platform/topic-run.js')).runTopic(t.id, req.body?.input || {}, { run: { projectId: t.projectId, userId: req.user.userId } }); }));
+r.post('/topics/:id/run', authMiddleware, h(async req => { const t = await prisma.topic.findFirst({ where: { id: req.params.id, deletedAt: null } }); if (!t) throw new NotFoundError('Product'); await mayRunTests('topic', t.id, t.projectId, req.user); await assertViewItem('topic', t.id, req.user); return (await import('../platform/topic-run.js')).runTopic(t.id, req.body?.input || {}, { run: { projectId: t.projectId, userId: req.user.userId } }); }));
 r.post('/topics/:id/tests/run', authMiddleware, h(async req => { const t = await prisma.topic.findFirst({ where: { id: req.params.id, deletedAt: null } }); if (!t) throw new NotFoundError('Product'); await mayRunTests('topic', t.id, t.projectId, req.user); const m = await import('../platform/testing.js'); return req.query.wait === '1' ? m.runForTarget('topic', t.id, req.user?.userId) : m.startRun('topic', t.id, req.user?.userId); }));
 r.get('/topics/:id/tests/run', authMiddleware, h(async req => { const t = await prisma.topic.findFirst({ where: { id: req.params.id, deletedAt: null } }); if (!t) throw new NotFoundError('Product'); await assertProjectAccess(t.projectId, req.user); return (await import('../platform/testing.js')).runState('topic', t.id); }));
 r.post('/tests/remove', authMiddleware, h(async req => (await import('../platform/topic-run.js')).stampCases(req.body?.ids, req.user, true)));
@@ -167,9 +168,10 @@ r.get('/audit', authMiddleware, h(req => gov.trail(String(req.query.project_id),
 
 // ---- Execution + Rule Trace
 r.get('/executions/:id/trace', authMiddleware, h(async req => {
-  const e = await prisma.execution.findUnique({ where: { id: req.params.id }, include: { flow: true, rule: true } });
+  const e = await prisma.execution.findUnique({ where: { id: req.params.id }, include: BY_NAME });
   if (!e) throw new NotFoundError('Execution');
   await (await import('../platform/scope.js')).assertInScope((e.flow || e.rule)?.projectId ?? e.projectId, req.query.project_id as string | undefined, req.user, 'Execution');
+  await assertViewRun(e, req.user);
   const shown = await (await import('../services/access.service.js')).inputsVisible(req.user, e);
   if (!shown) return { id: e.id, full: null, trace: null, findings: e.findings, lineage: null, ms: e.duration, status: e.status, error: e.error, targetType: e.targetType, requestId: e.requestId, inputHidden: true };
   return { id: e.id, full: e.traceFull, trace: e.trace, findings: e.findings, lineage: e.lineage, ms: e.duration, status: e.status, error: e.error, targetType: e.targetType, requestId: e.requestId };
@@ -238,7 +240,7 @@ r.put('/flows/:id/challenger', authMiddleware, h(async req => {
 }));
 r.get('/flows/:id/challenger', authMiddleware, h(async req => {
   const f = await prisma.flow.findUnique({ where: { id: req.params.id } }); if (!f) throw new NotFoundError('Flow');
-  await assertProjectAccess(f.projectId, req.user);
+  await assertProjectAccess(f.projectId, req.user); await assertViewItem('flow', f.id, req.user);
   const { challengerSummary } = await import('../platform/runner.js');
   return { challenger: f.challenger, summary: await challengerSummary(f.id) };
 }));
@@ -371,9 +373,7 @@ r.get('/alerts', authMiddleware, h(async req => {
   const m = await import('../platform/monitor.js'); await m.ensureDefaultAlerts(p.id);
   // decision alerts watch one product (target = topic id): only those of the selected project (or of the projects the user can see)
   const ids = await projectScope(req.query.project_id as string | undefined, req.user);
-  const topics = await prisma.topic.findMany({ where: { deletedAt: null, projectId: { in: ids } }, select: { id: true, name: true, product: true }, orderBy: { name: 'asc' } });
-  const tIds = topics.map(t => t.id);
-  const ruleWhere = { projectId: p.id, OR: [{ NOT: { metric: { startsWith: 'decision_' } } }, { target: { in: tIds } }] };
+  const { topics, where: ruleWhere } = await m.alertsSeen(p.id, ids, req.user);
   return { rules: await prisma.alertRule.findMany({ where: ruleWhere, orderBy: { createdAt: 'asc' } }),
     events: await prisma.alertEvent.findMany({ where: { rule: ruleWhere }, include: { rule: { select: { name: true, metric: true } } }, orderBy: { startedAt: 'desc' }, take: 100 }),
     topics };
@@ -383,8 +383,7 @@ r.get('/alerts/events', authMiddleware, h(async req => {
   const hub = await integrationProject((req.user as any).tenant.id);
   await assertProjectAccess(hub.id, req.user);
   const ids = await projectScope(req.query.project_id as string | undefined, req.user);
-  const tIds = (await prisma.topic.findMany({ where: { deletedAt: null, projectId: { in: ids } }, select: { id: true } })).map(t => t.id);
-  const base = { rule: { projectId: hub.id, OR: [{ NOT: { metric: { startsWith: 'decision_' } } }, { target: { in: tIds } }] } };
+  const base = { rule: (await (await import('../platform/monitor.js')).alertsSeen(hub.id, ids, req.user)).where };
   const LQ = await import('../platform/listquery.js');
   return LQ.runList<any>(prisma.alertEvent, LQ.parseList(LQ.SPECS.alerts, req.query as any, base), { include: { rule: { select: { name: true, metric: true } } } });
 }));
@@ -410,7 +409,7 @@ r.post('/alerts/evaluate', authMiddleware, h(async () => (await import('../platf
 const mayStart = (f: { id: string; kind: any; projectId: string }, user: any) => (f.kind === 'DATA' ? assertEditAny(f.projectId, user, ['integration', 'data']) : assertEditItem('decision_flow', f.id, user));
 r.get('/triggers', authMiddleware, h(async req => {
   const p = await assertProjectAccess(String(req.query.project_id), req.user);
-  const flows = await prisma.flow.findMany({ where: { projectId: p.id, kind: { in: ['TRIGGER', 'DATA'] } }, orderBy: { name: 'asc' } });
+  const flows = await onlySeen('flow', await prisma.flow.findMany({ where: { projectId: p.id, kind: { in: ['TRIGGER', 'DATA'] } }, orderBy: { name: 'asc' } }), req.user);
   return Promise.all(flows.map(async f => {
     const last = await prisma.execution.findFirst({ where: { flowId: f.id }, orderBy: { createdAt: 'desc' }, select: { status: true, createdAt: true, duration: true, error: true } });
     const job = await prisma.job.findFirst({ where: { flowId: f.id }, orderBy: { createdAt: 'desc' }, select: { state: true, createdAt: true, error: true } });

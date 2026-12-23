@@ -20,3 +20,12 @@ test('why a product cannot be submitted stands beside the button, also with the 
   assert.match(html, /Show Before you submit/); assert.match(html, /aria-describedby="ap-blocks"/);
   assert.match(html, /id="ap-blocks"[^>]*>Cannot be submitted yet: 2 of 5 cases fail</);
 });
+test('a changed rule that is not theirs to view is named, its lines are not shown as none', () => {
+  const qc = new QueryClient();
+  const d = { id: 's1', kind: 'rule', name: 'Income score', type: 'SCORECARD', status: 'draft', definition: null, canView: false, updatedAt: '1' };
+  const topic = { id: 't1', name: 'Loan', product: 'Loan', updatedAt: '1', decisions: [d], approval: { changed: false, changes: [] } };
+  qc.setQueryData(['tenant'], { role: 'MEMBER', perms: { admin: false, integrate: false, write: true, approve: false } }); qc.setQueryData(['project', 'p1'], { id: 'p1', myRole: 'EDITOR' });
+  qc.setQueryData(['ripple', 't1', 's11'], { s1: { uses: [], usedBy: [], usedByHidden: 2 } });
+  const html = renderToStaticMarkup(<QueryClientProvider client={qc}><TopicRipple projectId="p1" topic={topic} /></QueryClientProvider>); qc.clear();
+  assert.match(html, /your team cannot view the lines: Income score/); assert.doesNotMatch(html, /aria-busy/); assert.match(html, /What it reaches \(2\)/);
+});

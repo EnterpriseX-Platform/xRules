@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { moreHidden } from '@/lib/pick';
 import { Btn, DropZone, Input, Modal, Notice, Table, Td } from '@/components/pipeline/ui';
 import { Chip } from '@/components/links/Links';
 import { useListRemove, RemovedCell } from '@/lib/listRemove';
@@ -129,9 +130,9 @@ function SetForm({ projectId, mayEdit, set, onClose }: { projectId: string; mayE
       </ReadOnly>
       {set && <div>
         <div className="text-[14px] mb-2">Where used</div>
-        {!usage ? null : !usage.words.length ? <span className="text-[#6f6f6f]">Not used yet</span> : <div className="space-y-1 text-[14px]">
-          <div>Data: {usage.words.map((w: any) => w.term).join(', ')}</div>
-          <div className="flex flex-wrap gap-x-3 gap-y-1 items-center">Rules: {usage.decisions.length ? usage.decisions.map((d: any) => <Chip key={d.id} item={{ kind: 'decision', id: d.id, name: d.name, href: d.href }} />) : <span className="text-[#6f6f6f]">none yet</span>}</div>
+        {!usage ? null : !usage.words.length && !usage.hidden ? <span className="text-[#6f6f6f]">Not used yet</span> : <div className="space-y-1 text-[14px]">
+          {usage.words.length > 0 && <div>Data: {usage.words.map((w: any) => w.term).join(', ')}</div>}
+          <div className="flex flex-wrap gap-x-3 gap-y-1 items-center">Rules: {usage.decisions.length ? usage.decisions.map((d: any) => <Chip key={d.id} item={{ kind: 'decision', id: d.id, name: d.name, href: d.href }} />) : !usage.hidden && <span className="text-[#6f6f6f]">none yet</span>}{usage.hidden > 0 && <span className="text-[#525252]">{moreHidden(usage.hidden, usage.decisions.length)}</span>}</div>
         </div>}
       </div>}
     </Modal>{again.dialog}</>
