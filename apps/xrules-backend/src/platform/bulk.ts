@@ -4,7 +4,7 @@
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertProjectAccess } from '../services/_access.js';
-import { assertViewItem, assertViewRows, hiddenIn, mayViewIds, startedBy } from '../services/view.js';
+import { assertViewItem, assertViewQuery, assertViewRows, hiddenIn, mayViewIds, startedBy } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { enqueue, registerHandler } from './queue.js';
 import { loadFlow, runArtifact } from './runner.js';
@@ -83,6 +83,7 @@ export async function createBulkRun(data: { projectId: string; name?: string; ta
   if (data.writeBack) await assertEdit(p.id, user, 'integration');
   if (!['decision_flow', 'rule', 'operation', 'topic'].includes(data.targetType)) throw new ValidationError('targetType must be decision_flow, rule, operation or topic');
   if (!data.source || typeof data.source !== 'object') throw new ValidationError('source says where the rows come from: { kind: rows, file, dataset, executions or sql }');
+  await assertViewQuery(p.id, data.source, user);
   const { checkWriteBack } = await import('./integration.js');
   const writeBack = checkWriteBack(data.writeBack);
   if (writeBack) { const { assertWritable } = await import('../data/writers.js'); try { assertWritable(await resolveBySlug(p.id, writeBack.connection), writeBack.table); } catch (e: any) { throw new ValidationError(e.message); } }

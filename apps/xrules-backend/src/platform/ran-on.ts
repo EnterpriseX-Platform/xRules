@@ -111,7 +111,7 @@ export async function ranOn(type: string, id: string, of?: Pick<Awaited<ReturnTy
   const listsOf = once(catalogue), parts = once(textsOf);
   const asks = bodies.some(b => parts(b).reads) || [...topics.values()].some(dayOf);
   // a script, a flow or a result called "product" may hand another product on than the request names: a rule that is called may then read any column
-  const free = bodies.some(b => { if (TABLES.has(b.type)) return makes({ definition: b.content }).includes('product'); const { texts, cells } = parts(b); return [...read(b, texts), ...read(b, cells).map(c => c.split(OF_THIS).join(' '))].some(t => /\bproduct\b/.test(t)); });
+  const free = bodies.some(b => { if (TABLES.has(b.type)) return makes({ definition: b.content }).includes('product'); const { texts, cells } = parts(b); return [...read(b, texts), ...[...read(b, cells)].map(c => c.split(OF_THIS).join(' '))].some(t => /\bproduct\b/.test(t)); });
   // a raised reason means what the projects of the products that run say it does
   const whose = [...new Set(products.map(p => p.topic.projectId as string))];
 

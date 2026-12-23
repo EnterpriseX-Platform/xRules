@@ -240,7 +240,7 @@ export async function testsReachOut(targetType: string, targetId: string, live =
   if (targetType === 'decision_flow' || targetType === 'flow') return flow(targetId);
   if (targetType === 'topic') return topic({ topicId: targetId });
   if (targetType !== 'operation' && targetType !== 'api_spec') return targetType !== 'rule' && targetType !== 'project';   // a kind nobody knows is not taken for harmless
-  for (const o of await prisma.apiOperation.findMany({ where: targetType === 'operation' ? { id: targetId } : { specId: targetId }, select: { flowId: true } })) if (await flow(o.flowId)) return true;
+  for (const o of await prisma.apiOperation.findMany({ where: targetType === 'operation' ? { id: targetId } : { specId: targetId }, select: { flowId: true } })) if (await flow(o.flowId) || (live && await flow(o.flowId, true))) return true;
   return false;
 }
 

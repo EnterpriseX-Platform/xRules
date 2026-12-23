@@ -158,7 +158,8 @@ export async function update(id: string, data: { name?: string; description?: st
   if ((t.settings as any)?.gateway?.enabled && productSlug({ name, product }) !== productSlug(t)) await assertAddressFree(t.projectId, id, productSlug({ name, product }));
   // the settings of the product go along with its new name
   if (product && t.product && product !== t.product) await (await import('./product-settings.js')).renameColumn(t.projectId, t.product, product, !!kept);
-  const { approved: _a, approvedVersion: _v, ...out }: any = await prisma.topic.update({ where: { id }, data: { ...(data.name !== undefined && { name: String(data.name).trim() || t.name }), ...(data.description !== undefined && { description: data.description }), ...(data.goal !== undefined && { goal: data.goal }), ...(data.product !== undefined && { product: String(data.product || '').trim() || null }), ...(address ? { settings: address } : settings !== undefined && { settings }) } });
+  // without the copy callers get, and without the last try on a data set: get() gives its rows to those who may view it
+  const { approved: _a, approvedVersion: _v, lastSimulation: _l, ...out }: any = await prisma.topic.update({ where: { id }, data: { ...(data.name !== undefined && { name: String(data.name).trim() || t.name }), ...(data.description !== undefined && { description: data.description }), ...(data.goal !== undefined && { goal: data.goal }), ...(data.product !== undefined && { product: String(data.product || '').trim() || null }), ...(address ? { settings: address } : settings !== undefined && { settings }) } });
   if (address) invalidateGateway();
   const changes = [...changesOf(t, out, ['name', 'description', 'goal', 'product']), ...changesOf(t.settings, out.settings, ['decisionDate', 'outputs', 'noReason', 'outcomes'])];
   if (changes.length) await log(t.projectId, user, 'product.update', id, { name: out.name, changes });

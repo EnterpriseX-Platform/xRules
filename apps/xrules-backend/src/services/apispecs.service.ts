@@ -205,15 +205,19 @@ export async function publish(specId: string, user: AuthUser, message?: string, 
   return fmt(await prisma.apiSpec.update({ where: { id: specId }, data: { status: 'PUBLISHED', revision: s.revision + 1, reviewState: 'NONE' }, include: { project: { select: { workspace: { select: { slug: true } } } }, operations: { include: { flow: true } } } }));
 }
 
-/** Try an operation against its draft flow — used by the Studio "Try it" panel. */
+/** Try an operation against its draft flow — used by the Studio "Try it" panel. Who may not view the flow gets what a caller gets:
+ *  the answer of the published version (of the draft while there is none), without the steps. */
 export async function tryOperation(opId: string, req: { params?: any; query?: any; body?: any; headers?: any }, user: AuthUser) {
   const op = await prisma.apiOperation.findUnique({ where: { id: opId }, include: { spec: true } });
   if (!op) throw new NotFoundError('Operation');
-  await (await import('../platform/reach-out.js')).mayRunTests('operation', op.id, op.spec.projectId, user);
+  const sees = (await (await import('./view.js')).mayViewIds('flow', [op.flowId], user))(op.flowId);
+  const published = !sees && !!(await prisma.flowVersion.findFirst({ where: { flowId: op.flowId, status: 'PUBLISHED' }, select: { id: true } }));
+  await (await import('../platform/reach-out.js')).mayRunTests('operation', op.id, op.spec.projectId, user, published);
   const r = await runArtifact(op.spec.projectId, op.flowId, { params: req.params || {}, query: req.query || {}, body: req.body ?? {}, headers: req.headers || {} },
-    { draft: true, userId: user.userId, record: { targetType: 'test', operationId: op.id, forceTrace: true } });
-  const resp = r.output?.__apiResponse ? r.output : { status: r.error ? 500 : 200, body: r.error ? { error: r.error } : r.output };
-  return { status: resp.status, body: resp.body, ms: r.ms, trace: r.trace, executionId: r.executionId, error: r.error };
+    { draft: !published, userId: user.userId, record: { targetType: 'test', operationId: op.id, forceTrace: true } });
+  const error = sees ? r.error : r.callerText ?? r.error;
+  const resp = r.output?.__apiResponse ? r.output : { status: error ? 500 : 200, body: error ? { error } : r.output };
+  return { status: resp.status, body: resp.body, ms: r.ms, ...(sees ? { trace: r.trace } : { published }), executionId: r.executionId, error };
 }
 
 // a gateway operation keeps one schema per product: OpenAPI shows them as oneOf, one per product

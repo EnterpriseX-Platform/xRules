@@ -73,7 +73,7 @@ export async function runArtifact(projectId: string, slugOrId: string, input: an
     const run = { projectId: home, userId: o.userId ?? undefined, depth: o.depth };
     const { solve, callFlow } = callsFrom(run, trace);
     const work = () => enterCall({ kind: 'flow', id: art.id, name: art.name }, () => inMode(m, () => runFlow(art.graph, input, solve, { ...run, trace, callFlow })));
-    output = await (recordId ? underRecord(recordId, work) : work());
+    output = await (recordId ? underRecord(o.record!.targetType === 'test' ? null : recordId, work) : work());   // a try is no decision of a caller
   } catch (e: any) {
     error = e?.message || String(e); text = callerText(e);
     if (e instanceof AppError && REFUSALS.has(e.code)) failure = { code: e.code, ...(e.details?.length && { details: e.details as FailedStep[] }) };
@@ -108,7 +108,7 @@ const fingerprint = (out: any) => {
 };
 async function maybeChallenger(projectId: string, flowId: string, input: any, champion: any, championExecutionId: string | undefined, o: any) {
   if (rehearsing() || isFresh()) return;                                        // its run would be kept as one of a real call
-  if (o.draft || o.record?.targetType === 'challenger' || (!o.record && !o.subflow)) return;
+  if (o.draft || ['challenger', 'test'].includes(o.record?.targetType) || (!o.record && !o.subflow)) return;
   if (o.record?.call) return;                                                  // an item of a batch: a second run of each would double the work of one request
   const f = await prisma.flow.findUnique({ where: { id: flowId }, select: { challenger: true } });
   const c: any = f?.challenger;

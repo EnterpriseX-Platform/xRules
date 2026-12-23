@@ -4,7 +4,7 @@
 //   one item await assertViewItem('flow', id, user)                                          403
 // A person in no team, an organization without teams and a run without a person (an API key, a background job) are not
 // limited here. What a run reaches (platform/scope, platform/runner) never asks this: a flow may use what its caller cannot see. But a run
-// on recorded calls, on a data set or on kept versions gives them back in its result: whoever starts one needs View on what it reads,
+// on recorded calls, on a data set, on a query of the person's own or on kept versions gives them back in its result: whoever starts one needs View on what it reads,
 // and whoever reads the rows of a run that somebody else started needs it too (assertViewRows).
 import { prisma } from '../config/database.js';
 import { ForbiddenError } from '../utils/errors.js';
@@ -142,6 +142,11 @@ async function rowsFrom({ projectId, source }: RowsOf): Promise<{ kind: Seen; id
   if (kind === 'traffic') return { kind: 'topic', id: s.topicId };
   if (kind === 'sql') return { kind: 'connection', id: (await prisma.connection.findFirst({ where: { projectId, slug: String(s.connection ?? '') }, select: { id: true } }))?.id };
   return null;
+}
+/** A run on a query the person wrote gives them the rows of the connection it asks: View on it, before anything is read. One that is not there is reported by whoever reads it. */
+export async function assertViewQuery(projectId: string, source: any, user?: AuthUser | null) {
+  if (source?.kind !== 'sql') return;
+  const from = await rowsFrom({ projectId, source }); if (from?.id) await assertViewItem('connection', from.id, user);
 }
 /** What keeps the person from the rows of this run, null = nothing does. Who started a run reads its rows; the others need View on their source. */
 async function rowsClosed(run: RowsOf, user?: AuthUser | null): Promise<Seen | null> {
