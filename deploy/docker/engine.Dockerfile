@@ -1,5 +1,5 @@
 # Build stage
-FROM rust:1.75-alpine AS build
+FROM rust:1.93.1-alpine AS build
 RUN apk add --no-cache musl-dev pkgconfig openssl-dev protobuf
 WORKDIR /app
 
