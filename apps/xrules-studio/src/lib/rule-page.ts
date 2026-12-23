@@ -31,7 +31,7 @@ export function ruleState(r: { status?: string | null; reviewState?: string | nu
   if (r.locked) return { tone: 'attn', words: 'Locked', live: true };
   if (st === 'published') return { tone: 'pass', words: '', live: true };
   if (rv === 'REJECTED') return { tone: 'attn', words: 'Sent back', live: true };
-  return rv === 'APPROVED' ? { tone: 'pass', words: 'Approved', live: true } : { tone: 'draft', words: '', live: true };
+  return { tone: 'draft', words: '', live: true };                              // an approval goes live at once: one left on a draft is about the version before it
 }
 
 type Version = { version: number; status?: string; definition?: any };

@@ -15,6 +15,8 @@ export function GoLiveStep({ projectId, topic, journey: j, onPick }: { projectId
   const n = j.next; const live = j.steps.golive.done;
   // with no release live here, callers get what is approved the moment it is approved; a release is then a choice
   const atOnce = j.served?.by === 'approval'; const waits = atOnce ? [] : j.notReleased;
+  // an older version is live and what changed since is still with the author or the approver: that comes before any release
+  const open = atOnce && j.state.live && j.steps.approval?.missing?.length ? j.steps.approval.missing : [];
   const row = (title: string, children: React.ReactNode) => <div className="grid gap-x-6 gap-y-1 sm:grid-cols-[240px_minmax(0,1fr)] px-4 py-3 border-b border-[#e0e0e0] last:border-b-0 text-[14px]"><div className="text-[#525252]">{title}</div><div className="text-[#161616]">{children}</div></div>;
   const item = (x: Journey['notReleased'][number]) => <li key={x.id}><Link href={x.kind === 'flow' ? `/p/${projectId}/flows/${x.id}` : `/p/${projectId}/rules/${x.id}`} className="text-[#0f62fe] hover:underline">{x.name}</Link> <span className="text-[#525252]">version {x.version}</span></li>;
   return (
@@ -29,7 +31,7 @@ export function GoLiveStep({ projectId, topic, journey: j, onPick }: { projectId
           {j.served && row('What callers get', atOnce ? <>{j.state.live === false ? 'Nothing yet. Callers' : 'Callers'} get each approval at once. Make a release to choose the moment.</> : liveNote(j))}
           {!atOnce && row('Approved, not in a release', waits.length ? <ul className="m-0 p-0 list-none space-y-1">{waits.map(item)}</ul> : j.release ? 'Nothing: the release holds all of it' : 'Nothing is approved yet')}
           {(!atOnce || j.release) && row('Release that holds it', j.release ? <><Link href={j.release.href || (n?.href && /units$/.test(n.href) ? n.href : `/p/${projectId}/releases`)} className="text-[#0f62fe] hover:underline">{j.release.name}</Link> <span className="text-[#525252]">made {fmtTime(j.release.createdAt)}</span></> : 'No release holds what is approved now')}
-          {row('Next', live && (!n || atOnce) ? `Nothing: this product is live${n?.allowed ? `. ${n.label} to choose when the next change goes live` : ''}` : !n ? '—' : n.allowed ? n.label : <>{n.label}. Waiting on <b className="font-semibold">{n.waitingOn}</b></>)}
+          {row('Next', open.length ? <>{open.join('. ')}. <button type="button" className="text-[#0f62fe] hover:underline" onClick={() => onPick('approval')}>Open Approval</button></> : live && (!n || atOnce) ? `Nothing: this product is live${n?.allowed ? `. ${n.label} to choose when the next change goes live` : ''}` : !n ? '—' : n.allowed ? n.label : <>{n.label}. Waiting on <b className="font-semibold">{n.waitingOn}</b></>)}
         </div>
       </section>
       <section>

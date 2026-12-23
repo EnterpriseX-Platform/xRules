@@ -51,6 +51,8 @@ All notable changes to XRules will be documented in this file. The format follow
 - **Every live decision leaves one record.** A product decided by its id left one only when it was refused; now each answer is kept too, with its trace, versions, release and side of an experiment, and the caller gets the id (`execution_id`, `X-Execution-Id`; `executionIds` in `/batch`). **Upgrading:** the table of executions grows by one row for each such call and each item of a list, and there is no automatic clean-up; the migration `20261223110000_decision_record` adds a column and an index
 - A flow called by its own name leaves one record, of the flow. Before there was a second one on a rule of the project. `/bi/audit/v2` lists flows and products beside rules, only of projects the person can open, and hides the input from those who may not see it
 - API traffic shows what is called without a published API (products, rules and flows), and Overview counts those calls. A list of inputs is one call
+- A rule or a flow edited after its approval reads as a draft, no longer as "Approved" or "Ready". The Go live tab names a change that waits before it offers a release, and the Approval tab says when systems call the product directly
+- All calls and Executions across projects say where each run came from (published API, direct call, event, bulk run, test) and All calls filters by it
 - An unknown page says "Page not found" in the look of the Studio, with a way back. A long formula wraps instead of being cut, and a rule with nothing to submit shows no Submit button
 
 ### Fixed

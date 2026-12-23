@@ -18,6 +18,11 @@ test('with no release live the Go live tab says that each approval reaches calle
   const s = text(<GoLiveStep projectId="p1" topic={{}} onPick={() => {}} journey={j({ key: 'live', more: { served: { by: 'approval', release: null, environment: 'PROD' } } })} />);
   assert.match(s, /Callers get each approval at once\. Make a release to choose the moment\./); assert.doesNotMatch(s, /not in a release/); assert.match(s, /PROD None — Each approval at once/);
 });
+test('a change that waits comes before a release: Next names it', () => {
+  const x = j({ key: 'live', more: { served: { by: 'approval', release: null, environment: null } } }); (x.steps as any).approval = { done: false, missing: ['Approved line is not sent for approval'], waitingOn: 'you' };
+  const s = text(<GoLiveStep projectId="p1" topic={{}} onPick={() => {}} journey={x} />);
+  assert.match(s, /Next Approved line is not sent for approval\. Open Approval/); assert.doesNotMatch(s, /Nothing: this product is live/);
+});
 test('with a release live it says which one answers callers and what is not in it', () => {
   const s = text(<GoLiveStep projectId="p1" topic={{}} onPick={() => {}} journey={j({ key: 'approved', more: { served: { by: 'release', release: { id: 'x', name: 'R1' }, environment: 'PROD' } } })} />);
   assert.match(s, /Callers in PROD get release R1, made before the last approval/); assert.match(s, /Approved, not in a release Age version 2/);

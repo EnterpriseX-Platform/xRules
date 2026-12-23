@@ -22,6 +22,7 @@ test('one state, what stops the rule first', () => {
   assert.equal(ruleState({ status: 'draft', reviewState: 'PENDING', type: 'SCORECARD' }).words, 'Waiting for validation');
   assert.equal(ruleState({ status: 'draft', reviewState: 'PENDING', type: 'SCORECARD' }, true).words, 'Waiting for approval');
   assert.deepEqual(ruleState({ status: 'PUBLISHED', reviewState: 'APPROVED' }), { tone: 'pass', words: '', live: true });
+  assert.deepEqual(ruleState({ status: 'draft', reviewState: 'APPROVED' }), { tone: 'draft', words: '', live: true });   // edited after its approval
   assert.equal(ruleState({ status: 'draft', reviewState: 'REJECTED' }).words, 'Sent back'); assert.equal(ruleState({ status: 'draft' }).tone, 'draft'); assert.equal(ruleState({ status: 'archived', locked: true }).words, 'Archived');
 });
 test('a draft is compared with live, a version with the last different one before it', () => {

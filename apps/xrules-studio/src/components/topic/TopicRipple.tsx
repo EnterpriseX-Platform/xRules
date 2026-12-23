@@ -40,6 +40,9 @@ export function TopicRipple({ projectId, topic, onCases, onGoLive, journey }: { 
     return { key: d.id, title: d.name, href: hrefOf(d), change: changeOf(d.type, l?.live, now, label), ...(d.kind !== 'flow' && { lineHref: (no: string) => `${hrefOf(d)}?line=${no}` }) }; }), [stamp, live, label]); // eslint-disable-line react-hooks/exhaustive-deps
   const { data: links } = useQuery({ queryKey: ['ripple', topic.id, ds.map(d => d.id + d.updatedAt).join()],
     queryFn: async () => Object.fromEntries(await Promise.all(ds.map(async d => [d.id, await api.get<any>(`/platform/links/${kindOf(d)}/${d.id}`).catch(() => null)] as const))) as Record<string, any> });
+  // a system can call the product by its id, without a published API: only its calls tell
+  const { data: traffic } = useQuery({ queryKey: ['traffic', projectId, 168], queryFn: () => api.get<any>(`/platform/monitor/traffic?project_id=${projectId}&hours=168`).catch(() => null) });
+  const direct: number = (traffic?.direct || []).find((x: any) => x.id === topic.id)?.calls || 0;
   const { data: reviews = [] } = useQuery({ queryKey: ['reviews', projectId], queryFn: () => api.get<any[]>(`/platform/reviews?project_id=${projectId}`) });
   const mine = (reviews as any[]).filter(r => ds.some(d => d.id === r.targetId) || (r.targetType === 'topic' && r.targetId === topic.id)); const open = mine.filter(r => r.status === 'PENDING'); const past = mine.filter(r => r.status !== 'PENDING');
 
@@ -128,7 +131,8 @@ export function TopicRipple({ projectId, topic, onCases, onGoLive, journey }: { 
           {changed.length > 0 && <div className="text-[14px]">
             <Fold title={`What else changes with it (${affected.length})`} empty="Nothing else in this product uses it" count={affected.length}>
               {affected.map(d => <li key={d.id}><Chip item={item(d)} /> <span className="text-[#525252]">{kindName(d.type)}{d.reviewState === 'PENDING' ? ' · already waiting for approval' : ''}</span></li>)}</Fold>
-            <Fold title={`What it reaches (${reach.size})`} empty="No system calls it yet" count={reach.size}>
+            {direct > 0 && <div className="py-2 border-t border-[#e0e0e0]">Systems call this product directly: {direct.toLocaleString()} call{direct === 1 ? '' : 's'} in 7 days</div>}
+            <Fold title={`What it reaches (${reach.size})`} empty="No API or flow uses it" count={reach.size}>
               {Array.from(reach.values()).map(u => <li key={u.id}><Chip item={u} /> <span className="text-[#525252]">{u.kind === 'api' ? `API${u.note ? ` · ${u.note}` : ''}` : 'Flow'}</span></li>)}</Fold>
             <Fold title={`Not changed (${untouched.length})`} empty="Everything else in this product is part of the change" count={untouched.length}>
               {untouched.map(d => <li key={d.id}><Chip item={item(d)} /></li>)}</Fold>
