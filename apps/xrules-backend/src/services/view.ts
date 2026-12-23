@@ -3,7 +3,8 @@
 //   lists    const may = await mayView('flow', rows, user); rows.filter(r => may(r.id))      never refuse
 //   one item await assertViewItem('flow', id, user)                                          403
 // A person in no team, an organization without teams and a run without a person (an API key, a background job) are not
-// limited here. What a run reaches (platform/scope, platform/runner) never asks this: a flow may use what its caller cannot see.
+// limited here. What a run reaches (platform/scope, platform/runner) never asks this: a flow may use what its caller cannot see. But a run
+// on recorded calls, on a data set or on kept versions gives them back in its result: whoever starts one needs View on what it reads.
 import { prisma } from '../config/database.js';
 import { ForbiddenError } from '../utils/errors.js';
 import { assertProjectAccess } from './_access.js';
@@ -78,23 +79,36 @@ export async function hiddenIn(kind: Seen, projectIds: string[], user?: AuthUser
   const rows: Item[] = await LOAD(kind).findMany({ where: { projectId: { in: projectIds } }, select: { id: true, projectId: true } });
   const may = await mayView(kind, rows, user); return rows.filter(r => !may(r.id)).map(r => r.id);
 }
-/** The rules, flows and products of these projects whose runs this person does not see, in one list (ids are unique across the three). */
-export async function hiddenRuns(projectIds: string[], user?: AuthUser | null): Promise<string[]> {
-  return (await Promise.all((['rule', 'flow', 'topic'] as const).map(k => hiddenIn(k, projectIds, user)))).flat();
+/**
+ * Whose runs this person sees: one belongs to what answered it (a rule or a flow) and to the product it decided for (named in its lineage,
+ * else the product of the flow), and View on either opens it. `hidden` = the rules, flows and products of these projects they may not view
+ * (ids are unique across the three); `products` = those of the organization they may, as a shared flow decides for products of other projects.
+ * Two empty lists: nothing is hidden. One rule in four forms: SEEN_RUN in SQL, runsSeen for Prisma, runShown in memory, assertViewRun for one run.
+ */
+export interface RunEyes { hidden: string[]; products: string[] }
+export async function runEyes(projectIds: string[], user?: AuthUser | null): Promise<RunEyes> {
+  const hidden = (await Promise.all((['rule', 'flow', 'topic'] as const).map(k => hiddenIn(k, projectIds, user)))).flat(); if (!hidden.length) return { hidden, products: [] };
+  const orgs = uniq((await prisma.project.findMany({ where: { id: { in: projectIds } }, select: { workspaceId: true } })).map(p => p.workspaceId));
+  const all = (await prisma.project.findMany({ where: { workspaceId: { in: orgs } }, select: { id: true } })).map(p => p.id);
+  const topics = await prisma.topic.findMany({ where: { projectId: { in: all } }, select: { id: true, projectId: true } });
+  return { hidden, products: (await onlySeen('topic', topics, user)).map(t => t.id) };
 }
-/** The same as a filter on executions; {} when nothing is hidden. A run of a product called by its id names it in lineage.topicId. */
+/** by = the column with the rule or flow that answered, about = the one with the product (either may be NULL); hidden, products = the parameters. */
+export const SEEN_RUN = (by: string, about: string, hidden: string, products: string) =>
+  `(cardinality(${hidden}::text[]) = 0 OR COALESCE(${about}, '') = ANY(${products}::text[]) OR (${by} IS NOT NULL AND NOT (${by} = ANY(${hidden}::text[]))))`;
+export const runShown = (by: string | null | undefined, about: string | null | undefined, eyes: RunEyes) => !eyes.hidden.length || (!!about && eyes.products.includes(about)) || (!!by && !eyes.hidden.includes(by));
+/** The same as a filter on executions; {} when nothing is hidden. */
 export async function runsSeen(projectIds: string[], user?: AuthUser | null): Promise<Record<string, any>> {
-  const hidden = await hiddenRuns(projectIds, user); if (!hidden.length) return {};
-  const topics = await hiddenIn('topic', projectIds, user);
-  return { AND: [{ OR: [{ ruleId: null }, { ruleId: { notIn: hidden } }] }, { OR: [{ flowId: null }, { flowId: { notIn: hidden } }] },
-    ...(topics.length ? [{ NOT: { ruleId: null, flowId: null, OR: topics.map(id => ({ lineage: { path: ['topicId'], equals: id } })) } }] : [])] };
+  const { hidden, products } = await runEyes(projectIds, user); if (!hidden.length) return {};
+  return { AND: [{ OR: [{ ruleId: { not: null, notIn: hidden } }, { ruleId: null, flowId: { not: null, notIn: hidden } }, { flow: { topicId: { in: products } } }, ...products.map(id => ({ lineage: { path: ['topicId'], equals: id } }))] }] };
 }
-/** One recorded run: seen by whoever may view what ran. */
+/** One recorded run. */
 export async function assertViewRun(e: { ruleId?: string | null; flowId?: string | null; lineage?: unknown }, user?: AuthUser | null) {
-  const topicId = (e.lineage as any)?.topicId;
+  const about = (e.lineage as any)?.topicId || (e.flowId && (await prisma.flow.findUnique({ where: { id: e.flowId }, select: { topicId: true } }))?.topicId);
+  if (about && (await mayViewIds('topic', [String(about)], user))(String(about))) return;
   if (e.ruleId) return assertViewItem('rule', e.ruleId, user);
   if (e.flowId) return assertViewItem('flow', e.flowId, user);
-  if (topicId) return assertViewItem('topic', String(topicId), user);
+  return assertViewItem('topic', String(about || '-'), user);                    // one that names nothing is shown to nobody a team limits
 }
 /** The same for items a row names by id only (the flow of a job, the target of a run). An item that is gone is shown to nobody a team limits. */
 export async function mayViewIds(kind: Seen, ids: (string | null | undefined)[], user?: AuthUser | null): Promise<May> {
@@ -112,6 +126,8 @@ export async function assertViewItem(kind: Seen | 'decision_flow', id: string, u
 }
 /** May the person see one of these areas of a project (null, undefined = no product)? */
 export async function maySeeAny(projectId: string, user: AuthUser | null | undefined, areas: Area[], ctx: Where = {}): Promise<boolean> { const see = await eyes([projectId], user); return !see || see.any(projectId, areas, ctx); }
+/** Does a team limit what this person sees here? People in no team, and everybody where there are no teams, see all of it. */
+export const isLimited = async (projectId: string, user?: AuthUser | null): Promise<boolean> => !!(await eyes([projectId], user));
 /** The project role, then View in at least one of the areas: for what two areas share. */
 export async function assertViewAny(idOrSlug: string, user: AuthUser, areas: Area[], ctx: Where = {}) {
   const p = await assertProjectAccess(idOrSlug, user);

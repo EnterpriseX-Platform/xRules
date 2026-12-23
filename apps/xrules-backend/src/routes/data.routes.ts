@@ -17,7 +17,7 @@ import { authMiddleware } from '../middleware/auth.js';
 import { prisma } from '../config/database.js';
 import { assertEdit, assertProjectAccess } from '../services/_access.js';
 import { assertEditAny } from '../services/edit-any.js';
-import { assertViewItem, assertViewRun, hiddenIn, maySeeAny, namesOnly, onlySeen, wantsNames } from '../services/view.js';
+import { assertViewItem, assertViewRun, maySeeAny, namesOnly, onlySeen, runsSeen, wantsNames } from '../services/view.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { testConnection } from '../services/connections.service.js';
 import { runDataFlow, emitEvent } from '../data/dataflow.service.js';
@@ -136,7 +136,7 @@ r.get('/flow-executions', authMiddleware, async (req, res, next) => {
   try {
     const { projectScope } = await import('../platform/scope.js');
     const ids = await projectScope(req.query.project_id as string, req.user!);
-    const hidden = await hiddenIn('flow', ids, req.user!); const mine = { flow: { projectId: { in: ids }, ...(hidden.length && { id: { notIn: hidden } }) } };
+    const mine = { flow: { projectId: { in: ids } }, ...(await runsSeen(ids, req.user!)) };
     const LQ = await import('../platform/listquery.js');
     const env = LQ.wantsEnvelope(req.query as any);
     const page = env ? await LQ.runList<any>(prisma.execution, LQ.parseList(LQ.SPECS.decisions, req.query as any, mine), { include: { flow: { select: { name: true, slug: true } } } }) : null;

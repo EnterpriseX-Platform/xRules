@@ -23,7 +23,7 @@ export function TopicSimulate({ projectId, topicId, decisions, last }: { project
   const d = decisions.find(x => x.id === decisionId);
   const isFlow = d?.kind === 'flow';
   const { data: setNames } = useQuery(namesOf('dataset', projectId)); const { data: setsFull } = useQuery({ queryKey: ['datasets', projectId], queryFn: () => api.get<any[]>(`/datasets?project_id=${projectId}`) });
-  const sets = withDetails<any>(setNames, setsFull);
+  const sets = withDetails<any>(setNames, setsFull).filter(d => d.canView);   // a run gives the rows back: only what the person may view
   const { data: flow } = useQuery({ queryKey: ['flow', decisionId], queryFn: () => flowsApi.get(decisionId), enabled: !!isFlow });
   const asks: string[] = isFlow ? ((flow?.graph?.nodes || []) as any[]).filter(x => x.type === 'pick' && x.data?.mode === 'budget' && typeof x.data.budget === 'string').map(x => x.data.budget) : [];
   const [res, setRes] = useState<any>(last && last.decisionId === decisionId ? last : null);

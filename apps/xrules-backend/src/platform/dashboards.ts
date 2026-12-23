@@ -11,7 +11,7 @@ import { prisma } from '../config/database.js';
 import { LIVE_SQL } from './decision-record.js';
 import { assertProjectAccess } from '../services/_access.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
-import { assertViewItem, hiddenRuns, mayViewIds } from '../services/view.js';
+import { assertViewItem, mayViewIds, runEyes, SEEN_RUN } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
 import * as SR from './sim-results.js';
 
@@ -44,8 +44,8 @@ export function resolveRel(s: string | undefined, fallback: string): Date {
 
 // ------------------------------------------------------------------------------------------- SQL sources
 type F = { sql: string; type: 'text' | 'num' | 'time' | 'bool'; label: string };
-/** items: the rows are about a rule, a flow or a product. $4 holds the ids of the ones the reader may not view (hiddenRuns). */
-type SqlSource = { base: string; time: string; fields: Record<string, F>; stream?: string[]; items?: true };
+/** items: what the reader may not view is left out. $4 = the ids hidden from them; for runs $5 = the products they may view (runEyes, services/view.ts). */
+type SqlSource = { base: string; time: string; fields: Record<string, F>; stream?: string[]; items?: 'runs' | 'products' };
 const outcomeSql = (o: string) => `COALESCE(${o}->>'outcome', ${o}->>'decision', ${o}->>'Final decision', ${o}->>'result')`;
 const SOURCES: Record<string, SqlSource> = {
   decisions: {
@@ -56,8 +56,8 @@ const SOURCES: Record<string, SqlSource> = {
       FROM executions e LEFT JOIN rules r ON r.id = e."ruleId" LEFT JOIN flows f ON f.id = e."flowId"
       LEFT JOIN topics t ON t.id = COALESCE(r."topicId", f."topicId", e.lineage->>'topicId')
       WHERE COALESCE(r."projectId", f."projectId", e."projectId", t."projectId") = $1 AND e."createdAt" >= $2 AND e."createdAt" < $3 AND ${LIVE_SQL}
-        AND NOT (COALESCE(r.id, '') = ANY($4::text[]) OR COALESCE(f.id, '') = ANY($4::text[]) OR COALESCE(t.id, '') = ANY($4::text[]))`,
-    time: 'at', items: true,
+        AND ${SEEN_RUN('COALESCE(e."ruleId", e."flowId")', `COALESCE(e.lineage->>'topicId', f."topicId")`, '$4', '$5')}`,
+    time: 'at', items: 'runs',
     fields: { product: { sql: 'product', type: 'text', label: 'Product' }, topic: { sql: 'topic', type: 'text', label: 'Product name' }, rule: { sql: 'rule', type: 'text', label: 'Rule or flow' },
       outcome: { sql: 'outcome', type: 'text', label: 'Outcome' }, reason: { sql: 'reason', type: 'text', label: 'Reason' }, environment: { sql: 'environment', type: 'text', label: 'Environment' },
       arm: { sql: 'arm', type: 'text', label: 'Arm' }, status: { sql: 'status', type: 'text', label: 'Status' }, error: { sql: 'error', type: 'bool', label: 'Error' }, ms: { sql: 'ms', type: 'num', label: 'Time taken (ms)' } },
@@ -66,14 +66,14 @@ const SOURCES: Record<string, SqlSource> = {
   rollups: {
     base: `SELECT d.hour AS at, COALESCE(t.product, t.name) AS product, t.name AS topic, d.n, d.errors, d.approved, d."limitSum" AS limitsum, d."limitN" AS limitn
       FROM decision_rollups d JOIN topics t ON t.id = d."topicId" WHERE d."projectId" = $1 AND d.hour >= $2 AND d.hour < $3 AND NOT (d."topicId" = ANY($4::text[]))`,
-    time: 'at', items: true,
+    time: 'at', items: 'products',
     fields: { product: { sql: 'product', type: 'text', label: 'Product' }, topic: { sql: 'topic', type: 'text', label: 'Product name' }, n: { sql: 'n', type: 'num', label: 'Decisions' },
       errors: { sql: 'errors', type: 'num', label: 'Errors' }, approved: { sql: 'approved', type: 'num', label: 'Approved' }, limitsum: { sql: 'limitsum', type: 'num', label: 'Limit total' }, limitn: { sql: 'limitn', type: 'num', label: 'Limits counted' } },
   },
   outcomes: {
     base: `SELECT o."decidedAt" AS at, o."outcomeDate" AS known, COALESCE(t.product, t.name) AS product, t.name AS topic, o.outcome, o.bad, COALESCE(o."scoreBin", '(none)') AS scorebin
       FROM decision_outcomes o JOIN topics t ON t.id = o."topicId" WHERE o."projectId" = $1 AND o."decidedAt" >= $2 AND o."decidedAt" < $3 AND NOT (o."topicId" = ANY($4::text[]))`,
-    time: 'at', items: true,
+    time: 'at', items: 'products',
     fields: { product: { sql: 'product', type: 'text', label: 'Product' }, topic: { sql: 'topic', type: 'text', label: 'Product name' }, outcome: { sql: 'outcome', type: 'text', label: 'Outcome' },
       bad: { sql: 'bad', type: 'bool', label: 'Bad' }, scorebin: { sql: 'scorebin', type: 'text', label: 'Score band' } },
   },
@@ -130,7 +130,8 @@ function aggSql(src: SqlSource, m: Measure, p: any[]): string {
 async function sqlQuery(kind: string, projectId: string, w: Widget, flt: Filter, user: AuthUser): Promise<Result> {
   const src = SOURCES[kind];
   const from = resolveRel(flt.from, 'now-30d'), to = resolveRel(flt.to, 'now');
-  const p: any[] = [projectId, from, to, ...(src.items ? [await hiddenRuns([projectId], user)] : [])];
+  const see = src.items && await runEyes([projectId], user);
+  const p: any[] = [projectId, from, to, ...(see ? [see.hidden, ...(src.items === 'runs' ? [see.products] : [])] : [])];
   const rules = [...(flt.where || []), ...(w.where || [])].filter(r => r.field);
   const where = rules.length ? `WHERE ${rules.map(r => ruleSql(src, r, p)).join(' AND ')}` : '';
   if (w.type === 'stream' || w.type === 'table' && !w.groupBy && !(w.measures || []).length) {
@@ -317,6 +318,15 @@ export async function get(id: string, user: AuthUser) {
   if (d.topicId && d.owner !== who(user)) await assertViewItem('topic', d.topicId, user);
   return view(d);
 }
+/**
+ * For notes that link to a dashboard: the ones this person may open, as `get` decides. `figures`: they may read the figures of a report in the
+ * note itself. Those are what the owner sees, so only the owner and people from whom nothing in the project is hidden do.
+ */
+export async function openTo(ids: string[], user: AuthUser): Promise<Map<string, { figures: boolean }>> {
+  const rows = await prisma.dashboard.findMany({ where: { id: { in: ids } } }); const may = await mayViewIds('topic', rows.map(d => d.topicId), user);
+  const all = new Map(await Promise.all(Array.from(new Set(rows.map(d => d.projectId))).map(async p => [p, !(await runEyes([p], user)).hidden.length] as const)));
+  return new Map(rows.filter(d => d.owner === who(user) || (d.shared && (!d.topicId || may(d.topicId)))).map(d => [d.id, { figures: d.owner === who(user) || all.get(d.projectId)! }]));
+}
 /** the next time a report is due after `from`: the set time is Thailand time (UTC+7) */
 export const nextReport = (r?: Report, from = new Date()): Date | null => {
   if (!r?.enabled) return null;
@@ -397,13 +407,13 @@ export async function reportText(d: any, user: AuthUser): Promise<string> {
   }
   return lines.join('\n') || 'No figures in this period';
 }
-/** `user`: the person who asked; none when the schedule sends it. */
+/** `user`: the person who asked; none when the schedule sends it. The figures are always the owner's: the inbox shows them to nobody who sees less (openTo). */
 export async function sendReport(id: string, user?: AuthUser) {
   const d = await prisma.dashboard.findUnique({ where: { id } }); if (!d) throw new NotFoundError('Dashboard');
-  if (user) { await assertProjectAccess(d.projectId, user); if (!d.shared && d.owner !== who(user)) throw new NotFoundError('Dashboard'); }
+  if (user) await get(id, user);
   const proj = await prisma.project.findUnique({ where: { id: d.projectId } }); if (!proj) return;
   const owner = await prisma.user.findFirst({ where: { email: d.owner || '' } });
-  const actor: AuthUser = user || ({ userId: owner?.id || '__system__', email: d.owner || 'report', tenantId: '*', roles: ['OWNER'] } as any);
+  const actor: AuthUser = { userId: owner?.id || '__system__', email: d.owner || 'report', tenantId: '*', roles: ['OWNER'] } as any;
   const body = await reportText({ ...view(d), projectId: d.projectId }, actor);
   await prisma.monitorNotification.create({ data: { workspaceId: proj.workspaceId, title: `Dashboard report: ${d.name}`, body, href: `/p/${d.projectId}/dashboards/${d.id}` } });
   const spec: any = d.spec || {};

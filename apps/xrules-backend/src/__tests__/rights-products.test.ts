@@ -307,7 +307,10 @@ test('simulation: running one is for everyone who may view the product', async (
 });
 test('simulation: a typed query needs a role that may edit', async () => { await assert.rejects(simulation.create({ topicId: 't1', versions: ['draft'], source: { kind: 'sql', connection: 'c', sql: 'select 1' } } as any, P.viewer), (e: any) => status(e) === 403); });
 open('simulation: stopping your own run', u => { get('bulkRun', 'b1').createdBy = u.email; return simulation.setStatus('b1', 'pause', u); });
-open('simulation: two versions of a rule side by side', async u => { const r = await sims.runDiff('p1', 'D', { ruleId: 'calc', versionA: 1, versionB: 'draft', input: { score: 620 } }, u); assert.equal(r.status, 'success'); });
+test('simulation: two versions of a rule side by side, for everyone who may view it', async () => {
+  const diff = (u: any) => sims.runDiff('p1', 'D', { ruleId: 'calc', versionA: 1, versionB: 'draft', input: { score: 620 } }, u);
+  for (const who of [...Object.keys(TEAMS), 'none', 'viewer']) { world(); if (['policy', 'gold', 'none', 'viewer'].includes(who)) assert.equal((await diff(P[who])).status, 'success', who); else await assert.rejects(diff(P[who]), (e: any) => { assert.equal(status(e), 403, `${who}: ${e.stack}`); return true; }); }
+});
 test('simulation: a rule of another project is not found', async () => { db('rule').push({ id: 'far', projectId: 'x1', slug: 'far', type: 'FORMULA', definition: calc(1), tags: [] }); await assert.rejects(sims.runDiff('p1', 'D', { ruleId: 'far', versionA: 'draft', versionB: 'draft', input: {} }, P.none), /not found/); });
 test('simulation: only the person who started an upload adds to it', async () => {
   const f = await simulation.fileStart({ projectId: 'p1', name: 'a.csv' }, P.viewer); get('simFile', f.id).status = 'UPLOADING'; const part = { base64: Buffer.from('a').toString('base64') };

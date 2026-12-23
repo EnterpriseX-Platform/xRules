@@ -44,11 +44,12 @@ async function assertSeesInputs(flowId: string, user: AuthUser) {
   const { assertCapable, areaOf } = await import('../services/access.service.js');
   await assertCapable(user, 'view_inputs', { ...(await areaOf('decision_flow', flowId)), resourceType: 'decision_flow', resourceId: flowId });
 }
-/** A data set another project shares is used only by people who can open that project. */
+/** A data set another project shares is used only by people who can open that project. The run gives its rows back, so it asks View on it. */
 async function dataSetOf(projectId: string, slug: any, user: AuthUser) {
   const { findDataset } = await import('../data/datasets-runtime.js');
   const ds = await findDataset(projectId, String(slug ?? ''));
   if (ds && ds.projectId !== projectId) await assertProjectAccess(ds.projectId, user).catch(() => { throw new NotFoundError(`Data Set '${slug}'`); });
+  if (ds) await assertViewItem('dataset', ds.id, user);
   if (!ds?.activeSnapshotId) throw new ValidationError(`Data Set '${slug}' has no active snapshot`);
   return ds;
 }
@@ -64,12 +65,11 @@ async function loadRows(projectId: string, source: any, user: AuthUser): Promise
   }
   if (source.kind === 'executions') {
     // past real inputs: of a flow (decision flow) or of an API operation (request body)
-    const from = await pastRunsOf(projectId, source);
+    const from = await pastRunsOf(projectId, source); await assertViewItem('flow', from.flowId, user); await assertSeesInputs(from.flowId, user);
     const since = source.since ? new Date(source.since) : new Date(Date.now() - 30 * 86400_000);
     if (isNaN(since.getTime())) throw new ValidationError('source.since must be a date');
     const where: any = { createdAt: { gte: since }, targetType: { not: 'challenger' }, ...from.where };
     const ex = await prisma.execution.findMany({ where, orderBy: { createdAt: 'desc' }, take: source.limit || 5000, select: { input: true } });
-    await assertSeesInputs(from.flowId, user);
     return ex.map(e => (source.operationId ? (e.input as any)?.body : e.input));
   }
   if (source.kind === 'sql') return query(await resolveBySlug(projectId, source.connection), source.sql, source.params || [], source.limit);
@@ -104,6 +104,8 @@ export async function createBulkRun(data: { projectId: string; name?: string; ta
     if (art.projectId !== p.id) await assertProjectAccess(art.projectId, user).catch(() => { throw new NotFoundError(data.targetType === 'operation' ? 'Operation' : 'Flow'); });
     targetId = art.id; targetVersion = data.source?.draft ? undefined : art.version;
   }
+  // the working copy, which nobody approved yet, answers only people who may open it
+  if (data.source.draft && data.targetType !== 'topic') await assertViewItem(data.targetType === 'rule' ? 'rule' : 'flow', targetId, user);
   // a topic batch (source.batch): rows stream from the source while it runs; nothing is copied into bulk_run_rows first
   if (data.source?.batch) {
     if (data.targetType !== 'topic') throw new ValidationError('Batch mode runs a product');

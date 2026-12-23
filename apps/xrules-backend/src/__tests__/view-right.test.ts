@@ -3,6 +3,7 @@
 // one item is refused, a person in no team works as before. The last tests call every GET address of the Studio.
 import { test, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import http from 'node:http';
 import express from 'express';
 import jwt from 'jsonwebtoken';
@@ -26,7 +27,14 @@ import * as dashboards from '../platform/dashboards.js';
 import * as explore from '../platform/explore.js';
 import * as sims from '../services/simulations.service.js';
 import { suggest } from '../platform/vocabulary.js';
-import { exportBundle } from '../platform/ops.js';
+import { applyBundle, exportBundle, fromZip, previewImport, toZip } from '../platform/ops.js';
+import * as bulk from '../platform/bulk.js';
+import * as optimise from '../platform/optimise.js';
+import * as units from '../platform/units.js';
+import { inbox } from '../platform/decision-monitor.js';
+import { exportBundle as exportFolder } from '../services/folders.service.js';
+import { runSuite } from '../services/testsuites.service.js';
+import { assertViewRun, runEyes, runShown, runsSeen, SEEN_RUN } from '../services/view.js';
 import { home } from '../platform/home.js';
 import { journey, journeys } from '../platform/journey.js';
 import { links, termUsage } from '../platform/links.js';
@@ -43,13 +51,15 @@ const TEAMS: Record<string, any> = {
   policy: { products: ['edit'] }, integrator: { integration: ['edit'] }, keeper: { data: ['edit'] }, scorer: { models: ['edit'] }, releaser: { release: ['release'] }, gold: { products: ['view'] }, reader: { data: ['view'] },
 };
 let P: Record<string, any>; let sql: { text: string; params: any[] }[] = [];
+// the queries of one call only: what the services do by themselves every minute is not part of it
+const asking = new AsyncLocalStorage<boolean>(); const queriesOf = async (ask: () => Promise<any>) => { sql = []; await asking.run(true, ask); };
 const at = new Date(1_700_000_000_000); const day = { createdAt: at, updatedAt: at };
 
 beforeEach(() => {
   reset(); sql = [];
   P = Object.fromEntries(Object.keys(TEAMS).map(k => [k, person(k)])); P.none = person('none'); P.owner = person('owner', 'OWNER');
   setTeams(Object.entries(TEAMS).map(([k, rights]) => ({ id: k, name: k, members: [k], rights: { data: [], ...rights }, products: k === 'gold' ? [`${MARK.product} Gold`] : [] })) as any);
-  Object.defineProperty(prisma, '$queryRawUnsafe', { value: async (text: string, ...params: any[]) => { sql.push({ text, params }); return []; }, configurable: true });
+  Object.defineProperty(prisma, '$queryRawUnsafe', { value: async (text: string, ...params: any[]) => { if (asking.getStore()) sql.push({ text, params }); return []; }, configurable: true });
   Object.defineProperty(prisma, '$executeRawUnsafe', { value: async () => 0, configurable: true });
   const line = (word: string) => ({ lines: [{ name: 'approved', expr: `score >= 1 and ${word} = 1` }] });
   const topic = (id: string, product: string, items: string[]) => db('topic').push({ id, projectId: 'p1', name: `${MARK.product} ${product}`, product: `${MARK.product} ${product}`, goal: MARK.product, shape: 'steps', stages: [{ id: `s-${id}`, name: `${MARK.product} step`, items }], settings: null, deletedAt: null, ...day });
@@ -171,26 +181,113 @@ test('your own simulation run stays yours', async () => {
   assert.equal((await simulation.get('b-sim', P.integrator)).id, 'b-sim'); assert.equal((await simulation.list('p1', P.integrator)).length, 1); assert.deepEqual(await simulation.list('p1', P.keeper), []);
 });
 test('figures: the queries leave out what is hidden, and nothing for a person in no team', async () => {
-  const hiddenOf = async (p: any, ask: () => Promise<any>) => { sql = []; await ask(); return sql.map(q => q.params.find((x, i) => i >= 2 && Array.isArray(x))); };
+  const hiddenOf = async (p: any, ask: () => Promise<any>) => { await queriesOf(ask); return sql.map(q => q.params.find((x, i) => i >= 2 && Array.isArray(x))); };
   const rowsOf = (p: any) => () => dashboards.query({ projectId: 'p1', source: { kind: 'decisions' }, widget: { type: 'table', title: '' } }, p);
   assert.deepEqual((await hiddenOf(P.none, rowsOf(P.none)))[0], []); const h = (await hiddenOf(P.gold, rowsOf(P.gold)))[0]; assert.ok(h.includes('t2') && h.includes('fi') && h.includes('calc2') && !h.includes('t1') && !h.includes('calc'));
   for (const q of await hiddenOf(P.gold, () => monitor.decisions('p1', P.gold))) assert.ok(q.includes('t2') && !q.includes('t1'));
-  sql = []; await monitor.traffic('p1', P.reader); assert.deepEqual(sql[0].params[0], []); sql = []; await monitor.traffic('p1', P.integrator); assert.deepEqual(sql[0].params[0], ['p1']);
+  await queriesOf(() => monitor.traffic('p1', P.reader)); assert.deepEqual(sql[0].params[0], []); await queriesOf(() => monitor.traffic('p1', P.integrator)); assert.deepEqual(sql[0].params[0], ['p1']);
   const health = async (p: any) => { const x = await monitor.dataHealth('p1', p); return [x.datasets.length, x.connections.length]; };
   assert.deepEqual([await health(P.keeper), await health(P.integrator), await health(P.policy), await health(P.none)], [[1, 0], [0, 1], [0, 0], [1, 1]]);
 });
 test('explore, words from calls and simulations of a project leave out what the person may not view', async () => {
-  sql = []; await explore.query({ projectId: 'p1' }, P.policy).catch(() => {}); const q = sql[0]; assert.match(q.text, /NOT \(COALESCE\(x\.item, ''\) = ANY\(\$4\)\)/); assert.ok(q.params[3].includes('free') && !q.params[3].includes('t1'));
-  sql = []; await explore.query({ projectId: 'p1' }, P.none).catch(() => {}); assert.equal(sql[0].params.length, 3, 'nothing is left out for a person in no team');
+  await queriesOf(() => explore.query({ projectId: 'p1' }, P.policy).catch(() => {})); const q = sql[0]; assert.ok(q.text.includes(SEEN_RUN('NULLIF(x.item, x.about)', 'x.about', '$4', '$5'))); assert.ok(q.params[3].includes('free') && !q.params[3].includes('t1')); assert.deepEqual(q.params[4], ['t1', 't2']);
+  await queriesOf(() => explore.query({ projectId: 'p1' }, P.none).catch(() => {})); assert.equal(sql[0].params.length, 3, 'nothing is left out for a person in no team');
   assert.equal((await explore.event('decision', 'e-topic', P.policy)).id, 'e-topic'); await assert.rejects(explore.event('decision', 'e-rule', P.policy), forbidden('rule'));
   assert.deepEqual([await suggest('p1', P.nothing), (await suggest('p1', P.none)).length], [[], 1]);
   assert.deepEqual([(await sims.list('p1', P.policy)).map(s => s.id), (await sims.list('p1', P.nothing)).length, (await sims.list('p1', P.none)).length], [['o1'], 0, 2]);
 });
-test('home and the export hold what the person may view', async () => {
+test('home holds what the person may view', async () => {
   assert.deepEqual((await home(P.gold)).topics.map(t => t.id), ['t1']); assert.deepEqual((await home(P.keeper)).topics, []);
-  db('workspace').find(w => w.id === 'ws1').settings.access.teams.find((t: any) => t.id === 'gold').rights = { products: ['view', 'edit', 'submit', 'approve'] };
-  const b: any = await exportBundle({ projectId: 'p1' }, P.gold); assert.deepEqual([b.parts.topics.length, b.parts.connections, b.parts.rules.map((r: any) => r.key).sort()], [1, [], ['calc', 'step']]); assert.ok(b.leftOut > 0);
-  assert.equal((await exportBundle({ projectId: 'p1' }, P.none) as any).leftOut, undefined);
+});
+
+// ------------------------------------------------------------------------------------------- a run belongs to its product too
+test('a call answered by a gateway flow is seen by the people of the product it decided for', async () => {
+  const run = { id: 'e-gate', flowId: 'fi', ruleId: null, projectId: 'p1', targetType: null, status: 'SUCCESS', apiKeyId: null, duration: 5, environment: 'default', findings: [], error: null, input: {}, output: {}, lineage: { topicId: 't1' }, createdAt: at }; db('execution').push(run);
+  const list = async (p: any) => ids(await prisma.execution.findMany({ where: { projectId: 'p1', ...(await runsSeen(['p1'], p)) } }));
+  assert.deepEqual(await list(P.gold), ['e-gate', 'e-topic'], 'the product'); assert.deepEqual(await list(P.integrator), ['e-flow', 'e-gate'], 'the flow that answered'); assert.deepEqual(await list(P.keeper), []); assert.equal((await list(P.none)).length, 4);
+  await assertViewRun(run, P.gold); await assertViewRun(run, P.integrator); await assert.rejects(assertViewRun(run, P.keeper), forbidden('flow')); assert.equal((await explore.event('decision', 'e-gate', P.gold)).id, 'e-gate');
+  await assert.rejects(assertViewRun({ flowId: 'fi', lineage: { topicId: 't2' } }, P.gold), forbidden('flow'), 'of another product');
+  await assert.rejects(assertViewRun({ lineage: { topicId: 'gone' } }, P.policy), forbidden('product'));
+  const gold = await runEyes(['p1'], P.gold); assert.deepEqual([runShown('fi', 't1', gold), runShown('fi', 't2', gold), runShown('fi', null, gold), runShown(null, null, gold), runShown(null, null, await runEyes(['p1'], P.none))], [true, false, false, false, true]);
+});
+test('a shared flow that decides for a product of another project is seen by the people of that product', async () => {
+  db('flow').find(f => f.id === 'fi').projectId = 'hub'; const eyes = await runEyes(['hub'], P.gold); assert.ok(eyes.hidden.includes('fi')); assert.deepEqual(eyes.products, ['t1']);
+});
+test('the queries for figures let the same calls in, and never compare with NULL', async () => {
+  const cond = SEEN_RUN('a', 'b', '$1', '$2'); assert.match(cond, /cardinality\(\$1::text\[\]\) = 0/); assert.match(cond, /COALESCE\(b, ''\) = ANY\(\$2::text\[\]\)/); assert.match(cond, /a IS NOT NULL AND NOT \(a = ANY\(\$1::text\[\]\)\)/);
+  await queriesOf(() => monitor.decisions('p1', P.gold)); assert.equal(sql.length, 3); for (const q of sql) { assert.ok(q.text.includes(SEEN_RUN(`COALESCE(e."ruleId", e."flowId")`, `COALESCE(e.lineage->>'topicId', fl."topicId")`, '$3', '$4'))); assert.deepEqual(q.params[3], ['t1']); }
+  await queriesOf(() => dashboards.query({ projectId: 'p1', source: { kind: 'decisions' }, widget: { type: 'table', title: '' } }, P.gold)); assert.ok(sql[0].text.includes(`= ANY($5::text[])`)); assert.deepEqual(sql[0].params[4], ['t1']);
+  await queriesOf(() => dashboards.query({ projectId: 'p1', source: { kind: 'rollups' }, widget: { type: 'table', title: '' } }, P.gold)); assert.ok(!/\$5/.test(sql[0].text)); assert.equal(sql[0].params.length, 4, 'a parameter the query does not name is refused by the database');
+});
+
+// ------------------------------------------------------------------------------------------- starting a run
+test('a bulk run reads recorded calls and data sets the person may view', async () => {
+  const go = (p: any, source: any, target = 'calc') => bulk.createBulkRun({ projectId: 'p1', targetType: 'rule', target, source }, p); const before = db('bulkRun').length;
+  await assert.rejects(go(P.policy, { kind: 'executions', flowId: 'fi', since: '2020-01-01' }), forbidden('flow')); await assert.rejects(go(P.policy, { kind: 'dataset', dataset: 'applicants' }), forbidden('data set'));
+  await assert.rejects(bulk.createBulkRun({ projectId: 'p1', targetType: 'topic', target: 't1', source: { kind: 'dataset', dataset: 'applicants', batch: true } }, P.policy), forbidden('data set'), 'a batch');
+  await assert.rejects(bulk.backtest({ projectId: 'p1', flow: 'fi' }, P.policy), forbidden('flow')); await assert.rejects(go(P.policy, { kind: 'rows', rows: [{}], draft: true }, 'free'), forbidden('rule'), 'a working copy');
+  assert.equal(db('bulkRun').length, before); await go(P.scorer, { kind: 'dataset', dataset: 'applicants' }); await go(P.none, { kind: 'executions', flowId: 'fi', since: '2020-01-01' }); assert.equal(db('bulkRun').length, before + 2);
+});
+test('diff, replay and sweep of a rule ask View on it', async () => {
+  const cfg: any = { ruleId: 'free', versionA: 1, versionB: 1, input: {}, field: 'a', values: [1] }; const before = db('simulation').length;
+  for (const run of [sims.runDiff, sims.runReplay, sims.runSweep] as any[]) await assert.rejects(run('p1', 'x', cfg, P.policy), forbidden('rule')); assert.equal(db('simulation').length, before);
+});
+test('simulations, the optimiser and test suites ask View on what they read', async () => {
+  const params: any = [{ id: 'a', label: 'a', kind: 'cell', ruleId: 'calc', current: 1, min: 1, max: 2, step: 1 }]; const search = (p: any, o: any = {}) => optimise.start('p1', 'x', { topicId: 't1', dataset: 'applicants', badField: 'bad', targets: { objective: 'approval' }, params, ...o } as any, p);
+  const cases: [string, string, () => Promise<any>][] = [['data set', 'simulation', () => simulation.create({ topicId: 't1', dataset: 'applicants', versions: ['draft'] }, P.policy)], ['data set', 'check', () => simulation.check({ topicId: 't1', ref: 'draft', dataset: 'applicants' }, P.policy)],
+    ['data set', 'fields', () => simulation.fields('p1', 'applicants', P.policy)], ['data set', 'try', () => topics.simulate('t1', { decisionId: 'calc', dataset: 'applicants' }, P.policy)], ['data set', 'search', () => search(P.policy)], ['product', 'search', () => search(P.scorer)],
+    ['rule', 'search', () => search(P.policy, { params: [{ ...params[0], ruleId: 'free' }] })], ['data set', 'suite', () => runSuite('ts1', 'd1', P.policy)]];
+  for (const [word, what, ask] of cases) await assert.rejects(ask, forbidden(word), what);
+  db('simulation').find(s => s.id === 'o1').config = { topicId: 't1', dataset: 'applicants', badField: 'bad', params }; db('simulation').find(s => s.id === 'o1').result = { points: [{ v: [1] }] }; await assert.rejects(optimise.compare('o1', 0, P.policy), forbidden('data set'));
+  Object.assign(db('bulkRun').find(b => b.id === 'b-sim'), { status: 'PAUSED', createdBy: 'policy@x', source: { kind: 'dataset', dataset: 'applicants', sim: { versions: [] } } });
+  await assert.rejects(simulation.setStatus('b-sim', 'resume', P.policy), forbidden('data set')); await assert.rejects(simulation.schedule('b-sim', { every: 'day' }, P.policy), forbidden('data set'));
+  assert.deepEqual((await simulation.options('t1', P.policy)).datasets, []); assert.deepEqual((await simulation.options('t1', P.none)).datasets.map(d => d.slug), ['applicants']);
+});
+
+// ------------------------------------------------------------------------------------------- the inbox
+test('the inbox follows the page a note leads to', async () => {
+  const board = (id: string, o: any) => { db('dashboard').push({ ...db('dashboard')[0], id, name: id, pins: {}, ...o }); db('monitorNotification').push({ id: `n-${id}`, workspaceId: 'ws1', title: `Dashboard report: ${id}`, body: 'FIGURES', href: `/p/p1/dashboards/${id}`, readBy: [], createdAt: at }); };
+  board('of-t2', { topicId: 't2' }); board('mine', { topicId: null, shared: false, owner: 'integrator@x' }); board('all', { topicId: null }); db('monitorNotification').push({ id: 'n-gone', workspaceId: 'ws1', title: 'x', body: 'FIGURES', href: '/p/p1/dashboards/gone', readBy: [], createdAt: at });
+  const read = async (p: any) => { const x = await inbox({ ...p, tenant: { id: 'ws1' } }); assert.equal(x.unread, x.items.length); return Object.fromEntries(x.items.map(i => [i.id, i.body === 'FIGURES'])); };
+  assert.deepEqual(await read(P.integrator), { 'n-mine': true, 'n-all': false }, 'figures only of your own dashboard'); assert.deepEqual(await read(P.gold), { mn1: false, 'n-all': false });
+  assert.deepEqual(await read(P.none), { mn1: false, 'n-of-t2': true, 'n-all': true }); assert.deepEqual(await read(P.policy), { mn1: false, 'n-of-t2': false, 'n-all': false });
+});
+test('a report holds the figures of the owner, whoever sends it', async () => {
+  Object.assign(db('dashboard')[0], { owner: 'gold@x', spec: { widgets: [{ type: 'figures', title: 'F' }] } }); await queriesOf(() => dashboards.sendReport('db1', P.none));
+  assert.ok(sql.length); for (const q of sql) assert.ok(q.params[3].includes('t2')); await assert.rejects(dashboards.sendReport('db1', P.integrator), forbidden('product'));
+});
+
+// ------------------------------------------------------------------------------------------- export and import
+const GOLD = `${MARK.product} Gold`, SILVER = `${MARK.product} Silver`; const values = () => db('productSetting').find(s => s.id === 'ps1').values;
+test('a file of the whole project is complete, or not made', async () => {
+  for (const p of [P.gold, P.releaser, P.policy]) await assert.rejects(exportBundle({ projectId: 'p1' }, p), (e: any) => e.statusCode === 403 && /not be complete.*rules: \d.*Ask an administrator for the View right.*release/.test(e.message));
+  const all: any = await exportBundle({ projectId: 'p1' }, P.none); assert.deepEqual([all.leftOut, all.parts.topics.length, all.parts.productSettings[0].values], [undefined, 2, { [GOLD]: 0.5, [SILVER]: 0.4 }]);
+  assert.equal((await exportBundle({ projectId: 'p1', parts: 'words,valueSets' }, P.keeper)).parts.words!.length, 1, 'a part of it, when nothing in that part is hidden');
+  await assert.rejects(exportBundle({ projectId: 'p1', parts: 'productSettings' }, P.gold), (e: any) => e.statusCode === 403 && /product values: 1/.test(e.message), 'values count too');
+  await assert.rejects(exportFolder('fo1', P.policy), (e: any) => e.statusCode === 403 && /cannot view 2/.test(e.message)); assert.equal((await exportFolder('fo1', P.none)).root.rules.length, 2);
+});
+test('the file of one product says what it does without, and a hidden product has none', async () => {
+  const b = await exportBundle({ projectId: 'p1', product: GOLD }, P.gold); assert.deepEqual([b.leftOut, b.parts.rules!.map(r => r.key).sort(), b.parts.productSettings![0].values], [1, ['calc', 'step'], { [GOLD]: 0.5 }]);
+  const again = await fromZip(await toZip(b)); assert.equal(again.leftOut, 1); assert.equal((await previewImport('p1', again, P.owner) as any).leftOut, 1); assert.equal((await previewImport('p1', await exportBundle({ projectId: 'p1' }, P.none), P.owner) as any).leftOut, undefined);
+  await assert.rejects(exportBundle({ projectId: 'p1', product: SILVER }, P.gold), (e: any) => e.statusCode === 403);
+  db('rule').find(r => r.id === 'card').topicId = 't1'; await assert.rejects(exportBundle({ projectId: 'p1', product: GOLD }, P.gold), (e: any) => e.statusCode === 403 && /rules: 1/.test(e.message), 'a scorecard of the product itself is not left out');
+});
+test('an import keeps the values of products the file does not hold', async () => {
+  const file = (v: any): any => ({ format: 'xrules-bundle', version: 1, exportedAt: new Date().toISOString(), source: { projectId: 'other', project: 'Other', environment: 'UAT' }, parts: { productSettings: [{ key: 'max DSR', tunable: false, values: v }] } });
+  const change = async (v: any) => (await previewImport('p1', file(v), P.owner)).rows[0].change; assert.deepEqual([await change({ [GOLD]: 0.5 }), await change({}), await change({ [GOLD]: 0.7 })], ['unchanged', 'unchanged', 'changed']);
+  await applyBundle('p1', file({ [GOLD]: 0.7 }), P.owner); assert.deepEqual(values(), { [GOLD]: 0.7, [SILVER]: 0.4 }); await applyBundle('p1', file({}), P.owner); assert.deepEqual(values(), { [GOLD]: 0.7, [SILVER]: 0.4 });
+  await applyBundle('p1', file({ [GOLD]: 0.5 }), P.owner, { approved: true }); assert.deepEqual(values(), { [GOLD]: 0.5 }, 'an approved rollback puts back the whole release');
+});
+test('the file of a product release asks View on the product', async () => {
+  db('release').push({ id: 'u2', projectId: 'p1', name: 'S 1', status: 'PUBLISHED', ...day, manifest: { format: 'xrules-unit-release', unit: `product:${SILVER}`, kind: 'product', key: SILVER, unitVersion: 1, content: { rules: [] }, checksum: 'c' } });
+  await assert.rejects(units.exportRelease('u2', P.gold), forbidden('releases')); await assert.rejects(units.exportRelease('u2', P.integrator), forbidden('releases')); const other = await units.exportRelease('u2', P.policy).then(() => null, e => e); assert.notEqual(other?.statusCode, 403);
+});
+test('used by: the API address of a hidden flow is not named', async () => {
+  db('apiOperation').push({ id: 'op1', specId: 'a1', flowId: 'fi', method: 'POST', path: '/hidden', spec: db('apiSpec')[0], ...day });
+  assert.deepEqual((await usedBy('rule', 'free', P.nohub) as any).operations, []); assert.equal((await usedBy('rule', 'free', P.none) as any).operations.length, 1); assert.equal((await usedBy('flow', 'fi', P.integrator) as any).operations.length, 1);
+});
+test('the list of data sets holds the rows of small ones for people no team limits', async () => {
+  assert.deepEqual((await datasets.list('p1', P.none))[0].inline, [{ who: MARK.data }]); assert.ok(!('inline' in (await datasets.list('p1', P.keeper))[0]));
 });
 
 // ------------------------------------------------------------------------------------------- every GET address
@@ -240,7 +337,7 @@ const fill = (address: string): string[] => {
 async function calls(who: any, ask: (url: string) => Promise<{ status: number; body: string }>) { const out: { url: string; status: number; body: string }[] = []; for (const path of new Set(addresses(routes))) if (!OUTSIDE.test(path)) for (const url of fill(path)) out.push({ url, ...(await ask(url)) }); return out; }
 async function studio<T>(run: (as: (p: any) => (url: string) => Promise<{ status: number; body: string }>) => Promise<T>) {
   mock.method(console, 'error', () => {});                                       // refusals are what is tested here
-  const app = express(); app.use(express.json()); app.use(routes); app.use(errorHandler); const web = http.createServer(app); await new Promise<void>(ok => web.listen(0, '127.0.0.1', ok));
+  const app = express(); app.use(express.json()); app.use(routes); app.use(errorHandler); const web = http.createServer(app); web.keepAliveTimeout = 0; await new Promise<void>(ok => web.listen(0, '127.0.0.1', ok));
   try {
     return await run(p => async url => { const r = await fetch(`http://127.0.0.1:${(web.address() as any).port}${url}`, { headers: { authorization: `Bearer ${jwt.sign({ userId: p.userId, email: p.email, tenantId: 'demo' }, env.jwtSecret)}`, 'x-tenant': 'demo' } }); return { status: r.status, body: await r.text() }; });
   } finally { web.closeAllConnections(); web.close(); mock.restoreAll(); }

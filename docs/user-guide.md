@@ -89,7 +89,7 @@ To see one product only, open it and choose the tab **Go live**: **What callers 
 
 **Going back.** On **Releases**, open the menu **…** in the row of the environment, choose **Roll back to …**, write **Why**, and press **Submit for approval**. An approver decides. The older release answers callers after that.
 
-**From another server.** Open **More**, **Export / Import**. Before you import, the page lists what is new, what changes, and under **Stays as it is** what the import leaves alone, such as live settings. Tick **Leave out** on a row you do not want. A red line on a row says why it cannot be imported.
+**From another server.** Open **More**, **Export / Import**. Before you import, the page lists what is new, what changes, and under **Stays as it is** what the import leaves alone, such as live settings. Tick **Leave out** on a row you do not want. A red line on a row says why it cannot be imported. Values of products that are not in the file stay. **Export** gives a complete file: when your team cannot view part of the project, it says what is missing, and you export a release or one product instead, or ask an administrator for the right.
 
 ---
 

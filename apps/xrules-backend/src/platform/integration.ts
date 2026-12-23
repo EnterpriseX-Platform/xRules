@@ -2,7 +2,7 @@
 // and publish released rules to a table the core system pulls from.
 import crypto from 'node:crypto';
 import { prisma } from '../config/database.js';
-import { NotFoundError, ValidationError } from '../utils/errors.js';
+import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertProjectAccess } from '../services/_access.js';
 import { assertViewItem } from '../services/view.js';
 import { assertProjectReleaser, assertReleaser } from './promotion.js';
@@ -92,6 +92,7 @@ export async function publishToDb(data: { projectId: string; releaseId?: string;
   try { assertWritable(rc, data.table); } catch (e: any) { throw new ValidationError(e.message); }
   const { exportBundle } = await import('./ops.js');
   const bundle = await exportBundle({ projectId: p.id, releaseId: data.releaseId, product: data.product, parts: data.parts }, user);
+  if (bundle.leftOut) throw new ForbiddenError(`Nothing was published: your team cannot view ${bundle.leftOut} shared rule${bundle.leftOut === 1 ? '' : 's'} of this project. Ask an administrator for the View right on shared rules, or publish a release`);
   if (rel && rel.status !== 'PUBLISHED') throw new ValidationError(`Release ${rel.name} is ${rel.status.toLowerCase()}: only published releases can be deployed`);
   const json = JSON.stringify(bundle);
   // checksum over the content only (not the export time): the same rules give the same checksum

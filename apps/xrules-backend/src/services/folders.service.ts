@@ -1,6 +1,6 @@
 // Folder tree (max 5 levels) under a Project. Holds rules + flows.
 import { prisma } from '../config/database.js';
-import { NotFoundError, ValidationError } from '../utils/errors.js';
+import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEditItem, assertProjectAccess } from './_access.js';
 import { assertEditAny, WORK_AREAS } from './edit-any.js';
 import { hiddenIn } from './view.js';
@@ -163,14 +163,14 @@ export async function moveItem(
   }
 }
 
-// Export folder + descendants + contained rules + flows as JSON bundle: what the person may see, and how many items were left out.
+// Export folder + descendants + contained rules + flows as JSON bundle: all of it, or nothing for a person who may not view everything in it.
 export async function exportBundle(id: string, user: AuthUser) {
   const f = await prisma.folder.findUnique({ where: { id } });
   if (!f) throw new NotFoundError('Folder');
   await assertProjectAccess(f.projectId, user);
   await (await import('./access.service.js')).assertCapable(user, 'export_data', { projectId: f.projectId });
   const hidden = new Set([...await hiddenIn('rule', [f.projectId], user), ...await hiddenIn('flow', [f.projectId], user)]);
-  let leftOut = 0; const seen = <T extends { id: string }>(l: T[]) => l.filter(x => !hidden.has(x.id) || (leftOut++, false));
+  let leftOut = 0; const seen = <T extends { id: string }>(l: T[]) => { leftOut += l.filter(x => hidden.has(x.id)).length; return l; };
 
   async function collect(folderId: string): Promise<any> {
     const folder = await prisma.folder.findUnique({
@@ -189,5 +189,6 @@ export async function exportBundle(id: string, user: AuthUser) {
   }
 
   const root = await collect(id);
-  return { version: '1.0', exportedAt: new Date().toISOString(), root, ...(leftOut && { leftOut }) };
+  if (leftOut) throw new ForbiddenError(`Nothing was exported: your team cannot view ${leftOut} of the rules and flows in this folder. Ask an administrator for the View right on them`);
+  return { version: '1.0', exportedAt: new Date().toISOString(), root };
 }

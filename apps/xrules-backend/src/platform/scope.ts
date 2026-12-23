@@ -213,7 +213,7 @@ export async function usedBy(kind: 'rule' | 'flow', id: string, user?: AuthUser)
   }
   const seen = await onlySeen('flow', callers, user);
   const items = await Promise.all(seen.map(f => brief('flow', f)));
-  const ops = await prisma.apiOperation.findMany({ where: { flowId: { in: [...callers.map(f => f.id), ...(kind === 'flow' ? [id] : [])] } },
+  const ops = await prisma.apiOperation.findMany({ where: { flowId: { in: [...seen.map(f => f.id), ...(kind === 'flow' ? [target.id] : [])] } },   // the address of a hidden flow says what it is
     include: { spec: { select: { id: true, name: true, basePath: true, version: true } } } });
   return { flows: items, operations: ops.map(o => ({ id: o.id, method: o.method, path: o.path, spec: o.spec, flowId: o.flowId })), hidden: callers.length - seen.length };
 }

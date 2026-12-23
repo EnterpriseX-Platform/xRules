@@ -6,7 +6,7 @@
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
-import { assertViewItem, mayView } from '../services/view.js';
+import { assertViewItem, mayView, mayViewIds } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { projectScope } from './scope.js';
 import { assertCapable } from '../services/access.service.js';
@@ -453,10 +453,14 @@ export async function notify(rule: any, status: 'firing' | 'resolved', m: { valu
 export async function inbox(user: AuthUser) {
   const ws = (user as any).tenant?.id; if (!ws) return { items: [], unread: 0 };
   if (!(await import('../services/access.service.js').then(a => a.capable(user, 'view_monitoring', { area: 'products', workspaceId: ws } as any))).allowed) return { items: [], unread: 0 };
-  const all = await prisma.monitorNotification.findMany({ where: { workspaceId: ws }, orderBy: { createdAt: 'desc' }, take: 50 });
-  // an alert about a product leads to its decisions (?topic=): it is for whoever may view that product
-  const { mayViewIds } = await import('../services/view.js'); const about = (href: string | null) => /[?&]topic=([^&]+)/.exec(href || '')?.[1];
-  const may = await mayViewIds('topic', all.map(i => about(i.href)), user); const items = all.filter(i => !about(i.href) || may(about(i.href)));
+  const all = await prisma.monitorNotification.findMany({ where: { workspaceId: ws }, orderBy: { createdAt: 'desc' }, take: 200 });
+  // a note is for whoever may open the page it leads to: the project, the decisions of a product (?topic=), a dashboard
+  const part = (re: RegExp) => { const of = (i: { href: string | null }) => re.exec(i.href || '')?.[1]; return [of, Array.from(new Set(all.map(of).filter(Boolean))) as string[]] as const; };
+  const [project, projects] = part(/^\/p\/([^/?#]+)/), [topic, topicIds] = part(/[?&]topic=([^&#]+)/), [board, boards] = part(/^\/p\/[^/]+\/dashboards\/([^/?#]+)/);
+  const open = new Set((await Promise.all(projects.map(p => assertProjectAccess(p, user).then(() => p, () => '')))).filter(Boolean));
+  const may = await mayViewIds('topic', topicIds, user); const boardsOpen = await (await import('./dashboards.js')).openTo(boards, user);
+  const items = all.filter(i => (!project(i) || open.has(project(i)!)) && (!topic(i) || may(topic(i))) && (!board(i) || boardsOpen.has(board(i)!))).slice(0, 50)
+    .map(i => (board(i) && !boardsOpen.get(board(i)!)!.figures ? { ...i, body: 'Open the dashboard to see its figures' } : i));
   return { unread: items.filter(i => !i.readBy.includes(user.email)).length,
     items: items.map(i => ({ id: i.id, title: i.title, body: i.body, href: i.href, at: i.createdAt.toISOString(), read: i.readBy.includes(user.email) })) };
 }

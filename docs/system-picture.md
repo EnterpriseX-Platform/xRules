@@ -106,14 +106,23 @@ approving and releasing all include View. For an item outside them:
   Models. Data sets are for Data and for Models, data flows for Integration and for Data.
 - Someone who builds a step still picks from everything in the project: what they may not view is there by name only.
 - People who release follow the go-live checks and the path of every product by name, without opening it.
+- A call belongs to what answered it and to the product it decided for. View on either shows it, in lists and in figures, so
+  the people of a product see the calls that a shared or gateway flow answered for it.
 - What runs is not limited: a flow may use a data set that the person who starts it cannot see. Tests and approvals stay
   open to those who work on them.
+- Starting a run on recorded calls, a data set or the versions of a rule needs View on them, because the result gives them
+  back: bulk runs, backtests, simulations, the optimiser and test suites.
+- An export of a project or a folder is complete or is not made. Who may not view everything in it is told what is missing
+  and can ask for the right, or export a release or one product. The file of one product may lack shared rules the person
+  cannot view: its name, the file and the import say so. An import never removes values of products the file does not hold.
+- The inbox shows a note to whoever may open the page it leads to. The figures in a dashboard report are what its owner sees:
+  the owner reads them in the note, and so do people from whom nothing in the project is hidden. Others open the dashboard.
 
 People in no team, organizations without teams and API keys are not limited by View. A team whose Data right was never
 set has View on data through its other rights, as before; an area set to nothing gives nothing.
 
 In code reads use `services/view.ts`: `onlySeen` or `hiddenIn` for a list, `assertViewItem` for one item, `namesOnly` for a
-picker (`?names=1`). `src/__tests__/view-right.test.ts` calls every GET address of the Studio as a member of a team without
+picker (`?names=1`), and for recorded calls `runsSeen`, `SEEN_RUN` in SQL and `assertViewRun`. `src/__tests__/view-right.test.ts` calls every GET address of the Studio as a member of a team without
 View, so a new address that forgets the check fails there.
 
 In code there is one check for changes: `assertEdit` / `assertEditItem` in `services/_access.ts`, over `can()` in

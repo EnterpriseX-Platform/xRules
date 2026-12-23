@@ -6,15 +6,15 @@ import { prisma } from '../config/database.js';
 import { LIVE_SQL } from './decision-record.js';
 import { ranOn } from './bulk.js';
 import { projectScope } from './scope.js';
-import { assertViewItem, assertViewRun, hiddenRuns } from '../services/view.js';
+import { assertViewItem, assertViewRun, runEyes, runShown, SEEN_RUN, type RunEyes } from '../services/view.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 export const LABELS = ['kind', 'product', 'topic', 'rule', 'outcome', 'reason', 'arm', 'environment', 'run', 'status'] as const;
 type Label = typeof LABELS[number];
 export type Filters = Partial<Record<Label, string[]>>;
-export interface ExploreQuery { projectId: string; from?: string; to?: string; include?: Filters; exclude?: Filters; text?: string; limit?: number; source?: string; hidden?: string[] }
-export interface Event { id: string; kind: string; at: string; rule: string; topic: string; product: string; arm: string; environment: string; run: string; runName: string | null; status: string; error: boolean; ms: number | null; outcome: string; reason: string; item: string | null }
+export interface ExploreQuery { projectId: string; from?: string; to?: string; include?: Filters; exclude?: Filters; text?: string; limit?: number; source?: string; eyes?: RunEyes }
+export interface Event { id: string; kind: string; at: string; rule: string; topic: string; product: string; arm: string; environment: string; run: string; runName: string | null; status: string; error: boolean; ms: number | null; outcome: string; reason: string; item: string | null; /** the product a call decided for */ about?: string | null }
 
 const NONE = '—';
 const STEPS = [60, 300, 900, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86400, 7 * 86400];
@@ -43,7 +43,8 @@ const eventsSql = (all = false) => `
     COALESCE(e.environment, 'default') AS environment, '${NONE}'::text AS run, NULL::text AS run_name,
     e.status::text AS status, e.status::text = 'FAILED' AS error, e.duration AS ms,
     ${outcomeOf('e.output', `e.status::text = 'FAILED'`)} AS outcome, ${reasonOf('e.output', 'e.findings')} AS reason,
-    COALESCE(r."projectId", f."projectId", e."projectId") AS project, COALESCE(e."ruleId", e."flowId", e.lineage->>'topicId') AS item
+    COALESCE(r."projectId", f."projectId", e."projectId") AS project, COALESCE(e."ruleId", e."flowId", e.lineage->>'topicId') AS item,
+    COALESCE(e.lineage->>'topicId', f."topicId") AS about
   FROM executions e
     LEFT JOIN rules r ON r.id = e."ruleId" LEFT JOIN flows f ON f.id = e."flowId"
     LEFT JOIN topics t ON t.id = COALESCE(r."topicId", f."topicId", e.lineage->>'topicId')
@@ -59,7 +60,7 @@ const eventsSql = (all = false) => `
       'simulation'::text AS environment, b.id AS run, b.name AS run_name,
       br.status, br.status = 'ERROR' AS error, br.ms,
       ${outcomeOf('br.output', `br.status = 'ERROR'`)} AS outcome, ${reasonOf('br.output', `(br.output->'findings')`)} AS reason,
-      b."projectId" AS project, b."targetId" AS item
+      b."projectId" AS project, b."targetId" AS item, CASE WHEN b."targetType" = 'topic' THEN b."targetId" END AS about
     FROM bulk_run_rows br JOIN bulk_runs b ON b.id = br."runId"
       LEFT JOIN rules r ON b."targetType" = 'rule' AND r.id = b."targetId"
       LEFT JOIN flows f ON b."targetType" IN ('decision_flow', 'operation') AND f.id = b."targetId"
@@ -73,7 +74,7 @@ const eventsSql = (all = false) => `
   SELECT d.id, 'decision'::text, d."createdAt", COALESCE(x.name, '${NONE}'), COALESCE(t.name, '${NONE}'), COALESCE(t.product, '${NONE}'),
     d.arm, 'experiment'::text, '${NONE}'::text, NULL::text,
     CASE WHEN d.error IS NULL THEN 'SUCCESS' ELSE 'FAILED' END, d.error IS NOT NULL, d.ms,
-    COALESCE(d.outcome, CASE WHEN d.error IS NOT NULL THEN 'error' ELSE 'ok' END), COALESCE(d.result, '${NONE}'), x."projectId", x."topicId"
+    COALESCE(d.outcome, CASE WHEN d.error IS NOT NULL THEN 'error' ELSE 'ok' END), COALESCE(d.result, '${NONE}'), x."projectId", x."topicId", x."topicId"
   FROM experiment_decisions d JOIN experiments x ON x.id = d."experimentId" LEFT JOIN topics t ON t.id = x."topicId"
   WHERE ${all ? 'TRUE' : 'x."projectId" = ANY($1)'} AND d."createdAt" >= ${F} AND d."createdAt" < ${T}
     AND NOT EXISTS (SELECT 1 FROM executions k WHERE k.id = d."executionId")`;
@@ -88,7 +89,8 @@ function where(q: ExploreQuery, params: any[]) {
       parts.push(`${neg ? 'NOT ' : ''}(x.${k} = ANY($${params.length}))`);
     }
   }
-  if (q.hidden?.length) { params.push(q.hidden); parts.push(`NOT (COALESCE(x.item, '') = ANY($${params.length}))`); }   // of items this person may not view
+  // what this person may view; a product called by its id is its own item, so there only the product counts
+  if (q.eyes?.hidden.length) { params.push(q.eyes.hidden, q.eyes.products); parts.push(SEEN_RUN('NULLIF(x.item, x.about)', 'x.about', `$${params.length - 1}`, `$${params.length}`)); }
   if (q.text?.trim()) { params.push(`%${q.text.trim()}%`); const p = `$${params.length}`; parts.push(`(x.id ILIKE ${p} OR x.rule ILIKE ${p} OR x.reason ILIKE ${p} OR x.outcome ILIKE ${p} OR COALESCE(x.run_name, '') ILIKE ${p})`); }
   return parts.length ? `WHERE ${parts.join(' AND ')}` : '';
 }
@@ -139,7 +141,7 @@ const store: Source = {
     const { from, to } = range(q);
     const out: Record<string, Record<string, number>> = {};
     // only the product scope narrows the label browser
-    const params: any[] = [ids, from, to]; const w = where({ projectId: q.projectId, hidden: q.hidden, include: q.include?.product ? { product: q.include.product } : undefined }, params);
+    const params: any[] = [ids, from, to]; const w = where({ projectId: q.projectId, eyes: q.eyes, include: q.include?.product ? { product: q.include.product } : undefined }, params);
     const rows = await prisma.$queryRawUnsafe<any[]>(`WITH x AS (${eventsSql()})
       SELECT k, v, n FROM (SELECT k, v, count(*)::int AS n, row_number() OVER (PARTITION BY k ORDER BY count(*) DESC) AS rk
         FROM x CROSS JOIN LATERAL (VALUES ${LABELS.map(l => `('${l}', x.${l})`).join(', ')}) kv(k, v) ${w} GROUP BY k, v) y WHERE rk <= 60`, ...params);
@@ -151,7 +153,7 @@ const store: Source = {
 };
 
 const toEvent = (r: any): Event => ({ id: r.id, kind: r.kind, at: new Date(r.at).toISOString(), rule: r.rule, topic: r.topic, product: r.product, arm: r.arm, environment: r.environment,
-  run: r.run, runName: r.run_name ?? null, status: r.status, error: !!r.error, ms: num(r.ms), outcome: r.outcome, reason: r.reason, item: r.item ?? null });
+  run: r.run, runName: r.run_name ?? null, status: r.status, error: !!r.error, ms: num(r.ms), outcome: r.outcome, reason: r.reason, item: r.item ?? null, about: r.about ?? null });
 
 // ---------------------------------------------------------------- Loki source (read side)
 const lokiUrl = () => (process.env.XRULES_LOKI_URL || '').replace(/\/+$/, '');
@@ -203,7 +205,7 @@ const loki: Source = {
     const { from, to } = range(q); const t0 = Date.now();
     const r = await lokiGet('/loki/api/v1/query_range', { query: logql(ids, q), start: String(+from * 1e6), end: String(+to * 1e6), limit: '5000', direction: 'backward' });
     const events: Event[] = [];
-    for (const s of r?.data?.result || []) for (const [, line] of s.values || []) { try { const e = JSON.parse(line); if (!q.hidden?.includes(e.item)) events.push(e); } catch { /* not ours */ } }
+    for (const s of r?.data?.result || []) for (const [, line] of s.values || []) { try { const e = JSON.parse(line); if (!q.eyes || runShown(e.item === e.about ? null : e.item, e.about, q.eyes)) events.push(e); } catch { /* not ours */ } }
     events.sort((a, b) => b.at.localeCompare(a.at));
     const limit = Math.min(Math.max(Number(q.limit) || 200, 1), 1000);
     return { source: 'loki', from: from.toISOString(), to: to.toISOString(), tookMs: Date.now() - t0, truncated: events.length >= 5000, ...aggregate(events, from, to), rows: events.slice(0, limit) };
@@ -231,7 +233,7 @@ async function scoped(q: ExploreQuery, user: AuthUser): Promise<{ ids: string[];
     for (const product of names) { if ((await can(user, 'products', 'view', { projectId, product })).allowed) products.add(product); else limited = true; }
   }
   if (!ids.length) throw new ForbiddenError('You cannot view decisions of this project');
-  q = { ...q, hidden: await hiddenRuns(ids, user) };
+  q = { ...q, eyes: await runEyes(ids, user) };
   if (!limited) return { ids, q, allows: () => true };
   // only the products the user's teams cover (decisions without a product are left out too)
   const want = q.include?.product?.length ? q.include.product.filter(p => products.has(p)) : [...products];

@@ -4,7 +4,7 @@
 import { prisma } from '../config/database.js';
 import { LIVE_SQL } from './decision-record.js';
 import { projectScope } from './scope.js';
-import { hiddenRuns, mayFollow, mayViewIds, onlySeen, projectsSeen } from '../services/view.js';
+import { mayFollow, mayViewIds, onlySeen, projectsSeen, runEyes, SEEN_RUN } from '../services/view.js';
 import type { Area } from '../services/access.service.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { enqueue, registerHandler, outbox } from './queue.js';
@@ -58,21 +58,21 @@ export async function traffic(projectIdOrSlug: string, user: AuthUser, hours = 2
 }
 const n = (r: any) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === 'bigint' ? Number(v) : v instanceof Date ? v.toISOString() : v === null ? null : typeof v === 'object' && v && 'toNumber' in (v as any) ? (v as any).toNumber() : v]));
 
-/** Leaves out what ran for a rule, a flow or a product in $3: the ones the person may not view. */
-const SEEN = `NOT (COALESCE(e."ruleId", '') = ANY($3::text[]) OR COALESCE(e."flowId", '') = ANY($3::text[]) OR COALESCE(fl."topicId", e.lineage->>'topicId', '') = ANY($3::text[]))`;
+/** The product a run decided for, and the runs this person sees ($3 and $4: runEyes, services/view.ts). */
+const ABOUT = `COALESCE(e.lineage->>'topicId', fl."topicId")`, SEEN = SEEN_RUN(`COALESCE(e."ruleId", e."flowId")`, ABOUT, '$3', '$4');
 export async function decisions(projectIdOrSlug: string, user: AuthUser, hours = 24 * 7) {
   const ids = await projectScope(projectIdOrSlug, user);   // one project or the whole tenant
-  const hidden = await hiddenRuns(ids, user);
+  const { hidden, products } = await runEyes(ids, user);
   const byRule = await prisma.$queryRawUnsafe<any[]>(`
     SELECT f->>'ruleCode' AS code, f->>'severity' AS severity, count(*)::int AS n
     FROM executions e LEFT JOIN flows fl ON fl.id = e."flowId", jsonb_array_elements(COALESCE(e.findings, '[]'::jsonb)) f
     WHERE COALESCE(fl."projectId", e."projectId") = ANY($1) AND e."createdAt" >= $2 AND e."targetType" IS DISTINCT FROM 'challenger' AND ${SEEN} AND ${LIVE_SQL}
-    GROUP BY 1, 2 ORDER BY n DESC`, ids, since(hours), hidden);
+    GROUP BY 1, 2 ORDER BY n DESC`, ids, since(hours), hidden, products);
   const totals = await prisma.$queryRawUnsafe<any[]>(`
     SELECT count(*)::int AS total,
       count(*) FILTER (WHERE e.status = 'FAILED' OR (e.output->>'passed') = 'false' OR (e.output->'body'->>'passed') = 'false')::int AS failed
     FROM executions e LEFT JOIN flows fl ON fl.id = e."flowId"
-    WHERE COALESCE(fl."projectId", e."projectId") = ANY($1) AND e."createdAt" >= $2 AND e."targetType" IS DISTINCT FROM 'challenger' AND ${SEEN} AND ${LIVE_SQL}`, ids, since(hours), hidden);
+    WHERE COALESCE(fl."projectId", e."projectId") = ANY($1) AND e."createdAt" >= $2 AND e."targetType" IS DISTINCT FROM 'challenger' AND ${SEEN} AND ${LIVE_SQL}`, ids, since(hours), hidden, products);
   // Every decision the project's products, flows and APIs answered counts (product decisions return no findings list).
   // one row per product the flows and APIs decided for (from the flow's topic or the Product decision step)
   const byProduct = await prisma.$queryRawUnsafe<any[]>(`
@@ -80,9 +80,9 @@ export async function decisions(projectIdOrSlug: string, user: AuthUser, hours =
       count(*) FILTER (WHERE e.status = 'FAILED')::int AS failed,
       round(avg(e.duration))::int AS avg_ms
     FROM executions e LEFT JOIN flows fl ON fl.id = e."flowId"
-      LEFT JOIN topics t ON t.id = COALESCE(fl."topicId", e.lineage->>'topicId')
+      LEFT JOIN topics t ON t.id = ${ABOUT}
     WHERE COALESCE(fl."projectId", e."projectId") = ANY($1) AND e."createdAt" >= $2 AND e."targetType" IS DISTINCT FROM 'challenger' AND ${SEEN} AND ${LIVE_SQL}
-    GROUP BY 1 ORDER BY n DESC LIMIT 30`, ids, since(hours), hidden);
+    GROUP BY 1 ORDER BY n DESC LIMIT 30`, ids, since(hours), hidden, products);
   return { hours, totals: totals[0], byRule, byProduct };
 }
 

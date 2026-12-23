@@ -70,11 +70,12 @@ const fmt = (s: any) => ({
   createdAt: s.createdAt.toISOString(),
 });
 
-/** Trying a rule changes nothing, so it is open to everyone who can open the project; the rule must be one of that project. */
+/** Trying a rule changes nothing, so it is open to everyone who may view the rule (the result shows its versions, a replay its calls); it must be one of that project. */
 async function runnable(projectIdOrSlug: string, ruleId: string, user: AuthUser) {
   const p = await assertProjectAccess(projectIdOrSlug, user);
   const rule = await prisma.rule.findUnique({ where: { id: String(ruleId || '') }, select: { projectId: true } });
   if (rule?.projectId !== p.id) throw new NotFoundError('Rule');
+  await assertViewItem('rule', String(ruleId), user);
   return p.id;
 }
 

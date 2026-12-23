@@ -244,10 +244,11 @@ function summarise(outs: any[]) {
   return fields;
 }
 const nameOf = (it: any) => it?.name ?? it?.title ?? it?.project ?? it?.code ?? it?.id;
-/** The rows a simulation reads. A data set another project shares is used only by people who can open that project. */
+/** The rows a simulation reads: of a data set the person may view, in a project they can open. */
 async function simulatedRows(projectId: string, slug: string, user: AuthUser, take: number): Promise<any[]> {
   const ds = await (await import('../data/datasets-runtime.js')).findDataset(projectId, slug);
   if (ds && ds.projectId !== projectId) await assertProjectAccess(ds.projectId, user).catch(() => { throw new NotFoundError(`Data set '${slug}'`); });
+  if (ds) await assertViewItem('dataset', ds.id, user);
   if (!ds?.activeSnapshotId) throw new ValidationError(`Data set '${slug}' has no data yet`);
   return (await prisma.datasetRow.findMany({ where: { snapshotId: ds.activeSnapshotId }, take, orderBy: { idx: 'asc' }, select: { data: true } })).map(r => r.data as any);
 }

@@ -253,9 +253,9 @@ export async function search(params: Param[], targets: Targets, budget: number, 
 }
 
 // ------------------------------------------------------------------------------------------------ rows
+const dataSetOf = async (projectId: string, dataset: string) => { const ds = await prisma.dataset.findFirst({ where: { projectId, OR: [{ id: dataset }, { slug: dataset }] } }); if (!ds) throw new NotFoundError('Dataset'); return ds; };
 async function loadRows(projectId: string, dataset: string, sample?: number): Promise<any[]> {
-  const ds = await prisma.dataset.findFirst({ where: { projectId, OR: [{ id: dataset }, { slug: dataset }] } });
-  if (!ds) throw new NotFoundError('Dataset');
+  const ds = await dataSetOf(projectId, dataset);
   let rows: any[] = [];
   if ((ds as any).activeSnapshotId) rows = (await prisma.datasetRow.findMany({ where: { snapshotId: (ds as any).activeSnapshotId }, orderBy: { idx: 'asc' }, take: 200_000, select: { data: true } })).map(r => r.data);
   if (!rows.length && Array.isArray(ds.inline)) rows = ds.inline as any[];
@@ -280,10 +280,12 @@ function checkConfig(c: OptimiseConfig) {
 }
 
 export async function start(projectId: string, name: string, config: OptimiseConfig, user: AuthUser) {
-  const p = await assertProjectAccess(projectId, user, 'write');   // a search is a heavy run that changes nothing: the project role is enough, in any team
+  const p = await assertProjectAccess(projectId, user, 'write');   // a search is a heavy run that changes nothing: the project role is enough, and View on what it reads
   checkConfig(config);
   const t = await prisma.topic.findFirst({ where: { id: config.topicId, projectId: p.id, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
-  for (const id of new Set(config.params.filter(x => x.kind !== 'setting').map(x => x.ruleId!))) await ruleOf(id, p.id);
+  await assertViewItem('topic', t.id, user);
+  for (const id of new Set(config.params.filter(x => x.kind !== 'setting').map(x => x.ruleId!))) { await ruleOf(id, p.id); await assertViewItem('rule', id, user); }
+  await assertViewItem('dataset', (await dataSetOf(p.id, config.dataset)).id, user);
   const sim = await prisma.simulation.create({ data: { name: name || `Optimise ${t.name}`, kind: 'OPTIMISE' as any, config: config as any, status: 'RUNNING', startedAt: new Date(), projectId: p.id } });
   const left = new Set<string>();                                              // a search decides every row many times: no step writes or sends
   rehearse(left, () => run(sim.id, t, config, left)).catch(async e => { await prisma.simulation.update({ where: { id: sim.id }, data: { status: 'FAILED', finishedAt: new Date(), result: { error: String(e?.message || e) } } }).catch(() => {}); });
@@ -333,6 +335,7 @@ export async function compare(id: string, index: number, user: AuthUser) {
   const s = await load(id, user); const c = s.config as any as OptimiseConfig; const r: any = s.result;
   const pt = r?.points?.[index]; if (!pt) throw new NotFoundError('Candidate');
   const t = await prisma.topic.findFirst({ where: { id: c.topicId, projectId: s.projectId } }); if (!t) throw new NotFoundError('Product');
+  await assertViewItem('dataset', (await dataSetOf(t.projectId, c.dataset)).id, user);
   const rows = await loadRows(t.projectId, c.dataset, c.sample);
   const base = await baseDefinitions(t);
   const left = new Set<string>();

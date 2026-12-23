@@ -353,7 +353,7 @@ test('an approved rollback is written without the rights of the person it is don
 });
 test('export: the capability is asked in the service, for a release and for a unit too', async () => {
   release('R1', { manifest: { bundle: { parts: {} } } }); unitRelease('u1');
-  setTeams([{ name: 'Exporters', members: ['ops'], rights: { products: ['view', 'take_out'] as any, release: ['view'] } }, { name: 'Credit Policy', members: ['cp'] }], { actions: [{ key: 'take_out', label: 'Take out', capabilities: ['export_data'] }] });
+  setTeams([{ name: 'Exporters', members: ['ops'], rights: { products: ['view', 'take_out'] as any, release: ['view'], shared_rules: ['view'], integration: ['view'], models: ['view'] } }, { name: 'Credit Policy', members: ['cp'] }], { actions: [{ key: 'take_out', label: 'Take out', capabilities: ['export_data'] }] });
   for (const go of [(u: any) => ops.exportBundle({ releaseId: 'R1' }, u), (u: any) => ops.exportBundle({ projectId: 'p1' }, u), (u: any) => units.exportRelease('u1', u)]) { await refused(go(P.cp), /You need Take out/); await go(P.ops); await go(P.none); }
 });
 

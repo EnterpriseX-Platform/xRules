@@ -72,7 +72,7 @@ r.get('/ops/export', authMiddleware, async (req: any, res: any, next: any) => {
   try {
     const o = await OPS(); const q = { projectId: req.query.project_id, product: req.query.product, releaseId: req.query.release_id, parts: req.query.parts };
     const b = await o.exportBundle(q as any, req.user);
-    const base = `${(b.source.project || 'project').replace(/[^A-Za-z0-9._-]+/g, '-')}${b.source.release ? '-' + String(b.source.release).replace(/[^A-Za-z0-9._-]+/g, '-') : ''}${b.source.product ? '-' + String(b.source.product).replace(/[^A-Za-z0-9._-]+/g, '-') : ''}`;
+    const base = `${(b.source.project || 'project').replace(/[^A-Za-z0-9._-]+/g, '-')}${b.source.release ? '-' + String(b.source.release).replace(/[^A-Za-z0-9._-]+/g, '-') : ''}${b.source.product ? '-' + String(b.source.product).replace(/[^A-Za-z0-9._-]+/g, '-') : ''}${b.leftOut ? '-not-complete' : ''}`;
     if (req.query.format === 'zip') { const buf = await o.toZip(b); res.setHeader('Content-Type', 'application/zip'); res.setHeader('Content-Disposition', `attachment; filename="${base}.zip"`); res.send(buf); return; }
     if (req.query.format === 'json') { res.setHeader('Content-Disposition', `attachment; filename="${base}.json"`); res.json(b); return; }
     ok(res, b);

@@ -735,6 +735,7 @@ export async function exportRelease(id: string, user: AuthUser) {
   await assertProjectAccess(r.projectId, user);
   const u = parseUnit(m.unit);
   await (await import('../services/access.service.js')).assertCapable(user, 'export_data', { area: AREA[u.kind] as any, projectId: r.projectId, product: productOfUnit(u) });
+  if (!(await unitsSeen(r.projectId, [u], user)).length) throw new ForbiddenError('Your team cannot view the releases of this product');
   // environment values never travel: only the names of the keys the release needs
   const file = { format: 'xrules-release-bundle', formatVersion: 1, release: { name: r.name, unit: m.unit, kind: m.kind, key: m.key, unitVersion: m.unitVersion, approved: r.status === 'PUBLISHED', createdAt: r.createdAt, createdBy: m.createdBy },
     body: { format: m.format, unit: m.unit, kind: m.kind, key: m.key, unitVersion: m.unitVersion, content: m.content, pins: m.pins, requiredEnv: m.requiredEnv, overridable: m.overridable },

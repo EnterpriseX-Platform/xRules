@@ -24,7 +24,7 @@ export default function BulkPage() {
   const { data: rules = [] } = useQuery(namesOf('rule', projectId));
   const { data: setNames } = useQuery({ queryKey: ['data-sets', projectId, 'names'], queryFn: () => api.get<any[]>(`/data/datasets?project_id=${projectId}&names=1`) });
   const { data: setsFull } = useQuery({ queryKey: ['data-sets', projectId], queryFn: () => api.get<any[]>(`/data/datasets?project_id=${projectId}`) });
-  const sets = withDetails<any>(setNames, setsFull);
+  const sets = withDetails<any>(setNames, setsFull).filter(d => d.canView);   // a run gives the rows back: only what the person may view
   const { data: topics = [] } = useQuery(namesOf('topic', projectId));
   const { data: conns = [] } = useQuery(namesOf('connection', projectId));
   const connOptions = (conns as any[]).map((c: any) => ({ value: c.slug, label: c.name, hint: c.type }));

@@ -117,6 +117,7 @@ export default function BundlesPage() {
               <div className="text-[14px] mb-3">
                 <span className="font-semibold">{upload.name}</span> · from {p.source?.project || 'unknown'}{p.source?.environment ? ` (${p.source.environment})` : ''}{p.source?.release ? ` · release ${p.source.release}` : ''} · exported {fmtTime(p.exportedAt)}
                 <div className="mt-1 text-[#525252]">{p.summary.added} new · {p.summary.changed} changed · {p.summary.conflict} conflicts · {p.summary.unchanged} the same{p.summary.notImported ? ` · ${p.summary.notImported} not imported` : ''}</div>
+                {p.leftOut > 0 && <div className="mt-2 text-[#da1e28]">This file is not complete: {p.leftOut} shared rule{p.leftOut === 1 ? '' : 's'} left out, as the person who exported it cannot view {p.leftOut === 1 ? 'it' : 'them'}</div>}
                 <Stays of={p} />
                 {(p.envValues || []).length > 0 && <div className="mt-3">
                   <div className="text-[14px] font-semibold mb-1">Values per environment</div>
