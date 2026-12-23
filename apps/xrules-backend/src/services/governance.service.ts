@@ -365,15 +365,18 @@ export async function approvalGate(r: any, user: AuthUser, workspaceId: string, 
   const signed = await ownSignOff(r, v, user, workspaceId, apply); if (signed) blocks.push(signed);
   if (isVersion(r.targetType) && !v?.waits) blocks.push(v ? `the version is ${v.is} by now` : 'the version was removed');
   if (v?.below) blocks.push(v.below);
-  let tests: { total: number; passed: number } | null = null;
+  // of: the product whose cases stand in for the ones of the item; old: how many of them have to run again first
+  let tests: { total: number; passed: number; of?: { type: 'topic'; id: string }; old?: number } | null = null;
   if (TESTED.has(r.targetType)) {
     if (process.env.XRULES_TEST_GATE !== 'off') {
-      const casesOf = (targetType: string, targetId: string) => prisma.testCase.findMany({ where: { deletedAt: null, targetType, targetId }, select: { lastStatus: true } });
-      let cs = await casesOf(r.targetType, r.targetId);
-      // a step without cases of its own is tested by the cases of its product, as when the product was sent for approval
-      if (!cs.length) { const at = { where: { id: r.targetId }, select: { topicId: true } }; const o = r.targetType === 'rule' ? await prisma.rule.findUnique(at) : await prisma.flow.findUnique(at); if (o?.topicId) cs = await casesOf('topic', o.topicId); }
+      const cs = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: r.targetType, targetId: r.targetId }, select: { lastStatus: true } });
       tests = { total: cs.length, passed: cs.filter(c => c.lastStatus === 'PASS').length };
-      if (!tests.total) blocks.push('no test cases');
+      // a step without cases of its own is tested by the cases of its product, when the product runs it and they ran on it as it is now
+      const at = { where: { id: r.targetId }, select: { topicId: true } }; const topicId = cs.length ? null : (r.targetType === 'rule' ? await prisma.rule.findUnique(at) : await prisma.flow.findUnique(at))?.topicId;
+      const theirs = topicId ? await (await import('../platform/testing.js')).productCases(topicId, [r.targetId]) : null;
+      if (theirs?.total && theirs.runs.size) tests = { total: theirs.total, passed: theirs.passed, of: { type: 'topic', id: topicId! }, old: theirs.old };
+      if (!tests.total) blocks.push(theirs?.total ? 'no test cases: no step of its product runs it, so it needs its own' : 'no test cases');
+      else if (tests.old) blocks.push(`${tests.old} of ${tests.total} test cases of the product were not run on this change yet`);
       else if (cs.some(c => !c.lastStatus || c.lastStatus === 'PENDING')) blocks.push(`${cs.filter(c => !c.lastStatus || c.lastStatus === 'PENDING').length} of ${tests.total} test cases were not run yet`);
       else if (tests.passed < tests.total) blocks.push(`${tests.total - tests.passed} of ${tests.total} test cases fail`);
     }

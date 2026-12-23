@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { db, person, reset } from './fakes.js';
 import { prisma } from '../config/database.js';
 import * as sh from '../platform/shadow.js';
+import { onItsDay } from '../platform/migrate/index.js';
 
 for (const k of ['$queryRaw', '$queryRawUnsafe', '$executeRaw', '$executeRawUnsafe']) Object.defineProperty(prisma, k, { value: async () => [], configurable: true });   // no database is reached
 Object.assign((prisma as any).ruleVersion, { groupBy: async (a: any) => { const m = new Map<string, number>(); for (const r of await (prisma as any).ruleVersion.findMany({ where: a.where })) m.set(r.ruleId, Math.max(m.get(r.ruleId) ?? 0, r.version)); return [...m].map(([ruleId, version]) => ({ ruleId, _max: { version } })); } });
@@ -18,6 +19,14 @@ test('two answers: names, words, numbers, blanks and lists', () => {
   assert.deepEqual(c({ res: 'B' }, { decision: 'Approve' }, [{ theirs: 'res', ours: 'decision', values: { A: 'Approve' } }]), [{ field: 'res', theirs: 'B', ours: 'Approve' }]);
   assert.deepEqual(c({ note: null, extra: '' }, {}), []); assert.deepEqual(c({ note: null }, { note: 'x' }), [{ field: 'note', theirs: null, ours: 'x' }]); assert.deepEqual(c({ gone: 1 }, {}), [{ field: 'gone', theirs: 1, ours: null }]);
   assert.deepEqual(c({ codes: ['B', 'A'] }, { codes: ['A', 'B'] }), []); assert.deepEqual(c({ time: 1, x: 2 }, { x: 2 }, [], ['time']), []);
+});
+
+test('a real difference is never called the same', () => {
+  const c = sh.compareAnswers; const at = (x: any[]) => x.map(d => d.field);
+  assert.deepEqual(at(c({ rate: 0.125, pd: 0.012, n: 1 }, { rate: 0.12, pd: 0.004, n: 1 })), ['rate', 'pd']); assert.deepEqual(c({ x: 0.3 }, { x: 0.1 + 0.2 }), []); assert.deepEqual(at(c({ id: 1234567890123 }, { id: 1234567890999 })), ['id']);
+  assert.deepEqual(at(c({ reasons: [{ code: 'R1' }] }, { reasons: [{ code: 'R9' }] })), ['reasons']); assert.deepEqual(c({ offers: [{ a: 1, b: '2' }, { a: 3 }] }, { offers: [{ a: 3 }, { b: 2, a: 1 }] }), []);
+  // another way to write the name is no difference, unless two names could be meant
+  assert.deepEqual(c({ limit: 5, 'max. limit': 7 }, { Limit: 5, 'Max. limit': 7 }), []); assert.deepEqual(at(c({ LIMIT: 5 }, { Limit: 5, limit: 6 })), ['LIMIT']); assert.deepEqual(c({ note: ' ' }, { note: 0 }).length, 1);
 });
 
 const product = () => {
@@ -62,4 +71,110 @@ test('a file of old decisions: only its own numbers name a request', async () =>
   assert.deepEqual(await up(csv('Case,Score,Expected Approved\nR1,700,true\nR2,400,true\n'), a), { kept: 2, same: 1, different: 1, failed: 0 }); assert.deepEqual(db('shadowAnswer').map(x => x.key), ['R1', 'R2']);
   await up(csv('Score,Expected Approved\n700,true\n'), a); assert.equal(db('shadowAnswer').at(-1).key ?? null, null);
   await assert.rejects(up({ base64: Buffer.from('hello').toString('base64'), fileName: 'x.txt' }, a), /neither/); assert.deepEqual(sh.totalsOf([{ day: 'd', total: 10, same: 6, settled: 1, tofix: 1, failed: 1 }]).open, 2);
+});
+
+const formula = (expr: string, o: any = {}) => { const definition = { lines: [{ name: 'Approved', expr }] }; Object.assign(db('rule')[0], { definition }); db('ruleVersion')[0].definition = definition; Object.assign(db('topic')[0], o); };
+const ran = async (kept: any) => { const { runCase } = await import('../platform/testing.js'); return runCase(kept.id); };
+
+test('the day of the decision counts, whatever the hour', async () => {
+  product(); const a = ann(); formula('DAYS(start_date)'); await sh.start('t1', {}, a); const days = async (at?: string) => (await sh.record('t1', { input: { start_date: '2025-01-01' }, answer: { Approved: 30 }, ...(at && { at }) })).same;
+  const zone = process.env.TZ; process.env.TZ = 'Asia/Bangkok';
+  try {
+    assert.deepEqual([await days('2025-01-31T14:00:00Z'), await days('2025-01-31T00:30:00+07:00'), await days('2025-01-31'), await days('2025-01-31T18:00:00Z')], [1, 1, 1, 0]);   // the last one is 01:00 of the next day
+    assert.equal((await sh.again('t1', { all: true }, a)).same, 3);
+  } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
+});
+
+test('a request that is sent again and says nothing new keeps what a person said, and is kept as long as a new one', async () => {
+  product(); const a = ann(); await sh.start('t1', {}, a); const send = (o: any = {}) => sh.record('t1', { key: 'K1', input: { Score: 550, home: { town: 'x', zip: 1 } }, answer: { Approved: true }, ...o });
+  await send(); const row = db('shadowAnswer')[0]; await sh.settle('t1', { ids: [row.id], verdict: 'ours', note: 'agreed with risk' }, a); row.createdAt = new Date(Date.now() - 89 * 86_400_000);
+  await send({ input: { home: { zip: 1, town: 'x' }, Score: 550 } }); assert.deepEqual([row.verdict, row.note, row.verdictBy], ['ours', 'agreed with risk', a.email]); assert.ok(Date.now() - +row.createdAt < 60_000); await sh.clean(); assert.equal(db('shadowAnswer').length, 1);
+  await send({ input: { Score: 551 } }); assert.deepEqual([row.verdict, row.note, row.verdictBy, row.verdictAt], [null, null, null, null]);
+});
+
+test('a file: a row number is no key, and the day comes from the row before the file', async () => {
+  product(); const a = ann(); await sh.start('t1', {}, a); const json = async (list: any[], at?: string) => (await sh.readFile('t1', { base64: Buffer.from(JSON.stringify(list)).toString('base64'), fileName: 'old.json', at }, a)).items;
+  const x = { input: { Score: 1 }, expected: { Approved: true } };
+  assert.deepEqual((await json([{ ...x, name: '1', counted: true }, { ...x, name: 'A7' }, { ...x, key: '2', counted: true }])).map(i => i.key), [undefined, 'A7', '2']);
+  assert.deepEqual((await json([{ ...x, at: '2025-02-01T10:00:00Z' }, { ...x, input: { decision_date: '01/03/2025' } }, x, { ...x, input: { decisionDate: '2999-01-01' } }], '2025-04-01')).map(i => i.at), ['2025-02-01T10:00:00Z', '2025-03-01', '2025-04-01', '2025-04-01']);
+});
+
+test('two files that count their rows from 1 are both kept', async () => {
+  product(); const a = ann(); await sh.start('t1', {}, a); const csv = (scores: number[]) => ({ base64: Buffer.from(['No.,Score,Expected Approved', ...scores.map((s, i) => `${i + 1},${s},true`)].join('\n')).toString('base64'), fileName: 'month.csv' });
+  for (const f of [csv([700, 710]), csv([720, 730])]) await sh.take('t1', await sh.readFile('t1', f, a), a); assert.deepEqual(db('shadowAnswer').map(x => x.input.Score), [700, 710, 720, 730]);
+});
+
+test('a request as a test case: no personal data that no rule reads, the day it was decided, and our own names', async () => {
+  product(); const a = ann(); formula('IF(LEN(email) > 0 && DAYS(expiry) >= 0, 1, 0)'); await sh.start('t1', { pairs: [{ theirs: 'amount', ours: 'Approved', tolerance: 2 }] }, a);
+  await sh.record('t1', { key: 'C1', at: '2025-03-01T09:00:00Z', input: { Score: 1, email: 'a@x', expiry: '2025-02-01', applicant: { full_name: 'Ann Lee', phone: '', age: 30 } }, answer: { amount: 2, full_name: 'Ann Lee' } });
+  await sh.toCases('t1', { ids: [db('shadowAnswer')[0].id] }, a); const c = db('testCase').at(-1);
+  assert.deepEqual(c.input, { Score: 1, email: 'a@x', expiry: '2025-02-01', applicant: { full_name: '••••', phone: '', age: 30 }, _decisionDate: '2025-03-01' }); assert.deepEqual(c.expectations, [{ kind: 'equals', path: 'Approved', value: 1 }]);
+  // a request or a product that names its day keeps it
+  await sh.record('t1', { key: 'C2', at: '2025-03-01', input: { decision_date: '2025-02-02' }, answer: { amount: 9 } }); await sh.toCases('t1', { ids: [db('shadowAnswer')[1].id] }, a); assert.deepEqual(db('testCase').at(-1).input, { decision_date: '2025-02-02' });
+});
+
+test('a test case made here passes on a later day, and a name with a dot or other capitals is found', async () => {
+  product(); const a = ann(); await sh.start('t1', {}, a); const made = async (item: any) => { await sh.record('t1', item); await sh.toCases('t1', { ids: [db('shadowAnswer').at(-1).id] }, a); return db('testCase').at(-1); };
+  formula('DAYS(expiry) <= 0'); const day = await made({ key: 'D', at: '2025-03-01', input: { expiry: '2025-06-30' }, answer: { Approved: true } }); assert.equal((await ran(day)).pass, true);
+  const definition = { source: 'return { "Max._limit": 5 }' }; Object.assign(db('rule')[0], { type: 'SCRIPT', definition }); db('ruleVersion')[0].definition = definition;
+  await new Promise(r => setTimeout(r, 3100));   // the short memory of what is served
+  const dot = await made({ key: 'E', input: {}, answer: { 'max._limit': 5 } }); assert.equal(dot.expectations[0].path, 'Max._limit'); assert.equal((await ran(dot)).pass, true);
+});
+
+/** A request made a test case of a product with this step: its input, its results, and the personal fields that stay. */
+async function kept(type: string, definition: any, input: any, o: { answer?: any; ours?: any; rule?: any; also?: () => void } = {}) {
+  reset(); product(); o.also?.(); const a = ann(); Object.assign(db('rule')[0], { type, definition, ...o.rule }); await sh.start('t1', {}, a);
+  db('shadowAnswer').push({ id: 's1', topicId: 't1', key: 'K', at: new Date('2025-03-01T05:00:00Z'), input, theirs: o.answer || { ok: 1 }, ours: o.ours || { ok: 1 }, diffs: [], same: true, error: null, verdict: null, createdAt: new Date() });
+  const made: any = await sh.toCases('t1', { ids: ['s1'] }, a); const c = db('testCase').at(-1); const { _decisionDate: _d, ...rest } = c.input; return { input: rest, kept: made.kept, expected: c.expectations.map((e: any) => e.path) };
+}
+const X = '••••';
+const table = (rules: any[], inputs: any[] = [{ name: 'product', label: 'Product name' }], o: any = {}) => ({ inputs, outputs: [{ name: 'message', label: 'Phone, email or name' }], rules, hitPolicy: 'FIRST_MATCH', ...o });
+
+test('a label, a message or a note that holds the word is no rule that reads the field', async () => {
+  const who = { name: 'Ann Lee', phone: '0812', email: 'a@x', product: 'x' }; const hidden = { name: X, phone: X, email: X, product: 'x' };
+  const rules = [{ inputs: ['= name'], outputs: ['Call the phone number'], note: 'name' }, { inputs: ['x'], outputs: ['by email'] }, { inputs: ['-'], outputs: ['"name"'] }];
+  assert.deepEqual(await kept('DECISION_TABLE', table(rules), who, { answer: { ok: 1, name: 'Ann Lee' } }), { input: hidden, kept: [], expected: ['ok'] });
+  assert.deepEqual((await kept('SCRIPT', { source: '// input.phone and the input as a whole\nconst m = "the input has no name, email";\nreturn { ok: input.product === "x", m }' }, who, { answer: { ok: 1, email: 'a@x' } })), { input: hidden, kept: [], expected: ['ok'] });
+  assert.deepEqual((await kept('RULE_FLOW', { nodes: [{ id: 'i', type: 'input', data: { label: 'Name and phone' } }, { id: 's', type: 'setValues', data: { description: 'email', fields: [{ name: 'phone', value: 'x' }] } }], edges: [] }, who)).input, hidden);
+  // what the product answers under such a name is its own result, not the applicant's
+  assert.deepEqual((await kept('DECISION_TABLE', { ...table([]), outputs: [{ name: 'product_name' }] }, who, { answer: { product_name: 'Gold' }, ours: { product_name: 'Gold' } })).expected, ['product_name']);
+});
+
+test('a field stays where a rule reads it, in whatever way', async () => {
+  const who = { name: 'Ann', phone: '08', email: 'a@x', address: { city: 'BKK', street: 'Rama 4' }, contacts: [{ name: 'Bob', phone: '09', age: 5 }] }; const stays = async (type: string, d: any, rule?: any) => (await kept(type, d, who, { rule })).kept;
+  assert.deepEqual(await stays('DECISION_TABLE', table([{ inputs: ['x'], outputs: ['name'], more: [{ name: 'address.city', cell: 'BKK' }], or: [{ when: { phone: '!NULL' } }] }])), ['address.city', 'name', 'phone']);
+  assert.deepEqual(await stays('DECISION_TABLE', table([{ inputs: ['WHERE phone = 09; age > 3; COUNT > 0'], outputs: ['x'] }], [{ name: 'count:contacts' }])), ['contacts.phone']);
+  assert.deepEqual(await stays('DECISION_TABLE', table([], [])), []); assert.deepEqual(await stays('DECISION_TABLE', { rules: [] }, { inputSchema: { properties: { email: { type: 'string' } } } }), ['email']);
+  assert.deepEqual(await stays('DECISION_TREE', { root: { type: 'if', conditions: [{ field: 'phone', op: '=', value: 'name' }], then: { type: 'then', outputs: { email: 'x' } } } }), ['phone']);
+  assert.deepEqual(await stays('SCORECARD', { name: 'phone', attributes: [{ name: 'email', bands: [] }] }), ['email']); assert.deepEqual(await stays('LOOKUP', { primaryKey: 'phone', rows: [{ phone: '08', name: 'x' }] }), ['phone']);
+  assert.deepEqual(await stays('FORMULA', { lines: [{ name: 'a', expr: 'IF(LEN(address.city) > 0, "name", 0)' }, { name: 'b', expr: 'SUM(contacts, "age")' }, { name: 'c', table: { kind: 'points', attrs: [{ word: 'email', bins: [] }] } }] }), ['address.city', 'email']);
+  assert.deepEqual(await stays('FORMULA', { source: 'input.phone ? "name" : email' }), ['email', 'phone']);
+  assert.deepEqual(await stays('SCRIPT', { source: 'const { name: n, email = "" } = input; const c = input.address?.["city"].trim(); return { ok: n + email + c }' }), ['address.city', 'email', 'name']);
+  assert.deepEqual(await stays('SCRIPT', { source: 'return { ok: input.contacts.map(c => c.phone), x: `${input.email}` }' }), ['contacts.name', 'contacts.phone', 'email']);
+  assert.deepEqual(await stays('RULE_FLOW', { nodes: [{ id: 'i', type: 'input' }, { id: 'a', type: 'assign', data: { target: 'name', expression: 'input.phone + 1' } }, { id: 'h', type: 'http', data: { url: 'https://x.test/{{input.email}}' } }], edges: [] }), ['email', 'phone']);
+});
+
+test('a rule that a flow hands the request to is asked, and so is the word people see', async () => {
+  const flow = { nodes: [{ id: 'i', type: 'input' }, { id: 'r', type: 'ruleCall', data: { ruleSlug: 'p2/far' } }], edges: [] }; const who = { applicant: { mobile: '08', full_name: 'Ann' }, phone: '09' };
+  const run = async (definition: any) => (await kept('RULE_FLOW', flow, who, { also: () => { db('rule').push({ id: 'far', slug: 'far', alias: null, projectId: 'p2', topicId: null, name: 'Far', type: 'FORMULA', status: 'DRAFT', version: 1, definition }); db('vocabularyTerm').push({ id: 'w', projectId: 'p2', term: 'the mobile', path: 'applicant.mobile', aggregate: null, deletedAt: null }, { id: 'c', projectId: 'p2', term: 'named', path: '@named', aggregate: { fn: 'count', list: 'people[]', where: { field: 'full_name', cell: '!NULL' } }, deletedAt: null }); } })).kept;
+  assert.deepEqual(await run({ lines: [{ name: 'x', expr: 'LEN(the mobile)' }] }), ['applicant.mobile']); assert.deepEqual(await run({ lines: [{ name: 'x', expr: 'Score + 1' }] }), []);
+});
+
+test('what a model takes stays as it was sent; the rest of the personal data does not', async () => {
+  const who = { months_at_address: 24, phone_age: 12, name: 'Ann', home_phone: 5551234 }; const run = async (version: any, d: any = { model: 'pd' }, config = {}) => kept('MODEL_CALL', d, who, { also: () => { db('model').push({ id: 'm1', slug: 'pd', projectId: 'p1', config }); db('modelVersion').push({ id: 'mv', modelId: 'm1', version: 1, status: 'PUBLISHED', ...version }); } });
+  const a = await run({ config: { features: ['months_at_address', 'risk'] }, report: { inputs: [{ name: 'phone_age' }] } }); assert.deepEqual(a, { input: { ...who, name: X, home_phone: X }, kept: ['months_at_address', 'phone_age'], expected: ['ok'] });
+  assert.deepEqual((await run({ config: { features: ['age_of_phone'] } }, { model: 'pd' }, { inputMap: { age_of_phone: 'phone_age' } })).kept, ['phone_age']); assert.deepEqual((await run({ config: {} }, { model: 'pd', fields: ['phone_age'] })).kept, ['phone_age']);
+  assert.deepEqual((await run({ config: {}, report: {} })).kept, Object.keys(who).sort());   // nobody wrote down what it takes
+});
+
+test('where a step takes the whole request nothing is hidden, and the answer names the personal fields that stay', async () => {
+  const who = { months_at_address: 24, applicant: { name: 'Ann', phone: '' }, Score: 1 }; const all = ['applicant.name', 'months_at_address'];
+  for (const [type, d] of [['AI_AGENT', { prompt: 'Judge it' }], ['NEXT_BEST_OFFER', { setId: 'o' }], ['SCRIPT', { source: 'return await DR.solve("x", input)' }], ['SCRIPT', { source: 'const { Score, ...rest } = input; return rest' }], ['SCRIPT', { source: 'return { ok: input[key] }' }], ['SCRIPT', { source: 'return { ...input }' }],
+    ['FORMULA', { lines: [{ name: 'side', expr: 'ASSIGN("test", customer, "A", 50, "B", 50)' }] }], ['RULE_FLOW', { nodes: [{ id: 'i', type: 'input' }, { id: 'n', type: 'nextBestOffer', data: { setId: 'o' } }], edges: [] }]] as any) { const got = await kept(type, d, who); assert.deepEqual([got.input, got.kept], [who, all], `${type} ${JSON.stringify(d)}`); }
+});
+
+test('a case that says when it was decided is decided on the day it was here', () => {
+  const zone = process.env.TZ; process.env.TZ = 'Asia/Bangkok'; const day = (at: string, input: any = {}) => (onItsDay({ input, expected: {}, at }).input as any)._decisionDate;
+  try { assert.deepEqual(['2025-03-01T18:00:00Z', '2025-03-01T09:00:00Z', '2025-03-01', '2025-03-01T23:30:00', 'soon'].map(x => day(x)), ['2025-03-02', '2025-03-01', '2025-03-01', '2025-03-01', undefined]); assert.equal(day('2025-03-01T18:00:00Z', { _decisionDate: '2024-01-01' }), '2024-01-01'); }
+  finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
 });

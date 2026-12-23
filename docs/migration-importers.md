@@ -6,9 +6,9 @@ API (tenant-scoped, signed in): `/migrate/...`.
 | Call | What it does |
 |---|---|
 | `GET /migrate/importers` | Importers, whether each is built, and its format assumptions |
-| `POST /migrate/preview` `{ base64 \| text, fileName, importer?, fieldMap? }` | Reads the file; returns the mapping report and what would be made. Creates nothing |
-| `POST /migrate/import` (same body, `name?`) | Creates a project: words, reason codes, a steps topic, reference tables. The report is kept on the topic |
-| `POST /migrate/topics/:id/compare` `{ cases: [{ name, input, expected }] }` | Runs every case through the topic, compares with the expected values, saves the cases as topic test cases, returns the match rate by case group and field |
+| `POST /migrate/preview` `{ base64 \| text, fileName, importer?, fieldMap? }` | Reads the file; returns the mapping report and what would be made. Creates nothing. Not for viewers; a person may have one file read and three waiting, the next answers 429 |
+| `POST /migrate/import` (same body, `name?`) | Creates a project: words, reason codes, a steps topic, reference tables. The report is kept on the topic. A file without a decision table makes no project |
+| `POST /migrate/topics/:id/compare` `{ cases: [{ name, input, expected, at? }] }` | Runs every case through the topic, compares with the expected values, saves the cases as topic test cases, returns the match rate by case group and field. A case with `at` is decided on that day, unless its input names a decision date |
 | `GET /migrate/topics/:id/dmn` | The topic's decision tables and calculations as DMN 1.3 (download) |
 | `GET /migrate/ai` · `POST /migrate/ai/suggest` | AI-assisted field mapping through the workspace's configured model only. Hosted cloud models are refused; with no in-house model the answer is "No AI model connected" |
 | `GET /migrate/templates` · `POST /migrate/templates/:key/create` | Template gallery; creates a project from a template, runs its tests and adds its decision API |
@@ -16,11 +16,22 @@ API (tenant-scoped, signed in): `/migrate/...`.
 ## Excel workbook of decision tables (built)
 
 - `.xlsx`, `.xlsm` and `.csv`. `excel.ts` turns the file into a list of sheets first, so `parse` reads text like every other importer.
-- One table for each block of rows; IF / THEN (or Condition / Action, Input / Output) above the columns say which are asked and which are given, else it is guessed and marked `partial`.
-- The preview has `tables`, one entry for each table with its columns. Send `fieldMap: { "tables": { "<key>": { "roles": ["if", "then", "note", "skip", …], "hitPolicy": "FIRST" | "COLLECT" } } }` to put a guess right.
+- One table for each block of rows, also side by side with an empty column between them, or under each other without an empty row. Two rows of names are read as one. IF / THEN (or Condition / Action, Input / Output) above the columns say which are asked and which are given, else it is guessed and marked `partial`.
+- The preview has `tables`, one entry for each table with its columns. Send `fieldMap: { "tables": { "<key>": { "roles": ["if", "then", "note", "skip", …], "hitPolicy": "FIRST" | "COLLECT" } } }` to put a guess right. `null` in `roles` means that the person did not choose: the guess stays, and stays marked as one.
+- A column under IF asks, whatever its name. "Line", "ID" or "Reference" is a note only where it numbers the lines, and a remark is a note; what is not plain is marked as a guess.
 - What a cell may say is listed in the [user guide](user-guide.md#bring-in-rules-from-excel). A cell that cannot be read is `unmapped` with its address in the sheet; a date among numbers is reported, because Excel makes one of "1-5".
+- Each text is tried on the table engine while the file is read, so "A+" or "Owner/Partner" is asked for as it is written. A text that could mean something else (a grid, a blank under a value, a name that is not a column) is `partial` with the reason.
+- A formula typed as text is worked out for each request: `Income * 5`, `MIN(Income * 5, 50000)`, `IF(Grade = "A", 5, 1)`, also after a comparison (`<= ROUND(Income * 0.4, 0)`). It may use the columns of the workbook and the functions listed on the import page. Write numbers in it without a comma for the thousands, and texts in quotes. A formula that cannot be worked out is `unmapped` and is not a silent text. `DAYS`, `MONTHS` and `YEARS` count from the first day to the second.
+- A cell with a formula of Excel gives its last value, also 0 and FALSE. An error, or a formula without a kept value, is `unmapped`. A number counts as Excel shows it to 15 digits; a number format that adds zeros or a sign in front (`00000`, `">="0`) is read with the number.
+- A range of days may be written `2025-01-01 to 2025-12-31`, `01/01/2025 - 31/12/2025` or with the name of the month. A month alone, a year of two digits and a time of day are reported.
+- Reported as `partial`, because the file may mean something else: "n/a" as any value, "*" in a text, "A and B", "A to C", percentages beside plain numbers, a cell merged over several columns, crossed-out cells, and lines below "Else".
+- A column has one data path in the whole workbook, in capitals or not. A path given as `Income [applicant.income]` wins.
+- A table runs after the tables whose results it asks for, compares with or works out from.
 - Columns named "Expected …" make a sheet of test cases. They are run at import, and `/migrate/topics/:id/compare` takes such a file as `{ base64, fileName }`.
-- Limits: 60 sheets, 5,000 rows in a sheet, 120 columns.
+  A column named "Decided", "Decided at" or "Decision time" says when a case was decided (`at`) and is no input. A case whose name is only its row number carries `counted: true`.
+  In a file of old decisions a cell that cannot be read stops the file, and the message names the cell.
+- Limits: 60 sheets, 5,000 rows in a sheet, 120 columns, 250,000 cells (merged ones count), 20 MB unpacked. They are checked before the workbook is opened.
+- `.csv` may use a comma, a semicolon or a tab, in UTF-8, UTF-16 or the Thai code page of Excel.
 
 ## Adding an importer
 

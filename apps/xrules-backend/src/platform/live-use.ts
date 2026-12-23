@@ -9,9 +9,9 @@ import { resolveRef } from './scope.js';
 import { runnable } from './served.js';
 
 type Kind = 'rule' | 'flow';
-type Ref = { kind: Kind; ref: string };
+export type Ref = { kind: Kind; ref: string };
 /** An approved rule or flow as it runs for a product: its content, and the project its names are looked up from. */
-type Body = { kind: Kind; id: string; name: string; type: string; projectId: string; content: any; vars?: any };
+export type Body = { kind: Kind; id: string; name: string; type: string; projectId: string; content: any; vars?: any };
 type Product = { id: string; projectId: string; label: string; where: string; removed: boolean };
 type Call = Ref & { product: Product; by: string; from: string; target: { id: string; projectId: string; slug: string } };
 
@@ -19,13 +19,16 @@ const required = async (projectId: string) => (await import('../services/governa
 const quote = (s: any) => `"${s}"`;
 
 // ---------------------------------------------------------------- what a rule or a flow calls
-/** The names a script gives to DR.solve. One it works out (from a variable, a map) is not in the call: then every text in the script may be it. */
-function solved(source: string, vars: any): string[] {
-  const code = source.replace(/(["'])(?:\\.|(?!\1)[^\\\n])*\1|`(?:\\.|[^\\`])*`|(?<!\\)\/\/[^\n]*|\/\*[\s\S]*?\*\//g, m => (m[0] === '/' ? ' ' : m));   // a call in a comment is none
+/** A script without its comments. */
+export const uncommented = (source: string) => source.replace(/(["'])(?:\\.|(?!\1)[^\\\n])*\1|`(?:\\.|[^\\`])*`|(?<!\\)\/\/[^\n]*|\/\*[\s\S]*?\*\//g, m => (m[0] === '/' ? ' ' : m));
+/** The names a script gives to DR.solve, and whether that is all of them. One it works out (from a variable, a map) is not in the call: then every
+ *  text in the script may be it, and so may a name that stands nowhere (put together, or sent with the request). A call in a comment is none. */
+function solved(source: string, vars: any): { names: string[]; sure: boolean } {
+  const code = uncommented(source);
   const plain = [...code.matchAll(/\bDR\s*\.\s*solve\s*\(\s*(["'`])([\w\-/]+)\1\s*[,)]/g)].map(m => m[2]);
-  const uses = (code.match(/\bsolve\b/g) || []).length; if (uses <= plain.length) return plain;
+  const uses = (code.match(/\bsolve\b/g) || []).length; if (uses <= plain.length) return { names: plain, sure: true };
   const texts = [...code.matchAll(/["'`]([\w\-/]+)["'`]/g), ...JSON.stringify(vars ?? null).matchAll(/"([\w\-/]+)"/g)].map(m => m[1]);
-  return [...plain, ...texts];
+  return { names: [...plain, ...texts], sure: false };
 }
 /** Every step of services/flow-runtime.service.ts that runs a rule or a flow by name. */
 function inGraph(graph: any): Ref[] {
@@ -39,10 +42,44 @@ function inGraph(graph: any): Ref[] {
   }
   return out;
 }
-function callsIn(b: Body): Ref[] {
-  if (b.kind === 'flow') return inGraph(b.content);
-  if (b.type === 'RULE_FLOW') return inGraph(b.content?.graph || b.content);
-  return b.type === 'SCRIPT' ? [...new Set(solved(String(b.content?.source ?? ''), b.vars))].map(ref => ({ kind: 'rule' as const, ref })) : [];
+export const graphOf = (b: Body): any => (b.kind === 'flow' ? b.content : b.type === 'RULE_FLOW' ? b.content?.graph || b.content : null);
+export function callsIn(b: Body): Ref[] {
+  const graph = graphOf(b); if (graph) return inGraph(graph);
+  return b.type === 'SCRIPT' ? [...new Set(solved(String(b.content?.source ?? ''), b.vars).names)].map(ref => ({ kind: 'rule' as const, ref })) : [];
+}
+/** The products a step graph decides with; null = one that only the request names (a gateway). */
+const productsIn = (graph: any): (string | null)[] => (graph?.nodes ?? []).flatMap((n: any) => {
+  const d = n?.data || {}, type = String(n?.type || d.kind || '').toLowerCase(); if (type === 'routeproduct' || (type === 'condition' && (d.branches || []).some((x: any) => x?.product))) return [null];
+  return type === 'topiccall' || (type === 'decisionengine' && !['rules', 'scorecard'].includes(d.mode)) ? [d.topicId || d.topic ? String(d.topicId || d.topic) : null] : []; });
+
+// ---------------------------------------------------------------- what a test run of a product runs
+/** What the working copy of a product runs: its steps and flows, and what those call, however deep. Names are looked up as the run does it, from the
+ *  project of the caller; a called rule runs its working copy, a called flow its published graph. sure = every call could be worked out; if not, any
+ *  rule of the product may be called, so all of them are given. steps: what the product runs itself. into: whose calls are followed (all). */
+export async function draftRuns(topicId: string, into: (b: Body) => boolean = () => true): Promise<{ bodies: Body[]; steps: Set<Body>; sure: boolean }> {
+  const bodies: Body[] = [], queue: Body[] = [], seen = new Set<string>(), found = new Map<string, Promise<any>>(); let sure = true;
+  const add = (b: Body, how = '') => { const key = `${b.kind}:${b.id}${how}`; if (!seen.has(key)) { seen.add(key); bodies.push(b); queue.push(b); } };
+  const ofRule = (r: any): Body => ({ kind: 'rule', id: r.id, name: r.name, type: String(r.type), projectId: r.projectId, content: r.definition, vars: r.ruleVariables }); let idle: any[] = [];
+  const product = async (id: string) => {
+    if (seen.has(`topic:${id}`)) return; seen.add(`topic:${id}`); const t = await prisma.topic.findFirst({ where: { id, deletedAt: null } }); if (!t) return;
+    const where = { topicId: id, projectId: t.projectId, status: { not: 'ARCHIVED' as any } }; const [rules, flows] = await Promise.all([prisma.rule.findMany({ where }), prisma.flow.findMany({ where })]); const inStep = runnable(t);
+    for (const r of rules) if (inStep(r.id)) add(ofRule(r)); if (id === topicId) idle = rules.filter(r => !inStep(r.id));
+    for (const f of flows) add({ kind: 'flow', id: f.id, name: f.name, type: 'FLOW', projectId: f.projectId, content: f.graph });
+  };
+  await product(topicId); const steps = new Set(bodies);
+  for (let b = queue.shift(); b; b = queue.shift()) {
+    if (!into(b)) continue; const graph = graphOf(b);
+    for (const id of graph ? productsIn(graph) : []) if (id) await product(id); else sure = false;
+    if (b.type === 'SCRIPT' && !solved(String(b.content?.source ?? ''), b.vars).sure) sure = false;
+    if (!sure) idle.splice(0).forEach(r => add(ofRule(r)));
+    for (const { kind, ref } of callsIn(b)) {
+      const key = `${b.projectId}|${kind}|${ref}`; let get = found.get(key); if (!get) found.set(key, get = resolveRef<any>(kind, b.projectId, ref).catch(() => null)); const x = await get; if (!x) continue;   // nothing by that name: the run fails there
+      if (kind === 'rule') { add(ofRule(x)); continue; }
+      if (seen.has(`flow:${x.id}|called`)) continue; const v = await prisma.flowVersion.findFirst({ where: { flowId: x.id, status: 'PUBLISHED' }, orderBy: { version: 'desc' }, select: { graph: true } });
+      if (v) add({ kind: 'flow', id: x.id, name: x.name, type: 'FLOW', projectId: x.projectId, content: v.graph }, '|called');
+    }
+  }
+  return { bodies, steps, sure };
 }
 
 // ---------------------------------------------------------------- what runs for the live products

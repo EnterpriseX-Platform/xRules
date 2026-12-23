@@ -119,7 +119,7 @@ To see who changed a rule and who approved it, open **Audit**, **Change history*
 For a workbook in which each table is a block of rows with column names above it.
 
 1. Open **Projects**, then **Import rules**, and drop the workbook. It is read at once and nothing is made yet.
-2. Under **Tables**, look at the ones marked **Conditions and results are guessed**. Set each column to **Condition**, **Result**, **Note** or **Left out**. To avoid the guess, write IF and THEN above the columns in the workbook.
+2. Under **Tables**, look at the ones marked **Conditions and results are guessed**. Set each column to **Condition**, **Result**, **Note** or **Left out**. The mark goes away once every guessed column is set, also where the guess was right. To avoid the guess, write IF and THEN above the columns in the workbook.
 3. Read the **Mapping report**. **Unmapped** names each cell that could not be read, such as "> 30 days", and why. Correct it in the workbook and drop the file again.
 4. Press **Create project**. Every table becomes a step of one product, in the order in which they use each other's results.
 
@@ -141,9 +141,9 @@ What a condition cell may say:
 Before a product takes over from another system, let both decide the same requests. The old system goes on deciding; what XRules answers is only compared, sends nothing and is not counted as a live decision.
 
 1. Have the product approved. Open it, then **…**, **Beside the old system**, and press **Start**. If the old system uses other names or codes, fill them in: "RESULT_CD" is "decision", "A = Approve, D = Decline".
-2. Get the requests in. Either the old system sends each decision to the address on the page, or you press **Upload old decisions** and drop an Excel or CSV file.
+2. Get the requests in. Either the old system sends each decision to the address on the page, or you press **Upload old decisions** and drop an Excel or CSV file. Give the time of each decision in a column named Decided. Each request is answered with the rule lines valid on that day; without a time it counts as decided when you upload it.
 3. **What differs** groups the differences. Open a request to see its data and both answers.
 4. Say who is right, for one request or for all with the same difference: **XRules is right**, **The old system is right** (it stays under **To fix**) or **Accept the difference**, with the reason.
-5. For what has to be fixed, choose **Add to test cases**, change the rule and have it approved. Then press **Run differences again**.
+5. For what has to be fixed, choose **Add to test cases**, change the rule and have it approved. Then press **Run differences again**. A test case made from a request stays when the request is removed, and everybody who can open the project sees it. Personal data that no rule reads is hidden in it, and the page names what stays.
 
 **Download differences** gives the list as a workbook, without the data of the requests. Requests are kept for 90 days after they came in, unless you choose another number under **Names and words**.

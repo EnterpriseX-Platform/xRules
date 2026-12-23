@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { projectScope, refsInGraph, resolveRef } from './scope.js';
 // Test cases for every target (rule, decision flow, API operation), suites, the publish gate
 // and the nightly run. Cases run against the DRAFT — the thing that is about to be published.
@@ -6,14 +7,16 @@ import { NotFoundError, ValidationError, AppError } from '../utils/errors.js';
 import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import type { Ctx } from '../services/access.service.js';
-import { stable } from '../services/live-version.js';
+import { contentOf, stable } from '../services/live-version.js';
 import { runArtifact } from './runner.js';
 import { sendsWhat } from './reach-out.js';
+import { runnable } from './served.js';
 import { enqueue, registerHandler, outbox } from './queue.js';
 
 export interface Expectation { kind: 'status' | 'equals' | 'has_finding' | 'no_finding' | 'max_ms'; path?: string; value?: any; code?: string; severity?: string }
 
-const read = (o: any, path = '') => path.replace(/^\$\.?/, '').split('.').filter(Boolean).reduce((a, k) => a?.[k], o);
+/** The value at a path. A result may have a dot in its own name ("Max._limit"): that name comes first. */
+const read = (o: any, path = '') => { const p = path.replace(/^\$\.?/, ''); return p && o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, p) ? o[p] : p.split('.').filter(Boolean).reduce((a, k) => a?.[k], o); };
 
 const CODE = /^[A-Za-z]{1,4}\d{2,}$/;
 const tokens = (x: any): string[] => (Array.isArray(x) ? x.flatMap(tokens) : String(x ?? '').split(/[\s,:;|]+/).filter(Boolean)) as string[];
@@ -111,12 +114,34 @@ export async function runCase(caseId: string, user?: AuthUser) {
   if (user) { if (!c.projectId) throw new NotFoundError('Test case'); await assertProjectAccess(c.projectId, user); }
   return runSaved(c, user?.userId);
 }
-/** Run a case and keep its result; who may run it was asked before. */
-async function runSaved(c: any, userId?: string) {
+/** What the cases of a product run, each with a mark of its content now: the steps, the flows, and its rules that those call.
+ *  The mark is kept with the result, so that a result from before a change is not taken for one of the change. */
+async function ranBy(topicId: string): Promise<Record<string, string>> {
+  const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) return {};
+  const where = { topicId, projectId: t.projectId, status: { not: 'ARCHIVED' as any } };
+  const [rules, flows] = await Promise.all([prisma.rule.findMany({ where }), prisma.flow.findMany({ where, select: { id: true, graph: true } })]);
+  // a rule that no step holds runs when a step calls it, by whatever name; when a call cannot be worked out, any of them may
+  const inStep = runnable(t); let run = rules; if (rules.some(r => !inStep(r.id))) { const ran = new Set((await (await import('./live-use.js')).draftRuns(t.id)).bodies.map(b => b.id)); run = rules.filter(r => ran.has(r.id)); }
+  const mark = (v: any) => crypto.createHash('sha1').update(JSON.stringify(stable(v))).digest('hex').slice(0, 16);
+  return Object.fromEntries([...run.map(r => [r.id, mark(contentOf(r))]), ...flows.map(f => [f.id, mark(f.graph)])]);
+}
+/** The cases of a product as the tests of some of its rules and flows. `runs`: the ones the product runs at all. `old`: how many cases have no
+ *  result on these as they are now. */
+export async function productCases(topicId: string, itemIds: string[]) {
+  const marks = await ranBy(topicId); const runs = itemIds.filter(id => marks[id]); const where = { deletedAt: null, targetType: 'topic', targetId: topicId };
+  const cases = await prisma.testCase.findMany({ where, select: { id: true, lastStatus: true } });
+  const now = new Set((!runs.length ? cases : await prisma.testCase.findMany({ where: { ...where, AND: runs.map(id => ({ lastResult: { path: ['ranOn', id], equals: marks[id] } })) }, select: { id: true } })).map(c => c.id));
+  const fresh = cases.filter(c => now.has(c.id) && c.lastStatus && c.lastStatus !== 'PENDING');
+  return { runs: new Set(runs), total: cases.length, old: cases.length - fresh.length, passed: fresh.filter(c => c.lastStatus === 'PASS').length };
+}
+/** Run a case and keep its result; who may run it was asked before. `ranOn`: read once for a run of many, before the first, so that an edit
+ *  meanwhile leaves results that count as old. */
+async function runSaved(c: any, userId?: string, ranOn?: Record<string, string>) {
+  if (c.targetType === 'topic') ranOn ??= await ranBy(c.targetId);
   const exps: Expectation[] = (c.expectations as any) || (c.expected ? [{ kind: 'equals', path: '$', value: c.expected }] : []);
   const r = await execute(c, userId);
   const { checks, pass } = judge(exps, r);
-  const lastResult = { at: new Date().toISOString(), status: r.status, ms: r.ms, checks, output: r.body };
+  const lastResult = { at: new Date().toISOString(), status: r.status, ms: r.ms, checks, output: r.body, ...(ranOn && { ranOn }) };
   await prisma.testCase.update({ where: { id: c.id }, data: { lastStatus: r.error ? 'ERROR' : pass ? 'PASS' : 'FAIL', lastResult: lastResult as any } });
   return { id: c.id, name: c.name, pass, ...lastResult };
 }
@@ -149,7 +174,8 @@ async function assertTarget(targetType: string, targetId: string, user: AuthUser
 export async function runForTarget(targetType: string, targetId: string, userId?: string, by = userId) {
   const cases = userId && !(await assertTarget(targetType, targetId, { userId } as AuthUser)) ? [] : await casesFor(targetType, targetId);
   const results = []; const startedAt = new Date().toISOString();
-  for (const c of cases) results.push(await runSaved(c, by));
+  const ranOn = targetType === 'topic' ? await ranBy(targetId) : undefined;
+  for (const c of cases) results.push(await runSaved(c, by, ranOn));
   await recordRun(targetType, targetId, userId, startedAt, results);
   return { total: results.length, passed: results.filter(r => r.pass).length, results };
 }
@@ -232,8 +258,9 @@ export async function startRun(targetType: string, targetId: string, userId?: st
   (async () => {
     const results: any[] = [];
     try {
+      const ranOn = targetType === 'topic' ? await ranBy(targetId).catch(() => undefined) : undefined;   // each case then asks again and says what is wrong
       for (const c of cases) {
-        try { const r = await runSaved(c, userId); results.push(r); if (r.pass) st.passed++; } catch (e: any) { st.error = String(e?.message || e); results.push({ id: c.id, name: c.name, pass: false, checks: [{ ok: false, message: `error ${st.error}` }] }); }
+        try { const r = await runSaved(c, userId, ranOn); results.push(r); if (r.pass) st.passed++; } catch (e: any) { st.error = String(e?.message || e); results.push({ id: c.id, name: c.name, pass: false, checks: [{ ok: false, message: `error ${st.error}` }] }); }
         st.done++;
       }
     } finally {
@@ -378,7 +405,8 @@ export async function runSuite(suiteId: string, user: AuthUser | null) {
   const run = await prisma.testRun.create({ data: { testSuiteId: suiteId, status: 'RUNNING', startedAt: new Date() } });
   const own = await prisma.project.findMany({ where: { workspace: { projects: { some: { id: suite.projectId } } } }, select: { id: true } });
   const cases = await prisma.testCase.findMany({ where: { suiteIds: { has: suiteId }, projectId: { in: own.map(p => p.id) } } });
-  const results = []; for (const c of cases) results.push(await runSaved(c, user?.userId));
+  const on = new Map<string, Record<string, string>>(); for (const c of cases) if (c.targetType === 'topic' && c.targetId && !on.has(c.targetId)) on.set(c.targetId, await ranBy(c.targetId));
+  const results = []; for (const c of cases) results.push(await runSaved(c, user?.userId, on.get(String(c.targetId))));
   const passed = results.filter(r => r.pass).length;
   return prisma.testRun.update({ where: { id: run.id }, data: { status: passed === results.length ? 'SUCCESS' : 'FAILED', passed, failed: results.length - passed, totalRows: results.length, finishedAt: new Date(), coverage: { results } as any } });
 }

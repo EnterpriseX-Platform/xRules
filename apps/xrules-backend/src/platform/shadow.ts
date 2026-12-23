@@ -7,7 +7,11 @@ import { prisma } from '../config/database.js';
 import { AppError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEditItem, assertProjectAccess } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
+import { stable } from '../services/live-version.js';
 import { sameValue } from './migrate/index.js';
+import { getPath, isPersonalKey } from './sim-agg.js';
+import { uncommented } from './live-use.js';
+import { pathsOf } from '../services/expr.js';
 
 export type Pair = { theirs: string; ours: string; tolerance?: number; values?: Record<string, string> };
 export type Diff = { field: string; theirs: any; ours: any };
@@ -19,16 +23,27 @@ export type Verdict = typeof VERDICTS[number];
 const isPlain = (v: any) => !!v && typeof v === 'object' && !Array.isArray(v);
 /** { a: { b: 1 } } → { "a.b": 1 } */
 export const leaves = (o: any, at = ''): Record<string, any> => Object.entries(o || {}).reduce((a, [k, v]) => Object.assign(a, isPlain(v) ? leaves(v, `${at}${k}.`) : { [at + k]: v }), {} as Record<string, any>);
-const read = (o: any, p: string) => (isPlain(o) && Object.prototype.hasOwnProperty.call(o, p) ? o[p] : p.split('.').reduce((x: any, k) => (x === null || x === undefined ? undefined : x[k]), o));
-const numeric = (v: any) => v !== null && v !== '' && typeof v !== 'boolean' && !Array.isArray(v) && !isNaN(Number(v));
+const own = (o: any, k: string) => !!o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
+/** A result and the name it has in the answer: as it is written, else the one name that differs in capital letters only. */
+function find(o: any, p: string): [name: string, value: any] {
+  const v = own(o, p) ? o[p] : p.split('.').reduce((x: any, k) => (own(x, k) ? x[k] : undefined), o); if (v !== undefined) return [p, v];
+  const all = leaves(o); const like = own(all, p) ? [p] : Object.keys(all).filter(k => k.toLowerCase() === p.toLowerCase());
+  return like.length === 1 ? [like[0], all[like[0]]] : [p, undefined];
+}
+const numeric = (v: any) => (typeof v === 'number' || typeof v === 'string') && String(v).trim() !== '' && !isNaN(Number(v));
+/** Two numbers are the same up to what a computer loses in a calculation, and up to what a person allowed. */
+const near = (a: number, b: number, by = 0) => Math.abs(a - b) <= by + (Number.isInteger(a) && Number.isInteger(b) ? 0 : 1e-9 * Math.max(1, Math.abs(a)));
+/** One item of a list as a text: 1 and "1" are the same, and the order of the keys of an object says nothing. */
+const texts = (v: any): any => (Array.isArray(v) ? v.map(texts) : isPlain(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, texts(x)])) : String(v ?? ''));
+const asText = (v: any): string => { const t = texts(v); return typeof t === 'string' ? t : JSON.stringify(stable(t)); };
 /** What differs. Every value the old system gave is compared; a blank one asks for a blank one. */
 export function compareAnswers(theirs: any, ours: any, pairs: Pair[] = [], ignore: string[] = []): Diff[] {
   const out: Diff[] = [];
   for (const [field, was] of Object.entries(leaves(theirs))) {
-    if (ignore.includes(field)) continue; const p = pairs.find(x => x.theirs === field); const got = read(ours, p?.ours || field);
+    if (ignore.includes(field)) continue; const p = pairs.find(x => x.theirs === field); const [, got] = find(ours, p?.ours || field);
     const want = p?.values && was !== null && was !== undefined && Object.prototype.hasOwnProperty.call(p.values, String(was)) ? p.values[String(was)] : was;
-    const same = Array.isArray(want) && Array.isArray(got) ? JSON.stringify([...want].map(String).sort()) === JSON.stringify([...got].map(String).sort())
-      : p?.tolerance && numeric(want) && numeric(got) ? Math.abs(Number(want) - Number(got)) <= p.tolerance + 1e-9 : sameValue(field, got, want);
+    const same = Array.isArray(want) && Array.isArray(got) ? JSON.stringify(want.map(asText).sort()) === JSON.stringify(got.map(asText).sort())
+      : numeric(want) && numeric(got) ? near(Number(want), Number(got), p?.tolerance) : sameValue(field, got, want);
     if (!same) out.push({ field, theirs: was ?? null, ours: got === undefined ? null : got });
   }
   return out;
@@ -62,19 +77,27 @@ async function runOf(topicId: string) { const r = await prisma.shadowRun.findUni
 
 // ---- answering the same requests
 const pairsOf = (r: any): Pair[] => (Array.isArray(r.pairs) ? r.pairs : []);
+/** Rules count in days: the day here on which the old system decided, as "today" is in any other decision. */
+export const dayOf = (at: Date) => new Date(Date.UTC(at.getFullYear(), at.getMonth(), at.getDate()));
+/** A time as it was sent; a day alone is that day here. */
+export const timeOf = (v: any) => new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(v).trim()) ? `${String(v).trim()}T00:00:00` : v);
 /** The approved content, read once for a list of requests. asOf: the day the old system decided, so a line valid from a later
  *  date does not answer for it. */
 async function answering(topicId: string, projectId: string, userId?: string) {
   const { compileTopic } = await import('./topic-run.js'); const { rehearse } = await import('./reach-out.js'); const { underRecord } = await import('./decision-record.js'); const { callerText } = await import('./served.js');
   const c = await compileTopic(topicId, { serve: true }); const run = { projectId, ...(userId && { userId }) } as any;
-  return async (input: any, asOf: Date): Promise<{ ours: any; error: string | null; ms: number }> => {
+  return async (input: any, at: Date): Promise<{ ours: any; error: string | null; ms: number }> => {
     const t0 = Date.now();
-    try { const r: any = await rehearse(new Set<string>(), () => underRecord(null, () => c.decide(input, { asOf, run }))); return { ours: r.output ?? {}, error: null, ms: Date.now() - t0 }; }
+    try { const r: any = await rehearse(new Set<string>(), () => underRecord(null, () => c.decide(input, { asOf: dayOf(at), run }))); return { ours: r.output ?? {}, error: null, ms: Date.now() - t0 }; }
     catch (e: any) { if (['NOT_PUBLISHED', 'NOT_FOUND'].includes(e?.code)) throw e; return { ours: null, error: callerText(e), ms: Date.now() - t0 }; }
   };
 }
 /** The database gives the keys of a kept object back in another order. */
 const sameDiffs = (a: Diff[], b: Diff[]) => { const say = (ds: Diff[]) => JSON.stringify((ds || []).map(d => [d.field, d.theirs ?? null, d.ours ?? null].map(v => (isPlain(v) ? Object.entries(leaves(v)).sort() : v)))); return say(a) === say(b); };
+/** What a person said about a difference holds as long as it is that difference. */
+const holds = (was: { diffs: any; error: string | null }, now: { same: boolean; diffs: Diff[]; error: string | null }) => !now.same && sameDiffs(now.diffs, was.diffs) && now.error === (was.error || null);
+const UNSAID = { verdict: null, note: null, verdictBy: null, verdictAt: null };
+const sameData = (a: any, b: any) => JSON.stringify(stable(a)) === JSON.stringify(stable(b));
 const inTurns = async <T, R>(xs: T[], n: number, fn: (x: T) => Promise<R>): Promise<R[]> => { const out: R[] = []; for (let i = 0; i < xs.length; i += n) out.push(...(await Promise.all(xs.slice(i, i + n).map(fn)))); return out; };
 /** Requests go once they have been here longer than their product keeps them, also after the end. Counted from when they came in:
  *  a file may hold decisions of last year. */
@@ -89,32 +112,40 @@ export async function record(topicId: string, body: any, by: { userId?: string }
   const items: Item[] = Array.isArray(body?.items) ? body.items : [body]; if (!items.length || items.length > MAX_ITEMS) throw new ValidationError(`Send 1 to ${MAX_ITEMS} requests at a time`);
   const soon = Date.now() + 86_400_000; const seen = new Set<string>();
   const rows = items.map((x, i) => {
-    const at = x?.at ? new Date(x.at) : new Date(); const n = items.length > 1 ? `Request ${i + 1}: ` : '';
+    const at = x?.at ? timeOf(x.at) : new Date(); const n = items.length > 1 ? `Request ${i + 1}: ` : '';
     if (!isPlain(x?.input)) throw new ValidationError(`${n}"input" is missing: the data the old system decided on`); if (!isPlain(x?.answer) || !Object.keys(x.answer).length) throw new ValidationError(`${n}"answer" is missing: what the old system answered`);
     if (isNaN(at.getTime()) || at.getTime() > soon) throw new ValidationError(`${n}"at" is not a time in the past`);
     const key = x.key === undefined || x.key === null || x.key === '' ? null : String(x.key).slice(0, 200); if (key && seen.has(key)) throw new ValidationError(`${n}the key ${key} stands there twice`); if (key) seen.add(key);
     return { key, at, input: x.input, theirs: x.answer };
   });
-  const answer = await answering(t.id, t.projectId, by.userId);
+  const answer = await answering(t.id, t.projectId, by.userId); const keys = rows.flatMap(x => x.key ?? []);
+  const before = new Map((keys.length ? await prisma.shadowAnswer.findMany({ where: { topicId: t.id, key: { in: keys } }, select: { key: true, input: true, theirs: true, diffs: true, error: true } }) : []).map(x => [x.key, x]));
   const kept = await inTurns(rows, 8, async x => {
     const a = await answer(x.input, x.at); const diffs = a.error ? [] : compareAnswers(x.theirs, a.ours, pairsOf(r), r.ignore);
-    const data = { at: x.at, input: x.input, theirs: x.theirs, ours: a.ours ?? Prisma.DbNull, diffs: diffs as any, same: !a.error && !diffs.length, error: a.error, ms: a.ms, comparedAt: new Date(), verdict: null, note: null, verdictBy: null, verdictAt: null };
-    const row = x.key ? await prisma.shadowAnswer.upsert({ where: { topicId_key: { topicId: t.id, key: x.key } }, create: { topicId: t.id, key: x.key, ...data }, update: data, select: { id: true } }) : await prisma.shadowAnswer.create({ data: { topicId: t.id, ...data }, select: { id: true } });
+    const data = { at: x.at, input: x.input, theirs: x.theirs, ours: a.ours ?? Prisma.DbNull, diffs: diffs as any, same: !a.error && !diffs.length, error: a.error, ms: a.ms, comparedAt: new Date() };
+    // sent again: it came in now, so it is kept as long as a new one; a request that says nothing new leaves alone what a person said
+    const was = x.key ? before.get(x.key) : undefined; const settled = !!was && sameData(was.input, x.input) && sameData(was.theirs, x.theirs) && holds(was, { ...data, diffs });
+    const row = x.key ? await prisma.shadowAnswer.upsert({ where: { topicId_key: { topicId: t.id, key: x.key } }, create: { topicId: t.id, key: x.key, ...data }, update: { ...data, createdAt: new Date(), ...(!settled && UNSAID) }, select: { id: true } }) : await prisma.shadowAnswer.create({ data: { topicId: t.id, ...data }, select: { id: true } });
     return { id: row.id, ...(x.key && { key: x.key }), same: data.same, ...(diffs.length && { differences: diffs }), ...(a.error && { error: a.error }) };
   });
   const same = kept.filter(k => k.same).length; return { kept: kept.length, same, different: kept.filter(k => !k.same && !k.error).length, failed: kept.filter(k => k.error).length, items: kept };
+}
+/** The day a request names itself, when it has come. */
+async function dayIn(input: any): Promise<string | undefined> {
+  const { decisionDateIn, toDate } = await import('../services/table-eval.js'); const d = toDate(decisionDateIn(input));
+  return d && +d <= Date.now() + 86_400_000 ? d.toISOString().slice(0, 10) : undefined;
 }
 /** A file of the old system's decisions, read into requests: input columns, and its answers under "Expected …" or a heading
  *  Results. Nothing is kept yet: the page sends them on in parts (take), so a long file neither runs into a time limit nor hides how far it is. */
 export async function readFile(topicId: string, body: { base64?: string; fileName?: string; at?: string }, user: AuthUser): Promise<{ items: Item[] }> {
   const t = await topicOf(topicId); await assertEditItem('topic', t.id, user); await runOf(t.id); if (!body.base64) throw new ValidationError('Choose a file');
-  const { casesFrom, workbookText, isWorkbook } = await import('./migrate/excel.js'); const buf = Buffer.from(body.base64, 'base64'); let cases: { name?: string; key?: string; at?: string; input: any; expected?: any; answer?: any }[];
+  const { casesFrom, workbookText, isWorkbook } = await import('./migrate/excel.js'); const buf = Buffer.from(body.base64, 'base64'); let cases: { name?: string; /** the name only counts the rows */ counted?: boolean; key?: string; at?: string; input: any; expected?: any; answer?: any }[];
   if (isWorkbook(buf, body.fileName)) cases = casesFrom(await workbookText(buf, body.fileName));
   else { try { const j = JSON.parse(buf.toString('utf8')); cases = Array.isArray(j) ? j : j.items || j.cases; if (!Array.isArray(cases)) throw 0; } catch { throw new ValidationError('The file is neither an Excel workbook, a CSV file nor a JSON list'); } }
   if (!cases.length) throw new ValidationError('No request was found in the file'); if (cases.length > 20_000) throw new ValidationError(`The file has ${cases.length} requests. Send at most 20,000 at a time`);
-  const count = new Map<string, number>(); const named = cases.map(c => c.key ?? c.name).filter(Boolean).map(String); for (const n of named) count.set(n, (count.get(n) || 0) + 1);
-  // "Case 1" was made up here: only the numbers of the file itself may take the place of an earlier request
-  const items = cases.map(c => { const k = c.key ?? c.name; return { ...(k && !/^Case \d+$/.test(String(k)) && count.get(String(k)) === 1 && { key: String(k) }), ...((c.at || body.at) && { at: c.at || body.at }), input: c.input, answer: c.answer ?? c.expected }; });
+  const count = new Map<string, number>(); const nameOf = (c: typeof cases[number]) => c.key ?? (c.counted ? undefined : c.name); const named = cases.map(nameOf).filter(Boolean).map(String); for (const n of named) count.set(n, (count.get(n) || 0) + 1);
+  // "Case 1" was made up here, and the next file counts its rows from 1 again: only the numbers of the old system itself may take the place of an earlier request
+  const items = await Promise.all(cases.map(async c => { const k = nameOf(c); const at = c.at || (await dayIn(c.input)) || body.at; return { ...(k && !/^Case \d+$/.test(String(k)) && count.get(String(k)) === 1 && { key: String(k) }), ...(at && { at }), input: c.input, answer: c.answer ?? c.expected }; }));
   await audit(t.projectId, user, 'shadow.upload', t.id, { file: body.fileName || null, requests: items.length }); return { items };
 }
 /** Requests a person sends from the page. */
@@ -128,9 +159,7 @@ export async function again(topicId: string, body: { after?: string; all?: boole
   let same = 0; const answer = rows.length ? await answering(t.id, t.projectId, user.userId) : null!;
   await inTurns(rows, 8, async x => {
     const a = await answer(x.input, x.at); const diffs = a.error ? [] : compareAnswers(x.theirs, a.ours, pairsOf(r), r.ignore); const ok = !a.error && !diffs.length; if (ok) same++;
-    // what a person said about a difference holds as long as it is that difference
-    const kept = !ok && sameDiffs(diffs, x.diffs as any) && (a.error || null) === x.error;
-    await prisma.shadowAnswer.update({ where: { id: x.id }, data: { ours: a.ours ?? Prisma.DbNull, diffs: diffs as any, same: ok, error: a.error, ms: a.ms, comparedAt: new Date(), ...(!kept && { verdict: null, note: null, verdictBy: null, verdictAt: null }) } });
+    await prisma.shadowAnswer.update({ where: { id: x.id }, data: { ours: a.ours ?? Prisma.DbNull, diffs: diffs as any, same: ok, error: a.error, ms: a.ms, comparedAt: new Date(), ...(!holds(x, { same: ok, diffs, error: a.error }) && UNSAID) } });
   });
   return { done: rows.length, same, next: rows.length === 100 ? rows[99].id : null };
 }
@@ -169,7 +198,7 @@ export async function row(topicId: string, id: string, user: AuthUser) {
 /** Say who is right: about one request, or about every open request whose only difference is this one. */
 export async function settle(topicId: string, body: { ids?: string[]; pattern?: { field: string; side?: string | null; theirs?: string | null; ours?: string | null }; verdict: Verdict | null; note?: string; days?: any }, user: AuthUser) {
   const t = await topicOf(topicId); await assertEditItem('topic', t.id, user); if (body.verdict !== null && !VERDICTS.includes(body.verdict as any)) throw new ValidationError('Say who is right: ours, theirs or agreed');
-  const said = body.verdict ? { verdict: body.verdict, note: String(body.note || '').trim().slice(0, 1000) || null, verdictBy: user.email || user.userId, verdictAt: new Date() } : { verdict: null, note: null, verdictBy: null, verdictAt: null }; let n = 0;
+  const said = body.verdict ? { verdict: body.verdict, note: String(body.note || '').trim().slice(0, 1000) || null, verdictBy: user.email || user.userId, verdictAt: new Date() } : UNSAID; let n = 0;
   if (Array.isArray(body.ids) && body.ids.length) n = (await prisma.shadowAnswer.updateMany({ where: { topicId: t.id, same: false, id: { in: body.ids.slice(0, 500).map(String) } }, data: said })).count;
   else if (body.pattern?.field) {
     const p = body.pattern; const is = p.side ? Prisma.sql`${SIDE} = ${p.side}` : Prisma.sql`${SIDE} IS NULL AND d->>'theirs' IS NOT DISTINCT FROM ${p.theirs ?? null} AND d->>'ours' IS NOT DISTINCT FROM ${p.ours ?? null}`;
@@ -177,14 +206,176 @@ export async function settle(topicId: string, body: { ids?: string[]; pattern?: 
   } else throw new ValidationError('Choose the requests');
   await audit(t.projectId, user, 'shadow.settle', t.id, { verdict: said.verdict, note: said.note, requests: n, ...(body.pattern && { pattern: body.pattern }) }); return { requests: n };
 }
-/** Requests as test cases of the product: the answer that was found right is what is expected, in the words of the product. */
+// ---- which fields of a request the product reads
+/** paths: read from the request itself. near: read from what a step was handed, which may be a part of the request under another name.
+ *  whole: a step reads all of it. sides: what keeps an applicant on one side of a split; without it the whole request does.
+ *  makes: the results the rules name. */
+type Reads = { paths: Set<string>; near: Set<string>; whole: boolean; sides: Set<string>; makes: Set<string> };
+type Word = { term: string; path: string; aggregate: any };
+const pathOf = (p: any) => String(p).replace(/\[[^\]]*\]/g, '').replace(/\s*\.\s*/g, '.').replace(/^\.+|\.+$/g, '').trim();
+/** Is one the other, or a part of it? */
+const within = (a: string, b: string) => a === b || a.startsWith(`${b}.`);
+const LETTERS = '[\\p{L}_$][\\p{L}\\p{M}\\p{N}_$]*';
+const CHAIN = `((?:\\s*(?:\\?\\.|\\.)\\s*${LETTERS}|\\s*(?:\\?\\.\\s*)?\\[\\s*(?:\\d+|"[^"\\n]*"|'[^'\\n]*')\\s*\\])*)(\\s*(?:\\?\\.\\s*)?[[(])?`;
+const linksOf = (chain: string) => [...chain.matchAll(new RegExp(`\\[\\s*(?:\\d+|"([^"\\n]*)"|'([^'\\n]*)')\\s*\\]|(${LETTERS})`, 'gu'))].map(m => m[1] ?? m[2] ?? m[3] ?? '').filter(Boolean);
+/** What a script reads of its input: the paths, and whether it takes the whole (hands it on, goes over its fields). */
+function readsOfCode(source: string): { paths: string[]; whole: boolean } {
+  // a sentence in quotes is none; quoted text that could be code is looked at, because a quote inside a pattern shifts the pairs
+  const code = uncommented(source).replace(/(["'])((?:\\.|(?!\1)[^\\\n])*)\1/g, (m, _q, t, at, all) => (/\[\s*$/.test(all.slice(0, at)) || /[(){}[\];=]|\w[.?]\w/.test(t) ? m : '""')); const paths: string[] = [];
+  let whole = /(?<![\w$.])(globalThis|eval|Function|this)\b/.test(code);
+  for (const m of code.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_$])(?<!(?<!\\.\\.)\\.)input(?![\\p{L}\\p{N}_$])${CHAIN}`, 'gu'))) {
+    const links = linksOf(m[1]), call = m[2]?.trim().endsWith('('), before = code.slice(0, m.index), after = code.slice(m.index! + m[0].length);
+    if (call) links.pop();                                                     // a function of the value itself
+    const taken = !m[2] && /(?:const|let|var)\s*\{([^{}]*)\}\s*=\s*$/.exec(before);   // const { a, b: c } = input
+    if (taken && !taken[1].includes('...') && !taken[1].includes('[')) { for (const x of taken[1].split(',')) { const f = x.split(/[:=]/)[0].trim().replace(/^["']|["']$/g, ''); if (f) paths.push([...links, f].join('.')); } continue; }
+    if (links.length) { paths.push(links.join('.')); continue; }
+    if (!m[2] && ((/[{,]\s*$/.test(before) && /^\s*:/.test(after)) || /(?:\btypeof\s+|!)$/.test(before))) continue;   // the name of a field, or a question whether there is a request
+    whole = true;
+  }
+  return { paths, whole };
+}
+/** The names an expression reads that are not under "input": fields stand there by themselves too. */
+function namesOfCode(source: string): string[] {
+  const code = uncommented(source).replace(/(["'])(?:\\.|(?!\1)[^\\\n])*\1/g, (m, _q, at, all) => (/\[\s*$/.test(all.slice(0, at)) ? m : '""'));
+  return [...code.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_$.])(${LETTERS})${CHAIN}`, 'gu'))].flatMap(m => { const links = [m[1], ...linksOf(m[2])]; if (m[3]?.trim().endsWith('(')) links.pop(); return links.length && links[0] !== 'input' ? [links.join('.')] : []; });
+}
+const EXPR_KEYS = new Set(['expression', 'condition', 'when', 'where', 'budget']), PATH_KEYS = new Set(['from', 'list', 'files', 'forEach', 'by', 'key', 'groupBy', 'field', 'term', 'cost', 'data', 'pick']);
+/** What the steps of a flow make themselves, unless they name it otherwise. */
+const FLOW_MAKES = ['decision', 'calc', 'score', 'model', 'offers', 'found', 'http', 'values', 'table', 'kept', 'sorted', 'cached', 'task', 'parallel', 'envelope', 'release', 'result', 'error', 'items', 'picked', 'allocation', 'route', 'arm', 'Math', 'JSON', 'Date'];
+/** What the working copy of the product reads of a request, taken from where its rules name data: conditions, formulas, scripts and the settings
+ *  of steps. A label, a note or a message names none. In doubt a field counts as read: hidden, it would change what a case tests. */
+async function readsIn(topicId: string, projectId: string, known: string[]): Promise<Reads> {
+  const { draftRuns, graphOf } = await import('./live-use.js'); const { compileExpr } = await import('../services/expr.js'); const { readExpression } = await import('../services/sandbox.service.js'); const { CALC_FUNCS, calcExpr, plainTable } = await import('../services/execute.service.js');
+  const { groupsOf, isFormulaArg, whereParts } = await import('../services/table-eval.js'); const { tableWords } = await import('../services/rule-tables.js'); const { makes } = await import('./topic-run.js'); const { fillSettings } = await import('./product-settings.js');
+  const r: Reads = { paths: new Set(), near: new Set(), whole: false, sides: new Set(), makes: new Set() }; const vocabulary = new Map<string, Word[]>(); const FUNCS = [...Object.keys(CALC_FUNCS), 'ASSIGN'];
+  const wordsOf = async (id: string): Promise<Word[]> => { let v = vocabulary.get(id); if (!v) vocabulary.set(id, v = (await prisma.vocabularyTerm.findMany({ where: { projectId: id, deletedAt: null }, select: { term: true, path: true, aggregate: true } }) as Word[]).sort((x, y) => y.term.length - x.term.length)); return v; };   // the longest first, as the run reads them
+  const settings = new Map<string, any[]>(); const settingsOf = async (id: string) => { let v = settings.get(id); if (!v) settings.set(id, v = (await prisma.productSetting.findMany({ where: { projectId: id, deletedAt: null }, select: { name: true } })).map(x => ({ name: x.name, values: { x: 0 } }))); return v; };
+  // a script reads what it hands on, so the rules it calls read nothing more; a flow hands on the request as it came
+  const { bodies, steps, sure } = await draftRuns(topicId, b => b.type !== 'SCRIPT'); if (!sure) r.whole = true;
+  for (const b of bodies) {
+    // "<setting> of this product" is a number or a text when it runs
+    const d: any = fillSettings(b.content || {}, await settingsOf(b.projectId), 'x'), to = steps.has(b) ? r.paths : r.near, words = await wordsOf(b.projectId), row: any = await (b.kind === 'rule' && b.type === 'DECISION_TABLE' && !d.inputs?.length ? prisma.rule.findUnique({ where: { id: b.id }, select: { inputSchema: true, outputSchema: true } }) : null);
+    const seen = new Set<string>(); const read = (p: any): void => {
+      const s = String(p ?? '').trim(); if (!s.startsWith('@')) { if (pathOf(s)) to.add(pathOf(s)); return; }
+      const a = !seen.has(s) && words.find(w => w.path === s)?.aggregate; seen.add(s); if (!a?.list) return;   // a counted word: the fields it looks at in the list
+      for (const w of [a.where].flat()) if (w?.field) { read(inList(a.list, w.field)); cell(w.cell); } if (a.field) read(inList(a.list, a.field)); };
+    const inList = (list: any, f: any) => (String(f).startsWith('@') || within(pathOf(f), pathOf(list)) ? String(f) : `${list}.${f}`);
+    const wordIn = (p: string, how = '') => new RegExp(`(?<![\\p{L}\\p{N}_.])${p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_])`, `${how}u`);
+    /** A formula: the words in it, also by the name people see. sentence: a result may be plain text, which names nothing. */
+    const formula = (text: any, sentence = false) => {
+      const plain = String(text ?? ''); if (!plain.trim()) return; let named = plain;
+      for (const w of words) if (w.term && w.term !== w.path && named.toLowerCase().includes(w.term.toLowerCase())) named = named.replace(wordIn(w.term, 'gi'), `\u0003${w.path}\u0003`);
+      for (const t of new Set([plain, named.replace(/\u0003/g, '')])) {
+        const counted: string[] = []; const e = calcExpr(t).replace(/@[A-Za-z_]\w*/g, m => { counted.push(m); return '0'; }).replace(/\b[A-Za-z_]\w* of ([A-Za-z_][\w.]*)/g, '$1');
+        try {
+          let code = compileExpr(e, [...words.map(w => w.path), ...known], FUNCS); readExpression(code); counted.forEach(read);
+          for (const m of code.matchAll(/\bASSIGN\(\s*"(?:[^"\\]|\\.)*"\s*,\s*(?:__get\("([^"]*)"\)\s*,)?/g)) if (m[1]) r.sides.add(m[1]); else r.whole = true;   // no single field keeps the side
+          // SUM(list, "field") looks at that field of the items only
+          code = code.replace(/\b(?:SUM|AVG|AVERAGE|MIN|MINIMUM|LOWEST|MAX|MAXIMUM|HIGHEST|COUNT)\(\s*__get\("([^"]*)"\)\s*,\s*"([^"]*)"\s*\)/g, (_m, p, f) => { read(`${p}.${f}`); return '0'; });
+          for (const m of code.matchAll(/__get\(("(?:[^"\\]|\\.)*")\)/g)) read(JSON.parse(m[1]));
+        } catch { if (!sentence) for (const p of [...words.map(w => w.path), ...known]) if (wordIn(p).test(t)) read(p); }
+      }
+    };
+    const cell = (c: any) => { const m = typeof c === 'string' && /^\s*(>=|<=|!=|>|<|=)\s*(.*)$/s.exec(c); if (m && isFormulaArg(m[2], m[1])) formula(m[2]); };
+    const condition = (name: string, c: any) => {
+      const q = /^(any|all|count):(.*)$/.exec(name); if (!q) { read(name); cell(c); return; }
+      const where = /^\s*WHERE\b/i.test(String(c ?? '')) ? whereParts(String(c)).conds : [];
+      for (const list of q[2].split('+').map(x => x.trim())) {
+        if (!where.length && q[1] !== 'count') read(list); else read(`${list}.*`);                      // a text that lists its items is read, a list of objects by the fields named
+        for (const w of where) for (const f of [w.field, w.field.split('.').pop()!, w.field.replace(/^.*\[\]\./, '')]) read(inList(list, f)); }
+      for (const w of where) cell(w.cell); if (!where.length) cell(c); };
+    const code = (source: any) => { const x = readsOfCode(String(source ?? '')); if (x.whole) r.whole = true; x.paths.forEach(read); };
+    const graph = graphOf(b);
+    if (graph) {
+      const nodes: any[] = (graph.nodes || []).map((n: any) => ({ ...(n?.data || {}), kind: String(n?.type || n?.data?.kind || '').toLowerCase() })); const made = new Set([...FLOW_MAKES, ...nodes.flatMap(n => [n.outputAs, n.target, n.writeTo, n.ruleSlug || n.rule].filter(Boolean).map(x => String(x).split('.')[0].replace(/-/g, '_')))]);
+      for (const x of nodes.flatMap(n => [n.outputAs, n.target, ...(n.fields || []).map((f: any) => f?.name), ...(n.items || []).map((f: any) => f?.name), ...(n.rows || []).flatMap((q: any) => (q?.set || []).map((f: any) => f?.name)), ...Object.keys((typeof n.return === 'object' && n.return) || {})])) if (x) r.makes.add(String(x));
+      // the request is "input" there, or its body when an API passed it on
+      const step = (p: any) => { const s = pathOf(p); if (!s) return; if (!within(s, 'input')) { if (!s.includes('.') || !made.has(s.split('.')[0])) r.near.add(s); return; }
+        const f = s.slice(6); if (!f || f === 'body') { r.whole = true; return; } to.add(f); if (/^(body|params|query)\./.test(f)) to.add(f.replace(/^\w+\./, '')); };
+      const expression = (s: string) => { const x = readsOfCode(s); if (x.whole) r.whole = true; for (const p of [...x.paths.map(y => `input.${y}`), ...namesOfCode(s)]) step(p); };
+      const setting = (v: any, key: string, kind: string): void => {
+        if (Array.isArray(v)) return v.forEach(x => setting(x, key, kind)); if (isPlain(v)) return Object.entries(v).forEach(([k, x]) => setting(x, k, kind)); if (typeof v !== 'string') return;
+        for (const m of v.matchAll(/\{\{\s*([^{}]+?)\s*\}\}/g)) step(m[1]); const one = /^\$([A-Za-z_]\w*(?:\.\w+)*)$/.exec(v); if (one) step(one[1]);
+        if (EXPR_KEYS.has(key)) expression(v); else if (PATH_KEYS.has(key) || (key === 'value' && kind === 'switch')) step(v); };
+      for (const { kind, ...n } of nodes) {
+        const { label: _l, description: _d, note: _n, ...set } = n; setting(set, '', kind);
+        if ((kind === 'nextbestoffer' && !n.from) || (kind === 'split' && !n.key) || kind === 'validate') r.whole = true;
+        if (['foreach', 'filterlist', 'sortlist'].includes(kind) && !n.list && !n.from) step('input.body.items'); if (kind === 'items' && !n.from && !n.dataset) step('input.items'); if (kind === 'filecheck' && !n.files) step('input.files');
+        if (kind === 'model') { if (n.fields?.length) { for (const f of n.fields) if (f?.name && !f.from) step(`input.body.${f.name}`); } else { const fs = await modelReads(b.projectId, String(n.model || '')); if (fs) fs.forEach(f => to.add(pathOf(f))); else r.whole = true; } }
+      }
+      continue;
+    }
+    for (const m of makes({ definition: d })) r.makes.add(m);
+    switch (b.type) {
+      case 'DECISION_TABLE': {
+        const t = plainTable({ definition: d, inputSchema: row?.inputSchema, outputSchema: row?.outputSchema }); for (const o of t.outputs) r.makes.add(String(o?.name || ''));
+        for (const c of t.inputs) if (!/^(any|all|count):/.test(String(c?.name || ''))) read(c?.name);
+        for (const l of t.rules || []) { for (const g of groupsOf(t, l)) for (const c of g.cells) condition(String(c.name), c.cell); for (const o of Array.isArray(l?.outputs) ? l.outputs : []) if (typeof o === 'string' && !/^\s*(["']).*\1\s*$/.test(o)) formula(o, true); }
+        break;
+      }
+      case 'DECISION_TREE': {
+        if (!d.root) { r.whole = true; break; }
+        const walk = (n: any, deep = 0): void => { if (!n || deep > 100) return; for (const c of [n.conditions, ...(n.orGroups || [])].flat()) if (c?.field) read(c.field); for (const k of Object.keys(n.outputs || {})) r.makes.add(k); walk(n.then, deep + 1); walk(n.else, deep + 1); };
+        walk(d.root); break;
+      }
+      case 'SCORECARD': for (const a of d.attributes || []) read(a?.name); for (const k of ['score', 'decision']) r.makes.add(k); break;
+      case 'LOOKUP': read(d.primaryKey); for (const x of (d.rows || []).slice(0, 1)) for (const k of Object.keys(x || {})) r.makes.add(k); break;
+      case 'FORMULA':
+        if (!Array.isArray(d.lines)) { const x = String(d.source ?? d.expression ?? ''); code(x); namesOfCode(x).forEach(read); break; }
+        for (const l of d.lines) { if (l?.table) { tableWords(l.table).forEach(read); if (l.table.kind === 'split' && l.table.key) r.sides.add(l.table.key); } else formula(l?.expr); }
+        break;
+      case 'SCRIPT':
+        code(d.source);                                                        // its results: the fields of the objects it writes, and what it sets
+        for (const m of uncommented(String(d.source ?? '')).matchAll(new RegExp(`[{,]\\s*(?:"([^"\\n]*)"|'([^'\\n]*)'|(${LETTERS}))\\s*(?=[:,}])|(?:\\.\\s*(${LETTERS})|\\[\\s*(?:"([^"\\n]*)"|'([^'\\n]*)')\\s*\\])\\s*=(?!=)`, 'gu'))) r.makes.add(m.slice(1).find(x => x !== undefined)!);
+        break;
+      case 'MODEL_CALL': {
+        const fs = d.fields?.length ? d.fields : await modelReads(b.projectId, String(d.model || ''), d.version); if (!fs) { r.whole = true; break; }
+        for (const f of fs) read(d.forEach ? `${d.forEach}.${f}` : f); break;
+      }
+      default: r.whole = true;                                                 // an AI step, an offer: they get the request as it is
+    }
+  }
+  return r;
+}
+/** The fields a model takes, found as the prediction finds the model; null = nobody wrote them down. */
+async function modelReads(projectId: string, ref: string, version?: any): Promise<string[] | null> {
+  const OR = [{ id: ref }, { slug: ref }]; const m = await prisma.model.findFirst({ where: { projectId, OR } }) ?? await prisma.model.findFirst({ where: { OR, project: { workspace: { projects: { some: { id: projectId } } } } } }); if (!m) return null;
+  const v = await prisma.modelVersion.findFirst({ where: { modelId: m.id, ...(version ? { version: Number(version) } : { status: 'PUBLISHED' }) }, select: { config: true, report: true } }); const c: any = v?.config || {};
+  const inputs = [...((v?.report as any)?.inputs || []).map((i: any) => i?.name), ...(c.features || [])].filter(Boolean).map(String); if (!inputs.length) return null;
+  return [...inputs, ...Object.values((m.config as any)?.inputMap || {}).filter(Boolean).map(String)];
+}
+/** Does the product read the value at this path? near: any part of the path may be where a step started. */
+function isRead(r: Reads, at: string): boolean {
+  const q = pathOf(at), mine = q.split('.'); const reads = (p: string) => within(q, p) || within(p, q);
+  if ([...r.paths].some(reads)) return true;
+  return [...r.near].some(p => { const all = p.split('.'); return [all, all.slice(1)].some(ls => ls.length > 0 && mine.some((_, i) => { const rest = mine.slice(i); return ls.every((l, k) => k >= rest.length || l === rest[k]); })); });
+}
+const HIDDEN = '••••';
+/** A request without the personal data that no rule reads, and which personal fields stay. Lists and objects keep their shape. */
+function hide(input: any, r: Reads, kept: Set<string>): any {
+  const blank = (v: any) => v === null || v === undefined || v === ''; const all = r.whole || [...r.sides].some(k => blank(getPath(input, k)) && blank(input?.[k]));
+  const go = (v: any, at: string, personal: boolean): any => {
+    if (Array.isArray(v)) return v.map(x => go(x, at, personal)); if (isPlain(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, go(x, at ? `${at}.${k}` : k, personal || isPersonalKey(k))]));
+    if (!personal || blank(v)) return v; if (all || isRead(r, at)) { kept.add(at); return v; } return HIDDEN; };
+  return go(input, '', false);
+}
+/** Requests as test cases of the product: the answer that was found right is what is expected, in the words of the product. A case stays when
+ *  the request goes, and everybody who can open the project sees it: personal data that no rule reads is hidden, and the answer names the personal fields that stay (kept). */
 export async function toCases(topicId: string, body: { ids: string[] }, user: AuthUser) {
   const t = await topicOf(topicId); const r = await runOf(t.id); if (!(await inputsSeen(user, t.id))) throw new AppError('FORBIDDEN', 'You may not see the data of these requests', 403);
   const xs = await prisma.shadowAnswer.findMany({ where: { topicId: t.id, id: { in: (body.ids || []).slice(0, 200).map(String) } } }); if (!xs.length) throw new ValidationError('Choose the requests');
-  // what is expected is the answer that was found right: ours where a person said so, else the old one
-  const right = (x: any) => { const old = leaves(x.theirs); if (x.verdict === 'ours' || x.verdict === 'agreed') for (const d of x.diffs as Diff[]) old[d.field] = { ours: d.ours }; return old; };
-  const word = (field: string, v: any) => { const p = pairsOf(r).find(x => x.theirs === field); return [p?.ours || field, isPlain(v) ? v.ours : p?.values?.[String(v)] ?? v]; };
-  return (await import('./topic-run.js')).importCases({ topicId: t.id, rows: xs.map(x => ({ name: `Old system ${x.key || x.at.toISOString().slice(0, 16).replace('T', ' ')} ${x.key ? '' : x.id.slice(-4)}`.trim(), input: x.input, expected: Object.fromEntries(Object.entries(right(x)).filter(([f, v]) => !r.ignore.includes(f) && v !== null && v !== '' && !(isPlain(v) && v.ours === null)).map(([f, v]) => word(f, v))) })) }, user);
+  const reads = await readsIn(t.id, t.projectId, [...new Set(xs.flatMap(x => pathsOf(x.input)))]); const kept = new Set<string>();
+  // a case is run on any later day: it carries the day of the decision, unless the request or the product names one
+  const { decisionDateIn } = await import('../services/table-eval.js'); const fixed = ((await prisma.topic.findUnique({ where: { id: t.id }, select: { settings: true } }))?.settings as any)?.decisionDate;
+  const inputOf = (x: typeof xs[number]) => ({ ...hide(x.input, reads, kept), ...(!fixed && !decisionDateIn(x.input) && { _decisionDate: dayOf(x.at).toISOString().slice(0, 10) }) });
+  // where both gave the same, or a person said so, our own answer is what is expected; else the old one in our words
+  const expected = (x: typeof xs[number]) => Object.fromEntries(Object.entries(leaves(x.theirs)).flatMap(([field, old]) => {
+    const p = pairsOf(r).find(y => y.theirs === field); const [name, ours] = find(x.ours ?? {}, p?.ours || field); if (r.ignore.includes(field) || (name.split('.').some(isPersonalKey) && !own(leaves(x.ours ?? {}), name) && !reads.makes.has(name) && !reads.makes.has(name.split('.')[0]))) return [];   // of the applicant, not a result of ours
+    const differs = (x.diffs as Diff[]).some(d => d.field === field); const v = !x.error && (!differs || x.verdict === 'ours' || x.verdict === 'agreed') ? ours : p?.values?.[String(old)] ?? old;
+    return v === null || v === undefined || v === '' ? [] : [[name, v]];
+  }));
+  const made = await (await import('./topic-run.js')).importCases({ topicId: t.id, rows: xs.map(x => ({ name: `Old system ${x.key || x.at.toISOString().slice(0, 16).replace('T', ' ')} ${x.key ? '' : x.id.slice(-4)}`.trim(), input: inputOf(x), expected: expected(x) })) }, user);
+  return { ...made, kept: [...kept].sort() };
 }
 /** The differences as a workbook, without the data of the requests. */
 export async function workbook(topicId: string, q: { days?: any }, user: AuthUser): Promise<Buffer> {

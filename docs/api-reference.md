@@ -92,8 +92,12 @@ POST /api/v1/topics/:productId/shadow     X-API-Key as for a decision
 { "items": [ { "key": "2026-000123", "at": "2026-12-01T09:30:00+07:00", "input": {…}, "answer": { "RESULT_CD": "A", "line": 50000 } } ] }
 ```
 
-- One request can be sent without `items`. At most 500 in a call. `key` and `at` may be left out; a `key` sent again takes the place of the first.
-- `answer` is what the old system gave. Names and codes are paired on the product's page **Beside the old system**.
+- One request can be sent without `items`. At most 500 in a call. `key` and `at` may be left out.
+- `key` is the number the old system knows the request by, never a row number: a `key` sent again takes the place of the first and is kept as long as a new request. Who was found right about a difference stays when nothing in the request, the answers or the difference changed.
+- `at` is when the old system decided, as a time or a day. Rules that count in days use that day; without `at` it is today.
+- `answer` is what the old system gave. Names and codes are paired on the product's page **Beside the old system**. Capital letters in a name do not matter as long as one result fits.
+- Numbers have to be equal. Set **Up to ± is same** for a result where a rounding is no difference. The order of a list does not matter.
+- With a sign-in token in place of a key, the person needs the right to edit the product, and the organization has to be open to them at that moment. The same holds for `/decide`, where opening the project is enough.
 - The response counts `kept`, `same`, `different` and `failed`, and gives the `differences` of each item. It is not a decision to act on.
 
 | Status | `error.code` | When |
@@ -159,6 +163,7 @@ FROM (
 - The migration `20261222090000_served_versions` keeps approved changes that had left no version. It publishes no open draft, apart from the variables named above.
 - Make a new project release after the upgrade: older ones can hold drafts that were open when they were made.
 - The migration `20261223100000_review_people` adds who asked and who signed off to approval requests. Open requests are filled in by e-mail address.
+- A rule or flow without test cases of its own is approved on the cases of its product. They count when the product runs the rule or flow and they ran on it as it is now. Results from before this version do not say what they ran on: run the cases of a product once before its next change is sent. The approval page runs them by itself.
 - Where approval is needed, these answer as before but no longer take effect at once: `POST /models/:id/input-map` and a change of an offer set (`waiting` in the answer), taking another version of a shared rule or a scorecard in a step (`waits: true`). A script that relied on them needs the approval as a next step.
 
 #### What a rule or flow may call

@@ -117,7 +117,8 @@ export function TopicRipple({ projectId, topic, onCases, onGoLive, journey }: { 
       <div className="sticky top-[var(--head-h,0px)] z-10 min-h-12 mb-2 py-1 flex flex-wrap items-center gap-x-4 gap-y-1 bg-[#f4f4f4]">
         <h2 className="m-0 text-[16px] text-[#161616]">What you send</h2>
         <div className="flex-1 min-w-[200px] text-[14px] leading-5 text-[#525252]">The whole product: {sends}{total && ` · lines: ${total}`}
-          {blocks.length > 0 && <div id="ap-blocks" data-testid="submit-blocked" className="text-[#da1e28]">{`Cannot be submitted yet: ${blocks.join(' · ')}`}</div>}</div>
+          {blocks.length > 0 && <div id="ap-blocks" data-testid="submit-blocked" className="text-[#da1e28]">{`Cannot be submitted yet: ${blocks.join(' · ')}`}</div>}
+          {!blocks.length && ready?.left?.length > 0 && <div data-testid="left-out">Not sent, no step runs {ready.left.length === 1 ? 'it' : 'them'}: {ready.left.map((d: any) => d.name).join(', ')}</div>}</div>
         {!maySubmit && journey && <span className="text-[14px] text-[#525252]">Waiting on <b className="font-semibold text-[#161616]">{journey.steps.approval.waitingOn}</b> to submit it</span>}
         {maySubmit && <button type="button" data-kind="primary" className="h-10 pl-4 pr-8 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:opacity-40" disabled={send.isPending || sent === stamp || !ready?.canSubmit}
           aria-describedby={blocks.length ? 'ap-blocks' : undefined} title={blocks.length ? blocks.join(' · ') : undefined} onClick={() => send.mutate()}>Submit for approval</button>}

@@ -6,6 +6,7 @@ import { env } from '../config/env.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError, UnauthorizedError } from '../utils/errors.js';
 import { assertProjectAccess } from '../services/_access.js';
+import { inTenantOf } from '../middleware/tenant.js';
 import { keyReaches, keyToRun } from '../services/apikeys.service.js';
 import * as x from '../platform/experiments.js';
 import { keepDecision } from '../platform/decision-record.js';
@@ -37,7 +38,7 @@ export async function productFor(req: any, res: any) {
     if (!a.startsWith('Bearer ')) throw new UnauthorizedError('X-API-Key header is required');
     let u: any; try { u = jwt.verify(a.slice(7), env.jwtSecret); } catch { throw new UnauthorizedError('Invalid or expired token'); }
     user = u;
-    reaches = pid => assertProjectAccess(pid, u).then(() => true, e => { if (e?.statusCode) return false; throw e; });
+    reaches = async pid => (await inTenantOf(u, pid)) && assertProjectAccess(pid, u).then(() => true, e => { if (e?.statusCode) return false; throw e; });
   }
   const t = await prisma.topic.findFirst({ where: { id: req.params.topicId, deletedAt: null } });
   if (!t || !(await reaches(t.projectId))) throw new NotFoundError('Product');

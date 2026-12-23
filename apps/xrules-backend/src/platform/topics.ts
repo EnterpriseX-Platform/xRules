@@ -382,12 +382,17 @@ export async function readiness(id: string, user: AuthUser) {
   if (!tests.total) blocks.push('no test cases');
   else if (own.total > (own.run ?? own.total)) blocks.push(`${own.total - own.run} of ${own.total} test cases were not run yet`);
   else if (tests.pass < tests.total) blocks.push(`${tests.total - tests.pass} of ${tests.total} test cases fail`);
-  const changed = ds.filter(d => d.status !== 'published' && d.reviewState !== 'PENDING');
+  const drafts = ds.filter(d => d.status !== 'published' && d.reviewState !== 'PENDING');
+  // what has no cases of its own is approved on the cases of the product: they have to run it as it is now. What no step runs is left out, and named: nobody could approve it
+  const untested = drafts.filter(d => !d.tests.total).map(d => d.id); const { productCases } = await import('./testing.js');
+  const by = untested.length ? await productCases(t.id, untested) : null; const aside = drafts.filter(d => by && untested.includes(d.id) && !by.runs.has(d.id)); const changed = drafts.filter(d => !aside.includes(d));
+  const left = aside.map(d => ({ id: d.id as string, name: d.name as string, why: 'no step runs it, so it needs test cases of its own' }));
+  if (by?.runs.size && by.old && tests.total && own.total === (own.run ?? own.total)) blocks.push(`${by.old} of ${tests.total} test cases were not run since the last change`);
   const waiting = ds.filter(d => d.reviewState === 'PENDING');
   // its steps, settings, reasons and lists wait for approval as one item of their own; changed after it was asked for, it is asked for again
   const itself = { changed: t.approval.changed && !(t.approval.review && await asAskedNow(t.approval.review.id, id)), changes: t.approval.changes as string[], review: t.approval.review?.id ?? null };
-  if (!changed.length && !itself.changed) blocks.push(waiting.length || itself.review ? 'already waiting for approval' : 'nothing changed since it went live');
-  return { canSubmit: !blocks.length, blocks, tests, changed: changed.map(d => d.id), waiting: waiting.map(d => d.id), product: itself };
+  if (!changed.length && !itself.changed) blocks.push(waiting.length || itself.review ? 'already waiting for approval' : left.length ? left.map(d => `"${d.name}": ${d.why}`).join('; ') : 'nothing changed since it went live');
+  return { canSubmit: !blocks.length, blocks, tests, changed: changed.map(d => d.id), waiting: waiting.map(d => d.id), left, product: itself };
 }
 async function asAskedNow(reviewId: string, topicId: string) {
   const r = await prisma.reviewRequest.findUnique({ where: { id: reviewId }, select: { snapshot: true } });
@@ -402,5 +407,5 @@ export async function submitProduct(id: string, data: { note?: string }, user: A
   const out = [];
   for (const d of (t.decisions as any[]).filter(x => r.changed.includes(x.id))) out.push(await gov.submit({ targetType: d.kind === 'flow' ? 'decision_flow' : 'rule', targetId: d.id, note: data.note, evidence: { product: { id: t.id, name: t.name }, tests: r.tests } }, user));
   if (r.product.changed) out.push(await gov.submit({ targetType: 'topic', targetId: id, note: data.note, evidence: { product: { id: t.id, name: t.name }, tests: r.tests, changes: r.product.changes } }, user));
-  return { submitted: out.length, reviews: out.map(x => x.id) };
+  return { submitted: out.length, reviews: out.map(x => x.id), left: r.left };
 }

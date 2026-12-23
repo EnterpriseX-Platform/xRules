@@ -78,6 +78,7 @@ const PATTERNS: Array<[RegExp, Hop, 'own'?]> = [
   [/^\/platform\/topics\/(?!(?:templates|start|assign)$)([^/]+)/i, H.topic, 'own'],
   [/^\/platform\/monitor\/live\/([^/]+)\/(?:settings|expected)$/i, H.topic, 'own'],
   [/^\/migrate\/topics\/([^/]+)/i, H.topic, 'own'],
+  [/^\/shadow\/topics\/([^/]+)/i, H.topic, 'own'],
   [/^\/platform\/dashboards\/(?!(?:templates|home|pinned|pref|fields|query|values|marks|export)$|starter(?::|%3a))([^/]+)/i, H.dashboard, 'own'],
   [/^\/platform\/tests\/target\/rule\/([^/]+)/i, H.rule],
   [/^\/platform\/tests\/target\/(?:flow|decision_flow)\/([^/]+)/i, H.flow],
@@ -159,6 +160,19 @@ export async function resolveTenant(user: AuthUser, wanted?: string): Promise<Te
   return { id: pick.workspace.id, slug: pick.workspace.slug, name: pick.workspace.name, role: pick.role as TenantRole, canApprove: pick.canApprove || pick.role === 'OWNER' || pick.role === 'ADMIN', canTune: (pick as any).canTune || pick.role === 'OWNER' || pick.role === 'ADMIN' };
 }
 
+/** Did a platform operator's time in this organization run out? Then the temporary membership goes, and the person has no place here. */
+async function entryOver(user: AuthUser, workspaceId: string): Promise<boolean> {
+  if ((user as any).isSystemAdmin === false) return false;
+  const { activeEntry } = await import('../services/platform.service.js');
+  const w = await prisma.workspace.findUnique({ where: { id: workspaceId }, select: { settings: true } });
+  return ((w?.settings as any)?.platformEntries || []).some((e: any) => e.userId === user.userId && e.status === 'ACTIVE') && !(await activeEntry(workspaceId, user.userId));
+}
+/** The check of the guard for an address outside it (/api): the account works, the organization of this project is open, and the person belongs to it now. */
+export async function inTenantOf(user: AuthUser, projectId: string): Promise<boolean> {
+  const p = await prisma.project.findUnique({ where: { id: projectId }, select: { workspaceId: true } }); if (!p) return false;
+  return (await resolveTenant(user, p.workspaceId))?.id === p.workspaceId && !(await entryOver(user, p.workspaceId));
+}
+
 /** Running tests changes nothing a reader may not change, unless what is tested writes to another system or sends something (the route asks again). */
 async function readerRunsTests(path: string): Promise<boolean> {
   const m = /^\/platform\/tests\/(?:target\/([^/]+)\/([^/]+)|([^/]+))\/run$/i.exec(path);
@@ -177,13 +191,7 @@ export async function tenantGuard(req: Request, res: Response, next: NextFunctio
     const tenant = await resolveTenant(user, wanted);
     // another tenant (from the URL) answers 404 like a tenant that does not exist (nothing leaks)
     if (!tenant) return wanted ? deny(res, 404, 'NOT_FOUND', 'Not found') : deny(res, 403, 'TENANT_FORBIDDEN', 'No tenant membership');
-    // a platform operator's entry ends at its time: the temporary membership goes and the request is refused
-    if ((user as any).isSystemAdmin !== false) {
-      const { activeEntry } = await import('../services/platform.service.js');
-      const w = await prisma.workspace.findUnique({ where: { id: tenant.id }, select: { settings: true } });
-      if (((w?.settings as any)?.platformEntries || []).some((e: any) => e.userId === user.userId && e.status === 'ACTIVE') && !(await activeEntry(tenant.id, user.userId)))
-        return deny(res, 404, 'NOT_FOUND', 'Not found');
-    }
+    if (await entryOver(user, tenant.id)) return deny(res, 404, 'NOT_FOUND', 'Not found');
     req.tenant = tenant;
     (user as any).tenant = tenant;                             // services resolve tenant-wide scopes from the user
 
