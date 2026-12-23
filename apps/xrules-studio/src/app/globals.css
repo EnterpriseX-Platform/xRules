@@ -217,6 +217,8 @@ main .text-\[9px\], main .text-\[10px\], main .text-\[10\.5px\], main .text-\[11
 
 /* flow steps: the top / bottom / other-side ports show on hover (a line may join any side) */
 .xr-node .xr-side { opacity: 0; transition: opacity .12s; }
+/* the canvas library draws a box of its own round steps named input and output; ours is the only one */
+.react-flow__node.react-flow__node-input, .react-flow__node.react-flow__node-output { width: auto; padding: 0; border: 0; background: none; box-shadow: none; font-size: inherit; text-align: left; border-radius: 0; }
 .xr-node:hover .xr-side, .react-flow__node.selected .xr-side { opacity: 1; }
 
 /* Checkboxes: one Carbon look everywhere instead of the browser's grey system box */

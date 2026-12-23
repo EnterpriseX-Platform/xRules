@@ -129,7 +129,7 @@ export function RunsTable({ runs, projectId, href, showTopic, loading }: { runs:
         <Td className="!whitespace-normal py-2"><Link href={href(r)} className="text-[#0f62fe] hover:underline">{r.name}</Link>
           <div className="text-[13px] text-[#525252]">{showTopic && r.topic && <><Link href={`/p/${projectId}/topics/${r.topicId}/simulation`} className="text-[#525252] hover:underline">{r.topic}</Link> · </>}{progressText(r)}</div></Td>
         <Td><Status tone={TONE[r.status] || 'draft'}>{STATUS[r.status] || r.status}</Status></Td>
-        <Td>{rates.length ? rates.map(pc).join(' → ') : '—'}</Td>
+        <Td>{rates.some(x => x != null) ? rates.map(pc).join(' → ') : '—'}</Td>
         <Td>{h?.ad == null && h?.da == null ? '—' : <><div>{n0(h.ad)} to declined</div><div>{n0(h.da)} to approved</div></>}</Td>
         <Td>{fmtTime(r.createdAt)}</Td>
       </tr>; })}

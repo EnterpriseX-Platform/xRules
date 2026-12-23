@@ -305,17 +305,19 @@ export function JumpTo() {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<{ label: string; el: HTMLElement }[]>([]);
   const [fails, setFails] = useState(0);
+  const [long, setLong] = useState(false);   // a page that is all in view, or nearly, needs no way to move in it
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const scan = () => {
       const main = document.querySelector('main'); if (!main) return;
       setItems(Array.from(main.querySelectorAll<HTMLElement>('h2')).filter(h => h.offsetParent && (h.textContent || '').trim()).map(h => ({ label: (h.textContent || '').trim().slice(0, 60), el: h })));
+      setLong(main.scrollHeight > main.clientHeight * 1.4);
       setFails(main.querySelectorAll('.st-fail, [data-status="fail"]').length);
     };
     scan(); const t = setInterval(scan, 2000); return () => clearInterval(t);
   }, []);
   useEffect(() => { if (!open) return; const off = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); }; document.addEventListener('mousedown', off); return () => document.removeEventListener('mousedown', off); }, [open]);
-  if (items.length < 3 && !fails) return null;
+  if (!long || (items.length < 3 && !fails)) return null;
   const go = (el: HTMLElement) => { const main = document.querySelector('main')!; const head = (main.querySelector('.page-head') as HTMLElement | null)?.offsetHeight || 0; main.scrollTo({ top: el.getBoundingClientRect().top + main.scrollTop - main.getBoundingClientRect().top - head - 16 }); setOpen(false); };
   return (
     <div ref={ref} className="more-menu relative">

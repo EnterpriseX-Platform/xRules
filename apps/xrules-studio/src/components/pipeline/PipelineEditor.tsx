@@ -305,7 +305,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
           <div className="text-[13px] flex gap-2">{(flow as any).topicId && !mayOpenProduct ? <span className="text-[#525252]">{(flow as any).topicName || 'Product'}</span> : (flow as any).topicId
             ? <><Link href={`/p/${projectId}/topics`} className="text-[#0f62fe] hover:underline">Products</Link><span className="text-[#6f6f6f]">/</span><Link href={`/p/${projectId}/topics/${(flow as any).topicId}/choose`} className="text-[#0f62fe] hover:underline">{(flow as any).topicName || 'Product'}</Link></>
             : backHref ? <Link href={backHref} className="text-[#0f62fe] hover:underline">{backLabel || 'Back'}</Link> : null}</div>
-          <h1 className="text-[20px] leading-7 text-[#161616] break-words">{flow.name}</h1>
+          <h1 className="text-[20px] leading-7 font-semibold text-[#0043ce] break-words">{flow.name}</h1>
           <div className="mt-1"><LifecycleBar stage={stageOf({ status: (flow as any).status, pendingReview: (flow as any).reviewState === 'PENDING' })} waitingOn={(flow as any).reviewState === 'PENDING' ? 'approver' : undefined} /></div>
           {kind === 'decision' && <div className="mt-2"><LinksBar kind="flow" id={flowId} name={flow.name} href={`/p/${projectId}/flows/${flowId}`} /></div>}
         </div>

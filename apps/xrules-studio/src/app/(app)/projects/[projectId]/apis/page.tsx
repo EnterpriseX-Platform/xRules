@@ -75,8 +75,8 @@ export default function ApisPage() {
         hrefFor={(s) => `/p/${projectId}/apis/${s.id}`}
         columns={[
           { header: 'API', serverKey: 'name', minWidth: 240, value: (s: any) => s.name, cell: (s: any) => { const n = (s.operations || []).length; const more = [`Version ${s.version}`, `${n} operation${n === 1 ? '' : 's'}`, s.ownerTeam, s.description].filter(Boolean).join(' · '); return <><div className="font-semibold whitespace-normal break-words">{s.name}</div><div className="text-[12px] text-[#525252] truncate" title={more}>{more}</div></>; } },
-          { header: 'Address', priority: 1, width: '272px', cell: (s: any) => { const u = callUrl(s.url); let path = u; try { path = new URL(u).pathname; } catch {} return <span className="inline-flex items-center max-w-full"><MidText text={path} max={24} className="font-mono text-[13px] truncate" /><CopyButton value={u} /></span>; } },
-          { header: 'Status', priority: 2, serverKey: 'status', width: '190px', value: (s: any) => s.status, cell: (s: any) => stateOf(s) },
+          { header: 'Address', priority: 1, width: '350px', cell: (s: any) => { const u = callUrl(s.url); let path = u; try { path = new URL(u).pathname; } catch {} return <span className="inline-flex items-center max-w-full"><MidText text={path} max={34} className="font-mono text-[13px] truncate" /><CopyButton value={u} /></span>; } },
+          { header: 'Status', priority: 2, serverKey: 'status', width: '160px', value: (s: any) => s.status, cell: (s: any) => stateOf(s) },
           { header: 'Calls today', priority: 3, width: '120px', cell: (s: any) => <span className="tabular-nums">{(callsBySpec[`${s.basePath}/v${s.version}`] || 0).toLocaleString()}</span>, align: 'right' },
         ]}
       />}
