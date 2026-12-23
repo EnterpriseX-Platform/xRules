@@ -98,7 +98,7 @@ test('words of any script are whole words: Thai, accents, numbers with their sig
 });
 test('five thousand lines pair in a moment, and nothing is lost', () => {
   const rules = Array.from({ length: 5000 }, (_, i) => row(`r${i}`, `> ${i}`, '-', 'x')); const now = rules.map((r, i) => (i % 125 ? r : { ...r, outputs: ['y'] })).filter((_, i) => i !== 77);
-  const t = Date.now(); const rows = diff('DECISION_TABLE', table(rules), table(now)); assert.ok(Date.now() - t < 3000);
+  const t = process.cpuUsage(); const rows = diff('DECISION_TABLE', table(rules), table(now)); assert.ok(process.cpuUsage(t).user < 3e6, 'three seconds of work, however busy the computer is');
   assert.equal(lines(rows).length, 5000); assert.equal(countWords(rows), '40 changed · 1 removed'); assert.equal(canon(pairLines([], []).length), '0');
 });
 test('a product: the sentences of the server, and the values of a list it only counts', () => {

@@ -121,7 +121,7 @@ export function NewRuleDialog({
           </div>
           <div className="space-y-1.5">
             <div className="text-[12px] text-[#525252]">Type</div>
-            <div className="border border-[#e0e0e0]" role="radiogroup" aria-label="Rule type">
+            <div className="list-box overflow-hidden" role="radiogroup" aria-label="Rule type">
               {types.map((card) => {
                 const Icon = card.icon;
                 const on = selected === card.type;
@@ -129,8 +129,8 @@ export function NewRuleDialog({
                 const Row: any = noAi ? 'div' : 'button';
                 return (
                   <Row {...(noAi ? { 'aria-disabled': true } : { type: 'button', onClick: () => setSelected(card.type) })} key={card.type} role="radio" aria-checked={on}
-                    className={cn('w-full flex items-center gap-3 px-3 h-12 text-left border-b border-[#e0e0e0] last:border-b-0', noAi && 'text-[#8d8d8d]',
-                      on ? 'bg-[#e0e0e0]' : 'hover:bg-[#f4f4f4]')}>
+                    className={cn('w-full rounded-none flex items-center gap-3 px-3 h-12 text-left border-b border-[#e0e0e0] last:border-b-0', noAi && 'text-[#8d8d8d]',
+                      on ? 'bg-[#edf5ff]' : 'hover:bg-[#f4f4f4]')}>
                     <Icon className="h-4 w-4 shrink-0 text-[#525252]" />
                     <span className={cn('text-[14px] text-[#161616] w-[120px] shrink-0', on && 'font-semibold')}>{card.label}</span>
                     {noAi ? <NoAiModel /> : <span className="text-[13px] text-[#525252] truncate">{card.tagline}</span>}

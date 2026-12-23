@@ -163,7 +163,7 @@ export function TopicTests({ projectId, topicId, canWrite = true, outputs, onlyR
   const table = (
     <div className="list-box" style={pickedLive.length ? { ['--bar-h' as any]: '48px' } : undefined}>
       <BulkBar count={pickedLive.length} onCancel={() => setPicked(new Set())} actions={[{ label: 'Remove', disabled: bulk.busy, onClick: () => { bulk.removeMany(pickedLive); setPicked(new Set()); } }]} />
-      <TableBox label="Cases"><table className="w-full table-fixed text-[14px]">
+      <TableBox label="Cases"><table className="w-full min-w-[720px] table-fixed text-[14px]">
         <thead><tr>
           {canWrite && <th className="w-12 px-4 h-10"><Tick aria-label="Select all test cases" checked={allPicked} indeterminate={pickedLive.length > 0 && !allPicked} onSet={on => setPicked(on ? new Set(live.map(c => c.id)) : new Set())} /></th>}
           <th className={th} style={{ width: inputKeys.length ? '26%' : '32%' }}>Case</th><th className={th} style={{ width: inputKeys.length ? '22%' : '28%' }}>Failing value</th><th className={th}>Expected</th><th className={th}>Got</th>
