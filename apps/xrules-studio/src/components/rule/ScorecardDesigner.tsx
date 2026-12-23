@@ -68,7 +68,7 @@ export function ScorecardDesigner({ definition, onChange }: { definition: any; o
       </div>
       <div className="flex flex-wrap items-start gap-4" style={{ '--bar-h': '48px' } as React.CSSProperties}>
         <Locked className="flex-1 basis-[400px]">
-          <TableBox label="Attributes and bands" className="bg-white border border-[#e0e0e0]">
+          <TableBox label="Attributes and bands" className="list-box">
             <table className="w-full text-[14px] tabular-nums" style={{ tableLayout: 'fixed' }}>
               <thead><tr className=""><th scope="col" className={th} style={{ width: '42%' }}>Attribute</th><th scope="col" className={th}>Band</th><th scope="col" className={`${th} !text-right`} style={{ width: 80 }}>Points</th>{!readOnly && <th className="!px-0" style={{ width: 40 }}><span className="sr-only">Actions</span></th>}</tr></thead>
               {attrs.map((a, ai) => { const bands: any[] = a.bands || []; return (
@@ -87,7 +87,7 @@ export function ScorecardDesigner({ definition, onChange }: { definition: any; o
           {!attrs.length && <div className="px-4 py-6 bg-white border border-t-0 border-[#e0e0e0] text-[14px]"><p className="m-0 mb-3">No attributes yet</p>{!readOnly && <button type="button" className="h-8 px-4 border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4]" onClick={addAttribute}>Add attribute</button>}</div>}
         </Locked>
         <div className="w-[264px] grow-0 space-y-4 text-[14px]">
-          <Locked><table className="w-full bg-white border border-[#e0e0e0] tabular-nums" style={{ tableLayout: 'fixed' }}>
+          <Locked><div className="list-box"><table className="w-full tabular-nums" style={{ tableLayout: 'fixed' }}>
             <thead><tr className=""><th scope="col" className={`${th} !text-right`} style={{ width: 96 }}>Score from</th><th scope="col" className={th}>Outcome</th>{!readOnly && <th className="!px-0" style={{ width: 40 }}><span className="sr-only">Actions</span></th>}</tr></thead>
             <tbody>{byScore(thresholds).map(({ t, i }) => { const hit = known && s.threshold === i; const bg = hit ? 'bg-[#edf5ff]' : ''; return (
               <tr key={i} data-threshold={i} className="group hover:!bg-transparent">
@@ -96,7 +96,7 @@ export function ScorecardDesigner({ definition, onChange }: { definition: any; o
                 {!readOnly && <td className={td}><MenuButton label={`Change threshold ${t.score}`} className={`h-9 w-10 flex items-center justify-center hover:bg-[#e0e0e0] ${hover}`} items={[{ label: 'Remove threshold', onClick: () => removeThreshold(i), danger: true }]} /></td>}
               </tr>); })}
               {!thresholds.length && <tr><td colSpan={3} className={`${td} !px-3`}>No thresholds yet{!readOnly && <button type="button" className="ml-3 h-8 text-[#0f62fe] hover:underline" onClick={addThreshold}>Add threshold</button>}</td></tr>}
-            </tbody></table></Locked>
+            </tbody></table></div></Locked>
           {names.length > 0 && <section aria-label="Score" className="bg-white border border-[#e0e0e0] p-3">
             <div role="status" className="pb-2 border-b border-[#e0e0e0] tabular-nums">{known ? <><div>Score <b className="font-semibold">{s.score.toLocaleString()}</b> of {mostPoints(def).toLocaleString()}</div><div className="break-words">Outcome <b className="font-semibold">{s.decision === null || s.decision === '' ? 'none' : valueText(s.decision)}</b></div></> : <span className="text-[#525252]">Type values to see the score</span>}</div>
             {names.map(n => <label key={n} className="flex items-center gap-2 mt-2"><span className="flex-1 min-w-0 truncate text-[#525252]" title={n}>{label(n)}</span>
