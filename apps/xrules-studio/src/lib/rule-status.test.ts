@@ -23,7 +23,7 @@ test('one state per rule, with the version callers get when it is another one', 
   assert.deepEqual(listState({ status: 'published', version: 2 }, { approved: 2, live: 1 }), { tone: 'attn', words: 'Approved v2, live v1' });
   assert.equal(st({ status: 'published' }, { approved: 2, live: null }), 'Approved v2, not live'); assert.equal(st({ status: 'published' }, { approved: 2, live: 0 }), 'Approved v2, older one live');
   assert.equal(st({ status: 'published' }), 'Approved v2');                      // what callers get is not known yet
-  assert.equal(st({ status: 'draft', reviewState: 'PENDING' }), 'In approval'); assert.equal(st({ status: 'draft', reviewState: 'PENDING' }, { approved: 1, live: 1 }), 'In approval, live v1');
+  assert.equal(st({ status: 'draft', reviewState: 'PENDING' }), 'In review'); assert.equal(st({ status: 'draft', reviewState: 'PENDING' }, { approved: 1, live: 1 }), 'In review, live v1');
   assert.equal(st({ status: 'DRAFT' }), 'Draft'); assert.equal(st({ status: 'DRAFT' }, { approved: 1, live: 1 }), 'Draft, live v1'); assert.equal(st({ status: 'archived' }, { approved: 1, live: 1 }), 'Archived');
 });
 test('moving passes the next rule the list shows', () => {

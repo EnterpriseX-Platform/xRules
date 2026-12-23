@@ -273,7 +273,8 @@ export async function journey(topicId: string, user: AuthUser) {
     golive: step(golive, next?.allowed ? 'you' : next?.waitingOn || releasers),
   };
   const state = stateOf({ sent: !!names.sent.length, open: !!names.open.length || !items.length, ran: !!tests.run }, stand, current?.name ?? stand.env?.name ?? null);
-  const waitsAt = ['review', 'draft', 'testing'].includes(state.key) ? STEPS.find(s => s !== 'golive' && !steps[s].done) : 'golive';
+  // sent for approval: the approver has to act, whatever else the product could still get (reasons, data)
+  const waitsAt = state.key === 'review' ? 'approval' : ['draft', 'testing'].includes(state.key) ? STEPS.find(s => s !== 'golive' && !steps[s].done) : 'golive';
   return {
     topicId: row.id, projectId: p.id, product: row.product, steps,
     // an earlier version can be live while a change is on its way: said next to the state, never instead of it
@@ -295,7 +296,8 @@ async function assertFollows(targetType: string, targetId: string, projectId: st
 }
 /**
  * The request an item waits in and who has to act on it: 'you', or the teams that hold the right, by name. For the line on its page.
- * The same rights the decision itself asks for; who sent it, or made what is in it, does not decide it. `changed`: what was sent is not
+ * The same rights the decision itself asks for; who sent it, or made what is in it, does not decide it. Who sent it reads the approvers' name
+ * even where test mode lets them decide their own: their list of approvals (governance.service pending) leaves it out too. `changed`: what was sent is not
  * what is here any more, so nobody can approve it and whoever sent it has to send it again. null: it waits for nobody.
  */
 export async function waitsOn(targetType: string, targetId: string, user: AuthUser) {
@@ -306,7 +308,7 @@ export async function waitsOn(targetType: string, targetId: string, user: AuthUs
   const a = await areaOf(targetType, targetId); const ctx = { ...a, workspaceId: p.workspaceId, projectId: p.id }; const own = askedBy(r, user);
   const changed = !(await asSent(r)) || (targetType === 'rule' && !(await assertReadsAsAsked(targetId, r.title, r.snapshot).then(() => true, () => false)));
   const signOff = !changed && !r.signedOffAt && await needsSignOff(p.workspaceId, a.area); const act = signOff ? 'validate' as const : 'approve' as const;
-  const mine = changed ? own : (await can(user, a.area, act, ctx)).allowed && !(await leftToOthers(r, act, user, p.workspaceId));
+  const mine = changed ? own : !own && (await can(user, a.area, act, ctx)).allowed && !(await leftToOthers(r, act, user, p.workspaceId));
   const m = own ? null : await prisma.workspaceMember.findFirst({ where: { workspaceId: p.workspaceId, userId: user.userId }, select: { role: true } });
   return { id: r.id, projectId: p.id, by: r.submittedBy, at: r.createdAt, signOff, changed, waitingOn: mine ? 'you' : changed ? r.submittedBy : nameThem(await holders(ctx, a.area, act), act),
     mayWithdraw: own || ['OWNER', 'ADMIN'].includes(String(m?.role)) };                                  // as governance.service withdraw asks it

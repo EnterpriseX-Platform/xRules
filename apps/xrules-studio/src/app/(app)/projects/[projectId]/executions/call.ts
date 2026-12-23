@@ -5,9 +5,9 @@ const text = (v: any): string => (typeof v === 'string' ? v.trim() : '');
 export const answerOf = (output: any): Record<string, any> => { const o = obj(output), b = obj(o.body); return { ...b, ...o }; };
 
 /** One operation answers for many products, so the product comes first and the operation after it. */
-export function callName(r: { ruleName?: string | null; input?: any; output?: any }): { name: string; via: string } {
+export function callName(r: { ruleName?: string | null; /** its name, when the call kept which product answered */ product?: string | null; input?: any; output?: any }): { name: string; via: string } {
   const ran = text(r.ruleName) || 'Unnamed'; const i = obj(r.input);
-  const product = text(answerOf(r.output).product) || text(obj(i.params).product) || text(obj(i.body).product);
+  const product = text(r.product) || text(answerOf(r.output).product) || text(obj(i.params).product) || text(obj(i.body).product);
   return product && product !== ran ? { name: product, via: ran } : { name: ran, via: '' };
 }
 

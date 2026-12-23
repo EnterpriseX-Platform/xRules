@@ -72,7 +72,9 @@ export async function listExecutions(
   const { inputsVisible } = await import('./access.service.js');
   // a product called by its id has no rule or flow: it shows under the product's name
   const topicOf = (e: any) => (!e.ruleId && !e.flowId ? (e.lineage as any)?.topicId as string | undefined : undefined);
-  const topicIds = Array.from(new Set(executions.map(topicOf).filter(Boolean))) as string[];
+  // an operation that answers for many products keeps which one it was: the list says its name, not the short name of the address
+  const answered = (e: any) => (e.lineage as any)?.topicId as string | undefined;
+  const topicIds = Array.from(new Set(executions.map(answered).filter(Boolean))) as string[];
   const products = new Map(topicIds.length ? (await prisma.topic.findMany({ where: { id: { in: topicIds } }, select: { id: true, name: true } })).map(t => [t.id, t.name]) : []);
   const keyOf = (e: any) => `${e.ruleId || ''}:${e.flowId || ''}:${topicOf(e) || ''}`;
   const seen = new Map<string, boolean>();
@@ -83,6 +85,8 @@ export async function listExecutions(
       ruleId: e.ruleId,
       ruleName: e.rule?.name ?? (e as any).flow?.name ?? products.get(topicOf(e) || '') ?? 'Flow',
       ruleType: e.rule?.type.toLowerCase() ?? (topicOf(e) ? 'product' : 'flow'),
+      product: products.get(answered(e) || '') ?? null,
+      apiKeyId: e.apiKeyId,
       source: runFrom(e),
       input: seen.get(keyOf(e)) ? e.input : null,
       inputHidden: !seen.get(keyOf(e)),

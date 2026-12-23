@@ -92,7 +92,8 @@ export function Sidebar() {
   const groups: Group[] = system ? ((me as any)?.isSystemAdmin ? [{ app: { id: 'admin', name: 'Platform' }, parts: [{ id: 'pages', label: '', items: sysItems }], items: sysItems }] : []) : appsVisible.map(a => {
     const nav = navOf(a, perms).filter(n => !n.project || pid);
     const at = (n: typeof nav[number], path: string) => (n.project ? `/p/${pid}/${path}` : `/${path}`);
-    const item = (n: typeof nav[number]): NavItem => { const href = at(n, n.path); return { href, label: n.label, also: n.also?.map(x => at(n, x)), count: /\/approvals$/.test(href) ? waitingOf(home, href.match(/^\/p\/([^/]+)/)?.[1]) : undefined }; };
+    // on a project's own page of an item that opens for all projects, the item is that page, with that project's number
+    const item = (n: typeof nav[number]): NavItem => { const own = `/p/${pid}/${n.path}`; const href = pathname === own || pathname.startsWith(`${own}/`) ? own : at(n, n.path); return { href, label: n.label, also: n.also?.map(x => at(n, x)), count: /\/approvals$/.test(href) ? waitingOf(home, href.match(/^\/p\/([^/]+)/)?.[1]) : undefined }; };
     const parts: Part[] = [{ id: 'pages', label: '', items: nav.filter(n => !n.more).map(item) }];
     if (a.id === appHere?.id) {
       // dashboards and saved views pinned to this app's lists stand under its pages

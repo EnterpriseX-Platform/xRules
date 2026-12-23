@@ -46,7 +46,7 @@ test('a change waits for its editors, then for the approvers by team name', asyn
   Object.assign(db('rule').find(r => r.id === rule.id), { reviewState: 'PENDING' });
   db('reviewRequest').push({ id: 'rq', projectId: 'p1', targetType: 'rule', targetId: rule.id, status: 'PENDING', submittedBy: 'cp@x', createdAt: new Date() });
   j = await journey(topic.id, cp);
-  assert.equal(j.state.label, 'In review'); assert.equal(j.steps.approval.waitingOn, 'Policy Approver');
+  assert.equal(j.state.label, 'In review'); assert.equal(j.steps.approval.waitingOn, 'Policy Approver'); assert.equal(j.state.waitingOn, 'Policy Approver');   // not 'you' because the product still has no reasons or data of its own
   assert.equal((await journey(topic.id, pa)).steps.approval.waitingOn, 'you');
 });
 

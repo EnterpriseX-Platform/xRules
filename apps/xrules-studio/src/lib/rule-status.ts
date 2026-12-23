@@ -19,7 +19,7 @@ export const failingNowhere = (ds: any[], cases: any[]): number => cases.filter(
 export function listState(d: any, now?: { approved: number | null; live: number | null }): { tone: 'pass' | 'attn' | 'draft'; words: string } {
   const live = now?.live == null ? '' : now.live ? `live v${now.live}` : 'older one live'; const also = live && `, ${live}`;
   if (String(d?.status).toLowerCase() === 'archived') return { tone: 'draft', words: 'Archived' };
-  if (String(d?.reviewState || '').toUpperCase() === 'PENDING') return { tone: 'attn', words: `In approval${also}` };
+  if (String(d?.reviewState || '').toUpperCase() === 'PENDING') return { tone: 'attn', words: `In review${also}` };
   if (String(d?.status).toLowerCase() !== 'published') return { tone: 'draft', words: `Draft${also}` };
   const v = now?.approved ?? d.version; const words = `Approved${v ? ` v${v}` : ''}`;
   if (!now) return { tone: 'draft', words };

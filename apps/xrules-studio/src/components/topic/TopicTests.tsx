@@ -166,7 +166,7 @@ export function TopicTests({ projectId, topicId, canWrite = true, outputs, onlyR
       <TableBox label="Cases" stack><table className="w-full min-w-[720px] table-fixed text-[14px]">
         <thead><tr>
           {canWrite && <th data-name="" className="w-12 px-4 h-10"><Tick aria-label="Select all test cases" checked={allPicked} indeterminate={pickedLive.length > 0 && !allPicked} onSet={on => setPicked(on ? new Set(live.map(c => c.id)) : new Set())} /></th>}
-          <th className={th} style={{ width: inputKeys.length ? '26%' : '32%' }}>Case</th><th data-name="Status" className={th} style={{ width: inputKeys.length ? '22%' : '28%' }}>Failing value</th><th className={th}>Expected</th><th className={th}>Got</th>
+          <th className={th} style={{ width: inputKeys.length ? '26%' : '32%' }}>Case</th><th data-name="Status" className={th} style={{ width: inputKeys.length ? '22%' : '28%' }}>Result</th><th className={th}>Expected</th><th className={th}>Got</th>
           {inputKeys.map(k => <th key={k} className={th} title={k}>{label(k)}</th>)}
         </tr></thead>
         <tbody ref={body}>

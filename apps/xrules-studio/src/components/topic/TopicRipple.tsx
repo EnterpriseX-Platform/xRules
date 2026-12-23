@@ -126,8 +126,7 @@ export function TopicRipple({ projectId, topic, onCases, onGoLive, journey }: { 
     <>
       {/* under the page head: what is sent, whether the cases pass, what still stops it and the one button, in view beside every line */}
       <div className="sticky top-[var(--head-h,0px)] z-10 min-h-12 mb-2 py-1 flex flex-wrap items-center gap-x-4 gap-y-1 bg-[#fff]">
-        <h2 className="m-0 text-[16px] text-[#161616]">{sending ? 'What you send' : 'What was sent'}</h2>
-        <div className="flex-1 min-w-[200px] text-[14px] leading-5 text-[#525252]">{sending && 'The whole product: '}{sends}{total && ` · lines: ${total}`}
+        <div className="flex-1 min-w-[200px] text-[14px] leading-5 text-[#525252]"><h2 className="m-0 text-[16px] leading-6 text-[#161616]">{sending ? 'What you send' : 'What was sent'}</h2>{sending && 'The whole product: '}{sends}{total && ` · lines: ${total}`}
           {ready && <div className="py-0.5">{tests.total ? <PassCount pass={tests.pass} total={tests.total} suffix="test cases pass" /> : 'No test cases yet'}{onCases && (casesBlock || (!sending && tests.total > 0)) && <button type="button" className={`ml-3 ${link}`} onClick={onCases}>Open cases</button>}</div>}
           {sending && blocks.length > 0 && <div id="ap-blocks" data-testid="submit-blocked" className="text-[#da1e28]">{`Cannot be sent yet: ${blocks.join(' · ')}`}</div>}
           {!blocks.length && ready?.left?.length > 0 && <div data-testid="left-out">Not sent, no step runs {ready.left.length === 1 ? 'it' : 'them'}: {ready.left.map((d: any) => d.name).join(', ')}</div>}

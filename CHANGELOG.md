@@ -15,6 +15,8 @@ All notable changes to XRules will be documented in this file. The format follow
 - Executions across projects is the same list as All calls: search, filters, sorting and numbered pages over every row
 - Dependency map: rules that call nothing stand in a block that fits the window
 - The head of a product says once what changed
+- A product sent for approval says who has to approve it; it said "Your turn" to the person who sent it when the product had no reasons or data of its own
+- The Approvals menu item shows the number of the project on screen, as the page does
 - **Every screen starts with what the person came for** (docs/screens.md lists who uses each screen, for what, and its main button). My work opens with the first thing that waits and its button; Test results, Jobs, Data health and Alerts show what is wrong first; Ready to go live? is one list of what stops the release and who fixes it; Live decisions compares now with before; the optimiser asks from what, towards what and within which limits. Rare choices are under More options or in the ⋮ menu, long names wrap instead of being cut, ids are left to the detail
 - **All calls is one list**, and **Compare products shows only what differs**
 - **Sending a change is called the same everywhere: Send for approval**
