@@ -409,14 +409,14 @@ test('the file of a run beside the old system is read with the words of its proj
 
 test('a number of days is no day, whatever its title; the cells say it before the title does', async () => {
   for (const [a, b] of [['Days past due date', 'Days past due date last month'], ['จำนวนวันที่ค้างชำระ', 'จำนวนวันที่ค้างชำระเดือนก่อน'], ['Age at application date', 'Age at open date']]) {
-    const p = await planOf([IIT, [a, b, 'Decision'], [`> ${b}`, '-', 'Decline'], ['Else', '', 'Approve']]), [x, y] = p.tables[0].columns.map(c => c.path); assert.deepEqual([[60, 30], [30, 60], [100, 9]].map(([m, n]) => answer(p, { [x]: m, [y]: n }).Decision), ['Decline', 'Approve', 'Decline'], a); }
+    const p = await planOf([IIT, [a, b, 'Decision'], [`> ${b}`, '-', 'Decline'], ['Else', '', 'Approve']]), [x, y] = p.tables[0].columns.map((c: any) => c.path); assert.deepEqual([[60, 30], [30, 60], [100, 9]].map(([m, n]) => answer(p, { [x]: m, [y]: n }).Decision), ['Decline', 'Approve', 'Decline'], a); }
   for (const title of ['จำนวนวันที่ค้างชำระ', 'Days past due date', 'Overdue date']) { const p = await planOf([IT, [title, 'Fee'], ['0 - 30', 0], ['31 - 60', `${title} * 50`], [title[0] === 'จ' ? 'มากกว่า 60' : 'over 60', 5000]]); assert.equal(answer(p, { [p.tables[0].columns[0].path]: 40 }).Fee, 2000, title); }
   const days = await planOf([IIT, ['Due date', 'Paid date', 'Decision'], ['< Paid date', '-', 'Late'], ['Else', '', 'Fine']]); assert.equal(answer(days, { Due_date: '2024-01-01', Paid_date: '2024-02-01' }).Decision, 'Late'); assert.match(defs(days)[0].definition.rules[0].inputs[0], /DATE\(/, 'where the cells say nothing the title counts');
 });
 
 /** Two columns compared with each other, and no cell that says what they hold. */
 const against = (a: string, b: string, more: Record<string, any[][]> = {}, sign = '>') => plan({ T: [IIT, [a, b, 'Decision'], [`${sign} ${b}`, '-', 'hit'], ['Else', '', 'miss']], ...more });
-const hitsOf = (p: ExcelPlan, pairs: any[][]) => { const [a, b] = p.tables[0].columns.map(c => c.path); return pairs.map(([x, y]) => answer(p, { [a]: x, [b]: y }).Decision).join(); };
+const hitsOf = (p: ExcelPlan, pairs: any[][]) => { const [a, b] = p.tables[0].columns.map((c: any) => c.path); return pairs.map(([x, y]) => answer(p, { [a]: x, [b]: y }).Decision).join(); };
 test('an amount or a score of a day is compared as a number, and that no cell said so is named', async () => {
   for (const [a, b] of [['Balance on statement date', 'Balance on due date'], ['Income on application date', 'Income on renewal date'], ['Score on application date', 'Score on review date'], ['Amount due', 'Amount paid by due date'], ['Income', 'Income at date of application'], ['Outstanding', 'Outstanding before due date'], ['DTI', 'DTI at application date'], ['ยอดหนี้ปัจจุบัน', 'ยอดหนี้วันที่อนุมัติ'], ['รายได้', 'รายได้วันที่ยื่นกู้']]) { const p = await against(a, b); assert.equal(hitsOf(p, [[900, 100], [100, 900]]), 'hit,miss', b); assert.match(rowOf(p, 'T!A3', 'partial')?.note || '', /compared as numbers, since no cell says/, b); }
   for (const [balance, fee] of [['Balance on due date', 'Balance on due date * 0.02'], ['Exposure date', '(Exposure date + 0) / 50'], ['ยอดหนี้วันที่ครบกำหนด', '2% x ยอดหนี้วันที่ครบกำหนด']]) { const p = await planOf([IIT, [balance, 'DPD', 'Penalty'], ['', '> 30', fee], ['Else', '', 0]]); assert.equal(answer(p, { [p.tables[0].columns[0].path]: 1000, DPD: 40 }).Penalty, 20, 'what is multiplied or divided is a number'); }
@@ -426,6 +426,30 @@ test('days are compared as days where one of the two titles plainly says it, and
     const p = await against(a, b); assert.equal(hitsOf(p, days), 'hit,miss', b); assert.match(rowOf(p, 'T!A3', 'partial')?.note || '', /compared as days because of the title "/, b); }
   // a calculation with such a column is refused, and the title is named there too
   const sum = await planOf([IIT, ['Paid date', 'Due', 'Decision'], ['> Due + 30', '-', 'Late'], ['Else', '', 'Fine']]); assert.match(rowOf(sum, 'T!A3', 'unmapped')?.note || '', /cannot be worked out.*"Paid date" is taken for a day because of its title/);
+});
+// the days between two columns, multiplied or divided, do not make numbers of the two: the formula is named
+const late = { Paid_date: '2025-03-01', Due_date: '2025-02-01' }, early = { Paid_date: '2025-02-01', Due_date: '2025-03-01' }, refused = (p: ExcelPlan, at: string) => assert.match(rowOf(p, at, 'unmapped')?.note || '', /cannot be worked out.*is taken for a day because of its title/, at);
+const conditionOf = (p: ExcelPlan) => defs(p)[0].definition.rules[0].inputs[0];
+test('a fee for each day between two columns is named, and the two are still compared as days', async () => {
+  const fee = await planOf([IIT, ['Paid date', 'Due date', 'Fee'], ['> Due date', '', '(Paid date - Due date) * 10'], ['Else', '', 0]]); refused(fee, 'T!C3'); assert.equal(conditionOf(fee), '> DATE(Due_date)'); assert.equal(answer(fee, early).Fee, 0); assert.notEqual(answer(fee, late).Fee, 0);
+});
+test('days multiplied in one table leave the comparison in another as it is', async () => {
+  const two = await plan({ A: [IIT, ['Paid date', 'Due date', 'Status'], ['> Due date', '', 'Late'], ['Else', '', 'On time']], B: [IT, ['Status', 'Penalty'], ['Late', '(Paid date - Due date) * 10'], ['Else', 0]] }); refused(two, 'B!B3'); assert.deepEqual([late, early].map(x => answer(two, x).Status), ['Late', 'On time']);
+});
+for (const [amount, from, to] of [['Principal', 'Start date', 'End date'], ['Balance', 'From date', 'To date']]) test(`interest for the days between "${from}" and "${to}" is named`, async () => {
+  refused(await plan({ T: [['IF', 'IF', 'IF', 'IF', 'THEN'], [amount, 'Rate', from, to, 'Interest'], ['> 0', '', '', '', `${amount} * Rate * (${to} - ${from}) / 365`], ['Else', '', '', '', 0]] }), 'T!E3');
+});
+test('interest for the days between two columns with Thai titles is named', async () => {
+  const thai = await planOf([['IF', 'IF', 'IF', 'THEN'], ['วันที่ชำระ', 'วันที่ครบกำหนด', 'เงินต้น', 'ค่าปรับ'], ['> วันที่ครบกำหนด', '', '', 'เงินต้น * 0.15 * (วันที่ชำระ - วันที่ครบกำหนด) / 365'], ['Else', '', '', 0]]); refused(thai, 'T!D3'); assert.match(conditionOf(thai), /^> DATE\(/);
+});
+test('a condition with the days between two columns multiplied is named', async () => {
+  const asked = await planOf([['IF', 'IF', 'IF', 'THEN'], ['Days late', 'Paid date', 'Due date', 'Decision'], ['> (Paid date - Due date) * 2', '', '', 'Refer'], ['Else', '', '', 'Approve']]); refused(asked, 'T!A3');
+});
+test('the days between two columns with one more, or inside a function, are named too; numbers are worked out', async () => {
+  for (const f of ['(Paid date - Due date + 1) * 10', 'ROUND((Paid date - Due date) / 7, 0)']) { const p = await planOf([IIT, ['Paid date', 'Due date', 'Fee'], ['> Due date', '', f], ['Else', '', 0]]); assert.equal(rowOf(p, 'T!C3')?.status, 'unmapped', f); assert.equal(conditionOf(p), '> DATE(Due_date)', f); }
+  // a cell that says number decides for both, and a balance on a day is no day
+  const numbers = await planOf([IIT, ['Paid date', 'Due date', 'Fee'], ['> 500', '', '(Paid date - Due date) * 10'], ['Else', '', 0]]); assert.equal(answer(numbers, { Paid_date: 900, Due_date: 100 }).Fee, 8000);
+  const balances = await planOf([IIT, ['Balance on statement date', 'Balance on due date', 'Fee'], ['> Balance on due date', '', '(Balance on statement date - Balance on due date) * 0.02'], ['Else', '', 0]]); assert.equal(answer(balances, { Balance_on_statement_date: 1100, Balance_on_due_date: 100 }).Fee, 20);
 });
 test('the cells say what a column holds, in any table and in the test cases, and the columns compared with it hold the same', async () => {
   const amounts = [[900, 100], [100, 900]], days = [['2025-03-01', '2025-02-01'], ['2025-02-01', '2025-03-01']], cases = (a: any, b: any) => ({ 'Test cases': [['Case', 'Opened', 'Cut date', 'Expected Decision'], ['a', a, b, 'hit']] });

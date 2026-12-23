@@ -466,27 +466,35 @@ function daysIn(s: string, words: Words): string[] {
   return [...found(/\u0005(\d+)\u0006\(\s*\u0001(\d+)\u0002\s*(?=[,;)])/g, /^(DAYS|MONTHS|YEARS|DATE|ADD_DAYS)$/), ...found(/\u0005(\d+)\u0006\((?:[^(),;]|\([^()]*\))*[,;]\s*\u0001(\d+)\u0002\s*(?=\))/g, /^(DAYS|MONTHS|YEARS)$/)];
 }
 /** What a formula says of its columns. numbers: those that are multiplied or divided. alone: those that are only added or taken away.
- *  gives: a number for sure, or nothing: "Due + 30" is a day when Due is one. */
-function sumsIn(s: string, words: Words): { numbers: string[]; alone: string[]; gives: 'number' | '' } {
-  const { t: raw, uses } = marked(signs(s), words), sets = uses.map(u => [u]), numbers = new Set<string>(); let t = raw.replace(/(?<=[\d\s)\u0002])x(?=[\d\s(\u0001\u0005])/gi, '*');
+ *  gives: a number for sure, or nothing: "Due + 30" is a day when Due is one.
+ *  apart: two columns whose titles say days, taken from each other in a bracket. "(Paid date - Due date) * 10" multiplies the days between them, which says nothing of the two. */
+type Sums = { numbers: string[]; alone: string[]; apart: [string, string][]; gives: 'number' | '' };
+function sumsIn(s: string, words: Words, dayTitled: Set<string>): Sums {
+  const { t: raw, uses } = marked(signs(s), words), sets = uses.map(u => [u]), numbers = new Set<string>(), apart: [string, string][] = [];
+  const between = (inner: string): boolean => {
+    const m = inner.match(/^\s*\u0001(\d+)\u0002\s*-\s*\u0001(\d+)\u0002\s*(?:[+-]\s*\d+(?:\.\d+)?\s*)?$/), two = m ? [...sets[+m[1]], ...sets[+m[2]]] : []; if (two.length !== 2 || !two.every(u => dayTitled.has(u))) return false;
+    apart.push([two[0], two[1]]); return true;
+  };
+  let t = raw.replace(/(?<=[\d\s)\u0002])x(?=[\d\s(\u0001\u0005])/gi, '*');
   for (let was = ''; was !== t;) {
     for (const m of t.matchAll(/[*/]\s*-?\s*\u0001(\d+)\u0002|\u0001(\d+)\u0002(?=\s*[*/])/g)) for (const u of sets[+(m[1] ?? m[2])]) numbers.add(u);
-    was = t; t = t.replace(/(\u0005\d+\u0006)?\s*\(([^()]*)\)/, (_m, call, inner) => ` \u0001${sets.push(call ? [] : [...inner.matchAll(/\u0001(\d+)\u0002/g)].flatMap(m => sets[+m[1]])) - 1}\u0002 `);
+    was = t; t = t.replace(/(\u0005\d+\u0006)?\s*\(([^()]*)\)/, (_m, call, inner) => ` \u0001${sets.push(call || between(inner) ? [] : [...inner.matchAll(/\u0001(\d+)\u0002/g)].flatMap(m => sets[+m[1]])) - 1}\u0002 `);
   }
   const terms = [...t.matchAll(/(^|[+-])([^+-]+)/g)].map(m => ({ less: m[1] === '-', cols: sets[+(m[2].match(/^\s*\u0001(\d+)\u0002\s*$/)?.[1] ?? -1)]?.filter(u => !numbers.has(u)) || [] })), bare = terms.filter(x => x.cols.length);
   // what is taken from a number is a number, and so is what lies between two columns
-  if (terms.length && !terms[0].cols.length && bare.every(x => x.less)) { bare.forEach(x => x.cols.forEach(u => numbers.add(u))); return { numbers: [...numbers], alone: [], gives: 'number' }; }
-  return { numbers: [...numbers], alone: bare.flatMap(x => x.cols), gives: !bare.length || (terms[0]?.cols.length && bare.slice(1).some(x => x.less)) ? 'number' : '' };
+  if (terms.length && !terms[0].cols.length && bare.every(x => x.less)) { bare.forEach(x => x.cols.forEach(u => numbers.add(u))); return { numbers: [...numbers], alone: [], apart, gives: 'number' }; }
+  return { numbers: [...numbers], alone: bare.flatMap(x => x.cols), apart, gives: !bare.length || (terms[0]?.cols.length && bare.slice(1).some(x => x.less)) ? 'number' : '' };
 }
-/** What a cell with the names of columns in it says of them, and of its own column. beside: columns it holds the same kind of value as. */
-type Tells = { own: 'day' | 'number' | ''; days: string[]; numbers: string[]; beside: string[]; alike: string[] };
-function tellsOf(c: Cell, words: Words, asks: boolean): Tells | null {
+/** What a cell with the names of columns in it says of them, and of its own column. beside: columns it holds the same kind of value as. apart: two columns that hold the same kind as each other. */
+type Tells = { own: 'day' | 'number' | ''; days: string[]; numbers: string[]; beside: string[]; alike: string[]; apart: [string, string][] };
+function tellsOf(c: Cell, words: Words, asks: boolean, dayTitled: Set<string>): Tells | null {
   const v = c && typeof c === 'object' && 'formula' in c ? c.value : c; if (typeof v !== 'string') return null; const { t } = oneLine(v); if (t.length > 1000) return null;
   const low = t.toLowerCase(); let named = false; for (const w of words.keys()) if (low.includes(w)) { named = true; break; } if (!named) return null;
-  const out: Tells = { own: '', days: isCall(t) ? daysIn(t, words) : [], numbers: [], beside: [], alike: [] };
-  const sum = (s: string) => { const x = sumsIn(s, words); out.numbers.push(...x.numbers); if (x.gives) { out.own = x.gives; out.alike.push(...x.alone); } else out.beside.push(...x.alone); };
-  if (!asks) { const s = t.replace(/^=\s*/, ''), f = asFormula(s, words); if (f && !f.wrong && isCall(s)) out.numbers.push(...sumsIn(s, words).numbers); else if (f && !f.wrong) sum(s); return out; }
-  const r = readCondition(t, words); if (isCall(t)) { out.numbers.push(...sumsIn(t, words).numbers); return out; } if (r.wrong || !r.uses?.length) return out;
+  const out: Tells = { own: '', days: isCall(t) ? daysIn(t, words) : [], numbers: [], beside: [], alike: [], apart: [] };
+  const heed = (s: string) => { const x = sumsIn(s, words, dayTitled); out.numbers.push(...x.numbers); out.apart.push(...x.apart); return x; };
+  const sum = (s: string) => { const x = heed(s); if (x.gives) { out.own = x.gives; out.alike.push(...x.alone); } else out.beside.push(...x.alone); };
+  if (!asks) { const s = t.replace(/^=\s*/, ''), f = asFormula(s, words); if (f && !f.wrong && isCall(s)) heed(s); else if (f && !f.wrong) sum(s); return out; }
+  const r = readCondition(t, words); if (isCall(t)) { heed(t); return out; } if (r.wrong || !r.uses?.length) return out;
   for (const half of [r.cell, r.upTo || '']) {
     const arg = half.replace(/^(?:[<>]=?|!?=)\s*/, ''), col = r.uses.find(u => arg === u || arg === `(${u})`); if (col) out.beside.push(col); else if (NUM.test(arg)) out.own = 'number'; else if (ISO.test(arg) || relDate(arg)) out.own = 'day'; else if (arg) sum(arg);
   }
@@ -1086,21 +1094,22 @@ export const excel: Importer = {
       return { key, titles: r.titles, roles: b.head.map((h, i) => { const role = h && ROLES.includes(chosen[i]) ? (chosen[i] as Role) : null; return { role: role || r.roles[i], sure: !!role || !r.guessed.has(i) }; }) };
     });
     const spell = speller([...found.flatMap(({ s, b }, k) => read[k].titles.map((h, i): Head => { const { role } = read[k].roles[i]; return { h, at: `${s.name}!${colName(i)}${b.at}`, table: k, ...((role === 'if' || role === 'then') && { asks: role === 'if' }) }; })), ...tests.flatMap(({ s, b }, k) => headsOf(b, found.length + k, s.name))], say);
-    const all: Ctx = { words: new Map(), dates: new Set(), says: new Map() }, seen = new Map<string, number>();
+    // dayTitled: columns whose title says days. "To date" alone does so beside "From date", though "Income to date" does not
+    const all: Ctx = { words: new Map(), dates: new Set(), says: new Map() }, dayTitled = new Set<string>(), seen = new Map<string, number>();
     const planned = found.map(({ s, b }, k): Found => {
       const per = found.filter(x => x.s === s).length; const base = (b.title || (per > 1 ? `${s.name} (row ${b.at})` : s.name)).slice(0, 120); const n = (seen.get(base) || 0) + 1; seen.set(base, n);
       const cols = b.head.map((_h, i): Col => ({ ...spell(read[k].titles[i] || ''), i, ...read[k].roles[i] }));
-      for (const c of cols) if ((c.role === 'if' || c.role === 'then') && c.path) { all.words.set(c.term.toLowerCase(), c.path); all.words.set(c.path.toLowerCase(), c.path); }
+      for (const c of cols) if ((c.role === 'if' || c.role === 'then') && c.path) { all.words.set(c.term.toLowerCase(), c.path); all.words.set(c.path.toLowerCase(), c.path); if (dayTitle(c.term) || /^to[\s_-]*date$/i.test(c.term)) dayTitled.add(c.path); }
       return { s, b, key: read[k].key, name: n > 1 ? `${base} (${n})` : base, cols };
     });
     // does a column hold days? Its cells say so, in all tables and in the test cases
     const columns = new Map<string, Seen>(), pairs: [string, string][] = [], heard = new Map<string, Tells | null>(); const at = (p: string) => { let x = columns.get(p); if (!x) columns.set(p, x = { titles: new Set(), says: { day: 0, year: 0, number: 0, figure: 0, '': 0 }, days: 0, numbers: 0 }); return x; };
-    const tells = (v: Cell, asks: boolean) => { const k = typeof v === 'string' ? `${asks}${v}` : ''; if (!k) return tellsOf(v, all.words, asks); let x = heard.get(k); if (x === undefined) heard.set(k, x = tellsOf(v, all.words, asks)); return x; };
+    const tells = (v: Cell, asks: boolean) => { const k = typeof v === 'string' ? `${asks}${v}` : ''; if (!k) return tellsOf(v, all.words, asks, dayTitled); let x = heard.get(k); if (x === undefined) heard.set(k, x = tellsOf(v, all.words, asks, dayTitled)); return x; };
     for (const { b, cols } of planned) for (const c of cols) if ((c.role === 'if' || c.role === 'then') && c.path) {
       const x = at(c.path); x.titles.add(c.term);
       for (const r of b.body) {
         const v = r.cells[c.i] ?? null; x.says[saysOf(v, all)]++; const y = tells(v, c.role === 'if'); if (!y) continue; if (y.own === 'day') x.days++; else if (y.own) x.numbers++;
-        for (const p of y.days) at(p).days++; for (const p of y.numbers) at(p).numbers++; for (const p of y.beside) pairs.push([c.path, p]); y.alike.forEach((p, i) => { if (i) pairs.push([y.alike[0], p]); });
+        for (const p of y.days) at(p).days++; for (const p of y.numbers) at(p).numbers++; for (const p of y.beside) pairs.push([c.path, p]); pairs.push(...y.apart); y.alike.forEach((p, i) => { if (i) pairs.push([y.alike[0], p]); });
       }
     }
     for (const { s, b } of tests) headsOf(b, 0, s.name).forEach((h, i) => { if (h.h && h.asks !== undefined) { const x = at(spell(h.h).path); for (const r of b.body) x.says[saysOf(r.cells[i] ?? null, all)]++; } });
