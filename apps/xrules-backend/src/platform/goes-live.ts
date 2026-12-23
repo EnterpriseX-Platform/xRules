@@ -7,10 +7,15 @@ import { draftRuns, type Body } from './live-use.js';
 import { asApproved, keptOf, productChanged } from './product-live.js';
 import { ranOn, type RanOn } from './ran-on.js';
 import type { ServedPlan } from './served.js';
+import { canOpen } from './scope.js';
+import { mayViewIds } from '../services/view.js';
+import type { AuthUser } from '../middleware/auth.js';
 
-type Asked = { targetId: string; submittedBy: string; submittedById?: string | null; createdAt: Date };
-/** without: the names of the drafts that are no part of it. on: the marks of a run of it. decide: a run of it, loaded once for many cases. */
-export type GoesLive = { without: string[]; on: RanOn; decide: (input: any, run?: { projectId: string; userId: string }) => Promise<{ output: any; trace: any[] }> };
+/** along: the steps a person is about to send with it, while nothing was sent yet. */
+export type Asked = { id?: string; targetId: string; submittedBy: string; submittedById?: string | null; createdAt: Date; along?: string[] };
+export type Left = { id: string; kind: 'rule' | 'flow' | 'topic'; name: string; projectId: string };
+/** id: the request. without: the drafts that are no part of it. on: the marks of a run of it. sends: does a run of it write or send. decide: a run of it, loaded once for many cases. */
+export type GoesLive = { id: string; without: Left[]; on: RanOn; sends: () => Promise<boolean>; decide: (input: any, run?: { projectId: string; userId: string }) => Promise<{ output: any; trace: any[] }> };
 const byPerson = (a: Asked, b: Asked) => (a.submittedById && b.submittedById ? a.submittedById === b.submittedById : a.submittedBy === b.submittedBy);
 
 /** The newest approved version of each of these rules and flows. */
@@ -29,10 +34,10 @@ const at = (b: Body, v: any): Body => (b.kind === 'rule' ? { ...b, content: v.de
 export async function goesLive(r: Asked): Promise<GoesLive | null> {
   const id = r.targetId, now = await draftRuns(id); const row = now.products.find(p => p.topic.id === id)?.topic; if (!row || !keptOf(row)) return null;   // not live yet: all of its steps go live for the first time
   const mine = now.bodies.filter(b => !b.called); const [live, asked] = await Promise.all([approved(mine), prisma.reviewRequest.findMany({ where: { status: 'PENDING', targetType: { in: ['rule', 'decision_flow'] }, targetId: { in: mine.map(b => b.id) } }, select: { targetId: true, submittedBy: true, submittedById: true, createdAt: true } })]);
-  const along = new Set((asked as Asked[]).filter(x => byPerson(x, r) && +new Date(x.createdAt) <= +new Date(r.createdAt)).map(x => x.targetId));
+  const along = new Set((asked as Asked[]).filter(x => byPerson(x, r) && +new Date(x.createdAt) <= +new Date(r.createdAt)).map(x => x.targetId).concat(r.along ?? []));
   // a product that a step decides with answers with its own approved steps and settings
   const nested = new Map<string, any>(); const nestedOf = async (t: any) => { let x = nested.get(t.id); if (!x) { const waits = (await productChanged(t)).changed, kept = keptOf(t); nested.set(t.id, x = { waits, topic: waits && kept ? { ...asApproved(t, kept), copy: t.approvedVersion } : t }); } return x; };
-  const without = mine.filter(b => !along.has(b.id) && !settled(b, versionOf(live, b))).map(b => b.name); for (const p of now.products) if (p.topic.id !== id && (await nestedOf(p.topic)).waits) without.push(p.topic.product || p.topic.name);
+  const without: Left[] = mine.filter(b => !along.has(b.id) && !settled(b, versionOf(live, b))).map(({ id, kind, name, projectId }) => ({ id, kind, name, projectId })); for (const p of now.products) if (p.topic.id !== id && (await nestedOf(p.topic)).waits) without.push({ id: p.topic.id, kind: 'topic', name: p.topic.product || p.topic.name, projectId: p.topic.projectId });
   if (!without.length) return null;
 
   // its steps: as sent, or as approved; one that nobody approved does not run
@@ -44,15 +49,15 @@ export async function goesLive(r: Asked): Promise<GoesLive | null> {
     const v = await approved(more); for (const b of more) { seen.add(`${b.kind}:${b.id}`); const x = versionOf(v, b); if (x) bodies.push(at(b, x)); }
   }
   const has = new Set(bodies.map(b => b.id)); const products = [{ topic: row, items: steps.map(b => b.id) }]; for (const p of runs.products) if (p.topic.id !== id) products.push({ topic: (await nestedOf(p.topic)).topic, items: p.items.filter(i => has.has(i)) });
-  const on = (await ranOn('topic', id, { bodies: [...bodies, ...runs.bodies.filter(b => b.called)], steps: new Set(steps), products }))!;
+  const all = [...bodies, ...runs.bodies.filter(b => b.called)], on = (await ranOn('topic', id, { bodies: all, steps: new Set(steps), products }))!;
 
   const load = async () => {
     const plan: ServedPlan = { release: null, rules: {}, flows: {}, left: left.map(b => ({ id: b.id, name: b.name, why: 'no part of this request' })), product: await contentNow(row, steps) };
     for (const b of steps) { const v = versionOf(live, b); if (b.kind === 'flow') plan.flows[b.id] = along.has(b.id) ? { graph: b.content } : { version: v.version }; else plan.rules[b.id] = { ...(b.whole as ReturnType<typeof contentOf>), ...(v && !along.has(b.id) && { version: v.version }) }; }
     return (await import('./topic-run.js')).compileTopic(id, { plan });
   };
-  let loaded: ReturnType<typeof load> | undefined; const { underRecord } = await import('./decision-record.js');
-  return { without: [...new Set(without)], on, decide: async (input, run) => { const c = await (loaded ??= load()); return underRecord(null, () => c.decide(input, { run })); } };
+  let sends: Promise<boolean> | undefined; let loaded: ReturnType<typeof load> | undefined; const { underRecord } = await import('./decision-record.js');
+  return { id: r.id ?? '', without, on, sends: () => (sends ??= import('./testing.js').then(m => m.runsReachOut(all))), decide: async (input, run) => { const c = await (loaded ??= load()); return underRecord(null, () => c.decide(input, { run })); } };
 }
 
 /** What the approval of the product makes its content: the steps and settings, and the reasons, words, lists and settings of the project as they are now (the
@@ -66,5 +71,12 @@ async function contentNow(row: any, steps: Body[]): Promise<ServedPlan['product'
 }
 /** The same for the request of this product that waits, if one does. */
 export async function waitingWith(topicId: string): Promise<GoesLive | null> {
-  const r = await prisma.reviewRequest.findFirst({ where: { targetType: 'topic', targetId: topicId, status: 'PENDING' }, orderBy: { createdAt: 'desc' }, select: { targetId: true, submittedBy: true, submittedById: true, createdAt: true } }); return r && goesLive(r);
+  const r = await prisma.reviewRequest.findFirst({ where: { targetType: 'topic', targetId: topicId, status: 'PENDING' }, orderBy: { createdAt: 'desc' }, select: { id: true, targetId: true, submittedBy: true, submittedById: true, createdAt: true } }); return r && goesLive(r);
+}
+/** The drafts that are no part of a request, in words. Only those this person may open have a name. */
+export async function withoutWords(left: Left[], user: AuthUser): Promise<string> {
+  const one = new Map([...new Set(left.map(x => x.projectId))].map(p => [p, canOpen(p, user.userId)])), may = new Map(await Promise.all((['rule', 'flow', 'topic'] as const).map(async k => [k, await mayViewIds(k, left.filter(x => x.kind === k).map(x => x.id), user)] as const)));
+  const names = new Set<string>(); let others = 0; for (const x of left) if (await one.get(x.projectId) && may.get(x.kind)!(x.id)) names.add(`"${x.name}"`); else others++;
+  const n = names.size + others; if (!n) return ''; const said = [...names].join(', ');
+  return `without ${names.size ? `the draft${n > 1 ? 's' : ''} of ${said}${others ? ` and ${others} you cannot open` : ''}` : `${others} draft${n > 1 ? 's' : ''} you cannot open`}, which ${n > 1 ? 'are' : 'is'} no part of this request`;
 }

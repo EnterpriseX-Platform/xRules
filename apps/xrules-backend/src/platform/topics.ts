@@ -413,7 +413,9 @@ export async function readiness(id: string, user: AuthUser) {
   if (by?.old && (by.runs.size || itself.changed) && tests.total && own.total === (own.run ?? own.total)) blocks.push(`${by.old} of ${tests.total} test cases were not run since the last change`);
   const waiting = ds.filter(d => d.reviewState === 'PENDING');
   if (!changed.length && !itself.changed) blocks.push(waiting.length || itself.review ? 'already waiting for approval' : left.length ? left.map(d => `"${d.name}": ${d.why}`).join('; ') : 'nothing changed since it went live');
-  return { canSubmit: !blocks.length, blocks, tests, changed: changed.map(d => d.id), waiting: waiting.map(d => d.id), left, product: itself };
+  // the cases ran on the drafts of others as well: sending runs them once more on what is sent, and where that writes or sends the person knows before
+  const again = !blocks.length && itself.changed ? await (await import('./testing.js')).runsOnAsking({ targetId: id, submittedBy: user.email || user.userId, submittedById: user.userId, createdAt: new Date(), along: changed.map(d => d.id) }, user) : null;
+  return { canSubmit: !blocks.length, blocks, tests, ...(again && { again }), changed: changed.map(d => d.id), waiting: waiting.map(d => d.id), left, product: itself };
 }
 async function asAskedNow(reviewId: string, topicId: string) {
   const r = await prisma.reviewRequest.findUnique({ where: { id: reviewId }, select: { snapshot: true } });

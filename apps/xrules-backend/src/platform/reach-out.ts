@@ -20,13 +20,13 @@ export function sendsWhat(node: any): string | null {
 }
 
 /** Running a test or a simulation changes no configuration: open to everyone who can open the project of what runs, unless it writes to another system.
- *  live: the run decides as the API does, so what is live counts as well as the draft. */
-export async function mayRunTests(type: string, id: string, projectId: string | null | undefined, user: AuthUser, live = false) {
+ *  live: the run decides as the API does, so what is live counts as well as the draft. sends: asked instead, for a run of something else than these two. */
+export async function mayRunTests(type: string, id: string, projectId: string | null | undefined, user: AuthUser, live = false, sends?: () => Promise<boolean>) {
   const own = projectId ?? (type === 'project' ? id : type === 'operation' ? (await prisma.apiOperation.findUnique({ where: { id }, select: { spec: { select: { projectId: true } } } }))?.spec.projectId
     : (await (await import('../services/access.service.js')).areaOf(type === 'flow' ? 'decision_flow' : type, id)).projectId);
   if (!own) throw new NotFoundError('Test');
   await assertProjectAccess(own, user);
-  if (await (await import('./testing.js')).testsReachOut(type, id, live)) await assertProjectAccess(own, user, 'write').catch(() => { throw new ForbiddenError('This writes to another system or sends something: it needs the editor role in the project'); });
+  if (await (sends ? sends() : (await import('./testing.js')).testsReachOut(type, id, live))) await assertProjectAccess(own, user, 'write').catch(() => { throw new ForbiddenError('This writes to another system or sends something: it needs the editor role in the project'); });
 }
 /** Results somebody looks at (what a change does to a product, a check after a sign-off): the runs are real for a person who may start such
  *  a run, and a simulation for anybody else who can open the project. */

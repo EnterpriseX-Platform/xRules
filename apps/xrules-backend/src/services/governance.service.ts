@@ -98,6 +98,7 @@ export async function submit(data: { targetType: string; targetId: string; note?
   const r = await prisma.reviewRequest.create({ data: { projectId: t.projectId, targetType: data.targetType, targetId: data.targetId, title: t.title, submittedBy: user.email || user.userId, submittedById: user.userId, note: data.note, evidence, snapshot: { ...t.snapshot, ...(reads && { readsMark: reads.mark }) } } });
   await setState(data.targetType, data.targetId, 'PENDING');
   await audit(t.projectId, user, 'review.submit', data.targetType, data.targetId);
+  if (data.targetType === 'topic' && process.env.XRULES_TEST_GATE !== 'off') await (await import('../platform/testing.js')).runOnAsking(r, user).catch(e => console.error('[approval] the test cases of a request did not run', r.id, e?.message || e));   // sent all the same: the request says what is still to run
   return r;
 }
 
@@ -366,10 +367,14 @@ export async function approvalGate(r: any, user: AuthUser, workspaceId: string, 
   if (isVersion(r.targetType) && !v?.waits) blocks.push(v ? `the version is ${v.is} by now` : 'the version was removed');
   if (v?.below) blocks.push(v.below);
   // of: the product whose cases stand in for the ones of the item; old: how many cases have to run again first
-  let tests: { total: number; passed: number; of?: { type: 'topic'; id: string }; old?: number } | null = null;
+  // running: they run right now, for whoever sent the request
+  let tests: { total: number; passed: number; of?: { type: 'topic'; id: string }; old?: number; running?: true } | null = null;
+  const { ownCases, productCases, requestCases, requestRuns, testsReachOut } = await import('../platform/testing.js');
+  // a person who may only read starts no run that writes or sends: then the words say who does
+  const others = async (type: string, id: string, sends = () => testsReachOut(type, id)) => { if (await sends() && !(await assertProjectAccess(r.projectId, user, 'write').then(() => true, e => { if (e?.statusCode === 403) return false; throw e; }))) blocks.push(`${r.submittedBy} or another editor of the project has to run them, since they write to or call another system`); };
   if (TESTED.has(r.targetType)) {
     if (process.env.XRULES_TEST_GATE !== 'off') {
-      const { ownCases, productCases } = await import('../platform/testing.js'); const own = await ownCases(r.targetType, r.targetId); tests = { total: own.total, passed: own.passed, old: own.old };
+      const own = await ownCases(r.targetType, r.targetId); tests = { total: own.total, passed: own.passed, old: own.old };
       // a step without cases of its own is tested by the cases of its product, when the product runs it and they ran on it as it is now
       const at = { where: { id: r.targetId }, select: { topicId: true } }; const topicId = own.total ? null : (r.targetType === 'rule' ? await prisma.rule.findUnique(at) : await prisma.flow.findUnique(at))?.topicId;
       const theirs = topicId ? await productCases(topicId, [r.targetId]) : null;
@@ -380,14 +385,16 @@ export async function approvalGate(r: any, user: AuthUser, workspaceId: string, 
       // a result kept without what it ran on (from before that was kept) counts as old too: running the case is enough
       else if (tests.old) blocks.push(`${tests.old} of ${tests.total} test cases have to be run once more: their results may be from before the last change`);
       else if (tests.passed < tests.total) blocks.push(`${tests.total - tests.passed} of ${tests.total} test cases fail`);
+      if (tests.old || (!tests.of && own.unrun)) await (tests.of ? others('topic', tests.of.id) : others(r.targetType, r.targetId));
     }
   }
   // the steps, settings, reasons and lists of a product: its cases ran on what goes live with them. One without cases is asked for them when it is sent
   if (r.targetType === 'topic' && process.env.XRULES_TEST_GATE !== 'off') {
-    const { total, passed, old, without } = await (await import('../platform/testing.js')).requestCases(r); if (total) tests = { total, passed, of: { type: 'topic', id: r.targetId }, old };
+    const { total, passed, old, live } = await requestCases(r), running = !!requestRuns(r.id); if (total) tests = { total, passed, of: { type: 'topic', id: r.targetId }, old, ...(running && { running: true as const }) };
     // somebody else's draft is no part of it: the cases count as they come out without it
-    const but = without.length ? `without the draft${without.length > 1 ? 's' : ''} of ${without.map(n => `"${n}"`).join(', ')}, which ${without.length > 1 ? 'are' : 'is'} no part of this request, ` : '';
+    const but = live && passed < total ? `${await (await import('../platform/goes-live.js')).withoutWords(live.without, user)}, ` : '';
     if (old) blocks.push(`${but}${old} of ${total} test cases of the product were not run on this change yet`); else if (passed < total) blocks.push(`${but}${total - passed} of ${total} test cases fail`);
+    if (old && running) blocks.push('they are running now'); else if (old) await others('topic', r.targetId, live?.sends);
   }
   if (!(await asSent(r))) blocks.push('it changed after it was submitted; withdraw and submit again');
   if (r.targetType === 'experiment') {

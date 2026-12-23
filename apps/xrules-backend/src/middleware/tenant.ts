@@ -174,9 +174,10 @@ export async function inTenantOf(user: AuthUser, projectId: string): Promise<boo
 }
 
 /** Running tests changes nothing a reader may not change, unless what is tested writes to another system or sends something (the route asks again). */
-async function readerRunsTests(path: string): Promise<boolean> {
+async function readerRunsTests(path: string, body: any): Promise<boolean> {
   const m = /^\/platform\/tests\/(?:target\/([^/]+)\/([^/]+)|([^/]+))\/run$/i.exec(path);
   if (!m) return false;
+  if (m[1] && (body?.unasked === true || body?.request === true)) return true;   // what this one runs, or that it runs nothing, is known there only
   const c = m[3] ? await prisma.testCase.findUnique({ where: { id: decodeURIComponent(m[3]) }, select: { targetType: true, targetId: true } }) : { targetType: decodeURIComponent(m[1]), targetId: decodeURIComponent(m[2]) };
   return !(await (await import('../platform/testing.js')).testsReachOut(c?.targetType || 'rule', c?.targetId || ''));
 }
@@ -207,7 +208,7 @@ export async function tenantGuard(req: Request, res: Response, next: NextFunctio
         || /^\/platform\/explore\/(query|labels)$/i.test(path)
         // a simulation is open to readers: the fields of its data and the file it runs on belong to it. A query typed here reads another system
         || (/^\/platform\/sim-runs\/(fields|files(\/[^/]+\/(part|done))?)$/i.test(path) && req.body?.source?.kind !== 'sql')
-        || await readerRunsTests(path) ? 'VIEWER'   // approvers are checked in the review service
+        || await readerRunsTests(path, req.body) ? 'VIEWER'   // approvers are checked in the review service
       : 'EDITOR';
     const ids = new Map<string, ProjectRole>(); const named = new Set<string>();    // named = by the path: it must exist
     const body = req.body && typeof req.body === 'object' ? req.body : {};
