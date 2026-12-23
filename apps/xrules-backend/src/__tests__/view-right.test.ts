@@ -7,6 +7,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import http from 'node:http';
 import express from 'express';
 import jwt from 'jsonwebtoken';
+import pg from 'pg';
 import { db, person, reset, setTeams } from './fakes.js';
 import { prisma } from '../config/database.js';
 import { env } from '../config/env.js';
@@ -16,6 +17,7 @@ import * as rules from '../services/rules.service.js';
 import * as flows from '../services/flows.service.js';
 import * as datasets from '../services/datasets.service.js';
 import * as connections from '../services/connections.service.js';
+import { tryOperation } from '../services/apispecs.service.js';
 import * as jobs from '../services/jobs.service.js';
 import * as topics from '../platform/topics.js';
 import * as library from '../platform/library.js';
@@ -28,7 +30,7 @@ import * as explore from '../platform/explore.js';
 import * as sims from '../services/simulations.service.js';
 import * as experiments from '../platform/experiments.js';
 import { suggest } from '../platform/vocabulary.js';
-import { applyBundle, exportBundle, fromZip, previewImport, toZip } from '../platform/ops.js';
+import { applyBundle, exportBundle, fromZip, impact, liveParams, previewImport, toZip } from '../platform/ops.js';
 import * as bulk from '../platform/bulk.js';
 import * as optimise from '../platform/optimise.js';
 import * as units from '../platform/units.js';
@@ -36,7 +38,7 @@ import { inbox } from '../platform/decision-monitor.js';
 import { exportBundle as exportFolder } from '../services/folders.service.js';
 import { runSuite } from '../services/testsuites.service.js';
 import { assertViewRun, runEyes, runShown, runsSeen, SEEN_RUN } from '../services/view.js';
-import { home } from '../platform/home.js';
+import { home, listRequests } from '../platform/home.js';
 import { journey, journeys } from '../platform/journey.js';
 import { links, termUsage } from '../platform/links.js';
 import { usedBy } from '../platform/scope.js';
@@ -97,6 +99,10 @@ beforeEach(() => {
   db('scenario').push({ id: 'sc1', projectId: 'p1', slug: 'sc1', name: 'S', input: {}, tags: [], ...day }); db('testSuite').push({ id: 'ts1', projectId: 'p1', slug: 'ts1', name: 'T', rules: [], ...day });
   db('model').push({ id: 'm1', projectId: 'p1', slug: 'm1', name: 'Model', kind: 'ML', type: 'ML', status: 'READY', tags: [], metadata: {}, ...day }); db('modelVersion').push({ id: 'mv1', modelId: 'm1', version: 1, status: 'READY', config: {}, report: {}, ...day });
   db('apiSpec').push({ id: 'a1', projectId: 'p1', workspaceId: 'ws1', slug: 'a1', name: 'API', basePath: '/a', version: 1, status: 'DRAFT', tags: [], ...day });
+  const asked = [{ settingId: 'ps1', name: 'max DSR', product: `${MARK.product} Silver`, from: 0.4, to: 0.42 }];
+  db('reviewRequest').push({ id: 'pr1', projectId: 'p1', targetType: 'param_change', targetId: 'p1', title: `max DSR · ${MARK.product} Silver: 0.4 → 0.42`, status: 'APPROVED', submittedBy: 'owner@x', submittedById: 'owner', note: `${MARK.product} note`, decisionNote: null, signOffNote: null, evidence: null, snapshot: { changes: asked, applied: true }, ...day });
+  db('auditLog').push({ id: 'au1', workspaceId: 'ws1', userId: 'owner', action: 'live_param.request', resource: 'live_param', resourceId: 'p1', details: { projectId: 'p1', request: 'pr1', changes: asked }, createdAt: at });
+  db('dataRequest').push({ id: 'dq1', projectId: 'p1', term: `${MARK.product} term`, path: null, note: MARK.product, sampleValue: null, ruleId: null, topicId: 't2', status: 'OPEN', answer: null, requestedBy: 'owner@x', deletedAt: null, ...day });
   // what the pages about the project and the organization print
   for (const p of db('project')) Object.assign(p, day, { _count: { rules: 0, flows: 0, members: 0 } });
   for (const w of db('workspace')) Object.assign(w, day, { name: w.slug, plan: 'FREE', _count: { projects: 3, members: 1, apiKeys: 0 }, members: db('workspaceMember').filter(m => m.workspaceId === w.id).map(m => ({ ...m, user: db('user').find(u => u.id === m.userId) })) });
@@ -357,6 +363,80 @@ test('the list of data sets holds the rows of small ones for people no team limi
   assert.deepEqual((await datasets.list('p1', P.none))[0].inline, [{ who: MARK.data }]); assert.ok(!('inline' in (await datasets.list('p1', P.keeper))[0]));
 });
 
+// ------------------------------------------------------------------------------------------- live settings, operations, queries and requests
+/** The same person after their team got one more right. */
+const give = (id: string, rights: Record<string, string[]>) => { const t = db('workspace').find(w => w.id === 'ws1').settings.access.teams.find((x: any) => x.id === id); t.rights = { ...t.rights, ...rights }; };
+const dsr = (product: string, from: number, to: number) => ({ settingId: 'ps1', name: 'max DSR', product, from, to });
+test('live settings: requests and their trail hold the values of the products a person may view', async () => {
+  const both = [dsr(GOLD, 0.5, 0.55), dsr(SILVER, 0.4, 0.43)]; const step = (product: string) => ({ topic: product, product, total: 1, passedBefore: 1, passedAfter: 0, changed: [{ name: product, before: true, after: false }] });
+  db('reviewRequest').push({ ...db('reviewRequest').find(r => r.id === 'pr1'), id: 'pr2', title: 'both', note: 'BOTHNOTE', decisionNote: 'BOTHNOTE', signOffNote: 'BOTHNOTE', evidence: { changes: both, topics: [step(GOLD), step(SILVER)], notPerformed: ['BOTHNOTE'], regressions: 2 }, snapshot: { changes: both, applied: false } });
+  db('auditLog').push({ ...db('auditLog').find(a => a.id === 'au1'), id: 'au2', details: { projectId: 'p1', request: 'pr2', changes: both } }, { ...db('auditLog').find(a => a.id === 'au1'), id: 'au3', action: 'bundle.import', resource: 'bundle', details: { items: [], keptLive: both } });
+  for (const p of [P.noproducts, P.nothing, P.integrator]) { const r = await liveParams('p1', p); assert.deepEqual([r.requests, r.audit, r.history.map((h: any) => h.details.keptLive)], [[], [], [[]]], p.userId); }
+  const gold = await liveParams('p1', P.gold); assert.ok(!/Silver|BOTHNOTE|0\.4/.test(JSON.stringify(gold)), 'nothing of the other product'); const [r] = gold.requests;
+  assert.deepEqual([gold.requests.length, r.id, r.title, r.snapshot.changes, r.evidence.topics.length, r.evidence.regressions], [1, 'pr2', `max DSR · ${GOLD}: 0.5 → 0.55`, [both[0]], 1, 1]);
+  assert.deepEqual([gold.audit.map(a => a.details.changes), (gold.history[0].details as any).keptLive], [[[both[0]]], [both[0]]]);
+  for (const p of [P.policy, P.none, P.owner]) { const all = await liveParams('p1', p); assert.deepEqual([all.requests.map(x => [x.id, x.note, x.snapshot.changes.length]), all.audit.length, (all.history[0].details as any).keptLive], [[['pr1', `${MARK.product} note`, 1], ['pr2', 'BOTHNOTE', 2]], 2, both], p.userId); }
+  Object.assign(db('reviewRequest').find(x => x.id === 'pr2'), { submittedBy: 'gold@x', submittedById: 'gold' }); const own = await liveParams('p1', P.gold); assert.deepEqual([own.requests.map(x => x.note), own.audit.map(a => a.details.changes.length)], [['BOTHNOTE'], [2]], 'whoever asked sees all of it');
+});
+test('the effect of a live setting is worked out for products the person may view', async () => {
+  db('productSetting')[0].tunable = true; db('testCase').push({ ...db('testCase').find(c => c.id === 'tc1'), id: 'tc-s', targetId: 't2' }); const ask = (p: any, ...products: string[]) => impact({ projectId: 'p1', changes: products.map(product => ({ settingId: 'ps1', product, to: 0.6 })) }, p);
+  for (const p of [P.noproducts, P.nothing, P.integrator, P.gold]) await assert.rejects(ask(p, SILVER), forbidden('product')); await assert.rejects(ask(P.gold, GOLD, SILVER), forbidden('product'), 'one of them is enough');
+  const seen = async (p: any, ...products: string[]) => { const r = await ask(p, ...products); return [r.changes.map(c => c.from), r.topics.map(t => t.topic).sort()]; };
+  assert.deepEqual(await seen(P.gold, GOLD), [[0.5], [GOLD]]); for (const p of [P.policy, P.none, P.owner]) assert.deepEqual(await seen(p, GOLD, SILVER), [[0.5, 0.4], [GOLD, SILVER]], p.userId);
+});
+test('trying an operation gives the steps to who may view its flow, and to the others what a caller gets', async () => {
+  const graph = (word: string, step?: any) => { const nodes = [{ id: 'in', type: 'apiInput', data: {} }, { id: 's', type: 'transform', data: { label: `${word} step`, target: 'x', expression: `'${word}'` } }, ...(step ? [{ id: 'more', ...step }] : []), { id: 'out', type: 'apiResponse', data: { fields: [{ name: 'from', from: 'x' }] } }]; return { nodes, edges: nodes.slice(1).map((n, i) => ({ source: nodes[i].id, target: n.id })) }; };
+  const op = (id: string, draft: any, published?: any, o: any = {}) => { db('flow').push({ ...db('flow').find(f => f.id === 'fi'), id, slug: id, graph: draft, ...o }); if (published) db('flowVersion').push({ id: `v-${id}`, flowId: id, version: 1, status: 'PUBLISHED', graph: published, createdAt: at }); db('apiOperation').push({ id: `op-${id}`, specId: 'a1', flowId: id, method: 'POST', path: `/${id}`, ...day }); };
+  const go = (id: string, p: any): Promise<any> => tryOperation(`op-${id}`, { body: {} }, p); const lookup = { type: 'dbLookup', data: { label: 'Look up', connection: 'gone', sql: 'select 1' } }, write = { type: 'dbWrite', data: { label: 'Store', connection: 'core', table: 't' } };
+  op('tr-both', graph('WORKING'), graph('LIVE'), { challenger: { sampleRate: 1, version: 1 } }); op('tr-new', graph('WORKING')); op('tr-fails', graph('WORKING', lookup), graph('LIVE', lookup)); op('tr-writes', graph('WORKING'), graph('LIVE', write));
+  for (const p of [P.nohub, P.policy, P.gold]) { const r = await go('tr-both', p); assert.deepEqual([r.status, r.body, r.published, 'trace' in r], [200, { from: 'LIVE' }, true, false], p.userId); assert.ok(!JSON.stringify(r).includes('WORKING')); }
+  await new Promise(ok => setTimeout(ok, 20)); assert.deepEqual(db('execution').filter(e => e.flowId === 'tr-both').map(e => e.targetType), ['test', 'test', 'test'], 'a try is no decision: no challenger runs beside it');
+  const fresh = await go('tr-new', P.nohub); assert.deepEqual([fresh.body, fresh.published, 'trace' in fresh], [{ from: 'WORKING' }, false, false], 'nothing is published yet');
+  for (const p of [P.integrator, P.none, P.owner]) { const r = await go('tr-both', p); assert.deepEqual([r.body, 'published' in r, r.trace.some((s: any) => s.label === 'WORKING step')], [{ from: 'WORKING' }, false, true], p.userId); }
+  const said = async (p: any) => { const r = await go('tr-fails', p); assert.equal(r.status, 500); assert.equal(r.body.error, r.error); return r.error; }; assert.match(await said(P.integrator), /'gone'/); assert.doesNotMatch(await said(P.nohub), /gone/);
+  for (const id of ['nohub', 'integrator']) db('projectMember').push({ id: `pm-${id}`, projectId: 'p1', userId: id, role: 'VIEWER' });
+  await assert.rejects(go('tr-writes', P.nohub), (e: any) => e.statusCode === 403 && /writes to another system/.test(e.message), 'the published version is what would run'); assert.deepEqual((await go('tr-writes', P.integrator)).body, { from: 'WORKING' });
+});
+test('a query as the source of rows asks View on its connection, before anything is read', async () => {
+  db('connection')[0].configEnc = connections.encrypt(JSON.stringify({ host: 'db.example', database: 'x', user: 'x', password: 'x' })); let asked: string[] = []; let last = '';
+  mock.method(pg.Client.prototype, 'connect', (async () => {}) as any); mock.method(pg.Client.prototype, 'end', (async () => {}) as any);
+  mock.method(pg.Client.prototype, 'query', (async (q: string) => { asked.push(q); if (!/^FETCH/.test(q)) last = q; return { rows: /count\(/i.test(last) ? [{ n: 1 }] : [{ who: 'ROWMARK', score: 2 }] }; }) as any);
+  mock.method(globalThis, 'fetch', (async () => { throw new Error('no engine here'); }) as any);
+  const source = { kind: 'sql', connection: 'core', sql: 'select * from customers' }; const run = (o: any) => Object.assign(db('bulkRun').find(b => b.id === 'b-sim'), { status: 'PAUSED', createdBy: 'policy@x', source: { ...source, sim: { versions: [], stream: true } }, ...o });
+  db('topicBaseline').push({ id: 'tb1', topicId: 't1', takenAt: at, rules: {} });
+  const ways: [string, (p: any) => Promise<any>, (r: any) => void][] = [
+    ['fields', p => simulation.fields('p1', '', p, source), r => assert.deepEqual(r.fields.map((f: any) => f.field), ['who', 'score'])],
+    ['create', p => simulation.create({ topicId: 't1', source: source as any, versions: ['draft', 'baseline'], engine: false }, p), r => assert.equal(r.total ?? r.rows, 1)],
+    ['check', p => simulation.check({ topicId: 't1', ref: 'draft', source: source as any, rows: 1 }, p).catch(e => (/^Engine|no engine here/.test(e.message) ? { version: 'Draft' } : Promise.reject(e))), r => assert.equal(r.version, 'Draft')],
+    ['bulk', p => bulk.createBulkRun({ projectId: 'p1', targetType: 'rule', target: 'calc', source }, p), r => assert.equal(db('bulkRunRow').find(x => x.runId === r.id).input.who, 'ROWMARK')],
+    ['batch', p => bulk.createBulkRun({ projectId: 'p1', targetType: 'topic', target: 't1', source: { ...source, batch: true } }, p), r => assert.equal(r.total, 1)],
+  ];
+  const again: [string, (p: any) => Promise<any>, (r: any) => void][] = [['resume', p => { run({}); return simulation.setStatus('b-sim', 'resume', p); }, r => assert.equal(r.status, 'RUNNING')], ['schedule', p => { run({}); return simulation.schedule('b-sim', { every: 'day' }, p); }, r => assert.equal(r.every, 'day')]];
+  try {
+    const before = [db('bulkRun').length, db('queueJob').length];
+    for (const [what, go] of [...ways, ...again]) for (const p of what === 'schedule' || what === 'resume' ? [P.policy] : [P.policy, P.nohub]) await assert.rejects(go(p), forbidden('connection'), `${what} ${p.userId}`);
+    assert.deepEqual([asked, db('bulkRun').length, db('queueJob').length], [[], ...before], 'nothing was asked, nothing was started');
+    give('policy', { integration: ['view'] });
+    for (const [what, go, right] of [...ways, ...again]) for (const p of [P.policy, P.none]) { asked = []; const r = await go(p); right(r); if (ways.some(([w]) => w === what)) assert.ok(asked.some(q => q.includes('customers')), what); }
+  } finally { mock.restoreAll(); }
+});
+test('the sources a simulation offers are those it may be started on', async () => {
+  const offered = async (p: any) => { const o = await simulation.options('t1', p); return [o.datasets.map(d => d.slug), o.connections.map((c: any) => c.slug)]; };
+  assert.deepEqual([await offered(P.nohub), await offered(P.nodata), await offered(P.policy), await offered(P.none)], [[['applicants'], []], [[], ['core']], [[], []], [['applicants'], ['core']]]);
+  assert.deepEqual((await simulation.options('t1', P.none)).connections, [{ slug: 'core', name: `${MARK.integration} core`, type: 'POSTGRES' }]);
+});
+test('the answer of a changed product holds no rows of its last try', async () => {
+  db('topic').find(t => t.id === 't1').lastSimulation = { kind: 'rule', dataset: 'applicants', by: 'none@x', rows: 2, changedCount: 1, changed: [{ input: { who: 'ROWMARK' } }] };
+  for (const p of [P.policy, P.owner]) { const r: any = await topics.update('t1', { goal: `goal of ${p.userId}` }, p); assert.equal(r.goal, `goal of ${p.userId}`); assert.ok(!('lastSimulation' in r) && !JSON.stringify(r).includes('ROWMARK')); }
+  assert.equal((await topics.get('t1', P.owner) as any).lastSimulation.changed[0].input.who, 'ROWMARK', 'the page reads them where the right is asked'); assert.equal((await topics.get('t1', P.policy) as any).lastSimulation.rowsHidden, true);
+});
+test('data requests: your own and those about what you may view; all of them for the people of integration', async () => {
+  const add = (id: string, o: any) => db('dataRequest').push({ ...db('dataRequest')[0], id, topicId: null, note: null, term: id, ...o }); add('dq2', { ruleId: 'free' }); add('dq3', { requestedBy: 'gold@x' }); add('dq4', {}); add('dq5', { topicId: 't1' });
+  const cases: [any, string[]][] = [[P.nothing, []], [P.reader, []], [P.noproducts, ['dq2']], [P.nohub, ['dq1', 'dq2', 'dq5']], [P.policy, ['dq1', 'dq5']], [P.gold, ['dq3', 'dq5']]];
+  for (const [p, want] of cases) assert.deepEqual(ids(await listRequests('p1', p)), want, p.userId);
+  for (const p of [P.integrator, P.none, P.owner]) assert.equal((await listRequests('p1', p)).length, 5, p.userId);
+});
+
 // ------------------------------------------------------------------------------------------- every GET address
 /** The GET addresses of the Studio, read from the routers: a new one is called by the tests below without being named here. */
 function addresses(router: any, at = ''): string[] {
@@ -391,7 +471,6 @@ const OPEN: [RegExp, RegExp, string][] = [
   // for people who may view what the item belongs to: names, never the content
   [/^\/flows\/\w+\/uses|^\/platform\/links\/flow/, /noshared/, 'the names of the rules the flow itself calls'],
   [/^\/platform\/library(\?|\/ref)/, /noshared/, 'the names of the shared rules, to pick one, and what a step of a product itself takes from one'],
-  [/^\/platform\/sim-runs\/options/, /nohub|nodata/, 'the names of the data sets and connections, to pick where the cases come from'],
   [/^\/platform\/alerts\?/, /noproducts/, 'who looks after the integrations keeps the alerts, by their name'],
   [/^\/platform\/units(\?|\/graph)/, /noshared|nohub/, 'who releases sees by name every part that goes live'],
 ];

@@ -28,6 +28,7 @@ export default function BulkPage() {
   const { data: topics = [] } = useQuery(namesOf('topic', projectId));
   const { data: conns = [] } = useQuery(namesOf('connection', projectId));
   const connOptions = (conns as any[]).map((c: any) => ({ value: c.slug, label: c.name, hint: c.type }));
+  const sourceConns = connOptions.filter((_, i) => (conns as any[])[i].canView !== false);   // the rows of a query come back too
   const targets = f.targetType === 'topic' ? (topics as any[]).map((t: any) => ({ value: t.id, label: t.name, hint: t.product || undefined })) : f.targetType === 'rule' ? rules.map(r => ({ value: r.slug || r.id, label: r.name })) : (flows as any[]).filter(x => x.kind === 'decision').map(x => ({ value: x.slug, label: x.name }));
   const create = useMutation({
     mutationFn: async () => {
@@ -49,7 +50,7 @@ export default function BulkPage() {
             <div><div className="text-[12px] text-[#525252] mb-1.5">Run against</div><Dropdown value={f.targetType} onChange={v => setF({ ...f, targetType: v, target: '' })} options={[{ value: 'topic', label: 'Product' }, { value: 'decision_flow', label: 'Flow' }, { value: 'rule', label: 'Rule' }]} /></div>
             <div><div className="text-[12px] text-[#525252] mb-1.5">Target (latest published version)</div><Dropdown value={f.target} onChange={v => setF({ ...f, target: v })} options={targets} /></div>
             <div><div className="text-[12px] text-[#525252] mb-1.5">Input data</div><Dropdown value={f.sourceKind} onChange={v => setF({ ...f, sourceKind: v })} options={[{ value: 'file', label: 'Excel / CSV file' }, { value: 'dataset', label: 'Data set' }, { value: 'sql', label: 'Database query' }, { value: 'rows', label: 'Paste JSON' }]} /></div>
-            {f.sourceKind === 'sql' && <div><div className="text-[12px] text-[#525252] mb-1.5">Connection</div><Dropdown value={f.connection} onChange={v => setF({ ...f, connection: v })} options={connOptions} /></div>}
+            {f.sourceKind === 'sql' && <div><div className="text-[12px] text-[#525252] mb-1.5">Connection</div><Dropdown value={f.connection} onChange={v => setF({ ...f, connection: v })} options={sourceConns} /></div>}
             {f.sourceKind === 'dataset' && <div><div className="text-[12px] text-[#525252] mb-1.5">Data set</div><Dropdown value={f.dataset} onChange={v => setF({ ...f, dataset: v })} options={sets.map(d => ({ value: d.slug!, label: d.slug!, hint: d.rowCount == null ? undefined : `${d.rowCount} rows` }))} /></div>}
             <Input id="b-conc" label="Concurrency (rows)" mono value={f.concurrency} onChange={(v: string) => setF({ ...f, concurrency: v })} />
           </div>

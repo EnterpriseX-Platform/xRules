@@ -112,8 +112,8 @@ approving and releasing all include View. For an item outside them:
   the numbers of the optimiser it is there by name, or not at all.
 - What runs is not limited: a flow may use a data set that the person who starts it cannot see. Tests and approvals stay
   open to those who work on them.
-- Starting a run on recorded calls, a data set or the versions of a rule needs View on them, because the result gives them
-  back: bulk runs, backtests, simulations, the optimiser and test suites.
+- Starting a run on recorded calls, a data set, a query on a connection or the versions of a rule needs View on them, because
+  the result gives them back: bulk runs, backtests, simulations, the optimiser and test suites.
 - Reading a run somebody else started needs View on what it ran; that gives its figures: totals, outcomes, rates. Its rows
   (the list, the CSV, a comparison row by row, the samples of a simulation or of a try on a data set) also need View on where
   they came from: the data set, the flow whose calls were taken, or the connection that was asked. Rows that were typed in or
