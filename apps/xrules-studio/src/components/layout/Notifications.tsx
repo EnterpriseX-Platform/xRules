@@ -1,8 +1,8 @@
 'use client';
 // Header bell: what this person can act on (approvals, releases, promotions, data requests: the same feed as My work),
 // what happened to what they asked for, fix sessions in their projects, and alerts firing.
-// The number is the approvals waiting for this person, the same as in the side menu, until they are decided; "new" beside it
-// says something else happened. Plain text, no coloured badge. Seen items are remembered in this browser.
+// The number is the approvals waiting for this person, the same as in the side menu, until they are decided. The dot says
+// there is something; the number and "new" are in its name. Seen items are remembered in this browser.
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -32,11 +32,11 @@ export function Notifications() {
   const said = [waiting && `${waiting} waiting for you`, news && `${news} new`].filter(Boolean).join(', ');
   const markSeen = () => { try { localStorage.setItem(SEEN, JSON.stringify(items.map(i => i.id).slice(0, 500))); } catch {} };
   return (
-    <div ref={ref} className="relative shrink-0 mr-2">
+    <div ref={ref} className="relative shrink-0">
       <button type="button" aria-label={`Notifications${said ? `, ${said}` : ''}`} title={said || undefined} aria-expanded={open} onClick={() => { setOpen(o => !o); if (!open) markSeen(); }}
-        className="h-9 min-w-9 px-2 flex items-center justify-center gap-1.5 rounded-full border border-[#e0e0e0] text-[#525252] hover:bg-[#f4f4f4] hover:text-[#161616]">
+        className="relative h-10 w-10 flex items-center justify-center rounded-lg text-white hover:bg-[#333333]">
         <svg viewBox="0 0 32 32" width="20" height="20" fill="currentColor" aria-hidden><path d="M28.7 19.3L26 16.6V13a10 10 0 00-9-9.9V1h-2v2.1A10 10 0 006 13v3.6l-2.7 2.7A1 1 0 003 20v3a1 1 0 001 1h7v.8a5.2 5.2 0 004.5 5.2A5 5 0 0021 25v-1h7a1 1 0 001-1v-3a1 1 0 00-.3-.7zM19 25a3 3 0 01-6 0v-1h6zm8-3H5v-1.6l2.7-2.7A1 1 0 008 17v-4a8 8 0 0116 0v4a1 1 0 00.3.7l2.7 2.7z"/></svg>
-        {said && <span className="text-[12px] tabular-nums">{[waiting || '', news ? 'new' : ''].filter(Boolean).join(' · ')}</span>}
+        {said && <span aria-hidden className="absolute top-[7px] right-[7px] h-2 w-2 rounded-full bg-[#fa4d56] ring-2 ring-[#161616]" />}
       </button>
       {open && <div className="pop absolute right-0 top-11 z-50 w-[360px] max-w-[calc(100vw-16px)] bg-white text-[#161616] max-h-[70vh] overflow-auto">
         <div className="h-10 px-4 flex items-center text-[14px] font-semibold border-b border-[#e0e0e0]">Notifications</div>

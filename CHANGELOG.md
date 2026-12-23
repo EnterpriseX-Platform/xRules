@@ -6,6 +6,7 @@ All notable changes to XRules will be documented in this file. The format follow
 
 ### Changed
 
+- **The Studio has a dark top bar, one side menu and each page on one card.** The menu lists every app the person has; an app opens to its pages, and the page on screen is solid blue. It folds to one icon per app from its last row, and starts folded in a window under 1056px. The top bar keeps the project, the environment, one search, the bell and the account
 - **Screens in a narrow window**: the buttons of a page stay at the right of its title, the steps of a task stay in one row (only the open step shows its name where they do not all fit), and lines under tabs and rows no longer bend at their ends
 - **A request of a single rule or flow is judged on what goes live with it**, as one of a whole product already was: as it was sent, with what the same person sent along and the approved version of everything else. A draft of somebody else in a rule it calls, or in another step of its product, no longer holds it up and no longer lets it through. Submitting runs the test cases on that once; the dialog says so first where they write or send. A rule that calls another one the same person sent as well waits until that one is approved. Approving counts these results and does not run the cases once more
 - **Approvals: a decided request shows the count it was approved on**, not how the test cases come out today; one from before this update says that no results were kept. Approve selected takes requests that wait for each other in the right order

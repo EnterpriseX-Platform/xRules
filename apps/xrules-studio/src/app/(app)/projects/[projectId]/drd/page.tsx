@@ -5,13 +5,14 @@
 import { useMemo } from 'react';
 import { useParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { ListTree, Workflow, ExternalLink } from 'lucide-react';
+import { Workflow } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import '@xyflow/react/dist/style.css';
 import { ReactFlowProvider, Background, Controls, MarkerType, type Edge, type Node as RFNode } from '@xyflow/react';
 type Node = RFNode<any>;
 import { PageContent, PageHeader } from '@/components/layout/AppShell';
+import { Empty } from '@/components/ui/frame';
 import { api } from '@/lib/api';
 import { kindName } from '@/lib/kinds';
 import { seesAny, usePerms } from '@/lib/perms';
@@ -64,15 +65,12 @@ export default function DrdPage() {
           { label: 'Edges', value: edgeCount },
         ]}
       />
-      <div className="card overflow-hidden h-[calc(100vh-220px)] min-h-[500px]">
-        {isLoading && <div className="p-12 text-center text-subtle text-xs font-mono">Loading the map</div>}
-        {!isLoading && !data?.nodes.length && (
-          <div className="p-12 text-center">
-            <ListTree className="h-12 w-12 mx-auto text-subtle/40 mb-3" />
-            <div className="text-sm text-subtle">No rules or flows yet. {seesAny(perms, ['products']) && <Link href={`/p/${projectId}/topics`} className="text-[#0f62fe] hover:underline">Open products</Link>}</div>
-          </div>
-        )}
-        {!isLoading && (data?.nodes.length || 0) > 0 && (
+      {isLoading && <Empty boxed>Loading the map</Empty>}
+      {!isLoading && !data?.nodes.length && (
+        <Empty boxed action={seesAny(perms, ['products']) ? <Link href={`/p/${projectId}/topics`} className="h-9 rounded px-3.5 inline-flex items-center text-[13px] border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">Open products</Link> : undefined}>No rules or flows yet</Empty>
+      )}
+      {!isLoading && (data?.nodes.length || 0) > 0 && (
+        <div className="card overflow-hidden h-[calc(100vh-240px)] min-h-[500px]">
           <ReactFlowProvider>
             <ReactFlow
               nodes={rfNodes}
@@ -88,8 +86,8 @@ export default function DrdPage() {
               <Controls position="bottom-left" />
             </ReactFlow>
           </ReactFlowProvider>
-        )}
-      </div>
+        </div>
+      )}
     </PageContent>
   );
 }

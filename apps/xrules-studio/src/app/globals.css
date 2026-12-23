@@ -131,8 +131,6 @@
 @layer components {
   /* Carbon look for older screens: square, flat, 40px controls, underlined tabs */
   .label-section { font-size: 12px; font-weight: 400; color: #525252; }
-  .nav-row { @apply relative flex items-center gap-2.5 px-3 h-8 text-[14px] text-[#525252] hover:text-[#161616] hover:bg-[#e8e8e8]; }
-  .nav-row-active { @apply bg-[#e0e0e0] text-[#161616]; }
   .live-pill { @apply inline-flex items-center gap-1.5 px-2 h-6 text-[12px] text-[#525252]; }
   .dot { @apply inline-block h-2 w-2 rounded-full; }
 
@@ -160,14 +158,15 @@
   .btn { @apply inline-flex items-center justify-center gap-2 px-4 h-10 text-[14px] whitespace-nowrap disabled:opacity-40; }
   .btn-primary { @apply btn bg-[#0f62fe] text-white hover:bg-[#0353e9]; }
   .btn-ghost { @apply btn text-[#0f62fe] hover:bg-[#e8e8e8]; }
-  .btn-outline { @apply btn border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white; }
+  .btn-outline { @apply btn border border-[#0f62fe] text-[#0f62fe] hover:bg-[#f4f4f4]; }
 
   .input { @apply h-10 px-3 bg-[#f4f4f4] border-0 border-b border-[#8d8d8d] text-[14px] text-[#161616] placeholder:text-[#a8a8a8] outline-none;
     @apply focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2; }
 
-  /* one page grid: every screen starts at the same left edge (32px) and top (24px); spacing steps 8/16/24/32 */
-  .page-pad { padding: 24px 32px 96px; }
-  @media (max-width: 1023px) { .page-pad { padding-left: 24px; padding-right: 24px; } }
+  /* the page is one white card on the grey ground, the same distance from the menu, the top bar and the window on every screen */
+  .page-pad { --gut: 20px; width: calc(100% - 48px); max-width: 1626px; min-height: calc(100vh - 100px); margin: 20px auto 24px; padding: var(--gut) var(--gut) 40px; background: #fff; border: 1px solid #e0e0e0; border-radius: 8px; }
+  @media (max-width: 639px) { .page-pad { --gut: 14px; width: calc(100% - 24px); min-height: calc(100vh - 80px); margin: 12px auto; } }
+  .page-pad .page-pad { width: auto; max-width: none; min-height: 0; margin: 0; padding: 0; border: 0; }
   .tabs-row { @apply flex items-end border-b border-[#e0e0e0] w-full; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
   .tabs-row::-webkit-scrollbar { display: none; }
   .tab { @apply h-11 px-4 text-[14px] text-[#525252] hover:text-[#161616] border-b-2 border-transparent -mb-px cursor-pointer whitespace-nowrap; }
@@ -257,9 +256,8 @@ main .text-\[9px\], main .text-\[10px\], main .text-\[10\.5px\], main .text-\[11
 .st-fail   { color: var(--st-fail); }   .st-fail .st-mark   { background: var(--cds-support-error); }
 .st-draft  { color: var(--st-draft); }  .st-draft .st-mark  { border: 1px solid var(--cds-text-disabled); border-radius: 50%; }
 /* sticky page header: title, status and the primary action stay in view while <main> scrolls */
-.page-head { position: sticky; top: 0; z-index: 20; background: var(--cds-background); margin: -24px -32px 16px; padding: 16px 32px 8px; border-bottom: 1px solid transparent; }
+.page-head { position: sticky; top: 0; z-index: 20; background: #fff; border-radius: 7px 7px 0 0; margin: calc(-1 * var(--gut, 20px)) calc(-1 * var(--gut, 20px)) 12px; padding: 16px var(--gut, 20px) 8px; }
 .page-head-tabs { padding-bottom: 0; }
-@media (max-width: 1023px) { .page-head { margin-left: -24px; margin-right: -24px; padding-left: 24px; padding-right: 24px; } }
 /* exactly one filled blue button per header: earlier filled ones render as tertiary */
 .page-actions [data-kind="primary"]:not(:last-child) { background: #fff !important; color: var(--cds-interactive) !important; box-shadow: inset 0 0 0 1px #c6c6c6; }
 .page-actions [data-kind="primary"]:not(:last-child):hover { background: #f4f4f4 !important; }
@@ -276,7 +274,7 @@ main :is(h2, h3), .work-aside { scroll-margin-top: calc(var(--head-h, 0px) + 16p
 /* a box that scrolls or clips by itself has no page head on top of it: its tables stick at its own top.
    A box inside <main> with its own overflow in plain CSS has to be listed here as well. */
 main [role="dialog"], main .fixed, main [class*="overflow-"]:not([class*="overflow-visible"]), main .table-wide > *,
-main .db-w, main .db-wbody, main .db-side { --head-h: 0px; --bar-h: 0px; --view-h: none; }
+main .db-w, main .db-wbody, main .db-side > * { --head-h: 0px; --bar-h: 0px; --view-h: none; }
 /* a table wider than its box (TableBox in pipeline/ui): sideways scroll, no taller than the page under the head */
 .table-wide { overflow: auto; max-height: calc(var(--view-h, 100vh) - 24px); }
 
@@ -292,7 +290,7 @@ main .db-w, main .db-wbody, main .db-side { --head-h: 0px; --bar-h: 0px; --view-
   .work-aside { position: sticky; top: var(--head-h, 0px); max-height: var(--panel-h, calc(100vh - 160px)); display: flex; flex-direction: column; }
   .work-aside-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; --head-h: 0px; --bar-h: 0px; --view-h: none; }
   /* the panel already keeps 24px free under itself; the page's long foot would only make an empty scroll */
-  .page-pad:has(.work-aside) { padding-bottom: 24px; }
+  .page-pad:has(.work-aside) { padding-bottom: 20px; }
 }
 /* every check box draws as the Carbon one (no browser-native look) */
 input[type="checkbox"] { appearance: none; -webkit-appearance: none; width: 16px; height: 16px; margin: 0; flex: none; border: 1px solid #161616; background: #fff; display: inline-grid; place-content: center; cursor: pointer; vertical-align: middle; }
@@ -365,9 +363,19 @@ textarea.border-b.border-\[\#8d8d8d\] { height: auto; padding: 8px 12px; }
 @container (max-width: 640px) { .steps:not(.steps-many) > li:not([data-current]) { flex: 0 0 32px; } .steps:not(.steps-many) > li:not([data-current]) .step-name { display: none; } }
 @container (max-width: 900px) { .steps-many > li:not([data-current]) { flex: 0 0 32px; } .steps-many > li:not([data-current]) .step-name { display: none; } }
 
-.nav-row { height: auto; min-height: 38px; padding: 6px 10px !important; border-radius: var(--r-box); font-size: 13.5px; color: #393939; }
-.nav-row:hover { background: #f4f4f4; text-decoration: none; }
-.nav-row-active, .nav-row-active:hover { background: #edf5ff !important; color: #0043ce !important; font-weight: 600; }
+/* side menu: an app with its icon, its pages under it from the same 36px; the page on screen is solid blue */
+.nav-row, .nav-app { position: relative; display: flex; align-items: center; gap: 8px; width: 100%; height: auto; min-height: 34px; margin: 1px 0; padding: 7px 10px; border-radius: 6px; font-size: 13px; line-height: 20px; text-align: left; color: #525252; }
+.nav-row { padding-left: 36px !important; }
+.nav-app { margin-top: 4px; font-weight: 600; color: #393939; }
+.nav-app > svg:first-child { flex: none; }
+.nav-app-here { color: #0043ce; }
+.nav-rail { justify-content: center; width: 40px; height: 40px; padding: 0; border-radius: 8px; }
+.nav-row:hover, .nav-app:hover { background: #f4f4f4; color: #161616; text-decoration: none; }
+.nav-on, .nav-on:hover { background: #0f62fe !important; color: #fff !important; font-weight: 500; }
+.nav-label { padding: 10px 10px 4px 36px; font-size: 12px; line-height: 16px; color: #6f6f6f; }
+.nav-count { flex: none; min-width: 20px; padding: 0 7px; border-radius: 10px; background: #fff1f1; color: #a2191f; font-size: 11px; line-height: 18px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
+.nav-on .nav-count { background: #fff; color: #0043ce; }
+.nav-body { scrollbar-width: thin; }
 
 /* status: the word in a capsule of its colour; the word itself is what tells them apart */
 .st { padding: 1px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 500; }

@@ -74,12 +74,23 @@ export function TabRow({ tabs, tab, onTab }: { tabs: HeadTab[]; tab?: string; on
     <div className="tabs-row">
       {tabs.map(x => typeof x === 'string' ? { key: x, label: x } as Exclude<HeadTab, string> : x).filter(t => !t.hidden).map(t => {
         const on = tab === t.key; const name = t.count === undefined ? t.label : `${t.label} (${t.count.toLocaleString()})`; const text = t.done ? <><span aria-hidden className="mr-1.5">✓</span>{name}<span className="sr-only"> (finished)</span></> : name;
-        const c = `h-10 px-4 text-[14px] whitespace-nowrap ${on ? 'border-b-2 border-[#0f62fe] text-[#161616] font-semibold' : 'text-[#525252] hover:bg-[#e8e8e8]'}`;
+        const c = `h-10 px-4 text-[14px] whitespace-nowrap ${on ? 'border-b-2 border-[#0f62fe] text-[#0043ce] font-semibold' : 'text-[#525252] hover:bg-[#e8e8e8]'}`;
         // the bold text holds the width, so choosing a tab does not move the others
         const inside = <span className="inline-grid"><span aria-hidden className="col-start-1 row-start-1 invisible font-semibold">{text}</span><span className="col-start-1 row-start-1">{text}</span></span>;
         return t.href ? <Link key={t.key} href={t.href} aria-current={on ? 'page' : undefined} className={`flex items-center hover:no-underline ${c}`}>{inside}</Link>
           : <button key={t.key} type="button" aria-current={on ? 'page' : undefined} onClick={() => onTab?.(t.key)} className={c}>{inside}</button>;
       })}
+    </div>
+  );
+}
+
+/** What an empty list or an empty page shows, everywhere the same: one short line in the middle and at most one button.
+ *  Inside a Table or a list give it as `empty`; standing alone on a page it is its own white box (`boxed`). */
+export function Empty({ children, action, boxed }: { children: React.ReactNode; action?: React.ReactNode; boxed?: boolean }) {
+  return (
+    <div className={`px-4 py-12 text-center ${boxed ? 'list-box' : ''}`}>
+      <div className="mx-auto max-w-[480px] text-[14px] text-[#161616]">{children}</div>
+      {action && <div className="mt-4 flex justify-center">{action}</div>}
     </div>
   );
 }
@@ -127,7 +138,7 @@ export function FrameHead({ title, status, sub, stats, actions, primary, more, l
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="flex-1 min-w-[min(100%,200px)]">
           <div className="flex flex-wrap items-center gap-x-3">
-            <h1 className="text-[20px] leading-[30px] font-semibold text-[#161616]">{title}</h1>
+            <h1 className="text-[20px] leading-[30px] font-semibold text-[#0043ce]">{title}</h1>
             {status}
           </div>
           {sub && <div className="text-[14px] text-[#525252] mt-1">{sub}</div>}

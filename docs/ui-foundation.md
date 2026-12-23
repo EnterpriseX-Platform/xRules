@@ -7,8 +7,9 @@ All in the "Shapes" part of `globals.css`; pages get them from the shared parts 
 
 | Part | Rule |
 |---|---|
-| Top bar | white, 56px, a line and a faint shadow under it. The logo and the fold button (« ») stand over the side menu. Project and environment show their label over their value. Round 36px icon buttons |
-| Side menu | white, 260px (56px folded), search box on top, bold grey group names, rows 38px with 8px corners. The open page: `#edf5ff` with `#0043ce` words. The search finds pages in closed groups too |
+| Top bar | `#161616`, 56px. The logo stands over the side menu, as wide as the menu is. Then the project menu and the environment, their label over their value; the one search box (from 900px, an icon below that); the bell (a dot when something waits), the assistant and the account as 40px buttons. No links to pages in it |
+| Side menu | one menu with every app the person has, white, 252px. An app is a 34px row with its icon and an arrow; the app of the open page starts open; an app with one page is a link. Pages: 34px rows without icons, 36px from the left, 6px corners. The open page is solid `#0f62fe` with white words. What waits for the person is a small red number. Its last row, Collapse, folds it to 56px with one icon per app; under 1056px it starts folded until the person chooses. The search finds pages in closed apps too |
+| Page | one white card on `#f4f4f4` (`.page-pad`): 20px under the top bar, 24px from the menu and the window, 20px inside, 8px corners. A page sets no outer spacing of its own. Titles 20px in `#0043ce`. Only the flow editor fills the whole room |
 | Page title | 20px semibold on the grey page |
 | Buttons (`Btn`, `.btn-*`) | 36px, 6px corners, 13px words. Filled blue for the one main action; the others white with a line |
 | Fields (`.input`, `Dropdown`, `Select`) | white, 36px (`.input-sm` 32px), a line all round, a 3px soft blue ring in use |

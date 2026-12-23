@@ -2,7 +2,7 @@
 // The project menu in the top bar: the same page for another project, or for all of them (lib/project-switch.ts).
 import { useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { Check, ChevronDown } from 'lucide-react';
+import { Check, ChevronDown, FolderKanban } from 'lucide-react';
 import { isAllProjects, pathForProject } from '@/lib/project-switch';
 import { menuStep } from '@/lib/frame-size';
 import { leave } from '@/lib/leave';
@@ -34,10 +34,10 @@ export function ProjectPicker({ projects, current, onPick }: { projects: { id: s
     </button>);
   const name = all ? 'All projects' : current?.name || 'No project';
   return (
-    <div className="relative w-56 min-w-0" ref={ref}>
+    <div className="relative w-[240px] min-w-0" ref={ref}>
       <button ref={btn} type="button" aria-haspopup="menu" aria-expanded={open} aria-label={`Project: ${name}`} onClick={() => setOpen(o => !o)}
-        className="w-full h-10 px-3 flex items-center justify-between gap-2 rounded border border-[#e0e0e0] bg-white text-left text-[#161616] hover:bg-[#f4f4f4]">
-        <span className="min-w-0"><span className="block text-[11px] leading-[14px] text-[#6f6f6f]">Project</span><span className="block truncate text-[13px] leading-[18px]">{name}</span></span><ChevronDown aria-hidden className={`h-3.5 w-3.5 shrink-0 ${open ? 'rotate-180' : ''}`} />
+        className="w-full h-10 px-3 flex items-center gap-2.5 rounded-lg border border-[#525252] bg-[#262626] text-left text-white hover:bg-[#333333]">
+        <FolderKanban aria-hidden strokeWidth={1.6} className="hidden sm:block h-[18px] w-[18px] shrink-0 text-[#c6c6c6]" /><span className="min-w-0 flex-1"><span className="block text-[11px] leading-[14px] text-[#c6c6c6]">Project</span><span className="block truncate text-[13px] leading-[18px] font-semibold">{name}</span></span><ChevronDown aria-hidden className={`h-4 w-4 shrink-0 ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
         <div ref={menu} role="menu" aria-label="Project" onKeyDown={onKey} className="pop absolute left-0 top-11 z-50 w-[280px] max-h-[60vh] overflow-y-auto bg-white text-[#161616]">
