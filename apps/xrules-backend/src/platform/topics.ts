@@ -380,6 +380,7 @@ export async function readiness(id: string, user: AuthUser) {
   const own: any = (await testsFor('topic', [t.id])).get(t.id) || { total: 0, pass: 0 };
   const tests = { total: own.total, pass: own.pass };
   if (!tests.total) blocks.push('no test cases');
+  else if (own.total > (own.run ?? own.total)) blocks.push(`${own.total - own.run} of ${own.total} test cases were not run yet`);
   else if (tests.pass < tests.total) blocks.push(`${tests.total - tests.pass} of ${tests.total} test cases fail`);
   const changed = ds.filter(d => d.status !== 'published' && d.reviewState !== 'PENDING');
   const waiting = ds.filter(d => d.reviewState === 'PENDING');

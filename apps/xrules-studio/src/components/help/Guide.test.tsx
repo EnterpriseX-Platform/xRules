@@ -18,7 +18,7 @@ test('every link of the guide leads to a heading of it, and the page draws every
   for (const s of guide.sections) assert.ok(s.text.length > 100, s.title);
 });
 test('nothing of the way the guide is written is left in what is shown', () => {
-  const text = guide.sections.map(s => s.text).join(' '); assert.doesNotMatch(text, /\*\*|\]\(|---|^\s*#/m);
+  const text = guide.sections.map(s => s.text).join(' '); assert.doesNotMatch(text, /`|\*\*|\]\(|---|^\s*#/m);
 });
 test('an address is made as the hosts of the file make it', () => { assert.equal(slugOf('When does a change reach callers?'), 'when-does-a-change-reach-callers'); });
 test('a list keeps its numbers, its inner list and its bold text', () => {

@@ -83,6 +83,25 @@ Every live decision is kept once, answered or refused: a published API, a produc
 - When a record cannot be written the answer still goes out, without an id; the server log says so.
 - A list of inputs is one call in Monitor and one decision for each item in the counts of decisions.
 
+### Send the decisions of an old system
+
+While a product runs beside the system it replaces, that system sends what it decided. XRules answers the same request with approved content, performs no step that sends or writes, keeps both answers and compares them. No execution is recorded.
+
+```
+POST /api/v1/topics/:productId/shadow     X-API-Key as for a decision
+{ "items": [ { "key": "2026-000123", "at": "2026-12-01T09:30:00+07:00", "input": {…}, "answer": { "RESULT_CD": "A", "line": 50000 } } ] }
+```
+
+- One request can be sent without `items`. At most 500 in a call. `key` and `at` may be left out; a `key` sent again takes the place of the first.
+- `answer` is what the old system gave. Names and codes are paired on the product's page **Beside the old system**.
+- The response counts `kept`, `same`, `different` and `failed`, and gives the `differences` of each item. It is not a decision to act on.
+
+| Status | `error.code` | When |
+|---|---|---|
+| 409 | `SHADOW_NOT_STARTED`, `SHADOW_ENDED` | Nobody started it for this product, or it has ended |
+| 400 | `NOT_PUBLISHED` | The product has nothing approved to answer with |
+| 400 | `VALIDATION_ERROR` | `input` or `answer` is missing, or a key stands there twice |
+
 ### What runs, and when there is no decision
 
 A call runs approved versions only. A product (its API, a batch or a bulk run) runs the release live in the environment, else the latest **published** version of each rule and flow. A rule or a flow called by its own name runs its latest published version, whatever release is live. An edit made in the Studio reaches callers when it is published, not when it is saved. Test runs in the Studio keep reading the working copies. "Try it" on an API runs the draft of its flow, and its product step runs the release that is live, else the working copies. A simulation runs the version you choose.

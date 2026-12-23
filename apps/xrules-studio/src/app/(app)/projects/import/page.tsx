@@ -1,15 +1,16 @@
 'use client';
-// Import from another decision engine: drop the export, read the mapping report, create the project, then rerun the
-// legacy test cases against the import and see the match rate. Also exports a topic as DMN 1.3.
+// Import rules: an Excel workbook of decision tables, a DMN file or the export of another engine. The file is read as soon as it
+// is dropped; what was read is checked, the project is made, and the old test cases are run against it. Also exports a product as DMN 1.3.
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { PageContent } from '@/components/layout/AppShell';
 import { PageHead, Btn, Notice, Tag, Table, Td, Tabs, Input, Panel, DropZone, fileToBase64, pct } from '@/components/pipeline/ui';
 import { api } from '@/lib/api';
+import { TablesFound, type TableRead, type Told } from './TablesFound';
 
 type Row = { source: string; kind: string; target: string; status: 'mapped' | 'partial' | 'unmapped'; note?: string };
-type Preview = { importer: { key: string; name: string }; name: string; summary: any; report: Row[]; topics: { name: string; steps: { name: string; rules: { name: string; type: string }[] }[] }[]; reference: { name: string; rows: number }[] };
+type Preview = { importer: { key: string; name: string }; name: string; summary: any; report: Row[]; topics: { name: string; steps: { name: string; rules: { name: string; type: string }[] }[] }[]; reference: { name: string; rows: number }[]; tables?: TableRead[]; cases?: number };
 type Imported = { projectId: string; topics: { topicId: string; name: string; rules: number }[]; summary: any };
 type Compare = { cases: number; casesAllPass: number; checks: number; pass: number; ms: number; byField: Record<string, { pass: number; total: number }>; groups: Record<string, { cases: number; allPass: number; checks: number; pass: number }>; rows: { name: string; checks: number; pass: number; error?: string | null; diffs: { field: string; got: any; want: any }[] }[] };
 
@@ -24,38 +25,39 @@ export default function ImportPage() {
   const [fieldMap, setFieldMap] = useState<{ name: string; map: any } | null>(null);
   const [name, setName] = useState('');
   const [err, setErr] = useState<string | null>(null);
-  const [filter, setFilter] = useState('Unmapped');
+  const [filter, setFilter] = useState(''); const [told, setTold] = useState<Told>({});
   const [projectId, setProjectId] = useState<string | null>(null);
   useEffect(() => { const p = new URLSearchParams(window.location.search).get('project'); if (p) setProjectId(p); }, []);
 
-  const body = () => ({ base64: file!.base64, fileName: file!.name, name: name.trim() || undefined, fieldMap: fieldMap?.map });
-  const preview = useMutation({ mutationFn: () => api.post<Preview>('/migrate/preview', body()), onSuccess: () => setErr(null), onError: (e: any) => setErr(e?.message || 'Could not read the file') });
-  const create = useMutation({ mutationFn: () => api.post<Imported>('/migrate/import', body()), onSuccess: r => { setErr(null); setProjectId(r.projectId); qc.invalidateQueries({ queryKey: ['projects'] }); }, onError: (e: any) => setErr(e?.message || 'Import failed') });
+  type Sent = { file: { name: string; base64: string }; map?: any; told: Told };
+  const now = (o: Partial<Sent> = {}): Sent => ({ file: file!, map: fieldMap?.map, told, ...o });
+  const body = (x: Sent) => ({ base64: x.file.base64, fileName: x.file.name, name: name.trim() || undefined, fieldMap: x.map || Object.keys(x.told).length ? { ...x.map, ...(Object.keys(x.told).length && { tables: x.told }) } : undefined });
+  const preview = useMutation({ mutationFn: (x: Sent) => api.post<Preview>('/migrate/preview', body(x)), onSuccess: () => setErr(null), onError: (e: any) => setErr(e?.message || 'Could not read the file') });
+  const create = useMutation({ mutationFn: () => api.post<Imported>('/migrate/import', body(now())), onSuccess: r => { setErr(null); setProjectId(r.projectId); qc.invalidateQueries({ queryKey: ['projects'] }); }, onError: (e: any) => setErr(e?.message || 'Import failed') });
   const { data: done } = useQuery({ queryKey: ['migrate-project', projectId], enabled: !!projectId, queryFn: () => api.get<{ projectId: string; topics: { id: string; name: string; migration: any; compare: Compare | null }[] }>(`/migrate/projects/${projectId}`) });
 
-  const p = preview.data;
+  // the last thing read stays on the page while the same file is read again
+  const [p, setP] = useState<Preview | undefined>(); useEffect(() => { if (preview.data) setP(preview.data); }, [preview.data]);
   const rows = useMemo(() => (p?.report || done?.topics?.[0]?.migration?.report || []) as Row[], [p, done]);
   const sum = p?.summary || done?.topics?.[0]?.migration?.summary;
-  const shown = rows.filter(r => filter === 'All' || r.status === filter.toLowerCase());
+  // what was not read comes first; when everything was, there is nothing to look for
+  const on = filter || (sum?.unmapped ? 'Unmapped' : sum?.partial ? 'Partial' : 'All');
+  const shown = rows.filter(r => on === 'All' || r.status === on.toLowerCase());
 
   return (
     <PageContent>
-      <PageHead title="Import from another engine" actions={<Link href="/projects/templates" className="h-10 px-4 inline-flex items-center text-[14px] text-[#0f62fe] hover:underline">Start from a template</Link>} />
+      <PageHead title="Import rules" primary={!projectId && <Btn disabled={!p || !p.topics.length || preview.isPending || create.isPending} onClick={() => create.mutate()}>{create.isPending ? 'Creating project' : 'Create project'}</Btn>} actions={<Link href="/projects/templates" className="h-10 px-4 inline-flex items-center text-[14px] text-[#0f62fe] hover:underline">Start from a template</Link>} />
       {err && <div className="mb-4"><Notice kind="error">{err}</Notice></div>}
 
       {!projectId && (
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] mb-8">
-          <Panel title="Rule export">
+          <Panel title="File">
             <div className="space-y-4">
-              <DropZone accept=".xml,.dmn,.srl,.zip,.csv" onFile={async f => { setErr(null); preview.reset(); setFile({ name: f.name, size: f.size, base64: await fileToBase64(f) }); }}
-                label={file ? `${file.name} (${Math.round(file.size / 1024)} KB) — drop another file to replace` : 'Drop a DMN file or a strategy design export here, or click to choose'} />
-              <DropZone accept=".json" onFile={async f => { try { setFieldMap({ name: f.name, map: JSON.parse(await readText(f)) }); setErr(null); } catch { setErr(`${f.name} is not a JSON field map`); } }}
-                label={fieldMap ? `Field map: ${fieldMap.name} (${(fieldMap.map?.inputs || []).length} inputs, ${(fieldMap.map?.outputs || []).length} outputs)` : 'Field map (optional): drop a JSON file that pairs your data with the legacy data names'} />
-              <Input label="Project name" id="imp-name" value={name} onChange={(e: any) => setName(e.target.value)} placeholder={p?.name || 'Imported strategy'} />
-              <div className="flex gap-2 flex-wrap">
-                <Btn kind="secondary" disabled={!file || preview.isPending} onClick={() => preview.mutate()}>{preview.isPending ? 'Reading' : 'Read file'}</Btn>
-                <Btn disabled={!file || create.isPending} onClick={() => create.mutate()}>{create.isPending ? 'Creating project' : 'Create project'}</Btn>
-              </div>
+              <DropZone accept=".xlsx,.xlsm,.csv,.xml,.dmn,.srl,.zip" onFile={async f => { setErr(null); setP(undefined); setTold({}); setFilter(''); const x = { name: f.name, size: f.size, base64: await fileToBase64(f) }; setFile(x); preview.mutate(now({ file: x, told: {} })); }}
+                label={file ? `${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)${preview.isPending ? ', reading' : ''}. Drop another file to replace it` : 'Drop an Excel workbook, a DMN file or a strategy design export here, or click to choose'} />
+              {!p?.tables && <DropZone accept=".json" onFile={async f => { try { const map = JSON.parse(await readText(f)); setFieldMap({ name: f.name, map }); setErr(null); if (file) preview.mutate(now({ map })); } catch { setErr(`${f.name} is not a JSON field map`); } }}
+                label={fieldMap ? `Field map: ${fieldMap.name} (${(fieldMap.map?.inputs || []).length} inputs, ${(fieldMap.map?.outputs || []).length} outputs)` : 'Field map (optional): drop a JSON file that pairs your data with the legacy data names'} />}
+              <Input label="Project name" id="imp-name" value={name} onChange={setName} placeholder={p?.name || 'Imported rules'} />
               <div className="text-[14px] text-[#525252]">AI-assisted mapping: {ai?.connected ? <span className="text-[#161616]">{ai.model}</span> : <span className="text-[#161616]">No AI model connected</span>}</div>
             </div>
           </Panel>
@@ -77,6 +79,13 @@ export default function ImportPage() {
 
       {projectId && done && <Results done={done} />}
 
+      {!projectId && p?.tables && p.tables.length > 0 && (
+        <section className="mb-8">
+          <h2 className="text-[20px] leading-7 mb-3">Tables{p.cases ? ` · ${p.cases} test cases` : ''}</h2>
+          <TablesFound tables={p.tables} told={told} busy={preview.isPending} onTell={t => { setTold(t); preview.mutate(now({ told: t })); }} />
+        </section>
+      )}
+
       {(p || sum) && (
         <section className="mb-8">
           <h2 className="text-[20px] leading-7 mb-3">Mapping report{p ? ` · ${p.importer.name}` : ''}</h2>
@@ -85,7 +94,7 @@ export default function ImportPage() {
             <span><span className="text-[28px] leading-9">{sum.partial}</span> partial</span>
             <span><span className="text-[28px] leading-9">{sum.unmapped}</span> unmapped</span>
             <span><span className="text-[28px] leading-9">{sum.steps}</span> steps</span>
-            <span><span className="text-[28px] leading-9">{sum.tables}</span> tables to read</span>
+            {sum.tables > 0 && <span><span className="text-[28px] leading-9">{sum.tables}</span> tables to read</span>}
           </div>
           {p && (
             <div className="mb-4 text-[14px]">
@@ -95,8 +104,8 @@ export default function ImportPage() {
           <Table head={['Kind', 'Mapped', 'Partial', 'Unmapped']}>
             {Object.entries(sum.kinds as Record<string, any>).map(([k, v]) => <tr key={k}><Td>{k}</Td><Td>{v.mapped}</Td><Td>{v.partial}</Td><Td>{v.unmapped}</Td></tr>)}
           </Table>
-          <div className="mt-6"><Tabs tabs={['Unmapped', 'Partial', 'Mapped', 'All']} value={filter} onChange={setFilter} /></div>
-          <Table head={['Source element', 'Kind', 'Becomes', 'Status', 'Note']} empty={<span>Nothing {filter.toLowerCase()}</span>}>
+          <div className="mt-6"><Tabs tabs={['Unmapped', 'Partial', 'Mapped', 'All']} value={on} onChange={setFilter} /></div>
+          <Table head={['Source element', 'Kind', 'Becomes', 'Status', 'Note']} empty={shown.length ? null : <div className="px-4 py-6 text-[14px] text-[#525252]">Nothing {on.toLowerCase()}</div>}>
             {shown.slice(0, 400).map((r, i) => <tr key={i}><Td className="max-w-[420px] truncate">{r.source}</Td><Td>{r.kind}</Td><Td className="max-w-[320px] truncate">{r.target}</Td><Td><Tag tone={r.status === 'mapped' ? 'green' : r.status === 'partial' ? 'orange' : 'red'}>{r.status}</Tag></Td><Td className="max-w-[360px] truncate">{r.note || ''}</Td></tr>)}
           </Table>
           {shown.length > 400 && <div className="text-[13px] text-[#6f6f6f] mt-2">First 400 of {shown.length} rows</div>}
@@ -121,7 +130,7 @@ function Results({ done }: { done: { projectId: string; topics: { id: string; na
   const [err, setErr] = useState<string | null>(null);
   const [only, setOnly] = useState('Differences');
   const run = useMutation({
-    mutationFn: ({ topicId, cases }: { topicId: string; cases: any[] }) => api.post<Compare>(`/migrate/topics/${topicId}/compare`, { cases }),
+    mutationFn: ({ topicId, ...b }: { topicId: string; cases?: any[]; base64?: string; fileName?: string }) => api.post<Compare>(`/migrate/topics/${topicId}/compare`, b),
     onSuccess: () => { setErr(null); qc.invalidateQueries({ queryKey: ['migrate-project', done.projectId] }); }, onError: (e: any) => setErr(e?.message || 'Compare failed'),
   });
   return (
@@ -137,8 +146,8 @@ function Results({ done }: { done: { projectId: string; topics: { id: string; na
           </span>}>
             <div className="space-y-4">
               {t.migration && <div className="text-[14px] text-[#525252]">From {t.migration.file || t.migration.importerName} · {t.migration.summary?.mapped} mapped · {t.migration.summary?.partial} partial · {t.migration.summary?.unmapped} unmapped</div>}
-              <DropZone accept=".json" onFile={async f => { try { const cases = JSON.parse(await readText(f)); run.mutate({ topicId: t.id, cases: Array.isArray(cases) ? cases : cases.cases || [] }); } catch { setErr(`${f.name} is not a JSON list of cases`); } }}
-                label={run.isPending && run.variables?.topicId === t.id ? 'Running the cases…' : 'Rerun and compare: drop the legacy test cases (JSON: name, input, expected)'} />
+              <DropZone accept=".xlsx,.csv,.json" onFile={async f => { if (/\.(xlsx|csv)$/i.test(f.name)) { run.mutate({ topicId: t.id, base64: await fileToBase64(f), fileName: f.name }); return; } try { const cases = JSON.parse(await readText(f)); run.mutate({ topicId: t.id, cases: Array.isArray(cases) ? cases : cases.cases || [] }); } catch { setErr(`${f.name} is not a JSON list of cases`); } }}
+                label={run.isPending && run.variables?.topicId === t.id ? 'Running the cases…' : 'Run the old test cases: drop an Excel or CSV file whose answers stand under "Expected …", or a JSON list (name, input, expected)'} />
               {c && (
                 <>
                   <div className="flex gap-8 flex-wrap text-[14px]">
@@ -153,7 +162,7 @@ function Results({ done }: { done: { projectId: string; topics: { id: string; na
                     {Object.entries(c.byField).sort((a, b) => a[1].pass / a[1].total - b[1].pass / b[1].total).map(([f, v]) => <tr key={f}><Td>{f}</Td><Td>{v.pass}</Td><Td>{v.total}</Td><Td>{pct(v.pass, v.total)}%</Td></tr>)}
                   </Table>
                   <Tabs tabs={['Differences', 'All']} value={only} onChange={setOnly} />
-                  <Table head={['Case', 'Checks', 'Field', 'Import', 'Expected']} empty={<span>No differences</span>}>
+                  <Table head={['Case', 'Checks', 'Field', 'Import', 'Expected']} empty={rows.length ? null : <div className="px-4 py-6 text-[14px] text-[#525252]">No differences</div>}>
                     {rows.slice(0, 300).flatMap(r => (r.error ? [{ field: 'error', got: r.error, want: '' }] : r.diffs.length ? r.diffs : [{ field: '', got: '', want: '' }]).map((d, i) => (
                       <tr key={r.name + i}><Td>{i ? '' : r.name}</Td><Td>{i ? '' : `${r.pass} / ${r.checks}`}</Td><Td>{d.field}</Td><Td className="max-w-[280px] truncate">{show(d.got)}</Td><Td className="max-w-[280px] truncate">{show(d.want)}</Td></tr>
                     )))}

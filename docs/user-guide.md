@@ -7,6 +7,8 @@ For the people who write, approve, release and explain decisions. One page for e
 - [When does a change reach callers?](#when-does-a-change-reach-callers) (everybody)
 - [Put a release live](#put-a-release-live) (release manager)
 - [Find why a decision was made](#find-why-a-decision-was-made) (reader)
+- [Bring in rules from Excel](#bring-in-rules-from-excel) (author)
+- [Run beside the old system](#run-beside-the-old-system) (author)
 
 The number beside **Approvals** in the side menu and the number on the bell are the same: the changes that wait for you.
 
@@ -109,3 +111,39 @@ To repeat a decision with the same data:
 This runs the rules as they are in the Studio now. For what a caller really got on that day, use **Decision traces**.
 
 To see who changed a rule and who approved it, open **Audit**, **Change history**. For an auditor, **Evidence pack** gathers a period in one file: choose the dates, press **Show period**, then **Export PDF** or **Export XLSX**.
+
+---
+
+## Bring in rules from Excel
+
+For a workbook in which each table is a block of rows with column names above it.
+
+1. Open **Projects**, then **Import rules**, and drop the workbook. It is read at once and nothing is made yet.
+2. Under **Tables**, look at the ones marked **Conditions and results are guessed**. Set each column to **Condition**, **Result**, **Note** or **Left out**. To avoid the guess, write IF and THEN above the columns in the workbook.
+3. Read the **Mapping report**. **Unmapped** names each cell that could not be read, such as "> 30 days", and why. Correct it in the workbook and drop the file again.
+4. Press **Create project**. Every table becomes a step of one product, in the order in which they use each other's results.
+
+A sheet of test cases is run at once when its expected answers stand under names that start with "Expected", such as "Expected limit". The result shows every answer that differs. The product is a draft: [send it for approval](#change-a-cut-off-and-send-it-for-approval) as any change.
+
+What a condition cell may say:
+
+- A range: "18-65", "18 to 65", "[18..65)", ">= 600 and < 700"
+- One of several values: "A, B"
+- Anything but a value: "not A", "<> A"
+- Any value: blank, "-" or "Any"
+- The line that answers when no other does: "Else" or "Otherwise" in the first condition
+- A percentage: "<= 40%" is at most 0.4
+
+---
+
+## Run beside the old system
+
+Before a product takes over from another system, let both decide the same requests. The old system goes on deciding; what XRules answers is only compared, sends nothing and is not counted as a live decision.
+
+1. Have the product approved. Open it, then **…**, **Beside the old system**, and press **Start**. If the old system uses other names or codes, fill them in: "RESULT_CD" is "decision", "A = Approve, D = Decline".
+2. Get the requests in. Either the old system sends each decision to the address on the page, or you press **Upload old decisions** and drop an Excel or CSV file.
+3. **What differs** groups the differences. Open a request to see its data and both answers.
+4. Say who is right, for one request or for all with the same difference: **XRules is right**, **The old system is right** (it stays under **To fix**) or **Accept the difference**, with the reason.
+5. For what has to be fixed, choose **Add to test cases**, change the rule and have it approved. Then press **Run differences again**.
+
+**Download differences** gives the list as a workbook, without the data of the requests. Requests are kept for 90 days after they came in, unless you choose another number under **Names and words**.

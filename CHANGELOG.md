@@ -80,9 +80,15 @@ All notable changes to XRules will be documented in this file. The format follow
 - A prediction with a value of the wrong kind names its row and field; faults of the ML service are no longer shown as input errors
 - Addresses shown in the Studio are right when it runs under a sub-path (`/xrules-api/api/{tenant}/v{n}/...`)
 - Public execute API (`/api/v1/rules/{id}/execute`, `/v/{version}/execute`) failed with "Unknown hit policy: STANDARD" for decision tables: it now translates Studio hit policies the same way as the Studio test run (STANDARD/ARRAY to COLLECT, FIRST_MATCH to FIRST, EVALUATE_ALL in the API), applies the Else row and reshapes ARRAY output
+- A product counts as live only when every one of its parts can answer; one part never approved refuses every call
+- `/access/can` without an area or action, a comparison without two versions, and a lookup in a data set without rows answer 400 instead of 500
+- A product tested on its own Test tab could be sent for approval but not approved ("no test cases"): its cases now count for the steps that have none of their own. Cases that were never run are said to be not run instead of failing
+- Typing a project name on the import page broke the page; Thai names lost their vowels when a DMN file was imported
 
 ### Added
 
+- **Import rules from Excel.** A workbook of decision tables becomes a product: the tables are found and put in the order in which they use each other, a guess about conditions and results can be put right before anything is made, every cell that is not read is named, and a sheet of test cases is run at once
+- **A product beside the system it replaces.** The old system's requests and answers come in by API (`POST /api/v1/topics/{id}/shadow`) or as a file; approved content answers the same requests without sending anything. The page groups the differences, keeps who is right and why, makes test cases of them, and runs them again after a change is approved. Migration `20261223140000_shadow` adds two tables
 - Delete an API key (organization and project API keys pages): owners and admins of the key's own organization, after a confirm dialog, written to the audit trail with the key's name (never its secret)
 - Preparation steps of a data set are part of the model version: learned on the training rows, repeated for every prediction, so callers send raw columns. Rows removed as outliers are left out of training only
 - Random parameter search (number of rounds) next to grid search

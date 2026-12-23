@@ -27,22 +27,29 @@ r.post('/:id/request', authMiddleware, h(req => x.request(req.params.id, req.bod
 r.post('/reviews/:reviewId/decide', authMiddleware, h(req => x.approve(req.params.reviewId, req.body?.decision === 'REJECTED' ? 'REJECTED' : 'APPROVED', req.body?.note, req.user)));
 r.post('/:id/remove', authMiddleware, h(req => x.remove(req.params.id, req.user)));
 
-/** Decide API, mounted at /api/v1: POST /topics/:topicId/decide { input, key? } with X-API-Key or a sign-in token.
- *  Answers with the topic's output and which side (champion / challenger) answered. The decision is known by execution_id beside the
- *  answer and by X-Execution-Id, which a refused call has too, as on a published API. */
-export const decideRoutes = Router();
-decideRoutes.post('/topics/:topicId/decide', async (req: any, res: any, next: any) => { try {
+/** Who calls, by API key or sign-in, and the product they name. */
+export async function productFor(req: any, res: any) {
   // who calls comes first, and a product out of their reach is not found: the answer never tells that an id exists
-  let apiKeyId: string | undefined; let reaches: (projectId: string) => Promise<boolean>;
+  let apiKeyId: string | undefined; let user: any; let reaches: (projectId: string) => Promise<boolean>;
   if (req.headers['x-api-key']) { const k = await keyToRun(req, res); apiKeyId = k.keyId; reaches = pid => keyReaches(k, pid); }
   else {
     const a = String(req.headers.authorization || '');
     if (!a.startsWith('Bearer ')) throw new UnauthorizedError('X-API-Key header is required');
     let u: any; try { u = jwt.verify(a.slice(7), env.jwtSecret); } catch { throw new UnauthorizedError('Invalid or expired token'); }
+    user = u;
     reaches = pid => assertProjectAccess(pid, u).then(() => true, e => { if (e?.statusCode) return false; throw e; });
   }
   const t = await prisma.topic.findFirst({ where: { id: req.params.topicId, deletedAt: null } });
   if (!t || !(await reaches(t.projectId))) throw new NotFoundError('Product');
+  return { t, apiKeyId, user };
+}
+
+/** Decide API, mounted at /api/v1: POST /topics/:topicId/decide { input, key? } with X-API-Key or a sign-in token.
+ *  Answers with the topic's output and which side (champion / challenger) answered. The decision is known by execution_id beside the
+ *  answer and by X-Execution-Id, which a refused call has too, as on a published API. */
+export const decideRoutes = Router();
+decideRoutes.post('/topics/:topicId/decide', async (req: any, res: any, next: any) => { try {
+  const { t, apiKeyId } = await productFor(req, res);
   const b = req.body || {};
   const input = b.input && typeof b.input === 'object' ? b.input : b;
   const requestId = String(req.headers['x-request-id'] || '') || newRequestId(); res.setHeader('X-Request-Id', requestId);

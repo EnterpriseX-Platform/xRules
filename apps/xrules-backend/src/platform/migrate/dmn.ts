@@ -10,7 +10,7 @@
 import { parseXml, kids, kid, txt, all, esc, type XNode } from './xml.js';
 import type { Importer, ImportPlan, MapRow, PlanRule } from './types.js';
 
-export const pathOf = (name: string) => String(name || '').trim().replace(/[^\p{L}\p{N}_.]+/gu, '_').replace(/^_+|_+$/g, '');
+export const pathOf = (name: string) => String(name || '').trim().replace(/[^\p{L}\p{M}\p{N}_.]+/gu, '_').replace(/^_+|_+$/g, '');
 
 // ---------- FEEL expressions → xRules formula text
 const FN: Record<string, string> = { min: 'MIN', max: 'MAX', sum: 'SUM', mean: 'AVG', count: 'COUNT', decimal: 'ROUND', round: 'ROUND', floor: 'ROUNDDOWN', ceiling: 'ROUNDUP', exp: 'EXP', log: 'LN' };

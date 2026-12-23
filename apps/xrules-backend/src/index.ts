@@ -88,6 +88,7 @@ function startBackground() {
   startScheduler(); startWorkers(); import('./platform/explore.js').then(m => m.startLokiShipper()).catch(() => {});
   startTriggerScheduler();
   import('./platform/events.js').then(m => m.startEventConsumers()).catch(() => {});
+  import('./platform/shadow.js').then(m => m.startCleaner()).catch(() => {});
   console.log('[xrules-backend] Background schedules and workers started in this copy');
 }
 let draining = false;

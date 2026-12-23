@@ -1642,3 +1642,53 @@ model DashboardPref {
   @@id([userId, scope])
   @@map("dashboard_prefs")
 }
+
+/// A product run beside the system it replaces: one row per product. The old system goes on deciding; its inputs and
+/// answers are sent here and compared with what the approved content answers.
+model ShadowRun {
+  id        String    @id @default(cuid())
+  projectId String
+  topicId   String    @unique
+  // [{ theirs, ours, tolerance?, values?: { "A": "Approve" } }]: names and words that differ between the two; other names are compared as they are
+  pairs     Json      @default("[]")
+  // answers of the old system that are not compared
+  ignore    String[]  @default([])
+  keepDays  Int       @default(90)
+  startedBy String?
+  startedAt DateTime  @default(now())
+  endedAt   DateTime?
+  endedBy   String?
+  updatedAt DateTime  @default(now()) @updatedAt
+
+  @@map("shadow_runs")
+}
+
+/// One request the old system decided, with both answers.
+model ShadowAnswer {
+  id          String    @id @default(cuid())
+  topicId     String
+  // the number the old system knows the request by; the same number sent again takes the place of the first
+  key         String?
+  // when the old system decided
+  at          DateTime  @default(now())
+  input       Json
+  theirs      Json
+  ours        Json?
+  // [{ field, theirs, ours }]
+  diffs       Json      @default("[]")
+  same        Boolean
+  error       String?
+  ms          Int?
+  // ours | theirs | agreed: who is right about a difference, said by a person
+  verdict     String?
+  note        String?
+  verdictBy   String?
+  verdictAt   DateTime?
+  comparedAt  DateTime  @default(now())
+  createdAt   DateTime  @default(now())
+
+  @@unique([topicId, key])
+  @@index([topicId, at])
+  @@index([topicId, same, at])
+  @@map("shadow_answers")
+}

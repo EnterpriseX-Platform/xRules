@@ -74,7 +74,7 @@ async function sourcesOf(t: any, opts: ServeOptions, cacheMs = 0) {
 /** The operation's pinned environment or release: two operations of one product may serve different releases. */
 async function servingKey() { const p = (await import('./units.js')).servingPin.getStore(); return `${p?.environment ?? ''}|${p?.releaseId ?? ''}`; }
 
-export async function runTopic(topicId: string, input: any, opts: ServeOptions & { cacheMs?: number; scorecards?: boolean } = {}) {
+export async function runTopic(topicId: string, input: any, opts: ServeOptions & { cacheMs?: number; scorecards?: boolean; /** The day it was asked, where neither the case nor the product names one. */ asOf?: Date } = {}) {
   const row = opts.cacheMs ? await cached(`t|${topicId}`, opts.cacheMs, () => prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }))
     : await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
   if (!row) throw new NotFoundError('Product');
@@ -84,7 +84,7 @@ export async function runTopic(topicId: string, input: any, opts: ServeOptions &
   // a caller gets the approved steps and settings, the Studio the ones being worked on
   const t = plan?.product ? asApproved(row, plan.product) : row; const set = topicSettings(t);
   // a case's own decision date wins over the topic's
-  const res: any = await inMode(plan ? 'served' : 'draft', () => withDecisionDate(decisionDateIn(input) || set.decisionDate, () => runSteps(t, input, set, overrides, opts.cacheMs || 0, plan, opts.run)));
+  const res: any = await inMode(plan ? 'served' : 'draft', () => withDecisionDate(decisionDateIn(input) || set.decisionDate || opts.asOf, () => runSteps(t, input, set, overrides, opts.cacheMs || 0, plan, opts.run)));
   if (plan) assertDecided(res.trace, t.id, release);
   // live decisions keep each library scorecard's own answer for the model validation report (never blocks the decision)
   if (opts.serve && plan && opts.scorecards !== false && !rehearsing() && recordUnder() !== null) import('./scorecard-results.js').then(m => m.recordScorecards(t.id, res.trace, release?.name)).catch(() => {});
@@ -112,10 +112,10 @@ export async function compileTopic(topicId: string, opts: ServeOptions = {}) {
   };
   return {
     topic: t, set, release: release ? { id: release.id, name: release.name } : null,
-    async decide(input: any, o: { lines?: boolean } = {}): Promise<{ output: any; trace: any[] }> {
+    async decide(input: any, { asOf, ...o }: { lines?: boolean; asOf?: Date; run?: Run } = {}): Promise<{ output: any; trace: any[] }> {
       const product = typeof input?.product === 'string' && input.product.trim() ? input.product.trim() : t.product || null;
       const prep = await prepFor(product);
-      const res = await inMode(plan ? 'served' : 'draft', () => withDecisionDate(decisionDateIn(input) || set.decisionDate, () => execSteps(prep, input, set, o)));
+      const res = await inMode(plan ? 'served' : 'draft', () => withDecisionDate(decisionDateIn(input) || set.decisionDate || asOf, () => execSteps(prep, input, set, o)));
       if (plan) assertDecided(res.trace, t.id, release);
       return res;
     },

@@ -104,6 +104,7 @@ export default function TopicPage() {
           { label: 'Set up', hidden: !hasRules, onClick: () => pick('data') },
           { label: 'Simulation', href: `${base}/simulation` },
           { label: 'Champion and challenger', href: `${base}/challengers` },
+          { label: 'Beside the old system', href: `${base}/beside` },
           { label: 'Ready to go live?', href: `/p/${projectId}/go-live?product=${encodeURIComponent(t.product || '')}`, hidden: !t.product },
           { label: 'Save as baseline', hidden: !may || !hasRules, onClick: () => { keepBaseline.reset(); setBaselining(true); } },
           { label: 'New product from this', hidden: !canDo('products'), onClick: () => setCloning(true) },

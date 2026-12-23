@@ -368,9 +368,13 @@ export async function approvalGate(r: any, user: AuthUser, workspaceId: string, 
   let tests: { total: number; passed: number } | null = null;
   if (TESTED.has(r.targetType)) {
     if (process.env.XRULES_TEST_GATE !== 'off') {
-      const cs = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: r.targetType, targetId: r.targetId }, select: { lastStatus: true } });
+      const casesOf = (targetType: string, targetId: string) => prisma.testCase.findMany({ where: { deletedAt: null, targetType, targetId }, select: { lastStatus: true } });
+      let cs = await casesOf(r.targetType, r.targetId);
+      // a step without cases of its own is tested by the cases of its product, as when the product was sent for approval
+      if (!cs.length) { const at = { where: { id: r.targetId }, select: { topicId: true } }; const o = r.targetType === 'rule' ? await prisma.rule.findUnique(at) : await prisma.flow.findUnique(at); if (o?.topicId) cs = await casesOf('topic', o.topicId); }
       tests = { total: cs.length, passed: cs.filter(c => c.lastStatus === 'PASS').length };
       if (!tests.total) blocks.push('no test cases');
+      else if (cs.some(c => !c.lastStatus || c.lastStatus === 'PENDING')) blocks.push(`${cs.filter(c => !c.lastStatus || c.lastStatus === 'PENDING').length} of ${tests.total} test cases were not run yet`);
       else if (tests.passed < tests.total) blocks.push(`${tests.total - tests.passed} of ${tests.total} test cases fail`);
     }
   }

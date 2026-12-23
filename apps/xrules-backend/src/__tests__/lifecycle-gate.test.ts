@@ -8,7 +8,7 @@ import { assertEditable } from '../services/lock.js';
 import { approvalGate } from '../services/governance.service.js';
 
 const WS = 'ws1', P = 'p1';
-let settings: any = {}; let cases: any[] = []; let definition: any = { rules: [1] };
+let settings: any = {}; let cases: any[] = []; let ofProduct: any[] = []; let topicId: string | null = null; let definition: any = { rules: [1] };
 const me = { userId: 'u1', email: 'owner@x', tenant: { id: WS, slug: 'demo', role: 'OWNER' } } as any;
 const fake: Record<string, any> = {
   workspace: { findUnique: async () => ({ id: WS, slug: 'demo', settings }) , update: async () => ({}) },
@@ -16,10 +16,10 @@ const fake: Record<string, any> = {
   user: { findUnique: async () => ({ id: 'u1', isSystemAdmin: false }) },
   project: { findUnique: async () => ({ id: P, workspaceId: WS }), findFirst: async () => ({ id: P, workspaceId: WS }) },
   projectMember: { findFirst: async () => ({ projectId: P, role: 'EDITOR' }), findUnique: async () => ({ projectId: P, role: 'EDITOR' }), findMany: async () => [{ projectId: P }] },
-  rule: { findUnique: async () => ({ id: 'r1', projectId: P, topicId: null, type: 'DECISION_TABLE', tags: [], createdById: 'other', definition, version: 2 }) },
+  rule: { findUnique: async () => ({ id: 'r1', projectId: P, topicId, type: 'DECISION_TABLE', tags: [], createdById: 'other', definition, version: 2 }) },
   ruleVersion: { findFirst: async () => null },
   topic: { findUnique: async () => null },
-  testCase: { findMany: async () => cases },
+  testCase: { findMany: async (q: any) => (q.where.targetType === 'topic' ? ofProduct : cases) },
   auditLog: { create: async () => ({}), findMany: async () => [] },
 };
 for (const [k, v] of Object.entries(fake)) Object.defineProperty(prisma, k, { value: v, configurable: true });
@@ -39,8 +39,17 @@ test('approve is blocked when tests fail or there are none', async () => {
   assert.ok((await approvalGate(review(), me, WS)).blocks.includes('no test cases'));
   cases = [{ lastStatus: 'PASS' }, { lastStatus: 'FAIL' }];
   assert.ok((await approvalGate(review(), me, WS)).blocks.includes('1 of 2 test cases fail'));
+  cases = [{ lastStatus: 'PASS' }, { lastStatus: null }, { lastStatus: 'PENDING' }];
+  assert.ok((await approvalGate(review(), me, WS)).blocks.includes('2 of 3 test cases were not run yet'));
   cases = [{ lastStatus: 'PASS' }];
   assert.deepEqual((await approvalGate(review(), me, WS)).blocks, []);
+});
+
+test('a step without cases of its own is tested by the cases of its product', async () => {
+  cases = []; topicId = 't1'; ofProduct = [{ lastStatus: 'PASS' }]; assert.deepEqual((await approvalGate(review(), me, WS)).blocks, []);
+  ofProduct = [{ lastStatus: 'FAIL' }]; assert.ok((await approvalGate(review(), me, WS)).blocks.includes('1 of 1 test cases fail'));
+  ofProduct = []; assert.ok((await approvalGate(review(), me, WS)).blocks.includes('no test cases')); topicId = null; ofProduct = [{ lastStatus: 'PASS' }];
+  assert.ok((await approvalGate(review(), me, WS)).blocks.includes('no test cases'), 'a rule outside a product needs its own');
 });
 
 test('approve is blocked when the draft changed after submit (the snapshot is what goes live)', async () => {

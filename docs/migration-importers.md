@@ -1,6 +1,6 @@
 # Migration importers and reference templates
 
-Studio: **Projects › Import from another engine** (`/projects/import`) and **Projects › Start from a template** (`/projects/templates`).
+Studio: **Projects › Import rules** (`/projects/import`) and **Projects › Start from a template** (`/projects/templates`).
 API (tenant-scoped, signed in): `/migrate/...`.
 
 | Call | What it does |
@@ -12,6 +12,15 @@ API (tenant-scoped, signed in): `/migrate/...`.
 | `GET /migrate/topics/:id/dmn` | The topic's decision tables and calculations as DMN 1.3 (download) |
 | `GET /migrate/ai` · `POST /migrate/ai/suggest` | AI-assisted field mapping through the workspace's configured model only. Hosted cloud models are refused; with no in-house model the answer is "No AI model connected" |
 | `GET /migrate/templates` · `POST /migrate/templates/:key/create` | Template gallery; creates a project from a template, runs its tests and adds its decision API |
+
+## Excel workbook of decision tables (built)
+
+- `.xlsx`, `.xlsm` and `.csv`. `excel.ts` turns the file into a list of sheets first, so `parse` reads text like every other importer.
+- One table for each block of rows; IF / THEN (or Condition / Action, Input / Output) above the columns say which are asked and which are given, else it is guessed and marked `partial`.
+- The preview has `tables`, one entry for each table with its columns. Send `fieldMap: { "tables": { "<key>": { "roles": ["if", "then", "note", "skip", …], "hitPolicy": "FIRST" | "COLLECT" } } }` to put a guess right.
+- What a cell may say is listed in the [user guide](user-guide.md#bring-in-rules-from-excel). A cell that cannot be read is `unmapped` with its address in the sheet; a date among numbers is reported, because Excel makes one of "1-5".
+- Columns named "Expected …" make a sheet of test cases. They are run at import, and `/migrate/topics/:id/compare` takes such a file as `{ base64, fileName }`.
+- Limits: 60 sheets, 5,000 rows in a sheet, 120 columns.
 
 ## Adding an importer
 

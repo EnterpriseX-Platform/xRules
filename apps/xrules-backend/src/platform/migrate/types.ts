@@ -12,6 +12,10 @@ export type ImportPlan = {
   reasons?: { code: string; text: string; outcome?: string }[];
   report: MapRow[];
   model?: any;
+  /** what was made of each table, for a file whose columns have to be told apart (excel.ts) */
+  tables?: any[];
+  /** test cases found in the file */
+  cases?: { name: string; input: any; expected: Record<string, any> }[];
 };
 export interface Importer {
   key: string;
