@@ -9,7 +9,7 @@ import { assertEditItem, assertProjectAccess } from '../services/_access.js';
 import { assertViewItem } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { stable } from '../services/live-version.js';
-import { sameValue } from './migrate/index.js';
+import { casesIn, sameValue } from './migrate/index.js';
 import { getPath, isPersonalKey } from './sim-agg.js';
 import { uncommented } from './live-use.js';
 import { pathsOf } from '../services/expr.js';
@@ -140,8 +140,8 @@ async function dayIn(input: any): Promise<string | undefined> {
  *  Results. Nothing is kept yet: the page sends them on in parts (take), so a long file neither runs into a time limit nor hides how far it is. */
 export async function readFile(topicId: string, body: { base64?: string; fileName?: string; at?: string }, user: AuthUser): Promise<{ items: Item[] }> {
   const t = await topicOf(topicId); await assertEditItem('topic', t.id, user); await runOf(t.id); if (!body.base64) throw new ValidationError('Choose a file');
-  const { casesFrom, workbookText, isWorkbook } = await import('./migrate/excel.js'); const buf = Buffer.from(body.base64, 'base64'); let cases: { name?: string; /** the name only counts the rows */ counted?: boolean; key?: string; at?: string; input: any; expected?: any; answer?: any }[];
-  if (isWorkbook(buf, body.fileName)) cases = casesFrom(await workbookText(buf, body.fileName));
+  const { workbookText, isWorkbook } = await import('./migrate/excel.js'); const buf = Buffer.from(body.base64, 'base64'); let cases: { name?: string; /** the name only counts the rows */ counted?: boolean; key?: string; at?: string; input: any; expected?: any; answer?: any }[];
+  if (isWorkbook(buf, body.fileName)) cases = await casesIn(await workbookText(buf, body.fileName), t.projectId);
   else { try { const j = JSON.parse(buf.toString('utf8')); cases = Array.isArray(j) ? j : j.items || j.cases; if (!Array.isArray(cases)) throw 0; } catch { throw new ValidationError('The file is neither an Excel workbook, a CSV file nor a JSON list'); } }
   if (!cases.length) throw new ValidationError('No request was found in the file'); if (cases.length > 20_000) throw new ValidationError(`The file has ${cases.length} requests. Send at most 20,000 at a time`);
   const count = new Map<string, number>(); const nameOf = (c: typeof cases[number]) => c.key ?? (c.counted ? undefined : c.name); const named = cases.map(nameOf).filter(Boolean).map(String); for (const n of named) count.set(n, (count.get(n) || 0) + 1);

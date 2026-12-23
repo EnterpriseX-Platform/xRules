@@ -8,6 +8,7 @@ import { callerText, failedSteps, inMode, runMode, runnable, REFUSALS, servedPla
 import { answering, asApproved, besideCopy, bringing, broughtReason, callsOthers, catalogueOf, settingRows, type Catalogue } from './product-live.js';
 import { assertReach, deeper, tooDeep, type Run } from './scope.js';
 import { rehearsing } from './reach-out.js';
+import { memoryOf } from './fresh.js';
 import { recordUnder } from './decision-record.js';
 
 const SYSTEM = { userId: '__system__', email: 'test@xrules', tenantId: '*', roles: ['OWNER'] } as any;
@@ -123,10 +124,10 @@ export async function compileTopic(topicId: string, opts: ServeOptions = {}) {
 }
 
 // API calls (topicCall node) read the topic's decisions, settings and reason list through a short cache:
-// a newly published version reaches the API within cacheMs; Test runs and Studio runs never use it.
-const hot = new Map<string, { at: number; v: Promise<any> }>();
+// a newly published version reaches the API within cacheMs; test runs (fresh.ts) and Studio runs never use it.
+const remembered = new Map<string, { at: number; v: Promise<any> }>();
 function cached<T>(key: string, ms: number, load: () => Promise<T>): Promise<T> {
-  const c = hot.get(key);
+  const hot = memoryOf(remembered); const c = hot.get(key);
   if (c && Date.now() - c.at < ms) return c.v;
   const v = load(); hot.set(key, { at: Date.now(), v }); v.catch(() => hot.delete(key));
   return v;

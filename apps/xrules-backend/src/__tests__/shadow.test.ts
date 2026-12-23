@@ -212,8 +212,19 @@ test('a test case is named by the day of the request, never by its key: that may
 
 test('the usual headings of personal data are known, and ordinary columns stay readable', () => {
   // the same lists are in the tests of sim/agg.rs
-  for (const k of ['เบอร์ติดต่อ', 'เลขบัตร', 'เลขที่บัตร', 'ผู้กู้', 'ผู้กู้ร่วม', 'บัตร ปชช.', 'วันเกิด', 'วัน/เดือน/ปีเกิด', 'Contact number', 'contact_no', 'ID no', 'ID No.', 'idNumber', 'Borrower', 'Co-borrower', 'Date of birth', 'birth_date', 'dateOfBirth', 'DOB', 'applicantName', 'customer name', 'home_phone', 'E-mail', 'Tel.']) assert.equal(isPersonalKey(k), true, k);
-  for (const k of ['Contact type', 'Product name', 'product_name_th', 'Account status', 'Account type', 'Borrower income', 'Borrower type', 'Campaign name', 'Branch name', 'valid_number', 'Period no', 'hotel', 'ID type', 'สินเชื่อ', 'ชื่อผลิตภัณฑ์', 'วันเกิดเหตุ', 'ประเภทบัตร', 'รายได้ผู้กู้']) assert.equal(isPersonalKey(k), false, k);
+  for (const k of ['เบอร์ติดต่อ', 'เลขบัตร', 'เลขที่บัตร', 'ผู้กู้', 'ผู้กู้ร่วม', 'บัตร ปชช.', 'วันเกิด', 'วัน/เดือน/ปีเกิด', 'Contact number', 'contact_no', 'ID no', 'ID No.', 'idNumber', 'Borrower', 'Co-borrower', 'Date of birth', 'birth_date', 'dateOfBirth', 'DOB', 'applicantName', 'customer name', 'home_phone', 'E-mail', 'Tel.', 'CUSTNAMEENG', 'NAMETHAI', 'ACCOUNTNOFROM', 'accountNumberTo', 'borrowerbirthdate', 'ผู้ขอสินเชื่อ', 'ผู้ขอสินเชื่อร่วม', 'ผู้ค้ำประกันสินเชื่อ', 'ผู้ขอกู้', 'ผู้ค้ำประกัน']) assert.equal(isPersonalKey(k), true, k);
+  for (const k of ['Contact type', 'Account status', 'Account type', 'Borrower income', 'Borrower type', 'valid_number', 'Period no', 'hotel', 'ID type', 'วงเงิน', 'วันเกิดเหตุ', 'ประเภทบัตร', 'รายได้ผู้กู้', 'ประเภทผู้ค้ำประกัน']) assert.equal(isPersonalKey(k), false, k);
   // a borrower with fields of its own is looked at field by field
   const seen = maskRow({ borrower: { income: 5, name: 'x' }, Borrower: 'x', ผู้กู้: 'x' }, new Set()); assert.equal(seen.borrower.income, 5); for (const v of [seen.borrower.name, seen.Borrower, seen.ผู้กู้]) assert.notEqual(v, 'x');
+});
+
+test('a heading that was hidden before the lists grew is hidden still, and a value under it too', () => {
+  // the test as it stood when the first cases were made: what it hid is nowhere shown later
+  const before = (k: string) => /name|surname|idcard|citizen|nationalid|passport|phone|mobile|email|address|accountno|accountnumber|taxid/.test(k.toLowerCase().replace(/[^a-z0-9]/g, '')) || /(^|_|\b)tel($|_|\b)/i.test(k) || /ชื่อ|นามสกุล|โทร|มือถือ|อีเมล|ที่อยู่|ประชาชน|หนังสือเดินทาง|เลข(ที่)?บัญชี|ผู้เสียภาษี/.test(k.normalize('NFC').replace(/[\s_.-]/g, ''));
+  const whose = ['', 'customer', 'applicant', 'co borrower', 'guarantor', 'product', 'branch', 'bank', 'cust'], what = ['name', 'name eng', 'names 2', 'surname', 'id card', 'citizen id', 'passport', 'phone', 'mobile no', 'tel', 'tel home', 'email', 'address', 'account no', 'account no from', 'account notes', 'account status', 'tax id', 'income', 'type', 'score'];
+  const ways = [(w: string) => w, (w: string) => w.replace(/ /g, '_'), (w: string) => w.replace(/ /g, '').toUpperCase(), (w: string) => w.replace(/ (.)/g, (_m, c) => c.toUpperCase())];
+  const thai = ['', 'ลูกค้า', 'ผู้กู้', 'ผู้กู้ร่วม', 'ผู้ขอสินเชื่อ', 'ผู้ค้ำประกันสินเชื่อ', 'สาขา', 'ผลิตภัณฑ์'].flatMap(w => ['ชื่อ', 'ชื่อ-นามสกุล', 'เบอร์โทร', 'มือถือ', 'อีเมล์', 'ที่อยู่', 'เลขประจำตัวประชาชน', 'หนังสือเดินทาง', 'เลขที่บัญชี', 'เลขผู้เสียภาษี', 'ประเภทสินเชื่อ', 'รายได้', 'อายุ', ''].map(x => `${x}${w}`)).filter(Boolean);
+  const all = [...new Set([...whose.flatMap(w => what.flatMap(x => ways.map(f => f(`${w} ${x}`.trim())))), ...thai])], hidden = all.filter(before); assert.ok(all.length > 300 && hidden.length > 300, `${all.length} ${hidden.length}`);
+  for (const k of hidden) assert.deepEqual([isPersonalKey(k), Object.values(maskRow({ [k]: 'x' }, new Set()))[0] === 'x', isPersonalKey(k, { a: 1 })], [true, false, true], k);
+  assert.ok(all.filter(k => !isPersonalKey(k)).length > 50, 'ordinary columns stay readable');
 });

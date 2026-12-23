@@ -257,7 +257,9 @@ function textsCell(op: '=' | '!=', xs: string[], note?: string): Read {
   const cell = cells.find(works); const say = note || (xs.length === 1 ? asItStands(xs[0]) : undefined);
   return { cell: cell || cells[0], texts: xs, ...(say && { note: say }), ...(why ? { wrong: why } : !cell && { wrong: 'this text cannot be asked for. Give the value a plain name' }) };
 }
-type Ctx = { words: Words; dates: Set<string>; /** what the cells said, once for each text */ says?: Map<string, any> };
+type Ctx = { words: Words; dates: Set<string>; /** what the cells said, once for each text */ says?: Map<string, any>; /** what each column holds, and what says so */ holds?: Map<string, Holds> };
+/** by: cells and formulas are sure of it, a title is not. title: the one that decided. */
+type Holds = { kind: 'day' | 'number'; by: 'cells' | 'title'; title?: string };
 const LOW = /^(-?\s*(∞|inf(inity)?)|min(imum)?|lowest|ต่ำสุด|)$/i, HIGH = /^(\+?\s*(∞|inf(inity)?)|max(imum)?|highest|above|up|over|unlimited|สูงสุด|ขึ้นไป|)$/i;
 function range(t: string, a: string, b: string, over: boolean, under: boolean, cx: Ctx, columns = true): Read | null {
   const y = side(b, cx.words, cx.dates), x = side(y.kind === 'number' && /%$/.test(b.trim()) && /\d$/.test(a.trim()) ? `${a}%` : a, cx.words, cx.dates);   // "30-40%"
@@ -452,12 +454,70 @@ function withCalls(s: string, words: Words, dates: Set<string>): Formula {
   const v = resultValue(f, uses.reduce((o, u, i) => setPath(o, u, dates.has(u) ? `2025-01-${10 + (i % 20)}` : 7 + 4 * i), {})); if (v === null || v === undefined || v === f || (typeof v === 'number' && !isFinite(v)) || /\/\s*0+(\.0*)?(?![\d.])/.test(f)) return no(`${s} cannot be worked out`);
   const pair = /\b(DAYS|MONTHS|YEARS)\([^()]*,/.exec(f); return { text: f, uses, gives: kind === 'n' ? 'number' : kind === 'd' || kind === 'r' ? 'date' : kind === 'b' ? 'boolean' : kind === 't' ? 'string' : v instanceof Date ? 'date' : (typeof v as any), ...(pair && { note: `${pair[1]} counts from the first day to the second` }) };
 }
+/** A formula with a mark in the place of each column and each function. */
+function marked(s: string, words: Words): { t: string; uses: string[]; fns: string[] } {
+  const uses: string[] = [], fns: string[] = []; let t = s.replace(/"[^"]*"/g, '""').replace(CALL, (_m, a, b) => `\u0005${fns.push((a || b).toUpperCase()) - 1}\u0006(`);
+  for (const { path, re } of finderOf(words)) t = t.replace(re, () => `\u0001${uses.push(path) - 1}\u0002`); return { t, uses, fns };
+}
 /** The columns a formula asks the days of: YEARS(Joined) says that Joined holds days, whatever its title. */
 function daysIn(s: string, words: Words): string[] {
-  const uses: string[] = [], fns: string[] = []; if (s.length > 1000) return []; let t = s.replace(/"[^"]*"/g, '""').replace(CALL, (_m, a, b) => `\u0005${fns.push((a || b).toUpperCase()) - 1}\u0006(`);
-  for (const { path, re } of finderOf(words)) t = t.replace(re, () => `\u0001${uses.push(path) - 1}\u0002`);
+  if (s.length > 1000) return []; const { t, uses, fns } = marked(s, words);
   const found = (re: RegExp, is: RegExp) => [...t.matchAll(re)].filter(m => is.test(fns[+m[1]])).map(m => uses[+m[2]]);
   return [...found(/\u0005(\d+)\u0006\(\s*\u0001(\d+)\u0002\s*(?=[,;)])/g, /^(DAYS|MONTHS|YEARS|DATE|ADD_DAYS)$/), ...found(/\u0005(\d+)\u0006\((?:[^(),;]|\([^()]*\))*[,;]\s*\u0001(\d+)\u0002\s*(?=\))/g, /^(DAYS|MONTHS|YEARS)$/)];
+}
+/** What a formula says of its columns. numbers: those that are multiplied or divided. alone: those that are only added or taken away.
+ *  gives: a number for sure, or nothing: "Due + 30" is a day when Due is one. */
+function sumsIn(s: string, words: Words): { numbers: string[]; alone: string[]; gives: 'number' | '' } {
+  const { t: raw, uses } = marked(signs(s), words), sets = uses.map(u => [u]), numbers = new Set<string>(); let t = raw.replace(/(?<=[\d\s)\u0002])x(?=[\d\s(\u0001\u0005])/gi, '*');
+  for (let was = ''; was !== t;) {
+    for (const m of t.matchAll(/[*/]\s*-?\s*\u0001(\d+)\u0002|\u0001(\d+)\u0002(?=\s*[*/])/g)) for (const u of sets[+(m[1] ?? m[2])]) numbers.add(u);
+    was = t; t = t.replace(/(\u0005\d+\u0006)?\s*\(([^()]*)\)/, (_m, call, inner) => ` \u0001${sets.push(call ? [] : [...inner.matchAll(/\u0001(\d+)\u0002/g)].flatMap(m => sets[+m[1]])) - 1}\u0002 `);
+  }
+  const terms = [...t.matchAll(/(^|[+-])([^+-]+)/g)].map(m => ({ less: m[1] === '-', cols: sets[+(m[2].match(/^\s*\u0001(\d+)\u0002\s*$/)?.[1] ?? -1)]?.filter(u => !numbers.has(u)) || [] })), bare = terms.filter(x => x.cols.length);
+  // what is taken from a number is a number, and so is what lies between two columns
+  if (terms.length && !terms[0].cols.length && bare.every(x => x.less)) { bare.forEach(x => x.cols.forEach(u => numbers.add(u))); return { numbers: [...numbers], alone: [], gives: 'number' }; }
+  return { numbers: [...numbers], alone: bare.flatMap(x => x.cols), gives: !bare.length || (terms[0]?.cols.length && bare.slice(1).some(x => x.less)) ? 'number' : '' };
+}
+/** What a cell with the names of columns in it says of them, and of its own column. beside: columns it holds the same kind of value as. */
+type Tells = { own: 'day' | 'number' | ''; days: string[]; numbers: string[]; beside: string[]; alike: string[] };
+function tellsOf(c: Cell, words: Words, asks: boolean): Tells | null {
+  const v = c && typeof c === 'object' && 'formula' in c ? c.value : c; if (typeof v !== 'string') return null; const { t } = oneLine(v); if (t.length > 1000) return null;
+  const low = t.toLowerCase(); let named = false; for (const w of words.keys()) if (low.includes(w)) { named = true; break; } if (!named) return null;
+  const out: Tells = { own: '', days: isCall(t) ? daysIn(t, words) : [], numbers: [], beside: [], alike: [] };
+  const sum = (s: string) => { const x = sumsIn(s, words); out.numbers.push(...x.numbers); if (x.gives) { out.own = x.gives; out.alike.push(...x.alone); } else out.beside.push(...x.alone); };
+  if (!asks) { const s = t.replace(/^=\s*/, ''), f = asFormula(s, words); if (f && !f.wrong && isCall(s)) out.numbers.push(...sumsIn(s, words).numbers); else if (f && !f.wrong) sum(s); return out; }
+  const r = readCondition(t, words); if (isCall(t)) { out.numbers.push(...sumsIn(t, words).numbers); return out; } if (r.wrong || !r.uses?.length) return out;
+  for (const half of [r.cell, r.upTo || '']) {
+    const arg = half.replace(/^(?:[<>]=?|!?=)\s*/, ''), col = r.uses.find(u => arg === u || arg === `(${u})`); if (col) out.beside.push(col); else if (NUM.test(arg)) out.own = 'number'; else if (ISO.test(arg) || relDate(arg)) out.own = 'day'; else if (arg) sum(arg);
+  }
+  return out;
+}
+/** Does a column hold days? Its cells anywhere in the workbook say so, then what a formula does with it, then the columns it is compared with,
+ *  and last a title that plainly says it. What only a title decided is named where it counts (`undecided`). */
+type Seen = { titles: Set<string>; says: Record<Says, number>; days: number; numbers: number };
+function holdsOf(columns: Map<string, Seen>, pairs: [string, string][]): Map<string, Holds> {
+  const out = new Map<string, Holds>(), next = new Map<string, Set<string>>(); for (const [a, b] of pairs) if (a !== b) for (const [x, y] of [[a, b], [b, a]]) next.set(x, (next.get(x) || new Set<string>()).add(y));
+  const spread = (from: string[]) => { for (const p of from) for (const q of next.get(p) || []) if (!out.has(q)) { out.set(q, out.get(p)!); from.push(q); } };
+  const first: string[] = [], put = (p: string, h: Holds) => { out.set(p, h); first.push(p); };
+  for (const [p, { says, days, numbers }] of columns) {
+    if (says.day || says.number) put(p, { kind: says.day > says.number ? 'day' : 'number', by: 'cells' }); else if (numbers || days) put(p, { kind: numbers ? 'number' : 'day', by: 'cells' });
+  }
+  spread(first); const titled: string[] = [];
+  for (const [p, { titles, says }] of columns) if (!out.has(p)) { const title = [...titles].find(t => dayTitle(t, says.year > 0)); if (title) { out.set(p, { kind: 'day', by: 'title', title }); titled.push(p); } }
+  spread(titled); return out;
+}
+/** A comparison of columns whose kind no cell says is named, and one of a day with a number is refused. */
+function undecided(r: Read, c: Cell, cx: Ctx, col: { term: string; path: string }): Read {
+  const holds = cx.holds; if (!holds) return r; if (r.wrong) return { ...r, wrong: r.wrong + because(c, cx) }; if (!r.uses?.length || r.texts || isCall(text(c))) return r;
+  const own = holds.get(col.path), beside = r.uses.find(u => [r.cell, r.upTo || ''].some(x => x.replace(/^(?:[<>]=?|!?=)\s*/, '') === named(u, cx.dates))), other = beside === undefined ? undefined : holds.get(beside);
+  if (own && other && own.kind !== other.kind) return { ...r, wrong: `it compares ${own.kind === 'day' ? 'days with numbers' : 'numbers with days'}: the cells of "${col.term}" and of the column it names say so` };
+  const open = [col.path, ...r.uses].map(p => holds.get(p)).filter(h => h?.by !== 'cells'); if (!open.length) return r; const day = open.find(h => h?.title);
+  return also(r, day ? `compared as days because of the title "${day.title}", since no cell says it. If it holds something else, give it another title` : 'compared as numbers, since no cell says what these columns hold. If they hold days, give them titles that say so, such as "Paid date" or "วันที่ชำระ"');
+}
+/** Why a day stands in a calculation that is refused: only its title said so. */
+function because(c: Cell, cx: Ctx): string {
+  const t = c && typeof c === 'object' && 'value' in c ? c.value : c; if (typeof t !== 'string' || !cx.holds) return ''; const day = finderOf(cx.words).map(({ path, re }) => { const h = cx.holds!.get(path); re.lastIndex = 0; return h?.title && re.test(t) ? h.title : ''; }).find(Boolean);
+  return day ? `. "${day}" is taken for a day because of its title, since no cell says it` : '';
 }
 /** "Income * Rate" where only Rate is a column: a sum somebody meant, and the name that is missing for it. */
 function missing(t: string, words: Words): string | undefined {
@@ -687,11 +747,11 @@ function holdsCases(b: Block, sheet: string): boolean {
 }
 /** The titles of a list of cases, for the paths they get. */
 const headsOf = (b: Block, table: number, sheet = ''): Head[] => { const exp = answersOf(b); return b.head.map((h, i) => ({ h: exp[i] || h, at: `${sheet}!${colName(i)}${b.at}`, table, cases: true, ...((exp[i] || !(NOTES.test(h) || CASE_NAME.test(h) || DECIDED.test(h))) && { asks: !exp[i] }) })); };
-function readCases(b: Block, pathFor: (h: string) => string): { cases: Case[]; odd: { at: string; why: string }[] } {
+function readCases(b: Block, pathFor: (h: string, answer: boolean) => string): { cases: Case[]; odd: { at: string; why: string }[] } {
   const exp = answersOf(b), odd: { at: string; why: string }[] = []; const find = (is: (h: string, i: number) => boolean) => b.head.findIndex((h, i) => !!h && !exp[i] && is(h, i));
   const named = find(h => CASE_NAME.test(h)); const nameAt = named >= 0 ? named : find((h, i) => NUMBERING.test(h) && (!AMBIGUOUS.test(h) || i === b.col)); const timeAt = find(h => DECIDED.test(h));
   const names = b.body.map(r => (nameAt >= 0 ? text(r.cells[nameAt] ?? null) : '')); const row = nameAt >= 0 && NUMBERING.test(b.head[nameAt]) && !/id/i.test(b.head[nameAt]) && names.every((n, k) => /^\d+$/.test(n) && Number(n) === Number(names[0]) + k);
-  const cols = b.head.map((h, i) => ({ h, i, path: h ? pathFor(exp[i] || h) : '', left: i === nameAt || i === timeAt || (!exp[i] && NOTES.test(h) && !AMBIGUOUS.test(h)) }));
+  const cols = b.head.map((h, i) => ({ h, i, path: h ? pathFor(exp[i] || h, !!exp[i]) : '', left: i === nameAt || i === timeAt || (!exp[i] && NOTES.test(h) && !AMBIGUOUS.test(h)) }));
   const cases = b.body.map((r, k) => {
     const from = new Map<string, any>(); const c: Case = { name: names[k] || `Case ${k + 1}`, input: {}, expected: {}, ...((!names[k] || row || names[k] === String(k + 1)) && { counted: true as const }) }; const say = (i: number, why: string) => odd.push({ at: `${colName(i)}${r.at}: ${shown(r.cells[i] ?? null)}`, why });
     if (timeAt >= 0 && said(r.cells[timeAt])) { const at = timeOf(r.cells[timeAt]); if (at) c.at = at; else say(timeAt, 'it is not a time that can be read. Write it as 2025-01-31 or 2025-01-31 14:30'); }
@@ -707,12 +767,39 @@ function readCases(b: Block, pathFor: (h: string) => string): { cases: Case[]; o
   });
   return { cases, odd };
 }
+/** A word of the project and the path of its data. */
+export type Term = { term: string; path: string };
+/** The paths of the columns in a file of old decisions. A title that is a word of the project has the path of that word, and no other title gets
+ *  it. An answer keeps the name the file gives it, and the words only say which of "Rate" and "Rate (%)" it is. What could be either stops the file. */
+function pathsOf(heads: Head[], terms: Term[]): (h: string, answer: boolean) => string {
+  type X = Head & Title; const low = (s: string) => s.toLowerCase(), same = (s: string) => low(s).replace(/\s+/g, ' ').trim(), sign = (s: string) => (s.match(/[%<>≥≤]/g) || []).join('');
+  const words = terms.filter(t => t.term && t.path && !/[@[\]]/.test(t.path)), known = new Map(words.map(t => [low(t.path), t.path])), exact = new Map(words.map(t => [same(t.term), t.path])), signed = new Map<string, string>();
+  for (const t of words) { const k = low(titleOf(t.term).long); signed.set(k, signed.has(k) && signed.get(k) !== t.path ? '' : t.path); }
+  const all = heads.filter(x => x.h && x.asks !== undefined).map((x): X => ({ ...x, ...titleOf(x.h) })), apart = apartIn(all), out = new Map<string, string>();
+  const word = (x: X) => { const p = x.own ? x.path : exact.get(same(x.term)) || signed.get(low(x.long)) || ''; return !x.asks && !x.own ? [x.path, x.long].find(q => low(q) === low(p)) || '' : p; };
+  const stop = (xs: X[], p: string) => { throw new ValidationError(`${xs.map(x => `${x.at}: ${x.term}`).join(', ')}: the project has "${words.find(t => low(t.path) === low(p))!.term}", and it cannot be told ${xs.length > 1 ? 'which of these columns that is' : 'whether this column is the same'}. Give the column the title the project has, or put the path behind its title: "${xs[0].term} [${known.get(low(p))}]"`); };
+  for (const side of [true, false]) {
+    const xs = [...new Map(all.filter(x => x.asks === side).map(x => [x.h, x])).values()], taken = new Set(xs.map(x => low(word(x))));
+    for (const x of xs) {
+      let p = word(x); if (!p) {
+        const two = apart.has(low(x.path)), like = two ? all.filter(y => !y.own && low(y.path) === low(x.path)) : [x], has = like.filter(y => known.has(low(y.long)));
+        if (two && !like.some(word) && has.length && like.some(y => !known.has(low(y.long)))) stop([...new Map(like.map(y => [y.h, y])).values()], has[0].long);
+        p = known.has(low(x.long)) || two ? x.long : x.path; const held = words.filter(t => low(t.path) === low(p));
+        if (taken.has(low(p))) { if (low(x.long) !== low(p) && !taken.has(low(x.long))) p = x.long; else { let n = 2; while (known.has(low(`${p}_${n}`))) n++; p = `${p}_${n}`; } }
+        else if (side && !two && held.length && !/[_.]/.test(x.term) && held.every(t => sign(t.term) !== sign(x.term))) stop([x], p);
+        if (side) p = known.get(low(p)) || p;
+      }
+      out.set(`${side}${x.h}`, p);
+    }
+  }
+  return (h, answer) => out.get(`${!answer}${h}`) ?? titleOf(h).path;
+}
 /** Test cases in a workbook, or the decisions of another system: input columns, and columns named "Expected …" (or under a heading
  *  Expected or Results). What cannot be read stops it: a request that lacks a value would be decided wrongly. */
-export function casesFrom(txt: string, /** the data paths of the project: a title with a sign, such as "Down payment (%)", may have one of its own there */ paths: string[] = []): Case[] {
+export function casesFrom(txt: string, /** the words of the project the file is read for */ terms: Term[] = []): Case[] {
   const all = sheetsOf(txt).flatMap(s => blocksOf(s).blocks.map(b => ({ s, b }))); let use = all.filter(x => holdsCases(x.b, x.s.name)); if (!use.length) use = all.filter(x => answersOf(x.b).some(Boolean));
   if (!use.length) throw new ValidationError('No test cases were found. Give the columns of the old answers a title that starts with "Expected", such as "Expected limit"');
-  const have = new Set(paths.map(p => p.toLowerCase())), apart = apartIn(use.flatMap((x, k) => headsOf(x.b, k)).map(x => ({ ...x, ...titleOf(x.h) }))); const pathFor = (h: string) => { const x = titleOf(h); return !x.own && (apart.has(x.path.toLowerCase()) || have.has(x.long.toLowerCase())) ? x.long : x.path; };
+  const pathFor = pathsOf(use.flatMap((x, k) => headsOf(x.b, k, x.s.name)), terms);
   const read = use.map(x => ({ s: x.s, ...readCases(x.b, pathFor) })); const odd = read.flatMap(x => x.odd.map(o => `${x.s.name}!${o.at}: ${o.why}`));
   if (odd.length) throw new ValidationError(`${odd.slice(0, 3).join('. ')}${odd.length > 3 ? `. ${odd.length - 3} more cells cannot be read` : ''}`); return read.flatMap(x => x.cases);
 }
@@ -775,10 +862,15 @@ function hintIn(raw: string, c: Column): string {
 const inQuotes = (c: Cell, x: string) => typeof c === 'string' && [`"${x}"`, `'${x}'`].some(q => c.replace(/[“”„]/g, '"').replace(/[‘’]/g, "'").includes(q));
 const also = <R extends { note?: string }>(r: R, note: string): R => ({ ...r, note: r.note && r.note !== A_LIST ? `${r.note}; ${note}` : note });
 
-const SHARE = /% is read as/, DAY_TITLE = /\bdate\b|\bDOB\b|วันที่|วันเกิด/i;
-/** "Days past due date", "Age at application date", "จำนวนวันที่ค้างชำระ": such a title counts something. "Date 30 days after approval" is a day. */
-const COUNT_TITLE = /(?<!\d\s?)\b(?:days|weeks|months|years|hours)\b.*\bdate\b|\b(?:number|count|no\.?) of\b|\S\s+(?:at|as of|as at|since) (?:the )?(?:\S+ ){0,2}date$|\bup to date\b|\b(?:year|quarter|month|week|paid|repaid|spent|earned|income|sales|total|amount|interest)[ -]to[ -]date\b|(?:จำนวน|กี่|ระยะเวลา|อายุ).*วัน|\S\s*ณ\s*วันที่/i;
-const dayTitle = (t: string) => DAY_TITLE.test(t) && !COUNT_TITLE.test(t);
+const SHARE = /% is read as/;
+/** A title that plainly says days: it starts or ends with the word. "Date 30 days after approval" does, "ยอดหนี้วันที่อนุมัติ" does not. */
+const DAY_FIRST = /^date\b(?!.*\bcount\b)|^วัน(?:ที่|เกิด|หมดอายุ|ครบ|เริ่ม|สิ้นสุด)(?!.*จำนวน)/i, DAY_LAST = /\bdate$|\bD\.?O\.?B\.?$|วันที่$/i, DAY_WORD = /\bdate\b|วันที่|วันเกิด/i;
+/** An amount, a score, a count, or a value as it was on a day: "Days past due date", "DTI at application date". */
+const COUNT_TITLE = /\b(?:days|weeks|months|years|hours)\b|\b(?:amount|balance|income|score|outstanding|total|number|count|age)s?\b|\bno\.? of\b|\bto date$|\S\s(?:on|at|by|before|after|since|until|as of|as at) (?:\S+ )+date$|จำนวน|กี่|ระยะเวลา|ยอด|รายได้|คะแนน|วงเงิน|(?<!หมด|ครบ)อายุ/i;
+/** years: its cells hold years, which are days in a column with such a word anywhere. */
+function dayTitle(title: string, years = false): boolean {
+  const t = title.replace(/(?<=\p{Ll})(?=\p{Lu})/gu, ' ').replace(/[\s_-]+/g, ' ').trim(), bare = t.replace(/\s*[([][^)\]]*[)\]]$/, '').replace(/[\s:.*]+$/, ''); return DAY_FIRST.test(t) || ((DAY_LAST.test(bare) || (years && DAY_WORD.test(t))) && !COUNT_TITLE.test(t));
+}
 const isYear = (n: string) => /^(19|2[0-6])\d\d$/.test(n);
 /** What a cell says of its column: a day, a year (which may be either), a number or a range of numbers, or a text with figures; '' when it says nothing. */
 type Says = 'day' | 'year' | 'number' | 'figure' | '';
@@ -802,13 +894,13 @@ function yearAsDays(r: Read): Read {
 const PERCENTS = 'other lines of this column are percentages, and "40%" is 0.4. Write the sign here too if it is one';
 /** The conditions of one column, read together: what stands alone in its column is most often a slip. last: the table has a line for every other request. */
 function readColumn(cells: Cell[], cx: Ctx, col: { term: string; path: string }, o: { collect: boolean; last: boolean; /** is the cell the line for every other request? */ other: (t: string) => boolean; /** is the number shown as a percentage? */ share: (i: number) => boolean }): Read[] {
-  const { last } = o, asks = cells.map(v => (ANY.test(text(v)) ? '' : saysOf(v, cx))), many = (k: Says) => asks.filter(x => x === k).length, titled = dayTitle(col.term);
+  const { last } = o, asks = cells.map(v => (ANY.test(text(v)) ? '' : saysOf(v, cx))), many = (k: Says) => asks.filter(x => x === k).length, titled = cx.dates.has(col.path);
   // "1-5" typed into Excel becomes a date: a date among numbers and ranges is one of those. Years alone say nothing against days
   const dates = many('day'), others = many('number') + many('figure'), spoken = titled || dates > 0, typed = dates > 0 && others > 0 && others + (titled ? 0 : many('year')) >= dates;
   const first = cells.map((c): Read => { const t = text(c); if (o.other(t)) return { cell: '-', ...(o.collect ? { wrong: 'it has no meaning where every line that matches answers' } : { note: 'any value, since the lines above it are asked first' }) }; const r = readCondition(c, cx.words, typed, cx.dates); return ELSE.test(t) ? also(r, `read as the value "${t}". For every other request write "Else"`) : r; });
   const plainNumber = (r: Read) => !r.wrong && !r.uses?.length && typeOfRead(r) === 'number', numbers = first.filter(plainNumber), figures = (r: Read) => `${r.cell} ${r.upTo || ''}`.match(/\d+(\.\d+)?/g) || [];
   const days = !typed && (first.some(r => !r.wrong && !r.uses?.length && typeOfRead(r) === 'date') || (spoken && numbers.length > 0 && numbers.every(r => figures(r).every(isYear))));
-  const reads = days ? first.map(r => (plainNumber(r) ? yearAsDays(r) : r)) : first;
+  const reads = (days ? first.map(r => (plainNumber(r) ? yearAsDays(r) : r)) : first).map((r, i) => undecided(r, cells[i], cx, col));
   const compares = (r: Read) => !r.wrong && /^(!?BTW|[<>])/.test(r.cell), sized = reads.some(compares); const plainly = new Map(reads.flatMap(r => (r.cell[0] === '!' ? [] : r.texts || [])).map(x => [x.toLowerCase(), x]));
   const shares = reads.some((r, i) => o.share(i) || SHARE.test(r.note || '')), codes3 = cells.some(c => /^\d{3}$/.test(western(text(c))));
   // among names "Under 18" may be one of them; where numbers are in the majority a name is what stands out
@@ -844,7 +936,7 @@ function reckons(t: string, words: Words, shares: number): boolean {
 /** The results of one column. */
 type Result = ReturnType<typeof readResult> & { of?: string };
 function readResults(cells: Cell[], cx: Ctx, share: (i: number) => boolean): Result[] {
-  const reads: Result[] = cells.map(c => readResult(c, cx.words, cx.dates)), offers = new Set(cells.filter(c => typeof c === 'string' && OF_SHARE.test(western(c)))).size, shares = reads.some((r, i) => share(i) || SHARE.test(r.note || ''));
+  const reads = cells.map((c): Result => { const r = readResult(c, cx.words, cx.dates); return r.wrong ? { ...r, wrong: r.wrong + because(c, cx) } : r; }), offers = new Set(cells.filter(c => typeof c === 'string' && OF_SHARE.test(western(c)))).size, shares = reads.some((r, i) => share(i) || SHARE.test(r.note || ''));
   return reads.map((r, i): Result => {
     if (shares && !share(i) && !r.wrong && typeof r.value === 'number' && Math.abs(r.value) > 1 && !SHARE.test(r.note || '')) return also(r, PERCENTS);
     const c = cells[i]; if (typeof c !== 'string' || typeof r.value !== 'string' || r.wrong || r.note || r.uses || dateOf(western(c.trim())) || /^\s*["'“‘].*["'”’]\s*$/s.test(c)) return r; const t = text(c);
@@ -872,14 +964,18 @@ function doubts({ s, b, name, cols }: Found, say: Say) {
   const over = new Set(s.across || []); for (const k of ['if', 'then']) { const cs = cols.filter(c => c.role === k), r = b.body.find(r => cs.some((c, j) => j > 0 && over.has(`${colName(c.i)}${r.at}`) && !ANY.test(text(r.cells[c.i])) && !ELSE.test(text(r.cells[c.i])))); const c = r && cs.find((c, j) => j > 0 && over.has(`${colName(c.i)}${r.at}`)); if (c) say(`${at(r!, c.i)}: ${shown(r!.cells[c.i])}`, k === 'if' ? 'condition' : 'result', 'each column', 'partial', 'a cell merged over several columns counts for each of them. Split it if it speaks of one'); }
   const slash = b.body.flatMap(r => r.cells.map((v, i) => ({ v, r, i }))).find(x => { const m = typeof x.v === 'string' && x.v.match(/(?:^|\D)(\d{1,2})[/.-](\d{1,2})[/.-]\d{4}/); return m && Number(m[1]) <= 12 && Number(m[2]) <= 12 && m[1] !== m[2]; }); if (slash) say(`${at(slash.r, slash.i)}: ${text(slash.v)}`, 'date', 'day / month / year', 'partial', 'the day is read before the month, here and in the other cells');
 }
-const DEFAULT = /^default[:.]?$/i, A_STATUS = /\b(?:loan|account|payment|repayment|credit|debt|contract|facility|card|mortgage|bureau)s?\b.*\bstatus\b|^status$|^สถานะ$|สถานะ.*(?:บัญชี|สินเชื่อ|หนี้|ชำระ|สัญญา|บัตร)/i, STATUSES = /^(?:current|overdue|past due|delinquent|(?:non-?)?performing|npl|closed|settled|paid(?: (?:off|up))?|(?:written|charged)[ -]?off|write[ -]?off|charge[ -]?off|restructured|ปกติ|ค้างชำระ|ปิดบัญชี(?:แล้ว)?)$/i;
+/** "Default" is a loan that is not paid back where the title says so, or the other values do: one that has no other meaning, two that may have
+ *  one ("Current", "Closed"), or one of those under a title that speaks of a loan, an account or a payment. */
+const DEFAULT = /^default[:.]?$/i, A_STATUS = /\b(?:loan|account|payment|repayment|credit|debt|contract|facility|card|mortgage|bureau)s?\b.*\bstatus\b|^status$|^สถานะ$|สถานะ.*(?:บัญชี|สินเชื่อ|หนี้|ชำระ|สัญญา|บัตร)/i, OF_LOANS = /^(?!.*\btype\b).*(?:\b(?:status|loan|account|payment|repayment|debt)s?\b|สถานะ|บัญชี|สินเชื่อ|หนี้|ชำระ)/i;
+const ONLY_LOANS = /^(?:overdue|past due|delinquent|(?:non-?)?performing|npl|(?:written|charged)[ -]?off|write[ -]?off|charge[ -]?off|ค้างชำระ)$/i, ALSO_LOANS = /^(?:current|closed|settled|paid(?: (?:off|up))?|restructured|ปกติ|ปิดบัญชี(?:แล้ว)?)$/i;
+const ofLoans = (title: string, values: string[]) => { const n = new Set(values.filter(t => ALSO_LOANS.test(t)).map(t => t.toLowerCase())).size; return A_STATUS.test(title) || values.some(t => ONLY_LOANS.test(t)) || n > 1 || (n > 0 && OF_LOANS.test(title)); };
 function tableOf(f: Found, asked: { hitPolicy?: any }, all: Ctx, say: Say, sayCell: Say): T & { types: { term: string; path: string; type: string }[] } {
   const { s, b, key, name, cols } = f; const ins = cols.filter(c => c.role === 'if'), outs = cols.filter(c => c.role === 'then'), notes = cols.filter(c => c.role === 'note'); const where = (r: Row, i: number) => `${s.name}!${colName(i)}${r.at}: ${shown(r.cells[i] ?? null)}`;
   // a name means a column of this table before one of another
-  const cx: Ctx = { words: new Map([...all.words, ...ins.concat(outs).flatMap(c => [[c.term.toLowerCase(), c.path], [c.path.toLowerCase(), c.path]] as [string, string][])]), dates: all.dates, says: all.says };
+  const cx: Ctx = { words: new Map([...all.words, ...ins.concat(outs).flatMap(c => [[c.term.toLowerCase(), c.path], [c.path.toLowerCase(), c.path]] as [string, string][])]), dates: all.dates, says: all.says, holds: all.holds };
   const policy = String(asked.hitPolicy || b.hit || '').toUpperCase(); const hitPolicy = POLICY[policy] || 'FIRST'; if (policy && !POLICY[policy]) say(`${name}: hit policy ${policy}`, 'hit policy', 'FIRST', 'partial', 'not known; the first line that matches answers');
   // a loan in default is no line for every other request; under "Marital status" the word means every other request
-  const status = new Set(ins.filter(c => A_STATUS.test(c.term) || b.body.some(r => { const t = text(r.cells[c.i] ?? null); return STATUSES.test(t) || (ELSE.test(t) && !DEFAULT.test(t)); })).map(c => c.i)); const other = (t: string, c: Col) => ELSE.test(t) && !(DEFAULT.test(t) && status.has(c.i));
+  const status = new Set(ins.filter(c => { const ts = b.body.map(r => text(r.cells[c.i] ?? null)); return ofLoans(c.term, ts) || ts.some(t => ELSE.test(t) && !DEFAULT.test(t)); }).map(c => c.i)); const other = (t: string, c: Col) => ELSE.test(t) && !(DEFAULT.test(t) && status.has(c.i));
   const isElse = (r: Row) => ins.length > 0 && ins.some(c => other(text(r.cells[c.i] ?? null), c)) && ins.every(c => { const v = r.cells[c.i] ?? null; return other(text(v), c) || (ANY.test(text(v)) && shown(v) === text(v)); });
   const last = b.body.find(isElse);
   const body = b.body.filter(r => {
@@ -997,13 +1093,18 @@ export const excel: Importer = {
       for (const c of cols) if ((c.role === 'if' || c.role === 'then') && c.path) { all.words.set(c.term.toLowerCase(), c.path); all.words.set(c.path.toLowerCase(), c.path); }
       return { s, b, key: read[k].key, name: n > 1 ? `${base} (${n})` : base, cols };
     });
-    // does a column hold days? Its cells in all tables say so; its title counts where they do not. One that a formula takes the days of holds them too, unless its cells are numbers
-    const columns = new Map<string, { titled: boolean; says: Record<Says, number> }>(), asked = new Set<string>();
+    // does a column hold days? Its cells say so, in all tables and in the test cases
+    const columns = new Map<string, Seen>(), pairs: [string, string][] = [], heard = new Map<string, Tells | null>(); const at = (p: string) => { let x = columns.get(p); if (!x) columns.set(p, x = { titles: new Set(), says: { day: 0, year: 0, number: 0, figure: 0, '': 0 }, days: 0, numbers: 0 }); return x; };
+    const tells = (v: Cell, asks: boolean) => { const k = typeof v === 'string' ? `${asks}${v}` : ''; if (!k) return tellsOf(v, all.words, asks); let x = heard.get(k); if (x === undefined) heard.set(k, x = tellsOf(v, all.words, asks)); return x; };
     for (const { b, cols } of planned) for (const c of cols) if ((c.role === 'if' || c.role === 'then') && c.path) {
-      const x = columns.get(c.path) || { titled: false, says: { day: 0, year: 0, number: 0, figure: 0, '': 0 } }; columns.set(c.path, x); x.titled ||= dayTitle(c.term);
-      for (const r of b.body) { const v = r.cells[c.i] ?? null; x.says[saysOf(v, all)]++; if (typeof v === 'string' && isCall(v)) for (const p of daysIn(v, all.words)) asked.add(p); }
+      const x = at(c.path); x.titles.add(c.term);
+      for (const r of b.body) {
+        const v = r.cells[c.i] ?? null; x.says[saysOf(v, all)]++; const y = tells(v, c.role === 'if'); if (!y) continue; if (y.own === 'day') x.days++; else if (y.own) x.numbers++;
+        for (const p of y.days) at(p).days++; for (const p of y.numbers) at(p).numbers++; for (const p of y.beside) pairs.push([c.path, p]); y.alike.forEach((p, i) => { if (i) pairs.push([y.alike[0], p]); });
+      }
     }
-    for (const [p, { titled, says }] of columns) if (says.day > says.number || (!says.number && (titled || (asked.has(p) && !says.year)))) all.dates.add(p);
+    for (const { s, b } of tests) headsOf(b, 0, s.name).forEach((h, i) => { if (h.h && h.asks !== undefined) { const x = at(spell(h.h).path); for (const r of b.body) x.says[saysOf(r.cells[i] ?? null, all)]++; } });
+    all.holds = holdsOf(columns, pairs); for (const [p, h] of all.holds) if (h.kind === 'day') all.dates.add(p);
     const tables = planned.map(f => tableOf(f, told(f.key), all, say, sayCell)); const terms = new Map<string, { term: string; path: string; type: string }>();
     for (const c of tables.flatMap(t => t.types)) { const old = terms.get(c.path); if (!old || (old.type === 'text' && c.type !== 'string')) terms.set(c.path, { term: old?.term || c.term, path: c.path, type: c.type === 'string' ? 'text' : c.type }); }
     const steps = inOrder(tables, say), twice = new Map<string, string[]>(); for (const t of steps) for (const g of t.gives) twice.set(g, [...(twice.get(g) || []), t.read.name]);

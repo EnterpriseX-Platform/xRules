@@ -5,7 +5,8 @@ import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import { workbookText, isWorkbook, excel, readCondition, readResult, casesFrom, dateOf, type ExcelPlan } from '../platform/migrate/excel.js';
 import { db, person, reset } from './fakes.js';
-import { IMPORTERS, preview, importFile, getPath, onItsDay } from '../platform/migrate/index.js';
+import { IMPORTERS, preview, importFile, getPath, onItsDay, casesIn } from '../platform/migrate/index.js';
+import { readFile, start } from '../platform/shadow.js';
 import { evaluateTable, matchCell, resultValue } from '../services/table-eval.js';
 
 const book = async (sheets: Record<string, any[][]>, more?: (wb: ExcelJS.Workbook) => void) => { const wb = new ExcelJS.Workbook(); for (const [n, rows] of Object.entries(sheets)) { const ws = wb.addWorksheet(n); rows.forEach(r => ws.addRow(r)); } more?.(wb); return Buffer.from(await wb.xlsx.writeBuffer()); };
@@ -385,10 +386,25 @@ test('titles that differ by a sign are values of their own, and a path that two 
   const c = await plan({ T: [IT, ['Score', 'Rate (%)'], ['> 5', 5], ['Else', 9]], 'Test cases': [['Case', 'Score', 'Expected rate'], ['a', 9, 5]] }); assert.deepEqual([c.cases[0].expected, defs(c)[0].definition.outputs[0].name], [{ Rate: 5 }, 'Rate']);
 });
 test('old decisions keep such columns apart too, and two columns of one name that differ stop the file', async () => {
-  const from = async (rows: any[][], paths?: string[]) => casesFrom(await workbookText(await book({ S: rows }), 'x.xlsx'), paths);
+  const from = async (rows: any[][], words: Record<string, string> = {}) => casesFrom(await workbookText(await book({ S: rows }), 'x.xlsx'), Object.entries(words).map(([term, path]) => ({ term, path })));
   assert.deepEqual((await from([['Down payment', 'Down payment (%)', 'Expected x'], [200000, 10, 1]]))[0].input, { Down_payment: 200000, Down_payment_pct: 10 });
-  assert.deepEqual((await from([['Down payment (%)', 'Expected x'], [10, 1]]))[0].input, { Down_payment: 10 }); assert.deepEqual((await from([['Down payment (%)', 'Expected x'], [10, 1]], ['Down_payment', 'Down_payment_pct']))[0].input, { Down_payment_pct: 10 }, 'as the project calls it');
+  assert.deepEqual((await from([['Down payment (%)', 'Expected x'], [10, 1]]))[0].input, { Down_payment: 10 }); assert.deepEqual((await from([['Down payment (%)', 'Expected x'], [10, 1]], { 'Down payment': 'Down_payment', 'Down payment (%)': 'Down_payment_pct' }))[0].input, { Down_payment_pct: 10 }, 'as the project calls it');
   assert.equal((await from([['Age', 'Age', 'Expected x'], [30, 30, 1]]))[0].input.Age, 30); await assert.rejects(from([['Age', 'Age', 'Expected x'], [30, 40, 1]]), /S!B2: 40: another column with the same name/);
+});
+test('a title that is a word of the project has the path of that word, and no other title gets it', async () => {
+  const from = async (rows: any[][], words: Record<string, string>) => casesFrom(await workbookText(await book({ S: rows }), 'x.xlsx'), Object.entries(words).map(([term, path]) => ({ term, path }))); const both = [['Down payment', 'Down payment (%)', 'Expected Decision'], [200000, 10, 'Decline']];
+  const p = await plan({ T: [IT, ['Down payment (%)', 'Decision'], ['>= 20', 'Approve'], ['Else', 'Decline']] }), words = Object.fromEntries(p.words!.map(w => [w.term, w.path])); assert.equal(words['Down payment (%)'], 'Down_payment');
+  for (const rows of [both, both.map(([a, b, c]) => [b, a, c])]) { const [c] = await from(rows, words); assert.equal(c.input.Down_payment, 10); assert.equal(answer(p, c.input).Decision, 'Decline'); assert.ok(Object.values(c.input).includes(200000), 'the other column is kept under a name of its own'); }
+  assert.equal((await from([['LTV', 'LTV (%)', 'Expected x'], [0.9, 90, 1]], { 'LTV (%)': 'LTV' }))[0].input.LTV, 90); assert.deepEqual((await from(both, { 'Down payment': 'Down_payment' }))[0].input, { Down_payment: 200000, Down_payment_pct: 10 });
+  assert.deepEqual((await from([['monthly  income', 'Income %', 'Expected Limit now'], [5, 25, 1]], { 'Monthly income': 'applicant.income', 'Income (%)': 'Income_pct', Income: 'Income', 'Limit now': 'limit.now' }))[0], { name: 'Case 1', input: { applicant: { income: 5 }, Income_pct: 25 }, expected: { Limit_now: 1 }, counted: true }, 'an answer keeps the name the file gives it');
+  // what could be either stops the file and names the columns
+  await assert.rejects(from(both, { Deposit: 'Down_payment' }), /S!A1: Down payment, S!B1: Down payment \(%\): the project has "Deposit"/); await assert.rejects(from([['Income (%)', 'Expected x'], [25, 1]], { Income: 'Income' }), /S!A1: Income \(%\): the project has "Income"/); await assert.rejects(from([['Income', 'Expected x'], [25, 1]], { 'Income (%)': 'Income' }), /S!A1: Income: the project has "Income \(%\)"/);
+  assert.deepEqual((await from([['Income (%) [Income]', 'Score', 'Expected x'], [25, 7, 1]], { Income: 'Income', Points: 'Score' }))[0].input, { Income: 25, Score: 7 }, 'a path behind the title decides');
+});
+test('the file of a run beside the old system is read with the words of its project', async () => {
+  reset(); const a = person('ann', 'MEMBER') as any; db('topic').push({ id: 't1', projectId: 'p1', name: 'Loan', shape: 'steps', stages: [], settings: {}, deletedAt: null, product: null, tags: [] }); for (const [term, path, projectId] of [['Income', 'Income', 'p1'], ['Income (%)', 'Income_pct', 'p1'], ['Income (%)', 'other', 'p2']]) db('vocabularyTerm').push({ term, path, projectId });
+  await start('t1', {}, a); const file = { fileName: 'old.xlsx', base64: (await book({ S: [['Income (%)', 'Expected Decision'], [25, 'Approve']] })).toString('base64') }; assert.deepEqual((await readFile('t1', file, a)).items, [{ input: { Income_pct: 25 }, answer: { Decision: 'Approve' } }]);
+  assert.deepEqual((await casesIn(await workbookText(Buffer.from(file.base64, 'base64'), 'old.xlsx'), 'p1'))[0].input, { Income_pct: 25 }, 'and so is one that is compared');
 });
 
 test('a number of days is no day, whatever its title; the cells say it before the title does', async () => {
@@ -396,6 +412,26 @@ test('a number of days is no day, whatever its title; the cells say it before th
     const p = await planOf([IIT, [a, b, 'Decision'], [`> ${b}`, '-', 'Decline'], ['Else', '', 'Approve']]), [x, y] = p.tables[0].columns.map(c => c.path); assert.deepEqual([[60, 30], [30, 60], [100, 9]].map(([m, n]) => answer(p, { [x]: m, [y]: n }).Decision), ['Decline', 'Approve', 'Decline'], a); }
   for (const title of ['จำนวนวันที่ค้างชำระ', 'Days past due date', 'Overdue date']) { const p = await planOf([IT, [title, 'Fee'], ['0 - 30', 0], ['31 - 60', `${title} * 50`], [title[0] === 'จ' ? 'มากกว่า 60' : 'over 60', 5000]]); assert.equal(answer(p, { [p.tables[0].columns[0].path]: 40 }).Fee, 2000, title); }
   const days = await planOf([IIT, ['Due date', 'Paid date', 'Decision'], ['< Paid date', '-', 'Late'], ['Else', '', 'Fine']]); assert.equal(answer(days, { Due_date: '2024-01-01', Paid_date: '2024-02-01' }).Decision, 'Late'); assert.match(defs(days)[0].definition.rules[0].inputs[0], /DATE\(/, 'where the cells say nothing the title counts');
+});
+
+/** Two columns compared with each other, and no cell that says what they hold. */
+const against = (a: string, b: string, more: Record<string, any[][]> = {}, sign = '>') => plan({ T: [IIT, [a, b, 'Decision'], [`${sign} ${b}`, '-', 'hit'], ['Else', '', 'miss']], ...more });
+const hitsOf = (p: ExcelPlan, pairs: any[][]) => { const [a, b] = p.tables[0].columns.map(c => c.path); return pairs.map(([x, y]) => answer(p, { [a]: x, [b]: y }).Decision).join(); };
+test('an amount or a score of a day is compared as a number, and that no cell said so is named', async () => {
+  for (const [a, b] of [['Balance on statement date', 'Balance on due date'], ['Income on application date', 'Income on renewal date'], ['Score on application date', 'Score on review date'], ['Amount due', 'Amount paid by due date'], ['Income', 'Income at date of application'], ['Outstanding', 'Outstanding before due date'], ['DTI', 'DTI at application date'], ['ยอดหนี้ปัจจุบัน', 'ยอดหนี้วันที่อนุมัติ'], ['รายได้', 'รายได้วันที่ยื่นกู้']]) { const p = await against(a, b); assert.equal(hitsOf(p, [[900, 100], [100, 900]]), 'hit,miss', b); assert.match(rowOf(p, 'T!A3', 'partial')?.note || '', /compared as numbers, since no cell says/, b); }
+  for (const [balance, fee] of [['Balance on due date', 'Balance on due date * 0.02'], ['Exposure date', '(Exposure date + 0) / 50'], ['ยอดหนี้วันที่ครบกำหนด', '2% x ยอดหนี้วันที่ครบกำหนด']]) { const p = await planOf([IIT, [balance, 'DPD', 'Penalty'], ['', '> 30', fee], ['Else', '', 0]]); assert.equal(answer(p, { [p.tables[0].columns[0].path]: 1000, DPD: 40 }).Penalty, 20, 'what is multiplied or divided is a number'); }
+});
+test('days are compared as days where one of the two titles plainly says it, and the title is named', async () => {
+  const days = [['2025-03-01', '2025-02-01'], ['2025-02-01', '2025-03-01']]; for (const [a, b] of [['วันที่ยื่นกู้', 'บัตรประชาชนหมดอายุวันที่'], ['วันที่ยื่นกู้', 'เอกสารหมดอายุวันที่'], ['Payment date', 'Payment due as of date'], ['Review date', 'Employed since date'], ['วันที่ชำระ', 'ครบกำหนดระยะเวลาผ่อนชำระวันที่'], ['วันที่ชำระ', 'วันครบกำหนด'], ['วันที่ยื่นกู้', 'วันหมดอายุบัตร'], ['Paid date', 'Due'], ['paidDate', 'due_date'], ['วันที่อนุมัติวงเงิน', 'วันที่ใช้วงเงิน']]) {
+    const p = await against(a, b); assert.equal(hitsOf(p, days), 'hit,miss', b); assert.match(rowOf(p, 'T!A3', 'partial')?.note || '', /compared as days because of the title "/, b); }
+  // a calculation with such a column is refused, and the title is named there too
+  const sum = await planOf([IIT, ['Paid date', 'Due', 'Decision'], ['> Due + 30', '-', 'Late'], ['Else', '', 'Fine']]); assert.match(rowOf(sum, 'T!A3', 'unmapped')?.note || '', /cannot be worked out.*"Paid date" is taken for a day because of its title/);
+});
+test('the cells say what a column holds, in any table and in the test cases, and the columns compared with it hold the same', async () => {
+  const amounts = [[900, 100], [100, 900]], days = [['2025-03-01', '2025-02-01'], ['2025-02-01', '2025-03-01']], cases = (a: any, b: any) => ({ 'Test cases': [['Case', 'Opened', 'Cut date', 'Expected Decision'], ['a', a, b, 'hit']] });
+  for (const more of [{ U: [IT, ['Cut date', 'Fee'], ['> 500', 1], ['Else', 0]] }, { U: [IT, ['Score', 'Cut date'], ['> 5', 500]] }, { U: [IT, ['Score', 'Fee'], ['> 5', 'Opened * 2'], ['Else', 0]] }, cases(900, 100)]) { const p = await against('Opened', 'Cut date', more as any); assert.equal(hitsOf(p, amounts), 'hit,miss'); assert.equal(rowOf(p, 'T!A3'), undefined, 'no title decided'); }
+  for (const more of [{ U: [IT, ['Cut', 'Fee'], ['>= 2025-01-01', 1], ['Else', 0]] }, { U: [IT, ['Score', 'Fee'], ['> 5', 'YEARS(Opened)'], ['Else', 0]] }, { 'Test cases': [['Case', 'Opened', 'Cut', 'Expected Decision'], ['a', '2025-03-01', at(2025, 2, 1), 'hit']] }]) { const p = await against('Opened', 'Cut', more as any); assert.equal(hitsOf(p, days), 'hit,miss'); assert.equal(rowOf(p, 'T!A3'), undefined); }
+  const both = await planOf([IIT, ['Days late', 'Due', 'Decision'], ['> Due', '>= 2025-01-01', 'a'], ['5 - 10', '', 'b']]); assert.match(rowOf(both, 'T!A3', 'unmapped')?.note || '', /numbers with days/);
 });
 
 test('a day of the Buddhist era in a date cell is the day it is as text', async () => {
@@ -427,6 +463,8 @@ test('"Default" as a status is a value; as the line for every other request it i
   const two = await planOf([IIT, ['Account', 'Score', 'Decision'], ['Current', '>= 600', 'Approve'], ['Default', '-', 'Decline'], ['Current', '< 600', 'Refer']]); assert.equal(answer(two, { Account: 'Closed', Score: 700 }).Decision, undefined, 'the other values speak of a status'); assert.equal(answer(two, { Account: 'Current', Score: 500 }).Decision, 'Refer');
   const other = await planOf([IT, ['Segment', 'Decision'], ['Gold', 'Approve'], ['Default', 'Refer'], ['Else', 'Decline']]); assert.deepEqual(['Default', 'x'].map(Segment => answer(other, { Segment }).Decision), ['Refer', 'Decline'], 'another line is for every other request');
   for (const title of ['Segment', 'Marital status']) { const rest = await planOf([IT, [title, 'Decision'], ['Gold', 'Approve'], ['Default', 'Decline']]); assert.equal(answer(rest, { [rest.tables[0].columns[0].path]: 'x' }).Decision, 'Decline'); assert.match(saidOf(rest, 'T, row 4: Default'), /when no other line does/); }
+  for (const [title, first, second] of [['Channel', 'Paid', 'Free'], ['Address type', 'Current', 'Previous'], ['Account type', 'Current', 'Savings']]) { const one = await planOf([IT, [title, 'Fee'], [first, 1], [second, 0], ['Default', 2]]); assert.equal(answer(one, { [one.tables[0].columns[0].path]: 'x' }).Fee, 2, `one "${first}" alone says nothing of a loan`); assert.match(saidOf(one, 'T, row 5: Default'), /when no other line does/); }
+  for (const [title, ...values] of [['Class', 'NPL'], ['Kind', 'Current', 'Closed'], ['Payment', 'Paid'], ['กลุ่ม', 'ค้างชำระ']]) { const one = await planOf([IT, [title, 'Fee'], ...values.map(v => [v, 1]), ['Default', 2]]); assert.deepEqual(['Default', 'x'].map(v => answer(one, { [one.tables[0].columns[0].path]: v }).Fee), [2, undefined], title); }
 });
 
 test('a year or a number of days ago beside a real day speaks of days', async () => {

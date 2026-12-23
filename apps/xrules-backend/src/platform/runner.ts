@@ -2,11 +2,11 @@ import { cuid } from '../utils/cuid.js';
 // Runs published artifacts. Every call uses one fixed version per flow and records an Execution
 // with findings, lineage and (sampled) Rule Trace. Used by the API gateway, triggers, bulk runs,
 // test cases and challenger runs.
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { prisma } from '../config/database.js';
 import { runFlow, type TraceStep } from '../services/flow-runtime.service.js';
 import { canOpen, deeper, resolveRef, type Run } from './scope.js';
 import { rehearsing } from './reach-out.js';
+import { isFresh, memoryOf } from './fresh.js';
 import { callerLineage, callerText, inMode, isServing, NotPublishedError, REFUSALS, runMode, type FailedStep } from './served.js';
 import { enterCall, UnknownReferenceError } from './call-chain.js';
 import { productIn, sampledTrace, underRecord } from './decision-record.js';
@@ -16,15 +16,12 @@ import { AppError } from '../utils/errors.js';
 type Artifact = { at: number; version: number; graph: any; slug: string; name: string; projectId: string; kind: string; id: string };
 const artifactCache = new Map<string, Artifact>();
 const ARTIFACT_TTL = 30_000;
-/** A run of a test case is kept with the content it ran on, so it reads every flow itself, once: another copy of the API may have saved one that this copy still remembers. */
-const readAnew = new AsyncLocalStorage<Map<string, Artifact>>();
-export const freshly = <T>(fn: () => T): T => readAnew.run(new Map(), fn);
 
 export function invalidateArtifacts() { artifactCache.clear(); }
 
 export async function loadFlow(projectId: string, slugOrId: string, opts: { version?: number; draft?: boolean; graph?: any } = {}) {
   const ck = `${projectId}|${slugOrId}|${opts.version ?? (opts.draft ? 'draft' : 'live')}`;
-  const kept = readAnew.getStore() ?? artifactCache; const c = opts.graph ? null : kept.get(ck);
+  const kept = memoryOf(artifactCache); const c = opts.graph ? null : kept.get(ck);
   if (c && Date.now() - c.at < ARTIFACT_TTL) return c;
   const flow = await resolveRef<any>('flow', projectId, slugOrId);   // same project, then elsewhere in the tenant
   if (!flow) throw new UnknownReferenceError('Flow', slugOrId);
@@ -110,7 +107,7 @@ const fingerprint = (out: any) => {
   return JSON.stringify({ passed: b?.passed, codes: (b?.findings || []).map((f: any) => `${f.severity}:${f.ruleCode}`).sort() });
 };
 async function maybeChallenger(projectId: string, flowId: string, input: any, champion: any, championExecutionId: string | undefined, o: any) {
-  if (rehearsing()) return;                                                     // its run would be kept as one of a real call
+  if (rehearsing() || isFresh()) return;                                        // its run would be kept as one of a real call
   if (o.draft || o.record?.targetType === 'challenger' || (!o.record && !o.subflow)) return;
   if (o.record?.call) return;                                                  // an item of a batch: a second run of each would double the work of one request
   const f = await prisma.flow.findUnique({ where: { id: flowId }, select: { challenger: true } });
