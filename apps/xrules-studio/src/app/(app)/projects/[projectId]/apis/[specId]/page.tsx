@@ -102,7 +102,7 @@ function TryIt({ spec }: any) {
   const run = useMutation({ mutationFn: () => api.post<any>(`/platform/operations/${opId}/try`, { params: pv, query: Object.fromEntries(new URLSearchParams(query)), body: body.trim() ? JSON.parse(body) : {} }), meta: { silent: true } });
   return (
     <div className="grid gap-4 items-start lg:grid-cols-2">
-      <Panel title="Request (runs against the latest draft)">
+      <Panel title="Request">
         <div className="space-y-4">
           <div><div className="text-[12px] text-[#525252] mb-1.5">Operation</div><Dropdown value={opId} onChange={setOpId} options={ops.map((o: any) => ({ value: o.id, label: `${o.method} ${o.path}` }))} /></div>
           {params.map((p: string) => <Input key={p} id={`pp-${p}`} label={`{${p}}`} mono value={pv[p]} onChange={(v: string) => setPv({ ...pv, [p]: v })} />)}
@@ -114,9 +114,12 @@ function TryIt({ spec }: any) {
       <Panel title={run.data ? <span className="flex items-center gap-2"><Tag tone={run.data.status < 300 ? 'green' : 'red'}>{run.data.status}</Tag><span className="text-[14px] text-[#525252]">{run.data.ms} ms</span></span> : 'Response'}>
         {run.error && <Notice kind="error">{String((run.error as any).message)}</Notice>}
         {run.data && <>
+          <div className="mb-3"><Notice kind="info">{run.data.published ? 'The published version answered, not the draft.' : 'The latest draft answered.'}</Notice></div>
           <pre className="bg-[#f4f4f4] p-3 text-[12px] font-mono overflow-auto max-h-[320px]">{JSON.stringify(run.data.body, null, 2)}</pre>
-          <div className="mt-4 text-[14px] font-semibold mb-2">Rule Trace</div>
-          <TraceView steps={run.data.trace || []} />
+          {run.data.trace && <>
+            <div className="mt-4 text-[14px] font-semibold mb-2">Rule Trace</div>
+            <TraceView steps={run.data.trace} />
+          </>}
         </>}
       </Panel>
     </div>

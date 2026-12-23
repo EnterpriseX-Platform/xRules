@@ -76,7 +76,7 @@ export async function options(topicId: string, user: AuthUser) {
   const seeds = all.filter(d => d.activeSnapshotId || Array.isArray(d.inline)).map(d => ({ slug: d.slug, name: d.name, rows: d.activeSnapshotId ? d.rowCount : (d.inline as any[]).length }));
   const set = (t.settings as any) || {};
   const files = (await prisma.simFile.findMany({ where: { projectId: t.projectId, status: 'READY' }, orderBy: { createdAt: 'desc' }, take: 50, select: { id: true, name: true, format: true, rows: true } }));
-  const connections = (await prisma.connection.findMany({ where: { projectId: t.projectId }, select: { slug: true, name: true, type: true } }).catch(() => [] as any[])).map((c: any) => ({ slug: c.slug, name: c.name || c.slug, type: c.type }));
+  const connections = (await onlySeen('connection', await prisma.connection.findMany({ where: { projectId: t.projectId }, select: { id: true, projectId: true, slug: true, name: true, type: true } }).catch(() => [] as any[]), user)).map((c: any) => ({ slug: c.slug, name: c.name || c.slug, type: c.type }));
   // optimiser candidates of this product (the best and the frontier the optimiser kept)
   const opts = await prisma.simulation.findMany({ where: { projectId: t.projectId, kind: 'OPTIMISE' as any, status: 'SUCCESS' as any }, orderBy: { createdAt: 'desc' }, take: 10 }).catch(() => [] as any[]);
   for (const o of opts as any[]) {
