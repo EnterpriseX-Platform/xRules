@@ -25,6 +25,7 @@ import { NotFoundError } from '../utils/errors.js';
 import { safeFetch } from '../utils/safe-fetch.js';
 import { assertModelReach, assertReach, deeper, tooDeep, type Run } from '../platform/scope.js';
 import { leaveOut, rehearsing, sendsWhat } from '../platform/reach-out.js';
+import { isFresh, memoryOf } from '../platform/fresh.js';
 
 // Decision-flow data nodes (Data Layer):
 //   enrich    { dataset, forEach?: "input.items", key: ["{{item.itemCode}}","{{input.context.fiscalYear}}"],
@@ -103,7 +104,7 @@ async function assertDataset(slug: string, o: FlowOptions) {
 /** Run a product for a flow: one of the flow's own organization only. */
 async function decideProduct(topicId: string, input: any, o: FlowOptions, cacheMs?: number): Promise<any> {
   const name = await ownItem('topic', o.projectId, topicId); const run = deeper(runOf(o));
-  const { decide } = await import('../platform/experiments.js');
+  const { decide, forget } = await import('../platform/experiments.js'); if (isFresh()) forget(topicId);   // a test run asks again whether a challenger runs
   return enterCall({ kind: 'product', id: topicId, name }, () => decide(topicId, input, { ...(cacheMs !== undefined && { cacheMs }), run }));
 }
 
@@ -370,7 +371,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
       }
 
       case 'routeproduct': {
-        const gw = await import('../platform/gateway-flow.js');
+        const gw = await import('../platform/gateway-flow.js'); if (isFresh()) gw.invalidateGateway();
         const r = await gw.route(opts.projectId, ctx.input);
         if (r.stop) { pushTrace(opts, cur, kind, t0, 'ok', { output: { status: 400 } }); return r.stop; }
         ctx.route = r.route; stepOut = { product: r.route!.product };
@@ -627,13 +628,13 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
       case 'cache': {
         // keep a value for a while under a key (this server), or read it back
         // a Studio run of the draft, or a simulation, never leaves a value the API would read
-        const key = `${rehearsing() ? 'simulation' : isServing() ? 'served' : 'draft'}|${opts.projectId || ''}|${renderTemplate(String(data.key || ''), ctx)}`;
+        const key = `${rehearsing() ? 'simulation' : isServing() ? 'served' : 'draft'}|${opts.projectId || ''}|${renderTemplate(String(data.key || ''), ctx)}`; const kept = memoryOf(FLOW_CACHE);
         if (data.mode === 'set') {
-          FLOW_CACHE.set(key, { at: Date.now(), ttl: (Number(data.ttlSeconds) || 300) * 1000, v: readPath(ctx, String(data.from || 'decision')) });
-          if (FLOW_CACHE.size > 5000) FLOW_CACHE.delete(FLOW_CACHE.keys().next().value as string);
+          kept.set(key, { at: Date.now(), ttl: (Number(data.ttlSeconds) || 300) * 1000, v: readPath(ctx, String(data.from || 'decision')) });
+          if (kept.size > 5000) kept.delete(kept.keys().next().value as string);
           stepOut = { stored: true };
         } else {
-          const c = FLOW_CACHE.get(key); const fresh = c && Date.now() - c.at < c.ttl;
+          const c = kept.get(key); const fresh = c && Date.now() - c.at < c.ttl;
           ctx[data.outputAs || 'cached'] = fresh ? c!.v : null; pickedHandle = fresh ? 'hit' : 'miss'; stepOut = { found: !!fresh };
         }
         break;

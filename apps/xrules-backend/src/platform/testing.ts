@@ -9,7 +9,9 @@ import type { AuthUser } from '../middleware/auth.js';
 import type { Ctx } from '../services/access.service.js';
 import { stable } from '../services/live-version.js';
 import { keyOf, productKey, ranOn, type Marks, type RanOn } from './ran-on.js';
-import { freshly, runArtifact } from './runner.js';
+import { freshly } from './fresh.js';
+import type { GoesLive } from './goes-live.js';
+import { runArtifact } from './runner.js';
 import { sendsWhat } from './reach-out.js';
 import { enqueue, registerHandler, outbox } from './queue.js';
 
@@ -121,14 +123,17 @@ export async function runCase(caseId: string, user?: AuthUser) {
 const testedBy = (c: any): [type: string, id: string] => (c.targetType === 'rule' || (!c.targetType && c.ruleId) ? ['rule', String(c.ruleId || c.targetId)] : [String(c.targetType), String(c.targetId)]);
 /** The cases of a kind of item. A case of a rule made at the older address names the rule only. */
 export const casesOf = (targetType: string, ids: string[]) => ({ deletedAt: null, ...(targetType === 'rule' ? { OR: [{ ruleId: { in: ids } }, { targetType, targetId: { in: ids } }] } : { targetType, targetId: { in: ids } }) });
+/** The cases with a result on this content, kept at this place of it. One question for all of them: cases that read the same settings have the same marks. */
+async function withMarks(where: any, ran: any[], on: RanOn, at: string[], only?: Set<string>, more: any[] = []): Promise<Set<string>> {
+  const by = new Map<string, { marks: Marks; ids: string[] }>(); for (const c of ran) { const marks = await on.marks(c.input), k = JSON.stringify(marks); const g = by.get(k) || { marks, ids: [] }; g.ids.push(c.id); by.set(k, g); }
+  const same = [...by.values()].map(({ marks, ids }) => ({ ...(by.size > 1 && { id: { in: ids } }), AND: Object.entries(marks).filter(([k]) => !only || only.has(k)).map(([k, equals]) => ({ lastResult: { path: [...at, k], equals } })) }));
+  return new Set((same.length ? await prisma.testCase.findMany({ where: { ...where, AND: [{ OR: same }, ...more] }, select: { id: true } }) : []).map(c => c.id));
+}
 /** Cases counted by results on this content only. `old`: they have a result, and it is not known to be from it; `unrun`: they have none.
  *  `only`: the marks that count, of all that a case runs. */
 async function counted(where: any, on?: RanOn, only?: Set<string>) {
   const cases: any[] = await prisma.testCase.findMany({ where, select: { id: true, lastStatus: true, ...(on?.asks && { input: true }) } }); const ran = cases.filter(c => c.lastStatus && c.lastStatus !== 'PENDING');
-  // one question for all of them: cases that read the same settings have the same marks
-  const by = new Map<string, { marks: Marks; ids: string[] }>(); if (on) for (const c of ran) { const marks = await on.marks(c.input), k = JSON.stringify(marks); const g = by.get(k) || { marks, ids: [] }; g.ids.push(c.id); by.set(k, g); }
-  const same = [...by.values()].map(({ marks, ids }) => ({ ...(by.size > 1 && { id: { in: ids } }), AND: Object.entries(marks).filter(([k]) => !only || only.has(k)).map(([k, equals]) => ({ lastResult: { path: ['ranOn', k], equals } })) }));
-  const now = new Set((same.length ? await prisma.testCase.findMany({ where: { ...where, AND: [{ OR: same }] }, select: { id: true } }) : ran).map(c => c.id)), fresh = ran.filter(c => now.has(c.id));
+  const now = on && ran.length ? await withMarks(where, ran, on, ['ranOn'], only) : new Set(ran.map(c => c.id)), fresh = ran.filter(c => now.has(c.id));
   return { total: cases.length, unrun: cases.length - ran.length, old: ran.length - fresh.length, passed: fresh.filter(c => c.lastStatus === 'PASS').length };
 }
 /** The own cases of a rule or a flow, by results on it, on all it calls and on what these read, as they are now. */
@@ -141,17 +146,33 @@ export async function productCases(topicId: string, itemIds: string[], whole = f
   const n = await counted(casesOf('topic', [topicId]), whole || part ? on : undefined, part ? new Set([productKey(topicId), ...part.products.map(p => productKey(p.topic.id)), ...part.bodies.map(keyOf)]) : undefined);
   return { runs: new Set(items.map(b => b.id)), total: n.total, old: n.old + n.unrun, passed: n.passed };
 }
+/** The cases of a product for a request of it: by results on what goes live with it. without: the drafts of others that are no part of it. */
+export async function requestCases(r: { targetId: string; submittedBy: string; submittedById?: string | null; createdAt: Date }): Promise<{ total: number; old: number; passed: number; without: string[] }> {
+  const live = await (await import('./goes-live.js')).goesLive(r); if (!live) { const { total, old, passed } = await productCases(r.targetId, [], true); return { total, old, passed, without: [] }; }
+  const where = casesOf('topic', [r.targetId]); const cases: any[] = await prisma.testCase.findMany({ where, select: { id: true, lastStatus: true, ...(live.on.asks && { input: true }) } }); const ran = cases.filter(c => c.lastStatus && c.lastStatus !== 'PENDING');
+  // a case that ran before the draft was begun has its own result on it, a later run keeps one beside its own
+  const [own, beside, good] = await Promise.all([withMarks(where, ran, live.on, ['ranOn']), withMarks(where, ran, live.on, ['goesLive', 'ranOn']), withMarks(where, ran, live.on, ['goesLive', 'ranOn'], undefined, [{ lastResult: { path: ['goesLive', 'pass'], equals: true } }])]);
+  return { total: cases.length, old: cases.filter(c => !own.has(c.id) && !beside.has(c.id)).length, passed: ran.filter(c => good.has(c.id) || (own.has(c.id) && c.lastStatus === 'PASS')).length, without: live.without };
+}
+/** The run of a case for the request of its product that waits, kept beside its result on the working copy. One that passed is not run again. */
+async function besideOf(c: any, exps: Expectation[], live: GoesLive, userId?: string) {
+  const ranOn = await live.on.marks(c.input), was = c.lastResult as any; const same = (m: any) => !!m && Object.entries(ranOn).every(([k, v]) => m[k] === v);
+  if (was?.goesLive?.pass && same(was.goesLive.ranOn)) return was.goesLive; if (c.lastStatus === 'PASS' && same(was?.ranOn)) return { at: was.at, ranOn, pass: true, checks: [] };
+  const t0 = Date.now(); const r = await freshly(() => live.decide(c.input, userId ? { projectId: c.projectId, userId } : undefined)).then(x => ({ status: 200, body: { ...x.output, _trace: x.trace }, ms: Date.now() - t0, steps: stepErrors(x.trace) }), (e: any) => ({ status: 500, body: null, ms: Date.now() - t0, error: String(e?.message || e) }));
+  const { checks, pass } = judge(exps, r); return { at: new Date().toISOString(), ranOn, pass, checks: checks.filter(x => !x.ok) };
+}
+const waitingFor = async (type: string, id: string) => (type === 'topic' ? (await import('./goes-live.js')).waitingWith(id) : null);
 /** What is written with a case when what it sends or expects is another: its result was one of the case as it stood before. */
 export const NOT_RUN = { lastStatus: 'PENDING' as const, lastResult: Prisma.DbNull };
 export const otherCase = (was: any, now: any) => ['input', 'expectations'].some(k => now[k] !== undefined && JSON.stringify(stable(now[k])) !== JSON.stringify(stable(was[k])));
 /** Run a case and keep its result, with the marks of what it ran on (ran-on.ts); who may run it was asked before. `on`: read once for a run of
- *  many, before the first, so that an edit meanwhile leaves results that count as old. */
-async function runSaved(c: any, userId?: string, on?: RanOn) {
-  on ??= await ranOn(...testedBy(c)); const marks = await on?.marks(c.input);
+ *  many, before the first, so that an edit meanwhile leaves results that count as old. live: the same for the request of its product that waits. */
+async function runSaved(c: any, userId?: string, on?: RanOn, live?: GoesLive | null) {
+  if (live === undefined) live = await waitingFor(...testedBy(c)); on ??= await ranOn(...testedBy(c)); const marks = await on?.marks(c.input);
   const exps: Expectation[] = (c.expectations as any) || (c.expected ? [{ kind: 'equals', path: '$', value: c.expected }] : []);
   const r = await freshly(() => execute(c, userId));
-  const { checks, pass } = judge(exps, r);
-  const lastResult = { at: new Date().toISOString(), status: r.status, ms: r.ms, checks, output: r.body, ...(marks && { ranOn: marks }) };
+  const { checks, pass } = judge(exps, r); const goesLive = live ? await besideOf(c, exps, live, userId) : null;
+  const lastResult = { at: new Date().toISOString(), status: r.status, ms: r.ms, checks, output: r.body, ...(marks && { ranOn: marks }), ...(goesLive && { goesLive }) };
   // edited while it ran (a run of many takes minutes): this is no result of the case as it is now
   const now = await prisma.testCase.findUnique({ where: { id: c.id }, select: { input: true, expectations: true } });
   if (!now || !otherCase(c, now)) await prisma.testCase.update({ where: { id: c.id }, data: { lastStatus: r.error ? 'ERROR' : pass ? 'PASS' : 'FAIL', lastResult: lastResult as any } });
@@ -185,8 +206,8 @@ async function assertTarget(targetType: string, targetId: string, user: AuthUser
 export async function runForTarget(targetType: string, targetId: string, userId?: string, by = userId) {
   const cases = userId && !(await assertTarget(targetType, targetId, { userId } as AuthUser)) ? [] : await casesFor(targetType, targetId);
   const results = []; const startedAt = new Date().toISOString();
-  const on = cases.length ? await ranOn(targetType, targetId) : undefined;
-  for (const c of cases) results.push(await runSaved(c, by, on));
+  const on = cases.length ? await ranOn(targetType, targetId) : undefined, live = cases.length ? await waitingFor(targetType, targetId) : null;
+  for (const c of cases) results.push(await runSaved(c, by, on, live));
   await recordRun(targetType, targetId, userId, startedAt, results);
   return { total: results.length, passed: results.filter(r => r.pass).length, results };
 }
@@ -267,9 +288,9 @@ export async function startRun(targetType: string, targetId: string, userId?: st
   (async () => {
     const results: any[] = [];
     try {
-      const on = await ranOn(targetType, targetId).catch(() => undefined);   // each case then asks again and says what is wrong
+      const on = await ranOn(targetType, targetId).catch(() => undefined), live = await waitingFor(targetType, targetId).catch(() => undefined);   // each case then asks again and says what is wrong
       for (const c of cases) {
-        try { const r = await runSaved(c, userId, on); results.push(r); if (r.pass) st.passed++; } catch (e: any) { st.error = String(e?.message || e); results.push({ id: c.id, name: c.name, pass: false, checks: [{ ok: false, message: `error ${st.error}` }] }); }
+        try { const r = await runSaved(c, userId, on, live); results.push(r); if (r.pass) st.passed++; } catch (e: any) { st.error = String(e?.message || e); results.push({ id: c.id, name: c.name, pass: false, checks: [{ ok: false, message: `error ${st.error}` }] }); }
         st.done++;
       }
     } finally {
@@ -414,8 +435,8 @@ export async function runSuite(suiteId: string, user: AuthUser | null) {
   const run = await prisma.testRun.create({ data: { testSuiteId: suiteId, status: 'RUNNING', startedAt: new Date() } });
   const own = await prisma.project.findMany({ where: { workspace: { projects: { some: { id: suite.projectId } } } }, select: { id: true } });
   const cases = await prisma.testCase.findMany({ where: { suiteIds: { has: suiteId }, projectId: { in: own.map(p => p.id) } } });
-  const on = new Map<string, RanOn | undefined>(); for (const c of cases) { const [type, id] = testedBy(c), k = `${type}|${id}`; if (!on.has(k)) on.set(k, await ranOn(type, id)); }
-  const results = []; for (const c of cases) results.push(await runSaved(c, user?.userId, on.get(testedBy(c).join('|'))));
+  const on = new Map<string, [RanOn | undefined, GoesLive | null]>(); for (const c of cases) { const [type, id] = testedBy(c), k = `${type}|${id}`; if (!on.has(k)) on.set(k, [await ranOn(type, id), await waitingFor(type, id)]); }
+  const results = []; for (const c of cases) results.push(await runSaved(c, user?.userId, ...on.get(testedBy(c).join('|'))!));
   const passed = results.filter(r => r.pass).length;
   return prisma.testRun.update({ where: { id: run.id }, data: { status: passed === results.length ? 'SUCCESS' : 'FAILED', passed, failed: results.length - passed, totalRows: results.length, finishedAt: new Date(), coverage: { results } as any } });
 }

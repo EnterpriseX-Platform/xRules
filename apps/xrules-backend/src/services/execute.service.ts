@@ -15,6 +15,7 @@ import { approvedCatalogue, approvedWords, calledWith } from '../platform/produc
 import { enterCall, ownItem, UnknownReferenceError } from '../platform/call-chain.js';
 import { assertModelReach, canOpen, deeper, resolveRef, type Run } from '../platform/scope.js';
 import { leaveOut, rehearsing } from '../platform/reach-out.js';
+import { memoryOf } from '../platform/fresh.js';
 import { assertProjectAccess } from './_access.js';
 export { asWordValue };
 
@@ -246,9 +247,9 @@ const wordCache = new Map<string, { at: number; v: Promise<string[]> }>();
 export async function wordPaths(projectId: string, rule?: any): Promise<string[]> {
   const called = await calledWith(rule); if (called) return called.paths;
   const approved = approvedWords(projectId); if (approved) return approved;
-  const c = wordCache.get(projectId);
+  const kept = memoryOf(wordCache); const c = kept.get(projectId);
   if (c && Date.now() - c.at < 10_000) return c.v;
-  const v = loadWordPaths(projectId); wordCache.set(projectId, { at: Date.now(), v }); v.catch(() => wordCache.delete(projectId));
+  const v = loadWordPaths(projectId); kept.set(projectId, { at: Date.now(), v }); v.catch(() => kept.delete(projectId));
   return v;
 }
 async function loadWordPaths(projectId: string): Promise<string[]> {

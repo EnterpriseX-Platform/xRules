@@ -174,8 +174,8 @@ test('a new step approved between the request and the approval of the product do
 });
 
 test('through the review: asked, approved by somebody else, live', async () => {
-  await ask(); db('testCase').push({ id: 'c', projectId: 'p1', targetType: 'topic', targetId: 't1', name: 'c', input: {}, lastStatus: 'PASS', deletedAt: null, ...now() });
-  await topics.update('t1', { settings: { noReason: { outcome: 'Refer' } } }, cp);
+  await ask(); db('testCase').push({ id: 'c', projectId: 'p1', targetType: 'topic', targetId: 't1', name: 'c', input: { score: 700 }, expectations: [{ kind: 'equals', path: 'outcome', value: 'Refer' }], lastStatus: 'PENDING', deletedAt: null, ...now() });
+  await topics.update('t1', { settings: { noReason: { outcome: 'Refer' } } }, cp); await (await import('../platform/testing.js')).runForTarget('topic', 't1', 'cp'); assert.equal(row('testCase', 'c').lastStatus, 'PASS');
   const ready = await topics.readiness('t1', cp); assert.deepEqual([ready.canSubmit, ready.changed, ready.product.changes], [true, [], ['Answer when no reason fires: outcome nothing → Refer']]);
   const { reviews } = await topics.submitProduct('t1', {}, cp); assert.equal(reviews.length, 1);
   assert.deepEqual((await topics.readiness('t1', cp)).blocks, ['already waiting for approval']);

@@ -134,6 +134,8 @@ export function getPath(o: any, p: string) {
   const got = own(o, p) ?? String(p).split('.').reduce((x: any, k: string) => own(x, k), o); if (got !== undefined && got !== null) return got;
   const near = Object.keys(o || {}).filter(k => k.toLowerCase() === p.toLowerCase()); return near.length === 1 ? o[near[0]] : got;
 }
+/** The cases of a workbook, or the decisions of another system, by the names the project has for its data. */
+export const casesIn = async (text: string, projectId: string) => casesFrom(text, await prisma.vocabularyTerm.findMany({ where: { projectId, deletedAt: null }, select: { term: true, path: true } }));
 type OldCase = { name?: string; scenario?: string; input: any; expected: Record<string, any>; at?: string };
 /** A case that says when it was decided is decided on that day again, the day it was here, unless its data names a day or the time cannot be read. */
 export function onItsDay<C extends OldCase>(c: C): C { const day = c.at && !decisionDateIn(c.input) ? dayOf(timeOf(c.at)) : null; return day && !isNaN(+day) ? { ...c, input: { ...(c.input || {}), _decisionDate: day.toISOString().slice(0, 10) } } : c; }
@@ -144,8 +146,7 @@ const groupOf = (name: string) => (String(name).match(/^\D*?(?=\s*\d|$)/)?.[0] |
 export async function compare(topicId: string, body: { base64?: string; fileName?: string; cases?: OldCase[]; fields?: string[]; keep?: boolean }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
   await assertEditItem('topic', t.id, user);
-  const paths = async () => (await prisma.vocabularyTerm.findMany({ where: { projectId: t.projectId }, select: { path: true } })).map((x: any) => String(x.path));
-  const cases: OldCase[] = ((typeof body.base64 === 'string' ? casesFrom(await textOf(body), await paths()) : Array.isArray(body.cases) ? body.cases : []) as OldCase[]).slice(0, 2000).map(onItsDay); if (!cases.length) throw new ValidationError('No cases');
+  const cases: OldCase[] = ((typeof body.base64 === 'string' ? await casesIn(await textOf(body), t.projectId) : Array.isArray(body.cases) ? body.cases : []) as OldCase[]).slice(0, 2000).map(onItsDay); if (!cases.length) throw new ValidationError('No cases');
   const { runTopic, importCases } = await import('../topic-run.js');
   const rows: any[] = []; const byField = new Map<string, { pass: number; total: number }>(), groups = new Map<string, { cases: number; allPass: number; checks: number; pass: number }>();
   const started = Date.now();

@@ -219,10 +219,10 @@ fn spelt(k: &str) -> [String; 2] {
     let split = bigs.replace_all(&split, "$1 $2");
     [&*split, k].map(|x| gaps.replace_all(&x.to_lowercase(), " ").trim().to_string())
 }
-/// The words of the API's test (sim-agg.ts has the same lists: THINGS, PERSONAL, PERSON, THAI_THINGS, THAI, THAI_PERSON).
+/// The words of the API's test (sim-agg.ts has the same lists: PERSONAL, PERSONAL_WORDS, PERSON, THAI_THINGS, THAI, THAI_PERSON).
 struct Words {
-    things: Regex,
     personal: Regex,
+    personal_words: Regex,
     person: Regex,
     thai_things: Regex,
     thai: Regex,
@@ -231,21 +231,25 @@ struct Words {
 fn words() -> &'static Words {
     static W: OnceLock<Words> = OnceLock::new();
     W.get_or_init(|| Words {
-        things: Regex::new(r"(product|campaign|project|bank|branch|field|rule|model|\bplan|\bfile) ?names?[0-9]*\b").unwrap(),
-        personal: Regex::new(r"name(s|th|en)?[0-9]*\b|\bid card|idcard|citizen|national ?id|pass ?port|phone|mobile|\be mail|email|address|account ?(no|number)s?[0-9]*\b|tax ?id|\b(tel|(tel|contact|id) ?(no|number)s?)[0-9]*\b|\b(dateof)?birth|\bdob\b").unwrap(),
+        personal: Regex::new(r"name|idcard|citizen|nationalid|passport|phone|mobile|email|address|accountno|accountnumber|taxid|contactnumber|birth").unwrap(),
+        personal_words: Regex::new(r"\b(tel|(tel|contact|id) ?(no|number)s?)[0-9]*\b|\bdob\b").unwrap(),
         person: Regex::new(r"^(co ?)?borrowers? ?[0-9]*$").unwrap(),
-        thai_things: Regex::new(r"เชื่อ|ชื่อ(ผลิตภัณฑ์|สินค้า|โครงการ|ธนาคาร|สาขา)|วันเกิดเหตุ").unwrap(),
+        thai_things: Regex::new(r"วันเกิดเหตุ").unwrap(),
         thai: Regex::new(r"ชื่อ|นามสกุล|โทร|มือถือ|เบอร์|อีเมล|ที่อยู่|ประชาชน|ปชช|เลข(ที่)?บัตร|หนังสือเดินทาง|เลข(ที่)?บัญชี|ผู้เสียภาษี|(วัน|ปี)เกิด").unwrap(),
-        thai_person: Regex::new(r"^ผู้กู้(ร่วม|หลัก)?[0-9]*$").unwrap(),
+        thai_person: Regex::new(r"^ผู้(กู้|ขอกู้|ค้ำ(ประกัน)?)(ร่วม|หลัก|เงิน)*[0-9]*$").unwrap(),
     })
 }
 /// a field that holds personal data, by its name (the API's isPersonalKey)
 pub fn is_personal_key(k: &str) -> bool {
     let w = words();
     let th = thai_flat(k);
-    spelt(k)
-        .iter()
-        .any(|x| w.personal.is_match(&w.things.replace_all(x, " ")))
+    let flat: String = k
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        .collect();
+    w.personal.is_match(&flat)
+        || spelt(k).iter().any(|x| w.personal_words.is_match(x))
         || w.thai.is_match(&w.thai_things.replace_all(&th, " "))
         || is_person(k)
 }
@@ -746,6 +750,23 @@ mod tests {
             "บัตร ปชช.",
             "วันเกิด",
             "ผู้กู้",
+            // names in one piece, and headings that only look like one: what was hidden once stays hidden
+            "CUSTNAMEENG",
+            "NAMETHAI",
+            "ACCOUNTNOFROM",
+            "accountNumberTo",
+            "borrowerbirthdate",
+            "ผู้ขอสินเชื่อ",
+            "ผู้ขอสินเชื่อร่วม",
+            "ผู้ค้ำประกันสินเชื่อ",
+            "ผู้ขอกู้",
+            "ผู้ค้ำประกัน",
+            "Product name",
+            "loanProductName",
+            "Account notes",
+            "Prepaid card",
+            "ประเภทสินเชื่อ",
+            "ชื่อผลิตภัณฑ์",
         ] {
             assert!(is_personal_key(k), "{k}");
         }
@@ -760,17 +781,12 @@ mod tests {
             "",
             "Contact type",
             "Contact notes",
-            "Product name",
-            "loanProductName",
             "Account status",
-            "Account notes",
             "Paid now",
             "Valid number",
-            "Prepaid card",
             "Borrower income",
-            "ประเภทสินเชื่อ",
-            "ชื่อผลิตภัณฑ์",
             "รายได้ผู้กู้",
+            "ประเภทผู้ค้ำประกัน",
             "วันเกิดเหตุ",
         ] {
             assert!(!is_personal_key(k), "{k}");

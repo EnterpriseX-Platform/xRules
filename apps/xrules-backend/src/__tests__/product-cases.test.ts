@@ -8,6 +8,7 @@ import { prisma } from '../config/database.js';
 import * as gov from '../services/governance.service.js';
 import * as topics from '../platform/topics.js';
 import * as testing from '../platform/testing.js';
+import { raisesNamedOnly } from '../platform/raised.js';
 import { importCases } from '../platform/topic-run.js';
 import { runAllTests } from '../services/testcases.service.js';
 
@@ -238,4 +239,83 @@ test('a product behind a rule runs its working copy in a test of the rule, as it
   script('calls', '', { topicId: null, type: 'RULE_FLOW', definition: { nodes: [{ id: 'i', type: 'input' }, { id: 'x', type: 'topicCall', data: { topicId: 't1' } }, { id: 'o', type: 'output' }], edges: [{ id: 'a', source: 'i', target: 'x' }, { id: 'b', source: 'x', target: 'o' }] } });
   db('testCase').push({ id: 'r', projectId: 'p1', targetType: 'rule', targetId: 'calls', ruleId: 'calls', name: 'r', input: {}, expectations: [], lastStatus: 'PENDING', deletedAt: null, ...at() });
   await testing.runCase('r'); assert.match(JSON.stringify(get('testCase', 'r').lastResult), /"n":2/);
+});
+
+/** A product that answers callers: each of these scripts is a step with an approved version. */
+async function live(steps: Record<string, string>, expectations: any[]) {
+  const [ann, bob] = one('SCRIPT', { source: steps.step }, expectations); for (const [id, source] of Object.entries(steps)) if (id !== 'step') script(id, source);
+  Object.assign(get('topic', 't1'), { stages: [{ id: 's', name: 'Decide', items: Object.keys(steps) }], approved: { before: '2020-01-01T00:00:00.000Z' }, approvedVersion: 0 });
+  for (const r of db('rule')) { r.status = 'PUBLISHED'; db('ruleVersion').push({ id: `v-${r.id}`, ruleId: r.id, version: 1, status: 'PUBLISHED', definition: r.definition, inputSchema: null, outputSchema: null, ruleVariables: null, createdAt: new Date() }); }
+  await run(); await (await import('../platform/product-live.js')).keepLive('p1', 't1'); const draft = (id: string, source: string) => Object.assign(get('rule', id), { definition: { source }, status: 'DRAFT' });
+  const send = async () => { asked(await topics.submitProduct('t1', {}, ann)); return db('reviewRequest').find(r => r.targetType === 'topic').id as string; }; return { ann, bob, draft, send, gate: async (id: string) => { const g = await gov.gate(id, bob); return [g.blocks, g.tests?.passed, g.tests?.old]; } };
+}
+test('a request of a product is judged on what goes live with it, not on a draft somebody else begins meanwhile', async () => {
+  const { bob, draft, send, gate } = await live({ step: 'return { a: 1 }', b: 'return { n: 2 }', c: 'return {}' }, [...eq('Refer', 'outcome'), ...eq(2, 'n'), ...eq(5, 'a')]);
+  draft('step', 'return { a: 5 }'); get('topic', 't1').settings = { noReason: { outcome: 'Refer' } }; assert.equal(await run(), true); const id = await send(); assert.deepEqual(await gate(id), [[], 1, 0]);
+  // the step sent along counts as sent; the other one stands in no request, and its draft fails the case
+  draft('b', 'return { n: 3 }'); assert.deepEqual(await gate(id), [[], 1, 0]); assert.equal(await run(), false); assert.deepEqual(await gate(id), [[], 1, 0], 'run again on the working copy');
+  // no result on it is left: the gate says which draft it leaves out, and one more run gives one
+  const without = 'without the draft of "b", which is no part of this request, '; get('testCase', 'c1').lastResult = {}; assert.deepEqual(await gate(id), [[`${without}1 of 1 test cases of the product were not run on this change yet`], 0, 1]);
+  await testing.startRun('topic', 't1', 'bob'); while ((testing.runState('topic', 't1') as any).running) await new Promise(r => setTimeout(r, 5)); assert.deepEqual([get('testCase', 'c1').lastStatus, get('testCase', 'c1').lastResult.goesLive.pass], ['FAIL', true]); assert.deepEqual(await gate(id), [[], 1, 0]);
+  await gov.decide(id, 'APPROVED', undefined, bob); assert.equal(get('reviewRequest', id).status, 'APPROVED');
+});
+
+test('a draft of somebody else does not make a request pass that fails without it', async () => {
+  const { bob, draft, send, gate } = await live({ step: 'return { n: 1 }', b: 'return { m: 1 }' }, [...eq('Refer', 'outcome'), ...eq(1, 'm')]);
+  get('topic', 't1').settings = { noReason: { outcome: 'Refer' } }; await run(); const id = await send(); get('testCase', 'c1').expectations = eq(2, 'm'); get('testCase', 'c1').lastStatus = 'PENDING'; draft('b', 'return { m: 2 }');
+  assert.equal(await run(), true); assert.deepEqual(await gate(id), [['without the draft of "b", which is no part of this request, 1 of 1 test cases fail'], 0, 0]); await assert.rejects(gov.decide(id, 'APPROVED', undefined, bob), /1 of 1 test cases fail/);
+  // approved meanwhile, that step answers callers: the result on it is one of what goes live
+  Object.assign(get('rule', 'b'), { status: 'PUBLISHED', version: 2 }); db('ruleVersion').push({ ...db('ruleVersion').find(v => v.ruleId === 'b'), id: 'v2-b', version: 2, definition: get('rule', 'b').definition }); assert.deepEqual(await gate(id), [[], 1, 0]);
+});
+
+test('a product that a step decides with answers a request with its approved settings, not with a change that waits there', async () => {
+  const { draft, send, gate } = await live({ step: 'return { n: 1 }', b: 'return { m: 1 }' }, [...eq('Refer', 'outcome'), ...eq('Approve', 'b.outcome')]); const pl = await import('../platform/product-live.js');
+  db('topic').push({ ...structuredClone(get('topic', 't1')), id: 't2', name: 'Inner', product: 'Inner', stages: [{ id: 's', name: 'Decide', items: ['inner'] }], approved: { before: '2020-01-01T00:00:00.000Z' }, approvedVersion: 0, ...at() }); script('inner', 'return { x: 1 }', { topicId: 't2', status: 'PUBLISHED' });
+  Object.assign(get('rule', 'b'), { type: 'RULE_FLOW', definition: { nodes: [{ id: 'i', type: 'input' }, { id: 'x', type: 'topicCall', data: { topicId: 't2', outputAs: 'b' } }, { id: 'o', type: 'output' }], edges: [{ id: 'a', source: 'i', target: 'x' }, { id: 'b', source: 'x', target: 'o' }] } }); db('ruleVersion').find(v => v.ruleId === 'b').definition = get('rule', 'b').definition;
+  db('ruleVersion').push({ id: 'v-inner', ruleId: 'inner', version: 1, status: 'PUBLISHED', definition: { source: 'return { x: 1 }' }, inputSchema: null, outputSchema: null, ruleVariables: null, createdAt: new Date() }); await pl.keepLive('p1');
+  get('topic', 't1').settings = { noReason: { outcome: 'Refer' } }; assert.equal(await run(), true, JSON.stringify(get('testCase', 'c1').lastResult.checks) + JSON.stringify(get('testCase', 'c1').lastResult.output)); const id = await send(); assert.deepEqual(await gate(id), [[], 1, 0]);
+  get('topic', 't2').settings = { noReason: { outcome: 'Decline' } }; assert.match(String((await gate(id))[0]), /^without the draft of "Inner", which is no part of this request, 1 of 1 .* not run on this change yet$/);
+  assert.equal(await run(), false); assert.deepEqual(await gate(id), [[], 1, 0]); draft('inner', 'throw new Error("not ready")'); assert.deepEqual(await gate(id), [[], 1, 0]);
+});
+
+test('every reason of the project counts, unless a step can only raise the ones that stand in it', async () => {
+  const both = async (type: string, def: any, input: any, code: string, count: number) => { reset(); one(type, def, eq('Refer', 'outcome')); for (const c of ['R01', 'B2', 'Z9']) db('reasonCode').push({ id: c, projectId: 'p1', code: c, text: c, outcome: 'Refer', result: null, priority: 1, deletedAt: null, ...at() });
+    get('testCase', 'c1').input = input; assert.equal(await run(), true, JSON.stringify(def)); get('reasonCode', code).outcome = 'Decline'; assert.equal(await old(), count, `${JSON.stringify(def)} ${code}`); if (count) assert.equal(await run(), false); };
+  await both('SCRIPT', { source: 'const reasons = []; if (input.score < 300) reasons.push("R01"); for (const h of input.hits) reasons.push("B" + h); return { reasons };' }, { score: 700, hits: [2] }, 'B2', 1);
+  await both('SCRIPT', { source: 'return { reasons: input.codes.filter(c => c !== "R01") };' }, { codes: ['B2'] }, 'B2', 1); await both('FORMULA', { lines: [{ name: 'reasons', expr: 'codes' }] }, { codes: ['B2'] }, 'B2', 1);
+  await both('SCRIPT', { source: 'const out = {}; out["reas" + "ons"] = [input.c, "R01"]; return out;' }, { c: 'B2' }, 'B2', 1);
+  await both('SCRIPT', { source: 'const reasons = []; if (input.score < 300) reasons.push("R01"); return { reasons };' }, { score: 100 }, 'Z9', 0);
+});
+
+test('a script raises only the reasons that stand in it where each of them is a plain text', () => {
+  for (const code of ['return { reasons: ["R1"] }', 'const reasons = []\nif (input.a) reasons.push("R1")\nreturn { a: 1, reasons }', 'return { reasons: input.a ? ["R1"] : [] }', 'return { reasons: [input.a && "R1", input.b && "R2"].filter(Boolean) }', 'const out = {}; out.reasons = ["R1"]; return out', 'const r = await DR.solve("q", input); return { x: r.ok }', 'return { ok: input.score >= 600 }', 'const f = x => { return x.map(y => y + 1) }; return { n: f(input.a) }'])
+    assert.equal(raisesNamedOnly(code), true, code);
+  for (const code of ['return input', 'return { ...input }', 'return Object.assign({}, input)', 'const { reasons } = input; return { reasons }', 'const reasons = ["R1"]; add(reasons); return { reasons }', 'const reasons = ["R1"]; const b = reasons; b.push(input.c); return { reasons }', 'const reasons = ["R1"]; reasons[0] = input.c; return { reasons }', 'return { reasons: [`R${input.n}`] }', 'return { reasons: ["R1", input.c] }', 'return { lines: input.lines }',
+    'const out = { reasons: [] }; const o = out; o.reasons.push(input.c); return out', 'const reasons = ["R1"]; const k = { reasons }; k.reasons.push(input.c); return { reasons }', 'return input.a ? { reasons: ["R1"] } : input', 'const o = {}; ({ a: o.reasons } = input); return o', 'let out = { reasons: ["R1"] }\nout = input\nreturn out', 'return {\n  reasons: ["R1"]\n    .concat(input.c) }']) assert.equal(raisesNamedOnly(code), false, code);
+});
+
+test('a test run of a flow reads the product it decides with again, not the copy of the run before', async () => {
+  one('DECISION_TABLE', table('>= 600'), eq('Approve')); const g = { nodes: [{ id: 'i', type: 'input' }, { id: 'x', type: 'topicCall', data: { topicId: 't1' } }, { id: 'o', type: 'output' }], edges: [{ id: 'a', source: 'i', target: 'x' }, { id: 'b', source: 'x', target: 'o' }] };
+  db('flow').push({ id: 'f', slug: 'f', alias: null, projectId: 'p1', topicId: null, name: 'f', kind: 'DECISION', status: 'DRAFT', reviewState: 'NONE', version: 1, graph: g, tags: [], ...at() }); db('testCase').push({ ...get('testCase', 'c1'), id: 'f1', targetType: 'decision_flow', targetId: 'f', expectations: eq('Approve', 'decision.decision') });
+  const flow = async () => { await testing.runCase('f1'); return get('testCase', 'f1').lastStatus; }; assert.equal(await flow(), 'PASS'); get('rule', 'step').definition = table('>= 800'); assert.equal(await flow(), 'FAIL', 'the table as it is now');
+});
+
+test('a test run reads the type of a data field again, not the one of the run before', async () => {
+  one('FORMULA', { lines: [{ name: 'y', expr: 'Zip + "-" + Zip' }] }, eq('012-012', 'y')); get('testCase', 'c1').input = { Zip: '012' }; db('vocabularyTerm').push({ id: 'z', projectId: 'p1', term: 'Zip', path: 'Zip', type: 'text', valueSetId: null, aggregate: null, deletedAt: null, ...at() });
+  assert.equal(await run(), true); get('vocabularyTerm', 'z').type = 'number'; assert.equal(await run(), false, 'the field as it is now');
+});
+
+test('a group that a setting names counts where a script names the product itself', async () => {
+  one('SCRIPT', { source: 'return await DR.solve("s", { product: "Loan", area: input.area })' }, eq('Approve')); setting('g', 'Area group', { Loan: 'Good' }); get('testCase', 'c1').input = { area: 'A' };
+  db('valueSet').push({ id: 'v', projectId: 'p1', name: 'Areas', columns: [], rows: [{ code: 'A' }], groups: { Good: ['A'], Other: ['A'] }, deletedAt: null, ...at() }); db('vocabularyTerm').push({ id: 'w', projectId: 'p1', term: 'area', path: 'area', type: 'string', valueSetId: 'v', aggregate: null, deletedAt: null, ...at() });
+  script('s', '', { type: 'DECISION_TABLE', topicId: null, definition: { hitPolicy: 'FIRST', inputs: [{ name: 'area' }], outputs: [{ name: 'decision' }], rules: [{ inputs: ['GROUP:Area group of this product'], outputs: ['Approve'] }, { inputs: ['-'], outputs: ['Decline'] }] } });
+  assert.equal(await run(), true); get('valueSet', 'v').groups = { Good: ['A'], Other: ['B'] }; assert.equal(await old(), 0, 'a group no setting names'); get('valueSet', 'v').groups = { Good: ['B'], Other: ['B'] }; assert.equal(await old(), 1); assert.equal(await run(), false);
+});
+
+test('the marks of a large project are worked out in a fraction of a second of processor time', async () => {
+  const ids = Array.from({ length: 40 }, (_, i) => `r${i}`), of = <T>(length: number, f: (i: number) => T) => Array.from({ length }, (_, i) => f(i)); one('SCRIPT', { source: 'return {}' }, eq(1, 'x')); get('topic', 't1').stages[0].items = ids;
+  for (let i = 0; i < 1500; i++) db('vocabularyTerm').push({ id: `w${i}`, projectId: 'p1', term: `Field ${i}`, path: `Application.Part${i % 30}.Field ${i}`, type: 'number', valueSetId: null, aggregate: null, deletedAt: null }); for (let i = 0; i < 20; i++) setting(`s${i}`, `Limit ${i}`, Object.fromEntries(of(10, k => [`P${k}`, i])));
+  ids.forEach((id, i) => script(id, '', { type: 'DECISION_TABLE', definition: { hitPolicy: 'FIRST', inputs: of(10, k => ({ name: `Application.Part${k}.Field ${k + i}`, type: 'number' })), outputs: [{ name: `o${i}` }], rules: of(200, l => ({ inputs: of(10, k => (k ? `>= ${l * k}` : `>= Limit ${l % 20} of this product`)), outputs: [String(l)], reasons: [`R${l % 100}`] })) } }));
+  for (let i = 0; i < 100; i++) db('testCase').push({ ...get('testCase', 'c1'), id: `n${i}`, name: `n${i}`, input: { product: `P${i % 4}` }, lastStatus: 'PASS', lastResult: { ranOn: {} } });
+  const from = process.cpuUsage(); assert.equal((await testing.productCases('t1', ['r0'], true)).old, 101); const ms = process.cpuUsage(from).user / 1000; assert.ok(ms < 2000, `${Math.round(ms)} ms`);   // far above what it takes, far below a search per field, table and product
 });
