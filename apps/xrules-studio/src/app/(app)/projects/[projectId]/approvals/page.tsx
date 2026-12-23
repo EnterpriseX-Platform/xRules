@@ -189,10 +189,10 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
   // the server's own reasons it would refuse (tests, sign-off, self-approval, changed since submit)
   const { data: gate } = useQuery({ queryKey: ['review-gate', r.id, fresh], queryFn: () => api.get<any>(`/platform/reviews/${r.id}/gate`), enabled: pending && fresh });
   const blocks: string[] = gate?.blocks || [];
-  // a step without cases of its own is tested by the cases of its product: those run once more when the step changed after they ran
+  // a step without cases of its own is tested by the cases of its product. Cases run once more when what they ran on changed after, or was not kept
   const stands: { id: string } | undefined = gate?.tests?.of; const old: number = gate?.tests?.old || 0;
-  const rerun = useMutation({ meta: { silent: true }, mutationFn: () => api.post(`/platform/tests/target/topic/${stands!.id}/run`, {}), onSettled: () => qc.invalidateQueries({ queryKey: ['review-gate', r.id] }) });
-  const due = !!stands && old > 0 && rerun.isIdle; useEffect(() => { if (due) rerun.mutate(); }, [due]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rerun = useMutation({ meta: { silent: true }, mutationFn: () => api.post(`/platform/tests/target/${stands ? `topic/${stands.id}` : `${r.targetType}/${r.targetId}`}/run`, {}), onSettled: () => Promise.all([['review-gate', r.id], ['test-sheet', r.targetType, r.targetId]].map(queryKey => qc.invalidateQueries({ queryKey }))) });
+  const due = old > 0 && rerun.isIdle; useEffect(() => { if (due) rerun.mutate(); }, [due]); // eslint-disable-line react-hooks/exhaustive-deps
   const running = due || rerun.isPending;
   const mayApprove = gate ? !blocks.some(b => /not an approver/.test(b)) : known && mayOn(can, r, 'approve', item);
   const canDecide = pending && (mayApprove || selfOk) && (!own || selfOk);
@@ -205,7 +205,7 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
   const signOff = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/platform/reviews/${r.id}/signoff`, { note }),
     onSuccess: () => { toastRemoved(`Signed off ${r.title} · now waiting on the approver`); again(); onDone(); } });
   // whose turn it is stands under Comment; here only what is wrong with the change itself, unless this person decides
-  const wrong = (mayApprove || selfOk ? blocks : blocks.filter(b => !/not an approver|^you /.test(b))).filter(b => !running || !/were not run on this change yet$/.test(b));
+  const wrong = (mayApprove || selfOk ? blocks : blocks.filter(b => !/not an approver|^you /.test(b))).filter(b => !running || !/were not run on this change yet$|have to be run once more/.test(b));
   const mayWithdraw = pending && (own || perms.admin); const alone = !canDecide && !canSignOff;
   // the talk: anyone who can see the project; kept in the audit log
   const { data: talk = [] } = useQuery({ queryKey: ['review-comments', r.id], queryFn: () => api.get<any[]>(`/platform/reviews/${r.id}/comments`) });
@@ -232,11 +232,11 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
             {stands ? <>
               <div className="text-[#525252]">{running ? 'Running the test cases of the product on this change' : <PassCount pass={gate.tests.passed} total={gate.tests.total} suffix="test cases of the product pass" />}</div>
               {!running && gate.tests.passed < gate.tests.total && <div><Link href={`/p/${r.projectId}/topics/${stands.id}?step=cases`} className={link}>Open the test cases</Link></div>}
-              {rerun.error && <div className="text-[#da1e28] break-words">They could not be run: {msg(rerun.error)}</div>}
             </> : hasCases && (!cases.length && evCases?.some((c: any) => c.total != null)
               ? (() => { const t = evCases.reduce((k: number, c: any) => k + (c.total || 0), 0); const ok = evCases.reduce((k: number, c: any) => k + (c.passed ?? c.passedAfter ?? 0), 0); return <div><PassCount pass={ok} total={t} suffix="product cases pass" /></div>; })()
-              : <div className="text-[#525252]">{!fresh ? 'Running test cases on this change' : !cases.length ? 'No test cases' : <PassCount pass={cases.length - failing.length} total={cases.length} suffix="test cases pass" />}</div>)}
-            {fresh && failing.length > 0 && <ul className="m-0 p-0 list-none">{failing.slice(0, 20).map(c => <li key={c.id} className="break-words">{casesHref ? <Link href={casesHref} className={link}>{c.name}</Link> : c.name}</li>)}{failing.length > 20 && <li className="text-[#525252]">and {failing.length - 20} more</li>}</ul>}
+              : <div className="text-[#525252]">{!fresh || running ? 'Running test cases on this change' : !cases.length ? 'No test cases' : <PassCount pass={cases.length - failing.length} total={cases.length} suffix="test cases pass" />}</div>)}
+            {rerun.error && <div className="text-[#da1e28] break-words">They could not be run: {msg(rerun.error)}</div>}
+            {fresh && !running && failing.length > 0 && <ul className="m-0 p-0 list-none">{failing.slice(0, 20).map(c => <li key={c.id} className="break-words">{casesHref ? <Link href={casesHref} className={link}>{c.name}</Link> : c.name}</li>)}{failing.length > 20 && <li className="text-[#525252]">and {failing.length - 20} more</li>}</ul>}
             {(r.signedOffAt || wantsSignOff) && <div>{r.signedOffAt ? <><Status tone="pass">Signed off</Status><div className="text-[#525252] break-words">{r.signedOffBy} · {fmtTime(r.signedOffAt)}{r.signOffNote ? ` · ${r.signOffNote}` : ''}</div></> : <Status tone="attn">Not signed off by Validation yet</Status>}</div>}
             {r.targetType === 'rule' && <div><Link href={`/p/${r.projectId}/rules/${r.targetId}/tests?compare=live`} className={link}>Draft against Live, case by case</Link></div>}
             {versionHref && <div><Link href={versionHref} className={link}>Open the {r.targetType === 'scorecard_version' ? 'scorecard' : snap.after?.offers ? 'offer set' : 'model'}</Link></div>}

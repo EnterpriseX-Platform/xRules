@@ -21,9 +21,9 @@ export const QUESTION: Record<string, 'qualify' | 'amount' | 'choose'> = {
 
 export async function testsFor(targetType: string, ids: string[]) {
   if (!ids.length) return new Map<string, { total: number; pass: number }>();
-  const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType, targetId: { in: ids } }, select: { targetId: true, lastStatus: true } });
+  const { casesOf } = await import('./testing.js'); const cases = await prisma.testCase.findMany({ where: casesOf(targetType, ids), select: { targetId: true, ruleId: true, lastStatus: true } });
   const m = new Map<string, { total: number; pass: number; fail?: number; run?: number }>();
-  for (const c of cases) { const k = c.targetId!; const v = m.get(k) || { total: 0, pass: 0, fail: 0, run: 0 }; v.total++; if (c.lastStatus && c.lastStatus !== 'PENDING') v.run = (v.run || 0) + 1; if (c.lastStatus === 'PASS') v.pass++; else if (c.lastStatus) v.fail = (v.fail || 0) + 1; m.set(k, v); }
+  for (const c of cases) { const k = (targetType === 'rule' && c.ruleId) || c.targetId!; const v = m.get(k) || { total: 0, pass: 0, fail: 0, run: 0 }; v.total++; if (c.lastStatus && c.lastStatus !== 'PENDING') v.run = (v.run || 0) + 1; if (c.lastStatus === 'PASS') v.pass++; else if (c.lastStatus) v.fail = (v.fail || 0) + 1; m.set(k, v); }
   return m;
 }
 
@@ -383,9 +383,9 @@ export async function readiness(id: string, user: AuthUser) {
   else if (own.total > (own.run ?? own.total)) blocks.push(`${own.total - own.run} of ${own.total} test cases were not run yet`);
   else if (tests.pass < tests.total) blocks.push(`${tests.total - tests.pass} of ${tests.total} test cases fail`);
   const drafts = ds.filter(d => d.status !== 'published' && d.reviewState !== 'PENDING');
-  // what has no cases of its own is approved on the cases of the product: they have to run it as it is now. What no step runs is left out, and named: nobody could approve it
-  const untested = drafts.filter(d => !d.tests.total).map(d => d.id); const { productCases } = await import('./testing.js');
-  const by = untested.length ? await productCases(t.id, untested) : null; const aside = drafts.filter(d => by && untested.includes(d.id) && !by.runs.has(d.id)); const changed = drafts.filter(d => !aside.includes(d));
+  // the cases of the product have to run on all that changed as it is now, also where it has cases of its own. What has none and no step runs is left out, and named: nobody could approve it
+  const { productCases } = await import('./testing.js');
+  const by = drafts.length ? await productCases(t.id, drafts.map(d => d.id)) : null; const aside = drafts.filter(d => by && !d.tests.total && !by.runs.has(d.id)); const changed = drafts.filter(d => !aside.includes(d));
   const left = aside.map(d => ({ id: d.id as string, name: d.name as string, why: 'no step runs it, so it needs test cases of its own' }));
   if (by?.runs.size && by.old && tests.total && own.total === (own.run ?? own.total)) blocks.push(`${by.old} of ${tests.total} test cases were not run since the last change`);
   const waiting = ds.filter(d => d.reviewState === 'PENDING');

@@ -212,7 +212,8 @@ export async function settle(topicId: string, body: { ids?: string[]; pattern?: 
  *  makes: the results the rules name. */
 type Reads = { paths: Set<string>; near: Set<string>; whole: boolean; sides: Set<string>; makes: Set<string> };
 type Word = { term: string; path: string; aggregate: any };
-const pathOf = (p: any) => String(p).replace(/\[[^\]]*\]/g, '').replace(/\s*\.\s*/g, '.').replace(/^\.+|\.+$/g, '').trim();
+/** A path without the places in a list: contacts[0].phone and contacts.0.phone are contacts.phone. */
+const pathOf = (p: any) => String(p).replace(/\[[^\]]*\]/g, '').replace(/\s*\.\s*/g, '.').replace(/\.\d+(?=\.|$)/g, '').replace(/^\.+|\.+$/g, '').trim();
 /** Is one the other, or a part of it? */
 const within = (a: string, b: string) => a === b || a.startsWith(`${b}.`);
 const LETTERS = '[\\p{L}_$][\\p{L}\\p{M}\\p{N}_$]*';
@@ -310,7 +311,7 @@ async function readsIn(topicId: string, projectId: string, known: string[]): Pro
       case 'DECISION_TABLE': {
         const t = plainTable({ definition: d, inputSchema: row?.inputSchema, outputSchema: row?.outputSchema }); for (const o of t.outputs) r.makes.add(String(o?.name || ''));
         for (const c of t.inputs) if (!/^(any|all|count):/.test(String(c?.name || ''))) read(c?.name);
-        for (const l of t.rules || []) { for (const g of groupsOf(t, l)) for (const c of g.cells) condition(String(c.name), c.cell); for (const o of Array.isArray(l?.outputs) ? l.outputs : []) if (typeof o === 'string' && !/^\s*(["']).*\1\s*$/.test(o)) formula(o, true); }
+        for (const l of t.rules || []) { for (const g of groupsOf(t, l)) for (const c of g.cells) condition(String(c.name), c.cell); for (const o of Array.isArray(l?.outputs) ? l.outputs : []) if (typeof o === 'string' && !/^\s*("[^"]*"|'[^']*')\s*$/.test(o)) formula(o, true); }
         break;
       }
       case 'DECISION_TREE': {
@@ -351,16 +352,16 @@ function isRead(r: Reads, at: string): boolean {
   return [...r.near].some(p => { const all = p.split('.'); return [all, all.slice(1)].some(ls => ls.length > 0 && mine.some((_, i) => { const rest = mine.slice(i); return ls.every((l, k) => k >= rest.length || l === rest[k]); })); });
 }
 const HIDDEN = '••••';
-/** A request without the personal data that no rule reads, and which personal fields stay. Lists and objects keep their shape. */
-function hide(input: any, r: Reads, kept: Set<string>): any {
+/** A request without the personal data that no rule reads, and which personal fields stay. Lists and objects keep their shape. at: the name of a value that is not a whole request. */
+function hide(input: any, r: Reads, kept: Set<string>, at = ''): any {
   const blank = (v: any) => v === null || v === undefined || v === ''; const all = r.whole || [...r.sides].some(k => blank(getPath(input, k)) && blank(input?.[k]));
   const go = (v: any, at: string, personal: boolean): any => {
     if (Array.isArray(v)) return v.map(x => go(x, at, personal)); if (isPlain(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, go(x, at ? `${at}.${k}` : k, personal || isPersonalKey(k))]));
     if (!personal || blank(v)) return v; if (all || isRead(r, at)) { kept.add(at); return v; } return HIDDEN; };
-  return go(input, '', false);
+  return go(input, at, at.split('.').some(isPersonalKey));
 }
 /** Requests as test cases of the product: the answer that was found right is what is expected, in the words of the product. A case stays when
- *  the request goes, and everybody who can open the project sees it: personal data that no rule reads is hidden, and the answer names the personal fields that stay (kept). */
+ *  the request goes, and everybody who can open the project sees it: personal data that no rule reads is hidden, and the answer names the personal fields that stay, in the request or in what is expected (kept). */
 export async function toCases(topicId: string, body: { ids: string[] }, user: AuthUser) {
   const t = await topicOf(topicId); const r = await runOf(t.id); if (!(await inputsSeen(user, t.id))) throw new AppError('FORBIDDEN', 'You may not see the data of these requests', 403);
   const xs = await prisma.shadowAnswer.findMany({ where: { topicId: t.id, id: { in: (body.ids || []).slice(0, 200).map(String) } } }); if (!xs.length) throw new ValidationError('Choose the requests');
@@ -370,9 +371,12 @@ export async function toCases(topicId: string, body: { ids: string[] }, user: Au
   const inputOf = (x: typeof xs[number]) => ({ ...hide(x.input, reads, kept), ...(!fixed && !decisionDateIn(x.input) && { _decisionDate: dayOf(x.at).toISOString().slice(0, 10) }) });
   // where both gave the same, or a person said so, our own answer is what is expected; else the old one in our words
   const expected = (x: typeof xs[number]) => Object.fromEntries(Object.entries(leaves(x.theirs)).flatMap(([field, old]) => {
-    const p = pairsOf(r).find(y => y.theirs === field); const [name, ours] = find(x.ours ?? {}, p?.ours || field); if (r.ignore.includes(field) || (name.split('.').some(isPersonalKey) && !own(leaves(x.ours ?? {}), name) && !reads.makes.has(name) && !reads.makes.has(name.split('.')[0]))) return [];   // of the applicant, not a result of ours
+    const p = pairsOf(r).find(y => y.theirs === field); const [name, ours] = find(x.ours ?? {}, p?.ours || field); if (r.ignore.includes(field)) return [];
     const differs = (x.diffs as Diff[]).some(d => d.field === field); const v = !x.error && (!differs || x.verdict === 'ours' || x.verdict === 'agreed') ? ours : p?.values?.[String(old)] ?? old;
-    return v === null || v === undefined || v === '' ? [] : [[name, v]];
+    if (v === null || v === undefined || v === '') return [];
+    // personal data, in a list as well: a result of ours stays and is named, what is only of the applicant goes
+    const personal = new Set<string>(); hide(v, { ...reads, whole: true }, personal, name); if (personal.size && ours === undefined && !reads.makes.has(name) && !reads.makes.has(name.split('.')[0])) return [];
+    personal.forEach(p => kept.add(p)); return [[name, v]];
   }));
   const made = await (await import('./topic-run.js')).importCases({ topicId: t.id, rows: xs.map(x => ({ name: `Old system ${x.key || x.at.toISOString().slice(0, 16).replace('T', ' ')} ${x.key ? '' : x.id.slice(-4)}`.trim(), input: inputOf(x), expected: expected(x) })) }, user);
   return { ...made, kept: [...kept].sort() };

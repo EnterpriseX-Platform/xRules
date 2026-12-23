@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { db, person, reset } from './fakes.js';
 import { prisma } from '../config/database.js';
 import * as sh from '../platform/shadow.js';
+import { isPersonalKey } from '../platform/sim-agg.js';
 import { onItsDay } from '../platform/migrate/index.js';
 
 for (const k of ['$queryRaw', '$queryRawUnsafe', '$executeRaw', '$executeRawUnsafe']) Object.defineProperty(prisma, k, { value: async () => [], configurable: true });   // no database is reached
@@ -122,9 +123,9 @@ test('a test case made here passes on a later day, and a name with a dot or othe
 });
 
 /** A request made a test case of a product with this step: its input, its results, and the personal fields that stay. */
-async function kept(type: string, definition: any, input: any, o: { answer?: any; ours?: any; rule?: any; also?: () => void } = {}) {
+async function kept(type: string, definition: any, input: any, o: { answer?: any; ours?: any; rule?: any; differ?: string[]; also?: () => void } = {}) {
   reset(); product(); o.also?.(); const a = ann(); Object.assign(db('rule')[0], { type, definition, ...o.rule }); await sh.start('t1', {}, a);
-  db('shadowAnswer').push({ id: 's1', topicId: 't1', key: 'K', at: new Date('2025-03-01T05:00:00Z'), input, theirs: o.answer || { ok: 1 }, ours: o.ours || { ok: 1 }, diffs: [], same: true, error: null, verdict: null, createdAt: new Date() });
+  db('shadowAnswer').push({ id: 's1', topicId: 't1', key: 'K', at: new Date('2025-03-01T05:00:00Z'), input, theirs: o.answer || { ok: 1 }, ours: o.ours || { ok: 1 }, diffs: (o.differ || []).map(field => ({ field })), same: !o.differ, error: null, verdict: o.differ ? 'theirs' : null, createdAt: new Date() });
   const made: any = await sh.toCases('t1', { ids: ['s1'] }, a); const c = db('testCase').at(-1); const { _decisionDate: _d, ...rest } = c.input; return { input: rest, kept: made.kept, expected: c.expectations.map((e: any) => e.path) };
 }
 const X = '••••';
@@ -171,6 +172,30 @@ test('where a step takes the whole request nothing is hidden, and the answer nam
   const who = { months_at_address: 24, applicant: { name: 'Ann', phone: '' }, Score: 1 }; const all = ['applicant.name', 'months_at_address'];
   for (const [type, d] of [['AI_AGENT', { prompt: 'Judge it' }], ['NEXT_BEST_OFFER', { setId: 'o' }], ['SCRIPT', { source: 'return await DR.solve("x", input)' }], ['SCRIPT', { source: 'const { Score, ...rest } = input; return rest' }], ['SCRIPT', { source: 'return { ok: input[key] }' }], ['SCRIPT', { source: 'return { ...input }' }],
     ['FORMULA', { lines: [{ name: 'side', expr: 'ASSIGN("test", customer, "A", 50, "B", 50)' }] }], ['RULE_FLOW', { nodes: [{ id: 'i', type: 'input' }, { id: 'n', type: 'nextBestOffer', data: { setId: 'o' } }], edges: [] }]] as any) { const got = await kept(type, d, who); assert.deepEqual([got.input, got.kept], [who, all], `${type} ${JSON.stringify(d)}`); }
+});
+
+test('a result with a field between two quoted texts reads the field', async () => {
+  const who = { product: 'x', full_name: 'Ann Lee' }; const of = async (cell: string) => (await kept('DECISION_TABLE', table([{ inputs: ['x'], outputs: [cell] }]), who)).kept;
+  assert.deepEqual(await of('"Dear " + full_name + "!"'), ['full_name']); assert.deepEqual(await of("'Dear ' + full_name + '!'"), ['full_name']); assert.deepEqual(await of('"Dear full_name"'), []);
+});
+
+test('a field of an item that is named by its place is read', async () => {
+  const who = { contacts: [{ phone: '0812', name: 'Bob' }] }; const input = { contacts: [{ phone: '0812', name: X }] };
+  for (const at of ['contacts.0.phone', 'contacts[0].phone']) assert.deepEqual(await kept('DECISION_TREE', { root: { type: 'if', conditions: [{ field: at, op: '=', value: '0812' }] } }, who), { input, kept: ['contacts.phone'], expected: ['ok'] });
+  assert.deepEqual((await kept('RULE_FLOW', { nodes: [{ id: 'i', type: 'input' }, { id: 's', type: 'setValues', data: { fields: [{ name: 'x', from: 'input.contacts.0.phone' }] } }], edges: [] }, who)).input, input);
+});
+
+test('personal data in a list of the old answer: gone when it is only of the applicant, named when it is a result of ours', async () => {
+  const applicants = [{ full_name: 'Ann Lee', idcard: '1234', age: 30 }]; const script = { source: 'return { ok: 1 }' }; const run = (o: any, d: any = script) => kept('SCRIPT', d, { applicants }, o);
+  const gone = await run({ answer: { ok: 1, applicants, codes: ['A'], deep: { people: [{ who: { phone: '08' } }] } }, ours: { ok: 1, codes: ['A'] }, differ: ['applicants', 'deep.people'] }); assert.deepEqual([gone.expected, gone.kept, gone.input], [['ok', 'codes'], [], { applicants: [{ full_name: X, idcard: X, age: 30 }] }]);
+  const named = ['applicants.full_name', 'applicants.idcard']; const ours = await run({ answer: { ok: 1, applicants }, ours: { ok: 1, applicants } }); assert.deepEqual([ours.expected, ours.kept], [['ok', 'applicants'], named]);
+  const made = await run({ answer: { applicants }, differ: ['applicants'] }, { source: 'return { applicants: [] }' }); assert.deepEqual([made.expected, made.kept], [['applicants'], named]);
+});
+
+test('personal data under a Thai heading is hidden too', async () => {
+  const who = { 'ชื่อ_นามสกุล': 'Ann Lee', 'เบอร์โทร': '0812', 'เลขบัตรประชาชน': 1100200300400, 'เลขที่บัญชี': '55', 'ที่อยู่ ปัจจุบัน': 'x', product: 'x', 'คะแนน': 700 };
+  assert.deepEqual(await kept('DECISION_TABLE', table([]), who), { input: { ...Object.fromEntries(Object.keys(who).map(k => [k, X])), product: 'x', 'คะแนน': 700 }, kept: [], expected: ['ok'] });
+  for (const k of ['มือถือ', 'อีเมล์', 'หนังสือเดินทาง', 'เลขบัญชี', 'เลขผู้เสียภาษี', 'เลขประจำตัวประชาชน', 'นามสกุล']) assert.equal(isPersonalKey(k), true, k); for (const k of ['รายได้', 'วงเงิน', 'อายุ', 'จังหวัด', 'score']) assert.equal(isPersonalKey(k), false, k);
 });
 
 test('a case that says when it was decided is decided on the day it was here', () => {

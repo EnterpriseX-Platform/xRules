@@ -12,6 +12,7 @@ import * as library from '../platform/library.js';
 import * as ml from '../platform/ml.js';
 import * as models from '../services/models.service.js';
 import { runTopic } from '../platform/topic-run.js';
+import { runForTarget } from '../platform/testing.js';
 
 for (const k of ['$queryRaw', '$queryRawUnsafe', '$executeRaw', '$executeRawUnsafe']) Object.defineProperty(prisma, k, { value: async () => [], configurable: true });   // no database is reached
 const any: any = prisma;
@@ -54,7 +55,7 @@ const step = () => { for (const [id, version, expr, o] of [['item', 2, '2', { li
 for (const [how, take] of [['the version is chosen', () => library.setRef('step', { pin: 2 }, P.cp)], ['the newest version is taken', () => library.takeNew('step', { force: true }, P.cp)]] as const)
   test(`${how} in a live step: it waits for approval, then callers get it`, async () => {
     step(); passing('rule', 'step'); await take(); assert.equal((await ask()).points, 1); assert.deepEqual([get('rule', 'step').status, get('rule', 'step').definition, get('rule', 'step').libraryRef.pin], ['DRAFT', calc('2'), 2]);
-    const q = await gov.submit({ targetType: 'rule', targetId: 'step' }, P.cp); await gov.decide(q.id, 'APPROVED', undefined, P.pa); assert.equal((await ask()).points, 2);
+    const q = await gov.submit({ targetType: 'rule', targetId: 'step' }, P.cp); await runForTarget('rule', 'step'); await gov.decide(q.id, 'APPROVED', undefined, P.pa); assert.equal((await ask()).points, 2);
   });
 test('taking a version says that it waits; without approval in the organization it is live at once', async () => {
   step(); assert.equal((await library.takeNew('step', { force: true }, P.cp) as any).waits, true);
@@ -149,7 +150,7 @@ test('while the first rule with an offer set waits for approval, the offers and 
   const q = await gov.submit({ targetType: 'rule', targetId: 'nb' }, P.cp); await adaptive.updateSet('set', B, P.risk); await models.updateModel('ad', { config: { ...get('model', 'ad').config, prior: 0.9 } }, P.risk);
   assert.deepEqual([get('model', 'set').config.offers.length, get('model', 'ad').config.prior, open('model_change').length], [2, 0.05, 2]);
   for (const id of ['set', 'ad']) await refused(models.deleteModel(id, P.risk), /waits? for approval with it/, 409);
-  await gov.decide(q.id, 'APPROVED', undefined, P.pa); assert.equal(get('rule', 'nb').status, 'PUBLISHED'); assert.deepEqual(await best(), ['B', 'A']);
+  await runForTarget('rule', 'nb'); await gov.decide(q.id, 'APPROVED', undefined, P.pa); assert.equal(get('rule', 'nb').status, 'PUBLISHED'); assert.deepEqual(await best(), ['B', 'A']);
 });
 test('sent back, nothing waits with the set any more: it changes at once', async () => {
   scored(); nbo(); const q = await gov.submit({ targetType: 'rule', targetId: 'nb' }, P.cp); await gov.decide(q.id, 'REJECTED', 'no', P.pa); await adaptive.updateSet('set', B, P.risk); assert.deepEqual([await best(), open('model_change').length], [['B'], 0]);

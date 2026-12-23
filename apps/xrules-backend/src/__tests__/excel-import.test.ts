@@ -302,3 +302,71 @@ test('tables that may mean something else: merged and crossed-out cells, mixed p
   const or = await planOf([['IF', 'OR', 'THEN'], ['Score', 'Grade', 'Decision'], ['> 5', 'A', 'Approve']]); assert.equal(or.topics.length, 0); assert.match(saidOf(or, 'T, row 1'), /"OR" above a column is not read/);
   await assert.rejects(async () => casesFrom(await workbookText(await book({ S: [['Open date', 'Expected x'], ['12/31/2025', 1]] }), 'x.xlsx')), /S!A2.*not a day/);
 });
+
+// ---- a column that decides nothing is named, and so is a text that may be more than a text
+/** One condition in the column `title`, other lines below it, and the answer for each value. */
+async function decide(c: any, title: string, values: any[], ...more: any[]) { const p = await planOf([['IF', 'THEN'], [title, 'Decision'], [c, 'hit'], ...more.map(m => [m, 'other']), ['Else', 'miss']]); return values.map(v => answer(p, { [p.tables[0].columns[0].path]: v }).Decision).join(); }
+
+test('"Line" with 1, 2, 3 beside another condition is a condition; what is left out under IF or THEN is named', async () => {
+  const p = await plan({ T: [['IF', 'IF', 'THEN'], ['Score', 'Line', 'Decision'], ['> 5', 1, 'Approve'], ['> 5', 2, 'Decline'], ['Else', '', 'Refer']] }); assert.deepEqual([1, 2, 3].map(Line => answer(p, { Score: 7, Line }).Decision), ['Approve', 'Decline', 'Refer']); assert.match(saidOf(p, 'T, row 2'), /Taken as conditions: Line/);
+  const q = await plan({ T: [['IF', 'IF', 'THEN'], ['Score', 'Rule', 'Rate'], ['> 5', 1, 10], ['> 5', 2, 20], ['> 5', 3, 30]] }); assert.equal(answer(q, { Score: 7, Rule: 3 }).Rate, 30);
+  const one = await plan({ T: [['IF', 'IF', 'THEN'], ['Score', 'ID', 'Decision'], ['> 5', 1, 'Approve'], ['Else', '', 'Refer']] }); assert.equal(answer(one, { Score: 7, ID: 2 }).Decision, 'Refer');
+  const first = await plan({ T: [['IF', 'IF', 'THEN'], ['Line', 'Score', 'Decision'], [1, '> 5', 'Approve'], [2, '> 3', 'Decline']] }); assert.equal(first.tables[0].columns[0].role, 'note'); assert.match(saidOf(first, 'T, row 2'), /Taken as notes, which decide nothing: Line/);
+  const plainly = await plan({ T: [['IF', 'IF', 'THEN', 'THEN'], ['No.', 'Score', 'Decision', 'Remark'], [1, '> 5', 'Approve', 'x'], [2, '> 3', 'Decline', 'y']] }); for (const [n, why] of [['No.', /numbers the lines/], ['Remark', /kept as a note/]] as const) assert.match(rowOf(plainly, `T, row 2: ${n}`)?.note || '', why); assert.equal(plainly.report.some(r => r.kind === 'column' && r.status !== 'mapped'), false);
+});
+
+test('more words for "equal to or above", "at least:", "one of:" and "all but" decide as they read', async () => {
+  for (const c of ['is equal to or greater than 600', 'equal to or above 600', 'equal to or over 600', 'equal or greater than 600', 'greater or equal to 600', 'Min. 600', 'at least: 600', 'เท่ากับหรือมากกว่า 600']) assert.equal(await decide(c, 'Score', [600, 700, 500]), 'hit,hit,miss', c);
+  for (const c of ['equal to or less than 600', 'equal to or below 600', 'max. 600', 'not more than: 600']) assert.equal(await decide(c, 'Score', [600, 700, 500]), 'hit,miss,hit', c); assert.equal(await decide('exactly 600', 'Score', [600, 700]), 'hit,miss'); assert.equal(await decide('min .5', 'Score', [0.5, 0.4]), 'hit,miss');
+  for (const c of ['one of: Gold, Silver', 'in: Gold, Silver', 'any one of Gold, Silver', 'either: Gold, Silver']) assert.equal(await decide(c, 'Segment', ['Gold', 'Silver', 'x']), 'hit,hit,miss', c); assert.equal(await decide('exactly Gold', 'Segment', ['Gold', 'x']), 'hit,miss'); assert.equal(await decide('In progress, Done', 'Status', ['In progress', 'Done', 'progress']), 'hit,hit,miss');
+  for (const c of ['all but Gold', 'everything except Gold', 'any but Gold', 'anything except Gold', 'not equals to Gold', 'anything other than Gold']) assert.equal(await decide(c, 'Segment', ['Gold', 'x']), 'miss,hit', c);
+  assert.match(readCondition('equal to or like Gold').wrong || '', /not read/);
+});
+
+test('a formula that was never worked out is named, also in a file whose other formulas have values; an empty text is empty', async () => {
+  const p = await plan({ T: [['IF', 'IF', 'THEN'], ['Score', 'Defaults', 'Limit'], [formula(6).v, 0, formula(100).v], ['> 5', { formula: 'Lists!A1' }, { formula: 'Lists!A2' }], ['> 1', { formula: 'IF(1,"","")', result: '' }, 5]] }, {}, wb => { wb.worksheets[0].getCell('B5').numFmt = 'yyyy-mm-dd'; });
+  assert.match(rowOf(p, 'T!B4', 'unmapped')?.note || '', /has no kept value/); assert.match(rowOf(p, 'T!C4', 'unmapped')?.note || '', /has no kept value/); assert.equal(rowOf(p, 'T!B5'), undefined);
+  await assert.rejects(async () => casesFrom(await workbookText(await book({ S: [['Age', 'Income', 'Expected x'], [formula(5).v, { formula: 'B9' }, 1]] }), 'x.xlsx')), /S!B2.*no kept value/);
+});
+
+test('a year in a column of days is its days, and another number there is named', async () => {
+  assert.equal(await decide('before 2024', 'Open date', ['2023-05-01', '2024-01-01', '2025-01-01'], '2024-01-01 to 2024-12-31'), 'hit,other,miss'); assert.equal(await decide('after 2020', 'Open date', ['2020-05-01', '2021-01-01']), 'miss,hit'); assert.equal(await decide(2024, 'Open date', ['2024-05-01', '2025-05-01']), 'hit,miss');
+  assert.equal(await decide('2023 - 2024', 'Open date', ['2022-12-31', '2023-01-01', '2024-12-31']), 'miss,hit,hit'); assert.equal(await decide('<= 2567', 'Open date', ['2024-12-31', '2025-01-01']), 'hit,miss'); assert.equal(await decide(at(2024, 5, 1), 'Open date', ['2024-05-01', '2023-05-01'], 'before 2024'), 'hit,other');
+  const p = await planOf([['IF', 'THEN'], ['Open date', 'Decision'], ['>= 2025-01-01', 'a'], ['before 2024', 'b'], ['not 2024', 'c'], ['next month', 'd']]); assert.match(saidOf(p, 'T!A4'), /year among days/); assert.match(rowOf(p, 'T!A5', 'unmapped')?.note || '', /stands among days/); assert.match(saidOf(p, 'T!A6'), /text among days/);
+  assert.equal(await decide('2000 - 3000', 'Amount', [2500, 3500], '> 3000'), 'hit,other'); assert.equal(await decide('1-30', 'Days to due date', [5, 40], '31-60'), 'hit,other');
+});
+
+test('a column named "Max loan" is not read as at most Loan', async () => {
+  const ask = async (c: string) => { const p = await planOf([['IF', 'IF', 'IF', 'THEN'], ['Loan', 'Max loan', 'Requested', 'Decision'], ['-', '-', c, 'Approve'], ['Else', '', '', 'Decline']]); return [[50, 200, 100].map(Requested => answer(p, { Loan: 500, Max_loan: 100, Requested }).Decision[0]).join(''), saidOf(p, 'T!C3')]; };
+  const [got, note] = await ask('Max loan'); assert.equal(got, 'DDD'); assert.match(note, /not with the column of that name/); assert.equal((await ask('Max loan * 0.5'))[0], 'ADD'); assert.equal((await ask('<= Max loan'))[0], 'ADA'); assert.equal((await ask('Max loan or less'))[0], 'ADA'); assert.equal((await ask('max Loan'))[0], 'DDD'); assert.equal((await ask('max 60'))[0], 'ADD');
+});
+
+test('a function of days says that its column holds days, whatever the title', async () => {
+  const p = await plan({ T: [['IF', 'IF', 'IF', 'THEN', 'THEN'], ['Score', 'Joined', 'Left', 'Years', 'Stay'], ['> 5', '-', '', 'YEARS(Joined)', 'DAYS(Joined, Left)'], ['Else', '', '', 0, 'YEARS(Score)']] }); const o = answer(p, { Score: 7, Joined: '2020-01-01', Left: '2020-01-11' });
+  assert.ok(o.Years >= 5, String(o.Years)); assert.equal(o.Stay, 10); assert.match(rowOf(p, 'T!E4', 'unmapped')?.note || '', /cannot be worked out/, 'Score holds numbers');
+});
+
+test('a condition kept as a text is named where a word or a sign in it compares', async () => {
+  const silent: string[] = []; const look = async (c: any, title = 'Tier', more: any[] = [], last = true) => { const p = await planOf([['IF', 'IF', 'THEN'], [title, 'Income', 'Decision'], [c, '', 'hit'], ...more.map(m => [m, '', 'x']), ...(last ? [['Else', '', 'miss']] : [])]); if (!saidOf(p, 'T!A3')) silent.push(show(c)); };
+  for (const c of ['somewhere under Gold', 'Gold upwards', 'Gold only', 'anything Gold', 'each of Gold, Silver', 'both Gold, Silver', 'Gold & up', 'Silver thru Platinum', 'Gold up', 'Gold max', 'no less than Gold', 'never Gold', "isn't Gold", 'Gold but not Silver', 'Gold (not Platinum)', 'Gold unless new', 'All Gold', 'any Gold', 'two of Gold, Silver', 'same as Gold', 'Gold etc.', 'Gold, Silver, others', 'Gold+', '~Gold', 'Gold … Platinum', 'Gold → Platinum', 'Gold - Platinum', 'Gold–Platinum', 'starting Gold', 'until Gold', 'from Gold', 'up to Gold', 'at most Gold', 'minimum of Gold', 'precisely Gold', 'non-Gold', 'Gold=Platinum', 'Tier: Gold', 'must be Gold', 'excl. Gold', 'before Gold', 'one of Gold', 'adult (18+)', 'max', 'เฉพาะลูกค้าทอง', 'ทองเท่านั้น', 'ลูกค้าทุกคน', 'ไม่รวมทอง', 'สูงกว่าทอง', 'ทองถึงเงิน', 'ไม่ทอง']) await look(c);
+  for (const [c, more] of [['Under Gold', ['Gold']], ['Over Silver', ['Over Gold']], ['Gold-Platinum', ['Gold', 'Platinum']]] as [string, any[]][]) await look(c, 'Tier', more); for (const c of ['roughly five', '5pts', 'five']) await look(c, 'Score', [600, 700]); for (const c of ['600max', 'lte 600', 'a max of 600', 'twice income', 'under thirty', 'ราวๆ 5']) await look(c, 'Score');
+  for (const c of ['Q1 2025', 'the year 2024', 'last year']) await look(c, 'Open date'); await look('Other grades', 'Tier', ['Gold'], false); await look('ธนาคารอื่น', 'ธนาคาร', [], false); assert.deepEqual(silent, []);
+  const p = await planOf([['IF', 'THEN'], ['Tier', 'Decision'], ['Gold only', 'x'], ['"Silver only"', 'x'], ['Gold only', 'y']]); assert.match(saidOf(p, 'T!A3'), /read as the text "Gold only".*1 more line says the same/); assert.equal(saidOf(p, 'T!A4'), '', 'quotes say that it is a text'); assert.equal(saidOf(p, 'T!A5'), '', 'named once');
+});
+
+test('a result kept as a text is named where it looks like a calculation', async () => {
+  const p = await planOf([['IF', 'THEN'], ['Income', 'Limit'], ...['twice the salary', 'salary times five', 'Income minus debts', '40% salary', 'the lower of A and B', 'max 50000', 'up to 50,000', 'Salary*Rate', 'limit reduced by 10%', '5x salary', 'Avg(Income; Debt)', 'x = 5', 'เงินเดือนคูณ 3', 'ครึ่งหนึ่งของเงินเดือน', '"twice the salary"'].map((c, i) => [`> ${100 - i}`, c])]);
+  const silent = p.tables[0].lines; assert.equal(silent, 15); assert.deepEqual(Array.from({ length: 15 }, (_, i) => `T!B${i + 3}:`).filter(a => !saidOf(p, a)), ['T!B17:'], 'only the one in quotes is a text for sure');
+});
+
+test('ordinary tables stay without a note', async () => {
+  const E = (...x: any[]) => ['Else', ...x], IT = ['IF', 'THEN'], IIT = ['IF', 'IF', 'THEN']; const tables: any[][][] = [
+    [IT, ['Tier', 'Decision'], ['Gold', 'Approve'], ['New York', 'Refer'], E('Decline')], [IIT, ['Grade', 'Score', 'Decision'], ['A+', '>= 700', 'Approve'], ['AAA+', '', 'Refer'], ['B-', '600-699', 'Refer'], E('', 'Decline')], [IT, ['Rating', 'Decision'], ['"Not rated"', 'Refer'], ['Gold', 'Approve'], E('Decline')],
+    [IT, ['Status', 'Decision'], ['Under review', 'Refer'], ['Overdue', 'Decline'], ['Up to date', 'Approve'], E('Decline')], [IT, ['Performance', 'Bonus'], ['Above average', 100], ['Average', 50], ['Below average', 0], E(0)], [IT, ['Stage', 'Step'], ['Before approval', 'A'], ['After approval', 'B'], E('C')], [IT, ['Bureau', 'Decision'], ['Hit', 'Approve'], ['No hit', 'Refer'], ['Thin file', 'Refer'], E('Decline')],
+    [IT, ['Residence', 'Decision'], ['Resident', 'Approve'], ['Non-resident', 'Decline'], E('Refer')], [IIT, ['Blacklisted', 'Employed', 'Decision'], ['Yes', '', 'Decline'], ['No', 'Yes', 'Approve'], E('', 'Refer')], [IT, ['Product', 'Rate'], ['Home loan', 0.05], ['Home loan - new', 0.04], ['Home loan - refinance', 0.06], E(0.1)], [IT, ['Occupation', 'Class'], ['Self-employed', 'B'], ['Start-up owner', 'C'], E('D')],
+    [IT, ['Education', 'Points'], ['Primary', 1], ['Higher education', 3], E(0)], [IT, ['Region', 'Fee'], ['Isle of Man', 20], ['Oregon', 15], ['Toronto', 5], E(0)], [IT, ['Branch', 'Zone'], ['BKK-01', 'A'], ['7-Eleven', 'C'], ['007', 'D'], E('E')], [IT, ['Trend', 'Limit'], ['Up', 100], ['Down', 50], E(0)], [IT, ['Level', 'Limit'], ['Tier 1', 100], ['Tier 2', 50], E(0)], [IT, ['Channel', 'Fee'], ['Web, App', 1], ['Branch, Call centre', 2], E(3)],
+    [['ถ้า', 'แล้ว'], ['ผลตรวจ', 'ผลการพิจารณา'], ['ผ่าน', 'อนุมัติ'], ['ไม่ผ่าน', 'ไม่อนุมัติ'], ['อื่นๆ', 'ส่งต่อ']], [['ถ้า', 'ถ้า', 'แล้ว'], ['สถานภาพ', 'รถ', 'วงเงิน'], ['แต่งงานแล้ว', 'รถบรรทุก', 1000], ['โสด', 'รถเก๋ง', 500], ['อื่นๆ', '', 0]], [IIT, ['Age', 'Sex', 'Rate'], ['18-30', 'M', 0.1], ['> 30', 'F', 0.2], E('', 0.4)],
+    [IT, ['Open date', 'Fee'], ['2024-01-01 to 2024-12-31', 5], ['>= 2025-01-01', 6], E(0)], [['IF', 'THEN', 'THEN'], ['Income', 'Decision', 'Message'], ['< 15000', 'Decline', 'Income too low'], ['15000-30000', 'Refer to branch', 'Income below minimum'], E('Approve', '')], [['IF', 'THEN', 'THEN'], ['Segment', 'Offer', 'Next step'], ['Young', '5% discount', 'Send to branch'], ['Family', '10% discount', 'Letter - registered'], E('None', '')],
+  ];
+  const odd: string[] = []; for (const t of tables) for (const r of (await planOf(t)).report) if (r.status !== 'mapped' && r.kind !== 'outcome of the product') odd.push(`${t[1][0]}: ${r.source}: ${r.note}`); assert.deepEqual(odd, []);
+});
