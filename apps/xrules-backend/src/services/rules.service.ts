@@ -7,6 +7,7 @@ import { prisma } from '../config/database.js';
 import { NotFoundError, ForbiddenError, ValidationError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
 import type { AuthUser } from '../middleware/auth.js';
+import { winsBy } from './table-eval.js';
 
 function formatRule(rule: any) {
   return {
@@ -210,11 +211,21 @@ export async function getRule(idOrSlug: string, user: AuthUser) {
 
   await checkMembership(rule.project.workspaceId, user.userId);
   await assertViewItem('rule', rule.id, user);
-  return { ...formatRule(rule), ...(await productNames(rule.topicId)), lockedBy: rule.locked ? await personOf(rule.lockedById) : null };
+  return { ...formatRule(rule), ...(rule.type === 'DECISION_TABLE' && { hitPolicy: await winsNow(rule) }), ...(await productNames(rule.topicId)), lockedBy: rule.locked ? await personOf(rule.lockedById) : null };
+}
+
+/** Which line wins as a run does it: the settings of the product are filled in before the table is read. */
+async function winsNow(rule: { projectId: string; definition: any }): Promise<string> {
+  if (rule.definition?.hitPolicy || !JSON.stringify(rule.definition ?? null).includes(' of this product')) return winsBy(rule.definition);
+  const { fillSettings } = await import('../platform/product-settings.js');
+  const rows = await prisma.productSetting.findMany({ where: { projectId: rule.projectId, deletedAt: null }, select: { name: true, values: true } });
+  // one value of each is enough to tell, and a setting without any is no error here
+  return winsBy(fillSettings(rule.definition, rows.map(r => ({ name: r.name, values: { any: Object.values((r.values as any) || {}).find(v => v !== null && v !== '') ?? 0 } })), 'any'));
 }
 
 // A new rule runs straight away: script/formula get a working starter instead of an empty body.
 const STARTER_DEFINITION: Record<string, object> = {
+  DECISION_TABLE: { hitPolicy: 'FIRST_MATCH' },
   SCRIPT: { source: '// input is the request; return the decision\nreturn { approved: true, input };' },
   FORMULA: { source: 'input.amount ?? 0' },
 };
@@ -288,7 +299,7 @@ export async function insertRule(data: NewRule, user: AuthUser) {
       ...(data.topic_id ? { topicId: data.topic_id } : {}),
       type: ruleType,
       engine: solver, solver,
-      definition: data.definition || STARTER_DEFINITION[ruleType] || {},
+      definition: (Object.keys(data.definition || {}).length ? data.definition : STARTER_DEFINITION[ruleType]) || {},
       inputSchema: data.input_schema || {},
       outputSchema: data.output_schema || {},
       status: 'DRAFT',

@@ -267,6 +267,62 @@ mod tests {
         })
     }
 
+    /// table-eval.ts `textHas`: an address has commas and is no list, "M011:M012" is one
+    #[test]
+    fn contains_reads_a_text_like_the_api() {
+        for (text, want, hit) in [
+            ("12/5 moo 3, sukhumvit road, bangkok", "sukhumvit", true),
+            ("https://example.com/loan", "loan", true),
+            ("m011:m012", "m01", false),
+            ("m002:m003", "m003", true),
+            ("m002:m003", "m003 ", true),
+            ("100, 200", "100", true),
+            ("ก1,ข2", "ก", false),
+            ("ที่1,ข2", "ที่1", true),
+            ("m002:m003:m004", "m003:m004", true),
+        ] {
+            assert_eq!(table::text_has(text, want), hit, "{text} contains {want}");
+        }
+    }
+
+    /// "^" of a formula arrives as "**"; a sign before it needs brackets, as in the API
+    #[test]
+    fn works_out_a_power() {
+        let with = |code: &str| {
+            let mut v = plan();
+            v["steps"] = json!([ { "kind": "calc", "name": "c", "lines": [ { "name": "p", "code": code } ] } ]);
+            topic::Plan::load(&v)
+        };
+        for (code, want) in [
+            ("__get(\"income\") ** 2", 9.0),
+            ("2 * 2 ** 3 ** 2", 1024.0),
+            ("(-3) ** 2", 9.0),
+        ] {
+            let o = with(code)
+                .expect("plan loads")
+                .decide(&js::from_json(&json!({ "income": 3 })))
+                .unwrap();
+            assert_eq!(js::to_number(o.get("p").unwrap()), want, "{code}");
+        }
+        assert!(with("-__get(\"income\") ** 2").is_err());
+    }
+
+    /// "every line with its result": a line that did not match sets nothing
+    #[test]
+    fn a_line_that_did_not_match_sets_nothing() {
+        let mut v = plan();
+        v["steps"] = json!([ { "kind": "table", "name": "all", "formulas": {}, "results": {},
+            "def": { "hitPolicy": "EVALUATE_ALL", "inputs": [ { "name": "score" } ], "outputs": [ { "name": "band" } ],
+                "rules": [ { "inputs": [">= 700"], "outputs": ["\"high\""], "reasons": ["R01"] }, { "inputs": ["= 600"], "outputs": ["\"low\""] }, { "inputs": ["else"], "outputs": ["\"none\""] } ] } } ]);
+        let p = topic::Plan::load(&v).expect("plan loads");
+        for (score, band) in [(720, "high"), (600, "low"), (0, "none")] {
+            let o = p
+                .decide(&js::from_json(&json!({ "score": score })))
+                .unwrap();
+            assert_eq!(js::to_json(o.get("band").unwrap()), json!(band));
+        }
+    }
+
     #[test]
     fn decides_like_the_api() {
         let p = topic::Plan::load(&plan()).expect("plan loads");

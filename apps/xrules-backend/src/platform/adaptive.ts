@@ -11,7 +11,7 @@
 // Outcomes: POST /adaptive/outcomes { decisionId, outcome: accepted|rejected|good|bad, offer?, at? } (or the public
 //   /api/v1/adaptive/outcomes with an API key) — stored on the decision and learnt by that offer's model.
 import { prisma } from '../config/database.js';
-import { NotFoundError, ValidationError, ForbiddenError } from '../utils/errors.js';
+import { AppError, NotFoundError, ValidationError, ForbiddenError } from '../utils/errors.js';
 import { assertEdit, assertEditItem, assertProjectAccess, assertView } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import * as L from './adaptive-learner.js';
@@ -246,10 +246,12 @@ export async function decide(id: string, input: any, opts: { record?: boolean; u
   const c = cfgOf(m) as NboCfg; const topN = c.topN ?? 1;
   const { runCalc, wordPaths } = await import('../services/execute.service.js');
   const words = await wordPaths(m.projectId).catch(() => [] as string[]);
+  // a total that cannot be worked out is an error, never "not eligible" or 0
+  const work = (name: string, expr: any) => { const r: any = runCalc({ lines: [{ name, expr: String(expr) }] }, input, words), bad = r._errors?.[name]; if (/is not among the lists and data/.test(String(bad?.detail))) throw new AppError('NOT_HELD', String(bad.error), 500); return r[name]; };
   const calc = (expr: any, fallback: number): number => {
     if (expr == null || expr === '') return fallback;
     if (typeof expr === 'number') return expr;
-    const r = runCalc({ lines: [{ name: '__v', expr: String(expr) }] }, input, words).__v;
+    const r = work('__v', expr);
     return Number.isFinite(Number(r)) ? Number(r) : fallback;
   };
   const key = opts.key ?? (getPath(input, c.keyPath || 'customerId') != null ? String(getPath(input, c.keyPath || 'customerId')) : null);
@@ -267,7 +269,7 @@ export async function decide(id: string, input: any, opts: { record?: boolean; u
     // 1 eligibility
     let eligible = true;
     if (o.eligibility) {
-      const r = runCalc({ lines: [{ name: '__ok', expr: o.eligibility }] }, input, words).__ok;
+      const r = work('__ok', o.eligibility);
       eligible = r === true || r === 1 || r === 'true';
       reasons.push(`${eligible ? 'Eligible' : 'Not eligible'}: ${o.eligibility}`);
     } else reasons.push('Eligible: no conditions');

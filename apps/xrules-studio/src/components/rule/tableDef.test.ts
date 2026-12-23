@@ -2,7 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as t from './tableDef';
-import { findTexts, linesFromSheet, sheetLines, sheetOfLines } from './tableSheet';
+import { findTexts, kindIn, linesFromSheet, sheetLines, sheetOfLines } from './tableSheet';
+import { textHas } from './textHas';
 
 // a rule with everything the table does not show
 const full = (): t.TableDef => ({
@@ -133,7 +134,34 @@ test('a range of dates goes to Excel whole and comes back as the same two condit
   assert.deepEqual(linesFromSheet(d, [['No.', 'age'], [1, '> 6']], 'replace', o).def!.rules![0], { ...d.rules![0], inputs: ['>= 20240101', '> 6'], outputs: [] });
   // any one condition is enough: such a line cannot hold a range, so the text stays and the table marks it
   const any = { ...d, rules: [{ id: 'a', match: 'any', inputs: ['-', '> 5'] }] }; assert.deepEqual(one([[1, '2024-01-01 to 2024-06-30']], any).inputs, ['2024-01-01 to 2024-06-30', '> 5']); assert.equal('more' in one([[1, '-']], any), false);
-  assert.deepEqual(linesFromSheet({ inputs: [{ name: 'x', type: 'number' }] }, [['x'], ['20 to 30']], 'add', o).def!.rules![0].inputs, ['20 to 30']);
+  assert.deepEqual(linesFromSheet({ inputs: [{ name: 'x', type: 'number' }] }, [['x'], ['20 to 30']], 'add', o).def!.rules![0].inputs, ['BTW 20 AND 30']);
+});
+test('a sheet is read as a cell typed in the table is: ranges, lists, "not" and days; what nobody can read is told', () => {
+  const o = { label: (p: string) => p, terms: [] }; const def = (type: string, was: any[] = []): t.TableDef => ({ inputs: [{ name: 'x', type }], outputs: [{ name: 'y' }], rules: was.map((c, i) => ({ id: `r${i}`, inputs: [c] })) });
+  const read = (type: string, ...cells: any[]) => { const r = linesFromSheet(def(type), [['x'], ...cells.map(c => [c])], 'add', o); return [...r.def!.rules!.map(l => l.inputs![0]), ...(r.unread || [])]; };
+  assert.deepEqual(read('number', '18-25', '18 - 25', '18 to 25', '18 – 25', 'over 5 to 10', '1,500', 30, '>= 30', '1, 2', 'any', 'else'), ['BTW 18 AND 25', 'BTW 18 AND 25', 'BTW 18 AND 25', 'BTW 18 AND 25', 'BTW LO 5 AND 10', '= 1500', '30', '>= 30', 'IN 1, 2', '-', '_else_']);
+  assert.deepEqual(read('string', '18-25', 'A, B', 'not A', 'contains road', 'empty', 'Gold'), ['18-25', 'IN A, B', '!= A', 'C TXT road', 'null', 'Gold']);
+  assert.deepEqual(read('date', new Date(Date.UTC(2026, 0, 31))), ['2026-01-31']);
+  assert.deepEqual(read('number', 'about 20'), ['about 20', 'Line 1, x "about 20": Not a number']);
+  assert.deepEqual(linesFromSheet(def('string'), [['x', 'y'], ['A', new Date(Date.UTC(2026, 0, 31))]], 'add', o).def!.rules![0].outputs, ['2026-01-31']);
+  // a formula and a value that looks like a condition get their "=", a comparison its space
+  assert.deepEqual(read('number', '100 * 12', '>=30', '>60'), ['= 100 * 12', '>= 30', '> 60']);
+  const named = (...cells: string[]) => linesFromSheet(def('string'), [['x'], ...cells.map(c => [c])], 'add', { ...o, names: () => ({ exact: new Map(['Any', 'Fixed', '> 5 years'].map(v => [v, v] as [string, string])) }) }).def!.rules!.map(l => l.inputs![0]);
+  assert.deepEqual(named('Any', 'Fixed', '> 5 years'), ['= Any', 'Fixed', '= > 5 years']);
+  assert.deepEqual(linesFromSheet(def('number', ['IN 100, 300']), [['x'], ['100,200']], 'add', o).def!.rules![1].inputs, ['IN 100, 200']);
+  // an older value without its "=" comes back from the sheet as the same condition
+  assert.deepEqual(sheetOfLines(def('string', ['Not employed', 'A, B', 'Gold', 'IN A, B']), o.label).slice(1).map(r => r[1]), ['= Not employed', '= A, B', 'Gold', 'IN A, B']);
+  // a condition the sheet did not change stays as it is stored, also one that is not read
+  const kept = linesFromSheet(def('number', ['else', 'about 20']), [['No.', 'x'], [1, 'else'], [2, 'about 20']], 'replace', o); assert.deepEqual(kept.def!.rules!.map(r => r.inputs![0]), ['else', 'about 20']); assert.equal(kept.unread, undefined);
+});
+test('a new column is told apart by what it holds', () => {
+  const sheet = [['age', 'opened', 'code', 'job', 'none'], ['18-25', new Date(Date.UTC(2026, 0, 1)), '001', 'Teacher', ''], ['> 60', '2026-02-01', '002', 'Driver', '-']];
+  assert.deepEqual(['age', 'opened', 'code', 'job', 'none', 'nowhere'].map(h => kindIn(sheet, h)), ['number', 'date', 'text', 'text', 'text', 'text']);
+  const kinds = (...cells: string[]) => kindIn([['x'], ...cells.map(c => [c])], 'x');
+  assert.deepEqual([kinds('contains Silom', 'contains Rama'), kinds('IN TH, SG', 'IN US', '-'), kinds('IN 10, 20', '> 5'), kinds('has a value')], ['text', 'text', 'number', 'text']);
+});
+test('contains reads as the server reads it', () => {
+  for (const [text, want, hit] of [['12 Moo 3, Sukhumvit Road', 'Sukhumvit', true], ['M011:M012', 'M01', false], ['M002:M003', 'M003', true], ['M002:M003', 'M003 ', true], ['ก1,ข2', 'ก', false], ['M002:M003:M004', 'M003:M004', true]] as [string, string, boolean][]) assert.equal(textHas(text, want), hit, `${text} ${want}`);
 });
 test('Find takes a date as the table shows it', () => {
   const d = dates(); const texts = findTexts(d, ['one', 'two']); for (const q of ['2024-01-01', '2024-06-30', '2024-01-01 to 2024-06-30', '20240101']) assert.deepEqual(t.findLines(d.rules!, q, texts), [0], q);

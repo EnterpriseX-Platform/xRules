@@ -30,6 +30,8 @@ rx!(
     rx_since,
     r"(?i)^SINCE\s+(DAY|MONTH|YEAR)S?\s*(>=|<=|!=|>|<|=)\s*(-?\d+(?:\.\d+)?)$"
 );
+// a text that lists codes ("M002:M003", "TH, SG"); an address or a sentence has commas and colons too
+rx!(rx_code, r"^[\p{L}\p{M}\p{N}_.\-]*$");
 rx!(rx_starts, r"(?i)^STARTS\s*([\s\S]*)$");
 rx!(
     rx_btw,
@@ -41,7 +43,7 @@ rx!(
 );
 rx!(rx_rel, r"^(\d+)\s*(day|week|month|year)s?\s+ago$");
 rx!(rx_rel_in, r"^in\s+(\d+)\s*(day|week|month|year)s?$");
-rx!(rx_formula1, r"[*/+×÷()]|\s-\s");
+rx!(rx_formula1, r"[*/+×÷()^]|\s-\s");
 rx!(rx_formula2, r"^[A-Z_]+\(");
 rx!(rx_letter, r"[A-Za-z_]");
 rx!(
@@ -52,6 +54,23 @@ rx!(
     rx_plain_number,
     r"^-?(?:0|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*)(?:\.\d+)?$|^-?0?\.\d+$"
 );
+
+/// table-eval `textHas`: does a text contain another, one of its items when it lists codes, else a part of it
+pub fn text_has(text: &str, want: &str) -> bool {
+    let between = |c: char| c == ':' || c == ',';
+    let want = if text.contains(between) {
+        want.trim()
+    } else {
+        want
+    };
+    if text.contains(between) && !want.contains(|c: char| between(c) || c.is_whitespace()) {
+        let items: Vec<&str> = text.split(between).map(|x| x.trim()).collect();
+        if items.iter().all(|x| rx_code().is_match(x)) {
+            return items.contains(&want);
+        }
+    }
+    text.contains(want)
+}
 
 /// table-eval `num`: blank is not a number; commas are dropped
 pub fn tnum(v: &V) -> f64 {
@@ -441,7 +460,7 @@ pub fn match_cell(c: &Cell, actual: &V, sc: &CellScope) -> bool {
             let cv = js::from_json(v);
             js::strict_eq(actual, &cv) || js::to_string(actual) == js::to_string(&cv)
         }
-        Cell::CIn { neg, want, .. } => {
+        Cell::CIn { neg, want, text } => {
             let has = if want.is_empty() {
                 false
             } else {
@@ -456,16 +475,18 @@ pub fn match_cell(c: &Cell, actual: &V, sc: &CellScope) -> bool {
                         .to_lowercase()
                             == *want
                     }),
-                    V::S(s) if s.contains(':') || s.contains(',') => s
+                    V::S(s) if !*text && (s.contains(':') || s.contains(',')) => s
                         .split([':', ','])
                         .any(|x| x.trim().to_lowercase() == *want),
-                    x => (if x.is_nullish() {
-                        String::new()
-                    } else {
-                        js::to_string(x)
-                    })
-                    .to_lowercase()
-                    .contains(want.as_str()),
+                    x => text_has(
+                        &(if x.is_nullish() {
+                            String::new()
+                        } else {
+                            js::to_string(x)
+                        })
+                        .to_lowercase(),
+                        want,
+                    ),
                 }
             };
             if *neg {
@@ -988,6 +1009,14 @@ impl Table {
         if hits.is_empty() {
             if let Some(e) = else_row {
                 hits.push(e);
+                if eval_all {
+                    let mut o = Obj::new();
+                    o.insert(Rc::from("_match"), V::B(true));
+                    for (k, v) in self.value(&self.rows[e], &sc) {
+                        o.insert(k, v);
+                    }
+                    all.push(V::O(Rc::new(o)));
+                }
             }
         }
         let result = if eval_all {

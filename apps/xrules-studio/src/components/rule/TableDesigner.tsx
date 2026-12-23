@@ -21,6 +21,9 @@ import { ValueCombo } from './ValueCombo';
 const TYPES = [['string', 'Text'], ['number', 'Number'], ['boolean', 'Yes or no'], ['date', 'Date']];
 const SEL_W = 40, NO_W = 48;
 
+/** What is known about a word when a condition on it is read: its values with their labels, and the words of the project. */
+export const namesFor = (values: string[], w: LineWords): Names => ({ show: valueLabel, read: v => valueCode(v, values.length ? values : undefined), exact: exactOf(values, valueLabel), has: w.has, toPaths: w.toPaths });
+
 export function TableDesigner({ definition, onChange, shown, label = (k: string) => k, words, reasons = [], valuesOf, changed, hit, sel, onColumn, onCopyLine, onRemoveLines }: {
   definition: TableDef; onChange: (next: TableDef) => void; /** the lines of this page, by index; none = all */ shown?: number[];
   label?: (k: string) => string; words?: LineWords; reasons?: { code: string; text: string }[]; valuesOf?: (name: string) => string[];
@@ -37,7 +40,7 @@ export function TableDesigner({ definition, onChange, shown, label = (k: string)
   const hasOr = some(r => alsoWhen(r, inputs, () => '')), hasWhy = some(r => (r.reasons || []).length || (r.clear || []).length || r.decision), hasState = !!changed && changed.size > 0;
   // what is known about a word, looked up once for all its cells
   const known = new Map<string, Names>();
-  const names = (n: string): Names => { let k = known.get(n); if (!k) { const vs = valuesOf?.(n) || []; k = { show: valueLabel, read: v => valueCode(v, vs.length ? vs : undefined), exact: exactOf(vs, valueLabel), kind: kindOf(inputs.find(c => colName(c) === n)?.type), has: w.has, toPaths: w.toPaths }; known.set(n, k); } return k; };
+  const names = (n: string): Names => { let k = known.get(n); if (!k) { const vs = valuesOf?.(n) || []; k = { ...namesFor(vs, w), kind: kindOf(inputs.find(c => colName(c) === n)?.type) }; known.set(n, k); } return k; };
   const text = (cell: any, n: string, upTo?: any) => w.cellWords(cellShort(cell, names(n), upTo));
   const closes = (r: Line | undefined, ci: number) => { const end = r ? closesAt(r, inputs[ci], r.inputs?.[ci]) : -1; return end < 0 ? undefined : r!.more![end].cell; };
   const cellOf = (r: Line | undefined, ci: number) => text(r?.inputs?.[ci], colName(inputs[ci]), closes(r, ci));

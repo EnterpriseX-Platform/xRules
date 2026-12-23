@@ -249,7 +249,7 @@ export function RuleSentences({ def, onChange, shown, first, label, term, terms,
     const shown = argText(operator, args[0], known); const cantRead = shown ? problemOf(operator, shown, known) : '';
     // a value the word does not allow (its allowed values or value set); formulas and dates like "180 days ago" are not checked
     // only a value set is a closed list; values seen in imported samples are suggestions, numbers are never checked
-    const notKnown = (v: any) => { const x = String(v ?? '').trim(); if (terms.some(w => w.path === x || w.term?.toLowerCase() === x.toLowerCase())) return false; const vs = t?.values || []; return !!x && !!(t?.valueSetId || t?.valueSet) && isNaN(Number(x.replace(/,/g, ''))) && vs.length > 0 && !/^GROUP:/i.test(x) && !/[*/+×÷()]|\s-\s|\bago$|^today$|^in \d/i.test(x) && !vs.includes(x) && !vs.some(o => valueLabel(o).toLowerCase() === x.toLowerCase()); };
+    const notKnown = (v: any) => { const x = String(v ?? '').trim(); if (terms.some(w => w.path === x || w.term?.toLowerCase() === x.toLowerCase())) return false; const vs = t?.values || []; return !!x && !!(t?.valueSetId || t?.valueSet) && isNaN(Number(x.replace(/,/g, ''))) && vs.length > 0 && !/^GROUP:/i.test(x) && !/[*/+×÷()^]|\s-\s|\bago$|^today$|^in \d/i.test(x) && !vs.includes(x) && !vs.some(o => valueLabel(o).toLowerCase() === x.toLowerCase()); };
     return (
       <span key={key} data-cond={key} className={part}>
         <Chip title={name}>{label(name)}</Chip>

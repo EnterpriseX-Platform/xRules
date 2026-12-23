@@ -16,7 +16,7 @@ export function isNewValue(v: any, t: Term | undefined, terms: Term[]) {
   const x = String(v ?? '').trim().replace(/^"(.*)"$/, '$1');
   if (!x || !t || !listOf(t)) return false;
   if (terms.some(w => w.path === x || w.term?.toLowerCase() === x.toLowerCase())) return false;
-  if (!isNaN(Number(x.replace(/,/g, ''))) || /^GROUP:/i.test(x) || /[*/+×÷()]|\s-\s|\bago$|^today$|^in \d/i.test(x)) return false;
+  if (!isNaN(Number(x.replace(/,/g, ''))) || /^GROUP:/i.test(x) || /[*/+×÷()^]|\s-\s|\bago$|^today$|^in \d/i.test(x)) return false;
   const vs = t.values || [];
   return !vs.includes(x) && !vs.some(o => valueLabel(o).toLowerCase() === x.toLowerCase());
 }

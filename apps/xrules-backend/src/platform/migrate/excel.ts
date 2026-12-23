@@ -554,7 +554,7 @@ export function readResult(c: Cell, words: Words = new Map(), dates = NO_DATES):
 /** A text that holds the name of a column or a sign of arithmetic would be worked out: quotes keep it a text. */
 function asText(t: string, words: Words): string | null {
   if (/^"[^"]*"$|^'[^']*'$/.test(t)) return t; const low = t.toLowerCase();
-  const plainly = !/[*/+×÷()−]|\s-\s|^[A-Z_]+\(|^if\b/i.test(t) && ![...words].some(([w, p]) => low.includes(w) || t.includes(p)); if (plainly) return t;
+  const plainly = !/[*/+×÷()−^]|\s-\s|^[A-Z_]+\(|^if\b/i.test(t) && ![...words].some(([w, p]) => low.includes(w) || t.includes(p)); if (plainly) return t;
   return !t.includes('"') ? `"${t}"` : !t.includes("'") ? `'${t}'` : null;
 }
 const unquoted = (v: any) => (typeof v === 'string' ? v.replace(/^"([^"]*)"$|^'([^']*)'$/, '$1$2') : v);

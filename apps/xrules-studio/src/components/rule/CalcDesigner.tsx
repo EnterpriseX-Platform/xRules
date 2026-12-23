@@ -26,6 +26,7 @@ import { GrowBox } from './GrowBox';
 import { lineToFormula, lineToTable, loadLines, nameLine as named, noteOf, setAt, setNote, type CalcLine as Line } from './calcLines';
 import { readPath, withValues } from './caseValues';
 import { EditText, FIELD } from './EditText';
+import { textHas } from './textHas';
 import { MenuButton, type Entry } from './MenuButton';
 import { useOpenCase } from './useOpenCase';
 import { ValuesFrom } from './ValuesFrom';
@@ -41,7 +42,7 @@ const FUNCS: { name: string; insert: string; label: string; help?: string }[] = 
   { name: 'MID', insert: 'MID(', label: 'Middle', help: 'MID(text, start, n): n characters from position start (first is 1)' }, { name: 'LEN', insert: 'LEN(', label: 'Length', help: 'LEN(text): number of characters (of a list: number of items)' },
   { name: 'UPPER', insert: 'UPPER(', label: 'Upper', help: 'UPPER(text)' }, { name: 'LOWER', insert: 'LOWER(', label: 'Lower', help: 'LOWER(text)' }, { name: 'TRIM', insert: 'TRIM(', label: 'Trim', help: 'TRIM(text): no spaces at the ends, single spaces inside' },
   { name: 'STARTSWITH', insert: 'STARTSWITH(', label: 'Starts with', help: 'STARTSWITH(text, start): yes / no' },
-  { name: 'SPLIT', insert: 'SPLIT(', label: 'Split list', help: 'SPLIT(text, ":"): a list; the separator is ":" unless given' }, { name: 'CONTAINS', insert: 'CONTAINS(', label: 'Contains', help: 'CONTAINS(list or text, value): a list (or text with ":" or ",") has the item, else the text has the part' },
+  { name: 'SPLIT', insert: 'SPLIT(', label: 'Split list', help: 'SPLIT(text, ":"): a list; the separator is ":" unless given' }, { name: 'CONTAINS', insert: 'CONTAINS(', label: 'Contains', help: 'CONTAINS(list or text, value): a list (or text that lists codes, such as M002:M003) has the item, else the text has the part' },
   { name: 'ITEM', insert: 'ITEM(', label: 'Item no.', help: 'ITEM(list, n, ":"): item n of a list or of text split by ":" (or the separator given); -1 is the last' },
   { name: 'HAS_REASON', insert: 'has reason ', label: 'Has reason', help: 'has reason M005 · has a Reject reason · no Reject reason: reasons raised by earlier steps' },
   { name: 'ISBLANK', insert: 'ISBLANK(', label: 'Is blank', help: 'ISBLANK(data): yes when the data was not sent or is empty (a number that is not sent otherwise reads as 0)' },
@@ -81,7 +82,7 @@ const F: Record<string, any> = {
   YEARS: (a: any, b?: any) => { const m = F.MONTHS(a, b); return m === null ? null : Math.floor(m / 12); },
   ADD_DAYS: (a: any, n: any) => { const x = toDate(a); return x ? new Date(x.getTime() + Number(n) * 86400000) : null; },
   SPLIT: (v: any, sep: any = ':') => (Array.isArray(v) ? v : txt(v).split(txt(sep) || ':').map((x: string) => x.trim()).filter((x: string) => x !== '')),
-  CONTAINS: (list: any, v: any) => (Array.isArray(list) ? list.map((x: any) => txt(x).trim()).includes(txt(v).trim()) : /[:,]/.test(txt(list)) ? txt(list).split(/[:,]/).map((x: string) => x.trim()).includes(txt(v).trim()) : txt(list).includes(txt(v))),
+  CONTAINS: (list: any, v: any) => (Array.isArray(list) ? list.map((x: any) => txt(x).trim()).includes(txt(v).trim()) : textHas(txt(list), txt(v))),
   ITEM: (list: any, i: any, sep: any = ':') => { const xs = Array.isArray(list) ? list : txt(list).split(txt(sep) || ':').map((x: string) => x.trim()); const k = Number(i); return !isNaN(k) && k >= 1 ? xs[k - 1] ?? null : k < 0 ? xs[xs.length + k] ?? null : null; },
   LEFT: (t: any, n?: any) => txt(t).slice(0, cnt(n)), RIGHT: (t: any, n?: any) => { const x = txt(t), k = cnt(n); return k ? x.slice(-k) : ''; },
   MID: (t: any, a: any, n?: any) => { const x = txt(t), b = Math.max(1, cnt(a)); return n === undefined ? x.slice(b - 1) : x.slice(b - 1, b - 1 + cnt(n, 0)); },

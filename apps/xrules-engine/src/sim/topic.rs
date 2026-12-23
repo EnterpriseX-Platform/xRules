@@ -546,6 +546,12 @@ impl Plan {
         match o {
             V::A(xs) => {
                 for x in xs.iter() {
+                    // "every line with its result": the lines that did not match set nothing
+                    if let V::O(m) = x {
+                        if let Some(V::B(false)) = m.get("_match") {
+                            continue;
+                        }
+                    }
                     self.take(x, ctx, out, codes, decision);
                 }
             }

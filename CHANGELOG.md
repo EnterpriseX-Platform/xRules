@@ -4,6 +4,20 @@ All notable changes to XRules will be documented in this file. The format follow
 
 ## [Unreleased]
 
+### Fixed
+
+Answers that looked right and were not. **Before upgrading**, run the test cases of products that use what is named here: an approved rule answers the corrected way at once, without a new approval.
+
+- **"contains" on a text with a comma or a colon** looked for a whole item, so an address, a link or a sentence never matched a part of itself. A text is read as a list only when every item of it is a code (`M002:M003`, `TH, SG`); "list has" reads items as before. The same holds for `CONTAINS( )` in formulas
+- **A total over a list in a calculation** (`@total debt`) was 0. It is worked out as in a decision table, once per run; one that cannot be worked out is an error of its line, is listed before approval, and stops a next best offer. Test results of such a calculation go out of date when the total changes. The simulation runs such a product in the API instead of the engine
+- **A new decision table said "Every line that matches" and stopped at its first line.** New tables are saved with "First line that matches"; an older one without a choice shows what it really does and keeps that with the next edit
+- **Import from Excel into a table** kept `18-25`, `18 to 25`, `A, B`, `not A` and `contains x` as plain text that never matched. They become the condition they say, days in Excel cells are read as days, a new column gets the type of what it holds, and conditions nobody can read are listed before the lines come in
+- **For each** stopped after 1,000 items and a **database lookup** after 1,000 rows without a word. For each takes 10,000 items and the lookup 1,000 rows, both can be raised in the step, and more than that is an error of the step
+- A decision tree deeper than 100 questions gave an empty answer
+- "Every line with its result" inside a product also took the values of lines that did not match; its Else line now gives its result when no other line matches
+- `^` in a formula is a power; it was a bitwise operation. A minus before it needs brackets: `(-a) ^ 2`
+- DMN import tells when the hit policies UNIQUE and OUTPUT ORDER change their meaning, and export writes a power as DMN does
+
 ### Changed
 
 - **One menu open at a time**: on a narrow window the side menu no longer lies over the open project menu; the app switcher, project, notifications, account, search and assistant close each other

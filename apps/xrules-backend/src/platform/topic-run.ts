@@ -215,7 +215,8 @@ async function stepsOf(prep: PreparedSteps, input: any, set: ReturnType<typeof t
   const setBy = new Map<string, string>(); let stepName = '';
   const take = (o: any) => {
     if (!o || typeof o !== 'object') return;
-    if (Array.isArray(o)) { o.forEach(take); return; }
+    // "every line with its result": the lines that did not match are shown, they set nothing
+    if (Array.isArray(o)) { o.forEach(x => { if (x?._match !== false) take(x); }); return; }
     if (Array.isArray(o.clear)) step.cleared.push(...clearing(o.clear.map(String)));
     if (o._errors && typeof o._errors === 'object') step.errors = { ...(step.errors || {}), ...o._errors };
     for (const [k, v] of Object.entries(o)) {

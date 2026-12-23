@@ -66,9 +66,10 @@ export async function buildPlan(t: any, overrides: Record<string, any>, sample: 
         if (!name && !expr) continue;
         if (!name) continue;
         if (!expr) { lines.push({ name, code: null }); continue; }
-        const blankExpr = expr.replace(/\bISBLANK\(\s*([A-Za-z_][\w.\- ]*?)\s*\)/g, (_m, w) => `__blank(${JSON.stringify(w)})`);
+        const blankExpr = expr.replace(/\bISBLANK\(\s*(@?[A-Za-z_][\w.\- ]*?)\s*\)/g, (_m, w) => `__blank(${JSON.stringify(w)})`);
         let code: string | null = null;
         try { code = compileExpr(blankExpr, calcPaths, CALC_NAMES); } catch { code = null; }
+        if (code && /__(get|blank)\("@/.test(code)) return { why: `${r.name} uses a total over a list` };
         lines.push({ name, code });
       }
       steps.push({ kind: 'calc', name: r.name, lines });
@@ -112,7 +113,7 @@ export async function buildPlan(t: any, overrides: Record<string, any>, sample: 
             const s = c.trim(); if (!s || !isNaN(num(s)) || /^"[^"]*"$|^'[^']*'$/.test(s)) continue;
             const withPaths = plain ? s : labelsToPaths(s, terms);
             const namesWord = (plain ? ownPaths : cellPaths).some(p => p && new RegExp(`(?<![\\w.])${esc(p)}(?![\\w])`).test(withPaths));
-            const looksLikeFormula = /[*/+×÷()−]|\s-\s|^[A-Z_]+\(|^if\b/i.test(s);
+            const looksLikeFormula = /[*/+×÷()−^]|\s-\s|^[A-Z_]+\(|^if\b/i.test(s);
             if (!namesWord && !looksLikeFormula) continue;
             // a plain table gives the text back when the word is not in the row
             results[s] = { code: compileCell(s, plain ? [] : terms), namesWord: !plain && namesWord };

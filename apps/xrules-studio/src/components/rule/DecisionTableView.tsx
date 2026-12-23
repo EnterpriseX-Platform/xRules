@@ -21,7 +21,7 @@ import { ImportLines } from './ImportLines';
 import { lineWords } from './lineWords';
 import { MenuButton } from './MenuButton';
 import { RuleSentences } from './RuleSentences';
-import { ColumnForm, TableDesigner } from './TableDesigner';
+import { ColumnForm, namesFor, TableDesigner } from './TableDesigner';
 import { addLine, copyLine, findLines, keepFound, lineChanges, lineFindings, lineParam, newId, PAGE, pageOf, policyOf, removeLines, restoreLines, setPerItem, undoImport, withColumns, withIds, type Line, type Side, type TableDef } from './tableDef';
 import { exportLines, findTexts } from './tableSheet';
 import { useOpenCase } from './useOpenCase';
@@ -42,7 +42,8 @@ const ownUndo = () => { (globalThis as any).__xrUndoShown = true; setTimeout(() 
 export function DecisionTableView({ rule, projectId, onChange }: { rule: any; projectId: string; onChange: (def: any) => void }) {
   const readOnly = useReadOnly(); const sp = useSearchParams();
   const [view, setView] = useState<'sentence' | 'table'>(() => { try { return localStorage.getItem(VIEW_KEY) === 'table' ? 'table' : 'sentence'; } catch { return 'sentence'; } });
-  const [def, setDef] = useState<TableDef>(() => withIds(rule.definition || {}));
+  // a table saved without a choice of which line wins shows what the server does with it, and keeps that from the next edit on
+  const [def, setDef] = useState<TableDef>(() => { const d = withIds(rule.definition || {}); return d.hitPolicy || !rule.hitPolicy ? d : { ...d, hitPolicy: rule.hitPolicy }; });
   // Undo is pressed later: it works on the definition as it is then
   const latest = useRef(def);
   const change = (d: TableDef) => { latest.current = d; setDef(d); onChange(d); };
@@ -57,13 +58,13 @@ export function DecisionTableView({ rule, projectId, onChange }: { rule: any; pr
   const words = useMemo(() => lineWords(terms, tm.made), [terms, tm.made.map(m => m.path + m.label).join('|')]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // a new term typed in "Choose data": its path is the name in snake case
-  const addTerm = async (name: string) => {
+  const addTerm = async (name: string, type = 'text') => {
     // a name another calculation or decision of the topic works out links to that result (a worked-out word, not an input)
     const lc = name.trim().toLowerCase();
     const hit = tm.made.find(m => m.label.toLowerCase() === lc || m.path.toLowerCase() === lc);
     if (hit) { return linkMade(hit.path, hit.label); }
     const path = name.trim().toLowerCase().replace(new RegExp('[^\\p{L}\\p{N}]+', 'gu'), '_').replace(/^_|_$/g, '') || `field_${Date.now().toString(36)}`;
-    const t = await api.post<any>('/platform/vocabulary', { projectId, term: name.trim(), path, type: 'text' });
+    const t = await api.post<any>('/platform/vocabulary', { projectId, term: name.trim(), path, type });
     await qc.invalidateQueries({ queryKey: ['vocab', projectId] });
     return t?.path || path;
   };
@@ -172,7 +173,7 @@ export function DecisionTableView({ rule, projectId, onChange }: { rule: any; pr
       )}
       {open === 'setup' && <Setup def={def} lists={lists} label={label} onClose={() => setOpen(null)} onSave={p => { change(setPerItem({ ...latest.current, hitPolicy: p.policy }, p.list, p.rollup)); setOpen(null); }} />}
       {open === 'total' && <AggregateWord projectId={projectId} onClose={() => setOpen(null)} />}
-      {open === 'import' && <ImportLines def={def} label={label} terms={terms} toPaths={words.toPaths} onAddTerm={addTerm} onClose={() => setOpen(null)} onDone={imported} />}
+      {open === 'import' && <ImportLines def={def} label={label} terms={terms} toPaths={words.toPaths} names={n => namesFor(term(n)?.values || [], words)} onAddTerm={addTerm} onClose={() => setOpen(null)} onDone={imported} />}
       {column && <ColumnForm def={withColumns(def, rule.inputSchema, rule.outputSchema)} {...column} schema={column.side === 'inputs' ? rule.inputSchema : rule.outputSchema} label={label} terms={terms} onClose={() => setColumn(null)} onSave={change} ask={(name, onDone, onClose) => <AskForData projectId={projectId} topicId={rule.topicId || undefined} ruleId={rule.id} name={name} onDone={onDone} onClose={onClose} />} />}
       {ask && <AskForData projectId={projectId} topicId={rule.topicId || undefined} ruleId={rule.id} name={ask.name} onDone={path => { setAsk(null); ask.done(path); }} onClose={() => { setAsk(null); ask.done(null); }} />}
     </div>

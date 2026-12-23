@@ -113,7 +113,7 @@ function compileExprRaw(src: string, paths: string[] = [], funcs: string[] = [])
     const re = new RegExp(`(?<![\\w.$])${esc(p)}(?![\\w$])`, 'g');
     s = s.replace(re, () => { ps.push(p); return `\u0002${ps.length - 1}\u0002`; });
   }
-  s = s.replace(/−/g, '-').replace(/×/g, '*').replace(/÷/g, '/').replace(/≥/g, '>=').replace(/≤/g, '<=').replace(/≠|<>/g, '!=');
+  s = s.replace(/−/g, '-').replace(/×/g, '*').replace(/÷/g, '/').replace(/≥/g, '>=').replace(/≤/g, '<=').replace(/≠|<>/g, '!=').replace(/(?<=[\w$)\]\u0001\u0002]\s*)\^/g, '**');   // a power, not the ^ of a pattern
   s = ifThenElse(s);
   // OR( … ) / AND( … ) at the start of a value are functions; "a or (b)" between two values is the operator
   const asCall = (m: string, off: number, all: string) => /^\s*\(/.test(all.slice(off + m.length)) && /(^|[(,?:!&|=<>+\-*/])\s*$/.test(all.slice(0, off));

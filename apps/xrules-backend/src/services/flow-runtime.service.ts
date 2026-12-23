@@ -541,7 +541,10 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         const rc = await resolveBySlug(home(opts, 'Data lookup'), String(data.connection));
         const params: any[] = [];
         const sql = String(data.sql).replace(/\{\{\s*([^}]+?)\s*\}\}/g, (_m: string, p: string) => { params.push(readPath(ctx, p)); return rc.type === 'oracle' ? `:${params.length}` : rc.type === 'mysql' ? '?' : `$${params.length}`; });
-        const rows = await query(rc, sql, params, data.many ? 1000 : 1, Number(data.timeoutMs) || 5000);
+        const most = data.many ? Math.min(Math.max(1, Math.floor(Number(data.maxRows)) || 1000), 50_000) : 1;
+        const rows = await query(rc, sql, params, data.many ? most + 1 : 1, Number(data.timeoutMs) || 5000);
+        // part of the rows would give an answer that looks whole
+        if (data.many && rows.length > most) throw new Error(`Data lookup '${stepLabel(cur) || cur.id}' found more than ${most.toLocaleString('en-US')} rows, the most it keeps. Narrow the query, or raise that number in the step`);
         ctx[data.outputAs || 'found'] = data.many ? rows : rows[0] ?? null; stepOut = { rows: rows.length };
         break;
       }
@@ -770,7 +773,9 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         // run a rule or a flow for every item of a list (at most data.limit at once); answers in the list's order
         const list = readPath(ctx, String(data.list || 'input.body.items'));
         if (!Array.isArray(list)) throw new Error(`For each '${stepLabel(cur) || cur.id}': ${data.list || 'input.body.items'} is not a list`);
-        const max = Math.min(list.length, Number(data.max) || 1000);
+        const max = list.length; const most = Math.min(Math.max(1, Math.floor(Number(data.max)) || 10_000), 100_000);
+        // the first ones alone would give an answer that looks whole
+        if (max > most) throw new Error(`For each '${stepLabel(cur) || cur.id}': ${data.list || 'input.body.items'} has ${max.toLocaleString('en-US')} items, more than the ${most.toLocaleString('en-US')} this step takes. Raise that number in the step, or send the list in parts`);
         const limit = Math.max(1, Number(data.limit) || 4);
         const as = data.itemAs || 'item';
         // without this the items would come back as if the flow had answered them

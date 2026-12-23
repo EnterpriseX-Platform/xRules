@@ -186,8 +186,8 @@ fn lex(src: &str) -> Result<Vec<T>, String> {
     let mut i = 0;
     let mut out = vec![];
     const PUNCT: [&str; 25] = [
-        "===", "!==", "==", "!=", "<=", ">=", "&&", "||", "<", ">", "+", "-", "*", "/", "%", "!",
-        "?", ":", "(", ")", ",", "[", "]", ".", "**",
+        "===", "!==", "==", "!=", "<=", ">=", "&&", "||", "**", "<", ">", "+", "-", "*", "/", "%",
+        "!", "?", ":", "(", ")", ",", "[", "]", ".",
     ];
     while i < c.len() {
         let ch = c[i];
@@ -397,8 +397,13 @@ impl<'a> P<'a> {
         }
     }
     fn pow(&mut self) -> Result<E, String> {
+        // -a ** b has no meaning without brackets, as in the API
+        let signed = self.is("-") || self.is("+") || self.is("!");
         let l = self.unary()?;
         if self.eat("**") {
+            if signed {
+                return Err("write brackets around the first value of a power".into());
+            }
             return Ok(E::Bin("**", Box::new(l), Box::new(self.pow()?)));
         }
         Ok(l)
@@ -609,7 +614,15 @@ pub fn eval(e: &E, s: &dyn Scope, fl: Flavor) -> V {
                 "*" => V::F(js::to_number(&x) * js::to_number(&y)),
                 "/" => V::F(js::to_number(&x) / js::to_number(&y)),
                 "%" => V::F(js::to_number(&x) % js::to_number(&y)),
-                "**" => V::F(js::to_number(&x).powf(js::to_number(&y))),
+                "**" => {
+                    let (a, b) = (js::to_number(&x), js::to_number(&y));
+                    // JavaScript: 1 to a power that is no number, or without end, is no number
+                    V::F(if b.is_nan() || (a.abs() == 1.0 && b.is_infinite()) {
+                        f64::NAN
+                    } else {
+                        a.powf(b)
+                    })
+                }
                 "==" => V::B(js::loose_eq(&x, &y)),
                 "!=" => V::B(!js::loose_eq(&x, &y)),
                 "===" => V::B(js::strict_eq(&x, &y)),
@@ -1067,14 +1080,7 @@ pub fn call(f: F, a: &[V], s: &dyn Scope, fl: Flavor) -> V {
             let v = v.trim();
             V::B(match &l {
                 V::A(xs) => xs.iter().any(|x| txt(x).trim() == v),
-                _ => {
-                    let t = txt(&l);
-                    if t.contains(':') || t.contains(',') {
-                        t.split([':', ',']).any(|x| x.trim() == v)
-                    } else {
-                        t.contains(&txt(&arg(a, 1)))
-                    }
-                }
+                _ => super::table::text_has(&txt(&l), &txt(&arg(a, 1))),
             })
         }
         Worst => V::F(

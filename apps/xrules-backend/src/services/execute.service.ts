@@ -7,7 +7,7 @@ import { runScripting, evalExpression, noLongerRead, setSolveResolver } from './
 import { runFlow } from './flow-runtime.service.js';
 import { dispatch as dispatchWebhook } from './webhooks.service.js';
 import type { AuthUser } from '../middleware/auth.js';
-import { engineAnswers, evaluateTable, expandForEngine, isElseCell, rowMatches, usesGroupsOrReasons, DATE_FUNCS, withTopicDate, isNoting, notedAs, noting } from './table-eval.js';
+import { engineAnswers, evaluateTable, expandForEngine, isElseCell, rowMatches, usesGroupsOrReasons, DATE_FUNCS, totalsOver, withTopicDate, isNoting, notedAs, noting } from './table-eval.js';
 import { compileExpr, copiedWord, textArgs, getter, pathsOf, asWordValue } from './expr.js';
 import { evalTable, tableWords } from './rule-tables.js';
 import { failedSteps, isServing, servedRule, StepFailedError } from '../platform/served.js';
@@ -165,14 +165,15 @@ export const CALC_FUNCS = {
 // names the function bar and spreadsheets use for the same functions
 Object.assign(CALC_FUNCS, { AVERAGE: CALC_FUNCS.AVG, MINIMUM: CALC_FUNCS.MIN, LOWEST: CALC_FUNCS.MIN, MAXIMUM: CALC_FUNCS.MAX, HIGHEST: CALC_FUNCS.MAX, ROUND_DOWN: CALC_FUNCS.ROUNDDOWN, ROUND_UP: CALC_FUNCS.ROUNDUP });
 
-export function calcExpr(e: string) { return String(e).replace(/×/g, '*').replace(/÷/g, '/').replace(/≥/g, '>=').replace(/≤/g, '<=').replace(/≠/g, '!=').replace(/(^|[^=!<>])=(?!=)/g, '$1=='); }
+export function calcExpr(e: string) { return String(e).replace(/×/g, '*').replace(/÷/g, '/').replace(/≥/g, '>=').replace(/≤/g, '<=').replace(/≠/g, '!=').replace(/(^|[^=!<>])=(?!=)/g, '$1==').replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?<=[\w$)\]]\s*)\^/g, m => (m === '^' ? '**' : m)); }
 /** A formula error in words a business user reads; the parser's own text stays in `detail` for developers. */
 export function plainCalcError(e: any, expr: string, line: number): { error: string; line: number; detail: string } {
   const detail = String(e?.message || e).replace(/^.*?:\s*(?=\S+ is not defined)/, '');
   const opens = (expr.match(/\(/g) || []).length, closes = (expr.match(/\)/g) || []).length;
   const unknown = detail.match(/^(\S+) is not defined/);
   let error: string;
-  if (unknown) error = `uses "${unknown[1]}" which is not in the data list yet`;
+  if (e?.code === 'NOT_HELD') error = detail;
+  else if (unknown) error = `uses "${unknown[1]}" which is not in the data list yet`;
   else if (opens > closes) error = 'the formula is not finished (a bracket is open)';
   else if (closes > opens) error = 'the formula has a closing bracket with no opening one';
   else if (/Unexpected end of input/i.test(detail) || /[+\-*/×÷=<>,]\s*$/.test(expr)) error = 'the formula is not finished';
@@ -193,7 +194,9 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
   const raw = getter(ctx); const made = new Set<string>();
   const copies = new Set<string>();   // results that are the plain copy of a text word: they go on as that word
   const isText = (p: string) => (made.has(p) ? copies.has(p) : types[p] === 'text');
-  const get = (p: string) => (made.has(p) && !copies.has(p) ? raw(p) : asWordValue(raw(p), copies.has(p) ? 'text' : types[p]));
+  // a total over a list ("@total_debt") is worked out here, as in a decision table
+  const totals = totalsOver((words as any).project, ctx); const isTotal = (p: string) => p[0] === '@' && !made.has(p) && totals.has(p);
+  const get = (p: string) => (isTotal(p) ? asWordValue(totals.get(p), 'number') : made.has(p) && !copies.has(p) ? raw(p) : asWordValue(raw(p), copies.has(p) ? 'text' : types[p]));
   const warnings: { line: number; word: string; message: string }[] = []; let at = { line: 0, word: '' };
   const warn = (message: string) => { if (!warnings.some(w => w.line === at.line && w.message === message)) warnings.push({ ...at, message }); };
   // each line on its own: a line that fails, or has no name or formula, is reported with its message; a line that
@@ -202,7 +205,7 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
   // a word worked out in several lines keeps the error of the line that failed first, not "depends on" itself
   const waits = (name: string, i: number, dep: string) => { errors[name] ||= { error: `depends on ${dep} (error)`, line: i + 1, dependsOn: dep }; bad.add(name); };
   // one scope for every line of this run (it reads ctx through get, so later lines see earlier results)
-  const scope = { __get: get, __text: (p: string) => (isText(p) ? raw(p) : get(p)), ...CALC_FUNCS, ASSIGN: assignFn(ctx, warn), Math, __blank: (w: string) => { const x = raw(w); return x === null || x === undefined || x === ''; } };
+  const scope = { __get: get, __text: (p: string) => (isText(p) ? raw(p) : get(p)), ...CALC_FUNCS, ASSIGN: assignFn(ctx, warn), Math, __blank: (w: string) => { const x = isTotal(w) ? totals.get(w) : raw(w); return x === null || x === undefined || x === ''; } };
   (def.lines || []).forEach((line: any, i: number) => {
     const name = String(line?.name || '').trim(); const expr = String(line?.expr || '').trim();
     at = { line: i + 1, word: name };
@@ -215,7 +218,7 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
         // a pinned label is compared as it was sent
         const r = evalTable(line.table, w => (w.startsWith('Split.') ? raw(w) : get(w)), name);
         if (r.warning) warn(r.warning);
-        for (const [k, v] of Object.entries(r.outputs)) { made.add(k); copies.delete(k); ctx[k] = v; out[k] = v; }
+        for (const [k, v] of Object.entries(r.outputs)) { made.add(k); copies.delete(k); ctx[k] = v; out[k] = v; totals.changed(k); }
         if (r.reasons) { made.add(`${name}_reasons`); ctx[`${name}_reasons`] = r.reasons; out[`${name}_reasons`] = r.reasons; }
       } catch (e: any) { errors[name] = { error: "the table can't be worked out", line: i + 1, detail: String(e?.message || e) }; bad.add(name); }
       return;
@@ -225,7 +228,7 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
     if (!expr) { errors[name] = { error: 'has no formula', line: i + 1 }; bad.add(name); return; }
     let code: string;
     // ISBLANK(word): the word was not sent (or sent empty); a number word otherwise reads as 0
-    const blankExpr = expr.replace(/\bISBLANK\(\s*([A-Za-z_][\w.\- ]*?)\s*\)/g, (_m, w) => `__blank(${JSON.stringify(w)})`);
+    const blankExpr = expr.replace(/\bISBLANK\(\s*(@?[A-Za-z_][\w.\- ]*?)\s*\)/g, (_m, w) => `__blank(${JSON.stringify(w)})`);
     try { code = compileExpr(blankExpr, paths, calcNames ||= CALC_NAMES()); } catch (e: any) { errors[name] = plainCalcError(e, expr, i + 1); bad.add(name); return; }
     const dep = Array.from(bad).find(b => code.includes(`__get(${JSON.stringify(b)})`));
     if (dep) { waits(name, i, dep); return; }
@@ -233,7 +236,7 @@ export function runCalc(def: any, input: any, words: string[] = []): any {
       const from = copiedWord(code); const copy = from !== null && isText(from);
       const v = copy ? raw(from) : evalExpression(textArgs(code), scope);
       if (copy) copies.add(name); else copies.delete(name);
-      made.add(name); ctx[name] = v; out[name] = v;
+      made.add(name); ctx[name] = v; out[name] = v; totals.changed(name);
     } catch (e: any) { errors[name] = plainCalcError(e, expr, i + 1); bad.add(name); }
   });
   if (Object.keys(errors).length) Object.defineProperty(out, '_errors', { value: errors, enumerable: true });
@@ -253,8 +256,10 @@ export async function wordPaths(projectId: string, rule?: any): Promise<string[]
   return v;
 }
 async function loadWordPaths(projectId: string): Promise<string[]> {
-  const ws = await prisma.vocabularyTerm.findMany({ where: { projectId, deletedAt: null }, select: { path: true, type: true } }).catch(() => [] as any[]);
-  return Object.assign(ws.map((w: any) => w.path), { types: Object.fromEntries(ws.map((w: any) => [w.path, String(w.type || '').toLowerCase()])) });
+  const ws = await prisma.vocabularyTerm.findMany({ where: { projectId, deletedAt: null }, select: { term: true, path: true, type: true, aggregate: true } }).catch(() => [] as any[]);
+  // the totals over lists, with the groups their filters may name
+  const project = ws.some((w: any) => w.aggregate) ? ((await reasonCatalogue(projectId)) as any).project : undefined;
+  return Object.assign(ws.map((w: any) => w.path), { ...(project && { project }), types: Object.fromEntries(ws.map((w: any) => [w.path, String(w.type || '').toLowerCase()])) });
 }
 
 function runFormula(def: any, input: any, vars?: any, words?: string[]): any {
@@ -269,7 +274,7 @@ function runFormula(def: any, input: any, vars?: any, words?: string[]): any {
 // Decision Tree as the studio designs it: { root: { type:'if', conditions, orGroups, then, else } | { type:'then', outputs } }.
 // A node's conditions are ANDed; each OR group is another ANDed set — the node matches if any set matches.
 function runDecisionTree(node: any, input: any): any {
-  for (let depth = 0; node && depth < 100; depth++) {
+  while (node) {
     if (node.type !== 'if') return { ...(node.outputs || {}) };
     const sets = [node.conditions || [], ...(node.orGroups || [])].filter((g: any[]) => g.length);
     const hit = sets.length === 0 || sets.some((g: any[]) => g.every((c: any) => treeCondition(c, input)));

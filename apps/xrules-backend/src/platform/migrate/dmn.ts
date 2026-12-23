@@ -96,7 +96,8 @@ export const dmn: Importer = {
           const outs = kids(r, 'outputEntry').map(e => outVal(txt(kid(e, 'text'))));
           return { id: r.attrs.id || `r${k + 1}`, inputs: ins, outputs: outs, ...(txt(kid(r, 'description')) && { note: txt(kid(r, 'description')) }) };
         });
-        if (hitPolicy === 'UNIQUE') hitPolicy = 'FIRST';
+        if (hitPolicy === 'UNIQUE') { hitPolicy = 'FIRST'; if (rs.length > 1) row(`${dname} hit policy UNIQUE`, 'hit policy', 'FIRST', 'partial', 'where two rows match, the first one answers; the original refuses such a case'); }
+        if (hp === 'OUTPUT ORDER') row(`${dname} hit policy OUTPUT ORDER`, 'hit policy', 'COLLECT', 'partial', 'the matching rows come in the order of the table, not by the priority of their outputs');
         rules.set(id, { name: dname, type: 'DECISION_TABLE', definition: { hitPolicy, inputs, outputs, rules: rs } });
         row(dname, 'decision table', `decision table "${dname}"`, 'mapped', `${rs.length} rules, ${inputs.length} inputs, ${outputs.length} outputs`);
       } else if (le) {
@@ -137,7 +138,7 @@ const cellToUnary = (c: any): string => {
 };
 const outLit = (v: any) => (v === null || v === undefined || v === '' ? 'null' : typeof v === 'number' || typeof v === 'boolean' ? String(v) : `"${String(v).replace(/"/g, '\\"')}"`);
 const FN_BACK: Record<string, string> = { MIN: 'min', MAX: 'max', SUM: 'sum', AVG: 'mean', COUNT: 'count', ROUND: 'decimal', ROUNDDOWN: 'floor', ROUNDUP: 'ceiling' };
-const formulaToFeel = (e: string) => String(e || '').replace(/\b([A-Z]+)\(/g, (m, f: string) => (FN_BACK[f] ? `${FN_BACK[f]}(` : m)).replace(/<>/g, '!=');
+const formulaToFeel = (e: string) => String(e || '').replace(/\b([A-Z]+)\(/g, (m, f: string) => (FN_BACK[f] ? `${FN_BACK[f]}(` : m)).replace(/<>/g, '!=').replace(/\^/g, '**');
 
 export function exportDmn(topic: { id: string; name: string }, rules: { id: string; name: string; type: string; definition: any }[]) {
   const nid = (s: string) => `_${String(s).replace(/[^A-Za-z0-9_]/g, '_')}`;

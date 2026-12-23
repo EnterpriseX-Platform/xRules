@@ -62,6 +62,33 @@ jobs:
         working-directory: apps/xrules-studio
         run: npm run build
 
+  # ---------- Unit tests: backend + studio ----------
+  unit:
+    name: Unit tests (${{ matrix.app }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [xrules-backend, xrules-studio]
+    env:
+      DATABASE_URL: postgresql://xrules:xrules_secret@localhost:5432/xrulesdb
+      JWT_SECRET: ci-jwt-secret-must-be-32-characters-long
+      CONNECTION_ENC_KEY: ci-conn-key-must-be-32-characters-long
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - name: Install
+        run: npm install
+      - name: Prisma generate
+        working-directory: apps/xrules-backend
+        run: npx prisma generate
+      - name: Test
+        working-directory: apps/${{ matrix.app }}
+        run: npm test
+
   # ---------- Rust engine ----------
   rust:
     name: Rust engine

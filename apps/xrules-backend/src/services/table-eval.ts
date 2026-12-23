@@ -7,6 +7,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { evalExpression } from './sandbox.service.js';
 import { compileExprWith, wordsSig, getter, pathsOf, asWordValue } from './expr.js';
+import { tableWords } from './rule-tables.js';
 import { AppError } from '../utils/errors.js';
 
 /** A condition names a group or a counted word the lists in use do not hold: a run on approved content (strict) stops, never "no match".
@@ -48,7 +49,7 @@ const plainGet = (o: any, path: string) => (o && typeof o === 'object' && path i
 type Entry = { v: any; at: string[] };
 type Frame = { list: string; item: any; at: string[] };
 /** strict: approved content, so what is missing in it is an error. */
-type ProjectCtx = { strict?: boolean; words?: { term: string; path: string }[]; aggs: Record<string, any>; sets: Record<string, { name: string; rows: any[]; groups: Record<string, string[]>; columns: string[] }> };
+export type ProjectCtx = { strict?: boolean; words?: { term: string; path: string }[]; aggs: Record<string, any>; sets: Record<string, { name: string; rows: any[]; groups: Record<string, string[]>; columns: string[] }> };
 let CTX: ProjectCtx | null = null; let ROOT: any = null; let FRAMES: Frame[] = []; let FIRED: string[][] = [];
 const singular = (k: string) => k.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/[_\-]+/g, ' ').toLowerCase().replace(/ies$/, 'y').replace(/(?<!s)s$/, '');
 /** Every value at a path, each with the list items it came through ("bureau account 3", "payment 5"). */
@@ -93,6 +94,23 @@ function aggValue(path: string, must = true): any {
     case 'avg': return vals.length ? vals.reduce((x, y) => x + y, 0) / vals.length : null;
   }
   return null;
+}
+/** The totals ("@total_debt") of a project for a calculation: each is worked out over `input` once, and again only when a line sets
+ *  the list it reads. undefined: the name is no total here. */
+export function totalsOver(project: ProjectCtx | null | undefined, input: any): { get: (path: string) => any; has: (path: string) => boolean; changed: (name: string) => void } {
+  const kept = new Map<string, any>(); const aggs = project?.aggs || {}; const own = project ? { ...project, strict: true } : null;   // what cannot be worked out is an error of the line, never 0
+  // a limit that is itself worked out ("> income * 2") may change with any line
+  // and one that names another total changes with the list of that one: both are worked out each time
+  const fixed = (p: string): boolean => { const a = aggs[p]; return !!a && !String(a.field ?? '').startsWith('@') && [a.where].flat().every((w: any) => !w?.field || (!String(w.field).startsWith('@') && (c => !c || !isFormulaArg(c[2], c[1]))(String(w.cell ?? '').trim().match(/^(>=|<=|!=|>|<|=)\s*(.*)$/)))); };
+  return {
+    has: p => p.startsWith('@') && !!project && (!!aggs[p] || plainGet(input, p) === undefined),
+    get: p => {
+      if (kept.has(p)) return kept.get(p);
+      const prev = { CTX, ROOT, FRAMES, FIRED }; CTX = own; ROOT = input; FRAMES = []; FIRED = [];
+      try { const v = aggValue(p); if (fixed(p)) kept.set(p, v); return v; } finally { ({ CTX, ROOT, FRAMES, FIRED } = prev); }
+    },
+    changed: name => { for (const p of [...kept.keys()]) if (String(aggs[p].list).split('.')[0].replace(/\[\]$/, '') === name) kept.delete(p); },
+  };
 }
 function valueAt(full: string, field?: string): any {
   if (field && String(field).startsWith('@')) return aggValue(String(field));
@@ -148,8 +166,17 @@ const today = () => { const a = AS_OF.getStore()?.asOf; if (a) return new Date(a
 const DAY = 86400000;
 const txt = (v: any) => (v === null || v === undefined ? '' : v instanceof Date ? v.toISOString().slice(0, 10).replace(/-/g, '') : String(v));
 const cnt = (n: any, d = 1) => { const x = Number(n); return n === undefined || n === null || n === '' || isNaN(x) ? d : Math.max(0, Math.floor(x)); };
+const CODE = /^[\p{L}\p{M}\p{N}_.-]*$/u;
+/** Does a text contain another: one of its items when the text lists codes ("M002:M003", "TH, SG"), else a part of it. An address, a time
+ *  with words or a sentence has commas and colons too, and is no list; a text looked for that holds a separator is no item either.
+ *  The same rule stands in the Rust engine (src/sim/table.rs `text_has`) and in the Studio (components/rule/textHas.ts). */
+export function textHas(text: string, want: string): boolean {
+  if (!/[:,]/.test(text)) return text.includes(want);
+  const w = want.trim(); const items = /[:,\s]/.test(w) ? null : text.split(/[:,]/).map(x => x.trim());
+  return items && items.every(x => CODE.test(x)) ? items.includes(w) : text.includes(w);
+}
 /** Text and list functions. Positions count from 1. A list is a real list or text split by ":" (SPLIT and ITEM take
- *  another separator as their last value). CONTAINS reads a list when the value is one (or has ":" / ","), else text. */
+ *  another separator as their last value). CONTAINS reads a list when the value is one, or a text that lists codes (textHas), else text. */
 export const TEXT_FUNCS = {
   LEFT: (t: any, n?: any) => txt(t).slice(0, cnt(n)),
   RIGHT: (t: any, n?: any) => { const s = txt(t), k = cnt(n); return k ? s.slice(-k) : ''; },
@@ -164,7 +191,7 @@ export const TEXT_FUNCS = {
   ITEM: (list: any, i: any, sep: any = ':') => { const xs = Array.isArray(list) ? list : txt(list).split(txt(sep) || ':').map(s => s.trim()); const k = Number(i); return !isNaN(k) && k >= 1 ? xs[k - 1] ?? null : k < 0 ? xs[xs.length + k] ?? null : null; },
   // reasons raised so far in the run ("has reason M005", "has a Reject reason"); outcomes compare without case
   __has: (list: any, ...xs: any[]) => { const have = (Array.isArray(list) ? list : []).map(x => txt(x).trim().toLowerCase()); return xs.flat().some(x => have.includes(txt(x).trim().toLowerCase())); },
-  CONTAINS: (list: any, v: any) => (Array.isArray(list) ? list.map(x => txt(x).trim()).includes(txt(v).trim()) : /[:,]/.test(txt(list)) ? txt(list).split(/[:,]/).map(s => s.trim()).includes(txt(v).trim()) : txt(list).includes(txt(v))),
+  CONTAINS: (list: any, v: any) => (Array.isArray(list) ? list.map(x => txt(x).trim()).includes(txt(v).trim()) : textHas(txt(list), txt(v))),
   // a history written one digit a month, latest first ("1113211…"): the worst digit and how many reach a level
   WORST: (t: any, n?: any) => histDigits(t, n).reduce((m, d) => Math.max(m, d), 0),
   COUNT_AT_LEAST: (t: any, level: any, n?: any) => histDigits(t, n).filter(d => d >= Number(level)).length,
@@ -215,7 +242,7 @@ export function relDate(s: string): Date | null {
 /** A value side that is a small formula of words and numbers rather than a plain value. */
 export const isFormulaArg = (arg: string, op = '>') => {
   const a = String(arg ?? '').trim(); if (!a || !isNaN(num(a)) || relDate(a)) return false;
-  return /[*/+×÷()]|\s-\s/.test(a) || /^[A-Z_]+\(/.test(a) || (['>', '>=', '<', '<='].includes(op) && /[A-Za-z_]/.test(a));
+  return /[*/+×÷()^]|\s-\s/.test(a) || /^[A-Z_]+\(/.test(a) || (['>', '>=', '<', '<='].includes(op) && /[A-Za-z_]/.test(a));
 };
 /** Word names written as shown ("employee income") turned into their data paths, outside quoted text. */
 // the same text with the same project words gives the same paths: remembered per word list (one regular expression
@@ -262,7 +289,7 @@ export function resultValue(cell: any, scope: any): any {
   const withPaths = labelsToPaths(s);
   const paths = new Set([...(CTX?.words || []).map(w => w.path), ...pathsOf(scope)]);
   const namesWord = Array.from(paths).some(p => p && new RegExp(`(?<![\\w.])${p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w])`).test(withPaths));
-  const looksLikeFormula = /[*/+×÷()−]|\s-\s|^[A-Z_]+\(|^if\b/i.test(s);
+  const looksLikeFormula = /[*/+×÷()−^]|\s-\s|^[A-Z_]+\(|^if\b/i.test(s);
   if (!namesWord && !looksLikeFormula) return cell;
   const v = formulaValue(s, scope, false);
   if (v === undefined || (typeof v === 'number' && isNaN(v))) return namesWord ? null : cell;
@@ -274,12 +301,13 @@ export function matchCell(cell: any, actual: any, scope?: any): boolean {
   if (typeof cell !== 'string') return actual === cell || String(actual) === String(cell);
   const s = cell.trim(); const u = s.toUpperCase();
   const empty = actual === undefined || actual === null || actual === '' || (Array.isArray(actual) && !actual.length);
-  // "contains" / "does not contain": a list (or text listing items with ":" or ",") has the value; plain text has the part
+  // "contains" / "does not contain": a list (or text that lists codes, see textHas) has the value; plain text has the part.
+  // "list has" (C IN) always reads ":" and "," as what stands between items
   const ci = s.match(/^(!?C IN|!?C TXT)\s*(.*)$/i);
   if (ci) {
     const neg = ci[1].startsWith('!'); const want = ci[2].trim().replace(/^"(.*)"$|^'(.*)'$/, '$1$2').toLowerCase();
-    const items = Array.isArray(actual) ? actual : typeof actual === 'string' && /[:,]/.test(actual) ? actual.split(/[:,]/) : null;
-    const has = !want ? false : items ? items.some(x => String(x ?? '').trim().toLowerCase() === want) : String(actual ?? '').toLowerCase().includes(want);
+    const items = Array.isArray(actual) ? actual : typeof actual === 'string' && /IN$/i.test(ci[1]) && /[:,]/.test(actual) ? actual.split(/[:,]/) : null;
+    const has = !want ? false : items ? items.some(x => String(x ?? '').trim().toLowerCase() === want) : textHas(String(actual ?? '').toLowerCase(), want);
     return neg ? !has : has;
   }
   // dates in policy words: "is within the last 365 days", "days since … is more than 30" (counted to the decision date)
@@ -412,17 +440,20 @@ export const usesFormulas = (def: any) => (def?.rules || []).some((r: any) => (r
 /** Lists, aggregates, per-item tables and value-set groups run only in this evaluator. */
 export const usesLists = (def: any) => !!def?.perItem?.list || (def?.inputs || []).some((c: any) => /\[\]|^@|^(any|all|count):/.test(String(c?.name || ''))) || /GROUP:|@[A-Za-z_]| of [A-Za-z_]/.test(JSON.stringify(def?.rules || []));
 /** A result cell that is a word or formula rather than a plain value (or quoted text). */
-export const usesResultFormulas = (def: any) => (def?.rules || []).some((r: any) => (r?.outputs || []).some((c: any) => typeof c === 'string' && isNaN(num(c)) && !/^"[^"]*"$/.test(c.trim()) && (/[*/+×÷()−]|\s-\s|^if\b/i.test(c) || /\s|[._]/.test(c.trim()))));
+export const usesResultFormulas = (def: any) => (def?.rules || []).some((r: any) => (r?.outputs || []).some((c: any) => typeof c === 'string' && isNaN(num(c)) && !/^"[^"]*"$/.test(c.trim()) && (/[*/+×÷()−^]|\s-\s|^if\b/i.test(c) || /\s|[._]/.test(c.trim()))));
 /** Comparisons only this evaluator knows (contains / starts with), and empty result cells (they set nothing here). */
 const usesOwnOps = (def: any) => (def?.rules || []).some((r: any) => (r?.inputs || []).some((c: any) => typeof c === 'string' && /^\s*(!?C IN|!?C TXT|STARTS|WITHIN|SINCE|WHERE)\b/i.test(c))
   || ((def?.outputs || []).length > 0 && (def.outputs as any[]).some((_: any, i: number) => { const c = r?.outputs?.[i]; return c === null || c === undefined || (typeof c === 'string' && !c.trim()); }) && !(r?.inputs || []).some((c: any) => typeof c === 'string' && /^\s*else\s*$/i.test(c)))
   || Object.values(r?.or || {}).some((g: any) => Object.values(g?.when || {}).some((c: any) => typeof c === 'string' && /^\s*(!?C IN|!?C TXT|STARTS|WITHIN|SINCE|WHERE)\b/i.test(c)) || Object.keys(g?.when || {}).some(k => /^(any|all|count):/.test(k)))
   || (Array.isArray(r?.more) && r.more.some((m: any) => /^(any|all|count):/.test(String(m?.name || '')) || /^\s*(WITHIN|SINCE|WHERE)\b/i.test(String(m?.cell || '')))));
 export const usesGroupsOrReasons = (def: any) => usesOwnOps(def) || usesFormulas(def) || usesResultFormulas(def) || usesLists(def) || (def?.rules || []).some((r: any) => (Array.isArray(r?.or) && r.or.length) || r?.match === 'any' || (Array.isArray(r?.reasons) && r.reasons.length) || (Array.isArray(r?.more) && r.more.length)) || usesReasons(def);
+/** What a decision table does when none was chosen for "which line wins": a plain one stops at its first line (plainTable), one with
+ *  reasons, "or" groups or formulas takes every line that matches (evaluateIn). The Studio shows this and saves it with the next edit. */
+export const winsBy = (def: any): string => String(def?.hitPolicy || (usesGroupsOrReasons(def) ? 'STANDARD' : 'FIRST_MATCH'));
 export const usesReasons = (def: any) => (def?.rules || []).some((r: any) => (Array.isArray(r?.reasons) && r.reasons.length) || (Array.isArray(r?.clear) && r.clear.length) || (typeof r?.decision === 'string' && r.decision.trim()));
 
 const isElseRow = (r: any) => Array.isArray(r?.inputs) && r.inputs.some(isElseCell);
-/** The groups and counted words the conditions of a table name and the catalogue does not hold: read from the table, no input needed. */
+/** The groups and counted words the conditions of a table, or the lines of a calculation, name and the catalogue does not hold: read from the table, no input needed. */
 export function namesMissing(def: any, catalogue: any): { groups: string[]; words: string[] } {
   const ctx: ProjectCtx = catalogue?.project || { aggs: {}, sets: {} }; const groups = new Set<string>(), words = new Set<string>(), seen = new Set<string>();
   const held = (g: string) => Object.values(ctx.sets).some(s => s.groups?.[g]);
@@ -433,6 +464,9 @@ export function namesMissing(def: any, catalogue: any): { groups: string[]; word
     for (const rest of c.split(/GROUP:/i).slice(1)) { const whole = rest.split(';')[0]; const names = [whole, whole.split(',')[0]].map(unq); if (!names.some(held)) groups.add(names[1]); }
     for (const m of c.matchAll(/(?<![\w.])@[A-Za-z_]\w*/g)) word(m[0]); };
   for (const r of def?.rules || []) { if (isElseRow(r)) continue; for (const g of groupsOf(def, r)) for (const c of g.cells) { text(c.name); text(c.cell); } }
+  // a calculation: the totals its lines count with
+  for (const l of def?.lines || []) for (const c of [l?.expr, ...(l?.table ? tableWords(l.table) : [])])
+    for (const m of String(c ?? '').replace(/"[^"]*"|'[^']*'/g, '').matchAll(/(?<![\w.])@[A-Za-z_]\w*/g)) if (ctx.aggs[m[0]]) word(m[0]);
   return { groups: [...groups], words: [...words] };
 }
 // What the engine's table executor (executor.rs `evaluate_feel`) reads as matchCell does: a blank, a number compared by
@@ -520,7 +554,7 @@ function evaluateIn(def: any, input: any, catalogue: Reason[]): any {
       if (got.length && def.perItem.rollup === 'first') break;
     }
   } else hits.push(...runLines());
-  if (!hits.length && elseRow) hits.push(elseRow);
+  if (!hits.length && elseRow) { hits.push(elseRow); if (policy === 'EVALUATE_ALL') all.push({ _match: true, ...value(elseRow) }); }
   let result: any;
   if (policy === 'EVALUATE_ALL') result = all;
   else if (first) result = hits[0] ? value(hits[0]) : null;

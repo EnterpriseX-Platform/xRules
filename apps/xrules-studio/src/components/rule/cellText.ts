@@ -60,7 +60,7 @@ const hasWord = (t: string, n: Names) => SETTING.test(t) || FUNC.test(t) || (n.h
 const isNumber = (t: string) => isNumText(t) || SETTING.test(t);
 const unq = (a: string) => a.replace(/^"([^"]*)"$/, '$1');
 /** The server works these out as a formula, or drops the commas of a number: as text they need quotes. */
-const needsQuotes = (v: string) => !/^GROUP:/i.test(v) && (/[*/+×÷()]|\s-\s/.test(v) || /^[A-Z_]+\(/.test(v) || (/^-?[\d,.]*,[\d,.]*$/.test(v) && !isNumText(v)));
+const needsQuotes = (v: string) => !/^GROUP:/i.test(v) && (/[*/+×÷()^]|\s-\s/.test(v) || /^[A-Z_]+\(/.test(v) || (/^-?[\d,.]*,[\d,.]*$/.test(v) && !isNumText(v)));
 const quoted = (v: string) => (needsQuotes(v) && !/"/.test(v) ? `"${v}"` : v);
 /** What "is" and "is not" compare with. */
 function valueArg(text: string, n: Names): Arg {
@@ -153,6 +153,9 @@ export function readCond(text: string, n: Names = {}): Cond | Problem {
   if (/^(has a value|not empty|!null)$/i.test(t)) return { cell: '!null' };
   if (isUnfinished(t)) return bad('The value is missing');
   if (RAW.test(t)) return readRaw(t, n);
+  // "18-25" in a column of numbers is a range; "25 - 18" is worked out, and in any other column it may be a code
+  const dash = n.kind === 'number' ? t.match(/^(-?[\d,.]+)\s*-\s*([\d,.]+)$/) : null;
+  if (dash && isNumText(dash[1]) && isNumText(dash[2]) && Number(plainNum(dash[1])) < Number(plainNum(dash[2]))) return { cell: formatCellExpression('BTW', [plainNum(dash[1]), plainNum(dash[2])]) };
   const r = t.match(RANGE); const range = r && readRange(r[3], r[5], { not: !!r[1], over: !!r[2], under: !!r[4] }, n.kind); if (range) return range;
   const c = t.match(/^(>=|<=|!=|>|<|=)\s*(.*)$/); if (c) return put(c[1], readArg(c[1], c[2], n));
   const w = t.match(/^(contains|does not contain|starts with)\s+(.+)$/i); if (w) return { cell: `${TXT[w[1].toLowerCase()]} ${w[2]}` };

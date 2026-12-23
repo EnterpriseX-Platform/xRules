@@ -389,7 +389,7 @@ export async function besideCopy(projectId: string): Promise<Beside> {
 export function catalogueOf(p: ProductContent, beside?: Beside | null): { base: any; words: string[]; called?: string[] } {
   const project = { strict: true, aggs: {} as Record<string, any>, sets: {} as Record<string, any>, words: p.lists.words.map(w => ({ term: w.term, path: w.path })) };
   for (const w of p.lists.words) { if (w.aggregate) project.aggs[w.path] = w.aggregate; const s = w.set && p.lists.sets[w.set]; if (s) project.sets[w.path] = s; }
-  const pathsOf = (ws: { path: string; type: string }[]) => Object.assign(ws.map(w => w.path), { types: Object.fromEntries(ws.map(w => [w.path, w.type])) });
+  const pathsOf = (ws: { path: string; type: string }[]) => Object.assign(ws.map(w => w.path), { project, types: Object.fromEntries(ws.map(w => [w.path, w.type])) });
   return { base: Object.assign(p.reasons.map(r => ({ ...r })), { project }), words: pathsOf(p.lists.words), ...(beside && { called: pathsOf([...p.lists.words, ...beside.words.filter(w => !p.lists.words.some(x => x.path === w.path))]) }) };
 }
 
@@ -598,7 +598,7 @@ export async function namesNotHeld(projectId: string, topicId: string): Promise<
   // the groups are enough: the values of the lists can be thousands
   const held = (pid: string) => { let b = bases.get(pid); if (!b) bases.set(pid, b = liveRows(pid).then(([, terms, sets]) => ({ project: { aggs: Object.fromEntries(terms.filter(w => w.aggregate).map(w => [w.path, w.aggregate])), sets: Object.fromEntries(terms.flatMap(w => { const s = sets.find(x => x.id === w.valueSetId); return s ? [[w.path, { groups: s.groups || {} }]] : []; })) } }))); return b; };
   for (let b = queue.shift(); b; b = queue.shift()) {
-    if (b.type === 'DECISION_TABLE' && /GROUP:|@/i.test(JSON.stringify(b.definition ?? null))) {
+    if ((b.type === 'DECISION_TABLE' || b.type === 'FORMULA') && /GROUP:|@/i.test(JSON.stringify(b.definition ?? null))) {
       const m = namesMissing(b.definition, await held(b.projectId)); const kept = b.reads && namesMissing(b.definition, catalogueOf(asContent(b.reads)).base);
       for (const g of m.groups) if (!kept || kept.groups.includes(g)) out.add(`"${b.name}" uses the group "${g}", which is in none of the lists`);
       for (const w of m.words) if (!kept || kept.words.includes(w)) out.add(`"${b.name}" counts with the data field "${w}", which does not exist`);
