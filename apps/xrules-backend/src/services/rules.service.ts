@@ -435,7 +435,7 @@ export async function publishRule(id: string, user: AuthUser, o: { approved?: bo
     const ai = await import('./ai-models.service.js');
     if (!(await ai.resolve(rule.project.workspaceId, 'ai_rules'))) throw new ValidationError('No AI model connected: this AI rule cannot go live until one is connected');
   }
-  await assertPublishable(rule.projectId, 'rule', rule.id, user);
+  await assertPublishable(rule.projectId, 'rule', rule.id, user, o.approved);
 
   // the approved content becomes the version the API runs. A number already used for other content (an older version
   // restored, an archived rule edited) is never reused: the content gets the next number.

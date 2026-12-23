@@ -6,7 +6,8 @@ import crypto from 'node:crypto';
 import { prisma } from '../config/database.js';
 import { stable } from '../services/live-version.js';
 import { decisionDateIn, usesGroupsOrReasons } from '../services/table-eval.js';
-import { draftRuns, itemRuns, uncommented, type Body } from './live-use.js';
+import { bodyKey, draftRuns, graphOf, itemRuns, uncommented, type Body } from './live-use.js';
+import type { Catalogue as Content } from './product-live.js';
 import { fillSettings, OF_THIS } from './product-settings.js';
 import { raisesNamedOnly } from './raised.js';
 import { makes, topicSettings } from './topic-run.js';
@@ -14,7 +15,7 @@ import { makes, topicSettings } from './topic-run.js';
 export type Marks = Record<string, string>;
 /** marks: for a case with this input. asks: the input matters (it may name the product whose settings are read, or its own day). */
 export type RanOn = { bodies: Body[]; asks: boolean; marks: (input: any) => Promise<Marks> };
-const markOf = (v: any) => crypto.createHash('sha1').update(JSON.stringify(stable(v))).digest('hex').slice(0, 16);
+export const markOf = (v: any) => crypto.createHash('sha1').update(JSON.stringify(stable(v))).digest('hex').slice(0, 16);
 /** A flow that is called runs its published copy, one that is tested its working copy: two marks. */
 export const keyOf = (b: Body) => (b.called ? `${b.id}|called` : b.id);
 export const productKey = (topicId: string) => `topic:${topicId}`;
@@ -57,15 +58,26 @@ const read = (b: Body, lines: Iterable<string>) => (b.type === 'SCRIPT' ? [...li
 // ---------------------------------------------------------------- the lists of a project
 type Word = { term: string; path: string; type: string; aggregate: any; valueSetId: string | null; byTerm: Name; byPath: Name; counts?: Texts };
 const mark = (v: any) => JSON.stringify(stable(v));
-async function catalogue(projectId: string) {
+type Rows = { reasons: { code: string; text: any; outcome: any; result: any; priority: any }[]; words: { term: any; path: string; type: any; aggregate: any; valueSetId: string | null }[]; sets: { id: string; groups: any; rows?: any[] }[]; settings: { name: string; values: any }[] };
+async function rowsNow(projectId: string): Promise<Rows> {
   const where = { projectId, deletedAt: null };
   const [reasons, words, sets, settings] = await Promise.all([
     prisma.reasonCode.findMany({ where, select: { code: true, text: true, outcome: true, result: true, priority: true } }), prisma.vocabularyTerm.findMany({ where, select: { term: true, path: true, type: true, aggregate: true, valueSetId: true } }),
     prisma.valueSet.findMany({ where, select: { id: true, groups: true } }), prisma.productSetting.findMany({ where, select: { name: true, values: true } })]);
+  return { reasons, words, sets, settings } as Rows;
+}
+/** The same of an approved copy, which a product answers with. A live setting has an approval of its own, so its value is the one of now. */
+async function rowsKept(projectId: string, { reasons, lists, values }: Content): Promise<Rows> {
+  const now = values.some(v => v.tunable) ? new Map((await prisma.productSetting.findMany({ where: { projectId, deletedAt: null }, select: { name: true, values: true } })).map(s => [s.name.trim().toLowerCase(), s.values])) : null;
+  return { reasons: reasons.map(({ code, text, outcome, result, priority }) => ({ code, text, outcome, result: result ?? null, priority })), words: lists.words.map(w => ({ term: w.term, path: w.path, type: w.type, aggregate: w.aggregate ?? null, valueSetId: w.set ?? null })),
+    sets: Object.entries(lists.sets).map(([id, s]) => ({ id, groups: s.groups, rows: s.rows })), settings: values.map(v => ({ name: v.name, values: v.tunable ? now!.get(v.name.trim().toLowerCase()) ?? null : v.values })) };
+}
+async function catalogue(projectId: string, kept?: Content) {
+  const { reasons, words, sets, settings } = await (kept ? rowsKept(projectId, kept) : rowsNow(projectId));
   const rows = new Map<string, Promise<string>>();   // the values can be thousands: only those of the lists that are read, once
-  const rowsOf = (id: string) => { let v = rows.get(id); if (!v) rows.set(id, v = prisma.valueSet.findUnique({ where: { id }, select: { rows: true } }).then(s => markOf(((s?.rows as any[]) || []).map(r => [r?.code, r?.extra ?? null])))); return v; };
+  const rowsOf = (id: string) => { let v = rows.get(id); if (!v) rows.set(id, v = Promise.resolve(sets.find(s => s.id === id)?.rows ?? prisma.valueSet.findUnique({ where: { id }, select: { rows: true } }).then(s => (s?.rows as any[]) || [])).then(l => markOf(l.map(r => [r?.code, r?.extra ?? null])))); return v; };
   return { reasons: reasons.map(r => ({ code: r.code, text: r.text, by: nameOf(r.code), mark: mark(r) })), all: `all ${markOf(reasons.map(mark).sort())}`,
-    words: words.map((w): Word => ({ ...(w as any), byTerm: nameOf(String(w.term ?? '').toLowerCase()), byPath: nameOf(w.path), ...(w.aggregate && { counts: new Texts(textsOf({ content: w.aggregate } as Body).texts) }) })), sets, rowsOf,
+    words: words.map((w): Word => ({ ...(w as any), type: String(w.type ?? '').trim().toLowerCase(), byTerm: nameOf(String(w.term ?? '').toLowerCase()), byPath: nameOf(w.path), ...(w.aggregate && { counts: new Texts(textsOf({ content: w.aggregate } as Body).texts) }) })), sets, rowsOf,
     groups: sets.filter(s => words.some(w => w.valueSetId === s.id)).flatMap(s => Object.entries<any>((s.groups as any) || {}).map(([g, values]) => ({ by: nameOf(g), mark: mark(['group', g, markOf((values || []).map(String).sort())]) }))),
     settings: [...settings].sort((a, b) => b.name.length - a.name.length) };   // the longest name first, as a run fills them in
 }
@@ -86,6 +98,23 @@ function namesItsReasons(b: Body, source: () => string[]): boolean {
   switch (b.type) { case 'SCORECARD': case 'LOOKUP': return true; case 'DECISION_TABLE': return made(); case 'DECISION_TREE': return !!d?.root; case 'FORMULA': return Array.isArray(d?.lines) && made(); case 'SCRIPT': return source().every(raisesNamedOnly); default: return false; }
 }
 
+// ---------------------------------------------------------------- the models and offers that answer for it
+/** What a rule or a step asks a model or an offer set for: the version of the model that answers now (another one can go live at any time), and the offers. */
+async function answersFor(b: Body): Promise<string[]> {
+  const d: any = b.content, graph = graphOf(b), out: string[] = []; const own = { workspace: { projects: { some: { id: b.projectId } } } };
+  const kindOf = (n: any) => String(n?.type || n?.data?.kind || '').toLowerCase(); const offers = b.type === 'NEXT_BEST_OFFER' ? [d?.setId] : (graph?.nodes ?? []).filter((n: any) => kindOf(n) === 'nextbestoffer').map((n: any) => n.data?.setId);
+  for (const id of [...new Set(offers.filter(Boolean).map(String))] as string[]) {
+    const set = await prisma.model.findFirst({ where: { id, project: own }, select: { config: true } }), ids = [...new Set(((set?.config as any)?.offers || []).map((o: any) => o?.modelId).filter(Boolean).map(String))] as string[];
+    const live = ids.length ? await prisma.modelVersion.findMany({ where: { modelId: { in: ids }, status: 'PUBLISHED' }, select: { id: true } }) : []; out.push(markOf([set?.config ?? null, live.map(v => v.id).sort()]));
+  }
+  const asked = b.type === 'MODEL_CALL' ? [{ ref: d?.model, version: d?.version }] : (graph?.nodes ?? []).filter((n: any) => kindOf(n) === 'model').map((n: any) => ({ ref: n.data?.model, version: undefined }));
+  for (const { ref, version } of asked) if (ref) {
+    const which = { OR: [{ id: String(ref) }, { slug: String(ref) }] }, select = { id: true, config: true }; const m = await prisma.model.findFirst({ where: { projectId: b.projectId, ...which }, select }) ?? await prisma.model.findFirst({ where: { ...which, project: own }, select });
+    const v = m && await prisma.modelVersion.findFirst({ where: { modelId: m.id, ...(version ? { version: Number(version) } : { status: 'PUBLISHED' }) }, select: { id: true } }); out.push(`${ref} ${v?.id ?? 'none'} ${markOf((m?.config as any)?.inputMap ?? null)}`);
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- a run
 const TABLES = new Set(['DECISION_TABLE', 'FORMULA']);
 const nameIn = (v: any) => (typeof v?.product === 'string' && v.product.trim() ? (v.product.trim() as string) : null);
@@ -100,31 +129,38 @@ const usesLists = (b: Body) => {
 };
 
 /** What the cases of a product, a rule or a flow run, as it is now (undefined: another kind of case). of: another composition of the product than its working copy;
- *  a topic in it with the number of a `copy` answers with that approved copy, of which the number stands for the content. */
-export async function ranOn(type: string, id: string, of?: Pick<Awaited<ReturnType<typeof draftRuns>>, 'bodies' | 'steps' | 'products'>): Promise<RanOn | undefined> {
+ *  a topic in it with a `copy` answers with that approved copy. reads: what each of these reads in it. The marks are then those of a
+ *  run on the same content, wherever that came from. */
+/** The approved content that is read in place of the rows of the project (null: these rows): by the steps of a product, and by a rule or flow called while it answers. */
+export type ReadsIn = { product: (topicId: string) => Content | null; called: (b: Body, topicId: string) => Promise<Content | null> };
+export async function ranOn(type: string, id: string, of?: Pick<Awaited<ReturnType<typeof draftRuns>>, 'bodies' | 'steps' | 'products' | 'missing' | 'calls'> & { reads?: ReadsIn }): Promise<RanOn | undefined> {
   const kind = type === 'topic' || type === 'rule' ? type : type === 'decision_flow' || type === 'flow' ? 'flow' : null; if (!kind) return undefined;
-  const { bodies, steps, products } = of ?? (kind === 'topic' ? await draftRuns(id) : await itemRuns(kind, id)); const main = products.find(p => p.topic.id === id)?.topic;
+  const { bodies, steps, products, missing, calls } = of ?? (kind === 'topic' ? await draftRuns(id) : await itemRuns(kind, id)); const main = products.find(p => p.topic.id === id)?.topic;
   // a rule that is called by itself reads the settings and the day of the product it belongs to
   const at = [...new Set(bodies.map(b => b.topicId).filter((x): x is string => !!x && !products.some(p => p.topic.id === x)))];
   const topics = new Map<string, any>([...products.map(p => p.topic), ...(at.length ? await prisma.topic.findMany({ where: { id: { in: at } }, select: { id: true, product: true, settings: true } }) : [])].map(t => [t.id, t]));
   const own = (b: Body) => (b.topicId && topics.get(b.topicId)) || null; const dayOf = (t: any) => t?.settings?.decisionDate || null;
-  const listsOf = once(catalogue), parts = once(textsOf);
+  const rows = once((p: string) => catalogue(p)), kept = once((c: Content) => once((p: string) => catalogue(p, c))); const listsOf = (p: string, c?: Content | null) => (c ? kept(c)(p) : rows(p)), parts = once(textsOf);
   const asks = bodies.some(b => parts(b).reads) || [...topics.values()].some(dayOf);
   // a script, a flow or a result called "product" may hand another product on than the request names: a rule that is called may then read any column
   const free = bodies.some(b => { if (TABLES.has(b.type)) return makes({ definition: b.content }).includes('product'); const { texts, cells } = parts(b); return [...read(b, texts), ...[...read(b, cells)].map(c => c.split(OF_THIS).join(' '))].some(t => /\bproduct\b/.test(t)); });
-  // a raised reason means what the projects of the products that run say it does
-  const whose = [...new Set(products.map(p => p.topic.projectId as string))];
+  // the products that each of these runs in: as a step, or called by one. A raised reason means what that product says it does; whatever passes the reasons of a
+  // product that is decided with on is a flow or a script, for which all reasons of its own product count
+  type In = { topic: any | null; called: boolean }; const runsIn = new Map<string, In[]>(); const note = (k: string, topic: any, called: boolean) => { const l = runsIn.get(k); if (!l) runsIn.set(k, [{ topic, called }]); else if (l.some(x => x.topic === topic && x.called === called)) return false; else l.push({ topic, called }); return true; };
+  const walk = (topic: any, first: Body[]) => { const queue = first.map(bodyKey); for (const k of queue) note(k, topic, false); for (let k = queue.shift(); k; k = queue.shift()) for (const x of calls.get(k) ?? []) if (note(x, topic, true)) queue.push(x); };
+  walk(main ?? null, [...steps]); for (const p of products) if (p.topic !== main) walk(p.topic, bodies.filter(b => !b.called && p.items.includes(b.id)));
 
   /** What a body reads in any run, worked out once: another product only fills in other settings. */
-  const known = once((b: Body) => {
-    const { texts, cells, aside } = parts(b), here = listsOf(b.projectId); const base = new Texts(read(b, texts)), vars = new Texts(textsOf({ content: b.vars } as Body).texts); const table = b.type === 'DECISION_TABLE' ? usesLists(b) : null, lines = b.type === 'FORMULA' && Array.isArray(b.content?.lines);
+  const known = once((b: Body) => ({ whole: markOf(b.whole), in: once((here: Promise<Catalogue>) => once((other: Promise<Catalogue> | null) => readsFrom(b, here, other))) }));
+  const readsFrom = (b: Body, here: Promise<Catalogue>, other: Promise<Catalogue> | null) => {
+    const { texts, cells, aside } = parts(b); const base = new Texts(read(b, texts)), vars = new Texts(textsOf({ content: b.vars } as Body).texts); const table = b.type === 'DECISION_TABLE' ? usesLists(b) : null, lines = b.type === 'FORMULA' && Array.isArray(b.content?.lines);
     const used = here.then(c => { let t = JSON.stringify([...cells, ...aside]).toLowerCase(); const l = c.settings.filter(s => { const k = `${s.name}${OF_THIS}`.toLowerCase(); if (!t.includes(k)) return false; t = t.split(k).join(' '); return true; });
       return l.some(s => JSON.stringify(s.values ?? null).toLowerCase().includes(OF_THIS)) ? c.settings : l; });   // a value that names a setting itself
     /** The lists and reasons it names with these settings in its cells. */
     const names = async (filled: string[][]): Promise<any[]> => {
       const all = [base, ...filled.map(l => new Texts(read(b, l)))]; const lists = lines || (table && [...filled, ...(filled.length ? [] : [[]])].some(l => table(new Map(cells.map((c, i) => [c, l[i]]))))); const c = await here;
-      const raises = products.length || (table && lists) ? await Promise.all([...new Set([b.projectId, ...whose])].map(listsOf)) : []; const sure = !raises.length || namesItsReasons(b, () => (filled.length ? filled : [[]]).flatMap(l => [...read(b, texts), ...read(b, l)]));
-      return [lists ? await listsRead(lines, all, c) : [], raises.flatMap(x => (sure ? x.reasons.filter(r => vars.names(r.by) || all.some(t => t.names(r.by))).map(r => r.mark) : [x.all])).sort()];
+      const raises = products.length || (table && lists) ? await Promise.all(other ? [here, other] : [here]) : []; const sure = !raises.length || namesItsReasons(b, () => (filled.length ? filled : [[]]).flatMap(l => [...read(b, texts), ...read(b, l)]));
+      return [lists ? await listsRead(lines, all, c) : [], raises.map(x => (sure ? x.reasons.filter(r => vars.names(r.by) || all.some(t => t.names(r.by))).map(r => r.mark).sort() : [x.all]))];
     };
     /** For one product; what has no value stops the step. */
     const forOne = once(async (product: string | null): Promise<any> => { let all: string[]; try { all = fillSettings([...cells, ...aside], await used, product); } catch (e: any) { return { missing: String(e?.message || e) }; } return [all, await names([all.slice(0, cells.length)])]; });
@@ -133,21 +169,29 @@ export async function ranOn(type: string, id: string, of?: Pick<Awaited<ReturnTy
       const rows = await used, columns = [...new Set(rows.flatMap(s => Object.keys((s.values as any) || {})))]; const fill = (l: string[], p: string) => { try { return fillSettings(l, rows, p) as string[]; } catch { return null; } };
       return [rows.map(s => [s.name, s.values]), await names(columns.map(p => fill(cells, p) ?? cells.map(c => fill([c], p)?.[0] ?? '')))];
     });
-    return { whole: markOf(b.whole), still: once((_: null) => names([])), forOne, forAny };
-  });
-  const readBy = (b: Body, first: string | null, named: string[]): Promise<any> => {
-    const k = known(b); if (!parts(b).reads) return k.still(null); const mine = own(b)?.product || null;
+    return { still: once((_: null) => names([])), forOne, forAny };
+  };
+  /** What it reads, for each product that it runs in: once where that is the same for all of them, else with the product. */
+  const readBy = async (b: Body, first: string | null, named: string[]): Promise<any> => {
+    const l = await Promise.all((runsIn.get(bodyKey(b)) ?? [{ topic: main ?? null, called: true }]).map(async ({ topic, called }): Promise<[string, any]> => {
+      const content = !topic || !of?.reads ? null : called ? await of.reads.called(b, topic.id) : of.reads.product(topic.id), other = topic && topic.projectId !== b.projectId ? listsOf(topic.projectId, of?.reads?.product(topic.id)) : null;
+      return [`${topic?.id ?? ''} ${called ? 'called' : 'step'}`, await readOf(b, known(b).in(listsOf(b.projectId, content))(other), first, named)]; }));
+    return new Set(l.map(([, x]) => mark(x))).size === 1 ? l[0][1] : { in: l.sort(([x], [y]) => (x < y ? -1 : 1)) };
+  };
+  const readOf = (b: Body, k: ReturnType<typeof readsFrom>, first: string | null, named: string[]): Promise<any> => {
+    if (!parts(b).reads) return k.still(null); const mine = own(b)?.product || null;
     if (!steps.has(b) && free) return k.forAny(null); return Promise.all((steps.has(b) ? [first ?? mine] : [...new Set([...named, mine])]).map(k.forOne));
   };
+  const others = once(answersFor);
   const done = new Map<string, Promise<Marks>>(), hash = once((text: string) => markOf(text));
   const work = async (first: string | null, named: string[], dated: boolean): Promise<Marks> => {
-    const out: Marks = {};
-    for (const b of bodies) { const day = b.kind === 'rule' && (kind === 'flow' || (kind === 'rule' && steps.has(b) && !dated)) ? dayOf(own(b)) : null; out[keyOf(b)] = hash(JSON.stringify([known(b).whole, await readBy(b, first, named), day])); }
+    const out: Marks = {}; for (const k of missing) out[`missing:${k}`] = 'none';
+    for (const b of bodies) { const day = b.kind === 'rule' && (kind === 'flow' || (kind === 'rule' && steps.has(b) && !dated)) ? dayOf(own(b)) : null; const by = await others(b); out[keyOf(b)] = hash(JSON.stringify([known(b).whole, await readBy(b, first, named), day, ...(by.length ? [by] : [])])); }
     for (const { topic, items } of products) {
       const { decisionDate, noReason, ...set } = topicSettings(topic); const placed = new Set<string>();
       const order = (Array.isArray(topic.stages) ? topic.stages : []).map((s: any) => ((s?.items || []) as any[]).map(String).filter(i => items.includes(i) && !placed.has(i) && placed.add(i))).filter((s: string[]) => s.length);
-      const code = noReason.code ? (await listsOf(topic.projectId)).reasons.find(x => x.code === noReason.code) : null;
-      out[productKey(topic.id)] = markOf([order, items.filter(i => !placed.has(i)).sort(), set, noReason, code?.text ?? null, topic === main && dated ? null : decisionDate, ...(topic.copy === undefined ? [] : [topic.copy])]);
+      const code = noReason.code ? (await listsOf(topic.projectId, of?.reads?.product(topic.id))).reasons.find(x => x.code === noReason.code) : null;
+      out[productKey(topic.id)] = markOf([order, items.filter(i => !placed.has(i)).sort(), set, noReason, code?.text ?? null, topic === main && dated ? null : decisionDate]);
     }
     return out;
   };

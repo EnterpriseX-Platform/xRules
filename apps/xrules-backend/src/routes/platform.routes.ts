@@ -256,6 +256,8 @@ r.post('/tests/:id/run', authMiddleware, h(async req => {
   await mayRunTests(c.targetType || 'rule', String(c.targetId || c.ruleId || ''), c.projectId, req.user);
   return (await import('../platform/testing.js')).runCase(req.params.id, req.user);
 }));
+// sending this rule or flow for approval will run test cases that write or send: how many, and which drafts are left out
+r.get('/tests/target/:type/:id/sending', authMiddleware, h(async req => ({ again: await (await import('../platform/testing.js')).runsBeforeAsking(req.params.type, req.params.id, req.user) })));
 r.post('/tests/target/:type/:id/run', authMiddleware, h(async req => (await import('../platform/testing.js')).runAsked(req.params.type, req.params.id, req.user, req.body || {})));
 r.get('/test-runs', authMiddleware, h(async req => {
   const ids = await projectScope(req.query.project_id as string, req.user);

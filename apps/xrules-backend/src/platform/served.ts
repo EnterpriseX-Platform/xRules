@@ -16,6 +16,10 @@ export const runMode = () => mode.getStore();
 export const isServing = () => mode.getStore() === 'served';
 export const inMode = <T>(m: RunMode, fn: () => T): T => mode.run(m, fn);
 
+// a test run of what goes live with a request (goes-live.ts): the rules that go live with it are found as they were sent, where a caller still gets their approved version
+const sent = new AsyncLocalStorage<Map<string, ReturnType<typeof contentOf>>>();
+export const withSent = <T>(rules: Map<string, any>, fn: () => T): T => sent.run(rules, fn);
+
 // ---------------------------------------------------------------- errors
 export type FailedStep = { step: string; message: string };
 /** The product, rule or flow asked for has nothing approved to run. */
@@ -62,6 +66,7 @@ const CONTENT = { id: true, ruleId: true, version: true, definition: true, input
 /** A rule called on its own (by id or slug) as the API runs it: its latest published version. */
 export async function servedRule<T extends { id: string; name: string; projectId: string; status: any; version: number }>(rule: T): Promise<T> {
   if (String(rule.status) === 'ARCHIVED') throw new NotPublishedError(`"${rule.name}" is archived`);
+  const mine = sent.getStore()?.get(rule.id); if (mine) return { ...rule, ...mine, status: 'PUBLISHED' };
   const v = await prisma.ruleVersion.findFirst({ where: { ruleId: rule.id, status: 'PUBLISHED' as any }, orderBy: { version: 'desc' }, select: { ...CONTENT, readsAt: true, createdAt: true, changeStats: true } });
   if (v) return atVersion(rule, v);
   const { reviewRequired } = await import('../services/governance.service.js');

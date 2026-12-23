@@ -10,6 +10,12 @@ import { toastChanged } from '@/lib/listRemove';
 import { Modal } from '@/components/pipeline/ui';
 import type { WaitsOn } from '@/components/PendingLock';
 
+/** Drafts of colleagues are no part of a request: test cases that write or send run once more without them when it is sent. The person knows before. */
+export function RunsAgain({ targetType, targetId, className = '' }: { targetType: string; targetId: string; className?: string }) {
+  const { data } = useQuery({ queryKey: ['sending', targetType, targetId], staleTime: 0, gcTime: 0, retry: false, queryFn: () => api.get<any>(`/platform/tests/target/${targetType}/${targetId}/sending`) }); const again = data?.again;
+  return again ? <div data-testid="runs-again" className={`text-[14px] text-[#525252] break-words ${className}`}>{`Submitting runs ${again.cases} test case${again.cases === 1 ? '' : 's'} once more ${again.without}: they write to or call another system`}</div> : null;
+}
+
 export function GoLive({ targetType, targetId, reviewState, onPublish, publishing, disabled, publishLabel = 'Publish', submitLabel = 'Submit for approval', invalidate = [] }: {
   targetType: 'rule' | 'decision_flow' | 'api_spec' | 'model_version'; targetId: string; reviewState?: string | null;
   onPublish: () => void; publishing?: boolean; disabled?: boolean; publishLabel?: string; submitLabel?: string; invalidate?: any[][];
@@ -47,6 +53,7 @@ export function GoLive({ targetType, targetId, reviewState, onPublish, publishin
         <Modal title={submitLabel} onClose={close} onSubmit={() => request.mutate()} submitLabel={request.isPending ? 'Sending' : submitLabel} submitDisabled={request.isPending} error={request.error ? String((request.error as any).message) : null}>
           <div><label htmlFor="gl-why" className="block text-[12px] text-[#525252] mb-1.5">Why</label>
             <textarea ref={box} id="gl-why" rows={5} value={why} onChange={e => setWhy(e.target.value)} className="block w-full bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 py-2 text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2" /></div>
+          {(targetType === 'rule' || targetType === 'decision_flow') && <RunsAgain targetType={targetType} targetId={targetId} className="mt-4" />}
         </Modal>, document.body)}
     </span>
   );

@@ -4,6 +4,7 @@ import { prisma } from '../config/database.js';
 import { AppError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertEditItem, assertNotWaiting, assertProjectAccess } from '../services/_access.js';
 import { changesOf } from '../utils/changes.js';
+import { cuid } from '../utils/cuid.js';
 import { assertViewItem, mayView, mayViewRows, namesOnly, onlySeen } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { keepLive, keptOf, moved, productChanged } from './product-live.js';
@@ -414,7 +415,8 @@ export async function readiness(id: string, user: AuthUser) {
   const waiting = ds.filter(d => d.reviewState === 'PENDING');
   if (!changed.length && !itself.changed) blocks.push(waiting.length || itself.review ? 'already waiting for approval' : left.length ? left.map(d => `"${d.name}": ${d.why}`).join('; ') : 'nothing changed since it went live');
   // the cases ran on the drafts of others as well: sending runs them once more on what is sent, and where that writes or sends the person knows before
-  const again = !blocks.length && itself.changed ? await (await import('./testing.js')).runsOnAsking({ targetId: id, submittedBy: user.email || user.userId, submittedById: user.userId, createdAt: new Date(), along: changed.map(d => d.id) }, user) : null;
+  const sent = [...changed.map(d => ({ targetType: d.kind === 'flow' ? 'decision_flow' : 'rule', targetId: d.id as string })), ...(itself.changed ? [{ targetType: 'topic', targetId: id }] : [])]; const whose = { submittedBy: user.email || user.userId, submittedById: user.userId, createdAt: new Date(), along: sent.map(x => x.targetId) };
+  const again = !blocks.length ? await (await import('./testing.js')).runsOnAsking(sent.map(x => ({ ...x, ...whose })), user) : null;
   return { canSubmit: !blocks.length, blocks, tests, ...(again && { again }), changed: changed.map(d => d.id), waiting: waiting.map(d => d.id), left, product: itself };
 }
 async function asAskedNow(reviewId: string, topicId: string) {
@@ -427,8 +429,9 @@ export async function submitProduct(id: string, data: { note?: string }, user: A
   if (!r.canSubmit) throw new AppError('SUBMIT_BLOCKED', `Cannot submit: ${r.blocks.join('; ')}`, 409);
   const t: any = await get(id, user);
   const gov = await import('../services/governance.service.js');
-  const out = [];
-  for (const d of (t.decisions as any[]).filter(x => r.changed.includes(x.id))) out.push(await gov.submit({ targetType: d.kind === 'flow' ? 'decision_flow' : 'rule', targetId: d.id, note: data.note, evidence: { product: { id: t.id, name: t.name }, tests: r.tests } }, user));
-  if (r.product.changed) out.push(await gov.submit({ targetType: 'topic', targetId: id, note: data.note, evidence: { product: { id: t.id, name: t.name }, tests: r.tests, changes: r.product.changes } }, user));
+  const out: any[] = [], together = cuid();
+  for (const d of (t.decisions as any[]).filter(x => r.changed.includes(x.id))) out.push(await gov.submit({ targetType: d.kind === 'flow' ? 'decision_flow' : 'rule', targetId: d.id, note: data.note, evidence: { product: { id: t.id, name: t.name }, tests: r.tests } }, user, together));
+  if (r.product.changed) out.push(await gov.submit({ targetType: 'topic', targetId: id, note: data.note, evidence: { product: { id: t.id, name: t.name }, tests: r.tests, changes: r.product.changes } }, user, together));
+  await gov.runSent(out, user);
   return { submitted: out.length, reviews: out.map(x => x.id), left: r.left };
 }

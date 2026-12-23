@@ -22,7 +22,7 @@ const hit = (row: any, w: any): boolean => Object.entries<any>(w || {}).every(([
   if (k === 'OR') return c.some((x: any) => hit(row, x));
   if (PARENT[k] && c && typeof c === 'object') { const p = (db[PARENT[k][0]] || []).find(x => x.id === row[PARENT[k][1]]); return !!p && hit(p, c); }
   if (KIDS[k] && c?.some) return (db[KIDS[k][0]] || []).some(x => x[KIDS[k][1]] === row.id && hit(x, c.some));
-  if (k === 'manifest') return (row.manifest || {})[c.path[0]] === c.equals;
+  if (c?.path) return c.path.reduce((o: any, p: string) => o?.[p], row[k]) === c.equals;
   if (k.includes('_') && c && typeof c === 'object') return hit(row, c);
   return eq(row[k], c);
 });

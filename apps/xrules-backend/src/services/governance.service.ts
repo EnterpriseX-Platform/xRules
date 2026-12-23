@@ -31,9 +31,10 @@ function covers(approved: any, now: any) {
   return !now.liveExtras || extras(now.liveExtras) === extras(now);
 }
 
-export async function assertPublishable(projectId: string, targetType: string, targetId: string, _user: AuthUser) {
-  const { assertTestsPass } = await import('../platform/testing.js');
-  await assertTestsPass(targetType, targetId);
+/** judged: an approver just approved it, and its test cases counted there on what goes live with it (approvalGate). They are not run again here, on a
+ *  working copy that holds the drafts of others, and nothing is sent once more. */
+export async function assertPublishable(projectId: string, targetType: string, targetId: string, _user: AuthUser, judged = false) {
+  if (!judged) await (await import('../platform/testing.js')).assertTestsPass(targetType, targetId);
   if (!(await reviewRequired(projectId))) return;
   // in a fix session a System Administrator may put a fix live without a separate approval when the owner allows self-approval
   { const p = await prisma.project.findUnique({ where: { id: projectId }, select: { workspaceId: true } }); const bg = await import('./breakglass.service.js');
@@ -77,7 +78,8 @@ export async function snapshotOf(targetType: string, targetId: string): Promise<
 }
 const versions = () => import('../platform/version-requests.js');
 
-export async function submit(data: { targetType: string; targetId: string; note?: string; evidence?: any; to?: string }, user: AuthUser) {
+/** together: one of the requests of one submission; whoever makes them starts the runs of their test cases when all of them are there. */
+export async function submit(data: { targetType: string; targetId: string; note?: string; evidence?: any; to?: string }, user: AuthUser, together?: string) {
   // a release into a stage ticked Approval: asked by whoever may release, decided by somebody else
   const moving = data.targetType === 'release_promote' ? await (await import('../platform/promotion.js')).askToMove(data.targetId, String(data.to || ''), user) : null;
   const t = moving ?? await snapshotOf(data.targetType, data.targetId);
@@ -94,12 +96,19 @@ export async function submit(data: { targetType: string; targetId: string; note?
   await prisma.reviewRequest.updateMany({ where: { targetType: data.targetType, targetId: data.targetId, status: 'PENDING' }, data: { status: 'WITHDRAWN', decidedAt: new Date() } });
   // approving a rule takes along what changed in the lists, reasons and settings it reads: the approver sees it, and approves no other
   const reads = data.targetType === 'rule' ? await (await import('../platform/product-live.js')).readsOfRequest(data.targetId) : null;
-  const evidence = reads?.changes.length ? { ...(data.evidence || {}), readsChanged: reads.changes } : data.evidence;
+  const { submission: _said, counted: _counted, ...given } = (data.evidence && typeof data.evidence === 'object' ? data.evidence : {}) as any;   // which requests were made together, and what the cases said, is the server's to say
+  const more = { ...(reads?.changes.length && { readsChanged: reads.changes }), ...(together && { submission: together }) }; const evidence = data.evidence || Object.keys(more).length ? { ...given, ...more } : undefined;
   const r = await prisma.reviewRequest.create({ data: { projectId: t.projectId, targetType: data.targetType, targetId: data.targetId, title: t.title, submittedBy: user.email || user.userId, submittedById: user.userId, note: data.note, evidence, snapshot: { ...t.snapshot, ...(reads && { readsMark: reads.mark }) } } });
   await setState(data.targetType, data.targetId, 'PENDING');
   await audit(t.projectId, user, 'review.submit', data.targetType, data.targetId);
-  if (data.targetType === 'topic' && process.env.XRULES_TEST_GATE !== 'off') await (await import('../platform/testing.js')).runOnAsking(r, user).catch(e => console.error('[approval] the test cases of a request did not run', r.id, e?.message || e));   // sent all the same: the request says what is still to run
+  if (!together) await runSent([r], user);
   return r;
+}
+
+/** The test cases of what was just sent run once on what goes live with it, where they did not. Sent all the same when that fails: the request says what is still to run. */
+export async function runSent(rs: any[], user: AuthUser) {
+  const tested = rs.filter(r => r.targetType === 'topic' || TESTED.has(r.targetType)); if (!tested.length || process.env.XRULES_TEST_GATE === 'off') return;
+  await (await import('../platform/testing.js')).runOnAsking(tested, user).catch(e => console.error('[approval] the test cases of a request did not run', tested.map(r => r.id).join(), e?.message || e));
 }
 
 /** Comment thread on an approval: anyone who can see the project; kept in the audit log (never edited). */
@@ -172,9 +181,11 @@ export async function decide(id: string, decision: 'APPROVED' | 'REJECTED', note
   if (r.status !== 'PENDING') throw new ValidationError(`review is ${r.status.toLowerCase()}`);
   await (await import('./testmode.service.js')).assertActAsApprovalAllowed(user, p!.workspaceId);
   // approving is gated on the server: tests green, Validation's sign-off, not your own request, the draft unchanged since submit
+  let counted: any = null;
   if (decision === 'APPROVED') {
     const g = await approvalGate(r, user, p!.workspaceId, ar, true);
     if (g.blocks.length) throw new AppError('APPROVAL_BLOCKED', `Cannot approve: ${g.blocks.join('; ')}`, 409);
+    counted = g.tests;   // kept with the request: the cases may come out in another way later
   } else {
     // sending back your own request is a withdraw, not a decision
     const own = askedBy(r, user);
@@ -183,7 +194,9 @@ export async function decide(id: string, decision: 'APPROVED' | 'REJECTED', note
   const undo = await keepState(r, decision === 'APPROVED');
   // a product goes live before its request counts as approved
   if (decision === 'APPROVED' && r.targetType === 'topic') await (await import('../platform/product-live.js')).approveProduct(r.targetId, id, user).catch((e: any) => { throw said(e); });
-  const { count } = await prisma.reviewRequest.updateMany({ where: { id, status: 'PENDING' }, data: { status: decision, reviewedBy: user.email || user.userId, decisionNote: note, decidedAt: new Date() } });
+  // read again: a simulation may have been attached meanwhile
+  const given = counted && ((await prisma.reviewRequest.findUnique({ where: { id }, select: { evidence: true } }))?.evidence as any);
+  const { count } = await prisma.reviewRequest.updateMany({ where: { id, status: 'PENDING' }, data: { status: decision, reviewedBy: user.email || user.userId, decisionNote: note, decidedAt: new Date(), ...(counted && { evidence: { ...(given || {}), counted: { total: counted.total, passed: counted.passed, ...(counted.of && { of: counted.of }) } } }) } });
   if (!count) {
     if (r.targetType === 'topic' && (await prisma.reviewRequest.findUnique({ where: { id }, select: { status: true } }))?.status !== 'APPROVED') await undo();
     throw new AppError('CONFLICT', 'Somebody else decided this request at the same moment', 409);
@@ -368,33 +381,25 @@ export async function approvalGate(r: any, user: AuthUser, workspaceId: string, 
   if (v?.below) blocks.push(v.below);
   // of: the product whose cases stand in for the ones of the item; old: how many cases have to run again first
   // running: they run right now, for whoever sent the request
-  let tests: { total: number; passed: number; of?: { type: 'topic'; id: string }; old?: number; running?: true } | null = null;
-  const { ownCases, productCases, requestCases, requestRuns, testsReachOut } = await import('../platform/testing.js');
-  // a person who may only read starts no run that writes or sends: then the words say who does
-  const others = async (type: string, id: string, sends = () => testsReachOut(type, id)) => { if (await sends() && !(await assertProjectAccess(r.projectId, user, 'write').then(() => true, e => { if (e?.statusCode === 403) return false; throw e; }))) blocks.push(`${r.submittedBy} or another editor of the project has to run them, since they write to or call another system`); };
-  if (TESTED.has(r.targetType)) {
-    if (process.env.XRULES_TEST_GATE !== 'off') {
-      const own = await ownCases(r.targetType, r.targetId); tests = { total: own.total, passed: own.passed, old: own.old };
-      // a step without cases of its own is tested by the cases of its product, when the product runs it and they ran on it as it is now
-      const at = { where: { id: r.targetId }, select: { topicId: true } }; const topicId = own.total ? null : (r.targetType === 'rule' ? await prisma.rule.findUnique(at) : await prisma.flow.findUnique(at))?.topicId;
-      const theirs = topicId ? await productCases(topicId, [r.targetId]) : null;
-      if (theirs?.total && theirs.runs.size) tests = { total: theirs.total, passed: theirs.passed, of: { type: 'topic', id: topicId! }, old: theirs.old };
-      if (!tests.total) blocks.push(theirs?.total ? 'no test cases: no step of its product runs it, so it needs its own' : 'no test cases');
-      else if (tests.of && tests.old) blocks.push(`${tests.old} of ${tests.total} test cases of the product were not run on this change yet`);
-      else if (!tests.of && own.unrun) blocks.push(`${own.unrun} of ${tests.total} test cases were not run yet`);
-      // a result kept without what it ran on (from before that was kept) counts as old too: running the case is enough
-      else if (tests.old) blocks.push(`${tests.old} of ${tests.total} test cases have to be run once more: their results may be from before the last change`);
-      else if (tests.passed < tests.total) blocks.push(`${tests.total - tests.passed} of ${tests.total} test cases fail`);
-      if (tests.old || (!tests.of && own.unrun)) await (tests.of ? others('topic', tests.of.id) : others(r.targetType, r.targetId));
-    }
-  }
-  // the steps, settings, reasons and lists of a product: its cases ran on what goes live with them. One without cases is asked for them when it is sent
-  if (r.targetType === 'topic' && process.env.XRULES_TEST_GATE !== 'off') {
-    const { total, passed, old, live } = await requestCases(r), running = !!requestRuns(r.id); if (total) tests = { total, passed, of: { type: 'topic', id: r.targetId }, old, ...(running && { running: true as const }) };
-    // somebody else's draft is no part of it: the cases count as they come out without it
-    const but = live && passed < total ? `${await (await import('../platform/goes-live.js')).withoutWords(live.without, user)}, ` : '';
-    if (old) blocks.push(`${but}${old} of ${total} test cases of the product were not run on this change yet`); else if (passed < total) blocks.push(`${but}${total - passed} of ${total} test cases fail`);
-    if (old && running) blocks.push('they are running now'); else if (old) await others('topic', r.targetId, live?.sends);
+  // fails: the cases that failed, where they ran on something else than the working copy
+  let tests: { total: number; passed: number; of?: { type: 'topic'; id: string }; old?: number; running?: true; fails?: string[] } | null = null;
+  if ((TESTED.has(r.targetType) || r.targetType === 'topic') && process.env.XRULES_TEST_GATE !== 'off') {
+    // the cases count as they come out on what goes live with the request: somebody else's draft is no part of it
+    const { requestCases, requestRuns, testsReachOut } = await import('../platform/testing.js'); const { approvedFirst, firstWords, withoutWords } = await import('../platform/goes-live.js');
+    const { total, passed, old, unrun, live, of, idle, fails } = await requestCases(r), running = !!requestRuns(live), todo = old + unrun, itself = TESTED.has(r.targetType);
+    // of: the product whose cases stand in for the ones of the item. A product without cases is asked for them when it is sent
+    if (total || itself) tests = { total, passed, ...(of && total && { of: { type: 'topic' as const, id: of } }), old, ...(fails && { fails }), ...(running && { running: true as const }) };
+    const but = live && (idle || passed < total) ? `${await withoutWords(live.without, user)}, ` : '';
+    if (!total) { if (itself) blocks.push(idle ? `no test cases: ${but}no step of its product runs it, so it needs its own` : 'no test cases'); }
+    else if (old && (live || of)) blocks.push(`${but}${old} of ${total} test cases ${of ? 'of the product ' : ''}were not run on this change yet`);
+    else if (unrun) blocks.push(`${unrun} of ${total} test cases were not run yet`);
+    // a result kept without what it ran on (from before that was kept) counts as old too: running the case is enough
+    else if (old) blocks.push(`${old} of ${total} test cases have to be run once more: their results may be from before the last change`);
+    else if (passed < total) blocks.push(`${but}${total - passed} of ${total} test cases fail`);
+    // a person who may only read starts no run that writes or sends: then the words say who does
+    if (todo && running) blocks.push('they are running now');
+    else if (todo && await (live ? live.sends() : of ? testsReachOut('topic', of) : testsReachOut(r.targetType, r.targetId)) && !(await assertProjectAccess(r.projectId, user, 'write').then(() => true, e => { if (e?.statusCode === 403) return false; throw e; }))) blocks.push(`${r.submittedBy} or another editor of the project has to run them, since they write to or call another system`);
+    const before = itself ? await firstWords(await approvedFirst(r), user) : ''; if (before) blocks.push(before);
   }
   if (!(await asSent(r))) blocks.push('it changed after it was submitted; withdraw and submit again');
   if (r.targetType === 'experiment') {

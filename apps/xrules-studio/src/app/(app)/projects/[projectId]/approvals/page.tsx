@@ -64,7 +64,12 @@ export default function ApprovalsPage() {
   const bulk = tab !== 'decided' && list.some(r => mayOn(can, r, 'approve'));
   const approveSelected = async (ids: string[]) => {
     let ok = 0; const failed: string[] = [];
-    for (const id of ids) { try { const res = await api.post<any>(`/platform/reviews/${id}/approve`, {}); if (res?.publishError) failed.push(res.publishError); else ok++; } catch (e: any) { failed.push(e?.message || id); } }
+    // one that waits for another of them ("approve that one first") is asked for again once the others are through
+    for (let todo = ids; todo.length;) {
+      const later: [string, string][] = [];
+      for (const id of todo) { try { const res = await api.post<any>(`/platform/reviews/${id}/approve`, {}); if (res?.publishError) failed.push(res.publishError); else ok++; } catch (e: any) { const why = e?.message || id; if (/approve (that one|those) first/.test(why)) later.push([id, why]); else failed.push(why); } }
+      if (later.length === todo.length) { failed.push(...later.map(([, why]) => why)); break; } todo = later.map(([id]) => id);
+    }
     afterGoLive(qc, org ? undefined : projectId);
     toastRemoved(`Approved ${ok} of ${ids.length}${failed.length ? ` · not approved: ${failed.slice(0, 2).join('; ')}` : ''}`);
   };
@@ -158,14 +163,13 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
   const hasCases = r.targetType !== 'api_spec' && r.targetType !== 'release_promote' && r.targetType !== 'model_change' && !isVersion(r.targetType);
   const { data: cases = [] } = useQuery({ queryKey: ['test-sheet', r.targetType, r.targetId], queryFn: () => api.get<any[]>(`/platform/tests/target/${r.targetType}/${r.targetId}`), enabled: hasCases });
   // the result shown must be for the change under review, not an older run. Opening starts no run that writes to or calls another system: the server
-  // answers that it asks for a person (held, by what it runs), who has a button for it. A product is judged on what goes live with the request
+  // answers that it asks for a person (held, by what it runs), who has a button for it. The cases are judged on what goes live with the request
   const [fresh, setFresh] = useState(!hasCases || !pending); const [held, setHeld] = useState<Record<string, boolean>>({});
-  const runCases = async (of: string, unasked: boolean) => { const x = await api.post<any>(`/platform/tests/target/${of}/run`, { ...(unasked && { unasked }), ...(r.targetType === 'topic' && { request: true }) }); if (x?.asks) setHeld(h => ({ ...h, [of]: !!x.mayRun })); };
+  const runCases = async (of: string, unasked: boolean) => { const x = await api.post<any>(`/platform/tests/target/${of}/run`, { ...(unasked && { unasked }), ...(pending && { request: r.id }) }); if (x?.asks) setHeld(h => ({ ...h, [of]: !!x.mayRun })); };
   useEffect(() => {
     if (fresh) return;
     runCases(`${r.targetType}/${r.targetId}`, true).catch(() => {}).finally(() => { qc.invalidateQueries({ queryKey: ['test-sheet', r.targetType, r.targetId] }); setFresh(true); });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const passes = (c: any) => (r.targetType === 'topic' && c.lastResult?.goesLive ? c.lastResult.goesLive.pass : c.lastStatus === 'PASS'); const failing = (cases as any[]).filter(c => !passes(c));
   const own = r.submittedBy === (me?.email || me?.id);
   const again = () => afterGoLive(qc, r.projectId);
   const decide = useMutation({ meta: { silent: true }, mutationFn: (ok: boolean) => api.post<any>(`/platform/reviews/${r.id}/${ok ? 'approve' : 'reject'}`, { note }),
@@ -191,11 +195,14 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
   const { data: way } = useQuery<any>({ queryKey: ['journey', topicId, 'approve'], enabled: pending && !!topicId, retry: false, queryFn: () => api.get<any>(`/platform/journey/${topicId}`) });
   const atOnce: boolean | undefined = topicId ? way?.served && way.served.by === 'approval' : (isFlow || r.targetType === 'rule') && item0 && !item0.library ? true : undefined;
   // the server's own reasons it would refuse (tests, sign-off, self-approval, changed since submit)
-  const { data: gate } = useQuery({ queryKey: ['review-gate', r.id, fresh], queryFn: () => api.get<any>(`/platform/reviews/${r.id}/gate`), enabled: pending && fresh, refetchInterval: q => (q.state.data?.tests?.running ? 2000 : false) });
+  const { data: gate, isError: gateFailed } = useQuery({ queryKey: ['review-gate', r.id, fresh], queryFn: () => api.get<any>(`/platform/reviews/${r.id}/gate`), enabled: pending && fresh, refetchInterval: q => (q.state.data?.tests?.running ? 2000 : false) });
   const blocks: string[] = gate?.blocks || [];
+  // the server names the cases that fail where they ran on something else than the working copy (a draft of a colleague is no part of the request)
+  const failing = !pending || (!gate && !gateFailed) ? [] : (cases as any[]).filter(c => (gate?.tests?.fails ? gate.tests.fails.includes(c.id) : c.lastStatus !== 'PASS'));
   // a step without cases of its own is tested by the cases of its product. Cases run once more when what they ran on changed after, or was not kept
-  const stands: { id: string } | undefined = gate?.tests?.of; const old: number = gate?.tests?.old || 0;
-  const runs = stands ? `topic/${stands.id}` : `${r.targetType}/${r.targetId}`; const count = gate?.tests; const allPass = !!count?.total && count.passed === count.total;
+  // of a decided request: the count it was approved on, since the cases may come out in another way by now
+  const count = pending ? gate?.tests : r.evidence?.counted; const stands: { id: string } | undefined = count?.of; const old: number = gate?.tests?.old || 0;
+  const runs = stands ? `topic/${stands.id}` : `${r.targetType}/${r.targetId}`; const allPass = !!count?.total && count.passed === count.total;
   const rerun = useMutation({ meta: { silent: true }, mutationFn: (unasked: boolean) => runCases(runs, unasked), onSettled: () => Promise.all([['review-gate', r.id], ['test-sheet', r.targetType, r.targetId]].map(queryKey => qc.invalidateQueries({ queryKey }))) });
   const due = old > 0 && !(runs in held) && rerun.isIdle; useEffect(() => { if (due) rerun.mutate(true); }, [due]); // eslint-disable-line react-hooks/exhaustive-deps
   const going = !!count?.running, went = useRef(false); useEffect(() => { if (went.current && !going) qc.invalidateQueries({ queryKey: ['test-sheet', r.targetType, r.targetId] }); went.current = going; }, [going]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -236,11 +243,11 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
         <section><H3>Checks</H3>
           <div className="space-y-2">
             {stands ? <>
-              <div className="text-[#525252]">{running ? 'Running the test cases of the product on this change' : <PassCount pass={gate.tests.passed} total={gate.tests.total} suffix="test cases of the product pass" />}</div>
-              {!running && gate.tests.passed < gate.tests.total && <div><Link href={`/p/${r.projectId}/topics/${stands.id}?step=cases`} className={link}>Open the test cases</Link></div>}
+              <div className="text-[#525252]">{running ? 'Running the test cases of the product on this change' : <PassCount pass={count.passed} total={count.total} suffix="test cases of the product pass" />}</div>
+              {!running && count.passed < count.total && <div><Link href={`/p/${r.projectId}/topics/${stands.id}?step=cases`} className={link}>Open the test cases</Link></div>}
             </> : hasCases && (!cases.length && evCases?.some((c: any) => c.total != null)
               ? (() => { const t = evCases.reduce((k: number, c: any) => k + (c.total || 0), 0); const ok = evCases.reduce((k: number, c: any) => k + (c.passed ?? c.passedAfter ?? 0), 0); return <div><PassCount pass={ok} total={t} suffix="product cases pass" /></div>; })()
-              : <div className="text-[#525252]">{!fresh || running ? 'Running test cases on this change' : !cases.length ? 'No test cases' : <PassCount pass={runs in held && count ? count.passed : cases.length - failing.length} total={cases.length} suffix="test cases pass" />}</div>)}
+              : <div className="text-[#525252]">{!fresh || running || (pending && !gate && !gateFailed) ? 'Running test cases on this change' : count?.total ? <PassCount pass={count.passed} total={count.total} suffix="test cases pass" /> : !cases.length ? 'No test cases' : pending ? <PassCount pass={cases.length - failing.length} total={cases.length} suffix="test cases pass" /> : 'No test results were kept'}</div>)}
             {mayRun && <Btn kind="tertiary" className="!h-auto min-h-9 py-1.5 !whitespace-normal text-left" onClick={() => rerun.mutate(false)}>Run the test cases{stands ? ' of the product' : ''}, which write to or call another system</Btn>}
             {rerun.error && <div className="text-[#da1e28] break-words">They could not be run: {msg(rerun.error)}</div>}
             {fresh && !running && !allPass && !old && failing.length > 0 && <ul className="m-0 p-0 list-none">{failing.slice(0, 20).map(c => <li key={c.id} className="break-words">{casesHref ? <Link href={casesHref} className={link}>{c.name}</Link> : c.name}</li>)}{failing.length > 20 && <li className="text-[#525252]">and {failing.length - 20} more</li>}</ul>}

@@ -181,18 +181,25 @@ export async function contentFor(row: any, plan: ServedPlan, defs: Defs, foreign
     // a step of its own approval joins the product; a release says what it holds, an older one brings no step back
     const joins = plan.release ? [] : [...tags.rules.map(([id]) => ({ id, kind: 'rule' as const })), ...tags.flows.map(([id]) => ({ id, kind: 'flow' as const }))].filter(x => !kept.items.some(y => y.id === x.id));
     if (!rules.length && !flows.length && !joins.length && !foreign.length) return { ...kept, rev: row.approvedVersion ?? 0 };
-    const got = await gather(row.projectId, kept.settings, useOf(rules.map(([id]) => def(id)), !!flows.length));
-    // only what the copy does not hold yet: a changed row waits for the approval of the product. Of a column the copy leaves empty the
-    // rule brings the value, not the one of another live product
-    const own = got.values.some(v => kept.values.some(x => low(x.name) === low(v.name))) ? ownColumn(kept, await othersOf(row)) : undefined;
     next = { ...kept, seen: [...kept.seen, ...rules.map(x => x[1]), ...flows.map(x => x[1])].slice(-1000),
       items: [...kept.items.filter(x => !foreign.includes(x.id)), ...joins.map(x => ({ ...x, name: defs.find(d => d.id === x.id)?.name ?? x.id }))], drafts: (kept.drafts || []).filter(d => !joins.some(x => x.id === d.id)),
-      ...filled(kept, got, { own }) };
+      ...(await withReads(row, kept, rules.map(([id]) => def(id)), !!flows.length)) };
   }
   let unsaved = false as boolean;
   if (!(await save(row, next).catch(() => { unsaved = true; return true; }))) return null;
   if (!kept && !unsaved) await othersOf(row).then(o => shareColumn(next.product, next.values, o)).catch(() => {});
   return { ...next, rev: (row.approvedVersion ?? 0) + 1, ...(unsaved && { unsaved }) };
+}
+
+/** The copy with what these rules and flows read when they are approved: only what it does not hold yet, since a changed row waits for the approval of
+ *  the product. Of a column the copy leaves empty the rule brings the value, not the one of another live product. */
+async function withReads(row: any, kept: Kept, rules: { type: string; definition: any }[], flows: boolean): Promise<Catalogue> {
+  const got = await gather(row.projectId, kept.settings, useOf(rules, flows)); const own = got.values.some(v => kept.values.some(x => low(x.name) === low(v.name))) ? ownColumn(kept, await othersOf(row)) : undefined;
+  return filled(kept, got, { own });
+}
+/** What callers would get of a live product when these rules and flows are approved and the product itself is not. Nothing is written. */
+export async function approvedWith(row: any, items: { kind: string; type: string; content: any }[]): Promise<ServedProduct> {
+  const kept = keptOf(row)!, rules = items.filter(x => x.kind === 'rule'); return { ...kept, ...(items.length ? await withReads(row, kept, rules.map(x => ({ type: x.type, definition: x.content })), rules.length < items.length) : {}), rev: row.approvedVersion ?? 0 };
 }
 
 const releases = new Map<string, Promise<any>>();                              // a release never changes what it holds
@@ -210,7 +217,7 @@ export async function inRelease(p: ServedProduct, releaseId: string, topicId: st
 // ---------------------------------------------------------------- what a called rule reads
 /** at: when the version was approved. */
 type Reads = Catalogue & { at: string };
-type Version = { id: string; at: string; kept: Date | null };
+type Version = { id: string; at: string; kept: Date | null; /** of a rule that is tested as it was sent: what its approval would keep */ reads?: Reads };
 const scorecardAt = (v: any) => (v.changeStats && typeof v.changeStats === 'object' ? v.changeStats.approvedAt : null);
 /** What served.ts puts on a rule that runs an approved version. */
 export const versionTag = (v: any): Version => ({ id: v.id, at: new Date(scorecardAt(v) || v.createdAt || 0).toISOString(), kept: v.readsAt ?? null });
@@ -323,11 +330,35 @@ export const bringing = (plan: ServedPlan, reads?: Catalogue | null): ServedPlan
 // kept content only changes together with readsAt, which every call reads with its version: remembered under both
 const keptReads = new Map<string, Promise<Reads>>();
 function readsOf(rule: any): Promise<Reads> {
-  const { id, at, kept }: Version = rule.approval;
+  const { id, at, kept, reads: given }: Version = rule.approval; if (given) return Promise.resolve(given);
   if (!kept) return firstReads(rule.projectId, { ruleId: rule.id, version: rule.version, type: String(rule.type), definition: rule.definition, at }).then(reads => keepOne(id, reads).then(x => x.reads, () => reads));
   const key = `${id}@${+new Date(kept)}`; let v = keptReads.get(key); if (v) return v;
   v = prisma.ruleVersion.findUniqueOrThrow({ where: { id }, select: { reads: true } }).then(x => x.reads as any); if (keptReads.size >= 200) keptReads.clear();
   keptReads.set(key, v); v.catch(() => keptReads.delete(key)); return v;
+}
+/** What was approved with this version of a rule. */
+export const readsWith = async (b: { id: string; projectId: string; type: string }, v: any): Promise<Catalogue> => (v.readsAt && v.reads ? v.reads as Reads : readsOf({ id: b.id, projectId: b.projectId, type: b.type, version: v.version, definition: v.definition, approval: versionTag(v) }));
+/** What the approval of these rules, as they were sent, would keep with each of them: the version it would make, for a run before that. */
+export async function readsAsSent(rules: { id: string; projectId: string; type: string; content: any }[]): Promise<Map<string, { id: string; readsAt: Date; reads: Reads }>> {
+  const from = new Map<string, ReturnType<typeof liveRows>>(), now = new Date(); return new Map(await Promise.all(rules.map(async r => { if (!from.has(r.projectId)) from.set(r.projectId, liveRows(r.projectId));
+    return [r.id, { id: `sent:${r.id}`, readsAt: now, reads: { ...(await readNow(r.projectId, [{ type: r.type, definition: r.content }], from.get(r.projectId))), at: now.toISOString() } }] as const; })));
+}
+/** The live rows as such a content; the values of its lists, which can be thousands, are left out (the marks of a result read them where they count). */
+export async function liveContent(projectId: string): Promise<Catalogue> {
+  const [reasons, terms, sets, values] = await liveRows(projectId) as any[][]; const has = new Set(sets.map(s => s.id));
+  return { reasons, values: values.map(v => ({ name: v.name, values: v.values || {}, tunable: !!v.tunable })), lists: { words: terms.map(w => ({ term: String(w.term || ''), path: String(w.path || ''), type: low(w.type), aggregate: w.aggregate ?? null, set: has.has(w.valueSetId) ? w.valueSetId : null })),
+    sets: Object.fromEntries(sets.map(s => [s.id, { name: s.name, groups: s.groups || {}, columns: s.columns || [] } as any])) } };
+}
+/** What a called rule reads while a product answers with this content (calledWith): the content, and what was approved with the version of the rule where the content lacks
+ *  it. The content itself comes back where it lacks nothing, and one object for all rules that bring the same: what is worked out for one of them holds for all. */
+export function calledContent(p: Catalogue): (reads: Catalogue) => Catalogue {
+  const codes = new Set(p.reasons.map(r => r.code)), key = (w: { term: string; path: string }) => `${w.term}\n${w.path}`, words = new Set(p.lists.words.map(key)), listed = new Map(p.lists.words.map(w => [w.path, !!w.set] as const)); for (const w of p.lists.words) if (!w.set) listed.set(w.path, false);
+  const values = new Map(p.values.map(v => [low(v.name), v])), empty = (v: any) => v === undefined || v === null || v === '', made = new Map<string, Catalogue>();
+  return reads => {
+    const more = [reads.reasons.filter(r => !codes.has(r.code)), reads.lists.words.filter(w => !words.has(key(w)) || (w.set && listed.get(w.path) === false)), Object.entries(reads.lists.sets).flatMap(([id, s]) => { const x = p.lists.sets[id]; return x ? Object.entries(s.groups).filter(([g]) => !(g in x.groups)).map(g => [id, g]) : []; }),
+      reads.values.filter(v => { const x = values.get(low(v.name)); return !x || (!x.tunable && !v.tunable && Object.entries(v.values).some(([c, y]) => !empty(y) && empty(x.values[c]))); })];
+    if (!more.some(l => l.length)) return p; const k = text([more, more[1].length ? reads.lists.sets : null]); let c = made.get(k); if (!c) made.set(k, c = filled(p, reads, { called: true })); return c;
+  };
 }
 type Called = Catalogue & { base: any; paths: string[]; brings: Reason[] };
 const built = new WeakMap<object, Map<string, Promise<Called>>>();

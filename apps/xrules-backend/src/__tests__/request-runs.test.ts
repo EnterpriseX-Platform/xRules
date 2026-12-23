@@ -122,5 +122,5 @@ test('a run on the working copy that ends while the one of the request is kept: 
     const row = get('testCase', a.where.id); row.lastStatus = 'FAIL'; row.lastResult = { at: 'meanwhile', ranOn: { other: 1 }, checks: [{ ok: false, message: 'meanwhile' }] }; return seen;
   };
   await send(ann); const c = get('testCase', 'c0'); assert.ok(crossed > 1, 'read once more');
-  assert.deepEqual([c.lastStatus, c.lastResult.at, c.lastResult.ranOn, c.lastResult.goesLive.pass], ['FAIL', 'meanwhile', { other: 1 }, true]);
+  assert.deepEqual([c.lastStatus, c.lastResult.at, c.lastResult.ranOn, Object.values<any>(c.lastResult.onRequest)[0].pass], ['FAIL', 'meanwhile', { other: 1 }, true]);
 });

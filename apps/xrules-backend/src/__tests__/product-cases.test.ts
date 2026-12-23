@@ -27,10 +27,12 @@ function product() {
   script('step', 'const r = DR.solve("called", input); return { ok: input.score >= 600 }'); script('called', 'return {}'); script('aside', 'return {}');
   db('testCase').push({ id: 'c1', projectId: 'p1', targetType: 'topic', targetId: 't1', ruleId: null, name: 'good', input: { score: 700 }, expectations: [{ kind: 'max_ms', value: 100000 }], lastStatus: 'PASS', lastResult: { at: '2024-01-01T00:00:00Z' }, deletedAt: null, ...at() });
 }
-const ask = async (id: string, by: any) => asked(await gov.submit({ targetType: 'rule', targetId: id }, by)).id;
+/** Callers get this rule already, as it is here: a request that calls it counts on that. */
+const approvedAs = (id: string, definition = get('rule', id).definition) => { get('rule', id).status = 'PUBLISHED'; db('ruleVersion').push({ id: `v1-${id}`, ruleId: id, version: 1, status: 'PUBLISHED', definition, inputSchema: null, outputSchema: null, ruleVariables: null, createdAt: new Date() }); };
+const ask = async (id: string, by: any) => { const r = asked(await gov.submit({ targetType: 'rule', targetId: id }, by)).id; await testing.requestRuns(r); return r; };   // and what that started came to its end
 
 test('an old result does not pass a change; the same cases run on it do', async () => {
-  product(); const ann = person('ann'), bob = person('bob', 'ADMIN'); const id = await ask('step', ann); const gate = () => gov.gate(id, bob);
+  product(); approvedAs('called'); const ann = person('ann'), bob = person('bob', 'ADMIN'); const id = await ask('step', ann); const gate = () => gov.gate(id, bob);
   assert.deepEqual((await gate()).blocks, ['1 of 1 test cases of the product were not run on this change yet']); await assert.rejects(gov.decide(id, 'APPROVED', undefined, bob), /not run on this change/);
   await testing.runForTarget('topic', 't1', 'bob'); const g = await gate(); assert.deepEqual([g.blocks, g.tests], [[], { total: 1, passed: 1, of: { type: 'topic', id: 't1' }, old: 0 }]);
   // asking for approval writes the rule and changes nothing in it: only other content makes the result old
@@ -50,7 +52,7 @@ test('a change behind a call makes results old: for the rule that calls, and for
   product(); const ann = person('ann'), bob = person('bob', 'ADMIN'); db('rule').splice(db('rule').findIndex(r => r.id === 'aside'), 1);
   get('rule', 'step').definition = { source: 'const r = await DR.solve("called", input); return { ok: r.ok }' }; get('rule', 'called').definition = { source: 'return { ok: 1 }' }; get('testCase', 'c1').expectations = [{ kind: 'equals', path: 'ok', value: 1 }];
   const own = (id: string) => db('testCase').push({ id: `own-${id}`, projectId: 'p1', targetType: 'rule', targetId: id, ruleId: id, name: 'own', input: {}, expectations: [{ kind: 'max_ms', value: 100000 }], lastStatus: 'PENDING', deletedAt: null, ...at() }); own('called');
-  const step = await ask('step', ann), called = await ask('called', ann); const blocks = async (id: string) => (await gov.gate(id, bob)).blocks.filter(b => !b.startsWith('it changed')).join();
+  const called = await ask('called', ann), step = await ask('step', ann); const blocks = async (id: string) => (await gov.gate(id, bob)).blocks.filter(b => !b.startsWith('it changed') && !b.startsWith('it calls "called", which waits')).join();
   await testing.runForTarget('topic', 't1', 'ann'); await testing.runForTarget('rule', 'called', 'ann'); for (const r of db('rule')) r.reviewState = 'NONE';
   assert.deepEqual([await blocks(step), await blocks(called), (await topics.readiness('t1', ann)).blocks], ['', '', []]);
   get('rule', 'called').definition = { source: 'return { ok: 2 }' };
@@ -72,7 +74,7 @@ test('own cases of a flow count for the flow as it is and for the published flow
 });
 
 test('a rule behind a product that a For each runs is run by the cases', async () => {
-  product(); const ann = person('ann'), bob = person('bob', 'ADMIN'); db('topic').push({ id: 't2', projectId: 'p1', name: 'Item', shape: 'steps', stages: [{ id: 's', name: 'Decide', items: ['inner'] }], settings: {}, deletedAt: null, product: null, tags: [], ...at() }); script('inner', 'return { x: await DR.solve("called", input) }', { topicId: 't2' });
+  product(); const ann = person('ann'), bob = person('bob', 'ADMIN'); db('topic').push({ id: 't2', projectId: 'p1', name: 'Item', shape: 'steps', stages: [{ id: 's', name: 'Decide', items: ['inner'] }], settings: {}, deletedAt: null, product: null, tags: [], ...at() }); script('inner', 'return { x: await DR.solve("called", input) }', { topicId: 't2' }); approvedAs('inner');
   Object.assign(get('rule', 'step'), { type: 'RULE_FLOW', definition: { nodes: [{ id: 'i', type: 'input' }, { id: 'f', type: 'forEach', data: { topicId: 't2', list: 'input.items' } }, { id: 'o', type: 'output' }], edges: [{ id: 'a', source: 'i', target: 'f' }, { id: 'b', source: 'f', target: 'o' }] } }); get('testCase', 'c1').input = { items: [{}] };
   await testing.runForTarget('topic', 't1', 'ann'); const ready = await topics.readiness('t1', ann); assert.deepEqual([ready.changed.sort(), ready.left.map(x => x.id)], [['called', 'step'], ['aside']]); assert.deepEqual((await gov.gate(await ask('called', ann), bob)).blocks, []);
 });
@@ -88,7 +90,7 @@ test('a product tested on its Test tab only is sent as a whole once its cases ra
   assert.deepEqual((await topics.readiness('t1', ann)).blocks, ['1 of 1 test cases were not run since the last change']);
   await testing.startRun('topic', 't1', 'ann'); while ((testing.runState('topic', 't1') as any).running) await new Promise(r => setTimeout(r, 5));
   const ready = await topics.readiness('t1', ann); assert.deepEqual([ready.canSubmit, ready.changed.sort()], [true, ['called', 'step']], JSON.stringify(ready.blocks));
-  for (const id of asked(await topics.submitProduct('t1', {}, ann)).reviews.filter(x => get('reviewRequest', x).targetType === 'rule')) assert.deepEqual((await gov.gate(id, bob)).blocks, []);
+  for (const id of asked(await topics.submitProduct('t1', {}, ann)).reviews.filter(x => get('reviewRequest', x).targetType === 'rule')) assert.deepEqual((await gov.gate(id, bob)).blocks, get('reviewRequest', id).targetId === 'step' ? ['it calls "called", which waits for approval too: approve that one first'] : []);
   // the table that no step runs was not sent, and is named: nobody could approve it on these cases
   assert.deepEqual(ready.left, [{ id: 'aside', name: 'aside', why: 'no step runs it, so it needs test cases of its own' }]);
   assert.equal(get('rule', 'aside').reviewState, 'NONE'); assert.ok(!db('reviewRequest').some(r => r.targetId === 'aside'));
@@ -256,7 +258,7 @@ test('a request of a product is judged on what goes live with it, not on a draft
   draft('b', 'return { n: 3 }'); assert.deepEqual(await gate(id), [[], 1, 0]); assert.equal(await run(), false); assert.deepEqual(await gate(id), [[], 1, 0], 'run again on the working copy');
   // no result on it is left: the gate says which draft it leaves out, and one more run gives one
   const without = 'without the draft of "b", which is no part of this request, '; get('testCase', 'c1').lastResult = {}; assert.deepEqual(await gate(id), [[`${without}1 of 1 test cases of the product were not run on this change yet`], 0, 1]);
-  await testing.startRun('topic', 't1', 'bob'); while ((testing.runState('topic', 't1') as any).running) await new Promise(r => setTimeout(r, 5)); assert.deepEqual([get('testCase', 'c1').lastStatus, get('testCase', 'c1').lastResult.goesLive.pass], ['FAIL', true]); assert.deepEqual(await gate(id), [[], 1, 0]);
+  await testing.startRun('topic', 't1', 'bob'); while ((testing.runState('topic', 't1') as any).running) await new Promise(r => setTimeout(r, 5)); assert.deepEqual([get('testCase', 'c1').lastStatus, Object.values<any>(get('testCase', 'c1').lastResult.onRequest).map(x => x.pass)[0]], ['FAIL', true]); assert.deepEqual(await gate(id), [[], 1, 0]);
   await gov.decide(id, 'APPROVED', undefined, bob); assert.equal(get('reviewRequest', id).status, 'APPROVED');
 });
 
@@ -274,7 +276,8 @@ test('a product that a step decides with answers a request with its approved set
   Object.assign(get('rule', 'b'), { type: 'RULE_FLOW', definition: { nodes: [{ id: 'i', type: 'input' }, { id: 'x', type: 'topicCall', data: { topicId: 't2', outputAs: 'b' } }, { id: 'o', type: 'output' }], edges: [{ id: 'a', source: 'i', target: 'x' }, { id: 'b', source: 'x', target: 'o' }] } }); db('ruleVersion').find(v => v.ruleId === 'b').definition = get('rule', 'b').definition;
   db('ruleVersion').push({ id: 'v-inner', ruleId: 'inner', version: 1, status: 'PUBLISHED', definition: { source: 'return { x: 1 }' }, inputSchema: null, outputSchema: null, ruleVariables: null, createdAt: new Date() }); await pl.keepLive('p1');
   get('topic', 't1').settings = { noReason: { outcome: 'Refer' } }; assert.equal(await run(), true, JSON.stringify(get('testCase', 'c1').lastResult.checks) + JSON.stringify(get('testCase', 'c1').lastResult.output)); const id = await send(); assert.deepEqual(await gate(id), [[], 1, 0]);
-  get('topic', 't2').settings = { noReason: { outcome: 'Decline' } }; assert.match(String((await gate(id))[0]), /^without the draft of "Inner", which is no part of this request, 1 of 1 .* not run on this change yet$/);
+  // its cases ran on just what is approved there, so nothing has to run again
+  get('topic', 't2').settings = { noReason: { outcome: 'Decline' } }; assert.deepEqual(await gate(id), [[], 1, 0]);
   assert.equal(await run(), false); assert.deepEqual(await gate(id), [[], 1, 0]); draft('inner', 'throw new Error("not ready")'); assert.deepEqual(await gate(id), [[], 1, 0]);
 });
 

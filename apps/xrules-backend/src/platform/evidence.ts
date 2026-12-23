@@ -35,7 +35,8 @@ function evidenceText(e: any): string {
   if (t) parts.push(`Tests ${t.passed ?? '?'}/${t.total ?? t.totalRows ?? '?'} passed${t.id || t.runId ? ` (run ${t.id || t.runId})` : ''}`);
   const s = e.simulation || e.simulations || e.sim;
   if (s) (Array.isArray(s) ? s : [s]).forEach((x: any) => parts.push(`Simulation ${x.id || x.name || ''} ${x.changed != null ? `${x.changed} changed of ${x.total ?? '?'}` : ''}`.trim()));
-  for (const k of Object.keys(e)) if (!['tests', 'testRun', 'test', 'simulation', 'simulations', 'sim'].includes(k)) parts.push(`${k}: ${short(e[k], 60)}`);
+  if (e.counted) parts.push(`Approved on ${e.counted.passed}/${e.counted.total} test cases passed`);
+  for (const k of Object.keys(e)) if (!['submission', 'counted', 'tests', 'testRun', 'test', 'simulation', 'simulations', 'sim'].includes(k)) parts.push(`${k}: ${short(e[k], 60)}`);
   return parts.join(' · ');
 }
 

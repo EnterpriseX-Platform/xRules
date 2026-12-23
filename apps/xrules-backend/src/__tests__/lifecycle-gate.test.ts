@@ -17,12 +17,14 @@ const fake: Record<string, any> = {
   project: { findUnique: async () => ({ id: P, workspaceId: WS }), findFirst: async () => ({ id: P, workspaceId: WS }) },
   projectMember: { findFirst: async () => ({ projectId: P, role: 'EDITOR' }), findUnique: async () => ({ projectId: P, role: 'EDITOR' }), findMany: async () => [{ projectId: P }] },
   rule: { findUnique: async () => ({ id: 'r1', projectId: P, topicId, type: 'DECISION_TABLE', tags: [], createdById: 'other', definition, version: 2 }), findMany: async () => [{ id: 'r1', slug: 'r1', alias: null, definition }] },
-  flow: { findMany: async () => [] },
-  ruleVersion: { findFirst: async () => null },
+  flow: { findMany: async () => [] }, flowVersion: { groupBy: async () => [] },
+  ruleVersion: { findFirst: async () => null, findMany: async () => [], groupBy: async () => [] },
   topic: { findUnique: async () => null, findFirst: async () => ({ id: 't1', projectId: P, shape: 'steps', stages }), findMany: async () => [] },
   reasonCode: { findMany: async () => [] }, vocabularyTerm: { findMany: async () => [] }, valueSet: { findMany: async () => [] }, productSetting: { findMany: async () => [] },
-  testCase: { findMany: async (q: any) => (q.where.targetType !== 'topic' ? cases : q.where.AND ? ofProduct.filter(c => c.ranOnThis) : ofProduct) },
-  auditLog: { create: async () => ({}), findMany: async () => [] },
+  reviewRequest: { findMany: async () => [], count: async () => 0 },
+  testCase: { count: async (q: any) => (q.where.targetType !== 'topic' ? cases : ofProduct).length, findMany: async (q: any) => { const all = (q.where.targetType !== 'topic' ? cases : ofProduct).map((c, i) => ({ id: `c${i}`, ...c }));
+    if (JSON.stringify(q.where).includes('"onRequest"')) return []; /* no result is kept beside the last one */ return q.where.targetType === 'topic' && q.where.AND ? all.filter(c => c.ranOnThis) : all; } },
+  auditLog: { create: async () => ({}), findMany: async () => [] }, environment: { findFirst: async () => null, findMany: async () => [] }, systemSetting: { findUnique: async () => null }, release: { findFirst: async () => null },
 };
 for (const [k, v] of Object.entries(fake)) Object.defineProperty(prisma, k, { value: v, configurable: true });
 const review = (over: any = {}) => ({ id: 'rv', projectId: P, targetType: 'rule', targetId: 'r1', status: 'PENDING', submittedBy: 'someone@x', signedOffAt: null,

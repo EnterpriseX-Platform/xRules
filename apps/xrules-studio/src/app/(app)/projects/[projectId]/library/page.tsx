@@ -7,6 +7,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { RunsAgain } from '@/components/GoLive';
 import { api } from '@/lib/api';
 import { PageHead, Btn, Input, Modal } from '@/components/pipeline/ui';
 import { useCan } from '@/lib/perms';
@@ -126,7 +127,7 @@ function Ripple({ projectId, id, canWrite, canSubmit, onClose }: { projectId: st
           {r.notChanged.map((n: string) => <div key={n} className="text-[14px] py-1">{n} <span className="text-[#525252]">· does not use it</span></div>)}
           {!stays.length && !r.notChanged.length && <div className="text-[14px] text-[#6f6f6f]">Every product takes the change</div>}
         </div>
-        {canSubmit && r.changed && r.reviewState !== 'PENDING' && <Btn disabled={ask.isPending || isFetching} onClick={() => ask.mutate()}>Submit for approval</Btn>}
+        {canSubmit && r.changed && r.reviewState !== 'PENDING' && <div className="space-y-3"><RunsAgain targetType="rule" targetId={id} /><Btn disabled={ask.isPending || isFetching} onClick={() => ask.mutate()}>Submit for approval</Btn></div>}
         {r.reviewState === 'PENDING' && <Link href={`/p/${projectId}/approvals${r.reviewId ? `?review=${r.reviewId}` : ''}`} className="text-[14px]">Open in Approvals</Link>}
       </div>
     </section>

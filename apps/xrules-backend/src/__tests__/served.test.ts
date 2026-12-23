@@ -28,7 +28,8 @@ const fits = (row: any, where: any): boolean => Object.entries(where || {}).ever
   if (k === 'AND') return w.every((x: any) => fits(row, x));
   if (k.includes('_') && w && typeof w === 'object' && !(k in row)) return fits(row, w);   // compound key
   const v = row[k];
-  if (w === null || typeof w !== 'object' || w instanceof Date) return (v ?? null) === (w ?? null);
+  if (w instanceof Date) return +new Date(v) === +w;
+  if (w === null || typeof w !== 'object') return (v ?? null) === (w ?? null);
   if ('path' in w) return w.path.reduce((o: any, p: string) => o?.[p], v) === w.equals;
   if ('in' in w) return w.in.includes(v);
   if ('not' in w) return v !== w.not;
