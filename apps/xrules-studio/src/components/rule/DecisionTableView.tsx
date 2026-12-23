@@ -33,6 +33,9 @@ const POLICY_TH = [
   { value: 'ARRAY', label: 'Every match, as a list' },
   { value: 'EVALUATE_ALL', label: 'Every line with its result' },
 ];
+/** Words that came with an imported or older table: said in the same way, and offered only where the table has one already. */
+const POLICY_KEPT: Record<string, string> = { COLLECT: 'Every line that matches', UNIQUE: 'The only line that matches', ANY: 'Any line that matches' };
+const policyLabel = (p: string) => POLICY_TH.find(x => x.value === p)?.label || POLICY_KEPT[p] || p;
 /** The page offers its own Undo for anything removed; here the row or our own message has it. */
 const ownUndo = () => { (globalThis as any).__xrUndoShown = true; setTimeout(() => { (globalThis as any).__xrUndoShown = false; }, 50); };
 
@@ -127,7 +130,7 @@ export function DecisionTableView({ rule, projectId, onChange }: { rule: any; pr
   };
   const pick = (v: 'sentence' | 'table') => { setView(v); sel.clear(); try { localStorage.setItem(VIEW_KEY, v); } catch { /* per-viewer only */ } };
 
-  const about = `${POLICY_TH.find(p => p.value === policyOf(def))?.label || policyOf(def)}${per ? `, for each ${label(per)}, ${def.perItem?.rollup === 'first' ? 'stopping at the first item that matches' : 'keeping every item that matches'}` : ''}`;
+  const about = `${policyLabel(policyOf(def))}${per ? `, for each ${label(per)}, ${def.perItem?.rollup === 'first' ? 'stopping at the first item that matches' : 'keeping every item that matches'}` : ''}`;
   const hit = useMemo(() => new Set(oc.named ? oc.lines.map(n => n - 1) : []), [oc.named, oc.lines]);
   const none = !rules.length ? 'No lines yet' : 'No lines match';
   const seg = (v: 'sentence' | 'table', name: string) => <button key={v} type="button" aria-pressed={view === v} onClick={() => pick(v)} className={`px-3 rounded-[4px] text-[13px] ${view === v ? 'bg-[#edf5ff] text-[#0043ce] font-semibold' : 'text-[#161616] hover:bg-[#e8e8e8]'}`}>{name}</button>;
@@ -177,13 +180,13 @@ export function DecisionTableView({ rule, projectId, onChange }: { rule: any; pr
 }
 
 function Setup({ def, lists, label, onSave, onClose }: { def: TableDef; lists: string[]; label: (p: string) => string; onSave: (p: { policy: string; list: string; rollup: string }) => void; onClose: () => void }) {
-  const [policy, setPolicy] = useState(policyOf(def)); const [list, setList] = useState<string>(def.perItem?.list || ''); const [rollup, setRollup] = useState<string>(def.perItem?.rollup || 'all');
+  const [policy, setPolicy] = useState(policyOf(def)); const kept = policyOf(def); const [list, setList] = useState<string>(def.perItem?.list || ''); const [rollup, setRollup] = useState<string>(def.perItem?.rollup || 'all');
   // a list the rule already runs over stays a choice even when the words no longer hold it
   const all = list && !lists.includes(list) ? [...lists, list] : def.perItem?.list && !lists.includes(def.perItem.list) ? [...lists, def.perItem.list] : lists;
   const name = 'block text-[12px] text-[#525252] mb-1.5';
   return (
     <Modal title="How the lines are read" onClose={onClose} onSubmit={() => onSave({ policy, list, rollup })}>
-      <div><label htmlFor="dt-wins" className={name}>Which line wins</label><Dropdown id="dt-wins" value={policy} options={POLICY_TH} onChange={setPolicy} /></div>
+      <div><label htmlFor="dt-wins" className={name}>Which line wins</label><Dropdown id="dt-wins" value={policy} options={POLICY_TH.some(p => p.value === kept) ? POLICY_TH : [{ value: kept, label: `${policyLabel(kept)} (as it is now)` }, ...POLICY_TH]} onChange={setPolicy} /></div>
       {all.length > 0 && <div><label htmlFor="dt-run" className={name}>Run</label><Dropdown id="dt-run" value={list} onChange={setList} options={[{ value: '', label: 'Once for the request' }, ...all.map(l => ({ value: l, label: `For each ${label(l)}` }))]} /></div>}
       {list && <div><label htmlFor="dt-keep" className={name}>Keep</label><Dropdown id="dt-keep" value={rollup} onChange={setRollup} options={[{ value: 'all', label: 'Every item that matches' }, { value: 'first', label: 'The first item that matches' }]} /></div>}
     </Modal>

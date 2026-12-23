@@ -13,6 +13,7 @@ import { ReactFlowProvider, Background, Controls, MarkerType, type Edge, type No
 type Node = RFNode<any>;
 import { PageContent, PageHeader } from '@/components/layout/AppShell';
 import { api } from '@/lib/api';
+import { kindName } from '@/lib/kinds';
 
 const ReactFlow = dynamic(() => import('@xyflow/react').then((m) => m.ReactFlow), { ssr: false });
 
@@ -147,7 +148,7 @@ function layoutDrd(nodes: DrdNode[], edges: DrdEdge[], projectId: string): { rfN
             <div className="text-left p-1">
               <div className="flex items-center gap-1.5 mb-0.5">
                 {n.isFlow ? <Workflow className="h-2.5 w-2.5" style={{ color }} /> : <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} />}
-                <span className="font-mono text-[9px] text-subtle uppercase tracking-tight">{n.type}</span>
+                <span className="text-[11px] text-subtle">{kindName(n.type)}</span>
               </div>
               <div className="text-[11px] font-medium leading-tight truncate">{n.name}</div>
               <div className="font-mono text-[8px] text-subtle truncate">{n.slug}</div>

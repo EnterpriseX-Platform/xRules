@@ -103,6 +103,8 @@ function announceAccountChange() {
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('xr-account-changed'));
 }
 
+/** Addresses that give a session themselves: their 401 is the answer. Every other one, /auth/me too, renews the token and asks again. */
+const SIGNS_IN = /^\/auth\/(login|signup|refresh|sso\/exchange|act-as(\/return)?)$/;
 async function request<T>(path: string, init?: RequestInit, _retried = false): Promise<T> {
   if (!path.startsWith('/auth/') && accountChanged()) {
     announceAccountChange();
@@ -130,7 +132,7 @@ async function request<T>(path: string, init?: RequestInit, _retried = false): P
   const res = await fetch(`${BASE_URL}${path}`, { cache: 'no-store', ...sendInit, headers });
 
   // 401 — try a single refresh + retry. If refresh fails, redirect to /login.
-  if (res.status === 401 && !_retried && !path.startsWith('/auth/')) {
+  if (res.status === 401 && !_retried && !SIGNS_IN.test(path)) {
     const fresh = await tryRefresh();
     if (fresh) return request<T>(path, init, true);
     if (accountChanged()) { announceAccountChange(); throw new ApiError('Signed out in another tab.', 409, 'ACCOUNT_CHANGED'); }

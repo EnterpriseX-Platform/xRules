@@ -59,6 +59,7 @@ All notable changes to XRules will be documented in this file. The format follow
 
 ### Fixed
 
+- A page opened after the session token ran out renews it for every call, so "Invalid or expired token" no longer stays on the page. Older hit policies and the kinds of rules on the dependency map are said in words.
 - Changing what Monitor watches for a product deleted its counts of more than 30 days ago. They stay; only the spread of scores and fields of that time is emptied, because the bands may have changed
 - Deleting decision records through `DELETE /bi/audit/v2` left nothing in the change history. It now says who, how many and which, and deleting a rule, a flow, an operation or an API says how many decision records went with it. The decisions of an experiment that belonged to those records are no longer shown in Explore and lose the key of the customer
 - A simulation on live traffic read a shifted time, and left out decisions between two pages, when the database session was not in UTC. The evidence pack counted a shifted time in the same way. Where the session is not in UTC, start a paused simulation on live traffic anew after upgrading
