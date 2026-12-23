@@ -53,6 +53,7 @@ All notable changes to XRules will be documented in this file. The format follow
 - API traffic shows what is called without a published API (products, rules and flows), and Overview counts those calls. A list of inputs is one call
 - A rule or a flow edited after its approval reads as a draft, no longer as "Approved" or "Ready". The Go live tab names a change that waits before it offers a release, and the Approval tab says when systems call the product directly
 - All calls and Executions across projects say where each run came from (published API, direct call, event, bulk run, test) and All calls filters by it
+- A request about a rule is not in the approval queue of the person who made the rule, whom the approval would refuse; failed test cases are no longer listed as failed calls in My work
 - An unknown page says "Page not found" in the look of the Studio, with a way back. A long formula wraps instead of being cut, and a rule with nothing to submit shows no Submit button
 
 ### Fixed

@@ -135,6 +135,11 @@ test('the export for reports has rules, flows and products, of the projects a pe
   assert.equal((await bi.listAudits({ workspaceId: 'ws1', tenant: ann.tenant }, ann)).data.find((x: any) => x.id === 'a').product.name, 'Name of t1');
   assert.deepEqual(await bi.deleteAudits(['a', 'e'], ann, 'ws1'), { deleted: 1 });
 });
+test('My work names failed calls of a product, and no failed test', async () => {
+  const { home } = await import('../platform/home.js'); const ann = person('ann', 'ADMIN', { project: 'ADMIN' }); const add = (id: string, o: any) => db('execution').push({ id, status: 'FAILED', error: 'no', projectId: 'p1', ...at(), ...o });
+  add('live', { targetType: 'topic', lineage: { topicId: 't1' } }); add('tried', { targetType: 'test', ruleId: 'r1' }); add('part', { targetType: 'step', ruleId: 'r1' });
+  assert.deepEqual(((await home(ann)) as any).apiErrors.map((e: any) => [e.id, e.name, e.kind, e.targetId]), [['live', 'Name of t1', 'product', 't1']]);
+});
 
 // ---------------------------------------------------------------- outcomes
 test('an outcome finds the decision by its id or its request id; the items of a batch only by their own', async () => {

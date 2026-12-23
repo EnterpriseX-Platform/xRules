@@ -51,6 +51,8 @@ export const ofProjects = (ids: string[]) => ({ OR: [{ rule: { projectId: { in: 
 const PARTS = ['scorecard', 'step'];
 /** Without those parts. Rows of before name no target and stay. Prisma where. */
 export const DECISIONS = { AND: [{ OR: [{ targetType: null }, { targetType: { notIn: PARTS } }] }] };
+/** Only what callers got: no tries, no tests, no run beside the real one either. Prisma where. */
+export const LIVE = { AND: [{ OR: [{ targetType: null }, { targetType: { notIn: [...PARTS, 'test', 'challenger'] } }] }] };
 /** The same in SQL for live decisions, table e: tries and tests are none either. */
 export const LIVE_SQL = `COALESCE(e."targetType", '') NOT IN (${[...PARTS, 'test'].map(x => `'${x}'`).join(', ')})`;
 

@@ -2,6 +2,7 @@
 // to release and releases to promote for those who release, data requests and API errors for those who work on integration.
 // Nobody gets an item they cannot do anything about. The launcher, the bell and My work read this one call.
 import { prisma } from '../config/database.js';
+import { LIVE } from './decision-record.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertProjectAccess } from '../services/_access.js';
 import { isCard } from '../services/access.service.js';
@@ -26,7 +27,7 @@ export async function home(user: AuthUser) {
     (await import('../services/governance.service.js')).pending('_all', user),
     prisma.reviewRequest.findMany({ where: { projectId: { in: ids }, OR: [{ submittedById: user.userId }, { submittedById: null, submittedBy: me }] }, orderBy: { createdAt: 'desc' }, take: 8 }),
     itIds.length ? prisma.dataRequest.findMany({ where: { projectId: { in: itIds }, deletedAt: null, status: 'OPEN' }, orderBy: { createdAt: 'asc' }, take: 20 }) : [],
-    !itIds.length ? [] : prisma.execution.findMany({ where: { OR: [{ rule: { projectId: { in: itIds } } }, { flow: { projectId: { in: itIds } } }, { projectId: { in: itIds } }], status: 'FAILED' as any, createdAt: { gte: new Date(Date.now() - 7 * 864e5) } }, orderBy: { createdAt: 'desc' }, take: 10, select: { id: true, error: true, createdAt: true, ruleId: true, flowId: true, projectId: true, lineage: true, rule: { select: { name: true, projectId: true } }, flow: { select: { name: true, projectId: true } } } }).catch(() => []),
+    !itIds.length ? [] : prisma.execution.findMany({ where: { OR: [{ rule: { projectId: { in: itIds } } }, { flow: { projectId: { in: itIds } } }, { projectId: { in: itIds } }], AND: LIVE.AND, status: 'FAILED' as any, createdAt: { gte: new Date(Date.now() - 7 * 864e5) } }, orderBy: { createdAt: 'desc' }, take: 10, select: { id: true, error: true, createdAt: true, ruleId: true, flowId: true, projectId: true, lineage: true, rule: { select: { name: true, projectId: true } }, flow: { select: { name: true, projectId: true } } } }).catch(() => []),
   ]);
   const idsOf = (tt: string) => Array.from(new Set(failing.filter(f => f.targetType === tt).map(f => f.targetId!)));
   const [frules, fflows] = await Promise.all([prisma.rule.findMany({ where: { id: { in: idsOf('rule') } }, select: { id: true, name: true, type: true, topicId: true, library: true, outputSchema: true } }), prisma.flow.findMany({ where: { id: { in: idsOf('decision_flow') } }, select: { id: true, name: true, kind: true, topicId: true } })]);

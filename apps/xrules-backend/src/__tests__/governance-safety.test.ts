@@ -207,6 +207,11 @@ test('the places of many requests are those areaOf gives one by one, and so is w
   for (const k of ['pa', 'cp', 'ops', 'none', 'admin']) { const got = (await gov.pending('p1', P[k])).toDecide.map(r => r.id).sort(); const want: string[] = [];
     for (const r of (await gov.pending('p1', P[k])).rows) { const row = get('reviewRequest', r.id); if (r.submittedBy !== P[k].email && !(await gov.gate(r.id, P[k])).blocks.includes('you are not an approver here')) want.push(row.id); } assert.deepEqual(got, want.sort(), k); }
 });
+test('a rule is not in the queue of who made it: the approval would refuse them', async () => {
+  rule('mine', { createdById: 'pa' }); rule('theirs', { createdById: 'cp' }); ask('rule', 'mine'); ask('rule', 'theirs');
+  const queue = async (k: string) => (await gov.pending('p1', P[k])).toDecide.map(r => r.targetId).sort(); const mine = db('reviewRequest').find(r => r.targetId === 'mine');
+  assert.deepEqual(await queue('pa'), ['theirs']); assert.ok((await gov.gate(mine.id, P.pa)).blocks.some((b: string) => /you created this/.test(b)));
+});
 test('home reads no contents of versions, and as much for 3 products as for 30', async () => {
   settings({ promotionPath: [{ name: 'DEV' }, { name: 'PROD' }] }); env('dev'); env('prod');
   const fill = (n: number) => { for (let i = db('topic').length; i < n; i++) { db('topic').push({ ...structuredClone(get('topic', 't1')), id: `t${i + 1}`, product: `Card ${i}`, stages: [] }); rule(`h${i}`, { topicId: `t${i + 1}` }); } };

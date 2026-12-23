@@ -313,6 +313,11 @@ const TESTED = new Set(['rule', 'decision_flow']);
 
 const versionIn = async (r: any) => (isVersion(r.targetType) ? versions().then(x => x.versionOf(r.targetType, r.targetId)).catch(() => null) : null);
 type VersionOf = Awaited<ReturnType<typeof versionIn>>;
+/** Test mode of an administrator, or a time-limited fix outside production, lets a person decide their own work. */
+async function mayDecideOwn(user: AuthUser, workspaceId: string): Promise<boolean> {
+  const tm = await import('./testmode.service.js'); const bgs = await import('./breakglass.service.js');
+  return (!tm.isProd() && !!(await bgs.activeSession(workspaceId, user.userId)) && await bgs.allowSelfApprove(workspaceId)) || !!(await tm.adminBypass(user, workspaceId));
+}
 /** Somebody else approves what a person asked for, made or changed: which of the three it is, or null. `apply`: they decide now, so a bypass is noted. */
 async function ownWork(r: any, v: VersionOf, user: AuthUser, workspaceId: string, apply = false): Promise<string | null> {
   const tm = await import('./testmode.service.js');
@@ -495,6 +500,11 @@ export async function pending(projectIdOrSlug: string, user: AuthUser) {
   const needs = (projectId: string, area: Area) => { const ws = org.get(projectId); return !!ws && needsSignOff(ws, area, teams.get(ws)); };
   const signs = await Promise.all(others.map(async (r, i) => !r.signedOffAt && may.can(r.projectId, areas[i].area, 'validate', areas[i]) && await needs(r.projectId, areas[i].area)));
   const mine = new Set(others.filter((r, i) => signs[i] || productsOf(r, areas[i]).every(product => may.can(r.projectId, areas[i].area, 'approve', { ...areas[i], product }))).map(r => r.id));
+  // a rule is not approved by who made it (ownWork): it is not in their queue either, unless that is switched off for them now
+  const asked = others.filter(r => mine.has(r.id) && r.targetType === 'rule');
+  const made = asked.length ? new Set((await prisma.rule.findMany({ where: { id: { in: asked.map(r => r.targetId) }, createdById: user.userId }, select: { id: true } })).map(x => x.id)) : new Set<string>();
+  const signing = new Set(others.filter((_, i) => signs[i]).map(r => r.id)); const free = new Map<string, boolean>();
+  for (const r of asked) if (made.has(r.targetId) && !signing.has(r.id)) { const ws = org.get(r.projectId)!; if (!free.has(ws)) free.set(ws, await mayDecideOwn(user, ws)); if (!free.get(ws)) mine.delete(r.id); }
   const toDecide = one.filter(r => mine.has(r.id));
   return { rows: one, toDecide, waiting: one.length, forMe: toDecide.length, mine: one.filter(r => askedBy(r, user)).length };
 }
