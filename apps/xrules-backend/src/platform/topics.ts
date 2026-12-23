@@ -4,7 +4,7 @@ import { prisma } from '../config/database.js';
 import { AppError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertEditItem, assertNotWaiting, assertProjectAccess } from '../services/_access.js';
 import { changesOf } from '../utils/changes.js';
-import { assertViewItem, mayView, namesOnly, onlySeen } from '../services/view.js';
+import { assertViewItem, mayView, mayViewRows, namesOnly, onlySeen } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { keepLive, keptOf, moved, productChanged } from './product-live.js';
 import { assertAddressFree, invalidateGateway, keepAddress, productSlug } from './gateway-flow.js';
@@ -59,7 +59,13 @@ export async function get(id: string, user: AuthUser) {
   // a step of another area (a scorecard) that this person may not see is there by name, without what is inside
   const of = (kind: string) => out.decisions.filter(d => d.kind === kind).map(d => ({ id: d.id, projectId: t.projectId }));
   const may = { rule: await mayView('rule', of('rule'), user), flow: await mayView('flow', of('flow'), user) };
-  return { ...out, decisions: out.decisions.map(d => (may[d.kind](d.id) ? { ...d, canView: true } : { ...d, definition: null, ...(d.kind === 'flow' && { graph: null }), canView: false })) };
+  const last: any = out.lastSimulation; const rows = !last?.dataset || await mayViewRows({ projectId: t.projectId, createdBy: last.by, source: { kind: 'dataset', dataset: last.dataset } }, user);
+  return { ...out, lastSimulation: rows ? last : figuresOf(last), decisions: out.decisions.map(d => (may[d.kind](d.id) ? { ...d, canView: true } : { ...d, definition: null, ...(d.kind === 'flow' && { graph: null }), canView: false })) };
+}
+/** The last try on a data set without its rows: the counts, for people who may not view the data set. */
+function figuresOf({ changed: _c, newlyChosen: _n, noLongerChosen: _o, whyNot: _w, ...r }: any) {
+  const side = (x: any) => { if (!x || r.kind !== 'strategy') return x; const { chosen: _x, ...figures } = x; return figures; };
+  return { ...r, live: side(r.live), draft: side(r.draft), rowsHidden: true };
 }
 /** The product with everything in it, for the server's own questions (may it be sent, where does it stand): the caller has asked who it is for. */
 export async function whole(t: NonNullable<Awaited<ReturnType<typeof prisma.topic.findFirst>>>) {

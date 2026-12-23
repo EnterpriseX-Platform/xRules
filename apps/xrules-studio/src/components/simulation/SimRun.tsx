@@ -35,7 +35,7 @@ export function SimRun({ id, projectId }: { id: string; projectId: string }) {
   const [seg, setSeg] = useState('');
   const [dir, setDir] = useState<'ad' | 'da'>('ad');
   const done = r?.status === 'COMPLETED';
-  const { data: sample = [] } = useQuery({ queryKey: ['sim-swaps', id, dir], queryFn: () => api.get<any[]>(`/platform/sim-runs/${id}/swaps?dir=${dir}`), enabled: done });
+  const { data: sample = [], error: closed } = useQuery({ queryKey: ['sim-swaps', id, dir], queryFn: () => api.get<any[]>(`/platform/sim-runs/${id}/swaps?dir=${dir}`), enabled: done });
   if (error) return <Notice kind="error">{String((error as any).message || error)}</Notice>;
   if (!r) return null;
   const s = r.summary; const A = s?.A; const B = s?.B;
@@ -74,7 +74,7 @@ export function SimRun({ id, projectId }: { id: string; projectId: string }) {
         <Panel title="Swap set">
           <div className="text-[14px] mb-3">{n0(s.swaps.approvedToDeclined)} approved by A are declined by B · {n0(s.swaps.declinedToApproved)} declined by A are approved by B · {n0(s.swaps.outcomeChanged)} rows change outcome</div>
           <Tabs tabs={['Approved to declined', 'Declined to approved']} value={dir === 'ad' ? 'Approved to declined' : 'Declined to approved'} onChange={t => setDir(t.startsWith('Approved') ? 'ad' : 'da')} />
-          <SwapSample rows={sample} />
+          {closed ? <Notice>{String((closed as any).message || closed)}</Notice> : <SwapSample rows={sample} />}
         </Panel>
 
         {segs.length > 0 && <Panel title="By segment" actions={segs.length > 1 && <div className="w-[240px]"><Dropdown id="sim-seg" value={curSeg?.field} onChange={setSeg} options={segs.map((x: any) => ({ value: x.field, label: x.field }))} /></div>}>

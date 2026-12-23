@@ -26,6 +26,7 @@ import * as monitor from '../platform/monitor.js';
 import * as dashboards from '../platform/dashboards.js';
 import * as explore from '../platform/explore.js';
 import * as sims from '../services/simulations.service.js';
+import * as experiments from '../platform/experiments.js';
 import { suggest } from '../platform/vocabulary.js';
 import { applyBundle, exportBundle, fromZip, previewImport, toZip } from '../platform/ops.js';
 import * as bulk from '../platform/bulk.js';
@@ -244,6 +245,60 @@ test('simulations, the optimiser and test suites ask View on what they read', as
   assert.deepEqual((await simulation.options('t1', P.policy)).datasets, []); assert.deepEqual((await simulation.options('t1', P.none)).datasets.map(d => d.slug), ['applicants']);
 });
 
+// ------------------------------------------------------------------------------------------- what an answer about a run holds
+/** The fake tables give whole rows; here a relation is what the query asks for, as the database answers it. */
+const asAsked = () => mock.method(prisma.execution, 'findUnique', (async (a: any) => {
+  const e = db('execution').find(x => x.id === a.where.id); const part = (row: any, how: any) => (!row ? null : how?.select ? Object.fromEntries(Object.keys(how.select).map(k => [k, row[k]])) : row);
+  return e && { ...e, ...Object.fromEntries(Object.entries<any>(a.include || {}).map(([k, how]) => [k, part(db(k).find(x => x.id === e[`${k}Id`]), how)])) };
+}) as any);
+test('a call seen through its product brings the name of what answered it, never its content', () => studio(async as => {
+  asAsked(); const call = (id: string, o: any) => db('execution').push({ id, flowId: null, ruleId: null, projectId: 'p1', targetType: null, status: 'SUCCESS', apiKeyId: null, duration: 5, environment: 'default', findings: [], error: null, input: {}, output: {}, lineage: { topicId: 't1' }, createdAt: at, ...o });
+  call('e-gate', { flowId: 'fi' }); call('e-shared', { ruleId: 'free' });
+  for (const p of [P.gold, P.policy, P.none]) for (const [id, name] of [['e-gate', `${MARK.integration} fi`], ['e-shared', `${MARK.shared} free`]]) {
+    const { status, body } = await as(p)(`/data/executions/${id}?project_id=p1`); assert.equal(status, 200); const d = JSON.parse(body).data; assert.equal(d.name, name);
+    for (const x of [d.flow, d.rule]) if (x) assert.deepEqual(Object.keys(x).sort(), ['id', 'name', 'projectId', 'slug']); assert.ok(!/"(graph|definition|description)"/.test(body));
+    const trace = await as(p)(`/platform/executions/${id}/trace?project_id=p1`); assert.equal(trace.status, 200); assert.ok(!/"(graph|definition|flow|rule)"/.test(trace.body));
+  }
+}));
+test('a simulation is read at its own addresses, without the versions it compared', async () => {
+  db('bulkRun').find(b => b.id === 'b-sim').source.sim.overridesA = { card: { attributes: ['CARDLINES'] } }; const gone = (e: any) => e.statusCode === 404;
+  for (const ask of [bulk.get, (id: string, p: any) => bulk.rows(id, p, {}), (id: string, p: any) => bulk.resultsCsv(id, p).next()]) await assert.rejects(ask('b-sim', P.policy) as any, gone);
+  assert.ok(!JSON.stringify(await simulation.get('b-sim', P.policy)).includes('CARDLINES'));
+});
+test('a scorecard of the product stays closed in a challenger and in the numbers of the optimiser', async () => {
+  Object.assign(db('rule').find(r => r.id === 'card'), { topicId: 't1', definition: { lines: [{ name: 'points', expr: 'CARDLINES * 42' }] } }); const x = db('experiment')[0]; const def = { attributes: ['CARDLINES'] };
+  x.changes.card = { name: 'Card', type: 'SCORECARD', champion: def, challenger: def }; x.before = { card: { name: 'Card', definition: def } }; db('reviewRequest').push({ id: 'q1', projectId: 'p1', targetType: 'experiment', targetId: 'x1', title: 'Split', status: 'PENDING', submittedBy: 'owner@x', snapshot: { changes: x.changes }, ...day });
+  for (const e of [await experiments.get('x1', P.policy), (await experiments.list('t1', P.policy))[0], await experiments.change('x1', { name: 'N' } as any, P.policy).catch(() => experiments.get('x1', P.policy))] as any[]) {
+    assert.ok(!JSON.stringify(e).includes('CARDLINES')); assert.deepEqual(e.changes.card, { name: 'Card', type: 'SCORECARD', canView: false }); assert.ok(e.changes.calc.champion);
+  }
+  db('experiment')[0].status = 'DRAFT'; await assert.rejects(experiments.change('x1', { ruleId: 'card' }, P.policy), forbidden('rule'));
+  assert.deepEqual((await experiments.get('x1', P.policy)).reviews.map((r: any) => r.title), ['Split']); assert.deepEqual(((await experiments.get('x1', P.none)) as any).changes.card.champion, def);
+  const named = async (p: any) => (await optimise.numbers('t1', p)).rules.map(r => r.ruleId); assert.ok((await named(P.none)).includes('card')); assert.ok(!(await named(P.policy)).includes('card')); assert.ok((await named(P.policy)).includes('calc'));
+});
+
+// ------------------------------------------------------------------------------------------- the rows of a run
+const ran = (id: string, o: any) => { const run = { id, projectId: 'p1', targetType: 'rule', targetId: 'calc', name: id, status: 'COMPLETED', processed: 1, total: 1, passed: 1, createdBy: 'none@x', source: {}, summary: {}, ...day, ...o }; db('bulkRun').push(run); db('bulkRunRow').push({ id: `${id}-0`, runId: id, idx: 0, status: 'PASSED', input: { who: 'ROWMARK' }, output: { ok: true }, run }); };
+test('the rows of a run somebody else started follow View on where they came from, its figures do not', async () => {
+  db('apiOperation').push({ id: 'op1', specId: 'a1', flowId: 'fi', method: 'POST', path: '/x', spec: db('apiSpec')[0], ...day });
+  ran('r-data', { source: { kind: 'dataset', dataset: 'applicants' } }); ran('r-calls', { source: { kind: 'executions', flowId: 'fi' } }); ran('r-op', { source: { kind: 'executions', operationId: 'op1' } }); ran('r-sql', { source: { kind: 'sql', connection: 'core', sql: 'select 1' } });
+  ran('r-gone', { source: { kind: 'dataset', dataset: 'removed' } }); ran('r-typed', { source: { kind: 'file', name: 'a.csv' } });
+  const reads: ((id: string, p: any) => Promise<any>)[] = [(id, p) => bulk.rows(id, p, {}), /* the head and one page: the fake tables know no cursor */ async (id, p) => { const csv = bulk.resultsCsv(id, p); return `${(await csv.next()).value}${(await csv.next()).value}`; }, (id, p) => bulk.compare(id, id, p), (id, p) => explore.event('simulation', `${id}-0`, p)];
+  const cases: [string, string, any[], any[]][] = [['r-data', 'data set', [P.policy, P.gold, P.nodata], [P.nohub]], ['r-calls', 'flow', [P.policy, P.nohub], [P.nodata]], ['r-op', 'flow', [P.policy, P.nohub], [P.nodata]], ['r-sql', 'connection', [P.policy, P.nohub], [P.nodata]], ['r-gone', 'data set', [P.policy, P.nohub], []], ['r-typed', '', [], [P.policy, P.gold]]];
+  for (const [id, word, no, yes] of cases) {
+    for (const p of no) { for (const [i, read] of reads.entries()) await assert.rejects(read(id, p), forbidden(word), `${id} ${p.userId} ${i}`); assert.equal(((await bulk.get(id, p)) as any).passed, 1, 'the figures'); assert.ok(ids(await bulk.list('p1', p)).includes(id)); }
+    for (const p of [...yes, P.none, P.owner]) { for (const read of reads) await read(id, p); assert.equal(((await bulk.rows(id, p, {}))[0].input as any).who, 'ROWMARK'); }
+  }
+  db('bulkRun').find(b => b.id === 'r-data').createdBy = 'policy@x'; assert.equal((await bulk.rows('r-data', P.policy, {})).length, 1, 'your own run stays yours');
+});
+test('the samples of a simulation and of a try on a data set follow the data set', async () => {
+  Object.assign(db('bulkRun').find(b => b.id === 'b-sim'), { status: 'COMPLETED', source: { kind: 'dataset', dataset: 'applicants', snapshotId: 'sn1', sim: { versions: [] } } }); db('bulkRunRow').push({ id: 'sw', runId: 'b-sim', idx: 0, status: 'SWAP_AD', input: { who: 'ROWMARK' }, output: { a: {}, b: {} } });
+  await assert.rejects(simulation.swaps('b-sim', P.policy, 'ad'), forbidden('data set')); for (const p of [P.nohub, P.none]) assert.equal((await simulation.swaps('b-sim', p, 'ad')).length, 1); assert.equal((await simulation.get('b-sim', P.policy)).id, 'b-sim');
+  const t = db('topic').find(x => x.id === 't1'); const last = async (p: any) => (await topics.get('t1', p) as any).lastSimulation;
+  t.lastSimulation = { kind: 'rule', dataset: 'applicants', by: 'none@x', rows: 2, changedCount: 1, changed: [{ input: { who: 'ROWMARK' } }] }; assert.deepEqual(await last(P.policy), { kind: 'rule', dataset: 'applicants', by: 'none@x', rows: 2, changedCount: 1, live: undefined, draft: undefined, rowsHidden: true }); assert.equal((await last(P.nohub)).changed.length, 1);
+  t.lastSimulation = { kind: 'strategy', dataset: 'applicants', by: 'none@x', live: null, draft: { picked: 1, dropped: 1, chosen: ['ROWMARK'] }, newlyChosen: ['ROWMARK'], noLongerChosen: [], whyNot: [{ name: 'ROWMARK' }] };
+  const seen = await last(P.policy); assert.ok(!JSON.stringify(seen).includes('ROWMARK')); assert.equal(seen.draft.picked, 1); t.lastSimulation.by = 'policy@x'; assert.equal((await last(P.policy)).whyNot.length, 1);
+});
+
 // ------------------------------------------------------------------------------------------- the inbox
 test('the inbox follows the page a note leads to', async () => {
   const board = (id: string, o: any) => { db('dashboard').push({ ...db('dashboard')[0], id, name: id, pins: {}, ...o }); db('monitorNotification').push({ id: `n-${id}`, workspaceId: 'ws1', title: `Dashboard report: ${id}`, body: 'FIGURES', href: `/p/p1/dashboards/${id}`, readBy: [], createdAt: at }); };
@@ -271,6 +326,18 @@ test('the file of one product says what it does without, and a hidden product ha
   const again = await fromZip(await toZip(b)); assert.equal(again.leftOut, 1); assert.equal((await previewImport('p1', again, P.owner) as any).leftOut, 1); assert.equal((await previewImport('p1', await exportBundle({ projectId: 'p1' }, P.none), P.owner) as any).leftOut, undefined);
   await assert.rejects(exportBundle({ projectId: 'p1', product: SILVER }, P.gold), (e: any) => e.statusCode === 403);
   db('rule').find(r => r.id === 'card').topicId = 't1'; await assert.rejects(exportBundle({ projectId: 'p1', product: GOLD }, P.gold), (e: any) => e.statusCode === 403 && /rules: 1/.test(e.message), 'a scorecard of the product itself is not left out');
+});
+test('test cases of a shared rule that is left out are left out with it', async () => {
+  const add = (id: string, o: any) => db('testCase').push({ id, projectId: 'p1', name: id, targetType: 'rule', ruleId: null, input: {}, expectations: [], lastStatus: null, deletedAt: null, ...day, ...o }); add('tc2', { targetId: 'item' }); add('tc3', { targetId: 'item' }); add('tc4', { targetId: 'calc' });
+  for (const p of [P.gold, P.policy, P.noshared]) { const b = await exportBundle({ projectId: 'p1', product: GOLD }, p); assert.deepEqual([b.leftOut, b.parts.testCases!.map(c => c.name).sort()], [1, ['case', 'tc4']], 'counted by rule'); }
+  assert.equal((await exportBundle({ projectId: 'p1', product: GOLD, parts: 'testCases' }, P.gold)).leftOut, 1); const all = await exportBundle({ projectId: 'p1', product: GOLD }, P.none); assert.deepEqual([all.leftOut, all.parts.testCases!.length], [undefined, 4]);
+  await assert.rejects(exportBundle({ projectId: 'p1' }, P.policy), (e: any) => e.statusCode === 403 && /test cases: 2/.test(e.message), 'the whole project is still complete or not made');
+});
+test('the preview says which values stay because the file has none', async () => {
+  const note = async (v: any, p: any = P.owner, o: any = {}) => { const all: any = structuredClone(await exportBundle({ projectId: 'p1' }, P.none)); all.parts.productSettings[0].values = v; const r = (await previewImport('p1', { ...all, ...o }, p)).rows.find(x => x.kind === 'productSettings')!; return [r.change, r.note]; };
+  assert.deepEqual(await note({ [GOLD]: 0.5 }), ['unchanged', `${SILVER} keeps 0.4 here: the file has no value for it`]); assert.deepEqual(await note({ [GOLD]: 0.7 }, P.owner, { exportedAt: new Date(Date.now() + 1000).toISOString() }), ['changed', `${SILVER} keeps 0.4 here: the file has no value for it`]);
+  assert.deepEqual(await note({ [GOLD]: 0.5, [SILVER]: 0.4 }), ['unchanged', undefined]); assert.deepEqual(await note({ [GOLD]: 0.5 }, P.gold), ['unchanged', `${SILVER} keeps its value here: the file has no value for it`], 'the value only to who may view the product');
+  const one: any = await exportBundle({ projectId: 'p1', product: GOLD }, P.none); one.parts.productSettings[0].values = {}; delete one.parts.topics; assert.match((await previewImport('p1', one, P.owner)).rows.find(x => x.kind === 'productSettings')!.note!, /Gold keeps 0.5 here/);
 });
 test('an import keeps the values of products the file does not hold', async () => {
   const file = (v: any): any => ({ format: 'xrules-bundle', version: 1, exportedAt: new Date().toISOString(), source: { projectId: 'other', project: 'Other', environment: 'UAT' }, parts: { productSettings: [{ key: 'max DSR', tunable: false, values: v }] } });

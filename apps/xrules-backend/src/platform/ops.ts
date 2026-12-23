@@ -134,25 +134,27 @@ async function approvedOnly<R extends any[], F extends any[]>(projectId: string,
 const mayExport = async (projectId: string, user: AuthUser, product?: string | null) =>
   (await import('../services/access.service.js')).assertCapable(user, 'export_data', { projectId, product: product || undefined });
 
-/** What this person may not view: taken out of the parts, and named by kind (a product value counts as one). */
-async function seenParts(projectId: string, parts: Bundle['parts'], user: AuthUser): Promise<{ parts: Bundle['parts']; hidden: { kind: Kind; item: any }[] }> {
+/** What this person may not view: taken out of the parts, and named by kind (a product value counts as one). `shared` = the hidden shared rules, by key. */
+async function seenParts(projectId: string, parts: Bundle['parts'], user: AuthUser): Promise<{ parts: Bundle['parts']; hidden: { kind: Kind; item: any }[]; shared: Set<string> }> {
   const { hiddenIn, mayViewProducts } = await import('../services/view.js');
   const [rules, flows, topics, connections] = await Promise.all((['rule', 'flow', 'topic', 'connection'] as const).map(async k => new Set(await hiddenIn(k, [projectId], user))));
   const slugs = async (rows: () => Promise<{ id: string; slug: string }[]>, ids: Set<string>) => new Set(ids.size ? (await rows()).filter(x => ids.has(x.id)).map(x => x.slug) : []);
   const of = { where: { projectId }, select: { id: true, slug: true } } as const;
   const names = topicKeys(await prisma.topic.findMany({ where: { projectId, deletedAt: null }, orderBy: { createdAt: 'asc' } }));
-  const gone: Partial<Record<Kind, Set<string>>> = { rules: await slugs(() => prisma.rule.findMany(of), rules), flows: await slugs(() => prisma.flow.findMany(of), flows),
+  const closed = rules.size ? (await prisma.rule.findMany({ where: { projectId }, select: { id: true, slug: true, library: true, topicId: true } })).filter(r => rules.has(r.id)) : [];
+  const gone: Partial<Record<Kind, Set<string>>> = { rules: new Set(closed.map(r => r.slug)), flows: await slugs(() => prisma.flow.findMany(of), flows),
     connections: await slugs(() => prisma.connection.findMany(of), connections), topics: new Set([...topics].map(id => names.get(id)!).filter(Boolean)) };
   const target: Record<string, Set<string>> = { topic: gone.topics!, rule: gone.rules!, decision_flow: gone.flows! };
   const hidden: { kind: Kind; item: any }[] = []; const out: Bundle['parts'] = {}; const keep = (kind: Kind, item: any, seen: boolean) => { if (!seen) hidden.push({ kind, item }); return seen; };
   for (const k of Object.keys(parts) as Kind[]) out[k] = parts[k]!.filter(x => keep(k, x, !(k === 'testCases' ? target[x.targetType]?.has(x.target) : gone[k]?.has(x.key))));
   if (out.productSettings) { const may = await mayViewProducts(projectId, user); out.productSettings = out.productSettings.map(s => ({ ...s, values: Object.fromEntries(Object.entries(s.values || {}).filter(([k]) => keep('productSettings', s, may(k)))) })); }
-  return { parts: out, hidden };
+  return { parts: out, hidden, shared: new Set(closed.filter(r => r.library && !names.has(r.topicId || '')).map(r => r.slug)) };
 }
 
 /**
  * A file of the whole project is complete or not made at all: who may not view everything in it is told what to ask for. The file of one
- * product may do without shared rules the person cannot view (it says how many, and so does the import), never without a part of the product.
+ * product may do without shared rules the person cannot view and their test cases (it says how many rules, and so does the import), never
+ * without a part of the product.
  */
 export async function exportBundle(q: { projectId?: string; product?: string; releaseId?: string; parts?: string }, user: AuthUser): Promise<Bundle> {
   if (q.releaseId) {
@@ -164,8 +166,9 @@ export async function exportBundle(q: { projectId?: string; product?: string; re
     return { ...b, parts: Object.fromEntries(kinds.filter(k => b.parts[k]).map(k => [k, b.parts[k]])) as any };
   }
   const p = await assertProjectAccess(String(q.projectId), user); await mayExport(p.id, user, q.product);
-  const { parts, hidden } = await seenParts(p.id, (await build(p.id, { product: q.product || null, kinds: kindsFor(q.parts) })).parts, user);
-  const needed = hidden.filter(h => !(q.product && h.kind === 'rules' && h.item.library && !h.item.topic)); const leftOut = hidden.length;
+  const { parts, hidden, shared } = await seenParts(p.id, (await build(p.id, { product: q.product || null, kinds: kindsFor(q.parts) })).parts, user);
+  const sharedOf = (h: { kind: Kind; item: any }): string | null => { const key = h.kind === 'rules' ? h.item.key : h.kind === 'testCases' && h.item.targetType === 'rule' ? h.item.target : null; return q.product && shared.has(key) ? key : null; };
+  const needed = hidden.filter(h => !sharedOf(h)); const leftOut = new Set(hidden.map(sharedOf)).size;
   if (needed.length) throw new ForbiddenError(`Nothing was exported: the file would not be complete, as your team cannot view everything in ${q.product || 'this project'} (${KINDS.map(k => [KIND_NAME[k], needed.filter(h => h.kind === k).length] as const).filter(([, n]) => n).map(([k, n]) => `${k}: ${n}`).join(', ')}). Ask an administrator for the View right on them, or export ${q.product ? 'a release' : 'a release or one product you can view'}`);
   return { format: 'xrules-bundle', version: 1, exportedAt: new Date().toISOString(), source: { projectId: p.id, project: p.name, environment: currentEnvironment(), product: q.product || null }, parts, ...(leftOut && { leftOut }) };
 }
@@ -242,7 +245,7 @@ export function diff(from: Bundle['parts'], to: Bundle['parts']) {
  *  what this person may not import, what waits for approval or is locked here, and the live values and APIs that stay. */
 export async function previewImport(projectId: string, bundle: Bundle, user: AuthUser) {
   const p = await assertProjectAccess(projectId, user, 'write');
-  const out = await previewOf(p, bundle);
+  const out = await previewOf(p, bundle, false, await (await import('../services/view.js')).mayViewProducts(p.id, user));
   const waiting = await waitingHere(p.id, bundle), locked = await lockedHere(p.id, bundle, user); const approval = await needsApproval(p.id);
   const todo = out.rows.filter(r => WRITES.has(r.change) && !waiting.has(`${r.kind}:${r.key}`) && !locked.has(`${r.kind}:${r.key}`));
   const types = new Map((approval ? await typeChangesOf(p.id, bundle) : []).map(x => [`rules:${x.key}`, x.why]));
@@ -405,7 +408,13 @@ export async function keptLiveOf(projectId: string, bundle: Bundle, held = false
   return out;
 }
 
-async function previewOf(p: { id: string; name: string }, bundle: Bundle, restore = false) {
+/** A product the file holds without a value for this setting, which has one here: an import never clears it, so it is said. The value itself only to who may view the product. */
+function staysOf(bundle: Bundle, s: any, after: Record<string, any>, may: (product: string) => boolean): string | undefined {
+  const held = new Set([bundle.source?.product, ...(bundle.parts.topics || []).map(t => t.product)].filter(Boolean)); const empty = (v: any) => v == null || v === '';
+  const kept = Object.entries(after || {}).filter(([p, v]) => held.has(p) && !empty(v) && empty(s.values?.[p]));
+  return kept.map(([p, v]) => `${p} keeps ${!may(p) ? 'its value' : typeof v === 'object' ? JSON.stringify(v) : v} here: the file has no value for it`).join('; ') || undefined;
+}
+async function previewOf(p: { id: string; name: string }, bundle: Bundle, restore = false, may: (product: string) => boolean = () => true) {
   const kinds = KINDS.filter(k => bundle.parts[k]);
   const { parts, stamps } = await build(p.id, { kinds, product: bundle.source?.product || null });
   const exported = new Date(bundle.exportedAt || 0);
@@ -416,9 +425,10 @@ async function previewOf(p: { id: string; name: string }, bundle: Bundle, restor
       const h = here.get(x.key); const it = k === 'productSettings' && h ? { ...x, values: valuesAfter(h.values, bundle, x, restore) } : x;
       if (k === 'connections') { rows.push(h ? { kind: k, key: it.key, change: 'unchanged' } : { kind: k, key: it.key, change: 'not imported', note: 'Create this connection here with its own settings' }); continue; }
       if (!h) { rows.push({ kind: k, key: it.key, change: 'added' }); continue; }
-      if (same(h, it)) { rows.push({ kind: k, key: it.key, change: 'unchanged' }); continue; }
+      const stays = k === 'productSettings' ? staysOf(bundle, x, it.values, may) : undefined;
+      if (same(h, it)) { rows.push({ kind: k, key: it.key, change: 'unchanged', ...(stays && { note: stays }) }); continue; }
       const st = stamps.get(`${k}:${it.key}`);
-      rows.push({ kind: k, key: it.key, change: st && st > exported && bundle.source?.projectId === p.id ? 'conflict' : 'changed', fields: fieldsChanged(h, it), note: st && st > exported ? `Changed here ${st.toISOString()}, after the bundle was exported` : undefined });
+      rows.push({ kind: k, key: it.key, change: st && st > exported && bundle.source?.projectId === p.id ? 'conflict' : 'changed', fields: fieldsChanged(h, it), note: [st && st > exported && `Changed here ${st.toISOString()}, after the bundle was exported`, stays].filter(Boolean).join('. ') || undefined });
     }
   }
   const count = (c: string) => rows.filter(r => r.change === c).length;

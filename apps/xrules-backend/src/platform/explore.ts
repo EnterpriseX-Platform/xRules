@@ -6,7 +6,7 @@ import { prisma } from '../config/database.js';
 import { LIVE_SQL } from './decision-record.js';
 import { ranOn } from './bulk.js';
 import { projectScope } from './scope.js';
-import { assertViewItem, assertViewRun, runEyes, runShown, SEEN_RUN, type RunEyes } from '../services/view.js';
+import { assertViewItem, assertViewRows, assertViewRun, runEyes, runShown, SEEN_RUN, type RunEyes } from '../services/view.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
 
@@ -279,7 +279,7 @@ export async function event(kind: string, id: string, user: AuthUser) {
   if (kind === 'simulation') {
     const r = await prisma.bulkRunRow.findUnique({ where: { id }, include: { run: true } });
     if (!r) throw new NotFoundError('Simulation row');
-    await guard(r.run.projectId, await runProduct(r.run), user); await assertViewItem(ranOn(r.run), r.run.targetId, user);
+    await guard(r.run.projectId, await runProduct(r.run), user); await assertViewItem(ranOn(r.run), r.run.targetId, user); await assertViewRows(r.run, user);
     const out: any = r.output && typeof r.output === 'object' ? { ...(r.output as any) } : r.output;
     const why = out?._why; if (out) delete out._why;
     return { kind, id, at: r.run.startedAt, name: r.run.name, run: { id: r.run.id, name: r.run.name, targetType: r.run.targetType, targetId: r.run.targetId }, idx: r.idx, input: r.input, output: out, error: r.error, ms: r.ms, why };

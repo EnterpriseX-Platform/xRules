@@ -74,7 +74,7 @@ export default function BundlesPage() {
   };
 
   const p = preview.data;
-  const shown = (p?.rows || []).filter((r: any) => r.change !== 'unchanged');
+  const shown = (p?.rows || []).filter((r: any) => r.change !== 'unchanged' || r.note);
   const canExport = perms.capabilities?.export_data !== false;
   const refused = (p?.notAllowed || []) as { kind: string; keys: string[]; why: string }[];
   const canImport = (perms.admin || can('release', 'release') || (['products', 'shared_rules', 'data', 'integration'] as const).some(a => can(a))) && !env.production;

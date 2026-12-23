@@ -143,7 +143,7 @@ function RuleEdit({ c, canEdit, onSave, onRemove }: { c: any; canEdit: boolean; 
               <Td>{(row.outputs || []).map((v: any, k: number) => canEdit ? <input key={k} aria-label={`line ${i + 1} result ${k + 1}`} className="h-9 px-2 mr-1 w-32 font-mono text-[13px] border-b border-[#8d8d8d] bg-[#f4f4f4]" value={v ?? ''} onChange={ev => setD({ ...d, rules: d.rules.map((x: any, j: number) => (j === i ? { ...x, outputs: x.outputs.map((y: any, q: number) => (q === k ? ev.target.value : y)) } : x)) })} /> : <span key={k} className="font-mono mr-2">{v}</span>)}{(row.reasons || []).join(', ')}</Td></tr>
           ))}
         </Table>
-      ) : <div className="text-[14px] text-[#525252]">This kind of rule is changed in its own editor.</div>}
+      ) : <div className="text-[14px] text-[#525252]">{c.canView === false ? 'Your team cannot view this rule.' : 'This kind of rule is changed in its own editor.'}</div>}
     </div>
   );
 }

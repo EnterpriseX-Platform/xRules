@@ -17,7 +17,7 @@ import { authMiddleware } from '../middleware/auth.js';
 import { prisma } from '../config/database.js';
 import { assertEdit, assertProjectAccess } from '../services/_access.js';
 import { assertEditAny } from '../services/edit-any.js';
-import { assertViewItem, assertViewRun, maySeeAny, namesOnly, onlySeen, runsSeen, wantsNames } from '../services/view.js';
+import { assertViewItem, assertViewRun, BY_NAME, maySeeAny, namesOnly, onlySeen, runsSeen, wantsNames } from '../services/view.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { testConnection } from '../services/connections.service.js';
 import { runDataFlow, emitEvent } from '../data/dataflow.service.js';
@@ -123,7 +123,7 @@ r.get('/datasets/:id', authMiddleware, async (req, res, next) => {
 
 r.get('/executions/:id', authMiddleware, async (req, res, next) => {
   try {
-    const e = await prisma.execution.findUnique({ where: { id: req.params.id }, include: { flow: true, rule: true } });
+    const e = await prisma.execution.findUnique({ where: { id: req.params.id }, include: BY_NAME });
     if (!e) throw new NotFoundError('Execution');
     await (await import('../platform/scope.js')).assertInScope((e.flow || e.rule)?.projectId ?? e.projectId, req.query.project_id as string | undefined, req.user!, 'Execution');
     await assertViewRun(e, req.user!);

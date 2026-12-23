@@ -7,7 +7,7 @@ import { invalidateRoutes } from './gateway.routes.js';
 import { prisma } from '../config/database.js';
 import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
 import { assertEditAny, WORK_AREAS } from '../services/edit-any.js';
-import { assertViewItem, assertViewRun, onlySeen, wantsNames } from '../services/view.js';
+import { assertViewItem, assertViewRun, BY_NAME, onlySeen, wantsNames } from '../services/view.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import * as bulk from '../platform/bulk.js';
 import { runTrigger, triggerConfig } from '../platform/triggers.js';
@@ -168,7 +168,7 @@ r.get('/audit', authMiddleware, h(req => gov.trail(String(req.query.project_id),
 
 // ---- Execution + Rule Trace
 r.get('/executions/:id/trace', authMiddleware, h(async req => {
-  const e = await prisma.execution.findUnique({ where: { id: req.params.id }, include: { flow: true, rule: true } });
+  const e = await prisma.execution.findUnique({ where: { id: req.params.id }, include: BY_NAME });
   if (!e) throw new NotFoundError('Execution');
   await (await import('../platform/scope.js')).assertInScope((e.flow || e.rule)?.projectId ?? e.projectId, req.query.project_id as string | undefined, req.user, 'Execution');
   await assertViewRun(e, req.user);

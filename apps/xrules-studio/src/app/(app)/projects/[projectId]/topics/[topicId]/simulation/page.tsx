@@ -231,10 +231,11 @@ function Results({ projectId, topicId, topic, mayEdit, run, runs }: { projectId:
 /** rows that move between the first version and another, personal fields masked; Why decides the row again with its trace */
 function SwapSample({ run }: { run: any }) {
   const [dir, setDir] = useState<'ad' | 'da'>('ad'); const [vs, setVs] = useState('2'); const [why, setWhy] = useState<any>(null);
-  const { data: rows = [] } = useQuery({ queryKey: ['sim-swaps', run.id, dir, vs], queryFn: () => api.get<any[]>(`/platform/sim-runs/${run.id}/swaps?dir=${dir}&vs=${vs}`) });
+  const { data: rows = [], error: closed } = useQuery({ queryKey: ['sim-swaps', run.id, dir, vs], queryFn: () => api.get<any[]>(`/platform/sim-runs/${run.id}/swaps?dir=${dir}&vs=${vs}`) });
   const labels = (run.versions || []).map((v: any) => v.label);
   const keys = Array.from(new Set((rows as any[]).flatMap(r => Object.keys(r.input || {}).filter(k => typeof r.input[k] !== 'object' && !k.startsWith('__'))))).slice(0, 6);
   const explain = useMutation({ mutationFn: (input: any) => api.post<any>(`/platform/topics/${run.topicId}/run`, { input }), onSuccess: setWhy });
+  if (closed) return <Panel title="Swap sample"><Notice>{String((closed as any).message || closed)}</Notice></Panel>;
   return (
     <Panel title="Swap sample" actions={<div className="flex gap-2">
       {labels.length > 2 && <div className="w-[220px]"><Dropdown value={vs} onChange={setVs} options={labels.slice(1).map((l: string, i: number) => ({ value: String(i + 2), label: `${labels[0]} to ${l}` }))} /></div>}

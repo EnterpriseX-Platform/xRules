@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import { prisma } from '../config/database.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEditItem, assertProjectAccess } from '../services/_access.js';
-import { assertViewItem } from '../services/view.js';
+import { assertViewItem, mayViewIds } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { makes, runTopic, topicSettings } from './topic-run.js';
 import { assertReach, type Run } from './scope.js';
@@ -30,16 +30,23 @@ async function load(id: string) {
 const overridesOf = (e: any) => Object.fromEntries(Object.entries(e.changes || {}).map(([id, c]: any) => [id, c.challenger]));
 const settingsOf = (e: any) => ({ line: 'linetotal', arm: null as string | null, approve: 'Approve', ...(e.settings || {}) });
 
+/** Challengers as a person may read them: a rule of the product they may not view (a scorecard follows Models) is there by name, not by content. */
+async function shown<E extends { changes?: any; before?: any }>(es: E[], user: AuthUser): Promise<E[]> {
+  const may = await mayViewIds('rule', es.flatMap(e => [...Object.keys(e.changes || {}), ...Object.keys(e.before || {})]), user);
+  const part = (o: any) => o && Object.fromEntries(Object.entries<any>(o).map(([id, c]) => [id, may(id) ? c : { name: c?.name, type: c?.type, canView: false }]));
+  return es.map(e => ({ ...e, changes: part(e.changes), before: part(e.before) }));
+}
 export async function list(topicId: string, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
   await assertProjectAccess(t.projectId, user); await assertViewItem('topic', t.id, user);
-  return db.experiment.findMany({ where: { topicId, deletedAt: null }, orderBy: { createdAt: 'desc' } });
+  return shown(await db.experiment.findMany({ where: { topicId, deletedAt: null }, orderBy: { createdAt: 'desc' } }), user);
 }
 
 export async function get(id: string, user: AuthUser) {
   const e = await load(id); await assertProjectAccess(e.projectId, user); await assertViewItem('topic', e.topicId, user);
   const reviews = await prisma.reviewRequest.findMany({ where: { targetType: 'experiment', targetId: id }, orderBy: { createdAt: 'desc' }, take: 20 });
-  return { ...e, reviews };
+  // the requests by what the page lists; what they hold is read on the Approvals page
+  return { ...(await shown([e], user))[0], reviews: reviews.map(({ snapshot: _s, evidence: _e, ...r }) => r) };
 }
 
 /** The champion's side of a decision: what answers callers now, or the working copy while nothing is approved yet. */
@@ -75,7 +82,7 @@ export async function create(data: { topicId: string; name?: string; ruleIds?: s
   await assertArm(t.id, data.settings, changes);
   const e = await db.experiment.create({ data: { projectId: t.projectId, topicId: t.id, name: String(data.name || 'Challenger').slice(0, 120), changes, salt: crypto.randomBytes(8).toString('hex'), settings: data.settings ?? undefined, createdBy: who(user), percent: 10 } });
   await audit(e, user, 'experiment.create', { rules: rules.map((r: any) => r.name) });
-  return e;
+  return (await shown([e], user))[0];
 }
 
 /** Add or change one decision in the challenger (definition omitted = copy the champion's; remove = drop it). */
@@ -89,6 +96,7 @@ export async function change(id: string, data: { ruleId: string; definition?: an
     if (data.remove) delete changes[data.ruleId];
     else {
       const r = await prisma.rule.findFirst({ where: { id: String(data.ruleId), topicId: e.topicId, projectId: e.projectId } }); if (!r) throw new NotFoundError('Rule');
+      await assertViewItem('rule', r.id, user);
       const prev = changes[r.id]; const now = (await championOf(e.topicId))(r);
       changes[r.id] = { name: r.name, type: r.type, champion: now, challenger: data.definition ?? prev?.challenger ?? now };
     }
@@ -99,7 +107,7 @@ export async function change(id: string, data: { ruleId: string; definition?: an
   if (data.stickyBy !== undefined) upd.stickyBy = data.stickyBy || null;
   const out = await db.experiment.update({ where: { id }, data: upd });
   await audit(e, user, 'experiment.change', { rule: data.ruleId ? changes[data.ruleId]?.name ?? data.ruleId : undefined, removed: !!data.remove });
-  return out;
+  return (await shown([out], user))[0];
 }
 
 // ---------------------------------------------------------------- backtest

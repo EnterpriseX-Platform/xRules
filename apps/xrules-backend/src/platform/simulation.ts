@@ -14,7 +14,7 @@ import { Worker } from 'node:worker_threads';
 import { prisma } from '../config/database.js';
 import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
-import { assertViewItem, hiddenIn, onlySeen } from '../services/view.js';
+import { assertViewItem, assertViewRows, hiddenIn, onlySeen } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { enqueue, registerHandler, heartbeat } from './queue.js';
 import { mayRunTests } from './reach-out.js';
@@ -587,7 +587,7 @@ const sw0 = (s: any) => (Array.isArray(s?.swaps) ? s.swaps[0] : s?.swaps) || {};
 const headline = (s: any) => ({ aRate: s.A?.approvalRate, bRate: s.B?.approvalRate, rates: (s.versions || [s.A, s.B]).map((v: any) => v?.approvalRate ?? null), ad: sw0(s).approvedToDeclined, da: sw0(s).declinedToApproved, rowsPerSecond: s.speed?.rowsPerSecond });
 export async function get(id: string, user: AuthUser) { return view(await runFor(id, user)); }
 export async function swaps(id: string, user: AuthUser, dir: 'ad' | 'da', vs?: number) {
-  await runFor(id, user);
+  await assertViewRows(await runFor(id, user), user);
   const rows = await prisma.bulkRunRow.findMany({ where: { runId: id, status: dir === 'ad' ? 'SWAP_AD' : 'SWAP_DA' }, orderBy: { idx: 'asc' }, take: 400, select: { idx: true, input: true, output: true } });
   return rows.map(r => ({ row: r.idx + 1, input: r.input, ...(r.output as any) })).filter(r => !vs || (r.vs ?? 1) === vs - 1).slice(0, 100);   // vs is the version's number (2 = the second); kept 0-based
 }

@@ -12,7 +12,7 @@ import type { ServedPlan } from './served.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertProjectAccess } from '../services/_access.js';
-import { assertViewItem, mayViewIds } from '../services/view.js';
+import { assertViewItem, assertViewRows, mayViewIds, onlySeen } from '../services/view.js';
 import { assertRuleChange } from '../services/edit-any.js';
 import { rehearse } from './reach-out.js';
 import type { AuthUser } from '../middleware/auth.js';
@@ -83,8 +83,8 @@ export async function numbers(topicId: string, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
   await assertProjectAccess(t.projectId, user); await assertViewItem('topic', t.id, user);
   const base = await baseDefinitions(t);
-  const rules = await prisma.rule.findMany({ where: { topicId: t.id }, select: { id: true, name: true, type: true, definition: true }, orderBy: { name: 'asc' } });
-  const out = rules.map(r => {
+  const rules = await prisma.rule.findMany({ where: { topicId: t.id }, select: { id: true, projectId: true, name: true, type: true, definition: true }, orderBy: { name: 'asc' } });
+  const out = (await onlySeen('rule', rules, user)).map(r => {               // a scorecard of the product follows Models
     const def = base.overrides[r.id] ?? r.definition;
     const items: any[] = [];
     for (const x of texts(def)) {
@@ -335,7 +335,7 @@ export async function compare(id: string, index: number, user: AuthUser) {
   const s = await load(id, user); const c = s.config as any as OptimiseConfig; const r: any = s.result;
   const pt = r?.points?.[index]; if (!pt) throw new NotFoundError('Candidate');
   const t = await prisma.topic.findFirst({ where: { id: c.topicId, projectId: s.projectId } }); if (!t) throw new NotFoundError('Product');
-  await assertViewItem('dataset', (await dataSetOf(t.projectId, c.dataset)).id, user);
+  await assertViewRows({ projectId: t.projectId, source: { kind: 'dataset', dataset: (await dataSetOf(t.projectId, c.dataset)).slug } }, user);
   const rows = await loadRows(t.projectId, c.dataset, c.sample);
   const base = await baseDefinitions(t);
   const left = new Set<string>();

@@ -4,7 +4,8 @@
 //   one item await assertViewItem('flow', id, user)                                          403
 // A person in no team, an organization without teams and a run without a person (an API key, a background job) are not
 // limited here. What a run reaches (platform/scope, platform/runner) never asks this: a flow may use what its caller cannot see. But a run
-// on recorded calls, on a data set or on kept versions gives them back in its result: whoever starts one needs View on what it reads.
+// on recorded calls, on a data set or on kept versions gives them back in its result: whoever starts one needs View on what it reads,
+// and whoever reads the rows of a run that somebody else started needs it too (assertViewRows).
 import { prisma } from '../config/database.js';
 import { ForbiddenError } from '../utils/errors.js';
 import { assertProjectAccess } from './_access.js';
@@ -102,6 +103,8 @@ export async function runsSeen(projectIds: string[], user?: AuthUser | null): Pr
   const { hidden, products } = await runEyes(projectIds, user); if (!hidden.length) return {};
   return { AND: [{ OR: [{ ruleId: { not: null, notIn: hidden } }, { ruleId: null, flowId: { not: null, notIn: hidden } }, { flow: { topicId: { in: products } } }, ...products.map(id => ({ lineage: { path: ['topicId'], equals: id } }))] }] };
 }
+/** What answers about one run load of the flow or rule behind it: who sees the call through its product may not open those, so never their content. */
+export const BY_NAME = { flow: { select: { id: true, slug: true, name: true, projectId: true } }, rule: { select: { id: true, slug: true, name: true, projectId: true } } } as const;
 /** One recorded run. */
 export async function assertViewRun(e: { ruleId?: string | null; flowId?: string | null; lineage?: unknown }, user?: AuthUser | null) {
   const about = (e.lineage as any)?.topicId || (e.flowId && (await prisma.flow.findUnique({ where: { id: e.flowId }, select: { topicId: true } }))?.topicId);
@@ -124,6 +127,33 @@ export async function assertViewItem(kind: Seen | 'decision_flow', id: string, u
   const k = kind === 'decision_flow' ? 'flow' : kind;
   if (!(await mayViewIds(k, [id], user))(id)) throw new ForbiddenError(`Your team cannot view this ${NAME[k]}`);
 }
+// ---------------------------------------------------------------- the rows of a run
+/** A bulk run, a simulation or a try on a data set, as far as it matters here: who started it and where its rows came from. */
+export interface RowsOf { projectId: string; createdBy?: string | null; source?: any }
+export const startedBy = (run: { createdBy?: string | null }, user: AuthUser) => !!run.createdBy && [user.email, user.userId].includes(run.createdBy);
+/** The item the rows were read from; no id = it is gone. Null: rows that were typed in or uploaded belong to the run alone. */
+async function rowsFrom({ projectId, source }: RowsOf): Promise<{ kind: Seen; id?: string | null } | null> {
+  const s = source || {}; const kind = s.kind || (s.dataset ? 'dataset' : '');
+  if (kind === 'dataset') {
+    const kept = s.snapshotId && await prisma.datasetSnapshot.findUnique({ where: { id: String(s.snapshotId) }, select: { datasetId: true } });
+    return { kind: 'dataset', id: kept?.datasetId ?? (await (await import('../data/datasets-runtime.js')).findDataset(projectId, String(s.dataset ?? '')).catch(() => null))?.id };
+  }
+  if (kind === 'executions') return { kind: 'flow', id: (await (await import('../platform/bulk.js')).pastRunsOf(projectId, s).catch(() => null))?.flowId };
+  if (kind === 'traffic') return { kind: 'topic', id: s.topicId };
+  if (kind === 'sql') return { kind: 'connection', id: (await prisma.connection.findFirst({ where: { projectId, slug: String(s.connection ?? '') }, select: { id: true } }))?.id };
+  return null;
+}
+/** What keeps the person from the rows of this run, null = nothing does. Who started a run reads its rows; the others need View on their source. */
+async function rowsClosed(run: RowsOf, user?: AuthUser | null): Promise<Seen | null> {
+  if (!user || startedBy(run, user) || !(await isLimited(run.projectId, user))) return null;
+  const from = await rowsFrom(run); return !from || (from.id && (await mayViewIds(from.kind, [from.id], user))(from.id)) ? null : from.kind;
+}
+export const mayViewRows = async (run: RowsOf, user?: AuthUser | null): Promise<boolean> => !(await rowsClosed(run, user));
+/** For every answer that holds rows of a run. Its figures (totals, outcomes, rates) stay open to whoever may view what it ran. */
+export async function assertViewRows(run: RowsOf, user?: AuthUser | null) {
+  const kind = await rowsClosed(run, user); if (kind) throw new ForbiddenError(`Your team cannot view the rows of this run: they come from a ${NAME[kind]} it may not see`);
+}
+
 /** May the person see one of these areas of a project (null, undefined = no product)? */
 export async function maySeeAny(projectId: string, user: AuthUser | null | undefined, areas: Area[], ctx: Where = {}): Promise<boolean> { const see = await eyes([projectId], user); return !see || see.any(projectId, areas, ctx); }
 /** Does a team limit what this person sees here? People in no team, and everybody where there are no teams, see all of it. */
