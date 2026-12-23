@@ -224,7 +224,7 @@ for (const between of ['a step', 'a setting of the product'] as const) test(`a c
   const { ann, paul } = await product({ q: 'return { q: 1 }', y: calls_ }); draft('calc', 'return { x: 5 }'); draft('y', 'return { y: (await DR.solve("calc", input)).x + 1 }');
   if (between === 'a step') draft('q', 'return { q: 2 }'); else get('topic', 't1').settings = { noReason: { outcome: 'Refer' } };
   kase('k', 'topic', 't1', [eq('y', 6), between === 'a step' ? eq('q', 2) : eq('outcome', 'Refer')]); assert.equal((await run('topic', 't1')).passed, 1, JSON.stringify(get('testCase', 'k').lastResult.checks));
-  await send('calc', ann); await send(...(between === 'a step' ? ['q', ann] as const : ['t1', ann, 'topic'] as const)); await send('y', ann);
+  await send('calc', ann); await (between === 'a step' ? send('q', ann) : send('t1', ann, 'topic')); await send('y', ann);
   for (let left = db('reviewRequest').filter(x => x.status === 'PENDING'); left.length; left = left.filter(x => x.status === 'PENDING')) {
     const open: any[] = []; for (const r of left) if (!(await blocks(r.id, paul)).length) open.push(r); assert.ok(open.length, JSON.stringify(await Promise.all(left.map(async r => [r.targetId, await blocks(r.id, paul)])))); await gov.decide(open[0].id, 'APPROVED', undefined, paul);
   }
