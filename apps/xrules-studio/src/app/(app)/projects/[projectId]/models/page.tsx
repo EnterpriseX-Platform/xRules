@@ -33,8 +33,7 @@ export default function ModelsPage() {
         rows={rows}
         isLoading={isLoading}
         hrefFor={(m: any) => `/p/${projectId}/models/${m.id}`}
-        emptyText={isSuccess ? 'No models yet. Register one, train it or import a PMML file, then use it as a step of a product' : 'The models could not be read'}
-        emptyCta={isSuccess && mayEdit ? <Btn kind="tertiary" onClick={() => setShowCreate(true)}>Register model</Btn> : undefined}
+        emptyText={isSuccess ? 'No models yet' : 'The models could not be read'}
         columns={[
           {
             header: 'Model',
@@ -47,7 +46,7 @@ export default function ModelsPage() {
           { header: 'Type',    cell: (m: any) => <Pill tone={MODEL_TONE[m.type?.toUpperCase()] || 'subtle'}>{m.type?.toUpperCase()}</Pill> },
           { header: 'Status',  cell: (m: any) => <StatusPill status={m.status} /> },
           ...((rows as any[]).some((m: any) => m.type?.toUpperCase() === 'ML') ? [{ header: 'Health', cell: (m: any) => m.type?.toUpperCase() === 'ML' ? <HealthLight h={healthOf(m.health)} /> : <span className="text-[13px] text-[#6f6f6f]">Not tracked</span> }] : []),
-          { header: 'Version', cell: (m: any) => <span className="font-mono text-xs text-subtle tabular-nums">{m.version}</span>, align: 'right' },
+          { header: 'Version', cell: (m: any) => <span className="text-[14px] text-[#525252] tabular-nums">{m.version}</span>, align: 'right' },
           ...(mayEdit ? [{
             header: 'Action', align: 'right' as const,
             cell: (m: any) => (

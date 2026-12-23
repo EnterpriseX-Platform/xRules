@@ -1,7 +1,7 @@
 'use client';
 import { appLocale } from '@/lib/locale';
 // The one Carbon data table for every list in the studio (docs/ui-foundation.md › Lists).
-//  - toolbar over the table: search on the left; the page's create button, Filter and ⋮ (Save view, Collections, Columns, Export) on the right
+//  - toolbar over the table: search on the left; Filter and ⋮ (Save view, Collections, Columns, Export) on the right. The page's create button is in its PageHead
 //  - column headers (Excel-style): sort, filter (checklist with search, or a range for numbers and dates),
 //    group by this column, hide; a filter mark on filtered columns, sort/filter marks on hover
 //  - active filters as tags with Clear all and "N of M"; batch bar replaces the toolbar while rows are selected;
@@ -21,7 +21,7 @@ import { Modal, SearchBox } from '@/components/pipeline/ui';
 import { FilterPanel } from './FilterPanel';
 import { pageNumbers } from '@/lib/page-numbers';
 import { valueWord } from '@/lib/kinds';
-import { BulkBar, SelectBox, useSelection, OverflowMenu } from './frame';
+import { BulkBar, Empty, SelectBox, useSelection, OverflowMenu } from './frame';
 import { toastChanged } from '@/lib/listRemove';
 
 export interface GLColumn<T> {
@@ -56,11 +56,10 @@ function useUrlState(listKey: string) {
   return { get, set };
 }
 
-export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, hrefFor, onRowClick, isLoading, emptyText = 'Nothing here yet', emptyCta, groupDefault = 'product', primary, rowActions, bulkActions = [], server, defaultSort, activeId, closedGroups }: {
+export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, hrefFor, onRowClick, isLoading, emptyText = 'Nothing here yet', emptyCta, groupDefault = 'product', rowActions, bulkActions = [], server, defaultSort, activeId, closedGroups }: {
   listKey: 'rules' | 'flows' | 'apis' | 'scorecards' | 'products' | 'tests' | 'approvals' | 'releases' | 'executions' | 'audit' | 'alerts' | 'decisions' | 'users';
   tagKind?: 'rule' | 'flow' | 'api' | 'product';
   rows: T[]; columns: GLColumn<T>[]; hrefFor?: (row: T) => string | undefined; onRowClick?: (row: T) => void; isLoading?: boolean; emptyText?: string; emptyCta?: React.ReactNode; groupDefault?: GroupBy;
-  primary?: React.ReactNode;
   rowActions?: (row: T) => { label: string; onClick?: () => void; href?: string; danger?: boolean; hidden?: boolean }[];
   bulkActions?: { label: string; onClick: (rows: T[]) => void }[];
   /** server paging: rows are one page; total counts all matching. The state (q, sort, dir, page, size, filters) is in the URL under `${listKey}.` */
@@ -200,7 +199,6 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
     <div className="relative flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mb-4">
       <SearchBox value={search} onChange={setSearch} className="flex-1 basis-[280px]" />
       <div className="flex flex-wrap items-center gap-2">
-      {primary}
       {filterable.length > 0 && <button type="button" ref={filterBtn} aria-haspopup="dialog" aria-expanded={filterOpen} onClick={() => setFilterOpen(o => !o)}
         className={`h-9 px-3.5 flex items-center gap-2 rounded border text-[13px] ${active.length ? 'border-[#0f62fe] bg-[#edf5ff] text-[#0043ce]' : 'border-[#c6c6c6] bg-white text-[#161616] hover:bg-[#f4f4f4]'}`}>
         <FilterIcon aria-hidden className="h-4 w-4 text-[#0f62fe]" />Filter{active.length > 0 && <span className="tabular-nums">({active.length})</span>}</button>}
@@ -291,7 +289,7 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
           </tr></thead>
           <tbody>
             {isLoading && [0, 1, 2].map(i => <tr key={i}><td colSpan={nCols} className="h-10 border-t border-[#e0e0e0]"><div className="h-3 w-1/3 bg-[#e0e0e0] ml-4" /></td></tr>)}
-            {!isLoading && !paged.length && <tr><td colSpan={nCols} className="py-10 text-center"><div className="text-[16px] text-[#161616] mb-4">{rows.length || (server && server.total) || q || filters.length ? 'No items match these filters' : emptyText}</div>{rows.length || q || filters.length ? <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={clearAll}>Clear filters</button> : emptyCta && <div className="flex justify-center">{emptyCta}</div>}</td></tr>}
+            {!isLoading && !paged.length && <tr><td colSpan={nCols}><Empty action={rows.length || q || filters.length ? <button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={clearAll}>Clear filters</button> : emptyCta}>{rows.length || (server && server.total) || q || filters.length ? 'No items match these filters' : emptyText}</Empty></td></tr>}
             {!isLoading && groups.map(g => (
               <GroupRows key={g.key || '_'} g={g} cols={nCols} closed={!!closed[g.key]} toggle={() => setClosed(c => ({ ...c, [g.key]: !c[g.key] }))}>
                 {g.items.map(r => { const href = hrefFor?.(r); const go = onRowClick ? () => onRowClick(r) : href ? () => router.push(href) : undefined; return (

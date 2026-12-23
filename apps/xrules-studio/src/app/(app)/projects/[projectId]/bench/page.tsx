@@ -5,10 +5,12 @@
 import { useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { Gauge, Play, AlertCircle } from 'lucide-react';
-import { PageContent, PageHeader } from '@/components/layout/AppShell';
+import { Btn, Notice, PageHead, Panel, Table, Td, TextArea } from '@/components/pipeline/ui';
+import { Empty } from '@/components/ui/frame';
 import { rulesApi, executeApi } from '@/lib/api';
 import { Select } from '@/components/ui/Select';
+
+const LABEL = 'block text-[12px] text-[#525252] mb-1.5';
 
 interface Result { ms: number; ok: boolean; error?: string }
 
@@ -62,166 +64,62 @@ export default function BenchPage() {
   const failed = results.filter(r => !r.ok).length;
 
   return (
-    <PageContent>
-      <PageHeader
-        title="Speed test"
-        stats={[
-          { label: 'Rules',    value: rules.length },
-          { label: 'Last run', value: results.length },
-        ]}
-      />
-
-      <div className="grid gap-3 lg:grid-cols-[360px_1fr]">
-        {/* SETTINGS */}
-        <div className="card p-3 space-y-4">
-          <div className="flex items-center gap-2">
-            <Gauge className="h-3.5 w-3.5 text-accent" />
-            <span className="label-section">Settings</span>
-          </div>
-
-          <div>
-            <label className="label-section block mb-1.5">Rule</label>
-            <Select
-              className="input w-full"
-              value={ruleId}
-              onChange={(e) => setRuleId(e.target.value)}
-            >
-              <option value="">— pick a rule —</option>
-              {rules.map((r: any) => (
-                <option key={r.id} value={r.id}>
-                  [{r.type.replace('_', ' ').toLowerCase()}] {r.name}
-                </option>
-              ))}
-            </Select>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
+    <div className="page-pad">
+      <PageHead title="Speed test" stats={[{ label: 'Rules', value: rules.length }, { label: 'Last run', value: results.length }]}
+        primary={<Btn disabled={running || !ruleId} onClick={run}>{running ? `Running… ${progress}/${iterations}` : 'Run benchmark'}</Btn>} />
+      <div className="space-y-4">
+        <Panel title="Settings">
+          <div className="grid gap-4 md:grid-cols-3 max-w-[960px]">
             <div>
-              <label className="label-section block mb-1.5">Iterations</label>
-              <input
-                type="number"
-                className="input w-full"
-                min={1} max={10000} step={10}
-                value={iterations}
-                onChange={(e) => setIterations(Number(e.target.value))}
-              />
+              <label htmlFor="sp-rule" className={LABEL}>Rule</label>
+              <Select id="sp-rule" className="w-full" value={ruleId} onChange={(e) => setRuleId(e.target.value)}>
+                <option value="">— pick a rule —</option>
+                {rules.map((r: any) => <option key={r.id} value={r.id}>[{r.type.replace('_', ' ').toLowerCase()}] {r.name}</option>)}
+              </Select>
             </div>
             <div>
-              <label className="label-section block mb-1.5">Concurrency</label>
-              <input
-                type="number"
-                className="input w-full"
-                min={1} max={32}
-                value={concurrency}
-                onChange={(e) => setConcurrency(Number(e.target.value))}
-              />
-              <div className="font-mono text-[9px] text-subtle mt-0.5">parallel workers in browser</div>
+              <label htmlFor="sp-iter" className={LABEL}>Iterations</label>
+              <input id="sp-iter" type="number" className="input w-full" min={1} max={10000} step={10} value={iterations} onChange={(e) => setIterations(Number(e.target.value))} />
             </div>
+            <div>
+              <label htmlFor="sp-conc" className={LABEL}>Concurrency (parallel workers in browser)</label>
+              <input id="sp-conc" type="number" className="input w-full" min={1} max={32} value={concurrency} onChange={(e) => setConcurrency(Number(e.target.value))} />
+            </div>
+            <div className="md:col-span-3"><TextArea id="sp-input" label="Input JSON" rows={6} value={input} onChange={setInput} /></div>
           </div>
+          {error && <div className="mt-4"><Notice kind="error">{error}</Notice></div>}
+        </Panel>
 
-          <div>
-            <label className="label-section block mb-1.5">Input JSON</label>
-            <textarea
-              className="input w-full font-mono text-xs h-32"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-            />
-          </div>
-
-          {error && (
-            <div className="pill pill-danger flex items-center gap-1.5">
-              <AlertCircle className="h-3 w-3" /> {error}
-            </div>
+        {!running && results.length === 0 && <Empty boxed>No results yet</Empty>}
+        {running && (
+          <Panel title="Progress" actions={<span className="text-[14px] tabular-nums">{progress} / {iterations}</span>}>
+            <div className="h-2 bg-[#e0e0e0]"><div className="h-2 bg-[#0f62fe]" style={{ width: `${(progress / iterations) * 100}%` }} /></div>
+          </Panel>
+        )}
+        {results.length > 0 && <>
+          <Table head={['Count', 'OK', 'Failed', 'QPS', 'Mean ms', 'Stddev', 'Min ms', 'p50 ms', 'p95 ms', 'p99 ms', 'Max ms'].map(label => ({ label, right: true }))}>
+            <tr>
+              {[results.length, results.length - failed].map((v, i) => <Td key={i} className="text-right">{v}</Td>)}
+              <Td className={`text-right ${failed > 0 ? 'text-[#da1e28]' : ''}`}>{failed}</Td>
+              {[stats.qps.toFixed(1), ...[stats.mean, stats.std, stats.min, stats.p50, stats.p95, stats.p99, stats.max].map(v => v.toFixed(2))].map((v, i) => <Td key={i} className="text-right">{v}</Td>)}
+            </tr>
+          </Table>
+          <Panel title="Distribution"><Histogram values={results.filter(r => r.ok).map(r => r.ms)} /></Panel>
+          {failed > 0 && (
+            <Panel title={`Errors (${failed})`}>
+              <div className="space-y-1 max-h-40 overflow-y-auto text-[13px]">
+                {results.filter(r => !r.ok).slice(0, 50).map((r, i) => <div key={i} title={r.error} className="text-[#da1e28] truncate tabular-nums">{r.ms.toFixed(1)} ms · {r.error}</div>)}
+              </div>
+            </Panel>
           )}
-
-          <button
-            className="btn-primary w-full disabled:opacity-50"
-            disabled={running || !ruleId}
-            onClick={run}
-          >
-            <Play className="h-3.5 w-3.5" />
-            {running ? `Running… ${progress}/${iterations}` : 'Run benchmark'}
-          </button>
-        </div>
-
-        {/* RESULTS */}
-        <div className="space-y-3">
-          {!running && results.length === 0 && (
-            <div className="card p-12 text-center">
-              <Gauge className="h-12 w-12 mx-auto text-subtle/40 mb-3" />
-              <div className="text-sm text-subtle">No results yet — run a benchmark to see latency stats.</div>
-            </div>
-          )}
-
-          {running && (
-            <div className="card p-3">
-              <div className="flex items-center justify-between mb-2">
-                <span className="label-section">Progress</span>
-                <span className="font-mono text-xs tabular-nums">{progress} / {iterations}</span>
-              </div>
-              <div className="h-2 bg-muted rounded overflow-hidden">
-                <div className="h-full bg-accent transition-all" style={{ width: `${(progress / iterations) * 100}%` }} />
-              </div>
-            </div>
-          )}
-
-          {results.length > 0 && (
-            <>
-              <div className="grid grid-cols-3 md:grid-cols-6 gap-2">
-                <Stat label="count">{results.length}</Stat>
-                <Stat label="ok">{results.length - failed}</Stat>
-                <Stat label="failed" tone={failed > 0 ? 'danger' : undefined}>{failed}</Stat>
-                <Stat label="qps">{stats.qps.toFixed(1)}</Stat>
-                <Stat label="mean ms">{stats.mean.toFixed(2)}</Stat>
-                <Stat label="stddev">{stats.std.toFixed(2)}</Stat>
-              </div>
-              <div className="grid grid-cols-3 md:grid-cols-5 gap-2">
-                <Stat label="min ms">{stats.min.toFixed(2)}</Stat>
-                <Stat label="p50 ms">{stats.p50.toFixed(2)}</Stat>
-                <Stat label="p95 ms" tone="warn">{stats.p95.toFixed(2)}</Stat>
-                <Stat label="p99 ms" tone="warn">{stats.p99.toFixed(2)}</Stat>
-                <Stat label="max ms">{stats.max.toFixed(2)}</Stat>
-              </div>
-
-              <div className="card p-3">
-                <span className="label-section block mb-2">Distribution</span>
-                <Histogram values={results.filter(r => r.ok).map(r => r.ms)} />
-              </div>
-
-              {failed > 0 && (
-                <div className="card p-3">
-                  <span className="label-section block mb-2">Errors ({failed})</span>
-                  <div className="space-y-1 max-h-40 overflow-y-auto">
-                    {results.filter(r => !r.ok).slice(0, 50).map((r, i) => (
-                      <div key={i} className="font-mono text-[10px] text-danger truncate">
-                        {r.ms.toFixed(1)}ms · {r.error}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-        </div>
+        </>}
       </div>
-    </PageContent>
-  );
-}
-
-function Stat({ label, children, tone }: { label: string; children: React.ReactNode; tone?: 'warn' | 'danger' }) {
-  const cls = tone === 'danger' ? 'text-danger'
-            : tone === 'warn'   ? 'text-warn'
-            : '';
-  return (
-    <div className="border border-border rounded p-2 bg-surface">
-      <div className="label-section text-[9px]">{label}</div>
-      <div className={`mt-0.5 font-mono text-base font-medium tabular-nums ${cls}`}>{children}</div>
     </div>
   );
 }
 
 function Histogram({ values }: { values: number[] }) {
-  if (values.length === 0) return <div className="text-xs text-subtle">no data</div>;
+  if (values.length === 0) return <div className="text-[14px] text-[#525252]">No data</div>;
   const sorted = [...values].sort((a, b) => a - b);
   const min = sorted[0];
   const max = sorted[sorted.length - 1];
@@ -239,15 +137,15 @@ function Histogram({ values }: { values: number[] }) {
         {buckets.map((b, i) => (
           <div
             key={i}
-            className="flex-1 bg-accent/70 hover:bg-accent transition-colors"
+            className="flex-1 bg-[#0f62fe]"
             style={{ height: `${(b / peak) * 100}%` }}
             title={`${b} samples`}
           />
         ))}
       </div>
-      <div className="flex justify-between font-mono text-[9px] text-subtle mt-1">
-        <span>{min.toFixed(1)}ms</span>
-        <span>{max.toFixed(1)}ms</span>
+      <div className="flex justify-between text-[12px] text-[#525252] tabular-nums mt-1">
+        <span>{min.toFixed(1)} ms</span>
+        <span>{max.toFixed(1)} ms</span>
       </div>
     </div>
   );

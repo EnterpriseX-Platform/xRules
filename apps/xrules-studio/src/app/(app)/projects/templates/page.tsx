@@ -22,9 +22,9 @@ export default function TemplateGallery() {
   });
   return (
     <PageContent>
-      <PageHead title="Start from a template" actions={<Link href="/projects/import" className="h-10 px-4 inline-flex items-center text-[14px] text-[#0f62fe] hover:underline">Import rules</Link>} />
+      <PageHead title="Start from a template" actions={<Link href="/projects/import" className="h-9 px-3.5 rounded inline-flex items-center text-[13px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">Import rules</Link>} />
       {err && <div className="mb-4"><Notice kind="error">{err}</Notice></div>}
-      <div className="tiles" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))' }}>
+      <div className="tiles" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 320px), 1fr))' }}>
         {list.map(t => {
           const m = made[t.key]; const busy = create.isPending && create.variables === t.key;
           return (

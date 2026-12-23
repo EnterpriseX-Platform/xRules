@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { PageHead, Table, Td, Tag, Btn, fmtTime, cronText } from '@/components/pipeline/ui';
 import { useCan, useCanFlow } from '@/lib/perms';
-import { Status } from '@/components/ui/frame';
+import { Empty, Status } from '@/components/ui/frame';
 
 export default function DataFlowsPage() {
   const { projectId } = useParams<{ projectId: string }>();
@@ -29,8 +29,8 @@ export default function DataFlowsPage() {
     <div className="page-pad">
       <PageHead title="Data flows" status={failed > 0 && <Status tone="fail">{failed} failed in the latest run</Status>}
         primary={mayEdit && <Btn onClick={() => create.mutate()} disabled={create.isPending}>New data flow</Btn>} />
-      <Table head={['Name', 'Source → target', 'Schedule', 'Last run', 'Rows', 'Next run', '']}
-        empty={flows && !flows.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No data flows yet. A data flow fills a data set from a connection, on a schedule{mayEdit && <Btn kind="tertiary" className="mt-3" onClick={() => create.mutate()} disabled={create.isPending}>New data flow</Btn>}</div> : null}>
+      <Table head={['Name', 'Source → target', 'Schedule', 'Last run', { label: 'Rows', right: true }, 'Next run', '']}
+        empty={flows && !flows.length ? <Empty>No data flows yet</Empty> : null}>
         {(flows || []).map(f => (
           <tr key={f.id} className="hover:bg-[#e8e8e8] cursor-pointer" onClick={() => router.push(`/p/${projectId}/data-flows/${f.id}`)}>
             <Td><span title={f.slug}>{f.name}</span>{f.status !== 'published' && <span className="text-[#525252]"> · draft</span>}</Td>
@@ -38,7 +38,7 @@ export default function DataFlowsPage() {
             <Td><span title={f.schedule?.cron || ''}>{cronText(f.schedule?.cron)}</span>{f.schedule?.events?.length ? <span className="text-[12px] text-[#525252]"> · {f.schedule.events.join(', ')}</span> : null}</Td>
             <Td>{f.lastRun ? <div className="flex flex-col py-1"><span>{f.lastRun.state === 'COMPLETED' ? <Tag tone="green">Succeeded</Tag> : f.lastRun.state === 'ERROR' ? <Tag tone="red">Failed</Tag> : <Tag tone="blue">{f.lastRun.state.toLowerCase()}</Tag>}</span>
               <span className={`text-[12px] mt-0.5 whitespace-nowrap ${f.lastRun.state === 'ERROR' ? 'text-[#a2191f]' : 'text-[#525252]'}`}>{f.lastRun.state === 'ERROR' ? f.lastRun.error?.slice(0, 60) : `${fmtTime(f.lastRun.at)}${f.lastRun.ms != null ? ` · ${(f.lastRun.ms / 1000).toFixed(1)} s` : ''}`}</span></div> : '—'}</Td>
-            <Td mono>{f.lastRun?.rows?.toLocaleString() ?? '—'}{f.lastRun?.rejected ? <span className="text-[#8a3800]"> (rejected {f.lastRun.rejected})</span> : null}</Td>
+            <Td mono className="text-right">{f.lastRun?.rows?.toLocaleString() ?? '—'}{f.lastRun?.rejected ? <span className="text-[#8a3800]"> (rejected {f.lastRun.rejected})</span> : null}</Td>
             <Td>{fmtTime(f.nextRunAt)}</Td>
             <Td>{mayRun && <button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e0e0e0] disabled:opacity-40" disabled={f.status !== 'published' || run.isPending} onClick={e => { e.stopPropagation(); run.mutate(f.id); }}>Run</button>}</Td>
           </tr>

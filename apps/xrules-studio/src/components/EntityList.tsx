@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ChevronRight } from 'lucide-react';
 import { StatusPill, Pill } from './ui/Pill';
+import { Empty } from './ui/frame';
 
 export interface Column<T> {
   header: string;
@@ -44,12 +45,9 @@ export function EntityTable<T extends { id: string }>({
             <tr><td colSpan={columns.length + 1} className="h-12" /></tr>
           )}
           {!isLoading && rows.length === 0 && (
-            <tr><td colSpan={columns.length + 1} className="py-12">
-              <div className="max-w-md mx-auto text-center">
-                <div className="text-[16px] text-[#161616] mb-4">{emptyText || 'Nothing here yet'}</div>
-                {/* no explanation under an empty list; the button says what to do */}
-                {emptyCta && <div className="flex justify-center">{emptyCta}</div>}
-              </div>
+            <tr><td colSpan={columns.length + 1}>
+              {/* no explanation under an empty list; the button says what to do */}
+              <Empty action={emptyCta}>{emptyText || 'Nothing here yet'}</Empty>
             </td></tr>
           )}
           {rows.map((row, i) => {

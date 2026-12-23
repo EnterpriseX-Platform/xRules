@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { SchedulePicker } from '@/components/pipeline/SchedulePicker';
 import { PageHead, Table, Td, Tag, Btn, Input, Panel, fmtTime, cronText, Modal } from '@/components/pipeline/ui';
+import { Empty } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useCan, useCanFlow } from '@/lib/perms';
 import { useProject } from '@/lib/store';
@@ -45,14 +46,14 @@ export default function TriggersPage() {
           </div>
         </Modal>
       )}
-      <Table head={['Name', 'Starts on', 'Status', 'Last run', '']} empty={!rows.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No triggers yet. A trigger starts a flow on a schedule, on a call or on an event{mayEdit && <Btn kind="tertiary" className="mt-3" onClick={() => setOpen(true)}>New trigger</Btn>}</div> : null}>
+      <Table head={['Name', 'Starts on', 'Status', 'Last run', '']} empty={!rows.length ? <Empty>No triggers yet</Empty> : null}>
         {rows.map((t: any) => (
           <tr key={t.id} className="hover:bg-[#e8e8e8] cursor-pointer" onClick={() => router.push(t.type === 'kafka' ? eventPage(t.id) : projectId.startsWith('_') ? (t.kind === 'data' ? `/data-sets/syncs/${t.id}` : `/triggers/${t.id}`) : (t.kind === 'data' ? `/p/${projectId}/data-flows/${t.id}` : `/p/${projectId}/flows/${t.id}`))}>
-            <Td><span title={t.slug}>{t.name}</span></Td>
-            <Td>{TYPE[t.type] || t.type}{t.cron && <span className="text-[#525252]"> · {cronText(t.cron)}</span>}{t.webhookPath && <span className="font-mono text-[12px] text-[#525252]"> · POST {t.webhookPath}</span>}{t.topic && <span className="font-mono text-[12px] text-[#525252]"> · {t.topic}</span>}</Td>
+            <Td className="max-w-[260px] truncate"><span title={t.slug}>{t.name}</span></Td>
+            <Td className="max-w-[340px]"><div className="truncate" title={t.webhookPath || t.topic || undefined}>{TYPE[t.type] || t.type}{t.cron && <span className="text-[#525252]"> · {cronText(t.cron)}</span>}{t.webhookPath && <span className="font-mono text-[12px] text-[#525252]"> · POST {t.webhookPath}</span>}{t.topic && <span className="font-mono text-[12px] text-[#525252]"> · {t.topic}</span>}</div></Td>
             <Td>{t.status === 'published' ? (t.enabled ? <Tag tone="green">Enabled</Tag> : <Tag>Disabled</Tag>) : <Tag>Draft</Tag>}</Td>
             <Td>{t.last ? <span className="flex items-center gap-2">{t.last.ok ? <Tag tone="green">Succeeded</Tag> : <Tag tone="red">Failed</Tag>}<span className="text-[12px] text-[#525252]">{fmtTime(t.last.at)}</span></span> : '—'}</Td>
-            <Td>{mayRun(t) && <button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e0e0e0] disabled:opacity-40" disabled={t.status !== 'published'} onClick={e => { e.stopPropagation(); run.mutate(t.id); }}>Run now</button>}</Td>
+            <Td className="text-right">{mayRun(t) && <button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e0e0e0] disabled:opacity-40" disabled={t.status !== 'published'} onClick={e => { e.stopPropagation(); run.mutate(t.id); }}>Run now</button>}</Td>
           </tr>
         ))}
       </Table>

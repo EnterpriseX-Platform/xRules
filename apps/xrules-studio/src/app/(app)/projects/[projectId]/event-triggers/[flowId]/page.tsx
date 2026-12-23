@@ -10,7 +10,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { namesOf } from '@/lib/pick';
 import { NoView, notYours } from '@/components/layout/NoView';
-import { PageHead, Table, Td, Tag, Btn, Input, Panel, Tabs, Notice, fmtTime } from '@/components/pipeline/ui';
+import { PageHead, Table, Td, Tag, Btn, Input, Panel, Notice, fmtTime } from '@/components/pipeline/ui';
+import { Empty, TabRow } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { GoLive } from '@/components/GoLive';
 import { sendsEvents, useCan, usePerms } from '@/lib/perms';
@@ -67,13 +68,12 @@ export default function EventTriggerPage() {
 
   return (
     <div className="page-pad">
-      <div className="text-[13px] mb-2"><Link href={back} className="text-[#0f62fe] hover:underline">Triggers</Link></div>
-      <PageHead title={flow.name} sub={<span className="font-mono text-[12px]">{flow.slug} · v{flow.version}</span>}
+      <PageHead title={flow.name} sub={<><Link href={back} className="text-[#0f62fe] hover:underline">Triggers</Link> · {flow.slug} · v{flow.version}</>}
         actions={<>
-          {canEdit && <button className="h-10 px-4 text-[14px] border border-[#8d8d8d] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d] disabled:border-[#e0e0e0]" disabled={!dirty || save.isPending} onClick={() => save.mutate()}>Save</button>}
-          <Link href={projectId.startsWith('_') ? `/triggers/${flowId}` : `/p/${projectId}/flows/${flowId}`} className="h-10 px-4 text-[14px] border border-[#8d8d8d] hover:bg-[#e8e8e8] inline-flex items-center">Open flow</Link>
-          {(maySubmit || pending) && <GoLive targetType="decision_flow" targetId={flowId} reviewState={flow.reviewState} disabled={dirty} onPublish={() => publish.mutate()} publishing={publish.isPending} publishLabel={`Publish v${flow.version + 1}`} invalidate={[['flow', flowId]]} />}
-        </>} />
+          <Link href={projectId.startsWith('_') ? `/triggers/${flowId}` : `/p/${projectId}/flows/${flowId}`} className="h-9 px-3.5 rounded text-[13px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline inline-flex items-center">Open flow</Link>
+          {canEdit && <Btn kind="tertiary" disabled={!dirty || save.isPending} onClick={() => save.mutate()}>Save</Btn>}
+        </>}
+        primary={(maySubmit || pending) && <GoLive targetType="decision_flow" targetId={flowId} reviewState={flow.reviewState} disabled={dirty} onPublish={() => publish.mutate()} publishing={publish.isPending} publishLabel={`Publish v${flow.version + 1}`} invalidate={[['flow', flowId]]} />} />
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <Panel title="Event source"><ReadOnly when={!canEdit}>
@@ -92,7 +92,7 @@ export default function EventTriggerPage() {
             <div><div className="text-[12px] text-[#525252] mb-1.5">Delivery</div><div className="h-10 flex items-center text-[14px]">At least once · repeated event ids are skipped</div></div>
           </div>
           <div className="mt-6 text-[14px] font-semibold mb-2">Flow input from the event</div>
-          <Table head={['Flow input field', 'Event field', '']} empty={!maps.length ? <div className="px-4 py-4 text-[14px] text-[#525252]">The whole event</div> : null}>
+          <Table head={['Flow input field', 'Event field', '']} empty={!maps.length ? <Empty>The whole event</Empty> : null}>
             {maps.map((m, i) => (
               <tr key={i}>
                 <Td><input aria-label="Flow input field" className="input w-full font-mono" value={m.field} onChange={e => setMaps(ms => ms.map((x, j) => j === i ? { ...x, field: e.target.value } : x))} /></Td>
@@ -101,7 +101,7 @@ export default function EventTriggerPage() {
               </tr>
             ))}
           </Table>
-          {canEdit && <button className="mt-2 h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setMaps(ms => [...ms, { field: '', path: '' }])}>Add field</button>}
+          {canEdit && <Btn kind="tertiary" className="mt-3" onClick={() => setMaps(ms => [...ms, { field: '', path: '' }])}>Add field</Btn>}
           {dirty && <div className="mt-4"><Notice kind="warning">Unsaved changes</Notice></div>}
         </ReadOnly></Panel>
 
@@ -120,11 +120,11 @@ export default function EventTriggerPage() {
                   {f > 0 && <rect x={i * w + 1} y={110 - f} width={Math.max(1, w - 2)} height={f} fill="#da1e28" />}</g>; })}
               <line x1="0" y1="110" x2="600" y2="110" stroke="#8d8d8d" />
             </svg>
-            {st.lag && <div className="mt-4"><Table head={['Partition', 'End offset', 'Committed', 'Lag']}>
-              {st.lag.partitions.map((p: any) => <tr key={p.partition}><Td mono>{p.partition}</Td><Td>{n0(p.end)}</Td><Td>{n0(p.committed)}</Td><Td>{n0(p.lag)}</Td></tr>)}
+            {st.lag && <div className="mt-4"><Table head={['Partition', { label: 'End offset', right: true }, { label: 'Committed', right: true }, { label: 'Lag', right: true }]}>
+              {st.lag.partitions.map((p: any) => <tr key={p.partition}><Td mono>{p.partition}</Td><Td className="text-right">{n0(p.end)}</Td><Td className="text-right">{n0(p.committed)}</Td><Td className="text-right">{n0(p.lag)}</Td></tr>)}
             </Table></div>}
             {st.lagError && <div className="mt-3"><Notice kind="error">{st.lagError}</Notice></div>}
-            {!!st.outcomes?.length && <div className="mt-4"><Table head={['Outcome, 24 h', 'Events']}>{st.outcomes.map((o: any) => <tr key={o.outcome}><Td>{o.outcome}</Td><Td>{n0(o.n)}</Td></tr>)}</Table></div>}
+            {!!st.outcomes?.length && <div className="mt-4"><Table head={['Outcome, 24 h', { label: 'Events', right: true }]}>{st.outcomes.map((o: any) => <tr key={o.outcome}><Td>{o.outcome}</Td><Td className="text-right">{n0(o.n)}</Td></tr>)}</Table></div>}
           </>}
         </Panel>
       </div>
@@ -141,10 +141,10 @@ export default function EventTriggerPage() {
       </Panel></div>}
 
       {st && <div className="mt-6">
-        <div className="flex items-center justify-between"><Tabs tabs={['Output topic', 'Dead letters', 'Input topic']} value={tab} onChange={setTab} />
-          <button className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] mb-6" disabled={peeking} onClick={() => refetchPeek()}>{peeking ? 'Reading' : 'Read again'}</button></div>
+        <div className="mb-4 flex items-end gap-4"><div className="flex-1 min-w-0"><TabRow tabs={['Output topic', 'Dead letters', 'Input topic']} tab={tab} onTab={setTab} /></div>
+          <Btn kind="tertiary" disabled={peeking} onClick={() => refetchPeek()}>{peeking ? 'Reading' : 'Read again'}</Btn></div>
         <Table head={['Time', 'Partition · offset', 'Key', which === 'output' ? 'Decision' : which === 'dlq' ? 'Error' : 'Event']}
-          empty={!peek?.messages?.length ? <div className="px-4 py-6 text-[14px] text-[#525252]">{peek?.topic ? `No messages on ${peek.topic}` : 'No topic set'}</div> : null}>
+          empty={!peek?.messages?.length ? <Empty>{peek?.topic ? `No messages on ${peek.topic}` : 'No topic set'}</Empty> : null}>
           {(peek?.messages || []).map((m: any) => (
             <tr key={`${m.partition}-${m.offset}`}>
               <Td>{fmtTime(m.timestamp)}</Td><Td mono>{m.partition} · {m.offset}</Td><Td mono>{m.key}</Td>

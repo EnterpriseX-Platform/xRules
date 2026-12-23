@@ -4,8 +4,9 @@ import { useParams, useRouter } from 'next/navigation';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { namesOf, withDetails } from '@/lib/pick';
-import { PageHead, Table, Td, Tag, Btn, Input, TextArea, Panel, Notice, DropZone, fileToBase64, fmtTime, pct, Modal } from '@/components/pipeline/ui';
+import { PageHead, Table, Td, Tag, Btn, Input, TextArea, DropZone, fileToBase64, fmtTime, pct, Modal } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
+import { Empty } from '@/components/ui/frame';
 import { BULK_STATUS as STATUS } from '@/components/pipeline/status';
 import { useCan, usePerms } from '@/lib/perms';
 
@@ -42,7 +43,7 @@ export default function BulkPage() {
   });
   return (
     <div className="page-pad">
-      <PageHead title="Backtests" actions={mayRun ? (<Btn onClick={() => setOpen(true)}>New backtest</Btn>) : undefined} />
+      <PageHead title="Backtests" primary={mayRun ? <Btn onClick={() => setOpen(true)}>New backtest</Btn> : undefined} />
       {open && (
         <Modal title="New backtest" onClose={() => setOpen(false)} wide onSubmit={() => create.mutate()} submitLabel="Start run" submitDisabled={!f.target || create.isPending || (f.sourceKind === 'file' && !file) || (f.sourceKind === 'sql' && (!f.connection || !f.sql)) || (f.wbOn === 'yes' && (!f.wbConnection || !f.wbTable || !f.wbColumns))} error={create.error ? String((create.error as any).message) : null}>
           <div className="grid gap-4 md:grid-cols-3">
@@ -69,14 +70,14 @@ export default function BulkPage() {
           <div className="mt-4"><TextArea id="b-map" label="Column → input mapping (JSON with {{column}} · leave empty if columns already match the input)" rows={5} value={f.mapping} onChange={(v: string) => setF({ ...f, mapping: v })} /></div>
         </Modal>
       )}
-      <Table head={['Name', 'Target', 'Status', 'Progress', 'Passed / failed / errors', 'Started']} empty={!runs.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No backtests yet{mayRun && <div className="mt-3"><Btn kind="tertiary" onClick={() => setOpen(true)}>New backtest</Btn></div>}</div> : null}>
+      <Table head={['Name', 'Target', 'Status', 'Progress', { label: 'Passed / failed / errors', right: true }, 'Started']} empty={!runs.length ? <Empty>No backtests yet</Empty> : null}>
         {runs.map((r: any) => (
           <tr key={r.id} className="hover:bg-[#e8e8e8] cursor-pointer" onClick={() => router.push(`/p/${projectId}/bulk/${r.id}`)}>
             <Td><span className="font-semibold">{r.name || r.id.slice(0, 8)}</span></Td>
             <Td>{r.targetType === 'topic' ? 'Product' : r.targetType === 'rule' ? 'Rule' : 'Flow'}{r.targetType === 'topic' ? '' : r.targetVersion ? ` v${r.targetVersion}` : ' (draft)'}</Td>
             <Td><Tag tone={STATUS[r.status][0]}>{STATUS[r.status][1]}</Tag></Td>
-            <Td><div className="w-40 h-2 bg-[#e0e0e0]"><div className="h-2 bg-[#0f62fe]" style={{ width: `${pct(r.processed, r.total)}%` }} /></div><div className="text-[12px] text-[#525252] mt-1 tabular-nums">{r.processed.toLocaleString()} / {r.total.toLocaleString()}</div></Td>
-            <Td mono>{r.passed.toLocaleString()} / {r.failed.toLocaleString()} / {r.errored.toLocaleString()}</Td>
+            <Td><div className="flex items-center gap-3"><div className="w-24 h-2 bg-[#e0e0e0]"><div className="h-2 bg-[#0f62fe]" style={{ width: `${pct(r.processed, r.total)}%` }} /></div><span className="text-[13px] text-[#525252]">{r.processed.toLocaleString()} / {r.total.toLocaleString()}</span></div></Td>
+            <Td className="text-right">{r.passed.toLocaleString()} / {r.failed.toLocaleString()} / {r.errored.toLocaleString()}</Td>
             <Td>{fmtTime(r.createdAt)}</Td>
           </tr>
         ))}

@@ -34,7 +34,7 @@ export function TimePicker({ value, onChange }: { value: Range; onChange: (r: Ra
   const f = new Date(a), t = new Date(b); const ok = !isNaN(+f) && !isNaN(+t) && f < t;
   return (
     <div className="relative" ref={ref}>
-      <button type="button" aria-expanded={open} aria-label={`Time range: ${rangeLabel(value)}`} onClick={() => setOpen(!open)} className="h-10 px-4 bg-white border-b border-[#8d8d8d] text-[14px] text-left min-w-[180px]">{rangeLabel(value)}</button>
+      <button type="button" aria-expanded={open} aria-label={`Time range: ${rangeLabel(value)}`} onClick={() => setOpen(!open)} className="h-9 px-3.5 rounded border border-[#c6c6c6] bg-white text-[13px] text-left min-w-[180px] hover:bg-[#f4f4f4]">{rangeLabel(value)}</button>
       {open && (
         <div className="pop absolute right-0 z-40 mt-1 bg-white w-[460px] grid grid-cols-[1fr_180px]">
           <div className="p-4 space-y-3 border-r border-[#e0e0e0]">

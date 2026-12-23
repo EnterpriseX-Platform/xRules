@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { Table, Td, Btn, Panel, Notice, Tabs, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
+import { Empty } from '@/components/ui/frame';
 import { useCan } from '@/lib/perms';
 import { useAuth } from '@/lib/store';
 
@@ -122,14 +123,14 @@ function SwapSample({ rows }: { rows: any[] }) {
 /** runs as a table: progress as text, approval A / B and swaps (approved→declined / declined→approved) */
 export function RunsTable({ runs, projectId, href, showTopic }: { runs: any[]; projectId: string; href: (r: any) => string; showTopic?: boolean }) {
   return (
-    <Table head={[...(showTopic ? ['Product'] : []), 'Run', 'Status', 'Progress', 'A approval', 'B approval', 'Swaps', 'When']} empty={!runs.length ? <div className="px-4 py-6 text-[14px] text-[#525252]">No simulations yet</div> : null}>
+    <Table head={[...(showTopic ? ['Product'] : []), 'Run', 'Status', 'Progress', ...['A approval', 'B approval', 'Swaps'].map(label => ({ label, right: true })), 'When']} empty={!runs.length ? <Empty>No simulations yet</Empty> : null}>
       {runs.map(r => <tr key={r.id}>
         {showTopic && <Td>{r.topic ? <Link href={`/p/${projectId}/topics/${r.topicId}/simulation`} className="text-[#0f62fe] hover:underline">{r.topic}</Link> : '—'}</Td>}
         <Td><Link href={href(r)} className="text-[#0f62fe] hover:underline">{r.name}</Link></Td>
         <Td>{STATUS[r.status] || r.status}</Td>
         <Td>{progressText(r)}</Td>
-        <Td mono>{pc(r.headline?.aRate)}</Td><Td mono>{pc(r.headline?.bRate)}</Td>
-        <Td mono>{r.headline ? `${n0(r.headline.ad)} / ${n0(r.headline.da)}` : '—'}</Td>
+        <Td mono className="text-right">{pc(r.headline?.aRate)}</Td><Td mono className="text-right">{pc(r.headline?.bRate)}</Td>
+        <Td mono className="text-right">{r.headline ? `${n0(r.headline.ad)} / ${n0(r.headline.da)}` : '—'}</Td>
         <Td>{fmtTime(r.createdAt)}</Td>
       </tr>)}
     </Table>

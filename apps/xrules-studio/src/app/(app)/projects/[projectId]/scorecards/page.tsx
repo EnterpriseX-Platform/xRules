@@ -10,7 +10,7 @@ import { api } from '@/lib/api';
 import { seesAny, useCan, usePerms } from '@/lib/perms';
 import { listState } from '@/lib/rule-status';
 import { useTerms } from '@/lib/terms';
-import { Status, TabRow } from '@/components/ui/frame';
+import { Empty, Status, TabRow } from '@/components/ui/frame';
 import { Btn, Input, Modal, Notice, PageHead, Table, Td, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { InputFields } from '@/components/test/FieldsEditor';
@@ -42,9 +42,8 @@ export default function ScorecardsPage() {
   const make = sc?.canEdit && sc.draftChanged ? <Btn kind={turn.primary ? 'tertiary' : undefined} onClick={() => { newVersion.reset(); setMaking(true); }}>Make a version</Btn> : null;
 
   if (listed && ruled && !(list as any[]).length && !inProducts.length) return (
-    <div className="page-pad"><PageHead title="Scorecards" />
-      <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">No scorecards yet
-        {can('models') && <Link href={`/p/${projectId}/rules?new=1&type=SCORECARD`} className="mt-3 h-9 rounded px-3.5 w-fit flex items-center border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">New scorecard</Link>}</div></div>
+    <div className="page-pad"><PageHead title="Scorecards" primary={can('models') && <Link data-kind="primary" href={`/p/${projectId}/rules?new=1&type=SCORECARD`} className="h-9 rounded px-3.5 inline-flex items-center text-[13px] whitespace-nowrap bg-[#0f62fe] text-white hover:bg-[#0353e9] hover:no-underline">New scorecard</Link>} />
+      <Empty boxed>No scorecards yet</Empty></div>
   );
   const err = (listErr || loadErr) as any;
   const row = (on: boolean) => `block px-4 py-3 border-l-2 hover:no-underline ${on ? 'border-[#0f62fe] bg-[#e8e8e8]' : 'border-transparent hover:bg-[#f4f4f4]'}`;
@@ -57,7 +56,7 @@ export default function ScorecardsPage() {
       </Modal>}
       {err && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
       <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)] items-start">
-        <nav aria-label="Scorecards" className="bg-white">
+        <nav aria-label="Scorecards" className="list-box overflow-hidden">
           {(list as any[]).map(x => <Link key={x.id} href={at(x.id)} scroll={false} aria-current={x.id === id ? 'true' : undefined} className={row(x.id === id)}>
             <div className="text-[14px] text-[#161616] break-words">{x.name}</div>
             <div className="text-[12px] text-[#525252]">{x.versions?.some((v: any) => /^Waiting/.test(v.status)) ? 'Waiting · ' : ''}{x.latestApproved ? `version ${x.latestApproved}` : 'not approved yet'} · {x.products.length} product{x.products.length === 1 ? '' : 's'}</div>
@@ -66,9 +65,9 @@ export default function ScorecardsPage() {
             {inProducts.map(r => <Link key={r.id} href={`/p/${projectId}/rules/${r.id}`} className={row(false)}><div className="text-[14px] text-[#161616] break-words">{r.name}</div><div className="text-[12px] text-[#525252]">{listState(r).words}</div></Link>)}</>}
         </nav>
 
-        {sc && <div className="bg-white min-w-0">
+        {sc && <div className="list-box min-w-0">
           <div className="px-4 pt-4">
-            <h2 className="m-0 text-[20px] leading-7 font-normal text-[#161616]">{sc.name}</h2>
+            <h2 className="m-0 text-[18px] leading-7 font-semibold text-[#161616]">{sc.name}</h2>
             <div className="mt-1 text-[14px] text-[#525252]">Owner {sc.ownerTeam} · {sc.latestApproved ? `version ${sc.latestApproved} is approved` : 'no approved version yet'}{sc.draftChanged ? ' · the draft has changes that are in no version' : ''}</div>
             {waiting && <div className="mt-2 text-[14px]"><Status tone="attn">Version {waiting.version}: {waiting.status.charAt(0).toLowerCase() + waiting.status.slice(1)}</Status>
               {waiting.review?.signedOffAt && <span className="text-[#525252]"> · signed off by {waiting.review.signedOffBy}, {fmtTime(waiting.review.signedOffAt)}</span>}
@@ -77,13 +76,13 @@ export default function ScorecardsPage() {
           <div className="mt-2 border-b border-[#e0e0e0]"><TabRow tab={tab} tabs={[{ key: 'about', label: 'What it does', href: at(sc.id, 'about') }, { key: 'versions', label: 'Versions', count: sc.versions.length, href: at(sc.id, 'versions') },
             { key: 'products', label: 'Products', count: sc.products.length, href: at(sc.id, 'products') }, { key: 'try', label: 'Try it', href: at(sc.id, 'try') }]} /></div>
           {tab === 'about' && <About sc={sc} projectId={projectId} label={label} />}
-          {tab === 'versions' && <Table head={['Version', 'Status', 'What changed', 'Made', 'Signed off', 'Approved']} empty={!sc.versions.length ? <div className="px-4 py-6 text-[14px] text-[#525252]">No versions yet</div> : null}>
+          {tab === 'versions' && <div className="p-4"><Table head={['Version', 'Status', 'What changed', 'Made', 'Signed off', 'Approved']} empty={!sc.versions.length ? <Empty>No versions yet</Empty> : null}>
             {sc.versions.map((v: any) => <tr key={v.version}>
-              <Td>{v.version}</Td><Td><Status tone={toneOfVersion(v.status)}>{v.status}</Status></Td><Td className="whitespace-normal">{v.note}</Td><Td>{fmtTime(v.at)}</Td>
+              <Td>{v.version}</Td><Td><Status tone={toneOfVersion(v.status)}>{v.status}</Status></Td><Td className="max-w-[320px]"><div className="truncate" title={v.note}>{v.note}</div></Td><Td>{fmtTime(v.at)}</Td>
               <Td>{v.review?.signedOffAt ? <>{v.review.signedOffBy}<div className="text-[12px] text-[#525252]">{fmtTime(v.review.signedOffAt)}</div></> : '—'}</Td>
               <Td>{v.status === 'Approved' && v.approvedBy ? <>{v.approvedBy}<div className="text-[12px] text-[#525252]">{fmtTime(v.approvedAt)}</div></> : '—'}</Td>
             </tr>)}
-          </Table>}
+          </Table></div>}
           {tab === 'products' && <Products key={sc.id} sc={sc} projectId={projectId} onAdopted={refresh} />}
           {tab === 'try' && <TryIt key={sc.id} sc={sc} label={label} />}
         </div>}
@@ -122,10 +121,9 @@ function Products({ sc, projectId, onAdopted }: { sc: any; projectId: string; on
   const adopt = useMutation({ meta: { silent: true }, mutationFn: (u: any) => api.post<any>(`/platform/scorecards/${sc.id}/adopt`, { topicId: u.topicId, version: newest }), onSuccess: onAdopted });
   const d = impact.data; const moved = (d?.rows || []).filter((r: any) => r.changed || r.scoreBefore !== r.scoreAfter);
   const err = (impact.error || adopt.error) as any;
-  if (!sc.products.length) return <div className="px-4 py-6 text-[14px] text-[#525252]">No product uses this scorecard yet. Open a product, choose New rule there and take it from the library
-    {seesAny(perms, ['products']) && <Link href={`/p/${projectId}/topics`} className={`mt-3 w-fit block ${link}`}>Open products</Link>}</div>;
+  if (!sc.products.length) return <Empty action={seesAny(perms, ['products']) && <Link href={`/p/${projectId}/topics`} className="h-9 rounded px-3.5 inline-flex items-center text-[13px] whitespace-nowrap border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">Open products</Link>}>No product uses this scorecard yet. Open a product, choose New rule there and take it from the library</Empty>;
   return (
-    <div>
+    <div className="p-4">
       <Table head={['Product', 'Uses version', '']}>
         {sc.products.map((u: any) => <tr key={u.ruleId} aria-current={on?.ruleId === u.ruleId ? 'true' : undefined}>
           <Td><Link href={`/p/${projectId}/topics/${u.topicId}`} className={link}>{u.product}</Link>{u.topic && u.topic !== u.product && <div className="text-[12px] text-[#525252]">{u.topic}</div>}</Td>
@@ -133,8 +131,8 @@ function Products({ sc, projectId, onAdopted }: { sc: any; projectId: string; on
           <Td className="text-right">{newest && <button type="button" disabled={impact.isPending} onClick={() => { setOn(u); adopt.reset(); impact.mutate(u); }} className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:opacity-40">What version {newest} changes</button>}</Td>
         </tr>)}
       </Table>
-      {err && <div className="p-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
-      {on && !impact.error && <section className="p-4 border-t border-[#e0e0e0]" aria-live="polite">
+      {err && <div className="mt-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
+      {on && !impact.error && <section className="mt-6" aria-live="polite">
         <H3>{on.product}: version {d?.from ?? on.pin} to version {newest}</H3>
         {impact.isPending && <div className="text-[14px] text-[#525252]">Running the cases of the product on both versions</div>}
         {d && <>
@@ -148,7 +146,7 @@ function Products({ sc, projectId, onAdopted }: { sc: any; projectId: string; on
             {can('products', 'edit', { product: on.product, topicId: on.topicId }) && (approved.includes(newest)
               ? <Btn kind="tertiary" disabled={adopt.isPending} onClick={() => adopt.mutate(on)}>Use version {newest} in {on.product}</Btn>
               : <span className="text-[14px] text-[#525252]">Version {newest} can be used after it is approved</span>)}
-            <Link className="h-10 px-4 flex items-center text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline" href={`/p/${projectId}/topics/${on.topicId}/challengers`}>Run as challenger</Link>
+            <Link className="h-9 rounded px-3.5 flex items-center text-[13px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline" href={`/p/${projectId}/topics/${on.topicId}/challengers`}>Run as challenger</Link>
           </div>
           {adopt.data && <div className="mt-3"><Notice kind={adopt.data.adopted ? 'success' : 'warning'}>{adopt.data.adopted ? adopt.data.waits ? `${on.product} has version ${adopt.data.version} as a draft: callers get it once the product is approved` : `${on.product} uses version ${adopt.data.version} now` : `Not changed: ${adopt.data.failed.length} of ${adopt.data.total} cases fail on version ${adopt.data.version}`}</Notice></div>}
         </>}

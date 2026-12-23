@@ -16,9 +16,10 @@ import { compareWith, liveVersion, ruleHref, ruleState, ruleView, type RuleTab }
 import { rulesApi, api } from '@/lib/api';
 import { PageContent } from '@/components/layout/AppShell';
 import { NoView, notYours } from '@/components/layout/NoView';
-import { Status, WorkArea } from '@/components/ui/frame';
+import { Empty, Status, WorkArea } from '@/components/ui/frame';
 import { EditableName } from '@/components/ui/EditableName';
-import { Modal, Notice, PageHead } from '@/components/pipeline/ui';
+import { Btn, Modal, Notice, PageHead, Panel } from '@/components/pipeline/ui';
+import { kindName } from '@/lib/kinds';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { headState } from '@/lib/rule-status';
 import { useJourney } from '@/components/topic/TopicJourney';
@@ -54,7 +55,7 @@ export default function RuleDetailPage() {
   const { data: rule, isLoading, error: loadError } = useQuery({ queryKey: ['rule', ruleId], queryFn: () => rulesApi.get(ruleId), retry: false });
   useEffect(() => { if (rule?.topicId) rememberTopic(projectId, rule.topicId); }, [projectId, rule?.topicId]);
   const closed = notYours(loadError); if (closed) return <NoView says={closed} />;
-  if (loadError) return <PageContent><div className="bg-white px-5 py-6 text-[14px] text-[#161616]">This rule is not there or you have no access to its project. <Link href={`/p/${projectId}/rules`}>Rules</Link></div></PageContent>;
+  if (loadError) return <PageContent><Empty boxed action={<Link href={`/p/${projectId}/rules`}>Rules</Link>}>This rule is not there or you have no access to its project</Empty></PageContent>;
   if (isLoading || !rule) return <PageContent><div className="h-9 w-64 bg-[#e0e0e0] mb-4" /><div className="h-64 bg-white" /></PageContent>;
   // another rule starts clean: its own save count, its own Test tab
   return <PageContent><RulePage key={rule.id} rule={rule} projectId={projectId} /></PageContent>;
@@ -292,12 +293,12 @@ function NextBestOfferDefinition({ rule, projectId, onSave, saving }: { rule: an
   const [setId, setSetId] = useState<string>(rule.definition?.setId || '');
   const { data: sets = [] } = useQuery({ queryKey: ['offer-sets', projectId], queryFn: () => api.get<any[]>(`/adaptive/offer-sets?project_id=${projectId}`) });
   return (
-    <div className="bg-white p-4 max-w-[640px] space-y-3">
+    <div className="list-box p-4"><div className="max-w-[640px] space-y-3">
       <div className="text-[12px] text-[#525252]">Offer set</div>
       <Dropdown value={setId} placeholder="Choose an offer set" onChange={setSetId} options={(sets as any[]).map(x => ({ value: x.id, label: x.name, hint: `${x.offers} offers · top ${x.topN}` }))} />
       {setId && <Link className="text-[14px] text-[#0f62fe] hover:underline" href={`/p/${projectId}/offers?id=${setId}`}>Open the offer set</Link>}
       <div data-edit><button type="button" disabled={saving || !setId || setId === rule.definition?.setId} onClick={() => onSave({ ...(rule.definition || {}), setId })} className="h-9 rounded px-3.5 bg-[#0f62fe] text-white text-[13px] disabled:opacity-40">Save</button></div>
-    </div>
+    </div></div>
   );
 }
 
@@ -309,7 +310,7 @@ function ModelCallDefinition({ rule, projectId, onSave, saving }: { rule: any; p
   const { data: versions = [] } = useQuery({ queryKey: ['model-versions', picked?.id], queryFn: () => api.get<any[]>(`/models/${picked.id}/versions`), enabled: !!picked?.id });
   const usable = (versions as any[]).filter(v => ['published', 'retired'].includes(v.status));
   return (
-    <div className="card p-5 space-y-4 max-w-3xl">
+    <div className="list-box p-4"><div className="space-y-4 max-w-3xl">
       <div>
         <label className="label-section block mb-1.5">Model</label>
         <div className="flex flex-wrap gap-1.5">{(models as any[]).map(m => (
@@ -334,7 +335,7 @@ function ModelCallDefinition({ rule, projectId, onSave, saving }: { rule: any; p
       </div>
       <button data-edit className="btn-primary disabled:opacity-50" disabled={!d.model || saving}
         onClick={() => onSave({ model: d.model, ...(d.version ? { version: Number(d.version) } : {}), ...(d.forEach ? { forEach: d.forEach } : {}), ...(d.fields.trim() ? { fields: d.fields.split(',').map((x: string) => x.trim()).filter(Boolean) } : {}) })}>Save</button>
-    </div>
+    </div></div>
   );
 }
 
@@ -343,13 +344,9 @@ function RawJsonDefinition({ rule, onSave }: { rule: any; onSave: (d: any) => vo
   const [val, setVal] = useState(JSON.stringify(rule.definition || {}, null, 2));
   const [error, setError] = useState<string | null>(null);
   return (
-    <div className="card overflow-hidden">
-      <div className="px-4 py-2.5 border-b border-border flex items-center justify-between">
-        <span className="label-section">{rule.type?.toLowerCase().replace('_', ' ')} · raw json</span>
-        {!readOnly && <button className="btn-ghost text-xs" onClick={() => {
-          try { onSave(JSON.parse(val)); setError(null); } catch (e: any) { setError(e.message); }
-        }}>Save</button>}
-      </div>
+    <Panel title={`${kindName(rule.type)} · JSON`} actions={!readOnly && <Btn kind="tertiary" onClick={() => {
+      try { onSave(JSON.parse(val)); setError(null); } catch (e: any) { setError(e.message); }
+    }}>Save</Btn>}>
       <MonacoEditor
         height="540px"
         language="json"
@@ -357,7 +354,7 @@ function RawJsonDefinition({ rule, onSave }: { rule: any; onSave: (d: any) => vo
         onChange={(v) => setVal(v || '')}
         options={{ readOnly, minimap: { enabled: false }, fontSize: 13 }}
       />
-      {error && <div className="px-4 py-2 pill pill-danger m-3">{error}</div>}
-    </div>
+      {error && <div className="mt-3"><Notice kind="error">{error}</Notice></div>}
+    </Panel>
   );
 }

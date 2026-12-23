@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { PageContent, PageHeader } from '@/components/layout/AppShell';
+import { Btn } from '@/components/pipeline/ui';
 import { Pill } from '@/components/ui/Pill';
 import { rulesApi } from '@/lib/api';
 import { useCan } from '@/lib/perms';
@@ -48,19 +49,8 @@ export default function TemplatesPage() {
     <PageContent>
       <PageHeader
         title="Rule templates"
-        description="Pre-built rules you can drop into your project. Production-ready starting points."
-        stats={[{ label: 'Templates', value: TEMPLATES.length }]}
+        tabs={[{ key: 'all', label: 'All', count: TEMPLATES.length }, ...categories.map(c => ({ key: c, label: c }))]} tab={category} onTab={setCategory}
       />
-
-      <div className="flex items-center gap-2 mb-4 flex-wrap">
-        <span className="label-section mr-1">Category</span>
-        <button onClick={() => setCategory('all')} className={`pill border ${category === 'all' ? 'bg-accent/15 text-accent border-accent/40' : 'bg-transparent text-subtle border-border'}`}>All</button>
-        {categories.map(c => (
-          <button key={c} onClick={() => setCategory(c)} className={`pill border ${category === c ? 'bg-accent/15 text-accent border-accent/40' : 'bg-transparent text-subtle border-border'}`}>
-            {c}
-          </button>
-        ))}
-      </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {filtered.map(tpl => (
@@ -69,17 +59,11 @@ export default function TemplatesPage() {
               <Pill tone={TYPE_TONE[tpl.type] || 'subtle'}>{kindName(tpl.type)}</Pill>
               <Pill tone="subtle">{tpl.category}</Pill>
             </div>
-            <h3 className="font-bold text-base mb-1">{tpl.name}</h3>
-            <p className="text-xs text-subtle leading-snug mb-4 flex-1">{tpl.description}</p>
+            <h3 className="text-[15px] font-semibold text-[#161616] mb-1">{tpl.name}</h3>
+            <p className="text-[13px] text-[#525252] leading-snug mb-4 flex-1">{tpl.description}</p>
             <div className="flex items-center justify-between border-t border-border/50 pt-3 mt-auto">
-              <span className="font-mono text-[10px] text-subtle">{Object.keys(tpl.inputSchema?.properties || {}).length} inputs · {Object.keys(tpl.outputSchema?.properties || {}).length} outputs</span>
-              {mayAdd && <button
-                className="h-8 px-3 text-[13px] border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] inline-flex items-center gap-1"
-                onClick={() => useTemplate.mutate(tpl)}
-                disabled={useTemplate.isPending}
-              >
-                Use
-              </button>}
+              <span className="text-[12px] text-[#525252]">{Object.keys(tpl.inputSchema?.properties || {}).length} inputs · {Object.keys(tpl.outputSchema?.properties || {}).length} outputs</span>
+              {mayAdd && <Btn kind="tertiary" onClick={() => useTemplate.mutate(tpl)} disabled={useTemplate.isPending}>Use</Btn>}
             </div>
           </div>
         ))}

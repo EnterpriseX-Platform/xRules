@@ -63,7 +63,7 @@ function General({ t, admin }: { t: any; admin: boolean }) {
   const facts: [string, React.ReactNode][] = [['Slug', <span key="s" className="font-mono text-[13px]">{t.slug}</span>], ['API address', <span key="a" className="font-mono text-[13px] break-all">/{t.slug}/v&#123;n&#125;/decisions/&#123;name&#125;</span>], ['Your role', roleLabel(t.role)], ['Projects', t.projectCount], ['People', t.memberCount], ['API keys', t.apiKeyCount], ['Created', new Date(t.createdAt).toLocaleDateString(appLocale())]];
   return (
     <OrgTabs primary={admin && <Btn disabled={!dirty || save.isPending} onClick={() => save.mutate()}>Save</Btn>}>
-      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,640px)_minmax(0,1fr)] gap-4 items-start">
+      <div className="grid gap-4 xl:grid-cols-2">
         <Panel title={<h2>Details</h2>}>
           <div className="space-y-4">
             {!admin && <Notice>Only owners and admins can change these details.</Notice>}
@@ -89,7 +89,9 @@ function General({ t, admin }: { t: any; admin: boolean }) {
 const teamTicks = (teams: TeamRow[], on: string[], set: (ids: string[]) => void, disabled = false) => (
   <ul>{teams.map(t => <li key={t.id} className="flex items-center gap-1 text-[14px]"><Tick label={t.name} disabled={disabled} checked={on.includes(t.id)} onChange={() => set(on.includes(t.id) ? on.filter(x => x !== t.id) : [...on, t.id])} /><span className="truncate" aria-hidden>{t.name}</span></li>)}</ul>);
 
-const TeamTags = ({ of }: { of: TeamRow[] }) => <span className="inline-flex flex-wrap gap-1">{of.map(t => <Tag key={t.id}>{t.name}</Tag>)}</span>;
+/** Two teams by name and how many more; the search of the list still finds the others. */
+const TeamTags = ({ of }: { of: TeamRow[] }) => { const rest = of.slice(2).map(t => t.name).join(', ');
+  return <span className="inline-flex items-center gap-1">{of.slice(0, 2).map(t => <Tag key={t.id}>{t.name}</Tag>)}{rest && <span className="text-[13px] text-[#525252]" title={rest}>+{of.length - 2}<span className="sr-only"> {rest}</span></span>}</span>; };
 /** While the teams give the rights, the only thing left of the role is who runs the organization. */
 function RunsIt({ role, owner, disabled, onChange }: { role: string; owner: boolean; disabled: boolean; onChange: (role: string) => void }) {
   const one = (r: string, label: string) => <div className="flex items-center gap-1 text-[14px]"><Tick label={label} disabled={disabled} checked={role === r} onChange={() => onChange(role === r ? 'MEMBER' : r)} /><span aria-hidden>{label}</span></div>;
@@ -126,22 +128,22 @@ function People({ me, admin }: { me: any; admin: boolean }) {
       {err && !removing && <div className="mb-4"><Notice kind="error">{err}</Notice></div>}
       <WorkArea width={360} asideTitle={open ? open.name || open.email : undefined} asideKey={open?.userId} onClose={() => at.set({ person: null })}
         aside={open && <Person key={open.userId} m={open} self={open.userId === user?.id} mayEdit={mayEdit(open)} always={always(open)} opts={opts} teams={teams} teamsOn={teamsOn} admin={admin} onSaved={() => { setErr(null); return inv(); }} />}>
-        <Table head={['Person', 'Email', ...(teamsOn ? [] : ['Role']), 'Teams', ...(teamsOn ? [] : ['Also may']), '']} empty={isFetched ? null : <></>}>
+        <Table head={['Person', 'Email', ...(teamsOn ? [] : ['Role']), 'Teams', ...(teamsOn ? [] : ['Also may']), '']} empty={isFetched ? undefined : null}>
           {(members as any[]).map(m => { const self = m.userId === user?.id; const name = m.name || m.email; return (
             <tr key={m.userId} aria-current={open?.userId === m.userId ? 'true' : undefined}>
-              <Td className="!whitespace-normal"><button type="button" className="text-left text-[#0f62fe] hover:underline" onClick={() => at.set({ person: m.userId })}>{name}</button>{self && <span className="text-[#525252]"> (you)</span>}</Td>
-              <Td className="!whitespace-normal break-all">{m.email}</Td>
+              <Td className="max-w-[240px]"><div className="truncate" title={name}><button type="button" className="text-[#0f62fe] hover:underline" onClick={() => at.set({ person: m.userId })}>{name}</button>{self && <span className="text-[#525252]"> (you)</span>}</div></Td>
+              <Td className="max-w-[260px]"><div className="truncate" title={m.email}>{m.email}</div></Td>
               {!teamsOn && <Td>{roleLabel(m.role)}</Td>}
-              <Td className="!whitespace-normal">{teamsOn && always(m) ? <Tag>{roleLabel(m.role)}: everything</Tag> : null}{teamsOn ? <TeamTags of={teamsOf(teams, m.userId)} /> : teamNames(m) || '—'}{teamsOn && !always(m) && !teamNames(m) && <Tag tone="orange">{`No team, rights as ${roleLabel(m.role)}`}</Tag>}</Td>
-              {!teamsOn && <Td className="!whitespace-normal">{also(m) || '—'}</Td>}
+              <Td className={teamsOn ? '' : 'max-w-[240px] truncate'}>{teamsOn && always(m) ? <Tag>{roleLabel(m.role)}: everything</Tag> : null}{teamsOn ? <TeamTags of={teamsOf(teams, m.userId)} /> : <span title={teamNames(m) || undefined}>{teamNames(m) || '—'}</span>}{teamsOn && !always(m) && !teamNames(m) && <Tag tone="orange">{`No team, rights as ${roleLabel(m.role)}`}</Tag>}</Td>
+              {!teamsOn && <Td>{also(m) || '—'}</Td>}
               <Td className="!px-2 w-12"><OverflowMenu small label={`More for ${name}`} items={[{ label: 'Open', onClick: () => at.set({ person: m.userId }) }, { label: self ? 'Leave' : 'Remove', danger: true, hidden: !(mayEdit(m) || self), onClick: () => { setErr(null); setRemoving({ ...m, self }); } }]} /></Td>
             </tr>); })}
         </Table>
         {admin && (removed as any[]).length > 0 && <>
           <h2 className="mt-6"><button type="button" aria-expanded={showRemoved} onClick={() => setShowRemoved(v => !v)} className="h-10 flex items-center gap-2 text-[16px]"><ChevronDown aria-hidden className={`h-4 w-4 ${showRemoved ? '' : '-rotate-90'}`} />Removed people ({(removed as any[]).length})</button></h2>
           {showRemoved && <Table head={['Person', 'Email', 'Role', 'Removed', '']}>
-            {(removed as any[]).map(r => <tr key={r.id}><Td>{r.name || r.email}</Td><Td className="!whitespace-normal break-all">{r.email}</Td><Td>{roleLabel(r.role)}</Td><Td className="!whitespace-normal">{fmtTime(r.removedAt)}{r.removedBy ? ` by ${r.removedBy}` : ''}</Td>
-              <Td><button type="button" aria-label={`Restore ${r.name || r.email}`} disabled={restoreM.isPending} className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => restoreM.mutate(r.id)}>Restore</button></Td></tr>)}
+            {(removed as any[]).map(r => <tr key={r.id}><Td>{r.name || r.email}</Td><Td className="max-w-[260px]"><div className="truncate" title={r.email}>{r.email}</div></Td><Td>{roleLabel(r.role)}</Td><Td className="!whitespace-normal">{fmtTime(r.removedAt)}{r.removedBy ? ` by ${r.removedBy}` : ''}</Td>
+              <Td className="text-right"><button type="button" aria-label={`Restore ${r.name || r.email}`} disabled={restoreM.isPending} className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => restoreM.mutate(r.id)}>Restore</button></Td></tr>)}
           </Table>}
         </>}
       </WorkArea>
@@ -229,7 +231,7 @@ const CAN: [string, (boolean | 'flag')[]][] = [
 ];
 function Roles() {
   return (
-    <OrgTabs actions={<Link href="/settings/members" className="h-10 px-4 flex items-center text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">People</Link>}>
+    <OrgTabs actions={<Link href="/settings/members" className="h-9 px-3.5 rounded flex items-center text-[13px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">People</Link>}>
       <Table search={false} head={['Permission', ...ROLE_OPTS.map(r => r.label)]}>
         {CAN.map(([what, v]) => <tr key={what}><Td className="!whitespace-normal">{what}</Td>{v.map((ok, i) => <Td key={i}>{ok === 'flag' ? 'If Approver' : ok ? 'Yes' : <span className="text-[#6f6f6f]">No</span>}</Td>)}</tr>)}
       </Table>

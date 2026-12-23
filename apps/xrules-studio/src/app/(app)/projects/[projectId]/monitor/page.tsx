@@ -8,6 +8,7 @@ import { api, projectsApi } from '@/lib/api';
 import { apiErrorRows } from '@/lib/monitor';
 import { pageBase } from '@/lib/project-switch';
 import { Notice, PageHead, Table, Tag, Td, fmtTime } from '@/components/pipeline/ui';
+import { Empty } from '@/components/ui/frame';
 
 const n = (v: any) => Number(v || 0).toLocaleString('en-US');
 
@@ -38,12 +39,12 @@ export default function MonitorOverview() {
         {o.bulkRunning ? <span className="text-[#525252]"> · {o.bulkRunning} bulk run{o.bulkRunning === 1 ? '' : 's'} in progress</span> : null}
       </div>
       <h2 className="text-[16px] text-[#161616] mb-2">Needs attention{items.length ? ` (${items.length})` : ''}</h2>
-      <Table head={[{ label: 'What', width: '150px' }, { label: 'Item', width: '34%' }, 'Details']} empty={items.length ? null : <div className="px-4 py-4 text-[14px] text-[#525252]">Nothing needs attention right now</div>}>
+      <Table head={[{ label: 'What', width: '150px' }, { label: 'Item', width: '34%' }, 'Details']} empty={items.length ? null : <Empty>Nothing needs attention right now</Empty>}>
         {items.map(i => (
           <tr key={i.key}>
             <Td><Tag tone={i.bad ? 'red' : 'orange'}>{i.what}</Tag></Td>
-            <Td className="!whitespace-normal"><Link href={i.href} className="text-[#0f62fe]">{i.title}</Link></Td>
-            <Td className="!whitespace-normal break-words text-[#525252]">{i.sub}</Td>
+            <Td className="!whitespace-normal py-2"><Link href={i.href} title={i.title} className="line-clamp-2 text-[#0f62fe]">{i.title}</Link></Td>
+            <Td className="!whitespace-normal py-2 text-[#525252]"><span className="line-clamp-2 break-words" title={i.sub}>{i.sub}</span></Td>
           </tr>))}
       </Table>
     </div>

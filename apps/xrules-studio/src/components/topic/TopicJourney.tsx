@@ -1,6 +1,6 @@
 'use client';
 // Setting up a product decision in order: Data → Reasons & outcomes → Steps → Rules → Test → Approval → Go live.
-// One screen per step with only what it needs, and one "Next" button at the foot that also says what the step still misses.
+// One screen per step with only what it needs; Back and Next stand in the page's head, what a step still misses under it.
 import { useSentAgain } from '@/components/vocab/SentAgain';
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
@@ -12,9 +12,9 @@ import { kindName } from '@/lib/kinds';
 import { useReasons } from '@/components/vocab/ReasonCodes';
 import { RequestData } from './RequestData';
 import { ImportTerms } from '@/components/vocab/ImportTerms';
-import { Btn, Input, Modal } from '@/components/pipeline/ui';
+import { Btn, Input, Modal, SearchBox, Table, TableBox, Td } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
-import { Steps } from '@/components/ui/frame';
+import { Empty, Steps } from '@/components/ui/frame';
 import { useCan } from '@/lib/perms';
 import { AddStep, stageCounts, useStages } from './TopicStages';
 
@@ -69,18 +69,6 @@ export function StepMissing({ step, stage, className = '' }: { step: string; sta
     <div className={`text-[14px] text-[#525252] ${className}`} data-testid="step-missing">
       {missing.map(m => <div key={m}>{m}</div>)}
       {stage && stage.waitingOn !== 'you' && <div>Waiting on <b className="font-semibold text-[#161616]">{stage.waitingOn}</b></div>}
-    </div>
-  );
-}
-
-/** Next is never blocked: what the step still misses is said beside it. Only while a new product has no rules. */
-export function NextBar({ step, onPick, stage }: { step: JourneyStep; onPick: (s: JourneyStep) => void; stage?: JourneyStage }) {
-  const i = JOURNEY.findIndex(s => s.id === step); const next = JOURNEY[i + 1]; const prev = JOURNEY[i - 1];
-  return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-6 pt-4 border-t border-[#e0e0e0]">
-      {prev && <button type="button" className="h-10 px-4 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => onPick(prev.id)}>Back: {prev.label}</button>}
-      <div className="flex-1 min-w-[200px]"><StepMissing step={step} stage={stage} /></div>
-      {next && <button type="button" data-kind="primary" className="h-9 rounded px-3.5 text-[13px] bg-[#0f62fe] text-white hover:bg-[#0353e9]" onClick={() => onPick(next.id)}>Next: {next.label}</button>}
     </div>
   );
 }
@@ -144,28 +132,23 @@ export function DataStep({ projectId, topic, canWrite }: { projectId: string; to
   const term = (name: string) => terms.find(t => t.term === name || t.path === name);
   return (
     <section>
-      <H right={<span className="flex items-center gap-2">{canWrite && <RequestData projectId={projectId} topicId={topic.id} className="h-10 px-4 text-[14px]" />}{mayAdd && words.length > 0 && <AddData projectId={projectId} known={terms as any[]} />}</span>}>Data the rules read · {words.length}</H>
-      <div className="bg-white border border-[#e0e0e0]">
-        <div className="px-4 py-2 border-b border-[#e0e0e0]"><input aria-label="Find data" placeholder="Find data" value={q} onChange={e => { setQ(e.target.value); setPage(0); }}
-          className="h-10 w-full max-w-[360px] bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2" /></div>
-        <table className="w-full text-[14px]">
-          <thead><tr className=""><th className="text-left font-semibold px-4 h-10">Data</th><th className="text-left font-semibold px-4 h-10 w-[140px]">Type</th><th className="text-left font-semibold px-4 h-10">Read by rules</th></tr></thead>
-          <tbody>{shown.slice(page * PAGE, page * PAGE + PAGE).map(w => { const t = term(w.name); return (
-            <tr key={w.id} className="border-b border-[#e0e0e0]">
-              <td className="px-4 py-2" title={t?.path}>{t ? label(t.path) : label(w.name)}{w.requested && <span className="text-[13px] text-[#6f6f6f]"> · asked from IT</span>}</td>
-              <td className="px-4 py-2 text-[#525252]">{w.dataset ? 'Data set' : t?.type === 'number' ? 'Number' : t?.values?.length ? 'List of values' : t?.type ? t.type[0].toUpperCase() + t.type.slice(1) : '—'}</td>
-              <td className="px-4 py-2 text-[#525252]">{w.by.join(', ')}</td>
-            </tr>); })}</tbody>
-        </table>
-        {links && !words.length && <div className="px-4 py-4 text-[14px] text-[#525252]">
-          <div>{terms.length ? `No rule reads any data yet. ${terms.length} ${terms.length === 1 ? 'field is' : 'fields are'} ready to use.` : 'No data in this project yet'}</div>
-          {mayAdd && <div className="mt-3 flex flex-wrap gap-2"><AddData projectId={projectId} known={terms as any[]} />
-            {!terms.length && <Link href="/projects/templates" className="h-10 px-4 inline-flex items-center text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">Start from a template</Link>}</div>}
-        </div>}
-        {shown.length > PAGE && <div className="flex items-center gap-2 px-4 h-10 text-[13px] text-[#525252]"><span className="flex-1">{page * PAGE + 1}–{Math.min(shown.length, page * PAGE + PAGE)} of {shown.length}</span>
+      <H>Data the rules read · {words.length}</H>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mb-4">
+        <SearchBox label="Find data" value={q} onChange={v => { setQ(v); setPage(0); }} className="flex-1 basis-[280px]" />
+        <span className="flex flex-wrap items-center gap-2">{canWrite && <RequestData projectId={projectId} topicId={topic.id} className="!h-9 px-3.5" />}{mayAdd && <AddData projectId={projectId} known={terms as any[]} />}</span>
+      </div>
+      <Table search={false} head={['Data', { label: 'Type', width: '140px' }, 'Read by rules']} empty={!links ? <></> : !words.length
+        ? <Empty action={mayAdd && !terms.length && <Link href="/projects/templates" className="h-9 rounded px-3.5 inline-flex items-center text-[13px] border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">Start from a template</Link>}>{terms.length ? 'No rule reads any data yet' : 'No data in this project yet'}</Empty> : undefined}>
+          {shown.slice(page * PAGE, page * PAGE + PAGE).map(w => { const t = term(w.name); return (
+            <tr key={w.id}>
+              <Td><span title={t?.path}>{t ? label(t.path) : label(w.name)}</span>{w.requested && <span className="text-[13px] text-[#6f6f6f]"> · asked from IT</span>}</Td>
+              <Td className="text-[#525252]">{w.dataset ? 'Data set' : t?.type === 'number' ? 'Number' : t?.values?.length ? 'List of values' : t?.type ? t.type[0].toUpperCase() + t.type.slice(1) : '—'}</Td>
+              <Td className="text-[#525252] max-w-[420px]"><div className="truncate" title={w.by.join(', ')}>{w.by.join(', ')}</div></Td>
+            </tr>); })}
+      </Table>
+        {shown.length > PAGE && <div className="flex items-center gap-2 mt-2 h-10 text-[13px] text-[#525252]"><span className="flex-1">{page * PAGE + 1}–{Math.min(shown.length, page * PAGE + PAGE)} of {shown.length}</span>
           <button type="button" disabled={!page} className="h-8 px-2 text-[#0f62fe] disabled:text-[#c6c6c6]" onClick={() => setPage(p => p - 1)}>Previous</button>
           <button type="button" disabled={(page + 1) * PAGE >= shown.length} className="h-8 px-2 text-[#0f62fe] disabled:text-[#c6c6c6]" onClick={() => setPage(p => p + 1)}>Next page</button></div>}
-      </div>
       <div className="mt-2 text-[14px]"><Link href={`/p/${projectId}/vocabulary`}>All data</Link></div>
     </section>
   );
@@ -182,26 +165,20 @@ export function ReasonsStep({ projectId, topic, settings, canWrite }: { projectI
   const list = (reasons as any[]).filter(r => !r._removed).sort((a, b) => (a.priority ?? 1e9) - (b.priority ?? 1e9));
   const shown = all ? list : list.slice(0, 10);
   return (
-    <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px]">
-      <div className="min-w-0 space-y-8">
+    <div className="space-y-8">
         <OutcomesTable topic={topic} reasons={list} canWrite={!!canWrite} />
+        <section><H>When no reason is given</H>{settings}</section>
         <section className="min-w-0">
           <H right={<Link href={`/p/${projectId}/vocabulary/reasons`} className="text-[14px]">{mayReasons ? 'Edit reasons' : 'All reasons'}</Link>}>Reasons · {list.length}</H>
-          <div className="bg-white border border-[#e0e0e0]">
-            <table className="w-full text-[14px]">
-              <thead><tr className=""><th className="text-left font-semibold px-4 h-10 w-[90px]">Reason</th><th className="text-left font-semibold px-4 h-10">Text</th><th className="text-left font-semibold px-4 h-10 w-[110px]">Outcome</th><th className="text-left font-semibold px-4 h-10 w-[150px]">In this product</th></tr></thead>
-              <tbody>{shown.map(r => (
-                <tr key={r.id || r.code} className="border-b border-[#e0e0e0]">
-                  <td className="px-4 py-2 tabular-nums">{r.code}</td><td className="px-4 py-2">{r.text}</td><td className="px-4 py-2">{r.outcome}</td>
-                  <td className="px-4 py-2 text-[#525252]">{raised.has(r.code) ? 'Given by a rule' : '—'}</td>
-                </tr>))}</tbody>
-            </table>
-            {!list.length && <div className="px-4 py-4 text-[14px] text-[#6f6f6f]">No reasons yet. <Link href={`/p/${projectId}/vocabulary/reasons`} className="text-[#0f62fe]">Add reasons</Link></div>}
-            {list.length > 10 && <button type="button" className="w-full text-left px-4 h-10 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setAll(a => !a)}>{all ? 'Show first 10' : `Show all ${list.length}`}</button>}
-          </div>
+          <Table search={false} head={[{ label: 'Reason', width: '90px' }, 'Text', { label: 'Outcome', width: '110px' }, { label: 'In this product', width: '150px' }]} empty={list.length ? undefined : <Empty>No reasons yet</Empty>}>
+              {shown.map(r => (
+                <tr key={r.id || r.code}>
+                  <Td>{r.code}</Td><Td className="!whitespace-normal">{r.text}</Td><Td>{r.outcome}</Td>
+                  <Td className="text-[#525252]">{raised.has(r.code) ? 'Given by a rule' : '—'}</Td>
+                </tr>))}
+          </Table>
+          {list.length > 10 && <button type="button" className="mt-1 h-8 text-[14px] text-[#0f62fe] hover:underline" onClick={() => setAll(a => !a)}>{all ? 'Show first 10' : `Show all ${list.length}`}</button>}
         </section>
-      </div>
-      <aside className="min-w-0"><H>When no reason is given</H>{settings}</aside>
     </div>
   );
 }
@@ -225,8 +202,8 @@ export function OutcomesTable({ topic, reasons, canWrite }: { topic: any; reason
   return (
     <section className="min-w-0">
       <H>Outcomes · {cur.filter(r => !r._removed).length}</H>
-      <div className="bg-white border border-[#e0e0e0]">
-        <table className="w-full text-[14px]">
+      <div className="list-box">
+        <TableBox label="Outcomes"><table className="w-full text-[14px]">
           <thead><tr className=""><th className="text-left font-semibold px-4 h-10 w-[64px]">Order</th><th className="text-left font-semibold px-4 h-10 w-[170px]">Outcome</th><th className="text-left font-semibold px-4 h-10 w-[190px]">Sent as</th><th className="text-left font-semibold px-4 h-10">Reasons that lead to it</th>{canWrite && <th className="w-[150px]" />}</tr></thead>
           <tbody>{cur.map((r, i) => { const rs = leadsTo(r.name); const own = rs.filter(x => x.result && x.result !== (r.sentAs || r.name));
             return (
@@ -242,12 +219,12 @@ export function OutcomesTable({ topic, reasons, canWrite }: { topic: any; reason
                     <button type="button" aria-label={`Move ${r.name} down`} disabled={i === cur.length - 1} className="h-8 w-8 text-[#525252] hover:bg-[#e8e8e8] disabled:text-[#c6c6c6]" onClick={() => move(i, 1)}>↓</button>
                     <button type="button" className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1]" onClick={() => set(i, { _removed: true })}>Remove</button></>}</td>}
               </tr>); })}</tbody>
-        </table>
+        </table></TableBox>
         {canWrite && <div className="flex items-center gap-2 px-4 py-2">
           <button type="button" className="h-8 text-[14px] text-[#0f62fe] hover:underline" onClick={() => setRows([...cur, { name: '', sentAs: null, priority: cur.length + 1 }])}>Add outcome</button>
           <span className="flex-1" />
-          {dirty && <button type="button" disabled={save.isPending} className="h-9 rounded px-3.5 text-[13px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:opacity-40" onClick={() => save.mutate()}>{save.isPending ? 'Saving' : 'Save outcomes'}</button>}
-          {rows && <button type="button" className="h-10 px-4 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setRows(null)}>Cancel</button>}
+          {rows && <Btn type="button" kind="ghost" onClick={() => setRows(null)}>Cancel</Btn>}
+          {dirty && <Btn type="button" kind="tertiary" disabled={save.isPending} onClick={() => save.mutate()}>{save.isPending ? 'Saving' : 'Save outcomes'}</Btn>}
         </div>}
       </div>
     </section>
@@ -259,11 +236,11 @@ export function StepsStep({ topic, canWrite, settings, onOpenRules }: { topic: a
   const s = useStages(topic); const ds: any[] = topic.decisions || [];
   const [ren, setRen] = useState<{ id: string; name: string } | null>(null);
   return (
-    <div className={settings ? 'grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px]' : 'max-w-[720px]'}>
+    <div className="space-y-8">
       <section className="min-w-0">
         <H>Steps · {s.stages.length}</H>
-        {topic.shape !== 'steps' ? <div className="bg-white border border-[#e0e0e0] px-4 py-4 text-[14px] text-[#525252]">Rules are grouped by question (who qualifies, how much, which one)</div> : (
-          <div className="bg-white border border-[#e0e0e0]">
+        {topic.shape !== 'steps' ? <div className="list-box px-4 py-4 text-[14px] text-[#525252]">Rules are grouped by question (who qualifies, how much, which one)</div> : (
+          <div className="list-box">
             {s.stages.map((st, i) => (
               <div key={st.id} className="flex items-center gap-x-4 px-4 min-h-12 border-b border-[#e0e0e0]">
                 <span className="w-6 text-[#525252] tabular-nums">{i + 1}</span>
@@ -271,7 +248,7 @@ export function StepsStep({ topic, canWrite, settings, onOpenRules }: { topic: a
                   ? <form className="flex-1 flex items-center gap-2 py-1" onSubmit={e => { e.preventDefault(); if (ren.name.trim()) s.rename(st.id, ren.name.trim()); setRen(null); }}>
                       <input autoFocus aria-label="Step name" value={ren.name} onChange={e => setRen({ id: st.id, name: e.target.value })} onKeyDown={e => { if (e.key === 'Escape') setRen(null); }}
                         className="h-10 flex-1 bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" />
-                      <button type="submit" className="h-9 rounded px-3.5 text-[13px] bg-[#0f62fe] text-white">Save</button></form>
+                      <Btn type="submit" kind="tertiary">Save</Btn></form>
                   : <button type="button" className="flex-1 min-w-0 text-left text-[15px] text-[#161616] hover:underline" disabled={!canWrite} onClick={() => setRen({ id: st.id, name: st.name })}>{st.name}</button>}
                 <span className="text-[13px] text-[#525252] whitespace-nowrap">{stageCounts(st, ds)}</span>
                 {canWrite && <span className="inline-flex">
@@ -279,13 +256,13 @@ export function StepsStep({ topic, canWrite, settings, onOpenRules }: { topic: a
                   <button type="button" aria-label={`Move ${st.name} down`} disabled={i === s.stages.length - 1} className="h-8 w-8 text-[#525252] hover:bg-[#e8e8e8] disabled:text-[#c6c6c6]" onClick={() => s.move(i, 1)}>↓</button></span>}
               </div>
             ))}
-            {!s.stages.length && <div className="px-4 py-4 text-[14px] text-[#6f6f6f]">No steps yet</div>}
+            {!s.stages.length && <Empty>No steps yet</Empty>}
             {canWrite && <div className="px-4 py-3"><AddStep topic={topic} /></div>}
           </div>
         )}
         {ds.length > 0 && <button type="button" className="mt-2 h-8 text-[14px] text-[#0f62fe] hover:underline" onClick={onOpenRules}>Rules in each step</button>}
       </section>
-      {settings && <aside className="min-w-0"><H>Product</H>{settings}</aside>}
+      {settings && <section><H>Product</H>{settings}</section>}
     </div>
   );
 }

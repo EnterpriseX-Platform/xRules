@@ -22,7 +22,7 @@ export default function SafetyPage() {
   return (
     <PageContent>
       <OrgTabs>
-        {t && <Panel title="Going live" className="max-w-[720px]">
+        {t && <Panel title="Going live">
           <div className="flex items-center justify-between gap-4 text-[14px]">
             <span>Require approval from another person</span>
             <Switch label="Require approval from another person" on={on} disabled={!admin || save.isPending} onClick={() => { save.reset(); setAsk(true); }} />
@@ -58,7 +58,7 @@ function KeepDecisions({ t, admin }: { t: any; admin: boolean }) {
   const waits = t.decisionsCleanFrom && Date.parse(t.decisionsCleanFrom) > Date.now();
   const error = save.error ? String((save.error as any).message) : null;
   return (
-    <Panel title="Keeping decisions" className="max-w-[720px] mt-4">
+    <Panel title="Keeping decisions" className="mt-4">
       <form className="flex items-end gap-2" onSubmit={e => { e.preventDefault(); if (typed === kept || save.isPending) return; save.reset(); if (removesMore) setAsk(true); else save.mutate(); }}>
         <div className="w-[280px]"><Input id="keep-days" label="Days to keep decisions (empty: keep all)" value={days ?? kept} onChange={setDays} disabled={!admin} /></div>
         {admin && <Btn type="submit" kind="tertiary" disabled={typed === kept || save.isPending}>{save.isPending ? 'Saving' : 'Save'}</Btn>}

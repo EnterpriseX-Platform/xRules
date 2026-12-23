@@ -8,7 +8,7 @@ import { useAddress } from '@/lib/address';
 import { pageBase } from '@/lib/project-switch';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { Notice, PageHead, Table, Td } from '@/components/pipeline/ui';
-import { WorkArea } from '@/components/ui/frame';
+import { Empty, WorkArea } from '@/components/ui/frame';
 import { TimePicker, resolveRange } from '@/components/monitor/TimeRange';
 import { TraceDetail } from '@/components/monitor/TraceDetail';
 
@@ -43,7 +43,7 @@ export function CompareRuns({ projectId }: { projectId: string }) {
           <div><label htmlFor="cmp-b" className="block text-[12px] text-[#525252] mb-1.5">Run B</label><Dropdown id="cmp-b" value={b} onChange={v => at.set({ b: v, open: null })} options={withRun(b, c?.b?.name)} placeholder="Choose a run" /></div>
         </div>
         {error && <Notice kind="error">{(error as Error).message}</Notice>}
-        {isFetched && !runs.length && !a && !b && <Notice>No simulation ran in this time. Choose a longer time range.</Notice>}
+        {isFetched && !runs.length && !a && !b && <Empty boxed>No simulation ran in this time. Choose a longer time range.</Empty>}
         {a && a === b && <Notice>Choose two different runs.</Notice>}
         {c && <div className="space-y-6">
           <div className="text-[14px]">{c.matched ? <>Same rows in both runs: <b>{n(c.matched)}</b> · answer changed: <b>{n(c.changed)}</b>{c.moves.length ? <span className="text-[#525252]"> · {c.moves.slice(0, 4).map((m: any) => `${m.move} ${m.n}`).join(' · ')}</span> : null}</> : 'The two runs have no rows in common'}</div>

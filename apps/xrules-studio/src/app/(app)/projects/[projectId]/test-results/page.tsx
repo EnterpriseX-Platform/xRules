@@ -11,7 +11,6 @@ import { casesHref, fieldsOff, openRun, runBefore, runsShown, sinceBefore, since
 import { GroupedList } from '@/components/ui/GroupedList';
 import { PassCount, WorkArea } from '@/components/ui/frame';
 import { Btn, Notice, PageHead, fmtTime } from '@/components/pipeline/ui';
-import { Dropdown } from '@/components/pipeline/Dropdown';
 
 export default function TestResultsPage() {
   const { projectId } = useParams<{ projectId: string }>();
@@ -26,21 +25,21 @@ export default function TestResultsPage() {
 
   return (
     <div className="page-pad">
-      <PageHead title="Test results" actions={oneProject ? <Link href={`/p/${projectId}/go-live`} className="h-10 px-4 inline-flex items-center text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">Ready to go live?</Link> : undefined} />
+      <PageHead title="Test results" actions={<>
+          <button type="button" role="switch" aria-checked={every} onClick={() => at.set({ every: every ? null : '1', open: null })} className="h-9 px-3 flex items-center gap-2 text-[13px] hover:bg-[#e8e8e8] whitespace-nowrap">
+            Every run<span aria-hidden className={`w-8 h-4 rounded-full relative ${every ? 'bg-[#0f62fe]' : 'bg-[#8d8d8d]'}`}><span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white ${every ? 'left-[18px]' : 'left-0.5'}`} /></span>
+          </button>
+          {oneProject && <Link href={`/p/${projectId}/go-live`} className="h-9 rounded px-3.5 inline-flex items-center text-[13px] border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">Ready to go live?</Link>}
+        </>}
+        tabs={[{ key: '', label: 'Rules and products' }, { key: 'topic', label: 'Products' }, { key: 'rule', label: 'Rules' }]} tab={kind} onTab={k => at.set({ kind: k, open: null })} />
       {error && !all.length ? <><Notice kind="error">{String((error as any).message || error)}</Notice><Btn kind="tertiary" className="mt-4" onClick={() => refetch()}>Try again</Btn></> : (
       <WorkArea width={360} asideTitle={sel?.name} asideKey={sel ? (every ? sel.id : targetKey(sel)) : undefined} onClose={() => at.set({ open: 'none' })}
         aside={sel && <RunDetail r={sel} before={runBefore(all, sel)} projectId={projectId} />}>
         <GroupedList listKey="tests" groupDefault="status" closedGroups={['Passing']} isLoading={!isFetched} activeId={sel?.id}
           rows={list.map(r => ({ ...r, product: r.targetType === 'topic' ? r.name : null, status: r.failed ? 'Failing' : 'Passing', updatedAt: r.createdAt, tags: [r.targetType === 'rule' ? 'Rule' : 'Product'] }))}
-          emptyText={kind || every ? 'No runs match' : 'No runs yet. A run is kept each time the cases of a rule or product are run.'}
-          emptyCta={kind ? <Btn kind="tertiary" onClick={() => at.set({ kind: null })}>Show rules and products</Btn> : oneProject && seesAny(perms, ['products']) ? <Link href={`/p/${projectId}/topics`} className="h-9 rounded px-3.5 inline-flex items-center text-[13px] border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">Open products</Link> : undefined}
+          emptyText={kind || every ? 'No runs match' : 'No runs yet'}
+          emptyCta={!kind && oneProject && seesAny(perms, ['products']) ? <Link href={`/p/${projectId}/topics`} className="h-9 rounded px-3.5 inline-flex items-center text-[13px] border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">Open products</Link> : undefined}
           onRowClick={(r: any) => at.set({ open: every ? r.id : targetKey(r) })}
-          primary={<>
-            <button type="button" role="switch" aria-checked={every} onClick={() => at.set({ every: every ? null : '1', open: null })} className="px-3 flex items-center gap-2 text-[14px] hover:bg-[#e8e8e8] whitespace-nowrap">
-              <span aria-hidden className={`w-8 h-4 rounded-full relative ${every ? 'bg-[#0f62fe]' : 'bg-[#8d8d8d]'}`}><span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white ${every ? 'left-[18px]' : 'left-0.5'}`} /></span>Every run
-            </button>
-            <div className="w-[180px]"><Dropdown id="tr-kind" value={kind} onChange={v => at.set({ kind: v, open: null })} options={[{ value: '', label: 'Rules and products' }, { value: 'topic', label: 'Products' }, { value: 'rule', label: 'Rules' }]} /></div>
-          </>}
           columns={[
             // the name opens the cases themselves; a press elsewhere in the row shows them beside the list
             { header: 'Rule or product', minWidth: 200, value: (r: any) => r.name, cell: (r: any) => <>{r.canView === false ? <span title={r.name}>{r.name}</span> : <Link href={casesHref(r, projectId)} onClick={e => e.stopPropagation()} title={r.name} className="text-[#0f62fe] hover:underline">{r.name}</Link>}<span className="ml-2 text-[13px] text-[#6f6f6f]">{r.targetType === 'rule' ? 'Rule' : 'Product'}</span></> },

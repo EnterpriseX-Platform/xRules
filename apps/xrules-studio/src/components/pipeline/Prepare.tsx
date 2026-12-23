@@ -67,10 +67,10 @@ export function PreparePanel({ datasetId, columns, mayApply = true, onApplied }:
         {profile.error && <Notice kind="error">{(profile.error as any).message}</Notice>}
         {!p && !profile.error && <div className="text-[14px] text-[#525252]">Statistics, outliers and relationships of the active snapshot</div>}
         {p && <div className="space-y-4">
-          <Table head={['Column', 'Type', 'Missing', 'Min', 'Max', 'Mean', 'Std', 'Outliers']}>
+          <Table head={['Column', 'Type', ...['Missing', 'Min', 'Max', 'Mean', 'Std', 'Outliers'].map(label => ({ label, right: true }))]}>
             {p.columns.map((c: any) => (
-              <tr key={c.name}><Td mono>{c.name}</Td><Td>{c.type}</Td><Td mono>{c.missing}</Td><Td mono>{fmt(c.min)}</Td><Td mono>{fmt(c.max)}</Td><Td mono>{fmt(c.mean)}</Td><Td mono>{fmt(c.std)}</Td>
-                <Td>{c.outliers ? <Tag tone="orange">{c.outliers}</Tag> : c.type === 'number' ? '0' : '—'}</Td></tr>
+              <tr key={c.name}><Td mono>{c.name}</Td><Td>{c.type}</Td>{[c.missing, fmt(c.min), fmt(c.max), fmt(c.mean), fmt(c.std)].map((v, i) => <Td key={i} className="text-right">{v}</Td>)}
+                <Td className="text-right">{c.outliers ? <Tag tone="orange">{c.outliers}</Tag> : c.type === 'number' ? '0' : '—'}</Td></tr>
             ))}
           </Table>
           {p.relevance && <div>
@@ -90,7 +90,9 @@ export function PreparePanel({ datasetId, columns, mayApply = true, onApplied }:
         </div>}
       </Panel>
 
-      <Panel title="Preparation steps">
+      <Panel title="Preparation steps" actions={<>
+        <Btn kind="secondary" onClick={() => preview.mutate()} disabled={!steps.length || preview.isPending}>Preview result</Btn>
+        {mayApply && <Btn onClick={() => apply.mutate()} disabled={!steps.length || apply.isPending}>Apply as new snapshot</Btn>}</>}>
         <div className="space-y-3">
           {steps.length > 0 && <ol className="space-y-1">{steps.map((s, i) => (
             <li key={i} className="flex items-center gap-3 h-10 px-3 bg-[#f4f4f4] text-[14px]"><span className="text-[#525252] w-5">{i + 1}</span><span className="font-semibold w-44">{opLabel(s.op)}</span><span className="font-mono text-[13px] flex-1 truncate">{describeStep(s)}</span>
@@ -112,10 +114,6 @@ export function PreparePanel({ datasetId, columns, mayApply = true, onApplied }:
               </div>}
               <Btn kind="tertiary" onClick={() => { setSteps([...steps, draft]); setDraft({ ...draft, columns: [], name: '', expr: '' }); preview.reset(); }} disabled={!canAdd}>Add step</Btn>
             </div>
-          </div>
-          <div className="flex gap-2 pt-2 border-t border-[#e0e0e0]">
-            <Btn kind="secondary" onClick={() => preview.mutate()} disabled={!steps.length || preview.isPending}>Preview result</Btn>
-            {mayApply && <Btn onClick={() => apply.mutate()} disabled={!steps.length || apply.isPending}>Apply as new snapshot</Btn>}
           </div>
           {(preview.error || apply.error) && <Notice kind="error">{((preview.error || apply.error) as any).message}</Notice>}
         </div>

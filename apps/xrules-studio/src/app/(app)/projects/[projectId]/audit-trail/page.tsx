@@ -8,6 +8,7 @@ import { useParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { PageContent, PageHeader } from '@/components/layout/AppShell';
+import { WorkArea } from '@/components/ui/frame';
 import { fmtTime } from '@/components/pipeline/ui';
 import { auditLabel as label } from '@/lib/audit-labels';
 import { detail } from './detail';
@@ -46,30 +47,29 @@ export default function AuditTrailPage() {
   const items = ((pg?.items || []) as any[]).filter(a => noise || !isNoise(a));
   return (
     <PageContent>
-      <PageHeader title="Audit trail" actions={<button type="button" role="switch" aria-checked={noise} onClick={() => setNoise(v => !v)} className="h-10 px-3 flex items-center gap-2 text-[14px] text-[#161616] hover:bg-[#e8e8e8] whitespace-nowrap">
-        <span aria-hidden className={`w-8 h-4 rounded-full relative ${noise ? 'bg-[#0f62fe]' : 'bg-[#8d8d8d]'}`}><span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white ${noise ? 'left-[18px]' : 'left-0.5'}`} /></span>Show sign-ins</button>} />
+      <PageHeader title="Audit trail" more={[{ label: noise ? 'Hide sign-ins' : 'Show sign-ins', onClick: () => setNoise(v => !v) }]} />
+      <WorkArea width={400} asideTitle={sel ? label(sel.action) : undefined} asideKey={sel?.id} onClose={() => setSel(null)} aside={sel && <div className="text-[14px]">
+        <div className="text-[13px] text-[#525252] mb-3">{fmtTime(sel.at)} · {sel.by || '—'}</div>
+        {why(sel) && <div className="mb-3"><div className="text-[12px] text-[#525252]">Why</div>{why(sel)}</div>}
+        {/* what changed: before → after when the entry carries it, else every recorded field */}
+        <div className="text-[12px] text-[#525252] mb-1">What changed</div>
+        <dl className="m-0 grid grid-cols-[120px_minmax(0,1fr)] gap-x-3 gap-y-1 text-[13px]">{Object.entries(sel.details || {}).filter(([k]) => !['projectId', 'actAs', 'highlight'].includes(k)).map(([k, v]: [string, any]) => (
+          <Fragment key={k}><dt className="text-[#525252] break-words">{k}</dt><dd className="m-0 break-words">{v && typeof v === 'object' && ('from' in v || 'to' in v) ? `${JSON.stringify(v.from ?? '—')} → ${JSON.stringify(v.to ?? '—')}` : typeof v === 'object' ? JSON.stringify(v) : String(v)}</dd></Fragment>))}</dl>
+        {itemHref(sel, projectId) && <Link className="inline-block mt-4 text-[#0f62fe] hover:underline" href={itemHref(sel, projectId)!}>Open the item</Link>}
+      </div>}>
       <GroupedList listKey={'audit' as any} groupDefault="none" server={{ total: pg?.total ?? 0, nextCursor: pg?.nextCursor ?? null, distinct: distinctFrom(`/platform/audit?project_id=${projectId}&${params}`) }} isLoading={!pg && !isError}
         rows={items.map(a => ({ ...a, name: label(a.action), owner: a.by, updatedAt: a.at, status: null }))}
         emptyText={isError ? 'The audit trail could not be read' : 'No entries'}
-        onRowClick={(a: any) => setSel(a)}
+        onRowClick={(a: any) => setSel(a)} activeId={sel?.id}
         columns={[
           { header: 'When', width: '170px', serverKey: 'createdAt', type: 'date', value: (a: any) => a.at, cell: (a: any) => fmtTime(a.at) },
-          { header: 'Who', width: '200px', cell: (a: any) => <>{a.by || '—'}{a.details?.actAs && <span className="block text-[12px] text-[#525252]">acting, signed in as {a.details.actAs.by}</span>}</> },
+          { header: 'Who', width: '200px', cell: (a: any) => <>{a.by ? <span title={a.by}>{a.by}</span> : '—'}{a.details?.actAs && <span className="block truncate text-[12px] text-[#525252]" title={a.details.actAs.by}>acting, signed in as {a.details.actAs.by}</span>}</> },
           { header: 'What', serverKey: 'action', value: (a: any) => a.action, cell: (a: any) => label(a.action) },
           { header: 'Detail', cell: (a: any) => <span className="text-[#525252]" title={detail(a)}>{detail(a)}</span> },
           { header: 'Why', cell: (a: any) => <span className="text-[#525252]" title={why(a)}>{why(a)}</span> },
           { header: 'Item', width: '120px', cell: (a: any) => itemHref(a, projectId) ? <Link prefetch={false} href={itemHref(a, projectId)!} className="text-[#0f62fe] hover:underline">{a.details?.executionId ? 'Decision trace' : 'Open'}</Link> : '' },
         ]} />
-      {sel && <div className="fixed right-0 top-14 bottom-0 z-40 w-[420px] bg-white border-l border-[#e0e0e0] shadow-[0_2px_6px_rgba(0,0,0,0.3)] p-4 overflow-auto text-[14px]">
-        <div className="flex items-start gap-2 mb-3"><h3 className="m-0 flex-1 text-[16px]">{label(sel.action)}</h3><button type="button" className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setSel(null)}>Close</button></div>
-        <div className="text-[13px] text-[#525252] mb-3">{fmtTime(sel.at)} · {sel.by || '—'}</div>
-        {why(sel) && <div className="mb-3"><div className="text-[12px] text-[#525252]">Why</div>{why(sel)}</div>}
-        {/* what changed: before → after when the entry carries it, else every recorded field */}
-        <div className="text-[12px] text-[#525252] mb-1">What changed</div>
-        <dl className="m-0 grid grid-cols-[140px_1fr] gap-x-3 gap-y-1 text-[13px]">{Object.entries(sel.details || {}).filter(([k]) => !['projectId', 'actAs', 'highlight'].includes(k)).map(([k, v]: [string, any]) => (
-          <Fragment key={k}><dt className="text-[#525252] break-words">{k}</dt><dd className="m-0 break-words">{v && typeof v === 'object' && ('from' in v || 'to' in v) ? `${JSON.stringify(v.from ?? '—')} → ${JSON.stringify(v.to ?? '—')}` : typeof v === 'object' ? JSON.stringify(v) : String(v)}</dd></Fragment>))}</dl>
-        {itemHref(sel, projectId) && <Link className="inline-block mt-4" href={itemHref(sel, projectId)!}>Open the item</Link>}
-      </div>}
+      </WorkArea>
     </PageContent>
   );
 }

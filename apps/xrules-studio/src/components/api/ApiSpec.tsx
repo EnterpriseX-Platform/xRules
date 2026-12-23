@@ -11,7 +11,7 @@ import { api, downloadFile, activeTenant } from '@/lib/api';
 import { isScorecard, namesOf } from '@/lib/pick';
 import { Table, Td, Btn, Input, TextArea, Panel, Notice, Tabs, Modal, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
-import { Status } from '@/components/ui/frame';
+import { Empty, OverflowMenu, Status, TabRow } from '@/components/ui/frame';
 import * as T from './schemaTree';
 
 type Spec = any;
@@ -120,7 +120,7 @@ export function SpecTab({ specId }: { specId: string }) {
   const doImport = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/platform/specs/${specId}/spec/import`, { text: imp }),
     onSuccess: (r: any) => { setImp(null); setWork(w => { if (!w || !where) return w; const comps = { ...w.components, ...(r.components || {}) }; if (where.kind === 'op') return { ...w, components: comps, ops: { ...w.ops, [where.id]: { ...w.ops[where.id], ...(r.requestSchema ? { requestSchema: r.requestSchema } : {}), ...(r.responseSchema ? { responseSchema: r.responseSchema } : {}) } } }; if (where.kind === 'product') return { ...w, components: comps, products: { ...w.products, [where.id]: r.requestSchema || w.products[where.id] } }; return { ...w, components: comps }; }); } });
 
-  if (!s || !work || !where) return s && !s.operations.length ? <div className="text-[14px] text-[#525252]">Add an operation first</div> : null;
+  if (!s || !work || !where) return s && !s.operations.length ? <Empty boxed>Add an operation first</Empty> : null;
   const gwOp = s.operations.find((o: any) => o.target?.type === 'gateway');
   const choices = [
     ...s.operations.flatMap((o: any) => [{ value: `op:${o.id}`, label: `${o.method} ${o.publicPath || o.path} · ${o.target?.name || ''}` }]),
@@ -144,14 +144,13 @@ export function SpecTab({ specId }: { specId: string }) {
       <div className="flex flex-wrap items-end gap-3">
         <div className="w-[420px] max-w-full"><div className="text-[12px] text-[#525252] mb-1.5">Schema</div>
           <Dropdown value={key} onChange={v => { const [k, id] = [v.slice(0, v.indexOf(':')), v.slice(v.indexOf(':') + 1)]; setSel(null); setWhere(k === 'op' ? { kind: 'op', id, side: 'requestSchema' } : { kind: k as any, id }); }} options={choices} /></div>
-        {where.kind === 'op' && <div className="pb-0"><Tabs tabs={['Request', 'Response']} value={where.side === 'requestSchema' ? 'Request' : 'Response'} onChange={t => { setSel(null); setWhere({ ...where, side: t === 'Request' ? 'requestSchema' : 'responseSchema' }); }} /></div>}
+        {where.kind === 'op' && <div><TabRow tabs={['Request', 'Response']} tab={where.side === 'requestSchema' ? 'Request' : 'Response'} onTab={t => { setSel(null); setWhere({ ...where, side: t === 'Request' ? 'requestSchema' : 'responseSchema' }); }} /></div>}
         <div className="ml-auto flex gap-2 flex-wrap">
           {mayEdit && ((where.kind === 'op' && op?.target?.type === 'product') || (where.kind === 'product' && gwOp)) ? <Btn kind="ghost" onClick={() => gen.mutate(where.kind === 'op' ? where.id : gwOp.id)} disabled={gen.isPending}>{gen.isPending ? 'Making a draft…' : 'Draft from product'}</Btn> : null}
           {mayEdit && <Btn kind="ghost" onClick={() => setImp('')}>Import</Btn>}
-          <Btn kind="ghost" onClick={() => downloadFile(`/platform/specs/${specId}/openapi31.yaml`, `${exportName}.yaml`)}>Export YAML</Btn>
-          <Btn kind="ghost" onClick={() => downloadFile(`/platform/specs/${specId}/openapi31.json`, `${exportName}.json`)}>Export JSON</Btn>
-          {mayEdit && <Btn kind="ghost" onClick={() => setNewComp('')}>New shared schema</Btn>}
           {mayEdit && s.draft && <Btn kind="ghost" onClick={() => discard.mutate()}>Discard draft</Btn>}
+          <OverflowMenu label="More for the schema" items={[{ label: 'New shared schema', hidden: !mayEdit, onClick: () => setNewComp('') },
+            { label: 'Export YAML', onClick: () => downloadFile(`/platform/specs/${specId}/openapi31.yaml`, `${exportName}.yaml`) }, { label: 'Export JSON', onClick: () => downloadFile(`/platform/specs/${specId}/openapi31.json`, `${exportName}.json`) }]} />
           {mayEdit && <Btn kind="tertiary" onClick={() => save.mutate()} disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save draft'}</Btn>}
         </div>
       </div>
@@ -178,7 +177,7 @@ export function SpecTab({ specId }: { specId: string }) {
       </Panel>}
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_380px] items-start">
-        <div className="min-w-0 overflow-x-auto">
+        <div className="min-w-0">
           <Table head={['Field', 'Type', 'Required', 'Nullable', 'Constraints', 'Example', '']} search={false as any}>
             {list.map(r => {
               const n = r.resolved; const on = sel && sel.join('/') === r.path.join('/');
@@ -289,7 +288,7 @@ export function VersionsTab({ specId, projectId }: { specId: string; projectId: 
       </Table>
       {s.changes?.length > 0 && <Changes changes={s.changes} />}
       <h2 className="text-[20px]">Published revisions of v{s.version}</h2>
-      <Table head={['Revision', 'When', 'By', 'Changes']} empty={!s.history.length ? <div className="px-4 py-6 text-[14px] text-[#525252]">No schema revisions yet</div> : null}>
+      <Table head={['Revision', 'When', 'By', 'Changes']} empty={!s.history.length ? <Empty>No schema revisions yet</Empty> : null}>
         {s.history.map((h: any) => (
           <tr key={h.revision} onClick={() => setOpen(open === h.revision ? null : h.revision)} className="cursor-pointer hover:bg-[#f4f4f4]"><Td mono>rev {h.revision}</Td><Td>{fmtTime(h.at)}</Td><Td>{h.by}</Td><Td>{h.changes.length ? `${h.changes.length} change${h.changes.length === 1 ? '' : 's'}` : 'first'}</Td></tr>))}
       </Table>

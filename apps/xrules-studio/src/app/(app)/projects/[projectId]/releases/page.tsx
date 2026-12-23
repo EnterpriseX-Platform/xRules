@@ -13,7 +13,7 @@ import { appLocale } from '@/lib/locale';
 import { useAddress } from '@/lib/address';
 import { askedMove, envOf, firstWithout, gateOf, moveAddress, openMove, promoteChecks, stageRows, whyOff, type Env, type Gate, type Rel, type Stage, type StageRow, type TestResult } from '@/lib/release-moves';
 import { GroupedList, useListParams, distinctFrom } from '@/components/ui/GroupedList';
-import { OverflowMenu, Status, PassCount, TabRow, WorkArea, type Tone } from '@/components/ui/frame';
+import { Empty, OverflowMenu, Status, PassCount, TabRow, WorkArea, type Tone } from '@/components/ui/frame';
 import { PageHead, Table, Td, Btn, Input, Modal, Notice, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { seesAny, usePerms, useCan, useEnvironment } from '@/lib/perms';
@@ -201,9 +201,9 @@ export default function ReleasesPage() {
       <WorkArea width={400} asideTitle={asideTitle} asideKey={move ? `${move.kind}:${move.kind === 'promote' ? moveKey : move.kind === 'pin' ? move.env.id : move.release.id}` : undefined} onClose={() => go({ move: 'none' })} aside={aside}>
         <h2 className="sr-only">Stages</h2>
         {loaded && !stages.length && (
-          <div className="bg-white border border-[#e0e0e0] mb-4 px-4 py-4 flex flex-wrap items-center gap-4"><span className="flex-1 text-[14px] text-[#161616]">No promotion path yet: the stages a release goes through, in order.</span>{perms.admin ? <Btn kind="tertiary" onClick={() => setEditPath(true)}>Set up promotion path</Btn> : <span className="text-[14px] text-[#525252]">An administrator sets it up</span>}</div>)}
+          <div className="mb-4"><Empty boxed action={perms.admin ? <Btn kind="tertiary" onClick={() => setEditPath(true)}>Set up promotion path</Btn> : undefined}>No promotion path yet{!perms.admin && ': an administrator sets it up'}</Empty></div>)}
         {!loaded ? (relErr || envErr ? null : <div className="space-y-px" aria-busy="true">{[0, 1, 2, 3].map(i => <div key={i} className="h-10 bg-white" />)}</div>) : rows.length > 0 && (
-          <Table search={false} head={[{ label: 'Stage', width: '18%' }, 'Live release', { label: 'Since', width: '118px' }, { label: 'State', width: '126px' }, { label: 'Move', width: '134px' }]}>
+          <Table search={false} head={[{ label: 'Stage', width: '18%' }, 'Live release', { label: 'Since', width: '118px' }, { label: 'State', width: '126px' }, { label: 'Move', width: '134px', right: true }]}>
             {rows.map(r => { const press = r.stage ? () => promoteTo(r.key) : mayRelease ? () => startPin(r.env) : undefined;
               const on = move?.kind === 'promote' ? move.to === r.key : move?.kind === 'pin' ? move.env.id === r.env?.id : false; return (
               <tr key={r.key} aria-current={on ? 'true' : undefined} className={press ? 'cursor-pointer hover:bg-[#e8e8e8]' : ''} onClick={e => { if (press && !(e.target as HTMLElement).closest('a, button')) press(); }}>
@@ -229,7 +229,7 @@ export default function ReleasesPage() {
           <h2 className="sr-only">Ready to release</h2>
           {!itemsRead ? <div className="h-40 bg-white" aria-busy="true" /> : (
             <Table head={[{ label: latest ? `Changed since ${latest.name}` : 'Not released yet', width: '46%' }, 'Tests', { label: 'Signed off', width: '130px' }]}
-              empty={ready.length ? undefined : <div className="px-4 py-6 flex flex-wrap items-center gap-4 text-[14px] text-[#525252]"><span className="flex-1">{!items.length ? 'No rules or flows in this project yet' : notReady.length ? 'Nothing approved is waiting for a release' : `Nothing has changed since ${latest?.name || 'the last release'}`}</span>{!items.length && seesAny(perms, ['products']) && <Link href={`/p/${projectId}/topics`} className="h-9 rounded px-3.5 inline-flex items-center border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">Open products</Link>}</div>}>
+              empty={ready.length ? undefined : <Empty action={!items.length && seesAny(perms, ['products']) && <Link href={`/p/${projectId}/topics`} className="h-9 rounded px-3.5 inline-flex items-center border border-[#c6c6c6] bg-white text-[13px] text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">Open products</Link>}>{!items.length ? 'No rules or flows in this project yet' : notReady.length ? 'Nothing approved is waiting for a release' : `Nothing has changed since ${latest?.name || 'the last release'}`}</Empty>}>
               {ready.map(it => (
                 <tr key={it.id}>
                   <Td className="max-w-0 truncate">{it.href ? <Link href={it.href} title={it.name} className="text-[#0f62fe] hover:underline">{it.name}</Link> : <span title={it.name}>{it.name}</span>} <span className="text-[13px] text-[#6f6f6f]">{it.kind}</span></Td>
@@ -245,8 +245,7 @@ export default function ReleasesPage() {
           <GroupedList listKey="releases" groupDefault="none" server={{ total: relPage?.total ?? 0, distinct: distinctFrom(`/releases?project_id=${projectId}&${relParams}`) }} isLoading={!relPage}
             rows={((relPage?.items || []) as any[]).map((r: any) => ({ ...r, owner: byId[r.createdById] || null, updatedAt: r.createdAt, status: r.status === 'revoked' ? 'revoked' : liveIn(r.id) ? 'Live' : 'Made' }))}
             activeId={move?.kind === 'changes' ? move.release.id : null} onRowClick={(r: any) => go({ changes: r.id })}
-            emptyText="No release yet. A release is a frozen copy of everything approved in this project."
-            emptyCta={canRelease ? <Btn kind="tertiary" onClick={startCreate}>Make the first release</Btn> : undefined}
+            emptyText="No release yet"
             columns={[
               { header: 'Release', serverKey: 'name', minWidth: 170, value: (r: any) => r.name, cell: (r: any) => <><span className="font-semibold" title={r.name}>{r.name}</span>{r.status === 'revoked' && <span className="ml-2"><Status tone="draft">Revoked</Status></span>}</> },
               { header: 'Live in', minWidth: 110, priority: 1, cell: (r: any) => liveIn(r.id) || '—' },

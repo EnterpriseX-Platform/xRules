@@ -2,6 +2,7 @@
 // Model — Train (Data Set, algorithm, parameters, search) · Versions (evaluation, report, gate, publish) · Try (predict).
 import { healthOf, HealthLight } from '@/components/model/Health';
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -9,11 +10,11 @@ import { api } from '@/lib/api';
 import { publishModelAct, useCan, usePerms } from '@/lib/perms';
 import { ReadOnly } from '@/components/rule/ReadOnly';
 import { GoLive } from '@/components/GoLive';
-import { PageHead, Panel, Table, Td, Tag, Btn, Input, TextArea, Notice, Tabs, Modal, fmtTime, DropZone, fileToBase64 } from '@/components/pipeline/ui';
+import { PageHead, Panel, Table, Td, Tag, Btn, Input, TextArea, Notice, Modal, fmtTime, DropZone, fileToBase64 } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { StepList, describeStep, opLabel } from '@/components/pipeline/Prepare';
 import { UrlCopy, callUrl } from '@/components/pipeline/ApiAddress';
-import { CopyButton } from '@/components/ui/frame';
+import { CopyButton, Empty } from '@/components/ui/frame';
 import { stateWord } from '@/components/ui/Pill';
 import { afterGoLive } from '@/lib/after-live';
 import { settingError, parseSearch } from '@/lib/ml-settings';
@@ -27,9 +28,11 @@ const STATUS_TONE: Record<string, any> = { training: 'blue', ready: 'gray', publ
 /** Models belong to one area; the project in the address decides the rest. */
 const useModelRights = () => { const { projectId } = useParams<{ projectId: string }>(); return useCan({ projectId }); };
 
+/** The place in the page's head for the main button of the open tab. */
+type Slot = HTMLElement | null;
 export default function ModelPage() {
   const { projectId, modelId } = useParams<{ projectId: string; modelId: string }>();
-  const [tab, setTab] = useState<string | null>(null); const [open, setOpen] = useState<string | null>(null);
+  const [tab, setTab] = useState<string | null>(null); const [open, setOpen] = useState<string | null>(null); const [slot, setSlot] = useState<Slot>(null);
   const { data: m } = useQuery({ queryKey: ['model', modelId], queryFn: () => api.get<any>(`/models/${modelId}`) });
   const { data: versions = [] } = useQuery({ queryKey: ['model-versions', modelId], queryFn: () => api.get<any[]>(`/models/${modelId}/versions`),
     refetchInterval: q => ((q.state.data as any[]) || []).some(v => v.status === 'training') ? 2000 : false });
@@ -37,18 +40,18 @@ export default function ModelPage() {
   const live = versions.find((v: any) => v.status === 'published');
   const imported = m.type?.toUpperCase() === 'PMML' || versions.some((v: any) => v.config?.kind);
   const t = tab ?? (imported ? (versions.length ? 'Inputs and outputs' : 'Import') : 'Train');
-  // the version looked at, the newest at first; the other tabs have a filled button of their own
+  // the version looked at, the newest at first; the other tabs put their one main button in the head
   const sel = versions.find((v: any) => v.id === open) || versions[0]; const send = sel?.maySend && ['Versions', 'Inputs and outputs'].includes(t);
   return (
     <div className="page-pad">
-      <PageHead title={m.name} sub={<>{live ? `v${live.version} live` : 'not published'} · {versions.length} version{versions.length === 1 ? '' : 's'}</>}
-        primary={send ? <GoLive key={sel.id} targetType="model_version" targetId={sel.id} submitLabel={`Send version ${sel.version} for approval`} onPublish={() => {}} invalidate={[['model-versions', m.id]]} /> : undefined} />
-      <Tabs tabs={imported ? (versions.length ? ['Inputs and outputs', 'Import', 'Versions', 'Test'] : ['Import', 'Inputs and outputs', 'Versions', 'Test']) : ['Train', 'Import', 'Versions', 'Test']} value={t} onChange={setTab} />
-      {t === 'Import' && <ImportTab model={m} onDone={() => setTab('Inputs and outputs')} />}
+      <PageHead title={m.name} status={<span className="text-[14px] text-[#525252]">{live ? `v${live.version} live` : 'not published'} · {versions.length} version{versions.length === 1 ? '' : 's'}</span>}
+        tabs={imported ? (versions.length ? ['Inputs and outputs', 'Import', 'Versions', 'Test'] : ['Import', 'Inputs and outputs', 'Versions', 'Test']) : ['Train', 'Import', 'Versions', 'Test']} tab={t} onTab={setTab}
+        primary={send ? <GoLive key={sel.id} targetType="model_version" targetId={sel.id} submitLabel={`Send version ${sel.version} for approval`} onPublish={() => {}} invalidate={[['model-versions', m.id]]} /> : ['Train', 'Import', 'Test'].includes(t) ? <span ref={setSlot} className="flex" /> : undefined} />
+      {t === 'Import' && <ImportTab model={m} slot={slot} onDone={() => setTab('Inputs and outputs')} />}
       {t === 'Inputs and outputs' && <IoTab model={m} versions={versions} />}
-      {t === 'Train' && <TrainTab modelId={m.id} projectId={projectId} onStarted={() => setTab('Versions')} last={versions[0]} />}
+      {t === 'Train' && <TrainTab modelId={m.id} projectId={projectId} slot={slot} onStarted={() => setTab('Versions')} last={versions[0]} />}
       {t === 'Versions' && <VersionsTab model={m} versions={versions} projectId={projectId} sel={sel} onSelect={setOpen} />}
-      {t === 'Test' && <TryTab versions={versions} />}
+      {t === 'Test' && <TryTab versions={versions} slot={slot} />}
     </div>
   );
 }
@@ -56,7 +59,7 @@ export default function ModelPage() {
 /** Three example values around a parameter's default. */
 const sampleValues = (p: any) => { const d = Number(p?.default ?? 1); return p?.type === 'int' ? [Math.max(p.min ?? 1, Math.round(d / 2)), d, d * 2].join(', ') : [d / 10, d, ...(p?.max === undefined || d * 10 <= p.max ? [d * 10] : [])].map(x => Number(x.toPrecision(3))).join(', '); };
 
-function TrainTab({ modelId, projectId, onStarted, last }: { modelId: string; projectId: string; onStarted: () => void; last?: any }) {
+function TrainTab({ modelId, projectId, slot, onStarted, last }: { modelId: string; projectId: string; slot: Slot; onStarted: () => void; last?: any }) {
   const qc = useQueryClient(); const can = useModelRights();
   const { data: cat } = useQuery({ queryKey: ['ml-catalogue'], queryFn: () => api.get<any>('/models/ml/catalogue'), retry: false });
   const { data: sets = [] } = useQuery({ queryKey: ['data-sets', projectId, 'with-shared'], queryFn: () => api.get<any[]>(`/data/datasets?project_id=${projectId}&shared=1`) });
@@ -94,6 +97,8 @@ function TrainTab({ modelId, projectId, onStarted, last }: { modelId: string; pr
   if (cat === undefined) return <Notice kind="warning">The ML service is not reachable — training is unavailable</Notice>;
   return (
     <ReadOnly when={!can('models')} className="space-y-4">
+      {slot && can('models') && createPortal(<Btn onClick={() => train.mutate()} disabled={!ds || Object.values(errs).some(Boolean) || !f.algorithm || !f.features.length || (algo?.task !== 'clustering' && !f.target) || train.isPending}>Start training</Btn>, slot)}
+      {elsewhere && <Notice kind="error">{(train.error as any).message}</Notice>}
       <Panel title="1 · Data">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div><div className="text-[12px] text-[#525252] mb-1.5">Data Set</div><Dropdown value={ds ? f.datasetId : ''} onChange={v => { train.reset(); setF({ ...f, datasetId: v, target: '', features: [] }); }} placeholder="Choose a Data Set"
@@ -127,8 +132,6 @@ function TrainTab({ modelId, projectId, onStarted, last }: { modelId: string; pr
           <div className="md:col-span-2"><TextArea id="tr-search" label={`Values to try (optional), e.g. { "${Object.keys(algo.params)[0]}": [${sampleValues(Object.values(algo.params)[0])}] }`} rows={3} value={f.search} onChange={(v: string) => setF({ ...f, search: v })} /><FieldError>{said('search')}</FieldError></div>
         </div>}
       </Panel>
-      {elsewhere && <Notice kind="error">{(train.error as any).message}</Notice>}
-      {can('models') && <Btn onClick={() => train.mutate()} disabled={!ds || Object.values(errs).some(Boolean) || !f.algorithm || !f.features.length || (algo?.task !== 'clustering' && !f.target) || train.isPending}>Start training</Btn>}
     </ReadOnly>
   );
 }
@@ -166,7 +169,7 @@ function VersionsTab({ model, versions, projectId, sel, onSelect }: { model: any
       {publish.error && <Notice kind="error">{(publish.error as any).message}</Notice>}
       {(() => { const lv = versions.find((v: any) => v.status === 'published') || versions.find((v: any) => v.report); if (!lv?.report) return null;
         const prev = versions.find((v: any) => v.version < lv.version && v.report);
-        return <div className="bg-white border border-[#e0e0e0] px-5 py-4 flex items-center gap-4"><span className="text-[13px] text-[#525252] w-[110px]">v{lv.version}{lv.status === 'published' ? ' live' : ''}</span><HealthLight size="lg" h={healthOf({ metrics: lv.report.metrics, previous: prev?.report?.metrics })} /></div>; })()}
+        return <div className="list-box px-4 py-4 flex items-center gap-4"><span className="text-[13px] text-[#525252] w-[110px]">v{lv.version}{lv.status === 'published' ? ' live' : ''}</span><HealthLight size="lg" h={healthOf({ metrics: lv.report.metrics, previous: prev?.report?.metrics })} /></div>; })()}
       <Table head={['Version', 'Status', 'Algorithm', 'Data Set', 'Headline', 'Trained', 'Signed off', '']}>
         {versions.map(v => {
           const task = v.report?.task; const h = HEADLINE[task]; const waits = ['ready', 'retired'].includes(v.status); const blocks: string[] = v.publishBlocks || [];
@@ -251,12 +254,12 @@ function Evaluation({ r }: { r: any }) {
         <div className="space-y-1">{r.importance.map((x: any) => <div key={x.feature} className="grid grid-cols-[180px_1fr_60px] items-center gap-3 text-[13px]"><span className="font-mono truncate">{x.feature}</span>
           <span className="h-3 bg-[#e0e0e0]"><span className="block h-3 bg-[#0f62fe]" style={{ width: `${x.score * 100}%` }} /></span><span className="font-mono text-right">{(x.score * 100).toFixed(1)}%</span></div>)}</div>
       </div>}
-      {r.clusters && <Table head={['Cluster', 'Rows']}>{r.clusters.map((c: any) => <tr key={c.cluster}><Td mono>{c.cluster}</Td><Td mono>{c.size}</Td></tr>)}</Table>}
+      {r.clusters && <Table head={['Cluster', { label: 'Rows', right: true }]}>{r.clusters.map((c: any) => <tr key={c.cluster}><Td mono>{c.cluster}</Td><Td className="text-right">{c.size}</Td></tr>)}</Table>}
     </div>
   );
 }
 
-function TryTab({ versions }: { versions: any[] }) {
+function TryTab({ versions, slot }: { versions: any[]; slot: Slot }) {
   const usable = versions.filter(v => ['published', 'ready', 'retired'].includes(v.status));
   const [vid, setVid] = useState(usable.find(v => v.status === 'published')?.id || usable[0]?.id || '');
   const v = versions.find(x => x.id === vid);
@@ -266,14 +269,14 @@ function TryTab({ versions }: { versions: any[] }) {
   const [rows, setRows] = useState(example);
   useEffect(() => setRows(example), [vid, example]);
   const run = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/models/versions/${vid}/predict`, { rows: JSON.parse(rows) }) });
-  if (!usable.length) return <div className="text-[14px] text-[#525252]">Train a version first</div>;
+  if (!usable.length) return <Empty boxed>Train a version first</Empty>;
   return (
     <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+      {slot && createPortal(<Btn onClick={() => run.mutate()} disabled={run.isPending}>Predict</Btn>, slot)}
       <Panel title="Input rows">
         <div className="w-64 mb-3"><Dropdown value={vid} onChange={setVid} options={usable.map(x => ({ value: x.id, label: `v${x.version}`, hint: stateWord(x.status) }))} /></div>
         <TextArea id="try-rows" rows={10} value={rows} onChange={setRows} />
         <div className="mt-3"><DropZone accept=".json,.csv" label="Or drop a JSON or CSV file of rows here" onFile={async f => { const t = await f.text(); setRows(f.name.toLowerCase().endsWith('.csv') ? JSON.stringify(csvRows(t), null, 2) : t); }} /></div>
-        <div className="mt-3"><Btn onClick={() => run.mutate()} disabled={run.isPending}>Predict</Btn></div>
       </Panel>
       <Panel title="Result">
         {run.error && <Notice kind="error">{(run.error as any).message}</Notice>}
@@ -291,18 +294,18 @@ function TryTab({ versions }: { versions: any[] }) {
 const csvRows = (t: string) => { const [h, ...ls] = t.trim().split(/\r?\n/).map(l => l.split(',').map(x => x.trim().replace(/^"|"$/g, '')));
   return ls.map(l => Object.fromEntries(h.map((k, i) => [k, l[i] !== '' && !isNaN(Number(l[i])) ? Number(l[i]) : l[i]]))); };
 
-function ImportTab({ model, onDone }: { model: any; onDone: () => void }) {
+function ImportTab({ model, slot, onDone }: { model: any; slot: Slot; onDone: () => void }) {
   const qc = useQueryClient(); const can = useModelRights();
   const [file, setFile] = useState<File | null>(null);
   const imp = useMutation({ meta: { silent: true },
     mutationFn: async () => api.post(`/models/${model.id}/import`, { fileName: file!.name, contentBase64: await fileToBase64(file!) }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['model-versions', model.id] }); qc.invalidateQueries({ queryKey: ['model', model.id] }); setFile(null); onDone(); } });
-  if (!can('models')) return <div className="text-[14px] text-[#525252]">You can view this model but not import versions</div>;
+  if (!can('models')) return <Empty boxed>You can view this model but not import versions</Empty>;
   return (
     <Panel title="Import a model file">
+      {slot && createPortal(<Btn onClick={() => imp.mutate()} disabled={!file || imp.isPending}>Import as a new version</Btn>, slot)}
       <DropZone accept=".pmml,.xml,.pkl,.pickle,.joblib" label={file ? `${file.name} · ${(file.size / 1024).toFixed(1)} KB` : 'Drop a PMML file (.pmml / .xml) or a scikit-learn pickle (.pkl / .joblib) here, or click to choose'} onFile={setFile} />
       {imp.error && <div className="mt-3"><Notice kind="error">{(imp.error as any).message}</Notice></div>}
-      <div className="mt-3"><Btn onClick={() => imp.mutate()} disabled={!file || imp.isPending}>Import as a new version</Btn></div>
     </Panel>
   );
 }
@@ -318,14 +321,14 @@ function IoTab({ model, versions }: { model: any; versions: any[] }) {
   const v = versions.find(x => x.status === 'published') || versions[0];
   const [map, setMap] = useState<Record<string, string>>(model.config?.inputMap || {});
   const save = useMutation({ mutationFn: () => api.post<any>(`/models/${model.id}/input-map`, { inputMap: map }), onSuccess: () => qc.invalidateQueries({ queryKey: ['model', model.id] }) });
-  if (!v?.report) return <div className="text-[14px] text-[#525252]">Import a model file first</div>;
+  if (!v?.report) return <Empty boxed>Import a model file first</Empty>;
   const r = v.report; const terms: Record<string, number> = Object.fromEntries((r.coefficients?.[0]?.terms || []).map((t: any) => [t.input, t.weight]));
   return (
     <div className="space-y-4">
       <Panel title={`Inputs the model needs · v${v.version}`} actions={can('models') ? <Btn kind="tertiary" onClick={() => save.mutate()} disabled={save.isPending}>Save</Btn> : undefined}>
-        <Table head={['Model input', 'Type', 'Weight', 'Taken from (data or input field)', 'If empty']}>
+        <Table head={['Model input', 'Type', { label: 'Weight', right: true }, 'Taken from (data or input field)', 'If empty']}>
           {(r.inputs || []).map((i: any) => <tr key={i.name}><Td mono>{i.name}</Td><Td>{i.type === 'double' || i.type === 'float' || i.type === 'integer' ? 'Number' : i.type ? i.type[0].toUpperCase() + i.type.slice(1) : 'Text'}</Td>
-            <Td mono>{terms[i.name] !== undefined ? fmt(terms[i.name]) : '—'}</Td>
+            <Td className="text-right">{terms[i.name] !== undefined ? fmt(terms[i.name]) : '—'}</Td>
             <Td><input className="h-8 w-full min-w-[320px] px-2 border-b border-[#8d8d8d] bg-[#f4f4f4] font-mono text-[13px]" value={map[i.name] || ''} placeholder={i.name} disabled={!can('models')} onChange={e => setMap({ ...map, [i.name]: e.target.value })} /></Td>
             <Td>{i.missing ?? 'required'}</Td></tr>)}
         </Table>

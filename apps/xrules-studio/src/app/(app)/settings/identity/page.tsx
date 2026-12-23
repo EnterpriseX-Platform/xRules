@@ -18,16 +18,20 @@ function IdentityPage() {
   // the answer is refused to everyone but platform operators: then there is one page and no tabs
   const { data: connector } = useQuery({ ...connectorQuery(slug), enabled: !!slug });
   const tab = connector && at.get('tab') === 'connector' ? 'connector' : 'provider';
+  const provider = useIdentity(); const portal = useConnector(slug, connector); const open = tab === 'connector' ? portal : provider;
   return (
     <PageContent>
-      <OrgTabs {...(connector ? { tabs: [{ key: 'provider', label: 'Identity provider' }, { key: 'connector', label: 'Connector' }], tab, onTab: (k: string) => at.set({ tab: k === 'connector' ? k : null }) } : {})}>
+      <OrgTabs actions={open.actions} primary={open.primary} {...(connector ? { tabs: [{ key: 'provider', label: 'Identity provider' }, { key: 'connector', label: 'Connector' }], tab, onTab: (k: string) => at.set({ tab: k === 'connector' ? k : null }) } : {})}>
         {/* both stay on the page, so what was typed in one is still there after a look at the other */}
-        <div hidden={tab !== 'provider'}><Identity /></div>
-        {connector && <div hidden={tab !== 'connector'}><ConnectorPanel tenant={slug} /></div>}
+        <div hidden={tab !== 'provider'}>{provider.body}</div>
+        {connector && <div hidden={tab !== 'connector'}>{portal.body}</div>}
       </OrgTabs>
     </PageContent>
   );
 }
+
+/** One tab: its fields, and its buttons for the page head. */
+type Part = { actions?: React.ReactNode; primary?: React.ReactNode; body: React.ReactNode };
 
 type Form = { override?: boolean; enabled: boolean; label: string; issuer: string; clientId: string; scopes: string; groupsClaim: string; clientSecret: string; clearSecret?: boolean };
 
@@ -45,31 +49,33 @@ function ReadOnly({ label, value }: { label: string; value: string }) {
 }
 
 function Row({ k, v }: { k: string; v: React.ReactNode }) {
-  return <div className="grid grid-cols-[180px_1fr] gap-3 py-2 border-b border-[#f4f4f4] text-[14px]"><div className="text-[#525252]">{k}</div><div className="font-mono text-[13px] break-all">{v}</div></div>;
+  return <div className="grid grid-cols-[180px_minmax(0,1fr)] gap-3 py-2 border-b border-[#f4f4f4] text-[14px]"><div className="text-[#525252]">{k}</div><div className="font-mono text-[13px] break-words">{v}</div></div>;
 }
 
-function Identity() {
+function useIdentity(): Part {
   const qc = useQueryClient();
   const { data: s } = useQuery({ queryKey: ['sso-settings'], queryFn: () => api.get<any>('/auth/sso/settings') });
   const [f, setF] = useState<Form | null>(null);
   useEffect(() => { if (s) setF({ enabled: s.enabled, label: s.label, issuer: s.issuer, clientId: s.clientId, scopes: s.scopes, groupsClaim: s.groupsClaim, clientSecret: '' }); }, [s]);
   const test = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/auth/sso/test', {}) });
   const save = useMutation({ mutationFn: (b: Form) => api.put<any>('/auth/sso/settings', b), onSuccess: (d) => { qc.setQueryData(['sso-settings'], { ...d, canEdit: true }); } });
-  if (!s || !f) return null;
+  if (!s || !f) return { body: null };
   const edit = !!s.canEdit;
   const eff = s.effective || {};
   // set by environment: nothing saved here (or saved off) while the environment turns it on, until an admin overrides
   const byEnv = eff.source === 'environment' && !f.override;
   const set = (p: Partial<Form>) => setF({ ...f, ...p });
   const dirty = f.enabled !== s.enabled || f.label !== s.label || f.issuer !== s.issuer || f.clientId !== s.clientId || f.scopes !== s.scopes || f.groupsClaim !== s.groupsClaim || !!f.clientSecret || !!f.clearSecret;
-  return (
+  return {
+    actions: edit && <>
+      <Btn kind="ghost" disabled={test.isPending} onClick={() => test.mutate()}>{test.isPending ? 'Testing' : 'Test sign-in'}</Btn>
+      <Btn kind="ghost" disabled={!dirty || save.isPending} onClick={() => setF({ enabled: s.enabled, label: s.label, issuer: s.issuer, clientId: s.clientId, scopes: s.scopes, groupsClaim: s.groupsClaim, clientSecret: '' })}>Undo changes</Btn>
+    </>,
+    primary: edit && <Btn disabled={!dirty || save.isPending} onClick={() => save.mutate(f)}>Save</Btn>,
+    body: (
     <div className="space-y-4">
-      <Panel title="Identity provider" actions={edit && <>
-        <Btn kind="ghost" disabled={test.isPending} onClick={() => test.mutate()}>{test.isPending ? 'Testing' : 'Test sign-in'}</Btn>
-        <Btn kind="ghost" disabled={!dirty || save.isPending} onClick={() => setF({ enabled: s.enabled, label: s.label, issuer: s.issuer, clientId: s.clientId, scopes: s.scopes, groupsClaim: s.groupsClaim, clientSecret: '' })}>Undo changes</Btn>
-        <Btn disabled={!dirty || save.isPending} onClick={() => save.mutate(f)}>Save</Btn>
-        {test.data && <span className={`text-[13px] ${test.data.ok ? 'text-[#198038]' : 'text-[#da1e28]'}`}>{test.data.message} · local sign-in {test.data.localLogin ? 'on' : 'off'}</span>}
-      </>}>
+      {test.data && <Notice kind={test.data.ok ? 'success' : 'error'}>{test.data.message} · local sign-in {test.data.localLogin ? 'on' : 'off'}</Notice>}
+      <Panel title="Identity provider">
         {save.error && <div className="mb-3"><Notice kind="error">{(save.error as any).message}</Notice></div>}
         {save.isSuccess && !dirty && <div className="mb-3"><Notice kind="success">Saved</Notice></div>}
         {byEnv ? (
@@ -114,8 +120,8 @@ function Identity() {
         {s.environment && <Row k="Environment" v={`${s.environment.issuer} · ${s.environment.clientId} · secret ${s.environment.secretSet ? 'set' : 'not set'}`} />}
         {s.updatedAt && <Row k="Last changed" v={`${fmtTime(s.updatedAt)} · ${s.updatedBy || ''}`} />}
       </Panel>
-    </div>
-  );
+    </div>),
+  };
 }
 
 // ---- Sign-in connector (this organization): people signed in to the organization's portal open xRules with that
@@ -132,23 +138,25 @@ function Check({ label, on, onChange }: { label: string; on: boolean; onChange: 
 
 const connectorQuery = (tenant: string) => ({ queryKey: ['connector', tenant], retry: false, queryFn: () => api.get<any>(`/auth/connector/${tenant}/settings`) });
 
-function ConnectorPanel({ tenant }: { tenant: string }) {
+/** `s`: the answer of connectorQuery; there is none for who may not see and change it. */
+function useConnector(tenant: string, s: any): Part {
   const qc = useQueryClient();
-  const { data: s, error } = useQuery(connectorQuery(tenant));
   const [f, setF] = useState<CForm | null>(null);
   useEffect(() => { if (s) setF(toForm(s.settings)); }, [s]);
   const test = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/auth/connector/${tenant}/test`, {}) });
   const save = useMutation({ mutationFn: (b: CForm) => api.put<any>(`/auth/connector/${tenant}/settings`, fromForm(b)), onSuccess: (d) => { qc.setQueryData(['connector', tenant], { ...s, saved: true, settings: d }); } });
-  if (error || !s || !f) return null; // only platform operators see and change it
+  if (!s || !f) return { body: null }; // only platform operators see and change it
   const set = (p: Partial<CForm>) => setF({ ...f, ...p });
   const dirty = JSON.stringify(f) !== JSON.stringify(toForm(s.settings));
-  return (
-    <Panel title="Sign-in connector" actions={<>
+  return {
+    actions: <>
       <Btn kind="ghost" disabled={test.isPending || !s.saved} onClick={() => test.mutate()}>{test.isPending ? 'Testing' : 'Test keys'}</Btn>
       <Btn kind="ghost" disabled={!dirty || save.isPending} onClick={() => setF(toForm(s.settings))}>Undo changes</Btn>
-      <Btn disabled={!dirty || save.isPending} onClick={() => save.mutate(f)}>Save</Btn>
-      {test.data && <span className={`text-[13px] ${test.data.ok ? 'text-[#198038]' : 'text-[#da1e28]'}`}>{test.data.message}</span>}
-    </>}>
+    </>,
+    primary: <Btn disabled={!dirty || save.isPending} onClick={() => save.mutate(f)}>Save</Btn>,
+    body: (
+    <Panel title="Sign-in connector">
+      {test.data && <div className="mb-3"><Notice kind={test.data.ok ? 'success' : 'error'}>{test.data.message}</Notice></div>}
       {save.error && <div className="mb-3"><Notice kind="error">{(save.error as any).message}</Notice></div>}
       {save.isSuccess && !dirty && <div className="mb-3"><Notice kind="success">Saved</Notice></div>}
       <div className="flex items-center justify-between gap-4 text-[14px] mb-4">
@@ -181,6 +189,6 @@ function ConnectorPanel({ tenant }: { tenant: string }) {
         </div>
       </div>
       <div className="mt-4"><Row k="Sign-in address" v={s.loginStart} />{s.settings.updatedAt && <Row k="Last changed" v={`${fmtTime(s.settings.updatedAt)} · ${s.settings.updatedBy || ''}`} />}</div>
-    </Panel>
-  );
+    </Panel>),
+  };
 }

@@ -8,6 +8,7 @@ import { api } from '@/lib/api';
 import { namesOf } from '@/lib/pick';
 import { PageHead, Table, Td, Tag, Btn, Input, TextArea, Panel, Notice, DropZone, fmtTime, Modal } from '@/components/pipeline/ui';
 import { Select } from '@/components/ui/Select';
+import { Empty } from '@/components/ui/frame';
 
 export default function DataSetsPage() {
   const { projectId } = useParams<{ projectId: string }>();
@@ -34,14 +35,14 @@ export default function DataSetsPage() {
         </div>
         <DropZone accept=".xlsx,.csv" onFile={setFile} label={file ? `${file.name} (${Math.round(file.size / 1024)} KB) · drop another file to replace` : 'Drop an Excel or CSV file here or click to choose'} />
       </Modal>}
-      <Table head={['Data set', 'Project', 'Key', 'Rows', 'Active snapshot', 'Latest snapshot']}
-        empty={sets && !sets.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No data sets yet{mayEdit && <Btn kind="tertiary" className="mt-3" onClick={() => setOpen('file')}>Upload file</Btn>}</div> : null}>
+      <Table head={['Data set', 'Project', 'Key', { label: 'Rows', right: true }, 'Active snapshot', 'Latest snapshot']}
+        empty={sets && !sets.length ? <Empty>No data sets yet</Empty> : null}>
         {(sets || []).map(d => (
           <tr key={d.id} className="hover:bg-[#e8e8e8] cursor-pointer" onClick={() => router.push(`/p/${d.project ? d.projectId : projectId}/data-sets/${d.id}`)}>
             <Td><span className="font-semibold">{d.name || d.slug}</span></Td>
             <Td>{d.shared ? 'Shared' : d.projectName}</Td>
-            <Td mono>{d.keyFields.join(' + ') || '—'}</Td>
-            <Td mono>{d.rowCount.toLocaleString()}</Td>
+            <Td mono className="max-w-[220px] truncate"><span title={d.keyFields.join(' + ')}>{d.keyFields.join(' + ') || '—'}</span></Td>
+            <Td className="text-right">{d.rowCount.toLocaleString()}</Td>
             <Td>{d.active ? <span className="flex items-center gap-2">{fmtTime(d.active.at)}{d.stale && <Tag tone="orange">stale</Tag>}</span> : <Tag>None</Tag>}</Td>
             <Td>{d.latest ? <span className="flex items-center gap-2">{fmtTime(d.latest.at)}<Tag tone={d.latest.status === 'REJECTED' ? 'red' : d.latest.status === 'ACTIVE' ? 'green' : 'gray'}>{d.latest.status.toLowerCase()}</Tag></span> : '—'}</Td>
           </tr>

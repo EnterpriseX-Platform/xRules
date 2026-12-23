@@ -7,11 +7,12 @@ import { useParams, useRouter } from 'next/navigation';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { unseen } from '@/lib/rule-lines';
-import { PageHead } from '@/components/pipeline/ui';
+import { PageHead, TableBox } from '@/components/pipeline/ui';
+import { Empty } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useCan } from '@/lib/perms';
 import { MODES, NewProductFrom, type Mode } from '@/components/topic/Library';
-import ProductSettingsPage from '../product-settings/page';
+import { ProductSettings } from '@/components/topic/ProductSettings';
 
 const sig = (d: any) => JSON.stringify(d?.definition || {});
 
@@ -54,16 +55,15 @@ export default function ComparePage() {
   return (
     <div className="page-pad">
       <PageHead title="Compare products" sub={cols.length > 1 ? `${counts.same} same · ${counts.changed} changed · ${counts.own} own` : undefined} />
-      {isFetched && !withProduct.length && <div className="bg-white border border-[#e0e0e0] px-5 py-6 text-[14px] text-[#525252]">{(topics as any[]).length ? 'The Product field is empty on every product. Fill it in on the Steps step to compare them.' : 'No products to compare yet'}
-        <div className="mt-3"><Link href={(topics as any[]).length ? `/p/${projectId}/topics/${(topics as any[])[0].id}?step=steps` : `/p/${projectId}/topics${can('products') ? '?new=1' : ''}`} className="h-9 rounded px-3.5 inline-flex items-center border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">{(topics as any[]).length ? `Open ${(topics as any[])[0].name}` : can('products') ? 'New product' : 'Open products'}</Link></div></div>}
+      {isFetched && !withProduct.length && <Empty boxed action={<Link href={(topics as any[]).length ? `/p/${projectId}/topics/${(topics as any[])[0].id}?step=steps` : `/p/${projectId}/topics${can('products') ? '?new=1' : ''}`} className="h-9 rounded px-3.5 inline-flex items-center text-[13px] whitespace-nowrap border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">{(topics as any[]).length ? `Open ${(topics as any[])[0].name}` : can('products') ? 'New product' : 'Open products'}</Link>}>
+        {(topics as any[]).length ? 'The Product field is empty on every product. Fill it in on the Steps step to compare them.' : 'No products to compare yet'}</Empty>}
       {withProduct.length > 0 && <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-4 text-[14px]">
         <span className="text-[#525252]">Products</span>
         {withProduct.map(t => <label key={t.id} className="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" className="h-4 w-4 accent-[#161616]" checked={ids.includes(t.id)} onChange={() => toggle(t.id)} />{t.product} <span className="text-[#6f6f6f]">· {t.name}</span></label>)}
-        <span className="flex-1" />
-        <label className="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" className="h-4 w-4 accent-[#161616]" checked={onlyDiff} onChange={e => setOnlyDiff(e.target.checked)} />Only differences</label>
+        <label className="ml-auto inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" className="h-4 w-4 accent-[#161616]" checked={onlyDiff} onChange={e => setOnlyDiff(e.target.checked)} />Only differences</label>
       </div>}
       {cols.length > 0 && (
-        <div className="bg-white border border-[#e0e0e0] overflow-x-auto">
+        <div className="list-box"><TableBox label="Rules of the products">
           <table className="w-full text-[14px] border-collapse">
             <thead><tr className=""><th className="text-left font-semibold px-4 h-10 min-w-[220px]">Step · rule</th><th className="text-left font-semibold px-4 h-10 w-[100px]">Across</th>
               {cols.map(t => <th key={t.id} className="text-left font-semibold px-4 h-10 min-w-[200px]"><span className="block">{t.product}</span>
@@ -86,9 +86,9 @@ export default function ComparePage() {
                 </tr>)),
             ]; })}</tbody>
           </table>
-        </div>
+        </TableBox></div>
       )}
-      <div className="mt-10 -mx-8 border-t border-[#e0e0e0]"><ProductSettingsPage /></div>
+      <div className="mt-8"><ProductSettings projectId={projectId} boxed /></div>
       {cloneFrom && <NewProductFrom topic={cloneFrom} onClose={() => setCloneFrom(null)} onMade={id => { setCloneFrom(null); qc.invalidateQueries({ queryKey: ['topics', projectId] }); router.push(`/p/${projectId}/topics/${id}`); }} />}
     </div>
   );

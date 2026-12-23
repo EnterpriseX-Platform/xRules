@@ -29,9 +29,9 @@ function TestingPage() {
           {data && !data.available && <Notice kind="info">Not available in production</Notice>}
           {save.isError && <div className="mb-3"><Notice kind="error">{(save.error as any)?.message || 'Not saved'}</Notice></div>}
           {data?.available && (
-            <div className="space-y-3">
+            <div className="-my-2 divide-y divide-[#e0e0e0]">
               {ROWS.map(r => (
-                <div key={r.key} className="flex items-center justify-between gap-4 text-[14px] max-w-[640px]">
+                <div key={r.key} className="flex items-center justify-between gap-4 py-3 text-[14px]">
                   <span>{r.label}{save.isSuccess && (save.variables as any)?._k === r.key && <span className="ml-2 text-[13px] text-[#198038]">Saved</span>}</span>
                   <Switch label={r.label} on={!!data[r.key]} disabled={save.isPending} onClick={() => setAsk({ key: r.key, on: !data[r.key] })} />
                 </div>

@@ -10,7 +10,7 @@ import { ChevronRight } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useAddress } from '@/lib/address';
 import { oneItem, teamsIn, toFix, verdictOf, wrongIn, type GateCheck, type GateLimit, type GateLine } from '@/lib/gate-view';
-import { Status, WorkArea } from '@/components/ui/frame';
+import { Empty, Status, WorkArea } from '@/components/ui/frame';
 import { Btn, Input, Notice, PageHead, Table, Td, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { namesOf, productsNamed } from '@/lib/pick';
@@ -133,21 +133,21 @@ export default function GoLivePage() {
     <div className="page-pad">
       <PageHead title="Ready to go live?" status={verdict ? <Status tone={verdict.tone}>{verdict.text}</Status> : undefined}
         actions={<>
-          {g?.ready && !g.stale && <Link href={`/p/${projectId}/releases`} className="h-10 px-4 inline-flex items-center text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">Promote in Releases</Link>}
+          {g?.ready && !g.stale && <Link href={`/p/${projectId}/releases`} className="h-9 rounded px-3.5 inline-flex items-center border border-[#c6c6c6] bg-white text-[13px] text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">Promote in Releases</Link>}
           {products.length > 0 && <div className="w-[240px]" role="group" aria-label="Product release"><Dropdown id="gl-product" value={product} onChange={p => { setForm(null); run.reset(); record.reset(); at.set({ product: p, check: null, team: null, show: null }); }} options={products.map(p => ({ value: p, label: p, hint: stateOf(p) }))} /></div>}
         </>}
         more={[{ label: 'Run everything again', hidden: !g?.lastRun || !mayRun, disabled: busy, onClick: () => startRun(true) }, { label: 'Download evidence', hidden: !product, disabled: evidence.isPending, onClick: () => evidence.mutate() }, { label: 'Thresholds', hidden: !mayLimit, onClick: () => { setForm(null); record.reset(); at.set({ show: 'thresholds', check: null }); } }, { label: 'Releases', href: `/p/${projectId}/releases` }]}
         primary={product && mayRun ? <Btn disabled={busy} onClick={() => startRun(false)}>{runLabel}</Btn> : undefined} />
       {err && !((recording || limiting) && record.error) && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
       {topicsRead && (namesRead || !releases) && !topicsErr && !product ? (
-        <div className="bg-white border border-[#e0e0e0] px-4 py-6 flex flex-wrap items-center gap-4 text-[14px]"><span className="flex-1">{seesAny(perms, ['products', 'release']) ? 'No product with a product release in this project yet' : 'Your team cannot view the products of this project'}</span>{seesAny(perms, ['products']) && <Link href={`/p/${projectId}/topics`} className="h-9 rounded px-3.5 inline-flex items-center border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">Open products</Link>}</div>
+        <Empty boxed action={seesAny(perms, ['products']) && <Link href={`/p/${projectId}/topics`} className="h-9 rounded px-3.5 inline-flex items-center border border-[#c6c6c6] bg-white text-[13px] text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">Open products</Link>}>{seesAny(perms, ['products', 'release']) ? 'No product with a product release in this project yet' : 'Your team cannot view the products of this project'}</Empty>
       ) : !g ? (loadErr || topicsErr ? null : <div className="space-y-px" aria-busy="true">{[0, 1, 2, 3, 4].map(i => <div key={i} className="h-10 bg-white" />)}</div>) : (
         <WorkArea width={limiting ? 400 : 360} asideTitle={sel ? sel.suite : limiting ? 'Thresholds' : 'Last check'} asideKey={sel?.key || (limiting ? 'thresholds' : undefined)} onClose={sel || limiting ? () => { setForm(null); at.set({ check: null, show: null }); } : undefined} closable={sel || limiting ? undefined : 'gate'} aside={aside}>
           {!results.length ? (
-            <div className="bg-white border border-[#e0e0e0] px-4 py-6 flex flex-wrap items-center gap-4 text-[14px]"><span className="flex-1">{busy ? `Checking ${product}` : `Nothing checked yet for ${product}`}</span></div>
+            <Empty boxed>{busy ? `Checking ${product}` : `Nothing checked yet for ${product}`}</Empty>
           ) : (<>
-            <div className="h-10 pl-4 bg-white border-b border-[#e0e0e0] flex items-center gap-4 text-[14px]">
-              <h2 className="m-0 flex-1 min-w-0 truncate text-[14px] font-semibold">{failing ? `${failing} of ${shown.length} checks fail` : `All ${shown.length} checks pass`}</h2>
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+              <h2 className="m-0 min-w-0 truncate text-[16px] text-[#161616]">{failing ? `${failing} of ${shown.length} checks fail` : `All ${shown.length} checks pass`}</h2>
               <div className="w-[220px]" role="group" aria-label="Team"><Dropdown id="gl-team" value={team} onChange={v => at.set({ team: v })} options={[{ value: '', label: 'All teams' }, ...teams.map(t => { const n = results.filter(r => r.team === t && r.blocking && !r.ok).length; return { value: t, label: t, hint: n ? `${n} to fix` : undefined }; })]} /></div>
             </div>
             {groups.length > 0 && <Table search={false} head={head('What is wrong')}>
@@ -155,8 +155,8 @@ export default function GoLivePage() {
                 <tr key={`t:${x.team}`} className="bg-[#f4f4f4]"><td colSpan={one ? 3 : 4} className="h-8 px-4 border-b border-[#e0e0e0]"><span className="font-semibold">{x.team}</span> <span className="text-[#525252] tabular-nums">{x.checks.length}{x.mine ? ', your team' : ''}</span></td></tr>,
                 ...x.checks.map(row)])}
             </Table>}
-            {passed.length > 0 && <details className="group bg-white" open={!groups.length || undefined}>
-              <summary className="h-10 px-4 flex items-center gap-2 cursor-pointer text-[14px] text-[#0f62fe]"><ChevronRight aria-hidden className="h-4 w-4 group-open:rotate-90" />Passed, {passed.length}</summary>
+            {passed.length > 0 && <details className="group mt-4" open={!groups.length || undefined}>
+              <summary className="h-10 flex items-center gap-2 cursor-pointer text-[14px] text-[#0f62fe]"><ChevronRight aria-hidden className="h-4 w-4 group-open:rotate-90" />Passed, {passed.length}</summary>
               <Table search={false} head={head('Result')}>{passed.map(row)}</Table>
             </details>}
           </>)}

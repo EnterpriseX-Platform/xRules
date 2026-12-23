@@ -10,7 +10,7 @@ import { mayDo, usePerms } from '@/lib/perms';
 import { hookRuleIds, mayManageHook } from '@/lib/webhook-rules';
 import { useListRemove } from '@/lib/listRemove';
 import { Btn, Input, Modal, Notice, PageHead, Table, Td } from '@/components/pipeline/ui';
-import { CopyButton, OverflowMenu } from '@/components/ui/frame';
+import { CopyButton, Empty, OverflowMenu } from '@/components/ui/frame';
 
 const EVENTS = [
   { id: 'execute.success',   label: 'A call succeeded' },
@@ -58,12 +58,12 @@ export default function WebhooksPage() {
       </Notice></div>}
       {error && <div className="mb-4"><Notice kind="error">{(error as Error).message}</Notice></div>}
       <Table head={['Name', 'Address', 'Sent when', 'Rules', 'On', ...(anyMay ? [''] : [])]}
-        empty={hooks.length ? null : isSuccess ? <div className="px-4 py-4 flex flex-wrap items-center gap-4 text-[14px] text-[#525252]">No webhooks yet{mayAdd && <Btn kind="ghost" onClick={() => setForm({})}>New webhook</Btn>}</div> : <></>}>
+        empty={hooks.length ? null : isSuccess ? <Empty>No webhooks yet</Empty> : <></>}>
         {(hooks as any[]).map(h => (
           <tr key={h.id}>
-            <Td className="!whitespace-normal">{may(h) ? <button type="button" className="text-left text-[#0f62fe] hover:underline" onClick={() => setForm(h)}>{h.name}</button> : h.name}</Td>
-            <Td mono className="!whitespace-normal break-all">{h.url}</Td>
-            <Td className="!whitespace-normal py-2">{(h.events || []).map(eventLabel).join(', ')}</Td>
+            <Td className="max-w-[220px]"><div className="truncate" title={h.name}>{may(h) ? <button type="button" className="text-[#0f62fe] hover:underline" onClick={() => setForm(h)}>{h.name}</button> : h.name}</div></Td>
+            <Td mono className="max-w-[260px]"><div className="truncate" title={h.url}>{h.url}</div></Td>
+            <Td className="max-w-[260px]"><div className="truncate" title={(h.events || []).map(eventLabel).join(', ')}>{(h.events || []).map(eventLabel).join(', ')}</div></Td>
             <Td>{h.ruleIds?.length ? `${h.ruleIds.length} ${h.ruleIds.length === 1 ? 'rule' : 'rules'}` : 'All rules'}</Td>
             <Td><input type="checkbox" aria-label={`${h.name} is on`} checked={!!h.active} disabled={!may(h) || upd.isPending} onChange={e => upd.mutate({ id: h.id, body: { active: e.target.checked } })} /></Td>
             {anyMay && <Td className="!px-2 w-12">{may(h) && <OverflowMenu small label={`More for ${h.name}`} items={[{ label: 'Edit', onClick: () => setForm(h) }, { label: 'Delete', danger: true, disabled: remove.isBusy(h), onClick: () => remove.request(h) }]} />}</Td>}

@@ -6,6 +6,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { Btn, Modal, PageHead } from '@/components/pipeline/ui';
+import { Empty } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { RunsTable } from '@/components/simulation/SimRun';
 import { useCan } from '@/lib/perms';
@@ -24,12 +25,9 @@ export default function SimulationsPage() {
   return (
     <div className="page-pad">
       <PageHead title="Simulations" more={(runs as any[]).length > 1 ? [{ label: 'Compare runs', href: `/p/${projectId}/simulations/compare` }] : undefined}
-        primary={products.length && !none ? <Btn onClick={start}>New simulation</Btn> : undefined} />
+        primary={products.length ? <Btn onClick={start}>New simulation</Btn> : undefined} />
       {none ? (
-        <div className="bg-white border border-[#e0e0e0] px-5 py-6 text-[14px] text-[#525252]">{products.length ? 'No simulations yet' : 'No simulations yet, and no product to run one on'}
-          <div className="mt-3">{products.length ? <Btn onClick={start}>New simulation</Btn>
-            : <Btn onClick={() => router.push(`/p/${projectId}/topics${can('products') ? '?new=1' : ''}`)}>{can('products') ? 'New product' : 'Open products'}</Btn>}</div>
-        </div>
+        <Empty boxed action={products.length ? undefined : <Btn kind="tertiary" onClick={() => router.push(`/p/${projectId}/topics${can('products') ? '?new=1' : ''}`)}>{can('products') ? 'New product' : 'Open products'}</Btn>}>{products.length ? 'No simulations yet' : 'No simulations yet, and no product to run one on'}</Empty>
       ) : <RunsTable runs={runs} projectId={projectId} showTopic href={r => `/p/${projectId}/simulations/${r.id}`} />}
       {choose && <Modal title="New simulation" onClose={() => setChoose(false)} onSubmit={() => open(product)} submitLabel="Next" submitDisabled={!product}>
         <div><div className="text-[12px] text-[#525252] mb-1.5">Product</div>

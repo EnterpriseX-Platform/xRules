@@ -13,7 +13,7 @@ import { useSentAgain } from './SentAgain';
 import { readTable } from '@/lib/termImport';
 import { useCan } from '@/lib/perms';
 import { ReadOnly } from '@/components/rule/ReadOnly';
-import type { FrameHeadProps } from '@/components/ui/frame';
+import { Empty, type FrameHeadProps } from '@/components/ui/frame';
 
 type Row = { code: string; label: string; extra: Record<string, any> };
 type VSet = { id: string; name: string; columns: string[]; rows: Row[]; groups: Record<string, string[]>; version: number; words?: { id: string; term: string }[] };
@@ -40,15 +40,15 @@ export function ValueSets({ projectId, head }: { projectId: string; head?: (h: P
     <div className="space-y-4">
       {head?.({ primary: mayEdit && <Btn onClick={() => setOpen('new')}>Add list of values</Btn> })}
       {open && <SetForm projectId={projectId} mayEdit={mayEdit} set={open === 'new' ? null : open} onClose={() => setOpen(null)} />}
-      <Table head={['List', 'Values', 'Extra columns', 'Groups', 'Used by', 'Version', '']} empty={(sets as VSet[]).length ? undefined : <span className="text-[#6f6f6f]">No lists of values yet</span>}>
+      <Table head={['List', 'Values', 'Extra columns', 'Groups', 'Used by', { label: 'Version', right: true }, '']} empty={(sets as VSet[]).length ? undefined : <Empty>No lists of values yet</Empty>}>
         {(sets as VSet[]).map(s => (
           <tr key={s.id} className={del.isRemoved(s) ? 'text-[#8d8d8d] [&>td:not(:last-child)]:line-through' : 'cursor-pointer hover:bg-[#f4f4f4]'} onClick={() => !del.isBusy(s) && !del.isRemoved(s) && setOpen(s)}>
             <Td>{s.name}</Td>
-            <Td className="!whitespace-normal">{s.rows.length.toLocaleString()}<div className="text-[12px] text-[#525252]">{s.rows.slice(0, 4).map(r => `${r.code} ${r.label}`).join(' · ')}{s.rows.length > 4 ? ' …' : ''}</div></Td>
+            <Td className="max-w-[320px]">{s.rows.length.toLocaleString()}<div className="truncate text-[12px] text-[#525252]" title={s.rows.slice(0, 40).map(r => `${r.code} ${r.label}`).join(' · ')}>{s.rows.slice(0, 4).map(r => `${r.code} ${r.label}`).join(' · ')}{s.rows.length > 4 ? ' …' : ''}</div></Td>
             <Td>{s.columns.join(', ') || <span className="text-[#6f6f6f]">None</span>}</Td>
             <Td>{Object.keys(s.groups || {}).join(', ') || <span className="text-[#6f6f6f]">None</span>}</Td>
-            <Td>{s.words?.length ? s.words.map(w => w.term).join(', ') : <span className="text-[#6f6f6f]">Not used yet</span>}</Td>
-            <Td>{s.version}</Td>
+            <Td className="max-w-[260px]">{s.words?.length ? <div className="truncate" title={s.words.map(w => w.term).join(', ')}>{s.words.map(w => w.term).join(', ')}</div> : <span className="text-[#6f6f6f]">Not used yet</span>}</Td>
+            <Td className="text-right">{s.version}</Td>
             <Td className="whitespace-nowrap">{del.isRemoved(s) ? <RemovedCell onUndo={() => del.undo(s)} /> : <>
               <button aria-label={`Edit ${((s as any).label || (s as any).name || (s as any).code || '')}`} className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={e => { e.stopPropagation(); setOpen(s); }}>{mayEdit ? 'Edit' : 'Open'}</button>
               {mayEdit && <button aria-label={`Remove ${((s as any).label || (s as any).name || (s as any).code || '')}`} className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1] disabled:text-[#8d8d8d]" disabled={del.isBusy(s) || again.busy} onClick={e => { e.stopPropagation(); again.ask({ lists: [{ id: s.id, removed: true }] }, () => del.request(s), 'Remove anyway'); }}>Remove</button>}</>}</Td>

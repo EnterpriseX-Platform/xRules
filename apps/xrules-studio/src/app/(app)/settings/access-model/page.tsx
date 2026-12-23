@@ -6,7 +6,7 @@ import { Suspense, useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import { PageContent } from '@/components/layout/AppShell';
-import { Panel, Btn, Input, Notice, Modal, fmtTime } from '@/components/pipeline/ui';
+import { Panel, Btn, Input, Notice, Modal, Table, Tag, Td, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { OrgTabs } from '@/components/layout/OrgTabs';
 import { Tick } from '@/components/settings/Tick';
@@ -97,13 +97,9 @@ function AccessModelPage() {
 
   return (
     <PageContent>
-      <OrgTabs title={t?.name}>
-      <div className="flex flex-wrap items-center gap-3 mb-4">
-        <div className="flex-1" />
-        {admin && dirty && <span className="text-[14px] text-[#525252]">Unsaved changes</span>}
-        {admin && <Btn kind="tertiary" disabled={!dirty || save.isPending} onClick={() => { save.reset(); load({ ...data, model: JSON.parse(saved).mm, teams: JSON.parse(saved).teams }); }}>Undo changes</Btn>}
-        {admin && <Btn onClick={() => save.mutate()} disabled={!dirty || save.isPending}>{save.isPending ? 'Saving' : 'Save'}</Btn>}
-      </div>
+      <OrgTabs title={t?.name}
+        actions={admin && dirty && <><Tag tone="orange">Unsaved changes</Tag><Btn kind="ghost" disabled={save.isPending} onClick={() => { save.reset(); load({ ...data, model: JSON.parse(saved).mm, teams: JSON.parse(saved).teams }); }}>Undo changes</Btn></>}
+        primary={admin && <Btn onClick={() => save.mutate()} disabled={!dirty || save.isPending}>{save.isPending ? 'Saving' : 'Save'}</Btn>}>
       {save.isError && <div className="mb-3"><Notice kind="error">{(save.error as any)?.message || 'Not saved'}</Notice></div>}
       {save.isSuccess && !dirty && <div className="mb-3"><Notice kind="success">Saved</Notice></div>}
       {overlaps.length > 0 && <div className="mb-3"><Notice kind="warning">Submit and approve in the same team: {overlaps.join('; ')}. One person could approve their own change; the no-self-approval rule still blocks it.</Notice></div>}
@@ -129,20 +125,19 @@ function AccessModelPage() {
         </Panel>
         {(pending.length > 0 || m.removed.length > 0) && (
           <Panel title="Removed">
-            <table className="w-full text-[14px]"><tbody>
-              {pending.map((p: any) => (
-                <tr key={`p-${p.kind}-${p.item.key}`} className="h-10 border-b border-[#f4f4f4]">
-                  <td className="px-2 text-[#6f6f6f] line-through">{p.item.label}</td><td className="px-2 text-[#6f6f6f]">{p.kind === 'area' ? 'Area' : 'Action'} · not saved yet</td>
-                  <td className="text-right">{admin && <button type="button" className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => undoPending(p)}>Undo</button>}</td>
+            <Table search={false} head={[{ label: 'Label', width: '200px' }, 'Type', '']}>
+              {[...pending.map((p: any) => (
+                <tr key={`p-${p.kind}-${p.item.key}`}>
+                  <Td className="text-[#6f6f6f] line-through">{p.item.label}</Td><Td className="text-[#6f6f6f]">{p.kind === 'area' ? 'Area' : 'Action'} · not saved yet</Td>
+                  <Td className="text-right">{admin && <button type="button" className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => undoPending(p)}>Undo</button>}</Td>
                 </tr>
-              ))}
-              {m.removed.slice().reverse().map((r: any) => (
-                <tr key={`r-${r.kind}-${r.item.key}-${r.removedAt}`} className="h-10 border-b border-[#f4f4f4]">
-                  <td className="px-2 text-[#6f6f6f] line-through">{r.item.label}</td><td className="px-2 text-[#6f6f6f]">{r.kind === 'area' ? 'Area' : 'Action'} · removed {fmtTime(r.removedAt)} by {r.removedBy}</td>
-                  <td className="text-right">{admin && !(r.kind === 'area' ? m.areas : m.actions).some(x => x.key === r.item.key) && <button type="button" className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => undo(r)}>Undo</button>}</td>
+              )), ...m.removed.slice().reverse().map((r: any) => (
+                <tr key={`r-${r.kind}-${r.item.key}-${r.removedAt}`}>
+                  <Td className="text-[#6f6f6f] line-through">{r.item.label}</Td><Td className="text-[#6f6f6f]">{r.kind === 'area' ? 'Area' : 'Action'} · removed {fmtTime(r.removedAt)} by {r.removedBy}</Td>
+                  <Td className="text-right">{admin && !(r.kind === 'area' ? m.areas : m.actions).some(x => x.key === r.item.key) && <button type="button" className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => undo(r)}>Undo</button>}</Td>
                 </tr>
-              ))}
-            </tbody></table>
+              ))]}
+            </Table>
           </Panel>
         )}
       </div>
@@ -176,23 +171,21 @@ function AccessModelPage() {
 
 function Rows({ rows, admin, detail, onEdit, onRemove, kind }: { kind: string; rows: any[]; admin: boolean; detail: (r: any) => string; onEdit: (r: any) => void; onRemove: (r: any) => void }) {
   return (
-    <table className="w-full text-[14px]" data-testid={`model-${kind}s`}>
-      <thead><tr className="h-10 border-b border-[#e0e0e0] text-left text-[12px] text-[#525252]"><th className="px-2 font-normal w-[200px]">Label</th><th className="px-2 font-normal w-[160px]">Key</th><th className="px-2 font-normal">Description</th><th className="px-2 font-normal w-[200px]" /></tr></thead>
-      <tbody>
-        {rows.map(r => (
-          <tr key={r.key} className="h-10 border-b border-[#f4f4f4] align-top">
-            <td className="px-2 py-2.5">{r.label}</td>
-            <td className="px-2 py-2.5 font-mono text-[13px] text-[#525252]">{r.key}</td>
-            <td className="px-2 py-2.5 text-[#525252]">{r.description}{detail(r) && <div className="text-[#161616]">{detail(r)}</div>}</td>
-            <td className="px-2 text-right whitespace-nowrap">
+    <div data-testid={`model-${kind}s`}>
+      <Table search={false} head={[{ label: 'Label', width: '180px' }, { label: 'Key', width: '140px' }, 'Description', { label: '', width: '180px' }]}>
+        {rows.map(r => { const more = detail(r); return (
+          <tr key={r.key}>
+            <Td>{r.label}</Td>
+            <Td mono className="text-[#525252]">{r.key}</Td>
+            <Td className="!whitespace-normal min-w-[240px] py-1.5 text-[#525252]">{r.description}{more && <div className="max-w-[340px] truncate text-[#161616]" title={more}>{more}</div>}</Td>
+            <Td className="text-right">
               {r.system && <span className="px-3 text-[#6f6f6f]">System</span>}
               {admin && <button type="button" className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => onEdit(r)}>Edit</button>}
               {admin && !r.system && <button type="button" className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => onRemove(r)}>Remove</button>}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+            </Td>
+          </tr>); })}
+      </Table>
+    </div>
   );
 }
 

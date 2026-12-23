@@ -2,6 +2,7 @@
 import { GroupedList, useListParams, distinctFrom } from '@/components/ui/GroupedList';
 import { kindName } from '@/lib/kinds';
 
+import Link from 'next/link';
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import { usePathname } from 'next/navigation';
 import { useState, useEffect } from 'react';
@@ -13,6 +14,7 @@ import { namesOf } from '@/lib/pick';
 import { NewRuleDialog } from '@/components/rule/NewRuleDialog';
 import { useCan } from '@/lib/perms';
 
+const LINK = 'h-9 rounded px-3.5 inline-flex items-center text-[13px] whitespace-nowrap border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline';
 export default function RulesPage() {
   const { projectId } = useParams<{ projectId: string }>();
   // a rule made here is in no product: a shared rule, or a scorecard (kept with the models)
@@ -44,19 +46,18 @@ export default function RulesPage() {
   const projectName = (projectsL as any[]).find((p: any) => p.id === projectId)?.name || null;
   return (
     <div className="page-pad">
-      <PageHead title="Rules" more={[{ label: 'Start from a template', href: `/p/${projectId}/templates` }, { label: 'How rules depend on each other', href: `/p/${projectId}/drd` }]}
+      <PageHead title="Rules" actions={<><Link className={LINK} href={`/p/${projectId}/templates`}>Start from a template</Link><Link className={LINK} href={`/p/${projectId}/drd`}>How rules depend on each other</Link></>}
         primary={mayAdd && <Btn onClick={() => setShowCreate(true)}>New rule</Btn>} />
       <GroupedList listKey="rules" tagKind="rule" isLoading={isLoading} server={{ total: rulePage?.total ?? 0, distinct: distinctFrom(`/rules?project_id=${projectId}&${listParams}`) }}
         rows={((rulePage?.items || []) as any[]).map(r => ({ ...r, product: topicName(r.topicId), project: projectName, owner: r.createdBy?.email || r.createdBy?.name || null }))}
         emptyText="No rules yet"
-        emptyCta={mayAdd ? <Btn kind="tertiary" onClick={() => setShowCreate(true)}>New rule</Btn> : undefined}
         hrefFor={(r) => `/p/${projectId}/rules/${r.id}`}
         columns={[
           { header: 'Rule', serverKey: 'name', value: (r: any) => r.name, cell: (r: any) => <span className="text-[14px] text-[#161616]">{r.name}</span> },
           { header: 'Type', serverKey: 'type', value: (r: any) => String(r.type || '').toUpperCase(), cell: (r: any) => <span className="text-[14px] text-[#525252] whitespace-nowrap">{kindName(String(r.type || '').toUpperCase())}</span> },
           { header: 'Tags', serverKey: 'tags', value: (r: any) => r.tags, cell: (r: any) => <span className="text-[13px] text-[#525252]">{(r.tags || []).join(', ') || '—'}</span> },
           { header: 'Status', serverKey: 'status', value: (r: any) => r.status, cell: (r: any) => <ItemState of={r} /> },
-          { header: 'Version', serverKey: 'version', type: 'number', value: (r: any) => r.version, cell: (r: any) => <span className="font-mono text-xs text-subtle tabular-nums">v{r.version}</span>, align: 'right' },
+          { header: 'Version', serverKey: 'version', type: 'number', value: (r: any) => r.version, cell: (r: any) => <span className="text-[14px] text-[#525252] tabular-nums">v{r.version}</span>, align: 'right' },
         ]}
       />
 

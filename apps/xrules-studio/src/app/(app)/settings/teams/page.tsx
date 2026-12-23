@@ -10,7 +10,7 @@ import { X } from 'lucide-react';
 import { SafetyConfirm } from '@/components/SafetyConfirm';
 import { PageContent } from '@/components/layout/AppShell';
 import { Btn, Input, Modal, Notice, Table, TableBox, Tag, Td } from '@/components/pipeline/ui';
-import { OverflowMenu, TabRow } from '@/components/ui/frame';
+import { Empty, OverflowMenu, TabRow } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { OrgTabs } from '@/components/layout/OrgTabs';
 import { LeaveGuard } from '@/components/layout/LeaveGuard';
@@ -120,8 +120,7 @@ function TeamsPage() {
           {admin && <Btn kind="ghost" onClick={addTeam}>Add team</Btn>}
         </nav>
 
-        {!team ? <div className="bg-white px-4 py-4 flex flex-wrap items-center gap-4 text-[14px] text-[#525252]">No teams yet
-          {admin && <Btn kind="ghost" onClick={() => setCfg({ ...cfg, teams: ((data.defaults || []) as any[]).map(withKey) })}>Start from the standard teams</Btn>}</div> : (
+        {!team ? <Empty boxed action={admin && <Btn kind="tertiary" onClick={() => setCfg({ ...cfg, teams: ((data.defaults || []) as any[]).map(withKey) })}>Start from the standard teams</Btn>}>No teams yet</Empty> : (
         <section className="min-w-0 bg-white">
           <div className="pl-4 pr-2 h-12 flex items-center gap-3"><h2 className="text-[16px] truncate">{team.name || 'Untitled team'}</h2><span className="flex-1 min-w-0 truncate text-[14px] text-[#525252]" title={team.description}>{team.description}</span>
             <OverflowMenu label={`More for ${team.name}`} items={[{ label: admin ? 'Name and directory groups' : 'Directory groups', onClick: () => setEditing(team._key) },
@@ -151,8 +150,8 @@ function TeamsPage() {
             {admin && <div className="p-4 max-w-[392px]"><Dropdown id="tm-add-member" placeholder="Add person" value=""
               options={(members as any[]).filter(m => !team.members.includes(m.userId)).map(m => ({ value: m.userId, label: m.email, hint: m.role }))}
               onChange={v => { patch(team._key, { members: [...team.members, v] }); if (gone?.userId === v) setGone(null); }} /></div>}
-            <Table head={['Person', 'Email', '']} empty={team.members.length || gone?.team === team._key ? null : <div className="px-4 py-4 text-[14px] text-[#525252]">{team.ssoGroups.length ? 'Members come from the directory groups only' : 'Nobody is in this team yet'}</div>}>
-              {team.members.map(u => <tr key={u}><Td className="!whitespace-normal">{person[u] ? <Link href={`/settings/members?person=${u}`} className="text-[#0f62fe]">{person[u].name || person[u].email}</Link> : u}</Td><Td className="!whitespace-normal break-all">{person[u]?.email || '—'}</Td>
+            <Table head={['Person', 'Email', '']} empty={team.members.length || gone?.team === team._key ? null : <Empty>{team.ssoGroups.length ? 'Members come from the directory groups only' : 'Nobody is in this team yet'}</Empty>}>
+              {team.members.map(u => <tr key={u}><Td className="!whitespace-normal">{person[u] ? <Link href={`/settings/members?person=${u}`} className="text-[#0f62fe]">{person[u].name || person[u].email}</Link> : u}</Td><Td className="max-w-[280px]"><div className="truncate" title={person[u]?.email}>{person[u]?.email || '—'}</div></Td>
                 <Td className="text-right">{admin && <button type="button" aria-label={`Remove ${person[u]?.email || u}`} className={textBtn} onClick={() => { patch(team._key, { members: team.members.filter(x => x !== u) }); setGone({ team: team._key, userId: u }); }}>Remove</button>}</Td></tr>)}
               {gone?.team === team._key && !team.members.includes(gone.userId) && <tr><Td className="text-[#6f6f6f] line-through">{person[gone.userId]?.name || gone.userId}</Td><Td className="text-[#6f6f6f]">{person[gone.userId]?.email}</Td>
                 <Td className="text-right"><span className="px-3 text-[#6f6f6f]">Removed</span><button type="button" className={textBtn} onClick={() => { patch(team._key, { members: [...team.members, gone.userId] }); setGone(null); }}>Undo</button></Td></tr>}
@@ -160,7 +159,7 @@ function TeamsPage() {
             {team.ssoGroups.length > 0 && <div className="p-4 text-[14px] text-[#525252]">Also everyone in the directory groups <span className="font-mono text-[13px]">{team.ssoGroups.join(', ')}</span></div>}
           </>}
           {tab === 'products' && <>
-            <Table head={[{ label: '', width: '56px' }, { label: 'Product group', width: '40%' }, 'Products in it']} empty={(data.products || []).length ? null : <div className="px-4 py-4 text-[14px] text-[#525252]">There are no products yet</div>}>
+            <Table head={[{ label: '', width: '56px' }, { label: 'Product group', width: '40%' }, 'Products in it']} empty={(data.products || []).length ? null : <Empty>There are no products yet</Empty>}>
               {((data.products || []) as any[]).map(p => <tr key={p.name}><Td className="!px-3"><Tick disabled={ro} checked={team.products.includes(p.name)} onChange={() => patch(team._key, { products: toggle(team.products, p.name) })} label={`${team.name} product ${p.name}`} /></Td><Td className="!whitespace-normal">{p.name}</Td><Td className="!whitespace-normal text-[#525252]">{p.topics.join(', ')}</Td></tr>)}
               {team.products.filter(x => !(data.products || []).some((p: any) => p.name === x)).map(x => <tr key={x}><Td className="!px-3"><Tick checked disabled={ro} onChange={() => patch(team._key, { products: toggle(team.products, x) })} label={`${team.name} unknown product ${x}`} /></Td><Td>{x}</Td><Td><Tag tone="red">Not a product</Tag></Td></tr>)}
             </Table>

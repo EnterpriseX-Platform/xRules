@@ -1,9 +1,8 @@
 'use client';
 import { GroupedList, useServerTableQuery } from '@/components/ui/GroupedList';
 import { useQuery } from '@tanstack/react-query';
-import { Activity } from 'lucide-react';
 import { PageContent, PageHeader } from '@/components/layout/AppShell';
-import { EntityTable, StatusPill } from '@/components/EntityList';
+import { StatusPill } from '@/components/EntityList';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { executionsApi, api } from '@/lib/api';
@@ -27,14 +26,14 @@ export default function ExecutionsPage() {
       />
       {flowRuns.length > 0 && (
         <div className="mb-8">
-          <h2 className="text-[20px] mb-3">Decision flow results</h2>
-          <Table head={['Flow', 'Result', 'When', 'Duration']}>
+          <h2 className="text-[16px] text-[#161616] mb-2">Decision flow results</h2>
+          <Table head={['Flow', 'Result', 'When', { label: 'Duration', right: true }]}>
             {flowRuns.map((r: any) => (
               <tr key={r.id} className="hover:bg-[#e8e8e8]">
                 <Td><Link className="text-[#0f62fe] hover:underline" href={`/p/${projectId}/executions/${r.id}`}>{r.flow}</Link> <span className="text-[13px] text-[#525252]">v{r.version}</span></Td>
                 <Td><span className="flex gap-1">{r.status === 'FAILED' ? <Tag tone="red">Failed</Tag> : r.summary?.error ? <Tag tone="red">ERROR {r.summary.error}</Tag> : <Tag tone="green">Passed</Tag>}{r.summary?.warning ? <Tag tone="orange">WARNING {r.summary.warning}</Tag> : null}{r.summary?.skipped ? <Tag>SKIPPED {r.summary.skipped}</Tag> : null}</span></Td>
                 <Td>{fmtTime(r.at)}</Td>
-                <Td mono>{r.ms} ms</Td>
+                <Td className="text-right">{r.ms} ms</Td>
               </tr>
             ))}
           </Table>

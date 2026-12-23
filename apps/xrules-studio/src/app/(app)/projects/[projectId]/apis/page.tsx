@@ -39,7 +39,7 @@ export default function ApisPage() {
   const create = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/platform/specs', { projectId, name: f.name, basePath: f.basePath || undefined, version: Number(f.version) || 1, description: f.description }), onSuccess: s => router.push(`/p/${projectId}/apis/${s.id}`) });
   return (
     <div className="page-pad">
-      <PageHead title="Decision APIs" sub={specsFetched ? `${specs.length} API${specs.length === 1 ? '' : 's'}` : undefined}  />
+      <PageHead title="Decision APIs" sub={specsFetched ? `${specs.length} API${specs.length === 1 ? '' : 's'}` : undefined} primary={mayEdit && <Btn onClick={() => setChoose(true)}>New API</Btn>} />
       {choose && <Modal title="New API" onClose={() => setChoose(false)}>
         <div className="tiles">
           <button type="button" className="text-left bg-white px-4 py-3 hover:bg-[#e8e8e8]" onClick={() => { setChoose(false); setTopicOpen(true); const lt = lastTopic(projectId); if (lt && !topicId) setTopicId(lt); }}><div className="text-[14px] text-[#161616]">From a product</div><div className="text-[13px] text-[#525252]">Publishes a product's decision as an API</div></button>
@@ -65,19 +65,18 @@ export default function ApisPage() {
           </div>
         </Modal>
       )}
-      <GroupedList primary={mayEdit ? <Btn onClick={() => setChoose(true)}>New API</Btn> : undefined} listKey="apis" tagKind="api" groupDefault="project" isLoading={!apisPage} server={{ total: apisPage?.total ?? 0, distinct: distinctFrom(`/platform/specs?project_id=${projectId}&${apisParams}`) }}
+      <GroupedList listKey="apis" tagKind="api" groupDefault="project" isLoading={!apisPage} server={{ total: apisPage?.total ?? 0, distinct: distinctFrom(`/platform/specs?project_id=${projectId}&${apisParams}`) }}
         rows={((apisPage?.items || []) as any[]).map(s => ({ ...s, product: s.topic?.name || null, project: s.project?.name || null, owner: s.createdBy?.email || null }))}
         emptyText="No APIs yet"
-        emptyCta={mayEdit ? <Btn kind="tertiary" onClick={() => setChoose(true)}>New API</Btn> : undefined}
         hrefFor={(s) => `/p/${projectId}/apis/${s.id}`}
         columns={[
-          { header: 'API', serverKey: 'name', value: (s: any) => s.name, cell: (s: any) => <><div className="font-semibold">{s.name}</div>{s.description && <div className="text-[12px] text-[#525252]">{s.description}</div>}</> },
-          { header: 'Path', width: '38%', cell: (s: any) => { const u = callUrl(s.url); let path = u; try { path = new URL(u).pathname; } catch {} return <span className="inline-flex items-center max-w-full"><MidText text={path} max={44} className="font-mono text-[13px] truncate" /><CopyButton value={u} /></span>; } },
-          { header: 'Version', cell: (s: any) => <span className="font-mono text-[13px]">v{s.version}{s.sunsetAt ? ' · deprecated' : ''}</span> },
-          { header: 'Operations', cell: (s: any) => <span className="font-mono text-[13px]">{(s.operations || []).length}</span>, align: 'right' },
-          { header: 'Owner team', cell: (s: any) => s.ownerTeam || '—' },
-          { header: 'Status', serverKey: 'status', value: (s: any) => s.status, cell: (s: any) => <>{s.status === 'published' ? <Tag tone="green">Live · rev {s.revision - 1}</Tag> : <Tag>Draft</Tag>}{s.reviewState === 'PENDING' && <span className="ml-1"><Tag tone="orange">In review</Tag></span>}</> },
-          { header: 'Calls today', cell: (s: any) => <span className="font-mono text-[13px]">{(callsBySpec[`${s.basePath}/v${s.version}`] || 0).toLocaleString()}</span>, align: 'right' },
+          { header: 'API', serverKey: 'name', minWidth: 230, value: (s: any) => s.name, cell: (s: any) => <><div className="font-semibold truncate" title={s.name}>{s.name}</div>{s.description && <div className="text-[12px] text-[#525252] truncate" title={s.description}>{s.description}</div>}</> },
+          { header: 'Path', priority: 1, width: '272px', cell: (s: any) => { const u = callUrl(s.url); let path = u; try { path = new URL(u).pathname; } catch {} return <span className="inline-flex items-center max-w-full"><MidText text={path} max={24} className="font-mono text-[13px] truncate" /><CopyButton value={u} /></span>; } },
+          { header: 'Version', priority: 5, width: '110px', cell: (s: any) => <span className="font-mono text-[13px]">v{s.version}{s.sunsetAt ? ' · deprecated' : ''}</span> },
+          { header: 'Operations', priority: 4, width: '120px', cell: (s: any) => <span className="font-mono text-[13px]">{(s.operations || []).length}</span>, align: 'right' },
+          { header: 'Owner team', priority: 6, width: '140px', cell: (s: any) => s.ownerTeam || '—' },
+          { header: 'Status', priority: 2, serverKey: 'status', width: '170px', value: (s: any) => s.status, cell: (s: any) => <>{s.status === 'published' ? <Tag tone="green">Live · rev {s.revision - 1}</Tag> : <Tag>Draft</Tag>}{s.reviewState === 'PENDING' && <span className="ml-1"><Tag tone="orange">In review</Tag></span>}</> },
+          { header: 'Calls today', priority: 3, width: '120px', cell: (s: any) => <span className="font-mono text-[13px]">{(callsBySpec[`${s.basePath}/v${s.version}`] || 0).toLocaleString()}</span>, align: 'right' },
         ]}
       />
     </div>

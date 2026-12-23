@@ -8,9 +8,9 @@ import { useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { GroupedList } from '@/components/ui/GroupedList';
-import { Btn, Modal, Input, fmtTime } from '@/components/pipeline/ui';
+import { Btn, Modal, Input, Notice, PageHead, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
-import { Status } from '@/components/ui/frame';
+import { Status, WorkArea } from '@/components/ui/frame';
 import { toastChanged } from '@/lib/listRemove';
 
 export function PlatformUsers({ meId }: { meId?: string }) {
@@ -29,12 +29,24 @@ export function PlatformUsers({ meId }: { meId?: string }) {
   const invite = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/admin/users/invite', { ...f, workspaceId: f.workspaceId }), onSuccess: (x: any) => { setInviting(false); copy(x.link, `Invited ${x.email}`); setF({ email: '', name: '', workspaceId: '', teamId: '' }); inv(); } });
   const tone = (s: string) => s === 'Active' ? 'pass' : s === 'Invited' ? 'attn' : 'draft';
   return (
-    <div>
-      {error && <div className="mb-4 text-[14px] text-[#da1e28]">Users could not be loaded: {String((error as any).message)}</div>}
-      <GroupedList listKey={'users' as any} groupDefault="col:Tenant" isLoading={isLoading}
-        primary={<Btn onClick={() => setInviting(true)}>Invite user</Btn>}
+    <>
+      <PageHead title="Users" primary={<Btn onClick={() => setInviting(true)}>Invite user</Btn>} />
+      {error && <div className="mb-4"><Notice kind="error">Users could not be loaded: {String((error as any).message)}</Notice></div>}
+      <WorkArea width={360} asideTitle={sel?.name} asideKey={sel?.id} onClose={() => setSel(null)} aside={sel && <div className="text-[14px]">
+        <div className="font-mono text-[13px] text-[#525252] mb-4 break-words">{sel.email}</div>
+        <dl className="grid grid-cols-[100px_minmax(0,1fr)] gap-y-2 m-0">
+          <dt className="text-[#525252]">Tenant</dt><dd className="m-0">{sel.tenant}</dd>
+          <dt className="text-[#525252]">Role</dt><dd className="m-0">{sel.role}</dd>
+          <dt className="text-[#525252]">Teams</dt><dd className="m-0">{sel.teams.join(', ') || 'None (rights come from the role)'}</dd>
+          <dt className="text-[#525252]">Status</dt><dd className="m-0"><Status tone={tone(sel.status)}>{sel.status}</Status></dd>
+          <dt className="text-[#525252]">Last active</dt><dd className="m-0">{sel.lastActive ? fmtTime(sel.lastActive) : 'Never'}</dd>
+          <dt className="text-[#525252]">2FA</dt><dd className="m-0">{sel.twoFactor}</dd>
+        </dl>
+        {sel.tenantCode && <div className="mt-4"><Link href={`/admin/tenants/${sel.tenantCode}`}>Open the tenant (Enter tenant to see their activity)</Link></div>}
+      </div>}>
+      <GroupedList listKey={'users' as any} groupDefault="col:Tenant" isLoading={isLoading} activeId={sel?.id}
         rows={((rows || []) as any[]).map(r => ({ ...r, name: r.name, owner: r.tenant, status: r.status, updatedAt: r.lastActive, tags: r.teams }))}
-        emptyText={error ? 'Users could not be loaded' : 'No users on this platform yet. Invite the first one into a tenant.'}
+        emptyText={error ? 'Users could not be loaded' : 'No users on this platform yet'}
         onRowClick={(r: any) => setSel(r)}
         columns={[
           { header: 'Person', minWidth: 220, value: (r: any) => r.email, cell: (r: any) => <><div className="truncate">{r.name}{r.userId === meId ? <span className="text-[12px] text-[#525252]"> (you)</span> : null}</div><div className="text-[12px] text-[#525252] font-mono truncate">{r.email}</div></> },
@@ -52,19 +64,7 @@ export function PlatformUsers({ meId }: { meId?: string }) {
           { label: 'Remove from tenant', danger: true, hidden: !r.tenantId || r.userId === meId, onClick: () => remove.mutate(r) },
           { label: 'Open in tenant (Enter tenant)', hidden: !r.tenantCode, onClick: () => router.push(`/admin/tenants/${r.tenantCode}`) },
         ]} />
-      {sel && <aside className="fixed right-0 top-14 bottom-0 z-40 w-[400px] bg-white border-l border-[#e0e0e0] shadow-[0_2px_6px_rgba(0,0,0,0.3)] p-5 overflow-auto text-[14px]">
-        <div className="flex items-start gap-2"><h3 className="m-0 flex-1 text-[18px]">{sel.name}</h3><button type="button" className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setSel(null)}>Close</button></div>
-        <div className="font-mono text-[13px] text-[#525252] mb-4">{sel.email}</div>
-        <dl className="grid grid-cols-[120px_1fr] gap-y-2 m-0">
-          <dt className="text-[#525252]">Tenant</dt><dd className="m-0">{sel.tenant}</dd>
-          <dt className="text-[#525252]">Role</dt><dd className="m-0">{sel.role}</dd>
-          <dt className="text-[#525252]">Teams</dt><dd className="m-0">{sel.teams.join(', ') || 'None (rights come from the role)'}</dd>
-          <dt className="text-[#525252]">Status</dt><dd className="m-0"><Status tone={tone(sel.status)}>{sel.status}</Status></dd>
-          <dt className="text-[#525252]">Last active</dt><dd className="m-0">{sel.lastActive ? fmtTime(sel.lastActive) : 'Never'}</dd>
-          <dt className="text-[#525252]">2FA</dt><dd className="m-0">{sel.twoFactor}</dd>
-        </dl>
-        {sel.tenantCode && <div className="mt-4"><Link href={`/admin/tenants/${sel.tenantCode}`}>Open the tenant (Enter tenant to see their activity)</Link></div>}
-      </aside>}
+      </WorkArea>
       {inviting && <Modal title="Invite user" onClose={() => setInviting(false)} onSubmit={() => invite.mutate()} submitLabel={invite.isPending ? 'Inviting' : 'Invite'} submitDisabled={!f.email.trim() || !f.workspaceId || invite.isPending} error={invite.error ? String((invite.error as any).message) : null}>
         <div className="grid gap-4">
           <Input id="iu-email" label="E-mail" value={f.email} onChange={(v: string) => setF({ ...f, email: v })} />
@@ -73,6 +73,6 @@ export function PlatformUsers({ meId }: { meId?: string }) {
           {f.workspaceId && <div><div className="text-[12px] text-[#525252] mb-1.5">Team</div><Dropdown value={f.teamId} onChange={v => setF({ ...f, teamId: v })} options={[{ value: '', label: 'No team (tenant role decides)' }, ...((teamsOf || []) as any[]).map((t: any) => ({ value: t.id, label: t.name }))]} /></div>}
         </div>
       </Modal>}
-    </div>
+    </>
   );
 }

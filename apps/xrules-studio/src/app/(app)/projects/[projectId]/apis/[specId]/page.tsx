@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, tenantApi } from '@/lib/api';
-import { PageHead, Table, Td, Tag, Btn, Input, TextArea, Panel, Notice, Tabs, Modal } from '@/components/pipeline/ui';
+import { PageHead, Table, Td, Tag, Btn, Input, TextArea, Panel, Notice, Modal } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { TraceView } from '@/components/pipeline/TraceView';
 import { useCan } from '@/lib/perms';
@@ -43,12 +43,11 @@ export default function SpecPage() {
   return (
     <div className="page-pad">
       <PageHead title={s.name} lifecycle={<LifecycleBar stage={stageOf({ status: s.status, pendingReview: s.reviewState === 'PENDING', approved: s.reviewState === 'APPROVED' })} waitingOn={s.reviewState === 'PENDING' ? 'approver' : undefined} />} sub={<><span className="font-mono">{callUrl(s.url)}</span> · {s.status === 'published' ? `live rev ${s.revision - 1}` : 'draft'}{s.reviewState !== 'NONE' && ` · review: ${s.reviewState.toLowerCase()}`}</>}
-        actions={<>
-          {mayEdit && <Btn kind="ghost" onClick={openAddr}>Rename or move</Btn>}
-          {s.reviewState === 'PENDING' || !maySubmit ? null : s.reviewState === 'APPROVED' || tenant?.requireApproval === false
-            ? <Btn onClick={() => publish.mutate()} disabled={publish.isPending}>Publish</Btn>
-            : <Btn onClick={() => submit.mutate()} disabled={submit.isPending}>Submit for review</Btn>}
-        </>} />
+        actions={mayEdit && <Btn kind="ghost" onClick={openAddr}>Rename or move</Btn>}
+        primary={s.reviewState === 'PENDING' || !maySubmit ? null : s.reviewState === 'APPROVED' || tenant?.requireApproval === false
+          ? <Btn onClick={() => publish.mutate()} disabled={publish.isPending}>Publish</Btn>
+          : <Btn onClick={() => submit.mutate()} disabled={submit.isPending}>Submit for review</Btn>}
+        tabs={['Operations', 'Spec', 'Docs', 'Versions', 'Test']} tab={tab} onTab={setTab} />
       {(publish.error || submit.error) && <div className="mb-4"><Notice kind="error">{String(((publish.error || submit.error) as any).message)}</Notice></div>}
       {notLive && s.status !== 'published' && !publish.isSuccess && <div className="mb-4"><Notice kind="info">Saved as a draft, not live yet: {notLive}</Notice></div>}
       {publish.isSuccess && <div className="mb-4"><Notice kind="success">Live at {callUrl(s.url)}</Notice></div>}
@@ -63,7 +62,6 @@ export default function SpecPage() {
         </Modal>
       )}
       {s.sunsetAt && <div className="mb-4"><Notice kind="warning">Deprecated version: it answers until {new Date(s.sunsetAt).toLocaleDateString(appLocale(), { day: 'numeric', month: 'short', year: 'numeric' })}</Notice></div>}
-      <Tabs tabs={['Operations', 'Spec', 'Docs', 'Versions', 'Test']} value={tab} onChange={setTab} />
       {tab === 'Operations' && <ReadOnly when={!mayEdit}><OperationsTab specId={specId} projectId={projectId} /></ReadOnly>}
       {tab === 'Spec' && <SpecTab specId={specId} />}
       {tab === 'Docs' && <DocsTab specId={specId} />}
@@ -101,7 +99,7 @@ function TryIt({ spec }: any) {
   useEffect(() => { setBody(bodyFor(ops.find((o: any) => o.id === opId))); }, [opId]); // eslint-disable-line react-hooks/exhaustive-deps
   const run = useMutation({ mutationFn: () => api.post<any>(`/platform/operations/${opId}/try`, { params: pv, query: Object.fromEntries(new URLSearchParams(query)), body: body.trim() ? JSON.parse(body) : {} }), meta: { silent: true } });
   return (
-    <div className="grid gap-4 items-start lg:grid-cols-2">
+    <div className="grid gap-4 lg:grid-cols-2">
       <Panel title="Request">
         <div className="space-y-4">
           <div><div className="text-[12px] text-[#525252] mb-1.5">Operation</div><Dropdown value={opId} onChange={setOpId} options={ops.map((o: any) => ({ value: o.id, label: `${o.method} ${o.path}` }))} /></div>

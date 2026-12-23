@@ -9,6 +9,7 @@ import { api } from '@/lib/api';
 import { useApps, lastApp, rememberApp, appHref } from '@/lib/apps';
 import { needsOf, openWork } from '@/lib/work';
 import { AppIcon } from '@/components/layout/AppIcon';
+import { Notice, PageHead } from '@/components/pipeline/ui';
 import { usePerms } from '@/lib/perms';
 
 export default function Launcher() {
@@ -24,12 +25,9 @@ export default function Launcher() {
   const lastDef = apps.find(a => a.id === last);
   const needs = needsOf(h).length + (h?.dataRequests?.length || 0);
   return (
-    <div className="page-pad max-w-[1200px]">
-      <div className="page-head">
-        <h1 className="text-[28px] leading-9 font-normal text-[#161616]">Apps</h1>
-        <div className="text-[14px] text-[#525252] mt-1">{perms.teams?.length ? perms.teams.map(t => t.name).join(' · ') : perms.role ? perms.role[0] + perms.role.slice(1).toLowerCase() : ''}{lastDef ? ` · Last used: ${lastDef.name}` : ''}</div>
-      </div>
-      {noAccess && <div className="mb-4 bg-white border-l-[3px] border-[#f1c21b] px-4 py-3 text-[14px]">No access to {noAccess}. Your teams do not have the rights it needs.</div>}
+    <div className="page-pad">
+      <PageHead title="Apps" sub={<>{perms.teams?.length ? perms.teams.map(t => t.name).join(' · ') : perms.role ? perms.role[0] + perms.role.slice(1).toLowerCase() : ''}{lastDef ? ` · Last used: ${lastDef.name}` : ''}</>} />
+      {noAccess && <div className="mb-4"><Notice kind="warning">No access to {noAccess}. Your teams do not have the rights it needs.</Notice></div>}
       <Link href="/my-work" prefetch={false} className="mb-4 flex items-baseline gap-4 bg-white border border-[#e0e0e0] px-4 py-3 text-[#161616] hover:bg-[#e8e8e8] hover:no-underline">
         <span className="text-[16px]">My work</span><span className="text-[14px] text-[#525252]">{!h ? '' : needs ? `${needs} ${needs === 1 ? 'item needs' : 'items need'} you` : 'Nothing needs you'}</span>
       </Link>

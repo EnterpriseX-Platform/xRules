@@ -7,8 +7,8 @@ import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { PageHead, Btn, Input, Modal, Table, Td, fmtTime } from '@/components/pipeline/ui';
-import { WorkArea } from '@/components/ui/frame';
+import { PageHead, Btn, Input, Modal, Table, TableBox, Td, fmtTime } from '@/components/pipeline/ui';
+import { Empty, WorkArea } from '@/components/ui/frame';
 import { settingSource, sourceText } from '@/lib/setting-source';
 import { showValue } from '@/lib/product-test';
 import { usePerms, useCan } from '@/lib/perms';
@@ -16,6 +16,8 @@ import { DateTimeField } from '@/components/ui/DateTimeField';
 
 const key = (id: string, p: string) => `${id}|${p}`;
 const stateOf = (r: any) => r.status === 'APPROVED' ? (r.snapshot?.applied ? `Live since ${fmtTime(r.snapshot.appliedAt)}` : `Approved · live at ${fmtTime(r.snapshot?.effectiveAt)}`) : r.status === 'PENDING' ? 'Waiting for approval' : r.status === 'REJECTED' ? 'Rejected' : 'Withdrawn';
+
+const changesOf = (cs: any): string[] => (cs || []).map((c: any) => `${c.name}, ${c.product}: ${String(c.from ?? '—')} to ${String(c.to)}`);
 
 export default function LiveParametersPage() {
   const { projectId } = useParams<{ projectId: string }>();
@@ -46,6 +48,7 @@ export default function LiveParametersPage() {
   const waiting = (data?.requests || []).filter((r: any) => r.status === 'PENDING').length;
   const proposes = tunable.length > 0 && products.some(p => mayPropose(p));
   const cell = 'px-4 h-10 text-left text-[14px] font-semibold whitespace-nowrap';
+  const whatOf = (a: any): string => changesOf(a.details?.changes).join('; ') || (a.details?.ids || []).map((x: string) => rows.find(r => r.id === x)?.name).filter(Boolean).join(', ');
   /** who, when and through what the value came; the approval opens from it */
   const source = (r: any, p: string) => { const x = settingSource(r, p, { requests: data?.requests, history: data?.history }); if (!x) return null;
     const text = <><span className="block truncate">{sourceText(x)}</span><span className="block">{fmtTime(x.at)}</span></>; const full = `${sourceText(x)}${x.by && x.kind !== 'typed' ? `, asked by ${x.by}` : ''}, ${fmtTime(x.at)}`;
@@ -87,8 +90,8 @@ export default function LiveParametersPage() {
               </div>))}
           </div>}
         </div>)}>
-        <div className="bg-white border border-[#e0e0e0] overflow-x-auto">
-          <table className="w-full border-collapse text-[14px]">
+        <div className="list-box">
+          <TableBox label="Live settings"><table className="w-full border-collapse text-[14px]">
             <thead><tr><th className={`${cell} min-w-[200px]`}>Setting</th>{products.map(p => <th key={p} className={`${cell} !text-right min-w-[160px]`}>{p}</th>)}</tr></thead>
             <tbody>
               {tunable.map(r => (
@@ -100,26 +103,25 @@ export default function LiveParametersPage() {
                       : <div className="px-3 h-10 flex items-center justify-end">{String(now ?? '—')}</div>}<div className="px-3 pb-2 -mt-1 text-[12px] leading-4 text-[#525252]">{source(r, p)}</div></td>; })}
                 </tr>
               ))}
-              {data && !tunable.length && <tr><td colSpan={products.length + 1} className="px-4 py-6 text-[#525252]">{rows.length ? 'No live settings yet. Choose which settings may be changed while the system is live' : 'No settings yet. Add them to a product first'}
-                {rows.length ? perms.admin && <Btn kind="tertiary" className="mt-3" onClick={() => setMarking(true)}>Choose live settings</Btn> : <Link className="mt-3 block text-[#0f62fe] hover:underline" href={`/p/${projectId}/product-settings`}>Open product settings</Link>}</td></tr>}
             </tbody>
-          </table>
+          </table></TableBox>
+          {data && !tunable.length && <Empty action={rows.length ? perms.admin && <Btn kind="tertiary" onClick={() => setMarking(true)}>Choose live settings</Btn> : <Link className="h-9 rounded px-3.5 inline-flex items-center text-[13px] whitespace-nowrap border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline" href={`/p/${projectId}/product-settings`}>Open product settings</Link>}>{rows.length ? 'No live settings yet' : 'No settings yet'}</Empty>}
         </div>
       </WorkArea>}
 
-      {tab === 'requests' && <Table head={['Change', 'Asked by', 'Approved by', 'State']} empty={data && !data.requests?.length ? <div className="px-4 py-6 text-[14px] text-[#525252]">No requests yet. Change a value and submit it for approval</div> : null}>
+      {tab === 'requests' && <Table head={['Change', 'Asked by', 'Approved by', 'State']} empty={data && !data.requests?.length ? <Empty>No requests yet</Empty> : null}>
         {(data?.requests || []).map((r: any) => (
           <tr key={r.id}>
-            <Td className="!whitespace-normal py-2">{(r.snapshot?.changes || []).map((c: any, i: number) => <div key={i}>{c.name}, {c.product}: {String(c.from ?? '—')} to {String(c.to)}</div>)}{r.note && <div className="text-[13px] text-[#525252]">{r.note}</div>}</Td>
+            <Td className="max-w-[460px] py-2"><div className="truncate" title={changesOf(r.snapshot?.changes).join('\n')}>{changesOf(r.snapshot?.changes).join(' · ')}</div>{r.note && <div className="truncate text-[13px] text-[#525252]" title={r.note}>{r.note}</div>}</Td>
             <Td>{r.submittedBy}<div className="text-[12px] text-[#525252]">{fmtTime(r.createdAt)}</div></Td>
             <Td>{r.reviewedBy || '—'}</Td>
             <Td>{stateOf(r)}<div><Link className="text-[13px] text-[#0f62fe] hover:underline" href={`/p/${projectId}/approvals?review=${r.id}`}>{r.status === 'PENDING' && can('live_params', 'approve') ? 'Review' : 'Open request'}</Link></div></Td>
           </tr>))}
       </Table>}
 
-      {tab === 'history' && <Table head={[{ label: 'When', width: '180px' }, { label: 'What', width: '160px' }, 'Change', 'By']} empty={data && !data.audit?.length ? <div className="px-4 py-6 text-[14px] text-[#525252]">Nothing has changed yet</div> : null}>
+      {tab === 'history' && <Table head={[{ label: 'When', width: '180px' }, { label: 'What', width: '160px' }, 'Change', 'By']} empty={data && !data.audit?.length ? <Empty>Nothing has changed yet</Empty> : null}>
         {(data?.audit || []).map((a: any, i: number) => <tr key={i}><Td>{fmtTime(a.at)}</Td><Td>{a.action === 'live_param.apply' ? 'Went live' : a.action === 'live_param.request' ? 'Asked for' : a.action === 'live_param.tunable' ? (a.details?.tunable ? 'Made a live setting' : 'No longer a live setting') : 'Changed'}</Td>
-          <Td className="!whitespace-normal py-2">{(a.details?.changes || []).map((c: any) => `${c.name}, ${c.product}: ${String(c.from ?? '—')} to ${String(c.to)}`).join('; ') || (a.details?.ids || []).map((x: string) => rows.find(r => r.id === x)?.name).filter(Boolean).join(', ')}</Td><Td>{a.by || a.details?.approvedBy || ''}</Td></tr>)}
+          <Td className="max-w-[460px]"><div className="truncate" title={whatOf(a)}>{whatOf(a)}</div></Td><Td>{a.by || a.details?.approvedBy || ''}</Td></tr>)}
       </Table>}
     </div>
   );

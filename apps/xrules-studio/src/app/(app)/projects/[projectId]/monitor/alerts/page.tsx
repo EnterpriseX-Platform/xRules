@@ -13,7 +13,7 @@ import { useCan } from '@/lib/perms';
 import { pageBase } from '@/lib/project-switch';
 import { addressesOf, alertRows, causeOf, isDecisionAlert, readAddresses, readThreshold, sendAllTo, thresholdLabel, thresholdShown, thresholdTyped, windowText, withAddresses, type AlertRow, type AlertRule, type Message } from '@/lib/monitor';
 import { PageHead, Table, Td, Tag, Btn, Input, Modal, Notice, TextArea, fmtTime } from '@/components/pipeline/ui';
-import { OverflowMenu } from '@/components/ui/frame';
+import { Empty, OverflowMenu } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 
 const METRICS = [
@@ -25,7 +25,6 @@ const METRICS = [
   { value: 'decision_bad_rate_gap', label: 'Bad rate gap to expected (points)', def: '2' },
 ];
 const WINDOWS = [{ value: '60', label: 'Last hour' }, { value: '360', label: 'Last 6 hours' }, { value: '1440', label: 'Last 24 hours' }, { value: '10080', label: 'Last 7 days' }];
-const none = (text: string, more?: React.ReactNode) => <div className="px-4 py-4 flex flex-wrap items-center gap-4 text-[14px] text-[#525252]">{text}{more}</div>;
 const textBtn = 'h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]';
 
 export default function AlertsPage() {
@@ -58,7 +57,7 @@ export default function AlertsPage() {
       <tr key={e.id}>
         <Td className={`!whitespace-normal min-w-[200px] ${e.unread.length ? 'font-semibold' : ''}`}>{why ? <Link href={why.href} onClick={seen} className="text-[#0f62fe]">{e.rule.name}</Link> : e.rule.name}{e.unread.length > 0 && <span className="sr-only"> (unread)</span>}</Td>
         <Td>{e.status === 'FIRING' ? <Tag tone="red">Firing</Tag> : <Tag tone="green">Resolved</Tag>}</Td>
-        <Td className="!whitespace-normal py-2">{e.message}</Td>
+        <Td className="!whitespace-normal min-w-[240px] py-2"><span className="line-clamp-2" title={e.message}>{e.message}</span></Td>
         <Td>{fmtTime(e.startedAt)}</Td>
         {e.status !== 'FIRING' && <Td>{fmtTime(e.resolvedAt)}</Td>}
         <Td className="!whitespace-normal">{e.ackBy ? <span className="text-[#525252]">{e.ackBy}</span> : e.status === 'FIRING' && mayAck ? <button type="button" disabled={ack.isPending} aria-label={`Acknowledge ${e.rule.name}`} className={`${textBtn} -ml-3`} onClick={() => { ack.mutate(e.id); seen(); }}>Acknowledge</button> : '—'}</Td>
@@ -74,13 +73,13 @@ export default function AlertsPage() {
           { label: 'Mark all messages read', onClick: () => read.mutate([undefined]), hidden: !inbox?.unread }]} />
       {tab === 'alerts' ? <>
         <h2 className="sr-only">Firing</h2>
-        <Table search={false} head={['Condition', 'Status', 'What happened', 'Started', 'Acknowledged by', '']} empty={firing.length ? null : none('No alert is firing', <Btn kind="ghost" onClick={() => at.set({ tab: 'rules' })}>See the rules</Btn>)}>{firing.map(eventRow)}</Table>
+        <Table search={false} head={['Condition', 'Status', 'What happened', 'Started', 'Acknowledged by', '']} empty={firing.length ? null : <Empty>No alert is firing</Empty>}>{firing.map(eventRow)}</Table>
         {others.length > 0 && <>
           <h2 className="text-[16px] mt-6 mb-2">Messages</h2>
           <Table head={['Message', 'Details', 'Received', '']}>{others.map(m => (
             <tr key={m.id}>
               <Td className={`!whitespace-normal ${m.read ? '' : 'font-semibold'}`}>{m.href ? <Link href={m.href} onClick={() => { if (!m.read) read.mutate([m.id]); }} className="text-[#0f62fe]">{m.title}</Link> : m.title}{!m.read && <span className="sr-only"> (unread)</span>}</Td>
-              <Td className="!whitespace-normal py-2">{m.body}</Td><Td>{fmtTime(m.at)}</Td>
+              <Td className="!whitespace-normal min-w-[240px] py-2"><span className="line-clamp-2" title={m.body}>{m.body}</span></Td><Td>{fmtTime(m.at)}</Td>
               <Td>{!m.read && <button type="button" aria-label={`Mark read: ${m.title}`} className={textBtn} onClick={() => read.mutate([m.id])}>Mark read</button>}</Td>
             </tr>))}</Table>
         </>}
@@ -91,14 +90,14 @@ export default function AlertsPage() {
       </> : (['Decisions', 'Service'] as const).map((group, i) => { const list = rules.filter(r => isDecisionAlert(r) === (i === 0)); return (
         <section key={group} className={i ? 'mt-6' : ''}>
           <h2 className="text-[16px] mb-2">{group}</h2>
-          <Table head={['Condition', 'Threshold', 'Window', ...(i ? [] : ['Compared with']), 'Send to', 'On', ...(mayEdit ? [''] : [])]} empty={list.length ? null : none(i ? 'No service alerts' : 'No decision alerts yet', i || !mayEdit ? null : <Btn kind="ghost" onClick={() => setForm({ kind: 'add' })}>Add decision alert</Btn>)}>
+          <Table head={['Condition', 'Threshold', 'Window', ...(i ? [] : ['Compared with']), 'Send to', 'On', ...(mayEdit ? [''] : [])]} empty={list.length ? null : <Empty>{i ? 'No service alerts' : 'No decision alerts yet'}</Empty>}>
             {list.map(r => (
               <tr key={r.id}>
                 <Td className="!whitespace-normal min-w-[200px]">{mayEdit ? <button type="button" className="text-left text-[#0f62fe] hover:underline" onClick={() => setForm({ kind: 'edit', rule: r })}>{r.name}</button> : r.name}</Td>
                 <Td>{thresholdShown(r)}</Td><Td>{windowText(r.windowMin)}</Td>
                 {i === 0 && <Td>{r.config?.baseline === 'expected' ? 'Expected' : 'The 7 days before'}</Td>}
                 {/* decision alerts always go to the inbox and the organization's webhooks as well */}
-                <Td className="!whitespace-normal break-all">{[...(i ? [] : ['Inbox', 'webhooks']), ...addressesOf(r)].join(', ') || 'This page only'}</Td>
+                <Td className="max-w-[260px] truncate"><span title={addressesOf(r).join(', ') || undefined}>{[...(i ? [] : ['Inbox', 'webhooks']), ...addressesOf(r)].join(', ') || 'This page only'}</span></Td>
                 <Td><input type="checkbox" aria-label={`${r.name} is on`} checked={r.enabled} disabled={!mayEdit || upd.isPending} onChange={e => upd.mutate({ id: r.id, body: { enabled: e.target.checked } })} /></Td>
                 {mayEdit && <Td className="!px-2 w-12"><OverflowMenu small label={`More for ${r.name}`} items={[{ label: 'Edit', onClick: () => setForm({ kind: 'edit', rule: r }) }, { label: 'Delete', danger: true, hidden: i > 0, disabled: remove.isBusy(r), onClick: () => remove.request(r) }]} /></Td>}
               </tr>))}

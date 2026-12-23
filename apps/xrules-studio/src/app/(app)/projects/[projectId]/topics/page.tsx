@@ -40,7 +40,7 @@ export default function TopicsPage() {
       : api.post<any>('/platform/topics/start', { projectId, name: f.name, ...(f.from === 'describe' ? { description: f.description } : { template: f.from }) }),
     onSuccess: (t: any) => { setOpen(false); if (f.from === 'existing') { setSource(t); return; } qc.invalidateQueries({ queryKey: ['topics', projectId] }); router.push(`/p/${projectId}/topics/${t.id}`); } });
 
-  // the start guide: what a new project needs, in order, each with the button that does it
+  // the start guide: what a new project needs, in order, each with the button that does it (a product: the one in the head)
   const { data: words = [] } = useQuery({ queryKey: ['vocab', projectId], queryFn: () => api.get<any[]>(`/platform/vocabulary?project_id=${projectId}`) });
   const { data: reasons = [] } = useReasons(projectId);
   const { data: cases = [] } = useQuery({ queryKey: ['project-cases', projectId], queryFn: () => api.get<any[]>(`/platform/tests?project_id=${projectId}`) });
@@ -50,32 +50,31 @@ export default function TopicsPage() {
   const steps = [
     { name: 'Bring in the data the rules will read', done: (words as any[]).length ? count((words as any[]).length, 'field') : '', act: 'Import a sample', may: mayData, go: () => router.push(`/p/${projectId}/vocabulary?import=1`) },
     { name: 'Bring in the reasons an answer can give', done: (reasons as any[]).length ? count((reasons as any[]).length, 'reason') : '', act: 'Import reasons', may: mayData, go: () => router.push(`/p/${projectId}/vocabulary/reasons?import=1`) },
-    { name: 'Make the first product', done: '', act: 'New product', may: mayMake, go: () => start('steps') },
+    { name: 'Make the first product', done: '', act: '', may: false, go: () => start('steps') },
     { name: 'Bring in test cases with their expected results', done: (cases as any[]).length ? count((cases as any[]).length, 'test case') : '', act: 'Import test cases', may: mayMake, go: () => setCasesOpen(true) },
   ];
-  const first = steps.find(x => !x.done && x.may);
   const products = Array.from(new Set((topics as any[]).map(t => t.product).filter(Boolean))) as string[];
   const empty = isFetched && !(topics as any[]).length;
 
   return (
     <div className="page-pad">
-      <PageHead title="Products" sub={isFetched ? `${topics.length} product${topics.length === 1 ? '' : 's'}` : undefined} />
+      <PageHead title="Products" sub={isFetched ? `${topics.length} product${topics.length === 1 ? '' : 's'}` : undefined}
+        primary={mayMake && <Btn onClick={() => start(empty ? 'steps' : 'blank')}>New product</Btn>} />
       {casesOpen && <CaseImport projectId={projectId} topicId={(topics as any[]).length === 1 ? (topics as any[])[0].id : undefined} onClose={() => setCasesOpen(false)} />}
       {source && <NewProductFrom topic={source} onClose={() => setSource(null)} onMade={id => { setSource(null); qc.invalidateQueries({ queryKey: ['topics', projectId] }); router.push(`/p/${projectId}/topics/${id}`); }} />}
       {empty ? (
-        <section className="max-w-[760px]">
+        <section>
           <div className="flex items-baseline justify-between gap-4 mb-2"><h2 className="text-[16px] text-[#161616]">No products yet. To start:</h2><Link href="/help" className="text-[14px] text-[#0f62fe] hover:underline">User guide</Link></div>
-          <ol className="m-0 p-0 list-none bg-white border border-[#e0e0e0]">{steps.map((x, i) => (
+          <ol className="m-0 p-0 list-none list-box">{steps.map((x, i) => (
             <li key={x.name} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 min-h-14 py-2 border-b border-[#e0e0e0] last:border-b-0 text-[14px]">
               <span className="w-6 text-[#525252] tabular-nums">{i + 1}</span><span className="flex-1 min-w-[220px] text-[#161616]">{x.name}</span>
               {x.done && <span className="text-[#525252]">{x.done}</span>}
-              {x.may && <Btn kind={x === first ? 'primary' : 'tertiary'} onClick={x.go}>{x.act}</Btn>}
+              {x.may && <Btn kind="tertiary" onClick={x.go}>{x.act}</Btn>}
             </li>))}</ol>
         </section>
-      ) : <GroupedList primary={mayMake ? <Btn onClick={() => start()}>New product</Btn> : undefined} listKey="products" tagKind="product" isLoading={!productsPage} server={{ total: productsPage?.total ?? 0, distinct: distinctFrom(`/platform/topics?project_id=${projectId}&${productsParams}`) }}
+      ) : <GroupedList listKey="products" tagKind="product" isLoading={!productsPage} server={{ total: productsPage?.total ?? 0, distinct: distinctFrom(`/platform/topics?project_id=${projectId}&${productsParams}`) }}
         rows={((productsPage?.items || []) as any[]).map(t => ({ ...t, product: t.product || null, status: listStage(t, wayOf(t.id)).words }))}
         emptyText="No products yet"
-        emptyCta={mayMake ? <Btn onClick={() => start()}>New product</Btn> : undefined}
         hrefFor={(t) => `/p/${projectId}/topics/${t.id}`}
         columns={[
           { header: 'Product', minWidth: 260, serverKey: 'name', value: (t: any) => t.name, cell: (t: any) => <><div className="text-[15px] text-[#161616]">{t.name}</div>{t.goal && <div title={t.goal} className="text-[13px] text-[#525252] line-clamp-1">{t.goal}</div>}</> },

@@ -41,7 +41,8 @@ export default function ProjectAccessPage() {
   // project role and teams put together: only administrators may read the teams
   const may = perms.admin && p && access && members ? new Map(peopleHere(p.id, members as any[], people as any[], access).map(x => [x.userId, x])) : null;
   const byGroup = may && access.enabled ? (access.teams as any[]).filter(t => t.ssoGroups?.length).map(t => t.name) : [];
-  const words = (l?: string[]) => l?.join(', ') || <span className="text-[#6f6f6f]">Nothing</span>;
+  // teams, then what they let the person do: two lines at most, all of it on hover
+  const words = (l: string[] | undefined, none: string) => <span className="line-clamp-2" title={l?.join(', ') || undefined}>{l?.join(', ') || <span className="text-[#6f6f6f]">{none}</span>}</span>;
   const remove = async () => {
     try { await projectsApi.remove(projectId); } catch (e: any) { setErr(e.message); return; }
     qc.invalidateQueries({ queryKey: ['projects'] });
@@ -54,17 +55,17 @@ export default function ProjectAccessPage() {
         primary={admin && <Btn onClick={() => setEditing(true)}>Edit project</Btn>} more={admin ? [{ label: 'Delete project', danger: true, onClick: remove }] : undefined} />
       {err && <div className="mb-4"><Notice kind="error">{err}</Notice></div>}
       {!admin && p && <div className="mb-4"><Notice>Only project admins can change access. Your role here is {cap(p.myRole)}.</Notice></div>}
-      <Table head={['Person', 'Role in this project', 'Works as', ...(may ? ['Teams', 'Can change', 'Can approve', 'Can release'] : [])]} empty={isFetched ? null : <></>}>
+      <Table head={[{ label: 'Person', width: '24%' }, { label: 'Role in this project', width: '208px' }, 'Works as', ...(may ? ['Teams', 'Can change', 'Can approve', 'Can release'] : [])]} empty={isFetched ? undefined : null}>
         {(people as any[]).map(m => { const x = may?.get(m.userId); const name = m.name || m.email; const same = `Same as in the organization (${cap(m.tenantRole)})`; return (
           <tr key={m.userId}>
-            <Td className="!whitespace-normal py-2">{perms.admin ? <Link href={`/settings/members?person=${m.userId}`} className="text-[#0f62fe]">{name}</Link> : name}{m.userId === user?.id && <span className="text-[#525252]"> (you)</span>}{m.name && <span className="block text-[12px] text-[#525252] break-all">{m.email}</span>}</Td>
-            <Td className="w-56 !whitespace-normal">
+            <Td className="min-w-[200px] max-w-0 truncate py-2">{perms.admin ? <Link href={`/settings/members?person=${m.userId}`} title={name} className="text-[#0f62fe]">{name}</Link> : <span title={name}>{name}</span>}{m.userId === user?.id && <span className="text-[#525252]"> (you)</span>}{m.name && <span className="block truncate text-[12px] text-[#525252]" title={m.email}>{m.email}</span>}</Td>
+            <Td className="!whitespace-normal">
               {m.source === 'tenant-admin' ? <span className="text-[#525252]">Admin (organization {cap(m.tenantRole).toLowerCase()})</span>
                 : admin ? <><label htmlFor={`role-${m.userId}`} className="sr-only">Role of {name}</label><Dropdown id={`role-${m.userId}`} value={m.projectRole ?? INHERIT} disabled={role.isPending} options={[{ value: INHERIT, label: same }, ...ROLE_OPTS]} onChange={v => role.mutate({ userId: m.userId, role: v === INHERIT ? null : v })} /></>
                 : (m.projectRole ? cap(m.projectRole) : same)}
             </Td>
             <Td>{m.effectiveRole ? cap(m.effectiveRole) : <span className="text-[#6f6f6f]">No access</span>}</Td>
-            {may && [x?.teams.join(', ') || <span className="text-[#6f6f6f]">None</span>, words(x?.change), words(x?.approve), x?.release.length ? 'Yes' : <span className="text-[#6f6f6f]">No</span>].map((c, i) => <Td key={i} className="!whitespace-normal py-2">{c}</Td>)}
+            {may && [words(x?.teams, 'None'), words(x?.change, 'Nothing'), words(x?.approve, 'Nothing'), x?.release.length ? 'Yes' : <span className="text-[#6f6f6f]">No</span>].map((c, i) => <Td key={i} className="!whitespace-normal py-2">{c}</Td>)}
           </tr>); })}
       </Table>
       {byGroup.length > 0 && <div className="mt-2 text-[14px] text-[#525252]">{byGroup.join(', ')} also take members from directory groups; those people are listed with their role only, because their groups are read when they sign in.</div>}

@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiKeysApi } from '@/lib/api';
 import { useAuth } from '@/lib/store';
 import { PageHead, Table, Td, Btn, Input, Notice, Modal } from '@/components/pipeline/ui';
+import { Empty, OverflowMenu } from '@/components/ui/frame';
 import { usePerms } from '@/lib/perms';
 import { useListRemove } from '@/lib/listRemove';
 import Link from 'next/link';
@@ -62,20 +63,21 @@ export default function ApiKeysPage() {
         </Modal>
       )}
       {listError && <div className="mb-4"><Notice kind="error">Couldn't load the keys: {String((listError as any).message)}</Notice></div>}
-      <Table head={['Key', 'System', 'Scopes', 'May call', 'Per min', 'Expires', 'Last used', 'On', ...(mayManage ? [''] : [])]} empty={!keys.length && isSuccess ? <div className="px-4 py-4 flex flex-wrap items-center gap-4 text-[14px] text-[#525252]">{orgLevel ? 'No keys yet' : 'No keys for this project yet'}{mayManage && <Btn kind="ghost" onClick={() => setOpen(true)}>New key</Btn>}</div> : null}>
+      <Table head={['Key', 'System', 'May call', { label: 'Per min', right: true }, 'Expires', 'Last used', 'On', ...(mayManage ? [''] : [])]} empty={!keys.length && isSuccess ? <Empty>{orgLevel ? 'No keys yet' : 'No keys for this project yet'}</Empty> : null}>
         {(keys as any[]).map(k => {
           const expiring = k.expiresAt && new Date(k.expiresAt).getTime() - Date.now() < 14 * 86400_000;
+          const apis = (k.specIds || []).map((id: string) => specName[id] || 'Removed API').join(', ');
           return (
             <tr key={k.id}>
-              <Td><div className="font-semibold">{k.name}</div><div className="font-mono text-[12px] text-[#525252]">{k.prefix}</div></Td>
+              <Td className="max-w-[220px]"><div className="font-semibold truncate" title={k.name}>{k.name}</div><div className="font-mono text-[12px] text-[#525252]">{k.prefix}</div></Td>
               <Td>{k.systemName || '—'}</Td>
-              <Td className="!whitespace-normal text-[13px]">{(k.scopes || []).join(', ')}</Td>
-              <Td className="!whitespace-normal text-[13px]">{(k.specIds || []).map((id: string) => specName[id] || 'Removed API').join(', ') || <span className="text-[#525252]">{(k.scopes || []).includes('execute') ? 'Rules, scorecards and models' : 'None yet'}</span>}</Td>
-              <Td mono>{k.rateLimitPerMin}</Td>
+              {/* the scopes under what they are for: one line each, however many APIs there are */}
+              <Td className="max-w-[280px]"><div className="truncate" title={apis || undefined}>{apis || <span className="text-[#525252]">{(k.scopes || []).includes('execute') ? 'Rules, scorecards and models' : 'None yet'}</span>}</div><div className="font-mono text-[12px] text-[#525252]">{(k.scopes || []).join(', ')}</div></Td>
+              <Td mono className="text-right">{k.rateLimitPerMin}</Td>
               <Td className="whitespace-nowrap">{k.expiresAt ? <span className={expiring ? 'text-[#8a3800]' : ''}>{fmtDay(k.expiresAt)}</span> : 'Never'}</Td>
               <Td className="whitespace-nowrap">{k.lastUsedAt ? fmtDay(k.lastUsedAt) : '—'}</Td>
               <Td><input type="checkbox" aria-label={`${k.name} on`} checked={k.active !== false} disabled={!mayManage} onChange={e => upd.mutate({ id: k.id, body: { active: e.target.checked } })} /></Td>
-              {mayManage && <Td className="whitespace-nowrap text-right"><button type="button" aria-label={`Delete ${k.name}`} className="h-8 px-3 text-[14px] text-[#da1e28] hover:bg-[#fff1f1] disabled:text-[#8d8d8d]" disabled={remove.isBusy(k)} onClick={() => remove.request(k)}>Delete</button></Td>}
+              {mayManage && <Td className="!px-2 w-12"><OverflowMenu small label={`More for ${k.name}`} items={[{ label: 'Delete', danger: true, disabled: remove.isBusy(k), onClick: () => remove.request(k) }]} /></Td>}
             </tr>
           );
         })}

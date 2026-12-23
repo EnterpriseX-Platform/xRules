@@ -4,20 +4,20 @@
 //   • Flow endpoint  → POST /api/v1/flows/<slug>/execute (integration flow,
 //                     supports fan-out/fan-in via parallel nodes)
 // Per-endpoint OpenAPI 3.1 + ready-to-paste curl/TS/Python snippets.
-import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Copy, Check, BookOpen, Workflow } from 'lucide-react';
-import { PageContent, PageHeader } from '@/components/layout/AppShell';
-import { ItemState, Pill } from '@/components/ui/Pill';
+import { PageContent } from '@/components/layout/AppShell';
+import { Btn, PageHead, Panel, Tag } from '@/components/pipeline/ui';
+import { Empty, TabRow } from '@/components/ui/frame';
+import { ItemState } from '@/components/ui/Pill';
 import { rulesApi, flowsApi } from '@/lib/api';
-import { cn } from '@/lib/cn';
 
 type Tab = 'rule' | 'flow';
 
 export default function EndpointsPage() {
   const { projectId } = useParams<{ projectId: string }>();
+  const router = useRouter();
   const [tab, setTab] = useState<Tab>('rule');
 
   const { data: rules = [], isLoading: rulesLoading } = useQuery({
@@ -53,83 +53,31 @@ export default function EndpointsPage() {
 
   return (
     <PageContent>
-      <PageHeader
-        title="Endpoints"
-        description="Public REST APIs your client apps call. Rules are exposed individually; integration flows wrap fan-in / fan-out logic behind a single endpoint."
-        stats={[
-          { label: 'Rule endpoints',  value: rules.length },
-          { label: 'Flow endpoints',  value: integrationFlows.length },
-          { label: 'Published',       value: totalPublished },
-        ]}
-      />
+      <PageHead title="Endpoints" sub={`${totalPublished} published`} tab={tab} onTab={k => { setTab(k as Tab); setSelected(null); }}
+        tabs={[{ key: 'rule', label: 'Rule endpoints', count: rules.length }, { key: 'flow', label: 'Flow endpoints', count: integrationFlows.length }]} />
 
-      <div className="flex items-center gap-3 mb-5">
-        <div className="tabs-row">
-          <button className={`tab ${tab === 'rule' ? 'tab-active' : ''}`} onClick={() => { setTab('rule'); setSelected(null); }}>
-            Rule endpoints
-          </button>
-          <button className={`tab ${tab === 'flow' ? 'tab-active' : ''}`} onClick={() => { setTab('flow'); setSelected(null); }}>
-            Flow endpoints
-          </button>
-        </div>
+      {!isLoading && !items.length ? (
+        <Empty boxed action={<Btn kind="tertiary" onClick={() => router.push(`/p/${projectId}/${tab === 'rule' ? 'rules?new=1' : 'flows'}`)}>{tab === 'rule' ? 'New rule' : 'Open flows'}</Btn>}>{tab === 'rule' ? 'No rules yet' : 'No flows yet'}</Empty>
+      ) : (
+      <div className="grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
+        <nav aria-label={tab === 'rule' ? 'Available rules' : 'Available integration flows'} className="list-box max-h-[720px] overflow-y-auto">
+          {items.map((it: any) => (
+            <button key={it.id} type="button" aria-current={selected === it.id ? 'true' : undefined} onClick={() => setSelected(it.id)}
+              className={`w-full text-left px-4 py-3 border-b border-[#e0e0e0] last:border-b-0 ${selected === it.id ? 'bg-[#edf5ff]' : 'hover:bg-[#f4f4f4]'}`}>
+              <span className="flex items-center justify-between gap-2"><span className="min-w-0 truncate text-[14px] text-[#161616]" title={it.name}>{it.name}</span><ItemState of={it} /></span>
+              <span className="block truncate text-[12px] text-[#525252]">{it.alias || it.slug} · {tab === 'rule' ? `${it.type?.replace('_', ' ')} · v${it.version}` : `${it.graph?.nodes?.length || 0} nodes · v${it.version}`}</span>
+            </button>
+          ))}
+        </nav>
+        {!selectedItem ? <Empty boxed>Select {tab === 'rule' ? 'a rule' : 'a flow'} on the left</Empty>
+          : tab === 'rule' ? <EndpointDetail rule={selectedItem} baseUrl={baseUrl} /> : <FlowEndpointDetail flow={selectedItem} baseUrl={baseUrl} />}
       </div>
-
-      <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
-        {/* Item list */}
-        <div className="card overflow-hidden">
-          <div className="px-4 py-2.5 border-b border-border label-section">
-            {tab === 'rule' ? 'Available rules' : 'Available integration flows'}
-          </div>
-          <div className="max-h-[600px] overflow-y-auto">
-            
-            {!isLoading && items.length === 0 && (
-              <div className="p-4 text-[14px] text-[#525252]">
-                {tab === 'rule' ? 'No rules yet. Make one first, then other systems can call it here' : 'No flows yet'}
-                <Link href={`/p/${projectId}/${tab === 'rule' ? 'rules?new=1' : 'flows'}`} className="mt-3 block text-[#0f62fe] hover:underline">{tab === 'rule' ? 'New rule' : 'Open flows'}</Link>
-              </div>
-            )}
-            {items.map((it: any) => (
-              <button
-                key={it.id}
-                onClick={() => setSelected(it.id)}
-                className={cn(
-                  'w-full text-left px-4 py-3 border-b border-border/50 hover:bg-muted/40 transition-colors',
-                  selected === it.id && 'bg-muted',
-                )}
-              >
-                <div className="flex items-center justify-between gap-2 mb-0.5">
-                  <div className="text-sm font-medium truncate flex items-center gap-2">
-                    {tab === 'flow' && <Workflow className="h-3 w-3 text-warn" />}
-                    {it.name}
-                  </div>
-                  <ItemState of={it} />
-                </div>
-                <div className="text-[11px] font-mono text-subtle truncate">{it.alias || it.slug}</div>
-                <div className="text-[10px] font-mono text-subtle/60 mt-1">
-                  {tab === 'rule' ? `${it.type?.replace('_', ' ')} · v${it.version}` : `integration · ${it.graph?.nodes?.length || 0} nodes · v${it.version}`}
-                </div>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Endpoint detail */}
-        <div className="card">
-          {!selectedItem ? (
-            <div className="p-12 text-center text-subtle">
-              <BookOpen className="h-10 w-10 mx-auto opacity-40 mb-2" />
-              <div className="text-sm">Select {tab === 'rule' ? 'a rule' : 'a flow'} on the left to view its endpoint, curl, and SDK code.</div>
-            </div>
-          ) : tab === 'rule' ? (
-            <EndpointDetail rule={selectedItem} baseUrl={baseUrl} />
-          ) : (
-            <FlowEndpointDetail flow={selectedItem} baseUrl={baseUrl} />
-          )}
-        </div>
-      </div>
+      )}
     </PageContent>
   );
 }
+
+const codeBox = 'm-0 p-3 rounded bg-[#f4f4f4] font-mono text-[13px] overflow-auto max-h-[450px]';
 
 function FlowEndpointDetail({ flow, baseUrl }: { flow: any; baseUrl: string }) {
   const slug = flow.slug;
@@ -169,63 +117,17 @@ console.log(output);`;
   }
 
   return (
-    <div>
-      <div className="px-5 py-4 border-b border-border/60">
-        <div className="flex items-center gap-2 mb-1">
-          <Workflow className="h-4 w-4 text-warn" />
-          <h3 className="font-semibold">{flow.name}</h3>
-          <ItemState of={flow} />
-          <span className="pill pill-warn ml-1">integration</span>
-          {fanoutCount > 0 && <span className="pill pill-info ml-1">{fanoutCount} fan-out</span>}
-        </div>
-        {flow.description && <div className="text-[12.5px] text-subtle leading-relaxed">{flow.description}</div>}
-        <div className="mt-3 flex items-baseline gap-2">
-          <span className="text-[11px] text-subtle uppercase tracking-wider font-semibold">POST</span>
-          <code className="text-[12px] font-mono">{url}</code>
-        </div>
-        {!isPub && (
-          <div className="mt-2 text-[11px] text-warn">⚠ Not published yet — endpoint returns 400 until you publish the flow.</div>
-        )}
-        {ruleCalls.length > 0 && (
-          <div className="mt-3 text-[11px] text-subtle">
-            <span className="font-medium text-text">Calls rules:</span>{' '}
-            {ruleCalls.map((s: string, i: number) => (
-              <span key={s}>{i > 0 && ', '}<code className="font-mono">{s}</code></span>
-            ))}
-          </div>
-        )}
+    <Panel title={<span className="flex flex-wrap items-center gap-2">{flow.name}<ItemState of={flow} />{fanoutCount > 0 && <Tag>{fanoutCount} fan-out</Tag>}</span>}
+      actions={tab2 !== 'graph' && <Btn kind="ghost" onClick={() => copy(tab2, tab2 === 'curl' ? curlCmd : tsSnippet)}>{copied === tab2 ? 'Copied' : 'Copy'}</Btn>}>
+      <div className="space-y-2 text-[14px]">
+        {flow.description && <div className="text-[#525252]">{flow.description}</div>}
+        <div className="font-mono text-[13px] break-words">POST {url}</div>
+        {!isPub && <div className="text-[#8a3800]">Not published yet — endpoint returns 400 until you publish the flow.</div>}
+        {ruleCalls.length > 0 && <div className="text-[#525252]">Calls rules: <span className="font-mono text-[13px]">{ruleCalls.join(', ')}</span></div>}
       </div>
-
-      <div className="px-5 py-3 border-b border-border/60">
-        <div className="tabs-row">
-          <button className={`tab ${tab2 === 'curl' ? 'tab-active' : ''}`} onClick={() => setTab2('curl')}>curl</button>
-          <button className={`tab ${tab2 === 'ts' ? 'tab-active' : ''}`} onClick={() => setTab2('ts')}>typescript</button>
-          <button className={`tab ${tab2 === 'graph' ? 'tab-active' : ''}`} onClick={() => setTab2('graph')}>graph</button>
-        </div>
-      </div>
-
-      <div className="p-5">
-        {tab2 === 'curl' && (
-          <div className="relative">
-            <pre className="font-mono text-[11.5px] bg-muted/40 rounded-lg p-3 overflow-x-auto whitespace-pre-wrap leading-relaxed">{curlCmd}</pre>
-            <button className="absolute top-2 right-2 btn-ghost text-[10px]" onClick={() => copy('curl', curlCmd)}>
-              {copied === 'curl' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-            </button>
-          </div>
-        )}
-        {tab2 === 'ts' && (
-          <div className="relative">
-            <pre className="font-mono text-[11.5px] bg-muted/40 rounded-lg p-3 overflow-x-auto whitespace-pre-wrap leading-relaxed">{tsSnippet}</pre>
-            <button className="absolute top-2 right-2 btn-ghost text-[10px]" onClick={() => copy('ts', tsSnippet)}>
-              {copied === 'ts' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-            </button>
-          </div>
-        )}
-        {tab2 === 'graph' && (
-          <pre className="font-mono text-[11px] bg-muted/40 rounded-lg p-3 overflow-x-auto leading-relaxed">{JSON.stringify(flow.graph, null, 2)}</pre>
-        )}
-      </div>
-    </div>
+      <div className="mt-4 mb-4"><TabRow tabs={[{ key: 'curl', label: 'curl' }, { key: 'ts', label: 'TypeScript' }, { key: 'graph', label: 'Graph' }]} tab={tab2} onTab={k => setTab2(k as typeof tab2)} /></div>
+      <pre className={`${codeBox} ${tab2 === 'graph' ? '' : 'whitespace-pre-wrap'}`}>{tab2 === 'curl' ? curlCmd : tab2 === 'ts' ? tsSnippet : JSON.stringify(flow.graph, null, 2)}</pre>
+    </Panel>
   );
 }
 
@@ -281,55 +183,16 @@ print(result["output"])`;
   }
 
   return (
-    <div className="flex flex-col h-full">
-      <div className="px-5 py-4 border-b border-border">
-        <div className="flex items-center gap-2 mb-1">
-          <h3 className="text-lg font-bold truncate">{rule.name}</h3>
-          <ItemState of={rule} />
-          <Pill tone="info">v{rule.version}</Pill>
-          <Pill tone="subtle">{rule.type?.replace('_', ' ')}</Pill>
-        </div>
-        <div className="text-xs text-subtle font-mono break-all">
-          <span className="text-accent">POST</span> {url}
-        </div>
-      </div>
-
-      <div className="px-5 py-3 border-b border-border space-y-2 text-xs">
-        <div className="flex items-center gap-2">
-          <span className="font-mono text-subtle w-32">X-API-Key:</span>
-          <code className="font-mono bg-muted px-1.5 py-0.5 rounded">required</code>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="font-mono text-subtle w-32">X-Strategy:</span>
-          <code className="font-mono bg-muted px-1.5 py-0.5 rounded">STANDARD | FIRST_MATCH | ARRAY | EVALUATE_ALL</code>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="font-mono text-subtle w-32">X-Correlation-Id:</span>
-          <code className="font-mono bg-muted px-1.5 py-0.5 rounded">optional, auto-generated if absent</code>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="font-mono text-subtle w-32">X-Audit:</span>
-          <code className="font-mono bg-muted px-1.5 py-0.5 rounded">true | false (default: false)</code>
-        </div>
-      </div>
-
-      <div className="px-5 pt-3 flex items-center gap-2">
-        <div className="tabs-row">
-          {(['curl', 'ts', 'python', 'openapi'] as const).map(t => (
-            <button key={t} className={`tab ${tab === t ? 'tab-active' : ''}`} onClick={() => setTab(t)}>
-              {t}
-            </button>
-          ))}
-        </div>
-        <button className="btn-ghost text-xs ml-auto" onClick={copy}>
-          {copied === tab ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-          {copied === tab ? 'Copied' : 'Copy'}
-        </button>
-      </div>
-      <pre className="mx-5 mb-5 mt-2 p-3 bg-muted/30 rounded text-xs font-mono overflow-x-auto whitespace-pre-wrap max-h-[450px] overflow-y-auto">
-        {code}
-      </pre>
-    </div>
+    <Panel title={<span className="flex flex-wrap items-center gap-2">{rule.name}<ItemState of={rule} /><Tag>v{rule.version}</Tag><Tag>{rule.type?.replace('_', ' ')}</Tag></span>}
+      actions={<Btn kind="ghost" onClick={copy}>{copied === tab ? 'Copied' : 'Copy'}</Btn>}>
+      <div className="font-mono text-[13px] break-words">POST {url}</div>
+      <dl className="mt-4 grid grid-cols-[140px_minmax(0,1fr)] gap-y-2 text-[14px]">
+        {[['X-API-Key', 'required'], ['X-Strategy', 'STANDARD | FIRST_MATCH | ARRAY | EVALUATE_ALL'], ['X-Correlation-Id', 'optional, auto-generated if absent'], ['X-Audit', 'true | false (default: false)']].map(([k, v]) => (
+          <div key={k} className="contents"><dt className="text-[#525252]">{k}</dt><dd className="m-0">{v}</dd></div>))}
+      </dl>
+      <div className="mt-4 mb-4"><TabRow tabs={[{ key: 'curl', label: 'curl' }, { key: 'ts', label: 'TypeScript' }, { key: 'python', label: 'Python' }, { key: 'openapi', label: 'OpenAPI' }]} tab={tab} onTab={k => setTab(k as typeof tab)} /></div>
+      <pre className={`${codeBox} whitespace-pre-wrap`}>{code}</pre>
+    </Panel>
   );
 }
 

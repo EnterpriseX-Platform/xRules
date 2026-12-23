@@ -101,11 +101,11 @@ export function ReasonCodes({ projectId, head }: { projectId: string; head?: (h:
       {head?.({ primary: mayEdit && <Btn onClick={() => { save.reset(); setF(blank); }}>Add reason</Btn>, actions: mayEdit && <Btn kind="tertiary" onClick={() => setImporting(true)}>Import Excel</Btn> })}
       {importing && mayEdit && <ImportReasons projectId={projectId} have={rows} onClose={() => setImporting(false)} />}
       {mayEdit && <BulkBar count={pickR.size} actions={[{ label: 'Remove selected', disabled: again.busy, onClick: () => removeAll(rows.filter(r => pickR.has(r.id)), pickR.clear) }]} onCancel={pickR.clear} />}
-      <Table head={[...(mayEdit ? [''] : []), 'Code', 'Reason', 'Outcome', 'Sent as', 'Order', '']}>
+      <Table head={[...(mayEdit ? [''] : []), 'Code', 'Reason', 'Outcome', 'Sent as', { label: 'Order', right: true }, '']}>
         {rows.map(r => (
           <tr key={r.id} className={remove.isRemoved(r) ? 'text-[#8d8d8d] [&>td:not(:last-child)]:line-through' : 'cursor-pointer hover:bg-[#f4f4f4]'} onClick={() => mayEdit && !remove.isBusy(r) && edit(r)}>
             {mayEdit && <Td className="w-10"><SelectBox checked={pickR.has(r.id)} onChange={() => pickR.toggle(r.id)} label={`Select ${r.code}`} /></Td>}
-            <Td mono>{r.code}</Td><Td className="!whitespace-normal">{r.text}</Td><Td>{r.outcome}</Td><Td>{r.result && r.result !== r.outcome ? r.result : <span className="text-[#6f6f6f]">As the outcome</span>}</Td><Td>{r.priority}</Td>
+            <Td mono>{r.code}</Td><Td className="!whitespace-normal">{r.text}</Td><Td>{r.outcome}</Td><Td>{r.result && r.result !== r.outcome ? r.result : <span className="text-[#6f6f6f]">As the outcome</span>}</Td><Td className="text-right">{r.priority}</Td>
             <Td className="whitespace-nowrap">{mayEdit && (remove.isRemoved(r) ? <RemovedCell onUndo={() => remove.undo(r)} /> : <><button aria-label={`Edit ${((r as any).label || (r as any).name || (r as any).code || '')}`} className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" disabled={remove.isBusy(r)} onClick={e => { e.stopPropagation(); edit(r); }}>Edit</button><button aria-label={`Remove ${((r as any).label || (r as any).name || (r as any).code || '')}`} className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1] disabled:text-[#8d8d8d]" disabled={remove.isBusy(r) || again.busy} onClick={e => { e.stopPropagation(); removeAll([r]); }}>Remove</button></>)}</Td>
           </tr>
         ))}

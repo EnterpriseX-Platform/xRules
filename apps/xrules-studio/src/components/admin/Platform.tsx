@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PageHead, Table, Td, Btn, Input, Panel, Notice, Modal, fmtTime } from '@/components/pipeline/ui';
+import { Empty } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { api } from '@/lib/api';
 
@@ -20,11 +21,11 @@ export function Overview() {
   const rate = o && o.decisions24 ? (100 * o.failed24) / o.decisions24 : 0;
   const row = (k: string, v: React.ReactNode) => <><dt className="text-[#525252]">{k}</dt><dd className="m-0">{v}</dd></>;
   return (
-    <div className="page-pad max-w-[1200px]">
+    <div className="page-pad">
       <PageHead title="Platform" sub={o ? `${o.tenants} tenants · ${o.active} active · ${o.suspended} suspended · ${o.users} users · ${o.operators} operator${o.operators === 1 ? '' : 's'}` : undefined}
         primary={<Link href="/admin/tenants?new=1" className="h-9 rounded px-3.5 inline-flex items-center text-[13px] bg-[#0f62fe] text-white hover:bg-[#0353e9] hover:no-underline">New tenant</Link>} />
-      {!o ? <div className="grid gap-6 lg:grid-cols-2">{[0, 1, 2, 3].map(i => <div key={i} className="h-40 bg-white" />)}</div> : (
-      <div className="grid gap-6 lg:grid-cols-2 items-start">
+      {!o ? <div className="grid gap-4 lg:grid-cols-2">{[0, 1, 2, 3].map(i => <div key={i} className="h-40 bg-white" />)}</div> : (
+      <div className="grid gap-4 lg:grid-cols-2">
         <Panel title="Decisions, last 24 hours">
           <dl className="grid grid-cols-[180px_1fr] gap-y-2 text-[14px]">
             {row('Decisions', <span className="tabular-nums">{Number(o.decisions24 ?? 0).toLocaleString()}</span>)}
@@ -43,8 +44,9 @@ export function Overview() {
           </dl>}
         </Panel>
         <Panel title="Tenants" actions={<Link href="/admin/tenants" className="text-[14px]">All tenants</Link>}>
-          <table className="w-full text-[14px] table-fixed"><thead><tr className=" text-left"><th className="h-9 px-3">Tenant</th><th className="px-3 w-[110px]">Status</th><th className="px-3 w-[90px] text-right">Members</th><th className="px-3 w-[90px] text-right">Projects</th></tr></thead>
-            <tbody>{(tenants as any[]).slice(0, 8).map(t => <tr key={t.code} className="border-t border-[#e0e0e0]"><td className="h-9 px-3 truncate"><Link href={`/admin/tenants/${t.code}`}>{t.name}</Link></td><td className="px-3"><span className={`st ${t.status === 'Active' ? 'st-pass' : 'st-draft'}`}><span aria-hidden className="st-mark" />{t.status}</span></td><td className="px-3 text-right tabular-nums">{t.members}</td><td className="px-3 text-right tabular-nums">{t.projects}</td></tr>)}</tbody></table>
+          <Table search={false} head={['Tenant', 'Status', { label: 'Members', right: true }, { label: 'Projects', right: true }]}>
+            {(tenants as any[]).slice(0, 8).map(t => <tr key={t.code}><Td className="max-w-[220px]"><Link href={`/admin/tenants/${t.code}`} title={t.name} className="block truncate">{t.name}</Link></Td><Td><span className={`st ${t.status === 'Active' ? 'st-pass' : 'st-draft'}`}><span aria-hidden className="st-mark" />{t.status}</span></Td><Td className="text-right">{t.members}</Td><Td className="text-right">{t.projects}</Td></tr>)}
+          </Table>
         </Panel>
         <Panel title="Recent operator actions" actions={<Link href="/admin/audit" className="text-[14px]">Audit</Link>}>
           {!(o.recent || []).length ? <div className="text-[14px] text-[#525252]">No operator actions yet</div> :
@@ -66,8 +68,8 @@ export function Tenants() {
     <div className="page-pad">
       <PageHead title="Tenants" primary={<Btn onClick={() => setOpen(true)}>New tenant</Btn>} />
       {issued && <div className="mb-4"><Notice kind="success">{issued}</Notice></div>}
-      <Table head={['Code', 'Name', 'Status', 'Owner', 'Members', 'Projects', 'Created']}>
-        {(list as any[]).map(t => <tr key={t.code}><Td mono><Link href={`/admin/tenants/${t.code}`} className="text-[#0f62fe] hover:underline">{t.code}</Link></Td><Td>{t.name}</Td><Td>{t.status}</Td><Td>{t.owner || '—'}</Td><Td mono>{t.members}</Td><Td mono>{t.projects}</Td><Td>{fmtTime(t.createdAt)}</Td></tr>)}
+      <Table head={['Code', 'Name', 'Status', 'Owner', { label: 'Members', right: true }, { label: 'Projects', right: true }, 'Created']}>
+        {(list as any[]).map(t => <tr key={t.code}><Td mono><Link href={`/admin/tenants/${t.code}`} className="text-[#0f62fe] hover:underline">{t.code}</Link></Td><Td className="max-w-[220px]"><div className="truncate" title={t.name}>{t.name}</div></Td><Td>{t.status}</Td><Td className="max-w-[220px]"><div className="truncate" title={t.owner || undefined}>{t.owner || '—'}</div></Td><Td className="text-right">{t.members}</Td><Td className="text-right">{t.projects}</Td><Td>{fmtTime(t.createdAt)}</Td></tr>)}
       </Table>
       {open && <Modal title="New tenant" onClose={() => setOpen(false)} onSubmit={() => create.mutate()} submitLabel={create.isPending ? 'Creating…' : 'Create'}
         submitDisabled={create.isPending || !f.name.trim() || !f.ownerEmail.trim()} error={create.error ? String((create.error as any).message) : null}>
@@ -91,7 +93,8 @@ export function TenantDetail({ code }: { code: string }) {
   return (
     <div className="page-pad">
       <PageHead title={t.name} sub={<span className="font-mono">{t.code} · {t.status}</span>}
-        actions={<><Btn kind="ghost" onClick={() => setEdit({ name: t.name, status: t.status, owner: t.owner || '', quotas: { ...q } })}>Edit</Btn><Btn onClick={() => setEnter({ reason: '', ticket: '', minutes: '60' })}>Enter tenant</Btn></>} />
+        actions={<Btn kind="ghost" onClick={() => setEdit({ name: t.name, status: t.status, owner: t.owner || '', quotas: { ...q } })}>Edit</Btn>}
+        primary={<Btn onClick={() => setEnter({ reason: '', ticket: '', minutes: '60' })}>Enter tenant</Btn>} />
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel title="Profile"><dl className="grid grid-cols-[160px_1fr] gap-y-2 text-[14px]">
           <dt className="text-[#525252]">Code</dt><dd className="font-mono">{t.code}</dd><dt className="text-[#525252]">Status</dt><dd>{t.status}</dd>
@@ -105,7 +108,7 @@ export function TenantDetail({ code }: { code: string }) {
       </div>
       <h2 className="text-[20px] mt-8 mb-3">Operator access</h2>
       <Table head={['Operator', 'Reason', 'Ticket', 'Status', 'Until', '']}>
-        {(t.entries as any[]).map(e => <tr key={e.id}><Td>{e.email}</Td><Td>{e.reason}</Td><Td mono>{e.ticket}</Td><Td>{e.status === 'ACTIVE' ? 'Inside' : e.status === 'PENDING' ? 'Waiting for a second operator' : e.status === 'EXPIRED' ? 'Expired' : 'Ended'}</Td><Td>{fmtTime(e.until)}</Td>
+        {(t.entries as any[]).map(e => <tr key={e.id}><Td className="max-w-[240px]"><div className="truncate" title={e.email}>{e.email}</div></Td><Td className="max-w-[280px]"><div className="truncate" title={e.reason}>{e.reason}</div></Td><Td mono>{e.ticket}</Td><Td>{e.status === 'ACTIVE' ? 'Inside' : e.status === 'PENDING' ? 'Waiting for a second operator' : e.status === 'EXPIRED' ? 'Expired' : 'Ended'}</Td><Td>{fmtTime(e.until)}</Td>
           <Td>{e.status === 'PENDING' && <button className="text-[#0f62fe] text-[14px] hover:underline" onClick={() => approve.mutate(e.id)}>Approve</button>}</Td></tr>)}
       </Table>
       {approve.error && <div className="mt-3"><Notice kind="error">{String((approve.error as any).message)}</Notice></div>}
@@ -135,9 +138,9 @@ export function Health() {
   const { data: h } = useQuery({ queryKey: ['admin-health'], queryFn: () => api.get<any>('/admin/health'), refetchInterval: 15000 });
   const row = (k: string, ok: boolean | 'warn', v: React.ReactNode) => <tr className="border-t border-[#e0e0e0]"><td className="h-11 px-4 w-[260px]">{k}</td><td className="px-4"><span className={`st ${ok === true ? 'st-pass' : ok === 'warn' ? 'st-attn' : 'st-fail'}`}><span aria-hidden className="st-mark" />{v}</span></td></tr>;
   return (
-    <div className="page-pad max-w-[1000px]">
+    <div className="page-pad">
       <PageHead title="Health" sub={h ? `Checked ${fmtTime(h.at)} · refreshes every 15 seconds` : undefined} />
-      {!h ? <div className="h-60 bg-white" /> : <div className="bg-white border border-[#e0e0e0]"><table className="w-full text-[14px]"><tbody>
+      {!h ? <div className="h-60 bg-white" /> : <div className="list-box"><table className="w-full text-[14px]"><tbody>
         {row('Database', h.db === 'ok', h.db === 'ok' ? `Up · ${h.dbMs} ms` : 'Down')}
         {row('Engine', h.engine === 'ok', h.engine === 'ok' ? `Up · ${h.engineMs} ms` : 'Down')}
         {row('Decisions a second, last 5 minutes', true, String(h.tps))}
@@ -171,8 +174,8 @@ export function Audit() {
   return (
     <div className="page-pad">
       <PageHead title="Audit" />
-      <Table head={['When', 'Operator', 'Action', 'Target', 'Details']} empty={!(list as any[]).length ? <div className="px-4 py-6 text-[14px] text-[#525252]">No operator actions yet. Entering a tenant, creating or suspending one is recorded here.</div> : null}>
-        {(list as any[]).map((a, i) => <tr key={i}><Td>{fmtTime(a.at)}</Td><Td>{a.actor}</Td><Td mono>{a.action}</Td><Td mono>{a.target}</Td><Td className="text-[13px] text-[#525252] whitespace-normal">{[a.details?.reason, a.details?.ticket, a.details?.operator].filter(Boolean).join(' · ')}</Td></tr>)}
+      <Table head={['When', 'Operator', 'Action', 'Target', 'Details']} empty={!(list as any[]).length ? <Empty>No operator actions yet</Empty> : null}>
+        {(list as any[]).map((a, i) => { const more = [a.details?.reason, a.details?.ticket, a.details?.operator].filter(Boolean).join(' · '); return <tr key={i}><Td>{fmtTime(a.at)}</Td><Td>{a.actor}</Td><Td mono>{a.action}</Td><Td mono>{a.target}</Td><Td className="max-w-[320px] text-[#525252]"><div className="truncate" title={more}>{more}</div></Td></tr>; })}
       </Table>
     </div>
   );

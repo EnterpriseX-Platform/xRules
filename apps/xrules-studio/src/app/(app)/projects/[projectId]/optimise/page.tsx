@@ -11,7 +11,7 @@ import { ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, Responsive
 import { api } from '@/lib/api';
 import { namesOf, withDetails } from '@/lib/pick';
 import { useCan } from '@/lib/perms';
-import { PageHead, Panel, Btn, Input, fmtTime } from '@/components/pipeline/ui';
+import { PageHead, Panel, Btn, Input, Notice, SearchBox, Table, TableBox, Td, fmtTime } from '@/components/pipeline/ui';
 import { Select } from '@/components/ui/Select';
 
 type Param = { id: string; label: string; kind: 'cell' | 'setting'; ruleId?: string; path?: string; from?: number; to?: number; original?: string;
@@ -68,20 +68,21 @@ export default function OptimisePage() {
 
   const q = filter.trim().toLowerCase();
   return (
-    <div className="page-pad max-w-[1300px]">
-      <PageHead title="Strategy optimiser" />
+    <div className="page-pad">
+      <PageHead title="Strategy optimiser" primary={<Btn onClick={() => start.mutate()} disabled={start.isPending || !params.length || !dataset || !can('products')}>{start.isPending ? 'Starting' : 'Optimise'}</Btn>} />
+      {start.error && <div className="mb-4"><Notice kind="error">{String((start.error as any).message)}</Notice></div>}
 
       {!!(runs.data || []).length && (
-        <div className="bg-white mb-4">
-          <div className="h-12 px-4 flex items-center text-[16px] border-b border-[#e0e0e0]">Runs</div>
-          <table className="w-full text-[14px] border-collapse">
-            <tbody>{(runs.data || []).slice(0, 8).map((r: any) => (
-              <tr key={r.id} onClick={() => setRunId(r.id)} className={`border-b border-[#e0e0e0] cursor-pointer hover:bg-[#e8e8e8] ${runId === r.id ? 'bg-[#edf5ff]' : ''}`}>
-                <td className="px-4 h-10">{r.name}</td><td className="px-4">{r.config?.params?.length || 0} numbers</td>
-                <td className="px-4">{r.status === 'success' ? 'Done' : r.status === 'failed' ? 'Failed' : 'Running'}</td><td className="px-4 text-[#525252]">{fmtTime(r.createdAt)}</td>
-              </tr>))}</tbody>
-          </table>
-        </div>
+        <section className="mb-8">
+          <h2 className="m-0 mb-2 text-[16px] font-semibold text-[#161616]">Runs</h2>
+          <Table search={false} head={['Name', { label: 'Numbers', right: true, width: '120px' }, { label: 'Status', width: '140px' }, { label: 'Started', width: '200px' }]}>
+            {(runs.data || []).slice(0, 8).map((r: any) => (
+              <tr key={r.id} onClick={() => setRunId(r.id)} aria-current={runId === r.id ? 'true' : undefined} className="cursor-pointer hover:bg-[#f4f4f4]">
+                <Td>{r.name}</Td><Td className="text-right">{r.config?.params?.length || 0}</Td>
+                <Td>{r.status === 'success' ? 'Done' : r.status === 'failed' ? 'Failed' : 'Running'}</Td><Td className="text-[#525252]">{fmtTime(r.createdAt)}</Td>
+              </tr>))}
+          </Table>
+        </section>
       )}
 
       <Panel title="What to optimise" className="mb-4">
@@ -107,8 +108,8 @@ export default function OptimisePage() {
       {topicId && (
         <Panel title={`Numbers that may vary${params.length ? ` · ${params.length} of 8` : ''}`} className="mb-4">
           {params.length > 0 && (
-            <table className="w-full text-[14px] border-collapse mb-4 tabular-nums">
-              <thead><tr className="bg-[#f4f4f4] text-[12px] font-semibold text-[#525252] text-left"><th className="px-3 h-10">Name</th><th className="px-3">Where</th><th className="px-3 text-right">Live</th><th className="px-3 text-right w-28">Lowest</th><th className="px-3 text-right w-28">Highest</th><th className="px-3 text-right w-24">Step</th><th className="w-24" /></tr></thead>
+            <div className="list-box mb-4"><TableBox label="Chosen numbers"><table className="w-full text-[14px] border-collapse tabular-nums">
+              <thead><tr className="text-left"><th className="px-3 min-w-[200px]">Name</th><th className="px-3">Where</th><th className="px-3 text-right">Live</th><th className="px-3 text-right w-28">Lowest</th><th className="px-3 text-right w-28">Highest</th><th className="px-3 text-right w-24">Step</th><th className="w-24" /></tr></thead>
               <tbody>{params.map(p => (
                 <tr key={p.id} className="border-b border-[#e0e0e0]">
                   <td className="p-0"><input aria-label="Name" className="w-full h-10 px-3 bg-transparent outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" value={p.label} onChange={e => setP(p.id, 'label', e.target.value)} /></td>
@@ -117,10 +118,10 @@ export default function OptimisePage() {
                   {(['min', 'max', 'step'] as const).map(k => <td key={k} className="p-0"><input aria-label={k} className="w-full h-10 px-3 text-right bg-transparent outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" value={p[k]} onChange={e => setP(p.id, k, e.target.value)} /></td>)}
                   <td className="px-2"><button className="h-8 px-2 text-[13px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setParams(ps => ps.filter(x => x.id !== p.id))}>Remove</button></td>
                 </tr>))}</tbody>
-            </table>
+            </table></TableBox></div>
           )}
-          <Input id="o-filter" value={filter} onChange={setFilter} placeholder="Find a rule or a number" className="mb-3 max-w-[420px]" />
-          <div className="border border-[#e0e0e0] divide-y divide-[#e0e0e0] max-h-[460px] overflow-y-auto">
+          <SearchBox label="Find a rule or a number" value={filter} onChange={setFilter} className="mb-4" />
+          <div className="list-box divide-y divide-[#e0e0e0] max-h-[460px] overflow-y-auto">
             {(nums.data?.settings || []).filter((s: any) => !q || s.name.toLowerCase().includes(q)).map((s: any) => {
               const id = `s:${s.settingId}:${s.product}`; const on = params.some(p => p.id === id);
               return <button key={id} onClick={() => toggle({ id, label: s.name, kind: 'setting', settingId: s.settingId, settingName: s.name, product: s.product, current: s.value })}
@@ -140,10 +141,6 @@ export default function OptimisePage() {
                 })}
               </div>
             ))}
-          </div>
-          <div className="flex items-center gap-3 mt-4">
-            <Btn onClick={() => start.mutate()} disabled={start.isPending || !params.length || !dataset || !can('products')}>{start.isPending ? 'Starting' : 'Optimise'}</Btn>
-            {start.error && <span className="text-[14px] text-[#da1e28]">{String((start.error as any).message)}</span>}
           </div>
         </Panel>
       )}
@@ -195,11 +192,11 @@ function RunView({ id, projectId }: { id: string; projectId: string }) {
         <div className="flex gap-6 text-[13px] text-[#525252] mt-1"><span><span className="inline-block w-2.5 h-2.5 bg-[#0f62fe] mr-1.5" />Frontier</span><span><span className="inline-block w-2.5 h-2.5 bg-[#c6c6c6] mr-1.5" />Tried</span><span><span className="inline-block w-2.5 h-2.5 bg-[#161616] mr-1.5" />Live</span><span><span className="inline-block w-2.5 h-2.5 bg-[#da1e28] mr-1.5" />Chosen</span></div>
       </Panel>
 
-      <div className="bg-white mb-4 overflow-x-auto">
-        <div className="h-12 px-4 flex items-center text-[16px] border-b border-[#e0e0e0]">Candidates</div>
-        <table className="w-full text-[14px] border-collapse tabular-nums">
-          <thead><tr className="bg-[#f4f4f4] text-[12px] font-semibold text-[#525252] text-left">
-            <th className="px-3 h-10">#</th><th className="px-3 text-right">Approval</th><th className="px-3 text-right">Bad rate</th><th className="px-3 text-right">Total limit</th><th className="px-3 text-right">Profit</th><th className="px-3">Meets targets</th>
+      <section className="my-8">
+        <h2 className="m-0 mb-2 text-[16px] font-semibold text-[#161616]">Candidates</h2>
+        <div className="list-box"><TableBox label="Candidates"><table className="w-full text-[14px] border-collapse tabular-nums">
+          <thead><tr className="text-left">
+            <th className="px-3">#</th><th className="px-3 text-right">Approval</th><th className="px-3 text-right">Bad rate</th><th className="px-3 text-right">Total limit</th><th className="px-3 text-right">Profit</th><th className="px-3">Meets targets</th>
             {params.map((p: any) => <th key={p.id} className="px-3 text-right max-w-[160px] truncate" title={p.label}>{p.label}</th>)}</tr></thead>
           <tbody>
             {live && <tr className="border-b border-[#e0e0e0] text-[#525252]"><td className="px-3 h-10">Live</td><td className="px-3 text-right">{pc(live.approvalRate)}</td><td className="px-3 text-right">{pc(live.badRate, 2)}</td><td className="px-3 text-right">{n0(live.totalLimit)}</td><td className="px-3 text-right">{n0(live.profit)}</td><td className="px-3" />{params.map((p: any) => <td key={p.id} className="px-3 text-right">{p.current}</td>)}</tr>}
@@ -211,34 +208,27 @@ function RunView({ id, projectId }: { id: string; projectId: string }) {
                 {p.v.map((v: number, k: number) => <td key={k} className={`px-3 text-right ${v !== params[k]?.current ? 'font-semibold' : 'text-[#525252]'}`}>{v}</td>)}
               </tr>); })}
           </tbody>
-        </table>
-      </div>
+        </table></TableBox></div>
+      </section>
 
       {pick !== null && pts[pick] && (
-        <Panel title={`Candidate ${pick + 1} against Live`} className="mb-4">
-          <div className="grid gap-6 lg:grid-cols-2">
-            <table className="w-full text-[14px] border-collapse tabular-nums">
-              <thead><tr className="bg-[#f4f4f4] text-[12px] font-semibold text-[#525252] text-left"><th className="px-3 h-10">Number</th><th className="px-3 text-right">Live</th><th className="px-3 text-right">Candidate</th></tr></thead>
-              <tbody>{params.map((p: any, k: number) => { const v = pts[pick].v[k]; return <tr key={p.id} className="border-b border-[#e0e0e0]"><td className="px-3 h-10">{p.label}</td><td className="px-3 text-right">{p.current}</td><td className={`px-3 text-right ${v !== p.current ? 'font-semibold text-[#0043ce]' : ''}`}>{v}</td></tr>; })}</tbody>
-            </table>
-            <div className="text-[14px]">
+        <Panel title={`Candidate ${pick + 1} against Live`} className="mb-4" actions={can('products', 'edit', { topicId: c.topicId }) && <Btn kind="tertiary" onClick={() => draft.mutate()} disabled={draft.isPending || !!r.draft}>{draft.isPending ? 'Writing the draft' : 'Create draft from this'}</Btn>}>
+          {draft.error && <div className="mb-4"><Notice kind="error">{String((draft.error as any).message)}</Notice></div>}
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <Table search={false} head={['Number', { label: 'Live', right: true }, { label: 'Candidate', right: true }]}>
+              {params.map((p: any, k: number) => { const v = pts[pick].v[k]; return <tr key={p.id}><Td className="!whitespace-normal">{p.label}</Td><Td className="text-right">{p.current}</Td><Td className={`text-right ${v !== p.current ? 'font-semibold text-[#0043ce]' : ''}`}>{v}</Td></tr>; })}
+            </Table>
+            <div className="min-w-0 text-[14px]">
               {!cmp.data ? <div className="text-[#525252]">{cmp.error ? String((cmp.error as any).message) : 'Running Live and this candidate over the applications'}</div> : (
-                <table className="w-full border-collapse tabular-nums">
-                  <thead><tr className="bg-[#f4f4f4] text-[12px] font-semibold text-[#525252] text-left"><th className="px-3 h-10" /><th className="px-3 text-right">Live</th><th className="px-3 text-right">Candidate</th></tr></thead>
-                  <tbody>
+                <Table search={false} head={['', { label: 'Live', right: true }, { label: 'Candidate', right: true }]}>
                     {[['Approved', (m: any) => `${n0(m.approved)} · ${pc(m.approvalRate)}`], ['Bad rate', (m: any) => `${m.bads} · ${pc(m.badRate, 2)}`], ['Total limit', (m: any) => n0(m.totalLimit)], ['Profit', (m: any) => n0(m.profit)]].map(([k, f]: any) =>
-                      <tr key={k} className="border-b border-[#e0e0e0]"><td className="px-3 h-10">{k}</td><td className="px-3 text-right">{f(cmp.data.live)}</td><td className="px-3 text-right">{f(cmp.data.candidate)}</td></tr>)}
-                    <tr className="border-b border-[#e0e0e0]"><td className="px-3 h-10">Now approved</td><td /><td className="px-3 text-right">{cmp.data.moves.nowApproved} · {cmp.data.moves.badsIn} bad</td></tr>
-                    <tr className="border-b border-[#e0e0e0]"><td className="px-3 h-10">Now declined</td><td /><td className="px-3 text-right">{cmp.data.moves.nowDeclined} · {cmp.data.moves.badsOut} bad</td></tr>
-                    {c.limitField && <tr className="border-b border-[#e0e0e0]"><td className="px-3 h-10">Limit up / down</td><td /><td className="px-3 text-right">{cmp.data.moves.limitUp} / {cmp.data.moves.limitDown}</td></tr>}
-                  </tbody>
-                </table>
+                      <tr key={k}><Td>{k}</Td><Td className="text-right">{f(cmp.data.live)}</Td><Td className="text-right">{f(cmp.data.candidate)}</Td></tr>)}
+                    <tr><Td>Now approved</Td><Td /><Td className="text-right">{cmp.data.moves.nowApproved} · {cmp.data.moves.badsIn} bad</Td></tr>
+                    <tr><Td>Now declined</Td><Td /><Td className="text-right">{cmp.data.moves.nowDeclined} · {cmp.data.moves.badsOut} bad</Td></tr>
+                    {c.limitField && <tr><Td>Limit up / down</Td><Td /><Td className="text-right">{cmp.data.moves.limitUp} / {cmp.data.moves.limitDown}</Td></tr>}
+                </Table>
               )}
             </div>
-          </div>
-          <div className="flex items-center gap-3 mt-4">
-            {can('products', 'edit', { topicId: c.topicId }) && <Btn onClick={() => draft.mutate()} disabled={draft.isPending || !!r.draft}>{draft.isPending ? 'Writing the draft' : 'Create draft from this'}</Btn>}
-            {draft.error && <span className="text-[14px] text-[#da1e28]">{String((draft.error as any).message)}</span>}
           </div>
           {r.draft && (
             <div className="mt-3 text-[14px]">

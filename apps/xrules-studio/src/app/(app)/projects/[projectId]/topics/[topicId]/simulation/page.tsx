@@ -196,7 +196,7 @@ function Results({ projectId, topicId, topic, mayEdit, run, runs }: { projectId:
       <Panel title="Results" actions={<div className="w-[320px]"><Dropdown id="sim-dash" value={choice} onChange={choose} options={options} /></div>}>
         <div className="text-[14px] text-[#161616]">{progressText(run)} · {(run.versions || []).map((v: any) => v.label).join(' · ')} · {run.source?.name}</div>
       </Panel>
-      {base && <div className="bg-[#f4f4f4] p-0"><Dashboard key={`${choice}:${run.id}`} projectId={projectId} initial={base} embedded runs={runs} versions={k} onSaved={d => { reload(); if (d.id) choose(d.id); }} /></div>}
+      {base && <div><Dashboard key={`${choice}:${run.id}`} projectId={projectId} initial={base} embedded runs={runs} versions={k} onSaved={d => { reload(); if (d.id) choose(d.id); }} /></div>}
       {k > 1 && <SwapSample run={run} />}
       {topic && <Outputs projectId={projectId} topic={topic} mayEdit={mayEdit} run={run} />}
     </div>
@@ -212,7 +212,7 @@ function SwapSample({ run }: { run: any }) {
   const explain = useMutation({ mutationFn: (input: any) => api.post<any>(`/platform/topics/${run.topicId}/run`, { input }), onSuccess: setWhy });
   if (closed) return <Panel title="Swap sample"><Notice>{String((closed as any).message || closed)}</Notice></Panel>;
   return (
-    <Panel title="Swap sample" actions={<div className="flex gap-2">
+    <Panel title="Swap sample" actions={<div className="flex flex-wrap justify-end gap-2">
       {labels.length > 2 && <div className="w-[220px]"><Dropdown value={vs} onChange={setVs} options={labels.slice(1).map((l: string, i: number) => ({ value: String(i + 2), label: `${labels[0]} to ${l}` }))} /></div>}
       <div className="w-[220px]"><Dropdown value={dir} onChange={v => setDir(v as any)} options={[{ value: 'ad', label: 'Approved to declined' }, { value: 'da', label: 'Declined to approved' }]} /></div></div>}>
       <Table head={['Row', labels[0], labels[Number(vs) - 1], ...keys, '']}>

@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, connectionsApi } from '@/lib/api';
 import { useListRemove } from '@/lib/listRemove';
 import { PageHead, Table, Td, Tag, Btn, Notice, fmtTime, Modal } from '@/components/pipeline/ui';
+import { Empty, OverflowMenu, TabRow } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useCan } from '@/lib/perms';
 
@@ -31,7 +32,7 @@ export default function ConnectionsPage() {
     <div className="page-pad">
       <PageHead title="Connections" primary={mayEdit ? <Btn onClick={() => setOpen('new')}>New connection</Btn> : undefined} />
       <Table head={['Connection', 'Type', 'Last test', 'Read-only', '']}
-        empty={!rows.length ? <div className="px-4 py-8 text-[14px] text-[#525252]">No connections yet{mayEdit && <Btn kind="tertiary" className="mt-3" onClick={() => setOpen('new')}>New connection</Btn>}</div> : null}>
+        empty={!rows.length ? <Empty>No connections yet</Empty> : null}>
         {rows.map((c: any) => {
           const t = c.meta?.lastTest;
           return (
@@ -39,12 +40,11 @@ export default function ConnectionsPage() {
               <Td><div className="font-semibold">{c.name}</div><div className="font-mono text-[12px] text-[#525252]">{c.slug}</div></Td>
               <Td><Tag tone="blue">{c.type}</Tag></Td>
               <Td>{t ? <span className="flex items-center gap-2">{t.ok ? <Tag tone="green">Connected · {t.ms} ms</Tag> : <Tag tone="red">Unreachable</Tag>}<span className="text-[12px] text-[#525252]">{t.env} · {fmtTime(t.at)}</span></span> : '—'}
-                {t && !t.ok && <div className="text-[12px] text-[#a2191f]">{t.error}</div>}</Td>
+                {t && !t.ok && <div className="text-[12px] text-[#a2191f] max-w-[340px] truncate" title={t.error}>{t.error}</div>}</Td>
               <Td>{t?.readOnly ? (t.readOnly.verified ? <Tag tone="green">Verified</Tag> : <span title={t.readOnly.problems.join('\n')}><Tag tone="red">{t.readOnly.problems.length} write permissions</Tag></span>) : '—'}</Td>
-              <Td>{mayEdit && <div className="flex gap-1">
+              <Td>{mayEdit && <div className="flex items-center justify-end gap-1">
                 <button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:opacity-40" disabled={test.isPending} onClick={() => test.mutate(c.id)}>{test.isPending && test.variables === c.id ? 'Testing' : 'Test connection'}</button>
-                <button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setOpen(c)}>Edit</button>
-                <button className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1]" onClick={() => remove.request(c)}>Delete</button>
+                <OverflowMenu small label={`More for ${c.name}`} items={[{ label: 'Edit', onClick: () => setOpen(c) }, { label: 'Delete', danger: true, onClick: () => remove.request(c) }]} />
               </div>}</Td>
             </tr>
           );
@@ -114,7 +114,7 @@ function ConnectionForm({ projectId, connection, onClose }: { projectId: string;
           {!waiting && !settings && <Notice>{t ? 'The API does not give the settings of this connection, so only its name can be changed here.' : 'XRules cannot read from this type of connection. Only its name can be changed.'}</Notice>}
           {lost && t && <Notice kind="warning">The stored settings cannot be read on this server: enter all of them again, with the passwords</Notice>}
           {settings && t && <>
-          <div className="flex border-b border-[#e0e0e0]">{envs.map(e => <button type="button" key={e} onClick={() => setEnv(e)} className={`h-10 px-4 text-[14px] ${env === e ? 'border-b-2 border-[#0f62fe] font-semibold' : 'text-[#525252]'}`}>{e}</button>)}</div>
+          <TabRow tabs={envs} tab={env} onTab={setEnv} />
           <div className="grid grid-cols-2 gap-4">
             {t.fields.map(([k, label, secret]: any) => (
               <div key={`${env}-${k}`}><label htmlFor={`cn-${k}`} className="block text-[12px] text-[#525252] mb-1.5">{label}</label>

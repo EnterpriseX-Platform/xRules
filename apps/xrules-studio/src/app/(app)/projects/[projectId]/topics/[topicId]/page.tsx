@@ -1,29 +1,28 @@
 'use client';
 import { toastChanged } from '@/lib/listRemove';
 import { appLocale } from '@/lib/locale';
-import { Status, PassCount } from '@/components/ui/frame';
+import { Status, PassCount, TabRow } from '@/components/ui/frame';
 import { EnvLine } from '@/components/DraftLine';
 // One product. With rules: four tabs, Rules · Test · Approval · Go live, and what is set once under "Set up" in the menu.
-// A new product is set up in order: a step bar (Data → Outcomes & reasons → Steps → Rules → …) with one screen per step and Next.
+// A new product is set up in order: a step bar (Data → Outcomes & reasons → Steps → Rules → …) with one screen per step, Back and Next in the head.
 import { useEffect, useState } from 'react';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { NoView, notYours } from '@/components/layout/NoView';
 import { afterGoLive } from '@/lib/after-live';
-import { Modal, Notice, PageHead, fmtTime } from '@/components/pipeline/ui';
+import { Btn, Modal, Notice, PageHead, fmtTime } from '@/components/pipeline/ui';
 import { useCan } from '@/lib/perms';
 import { startStep } from '@/lib/product-stage';
 import { ProductState, finishedTabs } from '@/components/topic/ProductBar';
 import { TestPanel } from '@/components/test/TestPanel';
-import { Segments } from '@/components/test/Segments';
 import { SETUP_STEPS, patchQuery, stepOf, type ProductStep } from '@/lib/product-address';
 import { PendingLock } from '@/components/PendingLock';
 import { TopicMap } from '@/components/topic/TopicMap';
 import { GoLiveStep } from '@/components/topic/GoLive';
 import { TopicRipple } from '@/components/topic/TopicRipple';
 import { NotApprovedLine, NotApprovedStatus } from '@/components/topic/ProductNotApproved';
-import { JOURNEY, type JourneyStep, StepBar, NextBar, StepMissing, DataStep, ReasonsStep, StepsStep, allCases, caseSummary, journeyDone, topicWords, useJourney, useTopicLinks } from '@/components/topic/TopicJourney';
+import { JOURNEY, type JourneyStep, StepBar, StepMissing, DataStep, ReasonsStep, StepsStep, allCases, caseSummary, journeyDone, topicWords, useJourney, useTopicLinks } from '@/components/topic/TopicJourney';
 import { useReasons } from '@/components/vocab/ReasonCodes';
 import { EditableName } from '@/components/ui/EditableName';
 import { ValueCombo } from '@/components/rule/ValueCombo';
@@ -75,6 +74,8 @@ export default function TopicPage() {
   const step = stepOf(sp?.get('step'), view, hasRules, ['find', 'failing', 'show', 'map'].some(k => sp?.get(k)) ? 'rules' : startStep((area, act) => canDo(area, act, { product: t.product, topicId })));
   const pick = (s: ProductStep) => router.replace(`${base}?step=${s}`, { scroll: false });
   const setup = hasRules && SETUP_STEPS.includes(step); const jstep = (step === 'details' ? 'steps' : step) as JourneyStep;
+  // a new product goes through its steps in order: Next is never blocked, what a step still misses is said under it
+  const at = JOURNEY.findIndex(s => s.id === jstep); const prev = hasRules ? undefined : JOURNEY[at - 1]; const next = hasRules ? undefined : JOURNEY[at + 1];
   const products = Array.from(new Set(((allTopics as any[]) || []).map((x: any) => x.product).filter(Boolean))) as string[];
   const form = (parts: Part[]) => <TopicSettingsForm parts={parts} projectId={projectId} topic={t} canWrite={mayEdit} products={products}
     onProduct={v => setProduct.mutate(v)} onSave={v => setSettings.mutate(v)} error={setSettings.error ? String((setSettings.error as any).message) : null} />;
@@ -112,17 +113,18 @@ export default function TopicPage() {
           { label: 'New product from this', hidden: !canDo('products'), onClick: () => setCloning(true) },
           { label: 'Retire product', danger: true, hidden: !mayEdit, disabled: retire.isPending, onClick: () => retire.mutate() },
         ]}
-        primary={step === 'cases' ? <span ref={setHeadSlot} className="flex" /> : undefined}
+        actions={!hasRules && <>{prev && <Btn kind="ghost" onClick={() => pick(prev.id)}>Back: {prev.label}</Btn>}{step === 'cases' && next && <Btn kind="tertiary" onClick={() => pick(next.id)}>Next: {next.label}</Btn>}</>}
+        primary={step === 'cases' ? <span ref={setHeadSlot} className="flex" /> : next ? <Btn onClick={() => pick(next.id)}>Next: {next.label}</Btn> : undefined}
         tabs={hasRules ? tabs : undefined} tab={setup ? 'setup' : step} onTab={k => pick(k === 'setup' ? step : k as ProductStep)}
         lifecycle={hasRules ? undefined : <StepBar current={jstep} done={done} onPick={pick} />} />
       {waits && <PendingLock projectId={projectId} targetType="topic" targetId={topicId} />}
       {retire.error && <div className="mb-4" role="alert"><Notice kind="error">{`${t.name} was not retired: ${String((retire.error as any).message)}`}</Notice></div>}
 
-      {setup && <div className="mb-4"><Segments label="Set up" value={step} onChange={pick} options={[{ value: 'data', label: 'Data' }, { value: 'reasons', label: 'Outcomes & reasons' }, { value: 'steps', label: 'Steps' }, { value: 'details', label: 'Product details' }]} /></div>}
+      {setup && <nav aria-label="Set up" className="mb-4"><TabRow tab={step} onTab={k => pick(k as ProductStep)} tabs={[{ key: 'data', label: 'Data' }, { key: 'reasons', label: 'Outcomes & reasons' }, { key: 'steps', label: 'Steps' }, { key: 'details', label: 'Product details' }]} /></nav>}
       {step === 'data' && <DataStep projectId={projectId} topic={t} canWrite={may} />}
       {step === 'reasons' && <ReasonsStep projectId={projectId} topic={t} canWrite={mayEdit} settings={form(['noReason', 'outputs'])} />}
       {step === 'steps' && <StepsStep topic={t} canWrite={mayEdit} settings={hasRules ? undefined : form(['product', 'date'])} onOpenRules={() => pick('rules')} />}
-      {step === 'details' && <section className="max-w-[640px]">
+      {step === 'details' && <section>
         <h2 className="m-0 mb-2 text-[16px] text-[#161616]">Product details</h2>
         {form(['product', 'date'])}
         <div className="mt-3 text-[14px] text-[#525252]"><EnvLine projectId={projectId} /></div>
@@ -132,7 +134,7 @@ export default function TopicPage() {
       {step === 'approval' && <TopicRipple projectId={projectId} topic={t} journey={journey} onCases={() => pick('cases')} onGoLive={() => pick('golive')} />}
       {step === 'golive' && <GoLiveStep projectId={projectId} topic={t} journey={journey} onPick={pick} />}
       {/* the Approval step says itself what is missing and who it waits for */}
-      {hasRules ? step !== 'approval' && <StepMissing step={step} stage={journey?.steps[jstep]} className="mt-6" /> : <NextBar step={jstep} onPick={pick} stage={journey?.steps[jstep]} />}
+      {(!hasRules || step !== 'approval') && <StepMissing step={step} stage={journey?.steps[jstep]} className="mt-6" />}
 
       {baselining && <Modal title="Save as baseline" onClose={() => setBaselining(false)} onSubmit={() => keepBaseline.mutate()} submitLabel={keepBaseline.isPending ? 'Saving' : 'Save as baseline'} submitDisabled={keepBaseline.isPending} error={keepBaseline.error ? String((keepBaseline.error as any).message) : null}>
         <p className="m-0">Test compares the product with its baseline. The {ds.filter(d => d.kind !== 'flow' && d.status !== 'archived').length} rules are kept as they are now.</p>
@@ -172,7 +174,7 @@ function TopicSettingsForm({ parts, projectId, topic, canWrite, products, onProd
     </>)
   );
   return (
-    <div className="bg-white border border-[#e0e0e0] px-4 py-4 space-y-6 text-[14px]">
+    <div className="list-box p-4 text-[14px]"><div className="max-w-[640px] space-y-6">
           {parts.includes('product') && <section className="space-y-3">
             {field("tp-product", "Product", <>{canWrite ? <ValueCombo block id="tp-product" className={box} value={topic.product || ''} placeholder="None" ariaLabel="Product" values={products} onChange={onProduct} /> : show(topic.product, 'None')}</>)}
           </section>}
@@ -189,6 +191,6 @@ function TopicSettingsForm({ parts, projectId, topic, canWrite, products, onProd
             {out('decision', 'Outcome')}{out('result', 'Outcome sent as')}{out('reasons', 'Reasons')}{out('reasonText', 'Reason text')}
           </section>}
           {error && <div className="text-[#da1e28]">{error}</div>}
-    </div>
+    </div></div>
   );
 }

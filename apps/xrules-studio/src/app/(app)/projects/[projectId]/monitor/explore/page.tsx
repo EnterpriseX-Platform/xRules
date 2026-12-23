@@ -8,8 +8,8 @@ import { api } from '@/lib/api';
 import { appLocale } from '@/lib/locale';
 import { pageBase } from '@/lib/project-switch';
 import { readTraces, traceColumns, tracesQuery, type TraceView } from '@/lib/monitor';
-import { PageHead, Btn, Notice, Table, Td } from '@/components/pipeline/ui';
-import { WorkArea } from '@/components/ui/frame';
+import { PageHead, Btn, Notice, SearchBox, Table, Td } from '@/components/pipeline/ui';
+import { Empty, WorkArea } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { TimePicker, fmtSec, rangeLabel, resolveRange, useBox } from '@/components/monitor/TimeRange';
 import { TraceDetail } from '@/components/monitor/TraceDetail';
@@ -80,32 +80,35 @@ function Traces({ projectId }: { projectId: string }) {
         actions={<><TimePicker value={v} onChange={r => go(r)} /><Btn kind="tertiary" aria-pressed={live} onClick={() => setLive(!live)}>{live ? 'Stop live' : 'Live'}</Btn></>}
         more={[{ label: 'Refresh', onClick: () => setTick(t => t + 1) }, { label: 'Compare simulation runs', href: isOwn(projectId) ? `/p/${projectId}/simulations/compare` : '/monitor/explore?tab=compare' }]} />
 
-      <div className="flex flex-wrap items-center gap-2 mb-2">
-        <input type="search" aria-label="Search decisions" placeholder="Search rule, reason, outcome, ID" className="input flex-1 min-w-[220px]" value={textIn} onChange={e => setTextIn(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') search(); }} onBlur={search} />
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mb-4">
+        {/* Enter or leaving the box searches */}
+        <form role="search" className="flex-1 basis-[280px]" onSubmit={e => { e.preventDefault(); search(); }} onBlur={search}><SearchBox label="Search rule, reason, outcome, ID" placeholder="Search rule, reason, outcome, ID" value={textIn} onChange={setTextIn} /></form>
+        <div className="flex flex-wrap items-center gap-2">
         {sources.length > 1 && <div className="w-48"><label htmlFor="ex-source" className="sr-only">Source: {sources.find((s: any) => s.name === (v.source || 'store'))?.label}</label><Dropdown id="ex-source" value={v.source || 'store'} onChange={s => go({ source: s === 'store' ? '' : s })} options={sources.map((s: any) => ({ value: s.name, label: s.label }))} /></div>}
         <AddFilter labels={labels} show={show} onAdd={toggle} />
+        </div>
       </div>
       {/* a line of their own, so that Add filter and its box stay at the right */}
-      {(chips.length > 0 || v.text) && <div className="flex flex-wrap items-center gap-2 mb-2">
+      {(chips.length > 0 || v.text) && <div className="flex flex-wrap items-center gap-2 mb-4 text-[13px]">
         {chips.map(c => { const what = KEYS.find(x => x.key === c.k)?.label || c.k; return (
-          <span key={`${c.neg}${c.k}${c.x}`} className="inline-flex items-center h-8 pl-3 pr-1 bg-[#e0e0e0] text-[13px] text-[#161616]">
-            <span className="text-[#525252] mr-1">{what} {c.neg ? 'is not' : 'is'}</span>{show(c.k, c.x)}
-            <button type="button" aria-label={`Remove filter ${what} ${show(c.k, c.x)}`} className="ml-1 h-6 w-6 hover:bg-[#c6c6c6]" onClick={() => toggle(c.k, c.x, c.neg)}>×</button>
+          <span key={`${c.neg}${c.k}${c.x}`} className="inline-flex items-center gap-1 h-7 pl-2.5 pr-1 rounded border border-[#a6c8ff] bg-[#edf5ff] text-[#0043ce] max-w-[320px]">
+            <span className="truncate" title={show(c.k, c.x)}>{what} {c.neg ? 'is not' : 'is'} {show(c.k, c.x)}</span>
+            <button type="button" aria-label={`Remove filter ${what} ${show(c.k, c.x)}`} className="h-5 w-5 rounded hover:bg-[#d0e2ff]" onClick={() => toggle(c.k, c.x, c.neg)}>×</button>
           </span>); })}
-        <button type="button" className="h-10 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={clear}>Clear all</button>
+        <button type="button" className="h-7 px-2 rounded text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={clear}>Clear all</button>
       </div>}
-      {error && <div className="mb-2"><Notice kind="error">{(error as Error).message}</Notice></div>}
+      {error && <div className="mb-4"><Notice kind="error">{(error as Error).message}</Notice></div>}
 
       {!v.charts ? <>
-        <div className="bg-white border border-[#e0e0e0] h-[72px] flex items-stretch">
+        <div className="bg-white border border-[#e0e0e0] h-[72px] mb-4 flex items-stretch">
           <div className="w-[180px] shrink-0 px-4 flex flex-col justify-center text-[14px] tabular-nums border-r border-[#e0e0e0]">
             {res && <><span className="font-semibold">{n(res.total)} line{res.total === 1 ? '' : 's'}</span><span className={res.errors ? 'text-[#da1e28]' : 'text-[#525252]'}>{n(res.errors)} errors, {errorRate}</span></>}
           </div>
           <div className="flex-1 min-w-0 relative"><Bars strip rows={res?.volume || []} keys={outcomes} from={+from} to={+to} step={res?.stepMs || 60000} onZoom={zoom} /></div>
         </div>
         <WorkArea width={400} aside={v.open ? <TraceDetail projectId={projectId} ev={v.open} /> : null} asideTitle={v.open?.kind === 'simulation' ? 'Simulation row' : 'Trace'} asideKey={v.open?.id} onClose={() => go({ open: null })}>
-          <Table search={false} head={cols.map(c => (c === 'ms' ? { label: c, right: true } : c))} empty={res && !rows.length ? <div className="px-4 py-4 flex flex-wrap items-center gap-4 text-[14px] text-[#525252]">No decisions in {rangeLabel(v).toLowerCase()}{chips.length || v.text ? ' with this filter' : ''}
-            {chips.length || v.text ? <Btn kind="ghost" onClick={clear}>Clear filter</Btn> : v.from !== 'now-30d' && <Btn kind="ghost" onClick={() => go({ from: 'now-30d', to: 'now' })}>Show the last 30 days</Btn>}</div> : res ? null : <></>}>
+          <Table search={false} head={cols.map(c => (c === 'ms' ? { label: c, right: true } : c))} empty={res && !rows.length ? <Empty action={chips.length || v.text ? <Btn kind="tertiary" onClick={clear}>Clear filter</Btn> : v.from !== 'now-30d' && <Btn kind="tertiary" onClick={() => go({ from: 'now-30d', to: 'now' })}>Show the last 30 days</Btn>}>
+            No decisions in {rangeLabel(v).toLowerCase()}{chips.length || v.text ? ' with this filter' : ''}</Empty> : res ? null : <></>}>
             {rows.map(r => (
               <tr key={`${r.kind}:${r.id}`} aria-current={v.open?.id === r.id ? 'true' : undefined} onClick={() => openRow(r)} className="cursor-pointer hover:bg-[#f4f4f4]">
                 {cols.map(c => c === 'Time'
@@ -113,7 +116,7 @@ function Traces({ projectId }: { projectId: string }) {
                   : <Td key={c} className={c === 'ms' ? 'text-right' : 'max-w-[200px] truncate'}>{cell[c](r)}</Td>)}
               </tr>))}
           </Table>
-          {res && rows.length < res.total && <div className="px-4 h-10 flex items-center text-[14px] text-[#525252] bg-white">The newest {n(rows.length)} of {n(res.total)}. Filter or shorten the time to see others.</div>}
+          {res && rows.length < res.total && <div className="pt-4 text-[13px] text-[#6f6f6f]">The newest {n(rows.length)} of {n(res.total)}. Filter or shorten the time to see others.</div>}
         </WorkArea>
       </> : <div className="space-y-4">
         {res && <div className="text-[14px] tabular-nums">{n(res.total)} lines · {n(res.errors)} errors ({errorRate}) · p50 {n(res.p50)} ms · p95 {n(res.p95)} ms
@@ -142,7 +145,7 @@ function AddFilter({ labels, show, onAdd }: { labels: any; show: (k: string, v: 
   const vals = (Object.entries(labels?.[key] || {}) as [string, number][]).sort((a, b) => b[1] - a[1]);
   return (
     <div className="relative" ref={ref}>
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="h-10 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]">Add filter</button>
+      <Btn type="button" kind="tertiary" aria-expanded={open} onClick={() => setOpen(!open)}>Add filter</Btn>
       {open && (
         <div className="pop absolute right-0 z-40 mt-1 bg-white w-[420px] p-3 space-y-2">
           <div className="grid grid-cols-[1fr_120px] gap-2">
@@ -231,7 +234,7 @@ function Breakdown({ title, rows, total, label, colorOf, selected, onPick, onExc
           <span className="text-right tabular-nums">{r.n.toLocaleString('en-US')} <span className="text-[#6f6f6f]">{total ? Math.round((r.n / total) * 100) : 0}%</span></span>
           <button type="button" aria-label={`Hide ${label(r.value)}`} title="Hide this value" onClick={() => onExclude(r.value)} className="h-7 w-7 text-[#6f6f6f] hover:bg-[#e0e0e0]">−</button>
         </div>))}
-      {!rows.length && <div className="px-4 py-4 text-[13px] text-[#6f6f6f]">Nothing in this time range</div>}
+      {!rows.length && <Empty>Nothing in this time range</Empty>}
     </section>
   );
 }

@@ -6,7 +6,8 @@ import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { Btn, Input, Modal, Notice, PageHead, Table, Td, TextArea, fmtTime } from '@/components/pipeline/ui';
+import { Btn, Input, Modal, Notice, PageHead, Panel, Table, Td, TextArea, fmtTime } from '@/components/pipeline/ui';
+import { Empty } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useCan } from '@/lib/perms';
 import { LifecycleBar } from '@/components/ui/Lifecycle';
@@ -28,43 +29,42 @@ export default function OffersPage() {
   const d = run.data;
 
   return (
-    <div className="page-pad max-w-[1280px]">
+    <div className="page-pad">
       <PageHead title={set ? `Next best offer · ${set.name}` : 'Next best offer'}
-        primary={set ? <Btn disabled={run.isPending} onClick={() => run.mutate(true)}>Test</Btn> : undefined}
+        primary={set ? <Btn disabled={run.isPending} onClick={() => run.mutate(true)}>Test</Btn> : mayEdit && listed && !(list as any[]).length ? <Btn onClick={() => setAdding(true)}>New offer set</Btn> : undefined}
         actions={mayEdit && (list as any[]).length ? <Btn kind="tertiary" onClick={() => setAdding(true)}>New offer set</Btn> : undefined}
         status={set?.waiting ? <Link href={`/p/${projectId}/approvals?review=${set.waiting.reviewId}`} className="text-[14px] text-[#0f62fe] hover:underline">A change of the offers waits for approval</Link> : undefined}
         lifecycle={set ? <LifecycleBar stage={set.offers.every((o: any) => !o.modelId || o.live) ? 'Live' : 'Waiting approval'} waitingOn={set.offers.every((o: any) => !o.modelId || o.live) ? undefined : 'Validation'} /> : undefined} />
       {err && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
-      {listed && !(list as any[]).length && <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">No offer sets yet. An offer set ranks the offers a customer can get{mayEdit && <div className="mt-3"><Btn kind="tertiary" onClick={() => setAdding(true)}>New offer set</Btn></div>}</div>}
+      {listed && !(list as any[]).length && <Empty boxed>No offer sets yet</Empty>}
       {adding && <NewOfferSet projectId={projectId} onClose={() => setAdding(false)} onMade={x => { setAdding(false); qc.invalidateQueries({ queryKey: ['offer-sets', projectId] }); setSel(x); run.reset(); }} />}
-      <div className="grid gap-4 lg:grid-cols-[280px_1fr] items-start">
-        <div className="bg-white">
+      <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)] items-start">
+        {(list as any[]).length > 0 && <nav aria-label="Offer sets" className="list-box overflow-hidden">
           {(list as any[]).map((x: any) => (
-            <button key={x.id} type="button" onClick={() => { setSel(x.id); run.reset(); }} className={`block w-full text-left px-4 py-3 border-l-2 ${x.id === id ? 'border-[#0f62fe] bg-[#e8e8e8]' : 'border-transparent hover:bg-[#f4f4f4]'}`}>
+            <button key={x.id} type="button" onClick={() => { setSel(x.id); run.reset(); }} aria-current={x.id === id ? 'true' : undefined} className={`block w-full text-left px-4 py-3 border-l-2 ${x.id === id ? 'border-[#0f62fe] bg-[#e8e8e8]' : 'border-transparent hover:bg-[#f4f4f4]'}`}>
               <div className="text-[14px]">{x.name}</div>
               <div className="text-[12px] text-[#525252]">{x.offers} offers · top {x.topN}</div>
             </button>
           ))}
-        </div>
+        </nav>}
 
-        {set && <div className="space-y-4 min-w-0">
-          <div className="bg-white">
-            <div className="h-12 px-4 flex items-center justify-between border-b border-[#e0e0e0]">
-              <div className="text-[16px]">{set.name}</div>
-              <div className="text-[13px] text-[#525252]">Top {set.topN} · at most {set.contact.maxOffers ?? '—'} contacts in {set.contact.days ?? 30} days · same offer again after {set.contact.cooldownDays ?? '—'} days · customer key <span className="font-mono">{set.keyPath}</span></div>
+        {set && <div className="space-y-8 min-w-0">
+          <section>
+            <div className="mb-2">
+              <h2 className="m-0 text-[16px] font-semibold text-[#161616]">{set.name}</h2>
+              <div className="mt-1 text-[13px] text-[#525252]">Top {set.topN} · at most {set.contact.maxOffers ?? '—'} contacts in {set.contact.days ?? 30} days · same offer again after {set.contact.cooldownDays ?? '—'} days · customer key <span className="font-mono">{set.keyPath}</span></div>
             </div>
-            <Table head={['Offer', 'Eligible when', 'Value', 'Cost', 'Lever', 'Propensity from']}>
+            <Table head={['Offer', 'Eligible when', { label: 'Value', right: true }, { label: 'Cost', right: true }, { label: 'Lever', right: true }, 'Propensity from']}>
               {set.offers.map((o: any) => (
                 <tr key={o.code}>
-                  <Td>{o.name || o.code}</Td><Td mono className="whitespace-normal">{o.eligibility || '—'}</Td><Td mono>{String(o.value ?? 0)}</Td><Td mono>{String(o.cost ?? 0)}</Td><Td mono>{String(o.lever ?? 0)}</Td>
+                  <Td>{o.name || o.code}</Td><Td mono className="max-w-[320px]"><div className="truncate" title={o.eligibility || undefined}>{o.eligibility || '—'}</div></Td><Td className="text-right">{String(o.value ?? 0)}</Td><Td className="text-right">{String(o.cost ?? 0)}</Td><Td className="text-right">{String(o.lever ?? 0)}</Td>
                   <Td>{o.modelId ? <Link className="text-[#0f62fe] hover:underline" href={`/p/${projectId}/adaptive?id=${o.modelId}`}>{o.model}</Link> : '—'}</Td>
                 </tr>
               ))}
             </Table>
-          </div>
+          </section>
 
-          <div className="bg-white p-4">
-            <div className="text-[16px] mb-3">Test on a customer</div>
+          <Panel title="Test on a customer">
             <div className="grid md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-4">
               <div>
                 <TextArea id="nbo-in" label="Customer data" value={input} onChange={setInput} rows={14} />
@@ -93,16 +93,16 @@ export default function OffersPage() {
                 </>}
               </div>
             </div>
-          </div>
+          </Panel>
 
-          <div className="bg-white">
-            <div className="h-12 px-4 flex items-center border-b border-[#e0e0e0] text-[16px]">Recent decisions</div>
+          <section>
+            <h2 className="m-0 mb-2 text-[16px] font-semibold text-[#161616]">Recent decisions</h2>
             <Table head={['When', 'Customer', 'Offered', 'Outcome']}>
               {set.recent.map((r: any) => (
                 <tr key={r.id}><Td>{fmtTime(r.at)}</Td><Td mono>{r.key || '—'}</Td><Td>{r.presented.join(', ') || '—'}</Td><Td>{r.outcome ? `${r.outcome} · ${r.offer}` : '—'}</Td></tr>
               ))}
             </Table>
-          </div>
+          </section>
         </div>}
       </div>
     </div>
@@ -133,7 +133,7 @@ function NewOfferSet({ projectId, onClose, onMade }: { projectId: string; onClos
         <Input id={`os-c${i}`} label="Cost" value={o.cost} onChange={(v: string) => put(i, 'cost', v)} />
         <div><div className="text-[12px] text-[#525252] mb-1.5">Propensity from</div><Dropdown value={o.modelId} onChange={v => put(i, 'modelId', v)} options={[{ value: '', label: 'No model' }, ...(models as any[]).map((m: any) => ({ value: m.id, label: m.name }))]} /></div>
       </div>)}
-      <button type="button" className="mt-3 h-8 px-2 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setOffers([...offers, blank])}>+ Offer</button>
+      <button type="button" className="mt-3 h-8 px-2 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setOffers([...offers, blank])}>Add an offer</button>
     </Modal>
   );
 }

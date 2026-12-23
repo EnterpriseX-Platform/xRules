@@ -6,14 +6,17 @@ import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { Btn, Input, Modal, Notice, PageHead, Table, Td, fmtTime } from '@/components/pipeline/ui';
+import { Btn, Input, Modal, Notice, PageHead, Panel, Table, Td, fmtTime } from '@/components/pipeline/ui';
 import { LifecycleBar } from '@/components/ui/Lifecycle';
-import { Status } from '@/components/ui/frame';
+import { Empty, Status } from '@/components/ui/frame';
 import { useAuth } from '@/lib/store';
 import { useVersionDecision } from '@/components/models/useVersionDecision';
 
 const pc = (x?: number | null) => (x == null ? '—' : `${(x * 100).toFixed(1)}%`);
 const a3 = (x?: number | null) => (x == null ? '—' : x.toFixed(3));
+
+/** Who, with the time under the name. */
+const By = ({ who, at }: { who?: string; at?: string }) => <>{who}<div className="text-[12px] text-[#525252]">{fmtTime(at)}</div></>;
 
 function Curve({ points }: { points: { n: number; auc: number | null; rate: number }[] }) {
   const W = 640, H = 200, L = 40, B = 24, T = 8, R = 8;
@@ -59,39 +62,38 @@ export default function AdaptivePage() {
       })()}
       {err && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
       {turn.dialog}
-      {listed && !(list as any[]).length && <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">No adaptive models yet. An offer set makes one for each offer that learns from its outcomes<Link href={`/p/${projectId}/offers`} className="mt-3 h-9 rounded px-3.5 w-fit flex items-center border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">Open offers</Link></div>}
+      {listed && !(list as any[]).length && <Empty boxed action={<Link href={`/p/${projectId}/offers`} className="h-9 rounded px-3.5 inline-flex items-center text-[13px] whitespace-nowrap border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">Open offers</Link>}>No adaptive models yet</Empty>}
       {taking && m && <Modal title={`Take a snapshot of ${m.name}`} onClose={() => setTaking(false)} onSubmit={() => snap.mutate()} submitLabel="Take snapshot" submitDisabled={snap.isPending} error={snap.error ? String((snap.error as any).message) : null}>
         <Input id="ad-note" label="Note for Model Validation" value={note} onChange={setNote} />
       </Modal>}
-      <div className="grid gap-4 lg:grid-cols-[280px_1fr] items-start">
-        <div className="bg-white">
+      <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)] items-start">
+        {(list as any[]).length > 0 && <nav aria-label="Adaptive models" className="list-box overflow-hidden">
           {(list as any[]).map((x: any) => (
-            <button key={x.id} type="button" onClick={() => setSel(x.id)} className={`block w-full text-left px-4 py-3 border-l-2 ${x.id === id ? 'border-[#0f62fe] bg-[#e8e8e8]' : 'border-transparent hover:bg-[#f4f4f4]'}`}>
+            <button key={x.id} type="button" onClick={() => setSel(x.id)} aria-current={x.id === id ? 'true' : undefined} className={`block w-full text-left px-4 py-3 border-l-2 ${x.id === id ? 'border-[#0f62fe] bg-[#e8e8e8]' : 'border-transparent hover:bg-[#f4f4f4]'}`}>
               <div className="text-[14px]">{x.name}</div>
               <div className="text-[12px] text-[#525252]">{x.outcomes.toLocaleString()} outcomes · AUC {a3(x.auc)} · {x.live ? `live v${x.live}` : 'shadow'}</div>
             </button>
           ))}
-        </div>
+        </nav>}
 
-        {m && <div className="space-y-4">
-          <div className="bg-white p-4">
-            <div className="text-[20px]">{m.name}</div>
-            <div className="text-[13px] text-[#525252] mt-1">Offer {m.offer || '—'} · positive outcomes: {m.positives.join(', ')} · starting propensity {pc(m.prior)}</div>
+        {m && <div className="min-w-0 space-y-8">
+          <Panel title={m.name}>
+            <div className="text-[13px] text-[#525252]">Offer {m.offer || '—'} · positive outcomes: {m.positives.join(', ')} · starting propensity {pc(m.prior)}</div>
             <div className="text-[14px] mt-3">{m.mode === 'live' ? `Live decisions use snapshot v${m.liveVersion}. Learning continues in shadow until the next snapshot is approved.` : 'Shadow: learning from outcomes; live decisions use the starting propensity until Model Validation approves a snapshot.'}</div>
             <table className="text-[14px] mt-4 tabular-nums"><tbody>
               <tr><td className="pr-6 py-1 text-[#525252]">Outcomes learnt</td><td>{m.learning.outcomes.toLocaleString()}</td></tr>
               <tr><td className="pr-6 py-1 text-[#525252]">Positive</td><td>{m.learning.positives.toLocaleString()} ({pc(m.learning.rate)})</td></tr>
               <tr><td className="pr-6 py-1 text-[#525252]">AUC (last 400, scored before learning)</td><td>{a3(m.learning.auc)}</td></tr>
             </tbody></table>
-          </div>
+          </Panel>
 
-          <div className="bg-white">
-            <div className="h-12 px-4 flex items-center border-b border-[#e0e0e0] text-[16px]">Predictors</div>
-            <Table head={['Predictor', 'Data', 'AUC', 'Used', 'Bins', '']}>
+          <section>
+            <h2 className="m-0 mb-2 text-[16px] font-semibold text-[#161616]">Predictors</h2>
+            <Table head={['Predictor', 'Data', { label: 'AUC', right: true }, 'Used', { label: 'Bins', right: true }, '']}>
               {m.predictors.map((p: any) => (
                 <Fragment key={p.name}>
                   <tr>
-                    <Td>{p.name}</Td><Td mono>{p.path}</Td><Td>{a3(p.auc)}</Td><Td>{p.active ? 'Yes' : 'No'}</Td><Td>{p.bins.length}</Td>
+                    <Td>{p.name}</Td><Td mono>{p.path}</Td><Td className="text-right">{a3(p.auc)}</Td><Td>{p.active ? 'Yes' : 'No'}</Td><Td className="text-right">{p.bins.length}</Td>
                     <Td><Btn kind="ghost" onClick={() => setOpen(open === p.name ? null : p.name)}>{open === p.name ? 'Hide bins' : 'Show bins'}</Btn></Td>
                   </tr>
                   {open === p.name && <tr><td colSpan={6} className="px-4 py-3 border-b border-[#e0e0e0] bg-[#f4f4f4]">
@@ -103,26 +105,25 @@ export default function AdaptivePage() {
                 </Fragment>
               ))}
             </Table>
-          </div>
+          </section>
 
-          <div className="bg-white p-4">
-            <div className="text-[16px] mb-1">Learning curve</div>
+          <Panel title="Learning curve">
             <div className="text-[13px] text-[#525252] mb-2"><span className="text-[#0f62fe]">AUC</span> · <span className="text-[#8a3800]">positive rate</span></div>
             <Curve points={m.curve} />
-          </div>
+          </Panel>
 
-          <div className="bg-white">
-            <div className="h-12 px-4 flex items-center border-b border-[#e0e0e0] text-[16px]">Snapshots</div>
-            <Table head={['Snapshot', 'Status', 'Outcomes', 'AUC', 'Taken', 'Signed off', 'Approved', 'Note']}>
+          <section>
+            <h2 className="m-0 mb-2 text-[16px] font-semibold text-[#161616]">Snapshots</h2>
+            <Table head={['Snapshot', 'Status', { label: 'Outcomes', right: true }, { label: 'AUC', right: true }, 'Taken', 'Signed off', 'Approved', 'Note']}>
               {m.snapshots.map((s: any) => (
                 <tr key={s.version}>
-                  <Td>v{s.version}</Td><Td><Status tone={s.status === 'Live' ? 'pass' : /^Waiting/.test(s.status) ? 'attn' : s.status === 'Sent back' ? 'fail' : 'draft'}>{s.status}</Status></Td><Td>{(s.outcomes ?? 0).toLocaleString()}</Td><Td>{a3(s.auc)}</Td>
-                  <Td>{s.madeBy ? `${s.madeBy} · ` : ''}{fmtTime(s.madeAt)}</Td><Td>{s.review?.signedOffAt ? `${s.review.signedOffBy} · ${fmtTime(s.review.signedOffAt)}` : '—'}</Td><Td>{s.approvedBy ? `${s.approvedBy} · ${fmtTime(s.approvedAt)}` : '—'}</Td>
-                  <Td className="whitespace-normal">{s.note || ''}</Td>
+                  <Td>v{s.version}</Td><Td><Status tone={s.status === 'Live' ? 'pass' : /^Waiting/.test(s.status) ? 'attn' : s.status === 'Sent back' ? 'fail' : 'draft'}>{s.status}</Status></Td><Td className="text-right">{(s.outcomes ?? 0).toLocaleString()}</Td><Td className="text-right">{a3(s.auc)}</Td>
+                  <Td><By who={s.madeBy} at={s.madeAt} /></Td><Td>{s.review?.signedOffAt ? <By who={s.review.signedOffBy} at={s.review.signedOffAt} /> : '—'}</Td><Td>{s.approvedBy ? <By who={s.approvedBy} at={s.approvedAt} /> : '—'}</Td>
+                  <Td className="max-w-[240px]"><div className="truncate" title={s.note || undefined}>{s.note || ''}</div></Td>
                 </tr>
               ))}
             </Table>
-          </div>
+          </section>
         </div>}
       </div>
     </div>

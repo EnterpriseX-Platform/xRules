@@ -9,6 +9,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { api, projectsApi } from '@/lib/api';
+import { Btn, PageHead } from '@/components/pipeline/ui';
+import { Empty } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { GroupedBars, Lines } from './charts';
 import { AGGS, Dash, DashVar, Field, Measure, OPS, Pos, Report, Result, Rule, SOURCES, Widget, WIDGET_TYPES, Annotation, Calc } from './model';
@@ -133,10 +135,20 @@ export function Dashboard({ projectId, initial, embedded, onSaved, runs, version
 
   return (
     <div className={`db${edit ? ' db-edit' : ''}`}>
-      <div className="db-head">
+      {/* a page of its own has the head of every page; inside another page it is a heading there */}
+      {!embedded ? <PageHead title={edit ? <input className="fb-name" value={d.name} onChange={x => upd({ name: x.target.value })} aria-label="Dashboard name" /> : d.name} status={msg && <span className="text-[13px] text-[#198038]">{msg}</span>}
+        sub={<><Link href={`/p/${projectId}/dashboards`} className="text-[#0f62fe] hover:underline">Dashboards</Link> · {SOURCES.find(s => s.value === d.source.kind)?.label}{d.shared ? ' · shared with the team' : ' · only you'}{d.template ? ' · template' : ''}</>}
+        actions={edit ? <>
+          <Btn kind="ghost" className="db-noprint" onClick={() => { setEdit(false); setSel(-1); }}>View</Btn>
+          {d.id && !d.starter && <Btn kind="tertiary" className="db-noprint" onClick={() => save(true)}>Save as new</Btn>}
+        </> : <>
+          <Btn kind="tertiary" className="db-noprint" onClick={() => window.print()}>PDF</Btn>
+          <Btn kind="tertiary" className="db-noprint" onClick={exportXlsx}>Excel</Btn>
+        </>}
+        primary={edit ? <Btn className="db-noprint" disabled={!dirty && !d.starter && !!d.id} onClick={() => save(false)}>Save</Btn> : mayKeep && <Btn className="db-noprint" onClick={() => setEdit(true)}>Edit</Btn>} />
+      : <div className="db-head">
         <div className="db-titles">
-          {!embedded && <span className="small muted"><Link href={`/p/${projectId}/dashboards`} className="text-[#0f62fe] hover:underline">Dashboards</Link> · {SOURCES.find(s => s.value === d.source.kind)?.label}{d.shared ? ' · shared with the team' : ' · only you'}{d.template ? ' · template' : ''}</span>}
-          {edit ? <input className="fb-name" value={d.name} onChange={x => upd({ name: x.target.value })} aria-label="Dashboard name" /> : embedded ? <h2 className="text-[20px] font-normal m-0">{d.name}</h2> : <h1>{d.name}</h1>}
+          {edit ? <input className="fb-name" value={d.name} onChange={x => upd({ name: x.target.value })} aria-label="Dashboard name" /> : <h2 className="text-[20px] font-normal m-0">{d.name}</h2>}
         </div>
         <span className="fb-sp" />
         {msg && <span className="small" style={{ color: 'var(--st-pass)' }}>{msg}</span>}
@@ -148,14 +160,14 @@ export function Dashboard({ projectId, initial, embedded, onSaved, runs, version
           <button className="btn-s" onClick={() => window.print()}>PDF</button>
           <button className="btn-s" onClick={exportXlsx}>Excel</button>
         </span>}
-      </div>
+      </div>}
       {err && <div className="mb-3 text-[13px]" style={{ color: 'var(--st-fail)' }}>{err}</div>}
       <div className="db-filters">
         {!sim && <div className="dd-w"><Dropdown value={d.from || 'now-24h'} onChange={v => upd({ from: v, to: 'now' })} options={RANGES.map(([value, label]) => ({ value, label }))} /></div>}
         {sim && runs && runs.length > 0 && <div className="dd-w"><Dropdown value={d.source.compareRunId || ''} placeholder="Compare with an earlier run" onChange={v => setD(cur => ({ ...cur, source: { ...cur.source, compareRunId: v || undefined } }))} options={[{ value: '', label: 'No earlier run' }, ...runs]} /></div>}
         {(d.variables || []).filter(v => !v.hidden).map(v => (
           <label key={v.name} className="db-var"><span>{v.label || v.name}</span>
-            {v.type === 'textbox' ? <input value={vars[v.name]?.[0] ?? ''} onChange={x => setVars({ ...vars, [v.name]: [x.target.value] })} style={{ height: 40 }} />
+            {v.type === 'textbox' ? <input value={vars[v.name]?.[0] ?? ''} onChange={x => setVars({ ...vars, [v.name]: [x.target.value] })} style={{ height: 36 }} />
               : <div className="dd-w"><Dropdown value={vars[v.name]?.[0] ?? ''} onChange={x => setVars({ ...vars, [v.name]: [x] })} options={[...(v.includeAll ? [{ value: '$__all', label: 'All' }] : []), ...(varOpts[v.name] || []).map(o => ({ value: o, label: o }))]} /></div>}
           </label>
         ))}
@@ -176,7 +188,7 @@ export function Dashboard({ projectId, initial, embedded, onSaved, runs, version
               {edit && <span className="db-rs" onPointerDown={ev => { ev.preventDefault(); ev.stopPropagation(); setDrag({ i, mode: 'size', x0: ev.clientX, y0: ev.clientY, pos }); }} />}
             </section>
           ); })}
-          {!d.widgets.length && <div className="text-[14px] text-[#525252] p-4" style={{ gridColumn: '1 / -1' }}>{edit ? 'Add a widget from the panel.' : 'This dashboard has no widgets yet. Choose Edit to add some.'}</div>}
+          {!d.widgets.length && <div style={{ gridColumn: '1 / -1' }}><Empty boxed>{edit ? 'Add a widget from the panel' : 'This dashboard has no widgets yet'}</Empty></div>}
         </div>
         {edit && (
           <aside className="db-side">

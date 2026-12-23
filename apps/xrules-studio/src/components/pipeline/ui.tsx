@@ -2,7 +2,7 @@
 import { appLocale } from '@/lib/locale';
 import { Search } from 'lucide-react';
 import { useState as useStateUi, useEffect as useEffectUi, useRef as useRefUi, useId, Children } from 'react';
-import { FrameHead, Status, TabRow, type FrameHeadProps } from '@/components/ui/frame';
+import { Empty, FrameHead, Status, TabRow, type FrameHeadProps } from '@/components/ui/frame';
 import { isWider } from '@/lib/frame-size';
 import { isField, isTopDialog, keepTabIn, tabStops } from '@/lib/focus-rules';
 // Small Carbon g10 building blocks for the Data Layer pages.
@@ -57,17 +57,18 @@ export function Table({ head, children, empty, search }: { head: (string | { lab
           <tbody ref={body}>{children}</tbody>
         </table>
       </TableBox>
-      {empty ?? (n === 0 ? <div className="px-4 py-6 text-[14px] text-[#525252]">Nothing here yet</div> : null)}
+      {/* null = say nothing (a list still being read); left out = the usual line when there are no rows */}
+      {empty !== undefined ? empty : n === 0 ? <Empty>Nothing here yet</Empty> : null}
       </div>
     </div>
   );
 }
 /** The search box over a list: on the left, at most 460px wide. */
-export function SearchBox({ value, onChange, label = 'Search this list', className = '' }: { value: string; onChange: (v: string) => void; label?: string; className?: string }) {
+export function SearchBox({ value, onChange, label = 'Search this list', placeholder = 'Search', className = '' }: { value: string; onChange: (v: string) => void; label?: string; placeholder?: string; className?: string }) {
   return (
     <div className={`relative w-full max-w-[460px] ${className}`}>
       <Search aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#6f6f6f] pointer-events-none" />
-      <input type="search" aria-label={label} placeholder="Search" value={value} onChange={e => onChange(e.target.value)} className="input w-full !pl-9" />
+      <input type="search" aria-label={label} placeholder={placeholder} value={value} onChange={e => onChange(e.target.value)} className="input w-full !pl-9" />
     </div>
   );
 }
@@ -117,7 +118,7 @@ export function TextArea({ label, id, value, onChange, rows = 6, mono = true }: 
 export function Panel({ title, actions, children, className = '' }: { title?: React.ReactNode; actions?: React.ReactNode; children: React.ReactNode; className?: string }) {
   return (
     <div className={`panel-box ${className}`}>
-      {(title || actions) && <div className="min-h-12 px-4 py-1.5 flex items-center justify-between border-b border-[#e0e0e0]"><div className="text-[15px] font-semibold text-[#161616]">{title}</div><div className="flex gap-2">{actions}</div></div>}
+      {(title || actions) && <div className="min-h-12 px-4 py-1.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[#e0e0e0]"><div className="text-[15px] font-semibold text-[#161616]">{title}</div><div className="flex flex-wrap gap-2">{actions}</div></div>}
       <div className="p-4">{children}</div>
     </div>
   );

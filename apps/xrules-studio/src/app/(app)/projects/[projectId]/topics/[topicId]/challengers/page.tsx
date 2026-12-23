@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { NoView, notYours } from '@/components/layout/NoView';
 import { Table, Td, Btn, Input, Modal, PageHead, Panel, Notice, fmtTime } from '@/components/pipeline/ui';
+import { Empty } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useCan } from '@/lib/perms';
 import { afterGoLive } from '@/lib/after-live';
@@ -59,17 +60,17 @@ export default function ChallengersPage() {
       </Modal>}
       {err && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
 
-      {isFetched && !(list as any[]).length ? <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">No challengers yet. A challenger is a copy of one rule with your change; both answer the same cases, side by side{mayEdit && <Btn kind="tertiary" className="mt-3" onClick={make}>New challenger</Btn>}</div>
+      {isFetched && !(list as any[]).length ? <Empty boxed>No challengers yet</Empty>
       : <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)] items-start">
-        <Panel title="Challengers">
+        <nav aria-label="Challengers" className="list-box overflow-hidden">
           {(list as any[]).map((x: any) => (
-            <button key={x.id} type="button" onClick={() => setSel(x.id)} className={`block w-full text-left px-3 py-2 border-l-2 ${x.id === id ? 'border-[#0f62fe] bg-[#e8e8e8]' : 'border-transparent hover:bg-[#f4f4f4]'}`}>
+            <button key={x.id} type="button" onClick={() => setSel(x.id)} aria-current={x.id === id ? 'true' : undefined} className={`block w-full text-left px-4 py-3 border-l-2 ${x.id === id ? 'border-[#0f62fe] bg-[#e8e8e8]' : 'border-transparent hover:bg-[#f4f4f4]'}`}>
               <div className="text-[14px]">{x.name}</div><div className="text-[12px] text-[#525252]">{STATUS[x.status] || x.status}{x.status === 'RUNNING' ? ` · ${x.percent}% of calls` : ''}</div>
             </button>
           ))}
-        </Panel>
+        </nav>
 
-        {e && <div className="space-y-4">
+        {e && <div className="min-w-0 space-y-4">
           <Panel title={e.name} actions={<span className="text-[14px] text-[#525252]">{STATUS[e.status] || e.status}</span>}>
             <div className="text-[14px] text-[#525252] mb-3">Made by {e.createdBy} on {fmtTime(e.createdAt)}{e.approvedBy ? ` · approved by ${e.approvedBy}` : ''}{e.promotedAt ? ` · promoted ${fmtTime(e.promotedAt)}` : ''}</div>
             {changes.map(([rid, c]) => <RuleEdit key={rid} c={c} canEdit={mayEdit && ['DRAFT', 'PAUSED'].includes(e.status)} onSave={(definition: any) => save.mutate({ ruleId: rid, definition })} onRemove={() => save.mutate({ ruleId: rid, remove: true })} />)}
@@ -101,14 +102,14 @@ export default function ChallengersPage() {
           </Panel>
 
           <Panel title="Promotion">
-            <div className="flex flex-wrap gap-3 items-center">
+            <div className="flex flex-wrap gap-3 items-center mb-4 empty:hidden">
               {maySubmit && ['DRAFT', 'RUNNING', 'PAUSED'].includes(e.status) && <Btn kind="tertiary" onClick={() => ask.mutate({ action: 'promote' })}>Ask approval to promote</Btn>}
               {maySubmit && e.status === 'PROMOTED' && <Btn kind="tertiary" onClick={() => ask.mutate({ action: 'rollback' })}>Ask approval to roll back</Btn>}
             </div>
-            {askError(false)}
+            {askError(false) && <div className="mb-4">{askError(false)}</div>}
             <Table head={['Request', 'Asked by', 'When', 'Result', '']}>
               {(e.reviews || []).map((r: any) => (
-                <tr key={r.id}><Td>{r.title}</Td><Td>{r.submittedBy}</Td><Td>{fmtTime(r.createdAt)}</Td>
+                <tr key={r.id}><Td className="max-w-[260px]"><div className="truncate" title={r.title}>{r.title}</div></Td><Td>{r.submittedBy}</Td><Td>{fmtTime(r.createdAt)}</Td>
                   <Td>{r.status === 'PENDING' ? 'Waiting' : r.status === 'APPROVED' ? `Approved by ${r.reviewedBy}` : r.status === 'REJECTED' ? `Rejected by ${r.reviewedBy}` : 'Replaced'}</Td>
                   <Td>{r.status !== 'PENDING' || r.id !== pending?.id ? null : !mayApprove || r.submittedBy === (me?.email || me?.id) ? <Link href={`/p/${projectId}/approvals?review=${r.id}`} className="text-[#0f62fe] hover:underline">Open request</Link> : <span className="flex gap-2"><Btn kind="ghost" onClick={() => decide.mutate({ review: r.id, decision: 'APPROVED' })}>Approve</Btn><Btn kind="ghost" onClick={() => decide.mutate({ review: r.id, decision: 'REJECTED' })}>Reject</Btn></span>}</Td></tr>
               ))}
@@ -148,17 +149,18 @@ function RuleEdit({ c, canEdit, onSave, onRemove }: { c: any; canEdit: boolean; 
   );
 }
 
+const whyOf = (x: any) => x.why.map((w: any) => `${w.step}: ${w.words.slice(0, 3).map((y: any) => `${y.word} ${y.champion ?? '—'} to ${y.challenger ?? '—'}`).join(', ')}`).join(' · ');
 function Backtest({ b }: { b: any }) {
   const rows: [string, (m: any) => string][] = [['Cases', m => String(m.cases)], ['Approved', m => String(m.approved)], ['Approval rate', m => pc(m.approvalRate)], ['Average credit line (approved)', m => money(m.avgLine)], ['Total credit line', m => money(m.totalLine)]];
   return (
     <div className="mt-4">
       <div className="text-[14px] text-[#525252] mb-2">{b.source === 'synthetic' ? 'Made-up' : 'Product'} cases, run {fmtTime(b.at)} by {b.by} · {b.differing} of {b.cases} cases answered differently</div>
-      <Table head={['', 'Champion', 'Challenger']}>{rows.map(([k, f]) => <tr key={k}><Td>{k}</Td><Td mono>{f(b.champion)}</Td><Td mono>{f(b.challenger)}</Td></tr>)}</Table>
+      <Table head={['', { label: 'Champion', right: true }, { label: 'Challenger', right: true }]}>{rows.map(([k, f]) => <tr key={k}><Td>{k}</Td><Td className="text-right">{f(b.champion)}</Td><Td className="text-right">{f(b.challenger)}</Td></tr>)}</Table>
       {Object.keys(b.outcomeChanges || {}).length > 0 && <div className="text-[14px] mt-3">Decisions that change: {Object.entries(b.outcomeChanges).map(([k, v]) => `${k} ${v}`).join(' · ')}</div>}
       {b.examples?.length > 0 && <div className="mt-3"><Table head={['Case', 'Champion', 'Challenger', 'Why']}>
         {b.examples.slice(0, 50).map((x: any) => (
           <tr key={x.case}><Td>{x.case}</Td><Td mono>{x.champion.outcome} {money(x.champion.line)}</Td><Td mono>{x.challenger.outcome} {money(x.challenger.line)}</Td>
-            <Td className="whitespace-normal text-[13px]">{x.why.map((w: any) => `${w.step}: ${w.words.slice(0, 3).map((y: any) => `${y.word} ${y.champion ?? '—'} to ${y.challenger ?? '—'}`).join(', ')}`).join(' · ')}</Td></tr>
+            <Td className="max-w-[360px] text-[13px]"><div className="truncate" title={whyOf(x)}>{whyOf(x)}</div></Td></tr>
         ))}
       </Table></div>}
     </div>
@@ -171,13 +173,13 @@ function Results({ r }: { r: any }) {
   return (
     <div className="mt-4">
       <div className="text-[14px] text-[#525252] mb-2">{r.total.toLocaleString()} live decisions so far</div>
-      <Table head={['', 'Champion', 'Challenger']}>
+      <Table head={['', { label: 'Champion', right: true }, { label: 'Challenger', right: true }]}>
         {([['Decisions', (a: any) => (a.decisions ?? 0).toLocaleString()], ['Share of calls', (a: any) => pc(a.share)], ['Approval rate', (a: any) => pc(a.approvalRate)], ['Average credit line (approved)', (a: any) => money(a.avgLine)], ['Errors', (a: any) => String(a.errors ?? 0)]] as [string, (a: any) => string][])
-          .map(([k, f]) => <tr key={k}><Td>{k}</Td><Td mono>{f(by('champion'))}</Td><Td mono>{f(by('challenger'))}</Td></tr>)}
+          .map(([k, f]) => <tr key={k}><Td>{k}</Td><Td className="text-right">{f(by('champion'))}</Td><Td className="text-right">{f(by('challenger'))}</Td></tr>)}
       </Table>
-      {hours.length > 0 && <div className="mt-3"><Table head={['Hour', 'Champion decisions', 'Champion approval', 'Challenger decisions', 'Challenger approval', 'Challenger average line']}>
+      {hours.length > 0 && <div className="mt-3"><Table head={['Hour', ...['Champion decisions', 'Champion approval', 'Challenger decisions', 'Challenger approval', 'Challenger average line'].map(label => ({ label, right: true }))]}>
         {hours.slice(-24).map(h => { const c = r.series.find((s: any) => s.at === h && s.arm === 'champion') || {}; const x = r.series.find((s: any) => s.at === h && s.arm === 'challenger') || {};
-          return <tr key={h}><Td>{fmtTime(h)}</Td><Td mono>{c.decisions ?? 0}</Td><Td mono>{pc(c.approvalRate)}</Td><Td mono>{x.decisions ?? 0}</Td><Td mono>{pc(x.approvalRate)}</Td><Td mono>{money(x.avgLine)}</Td></tr>; })}
+          return <tr key={h}><Td>{fmtTime(h)}</Td>{[c.decisions ?? 0, pc(c.approvalRate), x.decisions ?? 0, pc(x.approvalRate), money(x.avgLine)].map((n, i) => <Td key={i} className="text-right">{n}</Td>)}</tr>; })}
       </Table></div>}
     </div>
   );

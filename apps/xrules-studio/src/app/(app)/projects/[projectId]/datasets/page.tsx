@@ -29,20 +29,15 @@ export default function DatasetsPage() {
       <EntityTable
         rows={rows}
         isLoading={isLoading}
-        emptyText="No files yet. Upload past cases, one row for each, to run them through a rule or a simulation"
-        emptyCta={mayEdit ? <Btn kind="tertiary" onClick={() => setShowCreate(true)}>Upload a file</Btn> : undefined}
+        emptyText="No files yet"
         columns={[
           {
             header: 'File',
-            cell: (d: any) => (
-              <div>
-                <div className="text-sm font-medium">{d.name}</div>
-              </div>
-            ),
+            cell: (d: any) => <span className="font-semibold">{d.name}</span>,
           },
           { header: 'Format', cell: (d: any) => <Pill tone="subtle">{d.format}</Pill> },
-          { header: 'Source', cell: (d: any) => <span className="font-mono text-[11px] text-subtle">{d.uri || (d.rowCount ? 'inline' : '—')}</span> },
-          { header: 'Rows',   cell: (d: any) => <span className="font-mono text-xs text-subtle tabular-nums">{d.rowCount}</span>, align: 'right' },
+          { header: 'Source', cell: (d: any) => <span title={d.uri || undefined} className="block max-w-[320px] truncate text-[#525252]">{d.uri || (d.rowCount ? 'inline' : '—')}</span> },
+          { header: 'Rows',   cell: (d: any) => <span className="tabular-nums">{d.rowCount}</span>, align: 'right' },
           {
             header: '', align: 'right',
             cell: (d: any) => mayEdit && (
@@ -95,7 +90,7 @@ function UploadDialog({ projectId, onClose, onCreated }: { projectId: string; on
 
   return (
     <Modal title="Upload a file" wide onClose={onClose} onSubmit={() => { mut.mutate(); }} submitLabel={mut.isPending ? 'Uploading' : `Upload (${previewRows} rows)`} submitDisabled={mut.isPending || !previewRows} error={error}>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="label-section block mb-1.5">Name</label>
               <input required className="input w-full" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
@@ -116,7 +111,7 @@ function UploadDialog({ projectId, onClose, onCreated }: { projectId: string; on
           <div>
             <div className="flex items-center justify-between mb-1.5">
               <label className="label-section">Content</label>
-              <span className="font-mono text-[10px] text-subtle">{previewRows} rows parsed</span>
+              <span className="text-[12px] text-[#525252] tabular-nums">{previewRows} rows parsed</span>
             </div>
             <textarea
               required

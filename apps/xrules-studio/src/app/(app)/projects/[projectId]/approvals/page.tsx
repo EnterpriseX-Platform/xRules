@@ -16,7 +16,7 @@ import { useTerms } from '@/lib/terms';
 import { tenantOfPath } from '@/lib/tenant-path';
 import { toastRemoved, toastChanged } from '@/lib/listRemove';
 import { GroupedList, type GLColumn } from '@/components/ui/GroupedList';
-import { PassCount, Status, WorkArea } from '@/components/ui/frame';
+import { Empty, PassCount, Status, WorkArea } from '@/components/ui/frame';
 import { Btn, Notice, PageHead, fmtTime } from '@/components/pipeline/ui';
 import { ReleaseChanges } from '../releases/MovePanel';
 import { KeptLive } from '@/components/pipeline/KeptLive';
@@ -291,7 +291,7 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
               : product ? <div className="space-y-4"><Sentences of={product.sentences} />
                 {product.details.length > 0 && <ChangedLines parts={product.details} sides={sidesOf(r)} />}</div>
               : parts ? <ChangedLines parts={parts} sides={sidesOf(r)} />
-              : <div className="bg-white border border-[#e0e0e0] px-4 py-4 text-[14px] text-[#525252]">This request does not hold what it changes.{/rollback|^unit_|^release$/.test(r.targetType) && <> <Link href={`/p/${r.projectId}/releases`} className={link}>Open releases</Link></>}</div>}
+              : <Empty boxed action={/rollback|^unit_|^release$/.test(r.targetType) && <Link href={`/p/${r.projectId}/releases`} className={link}>Open releases</Link>}>This request does not hold what it changes</Empty>}
           </section>
           <KeptLive items={snap.keptLive || r.evidence?.keptLive} />
           {taken.length > 0 && <section><H2>Also taken along</H2><Sentences of={taken} /></section>}
@@ -339,7 +339,7 @@ function Impact({ r }: { r: any }) {
               <span className="tabular-nums"><PassCount pass={s.pass} total={s.total} suffix="cases pass" /></span>
               <span className="text-[13px] text-[#525252] w-[200px]">{sim?.at ? `Tried on real data · ${fmtTime(sim.at)}` : 'Not tried on real data'}</span>
             </div>); })}
-          {!reach.length && <div className="px-4 py-3 text-[14px] text-[#6f6f6f]">No product runs this rule</div>}
+          {!reach.length && <Empty>No product runs this rule</Empty>}
         </div></section>
       {own && notChanged.length > 0 && <section>
         <button type="button" aria-expanded={others} className="h-10 text-[14px] text-[#0f62fe] hover:underline" onClick={() => setOthers(o => !o)}>{others ? 'Hide' : 'Show'} what is not part of this change in {own.name} ({notChanged.length})</button>
@@ -352,18 +352,18 @@ const showVal = (v: any) => (v === undefined || v === null || v === '' ? '—' :
 /** The cases of each product in a release or a live setting: how many pass, and each result that changes, old beside new. */
 function ProductCases({ cases, sides }: { cases: any[]; sides: [string, string] }) {
   const th = 'h-10 px-3 text-left font-semibold'; const td = 'px-3 py-2 align-top border-b border-[#e0e0e0] leading-5 break-words';
-  if (!cases.length) return <section><H2>Product cases</H2><div className="text-[14px] text-[#525252]">No product cases</div></section>;
+  if (!cases.length) return <section><H2>Product cases</H2><Empty boxed>No product cases</Empty></section>;
   return (
     <section><H2>Product cases</H2>
-      <table className="w-full table-fixed bg-white text-[14px]">
-        <thead><tr className=""><th className={th}>Case</th><th className={th}>{sides[0]}</th><th className={th}>{sides[1]}</th></tr></thead>
+      <div className="list-box"><table className="w-full table-fixed text-[14px]">
+        <thead><tr><th className={th}>Case</th><th className={th}>{sides[0]}</th><th className={th}>{sides[1]}</th></tr></thead>
         {cases.map((c: any, i: number) => (
           <tbody key={i}>
             <tr><th scope="rowgroup" colSpan={3} className="px-3 py-1.5 text-left font-normal bg-[#f4f4f4] border-b border-[#e0e0e0]"><span className="font-semibold">{c.topic || c.product || c.name}</span>{c.total != null && <span className="text-[#525252]"> · {c.passed ?? c.passedAfter} of {c.total} pass{c.passedBefore != null ? ` (before ${c.passedBefore})` : ''} · {(c.changed || []).length || 'no'} changed result{(c.changed || []).length === 1 ? '' : 's'}</span>}</th></tr>
             {(c.changed || []).slice(0, 50).map((x: any, j: number) => <tr key={j}><td className={td}>{x.name}</td><td className={td}>{showVal(x.was ?? x.resultBefore)}</td><td className={td}>{showVal(x.result ?? x.resultAfter)}</td></tr>)}
             {(c.changed || []).length > 50 && <tr><td colSpan={3} className={`${td} text-[#525252]`}>and {(c.changed || []).length - 50} more</td></tr>}
           </tbody>))}
-      </table>
+      </table></div>
     </section>
   );
 }

@@ -15,7 +15,7 @@ import { pageBase } from '@/lib/project-switch';
 import { useCan } from '@/lib/perms';
 import { liveQuery, movedMost, psiWord, readLive, tracesHref, type LiveView, type Moved } from '@/lib/monitor';
 import { PageHead, Table, Td, Tag, Btn, Panel, Input, Modal, Notice, TextArea, pct, fmtTime } from '@/components/pipeline/ui';
-import { WorkArea } from '@/components/ui/frame';
+import { Empty, WorkArea } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { DateTimeField } from '@/components/ui/DateTimeField';
 
@@ -61,29 +61,28 @@ export default function DecisionsPage() {
   const pickBase = (b: string) => { const len = +new Date(win.to) - +new Date(win.from); go(b === 'custom' ? { baseline: b, baseFrom: new Date(+new Date(win.from) - len).toISOString(), baseTo: win.from } : { baseline: b, baseFrom: '', baseTo: '' }); };
   // an emptied date keeps the one before it
   const time = (label: string, value: string, set: (iso: string) => void) => <div className="w-48"><DateTimeField id={`dm-${label}`} value={local(value)} onChange={x => x && set(new Date(x).toISOString())} placeholder="" /></div>;
-  const line = 'px-4 py-4 flex flex-wrap items-center gap-4 text-[14px] text-[#525252] bg-white';
   return (
     <div className="page-pad">
       <PageHead title="Live decisions" tab={v.tab} onTab={tab => go({ tab })} tabs={[{ key: 'now', label: 'Compared' }, { key: 'outcomes', label: 'Outcomes' }, { key: 'flows', label: 'All decisions, 7 days' }]}
-        actions={d && v.tab !== 'flows' && <Link href={tracesHref(base, { ...win, topic: d.topic.name })} className="h-10 px-4 flex items-center text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">See these decisions</Link>}
+        actions={d && v.tab !== 'flows' && <Link href={tracesHref(base, { ...win, topic: d.topic.name })} className="h-9 rounded px-3.5 inline-flex items-center border border-[#c6c6c6] bg-white text-[13px] text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">See these decisions</Link>}
         more={[{ label: 'Refresh', onClick: () => refresh.mutate(), disabled: refresh.isPending }, { label: 'Monitoring settings', onClick: () => setSettings(true), hidden: !maySet || v.tab === 'flows' }]} />
       {v.tab === 'flows' ? (
-        <Table head={['Product', { label: 'Decisions', right: true }, { label: 'Failed', right: true }, { label: 'Average time', right: true }]} empty={flows && !flows.byProduct?.length ? <div className={line}>No decisions in these 7 days</div> : flows ? null : <></>}>
+        <Table head={['Product', { label: 'Decisions', right: true }, { label: 'Failed', right: true }, { label: 'Average time', right: true }]} empty={flows && !flows.byProduct?.length ? <Empty>No decisions in these 7 days</Empty> : flows ? null : <></>}>
           {(flows?.byProduct || []).map((a: any) => <tr key={a.product || '-'}><Td>{a.product || 'Not tied to a product'}</Td><Td className="text-right">{a.n.toLocaleString()}</Td><Td className="text-right">{a.failed} ({pct(a.failed, a.n)}%)</Td><Td className="text-right">{a.avg_ms ?? '—'} ms</Td></tr>)}
         </Table>
-      ) : topics && !topics.length ? <div className={line}>No products in this project<Btn kind="ghost" onClick={() => router.push(base ? `${base}/topics` : '/projects')}>{base ? 'Open products' : 'Open projects'}</Btn></div> : <>
-        <div className="flex flex-wrap items-center gap-2 mb-2 text-[14px]">
+      ) : topics && !topics.length ? <Empty boxed action={<Btn kind="tertiary" onClick={() => router.push(base ? `${base}/topics` : '/projects')}>{base ? 'Open products' : 'Open projects'}</Btn>}>No products in this project</Empty> : <>
+        <div className="flex flex-wrap items-center gap-2 mb-4 text-[14px]">
           <label htmlFor="dm-topic" className="sr-only">Product</label><div className="flex-1 min-w-[240px] max-w-[440px]">
             <Dropdown id="dm-topic" value={topic} onChange={t => go({ topic: t, item: '' })} placeholder="Choose a product" options={(topics || []).map(x => ({ value: x.id, label: x.product ? `${x.product} · ${x.name}` : x.name, hint: x.decisions30d ? `${n0(x.decisions30d)} in 30 days` : 'no live decisions' }))} /></div>
           <label htmlFor="dm-range" className="sr-only">Period</label><div className="w-44"><Dropdown id="dm-range" value={v.range} onChange={pickRange} options={[...RANGES.map(r => ({ value: r[0], label: r[1] })), { value: 'custom', label: 'From … to …' }]} /></div>
-          <label htmlFor="dm-base" className="px-1 text-[#525252]">compared with</label><div className="w-72"><Dropdown id="dm-base" value={v.baseline} onChange={pickBase} options={BASELINES} /></div>
+          <div className="flex items-center gap-2"><label htmlFor="dm-base" className="px-1 whitespace-nowrap text-[#525252]">compared with</label><div className="w-72"><Dropdown id="dm-base" value={v.baseline} onChange={pickBase} options={BASELINES} /></div></div>
         </div>
         {(v.range === 'custom' || v.baseline === 'custom') && (
-          <div className="flex flex-wrap gap-x-6 gap-y-2 mb-2 text-[14px]">
-            {v.range === 'custom' && <div className="flex gap-2 items-center"><label htmlFor="dm-from">Period</label>{time('from', v.from, from => go({ from }))}<label htmlFor="dm-to">to</label>{time('to', v.to, to => go({ to }))}</div>}
-            {v.baseline === 'custom' && <div className="flex gap-2 items-center"><label htmlFor="dm-bfrom">Baseline</label>{time('bfrom', v.baseFrom || win.from, baseFrom => go({ baseFrom }))}<label htmlFor="dm-bto">to</label>{time('bto', v.baseTo || win.to, baseTo => go({ baseTo }))}</div>}
+          <div className="flex flex-wrap gap-x-6 gap-y-2 mb-4 text-[14px]">
+            {v.range === 'custom' && <div className="flex flex-wrap gap-2 items-center"><label htmlFor="dm-from">Period</label>{time('from', v.from, from => go({ from }))}<label htmlFor="dm-to">to</label>{time('to', v.to, to => go({ to }))}</div>}
+            {v.baseline === 'custom' && <div className="flex flex-wrap gap-2 items-center"><label htmlFor="dm-bfrom">Baseline</label>{time('bfrom', v.baseFrom || win.from, baseFrom => go({ baseFrom }))}<label htmlFor="dm-bto">to</label>{time('bto', v.baseTo || win.to, baseTo => go({ baseTo }))}</div>}
           </div>)}
-        {error && <div className="mb-2"><Notice kind="error">{String((error as any).message || error)}</Notice></div>}
+        {error && <div className="mb-4"><Notice kind="error">{String((error as any).message || error)}</Notice></div>}
         {d && v.tab === 'now' && <>
           <Measures d={d} />
           <div className="mt-4"><WorkArea width={400} closable="live-moved" asideTitle="Moved most" asideFlush aside={
@@ -92,7 +91,7 @@ export default function DecisionsPage() {
                 <span className="flex items-center justify-between gap-3"><span className="min-w-0 truncate" title={m.name}>{m.name}</span><span className="shrink-0 tabular-nums">{m.kind === 'Reason' ? pts(m.top?.curShare, m.top?.baseShare) : <Reading v={m.index} />}</span></span>
                 <span className="block text-[12px] text-[#525252] truncate tabular-nums">{m.kind}{m.index !== null && ` · ${m.kind === 'Score' ? 'PSI' : 'CSI'} ${m.index.toFixed(3)}`}{m.top && ` · ${m.kind === 'Reason' ? '' : `${m.top.label}: `}${p1(m.top.baseShare)} to ${p1(m.top.curShare)}`}</span>
               </button></li>))}
-              {!moved.length && <li className="px-4 py-4 text-[14px] text-[#525252]">No score, input field or reason is counted yet</li>}</ul>}>
+              {!moved.length && <li><Empty>No score, input field or reason is counted yet</Empty></li>}</ul>}>
             <div className="space-y-4">
               {!d.score.field && <Notice><span className="flex flex-wrap items-center justify-between gap-2">The score of this product is not chosen, so it is not compared.{maySet && <button type="button" className="text-[#0f62fe] hover:underline" onClick={() => setSettings(true)}>Choose the score</button>}</span></Notice>}
               {chosen && <Chosen d={d} item={chosen} href={tracesHref(base, { ...win, topic: d.topic.name, item: chosen.key })} onPick={item => go({ item })} />}
@@ -166,7 +165,7 @@ function Dist({ rows, hasBase }: { rows: any[]; hasBase: boolean }) {
 const W = 520, H = 160, L = 44, B = 22;
 function axisHours(rows: any[]) { const step = Math.max(1, Math.ceil(rows.length / 6)); return rows.map((r, i) => ({ i, label: i % step === 0 ? fmtHour(r.hour) : '' })); }
 function HourBars({ rows }: { rows: any[] }) {
-  if (!rows.length) return <div className="text-[14px] text-[#525252] py-6">No decisions in this period</div>;
+  if (!rows.length) return <Empty>No decisions in this period</Empty>;
   const max = Math.max(1, ...rows.map(r => r.n)); const bw = (W - L) / rows.length;
   return (
     <svg viewBox={`0 0 ${W} ${H + B}`} className="w-full" role="img" aria-label="Decisions over time">
@@ -178,7 +177,7 @@ function HourBars({ rows }: { rows: any[] }) {
 }
 function RateLine({ rows, base }: { rows: any[]; base: number | null }) {
   const pts_ = rows.filter(r => r.approvalRate !== null);
-  if (!pts_.length) return <div className="text-[14px] text-[#525252] py-6">No decisions in this period</div>;
+  if (!pts_.length) return <Empty>No decisions in this period</Empty>;
   const bw = (W - L) / Math.max(1, rows.length); const y = (v: number) => H - v * (H - 10);
   const path = rows.map((r, i) => r.approvalRate === null ? null : `${L + i * bw + bw / 2},${y(r.approvalRate)}`).filter(Boolean).join(' ');
   return (

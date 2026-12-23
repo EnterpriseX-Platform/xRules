@@ -10,7 +10,7 @@ import { api } from '@/lib/api';
 import { Btn, Modal, Notice, PageHead, Table, Td, TextArea, fmtTime } from '@/components/pipeline/ui';
 import { usePerms, useCan, effectiveRights, seesAny } from '@/lib/perms';
 import { appHref, useApps } from '@/lib/apps';
-import { Status } from '@/components/ui/frame';
+import { Empty, Status } from '@/components/ui/frame';
 import { NewerVersion } from '@/components/topic/Library';
 import { myRequestsOf, needsOf, oldestFirst, openProducts, type Need } from '@/lib/work';
 
@@ -36,7 +36,7 @@ export default function MyWorkPage() {
   const { data: h, error, refetch } = useQuery({ queryKey: ['home'], queryFn: () => api.get<any>('/platform/home'), meta: { silent: true } });   // says itself that it could not be read
   const [answer, setAnswer] = useState<{ d: any; status: 'DONE' | 'DECLINED'; text: string } | null>(null);
   const close = useMutation({ meta: { silent: true }, mutationFn: (a: NonNullable<typeof answer>) => api.post(`/platform/data-requests/${a.d.id}/close`, { status: a.status, answer: a.text }), onSuccess: () => { setAnswer(null); qc.invalidateQueries({ queryKey: ['home'] }); qc.invalidateQueries({ queryKey: ['journey'] }); } });
-  const head = <PageHead title="My work" actions={apps.some(a => a.id === 'studio') && seesAny(perms, ['products']) ? <Link prefetch={false} href={appHref('studio')} className="h-9 rounded px-3.5 inline-flex items-center text-[13px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">All products</Link> : undefined} />;
+  const head = <PageHead title="My work" actions={apps.some(a => a.id === 'studio') && seesAny(perms, ['products']) ? <Link prefetch={false} href={appHref('studio')} className="h-9 rounded px-3.5 inline-flex items-center text-[13px] border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">All products</Link> : undefined} />;
   if (!h) return (
     <div className="page-pad">
       {head}
@@ -66,7 +66,7 @@ export default function MyWorkPage() {
       {head}
       <h2 className="text-[16px] text-[#161616] mb-2">Waiting for you{rows.length > 0 && <span className="ml-2 text-[14px] text-[#525252] tabular-nums">{rows.length}</span>}</h2>
       <Table search={rows.length > 12} head={[{ label: 'What', width: '40%' }, { label: 'To do', width: '110px' }, { label: 'Project', width: '14%' }, { label: 'From', width: '16%' }, { label: 'Since', width: '170px' }, ...(hasActions ? [{ label: '', width: rows.some(r => r.behind) ? '260px' : '170px' }] : [])]}
-        empty={rows.length ? undefined : <div className="px-4 py-6 text-[14px] text-[#525252]">Nothing is waiting for you</div>}>
+        empty={rows.length ? undefined : <Empty>Nothing is waiting for you</Empty>}>
         {rows.map(r => (
           <OpenRow key={r.key} href={r.href}>
             <Name href={r.href} title={r.title} sub={r.sub} bad={r.bad} />
@@ -83,7 +83,7 @@ export default function MyWorkPage() {
       </Table>
 
       {(mine.length > 0 || products.length > 0) && (
-        <div className={`grid gap-8 mt-8 items-start ${mine.length && products.length ? 'xl:grid-cols-2' : ''}`}>
+        <div className="grid gap-8 mt-8">
           {mine.length > 0 && (
             <section className="min-w-0">
               <h2 className="text-[16px] text-[#161616] mb-2">Your requests</h2>
