@@ -49,7 +49,7 @@ test('cases of its own that are old by the time the gate is read run once more b
   assert.deepEqual(sent.filter(p => p.includes('/target/')), ['/platform/tests/target/rule/step/run', '/platform/tests/target/rule/step/run']);
 });
 
-const button = () => [...document.querySelectorAll('button')].find(b => /^Run the test cases/.test(b.textContent!));
+const button = () => Array.from(document.querySelectorAll('button')).find(b => /^Run the test cases/.test(b.textContent!));
 for (const [type, of, from] of [['rule', true, '/target/topic/'], ['decision_flow', false, '/target/decision_flow/'], ['topic', true, '/target/topic/']] as const) test(`cases that write or send do not run on opening the request of a ${type}: a button runs them once`, async t => {
   const block = of ? '2 of 2 test cases of the product were not run on this change yet' : '2 of 2 test cases have to be run once more: their results may be from before the last change';
   const { sent, bodies, settle, finish } = await open(t, of ? { of: { type: 'topic', id: 't1' } } : {}, block, from, { type, asks: 'editor' }); await settle();
