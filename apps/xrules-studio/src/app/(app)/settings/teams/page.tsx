@@ -131,8 +131,8 @@ function TeamsPage() {
             {both.length > 0 && <Notice kind="warning">{team.name} can both submit and approve {joinWords(both.map(a => AREA_LABEL[a] || a))}. One person in this team could approve their own change.</Notice>}
             <TableBox label={`Rights of ${team.name}`}>
               {/* narrow enough for the card beside the list of teams; more actions of the organization's own scroll in the box */}
-              <table className="w-full table-fixed text-[14px]" style={{ minWidth: 136 + actions.length * 52 }}>
-                <thead><tr className="h-10 text-left"><th className="px-3 font-semibold w-[136px] xl:w-[176px]">Area</th>{actions.map(a => <th key={a} title={ACTION_LABEL[a]} className="px-0.5 text-[12px] leading-4 break-words font-semibold text-center">{SHORT[a] || a}</th>)}</tr></thead>
+              <table className="w-full table-fixed text-[14px]" style={{ minWidth: 128 + actions.length * 64 }}>
+                <thead><tr className="h-10 text-left"><th className="px-3 font-semibold w-[128px] 2xl:w-[176px]">Area</th>{actions.map(a => <th key={a} title={ACTION_LABEL[a]} className="!px-0.5 font-semibold text-center"><span lang="en" className="block text-[12px] leading-4 break-words hyphens-auto">{SHORT[a] || a}</span></th>)}</tr></thead>
                 <tbody>
                   {areas.map(ar => (
                     <tr key={ar} className={`h-10 border-b border-[#e0e0e0] ${both.includes(ar) ? 'bg-[#fcf4d6]' : ''}`}>

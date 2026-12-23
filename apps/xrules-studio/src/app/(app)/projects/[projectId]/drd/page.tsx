@@ -108,7 +108,7 @@ function layoutDrd(nodes: DrdNode[], edges: DrdEdge[], projectId: string): { rfN
   // Anything not reached (cycle) → column 0
   for (const n of nodes) if (!column.has(n.id)) column.set(n.id, 0);
 
-  // what neither calls nor is called stands in rows of four under the rest, not in one long column
+  // what neither calls nor is called stands in rows under the rest, in a block about as wide as the window, not in one long column
   const linked = new Set(edges.flatMap(e => [e.fromId, e.toId]));
   const alone = nodes.filter(n => !linked.has(n.id)).sort((a, b) => a.name.localeCompare(b.name));
 
@@ -126,11 +126,12 @@ function layoutDrd(nodes: DrdNode[], edges: DrdEdge[], projectId: string): { rfN
   const COL_WIDTH = 270;
   const ROW_HEIGHT = 104;
 
+  const across = Math.max(4, byCol.size, Math.ceil(Math.sqrt((alone.length * 1.7 * ROW_HEIGHT) / COL_WIDTH)));
   const rfNodes: Node[] = [];
   const deepest = Math.max(0, ...Array.from(byCol.values()).map(l => l.length)); const top = deepest ? deepest * ROW_HEIGHT + 40 : 0;
   const places: { n: DrdNode; x: number; y: number }[] = [
     ...Array.from(byCol.entries()).flatMap(([c, list]) => list.map((n, i) => ({ n, x: c * COL_WIDTH, y: i * ROW_HEIGHT }))),
-    ...alone.map((n, i) => ({ n, x: (i % 4) * COL_WIDTH, y: top + Math.floor(i / 4) * ROW_HEIGHT }))];
+    ...alone.map((n, i) => ({ n, x: (i % across) * COL_WIDTH, y: top + Math.floor(i / across) * ROW_HEIGHT }))];
   places.forEach(({ n, x, y }) => {
       const color = TYPE_COLOR[n.type] || 'rgb(var(--c-subtle))';
       const href = n.isFlow

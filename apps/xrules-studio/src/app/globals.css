@@ -209,7 +209,7 @@ main table th { height: 40px; padding-left: 16px; padding-right: 16px; font-size
 main table tbody tr { border-color: #e0e0e0 !important; }
 main table tbody tr:hover { background: #e8e8e8; }
 /* the row whose panel is open beside the list */
-main table tbody tr[aria-current="true"] { background: #e0e0e0; }
+main table tbody tr[aria-current="true"] { background: #edf5ff; }
 main table td { font-size: 14px; }
 
 /* nothing smaller than 12px */
@@ -386,7 +386,7 @@ textarea.border-b.border-\[\#8d8d8d\] { height: auto; padding: 8px 12px; }
 input[type='checkbox'] { border-radius: 3px; }
 
 /* the bar over an editor or a list: on the page, search at the left, and it stays under the page head (48px: --bar-h on what follows) */
-.edit-bar { position: sticky; top: var(--head-h, 0px); z-index: 10; height: 48px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; background: var(--cds-background); }
+.edit-bar { position: sticky; top: var(--head-h, 0px); z-index: 10; height: 48px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; background: var(--cds-layer); }
 .edit-bar > input[type="search"]:first-child { flex: 0 1 460px; min-width: 100px; margin-right: auto; }
 /* on a phone the bar takes the lines it needs and scrolls away; the column names then stick right under the page head */
 @media (max-width: 671px) {

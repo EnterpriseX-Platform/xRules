@@ -178,7 +178,7 @@ export function TopicTests({ projectId, topicId, canWrite = true, outputs, onlyR
             const expected = bad ? (f?.path ? showValue(f.expected) : '—') : first ? showValue(first.value) : '—';
             const got = bad ? (f?.path ? showValue(f.got) : f?.message || '—') : ran && first ? showValue(readPath(c.lastResult?.output, first.path)) : '—'; const note = notes.map(k => k.message).join('\n');
             return (
-              <tr key={c.id} data-case={c.id} aria-current={sel === c.id ? 'true' : undefined} onClick={() => setSel(sel === c.id ? null : c.id)} className={`cursor-pointer ${sel === c.id ? 'bg-[#e0e0e0]' : 'hover:bg-[#e8e8e8]'}`}>
+              <tr key={c.id} data-case={c.id} aria-current={sel === c.id ? 'true' : undefined} onClick={() => setSel(sel === c.id ? null : c.id)} className={`cursor-pointer ${sel === c.id ? 'bg-[#edf5ff]' : 'hover:bg-[#e8e8e8]'}`}>
                 {canWrite && <td data-cell="pick" className="px-4 h-10 border-b border-[#e0e0e0]" onClick={e => e.stopPropagation()}><Tick aria-label={`Select ${c.name}`} checked={picked.has(c.id)} onSet={on => setPicked(s => { const n = new Set(s); on ? n.add(c.id) : n.delete(c.id); return n; })} /></td>}
                 {/* the press goes up to the row; the button is for the keyboard */}
                 <td data-cell="title" className="px-4 py-2 h-10 border-b border-[#e0e0e0]"><button type="button" className="block w-full break-words text-left text-[#161616] hover:underline">{c.name}</button></td>
@@ -202,7 +202,7 @@ export function TopicTests({ projectId, topicId, canWrite = true, outputs, onlyR
         <span className="flex-1 text-[14px] min-w-0">{broken.length ? <BrokenNote projectId={projectId} broken={broken} /> : list.length && headSlot === undefined ? <PassCount pass={pass} total={list.length} ran={pass + fail > 0} /> : null}</span>
         {list.length > 0 && <button type="button" role="switch" aria-checked={failingOnly} onClick={() => setFailingOnly(!failingOnly)} className="h-10 px-2 flex items-center gap-2 text-[14px] hover:bg-[#e8e8e8]">
           <span aria-hidden className={`w-8 h-4 rounded-full relative ${failingOnly ? 'bg-[#0f62fe]' : 'bg-[#8d8d8d]'}`}><span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white ${failingOnly ? 'left-[18px]' : 'left-0.5'}`} /></span>Failing only</button>}
-        {own && <button type="button" aria-pressed={ownOpen} className={`h-10 px-4 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] ${ownOpen ? 'bg-[#e0e0e0]' : ''}`} onClick={() => setSel(ownOpen ? null : OWN)}>Try your own input</button>}
+        {own && <button type="button" aria-pressed={ownOpen} className={`h-10 px-4 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] ${ownOpen ? 'bg-[#edf5ff]' : ''}`} onClick={() => setSel(ownOpen ? null : OWN)}>Try your own input</button>}
         {canWrite && <button type="button" className="h-10 px-4 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setImporting(true)}>Import</button>}
         {(list.length > 0 || !!onRun) && <HeadButton slot={headSlot}><Btn disabled={tr.running} onClick={runAll}>{tr.running ? 'Running' : 'Run all cases'}</Btn></HeadButton>}
       </div>}

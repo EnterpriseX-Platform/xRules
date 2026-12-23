@@ -90,7 +90,7 @@ function Baseline({ projectId, topic, saved, label, headSlot, bar, onSaveBaselin
             <thead><tr><th className={th} style={{ width: '24%' }}>Case</th><th className={th} style={{ width: '20%' }}>Baseline</th><th className={th} style={{ width: '20%' }}>Now</th><th className={th}>Why</th></tr></thead>
             <tbody>
               {r.changed.map((c: any) => { const why = (c.why || []).map((w: any) => `${w.step}: ${whyParts(w, label).join(', ')}`); return (
-                <tr key={c.id} aria-current={sel?.id === c.id ? 'true' : undefined} onClick={() => a.set({ case: sel?.id === c.id ? null : c.id })} className={`cursor-pointer ${sel?.id === c.id ? 'bg-[#e0e0e0]' : 'hover:bg-[#e8e8e8]'}`}>
+                <tr key={c.id} aria-current={sel?.id === c.id ? 'true' : undefined} onClick={() => a.set({ case: sel?.id === c.id ? null : c.id })} className={`cursor-pointer ${sel?.id === c.id ? 'bg-[#edf5ff]' : 'hover:bg-[#e8e8e8]'}`}>
                   <td className="px-4 py-2 h-10 border-b border-[#e0e0e0]"><button type="button" className="block w-full break-words text-left text-[#161616] hover:underline">{c.name}</button></td>
                   <td className={`${cell} tabular-nums`} title={sideText(c.before, c.after)}>{sideText(c.before, c.after)}</td><td className={`${cell} tabular-nums`} title={sideText(c.after, c.before)}>{sideText(c.after, c.before)}</td>
                   <td className={`${cell} text-[13px]`} title={why.join('\n')}>{why[0] || '—'}{why.length > 1 ? ` and ${why.length - 1} more` : ''}</td></tr>); })}
@@ -227,7 +227,7 @@ function Rows({ res, live, label, rows, total, count, what, sel, onSel }: { res:
         <div className="list-box"><TableBox label={what} stack><table className="w-full table-fixed text-[14px]">
           <thead><tr><th className={th} style={{ width: '26%' }}>{what === 'cases' ? 'Case' : 'Call'}</th>{two && <th className={th}>{vName(res.a, live)}</th>}<th className={th}>{vName(res.b, live)}</th>{judged && <th className={th} style={{ width: 96 }}>Result</th>}</tr></thead>
           <tbody>{list.map(x => (
-            <tr key={x.id} aria-current={sel === x.id ? 'true' : undefined} onClick={() => onSel(sel === x.id ? null : x.id)} className={`cursor-pointer ${sel === x.id ? 'bg-[#e0e0e0]' : 'hover:bg-[#e8e8e8]'}`}>
+            <tr key={x.id} aria-current={sel === x.id ? 'true' : undefined} onClick={() => onSel(sel === x.id ? null : x.id)} className={`cursor-pointer ${sel === x.id ? 'bg-[#edf5ff]' : 'hover:bg-[#e8e8e8]'}`}>
               <td className="px-4 py-2 h-10 border-b border-[#e0e0e0]"><button type="button" className="block w-full break-words text-left text-[#161616] hover:underline">{x.name}</button></td>
               {two && side(x, 'a')}{side(x, 'b')}
               {judged && <td className={cell}>{x.status === 'PASS' ? <Status tone="pass">Pass</Status> : x.status === 'FAIL' || x.status === 'ERROR' ? <Status tone="fail">Fail</Status> : '—'}</td>}

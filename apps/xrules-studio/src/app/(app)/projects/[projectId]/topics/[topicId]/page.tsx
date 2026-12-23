@@ -86,6 +86,7 @@ export default function TopicPage() {
   // where it is on its way to live, from the same answer as the steps; publishing alone is not live
   const tone = !st ? 'draft' : st.key === 'live' ? 'pass' : st.key === 'draft' ? 'draft' : 'attn';
   const finished = finishedTabs(journey);
+  const changesSaid = hasRules && step !== 'approval' && !!t.approval?.changed && !!t.approval.changes?.length;   // the line under the name says what changed
   const tabs = [{ key: 'rules', label: 'Rules' }, { key: 'cases', label: 'Test', count: cs.total || undefined }, { key: 'approval', label: 'Approval' }, { key: 'golive', label: 'Go live' }, { key: 'setup', label: 'Set up', hidden: !setup }].map(x => ({ ...x, done: finished.includes(x.key) }));
   // the product's own cases (the Test tab) and those of its rules: the number the list of products and a release give
   const all = allCases(cs, ds);
@@ -101,14 +102,14 @@ export default function TopicPage() {
       <PageHead title={<EditableName name={t.name} canEdit={mayEdit} label="Product name" onSave={async n => { await api.post(`/platform/topics/${topicId}/update`, { name: n }); qc.invalidateQueries({ queryKey: ['topic', topicId] }); }} />}
         status={<>
           {st && !hasRules && <Status tone={tone}>{st.label}</Status>}
-          {hasRules && journey && <ProductState journey={journey} waits={waits} />}
-          {hasRules && <NotApprovedStatus approval={t.approval} onOpen={() => pick('approval')} />}
+          {hasRules && journey && <ProductState journey={journey} waits={waits} brief={step === 'golive'} />}
+          {hasRules && !changesSaid && <NotApprovedStatus approval={t.approval} onOpen={() => pick('approval')} />}
           {st?.waitingOn && !hasRules && !waits && <span className="text-[13px] text-[#525252]">Waiting on <b className="font-semibold text-[#161616]">{st.waitingOn}</b></span>}
           {all.total ? <span title={all.total > cs.total ? `${cs.total} of the product, ${all.total - cs.total} of its rules` : undefined}><PassCount pass={all.pass} total={all.total} ran={!!all.run} suffix="cases pass" /></span> : <span className="text-[13px] text-[#525252]">No cases</span>}
           {/* every run is made as of this date: said wherever the answers are read; today is not worth a word */}
           {t.settings?.decisionDate && <span className="text-[13px] text-[#525252]">Decision date {fmtDate(t.settings.decisionDate)}</span>}
         </>}
-        sub={!hasRules ? <EnvLine projectId={projectId} /> : step !== 'approval' && t.approval?.changed && t.approval.changes?.length ? <NotApprovedLine approval={t.approval} /> : undefined}
+        sub={!hasRules ? <EnvLine projectId={projectId} /> : changesSaid ? <NotApprovedLine approval={t.approval} onOpen={() => pick('approval')} /> : undefined}
         more={[
           { label: 'Set up', hidden: !hasRules, onClick: () => pick('data') },
           { label: 'Simulation', href: `${base}/simulation` },

@@ -18,4 +18,5 @@ test('a changed product says so and leads to the Approval step; a sent one is sa
 test('the head names two changes and counts the rest, so it stays one line', () => {
   assert.equal(changesLine(['A', 'B']), 'A · B'); assert.equal(changesLine(['A', 'B', 'C', 'D']), 'A · B · and 2 more');
   assert.match(renderToStaticMarkup(<NotApprovedLine approval={{ changed: true, changes: ['A', 'B', 'C'] }} />), /and 1 more/);
+  assert.match(renderToStaticMarkup(<NotApprovedLine approval={{ changed: true, changes: ['A'] }} onOpen={() => {}} />), /Changes not approved yet<\/button>: A/);
 });

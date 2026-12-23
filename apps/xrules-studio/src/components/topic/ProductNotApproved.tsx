@@ -18,8 +18,8 @@ export function NotApprovedStatus({ approval, onOpen }: { approval: Approval; on
 }
 
 /** Under the title. The Approval step lists them in full, so it is not repeated there. */
-export function NotApprovedLine({ approval }: { approval: Approval }) {
+export function NotApprovedLine({ approval, onOpen }: { approval: Approval; /** leads to the Approval step */ onOpen?: () => void }) {
   const changes = (approval?.changed && approval.changes) || [];
   if (!changes.length) return null;
-  return <span title={changes.join('\n')} className="block truncate">{changesLine(changes)}</span>;
+  return <span title={changes.join('\n')} className="block truncate">{onOpen && !approval?.review && <><button type="button" className="text-[#0f62fe] hover:underline" onClick={onOpen}>Changes not approved yet</button>: </>}{changesLine(changes)}</span>;
 }

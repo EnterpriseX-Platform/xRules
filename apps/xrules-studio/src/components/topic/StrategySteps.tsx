@@ -44,7 +44,7 @@ export function StrategySteps({ graph, label, run, ruleChip, onPick, picked }: {
         const d = s.data || {}; const c = count(s.type);
         return (
           <li key={s.id} onClick={onPick ? () => onPick(s.id) : undefined}
-            className={`grid grid-cols-[48px_minmax(0,1fr)_160px] items-center min-h-[64px] border-t border-[#e0e0e0] first:border-t-0 ${onPick ? 'cursor-pointer hover:bg-[#e8e8e8]' : ''} ${picked === s.id ? 'bg-[#e0e0e0]' : ''}`}>
+            className={`grid grid-cols-[48px_minmax(0,1fr)_160px] items-center min-h-[64px] border-t border-[#e0e0e0] first:border-t-0 ${onPick ? 'cursor-pointer hover:bg-[#e8e8e8]' : ''} ${picked === s.id ? 'bg-[#edf5ff]' : ''}`}>
             <span className="self-stretch flex items-center justify-center text-[14px] text-[#525252] border-r border-[#e0e0e0]">{i + 1}</span>
             <div className="px-4 py-3 min-w-0">
               <div className="text-[12px] text-[#525252]">{CAPTION[s.type]}</div>
