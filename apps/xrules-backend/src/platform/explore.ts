@@ -3,7 +3,7 @@
 // The source is pluggable: "store" reads xRules' own tables; "loki" reads a Loki that the
 // shipper below fills (only when XRULES_LOKI_URL is set). The browser never talks to Loki.
 import { prisma } from '../config/database.js';
-import { LIVE_SQL } from './decision-record.js';
+import { LIVE_SQL, REMOVED } from './decision-record.js';
 import { projectScope } from './scope.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
@@ -67,14 +67,14 @@ const eventsSql = (all = false) => `
   ) s WHERE s.at >= ${F} AND s.at < ${T}
   UNION ALL
   -- live product decisions taken while a champion / challenger experiment ran, with the arm that answered: those without an execution
-  -- of their own (of before, or one that could not be written); the others are above, with their arm
+  -- of their own (of before, or one that could not be written); the others are above, with their arm. One whose execution was deleted on purpose stays away.
   SELECT d.id, 'decision'::text, d."createdAt", COALESCE(x.name, '${NONE}'), COALESCE(t.name, '${NONE}'), COALESCE(t.product, '${NONE}'),
     d.arm, 'experiment'::text, '${NONE}'::text, NULL::text,
     CASE WHEN d.error IS NULL THEN 'SUCCESS' ELSE 'FAILED' END, d.error IS NOT NULL, d.ms,
     COALESCE(d.outcome, CASE WHEN d.error IS NOT NULL THEN 'error' ELSE 'ok' END), COALESCE(d.result, '${NONE}'), x."projectId"
   FROM experiment_decisions d JOIN experiments x ON x.id = d."experimentId" LEFT JOIN topics t ON t.id = x."topicId"
   WHERE ${all ? 'TRUE' : 'x."projectId" = ANY($1)'} AND d."createdAt" >= ${F} AND d."createdAt" < ${T}
-    AND NOT EXISTS (SELECT 1 FROM executions k WHERE k.id = d."executionId")`;
+    AND d."executionId" IS DISTINCT FROM '${REMOVED}' AND NOT EXISTS (SELECT 1 FROM executions k WHERE k.id = d."executionId")`;
 
 function where(q: ExploreQuery, params: any[]) {
   const parts: string[] = [];

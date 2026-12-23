@@ -9,6 +9,7 @@ For the people who write, approve, release and explain decisions. One page for e
 - [Find why a decision was made](#find-why-a-decision-was-made) (reader)
 - [Bring in rules from Excel](#bring-in-rules-from-excel) (author)
 - [Run beside the old system](#run-beside-the-old-system) (author)
+- [Choose how long decisions are kept](#choose-how-long-decisions-are-kept) (administrator)
 
 The number beside **Approvals** in the side menu and the number on the bell are the same: the changes that wait for you.
 
@@ -147,3 +148,33 @@ Before a product takes over from another system, let both decide the same reques
 5. For what has to be fixed, choose **Add to test cases**, change the rule and have it approved. Then press **Run differences again**.
 
 **Download differences** gives the list as a workbook, without the data of the requests. Requests are kept for 90 days after they came in, unless you choose another number under **Names and words**.
+
+---
+
+## Choose how long decisions are kept
+
+Every decision is kept with the data that came in, its answer and its steps. Unless you set a number of days, they are kept for good.
+
+1. Open the app **Admin**, then **Safety**. Only owners and administrators can change this.
+2. Under **Keeping decisions**, type the number of days, from 30 to 3650, and press **Save**.
+3. Read how many decisions are older, type CHANGE and press **Change**.
+
+Nothing is deleted in the first 24 hours after you turn this on or make the period shorter. To undo it in that time, empty the box and press **Save**. Do the same later to stop the deletion, for example when records have to be held for a court case: what is left stays.
+
+After that, older decisions are deleted once a day. **Change history** says **Removed old decisions**, with how many and from before which day.
+
+What you give up for deleted decisions:
+
+- They cannot be opened any more, in the Studio or by the system that asked for them.
+- An outcome that comes in later is not stored. If you learn after 18 months whether a loan was repaid, keep decisions for longer than that.
+- Replays, simulations on live traffic and validation reports see only the decisions that are left. Export the reports you have to keep first.
+- Dashboards over a longer period count only the decisions that are left.
+- The comparison of a flow with its challenger covers only the runs that are left.
+
+What stays: the counts per hour in **Monitor**, outcomes that came in before, the results of an experiment on a product, the change history, approvals and every version of rules and flows.
+
+A simulation on live traffic that is running or paused holds the decisions of the time it reads, in every project, until it ends or is cancelled. Older and newer ones are deleted as usual. **Safety** names the simulation, so you can cancel one that was forgotten. One that was cancelled or failed cannot be resumed after decisions it reads were deleted: start a new one.
+
+Copies are not deleted with the decision: the rows of bulk runs and simulations, saved test cases, uploaded files and the requests of [Run beside the old system](#run-beside-the-old-system).
+
+Deleting a rule, a flow, an operation or an API deletes its decisions at once, whatever the number of days. Restoring it does not bring them back. The results of an experiment on a product stay, without the customer key. **Change history** says how many went.

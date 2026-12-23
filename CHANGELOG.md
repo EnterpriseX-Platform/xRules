@@ -58,6 +58,10 @@ All notable changes to XRules will be documented in this file. The format follow
 
 ### Fixed
 
+- Changing what Monitor watches for a product deleted its counts of more than 30 days ago. They stay; only the spread of scores and fields of that time is emptied, because the bands may have changed
+- Deleting decision records through `DELETE /bi/audit/v2` left nothing in the change history. It now says who, how many and which, and deleting a rule, a flow, an operation or an API says how many decision records went with it. The decisions of an experiment that belonged to those records are no longer shown in Explore and lose the key of the customer
+- A simulation on live traffic read a shifted time, and left out decisions between two pages, when the database session was not in UTC. The evidence pack counted a shifted time in the same way. Where the session is not in UTC, start a paused simulation on live traffic anew after upgrading
+- `GET /bi/audit/v2/count` gives the number under `data` as well, like every other answer
 - **The alerts on error rate and answer time never fired:** their query failed every time. They work, and watch all projects of the organization
 - A scorecard inside a decision was counted as a decision of its own in Explore and dashboards, and so was a decision of a running experiment
 - A simulation on the rules engine over an ordinary data set failed ("send rows or load a made-up dataset"): only generated data sets and uploaded files worked
@@ -87,6 +91,7 @@ All notable changes to XRules will be documented in this file. The format follow
 
 ### Added
 
+- **An organization can choose how long decisions are kept** (Admin › Safety), from 30 to 3650 days. Off by default. Turning it on or shortening it is confirmed, nothing is deleted in the first 24 hours, and clearing the box stops it. Finished decision records go in small batches; the counts of Monitor, outcomes, results of experiments, the change history, approvals and versions stay. Each pass that deletes something is one entry in the change history. Late outcomes for a deleted decision are not stored: see "Choose how long decisions are kept" in the user guide. A simulation on live traffic that has not ended holds back the decisions it reads, and the Safety page names it. Migration `20261223160000_experiment_execution` adds one index
 - **Import rules from Excel.** A workbook of decision tables becomes a product: the tables are found and put in the order in which they use each other, a guess about conditions and results can be put right before anything is made, every cell that is not read is named, and a sheet of test cases is run at once
 - **A product beside the system it replaces.** The old system's requests and answers come in by API (`POST /api/v1/topics/{id}/shadow`) or as a file; approved content answers the same requests without sending anything. The page groups the differences, keeps who is right and why, makes test cases of them, and runs them again after a change is approved. Migration `20261223140000_shadow` adds two tables
 - Delete an API key (organization and project API keys pages): owners and admins of the key's own organization, after a confirm dialog, written to the audit trail with the key's name (never its secret)

@@ -16,7 +16,7 @@
 
 ### ✅ Infrastructure (80%)
 - [x] PostgreSQL (Primary DB)
-- [x] TimescaleDB (Analytics)
+- [ ] TimescaleDB (Analytics): the container and its schema exist, no service uses them yet
 - [x] Docker Compose setup
 - [x] Health check endpoints
 - [ ] Redis (Caching)

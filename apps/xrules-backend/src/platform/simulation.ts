@@ -157,6 +157,9 @@ export function* csvRows(text: string): Generator<Record<string, string>> {
 }
 const jsonSafe = (v: any): any => (typeof v === 'bigint' ? Number(v) : v instanceof Date ? v.toISOString() : v instanceof Uint8Array ? null : Array.isArray(v) ? v.map(jsonSafe) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, jsonSafe(x)])) : v);
 async function fileBytes(id: string, projectId?: string) { const f = await prisma.simFile.findUnique({ where: { id } }); if (!f || (projectId && f.projectId !== projectId)) throw new NotFoundError('File'); return f; }
+/** A moment as a parameter of raw SQL: the columns hold UTC and have no time zone, the database session may have another one. So the
+ *  time that is read here is the time that the clean-up of old decisions holds (retention.ts, readBy). */
+const utc = (n: number) => `($${n}::timestamptz AT TIME ZONE 'UTC')`;
 /** every row of a streamed source in pages, from row `skip` on; returns how many rows it has */
 async function streamSource(projectId: string, src: any, page: number, onPage: (rows: any[], base: number) => Promise<boolean>): Promise<number> {
   if (src.kind === 'file') {
@@ -181,8 +184,8 @@ async function streamSource(projectId: string, src: any, page: number, onPage: (
     for (;;) {
       const rows: any[] = await prisma.$queryRawUnsafe(`SELECT e.id, e."createdAt" AS at, e.input, e.output FROM executions e
         LEFT JOIN rules r ON r.id = e."ruleId" LEFT JOIN flows f ON f.id = e."flowId"
-        WHERE COALESCE(r."topicId", f."topicId", e.lineage->>'topicId') = $1 AND e."createdAt" >= $2 AND e."createdAt" < $3 AND e.status::text = 'SUCCESS'
-          AND e."targetType" IS DISTINCT FROM 'test' AND e."targetType" IS DISTINCT FROM 'challenger' AND e."ruleId" IS NULL ${after ? `AND (e."createdAt", e.id) > ($5, $6)` : ''}
+        WHERE COALESCE(r."topicId", f."topicId", e.lineage->>'topicId') = $1 AND e."createdAt" >= ${utc(2)} AND e."createdAt" < ${utc(3)} AND e.status::text = 'SUCCESS'
+          AND e."targetType" IS DISTINCT FROM 'test' AND e."targetType" IS DISTINCT FROM 'challenger' AND e."ruleId" IS NULL ${after ? `AND (e."createdAt", e.id) > (${utc(5)}, $6)` : ''}
         ORDER BY e."createdAt", e.id LIMIT $4`, src.topicId, since, until, page, ...(after ? [after.at, after.id] : []));
       if (!rows.length) return base;
       after = { at: rows[rows.length - 1].at, id: rows[rows.length - 1].id };
@@ -206,7 +209,7 @@ async function sourceSample(projectId: string, src: any, n = 2000): Promise<{ ro
   if (src.kind === 'file') total = (await fileBytes(String(src.fileId), projectId)).rows;
   if (src.kind === 'traffic') {
     const r: any[] = await prisma.$queryRawUnsafe(`SELECT count(*)::int AS n FROM executions e LEFT JOIN rules r ON r.id = e."ruleId" LEFT JOIN flows f ON f.id = e."flowId"
-      WHERE COALESCE(r."topicId", f."topicId", e.lineage->>'topicId') = $1 AND e."createdAt" >= $2 AND e."createdAt" < $3 AND e.status::text = 'SUCCESS' AND e."targetType" IS DISTINCT FROM 'test' AND e."targetType" IS DISTINCT FROM 'challenger' AND e."ruleId" IS NULL`,
+      WHERE COALESCE(r."topicId", f."topicId", e.lineage->>'topicId') = $1 AND e."createdAt" >= ${utc(2)} AND e."createdAt" < ${utc(3)} AND e.status::text = 'SUCCESS' AND e."targetType" IS DISTINCT FROM 'test' AND e."targetType" IS DISTINCT FROM 'challenger' AND e."ruleId" IS NULL`,
       src.topicId, new Date(new Date(src.until).getTime() - src.days * 864e5), new Date(src.until));
     total = r[0]?.n ?? 0;
   }
@@ -534,7 +537,7 @@ async function simTick() {
       catch (e: any) {
         const last = j.attempts >= j.maxAttempts;
         await prisma.queueJob.update({ where: { id: j.id }, data: { status: last ? 'FAILED' : 'READY', lastError: String(e?.message || e).slice(0, 2000), lockedAt: null, runAt: new Date(Date.now() + 10_000 * j.attempts) } }).catch(() => {});
-        if (last) await prisma.bulkRun.updateMany({ where: { id: j.payload.runId, status: 'RUNNING' }, data: { status: 'FAILED', summary: { error: `Chunk ${j.payload.chunk + 1}: ${String(e?.message || e).slice(0, 500)}` } as any } }).catch(() => {});
+        if (last) await prisma.bulkRun.updateMany({ where: { id: j.payload.runId, status: 'RUNNING' }, data: { status: 'FAILED', finishedAt: new Date(), summary: { error: `Chunk ${j.payload.chunk + 1}: ${String(e?.message || e).slice(0, 500)}` } as any } }).catch(() => {});
       } finally { simBusy--; }
     })();
   }
@@ -587,6 +590,8 @@ export async function setStatus(id: string, action: 'pause' | 'resume' | 'cancel
   if (action === 'pause' && ['QUEUED', 'RUNNING'].includes(r.status)) await prisma.bulkRun.update({ where: { id }, data: { status: 'PAUSED' } });
   if (action === 'resume' && ['PAUSED', 'CANCELLED', 'FAILED'].includes(r.status)) {
     await mayRunTests('topic', r.targetId, r.projectId, user);                 // a run of someone else, or a product that sends since
+    // decisions the run reads were removed since: the rows of its finished parts would no longer be the same ones
+    if (await (await import('./retention.js')).lostRecords(r)) throw new ValidationError('Some of the decisions this simulation reads were removed since it started. Start a new one');
     // the rows of finished chunks count; the others run again
     const sim = { ...(r.source as any).sim }; sim.by ??= user.userId;
     const doneParts = await prisma.bulkRunRow.findMany({ where: { runId: id, status: 'CHUNK' }, select: { idx: true, input: true } });

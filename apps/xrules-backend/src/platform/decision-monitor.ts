@@ -15,8 +15,8 @@ import {
   flatten, inputOf, answer, scoreOf, num, psi, verdict, pickKeyFields, isBad, MISSING, OTHER,
 } from './drift.js';
 
-const LIVE_TARGETS = ['operation', 'release', 'trigger', 'topic', 'decision_flow'];   // through a published API, a release's environment, an event, by the product's id, by the flow's name
-const WM_KEY = 'decision-monitor-watermark';
+export const LIVE_TARGETS = ['operation', 'release', 'trigger', 'topic', 'decision_flow'];   // through a published API, a release's environment, an event, by the product's id, by the flow's name
+export const WM_KEY = 'decision-monitor-watermark';
 const HOUR = 3600_000;
 const floorHour = (d: Date) => new Date(Math.floor(d.getTime() / HOUR) * HOUR);
 
@@ -144,12 +144,15 @@ export async function rollupTick(maxRows = 20_000) {
   return { folded: done, watermark: wm.at };
 }
 
-/** Count one topic again from its executions (after its fields or cut points change). */
+/** Count one topic again from its executions (after its fields or cut points change). The executions of older hours may be gone
+ *  (retention.ts), so those hours keep their counts and lose only what was sorted by the old cut points: score and fields. */
 export async function rebuild(topicId: string, days = 30) {
   const wmRow = await prisma.systemSetting.findUnique({ where: { key: WM_KEY } });
   const until = wmRow ? new Date((wmRow.value as any).at) : new Date();
-  await prisma.decisionRollup.deleteMany({ where: { topicId } });
-  let cur = { at: new Date(Date.now() - days * 86400_000), id: '' }; let n = 0;
+  const from = floorHour(new Date(Date.now() - days * 86400_000));
+  await prisma.decisionRollup.deleteMany({ where: { topicId, hour: { gte: from } } });
+  await prisma.decisionRollup.updateMany({ where: { topicId, hour: { lt: from } }, data: { score: {}, fields: {} } });
+  let cur = { at: from, id: '' }; let n = 0;
   for (;;) {
     const rows = await prisma.$queryRawUnsafe<Row[]>(`${SELECT_ROWS}
       WHERE (e."createdAt", e.id) > (($1::timestamptz AT TIME ZONE 'UTC'), $2) AND e."createdAt" <= ($3::timestamptz AT TIME ZONE 'UTC') AND e."targetType" = ANY($4)

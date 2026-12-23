@@ -2,6 +2,7 @@
 // (GET …/decisions/{id}, outcomes) and is seen by Monitor. Flows and published APIs write theirs in runner.ts, a product called by
 // its id writes it here; both take the trace sampling and the naming of the decision from this file.
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import { cuid } from '../utils/cuid.js';
 import { clip, type TraceStep } from '../services/flow-runtime.service.js';
@@ -61,6 +62,20 @@ export const RUN_FROM: Record<string, string[]> = {
   'Published API': ['operation'], 'Direct call': ['topic', 'rule', 'decision_flow'], 'Release environment': ['release'], Event: ['trigger'], 'Bulk run': ['bulk'], Test: ['test'], 'Champion / challenger': ['challenger'],
 };
 export const runFrom = (e: { targetType?: string | null; apiKeyId?: string | null }) => Object.keys(RUN_FROM).find(k => RUN_FROM[k].includes(e.targetType || '')) ?? (e.apiKeyId ? 'Direct call' : 'Not recorded');
+
+/** What a decision of an experiment names once its record was deleted on purpose, so Explore does not take it for one that was never written. */
+export const REMOVED = 'removed';
+/** Before records are deleted: the decisions of experiments that name them stay for the results, without the key of the customer. In the transaction of the delete. */
+export const forgetRecords = (tx: Prisma.TransactionClient, ids: string[]) => tx.experimentDecision.updateMany({ where: { executionId: { in: ids } }, data: { executionId: REMOVED, key: null } });
+/** Delete rules, flows, operations or an API with their records: the database takes the records of a rule or flow along (ON DELETE CASCADE).
+ *  Returns how many went, for the change history. */
+export async function deleteWithRecords(owner: { ruleId: string[] } | { flowId: string[] }, ...deletes: Prisma.PrismaPromise<any>[]): Promise<number> {
+  const [[column, ids]] = Object.entries(owner);
+  const [, count] = await prisma.$transaction([
+    prisma.$executeRawUnsafe(`UPDATE experiment_decisions d SET "executionId" = '${REMOVED}', key = NULL FROM executions e WHERE e.id = d."executionId" AND e."${column}" = ANY($1::text[])`, ids),
+    prisma.execution.count({ where: { [column]: { in: ids } } }), ...deletes]);
+  return count as number;
+}
 
 // ---------------------------------------------------------------- the row
 /** Write the row of a call that is already decided: when it cannot be written the answer still goes out, and the log says so (never the input). */

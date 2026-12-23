@@ -396,8 +396,8 @@ export async function deleteRule(id: string, user: AuthUser) {
   // stamped soft delete: snapshot (rule, versions, cases, links) kept in Deleted items; Undo or an admin restores it
   const trash = await import('./trash.service.js');
   const del = await trash.record(rule.project.workspaceId, 'rule', { id, name: rule.name, projectId: rule.projectId }, await trash.snapshotRule(id), user);
-  await prisma.rule.delete({ where: { id } });
-  await (await import('./governance.service.js')).audit(rule.projectId, user, 'rule.delete', 'rule', id, { name: rule.name, deletedItem: del.id });
+  const decisionsRemoved = await (await import('../platform/decision-record.js')).deleteWithRecords({ ruleId: [id] }, prisma.rule.delete({ where: { id } }));
+  await (await import('./governance.service.js')).audit(rule.projectId, user, 'rule.delete', 'rule', id, { name: rule.name, deletedItem: del.id, decisionsRemoved });
   return { deletedItem: `item:${del.id}` };
 }
 

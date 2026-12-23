@@ -1425,6 +1425,7 @@ model ExperimentDecision {
   createdAt    DateTime @default(now())
 
   @@index([experimentId, createdAt])
+  @@index([executionId])
   @@map("experiment_decisions")
 }
 
