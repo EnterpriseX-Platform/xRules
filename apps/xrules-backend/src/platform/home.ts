@@ -7,7 +7,7 @@ import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertProjectAccess } from '../services/_access.js';
 import { isCard } from '../services/access.service.js';
 import type { Area } from '../services/access.service.js';
-import { mayView, mayViewIds } from '../services/view.js';
+import { isLimited, mayView, mayViewIds } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { rightsFor } from './teams.js';
 import { testsFor } from './topics.js';
@@ -98,9 +98,13 @@ export async function requestData(data: { projectId: string; term: string; path?
   const term = String(data.term || '').trim(); if (!term) throw new ValidationError('Say which data you need');
   return prisma.dataRequest.create({ data: { projectId: p.id, term, path: data.path || null, note: data.note?.trim() || null, sampleValue: data.sampleValue ?? null, ruleId: data.ruleId || null, topicId: data.topicId || null, requestedBy: user.email || user.userId } });
 }
+/** The data requests of a project: all of them for the people who work on integration, else the person's own and those for a product or a rule they may view. */
 export async function listRequests(projectIdOrSlug: string, user: AuthUser) {
-  const p = await assertProjectAccess(projectIdOrSlug, user);
-  return prisma.dataRequest.findMany({ where: { projectId: p.id, deletedAt: null }, orderBy: { createdAt: 'desc' }, take: 200 });
+  const p = await assertProjectAccess(projectIdOrSlug, user); const all = { where: { projectId: p.id, deletedAt: null }, orderBy: { createdAt: 'desc' as const } };
+  if (!(await isLimited(p.id, user)) || (await rightsFor([p], user)).edit(p.id, 'integration')) return prisma.dataRequest.findMany({ ...all, take: 200 });
+  const rows = await prisma.dataRequest.findMany(all); const me = user.email || user.userId;
+  const topic = await mayViewIds('topic', rows.map(d => d.topicId), user), rule = await mayViewIds('rule', rows.map(d => d.ruleId), user);
+  return rows.filter(d => d.requestedBy === me || (!!d.topicId && topic(d.topicId)) || (!!d.ruleId && rule(d.ruleId))).slice(0, 200);
 }
 /** Data is there, or will not come: said by the people who work on integration, to the person who asked. */
 export async function closeRequest(id: string, data: { status?: 'DONE' | 'DECLINED'; answer?: string }, user: AuthUser) {

@@ -14,7 +14,7 @@ import { Worker } from 'node:worker_threads';
 import { prisma } from '../config/database.js';
 import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
-import { assertViewItem, assertViewRows, hiddenIn, onlySeen } from '../services/view.js';
+import { assertViewItem, assertViewQuery, assertViewRows, hiddenIn, onlySeen } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { enqueue, registerHandler, heartbeat } from './queue.js';
 import { mayRunTests } from './reach-out.js';
@@ -90,6 +90,7 @@ export async function options(topicId: string, user: AuthUser) {
 /** Fields of a dataset (from its first rows) with suggested bands for numbers. */
 export async function fields(projectId: string, slug: string, user: AuthUser, source?: any) {
   const p = await assertProjectAccess(projectId, user, source?.kind === 'sql' ? 'write' : 'read');   // a query typed here reads another system
+  await assertViewQuery(p.id, source, user);
   if (source?.kind === 'traffic' && source.topicId) await assertViewItem('topic', String(source.topicId), user);
   if (source && source.kind && source.kind !== 'dataset') return { fields: fieldsOf((await sourceSample(p.id, source.kind === 'traffic' ? { ...source, days: Math.max(1, Math.min(Number(source.days || 7), 90)), until: new Date().toISOString() } : source)).rows).filter(f => !f.field.startsWith('__recorded')) };
   const ds = await dataSetFor(p.id, slug, user); if (!ds?.activeSnapshotId) throw new NotFoundError('Dataset');
@@ -270,7 +271,7 @@ export async function create(data: CreateSim, user: AuthUser) {
   // running asks for what a test run asks for, and to view the product: the result says how it decides. A query typed here reads another system through the project's connection, so
   // that source needs a role that may edit.
   await assertProjectAccess(t.projectId, user, (data.source as any)?.kind === 'sql' ? 'write' : 'read');
-  await mayRunTests('topic', t.id, t.projectId, user); await assertViewItem('topic', t.id, user);
+  await assertViewQuery(t.projectId, data.source, user); await mayRunTests('topic', t.id, t.projectId, user); await assertViewItem('topic', t.id, user);
   const refs: Ref[] = (data.versions?.length ? data.versions : [data.a, data.b]).filter(Boolean) as Ref[];
   if (refs.length < 1 || refs.length > 4) throw new ValidationError('Run 1 to 4 versions');
   if (new Set(refs).size !== refs.length) throw new ValidationError('Pick different versions');
@@ -591,9 +592,9 @@ export async function swaps(id: string, user: AuthUser, dir: 'ad' | 'da', vs?: n
   const rows = await prisma.bulkRunRow.findMany({ where: { runId: id, status: dir === 'ad' ? 'SWAP_AD' : 'SWAP_DA' }, orderBy: { idx: 'asc' }, take: 400, select: { idx: true, input: true, output: true } });
   return rows.map(r => ({ row: r.idx + 1, input: r.input, ...(r.output as any) })).filter(r => !vs || (r.vs ?? 1) === vs - 1).slice(0, 100);   // vs is the version's number (2 = the second); kept 0-based
 }
-/** A run that goes on, or runs again by itself, reads its product and its data set again. */
+/** A run that goes on, or runs again by itself, reads its product and its data set or connection again. */
 async function mayReadAgain(r: any, user: AuthUser) {
-  await assertViewItem('topic', r.targetId, user); const src: any = r.source || {};
+  await assertViewItem('topic', r.targetId, user); const src: any = r.source || {}; await assertViewQuery(r.projectId, src, user);
   if ((src.kind || 'dataset') === 'dataset' && src.dataset) await dataSetFor(r.projectId, src.dataset, user);
 }
 export async function setStatus(id: string, action: 'pause' | 'resume' | 'cancel', user: AuthUser) {
@@ -737,7 +738,7 @@ export async function fileDone(id: string, user: AuthUser) {
  *  Used to prove the engine path gives the API's answers (a sample of a run, or any rows of a dataset). */
 export async function check(data: { topicId: string; ref: Ref; dataset?: string; source?: Source; from?: number; rows?: number }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
-  await assertProjectAccess(t.projectId, user, (data.source as any)?.kind === 'sql' ? 'write' : 'read'); await assertViewItem('topic', t.id, user);
+  await assertProjectAccess(t.projectId, user, (data.source as any)?.kind === 'sql' ? 'write' : 'read'); await assertViewItem('topic', t.id, user); await assertViewQuery(t.projectId, data.source, user);
   const V = await resolveVersion(t, data.ref || 'draft', user);
   const n = Math.max(1, Math.min(Number(data.rows || 200), 2000)); const from = Math.max(0, Number(data.from || 0));
   const want: any = data.source || { kind: 'dataset', dataset: data.dataset };

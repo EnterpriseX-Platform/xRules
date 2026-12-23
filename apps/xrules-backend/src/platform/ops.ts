@@ -701,7 +701,7 @@ export async function liveParams(projectId: string, user: AuthUser) {
   const p = await assertProjectAccess(projectId, user);
   const { list } = await import('./product-settings.js');
   const sheet = await list(p.id, user);
-  const requests = await prisma.reviewRequest.findMany({ where: { projectId: p.id, targetType: 'param_change' }, orderBy: { createdAt: 'desc' }, take: 100 });
+  const asked = await prisma.reviewRequest.findMany({ where: { projectId: p.id, targetType: 'param_change' }, orderBy: { createdAt: 'desc' }, take: 100 });
   const audit = await prisma.auditLog.findMany({ where: { workspaceId: p.workspaceId, resource: 'live_param', resourceId: p.id }, orderBy: { createdAt: 'desc' }, take: 100, include: { user: { select: { email: true, name: true } } } });
   // the release or the person behind a value that did not come from a request
   const past = await prisma.auditLog.findMany({ where: { workspaceId: p.workspaceId, OR: [{ resource: 'setting', resourceId: { in: sheet.rows.map((r: any) => r.id) } }, { action: 'bundle.import', resourceId: p.id }] }, orderBy: { createdAt: 'desc' }, take: 300, include: { user: { select: { email: true, name: true } } } });
@@ -710,8 +710,20 @@ export async function liveParams(projectId: string, user: AuthUser) {
   const changesSeen = (l: any) => (Array.isArray(l) ? l.filter((c: any) => !c?.product || may(String(c.product))) : l);
   const valuesSeen = (v: any) => (v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([k]) => may(k))) : v);
   const history = past.map(a => { const d: any = a.details || {}; return { action: a.action, at: a.createdAt, by: a.user?.email || a.user?.name || null, settingId: a.resourceId, details: a.action === 'bundle.import'
-    ? { release: d.source?.release ?? null, environment: d.source?.environment ?? null, product: d.source?.product ?? null, items: (d.items || []).filter((x: any) => String(x).startsWith('productSettings:')), keptLive: d.keptLive } : { changes: changesSeen(d.changes), values: valuesSeen(d.values) } }; });
-  return { environment: currentEnvironment(), products: sheet.products, rows: sheet.rows, requests, history, audit: audit.map(a => ({ at: a.createdAt, action: a.action, by: a.user?.email || a.user?.name || null, details: a.details ?? null })) };
+    ? { release: d.source?.release ?? null, environment: d.source?.environment ?? null, product: d.source?.product ?? null, items: (d.items || []).filter((x: any) => String(x).startsWith('productSettings:')), keptLive: changesSeen(d.keptLive) } : { changes: changesSeen(d.changes), values: valuesSeen(d.values) } }; });
+  // the same for the requests and their lines in the trail; whoever asked for one, and whoever may decide it, sees all of it
+  const { askedBy } = await import('../services/governance.service.js'); const rights = await (await import('./teams.js')).rightsFor([p], user); const whole = new Set<string>();
+  const decides = (l: any[]) => { const of = Array.from(new Set(l.map(c => String(c?.product || '')).filter(Boolean)));
+    return of.every(product => rights.can(p.id, 'live_params', 'approve', { product })) || rights.can(p.id, 'live_params', 'validate', { product: of.length === 1 ? of[0] : null }); };
+  const partOf = (l: any, own: boolean): any[] | null => { const seen = changesSeen(l); return !Array.isArray(l) || seen.length === l.length || own || decides(l) ? null : seen; };   // null = all of it
+  const requests = asked.flatMap((r): any[] => {
+    const s: any = r.snapshot || {}; const part = partOf(s.changes, askedBy(r, user)); if (!part) { whole.add(r.id); return [r]; }
+    // what people wrote on it, and the steps it names, may be about the other products
+    const e: any = r.evidence; const topics = Array.isArray(e?.topics) ? e.topics.filter((t: any) => t.product && may(String(t.product))) : null;
+    return part.length ? [{ ...r, title: titleOf(part), note: null, decisionNote: null, signOffNote: null, snapshot: { ...s, changes: part }, evidence: topics && { changes: changesSeen(e.changes), topics, notPerformed: [], regressions: regressionsIn(topics) } }] : [];
+  });
+  const trail = audit.flatMap(a => { const d: any = a.details ?? null; const part = partOf(d?.changes, a.userId === user.userId || whole.has(d?.request)); return part && !part.length ? [] : [{ at: a.createdAt, action: a.action, by: a.user?.email || a.user?.name || null, details: part ? { ...d, changes: part } : d }]; });
+  return { environment: currentEnvironment(), products: sheet.products, rows: sheet.rows, requests, history, audit: trail };
 }
 
 export async function markTunable(data: { projectId: string; ids: string[]; tunable: boolean }, user: AuthUser) {
@@ -724,6 +736,8 @@ export async function markTunable(data: { projectId: string; ids: string[]; tuna
 }
 
 type Change = { settingId: string; product: string; to: any };
+const titleOf = (changes: any[]) => changes.map(c => `${c.name} · ${c.product}: ${c.from ?? '—'} → ${c.to}`).join('; ').slice(0, 300);
+const regressionsIn = (topics: any[]): number => topics.reduce((n, t) => n + (t.changed || []).filter((c: any) => c.before && !c.after).length, 0);
 async function resolveChanges(projectId: string, changes: Change[]) {
   if (!Array.isArray(changes) || !changes.length) throw new ValidationError('Change at least one value');
   const rows = await prisma.productSetting.findMany({ where: { projectId, deletedAt: null } });
@@ -735,16 +749,17 @@ async function resolveChanges(projectId: string, changes: Change[]) {
   });
 }
 
-/** Topic tests now and with the proposed values: which cases change result. */
+/** Topic tests now and with the proposed values: which cases change result. It says the value of today, so it is for products the person may view. */
 export async function impact(data: { projectId: string; changes: Change[] }, user: AuthUser) {
   const p = await assertProjectAccess(data.projectId, user);
-  const changes = await resolveChanges(p.id, data.changes);
+  const changes = await resolveChanges(p.id, data.changes); const may = await (await import('../services/view.js')).mayViewProducts(p.id, user);
+  if (changes.some(c => !may(c.product))) throw new ForbiddenError('Your team cannot view this product');
   const over: Record<string, Record<string, any>> = {};
   for (const c of changes) (over[c.name.toLowerCase()] ||= {})[c.product] = c.to;
   const { dryRunTopic } = await import('./testing.js');
   const { settingOverrides } = await import('./product-settings.js');
   const products = Array.from(new Set(changes.map(c => c.product)));
-  const topics = await prisma.topic.findMany({ where: { projectId: p.id, deletedAt: null, OR: [{ product: { in: products } }, { product: null }] } });
+  const topics = (await prisma.topic.findMany({ where: { projectId: p.id, deletedAt: null, OR: [{ product: { in: products } }, { product: null }] } })).filter(t => may(t.product ?? ''));
   const out = []; const { rehearse } = await import('./reach-out.js'); const left = new Set<string>();   // only looking: no step writes or sends
   for (const t of topics) {
     const before = await rehearse(left, () => dryRunTopic(t.id, {}));
@@ -753,7 +768,7 @@ export async function impact(data: { projectId: string; changes: Change[] }, use
     const cases = before.map((b, i) => ({ name: b.name, before: b.pass, after: after[i]?.pass, resultBefore: b.result, resultAfter: after[i]?.result, changed: JSON.stringify(b.result) !== JSON.stringify(after[i]?.result) || b.pass !== after[i]?.pass }));
     out.push({ topic: t.name, product: t.product, total: cases.length, passedBefore: cases.filter(c => c.before).length, passedAfter: cases.filter(c => c.after).length, changed: cases.filter(c => c.changed) });
   }
-  return { changes, topics: out, notPerformed: [...left], regressions: out.reduce((n, t) => n + t.changed.filter(c => c.before && !c.after).length, 0) };
+  return { changes, topics: out, notPerformed: [...left], regressions: regressionsIn(out) };
 }
 
 export async function requestChange(data: { projectId: string; changes: Change[]; effectiveAt?: string; note?: string }, user: AuthUser) {
@@ -764,8 +779,7 @@ export async function requestChange(data: { projectId: string; changes: Change[]
   const at = data.effectiveAt ? new Date(data.effectiveAt) : new Date();
   if (isNaN(at.getTime())) throw new ValidationError('Effective date is not a date');
   const evidence = await impact({ projectId: p.id, changes: data.changes }, user).catch(e => ({ error: String(e?.message || e) }));
-  const title = changes.map(c => `${c.name} · ${c.product}: ${c.from ?? '—'} → ${c.to}`).join('; ').slice(0, 300);
-  const r = await prisma.reviewRequest.create({ data: { projectId: p.id, targetType: 'param_change', targetId: p.id, title, submittedBy: user.email || user.userId, submittedById: user.userId, note: data.note, evidence: evidence as any, snapshot: { changes, effectiveAt: at.toISOString(), applied: false } as any } });
+  const r = await prisma.reviewRequest.create({ data: { projectId: p.id, targetType: 'param_change', targetId: p.id, title: titleOf(changes), submittedBy: user.email || user.userId, submittedById: user.userId, note: data.note, evidence: evidence as any, snapshot: { changes, effectiveAt: at.toISOString(), applied: false } as any } });
   await logParam(p.id, user, 'live_param.request', { request: r.id, changes, effectiveAt: at.toISOString() });
   return r;
 }
