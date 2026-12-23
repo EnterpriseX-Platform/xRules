@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { AppShell } from '@/components/layout/AppShell';
+import { NotFoundPage } from '@/components/layout/NotFoundPage';
 import { useAuth } from '@/lib/store';
 import { tenantOfPath, appPath, BASE } from '@/lib/tenant-path';
 
@@ -38,7 +39,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   }, [token, workspace?.slug]);
 
   if (view === 'wait') return null;
-  if (view === 'missing') return <div className="min-h-screen bg-white flex items-center justify-center p-6 text-[14px] text-[#525252]">Page not found</div>;
+  if (view === 'missing') return <NotFoundPage />;
   // a page shown inside another (the rule editor in a flow step's panel) comes without the shell
   if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('embed') === '1') return <div className="min-h-screen bg-white">{children}</div>;
   return <AppShell>{children}</AppShell>;

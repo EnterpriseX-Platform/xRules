@@ -69,6 +69,20 @@ The key is checked before the id is looked up, the same way as for a rule:
 | 404 | `NOT_FOUND` | The product, offer set or decision does not exist, or is outside the key's organization or projects (this was 403 for another organization) |
 | 429 | `RATE_LIMITED` | Over the key's calls a minute |
 
+### The record of a decision
+
+Every live decision is kept once, answered or refused: a published API, a product decided by its id, a flow, and each item of a list. The id is what `GET /{tenant}/v{n}/decisions/{decisionId}` and the outcomes (`decisionId`) take.
+
+| Call | Where the id is |
+|---|---|
+| `POST /api/v1/topics/{id}/decide` | `execution_id` beside `data`, and the header `X-Execution-Id` (also on an error) |
+| `POST /api/v1/flows/{slug}/execute` | `X-Execution-Id` |
+| `/batch` of a published API | `executionIds`, in the order of the items |
+
+- `X-Request-Id` comes back as it was sent, or as a new one, and an outcome may name it too. The items of a list share it, so an outcome for one of them names the item's own id.
+- When a record cannot be written the answer still goes out, without an id; the server log says so.
+- A list of inputs is one call in Monitor and one decision for each item in the counts of decisions.
+
 ### What runs, and when there is no decision
 
 A call runs approved versions only. A product (its API, a batch or a bulk run) runs the release live in the environment, else the latest **published** version of each rule and flow. A rule or a flow called by its own name runs its latest published version, whatever release is live. An edit made in the Studio reaches callers when it is published, not when it is saved. Test runs in the Studio keep reading the working copies. "Try it" on an API runs the draft of its flow, and its product step runs the release that is live, else the working copies. A simulation runs the version you choose.

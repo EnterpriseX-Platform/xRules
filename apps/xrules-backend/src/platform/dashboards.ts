@@ -8,6 +8,7 @@
 //   tests       test runs · changes  releases, approvals and other audited changes
 // A result is a table: the first column is the group, then one column per measure (or per split value).
 import { prisma } from '../config/database.js';
+import { LIVE_SQL } from './decision-record.js';
 import { assertProjectAccess } from '../services/_access.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
@@ -52,7 +53,7 @@ const SOURCES: Record<string, SqlSource> = {
       COALESCE(e.lineage->>'arm', CASE WHEN e."targetType" = 'challenger' THEN 'challenger' ELSE 'champion' END) AS arm
       FROM executions e LEFT JOIN rules r ON r.id = e."ruleId" LEFT JOIN flows f ON f.id = e."flowId"
       LEFT JOIN topics t ON t.id = COALESCE(r."topicId", f."topicId", e.lineage->>'topicId')
-      WHERE COALESCE(r."projectId", f."projectId", t."projectId") = $1 AND e."createdAt" >= $2 AND e."createdAt" < $3 AND e."targetType" IS DISTINCT FROM 'test'`,
+      WHERE COALESCE(r."projectId", f."projectId", e."projectId", t."projectId") = $1 AND e."createdAt" >= $2 AND e."createdAt" < $3 AND ${LIVE_SQL}`,
     time: 'at',
     fields: { product: { sql: 'product', type: 'text', label: 'Product' }, topic: { sql: 'topic', type: 'text', label: 'Product name' }, rule: { sql: 'rule', type: 'text', label: 'Rule or flow' },
       outcome: { sql: 'outcome', type: 'text', label: 'Outcome' }, reason: { sql: 'reason', type: 'text', label: 'Reason' }, environment: { sql: 'environment', type: 'text', label: 'Environment' },

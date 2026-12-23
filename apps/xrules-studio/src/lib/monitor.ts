@@ -136,6 +136,11 @@ export function tracesHref(base: string, d: { from: string; to: string; topic: s
   return `${base}/monitor/explore?${tracesQuery({ ...readTraces(null), from: d.from, to: d.to, inc })}`;
 }
 
+// ---------------------------------------------------------------- API traffic
+/** What can be called without a published API: the word for it and its page. */
+export const DIRECT: Record<string, { word: string; page: string }> = { topic: { word: 'Product', page: 'topics' }, rule: { word: 'Rule', page: 'rules' }, decision_flow: { word: 'Flow', page: 'flows' } };
+export const directHref = (o: { kind: string; id: string; projectId: string }) => `/p/${o.projectId}/${DIRECT[o.kind]?.page || 'topics'}/${o.id}`;
+
 // ---------------------------------------------------------------- overview
 export interface ApiError { id: string; kind: string; targetId: string; projectId: string; name?: string | null; error?: string | null; at: string }
 /** Failed calls, one row per rule or flow with how many, the latest first; only those of the project shown. */

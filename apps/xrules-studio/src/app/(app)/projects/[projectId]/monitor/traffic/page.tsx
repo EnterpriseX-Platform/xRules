@@ -3,7 +3,9 @@ import { appLocale } from '@/lib/locale';
 import { useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
+import Link from 'next/link';
 import { api } from '@/lib/api';
+import { DIRECT, directHref } from '@/lib/monitor';
 import { PageHead, Table, Td, Tag, Panel, pct, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 
@@ -43,6 +45,14 @@ function Bars({ series: raw, hours }: { series: any[]; hours: number }) {
   );
 }
 
+const ms = (v: number | null) => (v != null ? Math.round(v) : '—');
+/** The cells that say how it went, the same for an operation and for what is called directly. */
+const Numbers = ({ o }: { o: any }) => (<>
+  <Td mono>{o.calls.toLocaleString()}</Td>
+  <Td>{o.errors ? <Tag tone={pct(o.errors, o.calls) > 5 ? 'red' : 'orange'}>{pct(o.errors, o.calls)}%</Tag> : <span className="text-[#525252]">0</span>}</Td>
+  <Td mono>{ms(o.p50)}</Td><Td mono>{ms(o.p95)}</Td><Td mono>{ms(o.p99)}</Td>
+</>);
+
 export default function TrafficPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const [hours, setHours] = useState('24');
@@ -55,14 +65,20 @@ export default function TrafficPage() {
       {t && <>
         <Panel title="Calls per hour" className="mb-4">{t.series.length ? <Bars series={t.series} hours={Number(hours)} /> : <div className="text-[14px] text-[#525252]">No calls yet</div>}
           <div className="mt-2 text-[12px] text-[#525252]"><span className="inline-block w-3 h-3 bg-[#0f62fe] mr-1 align-middle" />Succeeded <span className="inline-block w-3 h-3 bg-[#da1e28] mx-1 align-middle" />Errors</div></Panel>
-        <Table head={['Operation', 'Calls', 'Errors', 'p50', 'p95', 'p99']}>
+        {(t.operations.length > 0 || !t.direct?.length) && <Table head={['Operation', 'Calls', 'Errors', 'p50', 'p95', 'p99']}>
           {t.operations.map((o: any) => (
             <tr key={o.id}><Td><span className="font-mono text-[13px]"><b>{o.method}</b> /{o.tenant}/v{o.version}/decisions{o.basePath === 'decisions' ? '' : `/${o.basePath}`}</span><div className="text-[12px] text-[#525252]">{o.spec}</div></Td>
-              <Td mono>{o.calls.toLocaleString()}</Td>
-              <Td>{o.errors ? <Tag tone={pct(o.errors, o.calls) > 5 ? 'red' : 'orange'}>{pct(o.errors, o.calls)}%</Tag> : <span className="text-[#525252]">0</span>}</Td>
-              <Td mono>{o.p50 != null ? Math.round(o.p50) : '—'}</Td><Td mono>{o.p95 != null ? Math.round(o.p95) : '—'}</Td><Td mono>{o.p99 != null ? Math.round(o.p99) : '—'}</Td></tr>
+              <Numbers o={o} /></tr>
           ))}
-        </Table>
+        </Table>}
+        {t.direct?.length > 0 && <>
+          <h2 className="text-[20px] mt-8 mb-3">Called directly</h2>
+          <Table head={['Product, rule or flow', 'Calls', 'Errors', 'p50', 'p95', 'p99']}>
+            {t.direct.map((o: any) => (
+              <tr key={`${o.kind}${o.id}`}><Td>{o.name ? <Link href={directHref(o)} className="text-[#0f62fe] hover:underline">{o.name}</Link> : 'Deleted'}<div className="text-[12px] text-[#525252]">{DIRECT[o.kind]?.word || o.kind}</div></Td><Numbers o={o} /></tr>
+            ))}
+          </Table>
+        </>}
         <h2 className="text-[20px] mt-8 mb-3">By calling system</h2>
         <Table head={['Key', 'System', 'Calls', 'Errors']}>
           {t.keys.map((k: any) => <tr key={k.id}><Td>{k.name} <span className="font-mono text-[12px] text-[#525252]">{k.prefix}</span></Td><Td>{k.systemName || '—'}</Td><Td mono>{k.calls.toLocaleString()}</Td><Td mono>{k.errors}</Td></tr>)}

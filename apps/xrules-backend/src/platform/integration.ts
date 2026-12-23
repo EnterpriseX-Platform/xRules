@@ -57,7 +57,7 @@ async function loadInput(projectId: string, f: InputFrom): Promise<any> {
 }
 
 /** One decision: input from the body, a Data Set row or a SQL row; result optionally written back. */
-export async function decide(topicId: string, body: { input?: any; inputFrom?: InputFrom; writeBack?: WriteBack }, user: AuthUser) {
+export async function decide(topicId: string, body: { input?: any; inputFrom?: InputFrom; writeBack?: WriteBack }, user: AuthUser, caller: { ip?: string; ua?: string } = {}) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
   if (!t) throw new NotFoundError('Product');
   await (body.writeBack ? assertEdit(t.projectId, user, 'integration') : assertProjectAccess(t.projectId, user));   // writing into another system is integration work
@@ -65,16 +65,17 @@ export async function decide(topicId: string, body: { input?: any; inputFrom?: I
   const wb = checkWriteBack(body.writeBack);
   if (wb) { try { assertWritable(await resolveBySlug(t.projectId, wb.connection), wb.table); } catch (e: any) { throw new ValidationError(e.message); } }
   const input = body.inputFrom ? { ...(await loadInput(t.projectId, body.inputFrom)), ...(body.input || {}) } : (body.input || {});
-  const { runTopic } = await import('./topic-run.js');
+  const { runTopic } = await import('./topic-run.js'); const { keepDecision } = await import('./decision-record.js');
   const traceId = newTraceId();
   const decidedAt = new Date().toISOString();
-  const t0 = Date.now();
-  const r: any = await runTopic(t.id, input, { serve: true, run: { projectId: t.projectId, userId: user.userId } }).catch(async e => { await (await import('./served.js')).recordRefusal(e, { topicId: t.id, input, ms: Date.now() - t0 }); throw e; });
+  // kept under the trace id as well: that is what the row written back holds, and an outcome may be sent for it
+  const { answer: r, executionId } = await keepDecision({ topicId: t.id, projectId: t.projectId, input, caller: { ...caller, requestId: traceId } },
+    () => runTopic(t.id, input, { serve: true, run: { projectId: t.projectId, userId: user.userId } }) as Promise<any>);
   // the release that answered (unit release live in this environment), else the project's live version name
   const version = r.release?.name || await liveVersion(t.projectId);
   let written = 0;
-  if (wb) written = await writeDecisions(t.projectId, wb, [{ input, output: r.output, trace: r.trace, traceId, topic: t.name, version, decidedAt, status: 'DECIDED' }]);
-  return { traceId, version, ...(r.release && { release: r.release }), decidedAt, input, output: r.output, trace: r.trace, written };
+  if (wb) written = await writeDecisions(t.projectId, wb, [{ input, output: r.output, trace: r.trace, traceId, executionId, topic: t.name, version, decidedAt, status: 'DECIDED' }]);
+  return { traceId, version, ...(r.release && { release: r.release }), decidedAt, input, output: r.output, trace: r.trace, written, executionId };
 }
 
 // ---------------------------------------------------------------- rules deployment to a database

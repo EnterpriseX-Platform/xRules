@@ -3,6 +3,7 @@
 // The source is pluggable: "store" reads xRules' own tables; "loki" reads a Loki that the
 // shipper below fills (only when XRULES_LOKI_URL is set). The browser never talks to Loki.
 import { prisma } from '../config/database.js';
+import { LIVE_SQL } from './decision-record.js';
 import { projectScope } from './scope.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
@@ -35,7 +36,7 @@ const reasonOf = (o: string, fi: string) => `COALESCE(NULLIF(${o}->>'reason','')
 const F = `($2::timestamptz AT TIME ZONE 'UTC')`, T = `($3::timestamptz AT TIME ZONE 'UTC')`;
 const eventsSql = (all = false) => `
   SELECT e.id, 'decision'::text AS kind, e."createdAt" AS at,
-    COALESCE(r.slug, f.slug, '${NONE}') AS rule, COALESCE(t.name, '${NONE}') AS topic, COALESCE(t.product, '${NONE}') AS product,
+    COALESCE(r.slug, f.slug, t.name, '${NONE}') AS rule, COALESCE(t.name, '${NONE}') AS topic, COALESCE(t.product, '${NONE}') AS product,
     COALESCE(e.lineage->>'arm', CASE WHEN e."targetType" = 'challenger' THEN 'challenger' ELSE 'champion' END) AS arm,
     COALESCE(e.environment, 'default') AS environment, '${NONE}'::text AS run, NULL::text AS run_name,
     e.status::text AS status, e.status::text = 'FAILED' AS error, e.duration AS ms,
@@ -45,7 +46,7 @@ const eventsSql = (all = false) => `
     LEFT JOIN rules r ON r.id = e."ruleId" LEFT JOIN flows f ON f.id = e."flowId"
     LEFT JOIN topics t ON t.id = COALESCE(r."topicId", f."topicId", e.lineage->>'topicId')
   WHERE ${all ? 'COALESCE(r."projectId", f."projectId", e."projectId") IS NOT NULL' : 'COALESCE(r."projectId", f."projectId", e."projectId") = ANY($1)'} AND e."createdAt" >= ${F} AND e."createdAt" < ${T}
-    AND e."targetType" IS DISTINCT FROM 'test'
+    AND ${LIVE_SQL}
   UNION ALL
   SELECT * FROM (
     SELECT br.id, 'simulation'::text AS kind,
@@ -65,13 +66,15 @@ const eventsSql = (all = false) => `
     WHERE ${all ? 'TRUE' : 'b."projectId" = ANY($1)'} AND br.status <> 'PENDING' AND b."createdAt" < ${T} AND COALESCE(b."finishedAt", now() AT TIME ZONE 'UTC') >= ${F}
   ) s WHERE s.at >= ${F} AND s.at < ${T}
   UNION ALL
-  -- live product decisions taken while a champion / challenger experiment ran, with the arm that answered
+  -- live product decisions taken while a champion / challenger experiment ran, with the arm that answered: those without an execution
+  -- of their own (of before, or one that could not be written); the others are above, with their arm
   SELECT d.id, 'decision'::text, d."createdAt", COALESCE(x.name, '${NONE}'), COALESCE(t.name, '${NONE}'), COALESCE(t.product, '${NONE}'),
     d.arm, 'experiment'::text, '${NONE}'::text, NULL::text,
     CASE WHEN d.error IS NULL THEN 'SUCCESS' ELSE 'FAILED' END, d.error IS NOT NULL, d.ms,
     COALESCE(d.outcome, CASE WHEN d.error IS NOT NULL THEN 'error' ELSE 'ok' END), COALESCE(d.result, '${NONE}'), x."projectId"
   FROM experiment_decisions d JOIN experiments x ON x.id = d."experimentId" LEFT JOIN topics t ON t.id = x."topicId"
-  WHERE ${all ? 'TRUE' : 'x."projectId" = ANY($1)'} AND d."createdAt" >= ${F} AND d."createdAt" < ${T}`;
+  WHERE ${all ? 'TRUE' : 'x."projectId" = ANY($1)'} AND d."createdAt" >= ${F} AND d."createdAt" < ${T}
+    AND NOT EXISTS (SELECT 1 FROM executions k WHERE k.id = d."executionId")`;
 
 function where(q: ExploreQuery, params: any[]) {
   const parts: string[] = [];
@@ -258,7 +261,7 @@ export async function event(kind: string, id: string, user: AuthUser) {
     if (e) {
     const topicId = (e.rule as any)?.topicId ?? (e.flow as any)?.topicId ?? (e.lineage as any)?.topicId;
     await guard(e.rule?.projectId || e.flow?.projectId || e.projectId || '', await topicProduct(topicId), user);
-    return { kind, id, at: e.createdAt, name: e.rule?.name || e.flow?.name, input: e.input, output: e.output, error: e.error, ms: e.duration, trace: e.trace, findings: e.findings, executionPage: true };
+    return { kind, id, at: e.createdAt, name: e.rule?.name || e.flow?.name || (topicId ? (await prisma.topic.findUnique({ where: { id: topicId }, select: { name: true } }))?.name : undefined), input: e.input, output: e.output, error: e.error, ms: e.duration, trace: e.trace, findings: e.findings, executionPage: true };
     }
   }
   if (kind === 'decision') {

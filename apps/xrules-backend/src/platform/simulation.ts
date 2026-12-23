@@ -182,7 +182,7 @@ async function streamSource(projectId: string, src: any, page: number, onPage: (
       const rows: any[] = await prisma.$queryRawUnsafe(`SELECT e.id, e."createdAt" AS at, e.input, e.output FROM executions e
         LEFT JOIN rules r ON r.id = e."ruleId" LEFT JOIN flows f ON f.id = e."flowId"
         WHERE COALESCE(r."topicId", f."topicId", e.lineage->>'topicId') = $1 AND e."createdAt" >= $2 AND e."createdAt" < $3 AND e.status::text = 'SUCCESS'
-          AND e."targetType" IS DISTINCT FROM 'test' AND e."ruleId" IS NULL ${after ? `AND (e."createdAt", e.id) > ($5, $6)` : ''}
+          AND e."targetType" IS DISTINCT FROM 'test' AND e."targetType" IS DISTINCT FROM 'challenger' AND e."ruleId" IS NULL ${after ? `AND (e."createdAt", e.id) > ($5, $6)` : ''}
         ORDER BY e."createdAt", e.id LIMIT $4`, src.topicId, since, until, page, ...(after ? [after.at, after.id] : []));
       if (!rows.length) return base;
       after = { at: rows[rows.length - 1].at, id: rows[rows.length - 1].id };
@@ -206,7 +206,7 @@ async function sourceSample(projectId: string, src: any, n = 2000): Promise<{ ro
   if (src.kind === 'file') total = (await fileBytes(String(src.fileId), projectId)).rows;
   if (src.kind === 'traffic') {
     const r: any[] = await prisma.$queryRawUnsafe(`SELECT count(*)::int AS n FROM executions e LEFT JOIN rules r ON r.id = e."ruleId" LEFT JOIN flows f ON f.id = e."flowId"
-      WHERE COALESCE(r."topicId", f."topicId", e.lineage->>'topicId') = $1 AND e."createdAt" >= $2 AND e."createdAt" < $3 AND e.status::text = 'SUCCESS' AND e."targetType" IS DISTINCT FROM 'test' AND e."ruleId" IS NULL`,
+      WHERE COALESCE(r."topicId", f."topicId", e.lineage->>'topicId') = $1 AND e."createdAt" >= $2 AND e."createdAt" < $3 AND e.status::text = 'SUCCESS' AND e."targetType" IS DISTINCT FROM 'test' AND e."targetType" IS DISTINCT FROM 'challenger' AND e."ruleId" IS NULL`,
       src.topicId, new Date(new Date(src.until).getTime() - src.days * 864e5), new Date(src.until));
     total = r[0]?.n ?? 0;
   }

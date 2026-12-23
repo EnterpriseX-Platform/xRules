@@ -16,7 +16,8 @@ import * as exp from '../platform/experiments.js';
 import * as topics from '../platform/topics.js';
 import { notApprovedYet } from '../platform/units.js';
 import { runTopic } from '../platform/topic-run.js';
-import { inMode, keepWhatRuns, recordRefusal } from '../platform/served.js';
+import { inMode, keepWhatRuns } from '../platform/served.js';
+import { recordDecision } from '../platform/decision-record.js';
 import { executeRule } from '../services/execute.service.js';
 import { journey } from '../platform/journey.js';
 import { invalidateGateway, routes } from '../platform/gateway-flow.js';
@@ -245,7 +246,7 @@ test('what a product names and nobody holds: its own rules, the rules it calls, 
 // ---------------------------------------------------------------- a circle
 test('a circle inside a flow step or a script keeps its code, and the refused call is recorded', async () => {
   const each = (ref: string) => ({ source: `return await DR.solve("${ref}", input)` }); await publish('shared', each('back')); rule('back', null, each('shared')); await publish('back'); const loops = (e: any) => { assert.equal(e.code, 'CALL_LOOP', e.message); return true; };
-  await assert.rejects(call(), loops); await callers.flow(); await call().then(() => assert.fail('no answer expected'), async e => { loops(e); await recordRefusal(e, { topicId: 't1', input: {}, ms: 1 }); }); assert.equal(db('execution').filter(x => x.status === 'FAILED' && x.targetType === 'topic').length, 1);
+  await assert.rejects(call(), loops); await callers.flow(); await call().then(() => assert.fail('no answer expected'), async e => { loops(e); await recordDecision({ failed: e, topicId: 't1', projectId: 'p1', input: {}, ms: 1 }); }); assert.equal(db('execution').filter(x => x.status === 'FAILED' && x.targetType === 'topic').length, 1);
 });
 
 // ---------------------------------------------------------------- a challenger that uses what the product does not hold

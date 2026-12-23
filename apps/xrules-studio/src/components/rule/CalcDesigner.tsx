@@ -22,6 +22,7 @@ import { LookupTable } from '@/components/rule/LookupTable';
 import { TableLine, KIND_NAME } from '@/components/rule/TableLine';
 import { SplitLine } from '@/components/rule/SplitLine';
 import { evalTable, formulaAsTable, newTable, tableSummary, tableWords, type RuleTable } from '@/lib/ruleTables';
+import { GrowBox } from './GrowBox';
 import { lineToFormula, lineToTable, loadLines, nameLine as named, noteOf, setAt, setNote, type CalcLine as Line } from './calcLines';
 import { readPath, withValues } from './caseValues';
 import { EditText, FIELD } from './EditText';
@@ -54,7 +55,9 @@ const toN = (x: any) => (typeof x === 'number' ? x : x === '' || x == null || ty
 const listOf = (a: any[]): any[] => (Array.isArray(a[0]) && a.length === 2 && typeof a[1] === 'string' && isNaN(toN(a[1])) ? a[0].map((x: any) => x?.[a[1]]) : a.flat(Infinity));
 const nums = (a: any[]) => listOf(a).map(toN).filter((n: number) => !isNaN(n));
 /** cmd+A / ctrl+A selects the whole box (the app's own shortcuts never take it from a text box). */
-const selectAllKey = (e: React.KeyboardEvent<HTMLInputElement>) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); e.stopPropagation(); e.currentTarget.select(); return true; } return false; };
+/** FIELD without its height and size of text, which the growing box sets itself */
+const TEXT = FIELD.replace(/\b(h-8|px-2|text-\[14px\]) /g, '');
+const selectAllKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); e.stopPropagation(); e.currentTarget.select(); return true; } return false; };
 const txt = (v: any) => (v === null || v === undefined ? '' : v instanceof Date ? v.toISOString().slice(0, 10).replace(/-/g, '') : String(v));
 const cnt = (n: any, d = 1) => { const x = Number(n); return n === undefined || n === null || n === '' || isNaN(x) ? d : Math.max(0, Math.floor(x)); };
 // same functions the engine uses
@@ -148,7 +151,7 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
   const gone = useLocalRemove<Line>(l => l.id || '');
   const [adding, setAddingWord] = useState<{ i: number; error?: string } | null>(null);
   const [focus, setFocus] = useState(-1);
-  const refs = useRef<(HTMLInputElement | null)[]>([]);
+  const refs = useRef<(HTMLTextAreaElement | null)[]>([]);
   // the values the lines are worked out with: the open case, or own ones typed over it
   const oc = useOpenCase(rule.topicId, rule.id); const [typed, setTyped] = useState<Record<string, any> | null>(null); const [showValues, setShowValues] = useState(false);
   const sample = useMemo(() => withValues(oc.values, typed), [oc.values, typed]);
@@ -160,7 +163,7 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
   // "Add word" before it becomes a project word, so text glued by mistake never becomes a word
   const isWord = (p: string) => vocab.some(x => x.path === p);
   const nameOf = (l: Line) => (!l.name ? '' : isWord(l.name) ? label(l.name) : l.label || l.name);
-  const resultRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const resultRefs = useRef<(HTMLTextAreaElement | null)[]>([]);
   const [focusResult, setFocusResult] = useState<number | null>(null);
   useEffect(() => { if (focusResult === null) return; const el = resultRefs.current[focusResult]; if (el) { el.focus(); setFocusResult(null); } }, [focusResult, lines.length]);
   const addLine = () => { emit(ls => [...ls, { name: '', expr: '' }]); setFocusResult(latest.current.length - 1); };
@@ -277,7 +280,7 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
   const values = <InputFields title="" label={label} fields={used.map(name => ({ name, type: term(name)?.type === 'text' ? 'string' : 'number' }))} value={given} onChange={setTyped} />;
   const hasValues = Object.keys(sample).length > 0; const words = terms.map(t => ({ path: t.path, term: t.term }));
   const worth = (l: Line, i: number) => { const v = results[i]?.ok ? results[i].value : undefined; return v === undefined ? '' : showValue(typeof v === 'number' ? Math.round(v * 1e6) / 1e6 : v, term(l.name)); };
-  const inProduct = !!rule.topicId;
+  const inProduct = !!rule.topicId; const hasNotes = lines.some(l => !!noteOf(l));   // without a note the formulas get the room
 
   const line = (l: Line, i: number) => {
     const n = i + 1; const also = l.name ? tm.alsoSetBy(l.name) : null; const isSplit = l.table?.kind === 'split';
@@ -295,15 +298,15 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
           <ResultName index={i} inputRef={el => { resultRefs.current[i] = el; }} missing={!l.name && !!l.expr.trim()} name={nameOf(l)} onDone={t => nameLine(i, t)} onFocus={() => setFocus(i)} />
           <span aria-hidden className="shrink-0 px-1 text-[16px] text-[#525252]">=</span>
           {plain ? <div className="relative flex-1 min-w-0">
-            <input ref={el => { refs.current[i] = el; }} aria-label={`Formula ${n}`} title={draft?.i === i ? undefined : toLabels(l.expr, terms) || undefined}
+            <GrowBox ref={el => { refs.current[i] = el; }} aria-label={`Formula ${n}`} title={draft?.i === i ? undefined : toLabels(l.expr, terms) || undefined}
               onFocus={() => { setFocus(i); setDraft({ i, text: toLabels(latest.current[i]?.expr || '', terms) }); }}
               onMouseDown={() => setOffer(null)}
               onBlur={e => { setOffer(null); caret.current = { i, pos: e.currentTarget.selectionStart ?? e.currentTarget.value.length }; setDraft(d => (d?.i === i ? null : d)); }}
               role="combobox" aria-autocomplete="list" aria-expanded={offer?.i === i} aria-controls={offer?.i === i ? `fx-${i}` : undefined} aria-activedescendant={offer?.i === i && offer.s && offer.s.hi >= 0 ? `fx-${i}-${offer.s.hi}` : undefined}
               onKeyDown={e => { if (selectAllKey(e) || offerKey(e, i)) return; if (e.key === 'Enter') { e.preventDefault(); if (i === latest.current.length - 1) addLine(); else setFocusResult(i + 1); } }}
-              className={`${FIELD} !h-10 !text-[15px] group-focus-within:pr-[88px] ${l.name && !l.expr.trim() ? 'border-b-2 border-[#da1e28]' : ''}`}
+              box={`min-h-10 pl-2 py-2.5 text-[15px] leading-5 ${readOnly ? 'pr-2' : 'pr-2 group-focus-within:pr-[88px]'}`} className={`${TEXT} ${l.name && !l.expr.trim() ? 'border-b-2 border-[#da1e28]' : ''}`}
               value={draft?.i === i ? draft.text : toLabels(l.expr, terms)} placeholder="monthly payment ÷ monthly income × 100"
-              onChange={e => { const v = e.target.value; setDraft({ i, text: v }); emit(ls => setAt(ls, i, { expr: toPaths(v, terms) })); offerAt(i, v, e.target.selectionStart ?? v.length); }} />
+              onText={(v, el) => { setDraft({ i, text: v }); emit(ls => setAt(ls, i, { expr: toPaths(v, terms) })); offerAt(i, v, el.selectionStart ?? v.length); }} />
             {offer?.i === i && !readOnly && <div id={`fx-${i}`} role="listbox" aria-label="Fields and functions" className="absolute left-0 top-full z-30 w-[360px] max-w-full max-h-[280px] overflow-y-auto bg-white shadow-[0_2px_6px_rgba(0,0,0,.3)] text-[14px]">
               {offer.s?.items.map((o, k) => <button key={`${o.kind}${o.also || o.label}`} id={`fx-${i}-${k}`} type="button" role="option" aria-selected={k === offer.s!.hi} tabIndex={-1} title={o.hint} onMouseDown={e => { e.preventDefault(); if (e.button === 0) takeOffer(o); }}
                 className={`w-full min-h-9 px-3 py-1.5 flex items-baseline gap-3 text-left hover:bg-[#e8e8e8] ${k === offer.s!.hi ? 'bg-[#e0e0e0]' : ''}`}><span className="flex-1 min-w-0 break-words">{o.label}</span><span className="shrink-0 text-[12px] text-[#525252]">{o.kind === 'Field' ? 'Data' : o.also}</span></button>)}
@@ -314,7 +317,7 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
           </div> : <span className="flex-1 min-w-0 truncate px-2 text-[14px] text-[#525252]">{l.table ? KIND_NAME[l.table.kind] : 'Lookup table'}</span>}
           {note && !noteOpen && <span className="shrink-0 text-[13px]" title={note}><span className="st st-attn !mr-0"><span aria-hidden className="st-mark" /><span className="sr-only">{note}</span></span></span>}
           <span className="w-24 shrink-0 text-right text-[14px] tabular-nums text-[#161616] truncate" title={shown ? `${nameOf(l)} = ${l.table ? tableSummary(l.table, label) : wordsInline(l.expr, label, terms.map(t => t.path))} = ${shown}` : undefined}>{shown}</span>
-          <div className="flex-[0.35_1_0px] min-w-[64px]"><EditText value={noteOf(l)} aria-label={`Note, line ${n}`} title={noteOf(l) || undefined} placeholder={readOnly ? undefined : 'Note'}
+          <div className={hasNotes ? 'flex-[0.35_1_0px] min-w-[64px]' : 'w-14 shrink-0'}><EditText value={noteOf(l)} aria-label={`Note, line ${n}`} title={noteOf(l) || undefined} placeholder={readOnly ? undefined : 'Note'}
             className={`${FIELD} !h-10 truncate placeholder:text-transparent group-hover:placeholder:text-[#6f6f6f] group-focus-within:placeholder:text-[#6f6f6f]`} onDone={t => emit(ls => setNote(ls, i, t))} /></div>
           {!readOnly && <MenuButton label={`Change line ${n}`} className="h-8 w-8 shrink-0 flex items-center justify-center text-[#161616] hover:bg-[#e8e8e8] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 aria-expanded:opacity-100"
             items={() => [
@@ -364,12 +367,12 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
 
 /** The result's name: typed freely (cmd+A selects it), read on leaving the box or Enter; shows the saved name
  *  again when the saved name changes and the box is not being typed in. */
-function ResultName({ index, name, onDone, inputRef, missing, onFocus }: { index: number; name: string; onDone: (text: string) => void; inputRef?: (el: HTMLInputElement | null) => void; missing?: boolean; onFocus?: () => void }) {
+function ResultName({ index, name, onDone, inputRef, missing, onFocus }: { index: number; name: string; onDone: (text: string) => void; inputRef?: (el: HTMLTextAreaElement | null) => void; missing?: boolean; onFocus?: () => void }) {
   const [text, setText] = useState<string | null>(null);
   return (
-    <input ref={inputRef} aria-label={`Result ${index + 1}`} aria-invalid={missing || undefined} className={`${FIELD} !h-10 !w-[180px] shrink-0 !text-[15px] !text-[#0f62fe] ${missing ? 'border-b-2 border-[#da1e28]' : ''}`} title={text === null ? name || undefined : undefined}
-      value={text ?? name} placeholder="Result" onFocus={() => { setText(name); onFocus?.(); }} onChange={e => setText(e.target.value)}
+    <span className="block w-[200px] shrink-0"><GrowBox ref={inputRef} aria-label={`Result ${index + 1}`} aria-invalid={missing || undefined} className={`${TEXT} !text-[#0f62fe] ${missing ? 'border-b-2 border-[#da1e28]' : ''}`} title={text === null ? name || undefined : undefined}
+      value={text ?? name} placeholder="Result" onFocus={() => { setText(name); onFocus?.(); }} onText={t => setText(t)}
       onKeyDown={e => { if (selectAllKey(e)) return; if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } if (e.key === 'Escape') { setText(name); } }}
-      onBlur={() => { const t = text; setText(null); if (t !== null && t.trim() !== name) onDone(t); }} />
+      onBlur={() => { const t = text; setText(null); if (t !== null && t.trim() !== name) onDone(t); }} /></span>
   );
 }

@@ -159,7 +159,7 @@ function RuleHead({ rule, projectId, topic, now, readOnly, mayEdit, maySubmit, t
     window.history.length > 1 ? window.history.back() : (window.location.href = browserPath('/'));
   } });
   const refused = erase.error ? `${rule.name} was not deleted: ${String((erase.error as any).message)}` : lock.error ? String((lock.error as any).message) : null;
-  const a = 'text-[#0f62fe] hover:underline'; const submits = maySubmit && !pending;
+  const a = 'text-[#0f62fe] hover:underline'; const submits = maySubmit && !pending && !['published', 'archived'].includes(st);   // an approved rule without a draft has nothing to submit
   return (<>
     <PageHead
       title={<span className="flex flex-wrap items-baseline gap-x-2 text-[20px] leading-7 break-words">
@@ -179,7 +179,7 @@ function RuleHead({ rule, projectId, topic, now, readOnly, mayEdit, maySubmit, t
       // a rule of a product is submitted with the product, after its changes are looked at; any other goes on its own
       primary={rule.topicId
         ? submits && <Link href={`/p/${projectId}/topics/${rule.topicId}?step=approval`} className="h-10 px-4 inline-flex items-center text-[14px] whitespace-nowrap bg-[#0f62fe] text-white hover:bg-[#0353e9] hover:no-underline">Review and submit</Link>
-        : (maySubmit || pending) && <GoLive submitLabel={/SCORECARD|MODEL/.test(String(rule.type).toUpperCase()) ? 'Submit for validation' : 'Submit for approval'} targetType="rule" targetId={rule.id} reviewState={rule.reviewState} onPublish={() => publish.mutate()} publishing={publish.isPending} disabled={rule.locked} invalidate={[['rule', rule.id]]} />}
+        : (submits || pending) && <GoLive submitLabel={/SCORECARD|MODEL/.test(String(rule.type).toUpperCase()) ? 'Submit for validation' : 'Submit for approval'} targetType="rule" targetId={rule.id} reviewState={rule.reviewState} onPublish={() => publish.mutate()} publishing={publish.isPending} disabled={rule.locked} invalidate={[['rule', rule.id]]} />}
       tabs={[{ key: 'definition', label: 'Edit' }, { key: 'test', label: 'Test' }, { key: 'versions', label: 'History' }]} tab={tab} onTab={k => onTab(k as RuleTab)} />
     {refused && <div className="mb-4" role="alert"><Notice kind="error">{refused}</Notice></div>}
     {discard && <Modal title="Discard draft" danger onClose={() => setDiscard(false)} onSubmit={() => drop.mutate()} submitLabel={drop.isPending ? 'Discarding' : 'Discard draft'} submitDisabled={drop.isPending} error={drop.error ? String((drop.error as any).message) : null}>

@@ -13,6 +13,7 @@ const fits = (row: any, where: any): boolean => Object.entries(where || {}).ever
   if (k === 'AND') return (Array.isArray(w) ? w : [w]).every((x: any) => fits(row, x));
   if (k === 'NOT') return !(Array.isArray(w) ? w : [w]).some((x: any) => fits(row, x));
   if (k === 'project' && w && typeof w === 'object') return fits(db('project').find(p => p.id === row.projectId) || {}, w.is || w);
+  if ((k === 'rule' || k === 'flow') && w && typeof w === 'object') { const x = db(k).find(r => r.id === row[`${k}Id`]); return !!x && fits(x, w.is || w); }
   if (k === 'workspace' && w?.members?.some) return db('workspaceMember').some(m => m.workspaceId === row.workspaceId && fits(m, w.members.some));
   if (k === 'workspace' && w?.projects?.some) return db('project').some(p => p.workspaceId === row.workspaceId && fits(p, w.projects.some));
   if (k.includes('_') && w && typeof w === 'object' && !(k in row)) return fits(row, w);                 // compound key

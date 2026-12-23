@@ -26,7 +26,7 @@ export async function home(user: AuthUser) {
     (await import('../services/governance.service.js')).pending('_all', user),
     prisma.reviewRequest.findMany({ where: { projectId: { in: ids }, OR: [{ submittedById: user.userId }, { submittedById: null, submittedBy: me }] }, orderBy: { createdAt: 'desc' }, take: 8 }),
     itIds.length ? prisma.dataRequest.findMany({ where: { projectId: { in: itIds }, deletedAt: null, status: 'OPEN' }, orderBy: { createdAt: 'asc' }, take: 20 }) : [],
-    !itIds.length ? [] : prisma.execution.findMany({ where: { OR: [{ rule: { projectId: { in: itIds } } }, { flow: { projectId: { in: itIds } } }], status: 'FAILED' as any, createdAt: { gte: new Date(Date.now() - 7 * 864e5) } }, orderBy: { createdAt: 'desc' }, take: 10, select: { id: true, error: true, createdAt: true, ruleId: true, flowId: true, rule: { select: { name: true, projectId: true } }, flow: { select: { name: true, projectId: true } } } }).catch(() => []),
+    !itIds.length ? [] : prisma.execution.findMany({ where: { OR: [{ rule: { projectId: { in: itIds } } }, { flow: { projectId: { in: itIds } } }, { projectId: { in: itIds } }], status: 'FAILED' as any, createdAt: { gte: new Date(Date.now() - 7 * 864e5) } }, orderBy: { createdAt: 'desc' }, take: 10, select: { id: true, error: true, createdAt: true, ruleId: true, flowId: true, projectId: true, lineage: true, rule: { select: { name: true, projectId: true } }, flow: { select: { name: true, projectId: true } } } }).catch(() => []),
   ]);
   const idsOf = (tt: string) => Array.from(new Set(failing.filter(f => f.targetType === tt).map(f => f.targetId!)));
   const [frules, fflows] = await Promise.all([prisma.rule.findMany({ where: { id: { in: idsOf('rule') } }, select: { id: true, name: true, type: true, topicId: true, library: true, outputSchema: true } }), prisma.flow.findMany({ where: { id: { in: idsOf('decision_flow') } }, select: { id: true, name: true, kind: true, topicId: true } })]);
@@ -65,6 +65,9 @@ export async function home(user: AuthUser) {
   // a move that waits for approval is with the approver now
   const moving = new Set(pend.rows.filter(r => r.targetType === 'release_promote').map(r => r.targetId));
   const fixSessions = await endedFixSessions(user, ps, pname);
+  // a product called by its id: the failed call names it, whether or not it is among those above
+  const called = (errors as any[]).filter(e => !e.ruleId && !e.flowId).map(e => e.lineage?.topicId).filter(Boolean);
+  const calledProducts = new Map(called.length ? (await prisma.topic.findMany({ where: { id: { in: called } }, select: { id: true, name: true } })).map(t => [t.id, t.name]) : []);
   return {
     fixSessions,
     libraryBehind: behind.map(b => ({ ...b, project: pname.get(b.projectId) })),
@@ -76,7 +79,7 @@ export async function home(user: AuthUser) {
     myRequests: mine.map(r => ({ id: r.id, title: r.title, status: r.status, projectId: r.projectId, project: pname.get(r.projectId), createdAt: r.createdAt, decidedAt: r.decidedAt, decisionNote: r.decisionNote })),
     dataRequests: requests.map(d => ({ ...d, project: pname.get(d.projectId) })),
     myDataRequests: waiting.map(d => ({ id: d.id, term: d.term, note: d.note, projectId: d.projectId, project: pname.get(d.projectId), createdAt: d.createdAt })),
-    apiErrors: (errors as any[]).map(e => ({ id: e.id, error: e.error, at: e.createdAt, name: e.rule?.name || e.flow?.name, projectId: e.rule?.projectId || e.flow?.projectId, kind: e.ruleId ? 'rule' : 'flow', targetId: e.ruleId || e.flowId })),
+    apiErrors: (errors as any[]).map(e => ({ id: e.id, error: e.error, at: e.createdAt, name: e.rule?.name || e.flow?.name || calledProducts.get(e.lineage?.topicId), projectId: e.rule?.projectId || e.flow?.projectId || e.projectId, kind: e.ruleId ? 'rule' : e.flowId ? 'flow' : 'product', targetId: e.ruleId || e.flowId || e.lineage?.topicId })),
   };
 }
 

@@ -373,6 +373,8 @@ export async function executeRule(ruleId: string, input: any, context: any, user
   });
 }
 async function executeRuleIn(rule: any, input: any, context: any, user: AuthUser, { rule: inline, definition, words, filled, by }: Handed) {
+  // no caller calls a rule here: it is a step of what keeps the decision (a flow, a bulk run), or somebody's try
+  const targetType = by || isServing() ? 'step' : 'test';
   // a topic run hands over the definition it works with; settings are filled for the product this run is for
   if (definition) rule = { ...rule, definition };
   // called by a served run (a flow, a script, a bulk run): the published version, never the working copy
@@ -447,7 +449,7 @@ async function executeRuleIn(rule: any, input: any, context: any, user: AuthUser
 
     const execution = await prisma.execution.create({
       data: {
-        ruleId: rule.id,
+        targetType, ruleId: rule.id,
         ruleVersion: rule.version,
         input: input as object,
         output: (output ?? undefined) as object,
@@ -480,7 +482,7 @@ async function executeRuleIn(rule: any, input: any, context: any, user: AuthUser
 
     const failed = await prisma.execution.create({
       data: {
-        ruleId: rule.id,
+        targetType, ruleId: rule.id,
         ruleVersion: rule.version,
         input: input as object,
         status: 'FAILED',

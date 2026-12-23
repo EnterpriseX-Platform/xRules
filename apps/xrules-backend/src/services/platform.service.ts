@@ -7,6 +7,7 @@ import { randomUUID } from 'crypto';
 import axios from 'axios';
 import { prisma } from '../config/database.js';
 import { env } from '../config/env.js';
+import { DECISIONS, ofProjects } from '../platform/decision-record.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 
 const AUDIT = 'platform-audit';
@@ -45,8 +46,8 @@ export async function overview() {
   ]);
   // decisions of every kind (not only API-key calls), open alerts and the newest operator actions, for the overview
   const [decisions24, failed24, openAlerts] = await Promise.all([
-    prisma.execution.count({ where: { createdAt: { gte: since(86_400_000) } } }),
-    prisma.execution.count({ where: { createdAt: { gte: since(86_400_000) }, status: { not: 'SUCCESS' } as any } }),
+    prisma.execution.count({ where: { ...DECISIONS, createdAt: { gte: since(86_400_000) } } }),
+    prisma.execution.count({ where: { ...DECISIONS, createdAt: { gte: since(86_400_000) }, status: { not: 'SUCCESS' } as any } }),
     prisma.alertEvent.count({ where: { status: 'FIRING' } as any }).catch(() => 0),
   ]);
   const recent = (await auditList()).slice(0, 8);
@@ -65,7 +66,7 @@ export async function tenant(code: string) {
   const [members, projects, keys, calls24] = await Promise.all([
     prisma.workspaceMember.count({ where: { workspaceId: w.id } }), prisma.project.count({ where: { workspaceId: w.id, NOT: { name: { startsWith: '_' } } } }),
     prisma.apiKey.count({ where: { workspaceId: w.id, active: true } }),
-    prisma.execution.count({ where: { createdAt: { gte: since(86_400_000) }, apiKeyId: { not: null }, OR: [{ rule: { project: { workspaceId: w.id } } }, { flow: { project: { workspaceId: w.id } } }] } }),
+    prisma.project.findMany({ where: { workspaceId: w.id }, select: { id: true } }).then(ps => prisma.execution.count({ where: { createdAt: { gte: since(86_400_000) }, apiKeyId: { not: null }, ...ofProjects(ps.map(p => p.id)) } })),
   ]);
   return { teams: (((w.settings as any)?.access?.teams || []) as any[]).map((t: any) => ({ id: t.id, name: t.name })), code: w.slug, name: w.name, description: w.description, status: w.suspended ? 'Suspended' : 'Active', owner: owner?.user.email || null, createdAt: w.createdAt,
     quotas: { maxUsers: s.quotas?.maxUsers ?? null, maxProjects: s.quotas?.maxProjects ?? null, maxCallsPerDay: s.quotas?.maxCallsPerDay ?? null },

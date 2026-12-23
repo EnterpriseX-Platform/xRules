@@ -9,9 +9,8 @@ import { canOpen, deeper, resolveRef, type Run } from './scope.js';
 import { rehearsing } from './reach-out.js';
 import { callerLineage, callerText, inMode, isServing, NotPublishedError, REFUSALS, runMode, type FailedStep } from './served.js';
 import { enterCall, UnknownReferenceError } from './call-chain.js';
+import { productIn, sampledTrace, underRecord } from './decision-record.js';
 import { AppError } from '../utils/errors.js';
-
-const TRACE_SAMPLE = Number(process.env.XRULES_TRACE_SAMPLE ?? 0.1);
 
 // ---- artifact cache: published flow graph by flow id → { version, graph }
 const artifactCache = new Map<string, { at: number; version: number; graph: any; slug: string; name: string; projectId: string; kind: string; id: string }>();
@@ -48,12 +47,6 @@ export const callsFrom = (run: Run & { projectId: string }, trace: TraceStep[]) 
   },
 });
 
-/** One line per step for a sampled-out run: no data values, only the step, its status, time and how many rows it read or wrote. */
-function stepSummary(t: TraceStep): any {
-  const o: any = (t as any).output;
-  const n = o && typeof o === 'object' ? [o.rows, o.written].find(v => typeof v === 'number') : undefined;
-  return { id: t.nodeId, label: t.label, k: t.kind, s: t.status, ms: t.ms, ...(n !== undefined ? { n } : {}), ...((t as any).note ? { note: (t as any).note } : {}) };
-}
 export interface RunResult { output: any; trace: TraceStep[]; ms: number; version: number; flowId: string; executionId?: string; error?: string;
   /** a served decision that was refused: the code (STEP_FAILED, NOT_PUBLISHED) and the steps that are the reason */
   failure?: { code: string; details?: FailedStep[] };
@@ -65,10 +58,10 @@ export interface RunResult { output: any; trace: TraceStep[]; ms: number; versio
  * graph / workingGraph: a step of a served product whose flow comes from the live release, or was never published while
  * approval is off. Only this graph is taken from there: the run stays a served one, so what it calls is approved.
  */
-export async function runArtifact(projectId: string, slugOrId: string, input: any, o: { version?: number; draft?: boolean; graph?: any; workingGraph?: boolean; subflow?: boolean; userId?: string | null; depth?: number; record?: { onlyFailures?: boolean; targetType: string; operationId?: string; bulkRunId?: string; requestId?: string; apiKeyId?: string; forceTrace?: boolean; ip?: string; ua?: string } } = {}): Promise<RunResult> {
+export async function runArtifact(projectId: string, slugOrId: string, input: any, o: { version?: number; draft?: boolean; graph?: any; workingGraph?: boolean; subflow?: boolean; userId?: string | null; depth?: number; record?: { /** the items of one request share this: Monitor counts them as one call */ call?: string; targetType: string; operationId?: string; bulkRunId?: string; requestId?: string; apiKeyId?: string; forceTrace?: boolean; ip?: string; ua?: string } } = {}): Promise<RunResult> {
   const art = await loadFlow(projectId, slugOrId, { version: o.version, draft: o.draft || o.workingGraph, graph: o.graph });
   if (!(await canOpen(art.projectId, o.userId))) throw new UnknownReferenceError('Flow', slugOrId);   // as one that does not exist
-  const trace: TraceStep[] = [];
+  const trace: TraceStep[] = []; const recordId = o.record && cuid();
   const t0 = Date.now();
   let output: any; let error: string | undefined; let failure: RunResult['failure']; let text: string | undefined;
   try {
@@ -78,30 +71,28 @@ export async function runArtifact(projectId: string, slugOrId: string, input: an
     const m = o.draft || runMode() === 'draft' ? 'draft' : 'served';
     const run = { projectId: home, userId: o.userId ?? undefined, depth: o.depth };
     const { solve, callFlow } = callsFrom(run, trace);
-    output = await enterCall({ kind: 'flow', id: art.id, name: art.name }, () => inMode(m, () => runFlow(art.graph, input, solve, { ...run, trace, callFlow })));
+    const work = () => enterCall({ kind: 'flow', id: art.id, name: art.name }, () => inMode(m, () => runFlow(art.graph, input, solve, { ...run, trace, callFlow })));
+    output = await (recordId ? underRecord(recordId, work) : work());
   } catch (e: any) {
     error = e?.message || String(e); text = callerText(e);
     if (e instanceof AppError && REFUSALS.has(e.code)) failure = { code: e.code, ...(e.details?.length && { details: e.details as FailedStep[] }) };
   }
   const ms = Date.now() - t0;
   let executionId: string | undefined;
-  if (o.record && (error || !o.record.onlyFailures)) {
+  if (o.record) {
     const findings = output && Array.isArray(output.findings) ? output.findings : (output?.body && Array.isArray(output.body.findings) ? output.body.findings : null);
     const failed = !!error || (output && (output.passed === false || output.body?.passed === false));
-    const keepTrace = o.record.forceTrace || failed || (findings?.length ?? 0) > 0 || trace.some(t => t.status !== 'ok') || Math.random() < TRACE_SAMPLE;
     // the product the flow decided for (a gateway's Product decision step), so logs and Explore can group by product
-    const topicId = trace.find((t: any) => t.output?.topicId)?.output?.topicId;
     const lin = output?.lineage ?? output?.body?.lineage;
-    const lineage = { ...(lin || {}), ...(topicId && { topicId }), ...callerLineage(error, text) };
+    const lineage = { ...(lin || {}), ...productIn(trace), ...(o.record.call && { call: o.record.call }), ...callerLineage(error, text) };
     const ex = await prisma.execution.create({ data: {
-      flowId: art.id, flowVersion: art.version, input: input ?? {}, output: output ?? undefined,
+      id: recordId, flowId: art.id, flowVersion: art.version, input: input ?? {}, output: output ?? undefined,
       findings: findings ?? undefined, lineage: Object.keys(lineage).length ? lineage : undefined,
       status: error ? 'FAILED' : 'SUCCESS', error, duration: ms,
       environment: process.env.XRULES_ENV || null,
       targetType: o.record.targetType, operationId: o.record.operationId, bulkRunId: o.record.bulkRunId, requestId: o.record.requestId,
       apiKeyId: o.record.apiKeyId, ipAddress: o.record.ip, userAgent: o.record.ua,
-      trace: keepTrace ? (trace as any) : ({ summary: trace.map(t => stepSummary(t)) } as any),
-      traceFull: keepTrace,
+      ...sampledTrace(trace, o.record.forceTrace || failed || (findings?.length ?? 0) > 0),
     } });
     executionId = ex.id;
   }
@@ -117,12 +108,12 @@ const fingerprint = (out: any) => {
 async function maybeChallenger(projectId: string, flowId: string, input: any, champion: any, championExecutionId: string | undefined, o: any) {
   if (rehearsing()) return;                                                     // its run would be kept as one of a real call
   if (o.draft || o.record?.targetType === 'challenger' || (!o.record && !o.subflow)) return;
-  if (o.record?.onlyFailures) return;                                          // an item of a batch: no champion row to compare with
+  if (o.record?.call) return;                                                  // an item of a batch: a second run of each would double the work of one request
   const f = await prisma.flow.findUnique({ where: { id: flowId }, select: { challenger: true } });
   const c: any = f?.challenger;
   if (!c || (c.until && new Date(c.until) < new Date()) || Math.random() >= Number(c.sampleRate ?? 0.1)) return;
   // runs after the champion already answered; never changes the response
-  const r = await runArtifact(projectId, flowId, input, { ...(c.draft ? { draft: true } : { version: c.version }), userId: o.userId, depth: deeper({ depth: o.depth }).depth });
+  const r = await underRecord(null, () => runArtifact(projectId, flowId, input, { ...(c.draft ? { draft: true } : { version: c.version }), userId: o.userId, depth: deeper({ depth: o.depth }).depth }));
   await prisma.execution.create({ data: {
     flowId, flowVersion: r.version, input: input ?? {}, output: r.output ?? undefined, status: r.error ? 'FAILED' : 'SUCCESS', error: r.error, duration: r.ms,
     targetType: 'challenger', lineage: { championExecutionId, same: !r.error && fingerprint(r.output) === fingerprint(champion), champion: JSON.parse(fingerprint(champion)), challenger: JSON.parse(fingerprint(r.output)) } as any,

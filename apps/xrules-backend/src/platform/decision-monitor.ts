@@ -15,7 +15,7 @@ import {
   flatten, inputOf, answer, scoreOf, num, psi, verdict, pickKeyFields, isBad, MISSING, OTHER,
 } from './drift.js';
 
-const LIVE_TARGETS = ['operation', 'release', 'trigger'];
+const LIVE_TARGETS = ['operation', 'release', 'trigger', 'topic', 'decision_flow'];   // through a published API, a release's environment, an event, by the product's id, by the flow's name
 const WM_KEY = 'decision-monitor-watermark';
 const HOUR = 3600_000;
 const floorHour = (d: Date) => new Date(Math.floor(d.getTime() / HOUR) * HOUR);
@@ -341,11 +341,11 @@ export async function recordOutcomes(workspaceId: string, items: OutcomeIn[], ke
   if (!Array.isArray(items) || !items.length) throw new ValidationError('Send decisionId, outcome and date (or a list under "outcomes")');
   if (items.length > 1000) throw new ValidationError('At most 1,000 outcomes per call');
   const ids = items.map(i => String(i?.decisionId || '')).filter(Boolean);
-  const ex = await prisma.$queryRawUnsafe<any[]>(`SELECT e.id, e."requestId" AS req, e."createdAt" AS at, e.input, e.output, COALESCE(e.lineage->>'topicId', f."topicId") AS topic, p."workspaceId" AS ws, p.id AS project, e."operationId" AS op, o."specId" AS spec
-    FROM executions e LEFT JOIN flows f ON f.id = e."flowId" LEFT JOIN projects p ON p.id = f."projectId" LEFT JOIN api_operations o ON o.id = e."operationId"
+  const ex = await prisma.$queryRawUnsafe<any[]>(`SELECT e.id, e."requestId" AS req, e."createdAt" AS at, e.input, e.output, COALESCE(e.lineage->>'topicId', f."topicId") AS topic, p."workspaceId" AS ws, p.id AS project, e."operationId" AS op, o."specId" AS spec, e.lineage->>'call' AS call
+    FROM executions e LEFT JOIN flows f ON f.id = e."flowId" LEFT JOIN projects p ON p.id = COALESCE(f."projectId", e."projectId") LEFT JOIN api_operations o ON o.id = e."operationId"
     WHERE e.id = ANY($1) OR e."requestId" = ANY($1)`, ids);
   const byId = new Map<string, any>(); for (const e of ex) byId.set(e.id, e);
-  const byReq = new Map<string, any>(); for (const e of ex) if (e.req) byReq.set(e.req, e);
+  const byReq = new Map<string, any>(); for (const e of ex) if (e.req && !e.call) byReq.set(e.req, e);   // the items of a batch share a request id: each is named by its own
   const byApi = !!(key?.specIds?.length || key?.operationIds?.length);
   const results: { decisionId: string; status: 'stored' | 'not_found' | 'invalid'; error?: string }[] = [];
   for (const it of items) {

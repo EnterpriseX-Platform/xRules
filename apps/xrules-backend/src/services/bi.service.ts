@@ -2,10 +2,14 @@
 // Backed by the Execution table (every solve gets logged with apiKey + correlation).
 import { prisma } from '../config/database.js';
 import { assertWorkspaceAccess } from './_access.js';
+import { inputsVisible } from './access.service.js';
+import { visibleProjectIds, type TenantCtx } from '../middleware/tenant.js';
+import { DECISIONS, ofProjects } from '../platform/decision-record.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 interface ListOpts {
   workspaceId: string;
+  tenant: TenantCtx;
   ruleIds?: string[];
   correlationIds?: string[];
   apiKeyIds?: string[];
@@ -18,32 +22,27 @@ interface ListOpts {
   fields?: string[];
 }
 
-export async function listAudits(opts: ListOpts, user: AuthUser) {
+/** Which decisions: those of the projects this person can open, whether a rule, a flow or a product called by its id answered. */
+async function chosen(opts: ListOpts, user: AuthUser): Promise<any> {
   await assertWorkspaceAccess(opts.workspaceId, user, 'read');
-
-  const where: any = {
-    rule: { project: { workspaceId: opts.workspaceId } },
-  };
-
+  const where: any = { AND: [...DECISIONS.AND, ofProjects(await visibleProjectIds(user.userId, opts.tenant))] };
   if (opts.ruleIds?.length) where.ruleId = { in: opts.ruleIds };
   if (opts.correlationIds?.length) where.id = { in: opts.correlationIds };
   if (opts.apiKeyIds?.length) where.apiKeyId = { in: opts.apiKeyIds };
-  if (opts.dateGte || opts.dateLte) {
-    where.createdAt = {};
-    if (opts.dateGte) where.createdAt.gte = new Date(opts.dateGte);
-    if (opts.dateLte) where.createdAt.lte = new Date(opts.dateLte);
-  }
+  if (opts.dateGte || opts.dateLte) where.createdAt = { ...(opts.dateGte && { gte: new Date(opts.dateGte) }), ...(opts.dateLte && { lte: new Date(opts.dateLte) }) };
   if (opts.status?.length) where.status = { in: opts.status.map(s => s.toUpperCase()) };
-  if (opts.tags?.length) {
-    where.rule = { ...where.rule, tags: { hasSome: opts.tags } };
-  }
+  if (opts.tags?.length) where.AND.push({ OR: [{ rule: { tags: { hasSome: opts.tags } } }, { flow: { tags: { hasSome: opts.tags } } }] });
+  return where;
+}
 
+export async function listAudits(opts: ListOpts, user: AuthUser) {
+  const where = await chosen(opts, user);
   const take = Math.min(opts.pageSize || 100, 1000);
   const args: any = {
     where,
     take: take + 1,
     orderBy: { createdAt: 'desc' },
-    include: { rule: { select: { id: true, name: true, slug: true, alias: true, tags: true } } },
+    include: { rule: { select: { id: true, name: true, slug: true, alias: true, tags: true } }, flow: { select: { id: true, name: true, slug: true } } },
   };
   if (opts.after) {
     args.cursor = { id: opts.after };
@@ -52,7 +51,13 @@ export async function listAudits(opts: ListOpts, user: AuthUser) {
 
   const rows = await prisma.execution.findMany(args);
   const hasMore = rows.length > take;
-  const data = rows.slice(0, take);
+  const data: any[] = rows.slice(0, take);
+  const topicOf = (e: any): string | undefined => e.lineage?.topicId;
+  const ids = [...new Set(data.map(topicOf).filter(Boolean))] as string[];
+  const products = new Map(ids.length ? (await prisma.topic.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })).map(t => [t.id, t]) : []);
+  // what went in is shown to those who may see it, as on the page of the call; asked once for each rule, flow or product
+  const keyOf = (e: any) => `${e.ruleId || ''}:${e.flowId || ''}:${topicOf(e) || ''}`; const seen = new Map<string, boolean>();
+  for (const e of data) if (!seen.has(keyOf(e))) seen.set(keyOf(e), await inputsVisible(user, e));
 
   // Optional field selection
   const project = (e: any) => {
@@ -60,8 +65,9 @@ export async function listAudits(opts: ListOpts, user: AuthUser) {
       id: e.id, ruleId: e.ruleId, ruleVersion: e.ruleVersion, status: e.status,
       duration: e.duration, environment: e.environment, apiKeyId: e.apiKeyId,
       createdAt: e.createdAt.toISOString(), rule: e.rule,
+      flowId: e.flowId ?? null, flow: e.flow ?? null, product: products.get(topicOf(e) || '') ?? null,
     };
-    if (!opts.fields || opts.fields.includes('inputData')) base.input = e.input;
+    if (!opts.fields || opts.fields.includes('inputData')) { if (seen.get(keyOf(e))) base.input = e.input; else base.inputHidden = true; }
     if (!opts.fields || opts.fields.includes('outputData')) base.output = e.output;
     if (e.error) base.error = e.error;
     return base;
@@ -75,24 +81,12 @@ export async function listAudits(opts: ListOpts, user: AuthUser) {
 }
 
 export async function countAudits(opts: ListOpts, user: AuthUser) {
-  await assertWorkspaceAccess(opts.workspaceId, user, 'read');
-  const where: any = { rule: { project: { workspaceId: opts.workspaceId } } };
-  if (opts.ruleIds?.length) where.ruleId = { in: opts.ruleIds };
-  if (opts.dateGte || opts.dateLte) {
-    where.createdAt = {};
-    if (opts.dateGte) where.createdAt.gte = new Date(opts.dateGte);
-    if (opts.dateLte) where.createdAt.lte = new Date(opts.dateLte);
-  }
-  return { count: await prisma.execution.count({ where }) };
+  return { count: await prisma.execution.count({ where: await chosen(opts, user) }) };
 }
 
 export async function deleteAudits(ids: string[], user: AuthUser, workspaceId: string) {
   await assertWorkspaceAccess(workspaceId, user, 'admin');
-  const r = await prisma.execution.deleteMany({
-    where: {
-      id: { in: ids },
-      rule: { project: { workspaceId } },
-    },
-  });
+  const own = (await prisma.project.findMany({ where: { workspaceId }, select: { id: true } })).map(p => p.id);
+  const r = await prisma.execution.deleteMany({ where: { id: { in: ids }, ...ofProjects(own) } });
   return { deleted: r.count };
 }

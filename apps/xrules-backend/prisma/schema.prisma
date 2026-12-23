@@ -901,6 +901,7 @@ model Execution {
   @@index([targetType, createdAt])
   @@index([environment, createdAt])
   @@index([status, createdAt])
+  @@index([projectId, createdAt])
   @@map("executions")
 }
 
@@ -1412,6 +1413,8 @@ model Experiment {
 model ExperimentDecision {
   id           String   @id @default(cuid())
   experimentId String
+  /// the execution this decision is part of, so pages that read both count it once; empty for those of before
+  executionId  String?
   arm          String   // champion | challenger
   key          String?
   outcome      String?

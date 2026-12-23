@@ -8,6 +8,8 @@ import { NotFoundError, UnauthorizedError } from '../utils/errors.js';
 import { assertProjectAccess } from '../services/_access.js';
 import { keyReaches, keyToRun } from '../services/apikeys.service.js';
 import * as x from '../platform/experiments.js';
+import { keepDecision } from '../platform/decision-record.js';
+import { newRequestId } from '../platform/runner.js';
 
 const ok = (res: any, data: any, status = 200) => res.status(status).json({ success: true, data });
 const h = (fn: (req: any, res: any) => Promise<any>, status = 200) => async (req: any, res: any, next: any) => { try { ok(res, await fn(req, res), status); } catch (e) { next(e); } };
@@ -26,9 +28,10 @@ r.post('/reviews/:reviewId/decide', authMiddleware, h(req => x.approve(req.param
 r.post('/:id/remove', authMiddleware, h(req => x.remove(req.params.id, req.user)));
 
 /** Decide API, mounted at /api/v1: POST /topics/:topicId/decide { input, key? } with X-API-Key or a sign-in token.
- *  Answers with the topic's output and which side (champion / challenger) answered. */
+ *  Answers with the topic's output and which side (champion / challenger) answered. The decision is known by execution_id beside the
+ *  answer and by X-Execution-Id, which a refused call has too, as on a published API. */
 export const decideRoutes = Router();
-decideRoutes.post('/topics/:topicId/decide', h(async (req, res) => {
+decideRoutes.post('/topics/:topicId/decide', async (req: any, res: any, next: any) => { try {
   // who calls comes first, and a product out of their reach is not found: the answer never tells that an id exists
   let apiKeyId: string | undefined; let reaches: (projectId: string) => Promise<boolean>;
   if (req.headers['x-api-key']) { const k = await keyToRun(req, res); apiKeyId = k.keyId; reaches = pid => keyReaches(k, pid); }
@@ -42,7 +45,8 @@ decideRoutes.post('/topics/:topicId/decide', h(async (req, res) => {
   if (!t || !(await reaches(t.projectId))) throw new NotFoundError('Product');
   const b = req.body || {};
   const input = b.input && typeof b.input === 'object' ? b.input : b;
-  const t0 = Date.now();
-  const out = await x.decide(t.id, input, { key: b.key ? String(b.key) : undefined }).catch(async e => { await (await import('../platform/served.js')).recordRefusal(e, { topicId: t.id, input, ms: Date.now() - t0, apiKeyId }); throw e; });
-  return { ...out.output, _experiment: out.experiment };
-}));
+  const requestId = String(req.headers['x-request-id'] || '') || newRequestId(); res.setHeader('X-Request-Id', requestId);
+  const { answer, executionId } = await keepDecision({ topicId: t.id, projectId: t.projectId, input, caller: { apiKeyId, requestId, ip: req.ip, ua: req.headers['user-agent'] } },
+    () => x.decide(t.id, input, { key: b.key ? String(b.key) : undefined }), id => res.setHeader('X-Execution-Id', id));
+  res.json({ success: true, data: { ...answer.output, _experiment: answer.experiment }, ...(executionId && { execution_id: executionId }) });
+} catch (e) { next(e); } });

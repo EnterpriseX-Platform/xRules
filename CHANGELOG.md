@@ -48,9 +48,15 @@ All notable changes to XRules will be documented in this file. The format follow
 - Help in the user menu shows the user guide, with contents and search. "help" can no longer be an organization code. **Upgrading:** an image of the Studio needs `docs/user-guide.md` when it is built
 - One word for one thing on every page and in messages: data field, outcome, live settings, product. Release units and model versions show state words instead of codes
 - `setup.sh`, `dev.sh` and `stop.sh` set up, start and stop the whole system on a developer's machine; the backend looks for the database on port 5461 by default
+- **Every live decision leaves one record.** A product decided by its id left one only when it was refused; now each answer is kept too, with its trace, versions, release and side of an experiment, and the caller gets the id (`execution_id`, `X-Execution-Id`; `executionIds` in `/batch`). **Upgrading:** the table of executions grows by one row for each such call and each item of a list, and there is no automatic clean-up; the migration `20261223110000_decision_record` adds a column and an index
+- A flow called by its own name leaves one record, of the flow. Before there was a second one on a rule of the project. `/bi/audit/v2` lists flows and products beside rules, only of projects the person can open, and hides the input from those who may not see it
+- API traffic shows what is called without a published API (products, rules and flows), and Overview counts those calls. A list of inputs is one call
+- An unknown page says "Page not found" in the look of the Studio, with a way back. A long formula wraps instead of being cut, and a rule with nothing to submit shows no Submit button
 
 ### Fixed
 
+- **The alerts on error rate and answer time never fired:** their query failed every time. They work, and watch all projects of the organization
+- A scorecard inside a decision was counted as a decision of its own in Explore and dashboards, and so was a decision of a running experiment
 - A simulation on the rules engine over an ordinary data set failed ("send rows or load a made-up dataset"): only generated data sets and uploaded files worked
 - A product with a table whose results are plain text and that also gives reasons or uses "or" groups could not be simulated ("no compiled result for …")
 - A product made from a template in a second project of an organization had no sample data

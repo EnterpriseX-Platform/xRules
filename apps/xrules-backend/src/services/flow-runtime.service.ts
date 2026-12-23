@@ -54,7 +54,7 @@ export interface TraceStep {
   input?: any; output?: any; note?: string; children?: TraceStep[];
 }
 const MAX_TRACE_VALUE = 4000;
-function clip(v: any): any {
+export function clip(v: any): any {
   if (v === undefined) return undefined;
   try { const s = JSON.stringify(v); return s.length > MAX_TRACE_VALUE ? { __truncated: true, preview: s.slice(0, MAX_TRACE_VALUE) } : v; } catch { return String(v); }
 }
@@ -871,7 +871,7 @@ export async function runFlow(graph: FlowGraph, input: any, solve: SolveFn, opts
         visited.delete(cur.id); step--; continue;
       }
       // a product that could not decide: the trace keeps its steps; its half-made answer goes nowhere
-      pushTrace(opts, cur, kind, t0, 'error', { note: err?.message, ...(err instanceof StepFailedError && { output: { ...(err.topicId && { topicId: err.topicId }), failedSteps: err.steps.map(s => s.step) }, ...(err.trace.length && { children: decisionSteps(err.trace) }) }) });
+      pushTrace(opts, cur, kind, t0, 'error', { note: err?.message, ...(err instanceof StepFailedError && { output: { ...(err.topicId && { topicId: err.topicId }), ...((err as any).experiment && { arm: (err as any).experiment.arm }), failedSteps: err.steps.map(s => s.step) }, ...(err.trace.length && { children: decisionSteps(err.trace) }) }) });
       // a step with an "If it fails" line goes there instead of stopping the flow
       const onErr = (childrenOf.get(cur.id) || []).find(c => c.sourceHandle === 'error');
       if (onErr && nodeById.get(onErr.target)) { ctx.error = { step: stepLabel(cur) || cur.id, message: callerText(err) }; cur = nodeById.get(onErr.target); continue; }

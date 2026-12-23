@@ -668,14 +668,12 @@ export async function decide(data: { projectId: string; env: string; product: st
   if ((slot.content.flows || []).some((f: any) => (f.graph?.nodes || []).some(sendsWhat))) await assertProjectAccess(p.id, user, 'write');
   const { runTopic } = await import('./topic-run.js');
   const releaseName = (await prisma.release.findUnique({ where: { id: releaseId }, select: { name: true } }))?.name || releaseId;
-  const t0 = Date.now(); let out: any = null; let failed: any = null;
+  const { keepDecision } = await import('./decision-record.js');
   // this environment's release, served as the API would: a failed step is an error, never a decision
-  try { out = (await servingPin.run({ environment: e.name, releaseId }, () => runTopic(t.id, input, { serve: true, scorecards: false, run: { projectId: p.id, userId: user.userId } }))).output; } catch (err: any) { failed = err; }
-  const error = failed ? String(failed?.message || failed) : null;
-  const ms = Date.now() - t0;
-  const ex = await prisma.execution.create({ data: { input, output: out ?? undefined, status: error ? 'FAILED' : 'SUCCESS', duration: ms, error, ...(failed?.trace && { trace: failed.trace, traceFull: true }), environment: e.name, targetType: 'release', lineage: { releaseId, release: releaseName, unit, arm, checksum: undefined } as any } }).catch(() => null);
-  if (failed) throw REFUSALS.has(failed.code) ? failed : new ValidationError(error!);
-  return { environment: e.name, releaseId, arm, output: out, environmentValues: used, ms, executionId: ex?.id || null };
+  const { answer, executionId, ms } = await keepDecision({ topicId: t.id, projectId: p.id, input, environment: e.name, targetType: 'release', lineage: { releaseId, release: releaseName, unit, arm } },
+    () => servingPin.run({ environment: e.name, releaseId }, () => runTopic(t.id, input, { serve: true, scorecards: false, run: { projectId: p.id, userId: user.userId } }) as Promise<any>))
+    .catch((err: any) => { throw REFUSALS.has(err?.code) ? err : new ValidationError(String(err?.message || err)); });
+  return { environment: e.name, releaseId, arm, output: answer.output, environmentValues: used, ms, executionId };
 }
 
 // ---------------------------------------------------------------------------------------------- overview

@@ -298,15 +298,15 @@ export async function compare(id: string, otherId: string, user: AuthUser) {
   return { changed: diff.length, counts, rows: diff };
 }
 
-/** Synchronous batch for the gateway: up to 1,000 items, run with limited concurrency. */
+/** Synchronous batch for the gateway: up to 1,000 items, run with limited concurrency. ids[k] is the record of item k. */
 export async function runBatch(projectId: string, flowId: string, items: any[], concurrency = 8, record?: NonNullable<Parameters<typeof runArtifact>[3]>['record']) {
-  const out: any[] = new Array(items.length); let i = 0;
+  const out: any[] = new Array(items.length); const ids: (string | null)[] = new Array(items.length).fill(null); let i = 0;
   await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, async () => {
     for (;;) { const k = i++; if (k >= items.length) return;
-      const r = await runArtifact(projectId, flowId, { params: {}, query: {}, body: items[k] }, { record });
+      const r = await runArtifact(projectId, flowId, { params: {}, query: {}, body: items[k] }, { record }); ids[k] = r.executionId ?? null;
       out[k] = r.error ? { error: r.callerText ?? r.error, ...(r.executionId && { executionId: r.executionId }), ...(r.failure && { code: r.failure.code, details: r.failure.details }) } : r.output?.__apiResponse ? r.output.body : r.output; }
   }));
-  return out;
+  return { results: out, ids };
 }
 
 /** Backtest: run the published version and the draft over the same past inputs, then compare. */

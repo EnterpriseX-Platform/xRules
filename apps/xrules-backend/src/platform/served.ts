@@ -230,13 +230,6 @@ export const asRowError = (e: any) => ({ error: callerText(e), code: e instanceo
 /** The caller's wording is kept with the execution when it differs from the error (GET /decisions/{id} answers with it). */
 export const callerLineage = (error: string | undefined, text: string | undefined) => (error && text && text !== error ? { callerText: text } : {});
 
-/** A refused decision on a path without a flow of its own (decide a product by id, decide from a database): kept with its steps. */
-export async function recordRefusal(e: any, x: { topicId: string; input: any; ms: number; apiKeyId?: string }) {
-  if (!REFUSALS.has(e?.code)) return;
-  const projectId = (await prisma.topic.findUnique({ where: { id: x.topicId }, select: { projectId: true } }).catch(() => null))?.projectId;
-  await prisma.execution.create({ data: { projectId, input: x.input ?? {}, status: 'FAILED', error: String(e.message), duration: Math.round(x.ms), environment: process.env.XRULES_ENV || null, targetType: 'topic', apiKeyId: x.apiKeyId,
-    lineage: { topicId: x.topicId, ...callerLineage(String(e.message), callerText(e)) }, trace: (e.trace || []) as any, traceFull: true } as any }).catch(() => {});
-}
 /** A plan as rule overrides: what each step runs, and nothing for a step that is left out. */
 export function planOverrides(p: ServedPlan | null): Record<string, any> {
   if (!p) return {};

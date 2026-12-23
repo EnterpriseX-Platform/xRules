@@ -8,7 +8,8 @@ import { parseSolverHeaders } from '../middleware/solverHeaders.js';
 import { assertWorkedOut, tryLocalExecutor, noUniqueMatch, engineHitPolicy, applyElseRow, shapeByHitPolicy, executeDmnLocally, reasonCatalogue, callerContext, engineSteps } from '../services/execute.service.js';
 import { evaluateTable, expandForEngine, usesGroupsOrReasons } from '../services/table-eval.js';
 import { runFlow } from '../services/flow-runtime.service.js';
-import { callsFrom } from '../platform/runner.js';
+import { callsFrom, newRequestId } from '../platform/runner.js';
+import { keepRow, productIn, sampledTrace, underRecord } from '../platform/decision-record.js';
 import { enterCall } from '../platform/call-chain.js';
 import { keyReach, keyRefusal } from '../services/apikeys.service.js';
 import { dispatch as dispatchWebhook } from '../services/webhooks.service.js';
@@ -44,18 +45,22 @@ function mayRun(req: Request, res: Response): boolean {
   return !no;
 }
 
+/** What every row of a rule call holds. The rows of one list share `call`: Monitor counts them as one call. */
+const ruleCall = (rule: any, input: any, apiKey: any, req: Request, call?: string) => ({ ruleId: rule.id, ruleVersion: rule.version, targetType: 'rule', input: (input || {}) as object, environment: process.env.XRULES_ENV || null,
+  ...(call && { lineage: { call } }), apiKeyId: apiKey?.keyId || null, ipAddress: req.ip, userAgent: req.headers['user-agent'] });
+
 // Single-row solve (extracted to share with bulk).
-async function solveOne(rule: any, input: any, context: any, headers: ReturnType<typeof parseSolverHeaders>, apiKey: any, req: Request) {
+async function solveOne(rule: any, input: any, context: any, headers: ReturnType<typeof parseSolverHeaders>, apiKey: any, req: Request, call?: string) {
   const startTime = Date.now();
-  try { return await solveRow(rule, input, context, headers, apiKey, req, startTime); } catch (e: any) {
+  try { return await solveRow(rule, input, context, headers, apiKey, req, startTime, call); } catch (e: any) {
     // a call without an answer is recorded too
     const error = String(e?.response?.data?.message || e?.message || e); const duration = Date.now() - startTime;
-    const failed = headers.audit ? await prisma.execution.create({ data: { ruleId: rule.id, ruleVersion: rule.version, input: (input || {}) as object, status: 'FAILED', error, duration, apiKeyId: apiKey?.keyId || null, ipAddress: req.ip, userAgent: req.headers['user-agent'] } }).catch(() => null) : null;
-    dispatchWebhook('execute.error', { executionId: failed?.id, ruleId: rule.id, ruleSlug: rule.slug, ruleVersion: rule.version, input, error, duration }, { workspaceId: rule.project.workspaceId, ruleId: rule.id });
+    const failed = headers.audit ? await keepRow({ ...ruleCall(rule, input, apiKey, req, call), status: 'FAILED', error, duration }) : null;
+    dispatchWebhook('execute.error', { executionId: failed ?? undefined, ruleId: rule.id, ruleSlug: rule.slug, ruleVersion: rule.version, input, error, duration }, { workspaceId: rule.project.workspaceId, ruleId: rule.id });
     throw e;
   }
 }
-async function solveRow(rule: any, input: any, context: any, headers: ReturnType<typeof parseSolverHeaders>, apiKey: any, req: Request, startTime: number) {
+async function solveRow(rule: any, input: any, context: any, headers: ReturnType<typeof parseSolverHeaders>, apiKey: any, req: Request, startTime: number, call?: string) {
   const strategy = headers.strategy || rule.strategy || 'STANDARD';
   const fullContext = {
     ...callerContext(context),
@@ -98,17 +103,7 @@ async function solveRow(rule: any, input: any, context: any, headers: ReturnType
   // Audit gate — skip Execution row if X-Audit=false.
   let executionId: string | undefined;
   if (headers.audit) {
-    const exec = await prisma.execution.create({
-      data: {
-        ruleId: rule.id, ruleVersion: rule.version,
-        input: (input || {}) as object, output: (output ?? undefined) as object,
-        status: 'SUCCESS', duration,
-        apiKeyId: apiKey?.keyId || null,
-        ipAddress: req.ip,
-        userAgent: req.headers['user-agent'],
-      },
-    });
-    executionId = exec.id;
+    executionId = await keepRow({ ...ruleCall(rule, input, apiKey, req, call), output: (output ?? undefined) as object, status: 'SUCCESS', duration }) ?? undefined;
   }
   // Webhook dispatch (fire-and-forget)
   dispatchWebhook('execute.success', {
@@ -142,7 +137,8 @@ router.post('/rules/:idOrAlias/v/:version/execute', apiKeyAuthMiddleware, async 
     const data = req.body?.data ?? req.body?.input;
     const isBulk = Array.isArray(data);
     if (isBulk) {
-      const results = await Promise.all(data.map((row: any) => inMode('served', () => solveOne(pinned, row, req.body?.context, headers, req.apiKey, req)).catch(rowError)));
+      const call = newRequestId();
+      const results = await Promise.all(data.map((row: any) => inMode('served', () => solveOne(pinned, row, req.body?.context, headers, req.apiKey, req, call)).catch(rowError)));
       res.json(results);
     } else {
       res.json(await inMode('served', () => solveOne(pinned, data, req.body?.context, headers, req.apiKey, req)));
@@ -164,7 +160,8 @@ router.post(['/rules/:id/execute', '/rules/:id/batch-execute'], apiKeyAuthMiddle
     if (batch && !Array.isArray(data)) throw new ValidationError('Body must be { "inputs": [ { "field": value } ] }');
     const isBulk = Array.isArray(data);
     if (isBulk) {
-      const results = await Promise.all(data.map((row: any) => inMode('served', () => solveOne(live, row, req.body?.context, headers, req.apiKey, req)).catch(rowError)));
+      const call = newRequestId();
+      const results = await Promise.all(data.map((row: any) => inMode('served', () => solveOne(live, row, req.body?.context, headers, req.apiKey, req, call)).catch(rowError)));
       res.json(results);
     } else {
       res.json(await inMode('served', () => solveOne(live, data, req.body?.context, headers, req.apiKey, req)));
@@ -185,61 +182,30 @@ router.post('/flows/:slug/execute', apiKeyAuthMiddleware, async (req: Request, r
     flow.graph = live.graph; flow.version = live.version;
     const startTime = Date.now();
     const input = req.body?.input ?? req.body ?? {};
-    const trace: any[] = [];
+    const trace: any[] = []; const id = newRequestId();
+    // the one record of this call, of the flow itself whatever rules it calls
+    const keep = (o: any) => keepRow({ id, flowId: flow.id, flowVersion: flow.version, targetType: 'decision_flow', input: input as object, ...o,
+      environment: process.env.XRULES_ENV || null, apiKeyId: req.apiKey?.keyId || null, ipAddress: req.ip, userAgent: req.headers['user-agent'] });
     // the key was checked against the flow: its steps run for the server, from the flow's own project
     const { solve, callFlow } = callsFrom({ projectId: flow.projectId }, trace);
-    const output = await enterCall({ kind: 'flow', id: flow.id, name: flow.name || flow.slug }, () => inMode('served', () => runFlow(flow.graph as any, input, solve, { projectId: flow.projectId, trace, callFlow }))).catch(async (e: any) => {
-      const lineage = { ...(e?.topicId && { topicId: e.topicId }), ...callerLineage(String(e?.message || e), callerText(e)) };
-      await prisma.execution.create({ data: { flowId: flow.id, flowVersion: flow.version, input: input as object, status: 'FAILED', error: String(e?.message || e), duration: Date.now() - startTime, trace: trace as any, traceFull: true,
-        ...(Object.keys(lineage).length && { lineage }), environment: process.env.XRULES_ENV || null, apiKeyId: req.apiKey?.keyId || null, ipAddress: req.ip, userAgent: req.headers['user-agent'] } as any }).catch(() => {});
+    const output = await underRecord(id, () => enterCall({ kind: 'flow', id: flow.id, name: flow.name || flow.slug }, () => inMode('served', () => runFlow(flow.graph as any, input, solve, { projectId: flow.projectId, trace, callFlow })))).catch(async (e: any) => {
+      const lineage = { ...(e?.topicId && { topicId: e.topicId }), ...productIn(trace), ...callerLineage(String(e?.message || e), callerText(e)) };
+      const kept = await keep({ status: 'FAILED', error: String(e?.message || e), duration: Date.now() - startTime, trace, traceFull: true, ...(Object.keys(lineage).length && { lineage }) });
+      if (kept) res.setHeader('X-Execution-Id', kept);
       throw e;
     });
     const duration = Date.now() - startTime;
 
-    // Decision flows that return findings are always recorded, so every verdict can be traced and replayed.
-    let executionId: string | undefined;
-    if (output && typeof output === 'object' && Array.isArray((output as any).findings)) {
-      const lineage = { flow: `${flow.slug}@${flow.version}`, ...((output as any).lineage || {}) };
-      (output as any).lineage = lineage;
-      const ex = await prisma.execution.create({
-        data: {
-          flowId: flow.id, flowVersion: flow.version,
-          input: input as object, output: output as object,
-          findings: (output as any).findings, lineage,
-          status: 'SUCCESS', duration,
-          environment: process.env.XRULES_ENV || null,
-          apiKeyId: req.apiKey?.keyId || null, ipAddress: req.ip, userAgent: req.headers['user-agent'],
-        },
-      });
-      executionId = ex.id;
-      (output as any).executionId = ex.id;
+    // A flow that returns findings or decides a product is always recorded, so the decision can be explained; any other when X-Audit asks for it.
+    const findings = output && typeof output === 'object' && Array.isArray((output as any).findings) ? (output as any).findings : undefined;
+    if (findings) (output as any).lineage = { flow: `${flow.slug}@${flow.version}`, ...((output as any).lineage || {}) };
+    const product = productIn(trace); let executionId: string | undefined;
+    if (findings || product.topicId || flow.topicId || parseSolverHeaders(req).audit) {
+      const lineage = { flow: `${flow.slug}@${flow.version}`, ...((output as any)?.lineage && typeof (output as any).lineage === 'object' ? (output as any).lineage : {}), ...product };
+      executionId = await keep({ output: (output ?? undefined) as object, findings, lineage, status: 'SUCCESS', duration, ...sampledTrace(trace, !!findings?.length || (output as any)?.passed === false) }) ?? undefined;
+      if (findings && executionId) (output as any).executionId = executionId;
     }
-
-    // Audit row in Execution table — flow runs are first-class executions.
-    const headers = parseSolverHeaders(req);
-    if (headers.audit) {
-      // Pick any rule the flow called as the audit anchor (best-effort)
-      const anchor = (flow.graph as any)?.nodes?.find((n: any) => (n.type || n.data?.kind) === 'ruleCall');
-      const anchorSlug = anchor?.data?.ruleSlug;
-      const anchorRule = anchorSlug
-        ? await prisma.rule.findFirst({ where: { OR: [{ slug: anchorSlug }, { alias: anchorSlug }], projectId: flow.projectId } })
-        : null;
-      if (anchorRule) {
-        await prisma.execution.create({
-          data: {
-            ruleId: anchorRule.id,
-            ruleVersion: anchorRule.version,
-            input: input as object,
-            output: output as object,
-            status: 'SUCCESS',
-            duration,
-            apiKeyId: req.apiKey?.keyId || null,
-            ipAddress: req.ip,
-            userAgent: req.headers['user-agent'],
-          },
-        });
-      }
-    }
+    if (executionId) res.setHeader('X-Execution-Id', executionId);
 
     dispatchWebhook('flow.success', {
       flowId: flow.id, flowSlug: flow.slug, flowVersion: flow.version,

@@ -12,7 +12,8 @@ import { makes, runTopic, topicSettings } from './topic-run.js';
 import { assertReach, type Run } from './scope.js';
 import { pickArm } from '../services/split.js';
 import { liveVersionOf, refOfVersion, stable, writeLive } from '../services/live-version.js';
-import { planOrNull } from './served.js';
+import { planOrNull, runMode } from './served.js';
+import { recordUnder } from './decision-record.js';
 import { readsBeyond } from './product-live.js';
 import { rehearse, rehearsing } from './reach-out.js';
 
@@ -200,9 +201,11 @@ export async function decide(topicId: string, input: any, o: { key?: string; arm
   const st = settingsOf(e);
   const output = { ...(r?.output || {}) };
   if (st.arm && !failed) output[st.arm] = arm === 'challenger' ? 'Challenger' : 'Champion';
-  if (!rehearsing()) db.experimentDecision.create({ data: { experimentId: e.id, arm, key: pick.key.slice(0, 200), outcome: output.outcome ?? null, result: output.decisionResult != null ? String(output.decisionResult) : null,
+  // a simulation, a try of a draft and a flow's challenger decide for no caller
+  const executionId = recordUnder();
+  if (!rehearsing() && runMode() !== 'draft' && executionId !== null) db.experimentDecision.create({ data: { experimentId: e.id, executionId, arm, key: pick.key.slice(0, 200), outcome: output.outcome ?? null, result: output.decisionResult != null ? String(output.decisionResult) : null,
     line: Number.isFinite(Number(read(output, st.line))) ? Number(read(output, st.line)) : null, ms: Date.now() - t0, error: failed ? String(failed?.message || failed) : undefined } }).catch(() => {});
-  if (failed) throw failed;   // as it is: which step failed travels to the caller
+  if (failed) throw (typeof failed === 'object' ? Object.assign(failed, { experiment: { id: e.id, arm } }) : failed);   // as it is: which step failed travels to the caller, and the record says which side it was
   return { output, trace: r.trace, experiment: { id: e.id, name: e.name, arm }, release: r?.release };
 }
 

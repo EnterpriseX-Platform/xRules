@@ -7,7 +7,7 @@ const r = Router();
 function parseListOpts(req: any) {
   const q = req.query;
   return {
-    workspaceId: req.tenant!.id,   // always the active tenant — never from the query
+    workspaceId: req.tenant!.id, tenant: req.tenant!,   // always the active tenant — never from the query
     ruleIds:        Array.isArray(q.ruleIds)        ? q.ruleIds        : (q.ruleIds        ? [q.ruleIds]        : undefined),
     correlationIds: Array.isArray(q.correlationIds) ? q.correlationIds : (q.correlationIds ? [q.correlationIds] : undefined),
     apiKeyIds:      Array.isArray(q.apiKeyIds)      ? q.apiKeyIds      : (q.apiKeyIds      ? [q.apiKeyIds]      : undefined),

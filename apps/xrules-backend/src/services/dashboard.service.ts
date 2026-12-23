@@ -1,6 +1,7 @@
 import { prisma } from '../config/database.js';
 import { ForbiddenError, NotFoundError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
+import { DECISIONS, ofProjects } from '../platform/decision-record.js';
 
 export async function getDashboard(workspaceSlug: string, user: AuthUser) {
   const workspace = await prisma.workspace.findUnique({ where: { slug: workspaceSlug } });
@@ -31,9 +32,9 @@ export async function getDashboard(workspaceSlug: string, user: AuthUser) {
     prisma.rule.count({ where: { projectId: { in: projectIds } } }),
     prisma.flow.count({ where: { projectId: { in: projectIds } } }),
     prisma.model.count({ where: { projectId: { in: projectIds } } }),
-    prisma.execution.count({ where: { rule: { projectId: { in: projectIds } } } }),
+    prisma.execution.count({ where: { ...ofProjects(projectIds), ...DECISIONS } }),
     prisma.execution.findMany({
-      where: { rule: { projectId: { in: projectIds } } },
+      where: { ...ofProjects(projectIds), ...DECISIONS },
       orderBy: { createdAt: 'desc' },
       take: 5,
       include: { rule: { select: { id: true, name: true, type: true } }, flow: { select: { name: true } } },
@@ -51,7 +52,7 @@ export async function getDashboard(workspaceSlug: string, user: AuthUser) {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const executionsToday = await prisma.execution.count({
-    where: { rule: { projectId: { in: projectIds } }, createdAt: { gte: today } },
+    where: { ...ofProjects(projectIds), ...DECISIONS, createdAt: { gte: today } },
   });
 
   return {

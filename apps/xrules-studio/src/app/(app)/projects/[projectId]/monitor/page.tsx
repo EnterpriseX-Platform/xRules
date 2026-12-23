@@ -24,7 +24,7 @@ export default function MonitorOverview() {
   const errors = apiErrorRows(home?.apiErrors || [], projectId);
   const items: { key: string; what: string; title: string; sub: string; href: string; bad?: boolean }[] = [
     ...o.alerts.map((a: any) => ({ key: `a${a.id}`, what: 'Alert', title: a.rule, sub: `${a.message} · since ${fmtTime(a.startedAt)}`, href: a.href || `${base}/alerts`, bad: true })),
-    ...errors.map(e => ({ key: `e${e.kind}${e.targetId}`, what: 'Failed calls', title: e.name || (e.kind === 'rule' ? 'Rule' : 'Flow'), href: `/p/${e.projectId}/${e.kind === 'rule' ? 'rules' : 'flows'}/${e.targetId}`, bad: true,
+    ...errors.map(e => ({ key: `e${e.kind}${e.targetId}`, what: 'Failed calls', title: e.name || (e.kind === 'rule' ? 'Rule' : e.kind === 'product' ? 'Product' : 'Flow'), href: `/p/${e.projectId}/${e.kind === 'rule' ? 'rules' : e.kind === 'product' ? 'topics' : 'flows'}/${e.targetId}`, bad: true,
       sub: [e.n > 1 && `${e.n} of the latest failures`, e.error || 'No message', fmtTime(e.at), all && nameOf(e.projectId)].filter(Boolean).join(' · ') })),
     ...o.slowOrFailing.map((x: any) => ({ key: `s${x.id}`, what: 'API', title: x.summary || x.name || x.spec || 'REST API', sub: `${n(x.errors)} errors in ${n(x.calls)} calls · 95% answered within ${n(Math.round(x.p95 || 0))} ms`, href: `${base}/traffic`, bad: x.calls && x.errors / x.calls > 0.05 })),
     ...o.connectionsDown.map((c: any) => ({ key: `c${c.id}`, what: 'Connection', title: c.name || c.slug, sub: c.lastTest?.error || 'Cannot be reached', href: all ? '/connections' : `/p/${projectId}/connections`, bad: true })),

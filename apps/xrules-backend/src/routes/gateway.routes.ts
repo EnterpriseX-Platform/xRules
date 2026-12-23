@@ -95,9 +95,10 @@ export const handler = async (req: Request, res: Response, next: any) => {
         const bad = items.findIndex((it: any) => !v(it));
         if (bad >= 0) return err(res, 400, 'INVALID_REQUEST', `items[${bad}] does not match the schema`, { details: fieldErrors(v.errors).map(d => ({ ...d, field: `items[${bad}].${d.field}` })) });
       }
-      const results = await servingPin.run({ environment: route.environment, releaseId: route.releaseId }, () => runBatch(route.projectId, route.flowId, items, 8,
-        { onlyFailures: true, targetType: 'operation', operationId: route.opId, requestId, apiKeyId: key.keyId, ip: req.ip, ua: req.headers['user-agent'] as string }));
-      return res.json({ count: results.length, results });
+      // every item is a decision of its own that can be named later; together they are one call
+      const { results, ids } = await servingPin.run({ environment: route.environment, releaseId: route.releaseId }, () => runBatch(route.projectId, route.flowId, items, 8,
+        { call: newRequestId(), targetType: 'operation', operationId: route.opId, requestId, apiKeyId: key.keyId, ip: req.ip, ua: req.headers['user-agent'] as string }));
+      return res.json({ count: results.length, results, executionIds: ids });
     }
 
     const idemKey = req.headers['idempotency-key'] as string | undefined;

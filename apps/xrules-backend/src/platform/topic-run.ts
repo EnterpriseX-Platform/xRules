@@ -8,6 +8,7 @@ import { callerText, failedSteps, inMode, runMode, runnable, REFUSALS, servedPla
 import { answering, asApproved, besideCopy, bringing, broughtReason, callsOthers, catalogueOf, settingRows, type Catalogue } from './product-live.js';
 import { assertReach, deeper, tooDeep, type Run } from './scope.js';
 import { rehearsing } from './reach-out.js';
+import { recordUnder } from './decision-record.js';
 
 const SYSTEM = { userId: '__system__', email: 'test@xrules', tenantId: '*', roles: ['OWNER'] } as any;
 const REASON_KEYS = new Set(['reasons', 'reason', 'reasonText', 'outcome', 'decisionResult', 'clear', 'setDecision', '_errors', '_trace', '_unknown']);
@@ -86,7 +87,7 @@ export async function runTopic(topicId: string, input: any, opts: ServeOptions &
   const res: any = await inMode(plan ? 'served' : 'draft', () => withDecisionDate(decisionDateIn(input) || set.decisionDate, () => runSteps(t, input, set, overrides, opts.cacheMs || 0, plan, opts.run)));
   if (plan) assertDecided(res.trace, t.id, release);
   // live decisions keep each library scorecard's own answer for the model validation report (never blocks the decision)
-  if (opts.serve && opts.scorecards !== false && !rehearsing()) import('./scorecard-results.js').then(m => m.recordScorecards(t.id, res.trace, release?.name)).catch(() => {});
+  if (opts.serve && plan && opts.scorecards !== false && !rehearsing() && recordUnder() !== null) import('./scorecard-results.js').then(m => m.recordScorecards(t.id, res.trace, release?.name)).catch(() => {});
   return release ? Object.assign(res, { release }) : res;
 }
 

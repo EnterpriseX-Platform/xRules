@@ -3,6 +3,7 @@ import { prisma } from '../config/database.js';
 import { NotFoundError, ForbiddenError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { parsePagination } from '../utils/pagination.js';
+import { DECISIONS, ofProjects } from '../platform/decision-record.js';
 
 export async function listExecutions(
   query: { rule_id?: string; status?: string; page?: string; limit?: string; q?: string; sort?: string; dir?: string; f?: string; project_id?: string },
@@ -15,7 +16,7 @@ export async function listExecutions(
   // always scoped first: the selected project, or (tenant-level page) every project the user can see in this tenant
   if (!tenant && !query.project_id) throw new ForbiddenError('Choose a project');
   const ids = query.project_id ? await (await import('../platform/scope.js')).projectScope(String(query.project_id), user) : await visibleProjectIds(user.userId, tenant!);
-  where.OR = [{ rule: { projectId: { in: ids } } }, { flow: { projectId: { in: ids } } }, { projectId: { in: ids } }];
+  Object.assign(where, ofProjects(ids), { AND: DECISIONS.AND });
 
   if (query.rule_id) {
     const rule = await prisma.rule.findUnique({
