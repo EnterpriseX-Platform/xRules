@@ -8,7 +8,8 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, projectsApi, releasesApi, rulesApi } from '@/lib/api';
 import { afterGoLive } from '@/lib/after-live';
-import { ageOf, casesOf, alsoTaken, approveLabel, approvedWords, dueOf, isVersion, contractRows, versionRows, withdrawnWords, nextAfter, notYet, rowsOf, sidesOf, tabAddress, tabOf, waitsFor, whenWords, type ReviewTab } from '@/lib/approvals';
+import { waited } from '@/lib/work-order';
+import { casesOf, alsoTaken, approveLabel, approvedWords, dueOf, isVersion, contractRows, versionRows, withdrawnWords, nextAfter, notYet, rowsOf, sidesOf, tabAddress, tabOf, waitsFor, whenWords, type ReviewTab } from '@/lib/approvals';
 import { usePerms, useCan } from '@/lib/perms';
 import { inProduct, mayOn } from '@/lib/review-area';
 import { useAuth } from '@/lib/store';
@@ -90,7 +91,7 @@ export default function ApprovalsPage() {
     { header: 'Decided on', width: '170px', priority: 2, type: 'date', value: r => r.decidedAt, cell: r => fmtTime(r.decidedAt) },
     { header: 'Reason', minWidth: 160, priority: 3, value: r => r.decisionNote, cell: r => <span title={r.decisionNote || undefined}>{r.decisionNote || '—'}</span> }, ...shared]
     : [change, ...shared,
-      { header: 'Age', width: '112px', priority: 1, type: 'number', value: r => (Date.now() - +new Date(r.createdAt)) / 36e5, cell: r => ageOf(r.createdAt) },
+      { header: 'Waiting', width: '120px', priority: 1, type: 'number', value: r => (Date.now() - +new Date(r.createdAt)) / 36e5, cell: r => waited(r.createdAt) },
       ...(list.some(r => r.hasEvidence !== undefined) ? [{ header: 'Evidence', width: '170px', priority: 3, value: (r: any) => evidenceOf(r) || 'None', cell: (r: any) => (evidenceOf(r) ? <span title="As it was when it was sent">{evidenceOf(r)}</span> : '—') }] : []),
       ...(list.some(r => r.due || r.dueAt) ? [{ header: 'Due', width: '130px', priority: 1, type: 'date' as const, value: (r: any) => r.due || r.dueAt, cell: (r: any) => { const d = dueOf(r); return !d ? '—' : <span title={fmtTime(r.due || r.dueAt)}>{d.late ? <span className="text-[#a2191f]">{d.words}</span> : d.words}</span>; } }] : []),
       { header: 'Status', width: '130px', priority: 0, cell: r => <StateOf r={r} /> },
@@ -101,7 +102,7 @@ export default function ApprovalsPage() {
       <PageHead title="Approvals" tab={tab} onTab={setTab}
         tabs={[{ key: 'me', label: 'For me', count: listKnown && feedKnown ? counts.me : undefined }, { key: 'waiting', label: 'All waiting', count: listKnown ? counts.waiting : undefined }, { key: 'decided', label: 'Decided' }]} />
       {openId && listKnown && !open && <div className="mb-4"><Notice>This request is not in this list</Notice></div>}
-      <GroupedList key={tab} listKey="approvals" defaultSort={tab === 'decided' ? { col: 'Decided on', dir: 'desc' } : { col: 'Age', dir: 'desc' }} groupDefault={org && tab !== 'decided' ? 'project' : 'none'} isLoading={!known} activeId={last.current}
+      <GroupedList key={tab} listKey="approvals" defaultSort={tab === 'decided' ? { col: 'Decided on', dir: 'desc' } : { col: 'Waiting', dir: 'desc' }} groupDefault={org && tab !== 'decided' ? 'project' : 'none'} isLoading={!known} activeId={last.current}
         rows={list.map((r: any) => ({ ...r, name: r.title, project: org ? pname(r.projectId) : null, owner: r.submittedBy, updatedAt: r.createdAt, status: stateOf(r) }))}
         emptyText={tab === 'me' ? 'Nothing waits for you' : tab === 'waiting' ? 'No changes waiting' : 'No decisions yet'}
         emptyCta={tab === 'me' && counts.waiting ? <Btn kind="tertiary" onClick={() => setTab('waiting')}>Show all waiting ({counts.waiting})</Btn> : undefined}

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { patchQuery } from './address';
-import { casesHref, fieldsOff, openRun, runBefore, runsShown, sinceBefore, sinceText, type CaseRun } from './test-runs';
+import { casesHref, failingWithoutRun, fieldsOff, openRun, runBefore, runsShown, sinceBefore, sinceText, type CaseRun } from './test-runs';
 
 const run = (id: string, targetId: string, passes: Record<string, boolean> | null, o: Partial<CaseRun> = {}): CaseRun => {
   const rs = passes && Object.entries(passes).map(([k, pass]) => ({ id: k, name: `Case ${k}`, pass })); const failed = rs ? rs.filter(r => !r.pass).length : 0;
@@ -34,4 +34,9 @@ test('the open run: the first failing by name, the one in the address, or none',
 test('fields that do not match, worst first', () => assert.deepEqual(fieldsOff({ a: [3, 3], b: [2, 3], c: [0, 3] }).map(x => x[0]), ['c', 'b']));
 test('changing the address keeps the other keys', () => {
   assert.equal(patchQuery('tests.sort=When&open=a', { open: 'topic:b', kind: null }), 'tests.sort=When&open=topic%3Ab'); assert.equal(patchQuery('open=a', { open: '' }), '');
+});
+test('a product whose saved cases fail is listed though nobody ran them together', () => {
+  const t = (id: string, pass: number, ran = 2) => ({ id, name: id, tests: { total: 2, pass, run: ran } });
+  const found = failingWithoutRun([t('gold', 0), t('bronze', 0), t('iron', 2), t('tin', 0, 0)], all);
+  assert.deepEqual(found.map(r => [r.targetId, r.failed, r.total]), [['bronze', 2, 2]]);
 });

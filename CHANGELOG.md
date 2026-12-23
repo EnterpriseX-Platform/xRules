@@ -6,6 +6,12 @@ All notable changes to XRules will be documented in this file. The format follow
 
 ### Changed
 
+- **One menu open at a time**: on a narrow window the side menu no longer lies over the open project menu; the app switcher, project, notifications, account, search and assistant close each other
+- **Change history has numbered pages**, and sign-ins are left out before the pages are counted, so a page is full
+- Test results also lists a product whose saved cases fail but were never run together, and says what each product is sold as
+- Tables use the space left over for the name first; one that does not fit in a small window stacks its rows instead of scrolling sideways
+- The page no longer waits for its fonts, so it opens where the font server cannot be reached
+- Evidence pack tells the evidence of a request in words
 - **Every screen starts with what the person came for** (docs/screens.md lists who uses each screen, for what, and its main button). My work opens with the first thing that waits and its button; Test results, Jobs, Data health and Alerts show what is wrong first; Ready to go live? is one list of what stops the release and who fixes it; Live decisions compares now with before; the optimiser asks from what, towards what and within which limits. Rare choices are under More options or in the ⋮ menu, long names wrap instead of being cut, ids are left to the detail
 - **All calls is one list**, and **Compare products shows only what differs**
 - **Sending a change is called the same everywhere: Send for approval**

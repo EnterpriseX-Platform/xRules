@@ -6,6 +6,7 @@ import { Check, ChevronDown, FolderKanban } from 'lucide-react';
 import { isAllProjects, pathForProject } from '@/lib/project-switch';
 import { menuStep } from '@/lib/frame-size';
 import { leave } from '@/lib/leave';
+import { useOneOpen } from '@/lib/one-open';
 
 export function ProjectPicker({ projects, current, onPick }: { projects: { id: string; name: string }[]; current?: { id: string; name: string }; onPick: (p: any) => void }) {
   const router = useRouter(); const pathname = usePathname() || '/';
@@ -13,6 +14,7 @@ export function ProjectPicker({ projects, current, onPick }: { projects: { id: s
   const ref = useRef<HTMLDivElement>(null); const btn = useRef<HTMLButtonElement>(null); const menu = useRef<HTMLDivElement>(null);
   const entries = () => Array.from(menu.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') || []);
   const all = isAllProjects(pathname);
+  useOneOpen('project', open, () => setOpen(false));
   useEffect(() => {
     if (!open) return;
     (entries().find(e => e.getAttribute('aria-checked') === 'true') || entries()[0])?.focus();
@@ -40,7 +42,7 @@ export function ProjectPicker({ projects, current, onPick }: { projects: { id: s
         <FolderKanban aria-hidden strokeWidth={1.6} className="hidden sm:block h-[18px] w-[18px] shrink-0 text-[#c6c6c6]" /><span className="min-w-0 flex-1"><span className="block text-[11px] leading-[14px] text-[#c6c6c6]">Project</span><span className="block truncate text-[13px] leading-[18px] font-semibold">{name}</span></span><ChevronDown aria-hidden className={`h-4 w-4 shrink-0 ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
-        <div ref={menu} role="menu" aria-label="Project" onKeyDown={onKey} className="pop absolute left-0 top-11 z-50 w-[280px] max-h-[60vh] overflow-y-auto bg-white text-[#161616]">
+        <div ref={menu} role="menu" aria-label="Project" onKeyDown={onKey} className="pop absolute left-0 top-11 z-50 w-[280px] max-w-[calc(100vw-24px)] max-h-[60vh] overflow-y-auto bg-white text-[#161616]">
           {row('_all', 'All projects', all, () => go(null), 'border-b border-[#e0e0e0]')}
           {projects.map(p => row(p.id, p.name, !all && p.id === current?.id, () => go(p)))}
           <button type="button" role="menuitem" onClick={() => { setOpen(false); leave(() => router.push('/projects')); }} className="w-full h-10 px-4 text-left text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] border-t border-[#e0e0e0]">Manage projects</button>

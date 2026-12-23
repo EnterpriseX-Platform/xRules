@@ -64,6 +64,7 @@ export default function DrdPage() {
               nodes={rfNodes}
               edges={rfEdges}
               fitView
+              fitViewOptions={{ maxZoom: 1 }}
               minZoom={0.3}
               maxZoom={1.5}
               proOptions={{ hideAttribution: true }}
@@ -107,9 +108,14 @@ function layoutDrd(nodes: DrdNode[], edges: DrdEdge[], projectId: string): { rfN
   // Anything not reached (cycle) → column 0
   for (const n of nodes) if (!column.has(n.id)) column.set(n.id, 0);
 
+  // what neither calls nor is called stands in rows of four under the rest, not in one long column
+  const linked = new Set(edges.flatMap(e => [e.fromId, e.toId]));
+  const alone = nodes.filter(n => !linked.has(n.id)).sort((a, b) => a.name.localeCompare(b.name));
+
   // Group by column
   const byCol = new Map<number, DrdNode[]>();
   for (const n of nodes) {
+    if (!linked.has(n.id)) continue;
     const c = column.get(n.id)!;
     const arr = byCol.get(c) || [];
     arr.push(n);
@@ -121,8 +127,11 @@ function layoutDrd(nodes: DrdNode[], edges: DrdEdge[], projectId: string): { rfN
   const ROW_HEIGHT = 104;
 
   const rfNodes: Node[] = [];
-  Array.from(byCol.entries()).forEach(([c, list]: [number, DrdNode[]]) => {
-    list.forEach((n: DrdNode, i: number) => {
+  const deepest = Math.max(0, ...Array.from(byCol.values()).map(l => l.length)); const top = deepest ? deepest * ROW_HEIGHT + 40 : 0;
+  const places: { n: DrdNode; x: number; y: number }[] = [
+    ...Array.from(byCol.entries()).flatMap(([c, list]) => list.map((n, i) => ({ n, x: c * COL_WIDTH, y: i * ROW_HEIGHT }))),
+    ...alone.map((n, i) => ({ n, x: (i % 4) * COL_WIDTH, y: top + Math.floor(i / 4) * ROW_HEIGHT }))];
+  places.forEach(({ n, x, y }) => {
       const color = TYPE_COLOR[n.type] || 'rgb(var(--c-subtle))';
       const href = n.isFlow
         ? `/p/${projectId}/flows/${n.id.replace(/^flow:/, '')}`
@@ -130,7 +139,7 @@ function layoutDrd(nodes: DrdNode[], edges: DrdEdge[], projectId: string): { rfN
       rfNodes.push({
         id: n.id,
         type: 'default',
-        position: { x: c * COL_WIDTH, y: i * ROW_HEIGHT },
+        position: { x, y },
         data: {
           label: (
             <div className="text-left p-1">
@@ -152,7 +161,6 @@ function layoutDrd(nodes: DrdNode[], edges: DrdEdge[], projectId: string): { rfN
           color: 'rgb(var(--c-text))',
         },
       });
-    });
   });
 
   const rfEdges: Edge[] = edges.map((e, i) => ({

@@ -629,7 +629,7 @@ export async function trail(projectIdOrSlug: string, user: AuthUser, q: { take?:
   const fmtA = (a: any) => ({ id: a.id, at: a.createdAt, by: a.user?.email || a.user?.name || null, action: a.action, resource: a.resource, resourceId: a.resourceId, details: a.details ?? null });
   const LQ = await import('../platform/listquery.js');
   if (q.list && LQ.wantsEnvelope(q.list)) {
-    const base = { workspaceId: p.workspaceId, OR: [{ details: { path: ['projectId'], equals: p.id } }, { resourceId: p.id }, { resource: 'member' }] };
+    const base = { workspaceId: p.workspaceId, OR: [{ details: { path: ['projectId'], equals: p.id } }, { resourceId: p.id }, { resource: 'member' }], ...(q.list.signins === '0' ? { NOT: [{ action: { startsWith: 'auth.' } }, { action: { contains: 'login' } }, { action: { contains: 'logout' } }] } : {}) };
     const r = await LQ.runList<any>(prisma.auditLog, LQ.parseList(LQ.SPECS.audit, q.list, base), { include: { user: { select: { email: true, name: true } } } });
     return { ...r, items: r.items.map(fmtA) };
   }

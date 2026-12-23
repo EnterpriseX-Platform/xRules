@@ -5,7 +5,7 @@ import { useState as useStateUi, useEffect as useEffectUi, useRef as useRefUi, u
 import { Empty, FrameHead, Status, TabRow, type FrameHeadProps } from '@/components/ui/frame';
 import { Pager } from '@/components/ui/Pager';
 import { isWider } from '@/lib/frame-size';
-import { STACK_AT, useStackedRows } from '@/lib/stack-rows';
+import { STACK_TABLE_AT, useStackedRows } from '@/lib/stack-rows';
 import { isField, isTopDialog, keepTabIn, tabStops } from '@/lib/focus-rules';
 // Small Carbon g10 building blocks for the Data Layer pages.
 /** The page head with every prop of FrameHead (components/ui/frame.tsx), `tabs`, `tab` and `onTab` included. */
@@ -31,9 +31,9 @@ export function TableBox({ children, className = '', label = 'Table', stack }: {
     // the box's outer width: its own scroll bar must not change the answer
     const ro = new ResizeObserver(() => {
       // the width the table asked for is kept while it is stacked, so it goes back only when that fits again
-      if (stack && needs.current) { if (b.offsetWidth <= STACK_AT && b.offsetWidth < needs.current) return; needs.current = 0; setStacked(false); return; }
+      if (stack && needs.current) { if (b.offsetWidth <= STACK_TABLE_AT && b.offsetWidth < needs.current) return; needs.current = 0; setStacked(false); return; }
       const over = isWider(t.offsetWidth, b.offsetWidth);
-      if (stack && over && b.offsetWidth <= STACK_AT) { needs.current = t.offsetWidth; setStacked(true); setWide(false); return; }
+      if (stack && over && b.offsetWidth <= STACK_TABLE_AT) { needs.current = t.offsetWidth; setStacked(true); setWide(false); return; }
       setWide(over);
     });
     ro.observe(b); ro.observe(t); return () => ro.disconnect();
@@ -44,7 +44,7 @@ export function TableBox({ children, className = '', label = 'Table', stack }: {
  * The plain table (GroupedList is the one with sort, filters and paging).
  * - `head`: column names, or { label, width?, right? } to give a column a width ('160px', '20%') or right-align its name.
  *   Column names stay under the page head while the page scrolls; do not wrap the table in an overflow-x-auto box.
- *   In a box of 640px or less a table that does not fit stacks its rows: put the row's title in the first column.
+ *   In a box of 720px or less a table that does not fit stacks its rows: put the row's title in the first column.
  * - `children`: <tr> rows with <Td> cells, 44px each. Mark the row whose panel is open with aria-current="true".
  * - `search`: the search box over all rows; shown by itself above 8.  Above 50 rows the table has numbered pages.  - `empty`: what to show when there are no rows.
  */

@@ -35,6 +35,7 @@ export default function FlowsPage() {
     queryFn: () => flowsApi.list(projectId),
   });
 
+  const known = !isLoading && !error;   // no counts beside the tabs before the list is read
   const kindOf = (f: any): string => String(f.kind || 'DECISION').toUpperCase();
   const count = (k: Kind) => (flows as any[]).filter(f => k === 'ALL' || kindOf(f) === k).length;
   const ofKind = (flows as any[]).filter(f => kind === 'ALL' || kindOf(f) === kind);
@@ -46,7 +47,7 @@ export default function FlowsPage() {
   return (
     <PageContent>
       <PageHead title="Flows" primary={mayAdd && <Btn onClick={() => setShowCreate(true)}>New flow</Btn>}
-        tabs={[{ key: 'ALL', label: 'All', count: count('ALL') }, { key: 'DECISION', label: 'Decision flows', count: count('DECISION') }, { key: 'INTEGRATION', label: 'Integration flows', count: count('INTEGRATION') }]}
+        tabs={[{ key: 'ALL', label: 'All', count: known ? count('ALL') : undefined }, { key: 'DECISION', label: 'Decision flows', count: known ? count('DECISION') : undefined }, { key: 'INTEGRATION', label: 'Integration flows', count: known ? count('INTEGRATION') : undefined }]}
         tab={kind} onTab={k => router.push(k === 'ALL' ? `/p/${projectId}/flows` : `/p/${projectId}/flows?kind=${k}`)} />
 
       {error && <div className="mb-4"><Notice kind="error">Couldn't load the flows: {(error as Error).message}</Notice></div>}

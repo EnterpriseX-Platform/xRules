@@ -31,7 +31,7 @@ export type MenuItem = { label: string; onClick?: () => void; href?: string; dan
  * - `small`: a 32px button, for 40px table rows.
  * Keys: opening puts the focus on the first item, arrows move, Escape closes and returns to the button.
  */
-export function OverflowMenu({ items, label = 'More actions', small, left }: { items: MenuItem[]; label?: string; small?: boolean; /** the menu opens to the right of the button: for a button at the left end of a row */ left?: boolean }) {
+export function OverflowMenu({ items, label = 'More actions', small, left, icon }: { items: MenuItem[]; label?: string; small?: boolean; /** instead of the three dots, for a menu that is not about more actions */ icon?: React.ReactNode; /** the menu opens to the right of the button: for a button at the left end of a row */ left?: boolean }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null); const btn = useRef<HTMLButtonElement>(null); const menu = useRef<HTMLDivElement>(null);
   const entries = () => Array.from(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') || []);
@@ -55,7 +55,7 @@ export function OverflowMenu({ items, label = 'More actions', small, left }: { i
   return (
     <div ref={ref} className="more-menu relative">
       <button ref={btn} type="button" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}
-        className={`${small ? 'h-8 w-7 text-[#6f6f6f]' : 'h-9 w-9 border border-[#c6c6c6] bg-white text-[#161616]'} flex items-center justify-center rounded hover:bg-[#f4f4f4]`}><MoreVertical className="h-4 w-4" /></button>
+        className={`${small ? 'h-8 w-7 text-[#6f6f6f]' : 'h-9 w-9 border border-[#c6c6c6] bg-white text-[#161616]'} flex items-center justify-center rounded hover:bg-[#f4f4f4]`}>{icon || <MoreVertical className="h-4 w-4" />}</button>
       {open && (
         <div ref={menu} role="menu" aria-label={label} onKeyDown={onKey} className={`pop absolute ${left ? 'left-0' : 'right-0'} ${small ? 'top-9' : 'top-10'} z-40 min-w-[200px] bg-white py-1`}>
           {shown.map(i => i.href && !i.disabled

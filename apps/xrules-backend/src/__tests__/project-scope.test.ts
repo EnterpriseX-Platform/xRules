@@ -81,6 +81,7 @@ test('audit and alert specs whitelist columns', async () => {
   const a = parseList(SPECS.audit, { 'f.action': 'review.approve', cursor: 'x' }, { workspaceId: WS });
   assert.deepEqual(a.where.AND[0], { workspaceId: WS });
   assert.throws(() => parseList(SPECS.alerts, { 'f.details': 'x' }), /Cannot filter/);
+  const third = parseList(SPECS.audit, { page: '3', size: '50' }, { workspaceId: WS }); assert.deepEqual([third.page, third.skip, third.take, third.cursor], [3, 100, 50, undefined]);   // numbered pages of a list that can also go by cursor
   assert.deepEqual(parseList(SPECS.webhooks, { 'f.active': 'true' }, {}).where.AND[1], { active: { in: [true] } });
 });
 

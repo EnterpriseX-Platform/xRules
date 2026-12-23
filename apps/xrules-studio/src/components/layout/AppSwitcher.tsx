@@ -8,6 +8,7 @@ import { api } from '@/lib/api';
 import { waitingOf } from '@/lib/work';
 import { useApps, appForPath, rememberApp, appHref } from '@/lib/apps';
 import { usePerms } from '@/lib/perms';
+import { useOneOpen } from '@/lib/one-open';
 import { AppIcon } from './AppIcon';
 
 export function AppSwitcher() {
@@ -27,7 +28,7 @@ export function AppSwitcher() {
     return () => { document.removeEventListener('mousedown', off); document.removeEventListener('keydown', esc); };
   }, [open]);
   useEffect(() => setOpen(false), [pathname]);
-  if (!apps.length) return null;
+  useOneOpen('apps', open, () => setOpen(false));
   const row = (a: typeof apps[number], current = false) => (
     <Link key={a.id} href={appHref(a.id)} prefetch={false} onClick={() => { rememberApp(a.id); setOpen(false); }}
       className={`flex items-center gap-3 h-10 px-4 text-[14px] hover:bg-[#f4f4f4] hover:no-underline ${current ? 'font-semibold text-[#0f62fe] bg-[#edf5ff]' : 'text-[#161616]'}`}>
@@ -36,7 +37,7 @@ export function AppSwitcher() {
   );
   return (
     <div ref={ref} className="relative shrink-0">
-      <button type="button" aria-label="Switch app" aria-expanded={open} onClick={() => setOpen(o => !o)}
+      <button type="button" disabled={!apps.length} aria-label="Switch app" aria-expanded={open} onClick={() => setOpen(o => !o)}
         title="Switch app"
         className={`h-14 w-12 sm:w-[56px] flex items-center justify-center text-white hover:bg-[#333333] ${open ? 'bg-[#333333]' : ''}`}>
         <AppIcon name="switcher" size={20} />

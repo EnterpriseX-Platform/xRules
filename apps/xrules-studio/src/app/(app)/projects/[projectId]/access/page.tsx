@@ -62,10 +62,10 @@ export default function ProjectAccessPage() {
         primary={admin && <Btn onClick={() => setEditing(true)}>Edit project</Btn>} more={admin ? [{ label: 'Delete project', danger: true, onClick: remove }] : undefined} />
       {err && <div className="mb-4"><Notice kind="error">{err}</Notice></div>}
       {!admin && p && <div className="mb-4"><Notice>Only project admins can change access. Your role here is {cap(p.myRole)}.</Notice></div>}
-      <Table head={['Person', { label: 'Role in this project', width: '230px' }, ...(may ? [{ label: 'Teams', width: '20%' }, { label: 'May do', width: '32%' }] : [])]} empty={isFetched ? undefined : null}>
+      <Table head={[{ label: 'Person', width: '26%' }, { label: 'Role in this project', width: '230px' }, ...(may ? [{ label: 'Teams', width: '16%' }, { label: 'May do', width: '30%' }] : [])]} empty={isFetched ? undefined : null}>
         {(people as any[]).map(m => { const x = may?.get(m.userId); const name = m.name || m.email; const same = `Same as in the organization (${cap(m.tenantRole)})`; return (
           <tr key={m.userId}>
-            <Td className="!whitespace-normal break-words py-2">{perms.admin ? <Link href={`/settings/members?person=${m.userId}`} className="text-[#0f62fe]">{name}</Link> : name}{m.userId === user?.id && <span className="text-[#525252]"> (you)</span>}{m.name && <span className="block break-all text-[13px] text-[#525252]">{m.email}</span>}</Td>
+            <Td className="!whitespace-normal break-words py-2">{perms.admin ? <Link href={`/settings/members?person=${m.userId}`} className="text-[#0f62fe]">{name}</Link> : name}{m.userId === user?.id && <span className="text-[#525252]"> (you)</span>}{m.name && <span className="block [overflow-wrap:anywhere] text-[13px] text-[#525252]">{m.email}</span>}</Td>
             <Td className="!whitespace-normal py-2">
               {m.source === 'tenant-admin' ? <span className="text-[#525252]">Admin (organization {cap(m.tenantRole).toLowerCase()})</span>
                 : admin ? <><label htmlFor={`role-${m.userId}`} className="sr-only">Role of {name}</label><Dropdown id={`role-${m.userId}`} value={m.projectRole ?? INHERIT} disabled={role.isPending} options={[{ value: INHERIT, label: same }, ...ROLE_OPTS]} onChange={v => role.mutate({ userId: m.userId, role: v === INHERIT ? null : v })} /></>

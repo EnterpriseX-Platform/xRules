@@ -17,6 +17,7 @@ import { usePerms, useEnvironment } from '@/lib/perms';
 import { ActAsMenuItem, ActAsDialog } from './ActAs';
 import { Notifications } from './Notifications';
 import { useMenuFold } from '@/lib/menu-fold';
+import { useOneOpen } from '@/lib/one-open';
 
 export function Topbar() {
   const pathname = usePathname();
@@ -36,6 +37,7 @@ export function Topbar() {
     const h = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as any)) setMenu(false); };
     document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h);
   }, []);
+  useOneOpen('account', menu, () => setMenu(false));
   const { data: me } = useQuery({ queryKey: ['me'], queryFn: () => api.get<any>('/auth/me'), staleTime: 60_000 });
   const isSys = !!(me as any)?.isSystemAdmin;
   const name = user?.name || user?.email?.split('@')[0] || '';
@@ -49,7 +51,7 @@ export function Topbar() {
   const orgName = useOrganization();
 
   return (
-    <header className="relative z-40 h-14 shrink-0 bg-[#161616] text-white flex items-center">
+    <header className="relative z-[45] h-14 shrink-0 bg-[#161616] text-white flex items-center">
       {/* the app switcher and the logo stand over the side menu, as wide as the open menu is */}
       {hasMenu && <button type="button" aria-label="Menu" className="sm:hidden h-14 w-12 shrink-0 flex items-center justify-center hover:bg-[#262626]" onClick={() => window.dispatchEvent(new CustomEvent('xrules:nav'))}><MenuIcon aria-hidden className="h-5 w-5" /></button>}
       <div className={`h-full shrink-0 flex items-center sm:border-r border-[#393939] ${hasMenu && folded ? '' : 'sm:w-[252px]'}`}>

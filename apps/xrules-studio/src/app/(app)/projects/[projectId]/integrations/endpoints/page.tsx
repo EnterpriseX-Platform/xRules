@@ -8,7 +8,7 @@ import { PageContent } from '@/components/layout/AppShell';
 import { Btn, Notice, PageHead, Panel } from '@/components/pipeline/ui';
 import { Empty, TabRow } from '@/components/ui/frame';
 import { ItemState } from '@/components/ui/Pill';
-import { valueWord } from '@/lib/kinds';
+import { kindName } from '@/lib/kinds';
 import { rulesApi, flowsApi } from '@/lib/api';
 
 type Tab = 'rule' | 'flow';
@@ -28,7 +28,8 @@ export default function EndpointsPage() {
   });
 
   const [selected, setSelected] = useState<string | null>(null);
-  const baseUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
+  const at = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';   // a path on this server, or a whole address
+  const baseUrl = /^https?:/.test(at) || typeof window === 'undefined' ? at : window.location.origin + at;
 
   const sortedRules = [...rules].sort((a: any, b: any) => {
     if (a.status === 'published' && b.status !== 'published') return -1;
@@ -50,18 +51,18 @@ export default function EndpointsPage() {
   return (
     <PageContent>
       <PageHead title="Endpoints" tab={tab} onTab={k => { setTab(k as Tab); setSelected(null); }}
-        tabs={[{ key: 'rule', label: 'Rules', count: rules.length }, { key: 'flow', label: 'Integration flows', count: integrationFlows.length }]} />
+        tabs={[{ key: 'rule', label: 'Rules', count: rulesLoading ? undefined : rules.length }, { key: 'flow', label: 'Integration flows', count: flowsLoading ? undefined : integrationFlows.length }]} />
 
       {error ? <Notice kind="error">Couldn't load the {tab === 'rule' ? 'rules' : 'flows'}: {(error as Error).message}</Notice> : isLoading ? null : !items.length ? (
         <Empty boxed action={<Btn kind="tertiary" onClick={() => router.push(`/p/${projectId}/${tab === 'rule' ? 'rules?new=1' : 'flows'}`)}>{tab === 'rule' ? 'New rule' : 'Open flows'}</Btn>}>{tab === 'rule' ? 'No rules yet' : 'No flows yet'}</Empty>
       ) : (
-      <div className="grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
         <nav aria-label={tab === 'rule' ? 'Available rules' : 'Available integration flows'} className="list-box max-h-[720px] overflow-y-auto">
           {items.map((it: any) => (
             <button key={it.id} type="button" aria-current={selectedItem?.id === it.id ? 'true' : undefined} onClick={() => setSelected(it.id)}
               className={`w-full text-left px-4 py-3 border-b border-[#e0e0e0] last:border-b-0 ${selectedItem?.id === it.id ? 'bg-[#edf5ff]' : 'hover:bg-[#f4f4f4]'}`}>
               <span className="flex items-center justify-between gap-2"><span className="min-w-0 break-words text-[14px] text-[#161616]">{it.name}</span><ItemState of={it} /></span>
-              <span className="block truncate text-[12px] text-[#525252]">{[tab === 'rule' && it.type ? valueWord(String(it.type)) : '', `Version ${it.version}`].filter(Boolean).join(' · ')}</span>
+              <span className="block truncate text-[12px] text-[#525252]">{[tab === 'rule' && it.type ? kindName(String(it.type).toUpperCase()) : '', `Version ${it.version}`].filter(Boolean).join(' · ')}</span>
             </button>
           ))}
         </nav>

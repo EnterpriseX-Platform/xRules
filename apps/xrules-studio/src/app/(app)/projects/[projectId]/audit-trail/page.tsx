@@ -40,13 +40,12 @@ const AUDIT_COLS = [
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d/;
 export default function AuditTrailPage() {
   const { projectId } = useParams<{ projectId: string }>();
-  // server-side: search, filters, sort and cursor pages run on the server (the audit grows without end)
-  const params = useListParams('audit', AUDIT_COLS);
+  // server-side: search, filters, sort and pages run on the server (the history grows without end)
   const [noise, setNoise] = useState(false);
+  const params = `${useListParams('audit', AUDIT_COLS)}${noise ? '' : '&signins=0'}`;
   const [sel, setSel] = useState<any>(null);
   const { data: pg, isError } = useQuery({ meta: { page: true }, queryKey: ['audit-trail', projectId, params], queryFn: () => api.get<any>(`/platform/audit?project_id=${projectId}&${params}`), placeholderData: (p: any) => p });
-  const isNoise = (a: any) => /^auth\./.test(String(a.action)) || /login|sign_?in|logout/.test(String(a.action));
-  const items = ((pg?.items || []) as any[]).filter(a => noise || !isNoise(a));
+  const items = (pg?.items || []) as any[];
   // many entries keep only the id of what was changed; its name is the one it has now
   const { data: rules } = useQuery(namesOf('rule', projectId)); const { data: flows } = useQuery(namesOf('flow', projectId)); const { data: topics } = useQuery(namesOf('topic', projectId));
   const names = useMemo(() => new Map([...(rules || []), ...(flows || []), ...(topics || [])].map(x => [x.id, x.name])), [rules, flows, topics]);
@@ -68,7 +67,7 @@ export default function AuditTrailPage() {
             <Fragment key={i}><dt className="text-[#525252] break-words">{f.label}</dt><dd className={`m-0 break-words whitespace-pre-line ${f.id ? 'font-mono text-[12px] text-[#525252]' : ''}`}>{ISO.test(f.value) ? fmtTime(f.value) : f.value}</dd></Fragment>))}</dl>
         </>}
       </div>}>
-      <GroupedList listKey="audit" groupDefault="none" server={{ total: pg?.total ?? 0, nextCursor: pg?.nextCursor ?? null, distinct: distinctFrom(`/platform/audit?project_id=${projectId}&${params}`) }} isLoading={!pg && !isError}
+      <GroupedList listKey="audit" groupDefault="none" server={{ total: pg?.total ?? 0, distinct: distinctFrom(`/platform/audit?project_id=${projectId}&${params}`) }} isLoading={!pg && !isError}
         rows={items.map(a => ({ ...a, name: said(a), owner: a.by, updatedAt: a.at, status: null }))}
         emptyText={isError ? 'The change history could not be read' : 'No changes yet'}
         onRowClick={(a: any) => setSel(a)} activeId={sel?.id}

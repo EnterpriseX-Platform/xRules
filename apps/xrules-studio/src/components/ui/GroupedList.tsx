@@ -15,7 +15,7 @@ import { appLocale } from '@/lib/locale';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, ChevronRight, ArrowUp, ArrowDown, Filter as FilterIcon } from 'lucide-react';
+import { ChevronDown, ChevronRight, ArrowUp, ArrowDown, Filter as FilterIcon, SlidersHorizontal } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { Modal, SearchBox } from '@/components/pipeline/ui';
@@ -66,7 +66,7 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
   rowActions?: (row: T) => { label: string; onClick?: () => void; href?: string; danger?: boolean; hidden?: boolean }[];
   bulkActions?: { label: string; onClick: (rows: T[]) => void }[];
   /** server paging: rows are one page; total counts all matching. The state (q, sort, dir, page, size, filters) is in the URL under `${listKey}.` */
-  server?: { total: number; nextCursor?: string | null; /** distinct values of a column over the whole filtered set (server groupBy) */ distinct?: (serverKey: string) => Promise<string[]> };
+  server?: { total: number; /** distinct values of a column over the whole filtered set (server groupBy) */ distinct?: (serverKey: string) => Promise<string[]> };
   /** the sort when the URL has none, e.g. { col: 'When', dir: 'asc' } for oldest first */ defaultSort?: { col: string; dir: 'asc' | 'desc' };
   /** the row open in the panel beside: drawn as chosen */ activeId?: string | null;
   /** groups folded to one line with their count until the person opens them, by the name they show */ closedGroups?: string[];
@@ -105,6 +105,10 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
     for (const { c } of order) { if (need <= room) break; out.push(c.header); need -= colW(c); }
     return out;
   })();
+  // the space left after every column has its own width: half goes to the name, half to the others that may grow
+  const shown = wanted.filter(c => !squeezed.includes(c.header)); const grows = shown.slice(1).filter(c => !c.width);
+  const spare = Math.max(0, boxW - 40 - (rowActions ? 44 : 0) - shown.reduce((n, c) => n + colW(c), 0)); const sum = grows.reduce((n, c) => n + colW(c), 0);
+  const widthOf = (c: GLColumn<T>, i: number) => c.width || (i === 0 || !boxW || !sum ? undefined : `${Math.floor(colW(c) + spare * 0.5 * colW(c) / sum)}px`);
   // a narrow box has no room for the columns: every row becomes a block with all of them in one small line
   const stacked = boxW > 0 && boxW <= STACK_AT && squeezed.length > 0;
   useStackedRows(boxRef, stacked);
@@ -211,7 +215,7 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
       {filterable.length > 0 && <button type="button" ref={filterBtn} aria-haspopup="dialog" aria-expanded={filterOpen} onClick={() => setFilterOpen(o => !o)}
         className={`h-9 px-3.5 flex items-center gap-2 rounded border text-[13px] ${active.length ? 'border-[#0f62fe] bg-[#edf5ff] text-[#0043ce]' : 'border-[#c6c6c6] bg-white text-[#161616] hover:bg-[#f4f4f4]'}`}>
         <FilterIcon aria-hidden className="h-4 w-4 text-[#0f62fe]" />Filter{active.length > 0 && <span className="tabular-nums">({active.length})</span>}</button>}
-      {rich && <OverflowMenu label="List options" items={[
+      {rich && <OverflowMenu label="List options" icon={<SlidersHorizontal aria-hidden className="h-4 w-4" />} items={[
         { label: 'Save view…', onClick: () => { setName(''); setShared(false); setPinned(true); setDialog('view'); } },
         { label: 'New collection…', onClick: () => { setName(''); setShared(false); setTarget(''); setDialog('collection'); } },
         ...collections.map(c => ({ label: `Show collection: ${c.name}`, onClick: () => url.set({ coll: c.id, page: null }) })),
@@ -285,12 +289,12 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
           <thead><tr className="text-left">
             {rowActions && <th data-name="" className="w-11 !px-2"><span className="sr-only">Actions</span></th>}
             <th data-name="" className="w-10 px-4"><SelectBox checked={paged.length > 0 && paged.every(r => pick.has(r.id))} onChange={() => { const on = !paged.every(r => pick.has(r.id)); paged.forEach(r => { if (on !== pick.has(r.id)) pick.toggle(r.id); }); setAllMatching(false); }} label="Select this page" /></th>
-            {cols.map(c => { const f = filterOf(c.header); const sorted = sortCol === c.header; return (
-              <th key={c.header} data-name={c.header} className={`h-10 px-4 font-semibold text-[#161616] ${c.align === 'right' ? 'text-right' : ''}`} style={c.width ? { width: c.width } : undefined}>
+            {cols.map((c, i) => { const f = filterOf(c.header); const sorted = sortCol === c.header; return (
+              <th key={c.header} data-name={c.header} className={`h-10 px-4 font-semibold text-[#161616] ${c.align === 'right' ? 'text-right' : ''}`} style={widthOf(c, i) ? { width: widthOf(c, i) } : undefined}>
                 <button type="button" aria-haspopup="menu" aria-expanded={colMenu === c.header} onClick={() => { setListQ(''); setColMenu(m => m === c.header ? null : c.header); }} className="group inline-flex items-center gap-1 max-w-full hover:text-[#0f62fe]" style={c.align === 'right' ? { flexDirection: 'row-reverse' } : undefined}>
                   <span className="truncate">{c.header}</span>
                   {sorted ? (dir === 'desc' ? <ArrowDown className="h-3.5 w-3.5 shrink-0" /> : <ArrowUp className="h-3.5 w-3.5 shrink-0" />) : hasValue(c) && <ArrowUp className="h-3.5 w-3.5 shrink-0 opacity-0 group-hover:opacity-50" />}
-                  {f ? <FilterIcon className="h-3.5 w-3.5 shrink-0 text-[#0f62fe]" aria-label="filtered" /> : hasValue(c) && <FilterIcon className="h-3.5 w-3.5 shrink-0 opacity-0 group-hover:opacity-50" />}
+                  {f && <FilterIcon className="h-3.5 w-3.5 shrink-0 text-[#0f62fe]" aria-label="filtered" />}
                 </button>
                 {colMenu === c.header && headerMenu(c)}
               </th>); })}
@@ -312,12 +316,7 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
           </tbody>
         </table>
       </div>
-      {server && server.nextCursor !== undefined && <div className="flex items-center gap-2 pt-4 text-[13px]">
-        <span className="flex-1 tabular-nums text-[#6f6f6f]">{total.toLocaleString()} matching</span>
-        <button type="button" disabled={!url.get('stack')} className="pg-btn" onClick={() => { const st = url.get('stack').split(',').filter(Boolean); const prev = st.pop() || ''; url.set({ cursor: prev === '-' ? null : prev || null, stack: st.join(',') || null }); }}>Newer</button>
-        <button type="button" disabled={!server.nextCursor} className="pg-btn" onClick={() => url.set({ cursor: server.nextCursor!, stack: [...url.get('stack').split(',').filter(Boolean), url.get('cursor') || '-'].join(',') })}>Older</button>
-      </div>}
-      {!(server && server.nextCursor !== undefined) && <Pager total={total} page={page} size={size} onPage={n => url.set({ page: String(n) })} onSize={n => url.set({ size: String(n), page: null })} />}
+      <Pager total={total} page={page} size={size} onPage={n => url.set({ page: String(n) })} onSize={n => url.set({ size: String(n), page: null })} />
       {dialog === 'view' && <Modal title="Save view" onClose={() => setDialog(null)} submitLabel="Save view" submitDisabled={!name.trim() || create.isPending}
         onSubmit={() => create.mutate({ kind: 'view', list: listKey, name, shared, pinned, config: { q, sort: sortCol, dir, groupBy, f: url.get('f'), hide: url.get('hide'), coll } }, { onSuccess: (v: any) => { setDialog(null); toastChanged(`Saved view ${v.name}${pinned ? ' · pinned in the side menu' : ''}`); } })}>
         <Field label="Name" value={name} onChange={setName} />
@@ -373,7 +372,7 @@ export function useServerTableQuery(listKey: string) {
   return { q: g('q'), sort: g('sort'), dir: g('dir') || 'asc', page: Math.max(1, Number(g('page')) || 1), size: Number(g('size')) || 50, f: g('f') };
 }
 
-/** The table's URL state as /platform list params (q, sort, f.<col>, page/size or cursor/size) for server mode. */
+/** The table's URL state as /platform list params (q, sort, f.<col>, page/size) for server mode. */
 /** Distinct values of a column over the whole filtered list: the server's group-by counts. */
 export const distinctFrom = (url: string) => (key: string) => import('@/lib/api').then(m => m.api.get<any>(`${url}${url.includes('?') ? '&' : '?'}groupBy=${encodeURIComponent(key)}&size=1`)).then((r: any) => ((r?.groups || []) as any[]).map(g => String(g.value ?? g[key] ?? '')).filter(Boolean).sort());
 export function useListParams(listKey: string, columns: { header: string; serverKey?: string; type?: string }[]) {
@@ -382,7 +381,7 @@ export function useListParams(listKey: string, columns: { header: string; server
   const key = (h: string) => columns.find(c => c.header === h)?.serverKey;
   const p = new URLSearchParams();
   p.set('size', g('size') || '50');
-  if (g('cursor')) p.set('cursor', g('cursor')); else p.set('page', g('page') || '1');
+  p.set('page', g('page') || '1');
   if (g('q')) p.set('q', g('q'));
   if (g('sort') && key(g('sort'))) p.set('sort', `${g('dir') === 'desc' ? '-' : ''}${key(g('sort'))}`);
   let fl: any[] = []; try { fl = JSON.parse(g('f') || '[]'); } catch {}

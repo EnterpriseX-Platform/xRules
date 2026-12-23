@@ -1,4 +1,5 @@
 'use client';
+import { useOneOpen } from '@/lib/one-open';
 import { findOnPage, pressOnPage, nextFailing } from '@/components/ui/frame';
 import { APPROVE, RUN, SUBMIT } from './press';
 import { leave } from '@/lib/leave';
@@ -41,6 +42,8 @@ export function CommandPalette() {
   const projectId = useProject((s) => s.currentProjectId);
   // We no longer use [tenant] in URLs — workspace is implicit via auth.
   useAuth((s) => s.user);
+
+  useOneOpen('search', open, () => setOpen(false));
 
   // ⌘K toggle + custom event
   useEffect(() => {

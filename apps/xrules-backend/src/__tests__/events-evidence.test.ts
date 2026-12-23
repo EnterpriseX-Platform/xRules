@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mapEvent, eventId, sampleEvents } from '../platform/events.js';
-import { psi, toPdf } from '../platform/evidence.js';
+import { evidenceText, psi, toPdf } from '../platform/evidence.js';
 
 test('mapEvent: mapped fields, nested targets, whole event when unmapped', () => {
   const e = { eventId: 'e1', account: { id: 'CC1', balance: 10 }, payment: { daysPastDue: 35 } };
@@ -51,4 +51,8 @@ test('evidence PDF: valid structure, pages, xref offsets', () => {
 test('flow input from an event is request-shaped, so rule steps read the mapped fields', async () => {
   const src = (await import('node:fs')).readFileSync(require('node:path').join(__dirname, '../platform/events.ts'), 'utf8');
   assert.ok(src.includes('body: mapEvent(event, cfg.mapping), headers: {}'));
+});
+test('evidence of a request is told in words, not as stored text', () => {
+  const said = evidenceText({ topics: [{ topic: 'Card origination', total: 3, changed: [] }], diff: [{ name: 'Policy reasons', change: 'added', object: 'rule' }], empty: [] });
+  assert.equal(said, 'Topics: Card origination · Diff: Policy reasons added'); assert.doesNotMatch(said, /[{}\[\]"]/);
 });

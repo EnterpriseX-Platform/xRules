@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useOneOpen } from '@/lib/one-open';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import {
@@ -41,6 +42,7 @@ export function Sidebar() {
   const folded = foldedByPerson && !navOpen;      // the drawer on phones always shows the names
   useEffect(() => { const t = () => setNavOpen(o => !o); window.addEventListener('xrules:nav', t); return () => window.removeEventListener('xrules:nav', t); }, []);
   useEffect(() => { if (!navOpen) return; const k = (e: KeyboardEvent) => { if (e.key === 'Escape') setNavOpen(false); }; document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k); }, [navOpen]);
+  useOneOpen('menu', navOpen, () => setNavOpen(false));
   const pathname = usePathname();
   const router = useRouter();
   const project = useProject((s) => s.currentProjectId);
@@ -137,7 +139,7 @@ export function Sidebar() {
           {folded ? <div className="my-2 border-t border-[#e0e0e0]" /> : <div className="nav-here"><AppIcon name={here.app.id} size={18} /><span className="truncate">{here.app.name}</span></div>}
           {parts(here)}</>}
         {!wanted && !here && !system && <>
-          {folded ? <div className="my-2 border-t border-[#e0e0e0]" /> : <div className="nav-label">Apps</div>}
+          {groups.length > 0 && (folded ? <div className="my-2 border-t border-[#e0e0e0]" /> : <div className="nav-label">Apps</div>)}
           {groups.map(g => <NavHead key={g.app.id} item={{ href: appHref(g.app.id), label: g.app.name, count: g.items.reduce((n, it) => n + (it.count || 0), 0) }} name={g.app.name} icon={<AppIcon name={g.app.id} size={folded ? 20 : 18} />} on={false} folded={folded} />)}</>}
       </nav>
       {/* the menu's last row: always in sight, over nothing */}

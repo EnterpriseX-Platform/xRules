@@ -8,6 +8,12 @@ export function runsShown(all: CaseRun[], kind: string, every: boolean): CaseRun
   const seen = new Set<string>();
   return all.filter(r => !kind || r.targetType === kind).filter(r => every || (!seen.has(targetKey(r)) && !!seen.add(targetKey(r))));
 }
+/** Products whose saved cases fail and that no run in the list covers: a case run by itself leaves no run, and the product still fails. */
+export function failingWithoutRun(topics: { id: string; name: string; projectId?: string; tests?: { total: number; pass: number; run: number } }[], runs: CaseRun[]): CaseRun[] {
+  const ran = new Set([...runs.map(targetKey), ...runs.filter(r => r.failed && r.topicId).map(r => `topic:${r.topicId}`)]);
+  return topics.filter(t => t.tests && t.tests.run > 0 && t.tests.pass < t.tests.total && !ran.has(`topic:${t.id}`)).map(t => ({ id: `topic:${t.id}`, targetType: 'topic', targetId: t.id, topicId: t.id, projectId: t.projectId, name: t.name,
+    total: t.tests!.total, passed: t.tests!.pass, failed: t.tests!.run - t.tests!.pass, createdAt: '' } as CaseRun));
+}
 /** The run before this one of the same rule or product. */
 export const runBefore = (all: CaseRun[], r: CaseRun) => all.slice(all.findIndex(x => x.id === r.id) + 1).find(x => targetKey(x) === targetKey(r));
 

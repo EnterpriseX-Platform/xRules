@@ -28,7 +28,15 @@ const LABEL: Record<string, string> = {
 };
 const label = (a: string) => LABEL[a] || a.replace(/[._]+/g, ' ').replace(/^./, c => c.toUpperCase());
 
-function evidenceText(e: any): string {
+/** What a kept value is about, in words: names of the things in a list, never the stored text itself. */
+export function named(v: any): string {
+  if (v == null || typeof v !== 'object') return short(v, 60);
+  if (Array.isArray(v)) { const l = v.map(named).filter(Boolean); return l.length > 3 ? `${l.slice(0, 3).join(', ')} and ${l.length - 3} more` : l.join(', '); }
+  const name = v.name || v.topic || v.title || v.code || v.id; const did = v.change || v.action;
+  if (name && typeof name !== 'object') return `${name}${did && typeof did !== 'object' ? ` ${did}` : ''}`;
+  return Object.entries(v).filter(([, x]) => x !== null && typeof x !== 'object').slice(0, 3).map(([k, x]) => `${k} ${x}`).join(', ');
+}
+export function evidenceText(e: any): string {
   if (!e || typeof e !== 'object') return '';
   const parts: string[] = [];
   const t = e.tests || e.testRun || e.test;
@@ -36,7 +44,7 @@ function evidenceText(e: any): string {
   const s = e.simulation || e.simulations || e.sim;
   if (s) (Array.isArray(s) ? s : [s]).forEach((x: any) => parts.push(`Simulation ${x.id || x.name || ''} ${x.changed != null ? `${x.changed} changed of ${x.total ?? '?'}` : ''}`.trim()));
   if (e.counted) parts.push(`Approved on ${e.counted.passed}/${e.counted.total} test cases passed`);
-  for (const k of Object.keys(e)) if (!['submission', 'counted', 'tests', 'testRun', 'test', 'simulation', 'simulations', 'sim'].includes(k)) parts.push(`${k}: ${short(e[k], 60)}`);
+  for (const k of Object.keys(e)) if (!['submission', 'counted', 'tests', 'testRun', 'test', 'simulation', 'simulations', 'sim'].includes(k)) { const said = named(e[k]); if (said) parts.push(`${k[0].toUpperCase()}${k.slice(1).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()}: ${said}`); }
   return parts.join(' · ');
 }
 

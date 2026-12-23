@@ -77,10 +77,13 @@ Every list page (rules, flows, APIs, scorecards, products, test results, approva
 - Collections: hand-picked, display-only, private or shared with the team. Views: filters + group-by + sort, private or shared, can be pinned under the app's side menu (`/platform/list-views`). Neither changes ownership or rights.
 - The last group-by, filters and sort per list are remembered in the browser.
 
-**Every table** (`GroupedList`, `Table`, `EntityTable`) has numbered pages above 50 rows (`Pager`: 50, 100 or 200 per page) and its search looks through all rows, not only the page on screen. In a box of 640px or less a table that does not fit shows each row as a block: the first column as the title, then one small line with the other cells (`lib/stack-rows`); so the first column is always the name.
+**Every table** (`GroupedList`, `Table`, `EntityTable`) has numbered pages above 50 rows (`Pager`: 50, 100 or 200 per page) and its search looks through all rows, not only the page on screen. In a box of 640px or less (720px for `Table`, which cannot drop columns) a table that does not fit shows each row as a block: the first column as the title, then one small line with the other cells (`lib/stack-rows`); so the first column is always the name.
 
 ## Nothing to show: `Empty` (`@/components/ui/frame`)
 An empty list or page shows one short line in the middle and at most one tertiary button (`action`), none when the head already has it. In a `Table` give it as `empty`, alone on a page add `boxed`. `Table` says "Nothing here yet" by itself when `empty` is left out; `empty={null}` says nothing, for a list that is still being read.
+
+## One menu open at a time
+Everything that opens from the top bar (app switcher, project, notifications, account, the menu drawer of phones, search, the assistant) calls `useOneOpen(name, open, close)` (`lib/one-open`): opening one closes the others, so none lies over another. A new one there does the same.
 
 ## More options and short words
 `MoreOptions` (`@/components/pipeline/MoreOptions`) folds the part of a form that has good defaults. `timeAgo` and `endingOf` (`lib/when-words`) say how long ago or how soon in words. `SettingRow` (`@/components/settings/SettingRow`) is one setting: its name, what holds now, its switch.

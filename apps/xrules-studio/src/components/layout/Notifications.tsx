@@ -10,6 +10,8 @@ import { api } from '@/lib/api';
 import { mayDo, usePerms } from '@/lib/perms';
 import { changesWaiting, fixNews, waitingOf } from '@/lib/work';
 
+import { useOneOpen } from '@/lib/one-open';
+
 const SEEN = 'xrules:notes-seen';
 export function Notifications() {
   const [open, setOpen] = useState(false);
@@ -17,6 +19,7 @@ export function Notifications() {
   const { data: h } = useQuery({ queryKey: ['home'], queryFn: () => api.get<any>('/platform/home'), refetchInterval: 60_000, retry: false });
   const { data: alerts } = useQuery({ queryKey: ['notes-alerts'], queryFn: () => api.get<any>('/platform/alerts/events?project_id=_all&size=10&f.status=FIRING').catch(() => null), refetchInterval: 120_000, retry: false });
   useEffect(() => { if (!open) return; const off = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); }; document.addEventListener('mousedown', off); return () => document.removeEventListener('mousedown', off); }, [open]);
+  useOneOpen('notes', open, () => setOpen(false));
   const items: { id: string; text: string; href: string; at?: string }[] = [
     ...changesWaiting(h).map(r => ({ id: `a:${r.id}`, text: `Waiting for you: ${r.title}`, href: `/p/${r.projectId}/approvals?review=${r.id}`, at: r.createdAt })),
     ...((h?.myRequests || []) as any[]).filter(r => r.status === 'APPROVED' || r.status === 'REJECTED').map(r => ({ id: `m:${r.id}`, text: `${r.title} ${r.status === 'APPROVED' ? 'was approved' : 'was sent back'}`, href: `/p/${r.projectId}/approvals?review=${r.id}`, at: r.decidedAt })),

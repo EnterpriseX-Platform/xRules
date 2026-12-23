@@ -2,6 +2,8 @@ import { useEffect, type RefObject } from 'react';
 // A table in a narrow box shows each row as a block: the title, then one small line with the other cells
 // (globals.css › .stacked). The width of the table's own box decides, not the window's.
 export const STACK_AT = 640;
+/** a plain table cannot drop columns as the list does, so it stacks a little earlier (the width a 1000px window leaves) */
+export const STACK_TABLE_AT = 720;
 /** columns whose values say what they are; any other column brings its name along */
 const PLAIN = new Set(['', 'type', 'kind', 'status', 'stage', 'state', 'owner', 'product', 'project', 'team', 'teams', 'role', 'version', 'when', 'tags', 'name', 'email', 'environment', 'actions']);
 export const needsName = (header: string) => !PLAIN.has(header.trim().toLowerCase());

@@ -58,7 +58,7 @@ export default function RulesPage() {
           { header: 'Type', serverKey: 'type', value: (r: any) => String(r.type || '').toUpperCase(), cell: (r: any) => <span className="text-[14px] text-[#525252] whitespace-nowrap">{kindName(String(r.type || '').toUpperCase())}</span> },
           { header: 'Status', serverKey: 'status', value: (r: any) => r.status, cell: (r: any) => <ItemState of={r} /> },
           { header: 'Tags', serverKey: 'tags', value: (r: any) => r.tags, cell: (r: any) => <span title={(r.tags || []).join(', ') || undefined} className="text-[13px] text-[#525252]">{(r.tags || []).join(', ') || '—'}</span> },
-          { header: 'Version', serverKey: 'version', type: 'number', width: '100px', value: (r: any) => r.version, cell: (r: any) => <span className="text-[14px] text-[#525252] tabular-nums">v{r.version}</span>, align: 'right' },
+          { header: 'Version', serverKey: 'version', type: 'number', width: '110px', value: (r: any) => r.version, cell: (r: any) => <span className="text-[14px] text-[#525252] tabular-nums">v{r.version}</span>, align: 'right' },
         ]}
       />
 

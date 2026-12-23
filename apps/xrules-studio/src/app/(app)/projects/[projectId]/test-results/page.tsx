@@ -7,7 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { seesAny, useCan, usePerms } from '@/lib/perms';
 import { useAddress } from '@/lib/address';
-import { casesHref, fieldsOff, openRun, runBefore, runsShown, sinceBefore, sinceText, targetKey, type CaseResult, type CaseRun } from '@/lib/test-runs';
+import { casesHref, failingWithoutRun, fieldsOff, openRun, runBefore, runsShown, sinceBefore, sinceText, targetKey, type CaseResult, type CaseRun } from '@/lib/test-runs';
 import { GroupedList } from '@/components/ui/GroupedList';
 import { PassCount, WorkArea } from '@/components/ui/frame';
 import { Btn, Notice, PageHead, fmtTime } from '@/components/pipeline/ui';
@@ -20,11 +20,14 @@ export default function TestResultsPage() {
     : can(r.topicId ? 'products' : 'shared_rules', 'edit', { projectId: r.projectId, topicId: r.topicId, ruleId: r.targetId }));
   const at = useAddress();
   const { data: caseRuns = [], isFetched, error, refetch } = useQuery({ queryKey: ['case-runs', projectId], queryFn: () => api.get<CaseRun[]>(`/platform/test-runs?kind=topic&project_id=${projectId}`), refetchInterval: 10000 });
-  const all = caseRuns as CaseRun[];
+  const oneProject = !projectId.startsWith('_');
+  const { data: topics = [] } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`), enabled: oneProject && seesAny(perms, ['products']) });
+  const all = [...failingWithoutRun(topics as any[], caseRuns as CaseRun[]), ...(caseRuns as CaseRun[])];
+  // two products may have the same name: the line under it says what each is sold as
+  const soldAs = new Map((topics as any[]).map(t => [t.id, t.product as string | null]));
   const kind = at.get('kind'); const every = at.get('every') === '1';
   const list = runsShown(all, kind, every);
   const sel = openRun(list, at.get('open'));
-  const oneProject = !projectId.startsWith('_');
 
   return (
     <div className="page-pad">
@@ -44,10 +47,10 @@ export default function TestResultsPage() {
           onRowClick={(r: any) => at.set({ open: every ? r.id : targetKey(r) })}
           columns={[
             // the name opens the cases themselves; a press elsewhere in the row shows them beside the list
-            { header: 'Rule or product', minWidth: 200, value: (r: any) => r.name, cell: (r: any) => <div className="whitespace-normal break-words py-2">{r.canView === false ? <span>{r.name}</span> : <Link href={casesHref(r, projectId)} onClick={e => e.stopPropagation()} className="text-[#0f62fe] hover:underline">{r.name}</Link>}<span className="block text-[13px] text-[#525252]">{r.targetType === 'rule' ? 'Rule' : 'Product'}</span></div> },
+            { header: 'Rule or product', minWidth: 200, value: (r: any) => r.name, cell: (r: any) => <div className="whitespace-normal break-words py-2">{r.canView === false ? <span>{r.name}</span> : <Link href={casesHref(r, projectId)} onClick={e => e.stopPropagation()} className="text-[#0f62fe] hover:underline">{r.name}</Link>}<span className="block text-[13px] text-[#525252]">{[r.targetType === 'rule' ? 'Rule' : 'Product', soldAs.get(r.targetId)].filter(Boolean).join(' · ')}</span></div> },
             { header: 'Cases', minWidth: 210, priority: 1, cell: (r: any) => <PassCount pass={r.passed} total={r.total} /> },
             { header: 'To do', width: '110px', priority: 2, cell: (r: any) => (r.failed && mayFix(r) ? <Link href={casesHref(r, projectId)} onClick={e => e.stopPropagation()} aria-label={`Fix cases of ${r.name}`} className="text-[13px] text-[#0f62fe] hover:underline">Fix cases</Link> : null) },
-            { header: 'Since the run before', minWidth: 170, priority: 3, cell: (r: any) => { const b = runBefore(all, r); const s = sinceText(sinceBefore(r, b), b); return <span title={s}>{s}</span>; } },
+            { header: 'Since the run before', minWidth: 170, priority: 3, cell: (r: any) => { const b = runBefore(all, r); const s = r.createdAt ? sinceText(sinceBefore(r, b), b) : 'Not run together yet'; return <span title={s}>{s}</span>; } },
             { header: 'When', minWidth: 170, priority: 4, cell: (r: any) => fmtTime(r.createdAt) },
           ]} />
       </WorkArea>)}
@@ -77,10 +80,10 @@ function RunDetail({ r, before, projectId }: { r: CaseRun; before?: CaseRun; pro
   const list = (title: string, cases: CaseResult[]) => <Cases title={title} cases={cases} r={r} projectId={projectId} />;
   return (
     <div className="space-y-5 text-[14px] text-[#161616]">
-      <div className="text-[13px] text-[#525252]">Run {fmtTime(r.createdAt)} · <span className="tabular-nums">{r.passed} of {r.total}</span> cases pass</div>
+      <div className="text-[13px] text-[#525252]">{r.createdAt && `Run ${fmtTime(r.createdAt)} · `}<span className="tabular-nums">{r.passed} of {r.total}</span> cases pass</div>
       {s ? <>{list('Broken since the run before', s.broken)}{list('Failing, not in the run before', s.fresh)}{list('Still failing', s.still)}</>
         : r.results ? list('Failing cases', r.results.filter(c => !c.pass))
-        : r.failed > 0 && <div>This run kept the counts only. {r.canView !== false && <Link href={casesHref(r, projectId)} className="text-[#0f62fe] hover:underline">Open its failing cases</Link>}</div>}
+        : r.failed > 0 && <div>{r.createdAt ? 'This run kept the counts only.' : 'These cases were run one by one.'} {r.canView !== false && <Link href={casesHref(r, projectId)} className="text-[#0f62fe] hover:underline">Open its failing cases</Link>}</div>}
       {s && s.fixed.length > 0 && <details><summary className="h-8 flex items-center cursor-pointer text-[#0f62fe]">Fixed since the run before, {s.fixed.length}</summary><ul className="m-0 p-0 list-none">{s.fixed.map(c => <li key={c.id} className="py-1 break-words">{c.name}</li>)}</ul></details>}
       {fields > 0 && (
         <section>

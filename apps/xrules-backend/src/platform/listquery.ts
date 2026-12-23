@@ -4,7 +4,7 @@
 //
 // Query params:
 //   cursor=<id> & size=N          (cursor lists; next cursor returned as nextCursor)
-//   page=N & size=N               (page lists; size max 200, default 50)
+//   page=N & size=N               (page lists, and cursor lists when asked for a page; size max 200, default 50)
 //   sort=col | sort=-col          (descending with "-")
 //   f.<col>=a,b                   (set filter: text / status / enum)
 //   f.<col>.from=x & f.<col>.to=y (range filter: number / date)
@@ -43,7 +43,7 @@ export function parseList(spec: ListSpec, q: Record<string, any>, base: any = {}
   let groupBy: string | undefined;
   if (q.groupBy) { const g = spec.columns[String(q.groupBy)]; if (!g) throw new ValidationError(`Cannot group by "${q.groupBy}"`); groupBy = g.field || String(q.groupBy); }
   const where = and.length === 1 ? base : { AND: and };
-  if (spec.mode === 'cursor') return { where, orderBy, size, take: size + 1, ...(q.cursor ? { cursor: { id: String(q.cursor) }, skip: 1 } : {}), groupBy };
+  if (spec.mode === 'cursor' && q.page === undefined) return { where, orderBy, size, take: size + 1, ...(q.cursor ? { cursor: { id: String(q.cursor) }, skip: 1 } : {}), groupBy };
   const page = Math.max(Number(q.page) || 1, 1);
   return { where, orderBy, size, page, take: size, skip: (page - 1) * size, groupBy };
 }

@@ -42,7 +42,7 @@ function ReadOnly({ label, value }: { label: string; value: string }) {
 }
 
 function Row({ k, v }: { k: string; v: React.ReactNode }) {
-  return <div className="grid sm:grid-cols-[180px_minmax(0,1fr)] gap-x-3 py-2 border-b border-[#f4f4f4] last:border-b-0 text-[14px]"><div className="text-[#525252]">{k}</div><div className="font-mono text-[13px] break-words">{v}</div></div>;
+  return <div className="grid grid-cols-[minmax(0,1fr)] sm:grid-cols-[180px_minmax(0,1fr)] gap-x-3 py-2 border-b border-[#f4f4f4] last:border-b-0 text-[14px]"><div className="text-[#525252]">{k}</div><div className="font-mono text-[13px] break-words">{v}</div></div>;
 }
 
 function useIdentity(): Part {
