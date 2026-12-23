@@ -5,7 +5,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Save } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { api, rulesApi } from '@/lib/api';
 import { moreHidden } from '@/lib/pick';
 import { kindName } from '@/lib/kinds';
@@ -82,7 +82,7 @@ function SchemasTab({ rule }: { rule: any }) {
   const switchMode = (m: 'fields' | 'json') => {
     setErr(null);
     if (m === 'json') { toJson(); setMode(m); return; }
-    try { setInF(toFields(JSON.parse(inJ))); setOutF(toFields(JSON.parse(outJ))); setMode(m); } catch (e: any) { setErr('JSON is not valid — ' + e.message); }
+    try { setInF(toFields(JSON.parse(inJ))); setOutF(toFields(JSON.parse(outJ))); setMode(m); } catch (e: any) { setErr(`This is not valid JSON: ${e.message}`); }
   };
   const mut = useMutation({
     mutationFn: () => {
@@ -103,18 +103,18 @@ function SchemasTab({ rule }: { rule: any }) {
   );
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <div className="flex border border-[#c6c6c6]">
           {(['fields', 'json'] as const).map(m => (
             <button key={m} className={`h-8 px-3 text-[13px] ${mode === m ? 'bg-[#edf5ff] text-[#0043ce] font-semibold' : 'text-[#525252] hover:bg-[#f4f4f4]'}`} onClick={() => mode !== m && switchMode(m)}>{m === 'fields' ? 'Fields' : 'JSON'}</button>
           ))}
         </div>
-        {err && <span className="text-[13px] text-[#da1e28] truncate">{err}</span>}
         <div className="ml-auto flex items-center gap-3">
           {savedAt && !mut.isPending && <span className="text-[13px] text-[#24a148] flex items-center gap-1"><Check className="h-4 w-4" /> Saved</span>}
-          {!readOnly && <button className="btn-primary" onClick={() => mut.mutate()} disabled={mut.isPending}><Save className="h-3.5 w-3.5" />{mut.isPending ? 'Saving' : 'Save'}</button>}
+          {!readOnly && <button className="btn-primary" onClick={() => mut.mutate()} disabled={mut.isPending}>{mut.isPending ? 'Saving' : 'Save schemas'}</button>}
         </div>
       </div>
+      {err && <div role="alert" className="text-[14px] text-[#da1e28] break-words">{err}</div>}
       <div className="space-y-4">
         {box('Input', inF, setInF, inJ, setInJ)}
         {box('Output', outF, setOutF, outJ, setOutJ)}
@@ -169,24 +169,24 @@ function SettingsTab({ rule }: { rule: any }) {
   return (
     <div className="space-y-4">
       <div>
-        <label htmlFor="rs-tags" className="label-section block mb-1.5">Tags</label>
+        <label htmlFor="rs-tags" className="block text-[12px] text-[#525252] mb-1.5">Tags</label>
         <div className="flex gap-2 max-w-md">
-          <input id="rs-tags" className="input flex-1" placeholder="e.g. pricing, kyc" value={tags} onChange={e => setTags(e.target.value)} />
+          <input id="rs-tags" className="input flex-1" placeholder="pricing, kyc" value={tags} onChange={e => setTags(e.target.value)} />
           <button data-edit className="btn-primary disabled:opacity-40" disabled={!tagsDirty || saveTags.isPending} onClick={() => saveTags.mutate()}>Save tags</button>
         </div>
       </div>
-      <div className="pt-4 border-t border-border flex items-center gap-2">
+      <div className="pt-4 border-t border-border flex flex-wrap items-center gap-2 text-[14px]">
         {archived ? (
-          <><span className="text-sm text-subtle">This rule is archived.</span>
+          <><span className="text-[#525252]">This rule is archived</span>
             <button data-edit className="btn-outline" onClick={() => setStatus.mutate('draft')} disabled={setStatus.isPending}>Restore as draft</button></>
         ) : confirm ? (
-          <><span className="text-sm">Archive {rule.name}? Flows that call it keep their pinned version.</span>
+          <><span>Archive {rule.name}? Flows that call it keep their pinned version.</span>
             <button className="btn-outline text-danger border-danger/30 hover:bg-danger/10" onClick={() => setStatus.mutate('archived')} disabled={setStatus.isPending}>Archive</button>
             <button className="btn-ghost" onClick={() => setConfirm(false)}>Cancel</button></>
         ) : (
           <button data-edit className="btn-outline text-danger border-danger/30 hover:bg-danger/10" onClick={() => setConfirm(true)}>Archive rule</button>
         )}
-        {setStatus.error && <span className="pill pill-danger">{(setStatus.error as any).message}</span>}
+        {setStatus.error && <span role="alert" className="text-[#da1e28]">{(setStatus.error as any).message}</span>}
       </div>
     </div>
   );

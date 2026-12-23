@@ -7,7 +7,7 @@ All in the "Shapes" part of `globals.css`; pages get them from the shared parts 
 
 | Part | Rule |
 |---|---|
-| Top bar | `#161616`, 56px. The app switcher at the far left opens My work, the apps this person has and All apps. The logo stands beside it, over the side menu. Then the project menu and the environment, their label over their value; the one search box (from 900px, an icon below that); the bell (a dot when something waits), the assistant and the account as 40px buttons. No links to pages in it |
+| Top bar | `#161616`, 56px. The app switcher at the far left opens My work, the apps this person has and All apps. The logo stands beside it, over the side menu. Then the project menu (only on pages of a project or of all projects) and the environment, their label over their value; the organization's name is in the account menu; the one search box (from 900px, an icon below that); the bell (a dot when something waits), the assistant and the account as 40px buttons. No links to pages in it |
 | Side menu | the pages of the app on screen only, white, 252px: My work, the app's name with its icon, its pages, the pages used less under More. Rows 34px with an icon and 6px corners; the open page is solid `#0f62fe` with white words. What waits for the person is a small red number. On a page of no app (My work) it lists the apps. Its last row, Collapse, folds it to 56px with one icon per page; under 1056px it starts folded until the person chooses. The search finds pages of every app |
 | Page | one white card on `#f4f4f4` (`.page-pad`): 20px under the top bar, 24px from the menu and the window, 20px inside, 8px corners. A page sets no outer spacing of its own. Titles 20px in `#0043ce`. Only the flow editor fills the whole room |
 | Page title | 20px semibold on the grey page |
@@ -25,7 +25,7 @@ All in the "Shapes" part of `globals.css`; pages get them from the shared parts 
 <PageHead title="Credit limit" status={<StatusPill status={rule.status} />}
   actions={<Btn kind="ghost">Run tests</Btn>}               // secondary: tertiary or ghost
   more={[{ label: 'Export', onClick }, { label: 'Delete', danger: true, onClick }]}  // rare: "…" menu
-  primary={<Btn>Submit for approval</Btn>}                   // exactly one filled blue button, top-right
+  primary={<Btn>Send for approval</Btn>}                   // exactly one filled blue button, top-right
   lifecycle={<LifecycleBar stage="Testing" waitingOn="you" />} />
 ```
 - The header is sticky inside `<main>`; it must sit directly in `PageContent` / `.page-pad`.
@@ -60,7 +60,7 @@ Menus come from the menus in `lib/apps.ts`, filtered by `perms.rights` (team × 
 - Toast with Undo: `toastRemoved(message, undo)` (`lib/listRemove`). Every removal says what changed and offers Undo; rule editors do it for rows, columns, bands, conditions. Deletes are stamped soft deletes (projects: admins restore on Projects).
 - Tables: sticky headers everywhere; `Table` (pipeline/ui) adds a search box when it has more than 8 rows (`search` to force).
 - "Jump to" in every page header: the page's `h2` sections and "Next failing" (anything marked `.st-fail` or `data-status="fail"`).
-- ⌘K palette: go to, Run tests, Submit for approval / Sign off, Next failing case, Next in inbox. It presses the page's own button by label, so name buttons with the glossary words.
+- ⌘K palette: go to, Run tests, Send for approval / Sign off, Next failing case, Next in inbox. It presses the page's own button by label, so name buttons with the glossary words.
 - Scroll position is remembered per page; the last project is remembered (`useProject`).
 - Split view: `WorkArea aside=` keeps a results panel sticky beside the work.
 
@@ -68,7 +68,7 @@ Menus come from the menus in `lib/apps.ts`, filtered by `perms.rights` (team × 
 Draft → Testing → Waiting approval → Ready → Live. Where a team holds `validate` in an area (default: Model Validation on models), Validation signs off on the evidence first (`POST /platform/reviews/:id/signoff`), then the approver approves. Separate people; the submitter can do neither.
 
 ## Glossary (`lib/glossary.ts`)
-Test (not Try / Try once) · Test case · Run tests · Simulation · Submit for approval · Approve · Release · Go live · Live · Draft · Product (API: topic) · Decision flow · Scorecard · Live setting. URLs keep their old words.
+Test (not Try / Try once) · Test case · Run tests · Simulation · Send for approval · Approve · Release · Go live · Live · Draft · Product (API: topic) · Decision flow · Scorecard · Live setting. URLs keep their old words.
 
 ## Lists: grouping, tags, collections, views (`GroupedList`, `@/components/ui/GroupedList`)
 Every list page (rules, flows, APIs, scorecards, products, test results, approvals, release history) uses one data table (`GroupedList`): one toolbar over the table (search on the left; on the right **Filter** and the ⋮ menu for views, collections, columns and export). The page's create button is not in the list: it is the `primary` of its `PageHead`. Filter opens a box with one part per column: up to 8 values stand as buttons, more get a search box and a list to tick, numbers and dates a range; it applies at once and stays open. Then active-filter tags with Clear all and "N of M", batch-action bar replacing the toolbar when rows are selected (`bulkActions`), row actions only in the ⋮ menu at the left end of the row (`rowActions`), numbered pages under the table, "No items match these filters · Clear filters"; plus: search, Group by (Product, Project, Tag, Status, Owner, Last changed by week or month, none) with collapsible counted groups, tag filter, collection filter, sort, bulk select (Add to collection, Add tag).
@@ -81,6 +81,9 @@ Every list page (rules, flows, APIs, scorecards, products, test results, approva
 
 ## Nothing to show: `Empty` (`@/components/ui/frame`)
 An empty list or page shows one short line in the middle and at most one tertiary button (`action`), none when the head already has it. In a `Table` give it as `empty`, alone on a page add `boxed`. `Table` says "Nothing here yet" by itself when `empty` is left out; `empty={null}` says nothing, for a list that is still being read.
+
+## More options and short words
+`MoreOptions` (`@/components/pipeline/MoreOptions`) folds the part of a form that has good defaults. `timeAgo` and `endingOf` (`lib/when-words`) say how long ago or how soon in words. `SettingRow` (`@/components/settings/SettingRow`) is one setting: its name, what holds now, its switch.
 
 ## Apps
 Eight apps (Decision, Model Lab, Approvals, Integration, Release Center, Monitor, Audit, Admin) defined in `lib/apps.ts`: URL, rights that open it, its 4–6 side-menu pages. Organization settings › Apps overrides the rights per tenant. Add a page to an app by adding a `nav` item there; `appOfPath` maps old URLs to their app.

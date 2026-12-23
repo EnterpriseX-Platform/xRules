@@ -370,7 +370,7 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
 function ResultName({ index, name, onDone, inputRef, missing, onFocus }: { index: number; name: string; onDone: (text: string) => void; inputRef?: (el: HTMLTextAreaElement | null) => void; missing?: boolean; onFocus?: () => void }) {
   const [text, setText] = useState<string | null>(null);
   return (
-    <span className="block w-[200px] shrink-0"><GrowBox ref={inputRef} aria-label={`Result ${index + 1}`} aria-invalid={missing || undefined} className={`${TEXT} !text-[#0f62fe] ${missing ? 'border-b-2 border-[#da1e28]' : ''}`} title={text === null ? name || undefined : undefined}
+    <span className="block w-[130px] sm:w-[200px] shrink-0"><GrowBox ref={inputRef} aria-label={`Result ${index + 1}`} aria-invalid={missing || undefined} className={`${TEXT} !text-[#0f62fe] ${missing ? 'border-b-2 border-[#da1e28]' : ''}`} title={text === null ? name || undefined : undefined}
       value={text ?? name} placeholder="Result" onFocus={() => { setText(name); onFocus?.(); }} onText={t => setText(t)}
       onKeyDown={e => { if (selectAllKey(e)) return; if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } if (e.key === 'Escape') { setText(name); } }}
       onBlur={() => { const t = text; setText(null); if (t !== null && t.trim() !== name) onDone(t); }} /></span>

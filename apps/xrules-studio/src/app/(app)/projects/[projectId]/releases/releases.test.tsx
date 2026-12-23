@@ -17,7 +17,7 @@ const show = (rights: Record<string, string[]>, seed: [any[], any][]) => { const
 test('who releases sees everything approved by its name, a link only on what may be opened', () => {
   const rule = (id: string, name: string, canView: boolean) => ({ id, name, type: 'formula', status: 'published', version: 1, canView, projectId: 'p1' });
   const html = show({ release: ['release'] }, [[['releases', 'p1'], []], [['environments', 'p1'], []], [['rules', 'p1', 'names'], [rule('a', 'Age', false), rule('b', 'Limit', true)]], [['flows', 'p1', 'names'], []], [['reviews', 'p1'], []]]);
-  assert.match(html, /Create release from 2 approved changes/); assert.match(html, /Age/); assert.doesNotMatch(html, /\/rules\/a"/); assert.match(html, /\/rules\/b"/);
+  assert.match(html, /New release/); assert.match(html, /Ready to release \(2\)/); assert.match(html, /Age/); assert.doesNotMatch(html, /\/rules\/a"/); assert.match(html, /\/rules\/b"/);
 });
 test('with nothing to release, only who may view products is sent to them', () => {
   const empty: [any[], any][] = [[['releases', 'p1'], []], [['environments', 'p1'], []], [['rules', 'p1', 'names'], []], [['flows', 'p1', 'names'], []]];

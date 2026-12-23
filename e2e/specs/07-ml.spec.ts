@@ -43,7 +43,7 @@ test('Data Set: upload CSV, profile, prepare and apply (4.13.1.1–4.13.1.3)', a
   await expect(page.getByText(/Preview · 399 rows after preparation/)).toBeVisible();
   await shot(page, '07-prepare-preview');
   await page.getByRole('button', { name: 'Apply as new snapshot' }).click();
-  await expect(page.getByText(/New snapshot active · 399 rows/)).toBeVisible();
+  await expect(page.getByText(/The new snapshot is in use · 399 rows/)).toBeVisible();
 });
 
 test('Model: train with parameter search, evaluate, report (4.13.1.4–4.13.1.7)', async ({ page, context }) => {

@@ -406,15 +406,19 @@ main .space-y-px > :not(:last-child) { border-bottom-left-radius: 0; border-bott
 .stacked table { display: block; width: 100%; min-width: 0 !important; }
 .stacked table tbody { display: block; }
 .stacked table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.stacked table tbody tr { position: relative; display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; row-gap: 2px; min-height: 44px; padding: 10px 14px; border-top: 1px solid var(--line); }
+.stacked table tbody tr { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 14px; row-gap: 2px; min-height: 44px; padding: 10px 14px; border-top: 1px solid var(--line); }
 .stacked table tbody:first-of-type tr:first-child { border-top: 0; }
 .stacked table tbody td { display: block; height: auto; width: auto !important; min-width: 0 !important; max-width: 100% !important; padding: 0 !important; border: 0; text-align: left; white-space: normal; font-size: 13px; line-height: 20px; color: #525252; }
 .stacked table tbody td:is(:first-child, [data-cell="title"], [colspan]) { flex: 1 1 100%; font-size: 14px; color: #161616; }
 .stacked table tbody td[data-none] { display: none; }
-.stacked table tbody td[data-of]:not(:first-child)::before { content: attr(data-of) " "; color: #6f6f6f; }
+.stacked table tbody td[data-of]:not(:first-child) { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 5px; }
+.stacked table tbody td[data-of]:not(:first-child)::before { content: attr(data-of); color: #6f6f6f; font-family: var(--font-plex); }
 .stacked table tbody td:last-child:not(:first-child):has(> button) { margin-left: auto; }
 .stacked table tbody tr:has(> [data-cell="pick"]) { padding-left: 44px; }
 .stacked table tbody tr:has(> [data-cell="menu"]) { padding-right: 48px; }
+/* the row's more-menu stands at the top right, wherever its column is */
+.stacked table tbody tr:has(> td:last-child:not(:first-child) > .more-menu:only-child) { padding-right: 48px; }
+.stacked table tbody td:last-child:not(:first-child):has(> .more-menu:only-child) { position: absolute; right: 8px; top: 5px; }
 .stacked table tbody td[data-cell="pick"] { position: absolute; left: 14px; top: 11px; flex: none; }
 .stacked table tbody td[data-cell="menu"] { position: absolute; right: 8px; top: 6px; left: auto; flex: none; }
 

@@ -21,7 +21,7 @@ export type Result = { columns: string[]; rows: (string | number | null)[][]; no
 export type Field = { value: string; label: string; type: 'num' | 'text' | 'time' | 'bool'; group?: string };
 
 export const SOURCES: { value: SourceKind; label: string }[] = [
-  { value: 'decisions', label: 'Live decisions' }, { value: 'rollups', label: 'Hourly rollups (Monitor)' }, { value: 'outcomes', label: 'Outcomes (good or bad)' },
+  { value: 'decisions', label: 'Live decisions' }, { value: 'rollups', label: 'Decisions per hour' }, { value: 'outcomes', label: 'Outcomes (good or bad)' },
   { value: 'tests', label: 'Test runs' }, { value: 'changes', label: 'Releases, approvals and changes' }, { value: 'simulation', label: 'Simulation results' },
 ];
 export const WIDGET_TYPES = [

@@ -42,7 +42,7 @@ export function TryRequest({ nodes, projectId, params, setParams, body, setBody,
       </div>
       <div className="space-y-1.5">
         <div className="text-[12px] text-[#525252]">Body (JSON)</div>
-        <textarea className="w-full h-48 bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 py-2 font-mono text-[12px]" aria-label="Request body" value={body} onChange={e => setBody(e.target.value)} spellCheck={false} />
+        <textarea className="input !h-48 w-full py-2 font-mono text-[12px]" aria-label="Request body" value={body} onChange={e => setBody(e.target.value)} spellCheck={false} />
         {bad && <div className="text-[13px] text-[#a2191f]">The body is not valid JSON: {bad}</div>}
       </div>
     </div>

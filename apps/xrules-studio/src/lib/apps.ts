@@ -47,7 +47,7 @@ export const DEFAULT_APPS: AppDef[] = [
     nav: [
       { label: 'Models', path: 'models', project: true },
       { label: 'Scorecards', path: 'scorecards', project: true },
-      { label: 'Adaptive', path: 'adaptive', project: true },
+      { label: 'Adaptive models', path: 'adaptive', project: true },
       { label: 'Backtests', path: 'bulk', project: true },
       { label: 'Sign-off', path: 'approvals', project: true, need: [['models', ['validate', 'approve']]] },
     ] },

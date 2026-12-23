@@ -1,14 +1,14 @@
 'use client';
-// Rule Trace: every step in order, with status, time and what it produced. Sub-flows nest.
+// What a run did: every step in order, with status, time and what it produced. Sub-flows nest.
 import { useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { metaFor } from './registry';
 
 const TONE: Record<string, string> = { ok: 'text-[#198038]', skipped: 'text-[#525252]', error: 'text-[#da1e28]' };
-const WORD: Record<string, string> = { ok: 'OK', skipped: 'Skipped', error: 'Error' };
+const WORD: Record<string, string> = { ok: 'OK', skipped: 'Skipped', error: 'Failed' };
 
 export function TraceView({ steps, depth = 0 }: { steps: any[]; depth?: number }) {
-  if (!Array.isArray(steps) || !steps.length) return <div className="text-[13px] text-[#525252]">No full trace for this call (summary only)</div>;
+  if (!Array.isArray(steps) || !steps.length) return <div className="text-[13px] text-[#525252]">The steps of this call were not kept</div>;
   return <div className={depth ? 'border-l border-[#e0e0e0] ml-3 pl-3' : ''}>{steps.map((s, i) => <Step key={i} s={s} depth={depth} />)}</div>;
 }
 

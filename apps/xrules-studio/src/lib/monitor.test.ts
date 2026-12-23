@@ -1,7 +1,7 @@
 // npx tsx --test src/lib/monitor.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addressesOf, alertRows, apiErrorRows, causeOf, liveQuery, movedMost, psiWord, readAddresses, readLive, readTraces, sendAllTo, readThreshold, thresholdShown, thresholdTyped, traceColumns, tracesHref, tracesQuery, windowText, withAddresses, type AlertRule } from './monitor';
+import { addressesOf, alertRows, apiErrorRows, causeOf, liveQuery, middleBand, movedMost, psiWord, readAddresses, readLive, readTraces, sendAllTo, readThreshold, thresholdShown, thresholdTyped, traceColumns, tracesHref, tracesQuery, windowText, withAddresses, type AlertRule } from './monitor';
 
 const A = 'https://a.test/hook', B = 'https://b.test/hook';
 const rule = (id: string, urls: string[], o: Partial<AlertRule> = {}): AlertRule => ({ id, name: id, metric: 'error_rate', threshold: 1, windowMin: 5, enabled: true, channels: urls.map(url => ({ kind: 'webhook', url })), ...o });
@@ -75,6 +75,10 @@ test('what shifted comes first, then the largest change, and what has nothing to
   assert.deepEqual(m.map(x => x.key), ['field:income', 'reason:R1', 'score', 'reason:R2', 'field:new']); assert.equal(m[0].top?.label, 'high');
   assert.equal(movedMost({ ...d, score: { field: null, psi: null, rows: [] } }).some(x => x.kind === 'Score'), false);
   assert.deepEqual([psiWord(null), psiWord(0.09), psiWord(0.25), psiWord(0.26)], ['No baseline', 'Stable', 'Watch', 'Shifted']);
+});
+test('the middle score band, now and before; what was not sent is not a band', () => {
+  const rows = [s('0-10', 0.2, 0.5), s('10-20', 0.3, 0.2), s('20-30', 0.3, 0.1), { key: 'missing', label: 'Not sent', curShare: 0.2, baseShare: 0.2 }];
+  assert.equal(middleBand(rows, 'curShare'), '10-20'); assert.equal(middleBand(rows, 'baseShare'), '0-10'); assert.equal(middleBand([s('0-10', 0, null)], 'curShare'), null); assert.equal(middleBand([], 'curShare'), null);
 });
 test('a chosen reason goes along to the traces', () => {
   const at = (item?: string) => readTraces(new URLSearchParams(tracesHref('/p/a', { from: 'f', to: 't', topic: 'Gold card', item }).split('?')[1])).inc;

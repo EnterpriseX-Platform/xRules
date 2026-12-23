@@ -1,5 +1,6 @@
 'use client';
 import { Modal } from '@/components/pipeline/ui';
+import { MoreOptions } from '@/components/pipeline/MoreOptions';
 // Card-based picker for creating a new rule. Replaces the dropdown-style modal.
 // 8 rule types, each with icon + tagline.
 import { ruleArea, useCan } from '@/lib/perms';
@@ -114,7 +115,7 @@ export function NewRuleDialog({
   });
 
   return (
-    <Modal title="New rule" onClose={onClose} onSubmit={() => { if (name.trim() && selected) mut.mutate(); }} submitLabel={mut.isPending ? 'Creating' : 'Create'} submitDisabled={mut.isPending || !name.trim() || !selected} error={error}>
+    <Modal title="New rule" onClose={onClose} onSubmit={() => { if (name.trim() && selected) mut.mutate(); }} submitLabel={mut.isPending ? 'Creating' : 'Create rule'} submitDisabled={mut.isPending || !name.trim() || !selected} error={error}>
           <div className="space-y-1.5">
             <label htmlFor="nr-name" className="block text-[12px] text-[#525252]">Name</label>
             <input id="nr-name" required className="input w-full" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
@@ -129,20 +130,22 @@ export function NewRuleDialog({
                 const Row: any = noAi ? 'div' : 'button';
                 return (
                   <Row {...(noAi ? { 'aria-disabled': true } : { type: 'button', onClick: () => setSelected(card.type) })} key={card.type} role="radio" aria-checked={on}
-                    className={cn('w-full rounded-none flex items-center gap-3 px-3 h-12 text-left border-b border-[#e0e0e0] last:border-b-0', noAi && 'text-[#8d8d8d]',
+                    className={cn('w-full rounded-none flex items-center gap-3 px-3 min-h-12 py-2 text-left border-b border-[#e0e0e0] last:border-b-0', noAi && 'text-[#8d8d8d]',
                       on ? 'bg-[#edf5ff]' : 'hover:bg-[#f4f4f4]')}>
                     <Icon className="h-4 w-4 shrink-0 text-[#525252]" />
                     <span className={cn('text-[14px] text-[#161616] w-[120px] shrink-0', on && 'font-semibold')}>{card.label}</span>
-                    {noAi ? <NoAiModel /> : <span className="text-[13px] text-[#525252] truncate">{card.tagline}</span>}
+                    {noAi ? <NoAiModel /> : <span className="text-[13px] text-[#525252] min-w-0">{card.tagline}</span>}
                   </Row>
                 );
               })}
             </div>
           </div>
-          <div className="space-y-1.5">
-            <label htmlFor="nr-desc" className="block text-[12px] text-[#525252]">Description</label>
-            <textarea id="nr-desc" rows={2} className="input w-full py-2" value={description} onChange={(e) => setDescription(e.target.value)} />
-          </div>
+          <MoreOptions>
+            <div className="space-y-1.5">
+              <label htmlFor="nr-desc" className="block text-[12px] text-[#525252]">Description</label>
+              <textarea id="nr-desc" rows={2} className="input w-full py-2" value={description} onChange={(e) => setDescription(e.target.value)} />
+            </div>
+          </MoreOptions>
     </Modal>
   );
 }

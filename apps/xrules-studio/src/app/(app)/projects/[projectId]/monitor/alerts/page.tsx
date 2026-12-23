@@ -1,5 +1,5 @@
 'use client';
-// Alerts: what is firing, with Acknowledge in the row, then what was resolved. Tab Rules: the conditions, each with its own
+// Alerts: what is firing, since when and who has it, with "Take it" in the row, then what was resolved. Tab Rules: the conditions, each with its own
 // threshold, window and web addresses. An address for all of them is asked for and confirmed; an empty one changes nothing.
 import { useState } from 'react';
 import { useParams } from 'next/navigation';
@@ -25,7 +25,10 @@ const METRICS = [
   { value: 'decision_bad_rate_gap', label: 'Bad rate gap to expected (points)', def: '2' },
 ];
 const WINDOWS = [{ value: '60', label: 'Last hour' }, { value: '360', label: 'Last 6 hours' }, { value: '1440', label: 'Last 24 hours' }, { value: '10080', label: 'Last 7 days' }];
+const cell = '!whitespace-normal break-words py-2 leading-5'; const small = 'text-[13px] text-[#525252]';
 const textBtn = 'h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]';
+
+const HEAD = (when: string) => ['Condition', { label: 'State', width: '120px' }, { label: when, width: '190px' }, { label: 'Who has it', width: '200px' }, { label: '', width: '48px' }];
 
 export default function AlertsPage() {
   const { projectId } = useParams<{ projectId: string }>();
@@ -46,21 +49,20 @@ export default function AlertsPage() {
   const mayAck = hubRow?.myRole ? hubRow.myRole !== 'VIEWER' : mayEdit;      // "seen" is no change of the condition: whoever works in the hub
   const evalNow = useMutation({ mutationFn: () => api.post('/platform/alerts/evaluate'), onSuccess: () => { toastChanged('Checking every condition now'); setTimeout(again, 2000); } });
   if (error && !data) return <div className="page-pad"><PageHead title="Alerts" /><Notice kind="error">{(error as Error).message}</Notice></div>;
-  if (!data) return <div className="page-pad"><PageHead title="Alerts" /></div>;
+  if (!data) return <div className="page-pad"><PageHead title="Alerts" /><div className="h-64 bg-white" aria-busy="true" /></div>;
 
   const rules: AlertRule[] = data.rules; const base = pageBase(projectId);
   const { firing, resolved, others } = alertRows(data.events, (inbox?.items || []) as Message[]);
-  const add = mayEdit && <Btn onClick={() => setForm({ kind: 'add' })}>Add decision alert</Btn>;
+  const add = mayEdit && <Btn onClick={() => setForm({ kind: 'add' })}>Add alert</Btn>;
   const eventRow = (e: AlertRow) => {
     const why = causeOf(e, base); const seen = () => { if (e.unread.length) read.mutate(e.unread); };
     return (
       <tr key={e.id}>
-        <Td className={`!whitespace-normal min-w-[200px] ${e.unread.length ? 'font-semibold' : ''}`}>{why ? <Link href={why.href} onClick={seen} className="text-[#0f62fe]">{e.rule.name}</Link> : e.rule.name}{e.unread.length > 0 && <span className="sr-only"> (unread)</span>}</Td>
+        <Td className={cell}><span className={e.unread.length ? 'font-semibold' : ''}>{why ? <Link href={why.href} onClick={seen} className="text-[#0f62fe] hover:underline">{e.rule.name}</Link> : e.rule.name}</span>{e.unread.length > 0 && <span className="sr-only"> (unread)</span>}
+          <div className={`${small} line-clamp-3`} title={e.message}>{e.message}</div></Td>
         <Td>{e.status === 'FIRING' ? <Tag tone="red">Firing</Tag> : <Tag tone="green">Resolved</Tag>}</Td>
-        <Td className="!whitespace-normal min-w-[240px] py-2"><span className="line-clamp-2" title={e.message}>{e.message}</span></Td>
-        <Td>{fmtTime(e.startedAt)}</Td>
-        {e.status !== 'FIRING' && <Td>{fmtTime(e.resolvedAt)}</Td>}
-        <Td className="!whitespace-normal">{e.ackBy ? <span className="text-[#525252]">{e.ackBy}</span> : e.status === 'FIRING' && mayAck ? <button type="button" disabled={ack.isPending} aria-label={`Acknowledge ${e.rule.name}`} className={`${textBtn} -ml-3`} onClick={() => { ack.mutate(e.id); seen(); }}>Acknowledge</button> : '—'}</Td>
+        <Td className={cell}>{fmtTime(e.startedAt)}{e.status !== 'FIRING' && <div className={small}>to {fmtTime(e.resolvedAt)}</div>}</Td>
+        <Td className={cell}>{e.ackBy || (e.status !== 'FIRING' ? '—' : mayAck ? <Btn kind="tertiary" className="!h-8" disabled={ack.isPending} aria-label={`Take ${e.rule.name}`} onClick={() => { ack.mutate(e.id); seen(); }}>Take it</Btn> : 'Nobody yet')}</Td>
         <Td className="!px-2 w-12"><OverflowMenu small label={`More for ${e.rule.name}`} items={[{ label: why?.label || '', href: why?.href, hidden: !why }, { label: 'Mark read', onClick: seen, hidden: !e.unread.length }]} /></Td>
       </tr>);
   };
@@ -73,31 +75,30 @@ export default function AlertsPage() {
           { label: 'Mark all messages read', onClick: () => read.mutate([undefined]), hidden: !inbox?.unread }]} />
       {tab === 'alerts' ? <>
         <h2 className="sr-only">Firing</h2>
-        <Table search={false} head={['Condition', 'Status', 'What happened', 'Started', 'Acknowledged by', '']} empty={firing.length ? null : <Empty>No alert is firing</Empty>}>{firing.map(eventRow)}</Table>
+        <Table search={false} head={HEAD('Since')} empty={firing.length ? null : <Empty>No alert is firing</Empty>}>{firing.map(eventRow)}</Table>
         {others.length > 0 && <>
           <h2 className="text-[16px] mt-6 mb-2">Messages</h2>
-          <Table head={['Message', 'Details', 'Received', '']}>{others.map(m => (
+          <Table head={['Message', { label: 'Received', width: '190px' }, { label: '', width: '120px' }]}>{others.map(m => (
             <tr key={m.id}>
-              <Td className={`!whitespace-normal ${m.read ? '' : 'font-semibold'}`}>{m.href ? <Link href={m.href} onClick={() => { if (!m.read) read.mutate([m.id]); }} className="text-[#0f62fe]">{m.title}</Link> : m.title}{!m.read && <span className="sr-only"> (unread)</span>}</Td>
-              <Td className="!whitespace-normal min-w-[240px] py-2"><span className="line-clamp-2" title={m.body || undefined}>{m.body}</span></Td><Td>{fmtTime(m.at)}</Td>
+              <Td className={cell}><span className={m.read ? '' : 'font-semibold'}>{m.href ? <Link href={m.href} onClick={() => { if (!m.read) read.mutate([m.id]); }} className="text-[#0f62fe] hover:underline">{m.title}</Link> : m.title}</span>{!m.read && <span className="sr-only"> (unread)</span>}
+                {m.body && <div className={`${small} line-clamp-2`} title={m.body}>{m.body}</div>}</Td><Td>{fmtTime(m.at)}</Td>
               <Td>{!m.read && <button type="button" aria-label={`Mark read: ${m.title}`} className={textBtn} onClick={() => read.mutate([m.id])}>Mark read</button>}</Td>
             </tr>))}</Table>
         </>}
         {resolved.length > 0 && <>
           <h2 className="mt-6"><button type="button" aria-expanded={past} onClick={() => at.set({ resolved: past ? null : 'open' })} className="h-10 flex items-center gap-2 text-[16px]"><ChevronDown aria-hidden className={`h-4 w-4 ${past ? '' : '-rotate-90'}`} />Resolved ({resolved.length})</button></h2>
-          {past && <Table head={['Condition', 'Status', 'What happened', 'Started', 'Resolved', 'Acknowledged by', '']}>{resolved.map(eventRow)}</Table>}
+          {past && <Table head={HEAD('When')}>{resolved.map(eventRow)}</Table>}
         </>}
       </> : (['Decisions', 'Service'] as const).map((group, i) => { const list = rules.filter(r => isDecisionAlert(r) === (i === 0)); return (
         <section key={group} className={i ? 'mt-6' : ''}>
           <h2 className="text-[16px] mb-2">{group}</h2>
-          <Table head={['Condition', 'Threshold', 'Window', ...(i ? [] : ['Compared with']), 'Send to', 'On', ...(mayEdit ? [''] : [])]} empty={list.length ? null : <Empty>{i ? 'No service alerts' : 'No decision alerts yet'}</Empty>}>
+          <Table head={['Condition', { label: 'Send to', width: '34%' }, { label: 'On', width: '64px' }, ...(mayEdit ? [{ label: '', width: '48px' }] : [])]} empty={list.length ? null : <Empty>{i ? 'No service alerts' : 'No decision alerts yet'}</Empty>}>
             {list.map(r => (
               <tr key={r.id}>
-                <Td className="!whitespace-normal min-w-[200px]">{mayEdit ? <button type="button" className="text-left text-[#0f62fe] hover:underline" onClick={() => setForm({ kind: 'edit', rule: r })}>{r.name}</button> : r.name}</Td>
-                <Td>{thresholdShown(r)}</Td><Td>{windowText(r.windowMin)}</Td>
-                {i === 0 && <Td>{r.config?.baseline === 'expected' ? 'Expected' : 'The 7 days before'}</Td>}
+                <Td className={cell}>{mayEdit ? <button type="button" className="text-left text-[#0f62fe] hover:underline" onClick={() => setForm({ kind: 'edit', rule: r })}>{r.name}</button> : r.name}
+                  <div className={small}>{r.metric === 'key_expiring' ? `${thresholdShown(r)} before` : `At ${thresholdShown(r)} or more over ${windowText(r.windowMin)}`}{i === 0 && `, compared with ${r.config?.baseline === 'expected' ? 'what is expected' : 'the 7 days before'}`}</div></Td>
                 {/* decision alerts always go to the inbox and the organization's webhooks as well */}
-                <Td className="max-w-[260px] truncate"><span title={addressesOf(r).join(', ') || undefined}>{[...(i ? [] : ['Inbox', 'webhooks']), ...addressesOf(r)].join(', ') || 'This page only'}</span></Td>
+                <Td className={`${cell} [overflow-wrap:anywhere]`}>{[...(i ? [] : ['Inbox', 'webhooks']), ...addressesOf(r)].join(', ') || 'This page only'}</Td>
                 <Td><input type="checkbox" aria-label={`${r.name} is on`} checked={r.enabled} disabled={!mayEdit || upd.isPending} onChange={e => upd.mutate({ id: r.id, body: { enabled: e.target.checked } })} /></Td>
                 {mayEdit && <Td className="!px-2 w-12"><OverflowMenu small label={`More for ${r.name}`} items={[{ label: 'Edit', onClick: () => setForm({ kind: 'edit', rule: r }) }, { label: 'Delete', danger: true, hidden: i > 0, disabled: remove.isBusy(r), onClick: () => remove.request(r) }]} /></Td>}
               </tr>))}
@@ -159,13 +160,16 @@ function AddAlert({ topics, onClose, onDone }: { topics: any[]; onClose: () => v
   const submit = () => { const limit = readThreshold(metric, threshold); if (limit === null) return setErr('The threshold must be a number above 0'); setErr(null); add.mutate(limit); };
   const pick = (id: string, label: string, value: string, onChange: (v: string) => void, options: { value: string; label: string }[]) => <div><label htmlFor={id} className="block text-[12px] text-[#525252] mb-1.5">{label}</label><Dropdown id={id} value={value} onChange={onChange} options={options} /></div>;
   return (
-    <Modal title="Add decision alert" onClose={onClose} onSubmit={submit} submitLabel="Add" error={err} submitDisabled={!topicId || add.isPending}>
+    <Modal title="Add alert" onClose={onClose} onSubmit={submit} submitLabel="Add alert" error={err} submitDisabled={!topicId || add.isPending}>
       {!topics.length && <Notice>There is no product to watch in this project yet.</Notice>}
       {pick('al-topic', 'Product', topicId, setTopic, topics.map(t => ({ value: t.id, label: t.product ? `${t.product} · ${t.name}` : t.name })))}
       {pick('al-metric', 'Watch', metric, v => { setMetric(v); setThreshold(METRICS.find(m => m.value === v)!.def); }, METRICS)}
       <Input id="al-th" label={thresholdLabel(metric)} value={threshold} onChange={setThreshold} />
-      {pick('al-win', 'Over', windowMin, setWindow, WINDOWS)}
-      {pick('al-base', 'Compared with', baseline, setBaseline, [{ value: 'previous', label: 'The 7 days before' }, { value: 'expected', label: 'Expected (test cases or backtest)' }])}
+      <details className="group"><summary className="h-8 flex items-center gap-2 cursor-pointer text-[14px] text-[#0f62fe]"><ChevronDown aria-hidden className="h-4 w-4 -rotate-90 group-open:rotate-0" />More options</summary>
+        <div className="mt-3 space-y-4">
+          {pick('al-win', 'Over', windowMin, setWindow, WINDOWS)}
+          {pick('al-base', 'Compared with', baseline, setBaseline, [{ value: 'previous', label: 'The 7 days before' }, { value: 'expected', label: 'Expected (test cases or backtest)' }])}
+        </div></details>
     </Modal>
   );
 }

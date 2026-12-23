@@ -1,12 +1,14 @@
 'use client';
-// Product settings (a page of its own, and the second part of Compare products): rows are settings (max DSR (bureau hit), min RI, min credit line), columns are products.
+// Settings: rows are settings (max DSR (bureau hit), min RI, min credit line), columns are products.
 // Edited like a sheet; paste a block from Excel, drop an .xlsx or .csv, or export. A line reads "<setting> of this product".
 import { useState } from 'react';
+import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { PageHead, Btn, DropZone, Panel, TableBox } from '@/components/pipeline/ui';
+import { PageHead, Btn, DropZone, Input, Modal, TableBox } from '@/components/pipeline/ui';
 import { Empty } from '@/components/ui/frame';
 import { EnvLine } from '@/components/DraftLine';
+import { LeaveGuard } from '@/components/layout/LeaveGuard';
 import { useCan } from '@/lib/perms';
 import { readTable } from '@/lib/termImport';
 import { useListRemove, RemovedCell } from '@/lib/listRemove';
@@ -14,26 +16,25 @@ import { afterSharedSave } from '@/lib/saved-note';
 import { mayCell } from '@/lib/settings-cells';
 import { moreHidden } from '@/lib/pick';
 
-type Row = { id?: string; key: string; name: string; values: Record<string, any>; hidden?: number; _removed?: boolean };
+type Row = { id?: string; key: string; name: string; values: Record<string, any>; hidden?: number; /** a live setting: where approval is needed, its value changes on Live settings */ tunable?: boolean; _removed?: boolean };
 const nk = () => `n${Math.random().toString(36).slice(2, 9)}`;
 
-/** `boxed`: a box on another page, with its buttons at the right end of its heading; else the page itself, with them in the head. */
-export function ProductSettings({ projectId, boxed }: { projectId: string; boxed?: boolean }) {
+export function ProductSettings({ projectId }: { projectId: string }) {
   const can = useCan({ projectId }); const qc = useQueryClient();
   const qk = ['product-settings', projectId];
   const { data } = useQuery({ queryKey: qk, queryFn: () => api.get<any>(`/platform/settings-table?project_id=${projectId}`) });
   const rk = ['product-settings-rows', projectId];
-  const { data: saved = [] } = useQuery({ queryKey: rk, queryFn: async () => ((await api.get<any>(`/platform/settings-table?project_id=${projectId}`)).rows || []) as any[] });
+  const { data: saved = [], isSuccess } = useQuery({ queryKey: rk, queryFn: async () => ((await api.get<any>(`/platform/settings-table?project_id=${projectId}`)).rows || []) as any[] });
   const [draft, setDraft] = useState<Record<string, Row>>({}); const [added, setAdded] = useState<Row[]>([]); const [extraCols, setExtraCols] = useState<string[]>([]);
-  const [newCol, setNewCol] = useState(''); const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState(false);
+  const [newCol, setNewCol] = useState<string | null>(null); const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState(false);
   const del = useListRemove<any>({ queryKey: rk, also: [qk], noun: 'setting', name: r => `"${r.name}"`, remove: r => api.post('/platform/settings-table/remove', { ids: [r.id] }), restore: r => api.post('/platform/settings-table/restore', { ids: [r.id] }) });
-  if (!data) return null;
+  if (!data) return <div className="page-pad"><PageHead title="Settings" sub={<EnvLine projectId={projectId} />} /><div className="space-y-px" aria-busy="true">{[0, 1, 2, 3, 4].map(i => <div key={i} className="h-10 bg-[#f4f4f4]" />)}</div></div>;
   const products: string[] = Array.from(new Set([...(data.products || []), ...extraCols]));
-  const rows: Row[] = [...(saved as any[]).map(r => draft[r.id] || { id: r.id, key: r.id, name: r.name, values: r.values || {}, hidden: r.hidden, _removed: r._removed }), ...added];
+  const rows: Row[] = [...(saved as any[]).map(r => draft[r.id] || { id: r.id, key: r.id, name: r.name, values: r.values || {}, hidden: r.hidden, tunable: r.tunable, _removed: r._removed }), ...added];
   const may = (product: string) => can('products', 'edit', { product });
   // the name is judged by what is saved: a value typed or cleared here does not change who reads it
   const mayAt = (r: Row, ci: number) => mayCell(may, products, ci || !r.id ? r : { ...r, values: (saved as any[]).find(x => x.id === r.id)?.values || {} }, ci);
-  const addCol = () => { const p = newCol.trim(); if (!p || !may(p)) return; setExtraCols(c => [...c, p]); setNewCol(''); };
+  const addCol = () => { const p = (newCol || '').trim(); if (!p || !may(p)) return; setExtraCols(c => (c.includes(p) ? c : [...c, p])); setNewCol(null); };
   const dirty = Object.keys(draft).length > 0 || added.length > 0;
   const edit = (r: Row, next: Row) => { if (r.id) setDraft(d => ({ ...d, [r.id!]: next })); else setAdded(a => a.map(x => (x.key === r.key ? next : x))); };
   const cell = (r: Row, ci: number) => (ci === 0 ? r.name : String(r.values[products[ci - 1]] ?? ''));
@@ -84,20 +85,21 @@ export function ProductSettings({ projectId, boxed }: { projectId: string; boxed
   const box = 'w-full h-10 px-3 bg-transparent text-[14px] text-[#161616] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2';
   const ro = !can('products');
   const addRow = () => setAdded(a => [...a, { key: nk(), name: '', values: {} }]);
-  const exportBtn = <Btn kind="tertiary" onClick={exportXlsx}>Export</Btn>;
-  const saveBtn = !ro && <Btn kind={boxed ? 'tertiary' : 'primary'} disabled={!dirty || busy} onClick={save}>{busy ? 'Saving' : 'Save'}</Btn>;
+  const colAsked = (newCol || '').trim(); const more = [{ label: 'Add a product', onClick: () => setNewCol(''), hidden: ro }, { label: 'Export to Excel', onClick: exportXlsx, hidden: !rows.length }];
+  const saveBtn = !ro && <Btn disabled={!dirty || busy} onClick={save}>{busy ? 'Saving' : 'Save'}</Btn>;
 
-  const body = (
-    <>
-      {err && <div className="mb-3 text-[14px] text-[#da1e28]">{err}</div>}
+  return (
+    <div className="page-pad">
+      <PageHead title="Settings" sub={<EnvLine projectId={projectId} />} more={ro && !rows.length ? undefined : more} primary={saveBtn}
+        actions={!ro && <span className="text-[13px] text-[#525252]">{dirty ? 'Changed, not saved' : 'No changes to save'}</span>} />
+      <LeaveGuard when={dirty} />
+      {err && <div role="alert" className="mb-3 text-[14px] text-[#da1e28]">{err}</div>}
       <div className="list-box">
         <TableBox label="Settings"><table className="w-full border-collapse text-[14px]">
           <thead><tr className="text-left">
-            <th className="font-semibold px-3 border-r min-w-[260px]">Setting</th>
-            {products.map(p => <th key={p} className="font-semibold px-3 border-r min-w-[140px]">{p}</th>)}
-            {!ro && <th className="px-2 min-w-[230px]"><span className="flex items-center gap-2"><input aria-label="New product column" className="input input-sm w-[140px] font-normal" placeholder="Add product" value={newCol} onChange={e => setNewCol(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addCol(); } }} />
-              <button type="button" className="h-8 px-2 text-[#0f62fe] font-normal hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" disabled={!newCol.trim() || !may(newCol.trim())} onClick={addCol}>Add</button></span></th>}
+            <th className="font-semibold px-3 border-r min-w-[220px]">Setting</th>
+            {products.map(p => <th key={p} className="font-semibold px-3 border-r min-w-[120px]">{p}</th>)}
+            {!ro && <th className="px-2 w-[110px]" />}
           </tr></thead>
           <tbody>
             {rows.map((r, ri) => (
@@ -106,6 +108,7 @@ export function ProductSettings({ projectId, boxed }: { projectId: string; boxed
                   <td key={ci} className={`border-b border-r border-[#e0e0e0] p-0 ${ci > 0 ? 'tabular-nums' : ''}`}>
                     {ro || r._removed || !mayAt(r, ci) ? <span className="block px-3 h-10 leading-10">{cell(r, ci)}{ci === 0 && !!r.hidden && <span className="ml-2 text-[13px] text-[#525252]">{moreHidden(r.hidden, 0)}</span>}</span>
                       : <input aria-label={ci === 0 ? 'Setting name' : `${products[ci - 1]} value`} className={box} value={cell(r, ci)} onChange={e => edit(r, withCell(r, ci, e.target.value))} onPaste={e => onPaste(e, ri, ci)} />}
+                    {ci === 0 && r.tunable && !r._removed && <Link href={`/p/${projectId}/live-parameters`} className="block px-3 pb-1 -mt-1 text-[13px] text-[#525252] hover:underline">Live setting</Link>}
                   </td>))}
                 {!ro && <td className="border-b border-[#e0e0e0] px-2 whitespace-nowrap">
                   {r._removed ? <RemovedCell onUndo={() => del.undo(r as any)} /> : r.id ? mayAt(r, 0) && <button type="button" disabled={del.isBusy(r as any)} className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => del.request(r as any)}>Remove</button>
@@ -114,13 +117,15 @@ export function ProductSettings({ projectId, boxed }: { projectId: string; boxed
               </tr>))}
           </tbody>
         </table></TableBox>
-        {!rows.length ? <Empty action={!ro && <Btn kind="tertiary" onClick={addRow}>Add a setting</Btn>}>No settings yet</Empty>
+        {!rows.length ? isSuccess && <Empty action={!ro && <Btn kind="tertiary" onClick={addRow}>Add a setting</Btn>}>No settings yet</Empty>
           : !ro && <div className="px-3 py-2 border-t border-[#e0e0e0]"><button type="button" className="h-8 px-2 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={addRow}>Add a setting</button></div>}
       </div>
-      {!ro && <div className="mt-4"><DropZone accept=".xlsx,.csv" label="Drop an .xlsx or .csv file here or click to choose" onFile={async f => { setErr(null); try { takeTable(await readTable(f)); } catch (e: any) { setErr(e?.message || "Couldn't read the file"); } }} /></div>}
+      {!ro && <details className="mt-4" open={isSuccess && !rows.length}><summary className="h-8 leading-8 cursor-pointer text-[14px] text-[#0f62fe]">Fill in from Excel</summary><div className="mt-2 max-w-[760px]"><DropZone accept=".xlsx,.csv" label="Drop an .xlsx or .csv file here or click to choose" onFile={async f => { setErr(null); try { takeTable(await readTable(f)); } catch (e: any) { setErr(e?.message || "Couldn't read the file"); } }} /></div></details>}
       {del.confirm}
-    </>
+      {newCol !== null && <Modal title="Add a product" onClose={() => setNewCol(null)} onSubmit={addCol} submitLabel="Add column" submitDisabled={!colAsked || products.includes(colAsked) || !may(colAsked)}
+        error={colAsked && products.includes(colAsked) ? `${colAsked} is there already` : colAsked && !may(colAsked) ? `Your team cannot change the settings of ${colAsked}` : null}>
+        <Input id="ps-col" label="Product" value={newCol} onChange={setNewCol} />
+      </Modal>}
+    </div>
   );
-  return boxed ? <Panel title="Settings" actions={<>{exportBtn}{saveBtn}</>}><div className="mb-3 text-[14px] text-[#525252]"><EnvLine projectId={projectId} /></div>{body}</Panel>
-    : <div className="page-pad"><PageHead title="Settings" sub={<EnvLine projectId={projectId} />} actions={exportBtn} primary={saveBtn} />{body}</div>;
 }

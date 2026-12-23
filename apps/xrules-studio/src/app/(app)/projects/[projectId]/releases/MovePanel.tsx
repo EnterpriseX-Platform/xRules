@@ -50,7 +50,7 @@ export function MoveChecks({ checks, projectId, promoters, action }: { checks: C
     <li key={c.key} className="py-2 border-b border-[#e0e0e0] flex gap-3">
       <div className="flex-1 min-w-0 break-words">
         {c.product ? <Link href={`/p/${projectId}/go-live?product=${encodeURIComponent(c.product)}`} className="text-[#0f62fe] hover:underline">{c.text}</Link> : c.text}
-        {c.detail && <div className="text-[13px] text-[#525252]">{c.detail}</div>}
+        {c.detail && <div className="text-[13px] text-[#525252]">To fix by {c.detail}</div>}
       </div>
       <span className="shrink-0"><Status tone={TONE[c.state][0]}>{TONE[c.state][1]}</Status></span>
     </li>);

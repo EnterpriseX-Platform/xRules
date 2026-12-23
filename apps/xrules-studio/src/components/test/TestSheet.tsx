@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2, Play, Download, Upload } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Modal, DropZone } from '@/components/pipeline/ui';
+import { Empty } from '@/components/ui/frame';
 import { toText, fromText, type Field } from './FieldsEditor';
 import { useTerms } from '@/lib/terms';
 import { FmtInput } from '@/components/ui/FmtInput';
@@ -171,7 +172,7 @@ export function TestSheet({ targetType, targetId, inputs, outputs, projectId, ca
         {canWrite && <button type="button" onClick={() => setImporting(true)} className="h-9 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] flex items-center gap-1.5"><Upload className="h-4 w-4" />Import .xlsx</button>}
         <button type="button" onClick={exportXlsx} className="h-9 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] flex items-center gap-1.5"><Download className="h-4 w-4" />Download .xlsx</button>
         {canWrite && <button type="button" onClick={save} disabled={!dirty || !!busy} className="h-9 px-4 text-[14px] border border-[#0f62fe] text-[#0f62fe] hover:bg-[#edf5ff] disabled:border-[#c6c6c6] disabled:text-[#a8a8a8] disabled:hover:bg-transparent">Save</button>}
-        {!hideRun && <button type="button" onClick={runAll} disabled={!!busy || !rows.length} className="h-9 px-4 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:bg-[#c6c6c6] flex items-center gap-1.5"><Play className="h-4 w-4" />{busy === 'run' ? 'Running' : 'Run all'}</button>}
+        {!hideRun && <button type="button" onClick={runAll} disabled={!!busy || !rows.length} className="h-9 px-4 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:bg-[#c6c6c6] flex items-center gap-1.5"><Play className="h-4 w-4" />{busy === 'run' ? 'Running' : 'Run all cases'}</button>}
       </div>
       {err && <div className="mb-3 border-l-4 border-[#da1e28] bg-[#fff1f1] px-4 py-2.5 text-[14px]">{err}</div>}
       <div className="overflow-auto border-l border-t border-[#e0e0e0] bg-white max-h-[60vh]" {...(!canWrite && { tabIndex: 0, role: 'group', 'aria-label': 'Cases' })}>
@@ -204,10 +205,10 @@ export function TestSheet({ targetType, targetId, inputs, outputs, projectId, ca
                     </td>
                   ))}
                   <td className={`${td} px-2 whitespace-nowrap`}>
-                    {st === 'PASS' && <span className="text-[#198038]">✓ Passed</span>}
+                    {st === 'PASS' && <span className="text-[#198038]">Pass</span>}
                     {(st === 'FAIL' || st === 'ERROR') && (
                       <span className="text-[#da1e28]" title={(r.checks || []).filter((x: any) => !x.ok).map((x: any) => x.message).join('\n')}>
-                        ✗ Got {outCols.map(o => r.expect[o] !== undefined ? `${label(o)} = ${toText(read(r.output, o))}` : null).filter(Boolean).join(' · ') || (r.checks || []).find((x: any) => !x.ok)?.message || 'Failed'}
+                        Got {outCols.map(o => r.expect[o] !== undefined ? `${label(o)} = ${toText(read(r.output, o))}` : null).filter(Boolean).join(' · ') || (r.checks || []).find((x: any) => !x.ok)?.message || 'Failed'}
                       </span>
                     )}
                     {/* the list item that fired, and values the word's value set does not know */}
@@ -227,7 +228,7 @@ export function TestSheet({ targetType, targetId, inputs, outputs, projectId, ca
       {canWrite && <button type="button" className="mt-2 h-8 pr-2 text-[14px] text-[#0f62fe] hover:underline flex items-center gap-1" onClick={() => touch([...rows, blankRow()])}>
         <Plus className="h-4 w-4" /> Add row
       </button>}
-      {isFetched && !rows.length && <div className="hidden" />}
+      {isFetched && !rows.length && !canWrite && <Empty>No cases yet</Empty>}
       {importing && (
         <Modal title="Import .xlsx" onClose={() => setImporting(false)} error={err}>
           <DropZone accept=".xlsx" label="Drop an .xlsx file here or click to choose" onFile={importXlsx} />

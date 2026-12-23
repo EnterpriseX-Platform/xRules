@@ -5,15 +5,18 @@ import { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, tenantApi } from '@/lib/api';
-import { PageHead, Table, Td, Tag, Btn, Input, TextArea, Panel, Notice, Modal } from '@/components/pipeline/ui';
+import { PageHead, Tag, Btn, Input, TextArea, Panel, Notice, Modal } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { TraceView } from '@/components/pipeline/TraceView';
 import { useCan } from '@/lib/perms';
 import { ReadOnly } from '@/components/rule/ReadOnly';
+import { NoView, notYours } from '@/components/layout/NoView';
 import { useRouter } from 'next/navigation';
 import { OperationsTab, SpecTab, DocsTab, VersionsTab } from '@/components/api/ApiSpec';
 import { AddressFields, addressErrors, callUrl, UrlCopy, type ApiAddress } from '@/components/pipeline/ApiAddress';
 
+/** What the stage bar cannot say: which revision answers, and where a request for approval stands. */
+const REVIEW: Record<string, string> = { PENDING: 'waiting for approval', APPROVED: 'approved, ready to publish', REJECTED: 'sent back' };
 
 export default function SpecPage() {
   const { projectId, specId } = useParams<{ projectId: string; specId: string }>();
@@ -21,7 +24,7 @@ export default function SpecPage() {
   const [tab, setTab] = useState('Operations');
   // "API from a topic" could not publish (e.g. approval needed): say why it is still a draft
   const notLive = useSearchParams().get('not_live');
-  const { data: s } = useQuery({ queryKey: ['spec', specId], queryFn: () => api.get<any>(`/platform/specs/${specId}`) });
+  const { data: s, error } = useQuery({ queryKey: ['spec', specId], queryFn: () => api.get<any>(`/platform/specs/${specId}`) });
   const can = useCan({ projectId: s?.projectId || projectId });
   const mayEdit = !!s && can('integration') && s.reviewState !== 'PENDING', maySubmit = !!s && can('integration', 'submit');
   const { data: tenant } = useQuery<any>({ queryKey: ['tenant'], queryFn: tenantApi.current });
@@ -39,29 +42,31 @@ export default function SpecPage() {
   const saveAddr = useMutation({ meta: { silent: true },
     mutationFn: () => api.put<any>(`/platform/specs/${specId}`, { name: addr.name.trim(), basePath: addr.basePath, version: Number(addr.version), ...(oneOp ? { operationPath: addr.operationPath, operationId: oneOp.id } : {}) }),
     onSuccess: (r: any) => { setAddrOpen(false); if (r.newVersionOf) { setMoved(`v${s.version} at ${s.url} keeps working until it is retired.`); router.push(`/p/${projectId}/apis/${r.id}`); } else refresh(); } });
-  if (!s) return <div className="page-pad" />;
+  const closed = notYours(error); if (closed) return <NoView says={closed} />;
+  if (!s) return <div className="page-pad">{error && <Notice kind="error">Couldn't load the API: {(error as Error).message}</Notice>}</div>;
   return (
     <div className="page-pad">
-      <PageHead title={s.name} lifecycle={<LifecycleBar stage={stageOf({ status: s.status, pendingReview: s.reviewState === 'PENDING', approved: s.reviewState === 'APPROVED' })} waitingOn={s.reviewState === 'PENDING' ? 'approver' : undefined} />} sub={<><span className="font-mono">{callUrl(s.url)}</span> · {s.status === 'published' ? `live rev ${s.revision - 1}` : 'draft'}{s.reviewState !== 'NONE' && ` · review: ${s.reviewState.toLowerCase()}`}</>}
-        actions={mayEdit && <Btn kind="ghost" onClick={openAddr}>Rename or move</Btn>}
+      <PageHead title={s.name} lifecycle={<LifecycleBar stage={stageOf({ status: s.status, pendingReview: s.reviewState === 'PENDING', approved: s.reviewState === 'APPROVED' })} waitingOn={s.reviewState === 'PENDING' ? 'approver' : undefined} />}
+        sub={[`Version ${s.version}`, s.status === 'published' ? `revision ${s.revision - 1} answers` : 'not live yet', REVIEW[String(s.reviewState)]].filter(Boolean).join(' · ')}
+        more={[{ label: 'Rename or move', hidden: !mayEdit, onClick: openAddr }]}
         primary={s.reviewState === 'PENDING' || !maySubmit ? null : s.reviewState === 'APPROVED' || tenant?.requireApproval === false
           ? <Btn onClick={() => publish.mutate()} disabled={publish.isPending}>Publish</Btn>
-          : <Btn onClick={() => submit.mutate()} disabled={submit.isPending}>Submit for review</Btn>}
+          : <Btn onClick={() => submit.mutate()} disabled={submit.isPending}>Send for approval</Btn>}
         tabs={['Operations', 'Spec', 'Docs', 'Versions', 'Test']} tab={tab} onTab={setTab} />
       {(publish.error || submit.error) && <div className="mb-4"><Notice kind="error">{String(((publish.error || submit.error) as any).message)}</Notice></div>}
       {notLive && s.status !== 'published' && !publish.isSuccess && <div className="mb-4"><Notice kind="info">Saved as a draft, not live yet: {notLive}</Notice></div>}
       {publish.isSuccess && <div className="mb-4"><Notice kind="success">Live at {callUrl(s.url)}</Notice></div>}
       <div className="mb-6"><UrlCopy url={callUrl(s.url)} /></div>
-      {moved && <div className="mb-4"><Notice kind="success">New version created as a draft. Submit it for review to publish it. {moved}</Notice></div>}
+      {moved && <div className="mb-4"><Notice kind="success">New version created as a draft. Submit it for approval to publish it. {moved}</Notice></div>}
       {addrOpen && (
-        <Modal title="Rename or move" onClose={() => setAddrOpen(false)} wide onSubmit={() => saveAddr.mutate()}
+        <Modal title="Rename or move" onClose={() => setAddrOpen(false)} onSubmit={() => saveAddr.mutate()}
           submitLabel={saveAddr.isPending ? 'Saving…' : live && addrChanged ? 'Create new version' : 'Save'}
           submitDisabled={saveAddr.isPending || !!Object.keys(addressErrors(addr, !!oneOp)).length} error={saveAddr.error ? String((saveAddr.error as any).message) : null}>
           <AddressFields value={addr} onChange={setAddr} tenant={s.url.split('/')[1]} withOp={!!oneOp} />
           {live && addrChanged && <div className="mt-4 text-[14px]">This API is live. A changed address becomes version {addr.version} as a draft, published after approval; {s.url} keeps working.</div>}
         </Modal>
       )}
-      {s.sunsetAt && <div className="mb-4"><Notice kind="warning">Deprecated version: it answers until {new Date(s.sunsetAt).toLocaleDateString(appLocale(), { day: 'numeric', month: 'short', year: 'numeric' })}</Notice></div>}
+      {s.sunsetAt && <div className="mb-4"><Notice kind="warning">This version is being retired. It answers until {new Date(s.sunsetAt).toLocaleDateString(appLocale(), { day: 'numeric', month: 'short', year: 'numeric' })}; callers should move to the newer version</Notice></div>}
       {tab === 'Operations' && <ReadOnly when={!mayEdit}><OperationsTab specId={specId} projectId={projectId} /></ReadOnly>}
       {tab === 'Spec' && <SpecTab specId={specId} />}
       {tab === 'Docs' && <DocsTab specId={specId} />}
@@ -106,7 +111,7 @@ function TryIt({ spec }: any) {
           {params.map((p: string) => <Input key={p} id={`pp-${p}`} label={`{${p}}`} mono value={pv[p]} onChange={(v: string) => setPv({ ...pv, [p]: v })} />)}
           <Input id="try-q" label="Query string" mono value={query} onChange={setQuery} placeholder="year=2026" />
           {op?.method !== 'GET' && <TextArea id="try-body" label="Body (JSON)" rows={10} value={body} onChange={setBody} />}
-          <Btn onClick={() => run.mutate()} disabled={!opId || run.isPending}>Send</Btn>
+          <Btn kind="tertiary" onClick={() => run.mutate()} disabled={!opId || run.isPending}>Send</Btn>
         </div>
       </Panel>
       <Panel title={run.data ? <span className="flex items-center gap-2"><Tag tone={run.data.status < 300 ? 'green' : 'red'}>{run.data.status}</Tag><span className="text-[14px] text-[#525252]">{run.data.ms} ms</span></span> : 'Response'}>
@@ -115,7 +120,7 @@ function TryIt({ spec }: any) {
           <div className="mb-3"><Notice kind="info">{run.data.published ? 'The published version answered, not the draft.' : 'The latest draft answered.'}</Notice></div>
           <pre className="bg-[#f4f4f4] p-3 text-[12px] font-mono overflow-auto max-h-[320px]">{JSON.stringify(run.data.body, null, 2)}</pre>
           {run.data.trace && <>
-            <div className="mt-4 text-[14px] font-semibold mb-2">Rule Trace</div>
+            <div className="mt-4 text-[14px] font-semibold mb-2">What each step did</div>
             <TraceView steps={run.data.trace} />
           </>}
         </>}

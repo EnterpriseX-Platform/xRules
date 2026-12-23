@@ -53,7 +53,7 @@ export function OverflowMenu({ items, label = 'More actions', small, left }: { i
   if (!shown.length) return null;
   const row = (i: MenuItem) => `w-full text-left px-4 h-10 text-[14px] whitespace-nowrap hover:bg-[#f4f4f4] disabled:opacity-40 ${i.danger ? 'text-[#da1e28]' : 'text-[#161616]'}`;
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="more-menu relative">
       <button ref={btn} type="button" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}
         className={`${small ? 'h-8 w-7 text-[#6f6f6f]' : 'h-9 w-9 border border-[#c6c6c6] bg-white text-[#161616]'} flex items-center justify-center rounded hover:bg-[#f4f4f4]`}><MoreVertical className="h-4 w-4" /></button>
       {open && (
@@ -318,7 +318,7 @@ export function JumpTo() {
   if (items.length < 3 && !fails) return null;
   const go = (el: HTMLElement) => { const main = document.querySelector('main')!; const head = (main.querySelector('.page-head') as HTMLElement | null)?.offsetHeight || 0; main.scrollTo({ top: el.getBoundingClientRect().top + main.scrollTop - main.getBoundingClientRect().top - head - 16 }); setOpen(false); };
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="more-menu relative">
       <button type="button" aria-expanded={open} onClick={() => setOpen(o => !o)} className="h-10 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]">Jump to</button>
       {open && (
         <div role="menu" className="pop absolute right-0 top-10 z-40 min-w-[220px] max-h-[60vh] overflow-y-auto bg-white py-1">

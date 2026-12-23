@@ -11,7 +11,7 @@ async function addMember(page: Page, request: APIRequestContext, who: string, ro
   await page.goto('settings/tenant?tab=Members');
   await page.locator('#m-email').fill(email);
   await pick(page, 'Role', role);
-  await page.getByRole('button', { name: /^Add$/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Add person' }).click();
   const row = page.locator('tr', { hasText: email });
   await expect(row).toBeVisible();
   if (approver) {
@@ -90,10 +90,10 @@ test("Approver flag: a Member marked approver can approve someone else's change"
   await page.getByRole('button', { name: 'New API' }).click();
   await page.locator('#sp-name').fill(`E2E approve ${s}`);
   await page.locator('#sp-base').fill(`e2e-appr-${s}`);
-  await page.getByRole('button', { name: 'Create' }).click();
+  await page.getByRole('button', { name: 'Create API' }).click();
   await page.waitForURL(/\/apis\/[^/]+$/);
   const sent = page.waitForResponse(r => r.url().includes('/platform/reviews') && r.request().method() === 'POST');
-  await page.getByRole('button', { name: 'Submit for review' }).click();
+  await page.getByRole('button', { name: 'Send for approval' }).click();
   expect((await sent).ok()).toBeTruthy();
   const { ctx, p } = await signIn(browser, email, t);
   await p.goto('projects/_all/approvals');

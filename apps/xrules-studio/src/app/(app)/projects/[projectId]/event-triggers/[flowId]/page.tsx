@@ -1,8 +1,8 @@
 'use client';
 import { appLocale } from '@/lib/locale';
 // Integration › Triggers › an event trigger: a Kafka-compatible topic starts the flow for each event.
-// Settings live on the flow's start step and go live through approval like any trigger; this page shows
-// throughput and consumer lag, the last messages on the output and dead-letter topics, and can send test events.
+// First whether events come in and are handled, then the settings (they live on the flow's start step and go live
+// through approval like any trigger), then the last messages on its topics. Test events can be sent from here.
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
@@ -10,8 +10,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { namesOf } from '@/lib/pick';
 import { NoView, notYours } from '@/components/layout/NoView';
-import { PageHead, Table, Td, Tag, Btn, Input, Panel, Notice, fmtTime } from '@/components/pipeline/ui';
-import { Empty, TabRow } from '@/components/ui/frame';
+import { PageHead, Table, Td, Btn, Input, Panel, Notice, fmtTime } from '@/components/pipeline/ui';
+import { MoreOptions } from '@/components/pipeline/MoreOptions';
+import { Empty, Status, TabRow } from '@/components/ui/frame';
+import { timeAgo } from '@/lib/when-words';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { GoLive } from '@/components/GoLive';
 import { sendsEvents, useCan, usePerms } from '@/lib/perms';
@@ -58,7 +60,7 @@ export default function EventTriggerPage() {
     onSuccess: () => setTimeout(() => { qc.invalidateQueries({ queryKey: ['event-stats', flowId] }); refetchPeek(); }, 4000) });
 
   if (notYours(error)) return <NoView says={notYours(error)!} />;
-  if (!flow) return <div className="page-pad" />;
+  if (!flow) return <div className="page-pad">{error && <Notice kind="error">Couldn't load the trigger: {(error as Error).message}</Notice>}</div>;
   const at = { flowId, tags: flow.tags || [] };
   const mayEdit = can('integration', 'edit', at), maySubmit = can('integration', 'submit', at); const pending = flow.reviewState === 'PENDING';
   const canEdit = mayEdit && !pending;   // the server refuses a change while a request is open
@@ -66,90 +68,100 @@ export default function EventTriggerPage() {
   const maxPerMin = Math.max(1, ...(st?.perMinute || []).map((m: any) => m.events));
   const back = projectId.startsWith('_') ? '/triggers' : `/p/${projectId}/triggers`;
 
+  const paused = start?.data?.enabled === false;
+  const state: { word: string; tone: 'pass' | 'attn' | 'fail' | 'draft' } = st?.consumerError ? { word: 'Not reading events', tone: 'fail' } : st?.running ? { word: 'Reading events', tone: 'pass' }
+    : !live ? { word: 'Draft', tone: 'draft' } : paused ? { word: 'Paused', tone: 'draft' } : !st ? { word: 'Live', tone: 'pass' } : { word: 'Not reading events', tone: 'attn' };
+  // what is wrong first, then how much came through
+  const facts: [string, string][] = st ? ([
+    ['Failed, last 24 hours', n0(st.last24h.failed)], ['Set aside after every attempt failed', n0(st.lag?.dlqMessages)], ['Waiting to be read', st.lag ? n0(st.lag.total) : '—'],
+    ['Events, last 24 hours', `${n0(st.last24h.events)} (${st.last24h.perSecond} per second)`], ['Slowest 5% of events take', !st.last24h.events || st.last24h.p95Ms == null ? '—' : `over ${n0(st.last24h.p95Ms)} ms`],
+    ['Answers sent on', n0(st.lag?.outputMessages)], ['Repeated events skipped', n0(st.thisCopy?.duplicates ?? 0)]] as [string, string][]).filter(([, v]) => v !== '—') : [];
+  const events = (st?.perMinute || []) as any[];
+
   return (
     <div className="page-pad">
-      <PageHead title={flow.name} sub={<><Link href={back} className="text-[#0f62fe] hover:underline">Triggers</Link> · {flow.slug} · v{flow.version}</>}
-        actions={<>
-          <Link href={projectId.startsWith('_') ? `/triggers/${flowId}` : `/p/${projectId}/flows/${flowId}`} className="h-9 px-3.5 rounded text-[13px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline inline-flex items-center">Open flow</Link>
-          {canEdit && <Btn kind="tertiary" disabled={!dirty || save.isPending} onClick={() => save.mutate()}>Save</Btn>}
-        </>}
-        primary={(maySubmit || pending) && <GoLive targetType="decision_flow" targetId={flowId} reviewState={flow.reviewState} disabled={dirty} onPublish={() => publish.mutate()} publishing={publish.isPending} publishLabel={`Publish v${flow.version + 1}`} invalidate={[['flow', flowId]]} />} />
+      <PageHead title={flow.name} status={<Status tone={state.tone}>{state.word}</Status>} sub={<><Link href={back} className="text-[#0f62fe] hover:underline">Triggers</Link> · Version {flow.version}</>}
+        actions={canEdit && <Btn kind="tertiary" disabled={!dirty || save.isPending} onClick={() => save.mutate()}>{save.isPending ? 'Saving' : 'Save'}</Btn>}
+        more={[{ label: 'Open flow', href: projectId.startsWith('_') ? `/triggers/${flowId}` : `/p/${projectId}/flows/${flowId}` }]}
+        primary={(maySubmit || pending) && <GoLive targetType="decision_flow" targetId={flowId} reviewState={flow.reviewState} disabled={dirty} onPublish={() => publish.mutate()} publishing={publish.isPending} publishLabel={`Publish version ${flow.version + 1}`} invalidate={[['flow', flowId]]} />} />
+      {dirty && canEdit && <div className="mb-4"><Notice kind="warning">{maySubmit ? 'Save the changes before they can go live' : 'Changes are not saved yet'}</Notice></div>}
+      {stErr && <div className="mb-4"><Notice kind="error">{String((stErr as any).message)}</Notice></div>}
+      {st?.consumerError && <div className="mb-4"><Notice kind="error">{st.consumerError}</Notice></div>}
+      {st?.lagError && <div className="mb-4"><Notice kind="error">{st.lagError}</Notice></div>}
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <Panel title="Event source"><ReadOnly when={!canEdit}>
-          <div className="grid gap-4 md:grid-cols-2">
-            <div><div className="text-[12px] text-[#525252] mb-1.5">Kafka connection</div>
-              <Dropdown value={cfg.connection} onChange={v => set('connection', v)} placeholder={kafkaConns.length ? 'Choose' : 'No Kafka connections'} options={kafkaConns.map((c: any) => ({ value: c.slug, label: c.name }))} /></div>
-            <Input id="ev-topic" label="Topic" mono value={cfg.topic || ''} onChange={(v: string) => set('topic', v)} />
+      {st && (live || st.running || st.last24h.events > 0) && <Panel title="How it runs" className="mb-6">
+        <dl className="m-0 grid gap-y-2 gap-x-4 grid-cols-[minmax(0,260px)_minmax(0,1fr)] text-[14px]">
+          {facts.map(([k, v]) => <div key={k} className="contents"><dt className="text-[#525252]">{k}</dt><dd className="m-0 tabular-nums">{v}</dd></div>)}
+        </dl>
+        {events.some(m => m.events > 0) && <div className="mt-4">
+          <div className="text-[12px] text-[#525252] mb-1">Events per minute, last hour</div>
+          <svg viewBox="0 0 600 120" className="w-full h-[120px] bg-white" role="img" aria-label="Events per minute">
+            {events.map((m: any, i: number, a: any[]) => { const w = 600 / Math.max(a.length, 1); const h = (m.events / maxPerMin) * 100; const f = (m.failed / maxPerMin) * 100;
+              return <g key={m.minute}><rect x={i * w + 1} y={110 - h} width={Math.max(1, w - 2)} height={h} fill="#0f62fe"><title>{`${m.minute.slice(11)} · ${m.events} events · p95 ${m.p95Ms} ms`}</title></rect>
+                {f > 0 && <rect x={i * w + 1} y={110 - f} width={Math.max(1, w - 2)} height={f} fill="#da1e28" />}</g>; })}
+            <line x1="0" y1="110" x2="600" y2="110" stroke="#8d8d8d" />
+          </svg>
+        </div>}
+        {(!!st.outcomes?.length || !!st.lag) && <details className="mt-2"><summary className="h-10 flex items-center cursor-pointer text-[14px] text-[#0f62fe]">By outcome and partition</summary><div className="pt-1 space-y-4">
+          {!!st.outcomes?.length && <Table head={['Outcome, last 24 hours', { label: 'Events', right: true }]}>{st.outcomes.map((o: any) => <tr key={o.outcome}><Td>{o.outcome}</Td><Td className="text-right">{n0(o.n)}</Td></tr>)}</Table>}
+          {st.lag && <Table head={['Partition', { label: 'Written up to', right: true }, { label: 'Read up to', right: true }, { label: 'Waiting', right: true }]}>
+            {st.lag.partitions.map((p: any) => <tr key={p.partition}><Td mono>{p.partition}</Td><Td className="text-right">{n0(p.end)}</Td><Td className="text-right">{n0(p.committed)}</Td><Td className="text-right">{n0(p.lag)}</Td></tr>)}
+          </Table>}
+        </div></details>}
+      </Panel>}
+
+      <Panel title="Settings"><ReadOnly when={!canEdit}>
+        <div className="max-w-[760px] space-y-4">
+          <div><div className="text-[12px] text-[#525252] mb-1.5">Kafka connection</div>
+            <Dropdown value={cfg.connection} onChange={v => set('connection', v)} placeholder={kafkaConns.length ? 'Choose' : 'No Kafka connections'} options={kafkaConns.map((c: any) => ({ value: c.slug, label: c.name }))} /></div>
+          <Input id="ev-topic" label="Topic to read" mono value={cfg.topic || ''} onChange={(v: string) => set('topic', v)} />
+          <Input id="ev-out" label="Topic for the answers" mono value={cfg.outputTopic || ''} onChange={(v: string) => set('outputTopic', v)} />
+          <Input id="ev-dlq" label="Topic for events that keep failing (dead letters)" mono value={cfg.dlqTopic || ''} onChange={(v: string) => set('dlqTopic', v)} />
+          <div><div className="text-[12px] text-[#525252] mb-1.5">Reads events</div>
+            <Dropdown value={cfg.enabled === false ? 'off' : 'on'} onChange={v => set('enabled', v === 'on')} options={[{ value: 'on', label: 'On' }, { value: 'off', label: 'Paused' }]} /></div>
+          <div>
+            <div className="text-[12px] text-[#525252] mb-1.5">Flow input from the event</div>
+            <Table search={false} head={['Flow input field', 'Event field', '']} empty={!maps.length ? <Empty>The whole event</Empty> : null}>
+              {maps.map((m, i) => (
+                <tr key={i}>
+                  <Td><input aria-label="Flow input field" className="input w-full font-mono" value={m.field} onChange={e => setMaps(ms => ms.map((x, j) => j === i ? { ...x, field: e.target.value } : x))} /></Td>
+                  <Td><input aria-label="Event field" className="input w-full font-mono" value={m.path} onChange={e => setMaps(ms => ms.map((x, j) => j === i ? { ...x, path: e.target.value } : x))} /></Td>
+                  <Td><button type="button" aria-label="Remove field" className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1]" onClick={() => setMaps(ms => ms.filter((_, j) => j !== i))}>Remove</button></Td>
+                </tr>
+              ))}
+            </Table>
+            {canEdit && <Btn kind="tertiary" className="mt-3" onClick={() => setMaps(ms => [...ms, { field: '', path: '' }])}>Add field</Btn>}
+          </div>
+          <MoreOptions>
+            <Input id="ev-id" label="Event id field (a repeated id is skipped)" mono value={cfg.idPath || ''} onChange={(v: string) => set('idPath', v)} />
             <Input id="ev-group" label="Consumer group" mono value={cfg.groupId || ''} placeholder={`xrules-${flow.slug}`} onChange={(v: string) => set('groupId', v)} />
-            <Input id="ev-id" label="Event id field" mono value={cfg.idPath || ''} onChange={(v: string) => set('idPath', v)} />
-            <Input id="ev-out" label="Output topic" mono value={cfg.outputTopic || ''} onChange={(v: string) => set('outputTopic', v)} />
-            <Input id="ev-dlq" label="Dead-letter topic" mono value={cfg.dlqTopic || ''} onChange={(v: string) => set('dlqTopic', v)} />
             <Input id="ev-tries" label="Attempts per event" value={String(cfg.retry?.maxAttempts ?? 3)} onChange={(v: string) => set('retry', { ...cfg.retry, maxAttempts: Number(v) || 1 })} />
             <Input id="ev-backoff" label="First retry after (ms, doubles each time)" value={String(cfg.retry?.backoffMs ?? 500)} onChange={(v: string) => set('retry', { ...cfg.retry, backoffMs: Number(v) || 0 })} />
-            <div><div className="text-[12px] text-[#525252] mb-1.5">Status</div>
-              <Dropdown value={cfg.enabled === false ? 'off' : 'on'} onChange={v => set('enabled', v === 'on')} options={[{ value: 'on', label: 'Enabled' }, { value: 'off', label: 'Paused' }]} /></div>
-            <div><div className="text-[12px] text-[#525252] mb-1.5">Delivery</div><div className="h-10 flex items-center text-[14px]">At least once · repeated event ids are skipped</div></div>
-          </div>
-          <div className="mt-6 text-[14px] font-semibold mb-2">Flow input from the event</div>
-          <Table head={['Flow input field', 'Event field', '']} empty={!maps.length ? <Empty>The whole event</Empty> : null}>
-            {maps.map((m, i) => (
-              <tr key={i}>
-                <Td><input aria-label="Flow input field" className="input w-full font-mono" value={m.field} onChange={e => setMaps(ms => ms.map((x, j) => j === i ? { ...x, field: e.target.value } : x))} /></Td>
-                <Td><input aria-label="Event field" className="input w-full font-mono" value={m.path} onChange={e => setMaps(ms => ms.map((x, j) => j === i ? { ...x, path: e.target.value } : x))} /></Td>
-                <Td><button aria-label="Remove field" className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1]" onClick={() => setMaps(ms => ms.filter((_, j) => j !== i))}>Remove</button></Td>
-              </tr>
-            ))}
-          </Table>
-          {canEdit && <Btn kind="tertiary" className="mt-3" onClick={() => setMaps(ms => [...ms, { field: '', path: '' }])}>Add field</Btn>}
-          {dirty && <div className="mt-4"><Notice kind="warning">Unsaved changes</Notice></div>}
-        </ReadOnly></Panel>
-
-        <Panel title="Throughput and lag" actions={st ? (st.running ? <Tag tone="green">Consuming</Tag> : live ? <Tag tone="orange">Not consuming</Tag> : <Tag>Draft</Tag>) : undefined}>
-          {stErr ? <Notice kind="error">{String((stErr as any).message)}</Notice> : !st ? null : <>
-            {st.consumerError && <div className="mb-3"><Notice kind="error">{st.consumerError}</Notice></div>}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-px bg-[#e0e0e0] rounded-lg border border-[#e0e0e0] overflow-hidden mb-4">
-              {[['Events, 24 h', n0(st.last24h.events)], ['Events per second', st.last24h.perSecond], ['p95 per event', `${n0(st.last24h.p95Ms)} ms`], ['Consumer lag', st.lag ? n0(st.lag.total) : '—'],
-                ['Sent to output', n0(st.lag?.outputMessages)], ['Dead letters', n0(st.lag?.dlqMessages)], ['Failed, 24 h', n0(st.last24h.failed)], ['Duplicates skipped', n0(st.thisCopy?.duplicates ?? 0)]].map(([k, v]) => (
-                <div key={k as string} className="bg-white px-4 py-3"><div className="text-[12px] text-[#525252]">{k}</div><div className="text-[20px] tabular-nums">{v}</div></div>))}
-            </div>
-            <div className="text-[12px] text-[#525252] mb-1">Events per minute, last hour</div>
-            <svg viewBox="0 0 600 120" className="w-full h-[120px] bg-white" role="img" aria-label="Events per minute">
-              {(st.perMinute || []).map((m: any, i: number, a: any[]) => { const w = 600 / Math.max(a.length, 1); const h = (m.events / maxPerMin) * 100; const f = (m.failed / maxPerMin) * 100;
-                return <g key={m.minute}><rect x={i * w + 1} y={110 - h} width={Math.max(1, w - 2)} height={h} fill="#0f62fe"><title>{`${m.minute.slice(11)} · ${m.events} events · p95 ${m.p95Ms} ms`}</title></rect>
-                  {f > 0 && <rect x={i * w + 1} y={110 - f} width={Math.max(1, w - 2)} height={f} fill="#da1e28" />}</g>; })}
-              <line x1="0" y1="110" x2="600" y2="110" stroke="#8d8d8d" />
-            </svg>
-            {st.lag && <div className="mt-4"><Table head={['Partition', { label: 'End offset', right: true }, { label: 'Committed', right: true }, { label: 'Lag', right: true }]}>
-              {st.lag.partitions.map((p: any) => <tr key={p.partition}><Td mono>{p.partition}</Td><Td className="text-right">{n0(p.end)}</Td><Td className="text-right">{n0(p.committed)}</Td><Td className="text-right">{n0(p.lag)}</Td></tr>)}
-            </Table></div>}
-            {st.lagError && <div className="mt-3"><Notice kind="error">{st.lagError}</Notice></div>}
-            {!!st.outcomes?.length && <div className="mt-4"><Table head={['Outcome, 24 h', { label: 'Events', right: true }]}>{st.outcomes.map((o: any) => <tr key={o.outcome}><Td>{o.outcome}</Td><Td className="text-right">{n0(o.n)}</Td></tr>)}</Table></div>}
-          </>}
-        </Panel>
-      </div>
+          </MoreOptions>
+        </div>
+      </ReadOnly></Panel>
 
       {mayEdit && sendsEvents(perms) && live && <div className="mt-6"><Panel title="Send test events">
         <div className="flex flex-wrap items-end gap-4">
-          <div className="w-[260px]"><div className="text-[12px] text-[#525252] mb-1.5">Event</div>
+          <div className="w-[260px] max-w-full"><div className="text-[12px] text-[#525252] mb-1.5">Event</div>
             <Dropdown value={send.kind} onChange={v => setSend({ ...send, kind: v })} options={[{ value: 'payment_missed', label: 'Card payment missed' }, { value: 'card_transaction', label: 'Card transaction' }]} /></div>
           <Input id="ev-count" label="Events" value={send.count} onChange={(v: string) => setSend({ ...send, count: v })} className="w-[140px]" />
           <Input id="ev-dup" label="Sent twice" value={send.duplicates} onChange={(v: string) => setSend({ ...send, duplicates: v })} className="w-[140px]" />
-          <Btn onClick={() => sendIt.mutate()} disabled={sendIt.isPending}>{sendIt.isPending ? 'Sending' : 'Send'}</Btn>
-          {sendIt.data && <span className="text-[14px] text-[#198038] h-10 flex items-center">{n0(sendIt.data.sent)} events on {sendIt.data.topic}</span>}
+          <Btn kind="tertiary" onClick={() => sendIt.mutate()} disabled={sendIt.isPending}>{sendIt.isPending ? 'Sending' : 'Send test events'}</Btn>
+          {sendIt.data && <span className="text-[14px] text-[#198038] h-10 flex items-center">{n0(sendIt.data.sent)} events sent to {sendIt.data.topic}</span>}
         </div>
       </Panel></div>}
 
       {st && <div className="mt-6">
         <div className="mb-4 flex items-end gap-4"><div className="flex-1 min-w-0"><TabRow tabs={['Output topic', 'Dead letters', 'Input topic']} tab={tab} onTab={setTab} /></div>
           <Btn kind="tertiary" disabled={peeking} onClick={() => refetchPeek()}>{peeking ? 'Reading' : 'Read again'}</Btn></div>
-        <Table head={['Time', 'Partition · offset', 'Key', which === 'output' ? 'Decision' : which === 'dlq' ? 'Error' : 'Event']}
-          empty={!peek?.messages?.length ? <Empty>{peek?.topic ? `No messages on ${peek.topic}` : 'No topic set'}</Empty> : null}>
-          {(peek?.messages || []).map((m: any) => (
+        <Table head={[which === 'output' ? 'Answer' : which === 'dlq' ? 'What went wrong' : 'Event', 'Key', 'When']}
+          empty={!peek?.messages?.length ? (peek ? <Empty>{peek.topic ? `No messages on ${peek.topic}` : 'No topic set'}</Empty> : null) : null}>
+          {(peek?.messages || []).map((m: any) => { const says = which === 'output' ? JSON.stringify(m.value?.decision ?? m.value) : which === 'dlq' ? [m.value?.error, m.value?.attempts ? `${m.value.attempts} attempts` : ''].filter(Boolean).join(' · ') : JSON.stringify(m.value); return (
             <tr key={`${m.partition}-${m.offset}`}>
-              <Td>{fmtTime(m.timestamp)}</Td><Td mono>{m.partition} · {m.offset}</Td><Td mono>{m.key}</Td>
-              <Td mono className="max-w-[640px] truncate" >{which === 'output' ? JSON.stringify(m.value?.decision ?? m.value) : which === 'dlq' ? `${m.value?.error ?? ''} · ${m.value?.attempts ?? ''} attempts` : JSON.stringify(m.value)}</Td>
-            </tr>))}
+              <Td className="py-1.5 !whitespace-normal"><div className={`line-clamp-2 break-all ${which === 'dlq' ? '' : 'font-mono text-[13px]'}`} title={says || undefined}>{says || '—'}</div></Td>
+              <Td mono>{m.key || '—'}</Td><Td><span title={`${fmtTime(m.timestamp)} · partition ${m.partition}, offset ${m.offset}`}>{timeAgo(m.timestamp) || '—'}</span></Td>
+            </tr>); })}
         </Table>
       </div>}
     </div>

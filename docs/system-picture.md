@@ -142,7 +142,7 @@ refused. A new write path uses these; `assertProjectAccess(..., 'write')` alone 
 | App | For | Pages |
 |---|---|---|
 | Decision | Authors | Products, Rules, Shared rules, Data, Test results, Simulations. More: Compare products, Settings, Data sets, Next best offer, Strategy optimiser, Why this result, Rule templates, Dependency map, Tools, Project settings |
-| Model Lab | Modelers, validators | Models, Scorecards, Adaptive, Backtests, Sign-off |
+| Model Lab | Modelers, validators | Models, Scorecards, Adaptive models, Backtests, Sign-off |
 | Approvals | Approvers | Approvals; Test results for a reviewer without Decision |
 | Integration | Architects | Decision APIs, Flows, Data sets, Data flows, Connections, Triggers, API keys, Webhooks. More: Jobs |
 | Release Center | Operators | Releases (with the environments), Live settings. More: Ready to go live?, Release units, Export / Import |

@@ -61,8 +61,7 @@ export function Topbar() {
       </div>
       <nav className="h-full flex-1 flex items-center gap-2 pl-3 sm:pl-4 min-w-0" aria-label="Location">
         {pathname.startsWith('/admin') ? <Fact label="Console" value="Platform" />
-          : byProject ? <ProjectPicker projects={projects as any[]} current={current} onPick={(p) => setProject(p.id)} />
-          : orgName && <Fact label="Organization" value={orgName} />}
+          : byProject && <ProjectPicker projects={projects as any[]} current={current} onPick={(p) => setProject(p.id)} />}
         {envName && <Fact label="Environment" value={envName} warn={envProd} title={envProd ? 'Production: read-only except live settings and rollback' : undefined} />}
       </nav>
 
@@ -83,7 +82,7 @@ export function Topbar() {
             <div className="px-4 py-3 border-b border-[#e0e0e0]">
               <div className="text-[14px] truncate">{name}</div>
               <div className="text-[12px] text-[#6f6f6f] truncate">{user?.email}</div>
-              {role && <div className="text-[12px] text-[#6f6f6f]">{role}</div>}
+              {(role || orgName) && <div className="text-[12px] text-[#6f6f6f] truncate">{[role, orgName].filter(Boolean).join(' · ')}</div>}
             </div>
             <button role="menuitem" type="button" onClick={() => { setMenu(false); leave(() => router.push('/my-work')); }} className="w-full flex items-center gap-2 px-4 h-10 text-[14px] hover:bg-[#f4f4f4]"><ListChecks className="h-4 w-4" />My work</button>
             <button role="menuitem" type="button" onClick={() => { setMenu(false); leave(() => router.push('/settings')); }} hidden={!perms.admin} className="w-full flex items-center gap-2 px-4 h-10 text-[14px] hover:bg-[#f4f4f4]"><Settings className="h-4 w-4" />Organization settings</button>

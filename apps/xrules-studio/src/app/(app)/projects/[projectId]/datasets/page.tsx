@@ -1,14 +1,19 @@
 'use client';
-import { Btn, Modal, PageHead } from '@/components/pipeline/ui';
+import { Btn, Input, Modal, Notice, PageHead } from '@/components/pipeline/ui';
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { EntityTable, Pill } from '@/components/EntityList';
+import { EntityTable } from '@/components/EntityList';
 import { datasetsApi, api } from '@/lib/api';
 import { Select } from '@/components/ui/Select';
 import { DropZone } from '@/components/pipeline/ui';
 import { useListRemove } from '@/lib/listRemove';
 import { useCan } from '@/lib/perms';
+import { MoreOptions } from '@/components/pipeline/MoreOptions';
+import { OverflowMenu } from '@/components/ui/frame';
+import { timeAgo } from '@/lib/when-words';
+
+const FORMAT: Record<string, string> = { jsonl: 'JSON lines', json: 'JSON', csv: 'CSV' };
 
 export default function DatasetsPage() {
   const { projectId } = useParams<{ projectId: string }>();
@@ -16,7 +21,7 @@ export default function DatasetsPage() {
   const qc = useQueryClient();
   const [showCreate, setShowCreate] = useState(false);
 
-  const { data: rows = [], isLoading } = useQuery({
+  const { data: rows = [], isLoading, error } = useQuery({
     queryKey: ['datasets', projectId],
     queryFn: () => datasetsApi.list(projectId),
   });
@@ -25,27 +30,25 @@ export default function DatasetsPage() {
 
   return (
     <div className="page-pad">
-      <PageHead title="Case files" primary={mayEdit && <Btn onClick={() => setShowCreate(true)}>Upload a file</Btn>} />
-      <EntityTable
+      <PageHead title="Case files" primary={mayEdit && <Btn onClick={() => setShowCreate(true)}>Upload file</Btn>} />
+      {error && <div className="mb-4"><Notice kind="error">Couldn't load the files: {(error as Error).message}</Notice></div>}
+      {(!error || rows.length > 0) && <EntityTable
         rows={rows}
         isLoading={isLoading}
         emptyText="No files yet"
         columns={[
           {
             header: 'File',
-            cell: (d: any) => <span className="font-semibold">{d.name}</span>,
+            cell: (d: any) => <div className="py-1"><div className="font-semibold break-words">{d.name}</div><div className="max-w-[420px] truncate text-[12px] text-[#525252]" title={d.uri || undefined}>{[FORMAT[String(d.format || '').toLowerCase()] || d.format, d.uri].filter(Boolean).join(' · ')}</div></div>,
           },
-          { header: 'Format', cell: (d: any) => <Pill tone="subtle">{d.format}</Pill> },
-          { header: 'Source', cell: (d: any) => <span title={d.uri || undefined} className="block max-w-[320px] truncate text-[#525252]">{d.uri || (d.rowCount ? 'inline' : '—')}</span> },
-          { header: 'Rows',   cell: (d: any) => <span className="tabular-nums">{d.rowCount}</span>, align: 'right' },
+          { header: 'Rows', cell: (d: any) => <span className="tabular-nums">{Number(d.rowCount ?? 0).toLocaleString()}</span>, align: 'right' },
+          { header: 'Uploaded', cell: (d: any) => timeAgo(d.createdAt) || '—' },
           {
             header: '', align: 'right',
-            cell: (d: any) => mayEdit && (
-              <button type="button" aria-label={`Remove ${d.name}`} className="h-8 px-3 text-[14px] text-[#da1e28] hover:bg-[#fff1f1]" onClick={(e) => { e.stopPropagation(); remove.request(d); }}>Remove</button>
-            ),
+            cell: (d: any) => mayEdit && <div onClick={e => e.stopPropagation()}><OverflowMenu small label={`More for ${d.name}`} items={[{ label: 'Remove', danger: true, disabled: remove.isBusy(d), onClick: () => remove.request(d) }]} /></div>,
           },
         ]}
-      />
+      />}
       {showCreate && (
         <UploadDialog
           projectId={projectId}
@@ -65,6 +68,7 @@ function UploadDialog({ projectId, onClose, onCreated }: { projectId: string; on
   const [error, setError] = useState<string | null>(null);
 
   const mut = useMutation({
+    meta: { silent: true },
     mutationFn: () => {
       const inline = parseInline(text, format);
       if (!Array.isArray(inline)) throw new Error('Could not parse content as ' + format.toUpperCase());
@@ -89,42 +93,25 @@ function UploadDialog({ projectId, onClose, onCreated }: { projectId: string; on
   })();
 
   return (
-    <Modal title="Upload a file" wide onClose={onClose} onSubmit={() => { mut.mutate(); }} submitLabel={mut.isPending ? 'Uploading' : `Upload (${previewRows} rows)`} submitDisabled={mut.isPending || !previewRows} error={error}>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+    <Modal title="Upload file" onClose={onClose} onSubmit={() => { mut.mutate(); }} submitLabel={mut.isPending ? 'Uploading' : previewRows ? `Upload ${previewRows.toLocaleString()} row${previewRows === 1 ? '' : 's'}` : 'Upload'} submitDisabled={mut.isPending || !previewRows || !name.trim()} error={error}>
+          <DropZone accept=".jsonl,.json,.csv,.txt" onFile={onFile} label={previewRows ? `${previewRows.toLocaleString()} rows read · drop another file to replace` : 'Drop a CSV or JSON file here or click to choose'} />
+          {!!text.trim() && !previewRows && <div className="text-[13px] text-[#a2191f]">No rows could be read as {FORMAT[format]}. Choose another format under More options.</div>}
+          <Input id="cf-name" label="Name" value={name} onChange={setName} />
+          <MoreOptions>
             <div>
-              <label className="label-section block mb-1.5">Name</label>
-              <input required className="input w-full" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
-            </div>
-            <div>
-              <label className="label-section block mb-1.5">Format</label>
-              <Select className="input w-full" value={format} onChange={(e) => setFormat(e.target.value as any)}>
-                <option value="jsonl">JSONL (one JSON per line)</option>
-                <option value="json">JSON (array)</option>
-                <option value="csv">CSV (with header row)</option>
+              <label htmlFor="cf-format" className="block text-[12px] text-[#525252] mb-1.5">Format</label>
+              <Select id="cf-format" className="input w-full" value={format} onChange={(e) => setFormat(e.target.value as any)}>
+                <option value="jsonl">JSON lines (one object per line)</option>
+                <option value="json">JSON (a list)</option>
+                <option value="csv">CSV (names in the first row)</option>
               </Select>
             </div>
-          </div>
-          <div>
-            <div className="label-section block mb-1.5">File (optional)</div>
-            <DropZone accept=".jsonl,.json,.csv,.txt" onFile={onFile} label="Drop a JSONL / JSON / CSV file here or click to choose" />
-          </div>
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="label-section">Content</label>
-              <span className="text-[12px] text-[#525252] tabular-nums">{previewRows} rows parsed</span>
+            <div>
+              <label htmlFor="cf-text" className="block text-[12px] text-[#525252] mb-1.5">Content, to paste or correct</label>
+              <textarea id="cf-text" className="input w-full h-56 py-2 font-mono text-[12px]" value={text} onChange={(e) => setText(e.target.value)}
+                placeholder={format === 'jsonl' ? '{"customerTier":"platinum","orderAmount":1500}\n{"customerTier":"gold","orderAmount":600}' : format === 'json' ? '[{"customerTier":"platinum","orderAmount":1500}]' : 'customerTier,orderAmount\nplatinum,1500\ngold,600'} />
             </div>
-            <textarea
-              required
-              className="input w-full h-56 py-2 font-mono text-xs"
-              placeholder={
-                format === 'jsonl' ? '{"customerTier":"platinum","orderAmount":1500}\n{"customerTier":"gold","orderAmount":600}' :
-                format === 'json'  ? '[{"customerTier":"platinum","orderAmount":1500}]' :
-                                     'customerTier,orderAmount\nplatinum,1500\ngold,600'
-              }
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-            />
-          </div>
+          </MoreOptions>
     </Modal>
   );
 }

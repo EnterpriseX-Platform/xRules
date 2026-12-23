@@ -60,27 +60,29 @@ function General({ t, admin }: { t: any; admin: boolean }) {
     onSuccess: (u: any) => { setWorkspace({ id: u.id, slug: u.slug, name: u.name }); qc.invalidateQueries({ queryKey: ['tenant'] }); qc.invalidateQueries({ queryKey: ['tenants'] }); },
   });
   let sample = 'Not a locale'; try { sample = `${new Date().toLocaleString(f.locale, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })} · ${(12345.6).toLocaleString(f.locale)}`; } catch {}
-  const facts: [string, React.ReactNode][] = [['Slug', <span key="s" className="font-mono text-[13px]">{t.slug}</span>], ['API address', <span key="a" className="font-mono text-[13px] break-all">/{t.slug}/v&#123;n&#125;/decisions/&#123;name&#125;</span>], ['Your role', roleLabel(t.role)], ['Projects', t.projectCount], ['People', t.memberCount], ['API keys', t.apiKeyCount], ['Created', new Date(t.createdAt).toLocaleDateString(appLocale())]];
   return (
-    <OrgTabs primary={admin && <Btn disabled={!dirty || save.isPending} onClick={() => save.mutate()}>Save</Btn>}>
-      <div className="grid gap-4 xl:grid-cols-2">
+    <OrgTabs primary={admin && <Btn type="submit" form="org-form" disabled={!dirty || save.isPending}>{save.isPending ? 'Saving' : 'Save'}</Btn>}>
+      <div className="max-w-[760px] space-y-4">
+        {!admin && <Notice>Only owners and admins can change these details.</Notice>}
+        {save.error && <Notice kind="error">{(save.error as any).message}</Notice>}
+        {save.isSuccess && !dirty && <Notice kind="success">Saved</Notice>}
         <Panel title={<h2>Details</h2>}>
-          <div className="space-y-4">
-            {!admin && <Notice>Only owners and admins can change these details.</Notice>}
+          <form id="org-form" className="space-y-4" onSubmit={e => { e.preventDefault(); if (admin && dirty && !save.isPending) save.mutate(); }}>
             <Input label="Name" id="t-name" value={f.name} onChange={set('name')} disabled={!admin} />
             <Input label="Description" id="t-desc" value={f.description} onChange={set('description')} disabled={!admin} />
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Input label="Locale (dates and numbers)" id="t-locale" value={f.locale} onChange={set('locale')} disabled={!admin} />
-              <Input label="Currency (amounts in templates)" id="t-currency" value={f.currency} onChange={set('currency')} disabled={!admin} />
+            <div>
+              <Input label="Locale (how dates and numbers are written)" id="t-locale" value={f.locale} onChange={set('locale')} disabled={!admin} className="max-w-[320px]" />
+              <div className="mt-1.5 text-[13px] text-[#525252]">Shows as: {sample}</div>
             </div>
-            <div className="text-[14px] text-[#525252]">Shows as: {sample}</div>
-            {save.error && <Notice kind="error">{(save.error as any).message}</Notice>}
-            {save.isSuccess && !dirty && <Notice kind="success">Saved</Notice>}
-          </div>
+            <Input label="Currency (amounts in templates)" id="t-currency" value={f.currency} onChange={set('currency')} disabled={!admin} className="max-w-[320px]" />
+          </form>
         </Panel>
-        <Panel title={<h2>Summary</h2>}>
-          <dl className="grid grid-cols-[120px_minmax(0,1fr)] gap-y-3 text-[14px] tabular-nums">{facts.map(([k, v]) => <div key={k} className="contents"><dt className="text-[#525252]">{k}</dt><dd>{v}</dd></div>)}</dl>
-        </Panel>
+        <dl className="px-4 grid grid-cols-[120px_minmax(0,1fr)] gap-y-1.5 text-[13px] text-[#525252]">
+          <dt>Short name</dt><dd className="font-mono text-[12px]">{t.slug}</dd>
+          <dt>API address</dt><dd className="font-mono text-[12px] break-all">/{t.slug}/v&#123;n&#125;/decisions/&#123;name&#125;</dd>
+          <dt>Your role</dt><dd>{roleLabel(t.role)}</dd>
+          <dt>Created</dt><dd>{new Date(t.createdAt).toLocaleDateString(appLocale())}</dd>
+        </dl>
       </div>
     </OrgTabs>
   );
@@ -89,9 +91,6 @@ function General({ t, admin }: { t: any; admin: boolean }) {
 const teamTicks = (teams: TeamRow[], on: string[], set: (ids: string[]) => void, disabled = false) => (
   <ul>{teams.map(t => <li key={t.id} className="flex items-center gap-1 text-[14px]"><Tick label={t.name} disabled={disabled} checked={on.includes(t.id)} onChange={() => set(on.includes(t.id) ? on.filter(x => x !== t.id) : [...on, t.id])} /><span className="truncate" aria-hidden>{t.name}</span></li>)}</ul>);
 
-/** Two teams by name and how many more; the search of the list still finds the others. */
-const TeamTags = ({ of }: { of: TeamRow[] }) => { const rest = of.slice(2).map(t => t.name).join(', ');
-  return <span className="inline-flex items-center gap-1">{of.slice(0, 2).map(t => <Tag key={t.id}>{t.name}</Tag>)}{rest && <span className="text-[13px] text-[#525252]" title={rest}>+{of.length - 2}<span className="sr-only"> {rest}</span></span>}</span>; };
 /** While the teams give the rights, the only thing left of the role is who runs the organization. */
 function RunsIt({ role, owner, disabled, onChange }: { role: string; owner: boolean; disabled: boolean; onChange: (role: string) => void }) {
   const one = (r: string, label: string) => <div className="flex items-center gap-1 text-[14px]"><Tick label={label} disabled={disabled} checked={role === r} onChange={() => onChange(role === r ? 'MEMBER' : r)} /><span aria-hidden>{label}</span></div>;
@@ -102,7 +101,7 @@ function RunsIt({ role, owner, disabled, onChange }: { role: string; owner: bool
 function People({ me, admin }: { me: any; admin: boolean }) {
   const qc = useQueryClient(); const at = useAddress();
   const user = useAuth(s => s.user);
-  const { data: members = [], isFetched } = useQuery({ queryKey: ['tenant-members'], queryFn: tenantApi.members });
+  const { data: members = [], isFetched, error: unread } = useQuery({ queryKey: ['tenant-members'], queryFn: tenantApi.members });
   const { data: access } = useQuery({ queryKey: ['access'], queryFn: () => api.get<any>('/tenant/access'), retry: false });
   const { data: removed = [] } = useQuery({ queryKey: ['tenant-removed'], queryFn: () => api.get<any[]>('/tenant/members/removed'), enabled: admin });
   // rights come from the teams when this is on, else from the role with Approver and Can tune; owners and admins keep everything
@@ -117,6 +116,7 @@ function People({ me, admin }: { me: any; admin: boolean }) {
   const mayEdit = (m: any) => admin && (me.role === 'OWNER' || m.role !== 'OWNER'); const always = (m: any) => m.role === 'OWNER' || m.role === 'ADMIN';
   const open = (members as any[]).find(m => m.userId === at.get('person'));
   const teamNames = (m: any) => teamsOf(teams, m.userId).map(t => t.name).join(', ');
+  const rightsOf = (m: any) => [teamsOn && always(m) && `${roleLabel(m.role)}: everything`, teamNames(m)].filter(Boolean).join(' · ');
   const also = (m: any) => [!always(m) && m.canApprove && 'Approve', !always(m) && m.canTune && 'Tune live settings'].filter(Boolean).join(', ');
   return (
     <OrgTabs primary={admin && <Btn onClick={() => setAdding(true)}>Add person</Btn>} more={teamsOn ? undefined : [{ label: 'What each role may do', href: '/settings/roles' }]}>
@@ -125,16 +125,17 @@ function People({ me, admin }: { me: any; admin: boolean }) {
         <button type="button" className="ml-3 text-[#0f62fe] hover:underline" onClick={() => navigator.clipboard?.writeText(issued.password)}>Copy</button>
         <button type="button" className="ml-3 text-[#0f62fe] hover:underline" onClick={() => setIssued(null)}>Hide</button>
       </Notice></div>}
+      {unread && <div className="mb-4"><Notice kind="error">{(unread as any).message}</Notice></div>}
       {err && !removing && <div className="mb-4"><Notice kind="error">{err}</Notice></div>}
       <WorkArea width={360} asideTitle={open ? open.name || open.email : undefined} asideKey={open?.userId} onClose={() => at.set({ person: null })}
         aside={open && <Person key={open.userId} m={open} self={open.userId === user?.id} mayEdit={mayEdit(open)} always={always(open)} opts={opts} teams={teams} teamsOn={teamsOn} admin={admin} onSaved={() => { setErr(null); return inv(); }} />}>
-        <Table head={['Person', 'Email', ...(teamsOn ? [] : ['Role']), 'Teams', ...(teamsOn ? [] : ['Also may']), '']} empty={isFetched ? undefined : null}>
+        <Table head={['Person', 'Email', ...(teamsOn ? [] : ['Role']), 'Teams', ...(teamsOn ? [] : ['Also may']), '']} empty={isFetched && !unread ? undefined : null}>
           {(members as any[]).map(m => { const self = m.userId === user?.id; const name = m.name || m.email; return (
             <tr key={m.userId} aria-current={open?.userId === m.userId ? 'true' : undefined}>
-              <Td className="max-w-[240px]"><div className="truncate" title={name}><button type="button" className="text-[#0f62fe] hover:underline" onClick={() => at.set({ person: m.userId })}>{name}</button>{self && <span className="text-[#525252]"> (you)</span>}</div></Td>
+              <Td className="max-w-[240px]"><div className="whitespace-normal break-words"><button type="button" className="text-[#0f62fe] hover:underline" onClick={() => at.set({ person: m.userId })}>{name}</button>{self && <span className="text-[#525252]"> (you)</span>}</div></Td>
               <Td className="max-w-[260px]"><div className="truncate" title={m.email}>{m.email}</div></Td>
               {!teamsOn && <Td>{roleLabel(m.role)}</Td>}
-              <Td className={teamsOn ? '' : 'max-w-[240px] truncate'}>{teamsOn && always(m) ? <Tag>{roleLabel(m.role)}: everything</Tag> : null}{teamsOn ? <TeamTags of={teamsOf(teams, m.userId)} /> : <span title={teamNames(m) || undefined}>{teamNames(m) || '—'}</span>}{teamsOn && !always(m) && !teamNames(m) && <Tag tone="orange">{`No team, rights as ${roleLabel(m.role)}`}</Tag>}</Td>
+              <Td className="max-w-[320px]">{teamsOn && !always(m) && !teamNames(m) ? <Tag tone="orange">{`No team, rights as ${roleLabel(m.role)}`}</Tag> : <div className="whitespace-normal break-words">{rightsOf(m) || '—'}</div>}</Td>
               {!teamsOn && <Td>{also(m) || '—'}</Td>}
               <Td className="!px-2 w-12"><OverflowMenu small label={`More for ${name}`} items={[{ label: 'Open', onClick: () => at.set({ person: m.userId }) }, { label: self ? 'Leave' : 'Remove', danger: true, hidden: !(mayEdit(m) || self), onClick: () => { setErr(null); setRemoving({ ...m, self }); } }]} /></Td>
             </tr>); })}
@@ -150,9 +151,9 @@ function People({ me, admin }: { me: any; admin: boolean }) {
       {adding && <AddPerson opts={opts} teams={teams} teamsOn={teamsOn} onClose={() => setAdding(false)}
         onDone={(m, teamError) => { setAdding(false); setIssued(m?.tempPassword ? { email: m.email, password: m.tempPassword } : null); setErr(teamError); inv(); }} />}
       {removing && (
-        <Modal title={removing.self ? 'Leave organization' : 'Remove person'} onClose={() => { setRemoving(null); setErr(null); }} danger
-          onSubmit={() => delM.mutate(removing.userId)} submitLabel={removing.self ? 'Leave' : 'Remove'} submitDisabled={delM.isPending} error={err}>
-          <div>{removing.name || removing.email} <span className="text-[#525252]">{removing.email}</span></div>
+        <Modal title={removing.self ? 'Leave this organization?' : `Remove ${removing.name || removing.email}?`} onClose={() => { setRemoving(null); setErr(null); }} danger
+          onSubmit={() => delM.mutate(removing.userId)} submitLabel={removing.self ? 'Leave organization' : 'Remove person'} submitDisabled={delM.isPending} error={err}>
+          <p>{removing.self ? 'You lose access at once, with your role in the projects. An administrator can bring you back.' : `${removing.email} loses access at once, with the role in the projects. You can bring this person back under Removed people.`}</p>
         </Modal>
       )}
     </OrgTabs>
@@ -207,7 +208,7 @@ function AddPerson({ opts, teams, teamsOn, onClose, onDone }: { opts: typeof ROL
       catch (e: any) { return { m, teamError: `${m.email || email} was added, but not to the teams: ${e.message}` }; }
     }, onSuccess: r => onDone(r.m, r.teamError), onError: (e: any) => setErr(e.message) });
   return (
-    <Modal title="Add person" onClose={onClose} onSubmit={() => { setErr(null); add.mutate(); }} submitLabel="Add" submitDisabled={!email.trim() || add.isPending} error={err}>
+    <Modal title="Add person" onClose={onClose} onSubmit={() => { setErr(null); add.mutate(); }} submitLabel="Add person" submitDisabled={!email.trim() || add.isPending} error={err}>
       <Input label="Email" id="m-email" value={email} onChange={setEmail} placeholder="name@company.com" />
       {teams.length > 0 && <fieldset><legend className={fieldLabel}>Teams{teamsOn ? '' : ' (rights come from the role)'}</legend>{teamTicks(teams, on, setOn)}</fieldset>}
       {teamsOn ? <RunsIt role={role} owner={opts.some(o => o.value === 'OWNER')} disabled={false} onChange={setRole} /> : <div>

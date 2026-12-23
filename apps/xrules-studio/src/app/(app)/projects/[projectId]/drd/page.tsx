@@ -1,5 +1,5 @@
 'use client';
-// DRD — Decision Requirements Diagram (DMN 1.4) — full project graph.
+// Dependency map (a decision requirements diagram, DMN 1.4) of the whole project; the name in a box opens that rule or strategy.
 // Nodes: rules + flows. Edges: explicit RuleDependency rows + flow→rule references.
 // Layout: simple topological-ish columns from upstream to downstream.
 import { useMemo } from 'react';
@@ -40,7 +40,7 @@ export default function DrdPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const perms = usePerms();
 
-  const { data, isLoading } = useQuery<{ nodes: DrdNode[]; edges: DrdEdge[] }>({
+  const { data, isLoading, error } = useQuery<{ nodes: DrdNode[]; edges: DrdEdge[] }>({
     queryKey: ['drd', projectId],
     queryFn: () => api.get(`/tools/drd/${projectId}`),
   });
@@ -50,24 +50,12 @@ export default function DrdPage() {
     return layoutDrd(data.nodes, data.edges, projectId);
   }, [data, projectId]);
 
-  const ruleCount = data?.nodes.filter(n => !n.isFlow).length || 0;
-  const flowCount = data?.nodes.filter(n => n.isFlow).length || 0;
-  const edgeCount = data?.edges.length || 0;
-
   return (
     <PageContent>
-      <PageHeader
-        title="Dependency map"
-        description="Graph view of dependencies between rules and flows (DMN 1.4)"
-        stats={[
-          { label: 'Rules', value: ruleCount },
-          { label: 'Flows', value: flowCount },
-          { label: 'Edges', value: edgeCount },
-        ]}
-      />
+      <PageHeader title="Dependency map" />
       {isLoading && <Empty boxed>Loading the map</Empty>}
-      {!isLoading && !data?.nodes.length && (
-        <Empty boxed action={seesAny(perms, ['products']) ? <Link href={`/p/${projectId}/topics`} className="h-9 rounded px-3.5 inline-flex items-center text-[13px] border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">Open products</Link> : undefined}>No rules or flows yet</Empty>
+      {!isLoading && !error && !data?.nodes.length && (
+        <Empty boxed action={seesAny(perms, ['products']) ? <Link href={`/p/${projectId}/topics`} className="h-9 rounded px-3.5 inline-flex items-center text-[13px] border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">Open products</Link> : undefined}>No rules yet</Empty>
       )}
       {!isLoading && (data?.nodes.length || 0) > 0 && (
         <div className="card overflow-hidden h-[calc(100vh-240px)] min-h-[500px]">
@@ -129,8 +117,8 @@ function layoutDrd(nodes: DrdNode[], edges: DrdEdge[], projectId: string): { rfN
   }
   Array.from(byCol.values()).forEach((arr: DrdNode[]) => arr.sort((a, b) => a.name.localeCompare(b.name)));
 
-  const COL_WIDTH = 240;
-  const ROW_HEIGHT = 92;
+  const COL_WIDTH = 270;
+  const ROW_HEIGHT = 104;
 
   const rfNodes: Node[] = [];
   Array.from(byCol.entries()).forEach(([c, list]: [number, DrdNode[]]) => {
@@ -148,15 +136,14 @@ function layoutDrd(nodes: DrdNode[], edges: DrdEdge[], projectId: string): { rfN
             <div className="text-left p-1">
               <div className="flex items-center gap-1.5 mb-0.5">
                 {n.isFlow ? <Workflow className="h-2.5 w-2.5" style={{ color }} /> : <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} />}
-                <span className="text-[11px] text-subtle">{kindName(n.type)}</span>
+                <span className="text-[12px] text-[#525252]">{kindName(n.type)}</span>
               </div>
-              <div className="text-[11px] font-medium leading-tight truncate">{n.name}</div>
-              <div className="font-mono text-[8px] text-subtle truncate">{n.slug}</div>
+              <Link href={href} title={n.name} className="nodrag block text-[13px] leading-tight break-words line-clamp-3 text-[#0f62fe] hover:underline">{n.name}</Link>
             </div>
           ),
         } as any,
         style: {
-          width: 200,
+          width: 220,
           padding: 4,
           borderRadius: 6,
           background: 'rgb(var(--c-surface))',

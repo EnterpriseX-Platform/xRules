@@ -45,7 +45,7 @@ for (const kind of ['Scripting', 'Decision Table', 'Formula']) {
     await expect(page.getByRole('button', { name: 'Save tags' })).toBeDisabled();
     await page.getByRole('button', { name: /Archive rule/ }).click();
     await page.getByRole('button', { name: /^Archive$/ }).click();
-    await expect(page.getByText('This rule is archived.')).toBeVisible();
+    await expect(page.getByText('This rule is archived')).toBeVisible();
     await shot(page, `02-${kind}-archived`);
   });
 }

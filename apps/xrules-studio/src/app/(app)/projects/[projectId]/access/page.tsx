@@ -1,6 +1,6 @@
 'use client';
-// Project settings: everyone in one table, with the role here and (for administrators) what the role and the teams together
-// let the person do. Name and visibility are under Edit project, deleting under "…".
+// Project settings: everyone in one table, with the role here and (for administrators) the teams and, in two short lines,
+// what role and teams together let the person change, approve and release. Name and visibility are under Edit project, deleting under "…".
 import { useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
@@ -41,8 +41,15 @@ export default function ProjectAccessPage() {
   // project role and teams put together: only administrators may read the teams
   const may = perms.admin && p && access && members ? new Map(peopleHere(p.id, members as any[], people as any[], access).map(x => [x.userId, x])) : null;
   const byGroup = may && access.enabled ? (access.teams as any[]).filter(t => t.ssoGroups?.length).map(t => t.name) : [];
-  // teams, then what they let the person do: two lines at most, all of it on hover
-  const words = (l: string[] | undefined, none: string) => <span className="line-clamp-2" title={l?.join(', ') || undefined}>{l?.join(', ') || <span className="text-[#6f6f6f]">{none}</span>}</span>;
+  // the first two by name and how many more; all of them on hover
+  const few = (l: string[]) => (l.length > 3 ? `${l.slice(0, 2).join(', ')} and ${l.length - 2} more` : l.join(', '));
+  const mayDo = (x?: { role: string | null; change: string[]; approve: string[]; release: string[] }) => {
+    if (!x) return '—';
+    const second = [x.approve.length > 0 && `Approves ${few(x.approve)}`, x.release.length > 0 && 'Releases'].filter(Boolean).join(' · ');
+    if (!x.change.length && !second) return <span className="text-[#525252]">{x.role ? 'Views only' : 'No access'}</span>;
+    return <span title={[x.change.length > 0 && `Changes ${x.change.join(', ')}`, x.approve.length > 0 && `Approves ${x.approve.join(', ')}`, x.release.length > 0 && 'Releases'].filter(Boolean).join('\n')}>
+      {x.change.length > 0 && <span className="block">Changes {few(x.change)}</span>}{second && <span className="block">{second}</span>}</span>;
+  };
   const remove = async () => {
     try { await projectsApi.remove(projectId); } catch (e: any) { setErr(e.message); return; }
     qc.invalidateQueries({ queryKey: ['projects'] });
@@ -55,17 +62,17 @@ export default function ProjectAccessPage() {
         primary={admin && <Btn onClick={() => setEditing(true)}>Edit project</Btn>} more={admin ? [{ label: 'Delete project', danger: true, onClick: remove }] : undefined} />
       {err && <div className="mb-4"><Notice kind="error">{err}</Notice></div>}
       {!admin && p && <div className="mb-4"><Notice>Only project admins can change access. Your role here is {cap(p.myRole)}.</Notice></div>}
-      <Table head={[{ label: 'Person', width: '24%' }, { label: 'Role in this project', width: '208px' }, 'Works as', ...(may ? ['Teams', 'Can change', 'Can approve', 'Can release'] : [])]} empty={isFetched ? undefined : null}>
+      <Table head={['Person', { label: 'Role in this project', width: '230px' }, ...(may ? [{ label: 'Teams', width: '20%' }, { label: 'May do', width: '32%' }] : [])]} empty={isFetched ? undefined : null}>
         {(people as any[]).map(m => { const x = may?.get(m.userId); const name = m.name || m.email; const same = `Same as in the organization (${cap(m.tenantRole)})`; return (
           <tr key={m.userId}>
-            <Td className="min-w-[200px] max-w-0 truncate py-2">{perms.admin ? <Link href={`/settings/members?person=${m.userId}`} title={name} className="text-[#0f62fe]">{name}</Link> : <span title={name}>{name}</span>}{m.userId === user?.id && <span className="text-[#525252]"> (you)</span>}{m.name && <span className="block truncate text-[12px] text-[#525252]" title={m.email}>{m.email}</span>}</Td>
-            <Td className="!whitespace-normal">
+            <Td className="!whitespace-normal break-words py-2">{perms.admin ? <Link href={`/settings/members?person=${m.userId}`} className="text-[#0f62fe]">{name}</Link> : name}{m.userId === user?.id && <span className="text-[#525252]"> (you)</span>}{m.name && <span className="block break-all text-[13px] text-[#525252]">{m.email}</span>}</Td>
+            <Td className="!whitespace-normal py-2">
               {m.source === 'tenant-admin' ? <span className="text-[#525252]">Admin (organization {cap(m.tenantRole).toLowerCase()})</span>
                 : admin ? <><label htmlFor={`role-${m.userId}`} className="sr-only">Role of {name}</label><Dropdown id={`role-${m.userId}`} value={m.projectRole ?? INHERIT} disabled={role.isPending} options={[{ value: INHERIT, label: same }, ...ROLE_OPTS]} onChange={v => role.mutate({ userId: m.userId, role: v === INHERIT ? null : v })} /></>
                 : (m.projectRole ? cap(m.projectRole) : same)}
+              {m.source !== 'tenant-admin' && !m.projectRole && <span className="block mt-0.5 text-[13px] text-[#525252]">{m.effectiveRole ? `Works here as ${cap(m.effectiveRole).toLowerCase()}` : 'No access here'}</span>}
             </Td>
-            <Td>{m.effectiveRole ? cap(m.effectiveRole) : <span className="text-[#6f6f6f]">No access</span>}</Td>
-            {may && [words(x?.teams, 'None'), words(x?.change, 'Nothing'), words(x?.approve, 'Nothing'), x?.release.length ? 'Yes' : <span className="text-[#6f6f6f]">No</span>].map((c, i) => <Td key={i} className="!whitespace-normal py-2">{c}</Td>)}
+            {may && <><Td className="!whitespace-normal py-2">{x?.teams.length ? <span title={x.teams.join(', ')}>{few(x.teams)}</span> : '—'}</Td><Td className="!whitespace-normal py-2">{mayDo(x)}</Td></>}
           </tr>); })}
       </Table>
       {byGroup.length > 0 && <div className="mt-2 text-[14px] text-[#525252]">{byGroup.join(', ')} also take members from directory groups; those people are listed with their role only, because their groups are read when they sign in.</div>}

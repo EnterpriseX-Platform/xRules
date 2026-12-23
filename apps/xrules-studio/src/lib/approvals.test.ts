@@ -1,7 +1,7 @@
 // npx tsx --test src/lib/approvals.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ageOf, alsoTaken, approvedWords, approveLabel, dueOf, isVersion, versionRows, nextAfter, notYet, rowsOf, sidesOf, tabAddress, tabOf, waitsFor, whenWords, withdrawnWords, contractRows } from './approvals';
+import { ageOf, casesOf, alsoTaken, approvedWords, approveLabel, dueOf, isVersion, versionRows, nextAfter, notYet, rowsOf, sidesOf, tabAddress, tabOf, waitsFor, whenWords, withdrawnWords, contractRows } from './approvals';
 import { mayDo, type Act, type Area, type Perms, type Where } from './perms';
 
 const can = (rights: Record<string, string[]>) => { const p: Perms = { admin: false, integrate: false, write: true, approve: false, tune: false, teams: [{ id: 't', name: 'T', products: [], projects: [], rights }] }; return (a: Area, x: Act = 'edit', at: Where = {}) => mayDo(p, a, x, at); };
@@ -96,4 +96,9 @@ test('a scorecard version shows what it gives and its segments when they change'
   const c = (score: string, seg?: any[]) => ({ outputs: { score, band: 'grade' }, segments: seg || [] });
   assert.deepEqual(contractRows({ targetType: 'scorecard_version', snapshot: { contract: c('points2', [{ label: 'New', when: 'a > 1' }]), liveContract: c('points') } }), [{ name: 'Gives: score', change: 'changed', from: 'points', to: 'points2' }, { name: 'Segment New', change: 'added', to: 'a > 1' }]);
   assert.deepEqual(contractRows({ targetType: 'scorecard_version', snapshot: { contract: c('points'), liveContract: c('points') } }), []); assert.deepEqual(contractRows({ targetType: 'rule', snapshot: {} }), []);
+});
+test('how many cases passed when it was sent: of the product, or over all products it reaches', () => {
+  assert.deepEqual(casesOf({ evidence: { tests: { total: 3, pass: 2 } } }), { passed: 2, total: 3 }); assert.deepEqual(casesOf({ evidence: { tests: { total: 3, passed: 3 } } }), { passed: 3, total: 3 });
+  assert.deepEqual(casesOf({ evidence: { cases: [{ total: 4, passedAfter: 3 }, { total: 1, passedAfter: 1 }] } }), { passed: 4, total: 5 }); assert.deepEqual(casesOf({ evidence: { topics: [{ total: 2, passedAfter: 0 }] } }), { passed: 0, total: 2 });
+  assert.equal(casesOf({ evidence: { cases: { error: 'x' } } }), null); assert.equal(casesOf({ evidence: { cases: [{ product: 'A' }] } }), null); assert.equal(casesOf({}), null);
 });

@@ -8,7 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { Table, Td, Btn, Panel, Notice, Tabs, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
-import { Empty } from '@/components/ui/frame';
+import { Empty, Status } from '@/components/ui/frame';
 import { useCan } from '@/lib/perms';
 import { useAuth } from '@/lib/store';
 
@@ -120,23 +120,22 @@ function SwapSample({ rows }: { rows: any[] }) {
   );
 }
 
-/** runs as a table: progress as text, approval A / B and swaps (approved→declined / declined→approved) */
-export function RunsTable({ runs, projectId, href, showTopic }: { runs: any[]; projectId: string; href: (r: any) => string; showTopic?: boolean }) {
+const TONE: Record<string, 'pass' | 'fail' | 'action' | 'attn' | 'draft'> = { COMPLETED: 'pass', FAILED: 'fail', QUEUED: 'action', RUNNING: 'action', PAUSED: 'attn', CANCELLED: 'draft' };
+/** Runs with their result: what was approved by each version, and how many answers move between the first two. */
+export function RunsTable({ runs, projectId, href, showTopic, loading }: { runs: any[]; projectId: string; href: (r: any) => string; showTopic?: boolean; loading?: boolean }) {
   return (
-    <Table head={[...(showTopic ? ['Product'] : []), 'Run', 'Status', 'Progress', ...['A approval', 'B approval', 'Swaps'].map(label => ({ label, right: true })), 'When']} empty={!runs.length ? <Empty>No simulations yet</Empty> : null}>
-      {runs.map(r => <tr key={r.id}>
-        {showTopic && <Td>{r.topic ? <Link href={`/p/${projectId}/topics/${r.topicId}/simulation`} className="text-[#0f62fe] hover:underline">{r.topic}</Link> : '—'}</Td>}
-        <Td><Link href={href(r)} className="text-[#0f62fe] hover:underline">{r.name}</Link></Td>
-        <Td>{STATUS[r.status] || r.status}</Td>
-        <Td>{progressText(r)}</Td>
-        <Td mono className="text-right">{pc(r.headline?.aRate)}</Td><Td mono className="text-right">{pc(r.headline?.bRate)}</Td>
-        <Td mono className="text-right">{r.headline ? `${n0(r.headline.ad)} / ${n0(r.headline.da)}` : '—'}</Td>
+    <Table head={['Run', 'Status', 'Approval rate', 'Answers that change', 'When']} empty={runs.length || loading ? null : <Empty>No simulations yet</Empty>}>
+      {runs.map(r => { const h = r.headline; const rates: any[] = h ? h.rates || [h.aRate, h.bRate] : []; return <tr key={r.id}>
+        <Td className="!whitespace-normal py-2"><Link href={href(r)} className="text-[#0f62fe] hover:underline">{r.name}</Link>
+          <div className="text-[13px] text-[#525252]">{showTopic && r.topic && <><Link href={`/p/${projectId}/topics/${r.topicId}/simulation`} className="text-[#525252] hover:underline">{r.topic}</Link> · </>}{progressText(r)}</div></Td>
+        <Td><Status tone={TONE[r.status] || 'draft'}>{STATUS[r.status] || r.status}</Status></Td>
+        <Td>{rates.length ? rates.map(pc).join(' → ') : '—'}</Td>
+        <Td>{h?.ad == null && h?.da == null ? '—' : <><div>{n0(h.ad)} to declined</div><div>{n0(h.da)} to approved</div></>}</Td>
         <Td>{fmtTime(r.createdAt)}</Td>
-      </tr>)}
+      </tr>; })}
     </Table>
   );
 }
-
 
 /** the first rows of the run decided again by the API's own evaluator, compared word by word with the engine */
 function RowCheck({ r }: { r: any }) {

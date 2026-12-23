@@ -8,7 +8,7 @@ export function SafetyConfirm({ title, what, onConfirm, onClose, error, busy }: 
   const [typed, setTyped] = useState('');
   return (
     <Modal title={title} danger onClose={onClose} onSubmit={onConfirm} submitLabel={busy ? 'Saving…' : 'Change'} submitDisabled={typed.trim().toUpperCase() !== 'CHANGE' || busy} error={error}>
-      <p className="text-[14px] mb-4">{what} This change is recorded in the audit trail.</p>
+      <p className="text-[14px] mb-4">{what} This change is recorded in the change history.</p>
       <Input label='Type CHANGE to confirm' id="safety-confirm" value={typed} onChange={setTyped} />
     </Modal>
   );

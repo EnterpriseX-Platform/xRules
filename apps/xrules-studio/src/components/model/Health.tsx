@@ -1,5 +1,4 @@
-'use client';
-// Model health as a traffic light with one plain sentence.
+// Model quality as one plain sentence.
 // Classification by AUC (×100): below 52 is no better than chance, 70+ good, 80+ excellent; a drop of more than 20% from the
 // previous version is flagged. Regression by R²; clustering by silhouette.
 export type Health = { tone: 'red' | 'yellow' | 'green' | 'gray'; text: string };
@@ -23,13 +22,4 @@ export function healthOf(h: any): Health {
     return { tone: 'green', text: `Explains ${pct}% of the differences, good` };
   }
   return now.v < 25 ? { tone: 'yellow', text: `Groups overlap a lot (${pct} of 100)` } : { tone: 'green', text: `Groups are well separated (${pct} of 100)` };
-}
-const DOT = { red: '#da1e28', yellow: '#f1c21b', green: '#24a148', gray: '#a8a8a8' };
-export function HealthLight({ h, size = 'sm' }: { h: Health; size?: 'sm' | 'lg' }) {
-  return (
-    <span className={`inline-flex items-center gap-2 ${size === 'lg' ? 'text-[15px]' : 'text-[13px]'} text-[#161616]`}>
-      <span aria-hidden className="inline-block shrink-0" style={{ width: size === 'lg' ? 14 : 10, height: size === 'lg' ? 14 : 10, borderRadius: 999, background: DOT[h.tone] }} />
-      <span>{h.text}</span>
-    </span>
-  );
 }

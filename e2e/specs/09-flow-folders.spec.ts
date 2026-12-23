@@ -7,9 +7,9 @@ const pkg = `e2e fpkg ${stamp}`, sub = `e2e fsub ${stamp}`, flow = `e2e foldered
 
 test('Flow folders: create, nest, move a flow in, filter, drag out, remove keeps the flow', async ({ page }) => {
   await page.goto(`projects/${PROJECT}/flows?kind=DECISION`);
-  await page.getByRole('button', { name: /New decision flow/ }).first().click();
+  await page.getByRole('button', { name: 'New flow' }).first().click();
   await page.locator('div.fixed input').first().fill(flow);
-  await page.getByRole('button', { name: /^Create$/ }).click();
+  await page.getByRole('button', { name: 'Create flow' }).click();
 
   const tree = page.getByRole('tree', { name: 'Folders' });
   const item = (n: string) => tree.getByRole('treeitem').filter({ hasText: n }).first();

@@ -28,7 +28,7 @@ Rules for all of them:
 | Product: Approval | author and approver | send it, or decide on it | what changed and whether cases pass | Send for approval / Approve |
 | Product: Go live | Ops / Release | put what is approved in front of callers | which version answers where | Create release |
 | Rules | Credit Policy, Risk Modeling | find a rule and open it | names with type, product and status | New rule |
-| A rule | its author | read it, change it, try it | the rule itself, full width | Save, then Test |
+| A rule | its author | read it, change it, try it | the rule itself, full width; it saves by itself and says so | Test, then Send for approval |
 | Shared rules | whoever keeps a common rule | change it once and know who is affected | rules with the number of products using them | Send for approval |
 | Data | author; Integration for what was asked for | find a field, add one, see what uses it | names with type, source and uses | Add data |
 | Test results | author, Validation | find what is broken | failing first, with how many | none (Fix cases is on the row) |
@@ -49,7 +49,7 @@ Rules for all of them:
 |---|---|---|---|---|
 | Models | Risk Modeling | find a model, register one | name, published version, state, last quality figure | Register model |
 | A model | Risk Modeling, Validation | train or import a version, compare, send for sign-off | the versions with their quality; which one is live | Start training / Send for sign-off |
-| Scorecards | Risk Modeling | change points and see the effect | attributes and points | Submit for review |
+| Scorecards | Risk Modeling | change points and see the effect | attributes and points | Send for approval |
 | Adaptive models | Risk Modeling | watch what it learned, stop it when it drifts | each offer's rate and how sure it is | none |
 | Backtests | Risk Modeling | run a version over past applications | runs with result and failures | New backtest |
 | Sign-off | Validation | decide on a model version | what waits, oldest first | Review |
@@ -70,6 +70,7 @@ Rules for all of them:
 | Triggers | Integration | run a flow on an event or a time | what starts it, on or off, last run | New trigger |
 | API keys | Integration | give a caller access, replace a key before it ends | who uses it, what it may call, when it ends | New key |
 | Webhooks | Integration | tell another system what happened | address, events, last delivery | New webhook |
+| Case files | author, Integration | keep files of cases to test with | name, rows, which tests use it | Upload file |
 | Jobs | Integration | find out why something in the background failed | failed first, with what went wrong | none |
 
 ## Release Center
@@ -79,7 +80,7 @@ Rules for all of them:
 | Live settings | Ops, policy | change a value now, with approval | values with who may change them | Ask to change |
 | Ready to go live? | Ops / Release | be sure before the date | what stops it, each with who fixes it | Run all checks |
 | Release units | Ops / Release | release one part on its own | units with their latest and live versions | New release |
-| Export / Import | Ops / Release | carry a project to another installation | two tasks side by side: Export, Import | Export / Preview import |
+| Export / Import | Ops / Release | carry a project to another installation | two tasks: Export, Import | Export / Import N as drafts |
 
 ## Monitor
 | Screen | Who comes | To do what | Sees first | Filled button |

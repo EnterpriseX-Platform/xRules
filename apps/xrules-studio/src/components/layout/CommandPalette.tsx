@@ -99,7 +99,7 @@ export function CommandPalette() {
     // act on the page that is open: the same buttons the page shows, found by their label
     { id: 'act-run', title: 'Run tests', group: 'Actions', icon: FlaskConical, href: '', run: () => pressOnPage(RUN) },
     // offered only while the page has the button
-    ...(open && findOnPage(SUBMIT) ? [{ id: 'act-submit', title: 'Submit for approval', group: 'Actions', icon: ScrollText, href: '', run: () => pressOnPage(SUBMIT) }] : []),
+    ...(open && findOnPage(SUBMIT) ? [{ id: 'act-submit', title: 'Send for approval', group: 'Actions', icon: ScrollText, href: '', run: () => pressOnPage(SUBMIT) }] : []),
     ...(open && findOnPage(APPROVE, true) ? [{ id: 'act-approve', title: findOnPage(APPROVE, true)!.textContent!.trim(), group: 'Actions', icon: ScrollText, href: '', run: () => pressOnPage(APPROVE, true) }] : []),
     { id: 'act-fail', title: 'Next failing case', group: 'Actions', icon: ArrowRight, href: '', run: () => nextFailing() },
     { id: 'act-inbox', title: 'Next in inbox', group: 'Actions', icon: ScrollText, href: projectId ? `/p/${projectId}/approvals` : '/approvals' },

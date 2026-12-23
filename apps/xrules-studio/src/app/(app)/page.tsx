@@ -10,12 +10,13 @@ import { useApps, lastApp, rememberApp, appHref } from '@/lib/apps';
 import { needsOf, openWork } from '@/lib/work';
 import { AppIcon } from '@/components/layout/AppIcon';
 import { Notice, PageHead } from '@/components/pipeline/ui';
-import { usePerms } from '@/lib/perms';
+import { usePerms, useCan } from '@/lib/perms';
 
 export default function Launcher() {
   const router = useRouter();
   const sp = useSearchParams();
   const perms = usePerms();
+  const can = useCan();
   const { apps, loading } = useApps();
   const { data: h } = useQuery({ queryKey: ['home'], queryFn: () => api.get<any>('/platform/home'), retry: false });
   const { data: pinned = [] } = useQuery({ queryKey: ['home-dash'], queryFn: () => api.get<any[]>('/platform/dashboards/home'), retry: false });
@@ -23,7 +24,8 @@ export default function Launcher() {
   useEffect(() => { if (!loading && apps.length === 1 && !sp?.get('noaccess')) router.replace(appHref(apps[0].id)); }, [loading, apps.length]);
   const noAccess = sp?.get('noaccess');
   const lastDef = apps.find(a => a.id === last);
-  const needs = needsOf(h).length + (h?.dataRequests?.length || 0);
+  // the same rows as My work shows
+  const needs = needsOf(h).length + (h?.dataRequests?.length || 0) + (can('products') || can('shared_rules') ? h?.libraryBehind?.length || 0 : 0);
   return (
     <div className="page-pad">
       <PageHead title="Apps" sub={<>{perms.teams?.length ? perms.teams.map(t => t.name).join(' · ') : perms.role ? perms.role[0] + perms.role.slice(1).toLowerCase() : ''}{lastDef ? ` · Last used: ${lastDef.name}` : ''}</>} />

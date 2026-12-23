@@ -1,7 +1,8 @@
 'use client';
-// Releases: a release is a frozen copy of everything approved in the project. On the left the stages of the promotion
-// path with what runs in each, then what is ready to release and the history. On the right the chosen move: what blocks
-// it, what it changes there. The move and the tab live in the address (?to=UAT&release=…, ?changes=…, ?env=…, ?tab=history).
+// Releases: a release is a frozen copy of everything approved in the project. First the stages of the promotion path: what
+// runs in each, since when, and what can move there, with its button. Then what is ready to release and the history. A move
+// opens beside them: what blocks it, its button, what it changes there. The move and the tab live in the address
+// (?to=UAT&release=…, ?changes=…, ?env=…, ?tab=history).
 import { useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
@@ -27,7 +28,8 @@ const relCols = [{ header: 'Release', serverKey: 'name' }, { header: 'Made', ser
 const STATE: Record<StageRow['state'], [Tone, string]> = { empty: ['draft', 'Nothing yet'], behind: ['attn', 'Behind'], frozen: ['attn', 'Frozen today'], current: ['pass', 'Up to date'], off: ['draft', 'Off the path'] };
 // the year only when it is another one: release and date fit in one row beside the panel
 const shortTime = (s?: string | null) => { if (!s) return '—'; const d = new Date(s); return d.toLocaleString(appLocale(), { day: 'numeric', month: 'short', ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }), hour: '2-digit', minute: '2-digit' }); };
-const ghost = 'h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#c6c6c6] whitespace-nowrap';
+const ghost = 'h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] whitespace-nowrap';
+const cell = '!whitespace-normal break-words py-2 leading-5'; const small = 'text-[12.5px] leading-[18px] text-[#525252]';
 type Said = { text: string; tone: 'success' | 'warning' | 'error'; /** when it went live: its decisions since then */ since?: string };
 
 export default function ReleasesPage() {
@@ -100,7 +102,7 @@ export default function ReleasesPage() {
   const change = useMutation({ meta: { silent: true }, mutationFn: (m: { env: string; release: string }) => environmentsApi.pin(m.env, m.release),
     onSuccess: () => { setConfirming(false); setMsg({ text: `${move?.kind === 'pin' ? `${move.env.name} runs ${move.release?.name}` : 'The release is changed'}`, tone: 'success' }); inv(); } });
 
-  const create = useMutation({ meta: { silent: true }, mutationFn: () => releasesApi.create({ projectId, name: name.trim() }), onSuccess: () => { setCreating(false); setName(''); at.set(moveAddress()); inv(); } });
+  const create = useMutation({ meta: { silent: true }, mutationFn: () => releasesApi.create({ projectId, name: name.trim() }), onSuccess: () => { setCreating(false); setMsg({ text: `${name.trim()} is made`, tone: 'success' }); setName(''); at.set(moveAddress()); inv(); } });
   const add = useMutation({ meta: { silent: true }, mutationFn: (n: string) => environmentsApi.create({ projectId, name: n.trim() }), onSuccess: () => { setAdding(false); setEnvName(''); inv(); } });
   const askRollback = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/platform/ops/rollback', { releaseId: rollback!.id, note }), onSuccess: (r: any) => { setKept(r?.keptLive || r?.snapshot?.keptLive || []); setMsg({ text: `Rollback to ${rollback!.name} is waiting for approval`, tone: 'success' }); setRollback(null); setNote(''); inv(); } });
   const revoke = useMutation({ meta: { silent: true }, mutationFn: (r: any) => api.post<any>(`/releases/${r.id}/revoke`, {}),
@@ -140,15 +142,14 @@ export default function ReleasesPage() {
   const startCreate = () => { create.reset(); setName(new Date().toLocaleDateString('en-CA')); setCreating(true); };
   const startRollback = (r: Rel) => { askRollback.reset(); setNote(''); setRollback(r); };
   const startPin = (e?: Env) => { const x = e || rows.find(r => r.env)?.env; if (x) go({ env: x.id }); };
-  const createLabel = ready.length ? `Create release from ${ready.length} approved change${ready.length === 1 ? '' : 's'}` : 'New release';
+  const holds = `Holds everything approved now${!itemsRead ? '' : ready.length ? `: ${ready.length} change${ready.length === 1 ? '' : 's'}${latest ? ` since ${latest.name}` : ''}` : latest ? `. Nothing has changed since ${latest.name}` : '. Nothing is approved yet'}`;
   const isProd = (n?: string) => /^prod/i.test(n || '');
   const promote = () => { if (move?.kind !== 'promote') return; (byAsking ? askMove : doPromote).mutate({ releaseId: move.release.id, to: move.to }); };
   const samePin = move?.kind === 'pin' && (!move.release || move.release.id === move.env.releaseId);
-  const primary = canRelease && !notMine && move?.kind === 'promote' && row
+  // the button of the open move stands beside its checks; while it is there, New release in the head is not the filled one
+  const moveBtn = canRelease && !notMine && move?.kind === 'promote' && row
     ? <Btn disabled={!!off || !!asked || doPromote.isPending || askMove.isPending} title={off || (asked ? 'It waits for approval' : undefined)} aria-describedby={off || asked ? 'move-off' : undefined} onClick={() => { doPromote.reset(); askMove.reset(); if (isProd(row.env?.slug || row.name)) setConfirming(true); else promote(); }}>{byAsking ? (askMove.isPending ? 'Asking' : `Ask to promote to ${row.name}`) : doPromote.isPending ? 'Promoting' : `Promote to ${row.name}`}</Btn>
-    : mayRelease && !notMine && move?.kind === 'pin' ? <Btn disabled={samePin} onClick={() => { change.reset(); setConfirming(true); }}>{`Change release of ${move.env.name}`}</Btn>
-    : canRelease && loaded ? <Btn onClick={startCreate}>{createLabel}</Btn> : undefined;
-  const moveOpen = !notMine && (move?.kind === 'promote' || move?.kind === 'pin');
+    : mayRelease && !notMine && move?.kind === 'pin' ? <Btn disabled={samePin} onClick={() => { change.reset(); setConfirming(true); }}>{`Change release of ${move.env.name}`}</Btn> : null;
   // the usual stages not made yet, one press each
   const lanes = stages.map(s => String(s.name)).filter(l => !envOf(envs, l));
 
@@ -162,7 +163,8 @@ export default function ReleasesPage() {
         {row.env?.releaseId === move.release.id ? <div id="move-off"><Notice>{move.release.name} runs in {row.name}</Notice></div>
           : asked ? <div id="move-off"><Notice>{move.release.name} waits for approval to go to {row.name}. <Link href={`/p/${projectId}/approvals?review=${asked.id}`} className="text-[#0f62fe] hover:underline">Open the request</Link></Notice></div>
           : notMine ? <Notice>{notMine}</Notice>
-          : off && <div id="move-off"><Notice kind={checks.some(c => c.state === 'fail') ? 'error' : 'info'}>{off === 'Reading the checks' ? off : `Promote is off: ${off}`}</Notice></div>}
+          : off && <div id="move-off"><Notice kind={checks.some(c => c.state === 'fail') ? 'error' : 'info'}>{off === 'Reading the checks' ? off : `Cannot be promoted yet: ${off}`}</Notice></div>}
+        {moveBtn && <div className="flex">{moveBtn}</div>}
         {(doPromote.error || askMove.error) && !confirming && <Notice kind={goesBack === moveKey && !doPromote.error ? 'info' : 'error'}>{String(((doPromote.error || askMove.error) as any).message)}</Notice>}
         <MoveChecks checks={checks.filter(c => c.key !== 'same')} projectId={projectId} promoters={row.stage?.promoters}
           action={canRelease && needTests ? <button type="button" className={ghost} disabled={testRun.isPending} onClick={() => testRun.mutate(moveKey)}>{testRun.isPending ? 'Running the tests' : testRun.data && testRun.variables === moveKey ? 'Run tests again' : 'Run tests now'}</button> : undefined} />
@@ -172,7 +174,8 @@ export default function ReleasesPage() {
         <div><label htmlFor="pin-env" className="block text-[12px] text-[#525252] mb-1.5">Environment<span className="sr-only">: {move.env.name}</span></label><Dropdown id="pin-env" value={move.env.id} onChange={v => go({ env: v, release: move.release?.id })} options={rows.filter(r => r.env).map(r => ({ value: r.env!.id, label: r.name, hint: r.release?.name }))} /></div>
         <div><label htmlFor="pin-release" className="block text-[12px] text-[#525252] mb-1.5">Release<span className="sr-only">: {move.release?.name || 'none chosen'}</span></label><Dropdown id="pin-release" value={move.release?.id || ''} onChange={v => go({ env: move.env.id, release: v })} options={opts} placeholder="Choose a release" /></div>
         {notMine && <Notice>{notMine}</Notice>}
-        <div>{move.env.name} runs {relById(move.env.releaseId)?.name || 'no release'} now.</div>
+        <div>{move.env.name} runs {relById(move.env.releaseId)?.name || 'no release'} now{!notMine && samePin && '. Choose the release it should run'}</div>
+        {moveBtn && <div className="flex">{moveBtn}</div>}
         {move.release && <ReleaseChanges title={`What changes in ${move.env.name}`} from={relById(move.env.releaseId)} to={move.release} none={`The first release in ${move.env.name}`} />}
       </>}
       {move.kind === 'changes' && <>
@@ -185,8 +188,7 @@ export default function ReleasesPage() {
 
   return (
     <div className="page-pad">
-      <PageHead title="Releases" primary={primary}
-        actions={canRelease && moveOpen ? <Btn kind="tertiary" onClick={startCreate}>{createLabel}</Btn> : undefined}
+      <PageHead title="Releases" primary={canRelease && loaded ? <Btn kind={moveBtn ? 'tertiary' : 'primary'} onClick={startCreate}>New release</Btn> : undefined}
         more={[
           { label: 'New environment', hidden: !mayRelease, onClick: () => { add.reset(); setEnvName(''); setAdding(true); } },
           { label: 'Choose another release', hidden: !mayRelease || !envs.length || !releases.length, onClick: () => startPin(move?.kind === 'promote' ? row?.env : undefined) },
@@ -198,29 +200,31 @@ export default function ReleasesPage() {
       {kept.length > 0 && <div className="mb-6"><KeptLive items={kept} /></div>}
       {undo && <div className="mb-3 text-[14px] text-[#161616]">Revoked {undo.name} · {fmtTime(undo.at)} · <button type="button" className="underline" disabled={restore.isPending} onClick={() => restore.mutate(undo)}>Undo</button></div>}
 
-      <WorkArea width={400} asideTitle={asideTitle} asideKey={move ? `${move.kind}:${move.kind === 'promote' ? moveKey : move.kind === 'pin' ? move.env.id : move.release.id}` : undefined} onClose={() => go({ move: 'none' })} aside={aside}>
+      <WorkArea width={400} asideTitle={asideTitle} asideKey={move ? `${move.kind}:${move.kind === 'promote' ? moveKey : move.kind === 'pin' ? move.env.id : move.release.id}` : undefined} onClose={() => go({})} aside={aside}>
         <h2 className="sr-only">Stages</h2>
         {loaded && !stages.length && (
           <div className="mb-4"><Empty boxed action={perms.admin ? <Btn kind="tertiary" onClick={() => setEditPath(true)}>Set up promotion path</Btn> : undefined}>No promotion path yet{!perms.admin && ': an administrator sets it up'}</Empty></div>)}
         {!loaded ? (relErr || envErr ? null : <div className="space-y-px" aria-busy="true">{[0, 1, 2, 3].map(i => <div key={i} className="h-10 bg-white" />)}</div>) : rows.length > 0 && (
-          <Table search={false} head={[{ label: 'Stage', width: '18%' }, 'Live release', { label: 'Since', width: '118px' }, { label: 'State', width: '126px' }, { label: 'Move', width: '134px', right: true }]}>
+          <Table search={false} head={[{ label: 'Stage', width: '18%' }, 'Live release', { label: 'State', width: '170px' }, 'Can move here', { label: '', width: '110px' }, { label: '', width: '48px' }]}>
             {rows.map(r => { const press = r.stage ? () => promoteTo(r.key) : mayRelease ? () => startPin(r.env) : undefined;
-              const on = move?.kind === 'promote' ? move.to === r.key : move?.kind === 'pin' ? move.env.id === r.env?.id : false; return (
-              <tr key={r.key} aria-current={on ? 'true' : undefined} className={press ? 'cursor-pointer hover:bg-[#e8e8e8]' : ''} onClick={e => { if (press && !(e.target as HTMLElement).closest('a, button')) press(); }}>
-                <Td className="max-w-0 truncate"><span title={r.here ? `${r.name}: this server` : r.name}>{r.name}</span></Td>
-                <Td className="max-w-0 truncate font-semibold"><span title={r.release?.name}>{r.release?.name || <span className="font-normal text-[#525252]">None</span>}</span></Td>
-                <Td className="text-[#525252]"><span title={r.env?.releaseId ? fmtTime(r.env.updatedAt) : undefined}>{r.env?.releaseId ? shortTime(r.env.updatedAt) : '—'}</span></Td>
-                <Td><Status tone={STATE[r.state][0]}>{STATE[r.state][1]}</Status></Td>
-                <Td className="!px-1"><span className="flex items-center justify-end">
-                  {press && <button type="button" className={ghost} aria-label={r.next ? `See move of ${r.next.name} to ${r.name}` : `Open ${r.name}`} title={r.next ? `${r.next.name} can move here` : undefined} onClick={press}>{r.next ? 'See move' : 'Open'}</button>}
-                  <OverflowMenu small label={`More actions for ${r.name}`} items={[
+              const on = move?.kind === 'promote' ? move.to === r.key : move?.kind === 'pin' ? move.env.id === r.env?.id : false;
+              const request = r.next && askedMove(reviews as any[], r.next.id, r.name); const others = r.next ? waits(r.stage) : '';
+              const [tone, word]: [Tone, string] = request ? ['attn', 'Waiting for approval'] : STATE[r.state]; const mine = canRelease && !request && !others && r.state !== 'frozen'; return (
+              <tr key={r.key} aria-current={on ? 'true' : undefined} className={press ? 'cursor-pointer hover:bg-[#f4f4f4]' : ''} onClick={e => { if (press && !(e.target as HTMLElement).closest('a, button')) press(); }}>
+                <Td className={cell}><span className="font-semibold">{r.name}</span>{r.here && <div className={small}>this server</div>}</Td>
+                <Td className={cell}>{r.release ? <>{r.release.name}{r.env?.updatedAt && <div className={small} title={fmtTime(r.env.updatedAt)}>since {shortTime(r.env.updatedAt)}</div>}</> : <span className="text-[#525252]">None</span>}</Td>
+                <Td><Status tone={tone}>{word}</Status></Td>
+                <Td className={cell}>{r.next ? <>{r.next.name}{(request || others) && <div className={small}>{request ? `asked for by ${request.submittedBy || 'somebody else'}` : `${others} promotes it`}</div>}</> : '—'}</Td>
+                <Td className="!px-1">{press && (r.next || !r.stage) && <Btn kind={mine && r.next ? 'tertiary' : 'ghost'} className="!h-8" aria-label={!r.next ? `Change the release of ${r.name}` : mine ? `Promote ${r.next.name} to ${r.name}` : `See the move of ${r.next.name} to ${r.name}`} onClick={press}>{!r.next ? 'Change' : mine ? 'Promote' : 'See move'}</Btn>}</Td>
+                <Td className="!px-2"><OverflowMenu small label={`More actions for ${r.name}`} items={[
+                    // nothing waits for this stage: another release can still be checked for it
+                    { label: mayRelease ? 'Move a release here' : 'See the checks', hidden: !r.stage || !!r.next || !releases.length, onClick: () => promoteTo(r.key) },
                     { label: `What changed in ${r.release?.name}`, hidden: !r.release, onClick: () => go({ changes: r.release!.id }) },
                     { label: 'Choose another release', hidden: !mayRelease || !r.env || !releases.length, onClick: () => startPin(r.env) },
                     { label: `Add ${r.name} environment`, hidden: !canRelease || !!r.env, onClick: () => { environmentsApi.create({ projectId, name: r.name }).then(inv, failed); } },
                     // a roll back always acts on the environment this server runs, so only its row offers it
                     { label: `Roll back to ${r.back?.name}`, hidden: !mayRelease || !r.here || !r.back, onClick: () => startRollback(r.back!) },
-                  ]} />
-                </span></Td>
+                  ]} /></Td>
               </tr>); })}
           </Table>)}
 
@@ -232,9 +236,9 @@ export default function ReleasesPage() {
               empty={ready.length ? undefined : <Empty action={!items.length && seesAny(perms, ['products']) && <Link href={`/p/${projectId}/topics`} className="h-9 rounded px-3.5 inline-flex items-center border border-[#c6c6c6] bg-white text-[13px] text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">Open products</Link>}>{!items.length ? 'No rules or flows in this project yet' : notReady.length ? 'Nothing approved is waiting for a release' : `Nothing has changed since ${latest?.name || 'the last release'}`}</Empty>}>
               {ready.map(it => (
                 <tr key={it.id}>
-                  <Td className="max-w-0 truncate">{it.href ? <Link href={it.href} title={it.name} className="text-[#0f62fe] hover:underline">{it.name}</Link> : <span title={it.name}>{it.name}</span>} <span className="text-[13px] text-[#6f6f6f]">{it.kind}</span></Td>
+                  <Td className={cell}>{it.href ? <Link href={it.href} className="text-[#0f62fe] hover:underline">{it.name}</Link> : it.name} <span className="text-[13px] text-[#6f6f6f]">{it.kind}</span></Td>
                   <Td>{it.cases.length ? <PassCount pass={it.cases.filter((c: any) => c.lastStatus === 'PASS').length} total={it.cases.length} /> : <span className="text-[#6f6f6f]">No cases</span>}</Td>
-                  <Td>{signedOff(it.id) ? <Status tone="pass">Signed off</Status> : <span className="text-[#6f6f6f]">—</span>}</Td>
+                  <Td>{signedOff(it.id) ? 'Yes' : '—'}</Td>
                 </tr>))}
             </Table>)}
           {itemsRead && notReady.length > 0 && <details className="panel-box mt-4"><summary className="h-10 px-4 flex items-center cursor-pointer text-[14px] text-[#0f62fe]">Changed, not approved, {notReady.length}</summary>
@@ -247,7 +251,7 @@ export default function ReleasesPage() {
             activeId={move?.kind === 'changes' ? move.release.id : null} onRowClick={(r: any) => go({ changes: r.id })}
             emptyText="No release yet"
             columns={[
-              { header: 'Release', serverKey: 'name', minWidth: 170, value: (r: any) => r.name, cell: (r: any) => <><span className="font-semibold" title={r.name}>{r.name}</span>{r.status === 'revoked' && <span className="ml-2"><Status tone="draft">Revoked</Status></span>}</> },
+              { header: 'Release', serverKey: 'name', minWidth: 170, value: (r: any) => r.name, cell: (r: any) => <><span className="font-semibold whitespace-normal break-words">{r.name}</span>{r.status === 'revoked' && <span className="ml-2"><Status tone="draft">Revoked</Status></span>}</> },
               { header: 'Live in', minWidth: 110, priority: 1, cell: (r: any) => liveIn(r.id) || '—' },
               { header: 'Made', minWidth: 200, priority: 2, serverKey: 'createdAt', type: 'date', value: (r: any) => r.createdAt, cell: (r: any) => { const s = `${fmtTime(r.createdAt)}${r.owner ? ` · ${r.owner}` : ''}`; return <span title={s}>{s}</span>; } },
               { header: 'Contents', minWidth: 220, priority: 3, cell: (r: any) => <span title={contents(r)}>{contents(r)}</span> },
@@ -279,9 +283,10 @@ export default function ReleasesPage() {
       {creating && (
         <Modal title="New release" onClose={() => setCreating(false)} onSubmit={() => create.mutate()} submitLabel={create.isPending ? 'Making' : 'Make release'} submitDisabled={!name.trim() || create.isPending} error={create.error ? String((create.error as any).message) : null}>
           <Input id="rel-name" label="Name" value={name} onChange={setName} />
+          <p>{holds}</p>
         </Modal>)}
       {rollback && (
-        <Modal title={`Roll back to ${rollback.name}`} onClose={() => setRollback(null)} onSubmit={() => askRollback.mutate()} submitLabel={askRollback.isPending ? 'Sending' : 'Submit for approval'} submitDisabled={askRollback.isPending} danger error={askRollback.error ? String((askRollback.error as any).message) : null}>
+        <Modal title={`Roll back to ${rollback.name}`} onClose={() => setRollback(null)} onSubmit={() => askRollback.mutate()} submitLabel={askRollback.isPending ? 'Sending' : 'Send for approval'} submitDisabled={askRollback.isPending} danger error={askRollback.error ? String((askRollback.error as any).message) : null}>
           <div className="text-[14px] mb-3">Once approved, everything in {server || 'the environment of this server'} goes back to {rollback.name} and a new release equal to it is made.</div>
           <Input id="rb-note" label="Why" value={note} onChange={setNote} />
         </Modal>)}

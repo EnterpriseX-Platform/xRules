@@ -1,7 +1,8 @@
 'use client';
 // Organization settings > Testing mode: self-approval in testing mode and Act as (switch user), not in production.
 import { Suspense, useState } from 'react';
-import { SafetyConfirm, Switch } from '@/components/SafetyConfirm';
+import { SafetyConfirm } from '@/components/SafetyConfirm';
+import { SettingRow } from '@/components/settings/SettingRow';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { PageContent } from '@/components/layout/AppShell';
 import { Panel, Notice } from '@/components/pipeline/ui';
@@ -10,36 +11,33 @@ import { api, tenantApi } from '@/lib/api';
 
 export default function TestingPageWrapper() { return <Suspense><TestingPage /></Suspense>; }
 
-const ROWS: { key: string; label: string }[] = [
-  { key: 'testingMode', label: 'Admins may approve their own requests' },
-  { key: 'allowActAs', label: 'Admins may act as another member' },
-  { key: 'actAsApprovalsCount', label: 'Approvals made while acting as someone count as theirs' },
+const ROWS: { key: string; label: string; on: string; off: string }[] = [
+  { key: 'testingMode', label: 'Admins may approve their own requests', on: 'an admin can ask for a change and approve it alone', off: 'somebody else has to approve' },
+  { key: 'allowActAs', label: 'Admins may act as another member', on: 'an admin can use the Studio as that person', off: 'everybody works as themselves' },
+  { key: 'actAsApprovalsCount', label: 'Approvals made while acting as someone count as theirs', on: 'they count for the person the admin acts as', off: 'an approval made while acting as somebody is refused' },
 ];
 
 function TestingPage() {
   const qc = useQueryClient();
   const { data: t } = useQuery({ queryKey: ['tenant'], queryFn: tenantApi.current });
-  const { data } = useQuery({ queryKey: ['tenant-testing'], queryFn: () => api.get<any>('/tenant/testing') });
+  const { data, error } = useQuery({ queryKey: ['tenant-testing'], queryFn: () => api.get<any>('/tenant/testing') });
   const [ask, setAsk] = useState<{ key: string; on: boolean } | null>(null);
   const save = useMutation({ mutationFn: ({ _k, ...b }: any) => api.put<any>('/tenant/testing', { ...b, confirm: true }), onSuccess: d => { setAsk(null); qc.setQueryData(['tenant-testing'], d); qc.invalidateQueries({ queryKey: ['tenant'] }); } });
   return (
     <PageContent>
       <OrgTabs title={t?.name}>
-        <Panel title="Testing mode">
+        <div className="max-w-[760px] space-y-4">
+          {error && <Notice kind="error">{(error as any).message}</Notice>}
           {data && !data.available && <Notice kind="info">Not available in production</Notice>}
-          {save.isError && <div className="mb-3"><Notice kind="error">{(save.error as any)?.message || 'Not saved'}</Notice></div>}
+          {save.isError && !ask && <Notice kind="error">{(save.error as any)?.message || 'Not saved'}</Notice>}
           {data?.available && (
-            <div className="-my-2 divide-y divide-[#e0e0e0]">
-              {ROWS.map(r => (
-                <div key={r.key} className="flex items-center justify-between gap-4 py-3 text-[14px]">
-                  <span>{r.label}{save.isSuccess && (save.variables as any)?._k === r.key && <span className="ml-2 text-[13px] text-[#198038]">Saved</span>}</span>
-                  <Switch label={r.label} on={!!data[r.key]} disabled={save.isPending} onClick={() => setAsk({ key: r.key, on: !data[r.key] })} />
-                </div>
-              ))}
-            </div>
+            <Panel><div className="divide-y divide-[#e0e0e0]">
+              {ROWS.map(r => <SettingRow key={r.key} label={r.label} now={data[r.key] ? r.on : r.off} on={!!data[r.key]} disabled={save.isPending} saved={save.isSuccess && (save.variables as any)?._k === r.key}
+                onClick={() => { save.reset(); setAsk({ key: r.key, on: !data[r.key] }); }} />)}
+            </div></Panel>
           )}
-        </Panel>
-        {ask && <SafetyConfirm title={`${ask.on ? 'Turn on' : 'Turn off'}: ${ROWS.find(r => r.key === ask.key)?.label}`} what={ask.key === 'testingMode' && ask.on ? 'Admins will be able to approve their own requests in this tenant (never in production).' : 'This changes who may approve or act in this tenant.'}
+        </div>
+        {ask && <SafetyConfirm title={`${ask.on ? 'Turn on' : 'Turn off'}: ${ROWS.find(r => r.key === ask.key)?.label}`} what={ask.key === 'testingMode' && ask.on ? 'Admins will be able to approve their own requests in this organization (never in production).' : 'This changes who may approve or act in this organization.'}
           busy={save.isPending} error={save.error ? String((save.error as any).message) : null} onClose={() => setAsk(null)} onConfirm={() => save.mutate({ [ask.key]: ask.on, _k: ask.key })} />}
       </OrgTabs>
     </PageContent>

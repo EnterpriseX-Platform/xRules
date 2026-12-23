@@ -1,5 +1,5 @@
 'use client';
-// Two simulation runs side by side: totals, outcomes, reasons, and the rows whose answer changed. Both runs, the time the
+// Two simulation runs side by side: the rows whose answer changed, outcomes and reasons; rows, errors and speed folded. Both runs, the time the
 // runs are looked for in, and the open row live in the address (?a= &b= &from= &to= &open=).
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -46,19 +46,21 @@ export function CompareRuns({ projectId }: { projectId: string }) {
         {isFetched && !runs.length && !a && !b && <Empty boxed>No simulation ran in this time. Choose a longer time range.</Empty>}
         {a && a === b && <Notice>Choose two different runs.</Notice>}
         {c && <div className="space-y-6">
-          <div className="text-[14px]">{c.matched ? <>Same rows in both runs: <b>{n(c.matched)}</b> · answer changed: <b>{n(c.changed)}</b>{c.moves.length ? <span className="text-[#525252]"> · {c.moves.slice(0, 4).map((m: any) => `${m.move} ${m.n}`).join(' · ')}</span> : null}</> : 'The two runs have no rows in common'}</div>
-          <Table search={false} head={['', { label: 'Run A', right: true }, { label: 'Run B', right: true }]}>
-            {[['Rows', 'total'], ['Errors', 'errors'], ['p50 ms', 'p50'], ['p95 ms', 'p95']].map(([l, k]) => <tr key={k}><Td>{l}</Td><Td className="text-right">{n(c.a[k])}</Td><Td className="text-right">{n(c.b[k])}</Td></tr>)}
-          </Table>
-          {countTable('Outcomes', 'outcome')}
-          {countTable('Reasons', 'reason')}
+          <div className="text-[14px]">{c.matched ? <>Same rows in both runs: <b>{n(c.matched)}</b> · answer changed: <b>{n(c.changed)}</b>{c.moves.length ? <span className="text-[#525252]"> · {c.moves.slice(0, 4).map((m: any) => `${m.move} ${m.n}`).join(' · ')}</span> : null}</> : 'The two runs have no rows in common'}{(c.a.errors > 0 || c.b.errors > 0) && <span className="text-[#da1e28]"> · without a decision: {n(c.a.errors)} in A, {n(c.b.errors)} in B</span>}</div>
           {c.examples.length > 0 && <section><h2 className="text-[16px] mb-2">Rows whose answer changed</h2>
-            <Table head={['Row', 'A outcome', 'A reason', 'B outcome', 'B reason']}>
+            <Table head={['Row', 'Run A', 'Run B']}>
               {c.examples.slice(0, 50).map((x: any) => (
                 <tr key={x.idx} aria-current={open && (open === x.a.id || open === x.b.id) ? 'true' : undefined}>
-                  <Td>{x.idx + 1}</Td><Td>{cell(x.a, x.idx + 1, 'A')}</Td><Td mono>{x.a.reason}</Td><Td>{cell(x.b, x.idx + 1, 'B')}</Td><Td mono>{x.b.reason}</Td>
+                  <Td>{`Row ${x.idx + 1}`}</Td><Td className="!whitespace-normal py-2">{cell(x.a, x.idx + 1, 'A')}<div className="text-[13px] text-[#525252]">{x.a.reason}</div></Td><Td className="!whitespace-normal py-2">{cell(x.b, x.idx + 1, 'B')}<div className="text-[13px] text-[#525252]">{x.b.reason}</div></Td>
                 </tr>))}
             </Table></section>}
+          {countTable('Outcomes', 'outcome')}
+          {countTable('Reasons', 'reason')}
+          <details><summary className="h-10 flex items-center cursor-pointer text-[14px] text-[#0f62fe]">Rows, errors and speed</summary>
+            <Table search={false} head={['', { label: 'Run A', right: true }, { label: 'Run B', right: true }]}>
+              {[['Rows', 'total'], ['Errors', 'errors'], ['Typical time, ms', 'p50'], ['Slowest 5%, ms', 'p95']].map(([l, k]) => <tr key={k}><Td>{l}</Td><Td className="text-right">{n(c.a[k])}</Td><Td className="text-right">{n(c.b[k])}</Td></tr>)}
+            </Table>
+          </details>
         </div>}
       </WorkArea>
     </div>

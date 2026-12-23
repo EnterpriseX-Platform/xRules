@@ -1,6 +1,6 @@
 'use client';
 import { LifecycleBar, stageOf } from '@/components/ui/Lifecycle';
-// Pipeline editor shared by Data Flows and Decision Flows (MaintainX / Carbon g10 look):
+// Pipeline editor shared by data flows, decision flows, triggers and API operations:
 // title + live version, undo/redo, lock, publish state, Save draft / Publish vN,
 // dotted canvas with Tidy up / Add step, zoom control, and "Build with AI".
 import { useAiModel, NoAiModel } from '@/lib/ai';
@@ -26,7 +26,8 @@ import { FlowRelations } from './Relations';
 import { InputFields, flowFields } from '@/components/test/FieldsEditor';
 import { TestSheet } from '@/components/test/TestSheet';
 import { TestBadge } from '@/components/test/TestBadge';
-import { Modal } from './ui';
+import { Modal, Notice } from './ui';
+import { OverflowMenu } from '@/components/ui/frame';
 import { TryRequest } from './TryRequest';
 import { toastRemoved } from '@/lib/listRemove';
 import { GoLive } from '@/components/GoLive';
@@ -38,7 +39,7 @@ import { useCan, useCanFlow } from '@/lib/perms';
 import { ReadOnly } from '@/components/rule/ReadOnly';
 
 type Graph = { nodes: Node[]; edges: Edge[] };
-// Robot Factory's connectors (rf/editor.css): soft curves right port → left port, ink-2 at .55, the run's path green
+// soft curves right port → left port; the run's path is green
 const EDGE = { type: 'default', style: { stroke: '#3B4752', strokeOpacity: .55, strokeWidth: 1.8 }, markerEnd: { type: MarkerType.ArrowClosed, color: '#3B4752', width: 16, height: 16 } } as const;
 const RUN_EDGE = { style: { stroke: '#2E9A5B', strokeWidth: 3 }, markerEnd: { type: MarkerType.ArrowClosed, color: '#2E9A5B', width: 16, height: 16 } };
 // older graphs joined top / bottom ports, which no longer exist: every line now runs right port → left port
@@ -54,7 +55,7 @@ export function PipelineEditor(props: { projectId: string; flowId: string; backH
   return <ReactFlowProvider><Inner {...props} /></ReactFlowProvider>;
 }
 
-/** Tidy up with dagre, left to right, the way Robot Factory lays out a flow. */
+/** Tidy up with dagre, left to right. */
 function tidy(nodes: Node[], edges: Edge[]): Node[] {
   const g = new dagre.graphlib.Graph();
   g.setGraph({ rankdir: 'LR', nodesep: 48, ranksep: 92, marginx: 40, marginy: 40 });
@@ -283,12 +284,13 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
 
   const selected = useMemo(() => nodes.find(n => n.id === selectedId) || null, [nodes, selectedId]);
   const closed = notYours(loadError); if (closed) return <NoView says={closed} />;
-  if (!flow) return <div className="p-8 text-[#525252]" />;
+  if (!flow) return <div className="page-pad">{loadError && <><Notice kind="error">Couldn't load the flow: {(loadError as Error).message}</Notice>{backHref && <Link href={backHref} className="mt-4 inline-block text-[14px] text-[#0f62fe] hover:underline">{backLabel}</Link>}</>}</div>;
 
   const published = flow.status === 'published';
   const liveVersion = published ? flow.version : Math.max(flow.version - 1, 0);
   const pendingReview = (flow as any)?.reviewState === 'PENDING';
-  const state = dirty ? { dot: '#f1c21b', text: 'Unsaved changes' } : pendingReview ? { dot: '#0f62fe', text: 'Waiting for approval' } : published ? { dot: '#24a148', text: `Live v${flow.version}` } : { dot: '#8d8d8d', text: 'Draft' };
+  // only what the stage bar beside it does not say
+  const state = dirty ? { dot: '#f1c21b', text: 'Unsaved changes' } : pendingReview && published ? { dot: '#0f62fe', text: 'Changes waiting for approval' } : { dot: null, text: `Version ${flow.version}` };
   const isStrategy = nodes.some(n => ['items', 'screen', 'score', 'rank', 'pick'].includes(String(n.type)));
   const shownView = view ?? (isStrategy ? 'steps' : 'canvas');
   const runOf = (k: string) => (testResult?.trace || []).find((t: any) => String(t.kind).toLowerCase() === k)?.output;
@@ -307,24 +309,24 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
           <div className="mt-1"><LifecycleBar stage={stageOf({ status: (flow as any).status, pendingReview: (flow as any).reviewState === 'PENDING' })} waitingOn={(flow as any).reviewState === 'PENDING' ? 'approver' : undefined} /></div>
           {kind === 'decision' && <div className="mt-2"><LinksBar kind="flow" id={flowId} name={flow.name} href={`/p/${projectId}/flows/${flowId}`} /></div>}
         </div>
-        <span className="flex items-center gap-1.5 text-[13px] text-[#525252] whitespace-nowrap"><span className="h-2 w-2 rounded-full" style={{ background: state.dot }} />{state.text}</span>
+        <span className="flex items-center gap-1.5 text-[13px] text-[#525252] whitespace-nowrap">{state.dot && <span className="h-2 w-2 rounded-full" style={{ background: state.dot }} />}{state.text}</span>
         {(save.error || publish.error) && <span className="text-[13px] text-[#da1e28] truncate">{String((save.error as any)?.message || (publish.error as any)?.message)}</span>}
         {archive.error && <span role="alert" className="text-[13px] text-[#da1e28] break-words">{`Not archived: ${String((archive.error as any).message)}`}</span>}
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {isStrategy && <div role="tablist" aria-label="View" className="flex p-0.5 gap-0.5 rounded border border-[#c6c6c6] bg-white mr-2">{(['steps', 'canvas'] as const).map(v => <button key={v} role="tab" aria-selected={shownView === v} onClick={() => setView(v)} className={`h-8 px-3 rounded-[4px] text-[13px] ${shownView === v ? 'bg-[#edf5ff] text-[#0043ce] font-semibold' : 'hover:bg-[#e8e8e8]'}`}>{v === 'steps' ? 'Steps' : 'Canvas'}</button>)}</div>}
           {dirty && <button className="h-10 px-3 text-[14px] text-[#525252] hover:bg-[#e8e8e8]" onClick={() => load(flow)}>Discard</button>}
-          {mayEdit && !published && !dirty && !pendingReview && <button className="h-10 px-3 text-[14px] text-[#da1e28] hover:bg-[#fff1f1]" disabled={archive.isPending} onClick={() => archive.mutate()}>Archive</button>}
           {(kind === 'decision' || kind === 'api' || kind === 'integration') && <button className={`h-10 px-4 text-[14px] border flex items-center gap-2 ${testOpen ? 'bg-[#edf5ff] text-[#0043ce] font-semibold border-[#a6c8ff]' : 'border-[#8d8d8d] text-[#161616] hover:bg-[#e8e8e8]'}`} onClick={() => { setTestOpen(o => !o); setSelectedId(null); }}><Play className="h-4 w-4" /> {kind === 'api' ? 'Try' : 'Test'}</button>}
           {kind === 'data' && <>
             <button className="h-10 px-4 text-[14px] border border-[#8d8d8d] hover:bg-[#e8e8e8] flex items-center gap-2 whitespace-nowrap" onClick={() => doPreview.mutate()} disabled={doPreview.isPending}><Eye className="h-4 w-4" /> Preview</button>
-            <button className="h-10 px-4 text-[14px] border border-[#8d8d8d] hover:bg-[#e8e8e8] flex items-center gap-2 whitespace-nowrap disabled:text-[#8d8d8d]" onClick={() => runNow.mutate()} disabled={runNow.isPending || !published || !(mayEdit || keepsData)}><Play className="h-4 w-4" /> Run</button>
+            <button className="h-10 px-4 text-[14px] border border-[#8d8d8d] hover:bg-[#e8e8e8] flex items-center gap-2 whitespace-nowrap disabled:text-[#8d8d8d]" onClick={() => runNow.mutate()} disabled={runNow.isPending || !published || !(mayEdit || keepsData)} title={published ? undefined : 'Publish it before it can run'}><Play className="h-4 w-4" /> Run now</button>
           </>}
-          {kind === 'trigger' && <button className="h-10 px-4 text-[14px] border border-[#8d8d8d] hover:bg-[#e8e8e8] flex items-center gap-2 whitespace-nowrap disabled:text-[#8d8d8d]" onClick={() => runTrigger.mutate()} disabled={runTrigger.isPending || !published || !mayEdit}><Play className="h-4 w-4" /> Run</button>}
+          {kind === 'trigger' && <button className="h-10 px-4 text-[14px] border border-[#8d8d8d] hover:bg-[#e8e8e8] flex items-center gap-2 whitespace-nowrap disabled:text-[#8d8d8d]" onClick={() => runTrigger.mutate()} disabled={runTrigger.isPending || !published || !mayEdit} title={published ? undefined : 'Publish it before it can run'}><Play className="h-4 w-4" /> Run now</button>}
           {kind === 'decision' && <TestBadge targetType="decision_flow" targetId={flowId} onOpen={() => setCasesOpen(true)} />}
           {!readOnly && <button className="h-10 px-4 text-[14px] border border-[#8d8d8d] text-[#161616] hover:bg-[#e8e8e8] whitespace-nowrap disabled:text-[#8d8d8d] disabled:border-[#e0e0e0]" disabled={!dirty || save.isPending || locked} onClick={() => save.mutate()}>Save</button>}
           {kind === 'decision' || kind === 'trigger' || kind === 'api'
             ? (maySubmit || pendingReview) && <GoLive targetType="decision_flow" targetId={flowId} reviewState={(flow as any)?.reviewState} disabled={lockOn || dirty} onPublish={() => publish.mutate()} publishing={publish.isPending} publishLabel={`Publish v${published && !dirty ? flow.version : flow.version + (published ? 1 : 0)}`} invalidate={[['flow', flowId]]} />
             : mayEdit && <button className="h-9 rounded px-3.5 text-[13px] bg-[#0f62fe] text-white hover:bg-[#0353e9] whitespace-nowrap disabled:bg-[#c6c6c6]" disabled={publish.isPending || locked || (!dirty && published)} onClick={() => publish.mutate()}>Publish v{published && !dirty ? flow.version : flow.version + (published ? 1 : 0)}</button>}
+          <OverflowMenu items={[{ label: 'Archive', danger: true, hidden: !(mayEdit && !published && !dirty && !pendingReview), disabled: archive.isPending, onClick: () => archive.mutate() }]} />
         </div>
       </div>
 
@@ -336,9 +338,9 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
             <StrategySteps graph={{ nodes, edges }} label={termLabel} run={run} onPick={id => { setSelectedId(id); setTestOpen(false); }} picked={selectedId} />
           </div>
         )}
-        {/* palette: drag a box onto the canvas */}
+        {/* palette: drag a box onto the canvas; where there is no room for it, Add step has the same list */}
         {shownView !== 'steps' && !locked && (
-          <div className="w-[216px] shrink-0 bg-[#FBFCFC] border-r border-[#D3DAD8] overflow-y-auto py-3" aria-label="Steps">
+          <div className="hidden lg:block w-[216px] shrink-0 bg-[#FBFCFC] border-r border-[#D3DAD8] overflow-y-auto py-3" aria-label="Steps">
             {groups.map(g => (
               <div key={g} className="mb-3">
                 <div className="px-4 pb-1 text-[10px] tracking-[.1em] uppercase text-[#56636D] font-semibold">{g}</div>
@@ -441,7 +443,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
               : <InputFields fields={flowFields({ graph: { nodes } }, ruleList).inputs}
                 value={(() => { try { return JSON.parse(testInput || '{}'); } catch { return {}; } })()}
                 onChange={v => setTestInput(JSON.stringify(v))} />}
-              <button className="h-9 rounded w-full text-[13px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:bg-[#c6c6c6] flex items-center justify-center gap-2" disabled={testRun.isPending} onClick={() => testRun.mutate()}><Play className="h-4 w-4" /> Run</button>
+              <button className="h-9 rounded w-full text-[13px] border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] disabled:opacity-40 flex items-center justify-center gap-2" disabled={testRun.isPending} onClick={() => testRun.mutate()}><Play className="h-4 w-4" /> Run</button>
             </div>
             <div className="flex-1 overflow-y-auto">
               {testResult && <div className="px-4 h-11 flex items-center gap-3 border-b border-[#e0e0e0]">
@@ -474,12 +476,12 @@ function PreviewDrawer({ result, onClose }: { result: any; onClose: () => void }
   return (
     <div className="h-[300px] bg-white border-t border-[#e0e0e0] flex flex-col">
       <div className="h-12 px-6 flex items-center gap-4 border-b border-[#e0e0e0]">
-        <span className={`text-[13px] ${ok ? 'text-[#198038]' : 'text-[#da1e28]'}`}>{ok ? (result.mode === 'run' ? 'Run succeeded' : 'Passed') : 'Failed'}</span>
+        <span className={`text-[13px] ${ok ? 'text-[#198038]' : 'text-[#da1e28]'}`}>{ok ? (result.mode === 'run' ? 'Worked' : 'Passed') : 'Failed'}</span>
         <span className="text-[14px] text-[#161616]">
           {result.mode === 'run' ? (result.rowCount !== undefined ? `Saved ${result.rowCount} rows` : 'Run finished') : `${result.rowCount ?? rows.length} rows passed · ${result.rejectedCount ?? 0} rejected`}
           {result.error && <span className="text-[#a2191f]"> · {result.error}</span>}
         </span>
-        {result.trace && <span className="text-[12px] text-[#525252] font-mono">{result.trace.map((t: any) => `${t.kind} ${t.rowsOut}`).join(' → ')}</span>}
+        {result.trace && <span className="min-w-0 truncate text-[12px] text-[#525252]">{result.trace.map((t: any) => `${metaFor(t.kind).title} ${t.rowsOut}`).join(' → ')}</span>}
         <button className="ml-auto h-8 w-8 flex items-center justify-center hover:bg-[#e8e8e8]" onClick={onClose} aria-label="Close"><X className="h-4 w-4" /></button>
       </div>
       <div className="flex-1 overflow-auto">

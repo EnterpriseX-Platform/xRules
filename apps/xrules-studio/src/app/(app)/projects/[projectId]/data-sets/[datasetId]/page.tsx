@@ -5,14 +5,15 @@ import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { PageHead, Table, Td, Tag, Btn, Input, Notice, Panel, fmtTime } from '@/components/pipeline/ui';
-import { Empty } from '@/components/ui/frame';
+import { Empty, Status } from '@/components/ui/frame';
+import { freshOf } from '../fresh';
 import { useCan } from '@/lib/perms';
 import { moreHidden } from '@/lib/pick';
 import { NoView, notYours } from '@/components/layout/NoView';
 import { PreparePanel } from '@/components/pipeline/Prepare';
 
 const TABS = ['Snapshots', 'Preview', 'Prepare', 'Lookup', 'Used by'] as const;
-const STATUS: Record<string, any> = { ACTIVE: ['green', 'Active'], KEPT: ['gray', 'Kept'], REJECTED: ['red', 'Rejected'], VALIDATED: ['blue', 'Validated'], RUNNING: ['blue', 'Running'] };
+const STATUS: Record<string, any> = { ACTIVE: ['green', 'In use'], KEPT: ['gray', 'Kept'], REJECTED: ['red', 'Rejected'], VALIDATED: ['blue', 'Checked'], RUNNING: ['blue', 'Running'] };
 
 /** What the quality checks of a snapshot found, in one line. */
 const checksOf = (s: any): string => s.qualityReport?.error ? String(s.qualityReport.error) : s.qualityReport?.byCheck ? Object.entries(s.qualityReport.byCheck).map(([k, v]) => `${k}: ${v}`).join(' · ') || 'all passed' : '—';
@@ -27,31 +28,36 @@ export default function DataSetDetailPage() {
   const activate = useMutation({ mutationFn: (sid: string) => api.post(`/data/datasets/${datasetId}/snapshots/${sid}/activate`), onSuccess: () => qc.invalidateQueries({ queryKey: ['dataset-snaps', datasetId] }) });
   const active = snaps.find(s => s.status === 'ACTIVE');
   const src: any = ds?.schema?.source;
+  const fresh = freshOf({ active: active && { at: active.createdAt }, latest: snaps[0] && { status: snaps[0].status, at: snaps[0].createdAt } });
+  const mayRefresh = mayEdit && src?.kind === 'sql'; const ownButton = tab === 'Prepare' || tab === 'Lookup';   // these tabs have a main button of their own
   const refresh = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/data/datasets/${datasetId}/refresh`), onSuccess: () => qc.invalidateQueries({ queryKey: ['dataset-snaps', datasetId] }) });
   const closed = notYours(loadError); if (closed) return <NoView says={closed} />;
-  if (!ds) return <div className="page-pad" />;
+  if (!ds) return <div className="page-pad"><PageHead title="Data set" />{loadError && <Notice kind="error">Couldn't load the data set: {(loadError as Error).message}</Notice>}</div>;
   return (
     <div className="page-pad">
-      <PageHead title={ds.slug} tabs={[...TABS]} tab={tab} onTab={t => setTab(t as (typeof TABS)[number])}
-        primary={mayEdit && src?.kind === 'sql' ? <Btn onClick={() => refresh.mutate()} disabled={refresh.isPending}>Run query again</Btn> : undefined} />
-      <div className="mb-4 text-[14px] text-[#525252]">Key <span className="font-mono">{ds.keyFields.join(' + ') || '—'}</span> · {ds.rowCount.toLocaleString()} rows · keeps {ds.retention} snapshots{src?.kind === 'sql' && <> · from SQL on <span className="font-mono">{src.connection}</span></>}</div>
+      <PageHead title={ds.name || ds.slug} status={fresh.failed && <Status tone="fail">{fresh.word}</Status>}
+        sub={<>{fresh.failed ? fresh.note : fresh.word} · {ds.rowCount.toLocaleString()} rows · {ds.keyFields.length ? <>key <span className="font-mono">{ds.keyFields.join(' + ')}</span></> : 'no key'}{src?.kind === 'sql' && <> · from a query on <span className="font-mono">{src.connection}</span></>}</>}
+        tabs={[...TABS]} tab={tab} onTab={t => setTab(t as (typeof TABS)[number])}
+        primary={mayRefresh && !ownButton ? <Btn onClick={() => refresh.mutate()} disabled={refresh.isPending}>{refresh.isPending ? 'Running the query…' : 'Run query again'}</Btn> : undefined}
+        more={[{ label: 'Run query again', hidden: !mayRefresh || !ownButton, disabled: refresh.isPending, onClick: () => refresh.mutate() }]} />
       {refresh.error && <div className="mb-4"><Notice kind="error">{(refresh.error as any).message}</Notice></div>}
-      {refresh.data && <div className="mb-4"><Notice kind="success">New snapshot active · {refresh.data.rows.toLocaleString()} rows{refresh.data.truncated ? ' (row limit reached)' : ''} · the previous snapshot is kept</Notice></div>}
-      {src?.kind === 'sql' && tab === 'Snapshots' && <pre className="list-box mb-4 px-4 py-3 text-[12px] font-mono whitespace-pre-wrap break-words">{src.sql}</pre>}
-      {tab === 'Snapshots' && (
-        <Table head={['Snapshot', { label: 'Rows', right: true }, { label: 'Rejected', right: true }, { label: 'Quality checks', width: '35%' }, 'Status', '']}>
+      {refresh.data && <div className="mb-4"><Notice kind="success">The new snapshot is in use · {refresh.data.rows.toLocaleString()} rows{refresh.data.truncated ? ' (row limit reached)' : ''} · the previous snapshot is kept</Notice></div>}
+      {tab === 'Snapshots' && (<>
+        <Table head={['Filled', 'Status', { label: 'Rows', right: true }, { label: 'Rejected', right: true }, { label: 'Quality checks', width: '35%' }, '']} empty={snaps.length ? null : <Empty>Never filled</Empty>}>
           {snaps.map(s => (
             <tr key={s.id}>
               <Td>{fmtTime(s.createdAt)}</Td>
+              <Td><Tag tone={(STATUS[s.status] || ['gray'])[0]}>{(STATUS[s.status] || [s.status])[1]}</Tag></Td>
               <Td className="text-right">{s.rowCount.toLocaleString()}</Td>
               <Td className="text-right">{s.rejectedCount}</Td>
-              <Td className="max-w-0 truncate text-[13px] text-[#525252]"><span title={checksOf(s)} className={s.qualityReport?.error ? 'text-[#a2191f]' : ''}>{checksOf(s)}</span></Td>
-              <Td><Tag tone={(STATUS[s.status] || ['gray'])[0]}>{(STATUS[s.status] || [s.status])[1]}</Tag></Td>
+              <Td className="py-1.5 !whitespace-normal text-[13px] text-[#525252]"><div title={checksOf(s)} className={`line-clamp-2 break-words ${s.qualityReport?.error ? 'text-[#a2191f]' : ''}`}>{checksOf(s)}</div></Td>
               <Td>{mayEdit && ['KEPT', 'VALIDATED'].includes(s.status) && <button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => activate.mutate(s.id)}>Use this snapshot</button>}</Td>
             </tr>
           ))}
         </Table>
-      )}
+        <div className="mt-3 text-[12px] text-[#525252]">The last {ds.retention} are kept</div>
+        {src?.kind === 'sql' && <details className="mt-2"><summary className="h-10 flex items-center cursor-pointer text-[14px] text-[#0f62fe]">The query</summary><pre className="list-box px-4 py-3 text-[12px] font-mono whitespace-pre-wrap break-words">{src.sql}</pre></details>}
+      </>)}
       {tab === 'Preview' && <PreviewTab datasetId={datasetId} snapshotId={active?.id} />}
       {tab === 'Prepare' && <PrepareTab datasetId={datasetId} snapshotId={active?.id} mayEdit={mayEdit} />}
       {tab === 'Lookup' && <LookupTab datasetId={datasetId} keyFields={ds.keyFields} />}
@@ -64,17 +70,17 @@ function PreviewTab({ datasetId, snapshotId }: { datasetId: string; snapshotId?:
   const { data } = useQuery({ queryKey: ['ds-rows', snapshotId], queryFn: () => api.get<any[]>(`/data/datasets/${datasetId}/snapshots/${snapshotId}/rows?limit=100`), enabled: !!snapshotId });
   const rows = (data || []).map(r => r.data);
   const cols = Array.from(new Set(rows.flatMap((r: any) => Object.keys(r))));
-  if (!snapshotId) return <Empty boxed>No active snapshot yet</Empty>;
+  if (!snapshotId) return <Empty boxed>Nothing in use yet</Empty>;
   return <Table head={cols}>{rows.map((r: any, i: number) => <tr key={i}>{cols.map(c => <Td key={c} mono>{String(r[c] ?? '')}</Td>)}</tr>)}</Table>;
 }
 
 function PrepareTab({ datasetId, snapshotId, mayEdit }: { datasetId: string; snapshotId?: string; mayEdit: boolean }) {
   const { data } = useQuery({ queryKey: ['ds-rows', snapshotId, 'cols'], queryFn: () => api.get<any[]>(`/data/datasets/${datasetId}/snapshots/${snapshotId}/rows?limit=20`), enabled: !!snapshotId });
   const [done, setDone] = useState<any>(null);   // survives the panel re-mount on the new snapshot
-  if (!snapshotId) return <Empty boxed>No active snapshot yet</Empty>;
+  if (!snapshotId) return <Empty boxed>Nothing in use yet</Empty>;
   const cols = Array.from(new Set((data || []).flatMap((r: any) => Object.keys(r.data || {}))));
   return <div className="space-y-4">
-    {done && <Notice kind="success">New snapshot active · {done.rows.toLocaleString()} rows · the previous snapshot is kept</Notice>}
+    {done && <Notice kind="success">The new snapshot is in use · {done.rows.toLocaleString()} rows · the previous snapshot is kept</Notice>}
     {cols.length ? <PreparePanel key={snapshotId} datasetId={datasetId} columns={cols} onApplied={setDone} mayApply={mayEdit} /> : null}
   </div>;
 }
@@ -93,7 +99,7 @@ function LookupTab({ datasetId, keyFields }: { datasetId: string; keyFields: str
       {look.data && (
         <div className="mt-4">
           {look.data.found ? <Tag tone="green">Found</Tag> : <Tag tone="red">Not found</Tag>}
-          {look.data.stale && <span className="ml-2"><Tag tone="orange">stale</Tag></span>}
+          {look.data.stale && <span className="ml-2"><Tag tone="orange">Older rows, the last fill was rejected</Tag></span>}
           <span className="ml-2 text-[12px] text-[#525252]">Snapshot {fmtTime(look.data.snapshotAt)}</span>
           {look.data.found && <pre className="mt-3 bg-[#f4f4f4] p-3 text-[13px] font-mono overflow-x-auto">{JSON.stringify(look.data.data, null, 2)}</pre>}
         </div>
@@ -108,8 +114,8 @@ function UsedBy({ datasetId, projectId }: { datasetId: string; projectId: string
   const data = used?.data; const hidden = used?.hidden || 0;
   const href = (u: any) => u.type === 'rule' ? `/p/${projectId}/rules/${u.id}` : u.type === 'data_flow' ? `/p/${projectId}/data-flows/${u.id}` : `/p/${projectId}/flows/${u.id}`;
   return (
-    <Table head={['Type', 'Name']} empty={data && !data.length && !hidden ? <Empty>No rule or flow uses this Data Set yet</Empty> : null}>
-      {(data || []).map(u => <tr key={u.id}><Td><Tag tone={u.type === 'data_flow' ? 'green' : 'blue'}>{u.type === 'rule' ? 'Rule' : u.type === 'data_flow' ? 'Data Flow' : 'Decision Flow'}</Tag></Td><Td><Link className="text-[#0f62fe] hover:underline" href={href(u)}>{u.name}</Link> <span className="font-mono text-[12px] text-[#525252]">{u.slug}</span></Td></tr>)}
+    <Table head={['Name', 'Type']} empty={data && !data.length && !hidden ? <Empty>No rule or flow uses this data set yet</Empty> : null}>
+      {(data || []).map(u => <tr key={u.id}><Td className="!whitespace-normal"><Link className="text-[#0f62fe] hover:underline" title={u.slug} href={href(u)}>{u.name}</Link></Td><Td>{u.type === 'rule' ? 'Rule' : u.type === 'data_flow' ? 'Data flow' : 'Decision flow'}</Td></tr>)}
       {hidden > 0 && <tr><td colSpan={2} className="px-4 h-10 text-[#525252]">{moreHidden(hidden, data?.length)}</td></tr>}
     </Table>
   );

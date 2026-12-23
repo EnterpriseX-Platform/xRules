@@ -9,7 +9,7 @@ import { api } from '@/lib/api';
 import { useTerms } from '@/lib/terms';
 import { Btn, Notice } from '@/components/pipeline/ui';
 import { PassCount, WorkArea } from '@/components/ui/frame';
-import { OWN, TopicTests } from '@/components/topic/TopicTests';
+import { HeadButton, OWN, TopicTests } from '@/components/topic/TopicTests';
 import { topicWords, useTopicLinks } from '@/components/topic/TopicJourney';
 import { leafPaths, madeBy, productFields, strip } from '@/lib/product-test';
 import { TestSheet, useTestCases } from './TestSheet';
@@ -78,7 +78,7 @@ export function TestPanel({ projectId, rule, topic, canWrite = true, canWritePro
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 min-h-12 pb-2">{switcher}
         <span className="flex-1">{ownCases.length > 0 && <PassCount pass={ran.filter(c => c.status === 'PASS').length} total={ownCases.length} ran={ran.length > 0} />}</span>
         <button type="button" aria-pressed={open} className={`h-10 px-4 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] ${open ? 'bg-[#e0e0e0]' : ''}`} onClick={() => addr.set({ case: open ? null : OWN })}>Try your own input</button>
-        {ownCases.length > 0 && <Btn disabled={runRule.isPending} onClick={() => runRule.mutate()}>{runRule.isPending ? 'Running' : 'Run all'}</Btn>}
+        {ownCases.length > 0 && <HeadButton slot={headSlot}><Btn disabled={runRule.isPending} onClick={() => runRule.mutate()}>{runRule.isPending ? 'Running' : 'Run all cases'}</Btn></HeadButton>}
       </div>
       {failed}
       <WorkArea width={400} asideTitle={try_.title} asideKey={open ? OWN : undefined} asideActions={try_.actions} onClose={() => addr.set({ case: null })} aside={open && try_.body}>{sheet}</WorkArea>

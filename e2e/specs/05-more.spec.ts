@@ -7,9 +7,9 @@ const P = `projects/${PROJECT}`;
 
 test('Project: create a new project in the tenant and open it', async ({ page }) => {
   await page.goto('projects');
-  await page.getByRole('button', { name: 'New Project' }).first().click();
+  await page.getByRole('button', { name: 'New project' }).first().click();
   await page.locator('div.fixed input').first().fill(`E2E project ${s}`);
-  await page.getByRole('button', { name: /^Create$/ }).click();
+  await page.getByRole('button', { name: 'Create project' }).click();
   await page.getByText(`E2E project ${s}`).click();
   await expect(page.locator('main h1')).toHaveText(/Rules/);
   await expect(page.getByText(/0 total|No rules/i).first()).toBeVisible();
@@ -18,9 +18,9 @@ test('Project: create a new project in the tenant and open it', async ({ page })
 
 test('Decision flow: create, open the editor', async ({ page }) => {
   await page.goto(`${P}/flows?kind=DECISION`);
-  await page.getByRole('button', { name: /New decision flow/ }).first().click();
+  await page.getByRole('button', { name: 'New flow' }).first().click();
   await page.locator('div.fixed input').first().fill(`e2e flow ${s}`);
-  await page.getByRole('button', { name: /^Create$/ }).click();
+  await page.getByRole('button', { name: 'Create flow' }).click();
   await page.getByText(`e2e flow ${s}`).first().click();
   await expect(page.locator('.react-flow')).toBeVisible();
   await noErrorOnScreen(page);
@@ -31,7 +31,7 @@ test('Connection: test the read-only sample database', async ({ page }) => {
   await page.goto(`projects/_integration/integrations/connections`);
   const row = page.locator('tr').filter({ hasText: /neb|sample|src|postgres/i }).first();
   await row.getByRole('button', { name: /^Test/ }).click();
-  await expect(row.getByText(/ok|connected|success|\d+ ms/i).first()).toBeVisible({ timeout: 30_000 });
+  await expect(row.getByText(/Answers/).first()).toBeVisible({ timeout: 30_000 });
   await shot(page, '05-connection');
 });
 
@@ -57,7 +57,7 @@ test('Approvals: author submits, a second reviewer (switching tenant) approves',
   await page.getByRole('button', { name: 'Members' }).first().click();
   await page.locator('#m-email').fill(reviewer);
   await pick(page, 'Role', /^Admin/);
-  await page.getByRole('button', { name: /^Add$/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Add person' }).click();
   await expect(page.locator('tr', { hasText: reviewer })).toBeVisible();
 
   // author submits a new API for review
@@ -65,10 +65,10 @@ test('Approvals: author submits, a second reviewer (switching tenant) approves',
   await page.getByRole('button', { name: 'New API' }).click();
   await page.locator('#sp-name').fill(`E2E review ${s}`);
   await page.locator('#sp-base').fill(`e2e-review-${s}`);
-  await page.getByRole('button', { name: 'Create' }).click();
+  await page.getByRole('button', { name: 'Create API' }).click();
   await page.waitForURL(/\/apis\/[^/]+$/);
   const sent = page.waitForResponse(r => r.url().includes('/platform/reviews') && r.request().method() === 'POST');
-  await page.getByRole('button', { name: 'Submit for review' }).click();
+  await page.getByRole('button', { name: 'Send for approval' }).click();
   expect((await sent).ok()).toBeTruthy();
   await page.goto(`projects/_all/approvals`);
   await expect(page.locator('tr', { hasText: `E2E review ${s}` })).toBeVisible();
@@ -127,7 +127,7 @@ test('Tenant members: add a viewer, promote, remove', async ({ page, request }) 
   await page.getByRole('button', { name: 'Members' }).first().click();
   await page.locator('#m-email').fill(email);
   await pick(page, 'Role', /Viewer/);
-  await page.getByRole('button', { name: /^Add$/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Add person' }).click();
   const row = page.locator('tr', { hasText: email });
   await expect(row.getByRole('button', { name: /^Viewer/ })).toBeVisible();
   await row.getByRole('button', { name: /^Viewer/ }).click();
@@ -141,9 +141,9 @@ test('Tenant members: add a viewer, promote, remove', async ({ page, request }) 
 test('Tenant-level testing reaches a rule in another project; scope filter narrows it', async ({ page }) => {
   // new project with one published formula rule
   await page.goto('projects');
-  await page.getByRole('button', { name: 'New Project' }).first().click();
+  await page.getByRole('button', { name: 'New project' }).first().click();
   await page.locator('div.fixed input').first().fill(`E2E project x ${s}`);
-  await page.getByRole('button', { name: /^Create$/ }).click();
+  await page.getByRole('button', { name: 'Create project' }).click();
   await page.getByText(`E2E project x ${s}`).click();
   await page.waitForURL(/\/projects\/[^/]+\/rules/);
   const projSlug = new URL(page.url()).pathname.split('/projects/')[1].split('/')[0];

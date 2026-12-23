@@ -29,7 +29,7 @@ export function SchedulePicker({ value, onChange }: { value: string; onChange: (
   const [bad, setBad] = useState(false);
   useEffect(() => { const p = fromCron(value); if (p) setS(p); }, [value]);
   const put = (n: S) => { setS(n); const c = toCron(n); setBad(!c); if (c) onChange(c); };
-  const box = 'w-full h-10 px-3 bg-[#f4f4f4] border-b border-[#8d8d8d] text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]';
+  const box = 'input w-full';
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-3 gap-3">
@@ -46,7 +46,7 @@ export function SchedulePicker({ value, onChange }: { value: string; onChange: (
             {Array.from({ length: 28 }, (_, i) => <option key={i} value={String(i + 1)}>{i + 1}</option>)}
           </Select></div>}
         <div><label htmlFor="sch-time" className="block text-[12px] text-[#525252] mb-1.5">At</label>
-          <input id="sch-time" className={`${box} ${bad ? 'border-[#da1e28]' : ''}`} value={s.time} aria-invalid={bad || undefined} onChange={e => put({ ...s, time: e.target.value })} placeholder="23:00" /></div>
+          <input id="sch-time" className={`${box} ${bad ? '!border-[#da1e28]' : ''}`} value={s.time} aria-invalid={bad || undefined} onChange={e => put({ ...s, time: e.target.value })} placeholder="23:00" /></div>
       </div>
       {bad && <div className="text-[12px] text-[#da1e28]">Time as hours:minutes, for example 23:00</div>}
       {dev && <div><label htmlFor="sch-cron" className="block text-[12px] text-[#525252] mb-1.5">Cron</label>

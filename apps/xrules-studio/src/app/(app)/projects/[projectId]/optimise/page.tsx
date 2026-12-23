@@ -3,7 +3,7 @@
 // their ranges and steps, and the targets; the run tries settings over past applications with a bad flag and shows the
 // efficient frontier, the best candidates, one candidate against Live, and Create draft (working copies; tests and approval follow).
 import { NotPerformed } from '@/components/simulation/NotPerformed';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery } from '@tanstack/react-query';
@@ -11,14 +11,22 @@ import { ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, Responsive
 import { api } from '@/lib/api';
 import { namesOf, withDetails } from '@/lib/pick';
 import { useCan } from '@/lib/perms';
-import { PageHead, Panel, Btn, Input, Notice, SearchBox, Table, TableBox, Td, fmtTime } from '@/components/pipeline/ui';
+import { PageHead, Panel, Btn, Input, Notice, SearchBox, Table, Td, fmtTime } from '@/components/pipeline/ui';
+import { Empty, Status } from '@/components/ui/frame';
 import { Select } from '@/components/ui/Select';
 
 type Param = { id: string; label: string; kind: 'cell' | 'setting'; ruleId?: string; path?: string; from?: number; to?: number; original?: string;
   settingId?: string; settingName?: string; product?: string; current: number; min: string; max: string; step: string };
 const pc = (v: number, d = 1) => `${(v * 100).toFixed(d)}%`;
 const n0 = (v: number) => Math.round(v).toLocaleString('en-US');
-const OBJ: Record<string, string> = { approval: 'Approval rate', limit: 'Total approved limit', profit: 'Expected profit', badrate: 'Lowest bad rate' };
+const OBJ: Record<string, string> = { approval: 'Highest approval rate', limit: 'Highest total approved limit', profit: 'Highest expected profit', badrate: 'Lowest bad rate' };
+const RUN: Record<string, { tone: 'pass' | 'fail' | 'attn'; words: string }> = { success: { tone: 'pass', words: 'Done' }, failed: { tone: 'fail', words: 'Failed' }, running: { tone: 'attn', words: 'Running' } };
+const MOST = 8;
+const small = 'text-[12px] leading-4 text-[#6f6f6f]';
+const word = 'block text-[12px] text-[#525252] mb-1.5';
+const isNum = (s: string) => s.trim() !== '' && Number.isFinite(Number(s));
+/** What keeps a chosen number from being varied; '' = nothing. */
+const rangeFault = (p: Param) => (!isNum(p.min) || !isNum(p.max) || !isNum(p.step) ? 'needs a lowest, a highest and a step' : Number(p.min) > Number(p.max) ? 'has its lowest above its highest' : '');
 
 function defaultRange(v: number) {
   const a = Math.abs(v); const step = a >= 100 ? 10 : a >= 10 ? 1 : a >= 1 ? 0.5 : 0.05;
@@ -31,7 +39,7 @@ export default function OptimisePage() {
   const { projectId } = useParams<{ projectId: string }>();
   const can = useCan({ projectId });
   const [runId, setRunId] = useState<string | null>(null);
-  const runs = useQuery({ queryKey: ['optimisations', projectId], queryFn: () => api.get<any[]>(`/optimisations?project_id=${projectId}`) });
+  const runs = useQuery({ queryKey: ['optimisations', projectId], queryFn: () => api.get<any[]>(`/optimisations?project_id=${projectId}`), refetchInterval: q => ((q.state.data || []).some((r: any) => r.status === 'running') ? 5000 : false) });
   const topics = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
   const { data: setNames } = useQuery(namesOf('dataset', projectId)); const { data: setsFull } = useQuery({ queryKey: ['datasets', projectId], queryFn: () => api.get<any[]>(`/datasets?project_id=${projectId}`) });
   const datasets = withDetails<any>(setNames, setsFull).filter(d => d.canView);   // a run gives the rows back: only what the person may view
@@ -55,7 +63,7 @@ export default function OptimisePage() {
   const nums = useQuery({ queryKey: ['opt-numbers', topicId], enabled: !!topicId, queryFn: () => api.get<any>(`/optimisations/numbers?topic_id=${topicId}`) });
   useEffect(() => { setParams([]); }, [topicId]);
 
-  const toggle = (p: Omit<Param, 'min' | 'max' | 'step'>) => setParams(ps => ps.some(x => x.id === p.id) ? ps.filter(x => x.id !== p.id) : ps.length >= 8 ? ps : [...ps, { ...p, ...defaultRange(p.current) }]);
+  const toggle = (p: Omit<Param, 'min' | 'max' | 'step'>) => setParams(ps => ps.some(x => x.id === p.id) ? ps.filter(x => x.id !== p.id) : ps.length >= MOST ? ps : [...ps, { ...p, ...defaultRange(p.current) }]);
   const setP = (id: string, k: 'min' | 'max' | 'step' | 'label', v: string) => setParams(ps => ps.map(p => p.id === id ? { ...p, [k]: v } : p));
 
   const start = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/optimisations', {
@@ -67,85 +75,121 @@ export default function OptimisePage() {
   }), onSuccess: (r: any) => { setRunId(r.id); runs.refetch(); } });
 
   const q = filter.trim().toLowerCase();
+  const byLimit = objective === 'limit' || objective === 'profit';   // both are sums of the limit in the result
+  const faulty = params.find(rangeFault);
+  const why = !can('products') ? 'Your teams may not start a run' : !topicId ? 'Choose a product' : !dataset ? 'Choose past applications' : !badField.trim() ? 'Name the bad flag column'
+    : byLimit && !limitField.trim() ? 'Name the limit in the result' : !params.length ? 'Choose a number that may vary' : faulty ? `${faulty.label} ${rangeFault(faulty)}` : '';
+  const productName = (id?: string) => (topics.data || []).find((t: any) => t.id === id)?.name;
+  const dataName = (id?: string) => (setNames || []).find(d => d.id === id)?.name;
+  const view = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (runId) view.current?.scrollIntoView?.({ block: 'start' }); }, [runId]);
+  const limitInput = <Input id="o-limit" label="Limit in the result" value={limitField} onChange={setLimitField} mono placeholder="linetotal" />;
   return (
     <div className="page-pad">
-      <PageHead title="Strategy optimiser" primary={<Btn onClick={() => start.mutate()} disabled={start.isPending || !params.length || !dataset || !can('products')}>{start.isPending ? 'Starting' : 'Optimise'}</Btn>} />
+      <PageHead title="Strategy optimiser"
+        actions={why ? <span id="o-why" className="text-[13px] text-[#525252]">{why}</span> : undefined}
+        primary={<Btn onClick={() => start.mutate()} aria-describedby={why ? 'o-why' : undefined} disabled={start.isPending || !!why || !params.length || !dataset || !can('products')}>{start.isPending ? 'Starting' : 'Optimise'}</Btn>} />
       {start.error && <div className="mb-4"><Notice kind="error">{String((start.error as any).message)}</Notice></div>}
 
-      {!!(runs.data || []).length && (
-        <section className="mb-8">
-          <h2 className="m-0 mb-2 text-[16px] font-semibold text-[#161616]">Runs</h2>
-          <Table search={false} head={['Name', { label: 'Numbers', right: true, width: '120px' }, { label: 'Status', width: '140px' }, { label: 'Started', width: '200px' }]}>
-            {(runs.data || []).slice(0, 8).map((r: any) => (
-              <tr key={r.id} onClick={() => setRunId(r.id)} aria-current={runId === r.id ? 'true' : undefined} className="cursor-pointer hover:bg-[#f4f4f4]">
-                <Td>{r.name}</Td><Td className="text-right">{r.config?.params?.length || 0}</Td>
-                <Td>{r.status === 'success' ? 'Done' : r.status === 'failed' ? 'Failed' : 'Running'}</Td><Td className="text-[#525252]">{fmtTime(r.createdAt)}</Td>
-              </tr>))}
-          </Table>
-        </section>
-      )}
-
-      <Panel title="What to optimise" className="mb-4">
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 mb-4">
-          <div><label className="block text-[12px] text-[#525252] mb-1.5">Product</label>
+      <div className="panel-box max-w-[760px] mb-8 divide-y divide-[#e0e0e0]">
+        <section className="p-4 space-y-4">
+          <h2 className="m-0 text-[15px] font-semibold text-[#161616]">From</h2>
+          <div><label className={word}>Product</label>
             <Select aria-label="Product" value={topicId} onChange={e => setTopicId(e.target.value)} className="w-full h-10"><option value="">Choose</option>{(topics.data || []).map((t: any) => <option key={t.id} value={t.id}>{t.name}</option>)}</Select></div>
-          <div><label className="block text-[12px] text-[#525252] mb-1.5">Past applications</label>
-            <Select aria-label="Past applications" value={dataset} onChange={e => setDataset(e.target.value)} className="w-full h-10"><option value="">Choose</option>{datasets.map(d => <option key={d.id} value={d.id}>{d.name}{d.rowCount == null ? '' : ` · ${n0(d.rowCount)} rows`}</option>)}</Select></div>
+          <div><label className={word}>Past applications</label>
+            <Select aria-label="Past applications" value={dataset} onChange={e => setDataset(e.target.value)} className="w-full h-10"><option value="">Choose</option>{datasets.map(d => <option key={d.id} value={d.id}>{d.name}{d.rowCount == null ? '' : ` · ${n0(d.rowCount)} rows`}</option>)}</Select>
+            {!!setNames && !datasets.length && <div className="mt-1.5 text-[13px] text-[#525252]">No data set here yet. <Link className="text-[#0f62fe] hover:underline" href={`/p/${projectId}/data-sets`}>Open data sets</Link></div>}</div>
           <Input id="o-bad" label="Bad flag column" value={badField} onChange={setBadField} mono />
-          <Input id="o-ok" label="Approved outcomes" value={approve} onChange={setApprove} />
-          <Input id="o-limit" label="Limit in the result" value={limitField} onChange={setLimitField} mono placeholder="linetotal" />
-          <div><label className="block text-[12px] text-[#525252] mb-1.5">Maximise</label>
-            <Select aria-label="Maximise" value={objective} onChange={e => setObjective(e.target.value)} className="w-full h-10">{Object.entries(OBJ).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></div>
-          <Input id="o-mina" label="Approval rate at least (%)" value={minApproval} onChange={setMinApproval} />
-          <Input id="o-maxb" label="Bad rate at most (%)" value={maxBad} onChange={setMaxBad} />
-          <Input id="o-margin" label="Margin on a good limit (%)" value={margin} onChange={setMargin} />
-          <Input id="o-loss" label="Loss on a bad limit (%)" value={loss} onChange={setLoss} />
-          <Input id="o-budget" label="Settings to try" value={budget} onChange={setBudget} />
-          <Input id="o-name" label="Name" value={name} onChange={setName} placeholder="Optimise" />
-        </div>
-      </Panel>
+        </section>
 
-      {topicId && (
-        <Panel title={`Numbers that may vary${params.length ? ` · ${params.length} of 8` : ''}`} className="mb-4">
+        <section className="p-4 space-y-4">
+          <h2 className="m-0 text-[15px] font-semibold text-[#161616]">Towards</h2>
+          <div><label className={word}>Measure</label>
+            <Select aria-label="Measure" value={objective} onChange={e => setObjective(e.target.value)} className="w-full h-10">{Object.entries(OBJ).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></div>
+          {byLimit && limitInput}
+          <Input id="o-ok" label="Outcomes that count as approved" value={approve} onChange={setApprove} placeholder="Approve, Approve with conditions" />
+        </section>
+
+        <section className="p-4 space-y-4">
+          <h2 className="m-0 text-[15px] font-semibold text-[#161616]">Within</h2>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Input id="o-maxb" label="Bad rate at most (%)" value={maxBad} onChange={setMaxBad} />
+            <Input id="o-mina" label="Approval rate at least (%)" value={minApproval} onChange={setMinApproval} />
+          </div>
+          <div>
+            <div className={word}>Numbers that may vary{params.length ? ` · ${params.length} of ${MOST}` : ''}</div>
+            {!topicId && <div className="text-[14px] text-[#6f6f6f]">Choose a product first</div>}
+            {topicId && nums.isLoading && <div className="text-[14px] text-[#6f6f6f]">Reading the numbers in its rules</div>}
+            {topicId && nums.data && !(nums.data.settings || []).length && !(nums.data.rules || []).length && <div className="text-[14px] text-[#6f6f6f]">The rules of this product hold no numbers</div>}
+          </div>
           {params.length > 0 && (
-            <div className="list-box mb-4"><TableBox label="Chosen numbers"><table className="w-full text-[14px] border-collapse tabular-nums">
-              <thead><tr className="text-left"><th className="px-3 min-w-[200px]">Name</th><th className="px-3">Where</th><th className="px-3 text-right">Live</th><th className="px-3 text-right w-28">Lowest</th><th className="px-3 text-right w-28">Highest</th><th className="px-3 text-right w-24">Step</th><th className="w-24" /></tr></thead>
-              <tbody>{params.map(p => (
-                <tr key={p.id} className="border-b border-[#e0e0e0]">
-                  <td className="p-0"><input aria-label="Name" className="w-full h-10 px-3 bg-transparent outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" value={p.label} onChange={e => setP(p.id, 'label', e.target.value)} /></td>
-                  <td className="px-3 text-[13px] text-[#525252]">{p.kind === 'setting' ? `Live setting · ${p.product}` : p.path}</td>
-                  <td className="px-3 text-right">{p.current}</td>
-                  {(['min', 'max', 'step'] as const).map(k => <td key={k} className="p-0"><input aria-label={k} className="w-full h-10 px-3 text-right bg-transparent outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" value={p[k]} onChange={e => setP(p.id, k, e.target.value)} /></td>)}
-                  <td className="px-2"><button className="h-8 px-2 text-[13px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setParams(ps => ps.filter(x => x.id !== p.id))}>Remove</button></td>
-                </tr>))}</tbody>
-            </table></TableBox></div>
+            <ul className="m-0 p-0 list-none divide-y divide-[#e0e0e0] border-t border-[#e0e0e0]">
+              {params.map(p => (
+                <li key={p.id} className="py-4 space-y-3">
+                  <div className="flex items-end gap-2">
+                    <Input id={`o-n-${p.id}`} className="flex-1 min-w-0" label={`${p.kind === 'setting' ? `Live setting · ${p.product}` : 'Number in a rule'} · now ${p.current}`} value={p.label} onChange={(v: string) => setP(p.id, 'label', v)} />
+                    <Btn type="button" kind="ghost" aria-label={`Remove ${p.label}`} onClick={() => setParams(ps => ps.filter(x => x.id !== p.id))}>Remove</Btn>
+                  </div>
+                  <div className="grid grid-cols-3 gap-3">
+                    {([['min', 'Lowest'], ['max', 'Highest'], ['step', 'Step']] as const).map(([k, l]) => <Input key={k} id={`o-${k}-${p.id}`} label={l} value={p[k]} onChange={(v: string) => setP(p.id, k, v)} />)}
+                  </div>
+                </li>))}
+            </ul>
           )}
-          <SearchBox label="Find a rule or a number" value={filter} onChange={setFilter} className="mb-4" />
-          <div className="list-box divide-y divide-[#e0e0e0] max-h-[460px] overflow-y-auto">
+          {!!nums.data && !!((nums.data.settings || []).length || (nums.data.rules || []).length) && <>
+          <SearchBox label="Find a rule or a number" placeholder="Find a rule or a number" value={filter} onChange={setFilter} />
+          <div className="border-y border-[#e0e0e0] divide-y divide-[#e0e0e0] max-h-[360px] overflow-y-auto">
             {(nums.data?.settings || []).filter((s: any) => !q || s.name.toLowerCase().includes(q)).map((s: any) => {
               const id = `s:${s.settingId}:${s.product}`; const on = params.some(p => p.id === id);
-              return <button key={id} onClick={() => toggle({ id, label: s.name, kind: 'setting', settingId: s.settingId, settingName: s.name, product: s.product, current: s.value })}
-                className={`w-full text-left px-4 h-10 text-[14px] flex items-center gap-3 hover:bg-[#e8e8e8] ${on ? 'bg-[#edf5ff]' : ''}`}><span className="w-14 text-[13px] text-[#0f62fe]">{on ? 'Chosen' : 'Vary'}</span><span>{s.name}</span><span className="text-[#525252]">Live setting · {s.product}</span><span className="ml-auto tabular-nums">{s.value}</span></button>;
+              return <button type="button" key={id} disabled={!on && params.length >= MOST} onClick={() => toggle({ id, label: s.name, kind: 'setting', settingId: s.settingId, settingName: s.name, product: s.product, current: s.value })}
+                className={`w-full text-left px-4 min-h-10 py-1.5 text-[14px] flex items-center gap-3 hover:bg-[#e8e8e8] disabled:opacity-40 ${on ? 'bg-[#edf5ff]' : ''}`}><span className="w-14 text-[13px] text-[#0f62fe]">{on ? 'Chosen' : 'Vary'}</span><span>{s.name}</span><span className="text-[#525252]">Live setting · {s.product}</span><span className="ml-auto tabular-nums">{s.value}</span></button>;
             })}
             {(nums.data?.rules || []).filter((r: any) => !q || r.rule.toLowerCase().includes(q) || r.numbers.some((x: any) => x.where.toLowerCase().includes(q) || String(x.value).includes(q))).map((r: any) => (
               <div key={r.ruleId}>
-                <button onClick={() => setOpen(open === r.ruleId ? null : r.ruleId)} className="w-full text-left px-4 h-10 text-[14px] flex items-center hover:bg-[#e8e8e8]">
+                <button type="button" aria-expanded={open === r.ruleId || !!q} onClick={() => setOpen(open === r.ruleId ? null : r.ruleId)} className="w-full text-left px-4 min-h-10 py-1.5 text-[14px] flex items-center hover:bg-[#e8e8e8]">
                   <span className="font-semibold">{r.rule}</span><span className="ml-3 text-[#525252]">{r.numbers.length} numbers</span>
-                  <span className="ml-auto text-[#525252]">{params.filter(p => p.ruleId === r.ruleId).length || ''}</span></button>
+                  <span className="ml-auto text-[#525252]">{params.some(p => p.ruleId === r.ruleId) ? `${params.filter(p => p.ruleId === r.ruleId).length} chosen` : ''}</span></button>
                 {(open === r.ruleId || q) && r.numbers.filter((x: any) => !q || r.rule.toLowerCase().includes(q) || x.where.toLowerCase().includes(q) || String(x.value).includes(q)).map((x: any) => {
                   const id = `${r.ruleId}:${x.path}:${x.from}`; const on = params.some(p => p.id === id);
-                  return <button key={id} onClick={() => toggle({ id, label: `${r.rule} · ${x.where} · ${x.value}`, kind: 'cell', ruleId: r.ruleId, path: x.path, from: x.from, to: x.to, original: x.text.slice(x.from, x.to), current: x.value })}
-                    className={`w-full text-left pl-8 pr-4 py-2 text-[13px] flex items-start gap-3 hover:bg-[#e8e8e8] ${on ? 'bg-[#edf5ff]' : ''}`}>
-                    <span className="w-14 shrink-0 text-[#0f62fe]">{on ? 'Chosen' : 'Vary'}</span><span className="w-48 shrink-0 text-[#525252] truncate">{x.where}</span>
-                    <span className="font-mono break-all">{x.text.slice(Math.max(0, x.from - 50), x.from)}<b className="bg-[#d0e2ff]">{x.text.slice(x.from, x.to)}</b>{x.text.slice(x.to, x.to + 50)}</span></button>;
+                  return <button type="button" key={id} disabled={!on && params.length >= MOST} onClick={() => toggle({ id, label: `${r.rule} · ${x.where} · ${x.value}`, kind: 'cell', ruleId: r.ruleId, path: x.path, from: x.from, to: x.to, original: x.text.slice(x.from, x.to), current: x.value })}
+                    className={`w-full text-left pl-8 pr-4 py-2 text-[13px] flex flex-wrap items-start gap-x-3 gap-y-1 hover:bg-[#e8e8e8] disabled:opacity-40 ${on ? 'bg-[#edf5ff]' : ''}`}>
+                    <span className="w-14 shrink-0 text-[#0f62fe]">{on ? 'Chosen' : 'Vary'}</span><span className="w-48 shrink-0 text-[#525252]">{x.where}</span>
+                    <span className="flex-1 min-w-[180px] font-mono break-all">{x.text.slice(Math.max(0, x.from - 50), x.from)}<b className="bg-[#d0e2ff]">{x.text.slice(x.from, x.to)}</b>{x.text.slice(x.to, x.to + 50)}</span></button>;
                 })}
               </div>
             ))}
           </div>
-        </Panel>
-      )}
+          </>}
+        </section>
 
-      {runId && <RunView id={runId} projectId={projectId} />}
+        <details className="px-4 py-2">
+          <summary className="h-8 flex items-center cursor-pointer text-[14px] text-[#0f62fe]">More options</summary>
+          <div className="pt-2 pb-2 space-y-4">
+            {!byLimit && limitInput}
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Input id="o-margin" label="Margin on a good limit (%)" value={margin} onChange={setMargin} />
+              <Input id="o-loss" label="Loss on a bad limit (%)" value={loss} onChange={setLoss} />
+            </div>
+            <Input id="o-budget" label="Settings to try" value={budget} onChange={setBudget} />
+            <Input id="o-name" label="Name of the run" value={name} onChange={setName} placeholder="Optimise" />
+          </div>
+        </details>
+      </div>
+
+      <section className="mb-8">
+        <h2 className="m-0 mb-2 text-[16px] font-semibold text-[#161616]">Runs</h2>
+        <Table head={['Name', { label: 'Status', width: '140px' }, { label: 'Started', width: '200px' }]}
+          empty={runs.data && !runs.data.length ? <Empty>No runs yet</Empty> : null}>
+          {(runs.data || []).map((r: any) => { const st = RUN[r.status] || RUN.running; const from = [productName(r.config?.topicId), dataName(r.config?.dataset), `${r.config?.params?.length || 0} numbers`].filter(Boolean).join(' · ');
+            return (
+              <tr key={r.id} onClick={() => setRunId(r.id)} aria-current={runId === r.id ? 'true' : undefined} className="cursor-pointer hover:bg-[#f4f4f4]">
+                <Td className="!whitespace-normal py-1.5"><button type="button" className="text-left text-[#0f62fe] hover:underline">{r.name}</button><div className={small}>{from}</div></Td>
+                <Td><Status tone={st.tone}>{st.words}</Status></Td><Td className="text-[#525252]">{fmtTime(r.createdAt)}</Td>
+              </tr>); })}
+        </Table>
+      </section>
+
+      <div ref={view} style={{ scrollMarginTop: 'calc(var(--head-h, 0px) + 16px)' }}>{runId && <RunView id={runId} projectId={projectId} />}</div>
     </div>
   );
 }
@@ -173,7 +217,7 @@ function RunView({ id, projectId }: { id: string; projectId: string }) {
     <>
       <Panel title={run.data.name} className="mb-4">
         <NotPerformed of={r.notPerformed} />
-        <div className="text-[14px] text-[#525252] mb-3">{r.evaluated} settings tried over {n0(r.rows)} applications in {r.seconds}s · {r.method === 'grid' ? 'every combination' : 'coordinate search then evolutionary search'} · Live is {r.live?.release || 'the working copies'}{tgt.maxBadRate != null ? ` · bad rate at most ${pc(tgt.maxBadRate)}` : ''}{tgt.minApproval != null ? ` · approval at least ${pc(tgt.minApproval)}` : ''}</div>
+        <div className="text-[14px] text-[#525252] mb-3">{r.evaluated} settings tried over {n0(r.rows)} applications{r.method === 'grid' ? ', every combination' : ''} · Live is {r.live?.release || 'the working copies'}{tgt.maxBadRate != null ? ` · bad rate at most ${pc(tgt.maxBadRate)}` : ''}{tgt.minApproval != null ? ` · approval at least ${pc(tgt.minApproval)}` : ''}</div>
         <div className="h-[340px]">
           <ResponsiveContainer width="100%" height="100%">
             <ScatterChart margin={{ top: 10, right: 20, bottom: 30, left: 10 }}>
@@ -194,25 +238,24 @@ function RunView({ id, projectId }: { id: string; projectId: string }) {
 
       <section className="my-8">
         <h2 className="m-0 mb-2 text-[16px] font-semibold text-[#161616]">Candidates</h2>
-        <div className="list-box"><TableBox label="Candidates"><table className="w-full text-[14px] border-collapse tabular-nums">
-          <thead><tr className="text-left">
-            <th className="px-3">#</th><th className="px-3 text-right">Approval</th><th className="px-3 text-right">Bad rate</th><th className="px-3 text-right">Total limit</th><th className="px-3 text-right">Profit</th><th className="px-3">Meets targets</th>
-            {params.map((p: any) => <th key={p.id} className="px-3 text-right max-w-[160px] truncate" title={p.label}>{p.label}</th>)}</tr></thead>
-          <tbody>
-            {live && <tr className="border-b border-[#e0e0e0] text-[#525252]"><td className="px-3 h-10">Live</td><td className="px-3 text-right">{pc(live.approvalRate)}</td><td className="px-3 text-right">{pc(live.badRate, 2)}</td><td className="px-3 text-right">{n0(live.totalLimit)}</td><td className="px-3 text-right">{n0(live.profit)}</td><td className="px-3" />{params.map((p: any) => <td key={p.id} className="px-3 text-right">{p.current}</td>)}</tr>}
-            {(r.candidates || []).map((i: number) => { const p = pts[i]; return (
-              <tr key={i} onClick={() => setPick(i)} className={`border-b border-[#e0e0e0] cursor-pointer hover:bg-[#e8e8e8] ${pick === i ? 'bg-[#edf5ff]' : ''}`}>
-                <td className="px-3 h-10">{i + 1}{i === r.best ? ' · best' : ''}{front.has(i) ? ' · frontier' : ''}</td>
-                <td className="px-3 text-right">{pc(p.m.approvalRate)}</td><td className="px-3 text-right">{pc(p.m.badRate, 2)}</td><td className="px-3 text-right">{n0(p.m.totalLimit)}</td><td className="px-3 text-right">{n0(p.m.profit)}</td>
-                <td className="px-3">{p.f ? 'Yes' : 'No'}</td>
-                {p.v.map((v: number, k: number) => <td key={k} className={`px-3 text-right ${v !== params[k]?.current ? 'font-semibold' : 'text-[#525252]'}`}>{v}</td>)}
-              </tr>); })}
-          </tbody>
-        </table></TableBox></div>
+        <Table search={false} head={['Candidate', { label: 'Approval', right: true }, { label: 'Bad rate', right: true }, { label: 'Total limit', right: true }, { label: 'Profit', right: true }, 'Targets']}
+          empty={(r.candidates || []).length ? null : <Empty>No setting could be tried without errors</Empty>}>
+          {live && <tr className="text-[#525252]"><Td>Live</Td><Td className="text-right">{pc(live.approvalRate)}</Td><Td className="text-right">{pc(live.badRate, 2)}</Td><Td className="text-right">{n0(live.totalLimit)}</Td><Td className="text-right">{n0(live.profit)}</Td><Td /></tr>}
+          {(r.candidates || []).map((i: number) => { const p = pts[i]; const mark = [i === r.best && 'Best', front.has(i) && 'on the frontier'].filter(Boolean).join(', '); return (
+            <tr key={i} onClick={() => setPick(i)} aria-current={pick === i ? 'true' : undefined} className="cursor-pointer hover:bg-[#f4f4f4]">
+              <Td className="py-1.5"><button type="button" className="text-left text-[#0f62fe] hover:underline">Candidate {i + 1}</button>{mark && <div className={small}>{mark[0].toUpperCase() + mark.slice(1)}</div>}</Td>
+              <Td className="text-right">{pc(p.m.approvalRate)}</Td><Td className="text-right">{pc(p.m.badRate, 2)}</Td><Td className="text-right">{n0(p.m.totalLimit)}</Td><Td className="text-right">{n0(p.m.profit)}</Td>
+              <Td>{p.f ? 'Met' : 'Missed'}</Td>
+            </tr>); })}
+        </Table>
       </section>
 
       {pick !== null && pts[pick] && (
-        <Panel title={`Candidate ${pick + 1} against Live`} className="mb-4" actions={can('products', 'edit', { topicId: c.topicId }) && <Btn kind="tertiary" onClick={() => draft.mutate()} disabled={draft.isPending || !!r.draft}>{draft.isPending ? 'Writing the draft' : 'Create draft from this'}</Btn>}>
+        <section className="mb-8">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="m-0 text-[16px] font-semibold text-[#161616]">Candidate {pick + 1} against Live</h2>
+            {can('products', 'edit', { topicId: c.topicId }) && <Btn kind="tertiary" onClick={() => draft.mutate()} disabled={draft.isPending || !!r.draft}>{draft.isPending ? 'Writing the draft' : 'Create draft from this'}</Btn>}
+          </div>
           {draft.error && <div className="mb-4"><Notice kind="error">{String((draft.error as any).message)}</Notice></div>}
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <Table search={false} head={['Number', { label: 'Live', right: true }, { label: 'Candidate', right: true }]}>
@@ -237,7 +280,7 @@ function RunView({ id, projectId }: { id: string; projectId: string }) {
               {r.draft.settingsRequest && <div>Live settings sent for approval · <Link className="text-[#0f62fe] hover:underline" href={`/p/${projectId}/live-parameters`}>Live settings</Link></div>}
             </div>
           )}
-        </Panel>
+        </section>
       )}
     </>
   );

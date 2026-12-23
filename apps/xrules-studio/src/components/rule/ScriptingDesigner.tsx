@@ -1,16 +1,17 @@
 'use client';
-// Scripting Rule designer — Monaco JS editor + Rule Variables sidebar.
+// Script rule: the code, and under it the variables it reads.
 // Definition shape: { source: string, language: 'javascript' }
 import { Locked, useReadOnly } from './ReadOnly';
 import { useState } from 'react';
 import dynamic from 'next/dynamic';
-import { Plus, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
+import { Btn } from '@/components/pipeline/ui';
 
 const MonacoEditor = dynamic(() => import('@monaco-editor/react'), { ssr: false });
 
 const STARTER = `// Build the output object and return it. The runtime injects:
 //   input         — request payload typed by your Input Schema
-//   ruleVariables — values defined in the right sidebar
+//   ruleVariables — the variables under the script
 //   DR.solve(slugOrId, payload) — call another rule and use its output
 //
 // You MUST end with: return output;
@@ -52,12 +53,8 @@ export function ScriptingDesigner({
   }
 
   return (
-    <div className="grid grid-cols-[1fr_280px] gap-3">
-      <div className="card overflow-hidden">
-        <div className="px-4 py-2 border-b border-border flex items-center gap-2">
-          <span className="label-section">JavaScript</span>
-          <span className="ml-auto font-mono text-[10px] text-subtle">return output; required</span>
-        </div>
+    <div className="space-y-6">
+      <div className="list-box overflow-hidden">
         <MonacoEditor
           height="540px"
           language="javascript"
@@ -74,38 +71,35 @@ export function ScriptingDesigner({
         />
       </div>
 
-      <Locked className="card p-3 space-y-3">
-        <div className="flex items-center">
-          <span className="label-section">Rule Variables</span>
-          <button data-edit className="btn-ghost text-xs ml-auto" onClick={() => emitVars([...vars, { name: `var${vars.length + 1}`, value: '""' }])}>
-            <Plus className="h-3 w-3" /> Add
-          </button>
+      <Locked className="max-w-[760px] space-y-3">
+        <div>
+          <h2 className="m-0 text-[16px] text-[#161616]">Variables</h2>
+          <div className="mt-1 text-[13px] text-[#525252]">Read as <code className="font-mono">ruleVariables.name</code>; text goes in quotes</div>
         </div>
-        <div className="text-[10px] font-mono text-subtle">
-          Access via <code className="bg-muted px-1 rounded">ruleVariables.&lt;name&gt;</code>. Values are JSON-parsed (use quotes for strings).
-        </div>
-        {vars.length === 0 && <div className="text-xs text-subtle">No variables yet.</div>}
+        {vars.length === 0 && <div className="text-[14px] text-[#525252]">No variables yet</div>}
         {vars.map((v, i) => (
-          <div key={i} className="space-y-1.5 border border-border rounded p-2">
-            <div className="flex items-center gap-1">
-              <input
-                className="input h-7 text-xs flex-1 font-mono"
-                placeholder="name"
-                value={v.name}
-                onChange={(e) => emitVars(vars.map((x, idx) => idx === i ? { ...x, name: e.target.value } : x))}
-              />
-              <button title="Remove" aria-label="Remove" className="btn-ghost text-danger p-0.5" onClick={() => emitVars(vars.filter((_, idx) => idx !== i))}>
-                <Trash2 className="h-3 w-3" />
-              </button>
-            </div>
+          <div key={i} className="grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[200px_minmax(0,1fr)_auto] items-start gap-2">
+            <input
+              className="input w-full font-mono text-[13px]"
+              aria-label={`Name of variable ${i + 1}`}
+              placeholder="Name"
+              value={v.name}
+              onChange={(e) => emitVars(vars.map((x, idx) => idx === i ? { ...x, name: e.target.value } : x))}
+            />
             <textarea
-              className="input w-full text-xs h-16 font-mono py-1.5"
+              rows={1}
+              className="input !h-auto min-h-10 w-full py-2 font-mono text-[13px] col-span-2 row-start-2 sm:col-span-1 sm:row-start-auto"
+              aria-label={`Value of ${v.name || `variable ${i + 1}`}`}
               placeholder='"hello" or 42 or [1,2,3]'
               value={v.value}
               onChange={(e) => emitVars(vars.map((x, idx) => idx === i ? { ...x, value: e.target.value } : x))}
             />
+            <button type="button" data-edit title={`Remove ${v.name || 'variable'}`} aria-label={`Remove ${v.name || 'variable'}`} className="h-10 w-10 flex items-center justify-center text-[#525252] hover:bg-[#e8e8e8] col-start-2 row-start-1 sm:col-start-auto sm:row-start-auto" onClick={() => emitVars(vars.filter((_, idx) => idx !== i))}>
+              <Trash2 className="h-4 w-4" />
+            </button>
           </div>
         ))}
+        <Btn kind="tertiary" data-edit onClick={() => emitVars([...vars, { name: `var${vars.length + 1}`, value: '""' }])}>Add variable</Btn>
       </Locked>
     </div>
   );

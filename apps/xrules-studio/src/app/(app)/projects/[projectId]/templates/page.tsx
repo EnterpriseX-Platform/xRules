@@ -1,27 +1,16 @@
 'use client';
-// Templates library — pre-built starter rules importable into the current project.
-// Users browse cards, preview definition, click "Use template" → creates a new rule.
+// Rule templates: starter rules by purpose. Use makes a new rule of this project from one and opens it.
 import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { PageContent, PageHeader } from '@/components/layout/AppShell';
 import { Btn } from '@/components/pipeline/ui';
-import { Pill } from '@/components/ui/Pill';
 import { rulesApi } from '@/lib/api';
 import { useCan } from '@/lib/perms';
 import { kindName } from '@/lib/kinds';
 import { TEMPLATES, type Template } from '@/lib/templates';
 
-const TYPE_TONE: Record<string, any> = {
-  DECISION_TABLE: 'info',
-  DECISION_TREE: 'mint',
-  SCORECARD: 'accent',
-  FORMULA: 'warn',
-  SCRIPT: 'subtle',
-  LOOKUP: 'subtle',
-  AI_AGENT: 'accent',
-  MODEL_CALL: 'danger',
-};
+const count = (schema: any, one: string) => { const n = Object.keys(schema?.properties || {}).length; return `${n} ${one}${n === 1 ? '' : 's'}`; };
 
 export default function TemplatesPage() {
   const { projectId } = useParams<{ projectId: string }>();
@@ -29,8 +18,8 @@ export default function TemplatesPage() {
   const mayAdd = useCan({ projectId })('shared_rules');
   const [category, setCategory] = useState<string>('all');
 
-  const filtered = TEMPLATES.filter(t => category === 'all' || t.category === category);
-  const categories = Array.from(new Set(TEMPLATES.map(t => t.category)));
+  const filtered = TEMPLATES.filter(t => category === 'all' || t.category === category).sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
+  const categories = Array.from(new Set(TEMPLATES.map(t => t.category))).sort();
 
   const useTemplate = useMutation({
     mutationFn: (tpl: Template) => rulesApi.create({
@@ -55,15 +44,12 @@ export default function TemplatesPage() {
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {filtered.map(tpl => (
           <div key={tpl.slug} className="card p-4 flex flex-col">
-            <div className="flex items-start justify-between mb-2">
-              <Pill tone={TYPE_TONE[tpl.type] || 'subtle'}>{kindName(tpl.type)}</Pill>
-              <Pill tone="subtle">{tpl.category}</Pill>
-            </div>
-            <h3 className="text-[15px] font-semibold text-[#161616] mb-1">{tpl.name}</h3>
-            <p className="text-[13px] text-[#525252] leading-snug mb-4 flex-1">{tpl.description}</p>
-            <div className="flex items-center justify-between border-t border-border/50 pt-3 mt-auto">
-              <span className="text-[12px] text-[#525252]">{Object.keys(tpl.inputSchema?.properties || {}).length} inputs · {Object.keys(tpl.outputSchema?.properties || {}).length} outputs</span>
-              {mayAdd && <Btn kind="tertiary" onClick={() => useTemplate.mutate(tpl)} disabled={useTemplate.isPending}>Use</Btn>}
+            <div className="text-[13px] text-[#525252]">{tpl.category} · {kindName(tpl.type)}</div>
+            <h2 className="mt-1 text-[16px] font-semibold text-[#161616]">{tpl.name}</h2>
+            <p className="mt-1 mb-4 text-[14px] text-[#525252] leading-snug flex-1">{tpl.description}</p>
+            <div className="flex items-center justify-between min-h-9">
+              <span className="text-[13px] text-[#525252]">{count(tpl.inputSchema, 'input')} · {count(tpl.outputSchema, 'output')}</span>
+              {mayAdd && <Btn kind="tertiary" aria-label={`Use ${tpl.name}`} onClick={() => useTemplate.mutate(tpl)} disabled={useTemplate.isPending}>Use</Btn>}
             </div>
           </div>
         ))}

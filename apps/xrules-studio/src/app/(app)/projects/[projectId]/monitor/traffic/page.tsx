@@ -1,4 +1,6 @@
 'use client';
+// API traffic: calls and errors over time, then who answered them (published addresses, then what is called directly), the
+// one that fails most first. Who calls, and old addresses that are still in use, follow.
 import { appLocale } from '@/lib/locale';
 import { useState } from 'react';
 import { useParams } from 'next/navigation';
@@ -6,7 +8,7 @@ import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { api } from '@/lib/api';
 import { DIRECT, directHref } from '@/lib/monitor';
-import { PageHead, Table, Td, Tag, Panel, pct, fmtTime } from '@/components/pipeline/ui';
+import { Notice, PageHead, Table, Td, Panel, pct, fmtTime } from '@/components/pipeline/ui';
 import { Empty } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 
@@ -48,48 +50,58 @@ function Bars({ series: raw, hours }: { series: any[]; hours: number }) {
 
 const right = (label: string) => ({ label, right: true });
 const ms = (v: number | null) => (v != null ? Math.round(v) : '—');
-const NUMBERS = ['Calls', 'Errors', 'p50 ms', 'p95 ms', 'p99 ms'].map(right);
+const NUMBERS = [{ ...right('Calls'), width: '110px' }, { ...right('Errors'), width: '130px' }, { ...right('95% within'), width: '190px' }];
+const cell = '!whitespace-normal break-words py-2 leading-5'; const small = 'text-[12.5px] leading-[18px] text-[#525252]';
+/** What fails most first, then what is called most. */
+const worst = (rows: any[]) => [...rows].sort((a, b) => pct(b.errors, b.calls) - pct(a.errors, a.calls) || b.calls - a.calls);
 /** The cells that say how it went, the same for an operation and for what is called directly. */
 const Numbers = ({ o }: { o: any }) => (<>
   <Td className="text-right">{o.calls.toLocaleString()}</Td>
-  <Td className="text-right">{o.errors ? <Tag tone={pct(o.errors, o.calls) > 5 ? 'red' : 'orange'}>{pct(o.errors, o.calls)}%</Tag> : <span className="text-[#525252]">0</span>}</Td>
-  <Td className="text-right">{ms(o.p50)}</Td><Td className="text-right">{ms(o.p95)}</Td><Td className="text-right">{ms(o.p99)}</Td>
+  <Td className="text-right">{o.errors ? <span className={pct(o.errors, o.calls) > 5 ? 'text-[#da1e28]' : ''}>{o.errors.toLocaleString()} ({pct(o.errors, o.calls)}%)</span> : 0}</Td>
+  <Td className="text-right py-2 leading-5">{o.p95 != null ? <>{ms(o.p95)} ms<div className={small}>half {ms(o.p50)}, 99% {ms(o.p99)} ms</div></> : '—'}</Td>
 </>);
 
 export default function TrafficPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const [hours, setHours] = useState('24');
   const { data: old } = useQuery({ queryKey: ['legacy-callers'], queryFn: () => api.get<any[]>('/platform/monitor/legacy-callers'), refetchInterval: 60000 });
-  const { data: t } = useQuery({ queryKey: ['traffic', projectId, hours], queryFn: () => api.get<any>(`/platform/monitor/traffic?project_id=${projectId}&hours=${hours}`), refetchInterval: 30000 });
+  const { data: t, error } = useQuery({ queryKey: ['traffic', projectId, hours], queryFn: () => api.get<any>(`/platform/monitor/traffic?project_id=${projectId}&hours=${hours}`), refetchInterval: 30000, placeholderData: (p: any) => p });
   return (
     <div className="page-pad">
       <PageHead title="API traffic"
-        actions={<div className="w-44"><Dropdown value={hours} onChange={setHours} options={[{ value: '1', label: '1 hour' }, { value: '24', label: '24 hours' }, { value: '168', label: '7 days' }, { value: '720', label: '30 days' }]} /></div>} />
+        actions={<div className="w-44"><label htmlFor="tr-hours" className="sr-only">Period</label><Dropdown id="tr-hours" value={hours} onChange={setHours} options={[{ value: '1', label: 'Last hour' }, { value: '24', label: 'Last 24 hours' }, { value: '168', label: 'Last 7 days' }, { value: '720', label: 'Last 30 days' }]} /></div>} />
+      {error && <div className="mb-4"><Notice kind="error">{(error as Error).message}</Notice></div>}
+      {!t && !error && <div className="h-64 bg-white" aria-busy="true" />}
       {t && <>
-        <Panel title="Calls per hour" className="mb-4">{t.series.length ? <Bars series={t.series} hours={Number(hours)} /> : <Empty>No calls yet</Empty>}
+        <Panel title={<h2>{t.hours > 168 ? 'Calls per day' : 'Calls per hour'}</h2>} className="mb-4">{t.series.length ? <Bars series={t.series} hours={t.hours} /> : <Empty>No calls in this period</Empty>}
           <div className="mt-2 text-[12px] text-[#525252]"><span className="inline-block w-3 h-3 bg-[#0f62fe] mr-1 align-middle" />Succeeded <span className="inline-block w-3 h-3 bg-[#da1e28] mx-1 align-middle" />Errors</div></Panel>
-        {(t.operations.length > 0 || !t.direct?.length) && <Table head={['Operation', ...NUMBERS]}>
-          {t.operations.map((o: any) => (
-            <tr key={o.id}><Td><span className="font-mono text-[13px]"><b>{o.method}</b> /{o.tenant}/v{o.version}/decisions{o.basePath === 'decisions' ? '' : `/${o.basePath}`}</span><div className="text-[12px] text-[#525252]">{o.spec}</div></Td>
+        {t.operations.length > 0 && <h2 className="text-[16px] mt-6 mb-2">Published APIs</h2>}
+        {(t.operations.length > 0 || !t.direct?.length) && <Table head={['API', ...NUMBERS]} empty={t.operations.length ? null : <Empty>No published API in this project yet</Empty>}>
+          {worst(t.operations).map((o: any) => (
+            <tr key={o.id}><Td className={cell}>{o.spec}<div className={`${small} font-mono break-all`}>{o.method} /{o.tenant}/v{o.version}/decisions{o.basePath === 'decisions' ? '' : `/${o.basePath}`}</div></Td>
               <Numbers o={o} /></tr>
           ))}
         </Table>}
         {t.direct?.length > 0 && <>
           <h2 className="text-[16px] mt-6 mb-2">Called directly</h2>
           <Table head={['Product, rule or flow', ...NUMBERS]}>
-            {t.direct.map((o: any) => (
-              <tr key={`${o.kind}${o.id}`}><Td>{o.name ? <Link href={directHref(o)} className="text-[#0f62fe] hover:underline">{o.name}</Link> : 'Deleted'}<div className="text-[12px] text-[#525252]">{DIRECT[o.kind]?.word || o.kind}</div></Td><Numbers o={o} /></tr>
+            {worst(t.direct).map((o: any) => (
+              <tr key={`${o.kind}${o.id}`}><Td className={cell}>{o.name ? <Link href={directHref(o)} className="text-[#0f62fe] hover:underline">{o.name}</Link> : 'Deleted'}<div className={small}>{DIRECT[o.kind]?.word || o.kind}</div></Td><Numbers o={o} /></tr>
             ))}
           </Table>
         </>}
-        <h2 className="text-[16px] mt-6 mb-2">By calling system</h2>
-        <Table head={['Key', 'System', right('Calls'), right('Errors')]}>
-          {t.keys.map((k: any) => <tr key={k.id}><Td>{k.name} <span className="font-mono text-[12px] text-[#525252]">{k.prefix}</span></Td><Td>{k.systemName || '—'}</Td><Td className="text-right">{k.calls.toLocaleString()}</Td><Td className="text-right">{k.errors}</Td></tr>)}
-        </Table>
-        <h2 className="text-[16px] mt-6 mb-2">Old addresses still in use</h2>
-        <Table head={['Old address', 'New address', 'Key', right('Calls'), 'Last call']}>
-          {(old || []).map((c: any, i: number) => <tr key={i}><Td mono>{c.oldPath}</Td><Td mono>{c.newPath || '—'}</Td><Td mono>{c.key || c.ip}</Td><Td className="text-right">{c.count.toLocaleString()}</Td><Td>{fmtTime(c.lastAt)}</Td></tr>)}
-        </Table>
+        {t.keys.length > 0 && <>
+          <h2 className="text-[16px] mt-6 mb-2">Who calls</h2>
+          <Table head={['System', { ...right('Calls'), width: '110px' }, { ...right('Errors'), width: '130px' }]}>
+            {t.keys.map((k: any) => <tr key={k.id}><Td className={cell}>{k.systemName || k.name}<div className={small}>{k.systemName && `${k.name} · `}<span className="font-mono">{k.prefix}</span></div></Td><Td className="text-right">{k.calls.toLocaleString()}</Td><Td className="text-right">{k.errors.toLocaleString()}</Td></tr>)}
+          </Table>
+        </>}
+        {!!old?.length && <>
+          <h2 className="text-[16px] mt-6 mb-2">Old addresses still in use</h2>
+          <Table head={['Old address', { label: 'Caller', width: '24%' }, { ...right('Calls'), width: '110px' }, { label: 'Last call', width: '180px' }]}>
+            {old.map((c: any, i: number) => <tr key={i}><Td className={`${cell} font-mono text-[13px]`}>{c.oldPath}{c.newPath && <div className={small}>now {c.newPath}</div>}</Td><Td className={`${cell} font-mono text-[13px]`}>{c.key || c.ip}</Td><Td className="text-right">{c.count.toLocaleString()}</Td><Td>{fmtTime(c.lastAt)}</Td></tr>)}
+          </Table>
+        </>}
       </>}
     </div>
   );

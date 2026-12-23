@@ -1,6 +1,6 @@
 'use client';
-// One rule: the editor with the product's case results beside it, its Test tab and its history. What is set once (API
-// address, schemas, tags) or only looked up is under Details in the "..." menu.
+// One rule: the editor at full width with the product's case results one press away, its Test tab and its history. What is
+// set once (API address, schemas, tags) or only looked up is under Details in the "..." menu.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
@@ -91,6 +91,11 @@ function RulePage({ rule, projectId }: { rule: any; projectId: string }) {
   // the product's cases run again after each save, whichever tab is open by then
   const [saves, setSaves] = useState(0);
   const runs = useCaseRuns({ projectId, topicId: rule.topicId, saves, changedAt: rule.updatedAt });
+  const passes = runs.cases.length > 0 && !runs.running && !runs.stale && runs.cases.every(c => c.lastStatus === 'PASS');
+  // the rule has the full width until the case results are asked for, or a case is in the address
+  const [beside, setBeside] = useState(() => { try { return localStorage.getItem(BESIDE) === 'open'; } catch { return false; } });
+  const showResults = (on: boolean) => { setBeside(on); try { if (on) localStorage.setItem(BESIDE, 'open'); else localStorage.removeItem(BESIDE); } catch {} if (!on && caseId) go('definition', { case: null }); };
+  const [saved, setSaved] = useState<SaveState>(null);
   // Test is loaded when first opened, then kept so what was typed survives switching tabs
   const [tested, setTested] = useState(tab === 'test'); useEffect(() => { if (tab === 'test') setTested(true); }, [tab]);
   const [testSlot, setTestSlot] = useState<HTMLElement | null>(null);
@@ -101,7 +106,7 @@ function RulePage({ rule, projectId }: { rule: any; projectId: string }) {
   // a lock binds everybody but the person who set it
   const lockedOut = !!rule.locked && rule.lockedById !== (me as any)?.id;
   const readOnly = rule.reviewState === 'PENDING' || lockedOut || !mayEdit;
-  const editor = <ReadOnly when={readOnly} fields={false}><DefinitionTab key={defRev} rule={rule} projectId={projectId} onSaved={() => setSaves(n => n + 1)} /></ReadOnly>;
+  const editor = <ReadOnly when={readOnly} fields={false}><DefinitionTab key={defRev} rule={rule} projectId={projectId} onSaved={() => setSaves(n => n + 1)} onState={setSaved} /></ReadOnly>;
   const compare = async () => {
     const vs = ((await qc.fetchQuery({ queryKey: ['rule-versions', rule.id], queryFn: () => rulesApi.versions(rule.id) }).catch(() => [])) as any[]) || [];
     const from = compareWith(rule.version, vs, String(rule.status).toLowerCase() === 'published' ? undefined : rule.version);
@@ -110,11 +115,12 @@ function RulePage({ rule, projectId }: { rule: any; projectId: string }) {
   const num = (k: string) => { const n = Number(sp?.get(k)); return Number.isInteger(n) && n > 0 ? n : undefined; };
   return (<>
     <RuleHead rule={rule} projectId={projectId} mayOpen={mayOpen} now={now} readOnly={readOnly} mayEdit={mayEdit} maySubmit={maySubmit} tab={tab} onTab={go}
-      onDetails={() => go(tab, { details: 'about' })} onCompare={compare} testSlot={tab === 'test' ? setTestSlot : undefined} />
+      onDetails={() => go(tab, { details: 'about' })} onCompare={compare} testSlot={setTestSlot} passes={passes}
+      note={<>{tab === 'definition' && rule.topicId && <CaseCount runs={runs} onOpen={() => showResults(true)} />}{saved && <span role="status" className={`text-[13px] ${saved === 'Not saved' ? 'text-[#da1e28]' : 'text-[#525252]'}`}>{saved}</span>}</>} />
     {rule.reviewState === 'PENDING' && <PendingLock projectId={projectId} targetType="rule" targetId={rule.id} />}
 
     {tab === 'definition' && (!rule.topicId ? editor : (
-      <WorkArea width={360} asideTitle="Case results" closable="rule-results" asideKey={caseId || 'list'}
+      <WorkArea width={360} asideTitle="Case results" closable="rule-results" open={beside || !!caseId} onOpenChange={showResults} asideKey={caseId || 'list'}
         asideActions={<button type="button" disabled={runs.running || !runs.cases.length} onClick={runs.run} className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d] disabled:hover:bg-transparent">{runs.running ? 'Running' : 'Run'}</button>}
         aside={<div onClickCapture={e => {
           // the line already in the address, pressed again after scrolling away
@@ -130,11 +136,21 @@ function RulePage({ rule, projectId }: { rule: any; projectId: string }) {
   </>);
 }
 
-/** One filled button per page: beside the submit button, the Test tab's own is drawn as a second one. */
-const OUTLINED = '[&_button]:!bg-white [&_button]:!text-[#0f62fe] [&_button]:!shadow-[inset_0_0_0_1px_#c6c6c6]';
-function RuleHead({ rule, projectId, mayOpen, now, readOnly, mayEdit, maySubmit, tab, onTab, onDetails, onCompare, testSlot }: {
+const BESIDE = 'xrules:rule-results';
+type SaveState = 'Saving' | 'Saved' | 'Not saved' | null;
+/** How the product's cases stand with this rule as it is now; a press shows them beside the rule. */
+function CaseCount({ runs, onOpen }: { runs: ReturnType<typeof useCaseRuns>; onOpen: () => void }) {
+  const total = runs.cases.length; if (!total) return null;
+  const fail = runs.cases.filter(c => c.lastStatus === 'FAIL' || c.lastStatus === 'ERROR').length; const ran = runs.cases.some(c => c.lastStatus && c.lastStatus !== 'PENDING');
+  return <button type="button" onClick={onOpen} className={`text-[13px] tabular-nums hover:underline ${fail && !runs.running ? 'text-[#da1e28]' : 'text-[#525252]'}`}>{runs.running ? `Running ${total} case${total === 1 ? '' : 's'}` : !ran ? `${total} case${total === 1 ? '' : 's'}, not run yet` : fail ? `${fail} of ${total} cases fail` : `${total} case${total === 1 ? '' : 's'} pass`}</button>;
+}
+
+/** A second way to send, drawn beside the page's one filled button. */
+const OUTLINED = '[&_:is(button,a)]:!bg-white [&_:is(button,a)]:!text-[#0f62fe] [&_:is(button,a)]:!shadow-[inset_0_0_0_1px_#c6c6c6]';
+function RuleHead({ rule, projectId, mayOpen, now, readOnly, mayEdit, maySubmit, tab, onTab, onDetails, onCompare, testSlot, passes, note }: {
   rule: any; projectId: string; /** the product of the rule can be opened */ mayOpen: boolean; /** what is approved and what callers get, from the journey of the product */ now?: { approved: number | null; live: number | null }; readOnly: boolean; mayEdit: boolean; maySubmit: boolean; tab: RuleTab; onTab: (t: RuleTab) => void;
-  onDetails: () => void; onCompare: () => void; /** where the Test tab puts its own button */ testSlot?: (el: HTMLElement | null) => void;
+  onDetails: () => void; onCompare: () => void; /** where the Test tab puts its own button */ testSlot: (el: HTMLElement | null) => void;
+  /** every case of the product passes with the rule as it is now */ passes: boolean; /** after the state: the cases, and whether the last change is saved */ note?: React.ReactNode;
 }) {
   const qc = useQueryClient(); const perms = usePerms(); const me = useAuth(s => s.user);
   const st = String(rule.status).toLowerCase(); const pending = rule.reviewState === 'PENDING';
@@ -160,6 +176,14 @@ function RuleHead({ rule, projectId, mayOpen, now, readOnly, mayEdit, maySubmit,
   } });
   const refused = erase.error ? `${rule.name} was not deleted: ${String((erase.error as any).message)}` : lock.error ? String((lock.error as any).message) : null;
   const a = 'text-[#0f62fe] hover:underline'; const submits = maySubmit && !pending && !['published', 'archived'].includes(st);   // an approved rule without a draft has nothing to submit
+  // a rule of a product is sent with the product, after its changes are looked at; any other goes on its own,
+  // as does a scorecard sent by people who cannot open its product
+  const inProduct = !!rule.topicId && mayOpen;
+  const send = inProduct
+    ? submits && <Link href={`/p/${projectId}/topics/${rule.topicId}?step=approval`} className="h-9 rounded px-3.5 inline-flex items-center text-[13px] whitespace-nowrap bg-[#0f62fe] text-white hover:bg-[#0353e9] hover:text-white hover:no-underline">Review and send</Link>
+    : (submits || pending) && <GoLive submitLabel={/SCORECARD|MODEL/.test(String(rule.type).toUpperCase()) ? 'Send for validation' : 'Send for approval'} targetType="rule" targetId={rule.id} reviewState={rule.reviewState} onPublish={() => publish.mutate()} publishing={publish.isPending} disabled={rule.locked} invalidate={[['rule', rule.id]]} />;
+  // first test, then send: sending is the filled button once the cases pass, or where the product's cases do not judge the rule
+  const sendFirst = submits && tab !== 'test' && (tab === 'versions' || !rule.topicId || passes);
   return (<>
     <PageHead
       title={<span className="flex flex-wrap items-baseline gap-x-2 text-[20px] leading-7 break-words">
@@ -167,8 +191,8 @@ function RuleHead({ rule, projectId, mayOpen, now, readOnly, mayEdit, maySubmit,
         <span aria-hidden className="text-[#6f6f6f]">/</span>
         <EditableName name={rule.name} canEdit={!readOnly} label="Rule name" className="text-[20px] leading-7" onSave={async n => { await rulesApi.update(rule.id, { name: n }); again(); }} />
       </span>}
-      status={<Status tone={state.words ? state.tone : head.tone}>{[state.words, state.live && head.words].filter(Boolean).join(' · ')}</Status>}
-      actions={<>{testSlot && <span ref={testSlot} className={`flex ${submits ? OUTLINED : ''}`} />}{!rule.topicId && <TestBadge targetType="rule" targetId={rule.id} onOpen={() => onTab('test')} changedAt={rule.updatedAt} />}</>}
+      status={<><Status tone={state.words ? state.tone : head.tone}>{[state.words, state.live && head.words].filter(Boolean).join(' · ')}</Status>{note}</>}
+      actions={<>{!sendFirst && send && <span className={`flex ${OUTLINED}`}>{send}</span>}{sendFirst && tab === 'definition' && <Btn kind="tertiary" onClick={() => onTab('test')}>Test</Btn>}{!rule.topicId && <TestBadge targetType="rule" targetId={rule.id} onOpen={() => onTab('test')} changedAt={rule.updatedAt} />}</>}
       more={[
         { label: 'Details', onClick: onDetails },
         { label: 'Compare versions', onClick: onCompare },
@@ -176,11 +200,7 @@ function RuleHead({ rule, projectId, mayOpen, now, readOnly, mayEdit, maySubmit,
         { label: rule.locked ? 'Unlock' : 'Lock', hidden: rule.locked && rule.lockedById !== (me as any)?.id ? !perms.admin : !mayEdit, onClick: () => { erase.reset(); lock.mutate(); } },
         { label: 'Delete rule', danger: true, hidden: !mayEdit || !perms.admin, disabled: erase.isPending, onClick: () => { lock.reset(); erase.mutate(); } },
       ]}
-      // a rule of a product is submitted with the product, after its changes are looked at; any other goes on its own,
-      // as does a scorecard sent by people who cannot open its product
-      primary={rule.topicId && mayOpen
-        ? submits && <Link href={`/p/${projectId}/topics/${rule.topicId}?step=approval`} className="h-9 rounded px-3.5 inline-flex items-center text-[13px] whitespace-nowrap bg-[#0f62fe] text-white hover:bg-[#0353e9] hover:no-underline">Review and submit</Link>
-        : (submits || pending) && <GoLive submitLabel={/SCORECARD|MODEL/.test(String(rule.type).toUpperCase()) ? 'Submit for validation' : 'Submit for approval'} targetType="rule" targetId={rule.id} reviewState={rule.reviewState} onPublish={() => publish.mutate()} publishing={publish.isPending} disabled={rule.locked} invalidate={[['rule', rule.id]]} />}
+      primary={tab === 'test' ? <span ref={testSlot} className="flex" /> : sendFirst ? send : tab === 'definition' ? <Btn onClick={() => onTab('test')}>Test</Btn> : undefined}
       tabs={[{ key: 'definition', label: 'Edit' }, { key: 'test', label: 'Test' }, { key: 'versions', label: 'History' }]} tab={tab} onTab={k => onTab(k as RuleTab)} />
     {refused && <div className="mb-4" role="alert"><Notice kind="error">{refused}</Notice></div>}
     {discard && <Modal title="Discard draft" danger onClose={() => setDiscard(false)} onSubmit={() => drop.mutate()} submitLabel={drop.isPending ? 'Discarding' : 'Discard draft'} submitDisabled={drop.isPending} error={drop.error ? String((drop.error as any).message) : null}>
@@ -191,11 +211,12 @@ function RuleHead({ rule, projectId, mayOpen, now, readOnly, mayEdit, maySubmit,
 
 // =============================================================================
 
-function DefinitionTab({ rule, projectId, onSaved }: { rule: any; projectId: string; /** after each save that reached the server */ onSaved: () => void }) {
+function DefinitionTab({ rule, projectId, onSaved, onState }: { rule: any; projectId: string; /** after each save that reached the server */ onSaved: () => void; /** a change is saved by itself: said in the head */ onState: (s: SaveState) => void }) {
   const qc = useQueryClient();
   const save = useMutation({
     mutationFn: (patch: any) => rulesApi.update(rule.id, patch),
-    onSuccess: () => { onSaved(); qc.invalidateQueries({ queryKey: ['rule', rule.id] }); },
+    onSuccess: () => { onSaved(); onState(Object.keys(pending.current).length ? 'Saving' : 'Saved'); qc.invalidateQueries({ queryKey: ['rule', rule.id] }); },
+    onError: () => onState('Not saved'),
   });
   const readOnly = useReadOnly();
   // every keystroke used to PUT straight away; replies could land out of order and leave an older definition saved
@@ -217,7 +238,7 @@ function DefinitionTab({ rule, projectId, onSaved }: { rule: any; projectId: str
         toastRemoved(`Removed from ${rule.name}`, async () => { flush(); await chain.current; await rulesApi.update(rule.id, { definition: prev }); await qc.invalidateQueries({ queryKey: ['rule', rule.id] }); window.dispatchEvent(new CustomEvent('xrules:def-restored')); });
       }
     }
-    Object.assign(pending.current, patch); clearTimeout(timer.current); timer.current = setTimeout(flush, 500); } };
+    onState('Saving'); Object.assign(pending.current, patch); clearTimeout(timer.current); timer.current = setTimeout(flush, 500); } };
   const t = String(rule.type || '').toUpperCase();
 
   if (t === 'DECISION_TABLE') {
@@ -297,7 +318,7 @@ function NextBestOfferDefinition({ rule, projectId, onSave, saving }: { rule: an
       <div className="text-[12px] text-[#525252]">Offer set</div>
       <Dropdown value={setId} placeholder="Choose an offer set" onChange={setSetId} options={(sets as any[]).map(x => ({ value: x.id, label: x.name, hint: `${x.offers} offers · top ${x.topN}` }))} />
       {setId && <Link className="text-[14px] text-[#0f62fe] hover:underline" href={`/p/${projectId}/offers?id=${setId}`}>Open the offer set</Link>}
-      <div data-edit><button type="button" disabled={saving || !setId || setId === rule.definition?.setId} onClick={() => onSave({ ...(rule.definition || {}), setId })} className="h-9 rounded px-3.5 bg-[#0f62fe] text-white text-[13px] disabled:opacity-40">Save</button></div>
+      <div data-edit><button type="button" disabled={saving || !setId || setId === rule.definition?.setId} onClick={() => onSave({ ...(rule.definition || {}), setId })} className="h-9 rounded px-3.5 border border-[#c6c6c6] bg-white text-[#0f62fe] text-[13px] hover:bg-[#f4f4f4] disabled:opacity-40">Save</button></div>
     </div></div>
   );
 }
@@ -309,32 +330,19 @@ function ModelCallDefinition({ rule, projectId, onSave, saving }: { rule: any; p
   const picked = (models as any[]).find(m => m.slug === d.model);
   const { data: versions = [] } = useQuery({ queryKey: ['model-versions', picked?.id], queryFn: () => api.get<any[]>(`/models/${picked.id}/versions`), enabled: !!picked?.id });
   const usable = (versions as any[]).filter(v => ['published', 'retired'].includes(v.status));
+  const name = 'block text-[12px] text-[#525252] mb-1.5'; const [more, setMore] = useState(!!(d.forEach || d.fields));
   return (
-    <div className="list-box p-4"><div className="space-y-4 max-w-3xl">
-      <div>
-        <label className="label-section block mb-1.5">Model</label>
-        <div className="flex flex-wrap gap-1.5">{(models as any[]).map(m => (
-          <button key={m.id} type="button" aria-pressed={d.model === m.slug} onClick={() => setD({ ...d, model: m.slug, version: '' })}
-            className={`h-8 px-3 text-[13px] border ${d.model === m.slug ? 'bg-[#0f62fe] text-white border-[#0f62fe]' : 'bg-white border-[#c6c6c6] hover:bg-[#e8e8e8]'}`}>{m.name}</button>
-        ))}</div>
-      </div>
-      {d.model && <div>
-        <label className="label-section block mb-1.5">Version</label>
-        <div className="flex flex-wrap gap-1.5">
-          <button type="button" aria-pressed={!d.version} onClick={() => setD({ ...d, version: '' })}
-            className={`h-8 px-3 text-[13px] border ${!d.version ? 'bg-[#0f62fe] text-white border-[#0f62fe]' : 'bg-white border-[#c6c6c6] hover:bg-[#e8e8e8]'}`}>Published (follows new publishes)</button>
-          {usable.map(v => (
-            <button key={v.id} type="button" aria-pressed={d.version === String(v.version)} onClick={() => setD({ ...d, version: String(v.version) })}
-              className={`h-8 px-3 text-[13px] border font-mono ${d.version === String(v.version) ? 'bg-[#0f62fe] text-white border-[#0f62fe]' : 'bg-white border-[#c6c6c6] hover:bg-[#e8e8e8]'}`}>v{v.version} · {v.status}</button>
-          ))}
-        </div>
-      </div>}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div><label htmlFor="mc-each" className="label-section block mb-1.5">Predict for each item in (optional)</label><input id="mc-each" className="input w-full font-mono" value={d.forEach} onChange={e => setD({ ...d, forEach: e.target.value })} placeholder="items" /></div>
-        <div><label htmlFor="mc-fields" className="label-section block mb-1.5">Input fields (comma separated, optional)</label><input id="mc-fields" className="input w-full font-mono" value={d.fields} onChange={e => setD({ ...d, fields: e.target.value })} placeholder="amount, qty, strategy" /></div>
-      </div>
-      <button data-edit className="btn-primary disabled:opacity-50" disabled={!d.model || saving}
-        onClick={() => onSave({ model: d.model, ...(d.version ? { version: Number(d.version) } : {}), ...(d.forEach ? { forEach: d.forEach } : {}), ...(d.fields.trim() ? { fields: d.fields.split(',').map((x: string) => x.trim()).filter(Boolean) } : {}) })}>Save</button>
+    <div className="list-box p-4"><div className="space-y-4 max-w-[640px]">
+      <div><label htmlFor="mc-model" className={name}>Model</label>
+        <Dropdown id="mc-model" value={d.model} placeholder="Choose a model" onChange={v => setD({ ...d, model: v, version: '' })} options={(models as any[]).map(m => ({ value: m.slug, label: m.name }))} /></div>
+      {d.model && <div><label htmlFor="mc-version" className={name}>Version</label>
+        <Dropdown id="mc-version" value={d.version} onChange={v => setD({ ...d, version: v })} options={[{ value: '', label: 'The published version, also when a new one is published' }, ...usable.map(v => ({ value: String(v.version), label: `v${v.version}`, hint: v.status }))]} /></div>}
+      <button type="button" aria-expanded={more} className="h-8 text-[14px] text-[#0f62fe] hover:underline" onClick={() => setMore(m => !m)}>{more ? 'Hide options' : 'More options'}</button>
+      {more && <>
+        <div><label htmlFor="mc-each" className={name}>Predict for each item in</label><input id="mc-each" className="input w-full font-mono" value={d.forEach} onChange={e => setD({ ...d, forEach: e.target.value })} placeholder="items" /></div>
+        <div><label htmlFor="mc-fields" className={name}>Input fields, with a comma between</label><input id="mc-fields" className="input w-full font-mono" value={d.fields} onChange={e => setD({ ...d, fields: e.target.value })} placeholder="amount, qty, strategy" /></div></>}
+      <div data-edit><Btn kind="tertiary" type="button" disabled={!d.model || saving}
+        onClick={() => onSave({ model: d.model, ...(d.version ? { version: Number(d.version) } : {}), ...(d.forEach ? { forEach: d.forEach } : {}), ...(d.fields.trim() ? { fields: d.fields.split(',').map((x: string) => x.trim()).filter(Boolean) } : {}) })}>Save</Btn></div>
     </div></div>
   );
 }

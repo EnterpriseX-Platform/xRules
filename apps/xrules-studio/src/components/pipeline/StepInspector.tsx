@@ -10,6 +10,7 @@ import { Dropdown } from './Dropdown';
 import { ConditionBuilder } from './ConditionBuilder';
 import { ConditionSettings, EngineSettings, MoreSettings } from './FlowBoxes';
 import { metaFor } from './registry';
+import { cronText } from './ui';
 import { flowFields } from '@/components/test/FieldsEditor';
 import { useTerms } from '@/lib/terms';
 import { Locked, useReadOnly } from '@/components/rule/ReadOnly';
@@ -29,7 +30,7 @@ const Text = ({ id, value, onChange, mono, placeholder }: any) => (
   <input id={id} className={`input w-full ${mono ? 'font-mono text-[13px]' : ''}`} value={value ?? ''} placeholder={placeholder} onChange={e => onChange(e.target.value)} />
 );
 const Area = ({ id, value, onChange, rows = 5 }: any) => (
-  <textarea id={id} rows={rows} className="w-full bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 py-2 font-mono text-[13px] focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2" value={value ?? ''} onChange={e => onChange(e.target.value)} />
+  <textarea id={id} rows={rows} className="input !h-auto w-full py-2 font-mono text-[13px]" value={value ?? ''} onChange={e => onChange(e.target.value)} />
 );
 
 export function StepInspector({ node, nodes = [], projectId, onChange, onRemove, onClose, ran = [] }: {
@@ -92,7 +93,7 @@ export function StepInspector({ node, nodes = [], projectId, onChange, onRemove,
         {k === 'trigger' && d.type === 'webhook' && <Field label="Webhook secret (sent in X-Hook-Token)" htmlFor="st-sec"><Text id="st-sec" mono value={d.secret} onChange={(v: string) => set({ secret: v })} /></Field>}
         {k === 'trigger' && <Field label="Notify on failure (webhook URL)" htmlFor="st-nf"><Text id="st-nf" mono value={d.notifyUrl} onChange={(v: string) => set({ notifyUrl: v })} /></Field>}
         {k === 'trigger' && (d.type || 'schedule') === 'schedule' && <>
-          <Field label="Schedule (cron)" htmlFor="st-cron"><Text id="st-cron" mono value={d.cron} onChange={(v: string) => set({ cron: v })} placeholder="0 23 * * *" /></Field>
+          <Field label="Schedule (cron)" htmlFor="st-cron"><Text id="st-cron" mono value={d.cron} onChange={(v: string) => set({ cron: v })} placeholder="0 23 * * *" />{d.cron && cronText(d.cron) !== d.cron && <div className="mt-1 text-[12px] text-[#525252]">{cronText(d.cron)}</div>}</Field>
           <Field label="Also run on events" htmlFor="st-ev"><Text id="st-ev" mono value={csv(d.events)} onChange={(v: string) => set({ events: fromCsv(v) })} placeholder="orders.published" /></Field>
           <label className="flex items-center gap-2 text-[14px]"><input type="checkbox" checked={d.enabled !== false} onChange={e => set({ enabled: e.target.checked })} /> Run on schedule</label>
         </>}
@@ -118,7 +119,7 @@ export function StepInspector({ node, nodes = [], projectId, onChange, onRemove,
         {k === 'filter' && <Field label="Keep rows where" htmlFor="st-fx"><Text id="st-fx" mono value={d.expression} onChange={(v: string) => set({ expression: v })} placeholder="year >= 2025" /></Field>}
 
         {k === 'join' && <>
-          <Field label="Data Set"><Dropdown value={d.dataset} onChange={v => set({ dataset: v })} options={setOpts} /></Field>
+          <Field label="Data set"><Dropdown value={d.dataset} onChange={v => set({ dataset: v })} options={setOpts} /></Field>
           <Field label="Key (expressions, comma separated)" htmlFor="st-jk"><Text id="st-jk" mono value={csv(d.key)} onChange={(v: string) => set({ key: fromCsv(v) })} /></Field>
           <Field label="Write result to" htmlFor="st-as"><Text id="st-as" mono value={d.as} onChange={(v: string) => set({ as: v })} /></Field>
         </>}
@@ -130,7 +131,7 @@ export function StepInspector({ node, nodes = [], projectId, onChange, onRemove,
         </>}
 
         {k === 'write' && <>
-          <Field label="Data Set (existing or new name)" htmlFor="st-ds"><Text id="st-ds" mono value={d.dataset} onChange={(v: string) => set({ dataset: v })} /></Field>
+          <Field label="Data set (existing or new name)" htmlFor="st-ds"><Text id="st-ds" mono value={d.dataset} onChange={(v: string) => set({ dataset: v })} /></Field>
           <Field label="Lookup key" htmlFor="st-kf"><Text id="st-kf" mono value={csv(d.keyFields)} onChange={(v: string) => set({ keyFields: fromCsv(v) })} placeholder="productCode, year" /></Field>
           <Field label="Personal data fields (not stored)" htmlFor="st-pii"><Text id="st-pii" mono value={csv(d.piiFields)} onChange={(v: string) => set({ piiFields: fromCsv(v) })} /></Field>
         </>}
@@ -138,7 +139,7 @@ export function StepInspector({ node, nodes = [], projectId, onChange, onRemove,
         {k === 'notify' && <Field label="Webhook URL" htmlFor="st-nu"><Text id="st-nu" mono value={d.url} onChange={(v: string) => set({ url: v })} /></Field>}
 
         {k === 'enrich' && <>
-          <Field label="Data Set"><Dropdown value={d.dataset} onChange={v => set({ dataset: v })} options={setOpts} /></Field>
+          <Field label="Data set"><Dropdown value={d.dataset} onChange={v => set({ dataset: v })} options={setOpts} /></Field>
           <Field label="For each item in" htmlFor="st-fe"><Text id="st-fe" mono value={d.forEach} onChange={(v: string) => set({ forEach: v })} placeholder="input.items" /></Field>
           <Field label="Key (comma separated)" htmlFor="st-ek"><Text id="st-ek" mono value={csv(d.key)} onChange={(v: string) => set({ key: fromCsv(v) })} placeholder="{{item.productCode}}, {{input.context.year}}" /></Field>
           <Field label="Write value to" htmlFor="st-wt"><Text id="st-wt" mono value={d.writeTo} onChange={(v: string) => set({ writeTo: v })} placeholder="ref.listPrice" /></Field>
@@ -165,7 +166,7 @@ export function StepInspector({ node, nodes = [], projectId, onChange, onRemove,
           <Field label="Store result as" htmlFor="st-oa2"><Text id="st-oa2" mono value={d.outputAs} onChange={(v: string) => set({ outputAs: v })} placeholder="decision" /></Field>
         </>}
         {k === 'lookup' && <>
-          <Field label="Data Set"><Dropdown value={d.dataset} onChange={v => set({ dataset: v })} options={setOpts} /></Field>
+          <Field label="Data set"><Dropdown value={d.dataset} onChange={v => set({ dataset: v })} options={setOpts} /></Field>
           <Field label="Key (comma separated)" htmlFor="st-lk"><Text id="st-lk" mono value={csv(d.key)} onChange={(v: string) => set({ key: fromCsv(v) })} placeholder="{{input.params.productCode}}, {{input.query.year}}" /></Field>
           <Field label="Store result as" htmlFor="st-lo"><Text id="st-lo" mono value={d.outputAs} onChange={(v: string) => set({ outputAs: v })} /></Field>
         </>}
@@ -318,7 +319,7 @@ function ResponseFields({ d, set, nodes, self, ruleList, ruleRef, flows = [] }: 
       <div className="grid grid-cols-[1fr_1.4fr_32px] gap-2 text-[12px] text-[#525252]"><span>Field name</span><span>Value</span><span /></div>
       {fields.map((f, i) => (
         <div key={i} className="grid grid-cols-[1fr_1.4fr_32px] gap-2 items-center">
-          <input aria-label={`Field ${i + 1} name`} className="h-10 px-3 bg-[#f4f4f4] border-b border-[#8d8d8d] font-mono text-[13px] min-w-0 focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2"
+          <input aria-label={`Field ${i + 1} name`} className="input w-full font-mono text-[13px] min-w-0"
             value={f.name} placeholder="decision" onChange={e => setFields(fields.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} />
           <Dropdown value={f.from} options={sources} onChange={v => setFields(fields.map((x, j) => j === i ? { from: v, name: x.name || v.split('.').pop()! } : x))} />
           <button aria-label={`Remove field ${i + 1}`} className="h-8 w-8 flex items-center justify-center hover:bg-[#e8e8e8]" onClick={() => setFields(fields.filter((_, j) => j !== i))}><Trash2 className="h-4 w-4" /></button>
@@ -345,7 +346,7 @@ function FlowInputMap({ d, set, flow, ruleList, label }: { d: any; set: (p: any)
       {inputs.map(f => (
         <div key={f.name} className="grid grid-cols-[1fr_1fr] gap-2 items-center">
           <span className="text-[14px] truncate" title={f.name}>{label(f.name)}</span>
-          <input aria-label={`Request field for ${label(f.name)}`} className="h-9 px-3 bg-[#f4f4f4] border-b border-[#8d8d8d] font-mono text-[13px] min-w-0 focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2"
+          <input aria-label={`Request field for ${label(f.name)}`} className="input w-full font-mono text-[13px] min-w-0"
             value={read(mapped[f.name])} placeholder={`body.${f.name}`} onChange={e => setField(f.name, e.target.value)} />
         </div>
       ))}

@@ -1,5 +1,5 @@
 'use client';
-// Step types for the pipeline editor (Data Flows and Decision Flows).
+// Step types for the pipeline editor (data flows and decision flows).
 import {
   Clock, Database, Shuffle, Filter, Combine, ShieldCheck, Layers, BellRing,
   LogIn, Search, FileCheck2, FileCode2, CheckCheck, GitBranch, Split, Merge, Wand2, LogOut, Globe,
@@ -25,18 +25,18 @@ export interface StepMeta {
 const short = (s: any, n = 28) => (s == null ? undefined : String(s).length > n ? String(s).slice(0, n) + '…' : String(s));
 
 export const STEPS: StepMeta[] = [
-  // ---- Data Flow
+  // ---- Data flow
   { kind: 'trigger',  label: 'TRIGGER',   title: 'Schedule',       icon: Clock,       tile: '#161616', ink: '#ffffff', locked: true, group: 'Start',     flows: ['data'], sub: d => d?.cron || 'manual' },
   { kind: 'source',   label: 'SOURCE',    title: 'Source',         icon: Database,    tile: '#d0e2ff', ink: '#0043ce', group: 'Source',    flows: ['data'], sub: d => d?.connection ? `${d.connection} · ${d.sql ? 'SQL' : d.path ? 'HTTP' : ''}` : d?.file ? 'file' : undefined },
   { kind: 'map',      label: 'TRANSFORM', title: 'Map fields',     icon: Shuffle,     tile: '#e8daff', ink: '#6929c4', group: 'Transform', flows: ['data'], sub: d => d?.fields ? `${Object.keys(d.fields).length} fields` : undefined },
   { kind: 'filter',   label: 'TRANSFORM', title: 'Filter',         icon: Filter,      tile: '#e8daff', ink: '#6929c4', group: 'Transform', flows: ['data'], sub: d => short(d?.expression) },
-  { kind: 'join',     label: 'TRANSFORM', title: 'Join Data Set',  icon: Combine,     tile: '#e8daff', ink: '#6929c4', group: 'Transform', flows: ['data'], sub: d => d?.dataset },
+  { kind: 'join',     label: 'TRANSFORM', title: 'Join data set',  icon: Combine,     tile: '#e8daff', ink: '#6929c4', group: 'Transform', flows: ['data'], sub: d => d?.dataset },
   { kind: 'quality',  label: 'QUALITY',   title: 'Quality checks', icon: ShieldCheck, tile: '#ffd8bd', ink: '#8a3800', group: 'Quality',   flows: ['data'], sub: d => `${(d?.checks || []).length} checks` },
-  { kind: 'write',    label: 'TARGET',    title: 'Write Data Set', icon: Layers,      tile: '#a7f0ba', ink: '#0e6027', group: 'Target',    flows: ['data'], sub: d => d?.dataset },
+  { kind: 'write',    label: 'TARGET',    title: 'Write data set', icon: Layers,      tile: '#a7f0ba', ink: '#0e6027', group: 'Target',    flows: ['data'], sub: d => d?.dataset },
   { kind: 'notify',   label: 'NOTIFY',    title: 'Notify / webhook', icon: BellRing,  tile: '#ffd7d9', ink: '#a2191f', group: 'Target',    flows: ['data'], sub: d => short(d?.url) },
   // ---- REST API operation
-  { kind: 'apiInput',    label: 'API INPUT',    title: 'API Input',     icon: ArrowDownToLine, tile: '#161616', ink: '#ffffff', locked: true, group: 'Input / Output', flows: ['api'], sub: d => d?.api || d?.basePath },
-  { kind: 'apiResponse', label: 'API RESPONSE', title: 'API Response',  icon: ArrowUpFromLine, tile: '#e0e0e0', ink: '#161616', end: true, group: 'Input / Output', flows: ['api'], sub: d => `${d?.status ?? 200}${d?.from ? ` · ${d.from}` : ''}` },
+  { kind: 'apiInput',    label: 'API INPUT',    title: 'API input',     icon: ArrowDownToLine, tile: '#161616', ink: '#ffffff', locked: true, group: 'Input / Output', flows: ['api'], sub: d => d?.api || d?.basePath },
+  { kind: 'apiResponse', label: 'API RESPONSE', title: 'API response',  icon: ArrowUpFromLine, tile: '#e0e0e0', ink: '#161616', end: true, group: 'Input / Output', flows: ['api'], sub: d => `${d?.status ?? 200}${d?.from ? ` · ${d.from}` : ''}` },
   { kind: 'topicCall',   label: 'PRODUCT DECISION', title: 'Product decision', icon: Boxes, tile: '#e8daff', ink: '#6929c4', group: 'Decision', flows: ['api', 'trigger'],
     sub: d => [d?.steps != null ? `${d.steps} steps` : undefined, d?.release ? `release ${d.release}` : undefined].filter(Boolean).join(' · ') || undefined },
   { kind: 'decisionEngine', label: 'DECISION ENGINE', title: 'Decision engine', icon: Cpu, tile: '#d0e2ff', ink: '#0043ce', group: 'Decide', flows: ['api', 'trigger', 'decision', 'integration'],
@@ -59,11 +59,11 @@ export const STEPS: StepMeta[] = [
     sub: d => d?.type === 'webhook' ? 'Webhook' : d?.type === 'manual' ? 'Manual' : d?.cron ? `Schedule ${d.cron}` : 'Schedule' },
   // ---- shared by API / Trigger / Decision
   { kind: 'callDecisionFlow', label: 'DECISION', title: 'Sub-flow', icon: Workflow, tile: '#d0e2ff', ink: '#0043ce', group: 'Decision', flows: ['api', 'trigger'], sub: d => d?.flow },
-  { kind: 'lookup',      label: 'LOOKUP',       title: 'Data Set lookup',  icon: Search,    tile: '#a7f0ba', ink: '#0e6027', group: 'Decision', flows: ['api', 'trigger'], sub: d => d?.dataset },
+  { kind: 'lookup',      label: 'LOOKUP',       title: 'Data set lookup',  icon: Search,    tile: '#a7f0ba', ink: '#0e6027', group: 'Decision', flows: ['api', 'trigger'], sub: d => d?.dataset },
   // ---- Decision / Integration Flow
   { kind: 'input',     label: 'TRIGGER',    title: 'API call',      icon: LogIn,       tile: '#161616', ink: '#ffffff', locked: true, group: 'Start', flows: ['decision', 'integration'], sub: () => 'REST · API key' },
   { kind: 'enrich',    label: 'ENRICH',     title: 'Enrichment',    icon: Search,      tile: '#a7f0ba', ink: '#0e6027', group: 'Data',  flows: ['decision', 'integration'], sub: d => d?.dataset },
-  { kind: 'filecheck', label: 'FILE CHECK', title: 'File Check',    icon: FileCheck2,  tile: '#a7f0ba', ink: '#0e6027', group: 'Data',  flows: ['decision', 'integration'], sub: d => d?.ruleCode || 'templates' },
+  { kind: 'filecheck', label: 'FILE CHECK', title: 'File check',    icon: FileCheck2,  tile: '#a7f0ba', ink: '#0e6027', group: 'Data',  flows: ['decision', 'integration'], sub: d => d?.ruleCode || 'templates' },
   { kind: 'http',      label: 'CALL API',   title: 'Call API',     icon: Globe,       tile: '#d0e2ff', ink: '#0043ce', group: 'Data',  flows: ['decision', 'integration', 'api', 'trigger'], sub: d => short(d?.url) },
   { kind: 'ruleCall',  label: 'RULE',       title: 'Rule',          icon: FileCode2,   tile: '#d0e2ff', ink: '#0043ce', group: 'Logic', flows: ['decision', 'integration', 'api', 'trigger'], sub: d => d?.ruleCode || d?.ruleSlug },
   { kind: 'parallel',  label: 'PARALLEL',   title: 'Run together',  icon: Split,       tile: '#e8daff', ink: '#6929c4', group: 'Flow', flows: ['api', 'trigger', 'decision', 'integration'], sub: d => d?.limit ? `at most ${d.limit} at once` : 'every line at once' },

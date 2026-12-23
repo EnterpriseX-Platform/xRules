@@ -79,14 +79,14 @@ export function StagePanel({ projectId, topic, stageId, canWrite, onPick, onClos
             ? <h2 className="m-0 text-[22px] leading-8 text-[#161616]">{st.name}</h2>
             : <form className="flex items-end gap-2 max-w-[480px] mt-1" onSubmit={e => { e.preventDefault(); if (name.trim()) { s.rename(st.id, name.trim()); setName(null); } }}>
                 <Input id="st-ren" label="Name" className="flex-1" value={name} onChange={setName} />
-                <Btn type="submit" disabled={!name.trim()}>Save</Btn><Btn kind="ghost" type="button" onClick={() => setName(null)}>Cancel</Btn>
+                <Btn kind="tertiary" type="submit" disabled={!name.trim()}>Rename</Btn><Btn kind="ghost" type="button" onClick={() => setName(null)}>Cancel</Btn>
               </form>}
           <div className="text-[13px] text-[#525252] mt-1">{stageCounts(st, ds)}</div>
         </div>
         <button type="button" onClick={onClose} className="h-8 px-2 flex items-center gap-1 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] whitespace-nowrap"><X aria-hidden className="h-4 w-4" />All rules</button>
       </div>
       <div className="px-6 py-5">
-        <h3 className="m-0 mb-2 text-[12px] font-semibold tracking-[.4px] text-[#525252]">IN THIS STEP</h3>
+        <h3 className="m-0 mb-2 text-[14px] font-semibold text-[#161616]">In this step</h3>
         <div className="border border-[#e0e0e0]">
           {items.map((d, k) => (
             <div key={d.id} className="flex flex-wrap items-center gap-x-6 px-4 h-11 border-b border-[#e0e0e0] last:border-b-0">
@@ -103,7 +103,7 @@ export function StagePanel({ projectId, topic, stageId, canWrite, onPick, onClos
         {canWrite && (
           <div className="flex flex-wrap items-center gap-2 mt-3">
             <button type="button" className="h-8 px-2 text-[14px] text-[#0f62fe] hover:underline" onClick={() => onAdd('DECISION_TABLE', st.id)}>Add a rule</button>
-            <button type="button" className="h-8 px-2 text-[14px] text-[#0f62fe] hover:underline" onClick={() => onAdd('FORMULA', st.id)}>+ Calculation</button>
+            <button type="button" className="h-8 px-2 text-[14px] text-[#0f62fe] hover:underline" onClick={() => onAdd('FORMULA', st.id)}>Add a calculation</button>
             {ds.some(d => !st.items.includes(d.id)) && <span className="w-[280px]"><Dropdown value="" placeholder="Put an existing one here" options={ds.filter(d => !st.items.includes(d.id)).map(d => ({ value: d.id, label: d.name, hint: kindName(d.type) }))} onChange={v => v && s.place(st.id, v)} /></span>}
           </div>
         )}

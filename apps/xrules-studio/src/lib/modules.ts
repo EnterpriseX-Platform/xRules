@@ -50,7 +50,7 @@ export const MODULES: ModuleDef[] = [
     { path: 'optimise', label: 'Strategy optimiser', icon: 'Gauge' },
     { path: 'bundles', label: 'Export / Import', icon: 'GitBranch', audience: 'developer' },
     { path: 'environments', label: 'Environments', icon: 'Network', audience: 'developer', perm: 'admin' },
-    { path: 'audit-trail', label: 'Audit trail', icon: 'History' },
+    { path: 'audit-trail', label: 'Change history', icon: 'History' },
     { path: 'evidence-pack', label: 'Evidence pack', icon: 'FileText' },
   ] },
   { id: 'monitor', label: 'Monitor', audience: 'business', component: 'api', api: ['/platform/monitor', '/platform/explore', '/executions'], items: [
@@ -60,7 +60,7 @@ export const MODULES: ModuleDef[] = [
     { path: 'monitor/decisions', label: 'Decisions', icon: 'PieChart' },
     { path: 'monitor/data-health', label: 'Data health', icon: 'HeartPulse' },
     { path: 'monitor/alerts', label: 'Alerts', icon: 'Bell' },
-    { path: 'executions', label: 'Executions', icon: 'History' },
+    { path: 'executions', label: 'All calls', icon: 'History' },
     { path: 'why', label: 'Why this result', icon: 'Search' },
     { path: 'bulk', label: 'Bulk runs', icon: 'Rows3', audience: 'developer' },
     { path: 'bench', label: 'Bench', icon: 'Gauge', audience: 'developer' },

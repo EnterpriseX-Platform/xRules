@@ -1,21 +1,21 @@
 'use client';
-// AI Agent designer — left sidebar (Model / Connector / toggles / Data Dictionary)
-// + tabs (Prompt / Annotations / Explainable / Attachments).
+// AI agent rule: the prompt with its results, explanation and attachments in tabs; the model and its settings beside it.
 // Definition shape:
 // { modelConnectorId, model, cacheEnabled, explainable, prompt, annotations, attachments }
 import { Locked, useReadOnly } from './ReadOnly';
 import { useAiModel, NoAiModel } from '@/lib/ai';
 import { useState } from 'react';
-import { Plus, Trash2, Bot, Lightbulb, Paperclip, Database } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
 import { connectionsApi } from '@/lib/api';
 import { namesOf, withDetails } from '@/lib/pick';
-import { cn } from '@/lib/cn';
 import { Select } from '@/components/ui/Select';
+import { Btn } from '@/components/pipeline/ui';
 
 const MonacoEditor = dynamic(() => import('@monaco-editor/react'), { ssr: false });
 
+const lbl = 'block text-[12px] text-[#525252] mb-1.5';
 interface Annotation { field: string; type: 'text' | 'number' | 'boolean' | 'object' | 'array' | 'auto'; description: string }
 interface Attachment { filename: string; ref: string }
 
@@ -70,60 +70,19 @@ export function AIAgentDesigner({
         <span>This rule cannot run until an AI model is connected.</span><NoAiModel />
       </div>
     )}
-    <div className="grid grid-cols-[280px_1fr] gap-3">
-      {/* Left sidebar */}
-      <Locked className="card p-3 space-y-4">
-        <div>
-          <div className="label-section mb-1.5 flex items-center gap-1.5"><Bot className="h-3 w-3" /> AI Model</div>
-          <input
-            className="input w-full text-xs"
-            placeholder="gpt-4o-mini · claude-haiku-4-5 · …"
-            value={model}
-            onChange={(e) => setPart('model', e.target.value, () => setModel(e.target.value))}
-          />
-        </div>
-        <div>
-          <div className="label-section mb-1.5">Connector</div>
-          <Select
-            className="input w-full text-xs"
-            value={modelConnectorId}
-            onChange={(e) => setPart('modelConnectorId', e.target.value, () => setModelConnectorId(e.target.value))}
-          >
-            <option value="">— select connector —</option>
-            {aiConnectors.map((c: any) => <option key={c.id} value={c.id}>{c.name} ({c.type})</option>)}
-          </Select>
-          {aiConnectors.length === 0 && (
-            <div className="text-[10px] text-subtle mt-1">No connection to an AI model yet</div>
-          )}
-        </div>
-        <ToggleRow label="Cache AI Response" hint="Identical inputs return cached output."
-          value={cacheEnabled} onChange={(v) => setPart('cacheEnabled', v, () => setCacheEnabled(v))} />
-        <ToggleRow label="Explainable AI" hint="Auto-injects probability/reason/source_fragments/warnings."
-          value={explainable} onChange={(v) => setPart('explainable', v, () => setExplainable(v))} />
-
-        <div>
-          <div className="label-section mb-1.5 flex items-center gap-1.5"><Database className="h-3 w-3" /> Data Dictionary</div>
-          <div className="space-y-2 text-[10px] font-mono">
-            <DictGroup label="Input fields" items={inputSchema?.properties ? Object.keys(inputSchema.properties) : []} prefix="" />
-            <DictGroup label="Variables" items={ruleVariables ? Object.keys(ruleVariables) : []} prefix="variables." />
-            <DictGroup label="Attachments" items={attachments.map(a => a.filename)} prefix="attachments." />
-          </div>
-        </div>
-      </Locked>
-
-      {/* Right: tabs + content */}
-      <div className="card flex flex-col">
-        <div className="border-b border-border p-2">
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_280px] items-start">
+      <div className="min-w-0">
+        <div className="mb-3">
           <div className="tabs-row">
             <button className={`tab ${tab === 'prompt' ? 'tab-active' : ''}`} onClick={() => setTab('prompt')}>Prompt</button>
-            <button className={`tab ${tab === 'annotations' ? 'tab-active' : ''}`} onClick={() => setTab('annotations')}>Annotations</button>
-            <button className={`tab ${tab === 'explainable' ? 'tab-active' : ''}`} onClick={() => setTab('explainable')} disabled={!explainable}>Explainable</button>
+            <button className={`tab ${tab === 'annotations' ? 'tab-active' : ''}`} onClick={() => setTab('annotations')}>Results</button>
+            <button className={`tab ${tab === 'explainable' ? 'tab-active' : ''}`} onClick={() => setTab('explainable')} disabled={!explainable} title={explainable ? undefined : 'Turn on Explain each answer first'}>Explanation</button>
             <button className={`tab ${tab === 'attachments' ? 'tab-active' : ''}`} onClick={() => setTab('attachments')}>Attachments</button>
           </div>
         </div>
 
         {tab === 'prompt' && (
-          <div className="flex-1">
+          <div className="list-box overflow-hidden">
             <MonacoEditor
               height="500px"
               language="markdown"
@@ -131,9 +90,6 @@ export function AIAgentDesigner({
               onChange={(v) => setPart('prompt', v || '', () => setPrompt(v || ''))}
               options={{ readOnly, minimap: { enabled: false }, fontSize: 13, wordWrap: 'on' }}
             />
-            <div className="px-4 py-2 border-t border-border text-[10px] font-mono text-subtle">
-              Variables: <span className="text-accent">&#123;input.foo&#125;</span> <span className="text-accent">&#123;variables.taxRate&#125;</span> <span className="text-accent">&#123;attachments.policy.pdf&#125;</span>
-            </div>
           </div>
         )}
 
@@ -146,13 +102,13 @@ export function AIAgentDesigner({
         </Locked>)}
 
         {tab === 'explainable' && (
-          <div className="p-4 space-y-2 text-xs font-mono">
-            <Lightbulb className="h-4 w-4 text-warn inline" /> Auto-injected output fields:
-            <ul className="list-disc list-inside text-subtle space-y-1 mt-2">
-              <li><code>probability</code> — model confidence (0..1)</li>
-              <li><code>reason</code> — short rationale string</li>
-              <li><code>source_fragments</code> — supporting input excerpts</li>
-              <li><code>warnings</code> — flags for low confidence / missing data</li>
+          <div className="text-[14px]">
+            <div className="mb-2 text-[#525252]">Added to every result</div>
+            <ul className="m-0 p-0 list-none space-y-1">
+              <li><code className="font-mono text-[13px]">probability</code>: how sure the model is, 0 to 1</li>
+              <li><code className="font-mono text-[13px]">reason</code>: why, in one short sentence</li>
+              <li><code className="font-mono text-[13px]">source_fragments</code>: the parts of the input it rests on</li>
+              <li><code className="font-mono text-[13px]">warnings</code>: low confidence or missing data</li>
             </ul>
           </div>
         )}
@@ -161,6 +117,47 @@ export function AIAgentDesigner({
           <Locked><AttachmentsTab attachments={attachments} onChange={(a) => setPart('attachments', a, () => setAttachments(a))} /></Locked>
         )}
       </div>
+
+      <Locked className="space-y-4">
+        <div>
+          <label htmlFor="ai-model" className={lbl}>Model</label>
+          <input
+            id="ai-model"
+            className="input w-full"
+            placeholder="Default model"
+            value={model}
+            onChange={(e) => setPart('model', e.target.value, () => setModel(e.target.value))}
+          />
+        </div>
+        <div>
+          <label htmlFor="ai-connection" className={lbl}>Connection</label>
+          <Select
+            id="ai-connection"
+            className="input w-full"
+            value={modelConnectorId}
+            onChange={(e) => setPart('modelConnectorId', e.target.value, () => setModelConnectorId(e.target.value))}
+          >
+            <option value="">Choose a connection</option>
+            {aiConnectors.map((c: any) => <option key={c.id} value={c.id}>{c.name} ({c.type})</option>)}
+          </Select>
+          {aiConnectors.length === 0 && (
+            <div className="text-[13px] text-[#525252] mt-1">No connection to an AI model yet</div>
+          )}
+        </div>
+        <ToggleRow label="Keep answers" hint="The same data gets the same answer without a new call"
+          value={cacheEnabled} onChange={(v) => setPart('cacheEnabled', v, () => setCacheEnabled(v))} />
+        <ToggleRow label="Explain each answer" hint="Adds probability, reason, source_fragments and warnings to the result"
+          value={explainable} onChange={(v) => setPart('explainable', v, () => setExplainable(v))} />
+
+        <div>
+          <div className={lbl}>What the prompt can read</div>
+          <div className="space-y-2">
+            <DictGroup label="Input" items={inputSchema?.properties ? Object.keys(inputSchema.properties) : []} prefix="input." />
+            <DictGroup label="Variables" items={ruleVariables ? Object.keys(ruleVariables) : []} prefix="variables." />
+            <DictGroup label="Attachments" items={attachments.map(a => a.filename)} prefix="attachments." />
+          </div>
+        </div>
+      </Locked>
     </div>
     </>
   );
@@ -169,10 +166,10 @@ export function AIAgentDesigner({
 function ToggleRow({ label, hint, value, onChange }: { label: string; hint?: string; value: boolean; onChange: (v: boolean) => void }) {
   return (
     <label className="flex items-start gap-2 cursor-pointer">
-      <input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} className="mt-0.5" />
+      <input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[#161616]" />
       <div>
-        <div className="text-xs font-medium">{label}</div>
-        {hint && <div className="text-[10px] text-subtle">{hint}</div>}
+        <div className="text-[14px]">{label}</div>
+        {hint && <div className="text-[13px] text-[#525252]">{hint}</div>}
       </div>
     </label>
   );
@@ -182,10 +179,10 @@ function DictGroup({ label, items, prefix }: { label: string; items: string[]; p
   if (items.length === 0) return null;
   return (
     <div>
-      <div className="text-subtle uppercase tracking-label text-[9px]">{label}</div>
+      <div className="text-[13px] text-[#525252]">{label}</div>
       <div className="mt-0.5 space-y-0.5">
         {items.map(name => (
-          <div key={name} className="text-text font-mono">{`{${prefix}${name}}`}</div>
+          <div key={name} className="font-mono text-[13px] break-all">{`{${prefix}${name}}`}</div>
         ))}
       </div>
     </div>
@@ -197,14 +194,12 @@ function AnnotationsTab({ annotations, outputFields, onChange }: { annotations: 
     onChange(annotations.map((a, idx) => idx === i ? { ...a, ...patch } : a));
   }
   return (
-    <div className="p-4 space-y-2">
-      <div className="text-[11px] font-mono text-subtle mb-2">
-        Tell the model what each output field should contain. Helps the LLM produce reliable structured JSON.
-      </div>
+    <div className="space-y-2">
+      <div className="text-[14px] text-[#525252]">What the model should put in each result</div>
       {annotations.map((a, i) => (
-        <div key={i} className="grid grid-cols-[140px_120px_1fr_30px] gap-2">
-          <input className="input h-8 text-xs font-mono" placeholder="field name" value={a.field} onChange={(e) => set(i, { field: e.target.value })} />
-          <Select className="input h-8 text-xs" value={a.type} onChange={(e) => set(i, { type: e.target.value as any })}>
+        <div key={i} className="grid grid-cols-[minmax(0,1fr)_120px_36px] md:grid-cols-[180px_120px_minmax(0,1fr)_36px] gap-2">
+          <input aria-label={`Name of result ${i + 1}`} className="input w-full font-mono text-[13px]" placeholder="Name" value={a.field} onChange={(e) => set(i, { field: e.target.value })} />
+          <Select aria-label={`Type of ${a.field || `result ${i + 1}`}`} className="input w-full" value={a.type} onChange={(e) => set(i, { type: e.target.value as any })}>
             <option value="auto">Auto</option>
             <option value="text">Text</option>
             <option value="number">Number</option>
@@ -212,38 +207,31 @@ function AnnotationsTab({ annotations, outputFields, onChange }: { annotations: 
             <option value="object">Object</option>
             <option value="array">Array</option>
           </Select>
-          <input className="input h-8 text-xs" placeholder="description for the model" value={a.description} onChange={(e) => set(i, { description: e.target.value })} />
-          <button title="Remove" aria-label="Remove" className="btn-ghost text-danger p-0.5" onClick={() => onChange(annotations.filter((_, idx) => idx !== i))}>
+          <input aria-label={`Meaning of ${a.field || `result ${i + 1}`}`} className="input w-full col-span-3 row-start-2 md:col-span-1 md:row-start-auto" placeholder="What it means" value={a.description} onChange={(e) => set(i, { description: e.target.value })} />
+          <button type="button" title={`Remove ${a.field || 'result'}`} aria-label={`Remove ${a.field || 'result'}`} className="h-10 w-9 flex items-center justify-center text-[#525252] hover:bg-[#e8e8e8] col-start-3 row-start-1 md:col-start-auto md:row-start-auto" onClick={() => onChange(annotations.filter((_, idx) => idx !== i))}>
             <Trash2 className="h-3 w-3" />
           </button>
         </div>
       ))}
-      <button data-edit className="btn-ghost text-xs" onClick={() => onChange([...annotations, { field: '', type: 'auto', description: '' }])}>
-        <Plus className="h-3 w-3" /> Annotation
-      </button>
+      <Btn kind="tertiary" data-edit onClick={() => onChange([...annotations, { field: '', type: 'auto', description: '' }])}>Add result</Btn>
     </div>
   );
 }
 
 function AttachmentsTab({ attachments, onChange }: { attachments: Attachment[]; onChange: (a: Attachment[]) => void }) {
   return (
-    <div className="p-4 space-y-2">
-      <div className="text-[11px] font-mono text-subtle mb-2 flex items-center gap-1">
-        <Paperclip className="h-3 w-3" />
-        Reference docs the model can read. Use <code className="bg-muted px-1 rounded">{`{attachments.<filename>}`}</code> in prompts.
-      </div>
+    <div className="space-y-2">
+      <div className="text-[14px] text-[#525252]">Documents the prompt can read, by their file name</div>
       {attachments.map((a, i) => (
-        <div key={i} className="grid grid-cols-[1fr_1fr_30px] gap-2">
-          <input className="input h-8 text-xs font-mono" placeholder="filename.pdf" value={a.filename} onChange={(e) => onChange(attachments.map((x, idx) => idx === i ? { ...x, filename: e.target.value } : x))} />
-          <input className="input h-8 text-xs font-mono" placeholder="ref / URL / s3://…" value={a.ref} onChange={(e) => onChange(attachments.map((x, idx) => idx === i ? { ...x, ref: e.target.value } : x))} />
-          <button title="Remove" aria-label="Remove" className="btn-ghost text-danger p-0.5" onClick={() => onChange(attachments.filter((_, idx) => idx !== i))}>
+        <div key={i} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_36px] gap-2">
+          <input aria-label={`File name of attachment ${i + 1}`} className="input w-full font-mono text-[13px]" placeholder="policy.pdf" value={a.filename} onChange={(e) => onChange(attachments.map((x, idx) => idx === i ? { ...x, filename: e.target.value } : x))} />
+          <input aria-label={`Address of ${a.filename || `attachment ${i + 1}`}`} className="input w-full font-mono text-[13px]" placeholder="Address" value={a.ref} onChange={(e) => onChange(attachments.map((x, idx) => idx === i ? { ...x, ref: e.target.value } : x))} />
+          <button type="button" title={`Remove ${a.filename || 'attachment'}`} aria-label={`Remove ${a.filename || 'attachment'}`} className="h-10 w-9 flex items-center justify-center text-[#525252] hover:bg-[#e8e8e8]" onClick={() => onChange(attachments.filter((_, idx) => idx !== i))}>
             <Trash2 className="h-3 w-3" />
           </button>
         </div>
       ))}
-      <button data-edit className="btn-ghost text-xs" onClick={() => onChange([...attachments, { filename: '', ref: '' }])}>
-        <Plus className="h-3 w-3" /> Attachment
-      </button>
+      <Btn kind="tertiary" data-edit onClick={() => onChange([...attachments, { filename: '', ref: '' }])}>Add attachment</Btn>
     </div>
   );
 }

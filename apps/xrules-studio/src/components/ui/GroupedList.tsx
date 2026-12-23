@@ -32,6 +32,7 @@ export interface GLColumn<T> {
   value?: (row: T) => any; type?: 'text' | 'number' | 'date';
   /** drop order when space is tight: higher drops first. The first column is the identifier and never drops. Default: column order. */ priority?: number;
   /** narrowest useful width in px when no fixed width is set (default 160) */ minWidth?: number;
+  /** the first column is left out of the Filter box, because the search is for names: true when it holds a kind instead */ filter?: boolean;
   /** the server's column name for sort and filter (server mode, /platform list params) */ serverKey?: string;
 }
 export interface GLRow { id: string; name: string; product?: string | null; project?: string | null; tags?: string[]; status?: string | null; owner?: string | null; updatedAt?: string | Date | null }
@@ -110,7 +111,10 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
   const cols = stacked ? wanted : wanted.filter(c => !squeezed.includes(c.header));
   const valueOf = (c: GLColumn<T>, r: T) => c.value ? c.value(r) : DEFAULT_VALUE[c.header]?.v(r);
   const typeOf = (c: GLColumn<T>) => c.type || DEFAULT_VALUE[c.header]?.t || 'text';
-  const hasValue = (c: GLColumn<T>) => !!(c.value || DEFAULT_VALUE[c.header]);
+  const valued = (c: GLColumn<T>) => !!(c.value || DEFAULT_VALUE[c.header]);
+  // a list the server pages can only sort and filter by the columns it has a name for
+  const keyed = !!server && columns.some(c => c.serverKey);
+  const hasValue = (c: GLColumn<T>) => valued(c) && !(keyed && !c.serverKey);
   const byHeader = (h: string) => columns.find(c => c.header === h);
   const extraFilterValue = (f: string, r: T) => f === 'Tag' ? r.tags : f === 'Owner' ? r.owner : undefined;
 
@@ -166,8 +170,8 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
   const owners = useMemo(() => Array.from(new Set(rows.map(r => r.owner).filter(Boolean) as string[])).sort(), [rows]);
 
   const exportCsv = () => {
-    const head = cols.filter(hasValue).map(c => c.header);
-    const lines = [['Name', ...head].join(','), ...filtered.map(r => [r.name, ...cols.filter(hasValue).map(c => asText(valueOf(c, r)))].map(v => `"${String(v).replace(/"/g, '""')}"`).join(','))];
+    const head = cols.filter(valued).map(c => c.header);
+    const lines = [['Name', ...head].join(','), ...filtered.map(r => [r.name, ...cols.filter(valued).map(c => asText(valueOf(c, r)))].map(v => `"${String(v).replace(/"/g, '""')}"`).join(','))];
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' })); a.download = `${listKey}.csv`; a.click();
   };
 
@@ -194,7 +198,7 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
 
   // every column with values can be narrowed from the one Filter button; the column's own menu does the same for one
   // (not the name: the search box beside it is for that)
-  const filterable = rich ? columns.slice(1).filter(hasValue) : [];
+  const filterable = rich ? columns.filter((c, i) => (i > 0 || c.filter) && hasValue(c)) : [];
   const [filterOpen, setFilterOpen] = useState(false); const filterBtn = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!filterOpen || !server?.distinct) return;

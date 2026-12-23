@@ -6,7 +6,9 @@ import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCan } from '@/lib/perms';
-import { ReadOnly } from '@/components/rule/ReadOnly';
+import { ReadOnly, useReadOnly } from '@/components/rule/ReadOnly';
+import { MoreOptions } from '@/components/pipeline/MoreOptions';
+import { StatusPill } from '@/components/ui/Pill';
 import { api, downloadFile, activeTenant } from '@/lib/api';
 import { isScorecard, namesOf } from '@/lib/pick';
 import { Table, Td, Btn, Input, TextArea, Panel, Notice, Tabs, Modal, fmtTime } from '@/components/pipeline/ui';
@@ -29,7 +31,11 @@ function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) =
 }
 
 // ---------------------------------------------------------------- Operations
+const TARGETS: Record<string, string> = { product: 'Product', flow: 'Decision flow', rule: 'Rule', scorecard: 'Scorecard', gateway: 'Every product' };
+const targetWord = (type: string) => TARGETS[type] || type[0].toUpperCase() + type.slice(1);
+
 export function OperationsTab({ specId, projectId }: { specId: string; projectId: string }) {
+  const locked = useReadOnly();
   const qc = useQueryClient();
   const { data: s } = useSpecView(specId);
   const [add, setAdd] = useState<{ kind: string; target: string; path: string; method: string } | null>(null);
@@ -50,23 +56,21 @@ export function OperationsTab({ specId, projectId }: { specId: string; projectId
   const movable = (others as any[]).filter(x => x.id !== specId && x.version === s.version).flatMap(x => (x.operations || []).map((o: any) => ({ value: o.id, label: `${x.name} · ${o.method} ${o.publicPath || o.path}` })));
   return (
     <div className="space-y-4">
-      {s.sunsetAt && <Notice kind="warning">This version is deprecated. It keeps answering until {fmtTime(s.sunsetAt)}; callers should move to the newer version.</Notice>}
-      <Table head={['Method', 'Path', 'Target', 'Status']}>
+      <Table head={['Answers with', 'Address', 'Status']}>
         {s.operations.map((o: any) => (
           <tr key={o.id}>
-            <Td mono>{o.method}</Td>
-            <Td mono>{o.publicPath ? `/${s.tenant}/v${s.version}${o.publicPath}` : o.draft?.meta?.publicPath ? `/${s.tenant}/v${s.version}${o.draft.meta.publicPath}` : <span className="text-[#525252]">no public path</span>}{o.publicPath && o.draft?.meta?.publicPath && o.draft.meta.publicPath !== o.publicPath && <div className="text-[12px] text-[#8a3800]">draft: {o.draft.meta.publicPath}</div>}</Td>
-            <Td>{o.target?.name}<div className="text-[12px] text-[#525252]">{o.target?.type}</div></Td>
-            <Td>{o.deprecated ? <Status tone="attn">Deprecated</Status> : s.status === 'published' && o.publicPath ? <Status tone="pass">Live</Status> : <Status tone="draft">Draft</Status>}{o.draft && o.publicPath && <div className="text-[12px] text-[#8a3800]">changes waiting</div>}</Td>
+            <Td className="py-1.5 !whitespace-normal min-w-[180px]"><div className="font-semibold break-words">{o.target?.name || 'Nothing yet'}</div>{o.target?.type && <div className="text-[12px] text-[#525252]">{targetWord(o.target.type)}</div>}</Td>
+            <Td mono className="py-1.5 !whitespace-normal break-all">{o.method} {o.publicPath ? `/${s.tenant}/v${s.version}${o.publicPath}` : o.draft?.meta?.publicPath ? `/${s.tenant}/v${s.version}${o.draft.meta.publicPath}` : <span className="text-[#525252]">no public address</span>}{o.publicPath && o.draft?.meta?.publicPath && o.draft.meta.publicPath !== o.publicPath && <div className="text-[12px] text-[#8a3800]">will become {o.draft.meta.publicPath}</div>}</Td>
+            <Td>{o.deprecated ? <Status tone="attn">Being retired</Status> : s.status === 'published' && o.publicPath ? <Status tone="pass">Live</Status> : <Status tone="draft">Draft</Status>}{o.draft && o.publicPath && <div className="text-[12px] text-[#8a3800]">Changes not live yet</div>}</Td>
           </tr>
         ))}
-        <tr><Td mono>GET</Td><Td mono>/{s.tenant}/v{s.version}/decisions/{'{decisionId}'}</Td><Td>Past decision<div className="text-[12px] text-[#525252]">built in</div></Td><Td><Status tone="pass">Live</Status></Td></tr>
+        <tr><Td className="py-1.5"><div className="font-semibold">A past decision</div><div className="text-[12px] text-[#525252]">Built in</div></Td><Td mono className="!whitespace-normal break-all">GET /{s.tenant}/v{s.version}/decisions/{'{decisionId}'}</Td><Td><Status tone="pass">Live</Status></Td></tr>
       </Table>
-      <div className="flex gap-2">
+      {!locked && <div className="flex gap-2">
         <Btn kind="tertiary" onClick={() => setAdd({ kind: 'product', target: '', path: '/decisions/', method: 'POST' })}>Add operation</Btn>
         <Btn kind="ghost" onClick={() => setMv('')}>Move an operation here</Btn>
-      </div>
-      {add && <Modal title="Add operation" onClose={() => setAdd(null)} wide onSubmit={() => create.mutate()} submitLabel={create.isPending ? 'Adding…' : 'Add'} submitDisabled={!add.target || add.path.length < 3 || create.isPending} error={errText(create.error)}>
+      </div>}
+      {add && <Modal title="Add operation" onClose={() => setAdd(null)} wide onSubmit={() => create.mutate()} submitLabel={create.isPending ? 'Adding…' : 'Add operation'} submitDisabled={!add.target || add.path.length < 3 || create.isPending} error={errText(create.error)}>
         <div className="grid gap-4">
           <div className="grid gap-4 sm:grid-cols-[160px_1fr]">
             <div><div className="text-[12px] text-[#525252] mb-1.5">Target</div><Dropdown value={add.kind} onChange={v => setAdd({ ...add, kind: v, target: '', path: basePathFor(v) })} options={[{ value: 'product', label: 'Product' }, { value: 'flow', label: 'Decision flow' }, { value: 'rule', label: 'Rule' }, { value: 'scorecard', label: 'Scorecard' }]} /></div>
@@ -81,7 +85,7 @@ export function OperationsTab({ specId, projectId }: { specId: string; projectId
           <div className="font-mono text-[13px] bg-[#f4f4f4] px-3 py-2 break-all">{add.method} {fullUrl(s, add.path || '/')}</div>
         </div>
       </Modal>}
-      {mv !== null && <Modal title="Move an operation here" onClose={() => setMv(null)} wide onSubmit={() => move.mutate()} submitLabel={move.isPending ? 'Moving…' : 'Move'} submitDisabled={!mv || move.isPending} error={errText(move.error)}>
+      {mv !== null && <Modal title="Move an operation here" onClose={() => setMv(null)} wide onSubmit={() => move.mutate()} submitLabel={move.isPending ? 'Moving…' : 'Move operation'} submitDisabled={!mv || move.isPending} error={errText(move.error)}>
         <Dropdown value={mv} placeholder="Choose an operation" onChange={setMv} options={movable} />
       </Modal>}
     </div>
@@ -159,20 +163,18 @@ export function SpecTab({ specId }: { specId: string }) {
 
       <ReadOnly when={!mayEdit} className="space-y-4">
       {meta && op && <Panel title="Operation">
-        <div className="grid gap-4 lg:grid-cols-[1fr_1fr_160px_auto] items-end">
+        <div className="max-w-[760px] space-y-4">
           <Input id="m-path" label="Path" mono value={meta.publicPath} onChange={(v: string) => setMeta({ publicPath: v.toLowerCase() })} />
+          <div className="font-mono text-[13px] text-[#525252] break-all">{op.method} {fullUrl(s, meta.publicPath || '/')}</div>
           <Input id="m-sum" label="Summary" value={meta.summary} onChange={(v: string) => setMeta({ summary: v })} />
-          <Input id="m-rate" label="Calls a minute" mono value={meta.rateLimitPerMin ?? ''} onChange={(v: string) => setMeta({ rateLimitPerMin: v.replace(/\D/g, '') || null })} />
-          <Toggle on={!!meta.deprecated} onChange={v => setMeta({ deprecated: v })} label="Deprecated" />
-        </div>
-        <div className="grid gap-4 lg:grid-cols-2 mt-4">
-          <div><div className="text-[12px] text-[#525252] mb-1.5">Runs the release live in</div><Dropdown value={meta.environment || ''} onChange={v => setMeta({ environment: v })} options={[{ value: '', label: 'This server\u2019s environment' }, ...stageNames.map(n => ({ value: n, label: n }))]} /></div>
-          <div><div className="text-[12px] text-[#525252] mb-1.5">Pinned release</div><Dropdown value={meta.releaseId || ''} onChange={v => setMeta({ releaseId: v })} options={[{ value: '', label: 'None (follow the environment)' }, ...(releases as any[]).map((r: any) => ({ value: r.id, label: r.name }))]} /></div>
-        </div>
-        <div className="mt-2 font-mono text-[13px] text-[#525252] break-all">{op.method} {fullUrl(s, meta.publicPath || '/')}</div>
-        <div className="grid gap-4 lg:grid-cols-2 mt-4">
-          <JsonBox id="m-exreq" label="Example request" value={meta.examples?.request} onChange={v => setMeta({ examples: { ...meta.examples, request: v } })} />
-          <JsonBox id="m-errs" label="Extra error responses (status → description)" value={meta.errors} onChange={v => setMeta({ errors: v || {} })} />
+          <MoreOptions key={where.id} open={!!(meta.rateLimitPerMin || meta.environment || meta.releaseId || meta.deprecated)}>
+            <Input id="m-rate" label="Calls a minute" mono value={meta.rateLimitPerMin ?? ''} onChange={(v: string) => setMeta({ rateLimitPerMin: v.replace(/\D/g, '') || null })} />
+            <div><div className="text-[12px] text-[#525252] mb-1.5">Runs the release live in</div><Dropdown value={meta.environment || ''} onChange={v => setMeta({ environment: v })} options={[{ value: '', label: 'This server\u2019s environment' }, ...stageNames.map(n => ({ value: n, label: n }))]} /></div>
+            <div><div className="text-[12px] text-[#525252] mb-1.5">Pinned release</div><Dropdown value={meta.releaseId || ''} onChange={v => setMeta({ releaseId: v })} options={[{ value: '', label: 'None (follow the environment)' }, ...(releases as any[]).map((r: any) => ({ value: r.id, label: r.name }))]} /></div>
+            <JsonBox id="m-exreq" label="Example request" value={meta.examples?.request} onChange={v => setMeta({ examples: { ...meta.examples, request: v } })} />
+            <JsonBox id="m-errs" label="Extra error responses (status → description)" value={meta.errors} onChange={v => setMeta({ errors: v || {} })} />
+            <Toggle on={!!meta.deprecated} onChange={v => setMeta({ deprecated: v })} label="Being retired" />
+          </MoreOptions>
         </div>
       </Panel>}
 
@@ -282,15 +284,15 @@ export function VersionsTab({ specId, projectId }: { specId: string; projectId: 
   if (!s) return null;
   return (
     <div className="space-y-4">
-      <Table head={['Version', 'Status', 'Sunset']}>
+      <Table head={['Version', 'Status', 'Answers until']}>
         {[{ id: s.id, version: s.version, status: s.status, sunsetAt: s.sunsetAt, me: true }, ...s.otherVersions].sort((a: any, b: any) => a.version - b.version).map((v: any) => (
-          <tr key={v.id}><Td mono>{v.me ? `v${v.version} (this one)` : <Link className="text-[#0f62fe] hover:underline" href={`/${s.tenant}/p/${v.projectId || projectId}/apis/${v.id}`}>v{v.version}</Link>}</Td><Td>{String(v.status).toLowerCase()}</Td><Td>{v.sunsetAt ? fmtTime(v.sunsetAt) : '—'}</Td></tr>))}
+          <tr key={v.id}><Td>{v.me ? `Version ${v.version}, this one` : <Link className="text-[#0f62fe] hover:underline" href={`/${s.tenant}/p/${v.projectId || projectId}/apis/${v.id}`}>Version {v.version}</Link>}</Td><Td><StatusPill status={String(v.status)} /></Td><Td>{v.sunsetAt ? fmtTime(v.sunsetAt) : '—'}</Td></tr>))}
       </Table>
       {s.changes?.length > 0 && <Changes changes={s.changes} />}
-      <h2 className="text-[20px]">Published revisions of v{s.version}</h2>
-      <Table head={['Revision', 'When', 'By', 'Changes']} empty={!s.history.length ? <Empty>No schema revisions yet</Empty> : null}>
+      <h2 className="text-[15px] font-semibold">Published revisions of version {s.version}</h2>
+      <Table head={['Revision', 'When', 'By', 'Changes']} empty={!s.history.length ? <Empty>No revision published yet</Empty> : null}>
         {s.history.map((h: any) => (
-          <tr key={h.revision} onClick={() => setOpen(open === h.revision ? null : h.revision)} className="cursor-pointer hover:bg-[#f4f4f4]"><Td mono>rev {h.revision}</Td><Td>{fmtTime(h.at)}</Td><Td>{h.by}</Td><Td>{h.changes.length ? `${h.changes.length} change${h.changes.length === 1 ? '' : 's'}` : 'first'}</Td></tr>))}
+          <tr key={h.revision} onClick={() => setOpen(open === h.revision ? null : h.revision)} className="cursor-pointer hover:bg-[#f4f4f4]"><Td>Revision {h.revision}</Td><Td>{fmtTime(h.at)}</Td><Td>{h.by}</Td><Td>{h.changes.length ? `${h.changes.length} change${h.changes.length === 1 ? '' : 's'}` : 'First one'}</Td></tr>))}
       </Table>
       {open !== null && (() => { const h = s.history.find((x: any) => x.revision === open); return h?.changes?.length ? <Changes changes={h.changes} /> : null; })()}
     </div>
@@ -388,7 +390,7 @@ function DocOp({ doc, server, apiKey, path, method, op }: { doc: any; server: st
             {params.map((p: any) => <Input key={p.name} id={`pv-${p.name}`} label={`{${p.name}}`} mono value={pv[p.name] || ''} onChange={(v: string) => setPv({ ...pv, [p.name]: v })} />)}
             {method !== 'GET' && <TextArea id={`b-${path}`} label="Body" rows={10} value={body} onChange={setBody} />}
             <div className="font-mono text-[12px] text-[#525252] break-all">{method} {url}</div>
-            <Btn onClick={send} disabled={busy || !apiKey}>{busy ? 'Sending…' : 'Send'}</Btn>
+            <Btn kind="tertiary" onClick={send} disabled={busy || !apiKey}>{busy ? 'Sending…' : 'Send'}</Btn>
             {!apiKey && <div className="text-[12px] text-[#525252]">Enter an API key above</div>}
             {res && <div><div className="text-[14px] mb-1">{res.status >= 200 && res.status < 300 ? <Status tone="pass">{res.status}</Status> : <Status tone="fail">{res.status || 'Failed'}</Status>} <span className="text-[#525252] text-[13px]">{res.ms} ms</span></div>
               {res.headers && <pre className="text-[12px] font-mono text-[#525252] mb-1">{res.headers}</pre>}

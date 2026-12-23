@@ -1,6 +1,6 @@
 'use client';
 import { GroupedList, useListParams, distinctFrom } from '@/components/ui/GroupedList';
-import { Status, PassCount } from '@/components/ui/frame';
+import { Status } from '@/components/ui/frame';
 // Products: the business user's home in a project. A project without one shows how to start.
 import { useState } from 'react';
 import Link from 'next/link';
@@ -77,17 +77,17 @@ export default function TopicsPage() {
         emptyText="No products yet"
         hrefFor={(t) => `/p/${projectId}/topics/${t.id}`}
         columns={[
-          { header: 'Product', minWidth: 260, serverKey: 'name', value: (t: any) => t.name, cell: (t: any) => <><div className="text-[15px] text-[#161616]">{t.name}</div>{t.goal && <div title={t.goal} className="text-[13px] text-[#525252] line-clamp-1">{t.goal}</div>}</> },
-          { header: 'Rules', width: '100px', cell: (t: any) => <span className="text-[13px] text-[#525252] tabular-nums whitespace-nowrap">{t.shape === 'steps' ? `${t.stages} step${t.stages === 1 ? '' : 's'} · ` : ''}{t.decisions} rule{t.decisions === 1 ? '' : 's'}</span> },
-          { header: 'Tests', width: '180px', cell: (t: any) => <span className="text-[13px] whitespace-nowrap"><PassCount pass={t.tests.pass} total={t.tests.total} ran={!!t.tests.run} suffix="cases pass" /></span> },
-          { header: 'Stage', width: '150px', cell: (t: any) => { const st = listStage(t, wayOf(t.id)); return <Status tone={st.tone}>{st.words}</Status>; } },
+          { header: 'Product', minWidth: 280, serverKey: 'name', value: (t: any) => t.name, cell: (t: any) => <div className="whitespace-normal break-words py-2"><div className="text-[15px] text-[#161616]">{t.name}</div>{t.goal && <div title={t.goal} className="text-[13px] text-[#525252] line-clamp-2">{t.goal}</div>}</div> },
+          { header: 'Stage', width: '180px', cell: (t: any) => { const st = listStage(t, wayOf(t.id)); const [word, note] = st.words.split(', '); return <><Status tone={st.tone}>{word}</Status>{note && <div className="text-[13px] text-[#525252]">{note[0].toUpperCase() + note.slice(1)}</div>}</>; } },
           // what the product needs next, and the tab where it is done
-          { header: 'Next step', width: '180px', value: (t: any) => wayOf(t.id)?.next?.label, cell: (t: any) => { const n = wayOf(t.id)?.next; return n ? <Link href={`/p/${projectId}/topics/${t.id}?step=${n.step}`} onClick={e => e.stopPropagation()} className="text-[13px] text-[#0f62fe] hover:underline">{n.label}</Link> : <span className="text-[13px] text-[#525252]">{wayOf(t.id) ? 'Nothing' : '—'}</span>; } },
+          { header: 'Next step', width: '180px', cell: (t: any) => { const n = wayOf(t.id)?.next; return n ? <Link href={`/p/${projectId}/topics/${t.id}?step=${n.step}`} onClick={e => e.stopPropagation()} className="text-[14px] text-[#0f62fe] hover:underline">{n.label}</Link> : <span className="text-[14px] text-[#525252]">{wayOf(t.id) ? 'Nothing' : '—'}</span>; } },
+          { header: 'Tests', width: '150px', cell: (t: any) => { const { total, pass, run } = t.tests; return <span className="text-[13px] text-[#525252] whitespace-nowrap tabular-nums">{!total ? 'No cases' : !run ? `${total} not run` : pass < total ? `${pass} of ${total} pass` : `All ${total} pass`}</span>; } },
+          { header: 'Rules', width: '130px', cell: (t: any) => <span className="text-[13px] text-[#525252] tabular-nums whitespace-nowrap">{t.shape === 'steps' ? `${count(t.stages, 'step')} · ` : ''}{count(t.decisions, 'rule')}</span> },
           { header: 'Changed', width: '160px', serverKey: 'updatedAt', type: 'date', value: (t: any) => t.updatedAt, cell: (t: any) => <span className="text-[12px] text-[#6f6f6f] whitespace-nowrap">{fmtTime(t.updatedAt)}</span> },
         ]}
       />}
       {open && (
-        <Modal title="New product" onClose={() => setOpen(false)} onSubmit={() => create.mutate()} submitLabel={f.from === 'existing' ? 'Choose its rules' : create.isPending ? 'Creating' : 'Create'}
+        <Modal title="New product" onClose={() => setOpen(false)} onSubmit={() => create.mutate()} submitLabel={f.from === 'existing' ? 'Choose its rules' : create.isPending ? 'Creating' : 'Create product'}
           submitDisabled={create.isPending || ((f.from === 'blank' || f.from === 'steps') && !f.name.trim()) || (f.from === 'describe' && !f.description.trim()) || (f.from === 'existing' && !f.source)} error={create.error ? String((create.error as any).message) : null}>
           <div role="radiogroup" aria-label="Start from" className="tiles sm:grid-cols-2">
             {[{ key: 'blank', name: 'Empty', goal: 'Who qualifies · How much · Which one' }, { key: 'steps', name: 'In steps', goal: 'Policy → Income → Affordability → Score → Line → Verification → Final' }, { key: 'describe', name: 'Describe it', goal: 'Type what it decides' }, ...((topics as any[]).length ? [{ key: 'existing', name: 'From an existing product', goal: 'Use the same rules, copy and change, or own rules' }] : []), ...(tpls as any[]).map(t => ({ key: t.key, name: t.name, goal: `${t.decisions} rule${t.decisions === 1 ? "" : "s"} · ${t.terms} data` }))].map(o => (

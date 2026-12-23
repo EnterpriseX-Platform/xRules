@@ -22,9 +22,9 @@ export function PlatformUsers({ meId }: { meId?: string }) {
   const [inviting, setInviting] = useState(false); const [f, setF] = useState({ email: '', name: '', workspaceId: '', teamId: '' });
   const { data: teamsOf } = useQuery({ queryKey: ['admin-tenant-teams', f.workspaceId], enabled: !!f.workspaceId, queryFn: async () => { const t = (tenants as any[]).find(x => x.id === f.workspaceId || x.code === f.workspaceId); return t ? (await api.get<any>(`/admin/tenants/${t.code}`)).teams || [] : []; } });
   const copy = (link: string | null, what: string) => { if (link) navigator.clipboard?.writeText(link); toastChanged(link ? `${what} · the one-time link is copied (valid 24 hours)` : what); };
-  const reset = useMutation({ meta: { silent: true }, mutationFn: (r: any) => api.post<any>(`/admin/users/${r.userId}/reset-link`, { tenantCode: r.tenantCode }), onSuccess: (x: any, r: any) => { copy(x.link, `Password reset for ${r.email}`); inv(); } });
-  const able = useMutation({ meta: { silent: true }, mutationFn: (r: any) => api.put(`/admin/users/${r.userId}`, { disabled: r.status !== 'Disabled' }), onSuccess: (_x: any, r: any) => { toastChanged(`${r.status === 'Disabled' ? 'Enabled' : 'Disabled'} ${r.email}`); inv(); } });
-  const remove = useMutation({ meta: { silent: true }, mutationFn: (r: any) => api.post<any>(`/admin/users/${r.userId}/remove-from-tenant`, { workspaceId: r.tenantId }),
+  const reset = useMutation({ meta: { failLabel: "Couldn't make the reset link" }, mutationFn: (r: any) => api.post<any>(`/admin/users/${r.userId}/reset-link`, { tenantCode: r.tenantCode }), onSuccess: (x: any, r: any) => { copy(x.link, `Password reset for ${r.email}`); inv(); } });
+  const able = useMutation({ meta: { failLabel: "Couldn't change the account" }, mutationFn: (r: any) => api.put(`/admin/users/${r.userId}`, { disabled: r.status !== 'Disabled' }), onSuccess: (_x: any, r: any) => { toastChanged(`${r.status === 'Disabled' ? 'Enabled' : 'Disabled'} ${r.email}`); inv(); } });
+  const remove = useMutation({ meta: { failLabel: "Couldn't remove the person" }, mutationFn: (r: any) => api.post<any>(`/admin/users/${r.userId}/remove-from-tenant`, { workspaceId: r.tenantId }),
     onSuccess: (x: any, r: any) => { toastChanged(`Removed ${r.email} from ${r.tenant}`, undefined, async () => { await api.post(`/admin/users/${r.userId}/restore-to-tenant`, { workspaceId: x.workspaceId, role: x.role }); inv(); }); inv(); } });
   const invite = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/admin/users/invite', { ...f, workspaceId: f.workspaceId }), onSuccess: (x: any) => { setInviting(false); copy(x.link, `Invited ${x.email}`); setF({ email: '', name: '', workspaceId: '', teamId: '' }); inv(); } });
   const tone = (s: string) => s === 'Active' ? 'pass' : s === 'Invited' ? 'attn' : 'draft';
@@ -42,14 +42,14 @@ export function PlatformUsers({ meId }: { meId?: string }) {
           <dt className="text-[#525252]">Last active</dt><dd className="m-0">{sel.lastActive ? fmtTime(sel.lastActive) : 'Never'}</dd>
           <dt className="text-[#525252]">2FA</dt><dd className="m-0">{sel.twoFactor}</dd>
         </dl>
-        {sel.tenantCode && <div className="mt-4"><Link href={`/admin/tenants/${sel.tenantCode}`}>Open the tenant (Enter tenant to see their activity)</Link></div>}
+        {sel.tenantCode && <div className="mt-4"><Link href={`/admin/tenants/${sel.tenantCode}`}>Open the tenant</Link></div>}
       </div>}>
       <GroupedList listKey={'users' as any} groupDefault="col:Tenant" isLoading={isLoading} activeId={sel?.id}
         rows={((rows || []) as any[]).map(r => ({ ...r, name: r.name, owner: r.tenant, status: r.status, updatedAt: r.lastActive, tags: r.teams }))}
         emptyText={error ? 'Users could not be loaded' : 'No users on this platform yet'}
         onRowClick={(r: any) => setSel(r)}
         columns={[
-          { header: 'Person', minWidth: 220, value: (r: any) => r.email, cell: (r: any) => <><div className="truncate">{r.name}{r.userId === meId ? <span className="text-[12px] text-[#525252]"> (you)</span> : null}</div><div className="text-[12px] text-[#525252] font-mono truncate">{r.email}</div></> },
+          { header: 'Person', minWidth: 220, value: (r: any) => r.email, cell: (r: any) => <><div className="whitespace-normal break-words">{r.name}{r.userId === meId ? <span className="text-[12px] text-[#525252]"> (you)</span> : null}</div><div className="text-[12px] text-[#525252] font-mono whitespace-normal break-all">{r.email}</div></> },
           { header: 'Tenant', priority: 1, value: (r: any) => r.tenant, cell: (r: any) => r.tenant },
           { header: 'Teams', priority: 4, value: (r: any) => r.teams, cell: (r: any) => <span title={r.teams.join(', ')}>{r.teams.join(', ') || '—'}</span> },
           { header: 'Role', priority: 2, width: '110px', value: (r: any) => r.role, cell: (r: any) => r.role },
@@ -58,14 +58,14 @@ export function PlatformUsers({ meId }: { meId?: string }) {
           { header: '2FA', priority: 6, width: '120px', value: (r: any) => r.twoFactor, cell: (r: any) => r.twoFactor },
         ]}
         rowActions={(r: any) => [
-          { label: 'View', onClick: () => setSel(r) },
-          { label: 'Reset password (copy link)', hidden: r.status === 'Disabled', onClick: () => reset.mutate(r) },
+          { label: 'Open the person', onClick: () => setSel(r) },
+          { label: 'Copy a password reset link', hidden: r.status === 'Disabled', onClick: () => reset.mutate(r) },
           { label: r.status === 'Disabled' ? 'Enable' : 'Disable', hidden: r.userId === meId, onClick: () => able.mutate(r) },
           { label: 'Remove from tenant', danger: true, hidden: !r.tenantId || r.userId === meId, onClick: () => remove.mutate(r) },
-          { label: 'Open in tenant (Enter tenant)', hidden: !r.tenantCode, onClick: () => router.push(`/admin/tenants/${r.tenantCode}`) },
+          { label: 'Open the tenant', hidden: !r.tenantCode, onClick: () => router.push(`/admin/tenants/${r.tenantCode}`) },
         ]} />
       </WorkArea>
-      {inviting && <Modal title="Invite user" onClose={() => setInviting(false)} onSubmit={() => invite.mutate()} submitLabel={invite.isPending ? 'Inviting' : 'Invite'} submitDisabled={!f.email.trim() || !f.workspaceId || invite.isPending} error={invite.error ? String((invite.error as any).message) : null}>
+      {inviting && <Modal title="Invite user" onClose={() => setInviting(false)} onSubmit={() => invite.mutate()} submitLabel={invite.isPending ? 'Inviting' : 'Invite user'} submitDisabled={!f.email.trim() || !f.workspaceId || invite.isPending} error={invite.error ? String((invite.error as any).message) : null}>
         <div className="grid gap-4">
           <Input id="iu-email" label="E-mail" value={f.email} onChange={(v: string) => setF({ ...f, email: v })} />
           <Input id="iu-name" label="Name" value={f.name} onChange={(v: string) => setF({ ...f, name: v })} />

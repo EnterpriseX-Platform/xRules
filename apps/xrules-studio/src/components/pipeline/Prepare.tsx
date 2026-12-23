@@ -1,5 +1,5 @@
 'use client';
-// Data Set › Prepare — profile the active snapshot, then build preparation steps (TOR 4.13.1.1–4.13.1.3):
+// Data set › Prepare — profile the active snapshot, then build preparation steps (TOR 4.13.1.1–4.13.1.3):
 // outliers (IQR / z-score: remove, clip, flag) · Min-Max / Standard / Robust scaling · centering · derived columns ·
 // drop / keep columns · fill missing values. Preview first, then Apply writes a new snapshot (older ones stay).
 import { useState } from 'react';
@@ -62,10 +62,10 @@ export function PreparePanel({ datasetId, columns, mayApply = true, onApplied }:
   return (
     <div className="space-y-4">
       <Panel title="Profile" actions={<>
-        <div className="w-56"><Dropdown value={target} onChange={setTarget} placeholder="Target column (optional)" options={[{ value: '', label: 'No target' }, ...columns.map(c => ({ value: c, label: c }))]} /></div>
+        <div className="w-56 max-w-full"><Dropdown value={target} onChange={setTarget} placeholder="Target column (optional)" options={[{ value: '', label: 'No target' }, ...columns.map(c => ({ value: c, label: c }))]} /></div>
         <Btn kind="tertiary" onClick={() => profile.mutate()} disabled={profile.isPending}>Analyse</Btn></>}>
         {profile.error && <Notice kind="error">{(profile.error as any).message}</Notice>}
-        {!p && !profile.error && <div className="text-[14px] text-[#525252]">Statistics, outliers and relationships of the active snapshot</div>}
+        {!p && !profile.error && <div className="text-[14px] text-[#525252]">Statistics, outliers and relationships of the rows in use</div>}
         {p && <div className="space-y-4">
           <Table head={['Column', 'Type', ...['Missing', 'Min', 'Max', 'Mean', 'Std', 'Outliers'].map(label => ({ label, right: true }))]}>
             {p.columns.map((c: any) => (
@@ -95,7 +95,7 @@ export function PreparePanel({ datasetId, columns, mayApply = true, onApplied }:
         {mayApply && <Btn onClick={() => apply.mutate()} disabled={!steps.length || apply.isPending}>Apply as new snapshot</Btn>}</>}>
         <div className="space-y-3">
           {steps.length > 0 && <ol className="space-y-1">{steps.map((s, i) => (
-            <li key={i} className="flex items-center gap-3 h-10 px-3 bg-[#f4f4f4] text-[14px]"><span className="text-[#525252] w-5">{i + 1}</span><span className="font-semibold w-44">{opLabel(s.op)}</span><span className="font-mono text-[13px] flex-1 truncate">{describeStep(s)}</span>
+            <li key={i} className="flex items-center gap-3 h-10 px-3 bg-[#f4f4f4] text-[14px]"><span className="text-[#525252] w-5 shrink-0">{i + 1}</span><span className="font-semibold w-44 shrink-0">{opLabel(s.op)}</span><span className="font-mono text-[13px] flex-1 truncate">{describeStep(s)}</span>
               <button aria-label={`Remove step ${i + 1}`} className="h-8 w-8 flex items-center justify-center hover:bg-[#e0e0e0]" onClick={() => setSteps(steps.filter((_, k) => k !== i))}><X className="h-4 w-4" /></button></li>
           ))}</ol>}
           <div className="grid grid-cols-1 md:grid-cols-[220px_1fr] gap-3 items-start">

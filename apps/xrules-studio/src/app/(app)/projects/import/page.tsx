@@ -7,7 +7,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { PageContent } from '@/components/layout/AppShell';
 import { PageHead, Btn, Notice, Tag, Table, Td, Tabs, Input, Panel, DropZone, fileToBase64, pct } from '@/components/pipeline/ui';
 import { api } from '@/lib/api';
-import { Empty } from '@/components/ui/frame';
+import { Empty, TabRow } from '@/components/ui/frame';
+import { MoreOptions } from '@/components/pipeline/MoreOptions';
 import { TablesFound, type TableRead, type Told } from './TablesFound';
 
 type Row = { source: string; kind: string; target: string; status: 'mapped' | 'partial' | 'unmapped'; note?: string };
@@ -59,28 +60,22 @@ export default function ImportPage() {
 
   return (
     <PageContent>
-      <PageHead title="Import rules" primary={!projectId && <Btn disabled={!p || !p.topics.length || preview.isPending || create.isPending} onClick={() => create.mutate()}>{create.isPending ? 'Creating project' : 'Create project'}</Btn>} actions={<Link href="/projects/templates" className="h-9 px-3.5 rounded inline-flex items-center text-[13px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">Start from a template</Link>} />
+      <PageHead title="Import rules" sub={!projectId && !file ? 'Drop a file to start' : undefined} primary={!projectId && <Btn disabled={!p || !p.topics.length || preview.isPending || create.isPending} onClick={() => create.mutate()}>{create.isPending ? 'Creating project' : 'Create project'}</Btn>} actions={<Link href="/projects/templates" className="h-9 px-3.5 rounded inline-flex items-center text-[13px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">Start from a template</Link>} />
       {wrong && <div className="mb-4"><Notice kind="error">{wrong}</Notice></div>}
 
       {!projectId && (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] mb-8">
+        <div className="max-w-[760px] mb-8">
           <Panel title="File">
             <div className="space-y-4">
               <DropZone accept=".xlsx,.xlsm,.csv,.xml,.dmn,.srl,.zip" onFile={takeFile}
                 label={file ? `${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)${preview.isPending ? ', reading' : ''}. Drop another file to replace it` : 'Drop an Excel workbook, a DMN file or a strategy design export here, or click to choose'} />
-              {!p?.tables && <DropZone accept=".json" onFile={takeMap}
-                label={fieldMap ? `Field map: ${fieldMap.name} (${(fieldMap.map?.inputs || []).length} inputs, ${(fieldMap.map?.outputs || []).length} outputs)` : 'Field map (optional): drop a JSON file that pairs your data with the legacy data names'} />}
               <Input label="Project name" id="imp-name" value={name} onChange={setName} placeholder={p?.name || 'Imported rules'} />
-              <div className="text-[14px] text-[#525252]">AI-assisted mapping: {ai?.connected ? <span className="text-[#161616]">{ai.model}</span> : <span className="text-[#161616]">No AI model connected</span>}</div>
+              <MoreOptions open={!!fieldMap}>
+                {!p?.tables && <DropZone accept=".json" onFile={takeMap}
+                  label={fieldMap ? `Field map: ${fieldMap.name} (${(fieldMap.map?.inputs || []).length} inputs, ${(fieldMap.map?.outputs || []).length} outputs)` : 'Field map: drop a JSON file that pairs your data with the legacy data names'} />}
+                <div className="text-[13px] text-[#525252]">{ai?.connected ? `An AI model helps to pair the fields: ${ai.model}` : 'Fields are paired without an AI model: none is connected'}</div>
+              </MoreOptions>
             </div>
-          </Panel>
-          <Panel title="Importers">
-            <Table search={false} head={['Importer', 'Status']} empty={importers.length ? null : <></>}>
-              {importers.map((i: any) => (
-                <tr key={i.key}><Td className="!whitespace-normal py-1.5">{i.name}<div className="text-[12px] text-[#525252]">{i.formats.join(' ')}</div></Td><Td>{i.ready ? <Tag tone="green">Ready</Tag> : <Tag>Planned</Tag>}</Td></tr>
-              ))}
-            </Table>
-            <Link href="#formats" className="text-[14px] text-[#0f62fe] hover:underline inline-block mt-3">Format assumptions</Link>
           </Panel>
         </div>
       )}
@@ -97,38 +92,35 @@ export default function ImportPage() {
       {(p || sum) && (
         <section className="mb-8">
           <h2 className="text-[20px] leading-7 mb-3">Mapping report{p ? ` · ${p.importer.name}` : ''}</h2>
-          <div className="flex gap-8 flex-wrap mb-4 text-[14px]">
-            <span><span className="text-[28px] leading-9">{sum.mapped}</span> mapped</span>
-            <span><span className="text-[28px] leading-9">{sum.partial}</span> partial</span>
-            <span><span className="text-[28px] leading-9">{sum.unmapped}</span> unmapped</span>
-            <span><span className="text-[28px] leading-9">{sum.steps}</span> steps</span>
-            {sum.tables > 0 && <span><span className="text-[28px] leading-9">{sum.tables}</span> tables to read</span>}
-          </div>
           {p && (
             <div className="mb-4 text-[14px]">
-              {p.topics.map(t => <div key={t.name}><span className="text-[#161616]">{t.name}</span>: {t.steps.map(s => s.name).join(' → ')}</div>)}
+              {p.topics.map(t => <div key={t.name}><span className="text-[#161616]">{t.name}</span>: {t.steps.map(s => s.name).join(', then ')}</div>)}
+              {sum.tables > 0 && <div className="text-[#525252]">{sum.tables} tables to read</div>}
             </div>
           )}
-          <Table head={['Kind', ...['Mapped', 'Partial', 'Unmapped'].map(label => ({ label, right: true }))]}>
-            {Object.entries(sum.kinds as Record<string, any>).map(([k, v]) => <tr key={k}><Td>{k}</Td><Td className="text-right">{v.mapped}</Td><Td className="text-right">{v.partial}</Td><Td className="text-right">{v.unmapped}</Td></tr>)}
-          </Table>
-          <div className="mt-6"><Tabs tabs={['Unmapped', 'Partial', 'Mapped', 'All']} value={on} onChange={setFilter} /></div>
-          <Table head={['Source element', 'Kind', 'Becomes', 'Status', 'Note']} empty={shown.length ? null : <Empty>Nothing {on.toLowerCase()}</Empty>}>
+          <TabRow tab={on} onTab={setFilter} tabs={[{ key: 'Unmapped', label: 'Unmapped', count: sum.unmapped }, { key: 'Partial', label: 'Partial', count: sum.partial }, { key: 'Mapped', label: 'Mapped', count: sum.mapped }, { key: 'All', label: 'All', count: rows.length }]} />
+          <div className="mt-4" />
+          <Table head={['Source element', 'Kind', 'Becomes', 'Status', 'Note']} empty={shown.length ? null : <Empty>{on === 'All' ? 'Nothing was read from the file' : `Nothing ${on.toLowerCase()}`}</Empty>}>
             {shown.slice(0, 400).map((r, i) => <tr key={i}><Td className="max-w-[320px]"><div className="truncate" title={r.source}>{r.source}</div></Td><Td>{r.kind}</Td><Td className="max-w-[260px]"><div className="truncate" title={r.target}>{r.target}</div></Td><Td><Tag tone={r.status === 'mapped' ? 'green' : r.status === 'partial' ? 'orange' : 'red'}>{r.status}</Tag></Td><Td className="max-w-[280px]"><div className="truncate" title={r.note}>{r.note || ''}</div></Td></tr>)}
           </Table>
           {shown.length > 400 && <div className="text-[13px] text-[#6f6f6f] mt-2">First 400 of {shown.length} rows</div>}
+          <details className="mt-4"><summary className="h-10 flex items-center cursor-pointer text-[14px] text-[#0f62fe]">Counts by kind</summary>
+            <Table head={['Kind', ...['Mapped', 'Partial', 'Unmapped'].map(label => ({ label, right: true }))]}>
+              {Object.entries(sum.kinds as Record<string, any>).map(([k, v]) => <tr key={k}><Td>{k}</Td><Td className="text-right">{v.mapped}</Td><Td className="text-right">{v.partial}</Td><Td className="text-right">{v.unmapped}</Td></tr>)}
+            </Table>
+          </details>
         </section>
       )}
 
-      <section id="formats" className="mb-8">
-        <h2 className="text-[20px] leading-7 mb-3">Format assumptions</h2>
-        {importers.map((i: any) => (
+      {importers.length > 0 && <details id="formats" className="mb-8">
+        <summary className="h-10 flex items-center cursor-pointer text-[14px] text-[#0f62fe]">What can be read, and how</summary>
+        <div className="max-w-[760px] pt-2">{importers.map((i: any) => (
           <div key={i.key} className="mb-4">
-            <h3 className="text-[16px] text-[#161616] mb-1">{i.name}{i.ready ? '' : ' (planned)'}</h3>
+            <h2 className="text-[14px] font-semibold text-[#161616] mb-1">{i.name}<span className="font-normal text-[#525252]"> {i.formats.join(' ')}{i.ready ? '' : ' · planned'}</span></h2>
             <ul className="list-disc pl-5 text-[14px] text-[#393939] space-y-1">{i.assumptions.map((a: string, k: number) => <li key={k}>{a}</li>)}</ul>
           </div>
-        ))}
-      </section>
+        ))}</div>
+      </details>}
     </PageContent>
   );
 }
@@ -155,26 +147,24 @@ function Results({ done }: { done: { projectId: string; topics: { id: string; na
             <div className="space-y-4">
               {t.migration && <div className="text-[14px] text-[#525252]">From {t.migration.file || t.migration.importerName} · {t.migration.summary?.mapped} mapped · {t.migration.summary?.partial} partial · {t.migration.summary?.unmapped} unmapped</div>}
               <DropZone accept=".xlsx,.csv,.json" onFile={async f => { if (/\.(xlsx|csv)$/i.test(f.name)) { run.mutate({ topicId: t.id, base64: await fileToBase64(f), fileName: f.name }); return; } try { const cases = JSON.parse(await readText(f)); run.mutate({ topicId: t.id, cases: Array.isArray(cases) ? cases : cases.cases || [] }); } catch { setErr(`${f.name} is not a JSON list of cases`); } }}
-                label={run.isPending && run.variables?.topicId === t.id ? 'Running the cases…' : 'Run the old test cases: drop an Excel or CSV file whose answers stand under "Expected …", or a JSON list (name, input, expected)'} />
+                label={run.isPending && run.variables?.topicId === t.id ? 'Running the cases' : 'Run the old test cases: drop an Excel or CSV file whose answers stand under "Expected …", or a JSON list (name, input, expected)'} />
               {c && (
                 <>
-                  <div className="flex gap-8 flex-wrap text-[14px]">
-                    <span><span className="text-[28px] leading-9">{c.pass} / {c.checks}</span> checks match ({pct(c.pass, c.checks)}%)</span>
-                    <span><span className="text-[28px] leading-9">{c.casesAllPass} / {c.cases}</span> cases match in full</span>
-                    <span><span className="text-[28px] leading-9">{(c.ms / 1000).toFixed(1)} s</span> to run</span>
-                  </div>
+                  <div className="text-[14px] text-[#161616] tabular-nums">{c.casesAllPass} of {c.cases} cases match in full <span className="text-[#525252]">· {c.pass} of {c.checks} checks ({pct(c.pass, c.checks)}%) · ran in {(c.ms / 1000).toFixed(1)} s</span></div>
+                  <Tabs tabs={['Differences', 'All']} value={only} onChange={setOnly} />
+                  <Table head={['Case', 'Checks', 'Field', 'Import', 'Expected']} empty={rows.length ? null : <Empty>No differences</Empty>}>
+                    {rows.slice(0, 300).flatMap(r => (r.error ? [{ field: 'error', got: r.error, want: '' }] : r.diffs.length ? r.diffs : [{ field: '', got: '', want: '' }]).map((d, i) => (
+                      <tr key={r.name + i}><Td className={`max-w-[240px] !whitespace-normal break-words ${i ? 'text-[#6f6f6f]' : ''}`}>{r.name}</Td><Td>{i ? '' : `${r.pass} / ${r.checks}`}</Td><Td>{d.field}</Td><Td className="max-w-[280px] truncate">{show(d.got)}</Td><Td className="max-w-[280px] truncate">{show(d.want)}</Td></tr>
+                    )))}
+                  </Table>
+                  <details><summary className="h-10 flex items-center cursor-pointer text-[14px] text-[#0f62fe]">Matches by case group and field</summary><div className="space-y-4">
                   <Table head={['Case group', ...['Cases', 'Cases in full', 'Checks', 'Match'].map(label => ({ label, right: true }))]}>
                     {Object.entries(c.groups).map(([g, v]) => <tr key={g}><Td>{g}</Td><Td className="text-right">{v.cases}</Td><Td className="text-right">{v.allPass}</Td><Td className="text-right">{v.pass} / {v.checks}</Td><Td className="text-right">{pct(v.pass, v.checks)}%</Td></tr>)}
                   </Table>
                   <Table head={['Field', ...['Match', 'Of', '%'].map(label => ({ label, right: true }))]}>
                     {Object.entries(c.byField).sort((a, b) => a[1].pass / a[1].total - b[1].pass / b[1].total).map(([f, v]) => <tr key={f}><Td>{f}</Td><Td className="text-right">{v.pass}</Td><Td className="text-right">{v.total}</Td><Td className="text-right">{pct(v.pass, v.total)}%</Td></tr>)}
                   </Table>
-                  <Tabs tabs={['Differences', 'All']} value={only} onChange={setOnly} />
-                  <Table head={['Case', 'Checks', 'Field', 'Import', 'Expected']} empty={rows.length ? null : <Empty>No differences</Empty>}>
-                    {rows.slice(0, 300).flatMap(r => (r.error ? [{ field: 'error', got: r.error, want: '' }] : r.diffs.length ? r.diffs : [{ field: '', got: '', want: '' }]).map((d, i) => (
-                      <tr key={r.name + i}><Td>{i ? '' : r.name}</Td><Td>{i ? '' : `${r.pass} / ${r.checks}`}</Td><Td>{d.field}</Td><Td className="max-w-[280px] truncate">{show(d.got)}</Td><Td className="max-w-[280px] truncate">{show(d.want)}</Td></tr>
-                    )))}
-                  </Table>
+                  </div></details>
                 </>
               )}
             </div>

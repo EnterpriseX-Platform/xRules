@@ -7,8 +7,8 @@ import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, downloadFile } from '@/lib/api';
 import { NoView, notYours } from '@/components/layout/NoView';
-import { Btn, DropZone, Input, Modal, Notice, PageHead, Panel, Table, Tabs, Td, TextArea, fileToBase64, fmtTime } from '@/components/pipeline/ui';
-import { BulkBar, CopyButton, Empty, OverflowMenu, SelectBox, Status, WorkArea, useSelection } from '@/components/ui/frame';
+import { Btn, DropZone, Input, Modal, Notice, PageHead, Panel, Table, Td, TextArea, fileToBase64, fmtTime } from '@/components/pipeline/ui';
+import { BulkBar, CopyButton, Empty, OverflowMenu, SelectBox, Status, TabRow, WorkArea, useSelection } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useCan } from '@/lib/perms';
 import { useTerms } from '@/lib/terms';
@@ -60,7 +60,7 @@ export default function BesidePage() {
   if (error && !v) return <div className="page-pad"><PageHead title="Beside the old system" /><Notice kind="error">{msg(error)}</Notice></div>;
   if (!v || !topic) return null;
   const rows = list?.rows || [];
-  const numbers: [string, string, string][] = t ? [['all', String(t.total.toLocaleString()), 'requests'], ['same', share(t.same, t.total), 'same answer'], ['open', t.open.toLocaleString(), 'to look at'], ['tofix', t.tofix.toLocaleString(), 'to fix'], ['settled', t.settled.toLocaleString(), 'accepted'], ['failed', t.failed.toLocaleString(), 'no decision']] : [];
+  const countOf = (k: string) => (!t ? undefined : ({ open: t.open, tofix: t.tofix, settled: t.settled, failed: t.failed, same: t.same, all: t.total } as Record<string, number>)[k]);
   return (
     <div className="page-pad">
       <PageHead title="Beside the old system"
@@ -77,11 +77,11 @@ export default function BesidePage() {
       {cases.data && <div className="mb-4" role="status"><Notice kind="success">{cases.data.created + cases.data.updated} test cases are kept with the product.{cases.data.kept?.length ? ` Personal data stays in them: ${cases.data.kept.join(', ')}.` : ''} <Link href={`/p/${projectId}/topics/${topicId}?step=cases`} className="text-[#0f62fe] hover:underline">Open Test</Link></Notice></div>}
       {cases.error && <div className="mb-4" role="alert"><Notice kind="error">{msg(cases.error)}</Notice></div>}
 
-      {!run ? <Empty boxed>The old system goes on deciding. It sends its requests and answers here, or you upload them; XRules answers the same requests with what is approved, sends nothing anywhere, and shows what differs.</Empty>
+      {!run ? <Empty boxed>The old system goes on deciding. Send or upload its answers to see where XRules differs.</Empty>
       : <>
-        <div className="flex flex-wrap items-end gap-x-8 gap-y-3 mb-6">
-          {numbers.map(([k, n, w]) => <button key={k} type="button" aria-pressed={tab === k} onClick={() => show1(k)} className="text-left text-[14px] text-[#525252] hover:text-[#0f62fe]"><span className="block text-[28px] leading-9 text-[#161616] tabular-nums">{n}</span>{w}</button>)}
-          <div className="ml-auto flex items-center gap-2 text-[13px] text-[#525252]">Decided<div className="w-[200px]"><Dropdown label="Decided" value={days} onChange={d => { setDays(d); setPage(0); }} options={[['', 'At any time'], ['7', 'In the last 7 days'], ['30', 'In the last 30 days'], ['90', 'In the last 90 days']].map(([value, label]) => ({ value, label }))} /></div></div>
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 mb-4">
+          {t && <div className="flex-1 min-w-[240px] text-[14px] text-[#161616] tabular-nums">{`${t.total.toLocaleString()} requests, ${share(t.same, t.total)} with the same answer`}</div>}
+          <div className="flex items-center gap-2 text-[13px] text-[#525252]">Decided<div className="w-[200px]"><Dropdown label="Decided" value={days} onChange={d => { setDays(d); setPage(0); }} options={[['', 'At any time'], ['7', 'In the last 7 days'], ['30', 'In the last 30 days'], ['90', 'In the last 90 days']].map(([value, label]) => ({ value, label }))} /></div></div>
         </div>
         {t && t.total === 0 && !days ? <Panel title="Address for the old system"><Address topicId={topicId} projectId={projectId} topic={topic} /></Panel>
         : <WorkArea asideTitle="Request" asideKey={open} onClose={open ? () => setOpen('') : undefined} aside={open ? <RowDetail at={at} topicId={topicId} id={open} may={may} settleItems={settleItems} onCase={() => cases.mutate([open])} onClear={() => settle.mutate({ ids: [open], verdict: null })} /> : undefined} width={400}>
@@ -89,20 +89,20 @@ export default function BesidePage() {
             {v.patterns.length > 0 && <section aria-label="What differs"><h2 className="m-0 mb-2 text-[16px] text-[#161616]">What differs</h2>
               <Table search={false} head={['Result', 'Old system', 'XRules', { label: 'Requests', right: true }, { label: 'To look at', right: true }, '']}>
                 {v.patterns.slice(0, 20).map((p, i) => { const [a, b] = sayPattern(p); return <tr key={i}>
-                  <Td><button type="button" className="text-[#0f62fe] hover:underline" onClick={() => show1('open', p.field)}>{p.field}</button></Td><Td className="max-w-[220px]"><div className="truncate" title={a}>{a}</div></Td><Td className="max-w-[260px]"><div className="truncate" title={b}>{b}</div></Td><Td className="text-right">{p.n.toLocaleString()}</Td><Td className="text-right">{p.open.toLocaleString()}</Td>
+                  <Td><button type="button" className="text-[#0f62fe] hover:underline" onClick={() => show1('open', p.field)}>{p.field}</button></Td><Td className="!whitespace-normal break-words">{a}</Td><Td className="!whitespace-normal break-words">{b}</Td><Td className="text-right">{p.n.toLocaleString()}</Td><Td className="text-right">{p.open.toLocaleString()}</Td>
                   <Td className="!px-1 w-10">{may && p.alone > 0 && <OverflowMenu small label={`Who is right about ${p.field}: ${a}, ${b}`} items={settleItems(p.alone, `${p.field}: ${a} → ${b}`, { pattern: { field: p.field, side: p.side, theirs: p.theirs, ours: p.ours } })} />}</Td></tr>; })}
               </Table>
               {v.patterns.length > 20 && <div className="text-[13px] text-[#525252] mt-2">First 20 of {v.patterns.length === 100 ? 'more than 100' : v.patterns.length}. The download has all of them.</div>}
             </section>}
             <section aria-label="Requests">
-              <Tabs tabs={SHOW.map(x => x[1])} value={SHOW.find(x => x[0] === tab)![1]} onChange={x => show1(SHOW.find(y => y[1] === x)![0], field)} />
+              <div className="mb-6"><TabRow tabs={SHOW.map(([key, label]) => ({ key, label, count: countOf(key) }))} tab={tab} onTab={k => show1(k, field)} /></div>
               {field && <div className="-mt-3 mb-3 text-[13px] text-[#525252]">{field} differs <button type="button" className="text-[#0f62fe] hover:underline ml-1" onClick={() => show1(tab)}>Show all</button></div>}
               <BulkBar count={chosen.length} onCancel={clear} actions={[...settleItems(chosen.length, `${chosen.length} requests`, { ids: chosen }), { label: 'Add to test cases', disabled: cases.isPending, onClick: () => cases.mutate(chosen) }]} />
-              <Table search={false} head={[...(may && tab !== 'same' ? [{ label: '', width: '40px' }] : []), 'Request', 'Decided', 'Old system → XRules', 'Who is right']} empty={rows.length ? null : <Empty>{!list || list.total > 0 ? 'Loading' : tab === 'open' ? 'Nothing is left to look at' : 'None'}</Empty>}>
+              <Table search={false} head={[...(may && tab !== 'same' ? [{ label: '', width: '40px' }] : []), 'Request', 'Old system → XRules', 'Who is right']} empty={rows.length ? null : <Empty>{!list || list.total > 0 ? 'Loading' : tab === 'open' ? 'Nothing is left to look at' : 'None'}</Empty>}>
                 {rows.map(r => <tr key={r.id} className={open === r.id ? 'bg-[#e8e8e8]' : 'hover:bg-[#f4f4f4]'}>
-                  {may && tab !== 'same' && <Td className="!px-2">{!r.same && <SelectBox checked={sel.has(r.id)} onChange={() => sel.toggle(r.id)} label={`Choose ${r.key || fmtTime(r.at)}`} />}</Td>}
-                  <Td><button type="button" className="text-[#0f62fe] hover:underline" onClick={() => setOpen(r.id)}>{r.key || 'No number'}</button></Td><Td>{fmtTime(r.at)}</Td>
-                  <Td className="max-w-[420px] truncate">{r.error ? `No decision: ${r.error}` : r.same ? 'Same answer' : sayDiffs(r.diffs)}</Td><Td>{said(r.verdict) || (r.same ? '' : '—')}</Td></tr>)}
+                  {may && tab !== 'same' && <td data-cell="pick" className="px-2 h-11 border-b border-[#e0e0e0]">{!r.same && <SelectBox checked={sel.has(r.id)} onChange={() => sel.toggle(r.id)} label={`Choose ${r.key || fmtTime(r.at)}`} />}</td>}
+                  <td data-cell="title" className="px-4 py-2 h-11 border-b border-[#e0e0e0]"><button type="button" className="text-left text-[#0f62fe] hover:underline" onClick={() => setOpen(r.id)}>{r.key || 'No number'}</button><div className="text-[13px] text-[#525252]">{fmtTime(r.at)}</div></td>
+                  <Td className="!whitespace-normal py-2 break-words">{r.error ? `No decision: ${r.error}` : r.same ? 'Same answer' : sayDiffs(r.diffs)}</Td><Td>{said(r.verdict) || (r.same ? '' : '—')}</Td></tr>)}
               </Table>
               {last > 0 && <div className="flex items-center gap-2 mt-2 text-[13px] text-[#525252]"><Btn kind="ghost" disabled={page === 0} onClick={() => setPage(p => p - 1)}>Previous</Btn>{(page * list!.size + 1).toLocaleString()}–{Math.min(list!.total, (page + 1) * list!.size).toLocaleString()} of {list!.total.toLocaleString()}<Btn kind="ghost" disabled={page >= last} onClick={() => setPage(p => p + 1)}>Next</Btn></div>}
             </section>

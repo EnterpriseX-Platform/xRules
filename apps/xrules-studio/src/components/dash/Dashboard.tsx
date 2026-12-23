@@ -138,13 +138,13 @@ export function Dashboard({ projectId, initial, embedded, onSaved, runs, version
       {/* a page of its own has the head of every page; inside another page it is a heading there */}
       {!embedded ? <PageHead title={edit ? <input className="fb-name" value={d.name} onChange={x => upd({ name: x.target.value })} aria-label="Dashboard name" /> : d.name} status={msg && <span className="text-[13px] text-[#198038]">{msg}</span>}
         sub={<><Link href={`/p/${projectId}/dashboards`} className="text-[#0f62fe] hover:underline">Dashboards</Link> · {SOURCES.find(s => s.value === d.source.kind)?.label}{d.shared ? ' · shared with the team' : ' · only you'}{d.template ? ' · template' : ''}</>}
-        actions={edit ? <>
-          <Btn kind="ghost" className="db-noprint" onClick={() => { setEdit(false); setSel(-1); }}>View</Btn>
-          {d.id && !d.starter && <Btn kind="tertiary" className="db-noprint" onClick={() => save(true)}>Save as new</Btn>}
-        </> : <>
-          <Btn kind="tertiary" className="db-noprint" onClick={() => window.print()}>PDF</Btn>
-          <Btn kind="tertiary" className="db-noprint" onClick={exportXlsx}>Excel</Btn>
-        </>}
+        actions={edit && <Btn kind="ghost" className="db-noprint" onClick={() => { setEdit(false); setSel(-1); }}>View</Btn>}
+        more={[
+          { label: 'Save as new', hidden: !edit || !d.id || !!d.starter, onClick: () => { save(true); } },
+          // the menu is closed before the page is printed
+          { label: 'Print or save as PDF', hidden: edit, onClick: () => { setTimeout(() => window.print(), 50); } },
+          { label: 'Download Excel', hidden: edit, onClick: () => { exportXlsx(); } },
+        ]}
         primary={edit ? <Btn className="db-noprint" disabled={!dirty && !d.starter && !!d.id} onClick={() => save(false)}>Save</Btn> : mayKeep && <Btn className="db-noprint" onClick={() => setEdit(true)}>Edit</Btn>} />
       : <div className="db-head">
         <div className="db-titles">
@@ -163,7 +163,7 @@ export function Dashboard({ projectId, initial, embedded, onSaved, runs, version
       </div>}
       {err && <div className="mb-3 text-[13px]" style={{ color: 'var(--st-fail)' }}>{err}</div>}
       <div className="db-filters">
-        {!sim && <div className="dd-w"><Dropdown value={d.from || 'now-24h'} onChange={v => upd({ from: v, to: 'now' })} options={RANGES.map(([value, label]) => ({ value, label }))} /></div>}
+        {!sim && <div className="dd-w"><Dropdown label="Period" value={d.from || 'now-24h'} onChange={v => upd({ from: v, to: 'now' })} options={RANGES.map(([value, label]) => ({ value, label }))} /></div>}
         {sim && runs && runs.length > 0 && <div className="dd-w"><Dropdown value={d.source.compareRunId || ''} placeholder="Compare with an earlier run" onChange={v => setD(cur => ({ ...cur, source: { ...cur.source, compareRunId: v || undefined } }))} options={[{ value: '', label: 'No earlier run' }, ...runs]} /></div>}
         {(d.variables || []).filter(v => !v.hidden).map(v => (
           <label key={v.name} className="db-var"><span>{v.label || v.name}</span>
@@ -179,7 +179,7 @@ export function Dashboard({ projectId, initial, embedded, onSaved, runs, version
       <div className="db-body">
         <div className="db-grid" ref={grid} style={{ gridAutoRows: ROW_H }}>
           {visible.map(w => { const i = d.widgets.indexOf(w); const pos = w.pos ?? { x: 0, y: 0, w: 12, h: 8 }; return (
-            <section key={w.id ?? i} data-widget={w.id} className={`db-w${sel === i ? ' sel' : ''}`} style={{ gridColumn: `${pos.x + 1} / span ${pos.w}`, gridRow: `${pos.y + 1} / span ${pos.h}` }} onClick={() => edit && setSel(i)}>
+            <section key={w.id ?? i} data-widget={w.id} className={`db-w${sel === i ? ' sel' : ''}`} style={{ gridColumn: `${pos.x + 1} / span ${pos.w}`, gridRow: `${pos.y + 1} / span ${pos.h}`, order: pos.y * 24 + pos.x }} onClick={() => edit && setSel(i)}>
               <h4 className={edit ? 'db-drag' : ''} onPointerDown={ev => { if (!edit || (ev.target as HTMLElement).closest('button')) return; ev.preventDefault(); setDrag({ i, mode: 'move', x0: ev.clientX, y0: ev.clientY, pos }); }}>
                 <span>{titleOf(w.title, tokens)}</span>
                 {!edit && w.type !== 'text' && <button className="btn-s db-pedit db-noprint" onClick={() => png(w, d.name)}>PNG</button>}
@@ -449,10 +449,12 @@ const alertSent = () => { const el = document.createElement('div'); el.textConte
 
 export function useDashboards(projectId: string, kind?: string, topicId?: string) {
   const [list, setList] = useState<Dash[]>([]); const [starters, setStarters] = useState<Dash[]>([]);
+  /** the list is read, or could not be */
+  const [ready, setReady] = useState(false); const [error, setError] = useState('');
   const reload = useMemo(() => () => {
-    api.get<Dash[]>(`/platform/dashboards?project_id=${projectId}${kind ? `&kind=${kind}` : ''}${topicId ? `&topic_id=${topicId}` : ''}`).then(setList).catch(() => setList([]));
+    api.get<Dash[]>(`/platform/dashboards?project_id=${projectId}${kind ? `&kind=${kind}` : ''}${topicId ? `&topic_id=${topicId}` : ''}`).then(l => { setList(l); setError(''); }).catch(e => { setList([]); setError(String(e?.message || e)); }).finally(() => setReady(true));
     api.get<Dash[]>(`/platform/dashboards/templates${kind ? `?kind=${kind}` : ''}`).then(setStarters).catch(() => setStarters([]));
   }, [projectId, kind, topicId]);
   useEffect(() => { reload(); }, [reload]);
-  return { list, starters, reload };
+  return { list, starters, reload, ready, error };
 }

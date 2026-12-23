@@ -19,7 +19,7 @@ import { TestPanel } from '@/components/test/TestPanel';
 import { SETUP_STEPS, patchQuery, stepOf, type ProductStep } from '@/lib/product-address';
 import { PendingLock } from '@/components/PendingLock';
 import { TopicMap } from '@/components/topic/TopicMap';
-import { GoLiveStep } from '@/components/topic/GoLive';
+import { GoLiveNext, GoLiveStep } from '@/components/topic/GoLive';
 import { TopicRipple } from '@/components/topic/TopicRipple';
 import { NotApprovedLine, NotApprovedStatus } from '@/components/topic/ProductNotApproved';
 import { JOURNEY, type JourneyStep, StepBar, StepMissing, DataStep, ReasonsStep, StepsStep, allCases, caseSummary, journeyDone, topicWords, useJourney, useTopicLinks } from '@/components/topic/TopicJourney';
@@ -54,7 +54,7 @@ export default function TopicPage() {
     toastChanged(`Retired ${name}`, { href: '/settings/deleted', label: 'Deleted items' }, async () => { const del = await api.get<any[]>('/tenant/deleted').catch(() => [] as any[]); const hit = del.find((d: any) => d.kind === 'topic' && d.name === name); if (hit) await api.post('/tenant/deleted/restore', { ref: hit.ref }); afterGoLive(qc, projectId); });
     router.push(`/p/${projectId}/topics`);
   } });
-  // the Test tab puts its one filled button (Run all, Compare) in the head
+  // the Test tab puts its one filled button (Run all cases, Compare) in the head
   const [headSlot, setHeadSlot] = useState<HTMLElement | null>(null);
   const [baselining, setBaselining] = useState(false);
   const keepBaseline = useMutation({ meta: { silent: true }, mutationFn: () => api.post(`/platform/topics/${topicId}/baseline`, {}), onSuccess: () => { setBaselining(false); qc.invalidateQueries({ queryKey: ['topic', topicId] }); } });
@@ -89,6 +89,12 @@ export default function TopicPage() {
   const tabs = [{ key: 'rules', label: 'Rules' }, { key: 'cases', label: 'Test', count: cs.total || undefined }, { key: 'approval', label: 'Approval' }, { key: 'golive', label: 'Go live' }, { key: 'setup', label: 'Set up', hidden: !setup }].map(x => ({ ...x, done: finished.includes(x.key) }));
   // the product's own cases (the Test tab) and those of its rules: the number the list of products and a release give
   const all = allCases(cs, ds);
+  // from the rules the way goes to the cases until every one passes, then to sending what changed
+  const unsent = !waits && (!!t.approval?.changed || ds.some(d => !['published', 'archived'].includes(String(d.status).toLowerCase()) && d.reviewState !== 'PENDING'));
+  const toSend = unsent && !!journey?.may.submit && cs.total > 0 && cs.pass === cs.total;
+  const primary = step === 'cases' ? <span ref={setHeadSlot} className="flex" /> : next ? <Btn onClick={() => pick(next.id)}>Next: {next.label}</Btn>
+    : step === 'rules' ? (toSend ? <Btn onClick={() => pick('approval')}>Send for approval</Btn> : <Btn onClick={() => pick('cases')}>Test</Btn>)
+    : step === 'golive' && hasRules ? <GoLiveNext journey={journey} onPick={pick} /> : undefined;
 
   return (
     <div className="page-pad">
@@ -113,8 +119,8 @@ export default function TopicPage() {
           { label: 'New product from this', hidden: !canDo('products'), onClick: () => setCloning(true) },
           { label: 'Retire product', danger: true, hidden: !mayEdit, disabled: retire.isPending, onClick: () => retire.mutate() },
         ]}
-        actions={!hasRules && <>{prev && <Btn kind="ghost" onClick={() => pick(prev.id)}>Back: {prev.label}</Btn>}{step === 'cases' && next && <Btn kind="tertiary" onClick={() => pick(next.id)}>Next: {next.label}</Btn>}</>}
-        primary={step === 'cases' ? <span ref={setHeadSlot} className="flex" /> : next ? <Btn onClick={() => pick(next.id)}>Next: {next.label}</Btn> : undefined}
+        actions={hasRules ? (step === 'rules' && toSend && <Btn kind="tertiary" onClick={() => pick('cases')}>Test</Btn>) : <>{prev && <Btn kind="ghost" onClick={() => pick(prev.id)}>Back: {prev.label}</Btn>}{step === 'cases' && next && <Btn kind="tertiary" onClick={() => pick(next.id)}>Next: {next.label}</Btn>}</>}
+        primary={primary}
         tabs={hasRules ? tabs : undefined} tab={setup ? 'setup' : step} onTab={k => pick(k === 'setup' ? step : k as ProductStep)}
         lifecycle={hasRules ? undefined : <StepBar current={jstep} done={done} onPick={pick} />} />
       {waits && <PendingLock projectId={projectId} targetType="topic" targetId={topicId} />}

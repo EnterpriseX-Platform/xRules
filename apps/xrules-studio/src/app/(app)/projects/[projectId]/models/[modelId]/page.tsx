@@ -1,7 +1,7 @@
 'use client';
-// Model — Train (Data Set, algorithm, parameters, search) · Versions (evaluation, report, gate, publish) · Try (predict).
-import { healthOf, HealthLight } from '@/components/model/Health';
-import { useEffect, useMemo, useState } from 'react';
+// Model — Versions (quality, which one is live, sign-off, publish, gate) · Train (data set, algorithm, more options) · Import · Test (predict).
+import { healthOf } from '@/components/model/Health';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
@@ -23,6 +23,7 @@ const BASE = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
 const fmt = (v: any) => typeof v === 'number' ? (Math.abs(v) >= 1000 ? v.toLocaleString('en-US', { maximumFractionDigits: 0 }) : Number(v.toFixed(4)).toString()) : v ?? '—';
 const HEADLINE: Record<string, string> = { classification: 'f1', regression: 'r2', clustering: 'silhouette' };
 const FieldError = ({ children }: { children?: string | null }) => children ? <div role="alert" className="mt-1 text-[12px] text-[#da1e28]">{children}</div> : null;
+const small = 'text-[12px] leading-4 text-[#6f6f6f]';
 const STATUS_TONE: Record<string, any> = { training: 'blue', ready: 'gray', published: 'green', failed: 'red', retired: 'gray' };
 
 /** Models belong to one area; the project in the address decides the rest. */
@@ -33,27 +34,40 @@ type Slot = HTMLElement | null;
 export default function ModelPage() {
   const { projectId, modelId } = useParams<{ projectId: string; modelId: string }>();
   const [tab, setTab] = useState<string | null>(null); const [open, setOpen] = useState<string | null>(null); const [slot, setSlot] = useState<Slot>(null);
+  const can = useModelRights();
   const { data: m } = useQuery({ queryKey: ['model', modelId], queryFn: () => api.get<any>(`/models/${modelId}`) });
-  const { data: versions = [] } = useQuery({ queryKey: ['model-versions', modelId], queryFn: () => api.get<any[]>(`/models/${modelId}/versions`),
+  const { data: versions = [], isLoading: reading, error: noVersions } = useQuery({ queryKey: ['model-versions', modelId], queryFn: () => api.get<any[]>(`/models/${modelId}/versions`),
     refetchInterval: q => ((q.state.data as any[]) || []).some(v => v.status === 'training') ? 2000 : false });
   if (!m) return <div className="page-pad" />;
+  if (reading) return <div className="page-pad"><PageHead title={m.name} /></div>;   // which tab opens first depends on the versions
   const live = versions.find((v: any) => v.status === 'published');
-  const imported = m.type?.toUpperCase() === 'PMML' || versions.some((v: any) => v.config?.kind);
-  const t = tab ?? (imported ? (versions.length ? 'Inputs and outputs' : 'Import') : 'Train');
+  const imported = m.type?.toUpperCase() === 'PMML' || versions.some((v: any) => v.config?.kind); const make = imported ? 'Import' : 'Train';
+  const t = tab ?? (versions.length || noVersions || !can('models') ? 'Versions' : make);
   // the version looked at, the newest at first; the other tabs put their one main button in the head
   const sel = versions.find((v: any) => v.id === open) || versions[0]; const send = sel?.maySend && ['Versions', 'Inputs and outputs'].includes(t);
   return (
     <div className="page-pad">
       <PageHead title={m.name} status={<span className="text-[14px] text-[#525252]">{live ? `v${live.version} live` : 'not published'} · {versions.length} version{versions.length === 1 ? '' : 's'}</span>}
-        tabs={imported ? (versions.length ? ['Inputs and outputs', 'Import', 'Versions', 'Test'] : ['Import', 'Inputs and outputs', 'Versions', 'Test']) : ['Train', 'Import', 'Versions', 'Test']} tab={t} onTab={setTab}
-        primary={send ? <GoLive key={sel.id} targetType="model_version" targetId={sel.id} submitLabel={`Send version ${sel.version} for approval`} onPublish={() => {}} invalidate={[['model-versions', m.id]]} /> : ['Train', 'Import', 'Test'].includes(t) ? <span ref={setSlot} className="flex" /> : undefined} />
+        tabs={imported ? ['Versions', 'Inputs and outputs', 'Import', 'Test'] : ['Versions', 'Train', 'Import', 'Test']} tab={t} onTab={setTab}
+        primary={send ? <GoLive key={sel.id} targetType="model_version" targetId={sel.id} submitLabel={`Send version ${sel.version} for approval`} onPublish={() => {}} invalidate={[['model-versions', m.id]]} />
+          : ['Train', 'Import', 'Test'].includes(t) ? <span ref={setSlot} className="flex flex-wrap items-center gap-3" />
+          : t === 'Versions' && can('models') ? <Btn onClick={() => setTab(make)}>{make} a version</Btn> : undefined} />
       {t === 'Import' && <ImportTab model={m} slot={slot} onDone={() => setTab('Inputs and outputs')} />}
       {t === 'Inputs and outputs' && <IoTab model={m} versions={versions} />}
       {t === 'Train' && <TrainTab modelId={m.id} projectId={projectId} slot={slot} onStarted={() => setTab('Versions')} last={versions[0]} />}
-      {t === 'Versions' && <VersionsTab model={m} versions={versions} projectId={projectId} sel={sel} onSelect={setOpen} />}
+      {t === 'Versions' && !noVersions && <VersionsTab model={m} versions={versions} projectId={projectId} sel={sel} onSelect={setOpen} />}
       {t === 'Test' && <TryTab versions={versions} slot={slot} />}
     </div>
   );
+}
+
+/** The main button of a tab, drawn in the page's head with the reason it is off beside it. */
+function HeadButton({ slot, why, ...p }: { slot: Slot; why?: string; disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
+  return slot && createPortal(<>{why && <span className="text-[13px] text-[#525252]">{why}</span>}<Btn {...p} /></>, slot);
+}
+/** A heading over a list that has its own frame. */
+function Section({ title, actions, children }: { title: React.ReactNode; actions?: React.ReactNode; children: React.ReactNode }) {
+  return <section><div className="mb-2 flex flex-wrap items-center justify-between gap-3"><h2 className="m-0 text-[16px] font-semibold text-[#161616]">{title}</h2>{actions}</div>{children}</section>;
 }
 
 /** Three example values around a parameter's default. */
@@ -61,10 +75,11 @@ const sampleValues = (p: any) => { const d = Number(p?.default ?? 1); return p?.
 
 function TrainTab({ modelId, projectId, slot, onStarted, last }: { modelId: string; projectId: string; slot: Slot; onStarted: () => void; last?: any }) {
   const qc = useQueryClient(); const can = useModelRights();
-  const { data: cat } = useQuery({ queryKey: ['ml-catalogue'], queryFn: () => api.get<any>('/models/ml/catalogue'), retry: false });
+  const { data: cat, isLoading: reading } = useQuery({ queryKey: ['ml-catalogue'], queryFn: () => api.get<any>('/models/ml/catalogue'), retry: false });
   const { data: sets = [] } = useQuery({ queryKey: ['data-sets', projectId, 'with-shared'], queryFn: () => api.get<any[]>(`/data/datasets?project_id=${projectId}&shared=1`) });
   const prev = last?.config || {};
   const [f, setF] = useState<any>({ datasetId: prev.datasetId || '', algorithm: prev.algorithm || '', target: prev.target || '', features: prev.features || [], params: prev.params || {}, scaler: prev.scaler || 'standard', testSize: String(prev.testSize ?? 0.2), search: '', searchType: 'grid', rounds: '10' });
+  const [more, setMore] = useState(false);
   const own = (sets as any[]).filter(d => !d.shared); const shared = (sets as any[]).filter(d => d.shared);
   const ds = (sets as any[]).find(d => d.id === f.datasetId);
   const { data: prep } = useQuery({ queryKey: ['ds-preparation', ds?.active?.id], queryFn: () => api.get<any>(`/data/datasets/${ds.id}/preparation`), enabled: !!ds?.active?.id });
@@ -94,43 +109,53 @@ function TrainTab({ modelId, projectId, slot, onStarted, last }: { modelId: stri
   const said = (field: string) => errs[field] ?? refused.find(d => d.field === field || (field === 'search' && /^search\.(?!iterations)/.test(d.field)))?.message;
   const elsewhere = train.error && !refused.some(d => /^(params\.|search|testSize$|features$)/.test(d.field));
   const limit = cat?.limits?.testSize ?? { min: 0.05, max: 0.5 };
+  const folded = Object.values(errs).some(Boolean) || refused.some(d => /^(params\.|search|testSize$)/.test(d.field));   // a fault under More options opens it
+  const why = !ds ? 'Choose a data set' : !clustering && !f.target ? 'Choose what to predict' : !f.features.length ? 'Choose the inputs' : !f.algorithm ? 'Choose an algorithm' : Object.values(errs).some(Boolean) ? 'A setting is outside its limits' : '';
+  if (reading) return null;
   if (cat === undefined) return <Notice kind="warning">The ML service is not reachable — training is unavailable</Notice>;
   return (
-    <ReadOnly when={!can('models')} className="space-y-4">
-      {slot && can('models') && createPortal(<Btn onClick={() => train.mutate()} disabled={!ds || Object.values(errs).some(Boolean) || !f.algorithm || !f.features.length || (algo?.task !== 'clustering' && !f.target) || train.isPending}>Start training</Btn>, slot)}
+    <ReadOnly when={!can('models')} className="space-y-4 max-w-[760px]">
+      {can('models') && <HeadButton slot={slot} why={why} onClick={() => train.mutate()} disabled={!ds || Object.values(errs).some(Boolean) || !f.algorithm || !f.features.length || (algo?.task !== 'clustering' && !f.target) || train.isPending}>Start training</HeadButton>}
       {elsewhere && <Notice kind="error">{(train.error as any).message}</Notice>}
-      <Panel title="1 · Data">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div><div className="text-[12px] text-[#525252] mb-1.5">Data Set</div><Dropdown value={ds ? f.datasetId : ''} onChange={v => { train.reset(); setF({ ...f, datasetId: v, target: '', features: [] }); }} placeholder="Choose a Data Set"
+      <Panel title="Data">
+        <div className="space-y-4">
+          <div><div className="text-[12px] text-[#525252] mb-1.5">Data set</div><Dropdown label="Data set" value={ds ? f.datasetId : ''} onChange={v => { train.reset(); setF({ ...f, datasetId: v, target: '', features: [] }); }} placeholder="Choose a data set"
             options={[...own, ...shared].map(d => ({ value: d.id, label: d.name || d.slug, hint: `${d.shared ? 'Shared' : 'This project'} · ${d.rowCount.toLocaleString()} rows` }))} /></div>
-          {algo?.task !== 'clustering' && <div><div className="text-[12px] text-[#525252] mb-1.5">Target (what to predict)</div><Dropdown value={f.target} onChange={v => setF({ ...f, target: v, features: f.features.filter((x: string) => x !== v) })} placeholder="Choose a column" options={columns.map(c => ({ value: c, label: c }))} /></div>}
+          {algo?.task !== 'clustering' && <div><div className="text-[12px] text-[#525252] mb-1.5">Target (what to predict)</div><Dropdown label="Target" value={f.target} onChange={v => setF({ ...f, target: v, features: f.features.filter((x: string) => x !== v) })} placeholder="Choose a column" options={columns.map(c => ({ value: c, label: c }))} /></div>}
+          {columns.length > 0 && <div><div className="text-[12px] text-[#525252] mb-1.5">Features (inputs)</div>
+            <div className="flex flex-wrap gap-1.5">{columns.filter(c => c !== f.target).map(c => {
+              const on = f.features.includes(c);
+              return <button key={c} type="button" aria-pressed={on} onClick={() => setF({ ...f, features: on ? f.features.filter((x: string) => x !== c) : [...f.features, c] })}
+                className={`h-8 px-3 text-[13px] font-mono border ${on ? 'bg-[#0f62fe] text-white border-[#0f62fe]' : 'bg-white border-[#c6c6c6] hover:bg-[#e8e8e8]'}`}>{c}</button>;
+            })}</div><FieldError>{said('features')}</FieldError></div>}
+          {ds && prep?.steps?.length > 0 && <div><div className="text-[12px] text-[#525252] mb-1.5">Preparation (part of the model)</div>
+            <StepList steps={prep.steps.map((s: any) => ({ label: opLabel(s.op), text: describeStep(s) }))} /></div>}
         </div>
-        {columns.length > 0 && <div className="mt-4"><div className="text-[12px] text-[#525252] mb-1.5">Features (inputs)</div>
-          <div className="flex flex-wrap gap-1.5">{columns.filter(c => c !== f.target).map(c => {
-            const on = f.features.includes(c);
-            return <button key={c} type="button" aria-pressed={on} onClick={() => setF({ ...f, features: on ? f.features.filter((x: string) => x !== c) : [...f.features, c] })}
-              className={`h-8 px-3 text-[13px] font-mono border ${on ? 'bg-[#0f62fe] text-white border-[#0f62fe]' : 'bg-white border-[#c6c6c6] hover:bg-[#e8e8e8]'}`}>{c}</button>;
-          })}</div><FieldError>{said('features')}</FieldError></div>}
-        {ds && prep?.steps?.length > 0 && <div className="mt-4"><div className="text-[12px] text-[#525252] mb-1.5">Preparation (part of the model)</div>
-          <StepList steps={prep.steps.map((s: any) => ({ label: opLabel(s.op), text: describeStep(s) }))} /></div>}
       </Panel>
-      <Panel title="2 · Model and settings">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
-          <div><div className="text-[12px] text-[#525252] mb-1.5">Algorithm</div><Dropdown value={f.algorithm} onChange={v => { train.reset(); setF({ ...f, algorithm: v }); }} placeholder="Choose an algorithm"
-            options={(cat?.algorithms || []).map((a: any) => ({ value: a.id, label: a.label, hint: a.task }))} /></div>
-          <div><div className="text-[12px] text-[#525252] mb-1.5">Scaling</div><Dropdown value={f.scaler} onChange={v => setF({ ...f, scaler: v })}
-            options={[{ value: 'standard', label: 'Standard' }, { value: 'minmax', label: 'Min-Max' }, { value: 'robust', label: 'Robust' }, { value: 'center', label: 'Centering only' }, { value: 'none', label: 'None' }]} /></div>
-          {!clustering && <div><Input id="tr-test" label={`Test share (${limit.min}–${limit.max})`} mono value={f.testSize} onChange={(v: string) => setF({ ...f, testSize: v })} /><FieldError>{said('testSize')}</FieldError></div>}
-          {algo && Object.entries(algo.params).map(([k, p]: any) => (
-            <div key={k}><Input id={`tr-p-${k}`} label={`${k} (${p.type})`} mono value={String(f.params[k] ?? '')} onChange={(v: string) => setF({ ...f, params: { ...f.params, [k]: v } })} /><FieldError>{said(`params.${k}`)}</FieldError></div>
-          ))}
-        </div>
-        {algo && Object.keys(algo.params).length > 0 && algo.task !== 'clustering' && <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
-          <div><div className="text-[12px] text-[#525252] mb-1.5">Settings search</div><Dropdown id="tr-search-type" value={f.searchType} onChange={v => setF({ ...f, searchType: v })}
-            options={[{ value: 'grid', label: 'Grid', hint: 'every combination' }, { value: 'random', label: 'Random', hint: 'a number of rounds' }]} />
-            {f.searchType === 'random' && <div className="mt-4"><Input id="tr-rounds" label="Rounds" mono value={f.rounds} onChange={(v: string) => setF({ ...f, rounds: v })} /><FieldError>{said('search.iterations')}</FieldError></div>}</div>
-          <div className="md:col-span-2"><TextArea id="tr-search" label={`Values to try (optional), e.g. { "${Object.keys(algo.params)[0]}": [${sampleValues(Object.values(algo.params)[0])}] }`} rows={3} value={f.search} onChange={(v: string) => setF({ ...f, search: v })} /><FieldError>{said('search')}</FieldError></div>
-        </div>}
+      <Panel title="Model">
+        <div><div className="text-[12px] text-[#525252] mb-1.5">Algorithm</div><Dropdown label="Algorithm" value={f.algorithm} onChange={v => { train.reset(); setF({ ...f, algorithm: v }); }} placeholder="Choose an algorithm"
+          options={(cat?.algorithms || []).map((a: any) => ({ value: a.id, label: a.label, hint: a.task }))} /></div>
+        <details className="mt-4" open={more || folded} onToggle={e => setMore(e.currentTarget.open)}>
+          <summary className="h-8 flex items-center cursor-pointer text-[14px] text-[#0f62fe]">More options</summary>
+          <div className="pt-2 space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+              <div><div className="text-[12px] text-[#525252] mb-1.5">Scaling</div><Dropdown label="Scaling" value={f.scaler} onChange={v => setF({ ...f, scaler: v })}
+                options={[{ value: 'standard', label: 'Standard' }, { value: 'minmax', label: 'Min-Max' }, { value: 'robust', label: 'Robust' }, { value: 'center', label: 'Centering only' }, { value: 'none', label: 'None' }]} /></div>
+              {!clustering && <div><Input id="tr-test" label={`Test share (${limit.min}–${limit.max})`} mono value={f.testSize} onChange={(v: string) => setF({ ...f, testSize: v })} /><FieldError>{said('testSize')}</FieldError></div>}
+              {algo && Object.entries(algo.params).map(([k, p]: any) => (
+                <div key={k}><Input id={`tr-p-${k}`} label={`${k} (${p.type})`} mono value={String(f.params[k] ?? '')} onChange={(v: string) => setF({ ...f, params: { ...f.params, [k]: v } })} /><FieldError>{said(`params.${k}`)}</FieldError></div>
+              ))}
+            </div>
+            {algo && Object.keys(algo.params).length > 0 && algo.task !== 'clustering' && <>
+              <div><TextArea id="tr-search" label={`Values to try (optional), e.g. { "${Object.keys(algo.params)[0]}": [${sampleValues(Object.values(algo.params)[0])}] }`} rows={3} value={f.search} onChange={(v: string) => setF({ ...f, search: v })} /><FieldError>{said('search')}</FieldError></div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+                <div><div className="text-[12px] text-[#525252] mb-1.5">Settings search</div><Dropdown id="tr-search-type" label="Settings search" value={f.searchType} onChange={v => setF({ ...f, searchType: v })}
+                  options={[{ value: 'grid', label: 'Grid', hint: 'every combination' }, { value: 'random', label: 'Random', hint: 'a number of rounds' }]} /></div>
+                {f.searchType === 'random' && <div><Input id="tr-rounds" label="Rounds" mono value={f.rounds} onChange={(v: string) => setF({ ...f, rounds: v })} /><FieldError>{said('search.iterations')}</FieldError></div>}
+              </div>
+            </>}
+          </div>
+        </details>
       </Panel>
     </ReadOnly>
   );
@@ -158,40 +183,29 @@ function VersionsTab({ model, versions, projectId, sel, onSelect }: { model: any
   };
   return (
     <div className="space-y-4">
-      <Panel title="Evaluation gate" actions={can('models') ? <Btn kind="tertiary" onClick={() => saveGate.mutate()} disabled={saveGate.isPending}>Save</Btn> : undefined}>
-        <ReadOnly when={!can('models')} className="grid grid-cols-1 md:grid-cols-[220px_200px_1fr] gap-4 items-end">
-          <div><div className="text-[12px] text-[#525252] mb-1.5">Metric</div><Dropdown value={gate.metric} onChange={v => setGate({ ...gate, metric: v })} placeholder="Headline metric"
-            options={['f1', 'accuracy', 'precision', 'recall', 'auc', 'r2', 'mae', 'rmse', 'silhouette'].map(x => ({ value: x, label: x }))} /></div>
-          <Input id="gate-min" label="Minimum to publish" mono value={gate.min} onChange={(v: string) => setGate({ ...gate, min: v })} placeholder="0.8" />
-          <div className="text-[13px] text-[#525252] pb-2">{gate0 ? `Now: ${gate0.metric} ≥ ${gate0.min}` : 'No gate — any trained version can be published'}</div>
-        </ReadOnly>
-      </Panel>
       {publish.error && <Notice kind="error">{(publish.error as any).message}</Notice>}
-      {(() => { const lv = versions.find((v: any) => v.status === 'published') || versions.find((v: any) => v.report); if (!lv?.report) return null;
-        const prev = versions.find((v: any) => v.version < lv.version && v.report);
-        return <div className="list-box px-4 py-4 flex items-center gap-4"><span className="text-[13px] text-[#525252] w-[110px]">v{lv.version}{lv.status === 'published' ? ' live' : ''}</span><HealthLight size="lg" h={healthOf({ metrics: lv.report.metrics, previous: prev?.report?.metrics })} /></div>; })()}
-      <Table head={['Version', 'Status', 'Algorithm', 'Data Set', 'Headline', 'Trained', 'Signed off', '']}>
+      <Table head={['Version', 'State', 'Quality', 'Trained', 'Signed off', '']} empty={versions.length ? null : <Empty>No versions yet</Empty>}>
         {versions.map(v => {
-          const task = v.report?.task; const h = HEADLINE[task]; const waits = ['ready', 'retired'].includes(v.status); const blocks: string[] = v.publishBlocks || [];
+          const m = v.report?.metrics; const h = HEADLINE[v.report?.task]; const waits = ['ready', 'retired'].includes(v.status); const blocks: string[] = v.publishBlocks || [];
+          const before = versions.find((x: any) => x.version < v.version && x.report)?.report?.metrics;
           return (
-            <tr key={v.id} className={`cursor-pointer ${sel?.id === v.id ? 'bg-[#e8e8e8]' : 'hover:bg-[#f4f4f4]'}`} onClick={() => onSelect(v.id)}>
-              <Td mono>v{v.version}</Td>
-              <Td><Tag tone={STATUS_TONE[v.status]}>{stateWord(v.status)}</Tag>
+            <tr key={v.id} aria-current={sel?.id === v.id ? 'true' : undefined} className="cursor-pointer hover:bg-[#f4f4f4]" onClick={() => onSelect(v.id)}>
+              <Td className="!whitespace-normal py-1.5"><button type="button" className="text-[#0f62fe] hover:underline">v{v.version}</button>
+                <div className={small}>{v.config.kind ? `Imported from ${v.config.fileName}` : [v.config.algorithm, v.config.dataset].filter(Boolean).join(' on ')}</div></Td>
+              <Td className="py-1.5"><Tag tone={STATUS_TONE[v.status]}>{stateWord(v.status)}</Tag>
                 {v.review && <Link className="block text-[12px] text-[#0f62fe] hover:underline" href={`/p/${projectId}/approvals?review=${v.review.id}`} onClick={e => e.stopPropagation()}>{v.review.waitsFor === 'signoff' ? 'Waiting for Model Validation' : 'Waiting for approval'}</Link>}
                 {v.sentBack && <div className="text-[12px] text-[#a2191f]">Sent back</div>}</Td>
-              <Td mono>{v.config.algorithm}</Td>
-              <Td mono>{v.config.kind ? `${v.config.fileName} (imported)` : v.config.dataset}</Td>
-              <Td mono>{h && v.report?.metrics?.[h] !== undefined ? `${h} ${fmt(v.report.metrics[h])}` : '—'}</Td>
+              <Td className="!whitespace-normal py-1.5">{m && h && m[h] !== undefined ? <>{h} {fmt(m[h])}<div className={small}>{healthOf({ metrics: m, previous: before }).text}</div></> : '—'}</Td>
               <Td>{fmtTime(v.trainedAt)}</Td>
-              <Td>{v.signOff ? <>{v.signOff.by}<div className="text-[12px] text-[#525252]">{fmtTime(v.signOff.at)}</div></> : '—'}</Td>
+              <Td className="py-1.5">{v.signOff ? <>{v.signOff.by}<div className={small}>{fmtTime(v.signOff.at)}</div></> : '—'}</Td>
               <Td className="text-right whitespace-nowrap">{v.maySignOff && <button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e0e0e0]" onClick={e => { e.stopPropagation(); setNote(''); signOff.reset(); setSigning(v); }}>Sign off</button>}
                 {waits && !blocks.length && <button className="h-8 px-3 text-[#0f62fe] hover:bg-[#e0e0e0] disabled:text-[#8d8d8d]" disabled={publish.isPending} onClick={e => { e.stopPropagation(); publish.mutate(v.id); }}>Publish</button>}</Td>
             </tr>
           );
         })}
       </Table>
-      {sel && <Panel title={`Version ${sel.version} · evaluation`} actions={sel.report ? <Btn kind="tertiary" onClick={() => openReport(sel.id)}>Open report</Btn> : undefined}>
-        {sel.status === 'training' && <div className="text-[14px] text-[#525252]">Training…</div>}
+      {sel && <Panel title={`Version ${sel.version}`} actions={sel.report ? <Btn kind="tertiary" onClick={() => openReport(sel.id)}>Open report</Btn> : undefined}>
+        {sel.status === 'training' && <div className="text-[14px] text-[#525252]">Training</div>}
         {sel.status === 'failed' && <Notice kind="error">{sel.error}</Notice>}
         {['ready', 'retired'].includes(sel.status) && mayPublish && !!sel.publishBlocks?.length && <div className="mb-4"><Notice>Cannot be published yet: {reasons(sel.publishBlocks)}</Notice></div>}
         {!mayPublish && sel.sendBlock && <div className="mb-4"><Notice>Cannot be sent for approval yet: {sel.sendBlock}</Notice></div>}
@@ -201,6 +215,15 @@ function VersionsTab({ model, versions, projectId, sel, onSelect }: { model: any
         {sel.config?.kind && <ModelFacts r={sel.report} />}
       </Panel>}
       {sel && ['published', 'retired'].includes(sel.status) && <CallPanel version={sel} projectId={projectId} />}
+      <details className="panel-box px-4 py-2">
+        <summary className="min-h-8 flex items-center cursor-pointer text-[14px] text-[#0f62fe]">Evaluation gate · {gate0 ? `${gate0.metric} at least ${gate0.min} to publish` : 'none, any trained version can be published'}</summary>
+        <ReadOnly when={!can('models')} className="pt-2 pb-2 max-w-[760px] grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-4 items-end">
+          <div><div className="text-[12px] text-[#525252] mb-1.5">Metric</div><Dropdown label="Metric" value={gate.metric} onChange={v => setGate({ ...gate, metric: v })} placeholder="Headline metric"
+            options={['f1', 'accuracy', 'precision', 'recall', 'auc', 'r2', 'mae', 'rmse', 'silhouette'].map(x => ({ value: x, label: x }))} /></div>
+          <Input id="gate-min" label="Minimum to publish" mono value={gate.min} onChange={(v: string) => setGate({ ...gate, min: v })} placeholder="0.8" />
+          {can('models') && <Btn kind="tertiary" onClick={() => saveGate.mutate()} disabled={saveGate.isPending}>Save gate</Btn>}
+        </ReadOnly>
+      </details>
       {signing && <Modal title={`Sign off version ${signing.version}`} onClose={() => setSigning(null)} onSubmit={() => signOff.mutate()} submitLabel={signOff.isPending ? 'Signing off' : 'Sign off'} submitDisabled={signOff.isPending} error={signOff.error ? String((signOff.error as any).message) : null}>
         <TextArea id="mv-note" label="Note" mono={false} rows={4} value={note} onChange={setNote} />
       </Modal>}
@@ -238,7 +261,7 @@ function CallPanel({ version, projectId }: { version: any; projectId: string }) 
 function Evaluation({ r }: { r: any }) {
   return (
     <div className="space-y-4">
-      <Table head={Object.keys(r.metrics || {})}><tr>{Object.values(r.metrics || {}).map((v, i) => <Td key={i} mono>{fmt(v)}</Td>)}</tr></Table>
+      <dl className="m-0 flex flex-wrap gap-x-8 gap-y-3">{Object.entries(r.metrics || {}).map(([k, v]) => <div key={k}><dt className="text-[12px] text-[#525252]">{k}</dt><dd className="m-0 text-[14px] font-mono">{fmt(v)}</dd></div>)}</dl>
       <div className="text-[13px] text-[#525252]">{r.rows} rows{r.split ? ` · ${r.split.train} train / ${r.split.test} test` : ''}{r.removedRows ? ` · ${r.removedRows} outlier row${r.removedRows === 1 ? '' : 's'} left out of training` : ''} · scaling {r.scaler} · {Object.entries(r.params || {}).map(([k, v]) => `${k}=${v}`).join(', ') || 'default settings'}{r.search ? ` · ${r.search.type} search tried ${r.search.tried}, best ${JSON.stringify(r.search.best)}` : ''}</div>
       {r.preparation?.length > 0 && <div>
         <div className="text-[14px] font-semibold mb-2">Preparation</div>
@@ -254,9 +277,17 @@ function Evaluation({ r }: { r: any }) {
         <div className="space-y-1">{r.importance.map((x: any) => <div key={x.feature} className="grid grid-cols-[180px_1fr_60px] items-center gap-3 text-[13px]"><span className="font-mono truncate">{x.feature}</span>
           <span className="h-3 bg-[#e0e0e0]"><span className="block h-3 bg-[#0f62fe]" style={{ width: `${x.score * 100}%` }} /></span><span className="font-mono text-right">{(x.score * 100).toFixed(1)}%</span></div>)}</div>
       </div>}
-      {r.clusters && <Table head={['Cluster', { label: 'Rows', right: true }]}>{r.clusters.map((c: any) => <tr key={c.cluster}><Td mono>{c.cluster}</Td><Td className="text-right">{c.size}</Td></tr>)}</Table>}
+      {r.clusters && <div>
+        <div className="text-[14px] font-semibold mb-2">Clusters</div>
+        <Facts rows={r.clusters.map((c: any) => [`Cluster ${c.cluster}`, `${c.size} rows`])} />
+      </div>}
     </div>
   );
+}
+
+/** Names and values under each other, inside a panel. */
+function Facts({ rows }: { rows: [string, any][] }) {
+  return <dl className="m-0 grid grid-cols-[minmax(120px,220px)_1fr] gap-x-4 gap-y-2 text-[14px]">{rows.map(([k, v]) => <Fragment key={k}><dt className="text-[#525252]">{k}</dt><dd className="m-0 min-w-0 break-words">{String(v)}</dd></Fragment>)}</dl>;
 }
 
 function TryTab({ versions, slot }: { versions: any[]; slot: Slot }) {
@@ -269,24 +300,25 @@ function TryTab({ versions, slot }: { versions: any[]; slot: Slot }) {
   const [rows, setRows] = useState(example);
   useEffect(() => setRows(example), [vid, example]);
   const run = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>(`/models/versions/${vid}/predict`, { rows: JSON.parse(rows) }) });
-  if (!usable.length) return <Empty boxed>Train a version first</Empty>;
+  if (!usable.length) return <Empty boxed>No version to test yet</Empty>;
   return (
     <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-      {slot && createPortal(<Btn onClick={() => run.mutate()} disabled={run.isPending}>Predict</Btn>, slot)}
+      <HeadButton slot={slot} onClick={() => run.mutate()} disabled={run.isPending}>Predict</HeadButton>
       <Panel title="Input rows">
-        <div className="w-64 mb-3"><Dropdown value={vid} onChange={setVid} options={usable.map(x => ({ value: x.id, label: `v${x.version}`, hint: stateWord(x.status) }))} /></div>
-        <TextArea id="try-rows" rows={10} value={rows} onChange={setRows} />
+        <div className="max-w-64 mb-3"><Dropdown label="Version" value={vid} onChange={setVid} options={usable.map(x => ({ value: x.id, label: `v${x.version}`, hint: stateWord(x.status) }))} /></div>
+        <TextArea id="try-rows" label="Rows (JSON)" rows={10} value={rows} onChange={setRows} />
         <div className="mt-3"><DropZone accept=".json,.csv" label="Or drop a JSON or CSV file of rows here" onFile={async f => { const t = await f.text(); setRows(f.name.toLowerCase().endsWith('.csv') ? JSON.stringify(csvRows(t), null, 2) : t); }} /></div>
       </Panel>
-      <Panel title="Result">
+      <Section title="Result">
+        {!run.data && !run.error && <Empty boxed>No prediction yet</Empty>}
         {run.error && <Notice kind="error">{(run.error as any).message}</Notice>}
         {run.data && run.data.results.length > 1 && <Distribution results={run.data.results} />}
         {run.data && (() => {
           // extra outputs, leaving out one that only repeats the prediction (a regression's "predicted" field)
           const rs: any[] = run.data.results; const keys = Object.keys(rs[0]?.outputs || {}).filter(k => !rs.every(r => String(r.outputs?.[k]) === String(r.prediction)));
-          return <Table head={['#', 'Prediction', 'Probability', ...keys]}>{rs.slice(0, 200).map((r: any, i: number) => <tr key={i}><Td mono>{i + 1}</Td><Td mono>{String(r.prediction)}</Td><Td mono>{r.probability !== undefined ? fmt(r.probability) : '—'}</Td>{keys.map(k => <Td key={k} mono>{fmt(r.outputs?.[k])}</Td>)}</tr>)}</Table>;
+          return <Table head={['Row', 'Prediction', 'Probability', ...keys]}>{rs.map((r: any, i: number) => <tr key={i}><Td>Row {i + 1}</Td><Td mono>{String(r.prediction)}</Td><Td mono>{r.probability !== undefined ? fmt(r.probability) : '—'}</Td>{keys.map(k => <Td key={k} mono>{fmt(r.outputs?.[k])}</Td>)}</tr>)}</Table>;
         })()}
-      </Panel>
+      </Section>
     </div>
   );
 }
@@ -302,8 +334,8 @@ function ImportTab({ model, slot, onDone }: { model: any; slot: Slot; onDone: ()
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['model-versions', model.id] }); qc.invalidateQueries({ queryKey: ['model', model.id] }); setFile(null); onDone(); } });
   if (!can('models')) return <Empty boxed>You can view this model but not import versions</Empty>;
   return (
-    <Panel title="Import a model file">
-      {slot && createPortal(<Btn onClick={() => imp.mutate()} disabled={!file || imp.isPending}>Import as a new version</Btn>, slot)}
+    <Panel title="Import a model file" className="max-w-[760px]">
+      <HeadButton slot={slot} why={file ? '' : 'Choose a file'} onClick={() => imp.mutate()} disabled={!file || imp.isPending}>Import as a new version</HeadButton>
       <DropZone accept=".pmml,.xml,.pkl,.pickle,.joblib" label={file ? `${file.name} · ${(file.size / 1024).toFixed(1)} KB` : 'Drop a PMML file (.pmml / .xml) or a scikit-learn pickle (.pkl / .joblib) here, or click to choose'} onFile={setFile} />
       {imp.error && <div className="mt-3"><Notice kind="error">{(imp.error as any).message}</Notice></div>}
     </Panel>
@@ -313,7 +345,7 @@ function ImportTab({ model, slot, onDone }: { model: any; slot: Slot; onDone: ()
 function ModelFacts({ r }: { r: any }) {
   const rows: [string, any][] = [['File type', r.kind === 'pmml' ? `PMML ${r.pmmlVersion || ''}` : 'scikit-learn pickle'], ['Model', r.modelType], ['Purpose', r.function], ['Algorithm', r.algorithm],
     ['Made with', r.application], ['Made on', r.timestamp], ['Probability link', r.normalization], ['Size', r.bytes ? `${(r.bytes / 1024).toFixed(1)} KB` : null], ['Fingerprint (SHA-256)', r.sha256?.slice(0, 16)], ['Imported by', r.importedBy]];
-  return <Table head={['', '']}>{rows.filter(([, v]) => v).map(([k, v]) => <tr key={k}><Td>{k}</Td><Td mono>{String(v)}</Td></tr>)}</Table>;
+  return <Facts rows={rows.filter(([, v]) => v)} />;
 }
 
 function IoTab({ model, versions }: { model: any; versions: any[] }) {
@@ -324,18 +356,18 @@ function IoTab({ model, versions }: { model: any; versions: any[] }) {
   if (!v?.report) return <Empty boxed>Import a model file first</Empty>;
   const r = v.report; const terms: Record<string, number> = Object.fromEntries((r.coefficients?.[0]?.terms || []).map((t: any) => [t.input, t.weight]));
   return (
-    <div className="space-y-4">
-      <Panel title={`Inputs the model needs · v${v.version}`} actions={can('models') ? <Btn kind="tertiary" onClick={() => save.mutate()} disabled={save.isPending}>Save</Btn> : undefined}>
+    <div className="space-y-8">
+      <Section title={`Inputs the model needs · v${v.version}`} actions={can('models') ? <Btn kind="tertiary" onClick={() => save.mutate()} disabled={save.isPending}>Save names</Btn> : undefined}>
         <Table head={['Model input', 'Type', { label: 'Weight', right: true }, 'Taken from (data or input field)', 'If empty']}>
           {(r.inputs || []).map((i: any) => <tr key={i.name}><Td mono>{i.name}</Td><Td>{i.type === 'double' || i.type === 'float' || i.type === 'integer' ? 'Number' : i.type ? i.type[0].toUpperCase() + i.type.slice(1) : 'Text'}</Td>
             <Td className="text-right">{terms[i.name] !== undefined ? fmt(terms[i.name]) : '—'}</Td>
-            <Td><input className="h-8 w-full min-w-[320px] px-2 border-b border-[#8d8d8d] bg-[#f4f4f4] font-mono text-[13px]" value={map[i.name] || ''} placeholder={i.name} disabled={!can('models')} onChange={e => setMap({ ...map, [i.name]: e.target.value })} /></Td>
+            <Td><input aria-label={`Taken from, ${i.name}`} className="h-8 w-full min-w-[200px] px-2 border-b border-[#8d8d8d] bg-[#f4f4f4] font-mono text-[13px]" value={map[i.name] || ''} placeholder={i.name} disabled={!can('models')} onChange={e => setMap({ ...map, [i.name]: e.target.value })} /></Td>
             <Td>{i.missing ?? 'required'}</Td></tr>)}
         </Table>
         {save.error && <div className="mt-3"><Notice kind="error">{(save.error as any).message}</Notice></div>}
         {save.data?.waiting && <div className="mt-3"><Notice>The new names wait for approval; callers keep the ones from before until then</Notice></div>}
-      </Panel>
-      <Panel title="What the model returns">
+      </Section>
+      <Section title="What the model returns">
         <Table head={['Output', 'Meaning']}>
           {(r.outputs || []).filter((o: any) => o.feature === 'probability').map((o: any) => <tr key={o.name}><Td mono>{o.feature === 'probability' ? `probability_${o.value}` : 'prediction'}</Td>
             <Td>{o.feature === 'probability' ? `Chance that ${r.target?.name || 'the target'} is ${o.value} (0 to 1)` : `Predicted ${r.target?.name || 'value'}`}</Td></tr>)}
@@ -343,7 +375,7 @@ function IoTab({ model, versions }: { model: any; versions: any[] }) {
           <tr><Td mono>prediction</Td><Td>{r.function === 'classification' ? `The most likely ${r.target?.name || 'class'} (${(r.target?.values || []).join(' or ')})` : `Predicted ${r.target?.name || 'value'}`}</Td></tr>
         </Table>
         {r.coefficients?.[0] && <div className="mt-3 text-[13px] text-[#525252] font-mono">starting value {fmt(r.coefficients[0].intercept)}{r.normalization && r.normalization !== 'none' ? ` · ${r.normalization} link` : ''}</div>}
-      </Panel>
+      </Section>
     </div>
   );
 }

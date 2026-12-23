@@ -23,14 +23,14 @@ test('the server environment is matched by name, and PROD is PRODUCTION', () => 
   assert.equal(runsHere(env('PROD', null), 'PRODUCTION'), true); assert.equal(runsHere(env('QA', null), 'UAT'), false); assert.equal(runsHere(env('QA', null), ''), false); assert.equal(runsHere(undefined, 'QA'), false);
 });
 test('freeze dates', () => { assert.equal(frozen(stages[1], '2026-12-24'), true); assert.equal(frozen(stages[1], '2026-12-25'), false); assert.equal(frozen(stages[0], '2026-12-24'), false); });
-test('the open move: the first possible one, a frozen stage last, the one in the address, or none', () => {
-  assert.deepEqual(openMove(at({}), rows, releases), { kind: 'promote', to: 'UAT', release: r3 });
-  assert.deepEqual(openMove(at({}), stageRows(stages, envs, releases, '', '2026-12-24'), releases), { kind: 'promote', to: 'PROD', release: r2 });
+test('the open move is the one in the address, with the release that can move there; else none', () => {
+  assert.equal(openMove(at({}), rows, releases), null);
+  assert.deepEqual(openMove(at({ to: 'UAT' }), rows, releases), { kind: 'promote', to: 'UAT', release: r3 });
   assert.deepEqual(openMove(at({ to: 'prod', release: 'r3' }), rows, releases), { kind: 'promote', to: 'PROD', release: r3 });
   assert.deepEqual(openMove(at({ to: 'QA' }), rows, releases), { kind: 'promote', to: 'QA', release: r3 });
   assert.deepEqual(openMove(at({ env: 'e-Sandbox', release: 'r1' }), rows, releases), { kind: 'pin', env: envs[1], release: r1 });
   assert.deepEqual(openMove(at({ changes: 'r2' }), rows, releases), { kind: 'changes', release: r2 });
-  assert.equal(openMove(at({ move: 'none' }), rows, releases), null); assert.equal(openMove(at({}), [], []), null);
+  assert.equal(openMove(at({ to: 'UAT' }), [], []), null);
   assert.equal(moveAddress({ to: 'UAT' }).to, 'UAT'); assert.equal(moveAddress({ to: 'UAT' }).changes, null); assert.equal(firstWithout(rows, 'r3'), 'UAT');
 });
 const uat = (q: object = {}) => promoteChecks({ release: r3, row: rows[1], rows, products: {}, day: '2026-12-10', ...q });

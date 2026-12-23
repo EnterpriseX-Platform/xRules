@@ -1,7 +1,8 @@
 'use client';
-// Ready to go live? What still fails for one product release, by the team that must fix it, blocking checks first; what
-// passes is folded. The chosen check, or the form that records its result, opens beside the row (?product=, ?check=, ?team=),
-// and so do the thresholds, for the people of the teams that own them (?show=thresholds).
+// Ready to go live? One list of what stops one product release: what is wrong, where, who fixes it, and the button to do it;
+// what blocks comes first, a person's own team before others. What passes and what is in the release are folded. The chosen
+// check, or the form that records its result, opens beside the row (?product=, ?check=, ?team=), and so do the thresholds,
+// for the people of the teams that own them (?show=thresholds).
 import { useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
@@ -14,12 +15,14 @@ import { Empty, Status, WorkArea } from '@/components/ui/frame';
 import { Btn, Input, Notice, PageHead, Table, Td, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { namesOf, productsNamed } from '@/lib/pick';
-import { seesAny, useCan, usePerms } from '@/lib/perms';
+import { seesAny, usePerms } from '@/lib/perms';
+import { closedPage } from '@/lib/page-view';
 import { Thresholds } from '@/components/gate/Thresholds';
 
 const KIND: Record<string, string> = { topic: 'Product rules', scorecard: 'Scorecard', api: 'Decision API' };
-const cut = 'max-w-0 truncate';
-const ghost = 'h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#c6c6c6] whitespace-nowrap disabled:opacity-40';
+const cell = '!whitespace-normal break-words py-2 leading-5';
+
+const fold = 'h-10 flex items-center gap-2 cursor-pointer text-[14px] text-[#0f62fe]';
 
 function Mark({ ok, blocking }: { ok: boolean; blocking?: boolean }) {
   return <span role="img" className={`inline-block w-5 shrink-0 font-semibold ${ok ? 'text-[#198038]' : blocking === false ? 'text-[#8a3800]' : 'text-[#da1e28]'}`} aria-label={ok ? 'passed' : 'failed'}>{ok ? '✓' : '✗'}</span>;
@@ -59,12 +62,11 @@ export default function GoLivePage() {
   const teams = teamsIn(results, order); const team = teams.includes(at.get('team')) ? at.get('team') : '';
   const mine: string[] = g?.myTeams || [];
   const shown = results.filter(r => !team || r.team === team);
-  const groups = toFix(shown, mine, order); const passed = shown.filter(r => r.ok); const failing = shown.length - passed.length;
+  // what blocks before what does not, and in each a person's own team first
+  const failed = toFix(shown, mine, order).flatMap(x => x.checks).sort((a, b) => Number(b.blocking) - Number(a.blocking)); const passed = shown.filter(r => r.ok); const stops = failed.filter(r => r.blocking).length;
   const sel = results.find(r => r.key === at.get('check')) || null;
   const limits: GateLimit[] = g?.limits || []; const mayLimit = limits.some(l => l.mine); const limiting = !sel && mayLimit && at.get('show') === 'thresholds';
   const recording = sel && form?.key === sel.key ? form.kind : null;
-  // the checks are run by who owns one, changes the product or releases it; everyone else reads the answer
-  const can = useCan({ projectId }); const mayRun = mine.length > 0 || can('products', 'edit', { product }) || can('release', 'release', { product });
   const one = oneItem(results);
   const busy = run.isPending || record.isPending || !!g?.running;
   const err = (topicsErr || loadErr || run.error || record.error || evidence.error || (g?.runError ? { message: g.runError } : null)) as any;
@@ -76,22 +78,28 @@ export default function GoLivePage() {
 
   /** What the owner of a check does about it; the same rights as the server asks for. */
   const action = (c: GateCheck, inPanel = false) => {
-    const btn = inPanel ? `${ghost} border border-[#0f62fe]` : ghost;
-    if (c.suite === 'Impact' && mine.includes(c.team) && !c.lines[1]?.ok) return <button type="button" className={btn} disabled={busy} onClick={() => record.mutate({ product, kind: 'signoff', artifact: c.artifact })}>Sign off impact</button>;
-    if (c.suite === 'Performance' && mine.includes(c.team)) return <button type="button" className={btn} disabled={busy} onClick={() => pick(c, 'loadtest')}>Record load test</button>;
-    if (c.suite === 'Rollback drill' && mine.includes(c.team)) return <button type="button" className={btn} disabled={busy} onClick={() => pick(c, 'drill')}>Record drill</button>;
-    if (c.suite === 'Evidence report') return <button type="button" className={btn} disabled={evidence.isPending} onClick={() => evidence.mutate()}>Download evidence</button>;
+    const btn = (label: string, disabled: boolean, onClick: () => void) => <Btn type="button" kind="tertiary" className={inPanel ? '' : '!h-8'} disabled={disabled} onClick={onClick}>{label}</Btn>;
+    if (c.suite === 'Impact' && mine.includes(c.team) && !c.lines[1]?.ok) return btn('Sign off impact', busy, () => record.mutate({ product, kind: 'signoff', artifact: c.artifact }));
+    if (c.suite === 'Performance' && mine.includes(c.team)) return btn('Record load test', busy, () => pick(c, 'loadtest'));
+    if (c.suite === 'Rollback drill' && mine.includes(c.team)) return btn('Record drill', busy, () => pick(c, 'drill'));
+    if (c.suite === 'Evidence report') return btn('Download evidence', evidence.isPending, () => evidence.mutate());
     return null;
   };
+  /** The rule, scorecard or API a check is about, a link when this person may open it. */
+  const placeOf = (id: string, type: string, name: string) => {
+    const href = type === 'topic' ? ((topics || []).some(t => t.id === id) ? `topics/${id}` : '') : type === 'scorecard' ? (closedPage('scorecards', perms) ? '' : `scorecards?id=${id}`) : type === 'api' ? 'apis' : '';
+    return href ? <Link href={`/p/${projectId}/${href}`} className="text-[#0f62fe] hover:underline">{name}</Link> : name;
+  };
   const row = (c: GateCheck) => (
-    <tr key={c.key} aria-current={sel?.key === c.key ? 'true' : undefined} className="cursor-pointer hover:bg-[#e8e8e8]" onClick={e => { if (!(e.target as HTMLElement).closest('a, button')) pick(c); }}>
-      <Td className={cut}><Mark ok={c.ok} blocking={c.blocking} /><button type="button" title={c.suite} onClick={() => pick(c)} className="text-[#0f62fe] hover:underline">{c.suite}</button></Td>
-      {!one && <Td className={cut}><span title={`${KIND[c.artifactType] || c.artifactType} ${where(c)}`}>{where(c)}</span></Td>}
-      <Td className="!whitespace-normal break-words py-2 leading-5">{c.ok ? <span className="text-[#525252]">{c.lines.length} of {c.lines.length} pass{c.reused ? ', unchanged' : ''}</span> : <span>{!c.blocking && <span className="text-[#525252]">Does not block: </span>}{wrongIn(c)}</span>}</Td>
-      <Td className="!px-1 text-right">{action(c)}</Td>
+    <tr key={c.key} aria-current={sel?.key === c.key ? 'true' : undefined} className="cursor-pointer hover:bg-[#f4f4f4]" onClick={e => { if (!(e.target as HTMLElement).closest('a, button')) pick(c); }}>
+      <Td className={cell}><span className="flex"><Mark ok={c.ok} blocking={c.blocking} /><span className="min-w-0"><button type="button" onClick={() => pick(c)} className="text-left text-[#0f62fe] hover:underline">{c.suite}</button>
+        <span className="block text-[13px] text-[#525252]">{c.ok ? `${c.lines.length} of ${c.lines.length} pass${c.reused ? ', unchanged' : ''}` : `${c.blocking ? '' : 'Does not block: '}${wrongIn(c)}`}</span></span></span></Td>
+      {!one && <Td className={cell}>{placeOf(c.artifact, c.artifactType, where(c))}<div className="text-[13px] text-[#525252]">{KIND[c.artifactType] || c.artifactType}</div></Td>}
+      <Td className={cell}>{c.team}{mine.includes(c.team) && <div className="text-[13px] text-[#525252]">your team</div>}</Td>
+      <Td className="!px-2">{action(c)}</Td>
     </tr>);
-  const last = { label: 'Action', width: '176px', right: true };
-  const head = (say: string) => [{ label: 'Check', width: '26%' }, ...(one ? [] : [{ label: 'Where', width: '20%' }]), say, last];
+  const head = (what: string, who: string) => [what, ...(one ? [] : [{ label: 'Where', width: '24%' }]), { label: who, width: '18%' }, { label: '', width: '170px' }];
+  const checkedLine = g?.lastRun && [`Checked ${fmtTime(g.lastRun.at)} by ${g.lastRun.by}`, `${g.passed} of ${g.checks} lines pass`, g.lastRun.rerun?.length ? `checked again: ${g.lastRun.rerun.join(', ')}` : !g.stale && 'nothing had changed', g.submitted && `submitted ${fmtTime(g.submitted)}`].filter(Boolean).join(' · ');
 
   const aside = !g ? null : sel ? (
     <div className="space-y-4 text-[14px] text-[#161616]">
@@ -111,23 +119,20 @@ export default function GoLivePage() {
         </form>
       ) : action(sel, true)}
       <dl className="m-0 grid grid-cols-[88px_minmax(0,1fr)] gap-y-1">
-        <dt className="text-[#525252]">Where</dt><dd className="m-0 break-words">{KIND[sel.artifactType] || sel.artifactType} {where(sel)}{artifact(sel.artifact)?.pin != null ? `, pinned v${artifact(sel.artifact).pin}` : ''}{sel.artifactType === 'scorecard' && <> · <Link href={`/p/${projectId}/scorecards?id=${sel.artifact}`} className="text-[#0f62fe] hover:underline">Contract</Link></>}</dd>
-        <dt className="text-[#525252]">Team</dt><dd className="m-0">{sel.team}</dd>
+        <dt className="text-[#525252]">Where</dt><dd className="m-0 break-words">{KIND[sel.artifactType] || sel.artifactType} {placeOf(sel.artifact, sel.artifactType, where(sel))}{artifact(sel.artifact)?.pin != null ? `, pinned v${artifact(sel.artifact).pin}` : ''}</dd>
+        <dt className="text-[#525252]">{sel.ok ? 'Team' : 'Who fixes it'}</dt><dd className="m-0">{sel.team}</dd>
         <dt className="text-[#525252]">Release</dt><dd className="m-0">{sel.blocking ? 'Blocked while this fails' : 'Not blocked by this'}</dd>
       </dl>
       <div>{[...sel.lines.filter(l => !l.ok), ...sel.lines.filter(l => l.ok)].map((l: GateLine, i) => <div key={i} className="flex py-2 border-t border-[#e0e0e0]"><Mark ok={l.ok} blocking={sel.blocking} /><div className="min-w-0 flex-1 break-words"><div>{l.name}</div>{l.detail && <Detail text={String(l.detail)} />}</div></div>)}</div>
     </div>
   ) : limiting ? (
     <Thresholds key={product} limits={limits} busy={record.isPending} error={record.error ? String((record.error as any).message) : undefined} onSave={(values, done) => record.mutate({ product, kind: 'config', values }, { onSuccess: done })} />
-  ) : (
-    <div className="space-y-4 text-[14px] text-[#161616]">
-      {g.lastRun ? <div>{fmtTime(g.lastRun.at)} by {g.lastRun.by}<div className="text-[#525252]">{g.passed} of {g.checks} lines pass{g.lastRun.rerun?.length ? `. Checked again: ${g.lastRun.rerun.join(', ')}` : g.stale ? '' : '. Nothing had changed, the results were kept'}</div></div> : <div>No check has run for {product}</div>}
-      {g.lastRun && changed.length > 0 && <div><h3 className="m-0 mb-1 text-[14px] font-semibold">Changed since then</h3>{changed.map(a => <div key={a.id} className="break-words">{a.name}</div>)}</div>}
-      {g.submitted && <div className="text-[#525252]">Submitted {fmtTime(g.submitted)}</div>}
-      {artifacts.length > 0 && <div><h3 className="m-0 mb-1 text-[14px] font-semibold">In this release</h3><ul className="m-0 p-0 list-none border-t border-[#e0e0e0]">{artifacts.map(a => (
-        <li key={a.id} className="py-1.5 border-b border-[#e0e0e0] break-words">{a.name} <span className="text-[13px] text-[#525252]">{KIND[a.type] || a.type}{a.pin != null ? `, pinned v${a.pin}` : ''}</span>{a.type === 'scorecard' && <> · <Link href={`/p/${projectId}/scorecards?id=${a.id}`} className="text-[#0f62fe] hover:underline">Contract</Link></>}</li>))}</ul></div>}
-    </div>
-  );
+  ) : null;
+  const inRelease = artifacts.length > 0 && (
+    <details className="group mt-4"><summary className={fold}><ChevronRight aria-hidden className="h-4 w-4 group-open:rotate-90" />In this release, {artifacts.length}</summary>
+      <Table search={false} head={['Name', { label: 'Type', width: '24%' }, { label: 'Changed since checked', width: '24%' }]}>
+        {artifacts.map(a => <tr key={a.id}><Td className={cell}>{placeOf(a.id, a.type, a.name)}{a.pin != null && <div className="text-[13px] text-[#525252]">pinned v{a.pin}</div>}</Td><Td>{KIND[a.type] || a.type}</Td><Td>{g?.lastRun ? (a.changed ? 'Yes' : 'No') : '—'}</Td></tr>)}
+      </Table></details>);
 
   return (
     <div className="page-pad">
@@ -136,29 +141,28 @@ export default function GoLivePage() {
           {g?.ready && !g.stale && <Link href={`/p/${projectId}/releases`} className="h-9 rounded px-3.5 inline-flex items-center border border-[#c6c6c6] bg-white text-[13px] text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">Promote in Releases</Link>}
           {products.length > 0 && <div className="w-[240px]" role="group" aria-label="Product release"><Dropdown id="gl-product" value={product} onChange={p => { setForm(null); run.reset(); record.reset(); at.set({ product: p, check: null, team: null, show: null }); }} options={products.map(p => ({ value: p, label: p, hint: stateOf(p) }))} /></div>}
         </>}
-        more={[{ label: 'Run everything again', hidden: !g?.lastRun || !mayRun, disabled: busy, onClick: () => startRun(true) }, { label: 'Download evidence', hidden: !product, disabled: evidence.isPending, onClick: () => evidence.mutate() }, { label: 'Thresholds', hidden: !mayLimit, onClick: () => { setForm(null); record.reset(); at.set({ show: 'thresholds', check: null }); } }, { label: 'Releases', href: `/p/${projectId}/releases` }]}
-        primary={product && mayRun ? <Btn disabled={busy} onClick={() => startRun(false)}>{runLabel}</Btn> : undefined} />
+        more={[{ label: 'Run everything again', hidden: !g?.lastRun, disabled: busy, onClick: () => startRun(true) }, { label: 'Download evidence', hidden: !product, disabled: evidence.isPending, onClick: () => evidence.mutate() }, { label: 'Thresholds', hidden: !mayLimit, onClick: () => { setForm(null); record.reset(); at.set({ show: 'thresholds', check: null }); } }, { label: 'Releases', href: `/p/${projectId}/releases` }]}
+        primary={product ? <Btn disabled={busy} onClick={() => startRun(false)}>{runLabel}</Btn> : undefined} />
       {err && !((recording || limiting) && record.error) && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
       {topicsRead && (namesRead || !releases) && !topicsErr && !product ? (
         <Empty boxed action={seesAny(perms, ['products']) && <Link href={`/p/${projectId}/topics`} className="h-9 rounded px-3.5 inline-flex items-center border border-[#c6c6c6] bg-white text-[13px] text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">Open products</Link>}>{seesAny(perms, ['products', 'release']) ? 'No product with a product release in this project yet' : 'Your team cannot view the products of this project'}</Empty>
       ) : !g ? (loadErr || topicsErr ? null : <div className="space-y-px" aria-busy="true">{[0, 1, 2, 3, 4].map(i => <div key={i} className="h-10 bg-white" />)}</div>) : (
-        <WorkArea width={limiting ? 400 : 360} asideTitle={sel ? sel.suite : limiting ? 'Thresholds' : 'Last check'} asideKey={sel?.key || (limiting ? 'thresholds' : undefined)} onClose={sel || limiting ? () => { setForm(null); at.set({ check: null, show: null }); } : undefined} closable={sel || limiting ? undefined : 'gate'} aside={aside}>
+        <WorkArea width={limiting ? 400 : 360} asideTitle={sel ? sel.suite : limiting ? 'Thresholds' : undefined} asideKey={sel?.key || (limiting ? 'thresholds' : undefined)} onClose={() => { setForm(null); at.set({ check: null, show: null }); }} aside={aside}>
           {!results.length ? (
-            <Empty boxed>{busy ? `Checking ${product}` : `Nothing checked yet for ${product}`}</Empty>
+            <><Empty boxed>{busy ? `Checking ${product}` : `Nothing is checked yet for ${product}`}</Empty>{inRelease}</>
           ) : (<>
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-              <h2 className="m-0 min-w-0 truncate text-[16px] text-[#161616]">{failing ? `${failing} of ${shown.length} checks fail` : `All ${shown.length} checks pass`}</h2>
-              <div className="w-[220px]" role="group" aria-label="Team"><Dropdown id="gl-team" value={team} onChange={v => at.set({ team: v })} options={[{ value: '', label: 'All teams' }, ...teams.map(t => { const n = results.filter(r => r.team === t && r.blocking && !r.ok).length; return { value: t, label: t, hint: n ? `${n} to fix` : undefined }; })]} /></div>
+            <div className="mb-4 flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+              <div className="min-w-0"><h2 className="m-0 text-[16px] text-[#161616]">{stops ? `${stops} of ${shown.length} checks stop the release` : team || failed.length ? `Nothing${team ? ` of ${team}` : ''} stops the release` : `All ${shown.length} checks pass`}</h2>
+                {checkedLine && <div className="mt-1 text-[13px] text-[#525252] break-words">{checkedLine}</div>}
+                {changed.length > 0 && <div className="mt-1 text-[13px] text-[#525252] break-words">Changed since then: {changed.map(a => a.name).join(', ')}</div>}</div>
+              {teams.length > 1 && <div className="w-[220px]" role="group" aria-label="Team"><Dropdown id="gl-team" value={team} onChange={v => at.set({ team: v })} options={[{ value: '', label: 'All teams' }, ...teams.map(t => { const n = results.filter(r => r.team === t && r.blocking && !r.ok).length; return { value: t, label: t, hint: n ? `${n} to fix` : undefined }; })]} /></div>}
             </div>
-            {groups.length > 0 && <Table search={false} head={head('What is wrong')}>
-              {groups.flatMap(x => [
-                <tr key={`t:${x.team}`} className="bg-[#f4f4f4]"><td colSpan={one ? 3 : 4} className="h-8 px-4 border-b border-[#e0e0e0]"><span className="font-semibold">{x.team}</span> <span className="text-[#525252] tabular-nums">{x.checks.length}{x.mine ? ', your team' : ''}</span></td></tr>,
-                ...x.checks.map(row)])}
-            </Table>}
-            {passed.length > 0 && <details className="group mt-4" open={!groups.length || undefined}>
-              <summary className="h-10 flex items-center gap-2 cursor-pointer text-[14px] text-[#0f62fe]"><ChevronRight aria-hidden className="h-4 w-4 group-open:rotate-90" />Passed, {passed.length}</summary>
-              <Table search={false} head={head('Result')}>{passed.map(row)}</Table>
+            {failed.length > 0 && <Table search={false} head={head('What is wrong', 'Who fixes it')}>{failed.map(row)}</Table>}
+            {passed.length > 0 && <details className="group mt-4" open={!failed.length || undefined}>
+              <summary className={fold}><ChevronRight aria-hidden className="h-4 w-4 group-open:rotate-90" />Passed, {passed.length}</summary>
+              <Table search={false} head={head('Check', 'Team')}>{passed.map(row)}</Table>
             </details>}
+            {inRelease}
           </>)}
         </WorkArea>)}
     </div>

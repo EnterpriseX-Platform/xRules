@@ -1,7 +1,7 @@
 'use client';
 // Live decisions: one product against a baseline (an earlier period, or what the test cases or latest backtest expect).
-// First the measures; then what moved most, on the right, and the distribution of the one chosen, on the left. Outcomes and
-// the seven days of all flows are tabs. What is chosen lives in the address (lib/monitor: readLive).
+// First approval rate and score, now beside before; then what moved most, with the distribution of the one chosen beside the
+// list; then both over time. Outcomes and the seven days of all flows are tabs. What is chosen lives in the address (lib/monitor: readLive).
 // Every number comes from hourly rollups on the server, so the page reads a few hundred rows at most.
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
@@ -13,7 +13,7 @@ import { lastTopic } from '@/lib/carry';
 import { toastChanged } from '@/lib/listRemove';
 import { pageBase } from '@/lib/project-switch';
 import { useCan } from '@/lib/perms';
-import { liveQuery, movedMost, psiWord, readLive, tracesHref, type LiveView, type Moved } from '@/lib/monitor';
+import { liveQuery, middleBand, movedMost, psiWord, readLive, tracesHref, type LiveView, type Moved } from '@/lib/monitor';
 import { PageHead, Table, Td, Tag, Btn, Panel, Input, Modal, Notice, TextArea, pct, fmtTime } from '@/components/pipeline/ui';
 import { Empty, WorkArea } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
@@ -32,6 +32,8 @@ const rel = (a: number | null | undefined, b: number | null | undefined) => (a =
 const local = (iso: string) => { const d = new Date(iso); return isNaN(+d) ? '' : new Date(+d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16); };
 const fmtHour = (s: string) => new Date(s).toLocaleString(appLocale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const TONE = { 'No baseline': 'gray', Stable: 'green', Watch: 'orange', Shifted: 'red' } as const;
+const small = 'text-[12.5px] leading-[18px] text-[#525252]';
+const TOP = 8;     // rows of "What moved most" before Show all
 const Reading = ({ v }: { v: number | null }) => <Tag tone={TONE[psiWord(v)]}>{psiWord(v)}</Tag>;
 
 export default function DecisionsPage() {
@@ -39,10 +41,10 @@ export default function DecisionsPage() {
   const sp = useSearchParams(); const router = useRouter(); const qc = useQueryClient(); const base = pageBase(projectId);
   const query = sp?.toString() || ''; const v = useMemo(() => readLive(new URLSearchParams(query)), [query]);
   const go = (patch: Partial<LiveView>) => router.replace(`${base}/monitor/decisions?${liveQuery({ ...v, topic, ...patch })}`, { scroll: false });
-  const { data: topics } = useQuery({ queryKey: ['dm-topics', projectId], queryFn: () => api.get<any[]>(`/platform/monitor/live/topics?project_id=${projectId}`) });
+  const { data: topics, error: topicsErr } = useQuery({ queryKey: ['dm-topics', projectId], queryFn: () => api.get<any[]>(`/platform/monitor/live/topics?project_id=${projectId}`) });
   // arriving from the menu: the product last opened in this project, when it has live decisions
   const topic: string = v.topic || topics?.find(t => t.id === lastTopic(projectId))?.id || topics?.[0]?.id || '';
-  const [tick, setTick] = useState(0); const [settings, setSettings] = useState(false);
+  const [tick, setTick] = useState(0); const [settings, setSettings] = useState(false); const [all, setAll] = useState(false);
   const win = useMemo(() => {
     if (v.range === 'custom') return { from: v.from, to: v.to };
     const to = new Date(); return { from: new Date(+to - RANGES.find(r => r[0] === v.range)![2] * 3600_000).toISOString(), to: to.toISOString() };
@@ -50,13 +52,16 @@ export default function DecisionsPage() {
   const against = v.baseline === 'custom' && v.baseFrom && v.baseTo ? { base_from: v.baseFrom, base_to: v.baseTo } : null;
   const qs = new URLSearchParams({ topic, from: win.from, to: win.to, baseline: v.baseline === 'custom' && !against ? 'previous' : v.baseline, ...(against || {}) }).toString();
   const { data: d, error } = useQuery({ queryKey: ['dm-live', qs], queryFn: () => api.get<any>(`/platform/monitor/live?${qs}`), enabled: !!topic && v.tab !== 'flows', placeholderData: p => p });
-  const { data: flows } = useQuery({ queryKey: ['mon-dec', projectId], queryFn: () => api.get<any>(`/platform/monitor/decisions?project_id=${projectId}&hours=168`), enabled: v.tab === 'flows' });
+  const { data: flows, error: flowsErr } = useQuery({ queryKey: ['mon-dec', projectId], queryFn: () => api.get<any>(`/platform/monitor/decisions?project_id=${projectId}&hours=168`), enabled: v.tab === 'flows' });
   const refresh = useMutation({ mutationFn: () => api.post('/platform/monitor/live/rollup').catch(() => null), onSuccess: () => { setTick(x => x + 1); qc.invalidateQueries({ queryKey: ['dm-topics', projectId] }); } });
 
   // the settings belong to the product: the server asks for the right to change it
   const can = useCan({ projectId: projectId?.startsWith('_') ? undefined : projectId });
   const maySet = !!d && can('products', 'edit', { projectId: d.topic.projectId || undefined, product: d.topic.product, topicId: d.topic.id });
   const moved: Moved[] = d ? movedMost(d) : []; const chosen = moved.find(m => m.key === v.item) || moved[0];
+  const every = all || moved.findIndex(m => m.key === v.item) >= TOP;
+  const quiet = !!d && !d.current.n && !d.baseline?.n;
+  const failed = v.tab === 'flows' ? flowsErr : error || topicsErr;
   const pickRange = (r: string) => go(r === 'custom' ? { range: r, from: win.from, to: win.to } : { range: r, from: '', to: '' });
   const pickBase = (b: string) => { const len = +new Date(win.to) - +new Date(win.from); go(b === 'custom' ? { baseline: b, baseFrom: new Date(+new Date(win.from) - len).toISOString(), baseTo: win.from } : { baseline: b, baseFrom: '', baseTo: '' }); };
   // an emptied date keeps the one before it
@@ -66,6 +71,7 @@ export default function DecisionsPage() {
       <PageHead title="Live decisions" tab={v.tab} onTab={tab => go({ tab })} tabs={[{ key: 'now', label: 'Compared' }, { key: 'outcomes', label: 'Outcomes' }, { key: 'flows', label: 'All decisions, 7 days' }]}
         actions={d && v.tab !== 'flows' && <Link href={tracesHref(base, { ...win, topic: d.topic.name })} className="h-9 rounded px-3.5 inline-flex items-center border border-[#c6c6c6] bg-white text-[13px] text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">See these decisions</Link>}
         more={[{ label: 'Refresh', onClick: () => refresh.mutate(), disabled: refresh.isPending }, { label: 'Monitoring settings', onClick: () => setSettings(true), hidden: !maySet || v.tab === 'flows' }]} />
+      {failed && <div className="mb-4"><Notice kind="error">{String((failed as any).message || failed)}</Notice></div>}
       {v.tab === 'flows' ? (
         <Table head={['Product', { label: 'Decisions', right: true }, { label: 'Failed', right: true }, { label: 'Average time', right: true }]} empty={flows && !flows.byProduct?.length ? <Empty>No decisions in these 7 days</Empty> : flows ? null : <></>}>
           {(flows?.byProduct || []).map((a: any) => <tr key={a.product || '-'}><Td>{a.product || 'Not tied to a product'}</Td><Td className="text-right">{a.n.toLocaleString()}</Td><Td className="text-right">{a.failed} ({pct(a.failed, a.n)}%)</Td><Td className="text-right">{a.avg_ms ?? '—'} ms</Td></tr>)}
@@ -73,35 +79,36 @@ export default function DecisionsPage() {
       ) : topics && !topics.length ? <Empty boxed action={<Btn kind="tertiary" onClick={() => router.push(base ? `${base}/topics` : '/projects')}>{base ? 'Open products' : 'Open projects'}</Btn>}>No products in this project</Empty> : <>
         <div className="flex flex-wrap items-center gap-2 mb-4 text-[14px]">
           <label htmlFor="dm-topic" className="sr-only">Product</label><div className="flex-1 min-w-[240px] max-w-[440px]">
-            <Dropdown id="dm-topic" value={topic} onChange={t => go({ topic: t, item: '' })} placeholder="Choose a product" options={(topics || []).map(x => ({ value: x.id, label: x.product ? `${x.product} · ${x.name}` : x.name, hint: x.decisions30d ? `${n0(x.decisions30d)} in 30 days` : 'no live decisions' }))} /></div>
+            <Dropdown id="dm-topic" value={topic} onChange={t => { setAll(false); go({ topic: t, item: '' }); }} placeholder="Choose a product" options={(topics || []).map(x => ({ value: x.id, label: x.product ? `${x.product} · ${x.name}` : x.name, hint: x.decisions30d ? `${n0(x.decisions30d)} in 30 days` : 'no live decisions' }))} /></div>
           <label htmlFor="dm-range" className="sr-only">Period</label><div className="w-44"><Dropdown id="dm-range" value={v.range} onChange={pickRange} options={[...RANGES.map(r => ({ value: r[0], label: r[1] })), { value: 'custom', label: 'From … to …' }]} /></div>
-          <div className="flex items-center gap-2"><label htmlFor="dm-base" className="px-1 whitespace-nowrap text-[#525252]">compared with</label><div className="w-72"><Dropdown id="dm-base" value={v.baseline} onChange={pickBase} options={BASELINES} /></div></div>
+          <div className="flex items-center gap-2"><label htmlFor="dm-base" className="px-1 whitespace-nowrap text-[#525252]">compared with</label><div className="w-64"><Dropdown id="dm-base" value={v.baseline} onChange={pickBase} options={BASELINES} /></div></div>
         </div>
         {(v.range === 'custom' || v.baseline === 'custom') && (
           <div className="flex flex-wrap gap-x-6 gap-y-2 mb-4 text-[14px]">
             {v.range === 'custom' && <div className="flex flex-wrap gap-2 items-center"><label htmlFor="dm-from">Period</label>{time('from', v.from, from => go({ from }))}<label htmlFor="dm-to">to</label>{time('to', v.to, to => go({ to }))}</div>}
-            {v.baseline === 'custom' && <div className="flex flex-wrap gap-2 items-center"><label htmlFor="dm-bfrom">Baseline</label>{time('bfrom', v.baseFrom || win.from, baseFrom => go({ baseFrom }))}<label htmlFor="dm-bto">to</label>{time('bto', v.baseTo || win.to, baseTo => go({ baseTo }))}</div>}
+            {v.baseline === 'custom' && <div className="flex flex-wrap gap-2 items-center"><label htmlFor="dm-bfrom">Before</label>{time('bfrom', v.baseFrom || win.from, baseFrom => go({ baseFrom }))}<label htmlFor="dm-bto">to</label>{time('bto', v.baseTo || win.to, baseTo => go({ baseTo }))}</div>}
           </div>)}
-        {error && <div className="mb-4"><Notice kind="error">{String((error as any).message || error)}</Notice></div>}
-        {d && v.tab === 'now' && <>
-          <Measures d={d} />
-          <div className="mt-4"><WorkArea width={400} closable="live-moved" asideTitle="Moved most" asideFlush aside={
-            <ul>{moved.map(m => (
-              <li key={m.key} className="border-b border-[#e0e0e0]"><button type="button" aria-current={m.key === chosen?.key ? 'true' : undefined} onClick={() => go({ item: m.key })} className={`w-full px-4 py-2 text-left text-[14px] ${m.key === chosen?.key ? 'bg-[#e0e0e0]' : 'hover:bg-[#f4f4f4]'}`}>
-                <span className="flex items-center justify-between gap-3"><span className="min-w-0 truncate" title={m.name}>{m.name}</span><span className="shrink-0 tabular-nums">{m.kind === 'Reason' ? pts(m.top?.curShare, m.top?.baseShare) : <Reading v={m.index} />}</span></span>
-                <span className="block text-[12px] text-[#525252] truncate tabular-nums">{m.kind}{m.index !== null && ` · ${m.kind === 'Score' ? 'PSI' : 'CSI'} ${m.index.toFixed(3)}`}{m.top && ` · ${m.kind === 'Reason' ? '' : `${m.top.label}: `}${p1(m.top.baseShare)} to ${p1(m.top.curShare)}`}</span>
-              </button></li>))}
-              {!moved.length && <li><Empty>No score, input field or reason is counted yet</Empty></li>}</ul>}>
-            <div className="space-y-4">
-              {!d.score.field && <Notice><span className="flex flex-wrap items-center justify-between gap-2">The score of this product is not chosen, so it is not compared.{maySet && <button type="button" className="text-[#0f62fe] hover:underline" onClick={() => setSettings(true)}>Choose the score</button>}</span></Notice>}
-              {chosen && <Chosen d={d} item={chosen} href={tracesHref(base, { ...win, topic: d.topic.name, item: chosen.key })} onPick={item => go({ item })} />}
-              <div className="grid grid-cols-1 2xl:grid-cols-2 gap-4">
-                <Panel title={<h2>Decisions over time</h2>}><HourBars rows={d.series} /></Panel>
-                <Panel title={<h2>Approval rate over time</h2>}><RateLine rows={d.series} base={d.baseline?.approvalRate ?? null} /></Panel>
-              </div>
+        {!d && !failed && <div className="h-64 bg-white" aria-busy="true" />}
+        {d && v.tab === 'now' && (quiet ? <Empty boxed>No decisions in this period or the one before</Empty> : <>
+          <Measures d={d} onSettings={maySet ? () => setSettings(true) : undefined} />
+          <div className="mt-6"><WorkArea width={400} asideTitle={chosen?.name} asideKey={v.item || undefined} aside={chosen && <Chosen d={d} item={chosen} href={tracesHref(base, { ...win, topic: d.topic.name, item: chosen.key })} />}>
+            <h2 className="text-[16px] mb-2">What moved most</h2>
+            <Table search={every && moved.length > 8} head={[{ label: 'Name' }, { label: 'Now', right: true, width: '92px' }, { label: 'Before', right: true, width: '92px' }, { label: 'Change', right: true, width: '110px' }, { label: 'State', width: '110px' }]} empty={moved.length ? null : <Empty>No score, input field or reason is counted yet</Empty>}>
+              {(every ? moved : moved.slice(0, TOP)).map(m => (
+                <tr key={m.key} aria-current={m.key === chosen?.key ? 'true' : undefined} className="cursor-pointer hover:bg-[#f4f4f4]" onClick={e => { if (!(e.target as HTMLElement).closest('button')) go({ item: m.key }); }}>
+                  <Td className="!whitespace-normal py-2 leading-5"><button type="button" className="text-left text-[#0f62fe] hover:underline break-words" onClick={() => go({ item: m.key })}>{m.name}</button>
+                    <div className={small}>{[m.kind === 'Input' ? 'Data sent in' : m.kind, m.kind !== 'Reason' && m.top?.label].filter(Boolean).join(' · ')}</div></Td>
+                  <Td className="text-right">{p1(m.top?.curShare)}</Td><Td className="text-right">{p1(m.top?.baseShare)}</Td><Td className="text-right">{pts(m.top?.curShare, m.top?.baseShare)}</Td>
+                  <Td>{m.kind === 'Reason' ? '—' : <Reading v={m.index} />}</Td>
+                </tr>))}
+            </Table>
+            {!every && moved.length > TOP && <button type="button" className="mt-2 h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setAll(true)}>Show all {moved.length}</button>}
+            <div className="grid grid-cols-1 2xl:grid-cols-2 gap-4 mt-6">
+              <Panel title={<h2>Approval rate over time</h2>}><RateLine rows={d.series} base={d.baseline?.approvalRate ?? null} /></Panel>
+              <Panel title={<h2>Decisions over time</h2>}><HourBars rows={d.series} /></Panel>
             </div>
           </WorkArea></div>
-        </>}
+        </>)}
         {d && v.tab === 'outcomes' && <>
           <div className="text-[14px] mb-2">{d.outcomes.received ? <>Bad rate {p1(d.outcomes.badRate)} on {n0(d.outcomes.received)} outcomes · expected {p1(d.outcomes.expected)}{d.outcomes.expected !== null && d.outcomes.badRate !== null ? ` · ${pts(d.outcomes.badRate, d.outcomes.expected)}` : ''}</> : <>No outcomes yet for decisions in this period</>}</div>
           <Table head={['Score band', ...['Decisions', 'Outcomes', 'Bad', 'Bad rate', 'Expected', 'Gap'].map(label => ({ label, right: true }))]}>
@@ -114,32 +121,42 @@ export default function DecisionsPage() {
   );
 }
 
-/** The measures side by side, so the baseline and the change stand right under each figure. */
-function Measures({ d }: { d: any }) {
-  const c = d.current, b = d.baseline; const right = (label: string) => ({ label, right: true });
-  const row = (name: React.ReactNode, cells: React.ReactNode[]) => <tr><Td className="!whitespace-normal">{name}</Td>{cells.map((x, i) => <Td key={i} className="text-right">{x}</Td>)}</tr>;
-  return (
-    <Table search={false} head={['Period', right('Decisions'), right('Approval rate'), right(`Average limit${d.profile.limitField ? ` (${d.profile.limitField})` : ''}`), right('Errors'), right(`Score PSI${d.score.field ? ` (${d.score.field})` : ''}`)]}>
-      {row(`${fmtTime(d.window.from)} to ${fmtTime(d.window.to)}`, [n0(c.n), p1(c.approvalRate), n0(c.avgLimit), `${n0(c.errors)} (${pct(c.errors, c.n)}%)`, d.score.psi === null ? '—' : d.score.psi.toFixed(3)])}
-      {row(b ? (b.from ? `${fmtTime(b.from)} to ${fmtTime(b.to)}` : b.label) : 'Nothing to compare with yet', b ? [n0(b.n), p1(b.approvalRate), n0(b.avgLimit), `${n0(b.errors)} (${pct(b.errors, b.n)}%)`, ''] : ['—', '—', '—', '—', ''])}
-      {row('Change', [b?.from ? rel(c.n, b.n) : '—', pts(c.approvalRate, b?.approvalRate), rel(c.avgLimit, b?.avgLimit), '', <Reading key="psi" v={d.score.psi} />])}
+/** One measure per row: now, before, and how far apart they are. The two periods are named once, above. */
+function Measures({ d, onSettings }: { d: any; onSettings?: () => void }) {
+  const c = d.current, b = d.baseline; const errors = (x: any) => (x ? `${n0(x.errors)} (${pct(x.errors, x.n)}%)` : '—'); const share = (x: any) => (x?.n ? x.errors / x.n : null);
+  const row = (name: string, sub: string | null, now: React.ReactNode, before: React.ReactNode, change: React.ReactNode, strong = false) => (
+    <tr><Td className="!whitespace-normal py-2 leading-5"><span className={strong ? 'font-semibold' : ''}>{name}</span>{sub && <div className={small}>{sub}</div>}</Td>
+      <Td className={`text-right ${strong ? 'font-semibold' : ''}`}>{now}</Td><Td className="text-right">{before}</Td><Td className="text-right">{change}</Td></tr>);
+  const span = (x: { from: string; to: string }) => `${fmtTime(x.from)} to ${fmtTime(x.to)}`;
+  return (<>
+    <p className="mb-2 text-[13px] text-[#525252]">Now: {span(d.window)} · {b ? `Before: ${b.from ? span(b) : b.label}` : 'Nothing to compare with yet'}</p>
+    <Table search={false} head={['Measure', { label: 'Now', right: true, width: '22%' }, { label: 'Before', right: true, width: '22%' }, { label: 'Change', right: true, width: '24%' }]}>
+      {row('Approval rate', null, p1(c.approvalRate), p1(b?.approvalRate), pts(c.approvalRate, b?.approvalRate), true)}
+      {d.score.field ? row('Score', `${d.score.field}, middle band`, middleBand(d.score.rows, 'curShare') || '—', b ? middleBand(d.score.rows, 'baseShare') || '—' : '—',
+          <span className="inline-flex items-center justify-end gap-3">{d.score.psi !== null && <span>PSI {d.score.psi.toFixed(3)}</span>}<Reading v={d.score.psi} /></span>, true)
+        : row('Score', null, onSettings ? <button type="button" className="text-[#0f62fe] hover:underline" onClick={onSettings}>Choose the score</button> : 'Not chosen', '—', '—', false)}
+      {row('Decisions', null, n0(c.n), n0(b?.n), b?.from ? rel(c.n, b.n) : '—')}
+      {row('Average limit', d.profile.limitField || null, n0(c.avgLimit), n0(b?.avgLimit), rel(c.avgLimit, b?.avgLimit))}
+      {row('Errors', null, errors(c), errors(b), pts(share(c), share(b)))}
     </Table>
-  );
+  </>);
 }
 
-/** What was chosen on the right: the bands of a score or an input field, or all reasons with the chosen one marked. */
-function Chosen({ d, item, href, onPick }: { d: any; item: Moved; href: string; onPick: (key: string) => void }) {
-  if (item.kind !== 'Reason') return (
-    <section><h2 className="text-[16px] mb-2">{item.name}</h2><Dist rows={item.kind === 'Score' ? d.score.rows : d.fields.find((f: any) => `field:${f.field}` === item.key)?.rows || []} hasBase={!!d.baseline} /></section>);
-  // the 25 most frequent, and the chosen one when it is a rarer one
-  const rows = d.reasons.filter((r: any, i: number) => i < 25 || `reason:${r.key}` === item.key);
+/** What was chosen in the list: the bands of a score or an input field, or how often a reason was given. */
+function Chosen({ d, item, href }: { d: any; item: Moved; href: string }) {
+  if (item.kind !== 'Reason') return <>
+    {item.index !== null && <p className="mb-3 text-[13px] text-[#525252]">{item.kind === 'Score' ? 'PSI' : 'CSI'} {item.index.toFixed(3)}</p>}
+    <Dist rows={item.kind === 'Score' ? d.score.rows : d.fields.find((f: any) => `field:${f.field}` === item.key)?.rows || []} hasBase={!!d.baseline} /></>;
+  const r = d.reasons.find((x: any) => `reason:${x.key}` === item.key);
   return (
-    <section>
-      <div className="flex items-baseline justify-between gap-4 mb-2"><h2 className="text-[16px]">Reason codes</h2><Link href={href} className="text-[14px] text-[#0f62fe]">See the decisions with {item.name}</Link></div>
-      <Table search={false} head={['Reason', { label: 'Decisions', right: true }, { label: 'Share', right: true }, { label: 'Baseline', right: true }, { label: 'Change', right: true }]}>
-        {rows.map((r: any) => { const key = `reason:${r.key}`; return <tr key={r.key} aria-current={key === item.key ? 'true' : undefined}><Td className="!whitespace-normal"><button type="button" className="text-left text-[#0f62fe] hover:underline" onClick={() => onPick(key)}>{r.label}</button></Td><Td className="text-right">{n0(r.cur)}</Td><Td className="text-right">{p1(r.curShare)}</Td><Td className="text-right">{p1(r.baseShare)}</Td><Td className="text-right">{pts(r.curShare, r.baseShare)}</Td></tr>; })}
-      </Table>
-    </section>
+    <div className="text-[14px] space-y-4">
+      <dl className="m-0 grid grid-cols-[96px_minmax(0,1fr)] gap-y-1.5 tabular-nums">
+        <dt className="text-[#525252]">Now</dt><dd className="m-0">{n0(r?.cur)} decisions, {p1(r?.curShare)}</dd>
+        <dt className="text-[#525252]">Before</dt><dd className="m-0">{d.baseline ? `${n0(r?.base)} decisions, ${p1(r?.baseShare)}` : '—'}</dd>
+        <dt className="text-[#525252]">Change</dt><dd className="m-0">{pts(r?.curShare, r?.baseShare)}</dd>
+      </dl>
+      <Link href={href} className="text-[#0f62fe]">See the decisions with this reason</Link>
+    </div>
   );
 }
 
@@ -148,13 +165,13 @@ function Dist({ rows, hasBase }: { rows: any[]; hasBase: boolean }) {
   const max = Math.max(0.0001, ...rows.map(r => Math.max(r.curShare || 0, r.baseShare || 0)));
   return (
     <div className="bg-white border border-[#e0e0e0]">
-      <div className="grid grid-cols-[160px_minmax(0,1fr)_90px] px-4 h-10 items-center text-[12px] font-semibold text-[#525252] bg-[#f4f4f4]"><span>Band</span><span>Share of decisions {hasBase && <span className="font-normal">· upper bar this period, lower bar (outlined) baseline</span>}</span><span className="text-right">Change</span></div>
+      <div className="grid grid-cols-[96px_minmax(0,1fr)_72px] px-3 h-10 items-center text-[12px] font-semibold text-[#525252] bg-[#f4f4f4]"><span>Band</span><span>Share of decisions</span><span className="text-right">Change</span></div>
       {rows.map(r => (
-        <div key={r.key} className="grid grid-cols-[160px_minmax(0,1fr)_90px] px-4 py-2 border-t border-[#e0e0e0] items-center text-[13px]">
-          <span className="truncate pr-2">{r.label}</span>
+        <div key={r.key} className="grid grid-cols-[96px_minmax(0,1fr)_72px] px-3 py-2 border-t border-[#e0e0e0] items-center text-[13px]">
+          <span className="pr-2 break-words">{r.label}</span>
           <div className="space-y-1">
-            <div className="flex items-center gap-2"><span className="w-12 text-[11px] text-[#525252]">Now</span><div className="h-3 bg-[#0f62fe]" style={{ width: `${((r.curShare || 0) / max) * 70}%` }} /><span className="tabular-nums">{p1(r.curShare)}</span></div>
-            {hasBase && <div className="flex items-center gap-2"><span className="w-12 text-[11px] text-[#525252]">Baseline</span><div className="h-3 border border-[#525252] bg-[repeating-linear-gradient(45deg,#e0e0e0_0,#e0e0e0_2px,#fff_2px,#fff_5px)]" style={{ width: `${((r.baseShare || 0) / max) * 70}%` }} /><span className="tabular-nums text-[#525252]">{p1(r.baseShare)}</span></div>}
+            <div className="flex items-center gap-2"><span className="w-10 shrink-0 text-[12px] text-[#525252]">Now</span><div className="h-3 bg-[#0f62fe]" style={{ width: `${((r.curShare || 0) / max) * 50}%` }} /><span className="tabular-nums">{p1(r.curShare)}</span></div>
+            {hasBase && <div className="flex items-center gap-2"><span className="w-10 shrink-0 text-[12px] text-[#525252]">Before</span><div className="h-3 border border-[#525252] bg-[repeating-linear-gradient(45deg,#e0e0e0_0,#e0e0e0_2px,#fff_2px,#fff_5px)]" style={{ width: `${((r.baseShare || 0) / max) * 50}%` }} /><span className="tabular-nums text-[#525252]">{p1(r.baseShare)}</span></div>}
           </div>
           <span className="text-right tabular-nums">{hasBase ? pts(r.curShare, r.baseShare) : ''}</span>
         </div>))}
@@ -183,7 +200,7 @@ function RateLine({ rows, base }: { rows: any[]; base: number | null }) {
   return (
     <svg viewBox={`0 0 ${W} ${H + B}`} className="w-full" role="img" aria-label="Approval rate over time">
       {[0, 0.5, 1].map(f => <g key={f}><line x1={L} x2={W} y1={y(f)} y2={y(f)} stroke="#e0e0e0" /><text x={L - 6} y={y(f) + 4} textAnchor="end" fontSize="11" fill="#525252">{f * 100}%</text></g>)}
-      {base !== null && <g><line x1={L} x2={W} y1={y(base)} y2={y(base)} stroke="#525252" strokeDasharray="5 4" /><text x={W - 4} y={y(base) - 4} textAnchor="end" fontSize="11" fill="#525252">Baseline {p1(base)}</text></g>}
+      {base !== null && <g><line x1={L} x2={W} y1={y(base)} y2={y(base)} stroke="#525252" strokeDasharray="5 4" /><text x={W - 4} y={y(base) - 4} textAnchor="end" fontSize="11" fill="#525252">Before {p1(base)}</text></g>}
       <polyline points={path} fill="none" stroke="#0f62fe" strokeWidth="2" />
       {rows.map((r, i) => r.approvalRate !== null && <circle key={r.hour} cx={L + i * bw + bw / 2} cy={y(r.approvalRate)} r="2.5" fill="#0f62fe"><title>{`${fmtHour(r.hour)}: ${p1(r.approvalRate)} of ${n0(r.n)}`}</title></circle>)}
       {axisHours(rows).map(a => a.label && <text key={a.i} x={L + a.i * bw} y={H + 15} fontSize="11" fill="#525252">{a.label}</text>)}

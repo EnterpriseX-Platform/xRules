@@ -1,6 +1,6 @@
 'use client';
 import { appLocale } from '@/lib/locale';
-import { Btn, Modal, PageHead, Table, Td } from '@/components/pipeline/ui';
+import { Btn, Modal, Notice, PageHead, Table, Td } from '@/components/pipeline/ui';
 import { Empty } from '@/components/ui/frame';
 
 import Link from 'next/link';
@@ -19,7 +19,7 @@ export default function ProjectsPage() {
   const router = useRouter();
   const [showCreate, setShowCreate] = useState(false);
 
-  const { data: projects = [], isLoading } = useQuery({
+  const { data: projects = [], isLoading, error } = useQuery({
     queryKey: ['projects'],
     queryFn: projectsApi.list,
   });
@@ -30,16 +30,17 @@ export default function ProjectsPage() {
 
   return (
     <PageContent>
-      <PageHead title="Projects" stats={isLoading ? undefined : [{ label: 'Total', value: projects.length }]} primary={<Btn onClick={() => setShowCreate(true)}>New project</Btn>}
+      <PageHead title="Projects" primary={<Btn onClick={() => setShowCreate(true)}>New project</Btn>}
         actions={[['/projects/templates', 'Start from a template'], ['/projects/import', 'Import rules']].map(([href, label]) => <Link key={href} href={href} className="h-9 px-3.5 rounded inline-flex items-center text-[13px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">{label}</Link>)} />
+      {(error || restore.error) && <div className="mb-4"><Notice kind="error">{String(((error || restore.error) as any).message)}</Notice></div>}
 
-      <Table head={['Project', { label: 'Rules', right: true }, 'Access', 'Your role']} empty={isLoading ? <></> : projects.length ? null : <Empty>No projects</Empty>}>
+      <Table head={['Project', { label: 'Rules', right: true }, 'Access', 'Your role']} empty={isLoading || error || projects.length ? null : <Empty>No projects yet</Empty>}>
         {projects.map((p: any) => (
           <tr key={p.id}>
-            <Td className="max-w-[480px]"><Link href={projectHome(p.id, perms)} title={p.name} className="block truncate text-[#0f62fe] hover:underline">{p.name}</Link>
+            <Td className="max-w-[480px]"><Link href={projectHome(p.id, perms)} className="block whitespace-normal break-words text-[#0f62fe] hover:underline">{p.name}</Link>
               {p.description && <div className="text-[12px] text-[#525252] truncate" title={p.description}>{p.description}</div>}</Td>
             <Td className="text-right">{p.ruleCount ?? '—'}</Td>
-            <Td>{p.visibility === 'PRIVATE' ? 'Private' : 'Tenant'}</Td>
+            <Td>{p.visibility === 'PRIVATE' ? 'Only its members' : 'Whole organization'}</Td>
             <Td>{p.myRole ? p.myRole[0] + p.myRole.slice(1).toLowerCase() : '—'}</Td>
           </tr>
         ))}
@@ -51,9 +52,9 @@ export default function ProjectsPage() {
           <h2 className="text-[16px] text-[#161616] mb-2">Deleted projects</h2>
           <Table head={['Project', 'Deleted', '']}>
             {(deleted as any[]).map((d: any) => (
-              <tr key={d.id}><Td className="max-w-[480px]"><div className="truncate" title={d.name}>{d.name}</div></Td>
+              <tr key={d.id}><Td className="max-w-[480px]"><div className="whitespace-normal break-words">{d.name}</div></Td>
                 <Td>{new Date(d.deletedAt).toLocaleString(appLocale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}{d.deletedBy ? ` by ${d.deletedBy}` : ''}</Td>
-                <Td className="text-right"><button type="button" className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" disabled={restore.isPending} onClick={() => restore.mutate(d.id)}>Restore</button></Td></tr>))}
+                <Td className="text-right"><button type="button" aria-label={`Restore ${d.name}`} className="h-8 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" disabled={restore.isPending} onClick={() => restore.mutate(d.id)}>Restore</button></Td></tr>))}
           </Table>
         </section>
       )}
@@ -72,13 +73,13 @@ function CreateProjectDialog({ onClose, onCreated }: { onClose: () => void; onCr
   });
 
   return (
-    <Modal title="New project" onClose={onClose} onSubmit={() => mut.mutate()} submitLabel={mut.isPending ? 'Creating' : 'Create'} submitDisabled={!name.trim() || mut.isPending} error={error}>
+    <Modal title="New project" onClose={onClose} onSubmit={() => mut.mutate()} submitLabel={mut.isPending ? 'Creating' : 'Create project'} submitDisabled={!name.trim() || mut.isPending} error={error}>
       <div>
         <label htmlFor="np-name" className="label-section block mb-1.5">Name</label>
         <input id="np-name" required className="input w-full" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
       </div>
       <div>
-        <label htmlFor="np-desc" className="label-section block mb-1.5">Description</label>
+        <label htmlFor="np-desc" className="label-section block mb-1.5">What it is for</label>
         <textarea id="np-desc" className="input w-full h-20 py-2" value={description} onChange={(e) => setDescription(e.target.value)} />
       </div>
     </Modal>

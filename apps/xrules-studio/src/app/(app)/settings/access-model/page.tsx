@@ -6,7 +6,7 @@ import { Suspense, useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import { PageContent } from '@/components/layout/AppShell';
-import { Panel, Btn, Input, Notice, Modal, Table, Tag, Td, fmtTime } from '@/components/pipeline/ui';
+import { Btn, Input, Notice, Modal, Table, Tag, Td, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { OrgTabs } from '@/components/layout/OrgTabs';
 import { Tick } from '@/components/settings/Tick';
@@ -25,7 +25,7 @@ function AccessModelPage() {
   const qc = useQueryClient();
   const { data: t } = useQuery({ queryKey: ['tenant'], queryFn: tenantApi.current });
   const admin = !!t && (t.role === 'OWNER' || t.role === 'ADMIN');
-  const { data } = useQuery({ queryKey: ['access'], queryFn: () => api.get<any>('/tenant/access') });
+  const { data, error } = useQuery({ queryKey: ['access'], queryFn: () => api.get<any>('/tenant/access') });
   const [m, setM] = useState<Model | null>(null);
   const [teams, setTeams] = useState<any[]>([]);
   const [saved, setSaved] = useState('');
@@ -35,7 +35,7 @@ function AccessModelPage() {
   useEffect(() => { if (data && !m) load(data); }, [data, m]);
   const save = useMutation({ mutationFn: () => api.post<any>('/tenant/access', { enabled: !!data.enabled, teams, model: m }),
     onSuccess: (out: any) => { qc.invalidateQueries({ queryKey: ['access'] }); qc.invalidateQueries({ queryKey: ['tenant'] }); load(out); } });
-  if (!data || !m) return <PageContent><OrgTabs title={t?.name} /></PageContent>;
+  if (!data || !m) return <PageContent><OrgTabs>{error && <Notice kind="error">{(error as any).message}</Notice>}</OrgTabs></PageContent>;
   const dirty = JSON.stringify({ mm: m, teams }) !== saved;
   const view = data.modelView || { areas: [], actions: [], capabilities: [] };
   const caps: { key: string; label: string }[] = view.capabilities || [];
@@ -104,27 +104,24 @@ function AccessModelPage() {
       {save.isSuccess && !dirty && <div className="mb-3"><Notice kind="success">Saved</Notice></div>}
       {overlaps.length > 0 && <div className="mb-3"><Notice kind="warning">Submit and approve in the same team: {overlaps.join('; ')}. One person could approve their own change; the no-self-approval rule still blocks it.</Notice></div>}
 
-      <div className="space-y-4">
-        <Panel title="Areas" actions={admin ? <Btn kind="ghost" onClick={() => setEdit({ kind: 'area', isNew: true, item: { key: '', label: '', description: '', base: 'products', members: noMembers() } })}>Add area</Btn> : undefined}>
+      <div className="space-y-8">
+        <section>
+          <div className="flex items-center justify-between gap-3 mb-2"><h2 className="text-[16px] text-[#161616]">Areas</h2>{admin && <Btn kind="ghost" onClick={() => setEdit({ kind: 'area', isNew: true, item: { key: '', label: '', description: '', base: 'products', members: noMembers() } })}>Add area</Btn>}</div>
           <Rows kind="area" rows={[...sysAreas, ...m.areas.map(a => ({ ...a, system: false }))]} admin={admin}
             detail={(a: Area) => a.system ? '' : `In place of ${sysLabel(a.base || 'products')} · ${holds(a)}`}
             onEdit={a => setEdit({ kind: 'area', isNew: false, item: { ...a, members: a.members || noMembers() } })}
             onRemove={a => setDel({ kind: 'area', item: a, used: usage('area', a.key) })} />
-        </Panel>
-        <Panel title="Actions" actions={admin ? <Btn kind="ghost" onClick={() => setEdit({ kind: 'action', isNew: true, item: { key: '', label: '', description: '', capabilities: [] } })}>Add action</Btn> : undefined}>
+        </section>
+        <section>
+          <div className="flex items-center justify-between gap-3 mb-2"><h2 className="text-[16px] text-[#161616]">Actions</h2>{admin && <Btn kind="ghost" onClick={() => setEdit({ kind: 'action', isNew: true, item: { key: '', label: '', description: '', capabilities: [] } })}>Add action</Btn>}</div>
           <Rows kind="action" rows={[...sysActions, ...m.actions.map(a => ({ ...a, system: false }))]} admin={admin}
             detail={(a: Action) => a.system ? '' : (a.capabilities || []).map(c => caps.find(x => x.key === c)?.label || c).join(', ')}
             onEdit={a => setEdit({ kind: 'action', isNew: false, item: { ...a } })}
             onRemove={a => setDel({ kind: 'action', item: a, used: usage('action', a.key) })} />
-        </Panel>
-        <Panel title="Fixed rules">
-          <ul className="text-[14px] text-[#525252] space-y-1">
-            <li>No one approves their own change.</li>
-            <li>Break-glass (System Administrator fix sessions) is set in Break-glass; an action here can only narrow who may enter.</li>
-          </ul>
-        </Panel>
+        </section>
         {(pending.length > 0 || m.removed.length > 0) && (
-          <Panel title="Removed">
+          <section>
+            <h2 className="text-[16px] text-[#161616] mb-2">Removed</h2>
             <Table search={false} head={[{ label: 'Label', width: '200px' }, 'Type', '']}>
               {[...pending.map((p: any) => (
                 <tr key={`p-${p.kind}-${p.item.key}`}>
@@ -138,7 +135,7 @@ function AccessModelPage() {
                 </tr>
               ))]}
             </Table>
-          </Panel>
+          </section>
         )}
       </div>
 
@@ -160,7 +157,7 @@ function AccessModelPage() {
           {del.used.length ? <>
             <div>In use:</div>
             <ul className="space-y-1">{del.used.map(u => <li key={u} className="text-[#525252]">{u}</li>)}</ul>
-            <div>{del.kind === 'area' ? 'Its resources go back to their system area and these team rights are dropped.' : 'These team rights are dropped and its capabilities go back to the system check.'}</div>
+            <div>{del.kind === 'area' ? 'What it holds goes back to the built-in area and these team rights are dropped.' : 'These team rights are dropped and what it allows is checked by the built-in actions again.'}</div>
           </> : <div>Not used by any team.</div>}
         </Modal>
       )}
@@ -172,16 +169,14 @@ function AccessModelPage() {
 function Rows({ rows, admin, detail, onEdit, onRemove, kind }: { kind: string; rows: any[]; admin: boolean; detail: (r: any) => string; onEdit: (r: any) => void; onRemove: (r: any) => void }) {
   return (
     <div data-testid={`model-${kind}s`}>
-      <Table search={false} head={[{ label: 'Label', width: '180px' }, { label: 'Key', width: '140px' }, 'Description', { label: '', width: '180px' }]}>
+      <Table search={false} head={[{ label: kind === 'area' ? 'Area' : 'Action', width: '220px' }, 'What it covers', { label: '', width: '170px' }]}>
         {rows.map(r => { const more = detail(r); return (
           <tr key={r.key}>
-            <Td>{r.label}</Td>
-            <Td mono className="text-[#525252]">{r.key}</Td>
-            <Td className="!whitespace-normal min-w-[240px] py-1.5 text-[#525252]">{r.description}{more && <div className="max-w-[340px] truncate text-[#161616]" title={more}>{more}</div>}</Td>
+            <Td>{r.label}<div className="text-[12px] leading-4 text-[#6f6f6f]"><span className="font-mono">{r.key}</span>{r.system ? ' · built in' : ''}</div></Td>
+            <Td className="!whitespace-normal min-w-[240px] py-1.5 text-[#525252]">{r.description}{more && <div className="max-w-[340px] break-words text-[#161616]">{more}</div>}</Td>
             <Td className="text-right">
-              {r.system && <span className="px-3 text-[#6f6f6f]">System</span>}
-              {admin && <button type="button" className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => onEdit(r)}>Edit</button>}
-              {admin && !r.system && <button type="button" className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => onRemove(r)}>Remove</button>}
+              {admin && <button type="button" aria-label={`Edit ${r.label}`} className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => onEdit(r)}>Edit</button>}
+              {admin && !r.system && <button type="button" aria-label={`Remove ${r.label}`} className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => onRemove(r)}>Remove</button>}
             </Td>
           </tr>); })}
       </Table>
@@ -220,11 +215,11 @@ function Editor({ edit, caps, sysAreas, res, products, nameOf, taken, onClose, o
   );
   const proj = (id: string) => res.projects.find((p: any) => p.id === id)?.name;
   return (
-    <Modal title={edit.isNew ? (area ? 'Add area' : 'Add action') : `Edit ${it.label}`} wide onClose={onClose} onSubmit={submit} error={err}>
+    <Modal title={edit.isNew ? (area ? 'Add area' : 'Add action') : `Edit ${it.label}`} wide onClose={onClose} onSubmit={submit} submitLabel={edit.isNew ? (area ? 'Add area' : 'Add action') : 'Change'} error={err}>
       <div className="grid md:grid-cols-2 gap-3">
         <Input label="Label" id="am-label" value={it.label} onChange={(v: string) => setIt({ ...it, label: v, ...(edit.isNew && !it._keyTouched ? { key: keyOf(v) } : {}) })} />
         {edit.isNew ? <Input label="Key" id="am-key" mono value={it.key} onChange={(v: string) => setIt({ ...it, key: v, _keyTouched: true })} />
-          : <div><div className="text-[12px] text-[#525252] mb-1.5">Key</div><div className="h-10 flex items-center font-mono text-[13px]">{it.key}{it.system ? ' · System' : ''}</div></div>}
+          : <div><div className="text-[12px] text-[#525252] mb-1.5">Key</div><div className="h-10 flex items-center font-mono text-[13px]">{it.key}{it.system ? ' · built in' : ''}</div></div>}
       </div>
       <Input label="Description" id="am-desc" value={it.description || ''} onChange={(v: string) => setIt({ ...it, description: v })} />
       {area && !it.system && <>

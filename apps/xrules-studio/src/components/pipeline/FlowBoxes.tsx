@@ -279,7 +279,7 @@ export function MoreSettings({ k, d, set, projectId, end }: { k: string; d: any;
       {k === 'dblookup' && <>
         <div className="space-y-1.5"><Lbl>Connection</Lbl><Dropdown value={d.connection} placeholder="Choose a connection" onChange={v => set({ connection: v })} options={connOpts} /></div>
         <div className="space-y-1.5"><Lbl>Query</Lbl>
-          <textarea className="w-full bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 py-2 font-mono text-[13px]" rows={4} aria-label="Query" value={d.sql || ''} placeholder="SELECT * FROM customers WHERE id = {{input.body.customerId}}" onChange={e => set({ sql: e.target.value })} /></div>
+          <textarea className="input !h-auto w-full py-2 font-mono text-[13px]" rows={4} aria-label="Query" value={d.sql || ''} placeholder="SELECT * FROM customers WHERE id = {{input.body.customerId}}" onChange={e => set({ sql: e.target.value })} /></div>
         <label className="flex items-center gap-2 text-[14px]"><input type="checkbox" checked={!!d.many} onChange={e => set({ many: e.target.checked })} /> Keep every row</label>
         {saveAs('found')}
       </>}

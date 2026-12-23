@@ -4,7 +4,7 @@ export const TERMS = {
   testCase: 'Test case',
   runTests: 'Run tests',
   simulation: 'Simulation',  // many historical cases, compares outcomes; not "what-if" / "replay"
-  submit: 'Submit for approval',
+  submit: 'Send for approval',
   approve: 'Approve',
   release: 'Release',        // the bundle that goes live; "Publish" means the same on screen
   goLive: 'Go live',

@@ -66,60 +66,58 @@ function Traces({ projectId }: { projectId: string }) {
   const search = () => { if (textIn.trim() !== v.text) go({}); };
   const outcomes: string[] = Array.from(new Set<string>((res?.breakdown?.outcome || []).map((x: any) => x.value)));
   const chips = [...Object.entries(v.inc).flatMap(([k, vs]) => vs.map(x => ({ k, x, neg: false }))), ...Object.entries(v.exc).flatMap(([k, vs]) => vs.map(x => ({ k, x, neg: true })))];
-  const rows: any[] = res?.rows || []; const cols = traceColumns(rows, !!v.open);
+  const rows: any[] = res?.rows || []; const cols = ['Product', ...traceColumns(rows, !!v.open).filter(c => c !== 'Product' && c !== 'Time'), 'Time'];
   const errorRate = res?.total ? `${((res.errors / res.total) * 100).toFixed(1)}%` : '0%';
+  // a rule called by itself answers for no product: it goes by its own name
+  const nameOf = (r: any): string => [r.topic, r.product, r.rule].find(x => x && x !== '—') || 'Decision';
   const openRow = (r: any) => go({ open: { kind: r.kind, id: r.id } });
   const cell: Record<string, (r: any) => React.ReactNode> = {
     Outcome: r => <span className="inline-flex items-center gap-1.5"><i aria-hidden className="inline-block w-2 h-2 shrink-0" style={{ background: color(r.outcome, outcomes) }} />{r.outcome}</span>,
-    Product: r => r.product, Rule: r => r.rule, Reason: r => r.reason, Kind: r => (r.kind === 'simulation' ? 'Simulation' : 'Decision'), Arm: r => r.arm, Environment: r => r.environment, ms: r => n(r.ms),
+    Time: r => fmtSec(r.at), Rule: r => r.rule, Reason: r => r.reason, Kind: r => (r.kind === 'simulation' ? 'Simulation' : 'Decision'), Arm: r => r.arm, Environment: r => r.environment, ms: r => n(r.ms),
   };
 
   return (
     <div className="page-pad">
       <PageHead title="Decision traces" tab={v.charts ? 'charts' : 'decisions'} onTab={k => go({ charts: k === 'charts' })} tabs={[{ key: 'decisions', label: 'Decisions' }, { key: 'charts', label: 'Charts' }]}
-        actions={<><TimePicker value={v} onChange={r => go(r)} /><Btn kind="tertiary" aria-pressed={live} onClick={() => setLive(!live)}>{live ? 'Stop live' : 'Live'}</Btn></>}
-        more={[{ label: 'Refresh', onClick: () => setTick(t => t + 1) }, { label: 'Compare simulation runs', href: isOwn(projectId) ? `/p/${projectId}/simulations/compare` : '/monitor/explore?tab=compare' }]} />
+        actions={live && <Btn kind="tertiary" aria-pressed onClick={() => setLive(false)}>Stop live</Btn>}
+        more={[{ label: 'Live: read again every 5 seconds', hidden: live, onClick: () => setLive(true) }, { label: 'Refresh', onClick: () => setTick(t => t + 1) }, { label: 'Compare simulation runs', href: isOwn(projectId) ? `/p/${projectId}/simulations/compare` : '/monitor/explore?tab=compare' }]} />
 
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mb-4">
         {/* Enter or leaving the box searches */}
         <form role="search" className="flex-1 basis-[280px]" onSubmit={e => { e.preventDefault(); search(); }} onBlur={search}><SearchBox label="Search rule, reason, outcome, ID" placeholder="Search rule, reason, outcome, ID" value={textIn} onChange={setTextIn} /></form>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
         {sources.length > 1 && <div className="w-48"><label htmlFor="ex-source" className="sr-only">Source: {sources.find((s: any) => s.name === (v.source || 'store'))?.label}</label><Dropdown id="ex-source" value={v.source || 'store'} onChange={s => go({ source: s === 'store' ? '' : s })} options={sources.map((s: any) => ({ value: s.name, label: s.label }))} /></div>}
+        <TimePicker value={v} onChange={r => go(r)} />
         <AddFilter labels={labels} show={show} onAdd={toggle} />
         </div>
       </div>
       {/* a line of their own, so that Add filter and its box stay at the right */}
-      {(chips.length > 0 || v.text) && <div className="flex flex-wrap items-center gap-2 mb-4 text-[13px]">
+      {(chips.length > 0 || v.text || (!v.charts && !!res?.total)) && <div className="flex flex-wrap items-center gap-2 mb-3 min-h-7 text-[13px]">
         {chips.map(c => { const what = KEYS.find(x => x.key === c.k)?.label || c.k; return (
           <span key={`${c.neg}${c.k}${c.x}`} className="inline-flex items-center gap-1 h-7 pl-2.5 pr-1 rounded border border-[#a6c8ff] bg-[#edf5ff] text-[#0043ce] max-w-[320px]">
             <span className="truncate" title={show(c.k, c.x)}>{what} {c.neg ? 'is not' : 'is'} {show(c.k, c.x)}</span>
             <button type="button" aria-label={`Remove filter ${what} ${show(c.k, c.x)}`} className="h-5 w-5 rounded hover:bg-[#d0e2ff]" onClick={() => toggle(c.k, c.x, c.neg)}>×</button>
           </span>); })}
-        <button type="button" className="h-7 px-2 rounded text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={clear}>Clear all</button>
+        {(chips.length > 0 || v.text) && <button type="button" className="h-7 px-2 rounded text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={clear}>Clear all</button>}
+        {!v.charts && !!res?.total && <span className="ml-auto text-[#525252] tabular-nums">{n(res.total)} found{res.errors ? <> · <span className="text-[#da1e28]">{n(res.errors)} failed ({errorRate})</span></> : null}</span>}
       </div>}
       {error && <div className="mb-4"><Notice kind="error">{(error as Error).message}</Notice></div>}
 
       {!v.charts ? <>
-        <div className="bg-white border border-[#e0e0e0] h-[72px] mb-4 flex items-stretch">
-          <div className="w-[180px] shrink-0 px-4 flex flex-col justify-center text-[14px] tabular-nums border-r border-[#e0e0e0]">
-            {res && <><span className="font-semibold">{n(res.total)} line{res.total === 1 ? '' : 's'}</span><span className={res.errors ? 'text-[#da1e28]' : 'text-[#525252]'}>{n(res.errors)} errors, {errorRate}</span></>}
-          </div>
-          <div className="flex-1 min-w-0 relative"><Bars strip rows={res?.volume || []} keys={outcomes} from={+from} to={+to} step={res?.stepMs || 60000} onZoom={zoom} /></div>
-        </div>
         <WorkArea width={400} aside={v.open ? <TraceDetail projectId={projectId} ev={v.open} /> : null} asideTitle={v.open?.kind === 'simulation' ? 'Simulation row' : 'Trace'} asideKey={v.open?.id} onClose={() => go({ open: null })}>
           <Table search={false} head={cols.map(c => (c === 'ms' ? { label: c, right: true } : c))} empty={res && !rows.length ? <Empty action={chips.length || v.text ? <Btn kind="tertiary" onClick={clear}>Clear filter</Btn> : v.from !== 'now-30d' && <Btn kind="tertiary" onClick={() => go({ from: 'now-30d', to: 'now' })}>Show the last 30 days</Btn>}>
             No decisions in {rangeLabel(v).toLowerCase()}{chips.length || v.text ? ' with this filter' : ''}</Empty> : res ? null : <></>}>
             {rows.map(r => (
               <tr key={`${r.kind}:${r.id}`} aria-current={v.open?.id === r.id ? 'true' : undefined} onClick={() => openRow(r)} className="cursor-pointer hover:bg-[#f4f4f4]">
-                {cols.map(c => c === 'Time'
-                  ? <Td key={c}><button type="button" className="text-[#0f62fe] hover:underline" onClick={e => { e.stopPropagation(); openRow(r); }}>{fmtSec(r.at)}</button></Td>
-                  : <Td key={c} className={c === 'ms' ? 'text-right' : 'max-w-[200px] truncate'}>{cell[c](r)}</Td>)}
+                {cols.map(c => c === 'Product'
+                  ? <Td key={c} className="max-w-[260px] truncate"><button type="button" title={nameOf(r)} className="max-w-full truncate align-middle text-left text-[#0f62fe] hover:underline" onClick={e => { e.stopPropagation(); openRow(r); }}>{nameOf(r)}</button></Td>
+                  : <Td key={c} className={c === 'ms' ? 'text-right' : c === 'Time' ? 'text-[#525252]' : 'max-w-[200px] truncate'}>{cell[c](r)}</Td>)}
               </tr>))}
           </Table>
           {res && rows.length < res.total && <div className="pt-4 text-[13px] text-[#6f6f6f]">The newest {n(rows.length)} of {n(res.total)}. Filter or shorten the time to see others.</div>}
         </WorkArea>
       </> : <div className="space-y-4">
-        {res && <div className="text-[14px] tabular-nums">{n(res.total)} lines · {n(res.errors)} errors ({errorRate}) · p50 {n(res.p50)} ms · p95 {n(res.p95)} ms
+        {res && <div className="text-[14px] tabular-nums">{n(res.total)} decision{res.total === 1 ? '' : 's'} · {n(res.errors)} failed ({errorRate}) · p50 {n(res.p50)} ms · p95 {n(res.p95)} ms
           <span className="text-[#6f6f6f]"> · step {res.stepMs >= 36e5 ? `${res.stepMs / 36e5} h` : `${res.stepMs / 6e4} min`} · read in {res.tookMs} ms from {res.source === 'store' ? 'xRules decisions' : 'Loki'}</span></div>}
         <section className="bg-white border border-[#e0e0e0]">
           <div className="px-4 min-h-10 flex flex-wrap items-center gap-x-4 text-[14px] border-b border-[#e0e0e0]"><h2 className="font-semibold">Volume by outcome</h2>
@@ -183,8 +181,8 @@ function Axis({ from, to, h }: { from: number; to: number; h: number }) {
     <g key={i}><line x1={px} x2={px} y1={0} y2={h} stroke="#e0e0e0" /><text x={Math.min(Math.max(px, 30), W - 30)} y={h + 14} fontSize="11" textAnchor="middle" fill="#6f6f6f">
       {span > 2 * 864e5 ? new Date(t).toLocaleDateString(appLocale(), { day: 'numeric', month: 'short' }) : new Date(t).toLocaleTimeString(appLocale(), { hour: '2-digit', minute: '2-digit' })}</text></g>); })}</>;
 }
-/** Lines per step, stacked by outcome. `strip`: the 70px one above the list, without the time under it. */
-function Bars({ rows, keys, from, to, step, onZoom, strip }: { rows: { t: number; outcome: string; n: number }[]; keys: string[]; from: number; to: number; step: number; onZoom: (a: number, b: number) => void; strip?: boolean }) {
+/** Decisions per step, stacked by outcome. */
+function Bars({ rows, keys, from, to, step, onZoom }: { rows: { t: number; outcome: string; n: number }[]; keys: string[]; from: number; to: number; step: number; onZoom: (a: number, b: number) => void }) {
   const H = 120; const drag = useDrag(from, to, onZoom);
   const by = new Map<number, Record<string, number>>(); for (const r of rows) { const m = by.get(r.t) || {}; m[r.outcome] = (m[r.outcome] || 0) + r.n; by.set(r.t, m); }
   const max = Math.max(1, ...Array.from(by.values()).map(m => Object.values(m).reduce((a, b) => a + b, 0)));
@@ -192,13 +190,13 @@ function Bars({ rows, keys, from, to, step, onZoom, strip }: { rows: { t: number
   const [hover, setHover] = useState<number | null>(null);
   return (
     <>
-      <svg role="img" aria-label="Volume by outcome over time" viewBox={`0 0 ${W} ${strip ? H : H + 18}`} className={`w-full select-none ${strip ? 'h-[70px]' : 'h-[140px]'}`} preserveAspectRatio="none" {...drag.props}>
-        {!strip && <Axis from={from} to={to} h={H} />}
+      <svg role="img" aria-label="Volume by outcome over time" viewBox={`0 0 ${W} ${H + 18}`} className="w-full select-none h-[140px]" preserveAspectRatio="none" {...drag.props}>
+        <Axis from={from} to={to} h={H} />
         {Array.from(by.entries()).map(([t, m]) => { let y = H; const x = ((t - from) / (to - from)) * W; return (
           <g key={t} onMouseEnter={() => setHover(t)} onMouseLeave={() => setHover(null)}>{keys.filter(k => m[k]).map(k => { const h = (m[k] / max) * (H - 4); y -= h; return <rect key={k} x={x} y={y} width={bw} height={h} fill={color(k, keys)} />; })}</g>); })}
         {drag.sel && <rect x={Math.min(drag.sel.a, drag.sel.b)} y={0} width={Math.abs(drag.sel.b - drag.sel.a)} height={H} fill="#0f62fe" opacity={0.12} />}
       </svg>
-      {hover !== null && by.get(hover) && <div className={`absolute right-4 z-10 bg-[#393939] text-white text-[12px] px-3 py-2 tabular-nums pointer-events-none ${strip ? 'top-full' : 'top-2'}`}>
+      {hover !== null && by.get(hover) && <div className="absolute right-4 top-2 z-10 bg-[#393939] text-white text-[12px] px-3 py-2 tabular-nums pointer-events-none">
         <div>{fmtSec(hover)}</div>{Object.entries(by.get(hover)!).map(([k, v]) => <div key={k}>{k}: {v.toLocaleString('en-US')}</div>)}</div>}
     </>
   );

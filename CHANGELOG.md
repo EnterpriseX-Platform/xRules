@@ -6,6 +6,11 @@ All notable changes to XRules will be documented in this file. The format follow
 
 ### Changed
 
+- **Every screen starts with what the person came for** (docs/screens.md lists who uses each screen, for what, and its main button). My work opens with the first thing that waits and its button; Test results, Jobs, Data health and Alerts show what is wrong first; Ready to go live? is one list of what stops the release and who fixes it; Live decisions compares now with before; the optimiser asks from what, towards what and within which limits. Rare choices are under More options or in the ⋮ menu, long names wrap instead of being cut, ids are left to the detail
+- **All calls is one list**, and **Compare products shows only what differs**
+- **Sending a change is called the same everywhere: Send for approval**
+- Next best offer: **Test** no longer counts a contact; **Test and count a contact** does
+- The top bar no longer names the organization; it is in the account menu
 - **The Studio has a dark top bar and each page on one card.** The app switcher stands at the left of the bar and the side menu holds the pages of the app on screen; its search finds pages of every app. The page on screen is solid blue. The menu folds to icons from its last row, and starts folded in a window under 1056px. The top bar keeps the project, the environment, one search, the bell and the account
 - **Every table has numbered pages above 50 rows** (50, 100 or 200 per page), and its search looks through all rows. In a narrow window each row becomes a block with its name on top, so no column is lost
 - **One layout for every screen**: the main button of a page is at the right of its title, also on lists and on pages with one form; tabs, search, filters and empty lists look the same everywhere, and boxes start at the left edge and take the full width

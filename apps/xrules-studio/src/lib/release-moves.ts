@@ -40,20 +40,17 @@ export function stageRows(stages: Stage[], envs: Env[], releases: Rel[], server?
 }
 
 export type Move = { kind: 'promote'; to: string; release: Rel } | { kind: 'pin'; env: Env; release?: Rel } | { kind: 'changes'; release: Rel };
-/** The move open in the panel: the one in the address, else the first that is possible (a frozen stage last). `move=none` = closed. */
+/** The move open in the panel: the one in the address. Without one nothing is open: each row says what can move there. */
 export function openMove(get: (k: string) => string, rows: StageRow[], releases: Rel[]): Move | null {
   const rel = releases.find(r => r.id === get('release'));
   const changes = releases.find(r => r.id === get('changes')); if (changes) return { kind: 'changes', release: changes };
   const env = rows.find(r => r.env?.id && r.env.id === get('env'))?.env; if (env) return { kind: 'pin', env, release: rel };
   const row = get('to') ? rows.find(r => r.stage && (r.key === up(get('to')) || up(r.env?.name) === up(get('to')))) : undefined;
   const asked = rel || row?.next || row?.release || releases.find(r => r.status !== 'revoked');
-  if (row && asked) return { kind: 'promote', to: row.key, release: asked };
-  if (get('move') === 'none') return null;
-  const first = rows.find(r => r.next && r.state !== 'frozen') || rows.find(r => r.next);
-  return first ? { kind: 'promote', to: first.key, release: first.next! } : null;
+  return row && asked ? { kind: 'promote', to: row.key, release: asked } : null;
 }
 /** The address of one move; every other move key is taken out, the tab and the list's own keys stay. */
-export const moveAddress = (m: { to?: string; release?: string; env?: string; changes?: string; move?: string } = {}) => ({ to: null, release: null, env: null, changes: null, move: null, ...m });
+export const moveAddress = (m: { to?: string; release?: string; env?: string; changes?: string } = {}) => ({ to: null, release: null, env: null, changes: null, move: null, ...m });
 /** The first stage that does not run this release yet: where "Promote" of an older release starts. */
 export const firstWithout = (rows: StageRow[], releaseId: string) => (rows.find(r => r.stage && r.env?.releaseId !== releaseId) || rows.find(r => r.stage))?.key;
 

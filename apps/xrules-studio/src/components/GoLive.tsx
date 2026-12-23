@@ -13,10 +13,10 @@ import type { WaitsOn } from '@/components/PendingLock';
 /** Drafts of colleagues are no part of a request: test cases that write or send run once more without them when it is sent. The person knows before. */
 export function RunsAgain({ targetType, targetId, className = '' }: { targetType: string; targetId: string; className?: string }) {
   const { data } = useQuery({ queryKey: ['sending', targetType, targetId], staleTime: 0, gcTime: 0, retry: false, queryFn: () => api.get<any>(`/platform/tests/target/${targetType}/${targetId}/sending`) }); const again = data?.again;
-  return again ? <div data-testid="runs-again" className={`text-[14px] text-[#525252] break-words ${className}`}>{`Submitting runs ${again.cases} test case${again.cases === 1 ? '' : 's'} once more ${again.without}: they write to or call another system`}</div> : null;
+  return again ? <div data-testid="runs-again" className={`text-[14px] text-[#525252] break-words ${className}`}>{`Sending runs ${again.cases} test case${again.cases === 1 ? '' : 's'} once more ${again.without}: they write to or call another system`}</div> : null;
 }
 
-export function GoLive({ targetType, targetId, reviewState, onPublish, publishing, disabled, publishLabel = 'Publish', submitLabel = 'Submit for approval', invalidate = [] }: {
+export function GoLive({ targetType, targetId, reviewState, onPublish, publishing, disabled, publishLabel = 'Publish', submitLabel = 'Send for approval', invalidate = [] }: {
   targetType: 'rule' | 'decision_flow' | 'api_spec' | 'model_version'; targetId: string; reviewState?: string | null;
   onPublish: () => void; publishing?: boolean; disabled?: boolean; publishLabel?: string; submitLabel?: string; invalidate?: any[][];
 }) {

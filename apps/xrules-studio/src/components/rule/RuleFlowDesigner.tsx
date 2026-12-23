@@ -12,7 +12,8 @@ import {
   type Node as RFNode, type Edge,
 } from '@xyflow/react';
 type Node = RFNode<any>;
-import { Workflow, Save } from 'lucide-react';
+import { Btn } from '@/components/pipeline/ui';
+import { Empty } from '@/components/ui/frame';
 import { pipelineNodeTypes } from '@/components/pipeline/PipelineNode';
 
 const ReactFlow = dynamic(() => import('@xyflow/react').then((m) => m.ReactFlow), { ssr: false });
@@ -69,15 +70,8 @@ export function RuleFlowDesigner({
 
   return (
     <div className="space-y-3">
-      <div className="card overflow-hidden h-[420px]">
-        <div className="px-4 py-2.5 border-b border-border/60 flex items-center gap-2">
-          <Workflow className="h-3.5 w-3.5 text-accent" />
-          <span className="label-section">Graph preview</span>
-          <span className="text-[11px] text-subtle ml-2">
-            {(initialGraph.nodes || []).length} nodes · {(initialGraph.edges || []).length} edges
-          </span>
-        </div>
-        <div className="h-[calc(100%-44px)]">
+      <div className={`card overflow-hidden ${rfNodes.length ? 'h-[420px]' : ''}`}>
+        <div className="h-full">
           {rfNodes.length > 0 ? (
             <ReactFlowProvider>
               <ReactFlow
@@ -96,20 +90,15 @@ export function RuleFlowDesigner({
               </ReactFlow>
             </ReactFlowProvider>
           ) : (
-            <div className="h-full flex items-center justify-center text-subtle text-sm">
-              Empty graph — edit the JSON below to add nodes and edges.
-            </div>
+            <Empty>No steps yet: add them in the JSON below</Empty>
           )}
         </div>
       </div>
 
       <div className="card overflow-hidden">
-        <div className="px-4 py-2.5 border-b border-border/60 flex items-center justify-between">
-          <span className="label-section">Graph JSON · {`{nodes, edges}`} or {`{graph:{…}}`}</span>
-          {!readOnly && <button onClick={save} className="btn-primary text-xs">
-            <Save className="h-3 w-3" />
-            Save graph
-          </button>}
+        <div className="px-4 py-1.5 min-h-12 border-b border-[#e0e0e0] flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[15px] font-semibold text-[#161616]">Steps as JSON</span>
+          {!readOnly && <Btn kind="tertiary" onClick={save}>Save graph</Btn>}
         </div>
         <MonacoEditor
           height="360px"
@@ -118,13 +107,11 @@ export function RuleFlowDesigner({
           onChange={(v) => setJson(v || '{}')}
           options={{ readOnly, minimap: { enabled: false }, fontSize: 12 }}
         />
-        {error && (
-          <div className="px-4 py-2 border-t border-border/60 bg-danger/5 text-[11px] text-danger">{error}</div>
-        )}
+        {error && <div role="alert" className="px-4 py-2 border-t border-[#e0e0e0] text-[14px] text-[#da1e28]">Not saved: {error}</div>}
       </div>
 
-      <div className="card p-4 text-[11.5px] text-subtle leading-relaxed">
-        <div className="font-medium text-text mb-1.5">Supported node kinds</div>
+      <details className="text-[13px] text-[#525252]">
+        <summary className="h-10 flex items-center cursor-pointer text-[14px] text-[#0f62fe]">Kinds of step</summary>
         <ul className="space-y-0.5">
           <li><code className="text-text">input</code> — seeds the context with the rule input</li>
           <li><code className="text-text">ruleCall</code> — calls another rule by <code>data.ruleSlug</code> with <code>data.inputMap</code> ({'{{template}}'} into context); writes to <code>data.outputAs</code></li>
@@ -132,7 +119,7 @@ export function RuleFlowDesigner({
           <li><code className="text-text">branch</code> — eval <code>data.condition</code>, takes the <code>true</code>/<code>false</code> handle</li>
           <li><code className="text-text">output</code> — terminate; <code>data.return</code> shapes the output via {'{{ctx}}'} templates</li>
         </ul>
-      </div>
+      </details>
     </div>
   );
 }

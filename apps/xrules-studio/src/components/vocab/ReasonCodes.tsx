@@ -1,5 +1,5 @@
 'use client';
-import { BulkBar, SelectBox, useSelection, type FrameHeadProps } from '@/components/ui/frame';
+import { BulkBar, Empty, SelectBox, useSelection, type FrameHeadProps } from '@/components/ui/frame';
 import { useSearchParams } from 'next/navigation';
 // The project's reason codes: code, text, outcome and priority (1 = most important). Decision lines add them
 // with "then add reason"; the decision returns every code raised, the top one and its outcome.
@@ -82,7 +82,7 @@ function OutcomeInput({ value, onChange, label = 'Outcome', placeholder = 'Decli
 export function ReasonCodes({ projectId, head }: { projectId: string; head?: (h: Pick<FrameHeadProps, 'primary' | 'actions' | 'more'>) => React.ReactNode }) {
   const qc = useQueryClient(); const mayEdit = useCan({ projectId })('data');
   const pickR = useSelection<string>();
-  const { data: rows = [] } = useReasons(projectId);
+  const { data: rows = [], isSuccess } = useReasons(projectId);
   const blank = { id: '', code: '', text: '', outcome: '', result: '', priority: '' };
   const [f, setF] = useState<any>(null);
   const [importing, setImporting] = useState(false);
@@ -101,12 +101,13 @@ export function ReasonCodes({ projectId, head }: { projectId: string; head?: (h:
       {head?.({ primary: mayEdit && <Btn onClick={() => { save.reset(); setF(blank); }}>Add reason</Btn>, actions: mayEdit && <Btn kind="tertiary" onClick={() => setImporting(true)}>Import Excel</Btn> })}
       {importing && mayEdit && <ImportReasons projectId={projectId} have={rows} onClose={() => setImporting(false)} />}
       {mayEdit && <BulkBar count={pickR.size} actions={[{ label: 'Remove selected', disabled: again.busy, onClick: () => removeAll(rows.filter(r => pickR.has(r.id)), pickR.clear) }]} onCancel={pickR.clear} />}
-      <Table head={[...(mayEdit ? [''] : []), 'Code', 'Reason', 'Outcome', 'Sent as', { label: 'Order', right: true }, '']}>
+      <Table head={[...(mayEdit ? [''] : []), 'Reason', 'Outcome', { label: 'Order', right: true }, ...(mayEdit ? [''] : [])]} empty={rows.length ? undefined : isSuccess ? <Empty>No reasons yet</Empty> : null}>
         {rows.map(r => (
-          <tr key={r.id} className={remove.isRemoved(r) ? 'text-[#8d8d8d] [&>td:not(:last-child)]:line-through' : 'cursor-pointer hover:bg-[#f4f4f4]'} onClick={() => mayEdit && !remove.isBusy(r) && edit(r)}>
-            {mayEdit && <Td className="w-10"><SelectBox checked={pickR.has(r.id)} onChange={() => pickR.toggle(r.id)} label={`Select ${r.code}`} /></Td>}
-            <Td mono>{r.code}</Td><Td className="!whitespace-normal">{r.text}</Td><Td>{r.outcome}</Td><Td>{r.result && r.result !== r.outcome ? r.result : <span className="text-[#6f6f6f]">As the outcome</span>}</Td><Td className="text-right">{r.priority}</Td>
-            <Td className="whitespace-nowrap">{mayEdit && (remove.isRemoved(r) ? <RemovedCell onUndo={() => remove.undo(r)} /> : <><button aria-label={`Edit ${((r as any).label || (r as any).name || (r as any).code || '')}`} className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" disabled={remove.isBusy(r)} onClick={e => { e.stopPropagation(); edit(r); }}>Edit</button><button aria-label={`Remove ${((r as any).label || (r as any).name || (r as any).code || '')}`} className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1] disabled:text-[#8d8d8d]" disabled={remove.isBusy(r) || again.busy} onClick={e => { e.stopPropagation(); removeAll([r]); }}>Remove</button></>)}</Td>
+          <tr key={r.id} className={remove.isRemoved(r) ? 'text-[#8d8d8d] [&>td:not(:last-child)]:line-through' : mayEdit ? 'cursor-pointer hover:bg-[#f4f4f4]' : ''} onClick={() => mayEdit && !remove.isBusy(r) && edit(r)}>
+            {mayEdit && <td data-cell="pick" className="w-10 px-4 h-11 border-b border-[#e0e0e0]"><SelectBox checked={pickR.has(r.id)} onChange={() => pickR.toggle(r.id)} label={`Select ${r.code}`} /></td>}
+            <td data-cell="title" className="px-4 h-11 py-2 border-b border-[#e0e0e0] break-words">{r.text}<span className="block font-mono text-[12px] text-[#525252]">{r.code}</span></td>
+            <Td className="!whitespace-normal">{r.outcome}{r.result && r.result !== r.outcome && <span className="block text-[13px] text-[#525252]">Sent as {r.result}</span>}</Td><Td className="text-right">{r.priority}</Td>
+            {mayEdit && <Td className="whitespace-nowrap">{remove.isRemoved(r) ? <RemovedCell onUndo={() => remove.undo(r)} /> : <><button aria-label={`Edit ${((r as any).label || (r as any).name || (r as any).code || '')}`} className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#8d8d8d]" disabled={remove.isBusy(r)} onClick={e => { e.stopPropagation(); edit(r); }}>Edit</button><button aria-label={`Remove ${((r as any).label || (r as any).name || (r as any).code || '')}`} className="h-8 px-3 text-[#da1e28] hover:bg-[#fff1f1] disabled:text-[#8d8d8d]" disabled={remove.isBusy(r) || again.busy} onClick={e => { e.stopPropagation(); removeAll([r]); }}>Remove</button></>}</Td>}
           </tr>
         ))}
       </Table>
@@ -117,11 +118,14 @@ export function ReasonCodes({ projectId, head }: { projectId: string; head?: (h:
             <Input id="rc-code" label="Code" mono value={f.code} onChange={(v: string) => setF({ ...f, code: v })} placeholder="B001" />
             <Input id="rc-text" label="Reason text" value={f.text} onChange={(v: string) => setF({ ...f, text: v })} placeholder="Bankruptcy flag" />
             <OutcomeInput value={f.outcome} onChange={v => setF({ ...f, outcome: v })} />
+            <details open={!!f.id}><summary className="h-8 leading-8 cursor-pointer text-[14px] text-[#0f62fe]">More options</summary><div className="grid gap-4 mt-2">
             <OutcomeInput label="Sent as (blank = as the outcome table says)" placeholder={f.outcome || 'Decline'} value={f.result} onChange={v => setF({ ...f, result: v })} />
             <div>
               <label htmlFor="rc-prio" className="block text-[12px] text-[#525252] mb-1.5">Order (1 = most important)</label>
               <input id="rc-prio" className="input w-full" inputMode="numeric" value={f.priority} placeholder="100" onFocus={e => e.currentTarget.select()} onChange={e => setF({ ...f, priority: e.target.value })} />
+              {String(f.priority).trim() !== '' && !/^-?\d+$/.test(String(f.priority).trim()) && <div role="alert" className="mt-1 text-[13px] text-[#da1e28]">A whole number</div>}
             </div>
+            </div></details>
           </div>
         </Modal>
       )}

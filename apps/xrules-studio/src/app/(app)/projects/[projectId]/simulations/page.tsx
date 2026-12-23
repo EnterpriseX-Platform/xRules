@@ -28,10 +28,10 @@ export default function SimulationsPage() {
         primary={products.length ? <Btn onClick={start}>New simulation</Btn> : undefined} />
       {none ? (
         <Empty boxed action={products.length ? undefined : <Btn kind="tertiary" onClick={() => router.push(`/p/${projectId}/topics${can('products') ? '?new=1' : ''}`)}>{can('products') ? 'New product' : 'Open products'}</Btn>}>{products.length ? 'No simulations yet' : 'No simulations yet, and no product to run one on'}</Empty>
-      ) : <RunsTable runs={runs} projectId={projectId} showTopic href={r => `/p/${projectId}/simulations/${r.id}`} />}
+      ) : <RunsTable runs={runs} projectId={projectId} showTopic loading={!isFetched} href={r => `/p/${projectId}/simulations/${r.id}`} />}
       {choose && <Modal title="New simulation" onClose={() => setChoose(false)} onSubmit={() => open(product)} submitLabel="Next" submitDisabled={!product}>
-        <div><div className="text-[12px] text-[#525252] mb-1.5">Product</div>
-          <Dropdown value={product} onChange={setProduct} placeholder="Choose a product" options={products.map(t => ({ value: t.id, label: t.product && t.product !== t.name ? `${t.product} · ${t.name}` : t.name }))} /></div>
+        <div><label htmlFor="sim-product" className="block text-[12px] text-[#525252] mb-1.5">Product</label>
+          <Dropdown id="sim-product" value={product} onChange={setProduct} placeholder="Choose a product" options={products.map(t => ({ value: t.id, label: t.product && t.product !== t.name ? `${t.product} · ${t.name}` : t.name }))} /></div>
       </Modal>}
     </div>
   );

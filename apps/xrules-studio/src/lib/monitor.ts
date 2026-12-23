@@ -122,6 +122,11 @@ const changeOf = (r: Share) => (r.curShare === null || r.curShare === undefined 
 export function largestChange(rows: Share[]): Share | null {
   return rows.filter(r => changeOf(r) !== null).sort((a, b) => Math.abs(changeOf(b)!) - Math.abs(changeOf(a)!))[0] || null;
 }
+/** The score band in the middle of the decisions, now or before: half of the scored decisions are in it or below. Bands come lowest first. */
+export function middleBand(rows: Share[], side: 'curShare' | 'baseShare'): string | null {
+  const bands = rows.filter(r => r.key !== 'missing' && r.key !== 'other'); const all = bands.reduce((s, r) => s + (r[side] || 0), 0); let sum = 0;
+  return all > 0 ? bands.find(r => (sum += r[side] || 0) >= all / 2)?.label ?? null : null;
+}
 /** Score, input fields and reasons in one list: what reads as shifted first, then by the largest change in share of decisions. */
 export function movedMost(d: { score: { field: string | null; psi: number | null; rows: Share[] }; fields: { field: string; csi: number | null; rows: Share[] }[]; reasons: (Share & { key: string })[] }): Moved[] {
   const from = (key: string, kind: Moved['kind'], name: string, index: number | null, rows: Share[]): Moved => { const top = largestChange(rows); return { key, kind, name, index, top, change: top && changeOf(top) }; };

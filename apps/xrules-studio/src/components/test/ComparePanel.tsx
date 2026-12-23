@@ -9,7 +9,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api, rulesApi, simulationsApi } from '@/lib/api';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { Btn, Notice, Table, TableBox, Td, fmtTime } from '@/components/pipeline/ui';
-import { Status, WorkArea } from '@/components/ui/frame';
+import { Empty, Status, WorkArea } from '@/components/ui/frame';
 import { FmtInput } from '@/components/ui/FmtInput';
 import { HeadButton } from '@/components/topic/TopicTests';
 import { Fold, ValueRows } from '@/components/topic/CaseDetail';
@@ -63,17 +63,17 @@ function Baseline({ projectId, topic, saved, label, headSlot, bar, onSaveBaselin
   const btn = (kind: string) => <Btn kind={kind} disabled={k.running} onClick={go}>{k.running ? 'Comparing' : 'Compare'}</Btn>;
   const sel = r?.changed.find((c: any) => c.id === a.caseId); const same = r ? r.before.cases - r.changed.length : 0;
   const outcomes: string[] = r ? Array.from(new Set([...Object.keys(r.before.outcomes || {}), ...Object.keys(r.after.outcomes || {})])) : [];
-  const empty = (text: React.ReactNode, action?: React.ReactNode) => <div className="bg-white px-4 py-6 text-[14px] text-[#161616]">{text}{action && <div className="mt-3 flex flex-wrap gap-2">{action}</div>}</div>;
+  const empty = (text: React.ReactNode, action?: React.ReactNode) => <Empty boxed action={action}>{text}</Empty>;
   const figure = (name: string, x: string | number, y: string | number, d: string) => <tr key={name}><Td className="!px-2 !whitespace-normal text-[13px]">{name}</Td><Td className="!px-2 text-right text-[13px]">{x}</Td><Td className="!px-2 text-right text-[13px]">{y}</Td><Td className="!px-2 text-right text-[13px]">{d}</Td></tr>;
   return (
     <section aria-label="Compare">
       {bar(base && <span className="text-[13px] text-[#525252]">Draft against the baseline of {fmtTime(base.at)}{base.by ? `, saved by ${base.by}` : ''}</span>)}
       {base && saved.length > 0 && <HeadButton slot={headSlot}>{btn('primary')}</HeadButton>}
       {k.error && <div className="mb-4"><Notice kind="error">{k.error}</Notice></div>}
-      {!base ? empty('No baseline saved. A baseline keeps the rules as they are now; after a change, every case is run both ways.', onSaveBaseline ? <Btn kind="tertiary" onClick={onSaveBaseline}>Save as baseline</Btn> : null)
+      {!base ? empty('No baseline saved yet. It keeps the rules as they are now, to compare later changes with.', onSaveBaseline ? <Btn kind="tertiary" onClick={onSaveBaseline}>Save as baseline</Btn> : null)
         : !saved.length ? empty('No cases to compare', <Btn kind="tertiary" onClick={() => a.set({ compare: null, case: null })}>Go to cases</Btn>)
         : k.running ? empty(`Running ${saved.length} case${saved.length === 1 ? '' : 's'} on both`)
-        : !r ? empty('Not compared yet, or something changed since', btn('tertiary')) : <>
+        : !r ? empty('Not compared yet, or something changed since', headSlot === undefined && btn('tertiary')) : <>
         <div className="mb-3 text-[14px] text-[#161616]"><span className="font-semibold">{r.changed.length} of {r.before.cases} cases changed</span> · approval {pc(r.before.approvalRate)} to {pc(r.after.approvalRate)} · average credit line {money(r.before.avgApprovedLine)} to {money(r.after.avgApprovedLine)}
           <div className="text-[13px] text-[#525252]">Rules changed since the baseline: {r.changedDecisions.length ? r.changedDecisions.map((d: any) => `${d.name} (${d.change === 'added' ? 'new' : 'edited'})`).join(', ') : 'none'}</div></div>
         <NotPerformed of={r.notPerformed} />
@@ -86,12 +86,12 @@ function Baseline({ projectId, topic, saved, label, headSlot, bar, onSaveBaselin
                 {figure('Total credit line, approved', money(r.before.totalApprovedLine), money(r.after.totalApprovedLine), delta(r.before.totalApprovedLine, r.after.totalApprovedLine))}
                 {outcomes.map(o => figure(o, r.before.outcomes[o] || 0, r.after.outcomes[o] || 0, delta(r.before.outcomes[o] || 0, r.after.outcomes[o] || 0, String)))}
               </Table>}>
-          <div className="list-box"><TableBox label="Cases that changed"><table className="w-full table-fixed text-[14px]">
+          <div className="list-box"><TableBox label="Cases that changed" stack><table className="w-full table-fixed text-[14px]">
             <thead><tr><th className={th} style={{ width: '24%' }}>Case</th><th className={th} style={{ width: '20%' }}>Baseline</th><th className={th} style={{ width: '20%' }}>Now</th><th className={th}>Why</th></tr></thead>
             <tbody>
               {r.changed.map((c: any) => { const why = (c.why || []).map((w: any) => `${w.step}: ${whyParts(w, label).join(', ')}`); return (
                 <tr key={c.id} aria-current={sel?.id === c.id ? 'true' : undefined} onClick={() => a.set({ case: sel?.id === c.id ? null : c.id })} className={`cursor-pointer ${sel?.id === c.id ? 'bg-[#e0e0e0]' : 'hover:bg-[#e8e8e8]'}`}>
-                  <td className={cell}><button type="button" title={c.name} className="block w-full truncate text-left text-[#161616] hover:underline">{c.name}</button></td>
+                  <td className="px-4 py-2 h-10 border-b border-[#e0e0e0]"><button type="button" className="block w-full break-words text-left text-[#161616] hover:underline">{c.name}</button></td>
                   <td className={`${cell} tabular-nums`} title={sideText(c.before, c.after)}>{sideText(c.before, c.after)}</td><td className={`${cell} tabular-nums`} title={sideText(c.after, c.before)}>{sideText(c.after, c.before)}</td>
                   <td className={`${cell} text-[13px]`} title={why.join('\n')}>{why[0] || '—'}{why.length > 1 ? ` and ${why.length - 1} more` : ''}</td></tr>); })}
               <tr><td colSpan={4} className={`${cell} text-[#525252]`}>{!same ? 'Every case changed' : !r.changed.length ? 'Every case gets the same answer as the baseline' : `${same} case${same === 1 ? '' : 's'} with the same answer`}</td></tr>
@@ -151,16 +151,16 @@ function RuleVersions({ projectId, rule, saved, casesKnown, own, fields, label, 
   // the choice is written out, so that a link to it opens the same comparison
   const set = (p: Record<string, string | null>) => adr.set({ compare: 'rule', case: null, ...p });
   const verOpts = [{ value: 'draft', label: 'Draft' }, ...nums.map(n => ({ value: String(n), label: vName(n, live) }))];
-  const res = k.result;
+  const res = k.result; const runBtn = <Btn onClick={go} disabled={!ready || k.running}>{k.running ? 'Running' : against === '' ? 'Run' : 'Compare'}</Btn>;
   return (
     <section aria-label="Compare">
       {bar(<>
         <Pick id="cmp-now" name="Version" w="w-[120px]"><Dropdown id="cmp-now" value={String(now)} onChange={v => set({ now: v === 'draft' ? null : v })} options={verOpts} /></Pick>
         <Pick id="cmp-with" name="against" w="w-[130px]"><Dropdown id="cmp-with" value={String(against)} onChange={v => set({ with: v || 'none' })} options={[{ value: '', label: 'None' }, ...verOpts.filter(o => o.value !== String(now))]} /></Pick>
         <Pick id="cmp-data" name="on" w="w-[180px]"><Dropdown id="cmp-data" value={data} onChange={v => set({ data: v === 'saved' ? null : v })} options={([['saved', 'Saved cases'], ['recent', 'Recent live calls'], ['vary', 'Vary one field'], ['own', 'Your own values']] as [CompareData, string][]).map(([value, l]) => ({ value, label: l, hint: value === 'saved' ? String(saved.length) : undefined }))} /></Pick>
-        {headSlot === undefined && <Btn onClick={go} disabled={!ready || k.running}>{k.running ? 'Running' : 'Run'}</Btn>}
+        {headSlot === undefined && runBtn}
       </>)}
-      {headSlot !== undefined && <HeadButton slot={headSlot}><Btn onClick={go} disabled={!ready || k.running}>{k.running ? 'Running' : 'Run'}</Btn></HeadButton>}
+      {headSlot !== undefined && <HeadButton slot={headSlot}>{runBtn}</HeadButton>}
       {data === 'vary' && <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-3">
         <Pick id="cmp-axis" name="Field" w="w-[220px]"><Dropdown id="cmp-axis" value={ax} onChange={setAxis} options={fields.map(f => ({ value: f.name, label: label(f.name), hint: label(f.name) !== f.name ? f.name : undefined }))} /></Pick>
         <Pick id="cmp-vals" name="Values" w="w-[260px]"><input id="cmp-vals" className="h-10 w-full px-3 bg-[#f4f4f4] border-b border-[#8d8d8d] text-[14px] tabular-nums outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2" value={values} onChange={e => setValues(e.target.value)} /></Pick>
@@ -168,11 +168,11 @@ function RuleVersions({ projectId, rule, saved, casesKnown, own, fields, label, 
       </div>}
       {(data === 'own' || (data === 'vary' && base.id === 'own')) && <OwnRow fields={fields} own={own} label={label} />}
       {k.error && <div className="mb-4"><Notice kind="error">{k.error}</Notice></div>}
-      {!res && !k.error && <div className="bg-white px-4 py-6 text-[14px] text-[#161616]">{k.running ? 'Running' : data === 'saved' && !saved.length ? <>No cases to run<div className="mt-3"><Btn kind="tertiary" onClick={() => adr.set({ compare: null, case: null })}>Go to cases</Btn></div></> : 'Not run yet, or something changed since'}</div>}
+      {!res && !k.error && <Empty boxed action={!k.running && data === 'saved' && !saved.length && <Btn kind="tertiary" onClick={() => adr.set({ compare: null, case: null })}>Go to cases</Btn>}>{k.running ? 'Running' : data === 'saved' && !saved.length ? 'No cases to run' : 'Not run yet, or something changed since'}</Empty>}
       <NotPerformed of={(res as any)?.r?.notPerformed} />
       {res?.kind === 'cases' && <Rows res={res} live={live} label={label} sel={adr.caseId} onSel={id => adr.set({ case: id })} rows={(res.r?.cases || []).map((c: any, i: number) => ({ ...c, id: res.list[i]?.id || String(i), expect: res.list[i]?.expect || [], status: res.b === 'draft' ? saved.find(x => x.id === res.list[i]?.id)?.status : undefined }))} total={res.r?.total || 0} what="cases" />}
       {res?.kind === 'recent' && (res.r?.total ? <Rows res={res} live={live} label={label} sel={adr.caseId} onSel={id => adr.set({ case: id })} rows={(res.r.samples || []).map((s: any, i: number) => ({ ...s, id: String(s.executionId || i), name: String(s.executionId || i + 1).slice(0, 10), changed: true, expect: [] }))} total={res.r.total} count={res.r.diverged} what="recent live calls" />
-        : <div className="bg-white px-4 py-6 text-[14px] text-[#161616]">No live calls of this rule yet</div>)}
+        : <Empty boxed>No live calls of this rule yet</Empty>)}
       {res?.kind === 'vary' && <VaryTable res={res} live={live} label={label} />}
     </section>
   );
@@ -180,7 +180,7 @@ function RuleVersions({ projectId, rule, saved, casesKnown, own, fields, label, 
 
 /** One value per input field in a row, for a run on typed values; the same values as "Try your own input". */
 function OwnRow({ fields, own, label }: { fields: Field[]; own: TryOwnState; label: Label }) {
-  if (!fields.length) return <div className="mb-4 bg-white px-4 py-6 text-[14px]">The rules read no data yet</div>;
+  if (!fields.length) return <div className="mb-4"><Empty boxed>The rules read no data yet</Empty></div>;
   return (
     <div className="mb-4 overflow-x-auto border border-[#e0e0e0] bg-white" tabIndex={0} role="group" aria-label="Your own values">
       <table className="border-collapse text-[14px] min-w-full">
@@ -224,11 +224,11 @@ function Rows({ res, live, label, rows, total, count, what, sel, onSel }: { res:
         <div><Fold title={`all values on ${vName(res.b, live)}`}><ValueRows label={label} rows={answerRows(open.b)} /></Fold>
           <Fold title="the input"><ValueRows label={label} rows={leafPaths(open.input).map(p => [p, readPath(open.input, p)])} /></Fold></div>
       </div>}>
-        <div className="list-box"><TableBox label={what}><table className="w-full table-fixed text-[14px]">
+        <div className="list-box"><TableBox label={what} stack><table className="w-full table-fixed text-[14px]">
           <thead><tr><th className={th} style={{ width: '26%' }}>{what === 'cases' ? 'Case' : 'Call'}</th>{two && <th className={th}>{vName(res.a, live)}</th>}<th className={th}>{vName(res.b, live)}</th>{judged && <th className={th} style={{ width: 96 }}>Result</th>}</tr></thead>
           <tbody>{list.map(x => (
             <tr key={x.id} aria-current={sel === x.id ? 'true' : undefined} onClick={() => onSel(sel === x.id ? null : x.id)} className={`cursor-pointer ${sel === x.id ? 'bg-[#e0e0e0]' : 'hover:bg-[#e8e8e8]'}`}>
-              <td className={cell}><button type="button" title={x.name} className="block w-full truncate text-left text-[#161616] hover:underline">{x.name}</button></td>
+              <td className="px-4 py-2 h-10 border-b border-[#e0e0e0]"><button type="button" className="block w-full break-words text-left text-[#161616] hover:underline">{x.name}</button></td>
               {two && side(x, 'a')}{side(x, 'b')}
               {judged && <td className={cell}>{x.status === 'PASS' ? <Status tone="pass">Pass</Status> : x.status === 'FAIL' || x.status === 'ERROR' ? <Status tone="fail">Fail</Status> : '—'}</td>}
             </tr>))}

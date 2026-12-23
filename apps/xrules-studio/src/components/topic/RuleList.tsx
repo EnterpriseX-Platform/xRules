@@ -8,7 +8,7 @@ import { cannotView, findInRule, givesText, lineCount, marked, unseen, type Foun
 import { casesByRule, failingNowhere, fails, listState, stepOver, type RuleCases } from '@/lib/rule-status';
 import { Btn, Input, Modal, TableBox } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
-import { OverflowMenu, Status, type MenuItem } from '@/components/ui/frame';
+import { Empty, OverflowMenu, Status, type MenuItem } from '@/components/ui/frame';
 import { AddStep, type useStages } from './TopicStages';
 import type { Journey } from './TopicJourney';
 
@@ -67,13 +67,13 @@ export function RuleList({ projectId, topic, groups, cases, now, label, q, faili
   return (
     <div ref={box}>
       <div role="status" className="sr-only">{q.trim() ? `${lines} line${lines === 1 ? '' : 's'} in ${rules} rule${rules === 1 ? '' : 's'}` : failing ? `${rules} rule${rules === 1 ? '' : 's'} with failing cases` : ''}</div>
-      <div className="list-box"><TableBox label="Rules">
-        <table className="w-full min-w-[760px] table-fixed text-[14px] tabular-nums">
-          <thead><tr><th scope="col" className={th}>Name</th><th scope="col" className={`${th} w-[20%]`}>Gives</th><th scope="col" className={`${th} w-[72px] !text-right !pl-0`}>Lines</th><th scope="col" className={`${th} w-[108px]`}>Cases</th><th scope="col" className={`${th} w-[200px]`}>State</th><th scope="col" className="w-12 h-10"><span className="sr-only">Actions</span></th></tr></thead>
+      <div className="list-box"><TableBox label="Rules" stack>
+        <table className="w-full min-w-[640px] table-fixed text-[14px] tabular-nums">
+          <thead><tr><th scope="col" className={th}>Name</th><th scope="col" className={`${th} w-[72px] !text-right !pl-0`}>Lines</th><th scope="col" className={`${th} w-[108px]`}>Cases</th><th scope="col" className={`${th} w-[200px]`}>State</th><th scope="col" className="w-12 h-10"><span className="sr-only">Actions</span></th></tr></thead>
           {shown.map(({ g, boxes }) => { const menu = stepMenu(g); return (
             <tbody key={g.stageId || g.title}>
               <tr className="bg-[#f4f4f4]">
-                <th scope="rowgroup" colSpan={5} className="h-8 px-4 text-left text-[13px] font-semibold text-[#161616] border-b border-[#e0e0e0]"><span className="flex items-center gap-3 min-w-0">
+                <th scope="rowgroup" colSpan={4} className="h-8 px-4 text-left text-[13px] font-semibold text-[#161616] border-b border-[#e0e0e0]"><span className="flex items-center gap-3 min-w-0">
                   <span className="truncate" title={g.title}>{g.title}</span>
                   {!g.boxes.length && (canWrite ? <button type="button" className={`${A} h-7 font-normal`} onClick={() => onAdd(g.stageId, g.q)}>Add a rule<span className="sr-only"> to {g.title}</span></button> : <span className="font-normal text-[#525252]">No rules yet</span>)}</span></th>
                 <td className="h-8 px-2 border-b border-[#e0e0e0]">{(g.stageId || g.q) && <OverflowMenu small label={`Actions for ${g.title}`} items={menu} />}</td>
@@ -81,24 +81,25 @@ export function RuleList({ projectId, topic, groups, cases, now, label, q, faili
               {boxes.map(({ n, d }) => { const f = found.get(d.id); const s = listState(d, now?.find(x => x.id === d.id)); const size = lineCount(d); const all = more.has(d.id); const gives = givesText(d, label); const on = focus === d.id;
                 return [
                   <tr key={d.id} data-rule={d.id} aria-current={on ? 'true' : undefined} onClick={e => { if (!(e.target as HTMLElement).closest('a,button,[role="menu"]')) onFocus(d.id); }} className={`cursor-pointer ${on ? 'bg-[#edf5ff]' : 'hover:bg-[#f4f4f4]'}`}>
-                    <td className={cell} title={d.name}><span className="inline-block w-7 text-[13px] text-[#525252]">{n}</span>{unseen(d) ? <Marked text={d.name} q={q} /> : <Link className={A} href={ruleHrefOf(projectId, d)} onClick={() => opened(d.id)}><Marked text={d.name} q={q} /></Link>}</td>
-                    <td className={`${cell} text-[#525252]`} title={gives || undefined}>{gives || (unseen(d) ? 'You cannot view it' : kindName(d.type))}</td>
+                    <td className="px-4 py-1.5 border-b border-[#e0e0e0]"><div className="flex min-w-0"><span className="w-7 shrink-0 text-[13px] leading-5 text-[#525252]">{n}</span><div className="min-w-0 leading-5">
+                      <div className="break-words">{unseen(d) ? <Marked text={d.name} q={q} /> : <Link className={A} href={ruleHrefOf(projectId, d)} onClick={() => opened(d.id)}><Marked text={d.name} q={q} /></Link>}</div>
+                      <div className="truncate text-[13px] text-[#525252]" title={gives || undefined}>{gives ? <>Gives {gives}</> : unseen(d) ? 'You cannot view it' : kindName(d.type)}</div></div></div></td>
                     <td className={`${cell} text-right !pl-0`}>{size === null ? '—' : size.toLocaleString('en-US')}</td>
                     <td className={cell}>{casesText(counts.get(d.id))}</td>
                     <td className={cell} title={s.words}><Status tone={s.tone}>{s.words}</Status></td>
                     <td className="px-2 h-10 border-b border-[#e0e0e0]"><OverflowMenu small label={`Actions for ${d.name}`} items={ruleMenu(d)} /></td>
                   </tr>,
                   ...(!f ? [] : [...(all ? f.lines : f.lines.slice(0, FEW)).map((l, i) => (
-                    <tr key={`${d.id}:${i}`}><td colSpan={6} className="pl-[44px] pr-4 py-1.5 border-b border-[#e0e0e0] text-[13px] leading-5 break-words">
+                    <tr key={`${d.id}:${i}`}><td colSpan={5} className="pl-[44px] pr-4 py-1.5 border-b border-[#e0e0e0] text-[13px] leading-5 break-words">
                       {l.n ? <Link className={`${A} mr-3`} href={ruleHrefOf(projectId, d, l.n)} onClick={() => opened(d.id)}>Line {l.n}<span className="sr-only"> of {d.name}</span></Link> : null}<Marked text={l.text} q={q} /></td></tr>)),
-                    ...(f.lines.length > FEW && !all ? [<tr key={`${d.id}:more`}><td colSpan={6} className="pl-[44px] pr-4 h-8 border-b border-[#e0e0e0]"><button type="button" className={`${A} text-[13px]`} onClick={() => setMore(x => new Set(x).add(d.id))}>Show {(f.lines.length - FEW).toLocaleString('en-US')} more lines</button></td></tr>] : []),
-                    ...(f.inside ? [<tr key={`${d.id}:in`}><td colSpan={6} className="pl-[44px] pr-4 h-8 border-b border-[#e0e0e0] text-[13px] text-[#525252]">Found inside this {kindName(d.type).toLowerCase()}</td></tr>] : [])]),
+                    ...(f.lines.length > FEW && !all ? [<tr key={`${d.id}:more`}><td colSpan={5} className="pl-[44px] pr-4 h-8 border-b border-[#e0e0e0]"><button type="button" className={`${A} text-[13px]`} onClick={() => setMore(x => new Set(x).add(d.id))}>Show {(f.lines.length - FEW).toLocaleString('en-US')} more lines</button></td></tr>] : []),
+                    ...(f.inside ? [<tr key={`${d.id}:in`}><td colSpan={5} className="pl-[44px] pr-4 h-8 border-b border-[#e0e0e0] text-[13px] text-[#525252]">Found inside this {kindName(d.type).toLowerCase()}</td></tr>] : [])]),
                 ]; })}
             </tbody>); })}
         </table>
       </TableBox>
-        {narrowed && !rules && <div className="px-4 py-6 flex flex-wrap items-center gap-x-4 gap-y-2 text-[14px] text-[#161616]"><span>{q.trim() ? `No ${failing ? 'failing ' : ''}rule or line has "${q.trim()}"` : 'No rule has a failing case'}</span><button type="button" className={A} onClick={onAll}>Show all rules</button></div>}
-        {!narrowed && !groups.length && !canWrite && <div className="px-4 py-6 text-[14px] text-[#525252]">No steps yet</div>}
+        {narrowed && !rules && <Empty action={<Btn kind="tertiary" type="button" onClick={onAll}>Show all rules</Btn>}>{q.trim() ? `No ${failing ? 'failing ' : ''}rule or line has "${q.trim()}"` : 'No rule has a failing case'}</Empty>}
+        {!narrowed && !groups.length && !canWrite && <Empty>No steps yet</Empty>}
         {nowhere > 0 && <div className="px-4 py-3 text-[14px]"><button type="button" className={A} onClick={onFailingCases}>{nowhere} failing case{nowhere === 1 ? '' : 's'} where no rule applied</button></div>}
       </div>
       {steps && canWrite && !narrowed && <div className="mt-4 max-w-[420px]"><AddStep topic={topic} /></div>}

@@ -8,13 +8,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { NoView, notYours } from '@/components/layout/NoView';
 import { Table, Td, Btn, Input, Modal, PageHead, Panel, Notice, fmtTime } from '@/components/pipeline/ui';
-import { Empty } from '@/components/ui/frame';
+import { Empty, Status } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useCan } from '@/lib/perms';
 import { afterGoLive } from '@/lib/after-live';
 import { useAuth } from '@/lib/store';
 
 const STATUS: Record<string, string> = { DRAFT: 'Not live', RUNNING: 'Live split', PAUSED: 'Stopped', PROMOTION_PENDING: 'Waiting for approval to promote', PROMOTED: 'Promoted to champion', ROLLED_BACK: 'Rolled back', STOPPED: 'Stopped' };
+const TONE: Record<string, 'pass' | 'attn' | 'action' | 'draft'> = { RUNNING: 'action', PROMOTION_PENDING: 'attn', PROMOTED: 'pass' };
 const pc = (x?: number | null) => (x == null ? '—' : `${(x * 100).toFixed(1)}%`);
 const money = (x?: number | null) => (x == null ? '—' : Math.round(x).toLocaleString('en-US'));
 
@@ -54,7 +55,7 @@ export default function ChallengersPage() {
     <div className="page-pad">
       <PageHead title="Champion and challenger" status={<Link href={`/p/${projectId}/topics/${topicId}`} className="text-[14px] text-[#0f62fe] hover:underline">{topic?.name || 'Product'}</Link>}
         primary={mayEdit && <Btn onClick={make}>New challenger</Btn>} />
-      {making && <Modal title="New challenger" onClose={() => setMaking(false)} onSubmit={() => create.mutate()} submitLabel="Create" submitDisabled={!rule || create.isPending} error={create.error ? String((create.error as any).message) : null}>
+      {making && <Modal title="New challenger" onClose={() => setMaking(false)} onSubmit={() => create.mutate()} submitLabel="Create challenger" submitDisabled={!rule || create.isPending} error={create.error ? String((create.error as any).message) : null}>
         <Input id="ch-name" label="Name" value={name} onChange={setName} placeholder="Higher line multiplier" />
         <div><label htmlFor="ch-rule" className="block text-[12px] text-[#525252] mb-1.5">Rule to change</label><Dropdown id="ch-rule" value={rule} onChange={setRule} placeholder="Choose a rule" options={decisions.map((d: any) => ({ value: d.id, label: d.name }))} /></div>
       </Modal>}
@@ -71,12 +72,12 @@ export default function ChallengersPage() {
         </nav>
 
         {e && <div className="min-w-0 space-y-4">
-          <Panel title={e.name} actions={<span className="text-[14px] text-[#525252]">{STATUS[e.status] || e.status}</span>}>
+          <Panel title={e.name} actions={<Status tone={TONE[e.status] || 'draft'}>{STATUS[e.status] || e.status}</Status>}>
             <div className="text-[14px] text-[#525252] mb-3">Made by {e.createdBy} on {fmtTime(e.createdAt)}{e.approvedBy ? ` · approved by ${e.approvedBy}` : ''}{e.promotedAt ? ` · promoted ${fmtTime(e.promotedAt)}` : ''}</div>
             {changes.map(([rid, c]) => <RuleEdit key={rid} c={c} canEdit={mayEdit && ['DRAFT', 'PAUSED'].includes(e.status)} onSave={(definition: any) => save.mutate({ ruleId: rid, definition })} onRemove={() => save.mutate({ ruleId: rid, remove: true })} />)}
             {mayEdit && e.status === 'RUNNING' && <div className="text-[14px] text-[#525252] mt-3">It is answering live calls. To change it, ask approval to stop the split first.</div>}
-            {mayEdit && ['DRAFT', 'PAUSED'].includes(e.status) && <div className="w-80 mt-3"><div className="text-[12px] text-[#525252] mb-1.5">Add another rule</div>
-              <Dropdown value="" onChange={v => addRule.mutate(v)} options={decisions.filter((d: any) => !e.changes?.[d.id]).map((d: any) => ({ value: d.id, label: d.name }))} /></div>}
+            {mayEdit && ['DRAFT', 'PAUSED'].includes(e.status) && <div className="w-80 max-w-full mt-3"><label htmlFor="ch-add" className="block text-[12px] text-[#525252] mb-1.5">Add another rule</label>
+              <Dropdown id="ch-add" placeholder="Choose a rule" value="" onChange={v => addRule.mutate(v)} options={decisions.filter((d: any) => !e.changes?.[d.id]).map((d: any) => ({ value: d.id, label: d.name }))} /></div>}
           </Panel>
 
           <Panel title="Compare on cases">
@@ -101,15 +102,15 @@ export default function ChallengersPage() {
             {res && <Results r={res} />}
           </Panel>
 
-          <Panel title="Promotion">
+          <Panel title="Promotion and requests">
             <div className="flex flex-wrap gap-3 items-center mb-4 empty:hidden">
               {maySubmit && ['DRAFT', 'RUNNING', 'PAUSED'].includes(e.status) && <Btn kind="tertiary" onClick={() => ask.mutate({ action: 'promote' })}>Ask approval to promote</Btn>}
               {maySubmit && e.status === 'PROMOTED' && <Btn kind="tertiary" onClick={() => ask.mutate({ action: 'rollback' })}>Ask approval to roll back</Btn>}
             </div>
             {askError(false) && <div className="mb-4">{askError(false)}</div>}
-            <Table head={['Request', 'Asked by', 'When', 'Result', '']}>
+            <Table head={['Request', 'Asked by', 'When', 'Result', '']} empty={(e.reviews || []).length ? undefined : <Empty>No requests yet</Empty>}>
               {(e.reviews || []).map((r: any) => (
-                <tr key={r.id}><Td className="max-w-[260px]"><div className="truncate" title={r.title}>{r.title}</div></Td><Td>{r.submittedBy}</Td><Td>{fmtTime(r.createdAt)}</Td>
+                <tr key={r.id}><Td className="!whitespace-normal py-2 break-words">{r.title}</Td><Td>{r.submittedBy}</Td><Td>{fmtTime(r.createdAt)}</Td>
                   <Td>{r.status === 'PENDING' ? 'Waiting' : r.status === 'APPROVED' ? `Approved by ${r.reviewedBy}` : r.status === 'REJECTED' ? `Rejected by ${r.reviewedBy}` : 'Replaced'}</Td>
                   <Td>{r.status !== 'PENDING' || r.id !== pending?.id ? null : !mayApprove || r.submittedBy === (me?.email || me?.id) ? <Link href={`/p/${projectId}/approvals?review=${r.id}`} className="text-[#0f62fe] hover:underline">Open request</Link> : <span className="flex gap-2"><Btn kind="ghost" onClick={() => decide.mutate({ review: r.id, decision: 'APPROVED' })}>Approve</Btn><Btn kind="ghost" onClick={() => decide.mutate({ review: r.id, decision: 'REJECTED' })}>Reject</Btn></span>}</Td></tr>
               ))}
@@ -160,7 +161,7 @@ function Backtest({ b }: { b: any }) {
       {b.examples?.length > 0 && <div className="mt-3"><Table head={['Case', 'Champion', 'Challenger', 'Why']}>
         {b.examples.slice(0, 50).map((x: any) => (
           <tr key={x.case}><Td>{x.case}</Td><Td mono>{x.champion.outcome} {money(x.champion.line)}</Td><Td mono>{x.challenger.outcome} {money(x.challenger.line)}</Td>
-            <Td className="max-w-[360px] text-[13px]"><div className="truncate" title={whyOf(x)}>{whyOf(x)}</div></Td></tr>
+            <Td className="!whitespace-normal py-2 break-words text-[13px]">{whyOf(x)}</Td></tr>
         ))}
       </Table></div>}
     </div>

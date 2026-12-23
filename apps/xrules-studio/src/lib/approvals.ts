@@ -144,3 +144,10 @@ export function dueOf(r: { due?: string | null; dueAt?: string | null; overdue?:
   const due = r.due || r.dueAt; if (!due) return null; const t = +new Date(due); const far = (ms: number) => ageOf(new Date(now - Math.abs(ms)).toISOString(), now);
   return t < now ? { late: true, words: `${far(now - t)} overdue` } : { late: !!r.overdue, words: `in ${far(t - now)}` };
 }
+
+/** How many test cases passed when the request was sent, where its evidence says so: of the product, or summed over the products a release or a live setting reaches. */
+export function casesOf(r: { evidence?: any }): { passed: number; total: number } | null {
+  const e = r.evidence || {}; const t = e.tests; if (Number(t?.total) > 0) return { passed: Number(t.passed ?? t.pass ?? 0), total: Number(t.total) };
+  const per = [e.cases, e.topics].find(Array.isArray) as any[] | undefined; const total = (per || []).reduce((n, c) => n + (Number(c?.total) || 0), 0);
+  return total ? { passed: (per || []).reduce((n, c) => n + (Number(c?.passed ?? c?.passedAfter) || 0), 0), total } : null;
+}

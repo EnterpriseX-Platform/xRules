@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { seesAny, usePerms } from '@/lib/perms';
+import { seesAny, useCan, usePerms } from '@/lib/perms';
 import { useAddress } from '@/lib/address';
 import { casesHref, fieldsOff, openRun, runBefore, runsShown, sinceBefore, sinceText, targetKey, type CaseResult, type CaseRun } from '@/lib/test-runs';
 import { GroupedList } from '@/components/ui/GroupedList';
@@ -14,7 +14,10 @@ import { Btn, Notice, PageHead, fmtTime } from '@/components/pipeline/ui';
 
 export default function TestResultsPage() {
   const { projectId } = useParams<{ projectId: string }>();
-  const perms = usePerms();
+  const perms = usePerms(); const can = useCan({ projectId });
+  // whoever may change the rule or product is sent to fix its cases
+  const mayFix = (r: CaseRun) => r.canView !== false && (r.targetType === 'topic' ? can('products', 'edit', { projectId: r.projectId, topicId: r.targetId })
+    : can(r.topicId ? 'products' : 'shared_rules', 'edit', { projectId: r.projectId, topicId: r.topicId, ruleId: r.targetId }));
   const at = useAddress();
   const { data: caseRuns = [], isFetched, error, refetch } = useQuery({ queryKey: ['case-runs', projectId], queryFn: () => api.get<CaseRun[]>(`/platform/test-runs?kind=topic&project_id=${projectId}`), refetchInterval: 10000 });
   const all = caseRuns as CaseRun[];
@@ -25,12 +28,11 @@ export default function TestResultsPage() {
 
   return (
     <div className="page-pad">
-      <PageHead title="Test results" actions={<>
+      <PageHead title="Test results" more={oneProject ? [{ label: 'Ready to go live?', href: `/p/${projectId}/go-live` }] : undefined} actions={
           <button type="button" role="switch" aria-checked={every} onClick={() => at.set({ every: every ? null : '1', open: null })} className="h-9 px-3 flex items-center gap-2 text-[13px] hover:bg-[#e8e8e8] whitespace-nowrap">
             Every run<span aria-hidden className={`w-8 h-4 rounded-full relative ${every ? 'bg-[#0f62fe]' : 'bg-[#8d8d8d]'}`}><span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white ${every ? 'left-[18px]' : 'left-0.5'}`} /></span>
           </button>
-          {oneProject && <Link href={`/p/${projectId}/go-live`} className="h-9 rounded px-3.5 inline-flex items-center text-[13px] border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">Ready to go live?</Link>}
-        </>}
+        }
         tabs={[{ key: '', label: 'Rules and products' }, { key: 'topic', label: 'Products' }, { key: 'rule', label: 'Rules' }]} tab={kind} onTab={k => at.set({ kind: k, open: null })} />
       {error && !all.length ? <><Notice kind="error">{String((error as any).message || error)}</Notice><Btn kind="tertiary" className="mt-4" onClick={() => refetch()}>Try again</Btn></> : (
       <WorkArea width={360} asideTitle={sel?.name} asideKey={sel ? (every ? sel.id : targetKey(sel)) : undefined} onClose={() => at.set({ open: 'none' })}
@@ -42,10 +44,11 @@ export default function TestResultsPage() {
           onRowClick={(r: any) => at.set({ open: every ? r.id : targetKey(r) })}
           columns={[
             // the name opens the cases themselves; a press elsewhere in the row shows them beside the list
-            { header: 'Rule or product', minWidth: 200, value: (r: any) => r.name, cell: (r: any) => <>{r.canView === false ? <span title={r.name}>{r.name}</span> : <Link href={casesHref(r, projectId)} onClick={e => e.stopPropagation()} title={r.name} className="text-[#0f62fe] hover:underline">{r.name}</Link>}<span className="ml-2 text-[13px] text-[#6f6f6f]">{r.targetType === 'rule' ? 'Rule' : 'Product'}</span></> },
+            { header: 'Rule or product', minWidth: 200, value: (r: any) => r.name, cell: (r: any) => <div className="whitespace-normal break-words py-2">{r.canView === false ? <span>{r.name}</span> : <Link href={casesHref(r, projectId)} onClick={e => e.stopPropagation()} className="text-[#0f62fe] hover:underline">{r.name}</Link>}<span className="block text-[13px] text-[#525252]">{r.targetType === 'rule' ? 'Rule' : 'Product'}</span></div> },
             { header: 'Cases', minWidth: 210, priority: 1, cell: (r: any) => <PassCount pass={r.passed} total={r.total} /> },
-            { header: 'Since the run before', minWidth: 170, priority: 2, cell: (r: any) => { const b = runBefore(all, r); const s = sinceText(sinceBefore(r, b), b); return <span title={s}>{s}</span>; } },
-            { header: 'When', minWidth: 170, priority: 3, cell: (r: any) => fmtTime(r.createdAt) },
+            { header: 'To do', width: '110px', priority: 2, cell: (r: any) => (r.failed && mayFix(r) ? <Link href={casesHref(r, projectId)} onClick={e => e.stopPropagation()} aria-label={`Fix cases of ${r.name}`} className="text-[13px] text-[#0f62fe] hover:underline">Fix cases</Link> : null) },
+            { header: 'Since the run before', minWidth: 170, priority: 3, cell: (r: any) => { const b = runBefore(all, r); const s = sinceText(sinceBefore(r, b), b); return <span title={s}>{s}</span>; } },
+            { header: 'When', minWidth: 170, priority: 4, cell: (r: any) => fmtTime(r.createdAt) },
           ]} />
       </WorkArea>)}
     </div>

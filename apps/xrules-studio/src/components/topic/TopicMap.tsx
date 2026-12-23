@@ -205,7 +205,7 @@ export function TopicMap({ projectId, topic, now, canWrite, canTest = canWrite, 
             {!g.boxes.length && <div className="px-4 pb-2 text-[#6f6f6f]">Nothing yet</div>}
           </div>
         ))}
-        <button className="w-full text-left px-4 py-3 text-[#525252] hover:bg-[#f4f4f4]" onClick={() => setOpen(null)}>Answer · {outs.length}</button>
+        <button className="w-full text-left px-4 py-3 text-[#525252] hover:bg-[#f4f4f4]" onClick={() => setOpen(null)}>Answer ({outs.length})</button>
       </nav>
       {sel ? <BoxPanel now={now} usedHere={inner.filter(([a]) => a === sel.d.id).map(([, b]) => ds.find(x => x.id === b)).filter(Boolean)} topicId={topic.id} canWriteBox={canWrite} canTest={canTest} projectId={projectId} box={sel} links={links?.[sel.d.id]} label={label} numOf={numOf} onPick={setOpen} onClose={() => setOpen(null)} onSimulate={onSimulate} ds={ds}
           stage={topic.shape === 'steps' ? { canWrite, stages: st.stages, place: st.place, takeOut: st.takeOut, open: pickStage } : undefined} />
@@ -228,7 +228,7 @@ export function TopicMap({ projectId, topic, now, canWrite, canTest = canWrite, 
       <button type="button" role="switch" aria-checked={failing} onClick={() => at.set({ failing: failing ? null : '1' })} className="h-10 px-2 shrink-0 flex items-center gap-2 text-[14px] whitespace-nowrap hover:bg-[#e8e8e8]">
         <span aria-hidden className={`w-8 h-4 rounded-full relative ${failing ? 'bg-[#0f62fe]' : 'bg-[#8d8d8d]'}`}><span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white ${failing ? 'left-[18px]' : 'left-0.5'}`} /></span>Failing only</button>
       <Segments label="Rules as" value={list ? 'list' : 'map'} options={[{ value: 'list', label: 'List' }, { value: 'map', label: 'Map' }]} onChange={v => { if (v === 'map') { setFind(''); at.set({ map: '1', find: null, failing: null }); } else at.set({ map: null }); }} />
-      {canWrite && <Btn type="button" className="shrink-0" onClick={() => add()}>Add rule</Btn>}
+      {canWrite && <Btn kind="tertiary" type="button" className="shrink-0" onClick={() => add()}>Add rule</Btn>}
     </div>);
 
   const map = (
@@ -318,7 +318,7 @@ function BoxPanel({ usedHere = [], topicId, projectId, box, links, label, numOf,
   const own = originListsLines(d, !!stage?.canWrite || !!canWriteBox);
   const ruleChip = (slug: string) => { const r = ds.find(x => x.kind === 'rule' && (x.slug === slug || x.id === slug)); return r ? { kind: r.question === 'amount' ? 'amount' : 'qualify', id: r.id, name: r.name, href: unseen(r) ? undefined : href(projectId, r) } as LinkItem : null; };
   const item = (it: LinkItem) => numOf(it.id) ? <button className="text-[#0f62fe] underline underline-offset-[3px]" onClick={() => onPick(it.id)}>{it.name}</button> : <Chip item={it} />;
-  const H = ({ children }: { children: React.ReactNode }) => <h3 className="m-0 mb-2 text-[12px] font-semibold tracking-[.4px] text-[#525252]">{children}</h3>;
+  const H = ({ children }: { children: React.ReactNode }) => <h3 className="m-0 mb-2 text-[14px] font-semibold text-[#161616]">{children}</h3>;
   const act = 'h-10 px-4 inline-flex items-center text-[14px] border border-[#8d8d8d] text-[#161616] hover:bg-[#e8e8e8] hover:no-underline';
   return (
     <section className="bg-white border border-[#e0e0e0] min-w-0">
@@ -334,7 +334,7 @@ function BoxPanel({ usedHere = [], topicId, projectId, box, links, label, numOf,
       </div>
       <div className="grid gap-8 px-6 py-5 xl:grid-cols-[minmax(0,1fr)_280px]">
         <div className="min-w-0">
-          <div className="flex items-baseline gap-4"><H>WHAT IT DOES</H><span className="flex-1" />{!unseen(d) && <Link href={href(projectId, d)} className="text-[13px]">Edit</Link>}</div>
+          <div className="flex items-baseline gap-4"><H>What it does</H><span className="flex-1" />{!unseen(d) && <Link href={href(projectId, d)} className="text-[13px]">Edit</Link>}</div>
           {unseen(d) ? <div className="text-[14px] text-[#525252]">{cannotView(d)}</div> : <>
           {d.libraryRef?.itemId || own ? null : d.type === 'DECISION_TABLE' && (<>
             <ol className="m-0 pl-0 list-none space-y-1.5 text-[15px] leading-[24px]">{lines.slice(0, 8).map((s, i) => <li key={i} className="flex gap-3"><span className="text-[#6f6f6f] tabular-nums w-6 shrink-0">{i + 1}</span><span>{s}</span></li>)}</ol>
@@ -343,19 +343,19 @@ function BoxPanel({ usedHere = [], topicId, projectId, box, links, label, numOf,
           </>)}
           {!d.libraryRef?.itemId && !own && d.type === 'FORMULA' && <div className="space-y-1 text-[15px] leading-[26px]">{(d.definition?.lines || []).map((l: any, i: number) => l.table ? <div key={i}><b className="font-semibold">{label(l.name)}</b><TableLine readOnly table={l.table} name={l.name} label={label} /></div> : !dev && asLookup(String(l.expr || '')) ? <div key={i}><b className="font-semibold">{label(l.name)}</b><LookupTable expr={String(l.expr)} label={label} result={l.name} /></div> : <div key={i}><b className="font-semibold">{label(l.name)}</b> =<FormulaWords className="block pl-4" expr={String(l.expr || '')} label={label} /></div>)}</div>}
           {d.kind === 'flow' && <StrategySteps graph={d.graph} label={label} ruleChip={ruleChip} />}
-          {d.type !== 'DECISION_TABLE' && d.type !== 'FORMULA' && d.kind !== 'flow' && <div className="text-[14px] text-[#6f6f6f]">{kindName(d.type)}; open it to read</div>}
+          {d.type !== 'DECISION_TABLE' && d.type !== 'FORMULA' && d.kind !== 'flow' && <div className="text-[14px] text-[#6f6f6f]">Open it to read this {kindName(d.type).toLowerCase()}</div>}
           <LibrarySection projectId={projectId} d={d} label={label} canWrite={!!stage?.canWrite || !!canWriteBox} /></>}
         </div>
         <aside className="space-y-5 text-[14px] xl:border-l xl:border-[#e0e0e0] xl:pl-6">
-          <div><H>USES{links?.uses?.length ? ` · ${links.uses.length}` : ''}</H>{links?.uses?.length ? <ul className="m-0 p-0 list-none space-y-1.5">{(allUses ? links.uses : links.uses.slice(0, 6)).map((u: LinkItem) => <li key={u.kind + u.id}>{item(u)} {u.kind !== 'word' && <span className="text-[#6f6f6f]">{u.kind === 'data' ? 'data set' : 'rule'}</span>}</li>)}{links.uses.length > 6 && <li><button type="button" className="text-[13px] text-[#0f62fe] hover:underline" onClick={() => setAllUses(x => !x)}>{allUses ? 'Show fewer' : `Show all ${links.uses.length}`}</button></li>}</ul> : <div className="text-[#6f6f6f]">{unseen(d) ? 'You cannot view it' : 'Nothing'}</div>}</div>
-          <div><H>USED BY</H>{(links?.usedBy?.length || usedHere.length || links?.usedByHidden) ? <ul className="m-0 p-0 list-none space-y-1.5">{usedHere.map((u: any) => <li key={u.id}><button className="text-[#0f62fe] underline underline-offset-[3px]" onClick={() => onPick(u.id)}>{u.name}</button> <span className="text-[#6f6f6f]">rule in this product</span></li>)}{(links?.usedBy || []).filter((u: LinkItem) => !usedHere.some((h: any) => h.id === u.id)).map((u: LinkItem) => <li key={u.kind + u.id}>{item(u)} <span className="text-[#6f6f6f]">{u.kind === 'api' ? `API${u.note ? ` · ${u.note}` : ''}` : u.kind === 'decision' ? 'rule in this product' : 'flow'}</span></li>)}{links?.usedByHidden > 0 && <li className="text-[#525252]">{moreHidden(links.usedByHidden, (links.usedBy || []).length + usedHere.length)}</li>}</ul> : <div className="text-[#6f6f6f]">{unseen(d) ? 'You cannot view it' : "Gives the product's result"}</div>}</div>
-          <div><H>CHECKED BY</H>{links?.checks?.total ? <div className={links.checks.fail ? 'text-[#da1e28]' : 'text-[#198038]'}>{links.checks.total} case{links.checks.total === 1 ? '' : 's'} of its own · {links.checks.fail ? `${links.checks.fail} fail` : links.checks.pass === links.checks.total ? 'all pass' : `${links.checks.pass} pass`}</div> : !topicId ? <div className="text-[#6f6f6f]">No cases yet</div> : null}
+          <div><H>Uses{links?.uses?.length ? ` (${links.uses.length})` : ''}</H>{links?.uses?.length ? <ul className="m-0 p-0 list-none space-y-1.5">{(allUses ? links.uses : links.uses.slice(0, 6)).map((u: LinkItem) => <li key={u.kind + u.id}>{item(u)} {u.kind !== 'word' && <span className="text-[#6f6f6f]">{u.kind === 'data' ? 'data set' : 'rule'}</span>}</li>)}{links.uses.length > 6 && <li><button type="button" className="text-[13px] text-[#0f62fe] hover:underline" onClick={() => setAllUses(x => !x)}>{allUses ? 'Show fewer' : `Show all ${links.uses.length}`}</button></li>}</ul> : <div className="text-[#6f6f6f]">{unseen(d) ? 'You cannot view it' : 'Nothing'}</div>}</div>
+          <div><H>Used by</H>{(links?.usedBy?.length || usedHere.length || links?.usedByHidden) ? <ul className="m-0 p-0 list-none space-y-1.5">{usedHere.map((u: any) => <li key={u.id}><button className="text-[#0f62fe] underline underline-offset-[3px]" onClick={() => onPick(u.id)}>{u.name}</button> <span className="text-[#6f6f6f]">rule in this product</span></li>)}{(links?.usedBy || []).filter((u: LinkItem) => !usedHere.some((h: any) => h.id === u.id)).map((u: LinkItem) => <li key={u.kind + u.id}>{item(u)} <span className="text-[#6f6f6f]">{u.kind === 'api' ? `API${u.note ? ` · ${u.note}` : ''}` : u.kind === 'decision' ? 'rule in this product' : 'flow'}</span></li>)}{links?.usedByHidden > 0 && <li className="text-[#525252]">{moreHidden(links.usedByHidden, (links.usedBy || []).length + usedHere.length)}</li>}</ul> : <div className="text-[#6f6f6f]">{unseen(d) ? 'You cannot view it' : "Gives the product's result"}</div>}</div>
+          <div><H>Checked by</H>{links?.checks?.total ? <div className={links.checks.fail ? 'text-[#da1e28]' : 'text-[#198038]'}>{links.checks.total} case{links.checks.total === 1 ? '' : 's'} of its own · {links.checks.fail ? `${links.checks.fail} fail` : links.checks.pass === links.checks.total ? 'all pass' : `${links.checks.pass} pass`}</div> : !topicId ? <div className="text-[#6f6f6f]">No cases yet</div> : null}
             {topicId && d.kind === 'rule' && <div className="-ml-2 mt-1"><TopicTestsLine projectId={projectId} topicId={topicId} canWrite={!!canTest}
               focus={{ id: d.id, name: d.name, fields: [...(d.definition?.outputs || []), ...(d.definition?.lines || [])].map((o: any) => String(o?.name || '')).filter(Boolean) }} /></div>}</div>
         </aside>
       </div>
       <div className="px-6 py-4 border-t border-[#e0e0e0] flex flex-wrap gap-2">
-        <button className="h-8 px-4 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9]" onClick={onSimulate}>Test</button>
+        <Btn kind="tertiary" onClick={onSimulate}>Test</Btn>
         {!unseen(d) && <OverflowMenu items={[
           { label: 'Test cases', href: d.kind === 'flow' ? href(projectId, d) : `/p/${projectId}/rules/${d.id}/tests` },
           { label: 'History', href: `/p/${projectId}/rules/${d.id}/versions`, hidden: d.kind !== 'rule' },

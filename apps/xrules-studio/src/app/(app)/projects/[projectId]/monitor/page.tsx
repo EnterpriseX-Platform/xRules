@@ -1,52 +1,63 @@
 'use client';
-// Monitor overview: what needs attention now, in one table: alerts, failed calls, slow APIs, old data, connections that are down.
-// Each line says what it is in words (names, not paths) and opens the page that deals with it. The other pages are in the menu.
+// Monitor overview: what needs attention now, worst first: alerts nobody has, connections that are down, failing calls, slow
+// APIs, old data. Each row says what is wrong in words (names, not paths), since when, and what to do next. How much was
+// called stands under it.
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { api, projectsApi } from '@/lib/api';
-import { apiErrorRows } from '@/lib/monitor';
+import { apiErrorRows, directHref, type AlertEvent } from '@/lib/monitor';
 import { pageBase } from '@/lib/project-switch';
 import { Notice, PageHead, Table, Tag, Td, fmtTime } from '@/components/pipeline/ui';
 import { Empty } from '@/components/ui/frame';
 
 const n = (v: any) => Number(v || 0).toLocaleString('en-US');
+const many = (v: number, one: string) => `${n(v)} ${one}${v === 1 ? '' : 's'}`;
+interface Item { key: string; rank: number; name: string; /** the thing itself, when it has a page of its own */ open?: string; about: string; state: string; bad?: boolean; since?: string | null; who?: string; next: string; href: string }
+const PAGE: Record<string, [word: string, path: string]> = { rule: ['Rule', 'rules'], product: ['Product', 'topics'] };
 
 export default function MonitorOverview() {
   const { projectId } = useParams<{ projectId: string }>();
   const { data: o, error } = useQuery({ queryKey: ['mon-ov', projectId], queryFn: () => api.get<any>(`/platform/monitor/overview?project_id=${projectId}`), refetchInterval: 15000 });
   // the failed calls come with the feed of My work (the last 7 days)
   const { data: home } = useQuery({ queryKey: ['home'], queryFn: () => api.get<any>('/platform/home'), refetchInterval: 60_000 });
+  // who has an alert is known by the Alerts page only
+  const { data: alerts } = useQuery({ queryKey: ['alerts', projectId], queryFn: () => api.get<any>(`/platform/alerts?project_id=${projectId}`), refetchInterval: 30000 });
   const { data: projects = [] } = useQuery({ queryKey: ['projects'], queryFn: projectsApi.list });
   const all = projectId.startsWith('_'); const base = `${pageBase(projectId)}/monitor`;
   const nameOf = (id: string) => (projects as any[]).find(p => p.id === id)?.name;
-  if (!o) return <div className="page-pad"><PageHead title="Overview" />{error && <Notice kind="error">{(error as Error).message}</Notice>}</div>;
+  if (!o) return <div className="page-pad"><PageHead title="Overview" />{error ? <Notice kind="error">{(error as Error).message}</Notice> : <div className="h-64 bg-white" aria-busy="true" />}</div>;
   const diff = o.callsYesterday ? Math.round(((o.callsToday - o.callsYesterday) / o.callsYesterday) * 100) : null;
-  const errors = apiErrorRows(home?.apiErrors || [], projectId);
-  const items: { key: string; what: string; title: string; sub: string; href: string; bad?: boolean }[] = [
-    ...o.alerts.map((a: any) => ({ key: `a${a.id}`, what: 'Alert', title: a.rule, sub: `${a.message} · since ${fmtTime(a.startedAt)}`, href: a.href || `${base}/alerts`, bad: true })),
-    ...errors.map(e => ({ key: `e${e.kind}${e.targetId}`, what: 'Failed calls', title: e.name || (e.kind === 'rule' ? 'Rule' : e.kind === 'product' ? 'Product' : 'Flow'), href: `/p/${e.projectId}/${e.kind === 'rule' ? 'rules' : e.kind === 'product' ? 'topics' : 'flows'}/${e.targetId}`, bad: true,
-      sub: [e.n > 1 && `${e.n} of the latest failures`, e.error || 'No message', fmtTime(e.at), all && nameOf(e.projectId)].filter(Boolean).join(' · ') })),
-    ...o.slowOrFailing.map((x: any) => ({ key: `s${x.id}`, what: 'API', title: x.summary || x.name || x.spec || 'REST API', sub: `${n(x.errors)} errors in ${n(x.calls)} calls · 95% answered within ${n(Math.round(x.p95 || 0))} ms`, href: `${base}/traffic`, bad: x.calls && x.errors / x.calls > 0.05 })),
-    ...o.connectionsDown.map((c: any) => ({ key: `c${c.id}`, what: 'Connection', title: c.name || c.slug, sub: c.lastTest?.error || 'Cannot be reached', href: all ? '/connections' : `/p/${projectId}/connections`, bad: true })),
-    ...o.staleData.map((d: any) => ({ key: `d${d.id}`, what: 'Data set', title: d.name || d.slug, sub: `Updated ${Number(d.ageHours) >= 48 ? `${Math.round(d.ageHours / 24)} days` : `${Math.round(d.ageHours)} hours`} ago${d.lastStatus ? ` · latest run ${String(d.lastStatus).toLowerCase()}` : ''}`, href: `${base}/data-health` })),
-  ];
+  const events = new Map(((alerts?.events || []) as AlertEvent[]).map(e => [e.id, e]));
+  const age = (h: number) => (h >= 48 ? `${Math.round(h / 24)} days` : `${Math.round(h)} hours`);
+  const items: Item[] = [
+    ...(o.alerts as any[]).map((a): Item => { const e = events.get(a.id); return { key: `a${a.id}`, rank: e?.ackBy ? 4 : 0, name: a.rule, open: a.href || undefined, about: a.message, state: 'Alert', bad: true, since: a.startedAt,
+      who: e && (e.ackBy ? `${e.ackBy} has it` : 'Nobody has it yet'), next: 'Open alerts', href: `${base}/alerts` }; }),
+    ...(o.connectionsDown as any[]).map((c): Item => ({ key: `c${c.id}`, rank: 1, name: c.name || c.slug, about: `Connection · ${c.lastTest?.error || 'cannot be reached'}`, state: 'Down', bad: true, since: c.lastTest?.at, next: 'Open connections', href: all ? '/connections' : `/p/${projectId}/connections` })),
+    ...(o.slowOrFailing as any[]).map((x): Item => { const failing = x.calls > 0 && x.errors / x.calls > 0.05; return { key: `s${x.id}`, rank: failing ? 2 : 5, name: x.name || x.spec || 'REST API', open: x.kind && x.name && x.projectId ? directHref(x) : undefined, bad: failing, state: failing ? 'Failing' : 'Slow',
+      about: `${many(x.errors, 'error')} in ${many(x.calls, 'call')} · 95% answered within ${n(Math.round(x.p95 || 0))} ms`, next: 'Open API traffic', href: `${base}/traffic` }; }),
+    ...apiErrorRows(home?.apiErrors || [], projectId).map((e): Item => { const [word, path] = PAGE[e.kind] || ['Flow', 'flows']; return { key: `e${e.kind}${e.targetId}`, rank: 3, name: e.name || word, state: 'Failed calls', bad: true, since: e.at,
+      about: [word, e.n > 1 && `${e.n} of the latest failures`, e.error || 'no message', all && nameOf(e.projectId)].filter(Boolean).join(' · '), next: `Open ${word.toLowerCase()}`, href: `/p/${e.projectId}/${path}/${e.targetId}` }; }),
+    ...(o.staleData as any[]).map((d): Item => ({ key: `d${d.id}`, rank: d.stale ? 5 : 6, name: d.name || d.slug, state: d.stale ? 'Rejected' : 'Old', since: d.activeAt,
+      about: `Data set · ${d.stale ? 'the latest rows were rejected, the ones before are used' : `${age(Number(d.ageHours))} old`}`, next: 'Open data health', href: `${base}/data-health` })),
+  ].sort((a, b) => a.rank - b.rank);
   return (
     <div className="page-pad">
       <PageHead title="Overview" />
-      <div className="text-[14px] text-[#161616] mb-4 tabular-nums">
-        {n(o.callsToday)} REST API calls in the last 24 hours{diff !== null && <span className="text-[#525252]"> · {diff >= 0 ? '+' : ''}{diff}% on the day before</span>}
-        {o.bulkRunning ? <span className="text-[#525252]"> · {o.bulkRunning} bulk run{o.bulkRunning === 1 ? '' : 's'} in progress</span> : null}
-      </div>
       <h2 className="text-[16px] text-[#161616] mb-2">Needs attention{items.length ? ` (${items.length})` : ''}</h2>
-      <Table head={[{ label: 'What', width: '150px' }, { label: 'Item', width: '34%' }, 'Details']} empty={items.length ? null : <Empty>Nothing needs attention right now</Empty>}>
+      <Table head={['Name', { label: 'State', width: '132px' }, { label: 'Since', width: '170px' }, { label: 'Next', width: '200px' }]} empty={items.length ? null : <Empty>Nothing needs attention right now</Empty>}>
         {items.map(i => (
           <tr key={i.key}>
-            <Td><Tag tone={i.bad ? 'red' : 'orange'}>{i.what}</Tag></Td>
-            <Td className="!whitespace-normal py-2"><Link href={i.href} title={i.title} className="line-clamp-2 text-[#0f62fe]">{i.title}</Link></Td>
-            <Td className="!whitespace-normal py-2 text-[#525252]"><span className="line-clamp-2 break-words" title={i.sub}>{i.sub}</span></Td>
+            <Td className="!whitespace-normal py-2 leading-5"><span className="font-semibold break-words">{i.open ? <Link href={i.open} className="text-[#0f62fe] hover:underline">{i.name}</Link> : i.name}</span>
+              <div className="text-[13px] text-[#525252] line-clamp-2 break-words" title={i.about}>{i.about}</div></Td>
+            <Td><Tag tone={i.bad ? 'red' : 'orange'}>{i.state}</Tag></Td>
+            <Td className="text-[#525252]">{i.since ? fmtTime(i.since) : '—'}</Td>
+            <Td className="!whitespace-normal py-2 leading-5"><Link href={i.href} className="text-[#0f62fe] hover:underline">{i.next}</Link>{i.who && <div className="text-[13px] text-[#525252] break-words">{i.who}</div>}</Td>
           </tr>))}
       </Table>
+      <p className="mt-4 text-[13px] text-[#525252] tabular-nums">
+        {many(o.callsToday, 'REST API call')} in the last 24 hours{diff !== null && ` · ${diff >= 0 ? '+' : ''}${diff}% on the day before`}{o.bulkRunning ? ` · ${many(o.bulkRunning, 'bulk run')} in progress` : ''}
+      </p>
     </div>
   );
 }

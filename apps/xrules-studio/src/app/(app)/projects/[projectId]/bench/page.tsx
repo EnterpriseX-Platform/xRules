@@ -1,6 +1,5 @@
 'use client';
-// Bench — micro-benchmark a single rule by running it N times against the
-// same input and reporting p50 / p95 / p99 / mean / qps.
+// Speed test: one rule run many times on the same input, and how long the runs took.
 // Pure client-side timing of /execute/:ruleId calls.
 import { useState } from 'react';
 import { useParams } from 'next/navigation';
@@ -9,6 +8,7 @@ import { Btn, Notice, PageHead, Panel, Table, Td, TextArea } from '@/components/
 import { Empty } from '@/components/ui/frame';
 import { rulesApi, executeApi } from '@/lib/api';
 import { Select } from '@/components/ui/Select';
+import { kindName } from '@/lib/kinds';
 
 const LABEL = 'block text-[12px] text-[#525252] mb-1.5';
 
@@ -36,7 +36,7 @@ export default function BenchPage() {
     setProgress(0);
     if (!ruleId) { setError('Pick a rule first'); return; }
     let parsed: any;
-    try { parsed = JSON.parse(input); } catch (e: any) { setError('Invalid input JSON: ' + e.message); return; }
+    try { parsed = JSON.parse(input); } catch (e: any) { setError(`The input is not valid JSON: ${e.message}`); return; }
     setRunning(true);
 
     const all: Result[] = [];
@@ -62,33 +62,39 @@ export default function BenchPage() {
 
   const stats = computeStats(results);
   const failed = results.filter(r => !r.ok).length;
+  const why = !ruleId ? 'Choose a rule first' : !(iterations >= 1) ? 'Runs must be 1 or more' : '';
+  const ms = (v: number) => `${v.toFixed(2)} ms`;
+  const figures: [string, string][] = failed === results.length ? [] : [['Half of the runs within', ms(stats.p50)], ['95 of 100 within', ms(stats.p95)], ['99 of 100 within', ms(stats.p99)], ['Average', ms(stats.mean)],
+    ['Fastest', ms(stats.min)], ['Slowest', ms(stats.max)], ['Standard deviation', ms(stats.std)], ['Runs a second, one after another', stats.qps.toFixed(1)]];
 
   return (
     <div className="page-pad">
-      <PageHead title="Speed test" stats={[{ label: 'Rules', value: rules.length }, { label: 'Last run', value: results.length }]}
-        primary={<Btn disabled={running || !ruleId} onClick={run}>{running ? `Running… ${progress}/${iterations}` : 'Run benchmark'}</Btn>} />
-      <div className="space-y-4">
-        <Panel title="Settings">
-          <div className="grid gap-4 md:grid-cols-3 max-w-[960px]">
-            <div>
-              <label htmlFor="sp-rule" className={LABEL}>Rule</label>
-              <Select id="sp-rule" className="w-full" value={ruleId} onChange={(e) => setRuleId(e.target.value)}>
-                <option value="">— pick a rule —</option>
-                {rules.map((r: any) => <option key={r.id} value={r.id}>[{r.type.replace('_', ' ').toLowerCase()}] {r.name}</option>)}
-              </Select>
-            </div>
-            <div>
-              <label htmlFor="sp-iter" className={LABEL}>Iterations</label>
-              <input id="sp-iter" type="number" className="input w-full" min={1} max={10000} step={10} value={iterations} onChange={(e) => setIterations(Number(e.target.value))} />
-            </div>
-            <div>
-              <label htmlFor="sp-conc" className={LABEL}>Concurrency (parallel workers in browser)</label>
-              <input id="sp-conc" type="number" className="input w-full" min={1} max={32} value={concurrency} onChange={(e) => setConcurrency(Number(e.target.value))} />
-            </div>
-            <div className="md:col-span-3"><TextArea id="sp-input" label="Input JSON" rows={6} value={input} onChange={setInput} /></div>
+      <PageHead title="Speed test" actions={!running && why ? <span className="text-[13px] text-[#525252]">{why}</span> : undefined}
+        primary={<Btn disabled={running || !!why} onClick={run}>{running ? `Running ${progress} of ${iterations}` : 'Run speed test'}</Btn>} />
+      <div className="space-y-6">
+        <section className="grid gap-4 max-w-[760px]">
+          <div>
+            <label htmlFor="sp-rule" className={LABEL}>Rule</label>
+            <Select id="sp-rule" className="w-full" value={ruleId} onChange={(e) => setRuleId(e.target.value)}>
+              <option value="">Choose a rule</option>
+              {rules.map((r: any) => <option key={r.id} value={r.id}>{`${r.name} · ${kindName(r.type)}`}</option>)}
+            </Select>
           </div>
-          {error && <div className="mt-4"><Notice kind="error">{error}</Notice></div>}
-        </Panel>
+          <TextArea id="sp-input" label="Input JSON" rows={6} value={input} onChange={setInput} />
+          <details><summary className="h-8 leading-8 cursor-pointer text-[14px] text-[#0f62fe]">More options</summary>
+            <div className="grid gap-4 mt-2">
+              <div>
+                <label htmlFor="sp-iter" className={LABEL}>Runs</label>
+                <input id="sp-iter" type="number" className="input w-full" min={1} max={10000} step={10} value={iterations} onChange={(e) => setIterations(Number(e.target.value))} />
+              </div>
+              <div>
+                <label htmlFor="sp-conc" className={LABEL}>Runs at the same time (32 at most)</label>
+                <input id="sp-conc" type="number" className="input w-full" min={1} max={32} value={concurrency} onChange={(e) => setConcurrency(Number(e.target.value))} />
+              </div>
+            </div>
+          </details>
+          {error && <Notice kind="error">{error}</Notice>}
+        </section>
 
         {!running && results.length === 0 && <Empty boxed>No results yet</Empty>}
         {running && (
@@ -97,16 +103,13 @@ export default function BenchPage() {
           </Panel>
         )}
         {results.length > 0 && <>
-          <Table head={['Count', 'OK', 'Failed', 'QPS', 'Mean ms', 'Stddev', 'Min ms', 'p50 ms', 'p95 ms', 'p99 ms', 'Max ms'].map(label => ({ label, right: true }))}>
-            <tr>
-              {[results.length, results.length - failed].map((v, i) => <Td key={i} className="text-right">{v}</Td>)}
-              <Td className={`text-right ${failed > 0 ? 'text-[#da1e28]' : ''}`}>{failed}</Td>
-              {[stats.qps.toFixed(1), ...[stats.mean, stats.std, stats.min, stats.p50, stats.p95, stats.p99, stats.max].map(v => v.toFixed(2))].map((v, i) => <Td key={i} className="text-right">{v}</Td>)}
-            </tr>
+          <Table search={false} head={['Time of a run', { label: 'Result', right: true, width: '160px' }]}>
+            {figures.map(([name, value]) => <tr key={name}><Td className="!whitespace-normal">{name}</Td><Td className="text-right">{value}</Td></tr>)}
+            <tr><Td>Failed runs</Td><Td className="text-right"><span className={failed > 0 ? 'text-[#da1e28]' : ''}>{failed} of {results.length}</span></Td></tr>
           </Table>
-          <Panel title="Distribution"><Histogram values={results.filter(r => r.ok).map(r => r.ms)} /></Panel>
+          <Panel title="How the runs spread"><Histogram values={results.filter(r => r.ok).map(r => r.ms)} /></Panel>
           {failed > 0 && (
-            <Panel title={`Errors (${failed})`}>
+            <Panel title="Errors">
               <div className="space-y-1 max-h-40 overflow-y-auto text-[13px]">
                 {results.filter(r => !r.ok).slice(0, 50).map((r, i) => <div key={i} title={r.error} className="text-[#da1e28] truncate tabular-nums">{r.ms.toFixed(1)} ms · {r.error}</div>)}
               </div>

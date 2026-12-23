@@ -35,13 +35,13 @@ Example: the lowest income for a product goes from 15,000 to 18,000.
 1. Open the app **Decision**, then **Products**, and choose the product.
 2. On the tab **Rules**, open the rule that holds the cut-off. If another tab is open, choose **Rules** first: a product opens on the tab your team works in.
 3. On the tab **Edit** of the rule, change the value. It is saved as a draft: callers still get the live version. The list of rules then says, for example, **Draft, live v1**.
-4. Go back to the product and open the tab **Test**. Press **Run all**. Switch on **Failing only** to see what is left.
+4. Go back to the product and open the tab **Test**. Press **Run all cases**. Switch on **Failing only** to see what is left.
    - Choose a case to see the value it expected, the value it got, and the step that set it.
    - Grey text on a case is a note, for example that no value came in for a data field. It is not a failure.
    - **Try your own input** runs the product on data you type.
 5. Open the tab **Approval**. **What you send** lists every changed line, the old one beside the new one.
 6. In the panel **Before you submit**, write the reason under **Why**.
-7. Press **Submit for approval**. If something is missing, the line **Cannot be submitted yet** says what.
+7. Press **Send for approval**. If something is missing, the line **Cannot be sent yet** says what.
 
 What happens next: the product waits for an approver. You cannot approve your own change. If it is sent back, the reason is on the request and you change the draft and submit it again.
 
@@ -78,8 +78,8 @@ The person who asked can take a request back with **Withdraw**. A rule or produc
 ## Put a release live
 
 1. Open the app **Release Center**, then **Releases**.
-2. **Ready to release** lists what is approved and in no release yet. Press **Create release from … approved changes**, check the name, and press **Make release**.
-3. In the table of stages, find the stage to fill, for example UAT. Press **See move** in its row.
+2. **Ready to release** lists what is approved and in no release yet. Press **New release**, check the name, and press **Make release**.
+3. In the table of stages, find the stage to fill, for example UAT. Press **Promote** in its row (**See move** when somebody else has to promote there).
 4. Read what changes there and the **Checks**. A check marked **Blocks** has to be solved first. A link on a check opens the product. **Promotion path** says what each stage checks: **No checks**, **Test cases** or **All checks**.
 5. Press **Promote to …**. Where the stage has **Approval** ticked on the promotion path, the button says **Ask to promote to …**: somebody else decides under **Approvals**, and the release goes live there when it is approved.
 6. Do the same for the next stage, up to production. Production asks you to confirm.
@@ -88,7 +88,7 @@ The state **Up to date** says that a stage has the newest release of the stage b
 
 To see one product only, open it and choose the tab **Go live**: **What callers get**, **Next**, the release that holds it, and the release in each environment. With a release live it also lists **Approved, not in a release**.
 
-**Going back.** On **Releases**, open the menu **…** in the row of the environment, choose **Roll back to …**, write **Why**, and press **Submit for approval**. An approver decides. The older release answers callers after that.
+**Going back.** On **Releases**, open the menu **…** in the row of the environment, choose **Roll back to …**, write **Why**, and press **Send for approval**. An approver decides. The older release answers callers after that.
 
 **From another server.** Open **More**, **Export / Import**. Before you import, the page lists what is new, what changes, and under **Stays as it is** what the import leaves alone, such as live settings. Tick **Leave out** on a row you do not want. A red line on a row says why it cannot be imported. Values of products that are not in the file stay. **Export** gives a complete file: when your team cannot view part of the project, it says what is missing, and you export a release or one product instead, or ask an administrator for the right.
 

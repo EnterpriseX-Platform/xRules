@@ -1,5 +1,5 @@
 'use client';
-// A step card in Robot Factory's flow editor look (packages/flow-editor/css/editor.css): 168 px card, radius 10,
+// A step card: 168 px card, radius 10,
 // a 36 px tile coloured by the step's group, caption · title · one line under; a green tick once a test run passed it.
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { Check } from 'lucide-react';
@@ -46,7 +46,7 @@ export function PipelineNode({ type, data, selected }: NodeProps) {
   const sub = d.subtitle ?? m.sub?.(d);
   const failed = d.__status === 'error';
   const ran = d.__status === 'ok';
-  // Robot Factory geometry: the card grows with its outputs, stacked on the right with their names beside them
+  // the card grows with its outputs, stacked on the right with their names beside them
   let outs: { id: string; label?: string }[] = type === 'condition' ? [...(d.branches || []).map((b: any) => ({ id: String(b.id), label: b.label || 'Branch' })), { id: 'else', label: 'Otherwise' }]
     : type === 'branch' ? [{ id: 'true', label: 'Yes' }, { id: 'false', label: 'No' }]
     : type === 'split' ? [{ id: 'champion', label: 'Champion' }, { id: 'challenger', label: 'Challenger' }]

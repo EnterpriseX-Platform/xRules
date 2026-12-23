@@ -100,9 +100,9 @@ function TeamsPage() {
       {!cfg.enabled && <div className="mb-3"><Notice kind="warning">Permissions come from each person's organization role now. What is set here has no effect until teams are used for permissions.</Notice></div>}
 
       {compare ? <Compare teams={live} areas={areas} actions={actions} projectName={projectName} onOpen={x => at.set({ team: idOf(x), view: null })} /> : (
-      <div className="grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)] items-start">
-        <nav aria-label="Teams" className="bg-white">
-          <ul>
+      <div className="grid gap-4 xl:grid-cols-[200px_minmax(0,1fr)] items-start">
+        <nav aria-label="Teams" className="bg-white min-w-0">
+          <ul className="max-h-[208px] overflow-y-auto xl:max-h-none">
             {cfg.teams.map(x => (
               <li key={x._key} className="border-b border-[#f4f4f4]">
                 {x._removed ? (
@@ -130,12 +130,13 @@ function TeamsPage() {
           {tab === 'rights' && <>
             {both.length > 0 && <Notice kind="warning">{team.name} can both submit and approve {joinWords(both.map(a => AREA_LABEL[a] || a))}. One person in this team could approve their own change.</Notice>}
             <TableBox label={`Rights of ${team.name}`}>
-              <table className="w-full table-fixed text-[14px]" style={{ minWidth: 150 + actions.length * 64 }}>
-                <thead><tr className="h-10 text-left"><th className="px-4 font-semibold w-[176px]">Area</th>{actions.map(a => <th key={a} title={ACTION_LABEL[a]} className="px-0.5 font-semibold text-center">{SHORT[a]}</th>)}</tr></thead>
+              {/* narrow enough for the card beside the list of teams; more actions of the organization's own scroll in the box */}
+              <table className="w-full table-fixed text-[14px]" style={{ minWidth: 136 + actions.length * 52 }}>
+                <thead><tr className="h-10 text-left"><th className="px-3 font-semibold w-[136px] xl:w-[176px]">Area</th>{actions.map(a => <th key={a} title={ACTION_LABEL[a]} className="px-0.5 text-[12px] leading-4 break-words font-semibold text-center">{SHORT[a] || a}</th>)}</tr></thead>
                 <tbody>
                   {areas.map(ar => (
                     <tr key={ar} className={`h-10 border-b border-[#e0e0e0] ${both.includes(ar) ? 'bg-[#fcf4d6]' : ''}`}>
-                      <th scope="row" className="px-4 text-left font-normal">{AREA_LABEL[ar] || ar}</th>
+                      <th scope="row" className="px-3 py-1 text-left leading-5 font-normal">{AREA_LABEL[ar] || ar}</th>
                       {actions.map(a => <td key={a} className="text-center"><Tick disabled={ro} label={`${AREA_LABEL[ar] || ar}: ${ACTION_LABEL[a] || a}`} checked={(team.rights[ar] || []).includes(a)} onChange={() => patch(team._key, { rights: { ...team.rights, [ar]: toggle(team.rights[ar] || [], a) } })} /></td>)}
                     </tr>))}
                 </tbody>
@@ -159,16 +160,16 @@ function TeamsPage() {
             {team.ssoGroups.length > 0 && <div className="p-4 text-[14px] text-[#525252]">Also everyone in the directory groups <span className="font-mono text-[13px]">{team.ssoGroups.join(', ')}</span></div>}
           </>}
           {tab === 'products' && <>
-            <Table head={[{ label: '', width: '56px' }, { label: 'Product group', width: '40%' }, 'Products in it']} empty={(data.products || []).length ? null : <Empty>There are no products yet</Empty>}>
-              {((data.products || []) as any[]).map(p => <tr key={p.name}><Td className="!px-3"><Tick disabled={ro} checked={team.products.includes(p.name)} onChange={() => patch(team._key, { products: toggle(team.products, p.name) })} label={`${team.name} product ${p.name}`} /></Td><Td className="!whitespace-normal">{p.name}</Td><Td className="!whitespace-normal text-[#525252]">{p.topics.join(', ')}</Td></tr>)}
-              {team.products.filter(x => !(data.products || []).some((p: any) => p.name === x)).map(x => <tr key={x}><Td className="!px-3"><Tick checked disabled={ro} onChange={() => patch(team._key, { products: toggle(team.products, x) })} label={`${team.name} unknown product ${x}`} /></Td><Td>{x}</Td><Td><Tag tone="red">Not a product</Tag></Td></tr>)}
+            <Table head={[{ label: 'Product group', width: '45%' }, 'Products in it']} empty={(data.products || []).length ? null : <Empty>There are no products yet</Empty>}>
+              {((data.products || []) as any[]).map(p => <tr key={p.name}><Td className="!whitespace-normal"><Ticked name={p.name}><Tick disabled={ro} checked={team.products.includes(p.name)} onChange={() => patch(team._key, { products: toggle(team.products, p.name) })} label={`${team.name} product ${p.name}`} /></Ticked></Td><Td className="!whitespace-normal text-[#525252]">{p.topics.join(', ')}</Td></tr>)}
+              {team.products.filter(x => !(data.products || []).some((p: any) => p.name === x)).map(x => <tr key={x}><Td className="!whitespace-normal"><Ticked name={x}><Tick checked disabled={ro} onChange={() => patch(team._key, { products: toggle(team.products, x) })} label={`${team.name} unknown product ${x}`} /></Ticked></Td><Td><Tag tone="red">Not a product</Tag></Td></tr>)}
             </Table>
           </>}
           {tab === 'projects' && (
-            <Table head={[{ label: '', width: '56px' }, 'Project']}>
-              <tr><Td className="!px-3"><Tick disabled={ro || !team.projects.length} checked={!team.projects.length} onChange={() => patch(team._key, { projects: [] })} label={`${team.name} all projects`} /></Td><Td>All projects</Td></tr>
+            <Table head={['Project']}>
+              <tr><Td><Ticked name="All projects"><Tick disabled={ro || !team.projects.length} checked={!team.projects.length} onChange={() => patch(team._key, { projects: [] })} label={`${team.name} all projects`} /></Ticked></Td></tr>
               {[...projects, ...team.projects.filter(id => !projects.some(p => p.id === id)).map(id => ({ id, name: 'Deleted project' }))].map(p => (
-                <tr key={p.id}><Td className="!px-3"><Tick disabled={ro} checked={team.projects.includes(p.id)} onChange={() => patch(team._key, { projects: toggle(team.projects, p.id) })} label={`${team.name} project ${p.name}`} /></Td><Td>{p.name}</Td></tr>))}
+                <tr key={p.id}><Td className="!whitespace-normal"><Ticked name={p.name}><Tick disabled={ro} checked={team.projects.includes(p.id)} onChange={() => patch(team._key, { projects: toggle(team.projects, p.id) })} label={`${team.name} project ${p.name}`} /></Ticked></Td></tr>))}
             </Table>)}
         </section>
         )}
@@ -182,6 +183,9 @@ function TeamsPage() {
     </PageContent>
   );
 }
+
+/** A name to tick, in the first cell of its row. */
+const Ticked = ({ name, children }: { name: string; children: React.ReactNode }) => <span className="flex items-center gap-2 -ml-2">{children}<span className="min-w-0 break-words">{name}</span></span>;
 
 /** Name, description and directory groups. Applied to the team on the page; the page's Save keeps them. */
 function Details({ team, ro, onClose, onDone }: { team: Team; ro: boolean; onClose: () => void; onDone: (p: Partial<Team>) => void }) {
@@ -218,10 +222,10 @@ function setLabels(v: any) {
 function Compare({ teams, areas, actions, projectName, onOpen }: { teams: Team[]; areas: string[]; actions: string[]; projectName: (id: string) => string; onOpen: (t: Team) => void }) {
   return (
     <TableBox label="Compare teams" className="bg-white">
-      <table className="w-full text-[13px]" style={{ minWidth: 170 + teams.length * 110 }}>
+      <table className="w-full text-[13px]" style={{ minWidth: 140 + teams.length * 96 }}>
         <thead>
           <tr className="h-10 text-left">
-            <th className="px-4 font-semibold w-[170px]">Area</th>
+            <th className="px-4 font-semibold w-[140px]">Area</th>
             {teams.map(t => <th key={t._key} className="px-2 font-semibold"><button type="button" className="text-[#0f62fe] hover:underline text-left" onClick={() => onOpen(t)}>{t.name}</button></th>)}
           </tr>
         </thead>

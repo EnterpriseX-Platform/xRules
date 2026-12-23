@@ -30,8 +30,11 @@ export function rowsFromTable(table: any[][]): { columns: string[]; rows: Row[] 
   return { columns, rows };
 }
 
+/** What the list holds beside code and label, where it holds any. */
+const moreOf = (s: VSet) => [s.columns.length > 0 && `Also ${s.columns.join(', ')}`, Object.keys(s.groups || {}).length > 0 && `Groups ${Object.keys(s.groups).join(', ')}`].filter(Boolean).join(' · ');
+
 export function ValueSets({ projectId, head }: { projectId: string; head?: (h: Pick<FrameHeadProps, 'primary' | 'actions' | 'more'>) => React.ReactNode }) {
-  const { data: sets = [] } = useQuery({ queryKey: ['value-sets', projectId], queryFn: () => api.get<VSet[]>(`/platform/value-sets?project_id=${projectId}`) });
+  const { data: sets = [], isSuccess } = useQuery({ queryKey: ['value-sets', projectId], queryFn: () => api.get<VSet[]>(`/platform/value-sets?project_id=${projectId}`) });
   const mayEdit = useCan({ projectId })('data');
   const [open, setOpen] = useState<VSet | 'new' | null>(null); const again = useSentAgain(projectId);
   const del = useListRemove<VSet>({ queryKey: ['value-sets', projectId], also: [['vocab', projectId]], noun: 'list of values', name: s => `"${s.name}"`,
@@ -40,13 +43,11 @@ export function ValueSets({ projectId, head }: { projectId: string; head?: (h: P
     <div className="space-y-4">
       {head?.({ primary: mayEdit && <Btn onClick={() => setOpen('new')}>Add list of values</Btn> })}
       {open && <SetForm projectId={projectId} mayEdit={mayEdit} set={open === 'new' ? null : open} onClose={() => setOpen(null)} />}
-      <Table head={['List', 'Values', 'Extra columns', 'Groups', 'Used by', { label: 'Version', right: true }, '']} empty={(sets as VSet[]).length ? undefined : <Empty>No lists of values yet</Empty>}>
+      <Table head={['List', 'Values', 'Used by', { label: 'Version', right: true }, '']} empty={(sets as VSet[]).length ? undefined : !isSuccess ? null : <Empty>No lists of values yet</Empty>}>
         {(sets as VSet[]).map(s => (
           <tr key={s.id} className={del.isRemoved(s) ? 'text-[#8d8d8d] [&>td:not(:last-child)]:line-through' : 'cursor-pointer hover:bg-[#f4f4f4]'} onClick={() => !del.isBusy(s) && !del.isRemoved(s) && setOpen(s)}>
-            <Td>{s.name}</Td>
-            <Td className="max-w-[320px]">{s.rows.length.toLocaleString()}<div className="truncate text-[12px] text-[#525252]" title={s.rows.slice(0, 40).map(r => `${r.code} ${r.label}`).join(' · ')}>{s.rows.slice(0, 4).map(r => `${r.code} ${r.label}`).join(' · ')}{s.rows.length > 4 ? ' …' : ''}</div></Td>
-            <Td>{s.columns.join(', ') || <span className="text-[#6f6f6f]">None</span>}</Td>
-            <Td>{Object.keys(s.groups || {}).join(', ') || <span className="text-[#6f6f6f]">None</span>}</Td>
+            <Td className="!whitespace-normal py-2 break-words">{s.name}{moreOf(s) && <span className="block text-[13px] text-[#525252]">{moreOf(s)}</span>}</Td>
+            <Td className="max-w-[320px] py-2">{s.rows.length.toLocaleString()}<div className="truncate text-[12px] text-[#525252]" title={s.rows.slice(0, 40).map(r => `${r.code} ${r.label}`).join(' · ')}>{s.rows.slice(0, 4).map(r => `${r.code} ${r.label}`).join(' · ')}{s.rows.length > 4 ? ' …' : ''}</div></Td>
             <Td className="max-w-[260px]">{s.words?.length ? <div className="truncate" title={s.words.map(w => w.term).join(', ')}>{s.words.map(w => w.term).join(', ')}</div> : <span className="text-[#6f6f6f]">Not used yet</span>}</Td>
             <Td className="text-right">{s.version}</Td>
             <Td className="whitespace-nowrap">{del.isRemoved(s) ? <RemovedCell onUndo={() => del.undo(s)} /> : <>
