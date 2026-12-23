@@ -12,6 +12,8 @@ import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertEditItem, assertNotWaiting, assertProjectAccess } from '../services/_access.js';
 import { assertRuleChange } from '../services/edit-any.js';
 import { generateSlug } from '../utils/slug.js';
+import { assertViewItem, mayPick, mayView, mayViewProducts } from '../services/view.js';
+import { areaOf, can } from '../services/access.service.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { isLiveContent, keepRef, liveVersionOf, refOfVersion, stable, writeLive } from '../services/live-version.js';
 
@@ -327,10 +329,10 @@ export async function toggleLine(ruleId: string, data: { key: string; off: boole
 export async function info(ruleId: string, user: AuthUser) {
   const r = await prisma.rule.findUnique({ where: { id: ruleId } }); const ref = refOf(r);
   if (!r) throw new NotFoundError('Rule');
-  await assertProjectAccess(r.projectId, user);
+  await assertProjectAccess(r.projectId, user); await assertViewItem('rule', r.id, user);
   if (r.library) {
     const users = await usersOf(r.id); const latest = await latestApproved(r.id);
-    return { kind: 'item', id: r.id, name: r.name, latest, draft: r.status !== 'PUBLISHED', users: await describeUsers(users, latest) };
+    return { kind: 'item', id: r.id, name: r.name, latest, draft: r.status !== 'PUBLISHED', ...(await usersSeen(users, latest, user)) };
   }
   if (!ref) return { kind: 'none' };
   const item = await itemFor(ref.itemId, r.projectId);
@@ -355,6 +357,11 @@ export async function info(ruleId: string, user: AuthUser) {
   out.off = (ref.diff?.off || []).map(k => ({ key: k, line: bl[bk.indexOf(k)] })).filter(x => x.line);
   return out;
 }
+/** The steps that use an item, without the ones of products this person may not view: those are counted. */
+async function usersSeen(users: any[], latest: number | null, user: AuthUser) {
+  const may = await mayView('rule', users, user); const seen = users.filter(u => may(u.id));
+  return { users: await describeUsers(seen, latest), usersHidden: users.length - seen.length };
+}
 async function describeUsers(users: any[], latest: number | null) {
   const topics = await prisma.topic.findMany({ where: { id: { in: users.map(u => u.topicId).filter(Boolean) as string[] } }, select: { id: true, name: true, product: true } });
   return users.map(u => { const ref = refOf(u)!; const t = topics.find(x => x.id === u.topicId);
@@ -367,11 +374,14 @@ export async function list(projectIdOrSlug: string, user: AuthUser) {
   const p = await assertProjectAccess(projectIdOrSlug, user);
   const items = await prisma.rule.findMany({ where: { projectId: p.id, library: true }, orderBy: { name: 'asc' } });
   const refs = await prisma.rule.findMany({ where: { projectId: p.id, libraryRef: { not: Prisma.AnyNull } } });
-  const out = [];
+  // who builds products chooses from the whole library; an item they may not view is there by its name
+  const [may, pick] = [await mayView('rule', items, user), await mayPick('rule', p.id, user)];
+  const out: any[] = [];
   for (const it of items) {
+    if (!may(it.id)) { if (pick) out.push({ id: it.id, name: it.name, type: it.type, version: it.version, latest: await latestApproved(it.id), status: String(it.status).toLowerCase(), canView: false }); continue; }
     const latest = await latestApproved(it.id);
     const users = refs.filter(r => refOf(r)?.itemId === it.id);
-    out.push({ id: it.id, name: it.name, type: it.type, version: it.version, latest, status: String(it.status).toLowerCase(), reviewState: it.reviewState, lines: linesOf(it.type, it.definition).length, updatedAt: it.updatedAt, users: await describeUsers(users, latest) });
+    out.push({ id: it.id, name: it.name, type: it.type, version: it.version, latest, status: String(it.status).toLowerCase(), reviewState: it.reviewState, lines: linesOf(it.type, it.definition).length, updatedAt: it.updatedAt, canView: true, ...(await usersSeen(users, latest, user)) });
   }
   return out;
 }
@@ -379,7 +389,7 @@ export async function list(projectIdOrSlug: string, user: AuthUser) {
 // ---- Approval ripple: what a library change does to each product that uses it
 export async function ripple(itemId: string, user: AuthUser) {
   const item = await prisma.rule.findFirst({ where: { id: itemId, library: true } }); if (!item) throw new NotFoundError('Library item');
-  const p = await assertProjectAccess(item.projectId, user);
+  const p = await assertProjectAccess(item.projectId, user); await assertViewItem('rule', item.id, user);
   const latest = await latestApproved(item.id);
   const live = await baseOf(item, 'latest');
   const draft = { definition: item.definition as any, version: item.version };
@@ -389,8 +399,12 @@ export async function ripple(itemId: string, user: AuthUser) {
   const { dryRunTopic } = await import('./testing.js');
   const { canOpen } = await import('./scope.js'); const { lookAt } = await import('./reach-out.js');
   const products: any[] = []; const left = new Set<string>();
+  // whoever approves the item answers for what it does to every product; the others see the products they may view
+  const { area, ...ctx } = await areaOf('rule', item.id); const decides = (await can(user, area, 'approve', ctx)).allowed || (await can(user, area, 'validate', ctx)).allowed;
+  const may = decides ? () => true : await mayView('rule', users, user); const named = decides ? () => true : await mayViewProducts(p.id, user);
   for (const u of users) {
     if (!(await canOpen(u.projectId, user.userId))) { products.push({ ruleId: u.id, topicId: null, topic: '', product: 'A product you cannot open', mode: refOf(u)!.mode, pin: refOf(u)!.pin, affected: refOf(u)!.mode !== 'own' && refOf(u)!.pin === 'latest', why: 'In a project that is not open to you' }); continue; }
+    if (!may(u.id)) { products.push({ ruleId: u.id, topicId: null, topic: '', product: 'A product you cannot view', mode: refOf(u)!.mode, pin: refOf(u)!.pin, affected: refOf(u)!.mode !== 'own' && refOf(u)!.pin === 'latest', why: 'Your team cannot view it' }); continue; }
     const ref = refOf(u)!; const t = topics.find(x => x.id === u.topicId);
     const row: any = { ruleId: u.id, topicId: u.topicId, topic: t?.name || '', product: t?.product || t?.name || '', mode: ref.mode, pin: ref.pin };
     if (ref.mode === 'own') { row.affected = false; row.why = `Own copy of v${ref.copiedFrom?.version ?? '?'}: not changed`; products.push(row); continue; }
@@ -407,7 +421,7 @@ export async function ripple(itemId: string, user: AuthUser) {
     products.push(row);
   }
   const using = new Set(products.map(x => x.product));
-  const all = await (await import('./product-settings.js')).productsOf(p.id);
+  const all = (await (await import('./product-settings.js')).productsOf(p.id)).filter(named);
   return { id: item.id, name: item.name, latest, draftVersion: item.version, changed, status: String(item.status).toLowerCase(), reviewState: item.reviewState,
     lines: { live: linesOf(item.type, live.definition).length, draft: linesOf(item.type, draft.definition).length },
     products, notChanged: all.filter(x => !using.has(x)), ...(left.size && { notPerformed: [...left] }) };
@@ -436,7 +450,7 @@ export async function takeNew(ruleId: string, data: { force?: boolean }, user: A
 export async function versionDiff(ruleId: string, user: AuthUser) {
   const r = await prisma.rule.findUnique({ where: { id: ruleId } }); const ref = refOf(r);
   if (!r || !ref) throw new NotFoundError('Library reference');
-  await assertProjectAccess(r.projectId, user);
+  await assertProjectAccess(r.projectId, user); await assertViewItem('rule', r.id, user);
   const item = await itemFor(ref.itemId, r.projectId); if (!item) throw new NotFoundError('Library item');
   const latest = await latestApproved(item.id);
   const from = await baseOf(item, ref.pin === 'latest' ? (ref.version ?? 'latest') : ref.pin); const to = await baseOf(item, 'latest');
@@ -471,8 +485,8 @@ function fieldsOf(type: string, line: any): { field: string; text: string }[] {
 export async function duplicates(projectIdOrSlug: string, user: AuthUser) {
   const p = await assertProjectAccess(projectIdOrSlug, user);
   const topics = await prisma.topic.findMany({ where: { projectId: p.id, deletedAt: null, product: { not: null } }, select: { id: true, name: true, product: true } });
-  const rules = (await prisma.rule.findMany({ where: { projectId: p.id, topicId: { in: topics.map(t => t.id) }, library: false, type: { in: ['DECISION_TABLE', 'FORMULA'] as any } } }))
-    .filter(r => !refOf(r) || refOf(r)!.mode === 'own');
+  const all = await prisma.rule.findMany({ where: { projectId: p.id, topicId: { in: topics.map(t => t.id) }, library: false, type: { in: ['DECISION_TABLE', 'FORMULA'] as any } } });
+  const may = await mayView('rule', all, user); const rules = all.filter(r => may(r.id) && (!refOf(r) || refOf(r)!.mode === 'own'));
   const prod = (r: any) => topics.find(t => t.id === r.topicId)?.product || '';
   const moves: any[] = []; const settings: any[] = [];
   for (let i = 0; i < rules.length; i++) for (let j = i + 1; j < rules.length; j++) {
@@ -505,7 +519,7 @@ export async function duplicates(projectIdOrSlug: string, user: AuthUser) {
 export async function newProduct(data: { topicId: string; product: string; name?: string; modes?: Record<string, Mode>; copyCases?: boolean }, user: AuthUser) {
   const src = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!src) throw new NotFoundError('Product');
   const product = String(data.product || '').trim(); if (!product) throw new ValidationError('Name the new product');
-  await assertEdit(src.projectId, user, 'products', { product });
+  await assertEdit(src.projectId, user, 'products', { product }); await assertViewItem('topic', src.id, user);   // the new product shows what is in the first
   if (await prisma.topic.findFirst({ where: { projectId: src.projectId, deletedAt: null, product, name: data.name?.trim() || src.name } })) throw new ValidationError(`${product} already has a product named ${data.name?.trim() || src.name}`);
   const rules = await prisma.rule.findMany({ where: { topicId: src.id } });
   // a rule both products will share and that is not in the library yet moves there first: that changes the source product and

@@ -27,6 +27,7 @@ export interface Bundle {
   format: 'xrules-bundle'; version: 1; exportedAt: string;
   source: { projectId: string; project: string; environment: string; release?: string | null; product?: string | null };
   parts: Partial<Record<Kind, any[]>>;
+  leftOut?: number;                                                            // items the person who exports may not view
   /** rules and flows nobody had approved when the release was made: it does not hold them */
   notApproved?: { kind: Kind; key: string; name: string }[];
   /** values that differ per environment (each environment's overrides), so an import can map them; optional */
@@ -133,6 +134,26 @@ async function approvedOnly<R extends any[], F extends any[]>(projectId: string,
 const mayExport = async (projectId: string, user: AuthUser, product?: string | null) =>
   (await import('../services/access.service.js')).assertCapable(user, 'export_data', { projectId, product: product || undefined });
 
+/** The parts without what this person may not view, and how many items that leaves out. */
+async function seenParts(projectId: string, parts: Bundle['parts'], user: AuthUser): Promise<{ parts: Bundle['parts']; leftOut: number }> {
+  const { hiddenIn, mayViewProducts } = await import('../services/view.js');
+  const [rules, flows, topics, connections] = await Promise.all((['rule', 'flow', 'topic', 'connection'] as const).map(async k => new Set(await hiddenIn(k, [projectId], user))));
+  if (!rules.size && !flows.size && !topics.size && !connections.size) return { parts, leftOut: 0 };
+  const slugs = async (rows: Promise<{ id: string; slug: string }[]>, hidden: Set<string>) => new Set((await rows).filter(x => hidden.has(x.id)).map(x => x.slug));
+  const of = { where: { projectId }, select: { id: true, slug: true } } as const;
+  const names = topicKeys(await prisma.topic.findMany({ where: { projectId, deletedAt: null }, orderBy: { createdAt: 'asc' } }));
+  const gone: Partial<Record<Kind, Set<string>>> = { rules: await slugs(prisma.rule.findMany(of), rules), flows: await slugs(prisma.flow.findMany(of), flows),
+    connections: await slugs(prisma.connection.findMany(of), connections), topics: new Set([...topics].map(id => names.get(id)!).filter(Boolean)) };
+  const target: Record<string, Set<string>> = { topic: gone.topics!, rule: gone.rules!, decision_flow: gone.flows! };
+  let leftOut = 0; const out: Bundle['parts'] = {};
+  for (const k of Object.keys(parts) as Kind[]) {
+    out[k] = parts[k]!.filter(x => !(k === 'testCases' ? target[x.targetType]?.has(x.target) : gone[k]?.has(x.key)));
+    leftOut += parts[k]!.length - out[k]!.length;
+  }
+  if (out.productSettings) { const may = await mayViewProducts(projectId, user); out.productSettings = out.productSettings.map(s => ({ ...s, values: Object.fromEntries(Object.entries(s.values || {}).filter(([k]) => may(k))) })); }
+  return { parts: out, leftOut };
+}
+
 export async function exportBundle(q: { projectId?: string; product?: string; releaseId?: string; parts?: string }, user: AuthUser): Promise<Bundle> {
   if (q.releaseId) {
     const rel = await prisma.release.findUnique({ where: { id: q.releaseId } }); if (!rel) throw new NotFoundError('Release');
@@ -143,8 +164,8 @@ export async function exportBundle(q: { projectId?: string; product?: string; re
     return { ...b, parts: Object.fromEntries(kinds.filter(k => b.parts[k]).map(k => [k, b.parts[k]])) as any };
   }
   const p = await assertProjectAccess(String(q.projectId), user); await mayExport(p.id, user, q.product);
-  const { parts } = await build(p.id, { product: q.product || null, kinds: kindsFor(q.parts) });
-  return { format: 'xrules-bundle', version: 1, exportedAt: new Date().toISOString(), source: { projectId: p.id, project: p.name, environment: currentEnvironment(), product: q.product || null }, parts };
+  const { parts, leftOut } = await seenParts(p.id, (await build(p.id, { product: q.product || null, kinds: kindsFor(q.parts) })).parts, user);
+  return { format: 'xrules-bundle', version: 1, exportedAt: new Date().toISOString(), source: { projectId: p.id, project: p.name, environment: currentEnvironment(), product: q.product || null }, parts, ...(leftOut && { leftOut }) };
 }
 
 // ---------------------------------------------------------------------------------------------- files
@@ -668,8 +689,12 @@ export async function liveParams(projectId: string, user: AuthUser) {
   const audit = await prisma.auditLog.findMany({ where: { workspaceId: p.workspaceId, resource: 'live_param', resourceId: p.id }, orderBy: { createdAt: 'desc' }, take: 100, include: { user: { select: { email: true, name: true } } } });
   // the release or the person behind a value that did not come from a request
   const past = await prisma.auditLog.findMany({ where: { workspaceId: p.workspaceId, OR: [{ resource: 'setting', resourceId: { in: sheet.rows.map((r: any) => r.id) } }, { action: 'bundle.import', resourceId: p.id }] }, orderBy: { createdAt: 'desc' }, take: 300, include: { user: { select: { email: true, name: true } } } });
+  // a row may hold values of products this person does not see in the sheet
+  const may = await (await import('../services/view.js')).mayViewProducts(p.id, user);
+  const changesSeen = (l: any) => (Array.isArray(l) ? l.filter((c: any) => !c?.product || may(String(c.product))) : l);
+  const valuesSeen = (v: any) => (v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([k]) => may(k))) : v);
   const history = past.map(a => { const d: any = a.details || {}; return { action: a.action, at: a.createdAt, by: a.user?.email || a.user?.name || null, settingId: a.resourceId, details: a.action === 'bundle.import'
-    ? { release: d.source?.release ?? null, environment: d.source?.environment ?? null, product: d.source?.product ?? null, items: (d.items || []).filter((x: any) => String(x).startsWith('productSettings:')), keptLive: d.keptLive } : { changes: d.changes, values: d.values } }; });
+    ? { release: d.source?.release ?? null, environment: d.source?.environment ?? null, product: d.source?.product ?? null, items: (d.items || []).filter((x: any) => String(x).startsWith('productSettings:')), keptLive: d.keptLive } : { changes: changesSeen(d.changes), values: valuesSeen(d.values) } }; });
   return { environment: currentEnvironment(), products: sheet.products, rows: sheet.rows, requests, history, audit: audit.map(a => ({ at: a.createdAt, action: a.action, by: a.user?.email || a.user?.name || null, details: a.details ?? null })) };
 }
 

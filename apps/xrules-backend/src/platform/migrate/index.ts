@@ -4,6 +4,7 @@
 import { prisma } from '../../config/database.js';
 import { NotFoundError, ValidationError } from '../../utils/errors.js';
 import { assertEdit, assertEditItem, assertProjectAccess } from '../../services/_access.js';
+import { assertViewItem, onlySeen } from '../../services/view.js';
 import type { AuthUser } from '../../middleware/auth.js';
 import type { Importer, ImportPlan } from './types.js';
 import { dmn, exportDmn } from './dmn.js';
@@ -146,13 +147,13 @@ export async function compare(topicId: string, body: { base64?: string; fileName
 
 export async function lastCompare(topicId: string, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
-  await assertProjectAccess(t.projectId, user);
+  await assertProjectAccess(t.projectId, user); await assertViewItem('topic', t.id, user);
   return (t.settings as any)?.migrationCompare || null;
 }
 
 export async function projectMigration(projectId: string, user: AuthUser) {
   const p: any = await assertProjectAccess(projectId, user);
-  const topics = await prisma.topic.findMany({ where: { projectId: p.id, deletedAt: null }, select: { id: true, name: true, settings: true }, orderBy: { createdAt: 'asc' } });
+  const topics = await onlySeen('topic', await prisma.topic.findMany({ where: { projectId: p.id, deletedAt: null }, select: { id: true, projectId: true, name: true, settings: true }, orderBy: { createdAt: 'asc' } }), user);
   return { projectId: p.id, topics: topics.map((t: any) => ({ id: t.id, name: t.name, migration: (t.settings as any)?.migration || null, compare: (t.settings as any)?.migrationCompare || null })) };
 }
 
@@ -183,7 +184,7 @@ export async function aiSuggest(body: { words: string[]; legacy: string[]; works
 // ---------- export
 export async function exportTopicDmn(topicId: string, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
-  await assertProjectAccess(t.projectId, user);
+  await assertProjectAccess(t.projectId, user); await assertViewItem('topic', t.id, user);
   const stages: any[] = Array.isArray(t.stages) ? (t.stages as any[]) : [];
   const order = stages.flatMap((s: any) => (s?.items || []).map(String));
   const rules = await prisma.rule.findMany({ where: { topicId: t.id, status: { not: 'ARCHIVED' as any } }, select: { id: true, name: true, type: true, definition: true }, orderBy: { createdAt: 'asc' } });

@@ -13,7 +13,8 @@ import { oneItem, teamsIn, toFix, verdictOf, wrongIn, type GateCheck, type GateL
 import { Status, WorkArea } from '@/components/ui/frame';
 import { Btn, Input, Notice, PageHead, Table, Td, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
-import { useCan } from '@/lib/perms';
+import { namesOf, productsNamed } from '@/lib/pick';
+import { seesAny, useCan, usePerms } from '@/lib/perms';
 import { Thresholds } from '@/components/gate/Thresholds';
 
 const KIND: Record<string, string> = { topic: 'Product rules', scorecard: 'Scorecard', api: 'Decision API' };
@@ -29,7 +30,10 @@ export default function GoLivePage() {
   const at = useAddress();
   const qc = useQueryClient();
   const { data: topics, isFetched: topicsRead, error: topicsErr } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
-  const products = Array.from(new Set(((topics || []) as any[]).map(t => t.product).filter(Boolean))) as string[];
+  // who releases follows every product, also those of teams whose rules they may not view
+  const perms = usePerms(); const releases = seesAny(perms, ['release']);
+  const { data: names, isFetched: namesRead } = useQuery(namesOf('topic', projectId, releases));
+  const products = productsNamed(topics, names);
   const product = at.get('product') || products[0] || '';
   const qk = ['gate', projectId, product];
   const read = (p: string) => api.get<any>(`/platform/gate?project_id=${projectId}&product=${encodeURIComponent(p)}`);
@@ -135,8 +139,8 @@ export default function GoLivePage() {
         more={[{ label: 'Run everything again', hidden: !g?.lastRun || !mayRun, disabled: busy, onClick: () => startRun(true) }, { label: 'Download evidence', hidden: !product, disabled: evidence.isPending, onClick: () => evidence.mutate() }, { label: 'Thresholds', hidden: !mayLimit, onClick: () => { setForm(null); record.reset(); at.set({ show: 'thresholds', check: null }); } }, { label: 'Releases', href: `/p/${projectId}/releases` }]}
         primary={product && mayRun ? <Btn disabled={busy} onClick={() => startRun(false)}>{runLabel}</Btn> : undefined} />
       {err && !((recording || limiting) && record.error) && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
-      {topicsRead && !topicsErr && !product ? (
-        <div className="bg-white border border-[#e0e0e0] px-4 py-6 flex flex-wrap items-center gap-4 text-[14px]"><span className="flex-1">No product with a product release in this project yet</span><Link href={`/p/${projectId}/topics`} className="h-10 px-4 inline-flex items-center border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white hover:no-underline">Open products</Link></div>
+      {topicsRead && (namesRead || !releases) && !topicsErr && !product ? (
+        <div className="bg-white border border-[#e0e0e0] px-4 py-6 flex flex-wrap items-center gap-4 text-[14px]"><span className="flex-1">{seesAny(perms, ['products', 'release']) ? 'No product with a product release in this project yet' : 'Your team cannot view the products of this project'}</span>{seesAny(perms, ['products']) && <Link href={`/p/${projectId}/topics`} className="h-10 px-4 inline-flex items-center border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white hover:no-underline">Open products</Link>}</div>
       ) : !g ? (loadErr || topicsErr ? null : <div className="space-y-px" aria-busy="true">{[0, 1, 2, 3, 4].map(i => <div key={i} className="h-10 bg-white" />)}</div>) : (
         <WorkArea width={limiting ? 400 : 360} asideTitle={sel ? sel.suite : limiting ? 'Thresholds' : 'Last check'} asideKey={sel?.key || (limiting ? 'thresholds' : undefined)} onClose={sel || limiting ? () => { setForm(null); at.set({ check: null, show: null }); } : undefined} closable={sel || limiting ? undefined : 'gate'} aside={aside}>
           {!results.length ? (

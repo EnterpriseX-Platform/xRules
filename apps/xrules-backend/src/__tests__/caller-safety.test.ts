@@ -292,6 +292,7 @@ test('trying the failed rows again: the right to write into the other system is 
   const add = (id: string, o: any) => db('bulkRun').push({ id, projectId: 'p1', targetType: 'rule', targetId: 'r1', status: 'COMPLETED', source: { kind: 'rows' }, ...at(), ...o });
   add('plain', {}); add('wb', { source: { kind: 'rows', writeBack: { connection: 'core', table: 't' } } }); add('sim', { targetType: 'simulation', status: 'RUNNING' });
   await bulk.setStatus('plain', 'retry_errors', cp);
-  await refused(bulk.setStatus('wb', 'retry_errors', cp), 403, /cannot edit in integration/); await bulk.setStatus('wb', 'retry_errors', arch);
+  await refused(bulk.setStatus('wb', 'retry_errors', cp), 403, /cannot edit in integration/);
+  assert.deepEqual(Object.keys(await bulk.setStatus('wb', 'retry_errors', arch)).sort(), ['id', 'processed', 'projectId', 'status', 'total'], 'the team retries it, without what is inside a rule it may not view');
   await refused(bulk.setStatus('sim', 'cancel', cp), 404); assert.equal(get('bulkRun', 'sim').status, 'RUNNING');
 });

@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { prisma } from '../config/database.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEditItem, assertProjectAccess } from '../services/_access.js';
+import { assertViewItem } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { makes, runTopic, topicSettings } from './topic-run.js';
 import { assertReach, type Run } from './scope.js';
@@ -31,12 +32,12 @@ const settingsOf = (e: any) => ({ line: 'linetotal', arm: null as string | null,
 
 export async function list(topicId: string, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
-  await assertProjectAccess(t.projectId, user);
+  await assertProjectAccess(t.projectId, user); await assertViewItem('topic', t.id, user);
   return db.experiment.findMany({ where: { topicId, deletedAt: null }, orderBy: { createdAt: 'desc' } });
 }
 
 export async function get(id: string, user: AuthUser) {
-  const e = await load(id); await assertProjectAccess(e.projectId, user);
+  const e = await load(id); await assertProjectAccess(e.projectId, user); await assertViewItem('topic', e.topicId, user);
   const reviews = await prisma.reviewRequest.findMany({ where: { targetType: 'experiment', targetId: id }, orderBy: { createdAt: 'desc' }, take: 20 });
   return { ...e, reviews };
 }
@@ -144,7 +145,7 @@ function metrics(rows: { outcome: any; line: any }[], approve: string) {
 
 /** Run champion and challenger side by side on the topic's cases ("cases") or on n synthetic cases made from them. A simulation: nothing is sent. */
 export async function backtest(id: string, data: { source?: 'cases' | 'synthetic'; n?: number; seed?: string }, user: AuthUser) {
-  const e = await load(id); await assertProjectAccess(e.projectId, user);
+  const e = await load(id); await assertProjectAccess(e.projectId, user); await assertViewItem('topic', e.topicId, user);
   const st = settingsOf(e);
   const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'topic', targetId: e.topicId }, orderBy: { createdAt: 'asc' } });
   const base = cases.map((c: any) => ({ name: c.name, input: c.input as any }));
@@ -211,7 +212,7 @@ export async function decide(topicId: string, input: any, o: { key?: string; arm
 
 /** Per arm: decisions, approval rate, average line; and the same by hour or day. */
 export async function results(id: string, user: AuthUser, by: 'hour' | 'day' = 'hour') {
-  const e = await load(id); await assertProjectAccess(e.projectId, user);
+  const e = await load(id); await assertProjectAccess(e.projectId, user); await assertViewItem('topic', e.topicId, user);
   const st = settingsOf(e);
   const unit = by === 'day' ? 'day' : 'hour';
   const arms: any[] = await prisma.$queryRawUnsafe(`SELECT arm, count(*)::int n, count(*) FILTER (WHERE lower(outcome) = lower($2))::int approved,

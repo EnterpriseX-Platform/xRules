@@ -9,6 +9,7 @@ import { useParams } from 'next/navigation';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ZAxis } from 'recharts';
 import { api } from '@/lib/api';
+import { namesOf, withDetails } from '@/lib/pick';
 import { useCan } from '@/lib/perms';
 import { PageHead, Panel, Btn, Input, fmtTime } from '@/components/pipeline/ui';
 import { Select } from '@/components/ui/Select';
@@ -32,7 +33,8 @@ export default function OptimisePage() {
   const [runId, setRunId] = useState<string | null>(null);
   const runs = useQuery({ queryKey: ['optimisations', projectId], queryFn: () => api.get<any[]>(`/optimisations?project_id=${projectId}`) });
   const topics = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
-  const datasets = useQuery({ queryKey: ['datasets', projectId], queryFn: () => api.get<any[]>(`/datasets?project_id=${projectId}`) });
+  const { data: setNames } = useQuery(namesOf('dataset', projectId)); const { data: setsFull } = useQuery({ queryKey: ['datasets', projectId], queryFn: () => api.get<any[]>(`/datasets?project_id=${projectId}`) });
+  const datasets = withDetails<any>(setNames, setsFull);
 
   const [topicId, setTopicId] = useState('');
   const [dataset, setDataset] = useState('');
@@ -87,7 +89,7 @@ export default function OptimisePage() {
           <div><label className="block text-[12px] text-[#525252] mb-1.5">Product</label>
             <Select aria-label="Product" value={topicId} onChange={e => setTopicId(e.target.value)} className="w-full h-10"><option value="">Choose</option>{(topics.data || []).map((t: any) => <option key={t.id} value={t.id}>{t.name}</option>)}</Select></div>
           <div><label className="block text-[12px] text-[#525252] mb-1.5">Past applications</label>
-            <Select aria-label="Past applications" value={dataset} onChange={e => setDataset(e.target.value)} className="w-full h-10"><option value="">Choose</option>{(datasets.data || []).map((d: any) => <option key={d.id} value={d.id}>{d.name} · {n0(d.rowCount || 0)} rows</option>)}</Select></div>
+            <Select aria-label="Past applications" value={dataset} onChange={e => setDataset(e.target.value)} className="w-full h-10"><option value="">Choose</option>{datasets.map(d => <option key={d.id} value={d.id}>{d.name}{d.rowCount == null ? '' : ` · ${n0(d.rowCount)} rows`}</option>)}</Select></div>
           <Input id="o-bad" label="Bad flag column" value={badField} onChange={setBadField} mono />
           <Input id="o-ok" label="Approved outcomes" value={approve} onChange={setApprove} />
           <Input id="o-limit" label="Limit in the result" value={limitField} onChange={setLimitField} mono placeholder="linetotal" />

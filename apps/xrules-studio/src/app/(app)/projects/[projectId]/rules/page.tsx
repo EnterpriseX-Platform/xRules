@@ -9,6 +9,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Btn, PageHead } from '@/components/pipeline/ui';
 import { ItemState } from '@/components/ui/Pill';
 import { api } from '@/lib/api';
+import { namesOf } from '@/lib/pick';
 import { NewRuleDialog } from '@/components/rule/NewRuleDialog';
 import { useCan } from '@/lib/perms';
 
@@ -37,9 +38,9 @@ export default function RulesPage() {
   const RULE_COLS = [{ header: 'Rule', serverKey: 'name' }, { header: 'Type', serverKey: 'type' }, { header: 'Tags', serverKey: 'tags' }, { header: 'Status', serverKey: 'status' }, { header: 'Version', serverKey: 'version', type: 'number' }];
   const listParams = useListParams('rules', RULE_COLS);
   const { data: rulePage, isLoading } = useQuery({ queryKey: ['rules-page', projectId, listParams, typeFilter], queryFn: () => api.get<any>(`/rules?project_id=${projectId}&${listParams}${typeFilter ? `&f.type=${typeFilter}` : ''}`), placeholderData: (p: any) => p });
-  const { data: topicsL = [] } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
+  const { data: topicsL = [] } = useQuery(namesOf('topic', projectId));
   const { data: projectsL = [] } = useQuery({ queryKey: ['projects'], queryFn: () => api.get<any[]>('/projects') });
-  const topicName = (id?: string | null) => (topicsL as any[]).find(t => t.id === id)?.name || null;
+  const topicName = (id?: string | null) => topicsL.find(t => t.id === id)?.name || null;
   const projectName = (projectsL as any[]).find((p: any) => p.id === projectId)?.name || null;
   return (
     <div className="page-pad">

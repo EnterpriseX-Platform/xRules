@@ -16,7 +16,8 @@ import { GroupedList, useListParams, distinctFrom } from '@/components/ui/Groupe
 import { OverflowMenu, Status, PassCount, TabRow, WorkArea, type Tone } from '@/components/ui/frame';
 import { PageHead, Table, Td, Btn, Input, Modal, Notice, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
-import { usePerms, useCan, useEnvironment } from '@/lib/perms';
+import { seesAny, usePerms, useCan, useEnvironment } from '@/lib/perms';
+import { isReleased, namesOf, productsNamed } from '@/lib/pick';
 import { KeptLive } from '@/components/pipeline/KeptLive';
 import { noMoveHere, waitingOn } from '@/lib/release-who';
 import { PathEditor } from './PathEditor';
@@ -74,8 +75,8 @@ export default function ReleasesPage() {
   const moveKey = move?.kind === 'promote' ? `${move.release.id}:${move.to}` : '';
   const needGates = !!row?.stage && gateOf(row.stage) === 'all';
   const needTests = !!row?.stage && gateOf(row.stage) !== 'none';
-  const { data: topics, isError: noTopics } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`), enabled: needGates });
-  const products = Array.from(new Set(((topics || []) as any[]).map(t => t.product).filter(Boolean))) as string[];
+  const { data: topics, isError: noTopics } = useQuery(namesOf('topic', projectId, needGates));
+  const products = productsNamed(undefined, topics);
   const gates = useQueries({ queries: (needGates ? products : []).map(p => ({ queryKey: ['gate', projectId, p], queryFn: () => api.get<any>(`/platform/gate?project_id=${projectId}&product=${encodeURIComponent(p)}`).catch(() => null), staleTime: 30_000 })) });
   // the project's cases; each result belongs to the move it was asked for
   const testRun = useMutation({ meta: { silent: true }, mutationFn: async (_key: string): Promise<TestResult> => { try { return await api.post<any>('/platform/ops/test', { projectId, failOn: 'regressions' }); } catch (e: any) { return { ok: false, error: e.message }; } } });
@@ -107,8 +108,8 @@ export default function ReleasesPage() {
   const restore = useMutation({ meta: { silent: true }, mutationFn: (u: { id: string; from?: string }) => api.post<any>(`/releases/${u.id}/restore`, { to: u.from }), onSuccess: () => { setUndo(null); inv(); }, onError: failed });
 
   // ---- what is ready to release: rules and flows that differ from the newest release
-  const { data: projRules } = useQuery({ queryKey: ['rules', projectId], queryFn: () => api.get<any[]>(`/rules?project_id=${projectId}`) });
-  const { data: projFlows } = useQuery({ queryKey: ['flows', projectId], queryFn: () => api.get<any[]>(`/flows?project_id=${projectId}`) });
+  // by name: a release carries everything approved, also what the team that releases may not open
+  const { data: projRules } = useQuery(namesOf('rule', projectId)); const { data: projFlows } = useQuery(namesOf('flow', projectId));
   const { data: projCases = [] } = useQuery({ queryKey: ['project-cases', projectId], queryFn: () => api.get<any[]>(`/platform/tests?project_id=${projectId}`) });
   const { data: reviews = [] } = useQuery({ queryKey: ['reviews', projectId], queryFn: () => api.get<any[]>(`/platform/reviews?project_id=${projectId}`) });
   const byAsking = !!row?.stage?.approval && goesBack !== moveKey; const asked = move?.kind === 'promote' && row ? askedMove(reviews as any[], move.release.id, row.name) : undefined;
@@ -117,8 +118,8 @@ export default function ReleasesPage() {
   const flowInLatest = new Map<string, number>(((latest?.manifest?.flows || []) as any[]).map((x: any) => [x.flowId, x.version]));
   const caseBy = (id: string) => (projCases as any[]).filter(c => c.targetId === id || c.ruleId === id);
   const items = [
-    ...((projRules || []) as any[]).map(r => ({ id: r.id, kind: 'Rule', name: r.name, href: `/p/${projectId}/rules/${r.id}`, changed: !latest || inLatest.get(r.id) !== r.version, approved: r.status === 'published' || r.reviewState === 'APPROVED', waiting: r.reviewState === 'PENDING', cases: caseBy(r.id) })),
-    ...((projFlows || []) as any[]).filter(f => String(f.kind || '').toUpperCase() !== 'INTEGRATION').map(f => ({ id: f.id, kind: 'Flow', name: f.name, href: `/p/${projectId}/flows/${f.id}`, changed: !latest || flowInLatest.get(f.id) !== f.version, approved: String(f.status).toLowerCase() === 'published' || f.reviewState === 'APPROVED', waiting: f.reviewState === 'PENDING', cases: caseBy(f.id) })),
+    ...(projRules || []).map(r => ({ id: r.id, kind: 'Rule', name: r.name, href: r.canView ? `/p/${projectId}/rules/${r.id}` : '', changed: !latest || inLatest.get(r.id) !== r.version, approved: isReleased(r) || r.reviewState === 'APPROVED', waiting: r.reviewState === 'PENDING', cases: caseBy(r.id) })),
+    ...(projFlows || []).filter(f => String(f.kind || '').toUpperCase() !== 'INTEGRATION').map(f => ({ id: f.id, kind: 'Flow', name: f.name, href: f.canView ? `/p/${projectId}/flows/${f.id}` : '', changed: !latest || flowInLatest.get(f.id) !== f.version, approved: isReleased(f) || f.reviewState === 'APPROVED', waiting: f.reviewState === 'PENDING', cases: caseBy(f.id) })),
   ];
   const itemsRead = !!relRows && !!projRules && !!projFlows;
   const ready = items.filter(i => i.changed && i.approved), notReady = items.filter(i => i.changed && !i.approved);
@@ -192,7 +193,7 @@ export default function ReleasesPage() {
           { label: 'Promotion path', hidden: !perms.admin, onClick: () => setEditPath(true) },
           { label: 'Ready to go live?', href: `/p/${projectId}/go-live` },
         ]} />
-      {msg && <div className="mb-4" role="status"><Notice kind={msg.tone}>{msg.text}{msg.since && <> · <button type="button" className="text-[#0f62fe] underline" onClick={() => router.push(`/p/${projectId}/monitor/decisions?from=${encodeURIComponent(msg.since!)}&to=${encodeURIComponent(new Date(Math.max(Date.now(), +new Date(msg.since!) + 60_000)).toISOString())}`)}>See live decisions since then</button></>}</Notice></div>}
+      {msg && <div className="mb-4" role="status"><Notice kind={msg.tone}>{msg.text}{msg.since && seesAny(perms, ['products']) && <> · <button type="button" className="text-[#0f62fe] underline" onClick={() => router.push(`/p/${projectId}/monitor/decisions?from=${encodeURIComponent(msg.since!)}&to=${encodeURIComponent(new Date(Math.max(Date.now(), +new Date(msg.since!) + 60_000)).toISOString())}`)}>See live decisions since then</button></>}</Notice></div>}
       {(relErr || envErr) && <div className="mb-4"><Notice kind="error">{String(((relErr || envErr) as any).message)}</Notice></div>}
       {kept.length > 0 && <div className="mb-6"><KeptLive items={kept} /></div>}
       {undo && <div className="mb-3 text-[14px] text-[#161616]">Revoked {undo.name} · {fmtTime(undo.at)} · <button type="button" className="underline" disabled={restore.isPending} onClick={() => restore.mutate(undo)}>Undo</button></div>}
@@ -228,16 +229,16 @@ export default function ReleasesPage() {
           <h2 className="sr-only">Ready to release</h2>
           {!itemsRead ? <div className="h-40 bg-white" aria-busy="true" /> : (
             <Table head={[{ label: latest ? `Changed since ${latest.name}` : 'Not released yet', width: '46%' }, 'Tests', { label: 'Signed off', width: '130px' }]}
-              empty={ready.length ? undefined : <div className="px-4 py-6 flex flex-wrap items-center gap-4 text-[14px] text-[#525252]"><span className="flex-1">{!items.length ? 'No rules or flows in this project yet' : notReady.length ? 'Nothing approved is waiting for a release' : `Nothing has changed since ${latest?.name || 'the last release'}`}</span>{!items.length && <Link href={`/p/${projectId}/topics`} className="h-10 px-4 inline-flex items-center border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white hover:no-underline">Open products</Link>}</div>}>
+              empty={ready.length ? undefined : <div className="px-4 py-6 flex flex-wrap items-center gap-4 text-[14px] text-[#525252]"><span className="flex-1">{!items.length ? 'No rules or flows in this project yet' : notReady.length ? 'Nothing approved is waiting for a release' : `Nothing has changed since ${latest?.name || 'the last release'}`}</span>{!items.length && seesAny(perms, ['products']) && <Link href={`/p/${projectId}/topics`} className="h-10 px-4 inline-flex items-center border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white hover:no-underline">Open products</Link>}</div>}>
               {ready.map(it => (
                 <tr key={it.id}>
-                  <Td className="max-w-0 truncate"><Link href={it.href} title={it.name} className="text-[#0f62fe] hover:underline">{it.name}</Link> <span className="text-[13px] text-[#6f6f6f]">{it.kind}</span></Td>
+                  <Td className="max-w-0 truncate">{it.href ? <Link href={it.href} title={it.name} className="text-[#0f62fe] hover:underline">{it.name}</Link> : <span title={it.name}>{it.name}</span>} <span className="text-[13px] text-[#6f6f6f]">{it.kind}</span></Td>
                   <Td>{it.cases.length ? <PassCount pass={it.cases.filter((c: any) => c.lastStatus === 'PASS').length} total={it.cases.length} /> : <span className="text-[#6f6f6f]">No cases</span>}</Td>
                   <Td>{signedOff(it.id) ? <Status tone="pass">Signed off</Status> : <span className="text-[#6f6f6f]">—</span>}</Td>
                 </tr>))}
             </Table>)}
           {itemsRead && notReady.length > 0 && <details className="bg-white border-t border-[#e0e0e0]"><summary className="h-10 px-4 flex items-center cursor-pointer text-[14px] text-[#0f62fe]">Changed, not approved, {notReady.length}</summary>
-            <ul className="m-0 px-4 pb-3 list-none space-y-1 text-[14px]">{notReady.map(it => <li key={it.id} className="flex gap-3"><Link href={it.href} className="truncate text-[#0f62fe] hover:underline">{it.name}</Link><span className="text-[#525252] whitespace-nowrap">{it.waiting ? 'waiting for approval' : 'draft, not submitted'}</span></li>)}</ul></details>}
+            <ul className="m-0 px-4 pb-3 list-none space-y-1 text-[14px]">{notReady.map(it => <li key={it.id} className="flex gap-3">{it.href ? <Link href={it.href} className="truncate text-[#0f62fe] hover:underline">{it.name}</Link> : <span className="truncate">{it.name}</span>}<span className="text-[#525252] whitespace-nowrap">{it.waiting ? 'waiting for approval' : 'draft, not submitted'}</span></li>)}</ul></details>}
         </>)}
         {tab === 'history' && (<>
           <h2 className="sr-only">History</h2>

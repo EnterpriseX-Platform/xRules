@@ -7,6 +7,7 @@ import dynamic from 'next/dynamic';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Save } from 'lucide-react';
 import { api, rulesApi } from '@/lib/api';
+import { moreHidden } from '@/lib/pick';
 import { kindName } from '@/lib/kinds';
 import type { DetailsPart } from '@/lib/rule-page';
 import { UrlCopy, callUrl } from '@/components/pipeline/ApiAddress';
@@ -45,6 +46,7 @@ function About({ rule, projectId }: { rule: any; projectId: string }) {
     ...((links?.usedBy || []) as LinkItem[]).filter(u => u.kind === 'decision').map(u => ({ key: `d${u.id}`, href: u.href, name: u.name, what: 'rule' })),
     ...(used?.flows || []).map((f: any) => ({ key: `f${f.id}`, href: (f.project?.id || f.projectId) ? `/p/${f.project?.id || f.projectId}/flows/${f.id}` : `/flows/${f.id}`, name: name(f), what: 'flow' })),
     ...(used?.operations || []).map((o: any) => ({ key: `o${o.id}`, href: `/apis/${o.spec.id}`, name: `${o.method} ${o.spec.basePath}/v${o.spec.version}${o.path}`, what: 'REST API' }))];
+  const hidden: number = used?.hidden || 0;
   const H = ({ children }: { children: React.ReactNode }) => <h3 className="m-0 mb-2 text-[14px] font-semibold text-[#161616]">{children}</h3>;
   const row = (key: string, href: string | undefined, text: string, what: string) => <li key={key} className="py-1 flex gap-3"><span className="min-w-0 flex-1">{href ? <Link className={A} href={href}>{text}</Link> : text}</span><span className="text-[#525252] shrink-0">{what}</span></li>;
   return (
@@ -59,8 +61,9 @@ function About({ rule, projectId }: { rule: any; projectId: string }) {
       <section><H>Reads{uses.length ? ` (${uses.length})` : ''}</H>
         {uses.length ? <ul className="m-0 p-0 list-none">{shown.map(u => row(`${u.kind}${u.id}`, u.href, u.name, u.kind === 'word' ? (u.note === 'requested' ? 'asked from IT' : 'data') : u.kind === 'data' ? 'data set' : 'rule'))}</ul> : links && <div className="text-[#525252]">Nothing</div>}
         {uses.length > shown.length && <button type="button" className="h-8 text-[#0f62fe] hover:underline" onClick={() => setAll(true)}>Show all {uses.length}</button>}</section>
-      <section><H>Used by{readers.length ? ` (${readers.length})` : ''}</H>
-        {readers.length ? <ul className="m-0 p-0 list-none">{readers.map(r => row(r.key, r.href, r.name, r.what))}</ul> : links && used && <div className="text-[#525252]">Not used anywhere yet</div>}</section>
+      <section><H>Used by{readers.length + hidden ? ` (${readers.length + hidden})` : ''}</H>
+        {readers.length ? <ul className="m-0 p-0 list-none">{readers.map(r => row(r.key, r.href, r.name, r.what))}</ul> : links && used && !hidden && <div className="text-[#525252]">Not used anywhere yet</div>}
+        {hidden > 0 && <div className="py-1 text-[#525252]">{moreHidden(hidden, readers.length)}</div>}</section>
     </div>
   );
 }

@@ -4,15 +4,17 @@
 // shipper below fills (only when XRULES_LOKI_URL is set). The browser never talks to Loki.
 import { prisma } from '../config/database.js';
 import { LIVE_SQL } from './decision-record.js';
+import { ranOn } from './bulk.js';
 import { projectScope } from './scope.js';
+import { assertViewItem, assertViewRun, hiddenRuns } from '../services/view.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 export const LABELS = ['kind', 'product', 'topic', 'rule', 'outcome', 'reason', 'arm', 'environment', 'run', 'status'] as const;
 type Label = typeof LABELS[number];
 export type Filters = Partial<Record<Label, string[]>>;
-export interface ExploreQuery { projectId: string; from?: string; to?: string; include?: Filters; exclude?: Filters; text?: string; limit?: number; source?: string }
-export interface Event { id: string; kind: string; at: string; rule: string; topic: string; product: string; arm: string; environment: string; run: string; runName: string | null; status: string; error: boolean; ms: number | null; outcome: string; reason: string }
+export interface ExploreQuery { projectId: string; from?: string; to?: string; include?: Filters; exclude?: Filters; text?: string; limit?: number; source?: string; hidden?: string[] }
+export interface Event { id: string; kind: string; at: string; rule: string; topic: string; product: string; arm: string; environment: string; run: string; runName: string | null; status: string; error: boolean; ms: number | null; outcome: string; reason: string; item: string | null }
 
 const NONE = '—';
 const STEPS = [60, 300, 900, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86400, 7 * 86400];
@@ -41,7 +43,7 @@ const eventsSql = (all = false) => `
     COALESCE(e.environment, 'default') AS environment, '${NONE}'::text AS run, NULL::text AS run_name,
     e.status::text AS status, e.status::text = 'FAILED' AS error, e.duration AS ms,
     ${outcomeOf('e.output', `e.status::text = 'FAILED'`)} AS outcome, ${reasonOf('e.output', 'e.findings')} AS reason,
-    COALESCE(r."projectId", f."projectId", e."projectId") AS project
+    COALESCE(r."projectId", f."projectId", e."projectId") AS project, COALESCE(e."ruleId", e."flowId", e.lineage->>'topicId') AS item
   FROM executions e
     LEFT JOIN rules r ON r.id = e."ruleId" LEFT JOIN flows f ON f.id = e."flowId"
     LEFT JOIN topics t ON t.id = COALESCE(r."topicId", f."topicId", e.lineage->>'topicId')
@@ -57,7 +59,7 @@ const eventsSql = (all = false) => `
       'simulation'::text AS environment, b.id AS run, b.name AS run_name,
       br.status, br.status = 'ERROR' AS error, br.ms,
       ${outcomeOf('br.output', `br.status = 'ERROR'`)} AS outcome, ${reasonOf('br.output', `(br.output->'findings')`)} AS reason,
-      b."projectId" AS project
+      b."projectId" AS project, b."targetId" AS item
     FROM bulk_run_rows br JOIN bulk_runs b ON b.id = br."runId"
       LEFT JOIN rules r ON b."targetType" = 'rule' AND r.id = b."targetId"
       LEFT JOIN flows f ON b."targetType" IN ('decision_flow', 'operation') AND f.id = b."targetId"
@@ -71,7 +73,7 @@ const eventsSql = (all = false) => `
   SELECT d.id, 'decision'::text, d."createdAt", COALESCE(x.name, '${NONE}'), COALESCE(t.name, '${NONE}'), COALESCE(t.product, '${NONE}'),
     d.arm, 'experiment'::text, '${NONE}'::text, NULL::text,
     CASE WHEN d.error IS NULL THEN 'SUCCESS' ELSE 'FAILED' END, d.error IS NOT NULL, d.ms,
-    COALESCE(d.outcome, CASE WHEN d.error IS NOT NULL THEN 'error' ELSE 'ok' END), COALESCE(d.result, '${NONE}'), x."projectId"
+    COALESCE(d.outcome, CASE WHEN d.error IS NOT NULL THEN 'error' ELSE 'ok' END), COALESCE(d.result, '${NONE}'), x."projectId", x."topicId"
   FROM experiment_decisions d JOIN experiments x ON x.id = d."experimentId" LEFT JOIN topics t ON t.id = x."topicId"
   WHERE ${all ? 'TRUE' : 'x."projectId" = ANY($1)'} AND d."createdAt" >= ${F} AND d."createdAt" < ${T}
     AND NOT EXISTS (SELECT 1 FROM executions k WHERE k.id = d."executionId")`;
@@ -86,6 +88,7 @@ function where(q: ExploreQuery, params: any[]) {
       parts.push(`${neg ? 'NOT ' : ''}(x.${k} = ANY($${params.length}))`);
     }
   }
+  if (q.hidden?.length) { params.push(q.hidden); parts.push(`NOT (COALESCE(x.item, '') = ANY($${params.length}))`); }   // of items this person may not view
   if (q.text?.trim()) { params.push(`%${q.text.trim()}%`); const p = `$${params.length}`; parts.push(`(x.id ILIKE ${p} OR x.rule ILIKE ${p} OR x.reason ILIKE ${p} OR x.outcome ILIKE ${p} OR COALESCE(x.run_name, '') ILIKE ${p})`); }
   return parts.length ? `WHERE ${parts.join(' AND ')}` : '';
 }
@@ -136,7 +139,7 @@ const store: Source = {
     const { from, to } = range(q);
     const out: Record<string, Record<string, number>> = {};
     // only the product scope narrows the label browser
-    const params: any[] = [ids, from, to]; const w = where({ projectId: q.projectId, include: q.include?.product ? { product: q.include.product } : undefined }, params);
+    const params: any[] = [ids, from, to]; const w = where({ projectId: q.projectId, hidden: q.hidden, include: q.include?.product ? { product: q.include.product } : undefined }, params);
     const rows = await prisma.$queryRawUnsafe<any[]>(`WITH x AS (${eventsSql()})
       SELECT k, v, n FROM (SELECT k, v, count(*)::int AS n, row_number() OVER (PARTITION BY k ORDER BY count(*) DESC) AS rk
         FROM x CROSS JOIN LATERAL (VALUES ${LABELS.map(l => `('${l}', x.${l})`).join(', ')}) kv(k, v) ${w} GROUP BY k, v) y WHERE rk <= 60`, ...params);
@@ -148,7 +151,7 @@ const store: Source = {
 };
 
 const toEvent = (r: any): Event => ({ id: r.id, kind: r.kind, at: new Date(r.at).toISOString(), rule: r.rule, topic: r.topic, product: r.product, arm: r.arm, environment: r.environment,
-  run: r.run, runName: r.run_name ?? null, status: r.status, error: !!r.error, ms: num(r.ms), outcome: r.outcome, reason: r.reason });
+  run: r.run, runName: r.run_name ?? null, status: r.status, error: !!r.error, ms: num(r.ms), outcome: r.outcome, reason: r.reason, item: r.item ?? null });
 
 // ---------------------------------------------------------------- Loki source (read side)
 const lokiUrl = () => (process.env.XRULES_LOKI_URL || '').replace(/\/+$/, '');
@@ -200,7 +203,7 @@ const loki: Source = {
     const { from, to } = range(q); const t0 = Date.now();
     const r = await lokiGet('/loki/api/v1/query_range', { query: logql(ids, q), start: String(+from * 1e6), end: String(+to * 1e6), limit: '5000', direction: 'backward' });
     const events: Event[] = [];
-    for (const s of r?.data?.result || []) for (const [, line] of s.values || []) { try { events.push(JSON.parse(line)); } catch { /* not ours */ } }
+    for (const s of r?.data?.result || []) for (const [, line] of s.values || []) { try { const e = JSON.parse(line); if (!q.hidden?.includes(e.item)) events.push(e); } catch { /* not ours */ } }
     events.sort((a, b) => b.at.localeCompare(a.at));
     const limit = Math.min(Math.max(Number(q.limit) || 200, 1), 1000);
     return { source: 'loki', from: from.toISOString(), to: to.toISOString(), tookMs: Date.now() - t0, truncated: events.length >= 5000, ...aggregate(events, from, to), rows: events.slice(0, limit) };
@@ -228,6 +231,7 @@ async function scoped(q: ExploreQuery, user: AuthUser): Promise<{ ids: string[];
     for (const product of names) { if ((await can(user, 'products', 'view', { projectId, product })).allowed) products.add(product); else limited = true; }
   }
   if (!ids.length) throw new ForbiddenError('You cannot view decisions of this project');
+  q = { ...q, hidden: await hiddenRuns(ids, user) };
   if (!limited) return { ids, q, allows: () => true };
   // only the products the user's teams cover (decisions without a product are left out too)
   const want = q.include?.product?.length ? q.include.product.filter(p => products.has(p)) : [...products];
@@ -260,7 +264,7 @@ export async function event(kind: string, id: string, user: AuthUser) {
     const e = await prisma.execution.findUnique({ where: { id }, include: { rule: { select: { projectId: true, slug: true, name: true, topicId: true } }, flow: { select: { projectId: true, slug: true, name: true, topicId: true } } } });
     if (e) {
     const topicId = (e.rule as any)?.topicId ?? (e.flow as any)?.topicId ?? (e.lineage as any)?.topicId;
-    await guard(e.rule?.projectId || e.flow?.projectId || e.projectId || '', await topicProduct(topicId), user);
+    await guard(e.rule?.projectId || e.flow?.projectId || e.projectId || '', await topicProduct(topicId), user); await assertViewRun(e, user);
     return { kind, id, at: e.createdAt, name: e.rule?.name || e.flow?.name || (topicId ? (await prisma.topic.findUnique({ where: { id: topicId }, select: { name: true } }))?.name : undefined), input: e.input, output: e.output, error: e.error, ms: e.duration, trace: e.trace, findings: e.findings, executionPage: true };
     }
   }
@@ -273,7 +277,7 @@ export async function event(kind: string, id: string, user: AuthUser) {
   if (kind === 'simulation') {
     const r = await prisma.bulkRunRow.findUnique({ where: { id }, include: { run: true } });
     if (!r) throw new NotFoundError('Simulation row');
-    await guard(r.run.projectId, await runProduct(r.run), user);
+    await guard(r.run.projectId, await runProduct(r.run), user); await assertViewItem(ranOn(r.run), r.run.targetId, user);
     const out: any = r.output && typeof r.output === 'object' ? { ...(r.output as any) } : r.output;
     const why = out?._why; if (out) delete out._why;
     return { kind, id, at: r.run.startedAt, name: r.run.name, run: { id: r.run.id, name: r.run.name, targetType: r.run.targetType, targetId: r.run.targetId }, idx: r.idx, input: r.input, output: out, error: r.error, ms: r.ms, why };
@@ -292,7 +296,7 @@ export async function compare(projectId: string, a: string, b: string, user: Aut
     return { id: run.id, name: run.name, status: run.status, total: res.total, errors: res.errors, p50: res.p50, p95: res.p95, outcome: res.breakdown.outcome, reason: res.breakdown.reason, createdAt: run.createdAt };
   };
   // both runs are checked before anything is read
-  for (const id of [a, b]) { const run = await prisma.bulkRun.findFirst({ where: { id, projectId: { in: ids } } }); if (run && !allows(await runProduct(run))) throw new ForbiddenError('This run belongs to a product you cannot view'); }
+  for (const id of [a, b]) { const run = await prisma.bulkRun.findFirst({ where: { id, projectId: { in: ids } } }); if (run && !allows(await runProduct(run))) throw new ForbiddenError('This run belongs to a product you cannot view'); if (run) await assertViewItem(ranOn(run), run.targetId, user); }
   const [A, B] = [await side(a), await side(b)];
   const ev = (o: string, s: string) => outcomeOf(o, s);
   const diff = await prisma.$queryRawUnsafe<any[]>(`

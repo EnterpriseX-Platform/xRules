@@ -4,6 +4,8 @@
 import { prisma } from '../config/database.js';
 import { LIVE_SQL } from './decision-record.js';
 import { projectScope } from './scope.js';
+import { hiddenRuns, mayFollow, mayViewIds, onlySeen, projectsSeen } from '../services/view.js';
+import type { Area } from '../services/access.service.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { enqueue, registerHandler, outbox } from './queue.js';
 
@@ -26,8 +28,10 @@ const CALLS = `SELECT COALESCE(e.lineage->>'call', e.id) AS id, min(e."createdAt
   GROUP BY 1`;
 const TIMES = `percentile_cont(0.5) WITHIN GROUP (ORDER BY c.ms) AS p50, percentile_cont(0.95) WITHIN GROUP (ORDER BY c.ms) AS p95, percentile_cont(0.99) WITHIN GROUP (ORDER BY c.ms) AS p99`;
 
+/** Calls are watched by the people of the APIs, of the products and by those who release. */
+const WATCHERS: Area[] = ['integration', 'products', 'release'];
 export async function traffic(projectIdOrSlug: string, user: AuthUser, hours = 24) {
-  const ids = await projectScope(projectIdOrSlug, user);   // one project or the whole tenant
+  const ids = await projectsSeen(await projectScope(projectIdOrSlug, user), user, WATCHERS);   // one project or the whole tenant
   const ops = await prisma.$queryRawUnsafe<any[]>(`WITH c AS (${CALLS})
     SELECT o.id, o.method, o.path, s.name AS spec, s."basePath", s.version, w.slug AS tenant,
       count(c.id)::int AS calls, count(c.id) FILTER (WHERE c.err)::int AS errors, ${TIMES}
@@ -39,6 +43,10 @@ export async function traffic(projectIdOrSlug: string, user: AuthUser, hours = 2
       count(*)::int AS calls, count(*) FILTER (WHERE c.err)::int AS errors, ${TIMES}
     FROM c LEFT JOIN topics t ON c.kind = 'topic' AND t.id = c.target LEFT JOIN rules r ON c.kind = 'rule' AND r.id = c.target LEFT JOIN flows f ON c.kind = 'decision_flow' AND f.id = c.target
     WHERE c.op IS NULL GROUP BY 1, 2, 3, 4 ORDER BY calls DESC LIMIT 200`, ids, since(hours));
+  // by name: what the person may view, and everything where they look after the integrations
+  const hub = new Set(await projectsSeen(ids, user, ['integration'])); const kinds = { topic: 'topic', rule: 'rule', decision_flow: 'flow' } as const;
+  const may = new Map(await Promise.all(Object.entries(kinds).map(async ([k, kind]) => [k, await mayViewIds(kind, direct.filter(d => d.kind === k && !hub.has(d.projectId)).map(d => d.id), user)] as const)));
+  const shown = direct.filter(d => hub.has(d.projectId) || may.get(d.kind)?.(d.id));
   const keys = await prisma.$queryRawUnsafe<any[]>(`WITH c AS (${CALLS})
     SELECT k.id, k.name, k."systemName", k.prefix, count(*)::int AS calls, count(*) FILTER (WHERE c.err)::int AS errors
     FROM c JOIN api_keys k ON k.id = c.key GROUP BY k.id ORDER BY calls DESC`, ids, since(hours));
@@ -46,22 +54,25 @@ export async function traffic(projectIdOrSlug: string, user: AuthUser, hours = 2
     SELECT date_trunc('hour', c.at) AS t, count(*)::int AS calls, count(*) FILTER (WHERE c.err)::int AS errors,
       percentile_cont(0.95) WITHIN GROUP (ORDER BY c.ms) AS p95
     FROM c GROUP BY 1 ORDER BY 1`, ids, since(hours));
-  return { hours, operations: ops.map(n), direct: direct.map(n), keys, series: series.map(n) };
+  return { hours, operations: ops.map(n), direct: shown.map(n), keys, series: series.map(n) };
 }
 const n = (r: any) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === 'bigint' ? Number(v) : v instanceof Date ? v.toISOString() : v === null ? null : typeof v === 'object' && v && 'toNumber' in (v as any) ? (v as any).toNumber() : v]));
 
+/** Leaves out what ran for a rule, a flow or a product in $3: the ones the person may not view. */
+const SEEN = `NOT (COALESCE(e."ruleId", '') = ANY($3::text[]) OR COALESCE(e."flowId", '') = ANY($3::text[]) OR COALESCE(fl."topicId", e.lineage->>'topicId', '') = ANY($3::text[]))`;
 export async function decisions(projectIdOrSlug: string, user: AuthUser, hours = 24 * 7) {
   const ids = await projectScope(projectIdOrSlug, user);   // one project or the whole tenant
+  const hidden = await hiddenRuns(ids, user);
   const byRule = await prisma.$queryRawUnsafe<any[]>(`
     SELECT f->>'ruleCode' AS code, f->>'severity' AS severity, count(*)::int AS n
     FROM executions e LEFT JOIN flows fl ON fl.id = e."flowId", jsonb_array_elements(COALESCE(e.findings, '[]'::jsonb)) f
-    WHERE COALESCE(fl."projectId", e."projectId") = ANY($1) AND e."createdAt" >= $2 AND e."targetType" IS DISTINCT FROM 'challenger' AND ${LIVE_SQL}
-    GROUP BY 1, 2 ORDER BY n DESC`, ids, since(hours));
+    WHERE COALESCE(fl."projectId", e."projectId") = ANY($1) AND e."createdAt" >= $2 AND e."targetType" IS DISTINCT FROM 'challenger' AND ${SEEN} AND ${LIVE_SQL}
+    GROUP BY 1, 2 ORDER BY n DESC`, ids, since(hours), hidden);
   const totals = await prisma.$queryRawUnsafe<any[]>(`
     SELECT count(*)::int AS total,
       count(*) FILTER (WHERE e.status = 'FAILED' OR (e.output->>'passed') = 'false' OR (e.output->'body'->>'passed') = 'false')::int AS failed
     FROM executions e LEFT JOIN flows fl ON fl.id = e."flowId"
-    WHERE COALESCE(fl."projectId", e."projectId") = ANY($1) AND e."createdAt" >= $2 AND e."targetType" IS DISTINCT FROM 'challenger' AND ${LIVE_SQL}`, ids, since(hours));
+    WHERE COALESCE(fl."projectId", e."projectId") = ANY($1) AND e."createdAt" >= $2 AND e."targetType" IS DISTINCT FROM 'challenger' AND ${SEEN} AND ${LIVE_SQL}`, ids, since(hours), hidden);
   // Every decision the project's products, flows and APIs answered counts (product decisions return no findings list).
   // one row per product the flows and APIs decided for (from the flow's topic or the Product decision step)
   const byProduct = await prisma.$queryRawUnsafe<any[]>(`
@@ -70,14 +81,14 @@ export async function decisions(projectIdOrSlug: string, user: AuthUser, hours =
       round(avg(e.duration))::int AS avg_ms
     FROM executions e LEFT JOIN flows fl ON fl.id = e."flowId"
       LEFT JOIN topics t ON t.id = COALESCE(fl."topicId", e.lineage->>'topicId')
-    WHERE COALESCE(fl."projectId", e."projectId") = ANY($1) AND e."createdAt" >= $2 AND e."targetType" IS DISTINCT FROM 'challenger' AND ${LIVE_SQL}
-    GROUP BY 1 ORDER BY n DESC LIMIT 30`, ids, since(hours));
+    WHERE COALESCE(fl."projectId", e."projectId") = ANY($1) AND e."createdAt" >= $2 AND e."targetType" IS DISTINCT FROM 'challenger' AND ${SEEN} AND ${LIVE_SQL}
+    GROUP BY 1 ORDER BY n DESC LIMIT 30`, ids, since(hours), hidden);
   return { hours, totals: totals[0], byRule, byProduct };
 }
 
 export async function dataHealth(projectIdOrSlug: string, user: AuthUser) {
   const ids = await projectScope(projectIdOrSlug, user);   // one project or the whole tenant
-  const sets = await prisma.dataset.findMany({ where: { projectId: { in: ids } } });
+  const sets = await onlySeen('dataset', await prisma.dataset.findMany({ where: { projectId: { in: ids } } }), user);
   const out = [];
   for (const d of sets) {
     const latest = await prisma.datasetSnapshot.findFirst({ where: { datasetId: d.id }, orderBy: { createdAt: 'desc' } });
@@ -87,16 +98,32 @@ export async function dataHealth(projectIdOrSlug: string, user: AuthUser) {
       lastStatus: latest?.status ?? null, lastAt: latest?.createdAt.toISOString() ?? null, rejectedRows: latest?.rejectedCount ?? 0,
       stale: !!latest && !!active && latest.id !== active.id && latest.status === 'REJECTED' });
   }
-  const conns = (await prisma.connection.findMany({ where: { projectId: { in: ids } } })).map(c => ({ id: c.id, slug: c.slug, name: (c as any).name, type: c.type.toLowerCase(), lastTest: (c.meta as any)?.lastTest ?? null }));
+  const conns = (await onlySeen('connection', await prisma.connection.findMany({ where: { projectId: { in: ids } } }), user)).map(c => ({ id: c.id, slug: c.slug, name: (c as any).name, type: c.type.toLowerCase(), lastTest: (c.meta as any)?.lastTest ?? null }));
   return { datasets: out, connections: conns };
+}
+
+/**
+ * Alerts of these projects this person sees. The built-in ones name connections, data sets and API keys and are looked after in the
+ * integration hub; one about decisions is also for whoever follows its product. Who works on integration sees all of them.
+ */
+export async function alertsSeen(hubId: string, projectIds: string[], user: AuthUser) {
+  const topics = await prisma.topic.findMany({ where: { deletedAt: null, projectId: { in: projectIds } }, select: { id: true, projectId: true, name: true, product: true }, orderBy: { name: 'asc' } });
+  const hub = (await projectsSeen([hubId], user, ['integration'])).length > 0; const may = hub ? () => true : await mayFollow(topics, user);
+  const seen = topics.filter(t => may(t.id)).map(t => ({ id: t.id, name: t.name, product: t.product })); const about = { target: { in: seen.map(t => t.id) } };
+  return { topics: seen, where: { projectId: hubId, OR: hub ? [{ NOT: { metric: { startsWith: 'decision_' } } }, about] : [about] } };
 }
 
 export async function overview(projectIdOrSlug: string, user: AuthUser) {
   const ids = await projectScope(projectIdOrSlug, user);   // one project or the whole tenant
   const t = await traffic(projectIdOrSlug, user, 24);
-  const y = await prisma.$queryRawUnsafe<any[]>(`WITH c AS (${CALLS}) SELECT count(*)::int AS n FROM c WHERE c.at < $3`, ids, since(48), since(24));
+  const y = await prisma.$queryRawUnsafe<any[]>(`WITH c AS (${CALLS}) SELECT count(*)::int AS n FROM c WHERE c.at < $3`, await projectsSeen(ids, user, WATCHERS), since(48), since(24));
   const dh = await dataHealth(projectIdOrSlug, user);
-  const alerts = await prisma.alertEvent.findMany({ where: { status: 'FIRING', rule: { projectId: { in: ids } } }, include: { rule: true }, orderBy: { startedAt: 'desc' } });
+  const hubs = await projectsSeen(ids, user, ['integration']); let mine = {};
+  if (hubs.length < ids.length) {                                              // elsewhere: the alerts about a product they follow
+    const topics = await prisma.topic.findMany({ where: { projectId: { in: ids } }, select: { id: true, projectId: true } }); const may = await mayFollow(topics, user);
+    mine = { OR: [{ projectId: { in: hubs } }, { target: { in: topics.map(t => t.id).filter(may) } }] };
+  }
+  const alerts = await prisma.alertEvent.findMany({ where: { status: 'FIRING', rule: { projectId: { in: ids }, ...mine } }, include: { rule: true }, orderBy: { startedAt: 'desc' } });
   const bulk = await prisma.bulkRun.count({ where: { projectId: { in: ids }, status: { in: ['RUNNING', 'QUEUED'] } } });
   // the day in one number: the bars of API traffic add up to the same
   const calls = t.series.reduce((a: number, x: any) => a + x.calls, 0);

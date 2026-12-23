@@ -12,7 +12,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import { prisma } from '../config/database.js';
-import { NotFoundError, ValidationError } from '../utils/errors.js';
+import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEditItem, assertProjectAccess, assertView } from '../services/_access.js';
 import { assertReleaser, assertStageOpen, assertUnitReady, pathOf, placeOf } from './promotion.js';
 import type { AuthUser } from '../middleware/auth.js';
@@ -123,10 +123,17 @@ export async function discover(projectId: string) {
 }
 
 /** Who uses what: product → scorecard / shared rule / model; integration → product (topic calls) / API rule. */
+/** The units this person follows: all of them for who releases, else the ones of an area (and product) they may view. */
+async function unitsSeen<T extends { kind: UnitKind; key: string }>(projectId: string, units: T[], user: AuthUser): Promise<T[]> {
+  const { maySeeAny } = await import('../services/view.js'); if (await maySeeAny(projectId, user, ['release'])) return units;
+  const may = await Promise.all(units.map(u => maySeeAny(projectId, user, [AREA[u.kind] as any], { product: productOfUnit(u) })));
+  return units.filter((_, i) => may[i]);
+}
+const between = <E extends { from: string; to: string }>(edges: E[], units: { id: string }[]) => { const ids = new Set(units.map(u => u.id)); return edges.filter(e => ids.has(e.from) && ids.has(e.to)); };
 export async function graph(projectIdOrSlug: string, user: AuthUser) {
   const p = await assertProjectAccess(projectIdOrSlug, user);
-  const { units, P } = await discover(p.id);
-  return { nodes: units.map(u => ({ id: u.id, kind: u.kind, label: KIND_LABEL[u.kind], name: u.name })), edges: edgesOf(units, P) };
+  const { units: all, P } = await discover(p.id); const units = await unitsSeen(p.id, all, user);
+  return { nodes: units.map(u => ({ id: u.id, kind: u.kind, label: KIND_LABEL[u.kind], name: u.name })), edges: between(edgesOf(all, P), units) };
 }
 function edgesOf(units: Awaited<ReturnType<typeof discover>>['units'], P: Awaited<ReturnType<typeof projectParts>>) {
   const edges: { from: string; to: string; why: string }[] = [];
@@ -679,12 +686,12 @@ export async function decide(data: { projectId: string; env: string; product: st
 // ---------------------------------------------------------------------------------------------- overview
 export async function overview(projectIdOrSlug: string, user: AuthUser) {
   const p = await assertProjectAccess(projectIdOrSlug, user);
-  const { units, P } = await discover(p.id);
+  const { units: all, P } = await discover(p.id); const units = await unitsSeen(p.id, all, user);
   const envs = await prisma.environment.findMany({ where: { projectId: p.id }, orderBy: { createdAt: 'asc' } });
   const rels = await unitReleases(p.id);
   const byId = new Map(rels.map(r => [r.id, r]));
   const name = (id?: string | null) => (id ? byId.get(id)?.name || id : null);
-  const edges = edgesOf(units, P);
+  const edges = between(edgesOf(all, P), units);
   const latestShared = new Map<string, any>();
   for (const r of rels) { const m: any = r.manifest; if (m.kind === 'shared_rule' && r.status === 'PUBLISHED' && !latestShared.has(m.unit)) latestShared.set(m.unit, m); }
   const pending = await prisma.reviewRequest.findMany({ where: { projectId: p.id, status: 'PENDING', targetType: { in: ['unit_release', 'unit_activate', 'unit_rollback'] } }, orderBy: { createdAt: 'desc' } });
@@ -792,7 +799,8 @@ export async function importRelease(data: { projectId: string; env: string; file
 // ---------------------------------------------------------------------------------------------- report (audit)
 export async function report(id: string, user: AuthUser) {
   const r = await prisma.release.findUnique({ where: { id } }); const m: any = r?.manifest; if (!r || m?.format !== 'xrules-unit-release') throw new NotFoundError('Release');
-  const p = await assertProjectAccess(r.projectId, user);
+  const p = await assertProjectAccess(r.projectId, user); const u = parseUnit(m.unit);
+  if (!(await unitsSeen(p.id, [u], user)).length) throw new ForbiddenError('Your team cannot view the releases of this product');
   const reviews = await prisma.reviewRequest.findMany({ where: { projectId: r.projectId, targetId: r.id, targetType: { in: ['unit_release', 'unit_activate', 'unit_rollback'] } }, orderBy: { createdAt: 'asc' } });
   const logs = await prisma.auditLog.findMany({ where: { workspaceId: p.workspaceId, resourceId: r.id, action: { startsWith: 'unit.' } }, orderBy: { createdAt: 'asc' }, include: { user: { select: { email: true } } } });
   const envs = await prisma.environment.findMany({ where: { projectId: r.projectId } });

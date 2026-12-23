@@ -103,7 +103,7 @@ function announceAccountChange() {
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('xr-account-changed'));
 }
 
-async function request<T>(path: string, init?: RequestInit, _retried = false): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, _retried = false, whole = false): Promise<T> {
   if (!path.startsWith('/auth/') && accountChanged()) {
     announceAccountChange();
     const now = storedUserEmail();
@@ -132,7 +132,7 @@ async function request<T>(path: string, init?: RequestInit, _retried = false): P
   // 401 — try a single refresh + retry. If refresh fails, redirect to /login.
   if (res.status === 401 && !_retried && !path.startsWith('/auth/')) {
     const fresh = await tryRefresh();
-    if (fresh) return request<T>(path, init, true);
+    if (fresh) return request<T>(path, init, true, whole);
     if (accountChanged()) { announceAccountChange(); throw new ApiError('Signed out in another tab.', 409, 'ACCOUNT_CHANGED'); }
     if (typeof window !== 'undefined' && !/^\/(?:[^/]+\/)?(?:login|idp)/.test(appPath(window.location.pathname))) {
       const t = activeTenant();
@@ -146,11 +146,13 @@ async function request<T>(path: string, init?: RequestInit, _retried = false): P
     const err = json?.error || {};
     throw new ApiError(errorText(json, res.status), res.status, err.code, err.details);
   }
-  return json.data as T;
+  return (whole ? json : json.data) as T;
 }
 
 export const api = {
   get: <T>(path: string) => request<T>(path),
+  /** the answer with what stands beside `data` in it */
+  whole: <T>(path: string) => request<T>(path, undefined, false, true),
   post: <T>(path: string, body?: any) =>
     request<T>(path, { method: 'POST', body: body ? JSON.stringify(body) : undefined }),
   put: <T>(path: string, body?: any) =>

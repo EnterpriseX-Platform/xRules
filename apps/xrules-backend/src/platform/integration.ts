@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertProjectAccess } from '../services/_access.js';
+import { assertViewItem } from '../services/view.js';
 import { assertProjectReleaser, assertReleaser } from './promotion.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { resolveBySlug } from '../services/connections.service.js';
@@ -60,7 +61,7 @@ async function loadInput(projectId: string, f: InputFrom): Promise<any> {
 export async function decide(topicId: string, body: { input?: any; inputFrom?: InputFrom; writeBack?: WriteBack }, user: AuthUser, caller: { ip?: string; ua?: string } = {}) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } });
   if (!t) throw new NotFoundError('Product');
-  await (body.writeBack ? assertEdit(t.projectId, user, 'integration') : assertProjectAccess(t.projectId, user));   // writing into another system is integration work
+  await (body.writeBack ? assertEdit(t.projectId, user, 'integration') : assertProjectAccess(t.projectId, user).then(() => assertViewItem('topic', t.id, user)));   // writing into another system is integration work
   await (await import('./reach-out.js')).mayRunTests('topic', t.id, t.projectId, user, true);
   const wb = checkWriteBack(body.writeBack);
   if (wb) { try { assertWritable(await resolveBySlug(t.projectId, wb.connection), wb.table); } catch (e: any) { throw new ValidationError(e.message); } }

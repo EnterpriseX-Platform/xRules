@@ -8,6 +8,7 @@ import { api, rulesApi } from '@/lib/api';
 import { Btn } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useCan } from '@/lib/perms';
+import { inProduct } from '@/lib/review-area';
 import { mayAttach } from './may-attach';
 import { pc, n0 } from './SimRun';
 
@@ -17,8 +18,10 @@ export function AttachSim({ review }: { review: any }) {
   const isFlow = review.targetType === 'decision_flow'; const pending = review.status === 'PENDING'; const of = pending && (isFlow || ['rule', 'split_change'].includes(review.targetType));
   const { data: it, isFetched: itKnown } = useQuery<any>({ queryKey: isFlow ? ['flow', review.targetId] : ['rule', review.targetId], enabled: of, retry: false, queryFn: () => isFlow ? api.get<any>(`/flows/${review.targetId}`) : rulesApi.get(review.targetId) });
   const topicId = review.targetType === 'topic' ? review.targetId : it?.topicId;
-  const { data: topic, isFetched: topicKnown } = useQuery<any>({ queryKey: ['topic', topicId], enabled: pending && !!topicId, retry: false, queryFn: () => api.get<any>(`/platform/topics/${topicId}`) });
-  const may = (!of || itKnown) && (!topicId || topicKnown) && mayAttach(can, review, { type: it?.type, kind: it?.kind, tags: it?.tags, topicId, topic });
+  // a rule or a flow says which product it is in; only a request about the product itself reads the product
+  const { data: product, isFetched: productKnown } = useQuery<any>({ queryKey: ['topic', topicId], enabled: pending && review.targetType === 'topic', retry: false, queryFn: () => api.get<any>(`/platform/topics/${topicId}`) });
+  const topic = review.targetType === 'topic' ? product : inProduct(it);
+  const may = (!of || itKnown) && (review.targetType !== 'topic' || productKnown) && mayAttach(can, review, { type: it?.type, kind: it?.kind, tags: it?.tags, topicId, topic });
   const runs: any[] = review.evidence?.simulationRuns || [];
   const [pick, setPick] = useState('');
   const { data: all = [] } = useQuery({ queryKey: ['sim-runs', review.projectId], queryFn: () => api.get<any[]>(`/platform/sim-runs?project_id=${review.projectId}`), enabled: pending && may });

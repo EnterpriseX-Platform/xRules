@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { NoView, notYours } from '@/components/layout/NoView';
 import { afterGoLive } from '@/lib/after-live';
 import { Modal, Notice, PageHead, fmtTime } from '@/components/pipeline/ui';
 import { useCan } from '@/lib/perms';
@@ -41,7 +42,7 @@ export default function TopicPage() {
   useEffect(() => { if (toTest) router.replace(`${base}?${patchQuery(sp?.toString() || '', { step: 'cases', view: null })}`, { scroll: false }); else if (seg) router.replace(OLD_VIEW[seg] ? `${base}?view=${OLD_VIEW[seg]}` : base, { scroll: false }); }, [seg, base, router, toTest]); // eslint-disable-line react-hooks/exhaustive-deps
   const view = (OLD_VIEW[seg || ''] || sp?.get('view') || 'map') as 'map' | 'approval';
   const qc = useQueryClient(); const canDo = useCan({ projectId });
-  const { data: t } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`), meta: { page: true } });
+  const { data: t, error: tErr } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`), meta: { page: true } });
   useEffect(() => { try { localStorage.setItem(`xr-last-topic:${projectId}`, topicId); } catch {} }, [projectId, topicId]);
   const { data: allTopics = [] } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
   const setProduct = useMutation({ mutationFn: (product: string) => api.post(`/platform/topics/${topicId}/update`, { product }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['topic', topicId] }); qc.invalidateQueries({ queryKey: ['topics', projectId] }); } });
@@ -63,6 +64,7 @@ export default function TopicPage() {
   const { data: cases = [] } = useQuery({ queryKey: ['topic-tests', topicId], queryFn: () => api.get<any[]>(`/platform/tests/target/topic/${topicId}`) });
   const items: any[] = t?.decisions || [];
   const journey = useJourney(topicId, [t?.updatedAt, ...items.map(d => `${d.id}${d.updatedAt}${d.status}${d.reviewState}`), ...(cases as any[]).map(c => `${c.id}${c.lastStatus}`)].join());
+  if (notYours(tErr)) return <NoView says={notYours(tErr)!} />;
   if (!t) return null;
   const ds: any[] = items;
   const may = canDo('products', 'edit', { product: t.product, topicId });

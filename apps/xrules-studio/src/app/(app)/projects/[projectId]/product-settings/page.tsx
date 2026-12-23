@@ -12,8 +12,9 @@ import { readTable } from '@/lib/termImport';
 import { useListRemove, RemovedCell } from '@/lib/listRemove';
 import { afterSharedSave } from '@/lib/saved-note';
 import { mayCell } from '@/lib/settings-cells';
+import { moreHidden } from '@/lib/pick';
 
-type Row = { id?: string; key: string; name: string; values: Record<string, any>; _removed?: boolean };
+type Row = { id?: string; key: string; name: string; values: Record<string, any>; hidden?: number; _removed?: boolean };
 const nk = () => `n${Math.random().toString(36).slice(2, 9)}`;
 
 export default function ProductSettingsPage() {
@@ -28,7 +29,7 @@ export default function ProductSettingsPage() {
   const del = useListRemove<any>({ queryKey: rk, also: [qk], noun: 'setting', name: r => `"${r.name}"`, remove: r => api.post('/platform/settings-table/remove', { ids: [r.id] }), restore: r => api.post('/platform/settings-table/restore', { ids: [r.id] }) });
   if (!data) return null;
   const products: string[] = Array.from(new Set([...(data.products || []), ...extraCols]));
-  const rows: Row[] = [...(saved as any[]).map(r => draft[r.id] || { id: r.id, key: r.id, name: r.name, values: r.values || {}, _removed: r._removed }), ...added];
+  const rows: Row[] = [...(saved as any[]).map(r => draft[r.id] || { id: r.id, key: r.id, name: r.name, values: r.values || {}, hidden: r.hidden, _removed: r._removed }), ...added];
   const may = (product: string) => can('products', 'edit', { product });
   // the name is judged by what is saved: a value typed or cleared here does not change who reads it
   const mayAt = (r: Row, ci: number) => mayCell(may, products, ci || !r.id ? r : { ...r, values: (saved as any[]).find(x => x.id === r.id)?.values || {} }, ci);
@@ -101,7 +102,7 @@ export default function ProductSettingsPage() {
               <tr key={r.key} className={r._removed ? 'text-[#8d8d8d]' : ''}>
                 {[0, ...products.map((_, i) => i + 1)].map(ci => (
                   <td key={ci} className={`border-b border-r border-[#e0e0e0] p-0 ${ci > 0 ? 'tabular-nums' : ''}`}>
-                    {ro || r._removed || !mayAt(r, ci) ? <span className="block px-3 h-10 leading-10">{cell(r, ci)}</span>
+                    {ro || r._removed || !mayAt(r, ci) ? <span className="block px-3 h-10 leading-10">{cell(r, ci)}{ci === 0 && !!r.hidden && <span className="ml-2 text-[13px] text-[#525252]">{moreHidden(r.hidden, 0)}</span>}</span>
                       : <input aria-label={ci === 0 ? 'Setting name' : `${products[ci - 1]} value`} className={box} value={cell(r, ci)} onChange={e => edit(r, withCell(r, ci, e.target.value))} onPaste={e => onPaste(e, ri, ci)} />}
                   </td>))}
                 {!ro && <td className="border-b border-[#e0e0e0] px-2 whitespace-nowrap">

@@ -9,6 +9,7 @@ import { tableSentences } from '@/components/review/sentences';
 import { Chip, type LinkItem } from '@/components/links/Links';
 import { StrategySteps } from './StrategySteps';
 import { tableSummary } from '@/lib/ruleTables';
+import { cannotView, unseen } from '@/lib/rule-lines';
 
 const SERIF = "'IBM Plex Serif', Georgia, 'Times New Roman', serif";
 const H2 = ({ n, children }: { n: number; children: React.ReactNode }) => (
@@ -46,7 +47,7 @@ export function TopicDoc({ projectId, topic, onTab }: { projectId: string; topic
             const lines = d.type === 'DECISION_TABLE' ? tableSentences(d.definition, label) : [];
             return (
               <div key={d.id} className="mt-4 bg-white shadow-[0_0_0_1px_#e2ddd2] px-6 py-5">
-                <div className="flex items-baseline gap-4 flex-wrap"><Chip item={ruleItem(d)} /><State d={d} /><Checks t={d.tests} /><span className="flex-1" /><Link href={`/p/${projectId}/rules/${d.id}`} className="text-[13px]">Edit lines</Link></div>
+                <div className="flex items-baseline gap-4 flex-wrap"><Chip item={ruleItem(d)} /><State d={d} /><Checks t={d.tests} /><span className="flex-1" />{unseen(d) ? <span className="text-[13px] text-[#525252]">{cannotView(d)}</span> : <Link href={`/p/${projectId}/rules/${d.id}`} className="text-[13px]">Edit lines</Link>}</div>
                 <ol className="m-0 mt-3 pl-0 list-none space-y-1.5 text-[16px] leading-[26px]">
                   {lines.slice(0, 4).map((s, i) => <li key={i} className="flex gap-3"><span className="text-[#8a8478] tabular-nums w-5 shrink-0">{i + 1}</span><span>{s}</span></li>)}
                 </ol>
@@ -61,10 +62,10 @@ export function TopicDoc({ projectId, topic, onTab }: { projectId: string; topic
           <H2 n={2}>HOW MUCH IT MATTERS</H2>
           {q('amount').map(d => (
             <div key={d.id} className="mt-4 bg-white shadow-[0_0_0_1px_#e2ddd2,0_8px_24px_rgba(60,50,30,.05)] px-6 py-5">
-              <div className="flex items-baseline gap-4 flex-wrap"><Chip item={ruleItem(d)} /><State d={d} /><Checks t={d.tests} /><span className="flex-1" /><Link href={`/p/${projectId}/rules/${d.id}`} className="text-[13px]">Edit formula</Link></div>
+              <div className="flex items-baseline gap-4 flex-wrap"><Chip item={ruleItem(d)} /><State d={d} /><Checks t={d.tests} /><span className="flex-1" />{unseen(d) ? <span className="text-[13px] text-[#525252]">{cannotView(d)}</span> : <Link href={`/p/${projectId}/rules/${d.id}`} className="text-[13px]">Edit formula</Link>}</div>
               <div className="mt-3 font-mono text-[16px] leading-[28px]">
                 {(d.definition?.lines || []).map((l: any, i: number) => <div key={i}><b className="font-semibold">{label(l.name)}</b> = {l.table ? tableSummary(l.table, label) : String(l.expr || '').replace(/[A-Za-z_][\w]*/g, (w: string) => (/^(SUM|AVG|COUNT|MIN|MAX|ROUND|ROUNDDOWN|ROUNDUP|IF)$/.test(w) ? w : label(w))).replace(/\*/g, '×').replace(/\//g, '÷')}</div>)}
-                {!(d.definition?.lines || []).length && <span className="text-[#6f6f6f] font-sans text-[14px]">Written as code; open it to read</span>}
+                {!unseen(d) && !(d.definition?.lines || []).length && <span className="text-[#6f6f6f] font-sans text-[14px]">Written as code; open it to read</span>}
               </div>
             </div>
           ))}

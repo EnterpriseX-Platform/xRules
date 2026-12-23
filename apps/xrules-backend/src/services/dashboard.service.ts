@@ -2,6 +2,7 @@ import { prisma } from '../config/database.js';
 import { ForbiddenError, NotFoundError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { DECISIONS, ofProjects } from '../platform/decision-record.js';
+import { hiddenIn, runsSeen } from './view.js';
 
 export async function getDashboard(workspaceSlug: string, user: AuthUser) {
   const workspace = await prisma.workspace.findUnique({ where: { slug: workspaceSlug } });
@@ -17,6 +18,9 @@ export async function getDashboard(workspaceSlug: string, user: AuthUser) {
     select: { id: true },
   });
   const projectIds = projects.map(p => p.id);
+  // what the person's teams may not view is in no figure and in no list
+  const [noRules, noFlows, seen] = await Promise.all([hiddenIn('rule', projectIds, user), hiddenIn('flow', projectIds, user), runsSeen(projectIds, user)]);
+  const runs = { ...ofProjects(projectIds), AND: [...DECISIONS.AND, ...(seen.AND || [])] };
 
   const [
     projectCount,
@@ -29,12 +33,12 @@ export async function getDashboard(workspaceSlug: string, user: AuthUser) {
     memberCount,
   ] = await Promise.all([
     prisma.project.count({ where: { workspaceId: workspace.id } }),
-    prisma.rule.count({ where: { projectId: { in: projectIds } } }),
-    prisma.flow.count({ where: { projectId: { in: projectIds } } }),
+    prisma.rule.count({ where: { projectId: { in: projectIds }, ...(noRules.length && { id: { notIn: noRules } }) } }),
+    prisma.flow.count({ where: { projectId: { in: projectIds }, ...(noFlows.length && { id: { notIn: noFlows } }) } }),
     prisma.model.count({ where: { projectId: { in: projectIds } } }),
-    prisma.execution.count({ where: { ...ofProjects(projectIds), ...DECISIONS } }),
+    prisma.execution.count({ where: runs }),
     prisma.execution.findMany({
-      where: { ...ofProjects(projectIds), ...DECISIONS },
+      where: runs,
       orderBy: { createdAt: 'desc' },
       take: 5,
       include: { rule: { select: { id: true, name: true, type: true } }, flow: { select: { name: true } } },
@@ -52,7 +56,7 @@ export async function getDashboard(workspaceSlug: string, user: AuthUser) {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const executionsToday = await prisma.execution.count({
-    where: { ...ofProjects(projectIds), ...DECISIONS, createdAt: { gte: today } },
+    where: { ...runs, createdAt: { gte: today } },
   });
 
   return {

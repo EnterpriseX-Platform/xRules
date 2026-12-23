@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import * as svc from '../services/flows.service.js';
 import { prisma } from '../config/database.js';
 import { authMiddleware } from '../middleware/auth.js';
+import { wantsNames } from '../services/view.js';
 import type { TraceStep } from '../services/flow-runtime.service.js';
 
 const r = Router();
@@ -11,7 +12,7 @@ r.get('/', authMiddleware, async (req, res, next) => {
     const projectId = req.query.project_id as string;
     if (!projectId) { res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'project_id required' } }); return; }
     const { listAcross } = await import('../platform/scope.js');
-    res.json({ success: true, data: await listAcross(projectId, req.user!, id => svc.listFlows(id, req.user!, req.query.status as string, req.query.kind as string) as any) });
+    res.json({ success: true, data: await listAcross(projectId, req.user!, id => svc.listFlows(id, req.user!, req.query.status as string, req.query.kind as string, wantsNames(req.query))) });
   } catch (e) { next(e); }
 });
 

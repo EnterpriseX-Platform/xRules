@@ -8,7 +8,7 @@ import { useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { Btn, Modal, Notice, PageHead, Table, Td, TextArea, fmtTime } from '@/components/pipeline/ui';
-import { usePerms, useCan, effectiveRights } from '@/lib/perms';
+import { usePerms, useCan, effectiveRights, seesAny } from '@/lib/perms';
 import { appHref, useApps } from '@/lib/apps';
 import { Status } from '@/components/ui/frame';
 import { NewerVersion } from '@/components/topic/Library';
@@ -36,7 +36,7 @@ export default function MyWorkPage() {
   const { data: h, error, refetch } = useQuery({ queryKey: ['home'], queryFn: () => api.get<any>('/platform/home'), meta: { silent: true } });   // says itself that it could not be read
   const [answer, setAnswer] = useState<{ d: any; status: 'DONE' | 'DECLINED'; text: string } | null>(null);
   const close = useMutation({ meta: { silent: true }, mutationFn: (a: NonNullable<typeof answer>) => api.post(`/platform/data-requests/${a.d.id}/close`, { status: a.status, answer: a.text }), onSuccess: () => { setAnswer(null); qc.invalidateQueries({ queryKey: ['home'] }); qc.invalidateQueries({ queryKey: ['journey'] }); } });
-  const head = <PageHead title="My work" actions={apps.some(a => a.id === 'studio') ? <Link prefetch={false} href={appHref('studio')} className="h-10 px-4 inline-flex items-center text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">All products</Link> : undefined} />;
+  const head = <PageHead title="My work" actions={apps.some(a => a.id === 'studio') && seesAny(perms, ['products']) ? <Link prefetch={false} href={appHref('studio')} className="h-10 px-4 inline-flex items-center text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] hover:no-underline">All products</Link> : undefined} />;
   if (!h) return (
     <div className="page-pad">
       {head}
@@ -51,7 +51,8 @@ export default function MyWorkPage() {
   const rows: Row[] = oldestFirst<Row>([
     ...needsOf(h, signOff),
     ...((h.dataRequests || []) as any[]).map((d): Row => ({ key: `q${d.id}`, type: 'Data', title: d.term, sub: d.note || undefined, project: d.project, from: d.requestedBy, since: d.createdAt, data: d,
-      href: d.ruleId ? `/p/${d.projectId}/rules/${d.ruleId}` : d.topicId ? `/p/${d.projectId}/topics/${d.topicId}` : `/p/${d.projectId}/vocabulary` })),
+      // who keeps the data answers from the list of fields, also when the rule that asks is not theirs to view
+      href: d.ruleId && seesAny(perms, ['products', 'shared_rules', 'models']) ? `/p/${d.projectId}/rules/${d.ruleId}` : d.topicId && seesAny(perms, ['products']) ? `/p/${d.projectId}/topics/${d.topicId}` : `/p/${d.projectId}/vocabulary` })),
     ...(mayEdit ? (h.libraryBehind || []) as any[] : []).map((b): Row => ({ key: `l${b.ruleId}`, type: 'Shared rule', title: `${b.name} v${b.latest} is approved`, sub: `${b.product || b.topic} stays on v${b.pin}`, project: b.project, behind: b, href: `/p/${b.projectId}/rules/${b.ruleId}` })),
   ]);
   const hasActions = rows.some(r => r.data || r.behind);

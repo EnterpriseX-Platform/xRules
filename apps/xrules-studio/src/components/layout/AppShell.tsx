@@ -16,6 +16,7 @@ import { Topbar } from './Topbar';
 import { CommandPalette } from './CommandPalette';
 import { Shortcuts } from './Shortcuts';
 import { ReadErrors } from './ReadErrors';
+import { ViewGate } from './NoView';
 import { AssistantPanel } from '@/components/assistant/AssistantPanel';
 import { FrameHead, type FrameHeadProps } from '@/components/ui/frame';
 import { watchHead } from '@/lib/frame-size';
@@ -52,7 +53,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {pathname !== "/" && <Sidebar />}
         <main ref={mainRef} className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden bg-bg relative">
           <ReadErrors page={mainRef} />
-          {children}
+          <ViewGate>{children}</ViewGate>
         </main>
       </div>
       <CommandPalette />

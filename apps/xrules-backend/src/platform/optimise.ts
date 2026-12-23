@@ -12,6 +12,7 @@ import type { ServedPlan } from './served.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertProjectAccess } from '../services/_access.js';
+import { assertViewItem, mayViewIds } from '../services/view.js';
 import { assertRuleChange } from '../services/edit-any.js';
 import { rehearse } from './reach-out.js';
 import type { AuthUser } from '../middleware/auth.js';
@@ -80,7 +81,7 @@ function texts(def: any): { path: string; text: string; where: string }[] {
 /** The numbers a user can choose from in a topic: per rule, each number with the text around it; and the live settings. */
 export async function numbers(topicId: string, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
-  await assertProjectAccess(t.projectId, user);
+  await assertProjectAccess(t.projectId, user); await assertViewItem('topic', t.id, user);
   const base = await baseDefinitions(t);
   const rules = await prisma.rule.findMany({ where: { topicId: t.id }, select: { id: true, name: true, type: true, definition: true }, orderBy: { name: 'asc' } });
   const out = rules.map(r => {
@@ -316,12 +317,13 @@ const fmt = (s: any) => ({ id: s.id, name: s.name, config: s.config, status: Str
 export async function list(projectId: string, user: AuthUser) {
   const p = await assertProjectAccess(projectId, user);
   const rows = await prisma.simulation.findMany({ where: { projectId: p.id, kind: 'OPTIMISE' as any }, orderBy: { createdAt: 'desc' }, take: 30, select: { id: true, name: true, status: true, createdAt: true, startedAt: true, finishedAt: true, projectId: true, config: true } });
-  return rows.map(r => fmt({ ...r, result: undefined }));
+  const of = (r: any) => String(r.config?.topicId || ''); const may = await mayViewIds('topic', rows.map(of), user);
+  return rows.filter(r => may(of(r))).map(r => fmt({ ...r, result: undefined }));
 }
 async function load(id: string, user: AuthUser, level?: 'write') {
   const s = await prisma.simulation.findUnique({ where: { id } });
   if (!s || (s.kind as any) !== 'OPTIMISE') throw new NotFoundError('Optimisation');
-  await assertProjectAccess(s.projectId, user, level);
+  await assertProjectAccess(s.projectId, user, level); await assertViewItem('topic', String((s.config as any)?.topicId || ''), user);
   return s;
 }
 export async function get(id: string, user: AuthUser) { return fmt(await load(id, user)); }

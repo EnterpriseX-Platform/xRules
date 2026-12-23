@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, downloadFile, releasesApi } from '@/lib/api';
+import { namesOf } from '@/lib/pick';
 import { PageHead, Panel, Btn, DropZone, Input, fileToBase64, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useCan, useEnvironment, usePerms } from '@/lib/perms';
@@ -45,7 +46,7 @@ export default function BundlesPage() {
   const { data: live } = useQuery({ queryKey: ['live-params', projectId], queryFn: () => api.get<any>(`/platform/live-params?project_id=${projectId}`) });
   const { data: releases = [] } = useQuery({ queryKey: ['releases', projectId], queryFn: () => releasesApi.list(projectId) });
 
-  const { data: conns = [] } = useQuery({ queryKey: ['connections', projectId], queryFn: () => api.get<any[]>(`/connections?project_id=${projectId}`) });
+  const { data: conns = [] } = useQuery(namesOf('connection', projectId));
   const [pubConn, setPubConn] = useState('');
   const [pubTable, setPubTable] = useState('');
   const publish = useMutation({ meta: { silent: true }, mutationFn: () => api.post<any>('/platform/ops/publish', {

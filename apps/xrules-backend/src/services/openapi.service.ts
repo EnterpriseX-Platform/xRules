@@ -2,6 +2,7 @@
 import { prisma } from '../config/database.js';
 import { NotFoundError } from '../utils/errors.js';
 import { assertProjectAccess } from './_access.js';
+import { assertViewItem } from './view.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { keyReaches } from './apikeys.service.js';
 
@@ -11,7 +12,7 @@ export async function ruleOpenapi(id: string, user?: AuthUser, baseUrl?: string,
     include: { project: { include: { workspace: true } } },
   });
   if (!rule || (!user && !apiKey)) throw new NotFoundError('Rule');
-  if (user) await assertProjectAccess(rule.projectId, user);
+  if (user) { await assertProjectAccess(rule.projectId, user); await assertViewItem('rule', rule.id, user); }
   if (apiKey && !(await keyReaches(apiKey, rule.projectId))) throw new NotFoundError('Rule');
 
   const inputSchema = rule.inputSchema || { type: 'object', additionalProperties: true };

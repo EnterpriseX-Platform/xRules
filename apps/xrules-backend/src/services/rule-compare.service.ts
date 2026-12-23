@@ -2,6 +2,7 @@
 import { prisma } from '../config/database.js';
 import { NotFoundError } from '../utils/errors.js';
 import { assertProjectAccess } from './_access.js';
+import { assertViewItem } from './view.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 interface DiffEntry { path: string; op: 'add' | 'remove' | 'replace'; left?: any; right?: any }
@@ -33,7 +34,7 @@ function diffJson(a: any, b: any, path = '$', out: DiffEntry[] = []): DiffEntry[
 export async function compareVersions(ruleId: string, versionA: number, versionB: number, user: AuthUser) {
   const rule = await prisma.rule.findUnique({ where: { id: ruleId } });
   if (!rule) throw new NotFoundError('Rule');
-  await assertProjectAccess(rule.projectId, user);
+  await assertProjectAccess(rule.projectId, user); await assertViewItem('rule', ruleId, user);
 
   async function load(v: number) {
     if (v === rule!.version) {
@@ -66,6 +67,7 @@ export async function compareRules(idA: string, idB: string, user: AuthUser) {
   if (!b) throw new NotFoundError(`Rule ${idB}`);
   await assertProjectAccess(a.projectId, user);
   await assertProjectAccess(b.projectId, user);
+  for (const x of [a, b]) await assertViewItem('rule', x.id, user);
   if (a.type !== b.type) {
     throw new Error('Cannot compare rules of different types');
   }

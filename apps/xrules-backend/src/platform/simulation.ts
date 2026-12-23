@@ -14,6 +14,7 @@ import { Worker } from 'node:worker_threads';
 import { prisma } from '../config/database.js';
 import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
+import { assertViewAny, assertViewItem, hiddenIn } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { enqueue, registerHandler, heartbeat } from './queue.js';
 import { mayRunTests } from './reach-out.js';
@@ -51,7 +52,7 @@ async function resolveVersion(t: any, ref: Ref, user?: AuthUser): Promise<{ over
 /** What the Simulation page offers: the versions, the datasets and the fields to break results down by. */
 export async function options(topicId: string, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
-  await assertProjectAccess(t.projectId, user);
+  await assertProjectAccess(t.projectId, user); await assertViewItem('topic', t.id, user);
   const U = await import('./units.js');
   const served = await U.servingOverrides(t as any).catch(() => null);
   const approved = served ? null : await (await import('./served.js')).planOrNull(t).catch(() => null);
@@ -84,7 +85,9 @@ export async function options(topicId: string, user: AuthUser) {
 /** Fields of a dataset (from its first rows) with suggested bands for numbers. */
 export async function fields(projectId: string, slug: string, user: AuthUser, source?: any) {
   const p = await assertProjectAccess(projectId, user, source?.kind === 'sql' ? 'write' : 'read');   // a query typed here reads another system
+  if (source?.kind === 'traffic' && source.topicId) await assertViewItem('topic', String(source.topicId), user);
   if (source && source.kind && source.kind !== 'dataset') return { fields: fieldsOf((await sourceSample(p.id, source.kind === 'traffic' ? { ...source, days: Math.max(1, Math.min(Number(source.days || 7), 90)), until: new Date().toISOString() } : source)).rows).filter(f => !f.field.startsWith('__recorded')) };
+  await assertViewAny(p.id, user, ['products', 'data', 'models']);           // a product is simulated on it
   const ds = await prisma.dataset.findFirst({ where: { projectId: p.id, slug } }); if (!ds?.activeSnapshotId) throw new NotFoundError('Dataset');
   const rows = (await readRows(ds.activeSnapshotId, 0, Math.min(2000, ds.rowCount || 2000))).map(r => r.data as any);
   return { fields: fieldsOf(rows) };
@@ -260,10 +263,10 @@ function keepInputs(sample: any[], named?: string[]) {
 }
 export async function create(data: CreateSim, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
-  // running asks for what a test run asks for. A query typed here reads another system through the project's connection, so
+  // running asks for what a test run asks for, and to view the product: the result says how it decides. A query typed here reads another system through the project's connection, so
   // that source needs a role that may edit.
   await assertProjectAccess(t.projectId, user, (data.source as any)?.kind === 'sql' ? 'write' : 'read');
-  await mayRunTests('topic', t.id, t.projectId, user);
+  await mayRunTests('topic', t.id, t.projectId, user); await assertViewItem('topic', t.id, user);
   const refs: Ref[] = (data.versions?.length ? data.versions : [data.a, data.b]).filter(Boolean) as Ref[];
   if (refs.length < 1 || refs.length > 4) throw new ValidationError('Run 1 to 4 versions');
   if (new Set(refs).size !== refs.length) throw new ValidationError('Pick different versions');
@@ -564,11 +567,15 @@ function view(r: any) {
 }
 async function runFor(id: string, user: AuthUser) {
   const r = await prisma.bulkRun.findUnique({ where: { id } }); if (!r || r.targetType !== KIND) throw new NotFoundError('Simulation run');
-  await assertProjectAccess(r.projectId, user); return r;
+  await assertProjectAccess(r.projectId, user);
+  if (r.createdBy !== who(user)) await assertViewItem('topic', r.targetId, user);   // your own run stays yours: to read, to stop
+  return r;
 }
 export async function list(projectId: string, user: AuthUser, topicId?: string) {
   const p = await assertProjectAccess(projectId, user);
-  const rows = await prisma.bulkRun.findMany({ where: { projectId: p.id, targetType: KIND, ...(topicId && { targetId: topicId }) }, orderBy: { createdAt: 'desc' }, take: 100 });
+  const hidden = await hiddenIn('topic', [p.id], user);
+  const mine = hidden.length ? { OR: [{ targetId: { notIn: hidden } }, { createdBy: who(user) }] } : {};
+  const rows = await prisma.bulkRun.findMany({ where: { projectId: p.id, targetType: KIND, ...(topicId && { targetId: topicId }), ...mine }, orderBy: { createdAt: 'desc' }, take: 100 });
   const topics = new Map((await prisma.topic.findMany({ where: { id: { in: Array.from(new Set(rows.map(r => r.targetId))) } }, select: { id: true, name: true } })).map(t => [t.id, t.name]));
   return rows.map(r => { const v: any = view(r); delete v.summary; return { ...v, topic: topics.get(r.targetId) || null, headline: r.summary ? headline(r.summary as any) : null }; });
 }
@@ -720,7 +727,7 @@ export async function fileDone(id: string, user: AuthUser) {
  *  Used to prove the engine path gives the API's answers (a sample of a run, or any rows of a dataset). */
 export async function check(data: { topicId: string; ref: Ref; dataset?: string; source?: Source; from?: number; rows?: number }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: data.topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
-  await assertProjectAccess(t.projectId, user, (data.source as any)?.kind === 'sql' ? 'write' : 'read');
+  await assertProjectAccess(t.projectId, user, (data.source as any)?.kind === 'sql' ? 'write' : 'read'); await assertViewItem('topic', t.id, user);
   const V = await resolveVersion(t, data.ref || 'draft', user);
   const n = Math.max(1, Math.min(Number(data.rows || 200), 2000)); const from = Math.max(0, Number(data.from || 0));
   const want: any = data.source || { kind: 'dataset', dataset: data.dataset };

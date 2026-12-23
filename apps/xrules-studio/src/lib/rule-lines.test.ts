@@ -1,7 +1,7 @@
 // npx tsx --test src/lib/rule-lines.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { findInRule, givesText, marked, numbersOf, parseFind, productGroups, searchLines } from './rule-lines';
+import { cannotView, findInRule, givesText, lineCount, marked, numbersOf, parseFind, productGroups, searchLines } from './rule-lines';
 
 const label = (p: string) => ({ income: 'monthly income', limit: 'credit line' } as Record<string, string>)[p] || p;
 const table = { id: 'r1', name: 'Minimum income', type: 'DECISION_TABLE', kind: 'rule', definition: { inputs: [{ name: 'income' }, { name: 'job' }], outputs: [{ name: 'limit' }],
@@ -54,4 +54,9 @@ test('rules are numbered in the order they run; a rule in no step comes last', (
 });
 test('what a rule gives', () => {
   assert.equal(givesText(table, label), 'credit line, reasons'); assert.equal(givesText(calc, label), 'credit line, dsr'); assert.equal(givesText({ type: 'SCRIPT' }, label), '');
+});
+test('a rule the team may not view has no lines to count, rather than none', () => {
+  const hidden = { id: 's', name: 'Income score', type: 'DECISION_TABLE', kind: 'rule', definition: null, canView: false };
+  assert.equal(lineCount(hidden), null); assert.equal(lineCount({ ...hidden, canView: true, definition: { rules: [] } }), 0); assert.equal(givesText(hidden, label), '');
+  assert.equal(cannotView({ type: 'SCORECARD' }), 'Your team cannot view this scorecard'); assert.equal(findInRule(hidden, 'income', label)?.byName, true);
 });

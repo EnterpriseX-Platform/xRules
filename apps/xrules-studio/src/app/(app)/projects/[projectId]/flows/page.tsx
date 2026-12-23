@@ -9,6 +9,7 @@ import { PageContent, PageHeader } from '@/components/layout/AppShell';
 import { EntityTable, Pill } from '@/components/EntityList';
 import { ItemState } from '@/components/ui/Pill';
 import { flowsApi, api } from '@/lib/api';
+import { namesOf } from '@/lib/pick';
 import { Select } from '@/components/ui/Select';
 import { FolderPanel, flatten, subtreeIds, DRAG_TYPE } from '@/components/rule/FolderPanel';
 import { useCanFlow } from '@/lib/perms';
@@ -64,9 +65,9 @@ export default function FlowsPage() {
     qc.invalidateQueries({ queryKey: ['flows', projectId] }); qc.invalidateQueries({ queryKey: ['folders', projectId] });
   };
 
-  const { data: topicsL = [] } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
+  const { data: topicsL = [] } = useQuery(namesOf('topic', projectId));
   const { data: projectsL = [] } = useQuery({ queryKey: ['projects'], queryFn: () => api.get<any[]>('/projects') });
-  const topicName = (id?: string | null) => (topicsL as any[]).find(t => t.id === id)?.name || null;
+  const topicName = (id?: string | null) => topicsL.find(t => t.id === id)?.name || null;
   const projectName = (projectsL as any[]).find((p: any) => p.id === projectId)?.name || null;
   const { data: flows = [], isLoading } = useQuery({
     queryKey: ['flows', projectId],

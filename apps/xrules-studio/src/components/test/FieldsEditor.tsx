@@ -174,6 +174,8 @@ export function outputFieldsOf(item: any): string[] {
 // A decision flow takes the inputs of the rules it calls and returns each rule's outputs under its "save as" name.
 export function flowFields(flow: any, rules: any[]): { inputs: Field[]; outputs: string[] } {
   const nodes: any[] = flow?.graph?.nodes || flow?.definition?.nodes || [];
+  // a flow this person may use but not view comes without its steps: what it takes in is all there is
+  if (flow && !flow.graph && !flow.definition) return { inputs: flow.inputSchema ? inputFieldsOf(flow) : [], outputs: [] };
   const inputs = new Map<string, Field>(); const outputs: string[] = [];
   for (const n of nodes) {
     const d = n.data || {};

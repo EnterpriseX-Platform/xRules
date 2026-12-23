@@ -3,6 +3,7 @@ import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertProjectAccess } from './_access.js';
 import { assertReach } from '../platform/scope.js';
 import { rehearse } from '../platform/reach-out.js';
+import { assertViewItem, mayViewIds } from './view.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 // Run a rule at a specific historical version (no execution log written — simulation is dry-run)
@@ -80,13 +81,18 @@ async function runnable(projectIdOrSlug: string, ruleId: string, user: AuthUser)
 export async function list(projectIdOrSlug: string, user: AuthUser) {
   const project = await assertProjectAccess(projectIdOrSlug, user);
   const rows = await prisma.simulation.findMany({ where: { projectId: project.id }, orderBy: { createdAt: 'desc' }, take: 50 });
-  return rows.map(fmt);
+  // of a rule, or an optimisation of a product
+  const of = (s: any, k: 'ruleId' | 'topicId') => String(s.config?.[k] || '');
+  const rule = await mayViewIds('rule', rows.map(s => of(s, 'ruleId')), user), topic = await mayViewIds('topic', rows.map(s => of(s, 'topicId')), user);
+  return rows.filter(s => (!of(s, 'ruleId') || rule(of(s, 'ruleId'))) && (!of(s, 'topicId') || topic(of(s, 'topicId')))).map(fmt);
 }
 
 export async function get(id: string, user: AuthUser) {
   const s = await prisma.simulation.findUnique({ where: { id } });
   if (!s) throw new NotFoundError('Simulation');
   await assertProjectAccess(s.projectId, user);
+  if ((s.config as any)?.ruleId) await assertViewItem('rule', String((s.config as any).ruleId), user);
+  if ((s.config as any)?.topicId) await assertViewItem('topic', String((s.config as any).topicId), user);
   return fmt(s);
 }
 

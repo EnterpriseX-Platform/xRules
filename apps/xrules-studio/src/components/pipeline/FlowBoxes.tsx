@@ -6,6 +6,7 @@ import { Modal } from './ui';
 import { STEP_COLOURS } from './PipelineNode';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { api, rulesApi } from '@/lib/api';
+import { isReleased, isScorecard, namesOf, type Named } from '@/lib/pick';
 import { Dropdown } from './Dropdown';
 import { ConditionBuilder, parseCondition } from './ConditionBuilder';
 
@@ -58,12 +59,14 @@ export function ConditionSettings({ d, set, fields }: { d: any; set: (p: any) =>
   );
 }
 
+const ruleOpts = (rows: Named[]) => rows.filter(r => r.slug).map(r => ({ value: r.slug!, label: r.name || r.slug!, hint: isReleased(r) ? 'released' : 'draft' }));
+const scorecards = (rows: Named[]) => ruleOpts(rows.filter(isScorecard));
+
 export function EngineSettings({ d, set, projectId }: { d: any; set: (p: any) => void; projectId: string }) {
   const mode = d.mode || 'topic';
-  const { data: topics = [] } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`) });
-  const { data: rules } = useQuery({ queryKey: ['rules', projectId], queryFn: () => rulesApi.list(projectId), enabled: mode !== 'topic' });
-  const list: any[] = Array.isArray(rules) ? rules : ((rules as any)?.data || (rules as any)?.items || []);
-  const pickable = list.filter(r => mode === 'scorecard' ? r.ruleType === 'SCORECARD' || r.type === 'SCORECARD' : true).map(r => ({ value: r.slug, label: r.name || r.slug, hint: r.status === 'PUBLISHED' ? 'released' : 'draft' }));
+  const { data: topics = [] } = useQuery(namesOf('topic', projectId));
+  const { data: list = [] } = useQuery(namesOf('rule', projectId, mode !== 'topic'));
+  const pickable = mode === 'scorecard' ? scorecards(list) : ruleOpts(list);
   const chosen: string[] = d.rules || [];
   return (
     <div className="space-y-4">
@@ -127,11 +130,10 @@ function Pairs({ rows, onChange, a, b, aLabel, bLabel, bMono = true }: { rows: a
 
 /** Settings of the Scorecard, Model, Split, Calculation, Set values, Database lookup and Write to database boxes, and the "If it fails" line every step has. */
 export function MoreSettings({ k, d, set, projectId, end }: { k: string; d: any; set: (p: any) => void; projectId: string; end: boolean }) {
-  const { data: rules } = useQuery({ queryKey: ['rules', projectId], queryFn: () => rulesApi.list(projectId), enabled: k === 'scorecard' });
+  const { data: list = [] } = useQuery(namesOf('rule', projectId, k === 'scorecard'));
   const { data: models = [] } = useQuery({ queryKey: ['models', projectId], queryFn: () => api.get<any[]>(`/models?project_id=${projectId}`), enabled: k === 'model' });
   const { data: sets = [] } = useQuery({ queryKey: ['offer-sets', projectId], queryFn: () => api.get<any[]>(`/adaptive/offer-sets?project_id=${projectId}`), enabled: k === 'nextBestOffer' });
-  const { data: conns = [] } = useQuery({ queryKey: ['connections', projectId], queryFn: () => api.get<any[]>(`/connections?project_id=${projectId}`), enabled: k === 'dblookup' || k === 'dbwrite' });
-  const list: any[] = Array.isArray(rules) ? rules : ((rules as any)?.data || (rules as any)?.items || []);
+  const { data: conns = [] } = useQuery(namesOf('connection', projectId, k === 'dblookup' || k === 'dbwrite'));
   const connOpts = (conns as any[]).map(c => ({ value: c.slug, label: c.name || c.slug, hint: c.type }));
   const saveAs = (def: string) => <div className="space-y-1.5"><Lbl>Answer saved as</Lbl><In label="Answer saved as" mono value={d.outputAs ?? def} onChange={v => set({ outputAs: v })} /></div>;
   return (
@@ -246,7 +248,7 @@ export function MoreSettings({ k, d, set, projectId, end }: { k: string; d: any;
       {k === 'scorecard' && <>
         <div className="space-y-1.5"><Lbl>Scorecard</Lbl>
           <Dropdown value={d.rule} placeholder="Choose a scorecard" onChange={v => set({ rule: v })}
-            options={list.filter(r => r.ruleType === 'SCORECARD' || r.type === 'SCORECARD').map(r => ({ value: r.slug, label: r.name || r.slug, hint: r.status === 'PUBLISHED' ? 'released' : 'draft' }))} /></div>
+            options={scorecards(list)} /></div>
         {saveAs('score')}
       </>}
       {k === 'model' && <>

@@ -2,6 +2,7 @@
 import { Router } from 'express';
 import { authMiddleware } from '../middleware/auth.js';
 import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
+import { assertViewItem } from '../services/view.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { prisma } from '../config/database.js';
 
@@ -13,7 +14,7 @@ const EVI = () => import('../platform/evidence.js');
 async function eventFlow(req: any, write = false) {
   const x = await (await EV()).loadEventFlow(req.params.id);
   if (!x || x.flow.kind !== 'TRIGGER') throw new NotFoundError('Trigger');
-  await (write ? assertEditItem('decision_flow', x.flow.id, req.user) : assertProjectAccess(x.flow.projectId, req.user));
+  await (write ? assertEditItem('decision_flow', x.flow.id, req.user) : assertProjectAccess(x.flow.projectId, req.user).then(() => assertViewItem('flow', x.flow.id, req.user)));
   // it writes to a real topic: people in no team need the integration role too, an editor of the project is not enough
   if (write) await (await import('../services/access.service.js')).assertCan(req.user, 'integration', 'edit', { projectId: x.flow.projectId, resourceType: 'decision_flow', resourceId: x.flow.id });
   if (x.cfg.type !== 'kafka') throw new ValidationError('This trigger does not start on events');

@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { contentOf, stable, writeLive } from './live-version.js';
 import { assertEdit, assertEditItem, assertNotWaiting, assertProjectAccess } from './_access.js';
 import { isCard } from './access.service.js';
+import { assertViewItem, namesOnly, onlySeen } from './view.js';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ForbiddenError, ValidationError } from '../utils/errors.js';
 import { generateSlug } from '../utils/slug.js';
@@ -87,7 +88,14 @@ export async function findByAlias(projectId: string, alias: string, user: AuthUs
     include: { project: { include: { workspace: true } }, createdBy: true, _count: { select: { executions: true } } },
   });
   if (!rule) throw new NotFoundError('Rule');
-  return formatRule(rule);
+  await assertViewItem('rule', rule.id, user);
+  return { ...formatRule(rule), ...(await productNames(rule.topicId)) };
+}
+
+/** The product a rule or a flow is a step of, by name: whoever may work on the step learns whose it is without the right to open the product. */
+export async function productNames(topicId?: string | null) {
+  const t = topicId ? await prisma.topic.findUnique({ where: { id: topicId }, select: { name: true, product: true } }) : null;
+  return { topicName: t?.name ?? null, topicProduct: t?.product ?? null };
 }
 
 export async function setAlias(id: string, alias: string, user: AuthUser) {
@@ -130,7 +138,8 @@ async function checkMembership(workspaceId: string, userId: string, requiredRole
   return membership;
 }
 
-export async function listRules(projectIdOrSlug: string, user: AuthUser, statusFilter?: string) {
+/** The rules of a project this person may see; `names` = the names-only form for a picker (services/view.ts). */
+export async function listRules(projectIdOrSlug: string, user: AuthUser, statusFilter?: string, names = false): Promise<any[]> {
   // Accept project id OR slug.
   const project = await prisma.project.findFirst({
     where: { OR: [{ id: projectIdOrSlug }, { slug: projectIdOrSlug }] },
@@ -154,7 +163,8 @@ export async function listRules(projectIdOrSlug: string, user: AuthUser, statusF
     include: { createdBy: true, _count: { select: { executions: true } } },
   });
 
-  return rules.map(formatRule);
+  if (names) return namesOnly('rule', project.id, rules, user);
+  return (await onlySeen('rule', rules, user)).map(formatRule);
 }
 
 export async function getRule(idOrSlug: string, user: AuthUser) {
@@ -199,7 +209,8 @@ export async function getRule(idOrSlug: string, user: AuthUser) {
   }
 
   await checkMembership(rule.project.workspaceId, user.userId);
-  return { ...formatRule(rule), lockedBy: rule.locked ? await personOf(rule.lockedById) : null };
+  await assertViewItem('rule', rule.id, user);
+  return { ...formatRule(rule), ...(await productNames(rule.topicId)), lockedBy: rule.locked ? await personOf(rule.lockedById) : null };
 }
 
 // A new rule runs straight away: script/formula get a working starter instead of an empty body.
@@ -449,6 +460,7 @@ export async function getRuleVersions(id: string, user: AuthUser) {
   }
 
   await checkMembership(rule.project.workspaceId, user.userId);
+  await assertViewItem('rule', rule.id, user);
 
   const versions = await prisma.ruleVersion.findMany({
     where: { ruleId: id },

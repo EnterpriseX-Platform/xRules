@@ -5,7 +5,7 @@
 import { useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, projectsApi, rulesApi } from '@/lib/api';
+import { api, projectsApi } from '@/lib/api';
 import { mayDo, usePerms } from '@/lib/perms';
 import { hookRuleIds, mayManageHook } from '@/lib/webhook-rules';
 import { useListRemove } from '@/lib/listRemove';
@@ -31,7 +31,7 @@ function useMyRules(on: boolean) {
   const mine = useMemo(() => ((projects || []) as { id: string; name: string; myRole?: string }[]).filter(p => perms.admin || mayDo(perms, 'integration', 'edit', { projectId: p.id, role: p.myRole })), [projects, perms]);
   // a project whose rules cannot be read is left out, it does not empty the list
   const { data: rules } = useQuery({ queryKey: ['webhook-rules', mine.map(p => p.id).join()], enabled: on && !!projects, staleTime: 60_000,
-    queryFn: async (): Promise<RuleChoice[]> => (await Promise.all(mine.map(p => rulesApi.list(p.id).then(l => l.map((r: any) => ({ id: r.id, name: r.name, project: p.name })), () => [])))).flat().sort((a, b) => a.name.localeCompare(b.name)) });
+    queryFn: async (): Promise<RuleChoice[]> => (await Promise.all(mine.map(p => api.get<any[]>(`/rules?project_id=${p.id}&names=1`).then(l => l.map(r => ({ id: r.id, name: r.name, project: p.name })), () => [])))).flat().sort((a, b) => a.name.localeCompare(b.name)) });
   return rules;
 }
 

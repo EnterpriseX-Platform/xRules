@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { notYours } from '@/components/layout/NoView';
 import { useTerms } from '@/lib/terms';
 import { PageHead } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
@@ -35,7 +36,7 @@ export default function WhyPage() {
   const caseId = sp?.get('case') || ((cases0: any[]) => cases0.some(c => c.id === remCase) ? remCase : '')((globalThis as any).__xrCases?.[topicId] || []);
   useEffect(() => { if (caseId) rememberCase(projectId, caseId); }, [projectId, caseId]);
   const go = (q: Record<string, string>) => router.replace(`/p/${projectId}/why?${new URLSearchParams({ topic: topicId, ...q }).toString()}`, { scroll: false });
-  const { data: topic } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`), enabled: !!topicId });
+  const { data: topic, error: topicErr } = useQuery({ queryKey: ['topic', topicId], queryFn: () => api.get<any>(`/platform/topics/${topicId}`), enabled: !!topicId });
   const { data: cases = [] } = useQuery({ queryKey: ['topic-tests', topicId], queryFn: () => api.get<any[]>(`/platform/tests/target/topic/${topicId}`).then(r => { ((globalThis as any).__xrCases ||= {})[topicId] = r; return r; }), enabled: !!topicId });
   const [q, setQ] = useState(''); const [mode, setMode] = useState<'case' | 'paste'>('case'); const [paste, setPaste] = useState(''); const [pasteErr, setPasteErr] = useState<string | null>(null);
   const picked = (cases as any[]).find(c => c.id === caseId);
@@ -74,7 +75,8 @@ export default function WhyPage() {
           </>)}
         </section>
         <section className="min-w-0">
-          {!input && <div className="bg-white border border-[#e0e0e0] px-5 py-6 text-[14px] text-[#525252]">Pick a case or paste application data</div>}
+          {notYours(topicErr) && <div data-testid="no-view" className="bg-white border border-[#e0e0e0] px-5 py-6 text-[14px] text-[#161616]">{notYours(topicErr)}</div>}
+          {!input && !topicErr && <div className="bg-white border border-[#e0e0e0] px-5 py-6 text-[14px] text-[#525252]">Pick a case or paste application data</div>}
           {input && topic && <Trace projectId={projectId} topic={topic} input={input} res={run.data} running={run.isPending} error={run.error ? String((run.error as any).message) : null} expected={picked?.expectations} name={picked?.name} caseId={picked?.id} />}
         </section>
       </div>

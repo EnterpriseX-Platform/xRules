@@ -10,7 +10,7 @@ import { api, projectsApi, releasesApi, rulesApi } from '@/lib/api';
 import { afterGoLive } from '@/lib/after-live';
 import { ageOf, alsoTaken, approveLabel, approvedWords, dueOf, isVersion, contractRows, versionRows, withdrawnWords, nextAfter, notYet, rowsOf, sidesOf, tabAddress, tabOf, waitsFor, whenWords, type ReviewTab } from '@/lib/approvals';
 import { usePerms, useCan } from '@/lib/perms';
-import { mayOn } from '@/lib/review-area';
+import { inProduct, mayOn } from '@/lib/review-area';
 import { useAuth } from '@/lib/store';
 import { useTerms } from '@/lib/terms';
 import { tenantOfPath } from '@/lib/tenant-path';
@@ -181,8 +181,10 @@ function Review({ r, project, onClose, onDone }: { r: any; project: string; onCl
   const isRule = ['rule', 'split_change'].includes(r.targetType); const isFlow = r.targetType === 'decision_flow';
   const { data: item0, isFetched: itemKnown } = useQuery<any>({ queryKey: isFlow ? ['flow', r.targetId] : ['rule', r.targetId], enabled: isRule || isFlow, retry: false, queryFn: () => isFlow ? api.get<any>(`/flows/${r.targetId}`) : rulesApi.get(r.targetId) });
   const topicId = r.targetType === 'topic' ? r.targetId : item0?.topicId;
-  const { data: topic, isFetched: topicKnown } = useQuery<any>({ queryKey: ['topic', topicId], enabled: !!topicId, retry: false, queryFn: () => api.get<any>(`/platform/topics/${topicId}`) });
-  const item = { type: item0?.type, kind: item0?.kind, tags: item0?.tags, topicId, topic }; const known = (!(isRule || isFlow) || itemKnown) && (!topicId || topicKnown);
+  // the rule or the flow says which product it is in: an approver of scorecards decides without opening the product
+  const { data: product0, isFetched: productKnown } = useQuery<any>({ queryKey: ['topic', topicId], enabled: r.targetType === 'topic', retry: false, queryFn: () => api.get<any>(`/platform/topics/${topicId}`) });
+  const topic = r.targetType === 'topic' ? product0 : inProduct(item0);
+  const item = { type: item0?.type, kind: item0?.kind, tags: item0?.tags, topicId, topic }; const known = (!(isRule || isFlow) || itemKnown) && (r.targetType !== 'topic' || productKnown);
   // does approving reach callers at once? In a product its journey says so; a rule or flow by itself answers with its last approved version
   const { data: way } = useQuery<any>({ queryKey: ['journey', topicId, 'approve'], enabled: pending && !!topicId, retry: false, queryFn: () => api.get<any>(`/platform/journey/${topicId}`) });
   const atOnce: boolean | undefined = topicId ? way?.served && way.served.by === 'approval' : (isFlow || r.targetType === 'rule') && item0 && !item0.library ? true : undefined;

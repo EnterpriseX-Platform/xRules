@@ -11,6 +11,7 @@ import { createHash } from 'crypto';
 import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError, AppError, ForbiddenError } from '../utils/errors.js';
 import { assertEdit, assertProjectAccess } from '../services/_access.js';
+import { GO_LIVE_AREAS, maySeeAny } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { TEAMS, hasTeam, teamsFor } from './teams.js';
 import { contractOf, evaluate } from './scorecards.js';
@@ -429,9 +430,19 @@ function summary(results: SuiteResult[]) {
   return { ready: results.length > 0 && !failing.length, blockingFailed: failing.length, teams, checks: results.reduce((n, r) => n + r.lines.length, 0), passed: results.reduce((n, r) => n + r.lines.filter(l => l.ok).length, 0) };
 }
 
+/** The checks are followed by the product's people, by those who release and by every team that answers for one of them. */
+async function assertFollows(projectId: string, product: string, user: AuthUser) {
+  if (await maySeeAny(projectId, user, GO_LIVE_AREAS, { product })) return;
+  if (!(await teamsFor(user, projectId, await limitOf(projectId, product))).length) throw new ForbiddenError('Your team cannot view the go-live checks of this product');
+}
 /** The gate for a product: the last run, the release's artifacts and what changed since. */
 export async function gate(projectIdOrSlug: string, product: string, user: AuthUser) {
-  const p = await assertProjectAccess(projectIdOrSlug, user);
+  const p = await assertProjectAccess(projectIdOrSlug, user); await assertFollows(p.id, product, user);
+  return standOf(p.id, product, user);
+}
+/** The same without the question who asks: after a run, which is open to everyone who can open the project. */
+async function standOf(projectId: string, product: string, user: AuthUser) {
+  const p = await assertProjectAccess(projectId, user);
   const { list } = await artifactsOf(p.id, product);
   const s = await state(p.id, product);
   const results0: SuiteResult[] = s.run?.results || [];
@@ -470,7 +481,7 @@ async function runNow(data: RunAsk, user: AuthUser) {
   const p = await assertProjectAccess(data.projectId, user);
   const k = key(p.id, data.product);
   // the run goes on in the background; the page asks for the gate until running is false
-  if (running.has(k)) return gate(p.id, data.product, user);
+  if (running.has(k)) return standOf(p.id, data.product, user);
   lastError.delete(k);
   const job = (async () => {
     const t0 = Date.now();
@@ -505,12 +516,12 @@ async function runNow(data: RunAsk, user: AuthUser) {
     }
     const { teams: toFix, ...sum } = summary(results);                          // `teams` of an entry are the person's
     await note(p.id, data.product, user, 'gate.run', { ms: Date.now() - t0, rerun, hashes: Object.fromEntries(list.map(a => [a.id, a.hash])), limits: s.cfg, results, passing, outcomes, toFix, ...sum });
-    return gate(p.id, data.product, user);
+    return standOf(p.id, data.product, user);
   })();
   running.set(k, job);
   job.catch((e: any) => lastError.set(k, String(e?.message || e))).finally(() => running.delete(k));
   if (data.wait) { await job.catch(() => null); }
-  return gate(p.id, data.product, user);
+  return standOf(p.id, data.product, user);
 }
 
 /** Sign off (Policy Approver: the impact as it is now), record a load test or a rollback drill (Ops), set thresholds (owning team). */

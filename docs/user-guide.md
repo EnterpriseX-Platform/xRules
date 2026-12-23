@@ -1,6 +1,6 @@
 # User guide
 
-For the people who write, approve, release and explain decisions. One page for each task. Names in **bold** are the words on the screen. What you see depends on your rights: a button you may not use is not shown.
+For the people who write, approve, release and explain decisions. One page for each task. Names in **bold** are the words on the screen. What you see depends on your rights: a button you may not use is not shown, and a rule, flow, product, data set or connection your team has no right to view is left out of lists. If a page says **Your team cannot view this product**, ask an administrator for the right View under **Admin**, **Teams**.
 
 - [Change a cut-off and send it for approval](#change-a-cut-off-and-send-it-for-approval) (author)
 - [Decide on a change](#decide-on-a-change) (approver)

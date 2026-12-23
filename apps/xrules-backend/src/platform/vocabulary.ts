@@ -208,7 +208,7 @@ export async function suggest(projectIdOrSlug: string, user: AuthUser) {
   const known = new Set((await terms(p.id)).map(t => t.path));
   const samples = [
     ...(await prisma.testCase.findMany({ where: { projectId: p.id }, take: 50, select: { input: true } })).map(x => x.input),
-    ...(await prisma.execution.findMany({ where: { OR: [{ flow: { projectId: p.id } }, { projectId: p.id }] }, take: 50, orderBy: { createdAt: 'desc' }, select: { input: true } })).map(x => x.input),
+    ...(await prisma.execution.findMany({ where: { OR: [{ flow: { projectId: p.id } }, { projectId: p.id }], ...(await (await import('../services/view.js')).runsSeen([p.id], user)) }, take: 50, orderBy: { createdAt: 'desc' }, select: { input: true } })).map(x => x.input),
   ];
   const paths = new Map<string, any>();
   const walk = (o: any, pre: string) => {

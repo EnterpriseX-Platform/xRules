@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import * as rulesService from '../services/rules.service.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { prisma } from '../config/database.js';
+import { wantsNames } from '../services/view.js';
 
 const router = Router();
 
@@ -19,7 +20,7 @@ router.get('/', authMiddleware, async (req: Request, res: Response, next: NextFu
     }
 
     const { listAcross } = await import('../platform/scope.js');
-    const result = await listAcross(projectId, req.user!, id => rulesService.listRules(id, req.user!, status) as any);
+    const result = await listAcross(projectId, req.user!, id => rulesService.listRules(id, req.user!, status, wantsNames(req.query)));
     // data table: search, filters, sort and paging on the server (one page goes back)
     const LM = await import('../platform/listmem.js');
     if (LM.wantsEnvelope(req.query as any)) { res.json({ success: true, data: LM.pageRows(result as any[], req.query as any, ['name', 'slug', 'tags']) }); return; }

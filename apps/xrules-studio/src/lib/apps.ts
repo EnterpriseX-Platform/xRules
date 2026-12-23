@@ -4,20 +4,25 @@
 // tenant admin can override it (Organization settings › Apps, stored in the tenant's settings as `apps`).
 import { useQuery } from '@tanstack/react-query';
 import { tenantApi } from './api';
-import { usePerms, effectiveRights, type Perms } from './perms';
+import { usePerms, effectiveRights, seesAny, type Area, type Perms } from './perms';
+import { pageAreas } from './page-view';
 
 export type Need = [string, string[]][];           // any of: [area, any of actions]
 /** more: used less, folded under More; admin: administrators only; also: other addresses of the same place, which light up this
- *  item; unless: left out for people with this right, who have the page in another app */
-export interface NavItem { label: string; path: string; project?: boolean; need?: Need; more?: boolean; admin?: boolean; also?: string[]; unless?: Need }
+ *  item; unless: left out for people with this right, who have the page in another app; view: in a team, shown to whoever sees one
+ *  of these areas (without it: the areas of the page, lib/page-view) */
+export interface NavItem { label: string; path: string; project?: boolean; need?: Need; more?: boolean; admin?: boolean; also?: string[]; unless?: Need; view?: Area[] }
 export interface AppDef { id: string; name: string; purpose: string; path: string; need: Need; adminOnly?: boolean; nav: NavItem[] }
 
 const DECISION: Need = [['products', ['view', 'edit', 'approve']], ['shared_rules', ['view', 'edit', 'approve']]];
+// who keeps the data has its pages in two apps. Only teams give View on data and on releases, so nothing changes without teams
+const DATA_KEEPERS: Need = [['data', ['view']]];
+const HUB: Area[] = ['integration'];
 const ANY_AREA = ['products', 'shared_rules', 'models', 'integration', 'release', 'live_params'];
 
 export const DEFAULT_APPS: AppDef[] = [
   { id: 'studio', name: 'Decision', purpose: 'Products, rules, scorecards, tests and simulation', path: 'studio',
-    need: DECISION,
+    need: [...DECISION, ...DATA_KEEPERS],
     nav: [
       { label: 'Products', path: 'topics', project: true },
       { label: 'Rules', path: 'rules', project: true },
@@ -31,7 +36,7 @@ export const DEFAULT_APPS: AppDef[] = [
       { label: 'Next best offer', path: 'offers', project: true, more: true },
       { label: 'Strategy optimiser', path: 'optimise', project: true, more: true },
       { label: 'Why this result', path: 'why', project: true, more: true },
-      { label: 'Rule templates', path: 'templates', project: true, more: true },
+      { label: 'Rule templates', path: 'templates', project: true, more: true, view: ['products', 'shared_rules'] },
       { label: 'Dependency map', path: 'drd', project: true, more: true },
       // the speed test is opened from Tools
       { label: 'Tools', path: 'tools', project: true, more: true, also: ['bench'] },
@@ -51,29 +56,29 @@ export const DEFAULT_APPS: AppDef[] = [
     nav: [
       // one place: what waits and what was decided are tabs of the page
       { label: 'Approvals', path: 'approvals' },
-      { label: 'Test results', path: 'test-results', unless: DECISION },
+      { label: 'Test results', path: 'test-results', unless: [...DECISION, ...DATA_KEEPERS] },
     ] },
   { id: 'integration', name: 'Integration', purpose: 'Flows, decision APIs, connections, events and keys', path: 'integration',
-    need: [['integration', ['view', 'edit', 'approve']]],
+    need: [['integration', ['view', 'edit', 'approve']], ...DATA_KEEPERS],
     nav: [
-      { label: 'Decision APIs', path: 'apis' },
-      { label: 'Flows', path: 'flows?kind=DECISION', project: true },
+      { label: 'Decision APIs', path: 'apis', view: HUB },
+      { label: 'Flows', path: 'flows?kind=DECISION', project: true, view: ['integration', 'products'] },
       { label: 'Data sets', path: 'data-sets' },
       { label: 'Data flows', path: 'data-flows', project: true },
       { label: 'Connections', path: 'connections' },
       { label: 'Triggers', path: 'triggers' },
-      { label: 'API keys', path: 'settings/api-keys' },
-      { label: 'Webhooks', path: 'settings/webhooks' },
+      { label: 'API keys', path: 'settings/api-keys', view: HUB },
+      { label: 'Webhooks', path: 'settings/webhooks', view: HUB },
       { label: 'Jobs', path: 'jobs', project: true, more: true },
     ] },
   { id: 'release', name: 'Release Center', purpose: 'Releases, environments, promote, rollback and live settings', path: 'release',
-    need: [['release', ['release', 'approve']], ['live_params', ['view', 'propose', 'approve']]],
+    need: [['release', ['view', 'release', 'approve']], ['live_params', ['view', 'propose', 'approve']]],
     nav: [
       { label: 'Releases', path: 'releases', project: true, also: ['environments'] },
       { label: 'Live settings', path: 'live-parameters', project: true },
-      { label: 'Ready to go live?', path: 'go-live', project: true, more: true },
-      { label: 'Release units', path: 'units', project: true, more: true },
-      { label: 'Export / Import', path: 'bundles', project: true, more: true },
+      { label: 'Ready to go live?', path: 'go-live', project: true, more: true, view: ['products', 'release'] },
+      { label: 'Release units', path: 'units', project: true, more: true, view: ['release'] },
+      { label: 'Export / Import', path: 'bundles', project: true, more: true, view: ['release'] },
     ] },
   { id: 'monitor', name: 'Monitor', purpose: 'Live decisions, drift and alerts', path: 'monitor',
     need: [['products', ['view']], ['models', ['view']], ['release', ['release']], ['integration', ['edit']]],
@@ -118,11 +123,12 @@ export function visibleApps(perms: Perms, override?: Partial<Record<string, { ne
   return DEFAULT_APPS
     .map(a => ({ ...a, ...(override?.[a.id]?.need ? { need: override[a.id]!.need! } : {}) }))
     .filter(a => !override?.[a.id]?.hidden)
-    .filter(a => perms.admin || (!a.adminOnly && hasNeed(rights, a.need)));
+    .filter(a => (perms.admin || (!a.adminOnly && hasNeed(rights, a.need))) && navOf(a, perms).length > 0);
 }
 export function navOf(app: AppDef, perms: Perms): NavItem[] {
   const rights = effectiveRights(perms);
-  return app.nav.filter(n => (perms.admin || (!n.admin && (!n.need || hasNeed(rights, n.need)))) && !(n.unless && (perms.admin || hasNeed(rights, n.unless))));
+  const seen = (n: NavItem) => { const areas = n.view || pageAreas(n.path); return !areas || seesAny(perms, areas); };
+  return app.nav.filter(n => seen(n) && (perms.admin || (!n.admin && (!n.need || hasNeed(rights, n.need)))) && !(n.unless && (perms.admin || hasNeed(rights, n.unless))));
 }
 
 export function useApps(): { apps: AppDef[]; loading: boolean } {

@@ -33,10 +33,14 @@ export function useEnvironment(): { name: string; production: boolean } {
 
 /** Rights per area for menus and pages. Team members: their teams' rights (union). Others: what their tenant role allows. */
 export function effectiveRights(p: Perms): Record<string, string[]> {
-  // capabilities appear as the area 'cap' so a menu item can ask for one: need: [['cap', ['view_monitoring']]]
-  if (p.teams?.length) return { ...(p.rights || {}), cap: Object.keys(p.capabilities || {}).filter(k => p.capabilities![k]) };
   const r: Record<string, string[]> = {};
   const add = (area: string, ...acts: string[]) => { r[area] = Array.from(new Set([...(r[area] || []), ...acts])); };
+  if (p.teams?.length) {
+    // any right in an area includes View; an area an admin made opens the pages of the area it stands for
+    for (const [area, acts] of Object.entries(p.rights || {})) if (acts.length) for (const a of [area, p.customAreas?.find(c => c.key === area)?.base]) if (a) add(a, 'view', ...acts);
+    // capabilities appear as the area 'cap' so a menu item can ask for one: need: [['cap', ['view_monitoring']]]
+    return { ...r, cap: Object.keys(p.capabilities || {}).filter(k => p.capabilities![k]) };
+  }
   if (p.role) for (const a of ['products', 'shared_rules', 'models']) add(a, 'view');   // everyone of the organization may read these
   if (p.write) { add('products', 'edit', 'submit'); add('shared_rules', 'edit', 'submit'); add('models', 'edit', 'submit'); add('data', 'edit'); add('live_params', 'propose'); }
   if (p.approve) { add('products', 'approve'); add('shared_rules', 'approve'); add('models', 'approve'); add('integration', 'approve'); add('live_params', 'approve'); }
@@ -66,6 +70,16 @@ function byRole(p: Perms, area: Area, action: Act, role?: string | null): boolea
   return role ? role !== 'VIEWER' : p.write;
 }
 
+/** Whoever may do something in an area may see it. */
+const has = (acts: string[] | undefined, action: Act) => !!acts && (acts.includes(action) || (action === 'view' && acts.length > 0));
+/** May the person see one of these areas at all? The same answer as the API (services/view), an administrator in a team included.
+ *  People in no team are not limited by it. */
+export function seesAny(p: Perms, areas: Area[]): boolean {
+  if (p.everything || !p.teams?.length) return true;
+  const keys: string[] = [...areas, ...(p.customAreas || []).filter(c => areas.includes(c.base as Area)).map(c => c.key)];
+  return p.teams.some(t => keys.some(k => has(t.rights?.[k], 'view')));
+}
+
 /** May this person do this here? The same decision as the API (services/access.service decide), for buttons and fields. */
 export function mayDo(p: Perms, area: Area, action: Act = 'edit', at: Where = {}): boolean {
   if (at.role === 'VIEWER' && !['view', 'approve', 'validate'].includes(action)) return false;
@@ -77,7 +91,7 @@ export function mayDo(p: Perms, area: Area, action: Act = 'edit', at: Where = {}
     key = (m('rules', at.ruleId) || m('flows', at.flowId) || m('topics', at.topicId) || (at.tags || []).map(t => m('tags', t)).find(Boolean) || m('products', at.product) || m('projects', at.projectId))?.key || area;
   }
   const byProduct = area === 'products' || area === 'live_params';
-  return p.teams.some(t => (t.rights?.[key] || []).includes(action)
+  return p.teams.some(t => has(t.rights?.[key], action)
     && (action === 'view' || !at.projectId || !t.projects?.length || t.projects.includes(at.projectId))
     && (!byProduct || !at.product || !t.products?.length || t.products.includes(at.product)));
 }

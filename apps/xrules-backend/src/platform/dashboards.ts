@@ -11,6 +11,7 @@ import { prisma } from '../config/database.js';
 import { LIVE_SQL } from './decision-record.js';
 import { assertProjectAccess } from '../services/_access.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
+import { assertViewItem, hiddenRuns, mayViewIds } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
 import * as SR from './sim-results.js';
 
@@ -43,7 +44,8 @@ export function resolveRel(s: string | undefined, fallback: string): Date {
 
 // ------------------------------------------------------------------------------------------- SQL sources
 type F = { sql: string; type: 'text' | 'num' | 'time' | 'bool'; label: string };
-type SqlSource = { base: string; time: string; fields: Record<string, F>; stream?: string[] };
+/** items: the rows are about a rule, a flow or a product. $4 holds the ids of the ones the reader may not view (hiddenRuns). */
+type SqlSource = { base: string; time: string; fields: Record<string, F>; stream?: string[]; items?: true };
 const outcomeSql = (o: string) => `COALESCE(${o}->>'outcome', ${o}->>'decision', ${o}->>'Final decision', ${o}->>'result')`;
 const SOURCES: Record<string, SqlSource> = {
   decisions: {
@@ -53,8 +55,9 @@ const SOURCES: Record<string, SqlSource> = {
       COALESCE(e.lineage->>'arm', CASE WHEN e."targetType" = 'challenger' THEN 'challenger' ELSE 'champion' END) AS arm
       FROM executions e LEFT JOIN rules r ON r.id = e."ruleId" LEFT JOIN flows f ON f.id = e."flowId"
       LEFT JOIN topics t ON t.id = COALESCE(r."topicId", f."topicId", e.lineage->>'topicId')
-      WHERE COALESCE(r."projectId", f."projectId", e."projectId", t."projectId") = $1 AND e."createdAt" >= $2 AND e."createdAt" < $3 AND ${LIVE_SQL}`,
-    time: 'at',
+      WHERE COALESCE(r."projectId", f."projectId", e."projectId", t."projectId") = $1 AND e."createdAt" >= $2 AND e."createdAt" < $3 AND ${LIVE_SQL}
+        AND NOT (COALESCE(r.id, '') = ANY($4::text[]) OR COALESCE(f.id, '') = ANY($4::text[]) OR COALESCE(t.id, '') = ANY($4::text[]))`,
+    time: 'at', items: true,
     fields: { product: { sql: 'product', type: 'text', label: 'Product' }, topic: { sql: 'topic', type: 'text', label: 'Product name' }, rule: { sql: 'rule', type: 'text', label: 'Rule or flow' },
       outcome: { sql: 'outcome', type: 'text', label: 'Outcome' }, reason: { sql: 'reason', type: 'text', label: 'Reason' }, environment: { sql: 'environment', type: 'text', label: 'Environment' },
       arm: { sql: 'arm', type: 'text', label: 'Arm' }, status: { sql: 'status', type: 'text', label: 'Status' }, error: { sql: 'error', type: 'bool', label: 'Error' }, ms: { sql: 'ms', type: 'num', label: 'Time taken (ms)' } },
@@ -62,15 +65,15 @@ const SOURCES: Record<string, SqlSource> = {
   },
   rollups: {
     base: `SELECT d.hour AS at, COALESCE(t.product, t.name) AS product, t.name AS topic, d.n, d.errors, d.approved, d."limitSum" AS limitsum, d."limitN" AS limitn
-      FROM decision_rollups d JOIN topics t ON t.id = d."topicId" WHERE d."projectId" = $1 AND d.hour >= $2 AND d.hour < $3`,
-    time: 'at',
+      FROM decision_rollups d JOIN topics t ON t.id = d."topicId" WHERE d."projectId" = $1 AND d.hour >= $2 AND d.hour < $3 AND NOT (d."topicId" = ANY($4::text[]))`,
+    time: 'at', items: true,
     fields: { product: { sql: 'product', type: 'text', label: 'Product' }, topic: { sql: 'topic', type: 'text', label: 'Product name' }, n: { sql: 'n', type: 'num', label: 'Decisions' },
       errors: { sql: 'errors', type: 'num', label: 'Errors' }, approved: { sql: 'approved', type: 'num', label: 'Approved' }, limitsum: { sql: 'limitsum', type: 'num', label: 'Limit total' }, limitn: { sql: 'limitn', type: 'num', label: 'Limits counted' } },
   },
   outcomes: {
     base: `SELECT o."decidedAt" AS at, o."outcomeDate" AS known, COALESCE(t.product, t.name) AS product, t.name AS topic, o.outcome, o.bad, COALESCE(o."scoreBin", '(none)') AS scorebin
-      FROM decision_outcomes o JOIN topics t ON t.id = o."topicId" WHERE o."projectId" = $1 AND o."decidedAt" >= $2 AND o."decidedAt" < $3`,
-    time: 'at',
+      FROM decision_outcomes o JOIN topics t ON t.id = o."topicId" WHERE o."projectId" = $1 AND o."decidedAt" >= $2 AND o."decidedAt" < $3 AND NOT (o."topicId" = ANY($4::text[]))`,
+    time: 'at', items: true,
     fields: { product: { sql: 'product', type: 'text', label: 'Product' }, topic: { sql: 'topic', type: 'text', label: 'Product name' }, outcome: { sql: 'outcome', type: 'text', label: 'Outcome' },
       bad: { sql: 'bad', type: 'bool', label: 'Bad' }, scorebin: { sql: 'scorebin', type: 'text', label: 'Score band' } },
   },
@@ -124,10 +127,10 @@ function aggSql(src: SqlSource, m: Measure, p: any[]): string {
   if (agg === 'median' || agg === 'p90' || agg === 'p95') return `percentile_cont(${agg === 'median' ? 0.5 : agg === 'p90' ? 0.9 : 0.95}) WITHIN GROUP (ORDER BY ${f.sql})${flt}`;
   return `${agg}(${f.sql})${flt}`;
 }
-async function sqlQuery(kind: string, projectId: string, w: Widget, flt: Filter): Promise<Result> {
+async function sqlQuery(kind: string, projectId: string, w: Widget, flt: Filter, user: AuthUser): Promise<Result> {
   const src = SOURCES[kind];
   const from = resolveRel(flt.from, 'now-30d'), to = resolveRel(flt.to, 'now');
-  const p: any[] = [projectId, from, to];
+  const p: any[] = [projectId, from, to, ...(src.items ? [await hiddenRuns([projectId], user)] : [])];
   const rules = [...(flt.where || []), ...(w.where || [])].filter(r => r.field);
   const where = rules.length ? `WHERE ${rules.map(r => ruleSql(src, r, p)).join(' AND ')}` : '';
   if (w.type === 'stream' || w.type === 'table' && !w.groupBy && !(w.measures || []).length) {
@@ -167,8 +170,9 @@ function shape(w: Widget, ms: Measure[], rows: { g: string; s: string; v: (numbe
 }
 
 // ------------------------------------------------------------------------------------------- simulation source
-async function runOf(id: string, projectId: string) {
+async function runOf(id: string, projectId: string, user: AuthUser) {
   const r = await prisma.bulkRun.findUnique({ where: { id } }); if (!r || r.targetType !== 'simulation' || r.projectId !== projectId) throw new NotFoundError('Simulation run');
+  if (r.createdBy !== who(user)) await assertViewItem('topic', r.targetId, user);   // as the run itself (platform/simulation.ts)
   return r;
 }
 const labelsOf = (run: any): string[] => { const s = (run.source as any)?.sim || {}; return (s.versions || [s.a, s.b].filter(Boolean)).map((v: any) => v?.label || 'Version'); };
@@ -184,9 +188,9 @@ function tokensOf(run: any, cols: string[]) {
 const fill = (x: any, t: Record<string, string>) => JSON.parse(Object.entries(t).reduce((s, [k, v]) => s.split(k).join(v), JSON.stringify(x)));
 const star = (x: any, k: number) => JSON.parse(JSON.stringify(x).split('v*').join(`v${k}`));
 
-async function simQuery(projectId: string, source: Source, w0: Widget, flt: Filter): Promise<Result> {
+async function simQuery(projectId: string, source: Source, w0: Widget, flt: Filter, user: AuthUser): Promise<Result> {
   if (!source.runId) return { columns: [], rows: [], note: 'Pick a simulation run' };
-  const run = await runOf(source.runId, projectId);
+  const run = await runOf(source.runId, projectId, user);
   const labels = labelsOf(run); const k = labels.length;
   if ((w0.minVersions && k < w0.minVersions) || (w0.maxVersions && k > w0.maxVersions)) return { columns: [], rows: [], hidden: true };
   const cols = (await SR.columnsOf(run.id)).map(c => c.col);
@@ -237,7 +241,7 @@ export async function fields(projectIdOrSlug: string, source: Source, user: Auth
   const p = await assertProjectAccess(projectIdOrSlug, user);
   if (source.kind === 'simulation') {
     if (!source.runId) return { fields: [], versions: [] };
-    const run = await runOf(source.runId, p.id); const labels = labelsOf(run);
+    const run = await runOf(source.runId, p.id, user); const labels = labelsOf(run);
     const cols = await SR.columnsOf(run.id);
     const lab = (c: string) => c.replace(/^in\./, '').replace(/^v(\d+)\./, (_m, k) => `${labels[Number(k) - 1] || `Version ${k}`} · `);
     const out = cols.map(c => ({ value: c.col, label: lab(c.col), type: c.kind.startsWith('num') ? 'num' : c.kind === 'bool' ? 'bool' : 'text', group: c.col.startsWith('in.') ? 'Input' : 'Answer' }));
@@ -263,11 +267,11 @@ export async function query(data: { projectId: string; source: Source; widget: W
   const flt = { ...(data.filter || {}), where: withVars(data.filter?.where, data.filter?.vars) };
   if (w.type === 'text') return { columns: [], rows: [] };
   if (data.source.kind === 'simulation') {
-    const r = await simQuery(p.id, data.source, w, flt);
+    const r = await simQuery(p.id, data.source, w, flt, user);
     // an earlier run beside this one: the same widget on it, its columns next to these
     if (data.source.compareRunId && !r.hidden && r.columns.length > 1 && w.type !== 'swap') {
-      const other = await runOf(data.source.compareRunId, p.id);
-      const o = await simQuery(p.id, { ...data.source, runId: other.id }, w, flt).catch(() => null);
+      const other = await runOf(data.source.compareRunId, p.id, user);
+      const o = await simQuery(p.id, { ...data.source, runId: other.id }, w, flt, user).catch(() => null);
       if (o && o.columns.length > 1) {
         const tag = (c: string) => `${c} · ${other.name}`;
         const keys = Array.from(new Set([...r.rows.map(x => String(x[0])), ...o.rows.map(x => String(x[0]))]));
@@ -277,7 +281,7 @@ export async function query(data: { projectId: string; source: Source; widget: W
     return r;
   }
   if (!SOURCES[data.source.kind]) throw new ValidationError('Unknown source');
-  return sqlQuery(data.source.kind, p.id, w, flt);
+  return sqlQuery(data.source.kind, p.id, w, flt, user);
 }
 /** values a variable offers: the most common values of a field */
 export async function values(data: { projectId: string; source: Source; field: string; filter?: Filter }, user: AuthUser) {
@@ -302,13 +306,15 @@ const view = (d: any) => ({ id: d.id, name: d.name, shared: d.shared, template: 
 export async function list(projectIdOrSlug: string, user: AuthUser, o: { topicId?: string; kind?: string } = {}) {
   const p = await assertProjectAccess(projectIdOrSlug, user);
   const rows = await prisma.dashboard.findMany({ where: { projectId: p.id, OR: [{ owner: who(user) }, { shared: true }] }, orderBy: { updatedAt: 'desc' } });
-  return rows.map(view).filter(d => (!o.kind || d.source?.kind === o.kind) && (!o.topicId || !d.topicId || d.topicId === o.topicId));
+  const may = await mayViewIds('topic', rows.map(d => d.topicId), user);        // one made for a product is for whoever may view it
+  return rows.filter(d => !d.topicId || d.owner === who(user) || may(d.topicId)).map(view).filter(d => (!o.kind || d.source?.kind === o.kind) && (!o.topicId || !d.topicId || d.topicId === o.topicId));
 }
 export async function get(id: string, user: AuthUser) {
   if (id.startsWith('starter:')) { const s = STARTERS.find(x => x.id === id); if (!s) throw new NotFoundError('Dashboard'); return s; }
   const d = await prisma.dashboard.findUnique({ where: { id } }); if (!d) throw new NotFoundError('Dashboard');
   await assertProjectAccess(d.projectId, user);
   if (!d.shared && d.owner !== who(user)) throw new NotFoundError('Dashboard');
+  if (d.topicId && d.owner !== who(user)) await assertViewItem('topic', d.topicId, user);
   return view(d);
 }
 /** the next time a report is due after `from`: the set time is Thailand time (UTC+7) */
@@ -351,7 +357,7 @@ export async function pinned(projectIdOrSlug: string, user: AuthUser) {
 export async function home(user: AuthUser) {
   const rows = await prisma.dashboard.findMany({ where: { OR: [{ owner: who(user) }, { shared: true }], pins: { path: ['home'], equals: true } }, orderBy: { updatedAt: 'desc' }, take: 30 });
   const out: any[] = [];
-  for (const d of rows) { try { const p = await assertProjectAccess(d.projectId, user); out.push({ id: d.id, name: d.name, projectId: d.projectId, project: p.name }); } catch { /* not this person's project */ } }
+  for (const d of rows) { try { const p = await assertProjectAccess(d.projectId, user); if (d.topicId && d.owner !== who(user)) await assertViewItem('topic', d.topicId, user); out.push({ id: d.id, name: d.name, projectId: d.projectId, project: p.name }); } catch { /* not this person's project or product */ } }
   return out;
 }
 /** the dashboard last opened in a scope (a product's simulation results): the default next time */

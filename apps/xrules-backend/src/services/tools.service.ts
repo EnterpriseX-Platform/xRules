@@ -2,13 +2,14 @@
 import { prisma } from '../config/database.js';
 import { NotFoundError } from '../utils/errors.js';
 import { assertProjectAccess } from './_access.js';
+import { assertViewItem, mayViewIds, onlySeen } from './view.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 // Detect duplicate rows in a Decision Table — same condition values across rows.
 export async function duplicates(ruleId: string, version: number | undefined, user: AuthUser) {
   const rule = await prisma.rule.findUnique({ where: { id: ruleId } });
   if (!rule) throw new NotFoundError('Rule');
-  await assertProjectAccess(rule.projectId, user);
+  await assertProjectAccess(rule.projectId, user); await assertViewItem('rule', rule.id, user);
 
   let def: any = rule.definition;
   if (version && version !== rule.version) {
@@ -42,7 +43,7 @@ export async function dependencies(idOrSlug: string, _version: number | undefine
     : await prisma.rule.findFirst({ where: { OR: [{ slug: idOrSlug }, { alias: idOrSlug }] } });
   if (!rule) throw new NotFoundError('Rule');
   const ruleId = rule.id;
-  await assertProjectAccess(rule.projectId, user);
+  await assertProjectAccess(rule.projectId, user); await assertViewItem('rule', ruleId, user);
 
   // From the explicit dependency table (DRD edges that have been recorded)
   const edges = await prisma.ruleDependency.findMany({
@@ -53,15 +54,16 @@ export async function dependencies(idOrSlug: string, _version: number | undefine
     },
   });
 
-  const upstream   = edges.filter(e => e.toId === ruleId).map(e => e.from);
-  const downstream = edges.filter(e => e.fromId === ruleId).map(e => e.to);
+  const may = await mayViewIds('rule', edges.flatMap(e => [e.fromId, e.toId]), user);
+  const upstream   = edges.filter(e => e.toId === ruleId && may(e.fromId)).map(e => e.from);
+  const downstream = edges.filter(e => e.fromId === ruleId && may(e.toId)).map(e => e.to);
 
   // Best-effort scan: search flows in same project for nodes that reference this rule.
   const flows = await prisma.flow.findMany({
     where: { projectId: rule.projectId },
-    select: { id: true, name: true, slug: true, graph: true },
+    select: { id: true, projectId: true, name: true, slug: true, graph: true },
   });
-  const flowsThatCallRule = flows.filter(f => {
+  const flowsThatCallRule = (await onlySeen('flow', flows, user)).filter(f => {
     const nodes = (f.graph as any)?.nodes || [];
     return nodes.some((n: any) =>
       n?.data?.ruleId === ruleId || n?.data?.ruleSlug === rule.slug || n?.data?.ruleAlias === rule.alias
@@ -82,10 +84,10 @@ export async function projectDrd(projectIdOrSlug: string, user: AuthUser) {
   const project = await assertProjectAccess(projectIdOrSlug, user);
   const projectId = project.id;
 
-  const [rules, edges, flows] = await Promise.all([
+  const [allRules, allEdges, allFlows] = await Promise.all([
     prisma.rule.findMany({
       where: { projectId },
-      select: { id: true, name: true, slug: true, alias: true, type: true, status: true, version: true, definition: true },
+      select: { id: true, projectId: true, name: true, slug: true, alias: true, type: true, status: true, version: true, definition: true },
     }),
     prisma.ruleDependency.findMany({
       where: { from: { projectId }, to: { projectId } },
@@ -93,9 +95,12 @@ export async function projectDrd(projectIdOrSlug: string, user: AuthUser) {
     }),
     prisma.flow.findMany({
       where: { projectId },
-      select: { id: true, name: true, slug: true, graph: true },
+      select: { id: true, projectId: true, name: true, slug: true, graph: true },
     }),
   ]);
+  // what the person may not see is left out, and with it every line that starts or ends there
+  const rules = await onlySeen('rule', allRules, user), flows = await onlySeen('flow', allFlows, user);
+  const shown = new Set(rules.map(r => r.id)); const edges = allEdges.filter(e => shown.has(e.fromId) && shown.has(e.toId));
 
   // Inferred flow → rule "calls" edges. Use composite ids "flow:<id>" for flow nodes.
   const flowNodes: any[] = flows.map(f => ({
@@ -155,7 +160,7 @@ export async function projectDrd(projectIdOrSlug: string, user: AuthUser) {
 
   return {
     nodes: [
-      ...rules.map(({ definition: _d, ...r }) => ({ ...r, isFlow: false })),
+      ...rules.map(({ definition: _d, projectId: _p, ...r }) => ({ ...r, isFlow: false })),
       ...flowNodes,
     ],
     edges: uniqueEdges,

@@ -7,6 +7,7 @@ import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEdit, assertProjectAccess } from '../services/_access.js';
 import { isCard } from '../services/access.service.js';
 import type { Area } from '../services/access.service.js';
+import { mayView, mayViewIds } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { rightsFor } from './teams.js';
 import { testsFor } from './topics.js';
@@ -48,7 +49,8 @@ export async function home(user: AuthUser) {
   const asked = new Set(pend.rows.filter(r => r.targetType === 'topic').map(r => r.targetId)); const isLive = (i: any) => String(i.status).toUpperCase() === 'PUBLISHED';
   const itemsIn = new Map<string, any[]>(all.map(t => [t.id, []])); for (const i of [...arules, ...aflows]) itemsIn.get(i.topicId!)?.push(i);
   // the products changed last, and every one with open work: a draft, a review or a failing case
-  const topics = all.filter((t, i) => i < 12 || failingIn.has(t.id) || asked.has(t.id) || !itemsIn.get(t.id)!.length || itemsIn.get(t.id)!.some(x => !isLive(x) || x.reviewState === 'PENDING'));
+  const seen = await mayView('topic', all, user);
+  const topics = all.filter(t => seen(t.id)).filter((t, i) => i < 12 || failingIn.has(t.id) || asked.has(t.id) || !itemsIn.get(t.id)!.length || itemsIn.get(t.id)!.some(x => !isLive(x) || x.reviewState === 'PENDING'));
   const tids = topics.map(t => t.id), shown = new Set(tids); const trules = arules.filter(r => shown.has(r.topicId!)), tflows = aflows.filter(f => shown.has(f.topicId!));
   const rt = await testsFor('rule', trules.map(r => r.id)); const ft = await testsFor('decision_flow', tflows.map(f => f.id)); const tt = await testsFor('topic', tids);
   const sum = (t: any) => {
@@ -60,7 +62,7 @@ export async function home(user: AuthUser) {
   };
   const ready = await prisma.dataRequest.findMany({ where: { projectId: { in: ids }, deletedAt: null, status: { in: ['DONE', 'DECLINED'] }, requestedBy: me, doneAt: { gte: new Date(Date.now() - 14 * 864e5) } }, orderBy: { doneAt: 'desc' }, take: 10 }).catch(() => []);
   const waiting = await prisma.dataRequest.findMany({ where: { projectId: { in: ids }, deletedAt: null, status: 'OPEN', requestedBy: me }, orderBy: { createdAt: 'asc' }, take: 20 });
-  const behind = await (await import('./library.js')).behind(ids).catch(() => []);
+  const steps = await (await import('./library.js')).behind(ids).catch(() => []); const maySee = await mayViewIds('rule', steps.map(b => b.ruleId), user); const behind = steps.filter(b => maySee(b.ruleId));
   const fixable = []; for (const f of byTarget.values()) { const x = rn.get(f.targetId!); if (x && may.edit(f.projectId!, x.area, { product: x.product })) fixable.push({ ...f, target: x.name, project: pname.get(f.projectId!) }); }
   const { toRelease, toPromote } = await (await import('./journey.js')).releaseWork(ps.filter(p => p.kind !== 'INTEGRATION'), may);
   // a move that waits for approval is with the approver now

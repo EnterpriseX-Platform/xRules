@@ -83,3 +83,15 @@ test('a settings page is headed by the name its menu item has', () => {
   assert.equal(settingsPage('/settings', 'Members').title, 'People'); assert.equal(settingsPage('/settings', 'Roles').title, 'What each role may do');
   assert.deepEqual([settingsPage('/settings/testing').title, settingsPage('/settings/testing').tab, settingsPage('/settings/break-glass').tab], ['Safety', 'testing', 'break-glass']);
 });
+test('a menu shows only what somebody in the team may view', () => {
+  const data = team({ data: ['edit'] });
+  assert.deepEqual(visibleApps(data).map(a => a.id), ['studio', 'integration']);
+  assert.deepEqual(labels(data, 'studio'), ['Data', 'Test results', 'Data sets']); assert.deepEqual(labels(data, 'integration'), ['Data sets', 'Data flows', 'Triggers', 'Jobs']);
+  // the first item of an app is the page it opens on
+  assert.deepEqual(visibleApps(team({ models: ['edit'] })).map(a => [a.id, navOf(a, team({ models: ['edit'] }))[0].label]).slice(0, 1), [['models', 'Models']]);
+  assert.deepEqual(labels(team({ live_params: ['propose'] }), 'release'), ['Live settings']); assert.deepEqual(labels(team({ release: ['view'] }), 'release'), ['Releases', 'Ready to go live?', 'Release units', 'Export / Import']);
+});
+test('people in no team keep every item, an administrator in a team sees what the team may view', () => {
+  for (const a of DEFAULT_APPS) assert.equal(navOf(a, { ...none, admin: true, role: 'ADMIN' }).length, a.nav.filter(n => !n.unless).length, a.name);
+  assert.ok(!labels({ ...team({ data: ['edit'] }), admin: true }, 'studio').includes('Products'));
+});

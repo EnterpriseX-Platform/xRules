@@ -181,7 +181,7 @@ export async function productsIn(workspaceId: string) {
 }
 
 /** What a custom area can hold: projects, products, topics, rules (not in a topic) and flows of the organization. */
-export async function resourcesIn(workspaceId: string) {
+export async function resourcesIn(workspaceId: string, user?: AuthUser) {
   const projects = await prisma.project.findMany({ where: { workspaceId }, select: { id: true, name: true }, orderBy: { name: 'asc' } });
   const ids = projects.map(p => p.id);
   const [topics, flows, rules] = await Promise.all([
@@ -189,7 +189,9 @@ export async function resourcesIn(workspaceId: string) {
     prisma.flow.findMany({ where: { projectId: { in: ids } }, select: { id: true, name: true, projectId: true }, orderBy: { name: 'asc' }, take: 500 }),
     prisma.rule.findMany({ where: { projectId: { in: ids } }, select: { id: true, name: true, projectId: true }, orderBy: { name: 'asc' }, take: 1000 }),
   ]);
-  return { projects, topics, flows, rules };
+  // an administrator assigns all of them to areas; for the others the names of what they may view (no user: all)
+  const { onlySeen } = await import('./view.js');
+  return { projects, topics: await onlySeen('topic', topics, user), flows: await onlySeen('flow', flows, user), rules: await onlySeen('rule', rules, user) };
 }
 
 /** What a save changes in the teams, for the audit trail: teams that came and went, rights before and after, and who joined or left. */
@@ -281,6 +283,19 @@ export const isCard = (r: any): boolean => String(r?.type).toUpperCase().include
 const UNIT_AREA: Record<string, Area> = { product: 'products', scorecard: 'models', model: 'models', shared_rule: 'shared_rules', api_rule: 'products', integration: 'integration' };
 /** Which area a governed object belongs to, and its product. */
 export interface AreaRef { area: Area; projectId?: string; product?: string | null; topicId?: string | null; tags?: string[]; resourceType?: string; resourceId?: string }
+// The area of a row that is read already; `product` = the product name of its topic. One place for areaOf and for whole lists (services/view.ts).
+export const topicArea = (t: { id: string; projectId?: string; product?: string | null }): AreaRef => ({ area: 'products', projectId: t.projectId, product: t.product ?? null, topicId: t.id, resourceType: 'topic', resourceId: t.id });
+export function ruleArea(r: any, product?: string | null): AreaRef {
+  const ref = { projectId: r.projectId, tags: r.tags, resourceType: 'rule', resourceId: r.id };
+  if (isCard(r)) return { area: 'models', ...ref };
+  return r.topicId ? { area: 'products', product: product ?? null, topicId: r.topicId, ...ref } : { area: 'shared_rules', ...ref };
+}
+export function flowArea(f: any, product?: string | null): AreaRef {
+  const ref = { projectId: f.projectId, tags: f.tags, resourceType: 'decision_flow', resourceId: f.id };
+  // a decision flow that is a step of a product belongs to the people who own the product
+  return f.topicId && f.kind === 'DECISION' ? { area: 'products', product: product ?? null, topicId: f.topicId, ...ref } : { area: 'integration', ...ref };
+}
+const productOf = async (topicId?: string | null) => (topicId ? (await prisma.topic.findUnique({ where: { id: topicId }, select: { product: true } }))?.product : null);
 export async function areaOf(targetType: string, targetId: string, snapshot?: any): Promise<AreaRef> {
   // a request on a release unit is decided in the area of the unit (written on the request when it was made)
   if (targetType.startsWith('unit_')) {
@@ -298,20 +313,13 @@ export async function areaOf(targetType: string, targetId: string, snapshot?: an
   if (targetType === 'adaptive_snapshot' || targetType === 'model_version') { const v = await prisma.modelVersion.findUnique({ where: { id: targetId }, select: { modelId: true } }); return v ? areaOf('model', v.modelId) : { area: 'models' }; }
   if (targetType === 'rule') {
     const r = await prisma.rule.findUnique({ where: { id: targetId }, select: { projectId: true, topicId: true, type: true, tags: true, library: true, outputSchema: true } });
-    if (!r) return { area: 'products' };
-    if (isCard(r)) return { area: 'models', projectId: r.projectId, tags: r.tags, resourceType: 'rule', resourceId: targetId };
-    if (!r.topicId) return { area: 'shared_rules', projectId: r.projectId, tags: r.tags, resourceType: 'rule', resourceId: targetId };
-    const t = await prisma.topic.findUnique({ where: { id: r.topicId }, select: { product: true } });
-    return { area: 'products', projectId: r.projectId, product: t?.product ?? null, topicId: r.topicId, tags: r.tags, resourceType: 'rule', resourceId: targetId };
+    return r ? ruleArea({ ...r, id: targetId }, isCard(r) ? null : await productOf(r.topicId)) : { area: 'products' };
   }
-  if (targetType === 'topic') { const t = await prisma.topic.findUnique({ where: { id: targetId }, select: { projectId: true, product: true } }); return { area: 'products', projectId: t?.projectId, product: t?.product ?? null, topicId: targetId, resourceType: 'topic', resourceId: targetId }; }
+  if (targetType === 'topic') { const t = await prisma.topic.findUnique({ where: { id: targetId }, select: { projectId: true, product: true } }); return topicArea({ ...t, id: targetId }); }
   if (targetType === 'model') { const m = await prisma.model.findUnique({ where: { id: targetId }, select: { projectId: true } }); return { area: 'models', projectId: m?.projectId }; }
   if (targetType === 'decision_flow') {
     const f = await prisma.flow.findUnique({ where: { id: targetId }, select: { projectId: true, tags: true, kind: true, topicId: true } });
-    const ref = { projectId: f?.projectId, tags: f?.tags, resourceType: 'decision_flow', resourceId: targetId };
-    // a decision flow that is a step of a product belongs to the people who own the product
-    if (f?.topicId && f.kind === 'DECISION') return { ...(await areaOf('topic', f.topicId)), ...ref };
-    return { area: 'integration', ...ref };
+    return flowArea({ ...f, id: targetId }, await productOf(f?.topicId));
   }
   if (targetType === 'api_spec') { const s = await prisma.apiSpec.findUnique({ where: { id: targetId }, select: { projectId: true } }); return { area: 'integration', projectId: s?.projectId }; }
   if (targetType === 'param_change') {

@@ -3,13 +3,14 @@
 // The product page (step bar, header, Go live) and the home feed read the same answer.
 import crypto from 'node:crypto';
 import { prisma } from '../config/database.js';
-import { NotFoundError } from '../utils/errors.js';
+import { ForbiddenError, NotFoundError } from '../utils/errors.js';
 import { currentEnvironment } from '../modules/index.js';
 import { assertEdit, assertProjectAccess } from '../services/_access.js';
 import { areaOf, can, decide, getConfig, needsSignOff, type Action, type Area, type Ctx } from '../services/access.service.js';
 import { assertProjectReleaser, assertReleaser, assertStageOpen, gateOf, isNamed, withGates, type Stage } from './promotion.js';
 import { assertReadsAsAsked, keptOf, namesNotHeld, productChanged } from './product-live.js';
 import type { rightsFor } from './teams.js';
+import { assertViewItem, mayFollow, maySeeAny } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 export const STEPS = ['data', 'reasons', 'steps', 'rules', 'cases', 'approval', 'golive'] as const;
@@ -169,14 +170,15 @@ const nameThem = (teams: string[], action: Action) => (teams.length ? Array.from
 export async function journey(topicId: string, user: AuthUser) {
   const row = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!row) throw new NotFoundError('Product');
   const p = await assertProjectAccess(row.projectId, user);
+  if (!(await mayFollow([row], user))(row.id)) throw new ForbiddenError('Your team cannot view this product');
   const ctx = { workspaceId: p.workspaceId, projectId: p.id, product: row.product, topicId: row.id };
   const settings: any = (await prisma.workspace.findUnique({ where: { id: p.workspaceId }, select: { settings: true } }))?.settings || {};
-  const t: any = await (await import('./topics.js')).get(row.id, user, row);
+  const t: any = await (await import('./topics.js')).whole(row);
   const { testsFor } = await import('./topics.js');
   const { pending: waitingHere, reviewRequired } = await import('../services/governance.service.js');
   const [items, usage, terms, reasons, requests, tests, pending, unknown] = await Promise.all([
     itemsOf({ topicId: row.id }),
-    (await import('./links.js')).termUsage(p.id, user),
+    (await import('./links.js')).wordsUsed(p.id),
     prisma.vocabularyTerm.findMany({ where: { projectId: p.id, deletedAt: null }, select: { path: true } }),
     prisma.reasonCode.count({ where: { projectId: p.id, deletedAt: null } }),
     prisma.dataRequest.findMany({ where: { projectId: p.id, topicId: row.id, deletedAt: null, status: 'OPEN' }, select: { term: true }, orderBy: { createdAt: 'asc' } }),
@@ -286,6 +288,11 @@ export async function journey(topicId: string, user: AuthUser) {
   };
 }
 
+/** Asked for the item it is about, or by the people who release: their release waits for it. */
+async function assertFollows(targetType: string, targetId: string, projectId: string, user: AuthUser) {
+  if (!['rule', 'decision_flow', 'topic'].includes(targetType) || await maySeeAny(projectId, user, ['release'])) return;
+  await assertViewItem(targetType as 'rule' | 'decision_flow' | 'topic', targetId, user);
+}
 /**
  * The request an item waits in and who has to act on it: 'you', or the teams that hold the right, by name. For the line on its page.
  * The same rights the decision itself asks for; who sent it, or made what is in it, does not decide it. `changed`: what was sent is not
@@ -294,7 +301,8 @@ export async function journey(topicId: string, user: AuthUser) {
 export async function waitsOn(targetType: string, targetId: string, user: AuthUser) {
   const r = await prisma.reviewRequest.findFirst({ where: { targetType, targetId, status: 'PENDING' }, orderBy: { createdAt: 'desc' }, select: { id: true, projectId: true, targetType: true, targetId: true, submittedBy: true, submittedById: true, createdAt: true, signedOffAt: true, signedOffBy: true, signedOffById: true, title: true, snapshot: true } });
   if (!r) return null;
-  const p = await assertProjectAccess(r.projectId, user); const { askedBy, asSent, leftToOthers } = await import('../services/governance.service.js');
+  const p = await assertProjectAccess(r.projectId, user); await assertFollows(targetType, targetId, r.projectId, user);
+  const { askedBy, asSent, leftToOthers } = await import('../services/governance.service.js');
   const a = await areaOf(targetType, targetId); const ctx = { ...a, workspaceId: p.workspaceId, projectId: p.id }; const own = askedBy(r, user);
   const changed = !(await asSent(r)) || (targetType === 'rule' && !(await assertReadsAsAsked(targetId, r.title, r.snapshot).then(() => true, () => false)));
   const signOff = !changed && !r.signedOffAt && await needsSignOff(p.workspaceId, a.area); const act = signOff ? 'validate' as const : 'approve' as const;
@@ -308,7 +316,8 @@ export async function waitsOn(targetType: string, targetId: string, user: AuthUs
 /** Every product of a project with its state and its next step, in the words of its own page. The same few queries for one product and for many. */
 export async function journeys(projectIdOrSlug: string, user: AuthUser) {
   const p = await assertProjectAccess(projectIdOrSlug, user); const { testsFor } = await import('./topics.js'); const { pending: waitingHere, reviewRequired } = await import('../services/governance.service.js');
-  const rows = await prisma.topic.findMany({ where: { projectId: p.id, deletedAt: null }, orderBy: { createdAt: 'asc' } });
+  const every = await prisma.topic.findMany({ where: { projectId: p.id, deletedAt: null }, orderBy: { createdAt: 'asc' } });
+  const may = await mayFollow(every, user); const rows = every.filter(t => may(t.id));
   const [all, envs, tests, pending, org, required] = await Promise.all([itemsOf({ projectId: { in: [p.id] } }), prisma.environment.findMany({ where: { projectId: p.id }, orderBy: { createdAt: 'asc' } }), testsFor('topic', rows.map(t => t.id)), waitingHere(p.id, user),
     prisma.workspace.findUnique({ where: { id: p.workspaceId }, select: { settings: true } }), reviewRequired(p.id)]);
   if (!required) for (const i of all) i.approved ||= { version: i.version, asIs: true };

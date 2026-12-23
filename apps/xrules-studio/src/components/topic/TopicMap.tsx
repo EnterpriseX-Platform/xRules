@@ -11,7 +11,7 @@ import { EditableName } from '@/components/ui/EditableName';
 import { Btn } from '@/components/pipeline/ui';
 import { Segments } from '@/components/test/Segments';
 import { useAddress } from '@/lib/address';
-import { productGroups, type Group, type Numbered as Box } from '@/lib/rule-lines';
+import { cannotView, lineCount, productGroups, unseen, type Group, type Numbered as Box } from '@/lib/rule-lines';
 import { TopicTestsLine } from './TopicTests';
 import { AddRule, type AddStart } from './AddRule';
 import { onAddress } from './find-box';
@@ -19,6 +19,7 @@ import { RuleList, RuleReads, type ReadsLinks } from './RuleList';
 import type { Journey } from './TopicJourney';
 import { listState } from '@/lib/rule-status';
 import { api } from '@/lib/api';
+import { moreHidden } from '@/lib/pick';
 import { useTerms } from '@/lib/terms';
 import { kindName } from '@/lib/kinds';
 import { useDevMode } from '@/lib/devmode';
@@ -36,7 +37,6 @@ import { asLookup } from '@/lib/lookupFormula';
 type Word = { id: string; name: string; note?: string; requested: boolean; href?: string; by: string[] };
 type Out = { id: string; name: string; sub: string; item?: LinkItem; from: string[] };
 
-const linesOf = (d: any) => d.type === 'DECISION_TABLE' ? (d.definition?.rules || []).length : d.type === 'FORMULA' ? (d.definition?.lines || []).length : null;
 const stateText = (d: any, now?: Journey['items']) => { const w = listState(d, now?.find(x => x.id === d.id)).words; return w[0].toLowerCase() + w.slice(1); };
 const tests = (d: any) => d.tests?.total ? `tests ${d.tests.pass}/${d.tests.total}` : '';
 const href = (pid: string, d: any) => d.kind === 'flow' ? `/p/${pid}/flows/${d.id}` : `/p/${pid}/rules/${d.id}`;
@@ -258,7 +258,7 @@ export function TopicMap({ projectId, topic, now, canWrite, canTest = canWrite, 
               {groupTitle(g, 'block w-full truncate text-[13px] text-[#525252] mb-1')}
               <div className="space-y-1">
                 {g.boxes.map(b => {
-                  const n = linesOf(b.d); const uses = inner.filter(([, to]) => to === b.d.id).map(([f]) => ({ id: f, n: numOf(f) })).filter(u => u.n);
+                  const n = lineCount(b.d); const uses = inner.filter(([, to]) => to === b.d.id).map(([f]) => ({ id: f, n: numOf(f) })).filter(u => u.n);
                   const meta = [originOf(b.d), n != null ? `${n.toLocaleString()} line${n === 1 ? '' : 's'}` : kindName(b.d.type), uses.length ? `uses ${uses.map(u => u.n).join(' and ')}` : '', tests(b.d), state(b.d)].filter(Boolean).join(' · ');
                   const bad = (b.d.tests?.fail || 0) > 0; const k = `b:${b.d.id}`; const on = focus === k; const r = role(b.d.id);
                   const rest = [tests(b.d), state(b.d)].filter(Boolean).join(' · ');
@@ -272,7 +272,7 @@ export function TopicMap({ projectId, topic, now, canWrite, canTest = canWrite, 
                           {/* one plain status; the details (shared rule, lines, uses) are in the tooltip and the rule itself */}
                           {bad ? tests(b.d) : listState(b.d, now?.find(x => x.id === b.d.id)).words}
                         </span>
-                        {on && <span className="mt-1 flex gap-4"><Link href={href(projectId, b.d)} className="h-6 text-[13px] text-[#0f62fe] hover:underline">Open</Link><button type="button" onClick={() => setOpen(b.d.id)} className="h-6 text-[13px] text-[#0f62fe] hover:underline">Details</button></span>}
+                        {on && <span className="mt-1 flex gap-4">{!unseen(b.d) && <Link href={href(projectId, b.d)} className="h-6 text-[13px] text-[#0f62fe] hover:underline">Open</Link>}<button type="button" onClick={() => setOpen(b.d.id)} className="h-6 text-[13px] text-[#0f62fe] hover:underline">Details</button></span>}
                       </span>
                     </div>
                   );
@@ -316,7 +316,7 @@ function BoxPanel({ usedHere = [], topicId, projectId, box, links, label, numOf,
   const d = box.d; const [dev] = useDevMode(); const qc = useQueryClient(); const [allUses, setAllUses] = useState(false);
   const lines = d.type === 'DECISION_TABLE' ? tableSentences(d.definition, label) : [];
   const own = originListsLines(d, !!stage?.canWrite || !!canWriteBox);
-  const ruleChip = (slug: string) => { const r = ds.find(x => x.kind === 'rule' && (x.slug === slug || x.id === slug)); return r ? { kind: r.question === 'amount' ? 'amount' : 'qualify', id: r.id, name: r.name, href: href(projectId, r) } as LinkItem : null; };
+  const ruleChip = (slug: string) => { const r = ds.find(x => x.kind === 'rule' && (x.slug === slug || x.id === slug)); return r ? { kind: r.question === 'amount' ? 'amount' : 'qualify', id: r.id, name: r.name, href: unseen(r) ? undefined : href(projectId, r) } as LinkItem : null; };
   const item = (it: LinkItem) => numOf(it.id) ? <button className="text-[#0f62fe] underline underline-offset-[3px]" onClick={() => onPick(it.id)}>{it.name}</button> : <Chip item={it} />;
   const H = ({ children }: { children: React.ReactNode }) => <h3 className="m-0 mb-2 text-[12px] font-semibold tracking-[.4px] text-[#525252]">{children}</h3>;
   const act = 'h-10 px-4 inline-flex items-center text-[14px] border border-[#8d8d8d] text-[#161616] hover:bg-[#e8e8e8] hover:no-underline';
@@ -326,7 +326,7 @@ function BoxPanel({ usedHere = [], topicId, projectId, box, links, label, numOf,
         <div className="flex-1 min-w-0">
           <div className="text-[13px] text-[#525252]">{box.n} · {box.group || kindName(d.type)}</div>
           <h2 className="m-0 text-[22px] leading-8 text-[#161616]">{d.kind === 'rule'
-            ? <EditableName name={d.name} canEdit={!!canWriteBox} label="Rule name" className="text-[22px] leading-8" onSave={async n => { await api.put(`/rules/${d.id}`, { name: n }); qc.invalidateQueries({ queryKey: ['topic', topicId] }); }} />
+            ? <EditableName name={d.name} canEdit={!!canWriteBox && !unseen(d)} label="Rule name" className="text-[22px] leading-8" onSave={async n => { await api.put(`/rules/${d.id}`, { name: n }); qc.invalidateQueries({ queryKey: ['topic', topicId] }); }} />
             : d.name}</h2>
           <div className="text-[13px] text-[#525252] mt-1">{[kindName(d.type), originOf(d), stateText(d, now)].filter(Boolean).join(' · ')}</div>
         </div>
@@ -334,7 +334,8 @@ function BoxPanel({ usedHere = [], topicId, projectId, box, links, label, numOf,
       </div>
       <div className="grid gap-8 px-6 py-5 xl:grid-cols-[minmax(0,1fr)_280px]">
         <div className="min-w-0">
-          <div className="flex items-baseline gap-4"><H>WHAT IT DOES</H><span className="flex-1" /><Link href={href(projectId, d)} className="text-[13px]">Edit</Link></div>
+          <div className="flex items-baseline gap-4"><H>WHAT IT DOES</H><span className="flex-1" />{!unseen(d) && <Link href={href(projectId, d)} className="text-[13px]">Edit</Link>}</div>
+          {unseen(d) ? <div className="text-[14px] text-[#525252]">{cannotView(d)}</div> : <>
           {d.libraryRef?.itemId || own ? null : d.type === 'DECISION_TABLE' && (<>
             <ol className="m-0 pl-0 list-none space-y-1.5 text-[15px] leading-[24px]">{lines.slice(0, 8).map((s, i) => <li key={i} className="flex gap-3"><span className="text-[#6f6f6f] tabular-nums w-6 shrink-0">{i + 1}</span><span>{s}</span></li>)}</ol>
             {lines.length > 8 && <Link href={href(projectId, d)} className="inline-block mt-2 text-[14px]">and {(lines.length - 8).toLocaleString()} more lines</Link>}
@@ -343,11 +344,11 @@ function BoxPanel({ usedHere = [], topicId, projectId, box, links, label, numOf,
           {!d.libraryRef?.itemId && !own && d.type === 'FORMULA' && <div className="space-y-1 text-[15px] leading-[26px]">{(d.definition?.lines || []).map((l: any, i: number) => l.table ? <div key={i}><b className="font-semibold">{label(l.name)}</b><TableLine readOnly table={l.table} name={l.name} label={label} /></div> : !dev && asLookup(String(l.expr || '')) ? <div key={i}><b className="font-semibold">{label(l.name)}</b><LookupTable expr={String(l.expr)} label={label} result={l.name} /></div> : <div key={i}><b className="font-semibold">{label(l.name)}</b> =<FormulaWords className="block pl-4" expr={String(l.expr || '')} label={label} /></div>)}</div>}
           {d.kind === 'flow' && <StrategySteps graph={d.graph} label={label} ruleChip={ruleChip} />}
           {d.type !== 'DECISION_TABLE' && d.type !== 'FORMULA' && d.kind !== 'flow' && <div className="text-[14px] text-[#6f6f6f]">{kindName(d.type)}; open it to read</div>}
-          <LibrarySection projectId={projectId} d={d} label={label} canWrite={!!stage?.canWrite || !!canWriteBox} />
+          <LibrarySection projectId={projectId} d={d} label={label} canWrite={!!stage?.canWrite || !!canWriteBox} /></>}
         </div>
         <aside className="space-y-5 text-[14px] xl:border-l xl:border-[#e0e0e0] xl:pl-6">
-          <div><H>USES{links?.uses?.length ? ` · ${links.uses.length}` : ''}</H>{links?.uses?.length ? <ul className="m-0 p-0 list-none space-y-1.5">{(allUses ? links.uses : links.uses.slice(0, 6)).map((u: LinkItem) => <li key={u.kind + u.id}>{item(u)} {u.kind !== 'word' && <span className="text-[#6f6f6f]">{u.kind === 'data' ? 'data set' : 'rule'}</span>}</li>)}{links.uses.length > 6 && <li><button type="button" className="text-[13px] text-[#0f62fe] hover:underline" onClick={() => setAllUses(x => !x)}>{allUses ? 'Show fewer' : `Show all ${links.uses.length}`}</button></li>}</ul> : <div className="text-[#6f6f6f]">Nothing</div>}</div>
-          <div><H>USED BY</H>{(links?.usedBy?.length || usedHere.length) ? <ul className="m-0 p-0 list-none space-y-1.5">{usedHere.map((u: any) => <li key={u.id}><button className="text-[#0f62fe] underline underline-offset-[3px]" onClick={() => onPick(u.id)}>{u.name}</button> <span className="text-[#6f6f6f]">rule in this product</span></li>)}{(links?.usedBy || []).filter((u: LinkItem) => !usedHere.some((h: any) => h.id === u.id)).map((u: LinkItem) => <li key={u.kind + u.id}>{item(u)} <span className="text-[#6f6f6f]">{u.kind === 'api' ? `API${u.note ? ` · ${u.note}` : ''}` : u.kind === 'decision' ? 'rule in this product' : 'flow'}</span></li>)}</ul> : <div className="text-[#6f6f6f]">Gives the product's result</div>}</div>
+          <div><H>USES{links?.uses?.length ? ` · ${links.uses.length}` : ''}</H>{links?.uses?.length ? <ul className="m-0 p-0 list-none space-y-1.5">{(allUses ? links.uses : links.uses.slice(0, 6)).map((u: LinkItem) => <li key={u.kind + u.id}>{item(u)} {u.kind !== 'word' && <span className="text-[#6f6f6f]">{u.kind === 'data' ? 'data set' : 'rule'}</span>}</li>)}{links.uses.length > 6 && <li><button type="button" className="text-[13px] text-[#0f62fe] hover:underline" onClick={() => setAllUses(x => !x)}>{allUses ? 'Show fewer' : `Show all ${links.uses.length}`}</button></li>}</ul> : <div className="text-[#6f6f6f]">{unseen(d) ? 'You cannot view it' : 'Nothing'}</div>}</div>
+          <div><H>USED BY</H>{(links?.usedBy?.length || usedHere.length || links?.usedByHidden) ? <ul className="m-0 p-0 list-none space-y-1.5">{usedHere.map((u: any) => <li key={u.id}><button className="text-[#0f62fe] underline underline-offset-[3px]" onClick={() => onPick(u.id)}>{u.name}</button> <span className="text-[#6f6f6f]">rule in this product</span></li>)}{(links?.usedBy || []).filter((u: LinkItem) => !usedHere.some((h: any) => h.id === u.id)).map((u: LinkItem) => <li key={u.kind + u.id}>{item(u)} <span className="text-[#6f6f6f]">{u.kind === 'api' ? `API${u.note ? ` · ${u.note}` : ''}` : u.kind === 'decision' ? 'rule in this product' : 'flow'}</span></li>)}{links?.usedByHidden > 0 && <li className="text-[#525252]">{moreHidden(links.usedByHidden, (links.usedBy || []).length + usedHere.length)}</li>}</ul> : <div className="text-[#6f6f6f]">{unseen(d) ? 'You cannot view it' : "Gives the product's result"}</div>}</div>
           <div><H>CHECKED BY</H>{links?.checks?.total ? <div className={links.checks.fail ? 'text-[#da1e28]' : 'text-[#198038]'}>{links.checks.total} case{links.checks.total === 1 ? '' : 's'} of its own · {links.checks.fail ? `${links.checks.fail} fail` : links.checks.pass === links.checks.total ? 'all pass' : `${links.checks.pass} pass`}</div> : !topicId ? <div className="text-[#6f6f6f]">No cases yet</div> : null}
             {topicId && d.kind === 'rule' && <div className="-ml-2 mt-1"><TopicTestsLine projectId={projectId} topicId={topicId} canWrite={!!canTest}
               focus={{ id: d.id, name: d.name, fields: [...(d.definition?.outputs || []), ...(d.definition?.lines || [])].map((o: any) => String(o?.name || '')).filter(Boolean) }} /></div>}</div>
@@ -355,11 +356,11 @@ function BoxPanel({ usedHere = [], topicId, projectId, box, links, label, numOf,
       </div>
       <div className="px-6 py-4 border-t border-[#e0e0e0] flex flex-wrap gap-2">
         <button className="h-8 px-4 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9]" onClick={onSimulate}>Test</button>
-        <OverflowMenu items={[
+        {!unseen(d) && <OverflowMenu items={[
           { label: 'Test cases', href: d.kind === 'flow' ? href(projectId, d) : `/p/${projectId}/rules/${d.id}/tests` },
           { label: 'History', href: `/p/${projectId}/rules/${d.id}/versions`, hidden: d.kind !== 'rule' },
           { label: d.kind === 'flow' ? 'Open as flow' : 'Open full editor', href: href(projectId, d) },
-        ]} />
+        ]} />}
         {stage && (() => { const cur = stage.stages.find(s => s.items.includes(d.id)); return (<>
           <span className="flex-1" />
           {cur && <button className={act} onClick={() => stage.open(cur.id)}>Step: {cur.name}</button>}

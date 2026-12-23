@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { unseen } from '@/lib/rule-lines';
 import { PageHead } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useCan } from '@/lib/perms';
@@ -42,13 +43,13 @@ export default function ComparePage() {
     }
     return order.map(step => ({ step, rows: Array.from(m.get(step)!.entries()).map(([key, cells]) => {
       const here = cols.filter(t => cells[t.id]); const sigs = new Set(here.map(t => sig(cells[t.id])));
-      const state = here.length < cols.length ? 'own' : sigs.size === 1 ? 'same' : 'changed';
+      const state = here.length < cols.length ? 'own' : here.some(t => unseen(cells[t.id])) ? 'hidden' : sigs.size === 1 ? 'same' : 'changed';
       return { key, cells, state, name: (Object.values(cells)[0] as any).name };
     }) }));
   }, [cols]);
-  const counts = groups.flatMap(g => g.rows).reduce((a, r) => ({ ...a, [r.state]: (a as any)[r.state] + 1 }), { same: 0, changed: 0, own: 0 } as Record<string, number>);
+  const counts = groups.flatMap(g => g.rows).reduce((a, r) => ({ ...a, [r.state]: (a as any)[r.state] + 1 }), { same: 0, changed: 0, own: 0, hidden: 0 } as Record<string, number>);
   const toggle = (id: string) => setPicked(p => { const cur = p ?? ids; return cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id]; });
-  const STATE: Record<string, string> = { same: 'Same', changed: 'Changed', own: 'Own' };
+  const STATE: Record<string, string> = { same: 'Same', changed: 'Changed', own: 'Own', hidden: 'You cannot view it' };
 
   return (
     <div className="page-pad">
@@ -76,7 +77,7 @@ export default function ComparePage() {
                   {cols.map(t => { const d = r.cells[t.id]; if (!d) return <td key={t.id} className="px-4 py-2 text-[#6f6f6f]">—</td>;
                     const mode: Mode | undefined = d.libraryRef?.itemId ? d.libraryRef.mode || 'use' : undefined;
                     return <td key={t.id} className="px-4 py-2">
-                      <Link href={`/p/${projectId}/rules/${d.id}`} className="block">{d.status === 'published' ? `Approved v${d.version}` : 'Draft'}</Link>
+                      {unseen(d) ? <span className="block">{d.status === 'published' ? `Approved v${d.version}` : 'Draft'}</span> : <Link href={`/p/${projectId}/rules/${d.id}`} className="block">{d.status === 'published' ? `Approved v${d.version}` : 'Draft'}</Link>}
                       {mode ? can('products', 'edit', { product: t.product, topicId: t.id, ruleId: d.id })
                           ? <span className="block mt-1 w-[190px]" role="group" aria-label={`How ${t.product} takes ${d.name}`}><Dropdown value={mode} disabled={setMode.isPending} options={MODES.map(m => ({ value: m.v, label: m.label }))} onChange={v => mode !== v && setMode.mutate({ id: d.id, mode: v as Mode })} /></span>
                           : <span className="block text-[13px] text-[#525252]">{MODES.find(m => m.v === mode)?.label}</span>

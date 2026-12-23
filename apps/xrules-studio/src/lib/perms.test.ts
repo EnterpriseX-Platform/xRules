@@ -1,7 +1,7 @@
 // npx tsx --test src/lib/perms.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mayDo, effectiveRights, ruleArea, flowArea, flowAreaFor, publishModelAct, sendsEvents, type Perms } from './perms';
+import { mayDo, effectiveRights, ruleArea, flowArea, flowAreaFor, publishModelAct, seesAny, sendsEvents, type Perms } from './perms';
 
 const none: Perms = { admin: false, integrate: false, write: true, approve: false, tune: false };
 const team = (rights: Record<string, string[]>, o: object = {}): Perms => ({ ...none, teams: [{ id: 't', name: 'T', products: [], projects: [], rights, ...o }] });
@@ -78,4 +78,13 @@ test('without a team, everyone of the organization may read products, rules and 
   assert.deepEqual(effectiveRights({ ...none, write: false, role: 'MEMBER' }), { products: ['view'], shared_rules: ['view'], models: ['view'] });
   assert.ok(effectiveRights({ ...none, approve: true, role: 'MEMBER' }).products.includes('view'));
   assert.deepEqual(effectiveRights({ ...none, write: false }), {});                                  // not signed in to an organization yet
+});
+test('any right in an area includes View, also of an area an admin made', () => {
+  assert.equal(mayDo(team({ models: ['approve'] }), 'models', 'view'), true); assert.equal(mayDo(team({ models: [] }), 'models', 'view'), false);
+  const p = { ...team({ secret: ['edit'] }), rights: { secret: ['edit'] }, customAreas: [{ key: 'secret', base: 'products', members: {} }] };
+  assert.deepEqual(effectiveRights(p).products, ['view', 'edit']); assert.equal(seesAny(p, ['products']), true); assert.equal(seesAny(p, ['models']), false);
+});
+test('what may be viewed is limited by the teams alone, also for an administrator in a team', () => {
+  assert.equal(seesAny({ ...team({ data: ['edit'] }), admin: true }, ['products']), false); assert.equal(seesAny({ ...team({}), everything: true }, ['products']), true);
+  for (const p of [none, { ...none, write: false }, { ...none, teams: [] }]) assert.equal(seesAny(p, ['integration', 'audit']), true);
 });

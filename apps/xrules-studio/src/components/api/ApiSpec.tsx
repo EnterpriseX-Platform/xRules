@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCan } from '@/lib/perms';
 import { ReadOnly } from '@/components/rule/ReadOnly';
 import { api, downloadFile, activeTenant } from '@/lib/api';
+import { isScorecard, namesOf } from '@/lib/pick';
 import { Table, Td, Btn, Input, TextArea, Panel, Notice, Tabs, Modal, fmtTime } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { Status } from '@/components/ui/frame';
@@ -33,11 +34,12 @@ export function OperationsTab({ specId, projectId }: { specId: string; projectId
   const { data: s } = useSpecView(specId);
   const [add, setAdd] = useState<{ kind: string; target: string; path: string; method: string } | null>(null);
   const [mv, setMv] = useState<string | null>(null);
-  const { data: topics = [] } = useQuery({ queryKey: ['topics', projectId], queryFn: () => api.get<any[]>(`/platform/topics?project_id=${projectId}`), enabled: !!add });
-  const { data: flows = [] } = useQuery({ queryKey: ['flows', projectId], queryFn: () => api.get<any[]>(`/flows?project_id=${projectId}`), enabled: !!add });
-  const { data: rulesRaw } = useQuery({ queryKey: ['rules', projectId], queryFn: () => api.get<any>(`/rules?project_id=${projectId}`), enabled: !!add && add.kind === 'rule' });
-  const { data: scorecards = [] } = useQuery({ queryKey: ['scorecards', projectId], queryFn: () => api.get<any[]>(`/platform/scorecards?project_id=${projectId}`), enabled: !!add && add.kind === 'scorecard' });
-  const rules: any[] = Array.isArray(rulesRaw) ? rulesRaw : (rulesRaw?.items || rulesRaw?.rules || []);
+  const { data: topics = [] } = useQuery(namesOf('topic', projectId, !!add));
+  const { data: flows = [] } = useQuery(namesOf('flow', projectId, !!add));
+  const { data: rules = [] } = useQuery(namesOf('rule', projectId, !!add && ['rule', 'scorecard'].includes(add.kind)));
+  // the scorecards with a contract of their own; who may not view them picks by name
+  const { data: cards } = useQuery({ queryKey: ['scorecards', projectId], retry: false, queryFn: () => api.get<any[]>(`/platform/scorecards?project_id=${projectId}`), enabled: !!add && add.kind === 'scorecard' });
+  const scorecards = cards || rules.filter(isScorecard);
   const targetList = (k: string): any[] => (k === 'product' ? (topics as any[]) : k === 'flow' ? (flows as any[]) : k === 'rule' ? rules : (scorecards as any[]));
   const basePathFor = (k: string) => (k === 'scorecard' ? '/scores/' : '/decisions/');
   const { data: others = [] } = useQuery({ queryKey: ['specs', projectId], queryFn: () => api.get<any[]>(`/platform/specs?project_id=${projectId}`), enabled: mv !== null });

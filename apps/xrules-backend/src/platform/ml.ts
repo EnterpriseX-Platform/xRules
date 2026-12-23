@@ -10,6 +10,7 @@
 import { prisma } from '../config/database.js';
 import { AppError, ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEditItem, assertProjectAccess, assertView } from '../services/_access.js';
+import { assertViewItem } from '../services/view.js';
 import { assertEditAny } from '../services/edit-any.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { registerHandler, enqueue } from './queue.js';
@@ -48,8 +49,9 @@ async function datasetRows(datasetId: string, snapshotId?: string) {
 }
 
 export async function profileDataset(datasetId: string, body: { target?: string; outlier?: string }, user: AuthUser) {
-  const { ds, rows } = await datasetRows(datasetId);
-  await assertProjectAccess(ds.projectId, user);
+  const own = await prisma.dataset.findUnique({ where: { id: datasetId }, select: { projectId: true } }); if (!own) throw new NotFoundError('Data Set');
+  await assertProjectAccess(own.projectId, user); await assertViewItem('dataset', datasetId, user);
+  const { rows } = await datasetRows(datasetId);
   return (await ml('/profile', { rows, target: body.target || null, outlier: body.outlier || 'iqr' })).data;
 }
 
@@ -72,7 +74,7 @@ async function preparationOf(snapshotId: string): Promise<{ baseSnapshotId: stri
 export async function datasetPreparation(datasetId: string, user: AuthUser) {
   const ds = await prisma.dataset.findUnique({ where: { id: datasetId } });
   if (!ds) throw new NotFoundError('Data Set');
-  await assertProjectAccess(ds.projectId, user);
+  await assertProjectAccess(ds.projectId, user); await assertViewItem('dataset', ds.id, user);
   return ds.activeSnapshotId ? preparationOf(ds.activeSnapshotId) : { baseSnapshotId: null, steps: [], complete: true };
 }
 
@@ -130,7 +132,7 @@ export async function train(modelId: string, body: any, user: AuthUser) {
   if (!ds) throw new NotFoundError(`Data Set ${body.dataset || body.datasetId}`);
   const [home, owner] = await Promise.all([m.projectId, ds.projectId].map(id => prisma.project.findUnique({ where: { id }, select: { workspaceId: true } })));
   if (home?.workspaceId !== owner?.workspaceId) throw new NotFoundError(`Data Set ${body.dataset || body.datasetId}`);
-  await assertProjectAccess(ds.projectId, user);
+  await assertProjectAccess(ds.projectId, user); await assertViewItem('dataset', ds.id, user);
   if (!ds.activeSnapshotId) throw new ValidationError(`Data Set ${ds.slug} has no active snapshot yet`);
   const prep = await preparationOf(ds.activeSnapshotId);
   const settings = { algorithm: body.algorithm, target: body.target || null, features: body.features, params: body.params || {}, scaler: body.scaler || 'standard',

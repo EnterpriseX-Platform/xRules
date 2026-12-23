@@ -6,6 +6,20 @@ export interface RequestLike { targetType: string; targetId: string; projectId?:
 /** What the request is about, as far as it was loaded: the rule or flow itself and the product it belongs to. */
 export interface RequestItem { type?: string | null; kind?: string | null; topicId?: string | null; tags?: string[] | null; topic?: { id?: string; product?: string | null } | null }
 
+/** The product of a rule or a flow, as the item itself says it (`topicProduct`): the product need not be open to the person. */
+export const inProduct = (item?: { topicId?: string | null; topicProduct?: string | null } | null) => (item?.topicId ? { id: item.topicId, product: item.topicProduct ?? null } : undefined);
+
+type Can = (area: Area, action?: Act, at?: Where) => boolean;
+type InProduct = { id?: string; topicId?: string | null; topicProduct?: string | null; tags?: string[] | null; type?: string | null };
+/** What a person may do on the page of a rule. The rule names its product: a scorecard may be changed by people who cannot open that product. */
+export function ruleRights(rule: InProduct | null | undefined, can: Can) {
+  const product = { product: rule?.topicProduct, topicId: rule?.topicId || undefined }; const mine = !!rule?.topicId;
+  const at = { ...product, ruleId: rule?.id, tags: rule?.tags || [] }; const area = ruleArea(rule || {});
+  return { mayOpen: mine && can('products', 'view', product), mayEdit: !!rule && can(area, 'edit', at), maySubmit: !!rule && can(area, 'submit', at),
+    // the cases of the product are the product's, also on the page of a scorecard
+    mayCases: mine && can('products', 'edit', product) };
+}
+
 const UNIT_AREA: Record<string, Area> = { product: 'products', scorecard: 'models', model: 'models', shared_rule: 'shared_rules', api_rule: 'products', integration: 'integration' };
 const AREAS: string[] = ['models', 'shared_rules', 'products', 'data', 'integration', 'release', 'live_params', 'audit'];
 

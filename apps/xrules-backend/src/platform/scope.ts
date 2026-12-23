@@ -10,6 +10,7 @@ import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertProjectAccess } from '../services/_access.js';
 import { visibleProjectIds, type TenantCtx } from '../middleware/tenant.js';
+import { assertViewItem, onlySeen } from '../services/view.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 export const INTEGRATION_SLUG = '_integration';
@@ -178,10 +179,11 @@ const brief = async (kind: 'rule' | 'flow', row: any) => {
     project: { slug: p?.slug, name: p?.kind === 'INTEGRATION' ? 'Integration' : p?.name } };
 };
 
-/** What a flow calls: rules and decision flows, resolved from the flow's own project. */
+/** What a flow calls: rules and decision flows, resolved from the flow's own project. Who may see the flow learns the names of its steps. */
 export async function flowUses(flowId: string, user?: AuthUser) {
   const f = await prisma.flow.findUnique({ where: { id: flowId } });
   if (!f || !(await canOpen(f.projectId, user?.userId))) throw new NotFoundError('Flow');
+  await assertViewItem('flow', f.id, user);
   const seen = new Set<string>(); const items: any[] = []; const missing: string[] = [];
   for (const r of refsInGraph(f.graph)) {
     const key = `${r.kind}:${r.ref}`; if (seen.has(key)) continue; seen.add(key);
@@ -191,10 +193,12 @@ export async function flowUses(flowId: string, user?: AuthUser) {
   return { items, missing };
 }
 
-/** Who calls a rule or flow: flows anywhere in the tenant (draft graph), plus REST API operations running those flows. */
+/** Who calls a rule or flow: flows anywhere in the tenant (draft graph), plus REST API operations running those flows.
+ *  `hidden` = callers this person may not see: counted, so that nobody takes the item for unused. */
 export async function usedBy(kind: 'rule' | 'flow', id: string, user?: AuthUser) {
   const target = kind === 'rule' ? await prisma.rule.findUnique({ where: { id } }) : await prisma.flow.findUnique({ where: { id } });
   if (!target || !(await canOpen(target.projectId, user?.userId))) throw new NotFoundError(kind === 'rule' ? 'Rule' : 'Flow');
+  await assertViewItem(kind, target.id, user);
   const home = await prisma.project.findUnique({ where: { id: target.projectId }, select: { workspaceId: true, slug: true } });
   const flows = await prisma.flow.findMany({ where: { project: { workspaceId: home!.workspaceId }, id: { not: kind === 'flow' ? id : undefined } },
     select: { id: true, slug: true, name: true, status: true, kind: true, projectId: true, graph: true } });
@@ -207,8 +211,9 @@ export async function usedBy(kind: 'rule' | 'flow', id: string, user?: AuthUser)
     const resolved = await resolveRef<any>(kind, f.projectId, refsInGraph(f.graph).find(r => r.kind === kind && names.has(r.ref))!.ref).catch(() => null);
     if (resolved?.id === target.id) callers.push(f);
   }
-  const items = await Promise.all(callers.map(f => brief('flow', f)));
+  const seen = await onlySeen('flow', callers, user);
+  const items = await Promise.all(seen.map(f => brief('flow', f)));
   const ops = await prisma.apiOperation.findMany({ where: { flowId: { in: [...callers.map(f => f.id), ...(kind === 'flow' ? [id] : [])] } },
     include: { spec: { select: { id: true, name: true, basePath: true, version: true } } } });
-  return { flows: items, operations: ops.map(o => ({ id: o.id, method: o.method, path: o.path, spec: o.spec, flowId: o.flowId })) };
+  return { flows: items, operations: ops.map(o => ({ id: o.id, method: o.method, path: o.path, spec: o.spec, flowId: o.flowId })), hidden: callers.length - seen.length };
 }

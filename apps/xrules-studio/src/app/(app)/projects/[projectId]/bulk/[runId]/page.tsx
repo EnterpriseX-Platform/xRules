@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, projectsApi } from '@/lib/api';
+import { NoView, notYours } from '@/components/layout/NoView';
 import { bulkActs } from '@/lib/bulk-acts';
 import { useCan } from '@/lib/perms';
 import { PageHead, Table, Td, Tag, Btn, Panel, Tabs, fmtTime, pct } from '@/components/pipeline/ui';
@@ -17,7 +18,7 @@ export default function BulkRunPage() {
   const [tab, setTab] = useState('Rows');
   const [filter, setFilter] = useState('');
   const [other, setOther] = useState('');
-  const { data: r } = useQuery({ queryKey: ['bulk-run', runId], queryFn: () => api.get<any>(`/platform/bulk/${runId}`), refetchInterval: q => (q.state.data && ['RUNNING', 'QUEUED'].includes((q.state.data as any).status) ? 1500 : false) });
+  const { data: r, error } = useQuery({ queryKey: ['bulk-run', runId], queryFn: () => api.get<any>(`/platform/bulk/${runId}`), refetchInterval: q => (q.state.data && ['RUNNING', 'QUEUED'].includes((q.state.data as any).status) ? 1500 : false) });
   const { data: rows = [] } = useQuery({ queryKey: ['bulk-rows', runId, filter, r?.processed], queryFn: () => api.get<any[]>(`/platform/bulk/${runId}/rows?limit=200${filter ? `&status=${filter}` : ''}`) });
   const { data: runs = [] } = useQuery({ queryKey: ['bulk', projectId], queryFn: () => api.get<any[]>(`/platform/bulk?project_id=${projectId}`) });
   const { data: cmp } = useQuery({ queryKey: ['bulk-cmp', runId, other || r?.compareToId], queryFn: () => api.get<any>(`/platform/bulk/${runId}/compare/${other || r?.compareToId}`), enabled: !!(other || r?.compareToId) && tab === 'Compare' });
@@ -27,6 +28,7 @@ export default function BulkRunPage() {
     const res = await fetch(`${process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000'}/platform/bulk/${runId}/results.csv`, { headers: { Authorization: `Bearer ${localStorage.getItem('xrules_token') || ''}` } });
     const url = URL.createObjectURL(await res.blob()); const a = document.createElement('a'); a.href = url; a.download = `bulk-${runId}.csv`; a.click(); URL.revokeObjectURL(url);
   };
+  if (notYours(error)) return <NoView says={notYours(error)!} />;
   if (!r) return <div className="page-pad" />;
   const rate = r.startedAt && r.processed ? r.processed / ((Date.now() - new Date(r.finishedAt || Date.now()).getTime() + (new Date(r.finishedAt || Date.now()).getTime() - new Date(r.startedAt).getTime())) / 1000) : 0;
   const may = bulkActs(r, (project as any)?.myRole, can('integration'));

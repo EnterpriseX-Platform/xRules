@@ -3,6 +3,7 @@ import { prisma } from '../config/database.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { assertEditItem, assertProjectAccess } from './_access.js';
 import { assertEditAny, WORK_AREAS } from './edit-any.js';
+import { hiddenIn } from './view.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 const MAX_DEPTH = 5;
@@ -162,12 +163,14 @@ export async function moveItem(
   }
 }
 
-// Export folder + descendants + contained rules + flows as JSON bundle.
+// Export folder + descendants + contained rules + flows as JSON bundle: what the person may see, and how many items were left out.
 export async function exportBundle(id: string, user: AuthUser) {
   const f = await prisma.folder.findUnique({ where: { id } });
   if (!f) throw new NotFoundError('Folder');
   await assertProjectAccess(f.projectId, user);
   await (await import('./access.service.js')).assertCapable(user, 'export_data', { projectId: f.projectId });
+  const hidden = new Set([...await hiddenIn('rule', [f.projectId], user), ...await hiddenIn('flow', [f.projectId], user)]);
+  let leftOut = 0; const seen = <T extends { id: string }>(l: T[]) => l.filter(x => !hidden.has(x.id) || (leftOut++, false));
 
   async function collect(folderId: string): Promise<any> {
     const folder = await prisma.folder.findUnique({
@@ -179,11 +182,12 @@ export async function exportBundle(id: string, user: AuthUser) {
     return {
       name: folder.name,
       position: folder.position,
-      rules: folder.rules,
-      flows: folder.flows,
+      rules: seen(folder.rules),
+      flows: seen(folder.flows),
       children: children.filter(Boolean),
     };
   }
 
-  return { version: '1.0', exportedAt: new Date().toISOString(), root: await collect(id) };
+  const root = await collect(id);
+  return { version: '1.0', exportedAt: new Date().toISOString(), root, ...(leftOut && { leftOut }) };
 }
