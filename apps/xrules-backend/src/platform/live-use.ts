@@ -8,6 +8,7 @@ import { asApproved, keepLive, keptOf } from './product-live.js';
 import { contentOf } from '../services/live-version.js';
 import { resolveRef } from './scope.js';
 import { runnable } from './served.js';
+import { sendsWhat } from './reach-out.js';
 
 type Kind = 'rule' | 'flow';
 export type Ref = { kind: Kind; ref: string };
@@ -53,6 +54,9 @@ export const productsIn = (graph: any): (string | null)[] => (graph?.nodes ?? []
   const d = n?.data || {}, type = String(n?.type || d.kind || '').toLowerCase(); if (type === 'routeproduct' || (type === 'condition' && (d.branches || []).some((x: any) => x?.product))) return [null];
   if (type === 'foreach') return !d.flow && !d.rule && d.topicId ? [String(d.topicId)] : [];
   return type === 'topiccall' || (type === 'decisionengine' && !['rules', 'scorecard'].includes(d.mode)) ? [d.topicId || d.topic ? String(d.topicId || d.topic) : null] : []; });
+
+/** Does one of these write to another system or send something when it runs? A rule can be a flow of its own, or record the offers it made. */
+export const writesOrSends = (bodies: Body[]) => bodies.some(b => (b.type === 'NEXT_BEST_OFFER' ? b.content?.record !== false : (graphOf(b)?.nodes ?? []).some((n: any) => !!sendsWhat(n))));
 
 // ---------------------------------------------------------------- what a test run of a product runs
 const ofRule = (r: any): Body => ({ kind: 'rule', id: r.id, name: r.name, type: String(r.type), projectId: r.projectId, topicId: r.topicId ?? null, content: r.definition, vars: r.ruleVariables, whole: contentOf(r) });

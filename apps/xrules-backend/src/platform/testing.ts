@@ -3,16 +3,17 @@ import { projectScope, refsInGraph, resolveRef } from './scope.js';
 // Test cases for every target (rule, decision flow, API operation), suites, the publish gate
 // and the nightly run. Cases run against the DRAFT — the thing that is about to be published.
 import { prisma } from '../config/database.js';
-import { NotFoundError, ValidationError, AppError } from '../utils/errors.js';
+import { ForbiddenError, NotFoundError, ValidationError, AppError } from '../utils/errors.js';
 import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import type { Ctx } from '../services/access.service.js';
 import { stable } from '../services/live-version.js';
 import { keyOf, productKey, ranOn, type Marks, type RanOn } from './ran-on.js';
 import { freshly } from './fresh.js';
-import type { GoesLive } from './goes-live.js';
+import type { Asked, GoesLive } from './goes-live.js';
 import { runArtifact } from './runner.js';
-import { sendsWhat } from './reach-out.js';
+import { mayRunTests, rehearsing, sendsWhat } from './reach-out.js';
+import type { Body } from './live-use.js';
 import { enqueue, registerHandler, outbox } from './queue.js';
 
 export interface Expectation { kind: 'status' | 'equals' | 'has_finding' | 'no_finding' | 'max_ms'; path?: string; value?: any; code?: string; severity?: string }
@@ -146,37 +147,86 @@ export async function productCases(topicId: string, itemIds: string[], whole = f
   const n = await counted(casesOf('topic', [topicId]), whole || part ? on : undefined, part ? new Set([productKey(topicId), ...part.products.map(p => productKey(p.topic.id)), ...part.bodies.map(keyOf)]) : undefined);
   return { runs: new Set(items.map(b => b.id)), total: n.total, old: n.old + n.unrun, passed: n.passed };
 }
-/** The cases of a product for a request of it: by results on what goes live with it. without: the drafts of others that are no part of it. */
-export async function requestCases(r: { targetId: string; submittedBy: string; submittedById?: string | null; createdAt: Date }): Promise<{ total: number; old: number; passed: number; without: string[] }> {
-  const live = await (await import('./goes-live.js')).goesLive(r); if (!live) { const { total, old, passed } = await productCases(r.targetId, [], true); return { total, old, passed, without: [] }; }
+/** The cases of a product for a request of it: by results on what goes live with it. live: that, where drafts of others are no part of it. */
+export async function requestCases(r: Asked): Promise<{ total: number; old: number; passed: number; live: GoesLive | null }> {
+  const live = await (await import('./goes-live.js')).goesLive(r); if (!live) { const { total, old, passed } = await productCases(r.targetId, [], true); return { total, old, passed, live }; }
   const where = casesOf('topic', [r.targetId]); const cases: any[] = await prisma.testCase.findMany({ where, select: { id: true, lastStatus: true, ...(live.on.asks && { input: true }) } }); const ran = cases.filter(c => c.lastStatus && c.lastStatus !== 'PENDING');
-  // a case that ran before the draft was begun has its own result on it, a later run keeps one beside its own
-  const [own, beside, good] = await Promise.all([withMarks(where, ran, live.on, ['ranOn']), withMarks(where, ran, live.on, ['goesLive', 'ranOn']), withMarks(where, ran, live.on, ['goesLive', 'ranOn'], undefined, [{ lastResult: { path: ['goesLive', 'pass'], equals: true } }])]);
-  return { total: cases.length, old: cases.filter(c => !own.has(c.id) && !beside.has(c.id)).length, passed: ran.filter(c => good.has(c.id) || (own.has(c.id) && c.lastStatus === 'PASS')).length, without: live.without };
+  // a case that ran before the draft was begun has its own result on it, a later run keeps one beside its own (a case that never ran on the working copy has only that)
+  const [own, beside, good] = await Promise.all([withMarks(where, ran, live.on, ['ranOn']), withMarks(where, cases, live.on, ['goesLive', 'ranOn']), withMarks(where, cases, live.on, ['goesLive', 'ranOn'], undefined, [{ lastResult: { path: ['goesLive', 'pass'], equals: true } }])]);
+  return { total: cases.length, old: cases.filter(c => !own.has(c.id) && !beside.has(c.id)).length, passed: cases.filter(c => good.has(c.id) || (own.has(c.id) && c.lastStatus === 'PASS')).length, live };
 }
-/** The run of a case for the request of its product that waits, kept beside its result on the working copy. One that passed is not run again. */
-async function besideOf(c: any, exps: Expectation[], live: GoesLive, userId?: string) {
-  const ranOn = await live.on.marks(c.input), was = c.lastResult as any; const same = (m: any) => !!m && Object.entries(ranOn).every(([k, v]) => m[k] === v);
-  if (was?.goesLive?.pass && same(was.goesLive.ranOn)) return was.goesLive; if (c.lastStatus === 'PASS' && same(was?.ranOn)) return { at: was.at, ranOn, pass: true, checks: [] };
+/** The result there is of a case on what goes live with a request: the one kept beside its own, or its own where that ran on the same. A pass counts first. */
+async function standing(c: any, live: GoesLive) {
+  const ranOn = await live.on.marks(c.input), was = c.lastResult as any; const same = (m: any) => !!m && Object.entries(ranOn).every(([k, v]) => m[k] === v), pass = c.lastStatus === 'PASS';
+  const there = [...(same(was?.goesLive?.ranOn) ? [was.goesLive] : []), ...(c.lastStatus && c.lastStatus !== 'PENDING' && same(was?.ranOn) ? [{ at: was.at, ranOn, pass, checks: pass ? [] : (was.checks || []).filter((x: any) => !x.ok) }] : [])];
+  return { ranOn, kept: there.find(x => x.pass) ?? there[0] ?? null };
+}
+/** Run a case on what goes live with a request. One that passed on it is not run again. */
+async function runThere(c: any, live: GoesLive, userId?: string) {
+  const { ranOn, kept } = await standing(c, live); if (kept?.pass) return kept;
   const t0 = Date.now(); const r = await freshly(() => live.decide(c.input, userId ? { projectId: c.projectId, userId } : undefined)).then(x => ({ status: 200, body: { ...x.output, _trace: x.trace }, ms: Date.now() - t0, steps: stepErrors(x.trace) }), (e: any) => ({ status: 500, body: null, ms: Date.now() - t0, error: String(e?.message || e) }));
-  const { checks, pass } = judge(exps, r); return { at: new Date().toISOString(), ranOn, pass, checks: checks.filter(x => !x.ok) };
+  const { checks, pass } = judge(expsOf(c), r); return { at: new Date().toISOString(), ranOn, pass, checks: checks.filter(x => !x.ok) };
+}
+const expsOf = (c: any): Expectation[] => (c.expectations as any) || (c.expected ? [{ kind: 'equals', path: '$', value: c.expected }] : []);
+type Ran = { total: number; passed: number; results: any[] };
+const going = new Map<string, Promise<Ran>>();
+/** Do the cases of this request run now (started on this copy of the server)? */
+export const requestRuns = (reviewId: string) => going.get(reviewId);
+/** The cases of a product on what goes live with its request, kept beside their results on the working copy. Who asks while they run waits for that run. */
+export function runRequest(topicId: string, live: GoesLive, user: AuthUser): Promise<Ran> {
+  const now = going.get(live.id); if (now) return now;
+  const run = (async () => {
+    const results: any[] = [], cases = await casesFor('topic', topicId), from = new Date().toISOString();
+    for (const c of cases) {
+      if ((await prisma.reviewRequest.findUnique({ where: { id: live.id }, select: { status: true } }))?.status !== 'PENDING') break;   // withdrawn or decided meanwhile: nothing more is sent
+      const goesLive = await runThere(c, live, user.userId); results.push({ id: c.id, name: c.name, ...goesLive });
+      // beside the result that stands there now: a run on the working copy may keep another one at the same moment, and halves of two results are none
+      for (let tries = 0; tries < 5; tries++) {
+        const at = await prisma.testCase.findUnique({ where: { id: c.id }, select: { input: true, expectations: true, lastStatus: true, lastResult: true } }); if (!at || otherCase(c, at)) break;
+        const was: any = at.lastResult; const same = { id: c.id, lastStatus: at.lastStatus, ...(was?.at && { lastResult: { path: ['at'], equals: was.at } }) };
+        if ((await prisma.testCase.updateMany({ where: same, data: { lastResult: { ...(was || {}), goesLive } as any } })).count) break;
+      }
+    }
+    const ran = results.filter(r => r.at >= from).length, passed = results.filter(r => r.pass).length; if (ran && cases[0].projectId) await (await import('../services/governance.service.js')).audit(cases[0].projectId, user, 'review.cases', 'topic', topicId, { reviewId: live.id, ran, passed, total: results.length });
+    return { total: results.length, passed, results };
+  })().finally(() => going.delete(live.id));
+  going.set(live.id, run); return run;
+}
+/** A product was sent for approval while drafts of others lie in its reach: its cases ran on these too, so they run once on what was sent, for the
+ *  person who sent it. Whoever approves may only read, and could not start a run that writes or sends. */
+export async function runOnAsking(r: Asked, user: AuthUser) { const live = await (await import('./goes-live.js')).goesLive(r); if (live) runRequest(r.targetId, live, user).catch(e => console.error('[approval] the test cases of a request did not run', r.id, e?.message || e)); }
+/** The cases that will run when this is sent, where such a run writes or sends: the person is told before. */
+export async function runsOnAsking(r: Asked, user: AuthUser): Promise<{ cases: number; without: string } | null> {
+  if (!(await testsReachOut('topic', r.targetId, true))) return null;
+  const { total, passed, live } = await requestCases(r); return live && passed < total && await live.sends() ? { cases: total - passed, without: await (await import('./goes-live.js')).withoutWords(live.without, user) } : null;
+}
+/** A run a person starts on a page. unasked: the page starts it by itself when it opens, so it does not start where it would write or send: the answer is `asks`,
+ *  and whether this person may start it. request: on what goes live with the request of the product that waits, where that is not the working copy. */
+export async function runAsked(targetType: string, targetId: string, user: AuthUser, o: { unasked?: unknown; request?: unknown } = {}): Promise<Ran & { asks?: true; mayRun?: boolean }> {
+  const none = { total: 0, passed: 0, results: [] }, unasked = o.unasked === true;
+  if (unasked && (!(await assertTarget(targetType, targetId, user)) || !(await casesFor(targetType, targetId)).length)) return none;
+  const live = o.request === true && targetType === 'topic' && await assertTarget(targetType, targetId, user) ? await waitingFor(targetType, targetId) : null;
+  let known: Promise<boolean> | undefined; const sends = () => (known ??= live ? live.sends() : testsReachOut(targetType, targetId)), may = () => mayRunTests(targetType, targetId, null, user, false, sends);
+  if (unasked && await sends()) return { ...none, asks: true, mayRun: await may().then(() => true, e => { if (e instanceof ForbiddenError) return false; throw e; }) };
+  await may(); return live ? runRequest(targetId, live, user) : runForTarget(targetType, targetId, user.userId);
 }
 const waitingFor = async (type: string, id: string) => (type === 'topic' ? (await import('./goes-live.js')).waitingWith(id) : null);
 /** What is written with a case when what it sends or expects is another: its result was one of the case as it stood before. */
 export const NOT_RUN = { lastStatus: 'PENDING' as const, lastResult: Prisma.DbNull };
 export const otherCase = (was: any, now: any) => ['input', 'expectations'].some(k => now[k] !== undefined && JSON.stringify(stable(now[k])) !== JSON.stringify(stable(was[k])));
 /** Run a case and keep its result, with the marks of what it ran on (ran-on.ts); who may run it was asked before. `on`: read once for a run of
- *  many, before the first, so that an edit meanwhile leaves results that count as old. live: the same for the request of its product that waits. */
+ *  many, before the first, so that an edit meanwhile leaves results that count as old. live: what goes live with the request of its product that waits. The case runs on that as
+ *  well where it writes and sends nothing; else a run performs such a step once, on the working copy, and the request has a run of its own (runRequest). */
 async function runSaved(c: any, userId?: string, on?: RanOn, live?: GoesLive | null) {
   if (live === undefined) live = await waitingFor(...testedBy(c)); on ??= await ranOn(...testedBy(c)); const marks = await on?.marks(c.input);
-  const exps: Expectation[] = (c.expectations as any) || (c.expected ? [{ kind: 'equals', path: '$', value: c.expected }] : []);
-  const r = await freshly(() => execute(c, userId));
-  const { checks, pass } = judge(exps, r); const goesLive = live ? await besideOf(c, exps, live, userId) : null;
-  const lastResult = { at: new Date().toISOString(), status: r.status, ms: r.ms, checks, output: r.body, ...(marks && { ranOn: marks }), ...(goesLive && { goesLive }) };
+  const r = await freshly(() => execute(c, userId)); const { checks, pass } = judge(expsOf(c), r);
+  const lastResult: any = { at: new Date().toISOString(), status: r.status, ms: r.ms, checks, output: r.body, ...(marks && { ranOn: marks }) }; const said = { id: c.id, name: c.name, pass, ...(r.error && { error: r.error }), ...lastResult };
+  if (rehearsing()) return said;   // steps were left out: no result that a request may count
+  if (live) { const row = { ...c, ...(await prisma.testCase.findUnique({ where: { id: c.id }, select: { lastStatus: true, lastResult: true } })) }; const goesLive = await live.sends() ? (await standing(row, live)).kept : await runThere(row, live, userId); if (goesLive) lastResult.goesLive = goesLive; }
   // edited while it ran (a run of many takes minutes): this is no result of the case as it is now
   const now = await prisma.testCase.findUnique({ where: { id: c.id }, select: { input: true, expectations: true } });
-  if (!now || !otherCase(c, now)) await prisma.testCase.update({ where: { id: c.id }, data: { lastStatus: r.error ? 'ERROR' : pass ? 'PASS' : 'FAIL', lastResult: lastResult as any } });
-  return { id: c.id, name: c.name, pass, ...(r.error && { error: r.error }), ...lastResult };
+  if (!now || !otherCase(c, now)) await prisma.testCase.update({ where: { id: c.id }, data: { lastStatus: r.error ? 'ERROR' : pass ? 'PASS' : 'FAIL', lastResult } });
+  return { ...said, ...lastResult };
 }
 
 async function casesFor(targetType: string, targetId: string) {
@@ -217,8 +267,8 @@ const kindOf = (n: any) => String(n?.type || n?.data?.kind || '').toLowerCase();
 const sends = (n: any) => !!sendsWhat(n);
 /** A test run is a real run. Do the tests of this product, flow, API operation or API write to a database, call another system or send a message?
  *  live: does what is approved do so, as well as the draft? */
-export async function testsReachOut(targetType: string, targetId: string, live = false): Promise<boolean> {
-  const { productsIn } = await import('./live-use.js'); const seen = new Set<string>();
+export async function testsReachOut(targetType: string, targetId: string, live = false, projects = new Set<string>()): Promise<boolean> {
+  const { productsIn, draftRuns, itemRuns } = await import('./live-use.js'); const seen = new Set<string>();
   const flow = async (id: string | null | undefined, sub = false): Promise<boolean> => {
     const key = `${id}|${sub}`; if (!id || seen.has(key)) return false; seen.add(key);
     const f = await prisma.flow.findUnique({ where: { id }, select: { kind: true, graph: true, projectId: true } }); if (!f) return false;
@@ -237,10 +287,26 @@ export async function testsReachOut(targetType: string, targetId: string, live =
     for (const f of await prisma.flow.findMany({ where: { ...where, status: { not: 'ARCHIVED' } }, select: { id: true } })) if (await flow(f.id) || (live && await flow(f.id, true))) return true;
     return false;
   };
-  if (targetType === 'decision_flow' || targetType === 'flow') return flow(targetId);
-  if (targetType === 'topic') return topic({ topicId: targetId });
-  if (targetType !== 'operation' && targetType !== 'api_spec') return targetType !== 'rule' && targetType !== 'project';   // a kind nobody knows is not taken for harmless
-  for (const o of await prisma.apiOperation.findMany({ where: targetType === 'operation' ? { id: targetId } : { specId: targetId }, select: { flowId: true } })) if (await flow(o.flowId) || (live && await flow(o.flowId, true))) return true;
+  // the rules that run, and what they call, however deep: a rule can be a flow of its own
+  const rules = async (bodies: Body[]): Promise<boolean> => {
+    if (await runsReachOut(bodies, projects)) return true; const ids = live ? bodies.filter(b => b.kind === 'rule').map(b => b.id) : []; if (!ids.length) return false;
+    const last = new Map<string, any>(); for (const v of await prisma.ruleVersion.findMany({ where: { ruleId: { in: ids }, status: 'PUBLISHED' }, orderBy: { version: 'desc' }, distinct: ['ruleId'] })) if (!last.has(v.ruleId)) last.set(v.ruleId, v);
+    return runsReachOut((await draftRuns({ topicId: null, items: bodies.filter(b => last.has(b.id)).map(b => ({ ...b, content: last.get(b.id).definition, vars: last.get(b.id).ruleVariables })) })).bodies, projects);
+  };
+  if (targetType === 'decision_flow' || targetType === 'flow') return await flow(targetId) || rules((await itemRuns('flow', targetId)).bodies);
+  if (targetType === 'topic') return await topic({ topicId: targetId }) || rules((await draftRuns(targetId)).bodies);
+  if (targetType === 'rule') return rules((await itemRuns('rule', targetId)).bodies);
+  if (targetType !== 'operation' && targetType !== 'api_spec') return targetType !== 'project';   // a kind nobody knows is not taken for harmless
+  for (const o of await prisma.apiOperation.findMany({ where: targetType === 'operation' ? { id: targetId } : { specId: targetId }, select: { flowId: true } })) if (await flow(o.flowId) || (live && await flow(o.flowId, true)) || await rules((await itemRuns('flow', o.flowId)).bodies)) return true;
+  return false;
+}
+/** Does a run of these rules and flows write or send? One that takes its product from the request may run any product of its project. */
+export async function runsReachOut(bodies: Body[], projects = new Set<string>()): Promise<boolean> {
+  const { graphOf, productsIn, writesOrSends } = await import('./live-use.js'); if (writesOrSends(bodies)) return true;
+  for (const b of bodies) {
+    if (projects.has(b.projectId) || !productsIn(graphOf(b)).includes(null)) continue; projects.add(b.projectId);
+    for (const t of await prisma.topic.findMany({ where: { projectId: b.projectId, deletedAt: null }, select: { id: true } })) if (await testsReachOut('topic', t.id, true, projects)) return true;
+  }
   return false;
 }
 

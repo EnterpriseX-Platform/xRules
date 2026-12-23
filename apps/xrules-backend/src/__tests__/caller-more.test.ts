@@ -69,6 +69,9 @@ test('tests that write to another system need an editor, however the address is 
   for (const p of [...out, ...out.map(x => x.replace('/tests/target', '/Tests/TARGET')), '/topics/gold/tests/run?wait=1', '/topics/gold/run']) { assert.equal(await go(p, v), 403, p); assert.equal(await go(p, ann), 200, p); }
   // the project of something else in the address or the body does not open it
   db('projectMember').push({ id: 'e2', projectId: 'p2', userId: 'v', role: 'EDITOR' }); for (const p of out) assert.equal(await go(p, v, { projectId: 'p2' }), 403, p);
+  // a run that a page starts by itself is answered, and starts nothing; the same words at another address open nothing
+  testCase('g1', 'topic', 'gold'); const quiet = await call(platformRoutes, '/tests/target/topic/gold/run', { as: v, body: { unasked: true }, guard: '/platform' }); assert.deepEqual([quiet.status, quiet.body.data.asks, quiet.body.data.mayRun], [200, true, false]);
+  for (const p of ['/tests/target/topic/gold/run', '/tests/g1/run', '/topics/gold/tests/run?wait=1']) assert.equal(await go(p, v, { request: true, ...(!p.includes('target') && { unasked: true }) }), 403, p); db('testCase').splice(0);
   for (const p of ['decision_flow/plain', 'decision%5Fflow/plain', 'topic/silver']) assert.equal(await go(`/tests/target/${p}/run`, v), 200, p);
   for (const p of ['/topics/silver/tests/run?wait=1', '/topics/silver/run']) assert.equal(await go(p, v), 200, p);
   // a product that a For each runs for every item, and one a decision step names; the flow or the rule a For each names comes before its product, as in the run

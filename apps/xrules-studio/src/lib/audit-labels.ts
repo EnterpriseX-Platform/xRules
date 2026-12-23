@@ -2,7 +2,7 @@
 const LABEL: Record<string, string> = {
   // approvals
   'review.submit': 'Submitted for approval', 'review.approved': 'Approved', 'review.rejected': 'Rejected', 'review.signoff': 'Signed off',
-  'review.withdraw': 'Withdrew request', 'review.comment': 'Commented on a request', 'review.not_done': 'Approved change could not be applied',
+  'review.withdraw': 'Withdrew request', 'review.comment': 'Commented on a request', 'review.cases': 'Ran the test cases of a request', 'review.not_done': 'Approved change could not be applied',
   // products
   'product.create': 'Created product', 'product.update': 'Edited product', 'product.steps': 'Changed the steps of a product', 'product.assign': 'Moved to another product',
   'product.baseline': 'Kept version of product', 'product.approve': 'Approved product', 'product.remove': 'Deleted product', 'topic.restore': 'Restored product', 'topic.cases.run': 'Ran cases',
