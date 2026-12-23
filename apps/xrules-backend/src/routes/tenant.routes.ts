@@ -4,6 +4,7 @@ import { prisma } from '../config/database.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { cleanPath, withGates } from '../platform/promotion.js';
+import { changeKeep, heldBy, keepFor, keepView, saveKeep } from '../platform/retention.js';
 
 const r = Router();
 const ROLES = ['OWNER', 'ADMIN', 'INTEGRATOR', 'MEMBER', 'VIEWER'] as const;
@@ -28,7 +29,7 @@ r.get('/', h(async (req, res) => {
     perms.release = has('release', 'release'); perms.models = has('models', 'edit'); perms.audit = has('audit', 'view');
   } else { perms.release = perms.admin; perms.models = perms.integrate; perms.audit = true; }
   res.json({ success: true, data: { id: w!.id, slug: w!.slug, name: w!.name, description: w!.description, plan: w!.plan.toLowerCase(), role: t.role, perms, access, environment: (process.env.XRULES_ENV || 'UAT').toUpperCase(),
-    requireApproval: (w!.settings as any)?.requireApproval !== false, approvalDays: (w!.settings as any)?.approvalDays ?? null, apps: (w!.settings as any)?.apps || null, locale: (w!.settings as any)?.locale || 'en-GB', currency: (w!.settings as any)?.currency || '', promotionPath: (w!.settings as any)?.promotionPath ? withGates((w!.settings as any).promotionPath, w!.settings) : null, promotionPathByProject: Object.fromEntries(Object.entries<any>((w!.settings as any)?.promotionPathByProject || {}).map(([k, v]) => [k, v && withGates(v, w!.settings)])), testing: await (await import('../services/testmode.service.js')).flags(w!.id), actor: (req.user as any)?.actor || null, projectCount: w!._count.projects, memberCount: w!._count.members, apiKeyCount: w!._count.apiKeys, createdAt: w!.createdAt.toISOString() } });
+    requireApproval: (w!.settings as any)?.requireApproval !== false, approvalDays: (w!.settings as any)?.approvalDays ?? null, ...keepView(await keepFor(w!.id)), apps: (w!.settings as any)?.apps || null, locale: (w!.settings as any)?.locale || 'en-GB', currency: (w!.settings as any)?.currency || '', promotionPath: (w!.settings as any)?.promotionPath ? withGates((w!.settings as any).promotionPath, w!.settings) : null, promotionPathByProject: Object.fromEntries(Object.entries<any>((w!.settings as any)?.promotionPathByProject || {}).map(([k, v]) => [k, v && withGates(v, w!.settings)])), testing: await (await import('../services/testmode.service.js')).flags(w!.id), actor: (req.user as any)?.actor || null, projectCount: w!._count.projects, memberCount: w!._count.members, apiKeyCount: w!._count.apiKeys, createdAt: w!.createdAt.toISOString() } });
 }));
 
 /**
@@ -49,6 +50,8 @@ r.put('/', h(async (req, res) => {
   if (days != null && !(Number.isInteger(days) && days >= 1 && days <= 90)) throw new ValidationError('A request for approval is due after 1 to 90 days, or never');
   if (name !== undefined && !String(name).trim()) throw new ValidationError('Name is required');
   const cur = await prisma.workspace.findUnique({ where: { id: req.tenant!.id }, select: { settings: true } });
+  const keep = { asked: req.body?.keepDecisionsDays, userId: req.user!.userId, acting: !!(req.user as any).actor, confirm: req.body?.confirm === true, reason: req.body?.reason };
+  changeKeep(await keepFor(req.tenant!.id), keep);   // refused before anything is saved
   if (requireApproval !== undefined) await riskyToggle(req, 'requireApproval', (cur?.settings as any)?.requireApproval !== false, !!requireApproval);
   // switched on: steps that ran without approval until now keep running as they are today, as a version
   if (requireApproval && (cur?.settings as any)?.requireApproval === false) {
@@ -59,10 +62,14 @@ r.put('/', h(async (req, res) => {
   if (locale !== undefined) { try { new Intl.DateTimeFormat(String(locale)); } catch { throw new ValidationError(`"${locale}" is not a locale`); } }
   const touched = days !== undefined || requireApproval !== undefined || locale !== undefined || currency !== undefined;
   const settings = !touched ? undefined : { ...((cur?.settings as any) || {}), ...(requireApproval !== undefined && { requireApproval: !!requireApproval }), ...(days !== undefined && { approvalDays: days }), ...(locale !== undefined && { locale: String(locale) }), ...(currency !== undefined && { currency: String(currency).trim().toUpperCase().slice(0, 8) }) };
-  const w = await prisma.workspace.update({ where: { id: req.tenant!.id }, data: { ...(name !== undefined && { name: String(name).trim() }), ...(description !== undefined && { description }), ...(settings && { settings }) } });
+  const save = {  where: { id: req.tenant!.id }, data: { ...(name !== undefined && { name: String(name).trim() }), ...(description !== undefined && { description }), ...(settings && { settings }) } };
+  // how long decisions are kept has a row of its own (retention.ts), so no other save of the settings can bring back a period that was cleared
+  const [w, kept] = await prisma.$transaction(async tx => [await tx.workspace.update(save), await saveKeep(tx, req.tenant!.id, keep)] as const);
   const was = (cur?.settings as any)?.approvalDays ?? null; if (days !== undefined && days !== was) await prisma.auditLog.create({ data: { workspaceId: req.tenant!.id, userId: req.user!.userId, action: 'tenant.approval_days', resource: 'member', resourceId: req.tenant!.id, details: { before: was, after: days } } }).catch(() => {});
-  res.json({ success: true, data: { id: w.id, slug: w.slug, name: w.name, description: w.description, requireApproval: (w.settings as any)?.requireApproval !== false, approvalDays: (w.settings as any)?.approvalDays ?? null } });
+  res.json({ success: true, data: { id: w.id, slug: w.slug, name: w.name, description: w.description, requireApproval: (w.settings as any)?.requireApproval !== false, approvalDays: (w.settings as any)?.approvalDays ?? null, ...keepView(kept) } });
 }));
+/** Simulations on past decisions that hold back records the organization would have removed by now (Admin > Safety). */
+r.get('/decisions-held', h(async (req, res) => { needAdmin(req); res.json({ success: true, data: await heldBy(req.tenant!.id) }); }));
 
 // ---- Deleted items (Organization settings › Deleted items): every soft-deleted project, product, rule, flow and API, with Restore.
 // Admins restore anything; the person who deleted an item may restore it (Undo).

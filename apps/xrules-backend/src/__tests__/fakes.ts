@@ -84,5 +84,11 @@ export function reset() {
     { id: 'hub', workspaceId: 'ws1', slug: 'integration', name: 'Integration', visibility: 'TENANT', kind: 'INTEGRATION', deletedAt: null }, { id: 'x1', workspaceId: 'ws2', slug: 'x1', name: 'Other organization', visibility: 'TENANT', kind: 'DECISION', deletedAt: null });
 }
 for (const name of Object.keys((prisma as any)._runtimeDataModel?.models || {})) { const k = name[0].toLowerCase() + name.slice(1); Object.defineProperty(prisma, k, { value: table(k), configurable: true }); }
+// the one raw statement of deleting a rule or flow (decision-record.ts, deleteWithRecords); any other goes to the client as before
+const raw = prisma.$executeRawUnsafe.bind(prisma);
+Object.defineProperty(prisma, '$executeRawUnsafe', { value: async (sql: string, ...args: any[]) => {
+  const owner = /^UPDATE experiment_decisions .* e\."(\w+)" = ANY/.exec(sql)?.[1]; if (!owner) return raw(sql, ...args);
+  const gone = db('experimentDecision').filter(d => db('execution').some(e => e.id === d.executionId && args[0].includes(e[owner]))); for (const d of gone) Object.assign(d, { executionId: 'removed', key: null }); return gone.length;
+}, configurable: true });
 Object.defineProperty(prisma, '$transaction', { value: async (x: any) => (typeof x === 'function' ? x(prisma) : Promise.all(x)), configurable: true });
 reset();

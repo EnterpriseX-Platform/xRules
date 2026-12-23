@@ -158,8 +158,8 @@ export async function deleteFlow(id: string, user: AuthUser) {
   await assertNotLive(flow.projectId, id, flow.topicId);
   const ws = (await prisma.project.findUnique({ where: { id: flow.projectId }, select: { workspaceId: true } }))!.workspaceId;
   const del = await (await import('./trash.service.js')).record(ws, 'flow', { id, name: flow.name, projectId: flow.projectId }, flow, user);
-  await prisma.flow.delete({ where: { id } });
-  await log(flow, user, 'flow.delete');
+  const decisionsRemoved = await (await import('../platform/decision-record.js')).deleteWithRecords({ flowId: [id] }, prisma.flow.delete({ where: { id } }));
+  await log(flow, user, 'flow.delete', { decisionsRemoved });
   return { deletedItem: `item:${del.id}` };
 }
 

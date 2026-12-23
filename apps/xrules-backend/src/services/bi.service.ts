@@ -4,7 +4,7 @@ import { prisma } from '../config/database.js';
 import { assertWorkspaceAccess } from './_access.js';
 import { inputsVisible } from './access.service.js';
 import { visibleProjectIds, type TenantCtx } from '../middleware/tenant.js';
-import { DECISIONS, ofProjects, runFrom } from '../platform/decision-record.js';
+import { DECISIONS, forgetRecords, ofProjects, runFrom } from '../platform/decision-record.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 interface ListOpts {
@@ -84,9 +84,16 @@ export async function countAudits(opts: ListOpts, user: AuthUser) {
   return { count: await prisma.execution.count({ where: await chosen(opts, user) }) };
 }
 
+/** Deleted by an administrator: the change history says who, how many and which (the first 100), never what was in them. */
 export async function deleteAudits(ids: string[], user: AuthUser, workspaceId: string) {
   await assertWorkspaceAccess(workspaceId, user, 'admin');
   const own = (await prisma.project.findMany({ where: { workspaceId }, select: { id: true } })).map(p => p.id);
-  const r = await prisma.execution.deleteMany({ where: { id: { in: ids }, ...ofProjects(own) } });
-  return { deleted: r.count };
+  const found = (await prisma.execution.findMany({ where: { id: { in: ids }, ...ofProjects(own) }, select: { id: true } })).map(e => e.id);
+  if (!found.length) return { deleted: 0 };
+  return prisma.$transaction(async tx => {
+    await forgetRecords(tx, found);
+    const { count } = await tx.execution.deleteMany({ where: { id: { in: found } } });
+    if (count) await tx.auditLog.create({ data: { workspaceId, userId: user.userId, action: 'decisions.delete', resource: 'member', resourceId: workspaceId, details: { removed: count, ids: found.slice(0, 100) } } });
+    return { deleted: count };
+  }, { timeout: 60_000, maxWait: 10_000 });
 }

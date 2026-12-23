@@ -6,6 +6,7 @@
 import ExcelJS from 'exceljs';
 import { prisma } from '../config/database.js';
 import { LIVE_SQL } from './decision-record.js';
+import { cleaned } from './retention.js';
 import { NotFoundError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
 
@@ -36,6 +37,12 @@ function evidenceText(e: any): string {
   if (s) (Array.isArray(s) ? s : [s]).forEach((x: any) => parts.push(`Simulation ${x.id || x.name || ''} ${x.changed != null ? `${x.changed} changed of ${x.total ?? '?'}` : ''}`.trim()));
   for (const k of Object.keys(e)) if (!['tests', 'testRun', 'test', 'simulation', 'simulations', 'sim'].includes(k)) parts.push(`${k}: ${short(e[k], 60)}`);
   return parts.join(' · ');
+}
+
+/** Said in a report whose period starts before the day up to which the decisions of the project were removed (retention.ts). */
+async function removedNotice(projectId: string, from: Date, effect: (before: Date) => string): Promise<string | null> {
+  const before = await cleaned(projectId);
+  return before && from < before ? `Decisions made before ${before.toISOString().slice(0, 10)} have been removed: this organization keeps them for a limited number of days. ${effect(before)}` : null;
 }
 
 export async function collect(projectId: string, { from, to }: Period) {
@@ -69,7 +76,7 @@ export async function collect(projectId: string, { from, to }: Period) {
       count(*)::int AS n, round(avg(e.duration))::int AS avg_ms, bool_and(t.id IS NULL) AS no_topic
     FROM executions e LEFT JOIN flows fl ON fl.id = e."flowId" LEFT JOIN rules r ON r.id = e."ruleId"
       LEFT JOIN topics t ON t.id = COALESCE(fl."topicId", e.lineage->>'topicId')
-    WHERE COALESCE(fl."projectId", r."projectId", e."projectId") = $1 AND e."createdAt" BETWEEN $2 AND $3
+    WHERE COALESCE(fl."projectId", r."projectId", e."projectId") = $1 AND e."createdAt" BETWEEN ($2::timestamptz AT TIME ZONE 'UTC') AND ($3::timestamptz AT TIME ZONE 'UTC')
       AND e."targetType" IS DISTINCT FROM 'challenger' AND ${LIVE_SQL}
     GROUP BY 1, 2 ORDER BY 1, 3 DESC`, projectId, from, to);
   // the hourly decision rollups (Monitor) count every product decision, API or not; use them when there are any
@@ -109,11 +116,13 @@ export async function collect(projectId: string, { from, to }: Period) {
   const alerts = (await prisma.alertEvent.findMany({ where: { startedAt: range, rule: { projectId } }, include: { rule: true }, orderBy: { startedAt: 'asc' } }))
     .map(a => ({ at: iso(a.startedAt), alert: a.rule.name, metric: a.rule.metric, value: a.value, threshold: a.rule.threshold, message: a.message, status: a.status, resolved: iso(a.resolvedAt), acknowledgedBy: a.ackBy || '' }));
 
+  // what is said about the counts goes by what was counted above, not by what Monitor could have counted
+  const removed = await removedNotice(projectId, from, before => (roll.some(r => r.hour < before) ? 'For that time the counts are incomplete: only products of this project are in them, for the hours that Monitor counted.' : 'The counts for that time are incomplete.'));
   const decisionsTotal = [...products.values()].reduce((a, x) => a + x.total, 0);
   return {
     title: 'Evidence pack', project: { id: p.id, name: p.name, slug: p.slug }, tenant: p.workspace.name,
     period: { from: from.toISOString(), to: to.toISOString() }, generatedAt: new Date().toISOString(),
-    note: 'Assembled from xRules records for review. Headings follow common model risk review areas (governance, change control, inventory, validation, monitoring). It is evidence, not a statement of compliance.',
+    note: 'Assembled from xRules records for review. Headings follow common model risk review areas (governance, change control, inventory, validation, monitoring). It is evidence, not a statement of compliance.' + (removed ? ` ${removed}` : ''),
     summary: { changes: changes.length, approved: changes.filter(c => c.status === 'APPROVED').length, rejected: changes.filter(c => c.status === 'REJECTED').length, pending: changes.filter(c => c.status === 'PENDING').length,
       releases: releases.length, rollbacks: releaseEvents.filter(e => e.rollback).length, breakGlass: sessions.length, decisions: decisionsTotal, products: products.size,
       models: inventory.length, validated: inventory.filter(i => i.liveVersion != null).length, alerts: alerts.length },
@@ -167,6 +176,7 @@ export async function validationReport(projectId: string, kind: string, id: stri
   const vs = await prisma.ruleVersion.findMany({ where: { ruleId: c.id }, orderBy: { version: 'desc' } });
   const scoreKey = k.outputs?.score || 'score'; const bandKey = k.outputs?.band;
   const rows = await prisma.execution.findMany({ where: { ruleId: c.id, createdAt: { gte: from, lte: to }, status: 'SUCCESS' }, select: { output: true, createdAt: true, ruleVersion: true }, take: 50000, orderBy: { createdAt: 'asc' } });
+  const removed = await removedNotice(projectId, from, () => 'The figures cover only what is left of the period.');
   const num = (o: any) => { const v = Number((o as any)?.[scoreKey]); return isFinite(v) ? v : null; };
   const first = rows.filter(r => r.createdAt < mid).map(r => num(r.output)).filter((x): x is number => x != null);
   const second = rows.filter(r => r.createdAt >= mid).map(r => num(r.output)).filter((x): x is number => x != null);
@@ -177,7 +187,7 @@ export async function validationReport(projectId: string, kind: string, id: stri
   // pinned versions behind the approved one are deliberate exceptions to the latest validated scorecard
   const approved = vs.find(v => (v.status as any) === 'PUBLISHED');
   const behind = rows.filter(r => approved && r.ruleVersion != null && r.ruleVersion < approved.version).length;
-  return { kind: 'scorecard', id, slug: k.code || c.slug, name: c.name, type: 'Scorecard', project: p!.name, period: { from: iso(from), to: iso(to) }, generatedAt: iso(new Date()),
+  return { kind: 'scorecard', id, slug: k.code || c.slug, name: c.name, type: 'Scorecard', project: p!.name, period: { from: iso(from), to: iso(to) }, generatedAt: iso(new Date()), notice: removed,
     owner: k.ownerTeam, approver: k.approverTeam,
     performance: { scored: all.length, mean: all.length ? Number((all.reduce((a, b) => a + b, 0) / all.length).toFixed(2)) : null, min: all.length ? Math.min(...all) : null, max: all.length ? Math.max(...all) : null, bands,
       text: all.length ? `${all.length} scored · mean ${(all.reduce((a, b) => a + b, 0) / all.length).toFixed(1)}` : 'No scores recorded in the period' },
@@ -231,7 +241,7 @@ export async function toXlsx(pack: Pack) {
 export async function validationXlsx(v: Validation) {
   const wb = new ExcelJS.Workbook(); wb.creator = 'xRules';
   const s = wb.addWorksheet('Validation');
-  [['Model validation report'], ['Name', v.name], ['Code', v.slug], ['Type', v.type], ['Period', `${v.period.from?.slice(0, 10)} to ${v.period.to?.slice(0, 10)}`], [],
+  [['Model validation report'], ['Name', v.name], ['Code', v.slug], ['Type', v.type], ['Period', `${v.period.from?.slice(0, 10)} to ${v.period.to?.slice(0, 10)}`], ...((v as any).notice ? [['Note', (v as any).notice]] : []), [],
     ['Performance', v.performance.text], ['Stability', v.stability.text], ['Overrides and exceptions', v.overrides.text]].forEach(r => s.addRow(r));
   s.getRow(1).font = { bold: true, size: 14 }; s.getColumn(1).width = 26; s.getColumn(2).width = 80;
   sheet(wb, 'Sign-off', Object.keys(v.signOff[0] || { version: 0 }), v.signOff.map((x: any) => Object.values(x)));
@@ -326,6 +336,7 @@ export function validationPdf(v: Validation) {
   d.h1('Model validation report');
   d.kv([['Model or scorecard', `${v.name} (${v.slug})`], ['Type', v.type], ['Project', v.project], ['Review period', `${v.period.from?.slice(0, 10)} to ${v.period.to?.slice(0, 10)}`],
     ...((v as any).owner ? [['Owner team', (v as any).owner], ['Approver team', (v as any).approver]] as [string, any][] : [])]);
+  if ((v as any).notice) { d.y -= 4; d.para((v as any).notice); }
   d.h2('1. Performance'); d.para(v.performance.text, 10, false);
   const bands = (v.performance as any).bands; if (bands && Object.keys(bands).length) d.table(['Band', 'Count'], Object.entries(bands).map(([b, n]) => [b, n]), [30, 10]);
   d.h2('2. Stability'); d.para(v.stability.text, 10, false);

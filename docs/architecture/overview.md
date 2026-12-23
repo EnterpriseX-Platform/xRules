@@ -91,10 +91,10 @@
 - Execution history
 - Audit logs
 
-#### TimescaleDB (Analytics)
-- Time-series metrics
-- Performance monitoring
-- Execution statistics
+#### TimescaleDB (optional, not used by the application)
+- `docker-compose.analytics.yml` starts it with an empty schema for experiments with dashboards
+- No service writes to it or reads from it; decisions are kept in PostgreSQL, and the counts per hour in `decision_rollups`
+- How long decisions are kept is a setting of each organization (Admin › Safety), not a policy of this database
 
 #### Kafka (Event Streaming)
 - Async rule execution
@@ -222,7 +222,7 @@
 | API Gateway | Axum (Rust), Tower |
 | gRPC | Tonic, Prost |
 | Auth | jsonwebtoken, bcrypt |
-| Database | PostgreSQL, TimescaleDB, sqlx |
+| Database | PostgreSQL, sqlx |
 | Message Queue | Apache Kafka |
 | Caching | Redis |
 | Monitoring | Prometheus, Grafana, Jaeger |

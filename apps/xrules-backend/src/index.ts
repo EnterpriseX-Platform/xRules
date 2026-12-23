@@ -7,6 +7,7 @@ import routes from './routes/index.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { startScheduler } from './data/dataflow.service.js';
 import { startWorkers, stopWorkers } from './platform/queue.js';
+import { stopCleaner } from './platform/retention.js';
 import { startTriggerScheduler } from './platform/triggers.js';
 import './platform/bulk.js';
 import './platform/simulation.js';
@@ -89,6 +90,7 @@ function startBackground() {
   startTriggerScheduler();
   import('./platform/events.js').then(m => m.startEventConsumers()).catch(() => {});
   import('./platform/shadow.js').then(m => m.startCleaner()).catch(() => {});
+  import('./platform/retention.js').then(m => m.startCleaner()).catch(() => {});
   console.log('[xrules-backend] Background schedules and workers started in this copy');
 }
 let draining = false;
@@ -126,7 +128,7 @@ async function releaseLease() {
 app.set('draining', () => draining);
 process.once('SIGTERM', () => {
   draining = true;
-  stopWorkers(); releaseLease().catch(() => {});
+  stopWorkers(); stopCleaner(); releaseLease().catch(() => {});
   console.log('[xrules-backend] SIGTERM: draining');
   setTimeout(() => { server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 20_000).unref(); }, Number(process.env.DRAIN_MS || 12_000)).unref();
 });

@@ -27,6 +27,19 @@ sends it on to are not. Where that matters, limit the outgoing traffic of the se
 Portal sign-in (the connector of an organization) may use the hosts of `XRULES_PUBLIC_URL`, `XRULES_PUBLIC_API_URL` and
 `SSO_ISSUER`.
 
+## Removing old decisions
+
+An organization may set how many days its decisions are kept (Admin › Safety, off by default). The copy of the API server
+that runs the background work then looks every hour, and deletes finished rows of `executions` 500 at a time, with a short
+pause between, for at most 10 minutes. A first clean-up of a large table therefore takes several hours. With
+`XRULES_BACKGROUND=off` on every copy nothing is deleted.
+
+The number of days is kept in `system_settings` (`decisions-keep:<organization id>`), and nothing is deleted unless the newest
+entry of the change history about it says the same number. Set it on the Safety page or with `PUT /tenant`, not in the database.
+
+PostgreSQL uses the space of deleted rows again for new ones; it does not give it back to the disk by itself. The deletion
+does not reach copies outside the database: backups, and the lines sent to Loki when `XRULES_LOKI_URL` is set.
+
 ## Webhook triggers
 
 A published trigger flow of type webhook is started with

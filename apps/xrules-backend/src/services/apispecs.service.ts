@@ -8,6 +8,7 @@ import { assertEdit, assertEditItem, assertProjectAccess } from './_access.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { invalidateArtifacts, runArtifact } from '../platform/runner.js';
 import { assertNotCalled, nameInUse } from '../platform/live-use.js';
+import { deleteWithRecords } from '../platform/decision-record.js';
 
 const log = async (s: { id: string; projectId: string; name: string; version?: number }, user: AuthUser, action: string, meta: any = {}) =>
   (await import('./governance.service.js')).audit(s.projectId, user, action, 'api_spec', s.id, { name: s.name, version: s.version, ...meta });
@@ -99,9 +100,10 @@ export async function remove(id: string, user: AuthUser) {
   const { operations, ...spec } = s as any;
   const ws = (await prisma.project.findUnique({ where: { id: s.projectId }, select: { workspaceId: true } }))!.workspaceId;
   const del = await (await import('./trash.service.js')).record(ws, 'api_spec', { id, name: s.name, projectId: s.projectId }, { ...spec, operations, flows }, user);
-  await prisma.$transaction([prisma.apiSpec.delete({ where: { id } }), prisma.flow.deleteMany({ where: { id: { in: s.operations.map(o => o.flowId) } } })]);
+  const flowIds = s.operations.map(o => o.flowId);
+  const decisionsRemoved = await deleteWithRecords({ flowId: flowIds }, prisma.apiSpec.delete({ where: { id } }), prisma.flow.deleteMany({ where: { id: { in: flowIds } } }));
   invalidateArtifacts();
-  await log(s, user, 'api.delete', { operations: s.operations.length });
+  await log(s, user, 'api.delete', { operations: s.operations.length, decisionsRemoved });
   return { deletedItem: `item:${del.id}` };
 }
 
@@ -172,9 +174,9 @@ export async function removeOperation(opId: string, user: AuthUser) {
   await assertEditItem('api_spec', op.specId, user);
   (await import('./lock.js')).assertEditable(op.spec as any, 'This API');
   await assertNotCalled(op.spec.projectId, 'flow', op.flowId, 'delete');
-  await prisma.flow.delete({ where: { id: op.flowId } });
+  const decisionsRemoved = await deleteWithRecords({ flowId: [op.flowId] }, prisma.flow.delete({ where: { id: op.flowId } }));
   invalidateArtifacts();
-  await log(op.spec, user, 'operation.delete', { operation: `${op.method} ${op.path}`, operationId: opId });
+  await log(op.spec, user, 'operation.delete', { operation: `${op.method} ${op.path}`, operationId: opId, decisionsRemoved });
 }
 
 /** Publish: every operation flow gets a published version; the spec becomes live. */

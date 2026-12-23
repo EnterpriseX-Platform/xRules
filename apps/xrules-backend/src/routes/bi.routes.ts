@@ -29,7 +29,8 @@ r.get('/audit/v2', authMiddleware, async (req, res, next) => {
 
 r.get('/audit/v2/count', authMiddleware, async (req, res, next) => {
   try {
-    res.json({ success: true, ...(await svc.countAudits(parseListOpts(req), req.user!)) });
+    const counted = await svc.countAudits(parseListOpts(req), req.user!);
+    res.json({ success: true, ...counted, data: counted });   // data: where the Studio looks, as in every other answer
   } catch (e) { next(e); }
 });
 

@@ -82,6 +82,9 @@ Every live decision is kept once, answered or refused: a published API, a produc
 - `X-Request-Id` comes back as it was sent, or as a new one, and an outcome may name it too. The items of a list share it, so an outcome for one of them names the item's own id.
 - When a record cannot be written the answer still goes out, without an id; the server log says so.
 - A list of inputs is one call in Monitor and one decision for each item in the counts of decisions.
+- An organization may keep decisions for a limited number of days (Admin › Safety). An older one is gone: `GET …/decisions/{decisionId}` answers 404, and an outcome for it comes back as `not_found`. By default they are kept for good.
+
+`PUT /tenant` with `{ "keepDecisionsDays": 365, "confirm": true }` sets the number, 30 to 3650, and `null` turns it off (owner or administrator, not while acting as somebody else). Turning it on or making it shorter without `confirm` answers 428 `CONFIRM_REQUIRED`. `GET /tenant` gives `keepDecisionsDays` and `decisionsCleanFrom`, the first moment anything is deleted: 24 hours after it was turned on or made shorter. `GET /tenant/decisions-held` (owner or administrator) lists the simulations on live traffic that hold back older decisions: `id`, `name`, `from` and `until`, both `null` when it holds all.
 
 ### Send the decisions of an old system
 
