@@ -39,9 +39,9 @@ export function lineText(type: string, line: any, columns: any, label: (p: strin
 
 function Seg({ value, onChange, disabled }: { value: Mode; onChange: (m: Mode) => void; disabled?: boolean }) {
   return (
-    <div role="radiogroup" aria-label="How this step takes the shared rule" className="inline-flex border border-[#8d8d8d]">
+    <div role="radiogroup" aria-label="How this step takes the shared rule" className="inline-flex p-0.5 gap-0.5 rounded border border-[#c6c6c6] bg-white">
       {MODES.map(m => <button key={m.v} type="button" role="radio" aria-checked={value === m.v} disabled={disabled} onClick={() => value !== m.v && onChange(m.v)}
-        className={`h-8 px-4 text-[14px] border-r border-[#8d8d8d] last:border-r-0 ${value === m.v ? 'bg-[#161616] text-white' : 'text-[#161616] hover:bg-[#e8e8e8]'} disabled:opacity-50`}>{m.label}</button>)}
+        className={`h-8 px-3 rounded-[4px] text-[13px] ${value === m.v ? 'bg-[#edf5ff] text-[#0043ce] font-semibold' : 'text-[#161616] hover:bg-[#e8e8e8]'} disabled:opacity-50`}>{m.label}</button>)}
     </div>
   );
 }
@@ -127,7 +127,7 @@ export function LibrarySection({ projectId, d, label, canWrite }: { projectId: s
     return (
       <span className="relative">
         <button type="button" aria-label={`Line ${i + 1} actions`} aria-expanded={menu === i} className="h-7 w-7 flex items-center justify-center text-[#525252] hover:bg-[#e8e8e8] opacity-0 group-hover:opacity-100 focus:opacity-100" onClick={() => setMenu(m => (m === i ? null : i))}><MoreHorizontal className="h-4 w-4" /></button>
-        {menu === i && <span className="absolute right-0 top-full z-20 w-[200px] bg-white shadow-[0_2px_6px_rgba(0,0,0,.3)]" onMouseLeave={() => setMenu(null)}>
+        {menu === i && <span className="pop absolute right-0 top-full z-20 w-[200px] bg-white" onMouseLeave={() => setMenu(null)}>
           {canSet && settingBtn(i)}
           {canOff && <button type="button" className="block w-full text-left px-3 h-9 text-[14px] hover:bg-[#e8e8e8]" disabled={line.isPending} onClick={() => { setMenu(null); line.mutate({ key: l.key, off: true }); }}>Switch off here</button>}
         </span>}

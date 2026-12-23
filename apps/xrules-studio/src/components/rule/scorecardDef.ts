@@ -13,7 +13,7 @@ const parts = (t: string) => (t.match(/"(?:[^"\\]|\\.)*"|[^,]+/g) || []).map(x =
 const one = (v: any) => (typeof v === 'string' && v !== '' && (/,/.test(v) || /^[<>≤≥=]/.test(v) || RANGE.test(v)) ? JSON.stringify(v) : valueText(v));
 
 export function matchText(m: any): string {
-  if (!m) return ''; if ('eq' in m) return one(m.eq);
+  if (!m || typeof m !== 'object') return ''; if ('eq' in m) return one(m.eq);
   for (const k of Object.keys(SIGN)) if (k in m) return `${SIGN[k]} ${m[k]}`;
   if (Array.isArray(m.btw)) return `${m.btw[0]} to ${m.btw[1]}`; if (Array.isArray(m.in)) return m.in.map(one).join(', ');
   return '';
@@ -33,7 +33,7 @@ export function readMatch(text: string, codes = false): any | null {
 }
 
 function inBand(value: any, m: any): boolean {
-  if (!m) return false; if ('eq' in m) return value === m.eq;
+  if (!m || typeof m !== 'object') return false; if ('eq' in m) return value === m.eq;
   if ('lt' in m) return Number(value) < Number(m.lt); if ('lte' in m) return Number(value) <= Number(m.lte);
   if ('gt' in m) return Number(value) > Number(m.gt); if ('gte' in m) return Number(value) >= Number(m.gte);
   if (Array.isArray(m.btw)) return Number(value) >= Number(m.btw[0]) && Number(value) <= Number(m.btw[1]);

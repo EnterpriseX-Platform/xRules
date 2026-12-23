@@ -123,7 +123,7 @@ function runScorecard(def: any, input: any): any {
   return { score, decision };
 }
 function matchBand(value: any, m: any): boolean {
-  if (!m) return false;
+  if (!m || typeof m !== 'object') return false;
   if ('eq'  in m) return value === m.eq;
   if ('lt'  in m) return Number(value) <  Number(m.lt);
   if ('lte' in m) return Number(value) <= Number(m.lte);

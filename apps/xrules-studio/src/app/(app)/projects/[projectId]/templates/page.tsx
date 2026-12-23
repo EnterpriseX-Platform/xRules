@@ -74,7 +74,7 @@ export default function TemplatesPage() {
             <div className="flex items-center justify-between border-t border-border/50 pt-3 mt-auto">
               <span className="font-mono text-[10px] text-subtle">{Object.keys(tpl.inputSchema?.properties || {}).length} inputs · {Object.keys(tpl.outputSchema?.properties || {}).length} outputs</span>
               {mayAdd && <button
-                className="h-8 px-3 text-[13px] border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white inline-flex items-center gap-1"
+                className="h-8 px-3 text-[13px] border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] inline-flex items-center gap-1"
                 onClick={() => useTemplate.mutate(tpl)}
                 disabled={useTemplate.isPending}
               >

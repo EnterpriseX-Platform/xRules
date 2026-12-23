@@ -143,7 +143,7 @@ export function Dashboard({ projectId, initial, embedded, onSaved, runs, version
         {mayKeep && <div className="fb-seg db-noprint"><button className={!edit ? 'on' : ''} onClick={() => { setEdit(false); setSel(-1); }}>View</button><button className={edit ? 'on' : ''} onClick={() => setEdit(true)}>Edit</button></div>}
         {edit ? <>
           {d.id && !d.starter && <button className="btn-s" onClick={() => save(true)}>Save as new</button>}
-          <button className="h-10 px-4 bg-[#0f62fe] text-white text-[14px] disabled:opacity-40" disabled={!dirty && !d.starter && !!d.id} onClick={() => save(false)}>Save</button>
+          <button className="h-9 rounded px-3.5 bg-[#0f62fe] text-white text-[13px] disabled:opacity-40" disabled={!dirty && !d.starter && !!d.id} onClick={() => save(false)}>Save</button>
         </> : <span className="db-noprint pe-row">
           <button className="btn-s" onClick={() => window.print()}>PDF</button>
           <button className="btn-s" onClick={exportXlsx}>Excel</button>

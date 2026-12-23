@@ -59,7 +59,7 @@ export default function AdaptivePage() {
       })()}
       {err && <div className="mb-4"><Notice kind="error">{String(err.message || err)}</Notice></div>}
       {turn.dialog}
-      {listed && !(list as any[]).length && <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">No adaptive models yet. An offer set makes one for each offer that learns from its outcomes<Link href={`/p/${projectId}/offers`} className="mt-3 h-10 pl-4 pr-8 w-fit flex items-center border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white hover:no-underline">Open offers</Link></div>}
+      {listed && !(list as any[]).length && <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">No adaptive models yet. An offer set makes one for each offer that learns from its outcomes<Link href={`/p/${projectId}/offers`} className="mt-3 h-9 rounded px-3.5 w-fit flex items-center border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">Open offers</Link></div>}
       {taking && m && <Modal title={`Take a snapshot of ${m.name}`} onClose={() => setTaking(false)} onSubmit={() => snap.mutate()} submitLabel="Take snapshot" submitDisabled={snap.isPending} error={snap.error ? String((snap.error as any).message) : null}>
         <Input id="ad-note" label="Note for Model Validation" value={note} onChange={setNote} />
       </Modal>}

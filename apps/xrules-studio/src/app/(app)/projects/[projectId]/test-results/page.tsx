@@ -31,7 +31,7 @@ export default function TestResultsPage() {
         <GroupedList listKey="tests" groupDefault="status" closedGroups={['Passing']} isLoading={!isFetched} activeId={sel?.id}
           rows={list.map(r => ({ ...r, product: r.targetType === 'topic' ? r.name : null, status: r.failed ? 'Failing' : 'Passing', updatedAt: r.createdAt, tags: [r.targetType === 'rule' ? 'Rule' : 'Product'] }))}
           emptyText={kind || every ? 'No runs match' : 'No runs yet. A run is kept each time the cases of a rule or product are run.'}
-          emptyCta={kind ? <Btn kind="tertiary" onClick={() => at.set({ kind: null })}>Show rules and products</Btn> : oneProject ? <Link href={`/p/${projectId}/topics`} className="h-10 px-4 inline-flex items-center text-[14px] border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white hover:no-underline">Open products</Link> : undefined}
+          emptyCta={kind ? <Btn kind="tertiary" onClick={() => at.set({ kind: null })}>Show rules and products</Btn> : oneProject ? <Link href={`/p/${projectId}/topics`} className="h-9 rounded px-3.5 inline-flex items-center text-[13px] border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">Open products</Link> : undefined}
           onRowClick={(r: any) => at.set({ open: every ? r.id : targetKey(r) })}
           primary={<>
             <button type="button" role="switch" aria-checked={every} onClick={() => at.set({ every: every ? null : '1', open: null })} className="px-3 flex items-center gap-2 text-[14px] hover:bg-[#e8e8e8] whitespace-nowrap">

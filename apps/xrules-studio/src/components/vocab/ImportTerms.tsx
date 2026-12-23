@@ -32,7 +32,7 @@ export function ImportTerms({ projectId, known, onClose }: { projectId: string; 
   const set = (i: number, p: Partial<Proposed>) => setRows(rs => rs!.map((r, k) => (k === i ? { ...r, ...p } : r)));
   const dup = new Set(picked.map(r => r.term.trim().toLowerCase()).filter((t, i, a) => a.indexOf(t) !== i));
   const taken = picked.filter(r => known.some(k => k.term.toLowerCase() === r.term.trim().toLowerCase() && k.path !== r.path)).map(r => r.term.trim());
-  const th = 'h-10 px-3 text-left text-[12px] font-semibold bg-[#e0e0e0] whitespace-nowrap';
+  const th = 'h-10 px-3 text-left text-[12px] font-semibold whitespace-nowrap';
   const td = 'px-3 h-11 border-b border-[#e0e0e0] align-middle';
 
   return (

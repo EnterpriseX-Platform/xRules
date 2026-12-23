@@ -30,7 +30,7 @@ export function GoLive({ targetType, targetId, reviewState, onPublish, publishin
       invalidate.forEach(k => qc.invalidateQueries({ queryKey: k })); afterGoLive(qc, r?.projectId); },
   });
   const state = String(reviewState || '').toUpperCase();
-  const btn = 'h-10 px-4 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] whitespace-nowrap disabled:bg-[#c6c6c6] flex items-center gap-2';
+  const btn = 'h-9 rounded px-3.5 text-[13px] bg-[#0f62fe] text-white hover:bg-[#0353e9] whitespace-nowrap disabled:bg-[#c6c6c6] flex items-center gap-2';
 
   if (!required) return <button type="button" className={btn} disabled={disabled || publishing} onClick={onPublish}>{publishLabel}</button>;
   if (state === 'PENDING') return (

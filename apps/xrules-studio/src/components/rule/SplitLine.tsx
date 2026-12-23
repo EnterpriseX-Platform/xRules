@@ -37,7 +37,7 @@ export function SplitLine({ table, name, label, words = [], onChange, readOnly }
         <span>always gets the same side.</span>
       </div>
       <table className="text-[14px] tabular-nums">
-        <thead><tr className="bg-[#e0e0e0]"><th className={th}>Side</th><th className={th}>Share (%)</th>{extra.map(w => <th key={w} className={th}>{label(w)}</th>)}<th className={th}></th></tr></thead>
+        <thead><tr className=""><th className={th}>Side</th><th className={th}>Share (%)</th>{extra.map(w => <th key={w} className={th}>{label(w)}</th>)}<th className={th}></th></tr></thead>
         <tbody>
           {arms.map((a, i) => (
             <tr key={a.id || i} className="border-b border-[#e0e0e0]">

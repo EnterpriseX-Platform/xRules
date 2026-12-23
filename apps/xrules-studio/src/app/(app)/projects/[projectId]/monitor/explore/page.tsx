@@ -144,7 +144,7 @@ function AddFilter({ labels, show, onAdd }: { labels: any; show: (k: string, v: 
     <div className="relative" ref={ref}>
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="h-10 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]">Add filter</button>
       {open && (
-        <div className="absolute right-0 z-40 mt-1 bg-white border border-[#e0e0e0] shadow-[0_2px_6px_rgba(0,0,0,.2)] w-[420px] p-3 space-y-2">
+        <div className="pop absolute right-0 z-40 mt-1 bg-white w-[420px] p-3 space-y-2">
           <div className="grid grid-cols-[1fr_120px] gap-2">
             <div className="min-w-0"><label htmlFor="ex-field" className="sr-only">Field: {KEYS.find(k => k.key === key)?.label}</label><Dropdown id="ex-field" value={key} onChange={setKey} options={KEYS.map(k => ({ value: k.key, label: k.label }))} /></div>
             <div><label htmlFor="ex-is" className="sr-only">Condition: {neg ? 'is not' : 'is'}</label><Dropdown id="ex-is" value={neg ? '!=' : '='} onChange={v => setNeg(v === '!=')} options={[{ value: '=', label: 'is' }, { value: '!=', label: 'is not' }]} /></div>

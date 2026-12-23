@@ -42,7 +42,7 @@ export default function EvidencePackPage() {
       </div>
       {(error || err) && <div className="mb-4"><Notice kind="error">{String((error as any)?.message || err)}</Notice></div>}
       {pack && <>
-        <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-px bg-[#e0e0e0] mb-6">
+        <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-px bg-[#e0e0e0] rounded-lg border border-[#e0e0e0] overflow-hidden mb-6">
           {[['Changes', s.changes], ['Approved', s.approved], ['Releases', s.releases], ['Rollbacks', s.rollbacks], ['Break-glass', s.breakGlass], ['Decisions', s.decisions], ['Models validated', `${s.validated} of ${s.models}`], ['Alerts', s.alerts]].map(([k, v]) => (
             <div key={k as string} className="bg-white px-4 py-3"><div className="text-[12px] text-[#525252]">{k}</div><div className="text-[20px] tabular-nums">{typeof v === 'number' ? n0(v) : v}</div></div>))}
         </div>

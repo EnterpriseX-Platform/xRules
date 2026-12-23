@@ -24,7 +24,7 @@ export type SCase = { id: string; name: string; input: any; scope: 'rule' | 'top
 type Label = (k: string) => string;
 const vName = (v: Ver | '', live?: number) => (v === '' ? 'None' : v === 'draft' ? 'Draft' : v === live ? `Live v${v}` : `v${v}`);
 const cell = 'px-4 h-10 border-b border-[#e0e0e0] truncate';
-const th = 'h-10 px-4 text-left font-semibold bg-[#e0e0e0] truncate';
+const th = 'h-10 px-4 text-left font-semibold truncate';
 
 /** A dropdown with its name in front, on one line of the toolbar. */
 const Pick = ({ id, name, w, children }: { id: string; name: string; w: string; children: React.ReactNode }) => (
@@ -86,7 +86,7 @@ function Baseline({ projectId, topic, saved, label, headSlot, bar, onSaveBaselin
                 {figure('Total credit line, approved', money(r.before.totalApprovedLine), money(r.after.totalApprovedLine), delta(r.before.totalApprovedLine, r.after.totalApprovedLine))}
                 {outcomes.map(o => figure(o, r.before.outcomes[o] || 0, r.after.outcomes[o] || 0, delta(r.before.outcomes[o] || 0, r.after.outcomes[o] || 0, String)))}
               </Table>}>
-          <div className="bg-white"><TableBox label="Cases that changed"><table className="w-full table-fixed text-[14px]">
+          <div className="list-box"><TableBox label="Cases that changed"><table className="w-full table-fixed text-[14px]">
             <thead><tr><th className={th} style={{ width: '24%' }}>Case</th><th className={th} style={{ width: '20%' }}>Baseline</th><th className={th} style={{ width: '20%' }}>Now</th><th className={th}>Why</th></tr></thead>
             <tbody>
               {r.changed.map((c: any) => { const why = (c.why || []).map((w: any) => `${w.step}: ${whyParts(w, label).join(', ')}`); return (
@@ -184,7 +184,7 @@ function OwnRow({ fields, own, label }: { fields: Field[]; own: TryOwnState; lab
   return (
     <div className="mb-4 overflow-x-auto border border-[#e0e0e0] bg-white" tabIndex={0} role="group" aria-label="Your own values">
       <table className="border-collapse text-[14px] min-w-full">
-        <thead><tr>{fields.map(f => <th key={f.name} className="h-10 px-2 text-left font-semibold bg-[#e0e0e0] whitespace-nowrap" title={f.name}>{label(f.name)}</th>)}</tr></thead>
+        <thead><tr>{fields.map(f => <th key={f.name} className="h-10 px-2 text-left font-semibold whitespace-nowrap" title={f.name}>{label(f.name)}</th>)}</tr></thead>
         <tbody><tr>{fields.map(f => <td key={f.name} className="p-0 border-r border-[#e0e0e0] last:border-r-0">
           <FmtInput className="h-10 w-full min-w-[110px] px-2 bg-transparent text-[14px] text-right tabular-nums outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2" size={1} aria-label={label(f.name)} value={toText(readPath(own.value, f.name))} onChange={t => own.set(setPath(own.value, f.name, t === '' ? undefined : fromText(t, f.type)))} />
         </td>)}</tr></tbody>
@@ -224,7 +224,7 @@ function Rows({ res, live, label, rows, total, count, what, sel, onSel }: { res:
         <div><Fold title={`all values on ${vName(res.b, live)}`}><ValueRows label={label} rows={answerRows(open.b)} /></Fold>
           <Fold title="the input"><ValueRows label={label} rows={leafPaths(open.input).map(p => [p, readPath(open.input, p)])} /></Fold></div>
       </div>}>
-        <div className="bg-white"><TableBox label={what}><table className="w-full table-fixed text-[14px]">
+        <div className="list-box"><TableBox label={what}><table className="w-full table-fixed text-[14px]">
           <thead><tr><th className={th} style={{ width: '26%' }}>{what === 'cases' ? 'Case' : 'Call'}</th>{two && <th className={th}>{vName(res.a, live)}</th>}<th className={th}>{vName(res.b, live)}</th>{judged && <th className={th} style={{ width: 96 }}>Result</th>}</tr></thead>
           <tbody>{list.map(x => (
             <tr key={x.id} aria-current={sel === x.id ? 'true' : undefined} onClick={() => onSel(sel === x.id ? null : x.id)} className={`cursor-pointer ${sel === x.id ? 'bg-[#e0e0e0]' : 'hover:bg-[#e8e8e8]'}`}>

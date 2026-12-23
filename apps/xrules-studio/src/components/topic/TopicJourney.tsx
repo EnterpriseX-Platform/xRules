@@ -91,7 +91,7 @@ export function NextBar({ step, onPick, stage }: { step: JourneyStep; onPick: (s
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-6 pt-4 border-t border-[#e0e0e0]">
       {prev && <button type="button" className="h-10 px-4 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => onPick(prev.id)}>Back: {prev.label}</button>}
       <div className="flex-1 min-w-[200px]"><StepMissing step={step} stage={stage} /></div>
-      {next && <button type="button" data-kind="primary" className="h-10 pl-4 pr-8 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9]" onClick={() => onPick(next.id)}>Next: {next.label}</button>}
+      {next && <button type="button" data-kind="primary" className="h-9 rounded px-3.5 text-[13px] bg-[#0f62fe] text-white hover:bg-[#0353e9]" onClick={() => onPick(next.id)}>Next: {next.label}</button>}
     </div>
   );
 }
@@ -160,7 +160,7 @@ export function DataStep({ projectId, topic, canWrite }: { projectId: string; to
         <div className="px-4 py-2 border-b border-[#e0e0e0]"><input aria-label="Find data" placeholder="Find data" value={q} onChange={e => { setQ(e.target.value); setPage(0); }}
           className="h-10 w-full max-w-[360px] bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2" /></div>
         <table className="w-full text-[14px]">
-          <thead><tr className="bg-[#e0e0e0]"><th className="text-left font-semibold px-4 h-10">Data</th><th className="text-left font-semibold px-4 h-10 w-[140px]">Type</th><th className="text-left font-semibold px-4 h-10">Read by rules</th></tr></thead>
+          <thead><tr className=""><th className="text-left font-semibold px-4 h-10">Data</th><th className="text-left font-semibold px-4 h-10 w-[140px]">Type</th><th className="text-left font-semibold px-4 h-10">Read by rules</th></tr></thead>
           <tbody>{shown.slice(page * PAGE, page * PAGE + PAGE).map(w => { const t = term(w.name); return (
             <tr key={w.id} className="border-b border-[#e0e0e0]">
               <td className="px-4 py-2" title={t?.path}>{t ? label(t.path) : label(w.name)}{w.requested && <span className="text-[13px] text-[#6f6f6f]"> · asked from IT</span>}</td>
@@ -200,7 +200,7 @@ export function ReasonsStep({ projectId, topic, settings, canWrite }: { projectI
           <H right={<Link href={`/p/${projectId}/vocabulary/reasons`} className="text-[14px]">{mayReasons ? 'Edit reasons' : 'All reasons'}</Link>}>Reasons · {list.length}</H>
           <div className="bg-white border border-[#e0e0e0]">
             <table className="w-full text-[14px]">
-              <thead><tr className="bg-[#e0e0e0]"><th className="text-left font-semibold px-4 h-10 w-[90px]">Reason</th><th className="text-left font-semibold px-4 h-10">Text</th><th className="text-left font-semibold px-4 h-10 w-[110px]">Outcome</th><th className="text-left font-semibold px-4 h-10 w-[150px]">In this product</th></tr></thead>
+              <thead><tr className=""><th className="text-left font-semibold px-4 h-10 w-[90px]">Reason</th><th className="text-left font-semibold px-4 h-10">Text</th><th className="text-left font-semibold px-4 h-10 w-[110px]">Outcome</th><th className="text-left font-semibold px-4 h-10 w-[150px]">In this product</th></tr></thead>
               <tbody>{shown.map(r => (
                 <tr key={r.id || r.code} className="border-b border-[#e0e0e0]">
                   <td className="px-4 py-2 tabular-nums">{r.code}</td><td className="px-4 py-2">{r.text}</td><td className="px-4 py-2">{r.outcome}</td>
@@ -238,7 +238,7 @@ export function OutcomesTable({ topic, reasons, canWrite }: { topic: any; reason
       <H>Outcomes · {cur.filter(r => !r._removed).length}</H>
       <div className="bg-white border border-[#e0e0e0]">
         <table className="w-full text-[14px]">
-          <thead><tr className="bg-[#e0e0e0]"><th className="text-left font-semibold px-4 h-10 w-[64px]">Order</th><th className="text-left font-semibold px-4 h-10 w-[170px]">Outcome</th><th className="text-left font-semibold px-4 h-10 w-[190px]">Sent as</th><th className="text-left font-semibold px-4 h-10">Reasons that lead to it</th>{canWrite && <th className="w-[150px]" />}</tr></thead>
+          <thead><tr className=""><th className="text-left font-semibold px-4 h-10 w-[64px]">Order</th><th className="text-left font-semibold px-4 h-10 w-[170px]">Outcome</th><th className="text-left font-semibold px-4 h-10 w-[190px]">Sent as</th><th className="text-left font-semibold px-4 h-10">Reasons that lead to it</th>{canWrite && <th className="w-[150px]" />}</tr></thead>
           <tbody>{cur.map((r, i) => { const rs = leadsTo(r.name); const own = rs.filter(x => x.result && x.result !== (r.sentAs || r.name));
             return (
               <tr key={i} className={`border-b border-[#e0e0e0] align-top ${r._removed ? 'text-[#8d8d8d] [&>td:not(:last-child)]:line-through' : ''}`}>
@@ -257,7 +257,7 @@ export function OutcomesTable({ topic, reasons, canWrite }: { topic: any; reason
         {canWrite && <div className="flex items-center gap-2 px-4 py-2">
           <button type="button" className="h-8 text-[14px] text-[#0f62fe] hover:underline" onClick={() => setRows([...cur, { name: '', sentAs: null, priority: cur.length + 1 }])}>Add outcome</button>
           <span className="flex-1" />
-          {dirty && <button type="button" disabled={save.isPending} className="h-10 pl-4 pr-8 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:opacity-40" onClick={() => save.mutate()}>{save.isPending ? 'Saving' : 'Save outcomes'}</button>}
+          {dirty && <button type="button" disabled={save.isPending} className="h-9 rounded px-3.5 text-[13px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:opacity-40" onClick={() => save.mutate()}>{save.isPending ? 'Saving' : 'Save outcomes'}</button>}
           {rows && <button type="button" className="h-10 px-4 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setRows(null)}>Cancel</button>}
         </div>}
       </div>
@@ -282,7 +282,7 @@ export function StepsStep({ topic, canWrite, settings, onOpenRules }: { topic: a
                   ? <form className="flex-1 flex items-center gap-2 py-1" onSubmit={e => { e.preventDefault(); if (ren.name.trim()) s.rename(st.id, ren.name.trim()); setRen(null); }}>
                       <input autoFocus aria-label="Step name" value={ren.name} onChange={e => setRen({ id: st.id, name: e.target.value })} onKeyDown={e => { if (e.key === 'Escape') setRen(null); }}
                         className="h-10 flex-1 bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" />
-                      <button type="submit" className="h-10 px-4 text-[14px] bg-[#0f62fe] text-white">Save</button></form>
+                      <button type="submit" className="h-9 rounded px-3.5 text-[13px] bg-[#0f62fe] text-white">Save</button></form>
                   : <button type="button" className="flex-1 min-w-0 text-left text-[15px] text-[#161616] hover:underline" disabled={!canWrite} onClick={() => setRen({ id: st.id, name: st.name })}>{st.name}</button>}
                 <span className="text-[13px] text-[#525252] whitespace-nowrap">{stageCounts(st, ds)}</span>
                 {canWrite && <span className="inline-flex">

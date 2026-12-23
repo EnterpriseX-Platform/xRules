@@ -43,7 +43,7 @@ export default function SignupPage() {
         <Input id="signup-email" label="E-mail" type="email" autoComplete="username" value={email} onChange={setEmail} />
         <Input id="signup-password" label="Password, 8 characters or more" type="password" autoComplete="new-password" value={password} onChange={setPassword} />
         {error && <SignInError>{error}</SignInError>}
-        <Btn type="submit" disabled={loading || missing} className="w-full !h-12 !mt-6">Create account</Btn>
+        <Btn type="submit" disabled={loading || missing} className="w-full !h-10 !mt-6">Create account</Btn>
       </form>
       <div className="text-[14px] text-[#525252]">Already have an account? <Link href="/login" className="text-[#0f62fe] hover:underline">Sign in</Link></div>
     </SignInFrame>

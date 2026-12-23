@@ -32,13 +32,13 @@ export function Notifications() {
   const said = [waiting && `${waiting} waiting for you`, news && `${news} new`].filter(Boolean).join(', ');
   const markSeen = () => { try { localStorage.setItem(SEEN, JSON.stringify(items.map(i => i.id).slice(0, 500))); } catch {} };
   return (
-    <div ref={ref} className="relative h-full">
+    <div ref={ref} className="relative shrink-0 mr-2">
       <button type="button" aria-label={`Notifications${said ? `, ${said}` : ''}`} title={said || undefined} aria-expanded={open} onClick={() => { setOpen(o => !o); if (!open) markSeen(); }}
-        className="h-12 px-3 flex items-center gap-1 text-white hover:bg-[#262626]">
+        className="h-9 min-w-9 px-2 flex items-center justify-center gap-1.5 rounded-full border border-[#e0e0e0] text-[#525252] hover:bg-[#f4f4f4] hover:text-[#161616]">
         <svg viewBox="0 0 32 32" width="20" height="20" fill="currentColor" aria-hidden><path d="M28.7 19.3L26 16.6V13a10 10 0 00-9-9.9V1h-2v2.1A10 10 0 006 13v3.6l-2.7 2.7A1 1 0 003 20v3a1 1 0 001 1h7v.8a5.2 5.2 0 004.5 5.2A5 5 0 0021 25v-1h7a1 1 0 001-1v-3a1 1 0 00-.3-.7zM19 25a3 3 0 01-6 0v-1h6zm8-3H5v-1.6l2.7-2.7A1 1 0 008 17v-4a8 8 0 0116 0v4a1 1 0 00.3.7l2.7 2.7z"/></svg>
         {said && <span className="text-[12px] tabular-nums">{[waiting || '', news ? 'new' : ''].filter(Boolean).join(' · ')}</span>}
       </button>
-      {open && <div className="absolute right-0 top-12 z-50 w-[360px] bg-white text-[#161616] shadow-[0_2px_6px_rgba(0,0,0,0.3)] max-h-[70vh] overflow-auto">
+      {open && <div className="pop absolute right-0 top-11 z-50 w-[360px] max-w-[calc(100vw-16px)] bg-white text-[#161616] max-h-[70vh] overflow-auto">
         <div className="h-10 px-4 flex items-center text-[14px] font-semibold border-b border-[#e0e0e0]">Notifications</div>
         {!items.length && <div className="px-4 py-5 text-[14px] text-[#525252]">Nothing new</div>}
         {items.map(i => <Link key={i.id} prefetch={false} href={i.href} onClick={() => setOpen(false)} className="block px-4 py-3 border-b border-[#e0e0e0] text-[14px] text-[#161616] hover:bg-[#e8e8e8] hover:no-underline">{i.text}{i.at && <span className="block text-[12px] text-[#6f6f6f]">{new Date(i.at).toLocaleString()}</span>}</Link>)}

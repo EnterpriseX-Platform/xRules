@@ -62,14 +62,14 @@ export function RuleList({ projectId, topic, groups, cases, now, label, q, faili
       { label: cur ? 'Move to another step' : 'Put in a step', hidden: !st.stages.some(s => s.id !== cur?.id), onClick: () => setAsk({ what: 'move', id: d.id, name: d.name }) },
       { label: 'Take out of the step', hidden: !cur, disabled: st.save.isPending, onClick: () => st.takeOut(d.id) }] as MenuItem[])]; };
 
-  const cell = 'px-4 h-10 border-b border-[#e0e0e0] truncate'; const th = 'h-10 px-4 text-left font-semibold bg-[#e0e0e0] truncate';
+  const cell = 'px-4 h-10 border-b border-[#e0e0e0] truncate'; const th = 'h-10 px-4 text-left font-semibold truncate';
   const casesText = (c?: RuleCases) => !c ? '' : c.broken !== undefined ? <span className="text-[#da1e28]">{c.broken ? `Error in line ${c.broken}` : 'Cannot run'}</span> : !c.total ? '—' : c.fail ? <span className="text-[#da1e28]">{c.fail} of {c.total} fail</span> : `${c.total} pass`;
   return (
     <div ref={box}>
       <div role="status" className="sr-only">{q.trim() ? `${lines} line${lines === 1 ? '' : 's'} in ${rules} rule${rules === 1 ? '' : 's'}` : failing ? `${rules} rule${rules === 1 ? '' : 's'} with failing cases` : ''}</div>
-      <div className="bg-white"><TableBox label="Rules">
-        <table className="w-full min-w-[640px] table-fixed text-[14px] tabular-nums">
-          <thead><tr><th scope="col" className={th}>Name</th><th scope="col" className={`${th} w-[20%]`}>Gives</th><th scope="col" className={`${th} w-[72px] !text-right !pl-0`}>Lines</th><th scope="col" className={`${th} w-[108px]`}>Cases</th><th scope="col" className={`${th} w-[200px]`}>State</th><th scope="col" className="w-12 h-10 bg-[#e0e0e0]"><span className="sr-only">Actions</span></th></tr></thead>
+      <div className="list-box"><TableBox label="Rules">
+        <table className="w-full min-w-[760px] table-fixed text-[14px] tabular-nums">
+          <thead><tr><th scope="col" className={th}>Name</th><th scope="col" className={`${th} w-[20%]`}>Gives</th><th scope="col" className={`${th} w-[72px] !text-right !pl-0`}>Lines</th><th scope="col" className={`${th} w-[108px]`}>Cases</th><th scope="col" className={`${th} w-[200px]`}>State</th><th scope="col" className="w-12 h-10"><span className="sr-only">Actions</span></th></tr></thead>
           {shown.map(({ g, boxes }) => { const menu = stepMenu(g); return (
             <tbody key={g.stageId || g.title}>
               <tr className="bg-[#f4f4f4]">

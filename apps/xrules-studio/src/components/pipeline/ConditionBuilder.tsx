@@ -77,7 +77,7 @@ export function ConditionBuilder({ value, onChange, fields = [] }: { value: stri
               <div className="flex gap-1 py-1">
                 {(['&&', '||'] as const).map(j => (
                   <button key={j} type="button" onClick={() => push({ ...state, join: j })}
-                    className={`h-6 px-2 text-[12px] border ${state.join === j ? 'bg-[#161616] text-white border-[#161616]' : 'border-[#c6c6c6] text-[#525252] hover:bg-[#f4f4f4]'}`}>
+                    className={`h-6 px-2 text-[12px] border ${state.join === j ? 'bg-[#edf5ff] text-[#0043ce] font-semibold border-[#a6c8ff]' : 'border-[#c6c6c6] text-[#525252] hover:bg-[#f4f4f4]'}`}>
                     {j === '&&' ? 'and' : 'or'}
                   </button>
                 ))}

@@ -44,7 +44,7 @@ export type TryOwnState = ReturnType<typeof useTryOwn>;
 export function TryOwnButtons({ own }: { own: TryOwnState }) {
   return <>
     {Object.keys(own.value).length > 0 && <button type="button" className="h-8 px-2 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => own.set({})}>Clear</button>}
-    <button type="button" disabled={own.running} onClick={own.run} className="h-8 px-4 text-[14px] border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white disabled:opacity-40">{own.running ? 'Running' : 'Run'}</button>
+    <button type="button" disabled={own.running} onClick={own.run} className="h-8 px-4 text-[14px] border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] disabled:opacity-40">{own.running ? 'Running' : 'Run'}</button>
   </>;
 }
 

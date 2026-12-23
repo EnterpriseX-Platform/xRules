@@ -85,10 +85,10 @@ export function TopicTestsLine({ projectId, topicId, runKey, staleSince, canWrit
         {list.length > 0 && <button type="button" disabled={running} className="h-8 min-w-[76px] px-2 text-[#0f62fe] hover:bg-[#e8e8e8] disabled:text-[#525252] text-left" onClick={run}>{running ? 'Running…' : 'Run'}</button>}
       </span>
       {open && (
-        <div role="dialog" aria-label="Case results" className="fixed top-12 right-0 bottom-0 z-40 w-[480px] max-w-full bg-white border-l border-[#e0e0e0] shadow-[-2px_0_6px_rgba(0,0,0,.15)] flex flex-col">
+        <div role="dialog" aria-label="Case results" className="fixed top-14 right-0 bottom-0 z-40 w-[480px] max-w-full bg-white border-l border-[#e0e0e0] shadow-[-2px_0_6px_rgba(0,0,0,.15)] flex flex-col">
           <div className="flex items-center gap-2 pl-4 pr-1 h-12 border-b border-[#e0e0e0] shrink-0">
             <h2 className="m-0 flex-1 text-[16px] text-[#161616]">{focus && onlyBox ? `Cases where ${focus.name} applied` : 'Case results'}</h2>
-            {focus && <button type="button" aria-pressed={onlyBox} className={`h-8 px-2 text-[13px] ${onlyBox ? 'bg-[#161616] text-white' : 'text-[#0f62fe] hover:bg-[#e8e8e8]'}`} onClick={() => setOnlyBox(x => !x)}>Only {focus.name}</button>}
+            {focus && <button type="button" aria-pressed={onlyBox} className={`h-8 px-2 text-[13px] ${onlyBox ? 'bg-[#edf5ff] text-[#0043ce] font-semibold' : 'text-[#0f62fe] hover:bg-[#e8e8e8]'}`} onClick={() => setOnlyBox(x => !x)}>Only {focus.name}</button>}
             <button type="button" aria-label="Close case results" className="h-10 w-10 flex items-center justify-center text-[#525252] hover:bg-[#e8e8e8]" onClick={() => setOpen(false)}><X className="h-4 w-4" /></button>
           </div>
           <div className="flex-1 overflow-y-auto">
@@ -159,13 +159,13 @@ export function TopicTests({ projectId, topicId, canWrite = true, outputs, onlyR
   const detail = selCase && <CaseDetail projectId={projectId} topicId={topicId} c={selCase} label={label} decisions={decisions} />;
 
   const cols = (canWrite ? 1 : 0) + 4 + inputKeys.length;
-  const th = 'h-10 px-4 text-left font-semibold bg-[#e0e0e0] truncate';
+  const th = 'h-10 px-4 text-left font-semibold truncate';
   const table = (
-    <div className="bg-white" style={pickedLive.length ? { ['--bar-h' as any]: '48px' } : undefined}>
+    <div className="list-box" style={pickedLive.length ? { ['--bar-h' as any]: '48px' } : undefined}>
       <BulkBar count={pickedLive.length} onCancel={() => setPicked(new Set())} actions={[{ label: 'Remove', disabled: bulk.busy, onClick: () => { bulk.removeMany(pickedLive); setPicked(new Set()); } }]} />
       <TableBox label="Cases"><table className="w-full table-fixed text-[14px]">
         <thead><tr>
-          {canWrite && <th className="w-12 px-4 h-10 bg-[#e0e0e0]"><Tick aria-label="Select all test cases" checked={allPicked} indeterminate={pickedLive.length > 0 && !allPicked} onSet={on => setPicked(on ? new Set(live.map(c => c.id)) : new Set())} /></th>}
+          {canWrite && <th className="w-12 px-4 h-10"><Tick aria-label="Select all test cases" checked={allPicked} indeterminate={pickedLive.length > 0 && !allPicked} onSet={on => setPicked(on ? new Set(live.map(c => c.id)) : new Set())} /></th>}
           <th className={th} style={{ width: inputKeys.length ? '26%' : '32%' }}>Case</th><th className={th} style={{ width: inputKeys.length ? '22%' : '28%' }}>Failing value</th><th className={th}>Expected</th><th className={th}>Got</th>
           {inputKeys.map(k => <th key={k} className={th} title={k}>{label(k)}</th>)}
         </tr></thead>

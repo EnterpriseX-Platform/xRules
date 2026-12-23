@@ -48,7 +48,7 @@ function WordPick({ value, create, head, options, onChange }: { value: string; c
           if (e.key === 'Enter' && open) { e.preventDefault(); e.stopPropagation(); pick(items[hi] || items[0]); }
         }} />
       {open && at && (
-        <div role="listbox" className="fixed z-[60] bg-white border border-[#e0e0e0] max-h-64 overflow-y-auto shadow-[0_2px_6px_rgba(0,0,0,.2)]" style={{ left: at.left, top: at.top, width: at.width }}>
+        <div role="listbox" className="pop fixed z-[60] bg-white max-h-64 overflow-y-auto" style={{ left: at.left, top: at.top, width: at.width }}>
           {items.map((it, i) => (
             <button key={(it.create ? '+' : '') + it.path} type="button" role="option" aria-selected={i === hi} onMouseDown={e => { e.preventDefault(); pick(it); }}
               className={`w-full px-3 h-9 text-left text-[14px] truncate ${i === hi ? 'bg-[#e8e8e8]' : 'hover:bg-[#e8e8e8]'} ${it.create ? 'text-[#0f62fe]' : ''}`}>{it.label}</button>
@@ -139,7 +139,7 @@ export function CaseImport({ projectId, topicId, outputs = [], onClose }: { proj
   // only the columns that did not match surely are asked about; "Change" opens every column
   const [allCols, setAllCols] = useState(false);
   const ask = cols.filter(c => c.role !== 'name' && (c.conf !== 'sure' || !c.path));
-  const th = 'h-10 px-3 text-left text-[12px] font-semibold bg-[#e0e0e0] whitespace-nowrap';
+  const th = 'h-10 px-3 text-left text-[12px] font-semibold whitespace-nowrap';
   const td = 'px-3 h-11 border-b border-[#e0e0e0] align-middle';
 
   return (
@@ -170,7 +170,7 @@ export function CaseImport({ projectId, topicId, outputs = [], onClose }: { proj
                   <td className={`${td} text-[#525252] truncate max-w-[180px]`}>{String(rows[0]?.[i] ?? '')}</td>
                   <td className={`${td} whitespace-nowrap`}><div role="radiogroup" aria-label={`${c.head} is`} className="inline-flex border border-[#8d8d8d]">{ROLES.map(o => (
                     <button key={o.value} type="button" role="radio" aria-checked={c.role === o.value} onClick={() => set(i, { role: o.value, ...((o.value === 'input' || o.value === 'expected') && !c.path ? { path: pathFor(c.head), create: true } : {}) })}
-                      className={`h-8 px-2 text-[13px] ${c.role === o.value ? 'bg-[#393939] text-white' : 'text-[#161616] hover:bg-[#e8e8e8]'}`}>{o.label}</button>))}</div></td>
+                      className={`h-8 px-2 text-[13px] ${c.role === o.value ? 'bg-[#edf5ff] text-[#0043ce] font-semibold' : 'text-[#161616] hover:bg-[#f4f4f4]'}`}>{o.label}</button>))}</div></td>
                   <td className={`${td} w-[280px]`}>{c.role === 'input' || c.role === 'expected' ? <WordPick value={c.path} create={c.create} head={c.head} options={opts} onChange={p => set(i, { path: p.path, create: !!p.create })} /> : null}</td>
                 </tr>
               ))}</tbody>

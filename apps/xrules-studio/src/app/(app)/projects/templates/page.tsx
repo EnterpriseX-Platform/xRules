@@ -24,7 +24,7 @@ export default function TemplateGallery() {
     <PageContent>
       <PageHead title="Start from a template" actions={<Link href="/projects/import" className="h-10 px-4 inline-flex items-center text-[14px] text-[#0f62fe] hover:underline">Import rules</Link>} />
       {err && <div className="mb-4"><Notice kind="error">{err}</Notice></div>}
-      <div className="grid gap-px bg-[#e0e0e0] border border-[#e0e0e0]" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))' }}>
+      <div className="tiles" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))' }}>
         {list.map(t => {
           const m = made[t.key]; const busy = create.isPending && create.variables === t.key;
           return (

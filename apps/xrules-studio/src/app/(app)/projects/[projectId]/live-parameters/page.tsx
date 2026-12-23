@@ -45,7 +45,7 @@ export default function LiveParametersPage() {
   const at = useSearchParams(); const router = useRouter(); const tab = ['requests', 'history'].includes(at?.get('tab') || '') ? at!.get('tab')! : 'values';
   const waiting = (data?.requests || []).filter((r: any) => r.status === 'PENDING').length;
   const proposes = tunable.length > 0 && products.some(p => mayPropose(p));
-  const cell = 'px-4 h-10 text-left text-[14px] font-semibold bg-[#e0e0e0] whitespace-nowrap';
+  const cell = 'px-4 h-10 text-left text-[14px] font-semibold whitespace-nowrap';
   /** who, when and through what the value came; the approval opens from it */
   const source = (r: any, p: string) => { const x = settingSource(r, p, { requests: data?.requests, history: data?.history }); if (!x) return null;
     const text = <><span className="block truncate">{sourceText(x)}</span><span className="block">{fmtTime(x.at)}</span></>; const full = `${sourceText(x)}${x.by && x.kind !== 'typed' ? `, asked by ${x.by}` : ''}, ${fmtTime(x.at)}`;

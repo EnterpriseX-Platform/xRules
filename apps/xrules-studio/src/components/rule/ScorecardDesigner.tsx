@@ -18,7 +18,7 @@ import { useOpenCase, useOpenRule } from './useOpenCase';
 import { ValueCombo } from './ValueCombo';
 import { ValuesFrom } from './ValuesFrom';
 
-const td = 'h-9 p-0 border-b border-[#e0e0e0]'; const th = '!px-2 text-left bg-[#e0e0e0] whitespace-nowrap';
+const td = 'h-9 p-0 border-b border-[#e0e0e0]'; const th = '!px-2 text-left whitespace-nowrap';
 const hover = 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 aria-expanded:opacity-100';
 const toNumber = (t: string) => Number(t.replace(/,/g, ''));
 
@@ -61,16 +61,16 @@ export function ScorecardDesigner({ definition, onChange }: { definition: any; o
   );
   return (
     <div>
-      <div className="sticky top-[var(--head-h,0px)] z-10 h-12 flex items-center gap-2 pl-4 pr-1 bg-white border border-[#e0e0e0]">
+      <div className="edit-bar">
         <span className="flex-1 min-w-0 truncate text-[14px] text-[#525252] tabular-nums">{attrs.length} attribute{attrs.length === 1 ? '' : 's'}, at most {mostPoints(def).toLocaleString()} points</span>
         <ValuesFrom oc={oc} own={own} onCase={() => setTyped({})} onOwn={oc.cases.length ? () => setTyped(Object.fromEntries(names.map(n => [n, get(n)]))) : undefined} />
         {!readOnly && <MenuButton label="Add" text="Add" keepFocus items={[{ label: 'Attribute', onClick: addAttribute }, { label: 'Threshold', onClick: addThreshold }]} />}
       </div>
-      <div className="mt-4 flex flex-wrap items-start gap-4" style={{ '--bar-h': '48px' } as React.CSSProperties}>
+      <div className="flex flex-wrap items-start gap-4" style={{ '--bar-h': '48px' } as React.CSSProperties}>
         <Locked className="flex-1 basis-[400px]">
           <TableBox label="Attributes and bands" className="bg-white border border-[#e0e0e0]">
             <table className="w-full text-[14px] tabular-nums" style={{ tableLayout: 'fixed' }}>
-              <thead><tr className="bg-[#e0e0e0]"><th scope="col" className={th} style={{ width: '42%' }}>Attribute</th><th scope="col" className={th}>Band</th><th scope="col" className={`${th} !text-right`} style={{ width: 80 }}>Points</th>{!readOnly && <th className="!px-0" style={{ width: 40 }}><span className="sr-only">Actions</span></th>}</tr></thead>
+              <thead><tr className=""><th scope="col" className={th} style={{ width: '42%' }}>Attribute</th><th scope="col" className={th}>Band</th><th scope="col" className={`${th} !text-right`} style={{ width: 80 }}>Points</th>{!readOnly && <th className="!px-0" style={{ width: 40 }}><span className="sr-only">Actions</span></th>}</tr></thead>
               {attrs.map((a, ai) => { const bands: any[] = a.bands || []; return (
                 <tbody key={ai}>
                   {!bands.length && <tr>{nameCell(a, ai, 1)}<td colSpan={readOnly ? 2 : 3} className={`${td} !px-2`}>{readOnly ? 'No bands' : <button type="button" className="h-8 text-[#0f62fe] hover:underline" onClick={() => addBand(ai, 0)}>Add band</button>}</td></tr>}
@@ -84,11 +84,11 @@ export function ScorecardDesigner({ definition, onChange }: { definition: any; o
                 </tbody>); })}
             </table>
           </TableBox>
-          {!attrs.length && <div className="px-4 py-6 bg-white border border-t-0 border-[#e0e0e0] text-[14px]"><p className="m-0 mb-3">No attributes yet</p>{!readOnly && <button type="button" className="h-8 px-4 border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white" onClick={addAttribute}>Add attribute</button>}</div>}
+          {!attrs.length && <div className="px-4 py-6 bg-white border border-t-0 border-[#e0e0e0] text-[14px]"><p className="m-0 mb-3">No attributes yet</p>{!readOnly && <button type="button" className="h-8 px-4 border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4]" onClick={addAttribute}>Add attribute</button>}</div>}
         </Locked>
         <div className="w-[264px] grow-0 space-y-4 text-[14px]">
           <Locked><table className="w-full bg-white border border-[#e0e0e0] tabular-nums" style={{ tableLayout: 'fixed' }}>
-            <thead><tr className="bg-[#e0e0e0]"><th scope="col" className={`${th} !text-right`} style={{ width: 96 }}>Score from</th><th scope="col" className={th}>Outcome</th>{!readOnly && <th className="!px-0" style={{ width: 40 }}><span className="sr-only">Actions</span></th>}</tr></thead>
+            <thead><tr className=""><th scope="col" className={`${th} !text-right`} style={{ width: 96 }}>Score from</th><th scope="col" className={th}>Outcome</th>{!readOnly && <th className="!px-0" style={{ width: 40 }}><span className="sr-only">Actions</span></th>}</tr></thead>
             <tbody>{byScore(thresholds).map(({ t, i }) => { const hit = known && s.threshold === i; const bg = hit ? 'bg-[#edf5ff]' : ''; return (
               <tr key={i} data-threshold={i} className="group hover:!bg-transparent">
                 <td className={`${td} ${bg} ${hit ? 'shadow-[inset_3px_0_0_#0f62fe]' : ''}`}><EditText value={String(t.score ?? 0)} aria-label={`Score from, ${valueText(t.decision) || 'new threshold'}`} inputMode="decimal" className={`${FIELD} !h-9 text-right`} ok={isNumText} onDone={x => onThresholds(xs => setAt(xs, i, { score: toNumber(x) }))} /></td>

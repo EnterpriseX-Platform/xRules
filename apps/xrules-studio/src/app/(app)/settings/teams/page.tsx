@@ -132,7 +132,7 @@ function TeamsPage() {
             {both.length > 0 && <Notice kind="warning">{team.name} can both submit and approve {joinWords(both.map(a => AREA_LABEL[a] || a))}. One person in this team could approve their own change.</Notice>}
             <TableBox label={`Rights of ${team.name}`}>
               <table className="w-full table-fixed text-[14px]" style={{ minWidth: 150 + actions.length * 64 }}>
-                <thead><tr className="h-10 bg-[#e0e0e0] text-left"><th className="px-4 font-semibold w-[176px]">Area</th>{actions.map(a => <th key={a} title={ACTION_LABEL[a]} className="px-0.5 font-semibold text-center">{SHORT[a]}</th>)}</tr></thead>
+                <thead><tr className="h-10 text-left"><th className="px-4 font-semibold w-[176px]">Area</th>{actions.map(a => <th key={a} title={ACTION_LABEL[a]} className="px-0.5 font-semibold text-center">{SHORT[a]}</th>)}</tr></thead>
                 <tbody>
                   {areas.map(ar => (
                     <tr key={ar} className={`h-10 border-b border-[#e0e0e0] ${both.includes(ar) ? 'bg-[#fcf4d6]' : ''}`}>
@@ -221,7 +221,7 @@ function Compare({ teams, areas, actions, projectName, onOpen }: { teams: Team[]
     <TableBox label="Compare teams" className="bg-white">
       <table className="w-full text-[13px]" style={{ minWidth: 170 + teams.length * 110 }}>
         <thead>
-          <tr className="h-10 bg-[#e0e0e0] text-left">
+          <tr className="h-10 text-left">
             <th className="px-4 font-semibold w-[170px]">Area</th>
             {teams.map(t => <th key={t._key} className="px-2 font-semibold"><button type="button" className="text-[#0f62fe] hover:underline text-left" onClick={() => onOpen(t)}>{t.name}</button></th>)}
           </tr>

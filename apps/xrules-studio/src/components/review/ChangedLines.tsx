@@ -63,10 +63,10 @@ function Part({ part: p, one }: { part: ChangedPart; one: boolean }) {
 export function ChangedLines({ parts, sides = ['Live now', 'After approval'] }: { parts: ChangedPart[]; sides?: [string, string] }) {
   // room for a name (a step, a setting) only when a row that shows has one
   const rows = parts.flatMap(p => p.change.rows.filter(r => r.where).map(r => (p.change.state === 'compared' ? r.kind !== 'same' : !r.minor))); const width = rows.some(Boolean) ? 160 : rows.length ? 80 : 56;
-  const th = 'h-10 px-3 text-left font-semibold bg-[#e0e0e0]';
+  const th = 'h-10 px-3 text-left font-semibold';
   return (
     <table className="w-full table-fixed bg-white text-[14px] text-[#161616]" data-testid="changed-lines">
-      <thead><tr className="bg-[#e0e0e0]"><th className={th} style={{ width }}>Line</th><th className={th}>{sides[0]}</th><th className={th}>{sides[1]}</th></tr></thead>
+      <thead><tr className=""><th className={th} style={{ width }}>Line</th><th className={th}>{sides[0]}</th><th className={th}>{sides[1]}</th></tr></thead>
       {parts.map(p => <Part key={p.key} part={p} one={parts.length === 1 && !p.title} />)}
     </table>
   );

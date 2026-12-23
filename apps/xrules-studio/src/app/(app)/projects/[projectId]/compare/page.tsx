@@ -54,7 +54,7 @@ export default function ComparePage() {
     <div className="page-pad">
       <PageHead title="Compare products" sub={cols.length > 1 ? `${counts.same} same · ${counts.changed} changed · ${counts.own} own` : undefined} />
       {isFetched && !withProduct.length && <div className="bg-white border border-[#e0e0e0] px-5 py-6 text-[14px] text-[#525252]">{(topics as any[]).length ? 'The Product field is empty on every product. Fill it in on the Steps step to compare them.' : 'No products to compare yet'}
-        <div className="mt-3"><Link href={(topics as any[]).length ? `/p/${projectId}/topics/${(topics as any[])[0].id}?step=steps` : `/p/${projectId}/topics${can('products') ? '?new=1' : ''}`} className="h-10 px-4 inline-flex items-center border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white hover:no-underline">{(topics as any[]).length ? `Open ${(topics as any[])[0].name}` : can('products') ? 'New product' : 'Open products'}</Link></div></div>}
+        <div className="mt-3"><Link href={(topics as any[]).length ? `/p/${projectId}/topics/${(topics as any[])[0].id}?step=steps` : `/p/${projectId}/topics${can('products') ? '?new=1' : ''}`} className="h-9 rounded px-3.5 inline-flex items-center border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">{(topics as any[]).length ? `Open ${(topics as any[])[0].name}` : can('products') ? 'New product' : 'Open products'}</Link></div></div>}
       {withProduct.length > 0 && <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-4 text-[14px]">
         <span className="text-[#525252]">Products</span>
         {withProduct.map(t => <label key={t.id} className="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" className="h-4 w-4 accent-[#161616]" checked={ids.includes(t.id)} onChange={() => toggle(t.id)} />{t.product} <span className="text-[#6f6f6f]">· {t.name}</span></label>)}
@@ -64,7 +64,7 @@ export default function ComparePage() {
       {cols.length > 0 && (
         <div className="bg-white border border-[#e0e0e0] overflow-x-auto">
           <table className="w-full text-[14px] border-collapse">
-            <thead><tr className="bg-[#e0e0e0]"><th className="text-left font-semibold px-4 h-10 min-w-[220px]">Step · rule</th><th className="text-left font-semibold px-4 h-10 w-[100px]">Across</th>
+            <thead><tr className=""><th className="text-left font-semibold px-4 h-10 min-w-[220px]">Step · rule</th><th className="text-left font-semibold px-4 h-10 w-[100px]">Across</th>
               {cols.map(t => <th key={t.id} className="text-left font-semibold px-4 h-10 min-w-[200px]"><span className="block">{t.product}</span>
                 <span className="block font-normal text-[12px]"><Link href={`/p/${projectId}/topics/${t.id}?step=rules`}>Open</Link>{can('products') && <> · <button type="button" className="text-[#0f62fe] hover:underline" onClick={() => setCloneFrom(t)}>New product from this</button></>}</span></th>)}</tr></thead>
             <tbody>{groups.map(g => { const rows = g.rows.filter(r => !onlyDiff || r.state !== 'same'); if (!rows.length) return null; return [

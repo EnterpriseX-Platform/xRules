@@ -60,7 +60,7 @@ export function TopicSimulate({ projectId, topicId, decisions, last }: { project
 
 export function SimResult({ r, label }: { r: any; label: (k: string) => string }) {
   const head = (
-    <div className="grid grid-cols-[1.4fr_1fr_1fr_1fr] bg-[#e0e0e0] text-[12px] text-[#161616] font-semibold"><div className="px-4 h-10 flex items-center">Measure</div><div className="px-4 h-10 flex items-center justify-end">Live{r.liveVersion ? ` v${r.liveVersion}` : ''}</div><div className="px-4 h-10 flex items-center justify-end">Draft</div><div className="px-4 h-10 flex items-center justify-end">Change</div></div>
+    <div className="grid grid-cols-[1.4fr_1fr_1fr_1fr] bg-[#f4f4f4] text-[12px] text-[#161616] font-semibold"><div className="px-4 h-10 flex items-center">Measure</div><div className="px-4 h-10 flex items-center justify-end">Live{r.liveVersion ? ` v${r.liveVersion}` : ''}</div><div className="px-4 h-10 flex items-center justify-end">Draft</div><div className="px-4 h-10 flex items-center justify-end">Change</div></div>
   );
   const row = (k: string, a: any, b: any, money = false) => (
     <div key={k} className="grid grid-cols-[1.4fr_1fr_1fr_1fr] border-t border-[#e0e0e0] text-[14px]"><div className="px-4 py-3">{k}</div><div className="px-4 py-3 text-right tabular-nums">{a === undefined ? '—' : n(a)}</div><div className="px-4 py-3 text-right tabular-nums font-semibold">{n(b)}</div><div className="px-4 py-3 text-right tabular-nums text-[#525252]">{delta(a, b) ?? ''}{money ? '' : ''}</div></div>

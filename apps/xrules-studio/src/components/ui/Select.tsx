@@ -55,16 +55,16 @@ export function Select({ value, onChange, className = '', disabled, children, id
       <button ref={btn} id={id} type="button" disabled={disabled} aria-haspopup="listbox" aria-expanded={open} aria-label={ariaLabel} title={title}
         onClick={() => setOpen(o => !o)}
         onKeyDown={e => { if (e.key === 'Escape' && open) { e.preventDefault(); setOpen(false); } if (e.key === 'ArrowDown' && !open) { e.preventDefault(); setOpen(true); } }}
-        className={`${width} ${className.replace(/\binput\b/, '')} inline-flex items-center justify-between gap-1 bg-[#f4f4f4] border-b border-[#8d8d8d] text-left ${compact ? 'h-8 px-2 text-[12px]' : 'h-10 px-3 text-[14px]'} disabled:opacity-50 focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2`}>
+        className={`${width} ${className.replace(/\binput\b/, '')} inline-flex items-center justify-between gap-1 text-left ${compact ? 'input input-sm' : 'input'} disabled:opacity-50`}>
         <span className={`truncate ${cur && cur.value !== '' ? 'text-[#161616]' : 'text-[#6f6f6f]'}`}>{cur?.label ?? String(value ?? '')}</span>
         <ChevronDown className={`h-3.5 w-3.5 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && rect && createPortal(
-        <div ref={list} role="listbox" className="fixed z-[1000] bg-white border border-[#e0e0e0] shadow-[0_2px_6px_rgba(0,0,0,.2)] max-h-64 overflow-y-auto"
-          style={{ left: rect.left, minWidth: Math.max(rect.width, 160), ...(below ? { top: rect.bottom } : { bottom: window.innerHeight - rect.top }) }}>
+        <div ref={list} role="listbox" className="pop fixed z-[1000] p-1 bg-white max-h-64 overflow-y-auto"
+          style={{ left: rect.left, minWidth: Math.max(rect.width, 160), ...(below ? { top: rect.bottom + 4 } : { bottom: window.innerHeight - rect.top + 4 }) }}>
           {opts.map(o => (
             <button key={o.value + o.label} type="button" role="option" aria-selected={o.value === String(value ?? '')} disabled={o.disabled} onClick={() => pick(o)}
-              className={`w-full flex items-center justify-between gap-3 text-left hover:bg-[#e8e8e8] disabled:text-[#c6c6c6] ${compact ? 'h-8 px-2 text-[12px]' : 'h-10 px-3 text-[14px]'}`}>
+              className={`w-full flex items-center justify-between gap-3 text-left rounded hover:bg-[#f4f4f4] disabled:text-[#c6c6c6] ${compact ? 'h-8 px-2 text-[12px]' : 'h-9 px-2.5 text-[13px]'}`}>
               <span className="truncate">{o.label}</span>
               {o.value === String(value ?? '') && <Check className="h-4 w-4 text-[#0f62fe] shrink-0" />}
             </button>

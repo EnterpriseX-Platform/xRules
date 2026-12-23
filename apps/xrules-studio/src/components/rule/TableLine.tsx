@@ -80,7 +80,7 @@ export function TableLine({ table, name, label, words = [], get, onChange, readO
         <div className="flex items-center gap-2 text-[14px]"><span className="text-[#525252]">Starting points</span>
           <span className="w-[100px]"><ValCell numeric readOnly={ro} label="Starting points" value={t.base ?? 0} onChange={v => set({ ...t, base: Number(v) || 0 })} /></span></div>
         <table className="w-full max-w-[760px] text-[14px] bg-white border border-[#e0e0e0]">
-          <thead><tr className="bg-[#e0e0e0]"><th className={th}>Characteristic</th><th className={th}>Value</th><th className={`${th} text-right`}>Points</th><th className={th}>Reason</th>{!ro && <th className="w-8" />}</tr></thead>
+          <thead><tr className=""><th className={th}>Characteristic</th><th className={th}>Value</th><th className={`${th} text-right`}>Points</th><th className={th}>Reason</th>{!ro && <th className="w-8" />}</tr></thead>
           <tbody>
             {gone.after(null).map(g => <tr key={g.key}><td colSpan={5} className="p-0"><RemovedRow text={g.text} onUndo={() => set({ ...t, attrs: gone.restore(t.attrs, g.key) })} /></td></tr>)}
             {t.attrs.map((a, i) => {
@@ -123,10 +123,10 @@ export function TableLine({ table, name, label, words = [], get, onChange, readO
       <div className="space-y-2">
         {!ro && <div className="flex items-center gap-1 text-[14px]">
           {(['first', 'best'] as const).map(p => <button key={p} type="button" aria-pressed={(t.policy || 'first') === p} onClick={() => set({ ...t, policy: p })}
-            className={`h-8 px-3 border ${(t.policy || 'first') === p ? 'bg-[#161616] text-white border-[#161616]' : 'border-[#8d8d8d] text-[#161616] hover:bg-[#e8e8e8]'}`}>{p === 'first' ? 'First line that matches' : 'Line that matches most closely'}</button>)}
+            className={`h-8 px-3 border ${(t.policy || 'first') === p ? 'bg-[#edf5ff] text-[#0043ce] font-semibold border-[#a6c8ff]' : 'border-[#8d8d8d] text-[#161616] hover:bg-[#e8e8e8]'}`}>{p === 'first' ? 'First line that matches' : 'Line that matches most closely'}</button>)}
         </div>}
         <div className="overflow-x-auto"><table className="text-[14px] bg-white border border-[#e0e0e0]">
-          <thead><tr className="bg-[#e0e0e0]">
+          <thead><tr className="">
             {t.inputs.map((w, j) => <th key={`i${j}`} className={th}><span className="flex items-center gap-1"><WordPick readOnly={ro} value={w} words={words} label={label} onChange={p => set({ ...t, inputs: t.inputs.map((x, k) => (k === j ? p : x)) })} />
               {!ro && t.inputs.length > 1 && <Remove label={`Remove column ${label(w)}`} onClick={() => set({ ...t, inputs: t.inputs.filter((_, k) => k !== j), rows: rows.map(r => ({ ...r, when: r.when.filter((_, k) => k !== j) })) })} />}</span></th>)}
             {outs.map((o, j) => <th key={`o${j}`} className={`${th} border-l-2 border-[#8d8d8d]`}><span className="flex items-center gap-1">{j === 0 || ro ? label(o) : <input aria-label={`Result ${j + 1} name`} className={box} defaultValue={o} onBlur={e => { const v = e.target.value.trim(); if (v && v !== o) set({ ...t, outputs: outs.map((x, k) => (k === j ? v : x)) }); }} />}
@@ -170,7 +170,7 @@ export function TableLine({ table, name, label, words = [], get, onChange, readO
       <div className="space-y-2">
         <div className="overflow-x-auto"><table className="text-[14px] bg-white border border-[#e0e0e0]">
           <thead>
-            <tr className="bg-[#e0e0e0]"><th className={th}><span className="flex items-center gap-1 text-[#525252]">Rows <WordPick readOnly={ro} value={t.row} words={words} label={label} onChange={p => set({ ...t, row: p })} /></span></th>
+            <tr className=""><th className={th}><span className="flex items-center gap-1 text-[#525252]">Rows <WordPick readOnly={ro} value={t.row} words={words} label={label} onChange={p => set({ ...t, row: p })} /></span></th>
               <th colSpan={t.cols.length} className={th}><span className="flex items-center gap-1 text-[#525252]">Columns <WordPick readOnly={ro} value={t.col} words={words} label={label} onChange={p => set({ ...t, col: p })} /></span></th>{!ro && <th className="w-8" />}</tr>
             <tr className="bg-[#f4f4f4]"><th className={th} />
               {t.cols.map((c, j) => <th key={j} className={`${th} ${get && hc === j ? hitBg : ''}`}><span className="flex items-center gap-1"><CondCell readOnly={ro} label={`Column ${j + 1}`} value={c} onChange={x => set({ ...t, cols: t.cols.map((y, k) => (k === j ? x : y)) })} />
@@ -225,7 +225,7 @@ export function TableLine({ table, name, label, words = [], get, onChange, readO
       <div data-table-kind={table.kind} className="space-y-0.5">
         <table onClick={ro ? undefined : () => setEditing(true)} title={ro ? undefined : 'Click to change the table'}
           className={`text-[13px] leading-6 bg-white border border-[#e0e0e0] ${ro ? '' : 'cursor-pointer hover:outline hover:outline-1 hover:outline-[#0f62fe]'}`}>
-          <thead><tr className="bg-[#e0e0e0]">{head.map((h, i) => <th key={i} className={`${td} font-semibold ${num[i] ? 'text-right' : 'text-left'}`}>{h}</th>)}</tr></thead>
+          <thead><tr className="">{head.map((h, i) => <th key={i} className={`${td} font-semibold ${num[i] ? 'text-right' : 'text-left'}`}>{h}</th>)}</tr></thead>
           <tbody>{shown.map((r, i) => <tr key={i} className={`border-t border-[#e0e0e0] ${r.hit ? hitBg : ''}`}>{r.cells.map((c, j) => <td key={j} className={`${td} tabular-nums ${num[j] ? 'text-right' : ''} ${c === 'any' || c === 'Otherwise' ? 'text-[#6f6f6f]' : ''}`}>{c}</td>)}</tr>)}</tbody>
         </table>
         {rows.length > 8 && <button type="button" className="h-6 px-2 text-[13px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setAll(!all)}>{all ? 'Show fewer rows' : `Show all ${rows.length} rows`}</button>}
@@ -245,7 +245,7 @@ export function TableLine({ table, name, label, words = [], get, onChange, readO
           <DropZone accept=".xlsx,.csv" label="Drop an Excel file, or click to choose" onFile={f => doImport(f)} />
           <textarea aria-label="Rows copied from Excel" placeholder={`Or paste rows copied from Excel: ${hint}`} value={pasted} onChange={e => setPasted(e.target.value)}
             className="w-full h-28 px-3 py-2 bg-[#f4f4f4] border-b border-[#8d8d8d] text-[13px] font-mono outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2" />
-          <button type="button" disabled={!pasted.trim()} className="h-10 px-4 text-[14px] bg-[#0f62fe] text-white disabled:bg-[#c6c6c6]" onClick={() => doImport(pasted)}>Replace the table</button>
+          <button type="button" disabled={!pasted.trim()} className="h-9 rounded px-3.5 text-[13px] bg-[#0f62fe] text-white disabled:bg-[#c6c6c6]" onClick={() => doImport(pasted)}>Replace the table</button>
           {importError && <div role="alert" className="text-[14px] text-[#da1e28]">Couldn&apos;t read the rows: {importError}</div>}
         </div>}
       </div>}

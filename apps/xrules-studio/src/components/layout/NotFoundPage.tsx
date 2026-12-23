@@ -8,7 +8,7 @@ export function NotFoundPage() {
         <h1 className="m-0 text-[20px] leading-7 font-normal text-[#161616]">Page not found</h1>
         <p className="mt-2 mb-6 text-[14px] leading-5 text-[#525252]">The address is wrong, the item was deleted, or it belongs to another organization.</p>
         {/* a plain link: the start page works out where this person belongs */}
-        <a href={`${BASE}/`} className="h-10 px-4 inline-flex items-center text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] hover:no-underline">Go to the start page</a>
+        <a href={`${BASE}/`} className="h-9 rounded px-3.5 inline-flex items-center text-[13px] bg-[#0f62fe] text-white hover:bg-[#0353e9] hover:no-underline">Go to the start page</a>
       </div>
     </main>
   );

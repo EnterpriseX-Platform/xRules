@@ -3,7 +3,7 @@
 // primary action at top-right, secondary actions as tertiary/ghost, rare ones in a "…" menu.
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { MoreHorizontal, PanelRightOpen, X } from 'lucide-react';
+import { MoreVertical, PanelRightOpen, X } from 'lucide-react';
 import { measureHead, menuStep, panelHeight } from '@/lib/frame-size';
 import { onField, openedByKey, type LastKey } from '@/lib/focus-rules';
 
@@ -31,7 +31,7 @@ export type MenuItem = { label: string; onClick?: () => void; href?: string; dan
  * - `small`: a 32px button, for 40px table rows.
  * Keys: opening puts the focus on the first item, arrows move, Escape closes and returns to the button.
  */
-export function OverflowMenu({ items, label = 'More actions', small }: { items: MenuItem[]; label?: string; small?: boolean }) {
+export function OverflowMenu({ items, label = 'More actions', small, left }: { items: MenuItem[]; label?: string; small?: boolean; /** the menu opens to the right of the button: for a button at the left end of a row */ left?: boolean }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null); const btn = useRef<HTMLButtonElement>(null); const menu = useRef<HTMLDivElement>(null);
   const entries = () => Array.from(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') || []);
@@ -51,13 +51,13 @@ export function OverflowMenu({ items, label = 'More actions', small }: { items: 
   };
   const shown = items.filter(i => !i.hidden);
   if (!shown.length) return null;
-  const row = (i: MenuItem) => `w-full text-left px-4 h-10 text-[14px] hover:bg-[#e8e8e8] disabled:opacity-40 ${i.danger ? 'text-[#da1e28]' : 'text-[#161616]'}`;
+  const row = (i: MenuItem) => `w-full text-left px-4 h-10 text-[14px] whitespace-nowrap hover:bg-[#f4f4f4] disabled:opacity-40 ${i.danger ? 'text-[#da1e28]' : 'text-[#161616]'}`;
   return (
     <div ref={ref} className="relative">
       <button ref={btn} type="button" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}
-        className={`${small ? 'h-8 w-8' : 'h-10 w-10'} flex items-center justify-center text-[#161616] hover:bg-[#e8e8e8]`}><MoreHorizontal className="h-4 w-4" /></button>
+        className={`${small ? 'h-8 w-7 text-[#6f6f6f]' : 'h-9 w-9 border border-[#c6c6c6] bg-white text-[#161616]'} flex items-center justify-center rounded hover:bg-[#f4f4f4]`}><MoreVertical className="h-4 w-4" /></button>
       {open && (
-        <div ref={menu} role="menu" aria-label={label} onKeyDown={onKey} className={`absolute right-0 ${small ? 'top-8' : 'top-10'} z-40 min-w-[200px] bg-white shadow-[0_2px_6px_rgba(0,0,0,0.3)] py-1`}>
+        <div ref={menu} role="menu" aria-label={label} onKeyDown={onKey} className={`pop absolute ${left ? 'left-0' : 'right-0'} ${small ? 'top-9' : 'top-10'} z-40 min-w-[200px] bg-white py-1`}>
           {shown.map(i => i.href && !i.disabled
             ? <Link key={i.label} role="menuitem" href={i.href} onClick={() => setOpen(false)} className={`block leading-10 ${row(i)}`}>{i.label}</Link>
             : <button key={i.label} role="menuitem" type="button" disabled={i.disabled} onClick={() => { setOpen(false); btn.current?.focus(); i.onClick?.(); }} className={row(i)}>{i.label}</button>)}
@@ -107,8 +107,8 @@ export function FrameHead({ title, status, sub, stats, actions, primary, more, l
     <div className={`page-head ${tabs?.length ? 'page-head-tabs' : ''}`}>
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="flex-1 min-w-[min(100%,360px)]">
-          <div className="flex flex-wrap items-baseline gap-x-3">
-            <h1 className="text-[28px] leading-9 font-normal text-[#161616]">{title}</h1>
+          <div className="flex flex-wrap items-center gap-x-3">
+            <h1 className="text-[20px] leading-[30px] font-semibold text-[#161616]">{title}</h1>
             {status}
           </div>
           {sub && <div className="text-[14px] text-[#525252] mt-1">{sub}</div>}
@@ -291,7 +291,7 @@ export function JumpTo() {
     <div ref={ref} className="relative">
       <button type="button" aria-expanded={open} onClick={() => setOpen(o => !o)} className="h-10 px-3 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]">Jump to</button>
       {open && (
-        <div role="menu" className="absolute right-0 top-10 z-40 min-w-[220px] max-h-[60vh] overflow-y-auto bg-white shadow-[0_2px_6px_rgba(0,0,0,0.3)] py-1">
+        <div role="menu" className="pop absolute right-0 top-10 z-40 min-w-[220px] max-h-[60vh] overflow-y-auto bg-white py-1">
           {fails > 0 && <button type="button" role="menuitem" onClick={() => { nextFailing(); setOpen(false); }} className="w-full text-left px-4 h-10 text-[14px] text-[#da1e28] hover:bg-[#e8e8e8]">Next failing ({fails})</button>}
           {items.map((it, i) => <button key={i} type="button" role="menuitem" onClick={() => go(it.el)} className="w-full text-left px-4 h-10 text-[14px] text-[#161616] hover:bg-[#e8e8e8] truncate">{it.label}</button>)}
         </div>
@@ -313,7 +313,7 @@ export function useSelection<T extends string>() {
 export function SelectBox({ checked, onChange, label }: { checked: boolean; onChange: () => void; label: string }) {
   return (
     <button type="button" role="checkbox" aria-checked={checked} aria-label={label} onClick={e => { e.stopPropagation(); onChange(); }}
-      className={`h-4 w-4 flex items-center justify-center border ${checked ? 'bg-[#161616] border-[#161616] text-white' : 'border-[#161616] bg-white'}`}>
+      className={`h-4 w-4 !rounded-[3px] flex items-center justify-center border ${checked ? 'bg-[#161616] border-[#161616] text-white' : 'border-[#161616] bg-white'}`}>
       {checked && <svg viewBox="0 0 12 12" className="h-3 w-3" aria-hidden><path d="M2 6l3 3 5-6" fill="none" stroke="currentColor" strokeWidth="1.6" /></svg>}
     </button>
   );
@@ -322,7 +322,7 @@ export function SelectBox({ checked, onChange, label }: { checked: boolean; onCh
 export function BulkBar({ count, actions, onCancel }: { count: number; actions: { label: string; onClick: () => void; disabled?: boolean }[]; onCancel: () => void }) {
   if (!count) return null;
   return (
-    <div className="sticky top-[var(--head-h,0px)] z-10 h-12 flex items-center bg-[#0f62fe] text-white text-[14px]" role="toolbar" aria-label="Bulk actions">
+    <div className="sticky top-[var(--head-h,0px)] z-10 h-12 mb-4 flex items-center rounded bg-[#0f62fe] text-white text-[14px]" role="toolbar" aria-label="Bulk actions">
       <span className="px-4 flex-1">{count} selected</span>
       {actions.map(a => <button key={a.label} type="button" disabled={a.disabled} onClick={a.onClick} className="h-12 px-4 hover:bg-[#0353e9] disabled:opacity-50">{a.label}</button>)}
       <span aria-hidden className="w-px h-6 bg-white/40" />

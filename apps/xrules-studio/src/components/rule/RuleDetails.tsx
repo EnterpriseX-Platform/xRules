@@ -103,7 +103,7 @@ function SchemasTab({ rule }: { rule: any }) {
       <div className="flex items-center gap-3">
         <div className="flex border border-[#c6c6c6]">
           {(['fields', 'json'] as const).map(m => (
-            <button key={m} className={`h-8 px-3 text-[13px] ${mode === m ? 'bg-[#161616] text-white' : 'text-[#525252] hover:bg-[#f4f4f4]'}`} onClick={() => mode !== m && switchMode(m)}>{m === 'fields' ? 'Fields' : 'JSON'}</button>
+            <button key={m} className={`h-8 px-3 text-[13px] ${mode === m ? 'bg-[#edf5ff] text-[#0043ce] font-semibold' : 'text-[#525252] hover:bg-[#f4f4f4]'}`} onClick={() => mode !== m && switchMode(m)}>{m === 'fields' ? 'Fields' : 'JSON'}</button>
           ))}
         </div>
         {err && <span className="text-[13px] text-[#da1e28] truncate">{err}</span>}

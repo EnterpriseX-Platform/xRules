@@ -70,7 +70,7 @@ export default function WhyPage() {
             <textarea aria-label="Application data" rows={12} value={paste} onChange={e => setPaste(e.target.value)} placeholder='{ "Application": { "AgeInYear": 35 } }'
               className="w-full px-3 py-2 bg-[#f4f4f4] border-b border-[#8d8d8d] text-[13px] font-mono outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" />
             {pasteErr && <div className="text-[14px] text-[#da1e28]">{pasteErr}</div>}
-            <button type="button" disabled={!paste.trim() || !topicId} className="h-10 pl-4 pr-8 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:opacity-40" onClick={tryPaste}>Run</button>
+            <button type="button" disabled={!paste.trim() || !topicId} className="h-9 rounded px-3.5 text-[13px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:opacity-40" onClick={tryPaste}>Run</button>
           </>)}
         </section>
         <section className="min-w-0">

@@ -119,7 +119,7 @@ export default function BundlesPage() {
                 <Stays of={p} />
                 {(p.envValues || []).length > 0 && <div className="mt-3">
                   <div className="text-[14px] font-semibold mb-1">Values per environment</div>
-                  <table className="w-full text-[13px] table-fixed"><thead><tr className="bg-[#e0e0e0] text-left"><th className="h-8 px-3">Environment</th><th className="px-3">Value</th><th className="px-3">In the package</th><th className="px-3">Here now</th></tr></thead>
+                  <table className="w-full text-[13px] table-fixed"><thead><tr className=" text-left"><th className="h-8 px-3">Environment</th><th className="px-3">Value</th><th className="px-3">In the package</th><th className="px-3">Here now</th></tr></thead>
                     <tbody>{(p.envValues as any[]).flatMap((e: any) => e.values.map((v: any) => <tr key={e.environment + v.key} className="border-t border-[#e0e0e0]"><td className="h-8 px-3">{e.environment}{e.existsHere ? '' : ' (not here)'}</td><td className="px-3 truncate">{v.key}</td><td className="px-3 truncate">{JSON.stringify(v.incoming)}</td><td className={`px-3 truncate ${JSON.stringify(v.here) !== JSON.stringify(v.incoming) ? 'text-[#8a3800]' : ''}`}>{v.here === null ? '—' : JSON.stringify(v.here)}</td></tr>))}</tbody></table>
                 </div>}
               </div>

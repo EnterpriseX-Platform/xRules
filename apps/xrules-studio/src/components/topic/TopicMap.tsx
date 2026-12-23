@@ -223,12 +223,12 @@ export function TopicMap({ projectId, topic, now, canWrite, canTest = canWrite, 
       ...((l?.usedBy || []) as LinkItem[]).filter(u => !ds.some(d => d.id === u.id)).map(u => ({ key: `${u.kind}${u.id}`, name: u.name, href: u.href, note: u.kind === 'api' ? `API${u.note ? ` · ${u.note}` : ''}` : u.kind === 'decision' ? 'rule' : 'flow' }))] };
   const reset = () => { setFind(''); at.set({ find: null, failing: null }); };
   const bar = (
-    <div className="sticky top-[var(--head-h,0px)] z-10 h-12 bg-white border-b border-[#e0e0e0] flex items-center gap-2 pr-1" role="toolbar" aria-label="Rules">
-      <input type="search" aria-label="Find a rule, field or number" placeholder="Find a rule, field or number" value={find} onChange={e => setFind(e.target.value)} className="flex-1 min-w-0 h-12 px-4 text-[14px] bg-white outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2" />
+    <div className="edit-bar" role="toolbar" aria-label="Rules">
+      <input type="search" aria-label="Find a rule, field or number" placeholder="Find a rule, field or number" value={find} onChange={e => setFind(e.target.value)} className="input" />
       <button type="button" role="switch" aria-checked={failing} onClick={() => at.set({ failing: failing ? null : '1' })} className="h-10 px-2 shrink-0 flex items-center gap-2 text-[14px] whitespace-nowrap hover:bg-[#e8e8e8]">
         <span aria-hidden className={`w-8 h-4 rounded-full relative ${failing ? 'bg-[#0f62fe]' : 'bg-[#8d8d8d]'}`}><span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white ${failing ? 'left-[18px]' : 'left-0.5'}`} /></span>Failing only</button>
       <Segments label="Rules as" value={list ? 'list' : 'map'} options={[{ value: 'list', label: 'List' }, { value: 'map', label: 'Map' }]} onChange={v => { if (v === 'map') { setFind(''); at.set({ map: '1', find: null, failing: null }); } else at.set({ map: null }); }} />
-      {canWrite && <Btn type="button" className="!pr-4 shrink-0 whitespace-nowrap" onClick={() => add()}>Add rule</Btn>}
+      {canWrite && <Btn type="button" className="shrink-0" onClick={() => add()}>Add rule</Btn>}
     </div>);
 
   const map = (

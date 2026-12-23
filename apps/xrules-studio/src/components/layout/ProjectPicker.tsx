@@ -34,13 +34,13 @@ export function ProjectPicker({ projects, current, onPick }: { projects: { id: s
     </button>);
   const name = all ? 'All projects' : current?.name || 'No project';
   return (
-    <div className="relative w-52 min-w-0" ref={ref}>
+    <div className="relative w-56 min-w-0" ref={ref}>
       <button ref={btn} type="button" aria-haspopup="menu" aria-expanded={open} aria-label={`Project: ${name}`} onClick={() => setOpen(o => !o)}
-        className="w-full h-8 px-2 flex items-center justify-between gap-2 border border-[#525252] bg-[#262626] text-left text-[14px] text-white hover:bg-[#393939]">
-        <span className="truncate">{name}</span><ChevronDown aria-hidden className={`h-3.5 w-3.5 shrink-0 ${open ? 'rotate-180' : ''}`} />
+        className="w-full h-10 px-3 flex items-center justify-between gap-2 rounded border border-[#e0e0e0] bg-white text-left text-[#161616] hover:bg-[#f4f4f4]">
+        <span className="min-w-0"><span className="block text-[11px] leading-[14px] text-[#6f6f6f]">Project</span><span className="block truncate text-[13px] leading-[18px]">{name}</span></span><ChevronDown aria-hidden className={`h-3.5 w-3.5 shrink-0 ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
-        <div ref={menu} role="menu" aria-label="Project" onKeyDown={onKey} className="absolute left-0 top-9 z-50 w-[280px] max-h-[60vh] overflow-y-auto bg-white text-[#161616] shadow-[0_2px_6px_rgba(0,0,0,0.3)]">
+        <div ref={menu} role="menu" aria-label="Project" onKeyDown={onKey} className="pop absolute left-0 top-11 z-50 w-[280px] max-h-[60vh] overflow-y-auto bg-white text-[#161616]">
           {row('_all', 'All projects', all, () => go(null), 'border-b border-[#e0e0e0]')}
           {projects.map(p => row(p.id, p.name, !all && p.id === current?.id, () => go(p)))}
           <button type="button" role="menuitem" onClick={() => { setOpen(false); leave(() => router.push('/projects')); }} className="w-full h-10 px-4 text-left text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] border-t border-[#e0e0e0]">Manage projects</button>

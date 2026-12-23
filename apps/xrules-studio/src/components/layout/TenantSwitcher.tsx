@@ -18,7 +18,7 @@ export function TenantSwitcher() {
   const name = (tenants[0] as any)?.name || ws?.name;
   if (!name) return null;
   return (
-    <Link href="/projects" className="h-8 px-2 flex items-center text-[14px] text-white hover:bg-[#393939] max-w-[220px]">
+    <Link href="/projects" className="h-9 px-2 hidden sm:flex items-center rounded text-[14px] font-semibold text-[#161616] hover:bg-[#f4f4f4] hover:no-underline max-w-[220px]">
       <span className="truncate">{name}</span>
     </Link>
   );

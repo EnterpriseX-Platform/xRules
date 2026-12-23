@@ -8,7 +8,7 @@ import { liveNote } from '@/lib/product-stage';
 import type { Journey, JourneyStep } from './TopicJourney';
 
 const th = 'text-left font-semibold px-4 h-10'; const td = 'px-4 py-3 align-top';
-const primary = 'h-10 pl-4 pr-8 inline-flex items-center text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] hover:no-underline hover:text-white';
+const primary = 'h-9 rounded px-3.5 inline-flex items-center text-[13px] bg-[#0f62fe] text-white hover:bg-[#0353e9] hover:no-underline hover:text-white';
 
 export function GoLiveStep({ projectId, topic, journey: j, onPick }: { projectId: string; topic: any; journey: Journey | undefined; onPick: (s: JourneyStep) => void }) {
   if (!j) return <div className="h-40 bg-white border border-[#e0e0e0]" aria-busy="true" />;
@@ -39,7 +39,7 @@ export function GoLiveStep({ projectId, topic, journey: j, onPick }: { projectId
         <div className="bg-white border border-[#e0e0e0] overflow-x-auto">
           {j.environments.length ? (
             <table className="w-full text-[14px]">
-              <thead><tr className="bg-[#e0e0e0]"><th className={th}>Environment</th><th className={th}>Live release</th><th className={th}>Since</th><th className={th}>This product there</th></tr></thead>
+              <thead><tr className=""><th className={th}>Environment</th><th className={th}>Live release</th><th className={th}>Since</th><th className={th}>This product there</th></tr></thead>
               <tbody>{j.environments.map(e => (
                 <tr key={e.name} className="border-b border-[#e0e0e0] last:border-b-0">
                   <td className={td}>{e.name}</td>

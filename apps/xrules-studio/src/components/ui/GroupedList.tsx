@@ -1,13 +1,13 @@
 'use client';
 import { appLocale } from '@/lib/locale';
 // The one Carbon data table for every list in the studio (docs/ui-foundation.md › Lists).
-//  - toolbar: search · the page's create button · "…" (Save view, Collections, Add filter, Columns, Export)
+//  - toolbar over the table: search on the left; the page's create button, Filter and ⋮ (Save view, Collections, Columns, Export) on the right
 //  - column headers (Excel-style): sort, filter (checklist with search, or a range for numbers and dates),
 //    group by this column, hide; a filter mark on filtered columns, sort/filter marks on hover
 //  - active filters as tags with Clear all and "N of M"; batch bar replaces the toolbar while rows are selected;
-//    select all asks "this page" or "all N matching"; row actions only in the trailing … menu
-//  - Carbon pagination (50/100/200) above 50 rows; page, size, sort, group and filters live in the URL
-//  - 40px rows, column names under the page head; `activeId` marks the row whose panel is open beside the list (WorkArea);
+//    select all asks "this page" or "all N matching"; row actions only in the ⋮ menu at the left end of the row
+//  - numbered pages (50/100/200 rows each) above 50 rows; page, size, sort, group and filters live in the URL
+//  - 44px rows, column names under the page head; `activeId` marks the row whose panel is open beside the list (WorkArea);
 //    a row that opens something is reached with Tab and opened with Enter
 //  - server mode (`server`): the page gives one page of rows and the total; the same state goes to the server
 // Grouping and collections are display only: they never change ownership or rights.
@@ -17,7 +17,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, ArrowUp, ArrowDown, Filter as FilterIcon } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Dropdown } from '@/components/pipeline/Dropdown';
-import { Modal } from '@/components/pipeline/ui';
+import { Modal, SearchBox } from '@/components/pipeline/ui';
+import { FilterPanel } from './FilterPanel';
+import { pageNumbers } from '@/lib/page-numbers';
+import { valueWord } from '@/lib/kinds';
 import { BulkBar, SelectBox, useSelection, OverflowMenu } from './frame';
 import { toastChanged } from '@/lib/listRemove';
 
@@ -94,7 +97,7 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
   const colW = (c: GLColumn<T>) => (c.width && /px$/.test(c.width) ? parseInt(c.width) : c.minWidth || 160);
   const squeezed: string[] = (() => {
     if (!boxW) return [];
-    let room = boxW - 40 - (rowActions ? 48 : 0); const out: string[] = [];
+    let room = boxW - 40 - (rowActions ? 44 : 0); const out: string[] = [];
     const order = wanted.slice(1).map((c, i) => ({ c, p: c.priority ?? i + 1 })).sort((a, b) => b.p - a.p);
     let need = wanted.reduce((n, c) => n + colW(c), 0);
     for (const { c } of order) { if (need <= room) break; out.push(c.header); need -= colW(c); }
@@ -177,16 +180,30 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
     if (!c?.serverKey || !server?.distinct) return;
     server.distinct(c.serverKey).then(v => setSrvDistinct(d => ({ ...d, [c.header]: v }))).catch(() => {});
   }, [colMenu, url.get('f'), q]);
-  const distinct = (c: GLColumn<T>) => srvDistinct[c.header] || Array.from(new Set(rows.flatMap(r => { const v = valueOf(c, r); return Array.isArray(v) ? v.map(String) : [asText(v)]; }))).sort();
+  // the server gives kinds in lower case, the rows in capitals: one spelling, so a chosen kind is not listed twice
+  const distinct = (c: GLColumn<T>) => (c.serverKey === 'type' ? srvDistinct[c.header]?.map(v => v.toUpperCase()) : srvDistinct[c.header]) || Array.from(new Set(rows.flatMap(r => { const v = valueOf(c, r); return Array.isArray(v) ? v.map(String) : [asText(v)]; }))).sort();
 
   const rich = rows.length > 10 || !!server || savedViews.length > 0 || collections.length > 0;
-  const active = [...filters.map(f => ({ k: f.col, v: f.values?.length ? f.values.join(', ') : `${f.min || '…'} – ${f.max || '…'}`, x: () => setFilters(filters.filter(y => y !== f)) })),
+  const active = [...filters.map(f => ({ k: f.col, v: f.values?.length ? f.values.map(valueWord).join(', ') : `${f.min || '…'} – ${f.max || '…'}`, x: () => setFilters(filters.filter(y => y !== f)) })),
     ...(coll ? [{ k: 'Collection', v: collections.find(c => c.id === coll)?.name || '', x: () => url.set({ coll: null }) }] : [])];
   const clearAll = () => { setSearch(''); url.set({ q: null, f: null, coll: null, page: null }); };
 
+  // every column with values can be narrowed from the one Filter button; the column's own menu does the same for one
+  // (not the name: the search box beside it is for that)
+  const filterable = rich ? columns.slice(1).filter(hasValue) : [];
+  const [filterOpen, setFilterOpen] = useState(false); const filterBtn = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!filterOpen || !server?.distinct) return;
+    columns.filter(c => c.serverKey && hasValue(c) && typeOf(c) === 'text').forEach(c => server.distinct!(c.serverKey!).then(v => setSrvDistinct(d => ({ ...d, [c.header]: v }))).catch(() => {}));
+  }, [filterOpen, url.get('f'), q]); // eslint-disable-line react-hooks/exhaustive-deps
   const toolbar = (
-    <div className="flex items-stretch border-b border-[#e0e0e0]">
-      <input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search" aria-label="Search this list" className="flex-1 min-w-0 h-10 px-4 bg-white text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2" />
+    <div className="relative flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mb-4">
+      <SearchBox value={search} onChange={setSearch} className="flex-1 basis-[280px]" />
+      <div className="flex flex-wrap items-center gap-2">
+      {primary}
+      {filterable.length > 0 && <button type="button" ref={filterBtn} aria-haspopup="dialog" aria-expanded={filterOpen} onClick={() => setFilterOpen(o => !o)}
+        className={`h-9 px-3.5 flex items-center gap-2 rounded border text-[13px] ${active.length ? 'border-[#0f62fe] bg-[#edf5ff] text-[#0043ce]' : 'border-[#c6c6c6] bg-white text-[#161616] hover:bg-[#f4f4f4]'}`}>
+        <FilterIcon aria-hidden className="h-4 w-4 text-[#0f62fe]" />Filter{active.length > 0 && <span className="tabular-nums">({active.length})</span>}</button>}
       {rich && <OverflowMenu label="List options" items={[
         { label: 'Save view…', onClick: () => { setName(''); setShared(false); setPinned(true); setDialog('view'); } },
         { label: 'New collection…', onClick: () => { setName(''); setShared(false); setTarget(''); setDialog('collection'); } },
@@ -198,14 +215,16 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
         { label: 'Group by product', hidden: groupBy === 'product', onClick: () => url.set({ group: 'product' }) },
         { label: 'Export matching rows (CSV)', onClick: exportCsv },
       ]} />}
-      {primary && <div className="flex items-stretch [&>*]:!h-10">{primary}</div>}
+      </div>
+      {filterOpen && <FilterPanel columns={filterable.map(c => ({ name: c.header, type: typeOf(c) }))} filterOf={filterOf} setFilter={setColFilter} any={active.length > 0 || !!q} clear={clearAll}
+        valuesOf={name => { const c = byHeader(name); return c ? distinct(c) : []; }} close={() => { setFilterOpen(false); filterBtn.current?.focus(); }} button={filterBtn} />}
     </div>
   );
 
   const ExtraFilter = ({ name, values }: { name: string; values: string[] }) => { const f = filterOf(name); const [qq, setQq] = useState(''); return (
-    <div ref={menuRef} className="absolute right-0 top-10 z-30 w-[280px] bg-white shadow-[0_2px_6px_rgba(0,0,0,0.3)] p-3 text-[14px]">
+    <div ref={menuRef} className="pop absolute right-0 top-10 z-30 w-[300px] bg-white p-4 text-[14px]">
       <div className="text-[12px] text-[#525252] mb-1">{name}</div>
-      <input value={qq} onChange={e => setQq(e.target.value)} placeholder="Search" className="w-full h-8 px-2 mb-2 bg-[#f4f4f4] border-b border-[#8d8d8d] outline-none" />
+      <input value={qq} onChange={e => setQq(e.target.value)} placeholder="Search" className="input input-sm w-full mb-2" />
       <div className="max-h-[240px] overflow-auto">{values.filter(v => v.toLowerCase().includes(qq.toLowerCase())).map(v => (
         <label key={v} className="flex items-center gap-2 h-8"><input type="checkbox" checked={!!f?.values?.includes(v)} onChange={() => { const cur = f?.values || []; setColFilter(name, { values: cur.includes(v) ? cur.filter(x => x !== v) : [...cur, v] }); }} />{v}</label>))}</div>
     </div>); };
@@ -213,18 +232,18 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
   const headerMenu = (c: GLColumn<T>) => {
     const f = filterOf(c.header); const t = typeOf(c); const vals = hasValue(c) ? distinct(c) : [];
     return (
-      <div ref={menuRef} className="absolute left-0 top-10 z-30 w-[260px] bg-white shadow-[0_2px_6px_rgba(0,0,0,0.3)] py-1 text-[14px] font-normal text-left" onClick={e => e.stopPropagation()}>
+      <div ref={menuRef} className="pop absolute left-0 top-10 z-30 w-[260px] bg-white py-1 text-[14px] font-normal text-left" onClick={e => e.stopPropagation()}>
         {hasValue(c) && <>
           <button type="button" className="w-full text-left px-4 h-9 hover:bg-[#e8e8e8]" onClick={() => { url.set({ sort: c.header, dir: 'asc', page: null }); setColMenu(null); }}>Sort ascending</button>
           <button type="button" className="w-full text-left px-4 h-9 hover:bg-[#e8e8e8]" onClick={() => { url.set({ sort: c.header, dir: 'desc', page: null }); setColMenu(null); }}>Sort descending</button>
           <div className="border-t border-[#e0e0e0] my-1" />
           {t === 'text' ? <div className="px-4 py-1">
-            <input value={listQ} onChange={e => setListQ(e.target.value)} placeholder="Search values" aria-label={`Search ${c.header} values`} className="w-full h-8 px-2 mb-1 bg-[#f4f4f4] border-b border-[#8d8d8d] outline-none" />
+            <input value={listQ} onChange={e => setListQ(e.target.value)} placeholder="Search values" aria-label={`Search ${c.header} values`} className="input input-sm w-full mb-1" />
             <div className="max-h-[200px] overflow-auto">{vals.filter(v => v.toLowerCase().includes(listQ.toLowerCase())).map(v => (
-              <label key={v} className="flex items-center gap-2 h-8 truncate"><input type="checkbox" checked={!!f?.values?.includes(v)} onChange={() => { const cur = f?.values || []; setColFilter(c.header, { values: cur.includes(v) ? cur.filter(x => x !== v) : [...cur, v] }); }} /><span className="truncate">{v}</span></label>))}</div>
+              <label key={v} className="flex items-center gap-2 h-8 truncate"><input type="checkbox" checked={!!f?.values?.includes(v)} onChange={() => { const cur = f?.values || []; setColFilter(c.header, { values: cur.includes(v) ? cur.filter(x => x !== v) : [...cur, v] }); }} /><span className="truncate">{valueWord(v)}</span></label>))}</div>
           </div> : <div className="px-4 py-2 grid grid-cols-2 gap-2">
-            <input type={t === 'date' ? 'date' : 'number'} aria-label={`${c.header} from`} defaultValue={f?.min} onChange={e => setColFilter(c.header, { ...f, min: e.target.value })} className="h-8 px-2 bg-[#f4f4f4] border-b border-[#8d8d8d] outline-none" />
-            <input type={t === 'date' ? 'date' : 'number'} aria-label={`${c.header} to`} defaultValue={f?.max} onChange={e => setColFilter(c.header, { ...f, max: e.target.value })} className="h-8 px-2 bg-[#f4f4f4] border-b border-[#8d8d8d] outline-none" />
+            <input type={t === 'date' ? 'date' : 'number'} aria-label={`${c.header} from`} defaultValue={f?.min} onChange={e => setColFilter(c.header, { ...f, min: e.target.value })} className="input input-sm" />
+            <input type={t === 'date' ? 'date' : 'number'} aria-label={`${c.header} to`} defaultValue={f?.max} onChange={e => setColFilter(c.header, { ...f, max: e.target.value })} className="input input-sm" />
           </div>}
           {f && <button type="button" className="w-full text-left px-4 h-9 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setColFilter(c.header, null)}>Clear filter</button>}
           <div className="border-t border-[#e0e0e0] my-1" />
@@ -238,14 +257,14 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
   const nCols = cols.length + 1 + (rowActions ? 1 : 0);
   const pages = Math.max(1, Math.ceil(total / size));
   return (
-    <div ref={boxRef} className="bg-white border border-[#e0e0e0]">
+    <div ref={boxRef}>
       <div className="relative">
         {pick.size || allMatching ? null : toolbar}
         {(colMenu === 'Tag' || colMenu === 'Owner') && <ExtraFilter name={colMenu} values={colMenu === 'Tag' ? tags : owners} />}
       </div>
-      {!(pick.size || allMatching) && (active.length > 0 || q) && <div className="flex flex-wrap items-center gap-2 px-4 py-2 border-b border-[#e0e0e0] text-[13px]">
-        {active.map(a => <span key={a.k} className="inline-flex items-center gap-1 h-6 pl-2 pr-1 bg-[#e0e0e0] text-[#161616] max-w-[320px]"><span className="truncate">{a.k}: {a.v}</span><button type="button" aria-label={`Remove ${a.k} filter`} className="h-5 w-5 hover:bg-[#c6c6c6]" onClick={a.x}>×</button></span>)}
-        {(active.length > 0 || q) && <button type="button" className="h-6 px-2 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={clearAll}>Clear all</button>}
+      {!(pick.size || allMatching) && (active.length > 0 || q) && <div className="flex flex-wrap items-center gap-2 mb-3 text-[13px]">
+        {active.map(a => <span key={a.k} className="inline-flex items-center gap-1 h-7 pl-2.5 pr-1 rounded border border-[#a6c8ff] bg-[#edf5ff] text-[#0043ce] max-w-[320px]"><span className="truncate">{a.k}: {a.v}</span><button type="button" aria-label={`Remove ${a.k} filter`} className="h-5 w-5 rounded hover:bg-[#d0e2ff]" onClick={a.x}>×</button></span>)}
+        {(active.length > 0 || q) && <button type="button" className="h-7 px-2 rounded text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={clearAll}>Clear all</button>}
         <span className="ml-auto text-[#525252] tabular-nums">{total.toLocaleString()} of {(server ? server.total : rows.length).toLocaleString()}</span>
       </div>}
       <BulkBar count={allMatching ? total : pick.size} actions={[
@@ -255,20 +274,20 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
       ]} onCancel={clearPick} />
       {pick.size > 0 && !allMatching && pick.size === paged.length && total > paged.length && <div className="px-4 py-2 text-[13px] bg-[#edf5ff] border-b border-[#e0e0e0]">All {pick.size} on this page are selected · <button type="button" className="text-[#0f62fe] underline" onClick={() => setAllMatching(true)}>Select all {total.toLocaleString()} matching</button></div>}
       {/* while the bulk bar shows, the column names stay under it */}
-      <div style={pick.size || allMatching ? { ['--bar-h' as any]: '48px' } : undefined}>
+      <div className="list-box" style={pick.size || allMatching ? { ['--bar-h' as any]: '48px' } : undefined}>
         <table className="w-full text-[14px] table-fixed">
-          <thead className="bg-[#e0e0e0]"><tr className="text-left">
-            <th className="w-10 px-4 bg-[#e0e0e0]"><SelectBox checked={paged.length > 0 && paged.every(r => pick.has(r.id))} onChange={() => { const on = !paged.every(r => pick.has(r.id)); paged.forEach(r => { if (on !== pick.has(r.id)) pick.toggle(r.id); }); setAllMatching(false); }} label="Select this page" /></th>
+          <thead><tr className="text-left">
+            {rowActions && <th className="w-11 !px-2"><span className="sr-only">Actions</span></th>}
+            <th className="w-10 px-4"><SelectBox checked={paged.length > 0 && paged.every(r => pick.has(r.id))} onChange={() => { const on = !paged.every(r => pick.has(r.id)); paged.forEach(r => { if (on !== pick.has(r.id)) pick.toggle(r.id); }); setAllMatching(false); }} label="Select this page" /></th>
             {cols.map(c => { const f = filterOf(c.header); const sorted = sortCol === c.header; return (
-              <th key={c.header} className={`h-10 px-4 font-semibold text-[#161616] bg-[#e0e0e0] ${c.align === 'right' ? 'text-right' : ''}`} style={c.width ? { width: c.width } : undefined}>
-                <button type="button" aria-haspopup="menu" aria-expanded={colMenu === c.header} onClick={() => { setListQ(''); setColMenu(m => m === c.header ? null : c.header); }} className="group inline-flex items-center gap-1 max-w-full hover:text-[#0f62fe]">
+              <th key={c.header} className={`h-10 px-4 font-semibold text-[#161616] ${c.align === 'right' ? 'text-right' : ''}`} style={c.width ? { width: c.width } : undefined}>
+                <button type="button" aria-haspopup="menu" aria-expanded={colMenu === c.header} onClick={() => { setListQ(''); setColMenu(m => m === c.header ? null : c.header); }} className="group inline-flex items-center gap-1 max-w-full hover:text-[#0f62fe]" style={c.align === 'right' ? { flexDirection: 'row-reverse' } : undefined}>
                   <span className="truncate">{c.header}</span>
                   {sorted ? (dir === 'desc' ? <ArrowDown className="h-3.5 w-3.5 shrink-0" /> : <ArrowUp className="h-3.5 w-3.5 shrink-0" />) : hasValue(c) && <ArrowUp className="h-3.5 w-3.5 shrink-0 opacity-0 group-hover:opacity-50" />}
                   {f ? <FilterIcon className="h-3.5 w-3.5 shrink-0 text-[#0f62fe]" aria-label="filtered" /> : hasValue(c) && <FilterIcon className="h-3.5 w-3.5 shrink-0 opacity-0 group-hover:opacity-50" />}
                 </button>
                 {colMenu === c.header && headerMenu(c)}
               </th>); })}
-            {rowActions && <th className="w-12 bg-[#e0e0e0]" />}
           </tr></thead>
           <tbody>
             {isLoading && [0, 1, 2].map(i => <tr key={i}><td colSpan={nCols} className="h-10 border-t border-[#e0e0e0]"><div className="h-3 w-1/3 bg-[#e0e0e0] ml-4" /></td></tr>)}
@@ -278,27 +297,31 @@ export function GroupedList<T extends GLRow>({ listKey, tagKind, rows, columns, 
                 {g.items.map(r => { const href = hrefFor?.(r); const go = onRowClick ? () => onRowClick(r) : href ? () => router.push(href) : undefined; return (
                   <tr key={`${g.key}:${r.id}`} className={`border-t border-[#e0e0e0] hover:bg-[#e8e8e8] ${go ? 'cursor-pointer' : ''}`} aria-current={activeId === r.id ? 'true' : undefined} onClick={go}
                     tabIndex={go ? 0 : undefined} onKeyDown={go && (e => { if (e.key === 'Enter' && e.target === e.currentTarget) { e.preventDefault(); go(); } })}>
+                    {rowActions && <td className="w-11 px-2" onClick={e => e.stopPropagation()}><OverflowMenu small left label={`More actions for ${r.name}`} items={rowActions(r)} /></td>}
                     <td className="px-4 w-10" onClick={e => e.stopPropagation()}><SelectBox checked={allMatching || pick.has(r.id)} onChange={() => { setAllMatching(false); pick.toggle(r.id); }} label={`Select ${r.name}`} /></td>
-                    {cols.map(c => <td key={c.header} className={`h-10 px-4 truncate ${c.align === 'right' ? 'text-right' : ''}`}>{c.cell(r)}</td>)}
-                    {rowActions && <td className="w-12 px-1" onClick={e => e.stopPropagation()}><OverflowMenu small label={`More actions for ${r.name}`} items={rowActions(r)} /></td>}
+                    {cols.map(c => <td key={c.header} className={`h-11 px-4 truncate ${c.align === 'right' ? 'text-right' : ''}`}>{c.cell(r)}</td>)}
                   </tr>); })}
               </GroupRows>
             ))}
           </tbody>
         </table>
       </div>
-      {server && server.nextCursor !== undefined && <div className="flex items-center gap-4 h-12 px-4 border-t border-[#e0e0e0] text-[14px]">
-        <span className="flex-1 tabular-nums text-[#525252]">{total.toLocaleString()} matching</span>
-        <button type="button" disabled={!url.get('stack')} className="h-10 px-3 hover:bg-[#e8e8e8] disabled:opacity-30" onClick={() => { const st = url.get('stack').split(',').filter(Boolean); const prev = st.pop() || ''; url.set({ cursor: prev === '-' ? null : prev || null, stack: st.join(',') || null }); }}>Newer</button>
-        <button type="button" disabled={!server.nextCursor} className="h-10 px-3 hover:bg-[#e8e8e8] disabled:opacity-30" onClick={() => url.set({ cursor: server.nextCursor!, stack: [...url.get('stack').split(',').filter(Boolean), url.get('cursor') || '-'].join(',') })}>Older</button>
+      {server && server.nextCursor !== undefined && <div className="flex items-center gap-2 pt-4 text-[13px]">
+        <span className="flex-1 tabular-nums text-[#6f6f6f]">{total.toLocaleString()} matching</span>
+        <button type="button" disabled={!url.get('stack')} className="pg-btn" onClick={() => { const st = url.get('stack').split(',').filter(Boolean); const prev = st.pop() || ''; url.set({ cursor: prev === '-' ? null : prev || null, stack: st.join(',') || null }); }}>Newer</button>
+        <button type="button" disabled={!server.nextCursor} className="pg-btn" onClick={() => url.set({ cursor: server.nextCursor!, stack: [...url.get('stack').split(',').filter(Boolean), url.get('cursor') || '-'].join(',') })}>Older</button>
       </div>}
-      {total > 50 && !(server && server.nextCursor !== undefined) && <div className="flex flex-wrap items-center gap-4 h-12 px-4 border-t border-[#e0e0e0] text-[14px]">
-        <span className="text-[#525252]">Items per page</span>
-        <div className="w-[90px]"><Dropdown value={String(size)} onChange={v => url.set({ size: v, page: null })} options={[{ value: '50', label: '50' }, { value: '100', label: '100' }, { value: '200', label: '200' }]} /></div>
-        <span className="flex-1 tabular-nums">{((page - 1) * size + 1).toLocaleString()}–{Math.min(page * size, total).toLocaleString()} of {total.toLocaleString()}</span>
-        <span className="tabular-nums text-[#525252]">Page {page} of {pages}</span>
-        <button type="button" aria-label="Previous page" disabled={page <= 1} className="h-10 w-10 hover:bg-[#e8e8e8] disabled:opacity-30" onClick={() => url.set({ page: String(page - 1) })}>‹</button>
-        <button type="button" aria-label="Next page" disabled={page >= pages} className="h-10 w-10 hover:bg-[#e8e8e8] disabled:opacity-30" onClick={() => url.set({ page: String(page + 1) })}>›</button>
+      {total > 50 && !(server && server.nextCursor !== undefined) && <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pt-4 text-[13px] text-[#6f6f6f]">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="tabular-nums">Showing {((page - 1) * size + 1).toLocaleString()}–{Math.min(page * size, total).toLocaleString()} of {total.toLocaleString()}</span>
+          <div className="w-[76px] ml-2"><Dropdown label="Items per page" value={String(size)} onChange={v => url.set({ size: v, page: null })} options={[{ value: '50', label: '50' }, { value: '100', label: '100' }, { value: '200', label: '200' }]} /></div><span>per page</span>
+        </div>
+        <nav aria-label="Pages" className="flex flex-wrap items-center gap-1.5">
+          <button type="button" aria-label="Previous page" disabled={page <= 1} className="pg-btn" onClick={() => url.set({ page: String(page - 1) })}>‹ Previous</button>
+          {pageNumbers(page, pages).map((n, i) => n === null ? <span key={`gap${i}`} className="px-0.5">…</span>
+            : <button key={n} type="button" aria-label={`Page ${n}`} aria-current={n === page ? 'page' : undefined} className="pg-btn tabular-nums" onClick={() => url.set({ page: String(n) })}>{n}</button>)}
+          <button type="button" aria-label="Next page" disabled={page >= pages} className="pg-btn" onClick={() => url.set({ page: String(page + 1) })}>Next ›</button>
+        </nav>
       </div>}
       {dialog === 'view' && <Modal title="Save view" onClose={() => setDialog(null)} submitLabel="Save view" submitDisabled={!name.trim() || create.isPending}
         onSubmit={() => create.mutate({ kind: 'view', list: listKey, name, shared, pinned, config: { q, sort: sortCol, dir, groupBy, f: url.get('f'), hide: url.get('hide'), coll } }, { onSuccess: (v: any) => { setDialog(null); toastChanged(`Saved view ${v.name}${pinned ? ' · pinned in the side menu' : ''}`); } })}>
@@ -340,7 +363,7 @@ function GroupRows({ g, cols, closed, toggle, children }: { g: { key: string; it
   );
 }
 const Field = ({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) => (
-  <label className="block"><span className="block text-[12px] text-[#525252] mb-1.5">{label}</span><input value={value} onChange={e => onChange(e.target.value)} className="w-full h-10 px-4 bg-[#f4f4f4] border-b border-[#8d8d8d] text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe]" /></label>
+  <label className="block"><span className="block text-[12px] text-[#525252] mb-1.5">{label}</span><input value={value} onChange={e => onChange(e.target.value)} className="input w-full" /></label>
 );
 const Toggle = ({ label, on, set }: { label: string; on: boolean; set: (v: boolean) => void }) => (
   <button type="button" role="switch" aria-checked={on} onClick={() => set(!on)} className="mt-3 h-8 flex items-center gap-2 text-[14px] text-[#161616]">

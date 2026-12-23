@@ -105,7 +105,7 @@ export default function EventTriggerPage() {
         <Panel title="Throughput and lag" actions={st ? (st.running ? <Tag tone="green">Consuming</Tag> : live ? <Tag tone="orange">Not consuming</Tag> : <Tag>Draft</Tag>) : undefined}>
           {stErr ? <Notice kind="error">{String((stErr as any).message)}</Notice> : !st ? null : <>
             {st.consumerError && <div className="mb-3"><Notice kind="error">{st.consumerError}</Notice></div>}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-px bg-[#e0e0e0] mb-4">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-px bg-[#e0e0e0] rounded-lg border border-[#e0e0e0] overflow-hidden mb-4">
               {[['Events, 24 h', n0(st.last24h.events)], ['Events per second', st.last24h.perSecond], ['p95 per event', `${n0(st.last24h.p95Ms)} ms`], ['Consumer lag', st.lag ? n0(st.lag.total) : '—'],
                 ['Sent to output', n0(st.lag?.outputMessages)], ['Dead letters', n0(st.lag?.dlqMessages)], ['Failed, 24 h', n0(st.last24h.failed)], ['Duplicates skipped', n0(st.thisCopy?.duplicates ?? 0)]].map(([k, v]) => (
                 <div key={k as string} className="bg-white px-4 py-3"><div className="text-[12px] text-[#525252]">{k}</div><div className="text-[20px] tabular-nums">{v}</div></div>))}

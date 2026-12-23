@@ -42,7 +42,7 @@ export function MenuButton({ items, label, text, find, className, keepFocus, onO
         className={className ?? (text ? 'h-10 px-3 inline-flex items-center gap-1 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] whitespace-nowrap' : 'h-8 w-8 inline-flex items-center justify-center text-[#161616] hover:bg-[#e0e0e0]')}>
         {text ? <>{text}<ChevronDown aria-hidden className="h-4 w-4" /></> : <MoreHorizontal aria-hidden className="h-4 w-4" />}</button>
       {at && createPortal(
-        <div ref={list} role="menu" aria-label={label} onKeyDown={onKey} className="fixed z-[1000] min-w-[200px] max-w-[320px] bg-white shadow-[0_2px_6px_rgba(0,0,0,0.3)] py-1 flex flex-col"
+        <div ref={list} role="menu" aria-label={label} onKeyDown={onKey} className="pop fixed z-[1000] min-w-[200px] max-w-[320px] bg-white py-1 flex flex-col"
           style={{ right: Math.max(8, window.innerWidth - Math.max(at.right, 216)), maxHeight: Math.min(400, (below ? window.innerHeight - at.bottom : at.top) - 8), ...(below ? { top: at.bottom } : { bottom: window.innerHeight - at.top }) }}>
           {find && <input ref={box} type="search" aria-label="Find" placeholder="Find" value={q} onChange={e => setQ(e.target.value)} className="h-10 shrink-0 mx-4 mb-1 px-3 bg-[#f4f4f4] border-b border-[#8d8d8d] text-[14px] outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2" />}
           <div className="overflow-y-auto">

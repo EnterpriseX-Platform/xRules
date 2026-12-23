@@ -1,21 +1,21 @@
 /* xRules IdP: the sign-in look of Case Management (Carbon: grey page, product name above a white 400px card, 20px light title,
-   username then password, one full-width blue button) */
+   username then password, one full-width blue button) with the Studio's soft shapes: 6px corners on fields and buttons, 8px on the card */
 * { box-sizing: border-box; }
 html, body { margin: 0; }
-body { background: #f4f4f4; color: #161616; font: 14px/1.43 "IBM Plex Sans Thai", "IBM Plex Sans", "Sarabun", system-ui, -apple-system, "Segoe UI", sans-serif; }
+body { background: #f4f4f4; color: #161616; font: 14px/1.43 "Prompt", "IBM Plex Sans Thai", "IBM Plex Sans", "Sarabun", system-ui, -apple-system, "Segoe UI", sans-serif; }
 .wrap { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 48px 16px; }
 .wrap > * { width: 100%; max-width: 400px; }
 .brand { display: flex; align-items: center; gap: 12px; font-size: 28px; line-height: 36px; font-weight: 400; margin-bottom: 24px; }
-.card { background: #fff; padding: 24px; display: flex; flex-direction: column; gap: 20px; }
+.card { background: #fff; border: 1px solid #e0e0e0; border-radius: 8px; padding: 24px; display: flex; flex-direction: column; gap: 20px; }
 h1 { font-size: 20px; line-height: 28px; font-weight: 400; margin: 0; }
-.notice { margin: 0; padding: 12px 16px; background: #fff1f1; color: #a2191f; box-shadow: inset 3px 0 0 #da1e28; }
+.notice { margin: 0; border-radius: 6px; padding: 12px 16px; background: #fff1f1; color: #a2191f; box-shadow: inset 3px 0 0 #da1e28; }
 .stack { display: flex; flex-direction: column; gap: 16px; margin: 0; }
 label { display: block; font-size: 12px; color: #525252; margin-bottom: 6px; }
-input { width: 100%; height: 40px; padding: 0 16px; border: 0; border-bottom: 1px solid #8d8d8d; background: #f4f4f4; color: #161616; font: inherit; border-radius: 0; }
-input:focus { outline: 2px solid #0f62fe; outline-offset: -2px; }
-input[aria-invalid=true] { outline: 2px solid #da1e28; outline-offset: -2px; }
-button { font: inherit; cursor: pointer; border: 0; border-radius: 0; }
-.primary { height: 48px; width: 100%; padding: 0 16px; margin-top: 8px; background: #0f62fe; color: #fff; text-align: left; }
+input { width: 100%; height: 40px; padding: 0 12px; border: 1px solid #c6c6c6; background: #fff; color: #161616; font: inherit; border-radius: 6px; }
+input:focus { outline: none; border-color: #0f62fe; box-shadow: 0 0 0 3px rgba(15, 98, 254, 0.16); }
+input[aria-invalid=true] { border-color: #da1e28; }
+button { font: inherit; cursor: pointer; border: 0; border-radius: 6px; }
+.primary { height: 40px; width: 100%; padding: 0 16px; margin-top: 8px; background: #0f62fe; color: #fff; text-align: center; }
 .primary:hover { background: #0353e9; }
 .primary:active { background: #002d9c; }
 .who { margin: -8px 0 0; color: #161616; overflow-wrap: anywhere; }

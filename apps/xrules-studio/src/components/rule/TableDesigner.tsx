@@ -62,28 +62,28 @@ export function TableDesigner({ definition, onChange, shown, label = (k: string)
   const head = (c: any, side: Side, ci: number) => {
     const name = label(colName(c)); const first = side === 'inputs' && ci === 0; const px = widths[side][ci];
     return (
-      <th key={side + ci} scope="col" title={colName(c)} className={`group/col text-left !px-2 bg-[#e0e0e0] ${side === 'outputs' && ci === 0 ? 'border-l-2 border-[#8d8d8d]' : ''}`} style={{ minWidth: px, width: px, ...(first ? { left: lead + NO_W, zIndex: 3 } : {}) }}>
+      <th key={side + ci} scope="col" title={colName(c)} className={`group/col text-left !px-2 ${side === 'outputs' && ci === 0 ? 'border-l-2 border-[#8d8d8d]' : ''}`} style={{ minWidth: px, width: px, ...(first ? { left: lead + NO_W, zIndex: 3 } : {}) }}>
         <span className="block truncate" style={{ maxWidth: Math.max(px, 160) }}><span className="sr-only">{side === 'inputs' ? 'If ' : 'Then '}</span>{name}</span>
-        {!readOnly && <MenuButton label={`Change column ${name}`} className="absolute right-0 top-1 h-8 w-8 flex items-center justify-center bg-[#e0e0e0] hover:bg-[#d1d1d1] opacity-0 group-hover/col:opacity-100 focus:opacity-100 aria-expanded:opacity-100"
+        {!readOnly && <MenuButton label={`Change column ${name}`} className="absolute right-0 top-1 h-8 w-8 flex items-center justify-center bg-[#f4f4f4] hover:bg-[#e0e0e0] opacity-0 group-hover/col:opacity-100 focus:opacity-100 aria-expanded:opacity-100"
           items={[{ label: 'Change field or type', onClick: () => onColumn?.(side, ci), hidden: !onColumn }, { label: 'Remove column', onClick: () => removeCol(side, ci), danger: true }]} />}
       </th>
     );
   };
-  const plainHead = (name: string, minWidth: number) => <th scope="col" className="text-left !px-2 bg-[#e0e0e0] whitespace-nowrap" style={{ minWidth }}>{name}</th>;
+  const plainHead = (name: string, minWidth: number) => <th scope="col" className="text-left !px-2 whitespace-nowrap" style={{ minWidth }}>{name}</th>;
   return (
     <TableBox label="Lines" className="bg-white border border-[#e0e0e0]">
       <Locked>
         <table className="w-full text-[14px] tabular-nums" style={{ borderCollapse: 'separate', borderSpacing: 0 }}>
-          <thead><tr className="bg-[#e0e0e0]">
-            {lead > 0 && sel && <th className="!px-3 bg-[#e0e0e0]" style={{ left: 0, zIndex: 3, width: SEL_W, minWidth: SEL_W }}><SelectBox checked={allOn} onChange={() => sel.setAll(all, !allOn)} label="Select every line shown" /></th>}
-            <th scope="col" className="text-right !px-2 bg-[#e0e0e0]" style={{ left: lead, zIndex: 3, width: NO_W, minWidth: NO_W }}><span aria-hidden>#</span><span className="sr-only">Line</span></th>
+          <thead><tr className="">
+            {lead > 0 && sel && <th className="!px-3" style={{ left: 0, zIndex: 3, width: SEL_W, minWidth: SEL_W }}><SelectBox checked={allOn} onChange={() => sel.setAll(all, !allOn)} label="Select every line shown" /></th>}
+            <th scope="col" className="text-right !px-2" style={{ left: lead, zIndex: 3, width: NO_W, minWidth: NO_W }}><span aria-hidden>#</span><span className="sr-only">Line</span></th>
             {inputs.map((c, i) => head(c, 'inputs', i))}
             {hasOr && plainHead('Also when', 180)}
             {outputs.map((c, i) => head(c, 'outputs', i))}
             {hasWhy && plainHead('Reasons', 180)}
             {hasState && plainHead('Change', 80)}
             {plainHead('Note', 140)}
-            {!readOnly && <th className="!px-0 bg-[#e0e0e0]" style={{ right: 0, zIndex: 3, width: 40, minWidth: 40 }}><span className="sr-only">Actions</span></th>}
+            {!readOnly && <th className="!px-0" style={{ right: 0, zIndex: 3, width: 40, minWidth: 40 }}><span className="sr-only">Actions</span></th>}
           </tr></thead>
           <tbody>{at.map(ri => { const r = rules[ri]; if (!r) return null; const n = ri + 1; const used = hit?.has(ri);
             const td = 'h-10 p-0 border-b border-[#e0e0e0]';
@@ -154,7 +154,7 @@ function CondCell({ text, name, values, names, wrong, read, onDone }: { text: st
       {bad && <span id={`${id}-why`} role="status" className="sr-only">{bad}. Not saved</span>}
       {rect && bad && createPortal(<div aria-hidden className="fixed z-[1001] w-max max-w-[320px] px-3 py-1.5 bg-[#fff1f1] border-l-[3px] border-[#da1e28] text-[13px] text-[#161616]" style={{ left: Math.min(rect.left, window.innerWidth - 328), bottom: window.innerHeight - rect.top }}>{bad}. Not saved</div>, document.body)}
       {rect && options.length > 0 && createPortal(
-        <div ref={list} id={id} role="listbox" aria-label={name} className="fixed z-[1000] w-[260px] overflow-y-auto bg-white shadow-[0_2px_6px_rgba(0,0,0,.3)] py-1 text-[14px] text-[#161616]"
+        <div ref={list} id={id} role="listbox" aria-label={name} className="pop fixed z-[1000] w-[260px] overflow-y-auto bg-white py-1 text-[14px] text-[#161616]"
           style={{ left: Math.min(rect.left, window.innerWidth - 268), maxHeight: 280, ...(window.innerHeight - rect.bottom > 290 || rect.top < 290 ? { top: rect.bottom } : { bottom: window.innerHeight - rect.top }) }}>
           {options.map((o, i) => <div key={`${o.group}${o.label}`}>
             {o.group !== options[i - 1]?.group && <div role="presentation" className="px-3 pt-2 pb-1 text-[12px] text-[#525252]">{o.group}</div>}

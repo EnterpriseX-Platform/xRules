@@ -34,9 +34,9 @@ export default function Launcher() {
         <span className="text-[16px]">My work</span><span className="text-[14px] text-[#525252]">{!h ? '' : needs ? `${needs} ${needs === 1 ? 'item needs' : 'items need'} you` : 'Nothing needs you'}</span>
       </Link>
       {loading ? (
-        <div className="grid gap-px bg-[#e0e0e0] sm:grid-cols-2 lg:grid-cols-4">{Array.from({ length: 8 }).map((_, i) => <div key={i} className="h-40 bg-white" />)}</div>
+        <div className="tiles sm:grid-cols-2 lg:grid-cols-4">{Array.from({ length: 8 }).map((_, i) => <div key={i} className="h-40 bg-white" />)}</div>
       ) : (
-        <div className="grid gap-px bg-[#e0e0e0] border border-[#e0e0e0] sm:grid-cols-2 lg:grid-cols-4">
+        <div className="tiles sm:grid-cols-2 lg:grid-cols-4">
           {apps.map(a => (
             <Link key={a.id} href={appHref(a.id)} prefetch={false} onClick={() => rememberApp(a.id)}
               className="bg-white p-4 min-h-[160px] flex flex-col hover:bg-[#e8e8e8] hover:no-underline text-[#161616]">
@@ -49,7 +49,7 @@ export default function Launcher() {
         </div>
       )}
       {(pinned as any[]).length > 0 && <div className="mt-8"><h2 className="text-[16px] text-[#161616] mb-2">Dashboards</h2>
-        <div className="grid gap-px bg-[#e0e0e0] border border-[#e0e0e0] sm:grid-cols-2 lg:grid-cols-4">{(pinned as any[]).map(d => <Link key={d.id} href={`/p/${d.projectId}/dashboards/${d.id}`} prefetch={false} className="bg-white p-4 hover:bg-[#e8e8e8] hover:no-underline text-[#161616]"><div className="text-[14px]">{d.name}</div><div className="text-[13px] text-[#525252]">{d.project}</div></Link>)}</div></div>}
+        <div className="tiles sm:grid-cols-2 lg:grid-cols-4">{(pinned as any[]).map(d => <Link key={d.id} href={`/p/${d.projectId}/dashboards/${d.id}`} prefetch={false} className="bg-white p-4 hover:bg-[#e8e8e8] hover:no-underline text-[#161616]"><div className="text-[14px]">{d.name}</div><div className="text-[13px] text-[#525252]">{d.project}</div></Link>)}</div></div>}
     </div>
   );
 }

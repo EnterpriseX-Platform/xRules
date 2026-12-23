@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { Sparkles, Search, Sun, Moon, ChevronDown, ChevronRight, Settings, LogOut, Shield, Check, ListChecks, HelpCircle } from 'lucide-react';
+import { Sparkles, Search, Sun, Moon, ChevronDown, ChevronRight, Settings, LogOut, Shield, Check, ListChecks, HelpCircle, ChevronsLeft, ChevronsRight } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTheme, useAuth, useProject } from '@/lib/store';
 import { api, projectsApi } from '@/lib/api';
@@ -17,6 +17,7 @@ import { useDevMode } from '@/lib/devmode';
 import { ActAsMenuItem, ActAsDialog } from './ActAs';
 import { AppSwitcher } from './AppSwitcher';
 import { Notifications } from './Notifications';
+import { useMenuFold } from '@/lib/menu-fold';
 
 export function Topbar() {
   const pathname = usePathname();
@@ -47,65 +48,72 @@ export function Topbar() {
   // pages of one project, and those that show every project's rows, have the project menu
   const byProject = pathname.startsWith('/p/') ? !!current : isAllProjects(pathname) && (projects as any[]).length > 0;
   const { name: envName, production: envProd } = useEnvironment();
+  const [folded, toggleFold] = useMenuFold();
+  const hasMenu = pathname !== '/';
 
   return (
-    <header className="h-[48px] shrink-0 bg-[#161616] text-[#c6c6c6] flex items-center border-b border-[#262626]">
+    <header className="relative z-40 h-14 shrink-0 bg-white text-[#525252] flex items-center border-b border-[#e0e0e0] shadow-[0_1px_3px_rgba(22,22,22,0.06)]">
       {/* brand block lines up with the sidebar column */}
-      <button type="button" aria-label="Menu" className="sm:hidden h-12 w-12 shrink-0 flex items-center justify-center text-white hover:bg-[#262626]" onClick={() => window.dispatchEvent(new CustomEvent('xrules:nav'))}>☰</button>
-      <AppSwitcher />
-      <Link href="/" className="w-auto md:w-[172px] h-full shrink-0 flex items-center gap-2.5 px-4 text-white hover:bg-[#262626] border-r border-[#262626]" aria-label="xRules apps">
-        <Logo className="h-5 w-5 shrink-0" />
-        <span className="text-[15px] font-semibold tracking-tight">xRules</span>
-      </Link>
-      <nav className="h-full flex items-center pl-2 min-w-0 shrink" aria-label="Location">
-        {pathname.startsWith('/admin') ? <span className="h-8 px-2 flex items-center text-[14px] text-white">Platform</span> : <TenantSwitcher />}
+      <button type="button" aria-label="Menu" className="sm:hidden h-14 w-12 shrink-0 flex items-center justify-center text-[#161616] hover:bg-[#f4f4f4]" onClick={() => window.dispatchEvent(new CustomEvent('xrules:nav'))}>☰</button>
+      <div className={`h-full shrink-0 flex items-center gap-1 pr-1 sm:px-2 sm:border-r border-[#e0e0e0] ${hasMenu && !folded ? 'sm:w-[260px]' : ''}`}>
+        <AppSwitcher />
+        <Link href="/" className="h-9 min-w-0 flex-1 flex items-center gap-2.5 px-2 rounded text-[#161616] hover:bg-[#f4f4f4] hover:no-underline" aria-label="xRules apps">
+          <Logo className="h-6 w-6 shrink-0" />
+          <span className="hidden sm:inline text-[17px] font-semibold tracking-tight">xRules</span>
+        </Link>
+        {hasMenu && <button type="button" aria-expanded={!folded} aria-label={folded ? 'Open menu' : 'Fold menu'} title={folded ? 'Open menu' : 'Fold menu'} onClick={toggleFold}
+          className="hidden sm:flex h-9 w-9 shrink-0 items-center justify-center rounded text-[#525252] hover:text-[#161616] hover:bg-[#f4f4f4]">
+          {folded ? <ChevronsRight aria-hidden className="h-4 w-4" /> : <ChevronsLeft aria-hidden className="h-4 w-4" />}</button>}
+      </div>
+      <nav className="h-full flex items-center gap-2 pl-1 sm:pl-4 min-w-0 shrink" aria-label="Location">
+        {pathname.startsWith('/admin') ? <span className="h-9 px-2 flex items-center text-[14px] font-semibold text-[#161616]">Platform</span> : <TenantSwitcher />}
         {byProject && <>
-          <ChevronRight className="h-4 w-4 text-[#6f6f6f] shrink-0" />
           <ProjectPicker projects={projects as any[]} current={current} onPick={(p) => setProject(p.id)} />
         </>}
-        {envName && <span className={`ml-3 pl-3 border-l border-[#393939] text-[12px] font-semibold tracking-wide whitespace-nowrap ${envProd ? 'text-[#ff8389]' : 'text-[#c6c6c6]'}`} title={envProd ? 'Production: read-only except live settings and rollback' : undefined}>{envName}</span>}
+        {envName && <span className={`h-10 px-3 flex-col justify-center rounded border text-[13px] leading-[18px] whitespace-nowrap ${envProd ? 'flex border-[#da1e28] text-[#a2191f]' : 'hidden sm:flex border-[#e0e0e0] text-[#161616]'}`} title={envProd ? 'Production: read-only except live settings and rollback' : undefined}><span className="text-[11px] leading-[14px] text-[#6f6f6f]">Environment</span>{envName}</span>}
       </nav>
 
-      <div className="flex-1 min-w-0 flex justify-center px-4">
+      <div className="flex-1 min-w-0 flex justify-center px-1 sm:px-4">
         <button
-          className="relative w-full max-w-[440px] hidden md:flex items-center pl-9 pr-12 text-left h-8 bg-[#262626] border border-[#393939] hover:border-[#525252]"
+          className="relative w-full max-w-[440px] hidden md:flex items-center pl-9 pr-12 text-left h-9 rounded bg-white border border-[#e0e0e0] hover:border-[#a8a8a8]"
           onClick={() => window.dispatchEvent(new CustomEvent('xrules:open-palette'))}
         >
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#8d8d8d]" />
-          <span className="text-[#8d8d8d] text-[13px] truncate whitespace-nowrap">Search rules, flows, APIs</span>
-          <kbd className="absolute right-2 top-1/2 -translate-y-1/2 px-1.5 h-5 flex items-center text-[11px] text-[#a8a8a8] border border-[#393939] font-sans">⌘K</kbd>
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#6f6f6f]" />
+          <span className="text-[#6f6f6f] text-[13px] truncate whitespace-nowrap">Search rules, flows, APIs</span>
+          <kbd className="absolute right-2 top-1/2 -translate-y-1/2 px-1.5 h-5 flex items-center text-[11px] text-[#6f6f6f] border border-[#e0e0e0] rounded font-sans">⌘K</kbd>
         </button>
       </div>
 
-      <button className="md:hidden h-12 w-12 flex items-center justify-center hover:bg-[#262626]" aria-label="Search"
+      <button className="md:hidden h-9 w-9 mr-2 shrink-0 flex items-center justify-center rounded-full border border-[#e0e0e0] hover:bg-[#f4f4f4]" aria-label="Search"
         onClick={() => window.dispatchEvent(new CustomEvent('xrules:open-palette'))}><Search className="h-4 w-4" /></button>
 
       <Notifications />
-      <button className="h-12 px-3 flex items-center gap-2 text-[13px] text-[#c6c6c6] hover:bg-[#262626] hover:text-white" title="Assistant (⌘;)"
-        onClick={() => window.dispatchEvent(new CustomEvent('xrules:toggle-assistant'))}><Sparkles className="h-4 w-4" /><span className="hidden lg:inline">Assistant</span></button>
+      <button className="hidden sm:flex h-9 w-9 mr-2 shrink-0 items-center justify-center rounded-full border border-[#e0e0e0] text-[#525252] hover:bg-[#f4f4f4] hover:text-[#161616]" aria-label="Assistant" title="Assistant (⌘;)"
+        onClick={() => window.dispatchEvent(new CustomEvent('xrules:toggle-assistant'))}><Sparkles aria-hidden className="h-4 w-4" /></button>
 
       <div className="relative h-full" ref={ref}>
         <button type="button" onClick={() => setMenu(m => !m)} aria-haspopup="menu" aria-expanded={menu}
-          className="h-full flex items-center gap-2 pl-2 pr-3 hover:bg-[#262626] text-left">
-          <span className="h-7 w-7 rounded-full bg-[#4589ff] text-white text-[11px] font-semibold flex items-center justify-center">{initials}</span>
+          className="h-full flex items-center gap-2 pl-0 sm:pl-2 pr-2 sm:pr-4 hover:bg-[#f4f4f4] text-left">
+          <span className="h-9 w-9 shrink-0 rounded-full bg-[#d0e2ff] text-[#002d9c] text-[13px] font-semibold flex items-center justify-center">{initials}</span>
           <span className="hidden xl:block leading-tight">
-            <span className="block text-[13px] text-white max-w-[140px] truncate">{name}</span>
-            {role && <span className="block text-[11px] text-[#a8a8a8]">{role}</span>}
+            <span className="block text-[13px] text-[#161616] max-w-[140px] truncate">{name}</span>
+            {role && <span className="block text-[12px] text-[#6f6f6f]">{role}</span>}
           </span>
-          <ChevronDown className="h-3.5 w-3.5" />
+          <ChevronDown className="hidden sm:block h-3.5 w-3.5" />
         </button>
         {menu && (
-          <div role="menu" className="absolute right-0 top-[48px] z-50 w-64 bg-[#262626] text-[#f4f4f4] border border-[#393939] shadow-xl">
-            <div className="px-3 py-2.5 border-b border-[#393939]">
+          <div role="menu" className="absolute right-2 top-[52px] z-50 w-64 bg-white text-[#161616]">
+            <div className="px-4 py-3 border-b border-[#e0e0e0]">
               <div className="text-[14px] truncate">{name}</div>
-              <div className="text-[12px] text-[#a8a8a8] truncate">{user?.email}</div>
+              <div className="text-[12px] text-[#6f6f6f] truncate">{user?.email}</div>
             </div>
-            <button role="menuitem" type="button" onClick={() => { setMenu(false); leave(() => router.push('/my-work')); }} className="w-full flex items-center gap-2 px-3 h-10 text-[14px] hover:bg-[#393939]"><ListChecks className="h-4 w-4" />My work</button>
-            <button role="menuitem" type="button" onClick={() => { setMenu(false); leave(() => router.push('/settings')); }} hidden={!perms.admin} className="w-full flex items-center gap-2 px-3 h-10 text-[14px] hover:bg-[#393939]"><Settings className="h-4 w-4" />Organization settings</button>
-            <button role="menuitem" type="button" onClick={() => { setMenu(false); leave(() => router.push('/help')); }} className="w-full flex items-center gap-2 px-3 h-10 text-[14px] hover:bg-[#393939]"><HelpCircle className="h-4 w-4" />Help</button>
+            <button role="menuitem" type="button" onClick={() => { setMenu(false); leave(() => router.push('/my-work')); }} className="w-full flex items-center gap-2 px-4 h-10 text-[14px] hover:bg-[#f4f4f4]"><ListChecks className="h-4 w-4" />My work</button>
+            <button role="menuitem" type="button" onClick={() => { setMenu(false); leave(() => router.push('/settings')); }} hidden={!perms.admin} className="w-full flex items-center gap-2 px-4 h-10 text-[14px] hover:bg-[#f4f4f4]"><Settings className="h-4 w-4" />Organization settings</button>
+            <button role="menuitem" type="button" onClick={() => { setMenu(false); leave(() => router.push('/help')); }} className="w-full flex items-center gap-2 px-4 h-10 text-[14px] hover:bg-[#f4f4f4]"><HelpCircle className="h-4 w-4" />Help</button>
+            <button role="menuitem" type="button" onClick={() => { setMenu(false); window.dispatchEvent(new CustomEvent('xrules:toggle-assistant')); }} className="w-full flex sm:hidden items-center gap-2 px-4 h-10 text-[14px] hover:bg-[#f4f4f4]"><Sparkles className="h-4 w-4" />Assistant</button>
             <ActAsMenuItem onPick={() => { setMenu(false); setActAs(true); }} />
-            {isSys && <button role="menuitem" type="button" onClick={() => { setMenu(false); leave(() => router.push('/admin')); }} className="w-full flex items-center gap-2 px-3 h-10 text-[14px] hover:bg-[#393939]"><Shield className="h-4 w-4" />System admin</button>}
-            <button role="menuitem" type="button" onClick={() => { clear(); qc.clear(); window.location.href = `${process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000'}/auth/sso/logout`; }} className="w-full flex items-center gap-2 px-3 h-10 text-[14px] hover:bg-[#393939]"><LogOut className="h-4 w-4" />Sign out</button>
+            {isSys && <button role="menuitem" type="button" onClick={() => { setMenu(false); leave(() => router.push('/admin')); }} className="w-full flex items-center gap-2 px-4 h-10 text-[14px] hover:bg-[#f4f4f4]"><Shield className="h-4 w-4" />System admin</button>}
+            <button role="menuitem" type="button" onClick={() => { clear(); qc.clear(); window.location.href = `${process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000'}/auth/sso/logout`; }} className="w-full flex items-center gap-2 px-4 h-10 text-[14px] hover:bg-[#f4f4f4]"><LogOut className="h-4 w-4" />Sign out</button>
           </div>
         )}
       </div>

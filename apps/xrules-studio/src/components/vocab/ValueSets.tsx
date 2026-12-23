@@ -80,7 +80,7 @@ function SetForm({ projectId, mayEdit, set, onClose }: { projectId: string; mayE
     onSuccess: r => { qc.invalidateQueries({ queryKey: ['value-sets', projectId] }); qc.invalidateQueries({ queryKey: ['vocab', projectId] }); afterSharedSave(qc, r); onClose(); } });
   const setRow = (i: number, p: Partial<Row>) => setRows(rs => rs.map((r, k) => (k === i ? { ...r, ...p } : r)));
   const dup = rows.map(r => r.code.trim()).filter((c, i, a) => c && a.indexOf(c) !== i);
-  const th = 'h-10 px-2 text-left text-[12px] font-semibold bg-[#e0e0e0] whitespace-nowrap';
+  const th = 'h-10 px-2 text-left text-[12px] font-semibold whitespace-nowrap';
   return (
     <><Modal title={set ? set.name : 'Add list of values'} wide="xl" onClose={onClose} onSubmit={mayEdit ? () => (set ? again.ask({ lists: [sent()] }, () => save.mutate()) : save.mutate()) : undefined} submitLabel={set ? 'Save' : 'Add'}
       submitDisabled={!name.trim() || !rows.length || dup.length > 0 || save.isPending || again.busy} error={save.error ? String((save.error as any).message) : err}>

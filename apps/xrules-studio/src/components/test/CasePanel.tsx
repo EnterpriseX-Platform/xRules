@@ -97,7 +97,7 @@ export function CasePanel({ projectId, topicId, rule, decisions, runs, caseId, o
 
   if (loaded && !cases.length) return (
     <div className="text-[14px] text-[#161616]"><p className="m-0 mb-3">This product has no cases yet</p>
-      <button type="button" onClick={onCases} className="h-8 px-4 text-[14px] border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white">Add cases</button></div>);
+      <button type="button" onClick={onCases} className="h-8 px-4 text-[14px] border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4]">Add cases</button></div>);
   return (
     <div ref={box}>
       <div role="status" className="min-h-5">{!loaded ? null : running ? <span className="text-[13px] leading-5 text-[#525252]">Running {cases.length} case{cases.length === 1 ? '' : 's'}</span>

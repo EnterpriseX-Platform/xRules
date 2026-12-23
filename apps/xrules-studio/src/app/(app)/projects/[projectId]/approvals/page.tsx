@@ -328,12 +328,12 @@ function Impact({ r }: { r: any }) {
 const showVal = (v: any) => (v === undefined || v === null || v === '' ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v));
 /** The cases of each product in a release or a live setting: how many pass, and each result that changes, old beside new. */
 function ProductCases({ cases, sides }: { cases: any[]; sides: [string, string] }) {
-  const th = 'h-10 px-3 text-left font-semibold bg-[#e0e0e0]'; const td = 'px-3 py-2 align-top border-b border-[#e0e0e0] leading-5 break-words';
+  const th = 'h-10 px-3 text-left font-semibold'; const td = 'px-3 py-2 align-top border-b border-[#e0e0e0] leading-5 break-words';
   if (!cases.length) return <section><H2>Product cases</H2><div className="text-[14px] text-[#525252]">No product cases</div></section>;
   return (
     <section><H2>Product cases</H2>
       <table className="w-full table-fixed bg-white text-[14px]">
-        <thead><tr className="bg-[#e0e0e0]"><th className={th}>Case</th><th className={th}>{sides[0]}</th><th className={th}>{sides[1]}</th></tr></thead>
+        <thead><tr className=""><th className={th}>Case</th><th className={th}>{sides[0]}</th><th className={th}>{sides[1]}</th></tr></thead>
         {cases.map((c: any, i: number) => (
           <tbody key={i}>
             <tr><th scope="rowgroup" colSpan={3} className="px-3 py-1.5 text-left font-normal bg-[#f4f4f4] border-b border-[#e0e0e0]"><span className="font-semibold">{c.topic || c.product || c.name}</span>{c.total != null && <span className="text-[#525252]"> · {c.passed ?? c.passedAfter} of {c.total} pass{c.passedBefore != null ? ` (before ${c.passedBefore})` : ''} · {(c.changed || []).length || 'no'} changed result{(c.changed || []).length === 1 ? '' : 's'}</span>}</th></tr>

@@ -94,7 +94,7 @@ export default function LoginPage() {
   if (mode === 'error') return (
     <SignInFrame title="Sign in">
       <SignInError>{SSO_ERRORS[ssoError || ''] || SSO_ERRORS.failed}</SignInError>
-      <Btn type="button" onClick={startSso} className="w-full !h-12">Try again</Btn>
+      <Btn type="button" onClick={startSso} className="w-full !h-10">Try again</Btn>
     </SignInFrame>
   );
   return (
@@ -103,7 +103,7 @@ export default function LoginPage() {
         <Input id="login-email" label="Username or e-mail" autoComplete="username" autoFocus={!email} value={email} onChange={setEmail} />
         <Input id="login-password" label="Password" type="password" autoComplete="current-password" value={password} onChange={setPassword} />
         {error && <SignInError>{error}</SignInError>}
-        <Btn type="submit" disabled={loading || !email.trim() || !password} className="w-full !h-12 !mt-6">Sign in</Btn>
+        <Btn type="submit" disabled={loading || !email.trim() || !password} className="w-full !h-10 !mt-6">Sign in</Btn>
       </form>
       {signupOpen && <div className="text-[14px] text-[#525252]">No account? <Link href="/signup" className="text-[#0f62fe] hover:underline">Create one</Link></div>}
     </SignInFrame>

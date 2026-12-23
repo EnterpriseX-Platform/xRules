@@ -60,7 +60,7 @@ export default function AuditTrailPage() {
           { header: 'Why', cell: (a: any) => <span className="text-[#525252]" title={why(a)}>{why(a)}</span> },
           { header: 'Item', width: '120px', cell: (a: any) => itemHref(a, projectId) ? <Link prefetch={false} href={itemHref(a, projectId)!} className="text-[#0f62fe] hover:underline">{a.details?.executionId ? 'Decision trace' : 'Open'}</Link> : '' },
         ]} />
-      {sel && <div className="fixed right-0 top-12 bottom-0 z-40 w-[420px] bg-white border-l border-[#e0e0e0] shadow-[0_2px_6px_rgba(0,0,0,0.3)] p-4 overflow-auto text-[14px]">
+      {sel && <div className="fixed right-0 top-14 bottom-0 z-40 w-[420px] bg-white border-l border-[#e0e0e0] shadow-[0_2px_6px_rgba(0,0,0,0.3)] p-4 overflow-auto text-[14px]">
         <div className="flex items-start gap-2 mb-3"><h3 className="m-0 flex-1 text-[16px]">{label(sel.action)}</h3><button type="button" className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setSel(null)}>Close</button></div>
         <div className="text-[13px] text-[#525252] mb-3">{fmtTime(sel.at)} · {sel.by || '—'}</div>
         {why(sel) && <div className="mb-3"><div className="text-[12px] text-[#525252]">Why</div>{why(sel)}</div>}

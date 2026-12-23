@@ -130,16 +130,16 @@ export function DecisionTableView({ rule, projectId, onChange }: { rule: any; pr
   const about = `${POLICY_TH.find(p => p.value === policyOf(def))?.label || policyOf(def)}${per ? `, for each ${label(per)}, ${def.perItem?.rollup === 'first' ? 'stopping at the first item that matches' : 'keeping every item that matches'}` : ''}`;
   const hit = useMemo(() => new Set(oc.named ? oc.lines.map(n => n - 1) : []), [oc.named, oc.lines]);
   const none = !rules.length ? 'No lines yet' : 'No lines match';
-  const seg = (v: 'sentence' | 'table', name: string) => <button key={v} type="button" aria-pressed={view === v} onClick={() => pick(v)} className={`h-8 px-3 text-[14px] ${view === v ? 'bg-[#161616] text-white' : 'text-[#161616] hover:bg-[#e8e8e8]'}`}>{name}</button>;
+  const seg = (v: 'sentence' | 'table', name: string) => <button key={v} type="button" aria-pressed={view === v} onClick={() => pick(v)} className={`px-3 rounded-[4px] text-[13px] ${view === v ? 'bg-[#edf5ff] text-[#0043ce] font-semibold' : 'text-[#161616] hover:bg-[#e8e8e8]'}`}>{name}</button>;
 
   return (
     <div style={{ '--bar-h': '48px' } as React.CSSProperties}>
       {sel.size > 0 && !readOnly
         ? <BulkBar count={sel.size} onCancel={sel.clear} actions={[{ label: 'Remove', onClick: () => removeRows(Array.from(sel.sel).map(Number)) }]} />
-        : <div className="sticky top-[var(--head-h,0px)] z-10 h-12 flex items-center gap-2 pl-1 pr-1 bg-white border border-[#e0e0e0]">
-          <input type="search" value={find} onChange={e => { setFind(e.target.value); setPage(0); }} placeholder="Find lines" aria-label="Find lines" className="flex-1 min-w-[100px] h-10 px-3 text-[14px] bg-white outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2" />
-          {live && <button type="button" aria-pressed={changedOnly} title="Show only the lines that differ from the live version" onClick={() => { setChangedOnly(!changedOnly); setPage(0); }} className={`h-8 px-3 shrink-0 text-[14px] whitespace-nowrap ${changedOnly ? 'bg-[#161616] text-white' : 'text-[#161616] hover:bg-[#e8e8e8]'}`}>Changed only ({changes.of.size})</button>}
-          <div className="flex shrink-0 border border-[#8d8d8d]" role="group" aria-label="View">{seg('sentence', 'Sentences')}{seg('table', 'Table')}</div>
+        : <div className="edit-bar">
+          <input type="search" value={find} onChange={e => { setFind(e.target.value); setPage(0); }} placeholder="Find lines" aria-label="Find lines" className="input" />
+          {live && <button type="button" aria-pressed={changedOnly} title="Show only the lines that differ from the live version" onClick={() => { setChangedOnly(!changedOnly); setPage(0); }} className={`h-8 px-3 shrink-0 text-[14px] whitespace-nowrap ${changedOnly ? 'bg-[#edf5ff] text-[#0043ce] font-semibold' : 'text-[#161616] hover:bg-[#e8e8e8]'}`}>Changed only ({changes.of.size})</button>}
+          <div className="flex shrink-0 h-9 p-0.5 gap-0.5 rounded border border-[#c6c6c6] bg-white" role="group" aria-label="View">{seg('sentence', 'Sentences')}{seg('table', 'Table')}</div>
           {/* where it has no room the count wraps under the edge, so it is whole or not there, never cut */}
           <span role="status" className="min-w-0 h-5 overflow-hidden flex flex-wrap justify-end text-[13px] leading-5 text-[#525252] tabular-nums"><span aria-hidden className="w-0 h-5" /><span className="px-1 whitespace-nowrap">{matched.length === rules.length ? '' : `${matched.length.toLocaleString()} of `}{rules.length.toLocaleString()} line{rules.length === 1 ? '' : 's'}</span></span>
           {!readOnly && (view === 'sentence'
@@ -157,8 +157,8 @@ export function DecisionTableView({ rule, projectId, onChange }: { rule: any; pr
         ? <RuleSentences def={def} onChange={change} shown={shown} first={pg === 0} label={label} term={term} terms={terms} words={words} onAddTerm={addTerm} onAskFor={askFor} reasons={reasons} changed={changes.of} hit={hit} gone={gone} onRestore={restore} onRemoveLine={removeSentence} onCopyLine={copy} made={tm.made} alsoSetBy={tm.alsoSetBy} onLinkMade={linkMade} />
         : <TableDesigner definition={withColumns(def, rule.inputSchema, rule.outputSchema)} onChange={change} shown={shown} label={label} words={words} reasons={reasons} valuesOf={(n: string) => term(n)?.values || []} changed={changes.of} hit={hit} sel={sel} onColumn={(side, ci) => setColumn({ side, ci })} onCopyLine={copy} onRemoveLines={removeRows} />}
       {!shown.length && <div className="px-4 py-6 bg-white border border-t-0 border-[#e0e0e0] text-[14px] text-[#161616]"><p className="m-0 mb-3">{none}</p>
-        {rules.length ? <button type="button" className="h-8 px-4 border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white" onClick={() => { setFind(''); setChangedOnly(false); }}>Show all lines</button>
-          : !readOnly && <button type="button" className="h-8 px-4 border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white" onClick={() => add()}>Add line</button>}</div>}
+        {rules.length ? <button type="button" className="h-8 px-4 border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4]" onClick={() => { setFind(''); setChangedOnly(false); }}>Show all lines</button>
+          : !readOnly && <button type="button" className="h-8 px-4 border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4]" onClick={() => add()}>Add line</button>}</div>}
       {pages > 1 && (
         <div className="flex items-center gap-3 px-4 h-10 bg-white border border-t-0 border-[#e0e0e0] text-[13px] text-[#525252] tabular-nums">
           <span className="flex-1">Showing {(pg * PAGE + 1).toLocaleString()}–{Math.min(matched.length, pg * PAGE + PAGE).toLocaleString()} of {matched.length.toLocaleString()}</span>

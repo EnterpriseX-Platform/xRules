@@ -22,7 +22,7 @@ export function Overview() {
   return (
     <div className="page-pad max-w-[1200px]">
       <PageHead title="Platform" sub={o ? `${o.tenants} tenants · ${o.active} active · ${o.suspended} suspended · ${o.users} users · ${o.operators} operator${o.operators === 1 ? '' : 's'}` : undefined}
-        primary={<Link href="/admin/tenants?new=1" className="h-10 pl-4 pr-8 inline-flex items-center text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] hover:no-underline">New tenant</Link>} />
+        primary={<Link href="/admin/tenants?new=1" className="h-9 rounded px-3.5 inline-flex items-center text-[13px] bg-[#0f62fe] text-white hover:bg-[#0353e9] hover:no-underline">New tenant</Link>} />
       {!o ? <div className="grid gap-6 lg:grid-cols-2">{[0, 1, 2, 3].map(i => <div key={i} className="h-40 bg-white" />)}</div> : (
       <div className="grid gap-6 lg:grid-cols-2 items-start">
         <Panel title="Decisions, last 24 hours">
@@ -43,7 +43,7 @@ export function Overview() {
           </dl>}
         </Panel>
         <Panel title="Tenants" actions={<Link href="/admin/tenants" className="text-[14px]">All tenants</Link>}>
-          <table className="w-full text-[14px] table-fixed"><thead><tr className="bg-[#e0e0e0] text-left"><th className="h-9 px-3">Tenant</th><th className="px-3 w-[110px]">Status</th><th className="px-3 w-[90px] text-right">Members</th><th className="px-3 w-[90px] text-right">Projects</th></tr></thead>
+          <table className="w-full text-[14px] table-fixed"><thead><tr className=" text-left"><th className="h-9 px-3">Tenant</th><th className="px-3 w-[110px]">Status</th><th className="px-3 w-[90px] text-right">Members</th><th className="px-3 w-[90px] text-right">Projects</th></tr></thead>
             <tbody>{(tenants as any[]).slice(0, 8).map(t => <tr key={t.code} className="border-t border-[#e0e0e0]"><td className="h-9 px-3 truncate"><Link href={`/admin/tenants/${t.code}`}>{t.name}</Link></td><td className="px-3"><span className={`st ${t.status === 'Active' ? 'st-pass' : 'st-draft'}`}><span aria-hidden className="st-mark" />{t.status}</span></td><td className="px-3 text-right tabular-nums">{t.members}</td><td className="px-3 text-right tabular-nums">{t.projects}</td></tr>)}</tbody></table>
         </Panel>
         <Panel title="Recent operator actions" actions={<Link href="/admin/audit" className="text-[14px]">Audit</Link>}>

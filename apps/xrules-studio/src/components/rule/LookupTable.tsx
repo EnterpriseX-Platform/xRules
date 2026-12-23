@@ -23,7 +23,7 @@ export function LookupTable({ expr, label, result, onChange, lookup }: {
   let prevOuter = -1;
   return (
     <table className="w-full max-w-[640px] text-[14px] bg-white border border-[#e0e0e0]">
-      <thead><tr className="bg-[#e0e0e0]">{lk.words.map(w => <th key={w} className={th}>{label(w)}</th>)}<th className={th}>{label(result)}</th></tr></thead>
+      <thead><tr className="">{lk.words.map(w => <th key={w} className={th}>{label(w)}</th>)}<th className={th}>{label(result)}</th></tr></thead>
       <tbody>{lk.rows.map((r, i) => {
         const o = r.conds[0]; const first = (o?.value.start ?? -2) !== prevOuter; prevOuter = o?.value.start ?? -2;
         return (

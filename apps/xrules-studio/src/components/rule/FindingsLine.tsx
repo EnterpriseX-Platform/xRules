@@ -12,7 +12,7 @@ export function FindingsLine({ about, onAbout, used, removed = 0, findings, onLi
   const links = (f: Finding) => f.rows.map(n => <button key={n} type="button" className="h-8 px-1 shrink-0 text-[#0f62fe] hover:underline" onClick={() => onLine(n - 1)}>Line {n}</button>);
   const one = findings.length === 1 ? findings[0] : null;
   return (
-    <div className="border-x border-t border-[#e0e0e0] bg-white text-[13px]">
+    <div className="joined border-x border-t border-[#e0e0e0] bg-white text-[13px]">
       <div className="flex flex-wrap items-center gap-x-6 px-4 min-h-8 min-w-0">
         {onAbout ? <button type="button" title="Change" className="min-h-8 text-left text-[#0f62fe] hover:underline" onClick={onAbout}>{about}</button> : <span className="text-[#525252]">{about}</span>}
         {removed > 0 && <span className="text-[#525252]">{removed.toLocaleString()} line{removed === 1 ? '' : 's'} removed since live</span>}

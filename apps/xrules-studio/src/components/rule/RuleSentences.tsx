@@ -108,7 +108,7 @@ function TermPicker({ options, onPick, onCreate, onAsk, placeholder = 'Choose da
           if (e.key === 'ArrowUp') { e.preventDefault(); setHi(h => Math.max(0, h - 1)); }
           if (e.key === 'Enter') { e.preventDefault(); if (hi >= 0 && shown[hi]) onPick(shown[hi].o.value); } }}
         onBlur={() => setTimeout(() => { if (!busy) onClose(); }, 150)} />
-      <span ref={list} role="listbox" className="absolute left-0 top-full z-50 mt-px w-[320px] max-h-[280px] overflow-auto bg-white shadow-[0_2px_6px_rgba(0,0,0,.3)] text-[14px] text-[#161616] leading-normal">
+      <span ref={list} role="listbox" className="pop absolute left-0 top-full z-50 mt-px w-[320px] max-h-[280px] overflow-auto bg-white text-[14px] text-[#161616] leading-normal">
         {shown.map(({ o }, k) => <button key={o.value} id={`tp-${k}`} role="option" aria-selected={k === hi} tabIndex={-1} type="button" className={`block w-full text-left px-3 min-h-9 py-2 leading-5 hover:bg-[#e8e8e8] whitespace-normal break-words ${k === hi ? 'bg-[#e0e0e0]' : ''}`} onMouseEnter={() => setHi(k)} onMouseDown={e => { e.preventDefault(); e.stopPropagation(); if (e.button === 0) onPick(o.value); }}>{o.label}</button>)}
         {onCreate && q.trim() && !exact && (
           <button type="button" tabIndex={-1} className="block w-full text-left px-3 h-9 text-[#0f62fe] hover:bg-[#e8e8e8] border-t border-[#e0e0e0] truncate" disabled={busy} onMouseDown={e => e.preventDefault()}

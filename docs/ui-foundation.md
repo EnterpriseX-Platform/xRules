@@ -1,6 +1,21 @@
-# Studio UI foundation (Carbon g10)
+# Studio UI foundation
 
-Shared building blocks so every screen looks and behaves the same. Use these; do not hand-roll headers, status colours or stage lines.
+Carbon g10 colours on soft shapes. Shared building blocks so every screen looks and behaves the same: use these; do not hand-roll headers, tables, buttons, status colours or stage lines.
+
+## Shapes and sizes
+All in the "Shapes" part of `globals.css`; pages get them from the shared parts and write no radius, shadow or field style of their own.
+
+| Part | Rule |
+|---|---|
+| Top bar | white, 56px, a line and a faint shadow under it. The logo and the fold button (« ») stand over the side menu. Project and environment show their label over their value. Round 36px icon buttons |
+| Side menu | white, 260px (56px folded), search box on top, bold grey group names, rows 38px with 8px corners. The open page: `#edf5ff` with `#0043ce` words. The search finds pages in closed groups too |
+| Page title | 20px semibold on the grey page |
+| Buttons (`Btn`, `.btn-*`) | 36px, 6px corners, 13px words. Filled blue for the one main action; the others white with a line |
+| Fields (`.input`, `Dropdown`, `Select`) | white, 36px (`.input-sm` 32px), a line all round, a 3px soft blue ring in use |
+| Lists (`.list-box`) | white, 8px corners, a thin line; column names on `#f4f4f4` with a 2px line under them; rows 44px |
+| Menus and floating boxes (`.pop`) | white, 8px corners, a line and one shadow |
+| Dialogs (`Modal`) | 12px corners, buttons at the bottom right |
+| Status (`.st`) | the word in a tinted capsule |
 
 ## Page frame — `FrameHead` (`@/components/ui/frame`)
 `PageHead` (pipeline/ui) and `PageHeader` (layout/AppShell) both render `FrameHead`, so existing screens already get it.
@@ -28,7 +43,7 @@ Tokens are in `globals.css` (`--cds-*` Carbon g10, `--st-*` text colours). Use `
 | `fail` | fail, blocked | support-error |
 | `draft` | draft, inactive | text-secondary / text-disabled |
 
-Colour is never the only signal: the word is always shown, and each tone has its own mark shape (dot, triangle, square, ring). `toneOf(status)` maps a stored status word. No other colours for status; no rounded coloured number badges.
+Colour is never the only signal: the word is always shown in its capsule. `toneOf(status)` maps a stored status word. No other colours for status; no rounded coloured number badges.
 
 ## Lifecycle bar — `LifecycleBar` (`@/components/ui/Lifecycle`)
 Every work item (rule, product/topic, scorecard, flow, API) shows Draft → Testing → Waiting approval → Ready → Live.
@@ -52,7 +67,7 @@ Draft → Testing → Waiting approval → Ready → Live. Where a team holds `v
 Test (not Try / Try once) · Test case · Run tests · Simulation · Submit for approval · Approve · Release · Go live · Live · Draft · Product (API: topic) · Decision flow · Scorecard · Live setting. URLs keep their old words.
 
 ## Lists: grouping, tags, collections, views (`GroupedList`, `@/components/ui/GroupedList`)
-Every list page (rules, flows, APIs, scorecards, products, test results, approvals, release history) uses one Carbon data table (`GroupedList`): one toolbar row (search; Filter side panel; View menu; the page's one create button via `primary`), active-filter tags with Clear all and "N of M", batch-action bar replacing the toolbar when rows are selected (`bulkActions`), row actions only in the trailing … menu (`rowActions`), "No items match these filters · Clear filters"; plus: search, Group by (Product, Project, Tag, Status, Owner, Last changed by week or month, none) with collapsible counted groups, tag filter, collection filter, sort, bulk select (Add to collection, Add tag).
+Every list page (rules, flows, APIs, scorecards, products, test results, approvals, release history) uses one data table (`GroupedList`): one toolbar over the table (search on the left; on the right the page's one create button via `primary`, **Filter** and the ⋮ menu for views, collections, columns and export). Filter opens a box with one part per column: up to 8 values stand as buttons, more get a search box and a list to tick, numbers and dates a range; it applies at once and stays open. Then active-filter tags with Clear all and "N of M", batch-action bar replacing the toolbar when rows are selected (`bulkActions`), row actions only in the ⋮ menu at the left end of the row (`rowActions`), numbered pages under the table, "No items match these filters · Clear filters"; plus: search, Group by (Product, Project, Tag, Status, Owner, Last changed by week or month, none) with collapsible counted groups, tag filter, collection filter, sort, bulk select (Add to collection, Add tag).
 - Structure is fixed: tenant › project › product › items; items with no product group under "Shared" (always last).
 - Tags: many per item, made on the fly (`PUT /platform/tags/:kind/:id`). Folders are gone; their paths were migrated into tags.
 - Collections: hand-picked, display-only, private or shared with the team. Views: filters + group-by + sort, private or shared, can be pinned under the app's side menu (`/platform/list-views`). Neither changes ownership or rights.

@@ -40,7 +40,7 @@ export default function ApisPage() {
     <div className="page-pad">
       <PageHead title="Decision APIs" sub={specsFetched ? `${specs.length} API${specs.length === 1 ? '' : 's'}` : undefined}  />
       {choose && <Modal title="New API" onClose={() => setChoose(false)}>
-        <div className="grid gap-px bg-[#e0e0e0] border border-[#e0e0e0]">
+        <div className="tiles">
           <button type="button" className="text-left bg-white px-4 py-3 hover:bg-[#e8e8e8]" onClick={() => { setChoose(false); setTopicOpen(true); const lt = lastTopic(projectId); if (lt && !topicId) setTopicId(lt); }}><div className="text-[14px] text-[#161616]">From a product</div><div className="text-[13px] text-[#525252]">Publishes a product's decision as an API</div></button>
           <button type="button" className="text-left bg-white px-4 py-3 hover:bg-[#e8e8e8]" onClick={() => { setChoose(false); setOpen(true); }}><div className="text-[14px] text-[#161616]">Blank</div><div className="text-[13px] text-[#525252]">An empty API you add operations to</div></button>
         </div>

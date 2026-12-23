@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import {
   LayoutDashboard, FolderKanban, FileText, Activity, KeyRound, Webhook, ScrollText, Settings, ChevronDown, Workflow, Zap,
   Database, Layers, Network, BookA, Rows3, GitCompare, BadgeCheck, Timer, ListChecks, Gauge, PieChart, HeartPulse, Bell, History,
-  UserCog, Lock, Box, Trash2, Building2, Shield, ChevronLeft, Library, Table2, GitBranch, Search, Wrench, Users, Sparkles, MoreHorizontal, PanelLeftClose, PanelLeftOpen,
+  UserCog, Lock, Box, Trash2, Building2, Shield, ChevronLeft, Library, Table2, GitBranch, Search, Wrench, Users, Sparkles, MoreHorizontal,
 } from 'lucide-react';
 import { useAuth, useProject } from '@/lib/store';
 import { useQuery } from '@tanstack/react-query';
@@ -16,6 +16,7 @@ import { cn } from '@/lib/cn';
 import { usePerms } from '@/lib/perms';
 import { useApps, appHref, appForPath, navOf } from '@/lib/apps';
 import { isAllProjects } from '@/lib/project-switch';
+import { useMenuFold } from '@/lib/menu-fold';
 
 // one icon per page, by its path under the project or the organization
 const NAV_ICON: Record<string, any> = { topics: FolderKanban, rules: FileText, library: Library, vocabulary: BookA, 'test-results': ListChecks, simulations: Rows3, compare: GitCompare, 'product-settings': Table2, 'data-sets': Layers, offers: Rows3, optimise: Gauge, why: Search, templates: FileText, drd: Network, tools: Wrench, access: Lock,
@@ -28,19 +29,11 @@ const APP_ICON: Record<string, any> = { studio: FolderKanban, models: Box, appro
 /** `also`: other addresses of the same place, which light up this item */
 interface NavItem { href: string; label: string; icon: any; count?: number; also?: string[] }
 
-/** The menu folded to its icons. The person decides; no page folds it. Kept in this browser for each account. */
-function useFolded(): [boolean, () => void] {
-  const user = useAuth(s => s.user?.id || s.user?.email || '');
-  const key = `xrules:menu-folded:${user}`;
-  const [folded, setFolded] = useState(false);
-  useEffect(() => { try { setFolded(localStorage.getItem(key) === '1'); } catch {} }, [key]);
-  return [folded, () => setFolded(f => { try { if (f) localStorage.removeItem(key); else localStorage.setItem(key, '1'); } catch {} return !f; })];
-}
-
 export function Sidebar() {
   // phones: the menu is a drawer opened from the top bar
   const [navOpen, setNavOpen] = useState(false);
-  const [foldedByPerson, toggleFold] = useFolded();
+  const [foldedByPerson] = useMenuFold();
+  const [find, setFind] = useState('');
   const folded = foldedByPerson && !navOpen;      // the drawer on phones always shows the names
   useEffect(() => { const t = () => setNavOpen(o => !o); window.addEventListener('xrules:nav', t); return () => window.removeEventListener('xrules:nav', t); }, []);
   useEffect(() => { if (!navOpen) return; const k = (e: KeyboardEvent) => { if (e.key === 'Escape') setNavOpen(false); }; document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k); }, [navOpen]);
@@ -129,34 +122,36 @@ export function Sidebar() {
   ALL_ITEMS = [];
   areas.forEach(a => a.items.forEach(it => ALL_ITEMS.push(it)));
   if (foot) ALL_ITEMS.push(foot);
+  // what is typed in the menu's search box narrows every group, the closed one too
+  const wanted = folded ? '' : find.trim().toLowerCase();
+  const shown = wanted ? areas.map(a => ({ ...a, items: a.items.filter(it => it.label.toLowerCase().includes(wanted)) })).filter(a => a.items.length) : areas;
   return (
     <>
-    {navOpen && <div className="fixed inset-0 top-12 z-30 bg-[#161616]/40 sm:hidden" onClick={() => setNavOpen(false)} />}
+    {navOpen && <div className="fixed inset-0 top-14 z-30 bg-[#161616]/40 sm:hidden" onClick={() => setNavOpen(false)} />}
     <aside aria-label="Menu" onClick={e => {
         // the link itself navigates; the drawer closes after it (closing in the same tick sometimes swallowed the navigation)
-        if ((e.target as HTMLElement).closest('a')) setTimeout(() => setNavOpen(false), 0);
+        if ((e.target as HTMLElement).closest('a')) { setTimeout(() => setNavOpen(false), 0); setFind(''); }
       }}
-      className={cn('shrink-0 bg-[#f4f4f4] border-r border-[#e0e0e0] flex-col', folded ? 'w-[48px]' : 'w-[220px]',
-        navOpen ? 'flex fixed top-12 bottom-0 left-0 z-40 sm:static' : 'hidden sm:flex')}>
+      className={cn('shrink-0 bg-white border-r border-[#e0e0e0] flex-col', folded ? 'w-[56px]' : 'w-[260px]',
+        navOpen ? 'flex fixed top-14 bottom-0 left-0 z-40 sm:static' : 'hidden sm:flex')}>
       <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
-      {title && !folded && <div className="sticky top-0 z-10 bg-[#f4f4f4] px-4 pt-4 pb-2 text-[14px] font-semibold text-[#161616] truncate" title={title}>{title}</div>}
-      <div className="py-2">
-        {areas.map((a, i) => (
-          <div key={a.id} className={cn(i > 0 && (folded ? 'mt-2 pt-2 border-t border-[#e0e0e0]' : 'mt-3 pt-3 border-t border-[#e0e0e0] md:border-0 md:pt-0'))}>
-            {a.fold ? <NavSection id={a.id} label={a.label} items={a.items} pathname={pathname} folded={folded} /> : <>
-              {a.label && !folded && <div className="px-4 pb-1 text-[12px] text-[#6f6f6f]">{a.label}</div>}
+      {!folded && <div className="sticky top-0 z-10 bg-white px-3 pt-3 pb-2">
+        <div className="relative"><Search aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#6f6f6f]" />
+          <input type="search" aria-label="Search menu" placeholder="Search menu" value={find} onChange={e => setFind(e.target.value)} className="input w-full !pl-9" /></div>
+        {title && <div className="px-2 pt-3 text-[14px] font-semibold text-[#161616] truncate" title={title}>{title}</div>}
+      </div>}
+      <div className="px-3 pb-3 pt-1">
+        {wanted && !shown.length && <div className="px-2 py-2 text-[13px] text-[#6f6f6f]">No page with this name</div>}
+        {shown.map((a, i) => (
+          <div key={a.id} className={cn(i > 0 && (folded ? 'mt-2 pt-2 border-t border-[#e0e0e0]' : 'mt-3'))}>
+            {a.fold && !wanted ? <NavSection id={a.id} label={a.label} items={a.items} pathname={pathname} folded={folded} /> : <>
+              {a.label && !folded && <div className="px-2 pt-1 pb-1.5 text-[12px] font-semibold text-[#6f6f6f]">{a.label}</div>}
               {a.items.map(it => <NavRow key={it.href} item={it} pathname={pathname} folded={folded} />)}</>}
           </div>
         ))}
       </div>
       </div>
-      <div className="shrink-0 border-t border-[#e0e0e0]">
-        {foot && <NavRow item={foot} pathname={pathname} folded={folded} />}
-        <button type="button" aria-expanded={!folded} aria-label={folded ? 'Open menu' : 'Fold menu'} title={folded ? 'Open menu' : undefined} onClick={toggleFold}
-          className={cn('w-full h-10 hidden sm:flex items-center gap-2.5 text-[14px] text-[#525252] hover:text-[#161616] hover:bg-[#e8e8e8]', folded ? 'justify-center' : 'px-4')}>
-          {folded ? <PanelLeftOpen aria-hidden className="h-4 w-4 shrink-0" /> : <><PanelLeftClose aria-hidden className="h-4 w-4 shrink-0" />Fold menu</>}
-        </button>
-      </div>
+      {foot && <div className="shrink-0 border-t border-[#e0e0e0] p-3"><NavRow item={foot} pathname={pathname} folded={folded} /></div>}
     </aside>
     </>
   );
@@ -171,7 +166,7 @@ function NavSection({ id, label, items, pathname, folded }: { id: string; label:
   const toggle = () => { try { localStorage.setItem(key, open ? '0' : '1'); } catch {} setOpen(!open); };
   return (
     <div>
-      <button type="button" onClick={toggle} aria-expanded={open} aria-label={label} title={folded ? label : undefined} className={cn('w-full h-8 flex items-center text-[12px] text-[#6f6f6f] hover:text-[#161616] hover:bg-[#e8e8e8]', folded ? 'justify-center' : 'px-4 justify-between')}>
+      <button type="button" onClick={toggle} aria-expanded={open} aria-label={label} title={folded ? label : undefined} className={cn('w-full h-8 flex items-center rounded text-[12px] font-semibold text-[#6f6f6f] hover:text-[#161616] hover:bg-[#f4f4f4]', folded ? 'justify-center' : 'px-2 justify-between')}>
         {folded ? <MoreHorizontal aria-hidden className="h-4 w-4" /> : <><span>{label}</span><ChevronDown aria-hidden className={cn('h-3.5 w-3.5', !open && '-rotate-90')} /></>}
       </button>
       {open && items.map(it => <NavRow key={it.href} item={it} pathname={pathname} folded={folded} />)}

@@ -48,12 +48,12 @@ export function TreeDesigner({ definition, inputSchema, outputSchema, onChange }
   const foldable = all.filter(r => r.depth > 0 && isQuestion(r.node)).map(r => r.key);
   return (
     <div>
-      <div className="sticky top-[var(--head-h,0px)] z-10 h-12 flex items-center gap-2 pl-4 pr-1 bg-white border border-[#e0e0e0]">
+      <div className="edit-bar">
         <span className="flex-1 min-w-0 truncate text-[14px] text-[#525252] tabular-nums">{questions} question{questions === 1 ? '' : 's'}, {answers} answer{answers === 1 ? '' : 's'}{empty ? `, ${empty} without an answer` : ''}</span>
         <ValuesFrom oc={oc} />
         {foldable.length > 0 && <button type="button" className="h-10 px-3 shrink-0 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setClosed(closed.size ? new Set() : new Set(foldable))}>{closed.size ? 'Open all' : 'Close all'}</button>}
       </div>
-      <ul className="m-0 p-0 list-none bg-white border border-t-0 border-[#e0e0e0] text-[14px] text-[#161616]">
+      <ul className="m-0 p-0 list-none rounded-lg bg-white border border-[#e0e0e0] text-[14px] text-[#161616]">
         {rows.map((r, i) => { const { node, key } = r; const q = isQuestion(node); const on = path.has(key); const branch = r.depth ? (r.path[r.depth - 1] === 'then' ? 'Yes' : 'No') : '';
           const words = nodeWords(node, label); const editing = open === key && !!node; const shut = closed.has(key);
           return (

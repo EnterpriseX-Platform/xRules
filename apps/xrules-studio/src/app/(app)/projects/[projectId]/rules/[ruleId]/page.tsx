@@ -131,7 +131,7 @@ function RulePage({ rule, projectId }: { rule: any; projectId: string }) {
 }
 
 /** One filled button per page: beside the submit button, the Test tab's own is drawn as a second one. */
-const OUTLINED = '[&_button]:!bg-transparent [&_button]:!text-[#0f62fe] [&_button]:!shadow-[inset_0_0_0_1px_#0f62fe]';
+const OUTLINED = '[&_button]:!bg-white [&_button]:!text-[#0f62fe] [&_button]:!shadow-[inset_0_0_0_1px_#c6c6c6]';
 function RuleHead({ rule, projectId, topic, now, readOnly, mayEdit, maySubmit, tab, onTab, onDetails, onCompare, testSlot }: {
   rule: any; projectId: string; topic?: any; /** what is approved and what callers get, from the journey of the product */ now?: { approved: number | null; live: number | null }; readOnly: boolean; mayEdit: boolean; maySubmit: boolean; tab: RuleTab; onTab: (t: RuleTab) => void;
   onDetails: () => void; onCompare: () => void; /** where the Test tab puts its own button */ testSlot?: (el: HTMLElement | null) => void;
@@ -178,7 +178,7 @@ function RuleHead({ rule, projectId, topic, now, readOnly, mayEdit, maySubmit, t
       ]}
       // a rule of a product is submitted with the product, after its changes are looked at; any other goes on its own
       primary={rule.topicId
-        ? submits && <Link href={`/p/${projectId}/topics/${rule.topicId}?step=approval`} className="h-10 px-4 inline-flex items-center text-[14px] whitespace-nowrap bg-[#0f62fe] text-white hover:bg-[#0353e9] hover:no-underline">Review and submit</Link>
+        ? submits && <Link href={`/p/${projectId}/topics/${rule.topicId}?step=approval`} className="h-9 rounded px-3.5 inline-flex items-center text-[13px] whitespace-nowrap bg-[#0f62fe] text-white hover:bg-[#0353e9] hover:no-underline">Review and submit</Link>
         : (submits || pending) && <GoLive submitLabel={/SCORECARD|MODEL/.test(String(rule.type).toUpperCase()) ? 'Submit for validation' : 'Submit for approval'} targetType="rule" targetId={rule.id} reviewState={rule.reviewState} onPublish={() => publish.mutate()} publishing={publish.isPending} disabled={rule.locked} invalidate={[['rule', rule.id]]} />}
       tabs={[{ key: 'definition', label: 'Edit' }, { key: 'test', label: 'Test' }, { key: 'versions', label: 'History' }]} tab={tab} onTab={k => onTab(k as RuleTab)} />
     {refused && <div className="mb-4" role="alert"><Notice kind="error">{refused}</Notice></div>}
@@ -296,7 +296,7 @@ function NextBestOfferDefinition({ rule, projectId, onSave, saving }: { rule: an
       <div className="text-[12px] text-[#525252]">Offer set</div>
       <Dropdown value={setId} placeholder="Choose an offer set" onChange={setSetId} options={(sets as any[]).map(x => ({ value: x.id, label: x.name, hint: `${x.offers} offers · top ${x.topN}` }))} />
       {setId && <Link className="text-[14px] text-[#0f62fe] hover:underline" href={`/p/${projectId}/offers?id=${setId}`}>Open the offer set</Link>}
-      <div data-edit><button type="button" disabled={saving || !setId || setId === rule.definition?.setId} onClick={() => onSave({ ...(rule.definition || {}), setId })} className="h-10 px-4 bg-[#0f62fe] text-white text-[14px] disabled:opacity-40">Save</button></div>
+      <div data-edit><button type="button" disabled={saving || !setId || setId === rule.definition?.setId} onClick={() => onSave({ ...(rule.definition || {}), setId })} className="h-9 rounded px-3.5 bg-[#0f62fe] text-white text-[13px] disabled:opacity-40">Save</button></div>
     </div>
   );
 }

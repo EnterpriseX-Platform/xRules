@@ -24,7 +24,7 @@ export default function AppsSettings() {
   const dirty = Object.keys(draft).length > 0;
   return (
     <PageContent>
-      <PageHead title="Apps" primary={<button type="button" data-kind="primary" disabled={!dirty || save.isPending} onClick={() => save.mutate()} className="h-10 pl-4 pr-8 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:opacity-40">Save</button>} />
+      <PageHead title="Apps" primary={<button type="button" data-kind="primary" disabled={!dirty || save.isPending} onClick={() => save.mutate()} className="h-9 rounded px-3.5 text-[13px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:opacity-40">Save</button>} />
       {save.error && <div className="mb-4"><Notice kind="error">{String((save.error as any).message)}</Notice></div>}
       <Table head={['App', 'Opens for teams with', 'Shown']} search={false}>
         {DEFAULT_APPS.map(a => { const v = val(a.id); return (

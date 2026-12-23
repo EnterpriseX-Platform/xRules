@@ -307,7 +307,7 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
               box={`min-h-10 pl-2 py-2.5 text-[15px] leading-5 ${readOnly ? 'pr-2' : 'pr-2 group-focus-within:pr-[88px]'}`} className={`${TEXT} ${l.name && !l.expr.trim() ? 'border-b-2 border-[#da1e28]' : ''}`}
               value={draft?.i === i ? draft.text : toLabels(l.expr, terms)} placeholder="monthly payment ÷ monthly income × 100"
               onText={(v, el) => { setDraft({ i, text: v }); emit(ls => setAt(ls, i, { expr: toPaths(v, terms) })); offerAt(i, v, el.selectionStart ?? v.length); }} />
-            {offer?.i === i && !readOnly && <div id={`fx-${i}`} role="listbox" aria-label="Fields and functions" className="absolute left-0 top-full z-30 w-[360px] max-w-full max-h-[280px] overflow-y-auto bg-white shadow-[0_2px_6px_rgba(0,0,0,.3)] text-[14px]">
+            {offer?.i === i && !readOnly && <div id={`fx-${i}`} role="listbox" aria-label="Fields and functions" className="pop absolute left-0 top-full z-30 w-[360px] max-w-full max-h-[280px] overflow-y-auto bg-white text-[14px]">
               {offer.s?.items.map((o, k) => <button key={`${o.kind}${o.also || o.label}`} id={`fx-${i}-${k}`} type="button" role="option" aria-selected={k === offer.s!.hi} tabIndex={-1} title={o.hint} onMouseDown={e => { e.preventDefault(); if (e.button === 0) takeOffer(o); }}
                 className={`w-full min-h-9 px-3 py-1.5 flex items-baseline gap-3 text-left hover:bg-[#e8e8e8] ${k === offer.s!.hi ? 'bg-[#e0e0e0]' : ''}`}><span className="flex-1 min-w-0 break-words">{o.label}</span><span className="shrink-0 text-[12px] text-[#525252]">{o.kind === 'Field' ? 'Data' : o.also}</span></button>)}
               {offer.unknown && <button type="button" tabIndex={-1} className="w-full h-9 px-3 text-left text-[#0f62fe] hover:bg-[#e8e8e8] truncate" onMouseDown={e => { e.preventDefault(); if (e.button === 0) { setAsk({ i, name: offer.unknown, held: toPaths(offer.unknown, terms) }); setOffer(null); } }}>Ask IT for &ldquo;{offer.unknown}&rdquo;</button>}
@@ -343,7 +343,7 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
   const link = 'h-10 px-3 shrink-0 text-[14px] text-[#0f62fe] hover:bg-[#e8e8e8] whitespace-nowrap';
   const work = (
     <>
-      <div className="sticky top-[var(--head-h,0px)] z-10 h-12 flex items-center gap-1 pl-3 pr-1 bg-white border border-[#e0e0e0]">
+      <div className="edit-bar">
         {inProduct && <><ValuesFrom oc={oc} own={!!typed} onCase={() => setTyped(null)} onOwn={() => { setTyped(given); setShowValues(true); }} />
           <button type="button" aria-expanded={showValues} className={link} onClick={() => setShowValues(o => !o)}>{showValues ? 'Hide values' : 'Show values'}</button></>}
         <span className="flex-1" />
@@ -351,10 +351,10 @@ export function CalcDesigner({ rule, projectId, onChange }: { rule: any; project
         {!readOnly && <><RequestData projectId={projectId} ruleId={rule.id} className="!h-10 !px-3 !text-[14px] shrink-0 whitespace-nowrap" />
           <MenuButton label="Add" text="Add" keepFocus items={[{ label: 'Line', onClick: addLine }, ...(['points', 'lookup', 'grid', 'split'] as const).map(k => ({ label: KIND_NAME[k], onClick: () => addTable(k) }))]} /></>}
       </div>
-      {inProduct && showValues && <div className="bg-white border border-t-0 border-[#e0e0e0] p-4 max-h-[280px] overflow-y-auto">{used.length || typed ? values : <span className="text-[14px] text-[#525252]">The lines use no values yet</span>}</div>}
+      {inProduct && showValues && <div className="mb-4 bg-white border border-[#e0e0e0] p-4 max-h-[280px] overflow-y-auto">{used.length || typed ? values : <span className="text-[14px] text-[#525252]">The lines use no values yet</span>}</div>}
       {ask && <AskForData projectId={projectId} topicId={rule.topicId || undefined} ruleId={rule.id} name={ask.name} onClose={() => setAsk(null)}
         onDone={path => { emit(ls => setAt(ls, ask.i, { expr: putField(ls[ask.i].expr, ask.held, path) })); setAsk(null); }} />}
-      <div className="bg-white border border-t-0 border-[#e0e0e0]"><Locked>
+      <div className="bg-white border border-[#e0e0e0]"><Locked>
         {gone.after(null).map(removed)}
         {lines.map((l, i) => <Fragment key={l.id || i}>{line(l, i)}{!!l.id && gone.after(l.id).map(removed)}</Fragment>)}
         {gone.orphans(lines).map(removed)}

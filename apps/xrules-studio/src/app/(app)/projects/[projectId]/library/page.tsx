@@ -65,7 +65,7 @@ export default function LibraryPage() {
               <span className="text-right text-[14px] tabular-nums">v{it.latest ?? it.version}</span>
             </button>))}
           {isFetched && !list.length && <div className="px-5 py-6 text-[14px] text-[#525252]">No shared rules yet. Open a rule in a product and choose Make it a shared rule.
-            <div className="mt-3"><Link href={`/p/${projectId}/topics`} className="h-10 px-4 inline-flex items-center border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white hover:no-underline">Open products</Link></div></div>}
+            <div className="mt-3"><Link href={`/p/${projectId}/topics`} className="h-9 rounded px-3.5 inline-flex items-center border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">Open products</Link></div></div>}
         </section>
         {open && <Ripple projectId={projectId} id={open} canWrite={can('shared_rules', 'edit', { ruleId: open })} canSubmit={can('shared_rules', 'submit', { ruleId: open })} onClose={() => pick(null)} />}
       </div>

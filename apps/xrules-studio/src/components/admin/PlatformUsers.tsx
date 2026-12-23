@@ -52,7 +52,7 @@ export function PlatformUsers({ meId }: { meId?: string }) {
           { label: 'Remove from tenant', danger: true, hidden: !r.tenantId || r.userId === meId, onClick: () => remove.mutate(r) },
           { label: 'Open in tenant (Enter tenant)', hidden: !r.tenantCode, onClick: () => router.push(`/admin/tenants/${r.tenantCode}`) },
         ]} />
-      {sel && <aside className="fixed right-0 top-12 bottom-0 z-40 w-[400px] bg-white border-l border-[#e0e0e0] shadow-[0_2px_6px_rgba(0,0,0,0.3)] p-5 overflow-auto text-[14px]">
+      {sel && <aside className="fixed right-0 top-14 bottom-0 z-40 w-[400px] bg-white border-l border-[#e0e0e0] shadow-[0_2px_6px_rgba(0,0,0,0.3)] p-5 overflow-auto text-[14px]">
         <div className="flex items-start gap-2"><h3 className="m-0 flex-1 text-[18px]">{sel.name}</h3><button type="button" className="h-8 px-3 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setSel(null)}>Close</button></div>
         <div className="font-mono text-[13px] text-[#525252] mb-4">{sel.email}</div>
         <dl className="grid grid-cols-[120px_1fr] gap-y-2 m-0">

@@ -292,7 +292,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
   const groups = Array.from(new Set(STEPS.filter(s => s.flows.includes(kind) && !s.locked).map(s => s.group)));
 
   return (
-    <div className="h-[calc(100vh-48px)] flex flex-col bg-[#f4f4f4]">
+    <div className="h-[calc(100vh-56px)] flex flex-col bg-[#f4f4f4]">
       {/* header */}
       <div className="bg-white border-b border-[#e0e0e0] px-6 py-3 flex flex-wrap items-center gap-x-4 gap-y-2 min-w-0">
         <div className="min-w-[min(100%,260px)]">
@@ -307,10 +307,10 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
         {(save.error || publish.error) && <span className="text-[13px] text-[#da1e28] truncate">{String((save.error as any)?.message || (publish.error as any)?.message)}</span>}
         {archive.error && <span role="alert" className="text-[13px] text-[#da1e28] break-words">{`Not archived: ${String((archive.error as any).message)}`}</span>}
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          {isStrategy && <div role="tablist" aria-label="View" className="flex border border-[#8d8d8d] mr-2">{(['steps', 'canvas'] as const).map(v => <button key={v} role="tab" aria-selected={shownView === v} onClick={() => setView(v)} className={`h-9 px-4 text-[14px] ${shownView === v ? 'bg-[#161616] text-white' : 'hover:bg-[#e8e8e8]'}`}>{v === 'steps' ? 'Steps' : 'Canvas'}</button>)}</div>}
+          {isStrategy && <div role="tablist" aria-label="View" className="flex p-0.5 gap-0.5 rounded border border-[#c6c6c6] bg-white mr-2">{(['steps', 'canvas'] as const).map(v => <button key={v} role="tab" aria-selected={shownView === v} onClick={() => setView(v)} className={`h-8 px-3 rounded-[4px] text-[13px] ${shownView === v ? 'bg-[#edf5ff] text-[#0043ce] font-semibold' : 'hover:bg-[#e8e8e8]'}`}>{v === 'steps' ? 'Steps' : 'Canvas'}</button>)}</div>}
           {dirty && <button className="h-10 px-3 text-[14px] text-[#525252] hover:bg-[#e8e8e8]" onClick={() => load(flow)}>Discard</button>}
           {mayEdit && !published && !dirty && !pendingReview && <button className="h-10 px-3 text-[14px] text-[#da1e28] hover:bg-[#fff1f1]" disabled={archive.isPending} onClick={() => archive.mutate()}>Archive</button>}
-          {(kind === 'decision' || kind === 'api' || kind === 'integration') && <button className={`h-10 px-4 text-[14px] border flex items-center gap-2 ${testOpen ? 'bg-[#161616] text-white border-[#161616]' : 'border-[#8d8d8d] text-[#161616] hover:bg-[#e8e8e8]'}`} onClick={() => { setTestOpen(o => !o); setSelectedId(null); }}><Play className="h-4 w-4" /> {kind === 'api' ? 'Try' : 'Test'}</button>}
+          {(kind === 'decision' || kind === 'api' || kind === 'integration') && <button className={`h-10 px-4 text-[14px] border flex items-center gap-2 ${testOpen ? 'bg-[#edf5ff] text-[#0043ce] font-semibold border-[#a6c8ff]' : 'border-[#8d8d8d] text-[#161616] hover:bg-[#e8e8e8]'}`} onClick={() => { setTestOpen(o => !o); setSelectedId(null); }}><Play className="h-4 w-4" /> {kind === 'api' ? 'Try' : 'Test'}</button>}
           {kind === 'data' && <>
             <button className="h-10 px-4 text-[14px] border border-[#8d8d8d] hover:bg-[#e8e8e8] flex items-center gap-2 whitespace-nowrap" onClick={() => doPreview.mutate()} disabled={doPreview.isPending}><Eye className="h-4 w-4" /> Preview</button>
             <button className="h-10 px-4 text-[14px] border border-[#8d8d8d] hover:bg-[#e8e8e8] flex items-center gap-2 whitespace-nowrap disabled:text-[#8d8d8d]" onClick={() => runNow.mutate()} disabled={runNow.isPending || !published || !(mayEdit || keepsData)}><Play className="h-4 w-4" /> Run</button>
@@ -320,7 +320,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
           {!readOnly && <button className="h-10 px-4 text-[14px] border border-[#8d8d8d] text-[#161616] hover:bg-[#e8e8e8] whitespace-nowrap disabled:text-[#8d8d8d] disabled:border-[#e0e0e0]" disabled={!dirty || save.isPending || locked} onClick={() => save.mutate()}>Save</button>}
           {kind === 'decision' || kind === 'trigger' || kind === 'api'
             ? (maySubmit || pendingReview) && <GoLive targetType="decision_flow" targetId={flowId} reviewState={(flow as any)?.reviewState} disabled={lockOn || dirty} onPublish={() => publish.mutate()} publishing={publish.isPending} publishLabel={`Publish v${published && !dirty ? flow.version : flow.version + (published ? 1 : 0)}`} invalidate={[['flow', flowId]]} />
-            : mayEdit && <button className="h-10 px-4 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] whitespace-nowrap disabled:bg-[#c6c6c6]" disabled={publish.isPending || locked || (!dirty && published)} onClick={() => publish.mutate()}>Publish v{published && !dirty ? flow.version : flow.version + (published ? 1 : 0)}</button>}
+            : mayEdit && <button className="h-9 rounded px-3.5 text-[13px] bg-[#0f62fe] text-white hover:bg-[#0353e9] whitespace-nowrap disabled:bg-[#c6c6c6]" disabled={publish.isPending || locked || (!dirty && published)} onClick={() => publish.mutate()}>Publish v{published && !dirty ? flow.version : flow.version + (published ? 1 : 0)}</button>}
         </div>
       </div>
 
@@ -377,9 +377,9 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
           {!readOnly && <div className="absolute top-4 right-4 flex items-center gap-2">
             <button className="h-10 pl-3 pr-5 bg-white border border-[#e0e0e0] text-[14px] flex items-center gap-2 whitespace-nowrap hover:bg-[#e8e8e8]" disabled={locked} onClick={() => { commit(tidy(nodes, edges), edges); setTimeout(() => rf.fitView({ padding: 0.3, maxZoom: 1 }), 50); }}><LayoutGrid className="h-4 w-4" /> Tidy up</button>
             <div className="relative">
-              <button className="h-10 pl-3 pr-5 bg-[#393939] text-white text-[14px] flex items-center gap-2 whitespace-nowrap hover:bg-[#474747]" disabled={locked} onClick={() => setAddOpen(o => !o)}><Plus className="h-4 w-4" /> Add step</button>
+              <button className="h-9 rounded px-3.5 border border-[#c6c6c6] bg-white text-[#161616] text-[13px] flex items-center gap-2 whitespace-nowrap hover:bg-[#f4f4f4]" disabled={locked} onClick={() => setAddOpen(o => !o)}><Plus className="h-4 w-4" /> Add step</button>
               {addOpen && (
-                <div className="absolute right-0 mt-1 w-64 bg-white border border-[#e0e0e0] shadow-[0_2px_6px_rgba(0,0,0,.2)] z-30 max-h-[60vh] overflow-y-auto">
+                <div className="pop absolute right-0 mt-1 w-64 bg-white z-30 max-h-[60vh] overflow-y-auto">
                   {groups.map(g => (
                     <div key={g}>
                       <div className="px-3 pt-3 pb-1 text-[12px] text-[#525252]">{g}</div>
@@ -415,7 +415,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
               <Sparkles className="h-4 w-4 mx-3 shrink-0 text-[#525252]" />
               <input className="flex-1 min-w-0 h-full text-[14px] outline-none bg-transparent" value={aiText} onChange={e => { setAiText(e.target.value); setAiMsg(null); }} placeholder={aiOff ? 'Change this flow with AI' : aiMsg || 'Change this flow with AI'} disabled={locked || aiOff}
                 onKeyDown={e => { if (e.key === 'Enter' && aiText.trim()) buildAi.mutate(); }} aria-label="Change this flow with AI" />
-              {aiText.trim() && <button className="h-full px-4 text-[14px] bg-[#161616] text-white disabled:bg-[#8d8d8d]" disabled={buildAi.isPending || locked || aiOff} onClick={() => buildAi.mutate()}>Build</button>}
+              {aiText.trim() && <button className="h-full px-4 text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:bg-[#c6c6c6]" disabled={buildAi.isPending || locked || aiOff} onClick={() => buildAi.mutate()}>Build</button>}
               {aiOff && <NoAiModel className="px-3 shrink-0" />}
             </div>
           )}
@@ -437,7 +437,7 @@ function Inner({ projectId, flowId, backHref, backLabel }: { projectId: string; 
               : <InputFields fields={flowFields({ graph: { nodes } }, ruleList).inputs}
                 value={(() => { try { return JSON.parse(testInput || '{}'); } catch { return {}; } })()}
                 onChange={v => setTestInput(JSON.stringify(v))} />}
-              <button className="h-10 w-full text-[14px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:bg-[#c6c6c6] flex items-center justify-center gap-2" disabled={testRun.isPending} onClick={() => testRun.mutate()}><Play className="h-4 w-4" /> Run</button>
+              <button className="h-9 rounded w-full text-[13px] bg-[#0f62fe] text-white hover:bg-[#0353e9] disabled:bg-[#c6c6c6] flex items-center justify-center gap-2" disabled={testRun.isPending} onClick={() => testRun.mutate()}><Play className="h-4 w-4" /> Run</button>
             </div>
             <div className="flex-1 overflow-y-auto">
               {testResult && <div className="px-4 h-11 flex items-center gap-3 border-b border-[#e0e0e0]">
@@ -481,7 +481,7 @@ function PreviewDrawer({ result, onClose }: { result: any; onClose: () => void }
       <div className="flex-1 overflow-auto">
         {rows.length > 0 && (
           <table className="w-full text-[13px] tabular-nums">
-            <thead className="sticky top-0 bg-[#e0e0e0]"><tr>{cols.map(c => <th key={c} className="text-left font-semibold px-4 h-10">{c}</th>)}</tr></thead>
+            <thead className="sticky top-0"><tr>{cols.map(c => <th key={c} className="text-left font-semibold px-4 h-10">{c}</th>)}</tr></thead>
             <tbody>{rows.map((r, i) => <tr key={i} className="border-b border-[#e0e0e0] hover:bg-[#e8e8e8]">{cols.map(c => <td key={c} className="px-4 h-10 whitespace-nowrap">{typeof r[c] === 'object' ? JSON.stringify(r[c]) : String(r[c] ?? '')}</td>)}</tr>)}</tbody>
           </table>
         )}

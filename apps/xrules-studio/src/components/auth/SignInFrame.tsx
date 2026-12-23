@@ -6,7 +6,7 @@ export function SignInFrame({ title, children }: { title: string; children: Reac
     <div className="min-h-screen bg-[#f4f4f4] flex flex-col items-center justify-center px-4 py-12">
       <div className="w-full max-w-[400px]">
         <div className="flex items-center gap-3 mb-6 text-[28px] leading-9 font-normal text-[#161616]"><Logo className="h-8 w-8" />xRules</div>
-        <div className="bg-white p-6 space-y-5">
+        <div className="panel-box p-6 space-y-5">
           <h1 className="text-[20px] leading-7 font-normal text-[#161616]">{title}</h1>
           {children}
         </div>
@@ -15,4 +15,4 @@ export function SignInFrame({ title, children }: { title: string; children: Reac
   );
 }
 export const SignInError = ({ children }: { children: React.ReactNode }) =>
-  <p role="alert" className="px-4 py-3 text-[14px] bg-[#fff1f1] text-[#a2191f] shadow-[inset_3px_0_0_#da1e28]">{children}</p>;
+  <p role="alert" className="px-4 py-3 rounded text-[14px] bg-[#fff1f1] text-[#a2191f] shadow-[inset_3px_0_0_#da1e28]">{children}</p>;

@@ -90,7 +90,7 @@ export default function TopicsPage() {
       {open && (
         <Modal title="New product" onClose={() => setOpen(false)} onSubmit={() => create.mutate()} submitLabel={f.from === 'existing' ? 'Choose its rules' : create.isPending ? 'Creating' : 'Create'}
           submitDisabled={create.isPending || ((f.from === 'blank' || f.from === 'steps') && !f.name.trim()) || (f.from === 'describe' && !f.description.trim()) || (f.from === 'existing' && !f.source)} error={create.error ? String((create.error as any).message) : null}>
-          <div role="radiogroup" aria-label="Start from" className="grid gap-px bg-[#e0e0e0] border border-[#e0e0e0] sm:grid-cols-2">
+          <div role="radiogroup" aria-label="Start from" className="tiles sm:grid-cols-2">
             {[{ key: 'blank', name: 'Empty', goal: 'Who qualifies · How much · Which one' }, { key: 'steps', name: 'In steps', goal: 'Policy → Income → Affordability → Score → Line → Verification → Final' }, { key: 'describe', name: 'Describe it', goal: 'Type what it decides' }, ...((topics as any[]).length ? [{ key: 'existing', name: 'From an existing product', goal: 'Use the same rules, copy and change, or own rules' }] : []), ...(tpls as any[]).map(t => ({ key: t.key, name: t.name, goal: `${t.decisions} rule${t.decisions === 1 ? "" : "s"} · ${t.terms} data` }))].map(o => (
               <button key={o.key} type="button" role="radio" aria-checked={f.from === o.key} onClick={() => setF({ ...f, from: o.key })}
                 className={`text-left p-4 ${f.from === o.key ? 'bg-[#edf5ff] outline outline-2 outline-[#0f62fe] -outline-offset-2' : 'bg-white hover:bg-[#f4f4f4]'}`}>

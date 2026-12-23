@@ -228,7 +228,7 @@ export default function ReleasesPage() {
           <h2 className="sr-only">Ready to release</h2>
           {!itemsRead ? <div className="h-40 bg-white" aria-busy="true" /> : (
             <Table head={[{ label: latest ? `Changed since ${latest.name}` : 'Not released yet', width: '46%' }, 'Tests', { label: 'Signed off', width: '130px' }]}
-              empty={ready.length ? undefined : <div className="px-4 py-6 flex flex-wrap items-center gap-4 text-[14px] text-[#525252]"><span className="flex-1">{!items.length ? 'No rules or flows in this project yet' : notReady.length ? 'Nothing approved is waiting for a release' : `Nothing has changed since ${latest?.name || 'the last release'}`}</span>{!items.length && <Link href={`/p/${projectId}/topics`} className="h-10 px-4 inline-flex items-center border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white hover:no-underline">Open products</Link>}</div>}>
+              empty={ready.length ? undefined : <div className="px-4 py-6 flex flex-wrap items-center gap-4 text-[14px] text-[#525252]"><span className="flex-1">{!items.length ? 'No rules or flows in this project yet' : notReady.length ? 'Nothing approved is waiting for a release' : `Nothing has changed since ${latest?.name || 'the last release'}`}</span>{!items.length && <Link href={`/p/${projectId}/topics`} className="h-9 rounded px-3.5 inline-flex items-center border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">Open products</Link>}</div>}>
               {ready.map(it => (
                 <tr key={it.id}>
                   <Td className="max-w-0 truncate"><Link href={it.href} title={it.name} className="text-[#0f62fe] hover:underline">{it.name}</Link> <span className="text-[13px] text-[#6f6f6f]">{it.kind}</span></Td>
@@ -236,7 +236,7 @@ export default function ReleasesPage() {
                   <Td>{signedOff(it.id) ? <Status tone="pass">Signed off</Status> : <span className="text-[#6f6f6f]">—</span>}</Td>
                 </tr>))}
             </Table>)}
-          {itemsRead && notReady.length > 0 && <details className="bg-white border-t border-[#e0e0e0]"><summary className="h-10 px-4 flex items-center cursor-pointer text-[14px] text-[#0f62fe]">Changed, not approved, {notReady.length}</summary>
+          {itemsRead && notReady.length > 0 && <details className="panel-box mt-4"><summary className="h-10 px-4 flex items-center cursor-pointer text-[14px] text-[#0f62fe]">Changed, not approved, {notReady.length}</summary>
             <ul className="m-0 px-4 pb-3 list-none space-y-1 text-[14px]">{notReady.map(it => <li key={it.id} className="flex gap-3"><Link href={it.href} className="truncate text-[#0f62fe] hover:underline">{it.name}</Link><span className="text-[#525252] whitespace-nowrap">{it.waiting ? 'waiting for approval' : 'draft, not submitted'}</span></li>)}</ul></details>}
         </>)}
         {tab === 'history' && (<>

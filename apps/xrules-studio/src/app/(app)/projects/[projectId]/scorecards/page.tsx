@@ -44,7 +44,7 @@ export default function ScorecardsPage() {
   if (listed && ruled && !(list as any[]).length && !inProducts.length) return (
     <div className="page-pad"><PageHead title="Scorecards" />
       <div className="bg-white px-4 py-6 text-[14px] text-[#525252]">No scorecards yet
-        {can('models') && <Link href={`/p/${projectId}/rules?new=1&type=SCORECARD`} className="mt-3 h-10 pl-4 pr-8 w-fit flex items-center border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white hover:no-underline">New scorecard</Link>}</div></div>
+        {can('models') && <Link href={`/p/${projectId}/rules?new=1&type=SCORECARD`} className="mt-3 h-9 rounded px-3.5 w-fit flex items-center border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4] hover:no-underline">New scorecard</Link>}</div></div>
   );
   const err = (listErr || loadErr) as any;
   const row = (on: boolean) => `block px-4 py-3 border-l-2 hover:no-underline ${on ? 'border-[#0f62fe] bg-[#e8e8e8]' : 'border-transparent hover:bg-[#f4f4f4]'}`;

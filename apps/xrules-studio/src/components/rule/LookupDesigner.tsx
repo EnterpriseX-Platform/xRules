@@ -40,30 +40,29 @@ export function LookupDesigner({ definition, onChange }: { definition: any; onCh
   const removeRow = (ri: number) => { const row = rows[ri]; ownUndo(); change(L.removeRow(latest.current, ri)); toastRemoved(`Removed row ${ri + 1}${show(row[pk]) ? ` (${show(row[pk])})` : ''}`, async () => change(L.restoreRow(latest.current, ri, row))); };
   const removeColumn = (name: string) => { const r = L.removeColumn(latest.current, name); if (!r) return; ownUndo(); change(r.def); toastRemoved(`Removed column ${name}`, async () => change(L.restoreColumn(latest.current, r.gone))); };
   const td = 'h-10 p-0 border-b border-[#e0e0e0]'; const link = 'h-8 text-[#0f62fe] hover:underline';
-  const box = 'h-10 px-3 text-[14px] bg-white outline-none focus:outline focus:outline-2 focus:outline-[#0f62fe] focus:-outline-offset-2';
   // the key stays at the left while the other columns scroll
   const order = [...cols.filter(c => c.name === pk), ...cols.filter(c => c.name !== pk)];
   return (
     <div style={{ '--bar-h': '48px' } as React.CSSProperties}>
-      <div className="sticky top-[var(--head-h,0px)] z-10 h-12 flex items-center gap-2 pl-1 pr-1 bg-white border border-[#e0e0e0]">
-        <input type="search" value={find} onChange={e => { setFind(e.target.value); setPage(0); }} placeholder="Find rows" aria-label="Find rows" className={`${box} flex-1 min-w-[100px]`} />
+      <div className="edit-bar">
+        <input type="search" value={find} onChange={e => { setFind(e.target.value); setPage(0); }} placeholder="Find rows" aria-label="Find rows" className="input" />
         <span role="status" className="shrink-0 px-1 text-[13px] text-[#525252] tabular-nums whitespace-nowrap">{found.length === rows.length ? '' : `${found.length.toLocaleString()} of `}{rows.length.toLocaleString()} row{rows.length === 1 ? '' : 's'}</span>
         <span aria-hidden className="h-6 w-px bg-[#e0e0e0]" />
-        <input type="search" value={key} onChange={e => setKey(e.target.value)} placeholder="Try a key" aria-label="Try a key" className={`${box} w-[160px] shrink`} />
+        <input type="search" value={key} onChange={e => setKey(e.target.value)} placeholder="Try a key" aria-label="Try a key" className="input !w-[160px]" />
         {!readOnly && <MenuButton label="Add" text="Add" keepFocus items={[{ label: 'Row', onClick: addRow }, { label: 'Column', onClick: addColumn }]} />}
         <OverflowMenu label="More for this lookup" items={[{ label: 'Import CSV, Excel or JSON', onClick: () => setImporting(true), hidden: readOnly }]} />
       </div>
-      {(key.trim() || twice.length > 0) && <div className="flex flex-wrap items-center gap-x-6 px-4 min-h-8 py-1 bg-white border border-t-0 border-[#e0e0e0] text-[13px]">
+      {(key.trim() || twice.length > 0) && <div className="flex flex-wrap items-center gap-x-6 px-4 min-h-8 py-1 bg-white border border-[#e0e0e0] text-[13px]">
         {key.trim() && <span role="status" className="min-w-0 break-words">{hit ? <><button type="button" className={link} onClick={() => goRow(hit.row)}>Row {hit.row + 1}</button>: {order.filter(c => c.name !== pk).map(c => `${c.name} = ${show(rows[hit.row][c.name]) || 'empty'}`).join(', ') || 'no other values'}{/^-?\d/.test(key.trim()) && <span className="text-[#525252]">, when the key is sent as {hit.as === 'number' ? 'a number' : 'text'}</span>}</> : <span className="text-[#da1e28]">No row has the key {key.trim()}, so the result is empty</span>}</span>}
         {twice.length > 0 && <span className="text-[#8e6a00]">{twice.length === 1 ? 'One row repeats an earlier key and is' : `${twice.length.toLocaleString()} rows repeat an earlier key and are`} never used: {twice.slice(0, 5).map((ri, i) => <span key={ri}>{i ? ', ' : ''}<button type="button" className={link} onClick={() => goRow(ri)}>row {ri + 1}</button></span>)}{twice.length > 5 ? ' and more' : ''}</span>}
       </div>}
-      <TableBox label="Rows" className="bg-white border border-t-0 border-[#e0e0e0]"><Locked>
+      <TableBox label="Rows" className={`bg-white border border-[#e0e0e0] ${key.trim() || twice.length ? 'border-t-0' : ''}`}><Locked>
         <table className="w-full text-[14px] tabular-nums" style={{ borderCollapse: 'separate', borderSpacing: 0 }}>
-          <thead><tr className="bg-[#e0e0e0]">
+          <thead><tr className="">
             <th scope="col" className="!px-2 text-right" style={{ left: 0, zIndex: 3, width: 56, minWidth: 56 }}><span aria-hidden>#</span><span className="sr-only">Row</span></th>
             {order.map(c => <th key={c.name} scope="col" title={c.name} className="group/col !px-2 text-left" style={{ minWidth: 140, ...(c.name === pk ? { left: 56, zIndex: 3 } : {}) }}>
               <span className="block truncate max-w-[240px]">{c.name}{c.name === pk && <span className="ml-2 font-normal text-[#525252]">Key</span>}</span>
-              {!readOnly && <MenuButton label={`Change column ${c.name}`} className="absolute right-0 top-1 h-8 w-8 flex items-center justify-center bg-[#e0e0e0] hover:bg-[#d1d1d1] opacity-0 group-hover/col:opacity-100 focus:opacity-100 aria-expanded:opacity-100"
+              {!readOnly && <MenuButton label={`Change column ${c.name}`} className="absolute right-0 top-1 h-8 w-8 flex items-center justify-center bg-[#f4f4f4] hover:bg-[#e0e0e0] opacity-0 group-hover/col:opacity-100 focus:opacity-100 aria-expanded:opacity-100"
                 items={[{ label: 'Change name or type', onClick: () => setColumn(c.name) }, { label: 'Use as the key', onClick: () => change({ ...latest.current, primaryKey: c.name }), hidden: c.name === pk }, { label: 'Remove column', onClick: () => removeColumn(c.name), hidden: c.name === pk, danger: true }]} />}</th>)}
             {!readOnly && <th className="!px-0" style={{ right: 0, zIndex: 3, width: 40, minWidth: 40 }}><span className="sr-only">Actions</span></th>}
           </tr></thead>
@@ -77,8 +76,8 @@ export function LookupDesigner({ definition, onChange }: { definition: any; onCh
         </table>
       </Locked></TableBox>
       {!shown.length && <div className="px-4 py-6 bg-white border border-t-0 border-[#e0e0e0] text-[14px]"><p className="m-0 mb-3">{rows.length ? 'No rows match' : 'No rows yet'}</p>
-        {rows.length ? <button type="button" className="h-8 px-4 border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white" onClick={() => setFind('')}>Show all rows</button>
-          : !readOnly && <div className="flex gap-2"><button type="button" className="h-8 px-4 border border-[#0f62fe] text-[#0f62fe] hover:bg-[#0f62fe] hover:text-white" onClick={addRow}>Add row</button><button type="button" className="h-8 px-4 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setImporting(true)}>Import</button></div>}</div>}
+        {rows.length ? <button type="button" className="h-8 px-4 border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4]" onClick={() => setFind('')}>Show all rows</button>
+          : !readOnly && <div className="flex gap-2"><button type="button" className="h-8 px-4 border border-[#c6c6c6] bg-white text-[#0f62fe] hover:bg-[#f4f4f4]" onClick={addRow}>Add row</button><button type="button" className="h-8 px-4 text-[#0f62fe] hover:bg-[#e8e8e8]" onClick={() => setImporting(true)}>Import</button></div>}</div>}
       {pages > 1 && <div className="flex items-center gap-3 px-4 h-10 bg-white border border-t-0 border-[#e0e0e0] text-[13px] text-[#525252] tabular-nums">
         <span className="flex-1">Showing {(pg * PAGE + 1).toLocaleString()}–{Math.min(found.length, pg * PAGE + PAGE).toLocaleString()} of {found.length.toLocaleString()}</span>
         <button type="button" disabled={pg === 0} className="h-8 px-3 text-[#0f62fe] disabled:text-[#c6c6c6] hover:bg-[#e8e8e8]" onClick={() => setPage(pg - 1)}>Previous</button><span>Page {pg + 1} of {pages}</span>

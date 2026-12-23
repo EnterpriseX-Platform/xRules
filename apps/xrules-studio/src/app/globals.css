@@ -1,4 +1,4 @@
-@import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@300;400;500;600;700&family=IBM+Plex+Sans:wght@300;400;500;600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Serif:wght@400;500&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&family=IBM+Plex+Sans+Thai:wght@300;400;500;600;700&family=IBM+Plex+Sans:wght@300;400;500;600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Serif:wght@400;500&display=swap");
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -191,33 +191,22 @@
    MaintainX theme (Carbon g10) overrides — no rounded corners, no shadows,
    layers separated by background → layer → field. Tags keep their pill shape.
    ============================================================== */
-:root { --font-plex: "IBM Plex Sans Thai", "IBM Plex Sans", "Sarabun", system-ui, sans-serif; }
+:root { --font-plex: "Prompt", "IBM Plex Sans Thai", "IBM Plex Sans", "Sarabun", system-ui, sans-serif; }
 html body, body.font-sans { font-family: var(--font-plex); background-image: none; font-feature-settings: normal; }
 .font-sans { font-family: var(--font-plex) !important; }
 .font-mono { font-family: "IBM Plex Mono", ui-monospace, Menlo, monospace !important; }
-.card, .btn, .input, .tabs-row, .tab, .kbd { border-radius: 0 !important; }
 .btn-primary { background: rgb(var(--c-accent)) !important; box-shadow: none !important; }
 .btn-primary:hover { background: #0353e9 !important; }
 .btn-primary:active { background: #002d9c !important; transform: none; }
-.btn-secondary { @apply btn; background: #393939; color: #fff; }
-.btn-secondary:hover { background: #474747; }
-.btn-outline { border: 1px solid rgb(var(--c-accent)) !important; color: rgb(var(--c-accent)) !important; background: transparent !important; }
-.btn-outline:hover { background: rgb(var(--c-accent)) !important; color: #fff !important; }
 .btn-ghost { color: #0f62fe; }
-.input { background: rgb(var(--c-muted)) !important; border: 0 !important; border-bottom: 1px solid #8d8d8d !important; height: 40px; }
-.input:focus { outline: 2px solid #0f62fe !important; outline-offset: -2px; box-shadow: none !important; }
 *:focus-visible { outline: 2px solid #0f62fe; outline-offset: -2px; }
-.nav-row { border-radius: 0 !important; margin: 0; padding-left: 16px; border-left: 0; }
-.nav-row-active { background: #e0e0e0 !important; color: #161616 !important; font-weight: 600; box-shadow: none !important; }
-.nav-row { height: 32px; padding-top: 0 !important; padding-bottom: 0 !important; }
 
-/* Carbon is square and flat: older screens' rounded corners, blur and gradients are neutralised here */
-.rounded, .rounded-md, .rounded-lg, .rounded-xl, .rounded-2xl, .rounded-3xl { border-radius: 0 !important; }
+/* older screens' blur and shadows are neutralised here; corners and shadows are set once, in "Shapes" below */
 .backdrop-blur, .backdrop-blur-sm, .backdrop-blur-md { backdrop-filter: none !important; }
 .shadow, .shadow-sm, .shadow-md, .shadow-lg, .shadow-xl { box-shadow: none !important; }
 
-/* one table look everywhere (Carbon data table) */
-main table thead { background: #e0e0e0 !important; border: 0 !important; }
+/* one table look everywhere */
+main table thead { background: #f4f4f4 !important; border: 0 !important; }
 main table th { height: 40px; padding-left: 16px; padding-right: 16px; font-size: 14px !important; font-weight: 600 !important; color: #161616 !important; }
 main table tbody tr { border-color: #e0e0e0 !important; }
 main table tbody tr:hover { background: #e8e8e8; }
@@ -272,14 +261,14 @@ main .text-\[9px\], main .text-\[10px\], main .text-\[10\.5px\], main .text-\[11
 .page-head-tabs { padding-bottom: 0; }
 @media (max-width: 1023px) { .page-head { margin-left: -24px; margin-right: -24px; padding-left: 24px; padding-right: 24px; } }
 /* exactly one filled blue button per header: earlier filled ones render as tertiary */
-.page-actions [data-kind="primary"]:not(:last-child) { background: transparent !important; color: var(--cds-interactive) !important; box-shadow: inset 0 0 0 1px var(--cds-interactive); }
-.page-actions [data-kind="primary"]:not(:last-child):hover { background: var(--cds-interactive) !important; color: #fff !important; }
-.page-actions [data-kind="secondary"] { background: transparent !important; color: var(--cds-interactive) !important; box-shadow: inset 0 0 0 1px var(--cds-interactive); }
+.page-actions [data-kind="primary"]:not(:last-child) { background: #fff !important; color: var(--cds-interactive) !important; box-shadow: inset 0 0 0 1px #c6c6c6; }
+.page-actions [data-kind="primary"]:not(:last-child):hover { background: #f4f4f4 !important; }
+.page-actions [data-kind="secondary"] { background: #fff !important; }
 /* sticky column headers on every table inside the page, right under the page head (--head-h, measured in AppShell) and under
    a bar that sticks there too (--bar-h). The names take the header's colour, so rows do not show through them.
    !important: a cell that is `relative` for its menu would be moved down by `top` instead of sticking (sticky holds a menu as well). */
 main table thead th { position: sticky !important; top: calc(var(--head-h, 0px) + var(--bar-h, 0px)); z-index: 1; }
-main table thead tr, main table thead th { background: inherit; }
+main table thead tr, main table thead th { background: #f4f4f4; }
 /* a row, heading or panel brought into view by the keyboard or a link stops below the head, not behind it
    (a margin on these, not padding on <main>: padding would scroll the page each time a button in the head gets the focus) */
 main table tbody :is(tr, a, button, input) { scroll-margin-top: calc(var(--head-h, 0px) + var(--bar-h, 0px) + 40px); }
@@ -311,3 +300,81 @@ input[type="checkbox"]:checked { background: #161616; }
 input[type="checkbox"]:checked::after { content: ""; width: 9px; height: 5px; border-left: 2px solid #fff; border-bottom: 2px solid #fff; transform: translateY(-1px) rotate(-45deg); }
 input[type="checkbox"]:disabled { border-color: #c6c6c6; cursor: not-allowed; }
 input[type="checkbox"]:focus-visible { outline: 2px solid #0f62fe; outline-offset: 1px; }
+
+/* ── Shapes ──
+   Carbon's colours on soft shapes: controls 36px high with 6px corners, boxes with 8px corners and a thin line, status as a
+   word in a tinted capsule, menus and boxes that float with one shadow. Pages take these from the shared parts; the rules on
+   plain elements are for older screens that write their own classes. */
+:root { --r-ctl: 6px; --r-box: 8px; --line: #e0e0e0; --line-ctl: #c6c6c6; --float: 0 8px 24px rgba(22, 22, 22, 0.14); }
+.rounded { border-radius: var(--r-ctl); }
+.list-box, .panel-box, .card { background: #fff; border: 1px solid var(--line); border-radius: var(--r-box); }
+/* no clipping: menus in the rows reach out of the box, and the column names stick under the page head */
+.list-box table thead th:first-child { border-top-left-radius: 7px; }
+.list-box table thead th:last-child { border-top-right-radius: 7px; }
+.list-box table tbody:last-child tr:last-child td { border-bottom: 0; }
+.list-box table tbody:last-child tr:last-child td:first-child { border-bottom-left-radius: 7px; }
+.list-box table tbody:last-child tr:last-child td:last-child { border-bottom-right-radius: 7px; }
+main table thead th { border-bottom: 2px solid #e0e0e0; height: 44px; }
+main table tbody tr:hover { background: #f4f4f4; }
+.pop, [role="menu"], [role="listbox"] { border: 1px solid var(--line) !important; border-radius: var(--r-box) !important; box-shadow: var(--float) !important; }
+.dialog-box { box-shadow: var(--float); }
+
+/* fields: white, a line all round, a soft ring when in use. The second selector is the old underlined field */
+.input, :is(input, textarea, select, button).border-b.border-\[\#8d8d8d\] {
+  background-color: #fff !important; border: 1px solid var(--line-ctl) !important; border-radius: var(--r-ctl) !important; }
+.input { padding: 0 12px; font-size: 13px; color: #161616; }
+.input:not(textarea) { height: 36px; }
+textarea.input { padding: 8px 12px; }
+.input:hover:not(:disabled) { border-color: #8d8d8d !important; }
+.input-sm:not(textarea) { height: 32px; padding: 0 10px; }
+.input:is(:focus, :focus-within), :is(input, textarea, select).border-b.border-\[\#8d8d8d\]:focus {
+  outline: none !important; border-color: #0f62fe !important; box-shadow: 0 0 0 3px rgba(15, 98, 254, 0.16) !important; }
+:is(input, textarea).input::placeholder { color: #6f6f6f; }
+textarea.border-b.border-\[\#8d8d8d\] { height: auto; padding: 8px 12px; }
+
+.btn { height: 36px; padding: 0 14px; border-radius: var(--r-ctl); font-size: 13px; }
+.btn-secondary, .btn-outline { @apply btn; background: #fff; border: 1px solid var(--line-ctl); color: #161616; }
+.btn-outline { color: #0f62fe; }
+.btn-secondary:hover, .btn-outline:hover { background: #f4f4f4 !important; }
+.page-actions [data-kind="primary"]:not(:last-child), .page-actions [data-kind="secondary"] { border-radius: var(--r-ctl); }
+/* buttons and filled boxes that older screens draw by themselves */
+:where(main, [role="dialog"]) :where(button, a.inline-flex, a.flex):where(:not([class*="rounded"], .tab, .tabs-row *)) { border-radius: var(--r-ctl); }
+:where(main) :where(div, section, form, aside, details).bg-white:where(:not(.fixed, [class*="rounded"], table *, .bg-white .bg-white)) { border-radius: var(--r-box); }
+/* (the line is a shadow, so nothing moves; boxes that draw their own border keep that one) */
+:where(main) :where(div, section, form, aside, details).bg-white:where(:not(.fixed, .absolute, [class*="rounded"], [class*="border"], [class*="h-2"], table *, .bg-white .bg-white, .list-box *, .tiles > *)) { box-shadow: 0 0 0 1px var(--line); }
+/* cards beside each other */
+.tiles { display: grid; gap: 16px; }
+.tiles > * { border: 1px solid var(--line); border-radius: var(--r-box); }
+.tiles > a:hover { border-color: #a8a8a8; }
+
+.pg-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 5px !important; background: #fff; color: #161616; font-size: 13px; }
+.pg-btn:hover:not(:disabled) { background: #f4f4f4; }
+.pg-btn:disabled { color: #a8a8a8; }
+.pg-btn[aria-current="page"] { background: #0f62fe; border-color: #0f62fe; color: #fff; }
+
+.nav-row { height: auto; min-height: 38px; padding: 6px 10px !important; border-radius: var(--r-box); font-size: 13.5px; color: #393939; }
+.nav-row:hover { background: #f4f4f4; text-decoration: none; }
+.nav-row-active, .nav-row-active:hover { background: #edf5ff !important; color: #0043ce !important; font-weight: 600; }
+
+/* status: the word in a capsule of its colour; the word itself is what tells them apart */
+.st { padding: 1px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 500; }
+.st-mark { display: none; }
+.st-action { background: #edf5ff; color: #0043ce; } .st-pass { background: #defbe6; color: #0e6027; } .st-attn { background: #fcf4d6; color: #684e00; }
+.st-fail { background: #fff1f1; color: #a2191f; } .st-draft { background: #e8e8e8; color: #393939; }
+input[type='checkbox'] { border-radius: 3px; }
+
+/* the bar over an editor or a list: on the page, search at the left, and it stays under the page head (48px: --bar-h on what follows) */
+.edit-bar { position: sticky; top: var(--head-h, 0px); z-index: 10; height: 48px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; background: var(--cds-background); }
+.edit-bar > input[type="search"]:first-child { flex: 0 1 460px; min-width: 100px; margin-right: auto; }
+/* on a phone the bar takes the lines it needs and scrolls away; the column names then stick right under the page head */
+@media (max-width: 671px) {
+  .edit-bar { position: static; height: auto; flex-wrap: wrap; justify-content: flex-start; padding-bottom: 12px; }
+  .edit-bar > input[type="search"]:first-child { flex: 1 1 100%; }
+  :has(> .edit-bar), .edit-bar ~ * { --bar-h: 0px !important; }
+}
+/* boxes that carry on from the one above: one box to the eye, so the corners between them are square */
+.bg-white.border-t-0, .joined + * { border-top-left-radius: 0 !important; border-top-right-radius: 0 !important; }
+.joined, .bg-white:has(+ .bg-white.border-t-0), :has(+ .bg-white.border-t-0) { border-bottom-left-radius: 0 !important; border-bottom-right-radius: 0 !important; }
+.joined { border-top-left-radius: var(--r-box); border-top-right-radius: var(--r-box); }
+main .space-y-px > :not(:first-child) { border-top-left-radius: 0; border-top-right-radius: 0; }
+main .space-y-px > :not(:last-child) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }

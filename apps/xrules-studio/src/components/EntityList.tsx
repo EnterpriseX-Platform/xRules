@@ -27,9 +27,9 @@ export function EntityTable<T extends { id: string }>({
 }) {
   const router = useRouter();
   return (
-    <div className="card overflow-x-auto">
+    <div className="list-box overflow-x-auto">
       <table className="w-full min-w-[640px]">
-        <thead className="bg-[#e0e0e0]">
+        <thead>
           <tr className="text-left">
             {columns.map((c, i) => (
               <th key={i} className={`h-12 px-4 text-[14px] font-semibold text-[#161616] ${c.align === 'right' ? 'text-right' : ''}`} style={c.width ? { width: c.width } : undefined}>
@@ -57,11 +57,11 @@ export function EntityTable<T extends { id: string }>({
             const Cells = (
               <>
                 {columns.map((c, ci) => (
-                  <td key={ci} className={`h-12 px-4 text-[14px] ${c.align === 'right' ? 'text-right' : ''}`}>
+                  <td key={ci} className={`h-11 px-4 text-[14px] ${c.align === 'right' ? 'text-right' : ''}`}>
                     {c.cell(row, i)}
                   </td>
                 ))}
-                {href && <td className="py-3 px-4 text-right"><ChevronRight className="h-4 w-4 text-[#525252] inline" /></td>}
+                {href && <td className="px-4 text-right"><ChevronRight className="h-4 w-4 text-[#525252] inline" /></td>}
               </>
             );
             if (href) {

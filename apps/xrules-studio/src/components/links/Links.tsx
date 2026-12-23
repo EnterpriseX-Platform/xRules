@@ -52,7 +52,7 @@ function BesidePanel({ item, onClose }: { item: LinkItem; onClose: () => void })
   const { data } = useQuery({ queryKey: ['links', item.kind, item.id], enabled: linkable,
     queryFn: () => api.get<any>(`/platform/links/${item.kind === 'flow' || item.kind === 'strategy' ? 'flow' : 'rule'}/${item.id}`) });
   return (
-    <aside aria-label={item.name} className="fixed right-0 top-12 bottom-0 z-40 w-[420px] max-w-full bg-white border-l border-[#e0e0e0] shadow-[-8px_0_24px_rgba(0,0,0,.08)] flex flex-col">
+    <aside aria-label={item.name} className="fixed right-0 top-14 bottom-0 z-40 w-[420px] max-w-full bg-white border-l border-[#e0e0e0] shadow-[-8px_0_24px_rgba(0,0,0,.08)] flex flex-col">
       <div className="px-6 pt-5 pb-4 flex items-start gap-3 border-b border-[#e0e0e0]">
         <div className="flex-1 min-w-0">
           <div className="text-[12px] text-[#525252]">{s.label}</div>
@@ -71,7 +71,7 @@ function BesidePanel({ item, onClose }: { item: LinkItem; onClose: () => void })
         </div>
       )}
       <div className="mt-auto px-6 py-4 border-t border-[#e0e0e0]">
-        {item.href && <Link href={item.href} onClick={onClose} className="inline-flex items-center h-10 px-4 pr-12 bg-[#0f62fe] text-white text-[14px] hover:bg-[#0353e9] hover:no-underline">Open</Link>}
+        {item.href && <Link href={item.href} onClick={onClose} className="inline-flex items-center h-9 rounded px-3.5 bg-[#0f62fe] text-white text-[13px] hover:bg-[#0353e9] hover:no-underline">Open</Link>}
       </div>
     </aside>
   );

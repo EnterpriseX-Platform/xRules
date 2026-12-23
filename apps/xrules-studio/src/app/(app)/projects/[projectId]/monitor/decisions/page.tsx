@@ -149,7 +149,7 @@ function Dist({ rows, hasBase }: { rows: any[]; hasBase: boolean }) {
   const max = Math.max(0.0001, ...rows.map(r => Math.max(r.curShare || 0, r.baseShare || 0)));
   return (
     <div className="bg-white border border-[#e0e0e0]">
-      <div className="grid grid-cols-[160px_minmax(0,1fr)_90px] px-4 h-10 items-center text-[12px] font-semibold text-[#525252] bg-[#e0e0e0]"><span>Band</span><span>Share of decisions {hasBase && <span className="font-normal">· upper bar this period, lower bar (outlined) baseline</span>}</span><span className="text-right">Change</span></div>
+      <div className="grid grid-cols-[160px_minmax(0,1fr)_90px] px-4 h-10 items-center text-[12px] font-semibold text-[#525252] bg-[#f4f4f4]"><span>Band</span><span>Share of decisions {hasBase && <span className="font-normal">· upper bar this period, lower bar (outlined) baseline</span>}</span><span className="text-right">Change</span></div>
       {rows.map(r => (
         <div key={r.key} className="grid grid-cols-[160px_minmax(0,1fr)_90px] px-4 py-2 border-t border-[#e0e0e0] items-center text-[13px]">
           <span className="truncate pr-2">{r.label}</span>

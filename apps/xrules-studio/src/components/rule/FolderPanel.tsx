@@ -146,7 +146,7 @@ function Menu({ children, onClose }: { children: React.ReactNode; onClose: () =>
     const h = (e: MouseEvent) => { if (!ref.current?.contains(e.target as any)) onClose(); };
     document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h);
   }, [onClose]);
-  return <div ref={ref} role="menu" onClick={e => e.stopPropagation()} className="absolute right-0 top-8 z-40 min-w-[180px] bg-white border border-[#e0e0e0] shadow-[0_2px_6px_rgba(0,0,0,.2)] font-normal">{children}</div>;
+  return <div ref={ref} role="menu" onClick={e => e.stopPropagation()} className="pop absolute right-0 top-8 z-40 min-w-[180px] bg-white font-normal">{children}</div>;
 }
 function MenuItem({ children, onClick, danger }: { children: React.ReactNode; onClick: () => void; danger?: boolean }) {
   return <button type="button" role="menuitem" onClick={onClick} className={`w-full text-left h-9 px-3 text-[13px] ${danger ? 'text-[#da1e28] hover:bg-[#fff1f1]' : 'text-[#161616] hover:bg-[#e8e8e8]'}`}>{children}</button>;
