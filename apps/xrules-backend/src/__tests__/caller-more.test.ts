@@ -71,6 +71,11 @@ test('tests that write to another system need an editor, however the address is 
   db('projectMember').push({ id: 'e2', projectId: 'p2', userId: 'v', role: 'EDITOR' }); for (const p of out) assert.equal(await go(p, v, { projectId: 'p2' }), 403, p);
   for (const p of ['decision_flow/plain', 'decision%5Fflow/plain', 'topic/silver']) assert.equal(await go(`/tests/target/${p}/run`, v), 200, p);
   for (const p of ['/topics/silver/tests/run?wait=1', '/topics/silver/run']) assert.equal(await go(p, v), 200, p);
+  // a product that a For each runs for every item, and one a decision step names; the flow or the rule a For each names comes before its product, as in the run
+  flow('each', [{ type: 'forEach', data: { topicId: 'gold', list: 'input.items' } }]); flow('engine', [{ type: 'decisionEngine', data: { topicId: 'gold' } }]); flow('outer', [{ type: 'callDecisionFlow', data: { flow: 'each' } }]); topic('box'); flow('inbox', [{ type: 'forEach', data: { topicId: 'gold' } }], { topicId: 'box' });
+  flow('quiet', [{ type: 'forEach', data: { topicId: 'silver' } }]); flow('named', [{ type: 'forEach', data: { flow: 'plain', topicId: 'gold' } }]);
+  for (const [type, id, out] of [['decision_flow', 'each', true], ['decision_flow', 'engine', true], ['decision_flow', 'outer', true], ['topic', 'box', true], ['decision_flow', 'quiet', false], ['decision_flow', 'named', false]] as const) assert.equal(await testing.testsReachOut(type, id), out, id);
+  assert.equal(await go('/tests/target/decision_flow/each/run', v), 403); assert.equal(await go('/tests/target/decision_flow/quiet/run', v), 200);
   assert.equal(await testing.testsReachOut('something', 'x'), true, 'a kind nobody knows is not taken for harmless');
 });
 test('the guard knows an address in any case: the project of what it names is still asked', async () => {

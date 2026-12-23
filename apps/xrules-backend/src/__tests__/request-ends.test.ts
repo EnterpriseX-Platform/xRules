@@ -12,6 +12,7 @@ import * as ml from '../platform/ml.js';
 import * as models from '../services/models.service.js';
 import * as users from '../services/users.service.js';
 import * as ops from '../platform/ops.js';
+import { runForTarget } from '../platform/testing.js';
 
 for (const k of ['$queryRaw', '$queryRawUnsafe', '$executeRaw', '$executeRawUnsafe']) Object.defineProperty(prisma, k, { value: async () => [], configurable: true });   // no database is reached
 const any: any = prisma;
@@ -116,13 +117,13 @@ const flowAsked = () => { db('flow').push({ id: 'f1', projectId: 'p1', slug: 'f1
 for (const how of ['left the organization', 'became a viewer']) test(`a rule is approved although its asker ${how}`, async () => {
   shared(); const q = await gov.submit({ targetType: 'rule', targetId: 'r1' }, P.cp); const m = db('workspaceMember');
   if (how === 'became a viewer') m.find(x => x.userId === 'cp').role = 'VIEWER'; else m.splice(m.findIndex(x => x.userId === 'cp'), 1);
-  await gov.decide(q.id, 'APPROVED', undefined, P.pa); assert.equal(get('reviewRequest', q.id).status, 'APPROVED');
+  await runForTarget('rule', 'r1'); await gov.decide(q.id, 'APPROVED', undefined, P.pa); assert.equal(get('reviewRequest', q.id).status, 'APPROVED');
   const live = db('ruleVersion').filter(v => v.ruleId === 'r1' && v.status === 'PUBLISHED').at(-1); assert.deepEqual([live.version, live.createdById], [2, 'pa']);
 });
 test('a flow is approved although its asker left, by an approver who may not edit it', async () => {
   flowAsked(); setTeams([{ name: 'Integration', members: ['cp'], rights: { integration: ['view', 'edit', 'submit'] } }, { name: 'Second pair of eyes', members: ['pa'], rights: { integration: ['view', 'approve'] } }]);
   const q = await gov.submit({ targetType: 'decision_flow', targetId: 'f1' }, P.cp); db('workspaceMember').splice(db('workspaceMember').findIndex(x => x.userId === 'cp'), 1); db('projectMember').push({ id: 'pm', projectId: 'p1', userId: 'pa', role: 'VIEWER' });
-  await gov.decide(q.id, 'APPROVED', undefined, P.pa); assert.equal(get('flow', 'f1').status, 'PUBLISHED');
+  await runForTarget('decision_flow', 'f1'); await gov.decide(q.id, 'APPROVED', undefined, P.pa); assert.equal(get('flow', 'f1').status, 'PUBLISHED');
   // the approval of somebody else gives no right to publish the next draft
   Object.assign(get('flow', 'f1'), { status: 'DRAFT', graph: { nodes: [{ id: 'x' }], edges: [] } }); const { publishFlow } = await import('../services/flows.service.js'); await refused(publishFlow('f1', undefined, P.pa), /./);
 });

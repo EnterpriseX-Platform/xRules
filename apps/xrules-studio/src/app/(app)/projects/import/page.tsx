@@ -2,7 +2,7 @@
 // Import rules: an Excel workbook of decision tables, a DMN file or the export of another engine. The file is read as soon as it
 // is dropped; what was read is checked, the project is made, and the old test cases are run against it. Also exports a product as DMN 1.3.
 import Link from 'next/link';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { PageContent } from '@/components/layout/AppShell';
 import { PageHead, Btn, Notice, Tag, Table, Td, Tabs, Input, Panel, DropZone, fileToBase64, pct } from '@/components/pipeline/ui';
@@ -32,7 +32,19 @@ export default function ImportPage() {
   type Sent = { file: { name: string; base64: string }; map?: any; told: Told };
   const now = (o: Partial<Sent> = {}): Sent => ({ file: file!, map: fieldMap?.map, told, ...o });
   const body = (x: Sent) => ({ base64: x.file.base64, fileName: x.file.name, name: name.trim() || undefined, fieldMap: x.map || Object.keys(x.told).length ? { ...x.map, ...(Object.keys(x.told).length && { tables: x.told }) } : undefined });
-  const preview = useMutation({ mutationFn: (x: Sent) => api.post<Preview>('/migrate/preview', body(x)), onSuccess: () => setErr(null), onError: (e: any) => setErr(e?.message || 'Could not read the file') });
+  const preview = useMutation({ mutationFn: (x: Sent) => api.post<Preview>('/migrate/preview', body(x)), meta: { silent: true } });
+  // What is on the page is what will be made: a change counts once the file was read with it. Only the last reading is listened to.
+  const look = (x: Sent, then?: () => void) => { setErr(null); preview.mutate(x, { onSuccess: then }); };
+  const wrong = err || (!projectId && preview.error ? preview.error.message || 'Could not read the file' : null);
+  const dropped = useRef<File | null>(null);
+  const takeFile = async (f: File) => {
+    dropped.current = f; const x = { name: f.name, size: f.size, base64: await fileToBase64(f) }; if (dropped.current !== f) return;
+    setP(undefined); setTold({}); setFilter(''); setFile(x); look(now({ file: x, told: {} }));
+  };
+  const takeMap = async (f: File) => {
+    let map: any; try { map = JSON.parse(await readText(f)); } catch { setErr(`${f.name} is not a JSON field map`); return; }
+    const keep = () => setFieldMap({ name: f.name, map }); if (file) look(now({ map }), keep); else { setErr(null); keep(); }
+  };
   const create = useMutation({ mutationFn: () => api.post<Imported>('/migrate/import', body(now())), onSuccess: r => { setErr(null); setProjectId(r.projectId); qc.invalidateQueries({ queryKey: ['projects'] }); }, onError: (e: any) => setErr(e?.message || 'Import failed') });
   const { data: done } = useQuery({ queryKey: ['migrate-project', projectId], enabled: !!projectId, queryFn: () => api.get<{ projectId: string; topics: { id: string; name: string; migration: any; compare: Compare | null }[] }>(`/migrate/projects/${projectId}`) });
 
@@ -47,15 +59,15 @@ export default function ImportPage() {
   return (
     <PageContent>
       <PageHead title="Import rules" primary={!projectId && <Btn disabled={!p || !p.topics.length || preview.isPending || create.isPending} onClick={() => create.mutate()}>{create.isPending ? 'Creating project' : 'Create project'}</Btn>} actions={<Link href="/projects/templates" className="h-10 px-4 inline-flex items-center text-[14px] text-[#0f62fe] hover:underline">Start from a template</Link>} />
-      {err && <div className="mb-4"><Notice kind="error">{err}</Notice></div>}
+      {wrong && <div className="mb-4"><Notice kind="error">{wrong}</Notice></div>}
 
       {!projectId && (
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] mb-8">
           <Panel title="File">
             <div className="space-y-4">
-              <DropZone accept=".xlsx,.xlsm,.csv,.xml,.dmn,.srl,.zip" onFile={async f => { setErr(null); setP(undefined); setTold({}); setFilter(''); const x = { name: f.name, size: f.size, base64: await fileToBase64(f) }; setFile(x); preview.mutate(now({ file: x, told: {} })); }}
+              <DropZone accept=".xlsx,.xlsm,.csv,.xml,.dmn,.srl,.zip" onFile={takeFile}
                 label={file ? `${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)${preview.isPending ? ', reading' : ''}. Drop another file to replace it` : 'Drop an Excel workbook, a DMN file or a strategy design export here, or click to choose'} />
-              {!p?.tables && <DropZone accept=".json" onFile={async f => { try { const map = JSON.parse(await readText(f)); setFieldMap({ name: f.name, map }); setErr(null); if (file) preview.mutate(now({ map })); } catch { setErr(`${f.name} is not a JSON field map`); } }}
+              {!p?.tables && <DropZone accept=".json" onFile={takeMap}
                 label={fieldMap ? `Field map: ${fieldMap.name} (${(fieldMap.map?.inputs || []).length} inputs, ${(fieldMap.map?.outputs || []).length} outputs)` : 'Field map (optional): drop a JSON file that pairs your data with the legacy data names'} />}
               <Input label="Project name" id="imp-name" value={name} onChange={setName} placeholder={p?.name || 'Imported rules'} />
               <div className="text-[14px] text-[#525252]">AI-assisted mapping: {ai?.connected ? <span className="text-[#161616]">{ai.model}</span> : <span className="text-[#161616]">No AI model connected</span>}</div>
@@ -82,7 +94,7 @@ export default function ImportPage() {
       {!projectId && p?.tables && p.tables.length > 0 && (
         <section className="mb-8">
           <h2 className="text-[20px] leading-7 mb-3">Tables{p.cases ? ` · ${p.cases} test cases` : ''}</h2>
-          <TablesFound tables={p.tables} told={told} busy={preview.isPending} onTell={t => { setTold(t); preview.mutate(now({ told: t })); }} />
+          <TablesFound tables={p.tables} told={told} busy={preview.isPending} onTell={t => look(now({ told: t }), () => setTold(t))} />
         </section>
       )}
 

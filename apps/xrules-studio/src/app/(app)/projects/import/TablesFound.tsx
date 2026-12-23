@@ -6,12 +6,13 @@ import { Table, Tag, Td } from '@/components/pipeline/ui';
 
 export type Role = 'if' | 'then' | 'note' | 'skip';
 export type TableRead = { key: string; name: string; sheet: string; at: number; lines: number; hitPolicy: string; columns: { title: string; path: string; role: Role; sure: boolean; sample: string }[] };
-export type Told = Record<string, { roles?: Role[]; hitPolicy?: string }>;
+/** What a person said about the tables. null: not said, so the guess stays a guess. */
+export type Told = Record<string, { roles?: (Role | null)[]; hitPolicy?: string }>;
 const ROLES = [{ value: 'if', label: 'Condition' }, { value: 'then', label: 'Result' }, { value: 'note', label: 'Note' }, { value: 'skip', label: 'Left out' }];
 const HIT = [{ value: 'FIRST', label: 'First line that matches' }, { value: 'COLLECT', label: 'Every line that matches' }];
 /** The tables with a guess come first: those are the ones to look at. */
 export const inOrder = (ts: TableRead[]) => [...ts].sort((a, b) => Number(b.columns.some(c => !c.sure)) - Number(a.columns.some(c => !c.sure)));
-export const withRole = (told: Told, t: TableRead, i: number, role: Role): Told => ({ ...told, [t.key]: { ...told[t.key], roles: t.columns.map((c, k) => (k === i ? role : c.role)) } });
+export const withRole = (told: Told, t: TableRead, i: number, role: Role): Told => ({ ...told, [t.key]: { ...told[t.key], roles: t.columns.map((_, k) => (k === i ? role : told[t.key]?.roles?.[k] ?? null)) } });
 
 export function TablesFound({ tables, told, onTell, busy }: { tables: TableRead[]; told: Told; onTell: (t: Told) => void; busy?: boolean }) {
   return (

@@ -205,33 +205,81 @@ pub fn band_of(v: &V, bands: &[f64]) -> String {
     let u: Vec<u16> = s.encode_utf16().take(60).collect();
     String::from_utf16_lossy(&u)
 }
+/// The words of a field name ("homePhone" and "home_phone" as "home phone"), and the name as it is written ("IDnumber").
+fn spelt(k: &str) -> [String; 2] {
+    static R: OnceLock<[Regex; 3]> = OnceLock::new();
+    let [small_big, bigs, gaps] = R.get_or_init(|| {
+        [
+            Regex::new(r"([a-z0-9])([A-Z])").unwrap(),
+            Regex::new(r"([A-Z])([A-Z][a-z])").unwrap(),
+            Regex::new(r"[^a-z0-9]+").unwrap(),
+        ]
+    });
+    let split = small_big.replace_all(k, "$1 $2");
+    let split = bigs.replace_all(&split, "$1 $2");
+    [&*split, k].map(|x| gaps.replace_all(&x.to_lowercase(), " ").trim().to_string())
+}
+/// The words of the API's test (sim-agg.ts has the same lists: THINGS, PERSONAL, PERSON, THAI_THINGS, THAI, THAI_PERSON).
+struct Words {
+    things: Regex,
+    personal: Regex,
+    person: Regex,
+    thai_things: Regex,
+    thai: Regex,
+    thai_person: Regex,
+}
+fn words() -> &'static Words {
+    static W: OnceLock<Words> = OnceLock::new();
+    W.get_or_init(|| Words {
+        things: Regex::new(r"(product|campaign|project|bank|branch|field|rule|model|\bplan|\bfile) ?names?[0-9]*\b").unwrap(),
+        personal: Regex::new(r"name(s|th|en)?[0-9]*\b|\bid card|idcard|citizen|national ?id|pass ?port|phone|mobile|\be mail|email|address|account ?(no|number)s?[0-9]*\b|tax ?id|\b(tel|(tel|contact|id) ?(no|number)s?)[0-9]*\b|\b(dateof)?birth|\bdob\b").unwrap(),
+        person: Regex::new(r"^(co ?)?borrowers? ?[0-9]*$").unwrap(),
+        thai_things: Regex::new(r"เชื่อ|ชื่อ(ผลิตภัณฑ์|สินค้า|โครงการ|ธนาคาร|สาขา)|วันเกิดเหตุ").unwrap(),
+        thai: Regex::new(r"ชื่อ|นามสกุล|โทร|มือถือ|เบอร์|อีเมล|ที่อยู่|ประชาชน|ปชช|เลข(ที่)?บัตร|หนังสือเดินทาง|เลข(ที่)?บัญชี|ผู้เสียภาษี|(วัน|ปี)เกิด").unwrap(),
+        thai_person: Regex::new(r"^ผู้กู้(ร่วม|หลัก)?[0-9]*$").unwrap(),
+    })
+}
 /// a field that holds personal data, by its name (the API's isPersonalKey)
 pub fn is_personal_key(k: &str) -> bool {
-    static T: OnceLock<Regex> = OnceLock::new();
-    let flat: String = k
-        .to_lowercase()
+    let w = words();
+    let th = thai_flat(k);
+    spelt(k)
+        .iter()
+        .any(|x| w.personal.is_match(&w.things.replace_all(x, " ")))
+        || w.thai.is_match(&w.thai_things.replace_all(&th, " "))
+        || is_person(k)
+}
+/// A person by what he is ("Borrower"): holds a name, unless its value has fields of its own.
+fn is_person(k: &str) -> bool {
+    spelt(k).iter().any(|x| words().person.is_match(x))
+        || words().thai_person.is_match(&thai_flat(k))
+}
+fn has_fields(v: &V) -> bool {
+    match v {
+        V::A(a) => a.iter().any(has_fields),
+        V::O(_) => true,
+        _ => false,
+    }
+}
+/// A name without spaces and signs, however the marks of a Thai letter were typed.
+fn thai_flat(k: &str) -> String {
+    static MARKS: OnceLock<Regex> = OnceLock::new();
+    // the one order of normalize('NFC'): the dot and the vowel below a letter come before its tone
+    let typed = MARKS
+        .get_or_init(|| Regex::new(r"[\x{0E38}-\x{0E3A}\x{0E48}-\x{0E4B}]{2,}").unwrap())
+        .replace_all(k, |m: &regex::Captures| {
+            let mut marks: Vec<char> = m[0].chars().collect();
+            marks.sort_by_key(|c| match c {
+                '\u{e3a}' => 0,
+                '\u{e38}' | '\u{e39}' => 1,
+                _ => 2,
+            });
+            marks.into_iter().collect::<String>()
+        });
+    typed
         .chars()
-        .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        .collect();
-    [
-        "name",
-        "surname",
-        "idcard",
-        "citizen",
-        "nationalid",
-        "passport",
-        "phone",
-        "mobile",
-        "email",
-        "address",
-        "accountno",
-        "accountnumber",
-        "taxid",
-    ]
-    .iter()
-    .any(|w| flat.contains(w))
-        || T.get_or_init(|| Regex::new(r"(?i)(^|_|(?-u:\b))tel($|_|(?-u:\b))").unwrap())
-            .is_match(k)
+        .filter(|c| !c.is_whitespace() && !matches!(c, '\u{feff}' | '_' | '.' | '-'))
+        .collect()
 }
 pub fn mask_row(v: &V, extra: &HashSet<String>) -> V {
     match v {
@@ -239,7 +287,8 @@ pub fn mask_row(v: &V, extra: &HashSet<String>) -> V {
         V::O(o) => V::O(Rc::new(
             o.iter()
                 .map(|(k, x)| {
-                    let hide = extra.contains(&k.to_lowercase()) || is_personal_key(k);
+                    let hide = extra.contains(&k.to_lowercase())
+                        || (is_personal_key(k) && !(is_person(k) && has_fields(x)));
                     (
                         k.clone(),
                         if hide {
@@ -648,5 +697,100 @@ impl Virtual {
         let s = &self.seeds[(r.next() * n).floor() as usize];
         let o = &self.seeds[(r.next() * n).floor() as usize];
         perturb(s, Some(o), self.spread, &mut r, idx + 1, "")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn personal_fields_by_name_in_english_and_thai() {
+        for k in [
+            "applicantName",
+            "id_card",
+            "e-mail",
+            "homePhone",
+            "tel",
+            "home_tel",
+            "ชื่อ",
+            "ชื่อ-นามสกุล",
+            "นาม สกุล",
+            "เบอร์โทร",
+            "มือถือ",
+            "อีเมล์",
+            "ที่อยู่",
+            "ที่_อยู่.ปัจจุบัน",
+            "เลขประจำตัวประชาชน",
+            "หนังสือเดินทาง",
+            "เลขบัญชี",
+            "เลขที่บัญชี",
+            "เลขผู้เสียภาษี",
+            // the tone typed before the vowel below the letter
+            "ที่อย\u{e48}\u{e39}",
+            "ผ\u{e49}\u{e39}เสียภาษี",
+            "Contact number",
+            "contactNo",
+            "ID no",
+            "IDnumber",
+            "Date of birth",
+            "birthDate",
+            "DOB",
+            "Borrower",
+            "Co-borrower",
+            "Customer name",
+            "customername",
+            "Account no",
+            "เบอร์ติดต่อ",
+            "เลขบัตร",
+            "บัตร ปชช.",
+            "วันเกิด",
+            "ผู้กู้",
+        ] {
+            assert!(is_personal_key(k), "{k}");
+        }
+        for k in [
+            "score",
+            "hotel",
+            "telemetry",
+            "รายได้",
+            "คะแนน",
+            "อายุ",
+            "บัญชี",
+            "",
+            "Contact type",
+            "Contact notes",
+            "Product name",
+            "loanProductName",
+            "Account status",
+            "Account notes",
+            "Paid now",
+            "Valid number",
+            "Prepaid card",
+            "Borrower income",
+            "ประเภทสินเชื่อ",
+            "ชื่อผลิตภัณฑ์",
+            "รายได้ผู้กู้",
+            "วันเกิดเหตุ",
+        ] {
+            assert!(!is_personal_key(k), "{k}");
+        }
+    }
+
+    #[test]
+    fn a_sample_hides_thai_personal_fields() {
+        let row = json!({ "ชื่อ": "x", "คะแนน": 700 });
+        let hidden = mask_row(&js::from_json(&row), &HashSet::new());
+        assert_eq!(js::to_json(&hidden), json!({ "ชื่อ": "••••", "คะแนน": 700 }));
+    }
+
+    #[test]
+    fn a_borrower_with_fields_of_its_own_is_no_name() {
+        let row = json!({ "Borrower": "x", "borrower": { "income": 5, "name": "x" } });
+        let hidden = mask_row(&js::from_json(&row), &HashSet::new());
+        assert_eq!(
+            js::to_json(&hidden),
+            json!({ "Borrower": "••••", "borrower": { "income": 5, "name": "••••" } })
+        );
     }
 }

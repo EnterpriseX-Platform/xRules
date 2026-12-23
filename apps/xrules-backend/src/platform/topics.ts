@@ -22,9 +22,9 @@ export const QUESTION: Record<string, 'qualify' | 'amount' | 'choose'> = {
 
 export async function testsFor(targetType: string, ids: string[]) {
   if (!ids.length) return new Map<string, { total: number; pass: number }>();
-  const cases = await prisma.testCase.findMany({ where: { deletedAt: null, targetType, targetId: { in: ids } }, select: { targetId: true, lastStatus: true } });
+  const { casesOf } = await import('./testing.js'); const cases = await prisma.testCase.findMany({ where: casesOf(targetType, ids), select: { targetId: true, ruleId: true, lastStatus: true } });
   const m = new Map<string, { total: number; pass: number; fail?: number; run?: number }>();
-  for (const c of cases) { const k = c.targetId!; const v = m.get(k) || { total: 0, pass: 0, fail: 0, run: 0 }; v.total++; if (c.lastStatus && c.lastStatus !== 'PENDING') v.run = (v.run || 0) + 1; if (c.lastStatus === 'PASS') v.pass++; else if (c.lastStatus) v.fail = (v.fail || 0) + 1; m.set(k, v); }
+  for (const c of cases) { const k = (targetType === 'rule' && c.ruleId) || c.targetId!; const v = m.get(k) || { total: 0, pass: 0, fail: 0, run: 0 }; v.total++; if (c.lastStatus && c.lastStatus !== 'PENDING') v.run = (v.run || 0) + 1; if (c.lastStatus === 'PASS') v.pass++; else if (c.lastStatus) v.fail = (v.fail || 0) + 1; m.set(k, v); }
   return m;
 }
 
@@ -402,12 +402,17 @@ export async function readiness(id: string, user: AuthUser) {
   if (!tests.total) blocks.push('no test cases');
   else if (own.total > (own.run ?? own.total)) blocks.push(`${own.total - own.run} of ${own.total} test cases were not run yet`);
   else if (tests.pass < tests.total) blocks.push(`${tests.total - tests.pass} of ${tests.total} test cases fail`);
-  const changed = ds.filter(d => d.status !== 'published' && d.reviewState !== 'PENDING');
-  const waiting = ds.filter(d => d.reviewState === 'PENDING');
+  const drafts = ds.filter(d => d.status !== 'published' && d.reviewState !== 'PENDING');
   // its steps, settings, reasons and lists wait for approval as one item of their own; changed after it was asked for, it is asked for again
   const itself = { changed: t.approval.changed && !(t.approval.review && await asAskedNow(t.approval.review.id, id)), changes: t.approval.changes as string[], review: t.approval.review?.id ?? null };
-  if (!changed.length && !itself.changed) blocks.push(waiting.length || itself.review ? 'already waiting for approval' : 'nothing changed since it went live');
-  return { canSubmit: !blocks.length, blocks, tests, changed: changed.map(d => d.id), waiting: waiting.map(d => d.id), product: itself };
+  // the cases of the product have to run on all of it as it is now, also where a step has cases of its own. What has none and no step runs is left out, and named: nobody could approve it
+  const { productCases } = await import('./testing.js');
+  const by = drafts.length || itself.changed ? await productCases(t.id, drafts.map(d => d.id), true) : null; const aside = drafts.filter(d => by && !d.tests.total && !by.runs.has(d.id)); const changed = drafts.filter(d => !aside.includes(d));
+  const left = aside.map(d => ({ id: d.id as string, name: d.name as string, why: 'no step runs it, so it needs test cases of its own' }));
+  if (by?.old && (by.runs.size || itself.changed) && tests.total && own.total === (own.run ?? own.total)) blocks.push(`${by.old} of ${tests.total} test cases were not run since the last change`);
+  const waiting = ds.filter(d => d.reviewState === 'PENDING');
+  if (!changed.length && !itself.changed) blocks.push(waiting.length || itself.review ? 'already waiting for approval' : left.length ? left.map(d => `"${d.name}": ${d.why}`).join('; ') : 'nothing changed since it went live');
+  return { canSubmit: !blocks.length, blocks, tests, changed: changed.map(d => d.id), waiting: waiting.map(d => d.id), left, product: itself };
 }
 async function asAskedNow(reviewId: string, topicId: string) {
   const r = await prisma.reviewRequest.findUnique({ where: { id: reviewId }, select: { snapshot: true } });
@@ -422,5 +427,5 @@ export async function submitProduct(id: string, data: { note?: string }, user: A
   const out = [];
   for (const d of (t.decisions as any[]).filter(x => r.changed.includes(x.id))) out.push(await gov.submit({ targetType: d.kind === 'flow' ? 'decision_flow' : 'rule', targetId: d.id, note: data.note, evidence: { product: { id: t.id, name: t.name }, tests: r.tests } }, user));
   if (r.product.changed) out.push(await gov.submit({ targetType: 'topic', targetId: id, note: data.note, evidence: { product: { id: t.id, name: t.name }, tests: r.tests, changes: r.product.changes } }, user));
-  return { submitted: out.length, reviews: out.map(x => x.id) };
+  return { submitted: out.length, reviews: out.map(x => x.id), left: r.left };
 }

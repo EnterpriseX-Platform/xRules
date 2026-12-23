@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { projectScope, refsInGraph, resolveRef } from './scope.js';
 // Test cases for every target (rule, decision flow, API operation), suites, the publish gate
 // and the nightly run. Cases run against the DRAFT — the thing that is about to be published.
@@ -7,22 +8,27 @@ import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_ac
 import type { AuthUser } from '../middleware/auth.js';
 import type { Ctx } from '../services/access.service.js';
 import { stable } from '../services/live-version.js';
-import { runArtifact } from './runner.js';
+import { keyOf, productKey, ranOn, type Marks, type RanOn } from './ran-on.js';
+import { freshly, runArtifact } from './runner.js';
 import { sendsWhat } from './reach-out.js';
 import { enqueue, registerHandler, outbox } from './queue.js';
 
 export interface Expectation { kind: 'status' | 'equals' | 'has_finding' | 'no_finding' | 'max_ms'; path?: string; value?: any; code?: string; severity?: string }
 
-const read = (o: any, path = '') => path.replace(/^\$\.?/, '').split('.').filter(Boolean).reduce((a, k) => a?.[k], o);
+/** The value at a path. A result may have a dot in its own name ("Max._limit"): that name comes first. */
+const read = (o: any, path = '') => { const p = path.replace(/^\$\.?/, ''); return p && o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, p) ? o[p] : p.split('.').filter(Boolean).reduce((a, k) => a?.[k], o); };
 
 const CODE = /^[A-Za-z]{1,4}\d{2,}$/;
 const tokens = (x: any): string[] => (Array.isArray(x) ? x.flatMap(tokens) : String(x ?? '').split(/[\s,:;|]+/).filter(Boolean)) as string[];
 /** The codes in a list or a text: "E002:M005", "M005 E002", "M009: Score Reject" → {E002, M005} / {M009}. */
 function codeSet(x: any): Set<string> { const t = tokens(x); const codes = t.filter(w => CODE.test(w)); return new Set((codes.length ? codes : t).map(w => w.toUpperCase())); }
 const isCodes = (x: any) => typeof x === 'string' && tokens(x).some(w => CODE.test(w)) && /[\s,:;|]/.test(x.trim());
+/** An object, or a list with one in it: compared part by part, never as the text of an object, which is the same for all of them. */
+const deep = (x: any): boolean => (Array.isArray(x) ? x.some(deep) : !!x && typeof x === 'object');
 // 1000 = "1000", "Y" = "Y", ["M004"] = "M004" (a list matches a single expected code it holds alone, or "M004 M010")
 function sameValue(v: any, e: any): boolean {
   if (JSON.stringify(v) === JSON.stringify(e)) return true;
+  if (deep(v) || deep(e)) return !!v && !!e && typeof v === 'object' && typeof e === 'object' && Array.isArray(v) === Array.isArray(e) && [...new Set([...Object.keys(v), ...Object.keys(e)])].every(k => sameValue(v[k], e[k]));
   const n = (x: any) => (x === '' || x === null || x === undefined || typeof x === 'boolean' ? NaN : Number(String(x).replace(/,/g, '')));
   if (!isNaN(n(v)) && !isNaN(n(e))) return Math.abs(n(v) - n(e)) <= 1e-9 * Math.max(1, Math.abs(n(e)));
   // lists of reason codes: same codes in any order, written with ":" "," ";" or spaces, text after a code ignored
@@ -63,8 +69,9 @@ function judge(exps: Expectation[], r: { status: number; body: any; ms: number; 
 async function execute(c: any, userId?: string): Promise<{ status: number; body: any; ms: number; error?: string; steps?: any[] }> {
   const t0 = Date.now();
   if (c.targetType === 'rule' || (!c.targetType && c.ruleId)) {
-    const { executeRule } = await import('../services/execute.service.js');
-    try { const out = (await executeRule(c.ruleId || c.targetId, c.input, {}, { userId: '__system__', email: 'test@xrules', tenantId: '*', roles: ['OWNER'] } as any, userId ? { by: { projectId: c.projectId, userId } } : undefined) as any).output; return { status: 200, body: out, ms: Date.now() - t0, steps: notes(out?._warnings) }; }
+    const { executeRule } = await import('../services/execute.service.js'); const { inMode } = await import('./served.js');
+    // the rules it calls through a flow run their working copies too, as in a run of its product
+    try { const out = (await inMode('draft', () => executeRule(c.ruleId || c.targetId, c.input, {}, { userId: '__system__', email: 'test@xrules', tenantId: '*', roles: ['OWNER'] } as any, userId ? { by: { projectId: c.projectId, userId } } : undefined)) as any).output; return { status: 200, body: out, ms: Date.now() - t0, steps: notes(out?._warnings) }; }
     catch (e: any) { return { status: 500, body: null, ms: Date.now() - t0, error: e.message }; }
   }
   if (c.targetType === 'topic') {
@@ -95,7 +102,7 @@ export async function dryRunTopic(topicId: string, overrides: Record<string, any
     const exps: Expectation[] = (c.expectations as any) || (c.expected ? [{ kind: 'equals', path: '$', value: c.expected }] : []);
     const t0 = Date.now(); let r: { status: number; body: any; ms: number; error?: string; steps?: any[] };
     // judged exactly like a saved case run (same call, the trace in the body), so "now" here matches the product's own count
-    try { const x = Object.keys(overrides || {}).length ? await runTopic(topicId, c.input, { overrides, run }) : await runTopic(topicId, c.input, { run }); r = { status: 200, body: { ...x.output, _trace: x.trace }, ms: Date.now() - t0, steps: stepErrors(x.trace) }; }
+    try { const x = await freshly(() => runTopic(topicId, c.input, Object.keys(overrides || {}).length ? { overrides, run } : { run })); r = { status: 200, body: { ...x.output, _trace: x.trace }, ms: Date.now() - t0, steps: stepErrors(x.trace) }; }
     catch (e: any) { r = { status: 500, body: null, ms: Date.now() - t0, error: e.message }; }
     const { checks, pass } = judge(exps, r);
     const result = Object.fromEntries(exps.filter(e => e.kind === 'equals' && e.path).map(e => [e.path!, read(r.body, e.path)]));
@@ -111,20 +118,49 @@ export async function runCase(caseId: string, user?: AuthUser) {
   if (user) { if (!c.projectId) throw new NotFoundError('Test case'); await assertProjectAccess(c.projectId, user); }
   return runSaved(c, user?.userId);
 }
-/** Run a case and keep its result; who may run it was asked before. */
-async function runSaved(c: any, userId?: string) {
+const testedBy = (c: any): [type: string, id: string] => (c.targetType === 'rule' || (!c.targetType && c.ruleId) ? ['rule', String(c.ruleId || c.targetId)] : [String(c.targetType), String(c.targetId)]);
+/** The cases of a kind of item. A case of a rule made at the older address names the rule only. */
+export const casesOf = (targetType: string, ids: string[]) => ({ deletedAt: null, ...(targetType === 'rule' ? { OR: [{ ruleId: { in: ids } }, { targetType, targetId: { in: ids } }] } : { targetType, targetId: { in: ids } }) });
+/** Cases counted by results on this content only. `old`: they have a result, and it is not known to be from it; `unrun`: they have none.
+ *  `only`: the marks that count, of all that a case runs. */
+async function counted(where: any, on?: RanOn, only?: Set<string>) {
+  const cases: any[] = await prisma.testCase.findMany({ where, select: { id: true, lastStatus: true, ...(on?.asks && { input: true }) } }); const ran = cases.filter(c => c.lastStatus && c.lastStatus !== 'PENDING');
+  // one question for all of them: cases that read the same settings have the same marks
+  const by = new Map<string, { marks: Marks; ids: string[] }>(); if (on) for (const c of ran) { const marks = await on.marks(c.input), k = JSON.stringify(marks); const g = by.get(k) || { marks, ids: [] }; g.ids.push(c.id); by.set(k, g); }
+  const same = [...by.values()].map(({ marks, ids }) => ({ ...(by.size > 1 && { id: { in: ids } }), AND: Object.entries(marks).filter(([k]) => !only || only.has(k)).map(([k, equals]) => ({ lastResult: { path: ['ranOn', k], equals } })) }));
+  const now = new Set((same.length ? await prisma.testCase.findMany({ where: { ...where, AND: [{ OR: same }] }, select: { id: true } }) : ran).map(c => c.id)), fresh = ran.filter(c => now.has(c.id));
+  return { total: cases.length, unrun: cases.length - ran.length, old: ran.length - fresh.length, passed: fresh.filter(c => c.lastStatus === 'PASS').length };
+}
+/** The own cases of a rule or a flow, by results on it, on all it calls and on what these read, as they are now. */
+export const ownCases = async (targetType: string, id: string) => counted(casesOf(targetType, [id]), await ranOn(targetType, id));
+/** The cases of a product as the tests of some of its rules and flows, or of all of it. `runs`: the ones the product runs at all. `old`: how many
+ *  cases have no result on these, on all they call and on the steps and settings of the product, as they are now. */
+export async function productCases(topicId: string, itemIds: string[], whole = false) {
+  const { draftRuns } = await import('./live-use.js'); const on = await ranOn('topic', topicId); const items = (on?.bodies || []).filter(b => !b.called && itemIds.includes(b.id));
+  const part = !whole && items.length ? await draftRuns({ topicId, items }) : null;
+  const n = await counted(casesOf('topic', [topicId]), whole || part ? on : undefined, part ? new Set([productKey(topicId), ...part.products.map(p => productKey(p.topic.id)), ...part.bodies.map(keyOf)]) : undefined);
+  return { runs: new Set(items.map(b => b.id)), total: n.total, old: n.old + n.unrun, passed: n.passed };
+}
+/** What is written with a case when what it sends or expects is another: its result was one of the case as it stood before. */
+export const NOT_RUN = { lastStatus: 'PENDING' as const, lastResult: Prisma.DbNull };
+export const otherCase = (was: any, now: any) => ['input', 'expectations'].some(k => now[k] !== undefined && JSON.stringify(stable(now[k])) !== JSON.stringify(stable(was[k])));
+/** Run a case and keep its result, with the marks of what it ran on (ran-on.ts); who may run it was asked before. `on`: read once for a run of
+ *  many, before the first, so that an edit meanwhile leaves results that count as old. */
+async function runSaved(c: any, userId?: string, on?: RanOn) {
+  on ??= await ranOn(...testedBy(c)); const marks = await on?.marks(c.input);
   const exps: Expectation[] = (c.expectations as any) || (c.expected ? [{ kind: 'equals', path: '$', value: c.expected }] : []);
-  const r = await execute(c, userId);
+  const r = await freshly(() => execute(c, userId));
   const { checks, pass } = judge(exps, r);
-  const lastResult = { at: new Date().toISOString(), status: r.status, ms: r.ms, checks, output: r.body };
-  await prisma.testCase.update({ where: { id: c.id }, data: { lastStatus: r.error ? 'ERROR' : pass ? 'PASS' : 'FAIL', lastResult: lastResult as any } });
-  return { id: c.id, name: c.name, pass, ...lastResult };
+  const lastResult = { at: new Date().toISOString(), status: r.status, ms: r.ms, checks, output: r.body, ...(marks && { ranOn: marks }) };
+  // edited while it ran (a run of many takes minutes): this is no result of the case as it is now
+  const now = await prisma.testCase.findUnique({ where: { id: c.id }, select: { input: true, expectations: true } });
+  if (!now || !otherCase(c, now)) await prisma.testCase.update({ where: { id: c.id }, data: { lastStatus: r.error ? 'ERROR' : pass ? 'PASS' : 'FAIL', lastResult: lastResult as any } });
+  return { id: c.id, name: c.name, pass, ...(r.error && { error: r.error }), ...lastResult };
 }
 
 async function casesFor(targetType: string, targetId: string) {
-  if (targetType === 'rule') return prisma.testCase.findMany({ where: { deletedAt: null, OR: [{ ruleId: targetId }, { targetType: 'rule', targetId }] } });
   if (targetType === 'api_spec') { const ops = await prisma.apiOperation.findMany({ where: { specId: targetId } }); return prisma.testCase.findMany({ where: { deletedAt: null, targetType: 'operation', targetId: { in: ops.map(o => o.id) } } }); }
-  return prisma.testCase.findMany({ where: { deletedAt: null, targetType, targetId } });
+  return prisma.testCase.findMany({ where: casesOf(targetType, [targetId]) });
 }
 
 /** The caller may open the project the target is in; false for a target that never has cases (a release, a setting change). */
@@ -149,7 +185,8 @@ async function assertTarget(targetType: string, targetId: string, user: AuthUser
 export async function runForTarget(targetType: string, targetId: string, userId?: string, by = userId) {
   const cases = userId && !(await assertTarget(targetType, targetId, { userId } as AuthUser)) ? [] : await casesFor(targetType, targetId);
   const results = []; const startedAt = new Date().toISOString();
-  for (const c of cases) results.push(await runSaved(c, by));
+  const on = cases.length ? await ranOn(targetType, targetId) : undefined;
+  for (const c of cases) results.push(await runSaved(c, by, on));
   await recordRun(targetType, targetId, userId, startedAt, results);
   return { total: results.length, passed: results.filter(r => r.pass).length, results };
 }
@@ -160,7 +197,7 @@ const sends = (n: any) => !!sendsWhat(n);
 /** A test run is a real run. Do the tests of this product, flow, API operation or API write to a database, call another system or send a message?
  *  live: does what is approved do so, as well as the draft? */
 export async function testsReachOut(targetType: string, targetId: string, live = false): Promise<boolean> {
-  const seen = new Set<string>();
+  const { productsIn } = await import('./live-use.js'); const seen = new Set<string>();
   const flow = async (id: string | null | undefined, sub = false): Promise<boolean> => {
     const key = `${id}|${sub}`; if (!id || seen.has(key)) return false; seen.add(key);
     const f = await prisma.flow.findUnique({ where: { id }, select: { kind: true, graph: true, projectId: true } }); if (!f) return false;
@@ -168,10 +205,8 @@ export async function testsReachOut(targetType: string, targetId: string, live =
     // a sub-flow runs its published graph, the flow itself its working copy
     const graph: any = sub ? (await prisma.flowVersion.findFirst({ where: { flowId: id, status: 'PUBLISHED' }, orderBy: { version: 'desc' }, select: { graph: true } }))?.graph : f.graph;
     if ((graph?.nodes || []).some(sends)) return true;
-    for (const n of (graph?.nodes || []).filter((x: any) => kindOf(x) === 'topiccall')) {
-      const id = n.data?.topicId || n.data?.topic;                             // none named: a gateway, which may run any product of the project
-      if (await topic(id ? { topicId: String(id) } : { topicId: { not: null }, projectId: f.projectId })) return true;
-    }
+    // a product that only the request names (a gateway) may be any of the project
+    for (const id of productsIn(graph)) if (await topic(id ? { topicId: id } : { topicId: { not: null }, projectId: f.projectId })) return true;
     const refs = [...refsInGraph(graph).filter(r => r.kind === 'flow').map(r => r.ref), ...(graph?.nodes || []).filter((n: any) => kindOf(n) === 'foreach' && n.data?.flow).map((n: any) => String(n.data.flow))];
     for (const ref of refs) if (await flow((await resolveRef<any>('flow', f.projectId, ref).catch(() => null))?.id, true)) return true;
     return false;
@@ -232,8 +267,9 @@ export async function startRun(targetType: string, targetId: string, userId?: st
   (async () => {
     const results: any[] = [];
     try {
+      const on = await ranOn(targetType, targetId).catch(() => undefined);   // each case then asks again and says what is wrong
       for (const c of cases) {
-        try { const r = await runSaved(c, userId); results.push(r); if (r.pass) st.passed++; } catch (e: any) { st.error = String(e?.message || e); results.push({ id: c.id, name: c.name, pass: false, checks: [{ ok: false, message: `error ${st.error}` }] }); }
+        try { const r = await runSaved(c, userId, on); results.push(r); if (r.pass) st.passed++; } catch (e: any) { st.error = String(e?.message || e); results.push({ id: c.id, name: c.name, pass: false, checks: [{ ok: false, message: `error ${st.error}` }] }); }
         st.done++;
       }
     } finally {
@@ -338,7 +374,7 @@ async function changeCase(id: string, data: any, user: AuthUser) {
   if (Array.isArray(data.suiteIds)) await assertSuites(data.suiteIds.filter((x: any) => !(c.suiteIds || []).includes(x)), c.projectId);
   const u: any = {}; for (const k of ['name', 'input', 'expectations', 'suiteIds']) if (data[k] !== undefined) u[k] = data[k];
   const changed = Object.keys(u).some(k => JSON.stringify(stable(u[k])) !== JSON.stringify(stable((c as any)[k])));
-  return { ...(await prisma.testCase.update({ where: { id }, data: u })), changed };
+  return { ...(await prisma.testCase.update({ where: { id }, data: { ...u, ...(otherCase(c, u) && NOT_RUN) } })), changed };
 }
 
 /** Save a whole test sheet for one target: rows with an id are updated, rows without are created,
@@ -378,7 +414,8 @@ export async function runSuite(suiteId: string, user: AuthUser | null) {
   const run = await prisma.testRun.create({ data: { testSuiteId: suiteId, status: 'RUNNING', startedAt: new Date() } });
   const own = await prisma.project.findMany({ where: { workspace: { projects: { some: { id: suite.projectId } } } }, select: { id: true } });
   const cases = await prisma.testCase.findMany({ where: { suiteIds: { has: suiteId }, projectId: { in: own.map(p => p.id) } } });
-  const results = []; for (const c of cases) results.push(await runSaved(c, user?.userId));
+  const on = new Map<string, RanOn | undefined>(); for (const c of cases) { const [type, id] = testedBy(c), k = `${type}|${id}`; if (!on.has(k)) on.set(k, await ranOn(type, id)); }
+  const results = []; for (const c of cases) results.push(await runSaved(c, user?.userId, on.get(testedBy(c).join('|'))));
   const passed = results.filter(r => r.pass).length;
   return prisma.testRun.update({ where: { id: run.id }, data: { status: passed === results.length ? 'SUCCESS' : 'FAILED', passed, failed: results.length - passed, totalRows: results.length, finishedAt: new Date(), coverage: { results } as any } });
 }

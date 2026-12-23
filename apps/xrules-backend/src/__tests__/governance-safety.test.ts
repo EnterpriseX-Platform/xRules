@@ -18,6 +18,7 @@ import { rightsFor } from '../platform/teams.js';
 import { sweep } from '../services/breakglass.service.js';
 import { journey } from '../platform/journey.js';
 import { home } from '../platform/home.js';
+import { runForTarget } from '../platform/testing.js';
 import { localStamp } from '../utils/stamp.js';
 
 for (const k of ['$queryRaw', '$queryRawUnsafe', '$executeRaw', '$executeRawUnsafe']) Object.defineProperty(prisma, k, { value: async () => [], configurable: true });   // no database is reached
@@ -95,7 +96,7 @@ test('a promotion that stops half way leaves nothing behind: the first rule is b
   await gov.decide(q.id, 'APPROVED', undefined, P.pa); assert.deepEqual(get('rule', 'limit').definition, calc(5)); assert.equal(get('experiment', 'e1').status, 'PROMOTED');
 });
 test('a rule that cannot be published keeps its request, its state and its versions; the reason is a sentence', async () => {
-  rule('draft', { status: 'DRAFT', reviewState: 'PENDING', definition: calc(7) }); green('draft'); const { snapshot } = await gov.snapshotOf('rule', 'draft'); const q = ask('rule', 'draft', snapshot); const was = state();
+  rule('draft', { status: 'DRAFT', reviewState: 'PENDING', definition: calc(7) }); green('draft'); await runForTarget('rule', 'draft'); const { snapshot } = await gov.snapshotOf('rule', 'draft'); const q = ask('rule', 'draft', snapshot); const was = state();
   const make = any.ruleVersion.create, upsert = any.ruleVersion.upsert; const stop = () => { throw Object.assign(new Error('This rule is locked by ann'), { statusCode: 403, code: 'LOCKED' }); }; any.ruleVersion.create = stop; any.ruleVersion.upsert = stop;
   setTeams([{ name: 'Shared', id: 'sh', members: ['pa'], rights: { shared_rules: ['view', 'approve'] } } as any]);
   try { await refused(gov.decide(q.id, 'APPROVED', undefined, P.pa), 403, /^This rule is locked by ann\. The request still waits/); } finally { any.ruleVersion.create = make; any.ruleVersion.upsert = upsert; }
@@ -103,7 +104,7 @@ test('a rule that cannot be published keeps its request, its state and its versi
   await gov.decide(q.id, 'APPROVED', undefined, P.pa); assert.equal(get('rule', 'draft').status, 'PUBLISHED');
 });
 test('two approvers at once: one decides, the other is told', async () => {
-  rule('draft', { status: 'DRAFT', topicId: 't1', reviewState: 'PENDING' }); green('draft'); const q = ask('rule', 'draft', (await gov.snapshotOf('rule', 'draft')).snapshot);
+  rule('draft', { status: 'DRAFT', topicId: 't1', reviewState: 'PENDING' }); green('draft'); await runForTarget('rule', 'draft'); const q = ask('rule', 'draft', (await gov.snapshotOf('rule', 'draft')).snapshot);
   const out = await Promise.allSettled([gov.decide(q.id, 'APPROVED', undefined, P.pa), gov.decide(q.id, 'APPROVED', undefined, P.both)]);
   assert.equal(out.filter(o => o.status === 'fulfilled').length, 1); assert.equal(db('ruleVersion').filter(v => v.ruleId === 'draft').length, 1); assert.equal(get('reviewRequest', q.id).status, 'APPROVED');
 });
@@ -112,11 +113,11 @@ test('two approvers at once: one decides, the other is told', async () => {
 const OWN = /you changed this since it was last approved/;
 test('whoever edited the content does not approve it, also when a colleague pressed Submit', async () => {
   green('calc'); await rules.updateRule('calc', { definition: calc(1) } as any, P.both);
-  db('testCase')[0].lastStatus = 'PASS'; const r: any = await gov.submit({ targetType: 'rule', targetId: 'calc' }, P.cp);
+  await runForTarget('rule', 'calc'); const r: any = await gov.submit({ targetType: 'rule', targetId: 'calc' }, P.cp);
   assert.match((await gov.gate(r.id, P.both)).blocks.join(), OWN); await refused(gov.decide(r.id, 'APPROVED', undefined, P.both), 409, OWN);
   assert.deepEqual((await gov.gate(r.id, P.pa)).blocks, []); await gov.decide(r.id, 'APPROVED', undefined, P.pa);
   // the next change is somebody else's: the old edit was approved
-  await new Promise(f => setTimeout(f, 5)); await rules.updateRule('calc', { definition: calc(2) } as any, P.cp); const next = ask('rule', 'calc', (await gov.snapshotOf('rule', 'calc')).snapshot);
+  await new Promise(f => setTimeout(f, 5)); await rules.updateRule('calc', { definition: calc(2) } as any, P.cp); await runForTarget('rule', 'calc'); const next = ask('rule', 'calc', (await gov.snapshotOf('rule', 'calc')).snapshot);
   assert.deepEqual((await gov.gate(next.id, P.both)).blocks, []);
 });
 test('an edit counts by what it changed, and since the last approval of the content', async () => {
@@ -129,7 +130,7 @@ test('an edit counts by what it changed, and since the last approval of the cont
   edited('both', 'bundle.import', 'p1', { items: ['rules:calc'] }, new Date(Date.now() + 5), 'project'); assert.equal(await blocked(), true);
 });
 test('the exception of an own submission holds for an own change: an administrator in Testing mode, never in PROD', async () => {
-  green('calc'); for (const w of ['both', 'admin']) edited(w, 'rule.update', 'calc', { fields: ['definition'] }); const q = ask('rule', 'calc', (await gov.snapshotOf('rule', 'calc')).snapshot);
+  green('calc'); await runForTarget('rule', 'calc'); for (const w of ['both', 'admin']) edited(w, 'rule.update', 'calc', { fields: ['definition'] }); const q = ask('rule', 'calc', (await gov.snapshotOf('rule', 'calc')).snapshot);
   assert.deepEqual((await gov.gate(q.id, P.admin)).blocks.filter(b => OWN.test(b)).length, 1);
   settings({ testingMode: true }); assert.deepEqual((await gov.gate(q.id, P.admin)).blocks, []); assert.match((await gov.gate(q.id, P.both)).blocks.join(), OWN);
   process.env.XRULES_ENV = 'PROD'; assert.match((await gov.gate(q.id, P.admin)).blocks.join(), OWN); delete process.env.XRULES_ENV;

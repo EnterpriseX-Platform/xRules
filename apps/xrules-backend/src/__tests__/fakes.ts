@@ -56,7 +56,7 @@ const table = (name: string) => {
     return a.take ? out.slice(0, a.take) : out;
   };
   const add = (d: any) => { const r = { id: `${name}-${++seq}`, createdAt: new Date(1_700_000_000_000 + seq * 1000), updatedAt: new Date(), ...copy(d) }; db(name).push(r); return r; };
-  const set = (r: any, d: any) => { for (const [k, v] of Object.entries(d || {}) as [string, any][]) if (v !== undefined) r[k] = v && typeof v === 'object' && 'increment' in v ? (r[k] || 0) + v.increment : copy(v); return r; };
+  const set = (r: any, d: any) => { for (const [k, v] of Object.entries(d || {}) as [string, any][]) if (v !== undefined) r[k] = v && typeof v === 'object' && 'increment' in v ? (r[k] || 0) + v.increment : v === Prisma.DbNull ? null : copy(v); return r; };
   const one = (a: any) => { const r = find(a)[0]; if (!r) throw Object.assign(new Error(`${name} not found`), { code: 'P2025' }); return r; };
   return {
     findMany: async (a: any) => find(a).map(r => withRelations(r, a)), findFirst: async (a: any) => withRelations(find(a)[0], a), findUnique: async (a: any) => withRelations(find(a)[0], a),

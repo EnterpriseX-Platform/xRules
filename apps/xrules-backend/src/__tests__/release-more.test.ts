@@ -130,6 +130,11 @@ test('test cases of a flow come in by import with the right they need by hand', 
   else { await refused(ops.applyBundle('p1', cases('decision_flow', 'call'), P.none), /Nothing was imported.*cannot edit in integration/i); assert.equal(db('testCase').length, 0); }
   await ops.applyBundle('p1', cases('rule', 'calc'), P.none); assert.ok(db('testCase').some(c => c.targetType === 'rule')); await ops.applyBundle('p1', cases('decision_flow', 'call'), P.admin); assert.ok(db('testCase').some(c => c.targetType === 'decision_flow'));
 });
+test('an import that changes a test case takes its old result away, and only then', async () => {
+  const cases = (input: any, value: any) => bundle({ testCases: [{ key: 'k', name: 'k', targetType: 'rule', target: 'calc', input, expectations: [{ kind: 'equals', path: 'approved', value }] }] }); await ops.applyBundle('p1', cases({ score: 1 }, true), P.admin);
+  const c = db('testCase')[0], put = async (b: any) => { Object.assign(c, { lastStatus: 'PASS', lastResult: { status: 200 } }); await ops.applyBundle('p1', b, P.admin); return [c.lastStatus, !!c.lastResult]; };
+  assert.deepEqual(await put(cases({ score: 1 }, true)), ['PASS', true]); assert.deepEqual(await put(cases({ score: 2 }, true)), ['PENDING', false]); assert.deepEqual(await put(cases({ score: 2 }, false)), ['PENDING', false]); assert.deepEqual([db('testCase').length, c.input], [1, { score: 2 }]);
+});
 test('a rule an import moves into a live product is held in its copy before the row is written', async () => {
   rule('free'); await served(); const was = any.rule.update; let atWrite: any;
   Object.assign(any.rule, { update: async (a: any) => { if (a.data.topicId === 't1') atWrite = structuredClone(get('topic', 't1').approved?.held); return was(a); } });

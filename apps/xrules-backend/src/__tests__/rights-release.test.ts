@@ -141,7 +141,7 @@ test('a flow is not published by writing its state', async () => {
 test('an approved flow goes live for the person who submitted it, although the approver may not edit it', async () => {
   get('flow', 'call').graph = { nodes: [{ id: 'in', type: 'input', data: {} }, { id: 's', type: 'stop', data: { body: { ok: 1 } } }], edges: [{ id: 'e', source: 'in', target: 's' }] };
   const r = await gov.submit({ projectId: 'p1', targetType: 'decision_flow', targetId: 'call' } as any, P.arch);
-  db('testCase').push({ id: 'tc', projectId: 'p1', name: 'a', targetType: 'decision_flow', targetId: 'call', input: {}, expectations: [], lastStatus: 'PASS', deletedAt: null });
+  db('testCase').push({ id: 'tc', projectId: 'p1', name: 'a', targetType: 'decision_flow', targetId: 'call', input: {}, expectations: [], lastStatus: 'PASS', deletedAt: null }); await (await import('../platform/testing.js')).runForTarget('decision_flow', 'call');
   setTeams([{ name: 'Integration approver', members: ['appr'], rights: { integration: ['view', 'approve'] } }, { name: 'Credit Policy', members: ['arch', 'risk'] }]);   // the submitter changed teams while it waited
   const out: any = await gov.decide(r.id, 'APPROVED', undefined, P.appr);
   assert.equal(out.publishError, undefined); assert.equal(get('flow', 'call').status, 'PUBLISHED');

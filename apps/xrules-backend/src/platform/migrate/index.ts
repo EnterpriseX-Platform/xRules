@@ -2,7 +2,7 @@
 // create a project from the plan, rerun the legacy test cases against it and compare, and export a topic as DMN.
 // Importers are plug-ins (types.ts); adding one means adding it to IMPORTERS.
 import { prisma } from '../../config/database.js';
-import { NotFoundError, ValidationError } from '../../utils/errors.js';
+import { AppError, ForbiddenError, NotFoundError, ValidationError } from '../../utils/errors.js';
 import { assertEdit, assertEditItem, assertProjectAccess } from '../../services/_access.js';
 import { assertViewItem, onlySeen } from '../../services/view.js';
 import type { AuthUser } from '../../middleware/auth.js';
@@ -11,6 +11,8 @@ import { dmn, exportDmn } from './dmn.js';
 import { strategyXml } from './strategy-xml.js';
 import { blaze, pega } from './planned.js';
 import { casesFrom, excel, isWorkbook, workbookText } from './excel.js';
+import { decisionDateIn } from '../../services/table-eval.js';
+import { dayOf, timeOf } from '../shadow.js';
 
 export const IMPORTERS: Importer[] = [excel, strategyXml, dmn, blaze, pega];
 
@@ -38,8 +40,18 @@ const summary = (plan: ImportPlan) => {
 
 /** A workbook has no name of its own: the name of the file is the name of the project. */
 const nameIn = (key: string, file?: string) => (key === 'excel' && file ? file.replace(/\.(xlsx|xlsm|csv)$/i, '').replace(/[_]+/g, ' ').trim().slice(0, 100) || undefined : undefined);
-/** Read a file without creating anything: which importer, the mapping report and what would be made. */
-export async function preview(body: { text?: string; base64?: string; fileName?: string; importer?: string; name?: string; fieldMap?: any }) {
+/** Reading a file is work for the server: a person may have one read and three waiting, so the right file can follow some that were dropped by mistake. */
+const reading = new Map<string, number>();
+async function inLine<T>(userId: string, fn: () => Promise<T>): Promise<T> {
+  const n = reading.get(userId) || 0; if (n >= 4) throw new AppError('BUSY', 'Your last files are still being read. Try again in a moment', 429); reading.set(userId, n + 1);
+  try { return await fn(); } finally { const left = reading.get(userId)! - 1; if (left) reading.set(userId, left); else reading.delete(userId); }
+}
+type FileBody = { text?: string; base64?: string; fileName?: string; importer?: string; name?: string; fieldMap?: any };
+/** Read a file without creating anything: which importer, the mapping report and what would be made. For those who may make a project. */
+export async function preview(body: FileBody, user: AuthUser, tenant: any) {
+  if (tenant?.role === 'VIEWER') throw new ForbiddenError('Viewers cannot import rules'); return inLine(user.userId, () => previewOf(body));
+}
+async function previewOf(body: FileBody) {
   const text = await textOf(body); const imp = pick(text, body.fileName, body.importer);
   const plan = imp.parse(text, { name: body.name || nameIn(imp.key, body.fileName), fieldMap: body.fieldMap });
   return { importer: { key: imp.key, name: imp.name }, name: plan.name, summary: summary(plan), report: plan.report,
@@ -49,7 +61,12 @@ export async function preview(body: { text?: string; base64?: string; fileName?:
 }
 
 /** Create a new project from a file: words, reasons, a steps topic per plan topic, reference tables, and the report. */
-export async function importFile(body: { text?: string; base64?: string; fileName?: string; importer?: string; name?: string; fieldMap?: any; projectId?: string }, user: AuthUser, tenant: any) {
+export async function importFile(body: FileBody & { projectId?: string }, user: AuthUser, tenant: any) {
+  // who may not make anything of the file has it not read either
+  if (body.projectId) await assertEdit(body.projectId, user, 'products'); else if (tenant?.role === 'VIEWER') throw new ForbiddenError('Viewers cannot import rules');
+  return inLine(user.userId, () => importOf(body, user, tenant));
+}
+async function importOf(body: FileBody & { projectId?: string }, user: AuthUser, tenant: any) {
   const text = await textOf(body); const imp = pick(text, body.fileName, body.importer);
   const plan = imp.parse(text, { name: body.name || nameIn(imp.key, body.fileName), fieldMap: body.fieldMap });
   let projectId = body.projectId;
@@ -57,13 +74,13 @@ export async function importFile(body: { text?: string; base64?: string; fileNam
   const areas = ['products', ...((plan.reasons || []).length || (plan.words || []).length ? ['data'] : [])] as ('products' | 'data')[];
   if (projectId) for (const a of areas) await assertEdit(projectId, user, a);
   else if (tenant?.id) { const { assertTeam } = await import('../../services/access.service.js'); for (const a of areas) await assertTeam(user, a, 'edit', { workspaceId: tenant.id, projectId: 'new' }); }
+  if (!plan.topics.length) throw new ValidationError('No decision table could be read from this file, so nothing was made');
   if (!projectId) {
     const { createProject } = await import('../../services/projects.service.js');
     const p: any = await createProject({ name: body.name || plan.name, description: `Imported from ${body.fileName || imp.name}` }, user, tenant);
     projectId = p.id;
   }
   const p = await assertProjectAccess(String(projectId), user, 'write');
-  if (!plan.topics.length) throw new ValidationError('No decision table could be read from this file, so nothing was made');
   const res = await applyPlan(p.id, plan, user);
   // the mapping report travels with the topic it made (projects have no settings of their own)
   const migration = { importer: imp.key, importerName: imp.name, file: body.fileName || null, at: new Date().toISOString(), summary: summary(plan), report: plan.report.slice(0, 20000), fieldMap: body.fieldMap || null };
@@ -112,17 +129,26 @@ export function sameValue(field: string, got: any, want: any) {
   if (typeof want === 'number' || /^-?\d+(\.\d+)?$/.test(String(want))) return Math.abs(Number(got) - Number(want)) < 0.01;
   return String(got).replace(/:\s+/g, ':').toLowerCase() === String(want).replace(/:\s+/g, ':').toLowerCase();
 }
-const getPath = (o: any, p: string) => (o && Object.prototype.hasOwnProperty.call(o, p) ? o[p] : String(p).split('.').reduce((x: any, k: string) => (x == null ? undefined : x[k]), o));
+const own = (o: any, k: string) => (o !== null && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined);
+/** A result by its path, or by the only name that differs in capitals: "Expected limit" asks for "Limit". */
+export function getPath(o: any, p: string) {
+  const got = own(o, p) ?? String(p).split('.').reduce((x: any, k: string) => own(x, k), o); if (got !== undefined && got !== null) return got;
+  const near = Object.keys(o || {}).filter(k => k.toLowerCase() === p.toLowerCase()); return near.length === 1 ? o[near[0]] : got;
+}
+type OldCase = { name?: string; scenario?: string; input: any; expected: Record<string, any>; at?: string };
+/** A case that says when it was decided is decided on that day again, the day it was here, unless its data names a day or the time cannot be read. */
+export function onItsDay<C extends OldCase>(c: C): C { const day = c.at && !decisionDateIn(c.input) ? dayOf(timeOf(c.at)) : null; return day && !isNaN(+day) ? { ...c, input: { ...(c.input || {}), _decisionDate: day.toISOString().slice(0, 10) } } : c; }
 // "New12", "PortfolioMgmt 3: CLOP 80%" → "New", "PortfolioMgmt": the words before the first number
 const groupOf = (name: string) => (String(name).match(/^\D*?(?=\s*\d|$)/)?.[0] || '').replace(/[\s:_-]+$/, '').replace(/\s+/g, ' ').trim() || 'Cases';
 
 /** Run each case through a topic, compare with its expected values; also saves the cases as the topic's test cases. */
-export async function compare(topicId: string, body: { base64?: string; fileName?: string; cases?: { name?: string; scenario?: string; input: any; expected: Record<string, any> }[]; fields?: string[]; keep?: boolean }, user: AuthUser) {
+export async function compare(topicId: string, body: { base64?: string; fileName?: string; cases?: OldCase[]; fields?: string[]; keep?: boolean }, user: AuthUser) {
   const t = await prisma.topic.findFirst({ where: { id: topicId, deletedAt: null } }); if (!t) throw new NotFoundError('Product');
   await assertEditItem('topic', t.id, user);
-  const cases: { name?: string; scenario?: string; input: any; expected: Record<string, any> }[] = (typeof body.base64 === 'string' ? casesFrom(await textOf(body)) : Array.isArray(body.cases) ? body.cases : []).slice(0, 2000); if (!cases.length) throw new ValidationError('No cases');
+  const paths = async () => (await prisma.vocabularyTerm.findMany({ where: { projectId: t.projectId }, select: { path: true } })).map((x: any) => String(x.path));
+  const cases: OldCase[] = ((typeof body.base64 === 'string' ? casesFrom(await textOf(body), await paths()) : Array.isArray(body.cases) ? body.cases : []) as OldCase[]).slice(0, 2000).map(onItsDay); if (!cases.length) throw new ValidationError('No cases');
   const { runTopic, importCases } = await import('../topic-run.js');
-  const rows: any[] = []; const byField: Record<string, { pass: number; total: number }> = {}; const groups: Record<string, { cases: number; allPass: number; checks: number; pass: number }> = {};
+  const rows: any[] = []; const byField = new Map<string, { pass: number; total: number }>(), groups = new Map<string, { cases: number; allPass: number; checks: number; pass: number }>();
   const started = Date.now();
   for (const c of cases) {
     const name = String(c.name || c.scenario || `Case ${rows.length + 1}`).trim();
@@ -133,14 +159,14 @@ export async function compare(topicId: string, body: { base64?: string; fileName
       if (body.fields && !body.fields.includes(k)) continue;
       if (want === null || want === undefined || want === '') continue;
       checks++; const got = getPath(out, k); const ok = sameValue(k, got, want);
-      const f = (byField[k] ||= { pass: 0, total: 0 }); f.total++; if (ok) { f.pass++; pass++; } else diffs.push({ field: k, got: got === undefined ? null : got, want });
+      const f = byField.get(k) || { pass: 0, total: 0 }; byField.set(k, f); f.total++; if (ok) { f.pass++; pass++; } else diffs.push({ field: k, got: got === undefined ? null : got, want });
     }
-    const g = (groups[groupOf(name)] ||= { cases: 0, allPass: 0, checks: 0, pass: 0 }); g.cases++; g.checks += checks; g.pass += pass; if (checks && pass === checks && !error) g.allPass++;
+    const g = groups.get(groupOf(name)) || { cases: 0, allPass: 0, checks: 0, pass: 0 }; groups.set(groupOf(name), g); g.cases++; g.checks += checks; g.pass += pass; if (checks && pass === checks && !error) g.allPass++;
     rows.push({ name, checks, pass, error, diffs: diffs.slice(0, 60) });
   }
   if (body.keep !== false) await importCases({ topicId: t.id, rows: cases.map(c => ({ name: String(c.name || c.scenario || ''), input: c.input || {}, expected: c.expected || {} })) }, user).catch(() => {});
   const checks = rows.reduce((a, r) => a + r.checks, 0), pass = rows.reduce((a, r) => a + r.pass, 0);
-  const result = { topicId, at: new Date().toISOString(), ms: Date.now() - started, cases: rows.length, casesAllPass: rows.filter(r => r.checks && r.pass === r.checks && !r.error).length, checks, pass, byField, groups, rows };
+  const result = { topicId, at: new Date().toISOString(), ms: Date.now() - started, cases: rows.length, casesAllPass: rows.filter(r => r.checks && r.pass === r.checks && !r.error).length, checks, pass, byField: Object.fromEntries(byField), groups: Object.fromEntries(groups), rows };
   await prisma.topic.update({ where: { id: t.id }, data: { settings: { ...((t.settings as any) || {}), migrationCompare: { ...result, rows: rows.slice(0, 500) } } as any } }).catch(() => {});
   return result;
 }
