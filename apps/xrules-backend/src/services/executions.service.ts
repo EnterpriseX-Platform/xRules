@@ -3,7 +3,7 @@ import { prisma } from '../config/database.js';
 import { NotFoundError, ForbiddenError } from '../utils/errors.js';
 import type { AuthUser } from '../middleware/auth.js';
 import { parsePagination } from '../utils/pagination.js';
-import { DECISIONS, ofProjects } from '../platform/decision-record.js';
+import { DECISIONS, ofProjects, RUN_FROM, runFrom } from '../platform/decision-record.js';
 
 export async function listExecutions(
   query: { rule_id?: string; status?: string; page?: string; limit?: string; q?: string; sort?: string; dir?: string; f?: string; project_id?: string },
@@ -48,12 +48,13 @@ export async function listExecutions(
   if (query.project_id && !String(query.project_id).startsWith('_')) where.AND = [...(where.AND || []), { OR: [{ rule: { projectId: String(query.project_id) } }, { flow: { projectId: String(query.project_id) } }, { projectId: String(query.project_id) }] }];
   let fl: any[] = []; try { fl = JSON.parse(String(query.f || '[]')); } catch {}
   for (const f of fl) {
+    if (f.col === 'From' && f.values?.length) where.AND = [...(where.AND || []), { OR: f.values.flatMap((v: string) => (v === 'Not recorded' ? [{ targetType: null, apiKeyId: null }] : [{ targetType: { in: RUN_FROM[v] || [] } }, ...(v === 'Direct call' ? [{ targetType: null, apiKeyId: { not: null } }] : [])])) }];
     if (f.col === 'Status' && f.values?.length) where.status = { in: f.values.map((v: string) => String(v).toUpperCase()) };
     if (f.col === 'When' && (f.min || f.max)) where.createdAt = { ...(f.min && { gte: new Date(f.min) }), ...(f.max && { lte: new Date(new Date(f.max).getTime() + 864e5) }) };
     if (f.col === 'Duration' && (f.min || f.max)) where.duration = { ...(f.min && { gte: Number(f.min) }), ...(f.max && { lte: Number(f.max) }) };
   }
   const dirn = query.dir === 'asc' ? 'asc' : 'desc';
-  const orderBy: any = query.sort === 'Duration' ? { duration: { sort: dirn, nulls: 'last' } } : query.sort === 'Status' ? { status: dirn } : query.sort === 'Rule' ? { rule: { name: dirn } } : { createdAt: query.sort === 'When' ? dirn : 'desc' };
+  const orderBy: any = query.sort === 'Duration' ? { duration: { sort: dirn, nulls: 'last' } } : query.sort === 'Status' ? { status: dirn } : query.sort === 'What ran' ? { rule: { name: dirn } } : { createdAt: query.sort === 'When' ? dirn : 'desc' };
 
   const [executions, total] = await Promise.all([
     prisma.execution.findMany({
@@ -79,7 +80,8 @@ export async function listExecutions(
       id: e.id,
       ruleId: e.ruleId,
       ruleName: e.rule?.name ?? (e as any).flow?.name ?? products.get(topicOf(e) || '') ?? 'Flow',
-      ruleType: e.rule?.type.toLowerCase() ?? 'flow',
+      ruleType: e.rule?.type.toLowerCase() ?? (topicOf(e) ? 'product' : 'flow'),
+      source: runFrom(e),
       input: seen.get(keyOf(e)) ? e.input : null,
       inputHidden: !seen.get(keyOf(e)),
       output: e.output,

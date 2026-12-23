@@ -4,7 +4,7 @@ import { prisma } from '../config/database.js';
 import { assertWorkspaceAccess } from './_access.js';
 import { inputsVisible } from './access.service.js';
 import { visibleProjectIds, type TenantCtx } from '../middleware/tenant.js';
-import { DECISIONS, ofProjects } from '../platform/decision-record.js';
+import { DECISIONS, ofProjects, runFrom } from '../platform/decision-record.js';
 import type { AuthUser } from '../middleware/auth.js';
 
 interface ListOpts {
@@ -65,7 +65,7 @@ export async function listAudits(opts: ListOpts, user: AuthUser) {
       id: e.id, ruleId: e.ruleId, ruleVersion: e.ruleVersion, status: e.status,
       duration: e.duration, environment: e.environment, apiKeyId: e.apiKeyId,
       createdAt: e.createdAt.toISOString(), rule: e.rule,
-      flowId: e.flowId ?? null, flow: e.flow ?? null, product: products.get(topicOf(e) || '') ?? null,
+      source: runFrom(e), flowId: e.flowId ?? null, flow: e.flow ?? null, product: products.get(topicOf(e) || '') ?? null,
     };
     if (!opts.fields || opts.fields.includes('inputData')) { if (seen.get(keyOf(e))) base.input = e.input; else base.inputHidden = true; }
     if (!opts.fields || opts.fields.includes('outputData')) base.output = e.output;

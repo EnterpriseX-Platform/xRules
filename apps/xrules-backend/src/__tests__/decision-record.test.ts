@@ -121,7 +121,10 @@ test('the list of calls shows it by the name of the product, and leaves out the 
   db('execution').push({ id: 'sc', ruleId: 'r1', projectId: 'p1', targetType: 'scorecard', status: 'SUCCESS', ...at() }, { id: 'old', projectId: 'p1', targetType: null, status: 'SUCCESS', ...at() }, { id: 'far', projectId: 'x1', targetType: 'topic', status: 'SUCCESS', ...at() });
   const count = await prisma.execution.count({ where: { AND: [...DECISIONS.AND, { OR: [{ projectId: { in: ['p1'] } }] }] } }); assert.equal(count, 2);   // a row of before names no target and stays
   assert.deepEqual(ofProjects(['p1']).OR.length, 3);
-  const page = await listExecutions({ project_id: 'p1', with_total: '1' } as any, ann).catch(e => e); if (page?.data) assert.ok(page.data.some((x: any) => x.ruleName === 'Name of t1'));
+  const list = async (values?: string[]) => (await listExecutions({ project_id: 'p1', ...(values && { f: JSON.stringify([{ col: 'From', values }]) }) }, ann)).data.map((x: any) => `${x.ruleName}: ${x.source}`).sort();
+  db('execution').push({ id: 'tried', ruleId: 'r1', projectId: 'p1', targetType: 'test', status: 'SUCCESS', ...at() });
+  const all = await list(); assert.ok(all.includes('Name of t1: Direct call')); assert.equal(all.length, 3);
+  assert.deepEqual([await list(['Direct call']), await list(['Test']), await list(['Not recorded'])], [['Name of t1: Direct call'], ['Flow: Test'], ['Flow: Not recorded']]);
 });
 test('the export for reports has rules, flows and products, of the projects a person can open', async () => {
   const bi = await import('../services/bi.service.js'); db('project').find(p => p.id === 'p2').visibility = 'PRIVATE'; const eve = person('eve'), ann = person('ann', 'ADMIN'); flow('f1', []);

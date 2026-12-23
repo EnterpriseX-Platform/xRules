@@ -54,6 +54,12 @@ export const DECISIONS = { AND: [{ OR: [{ targetType: null }, { targetType: { no
 /** The same in SQL for live decisions, table e: tries and tests are none either. */
 export const LIVE_SQL = `COALESCE(e."targetType", '') NOT IN (${[...PARTS, 'test'].map(x => `'${x}'`).join(', ')})`;
 
+/** Where a run came from, in the words of the page. Rows of before name no target. */
+export const RUN_FROM: Record<string, string[]> = {
+  'Published API': ['operation'], 'Direct call': ['topic', 'rule', 'decision_flow'], 'Release environment': ['release'], Event: ['trigger'], 'Bulk run': ['bulk'], Test: ['test'], 'Champion / challenger': ['challenger'],
+};
+export const runFrom = (e: { targetType?: string | null; apiKeyId?: string | null }) => Object.keys(RUN_FROM).find(k => RUN_FROM[k].includes(e.targetType || '')) ?? (e.apiKeyId ? 'Direct call' : 'Not recorded');
+
 // ---------------------------------------------------------------- the row
 /** Write the row of a call that is already decided: when it cannot be written the answer still goes out, and the log says so (never the input). */
 export async function keepRow(data: any): Promise<string | null> {

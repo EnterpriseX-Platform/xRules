@@ -65,7 +65,7 @@ export default function TrafficPage() {
       {t && <>
         <Panel title="Calls per hour" className="mb-4">{t.series.length ? <Bars series={t.series} hours={Number(hours)} /> : <div className="text-[14px] text-[#525252]">No calls yet</div>}
           <div className="mt-2 text-[12px] text-[#525252]"><span className="inline-block w-3 h-3 bg-[#0f62fe] mr-1 align-middle" />Succeeded <span className="inline-block w-3 h-3 bg-[#da1e28] mx-1 align-middle" />Errors</div></Panel>
-        {(t.operations.length > 0 || !t.direct?.length) && <Table head={['Operation', 'Calls', 'Errors', 'p50', 'p95', 'p99']}>
+        {(t.operations.length > 0 || !t.direct?.length) && <Table head={['Operation', 'Calls', 'Errors', 'p50 ms', 'p95 ms', 'p99 ms']}>
           {t.operations.map((o: any) => (
             <tr key={o.id}><Td><span className="font-mono text-[13px]"><b>{o.method}</b> /{o.tenant}/v{o.version}/decisions{o.basePath === 'decisions' ? '' : `/${o.basePath}`}</span><div className="text-[12px] text-[#525252]">{o.spec}</div></Td>
               <Numbers o={o} /></tr>
@@ -73,7 +73,7 @@ export default function TrafficPage() {
         </Table>}
         {t.direct?.length > 0 && <>
           <h2 className="text-[20px] mt-8 mb-3">Called directly</h2>
-          <Table head={['Product, rule or flow', 'Calls', 'Errors', 'p50', 'p95', 'p99']}>
+          <Table head={['Product, rule or flow', 'Calls', 'Errors', 'p50 ms', 'p95 ms', 'p99 ms']}>
             {t.direct.map((o: any) => (
               <tr key={`${o.kind}${o.id}`}><Td>{o.name ? <Link href={directHref(o)} className="text-[#0f62fe] hover:underline">{o.name}</Link> : 'Deleted'}<div className="text-[12px] text-[#525252]">{DIRECT[o.kind]?.word || o.kind}</div></Td><Numbers o={o} /></tr>
             ))}

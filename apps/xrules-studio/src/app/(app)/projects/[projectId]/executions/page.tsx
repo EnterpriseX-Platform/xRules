@@ -45,7 +45,8 @@ export default function ExecutionsPage() {
         emptyText="No executions yet"
         hrefFor={(r: any) => `/p/${projectId}/executions/${r.id}`}
         columns={[
-          { header: 'Rule', cell: (r: any) => r.name, value: (r: any) => r.name },
+          { header: 'What ran', cell: (r: any) => r.name, value: (r: any) => r.name },
+          { header: 'From', cell: (r: any) => r.source, value: (r: any) => r.source },
           { header: 'Status', cell: (r: any) => <StatusPill status={r.status} />, value: (r: any) => String(r.status || '').toUpperCase() },
           { header: 'Duration', cell: (r: any) => <span className="tabular-nums">{r.duration ?? '—'} ms</span>, align: 'right', value: (r: any) => r.duration, type: 'number' },
           { header: 'When', cell: (r: any) => <span className="text-[#525252]">{fmtTime(r.createdAt)}</span>, align: 'right', value: (r: any) => r.createdAt, type: 'date' },
