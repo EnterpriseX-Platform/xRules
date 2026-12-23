@@ -420,3 +420,8 @@ test('every GET address: the test above has something to find', () => studio(asy
   const all = await calls('none', as(P.none)); for (const w of Object.values(MARK)) { const n = all.filter(r => r.status === 200 && r.body.includes(w)).length; assert.ok(n >= 5, `${w}: ${n} addresses`); }
   assert.deepEqual(all.filter(r => r.status >= 500).map(r => `${r.url} ${r.body.slice(0, 160)}`), []);
 }));
+test('test runs: everyone in the project sees how the cases went, and which rule or product they may open', () => studio(async as => {
+  for (const [resource, id] of [['topic', 't1'], ['topic', 't2'], ['rule', 'free'], ['rule', 'calc']]) db('auditLog').push({ id: `run-${id}`, workspaceId: 'ws1', userId: 'owner', action: `${resource}.cases.run`, resource, resourceId: id, createdAt: at, details: { projectId: 'p1', [resource]: id, total: 1, passed: 1, failed: 0 } });
+  const opens = async (who: string) => { const r = await as(P[who])('/platform/test-runs?kind=topic&project_id=p1'); assert.equal(r.status, 200); const rows = JSON.parse(r.body).data; assert.equal(rows.length, 4); return rows.filter((x: any) => x.canView).map((x: any) => x.targetId).sort(); };
+  assert.deepEqual(await opens('none'), ['calc', 'free', 't1', 't2']); assert.deepEqual(await opens('releaser'), []); assert.deepEqual(await opens('noshared'), ['calc', 't1', 't2']); assert.deepEqual(await opens('gold'), ['calc', 't1']);
+}));

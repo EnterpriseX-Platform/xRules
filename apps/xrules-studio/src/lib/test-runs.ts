@@ -1,6 +1,6 @@
 // Test results: which run is the latest, what broke since the run before, and the address of each case.
 export interface CaseResult { id: string; name: string; pass: boolean; /** what did not match, in words */ checks?: string[] }
-export interface CaseRun { id: string; targetType: 'topic' | 'rule'; targetId: string; topicId?: string; projectId?: string; name: string; createdAt: string; total: number; passed: number; failed: number; fields?: Record<string, [number, number]>; results?: CaseResult[] }
+export interface CaseRun { id: string; targetType: 'topic' | 'rule'; targetId: string; topicId?: string; projectId?: string; name: string; /** false = the team may not open the rule or product, only see how its cases went */ canView?: boolean; createdAt: string; total: number; passed: number; failed: number; fields?: Record<string, [number, number]>; results?: CaseResult[] }
 
 export const targetKey = (r: CaseRun) => `${r.targetType}:${r.targetId}`;
 /** Runs come newest first. One per rule or product (its latest), or every run. */

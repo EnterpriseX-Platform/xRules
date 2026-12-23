@@ -7,7 +7,7 @@ import { invalidateRoutes } from './gateway.routes.js';
 import { prisma } from '../config/database.js';
 import { assertEdit, assertEditItem, assertProjectAccess } from '../services/_access.js';
 import { assertEditAny, WORK_AREAS } from '../services/edit-any.js';
-import { assertViewItem, assertViewRun, BY_NAME, onlySeen, wantsNames } from '../services/view.js';
+import { assertViewItem, assertViewRun, BY_NAME, mayViewIds, onlySeen, wantsNames } from '../services/view.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import * as bulk from '../platform/bulk.js';
 import { runTrigger, triggerConfig } from '../platform/triggers.js';
@@ -259,7 +259,12 @@ r.post('/tests/:id/run', authMiddleware, h(async req => {
 r.post('/tests/target/:type/:id/run', authMiddleware, h(async req => { await mayRunTests(req.params.type, req.params.id, null, req.user); return (await import('../platform/testing.js')).runForTarget(req.params.type, req.params.id, req.user?.userId); }));
 r.get('/test-runs', authMiddleware, h(async req => {
   const ids = await projectScope(req.query.project_id as string, req.user);
-  if (req.query.kind === 'topic') return (await import('../platform/testing.js')).topicRuns(ids);
+  if (req.query.kind === 'topic') {
+    // everyone in the project sees how the cases went; canView = this person may open the rule or product itself
+    const rows = await (await import('../platform/testing.js')).topicRuns(ids);
+    const may = Object.fromEntries(await Promise.all((['topic', 'rule'] as const).map(async k => [k, await mayViewIds(k, rows.filter(x => x.targetType === k).map(x => x.targetId), req.user)] as const)));
+    return rows.map(x => ({ ...x, canView: may[x.targetType](x.targetId) }));
+  }
   return prisma.testRun.findMany({ where: { testSuite: { projectId: { in: ids } } }, include: { testSuite: { select: { name: true } } }, orderBy: { createdAt: 'desc' }, take: 100 });
 }));
 r.get('/suites', authMiddleware, h(async req => {

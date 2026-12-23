@@ -43,7 +43,7 @@ export default function TestResultsPage() {
           </>}
           columns={[
             // the name opens the cases themselves; a press elsewhere in the row shows them beside the list
-            { header: 'Rule or product', minWidth: 200, value: (r: any) => r.name, cell: (r: any) => <><Link href={casesHref(r, projectId)} onClick={e => e.stopPropagation()} title={r.name} className="text-[#0f62fe] hover:underline">{r.name}</Link><span className="ml-2 text-[13px] text-[#6f6f6f]">{r.targetType === 'rule' ? 'Rule' : 'Product'}</span></> },
+            { header: 'Rule or product', minWidth: 200, value: (r: any) => r.name, cell: (r: any) => <>{r.canView === false ? <span title={r.name}>{r.name}</span> : <Link href={casesHref(r, projectId)} onClick={e => e.stopPropagation()} title={r.name} className="text-[#0f62fe] hover:underline">{r.name}</Link>}<span className="ml-2 text-[13px] text-[#6f6f6f]">{r.targetType === 'rule' ? 'Rule' : 'Product'}</span></> },
             { header: 'Cases', minWidth: 210, priority: 1, cell: (r: any) => <PassCount pass={r.passed} total={r.total} /> },
             { header: 'Since the run before', minWidth: 170, priority: 2, cell: (r: any) => { const b = runBefore(all, r); const s = sinceText(sinceBefore(r, b), b); return <span title={s}>{s}</span>; } },
             { header: 'When', minWidth: 170, priority: 3, cell: (r: any) => fmtTime(r.createdAt) },
@@ -58,12 +58,13 @@ function Cases({ title, cases, r, projectId }: { title: string; cases: CaseResul
   return (
     <section>
       <h3 className="m-0 mb-1 text-[14px] font-semibold text-[#161616]">{title} <span className="font-normal text-[#525252] tabular-nums">{cases.length}</span></h3>
-      <ul className="m-0 p-0 list-none border-t border-[#e0e0e0]">{cases.map(c => (
-        <li key={c.id} className="border-b border-[#e0e0e0]"><Link prefetch={false} href={casesHref(r, projectId, c.id)} className="block py-2 hover:bg-[#e8e8e8] hover:no-underline">
-          <span className="block text-[14px] text-[#0f62fe] break-words">{c.name}</span>
+      <ul className="m-0 p-0 list-none border-t border-[#e0e0e0]">{cases.map(c => { const says = <>
+          <span className={`block text-[14px] break-words ${r.canView === false ? 'text-[#161616]' : 'text-[#0f62fe]'}`}>{c.name}</span>
           {(c.checks || []).slice(0, 2).map((m, i) => <span key={i} className="block text-[13px] text-[#525252] break-words">{m}</span>)}
           {(c.checks || []).length > 2 && <span className="block text-[13px] text-[#525252]">and {(c.checks || []).length - 2} more</span>}
-        </Link></li>))}</ul>
+        </>;
+        return <li key={c.id} className="border-b border-[#e0e0e0]">{r.canView === false ? <div className="py-2">{says}</div>
+          : <Link prefetch={false} href={casesHref(r, projectId, c.id)} className="block py-2 hover:bg-[#e8e8e8] hover:no-underline">{says}</Link>}</li>; })}</ul>
     </section>
   );
 }
@@ -77,7 +78,7 @@ function RunDetail({ r, before, projectId }: { r: CaseRun; before?: CaseRun; pro
       <div className="text-[13px] text-[#525252]">Run {fmtTime(r.createdAt)} · <span className="tabular-nums">{r.passed} of {r.total}</span> cases pass</div>
       {s ? <>{list('Broken since the run before', s.broken)}{list('Failing, not in the run before', s.fresh)}{list('Still failing', s.still)}</>
         : r.results ? list('Failing cases', r.results.filter(c => !c.pass))
-        : r.failed > 0 && <div>This run kept the counts only. <Link href={casesHref(r, projectId)} className="text-[#0f62fe] hover:underline">Open its failing cases</Link></div>}
+        : r.failed > 0 && <div>This run kept the counts only. {r.canView !== false && <Link href={casesHref(r, projectId)} className="text-[#0f62fe] hover:underline">Open its failing cases</Link>}</div>}
       {s && s.fixed.length > 0 && <details><summary className="h-8 flex items-center cursor-pointer text-[#0f62fe]">Fixed since the run before, {s.fixed.length}</summary><ul className="m-0 p-0 list-none">{s.fixed.map(c => <li key={c.id} className="py-1 break-words">{c.name}</li>)}</ul></details>}
       {fields > 0 && (
         <section>
