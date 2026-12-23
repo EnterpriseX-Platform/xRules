@@ -159,7 +159,8 @@ r.get('/me/permissions', h(async (req, res) => { res.json({ success: true, data:
 r.get('/access/capable', h(async (req, res) => { const q = req.query as any; res.json({ success: true, data: await (await ACC()).capable(req.user!, q.capability, { workspaceId: req.tenant!.id, area: q.area || undefined, projectId: q.projectId || undefined, product: q.product || undefined, resourceType: q.resourceType || undefined, resourceId: q.resourceId || undefined }) }); }));
 r.get('/access/mine', h(async (req, res) => { res.json({ success: true, data: await (await ACC()).mine(req.tenant!.id, req.user!) }); }));
 r.get('/access/can', h(async (req, res) => {
-  const q = req.query as any;
+  const q = req.query as any; const m = (await ACC()).describeModel((await (await ACC()).getConfig(req.tenant!.id)).model);
+  if (!m.areas.some(x => x.key === q.area) || !m.actions.some(x => x.key === q.action)) throw new ValidationError('Name an area and an action, for example area=products&action=approve');
   res.json({ success: true, data: await (await ACC()).can(req.user!, q.area, q.action, { workspaceId: req.tenant!.id, projectId: q.projectId || undefined, product: q.product || undefined, resourceType: q.resourceType || undefined, resourceId: q.resourceId || undefined }) });
 }));
 

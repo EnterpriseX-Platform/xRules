@@ -181,7 +181,7 @@ r.get('/datasets/:id/snapshots/:sid/rows', authMiddleware, async (req, res, next
 });
 
 r.get('/datasets/:id/lookup', authMiddleware, async (req, res, next) => {
-  try { const d = await datasetFor(req.params.id, req.user!); ok(res, await ds.lookup(d.projectId, d.slug, String(req.query.key ?? ''))); } catch (e) { next(e); }
+  try { const d = await datasetFor(req.params.id, req.user!); if (!d.activeSnapshotId) throw new ValidationError('This data set has no rows yet'); ok(res, await ds.lookup(d.projectId, d.slug, String(req.query.key ?? ''))); } catch (e) { next(e); }
 });
 
 r.get('/datasets/:id/used-by', authMiddleware, async (req, res, next) => {

@@ -129,7 +129,9 @@ async function standing(row: Row & { approved?: any }, items: Item[], envs: any[
   const { env, release } = servedRelease(row, envs, all);
   const waits = new Set(keptOf(row)?.held || []);                              // moved in, and not approved with this product yet
   const answers = (i: Item) => !!i.approved && (release ? holds(release, i) !== null || (i.kind === 'flow' && !release.hasFlows) : !waits.has(i.id));
-  return { unit, releases, approved, whole, env, release, answers, live: items.some(answers), newest: releases.find(r => r.status === 'PUBLISHED') || null, holding: releases.find(r => r.status === 'PUBLISHED' && whole(r)) || null };
+  // without a release and without an approved copy of the product, one part that was never approved refuses every call
+  const live = release || keptOf(row) ? items.some(answers) : items.length > 0 && items.every(answers);
+  return { unit, releases, approved, whole, env, release, answers, live, newest: releases.find(r => r.status === 'PUBLISHED') || null, holding: releases.find(r => r.status === 'PUBLISHED' && whole(r)) || null };
 }
 /** The version of each item that callers get now; null = none, 0 = one whose number is not known. */
 async function liveVersions(items: Item[], s: Awaited<ReturnType<typeof standing>>): Promise<Map<string, number | null>> {

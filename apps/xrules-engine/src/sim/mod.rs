@@ -303,10 +303,20 @@ mod tests {
             "def": { "hitPolicy": "FIRST", "inputs": [ { "name": "customer_type" } ], "outputs": [ { "name": "segment" }, { "name": "journey" } ],
                 "rules": [ { "inputs": ["= existing"], "outputs": ["ETB pre-approved", "Express"] }, { "inputs": ["else"], "outputs": ["NTB", "Full documents"] } ] } }]);
         let p = topic::Plan::load(&p).expect("plan loads");
-        let o = p.decide(&js::from_json(&json!({ "customer_type": "existing" }))).unwrap();
-        assert_eq!(js::to_json(o.get("segment").unwrap()), json!("ETB pre-approved"));
-        let o = p.decide(&js::from_json(&json!({ "customer_type": "new" }))).unwrap();
-        assert_eq!(js::to_json(o.get("journey").unwrap()), json!("Full documents"));
+        let o = p
+            .decide(&js::from_json(&json!({ "customer_type": "existing" })))
+            .unwrap();
+        assert_eq!(
+            js::to_json(o.get("segment").unwrap()),
+            json!("ETB pre-approved")
+        );
+        let o = p
+            .decide(&js::from_json(&json!({ "customer_type": "new" })))
+            .unwrap();
+        assert_eq!(
+            js::to_json(o.get("journey").unwrap()),
+            json!("Full documents")
+        );
     }
 
     fn decide_one(step: Value, types: Value, row: Value) -> Value {
