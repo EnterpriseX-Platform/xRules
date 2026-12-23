@@ -84,6 +84,25 @@ export function TabRow({ tabs, tab, onTab }: { tabs: HeadTab[]; tab?: string; on
   );
 }
 
+export type StepItem = { key: string; label: string; done?: boolean; disabled?: boolean };
+/** The numbered steps of a task, always in one row of equal parts. Where the names do not fit, only the open step shows its name
+ *  (.steps in globals.css); the others keep their mark and say their name to a screen reader and on hover. */
+export function Steps({ steps, current, onPick }: { steps: StepItem[]; current: string; onPick: (key: string) => void }) {
+  return (
+    <ol className={`steps ${steps.length > 5 ? 'steps-many' : ''}`} aria-label="Steps">
+      {steps.map((s, i) => { const cur = s.key === current, done = !!s.done && !cur, name = `${i + 1}. ${s.label}`; const line = cur || done ? '#0f62fe' : '#8d8d8d';
+        return (
+          <li key={s.key} data-current={cur || undefined}>
+            <button type="button" className="step" data-done={done || undefined} disabled={s.disabled} onClick={() => onPick(s.key)} title={name} aria-label={done ? `${name}, done` : name} aria-current={cur ? 'step' : undefined}>
+              <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden className="flex-none"><circle cx="8" cy="8" r="7" fill="none" stroke={line} />{done ? <path d="M5 8.2l2 2 4-4.4" fill="none" stroke={line} strokeWidth="1.5" /> : cur ? <circle cx="8" cy="8" r="4" fill={line} /> : null}</svg>
+              <span className="step-name">{name}</span>
+            </button>
+          </li>);
+      })}
+    </ol>
+  );
+}
+
 /**
  * The page header every screen uses. Sticky inside the scrolling <main>, so the primary action never scrolls away.
  * - `primary`: the one filled blue button. Any other filled button placed in `actions` is shown as tertiary (CSS).
@@ -106,7 +125,7 @@ export function FrameHead({ title, status, sub, stats, actions, primary, more, l
   return (
     <div className={`page-head ${tabs?.length ? 'page-head-tabs' : ''}`}>
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-        <div className="flex-1 min-w-[min(100%,360px)]">
+        <div className="flex-1 min-w-[min(100%,200px)]">
           <div className="flex flex-wrap items-center gap-x-3">
             <h1 className="text-[20px] leading-[30px] font-semibold text-[#161616]">{title}</h1>
             {status}
@@ -119,7 +138,7 @@ export function FrameHead({ title, status, sub, stats, actions, primary, more, l
           )}
         </div>
         {hasActions && (
-          <div className="page-actions flex flex-wrap items-center gap-2">
+          <div className="page-actions flex flex-wrap items-center justify-end gap-2 ml-auto">
             <JumpTo />
             {actions}
             {more && <OverflowMenu items={more} />}

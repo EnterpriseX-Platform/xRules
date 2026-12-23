@@ -337,12 +337,14 @@ textarea.border-b.border-\[\#8d8d8d\] { height: auto; padding: 8px 12px; }
 .btn-outline { color: #0f62fe; }
 .btn-secondary:hover, .btn-outline:hover { background: #f4f4f4 !important; }
 .page-actions [data-kind="primary"]:not(:last-child), .page-actions [data-kind="secondary"] { border-radius: var(--r-ctl); }
-/* buttons and filled boxes that older screens draw by themselves */
-:where(main, [role="dialog"]) :where(button, a.inline-flex, a.flex):where(:not([class*="rounded"], .tab, .tabs-row *)) { border-radius: var(--r-ctl); }
+/* buttons and filled boxes that older screens draw by themselves; one with a line on a single side stays square, or its ends bend */
+:where(main, [role="dialog"]) :where(button, a.inline-flex, a.flex):where(:not([class*="rounded"], .tab, .tabs-row *, .step, [class*="border-b"], [class*="border-t"], .react-flow__controls *)) { border-radius: var(--r-ctl); }
 :where(main) :where(div, section, form, aside, details).bg-white:where(:not(.fixed, [class*="rounded"], table *, .bg-white .bg-white)) { border-radius: var(--r-box); }
 /* (the line is a shadow, so nothing moves; boxes that draw their own border keep that one) */
 :where(main) :where(div, section, form, aside, details).bg-white:where(:not(.fixed, .absolute, [class*="rounded"], [class*="border"], [class*="h-2"], table *, .bg-white .bg-white, .list-box *, .tiles > *)) { box-shadow: 0 0 0 1px var(--line); }
 /* cards beside each other */
+/* the heading of a box: its line is straight, only the upper corners follow the box */
+:where(main) :where(div, header).bg-white[class~="border-b"]:where(:not([class*="rounded"])) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 .tiles { display: grid; gap: 16px; }
 .tiles > * { border: 1px solid var(--line); border-radius: var(--r-box); }
 .tiles > a:hover { border-color: #a8a8a8; }
@@ -351,6 +353,17 @@ textarea.border-b.border-\[\#8d8d8d\] { height: auto; padding: 8px 12px; }
 .pg-btn:hover:not(:disabled) { background: #f4f4f4; }
 .pg-btn:disabled { color: #a8a8a8; }
 .pg-btn[aria-current="page"] { background: #0f62fe; border-color: #0f62fe; color: #fff; }
+
+.steps { container-type: inline-size; display: flex; gap: 4px; width: 100%; margin: 0; padding: 0; list-style: none; }
+.steps > li { flex: 1 1 0; min-width: 0; }
+.step { display: flex; align-items: center; gap: 8px; width: 100%; height: 40px; padding: 0 8px 0 0; border-top: 2px solid #c6c6c6; font-size: 14px; text-align: left; color: #161616; }
+.step[aria-current], .step[data-done] { border-top-color: #0f62fe; }
+.step[aria-current] { font-weight: 600; }
+.step:disabled { color: #6f6f6f; }
+.step:hover:not(:disabled) .step-name { text-decoration: underline; text-underline-offset: 4px; }
+.step-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container (max-width: 640px) { .steps:not(.steps-many) > li:not([data-current]) { flex: 0 0 32px; } .steps:not(.steps-many) > li:not([data-current]) .step-name { display: none; } }
+@container (max-width: 900px) { .steps-many > li:not([data-current]) { flex: 0 0 32px; } .steps-many > li:not([data-current]) .step-name { display: none; } }
 
 .nav-row { height: auto; min-height: 38px; padding: 6px 10px !important; border-radius: var(--r-box); font-size: 13.5px; color: #393939; }
 .nav-row:hover { background: #f4f4f4; text-decoration: none; }

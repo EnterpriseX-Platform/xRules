@@ -11,6 +11,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { NoView, notYours } from '@/components/layout/NoView';
 import { Btn, PageHead, Panel, Notice, Input, TextArea, DropZone, fileToBase64, Table, Td } from '@/components/pipeline/ui';
+import { Steps } from '@/components/ui/frame';
 import { Dropdown } from '@/components/pipeline/Dropdown';
 import { useCan, usePerms } from '@/lib/perms';
 import { useAuth } from '@/lib/store';
@@ -28,32 +29,6 @@ const KPIS = [
   { id: 'approval', label: 'Approval rate' }, { id: 'limit', label: 'Average limit' }, { id: 'bad', label: 'Expected bad rate' },
   { id: 'reasons', label: 'Reason mix' }, { id: 'swaps', label: 'Swaps', compare: true }, { id: 'segments', label: 'By segment' }, { id: 'score', label: 'Score distribution' },
 ];
-
-/** Carbon progress indicator: done steps can be revisited, later ones open once the earlier are set */
-function Progress({ step, reach, onGo }: { step: number; reach: number; onGo: (i: number) => void }) {
-  return (
-    <ol className="flex flex-wrap gap-0 mb-6 list-none p-0" aria-label="Steps">
-      {STEPS.map((s, i) => {
-        const done = i < step, cur = i === step, open = i <= reach;
-        return (
-          <li key={s} className="flex-1 min-w-[140px]">
-            <button type="button" disabled={!open} onClick={() => onGo(i)} aria-current={cur ? 'step' : undefined}
-              className={`w-full text-left pt-2 pr-4 border-t-2 ${cur || done ? 'border-[#0f62fe]' : 'border-[#8d8d8d]'} disabled:cursor-default`}>
-              <span className="flex items-center gap-2 text-[14px]">
-                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden className="flex-none">
-                  {done ? <><circle cx="8" cy="8" r="7" fill="none" stroke="#0f62fe" strokeWidth="1" /><path d="M5 8.2l2 2 4-4.4" fill="none" stroke="#0f62fe" strokeWidth="1.5" /></>
-                    : cur ? <><circle cx="8" cy="8" r="7" fill="none" stroke="#0f62fe" strokeWidth="1" /><circle cx="8" cy="8" r="4" fill="#0f62fe" /></>
-                    : <circle cx="8" cy="8" r="7" fill="none" stroke="#8d8d8d" strokeWidth="1" />}
-                </svg>
-                <span className={cur ? 'text-[#161616] font-semibold' : open ? 'text-[#161616]' : 'text-[#8d8d8d]'}>{i + 1}. {s}</span>
-              </span>
-            </button>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
 
 export default function SimulationPage() {
   const { projectId, topicId } = useParams<{ projectId: string; topicId: string }>();
@@ -113,7 +88,7 @@ export default function SimulationPage() {
           : step === 3 && run?.status === 'COMPLETED' ? <Btn onClick={() => setStep(4)}>See results</Btn>
           : step === 3 && mayStop && ['PAUSED', 'CANCELLED', 'FAILED'].includes(run?.status) ? <Btn onClick={() => act.mutate('resume')}>Resume</Btn>
           : step === 4 ? <Btn onClick={newRun}>New simulation</Btn> : undefined} />
-      <Progress step={step} reach={reach} onGo={setStep} />
+      <div className="mb-6"><Steps current={String(step)} steps={STEPS.map((label, i) => ({ key: String(i), label, done: i < step, disabled: i > reach }))} onPick={k => setStep(Number(k))} /></div>
 
       {step === 0 && <Panel title="What to run">
         <div className="grid gap-4 max-w-[640px]">

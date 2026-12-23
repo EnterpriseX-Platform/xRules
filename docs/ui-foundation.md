@@ -32,6 +32,9 @@ All in the "Shapes" part of `globals.css`; pages get them from the shared parts 
 - `WorkArea` gives the main work area + optional right panel (`aside`, sticky) + a bottom history drawer (`history`).
 - No explanation lines under titles, no tiles, greeting cards, spinners (use plain text or skeletons) or native select/checkbox/file inputs.
 
+## Steps — `Steps` (`@/components/ui/frame`)
+A task in numbered steps (a simulation, a new product) uses `Steps`: equal parts in one row that never wraps; in a narrow window only the open step shows its name.
+
 ## Colour meanings
 Tokens are in `globals.css` (`--cds-*` Carbon g10, `--st-*` text colours). Use `<Status tone>` or `StatusPill` / `Tag` / `Pill` (mapped):
 

@@ -14,6 +14,7 @@ import { RequestData } from './RequestData';
 import { ImportTerms } from '@/components/vocab/ImportTerms';
 import { Btn, Input, Modal } from '@/components/pipeline/ui';
 import { Dropdown } from '@/components/pipeline/Dropdown';
+import { Steps } from '@/components/ui/frame';
 import { useCan } from '@/lib/perms';
 import { AddStep, stageCounts, useStages } from './TopicStages';
 
@@ -55,21 +56,9 @@ export function journeyDone(t: any, words: number, reasons: number, cases: numbe
   };
 }
 
-/** The guided steps of a new product, inside the page head. Plain numbered text: current step bold, done steps marked. */
+/** The guided steps of a new product, inside the page head. */
 export function StepBar({ current, done, onPick }: { current: JourneyStep; done: Record<JourneyStep, boolean>; onPick: (s: JourneyStep) => void }) {
-  return (
-    <nav aria-label="Steps" className="flex flex-wrap items-center gap-x-1 gap-y-1 text-[14px] border-b border-[#e0e0e0] pb-1">
-      {JOURNEY.map((s, i) => (
-        <span key={s.id} className="inline-flex items-center">
-          {i > 0 && <span className="px-2 text-[#c6c6c6]" aria-hidden>›</span>}
-          <button type="button" aria-current={current === s.id ? 'step' : undefined} onClick={() => onPick(s.id)}
-            className={`h-8 px-1 hover:underline ${current === s.id ? 'font-semibold text-[#161616] underline underline-offset-[6px] decoration-2' : 'text-[#0f62fe]'}`}>
-            {i + 1} {s.label}{done[s.id] && current !== s.id ? <span className="text-[#198038]"> ✓</span> : null}
-          </button>
-        </span>
-      ))}
-    </nav>
-  );
+  return <Steps current={current} steps={JOURNEY.map(s => ({ key: s.id, label: s.label, done: done[s.id] }))} onPick={k => onPick(k as JourneyStep)} />;
 }
 
 /** What a step still misses and who it waits for; the Go live step says all of this itself. */
